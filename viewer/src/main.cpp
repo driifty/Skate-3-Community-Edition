@@ -40,6 +40,7 @@ struct Options {
     std::optional<std::array<float, 5>> camera;
     ColourMode colour = ColourMode::shaded;
     WireMode wire = WireMode::off;
+    RenderResolution resolution{}; // parity 1280x720 by default
 };
 
 void usage() {
@@ -50,7 +51,10 @@ void usage() {
         "  --mode NAME               shaded|surface|group|mesh|sidedness|edges\n"
         "  --wire NAME               off|overlay|only\n"
         "  --camera X,Y,Z,YAW,PITCH  authored-space position, radians\n"
-        "  --size W,H                initial client size (default 1600,900)\n"
+        "  --view spawn|overview     initial camera (default spawn)\n"
+        "  --size W,H                initial window client size (default 1600,900)\n"
+        "  --render-res MODE         parity = 1280x720 (default) | native = render every pass at\n"
+        "                            window size (not an upscale) | WxH = fixed internal size\n"
         "  --frames N                exit cleanly after N presented frames\n"
         "  --screenshot FILE.png     capture the last frame (implies --frames 30 if unset)\n"
         "  --resize-test             scripted resize/minimise/restore, then exit\n"
@@ -92,7 +96,20 @@ Options parse(int argc, char** argv) {
             o.overview = v == "overview";
         } else if (a == "--frames") o.frames = std::stoull(next());
         else if (a == "--screenshot") o.screenshot = next();
-        else if (a == "--size") {
+        else if (a == "--render-res") {
+            const std::string v = next();
+            if (v == "parity") o.resolution.mode = RenderResolution::Mode::parity_720p;
+            else if (v == "native") o.resolution.mode = RenderResolution::Mode::match_output;
+            else {
+                const auto x = v.find('x');
+                if (x == std::string::npos) throw std::invalid_argument("--render-res expects parity|native|WxH");
+                o.resolution.mode = RenderResolution::Mode::fixed;
+                o.resolution.fixed_extent = {static_cast<std::uint32_t>(std::stoul(v.substr(0, x))),
+                                             static_cast<std::uint32_t>(std::stoul(v.substr(x + 1)))};
+                if (!o.resolution.fixed_extent.width || !o.resolution.fixed_extent.height)
+                    throw std::invalid_argument("--render-res size must be non-zero");
+            }
+        } else if (a == "--size") {
             const auto v = parse_floats(next());
             if (v.size() != 2) throw std::invalid_argument("--size expects W,H");
             o.width = static_cast<int>(v[0]);
@@ -116,7 +133,8 @@ void print_controls() {
         "  1-6 colour: shaded surface group mesh sidedness edges | Z wire off/overlay/only\n"
         "  I isolate picked surface/group/mesh (by colour mode) | O clear isolation\n"
         "  C collision on/off | G gizmos on/off | X gizmos x-ray | R spawn view | B overview\n"
-        "  P screenshot | F1 help | Esc quit\n";
+        "  F2 render resolution: parity 1280x720 <-> native window size\n"
+        "  P screenshot (internal render image, unscaled) | F1 help | Esc quit\n";
 }
 
 void view_spawn(FreeFlyCamera& camera, const CollisionAsset& asset) {
@@ -172,7 +190,7 @@ int main(int argc, char** argv) {
         append_bounds(lines, mesh.bounds);
 
         viewer::Win32Window window(L"skate3_viewer [DIAGNOSTIC COLLISION VIEW - not game UI]", options.width, options.height);
-        VulkanRenderer renderer(window.native(), window.width(), window.height(), {options.validation, options.vsync});
+        VulkanRenderer renderer(window.native(), window.width(), window.height(), {options.validation, options.vsync, options.resolution});
         renderer.upload_collision(mesh.vertices);
         renderer.upload_lines(lines);
         std::cout << "device=" << renderer.device_name() << " vertex_bytes=" << mesh.vertices.size() * sizeof(CollisionVertex)
@@ -215,6 +233,13 @@ int main(int argc, char** argv) {
             if (window.key_pressed('R')) view_spawn(camera, asset);
             if (window.key_pressed('B')) view_overview(camera, mesh.bounds);
             if (window.key_pressed('O')) params.filter = FilterKind::none;
+            if (window.key_pressed(VK_F2)) {
+                RenderResolution r = renderer.resolution();
+                r.mode = r.mode == RenderResolution::Mode::parity_720p ? RenderResolution::Mode::match_output
+                                                                        : RenderResolution::Mode::parity_720p;
+                renderer.set_resolution(r);
+                std::cout << "RENDER_RESOLUTION " << mode_name(r.mode) << '\n';
+            }
             if (window.key_pressed('I') && params.picked_triangle != no_pick) {
                 const Triangle& t = asset.triangles[params.picked_triangle];
                 switch (params.colour) {
@@ -239,9 +264,15 @@ int main(int argc, char** argv) {
             if (window.key_down('Q')) move.y -= 1.f;
             camera.move_local(move * (speed * dt));
 
-            if (const auto click = window.consume_click(); click && window.width() && window.height()) {
-                const Ray ray = pixel_ray(camera, static_cast<float>(click->x), static_cast<float>(click->y),
-                                          static_cast<float>(window.width()), static_cast<float>(window.height()));
+            // Clicks are mapped through the presented rectangle into internal render pixels.
+            const Extent internal = renderer.render_extent();
+            const auto click = window.consume_click();
+            const auto click_px = click ? output_to_internal(static_cast<float>(click->x), static_cast<float>(click->y),
+                                                             renderer.presented_rect(), internal)
+                                        : std::nullopt;
+            if (click_px && internal.width && internal.height) {
+                const Ray ray = pixel_ray(camera, click_px->first, click_px->second,
+                                          static_cast<float>(internal.width), static_cast<float>(internal.height));
                 // Inspection query only: one-sidedness ignored so every face can be picked.
                 if (const auto hit = world.debug_raycast(ray.origin, ray.direction, 10000.f, false)) {
                     const Triangle& t = asset.triangles[hit->triangle];
@@ -281,7 +312,12 @@ int main(int argc, char** argv) {
                 Sleep(16);
                 continue;
             }
-            params.view_projection = camera.view_projection(static_cast<float>(window.width()) / static_cast<float>(window.height()));
+            if (!internal.width || !internal.height) {
+                Sleep(16);
+                continue;
+            }
+            // Aspect follows the INTERNAL render size (16:9 in parity mode), not the window.
+            params.view_projection = camera.view_projection(static_cast<float>(internal.width) / static_cast<float>(internal.height));
             params.camera_position = camera.position;
 
             const bool last_frame = options.frames && presented + 1 >= *options.frames;
@@ -306,9 +342,9 @@ int main(int argc, char** argv) {
                 fps_start = now;
                 char title[512];
                 std::snprintf(title, sizeof title,
-                              "skate3_viewer [DIAGNOSTIC COLLISION VIEW - not game UI] | %s | wire %s | filter %s | "
-                              "pos %.2f, %.2f, %.2f | speed %.1f | %.0f fps",
-                              colour_names[static_cast<int>(params.colour)], wire_names[static_cast<int>(params.wire)],
+                              "skate3_viewer [DIAGNOSTIC COLLISION VIEW - not game UI] | render %ux%u %s | %s | "
+                              "wire %s | filter %s | pos %.2f, %.2f, %.2f | speed %.1f | %.0f fps",
+                              internal.width, internal.height, mode_name(renderer.resolution().mode), colour_names[static_cast<int>(params.colour)], wire_names[static_cast<int>(params.wire)],
                               filter_names[static_cast<int>(params.filter)], camera.position.x, camera.position.y,
                               camera.position.z, base_speed, fps);
                 window.set_title(widen(title));

@@ -2,6 +2,7 @@
 #include "skate3/render/camera.hpp"
 #include "skate3/render/collision_mesh.hpp"
 #include "skate3/render/gizmos.hpp"
+#include "skate3/render/render_resolution.hpp"
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -44,6 +45,7 @@ public:
     struct Options {
         bool validation = false; // VK_LAYER_KHRONOS_validation + debug messenger
         bool vsync = true;
+        RenderResolution resolution{}; // default: parity 1280x720
     };
     VulkanRenderer(NativeWindow, std::uint32_t width, std::uint32_t height, Options);
     ~VulkanRenderer();
@@ -54,14 +56,23 @@ public:
     void upload_lines(std::span<const LineVertex>);
     // Marks the swapchain for recreation; zero size pauses drawing (minimised).
     void resize(std::uint32_t width, std::uint32_t height);
+    // Takes effect on the next frame; render targets are rebuilt as needed.
+    void set_resolution(const RenderResolution&);
     // Returns false when nothing was presented (zero-size or out-of-date
-    // swapchain). With `capture`, the presented image is read back as RGBA8.
+    // swapchain). With `capture`, the INTERNAL render image (unscaled, before
+    // presentation) is read back as RGBA8.
     bool draw_frame(const FrameParams&, Capture* capture = nullptr);
     void wait_idle();
 
     const std::string& device_name() const;
-    std::uint32_t width() const;
+    std::uint32_t width() const;  // output (swapchain) size
     std::uint32_t height() const;
+    const RenderResolution& resolution() const;
+    // Internal size every pass renders at. Before the first swapchain exists it
+    // is computed from the requested window size.
+    Extent render_extent() const;
+    // Where the internal image is shown inside the output (aspect preserved).
+    Rect presented_rect() const;
     std::uint64_t validation_messages() const; // warnings + errors reported by layers
     std::uint64_t swapchain_recreations() const;
 

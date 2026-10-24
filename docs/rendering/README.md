@@ -27,8 +27,13 @@ not touched by anything here.
 - Screenshots (`--screenshot`), scripted resize/minimise test, clean-shutdown
   report, and optional validation layers (a run fails with exit 5 if the layer
   reports anything).
-- `tests/rendering`: headless camera/packing/gizmo/PNG tests, plus an optional
-  University fingerprint check.
+- `tests/rendering`: headless camera/packing/gizmo/PNG/resolution-policy
+  tests, plus an optional University fingerprint check.
+- Internal render resolution is separate from the window: **parity 1280x720**
+  by default, or **native**, where every pass renders at the output size
+  (never an upscaled 720p image). Presentation is a separate blit, and
+  captures always read the unscaled internal image. See VIEWER.md
+  "Render resolution".
 
 ## Recovered vs approximated in this viewer
 

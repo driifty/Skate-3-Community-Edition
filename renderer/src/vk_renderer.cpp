@@ -79,12 +79,19 @@ struct VulkanRenderer::Impl {
     VkPhysicalDeviceMemoryProperties memory_properties{};
 
     VkSwapchainKHR swapchain = VK_NULL_HANDLE;
-    VkFormat colour_format = VK_FORMAT_UNDEFINED, pipeline_format = VK_FORMAT_UNDEFINED;
+    VkFormat colour_format = VK_FORMAT_UNDEFINED; // swapchain (presentation only)
     VkExtent2D extent{};
-    bool swapchain_dirty = false, can_capture = false;
+    bool swapchain_dirty = false;
     std::vector<VkImage> images;
-    std::vector<VkImageView> views;
     std::vector<VkSemaphore> render_finished; // one per swapchain image
+
+    // Internal render targets: every pass renders here at render_size, which
+    // follows the resolution policy, never the swapchain unless match_output.
+    static constexpr VkFormat render_format = VK_FORMAT_R8G8B8A8_UNORM;
+    Extent render_size{};
+    VkImage colour_image = VK_NULL_HANDLE;
+    VkDeviceMemory colour_memory = VK_NULL_HANDLE;
+    VkImageView colour_view = VK_NULL_HANDLE;
     VkImage depth_image = VK_NULL_HANDLE;
     VkDeviceMemory depth_memory = VK_NULL_HANDLE;
     VkImageView depth_view = VK_NULL_HANDLE;
@@ -295,15 +302,62 @@ struct VulkanRenderer::Impl {
     void destroy_swapchain_resources() {
         for (VkSemaphore s : render_finished) vkDestroySemaphore(device, s, nullptr);
         render_finished.clear();
-        for (VkImageView v : views) vkDestroyImageView(device, v, nullptr);
-        views.clear();
         images.clear();
-        if (depth_view) vkDestroyImageView(device, depth_view, nullptr);
-        if (depth_image) vkDestroyImage(device, depth_image, nullptr);
-        if (depth_memory) vkFreeMemory(device, depth_memory, nullptr);
-        depth_view = VK_NULL_HANDLE;
-        depth_image = VK_NULL_HANDLE;
-        depth_memory = VK_NULL_HANDLE;
+    }
+
+    void destroy_image(VkImage& image, VkDeviceMemory& memory, VkImageView& view) {
+        if (view) vkDestroyImageView(device, view, nullptr);
+        if (image) vkDestroyImage(device, image, nullptr);
+        if (memory) vkFreeMemory(device, memory, nullptr);
+        view = VK_NULL_HANDLE;
+        image = VK_NULL_HANDLE;
+        memory = VK_NULL_HANDLE;
+    }
+
+    void destroy_render_targets() {
+        destroy_image(colour_image, colour_memory, colour_view);
+        destroy_image(depth_image, depth_memory, depth_view);
+        render_size = {};
+    }
+
+    void make_image(Extent size, VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect,
+                    VkImage& image, VkDeviceMemory& memory, VkImageView& view) {
+        VkImageCreateInfo d{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+        d.imageType = VK_IMAGE_TYPE_2D;
+        d.format = format;
+        d.extent = {size.width, size.height, 1};
+        d.mipLevels = 1;
+        d.arrayLayers = 1;
+        d.samples = VK_SAMPLE_COUNT_1_BIT;
+        d.tiling = VK_IMAGE_TILING_OPTIMAL;
+        d.usage = usage;
+        check(vkCreateImage(device, &d, nullptr, &image), "vkCreateImage(render target)");
+        VkMemoryRequirements req;
+        vkGetImageMemoryRequirements(device, image, &req);
+        VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        alloc.allocationSize = req.size;
+        alloc.memoryTypeIndex = memory_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        check(vkAllocateMemory(device, &alloc, nullptr, &memory), "vkAllocateMemory(render target)");
+        check(vkBindImageMemory(device, image, memory, 0), "vkBindImageMemory(render target)");
+        VkImageViewCreateInfo v{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        v.image = image;
+        v.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        v.format = format;
+        v.subresourceRange = {aspect, 0, 1, 0, 1};
+        check(vkCreateImageView(device, &v, nullptr, &view), "vkCreateImageView(render target)");
+    }
+
+    // Recreates the internal targets when the resolution policy asks for a new size.
+    void ensure_render_targets() {
+        const Extent want = internal_extent(options.resolution, {extent.width, extent.height});
+        if (want.width == render_size.width && want.height == render_size.height && colour_image) return;
+        vkDeviceWaitIdle(device);
+        destroy_render_targets();
+        make_image(want, render_format, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                   VK_IMAGE_ASPECT_COLOR_BIT, colour_image, colour_memory, colour_view);
+        make_image(want, depth_format, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_IMAGE_ASPECT_DEPTH_BIT,
+                   depth_image, depth_memory, depth_view);
+        render_size = want;
     }
 
     // Returns false when the surface currently has zero area.
@@ -321,7 +375,7 @@ struct VulkanRenderer::Impl {
         vkGetPhysicalDeviceSurfaceFormatsKHR(physical, surface, &n, nullptr);
         std::vector<VkSurfaceFormatKHR> formats(n);
         vkGetPhysicalDeviceSurfaceFormatsKHR(physical, surface, &n, formats.data());
-        // UNORM on purpose: diagnostic colours are display values, written as-is.
+        // UNORM swapchain: the internal image is blitted without a colour-space change.
         VkSurfaceFormatKHR chosen = formats.front();
         for (const auto& f : formats)
             if ((f.format == VK_FORMAT_B8G8R8A8_UNORM || f.format == VK_FORMAT_R8G8B8A8_UNORM) &&
@@ -330,6 +384,11 @@ struct VulkanRenderer::Impl {
                 break;
             }
         colour_format = chosen.format;
+        VkFormatProperties blit{};
+        vkGetPhysicalDeviceFormatProperties(physical, colour_format, &blit);
+        if (!(blit.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT) ||
+            !(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT))
+            throw std::runtime_error("Vulkan: swapchain cannot be a blit destination; presentation unavailable");
 
         VkPresentModeKHR mode = VK_PRESENT_MODE_FIFO_KHR;
         if (!options.vsync) {
@@ -341,7 +400,7 @@ struct VulkanRenderer::Impl {
                     mode = m;
         }
 
-        can_capture = (caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0;
+        // The swapchain is presentation only: nothing renders into it directly.
         VkSwapchainCreateInfoKHR info{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
         info.surface = surface;
         info.minImageCount = caps.maxImageCount ? std::min(caps.minImageCount + 1, caps.maxImageCount) : caps.minImageCount + 1;
@@ -349,7 +408,7 @@ struct VulkanRenderer::Impl {
         info.imageColorSpace = chosen.colorSpace;
         info.imageExtent = e;
         info.imageArrayLayers = 1;
-        info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | (can_capture ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0u);
+        info.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
         info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
         info.preTransform = caps.currentTransform;
         info.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
@@ -365,43 +424,11 @@ struct VulkanRenderer::Impl {
         images.resize(n);
         vkGetSwapchainImagesKHR(device, swapchain, &n, images.data());
         VkSemaphoreCreateInfo s{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
-        for (VkImage image : images) {
-            VkImageViewCreateInfo v{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-            v.image = image;
-            v.viewType = VK_IMAGE_VIEW_TYPE_2D;
-            v.format = colour_format;
-            v.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-            VkImageView view;
-            check(vkCreateImageView(device, &v, nullptr, &view), "vkCreateImageView(swapchain)");
-            views.push_back(view);
+        for (std::size_t i = 0; i < images.size(); ++i) {
             VkSemaphore done;
             check(vkCreateSemaphore(device, &s, nullptr, &done), "vkCreateSemaphore(render_finished)");
             render_finished.push_back(done);
         }
-
-        VkImageCreateInfo d{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
-        d.imageType = VK_IMAGE_TYPE_2D;
-        d.format = depth_format;
-        d.extent = {e.width, e.height, 1};
-        d.mipLevels = 1;
-        d.arrayLayers = 1;
-        d.samples = VK_SAMPLE_COUNT_1_BIT;
-        d.tiling = VK_IMAGE_TILING_OPTIMAL;
-        d.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
-        check(vkCreateImage(device, &d, nullptr, &depth_image), "vkCreateImage(depth)");
-        VkMemoryRequirements req;
-        vkGetImageMemoryRequirements(device, depth_image, &req);
-        VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-        alloc.allocationSize = req.size;
-        alloc.memoryTypeIndex = memory_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-        check(vkAllocateMemory(device, &alloc, nullptr, &depth_memory), "vkAllocateMemory(depth)");
-        check(vkBindImageMemory(device, depth_image, depth_memory, 0), "vkBindImageMemory(depth)");
-        VkImageViewCreateInfo dv{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-        dv.image = depth_image;
-        dv.viewType = VK_IMAGE_VIEW_TYPE_2D;
-        dv.format = depth_format;
-        dv.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
-        check(vkCreateImageView(device, &dv, nullptr, &depth_view), "vkCreateImageView(depth)");
         return true;
     }
 
@@ -413,12 +440,6 @@ struct VulkanRenderer::Impl {
         if (!create_swapchain()) {
             swapchain_dirty = true; // try again once the window has area
             return false;
-        }
-        if (colour_format != pipeline_format) {
-            vkDestroyPipeline(device, collision_pipeline, nullptr);
-            vkDestroyPipeline(device, lines_pipeline, nullptr);
-            vkDestroyPipelineLayout(device, layout, nullptr);
-            create_pipelines();
         }
         return true;
     }
@@ -475,7 +496,8 @@ struct VulkanRenderer::Impl {
         dyn.pDynamicStates = dynamic.data();
         VkPipelineRenderingCreateInfo rendering{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
         rendering.colorAttachmentCount = 1;
-        rendering.pColorAttachmentFormats = &colour_format;
+        const VkFormat attachment_format = render_format; // internal target, not the swapchain
+        rendering.pColorAttachmentFormats = &attachment_format;
         rendering.depthAttachmentFormat = depth_format;
 
         VkGraphicsPipelineCreateInfo info{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
@@ -500,7 +522,6 @@ struct VulkanRenderer::Impl {
     }
 
     void create_pipelines() {
-        pipeline_format = colour_format;
         VkPushConstantRange range{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(PushConstants)};
         VkPipelineLayoutCreateInfo l{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
         l.pushConstantRangeCount = 1;
@@ -553,9 +574,10 @@ struct VulkanRenderer::Impl {
         if (acquired != VK_SUBOPTIMAL_KHR) check(acquired, "vkAcquireNextImageKHR");
         check(vkResetFences(device, 1, &in_flight[frame]), "vkResetFences");
 
-        const bool capturing = capture && can_capture;
-        const VkDeviceSize capture_bytes = VkDeviceSize{extent.width} * extent.height * 4;
-        if (capturing && readback.size != capture_bytes) {
+        ensure_render_targets();
+        const VkExtent2D internal{render_size.width, render_size.height};
+        const VkDeviceSize capture_bytes = VkDeviceSize{internal.width} * internal.height * 4;
+        if (capture && readback.size != capture_bytes) {
             destroy(readback);
             readback = make_buffer(capture_bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
@@ -566,11 +588,14 @@ struct VulkanRenderer::Impl {
         VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         check(vkBeginCommandBuffer(cb, &begin), "vkBeginCommandBuffer");
-        image_barrier(cb, images[index], VK_IMAGE_ASPECT_COLOR_BIT,
-                      VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, 0, VK_IMAGE_LAYOUT_UNDEFINED,
+
+        // ---- Scene: every pass renders at the internal resolution ----
+        // Internal targets are shared by frames in flight: order after the previous
+        // frame's present blit / capture copy and depth tests.
+        image_barrier(cb, colour_image, VK_IMAGE_ASPECT_COLOR_BIT,
+                      VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, 0, VK_IMAGE_LAYOUT_UNDEFINED,
                       VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
                       VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-        // The depth image is shared by frames in flight: order against the previous frame's tests.
         image_barrier(cb, depth_image, VK_IMAGE_ASPECT_DEPTH_BIT,
                       VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
                       VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
@@ -579,7 +604,7 @@ struct VulkanRenderer::Impl {
                       VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
 
         VkRenderingAttachmentInfo colour{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
-        colour.imageView = views[index];
+        colour.imageView = colour_view;
         colour.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
         colour.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
         colour.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
@@ -591,15 +616,15 @@ struct VulkanRenderer::Impl {
         depth.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
         depth.clearValue.depthStencil = {0.f, 0}; // reverse-Z: 0 is infinitely far
         VkRenderingInfo rendering{VK_STRUCTURE_TYPE_RENDERING_INFO};
-        rendering.renderArea = {{0, 0}, extent};
+        rendering.renderArea = {{0, 0}, internal};
         rendering.layerCount = 1;
         rendering.colorAttachmentCount = 1;
         rendering.pColorAttachments = &colour;
         rendering.pDepthAttachment = &depth;
         vkCmdBeginRendering(cb, &rendering);
 
-        const VkViewport viewport{0.f, 0.f, static_cast<float>(extent.width), static_cast<float>(extent.height), 0.f, 1.f};
-        const VkRect2D scissor{{0, 0}, extent};
+        const VkViewport viewport{0.f, 0.f, static_cast<float>(internal.width), static_cast<float>(internal.height), 0.f, 1.f};
+        const VkRect2D scissor{{0, 0}, internal};
         vkCmdSetViewport(cb, 0, 1, &viewport);
         vkCmdSetScissor(cb, 0, 1, &scissor);
 
@@ -630,29 +655,57 @@ struct VulkanRenderer::Impl {
         }
         vkCmdEndRendering(cb);
 
-        if (capturing) {
-            image_barrier(cb, images[index], VK_IMAGE_ASPECT_COLOR_BIT,
-                          VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-                          VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COPY_BIT,
-                          VK_ACCESS_2_TRANSFER_READ_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        image_barrier(cb, colour_image, VK_IMAGE_ASPECT_COLOR_BIT,
+                      VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                      VK_ACCESS_2_TRANSFER_READ_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+
+        // Capture is the internal image itself: unscaled, independent of the window.
+        if (capture) {
             VkBufferImageCopy region{};
             region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-            region.imageExtent = {extent.width, extent.height, 1};
-            vkCmdCopyImageToBuffer(cb, images[index], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback.buffer, 1, &region);
-            image_barrier(cb, images[index], VK_IMAGE_ASPECT_COLOR_BIT,
-                          VK_PIPELINE_STAGE_2_COPY_BIT, 0, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                          VK_PIPELINE_STAGE_2_NONE, 0, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
-        } else {
-            image_barrier(cb, images[index], VK_IMAGE_ASPECT_COLOR_BIT,
-                          VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-                          VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_NONE, 0,
-                          VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+            region.imageExtent = {internal.width, internal.height, 1};
+            vkCmdCopyImageToBuffer(cb, colour_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback.buffer, 1, &region);
         }
+
+        // ---- Presentation only: fit the internal image into the window ----
+        // Identity copy when sizes match (match_output). Otherwise scaled for
+        // display: nearest when enlarging (shows the true internal pixels),
+        // linear when reducing (supersampled fixed mode).
+        image_barrier(cb, images[index], VK_IMAGE_ASPECT_COLOR_BIT,
+                      VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, 0, VK_IMAGE_LAYOUT_UNDEFINED,
+                      VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                      VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        const Rect fit = fit_preserving_aspect(render_size, {extent.width, extent.height});
+        if (fit.width != extent.width || fit.height != extent.height) {
+            const VkClearColorValue bars{{0.f, 0.f, 0.f, 1.f}};
+            const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+            vkCmdClearColorImage(cb, images[index], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &bars, 1, &range);
+            VkMemoryBarrier2 clear_then_blit{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+            clear_then_blit.srcStageMask = clear_then_blit.dstStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+            clear_then_blit.srcAccessMask = clear_then_blit.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+            VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+            dep.memoryBarrierCount = 1;
+            dep.pMemoryBarriers = &clear_then_blit;
+            vkCmdPipelineBarrier2(cb, &dep);
+        }
+        VkImageBlit blit{};
+        blit.srcSubresource = blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        blit.srcOffsets[1] = {static_cast<std::int32_t>(internal.width), static_cast<std::int32_t>(internal.height), 1};
+        blit.dstOffsets[0] = {fit.x, fit.y, 0};
+        blit.dstOffsets[1] = {fit.x + static_cast<std::int32_t>(fit.width), fit.y + static_cast<std::int32_t>(fit.height), 1};
+        const VkFilter filter = fit.width >= internal.width ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
+        vkCmdBlitImage(cb, colour_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, images[index],
+                       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, filter);
+        image_barrier(cb, images[index], VK_IMAGE_ASPECT_COLOR_BIT,
+                      VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                      VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_NONE, 0,
+                      VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
         check(vkEndCommandBuffer(cb), "vkEndCommandBuffer");
 
         VkSemaphoreSubmitInfo wait{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
         wait.semaphore = image_available[frame];
-        wait.stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+        wait.stageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT; // first swapchain access is the clear/blit
         VkSemaphoreSubmitInfo signal{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
         signal.semaphore = render_finished[index];
         signal.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
@@ -680,20 +733,15 @@ struct VulkanRenderer::Impl {
         else check(presented, "vkQueuePresentKHR");
 
         if (capture) {
-            if (!capturing) throw std::runtime_error("Vulkan: swapchain does not support TRANSFER_SRC; capture unavailable");
             check(vkWaitForFences(device, 1, &in_flight[submitted_frame], VK_TRUE, UINT64_MAX), "vkWaitForFences(capture)");
             void* mapped = nullptr;
             check(vkMapMemory(device, readback.memory, 0, capture_bytes, 0, &mapped), "vkMapMemory(readback)");
-            capture->width = extent.width;
-            capture->height = extent.height;
+            capture->width = internal.width;
+            capture->height = internal.height;
             capture->rgba.resize(static_cast<std::size_t>(capture_bytes));
             std::memcpy(capture->rgba.data(), mapped, capture->rgba.size());
             vkUnmapMemory(device, readback.memory);
-            const bool bgra = colour_format == VK_FORMAT_B8G8R8A8_UNORM || colour_format == VK_FORMAT_B8G8R8A8_SRGB;
-            for (std::size_t i = 0; i < capture->rgba.size(); i += 4) {
-                if (bgra) std::swap(capture->rgba[i], capture->rgba[i + 2]);
-                capture->rgba[i + 3] = 255;
-            }
+            for (std::size_t i = 3; i < capture->rgba.size(); i += 4) capture->rgba[i] = 255; // render_format is RGBA
         }
         return presented == VK_SUCCESS || presented == VK_SUBOPTIMAL_KHR;
     }
@@ -712,6 +760,7 @@ struct VulkanRenderer::Impl {
                 if (in_flight[i]) vkDestroyFence(device, in_flight[i], nullptr);
             }
             if (command_pool) vkDestroyCommandPool(device, command_pool, nullptr);
+            destroy_render_targets();
             destroy_swapchain_resources();
             if (swapchain) vkDestroySwapchainKHR(device, swapchain, nullptr);
             vkDestroyDevice(device, nullptr);
@@ -732,8 +781,7 @@ VulkanRenderer::VulkanRenderer(NativeWindow window, std::uint32_t width, std::ui
     impl_->pick_device();
     impl_->create_frames();
     if (!impl_->create_swapchain()) impl_->swapchain_dirty = true;
-    // Pipelines depend only on the colour format, which is fixed per surface here.
-    if (impl_->colour_format == VK_FORMAT_UNDEFINED) impl_->colour_format = VK_FORMAT_B8G8R8A8_UNORM;
+    // Pipelines target the internal render format, independent of the swapchain.
     impl_->create_pipelines();
 }
 
@@ -755,6 +803,17 @@ void VulkanRenderer::wait_idle() { vkDeviceWaitIdle(impl_->device); }
 const std::string& VulkanRenderer::device_name() const { return impl_->device_name; }
 std::uint32_t VulkanRenderer::width() const { return impl_->extent.width; }
 std::uint32_t VulkanRenderer::height() const { return impl_->extent.height; }
+void VulkanRenderer::set_resolution(const RenderResolution& r) { impl_->options.resolution = r; }
+const RenderResolution& VulkanRenderer::resolution() const { return impl_->options.resolution; }
+Extent VulkanRenderer::render_extent() const {
+    if (impl_->render_size.width) return impl_->render_size;
+    const Extent output = impl_->extent.width ? Extent{impl_->extent.width, impl_->extent.height}
+                                              : Extent{impl_->requested_width, impl_->requested_height};
+    return internal_extent(impl_->options.resolution, output);
+}
+Rect VulkanRenderer::presented_rect() const {
+    return fit_preserving_aspect(render_extent(), {impl_->extent.width, impl_->extent.height});
+}
 std::uint64_t VulkanRenderer::validation_messages() const { return impl_->validation_count; }
 std::uint64_t VulkanRenderer::swapchain_recreations() const { return impl_->recreations; }
 

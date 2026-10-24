@@ -5,6 +5,7 @@
 #include "skate3/render/collision_mesh.hpp"
 #include "skate3/render/gizmos.hpp"
 #include "skate3/render/png_writer.hpp"
+#include "skate3/render/render_resolution.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -420,6 +421,42 @@ void test_png() {
     rejects([&] { write_png_rgba(std::filesystem::temp_directory_path() / "skate3_no_such_dir_xyz" / "a.png", px, 3, 3); }, "Unwritable path throws");
 }
 
+void test_render_resolution() {
+    using Mode = RenderResolution::Mode;
+    RenderResolution parity{};
+    require(parity.mode == Mode::parity_720p, "Default resolution policy is parity 720p");
+    for (Extent out : {Extent{640, 360}, Extent{1600, 900}, Extent{3840, 2160}, Extent{1280, 1024}}) {
+        const Extent e = internal_extent(parity, out);
+        require(e.width == 1280 && e.height == 720, "Parity renders at 1280x720 regardless of window");
+    }
+    const RenderResolution native{Mode::match_output, {}};
+    for (Extent out : {Extent{1920, 1080}, Extent{2560, 1440}, Extent{3840, 2160}, Extent{1280, 1024}}) {
+        const Extent e = internal_extent(native, out);
+        require(e.width == out.width && e.height == out.height, "Native mode renders every pass at output size (no upscale)");
+    }
+    const RenderResolution fixed{Mode::fixed, {2560, 1440}};
+    require(internal_extent(fixed, {1280, 720}).width == 2560, "Fixed mode renders at its own size");
+    require(internal_extent(parity, {0, 900}).width == 0 && internal_extent(native, {1600, 0}).height == 0,
+            "Zero-size output pauses rendering");
+
+    Rect r = fit_preserving_aspect({1280, 720}, {1280, 720});
+    require(r.x == 0 && r.y == 0 && r.width == 1280 && r.height == 720, "Same size presents 1:1");
+    r = fit_preserving_aspect({1280, 720}, {2560, 1440});
+    require(r.x == 0 && r.y == 0 && r.width == 2560 && r.height == 1440, "Exact 2x fills output");
+    r = fit_preserving_aspect({1280, 720}, {1280, 1024});
+    require(r.x == 0 && r.width == 1280 && r.height == 720 && r.y == 152, "Letterbox for taller output");
+    r = fit_preserving_aspect({1280, 720}, {2000, 720});
+    require(r.y == 0 && r.height == 720 && r.width == 1280 && r.x == 360, "Pillarbox for wider output");
+
+    const Rect p{0, 152, 1280, 720};
+    require(!output_to_internal(10.f, 100.f, p, {1280, 720}), "Click on letterbox bar maps to nothing");
+    auto px = output_to_internal(640.f, 152.f + 360.f, p, {1280, 720});
+    require(px && near(px->first, 640.f, 0.f) && near(px->second, 360.f, 0.f), "Centre click maps to internal centre");
+    px = output_to_internal(1000.f, 500.f, {0, 0, 2560, 1440}, {1280, 720});
+    require(px && near(px->first, 500.f, 0.f) && near(px->second, 250.f, 0.f), "Scaled presentation maps back to internal pixels");
+    require(std::string(mode_name(Mode::match_output)) == "native-output", "Mode names");
+}
+
 void test_university() {
     const std::filesystem::path path = SKATE3_PRIVATE_UNIVERSITY;
     if (!std::filesystem::exists(path)) {
@@ -450,6 +487,7 @@ int main() {
         test_collision_mesh(bytes);
         test_gizmos();
         test_png();
+        test_render_resolution();
         test_university();
         std::cout << "PASS " << checks << " rendering checks";
         if (skipped) std::cout << " (" << skipped << " optional group skipped)";
