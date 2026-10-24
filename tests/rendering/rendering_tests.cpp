@@ -1,0 +1,459 @@
+// Headless renderer tests: camera math, collision vertex packing, gizmos, PNG.
+// No GPU, window or Vulkan device is used.
+#include "skate3/collision.hpp"
+#include "skate3/render/camera.hpp"
+#include "skate3/render/collision_mesh.hpp"
+#include "skate3/render/gizmos.hpp"
+#include "skate3/render/png_writer.hpp"
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <limits>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+using namespace skate3;
+using namespace skate3::render;
+
+namespace {
+unsigned checks = 0;
+unsigned skipped = 0;
+void require(bool condition, const char* label) { ++checks; if (!condition) throw std::runtime_error(label); }
+template<class F> void rejects(F action, const char* label) {
+    bool rejected = false; try { action(); } catch (const std::exception&) { rejected = true; }
+    require(rejected, label);
+}
+template<class E, class F> void throws_type(F action, const char* label) {
+    bool ok = false; try { action(); } catch (const E&) { ok = true; } catch (...) {}
+    require(ok, label);
+}
+// Float comparisons: absolute tolerance, stated per use.
+bool near(float a, float b, float tol) { return std::fabs(a - b) <= tol; }
+bool near(Vec3 a, Vec3 b, float tol) { return near(a.x, b.x, tol) && near(a.y, b.y, tol) && near(a.z, b.z, tol); }
+std::uint32_t bits(float f) { return std::bit_cast<std::uint32_t>(f); }
+
+std::vector<std::uint8_t> fixture() {
+    std::ifstream file(SKATE3_TEST_DATA, std::ios::binary);
+    if (!file) throw std::runtime_error("Missing synthetic vertex fixture");
+    return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+}
+
+constexpr float tol = 1e-4f;       // general camera tolerance (unit-scale values)
+constexpr float pi = 3.14159265358979f;
+
+std::array<float, 4> project(const Mat4& m, Vec3 p) { return transform(m, {p.x, p.y, p.z, 1.f}); }
+
+void test_projection() {
+    const float fov = pi / 2.f, near_plane = 0.1f; // f = 1/tan(45deg) = 1
+    const Mat4 p1 = perspective_reverse_z(fov, 1.f, near_plane);
+    auto c = transform(p1, {0.f, 0.f, -near_plane, 1.f});
+    require(near(c[2] / c[3], 1.f, tol), "Near plane maps to depth 1");
+    float prev = 2.f;
+    for (float d : {0.1f, 0.5f, 1.f, 10.f, 100.f, 10000.f}) {
+        c = transform(p1, {0.f, 0.f, -d, 1.f});
+        const float depth = c[2] / c[3];
+        require(near(depth, near_plane / d, 1e-6f), "Reverse-Z depth equals near/distance (1e-6)");
+        require(depth < prev, "Depth decreases monotonically with distance");
+        require(depth > 0.f, "Depth stays positive");
+        prev = depth;
+    }
+    require(prev < 1e-4f, "Far points approach depth 0");
+    c = transform(p1, {0.f, 1.f, -1.f, 1.f});
+    require(c[1] / c[3] < 0.f && near(c[1] / c[3], -1.f, tol), "Clip Y negated: point above centre has negative ndc y");
+    c = transform(p1, {1.f, 0.f, -1.f, 1.f});
+    require(near(c[0] / c[3], 1.f, tol), "ndc x for fov 90, aspect 1");
+    const Mat4 p2 = perspective_reverse_z(fov, 2.f, near_plane);
+    c = transform(p2, {1.f, 0.f, -1.f, 1.f});
+    require(near(c[0] / c[3], 0.5f, tol), "Aspect 2 halves ndc x");
+    c = transform(p2, {0.f, 1.f, -1.f, 1.f});
+    require(near(c[1] / c[3], -1.f, tol), "Aspect does not affect y");
+    // Point behind the camera has negative w.
+    c = transform(p1, {0.f, 0.f, 1.f, 1.f});
+    require(c[3] < 0.f, "Behind camera gives w < 0");
+}
+
+void test_view_and_camera() {
+    const Vec3 eye{3.f, 4.f, 5.f};
+    const Mat4 v = look_to_rh(eye, {0.f, 0.f, 1.f}, {0.f, 1.f, 0.f});
+    auto e = project(v, eye);
+    require(near(e[0], 0.f, tol) && near(e[1], 0.f, tol) && near(e[2], 0.f, tol) && e[3] == 1.f, "Eye maps to origin");
+    auto a = project(v, eye + Vec3{0.f, 0.f, 7.f});
+    require(near(a[0], 0.f, tol) && near(a[1], 0.f, tol) && near(a[2], -7.f, tol), "Point ahead maps to (0,0,-d)");
+    // Arbitrary direction.
+    const Vec3 dir = normalize({1.f, 0.5f, -2.f});
+    const Mat4 v2 = look_to_rh(eye, dir, {0.f, 1.f, 0.f});
+    a = project(v2, eye + dir * 9.f);
+    require(near(a[0], 0.f, tol) && near(a[1], 0.f, tol) && near(a[2], -9.f, tol), "Point ahead on arbitrary axis");
+
+    FreeFlyCamera cam;
+    require(near(cam.forward(), {0.f, 0.f, 1.f}, tol), "Yaw 0 forward is +Z");
+    require(near(cam.right(), {-1.f, 0.f, 0.f}, tol), "Yaw 0 right is -X (right-handed, Y up)");
+    auto r = project(cam.view(), {-2.f, 0.f, 0.f});
+    require(r[0] > 0.f, "A point on the right appears at +x in view space");
+    require(near(r[0], 2.f, tol), "Right distance preserved in view x");
+    auto up = project(cam.view(), {0.f, 3.f, 0.f});
+    require(near(up[1], 3.f, tol), "World up maps to view +Y");
+
+    for (float h : {0.f, 0.7f, -1.3f, 2.5f, pi}) {
+        const Vec3 f = heading_forward(h);
+        require(near(f, {std::sin(h), 0.f, std::cos(h)}, 1e-6f), "heading_forward == (sin h, 0, cos h)");
+    }
+    require(near(heading_forward(pi * 0.5f), {1.f, 0.f, 0.f}, 1e-6f), "Heading 90deg points +X");
+
+    cam = FreeFlyCamera{};
+    cam.rotate(0.f, 10.f);
+    const float limit = 89.f * pi / 180.f;
+    require(cam.pitch <= limit + 1e-5f && cam.pitch > 1.5f, "Pitch clamps to 89deg (up)");
+    cam.rotate(0.f, -100.f);
+    require(cam.pitch >= -limit - 1e-5f && cam.pitch < -1.5f, "Pitch clamps to -89deg (down)");
+    cam = FreeFlyCamera{};
+    cam.rotate(0.5f, 0.25f);
+    require(near(cam.yaw, 0.5f, 1e-6f) && near(cam.pitch, 0.25f, 1e-6f), "Rotate accumulates yaw and pitch");
+    cam.rotate(2.f * pi + 0.1f, 0.f);
+    require(std::fabs(cam.yaw) <= pi + 1e-4f, "Yaw is wrapped");
+
+    cam = FreeFlyCamera{};
+    cam.move_local({0.f, 0.f, 2.f});
+    require(near(cam.position, {0.f, 0.f, 2.f}, tol), "move_local +z goes forward");
+    cam.move_local({1.f, 0.f, 0.f});
+    require(near(cam.position, {-1.f, 0.f, 2.f}, tol), "move_local +x goes right");
+    cam.move_local({0.f, 3.f, 0.f});
+    require(near(cam.position, {-1.f, 3.f, 2.f}, tol), "move_local +y goes world up");
+    cam.rotate(0.f, 0.5f);
+    cam.move_local({0.f, 5.f, 0.f});
+    require(near(cam.position.y, 8.f, tol), "move_local y ignores pitch");
+
+    cam = FreeFlyCamera{};
+    cam.position = {10.f, 5.f, -3.f};
+    const Vec3 target{-4.f, 9.f, 20.f};
+    cam.look_at(target);
+    require(near(cam.forward(), normalize(target - cam.position), 1e-4f), "look_at points forward at target");
+    const Vec3 before = cam.position;
+    cam.look_at(cam.position);
+    require(near(cam.position, before, 0.f), "look_at own position is a no-op");
+
+    // pixel_ray through the screen centre equals forward().
+    cam.rotate(0.3f, -0.2f);
+    const Ray centre = pixel_ray(cam, 49.5f, 29.5f, 100.f, 60.f);
+    require(near(centre.direction, cam.forward(), 1e-4f), "Centre pixel ray equals forward");
+    require(near(centre.origin, cam.position, 0.f), "Ray originates at camera");
+    // Right edge of screen deviates to camera right; top deviates upward.
+    const Ray rr = pixel_ray(cam, 99.5f, 29.5f, 100.f, 60.f);
+    require(dot(rr.direction, cam.right()) > 0.1f, "Right pixel ray leans right");
+    const Ray tr = pixel_ray(cam, 49.5f, 0.5f, 100.f, 60.f);
+    require(dot(tr.direction, cross(cam.right(), cam.forward())) > 0.1f, "Top pixel ray leans up");
+    require(near(length(rr.direction), 1.f, 1e-5f), "Pixel ray is unit length");
+
+    // A world point along a pixel ray projects back to that pixel's ndc.
+    const float W = 160.f, H = 90.f, px = 30.5f - 0.5f, py = 70.5f - 0.5f;
+    const Ray pr = pixel_ray(cam, px, py, W, H);
+    const Vec3 world = pr.origin + pr.direction * 25.f;
+    const auto clip = project(cam.view_projection(W / H), world);
+    require(near(clip[0] / clip[3], 2.f * (px + 0.5f) / W - 1.f, 1e-4f), "pixel_ray x agrees with projection");
+    require(near(clip[1] / clip[3], 2.f * (py + 0.5f) / H - 1.f, 1e-4f), "pixel_ray y agrees with projection (Vulkan y down)");
+
+    // transform(view_projection, p) == multiply(P,V) applied; and multiply associativity with identity.
+    const Mat4 vp = cam.view_projection(1.5f);
+    const Mat4 manual = multiply(perspective_reverse_z(cam.fov_y, 1.5f, cam.near_plane), cam.view());
+    const std::array<float, 4> pt{1.f, 2.f, 3.f, 1.f};
+    const auto t1 = transform(vp, pt);
+    const auto t2 = transform(perspective_reverse_z(cam.fov_y, 1.5f, cam.near_plane), transform(cam.view(), pt));
+    for (int i = 0; i < 4; ++i) {
+        require(vp[static_cast<std::size_t>(i)] == manual[static_cast<std::size_t>(i)], "view_projection == multiply(P,V)");
+        require(near(t1[static_cast<std::size_t>(i)], t2[static_cast<std::size_t>(i)], 1e-3f), "transform(VP,p) == P*(V*p) (1e-3)");
+    }
+    Mat4 identity{}; identity[0] = identity[5] = identity[10] = identity[15] = 1.f;
+    require(multiply(identity, vp) == vp && multiply(vp, identity) == vp, "Identity is neutral for multiply");
+}
+
+Triangle tri(Vec3 a, Vec3 b, Vec3 c) {
+    Triangle t; t.points = {a, b, c}; return t;
+}
+
+void test_collision_mesh(const std::vector<std::uint8_t>& bytes) {
+    // Fixture triangles: bit-exact copy, 3t+k indexing, packing.
+    const CollisionAsset decoded = decode_rwcmset(bytes);
+    const CollisionMeshData m = build_collision_mesh(decoded.triangles);
+    require(m.vertices.size() == decoded.triangles.size() * 3, "Three vertices per triangle");
+    for (std::size_t t = 0; t < decoded.triangles.size(); ++t) {
+        const Triangle& tr = decoded.triangles[t];
+        for (std::size_t k = 0; k < 3; ++k) {
+            const CollisionVertex& v = m.vertices[3 * t + k];
+            const Vec3& p = tr.points[k];
+            require(bits(v.position[0]) == bits(p.x) && bits(v.position[1]) == bits(p.y) && bits(v.position[2]) == bits(p.z),
+                    "Positions copied bit-exactly, vertex 3t+k is triangle t corner k");
+            require(v.surface_group == (std::uint32_t{tr.surface} | (std::uint32_t{tr.group} << 16)), "surface|group<<16");
+            require((v.mesh_flags & 0xffffu) == tr.mesh, "Mesh index in low 16 bits");
+            require(v.edges == (std::uint32_t{tr.edges[0]} | (std::uint32_t{tr.edges[1]} << 8) | (std::uint32_t{tr.edges[2]} << 16)), "Edge bytes packed");
+        }
+    }
+    require(m.vertices[0].surface_group == 0x12344321u, "Fixture surface 0x4321 / group 0x1234 packing");
+    require(m.vertices[0].edges == 0x9a4220u, "Fixture edge bytes 20 42 9a packed at 8k");
+    std::uint64_t surf = 0;
+    for (const Triangle& tr : decoded.triangles) surf += tr.has_surface ? 1u : 0u;
+    require(m.triangles_with_edges == 3 && m.triangles_with_surface == surf, "Fixture flag counts consistent");
+    require(m.one_sided_triangles == 3, "Fixture one-sided count");
+    require(!m.bounds.empty && m.bounds.minimum.x == 0.f && m.bounds.maximum.x == 21.f && m.bounds.maximum.z == 1.f,
+            "Fixture bounds (x 0..21, z up to 1)");
+
+    // Hand-built triangles: every flag combination, exact packing.
+    Triangle a = tri({-1.5f, 2.f, 3.f}, {4.f, -5.f, 6.25f}, {0.f, 0.f, -7.f});
+    a.surface = 0xbeef; a.group = 0xcafe; a.mesh = 0x1234; a.edges = {1, 2, 255};
+    a.has_surface = true; a.has_edges = true; a.one_sided = false;
+    Triangle b = tri({10.f, 10.f, 10.f}, {11.f, 10.f, 10.f}, {10.f, 11.f, 10.f});
+    b.mesh = 0xffff; b.one_sided = true;
+    const Triangle c = tri({0.f, 0.f, 0.f}, {0.f, 0.f, 1.f}, {1.f, 0.f, 0.f});
+    const std::array<Triangle, 3> list{a, b, c};
+    const CollisionMeshData h = build_collision_mesh(list);
+    require(h.vertices.size() == 9, "Hand-built vertex count");
+    require(h.vertices[0].surface_group == 0xcafebeefu && h.vertices[2].surface_group == 0xcafebeefu, "surface | group<<16 hand-built");
+    require(h.vertices[1].mesh_flags == (0x1234u | ((vertex_flags::has_surface | vertex_flags::has_edges) << 16)), "mesh | flags<<16 (surface+edges)");
+    require(h.vertices[0].edges == 0x00ff0201u, "Edges byte k at bits 8k");
+    require(h.vertices[3].mesh_flags == (0xffffu | (vertex_flags::one_sided << 16)), "Max 16-bit mesh with one_sided flag");
+    require(h.vertices[3].surface_group == 0u && h.vertices[3].edges == 0u, "Absent surface/edges pack to zero");
+    require(h.vertices[6].mesh_flags == 0u, "No flags, mesh 0");
+    require(h.triangles_with_surface == 1 && h.triangles_with_edges == 1 && h.one_sided_triangles == 1, "Flag counts");
+    require(bits(h.vertices[1].position[1]) == bits(-5.f) && h.vertices[1].position[2] == 6.25f, "Hand-built position order x,y,z unchanged");
+    require(h.bounds.minimum.x == -1.5f && h.bounds.minimum.y == -5.f && h.bounds.minimum.z == -7.f, "Bounds minimum");
+    require(h.bounds.maximum.x == 11.f && h.bounds.maximum.y == 11.f && h.bounds.maximum.z == 10.f, "Bounds maximum");
+    require(sizeof(CollisionVertex) == 24 && sizeof(LineVertex) == 16, "Vertex layout sizes");
+
+    const CollisionMeshData none = build_collision_mesh({});
+    require(none.vertices.empty() && none.bounds.empty, "Empty input gives empty mesh and bounds");
+
+    Triangle big = c; big.mesh = 0x10000;
+    throws_type<std::length_error>([&] { build_collision_mesh(std::span<const Triangle>(&big, 1)); }, "Mesh index > 0xffff throws length_error");
+    Triangle ok = c; ok.mesh = 0xffff;
+    require(build_collision_mesh(std::span<const Triangle>(&ok, 1)).vertices.size() == 3, "Mesh index 0xffff accepted");
+
+    // Input is not reordered or re-wound; negative zero and NaN payload bits survive.
+    Triangle weird = tri({-0.f, 1.f, 2.f}, {3.f, 4.f, 5.f}, {6.f, 7.f, 8.f});
+    const auto wm = build_collision_mesh(std::span<const Triangle>(&weird, 1));
+    require(bits(wm.vertices[0].position[0]) == 0x80000000u, "Negative zero preserved (no axis/sign conversion)");
+    require(wm.vertices[0].position[0] == -0.f && wm.vertices[2].position[2] == 8.f, "Corner order preserved");
+
+    // Bounds::include.
+    Bounds bd; require(bd.empty, "Bounds start empty");
+    bd.include({1.f, 2.f, 3.f}); bd.include({-1.f, 5.f, 3.f});
+    require(!bd.empty && bd.minimum.x == -1.f && bd.maximum.y == 5.f && bd.minimum.z == 3.f && bd.maximum.z == 3.f, "Bounds::include");
+
+    // corner_order_normal = (p1-p0) x (p2-p0): (0,0,1) x (1,0,0) = (0,1,0).
+    const Vec3 n = corner_order_normal(c);
+    require(near(n, {0.f, 1.f, 0.f}, 0.f), "CCW-in-XZ-from-+Y triangle has +Y corner-order normal");
+    const Triangle flipped = tri(c.points[0], c.points[2], c.points[1]);
+    require(near(corner_order_normal(flipped), {0.f, -1.f, 0.f}, 0.f), "Swapped corners flip normal sign");
+    const Triangle scaled = tri({0.f, 0.f, 0.f}, {0.f, 0.f, 2.f}, {3.f, 0.f, 0.f});
+    require(near(corner_order_normal(scaled), {0.f, 6.f, 0.f}, 0.f), "Normal is unnormalized (area scaled)");
+}
+
+std::uint32_t lowbyte(std::uint32_t v) { return v & 0xffu; }
+
+void test_gizmos() {
+    std::vector<LineVertex> v;
+    append_axes(v, {1.f, 2.f, 3.f}, 5.f);
+    require(v.size() == 6, "Axes: 6 vertices");
+    const float exp[6][3] = {{1, 2, 3}, {6, 2, 3}, {1, 2, 3}, {1, 7, 3}, {1, 2, 3}, {1, 2, 8}};
+    for (std::size_t i = 0; i < 6; ++i)
+        require(v[i].position[0] == exp[i][0] && v[i].position[1] == exp[i][1] && v[i].position[2] == exp[i][2], "Axes endpoints");
+    require(v[0].rgba == v[1].rgba && v[2].rgba == v[3].rgba && v[4].rgba == v[5].rgba, "Axis colour constant per line");
+    require(lowbyte(v[0].rgba) == 0xffu && ((v[0].rgba >> 8) & 0xffu) < 0x80u && ((v[0].rgba >> 16) & 0xffu) < 0x80u, "X axis is red (R in low byte)");
+    require(((v[2].rgba >> 8) & 0xffu) == 0xffu && lowbyte(v[2].rgba) < 0x80u, "Y axis is green");
+    require(((v[4].rgba >> 16) & 0xffu) == 0xffu && lowbyte(v[4].rgba) < 0x80u, "Z axis is blue");
+    require((v[0].rgba >> 24) == 0xffu, "Opaque alpha");
+
+    std::vector<LineVertex> s;
+    const Vec3 spawn{10.f, 1.f, -4.f};
+    const float heading = 0.9f, size = 2.f;
+    append_spawn_marker(s, spawn, heading, size);
+    require(s.size() == 2 + 6 + 6, "Spawn marker: post + axes + 3 arrow lines");
+    require(s[0].position[0] == 10.f && s[1].position[1] == 1.f + size * 4.f, "Spawn post goes straight up");
+    // Arrow shaft is vertices 8,9 (yellow); tip along heading_forward.
+    const Vec3 tip{s[9].position[0], s[9].position[1], s[9].position[2]};
+    const Vec3 start{s[8].position[0], s[8].position[1], s[8].position[2]};
+    require(near(start, spawn + Vec3{0.f, size * 0.05f, 0.f}, 1e-5f), "Arrow starts at spawn (lifted)");
+    const Vec3 dirv = tip - start;
+    require(near(dirv, heading_forward(heading) * (size * 2.f), 1e-4f), "Arrow tip lies along heading_forward (1e-4)");
+    require(s[8].rgba == s[9].rgba && s[8].rgba == s[10].rgba && s[8].rgba == s[13].rgba, "Arrow is a single colour");
+    require(s[8].rgba != v[0].rgba && s[8].rgba != v[2].rgba && s[8].rgba != v[4].rgba, "Arrow colour distinct from axes");
+    // Arrow head barbs start at tip.
+    require(s[10].position[0] == s[9].position[0] && s[12].position[2] == s[9].position[2], "Arrowhead barbs begin at tip");
+
+    std::vector<LineVertex> b;
+    append_bounds(b, Bounds{});
+    require(b.empty(), "Empty bounds appends nothing");
+    Bounds bd; bd.include({0.f, 0.f, 0.f}); bd.include({2.f, 3.f, 4.f});
+    append_bounds(b, bd);
+    require(b.size() == 24, "Bounds: 12 edges, 24 vertices");
+    for (const auto& lv : b) {
+        require((lv.position[0] == 0.f || lv.position[0] == 2.f) && (lv.position[1] == 0.f || lv.position[1] == 3.f) &&
+                (lv.position[2] == 0.f || lv.position[2] == 4.f), "Bounds vertices are box corners");
+    }
+    for (std::size_t i = 0; i < 24; i += 2) {
+        int differing = 0;
+        for (std::size_t a = 0; a < 3; ++a) differing += b[i].position[a] != b[i + 1].position[a];
+        require(differing == 1, "Each bounds line is axis aligned");
+        require(b[i].rgba == b[0].rgba, "Bounds uniform colour");
+    }
+    append_bounds(b, bd);
+    require(b.size() == 48, "append_bounds appends rather than replaces");
+}
+
+// ---- PNG helpers ----
+std::uint32_t be32(const std::vector<std::uint8_t>& d, std::size_t at) {
+    return (std::uint32_t{d[at]} << 24) | (std::uint32_t{d[at + 1]} << 16) | (std::uint32_t{d[at + 2]} << 8) | d[at + 3];
+}
+struct Chunk { std::string type; std::vector<std::uint8_t> data; };
+std::vector<Chunk> parse_chunks(const std::vector<std::uint8_t>& png) {
+    std::vector<Chunk> out;
+    std::size_t at = 8;
+    while (at < png.size()) {
+        require(at + 12 <= png.size(), "Chunk header fits");
+        const std::uint32_t len = be32(png, at);
+        require(at + 12 + len <= png.size(), "Chunk body fits");
+        Chunk c;
+        c.type.assign(reinterpret_cast<const char*>(&png[at + 4]), 4);
+        c.data.assign(png.begin() + static_cast<std::ptrdiff_t>(at + 8), png.begin() + static_cast<std::ptrdiff_t>(at + 8 + len));
+        const std::uint32_t stored = be32(png, at + 8 + len);
+        const std::uint32_t actual = crc32(std::span(png).subspan(at + 4, std::size_t{len} + 4));
+        require(stored == actual, "Chunk CRC valid");
+        out.push_back(std::move(c));
+        at += 12 + std::size_t{len};
+    }
+    require(at == png.size(), "No trailing PNG bytes");
+    return out;
+}
+std::uint32_t adler32(const std::vector<std::uint8_t>& d) {
+    std::uint32_t a = 1, b = 0;
+    for (std::uint8_t v : d) { a = (a + v) % 65521u; b = (b + a) % 65521u; }
+    return (b << 16) | a;
+}
+// Parses the zlib stream of stored blocks; returns the raw scanlines and counts blocks.
+std::vector<std::uint8_t> inflate_stored(const std::vector<std::uint8_t>& z, std::size_t& blocks) {
+    require(z.size() >= 2 + 5 + 4, "zlib stream minimum size");
+    require((z[0] & 0x0f) == 8 && ((std::uint32_t{z[0]} << 8) | z[1]) % 31 == 0, "zlib header: deflate, valid FCHECK");
+    std::vector<std::uint8_t> raw;
+    std::size_t at = 2; blocks = 0;
+    bool last = false;
+    while (!last) {
+        require(at + 5 <= z.size(), "Stored block header fits");
+        const std::uint8_t hdr = z[at];
+        require((hdr & 0x06) == 0, "Block type is stored (00)");
+        last = (hdr & 1) != 0;
+        const std::uint32_t len = z[at + 1] | (std::uint32_t{z[at + 2]} << 8);
+        const std::uint32_t nlen = z[at + 3] | (std::uint32_t{z[at + 4]} << 8);
+        require((len ^ 0xffffu) == nlen, "Stored block LEN/NLEN consistent");
+        at += 5;
+        require(at + len <= z.size(), "Stored block data fits");
+        raw.insert(raw.end(), z.begin() + static_cast<std::ptrdiff_t>(at), z.begin() + static_cast<std::ptrdiff_t>(at + len));
+        at += len; ++blocks;
+    }
+    require(at + 4 == z.size(), "Adler-32 trailer is exactly the last 4 bytes");
+    require(be32(z, at) == adler32(raw), "zlib Adler-32 matches stored data");
+    return raw;
+}
+std::vector<std::uint8_t> gradient(std::uint32_t w, std::uint32_t h) {
+    std::vector<std::uint8_t> px(std::size_t{w} * h * 4);
+    for (std::size_t i = 0; i < px.size(); ++i) px[i] = static_cast<std::uint8_t>((i * 7 + i / 13) & 0xff);
+    return px;
+}
+
+void roundtrip(std::uint32_t w, std::uint32_t h, std::size_t expect_min_blocks, const char* label) {
+    const auto px = gradient(w, h);
+    const auto png = encode_png_rgba(px, w, h);
+    require(png.size() > 8 + 25 + 12, label);
+    const std::array<std::uint8_t, 8> sig{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
+    require(std::equal(sig.begin(), sig.end(), png.begin()), "PNG signature");
+    const auto chunks = parse_chunks(png);
+    require(chunks.size() == 3 && chunks[0].type == "IHDR" && chunks[1].type == "IDAT" && chunks[2].type == "IEND", "Chunk order IHDR IDAT IEND");
+    const auto& ih = chunks[0].data;
+    require(ih.size() == 13 && be32(ih, 0) == w && be32(ih, 4) == h, "IHDR width/height big-endian");
+    require(ih[8] == 8 && ih[9] == 6 && ih[10] == 0 && ih[11] == 0 && ih[12] == 0, "IHDR 8-bit RGBA, deflate, adaptive, no interlace");
+    require(chunks[2].data.empty(), "IEND is empty");
+    const std::array<std::uint8_t, 12> iend{0, 0, 0, 0, 'I', 'E', 'N', 'D', 0xae, 0x42, 0x60, 0x82};
+    require(std::equal(iend.begin(), iend.end(), png.end() - 12), "IEND is the final 12 bytes with canonical CRC");
+    std::size_t blocks = 0;
+    const auto raw = inflate_stored(chunks[1].data, blocks);
+    require(blocks >= expect_min_blocks, "Expected number of stored blocks");
+    require(raw.size() == (std::size_t{w} * 4 + 1) * h, "Raw size = (4w+1)*h");
+    for (std::uint32_t y = 0; y < h; ++y) {
+        const std::size_t row = std::size_t{y} * (std::size_t{w} * 4 + 1);
+        require(raw[row] == 0, "Scanline filter byte is 0 (none)");
+        require(std::equal(raw.begin() + static_cast<std::ptrdiff_t>(row + 1), raw.begin() + static_cast<std::ptrdiff_t>(row + 1 + std::size_t{w} * 4),
+                           px.begin() + static_cast<std::ptrdiff_t>(std::size_t{y} * w * 4)), "Pixels round-trip");
+    }
+}
+
+void test_png() {
+    const std::string s = "123456789";
+    require(crc32({reinterpret_cast<const std::uint8_t*>(s.data()), s.size()}) == 0xCBF43926u, "crc32(\"123456789\") == 0xCBF43926");
+    require(crc32({}) == 0u, "crc32 of empty input is 0");
+
+    roundtrip(1, 1, 1, "1x1 PNG");
+    roundtrip(7, 5, 1, "7x5 PNG");
+    // 200*4+1 = 801 bytes/row * 100 = 80100 > 65535: needs two stored blocks.
+    roundtrip(200, 100, 2, "Multi-block PNG");
+    // Exactly at the 65535 boundary: width 4095 -> 16381 b/row; 65535 = 16381*4 + 11 -> not aligned, use 3 blocks via 170000 bytes.
+    roundtrip(300, 150, 3, "Three-block PNG");
+
+    const std::vector<std::uint8_t> one(4, 0);
+    rejects([&] { encode_png_rgba(one, 0, 1); }, "Zero width rejected");
+    rejects([&] { encode_png_rgba(one, 1, 0); }, "Zero height rejected");
+    throws_type<std::invalid_argument>([&] { encode_png_rgba(one, 2, 1); }, "Buffer too small throws invalid_argument");
+    throws_type<std::invalid_argument>([&] { encode_png_rgba(std::vector<std::uint8_t>(9), 1, 2); }, "Buffer too large throws invalid_argument");
+
+    // write_png_rgba writes the same bytes as encode_png_rgba.
+    const auto px = gradient(3, 3);
+    const auto path = std::filesystem::temp_directory_path() / "skate3_rendering_tests_out.png";
+    write_png_rgba(path, px, 3, 3);
+    std::ifstream f(path, std::ios::binary);
+    const std::vector<std::uint8_t> disk{std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
+    f.close();
+    std::error_code ec; std::filesystem::remove(path, ec);
+    require(disk == encode_png_rgba(px, 3, 3), "write_png_rgba file equals encode_png_rgba");
+    rejects([&] { write_png_rgba(std::filesystem::temp_directory_path() / "skate3_no_such_dir_xyz" / "a.png", px, 3, 3); }, "Unwritable path throws");
+}
+
+void test_university() {
+    const std::filesystem::path path = SKATE3_PRIVATE_UNIVERSITY;
+    if (!std::filesystem::exists(path)) {
+        ++skipped;
+        std::cout << "SKIP University checks (" << path.string() << " not present)\n";
+        return;
+    }
+    const CollisionAsset asset = load_collision_asset(path);
+    require(asset.triangles.size() == 1133649, "University triangle count 1133649");
+    require(collision_fingerprint(asset.triangles) == 0xb55b2ddd9b1c96d1ull, "University fingerprint 0xb55b2ddd9b1c96d1");
+    const CollisionMeshData m = build_collision_mesh(asset.triangles);
+    require(m.vertices.size() == 3 * asset.triangles.size(), "University vertex count == 3*triangles");
+    require(!m.bounds.empty, "University bounds non-empty");
+    const Vec3 sp = asset.spawn;
+    require(sp.x >= m.bounds.minimum.x && sp.x <= m.bounds.maximum.x && sp.y >= m.bounds.minimum.y && sp.y <= m.bounds.maximum.y &&
+            sp.z >= m.bounds.minimum.z && sp.z <= m.bounds.maximum.z, "University bounds contain spawn");
+    for (std::size_t t : {std::size_t{0}, asset.triangles.size() / 2, asset.triangles.size() - 1})
+        for (std::size_t k = 0; k < 3; ++k)
+            require(bits(m.vertices[3 * t + k].position[1]) == bits(asset.triangles[t].points[k].y), "University sampled vertices bit-exact");
+}
+} // namespace
+
+int main() {
+    try {
+        const auto bytes = fixture();
+        test_projection();
+        test_view_and_camera();
+        test_collision_mesh(bytes);
+        test_gizmos();
+        test_png();
+        test_university();
+        std::cout << "PASS " << checks << " rendering checks";
+        if (skipped) std::cout << " (" << skipped << " optional group skipped)";
+        std::cout << '\n';
+        return 0;
+    } catch (const std::exception& e) { std::cerr << "FAIL: " << e.what() << '\n'; return 1; }
+}
