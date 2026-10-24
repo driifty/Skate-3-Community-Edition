@@ -7,6 +7,24 @@ Initial target: Xbox Skate 3 with TU3, Easy. This project is not yet playable.
 - Fresh C++20 core, CMake/MSVC build, strict FP settings, 128 contract checks.
 - Added isolated native-body prefix and sleep-tail probes, with 596 synthetic
   checks and strict binary snapshot replay. These are not a complete body step.
+- Added quaternion prediction/normalization, native basis and inverse tensor
+  layout, then connected drag/caps/sleep/reaction clearing into a complete
+  rigid-body update candidate. See ROTATION.md. No full constraint pipeline or skater is
+  implemented, and the numerical backend is not hardware-verified.
+- Reused ReXGlue's existing estimate lookup-table algorithm with BSD notices.
+  Found an upstream fixture/table discrepancy; do not equate either to hardware.
+- Added the packed contact-iteration candidate and ordered single-pass host
+  interface; see CONTACTS.md. 112 checks include body-reaction consumption,
+  snapshot integrity, friction and ordering fixtures.
+- Differential comparison against unchanged Rust: 128 synthetic cases, 12,288
+  words. Explicit Rust arithmetic policy matches exactly; default candidate
+  differs only in 106 zero signs. Neither result is Xbox verification.
+- Added raw-to-compiled contact building, activation-gated inverse-mass/inertia
+  response, effective-mass grouping, targets and injectable reciprocal response.
+  See CONTACT_BUILD.md. 46 checks include full builder/solver/body linkage.
+- Expanded builder differential: 128 synthetic rotated-frame/coupled-inertia
+  cases, 8,960 compiled/mass/reciprocal words, all exact against unchanged Rust
+  under both tested policies. This remains reference agreement, not Xbox proof.
 - Original University static collision: 1,133,649 triangles in 301 meshes.
 - C++ and the offline Rust asset bridge agree on canonical decoded-data FNV-64
   `b55b2ddd9b1c96d1`. This is a port-consistency checksum, not a physics verdict.
@@ -72,7 +90,7 @@ Never publish these game artifacts or generated game code.
 ## Not recovered / not implemented
 
 Native input processing, animation/physical body coupling, exact simulation
-cadence, Easy parameters, complete body integration arithmetic, contact/constraint order,
+cadence, Easy parameters, console-verified body arithmetic, contact/constraint order,
 pushing, braking, carving, pops and landings remain work. Host strict FP is not
 Xenon math parity: FMA, rsqrt/reciprocal estimates, saturation, NaNs, denormals,
 and instruction order need explicit treatment and comparison fixtures.

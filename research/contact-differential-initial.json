@@ -1,0 +1,96 @@
+{
+  "origin": "synthetic differential; NOT Xbox verification",
+  "cases": 128,
+  "exact_cases": 54,
+  "words_compared": 12288,
+  "zero_sign_mismatches": 102,
+  "other_mismatches": 0,
+  "cpp_output_sha256": "b4a2eeba2075470e094a1683df5033981559829a1cc300a9dd8fb1cb5797aa14",
+  "rust_output_sha256": "79580ec0be954d188b8fa57954cb78335fe855ce0601b3fdaa8fbcf52c01c13b",
+  "first_mismatches": [
+    {
+      "case": 1,
+      "word": 20,
+      "cpp": "80000000",
+      "rust": "00000000",
+      "zero_sign_only": true
+    },
+    {
+      "case": 1,
+      "word": 23,
+      "cpp": "80000000",
+      "rust": "00000000",
+      "zero_sign_only": true
+    },
+    {
+      "case": 2,
+      "word": 20,
+      "cpp": "80000000",
+      "rust": "00000000",
+      "zero_sign_only": true
+    },
+    {
+      "case": 3,
+      "word": 23,
+      "cpp": "80000000",
+      "rust": "00000000",
+      "zero_sign_only": true
+    },
+    {
+      "case": 4,
+      "word": 20,
+      "cpp": "80000000",
+      "rust": "00000000",
+      "zero_sign_only": true
+    },
+    {
+      "case": 4,
+      "word": 23,
+      "cpp": "80000000",
+      "rust": "00000000",
+      "zero_sign_only": true
+    },
+    {
+      "case": 5,
+      "word": 23,
+      "cpp": "80000000",
+      "rust": "00000000",
+      "zero_sign_only": true
+    },
+    {
+      "case": 7,
+      "word": 23,
+      "cpp": "80000000",
+      "rust": "00000000",
+      "zero_sign_only": true
+    },
+    {
+      "case": 7,
+      "word": 92,
+      "cpp": "80000000",
+      "rust": "00000000",
+      "zero_sign_only": true
+    },
+    {
+      "case": 9,
+      "word": 20,
+      "cpp": "80000000",
+      "rust": "00000000",
+      "zero_sign_only": true
+    },
+    {
+      "case": 9,
+      "word": 23,
+      "cpp": "80000000",
+      "rust": "00000000",
+      "zero_sign_only": true
+    },
+    {
+      "case": 10,
+      "word": 23,
+      "cpp": "80000000",
+      "rust": "00000000",
+      "zero_sign_only": true
+    }
+  ]
+}
