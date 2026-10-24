@@ -48,17 +48,19 @@ not touched by anything here.
 
 ## Not implemented / next
 
-1. **Visual map geometry is NOT loaded yet.** Collision is a diagnostic view,
-   not a substitute. Per VISUAL_ASSETS.md §4, the next steps are:
-   - (a) a clean-room reader for the `.skate` v14 render sections, labelled as a
-     converted intermediate, for diagnostic comparison;
-   - (b) a native loader for the original BIG v3 → SFIL/RefPack → RX2 arenas
-     (meshes, materials by GUID, mip-0 textures with Xenon untiling).
-2. **Licence decision needed before importing third-party code.** The Rust
-   engine and its asset tools are GPL-3.0. The RX2/BIG parsers it vendors are
-   MIT. Skate3Recomp 2.0.2 has no licence file. The Skate 1 material has no
-   licence and contains original EA shaders. No code from any of these was
-   copied into `renderer/` or `viewer/`.
+1. **Basic visual map render: done, from the converted `.skate` intermediate**
+   (`assets/`). It gives textured geometry with lightmaps, alpha test and
+   blend, and basic albedo × lightmap shading; see VIEWER.md. It is a working
+   base, **not** the parity path.
+   Next for parity, per VISUAL_ASSETS.md §4b: a native loader for the original
+   BIG v3 → SFIL/RefPack → RX2 arenas (meshes, materials by GUID, BC textures
+   with Xenon untiling and the original mips), then the original Xenos
+   shaders translated through ReXGlue's BSD-3 translator.
+2. **Licence:** the project chose GPL-3.0. `assets/src/skate_map.cpp` and its
+   header are a port of the GPL-3.0 Rust reader and carry SPDX headers and
+   attribution. The zlib inflater is original code. A root `LICENSE` file has
+   not been added yet; that needs the repo owner's agreement. No Skate3Recomp
+   or Skate 1 code is used.
 3. Lighting/material reproduction needs independent analysis of the user's
    own TU3 shaders. No visual parity is claimed.
 4. Dynamic objects wait on agreement of the snapshot interface proposal.
@@ -67,6 +69,7 @@ not touched by anything here.
 
 | Dependency | Use | Licence | Scope |
 |---|---|---|---|
+| zlib inflater (`assets/src/zlib_inflate.cpp`) | `.skate` block decompression | original code in this repo | `skate3_assets` |
 | LunarG Vulkan SDK 1.3+ (headers, `vulkan-1` loader lib, `glslc`, validation layer) | GPU API, shader compile, debugging | Apache-2.0 / MIT components (see SDK) | `skate3_renderer` / `skate3_viewer` only |
 | Win32 API (Windows SDK) | Window, input | Windows SDK | `skate3_viewer` only |
 

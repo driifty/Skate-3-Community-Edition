@@ -1,6 +1,7 @@
 // skate3_viewer: diagnostic map/collision inspection tool.
 // Shows ORIGINAL decoded collision geometry read-only. It is not the visual map,
 // not Skate 3 UI and not gameplay; the camera is a free-fly debug camera.
+#include "skate3/assets/skate_map.hpp"
 #include "skate3/collision.hpp"
 #include "skate3/render/camera.hpp"
 #include "skate3/render/collision_mesh.hpp"
@@ -21,6 +22,7 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace skate3;
@@ -41,12 +43,21 @@ struct Options {
     ColourMode colour = ColourMode::shaded;
     WireMode wire = WireMode::off;
     RenderResolution resolution{}; // parity 1280x720 by default
+    MapView map_view = MapView::lit;
+    bool show_collision_with_map = false;
+    float exposure = 1.f;
 };
+const char* const map_view_names[] = {"lit(basic)", "albedo", "lightmap", "material"};
 
 void usage() {
     std::cout <<
         "skate3_viewer [DIAGNOSTIC] - original collision inspection, not the visual map or game UI\n"
-        "Usage: skate3_viewer [map.s3collision] [options]\n"
+        "Usage: skate3_viewer [map.s3collision | map.skate] [options]\n"
+        "  A .skate package adds the visual map (converted intermediate, basic shading);\n"
+        "  its embedded RWCM archive provides the original collision.\n"
+        "  --map-view NAME           lit|albedo|lightmap|material (visual map debug view)\n"
+        "  --with-collision          also draw collision over the visual map\n"
+        "  --exposure X              basic-lit lightmap scale (approximation, default 1)\n"
         "  --include-surfaceless     keep meshes the Rust bridge policy filters out\n"
         "  --mode NAME               shaded|surface|group|mesh|sidedness|edges\n"
         "  --wire NAME               off|overlay|only\n"
@@ -88,6 +99,13 @@ Options parse(int argc, char** argv) {
         else if (a == "--validation") o.validation = true;
         else if (a == "--no-vsync") o.vsync = false;
         else if (a == "--resize-test") o.resize_test = true;
+        else if (a == "--with-collision") o.show_collision_with_map = true;
+        else if (a == "--exposure") o.exposure = std::stof(next());
+        else if (a == "--map-view") {
+            const std::string v = next();
+            const char* const names[] = {"lit", "albedo", "lightmap", "material"};
+            o.map_view = parse_enum<MapView>(v, names);
+        }
         else if (a == "--mode") o.colour = parse_enum<ColourMode>(next(), colour_names);
         else if (a == "--wire") o.wire = parse_enum<WireMode>(next(), wire_names);
         else if (a == "--view") {
@@ -134,6 +152,7 @@ void print_controls() {
         "  I isolate picked surface/group/mesh (by colour mode) | O clear isolation\n"
         "  C collision on/off | G gizmos on/off | X gizmos x-ray | R spawn view | B overview\n"
         "  F2 render resolution: parity 1280x720 <-> native window size\n"
+        "  M visual map on/off | V map view lit/albedo/lightmap/material | [ ] basic exposure\n"
         "  P screenshot (internal render image, unscaled) | F1 help | Esc quit\n";
 }
 
@@ -160,7 +179,29 @@ int main(int argc, char** argv) {
         const auto load_start = std::chrono::steady_clock::now();
         DecodeOptions decode;
         decode.include_surfaceless_meshes = options.include_surfaceless;
-        const CollisionWorld world(load_collision_asset(options.collision, decode));
+        // A .skate package (converted intermediate) supplies visual geometry AND its
+        // embedded original RWCM collision archive; a .s3collision supplies collision only.
+        std::optional<assets::SkateMap> skate;
+        CollisionAsset collision_asset;
+        if (options.collision.extension() == ".skate") {
+            skate = assets::load_skate_map(options.collision);
+            const auto rwcm = std::find_if(skate->extensions.begin(), skate->extensions.end(), [](const auto& e) {
+                return std::string_view(e.tag.data(), 4) == "RWCM" && e.schema == 1;
+            });
+            if (rwcm == skate->extensions.end()) throw std::runtime_error("package has no RWCM collision archive");
+            collision_asset = decode_rwcmset(rwcm->payload, decode);
+            collision_asset.name = skate->name;
+            collision_asset.spawn = {skate->spawn[0], skate->spawn[1], skate->spawn[2]};
+            collision_asset.heading = skate->heading;
+            std::cout << "SKATE package v" << skate->version << " materials=" << skate->materials.size()
+                      << " textures=" << skate->textures.size() << " vertices=" << skate->geometry.vertices.size()
+                      << " triangles=" << skate->geometry.indices.size() / 3 << " parse_ms="
+                      << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - load_start).count()
+                      << " [CONVERTED INTERMEDIATE - not the parity asset path]\n";
+        } else {
+            collision_asset = load_collision_asset(options.collision, decode);
+        }
+        const CollisionWorld world(std::move(collision_asset));
         const CollisionAsset& asset = world.asset();
         const CollisionMeshData mesh = build_collision_mesh(asset.triangles);
 
@@ -189,10 +230,18 @@ int main(int argc, char** argv) {
         append_spawn_marker(lines, asset.spawn, asset.heading, 2.5f);
         append_bounds(lines, mesh.bounds);
 
-        viewer::Win32Window window(L"skate3_viewer [DIAGNOSTIC COLLISION VIEW - not game UI]", options.width, options.height);
+        viewer::Win32Window window(L"skate3_viewer [DIAGNOSTIC - not game UI]", options.width, options.height);
         VulkanRenderer renderer(window.native(), window.width(), window.height(), {options.validation, options.vsync, options.resolution});
         renderer.upload_collision(mesh.vertices);
         renderer.upload_lines(lines);
+        if (skate) {
+            const VisualMapData visual = build_visual_map(*skate);
+            const VisualMapStats s = renderer.upload_visual_map(visual, skate->textures);
+            std::cout << "VISUAL_MAP textures=" << s.textures << " materials=" << s.materials << " vertices=" << s.vertices
+                      << " opaque_triangles=" << s.opaque_triangles << " blend_triangles=" << s.blend_triangles
+                      << " texture_gpu_mb=" << s.texture_bytes / (1024 * 1024) << '\n';
+            skate.reset(); // CPU copies are no longer needed once uploaded
+        }
         std::cout << "device=" << renderer.device_name() << " vertex_bytes=" << mesh.vertices.size() * sizeof(CollisionVertex)
                   << " load_upload_ms="
                   << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - load_start).count()
@@ -211,6 +260,11 @@ int main(int argc, char** argv) {
         FrameParams params;
         params.colour = options.colour;
         params.wire = options.wire;
+        const bool has_map = renderer.has_visual_map();
+        params.show_collision = !has_map || options.show_collision_with_map;
+        params.map_view = options.map_view;
+        params.exposure = options.exposure;
+        if (has_map) params.clear_colour = {0.45f, 0.6f, 0.78f}; // flat placeholder, not the original sky
         float base_speed = 10.f; // authored units per second (presentation only)
         std::uint64_t presented = 0, fps_frames = 0;
         auto last = std::chrono::steady_clock::now(), fps_start = last;
@@ -233,6 +287,10 @@ int main(int argc, char** argv) {
             if (window.key_pressed('R')) view_spawn(camera, asset);
             if (window.key_pressed('B')) view_overview(camera, mesh.bounds);
             if (window.key_pressed('O')) params.filter = FilterKind::none;
+            if (window.key_pressed('M')) params.show_map = !params.show_map;
+            if (window.key_pressed('V')) params.map_view = static_cast<MapView>((static_cast<int>(params.map_view) + 1) % 4);
+            if (window.key_pressed(VK_OEM_4)) params.exposure = std::max(0.25f, params.exposure - 0.25f); // [
+            if (window.key_pressed(VK_OEM_6)) params.exposure = std::min(8.f, params.exposure + 0.25f);   // ]
             if (window.key_pressed(VK_F2)) {
                 RenderResolution r = renderer.resolution();
                 r.mode = r.mode == RenderResolution::Mode::parity_720p ? RenderResolution::Mode::match_output
@@ -342,9 +400,11 @@ int main(int argc, char** argv) {
                 fps_start = now;
                 char title[512];
                 std::snprintf(title, sizeof title,
-                              "skate3_viewer [DIAGNOSTIC COLLISION VIEW - not game UI] | render %ux%u %s | %s | "
-                              "wire %s | filter %s | pos %.2f, %.2f, %.2f | speed %.1f | %.0f fps",
-                              internal.width, internal.height, mode_name(renderer.resolution().mode), colour_names[static_cast<int>(params.colour)], wire_names[static_cast<int>(params.wire)],
+                              "skate3_viewer [DIAGNOSTIC - not game UI] | render %ux%u %s | map %s x%.2f | "
+                              "collision %s | wire %s | filter %s | pos %.2f, %.2f, %.2f | speed %.1f | %.0f fps",
+                              internal.width, internal.height, mode_name(renderer.resolution().mode),
+                              has_map && params.show_map ? map_view_names[static_cast<int>(params.map_view)] : "off",
+                              params.exposure, params.show_collision ? colour_names[static_cast<int>(params.colour)] : "off", wire_names[static_cast<int>(params.wire)],
                               filter_names[static_cast<int>(params.filter)], camera.position.x, camera.position.y,
                               camera.position.z, base_speed, fps);
                 window.set_title(widen(title));

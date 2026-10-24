@@ -62,7 +62,8 @@ gitignored.
 ## Running
 
 ```
-build-viewer\Release\skate3_viewer.exe                          # private/University.s3collision
+build-viewer\Release\skate3_viewer.exe private\University.skate               # textured map + collision
+build-viewer\Release\skate3_viewer.exe                                         # private/University.s3collision
 build-viewer\Release\skate3_viewer.exe path\to\map.s3collision --mode surface --wire overlay
 build-viewer\Release\skate3_viewer.exe --view overview --size 1280,720
 ```
@@ -70,11 +71,36 @@ build-viewer\Release\skate3_viewer.exe --view overview --size 1280,720
 The default map path is `private/University.s3collision`, relative to the
 current directory.
 
+### Visual map from a `.skate` package (basic render)
+
+Pass any installed Rust-engine map, for example
+`<install>\data\installations\<id>\maps\University.skate`. You can copy it to
+`private\University.skate` (git-ignored; never commit or share it).
+
+- **Visual geometry and textures** come from the package. It is a *converted
+  intermediate* made by the Rust setup pipeline: positions, UVs, indices,
+  lightmaps and mip-0 texels are original; normals may be averaged, mips are
+  regenerated with a box filter, and alpha classes are inferred.
+- **Collision** comes from the package's embedded original RWCM archive and
+  decodes to the same fingerprint as the bridge export (`b55b2ddd9b1c96d1`
+  for University). No Rust tools are needed for this path.
+- **Shading is a BASIC APPROXIMATION:** albedo × lightmap × exposure, with an
+  alpha test or blend and a flat blue background. Not handled yet: normal
+  maps, specular, reflections, fog, sky, tone curve, original shader
+  families, cull modes and sorting of blended triangles. It is enough to see
+  and navigate the map, and makes no parity claim.
+- University: about 1.5 s to parse and 4 s to be ready, 1.65 M triangles,
+  2,046 textures, about 1 GB of GPU texture memory (uncompressed RGBA8 +
+  mips).
+
 ### Command-line options
 
 | Option | Meaning |
 | --- | --- |
-| `[map.s3collision]` | Positional collision file to load. |
+| `[map.s3collision \| map.skate]` | Collision file, or a `.skate` package (visual map plus embedded collision). |
+| `--map-view NAME` | Visual map view: `lit` (basic albedo × lightmap), `albedo`, `lightmap`, `material`. |
+| `--exposure X` | Lightmap scale for the basic `lit` view (default 1; approximation). |
+| `--with-collision` | Also draw collision over the visual map (hidden by default when a map is loaded). |
 | `--include-surfaceless` | Keep meshes the Rust bridge policy filters out (audit use). |
 | `--mode NAME` | Initial colour mode: `shaded surface group mesh sidedness edges`. |
 | `--wire NAME` | `off`, `overlay` or `only`. |
@@ -103,6 +129,8 @@ Debug camera only (not player movement):
 - C: collision on/off. G: gizmos on/off. X: gizmos x-ray (draw on top).
 - R: spawn view. B: overview. P: screenshot of the internal image (`viewer-capture-N.png` in the current directory). F1: help. Esc: quit.
 - F2: toggle render resolution between parity 1280x720 and native window size.
+- M: visual map on/off. V: cycle the map view (lit/albedo/lightmap/material). `[` / `]`: basic exposure.
+  C: collision on/off (picking always uses the original collision).
 
 ## Render resolution
 

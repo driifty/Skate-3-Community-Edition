@@ -3,6 +3,7 @@
 #include "skate3/render/collision_mesh.hpp"
 #include "skate3/render/gizmos.hpp"
 #include "skate3/render/render_resolution.hpp"
+#include "skate3/render/visual_map.hpp"
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -22,6 +23,8 @@ struct NativeWindow {
 enum class ColourMode : std::uint32_t { shaded, surface, group, mesh, sidedness, edges };
 enum class WireMode : std::uint32_t { off, overlay, only };
 enum class FilterKind : std::uint32_t { none, surface, group, mesh };
+// Visual map debug views. `lit` is a BASIC approximation (albedo x lightmap x exposure).
+enum class MapView : std::uint32_t { lit, albedo, lightmap, material };
 inline constexpr std::uint32_t no_pick = 0xffffffffu;
 
 struct FrameParams {
@@ -33,6 +36,16 @@ struct FrameParams {
     FilterKind filter = FilterKind::none;
     std::uint32_t filter_value{};
     bool show_collision = true, show_gizmos = true, gizmos_on_top = true;
+    bool show_map = true;
+    MapView map_view = MapView::lit;
+    float exposure = 1.f;                              // basic-lit lightmap scale (approximation)
+    std::array<float, 3> clear_colour{0.075f, 0.08f, 0.095f}; // diagnostic background, not the sky
+};
+
+struct VisualMapStats {
+    std::uint32_t textures{}, materials{};
+    std::uint64_t vertices{}, opaque_triangles{}, blend_triangles{};
+    std::uint64_t texture_bytes{}; // GPU bytes incl. generated mips
 };
 
 struct Capture {
@@ -54,6 +67,11 @@ public:
 
     void upload_collision(std::span<const CollisionVertex>);
     void upload_lines(std::span<const LineVertex>);
+    // Uploads visual map geometry, materials and RGBA8 mip-0 textures; mips are
+    // generated on the GPU with a box filter (approximation: original mips are
+    // not in the .skate intermediate). Texture ids are one-based; slot 0 = white.
+    VisualMapStats upload_visual_map(const VisualMapData&, std::span<const assets::SkateTexture>);
+    bool has_visual_map() const;
     // Marks the swapchain for recreation; zero size pauses drawing (minimised).
     void resize(std::uint32_t width, std::uint32_t height);
     // Takes effect on the next frame; render targets are rebuilt as needed.

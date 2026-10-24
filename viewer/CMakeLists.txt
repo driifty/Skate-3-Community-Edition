@@ -18,6 +18,7 @@ if(NOT TARGET skate3_core)
   add_subdirectory("${SKATE3_REPO_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/skate3_core")
 endif()
 
+add_subdirectory("${SKATE3_REPO_ROOT}/assets" "${CMAKE_CURRENT_BINARY_DIR}/assets")
 add_subdirectory("${SKATE3_REPO_ROOT}/renderer" "${CMAKE_CURRENT_BINARY_DIR}/renderer")
 
 # Console subsystem on purpose: load/pick diagnostics are printed to stdout.
