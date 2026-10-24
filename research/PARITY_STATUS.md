@@ -31,9 +31,25 @@ Initial target: Xbox Skate 3 with TU3, Easy. This project is not yet playable.
   arithmetic policy: 2,048 synthetic cases and 8,192 original University
   triangles (491,520 words). The default candidate flips one synthetic
   boundary decision.
-- Recovered that face tolerances `82FD55F4/82FD55F8` are runtime globals and
-  that `8275D610` overwrites the latter. The `830BDD40` threshold is 0 in the
-  post-loader image and 34000000 after CRT init. Rust hard-codes these values.
+- Recovered that face tolerances `82FD55F4/82FD55F8` are runtime globals.
+  `8275D610` overwrites the latter from Attribulator `physics/default` at
+  layout +0x20; the field name is unresolved. A whole-image store scan found
+  no other writers. The `830BDD40` threshold is 0 in the post-loader image and
+  34000000 after CRT init. Rust hard-codes these values.
+- IDA 9.5 cross-checked the feature listings. Every IDA/ReXGlue disagreement
+  is IDA's VMX128 VA+32 misdecode, vmaddfp field-order printing, an alias or
+  padding (TRIANGLE_FEATURES.md).
+- Added the physics/world pair query `8277B720`, with the sphere/triangle SAT,
+  maximum features and prism paths (WORLD_QUERY.md). 119 checks. Unchanged
+  Rust is exact under the Rust policy: 2,048 synthetic and 8,192 University
+  cases (1,044,480 words). The default candidate has 1 University accept flip.
+  Dispatch, retention and builder conversion are not done.
+- Native Windows/MSVC 19.44 (`/W4 /WX /fp:strict`): 7/7 ctest suites in
+  Release and Debug, and the University survey is unchanged. The contact
+  differentials reproduce Linux byte-for-byte. The feature differentials are
+  exact under the Rust policy, but their probe-normal inputs differ from Linux
+  (`std::cos`/`std::sin` in the generator). The Vulkan viewer was not built:
+  no Vulkan SDK on that machine.
 - Original University static collision: 1,133,649 triangles in 301 meshes.
 - C++ and the offline Rust asset bridge agree on canonical decoded-data FNV-64
   `b55b2ddd9b1c96d1`. This is a port-consistency checksum, not a physics verdict.

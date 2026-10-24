@@ -1,0 +1,20 @@
+{
+  "origin": "synthetic differential; NOT Xbox verification",
+  "scope": "build",
+  "cases": 128,
+  "exact_cases": 128,
+  "words_compared": 8960,
+  "zero_sign_mismatches": 0,
+  "other_mismatches": 0,
+  "cpp_output_sha256": "34c32a10702250bda4749c36a23722031a929387b99a508364636c629b06127d",
+  "rust_output_sha256": "34c32a10702250bda4749c36a23722031a929387b99a508364636c629b06127d",
+  "first_mismatches": [],
+  "input_sha256": "572c650b64e9ccf93eac72ecfc68d0e088a2abaa23d6a4091bc8979340a33f41",
+  "reference_sources": [],
+  "environment": {
+    "platform": "Windows 11 x64",
+    "compiler": "MSVC 19.44.35229 (VS 2022 Build Tools), /W4 /WX /fp:strict, Release",
+    "rustc": "1.99.1 (58cf8f9c3 2026-10-13)",
+    "date": "2026-10-24"
+  }
+}

@@ -1,5 +1,6 @@
 #include "skate3/triangle_feature.hpp"
 #include "skate3/rotation_probe.hpp"
+#include "feature_vmx.hpp"
 #include <bit>
 #include <cmath>
 #include <stdexcept>
@@ -9,13 +10,7 @@
 // multiply/multiply/addend order), cross-checked against the same image bytes.
 namespace skate3::research {
 namespace {
-using V = VectorWords;
-float f(std::uint32_t w) { return std::bit_cast<float>(w); }
-std::uint32_t u(float x) { return std::bit_cast<std::uint32_t>(x); }
-std::uint32_t flip(std::uint32_t w) { return w ^ 0x80000000u; }
-V negate(const V& v) { return {flip(v[0]), flip(v[1]), flip(v[2]), flip(v[3])}; }
-V splat(std::uint32_t w) { return {w, w, w, w}; }
-constexpr std::uint32_t one = 0x3F800000, half = 0x3F000000, zero = 0;
+using namespace vmx;
 constexpr std::uint32_t classify_threshold = 0x3D4CCCCD;   // .rdata 8212BF7C
 constexpr std::uint32_t disabled_cosine_high = 0x3F7851EC;  // .rdata 8208F68C
 constexpr std::uint32_t cosine_low = 0x3A83126F;            // .rdata 82063A48
@@ -29,47 +24,6 @@ void validate(const FeatureOps& o) {
         !o.equal || !o.scalar.add || !o.scalar.multiply || !o.scalar_divide)
         throw std::invalid_argument("Incomplete triangle-feature numerical backend");
 }
-
-struct Ops {
-    FeatureOps o;
-    std::uint32_t add(std::uint32_t a, std::uint32_t b) const { return u(o.vector.add(f(a), f(b))); }
-    std::uint32_t sub(std::uint32_t a, std::uint32_t b) const { return add(a, flip(b)); } // vsubfp
-    std::uint32_t mul(std::uint32_t a, std::uint32_t b) const { return u(o.vector.multiply(f(a), f(b))); }
-    std::uint32_t madd(std::uint32_t a, std::uint32_t b, std::uint32_t c) const { return u(o.vector.fused_multiply_add(f(a), f(b), f(c))); }
-    std::uint32_t nmsub(std::uint32_t a, std::uint32_t b, std::uint32_t c) const { return u(o.negative_multiply_subtract(f(a), f(b), f(c))); }
-    bool gt(std::uint32_t a, std::uint32_t b) const { return o.greater(f(a), f(b)); }
-    bool ge(std::uint32_t a, std::uint32_t b) const { return o.greater_equal(f(a), f(b)); }
-    bool eq(std::uint32_t a, std::uint32_t b) const { return o.equal(f(a), f(b)); }
-    std::uint32_t dot(const V& a, const V& b) const { return o.dot3(a, b); }
-    V vsub(const V& a, const V& b) const { return {sub(a[0],b[0]), sub(a[1],b[1]), sub(a[2],b[2]), sub(a[3],b[3])}; }
-    V vmul(const V& a, const V& b) const { return {mul(a[0],b[0]), mul(a[1],b[1]), mul(a[2],b[2]), mul(a[3],b[3])}; }
-    V vmadd(const V& a, const V& b, const V& c) const {
-        return {madd(a[0],b[0],c[0]), madd(a[1],b[1],c[1]), madd(a[2],b[2],c[2]), madd(a[3],b[3],c[3])};
-    }
-    static V yzx(const V& v) { return {v[1], v[2], v[0], v[3]}; } // vpermwi128 99
-    // t = a*b.yzx; r = vnmsub(a.yzx, b, t); result = r.yzx  ==  a x b
-    V cross(const V& a, const V& b) const {
-        const V t = vmul(a, yzx(b)), ay = yzx(a);
-        const V r = {nmsub(ay[0],b[0],t[0]), nmsub(ay[1],b[1],t[1]), nmsub(ay[2],b[2],t[2]), nmsub(ay[3],b[3],t[3])};
-        return yzx(r);
-    }
-    // e' = vmadd(e*0.5, vnmsub(x, e*e, 1), e), repeated `steps` times.
-    std::uint32_t rsqrt(std::uint32_t x, unsigned steps) const {
-        std::uint32_t e = o.reciprocal_sqrt_estimate(x);
-        for (unsigned i = 0; i < steps; ++i) {
-            const auto squared = mul(e, e), halved = mul(e, half);
-            e = madd(halved, nmsub(x, squared, one), e);
-        }
-        return e;
-    }
-    // r' = vmadd(r, vnmsub(r, x, 1), r), twice (82ADE680..82ADE6E4).
-    std::uint32_t reciprocal2(std::uint32_t x) const {
-        std::uint32_t r = o.reciprocal_estimate(x);
-        for (unsigned i = 0; i < 2; ++i) r = madd(r, nmsub(r, x, one), r);
-        return r;
-    }
-    V scaled(const V& v, std::uint32_t s) const { return vmul(v, splat(s)); }
-};
 
 // 82AD2BF0. Reverse rewrites B, otherwise A; the normal receives +/-direction.
 void bend(const Ops& op, V& normal, std::span<ContactPairWords> pairs, const V& direction, bool reverse) {
