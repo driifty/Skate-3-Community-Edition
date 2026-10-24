@@ -9,7 +9,7 @@ not touched by anything here.
 | [COORDINATES.md](COORDINATES.md) | Authored → view → clip conventions and evidence |
 | [VISUAL_ASSETS.md](VISUAL_ASSETS.md) | Research: original visual map chain, `.skate`, licences, plan |
 | [RENDER_SNAPSHOT_INTERFACE.md](RENDER_SNAPSHOT_INTERFACE.md) | **Proposal** for dynamic-object transforms (not implemented) |
-| [ROOT_INTEGRATION.patch](ROOT_INTEGRATION.patch) | **Proposed**, unapplied, opt-in root CMake hook |
+| [ROOT_INTEGRATION.patch](ROOT_INTEGRATION.patch) | Opt-in root CMake hook (`SKATE3_BUILD_VIEWER`, default OFF). **Applied** to the root `CMakeLists.txt`; kept for reference |
 
 ## Implemented (milestone 1: diagnostic collision viewer)
 

@@ -33,6 +33,19 @@ Add `-DVulkan_ROOT="C:/VulkanSDK/<version>"` to the configure step if
 `VULKAN_SDK` is not set. Use a different build directory when switching
 generators.
 
+**From the root project (one build with physics and the viewer).** The root
+`CMakeLists.txt` has an opt-in switch, off by default, so physics-only builds
+need no Vulkan SDK:
+
+```
+cmake -S . -B build -G "Visual Studio 18 2026" -A x64 -DSKATE3_BUILD_VIEWER=ON
+cmake --build build --config Release
+ctest --test-dir build -C Release
+```
+
+The viewer lands in `build/viewer/Release/skate3_viewer.exe`. With the switch
+on, `ctest` runs the collision, physics, rendering and asset tests.
+
 ## Tests (headless)
 
 ```
