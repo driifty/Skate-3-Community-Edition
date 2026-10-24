@@ -740,7 +740,8 @@ struct VulkanRenderer::Impl {
             slots > limits.maxDescriptorSetSampledImages)
             throw std::runtime_error("Vulkan: too many map textures for one descriptor array on this device");
         for (const VisualMaterial& m : data.materials)
-            if (m.albedo >= slots || m.lightmap >= slots) throw std::runtime_error("Vulkan: material references a missing texture");
+            if (m.albedo >= slots || m.lightmap >= slots || m.decal >= slots || m.normal >= slots || m.specular >= slots)
+                throw std::runtime_error("Vulkan: material references a missing texture");
 
         VisualMapStats stats;
         stats.textures = static_cast<std::uint32_t>(source.size());
@@ -811,7 +812,8 @@ struct VulkanRenderer::Impl {
             {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(assets::SkateVertex, position)},
             {1, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(assets::SkateVertex, uv)},
             {2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(assets::SkateVertex, lightmap_uv)},
-            {3, 0, VK_FORMAT_R32_UINT, offsetof(assets::SkateVertex, material)}};
+            {3, 0, VK_FORMAT_R32_UINT, offsetof(assets::SkateVertex, material)},
+            {4, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(assets::SkateVertex, decal_uv)}};
         // Culling stays off: original per-material cull modes are not recovered.
         map_opaque_pipeline = make_pipeline(map_vert_spv, map_frag_spv, mb, ma, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
                                             true, false, map_layout, false);

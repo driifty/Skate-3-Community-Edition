@@ -47,7 +47,7 @@ struct Options {
     bool show_collision_with_map = false;
     float exposure = 1.f;
 };
-const char* const map_view_names[] = {"lit(basic)", "albedo", "lightmap", "material"};
+const char* const map_view_names[] = {"lit(basic)", "albedo", "lightmap", "material", "decal"};
 
 void usage() {
     std::cout <<
@@ -55,7 +55,7 @@ void usage() {
         "Usage: skate3_viewer [map.s3collision | map.skate] [options]\n"
         "  A .skate package adds the visual map (converted intermediate, basic shading);\n"
         "  its embedded RWCM archive provides the original collision.\n"
-        "  --map-view NAME           lit|albedo|lightmap|material (visual map debug view)\n"
+        "  --map-view NAME           lit|albedo|lightmap|material|decal (visual map debug view)\n"
         "  --with-collision          also draw collision over the visual map\n"
         "  --exposure X              basic-lit lightmap scale (approximation, default 1)\n"
         "  --include-surfaceless     keep meshes the Rust bridge policy filters out\n"
@@ -103,7 +103,7 @@ Options parse(int argc, char** argv) {
         else if (a == "--exposure") o.exposure = std::stof(next());
         else if (a == "--map-view") {
             const std::string v = next();
-            const char* const names[] = {"lit", "albedo", "lightmap", "material"};
+            const char* const names[] = {"lit", "albedo", "lightmap", "material", "decal"};
             o.map_view = parse_enum<MapView>(v, names);
         }
         else if (a == "--mode") o.colour = parse_enum<ColourMode>(next(), colour_names);
@@ -152,7 +152,7 @@ void print_controls() {
         "  I isolate picked surface/group/mesh (by colour mode) | O clear isolation\n"
         "  C collision on/off | G gizmos on/off | X gizmos x-ray | R spawn view | B overview\n"
         "  F2 render resolution: parity 1280x720 <-> native window size\n"
-        "  M visual map on/off | V map view lit/albedo/lightmap/material | [ ] basic exposure\n"
+        "  M visual map on/off | V map view lit/albedo/lightmap/material/decal | [ ] basic exposure\n"
         "  P screenshot (internal render image, unscaled) | F1 help | Esc quit\n";
 }
 
@@ -288,7 +288,7 @@ int main(int argc, char** argv) {
             if (window.key_pressed('B')) view_overview(camera, mesh.bounds);
             if (window.key_pressed('O')) params.filter = FilterKind::none;
             if (window.key_pressed('M')) params.show_map = !params.show_map;
-            if (window.key_pressed('V')) params.map_view = static_cast<MapView>((static_cast<int>(params.map_view) + 1) % 4);
+            if (window.key_pressed('V')) params.map_view = static_cast<MapView>((static_cast<int>(params.map_view) + 1) % 5);
             if (window.key_pressed(VK_OEM_4)) params.exposure = std::max(0.25f, params.exposure - 0.25f); // [
             if (window.key_pressed(VK_OEM_6)) params.exposure = std::min(8.f, params.exposure + 0.25f);   // ]
             if (window.key_pressed(VK_F2)) {

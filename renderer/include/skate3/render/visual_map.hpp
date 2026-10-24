@@ -17,8 +17,18 @@ struct VisualMaterial {
     std::uint32_t lightmap{};    // "indirect" slot, sampled with abs(lightmap_uv)
     std::uint32_t alpha_mode{};  // 0 opaque, 1 alpha test, 2 alpha blend
     float alpha_cutoff = 0.5f;
+    // From the retail block's original role bindings (0 = absent).
+    std::uint32_t decal{};       // sampled with the vertex decal UV set
+    std::uint32_t normal{};
+    std::uint32_t specular{};
+    std::uint32_t flags{};       // VisualMaterialFlags
 };
-static_assert(sizeof(VisualMaterial) == 16);
+static_assert(sizeof(VisualMaterial) == 32);
+
+namespace visual_material_flags {
+inline constexpr std::uint32_t decal_clamp = 1u << 0;   // INFERRED by the Rust writer (non-tileable decals)
+inline constexpr std::uint32_t decal_shader = 1u << 1;  // Attribulator name starts with "environment.decal"
+} // namespace visual_material_flags
 
 struct VisualMapData {
     std::span<const assets::SkateVertex> vertices; // borrowed from the SkateMap

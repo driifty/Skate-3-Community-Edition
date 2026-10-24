@@ -24,7 +24,7 @@ enum class ColourMode : std::uint32_t { shaded, surface, group, mesh, sidedness,
 enum class WireMode : std::uint32_t { off, overlay, only };
 enum class FilterKind : std::uint32_t { none, surface, group, mesh };
 // Visual map debug views. `lit` is a BASIC approximation (albedo x lightmap x exposure).
-enum class MapView : std::uint32_t { lit, albedo, lightmap, material };
+enum class MapView : std::uint32_t { lit, albedo, lightmap, material, decal };
 inline constexpr std::uint32_t no_pick = 0xffffffffu;
 
 struct FrameParams {
