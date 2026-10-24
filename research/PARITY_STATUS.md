@@ -1,0 +1,86 @@
+# Physics-first evidence ledger
+
+Initial target: Xbox Skate 3 with TU3, Easy. This project is not yet playable.
+
+## Working foundation
+
+- Fresh C++20 core, CMake/MSVC build, strict FP settings, 128 contract checks.
+- Added isolated native-body prefix and sleep-tail probes, with 596 synthetic
+  checks and strict binary snapshot replay. These are not a complete body step.
+- Original University static collision: 1,133,649 triangles in 301 meshes.
+- C++ and the offline Rust asset bridge agree on canonical decoded-data FNV-64
+  `b55b2ddd9b1c96d1`. This is a port-consistency checksum, not a physics verdict.
+- Vertex compression modes 0/1/2, unsigned 16-bit offsets with signed saturated
+  base addition, original surface/group IDs, edge bytes and sidedness retained.
+- The host BVH/raycast is for inspection only. It does not replace native
+  wheel/contact generation, TOI, feature selection, solver or collision filters.
+- Doors, dynamic props, character bodies and rails are not integrated yet.
+
+## Reference identity
+
+Owned base XEX SHA-256:
+`c4872d721a21bbb50b78551f75cd44b0fd3dbccd9611a337d18da449fc2e3ada`.
+
+Supplied TU package SHA-256:
+`a3fcff1e0b6059d307e9877063e50a99aca8ac41c93ca054de653f7bf16bca0e`.
+
+Extracted `default.xexp` SHA-256:
+`eb9ef9109dfa6d940df2e156e7eaeda4603d2b2319ca6451f324b1c27f2b1f4c`.
+This matches the public Skate-specific recomp's declared TU3 payload identity.
+The existing extraction helper was reused, not reimplemented.
+
+The optional ReXGlue research tool runs in tool mode, no game/GPU execution,
+loads the base with the extracted sidecar patch, and dumps mapped memory. It
+reported version `3.0.0.0 -> 3.0.3.0` and image base `82000000`, size `011B0000`.
+Mapped post-loader image SHA-256:
+`740f1780533a9513fc0645a9d31dd960df7633a294b4ce759cd6d725b133ec40`.
+This is post-loader memory, not a pristine signed XEX; loader import fixups can
+change its hash. A base RSA-signature digest warning was emitted and remains
+recorded; successful patching is not proof of console-authentic equivalence.
+
+The supplied base execution header reports media ID `1488D4E4`, title
+`454108E6`, and version/base-version raw words `00000005`. The public TU3
+reference identifies its update as media ID `5C087C2C`. The other supplied
+`Skate3Recomp-Windows/game/default.xex` has the same SHA-256 as this base, so it
+does not provide an independent matching image. This may reflect a modified
+header or a different base edition; the cause is not established. Preserve the
+warning and obtain/verify a matching owned base before treating this patched
+image as the authoritative Xbox TU3 numerical baseline.
+
+Private images, IDA databases and disassembly are under `research/private/tu3`.
+Never publish these game artifacts or generated game code.
+
+## IDA findings / precautions
+
+- Select Xbox VMX128 explicitly: IDA 9.5's installed `ida.cfg` documents
+  `PPC_ISA_SUPPORT=0x0103`. Generic PowerPC/AltiVec misdecodes many instructions.
+- Collision GetVertex at TU3 `82AC79D0`: mode-1 path zero-extends halfwords
+  (`vmrghh` with zero), adds with `vaddsws`, converts to float and multiplies
+  granularity. This corroborates the collision decoder's signedness/order.
+- Cross-checked RigidBody::DynamicUpdate candidate `82AE6590` using ReXGlue's
+  existing binutils-derived VMX128 decoder. IDA displays incorrect extended
+  source registers in multiple instructions even in VMX128 mode. The prefix
+  and sleep tail have now been translated as isolated probes, not a full body
+  update. See `SNAPSHOTS.md` for exact scopes, provenance and limitations.
+- Use the CE `.pdata` packed length, not the next entry, for function extents:
+  leaf functions may have no entry. This follows the existing SDK parser.
+- A Rust TU3 menu-table test failed its recently added screen-title-table
+  assertion (0 titles vs 13). This is an example of a disc-layout assumption in
+  the reference, not evidence of a broken collision decoder or a reason to copy
+  its behavior blindly. The Rust project was not altered to hide the failure.
+
+## Not recovered / not implemented
+
+Native input processing, animation/physical body coupling, exact simulation
+cadence, Easy parameters, complete body integration arithmetic, contact/constraint order,
+pushing, braking, carving, pops and landings remain work. Host strict FP is not
+Xenon math parity: FMA, rsqrt/reciprocal estimates, saturation, NaNs, denormals,
+and instruction order need explicit treatment and comparison fixtures.
+
+The supplied Skate 1 `Source.rewrite` has useful reconstructed class/system
+structure and bodies, but no Skate 1 gameplay code was copied into this initial
+core. Shared names and ancestry do not establish Skate 3 behavioral equivalence.
+
+Next acceptance gate: validated TU3 numerical/input fixtures and native body /
+contact kernels before introducing a controllable skater. No generic “similar
+skateboarding” controller is used to mask unrecovered mechanisms.

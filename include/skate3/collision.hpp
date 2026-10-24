@@ -1,0 +1,60 @@
+#pragma once
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace skate3 {
+struct Vec3 { float x{}, y{}, z{}; };
+static_assert(sizeof(Vec3) == 12);
+struct Triangle {
+    std::array<Vec3, 3> points{};
+    std::array<std::uint8_t, 3> edges{};
+    std::uint16_t surface{}, group{};
+    bool has_edges{}, has_surface{}, one_sided{};
+    std::uint32_t mesh{}, cluster{}, unit{};
+};
+struct CollisionAsset {
+    std::string name;
+    Vec3 spawn{};
+    float heading{};
+    std::vector<Triangle> triangles;
+    std::vector<std::string> mesh_names;
+    std::uint64_t filtered_meshes{};
+};
+// This filter reproduces the Rust asset bridge policy, not a recovered Xbox
+// broadphase/filter routine. Keeping every mesh is useful for auditing it.
+struct DecodeOptions { bool include_surfaceless_meshes = false; };
+CollisionAsset decode_rwcmset(std::span<const std::uint8_t> bytes, DecodeOptions = {});
+CollisionAsset load_collision_asset(const std::filesystem::path&, DecodeOptions = {});
+std::uint64_t collision_fingerprint(std::span<const Triangle>);
+// Decodes VMX unsigned halfword offsets, signed saturating add, float
+// conversion, then granularity multiplication. Never reinterpret the offset
+// as a signed 16-bit value or weld/rotate the authored vertices.
+float decode_offset_vertex(std::int32_t base, std::uint16_t offset, float granularity);
+
+struct RayHit {
+    float distance{};
+    Vec3 point{}, normal{};
+    std::uint32_t triangle{};
+};
+// Debug/inspection query ONLY. Not the retail wheel/contact/TOI solver.
+// Direction must be normalized; max_distance and result are world distances.
+class CollisionWorld {
+public:
+    explicit CollisionWorld(CollisionAsset asset);
+    const CollisionAsset& asset() const { return asset_; }
+    std::optional<RayHit> debug_raycast(Vec3 origin, Vec3 direction, float max_distance, bool respect_one_sided = true) const;
+private:
+    struct Bounds { Vec3 minimum, maximum; };
+    struct Node { Bounds bounds; std::uint32_t first{}, count{}, left{}, right{}; };
+    CollisionAsset asset_;
+    std::vector<std::uint32_t> order_;
+    std::vector<Node> nodes_;
+    std::uint32_t build(std::uint32_t begin, std::uint32_t end);
+};
+} // namespace skate3

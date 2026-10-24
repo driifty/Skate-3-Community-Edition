@@ -1,0 +1,13 @@
+/build/
+/build-*/
+/private/
+/research/private/
+/tools/export_collision/target/
+*.i64
+*.idb
+*.xex
+*.xexp
+*.rwcmset
+!/tests/data/vertex-modes.rwcmset
+*.s3collision
+*.s3physics

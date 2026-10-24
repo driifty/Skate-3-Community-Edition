@@ -1,0 +1,8 @@
+[package]
+name = "skate3-collision-bridge"
+version = "0.1.0"
+edition = "2024"
+publish = false
+[workspace]
+[dependencies]
+skate-data = { path = "../../../skate 3 recomp/crates/skate-data" }
