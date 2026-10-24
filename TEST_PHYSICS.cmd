@@ -14,6 +14,10 @@ if errorlevel 1 goto failed
 if errorlevel 1 goto failed
 "build\Release\skate3_contact_build_tests.exe"
 if errorlevel 1 goto failed
+"build\Release\skate3_feature_tests.exe"
+if errorlevel 1 goto failed
+if exist "private\University.s3collision" "build\Release\skate3_feature_tests.exe" --survey "private\University.s3collision"
+if errorlevel 1 goto failed
 echo.
 echo All physics probe checks completed successfully.
 pause

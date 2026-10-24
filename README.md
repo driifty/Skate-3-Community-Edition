@@ -61,6 +61,25 @@ its expanded differential corpus matches all 8,960 checked Rust output words.
 The optional Rust checker is offline tooling only; ordinary C++ builds remain
 independent of Rust. Renderer code and collision API ownership are unchanged.
 
+Native world-triangle **feature selection** candidates are now translated and
+verified against TU3 instructions: RWCM edge-byte decoding, GPTriangle
+construction and FixUpTriangleResult (see
+[triangle features](research/TRIANGLE_FEATURES.md)). On 8,192 original University
+triangles, the result matches unchanged Rust under the explicit Rust arithmetic
+policy (393,216 words). This is still not contact generation: the primitive pair
+query, clipping and contact buffering that feed the builder remain to do.
+
+## Renderer and visual diagnostics
+
+The renderer/viewer work from `origin/main` (`renderer/`, `viewer/`, `assets/`,
+`docs/rendering/`, `tests/rendering/`) is included unchanged. It is enabled with
+`-DSKATE3_BUILD_VIEWER=ON`; see [docs/rendering/VIEWER.md](docs/rendering/VIEWER.md).
+The physics-owned `skate3_feature_viewer` / `skate3_feature_preview`
+(`-DSKATE3_BUILD_FEATURE_VIEWER=ON`) draw decoded edge features, GP normals and
+a fixup probe on the original collision through the renderer's public API. See
+[tools/feature_viewer/README.md](tools/feature_viewer/README.md). Both need the
+Vulkan SDK; physics-only builds do not.
+
 ## Evidence policy
 
 Use Skate 1 reconstructed source as structure/symbol reference; verify what

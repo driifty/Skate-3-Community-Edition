@@ -25,11 +25,23 @@ Initial target: Xbox Skate 3 with TU3, Easy. This project is not yet playable.
 - Expanded builder differential: 128 synthetic rotated-frame/coupled-inertia
   cases, 8,960 compiled/mass/reciprocal words, all exact against unchanged Rust
   under both tested policies. This remains reference agreement, not Xbox proof.
+- Added native world-triangle feature selection: GetUnitVolumes edge decode,
+  TriangleVolume/CreateGPInstance and FixUpTriangleResult (TRIANGLE_FEATURES.md).
+  129 checks. The unchanged-Rust differential matches exactly under the Rust
+  arithmetic policy: 2,048 synthetic cases and 8,192 original University
+  triangles (491,520 words). The default candidate flips one synthetic
+  boundary decision.
+- Recovered that face tolerances `82FD55F4/82FD55F8` are runtime globals and
+  that `8275D610` overwrites the latter. The `830BDD40` threshold is 0 in the
+  post-loader image and 34000000 after CRT init. Rust hard-codes these values.
 - Original University static collision: 1,133,649 triangles in 301 meshes.
 - C++ and the offline Rust asset bridge agree on canonical decoded-data FNV-64
   `b55b2ddd9b1c96d1`. This is a port-consistency checksum, not a physics verdict.
 - Vertex compression modes 0/1/2, unsigned 16-bit offsets with signed saturated
   base addition, original surface/group IDs, edge bytes and sidedness retained.
+- Primitive/world pair query (SAT, feature prisms, clipping), triangle dispatch
+  filters, contact retention and conversion into builder rows are not yet
+  implemented. Fixup filters normals; it does not generate them.
 - The host BVH/raycast is for inspection only. It does not replace native
   wheel/contact generation, TOI, feature selection, solver or collision filters.
 - Doors, dynamic props, character bodies and rails are not integrated yet.
