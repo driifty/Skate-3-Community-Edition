@@ -1,0 +1,19 @@
+// Headless asset-loading tests. Each group returns its number of passed checks
+// and throws std::runtime_error with a label on the first failure.
+#include <cstdio>
+#include <exception>
+
+unsigned run_inflate_tests();
+unsigned run_skate_map_tests();
+
+int main() {
+    try {
+        unsigned checks = run_inflate_tests();
+        checks += run_skate_map_tests();
+        std::printf("PASS %u asset loading checks\n", checks);
+        return 0;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "FAIL: %s\n", e.what());
+        return 1;
+    }
+}
