@@ -1,0 +1,39 @@
+# Renderer-owned targets. Dependencies and flags stay scoped to these targets;
+# skate3_core's strict floating-point/warning options are inherited unchanged.
+find_package(Vulkan 1.3 REQUIRED COMPONENTS glslc)
+
+# CPU-side scene preparation: camera, collision vertex packing, gizmos, PNG.
+# No GPU/Vulkan dependency so it can be unit tested headless.
+add_library(skate3_render_scene STATIC
+  src/camera.cpp
+  src/collision_mesh.cpp
+  src/gizmos.cpp
+  src/png_writer.cpp)
+target_include_directories(skate3_render_scene PUBLIC include)
+target_link_libraries(skate3_render_scene PUBLIC skate3_core)
+
+set(SKATE3_SHADER_SOURCES
+  shaders/collision.vert shaders/collision.frag
+  shaders/lines.vert shaders/lines.frag)
+set(SKATE3_SHADER_OUT "${CMAKE_CURRENT_BINARY_DIR}/shaders")
+set(SKATE3_SHADER_HEADERS)
+foreach(shader IN LISTS SKATE3_SHADER_SOURCES)
+  get_filename_component(name "${shader}" NAME)
+  set(out "${SKATE3_SHADER_OUT}/${name}.spv.inc")
+  add_custom_command(
+    OUTPUT "${out}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${SKATE3_SHADER_OUT}"
+    COMMAND Vulkan::glslc --target-env=vulkan1.3 -O -Werror -mfmt=c
+            "${CMAKE_CURRENT_SOURCE_DIR}/${shader}" -o "${out}"
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${shader}"
+    COMMENT "glslc ${name}"
+    VERBATIM)
+  list(APPEND SKATE3_SHADER_HEADERS "${out}")
+endforeach()
+add_custom_target(skate3_renderer_shaders DEPENDS ${SKATE3_SHADER_HEADERS})
+
+add_library(skate3_renderer STATIC src/vk_renderer.cpp)
+add_dependencies(skate3_renderer skate3_renderer_shaders)
+target_include_directories(skate3_renderer PRIVATE "${SKATE3_SHADER_OUT}")
+target_link_libraries(skate3_renderer PUBLIC skate3_render_scene Vulkan::Vulkan)
+target_compile_definitions(skate3_renderer PRIVATE VK_USE_PLATFORM_WIN32_KHR WIN32_LEAN_AND_MEAN NOMINMAX)
