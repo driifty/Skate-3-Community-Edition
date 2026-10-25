@@ -37,7 +37,7 @@ int main(int argc,char** argv) {
             GpInstance a,b;std::copy_n(row.begin(),48,a.words.begin());std::copy_n(row.begin()+48,48,b.words.begin());VectorWords n;std::copy_n(row.begin()+96,4,n.begin());
             MaximumFeature fa,fb;fa.words.fill(0x7fc01234);fb.words=fa.words;GpFeatureScratch scratch;scratch.capsule_segment.fill(0x7fc01234);scratch.box_edge_plane.fill(0x7fc01234);
             maximum_feature(a,1,n,0x34000000,fa,q,&scratch);for(auto& x:n)x^=0x80000000;maximum_feature(b,0,n,0x34000000,fb,q,&scratch);for(auto& x:n)x^=0x80000000;
-            FeaturePrism p;p.words.fill(0x7fc01234);p.words[133]=0;const auto r=find_feature_intersection_prism(p,fa,fb,n,q);
+            FeaturePrism p;p.words.fill(0x7fc01234);p.words[133]=0;const auto r=find_feature_intersection_prism(p,fa,fb,n,0x34000000,q);
             out.write(reinterpret_cast<char*>(fa.words.data()),576);out.write(reinterpret_cast<char*>(fb.words.data()),576);out.write(reinterpret_cast<char*>(p.words.data()),544);out.write(reinterpret_cast<const char*>(&r),4);
         }
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

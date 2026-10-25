@@ -30,7 +30,9 @@ Every disagreement falls into a known class:
 | Segment clip | `82ACC400` (123) | **Reviewed.** **Fixed:** every compare is now `fcmpu` with native polarity. An unordered `|den|` counts as parallel (`bge`); a NaN position is stored into t1 when `den <= 0` (`bge` skip); t0/t1 are not NaN-quieted, since `lfs`/`stfs` don't quiet |
 | Segment/face | `82ACC5F0` (270) | **Reviewed.** **Fixed:** the exterior span is FPU `fsubs` plus `fcmpu` (82ACC774..C784). Max-region tag mask, prism +512 override (threshold `821BA88C` = 0x00800000) and the single-point path match |
 | Segment/segment | `82ACBAD0` (420) | **Reviewed.** Perpendicular gate (82ACBB30) is `fcmpu`. Clamp `along` to 0 unless `along >= 0` (`bge`), so **NaN becomes 0**. The parallel path (axis choice, `vsel` min/max, anchors, twice-refined `vrefp` distance, line projection) matches. **Fixed:** endpoint choices at 82ACC044..C110 now use `fcmpu` with native polarity (left: A `a0>a1`, B `!(b0>=b1)`; right: A `!(a0>=a1)`, B `b0>b1`) |
-| Face/face, specialized quad paths | `82ACCA28` (305), `82ACCEF0` (570), `82ACD7D8` (621) | Rust agreement only |
+| Corner/edge fallback | `82ACCA28` (305) | **Reviewed.** Parallel tests, tag updates and the `al+bl`/`al−d`/`bl−d` selections match. **Fixed:** the projection clamp (82ACCB54) and the parallel distance test (82ACCC48) are `fcmpu; bge`, so NaN takes the "before start" branch |
+| Quad/triangle, quad/quad | `82ACCEF0` (570), `82ACD7D8` (621) | **Reviewed.** Transposed, mask-based versions of the C++ loops: edge crossings (refined `vrefp`, mask `|den|>thr ∧ ¬(|off|>|bl·den|) ∧ ¬(0>off·den)`, `along` bounds), containment with `(y·y fused x·x) fused z·z`, W = 1.0, and the same append order. **Fixed:** the `|den|` threshold is the live **`830BDD40`** vector, now the explicit `normal_threshold` parameter of `find_feature_intersection_prism` (was hard-coded 0x34000000). Host difference: native has room for 19 points in a 16-slot prism; the C++ throws at 16 |
+| General face/face | inline `82ACE3D8..82ACE960` | **Reviewed.** Masks (0x20000000/0x40000000/1<<e), append order, corner_edge argument roles and the fallback override (`−FLT_MAX` start at `8216E1C8`) match. **Fixed:** every scalar step is FPU. Running minima keep `!(d>=min)` (NaN replaces), `d>0` and `min>largest` use `fcmpu`, the sign-change product is `fmuls`, the crossing difference is `fsubs` with an `fcmpu` magnitude test, and the fallback size test is `fcmpu` |
 
 The capsule callbacks are documented separately in CAPSULE_CALLBACKS.md.
 
@@ -58,7 +60,17 @@ produces, so both output hashes are unchanged. Targeted tests
 - the triangle/box `vmulfp` normal, where a denormal lane is flushed under FTZ
   and kept under the Rust policy.
 
-Both tests were mutation-checked: each fails when the old C++ is restored. The
+A third test locks the explicit `830BDD40` quad/quad threshold: an extreme
+value suppresses every edge crossing.
+
+All three tests were mutation-checked: each fails when the old C++ is restored.
+
+The general face/face FPU fixes have no targeted test. Under the FTZ reference
+backend, vector results are never denormal, so `d>0` and the min/max compares
+differ only on NaN. The `fmuls` product can differ when two tiny distances
+underflow, but neither a 200,000-case random search nor a hand-built 1e-20
+sliver changed any prism output, because the extra sign-change bit is only used
+when the loop-2 crossing conditions also hold. The
 clip, clamp, span and box-feature compare fixes have no targeted test yet,
 because a NaN reaching them also turns every output word NaN, which hides the
 branch.

@@ -200,7 +200,7 @@ void native_compare_fixes(QueryOps reference, QueryOps rust) {
         segment(a, point(nan, 0, 0)); segment(b, point(nan, 0, 0));
         for (const auto q : {reference, rust}) {
             auto fa = a, fb = b;
-            require(find_feature_intersection_prism(prism, fa, fb, vec(0, 1, 0), q) == 1 && prism.count() == 1,
+            require(find_feature_intersection_prism(prism, fa, fb, vec(0, 1, 0), tu3_words::crt_normal_threshold, q) == 1 && prism.count() == 1,
                     "Parallel NaN segments take the single-point path");
             require(fa.tag() == 9 && fb.tag() == 11, "82ACC044..C110 polarity: A origin (tag-1), B end (tag+1)");
         }
@@ -224,6 +224,31 @@ void native_compare_fixes(QueryOps reference, QueryOps rust) {
         const auto r = pair_separating_direction(tri, box, reference), s = pair_separating_direction(tri, box, rust);
         require(r.selected == 0 && !r.flipped && s.selected == 0 && !s.flipped, "Triangle normal selected, not flipped");
         require(r.normal[0] == 0 && s.normal[0] == denormal, "vmulfp by +1.0 flushes the denormal lane only under FTZ");
+    }
+    {   // 82ACD7D8 (quad/quad) gates edge crossings on |den| > [830BDD40], the
+        // live CRT threshold vector, now an explicit input. An extreme value
+        // must suppress every crossing and leave only contained corners.
+        const auto box = [](float cx, float cy, bool rotate) {
+            GpInstance g; g.words[36] = 4; g.words[35] = 0x03030000;
+            const VectorWords c = point(cx, cy, 0);
+            for (unsigned k = 0; k < 4; ++k) g.words[k] = c[k];
+            const VectorWords axes[3] = {rotate ? vec(0.6f, 0, 0.8f) : vec(1, 0, 0), vec(0, 1, 0), rotate ? vec(-0.8f, 0, 0.6f) : vec(0, 0, 1)};
+            for (unsigned k = 0; k < 3; ++k) for (unsigned j = 0; j < 4; ++j) { g.words[4 + 4 * k + j] = axes[k][j]; g.words[16 + 4 * k + j] = axes[k][j]; }
+            for (unsigned k = 0; k < 3; ++k) g.words[28 + k] = u(1.f);
+            return g;
+        };
+        const auto a = box(0, 0, false), b = box(0.5f, 2, true); // A top face y=1 meets B bottom face y=1
+        for (const auto q : {reference, rust}) {
+            MaximumFeature fa, fb; GpFeatureScratch scratch{};
+            maximum_feature(a, 1, vec(0, 1, 0), tu3_words::crt_normal_threshold, fa, q, &scratch);
+            maximum_feature(b, 0, vec(0, -1, 0), tu3_words::crt_normal_threshold, fb, q, &scratch);
+            require(fa.count() == 4 && fb.count() == 4, "Box faces are quads");
+            FeaturePrism live, blocked;
+            auto la = fa, lb = fb, ba = fa, bb = fb;
+            find_feature_intersection_prism(live, la, lb, vec(0, 1, 0), tu3_words::crt_normal_threshold, q);
+            find_feature_intersection_prism(blocked, ba, bb, vec(0, 1, 0), 0x7F000000, q);
+            require(live.count() > blocked.count(), "Quad/quad edge crossings depend on the explicit 830BDD40 threshold");
+        }
     }
 }
 
@@ -274,16 +299,16 @@ void kernels(QueryOps q) {
     {   MaximumFeature a, b; FeaturePrism prism;
         a.words[140] = 0; for (unsigned i = 0; i < 4; ++i) a.words[136 + i] = point(1, 2, 3)[i];
         b.words[140] = 0; for (unsigned i = 0; i < 4; ++i) b.words[136 + i] = point(4, 5, 6)[i];
-        require(find_feature_intersection_prism(prism, a, b, vec(0, 1, 0), q) == 1 && prism.count() == 1 &&
+        require(find_feature_intersection_prism(prism, a, b, vec(0, 1, 0), tu3_words::crt_normal_threshold, q) == 1 && prism.count() == 1 &&
                 near3(prism.words.data(), D3{1, 2, 3}, 0) && near3(prism.words.data() + 64, D3{4, 5, 6}, 0), "Point/point");
         b.words[140] = 1; b.words[0] = 10;
         const VectorWords seg[4] = {point(0, 0, 0), vec(1, 0, 0), {}, vec(2, 2, 2, 2)};
         for (unsigned k = 0; k < 4; ++k) for (unsigned i = 0; i < 4; ++i) b.words[4 + 4 * k + i] = seg[k][i];
-        find_feature_intersection_prism(prism, a, b, vec(0, 1, 0), q);
+        find_feature_intersection_prism(prism, a, b, vec(0, 1, 0), tu3_words::crt_normal_threshold, q);
         require(near3(prism.words.data() + 64, D3{1, 0, 0}, 0) && near3(prism.words.data(), D3{1, 2, 3}, 0) && b.tag() == 10,
                 "Point/segment: closest on B, tag += 2 - region (interior keeps it)");
         b.words[140] = 9;
-        rejects([&] { find_feature_intersection_prism(prism, a, b, vec(0, 1, 0), q); }, "Feature storage beyond eight segments rejected");
+        rejects([&] { find_feature_intersection_prism(prism, a, b, vec(0, 1, 0), tu3_words::crt_normal_threshold, q); }, "Feature storage beyond eight segments rejected");
     }
     rejects([&] { pair_separating_direction(sphere(0,0,0,1), sphere(0,0,1,1), q); }, "Sphere/sphere 82ACE9C0 not recovered");
     GpInstance box; box.words[36] = 4;

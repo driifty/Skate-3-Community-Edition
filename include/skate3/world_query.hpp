@@ -123,10 +123,11 @@ struct FeaturePrism {
     std::array<std::uint32_t, 136> words{};
     std::uint32_t count() const { return words[132]; }
 };
-// 82ACE190 for features with no edges (points) against points, segments or
-// faces. Other combinations are rejected (not recovered in C++).
+// 82ACE190: point, segment and face paths (face/face via world_kernels).
+// `normal_threshold` is the live 830BDD40 vector read by the specialized
+// quad paths 82ACCEF0/82ACD7D8 (tu3_words::crt_normal_threshold).
 std::uint32_t find_feature_intersection_prism(FeaturePrism&, MaximumFeature& a, MaximumFeature& b,
-                                              const VectorWords& normal, QueryOps);
+                                              const VectorWords& normal, std::uint32_t normal_threshold, QueryOps);
 
 // 8277B720 output record (r6) as host-order words: +0/+4 A/B word +132, +8/+12
 // A/B word +136, +16 count, +32 normal (B toward A), then pair i at +48 + 32*i

@@ -1,6 +1,7 @@
 #include "world_kernels.hpp"
 #include "feature_vmx.hpp"
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <stdexcept>
 
@@ -17,8 +18,9 @@ V plane(const MaximumFeature& a,unsigned i){return load(a.words,12+16*i);}
 V length(const MaximumFeature& a,unsigned i){return load(a.words,16+16*i);}
 std::array<std::uint32_t,16> segment(const MaximumFeature& a,unsigned i){std::array<std::uint32_t,16> s;std::copy_n(a.words.begin()+4+16*i,16,s.begin());return s;}
 struct K {
-    QueryOps q;Ops o;
-    explicit K(QueryOps v):q(v),o{v.feature}{
+    QueryOps q;Ops o;std::uint32_t threshold{};
+    // normal_threshold is read only by the quad paths reached through prism().
+    K(QueryOps v,std::uint32_t normal_threshold):q(v),o{v.feature},threshold(normal_threshold){
         if(!q.feature.scalar_divide||!q.feature.reciprocal_estimate||!q.feature.scalar.multiply)
             throw std::invalid_argument("Expanded world kernels require scalar division and reciprocal policy");
     }
@@ -90,9 +92,9 @@ struct K {
     unsigned corner_edge(FeaturePrism& out,MaximumFeature& a,MaximumFeature& b,unsigned corner,unsigned index,bool first)const{
         const unsigned ao=first?0:64,bo=first?64:0;const auto previous=corner?corner-1:a.count()-1;const auto bd=edge(b,index),bp=vertex(b,index);
         auto selected=previous;const auto parallel=[&](unsigned e){return o.gt(0x3d4ccccd,abs(o.dot(plane(a,e),bd)));};bool nearly=parallel(previous);if(!nearly){selected=corner;nearly=parallel(corner);}
-        if(!nearly){a.words[0]=corner*2+1;b.words[0]=(index+1)*2;const auto origin=vertex(a,corner);auto position=o.dot(bd,o.vsub(origin,bp));if(f(position)<f(0x00800000)){--b.words[0];position=0;}else if(o.all_gt(splat(position),length(b,index))){++b.words[0];position=length(b,index)[0];}store(out.words,ao,origin);store(out.words,bo,madd(bd,position,bp));return 1;}
+        if(!nearly){a.words[0]=corner*2+1;b.words[0]=(index+1)*2;const auto origin=vertex(a,corner);auto position=o.dot(bd,o.vsub(origin,bp));if(!(f(position)>=f(0x00800000))){--b.words[0];position=0;} /* fcmpu; bge 82ACCB54 */else if(o.all_gt(splat(position),length(b,index))){++b.words[0];position=length(b,index)[0];}store(out.words,ao,origin);store(out.words,bo,madd(bd,position,bp));return 1;}
         a.words[0]=(selected+1)*2;b.words[0]=(index+1)*2;const auto ap=vertex(a,selected),ad=edge(a,selected);const auto distance=o.dot(ad,o.vsub(bp,ap));
-        if(f(distance)<f(0x00800000)){store(out.words,ao,ap);store(out.words,bo,bp);--a.words[0];--b.words[0];return 1;}
+        if(!(f(distance)>=f(0x00800000))){ /* fcmpu; bge 82ACCC48 */ store(out.words,ao,ap);store(out.words,bo,bp);--a.words[0];--b.words[0];return 1;}
         const auto al=length(a,selected),bl=length(b,index);
         if(o.all_gt(splat(0x00800000),o.vsub(o.vadd(al,bl),splat(distance)))){store(out.words,ao,o.vmadd(ad,al,ap));store(out.words,bo,o.vmadd(bd,bl,bp));++a.words[0];++b.words[0];return 1;}
         if(o.all_gt(splat(0x00800000),o.vsub(al,splat(distance)))){store(out.words,ao,o.vmadd(ad,al,ap));store(out.words,bo,o.vsub(bp,o.vmul(bd,o.vsub(al,splat(distance)))));}
@@ -106,31 +108,49 @@ struct K {
         out.words[132]=0;
         const auto add=[&](V p){const auto pa=project(a,p),pb=project(b,p);append(out,first?pa:pb,first?pb:pa);};
         for(unsigned i=0;i<4;++i)for(unsigned j=0;j<b.count();++j){const auto ap=vertex(a,i),bp=vertex(b,j),ad=edge(a,i),bd=edge(b,j),an=plane(a,i);const auto den=o.dot(bd,an),offset=o.dot(o.vsub(ap,bp),an);const auto point=madd(bd,o.mul(o.reciprocal2(den),offset),bp);const auto along=o.dot(o.vsub(point,ap),ad);
-            if(o.gt(abs(den),0x34000000)&&!o.gt(abs(offset),abs(o.mul(length(b,j)[0],den)))&&!o.gt(0,o.mul(offset,den))&&!o.gt(along,length(a,i)[0])&&!o.gt(0,along))add(point);}
+            if(o.gt(abs(den),threshold)&&!o.gt(abs(offset),abs(o.mul(length(b,j)[0],den)))&&!o.gt(0,o.mul(offset,den))&&!o.gt(along,length(a,i)[0])&&!o.gt(0,along))add(point);}
         for(unsigned side=0;side<2;++side){const auto& source=side?b:a;const auto& target=side?a:b;for(unsigned c=0;c<source.count();++c){const auto origin=vertex(source,c);const auto distance=containment_dot(o.vsub(vertex(target,0),origin),normal);auto point=madd(normal,distance,origin);point[3]=one;bool inside=true;
                 for(unsigned j=0;j<target.count();++j)if(!o.gt(0,containment_dot(o.vsub(point,vertex(target,j)),plane(target,j)))){inside=false;break;}if(inside)add(point);}}
         return out.words[132]!=0;
     }
-    // General branch 82ACE3D8.
+    // General branch 82ACE3D8..82ACE960. Distances come from vmsum3 (vector
+    // backend); every scalar step after lfs is FPU: fcmpu with native unordered
+    // polarity, fmuls for the sign-change product, fsubs/fdivs for crossings.
     unsigned faces(FeaturePrism& out,MaximumFeature& a,MaximumFeature& b)const{
-        std::array<std::uint32_t,8> masks{};unsigned nearest_corner=0,nearest_edge=0;bool edge_a=false;std::uint32_t largest=0xff7fffff;out.words[132]=0;
+        std::array<std::uint32_t,8> masks{};unsigned nearest_corner=0,nearest_edge=0;bool edge_a=false;float largest=f(0xff7fffff);out.words[132]=0;
         const auto distance=[&](const MaximumFeature& face,unsigned e,V p){return o.dot(plane(face,e),o.vsub(p,vertex(face,e)));};
+        const auto fmuls=[&](std::uint32_t x,std::uint32_t y){return q.feature.scalar.multiply(f(x),f(y));};
         for(unsigned e=0;e<a.count();++e){auto previous=b.count()-1;auto prev=distance(a,e,vertex(b,previous));auto minimum=prev;auto corner=previous;
-            for(unsigned c=0;c<b.count();++c){const auto d=distance(a,e,vertex(b,c));if(o.gt(minimum,d)){minimum=d;corner=c;}if(o.gt(d,0))masks[c]|=0x20000000;if(!o.gt(o.mul(d,prev),0))masks[previous]|=1u<<e;previous=c;prev=d;}
-            if(o.gt(minimum,largest)){largest=minimum;nearest_corner=corner;nearest_edge=e;edge_a=true;}}
+            for(unsigned c=0;c<b.count();++c){const auto d=distance(a,e,vertex(b,c));
+                if(!(f(d)>=f(minimum))){minimum=d;corner=c;}                 // fcmpu; bge
+                if(f(d)>0.f)masks[c]|=0x20000000;                            // fcmpu; ble
+                if(!(fmuls(d,prev)>0.f))masks[previous]|=1u<<e;              // fmuls; fcmpu; bgt
+                previous=c;prev=d;}
+            if(f(minimum)>largest){largest=f(minimum);nearest_corner=corner;nearest_edge=e;edge_a=true;}}
         for(unsigned c=0;c<b.count();++c)if(!(masks[c]&0x20000000)){const auto p=vertex(b,c);append(out,project(a,p),p);}if(out.words[132]==b.count())return 1;
         for(unsigned e=0;e<b.count();++e){auto previous=a.count()-1;auto prev=distance(b,e,vertex(a,previous));auto minimum=prev;auto corner=previous;
-            for(unsigned c=0;c<a.count();++c){const auto d=distance(b,e,vertex(a,c));if(o.gt(minimum,d)){minimum=d;corner=c;}if(o.gt(d,0))masks[c]|=0x40000000;const auto difference=o.sub(prev,d);
-                if(!o.gt(o.mul(d,prev),0)&&(masks[e]&(1u<<previous))&&o.gt(abs(difference),0x00800000)){const auto inverse=div(one,difference);const auto amount=o.scaled(o.vmul(length(a,previous),splat(prev)),inverse);const auto point=o.vmadd(edge(a,previous),amount,vertex(a,previous));append(out,point,project(b,point));}previous=c;prev=d;}
-            if(o.gt(minimum,largest)){largest=minimum;nearest_corner=corner;nearest_edge=e;edge_a=false;}}
+            for(unsigned c=0;c<a.count();++c){const auto d=distance(b,e,vertex(a,c));
+                if(!(f(d)>=f(minimum))){minimum=d;corner=c;}
+                if(f(d)>0.f)masks[c]|=0x40000000;
+                if(!(fmuls(d,prev)>0.f)&&(masks[e]&(1u<<previous))){
+                    const float difference=q.feature.scalar.add(f(prev),-f(d)); // fsubs 82ACE6E0
+                    if(std::fabs(difference)>f(0x00800000)){                  // fabs; fcmpu; ble
+                        const auto inverse=div(one,u(difference));            // fdivs
+                        const auto amount=o.scaled(o.vmul(length(a,previous),splat(prev)),inverse);
+                        const auto point=o.vmadd(edge(a,previous),amount,vertex(a,previous));append(out,point,project(b,point));}}
+                previous=c;prev=d;}
+            if(f(minimum)>largest){largest=f(minimum);nearest_corner=corner;nearest_edge=e;edge_a=false;}}
         for(unsigned c=0;c<a.count();++c)if(!(masks[c]&0x40000000)){const auto p=vertex(a,c);append(out,p,project(b,p));}
-        if(!out.words[132]){out.words[132]=edge_a?corner_edge(out,b,a,nearest_corner,nearest_edge,false):corner_edge(out,a,b,nearest_corner,nearest_edge,true);const auto delta=o.vsub(load(out.words,64),load(out.words,0));const auto size=magnitude(delta);if(o.gt(size,0x00800000)){store(out.words,128,o.scaled(delta,div(one,size)));out.words[133]=1;}}return 1;
+        if(!out.words[132]){out.words[132]=edge_a?corner_edge(out,b,a,nearest_corner,nearest_edge,false):corner_edge(out,a,b,nearest_corner,nearest_edge,true);
+            const auto delta=o.vsub(load(out.words,64),load(out.words,0));const auto size=magnitude(delta);
+            if(f(size)>f(0x00800000)){store(out.words,128,o.scaled(delta,div(one,size)));out.words[133]=1;}} // fcmpu; ble 82ACE91C
+        return 1;
     }
 };
 }
 
 void box_feature(const GpInstance& gp,std::uint32_t mode,const V& direction,MaximumFeature& out,const V& incoming,QueryOps q){
-    const K k(q);const auto& o=k.o;const auto centre=load(gp.words,0);const std::array<V,3> axes{load(gp.words,4),load(gp.words,8),load(gp.words,12)};const std::array<std::uint32_t,3> extents{gp.words[28],gp.words[29],gp.words[30]};
+    const K k(q,0); /* threshold unused here */const auto& o=k.o;const auto centre=load(gp.words,0);const std::array<V,3> axes{load(gp.words,4),load(gp.words,8),load(gp.words,12)};const std::array<std::uint32_t,3> extents{gp.words[28],gp.words[29],gp.words[30]};
     constexpr unsigned other[3][2]={{1,2},{0,2},{0,1}};constexpr int signs[4][2]={{1,1},{1,-1},{-1,-1},{-1,1}};unsigned small=0,small_axis=0,large=0;
     // 82AD7AEC..7B60: fcmpu; bge -> large, so an unordered |dot| counts as near (small).
     for(unsigned i=0;i<3;++i)if(!(f(k.abs(o.dot(direction,axes[i])))>=f(0x3e4ccccd))){++small;small_axis=i;}else large=i;
@@ -154,7 +174,7 @@ void box_feature(const GpInstance& gp,std::uint32_t mode,const V& direction,Maxi
     }out.words[0]=0;
 }
 SeparatingDirection triangle_box(const GpInstance& triangle,const GpInstance& box,QueryOps q){
-    const K k(q);const auto& o=k.o;SeparatingDirection r;r.axis_count=13;r.axes[0]=load(triangle.words,4);
+    const K k(q,0); /* threshold unused here */const auto& o=k.o;SeparatingDirection r;r.axis_count=13;r.axes[0]=load(triangle.words,4);
     for(unsigned i=0;i<3;++i)r.axes[1+i]=load(box.words,12-4*i);
     for(unsigned i=0;i<3;++i)for(unsigned j=0;j<3;++j){const auto c=o.cross(load(triangle.words,16+4*i),load(box.words,16+4*j));r.axes[4+3*i+j]=o.scaled(c,o.rsqrt(o.dot(c,c),1));}
     const std::array<V,3> ext{o.scaled(load(box.words,4),box.words[28]),o.scaled(load(box.words,8),box.words[29]),o.scaled(load(box.words,12),box.words[30])};
@@ -165,8 +185,8 @@ SeparatingDirection triangle_box(const GpInstance& triangle,const GpInstance& bo
     // vcsxwfp 1/-1), not a sign-bit flip, so FTZ policies flush here too.
     r.separation=splat(best);r.normal=o.scaled(r.axes[r.selected],flipped?0xbf800000u:one);r.flipped=flipped;return r;
 }
-std::uint32_t prism(FeaturePrism& out,MaximumFeature& a,MaximumFeature& b,const V& normal,QueryOps q){
-    const K k(q);if(a.count()>8||b.count()>8)throw std::length_error("Feature edge capacity");
+std::uint32_t prism(FeaturePrism& out,MaximumFeature& a,MaximumFeature& b,const V& normal,std::uint32_t normal_threshold,QueryOps q){
+    const K k(q,normal_threshold);if(a.count()>8||b.count()>8)throw std::length_error("Feature edge capacity");
     if(a.count()==1&&b.count()==1)return k.segments(out,a,b,normal);
     if(a.count()==1&&b.count()>1)return k.segment_face(out,b,a,normal,false);
     if(b.count()==1&&a.count()>1)return k.segment_face(out,a,b,normal,true);

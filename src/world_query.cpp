@@ -426,7 +426,7 @@ std::uint32_t closest_point_on_feature_segment(const std::array<std::uint32_t,16
 }
 
 std::uint32_t find_feature_intersection_prism(FeaturePrism& prism, MaximumFeature& a, MaximumFeature& b,
-                                              const V& normal, QueryOps backend) {
+                                              const V& normal, std::uint32_t normal_threshold, QueryOps backend) {
     const Q q = checked(backend);
     const auto ea = a.words[140], eb = b.words[140];
     if (ea + eb == 0) { // add.
@@ -443,7 +443,7 @@ std::uint32_t find_feature_intersection_prism(FeaturePrism& prism, MaximumFeatur
         if (ea == 1) return segment_point(q, prism, a, 0, b);
         return intersect_point_face(q, prism, 0, 64, a, b, normal);
     }
-    return world_kernels::prism(prism,a,b,normal,backend);
+    return world_kernels::prism(prism,a,b,normal,normal_threshold,backend);
 }
 
 PairQueryResult world_pair_query_candidate(const GpInstance& a, const GpInstance& b, std::uint32_t limit,
@@ -466,7 +466,7 @@ PairQueryResult world_pair_query_candidate(const GpInstance& a, const GpInstance
     maximum_feature(b, 0, negate(separation.normal), normal_threshold, feature_b, backend,scratch);
     FeaturePrism& prism = trace.prism;
     prism.words[133] = 0; // stw r28,772(r1)
-    trace.prism_return = find_feature_intersection_prism(prism, feature_a, feature_b, separation.normal, backend);
+    trace.prism_return = find_feature_intersection_prism(prism, feature_a, feature_b, separation.normal, normal_threshold, backend);
     if (trace.prism_return == 0) return result;
     V normal = separation.normal; // sp+80
     if (static_cast<std::int32_t>(prism.words[132]) == 1) { // 8277B81C
