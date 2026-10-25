@@ -5,7 +5,8 @@ add_library(skate3_assets STATIC
   src/big_archive.cpp
   src/attrib_vlt.cpp
   src/xenos_shader.cpp
-  src/game_data.cpp)
+  src/game_data.cpp
+  src/rx2_world.cpp)
 target_include_directories(skate3_assets PUBLIC include)
 target_compile_features(skate3_assets PUBLIC cxx_std_20)
 if(MSVC)
@@ -26,4 +27,11 @@ add_executable(skate3_shader_inspect tools/shader_inspect.cpp)
 target_link_libraries(skate3_shader_inspect PRIVATE skate3_assets)
 if(MSVC)
   target_compile_options(skate3_shader_inspect PRIVATE /W4 /WX /permissive-)
+endif()
+
+# Read-only inventory of a district's world RX2s (cells, meshes, vertex declarations, material params).
+add_executable(skate3_rx2_inspect tools/rx2_inspect.cpp)
+target_link_libraries(skate3_rx2_inspect PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_rx2_inspect PRIVATE /W4 /WX /permissive-)
 endif()

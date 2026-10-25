@@ -8,6 +8,7 @@ unsigned run_skate_map_tests();
 unsigned run_big_tests();
 unsigned run_vlt_tests();
 unsigned run_xenos_shader_tests();
+unsigned run_rx2_tests();
 
 int main() {
     try {
@@ -16,6 +17,7 @@ int main() {
         checks += run_big_tests();
         checks += run_vlt_tests();
         checks += run_xenos_shader_tests();
+        checks += run_rx2_tests();
         std::printf("PASS %u asset loading checks\n", checks);
         return 0;
     } catch (const std::exception& e) {
