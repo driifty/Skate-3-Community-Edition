@@ -149,12 +149,13 @@ struct K {
 };
 }
 
-void box_feature(const GpInstance& gp,std::uint32_t mode,const V& direction,MaximumFeature& out,const V& incoming,QueryOps q){
+void box_feature(const GpInstance& gp,std::uint32_t mode,const V& direction,MaximumFeature& out,const V& incoming,std::uint32_t normal_threshold,QueryOps q){
     const K k(q,0); /* threshold unused here */const auto& o=k.o;const auto centre=load(gp.words,0);const std::array<V,3> axes{load(gp.words,4),load(gp.words,8),load(gp.words,12)};const std::array<std::uint32_t,3> extents{gp.words[28],gp.words[29],gp.words[30]};
     constexpr unsigned other[3][2]={{1,2},{0,2},{0,1}};constexpr int signs[4][2]={{1,1},{1,-1},{-1,-1},{-1,1}};unsigned small=0,small_axis=0,large=0;
     // 82AD7AEC..7B60: fcmpu; bge -> large, so an unordered |dot| counts as near (small).
     for(unsigned i=0;i<3;++i)if(!(f(k.abs(o.dot(direction,axes[i])))>=f(0x3e4ccccd))){++small;small_axis=i;}else large=i;
-    const auto signed_half=[&](unsigned i,int s){return s>0?extents[i]:flip(extents[i]);};
+    // 82AD8298/82AD84AC: half extent * (+/-1.0 from table 83044260) through vmulfp, not a sign flip.
+    const auto signed_half=[&](unsigned i,int s){return o.mul(extents[i],s>0?one:0xbf800000u);};
     if(small==2){const auto sign=f(o.dot(axes[large],direction))>0.f?one:0xbf800000u; /* fcmpu; ble (82AD7B94) */const auto fc=k.madd(axes[large],o.mul(extents[large],sign),centre);const auto winding=large==1?flip(sign):sign;const auto uaxis=other[large][0],vaxis=other[large][1];
         const auto pu=o.scaled(axes[uaxis],extents[uaxis]),nu=negate(pu),pv=o.scaled(axes[vaxis],extents[vaxis]),nv=negate(pv);
         const auto edge_plane=[&](V axis){auto p=mode?o.cross(axis,direction):o.cross(direction,axis);if(f(o.dot(p,p))>f(0x34000000))p=k.norm(p);return p;}; /* fcmpu; ble (82AD7D14) */const auto p=edge_plane(axes[vaxis]),r=edge_plane(axes[uaxis]);
@@ -168,8 +169,8 @@ void box_feature(const GpInstance& gp,std::uint32_t mode,const V& direction,Maxi
         V best{};std::uint32_t score=0;const unsigned count=small==1?4:8;
         for(unsigned i=0;i<count;++i){V p;if(small==1){const auto uaxis=other[small_axis][0],vaxis=other[small_axis][1];p=k.madd(axes[vaxis],signed_half(vaxis,signs[i][1]),k.madd(axes[uaxis],signed_half(uaxis,signs[i][0]),centre));}
             else p=k.madd(axes[2],signed_half(2,signs[i%4][1]),k.madd(axes[1],signed_half(1,signs[i%4][0]),k.madd(axes[0],signed_half(0,i>3?1:-1),centre)));
-            const auto d=o.dot(p,direction);if(i==0||o.gt(d,score)){best=p;score=d;}}
-        if(small==1){std::array<std::uint32_t,16> scratch{};store(scratch,8,incoming);initialize_feature_segment_candidate(scratch,o.vsub(best,o.scaled(axes[small_axis],extents[small_axis])),k.madd(axes[small_axis],extents[small_axis],best),0x34000000,q);std::copy(scratch.begin(),scratch.end(),out.words.begin()+4);out.words[140]=1;}
+            const auto d=o.dot(p,direction);if(i==0||f(d)>f(score)){best=p;score=d;}} /* fcmpu; ble (82AD82B8, 82AD84D4) */
+        if(small==1){std::array<std::uint32_t,16> scratch{};store(scratch,8,incoming);initialize_feature_segment_candidate(scratch,o.vsub(best,o.scaled(axes[small_axis],extents[small_axis])),k.madd(axes[small_axis],extents[small_axis],best),normal_threshold,q); /* inline init reads live 830BDD40 (82AD833C) */std::copy(scratch.begin(),scratch.end(),out.words.begin()+4);out.words[140]=1;}
         else {store(out.words,136,best);out.words[140]=0;}
     }out.words[0]=0;
 }

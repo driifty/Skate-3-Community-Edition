@@ -250,6 +250,29 @@ void native_compare_fixes(QueryOps reference, QueryOps rust) {
             require(live.count() > blocked.count(), "Quad/quad edge crossings depend on the explicit 830BDD40 threshold");
         }
     }
+    {   // 82AD7A98 edge branch: the inline segment initializer gates on
+        // squared length > [830BDD40]. An extreme threshold leaves a zero
+        // length and zero direction; the CRT value gives the full 2h edge.
+        GpInstance g; g.words[36] = 4; g.words[35] = 0x03030000;
+        const VectorWords c = point(1, 2, 3);
+        for (unsigned k = 0; k < 4; ++k) g.words[k] = c[k];
+        for (unsigned k = 0; k < 3; ++k) {
+            VectorWords axis{}; axis[k] = u(1.f);
+            for (unsigned j = 0; j < 4; ++j) { g.words[4 + 4 * k + j] = axis[j]; g.words[16 + 4 * k + j] = axis[j]; }
+            g.words[28 + k] = u(0.5f);
+        }
+        const auto diagonal = vec(0.70710678f, 0.70710678f, 0); // x, y far from tangent; z near: one small axis
+        for (const auto q : {reference, rust}) {
+            MaximumFeature live, blocked; GpFeatureScratch scratch{};
+            maximum_feature(g, 1, diagonal, tu3_words::crt_normal_threshold, live, q, &scratch);
+            maximum_feature(g, 1, diagonal, 0x7F000000, blocked, q, &scratch);
+            require(live.count() == 1 && near3(live.words.data() + 4, D3{1.5, 2.5, 2.5}, 1e-6) &&
+                    near(live.words[16], 1.0, 1e-5) && near3(live.words.data() + 8, D3{0, 0, 1}, 1e-5),
+                    "Box edge branch: segment from the best corner along the near axis, length 2h");
+            require(blocked.count() == 1 && blocked.words[16] == 0 && blocked.words[8] == 0 && blocked.words[10] == 0,
+                    "Edge-segment gate reads the explicit 830BDD40 threshold");
+        }
+    }
 }
 
 void kernels(QueryOps q) {

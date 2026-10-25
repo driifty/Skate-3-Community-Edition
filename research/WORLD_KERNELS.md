@@ -24,7 +24,7 @@ Every disagreement falls into a known class:
 | Reversed box/triangle SAT | `82ACE968` (22) | **Reviewed.** Calls `82ACF950` with A/B swapped, then XORs the normal |
 | Triangle/box SAT | `82ACF950` (328) | **Reviewed.** Branch-free, four axes per `vsel` group. Axis order: triangle normal, box +48/+32/+16, then 9 edge crosses (one Newton step, no gate). `min(d0,min(d1,d2))`, `(e0+e1)+e2`, first or strictly greater wins. **Fixed:** the normal is `axis * ±1.0` through `vmulfp` (82ACFE60), not a sign flip |
 | Box projection, single / batch | `82AD8508` (105) / leaf `82AD86B0` | **Reviewed.** Single scales the dot product; batch pre-scales the axes |
-| Box maximum feature | `82AD7A98` (668) | **Partial.** Near-axis classification, face axis/sign, other-axis table `83044248` = {1,2},{0,2},{0,1}, face corners and edge-plane crosses checked. **Fixed:** three `fcmpu` sites now use FPU compares with native unordered polarity (82AD7AEC.., 82AD7B94, 82AD7D14). The edge/vertex branches are not yet reviewed line by line |
+| Box maximum feature | `82AD7A98` (668) | **Reviewed.** Classification, face axis and sign, other-axis table `83044248` = {1,2},{0,2},{0,1}. Face corners use index table `83044280` = (0,0),(0,1),(1,1),(1,0) into ±u/±v. Forward segments run 0,1,2,3 with directions −v,−u,v,u, planes −p,−r,p,r and lengths 2h_v/2h_u; reverse runs 0,3,2,1 with the swapped set; normal is axis·(−winding). Edge and vertex corners use sign table `83044260` = (1,1),(1,−1),(−1,−1),(−1,1); vertex axis-0 sign is i>3. The edge segment is initialized inline (`82AD82E0..83B4`) and the plane slot keeps the caller's vector. **Fixed:** three FPU compares (82AD7AEC.., 82AD7B94, 82AD7D14); signed half extents are `h·±1.0` via `vmulfp`, not a sign flip; best-corner selection is `fcmpu; ble`; the edge-segment gate reads the live **`830BDD40`**, now taken from `maximum_feature`'s `normal_threshold` instead of a hard-coded 0x34000000 |
 | Box/box SAT | `82ACF448` (321) | Not used; still throws |
 | Face clamp | `82ACC298` (89) | **Reviewed.** **Fixed:** the edge-plane gate is `fcmpu` (82ACC328) |
 | Segment clip | `82ACC400` (123) | **Reviewed.** **Fixed:** every compare is now `fcmpu` with native polarity. An unordered `|den|` counts as parallel (`bge`); a NaN position is stored into t1 when `den <= 0` (`bge` skip); t0/t1 are not NaN-quieted, since `lfs`/`stfs` don't quiet |
@@ -61,9 +61,9 @@ produces, so both output hashes are unchanged. Targeted tests
   and kept under the Rust policy.
 
 A third test locks the explicit `830BDD40` quad/quad threshold: an extreme
-value suppresses every edge crossing.
+value suppresses every edge crossing. A fourth locks the box edge-segment gate: an extreme threshold leaves a zero length and direction. The box `h·±1.0` multiply and the corner selection compare can't be observed: under FTZ the following `vmaddfp` already flushes denormal inputs, and dot results are never denormal.
 
-All three tests were mutation-checked: each fails when the old C++ is restored.
+All four tests were mutation-checked: each fails when the old C++ is restored.
 
 The general face/face FPU fixes have no targeted test. Under the FTZ reference
 backend, vector results are never denormal, so `d>0` and the min/max compares

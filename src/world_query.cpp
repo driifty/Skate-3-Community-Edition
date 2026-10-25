@@ -368,7 +368,7 @@ void maximum_feature(const GpInstance& gp, std::uint32_t mode, const V& directio
         return;
     case GpType::box:
         if(!scratch)throw std::invalid_argument("Box feature requires explicit incoming edge plane");
-        world_kernels::box_feature(gp,mode,direction,out,scratch->box_edge_plane,backend);
+        world_kernels::box_feature(gp,mode,direction,out,scratch->box_edge_plane,normal_threshold,backend);
         return;
     case GpType::sphere: // 82ADD7E0
         store(out.words.data() + 136, gp_vector(gp, 0));
