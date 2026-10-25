@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Map','Features')][string]$Mode='Map',
+    [ValidateSet('Map','Features','Deck')][string]$Mode='Map',
     [string]$Map,
     [uint64]$Frames=0,
     [switch]$Validation
@@ -7,7 +7,11 @@ param(
 $ErrorActionPreference='Stop'
 $projectRoot=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $buildRoot=Join-Path $projectRoot 'build-vulkan-debug'
-$exe=if($Mode -eq 'Features'){Join-Path $buildRoot 'tools/feature_viewer/Release/skate3_feature_viewer.exe'}else{Join-Path $buildRoot 'viewer/Release/skate3_viewer.exe'}
+$exe=switch($Mode){
+    'Features'{Join-Path $buildRoot 'tools/feature_viewer/Release/skate3_feature_viewer.exe'}
+    'Deck'{Join-Path $buildRoot 'tools/deck_viewer/Release/skate3_deck_viewer.exe'}
+    default{Join-Path $buildRoot 'viewer/Release/skate3_viewer.exe'}
+}
 if(-not (Test-Path -LiteralPath $exe -PathType Leaf)){throw 'Viewer not built. Run BUILD_VIEWER.cmd first.'}
 if(-not $Map){
     $localMap=Join-Path $projectRoot 'private/University.skate'
@@ -31,6 +35,13 @@ if(-not $Map){
 }
 if(-not(Test-Path -LiteralPath $Map -PathType Leaf)){throw "Map file not found: $Map"}
 $viewerArgs=@($Map)
+if($Mode -eq 'Deck'){
+    $deckProfile=Join-Path $projectRoot 'private/deck.s3deck'
+    if(-not(Test-Path -LiteralPath $deckProfile -PathType Leaf)){throw 'Deck profile missing: private/deck.s3deck'}
+    $viewerArgs=@($deckProfile,$Map)
+}
+# Uncapped render rate in every mode; the deck physics stays fixed-step.
+$viewerArgs+='--no-vsync'
 if($Frames -gt 0){$viewerArgs+=@('--frames',"$Frames")}
 if($Validation){$viewerArgs+='--validation'}
 Write-Output "Viewer: $exe"
