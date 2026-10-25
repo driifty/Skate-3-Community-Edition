@@ -201,6 +201,27 @@ GpInstance sphere_gp_instance(const V& center, std::uint32_t radius, std::uint32
     return gp;
 }
 
+void capsule_gp_instance(const V& center, const V& axis, std::uint32_t half_length, std::uint32_t radius,
+                         std::uint32_t volume_flags, std::uint32_t volume_word, const std::array<V,4>* transform,
+                         GpInstance& gp, QueryOps backend) {
+    const Ops op = checked(backend).op;
+    V c = center, a = axis;
+    if (transform) { // 82AD9B70..9BC0: splat * row through vmulfp/vmaddfp chains
+        const auto& m = *transform;
+        c = op.vmadd(splat(center[2]), m[2], op.vmadd(splat(center[1]), m[1], op.vmadd(splat(center[0]), m[0], m[3])));
+        a = op.vmadd(splat(axis[2]), m[2], op.vmadd(splat(axis[1]), m[1], op.vmul(splat(axis[0]), m[0])));
+    }
+    store(gp.words.data(), c);
+    store(gp.words.data() + 16, a);           // +64
+    gp.words[28] = half_length;               // +112 lane 0 only (lvx/stfs/lvx/stvx)
+    gp.words[32] = radius;                    // +128
+    gp.words[33] = volume_word;               // +132 (opaque)
+    gp.words[34] = 0;                         // +136
+    gp.words[35] = (gp.words[35] & 0x0000FFFFu) | 0x00010000u; // stb 0 -> +140, stb 1 -> +141
+    gp.words[36] = static_cast<std::uint32_t>(GpType::capsule);
+    gp.words[37] = volume_flags;              // +148
+}
+
 GpInstance triangle_gp_instance(const GpTriangle& t, std::uint32_t volume_word) {
     GpInstance gp;
     store(gp.words.data(), t.vertices[0]);

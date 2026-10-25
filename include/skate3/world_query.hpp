@@ -56,6 +56,14 @@ GpInstance sphere_gp_instance(const VectorWords& center, std::uint32_t radius, s
                               std::uint32_t volume_word);
 // 82ADE468 layout of an already built GpTriangle (+140 = 1 normal, +141 = 3 edges).
 GpInstance triangle_gp_instance(const GpTriangle&, std::uint32_t volume_word);
+// 82AD9B68 CapsuleVolume::CreateGPInstance. Volume +48 centre, +32 axis, +68
+// half-length, +80 radius, +92 flags. `transform` = rows 0..2 and translation
+// (the dispatch passes the part world matrix, entry +144) or null for the
+// static path. Native read-modify-write: only lane 0 of +112 (word 28) and the
+// +140/+141 bytes are written, so `gp` keeps its other previous words there.
+void capsule_gp_instance(const VectorWords& center, const VectorWords& axis, std::uint32_t half_length,
+                         std::uint32_t radius, std::uint32_t volume_flags, std::uint32_t volume_word,
+                         const std::array<VectorWords, 4>* transform, GpInstance& gp, QueryOps);
 GpTriangle gp_triangle_view(const GpInstance&);
 
 // 82ACEA30. Writes up to 16 candidate axes, including the native speculative

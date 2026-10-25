@@ -57,12 +57,72 @@ triangles. Every one has a recovered and natively reviewed path in the C++:
 Wheels **are** native sphere volumes, so modelling them as spheres matches the
 game. That is established here from the constructors, not assumed.
 
+## How the volumes reach the world query
+
+The game does not query the deck aggregate as a whole. It flattens it.
+
+1. **Producer `82DC3A68`** (`82DC-entry-writer-rex.asm`) fills each body's
+   6,032-byte collision record with up to **26** 224-byte volume entries; a
+   27th is dropped (`cmplwi r25,26; bge`). It walks the body's parts in order
+   and reads each part's Volume pointer at part +64:
+   - **Non-aggregate volume:** one entry.
+   - **Type 6 with aggregate class `0x00080002`:** one entry per child, in the
+     aggregate's inline child-array order (96-byte Volumes at `[agg+48]`, count
+     `[agg+40]`).
+     - A child that is itself class `0x00080002` is flattened one more level;
+       deeper aggregates are ignored.
+     - A child of class `0x00080006` stays a single type-6 entry.
+   - **Top-level type 6 with class `0x00080006`:** one type-6 entry.
+
+   Every entry records:
+
+   | Entry offset | Contents |
+   | --- | --- |
+   | +0 (u16) | the **parent part index**, so children share the part's per-volume words at `record[(index+1480)*4]` |
+   | +4 | the volume type |
+   | +16 | a 128-byte copy of the Volume, including its own local transform |
+   | +144 | the **part's** world transform (`82585CB0`) |
+   | +208 (byte) | the Volume enable bit `flags(+92) & 1` |
+
+   It also accumulates the body's bounding box (`vminfp`/`vmaxfp`).
+2. **Job split `827771E8`** divides the body records into 960-byte job
+   descriptors and submits **worker `8277C5D8`**. The worker skips
+   **type-6 entries** (`8277C7EC`), computes each entry's bounding box
+   (`82777E70`), gathers world triangles (`8277CAA0` → `8277CC48`) and calls
+   dispatch `8277BC58`.
+3. **Dispatch `8277BC58`**, per entry:
+   - skips the entry when its part collision object has +140 == 1;
+   - builds the GP through the **Volume vtable slot 5** (CreateGPInstance) from
+     the entry's Volume copy and part transform (`8277BE58..BE74`);
+   - requires the enable byte (entry +208) to be set, unless the query's +16
+     flag is 1 (`8277BE78..BE90`).
+
+   These are the `skip` and `eligible` inputs of the C++
+   `dispatch_world_triangles_candidate`.
+
+For the stock deck, the static call order in `82C09290` is: box (`82C09610`),
+capsules (`82C09764`), spheres (`82C09840`), then the triangle loop
+(`82C09D7C`). If child-array order equals creation order (not proven here),
+this is Rust's child order, which the deck lab uses.
+
+## Capsule CreateGPInstance `82AD9B68`
+
+`capsule_gp_instance` in `world_query.cpp` translates it:
+
+- centre = `((c.x·r0 + t) + c.y·r1) + c.z·r2` and axis =
+  `(a.x·r0 + a.y·r1) + a.z·r2` via `vmulfp`/`vmaddfp`;
+- GP +0 centre, +64 axis, +128 radius, +132 Volume pointer, +136 = 0,
+  +140/+141 bytes 0/1, +144 type 2, +148 flags;
+- the +112 vector is **read-modify-written**: only lane 0 receives the
+  half-length (Volume +68), and lanes 1–3 keep the GP slot's previous contents.
+
+Tested: transform chain, static path and the partial writes (169-check suite).
+
 ## Still unresolved
 
-- How the dispatch expands the type-6 aggregate into its children for world
-  queries, including the order and the per-child enable bit (+92), and which
-  query flags and groups apply. `8277CC48` → `8277BAC0` → `8277BC58` is the
-  world-side gather; the moving-volume side was not traced.
-- The capsule CreateGPInstance `82AD9B68` was not reviewed in this pass.
-- Live (Easy) tuning values; stock values come only from the Rust-converted
+- Whether the aggregate child array order equals creation order. The array is
+  filled by the aggregate builder, which was not traced.
+- What the per-part words at `record[(index+1480)*4]` are (material or
+  group), and where the query's +16 flag comes from.
+- Live (Easy) tuning values. Stock values come only from the Rust-converted
   collections.

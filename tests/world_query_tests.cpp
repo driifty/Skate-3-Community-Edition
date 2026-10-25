@@ -275,6 +275,23 @@ void native_compare_fixes(QueryOps reference, QueryOps rust) {
     }
 }
 
+// 82AD9B68 capsule CreateGPInstance: transform chain and native partial writes.
+void capsule_gp(QueryOps q) {
+    GpInstance gp; gp.words.fill(0xA5A5A5A5u);
+    const std::array<VectorWords,4> m = {vec(0.6f, 0, -0.8f), vec(0, 1, 0), vec(0.8f, 0, 0.6f), point(1, 2, 3)};
+    capsule_gp_instance(point(1, 0, 0), vec(0, 0, 1), u(0.25f), u(0.05f), 0x101, 0xC0C0C0C0u, &m, gp, q);
+    require(near3(gp.words.data(), D3{1.6, 2, 2.2}, 1e-6) && gp.words[3] == u(1.f), "Centre = ((c.x*r0 + t) + c.y*r1) + c.z*r2");
+    require(near3(gp.words.data() + 16, D3{0.8, 0, 0.6}, 1e-6) && gp.words[19] == 0, "Axis rotated without translation");
+    require(gp.words[28] == u(0.25f) && gp.words[29] == 0xA5A5A5A5u && gp.words[30] == 0xA5A5A5A5u && gp.words[31] == 0xA5A5A5A5u,
+            "+112: only lane 0 (half-length) is written");
+    require(gp.words[35] == 0x0001A5A5u && gp.words[36] == 2 && gp.words[32] == u(0.05f) && gp.words[33] == 0xC0C0C0C0u &&
+            gp.words[34] == 0 && gp.words[37] == 0x101, "Counts bytes 0/1, type 2, radius, opaque volume word, flags");
+    GpInstance plain;
+    capsule_gp_instance(point(4, 5, 6), vec(1, 0, 0), u(1.f), u(0.5f), 0, 0, nullptr, plain, q);
+    require(plain.words[0] == u(4.f) && plain.words[16] == u(1.f) && plain.normal_count() == 0 && plain.edge_count() == 1,
+            "Static path copies centre and axis");
+}
+
 void kernels(QueryOps q) {
     const auto tri = world_triangle(floor_triangle(), q);
     {   const auto i = project_gp(tri, vec(1, 0, 0), true, q);
@@ -574,6 +591,7 @@ int main(int argc, char** argv) {
         analytic_queries(reference); analytic_queries(rust);
         axes(reference); axes(rust);
         kernels(reference); kernels(rust);
+        capsule_gp(reference); capsule_gp(rust);
         native_compare_fixes(reference, rust);
         capsule_callbacks(reference);capsule_callbacks(rust);
         const auto corpus = synthetic_corpus();
