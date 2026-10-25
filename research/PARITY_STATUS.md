@@ -33,7 +33,8 @@ Initial target: Xbox Skate 3 with TU3, Easy. This project is not yet playable.
   boundary decision.
 - Recovered that face tolerances `82FD55F4/82FD55F8` are runtime globals.
   `8275D610` overwrites the latter from Attribulator `physics/default` at
-  layout +0x20; the field name is unresolved. A whole-image store scan found
+  layout +0x20 = `TriangleEdgeCullingTolerance`, 1.0 in the retail db.big
+  (resolved with the merged VLT reader; TRIANGLE_FEATURES.md). A whole-image store scan found
   no other writers. The `830BDD40` threshold is 0 in the post-loader image and
   34000000 after CRT init. Rust hard-codes these values.
 - IDA 9.5 cross-checked the feature listings. Every IDA/ReXGlue disagreement

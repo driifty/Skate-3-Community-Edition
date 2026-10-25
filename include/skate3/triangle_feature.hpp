@@ -52,8 +52,13 @@ namespace tu3_words {
 inline constexpr std::uint32_t crt_normal_threshold = 0x34000000;
 // Static initial value of BOTH runtime globals 82FD55F4 / 82FD55F8, copied
 // from .rdata 822F87E4 by 8266BC2C and 8277AC1C. 8275D610 later overwrites
-// 82FD55F8 from a runtime object field (not recovered). See FixupSettings.
+// 82FD55F8 with Attribulator physics/default.TriangleEdgeCullingTolerance
+// (layout +0x20). See FixupSettings.
 inline constexpr std::uint32_t initial_face_tolerance = 0x3F7FF62B;
+// DATA, not code: physics/default.TriangleEdgeCullingTolerance as shipped in
+// the retail db.big (SHA-256 b5c5967a...), read with the merged VLT reader.
+// It is what 8275D610 stores into 82FD55F8 when that collection is unmodified.
+inline constexpr std::uint32_t stock_triangle_edge_culling_tolerance = 0x3F800000;
 inline constexpr std::uint32_t prediction_step = 0x3C888889; // 820849C8, literal 1/60
 }
 

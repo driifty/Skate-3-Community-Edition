@@ -135,10 +135,32 @@ Every disagreement falls into one of four classes. None changes the translation.
        `+0x20`.
 
      Under the Rust reference's lookup8 hash, the keys are **`physics` /
-     `default`**, the collection Rust also reads for `WorldGravity`,
-     `FreezingEnergy` and `RWMaxIterations`. **Which field sits at layout
-     +0x20 is not resolved here**: no class layout or vault data is available
-     on this machine. The value is TU3 data, not a code constant.
+     `default`**. The merged VLT reader resolves it from the retail `db.big`
+     (SHA-256 `b5c5967a2b31b28b4a03b1232061228d3d2c5a84dfc3e27e19e28f8da53ba87a`).
+     Layout +0x20 is **`TriangleEdgeCullingTolerance` = 1.0** (`3F800000`);
+     the name comes from hashing reference-source identifiers. So stock data
+     replaces the initial `3F7FF62B` with 1.0. The full stock layout, all 13
+     fields named:
+
+     | Offset | Field | Stock value |
+     | --- | --- | --- |
+     | +0x00 | WorldGravity | Vector3 |
+     | +0x10 | SkateboardStartPos | Vector3 |
+     | +0x20 | TriangleEdgeCullingTolerance | 1.0 |
+     | +0x24 | SimulationPadding | 0.1 |
+     | +0x28 | RWMaxIterations | 25 |
+     | +0x2C | PhysicsUpdateFrequency | 1 |
+     | +0x30 | PhysicsDebugDraw | bool |
+     | +0x34 | MaxLookAheadIterations | 0 |
+     | +0x38 | MaxAngDispPerLookAhead | 10 |
+     | +0x3C | MassFactor | 1.0 |
+     | +0x40 | FreezingEnergy | 1e-6 |
+     | +0x44 | FloorStaticFriction | 0.5 |
+     | +0x48 | FloorRestitution | 0.0 |
+
+     It is still data: `tu3_words::stock_triangle_edge_culling_tolerance`
+     records it, and `FixupSettings` keeps it an explicit input. Reproduce
+     with `tools/physics_attrib_dump`.
    - Rust hard-codes both values. C++ requires both as explicit
      `FixupSettings` and supplies no default.
    - World triangles never reach the edgeless path (see above), so University
