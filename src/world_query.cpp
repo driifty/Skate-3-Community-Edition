@@ -1,5 +1,7 @@
 #include "skate3/world_query.hpp"
 #include "feature_vmx.hpp"
+#include "world_kernels.hpp"
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
@@ -50,7 +52,7 @@ void append_axis(const Ops& op, const V& candidate, std::array<V,16>& axes, std:
     ++count;
 }
 
-bool sphere_or_triangle(GpType t) { return t == GpType::sphere || t == GpType::triangle; }
+bool recovered_type(GpType t) { return t >= GpType::sphere && t <= GpType::box; }
 
 // 82AC6F88. Plane threshold vector is the live 830BDD40 word, splatted by CRT.
 void build_feature_edge_planes(const Ops& op, MaximumFeature& feature, std::uint32_t mode, const V& direction,
@@ -278,12 +280,29 @@ std::uint32_t separating_axis_candidates(const GpInstance& a, const GpInstance& 
     return count;
 }
 
-GpInterval project_gp(const GpInstance& gp, const V& direction, bool /*batch*/, QueryOps backend) {
+GpInterval project_gp(const GpInstance& gp, const V& direction, bool batch, QueryOps backend) {
     const Q q = checked(backend);
-    // Sphere (82ADD800/82ADD820) and triangle (82ADE3B8/82ADE400) single and
-    // batch callbacks are the same Dot3/min/max sequence; box differs and is
-    // not recovered here.
+    // Sphere, capsule and triangle single/batch callbacks agree in operation
+    // order. Capsule retains its scalar fmuls; box is not recovered here.
     switch (gp.type()) {
+    case GpType::box: {
+        const auto centre=q.op.dot(gp_vector(gp,0),direction);
+        std::array<std::uint32_t,3> ext{};
+        for(unsigned i=0;i<3;++i) {
+            const auto axis=gp_vector(gp,16+16*i);
+            ext[i]=(batch?q.op.dot(q.op.scaled(axis,gp.words[28+i]),direction):
+                q.op.mul(q.op.dot(axis,direction),gp.words[28+i]))&0x7fffffffu;
+        }
+        const auto radius=q.op.add(q.op.add(ext[0],ext[1]),ext[2]);
+        return {splat(q.op.sub(centre,radius)),splat(q.op.add(centre,radius))};
+    }
+    case GpType::capsule: { // 82AD99C8 / 82AD9A88: identical operation order
+        if(!backend.feature.scalar.multiply)throw std::invalid_argument("Capsule projection needs scalar multiply backend");
+        const auto centre=q.op.dot(gp_vector(gp,0),direction);
+        const auto projection=q.op.dot(gp_vector(gp,64),direction)&0x7fffffffu;
+        const auto extent=u(q.q.feature.scalar.multiply(f(projection),f(gp.words[28]))); // fmuls, not VMX multiply
+        return {q.op.vsub(splat(centre),splat(extent)),q.op.vadd(splat(centre),splat(extent))};
+    }
     case GpType::sphere: {
         const V d = splat(q.op.dot(direction, gp_vector(gp, 0)));
         return {d, d};
@@ -301,7 +320,7 @@ GpInterval project_gp(const GpInstance& gp, const V& direction, bool /*batch*/, 
 
 SeparatingDirection generic_separating_direction(const GpInstance& a, const GpInstance& b, QueryOps backend) {
     const Q q = checked(backend);
-    if (!sphere_or_triangle(a.type()) || !sphere_or_triangle(b.type()))
+    if (!recovered_type(a.type()) || !recovered_type(b.type()))
         throw std::domain_error("Generic SAT batch callbacks recovered only for sphere/triangle");
     SeparatingDirection r;
     r.axis_count = separating_axis_candidates(a, b, r.axes, backend);
@@ -330,15 +349,27 @@ SeparatingDirection pair_separating_direction(const GpInstance& a, const GpInsta
     // Table 82FD56F0: (1,1) is 82ACE9C0, (3,4)/(4,3)/(4,4) and type 5 are
     // specialized; generic 82ACF070 elsewhere.
     if (ta == 1 && tb == 1) throw std::domain_error("Sphere/sphere entry 82ACE9C0 not recovered");
-    if (ta == 5 || tb == 5 || (ta == 3 && tb == 4) || (ta == 4 && tb == 3) || (ta == 4 && tb == 4))
+    if (ta == 3 && tb == 4) return world_kernels::triangle_box(a,b,backend);
+    if (ta == 4 && tb == 3) {
+        auto r=world_kernels::triangle_box(b,a,backend);r.normal=negate(r.normal);return r;
+    }
+    if (ta == 5 || tb == 5 || (ta == 4 && tb == 4))
         throw std::domain_error("Specialized separating-direction entry not recovered");
     return generic_separating_direction(a, b, backend);
 }
 
 void maximum_feature(const GpInstance& gp, std::uint32_t mode, const V& direction, std::uint32_t normal_threshold,
-                     MaximumFeature& out, QueryOps backend) {
+                     MaximumFeature& out, QueryOps backend, GpFeatureScratch* scratch) {
     const Q q = checked(backend);
     switch (gp.type()) {
+    case GpType::capsule:
+        if(!scratch)throw std::invalid_argument("Capsule feature requires explicit caller scratch");
+        capsule_maximum_feature_candidate(gp,direction,out,scratch->capsule_segment,normal_threshold,backend);
+        return;
+    case GpType::box:
+        if(!scratch)throw std::invalid_argument("Box feature requires explicit incoming edge plane");
+        world_kernels::box_feature(gp,mode,direction,out,scratch->box_edge_plane,backend);
+        return;
     case GpType::sphere: // 82ADD7E0
         store(out.words.data() + 136, gp_vector(gp, 0));
         out.words[140] = 0;
@@ -350,6 +381,38 @@ void maximum_feature(const GpInstance& gp, std::uint32_t mode, const V& directio
     default:
         throw std::domain_error("GP maximum-feature callback not recovered for this primitive type");
     }
+}
+
+void initialize_feature_segment_candidate(std::array<std::uint32_t,16>& scratch,const V& origin,const V& end,
+    std::uint32_t normal_threshold,QueryOps backend) {
+    const auto op=checked(backend).op;
+    if(!backend.feature.reciprocal_estimate)throw std::invalid_argument("Segment initializer needs reciprocal estimate backend");
+    store(scratch.data(),origin);
+    const auto delta=op.vsub(end,origin);
+    const auto squared=op.dot(delta,delta);
+    const auto reciprocal=op.rsqrt(squared,1);
+    const auto length=op.gt(squared,normal_threshold)?(op.eq(0,squared)?0:op.mul(squared,reciprocal)):0;
+    store(scratch.data()+12,splat(length));
+    auto r=backend.feature.reciprocal_estimate(length);
+    r=op.madd(r,op.nmsub(r,length,one),r);
+    store(scratch.data()+4,op.gt(squared,normal_threshold)?op.scaled(delta,r):V{});
+}
+void capsule_maximum_feature_candidate(const GpInstance& gp,const V& direction,MaximumFeature& out,
+    std::array<std::uint32_t,16>& scratch,std::uint32_t normal_threshold,QueryOps backend) {
+    const auto op=checked(backend).op;
+    if(gp.type()!=GpType::capsule)throw std::invalid_argument("Capsule feature needs capsule GP");
+    const auto axis=gp_vector(gp,64),centre=gp_vector(gp,0);
+    const auto projection=op.dot(axis,direction),half_length=gp.words[28];
+    if(f(projection&0x7fffffffu)<f(tangent_threshold)){
+        const auto delta=op.scaled(axis,half_length);
+        initialize_feature_segment_candidate(scratch,op.vadd(centre,delta),op.vsub(centre,delta),normal_threshold,backend);
+        std::copy(scratch.begin(),scratch.end(),out.words.begin()+4);
+        out.words[140]=1;
+    }else{
+        const auto point=f(projection)>0.f?op.vmadd(axis,splat(half_length),centre):op.vsub(centre,op.scaled(axis,half_length));
+        store(out.words.data()+136,point);out.words[140]=0;
+    }
+    out.words[0]=0;
 }
 
 std::uint32_t closest_point_on_feature_segment(const std::array<std::uint32_t,16>& s, V& point, QueryOps backend) {
@@ -380,12 +443,12 @@ std::uint32_t find_feature_intersection_prism(FeaturePrism& prism, MaximumFeatur
         if (ea == 1) return segment_point(q, prism, a, 0, b);
         return intersect_point_face(q, prism, 0, 64, a, b, normal);
     }
-    throw std::domain_error("Segment/face and face/face prism paths (82ACBAD0, 82ACC5F0, 82ACCEF0, 82ACD7D8, 82ACCA28) not recovered");
+    return world_kernels::prism(prism,a,b,normal,backend);
 }
 
 PairQueryResult world_pair_query_candidate(const GpInstance& a, const GpInstance& b, std::uint32_t limit,
                                            const FixupSettings& settings, std::uint32_t normal_threshold,
-                                           PairQueryRecord& out, QueryOps backend) {
+                                           PairQueryRecord& out, QueryOps backend, GpFeatureScratch* scratch) {
     const Q q = checked(backend);
     const Ops& op = q.op;
     PairQueryResult result;
@@ -399,8 +462,8 @@ PairQueryResult world_pair_query_candidate(const GpInstance& a, const GpInstance
     const float gate = s.add(s.add(f(b.fatness()), f(limit)), f(a.fatness()));
     if (f(trace.separation) > gate) { trace.separation_rejected = true; return result; }
     MaximumFeature feature_a, feature_b;
-    maximum_feature(a, 1, separation.normal, normal_threshold, feature_a, backend);
-    maximum_feature(b, 0, negate(separation.normal), normal_threshold, feature_b, backend);
+    maximum_feature(a, 1, separation.normal, normal_threshold, feature_a, backend,scratch);
+    maximum_feature(b, 0, negate(separation.normal), normal_threshold, feature_b, backend,scratch);
     FeaturePrism& prism = trace.prism;
     prism.words[133] = 0; // stw r28,772(r1)
     trace.prism_return = find_feature_intersection_prism(prism, feature_a, feature_b, separation.normal, backend);

@@ -73,9 +73,29 @@ rustc 1.99.1, Windows 11. Linux has not been run.
 
 ## Not done
 
-- Triangle dispatch `8277BC58`: query box, exclusion filters and
-  TempContactBuffer retention.
-- Conversion of pairs to `UncompiledContact`, then builder → solver → body.
+Isolated capsule maximum-feature / projection callbacks and segment
+initialization have since been added; see CAPSULE_CALLBACKS.md. Full capsule
+pair queries remain explicitly unsupported until their missing paths are ported.
+
+- Native broadphase / moving-volume GP provider and actual board bindings.
 - Capsule/box/type-5 kernels, and the segment/face and face/face prism paths.
-- Feature-viewer contact drawing (blocked: no Vulkan SDK on this machine).
-- Diagnosis of the University accept flip.
+- Native dispatch/retention viewer integration (pair replay alone is not dispatch).
+
+## Subsequent Vulkan continuation
+
+The Vulkan SDK is now installed and both existing viewers build. The visual-map
+viewer includes read-only corpus replay of both policies, sphere/triangle/contact
+lines and stage diagnostics. GPU validation passes on the RTX 4070 Ti SUPER.
+See `docs/rendering/PHYSICS_REPLAY.md` for launchers and controls.
+
+Case 4169 has been diagnosed: the estimate-derived GP normal changes the initial
+projected separation across the direction-refinement >= gate. Replacing only
+the rsqrt estimate with Rust's implementation is sufficient to reproduce its
+edge0 rejection. No policy or native branch was changed. Exact words and the
+one-factor experiment are in WORLD_QUERY_4169.md. Linux checks remain pending.
+
+Triangle dispatch `8277BC58`, full TempContactBuffer retention and accepted-pair
+conversion are now implemented as candidates. Tests connect the records to
+builder -> solver -> body; see WORLD_CONTACTS.md for instruction evidence,
+University smoke results and producer/retention differentials. The live GP,
+query-box and tuning providers remain explicit boundaries.

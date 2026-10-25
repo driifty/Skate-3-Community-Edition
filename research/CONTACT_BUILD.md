@@ -125,5 +125,7 @@ build/Release/skate3_lab.exe --replay-contact-build private/synthetic-build.s3bu
 ```
 
 Export refuses existing output. The included fixture is synthetic, not a console
-capture. Next work remains native contact/feature generation on original map
-geometry, joint/drive constraints and full skater/state/timing integration.
+capture. WORLD_CONTACTS.md now records native sphere/world dispatch and full
+uncompiled contact generation on original collision geometry, connected in
+tests to this builder, solver and body step. Board bindings, other primitive
+kernels, joint/drive constraints and full skater/state/timing integration remain.

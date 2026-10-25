@@ -1,0 +1,13 @@
+{
+  "cases": 1024,
+  "words": 6695936,
+  "exact": true,
+  "zero_sign": 0,
+  "numeric_or_metadata": 0,
+  "decision_words": 0,
+  "by_field": {},
+  "input_sha256": "46c17ab2e179e7af97de4cafead3a1c5182a64677df3bf1f8b640f954109aace",
+  "cpp_sha256": "3be564abc3db79cb29c7dad12d8b5c3457a6995d105f8e058aa3db6579937d3e",
+  "rust_sha256": "3be564abc3db79cb29c7dad12d8b5c3457a6995d105f8e058aa3db6579937d3e",
+  "first_mismatches": "withheld: game-derived geometry"
+}

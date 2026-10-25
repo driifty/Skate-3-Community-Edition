@@ -1,0 +1,12 @@
+{
+  "cases": 2048,
+  "words": 360448,
+  "exact_cases": 2048,
+  "zero_sign": 0,
+  "numeric_or_metadata": 0,
+  "feature_count_flips": 0,
+  "input_sha256": "856eecd86f207aade7461a497915f5785c1995020c5f7dad376d12e4edd20f30",
+  "cpp_sha256": "cc007450280f7348f522bd7a195e939c9e25c877a67c87f1fcbe46f393dc38f1",
+  "rust_sha256": "cc007450280f7348f522bd7a195e939c9e25c877a67c87f1fcbe46f393dc38f1",
+  "first_mismatches": []
+}

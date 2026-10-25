@@ -1,0 +1,61 @@
+{
+  "cases": 2048,
+  "words": 360448,
+  "exact_cases": 1670,
+  "zero_sign": 192,
+  "numeric_or_metadata": 3836,
+  "feature_count_flips": 0,
+  "input_sha256": "856eecd86f207aade7461a497915f5785c1995020c5f7dad376d12e4edd20f30",
+  "cpp_sha256": "a78b48fc28da0af209d12b72b36730cb8954c85b7320e86f3be0d4e15fb5eb59",
+  "rust_sha256": "cc007450280f7348f522bd7a195e939c9e25c877a67c87f1fcbe46f393dc38f1",
+  "first_mismatches": [
+    {
+      "case": 1,
+      "word": 8,
+      "cpp": "bf800001",
+      "rust": "bf800000"
+    },
+    {
+      "case": 1,
+      "word": 16,
+      "cpp": "3e7fffff",
+      "rust": "3e800000"
+    },
+    {
+      "case": 1,
+      "word": 17,
+      "cpp": "3e7fffff",
+      "rust": "3e800000"
+    },
+    {
+      "case": 1,
+      "word": 18,
+      "cpp": "3e7fffff",
+      "rust": "3e800000"
+    },
+    {
+      "case": 1,
+      "word": 19,
+      "cpp": "3e7fffff",
+      "rust": "3e800000"
+    },
+    {
+      "case": 1,
+      "word": 148,
+      "cpp": "bf800001",
+      "rust": "bf800000"
+    },
+    {
+      "case": 1,
+      "word": 156,
+      "cpp": "3e7fffff",
+      "rust": "3e800000"
+    },
+    {
+      "case": 1,
+      "word": 157,
+      "cpp": "3e7fffff",
+      "rust": "3e800000"
+    }
+  ]
+}

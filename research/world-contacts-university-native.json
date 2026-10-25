@@ -1,0 +1,23 @@
+{
+  "cases": 1024,
+  "words": 6695936,
+  "exact": false,
+  "zero_sign": 657,
+  "numeric_or_metadata": 17215,
+  "decision_words": 0,
+  "by_field": {
+    "producer.tangent0": 2718,
+    "producer.tangent1": 2730,
+    "producer.other": 207,
+    "buffer.tangent0": 3189,
+    "buffer.tangent1": 3203,
+    "buffer.other": 247,
+    "flushed.tangent0": 2681,
+    "flushed.tangent1": 2694,
+    "flushed.other": 203
+  },
+  "input_sha256": "46c17ab2e179e7af97de4cafead3a1c5182a64677df3bf1f8b640f954109aace",
+  "cpp_sha256": "f8b82905708de6cdf4166404da919776052ecd4835374083ce6c51fe68c9eeea",
+  "rust_sha256": "3be564abc3db79cb29c7dad12d8b5c3457a6995d105f8e058aa3db6579937d3e",
+  "first_mismatches": "withheld: game-derived geometry"
+}

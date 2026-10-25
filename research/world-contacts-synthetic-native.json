@@ -1,0 +1,96 @@
+{
+  "cases": 512,
+  "words": 3347968,
+  "exact": false,
+  "zero_sign": 40,
+  "numeric_or_metadata": 7742,
+  "decision_words": 0,
+  "by_field": {
+    "producer.tangent0": 1216,
+    "producer.tangent1": 1216,
+    "buffer.tangent0": 1632,
+    "buffer.tangent1": 1632,
+    "flushed.tangent0": 1023,
+    "flushed.tangent1": 1023,
+    "producer.other": 30,
+    "buffer.other": 5,
+    "flushed.other": 5
+  },
+  "input_sha256": "c714fffd7854733b6794523c78433085885498e01589c36b326514c9a7cb223b",
+  "cpp_sha256": "ea1014e5908a8bda716878096d6e400e0edf28fe1804684f629a5fe931b68ac7",
+  "rust_sha256": "68a14cec6fe77cbca3741b3c9f0424a94469449235647208575c02fad801b0bd",
+  "first_mismatches": [
+    {
+      "case": 0,
+      "word": 23,
+      "cpp": "3f7ff400",
+      "rust": "3f800000"
+    },
+    {
+      "case": 0,
+      "word": 29,
+      "cpp": "bf7ff400",
+      "rust": "bf800000"
+    },
+    {
+      "case": 1,
+      "word": 24,
+      "cpp": "3f6c294f",
+      "rust": "3f6c24a5"
+    },
+    {
+      "case": 1,
+      "word": 25,
+      "cpp": "bec5b9f1",
+      "rust": "bec5b609"
+    },
+    {
+      "case": 1,
+      "word": 28,
+      "cpp": "3ec5b9f1",
+      "rust": "3ec5b609"
+    },
+    {
+      "case": 1,
+      "word": 29,
+      "cpp": "3f6c294f",
+      "rust": "3f6c24a5"
+    },
+    {
+      "case": 1,
+      "word": 152,
+      "cpp": "3f6c294f",
+      "rust": "3f6c24a5"
+    },
+    {
+      "case": 1,
+      "word": 153,
+      "cpp": "bec5b9f1",
+      "rust": "bec5b609"
+    },
+    {
+      "case": 1,
+      "word": 156,
+      "cpp": "3ec5b9f1",
+      "rust": "3ec5b609"
+    },
+    {
+      "case": 1,
+      "word": 157,
+      "cpp": "3f6c294f",
+      "rust": "3f6c24a5"
+    },
+    {
+      "case": 1,
+      "word": 3352,
+      "cpp": "3f6c294f",
+      "rust": "3f6c24a5"
+    },
+    {
+      "case": 1,
+      "word": 3353,
+      "cpp": "bec5b9f1",
+      "rust": "bec5b609"
+    }
+  ]
+}

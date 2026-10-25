@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -238,15 +239,38 @@ void kernels(QueryOps q) {
         find_feature_intersection_prism(prism, a, b, vec(0, 1, 0), q);
         require(near3(prism.words.data() + 64, D3{1, 0, 0}, 0) && near3(prism.words.data(), D3{1, 2, 3}, 0) && b.tag() == 10,
                 "Point/segment: closest on B, tag += 2 - region (interior keeps it)");
-        b.words[140] = 2; a.words[140] = 2;
-        rejects([&] { find_feature_intersection_prism(prism, a, b, vec(0, 1, 0), q); }, "Face/face prism path is not recovered");
+        b.words[140] = 9;
+        rejects([&] { find_feature_intersection_prism(prism, a, b, vec(0, 1, 0), q); }, "Feature storage beyond eight segments rejected");
     }
     rejects([&] { pair_separating_direction(sphere(0,0,0,1), sphere(0,0,1,1), q); }, "Sphere/sphere 82ACE9C0 not recovered");
     GpInstance box; box.words[36] = 4;
-    rejects([&] { pair_separating_direction(box, tri, q); }, "Box/triangle specialized entry not recovered");
-    rejects([&] { project_gp(box, vec(1, 0, 0), true, q); }, "Box projection not recovered");
+    GpInstance cylinder; cylinder.words[36] = 5;
+    rejects([&] { pair_separating_direction(box, box, q); }, "Box/box specialized entry 82ACF448 not recovered");
+    rejects([&] { pair_separating_direction(cylinder, tri, q); }, "Type-5 entries not recovered");
+    rejects([&] { project_gp(cylinder, vec(1, 0, 0), true, q); }, "Type-5 projection not recovered");
     QueryOps missing = q; missing.vector_min = nullptr;
     rejects([&] { project_gp(tri, vec(1, 0, 0), true, missing); }, "Incomplete backend rejected");
+}
+
+void capsule_callbacks(QueryOps q) {
+    GpInstance gp;gp.words[36]=2;put(gp,0,point(1,2,3));put(gp,64,vec(0,1,0));gp.words[28]=u(2);
+    const auto single=project_gp(gp,vec(1,1,0),false,q),batch=project_gp(gp,vec(1,1,0),true,q);
+    require(single.min==vec(1,1,1,1)&&single.max==vec(5,5,5,5)&&single.min==batch.min&&single.max==batch.max,
+            "Capsule single/batch projection uses axial half-length, excludes fatness");
+    gp.words[32]=u(99);require(project_gp(gp,vec(0,0,1),false,q).min==vec(3,3,3,3),"Projection does not inflate by capsule radius");
+    MaximumFeature out;out.words.fill(0x7fc12345);std::array<std::uint32_t,16> scratch;scratch.fill(0x12345678);
+    capsule_maximum_feature_candidate(gp,vec(0,1,0),out,scratch,tu3_words::crt_normal_threshold,q);
+    require(out.tag()==0&&out.count()==0&&out.words[136]==u(1)&&out.words[137]==u(4)&&out.words[138]==u(3),"Capsule positive endpoint feature");
+    require(scratch==std::array<std::uint32_t,16>{0x12345678,0x12345678,0x12345678,0x12345678,0x12345678,0x12345678,0x12345678,0x12345678,0x12345678,0x12345678,0x12345678,0x12345678,0x12345678,0x12345678,0x12345678,0x12345678},"Point branch leaves segment scratch untouched");
+    capsule_maximum_feature_candidate(gp,vec(0,-1,0),out,scratch,tu3_words::crt_normal_threshold,q);
+    require(out.count()==0&&out.words[137]==u(0),"Capsule negative endpoint feature");
+    capsule_maximum_feature_candidate(gp,vec(1,0,0),out,scratch,tu3_words::crt_normal_threshold,q);
+    require(out.count()==1&&out.words[4]==u(1)&&out.words[5]==u(4)&&near(out.words[9],-1,1e-5)&&near(out.words[16],4,1e-5),"Capsule side feature from plus endpoint toward minus endpoint");
+    for(unsigned k=0;k<4;++k)require(out.words[12+k]==0x12345678,"Unwritten native segment plane preserved explicitly");
+    capsule_maximum_feature_candidate(gp,vec(0,f(0x3d4ccccd),0),out,scratch,tu3_words::crt_normal_threshold,q);
+    require(out.count()==0,"Capsule tangent threshold equality chooses point");
+    initialize_feature_segment_candidate(scratch,point(1,2,3),point(1,2,3),tu3_words::crt_normal_threshold,q);
+    require(scratch[4]==0&&scratch[5]==0&&scratch[6]==0&&scratch[12]==0,"Degenerate segment native zero selection");
 }
 
 // --- differential corpus (SK3WQR01) ---
@@ -265,6 +289,40 @@ void write_new(const std::string& path, const std::vector<std::uint8_t>& bytes) 
     if (std::filesystem::exists(path)) throw std::runtime_error("Refusing existing output file");
     std::ofstream file(path, std::ios::binary);
     if (!file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()))) throw std::runtime_error("Write failed");
+}
+std::vector<std::uint8_t> capsule_corpus(const std::string& asset_path={}){
+    std::optional<CollisionAsset> asset;if(!asset_path.empty())asset=load_collision_asset(asset_path);
+    const unsigned count=asset?8192u:2048u;
+    std::vector<std::uint8_t> out={'S','K','3','C','A','P','0','1'};put(out,count);Rng rng{0xcab5e1};
+    const std::array<VectorWords,4> axes{vec(0,1,0),vec(1,0,0),vec(.6f,.8f,0),vec(.48f,.64f,.6f)};
+    const auto value=[&](){return u(static_cast<float>(static_cast<int>(rng.next()%1025)-512)/32.f);};
+    for(unsigned i=0;i<count;++i){
+        GpInstance gp;for(auto& w:gp.words)w=value();gp.words[36]=2;put(gp,64,axes[i%4]);gp.words[28]=u(static_cast<float>(i%17)/8.f);
+        VectorWords d{value(),value(),value(),0};if(i%8==0)d=vec(0,0,0);if(i%8==1)d=vec(0,f(0x3d4ccccc),0);if(i%8==2)d=vec(0,f(0x3d4ccccd),0);
+        if(asset){
+            const auto& triangle=asset->triangles[std::size_t{i}*asset->triangles.size()/count];
+            const auto world=build_world_gp_triangle(triangle,tu3_words::crt_normal_threshold,reference_feature_candidate());
+            VectorWords centre{};for(unsigned k=0;k<3;++k)centre[k]=u((f(world.vertices[0][k])+f(world.vertices[1][k])+f(world.vertices[2][k]))/3.f);centre[3]=u(1);
+            put(gp,0,centre);put(gp,64,world.normal);d=i%2?world.normal:world.edges[0];
+        }
+        for(auto w:gp.words)put(out,w);
+        for(auto w:d)put(out,w);
+        for(unsigned j=0;j<144;++j)put(out,0xa0000000u+j);for(unsigned j=0;j<16;++j)put(out,0xb0000000u+j);
+        put(out,tu3_words::crt_normal_threshold);
+    }return out;
+}
+std::vector<std::uint8_t> evaluate_capsules(const std::vector<std::uint8_t>& bytes,QueryOps q){
+    constexpr std::size_t in_words=213;
+    if(bytes.size()<12||!std::equal(bytes.begin(),bytes.begin()+8,"SK3CAP01"))throw std::runtime_error("Bad capsule corpus");
+    const auto count=get(bytes,8);if(count>65536||bytes.size()!=12+count*in_words*4)throw std::runtime_error("Bad capsule corpus length");
+    std::vector<std::uint8_t> out;
+    for(unsigned i=0;i<count;++i){std::size_t at=12+i*in_words*4;const auto next=[&](){const auto w=get(bytes,at);at+=4;return w;};
+        GpInstance gp;for(auto& w:gp.words)w=next();VectorWords d;for(auto& w:d)w=next();MaximumFeature feature;for(auto& w:feature.words)w=next();
+        std::array<std::uint32_t,16> scratch;for(auto& w:scratch)w=next();const auto threshold=next();
+        capsule_maximum_feature_candidate(gp,d,feature,scratch,threshold,q);
+        for(auto w:feature.words)put(out,w);for(auto w:scratch)put(out,w);
+        for(bool batch:{false,true}){const auto interval=project_gp(gp,d,batch,q);for(auto w:interval.min)put(out,w);for(auto w:interval.max)put(out,w);}
+    }return out;
 }
 std::vector<std::uint8_t> header(std::uint32_t count) {
     std::vector<std::uint8_t> b = {'S','K','3','W','Q','R','0','1'};
@@ -407,6 +465,9 @@ void university(const std::string& path, std::uint32_t count, QueryOps q) {
 int main(int argc, char** argv) {
     try {
         const std::string mode = argc > 1 ? argv[1] : "";
+        if(mode=="--export-capsule-corpus"&&argc==3){write_new(argv[2],capsule_corpus());return 0;}
+        if(mode=="--export-asset-capsule-corpus"&&argc==4){write_new(argv[3],capsule_corpus(argv[2]));return 0;}
+        if((mode=="--evaluate-capsule-corpus"||mode=="--evaluate-capsule-corpus-rust-policy")&&argc==4){write_new(argv[3],evaluate_capsules(read_file(argv[2]),mode=="--evaluate-capsule-corpus"?reference_query_candidate():rust_policy_query_candidate()));return 0;}
         if (mode == "--export-corpus" && argc == 3) { write_new(argv[2], synthetic_corpus()); std::cout << "Exported synthetic world-query corpus\n"; return 0; }
         if (mode == "--export-asset-corpus" && argc == 5) { write_new(argv[3], asset_corpus(argv[2], static_cast<std::uint32_t>(std::stoul(argv[4])))); std::cout << "Exported asset world-query corpus (private)\n"; return 0; }
         if ((mode == "--evaluate-corpus" || mode == "--evaluate-corpus-rust-policy") && argc == 4) {
@@ -422,6 +483,7 @@ int main(int argc, char** argv) {
         analytic_queries(reference); analytic_queries(rust);
         axes(reference); axes(rust);
         kernels(reference); kernels(rust);
+        capsule_callbacks(reference);capsule_callbacks(rust);
         const auto corpus = synthetic_corpus();
         require(evaluate(corpus, reference) == evaluate(corpus, reference), "Evaluation is deterministic");
         std::cout << "PASS " << checks << " world-query checks (synthetic; not Xbox captures)\n";

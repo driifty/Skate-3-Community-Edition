@@ -43,7 +43,7 @@ Initial target: Xbox Skate 3 with TU3, Easy. This project is not yet playable.
   maximum features and prism paths (WORLD_QUERY.md). 119 checks. Unchanged
   Rust is exact under the Rust policy: 2,048 synthetic and 8,192 University
   cases (1,044,480 words). The default candidate has 1 University accept flip.
-  Dispatch, retention and builder conversion are not done.
+  Subsequent dispatch/retention/producer work is recorded in WORLD_CONTACTS.md.
 - Native Windows/MSVC 19.44 (`/W4 /WX /fp:strict`): 7/7 ctest suites in
   Release and Debug, and the University survey is unchanged. The contact
   differentials reproduce Linux byte-for-byte. The feature differentials are
@@ -51,16 +51,50 @@ Initial target: Xbox Skate 3 with TU3, Easy. This project is not yet playable.
   (`std::cos`/`std::sin` in the generator). The Vulkan viewer was not built:
   no Vulkan SDK on that machine.
 - Original University static collision: 1,133,649 triangles in 301 meshes.
+- Subsequent Vulkan continuation: SDK installed; existing visual-map/feature
+  viewers build, with read-only world-query replay on the visual map. Layer
+  validation is clean on RTX 4070 Ti SUPER. Physics arithmetic is unchanged.
+  Case 4169's estimate/normal -> refinement-gate split is diagnosed in
+  WORLD_QUERY_4169.md. No hardware parity claim; Linux checks still pending.
 - C++ and the offline Rust asset bridge agree on canonical decoded-data FNV-64
   `b55b2ddd9b1c96d1`. This is a port-consistency checksum, not a physics verdict.
 - Vertex compression modes 0/1/2, unsigned 16-bit offsets with signed saturated
   base addition, original surface/group IDs, edge bytes and sidedness retained.
-- Primitive/world pair query (SAT, feature prisms, clipping), triangle dispatch
-  filters, contact retention and conversion into builder rows are not yet
-  implemented. Fixup filters normals; it does not generate them.
+- Sphere/triangle pair queries, triangle dispatch filters, full temporary
+  contact retention and uncompiled record production are implemented as
+  candidates. The generated rows reach builder, solver and body update in
+  isolated tests (WORLD_CONTACTS.md). Actual board primitives, other primitive
+  kernels, broadphase, scheduler and live tuning remain missing.
 - The host BVH/raycast is for inspection only. It does not replace native
   wheel/contact generation, TOI, feature selection, solver or collision filters.
 - Doors, dynamic props, character bodies and rails are not integrated yet.
+- Capsule continuation: native maximum-feature, single/batch projection and
+  segment initializer callbacks are implemented with explicit scratch and
+  numerical policies (CAPSULE_CALLBACKS.md). Rust policy agrees word-exactly
+  on 2,048 synthetic / 8,192 University-derived probes. Capsule pair queries,
+  board primitive identity and segment/face prism work remain missing.
+- Glass continuation: existing environment/specular bindings, full cube faces,
+  partial family-13/16 alpha/reflection response, two-sided flags and stable
+  transparent sorting now work in the diagnostic renderer. Lightmap lookup is
+  corrected to clamped bilinear mip 0, following the existing recomp's recorded
+  canopy/awning diagnosis. Original shader,
+  HDR/lighting and draw-order parity remain unverified (docs/rendering/GLASS.md).
+- Contact continuation: Release/Debug 14/14 integrated tests; unchanged Rust
+  producer/retention agreement under Rust policy on 512 synthetic and 1,024
+  University-derived cases (10,043,904 words), with no state mismatches in
+  either policy. Default arithmetic differs in tangents/zero signs. Fresh IDA
+  cross-check: 1,155 instructions, only known register/printing/alias differences.
+  The isolated University run takes 65,331 contacts through builder/solver/body.
+- Box/triangle SAT, box projection and features, and segment/face and face/face
+  prism kernels (WORLD_KERNELS.md). Unchanged Rust is byte-identical under the
+  Rust policy on 4,096 capsule/triangle/box pair cases. A native review of the
+  SAT and projection fixed a normal sign-multiply and three FPU compares; the
+  prism kernels are Rust-agreement only. The free-deck lab comes to rest
+  deterministically on a flat floor (Rust-derived profile, not a capture).
+  Release/Debug ctest 10/10.
+- Visual map now consumes existing family-3/4 decal textures/UV/address data;
+  University bank graphics display, Vulkan validation clean. Basic lighting
+  remains approximate; original decal ordering/depth bias is unresolved.
 
 ## Reference identity
 

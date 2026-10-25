@@ -15,8 +15,9 @@
 //                                                    (82AC6EE8) and point/face (82ACC160) paths
 //   GP instances                                     sphere 82ADD860 (no transform), triangle 82ADE468
 //
-// Only the kernels needed by a sphere (type 1) against a world triangle (type
-// 3) are recovered. Every other primitive kernel or prism path is REJECTED
+// Full pair queries support a sphere (type 1) against a world triangle (type
+// 3). Isolated capsule feature/projection callbacks are also available, with
+// explicit segment scratch; capsule pairs and other unrecovered prism paths are REJECTED
 // (std::domain_error), never approximated. Sphere use for wheels is NOT
 // assumed: which board primitives query the world is still unrecovered.
 // Nothing here is hardware-verified Xbox arithmetic.
@@ -65,7 +66,7 @@ std::uint32_t separating_axis_candidates(const GpInstance& a, const GpInstance& 
 
 // Native 48-byte interval: min (+0), max (+16); +32 is never written.
 struct GpInterval { VectorWords min{}, max{}; };
-// +168 single (`batch` false) or +172 batch callback for sphere/triangle GPs.
+// +168 single (`batch` false) or +172 batch callback for sphere/capsule/triangle GPs.
 GpInterval project_gp(const GpInstance&, const VectorWords& direction, bool batch, QueryOps);
 
 struct SeparatingDirection {
@@ -91,11 +92,25 @@ struct MaximumFeature {
     std::uint32_t tag() const { return words[0]; }
     std::uint32_t count() const { return words[140]; }
 };
+struct GpFeatureScratch {
+    std::array<std::uint32_t,16> capsule_segment{};
+    VectorWords box_edge_plane{};
+};
 // +164 callback. `mode` is r4 (1 for A, 0 for B in 8277B720). `normal_threshold`
 // is the live 830BDD40 word read by 82AC6F88 (tu3_words::crt_normal_threshold).
 // Words the native callback does not write keep the caller's values.
 void maximum_feature(const GpInstance&, std::uint32_t mode, const VectorWords& direction,
-                     std::uint32_t normal_threshold, MaximumFeature& out, QueryOps);
+                     std::uint32_t normal_threshold, MaximumFeature& out, QueryOps, GpFeatureScratch* = nullptr);
+
+// 82AC6E50. The plane vector (scratch words 8..11) is native caller scratch
+// and deliberately preserved. Threshold is the live 830BDD40 word.
+void initialize_feature_segment_candidate(std::array<std::uint32_t,16>& scratch,
+    const VectorWords& origin,const VectorWords& end,std::uint32_t normal_threshold,QueryOps);
+// 82AD98A0. Capsule axis at +64, half-length at +112, centre at +0.
+// Explicit scratch prevents silently fabricating the native unwritten plane.
+// This callback alone does not enable capsule pair queries or identify board shapes.
+void capsule_maximum_feature_candidate(const GpInstance&,const VectorWords& direction,
+    MaximumFeature& out,std::array<std::uint32_t,16>& segment_scratch,std::uint32_t normal_threshold,QueryOps);
 
 // 82AC6EE8 on a segment record (words origin[4], direction[4], plane[4], length[4]).
 // Returns the native region: 1 before, 2 interior, 3 after.
@@ -142,5 +157,5 @@ struct PairQueryResult {
 // published even when the fixup rejects (native r3 = 0 in that case).
 PairQueryResult world_pair_query_candidate(const GpInstance& a, const GpInstance& b, std::uint32_t limit,
                                            const FixupSettings&, std::uint32_t normal_threshold,
-                                           PairQueryRecord& out, QueryOps);
+                                           PairQueryRecord& out, QueryOps, GpFeatureScratch* = nullptr);
 } // namespace skate3::research

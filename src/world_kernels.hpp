@@ -1,0 +1,7 @@
+#pragma once
+#include "skate3/world_query.hpp"
+namespace skate3::research::world_kernels {
+void box_feature(const GpInstance&,std::uint32_t,const VectorWords&,MaximumFeature&,const VectorWords&,QueryOps);
+SeparatingDirection triangle_box(const GpInstance&,const GpInstance&,QueryOps);
+std::uint32_t prism(FeaturePrism&,MaximumFeature&,MaximumFeature&,const VectorWords&,QueryOps);
+}
