@@ -6,10 +6,15 @@ target_compile_definitions(skate3_rendering_tests PRIVATE
   SKATE3_PRIVATE_UNIVERSITY="${SKATE3_REPO_ROOT}/private/University.s3collision")
 add_test(NAME rendering_scene COMMAND skate3_rendering_tests)
 
-add_executable(skate3_asset_tests inflate_tests.cpp skate_map_tests.cpp asset_tests_main.cpp)
+add_executable(skate3_asset_tests inflate_tests.cpp skate_map_tests.cpp big_tests.cpp vlt_tests.cpp
+  xenos_shader_tests.cpp asset_tests_main.cpp)
+# Optional: path to the user's own extracted disc data folder (the one containing big/ and content/).
+# Tests that need original game files are skipped when this is empty or missing.
+set(SKATE3_GAME_DATA_DIR "" CACHE PATH "Local Skate 3 data folder for optional asset tests")
 target_link_libraries(skate3_asset_tests PRIVATE skate3_assets)
 target_compile_definitions(skate3_asset_tests PRIVATE
-  SKATE3_PRIVATE_UNIVERSITY_SKATE="${SKATE3_REPO_ROOT}/private/University.skate")
+  SKATE3_PRIVATE_UNIVERSITY_SKATE="${SKATE3_REPO_ROOT}/private/University.skate"
+  SKATE3_GAME_DATA_DIR="${SKATE3_GAME_DATA_DIR}")
 if(MSVC)
   target_compile_options(skate3_asset_tests PRIVATE /W4 /WX /permissive-)
 endif()

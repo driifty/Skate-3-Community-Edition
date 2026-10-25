@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Convenience loaders over the user's own extracted disc data folder (the one
+// containing big/ and content/). Nothing here caches or writes game bytes.
+#pragma once
+#include "skate3/assets/attrib_vlt.hpp"
+#include <filesystem>
+
+namespace skate3::assets {
+
+// Loads data/db/skaterschema.{vlt,bin} + skatercollections.{vlt,bin} from db.big,
+// seeding names from skaterschema_summaryreport.txt when present.
+AttribDatabase load_attrib_database(const std::filesystem::path& db_big);
+
+} // namespace skate3::assets

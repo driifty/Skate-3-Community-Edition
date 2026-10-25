@@ -5,11 +5,17 @@
 
 unsigned run_inflate_tests();
 unsigned run_skate_map_tests();
+unsigned run_big_tests();
+unsigned run_vlt_tests();
+unsigned run_xenos_shader_tests();
 
 int main() {
     try {
         unsigned checks = run_inflate_tests();
         checks += run_skate_map_tests();
+        checks += run_big_tests();
+        checks += run_vlt_tests();
+        checks += run_xenos_shader_tests();
         std::printf("PASS %u asset loading checks\n", checks);
         return 0;
     } catch (const std::exception& e) {

@@ -1,7 +1,11 @@
 # Visual asset loading (renderer-owned). No dependency on skate3_core or Vulkan.
 add_library(skate3_assets STATIC
   src/zlib_inflate.cpp
-  src/skate_map.cpp)
+  src/skate_map.cpp
+  src/big_archive.cpp
+  src/attrib_vlt.cpp
+  src/xenos_shader.cpp
+  src/game_data.cpp)
 target_include_directories(skate3_assets PUBLIC include)
 target_compile_features(skate3_assets PUBLIC cxx_std_20)
 if(MSVC)
@@ -15,4 +19,11 @@ add_executable(skate3_skate_inspect tools/skate_inspect.cpp)
 target_link_libraries(skate3_skate_inspect PRIVATE skate3_assets)
 if(MSVC)
   target_compile_options(skate3_skate_inspect PRIVATE /W4 /WX /permissive-)
+endif()
+
+# Read-only inventory of the original shaders and material -> shader binding.
+add_executable(skate3_shader_inspect tools/shader_inspect.cpp)
+target_link_libraries(skate3_shader_inspect PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_shader_inspect PRIVATE /W4 /WX /permissive-)
 endif()
