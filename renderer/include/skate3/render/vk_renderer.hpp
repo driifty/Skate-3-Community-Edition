@@ -39,6 +39,8 @@ struct FrameParams {
     bool show_map = true;
     bool show_skater = true;
     Mat4 skater_view_projection{};
+    bool show_board = false;
+    Mat4 board_view_projection{};
     MapView map_view = MapView::lit;
     float exposure = 1.f;                              // basic-lit lightmap scale (approximation)
     std::array<float, 3> clear_colour{0.075f, 0.08f, 0.095f}; // diagnostic background, not the sky

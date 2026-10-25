@@ -51,15 +51,27 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
             out.vertices.push_back(vertex);
         }
         out.actor_opaque_first = static_cast<std::uint32_t>(out.opaque_indices.size());
+        std::vector<std::uint32_t> board_opaque, board_blend;
         for (std::size_t t = 0; t + 2 < skater->indices.size(); t += 3) {
             const auto i0 = skater->indices[t], i1 = skater->indices[t + 1], i2 = skater->indices[t + 2];
-            const auto material = skater->vertices[i0].material + material_base;
-            auto& target = out.materials[material].alpha_mode == 2 ? out.blend_indices : out.opaque_indices;
+            const auto source_material = skater->vertices[i0].material;
+            const auto material = source_material + material_base;
+            const bool is_board = source_material > 0 &&
+                skater->materials[source_material - 1].name.starts_with("Retail_Skate");
+            auto& target = out.materials[material].alpha_mode == 2
+                ? (is_board ? board_blend : out.blend_indices)
+                : (is_board ? board_opaque : out.opaque_indices);
             target.insert(target.end(), {vertex_base + i0, vertex_base + i1, vertex_base + i2});
         }
         out.actor_opaque_count = static_cast<std::uint32_t>(out.opaque_indices.size()) - out.actor_opaque_first;
+        out.board_opaque_first = static_cast<std::uint32_t>(out.opaque_indices.size());
+        out.opaque_indices.insert(out.opaque_indices.end(), board_opaque.begin(), board_opaque.end());
+        out.board_opaque_count = static_cast<std::uint32_t>(board_opaque.size());
         out.actor_blend_first = static_cast<std::uint32_t>(out.opaque_indices.size() + out.map_blend_count);
         out.actor_blend_count = static_cast<std::uint32_t>(out.blend_indices.size()) - out.map_blend_count;
+        out.board_blend_first = static_cast<std::uint32_t>(out.opaque_indices.size() + out.blend_indices.size());
+        out.blend_indices.insert(out.blend_indices.end(), board_blend.begin(), board_blend.end());
+        out.board_blend_count = static_cast<std::uint32_t>(board_blend.size());
     }
     return out;
 }

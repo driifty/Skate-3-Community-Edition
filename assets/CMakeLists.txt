@@ -43,3 +43,10 @@ target_link_libraries(skate3_cas_inspect PRIVATE skate3_assets)
 if(MSVC)
   target_compile_options(skate3_cas_inspect PRIVATE /W4 /WX /permissive-)
 endif()
+
+# Extract one named asset from an owned EA BIG archive for local development.
+add_executable(skate3_big_extract tools/big_extract.cpp)
+target_link_libraries(skate3_big_extract PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_big_extract PRIVATE /W4 /WX /permissive-)
+endif()

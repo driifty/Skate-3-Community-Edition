@@ -1,6 +1,7 @@
 /build/
 /build-*/
 /private/
+/work/
 /research/private/
 /tools/export_collision/target/
 *.i64

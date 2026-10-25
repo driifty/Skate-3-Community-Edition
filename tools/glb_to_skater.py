@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Convert a local static GLB character preview into a private S3SKTR bundle.
+"""Convert a local GLB character preview into a private S3SKTR bundle.
 
-Version 1 exports scene mesh nodes without a skin. This is suitable for a
-static CAS preview that follows the physics body's root, but does not preserve
-runtime bones or animation. Requires Pillow for embedded GLB images.
+Skinned primitives are evaluated at their authored bind pose before export.
+This makes a complete static CAS preview, including its board, but does not
+preserve runtime bones or animation. Requires Pillow for embedded GLB images.
 """
 from __future__ import annotations
 
@@ -62,6 +62,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", type=pathlib.Path)
     parser.add_argument("output", type=pathlib.Path)
+    parser.add_argument("--board-offset-y", type=float, default=0.0,
+                        help="vertical adjustment for SkateBoard/Truck/Wheel material geometry")
+    parser.add_argument("--skater-offset-y", type=float, default=0.0,
+                        help="vertical adjustment for the CAS skater, leaving board parts fixed")
+    parser.add_argument("--skater-yaw-degrees", type=float, default=0.0,
+                        help="rotate CAS skater around Y without rotating the board parts")
     args = parser.parse_args()
     blob = args.input.read_bytes()
     if len(blob) < 20 or blob[:4] != b"glTF":
@@ -151,11 +157,27 @@ def main():
     # unskinned meshes are the user's assembled CAS static preview; the
     # skinned duplicates need a recovered pose/animation path.
     scene = doc["scenes"][doc.get("scene", 0)]
+    world_by_node = [None] * len(doc.get("nodes", []))
+
     def visit(node_index, parent):
         node = doc["nodes"][node_index]
         world = mul(parent, node_matrix(node))
-        if "mesh" in node and "skin" not in node:
+        world_by_node[node_index] = world
+        if "mesh" in node:
             mesh = doc["meshes"][node["mesh"]]
+            skin = doc.get("skins", [])[node["skin"]] if "skin" in node else None
+            inverse_bind = None
+            joint_world = None
+            if skin:
+                joints = skin["joints"]
+                inverse_bind = accessor(skin["inverseBindMatrices"])[0]
+                if len(joints) != len(inverse_bind):
+                    raise SystemExit("skin joint and inverse-bind counts differ")
+                joint_world = []
+                for joint_node, inverse in zip(joints, inverse_bind):
+                    if world_by_node[joint_node] is None:
+                        raise SystemExit("skin joint is outside the selected scene")
+                    joint_world.append(mul(world_by_node[joint_node], list(inverse)))
             for primitive in mesh.get("primitives", []):
                 if primitive.get("mode", 4) != 4:
                     raise SystemExit("only triangle-list primitives are supported")
@@ -165,12 +187,50 @@ def main():
                 pos, _ = accessor(attrs["POSITION"])
                 norm = accessor(attrs["NORMAL"])[0] if "NORMAL" in attrs else [(0, 1, 0)] * len(pos)
                 uv = accessor(attrs["TEXCOORD_0"])[0] if "TEXCOORD_0" in attrs else [(0, 0)] * len(pos)
+                if skin:
+                    if "JOINTS_0" not in attrs or "WEIGHTS_0" not in attrs:
+                        raise SystemExit("skinned primitive is missing JOINTS_0 or WEIGHTS_0")
+                    joints, _ = accessor(attrs["JOINTS_0"])
+                    weights, _ = accessor(attrs["WEIGHTS_0"])
+                    if len(joints) != len(pos) or len(weights) != len(pos):
+                        raise SystemExit("skin attributes do not match position count")
                 mat = material_for(primitive.get("material"))
                 base = len(vertices)
-                for p, n, t in zip(pos, norm, uv):
-                    wp = transform_point(world, p)
-                    wn = transform_normal(world, n)
+                for i, (p, n, t) in enumerate(zip(pos, norm, uv)):
+                    if skin:
+                        wp = [0.0, 0.0, 0.0]
+                        wn = [0.0, 0.0, 0.0]
+                        total = 0.0
+                        for joint_index, weight in zip(joints[i], weights[i]):
+                            weight = max(0.0, float(weight))
+                            if weight == 0.0:
+                                continue
+                            if joint_index >= len(joint_world):
+                                raise SystemExit("skin joint index is outside the skin")
+                            matrix = joint_world[joint_index]
+                            point = transform_point(matrix, p)
+                            normal = transform_normal(matrix, n)
+                            for axis in range(3):
+                                wp[axis] += point[axis] * weight
+                                wn[axis] += normal[axis] * weight
+                            total += weight
+                        if total <= 1.0e-8:
+                            raise SystemExit("skinned vertex has no nonzero weights")
+                        wp = tuple(value / total for value in wp)
+                        wn = transform_normal(identity, wn)
+                    else:
+                        wp = transform_point(world, p)
+                        wn = transform_normal(world, n)
                     v = [0.0] * 14
+                    is_board_part = materials[mat - 1][0].startswith("Retail_Skate")
+                    if is_board_part:
+                        wp = (wp[0], wp[1] + args.board_offset_y, wp[2])
+                    else:
+                        yaw = math.radians(args.skater_yaw_degrees)
+                        c, s = math.cos(yaw), math.sin(yaw)
+                        wp = (c * wp[0] + s * wp[2], wp[1] + args.skater_offset_y,
+                              -s * wp[0] + c * wp[2])
+                        wn = (c * wn[0] + s * wn[2], wn[1], -s * wn[0] + c * wn[2])
                     v[0:3] = wp
                     v[3:6] = wn
                     v[6:8] = t
