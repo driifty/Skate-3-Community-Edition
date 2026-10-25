@@ -97,6 +97,12 @@ Initial target: Xbox Skate 3 with TU3, Easy. This project is not yet playable.
   one sphere, trucks one capsule, deck a type-6 aggregate of box, 2 capsules,
   2 spheres (code radius 0.035) and end triangle fans. Aggregate expansion
   into world queries is still untraced.
+- Joint/drive solver passes (JOINTS.md) are exact against unchanged Rust under
+  the Rust policy (1,024 cases each). The joint row builder `82AE3BC8` is a
+  mechanical listing transcription (generated, kept private). On unit-quaternion
+  inputs it agrees with Rust to rounding on every word the solver reads. On raw
+  inputs it diverges where Rust substitutes a matrix product for the native RQD
+  basis. Drive builder, board joint table and the seven-body step remain.
 - Visual map now consumes existing family-3/4 decal textures/UV/address data;
   University bank graphics display, Vulkan validation clean. Basic lighting
   remains approximate; original decal ordering/depth bias is unresolved.

@@ -1,0 +1,30 @@
+{
+  "function": "82AE3BC8 rw::physics::JointJacobian::Build",
+  "root": "../../research/private/tu3",
+  "image": "tu3-mapped.bin",
+  "image_meta": "tu3-image.json",
+  "listing": "evidence/82AE3BC8-joint-build-rex.asm",
+  "arguments": {"r3": "out", "r4": "joint", "r5": "context"},
+  "stack_entry": 512,
+  "regions": {
+    "stack": {"expr": "m.stack", "bytes": 1024},
+    "out": {"expr": "out", "bytes": 384},
+    "joint": {"expr": "in.joint", "bytes": 32},
+    "frames": {"expr": "in.frames", "bytes": 80},
+    "parameters": {"expr": "in.parameters", "bytes": 64},
+    "body_a": {"expr": "in.body_a", "bytes": 176},
+    "body_b": {"expr": "in.body_b", "bytes": 176},
+    "context": {"expr": "in.context", "bytes": 176}
+  },
+  "pointer_fields": {"joint": {"0": "frames", "4": "parameters", "16": "body_a", "20": "body_b"}},
+  "address_of": {"joint": "in.joint_address"},
+  "skip_calls": ["82F520E0"],
+  "inline_calls": {"82AE0DB0": "evidence/82AE0DB0-rqd-rex.asm"},
+  "return_branches": ["82F52130"],
+  "globals": {
+    "830BDE50": {"words": ["3F7FFF58", "3F7FFF58", "3F7FFF58", "3F7FFF58"],
+                 "why": "CRT initializer 82F83AF8 (table 82FA5A00) splats .rdata 822F8FEC"},
+    "830BDE60": {"words": ["7F7FFFFF", "7F7FFFFF", "7F7FFFFF", "7F7FFFFF"],
+                 "why": "CRT initializer 82F83B20 (table 82FA5A04) splats .rdata 8206D108"}
+  }
+}

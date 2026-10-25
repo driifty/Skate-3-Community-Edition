@@ -13,3 +13,5 @@
 *.s3physics
 *.s3contact
 *.s3build
+# Transcriptions generated from the private TU3 listings (tools/listing_transcriber); never commit.
+/src/generated/

@@ -81,12 +81,83 @@ The zero-sign differences are the known `vnmsubfp` policy (negate after the
 fused subtract, versus Rust's `fma(−a, b, c)`), as in CONTACTS.md. Reports:
 `research/{joint,drive}-{rust-policy,native}-msvc.json`.
 
+## Joint row builder `82AE3BC8` (JointJacobian::Build)
+
+The batch builder `82AE39D0` calls this once per joint whose two bodies are not
+both inactive. It passes r3 = the output row (`row index × 384` into the batch
+array), r4 = the Joint and r5 = the batch object, whose +160 holds the time
+step. It reads:
+
+- **Joint:** +0 frames, +4 parameters, +16 body A and +20 body B. +28 is also
+  read; see the dead store below.
+- **Frames (80 bytes):** orientation A, anchor A, orientation B, anchor B, and
+  the linear frame orientation B.
+- **Parameters (64 bytes):**
+
+  | Offset | Field |
+  | --- | --- |
+  | +0 / +16 | linear position / velocity allowances |
+  | +32 / +36 | twist / swing velocity allowances |
+  | +48 / +52 | swing / twist thresholds |
+  | +56 | swing mode |
+  | +60 | twist mode |
+
+- **Bodies +0..+175:** the active flag is state bit 4 (+140), and inactive bodies
+  get zero mass and zero inertia through `vsel`.
+- **Globals:** `830BDE50` (splat `3F7FFF58`, the cone near-parallel guard) and
+  `830BDE60` (splat `FLT_MAX`, the unbounded value). Both are filled by CRT
+  initializers `82F83AF8` / `82F83B20` from the table at `82FA5A00`.
+
+`src/joint_builder.cpp` includes a mechanical one-statement-per-instruction
+transcription (tools/listing_transcriber, kept out of git as generated game
+code). It inlines the RQD helper `82AE0DB0`. Every address, constant and
+register read was resolved by the generator without guesses.
+
+Native facts the transcription exposed:
+
+- 82AE49D8 stores Joint+28 at row +76, but 82AE49E0 then stores the whole +64
+  vector over it (r5 = 64 since 82AE3D54), so the word never survives. Row +204
+  keeps the Joint pointer.
+- Skipped angular modes (swing > 3, twist > 1) keep the ±`FLT_MAX` position
+  bounds, but the velocity allowance still clamps the rate. With zero allowance
+  the axis is rate-locked, not free.
+- The cone (swing 1) and twist paths use the basis of the RQD relative
+  quaternion (√2-scaled, `.rdata 82139A00`), not a matrix product of the two
+  frames.
+
+### Validation
+
+`skate3_joint_build_tests` runs 66 checks under both policies. They are
+independent of Rust: the built row is fed through the joint pass and the
+physical effect is checked.
+
+- one iteration closes a separation of d (B−A correction −d) and the predicted
+  v·dt;
+- an inactive body receives no correction;
+- zero rate allowance opposes relative spin on every axis, and an unbounded
+  allowance leaves it free;
+- opaque words land where expected (arm W reaction words, +204 Joint pointer);
+- the dead +76 store is confirmed;
+- an incomplete backend is rejected.
+
+The unchanged-Rust differential (tools/compare_joint_build_reference) ran 4,096
+cases, input `9d806577…`. Reports: `research/joint-build-{rust-policy,native}-msvc.json`.
+
+| Population | Words the joint pass reads | Rust carry lanes (W the pass never reads) |
+| --- | --- | --- |
+| Physical (2,048) | agree to rounding: max relative 3.8e-5, 4.9e-4 on twist limits where `R21−R12` is near zero; 1,212 cases equal on every read word | differ: Rust writes guessed copies, native leaves computed values |
+| Raw (2,048) | up to 2.0 relative on angular axes and limits | — |
+
+The raw-half gaps come from Rust's matrix-product shortcut, which is
+algebraically equal only for unit quaternions. Rust labels it unverified. The
+transcription is not changed to match Rust, and Rust is not changed either.
+
 ## Not done yet (board assembly)
 
-- The joint row builder `82AE1AE8` and drive row builder `82AE3BC8`, which
-  fill this layout from body states, joint parameters and frames.
-- The board's joint table (which body pairs, which degrees of freedom) and the
-  truck drive frames (`82C0B9C0` SetTruckDriveFrames, `82763B08` preparation).
+- The drive row builder `82AE1AE8` (826 instructions; same transcriber).
+- The board's joint table (`82C0C268` CreateJoints: 2 deck/truck and 4
+  truck/wheel joints) and the truck drive frames (`82C0B9C0`
+  SetTruckDriveFrames, `82763B08` preparation).
 - A seven-body board step (deck, 2 trucks, 4 wheels) running
   contact → joint → drive for the native iteration count. The live count is
   read from Simulation+176; Rust measured 50, while the setup copies 25 and
