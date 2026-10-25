@@ -192,6 +192,18 @@ void validate_material(const SkateMaterial& m, std::uint32_t texture_count) {
 
 } // namespace
 
+const RetailTextureBinding* RetailMaterial::binding(std::string_view role) const {
+    for (const auto& b : bindings)
+        if (b.role == role) return &b;
+    return nullptr;
+}
+
+const RetailParameter* RetailMaterial::parameter(std::string_view name) const {
+    for (const auto& p : parameters)
+        if (p.name == name) return &p;
+    return nullptr;
+}
+
 SkateMap parse_skate_map(std::span<const std::uint8_t> data, const SkateLoadOptions& options) {
     Reader r(data);
     const auto magic = r.take(8);
@@ -244,19 +256,24 @@ SkateMap parse_skate_map(std::span<const std::uint8_t> data, const SkateLoadOpti
         if (map.version >= 12 && r.u() != 0) {
             const std::size_t start = r.at();
             RetailMaterial retail;
-            for (auto& word : retail.header) word = r.u();
+            const auto lo = r.u(), hi = r.u();
+            retail.guid = std::uint64_t{lo} | (std::uint64_t{hi} << 32);
+            retail.handle = r.u();
+            retail.group = static_cast<std::int32_t>(r.u());
             retail.shader = r.string();
             retail.family = r.u();
-            retail.flags = r.u();
+            retail.render_flags = r.u();
             const auto bindings = r.u();
             r.check_count(bindings, 20);
             for (std::uint32_t b = 0; b < bindings; ++b) {
                 RetailTextureBinding binding;
                 binding.role = r.string();
-                binding.texture = r.u(); binding.uv = r.u();
-                binding.address_u = r.u(); binding.address_v = r.u();
-                if (binding.texture > counts[1] || binding.uv > 2 || binding.address_u > 1 || binding.address_v > 1)
-                    fail("invalid retail texture binding");
+                const auto id = r.u(), uv = r.u(), au = r.u(), av = r.u();
+                if (id > counts[1] || uv > 2 || au > 1 || av > 1) fail("invalid retail texture binding");
+                binding.texture = id;
+                binding.uv_set = uv;
+                binding.clamp_u = au != 0;
+                binding.clamp_v = av != 0;
                 retail.bindings.push_back(std::move(binding));
             }
             const auto parameters = r.u();
@@ -269,7 +286,7 @@ SkateMap parse_skate_map(std::span<const std::uint8_t> data, const SkateLoadOpti
                 for (std::uint32_t v = 0; v < values; ++v) parameter.values.push_back(r.string());
                 retail.parameters.push_back(std::move(parameter));
             }
-            retail.source = r.string();
+            retail.provenance_json = r.string();
             const auto def = r.range(start, r.at());
             m.retail_definition.assign(def.begin(), def.end());
             m.retail = std::move(retail);

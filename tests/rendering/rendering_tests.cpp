@@ -6,6 +6,8 @@
 #include "skate3/render/gizmos.hpp"
 #include "skate3/render/png_writer.hpp"
 #include "skate3/render/render_resolution.hpp"
+#include "skate3/render/debug_draw.hpp"
+#include "skate3/render/snapshot.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -457,6 +459,59 @@ void test_render_resolution() {
     require(std::string(mode_name(Mode::match_output)) == "native-output", "Mode names");
 }
 
+void test_debug_draw_and_snapshot() {
+    DebugDraw d;
+    d.line({0.f, 0.f, 0.f}, {1.f, 0.f, 0.f}, debug_colour::red);
+    d.point({0.f, 0.f, 0.f}, 1.f, debug_colour::white);
+    require(d.tested().size() == 2 && d.on_top().size() == 6, "line is depth-tested, point defaults to on-top");
+    d.box({0.f, 0.f, 0.f}, {1.f, 2.f, 3.f}, identity_basis, debug_colour::green);
+    require(d.tested().size() == 2 + 24, "box = 12 edges");
+    bool corner = false;
+    for (const auto& v : d.tested()) corner |= v.position[0] == 1.f && v.position[1] == 2.f && v.position[2] == 3.f;
+    require(corner, "box corner at +half extents");
+    d.sphere({0.f, 0.f, 0.f}, 2.f, debug_colour::blue, DebugDepth::tested, 8);
+    bool on_sphere = true;
+    for (std::size_t i = 26; i < d.tested().size(); ++i) {
+        const auto& p = d.tested()[i].position;
+        on_sphere &= near(std::sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]), 2.f, 1e-4f);
+    }
+    require(on_sphere, "sphere vertices lie on the radius (1e-4)");
+    d.clear();
+    require(d.segment_count() == 0, "clear empties both lists");
+
+    // Quaternion conventions: 90 degrees about +Y maps local +Z to world +X (right-handed).
+    const float s = std::sqrt(0.5f);
+    const float xyzw[4] = {0.f, s, 0.f, s}, wxyz[4] = {s, 0.f, s, 0.f};
+    const Basis a = quaternion_to_basis(xyzw, QuaternionOrder::xyzw), b = quaternion_to_basis(wxyz, QuaternionOrder::wxyz);
+    require(near(a[2], {1.f, 0.f, 0.f}, 1e-6f) && near(a[0], {0.f, 0.f, -1.f}, 1e-6f) && near(a[1], {0.f, 1.f, 0.f}, 1e-6f),
+            "xyzw quaternion -> basis");
+    require(near(b[2], a[2], 1e-6f) && near(b[0], a[0], 1e-6f), "wxyz order gives the same basis");
+    const float zero[4] = {0.f, 0.f, 0.f, 0.f};
+    require(near(quaternion_to_basis(zero, QuaternionOrder::xyzw)[0], {1.f, 0.f, 0.f}, 0.f), "zero quaternion -> identity");
+
+    TransformSnapshot snap;
+    snap.bodies.push_back(BodyTransform{1});
+    require(validate_snapshot(snap).empty(), "valid snapshot");
+    snap.bodies.push_back(BodyTransform{1});
+    require(!validate_snapshot(snap).empty(), "duplicate stable_id rejected");
+    snap.bodies.pop_back();
+    snap.conventions.handedness = Handedness::left;
+    require(!validate_snapshot(snap).empty(), "left-handed snapshot rejected, not converted");
+    snap.conventions.handedness = Handedness::right;
+    snap.conventions.same_space_as_collision = false;
+    require(!validate_snapshot(snap).empty(), "foreign space rejected");
+    snap.conventions.same_space_as_collision = true;
+    snap.bodies[0].position[1] = std::numeric_limits<float>::quiet_NaN();
+    require(!validate_snapshot(snap).empty(), "non-finite position rejected");
+
+    DebugDraw bodies;
+    BodyTransform t{7};
+    t.position[0] = 5.f;
+    draw_body(bodies, t, {BodyShape::Kind::box, {0.5f, 0.5f, 0.5f}}, QuaternionOrder::xyzw);
+    require(bodies.tested().size() == 24 && bodies.on_top().size() == 6, "body box + orientation axes");
+    require(bodies.on_top()[0].position[0] == 5.f, "body drawn at its position");
+}
+
 void test_university() {
     const std::filesystem::path path = SKATE3_PRIVATE_UNIVERSITY;
     if (!std::filesystem::exists(path)) {
@@ -488,6 +543,7 @@ int main() {
         test_gizmos();
         test_png();
         test_render_resolution();
+        test_debug_draw_and_snapshot();
         test_university();
         std::cout << "PASS " << checks << " rendering checks";
         if (skipped) std::cout << " (" << skipped << " optional group skipped)";

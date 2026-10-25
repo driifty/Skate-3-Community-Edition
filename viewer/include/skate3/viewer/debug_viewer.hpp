@@ -1,0 +1,109 @@
+#pragma once
+#include "skate3/collision.hpp"
+#include "skate3/render/debug_draw.hpp"
+#include "skate3/render/snapshot.hpp"
+#include "skate3/render/vk_renderer.hpp"
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <string>
+
+// Embeddable diagnostic viewer for physics / gameplay testing.
+//
+// The HOST owns the loop and simulation time: it steps its own code, then
+// publishes value-copy snapshots and debug geometry, then calls frame(). The
+// viewer never advances, mutates or feeds back into simulation; its free-fly /
+// follow camera is presentation only.
+//
+//   skate3::viewer::DebugViewer viewer({.map = "private/University.skate"});
+//   while (viewer.frame()) {
+//       if (!paused || viewer.key_pressed('N')) step_physics();        // host code
+//       viewer.publish(make_snapshot());                               // copies
+//       viewer.draw().arrow(contact, contact + normal, debug_colour::yellow);
+//   }
+namespace skate3::viewer {
+
+struct DebugViewerOptions {
+    // .skate (visual map + embedded original collision) or .s3collision (collision only).
+    std::filesystem::path map = "private/University.s3collision";
+    std::optional<std::filesystem::path> skater_model;
+    std::uint32_t skater_body_id = 2;
+    float skater_scale = 2.f;
+    bool include_surfaceless = false;
+    bool validation = false, vsync = true;
+    int width = 1600, height = 900;
+    render::RenderResolution resolution{};
+    render::ColourMode colour = render::ColourMode::shaded;
+    render::WireMode wire = render::WireMode::off;
+    render::MapView map_view = render::MapView::lit;
+    bool show_collision_with_map = false;
+    float exposure = 1.f;
+    std::optional<std::array<float, 5>> camera; // x, y, z, yaw, pitch
+    bool overview = false;
+    std::string title = "skate3_viewer [DIAGNOSTIC - not game UI]";
+    bool print_controls = true;
+    // Automation (tests/CI): exit after N presented frames, capture the last one.
+    std::optional<std::uint64_t> frames;
+    std::optional<std::filesystem::path> screenshot;
+    bool resize_test = false;
+};
+
+class DebugViewer {
+public:
+    explicit DebugViewer(const DebugViewerOptions&);
+    ~DebugViewer();
+    DebugViewer(const DebugViewer&) = delete;
+    DebugViewer& operator=(const DebugViewer&) = delete;
+
+    // Pumps input, applies viewer controls, draws the map, collision, published
+    // bodies and this frame's debug geometry, presents, then clears draw().
+    // Returns false once the window was closed (or the automation limit hit).
+    bool frame();
+
+    // Debug geometry for the NEXT frame() call (cleared after each frame).
+    render::DebugDraw& draw();
+
+    // Value-copy body transforms. Rejected snapshots are reported once via
+    // last_snapshot_error() and not drawn. The latest valid snapshot is drawn
+    // every frame until replaced.
+    bool publish(const render::TransformSnapshot&);
+    const std::string& last_snapshot_error() const;
+    void set_body_shape(std::uint32_t stable_id, render::BodyShape);
+    void clear_bodies();
+
+    // Camera: follow a published body (orbit with right-drag, wheel = distance), or free-fly.
+    void follow(std::optional<std::uint32_t> stable_id);
+    std::optional<std::uint32_t> followed() const;
+    const render::FreeFlyCamera& camera() const;
+    void set_camera(const render::FreeFlyCamera&);
+
+    // Original collision (read-only) for host-side debug queries.
+    const CollisionWorld& collision() const;
+
+    // Host input. Viewer-reserved keys: WASD QE Shift Ctrl, 1-6, Z C G X R B O M V I P,
+    // [ ] F1 F2 F, Esc, mouse. Free for the host: Space, N, T, Y, U, H, J, K, L, 7-9, 0,
+    // F3-F12, arrows, Enter, Tab, and letters not listed above.
+    bool key_pressed(int virtual_key) const; // went down this frame
+    bool key_down(int virtual_key) const;
+
+    // Appended to the window title (e.g. "tick 1200 | paused").
+    void set_status(std::string);
+
+    // Last left-click collision hit (inspection raycast, one-sidedness ignored).
+    std::optional<RayHit> last_pick() const;
+
+    // Capture the next frame's internal render image to a PNG.
+    void request_screenshot(std::filesystem::path);
+    void request_close();
+
+    std::uint64_t presented_frames() const;
+    std::uint64_t validation_messages() const;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+} // namespace skate3::viewer

@@ -1,10 +1,5 @@
 # skate3_viewer: diagnostic collision viewer
 
-For the integrated world-query test replay, double-click launchers and Windows
-Vulkan validation results, see [Physics replay](PHYSICS_REPLAY.md).
-For existing retail decal channels and the J comparison toggle, see [Decals](DECALS.md).
-For glass reflection/transparency and the K comparison toggle, see [Glass](GLASS.md).
-
 `skate3_viewer` is a Windows Vulkan tool for inspecting the **original decoded
 collision geometry** read-only. It is a diagnostic aid, not a renderer for the
 game (see [Diagnostic only](#diagnostic-only)).
@@ -206,9 +201,8 @@ one-sided/edge/surface counts, winding statistics) and ends with
 
 ## Diagnostic only
 
-- A collision-only input shows diagnostic collision geometry. A converted
-  .skate package additionally supplies visual meshes/textures and the supported
-  decal channels; original rendering parity is not established.
+- Collision geometry is **not the visual map**. Visual meshes, textures,
+  materials and props are not loaded or shown.
 - Shading and colours are diagnostic. They are not Skate 3 lighting, materials
   or colour reproduction.
 - The camera is a free-fly debug camera, not player or board movement. Picking

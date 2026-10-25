@@ -16,25 +16,39 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace skate3::assets {
 
+// Decoded v12+ retail material block (layout: map_writer.py material writer).
+// ORIGINAL (from the disc's RX2 material table): guid, handle, group,
+// shader (the AttribulatorMaterialName), role -> texture bindings, raw params.
+// INFERRED by the Rust writer's hand rules: family, render_flags, and each
+// binding's uv_set / clamp flags. Keep that distinction when using them.
 struct RetailTextureBinding {
-    std::string role;
-    std::uint32_t texture{}, uv{}, address_u{}, address_v{}; // UV 0/1/2; address 0 repeat, 1 clamp
+    std::string role;              // diffuse, lightmap, decal, normal, specular, ... (original)
+    std::uint32_t texture{};       // one-based package texture id, 0 = none
+    std::uint32_t uv_set{};        // 0 base, 1 lightmap, 2 decal (INFERRED from role)
+    bool clamp_u{}, clamp_v{};     // INFERRED from role/shader name
 };
 struct RetailParameter {
     std::string name;
-    std::vector<std::string> values;
+    std::vector<std::string> values; // raw strings as authored
 };
 struct RetailMaterial {
-    std::array<std::uint32_t, 4> header{};
-    std::string shader;
-    std::uint32_t family{}, flags{};
+    std::uint64_t guid{};
+    std::uint32_t handle{};
+    std::int32_t group{};
+    std::string shader;            // e.g. "environment.default"
+    std::uint32_t family{};        // INFERRED classification (Rust retail_material.py)
+    std::uint32_t render_flags{};  // INFERRED
     std::vector<RetailTextureBinding> bindings;
     std::vector<RetailParameter> parameters;
-    std::string source;
+    std::string provenance_json;   // {asset_id, mesh_index, source_offsets}
+
+    const RetailTextureBinding* binding(std::string_view role) const;
+    const RetailParameter* parameter(std::string_view name) const;
 };
 
 struct SkateMaterial {
@@ -51,7 +65,7 @@ struct SkateMaterial {
     std::uint32_t audio = 3, physics = 1, pattern = 0;
     std::optional<std::uint32_t> depth_layer;
     std::vector<std::uint8_t> retail_definition; // raw v12+ retail block, empty if absent
-    std::optional<RetailMaterial> retail;
+    std::optional<RetailMaterial> retail;        // decoded form of retail_definition
 };
 
 struct SkateTexture {

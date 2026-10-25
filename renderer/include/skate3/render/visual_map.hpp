@@ -1,5 +1,6 @@
 #pragma once
 #include "skate3/assets/skate_map.hpp"
+#include "skate3/assets/skater_model.hpp"
 #include "skate3/render/collision_mesh.hpp"
 #include <cstdint>
 #include <span>
@@ -17,30 +18,30 @@ struct VisualMaterial {
     std::uint32_t lightmap{};    // "indirect" slot, sampled with abs(lightmap_uv)
     std::uint32_t alpha_mode{};  // 0 opaque, 1 alpha test, 2 alpha blend
     float alpha_cutoff = 0.5f;
-    std::uint32_t decal{};
-    std::uint32_t decal_uv{};
-    std::uint32_t decal_sampler{}; // bit 0 clamp U, bit 1 clamp V
-    std::uint32_t family{};
-    std::uint32_t environment{}; // one-based index in environment_textures, 0 absent
+    // From the retail block's original role bindings (0 = absent).
+    std::uint32_t decal{};       // sampled with the vertex decal UV set
+    std::uint32_t normal{};
     std::uint32_t specular{};
-    std::uint32_t two_sided{}, reserved{};
+    std::uint32_t flags{};       // VisualMaterialFlags
 };
-static_assert(sizeof(VisualMaterial) == 48);
+static_assert(sizeof(VisualMaterial) == 32);
+
+namespace visual_material_flags {
+inline constexpr std::uint32_t decal_clamp = 1u << 0;   // INFERRED by the Rust writer (non-tileable decals)
+inline constexpr std::uint32_t decal_shader = 1u << 1;  // Attribulator name starts with "environment.decal"
+} // namespace visual_material_flags
 
 struct VisualMapData {
-    std::span<const assets::SkateVertex> vertices; // borrowed from the SkateMap
+    std::vector<assets::SkateVertex> vertices;
     std::vector<std::uint32_t> opaque_indices;     // alpha modes 0 and 1, original order
     std::vector<std::uint32_t> blend_indices;      // alpha mode 2, original order
     std::vector<VisualMaterial> materials;
-    std::vector<std::uint32_t> environment_textures; // original texture IDs; only complete six-face cubes
     Bounds bounds;
+    std::uint32_t map_opaque_count{}, map_blend_count{};
+    std::uint32_t actor_opaque_first{}, actor_opaque_count{};
+    std::uint32_t actor_blend_first{}, actor_blend_count{};
 };
 
-VisualMapData build_visual_map(const assets::SkateMap&);
-
-struct BlendTriangle { std::array<std::uint32_t,3> indices; Vec3 centre; };
-std::vector<BlendTriangle> build_blend_triangles(const VisualMapData&);
-// Presentation approximation: stable far-to-near clip-W order, never a native scheduler claim.
-std::vector<std::uint32_t> sort_blend_triangles(std::span<const BlendTriangle>, const std::array<float,16>& view_projection);
+VisualMapData build_visual_map(const assets::SkateMap&, const assets::SkaterModel* = nullptr);
 
 } // namespace skate3::render

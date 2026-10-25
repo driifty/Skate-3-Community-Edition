@@ -1,8 +1,6 @@
 param(
-    [ValidateSet('Map','Physics','Features')][string]$Mode='Map',
+    [ValidateSet('Map','Features')][string]$Mode='Map',
     [string]$Map,
-    [string]$Corpus,
-    [uint32]$Case=4169,
     [uint64]$Frames=0,
     [switch]$Validation
 )
@@ -33,13 +31,6 @@ if(-not $Map){
 }
 if(-not(Test-Path -LiteralPath $Map -PathType Leaf)){throw "Map file not found: $Map"}
 $viewerArgs=@($Map)
-if($Mode -eq 'Physics'){
-    if(-not $Corpus){$Corpus=Join-Path $projectRoot 'private/wq-msvc-2026-10-25-uni-input.bin'}
-    if(-not(Test-Path -LiteralPath $Corpus -PathType Leaf)){throw 'World-query corpus missing. Pass -Corpus with an existing SK3WQR01 input file.'}
-    $viewerArgs+=@('--query-corpus',$Corpus,'--query-case',"$Case")
-    Write-Output 'Read-only SYNTHETIC query replay. Not gameplay, a wheel model, or Xbox parity.'
-    Write-Output 'PgUp/PgDn case | H focus | F3 overlay | F4 both/candidate/Rust | C collision | M map'
-}
 if($Frames -gt 0){$viewerArgs+=@('--frames',"$Frames")}
 if($Validation){$viewerArgs+='--validation'}
 Write-Output "Viewer: $exe"

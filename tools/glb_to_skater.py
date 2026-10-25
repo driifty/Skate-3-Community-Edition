@@ -1,0 +1,223 @@
+#!/usr/bin/env python3
+"""Convert a local static GLB character preview into a private S3SKTR bundle.
+
+Version 1 exports scene mesh nodes without a skin. This is suitable for a
+static CAS preview that follows the physics body's root, but does not preserve
+runtime bones or animation. Requires Pillow for embedded GLB images.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import pathlib
+import struct
+import sys
+
+try:
+    from PIL import Image
+except ImportError as exc:
+    raise SystemExit("Pillow is required: install it in the conversion Python environment") from exc
+
+
+COMPONENTS = {5121: ("B", 1), 5123: ("H", 2), 5125: ("I", 4), 5126: ("f", 4)}
+WIDTHS = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
+
+
+def mul(a, b):
+    return [sum(a[k * 4 + row] * b[col * 4 + k] for k in range(4))
+            for col in range(4) for row in range(4)]
+
+
+def node_matrix(node):
+    if "matrix" in node:
+        return node["matrix"]
+    x, y, z, w = node.get("rotation", (0, 0, 0, 1))
+    sx, sy, sz = node.get("scale", (1, 1, 1))
+    tx, ty, tz = node.get("translation", (0, 0, 0))
+    return [
+        (1-2*(y*y+z*z))*sx, (2*(x*y+z*w))*sx, (2*(x*z-y*w))*sx, 0,
+        (2*(x*y-z*w))*sy, (1-2*(x*x+z*z))*sy, (2*(y*z+x*w))*sy, 0,
+        (2*(x*z+y*w))*sz, (2*(y*z-x*w))*sz, (1-2*(x*x+y*y))*sz, 0,
+        tx, ty, tz, 1,
+    ]
+
+
+def transform_point(m, p):
+    x, y, z = p
+    return (m[0]*x + m[4]*y + m[8]*z + m[12],
+            m[1]*x + m[5]*y + m[9]*z + m[13],
+            m[2]*x + m[6]*y + m[10]*z + m[14])
+
+
+def transform_normal(m, n):
+    x = m[0]*n[0] + m[4]*n[1] + m[8]*n[2]
+    y = m[1]*n[0] + m[5]*n[1] + m[9]*n[2]
+    z = m[2]*n[0] + m[6]*n[1] + m[10]*n[2]
+    length = math.sqrt(x*x + y*y + z*z) or 1.0
+    return x/length, y/length, z/length
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("input", type=pathlib.Path)
+    parser.add_argument("output", type=pathlib.Path)
+    args = parser.parse_args()
+    blob = args.input.read_bytes()
+    if len(blob) < 20 or blob[:4] != b"glTF":
+        raise SystemExit("input is not a GLB")
+    version, total = struct.unpack_from("<II", blob, 4)
+    if version != 2 or total != len(blob):
+        raise SystemExit("only complete glTF 2 GLB files are supported")
+    off = 12
+    doc = binary = None
+    while off < total:
+        size, kind = struct.unpack_from("<II", blob, off)
+        off += 8
+        chunk = blob[off:off+size]
+        if len(chunk) != size:
+            raise SystemExit("truncated GLB chunk")
+        off += size
+        if kind == 0x4E4F534A:
+            doc = json.loads(chunk.rstrip(b" \0\t\r\n"))
+        elif kind == 0x004E4942:
+            binary = chunk
+    if doc is None or binary is None:
+        raise SystemExit("GLB requires JSON and embedded BIN chunks")
+    if any("uri" in image for image in doc.get("images", [])):
+        raise SystemExit("GLB with external image URIs is unsupported; use embedded textures")
+
+    def accessor(index):
+        a = doc["accessors"][index]
+        if "sparse" in a:
+            raise SystemExit("sparse GLB accessors are unsupported")
+        view = doc["bufferViews"][a["bufferView"]]
+        code, comp_size = COMPONENTS[a["componentType"]]
+        width = WIDTHS[a["type"]]
+        stride = view.get("byteStride", width * comp_size)
+        start = view.get("byteOffset", 0) + a.get("byteOffset", 0)
+        fmt = "<" + code * width
+        return [struct.unpack_from(fmt, binary, start + i * stride)
+                for i in range(a["count"])], a["type"]
+
+    images = []
+    for image in doc.get("images", []):
+        view = doc["bufferViews"][image["bufferView"]]
+        raw = binary[view.get("byteOffset", 0):view.get("byteOffset", 0) + view["byteLength"]]
+        rgba = Image.open(__import__("io").BytesIO(raw)).convert("RGBA")
+        images.append(rgba)
+
+    vertices, indices, materials, textures = [], [], [], []
+    texture_ids = {}
+
+    def material_for(index):
+        src = doc.get("materials", [])[index] if index is not None else {}
+        pbr = src.get("pbrMetallicRoughness", {})
+        factor = tuple(pbr.get("baseColorFactor", (1, 1, 1, 1)))
+        info = pbr.get("baseColorTexture")
+        tex_id = 0
+        if info:
+            if "KHR_texture_transform" in info.get("extensions", {}):
+                raise SystemExit("KHR_texture_transform requires baking before conversion")
+            image_id = doc["textures"][info["index"]].get("source")
+            if image_id is None:
+                raise SystemExit("texture extension without a core image source is unsupported")
+            key = (image_id, factor)
+            if key not in texture_ids:
+                image = images[image_id].copy()
+                if factor != (1, 1, 1, 1):
+                    from PIL import ImageChops
+                    bands = image.split()
+                    image = Image.merge("RGBA", tuple(ImageChops.multiply(band, Image.new("L", band.size, round(max(0, min(1, f))*255)))
+                                                        for band, f in zip(bands, factor)))
+                texture_ids[key] = len(textures) + 1
+                textures.append((f"{src.get('name', 'material')}_base", image))
+            tex_id = texture_ids[key]
+        else:
+            color = tuple(round(max(0, min(1, x))*255) for x in factor)
+            image = Image.new("RGBA", (1, 1), color)
+            key = ("factor", color)
+            if key not in texture_ids:
+                texture_ids[key] = len(textures) + 1
+                textures.append((f"{src.get('name', 'material')}_factor", image))
+            tex_id = texture_ids[key]
+        alpha = {"OPAQUE": 0, "MASK": 1, "BLEND": 2}.get(src.get("alphaMode", "OPAQUE"))
+        if alpha is None:
+            raise SystemExit(f"unsupported alpha mode {src.get('alphaMode')}")
+        materials.append((src.get("name", f"material_{index or 0}"), tex_id, alpha, float(src.get("alphaCutoff", 0.5))))
+        return len(materials)
+
+    # Version 1 intentionally exports scene nodes without a skin. Those
+    # unskinned meshes are the user's assembled CAS static preview; the
+    # skinned duplicates need a recovered pose/animation path.
+    scene = doc["scenes"][doc.get("scene", 0)]
+    def visit(node_index, parent):
+        node = doc["nodes"][node_index]
+        world = mul(parent, node_matrix(node))
+        if "mesh" in node and "skin" not in node:
+            mesh = doc["meshes"][node["mesh"]]
+            for primitive in mesh.get("primitives", []):
+                if primitive.get("mode", 4) != 4:
+                    raise SystemExit("only triangle-list primitives are supported")
+                attrs = primitive["attributes"]
+                if "POSITION" not in attrs:
+                    continue
+                pos, _ = accessor(attrs["POSITION"])
+                norm = accessor(attrs["NORMAL"])[0] if "NORMAL" in attrs else [(0, 1, 0)] * len(pos)
+                uv = accessor(attrs["TEXCOORD_0"])[0] if "TEXCOORD_0" in attrs else [(0, 0)] * len(pos)
+                mat = material_for(primitive.get("material"))
+                base = len(vertices)
+                for p, n, t in zip(pos, norm, uv):
+                    wp = transform_point(world, p)
+                    wn = transform_normal(world, n)
+                    v = [0.0] * 14
+                    v[0:3] = wp
+                    v[3:6] = wn
+                    v[6:8] = t
+                    v[8:10] = (0.0, 0.0)
+                    v[10] = mat
+                    v[11:13] = (0.0, 0.0)
+                    vertices.append(v)
+                if "indices" in primitive:
+                    inds, _ = accessor(primitive["indices"])
+                    local = [i[0] for i in inds]
+                else:
+                    local = list(range(len(pos)))
+                if len(local) % 3:
+                    raise SystemExit("triangle primitive index count is not divisible by three")
+                indices.extend(base + i for i in local)
+        for child in node.get("children", []):
+            visit(child, world)
+
+    identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+    for root in scene["nodes"]:
+        visit(root, identity)
+    if not vertices or not indices:
+        raise SystemExit("no unskinned triangle mesh found in the selected scene")
+
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    with args.output.open("wb") as out:
+        out.write(struct.pack("<8sIIII", b"S3SKTR01", len(vertices), len(indices), len(materials), len(textures)))
+        for v in vertices:
+            out.write(struct.pack("<10fI2f4b", *v[:10], int(v[10]), *v[11:13], 0, 0, 0, 0))
+        out.write(struct.pack(f"<{len(indices)}I", *indices))
+        for name, albedo, alpha, cutoff in materials:
+            raw = name.encode("utf-8")
+            if len(raw) > 65535:
+                raise SystemExit("material name too long")
+            out.write(struct.pack("<H", len(raw)) + raw + struct.pack("<IIf", albedo, alpha, cutoff))
+        for name, image in textures:
+            raw_name = name.encode("utf-8")
+            rgba = image.tobytes()
+            out.write(struct.pack("<H", len(raw_name)) + raw_name)
+            out.write(struct.pack("<III", image.width, image.height, len(rgba)))
+            out.write(rgba)
+    print(f"SKATER_BUNDLE {args.output} vertices={len(vertices)} triangles={len(indices)//3} materials={len(materials)} textures={len(textures)} static_pose=1")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (KeyError, IndexError, struct.error, ValueError) as exc:
+        print(f"ERROR: malformed or unsupported GLB: {exc}", file=sys.stderr)
+        raise SystemExit(1)

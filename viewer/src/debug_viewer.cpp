@@ -1,0 +1,428 @@
+#include "skate3/viewer/debug_viewer.hpp"
+#include "skate3/assets/skate_map.hpp"
+#include "skate3/assets/skater_model.hpp"
+#include "skate3/render/collision_mesh.hpp"
+#include "skate3/render/gizmos.hpp"
+#include "skate3/render/png_writer.hpp"
+#include "skate3/render/visual_map.hpp"
+#include "win32_window.hpp"
+#include <windows.h>
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <iostream>
+#include <stdexcept>
+#include <string_view>
+#include <unordered_map>
+
+namespace skate3::viewer {
+using namespace skate3::render;
+
+namespace {
+const char* const colour_names[] = {"shaded", "surface", "group", "mesh", "sidedness", "edges"};
+const char* const wire_names[] = {"off", "overlay", "only"};
+const char* const filter_names[] = {"none", "surface", "group", "mesh"};
+const char* const map_view_names[] = {"lit(basic)", "albedo", "lightmap", "material", "decal"};
+
+void print_controls() {
+    std::cout <<
+        "Controls (debug camera only - not player movement):\n"
+        "  RMB drag look/orbit | WASD move | Q/E down/up | Shift x5 | Ctrl x0.2 | wheel speed / follow distance\n"
+        "  LMB pick triangle (prints surface/group/mesh/edges/sidedness)\n"
+        "  1-6 collision colour: shaded surface group mesh sidedness edges | Z wire off/overlay/only\n"
+        "  I isolate picked surface/group/mesh | O clear isolation\n"
+        "  C collision on/off | G gizmos on/off | X gizmos x-ray | R spawn view | B overview\n"
+        "  F follow first/last published body on/off\n"
+        "  F2 render resolution: parity 1280x720 <-> native window size\n"
+        "  M visual map on/off | V map view lit/albedo/lightmap/material/decal | [ ] basic exposure\n"
+        "  P screenshot (internal render image, unscaled) | F1 help | Esc quit\n";
+}
+
+std::wstring widen(const std::string& s) { return {s.begin(), s.end()}; }
+
+Mat4 skater_view_projection(const Mat4& view_projection, const BodyTransform& body, QuaternionOrder order, float scale) {
+    const Basis basis = quaternion_to_basis(body.rotation, order);
+    Mat4 model{};
+    for (std::size_t c = 0; c < 3; ++c) {
+        model[c * 4 + 0] = basis[c].x * scale;
+        model[c * 4 + 1] = basis[c].y * scale;
+        model[c * 4 + 2] = basis[c].z * scale;
+    }
+    model[12] = body.position[0];
+    model[13] = body.position[1];
+    model[14] = body.position[2];
+    model[15] = 1.f;
+    return multiply(view_projection, model);
+}
+} // namespace
+
+struct DebugViewer::Impl {
+    DebugViewerOptions options;
+    std::unique_ptr<CollisionWorld> world;
+    Bounds bounds;
+    std::unique_ptr<Win32Window> window;
+    std::unique_ptr<VulkanRenderer> renderer;
+    FreeFlyCamera camera;
+    FrameParams params;
+    DebugDraw debug;
+    DebugDraw bodies_draw; // rebuilt every frame from the latest snapshot
+    bool has_map = false;
+    bool has_skater = false;
+    float base_speed = 10.f;
+    std::uint64_t presented = 0, fps_frames = 0;
+    std::chrono::steady_clock::time_point last, fps_start;
+    double fps = 0.0;
+    int screenshot_index = 0, resize_step = 0;
+    std::optional<std::filesystem::path> pending_screenshot;
+    std::string status, snapshot_error;
+    std::optional<TransformSnapshot> snapshot;
+    std::unordered_map<std::uint32_t, BodyShape> shapes;
+    std::optional<std::uint32_t> follow_id, last_follow_id;
+    float follow_distance = 6.f;
+    std::optional<RayHit> pick;
+    bool open = true;
+
+    void view_spawn() {
+        const CollisionAsset& asset = world->asset();
+        const Vec3 forward = heading_forward(asset.heading);
+        camera.position = asset.spawn - forward * 12.f + Vec3{0.f, 6.f, 0.f};
+        camera.look_at(asset.spawn);
+    }
+    void view_overview() {
+        const Vec3 centre = (bounds.minimum + bounds.maximum) * 0.5f;
+        const float extent = length(bounds.maximum - bounds.minimum);
+        camera.position = centre + Vec3{-0.35f, 0.45f, -0.35f} * extent;
+        camera.look_at(centre);
+    }
+    const BodyTransform* body(std::uint32_t id) const {
+        if (!snapshot) return nullptr;
+        for (const auto& b : snapshot->bodies)
+            if (b.stable_id == id) return &b;
+        return nullptr;
+    }
+
+    void load() {
+        const auto start = std::chrono::steady_clock::now();
+        DecodeOptions decode;
+        decode.include_surfaceless_meshes = options.include_surfaceless;
+        std::optional<assets::SkateMap> skate;
+        CollisionAsset asset;
+        if (options.map.extension() == ".skate") {
+            skate = assets::load_skate_map(options.map);
+            const auto rwcm = std::find_if(skate->extensions.begin(), skate->extensions.end(), [](const auto& e) {
+                return std::string_view(e.tag.data(), 4) == "RWCM" && e.schema == 1;
+            });
+            if (rwcm == skate->extensions.end()) throw std::runtime_error("package has no RWCM collision archive");
+            asset = decode_rwcmset(rwcm->payload, decode);
+            asset.name = skate->name;
+            asset.spawn = {skate->spawn[0], skate->spawn[1], skate->spawn[2]};
+            asset.heading = skate->heading;
+            std::cout << "SKATE package v" << skate->version << " materials=" << skate->materials.size()
+                      << " textures=" << skate->textures.size() << " triangles=" << skate->geometry.indices.size() / 3
+                      << " [CONVERTED INTERMEDIATE - not the parity asset path]\n";
+        } else {
+            asset = load_collision_asset(options.map, decode);
+        }
+        std::optional<assets::SkaterModel> skater;
+        if (options.skater_model) {
+            if (!skate) throw std::runtime_error("skater model requires a .skate visual map");
+            skater = assets::load_skater_model(*options.skater_model);
+            has_skater = true;
+        }
+        world = std::make_unique<CollisionWorld>(std::move(asset));
+        const CollisionAsset& a = world->asset();
+        const CollisionMeshData mesh = build_collision_mesh(a.triangles);
+        bounds = mesh.bounds;
+        std::cout << "VIEWER [DIAGNOSTIC] map=" << a.name << " triangles=" << a.triangles.size()
+                  << " meshes=" << a.mesh_names.size() << " decoded_fnv64=" << std::hex << collision_fingerprint(a.triangles)
+                  << std::dec << " spawn=" << a.spawn.x << ',' << a.spawn.y << ',' << a.spawn.z << " heading=" << a.heading
+                  << '\n';
+
+        std::vector<LineVertex> lines;
+        append_axes(lines, {0.f, 0.f, 0.f}, 50.f);
+        append_spawn_marker(lines, a.spawn, a.heading, 2.5f);
+        append_bounds(lines, mesh.bounds);
+
+        window = std::make_unique<Win32Window>(widen(options.title), options.width, options.height);
+        renderer = std::make_unique<VulkanRenderer>(window->native(), window->width(), window->height(),
+                                                    VulkanRenderer::Options{options.validation, options.vsync, options.resolution});
+        renderer->upload_collision(mesh.vertices);
+        renderer->upload_lines(lines);
+        if (skate) {
+            std::vector<assets::SkateTexture> textures = skate->textures;
+            if (skater) textures.insert(textures.end(), skater->textures.begin(), skater->textures.end());
+            const VisualMapStats s = renderer->upload_visual_map(build_visual_map(*skate, skater ? &*skater : nullptr), textures);
+            std::cout << "VISUAL_MAP textures=" << s.textures << " materials=" << s.materials
+                      << " opaque_triangles=" << s.opaque_triangles << " blend_triangles=" << s.blend_triangles
+                      << " texture_gpu_mb=" << s.texture_bytes / (1024 * 1024) << '\n';
+            if (skater)
+                std::cout << "SKATER_MODEL " << options.skater_model->string() << " body_id=" << options.skater_body_id
+                          << " scale=" << options.skater_scale << " vertices=" << skater->vertices.size()
+                          << " triangles=" << skater->indices.size() / 3 << " static_pose=1\n";
+            skate.reset();
+            skater.reset();
+        }
+        std::cout << "device=" << renderer->device_name() << " load_ms="
+                  << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count()
+                  << '\n';
+        if (options.print_controls) print_controls();
+
+        if (options.camera) {
+            const auto& c = *options.camera;
+            camera.position = {c[0], c[1], c[2]};
+            camera.yaw = c[3];
+            camera.pitch = c[4];
+        } else if (options.overview) view_overview();
+        else view_spawn();
+
+        params.colour = options.colour;
+        params.wire = options.wire;
+        has_map = renderer->has_visual_map();
+        params.show_collision = !has_map || options.show_collision_with_map;
+        params.map_view = options.map_view;
+        params.exposure = options.exposure;
+        if (has_map) params.clear_colour = {0.45f, 0.6f, 0.78f}; // flat placeholder, not the original sky
+        last = fps_start = std::chrono::steady_clock::now();
+    }
+
+    void handle_viewer_keys() {
+        Win32Window& w = *window;
+        if (w.key_pressed(VK_ESCAPE)) w.close();
+        if (w.key_pressed(VK_F1)) print_controls();
+        for (int k = 0; k < 6; ++k)
+            if (w.key_pressed('1' + k)) params.colour = static_cast<ColourMode>(k);
+        if (w.key_pressed('Z')) params.wire = static_cast<WireMode>((static_cast<int>(params.wire) + 1) % 3);
+        if (w.key_pressed('C')) params.show_collision = !params.show_collision;
+        if (w.key_pressed('G')) params.show_gizmos = !params.show_gizmos;
+        if (w.key_pressed('X')) params.gizmos_on_top = !params.gizmos_on_top;
+        if (w.key_pressed('R')) follow_id.reset(), view_spawn();
+        if (w.key_pressed('B')) follow_id.reset(), view_overview();
+        if (w.key_pressed('O')) params.filter = FilterKind::none;
+        if (w.key_pressed('M')) params.show_map = !params.show_map;
+        if (w.key_pressed('V')) params.map_view = static_cast<MapView>((static_cast<int>(params.map_view) + 1) % 5);
+        if (w.key_pressed(VK_OEM_4)) params.exposure = std::max(0.25f, params.exposure - 0.25f);
+        if (w.key_pressed(VK_OEM_6)) params.exposure = std::min(8.f, params.exposure + 0.25f);
+        if (w.key_pressed('F')) {
+            if (follow_id) follow_id.reset();
+            else if (last_follow_id && body(*last_follow_id)) follow_id = last_follow_id;
+            else if (snapshot && !snapshot->bodies.empty()) follow_id = snapshot->bodies.front().stable_id;
+            if (follow_id) last_follow_id = follow_id;
+        }
+        if (w.key_pressed(VK_F2)) {
+            RenderResolution r = renderer->resolution();
+            r.mode = r.mode == RenderResolution::Mode::parity_720p ? RenderResolution::Mode::match_output
+                                                                    : RenderResolution::Mode::parity_720p;
+            renderer->set_resolution(r);
+            std::cout << "RENDER_RESOLUTION " << mode_name(r.mode) << '\n';
+        }
+        if (w.key_pressed('I') && params.picked_triangle != no_pick) {
+            const Triangle& t = world->asset().triangles[params.picked_triangle];
+            switch (params.colour) {
+            case ColourMode::group: params.filter = FilterKind::group, params.filter_value = t.group; break;
+            case ColourMode::mesh: params.filter = FilterKind::mesh, params.filter_value = t.mesh; break;
+            default: params.filter = FilterKind::surface, params.filter_value = t.surface; break;
+            }
+            std::cout << "ISOLATE " << filter_names[static_cast<int>(params.filter)] << '=' << params.filter_value << '\n';
+        }
+        if (w.key_pressed('P')) pending_screenshot = "viewer-capture-" + std::to_string(screenshot_index++) + ".png";
+    }
+
+    void update_camera(float dt) {
+        Win32Window& w = *window;
+        const auto [mdx, mdy] = w.consume_mouse_delta();
+        if (w.look_active()) camera.rotate(-mdx * 0.0035f, -mdy * 0.0035f);
+        const float wheel = w.consume_wheel();
+        // Follow stays armed while the body is absent (e.g. before the first snapshot);
+        // the camera is free until it appears.
+        const BodyTransform* target = follow_id ? body(*follow_id) : nullptr;
+        if (target) {
+            if (wheel != 0.f) follow_distance = std::clamp(follow_distance * std::pow(0.85f, wheel), 0.5f, 200.f);
+            const Vec3 p{target->position[0], target->position[1], target->position[2]};
+            camera.position = p - camera.forward() * follow_distance;
+            return;
+        }
+        if (wheel != 0.f) base_speed = std::clamp(base_speed * std::pow(1.25f, wheel), 0.5f, 2000.f);
+        const float speed = base_speed * (w.key_down(VK_SHIFT) ? 5.f : 1.f) * (w.key_down(VK_CONTROL) ? 0.2f : 1.f);
+        Vec3 move{};
+        if (w.key_down('W')) move.z += 1.f;
+        if (w.key_down('S')) move.z -= 1.f;
+        if (w.key_down('D')) move.x += 1.f;
+        if (w.key_down('A')) move.x -= 1.f;
+        if (w.key_down('E')) move.y += 1.f;
+        if (w.key_down('Q')) move.y -= 1.f;
+        camera.move_local(move * (speed * dt));
+    }
+
+    void handle_pick(const Extent& internal) {
+        const auto click = window->consume_click();
+        if (!click || !internal.width || !internal.height) return;
+        const auto px = output_to_internal(static_cast<float>(click->x), static_cast<float>(click->y),
+                                           renderer->presented_rect(), internal);
+        if (!px) return;
+        const Ray ray = pixel_ray(camera, px->first, px->second, static_cast<float>(internal.width),
+                                  static_cast<float>(internal.height));
+        pick = world->debug_raycast(ray.origin, ray.direction, 10000.f, false); // inspection query only
+        if (pick) {
+            const CollisionAsset& a = world->asset();
+            const Triangle& t = a.triangles[pick->triangle];
+            params.picked_triangle = pick->triangle;
+            std::printf("PICK tri=%u point=%.4f,%.4f,%.4f dist=%.3f surface=%u%s group=%u mesh=%u(%s) "
+                        "cluster=%u unit=%u one_sided=%d edges=%s%02x,%02x,%02x\n",
+                        pick->triangle, pick->point.x, pick->point.y, pick->point.z, pick->distance, t.surface,
+                        t.has_surface ? "" : "(none)", t.group, t.mesh, a.mesh_names.at(t.mesh).c_str(), t.cluster, t.unit,
+                        t.one_sided ? 1 : 0, t.has_edges ? "" : "(none)", t.edges[0], t.edges[1], t.edges[2]);
+        } else {
+            params.picked_triangle = no_pick;
+            std::cout << "PICK miss\n";
+        }
+    }
+
+    void resize_test_step() {
+        const std::uint64_t step = presented / 15;
+        if (step <= static_cast<std::uint64_t>(resize_step)) return;
+        resize_step = static_cast<int>(step);
+        switch (resize_step) {
+        case 1: window->set_client_size(640, 360); break;
+        case 2: window->set_client_size(1920, 1080); break;
+        case 3: window->minimize(); Sleep(300); window->restore(); break;
+        case 4: window->set_client_size(options.width, options.height); break;
+        default:
+            std::cout << "RESIZE_TEST ok recreations=" << renderer->swapchain_recreations() << " final=" << renderer->width()
+                      << 'x' << renderer->height() << '\n';
+            window->close();
+        }
+    }
+
+    bool frame() {
+        if (!open) return false;
+        if (!window->pump()) return finish();
+        const auto now = std::chrono::steady_clock::now();
+        const float dt = std::min(std::chrono::duration<float>(now - last).count(), 0.1f);
+        last = now;
+        handle_viewer_keys();
+        update_camera(dt);
+        const Extent internal = renderer->render_extent();
+        handle_pick(internal);
+        if (window->consume_resized()) renderer->resize(window->width(), window->height());
+        if (options.resize_test) resize_test_step();
+
+        if (window->minimized() || window->width() == 0 || window->height() == 0 || !internal.width || !internal.height) {
+            debug.clear();
+            Sleep(16);
+            return true;
+        }
+        bodies_draw.clear();
+        if (snapshot)
+            for (const auto& b : snapshot->bodies) {
+                const auto it = shapes.find(b.stable_id);
+                draw_body(bodies_draw, b, it != shapes.end() ? it->second : BodyShape{}, snapshot->conventions.quaternion_order);
+            }
+        // Merge host debug geometry and bodies into one list per depth mode.
+        std::vector<LineVertex> tested(debug.tested().begin(), debug.tested().end());
+        tested.insert(tested.end(), bodies_draw.tested().begin(), bodies_draw.tested().end());
+        std::vector<LineVertex> on_top(debug.on_top().begin(), debug.on_top().end());
+        on_top.insert(on_top.end(), bodies_draw.on_top().begin(), bodies_draw.on_top().end());
+        params.debug_tested = tested;
+        params.debug_on_top = on_top;
+        params.view_projection = camera.view_projection(static_cast<float>(internal.width) / static_cast<float>(internal.height));
+        params.camera_position = camera.position;
+        params.show_skater = has_skater;
+        if (has_skater) {
+            if (const BodyTransform* actor = body(options.skater_body_id))
+                params.skater_view_projection = skater_view_projection(
+                    params.view_projection, *actor, snapshot->conventions.quaternion_order, options.skater_scale);
+            else params.show_skater = false;
+        }
+
+        const bool last_frame = options.frames && presented + 1 >= *options.frames;
+        if (last_frame && options.screenshot) pending_screenshot = options.screenshot;
+        Capture capture;
+        if (renderer->draw_frame(params, pending_screenshot ? &capture : nullptr)) {
+            ++presented;
+            ++fps_frames;
+            if (pending_screenshot) {
+                write_png_rgba(*pending_screenshot, capture.rgba, capture.width, capture.height);
+                std::cout << "SCREENSHOT " << pending_screenshot->string() << ' ' << capture.width << 'x' << capture.height << '\n';
+                pending_screenshot.reset();
+            }
+            if (last_frame) window->close();
+        }
+        params.debug_tested = {};
+        params.debug_on_top = {};
+        debug.clear();
+
+        if (const double elapsed = std::chrono::duration<double>(now - fps_start).count(); elapsed >= 0.5) {
+            fps = static_cast<double>(fps_frames) / elapsed;
+            fps_frames = 0;
+            fps_start = now;
+            char title[768];
+            std::snprintf(title, sizeof title,
+                          "%s | render %ux%u %s | map %s x%.2f | collision %s | wire %s | filter %s | %s%s | pos %.2f, %.2f, "
+                          "%.2f | %.0f fps%s%s",
+                          options.title.c_str(), internal.width, internal.height, mode_name(renderer->resolution().mode),
+                          has_map && params.show_map ? map_view_names[static_cast<int>(params.map_view)] : "off",
+                          params.exposure, params.show_collision ? colour_names[static_cast<int>(params.colour)] : "off",
+                          wire_names[static_cast<int>(params.wire)], filter_names[static_cast<int>(params.filter)],
+                          follow_id ? "follow " : "free", follow_id ? std::to_string(*follow_id).c_str() : "", camera.position.x,
+                          camera.position.y, camera.position.z, fps, status.empty() ? "" : " | ", status.c_str());
+            window->set_title(widen(title));
+        }
+        return true;
+    }
+
+    bool finish() {
+        if (open) {
+            open = false;
+            renderer->wait_idle();
+            std::cout << "SHUTDOWN clean presented=" << presented << " swapchain_recreations=" << renderer->swapchain_recreations()
+                      << " validation_messages=" << renderer->validation_messages() << '\n';
+        }
+        return false;
+    }
+};
+
+DebugViewer::DebugViewer(const DebugViewerOptions& options) : impl_(std::make_unique<Impl>()) {
+    impl_->options = options;
+    impl_->load();
+}
+DebugViewer::~DebugViewer() {
+    if (impl_ && impl_->renderer) impl_->finish();
+}
+bool DebugViewer::frame() { return impl_->frame(); }
+DebugDraw& DebugViewer::draw() { return impl_->debug; }
+
+bool DebugViewer::publish(const TransformSnapshot& s) {
+    if (std::string error = validate_snapshot(s); !error.empty()) {
+        if (error != impl_->snapshot_error) std::cerr << "SNAPSHOT rejected: " << error << '\n';
+        impl_->snapshot_error = std::move(error);
+        return false;
+    }
+    impl_->snapshot_error.clear();
+    impl_->snapshot = s; // value copy; the host keeps ownership of its state
+    return true;
+}
+const std::string& DebugViewer::last_snapshot_error() const { return impl_->snapshot_error; }
+void DebugViewer::set_body_shape(std::uint32_t id, BodyShape shape) { impl_->shapes[id] = std::move(shape); }
+void DebugViewer::clear_bodies() {
+    impl_->snapshot.reset();
+    impl_->follow_id.reset();
+}
+void DebugViewer::follow(std::optional<std::uint32_t> id) {
+    impl_->follow_id = id;
+    if (id) impl_->last_follow_id = id;
+}
+std::optional<std::uint32_t> DebugViewer::followed() const { return impl_->follow_id; }
+const FreeFlyCamera& DebugViewer::camera() const { return impl_->camera; }
+void DebugViewer::set_camera(const FreeFlyCamera& c) { impl_->camera = c; }
+const CollisionWorld& DebugViewer::collision() const { return *impl_->world; }
+bool DebugViewer::key_pressed(int vk) const { return impl_->window->key_pressed(vk); }
+bool DebugViewer::key_down(int vk) const { return impl_->window->key_down(vk); }
+void DebugViewer::set_status(std::string s) { impl_->status = std::move(s); }
+std::optional<RayHit> DebugViewer::last_pick() const { return impl_->pick; }
+void DebugViewer::request_screenshot(std::filesystem::path p) { impl_->pending_screenshot = std::move(p); }
+void DebugViewer::request_close() { impl_->window->close(); }
+std::uint64_t DebugViewer::presented_frames() const { return impl_->presented; }
+std::uint64_t DebugViewer::validation_messages() const { return impl_->renderer->validation_messages(); }
+
+} // namespace skate3::viewer

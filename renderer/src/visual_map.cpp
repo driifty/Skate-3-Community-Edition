@@ -1,44 +1,26 @@
 #include "skate3/render/visual_map.hpp"
-#include <algorithm>
-#include <numeric>
 
 namespace skate3::render {
 
-VisualMapData build_visual_map(const assets::SkateMap& map) {
+VisualMapData build_visual_map(const assets::SkateMap& map, const assets::SkaterModel* skater) {
     VisualMapData out;
     out.vertices = map.geometry.vertices;
-    out.materials.resize(map.materials.size() + 1);
+    out.materials.resize(map.materials.size() + (skater ? skater->materials.size() : 0) + 1);
     for (std::size_t i = 0; i < map.materials.size(); ++i) {
         const auto& m = map.materials[i];
-        out.materials[i + 1] = {m.textures[0], m.textures[1], m.alpha_mode, m.alpha_cutoff};
-        auto& visual = out.materials[i + 1];
-        if (m.retail) {
-            visual.family = m.retail->family;
-            visual.two_sided=(m.retail->flags&4u)!=0;
-            if(visual.family==0 && m.retail->shader=="environment.transparent")visual.family=16;
-            if(visual.family==13 || visual.family==16) {
-                for(const auto& b:m.retail->bindings) {
-                    if(b.role=="specular")visual.specular=b.texture;
-                    if(visual.family==13 && b.role=="environment" && b.texture && b.texture<=map.textures.size()) {
-                        const auto& texture=map.textures[b.texture-1];
-                        if(texture.width && texture.height==texture.width*6) {
-                            auto found=std::find(out.environment_textures.begin(),out.environment_textures.end(),b.texture);
-                            if(found==out.environment_textures.end()) {out.environment_textures.push_back(b.texture);visual.environment=static_cast<std::uint32_t>(out.environment_textures.size());}
-                            else visual.environment=static_cast<std::uint32_t>(found-out.environment_textures.begin()+1);
-                        }
-                    }
-                }
-            }
-            // Only families whose existing reference shader actually consumes
-            // this channel. No texture-name guesses or stain opacity tuning.
-            if (visual.family == 3 || visual.family == 4)
-                for (const auto& b : m.retail->bindings)
-                    if (b.role == "decal") {
-                        visual.decal = b.texture;
-                        visual.decal_uv = b.uv;
-                        visual.decal_sampler = b.address_u | (b.address_v << 1);
-                    }
-        }
+        VisualMaterial& v = out.materials[i + 1];
+        v = {m.textures[0], m.textures[1], m.alpha_mode, m.alpha_cutoff};
+        if (!m.retail) continue;
+        const auto texture = [&](std::string_view role) {
+            const auto* b = m.retail->binding(role);
+            return b ? b->texture : 0u;
+        };
+        v.decal = texture("decal");
+        v.normal = texture("normal");
+        v.specular = texture("specular");
+        if (const auto* d = m.retail->binding("decal"); d && (d->clamp_u || d->clamp_v))
+            v.flags |= visual_material_flags::decal_clamp;
+        if (m.retail->shader.starts_with("environment.decal")) v.flags |= visual_material_flags::decal_shader;
     }
     const auto& indices = map.geometry.indices;
     for (std::size_t t = 0; t + 2 < indices.size(); t += 3) {
@@ -47,29 +29,38 @@ VisualMapData build_visual_map(const assets::SkateMap& map) {
         auto& target = out.materials[material].alpha_mode == 2 ? out.blend_indices : out.opaque_indices;
         target.insert(target.end(), {indices[t], indices[t + 1], indices[t + 2]});
     }
+    out.map_opaque_count = static_cast<std::uint32_t>(out.opaque_indices.size());
+    out.map_blend_count = static_cast<std::uint32_t>(out.blend_indices.size());
     for (const auto& v : map.geometry.vertices) out.bounds.include({v.position[0], v.position[1], v.position[2]});
-    return out;
-}
-
-std::vector<BlendTriangle> build_blend_triangles(const VisualMapData& data) {
-    std::vector<BlendTriangle> out;
-    for(std::size_t i=0;i<data.blend_indices.size();i+=3) {
-        BlendTriangle triangle{};
-        for(unsigned j=0;j<3;++j) {
-            triangle.indices[j]=data.blend_indices[i+j];
-            const auto& p=data.vertices[triangle.indices[j]].position;
-            triangle.centre.x+=p[0]/3.f;triangle.centre.y+=p[1]/3.f;triangle.centre.z+=p[2]/3.f;
+    if (skater) {
+        const std::uint32_t vertex_base = static_cast<std::uint32_t>(out.vertices.size());
+        const std::uint32_t material_base = static_cast<std::uint32_t>(map.materials.size());
+        const std::uint32_t texture_base = static_cast<std::uint32_t>(map.textures.size());
+        for (std::size_t i = 0; i < skater->materials.size(); ++i) {
+            const auto& source = skater->materials[i];
+            VisualMaterial material{};
+            material.albedo = source.albedo ? texture_base + source.albedo : 0;
+            material.alpha_mode = source.alpha_mode;
+            material.alpha_cutoff = source.alpha_cutoff;
+            out.materials[material_base + static_cast<std::uint32_t>(i) + 1] = material;
         }
-        out.push_back(triangle);
+        out.vertices.reserve(out.vertices.size() + skater->vertices.size());
+        for (auto vertex : skater->vertices) {
+            vertex.material += material_base;
+            out.bounds.include({vertex.position[0], vertex.position[1], vertex.position[2]});
+            out.vertices.push_back(vertex);
+        }
+        out.actor_opaque_first = static_cast<std::uint32_t>(out.opaque_indices.size());
+        for (std::size_t t = 0; t + 2 < skater->indices.size(); t += 3) {
+            const auto i0 = skater->indices[t], i1 = skater->indices[t + 1], i2 = skater->indices[t + 2];
+            const auto material = skater->vertices[i0].material + material_base;
+            auto& target = out.materials[material].alpha_mode == 2 ? out.blend_indices : out.opaque_indices;
+            target.insert(target.end(), {vertex_base + i0, vertex_base + i1, vertex_base + i2});
+        }
+        out.actor_opaque_count = static_cast<std::uint32_t>(out.opaque_indices.size()) - out.actor_opaque_first;
+        out.actor_blend_first = static_cast<std::uint32_t>(out.opaque_indices.size() + out.map_blend_count);
+        out.actor_blend_count = static_cast<std::uint32_t>(out.blend_indices.size()) - out.map_blend_count;
     }
-    return out;
-}
-std::vector<std::uint32_t> sort_blend_triangles(std::span<const BlendTriangle> triangles,const std::array<float,16>& vp) {
-    std::vector<std::size_t> order(triangles.size());std::iota(order.begin(),order.end(),0);
-    const auto depth=[&](std::size_t i){const auto p=triangles[i].centre;return vp[3]*p.x+vp[7]*p.y+vp[11]*p.z+vp[15];};
-    std::stable_sort(order.begin(),order.end(),[&](auto a,auto b){return depth(a)>depth(b);});
-    std::vector<std::uint32_t> out;out.reserve(triangles.size()*3);
-    for(auto i:order)out.insert(out.end(),triangles[i].indices.begin(),triangles[i].indices.end());
     return out;
 }
 
