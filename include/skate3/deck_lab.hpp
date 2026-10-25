@@ -24,10 +24,18 @@ public:
     std::vector<GpInstance> volumes()const;
     std::uint64_t ticks()const{return ticks_;}
     std::uint64_t contacts()const{return contacts_;}
+    // Diagnostics only: the uncompiled rows produced on the last tick
+    // (row 0 point A, row 1 point B, row 2 normal), in publication order.
+    struct ContactDebug{Vec3 a,b,normal;};
+    const std::vector<ContactDebug>& last_contacts()const{return last_contacts_;}
+    // Explicit HOST TEST INPUT (not recovered pushing/steering): adds to the
+    // body's linear velocity words before the next tick.
+    void add_velocity(Vec3 delta);
     float timestep()const;
 private:
     DeckProfile profile_;
     BodyWords body_{};
     std::uint64_t ticks_{},contacts_{};
+    std::vector<ContactDebug> last_contacts_;
 };
 }

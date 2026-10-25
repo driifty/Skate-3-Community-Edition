@@ -31,6 +31,9 @@ void DeckLab::reset(Vec3 position,Vec3 velocity,Vec3 angular){
     body_[31]=profile_.inertia[4];body_[35]=4;store(body_,36,load(profile_.simulation,36));
     rotation_inertia(body_,profile_.inertia,V{},reference_rotation_candidate());ticks_=contacts_=0;
 }
+void DeckLab::add_velocity(Vec3 d){
+    body_[8]=u(f(body_[8])+d.x);body_[9]=u(f(body_[9])+d.y);body_[10]=u(f(body_[10])+d.z);
+}
 std::vector<GpInstance> DeckLab::volumes()const{
     const auto q=reference_query_candidate();const Ops o{q.feature};
     const auto transform=[&](V p,bool point){const auto r=load(body_,16),s=load(body_,20),t=load(body_,24);const auto x=point?o.vmadd(r,splat(p[0]),load(body_,4)):o.scaled(r,p[0]);return o.vmadd(t,splat(p[2]),o.vmadd(s,splat(p[1]),x));};
@@ -56,7 +59,8 @@ void DeckLab::tick(const CollisionWorld& world){
     ContactBodyInput input{body_,0};WorldDispatchSettings settings;settings.world_body.contact_id=1;settings.world_body.words[7]=1;settings.world_body.words[35]=1;settings.world_material=profile_.world_material;settings.maximum_separating_distance=profile_.maximum_separation;settings.normal_threshold=profile_.normal_threshold;
     settings.fixup={profile_.bend,profile_.epsilon,false,profile_.face_tolerance,profile_.edgeless_tolerance};
     TempContactBuffer buffer;buffer.capacity=std::numeric_limits<std::uint32_t>::max();buffer.distance_squared_threshold=u(-1.f);buffer.allow_flush=1;buffer.deferred_reduction=1;
-    std::vector<ContactConstraint> constraints;const ContactSink sink=[&](std::span<const UncompiledContact> records){for(const auto& c:records){ContactConstraint out;out.reaction_a=0;out.reaction_b=1;if(!build_contact_candidate(c,profile_.simulation[40],out.words,reference_contact_build_candidate()))throw std::runtime_error("Contact builder rejected deck contact");constraints.push_back(out);}};
+    std::vector<ContactConstraint> constraints;last_contacts_.clear();
+    const ContactSink sink=[&](std::span<const UncompiledContact> records){for(const auto& c:records){last_contacts_.push_back({xyz(load(c.words,0)),xyz(load(c.words,4)),xyz(load(c.words,8))});ContactConstraint out;out.reaction_a=0;out.reaction_b=1;if(!build_contact_candidate(c,profile_.simulation[40],out.words,reference_contact_build_candidate()))throw std::runtime_error("Contact builder rejected deck contact");constraints.push_back(out);}};
     const auto dispatch=dispatch_world_triangles_candidate(triangles,moving,std::span(&input,1),settings,buffer,sink,q);
     if(dispatch.buffer_exhausted)throw std::runtime_error("Deck contact buffer exhausted");buffer.flush(sink,q.feature);
     std::array<ReactionWords,2> reactions{};for(unsigned j=0;j<profile_.iterations;++j)solve_contact_pass(constraints,reactions,reference_contact_candidate());
