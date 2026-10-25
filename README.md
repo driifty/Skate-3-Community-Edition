@@ -1,5 +1,9 @@
 # Skate 3 C++ — physics-first parity work
 
+Agent startup: read [AGENTS.md](AGENTS.md), [PROJECT_MEMORY.md](PROJECT_MEMORY.md)
+and the shared [HANDOFF.md](HANDOFF.md) before continuing work.
+
+
 Target: Xbox Skate 3 **TU3, Easy difficulty**. This is a fresh C++ project,
 not the Rust engine renamed and not a ReXGlue-based game runtime. The Rust
 project and existing playable build are left intact.
