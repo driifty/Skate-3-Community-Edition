@@ -92,6 +92,10 @@ Initial target: Xbox Skate 3 with TU3, Easy. This project is not yet playable.
   prism kernels are Rust-agreement only. The free-deck lab comes to rest
   deterministically on a flat floor (Rust-derived profile, not a capture).
   Release/Debug ctest 10/10.
+- Board primitives identified from TU3 constructors (BOARD_PRIMITIVES.md): wheels
+  one sphere, trucks one capsule, deck a type-6 aggregate of box, 2 capsules,
+  2 spheres (code radius 0.035) and end triangle fans. Aggregate expansion
+  into world queries is still untraced.
 - Visual map now consumes existing family-3/4 decal textures/UV/address data;
   University bank graphics display, Vulkan validation clean. Basic lighting
   remains approximate; original decal ordering/depth bias is unresolved.
