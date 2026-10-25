@@ -2,10 +2,10 @@
 
 namespace skate3::render {
 
-VisualMapData build_visual_map(const assets::SkateMap& map) {
+VisualMapData build_visual_map(const assets::SkateMap& map, const assets::SkaterModel* skater) {
     VisualMapData out;
     out.vertices = map.geometry.vertices;
-    out.materials.resize(map.materials.size() + 1);
+    out.materials.resize(map.materials.size() + (skater ? skater->materials.size() : 0) + 1);
     for (std::size_t i = 0; i < map.materials.size(); ++i) {
         const auto& m = map.materials[i];
         VisualMaterial& v = out.materials[i + 1];
@@ -29,7 +29,38 @@ VisualMapData build_visual_map(const assets::SkateMap& map) {
         auto& target = out.materials[material].alpha_mode == 2 ? out.blend_indices : out.opaque_indices;
         target.insert(target.end(), {indices[t], indices[t + 1], indices[t + 2]});
     }
+    out.map_opaque_count = static_cast<std::uint32_t>(out.opaque_indices.size());
+    out.map_blend_count = static_cast<std::uint32_t>(out.blend_indices.size());
     for (const auto& v : map.geometry.vertices) out.bounds.include({v.position[0], v.position[1], v.position[2]});
+    if (skater) {
+        const std::uint32_t vertex_base = static_cast<std::uint32_t>(out.vertices.size());
+        const std::uint32_t material_base = static_cast<std::uint32_t>(map.materials.size());
+        const std::uint32_t texture_base = static_cast<std::uint32_t>(map.textures.size());
+        for (std::size_t i = 0; i < skater->materials.size(); ++i) {
+            const auto& source = skater->materials[i];
+            VisualMaterial material{};
+            material.albedo = source.albedo ? texture_base + source.albedo : 0;
+            material.alpha_mode = source.alpha_mode;
+            material.alpha_cutoff = source.alpha_cutoff;
+            out.materials[material_base + static_cast<std::uint32_t>(i) + 1] = material;
+        }
+        out.vertices.reserve(out.vertices.size() + skater->vertices.size());
+        for (auto vertex : skater->vertices) {
+            vertex.material += material_base;
+            out.bounds.include({vertex.position[0], vertex.position[1], vertex.position[2]});
+            out.vertices.push_back(vertex);
+        }
+        out.actor_opaque_first = static_cast<std::uint32_t>(out.opaque_indices.size());
+        for (std::size_t t = 0; t + 2 < skater->indices.size(); t += 3) {
+            const auto i0 = skater->indices[t], i1 = skater->indices[t + 1], i2 = skater->indices[t + 2];
+            const auto material = skater->vertices[i0].material + material_base;
+            auto& target = out.materials[material].alpha_mode == 2 ? out.blend_indices : out.opaque_indices;
+            target.insert(target.end(), {vertex_base + i0, vertex_base + i1, vertex_base + i2});
+        }
+        out.actor_opaque_count = static_cast<std::uint32_t>(out.opaque_indices.size()) - out.actor_opaque_first;
+        out.actor_blend_first = static_cast<std::uint32_t>(out.opaque_indices.size() + out.map_blend_count);
+        out.actor_blend_count = static_cast<std::uint32_t>(out.blend_indices.size()) - out.map_blend_count;
+    }
     return out;
 }
 

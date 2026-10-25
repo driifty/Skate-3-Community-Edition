@@ -37,6 +37,8 @@ struct FrameParams {
     std::uint32_t filter_value{};
     bool show_collision = true, show_gizmos = true, gizmos_on_top = true;
     bool show_map = true;
+    bool show_skater = true;
+    Mat4 skater_view_projection{};
     MapView map_view = MapView::lit;
     float exposure = 1.f;                              // basic-lit lightmap scale (approximation)
     std::array<float, 3> clear_colour{0.075f, 0.08f, 0.095f}; // diagnostic background, not the sky

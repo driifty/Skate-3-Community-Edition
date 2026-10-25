@@ -26,6 +26,8 @@ void usage() {
         "  A .skate package adds the visual map (converted intermediate, basic shading);\n"
         "  its embedded RWCM archive provides the original collision.\n"
         "  --map-view NAME           lit|albedo|lightmap|material|decal (visual map debug view)\n"
+        "  --skater FILE             load a local .s3skater static CAS preview bundle\n"
+        "  --skater-scale X          model scale (default 2)\n"
         "  --with-collision          also draw collision over the visual map\n"
         "  --exposure X              basic-lit lightmap scale (approximation, default 1)\n"
         "  --include-surfaceless     keep meshes the Rust bridge policy filters out\n"
@@ -71,6 +73,8 @@ DebugViewerOptions parse(int argc, char** argv) {
         else if (a == "--resize-test") o.resize_test = true;
         else if (a == "--with-collision") o.show_collision_with_map = true;
         else if (a == "--exposure") o.exposure = std::stof(next());
+        else if (a == "--skater") o.skater_model = next();
+        else if (a == "--skater-scale") o.skater_scale = std::stof(next());
         else if (a == "--map-view") o.map_view = parse_enum<MapView>(next(), map_view_names);
         else if (a == "--mode") o.colour = parse_enum<ColourMode>(next(), colour_names);
         else if (a == "--wire") o.wire = parse_enum<WireMode>(next(), wire_names);

@@ -33,7 +33,7 @@ add_executable(skate3_viewer src/main.cpp)
 target_link_libraries(skate3_viewer PRIVATE skate3_debug_viewer)
 target_compile_definitions(skate3_viewer PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 
-# Template for physics testing: a host loop using only collision QUERIES (no physics).
+# XInput-controlled kinematic playtest host. Uses ray support, not the retail solver.
 add_executable(skate3_physics_debug_demo examples/physics_debug_demo.cpp)
 target_link_libraries(skate3_physics_debug_demo PRIVATE skate3_debug_viewer)
 target_compile_definitions(skate3_physics_debug_demo PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)

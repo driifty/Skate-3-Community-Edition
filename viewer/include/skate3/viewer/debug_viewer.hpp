@@ -28,6 +28,9 @@ namespace skate3::viewer {
 struct DebugViewerOptions {
     // .skate (visual map + embedded original collision) or .s3collision (collision only).
     std::filesystem::path map = "private/University.s3collision";
+    std::optional<std::filesystem::path> skater_model;
+    std::uint32_t skater_body_id = 2;
+    float skater_scale = 2.f;
     bool include_surfaceless = false;
     bool validation = false, vsync = true;
     int width = 1600, height = 900;

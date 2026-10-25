@@ -9,6 +9,8 @@ not touched by anything here.
 | [COORDINATES.md](COORDINATES.md) | Authored → view → clip conventions and evidence |
 | [VISUAL_ASSETS.md](VISUAL_ASSETS.md) | Research: original visual map chain, `.skate`, licences, plan |
 | [PHYSICS_TESTING.md](PHYSICS_TESTING.md) | **Use the renderer for physics testing**: embeddable `DebugViewer`, debug draw, body snapshots |
+| [SKATER_ASSETS.md](SKATER_ASSETS.md) | Default CAS skater/board asset preparation and first physics-playtest milestone |
+| [PHYSICS_PLAYTEST.md](PHYSICS_PLAYTEST.md) | XInput-controlled movement prototype and run instructions |
 | [RENDER_SNAPSHOT_INTERFACE.md](RENDER_SNAPSHOT_INTERFACE.md) | Snapshot interface design (implemented as `skate3/render/snapshot.hpp`) |
 | [SHADER_REBUILD_PLAN.md](SHADER_REBUILD_PLAN.md) / [TRANSLATOR.md](TRANSLATOR.md) / [RX2_WORLD.md](RX2_WORLD.md) | Original-shader path, vendored translator, native map reader |
 | [HANDOFF.md](HANDOFF.md) | Ready-to-paste handoff prompt for a new session |
@@ -66,7 +68,12 @@ not touched by anything here.
    or Skate 1 code is used.
 3. Lighting/material reproduction needs independent analysis of the user's
    own TU3 shaders. No visual parity is claimed.
-4. Dynamic objects wait on agreement of the snapshot interface proposal.
+4. A local static CAS preview uploads and follows the skater body snapshot;
+   runtime skinning and board asset loading remain. See
+   [SKATER_ASSETS.md](SKATER_ASSETS.md). Native gameplay/controller work remains
+   in the separate physics workstream. An XInput kinematic prototype is
+   available for early movement feel and map collision-query playtesting; it is
+   not a rigid-body solver.
 
 ## Dependencies
 

@@ -2,6 +2,7 @@
 add_library(skate3_assets STATIC
   src/zlib_inflate.cpp
   src/skate_map.cpp
+  src/skater_model.cpp
   src/big_archive.cpp
   src/attrib_vlt.cpp
   src/xenos_shader.cpp
@@ -34,4 +35,11 @@ add_executable(skate3_rx2_inspect tools/rx2_inspect.cpp)
 target_link_libraries(skate3_rx2_inspect PRIVATE skate3_assets)
 if(MSVC)
   target_compile_options(skate3_rx2_inspect PRIVATE /W4 /WX /permissive-)
+endif()
+
+# Read-only inventory of extracted character-creator RX2 arenas.
+add_executable(skate3_cas_inspect tools/cas_inspect.cpp)
+target_link_libraries(skate3_cas_inspect PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_cas_inspect PRIVATE /W4 /WX /permissive-)
 endif()

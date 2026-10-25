@@ -1,5 +1,6 @@
 #include "skate3/viewer/debug_viewer.hpp"
 #include "skate3/assets/skate_map.hpp"
+#include "skate3/assets/skater_model.hpp"
 #include "skate3/render/collision_mesh.hpp"
 #include "skate3/render/gizmos.hpp"
 #include "skate3/render/png_writer.hpp"
@@ -39,6 +40,21 @@ void print_controls() {
 }
 
 std::wstring widen(const std::string& s) { return {s.begin(), s.end()}; }
+
+Mat4 skater_view_projection(const Mat4& view_projection, const BodyTransform& body, QuaternionOrder order, float scale) {
+    const Basis basis = quaternion_to_basis(body.rotation, order);
+    Mat4 model{};
+    for (std::size_t c = 0; c < 3; ++c) {
+        model[c * 4 + 0] = basis[c].x * scale;
+        model[c * 4 + 1] = basis[c].y * scale;
+        model[c * 4 + 2] = basis[c].z * scale;
+    }
+    model[12] = body.position[0];
+    model[13] = body.position[1];
+    model[14] = body.position[2];
+    model[15] = 1.f;
+    return multiply(view_projection, model);
+}
 } // namespace
 
 struct DebugViewer::Impl {
@@ -52,6 +68,7 @@ struct DebugViewer::Impl {
     DebugDraw debug;
     DebugDraw bodies_draw; // rebuilt every frame from the latest snapshot
     bool has_map = false;
+    bool has_skater = false;
     float base_speed = 10.f;
     std::uint64_t presented = 0, fps_frames = 0;
     std::chrono::steady_clock::time_point last, fps_start;
@@ -107,6 +124,12 @@ struct DebugViewer::Impl {
         } else {
             asset = load_collision_asset(options.map, decode);
         }
+        std::optional<assets::SkaterModel> skater;
+        if (options.skater_model) {
+            if (!skate) throw std::runtime_error("skater model requires a .skate visual map");
+            skater = assets::load_skater_model(*options.skater_model);
+            has_skater = true;
+        }
         world = std::make_unique<CollisionWorld>(std::move(asset));
         const CollisionAsset& a = world->asset();
         const CollisionMeshData mesh = build_collision_mesh(a.triangles);
@@ -127,11 +150,18 @@ struct DebugViewer::Impl {
         renderer->upload_collision(mesh.vertices);
         renderer->upload_lines(lines);
         if (skate) {
-            const VisualMapStats s = renderer->upload_visual_map(build_visual_map(*skate), skate->textures);
+            std::vector<assets::SkateTexture> textures = skate->textures;
+            if (skater) textures.insert(textures.end(), skater->textures.begin(), skater->textures.end());
+            const VisualMapStats s = renderer->upload_visual_map(build_visual_map(*skate, skater ? &*skater : nullptr), textures);
             std::cout << "VISUAL_MAP textures=" << s.textures << " materials=" << s.materials
                       << " opaque_triangles=" << s.opaque_triangles << " blend_triangles=" << s.blend_triangles
                       << " texture_gpu_mb=" << s.texture_bytes / (1024 * 1024) << '\n';
+            if (skater)
+                std::cout << "SKATER_MODEL " << options.skater_model->string() << " body_id=" << options.skater_body_id
+                          << " scale=" << options.skater_scale << " vertices=" << skater->vertices.size()
+                          << " triangles=" << skater->indices.size() / 3 << " static_pose=1\n";
             skate.reset();
+            skater.reset();
         }
         std::cout << "device=" << renderer->device_name() << " load_ms="
                   << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count()
@@ -297,6 +327,13 @@ struct DebugViewer::Impl {
         params.debug_on_top = on_top;
         params.view_projection = camera.view_projection(static_cast<float>(internal.width) / static_cast<float>(internal.height));
         params.camera_position = camera.position;
+        params.show_skater = has_skater;
+        if (has_skater) {
+            if (const BodyTransform* actor = body(options.skater_body_id))
+                params.skater_view_projection = skater_view_projection(
+                    params.view_projection, *actor, snapshot->conventions.quaternion_order, options.skater_scale);
+            else params.show_skater = false;
+        }
 
         const bool last_frame = options.frames && presented + 1 >= *options.frames;
         if (last_frame && options.screenshot) pending_screenshot = options.screenshot;

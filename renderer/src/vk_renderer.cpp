@@ -127,6 +127,9 @@ struct VulkanRenderer::Impl {
     VkSampler sampler = VK_NULL_HANDLE;
     Buffer map_vertices, map_indices, map_materials;
     std::uint32_t map_opaque_indices = 0, map_blend_indices = 0;
+    std::uint32_t map_total_opaque_indices = 0;
+    std::uint32_t actor_opaque_first = 0, actor_opaque_indices = 0;
+    std::uint32_t actor_blend_first = 0, actor_blend_indices = 0;
     VkDescriptorSetLayout map_set_layout = VK_NULL_HANDLE;
     VkDescriptorPool map_pool = VK_NULL_HANDLE;
     VkDescriptorSet map_set = VK_NULL_HANDLE;
@@ -615,7 +618,8 @@ struct VulkanRenderer::Impl {
         destroy(map_vertices);
         destroy(map_indices);
         destroy(map_materials);
-        map_opaque_indices = map_blend_indices = 0;
+        map_opaque_indices = map_blend_indices = map_total_opaque_indices = 0;
+        actor_opaque_first = actor_opaque_indices = actor_blend_first = actor_blend_indices = 0;
     }
 
     static std::uint32_t mip_count(std::uint32_t w, std::uint32_t h) {
@@ -754,12 +758,18 @@ struct VulkanRenderer::Impl {
         stats.blend_triangles = data.blend_indices.size() / 3;
         stats.texture_bytes = upload_textures(source);
 
-        upload(map_vertices, data.vertices.data(), data.vertices.size_bytes(), static_cast<std::uint32_t>(data.vertices.size()));
+        upload(map_vertices, data.vertices.data(), data.vertices.size() * sizeof(assets::SkateVertex),
+               static_cast<std::uint32_t>(data.vertices.size()));
         std::vector<std::uint32_t> indices(data.opaque_indices);
         indices.insert(indices.end(), data.blend_indices.begin(), data.blend_indices.end());
         upload(map_indices, indices.data(), indices.size() * 4, static_cast<std::uint32_t>(indices.size()), VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
-        map_opaque_indices = static_cast<std::uint32_t>(data.opaque_indices.size());
-        map_blend_indices = static_cast<std::uint32_t>(data.blend_indices.size());
+        map_total_opaque_indices = static_cast<std::uint32_t>(data.opaque_indices.size());
+        map_opaque_indices = data.map_opaque_count;
+        map_blend_indices = data.map_blend_count;
+        actor_opaque_first = data.actor_opaque_first;
+        actor_opaque_indices = data.actor_opaque_count;
+        actor_blend_first = data.actor_blend_first;
+        actor_blend_indices = data.actor_blend_count;
         upload(map_materials, data.materials.data(), data.materials.size() * sizeof(VisualMaterial),
                static_cast<std::uint32_t>(data.materials.size()), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
 
@@ -923,20 +933,33 @@ struct VulkanRenderer::Impl {
         push.extra[0] = p.filter_value;
         const VkShaderStageFlags stages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
         const VkDeviceSize zero = 0;
-        if (p.show_map && map_set && map_vertices.count) {
+        if ((p.show_map || p.show_skater) && map_set && map_vertices.count) {
             PushConstants map_push = push;
             map_push.mode[0] = static_cast<std::uint32_t>(p.map_view);
             map_push.extra[1] = std::bit_cast<std::uint32_t>(p.exposure);
             vkCmdBindVertexBuffers(cb, 0, 1, &map_vertices.buffer, &zero);
             vkCmdBindIndexBuffer(cb, map_indices.buffer, 0, VK_INDEX_TYPE_UINT32);
             vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, map_layout, 0, 1, &map_set, 0, nullptr);
-            vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, map_opaque_pipeline);
-            vkCmdPushConstants(cb, map_layout, stages, 0, sizeof map_push, &map_push);
-            if (map_opaque_indices) vkCmdDrawIndexed(cb, map_opaque_indices, 1, 0, 0, 0);
-            // Blended triangles in authored order after opaque ones (no sorting: approximation).
-            if (map_blend_indices) {
-                vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, map_blend_pipeline);
-                vkCmdDrawIndexed(cb, map_blend_indices, 1, map_opaque_indices, 0, 0);
+            if (p.show_map) {
+                vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, map_opaque_pipeline);
+                vkCmdPushConstants(cb, map_layout, stages, 0, sizeof map_push, &map_push);
+                if (map_opaque_indices) vkCmdDrawIndexed(cb, map_opaque_indices, 1, 0, 0, 0);
+                // Blended triangles in authored order after opaque ones (no sorting: approximation).
+                if (map_blend_indices) {
+                    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, map_blend_pipeline);
+                    vkCmdDrawIndexed(cb, map_blend_indices, 1, map_total_opaque_indices, 0, 0);
+                }
+            }
+            if (p.show_skater) {
+                std::memcpy(map_push.view_projection, p.skater_view_projection.data(), sizeof map_push.view_projection);
+                vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, map_opaque_pipeline);
+                vkCmdPushConstants(cb, map_layout, stages, 0, sizeof map_push, &map_push);
+                if (actor_opaque_indices)
+                    vkCmdDrawIndexed(cb, actor_opaque_indices, 1, actor_opaque_first, 0, 0);
+                if (actor_blend_indices) {
+                    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, map_blend_pipeline);
+                    vkCmdDrawIndexed(cb, actor_blend_indices, 1, actor_blend_first, 0, 0);
+                }
             }
         }
         if (p.show_collision && collision.count) {

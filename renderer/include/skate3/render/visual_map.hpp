@@ -1,5 +1,6 @@
 #pragma once
 #include "skate3/assets/skate_map.hpp"
+#include "skate3/assets/skater_model.hpp"
 #include "skate3/render/collision_mesh.hpp"
 #include <cstdint>
 #include <span>
@@ -31,13 +32,16 @@ inline constexpr std::uint32_t decal_shader = 1u << 1;  // Attribulator name sta
 } // namespace visual_material_flags
 
 struct VisualMapData {
-    std::span<const assets::SkateVertex> vertices; // borrowed from the SkateMap
+    std::vector<assets::SkateVertex> vertices;
     std::vector<std::uint32_t> opaque_indices;     // alpha modes 0 and 1, original order
     std::vector<std::uint32_t> blend_indices;      // alpha mode 2, original order
     std::vector<VisualMaterial> materials;
     Bounds bounds;
+    std::uint32_t map_opaque_count{}, map_blend_count{};
+    std::uint32_t actor_opaque_first{}, actor_opaque_count{};
+    std::uint32_t actor_blend_first{}, actor_blend_count{};
 };
 
-VisualMapData build_visual_map(const assets::SkateMap&);
+VisualMapData build_visual_map(const assets::SkateMap&, const assets::SkaterModel* = nullptr);
 
 } // namespace skate3::render
