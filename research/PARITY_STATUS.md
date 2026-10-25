@@ -2,6 +2,29 @@
 
 Initial target: Xbox Skate 3 with TU3, Easy. This project is not yet playable.
 
+## Current board milestone (2026-10-25)
+
+The full free board now simulates seven rigid bodies (four wheel spheres, two
+truck capsules and the existing deck), six joints and two truck drives in
+DeckLab. Contact, joint and drive passes share reactions in every iteration,
+then body update runs. No animated hook or player controller is connected.
+The physics-owned deck viewer draws the actual shapes; the renderer-owned
+playtest/controller was not changed.
+
+Stock inputs are read from retail db.big by tools/physics_attrib_dump; N is an
+explicit profile input (stock 25). All four wheels support every sampled settled
+flat-floor frame over ticks 601..1200. The 128-case construction differential
+matches unchanged Rust on 62,720 words under both policies, with no numeric or
+zero-sign differences. Fresh IDA/ReXGlue cross-check covers 2,883 instructions.
+See BOARD_ASSEMBLY.md and JOINTS.md for the evidence and exact validation.
+
+This supersedes older "board assembly missing" bullets below, which describe
+prior milestones. Original broadphase/island scheduling, live Easy tuning,
+self/dynamic collision, the hook/skater coupling and input/animation forces
+remain incomplete. The older default-policy drive-builder projection mismatch
+remains open. The base-image/signature warning below is unchanged; no hardware
+Xbox parity is claimed.
+
 ## Working foundation
 
 - Fresh C++20 core, CMake/MSVC build, strict FP settings, 128 contract checks.

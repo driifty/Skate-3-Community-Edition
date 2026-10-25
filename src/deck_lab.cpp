@@ -1,5 +1,6 @@
 #include "skate3/deck_lab.hpp"
 #include "skate3/body_update.hpp"
+#include "skate3/joint_builder.hpp"
 #include "feature_vmx.hpp"
 #include <fstream>
 #include <cmath>
@@ -14,58 +15,110 @@ V vec(Vec3 v,float w=0){return {u(v.x),u(v.y),u(v.z),u(w)};}
 }
 DeckProfile read_deck_profile(const std::filesystem::path& path){
     std::ifstream in(path,std::ios::binary);char magic[8];in.read(magic,8);
-    if(std::string_view(magic,8)!="S3DECK01")throw std::runtime_error("Bad deck profile header");
+    const bool board=std::string_view(magic,8)=="S3DECK02";
+    if(!board&&std::string_view(magic,8)!="S3DECK01")throw std::runtime_error("Bad deck profile header");
     auto word=[&](){std::array<unsigned char,4> b{};if(!in.read(reinterpret_cast<char*>(b.data()),4))throw std::runtime_error("Truncated deck profile");return std::uint32_t(b[0])|(std::uint32_t(b[1])<<8)|(std::uint32_t(b[2])<<16)|(std::uint32_t(b[3])<<24);};
     DeckProfile p;for(auto& w:p.inertia)w=word();for(auto& w:p.simulation)w=word();
     p.material={word(),word(),word()};const auto n=word();if(!n||n>128)throw std::runtime_error("Bad deck child count");
     for(unsigned j=0;j<n;++j){DeckChildInput c;c.enabled=word()!=0;for(auto& w:c.local.words)w=word();if(c.local.type()<GpType::sphere||c.local.type()>GpType::box)throw std::runtime_error("Unsupported deck child");p.children.push_back(c);}
     p.padding=word();p.maximum_separation=word();p.normal_threshold=word();p.bend=word();p.epsilon=word();p.face_tolerance=word();p.edgeless_tolerance=word();p.world_material={word(),word(),word()};p.iterations=word();
+    if(board){BoardSettingsWords w;for(auto& x:w)x=word();p.board=unpack_board_settings(w);}
     if(in.peek()!=std::char_traits<char>::eof()||p.iterations==0||p.iterations>1024||!(f(p.simulation[40])>0)||!std::isfinite(f(p.simulation[40])))throw std::runtime_error("Bad deck profile settings");
     return p;
 }
-DeckLab::DeckLab(DeckProfile p):profile_(std::move(p)){reset({});}
+DeckLab::DeckLab(DeckProfile p):profile_(std::move(p)){
+    if(profile_.board){board_=build_board_records(*profile_.board,reference_board_record_candidate());body_count_=7;deck_index_=6;
+#if !defined(SKATE3_HAS_JOINT_BUILDER) || !defined(SKATE3_HAS_DRIVE_BUILDER)
+        throw std::runtime_error("Full board requires regenerated private joint and drive builders; reconfigure CMake");
+#endif
+    }
+    reset({});
+}
 float DeckLab::timestep()const{return f(profile_.simulation[40]);}
 void DeckLab::reset(Vec3 position,Vec3 velocity,Vec3 angular){
-    body_.fill(0);body_[3]=one;store(body_,4,vec(position));body_[7]=0;
-    store(body_,8,vec(velocity));store(body_,12,vec(angular));body_[16]=body_[21]=body_[26]=one;
-    body_[31]=profile_.inertia[4];body_[35]=4;store(body_,36,load(profile_.simulation,36));
-    rotation_inertia(body_,profile_.inertia,V{},reference_rotation_candidate());ticks_=contacts_=0;
+    for(auto& body:bodies_)body.fill(0);
+    for(std::size_t i=0;i<body_count_;++i){auto& body=bodies_[i];inertias_[i]=i==deck_index_?profile_.inertia:board_->parts[i].inertia;
+        const auto pose=board_?board_->parts[i].pose:BoardPose{V{one,0,0,0},V{0,one,0,0},V{0,0,one,0},V{}};
+        store(body,0,board_?board_->parts[i].orientation:V{0,0,0,one});
+        const Ops op{reference_feature_candidate()};store(body,4,op.vadd(vec(position),pose[3]));body[7]=static_cast<std::uint32_t>(i);
+        store(body,8,vec(velocity));store(body,12,vec(angular));for(unsigned j=0;j<3;++j)store(body,16+4*j,pose[j]);
+        body[31]=inertias_[i][4];body[35]=4;store(body,36,load(profile_.simulation,36));
+        rotation_inertia(body,inertias_[i],V{},reference_rotation_candidate());
+    }
+    truck_targets_={0,0};ticks_=contacts_=0;last_contacts_.clear();
 }
 void DeckLab::add_velocity(Vec3 d){
-    body_[8]=u(f(body_[8])+d.x);body_[9]=u(f(body_[9])+d.y);body_[10]=u(f(body_[10])+d.z);
+    for(std::size_t i=0;i<body_count_;++i){auto& body=bodies_[i];body[8]=u(f(body[8])+d.x);body[9]=u(f(body[9])+d.y);body[10]=u(f(body[10])+d.z);}
 }
-std::vector<GpInstance> DeckLab::volumes()const{
+namespace {
+std::vector<GpInstance> transform_children(std::span<const DeckChildInput> children,const BodyWords& body,std::uint32_t normal_threshold){
     const auto q=reference_query_candidate();const Ops o{q.feature};
-    const auto transform=[&](V p,bool point){const auto r=load(body_,16),s=load(body_,20),t=load(body_,24);const auto x=point?o.vmadd(r,splat(p[0]),load(body_,4)):o.scaled(r,p[0]);return o.vmadd(t,splat(p[2]),o.vmadd(s,splat(p[1]),x));};
+    const auto transform=[&](V p,bool point){const auto r=load(body,16),s=load(body,20),t=load(body,24);const auto x=point?o.vmadd(r,splat(p[0]),load(body,4)):o.scaled(r,p[0]);return o.vmadd(t,splat(p[2]),o.vmadd(s,splat(p[1]),x));};
     std::vector<GpInstance> result;
-    for(const auto& child:profile_.children){if(!child.enabled)continue;auto gp=child.local;
+    for(const auto& child:children){if(!child.enabled)continue;auto gp=child.local;
         if(gp.type()==GpType::triangle){const auto local=gp_triangle_view(gp);std::array<V,3> points;for(unsigned j=0;j<3;++j){points[j]=transform(local.vertices[j],true);points[j][3]=one;}
-            TriangleVolumeEdges e{local.flags|2,local.edge_cosines};auto tri=build_gp_triangle(points,e,local.fatness,profile_.normal_threshold,q.feature);tri.normal=transform(local.normal,false);gp=triangle_gp_instance(tri,gp.words[33]);
+            TriangleVolumeEdges e{local.flags|2,local.edge_cosines};auto tri=build_gp_triangle(points,e,local.fatness,normal_threshold,q.feature);tri.normal=transform(local.normal,false);gp=triangle_gp_instance(tri,gp.words[33]);
         }else{auto p=transform(load(gp.words,0),true);p[3]=one;store(gp.words,0,p);
-            if(gp.type()==GpType::capsule)store(gp.words,16,transform(load(child.local.words,16),false));
+            if(gp.type()==GpType::capsule){const std::array<V,4> matrix{load(body,16),load(body,20),load(body,24),load(body,4)};
+                capsule_gp_instance(load(child.local.words,0),load(child.local.words,16),gp.words[28],gp.fatness(),gp.words[37],gp.words[33],&matrix,gp,q);}
             if(gp.type()==GpType::box)for(unsigned j=0;j<3;++j){const auto a=transform(load(child.local.words,4+4*j),false);store(gp.words,4+4*j,a);store(gp.words,16+4*j,a);}}
         result.push_back(gp);
     }return result;
 }
+}
+std::vector<GpInstance> DeckLab::volumes()const{
+    std::vector<GpInstance> result;
+    for(std::size_t i=0;i<body_count_;++i){
+        if(i==deck_index_){auto children=transform_children(profile_.children,bodies_[i],profile_.normal_threshold);result.insert(result.end(),children.begin(),children.end());}
+        else{const DeckChildInput input{board_->parts[i].enabled,board_->parts[i].local_volume};auto children=transform_children(std::span(&input,1),bodies_[i],profile_.normal_threshold);result.insert(result.end(),children.begin(),children.end());}
+    }return result;
+}
+std::vector<std::size_t> DeckLab::volume_bodies()const{
+    std::vector<std::size_t> bindings;
+    for(std::size_t i=0;i<body_count_;++i){if(i==deck_index_){for(const auto& c:profile_.children)if(c.enabled)bindings.push_back(i);}else if(board_->parts[i].enabled)bindings.push_back(i);}
+    return bindings;
+}
 void DeckLab::tick(const CollisionWorld& world){
     const auto q=reference_query_candidate();const Ops o{q.feature};const auto gps=volumes();
+    const auto bindings=volume_bodies();
+    if(bindings.size()!=gps.size())throw std::logic_error("Volume/body binding mismatch");
+    std::size_t volume_index=0;
     std::vector<WorldMovingVolume> moving;float inf=std::numeric_limits<float>::infinity();Vec3 low{inf,inf,inf},high{-inf,-inf,-inf};
-    for(const auto& gp:gps){WorldMovingVolume v;v.gp=gp;v.native_type=static_cast<std::uint32_t>(gp.type());v.group=4;v.eligible=1;v.material=profile_.material;v.padding=profile_.padding;
+    for(const auto& gp:gps){WorldMovingVolume v;v.gp=gp;v.native_type=static_cast<std::uint32_t>(gp.type());v.group=4;v.eligible=1;v.body=bindings.at(volume_index++);v.material=v.body==deck_index_?profile_.material:board_->parts[v.body].material;v.padding=profile_.padding;
         for(unsigned k=0;k<3;++k){V axis{};axis[k]=one;const auto bounds=project_gp(gp,axis,true,q);const auto margin=o.add(gp.fatness(),profile_.maximum_separation);
             v.query_box.minimum[k]=o.sub(bounds.min[0],margin);v.query_box.maximum[k]=o.add(bounds.max[0],margin);}
         const auto a=xyz(v.query_box.minimum),b=xyz(v.query_box.maximum);low={std::min(low.x,a.x),std::min(low.y,a.y),std::min(low.z,a.z)};high={std::max(high.x,b.x),std::max(high.y,b.y),std::max(high.z,b.z)};moving.push_back(v);
     }
     std::vector<WorldTriangleInput> triangles;for(const auto index:world.query_bounds(low,high)){const auto& t=world.asset().triangles[index];triangles.push_back({triangle_gp_instance(build_world_gp_triangle(t,profile_.normal_threshold,q.feature),index),t.surface});}
-    ContactBodyInput input{body_,0};WorldDispatchSettings settings;settings.world_body.contact_id=1;settings.world_body.words[7]=1;settings.world_body.words[35]=1;settings.world_material=profile_.world_material;settings.maximum_separating_distance=profile_.maximum_separation;settings.normal_threshold=profile_.normal_threshold;
+    std::vector<ContactBodyInput> inputs;for(std::size_t i=0;i<body_count_;++i)inputs.push_back({bodies_[i],static_cast<std::uint32_t>(i)});
+    WorldDispatchSettings settings;settings.world_body.contact_id=static_cast<std::uint32_t>(body_count_);settings.world_body.words[7]=static_cast<std::uint32_t>(body_count_);settings.world_body.words[35]=1;settings.world_material=profile_.world_material;settings.maximum_separating_distance=profile_.maximum_separation;settings.normal_threshold=profile_.normal_threshold;
     settings.fixup={profile_.bend,profile_.epsilon,false,profile_.face_tolerance,profile_.edgeless_tolerance};
     TempContactBuffer buffer;buffer.capacity=std::numeric_limits<std::uint32_t>::max();buffer.distance_squared_threshold=u(-1.f);buffer.allow_flush=1;buffer.deferred_reduction=1;
     std::vector<ContactConstraint> constraints;last_contacts_.clear();
-    const ContactSink sink=[&](std::span<const UncompiledContact> records){for(const auto& c:records){last_contacts_.push_back({xyz(load(c.words,0)),xyz(load(c.words,4)),xyz(load(c.words,8))});ContactConstraint out;out.reaction_a=0;out.reaction_b=1;if(!build_contact_candidate(c,profile_.simulation[40],out.words,reference_contact_build_candidate()))throw std::runtime_error("Contact builder rejected deck contact");constraints.push_back(out);}};
-    const auto dispatch=dispatch_world_triangles_candidate(triangles,moving,std::span(&input,1),settings,buffer,sink,q);
-    if(dispatch.buffer_exhausted)throw std::runtime_error("Deck contact buffer exhausted");buffer.flush(sink,q.feature);
-    std::array<ReactionWords,2> reactions{};for(unsigned j=0;j<profile_.iterations;++j)solve_contact_pass(constraints,reactions,reference_contact_candidate());
-    dynamic_update_candidate(body_,reactions[0],profile_.simulation,profile_.inertia,reference_body_candidate());
-    for(unsigned j=0;j<44;++j)if(j!=7&&j!=19&&j!=23&&j!=27&&j!=31&&j!=35&&j!=43&&!std::isfinite(f(body_[j])))throw std::runtime_error("Nonfinite deck body state");
+    const ContactSink sink=[&](std::span<const UncompiledContact> records){for(const auto& c:records){last_contacts_.push_back({xyz(load(c.words,0)),xyz(load(c.words,4)),xyz(load(c.words,8)),c.words[3],c.words[7]});ContactConstraint out;out.reaction_a=c.words[27];out.reaction_b=c.words[31];if(!build_contact_candidate(c,profile_.simulation[40],out.words,reference_contact_build_candidate()))throw std::runtime_error("Contact builder rejected deck contact");constraints.push_back(out);}};
+    // Ground worker 8277C5D8 walks the 6032-byte body records before dispatching
+    // their triangle/volume tables. Retain body order; each dispatch remains
+    // triangle-major, then original child order within that body.
+    for(std::size_t i=0;i<body_count_;++i){std::vector<WorldMovingVolume> body_volumes;
+        for(const auto& volume:moving)if(volume.body==i)body_volumes.push_back(volume);
+        const auto dispatch=dispatch_world_triangles_candidate(triangles,body_volumes,inputs,settings,buffer,sink,q);
+        if(dispatch.buffer_exhausted)throw std::runtime_error("Board contact buffer exhausted");}
+    buffer.flush(sink,q.feature);
+    std::vector<JointConstraint> joints;std::vector<DriveConstraint> drives;
+    if(board_){
+#if defined(SKATE3_HAS_JOINT_BUILDER) && defined(SKATE3_HAS_DRIVE_BUILDER)
+        const auto build=reference_joint_build_candidate();
+        for(const auto& j:board_->joints){const auto a=j.live_body_a(),b=j.live_body_b();if(!((bodies_[a][35]|bodies_[b][35])&4))continue;
+            JointBuildInputs in;in.frames=j.frames;in.parameters=j.parameters;in.body_a=bodies_[a];in.body_b=bodies_[b];in.context=profile_.simulation;joints.push_back({build_joint_row_candidate(in,build),a,b});}
+        prepare_truck_drives(*board_,truck_targets_,reference_board_record_candidate());
+        for(const auto& d:board_->drives){if(!((bodies_[d.body_a][35]|bodies_[d.body_b][35])&4))continue;
+            DriveBuildInputs in;in.frames=d.frames;in.parameters=d.parameters;in.body_a=bodies_[d.body_a];in.body_b=bodies_[d.body_b];in.context=profile_.simulation;drives.push_back({build_drive_row_candidate(in,build),d.body_a,d.body_b});}
+#endif
+    }
+    std::vector<ReactionWords> reactions(body_count_+1);
+    for(unsigned j=0;j<profile_.iterations;++j){solve_contact_pass(constraints,reactions,reference_contact_candidate());solve_joint_pass(joints,reactions,reference_joint_candidate());solve_drive_pass(drives,reactions,reference_joint_candidate());}
+    for(std::size_t i=0;i<body_count_;++i){auto& body=bodies_[i];dynamic_update_candidate(body,reactions[i],profile_.simulation,inertias_[i],reference_body_candidate());
+        for(unsigned j=0;j<44;++j)if(j!=7&&j!=19&&j!=23&&j!=27&&j!=31&&j!=35&&j!=43&&!std::isfinite(f(body[j])))throw std::runtime_error("Nonfinite board body state");}
     ++ticks_;contacts_=constraints.size();
 }
 }

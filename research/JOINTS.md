@@ -179,12 +179,20 @@ unread W lanes differ. The default reference policy (ReXGlue rsqrte/FTZ)
 differs on some projection rows. That is an arithmetic-policy difference, not
 yet characterised. Reports: `research/drive-build-{rust-policy,native}-msvc.json`.
 
-## Not done yet (board assembly)
+## Seven-body board continuation (2026-10-25)
 
-- The board's joint table (`82C0C268` CreateJoints: 2 deck/truck and 4
-  truck/wheel joints) and the truck drive frames (`82C0B9C0`
-  SetTruckDriveFrames, `82763B08` preparation).
-- A seven-body board step (deck, 2 trucks, 4 wheels) running
-  contact → joint → drive for the native iteration count. The live count is
-  read from Simulation+176; Rust measured 50, while the setup copies 25 and
-  the stock `physics/default.RWMaxIterations` is 25.
+Implemented the six native joint records, two truck drive records and frame
+preparation, four wheel spheres and two truck capsules with constructor-derived
+inertia, and the seven-body DeckLab contact -> joint -> drive -> body-update step.
+Live A/B reversal was verified at 82ADFE6C..82ADFF20. Stock constructor inputs
+are read from the retail Attribulator database, not Rust constants.
+
+See [BOARD_ASSEMBLY.md](BOARD_ASSEMBLY.md) for addresses, exact records, profile
+format, verification and limitations. The hook is intentionally absent from this
+free-board milestone. Iteration count remains explicit: retail/default is 25;
+the later writer behind the Rust live observation of 50 remains unresolved.
+
+New checks: 122 analytic record checks, a 1,209-check four-wheel/1200-tick smoke
+run, and 128 unchanged-Rust construction cases (62,720 words), exact under both
+policies. The optional older drive-builder projection mismatch remains open;
+constructor agreement does not explain or fix that separate arithmetic issue.

@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 project(skate3_cpp LANGUAGES CXX)
+option(SKATE3_BUILD_PHYSICS_ATTRIB_TOOLS "Build offline retail physics attribute/profile tools" OFF)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -12,6 +13,7 @@ target_sources(skate3_core PRIVATE src/triangle_feature.cpp)
 target_sources(skate3_core PRIVATE src/world_query.cpp src/world_kernels.cpp)
 target_sources(skate3_core PRIVATE src/world_contacts.cpp)
 target_sources(skate3_core PRIVATE src/joint_solver.cpp)
+target_sources(skate3_core PRIVATE src/board_records.cpp)
 # The joint row builder includes a transcription generated from the private
 # TU3 listing (tools/listing_transcriber). It is never committed, so the
 # builder and its tests are built only where it has been generated locally.
@@ -117,4 +119,16 @@ if(BUILD_TESTING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/private/deck.s3deck")
 endif()
 
 add_executable(skate3_pair_tests tests/deck_pair_tests.cpp)
+if(BUILD_TESTING)
+  add_executable(skate3_board_tests tests/board_records_tests.cpp)
+  target_link_libraries(skate3_board_tests PRIVATE skate3_core)
+  add_test(NAME board_record_candidates COMMAND skate3_board_tests)
+  if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/private/board.s3deck" AND EXISTS "${SKATE3_JOINT_BUILD_INC}" AND EXISTS "${SKATE3_DRIVE_BUILD_INC}")
+    add_test(NAME seven_body_board_flat_smoke COMMAND skate3_board_tests --smoke "${CMAKE_CURRENT_SOURCE_DIR}/private/board.s3deck")
+  endif()
+endif()
 target_link_libraries(skate3_pair_tests PRIVATE skate3_core)
+
+if(SKATE3_BUILD_PHYSICS_ATTRIB_TOOLS)
+  add_subdirectory(tools/physics_attrib_dump)
+endif()

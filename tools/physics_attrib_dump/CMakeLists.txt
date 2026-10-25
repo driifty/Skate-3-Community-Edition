@@ -1,0 +1,7 @@
+if(NOT TARGET skate3_assets)
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../assets" "${CMAKE_CURRENT_BINARY_DIR}/assets")
+endif()
+add_executable(skate3_physics_attrib_dump dump.cpp)
+target_link_libraries(skate3_physics_attrib_dump PRIVATE skate3_assets)
+add_executable(skate3_board_profile board_profile.cpp)
+target_link_libraries(skate3_board_profile PRIVATE skate3_assets skate3_core)

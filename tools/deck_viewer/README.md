@@ -1,45 +1,47 @@
-# Deck viewer (physics-owned, diagnostic)
+# Board / free-deck viewer (physics-owned diagnostic)
 
-A live window onto the free-deck lab (`src/deck_lab.cpp`). Each fixed tick runs
-the recovered candidates on the original collision: world dispatch `8277BC58`,
-pair queries, TempContactBuffer, contact builder, contact iteration and body
-update. The deck is drawn from its own world-space GP volumes (sphere, capsule,
-rounded box, triangles), together with the contacts the pipeline generated on
-the last tick.
+`S3DECK02` profiles run the full seven-body board: four wheel spheres, two truck
+capsules, six joints, two truck drives and the existing deck. Every fixed tick
+runs contact -> joint -> drive passes, then body integration. Shapes are drawn
+from the actual world-space GP volumes; nothing is snapped to a floor.
 
-**Not gameplay.** There is no skater, pushing, steering, truck/wheel joints or
-Easy tuning. The deck profile (`private/deck.s3deck`) comes from the unchanged
-Rust constructor with stock collections, not a native capture (see
-`private/deck-profile-provenance.json` and `research/WORLD_KERNELS.md`).
+`S3DECK01` still deliberately runs the old free-deck lab. There is no automatic
+physics fallback. This is not a skater controller: arrows add velocity as an
+explicit host test input, not recovered pushing. The hook body, animation/input
+coupling and original island/broadphase scheduling remain outside this viewer.
+See `research/BOARD_ASSEMBLY.md` and `research/JOINTS.md`.
 
-## Build
+## Build and run
 
-```powershell
-cmake -S . -B build-viewer -G "Visual Studio 17 2022" -A x64 -DSKATE3_BUILD_VIEWER=ON -DSKATE3_BUILD_DECK_VIEWER=ON
-cmake --build build-viewer --config Release --target skate3_deck_viewer
-```
-
-## Run
+Regenerate the ignored joint/drive row-builder includes first. Generate
+`private/board.s3deck` from retail db.big and the existing legacy deck profile
+using `tools/physics_attrib_dump`.
 
 ```powershell
-build-viewer\tools\deck_viewer\Release\skate3_deck_viewer.exe private\deck.s3deck <path>\University.skate
+cmake -S . -B build-vulkan-debug -G "Visual Studio 17 2022" -A x64 -DSKATE3_BUILD_VIEWER=ON -DSKATE3_BUILD_DECK_VIEWER=ON
+cmake --build build-vulkan-debug --config Release --target skate3_deck_viewer
+build-vulkan-debug/tools/deck_viewer/Release/skate3_deck_viewer.exe private/board.s3deck PATH/University.skate
 ```
 
-| Input | Action |
-| --- | --- |
-| Space | pause / resume |
-| N | single tick while paused |
-| T | drop the deck again (spawn + 1 m) |
-| Arrow keys | add 1 m/s of linear velocity: an explicit host TEST input, not recovered pushing |
-| Mouse | the DebugViewer camera (follows the deck; wheel = distance) |
+`VIEW_DECK.cmd` selects `private/board.s3deck`. Pass
+`scripts/Run-Viewer.ps1 -Mode Deck -Profile private/deck.s3deck` for a deliberate
+legacy free-deck test. No renderer-owned code or game-controller UI was changed.
 
-Colours: orange deck volumes, yellow contact point A to B, green contact
-normal. The title bar shows tick, contact count, height and vertical velocity.
-At rest, vy reads about −g·dt because body update applies gravity after the
-contact reaction.
+## Controls and automation
 
-`--no-vsync` uncaps the render rate. The physics stays on the profile's fixed
-timestep (at most 8 ticks per frame), so it runs at the same speed either way.
+- Space: pause/resume; N: one fixed tick while paused; T: reset/drop.
+- Arrows: add linear velocity (host TEST input, not native skating input).
+- Right mouse/orbit and wheel: existing debug camera controls.
+- Cyan volumes: wheels; blue: trucks; orange: deck. Yellow contact A->B and
+  green normals come from the last solved tick. Default per-body axis markers
+  are suppressed so the actual volumes remain visible.
+- `--no-vsync` uncaps rendering; simulation remains on the profile timestep.
+- `--validation` enables Vulkan layer checks.
+- `--advance-ticks N` performs N fixed ticks before presentation, then uses a
+  static close inspection camera. It does not change the physics timestep.
+- `--frames N --screenshot private/board.png` automates presentation/capture.
+  Keep screenshots private. Snapshot rejection is reported as an error.
 
-`--frames N --screenshot private\x.png` runs automated and captures the last
-frame. Keep captures in `private/`.
+The title/console distinguishes seven-body versus free-deck mode. Both are
+TU3 candidates with an unresolved base-image identity warning, not
+hardware-verified Xbox parity. Rendering is still the existing diagnostic map.

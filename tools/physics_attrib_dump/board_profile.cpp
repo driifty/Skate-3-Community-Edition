@@ -1,0 +1,47 @@
+#include "skate3/assets/game_data.hpp"
+#include "skate3/assets/attrib_vlt.hpp"
+#include "skate3/board_records.hpp"
+#include <bit>
+#include <fstream>
+#include <iostream>
+using namespace skate3::assets;
+using namespace skate3::research;
+int main(int argc,char** argv){
+    try{
+        if(argc!=4){std::cerr<<"Usage: skate3_board_profile DB.big DECK_V1_PROFILE NEW_BOARD_PROFILE\n";return 2;}
+        if(std::filesystem::exists(argv[3]))throw std::runtime_error("Refusing existing output profile");
+        auto db=load_attrib_database(argv[1]);
+        const auto value=[&](const char* cls,const char* name)->const AttribValue&{
+            const auto* c=db.find_collection(cls,"default");if(!c)throw std::runtime_error(std::string("Missing collection ")+cls);
+            const auto v=db.resolve_field(*c,name);if(!v||!v->value)throw std::runtime_error(std::string("Missing attribute ")+cls+"."+name);
+            std::cout<<cls<<'.'<<name<<" key="<<std::hex<<attrib_hash64(name)<<" raw=";for(auto byte:v->value->raw)std::cout<<static_cast<unsigned>(byte)<<',';std::cout<<std::dec<<'\n';return *v->value;
+        };
+        const auto number=[&](const char* c,const char* n){return value(c,n).as_float();};
+        const auto boolean=[&](const char* c,const char* n){const auto& v=value(c,n);if(v.raw.empty())throw std::runtime_error("Empty boolean");return v.raw.front()!=0;};
+        BoardSettings s;
+        s.deck_mid_length=number("physicsdeck","DeckMidLength");s.wheel_x_distance=number("physicswheels","WheelXDist");
+        s.truck_z_front=number("physicstrucks","TruckZPosFront");s.truck_z_back=number("physicstrucks","TruckZPosBack");s.truck_y=number("physicstrucks","TruckYPos");s.truck_axis_degrees=number("physicstrucks","TruckRotationAxisAngle");
+        s.truck_twist_velocity_degrees=number("physicstrucks","TruckTwistLimit");s.truck_twist_angle_degrees=number("physicstrucks","TruckTwistAngle");s.wheel_swing_velocity_degrees=number("physicswheels","WheelSwingLimit");
+        s.wheel_radius=number("physicswheels","WheelRadius");s.wheel_mass=number("physicswheels","WheelMass");s.mass_factor=number("physics_world","SkateboardMassFactor");s.truck_mass=number("physicstrucks","TruckMass");s.truck_radius_scalar=number("physicstrucks","RadiusScalar");s.truck_half_height_scalar=number("physicstrucks","HalfHeightScalar");
+        s.truck_collisions=boolean("physicstrucks","TruckEnableVolumeCollisions");s.linear_truck_drives=boolean("physicstrucks","UseTruckDrives");s.hard_linear_drives=boolean("physicsdeck","UseHardDrives");
+        s.angular_displacement=number("physicstrucks_drives","Angular_Hard_Displacement");s.angular_damping=number("physicstrucks_drives","Angular_Hard_Damping");s.angular_strength=number("physicstrucks_drives","Angular_Hard_Strength");
+        const auto bits=[](float x){return std::bit_cast<std::uint32_t>(x);};
+        s.wheel_material={bits(number("physicswheels","WheelStaticFriction")),bits(number("physicswheels","WheelDynamicFriction")),bits(number("physicswheels","WheelRestitution"))};
+        s.truck_material={bits(number("physicstrucks","TruckStaticFriction")),bits(number("physicstrucks","TruckDynamicFriction")),bits(number("physicstrucks","TruckRestitution"))};
+        std::ifstream in(argv[2],std::ios::binary);std::vector<char> bytes{std::istreambuf_iterator<char>(in),{}};
+        if(bytes.size()<8||std::string_view(bytes.data(),8)!="S3DECK01")throw std::runtime_error("Expected a legacy deck profile");
+        bytes[7]='2';
+        const auto append=[&](std::uint32_t w){for(unsigned j=0;j<4;++j)bytes.push_back(static_cast<char>((w>>(j*8))&255));};
+        // Explicit stock iteration count, not the Rust live observation of 50.
+        const auto iterations=value("physics","RWMaxIterations").as_u32();
+        if(!iterations)throw std::runtime_error("Invalid stock iteration count");
+        if(bytes.size()<4)throw std::runtime_error("Truncated deck profile");
+        for(unsigned j=0;j<4;++j)bytes[bytes.size()-4+j]=static_cast<char>((iterations>>(j*8))&255);
+        // Physics/default layout +0x20 recovered in TRIANGLE_FEATURES.md.
+        const auto tolerance=value("physics","TriangleEdgeCullingTolerance").as_u32();
+        for(unsigned j=0;j<4;++j)bytes[bytes.size()-20+j]=static_cast<char>((tolerance>>(j*8))&255);
+        for(auto w:pack_board_settings(s))append(w);
+        std::ofstream out(argv[3],std::ios::binary);out.write(bytes.data(),static_cast<std::streamsize>(bytes.size()));if(!out)throw std::runtime_error("Profile write failed");
+        std::cout<<"Wrote explicit retail board settings; iterations="<<iterations<<'\n';
+    }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
+}

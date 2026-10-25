@@ -1,6 +1,7 @@
 param(
     [ValidateSet('Map','Features','Deck')][string]$Mode='Map',
     [string]$Map,
+    [Alias('Profile')][string]$BoardProfile,
     [uint64]$Frames=0,
     [switch]$Validation
 )
@@ -36,8 +37,8 @@ if(-not $Map){
 if(-not(Test-Path -LiteralPath $Map -PathType Leaf)){throw "Map file not found: $Map"}
 $viewerArgs=@($Map)
 if($Mode -eq 'Deck'){
-    $deckProfile=Join-Path $projectRoot 'private/deck.s3deck'
-    if(-not(Test-Path -LiteralPath $deckProfile -PathType Leaf)){throw 'Deck profile missing: private/deck.s3deck'}
+    $deckProfile=if($BoardProfile){$BoardProfile}else{Join-Path $projectRoot 'private/board.s3deck'}
+    if(-not(Test-Path -LiteralPath $deckProfile -PathType Leaf)){throw 'Board profile missing. Generate private/board.s3deck with skate3_board_profile, or pass -Profile for a deliberate free-deck test.'}
     $viewerArgs=@($deckProfile,$Map)
 }
 # Uncapped render rate in every mode; the deck physics stays fixed-step.
