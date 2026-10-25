@@ -36,21 +36,23 @@ struct K {
     // 82ACC298, face edge/region clamp, without changing the header.
     std::uint32_t clamp(const MaximumFeature& face,V normal,V& p)const{
         unsigned selected=0;std::uint32_t minimum=0;V selected_plane{};
-        for(unsigned i=0;i<face.count();++i){auto n=o.cross(normal,edge(face,i));if(o.gt(o.dot(n,n),0x34000000))n=norm(n);
+        for(unsigned i=0;i<face.count();++i){auto n=o.cross(normal,edge(face,i));if(f(o.dot(n,n))>f(0x34000000))n=norm(n); /* fcmpu (82ACC328) */
             const auto d=o.dot(n,o.vsub(p,vertex(face,i)));
             if(i==0||o.gt(minimum,d)){minimum=d;selected=i;selected_plane=n;}}
         if(o.gt(0,minimum)){p=o.vsub(p,o.scaled(selected_plane,minimum));return closest(face,selected,p)+2*selected;}return 0;
     }
-    // 82ACC400. Scratch vectors are written only by the parallel exterior case.
+    // 82ACC400. Every compare is FPU fcmpu (unflushed) with native unordered
+    // polarity; t0/t1 move through lfs/stfs, which do not quiet NaNs.
+    // Scratch vectors are written only by the parallel exterior case.
     bool clip(const MaximumFeature& face,const MaximumFeature& s,V n,std::array<std::uint32_t,2>& interval,std::array<V,2>& outside)const{
-        interval={0,s.words[16]};if((interval[1]&0x7f800000)==0x7f800000&&(interval[1]&0x7fffff))interval[1]|=0x400000;
+        interval={0,s.words[16]};
         bool rejected=false;
-        for(unsigned i=0;i<face.count();++i){auto p=o.cross(n,edge(face,i));if(f(magnitude(p))<f(0x3a83126f))continue;p=norm(p);
+        for(std::int32_t i=0;i<static_cast<std::int32_t>(face.count());++i){auto p=o.cross(n,edge(face,i));if(f(magnitude(p))<f(0x3a83126f))continue;p=norm(p); // blt
             const auto origin=vertex(face,i);const auto den=o.dot(edge(s,0),p),num=o.dot(o.vsub(origin,vertex(s,0)),p);
-            if(f(abs(den))<f(0x3d4ccccd)){if(o.gt(num,0)){rejected=true;outside={origin,p};}}
+            if(!(f(abs(den))>=f(0x3d4ccccd))){if(f(num)>0.f){rejected=true;outside={origin,p};}} // bge; ble
             else {const auto position=div(num,den);
-                if(o.gt(den,0)){if(o.gt(position,interval[0]))interval[0]=position;if(o.gt(interval[0],interval[1])){interval[0]=interval[1];return false;}}
-                else {if(o.gt(interval[1],position))interval[1]=position;if(o.gt(interval[0],interval[1])){interval[1]=interval[0];return false;}}}
+                if(f(den)>0.f){if(f(position)>f(interval[0]))interval[0]=position;if(f(interval[0])>f(interval[1])){interval[0]=interval[1];return false;}}
+                else {if(!(f(position)>=f(interval[1])))interval[1]=position;if(f(interval[1])<f(interval[0])){interval[1]=interval[0];return false;}}}
         }return !rejected;
     }
     // 82ACC5F0.
@@ -58,8 +60,8 @@ struct K {
         const unsigned fo=face_a?0:64,so=face_a?64:0;std::array<std::uint32_t,2> interval{};std::array<V,2> outside{};
         const bool inside=clip(face,s,n,interval,outside);const auto origin=vertex(s,0),dir=edge(s,0),fp=vertex(face,0);const auto low=interval[0],high=interval[1];
         if(inside){out.words[132]=2;const auto fn=load(face.words,132);for(unsigned i=0;i<2;++i){const auto p=madd(dir,interval[i],origin);store(out.words,so+4*i,p);const auto t=div(o.dot(o.vsub(fp,p),fn),o.dot(n,fn));store(out.words,fo+4*i,madd(n,t,p));}return 1;}
-        const auto span=o.sub(high,low);
-        if(o.gt(span,0x3a83126f)){out.words[132]=2;auto p=madd(n,o.dot(n,o.vsub(fp,origin)),origin);p=madd(outside[1],o.dot(outside[1],o.vsub(outside[0],p)),p);
+        const auto span=u(q.feature.scalar.add(f(high),-f(low))); // fsubs; fcmpu; ble (82ACC774..C784)
+        if(f(span)>f(0x3a83126f)){out.words[132]=2;auto p=madd(n,o.dot(n,o.vsub(fp,origin)),origin);p=madd(outside[1],o.dot(outside[1],o.vsub(outside[0],p)),p);
             auto first=madd(dir,low,p),second=madd(dir,span,first);const auto c0=clamp(face,n,first),c1=clamp(face,n,second);face.words[0]+=std::max(c0,c1)&~1u;
             store(out.words,fo,first);store(out.words,fo+4,second);closest(s,0,first);closest(s,0,second);store(out.words,so,first);store(out.words,so+4,second);
             const auto delta=o.vsub(load(out.words,fo),first);if(o.gt(magnitude(delta),0x00800000)){out.words[133]=1;store(out.words,128,norm(o.cross(dir,o.cross(delta,dir))));}}

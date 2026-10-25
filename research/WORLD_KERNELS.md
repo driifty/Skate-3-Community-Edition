@@ -26,8 +26,10 @@ Every disagreement falls into a known class:
 | Box projection, single / batch | `82AD8508` (105) / leaf `82AD86B0` | **Reviewed.** Single scales the dot product; batch pre-scales the axes |
 | Box maximum feature | `82AD7A98` (668) | **Partial.** Near-axis classification, face axis/sign, other-axis table `83044248` = {1,2},{0,2},{0,1}, face corners and edge-plane crosses checked. **Fixed:** three `fcmpu` sites now use FPU compares with native unordered polarity (82AD7AEC.., 82AD7B94, 82AD7D14). The edge/vertex branches are not yet reviewed line by line |
 | Box/box SAT | `82ACF448` (321) | Not used; still throws |
-| Prism helpers | `82ACC298` (89), `82ACC400` (123) | Rust agreement only |
-| Segment/segment, segment/face | `82ACBAD0` (420), `82ACC5F0` (270) | Rust agreement only |
+| Face clamp | `82ACC298` (89) | **Reviewed.** **Fixed:** the edge-plane gate is `fcmpu` (82ACC328) |
+| Segment clip | `82ACC400` (123) | **Reviewed.** **Fixed:** every compare is now `fcmpu` with native polarity. An unordered `|den|` counts as parallel (`bge`); a NaN position is stored into t1 when `den <= 0` (`bge` skip); t0/t1 are not NaN-quieted, since `lfs`/`stfs` don't quiet |
+| Segment/face | `82ACC5F0` (270) | **Reviewed.** **Fixed:** the exterior span is FPU `fsubs` plus `fcmpu` (82ACC774..C784). Max-region tag mask, prism +512 override (threshold `821BA88C` = 0x00800000) and the single-point path match |
+| Segment/segment | `82ACBAD0` (420) | Rust agreement only |
 | Face/face, specialized quad paths | `82ACCA28` (305), `82ACCEF0` (570), `82ACD7D8` (621) | Rust agreement only |
 
 The capsule callbacks are documented separately in CAPSULE_CALLBACKS.md.
@@ -46,6 +48,9 @@ generated without libm.
 | Rust-policy C++ vs Rust | **byte-identical, 4,096/4,096** (`209a7416...`). Unchanged by the fixes above |
 | Default reference C++ | 541 cases differ numerically (box 258, triangle 161, capsule 122), **0 accept flips** |
 | Coverage | Manifolds of 0–7 points. Counts 2–7 occur for triangle and box, so the segment/face and face/face paths run |
+
+The review fixes change only NaN/denormal behaviour, which this corpus never
+produces, so both output hashes are unchanged and no test exercises them yet.
 
 Agreement with Rust does not verify against TU3. Rust and the C++ may share a
 port error in the kernels marked "Rust agreement only", and the review above
