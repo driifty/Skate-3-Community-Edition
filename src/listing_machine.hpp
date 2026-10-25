@@ -42,6 +42,13 @@ inline Cr record_cr6(const V& m) {
 template<std::size_t N> V ldv(const std::array<std::uint32_t, N>& s, int byte) {
     const auto i = static_cast<std::size_t>(byte / 4); return {s.at(i), s.at(i + 1), s.at(i + 2), s.at(i + 3)};
 }
+// lvlx at a word-aligned, non-16-aligned address: words up to the block end,
+// left-justified, zero fill (ReXGlue VectorMaskL shuffle).
+template<std::size_t N> V lvlx(const std::array<std::uint32_t, N>& s, int byte) {
+    V out{}; const auto first = static_cast<std::size_t>(byte / 4), end = (first & ~std::size_t{3}) + 4;
+    for (std::size_t i = first; i < end; ++i) out[i - first] = s.at(i);
+    return out;
+}
 template<std::size_t N> std::uint32_t ldw(const std::array<std::uint32_t, N>& s, int byte) { return s.at(static_cast<std::size_t>(byte / 4)); }
 template<std::size_t N> void stv(std::array<std::uint32_t, N>& s, int byte, const V& v) {
     const auto i = static_cast<std::size_t>(byte / 4); for (std::size_t k = 0; k < 4; ++k) s.at(i + k) = v[k];

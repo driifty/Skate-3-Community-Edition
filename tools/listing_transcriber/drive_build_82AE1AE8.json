@@ -1,0 +1,84 @@
+{
+  "function": "82AE1AE8 rw::physics::DriveJacobian::Build",
+  "root": "../../research/private/tu3",
+  "image": "tu3-mapped.bin",
+  "image_meta": "tu3-image.json",
+  "listing": "evidence/82AE1AE8-drive-build-rex.asm",
+  "arguments": {
+    "r3": "out",
+    "r4": "drive",
+    "r5": "context"
+  },
+  "stack_entry": 896,
+  "regions": {
+    "stack": {
+      "expr": "m.stack",
+      "bytes": 1024
+    },
+    "out": {
+      "expr": "out",
+      "bytes": 384
+    },
+    "drive": {
+      "expr": "in.drive",
+      "bytes": 32
+    },
+    "frames": {
+      "expr": "in.frames",
+      "bytes": 64
+    },
+    "parameters": {
+      "expr": "in.parameters",
+      "bytes": 32
+    },
+    "body_a": {
+      "expr": "in.body_a",
+      "bytes": 176
+    },
+    "body_b": {
+      "expr": "in.body_b",
+      "bytes": 176
+    },
+    "context": {
+      "expr": "in.context",
+      "bytes": 176
+    }
+  },
+  "pointer_fields": {
+    "drive": {
+      "0": "frames",
+      "4": "parameters",
+      "16": "body_a",
+      "20": "body_b"
+    }
+  },
+  "address_of": {
+    "drive": "in.drive_address"
+  },
+  "skip_calls": {
+    "82F520E4": [],
+    "82F570A4": [
+      "r11"
+    ],
+    "82F5733C": [
+      "r11"
+    ]
+  },
+  "inline_calls": {
+    "82AE0DB0": "evidence/82AE0DB0-rqd-rex.asm"
+  },
+  "return_branches": [
+    "82F52134"
+  ],
+  "globals": {
+    "830BDB40": {
+      "words": [
+        "00040808",
+        "00040808",
+        "00040808",
+        "00040808"
+      ],
+      "why": "CRT initializer 82F83450 (table 82FA004C) stores splat 0x00040808 (lis 4; ori 2056)"
+    }
+  }
+}

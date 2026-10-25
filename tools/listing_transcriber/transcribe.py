@@ -63,7 +63,9 @@ class Gen:
         self.globals = {int(k, 16): v for k, v in cfg.get('globals', {}).items()}
         self.regions = cfg['regions']                      # name -> {expr, bytes}
         self.pointer_fields = {r: {int(k): v for k, v in f.items()} for r, f in cfg.get('pointer_fields', {}).items()}
-        self.skip_calls = {int(k, 16) for k in cfg.get('skip_calls', [])}
+        sc = cfg.get('skip_calls', [])
+        # list of addresses, or {address: [clobbered GPRs]} for save/restore helpers
+        self.skip_calls = {int(k, 16): (sc[k] if isinstance(sc, dict) else []) for k in sc}
         self.inline_calls = {int(k, 16): root / v for k, v in cfg.get('inline_calls', {}).items()}
         self.ret_branches = {int(k, 16) for k in cfg.get('return_branches', [])}
         self.lines = []
@@ -197,6 +199,8 @@ class Gen:
         if m == 'bl':
             t = int(ops[0], 16)
             if t in self.skip_calls:
+                for reg in self.skip_calls[t]:
+                    g.pop(int(reg[1:]), None)   # clobbered: later reads must redefine
                 self.emit('/* register save/restore helper (no data effect) */', text); return True
             if t in self.inline_calls:
                 self.lines.append('    // ---- inlined callee %08X ----' % t)
@@ -354,7 +358,12 @@ class Gen:
                 c, why = self.const_vector(ea[1])
                 self.emit('%s = %s;' % (self.vreg(st, ops[0], True), c), text + ' ; ' + why); return True
             if ea[2] % 16:
-                raise Refuse('Unaligned vector load %s' % (ea,))
+                if op != 'lvlx' or ea[2] % 4:
+                    raise Refuse('Unaligned vector load %s' % (ea,))
+                # lvlx: bytes EA..end of the 16-byte block, left-justified, zero fill
+                base = ea[2] - ea[2] % 16
+                expr, _ = self.region_expr(('ptr', ea[1], base), 16)
+                self.emit('%s = lvlx(%s, %d);' % (self.vreg(st, ops[0], True), expr, ea[2]), text); return True
             if ea[1] == 'stack' and ea[2] in st['saved']:
                 st['vdef'].discard(int(ops[0][1:]))
                 self.emit('/* restore caller register %s (not modelled) */' % ops[0], text); return True

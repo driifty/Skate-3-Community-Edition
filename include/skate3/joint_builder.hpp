@@ -38,11 +38,27 @@ struct JointBuildInputs {
 };
 JointWords build_joint_row_candidate(const JointBuildInputs&, JointBuildOps);
 
+// TU3 candidate rw::physics::DriveJacobian::Build 82AE1AE8 (called per drive
+// by 82AE1778, inlining 82AE0DB0). Same backend and 384-byte layout as joints;
+// see research/JOINTS.md. Mechanical transcription, not a semantic rewrite.
+struct DriveBuildInputs {
+    std::array<std::uint32_t, 8> drive{};        // Drive+0..+31; only +28 is read (row +76)
+    std::uint32_t drive_address{};               // opaque guest Drive*, copied to row +204
+    std::array<std::uint32_t, 16> frames{};      // Drive+0 target: frame A (quaternion, translation), frame B
+    std::array<std::uint32_t, 8> parameters{};   // Drive+4 target: linear then angular {spring|max velocity, damping, max strength, type}
+    BodyWords body_a{}, body_b{};                // Drive+16 / +20 bodies, +0..+175
+    std::array<std::uint32_t, 44> context{};     // r5 object; +160 time step (aligned lvlx)
+};
+DriveWords build_drive_row_candidate(const DriveBuildInputs&, JointBuildOps);
+
 namespace tu3_words {
 // Runtime globals read by 82AE3BC8, both filled by CRT initializers listed in
 // the table at 82FA5A00 (constants, not tuning): 830BDE50 = splat .rdata
 // 822F8FEC, 830BDE60 = splat .rdata 8206D108.
 inline constexpr std::uint32_t joint_near_parallel = 0x3F7FFF58;
 inline constexpr std::uint32_t joint_finite_infinity = 0x7F7FFFFF;
+// 830BDB40, read by 82AE1AE8: CRT initializer 82F83450 (table 82FA004C)
+// stores splat 0x00040808, a vperm mask selecting bytes [0,4,8,8] per word.
+inline constexpr std::uint32_t drive_singular_select_mask = 0x00040808;
 }
 }

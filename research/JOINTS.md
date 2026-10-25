@@ -152,9 +152,35 @@ The raw-half gaps come from Rust's matrix-product shortcut, which is
 algebraically equal only for unit quaternions. Rust labels it unverified. The
 transcription is not changed to match Rust, and Rust is not changed either.
 
+## Drive row builder `82AE1AE8` (DriveJacobian::Build)
+
+Called per drive by `82AE1778` with the same r3/r4/r5 shape. The Drive record
+is laid out as +0 frames (A: quaternion, translation; B at +32), +4 parameters
+(linear then angular: spring or max velocity, damping, max strength, type),
++16/+20 bodies, and +28 (opaque, survives at row +76). It reads the inverse
+mass with `lvlx` at body+124. Global `830BDB40` is CRT splat `00040808`
+(`82F83450`, table `82FA004C`), the singular-axis byte-select mask.
+Transcribed with the same tool (kept private).
+
+`skate3_drive_build_tests`: 68 checks under both policies, each feeding the
+row through the drive pass:
+
+- a hard drive closes an offset in one pass and is capped at max velocity·dt;
+- a soft drive closes s/(1+s);
+- max strength clamps the impulse;
+- type 0 does nothing;
+- an angular drive removes 2·tan(θ/2);
+- an inactive partner gets nothing.
+
+Unchanged-Rust differential (builder plus `solver/packing.rs`, 4,096 cases,
+input `1d0b0903…`, types 0..2). Under the Rust policy, **every case is equal
+on every word the drive pass reads**, in both halves; only zero signs and
+unread W lanes differ. The default reference policy (ReXGlue rsqrte/FTZ)
+differs on some projection rows. That is an arithmetic-policy difference, not
+yet characterised. Reports: `research/drive-build-{rust-policy,native}-msvc.json`.
+
 ## Not done yet (board assembly)
 
-- The drive row builder `82AE1AE8` (826 instructions; same transcriber).
 - The board's joint table (`82C0C268` CreateJoints: 2 deck/truck and 4
   truck/wheel joints) and the truck drive frames (`82C0B9C0`
   SetTruckDriveFrames, `82763B08` preparation).
