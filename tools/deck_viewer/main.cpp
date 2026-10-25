@@ -55,7 +55,7 @@ void draw_volume(DebugDraw& draw, const GpInstance& gp, std::uint32_t rgba) {
 int main(int argc, char** argv) {
     try {
         if (argc < 3) {
-            std::cerr << "Usage: skate3_deck_viewer PROFILE.s3deck MAP(.skate|.s3collision) [--frames N] [--screenshot PNG]\n";
+            std::cerr << "Usage: skate3_deck_viewer PROFILE.s3deck MAP(.skate|.s3collision) [--no-vsync] [--frames N] [--screenshot PNG]\n";
             return 2;
         }
         const auto profile = read_deck_profile(argv[1]);
@@ -64,6 +64,8 @@ int main(int argc, char** argv) {
         options.title = "skate3_deck_viewer [recovered deck physics candidate - not gameplay]";
         for (int i = 3; i < argc; ++i) {
             const std::string arg = argv[i];
+            // Rendering only: physics stays on the profile's fixed timestep (accumulator below).
+            if (arg == "--no-vsync") { options.vsync = false; continue; }
             if (i + 1 >= argc) throw std::invalid_argument(arg + " needs a value");
             if (arg == "--frames") options.frames = std::stoull(argv[++i]);
             else if (arg == "--screenshot") options.screenshot = argv[++i];

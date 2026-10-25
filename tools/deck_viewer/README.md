@@ -38,5 +38,8 @@ normal. The title bar shows tick, contact count, height and vertical velocity.
 At rest, vy reads about −g·dt because body update applies gravity after the
 contact reaction.
 
+`--no-vsync` uncaps the render rate. The physics stays on the profile's fixed
+timestep (at most 8 ticks per frame), so it runs at the same speed either way.
+
 `--frames N --screenshot private\x.png` runs automated and captures the last
 frame. Keep captures in `private/`.
