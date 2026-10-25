@@ -69,6 +69,7 @@ struct DebugViewer::Impl {
     DebugDraw bodies_draw; // rebuilt every frame from the latest snapshot
     bool has_map = false;
     bool has_skater = false;
+    bool has_board = false;
     float base_speed = 10.f;
     std::uint64_t presented = 0, fps_frames = 0;
     std::chrono::steady_clock::time_point last, fps_start;
@@ -129,6 +130,9 @@ struct DebugViewer::Impl {
             if (!skate) throw std::runtime_error("skater model requires a .skate visual map");
             skater = assets::load_skater_model(*options.skater_model);
             has_skater = true;
+            has_board = std::any_of(skater->materials.begin(), skater->materials.end(), [](const auto& material) {
+                return material.name.starts_with("Retail_Skate");
+            });
         }
         world = std::make_unique<CollisionWorld>(std::move(asset));
         const CollisionAsset& a = world->asset();
@@ -335,6 +339,13 @@ struct DebugViewer::Impl {
                 params.skater_view_projection = skater_view_projection(
                     params.view_projection, *actor, snapshot->conventions.quaternion_order, options.skater_scale);
             else params.show_skater = false;
+        }
+        params.show_board = has_board;
+        if (has_board) {
+            if (const BodyTransform* board = body(options.board_body_id))
+                params.board_view_projection = skater_view_projection(
+                    params.view_projection, *board, snapshot->conventions.quaternion_order, options.skater_scale);
+            else params.show_board = false;
         }
 
         const bool last_frame = options.frames && presented + 1 >= *options.frames;

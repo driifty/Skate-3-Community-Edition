@@ -48,7 +48,7 @@ struct TransformSnapshot {
 
 // How the viewer draws a body (presentation only; not the physics shape).
 struct BodyShape {
-    enum class Kind : std::uint8_t { axes, box, sphere, capsule } kind = Kind::axes;
+    enum class Kind : std::uint8_t { none, axes, box, sphere, capsule } kind = Kind::axes;
     Vec3 half_extents{0.5f, 0.5f, 0.5f}; // box
     float radius = 0.5f;                  // sphere / capsule
     float half_height = 0.5f;             // capsule: segment half length along local +Y

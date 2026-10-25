@@ -48,6 +48,8 @@ struct VisualMapData {
     std::uint32_t map_opaque_count{}, map_blend_count{};
     std::uint32_t actor_opaque_first{}, actor_opaque_count{};
     std::uint32_t actor_blend_first{}, actor_blend_count{};
+    std::uint32_t board_opaque_first{}, board_opaque_count{};
+    std::uint32_t board_blend_first{}, board_blend_count{};
 };
 
 VisualMapData build_visual_map(const assets::SkateMap&, const assets::SkaterModel* = nullptr);

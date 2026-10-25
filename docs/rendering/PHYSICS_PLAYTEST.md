@@ -2,9 +2,7 @@
 
 Build `skate3_physics_debug_demo` from the renderer worktree, then run the
 launcher. It prefers `private\University.skate`, then searches the local
-Skate3Rust installation for `University.skate`. If the local
-`F:\downloads\skater project.glb` exists, the launcher converts it once to an
-ignored bundle in `private/` and loads the static skater mesh:
+Skate3Rust installation for `University.skate`:
 
 ```powershell
 .\PLAY_PHYSICS.ps1
@@ -13,25 +11,49 @@ ignored bundle in `private/` and loads the static skater mesh:
 To choose another map, pass its path: `.\PLAY_PHYSICS.ps1 -MapPath <path>`.
 
 Pass a `.skate` package instead to see its visual map as well as its embedded
-collision. Keep map and generated skater bundle in ignored `private/`; they are
-not part of the source tree. The character mesh follows the skater body root
-without animation. The board remains a box proxy.
+collision. A CAS bundle can be supplied with `-SkaterModel <path>`. The launcher
+auto-loads `private\default-cas-retail.s3skater` when it exists and the selected
+map is a `.skate` visual map. That bundle contains the stock fallback CAS skater
+and the board, assembled from hash-verified original Xbox retail archive entries.
 
 | Input | Action |
 | --- | --- |
-| Left stick up/down | Accelerate forward/reverse |
-| Left stick left/right | Steer |
-| A | Jump when grounded |
-| X | Brake |
-| B | Reset to the map spawn |
-| Right stick | Orbit/follow camera |
+| Left stick left/right | Steer (prototype) |
+| Left stick up/down | Crouch/pump is not simulated yet |
+| A / X | Push (prototype acceleration) |
+| Right stick down, then flick up | Ollie (prototype pop) |
+| Right stick down, then flick up-right | Kickflip board-rotation preview |
+| Right stick down, then flick up-left | Heelflip board-rotation preview |
+| Pull right or left during the crouch, then flick up with stick centered | Pop shove-it board-rotation preview |
+| B | Brake (prototype action) |
+| Y | Mount/dismount is not implemented yet |
+| Back | Reset to the map spawn (debug action) |
+| LT / RT | Grab inputs reserved; no CAS grab animation yet |
+| Mouse camera controls | Orbit/follow camera |
 
 This is a first movement playtest, not a Skate 3 physics port. Its controller
-uses a hand-written acceleration model, gravity, and a downward collision
+uses a hand-written push acceleration model, gravity, and a downward collision
 raycast to stabilize the character above the nearest surface. It does not have
 rigid-body integration, wheel contacts, friction impulses, board/skater joint
-constraints, character animation, tricks, or retail collision response. Use it
-to exercise input, camera, map loading, and early movement feel while native
-physics work continues. The next step toward a real physics test is replacing
-the kinematic update with an integrated body/contact solver and replacing the
-board proxy with the selected CAS assembly.
+constraints, retail character animation, or retail collision response. The
+right-stick recognizer classifies basic Flick-It directions and rotates the
+board physics transform in the air. When the retail CAS model is loaded, its
+board geometry is rendered from that separate transform. The rider remains in
+a bind pose; authored animation is not playing yet. The XInput mapping is still a prototype. Rust reference code
+confirms that its retail listener publishes right-stick board-adjust angle,
+magnitude, and tweak values continuously, while grabs are separate trigger
+intents. That is useful input-path evidence, but the renderer does not yet run
+the stock action/motion graphs, so the simple down-then-flick recognizer here
+is not equivalent to Skate 3's complete trick input.
+
+The local Rust reference has a rigged skater export (one skin, 37 nodes, zero
+embedded animations) and the original
+`OnBoard.abin` / `OffBoard.abin` animation banks. Rust validates the two banks'
+shared eight-part hierarchy and decodes clips to a 131-bone pose. Its skater
+runtime then feeds action/motion graphs, pose evaluation, and physics packets.
+Those structures provide a strong reference, but the C++ renderer still needs
+a native decoder, skinning, clip sampling, and graph/input integration before
+authored animations play. The next step is validating decoded source clips
+against the retail hierarchy and default CAS mesh, then adding that runtime
+path before replacing the kinematic update with the native body/contact
+solver.

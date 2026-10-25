@@ -38,11 +38,13 @@ Basis quaternion_to_basis(const float q[4], QuaternionOrder order) {
 }
 
 void draw_body(DebugDraw& draw, const BodyTransform& body, const BodyShape& shape, QuaternionOrder order) {
+    if (shape.kind == BodyShape::Kind::none) return;
     const Basis b = quaternion_to_basis(body.rotation, order);
     const Vec3 p{body.position[0], body.position[1], body.position[2]};
     std::uint32_t rgba = shape.rgba;
     if (body.flags & body_flags::sleeping) rgba = (rgba & 0xff000000u) | ((rgba >> 1) & 0x007f7f7fu);
     switch (shape.kind) {
+    case BodyShape::Kind::none: return;
     case BodyShape::Kind::axes: break;
     case BodyShape::Kind::box: draw.box(p, shape.half_extents, b, rgba); break;
     case BodyShape::Kind::sphere: draw.sphere(p, shape.radius, rgba); break;

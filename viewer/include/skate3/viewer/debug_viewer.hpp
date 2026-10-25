@@ -30,7 +30,8 @@ struct DebugViewerOptions {
     std::filesystem::path map = "private/University.s3collision";
     std::optional<std::filesystem::path> skater_model;
     std::uint32_t skater_body_id = 2;
-    float skater_scale = 2.f;
+    std::uint32_t board_body_id = 1;
+    float skater_scale = 1.f;
     bool include_surfaceless = false;
     bool validation = false, vsync = true;
     int width = 1600, height = 900;
