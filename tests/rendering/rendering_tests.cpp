@@ -8,6 +8,7 @@
 #include "skate3/render/render_resolution.hpp"
 #include "skate3/render/debug_draw.hpp"
 #include "skate3/render/snapshot.hpp"
+#include "skate3/render/visual_map.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -532,6 +533,50 @@ void test_university() {
         for (std::size_t k = 0; k < 3; ++k)
             require(bits(m.vertices[3 * t + k].position[1]) == bits(asset.triangles[t].points[k].y), "University sampled vertices bit-exact");
 }
+// Glass material preparation and transparent ordering (docs/rendering/GLASS.md).
+void test_glass_materials() {
+    assets::SkateMap map;
+    map.materials.resize(5);
+    map.textures.resize(2);
+    map.textures[0].width = 2, map.textures[0].height = 12; // complete six-face strip
+    map.textures[1].width = map.textures[1].height = 2;     // single face
+    for (std::uint32_t i = 0; i < 4; ++i) {
+        auto& r = map.materials[i].retail.emplace();
+        r.family = i == 3 ? 0u : 13u;
+        r.bindings.push_back({"environment", i == 2 ? 2u : 1u, 0, false, false});
+        r.bindings.push_back({"specular", 2, 0, false, false});
+    }
+    map.materials[3].retail->shader = "environment.transparent";
+    map.materials[0].retail->render_flags = 4;
+    map.materials[4].retail.emplace().family = 0; // other shader: unchanged
+    map.materials[4].retail->shader = "environment.default";
+    for (std::uint32_t i = 0; i < 5; ++i)
+        for (unsigned v = 0; v < 3; ++v) {
+            assets::SkateVertex vertex{};
+            vertex.material = i + 1;
+            map.geometry.indices.push_back(static_cast<std::uint32_t>(map.geometry.vertices.size()));
+            map.geometry.vertices.push_back(vertex);
+        }
+    const VisualMapData data = build_visual_map(map);
+    require(data.environment_textures == std::vector<std::uint32_t>{1} && data.materials[1].environment == 1 &&
+            data.materials[2].environment == 1, "Shared complete cube bound once");
+    require(data.materials[3].environment == 0, "Single-face environment is not fabricated into a cube");
+    require(data.materials[4].family == 16 && data.materials[4].environment == 0 && data.materials[4].specular == 2,
+            "Exact legacy environment.transparent maps to family 16, channels kept");
+    require(data.materials[5].family == 0, "Other shaders keep their family");
+    require((data.materials[1].flags & visual_material_flags::two_sided) && !(data.materials[2].flags & visual_material_flags::two_sided),
+            "Retail two-sided flag retained per material");
+
+    std::array<BlendTriangle, 3> triangles{BlendTriangle{{0, 1, 2}, {0, 0, 1}}, BlendTriangle{{3, 4, 5}, {0, 0, 3}},
+                                           BlendTriangle{{6, 7, 8}, {0, 0, 3}}};
+    std::array<float, 16> vp{};
+    vp[11] = 1.f; // clip w = z
+    require(sort_blend_triangles(triangles, vp) == std::vector<std::uint32_t>{3, 4, 5, 6, 7, 8, 0, 1, 2},
+            "Far-to-near clip-w order, equal depths stable");
+    vp[11] = -1.f;
+    require(sort_blend_triangles(triangles, vp) == std::vector<std::uint32_t>{0, 1, 2, 3, 4, 5, 6, 7, 8},
+            "Reversed view reverses transparency order");
+}
 } // namespace
 
 int main() {
@@ -545,6 +590,7 @@ int main() {
         test_render_resolution();
         test_debug_draw_and_snapshot();
         test_university();
+        test_glass_materials();
         std::cout << "PASS " << checks << " rendering checks";
         if (skipped) std::cout << " (" << skipped << " optional group skipped)";
         std::cout << '\n';

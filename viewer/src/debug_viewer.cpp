@@ -155,6 +155,7 @@ struct DebugViewer::Impl {
             const VisualMapStats s = renderer->upload_visual_map(build_visual_map(*skate, skater ? &*skater : nullptr), textures);
             std::cout << "VISUAL_MAP textures=" << s.textures << " materials=" << s.materials
                       << " opaque_triangles=" << s.opaque_triangles << " blend_triangles=" << s.blend_triangles
+                      << " environment_cubes=" << s.environment_cubes
                       << " texture_gpu_mb=" << s.texture_bytes / (1024 * 1024) << '\n';
             if (skater)
                 std::cout << "SKATER_MODEL " << options.skater_model->string() << " body_id=" << options.skater_body_id
@@ -182,6 +183,7 @@ struct DebugViewer::Impl {
         params.show_collision = !has_map || options.show_collision_with_map;
         params.map_view = options.map_view;
         params.exposure = options.exposure;
+        params.glass_response = options.glass_response;
         if (has_map) params.clear_colour = {0.45f, 0.6f, 0.78f}; // flat placeholder, not the original sky
         last = fps_start = std::chrono::steady_clock::now();
     }

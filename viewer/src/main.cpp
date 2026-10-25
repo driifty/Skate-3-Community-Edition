@@ -30,6 +30,7 @@ void usage() {
         "  --skater-scale X          model scale (default 2)\n"
         "  --with-collision          also draw collision over the visual map\n"
         "  --exposure X              basic-lit lightmap scale (approximation, default 1)\n"
+        "  --legacy-glass            previous diffuse-only family 13/16 glass (comparison)\n"
         "  --include-surfaceless     keep meshes the Rust bridge policy filters out\n"
         "  --mode NAME               shaded|surface|group|mesh|sidedness|edges\n"
         "  --wire NAME               off|overlay|only\n"
@@ -73,6 +74,7 @@ DebugViewerOptions parse(int argc, char** argv) {
         else if (a == "--resize-test") o.resize_test = true;
         else if (a == "--with-collision") o.show_collision_with_map = true;
         else if (a == "--exposure") o.exposure = std::stof(next());
+        else if (a == "--legacy-glass") o.glass_response = false;
         else if (a == "--skater") o.skater_model = next();
         else if (a == "--skater-scale") o.skater_scale = std::stof(next());
         else if (a == "--map-view") o.map_view = parse_enum<MapView>(next(), map_view_names);

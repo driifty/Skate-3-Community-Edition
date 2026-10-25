@@ -40,6 +40,7 @@ struct DebugViewerOptions {
     render::MapView map_view = render::MapView::lit;
     bool show_collision_with_map = false;
     float exposure = 1.f;
+    bool glass_response = true; // false: previous diffuse-only glass, for comparison (docs/rendering/GLASS.md)
     std::optional<std::array<float, 5>> camera; // x, y, z, yaw, pitch
     bool overview = false;
     std::string title = "skate3_viewer [DIAGNOSTIC - not game UI]";

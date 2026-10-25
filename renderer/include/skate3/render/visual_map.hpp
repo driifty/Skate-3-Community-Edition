@@ -2,6 +2,7 @@
 #include "skate3/assets/skate_map.hpp"
 #include "skate3/assets/skater_model.hpp"
 #include "skate3/render/collision_mesh.hpp"
+#include <array>
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -23,12 +24,18 @@ struct VisualMaterial {
     std::uint32_t normal{};
     std::uint32_t specular{};
     std::uint32_t flags{};       // VisualMaterialFlags
+    // Glass response (docs/rendering/GLASS.md). family is the retail block's
+    // INFERRED classification; 16 also covers exact legacy environment.transparent.
+    std::uint32_t family{};
+    std::uint32_t environment{}; // one-based index into environment_textures, 0 absent
+    std::uint32_t reserved[2]{};
 };
-static_assert(sizeof(VisualMaterial) == 32);
+static_assert(sizeof(VisualMaterial) == 48);
 
 namespace visual_material_flags {
 inline constexpr std::uint32_t decal_clamp = 1u << 0;   // INFERRED by the Rust writer (non-tileable decals)
 inline constexpr std::uint32_t decal_shader = 1u << 1;  // Attribulator name starts with "environment.decal"
+inline constexpr std::uint32_t two_sided = 1u << 2;     // retail render flag 4 (INFERRED by the Rust writer)
 } // namespace visual_material_flags
 
 struct VisualMapData {
@@ -36,6 +43,7 @@ struct VisualMapData {
     std::vector<std::uint32_t> opaque_indices;     // alpha modes 0 and 1, original order
     std::vector<std::uint32_t> blend_indices;      // alpha mode 2, original order
     std::vector<VisualMaterial> materials;
+    std::vector<std::uint32_t> environment_textures; // original texture ids; complete six-face cubes only
     Bounds bounds;
     std::uint32_t map_opaque_count{}, map_blend_count{};
     std::uint32_t actor_opaque_first{}, actor_opaque_count{};
@@ -43,5 +51,11 @@ struct VisualMapData {
 };
 
 VisualMapData build_visual_map(const assets::SkateMap&, const assets::SkaterModel* = nullptr);
+
+// Map (not actor) blended triangles with their centres, for per-frame sorting.
+struct BlendTriangle { std::array<std::uint32_t, 3> indices; Vec3 centre; };
+std::vector<BlendTriangle> build_blend_triangles(const VisualMapData&);
+// Presentation approximation: stable far-to-near clip-W order, never a native scheduler claim.
+std::vector<std::uint32_t> sort_blend_triangles(std::span<const BlendTriangle>, const std::array<float, 16>& view_projection);
 
 } // namespace skate3::render

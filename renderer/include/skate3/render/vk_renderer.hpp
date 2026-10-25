@@ -38,6 +38,7 @@ struct FrameParams {
     bool show_collision = true, show_gizmos = true, gizmos_on_top = true;
     bool show_map = true;
     bool show_skater = true;
+    bool glass_response = true; // false: previous diffuse-only family 13/16 response (comparison)
     Mat4 skater_view_projection{};
     MapView map_view = MapView::lit;
     float exposure = 1.f;                              // basic-lit lightmap scale (approximation)
@@ -50,6 +51,7 @@ struct VisualMapStats {
     std::uint32_t textures{}, materials{};
     std::uint64_t vertices{}, opaque_triangles{}, blend_triangles{};
     std::uint64_t texture_bytes{}; // GPU bytes incl. generated mips
+    std::uint32_t environment_cubes{}; // complete six-face environment textures bound as cubes
 };
 
 struct Capture {
