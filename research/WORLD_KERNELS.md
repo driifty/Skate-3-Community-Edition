@@ -103,5 +103,23 @@ second half. Its thresholds are host test values, not recovered ones. On
 University (spawn + 1 m, 600 ticks) the run completes with contacts on 574
 ticks.
 
+**Why a lone deck tips over.** A flat-floor contact dump (profile `private/deck.s3deck`)
+shows 4 contacts per tick, but only one at ground level: one of the two
+0.035 m centreline spheres (deck x = 0, z = ±0.235, centre 2 cm below the deck,
+from `82C0A3E0`). The rounded box and the side capsules stay 4.8–8.2 cm
+above the floor as speculative contacts within the padding limit, because the
+spheres reach about 4.7 cm below the deck bottom. With support only on its
+centreline, the deck is unconstrained in roll and tips onto a rail on any
+slope or nudge. That follows from simulating the **deck alone**. On a real
+board, lateral support comes from the trucks and four wheels, which are
+separate bodies joined to the deck. Neither the bodies nor those joints are
+implemented yet.
+
+Two smaller effects are not explained yet:
+
+- The deck seesaws between the two spheres: pitch alternates ±0.002 and the
+  touching sphere swaps every tick.
+- It creeps about 6 mm along z per 20 ticks despite friction.
+
 Unresolved: whether the period-3 cycle and the 0.03 rest height match retail,
 which needs captures, and which board primitives retail actually uses.
