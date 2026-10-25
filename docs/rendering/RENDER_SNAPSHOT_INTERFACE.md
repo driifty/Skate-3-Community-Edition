@@ -1,6 +1,6 @@
 # PROPOSAL: renderer-owned transform snapshot interface
 
-Status: **proposal only, not implemented, needs physics-owner agreement.**
+Status: **implemented renderer-side** in `renderer/include/skate3/render/snapshot.hpp` and used by `DebugViewer` (see PHYSICS_TESTING.md). The conventions still need the physics owner's confirmation; until then, snapshots must declare them and anything unsupported is rejected.
 No shared header, physics file or `include/skate3/*` header has been changed.
 If accepted, the header would live at `renderer/include/skate3/render/snapshot.hpp`,
 which is renderer-owned, and physics would only *produce* values of these

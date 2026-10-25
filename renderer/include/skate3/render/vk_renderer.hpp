@@ -40,6 +40,8 @@ struct FrameParams {
     MapView map_view = MapView::lit;
     float exposure = 1.f;                              // basic-lit lightmap scale (approximation)
     std::array<float, 3> clear_colour{0.075f, 0.08f, 0.095f}; // diagnostic background, not the sky
+    // Per-frame debug geometry (e.g. DebugDraw::tested()/on_top()); copied during draw_frame.
+    std::span<const LineVertex> debug_tested, debug_on_top;
 };
 
 struct VisualMapStats {

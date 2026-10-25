@@ -8,7 +8,10 @@ not touched by anything here.
 | [VIEWER.md](VIEWER.md) | Build, run, controls, inspection modes, local asset prep |
 | [COORDINATES.md](COORDINATES.md) | Authored → view → clip conventions and evidence |
 | [VISUAL_ASSETS.md](VISUAL_ASSETS.md) | Research: original visual map chain, `.skate`, licences, plan |
-| [RENDER_SNAPSHOT_INTERFACE.md](RENDER_SNAPSHOT_INTERFACE.md) | **Proposal** for dynamic-object transforms (not implemented) |
+| [PHYSICS_TESTING.md](PHYSICS_TESTING.md) | **Use the renderer for physics testing**: embeddable `DebugViewer`, debug draw, body snapshots |
+| [RENDER_SNAPSHOT_INTERFACE.md](RENDER_SNAPSHOT_INTERFACE.md) | Snapshot interface design (implemented as `skate3/render/snapshot.hpp`) |
+| [SHADER_REBUILD_PLAN.md](SHADER_REBUILD_PLAN.md) / [TRANSLATOR.md](TRANSLATOR.md) / [RX2_WORLD.md](RX2_WORLD.md) | Original-shader path, vendored translator, native map reader |
+| [HANDOFF.md](HANDOFF.md) | Ready-to-paste handoff prompt for a new session |
 | [ROOT_INTEGRATION.patch](ROOT_INTEGRATION.patch) | Opt-in root CMake hook (`SKATE3_BUILD_VIEWER`, default OFF). **Applied** to the root `CMakeLists.txt`; kept for reference |
 
 ## Implemented (milestone 1: diagnostic collision viewer)

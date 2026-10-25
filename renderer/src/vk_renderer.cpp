@@ -113,6 +113,9 @@ struct VulkanRenderer::Impl {
     VkPipeline collision_pipeline = VK_NULL_HANDLE, lines_pipeline = VK_NULL_HANDLE;
     Buffer collision, lines, readback;
     VkPhysicalDeviceLimits limits{};
+    // Per-frame debug lines: host-visible, persistently mapped, one per frame in flight.
+    std::array<Buffer, frames_in_flight> debug_lines{};
+    std::array<void*, frames_in_flight> debug_mapped{};
 
     // Visual map (converted .skate intermediate).
     struct Texture {
@@ -942,12 +945,43 @@ struct VulkanRenderer::Impl {
             vkCmdBindVertexBuffers(cb, 0, 1, &collision.buffer, &zero);
             vkCmdDraw(cb, collision.count, 1, 0, 0);
         }
+        // Debug lines for this frame: the frame's fence was waited above, so its buffer is free.
+        const std::size_t debug_vertices = p.debug_tested.size() + p.debug_on_top.size();
+        if (debug_vertices) {
+            Buffer& db = debug_lines[frame];
+            const VkDeviceSize need = debug_vertices * sizeof(LineVertex);
+            if (db.size < need) {
+                if (debug_mapped[frame]) vkUnmapMemory(device, db.memory);
+                destroy(db);
+                db = make_buffer(std::max<VkDeviceSize>(need * 2, 64 * 1024), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+                check(vkMapMemory(device, db.memory, 0, VK_WHOLE_SIZE, 0, &debug_mapped[frame]), "vkMapMemory(debug lines)");
+            }
+            auto* out = static_cast<LineVertex*>(debug_mapped[frame]);
+            std::copy(p.debug_tested.begin(), p.debug_tested.end(), out);
+            std::copy(p.debug_on_top.begin(), p.debug_on_top.end(), out + p.debug_tested.size());
+            vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, lines_pipeline);
+            vkCmdPushConstants(cb, layout, stages, 0, sizeof push, &push);
+            vkCmdBindVertexBuffers(cb, 0, 1, &db.buffer, &zero);
+            if (!p.debug_tested.empty()) {
+                vkCmdSetDepthTestEnable(cb, VK_TRUE);
+                vkCmdDraw(cb, static_cast<std::uint32_t>(p.debug_tested.size()), 1, 0, 0);
+            }
+        }
         if (p.show_gizmos && lines.count) {
             vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, lines_pipeline);
             vkCmdPushConstants(cb, layout, stages, 0, sizeof push, &push);
             vkCmdSetDepthTestEnable(cb, p.gizmos_on_top ? VK_FALSE : VK_TRUE);
             vkCmdBindVertexBuffers(cb, 0, 1, &lines.buffer, &zero);
             vkCmdDraw(cb, lines.count, 1, 0, 0);
+        }
+        if (!p.debug_on_top.empty()) {
+            vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, lines_pipeline);
+            vkCmdPushConstants(cb, layout, stages, 0, sizeof push, &push);
+            vkCmdSetDepthTestEnable(cb, VK_FALSE);
+            vkCmdBindVertexBuffers(cb, 0, 1, &debug_lines[frame].buffer, &zero);
+            vkCmdDraw(cb, static_cast<std::uint32_t>(p.debug_on_top.size()), 1,
+                      static_cast<std::uint32_t>(p.debug_tested.size()), 0);
         }
         vkCmdEndRendering(cb);
 
@@ -1046,6 +1080,10 @@ struct VulkanRenderer::Impl {
         if (device) {
             vkDeviceWaitIdle(device);
             destroy_visual_map();
+            for (std::uint32_t i = 0; i < frames_in_flight; ++i) {
+                if (debug_mapped[i]) vkUnmapMemory(device, debug_lines[i].memory);
+                destroy(debug_lines[i]);
+            }
             destroy(collision);
             destroy(lines);
             destroy(readback);

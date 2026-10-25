@@ -10,7 +10,9 @@ add_library(skate3_render_scene STATIC
   src/gizmos.cpp
   src/png_writer.cpp
   src/render_resolution.cpp
-  src/visual_map.cpp)
+  src/visual_map.cpp
+  src/debug_draw.cpp
+  src/snapshot.cpp)
 target_include_directories(skate3_render_scene PUBLIC include)
 target_link_libraries(skate3_render_scene PUBLIC skate3_core skate3_assets)
 

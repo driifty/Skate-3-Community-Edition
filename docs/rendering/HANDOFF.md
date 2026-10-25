@@ -87,17 +87,29 @@ owns physics.
   shows, for every University material, the program and the source of each
   constant.
 
+**Also done since the first handoff**
+- Vendored translator (`renderer/third_party/rexglue_shader`,
+  `skate3_xenos_translate`): all 261 PS / 131 VS translate and pass `spirv-val`
+  with scalar block layout (TRANSLATOR.md).
+- Native RX2 world reader (`assets/rx2_world.*`, `skate3_rx2_inspect`):
+  University matches the `.skate` exactly (8,546 meshes, 1,645,617 tris).
+  Vertex declarations (7 in University) are mapped to VS fetch slots, and float
+  params (`embeddedDecal`, `exposure`) decode correctly (RX2_WORLD.md).
+- Decals blend like the original `decalenvironment_defaultPS`:
+  `lerp(diffuse², decal², decal.a)`.
+- Physics testing: the embeddable `skate3_debug_viewer` library, debug draw,
+  body snapshots, follow camera and the `skate3_physics_debug_demo` template
+  (PHYSICS_TESTING.md).
+
 **Next steps, in order**
-1. Finish or verify the vendored translator
-   (`renderer/third_party/rexglue_shader`, `skate3_xenos_translate`). Translate
-   `baseenvironment_defaultPS`, run `spirv-val` on it, and translate all 261 PS.
-2. Vertex-fetch patching. All 131 vertex shaders have placeholder vfetches.
-   Read the RX2 Xenos vertex declarations natively from `worldDIST_*.big`
-   (BIG → SFIL/RefPack → RX2), patch format/stride/offset/fetch constant, and
-   validate against patched microcode dumped by the recomp (`dump_shaders`).
-3. Fix the RX2 float-parameter bug: the vendor parser ignores the record type
-   word, so `embeddedDecal`, `exposure` etc. read as "". This needs a native
-   RX2 material-table reader.
+1. Vertex-fetch patcher: write format, offset and stride from the RX2
+   declarations into each VS `vfetch` (the bit layout is in TRANSLATOR.md and
+   RX2_WORLD.md). Validate against patched microcode dumped by the recomp
+   (`dump_shaders`), then confirm the translated VS contains vertex loads.
+2. Use native RX2 data instead of `.skate` for the visual map; decode texel
+   data (BC formats, Xenos untiling, original mips).
+3. Add a skater/board to the physics viewer when the physics owner is ready to
+   publish those bodies; agree the snapshot conventions with them.
 4. Runtime path: guest-memory SSBO for vertices; float/bool/fetch constant
    UBOs filled **by CTAB name** (`i_<role>` textures, `i_<param>` floats,
    `m_params` from the Attribulator, `g_*` frame globals, literals); texture

@@ -21,10 +21,22 @@ endif()
 add_subdirectory("${SKATE3_REPO_ROOT}/assets" "${CMAKE_CURRENT_BINARY_DIR}/assets")
 add_subdirectory("${SKATE3_REPO_ROOT}/renderer" "${CMAKE_CURRENT_BINARY_DIR}/renderer")
 
+# Embeddable diagnostic viewer for physics/gameplay testing (window, debug camera,
+# map + collision, debug draw, body snapshots). Hosts link this and own the loop.
+add_library(skate3_debug_viewer STATIC src/debug_viewer.cpp src/win32_window.cpp)
+target_include_directories(skate3_debug_viewer PUBLIC include PRIVATE src)
+target_link_libraries(skate3_debug_viewer PUBLIC skate3_renderer)
+target_compile_definitions(skate3_debug_viewer PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+
 # Console subsystem on purpose: load/pick diagnostics are printed to stdout.
-add_executable(skate3_viewer src/main.cpp src/win32_window.cpp)
-target_link_libraries(skate3_viewer PRIVATE skate3_renderer)
+add_executable(skate3_viewer src/main.cpp)
+target_link_libraries(skate3_viewer PRIVATE skate3_debug_viewer)
 target_compile_definitions(skate3_viewer PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+
+# Template for physics testing: a host loop using only collision QUERIES (no physics).
+add_executable(skate3_physics_debug_demo examples/physics_debug_demo.cpp)
+target_link_libraries(skate3_physics_debug_demo PRIVATE skate3_debug_viewer)
+target_compile_definitions(skate3_physics_debug_demo PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 
 include(CTest)
 if(BUILD_TESTING)
