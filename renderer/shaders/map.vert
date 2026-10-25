@@ -4,21 +4,29 @@ layout(location = 0) in vec3 in_position;
 layout(location = 1) in vec2 in_uv;
 layout(location = 2) in vec2 in_lightmap_uv;
 layout(location = 3) in uint in_material;
+layout(location = 4) in vec2 in_decal_uv;
+layout(location = 5) in vec3 in_normal;
 
 layout(push_constant) uniform Push {
     mat4 view_projection;
     vec4 camera_position;
     uvec4 mode;   // x map view, y unused, z unused, w unused
-    uvec4 extra;  // x unused, y exposure (float bits)
+    uvec4 extra;  // x render width, y exposure bits, z decals, w glass response
 } pc;
 
 layout(location = 0) out vec2 uv;
 layout(location = 1) out vec2 lightmap_uv;
 layout(location = 2) flat out uint material;
+layout(location = 3) out vec2 decal_uv;
+layout(location = 4) out vec3 world_position;
+layout(location = 5) out vec3 world_normal;
 
 void main() {
     gl_Position = pc.view_projection * vec4(in_position, 1.0);
     uv = in_uv;                     // writer's V flip and row flip cancel: sample as stored
     lightmap_uv = abs(in_lightmap_uv); // sign bits carry frame data (pipeline convention)
     material = in_material;
+    decal_uv = in_decal_uv;
+    world_position = in_position;
+    world_normal = in_normal;
 }

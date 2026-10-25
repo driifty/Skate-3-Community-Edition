@@ -7,6 +7,7 @@
 #include "skate3/render/collision_mesh.hpp"
 #include "skate3/render/gizmos.hpp"
 #include "skate3/render/png_writer.hpp"
+#include "skate3/render/query_debug.hpp"
 #include "skate3/render/vk_renderer.hpp"
 #include "win32_window.hpp"
 #include <windows.h>
@@ -20,6 +21,7 @@
 #include <filesystem>
 #include <iostream>
 #include <optional>
+#include <limits>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -45,7 +47,12 @@ struct Options {
     RenderResolution resolution{}; // parity 1280x720 by default
     MapView map_view = MapView::lit;
     bool show_collision_with_map = false;
+    bool show_decals = true;
+    bool glass_response = true;
     float exposure = 1.f;
+    std::optional<std::filesystem::path> query_corpus;
+    std::uint32_t query_case=0;
+    bool query_case_specified=false;
 };
 const char* const map_view_names[] = {"lit(basic)", "albedo", "lightmap", "material"};
 
@@ -58,6 +65,8 @@ void usage() {
         "  --map-view NAME           lit|albedo|lightmap|material (visual map debug view)\n"
         "  --with-collision          also draw collision over the visual map\n"
         "  --exposure X              basic-lit lightmap scale (approximation, default 1)\n"
+        "  --no-decals               disable retail decal channel for comparison\n"
+        "  --legacy-glass            compare with the old diffuse-only glass response\n"
         "  --include-surfaceless     keep meshes the Rust bridge policy filters out\n"
         "  --mode NAME               shaded|surface|group|mesh|sidedness|edges\n"
         "  --wire NAME               off|overlay|only\n"
@@ -71,6 +80,8 @@ void usage() {
         "  --resize-test             scripted resize/minimise/restore, then exit\n"
         "  --validation              enable VK_LAYER_KHRONOS_validation\n"
         "  --no-vsync\n";
+    std::cout<<"  --query-corpus FILE       read-only SK3WQR01 sphere/triangle test replay\n"
+               "  --query-case N            zero-based case; frames camera unless --camera is supplied\n";
 }
 
 template <class E, std::size_t N> E parse_enum(const std::string& value, const char* const (&names)[N]) {
@@ -100,6 +111,14 @@ Options parse(int argc, char** argv) {
         else if (a == "--no-vsync") o.vsync = false;
         else if (a == "--resize-test") o.resize_test = true;
         else if (a == "--with-collision") o.show_collision_with_map = true;
+        else if (a == "--no-decals") o.show_decals = false;
+        else if (a == "--legacy-glass") o.glass_response = false;
+        else if(a=="--query-corpus")o.query_corpus=next();
+        else if(a=="--query-case"){
+            const auto index=std::stoull(next());
+            if(index>std::numeric_limits<std::uint32_t>::max())throw std::invalid_argument("--query-case exceeds u32");
+            o.query_case=static_cast<std::uint32_t>(index);o.query_case_specified=true;
+        }
         else if (a == "--exposure") o.exposure = std::stof(next());
         else if (a == "--map-view") {
             const std::string v = next();
@@ -140,6 +159,7 @@ Options parse(int argc, char** argv) {
         else throw std::invalid_argument("unknown option " + a);
     }
     if (o.screenshot && !o.frames) o.frames = 30;
+    if(o.query_case_specified && !o.query_corpus)throw std::invalid_argument("--query-case requires --query-corpus");
     return o;
 }
 
@@ -152,14 +172,22 @@ void print_controls() {
         "  I isolate picked surface/group/mesh (by colour mode) | O clear isolation\n"
         "  C collision on/off | G gizmos on/off | X gizmos x-ray | R spawn view | B overview\n"
         "  F2 render resolution: parity 1280x720 <-> native window size\n"
-        "  M visual map on/off | V map view lit/albedo/lightmap/material | [ ] basic exposure\n"
+        "  M visual map on/off | V map view lit/albedo/lightmap/material | J decals | K glass response | [ ] exposure\n"
         "  P screenshot (internal render image, unscaled) | F1 help | Esc quit\n";
+    std::cout<<"  Query replay: PgUp/PgDn case | H frame query | F3 overlay on/off | F4 both/candidate/Rust\n"
+               "  Query colours: white sphere/triangle, green candidate accepted, red candidate rejected, magenta Rust\n"
+               "  Replay is a synthetic test, NOT a wheel or gameplay simulation.\n";
 }
 
 void view_spawn(FreeFlyCamera& camera, const CollisionAsset& asset) {
     const Vec3 forward = heading_forward(asset.heading);
     camera.position = asset.spawn - forward * 12.f + Vec3{0.f, 6.f, 0.f};
     camera.look_at(asset.spawn);
+}
+void view_query(FreeFlyCamera& camera,const QueryDebugView& view){
+    const Vec3 center=query_debug_focus(view);const float span=query_debug_span(view);
+    camera.near_plane=std::clamp(span*.01f,.0001f,.05f);
+    camera.position=center+Vec3{span*2.f,span*1.3f,span*2.f};camera.look_at(center);
 }
 
 void view_overview(FreeFlyCamera& camera, const Bounds& bounds) {
@@ -229,16 +257,30 @@ int main(int argc, char** argv) {
         append_axes(lines, {0.f, 0.f, 0.f}, 50.f);
         append_spawn_marker(lines, asset.spawn, asset.heading, 2.5f);
         append_bounds(lines, mesh.bounds);
+        const auto base_lines=lines;
+        std::optional<QueryDebugView> query_view;
+        bool show_query=true;unsigned query_policy=0;
+        if(options.query_corpus){
+            query_view=evaluate_query_debug_case(read_query_debug_case(*options.query_corpus,options.query_case));
+            std::cout<<describe_query_debug(*query_view);
+            append_query_debug_lines(lines,*query_view);
+        }
 
         viewer::Win32Window window(L"skate3_viewer [DIAGNOSTIC - not game UI]", options.width, options.height);
         VulkanRenderer renderer(window.native(), window.width(), window.height(), {options.validation, options.vsync, options.resolution});
         renderer.upload_collision(mesh.vertices);
         renderer.upload_lines(lines);
+        const auto rebuild_query_lines=[&](){
+            lines=base_lines;
+            if(query_view && show_query)append_query_debug_lines(lines,*query_view,query_policy!=2,query_policy!=1);
+            renderer.upload_lines(lines);
+        };
         if (skate) {
             const VisualMapData visual = build_visual_map(*skate);
             const VisualMapStats s = renderer.upload_visual_map(visual, skate->textures);
             std::cout << "VISUAL_MAP textures=" << s.textures << " materials=" << s.materials << " vertices=" << s.vertices
                       << " opaque_triangles=" << s.opaque_triangles << " blend_triangles=" << s.blend_triangles
+                      << " decal_materials=" << s.decal_materials << " decal_triangles=" << s.decal_triangles
                       << " texture_gpu_mb=" << s.texture_bytes / (1024 * 1024) << '\n';
             skate.reset(); // CPU copies are no longer needed once uploaded
         }
@@ -254,7 +296,8 @@ int main(int argc, char** argv) {
             camera.position = {c[0], c[1], c[2]};
             camera.yaw = c[3];
             camera.pitch = c[4];
-        } else if (options.overview) view_overview(camera, mesh.bounds);
+        } else if(query_view)view_query(camera,*query_view);
+        else if (options.overview) view_overview(camera, mesh.bounds);
         else view_spawn(camera, asset);
 
         FrameParams params;
@@ -264,6 +307,8 @@ int main(int argc, char** argv) {
         params.show_collision = !has_map || options.show_collision_with_map;
         params.map_view = options.map_view;
         params.exposure = options.exposure;
+        params.show_decals = options.show_decals;
+        params.glass_response = options.glass_response;
         if (has_map) params.clear_colour = {0.45f, 0.6f, 0.78f}; // flat placeholder, not the original sky
         float base_speed = 10.f; // authored units per second (presentation only)
         std::uint64_t presented = 0, fps_frames = 0;
@@ -278,6 +323,17 @@ int main(int argc, char** argv) {
             last = now;
             if (window.key_pressed(VK_ESCAPE)) window.close();
             if (window.key_pressed(VK_F1)) print_controls();
+            if(query_view){
+                if(window.key_pressed(VK_F3)){show_query=!show_query;rebuild_query_lines();}
+                if(window.key_pressed(VK_F4)){query_policy=(query_policy+1)%3;rebuild_query_lines();}
+                if(window.key_pressed('H'))view_query(camera,*query_view);
+                if(window.key_pressed(VK_PRIOR)||window.key_pressed(VK_NEXT)){
+                    const auto count=query_view->input.count,index=query_view->input.index;
+                    const auto next=window.key_pressed(VK_NEXT)?(index+1)%count:(index+count-1)%count;
+                    query_view=evaluate_query_debug_case(read_query_debug_case(*options.query_corpus,next));
+                    std::cout<<describe_query_debug(*query_view);rebuild_query_lines();view_query(camera,*query_view);
+                }
+            }
             for (int k = 0; k < 6; ++k)
                 if (window.key_pressed('1' + k)) params.colour = static_cast<ColourMode>(k);
             if (window.key_pressed('Z')) params.wire = static_cast<WireMode>((static_cast<int>(params.wire) + 1) % 3);
@@ -288,6 +344,8 @@ int main(int argc, char** argv) {
             if (window.key_pressed('B')) view_overview(camera, mesh.bounds);
             if (window.key_pressed('O')) params.filter = FilterKind::none;
             if (window.key_pressed('M')) params.show_map = !params.show_map;
+            if (window.key_pressed('J')) { params.show_decals = !params.show_decals; std::cout << "Decals " << (params.show_decals ? "on" : "off") << '\n'; }
+            if (window.key_pressed('K')) { params.glass_response = !params.glass_response; std::cout << "Glass response " << (params.glass_response ? "on" : "off") << '\n'; }
             if (window.key_pressed('V')) params.map_view = static_cast<MapView>((static_cast<int>(params.map_view) + 1) % 4);
             if (window.key_pressed(VK_OEM_4)) params.exposure = std::max(0.25f, params.exposure - 0.25f); // [
             if (window.key_pressed(VK_OEM_6)) params.exposure = std::min(8.f, params.exposure + 0.25f);   // ]
@@ -399,14 +457,17 @@ int main(int argc, char** argv) {
                 fps_frames = 0;
                 fps_start = now;
                 char title[512];
+                const std::string query_status=query_view?(" | case "+std::to_string(query_view->input.index)+
+                    " C:"+(query_view->candidate.result.native_return?"ACCEPT":"REJECT")+
+                    " R:"+(query_view->rust.result.native_return?"ACCEPT":"REJECT")):"";
                 std::snprintf(title, sizeof title,
                               "skate3_viewer [DIAGNOSTIC - not game UI] | render %ux%u %s | map %s x%.2f | "
-                              "collision %s | wire %s | filter %s | pos %.2f, %.2f, %.2f | speed %.1f | %.0f fps",
+                              "collision %s | wire %s | filter %s | pos %.2f, %.2f, %.2f | speed %.1f | %.0f fps%s",
                               internal.width, internal.height, mode_name(renderer.resolution().mode),
                               has_map && params.show_map ? map_view_names[static_cast<int>(params.map_view)] : "off",
                               params.exposure, params.show_collision ? colour_names[static_cast<int>(params.colour)] : "off", wire_names[static_cast<int>(params.wire)],
                               filter_names[static_cast<int>(params.filter)], camera.position.x, camera.position.y,
-                              camera.position.z, base_speed, fps);
+                              camera.position.z, base_speed, fps,query_status.c_str());
                 window.set_title(widen(title));
             }
         }

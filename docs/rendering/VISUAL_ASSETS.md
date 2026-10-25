@@ -276,6 +276,10 @@ Parsers required, in order:
 
 ## 5. Gaps, and what cannot be claimed
 
+Continuation: the C++ viewer now reads existing retail family-3/4 decal
+bindings, UVs and independent U/V addressing; see [DECALS.md](DECALS.md).
+This is a basic diagnostic shader feature, not original shader/state parity.
+
 - **No visual parity** can be claimed for either path. Nobody has reproduced the original lighting pipeline. The Rust
   world shader is a port of a third-party reimplementation, verified only in parts.
 - Not recovered anywhere: streaming/LOD behaviour (cells, proxy, `.xmm/.xsm/.xss`), original mip chains,

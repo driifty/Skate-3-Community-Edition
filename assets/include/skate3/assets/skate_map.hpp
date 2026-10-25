@@ -20,6 +20,23 @@
 
 namespace skate3::assets {
 
+struct RetailTextureBinding {
+    std::string role;
+    std::uint32_t texture{}, uv{}, address_u{}, address_v{}; // UV 0/1/2; address 0 repeat, 1 clamp
+};
+struct RetailParameter {
+    std::string name;
+    std::vector<std::string> values;
+};
+struct RetailMaterial {
+    std::array<std::uint32_t, 4> header{};
+    std::string shader;
+    std::uint32_t family{}, flags{};
+    std::vector<RetailTextureBinding> bindings;
+    std::vector<RetailParameter> parameters;
+    std::string source;
+};
+
 struct SkateMaterial {
     std::string name;
     std::uint32_t flags{};
@@ -34,6 +51,7 @@ struct SkateMaterial {
     std::uint32_t audio = 3, physics = 1, pattern = 0;
     std::optional<std::uint32_t> depth_layer;
     std::vector<std::uint8_t> retail_definition; // raw v12+ retail block, empty if absent
+    std::optional<RetailMaterial> retail;
 };
 
 struct SkateTexture {

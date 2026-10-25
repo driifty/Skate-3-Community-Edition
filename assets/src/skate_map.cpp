@@ -243,27 +243,36 @@ SkateMap parse_skate_map(std::span<const std::uint8_t> data, const SkateLoadOpti
         }
         if (map.version >= 12 && r.u() != 0) {
             const std::size_t start = r.at();
-            r.take(16);
-            r.string();
-            r.take(8);
+            RetailMaterial retail;
+            for (auto& word : retail.header) word = r.u();
+            retail.shader = r.string();
+            retail.family = r.u();
+            retail.flags = r.u();
             const auto bindings = r.u();
             r.check_count(bindings, 20);
             for (std::uint32_t b = 0; b < bindings; ++b) {
-                r.string();
-                const auto id = r.u(), uv = r.u(), au = r.u(), av = r.u();
-                if (id > counts[1] || uv > 2 || au > 1 || av > 1) fail("invalid retail texture binding");
+                RetailTextureBinding binding;
+                binding.role = r.string();
+                binding.texture = r.u(); binding.uv = r.u();
+                binding.address_u = r.u(); binding.address_v = r.u();
+                if (binding.texture > counts[1] || binding.uv > 2 || binding.address_u > 1 || binding.address_v > 1)
+                    fail("invalid retail texture binding");
+                retail.bindings.push_back(std::move(binding));
             }
             const auto parameters = r.u();
             r.check_count(parameters, 8);
             for (std::uint32_t p = 0; p < parameters; ++p) {
-                r.string();
+                RetailParameter parameter;
+                parameter.name = r.string();
                 const auto values = r.u();
                 r.check_count(values, 4);
-                for (std::uint32_t v = 0; v < values; ++v) r.string();
+                for (std::uint32_t v = 0; v < values; ++v) parameter.values.push_back(r.string());
+                retail.parameters.push_back(std::move(parameter));
             }
-            r.string();
+            retail.source = r.string();
             const auto def = r.range(start, r.at());
             m.retail_definition.assign(def.begin(), def.end());
+            m.retail = std::move(retail);
         }
         validate_material(m, counts[1]);
         map.materials.push_back(std::move(m));

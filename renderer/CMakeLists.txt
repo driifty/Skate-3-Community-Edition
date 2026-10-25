@@ -11,6 +11,7 @@ add_library(skate3_render_scene STATIC
   src/png_writer.cpp
   src/render_resolution.cpp
   src/visual_map.cpp)
+target_sources(skate3_render_scene PRIVATE src/query_debug.cpp)
 target_include_directories(skate3_render_scene PUBLIC include)
 target_link_libraries(skate3_render_scene PUBLIC skate3_core skate3_assets)
 

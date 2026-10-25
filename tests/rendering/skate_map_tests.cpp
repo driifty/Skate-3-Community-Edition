@@ -35,7 +35,7 @@ struct Writer {
 // zlib.compress(bytes([10, 20, 30, 255])) from Python's zlib.
 const std::vector<std::uint8_t> zlib_texel{0x78, 0x9c, 0xe3, 0x12, 0x91, 0xfb, 0x0f, 0x00, 0x01, 0xa3, 0x01, 0x3c};
 
-struct Options { char version_digit = '4'; std::uint32_t vertex_material = 1; bool trailing = false; bool zlib_texture = true; bool rwcm = true; };
+struct Options { char version_digit = '4'; std::uint32_t vertex_material = 1; bool trailing = false; bool zlib_texture = true; bool rwcm = true; bool retail = false; std::uint32_t decal_uv = 2; };
 
 std::vector<std::uint8_t> make_package(const Options& o = {}) {
     Writer w;
@@ -49,7 +49,13 @@ std::vector<std::uint8_t> make_package(const Options& o = {}) {
     // Material (v14 layout).
     w.s("mat"); w.u(1); w.f(0.8f); w.f(0.f); w.f(0.8f), w.f(0.8f), w.f(0.8f); w.f(0.68f); w.f(0.f);
     w.u(1); w.u(0); w.f(0.25f); w.u(0); w.u(0); w.u(0);
-    w.u(1); w.f(0.5f); w.u(3); w.u(1); w.u(0); w.u(0); w.u(0); // alpha mode 1, cutoff, audio, physics, pattern, layer, no retail
+    w.u(1); w.f(0.5f); w.u(3); w.u(1); w.u(0); w.u(0); w.u(o.retail ? 1 : 0);
+    if (o.retail) {
+        for (std::uint32_t v : {1u, 2u, 3u, 4u}) w.u(v);
+        w.s("environment.decal"); w.u(3); w.u(4); w.u(1);
+        w.s("decal"); w.u(1); w.u(o.decal_uv); w.u(1); w.u(0);
+        w.u(1); w.s("decal"); w.u(1); w.s("authored label"); w.s("synthetic source");
+    }
     // Texture: 1x1.
     w.s("tex"); w.u(1); w.u(1); w.u(1);
     if (o.zlib_texture) w.stored(1, zlib_texel); else w.stored(0, {10, 20, 30, 255});
@@ -83,6 +89,16 @@ void synthetic() {
     require(m.environment.size() == 45 && m.environment[44] == 44.f, "45 environment floats for v6+");
     require(m.materials.size() == 1 && m.materials[0].alpha_mode == 1 && m.materials[0].textures[0] == 1, "Material fields");
     require(m.materials[0].depth_layer && *m.materials[0].depth_layer == 0, "v13+ depth layer");
+    const auto retail_map = parse_skate_map(make_package({.retail = true}));
+    const auto& retail = retail_map.materials[0].retail;
+    require(retail && retail->header[3] == 4 && retail->shader == "environment.decal" && retail->family == 3 && retail->flags == 4,
+            "Retail definition header and family retained");
+    require(retail->bindings.size() == 1 && retail->bindings[0].role == "decal" && retail->bindings[0].texture == 1 &&
+            retail->bindings[0].uv == 2 && retail->bindings[0].address_u == 1 && retail->bindings[0].address_v == 0,
+            "Retail decal UV and independent sampler addressing retained");
+    require(retail->parameters[0].values[0] == "authored label" && retail->source == "synthetic source" &&
+            !retail_map.materials[0].retail_definition.empty(), "Retail parameters/source and original raw bytes retained");
+    rejects([] { parse_skate_map(make_package({.retail = true, .decal_uv = 3})); }, "Invalid decal UV rejected");
     require(m.textures.size() == 1 && m.textures[0].rgba == std::vector<std::uint8_t>({10, 20, 30, 255}), "zlib texture decoded");
     require(parse_skate_map(make_package({.zlib_texture = false})).textures[0].rgba[3] == 255, "Raw texture decoded");
     require(m.geometry.vertices.size() == 3 && m.geometry.indices.size() == 3, "Geometry counts");

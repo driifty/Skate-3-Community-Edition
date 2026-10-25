@@ -37,6 +37,8 @@ struct FrameParams {
     std::uint32_t filter_value{};
     bool show_collision = true, show_gizmos = true, gizmos_on_top = true;
     bool show_map = true;
+    bool show_decals = true;
+    bool glass_response = true;
     MapView map_view = MapView::lit;
     float exposure = 1.f;                              // basic-lit lightmap scale (approximation)
     std::array<float, 3> clear_colour{0.075f, 0.08f, 0.095f}; // diagnostic background, not the sky
@@ -46,6 +48,8 @@ struct VisualMapStats {
     std::uint32_t textures{}, materials{};
     std::uint64_t vertices{}, opaque_triangles{}, blend_triangles{};
     std::uint64_t texture_bytes{}; // GPU bytes incl. generated mips
+    std::uint32_t decal_materials{};
+    std::uint64_t decal_triangles{};
 };
 
 struct Capture {
