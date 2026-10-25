@@ -34,6 +34,7 @@ void print_controls() {
         "  I isolate picked surface/group/mesh | O clear isolation\n"
         "  C collision on/off | G gizmos on/off | X gizmos x-ray | R spawn view | B overview\n"
         "  F follow first/last published body on/off\n"
+        "  L Skate 3 low camera on/off (follows the skater)\n"
         "  F2 render resolution: parity 1280x720 <-> native window size\n"
         "  M visual map on/off | V map view lit/albedo/lightmap/material/decal | [ ] basic exposure\n"
         "  P screenshot (internal render image, unscaled) | F1 help | Esc quit\n";
@@ -81,6 +82,10 @@ struct DebugViewer::Impl {
     std::unordered_map<std::uint32_t, BodyShape> shapes;
     std::optional<std::uint32_t> follow_id, last_follow_id;
     float follow_distance = 6.f;
+    bool low_camera = false;
+    bool low_camera_initialized = false;
+    Vec3 low_camera_position{};
+    float follow_speed = 0.f;
     std::optional<RayHit> pick;
     bool open = true;
 
@@ -202,8 +207,8 @@ struct DebugViewer::Impl {
         if (w.key_pressed('C')) params.show_collision = !params.show_collision;
         if (w.key_pressed('G')) params.show_gizmos = !params.show_gizmos;
         if (w.key_pressed('X')) params.gizmos_on_top = !params.gizmos_on_top;
-        if (w.key_pressed('R')) follow_id.reset(), view_spawn();
-        if (w.key_pressed('B')) follow_id.reset(), view_overview();
+        if (w.key_pressed('R')) low_camera = false, low_camera_initialized = false, follow_id.reset(), view_spawn();
+        if (w.key_pressed('B')) low_camera = false, low_camera_initialized = false, follow_id.reset(), view_overview();
         if (w.key_pressed('O')) params.filter = FilterKind::none;
         if (w.key_pressed('M')) params.show_map = !params.show_map;
         if (w.key_pressed('V')) params.map_view = static_cast<MapView>((static_cast<int>(params.map_view) + 1) % 5);
@@ -214,6 +219,15 @@ struct DebugViewer::Impl {
             else if (last_follow_id && body(*last_follow_id)) follow_id = last_follow_id;
             else if (snapshot && !snapshot->bodies.empty()) follow_id = snapshot->bodies.front().stable_id;
             if (follow_id) last_follow_id = follow_id;
+        }
+        if (w.key_pressed('L')) {
+            low_camera = !low_camera;
+            if (low_camera) {
+                follow_id = options.skater_body_id;
+                last_follow_id = follow_id;
+            }
+            low_camera_initialized = false;
+            std::cout << "CAMERA " << (low_camera ? "LOW (Skate 3 low follow)" : "standard follow/free") << '\n';
         }
         if (w.key_pressed(VK_F2)) {
             RenderResolution r = renderer->resolution();
@@ -241,8 +255,49 @@ struct DebugViewer::Impl {
         const float wheel = w.consume_wheel();
         // Follow stays armed while the body is absent (e.g. before the first snapshot);
         // the camera is free until it appears.
-        const BodyTransform* target = follow_id ? body(*follow_id) : nullptr;
+        const BodyTransform* target = low_camera ? body(options.skater_body_id) : (follow_id ? body(*follow_id) : nullptr);
         if (target) {
+            if (low_camera) {
+                // Retail's Low graph uses close bl_chase shots: 1.8 m at a slow
+                // pace, opening toward 2.5 m as speed rises. Camera elevation is
+                // about 7 degrees at low speed and 5 degrees at pace.
+                const Basis basis = quaternion_to_basis(target->rotation, snapshot->conventions.quaternion_order);
+                Vec3 forward{basis[2].x, 0.f, basis[2].z};
+                forward = normalize(forward);
+                if (length(forward) < 0.001f) forward = camera.forward();
+                const BodyTransform* board = body(options.board_body_id);
+                const BodyTransform* reference = board ? board : target;
+                const Vec3 p{reference->position[0], reference->position[1], reference->position[2]};
+                const float pace = std::clamp((follow_speed - 1.5f) / 3.f, 0.f, 1.f);
+                const float distance = 1.8f + (2.5f - 1.8f) * pace;
+                const float elevation = (7.f - 2.f * pace) * 0.01745329252f;
+                // Retail's board reference is offset above the deck; the
+                // documented Low standing camera height is about 0.59 m.
+                const Vec3 aim = p + Vec3{0.f, 0.37f, 0.f};
+                const Vec3 desired = aim - forward * distance + Vec3{0.f, distance * std::tan(elevation), 0.f};
+                const bool reset_camera = !low_camera_initialized || (target->flags & body_flags::teleported);
+                if (reset_camera) {
+                    low_camera_position = desired;
+                    low_camera_initialized = true;
+                } else {
+                    const float blend = 1.f - std::exp(-dt * 8.f);
+                    low_camera_position = low_camera_position + (desired - low_camera_position) * blend;
+                }
+                camera.position = low_camera_position;
+                const Vec3 look = normalize(aim - camera.position);
+                const float wanted_yaw = std::atan2(look.x, look.z);
+                const float wanted_pitch = std::asin(std::clamp(look.y, -1.f, 1.f)) + 4.f * 0.01745329252f;
+                if (reset_camera) {
+                    camera.yaw = wanted_yaw;
+                    camera.pitch = wanted_pitch;
+                } else {
+                    const float blend = 1.f - std::exp(-dt * 10.f);
+                    camera.yaw = std::remainder(camera.yaw + std::remainder(wanted_yaw - camera.yaw, 6.28318531f) * blend,
+                                                6.28318531f);
+                    camera.pitch += (wanted_pitch - camera.pitch) * blend;
+                }
+                return;
+            }
             if (wheel != 0.f) follow_distance = std::clamp(follow_distance * std::pow(0.85f, wheel), 0.5f, 200.f);
             const Vec3 p{target->position[0], target->position[1], target->position[2]};
             camera.position = p - camera.forward() * follow_distance;
@@ -377,7 +432,9 @@ struct DebugViewer::Impl {
                           has_map && params.show_map ? map_view_names[static_cast<int>(params.map_view)] : "off",
                           params.exposure, params.show_collision ? colour_names[static_cast<int>(params.colour)] : "off",
                           wire_names[static_cast<int>(params.wire)], filter_names[static_cast<int>(params.filter)],
-                          follow_id ? "follow " : "free", follow_id ? std::to_string(*follow_id).c_str() : "", camera.position.x,
+                          low_camera ? "LOW CAM " : (follow_id ? "follow " : "free"),
+                          low_camera ? std::to_string(options.skater_body_id).c_str() : (follow_id ? std::to_string(*follow_id).c_str() : ""),
+                          camera.position.x,
                           camera.position.y, camera.position.z, fps, status.empty() ? "" : " | ", status.c_str());
             window->set_title(widen(title));
         }
@@ -425,6 +482,7 @@ void DebugViewer::follow(std::optional<std::uint32_t> id) {
     impl_->follow_id = id;
     if (id) impl_->last_follow_id = id;
 }
+void DebugViewer::set_follow_speed(float speed) { impl_->follow_speed = std::max(0.f, speed); }
 std::optional<std::uint32_t> DebugViewer::followed() const { return impl_->follow_id; }
 const FreeFlyCamera& DebugViewer::camera() const { return impl_->camera; }
 void DebugViewer::set_camera(const FreeFlyCamera& c) { impl_->camera = c; }
@@ -439,3 +497,4 @@ std::uint64_t DebugViewer::presented_frames() const { return impl_->presented; }
 std::uint64_t DebugViewer::validation_messages() const { return impl_->renderer->validation_messages(); }
 
 } // namespace skate3::viewer
+

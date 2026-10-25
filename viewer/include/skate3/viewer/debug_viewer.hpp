@@ -77,6 +77,8 @@ public:
 
     // Camera: follow a published body (orbit with right-drag, wheel = distance), or free-fly.
     void follow(std::optional<std::uint32_t> stable_id);
+    // Optional speed hint used to blend the low camera between its slow and fast chase shots.
+    void set_follow_speed(float world_units_per_second);
     std::optional<std::uint32_t> followed() const;
     const render::FreeFlyCamera& camera() const;
     void set_camera(const render::FreeFlyCamera&);
@@ -84,8 +86,8 @@ public:
     // Original collision (read-only) for host-side debug queries.
     const CollisionWorld& collision() const;
 
-    // Host input. Viewer-reserved keys: WASD QE Shift Ctrl, 1-6, Z C G X R B O M V I P,
-    // [ ] F1 F2 F, Esc, mouse. Free for the host: Space, N, T, Y, U, H, J, K, L, 7-9, 0,
+    // Host input. Viewer-reserved keys: WASD QE Shift Ctrl, 1-6, Z C G X R B O M V I P L,
+    // [ ] F1 F2 F, Esc, mouse. Free for the host: Space, N, T, Y, U, H, J, K, 7-9, 0,
     // F3-F12, arrows, Enter, Tab, and letters not listed above.
     bool key_pressed(int virtual_key) const; // went down this frame
     bool key_down(int virtual_key) const;
@@ -109,3 +111,4 @@ private:
 };
 
 } // namespace skate3::viewer
+

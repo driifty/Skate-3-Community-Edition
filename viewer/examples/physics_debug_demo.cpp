@@ -49,6 +49,11 @@ float deadzone(SHORT v, SHORT dz) {
     return std::copysign(scaled, x);
 }
 
+Vec3 clamp_length(Vec3 value, float maximum) {
+    const float magnitude = length(value);
+    return magnitude > maximum && magnitude > 0.f ? value * (maximum / magnitude) : value;
+}
+
 std::array<float, 4> yaw_rotation(float yaw) {
     return {0.f, std::sin(yaw * 0.5f), 0.f, std::cos(yaw * 0.5f)};
 }
@@ -117,15 +122,18 @@ int main(int argc, char** argv) {
         Vec3 position = asset.spawn;
         Vec3 velocity{};
         Vec3 ground_normal{0.f, 1.f, 0.f};
+        Vec3 support_point{position.x, position.y - 0.88f, position.z};
         float yaw = asset.heading;
         bool grounded = false;
         bool flick_crouched = false;
+        bool push_was_down = false;
+        float push_cooldown = 0.f;
         float flick_x_at_crouch = 0.f;
         FlickTrick active_trick = FlickTrick::none;
         float trick_time = 0.f;
         std::uint64_t tick = 0;
         auto previous = std::chrono::steady_clock::now();
-        std::cout << "XInput: left stick steer | A/X push | B brake | RS down then up=ollie, up-right=kickflip, up-left=heelflip; scoop sideways then up=center=shove-it | Back reset\n"
+        std::cout << "XInput: left stick steer | tap A/X for a push stroke | B brake | RS down then flick up=ollie, up-left=kickflip, up-right=heelflip; scoop sideways then flick up=center=shove-it | Back reset\n"
                      "Flick-It board/rider poses are procedural previews; movement is not the retail solver.\n";
 
         while (viewer.frame()) {
@@ -142,6 +150,10 @@ int main(int argc, char** argv) {
             const WORD buttons = connected ? current.Gamepad.wButtons : 0;
             const float steer = connected ? deadzone(current.Gamepad.sThumbLX, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE) : 0.f;
             const bool push = connected && (buttons & (XINPUT_GAMEPAD_A | XINPUT_GAMEPAD_X));
+            const bool push_pressed = push && !push_was_down && push_cooldown <= 0.f;
+            push_was_down = push;
+            push_cooldown = std::max(0.f, push_cooldown - dt);
+            if (push_pressed) push_cooldown = 0.38f;
             const bool brake = connected && (buttons & XINPUT_GAMEPAD_B);
             const bool reset = connected && (buttons & XINPUT_GAMEPAD_BACK);
             const float flick_x = connected ? deadzone(current.Gamepad.sThumbRX, XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE) : 0.f;
@@ -159,8 +171,10 @@ int main(int argc, char** argv) {
             if (pop && grounded) {
                 if (std::abs(flick_x_at_crouch) > 0.42f && std::abs(flick_x) < 0.30f)
                     active_trick = FlickTrick::pop_shove_it;
-                else if (flick_x > 0.30f) active_trick = FlickTrick::kickflip;
-                else if (flick_x < -0.30f) active_trick = FlickTrick::heelflip;
+                // In regular stance, the stock Flick-It direction is heel-side
+                // (left) for a kickflip and toe-side (right) for a heelflip.
+                else if (flick_x < -0.30f) active_trick = FlickTrick::kickflip;
+                else if (flick_x > 0.30f) active_trick = FlickTrick::heelflip;
                 else active_trick = FlickTrick::ollie;
                 trick_time = 0.f;
                 std::cout << "TRICK " << trick_name(active_trick) << '\n';
@@ -172,61 +186,108 @@ int main(int argc, char** argv) {
                 velocity = {};
                 yaw = asset.heading;
                 grounded = false;
+                support_point = {position.x, position.y - 0.88f, position.z};
+                ground_normal = {0.f, 1.f, 0.f};
                 active_trick = FlickTrick::none;
                 trick_time = 0.f;
+                viewer.follow(skater_id);
             }
 
-            // A/X push and a down-then-up right-stick flick pops.
-            // The resulting motion remains a simple kinematic placeholder.
+            // Apply steering and drive in the supporting surface's tangent
+            // plane. Project gravity onto that plane so hills accelerate or
+            // resist the rider naturally instead of cancelling all vertical
+            // movement at the next ray hit.
             yaw -= steer * dt * (1.15f + std::min(length(velocity) * 0.12f, 1.5f));
             Vec3 forward{std::sin(yaw), 0.f, std::cos(yaw)};
-            if (push && grounded) velocity = velocity + forward * (11.f * dt);
-            if (brake) velocity = velocity * std::max(0.f, 1.f - 5.f * dt);
-            else velocity = velocity * std::max(0.f, 1.f - 0.45f * dt);
-            velocity.y -= 20.f * dt;
+            const bool was_grounded = grounded;
+            if (grounded) {
+                Vec3 tangent_forward = forward - ground_normal * dot(forward, ground_normal);
+                tangent_forward = normalize(tangent_forward);
+                // A/X are provisional push strokes, not continuous engine
+                // force. Require a fresh button press and a short stroke
+                // interval to avoid runaway prototype acceleration. This is a
+                // stability guard, not a recovered retail cap or push constant.
+                if (push_pressed) velocity = velocity + tangent_forward * 1.4f;
+                const Vec3 gravity{0.f, -20.f, 0.f};
+                velocity = velocity + (gravity - ground_normal * dot(gravity, ground_normal)) * dt;
+                velocity = velocity - ground_normal * dot(velocity, ground_normal);
+                velocity = velocity * std::exp(-(brake ? 5.f : 0.28f) * dt);
+                velocity = clamp_length(velocity, 12.f);
+            } else {
+                if (brake) velocity = velocity * std::max(0.f, 1.f - 5.f * dt);
+                velocity.y -= 20.f * dt;
+            }
             if (pop && grounded) {
-                velocity.y = 7.f;
+                velocity = velocity + ground_normal * 7.f;
                 grounded = false;
             }
             position = position + velocity * dt;
             if (active_trick != FlickTrick::none) trick_time += dt;
 
-            const auto hit = viewer.collision().debug_raycast(position + Vec3{0.f, 5.f, 0.f},
-                                                               {0.f, -1.f, 0.f}, 30.f, false);
-            if (hit && velocity.y <= 0.f && position.y <= hit->point.y + 0.88f) {
-                position.y = hit->point.y + 0.88f;
-                ground_normal = normalize(hit->normal);
-                velocity.y = 0.f;
-                grounded = true;
-                // Remove inward normal velocity and damp lateral drift against
-                // the supporting face. This is ray-based stabilization only.
-                const float vn = dot(velocity, ground_normal);
-                if (vn < 0.f) velocity = velocity - ground_normal * vn;
-                const Vec3 tangent = velocity - ground_normal * dot(velocity, ground_normal);
-                velocity = velocity - tangent * std::min(0.8f * dt, 1.f);
-                if (active_trick != FlickTrick::none && trick_time > 0.18f) active_trick = FlickTrick::none;
+            // Probe the board centre and both wheel contact points. A single
+            // centre ray lets the rider sink/tilt through banked collision.
+            const auto support_ray = [&](Vec3 offset) -> std::optional<RayHit> {
+                const Vec3 origin = position + offset + Vec3{0.f, 5.f, 0.f};
+                auto hit = viewer.collision().debug_raycast(origin, {0.f, -1.f, 0.f}, 30.f, false);
+                if (hit && hit->normal.y < 0.f) hit->normal = hit->normal * -1.f;
+                if (hit && hit->normal.y < 0.15f) return {};
+                return hit;
+            };
+            const Vec3 wheel_offset = forward * 0.34f;
+            const std::array<std::optional<RayHit>, 3> supports{
+                support_ray({}), support_ray(wheel_offset), support_ray(wheel_offset * -1.f)};
+            Vec3 next_support{}, next_normal{};
+            unsigned support_count = 0;
+            for (const auto& hit : supports) {
+                if (!hit) continue;
+                next_support = next_support + hit->point;
+                next_normal = next_normal + hit->normal;
+                ++support_count;
+            }
+            if (support_count) {
+                next_support = next_support * (1.f / static_cast<float>(support_count));
+                next_normal = normalize(next_normal);
+                if (length(next_normal) < 0.001f) next_normal = {0.f, 1.f, 0.f};
+                const float separation = dot(position - next_support, next_normal);
+                const float normal_speed = dot(velocity, next_normal);
+                const bool touching = separation <= 0.96f && separation >= -0.20f;
+                const bool can_land = normal_speed <= 0.f && touching;
+                if (!pop && touching && (was_grounded || can_land)) {
+                    support_point = next_support;
+                    ground_normal = next_normal;
+                    position = support_point + ground_normal * 0.88f;
+                    if (normal_speed < 0.f) velocity = velocity - ground_normal * normal_speed;
+                    velocity = velocity - ground_normal * dot(velocity, ground_normal);
+                    grounded = true;
+                    if (active_trick != FlickTrick::none && trick_time > 0.18f) active_trick = FlickTrick::none;
+                } else grounded = false;
             } else grounded = false;
 
             TransformSnapshot snapshot;
             snapshot.sim_tick = ++tick;
             BodyTransform skater{};
             skater.stable_id = skater_id;
-            skater.position[0] = position.x;
-            skater.position[1] = position.y - (options.skater_model ? 0.88f : 0.f);
-            skater.position[2] = position.z;
+            if (reset) skater.flags |= body_flags::teleported;
+            const Vec3 actor_origin = grounded ? support_point : position - Vec3{0.f, 0.88f, 0.f};
+            skater.position[0] = actor_origin.x;
+            skater.position[1] = actor_origin.y;
+            skater.position[2] = actor_origin.z;
             const float lean = -steer * 0.18f;
             const float tuck = flick_crouched ? 0.28f : (!grounded ? 0.18f : 0.f);
-            const auto skater_q = multiply_quaternions(yaw_rotation(yaw),
+            const auto skater_base = quaternion_from_up_forward(grounded ? ground_normal : Vec3{0.f,1.f,0.f}, forward);
+            const auto skater_q = multiply_quaternions(skater_base,
                 multiply_quaternions(axis_rotation({0.f, 0.f, 1.f}, lean), axis_rotation({1.f, 0.f, 0.f}, tuck)));
             std::copy(skater_q.begin(), skater_q.end(), skater.rotation);
-            skater.position[1] -= flick_crouched ? 0.12f : 0.f;
+            if (flick_crouched) skater.position[1] -= 0.12f;
             snapshot.bodies.push_back(skater);
 
             BodyTransform board{};
             board.stable_id = board_id;
-            board.position[0] = position.x;
-            board.position[1] = position.y - 0.88f;
-            board.position[2] = position.z;
+            if (reset) board.flags |= body_flags::teleported;
+            const Vec3 board_origin = grounded ? support_point : position - Vec3{0.f, 0.88f, 0.f};
+            board.position[0] = board_origin.x;
+            board.position[1] = board_origin.y;
+            board.position[2] = board_origin.z;
             auto board_q = quaternion_from_up_forward(grounded ? ground_normal : Vec3{0.f,1.f,0.f}, forward);
             if (active_trick != FlickTrick::none && !grounded) {
                 const float blend = std::clamp(trick_time / 0.52f, 0.f, 1.f);
@@ -244,6 +305,7 @@ int main(int argc, char** argv) {
             std::copy(board_q.begin(), board_q.end(), board.rotation);
             snapshot.bodies.push_back(board);
             viewer.publish(snapshot);
+            viewer.set_follow_speed(length(velocity));
 
             char status[192];
             std::snprintf(status, sizeof status, "%s | %s | speed %.1f | %s",
@@ -257,3 +319,4 @@ int main(int argc, char** argv) {
         return 1;
     }
 }
+
