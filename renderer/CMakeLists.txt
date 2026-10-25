@@ -40,3 +40,15 @@ add_dependencies(skate3_renderer skate3_renderer_shaders)
 target_include_directories(skate3_renderer PRIVATE "${SKATE3_SHADER_OUT}")
 target_link_libraries(skate3_renderer PUBLIC skate3_render_scene Vulkan::Vulkan)
 target_compile_definitions(skate3_renderer PRIVATE VK_USE_PLATFORM_WIN32_KHR WIN32_LEAN_AND_MEAN NOMINMAX)
+
+# Vendored ReXGlue/Xenia Xenos -> SPIR-V shader translator (BSD-3) and the offline
+# translation tool for the user's own shaders_final.big. Output never goes in the repo.
+add_subdirectory(third_party/rexglue_shader)
+add_executable(skate3_xenos_translate tools/xenos_translate.cpp)
+target_link_libraries(skate3_xenos_translate PRIVATE skate3_assets skate3_xenos_translator)
+get_filename_component(SKATE3_TRANSLATE_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
+target_compile_definitions(skate3_xenos_translate PRIVATE
+  SKATE3_REPO_ROOT="${SKATE3_TRANSLATE_REPO_ROOT}")
+if(MSVC)
+  target_compile_options(skate3_xenos_translate PRIVATE /W4 /permissive- /utf-8)
+endif()
