@@ -1,0 +1,10 @@
+{
+  "cases": 1024,
+  "exact_cases": 1024,
+  "words": 131072,
+  "xyz_mismatches": 0,
+  "w_lane_mismatches": 0,
+  "zero_sign_mismatches": 0,
+  "cpp_sha256": "0148ea476a726907a0328a9c8d16c76e667565195067d971583de30b28cb02aa",
+  "rust_sha256": "0148ea476a726907a0328a9c8d16c76e667565195067d971583de30b28cb02aa"
+}
