@@ -44,7 +44,11 @@ void main() {
     float exposure = uintBitsToFloat(pc.extra.y);
     if (m.y == 0u) lightmap = vec3(1.0 / max(exposure, 1e-3)); // no lightmap: show albedo as-is
     bool has_decal = m2.x != 0u;
-    vec3 base = has_decal ? mix(albedo.rgb, decal.rgb, decal.a) : albedo.rgb;
+    // RECOVERED from the original decalenvironment_defaultPS (translated disassembly):
+    // base = lerp(diffuse.rgb^2, decal.rgb^2, decal.a), i.e. the blend happens in
+    // squared ("linear") space with the decal's own alpha. The rest of this shader is
+    // still the basic stand-in, so convert back with sqrt for the gamma-space product below.
+    vec3 base = has_decal ? sqrt(mix(albedo.rgb * albedo.rgb, decal.rgb * decal.rgb, decal.a)) : albedo.rgb;
     vec3 colour;
     if (pc.mode.x == VIEW_ALBEDO) colour = albedo.rgb;
     else if (pc.mode.x == VIEW_LIGHTMAP) colour = m.y != 0u ? lightmap : vec3(1.0, 0.0, 1.0);
