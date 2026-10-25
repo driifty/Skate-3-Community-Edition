@@ -29,7 +29,7 @@ Every disagreement falls into a known class:
 | Face clamp | `82ACC298` (89) | **Reviewed.** **Fixed:** the edge-plane gate is `fcmpu` (82ACC328) |
 | Segment clip | `82ACC400` (123) | **Reviewed.** **Fixed:** every compare is now `fcmpu` with native polarity. An unordered `|den|` counts as parallel (`bge`); a NaN position is stored into t1 when `den <= 0` (`bge` skip); t0/t1 are not NaN-quieted, since `lfs`/`stfs` don't quiet |
 | Segment/face | `82ACC5F0` (270) | **Reviewed.** **Fixed:** the exterior span is FPU `fsubs` plus `fcmpu` (82ACC774..C784). Max-region tag mask, prism +512 override (threshold `821BA88C` = 0x00800000) and the single-point path match |
-| Segment/segment | `82ACBAD0` (420) | Rust agreement only |
+| Segment/segment | `82ACBAD0` (420) | **Reviewed.** Perpendicular gate (82ACBB30) is `fcmpu`. Clamp `along` to 0 unless `along >= 0` (`bge`), so **NaN becomes 0**. The parallel path (axis choice, `vsel` min/max, anchors, twice-refined `vrefp` distance, line projection) matches. **Fixed:** endpoint choices at 82ACC044..C110 now use `fcmpu` with native polarity (left: A `a0>a1`, B `!(b0>=b1)`; right: A `!(a0>=a1)`, B `b0>b1`) |
 | Face/face, specialized quad paths | `82ACCA28` (305), `82ACCEF0` (570), `82ACD7D8` (621) | Rust agreement only |
 
 The capsule callbacks are documented separately in CAPSULE_CALLBACKS.md.
@@ -50,7 +50,18 @@ generated without libm.
 | Coverage | Manifolds of 0–7 points. Counts 2–7 occur for triangle and box, so the segment/face and face/face paths run |
 
 The review fixes change only NaN/denormal behaviour, which this corpus never
-produces, so both output hashes are unchanged and no test exercises them yet.
+produces, so both output hashes are unchanged. Targeted tests
+(`native_compare_fixes` in `tests/world_query_tests.cpp`) lock two of them:
+
+- the segment/segment endpoint polarity, where NaN segments move A's tag to −1
+  and B's to +1;
+- the triangle/box `vmulfp` normal, where a denormal lane is flushed under FTZ
+  and kept under the Rust policy.
+
+Both tests were mutation-checked: each fails when the old C++ is restored. The
+clip, clamp, span and box-feature compare fixes have no targeted test yet,
+because a NaN reaching them also turns every output word NaN, which hides the
+branch.
 
 Agreement with Rust does not verify against TU3. Rust and the C++ may share a
 port error in the kernels marked "Rust agreement only", and the review above

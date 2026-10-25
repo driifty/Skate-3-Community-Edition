@@ -72,7 +72,7 @@ struct K {
     // 82ACBAD0.
     std::uint32_t segments(FeaturePrism& out,MaximumFeature& a,MaximumFeature& b,V n)const{
         const auto ad=edge(a,0),bd=edge(b,0),ap=vertex(a,0),bp=vertex(b,0),perp=o.cross(ad,bd);
-        if(o.gt(o.dot(perp,perp),0x34000000)){const auto p=o.cross(norm(perp),bd);auto along=div(o.dot(o.vsub(bp,ap),p),o.dot(ad,p));if(o.gt(0,along))along=0;if(o.all_gt(splat(along),length(a,0)))along=length(a,0)[0];
+        if(f(o.dot(perp,perp))>f(0x34000000)){const auto p=o.cross(norm(perp),bd);auto along=div(o.dot(o.vsub(bp,ap),p),o.dot(ad,p));if(!(f(along)>=0.f))along=0; /* fcmpu ble 82ACBB30; bge 82ACBBD0: NaN -> 0 */if(o.all_gt(splat(along),length(a,0)))along=length(a,0)[0];
             out.words[132]=1;auto point=madd(ad,along,ap);b.words[0]=b.words[0]-closest(b,0,point)+2;store(out.words,64,point);a.words[0]=a.words[0]-closest(a,0,point)+2;store(out.words,0,point);return 1;}
         const auto axis=f(abs(o.dot(n,ad)))<f(abs(o.dot(n,bd)))?ad:bd;
         const auto ae=o.vmadd(ad,length(a,0),ap),be=o.vmadd(bd,length(b,0),bp);
@@ -81,7 +81,10 @@ struct K {
         const auto low=o.gt(amin,bmin)?amin:bmin,high=o.gt(bmax,amax)?amax:bmax;
         if(o.gt(high,low)){const auto an=norm(o.cross(o.cross(n,ad),ad)),bn=norm(o.cross(o.cross(n,bd),bd));
             for(unsigned i=0;i<2;++i){const auto anchor=o.scaled(axis,i?high:low);for(unsigned side=0;side<2;++side){const auto org=side?bp:ap,dir=side?bd:ad,p=side?bn:an;const auto distance=o.mul(o.reciprocal2(o.dot(n,p)),o.dot(o.vsub(org,anchor),p));auto point=madd(n,distance,anchor);point=madd(dir,o.dot(o.vsub(point,org),dir),org);store(out.words,side*64+4*i,point);}}out.words[132]=2;}
-        else {out.words[132]=1;const bool left=o.gt(bmin,amin);store(out.words,0,endpoint(a,left?o.gt(a0,a1):o.gt(a1,a0)));store(out.words,64,endpoint(b,left?o.gt(b1,b0):o.gt(b0,b1)));}return 1;
+        else {out.words[132]=1;const bool left=o.gt(bmin,amin);
+            // 82ACC044..C110: fcmpu with mixed polarity; true selects the segment origin.
+            const float fa0=f(a0),fa1=f(a1),fb0=f(b0),fb1=f(b1);
+            store(out.words,0,endpoint(a,left?fa0>fa1:!(fa0>=fa1)));store(out.words,64,endpoint(b,left?!(fb0>=fb1):fb0>fb1));}return 1;
     }
     // 82ACCA28.
     unsigned corner_edge(FeaturePrism& out,MaximumFeature& a,MaximumFeature& b,unsigned corner,unsigned index,bool first)const{

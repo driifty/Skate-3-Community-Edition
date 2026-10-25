@@ -184,6 +184,49 @@ void axes(QueryOps q) {
     }
 }
 
+// Native FPU compare / vmulfp details found by listing review (WORLD_KERNELS.md).
+// Each case is built so the native choice changes an observable output word.
+void native_compare_fixes(QueryOps reference, QueryOps rust) {
+    {   // 82ACBAD0 parallel single-point path, right branch: A picks its origin
+        // when !(a0 >= a1) (fcmpu; bge). NaN dots therefore select the origin
+        // (tag - 1); a vector `a1 > a0` test would pick the far end (tag + 1).
+        MaximumFeature a, b; FeaturePrism prism;
+        const auto segment = [](MaximumFeature& m, const VectorWords& origin) {
+            m.words[0] = 10; m.words[140] = 1;
+            const VectorWords record[4] = {origin, vec(1, 0, 0), {}, vec(1, 1, 1, 1)};
+            for (unsigned k = 0; k < 4; ++k) for (unsigned i = 0; i < 4; ++i) m.words[4 + 4 * k + i] = record[k][i];
+        };
+        const float nan = f(0x7FC00000);
+        segment(a, point(nan, 0, 0)); segment(b, point(nan, 0, 0));
+        for (const auto q : {reference, rust}) {
+            auto fa = a, fb = b;
+            require(find_feature_intersection_prism(prism, fa, fb, vec(0, 1, 0), q) == 1 && prism.count() == 1,
+                    "Parallel NaN segments take the single-point path");
+            require(fa.tag() == 9 && fb.tag() == 11, "82ACC044..C110 polarity: A origin (tag-1), B end (tag+1)");
+        }
+    }
+    {   // 82ACFE60: triangle/box normal is axis * (+1.0) through vmulfp. A
+        // denormal lane flushes under the FTZ reference policy and survives
+        // under the Rust policy; a sign-bit flip would keep it in both.
+        GpInstance tri, box;
+        const auto put4 = [](GpInstance& gp, unsigned word, const VectorWords& v) { for (unsigned i = 0; i < 4; ++i) gp.words[word + i] = v[i]; };
+        const std::uint32_t denormal = 0x00000123;
+        put4(tri, 0, point(0, 0, 0)); put4(tri, 4, {denormal, u(1.f), 0, 0});
+        put4(tri, 8, point(0, 0, 4)); put4(tri, 12, point(4, 0, 0));
+        put4(tri, 16, vec(1, 0, 0)); put4(tri, 20, vec(-0.70710678f, 0, 0.70710678f)); put4(tri, 24, vec(0, 0, -1));
+        tri.words[35] = 0x01030000; tri.words[36] = 3;
+        put4(box, 0, point(0, 5, 0));
+        for (unsigned i = 0; i < 3; ++i) {
+            VectorWords axis{}; axis[i] = u(1.f);
+            put4(box, 4 + 4 * i, axis); put4(box, 16 + 4 * i, axis); box.words[28 + i] = u(0.5f);
+        }
+        box.words[35] = 0x03030000; box.words[36] = 4;
+        const auto r = pair_separating_direction(tri, box, reference), s = pair_separating_direction(tri, box, rust);
+        require(r.selected == 0 && !r.flipped && s.selected == 0 && !s.flipped, "Triangle normal selected, not flipped");
+        require(r.normal[0] == 0 && s.normal[0] == denormal, "vmulfp by +1.0 flushes the denormal lane only under FTZ");
+    }
+}
+
 void kernels(QueryOps q) {
     const auto tri = world_triangle(floor_triangle(), q);
     {   const auto i = project_gp(tri, vec(1, 0, 0), true, q);
@@ -483,6 +526,7 @@ int main(int argc, char** argv) {
         analytic_queries(reference); analytic_queries(rust);
         axes(reference); axes(rust);
         kernels(reference); kernels(rust);
+        native_compare_fixes(reference, rust);
         capsule_callbacks(reference);capsule_callbacks(rust);
         const auto corpus = synthetic_corpus();
         require(evaluate(corpus, reference) == evaluate(corpus, reference), "Evaluation is deterministic");
