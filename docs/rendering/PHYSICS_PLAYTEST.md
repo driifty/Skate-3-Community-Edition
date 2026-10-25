@@ -2,9 +2,7 @@
 
 Build `skate3_physics_debug_demo` from the renderer worktree, then run the
 launcher. It prefers `private\University.skate`, then searches the local
-Skate3Rust installation for `University.skate`. If the local
-`F:\downloads\skater project.glb` exists, the launcher converts it once to an
-ignored bundle in `private/` and loads the static skater mesh:
+Skate3Rust installation for `University.skate`:
 
 ```powershell
 .\PLAY_PHYSICS.ps1
@@ -13,25 +11,31 @@ ignored bundle in `private/` and loads the static skater mesh:
 To choose another map, pass its path: `.\PLAY_PHYSICS.ps1 -MapPath <path>`.
 
 Pass a `.skate` package instead to see its visual map as well as its embedded
-collision. Keep map and generated skater bundle in ignored `private/`; they are
-not part of the source tree. The character mesh follows the skater body root
-without animation. The board remains a box proxy.
+collision. The default run uses the collision viewer and proxy bodies; it does
+not load a personal skater model. An explicit `-SkaterModel` path can still be
+used for asset-development checks. The retail default CAS model and its rig are
+being integrated from the game's own assets.
 
 | Input | Action |
 | --- | --- |
-| Left stick up/down | Accelerate forward/reverse |
-| Left stick left/right | Steer |
-| A | Jump when grounded |
-| X | Brake |
-| B | Reset to the map spawn |
-| Right stick | Orbit/follow camera |
+| Left stick left/right | Steer (prototype) |
+| Left stick up/down | Crouch/pump is not simulated yet |
+| A / X | Push (prototype acceleration) |
+| Right stick down then up | Pop (prototype jump) |
+| B | Brake (prototype action) |
+| Y | Mount/dismount is not implemented yet |
+| Back | Reset to the map spawn (debug action) |
+| LT / RT | Grab inputs reserved; no animation yet |
+| Mouse camera controls | Orbit/follow camera |
 
 This is a first movement playtest, not a Skate 3 physics port. Its controller
-uses a hand-written acceleration model, gravity, and a downward collision
+uses a hand-written push acceleration model, gravity, and a downward collision
 raycast to stabilize the character above the nearest surface. It does not have
 rigid-body integration, wheel contacts, friction impulses, board/skater joint
-constraints, character animation, tricks, or retail collision response. Use it
-to exercise input, camera, map loading, and early movement feel while native
-physics work continues. The next step toward a real physics test is replacing
-the kinematic update with an integrated body/contact solver and replacing the
-board proxy with the selected CAS assembly.
+constraints, character animation, trick recognition, or retail collision
+response. The XInput mapping is being brought into line with Skate's standard
+layout, but the input-to-gameplay path is still a prototype. The local retail
+male animation database contains a `CAS_STAND` clip (30 frames, 131 bones);
+the clip, CAS skeleton and stock model still need to be connected in the
+renderer. The next step is integrating the retail CAS rig and skinning path,
+then replacing the kinematic update with the native body/contact solver.

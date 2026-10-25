@@ -68,12 +68,10 @@ not touched by anything here.
    or Skate 1 code is used.
 3. Lighting/material reproduction needs independent analysis of the user's
    own TU3 shaders. No visual parity is claimed.
-4. A local static CAS preview uploads and follows the skater body snapshot;
-   runtime skinning and board asset loading remain. See
-   [SKATER_ASSETS.md](SKATER_ASSETS.md). Native gameplay/controller work remains
-   in the separate physics workstream. An XInput kinematic prototype is
-   available for early movement feel and map collision-query playtesting; it is
-   not a rigid-body solver.
+4. The viewer can inspect local character assets, and the XInput kinematic
+   prototype supports early movement experiments. The default play launcher
+   uses proxy bodies while stock CAS assembly, animation and native gameplay
+   controls are integrated; see [SKATER_ASSETS.md](SKATER_ASSETS.md).
 
 ## Dependencies
 

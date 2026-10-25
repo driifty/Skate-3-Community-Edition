@@ -84,10 +84,10 @@ int main(int argc, char** argv) {
         Vec3 ground_normal{0.f, 1.f, 0.f};
         float yaw = asset.heading;
         bool grounded = false;
-        bool previous_jump = false;
+        bool flick_crouched = false;
         std::uint64_t tick = 0;
         auto previous = std::chrono::steady_clock::now();
-        std::cout << "XInput controls: left stick steer/push | A jump | X brake | B reset | right stick camera\n"
+        std::cout << "XInput controls: left stick steer | A/X push | right-stick down/up flick pop | B brake | Back reset\n"
                      "Prototype movement uses collision ray support and is not the retail solver.\n";
 
         while (viewer.frame()) {
@@ -103,17 +103,13 @@ int main(int argc, char** argv) {
             }
             const WORD buttons = connected ? current.Gamepad.wButtons : 0;
             const float steer = connected ? deadzone(current.Gamepad.sThumbLX, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE) : 0.f;
-            const float push = connected ? deadzone(current.Gamepad.sThumbLY, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE) : 0.f;
-            const bool jump = connected && (buttons & XINPUT_GAMEPAD_A);
-            const bool brake = connected && (buttons & XINPUT_GAMEPAD_X);
-            const bool reset = connected && (buttons & XINPUT_GAMEPAD_B);
-            if (connected) {
-                auto camera = viewer.camera();
-                const float look_x = deadzone(current.Gamepad.sThumbRX, XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE);
-                const float look_y = deadzone(current.Gamepad.sThumbRY, XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE);
-                camera.rotate(look_x * dt * 2.f, -look_y * dt * 2.f);
-                viewer.set_camera(camera);
-            }
+            const bool push = connected && (buttons & (XINPUT_GAMEPAD_A | XINPUT_GAMEPAD_X));
+            const bool brake = connected && (buttons & XINPUT_GAMEPAD_B);
+            const bool reset = connected && (buttons & XINPUT_GAMEPAD_BACK);
+            const float flick_y = connected ? deadzone(current.Gamepad.sThumbRY, XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE) : 0.f;
+            if (flick_y < -0.65f) flick_crouched = true;
+            const bool pop = flick_crouched && flick_y > 0.72f;
+            if (pop || !connected) flick_crouched = false;
 
             if (reset) {
                 position = asset.spawn;
@@ -122,19 +118,18 @@ int main(int argc, char** argv) {
                 grounded = false;
             }
 
-            // A modest prototype controller: throttle acceleration and steering
-            // respond to stick deflection. This is intentionally not a retail model.
+            // A/X push and a down-then-up right-stick flick pops.
+            // The resulting motion remains a simple kinematic placeholder.
             yaw -= steer * dt * (1.15f + std::min(length(velocity) * 0.12f, 1.5f));
             Vec3 forward{std::sin(yaw), 0.f, std::cos(yaw)};
-            velocity = velocity + forward * (push * 11.f * dt);
+            if (push && grounded) velocity = velocity + forward * (11.f * dt);
             if (brake) velocity = velocity * std::max(0.f, 1.f - 5.f * dt);
             else velocity = velocity * std::max(0.f, 1.f - 0.45f * dt);
             velocity.y -= 20.f * dt;
-            if (jump && !previous_jump && grounded) {
+            if (pop && grounded) {
                 velocity.y = 7.f;
                 grounded = false;
             }
-            previous_jump = jump;
             position = position + velocity * dt;
 
             const auto hit = viewer.collision().debug_raycast(position + Vec3{0.f, 5.f, 0.f},
@@ -174,7 +169,7 @@ int main(int argc, char** argv) {
             viewer.publish(snapshot);
 
             char status[192];
-            std::snprintf(status, sizeof status, "%s | speed %.1f | %s | A jump X brake B reset",
+            std::snprintf(status, sizeof status, "%s | speed %.1f | %s | A/X push, right-stick flick pop",
                           grounded ? "grounded" : "airborne", length(velocity),
                           controller_connected ? "XInput connected" : "XInput disconnected");
             viewer.set_status(status);
