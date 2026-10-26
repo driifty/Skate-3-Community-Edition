@@ -37,6 +37,18 @@ private listing and image under `research/private/tu3`.
 - **Caller saves:** stores of a caller's undefined GPR or VMX register to the
   stack, and their reloads, are recorded as saves, not data. An outer `blr`
   returns, and `mtlr` is ignored.
+- **Host helpers:** `host_calls` kind `graph` maps PointGraph `82481E10`, and
+  kind `part_basis` maps `82AE0A40` to `Machine::part_basis`. That routine
+  selects its rows through runtime-chosen pointers, so it is hand-ported and
+  reviewed instead. Both helpers need static pointers in r3/r4. The VMX
+  registers v0..v63 count as clobbered after the call.
+- **Non-null assumptions:** a `cmplwi cr6,rX,0` on a loaded pointer is refused
+  unless its region is listed in `assume_nonnull`, with a reason. The listed
+  compare is emitted as a non-null runtime result, marked `ASSUMED`. Both paths
+  are still transcribed. This is used for `82BD4318`'s part, body and inertia
+  pointers.
+- **Dot4:** `vmsum4fp128` calls `Machine::dot4`. That needs an explicit
+  `dot4_policy`; it is never defaulted.
 - **Other:** `stb` stores a byte, and absolute `lfs`/`lvlx` constants come from
   `.rdata` or from configured CRT globals.
 

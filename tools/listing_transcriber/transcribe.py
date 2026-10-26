@@ -21,14 +21,14 @@ from pathlib import Path
 
 VEC_ALIAS = {
     'vaddfp': 'add', 'vsubfp': 'sub', 'vmulfp': 'mul', 'vmaddfp': 'madd', 'vmaddcfp': 'madd',
-    'vnmsubfp': 'nmsub', 'vmsum3fp': 'dot3', 'vmaxfp': 'max', 'vminfp': 'min', 'vrefp': 'refp',
+    'vnmsubfp': 'nmsub', 'vmsum3fp': 'dot3', 'vmsum4fp': 'dot4', 'vmaxfp': 'max', 'vminfp': 'min', 'vrefp': 'refp',
     'vrsqrtefp': 'rsqrte', 'vor': 'bor', 'vxor': 'bxor', 'vand': 'band', 'vnor': 'bnor', 'vslw': 'slw',
     'vmrghw': 'mrghw', 'vmrglw': 'mrglw', 'vcmpeqfp': 'cmpeqfp', 'vcmpgtfp': 'cmpgtfp',
     'vcmpgefp': 'cmpgefp', 'vcmpequw': 'cmpequw', 'vsel': 'sel', 'vperm': 'perm', 'vsldoi': 'sldoi',
     'vspltw': 'spltw', 'vspltisw': 'spltisw', 'vspltisb': 'spltisb', 'vcsxwfp': 'csxwfp',
     'vpermwi': 'permwi', 'vrlimi': 'rlimi', 'vandc': 'bandc', 'lvx': 'lvx', 'stvx': 'stvx', 'lvlx': 'lvlx',
 }
-BINARY = {'add', 'sub', 'mul', 'max', 'min', 'bor', 'bxor', 'band', 'bandc', 'bnor', 'slw', 'mrghw', 'mrglw', 'dot3',
+BINARY = {'add', 'sub', 'mul', 'max', 'min', 'bor', 'bxor', 'band', 'bandc', 'bnor', 'slw', 'mrghw', 'mrglw', 'dot3', 'dot4',
           'cmpeqfp', 'cmpgtfp', 'cmpgefp', 'cmpequw'}
 TERNARY = {'madd', 'nmsub', 'sel', 'perm'}
 UNARY = {'refp', 'rsqrte'}
@@ -235,6 +235,19 @@ class Gen:
                 for reg in self.skip_calls[t]:
                     g.pop(int(reg[1:]), None)   # clobbered: later reads must redefine
                 self.emit('/* register save/restore helper (no data effect) */', text); return True
+            if t in self.host_calls and self.host_calls[t] == 'part_basis':
+                # 82AE0A40 (out r3, in r4): reviewed host helper Machine::part_basis.
+                dst, src = self.gpr(st, 3), self.gpr(st, 4)
+                if dst[0] != 'ptr' or src[0] != 'ptr':
+                    raise Refuse('part_basis needs static pointers')
+                eo, oo = self.region_expr(dst, 64); ei, oi = self.region_expr(src, 64)
+                self.emit('m.part_basis(%s, %d, %s, %d);' % (eo, oo, ei, oi), text + ' ; host 82AE0A40')
+                if dst[1] == 'stack':
+                    self.clear_slots(st, dst, 64)
+                for n in (3, 4, 5, 6, 7, 8, 9, 10, 11, 12):
+                    g.pop(n, None)
+                st['vdef'] -= set(range(64))   # callee writes v0..v63
+                return True
             if t in self.host_calls:
                 if self.host_calls[t] != 'graph':
                     raise Refuse('Unknown host call kind')
@@ -293,10 +306,18 @@ class Gen:
                 raise Refuse('Only CR6 field reads are modelled')
             g[int(ops[0][1:])] = ('val',); self.emit('r[%s] = m.cr6_field();' % ops[0][1:], text); return True
         if m in ('cmpwi', 'cmplwi'):
-            self.need_val(st, ops[1])
+            v = self.gpr(st, int(ops[1][1:]))
+            if v[0] != 'ptr':
+                self.need_val(st, ops[1])
             fn = 'compare_signed' if m == 'cmpwi' else 'compare_unsigned'
             if ops[0] != 'cr6':
                 raise Refuse('Only cr6 compares are modelled')
+            if v[0] == 'ptr':
+                # Configured assumption, never inferred: this loaded pointer is non-null.
+                if m != 'cmplwi' or int(ops[2], 0) != 0 or v[1] not in self.cfg.get('assume_nonnull', {}):
+                    raise Refuse('Pointer compare without a configured non-null assumption: ' + ops[1])
+                self.emit('m.cr6 = compare_unsigned(1u, 0); /* ASSUMED non-null %s: %s */' % (v[1], self.cfg['assume_nonnull'][v[1]]), text)
+                return True
             self.emit('m.cr6 = %s(r[%s], %s);' % (fn, ops[1][1:], int(ops[2], 0)), text); return True
         if m == 'li':
             d = int(ops[0][1:]); k = int(ops[1], 0)

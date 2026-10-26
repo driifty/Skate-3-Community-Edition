@@ -12,6 +12,11 @@ struct BoardSettings {
     float angular_displacement{},angular_damping{},angular_strength{};
     ContactMaterialWords wheel_material{},truck_material{};
 };
+// 82AE7228 forward moments for sphere (type 1) and capsule (type 2): native
+// radius floors; moments are per unit mass (x, y, z = axis), volume for the
+// 82AE7770 mass fallback.
+struct PrimitiveMoments { std::array<std::uint32_t,3> moments{}; std::uint32_t volume{}; };
+PrimitiveMoments sphere_capsule_moments(std::uint32_t radius,std::uint32_t half_length,bool capsule,QueryOps);
 struct BoardRecordOps {
     QueryOps query;
     std::uint32_t (*dot4)(const VectorWords&,const VectorWords&);

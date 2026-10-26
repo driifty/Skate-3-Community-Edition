@@ -71,6 +71,7 @@ struct Machine {
     std::array<std::uint32_t, 256> stack{}; // 1 KiB; r1 at entry is byte 512
     Cr cr6{};
     std::uint32_t ctr{};
+    std::uint32_t (*dot4_policy)(const V&, const V&) = nullptr;
 
     template<class F> static V lanes(F fn) { V out; for (unsigned i = 0; i < 4; ++i) out[i] = fn(i); return out; }
     V add(const V& a, const V& b) const { return lanes([&](unsigned i) { return w32(o.feature.vector.add(f32(a[i]), f32(b[i]))); }); }
@@ -85,6 +86,10 @@ struct Machine {
         return lanes([&](unsigned i) { return w32(o.feature.negative_multiply_subtract(f32(a[i]), f32(b[i]), f32(c[i]))); });
     }
     V dot3(const V& a, const V& b) const { const auto d = o.feature.dot3(a, b); return {d, d, d, d}; }
+    V dot4(const V& a, const V& b) const { // vmsum4fp128: explicit policy, never defaulted
+        if (!dot4_policy) throw std::invalid_argument("vmsum4fp needs an explicit dot4 policy");
+        const auto d = dot4_policy(a, b); return {d, d, d, d};
+    }
     V max(const V& a, const V& b) const { return lanes([&](unsigned i) { return o.vector_max(a[i], b[i]); }); }
     V min(const V& a, const V& b) const { return lanes([&](unsigned i) { return o.vector_min(a[i], b[i]); }); }
     V refp(const V& a) const { return lanes([&](unsigned i) { return o.feature.reciprocal_estimate(a[i]); }); }
@@ -163,6 +168,51 @@ struct Machine {
         const std::uint32_t offset = fsubs(x, X(i - 1));
         const std::uint32_t slope = fdivs(fsubs(Y(i), Y(i - 1)), width);
         return fmadds(slope, offset, Y(i - 1));
+    }
+    // TU3 82AE0A40 (host-coded, instruction-reviewed: the transcriber cannot
+    // model its runtime-selected row pointers). Input rows 0..2 normalized by
+    // vrsqrtefp + two refinements; magnitudes sq*rsqrt with sq==0 -> 0 gate
+    // (82AE0BC8..0BE0); the first non-positive magnitude or the least-parallel
+    // pair picks (u, v, w); w = |u x v|, v = |w x u|. Translation copied.
+    V rsqrt2(const V& x) const {
+        const V one = csxwfp(spltisw(1), 0), half = csxwfp(spltisw(1), 1);
+        V e = rsqrte(x);
+        for (unsigned i = 0; i < 2; ++i) e = madd(mul(e, half), nmsub(x, mul(e, e), one), e);
+        return e;
+    }
+    V cross_normalized(const V& a, const V& b) const { // 82AE0CDC..0D44 / 0D48..0D88
+        const V t = nmsub(permwi(a, 99), b, mul(a, permwi(b, 99)));
+        const V c = permwi(t, 99);
+        return mul(c, rsqrt2(dot3(c, c)));
+    }
+    template<std::size_t NO, std::size_t NI>
+    void part_basis(std::array<std::uint32_t, NO>& out, int out_byte, const std::array<std::uint32_t, NI>& in, int in_byte) const {
+        const V zero = spltisw(0);
+        std::array<V, 3> row{}, n{};
+        std::array<std::uint32_t, 3> magnitude{};
+        for (unsigned k = 0; k < 3; ++k) {
+            row[k] = ldv(in, in_byte + 16 * static_cast<int>(k));
+            const V sq = dot3(row[k], row[k]), e = rsqrt2(sq);
+            n[k] = mul(row[k], e);
+            magnitude[k] = sel(mul(sq, e), zero, cmpeqfp(zero, sq))[0];
+        }
+        const auto positive = [&](std::uint32_t x) { return o.feature.greater(f32(x), 0.f); };
+        const auto gt = [&](std::uint32_t a, std::uint32_t b) { return o.feature.greater(f32(a), f32(b)); };
+        const auto abs = [](std::uint32_t x) { return x & 0x7FFFFFFFu; };
+        unsigned pu = 0, pv = 1, pw = 2;                                // 82AE0C98
+        const auto gate_a = [&] { pu = 1; pv = 2; pw = 0; };            // 82AE0CD0
+        const auto gate_b = [&] { pu = 2; pv = 0; pw = 1; };            // 82AE0CC0
+        if (!positive(magnitude[0])) gate_a();
+        else if (!positive(magnitude[1])) gate_b();
+        else if (positive(magnitude[2])) {
+            const auto ca = abs(dot3(n[2], n[0])[0]), bc = abs(dot3(n[1], n[2])[0]), ab = abs(dot3(n[0], n[1])[0]);
+            if (gt(ca, bc)) { if (gt(ab, bc)) gate_a(); }
+            else if (gt(ab, ca)) gate_b();
+        }
+        stv(out, out_byte + 48, ldv(in, in_byte + 48));
+        n[pw] = cross_normalized(n[pu], n[pv]);
+        n[pv] = cross_normalized(n[pw], n[pu]);
+        for (unsigned k = 0; k < 3; ++k) stv(out, out_byte + 16 * static_cast<int>(k), n[k]);
     }
     std::uint32_t cr6_field() const { // mfocrf FXM=0x02: CR6 in big-endian bits 24..27
         return (cr6.lt ? 0x80u : 0u) | (cr6.gt ? 0x40u : 0u) | (cr6.eq ? 0x20u : 0u) | (cr6.so ? 0x10u : 0u);

@@ -4,6 +4,22 @@
 #include <cmath>
 #include <stdexcept>
 namespace skate3::research {
+PrimitiveMoments sphere_capsule_moments(std::uint32_t radius,std::uint32_t axial_half,bool capsule,QueryOps q){
+    using namespace vmx;const auto& s=q.feature.scalar;
+    const auto mul=[&](auto a,auto b){return u(s.multiply(f(a),f(b)));};
+    const auto add=[&](auto a,auto b){return u(s.add(f(a),f(b)));};
+    const auto madd=[&](auto a,auto b,auto c){return u(s.fused_multiply_add(f(a),f(b),f(c)));};
+    const auto div=[&](auto a,auto b){return u(q.feature.scalar_divide(f(a),f(b)));};
+    const auto greater=[&](auto a,auto b){return f(add(a,flip(b)))>=0.f?a:b;};
+    radius=greater(radius,0x33d6bf95);auto volume=mul(mul(mul(radius,radius),radius),0x40860a92);
+    auto longitudinal=mul(mul(radius,radius),0x3ecccccd),transverse=longitudinal;
+    if(capsule){radius=greater(radius,mul(axial_half,0x3d4ccccd));const auto squared=mul(axial_half,axial_half);
+        auto numerator=madd(radius,0x3fcccccd,mul(axial_half,0x3f400000));numerator=madd(numerator,radius,mul(squared,0x40800000));numerator=madd(numerator,radius,mul(squared,axial_half));
+        transverse=div(numerator,madd(radius,0x40800000,mul(axial_half,0x40400000)));longitudinal=mul(mul(radius,radius),0x3ecccccd);
+        volume=mul(mul(mul(madd(radius,0x3faaaaab,mul(axial_half,0x40000000)),radius),radius),0x40490fdb);
+    }
+    return {{transverse,transverse,longitudinal},volume};
+}
 namespace {
 using namespace vmx;
 V load(const auto& a,std::size_t n){return {a[n],a[n+1],a[n+2],a[n+3]};}
@@ -53,19 +69,10 @@ std::array<std::uint32_t,16> frames(const BoardPose& parent,const Ops& o){
 InertiaWords mass_inertia(std::uint32_t radius,std::uint32_t axial_half,std::uint32_t mass,std::uint32_t max_angular,bool capsule,QueryOps q){
     const Ops o{q.feature};const auto& s=q.feature.scalar;
     const auto mul=[&](auto a,auto b){return u(s.multiply(f(a),f(b)));};
-    const auto add=[&](auto a,auto b){return u(s.add(f(a),f(b)));};
-    const auto madd=[&](auto a,auto b,auto c){return u(s.fused_multiply_add(f(a),f(b),f(c)));};
     const auto div=[&](auto a,auto b){return u(q.feature.scalar_divide(f(a),f(b)));};
-    const auto greater=[&](auto a,auto b){return f(add(a,flip(b)))>=0.f?a:b;};
-    radius=greater(radius,0x33d6bf95);auto volume=mul(mul(mul(radius,radius),radius),0x40860a92);
-    auto longitudinal=mul(mul(radius,radius),0x3ecccccd),transverse=longitudinal;
-    if(capsule){radius=greater(radius,mul(axial_half,0x3d4ccccd));const auto squared=mul(axial_half,axial_half);
-        auto numerator=madd(radius,0x3fcccccd,mul(axial_half,0x3f400000));numerator=madd(numerator,radius,mul(squared,0x40800000));numerator=madd(numerator,radius,mul(squared,axial_half));
-        transverse=div(numerator,madd(radius,0x40800000,mul(axial_half,0x40400000)));longitudinal=mul(mul(radius,radius),0x3ecccccd);
-        volume=mul(mul(mul(madd(radius,0x3faaaaab,mul(axial_half,0x40000000)),radius),radius),0x40490fdb);
-    }
-    if(f(mass)<f(0x00800000))mass=volume;
-    const auto inv_xy=o.reciprocal2(mul(transverse,mass)),inv_z=o.reciprocal2(mul(longitudinal,mass));
+    const auto m=sphere_capsule_moments(radius,axial_half,capsule,q);
+    if(f(mass)<f(0x00800000))mass=m.volume;
+    const auto inv_xy=o.reciprocal2(mul(m.moments[0],mass)),inv_z=o.reciprocal2(mul(m.moments[2],mass));
     const auto smallest=f(inv_xy)<f(inv_z)?inv_xy:inv_z;
     return {inv_xy,inv_xy,inv_z,0,div(one,mass),div(one,smallest),0x7f7fffff,max_angular,0,0};
 }
