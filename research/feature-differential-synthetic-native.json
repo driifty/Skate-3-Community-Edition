@@ -1,0 +1,223 @@
+{
+  "origin": "synthetic differential; NOT Xbox verification",
+  "cases": 2048,
+  "exact_cases": 726,
+  "words_compared": 98304,
+  "zero_sign_mismatches": 0,
+  "other_mismatches": 6288,
+  "by_field": {
+    "accepted": {
+      "zero_sign": 0,
+      "other": 1
+    },
+    "edges": {
+      "zero_sign": 0,
+      "other": 3805
+    },
+    "fixup_normal": {
+      "zero_sign": 0,
+      "other": 24
+    },
+    "lengths": {
+      "zero_sign": 0,
+      "other": 1169
+    },
+    "normal": {
+      "zero_sign": 0,
+      "other": 1256
+    },
+    "pairs": {
+      "zero_sign": 0,
+      "other": 23
+    },
+    "separation": {
+      "zero_sign": 0,
+      "other": 10
+    }
+  },
+  "cpp_output_sha256": "f39d83bf25014fa38e6fc5883891dee8786df508e5535a7f909bd62b29d41c2a",
+  "rust_output_sha256": "bb2176cd687bb8d254724f5ab3470d97cf8d3af8e44ecd04f31b09b1055c9a71",
+  "first_mismatches": [
+    {
+      "case": 2,
+      "word": 4,
+      "field": "normal",
+      "cpp": "bea9b27f",
+      "rust": "bea9b280",
+      "zero_sign_only": false
+    },
+    {
+      "case": 2,
+      "word": 5,
+      "field": "normal",
+      "cpp": "bf670ccb",
+      "rust": "bf670ccc",
+      "zero_sign_only": false
+    },
+    {
+      "case": 2,
+      "word": 6,
+      "field": "normal",
+      "cpp": "3e8cbfe7",
+      "rust": "3e8cbfe8",
+      "zero_sign_only": false
+    },
+    {
+      "case": 2,
+      "word": 10,
+      "field": "edges",
+      "cpp": "3f2a1a30",
+      "rust": "3f2a1a2f",
+      "zero_sign_only": false
+    },
+    {
+      "case": 2,
+      "word": 11,
+      "field": "edges",
+      "cpp": "bedc3c72",
+      "rust": "bedc3c70",
+      "zero_sign_only": false
+    },
+    {
+      "case": 2,
+      "word": 17,
+      "field": "lengths",
+      "cpp": "4140a314",
+      "rust": "4140a315",
+      "zero_sign_only": false
+    },
+    {
+      "case": 3,
+      "word": 10,
+      "field": "edges",
+      "cpp": "3f07290a",
+      "rust": "3f07290b",
+      "zero_sign_only": false
+    },
+    {
+      "case": 3,
+      "word": 11,
+      "field": "edges",
+      "cpp": "3edd32f9",
+      "rust": "3edd32fb",
+      "zero_sign_only": false
+    },
+    {
+      "case": 3,
+      "word": 12,
+      "field": "edges",
+      "cpp": "bf3b2d72",
+      "rust": "bf3b2d73",
+      "zero_sign_only": false
+    },
+    {
+      "case": 3,
+      "word": 17,
+      "field": "lengths",
+      "cpp": "4070b671",
+      "rust": "4070b670",
+      "zero_sign_only": false
+    },
+    {
+      "case": 5,
+      "word": 13,
+      "field": "edges",
+      "cpp": "bd351518",
+      "rust": "bd351519",
+      "zero_sign_only": false
+    },
+    {
+      "case": 5,
+      "word": 14,
+      "field": "edges",
+      "cpp": "bf1c0f05",
+      "rust": "bf1c0f06",
+      "zero_sign_only": false
+    },
+    {
+      "case": 5,
+      "word": 15,
+      "field": "edges",
+      "cpp": "3f4a9deb",
+      "rust": "3f4a9dec",
+      "zero_sign_only": false
+    },
+    {
+      "case": 5,
+      "word": 18,
+      "field": "lengths",
+      "cpp": "414519df",
+      "rust": "414519de",
+      "zero_sign_only": false
+    },
+    {
+      "case": 6,
+      "word": 5,
+      "field": "normal",
+      "cpp": "3f63e683",
+      "rust": "3f63e685",
+      "zero_sign_only": false
+    },
+    {
+      "case": 6,
+      "word": 6,
+      "field": "normal",
+      "cpp": "be85d5cc",
+      "rust": "be85d5cd",
+      "zero_sign_only": false
+    }
+  ],
+  "input_sha256": "4fc0b5cf77645f70d96e4b82f47893cbf85fd9c642ec2769ec12a91666a3de38",
+  "reference_sources": [
+    {
+      "source": "crates/skate-core/src/physics/native_arithmetic.rs",
+      "sha256": "4ea53657c8a75b67bbf821f0150ceb7b36a9273ab8859e11f977c0e1cff224aa"
+    },
+    {
+      "source": "crates/skate-core/src/physics/reciprocal_sqrt.rs",
+      "sha256": "3ad75aba974e077c83fb0d00bc8cc6637b85925724a2a0316ad5e879f5166c17"
+    },
+    {
+      "source": "crates/skate-core/src/physics/collision/mod.rs",
+      "sha256": "51b1d001a3bcfc5e84f12d6fae029ab6e485821696372b7f4300fab57d585cf7"
+    },
+    {
+      "source": "crates/skate-core/src/physics/collision/arithmetic.rs",
+      "sha256": "16ddcf2ed10cb32000710a11f176fcdbc9f48357a7097b99d61918382173cfe6"
+    },
+    {
+      "source": "crates/skate-core/src/physics/collision/edge.rs",
+      "sha256": "05cef14d55f28126e50eb15d7f663f9da0f7dc2de6e0470f04f5f46c19259fad"
+    },
+    {
+      "source": "crates/skate-core/src/physics/collision/fixup.rs",
+      "sha256": "1d46170ca0027b8c5bfeec6e61cf0b5ea242c67b6036cf6e21b6c495960fd335"
+    },
+    {
+      "source": "crates/skate-core/src/physics/collision/sphere_triangle.rs",
+      "sha256": "afa8d6c3b50a02b9549b75a8851d9af508d62252c3c5415b1a49b6460c511b53"
+    },
+    {
+      "source": "crates/skate-core/src/physics/collision/world_contact.rs",
+      "sha256": "a44c5df2d4fce5c99ade06afd1da411260e33fa21144fa6485aa5e38ddb7286d"
+    },
+    {
+      "source": "crates/skate-core/src/physics/world_contact/arithmetic.rs",
+      "sha256": "6926f2261011aa55f0b2b2853982e85f6e2475f931aa21f496595531f04d5dc1"
+    },
+    {
+      "source": "crates/skate-core/src/physics/world_contact/prism_math.rs",
+      "sha256": "a8976a2aeb940066093691e8e1a8ece02e8f4e85e3142e8bbf758e1b5d47e8ad"
+    },
+    {
+      "source": "crates/skate-core/src/physics/world_contact/primitive_geometry.rs",
+      "sha256": "acec36b44acd9816070683b9484ecb209a3cbd26d2e139eb8eb64463cb53ab97"
+    },
+    {
+      "source": "crates/skate-game/src/skate_world.rs",
+      "sha256": "c04c8f85773adeee09421e54fb7048b4aa57323f44a3ebd305b310c681a1c13d",
+      "excerpt": "decode_native_edges",
+      "excerpt_sha256": "f3887f58baf396817f3fe058bfa05b761593d71f3bac7f0b37df9a9746fd7113"
+    }
+  ]
+}

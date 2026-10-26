@@ -9,17 +9,51 @@ struct SkaterMaterial {
     std::uint32_t albedo{}; // one-based index into textures; 0 means white
     std::uint32_t alpha_mode{};
     float alpha_cutoff = 0.5f;
+    // HOST presentation (not stored in bundles): one-based texture ids from
+    // attach_material_maps (normal map, native specular mask, parameter strip)
+    // and the dynamically lit shading path.
+    std::uint32_t normal{}, specular{}, params{};
+    std::uint32_t native_params{}; // explicit native PS input bank; source textures addressed from its header
+    bool dynamic_lit = false;
 };
 
-// Local renderer bundle produced from a GLB. It preserves mesh geometry,
-// UVs, base-colour textures and alpha mode. Runtime skinning is not in v1.
+// Local renderer bundle produced from owned assets/GLB. It preserves geometry,
+// UVs, base-colour textures and alpha mode. V2 adds rigid board skin ownership;
+// V3 adds retail bone bind frames and explicit pose settings. V4 is a character
+// only bundle at its bind pose with skin joints and up to four weights per vertex.
 struct SkaterModel {
+    struct BoardRig {
+        std::array<std::array<float, 16>, 7> bind;
+        std::array<float, 4> settings; // tilt scalar/max/wobble, displacement max
+    };
     std::vector<SkateVertex> vertices;
     std::vector<std::uint32_t> indices;
     std::vector<SkaterMaterial> materials;
     std::vector<SkateTexture> textures;
+    // S3SKTR02: one rigid board body (0..6) per vertex. Empty in v1.
+    // Cross-body triangles remain intact; each corner follows its own body.
+    std::vector<std::uint8_t> rigid_bodies;
+    std::optional<BoardRig> board_rig; // S3SKTR03, original RX2 bone binds + owned db values
+    struct Skin {
+        std::vector<std::string> joint_names;
+        std::vector<std::int32_t> joint_parents; // -1 for a root joint
+        std::vector<std::array<std::uint8_t, 4>> joints; // per vertex
+        std::vector<std::array<float, 4>> weights;       // per vertex, normalized
+    };
+    std::optional<Skin> skin; // S3SKTR04
 };
 
 SkaterModel load_skater_model(const std::filesystem::path&);
+
+// Private S3MATX01 sidecar (tools/material_maps.py): per bundle material name,
+// kind 1 normal map / 2 native specular mask / 3 character parameter strip, raw RGBA8.
+// Native PS adapter: 4 input bank, 5 diffuse, 6 raw AG normal, 7 specular,
+// 8 alpha, 9 decal, 10 decal2. Bank header carries stable program id/schema
+// and required-texture mask; local texture ids are patched on attachment.
+struct MaterialMap { std::string material; std::uint32_t kind{}; SkateTexture texture; };
+std::vector<MaterialMap> load_material_maps(const std::filesystem::path&);
+// Appends matching maps to the model's textures, marks every material
+// dynamically lit and computes per-vertex tangents (UV-derived, int8 frame).
+void attach_material_maps(SkaterModel&, const std::vector<MaterialMap>&);
 
 } // namespace skate3::assets

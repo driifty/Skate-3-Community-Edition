@@ -1,0 +1,32 @@
+{
+  "input_sha256": "6183ef1bdc0958575782b592796b12108f53483f21f20dc4cfce45e8531f494b",
+  "cpp_sha256": "ebe528c1cace51c6f74be81f93e3536315c15ebf7e1965d9b562d810e3adea3c",
+  "rust_sha256": "bbaaddfd0b557a2285ca92a776bdc13d19908aeaba3c576ca1a43bc808fa2395",
+  "no_hippy_bit": {
+    "cases": 3052,
+    "active_cpp": 2684,
+    "exact_cases": 3052,
+    "mismatches": {},
+    "max_relative_velocity": 0.0,
+    "first": null
+  },
+  "hippy_bit_set": {
+    "cases": 1044,
+    "active_cpp": 897,
+    "exact_cases": 383,
+    "mismatches": {
+      "vx": 654,
+      "vy": 654,
+      "vz": 654,
+      "vw": 654,
+      "active": 147
+    },
+    "max_relative_velocity": 1.9967313272847476,
+    "first": {
+      "case": 0,
+      "field": 0,
+      "cpp": "0xc0cd3c93",
+      "rust": "0xc0b2677c"
+    }
+  }
+}

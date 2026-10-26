@@ -1,0 +1,13 @@
+{
+  "cases": 512,
+  "words": 3347968,
+  "exact": true,
+  "zero_sign": 0,
+  "numeric_or_metadata": 0,
+  "decision_words": 0,
+  "by_field": {},
+  "input_sha256": "c714fffd7854733b6794523c78433085885498e01589c36b326514c9a7cb223b",
+  "cpp_sha256": "68a14cec6fe77cbca3741b3c9f0424a94469449235647208575c02fad801b0bd",
+  "rust_sha256": "68a14cec6fe77cbca3741b3c9f0424a94469449235647208575c02fad801b0bd",
+  "first_mismatches": []
+}

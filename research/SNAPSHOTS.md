@@ -1,9 +1,10 @@
 # Native-body comparison probes
 
-These are isolated translations from the supplied, post-loader TU3 candidate
-image. They are **not a complete DynamicUpdate implementation**. The unresolved
-base/patch signature warning still applies. The runtime has no dependency on
-IDA, ReXGlue, Skate 1 code, or Rust.
+These are translations from the supplied, post-loader TU3 candidate image.
+Version 1 contains isolated probes; version 2 adds a complete body-update
+candidate. The unresolved base/patch signature warning still applies. The
+runtime has no dependency on IDA, the ReXGlue SDK, Skate 1 code, or Rust;
+the estimate algorithm reused from ReXGlue carries its BSD notice.
 
 ## Recovered scopes
 
@@ -17,14 +18,17 @@ IDA, ReXGlue, Skate 1 code, or Rust.
   (linear), computes the energy and updates energy/cooldown fields only.
   Do not recompute these inputs from rounded velocity vectors. Unsigned
   cooldown increment wraps; comparisons preserve PPC unordered branch behavior.
-- Orientation, tensor/basis construction, speed capping, clearing reaction
-  buffers, and the final force reset are not implemented by these probes.
+- Complete body candidate: `82AE6598..82AE69F4`, observed before ABI restore
+  at `82AE69F8`. Includes orientation/tensor, drag, caps, sleep, reaction clearing
+  and force reset. See ROTATION.md for the recovery and arithmetic limitations.
 
-`Binary32Ops` is explicitly injected. The only current backend is
+`Binary32Ops` is explicitly injected. Version-1 probes use
 `host_ieee_candidate`: single-precision add/multiply and `std::fma`. It is NOT
 Xenon instruction emulation. VSCR/FPSCR modes, NaN payloads, denormals, estimates,
 and hardware captures still need validation. A passing synthetic test only
 checks the recovered structure and stated host arithmetic contract.
+Version-2 replay explicitly uses `BodyUpdateOps` and the separate
+`reference_body_candidate`; scalar-only replay rejects body-update snapshots.
 
 ## Decoder cross-check
 
@@ -97,6 +101,31 @@ build/Release/skate3_lab.exe --replay-physics capture.s3physics
 Mismatch indices 0..43 identify body words, 44..47 linear, 48..51 angular,
 52..55 orientation displacement. Exit 0 means exact word match; 4 means a
 comparison mismatch; 1 means a parse/runtime error. No tolerance hides drift.
+
+## Complete body capture v2
+
+Exactly **808 bytes**, with the same header layout and magic. Version is 2 and
+kernel is 3; only that pairing is accepted. Inputs use the same ordering as v1;
+the two isolated cap-square input words are unused for complete-body replay.
+Expected output body is followed by 12 zero/unused intermediate-vector words,
+then **16 big-endian words for the complete output reaction buffer**. A mismatch
+in any reaction byte is reported, even if all body fields match. Comparison
+indices 56..71 correspond to those reaction words.
+
+Capture all inputs before `82AE6598`; capture expected body and pointed-to
+reaction memory at `82AE69F8`. Do not substitute the ABI helper's stack writes
+for the body/reaction outputs. Pointer words remain opaque, and input buffers
+must be from the same native invocation. Preserve all body metadata and raw
+floating-point words. There is no implicit input relocation or state repair.
+
+```powershell
+build/Release/skate3_body_tests.exe --export-synthetic private/synthetic-body.s3physics
+build/Release/skate3_lab.exe --replay-body private/synthetic-body.s3physics
+```
+
+The exporter creates a clearly labelled synthetic fixture and refuses existing
+output. External-origin hash/provenance requirements still apply. A successful
+comparison is not promotion to hardware-verified status.
 
 Generate a clearly labelled synthetic demonstration (refuses existing output):
 

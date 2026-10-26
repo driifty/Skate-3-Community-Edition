@@ -1,0 +1,58 @@
+{
+  "function": "82C00AF0 drive frame quaternion from matrix33",
+  "root": "../../research/private/tu3",
+  "image": "tu3-mapped.bin",
+  "image_meta": "tu3-image.json",
+  "listing": "evidence/82C00AF0-hook-rex.asm",
+  "arguments": {
+    "r3": "frames",
+    "r4": "basis"
+  },
+  "stack_entry": 896,
+  "regions": {
+    "stack": {
+      "expr": "m.stack",
+      "bytes": 1024
+    },
+    "frames": {
+      "expr": "frames",
+      "bytes": 64
+    },
+    "basis": {
+      "expr": "basis",
+      "bytes": 48
+    }
+  },
+  "skip_calls": {},
+  "inline_calls": {},
+  "return_branches": [],
+  "globals": {
+    "830BDB80": {
+      "words": [
+        "00000000",
+        "00000000",
+        "80000000",
+        "80000000"
+      ],
+      "why": "CRT initializer 82F83360 (table 82FA0038) stores sign mask (0,0,-0,-0)"
+    },
+    "830BDB60": {
+      "words": [
+        "00000000",
+        "80000000",
+        "00000000",
+        "80000000"
+      ],
+      "why": "CRT initializer 82F83390 (table 82FA003C) stores sign mask (0,-0,0,-0)"
+    },
+    "830BDB50": {
+      "words": [
+        "00000000",
+        "80000000",
+        "80000000",
+        "00000000"
+      ],
+      "why": "CRT initializer 82F833C0 (table 82FA0040) stores sign mask (0,-0,-0,0)"
+    }
+  }
+}

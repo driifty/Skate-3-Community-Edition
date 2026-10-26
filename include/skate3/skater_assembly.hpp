@@ -1,0 +1,53 @@
+#pragma once
+#include "skate3/skater_drives.hpp"
+#include "skate3/skater_record.hpp"
+#include "skate3/world_contacts.hpp"
+
+namespace skate3::research {
+using SkaterSelfCulling=std::array<std::array<bool,26>,26>;
+// Explicit constructor input: owner+8227 is not recovered for live TU3 Easy.
+SkaterSelfCulling cull_all_skater_pairs();
+// 82765FF8..827679B0, zero-initialized by82A81E38:21x21 group table.
+bool native_collision_groups_allow(unsigned a,unsigned b);
+VectorWords skater_velocity_clamp_candidate(const VectorWords&,std::uint32_t maximum,const SkaterSpawnOps&);
+// Owns actual dynamic bodies and static drive endpoints, never a separate
+// integrator. DeckLab borrows these into its contact/joint/drive iteration.
+class SkaterAssembly {
+public:
+    SkaterAssembly(SkaterProfile,SkaterRigPose,SkaterJointTopology,const PoseWords&,
+        const SimulationWords&,SkaterSelfCulling);
+    void reset(const PoseWords&,const SimulationWords&);
+    void set_targets(const std::array<PoseWords,4>&);
+    //82BE18B8 after target publication; centered extra capsules only.
+    void update_extra_followers();
+    void update_animation(const std::array<PoseWords,24>&,bool partial,std::uint32_t collision_weight);
+    std::array<GpInstance,26> volumes()const;
+    bool collision_enabled(unsigned part)const;
+    ContactMaterialWords material(unsigned part)const;
+    // HOST diagnostic carrier for a static rig. Does not implement animation/IK.
+    // Caller supplies all four world targets, including physical COM capsules.
+    std::array<PoseWords,24> mapped_bind_pose()const;
+    std::array<PoseWords,24> bind_world_pose(const PoseWords& carrier)const;
+    // HOST carrier for a clip pose: animation-space mapped parts placed so the
+    // clip's board part (part 0) lands on `carrier`. Not SkeletonRootFrames.
+    std::array<PoseWords,24> animation_world_pose(const std::array<PoseWords,24>& mapped,const PoseWords& carrier)const;
+    SkaterSpawn state;
+    SkaterBody definition;
+    SkaterJoints joints;
+    SkaterDrives drives;
+    SkaterSelfCulling self_culling;
+    // Step 7: SkeletonState physical record and Skeleton+16144 COM publication.
+    SkaterComWeights weights;
+    SkaterPhysicalRecord record;
+    SkaterComPublication com;
+    // After the shared solve: 82BD9EA8 record update with the deck part's
+    // 82585CB0 frame, then 82BD9FB0 publication with dt. The 0x400 flag
+    // (Skeleton[0]+2472) is an explicit caller input.
+    void observe(const PoseWords& deck_frame,std::uint32_t dt,bool flag_0x400=false);
+    const SkaterProfile& profile()const{return profile_;}
+private:
+    SkaterProfile profile_;
+    SkaterRigPose rig_;
+    SkaterJointTopology topology_;
+};
+}

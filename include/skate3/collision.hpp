@@ -49,6 +49,8 @@ public:
     explicit CollisionWorld(CollisionAsset asset);
     const CollisionAsset& asset() const { return asset_; }
     std::optional<RayHit> debug_raycast(Vec3 origin, Vec3 direction, float max_distance, bool respect_one_sided = true) const;
+    // Host broadphase only. Inclusive candidates in original triangle order.
+    std::vector<std::uint32_t> query_bounds(Vec3 minimum, Vec3 maximum) const;
 private:
     struct Bounds { Vec3 minimum, maximum; };
     struct Node { Bounds bounds; std::uint32_t first{}, count{}, left{}, right{}; };

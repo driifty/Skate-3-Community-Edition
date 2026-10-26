@@ -82,6 +82,7 @@ std::vector<WordDifference> compare(const ProbeOutput& expected,const ProbeOutpu
     section(expected.prefix.linear_displacement,actual.prefix.linear_displacement);
     section(expected.prefix.angular_displacement,actual.prefix.angular_displacement);
     section(expected.prefix.orientation_displacement,actual.prefix.orientation_displacement);
+    section(expected.reactions,actual.reactions);
     return differences;
 }
 }

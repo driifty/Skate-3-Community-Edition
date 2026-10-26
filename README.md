@@ -1,10 +1,15 @@
 # Skate 3 C++ — physics-first parity work
 
+Agent startup: read [AGENTS.md](AGENTS.md), [PROJECT_MEMORY.md](PROJECT_MEMORY.md)
+and the shared [HANDOFF.md](HANDOFF.md) before continuing work.
+
+
 Target: Xbox Skate 3 **TU3, Easy difficulty**. This is a fresh C++ project,
 not the Rust engine renamed and not a ReXGlue-based game runtime. The Rust
 project and existing playable build are left intact.
 
-Current milestone is collision plus isolated native-body probes, **not a playable game**.
+Current milestone is collision plus native body-update and contact-iteration candidates,
+**not a playable game**.
 There is deliberately no invented pushing/steering/landing model presented as
 retail physics. Rendering and custom UI are not priorities.
 
@@ -44,11 +49,40 @@ BVH/raycast code is a diagnostic query, not a retail contact algorithm.
 
 ## Native-body probes
 
-`TEST_PHYSICS.cmd` runs the synthetic regression checks. The recovered
-force/displacement prefix and sleep/cooldown tail are isolated probes, not a
-full body step. A binary snapshot harness compares every output word exactly;
-its explicit host arithmetic backend is not yet validated against Xbox.
-See [capture format and recovery notes](research/SNAPSHOTS.md).
+`TEST_PHYSICS.cmd` runs isolated-probe, rotation/inertia and complete-body
+candidate checks, plus packed contact iteration. Body/contact reactions connect,
+with native-style row construction/effective mass, but contact generation,
+the full constraint pipeline and skater controller are
+not implemented. Snapshot replay compares every
+output body and reaction word exactly. Arithmetic remains explicitly unverified
+against Xbox. See [capture format](research/SNAPSHOTS.md) and
+[rotation/body recovery notes](research/ROTATION.md). The reused ReXGlue estimate
+algorithm's BSD notice is retained under `third_party/`.
+
+See [contact recovery and Rust differential results](research/CONTACTS.md).
+The [contact builder](research/CONTACT_BUILD.md) now feeds those compiled rows;
+its expanded differential corpus matches all 8,960 checked Rust output words.
+The optional Rust checker is offline tooling only; ordinary C++ builds remain
+independent of Rust. Renderer code and collision API ownership are unchanged.
+
+Native world-triangle **feature selection** candidates are now translated and
+verified against TU3 instructions: RWCM edge-byte decoding, GPTriangle
+construction and FixUpTriangleResult (see
+[triangle features](research/TRIANGLE_FEATURES.md)). On 8,192 original University
+triangles, the result matches unchanged Rust under the explicit Rust arithmetic
+policy (393,216 words). This is still not contact generation: the primitive pair
+query, clipping and contact buffering that feed the builder remain to do.
+
+## Renderer and visual diagnostics
+
+The renderer/viewer work from `origin/main` (`renderer/`, `viewer/`, `assets/`,
+`docs/rendering/`, `tests/rendering/`) is included unchanged. It is enabled with
+`-DSKATE3_BUILD_VIEWER=ON`; see [docs/rendering/VIEWER.md](docs/rendering/VIEWER.md).
+The physics-owned `skate3_feature_viewer` / `skate3_feature_preview`
+(`-DSKATE3_BUILD_FEATURE_VIEWER=ON`) draw decoded edge features, GP normals and
+a fixup probe on the original collision through the renderer's public API. See
+[tools/feature_viewer/README.md](tools/feature_viewer/README.md). Both need the
+Vulkan SDK; physics-only builds do not.
 
 ## Evidence policy
 

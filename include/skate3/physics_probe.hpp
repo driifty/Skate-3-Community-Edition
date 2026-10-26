@@ -36,11 +36,12 @@ void sleep_tail(BodyWords&, const InertiaWords&, const SimulationWords&,
                 std::uint32_t angular_squared, std::uint32_t linear_squared,
                 Binary32Ops);
 
-enum class Kernel : std::uint32_t { displacement_prefix=1, sleep_tail=2 };
+enum class Kernel : std::uint32_t { displacement_prefix=1, sleep_tail=2, body_update=3 };
 enum class Origin : std::uint32_t { synthetic=0, external_unverified=1 };
 struct ProbeOutput {
     BodyWords body{};
-    PrefixResult prefix{}; // all zero for sleep_tail
+    PrefixResult prefix{}; // all zero for sleep_tail and complete body_update
+    ReactionWords reactions{}; // complete body-update output; zero/unused for v1
 };
 struct Snapshot {
     Kernel kernel{};
@@ -53,7 +54,7 @@ struct Snapshot {
     std::uint32_t angular_squared{}, linear_squared{};
     ProbeOutput expected{};
 };
-// Strict fixed-length, mixed-endian capture format; see research/SNAPSHOTS.md.
+// Strict bounded, versioned mixed-endian format; see research/SNAPSHOTS.md.
 Snapshot read_snapshot(const std::filesystem::path&);
 ProbeOutput replay(const Snapshot&, Binary32Ops);
 struct WordDifference {

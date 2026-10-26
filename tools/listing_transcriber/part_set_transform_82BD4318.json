@@ -1,0 +1,47 @@
+{
+  "function": "82BD4318 Part::SetTransform (local mass frame, 82AE0A40 basis, quaternion, inertia cache)",
+  "root": "../../research/private/tu3",
+  "image": "tu3-mapped.bin",
+  "image_meta": "tu3-image.json",
+  "listing": "evidence/82BD4318-settransform-rex.asm",
+  "arguments": {
+    "r3": "part",
+    "r4": "requested"
+  },
+  "stack_entry": 512,
+  "regions": {
+    "stack": {"expr": "m.stack", "bytes": 1024},
+    "part": {"expr": "part", "bytes": 96},
+    "requested": {"expr": "requested", "bytes": 64},
+    "local": {"expr": "local", "bytes": 64},
+    "body": {"expr": "body", "bytes": 176},
+    "inertia": {"expr": "inertia", "bytes": 40}
+  },
+  "pointer_fields": {
+    "part": {"68": "local", "76": "body"},
+    "body": {"92": "inertia"}
+  },
+  "assume_nonnull": {
+    "local": "skeleton parts own a local mass frame (Part+68); identity for centred primitives",
+    "body": "live skeleton parts have a rigid body (Part+76)",
+    "inertia": "the body's inertia record (Body+92) is set by construction"
+  },
+  "skip_calls": {
+    "82F52110": []
+  },
+  "inline_calls": {},
+  "host_calls": {
+    "82AE0A40": "part_basis"
+  },
+  "return_branches": [
+    "82F52160"
+  ],
+  "globals": {
+    "830BDB80": {"words": ["00000000", "00000000", "80000000", "80000000"],
+      "why": "CRT initializer 82F83360 (table 82FA0038) stores sign mask (0,0,-0,-0)"},
+    "830BDB60": {"words": ["00000000", "80000000", "00000000", "80000000"],
+      "why": "CRT initializer 82F83390 (table 82FA003C) stores sign mask (0,-0,0,-0)"},
+    "830BDB50": {"words": ["00000000", "80000000", "80000000", "00000000"],
+      "why": "CRT initializer 82F833C0 (table 82FA0040) stores sign mask (0,-0,-0,0)"}
+  }
+}

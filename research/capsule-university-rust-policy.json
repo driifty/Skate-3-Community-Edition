@@ -1,0 +1,12 @@
+{
+  "cases": 8192,
+  "words": 1441792,
+  "exact_cases": 8192,
+  "zero_sign": 0,
+  "numeric_or_metadata": 0,
+  "feature_count_flips": 0,
+  "input_sha256": "b583918d45d35be892106ad4f14c45c55650840846c48c4a80233f73829f7a6d",
+  "cpp_sha256": "d36be7da58b27760ca7d0d8f30b36608ee36280f96ab7763eb4610359402dc56",
+  "rust_sha256": "d36be7da58b27760ca7d0d8f30b36608ee36280f96ab7763eb4610359402dc56",
+  "first_mismatches": "withheld: game-derived input"
+}

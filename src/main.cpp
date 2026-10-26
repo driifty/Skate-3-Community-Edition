@@ -1,5 +1,8 @@
 #include "skate3/collision.hpp"
 #include "skate3/physics_probe.hpp"
+#include "skate3/body_update.hpp"
+#include "skate3/contact_solver.hpp"
+#include "skate3/contact_builder.hpp"
 #include <chrono>
 #include <exception>
 #include <iomanip>
@@ -8,11 +11,41 @@
 
 int main(int argc, char** argv) {
     try {
-        if (argc == 3 && std::string(argv[1]) == "--replay-physics") {
+        if(argc==3 && std::string(argv[1])=="--replay-contact-build"){
+            using namespace skate3::research;
+            const auto snapshot=read_contact_build_snapshot(argv[2]);
+            const auto differences=compare(snapshot.expected,replay_contact_build(snapshot,reference_contact_build_candidate()));
+            std::cout<<"CONTACT_BUILD_PROBE backend=reference_contact_build_candidate origin="
+                     <<(snapshot.origin==Origin::synthetic?"synthetic":"external_unverified")
+                     <<" mismatched_words="<<differences.size()<<'\n';
+            for(std::size_t i=0;i<differences.size() && i<8;++i){const auto& d=differences[i];
+                std::cout<<"word="<<d.output_word<<" expected=0x"<<std::hex<<std::setw(8)<<std::setfill('0')<<d.expected
+                         <<" actual=0x"<<std::setw(8)<<d.actual<<std::dec<<'\n';}
+            std::cout<<"One raw-to-compiled contact row; reference arithmetic, not contact generation or Xbox parity.\n";
+            return differences.empty()?0:4;
+        }
+        if(argc==3 && std::string(argv[1])=="--replay-contact"){
+            using namespace skate3::research;
+            const auto snapshot=read_contact_snapshot(argv[2]);
+            const auto differences=compare(snapshot.expected,replay_contact(snapshot,reference_contact_candidate()));
+            std::cout<<"CONTACT_PROBE backend=reference_contact_candidate origin="
+                     <<(snapshot.origin==Origin::synthetic?"synthetic":"external_unverified")
+                     <<" mismatched_words="<<differences.size()<<'\n';
+            for(std::size_t i=0;i<differences.size() && i<8;++i){
+                const auto& d=differences[i];
+                std::cout<<"word="<<d.output_word<<" expected=0x"<<std::hex<<std::setw(8)<<std::setfill('0')<<d.expected
+                         <<" actual=0x"<<std::setw(8)<<d.actual<<std::dec<<'\n';
+            }
+            std::cout<<"One compiled contact iteration; not contact generation, the full constraint pipeline or Xbox parity.\n";
+            return differences.empty()?0:4;
+        }
+        if (argc == 3 && (std::string(argv[1]) == "--replay-physics" || std::string(argv[1]) == "--replay-body")) {
             using namespace skate3::research;
             const auto snapshot=read_snapshot(argv[2]);
-            const auto differences=compare(snapshot.expected,replay(snapshot,host_ieee_candidate()));
-            std::cout << "PHYSICS_PROBE backend=host_ieee_candidate origin="
+            const bool full=std::string(argv[1]) == "--replay-body";
+            const auto actual=full?replay_body(snapshot,reference_body_candidate()):replay(snapshot,host_ieee_candidate());
+            const auto differences=compare(snapshot.expected,actual);
+            std::cout << "PHYSICS_PROBE backend=" << (full?"reference_body_candidate":"host_ieee_candidate") << " origin="
                       << (snapshot.origin==Origin::synthetic?"synthetic":"external_unverified")
                       << " kernel=" << static_cast<std::uint32_t>(snapshot.kernel)
                       << " mismatched_words=" << differences.size() << '\n';
@@ -22,13 +55,16 @@ int main(int argc, char** argv) {
                           << std::setw(8) << std::setfill('0') << d.expected
                           << " actual=0x" << std::setw(8) << d.actual << std::dec << '\n';
             }
-            std::cout << "This checks isolated kernels, not full-body integration or Xbox parity.\n";
+            std::cout << "Research numerical candidate; not Xbox parity or a playable skating simulation.\n";
             return differences.empty()?0:4;
         }
         if (argc != 3 || std::string(argv[1]) != "--inspect-collision") {
             std::cout << "Skate 3 C++ physics-first research harness (Easy target)\n"
                          "Usage: skate3_lab --inspect-collision <map.s3collision>\n"
                          "       skate3_lab --replay-physics <capture.s3physics>\n"
+                         "       skate3_lab --replay-body <body-capture.s3physics>\n"
+                         "       skate3_lab --replay-contact <capture.s3contact>\n"
+                         "       skate3_lab --replay-contact-build <capture.s3build>\n"
                          "Loads original collision; not a playable skating simulation yet.\n";
             return argc == 1 ? 0 : 2;
         }

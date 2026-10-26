@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+"""Adapt the existing translated PS equations, never decode/rewrite ALU math.
+Input: private shader_math bundle and explicit material-inputs JSON.
+Output: ignored src/generated/character_native.glsl + private input sidecar.
+The fragment body's arithmetic text is preserved apart from resource names.
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import struct
+from PIL import Image
+
+ROLES = {'i_diffuse': 0, 'i_normal': 1, 'i_specular': 2, 'i_alpha': 3, 'i_decal': 4, 'i_decal2': 5}
+HEADER = 32
+FOG = HEADER + 1024
+
+
+def program_id(name):
+    # Stable across program subsets and enumeration order; zero means absent.
+    value = int.from_bytes(hashlib.sha256(name.encode()).digest()[:4], 'little')
+    if value == 0:
+        raise ValueError('Reserved program id')
+    return value
+
+
+def hash_file(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def extract_body(source):
+    start = source.index('void main()\n{') + len('void main()\n{')
+    # This is the translator's RT alpha-test epilogue, after the native program
+    # loop. The renderer already owns alpha test/output format. No game ALU cut.
+    tail = re.search(r'\n    uint \w+ = bitfieldExtract\(xe_uniform_system_constants.flags, int\(16u\), int\(3u\)\);', source[start:])
+    if not tail:
+        raise ValueError('Unrecognized translator epilogue; refusing extraction')
+    body = source[start:start + tail.start()]
+    if body.count('{') != body.count('}') or 'xe_out_fragment_data_0' not in body:
+        raise ValueError('Native body scope/output mismatch')
+    return body
+
+
+def adapt(name, meta, source):
+    body = extract_body(source)
+    original_body = body
+    substitutions = {
+        'xe_uniform_float_constants.float_constants': 'c',
+        'xe_uniform_fetch_constants.fetch_constants': 'fetch',
+        'xe_uniform_system_constants.texture_swizzled_signs': 'signs',
+        'xe_out_fragment_data_0': 'native_out',
+        'sampler2DArray(': 'sampler2D(',
+        'textureGrad(': 's3_texture_grad(',
+        'textureLod(': 's3_texture_lod(',
+    }
+    for old, new in substitutions.items():
+        body = body.replace(old, new)
+    body = re.sub(r'xe_in_interpolator_(\d+)\b', r'inputs[\1]', body)
+    recovered = re.sub(r'inputs\[(\d+)\]', r'xe_in_interpolator_\1', body)
+    for old, new in reversed(list(substitutions.items())):
+        recovered = re.sub(r'\b' + re.escape(new) + (r'\b' if new[-1].isalnum() else ''), lambda _: old, recovered)
+    if recovered != original_body:
+        raise ValueError(f'{name}: resource rewrite changed the equation body')
+    if 'xe_uniform_' in body or set(re.findall(r'\bgl_\w+',body))-{'gl_SampleMask'}:
+        raise ValueError(f'{name}: unsupported host dependency in native body')
+    # Resource aliasing is deliberately separate from all copied expressions.
+    bindings = {t['fetch']: t['name'] for t in meta['textures']}
+    aliases = []
+    for token in dict.fromkeys(re.findall(r'\bxe_texture\d+_\w+', body)):
+        tf = int(re.match(r'xe_texture(\d+)_', token)[1])
+        role = bindings[tf]
+        if role.startswith('shadow'):
+            aliases.append(f'#define {token} textures[0] // explicit unshadowed diagnostic input')
+        elif role in ROLES:
+            aliases.append(f'#define {token} textures[nonuniformEXT(s3_native_texture(profile, {ROLES[role]}))]')
+        else:
+            raise ValueError(f'{name}: unsupported texture role {role}')
+    for token in dict.fromkeys(re.findall(r'\bxe_sampler\d+_\w+', body)):
+        aliases.append(f'#define {token} samplers[0]')
+    count = max(c['packed'] for c in meta['float_constants']) + 1
+    setup = [f'vec4 s3_ps_{name}(uint profile, vec4 inputs[16]) {{', '    vec4 native_out;',
+             f'    vec4 c[{count}];', '    uvec4 fetch[48]; uvec4 signs[2];',
+             '    for(int i=0;i<48;++i)fetch[i]=uvec4(0); signs[0]=signs[1]=uvec4(0);']
+    for c in meta['float_constants']:
+        expression = 's3_native_constant(profile, ' + str(c['guest']) + ')'
+        if 'literal_words' in c:
+            expression = 'uintBitsToFloat(uvec4(' + ','.join('0x'+w+'u' for w in c['literal_words']) + '))'
+        setup.append(f'    c[{c["packed"]}]={expression};')
+        if c['name'] == 'g_vViewPos':
+            setup.append(f'    c[{c["packed"]}].xyz=pc.camera_position.xyz;')
+        if c['name'] == 'g_charattributes[2]':
+            setup.append(f'    c[{c["packed"]}].z*=uintBitsToFloat(pc.extra.y); // explicit viewer exposure multiplier')
+    for tf, role in sorted(bindings.items()):
+        if role.startswith('shadow'):
+            texture = '0u'
+        else:
+            texture = f's3_native_texture(profile, {ROLES[role]})'
+        index, component = divmod(tf * 6 + 2, 4)
+        setup += [f'    {{ ivec2 size=textureSize(sampler2D(textures[nonuniformEXT({texture})],samplers[0]),0);',
+                  f'      fetch[{index}][{component}]=uint(size.x-1)|(uint(size.y-1)<<13); }}']
+    code = '\n'.join(aliases + setup) + body + '\n    return native_out;\n}\n'
+    code += '\n'.join('#undef ' + x.split()[1] for x in aliases) + '\n'
+    declarations = '\n'.join(line for line in source.splitlines() if line.startswith('spirv_instruction('))
+    proof = {'program': name, 'raw_glsl_sha256': hashlib.sha256(source.encode()).hexdigest(),
+             'native_body_sha256': hashlib.sha256(extract_body(source).encode()).hexdigest(),
+             'equation_roundtrip_exact': True,
+             'resource_substitutions_only': True, 'host_rt_epilogue_removed': True}
+    return declarations, code, proof
+
+
+def make_bank(material, data, meta, program_id):
+    # NaN marks an unbound register. Only declared runtime inputs/literals below
+    # are populated; missing input names are rejected, not silently zero-filled.
+    words = [0] * HEADER + [0x7fc00000] * 1024 + [0] * 8
+    words[7], words[8], words[9] = program_id, 0x53334e31, 15
+    for texture in meta['textures']:
+        role = texture['name']
+        if role in ROLES:
+            words[10] |= 1 << ROLES[role]
+            if role not in ('i_diffuse','i_decal','i_decal2') and role[2:] not in material['decoded_textures_rgba']:
+                raise ValueError('Missing native texture '+role+' for '+material['slot'])
+    def put(index, values):
+        for k, value in enumerate(values):
+            words[index*4+HEADER+k] = struct.unpack('<I', struct.pack('<f', value))[0]
+    globals_ = data['g_charattributes_default']['rows']
+    sh = data['default_sh']['rows']
+    sun = data['authored_sun']['normalized_direction']
+    for c in meta['constants']:
+        if c['set'] != 2:
+            continue
+        name, index, count = c['name'], c['index'], c['count']
+        if name == 'm_params':
+            rows = material['m_params'][:count]
+        elif name == 'g_charattributes':
+            rows = [r['value'] for r in globals_[:count]]
+        elif name == 'g_vLightDir':
+            rows = [sun + [0]]
+        elif name == 'g_vViewPos':
+            rows = [[0,0,0,0]] # replaced from the live camera in GLSL
+        elif name == 'i_shmult':
+            rows = [r['value']+[0] for r in sh[:count]] # explicit authored-default SH input; instance producer unresolved
+        elif name == 'i_params':
+            rows = [[1,0,0,0]] # explicit full-opacity, no live CAC decal overlay; appearance is already baked
+        elif name.startswith('i_modulateColor'):
+            rows = [[1,1,1,1]] # explicit baked-appearance adapter, not claimed native recipe binding
+        elif name.startswith(('CSM_', 'WorldShadow_', 'g_CSM')):
+            rows = [[0,0,0,0] for _ in range(count)] # explicit shadows-disabled diagnostic inputs
+        else:
+            raise ValueError('Unbound native float input '+name)
+        if len(rows)!=count:
+            raise ValueError('Incomplete input '+name)
+        for k, row in enumerate(rows): put(index+k,row)
+    fog = data['authored_sun']['native_sky_environment']['fog_frame']
+    for k, value in enumerate(fog['ramp']+fog['colour']):
+        words[FOG+k] = struct.unpack('<I',struct.pack('<f',value))[0]
+    return words
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('bundle',type=Path);p.add_argument('inputs',type=Path)
+    p.add_argument('include',type=Path);p.add_argument('sidecar',type=Path)
+    a=p.parse_args();data=json.loads(a.inputs.read_text());programs=sorted({m['effect']+'_defaultPS' for m in data['materials']})
+    if a.sidecar.exists():raise ValueError('Refusing existing sidecar')
+    if a.include.resolve().parent.parts[-2:] != ('src','generated') or a.include.suffix != '.glsl':
+        raise ValueError('Game shader code must stay in src/generated/*.glsl')
+    if 'private' not in a.sidecar.resolve().parts or a.sidecar.suffix != '.s3matx':
+        raise ValueError('Input sidecar must stay private')
+    if len({program_id(name) for name in programs}) != len(programs):
+        raise ValueError('Program id collision')
+    code=[];intrinsics=set();proof=[];metas={}
+    for name in programs:
+        meta=json.loads((a.bundle/(name+'.bindings.json')).read_text());metas[name]=meta
+        declaration,body,record=adapt(name,meta,(a.bundle/(name+'.glsl')).read_text())
+        intrinsics.update(declaration.splitlines());code.append(body);proof.append(record)
+    dispatch=['vec4 s3_native_character(uint profile, vec4 inputs[16]) {', '    switch(s3_native_word(profile,7)) {']
+    for name in programs:dispatch.append(f'    case {program_id(name)}u:return s3_ps_{name}(profile,inputs);')
+    dispatch+=['    default:return vec4(1,0,1,1); // invalid private profile, visibly rejected', '    }','}']
+    a.include.parent.mkdir(parents=True,exist_ok=True)
+    entries=[]
+    for material in data['materials']:
+        slot=material['slot'];name='Retail_'+slot;program=material['effect']+'_defaultPS'
+        bank=make_bank(material,data,metas[program],program_id(program))
+        entries.append((name,4,Image.frombytes('RGBA',(len(bank),1),struct.pack('<'+'I'*len(bank),*bank))))
+        # Diffuse remains the viewer's explicitly baked appearance. Keep original
+        # DXT5nm/specular/alpha samples separate instead of double-converting XY.
+        for role,kind in [('normal',6),('specular',7),('alpha',8)]:
+            source=material['decoded_textures_rgba'].get(role)
+            if source:
+                path=Path(source['decoded_png'].replace('\\\\','\\'))
+                if hash_file(path).lower()!=source['sha256'].lower():raise ValueError('Texture hash changed')
+                entries.append((name,kind,Image.open(path).convert('RGBA')))
+        for kind in (9,10):entries.append((name,kind,Image.new('RGBA',(1,1),(0,0,0,0))))
+    a.sidecar.parent.mkdir(parents=True,exist_ok=True)
+    a.include.write_text('// PRIVATE GENERATED GAME SHADER EQUATIONS. NEVER COMMIT.\n'+ '\n'.join(sorted(intrinsics))+ '\n'+'\n'.join(code)+'\n'+'\n'.join(dispatch)+'\n')
+    with a.sidecar.open('wb') as out:
+        out.write(b'S3MATX01'+struct.pack('<I',len(entries)))
+        for name,kind,image in entries:
+            raw=name.encode();pixels=image.tobytes();out.write(struct.pack('<H',len(raw))+raw+struct.pack('<IIII',kind,image.width,image.height,len(pixels))+pixels)
+    report={'schema':1,'source_inputs_sha256':hash_file(a.inputs),'programs':proof,'include_sha256':hash_file(a.include),'sidecar_sha256':hash_file(a.sidecar),
+            'adapter_gaps':['baked appearance; CAC modulation/decal producers not recovered','full-opacity instance input','authored-default SH; per-instance producer unverified','shadows disabled; no shadow textures','host tangent basis until native vertex layout recovered','host repeat/aniso sampler; native sampler and fetch state not verified']}
+    a.sidecar.with_suffix('.json').write_text(json.dumps(report,indent=2)+'\n')
+    print('NATIVE_CHARACTER',len(programs),'original pixel programs;',len(entries),'sidecar entries')
+
+
+if __name__=='__main__':main()

@@ -1,0 +1,11 @@
+{
+  "origin": "synthetic differential; NOT Xbox verification",
+  "cases": 128,
+  "exact_cases": 128,
+  "words_compared": 12288,
+  "zero_sign_mismatches": 0,
+  "other_mismatches": 0,
+  "cpp_output_sha256": "efbfbbf0479f53f9d538c9cda279a4215a26ffc798366d15eda345581343b51a",
+  "rust_output_sha256": "efbfbbf0479f53f9d538c9cda279a4215a26ffc798366d15eda345581343b51a",
+  "first_mismatches": []
+}

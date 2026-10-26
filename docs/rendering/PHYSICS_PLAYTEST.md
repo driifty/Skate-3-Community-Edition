@@ -20,20 +20,27 @@ and the board, assembled from hash-verified original Xbox retail archive entries
 | --- | --- |
 | Left stick left/right | Steer (prototype) |
 | Left stick up/down | Crouch/pump is not simulated yet |
-| A / X | Push (prototype acceleration) |
+| Tap A / X | Push stroke (prototype; holding does not repeat strokes) |
 | Right stick down, then flick up | Ollie (prototype pop) |
-| Right stick down, then flick up-right | Kickflip board-rotation preview |
-| Right stick down, then flick up-left | Heelflip board-rotation preview |
+| Right stick down, then flick up-left | Kickflip board-rotation preview |
+| Right stick down, then flick up-right | Heelflip board-rotation preview |
 | Pull right or left during the crouch, then flick up with stick centered | Pop shove-it board-rotation preview |
 | B | Brake (prototype action) |
 | Y | Mount/dismount is not implemented yet |
 | Back | Reset to the map spawn (debug action) |
+| L (keyboard) | Toggle the Skate 3 Low follow camera |
 | LT / RT | Grab inputs reserved; no CAS grab animation yet |
 | Mouse camera controls | Orbit/follow camera |
 
 This is a first movement playtest, not a Skate 3 physics port. Its controller
-uses a hand-written push acceleration model, gravity, and a downward collision
-raycast to stabilize the character above the nearest surface. It does not have
+uses a hand-written push impulse, gravity, and three downward collision probes
+to fit the board and rider to banked surfaces. Ground movement and gravity are
+projected onto the support plane, so the prototype can gain and lose speed on
+slopes. A/X currently add one provisional impulse per fresh press, with a
+0.38-second interval and a 12 world units/s speed cap to prevent runaway speed.
+These are temporary stability values, not recovered retail tuning. The earlier
+held-frame acceleration made speed grow continuously while a button stayed
+down. It does not have
 rigid-body integration, wheel contacts, friction impulses, board/skater joint
 constraints, retail character animation, or retail collision response. The
 right-stick recognizer classifies basic Flick-It directions and rotates the
@@ -57,3 +64,4 @@ authored animations play. The next step is validating decoded source clips
 against the retail hierarchy and default CAS mesh, then adding that runtime
 path before replacing the kinematic update with the native body/contact
 solver.
+

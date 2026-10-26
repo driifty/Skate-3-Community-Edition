@@ -12,3 +12,7 @@
 !/tests/data/vertex-modes.rwcmset
 *.s3collision
 *.s3physics
+*.s3contact
+*.s3build
+# Transcriptions generated from the private TU3 listings (tools/listing_transcriber); never commit.
+/src/generated/

@@ -2,6 +2,7 @@
 #include "skate3/assets/skate_map.hpp"
 #include "skate3/assets/skater_model.hpp"
 #include "skate3/render/collision_mesh.hpp"
+#include "skate3/render/camera.hpp"
 #include <array>
 #include <cstdint>
 #include <span>
@@ -36,6 +37,7 @@ namespace visual_material_flags {
 inline constexpr std::uint32_t decal_clamp = 1u << 0;   // INFERRED by the Rust writer (non-tileable decals)
 inline constexpr std::uint32_t decal_shader = 1u << 1;  // Attribulator name starts with "environment.decal"
 inline constexpr std::uint32_t two_sided = 1u << 2;     // retail render flag 4 (INFERRED by the Rust writer)
+inline constexpr std::uint32_t dynamic_lit = 1u << 3;   // HOST: skater/board sun + ambient + normal map path (map.frag)
 } // namespace visual_material_flags
 
 struct VisualMapData {
@@ -50,9 +52,22 @@ struct VisualMapData {
     std::uint32_t actor_blend_first{}, actor_blend_count{};
     std::uint32_t board_opaque_first{}, board_opaque_count{};
     std::uint32_t board_blend_first{}, board_blend_count{};
+    std::uint32_t model_vertex_first{}, model_vertex_count{};
 };
 
 VisualMapData build_visual_map(const assets::SkateMap&, const assets::SkaterModel* = nullptr);
+// Presentation-only rigid skinning. Transforms map board-root bind space into
+// world space. Normals follow rotations; original UVs/topology/materials survive.
+std::vector<assets::SkateVertex> skin_rigid_vertices(const assets::SkaterModel&, std::span<const Mat4>);
+// S3SKTR04 linear blend skinning: one bind-space -> world matrix per skin joint.
+std::vector<assets::SkateVertex> skin_character_vertices(const assets::SkaterModel&, std::span<const Mat4> joints);
+// Board-only pose adapter based on TU3 worker 82DB993C..A55C. Uses the native
+// common -X axle reference with opposite front/rear wheel subtraction order.
+// Host float policy; full animated carrier/wobble controller remains separate.
+std::array<Mat4, 7> board_skin_poses(const assets::SkaterModel::BoardRig&,
+    const std::array<Mat4, 7>& bodies, const std::array<Mat4, 2>& truck_frames,
+    float truck_rest_height, std::array<float, 2> steering,
+    float wobble_tilt = 0.f, float wobble_squish = 0.f);
 
 // Map (not actor) blended triangles with their centres, for per-frame sorting.
 struct BlendTriangle { std::array<std::uint32_t, 3> indices; Vec3 centre; };

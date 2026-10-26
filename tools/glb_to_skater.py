@@ -2,8 +2,11 @@
 """Convert a local GLB character preview into a private S3SKTR bundle.
 
 Skinned primitives are evaluated at their authored bind pose before export.
-This makes a complete static CAS preview, including its board, but does not
-preserve runtime bones or animation. Requires Pillow for embedded GLB images.
+By default this makes a complete static CAS preview, including its board
+(S3SKTR01). --skinned-character instead writes S3SKTR04: only the character
+(no Retail_Skate* board parts) at its bind pose, plus the skin joints (name,
+parent) and per-vertex up to four joint indices and normalized weights, so a
+host can pose it. Requires Pillow for embedded GLB images.
 """
 from __future__ import annotations
 
@@ -68,7 +71,11 @@ def main():
                         help="vertical adjustment for the CAS skater, leaving board parts fixed")
     parser.add_argument("--skater-yaw-degrees", type=float, default=0.0,
                         help="rotate CAS skater around Y without rotating the board parts")
+    parser.add_argument("--skinned-character", action="store_true",
+                        help="write S3SKTR04: character only, with skin joints and weights")
     args = parser.parse_args()
+    skin_rows = []          # per exported vertex: (joints[4], weights[4])
+    skin_joint_nodes = None  # node indices of the single exported skin
     blob = args.input.read_bytes()
     if len(blob) < 20 or blob[:4] != b"glTF":
         raise SystemExit("input is not a GLB")
@@ -178,7 +185,15 @@ def main():
                     if world_by_node[joint_node] is None:
                         raise SystemExit("skin joint is outside the selected scene")
                     joint_world.append(mul(world_by_node[joint_node], list(inverse)))
+            if args.skinned_character:
+                nonlocal_state["skin"] = skin
             for primitive in mesh.get("primitives", []):
+                if args.skinned_character:
+                    src_material = doc.get("materials", [])[primitive["material"]] if "material" in primitive else {}
+                    if src_material.get("name", "").startswith("Retail_Skate"):
+                        continue
+                    if not skin:
+                        raise SystemExit("--skinned-character requires skinned character primitives")
                 if primitive.get("mode", 4) != 4:
                     raise SystemExit("only triangle-list primitives are supported")
                 attrs = primitive["attributes"]
@@ -238,6 +253,10 @@ def main():
                     v[10] = mat
                     v[11:13] = (0.0, 0.0)
                     vertices.append(v)
+                    if args.skinned_character:
+                        pairs = [(int(j), max(0.0, float(w))) for j, w in zip(joints[i], weights[i])]
+                        total_w = sum(w for _, w in pairs)
+                        skin_rows.append(([j if w > 0.0 else 0 for j, w in pairs], [w / total_w for _, w in pairs]))
                 if "indices" in primitive:
                     inds, _ = accessor(primitive["indices"])
                     local = [i[0] for i in inds]
@@ -250,6 +269,7 @@ def main():
             visit(child, world)
 
     identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+    nonlocal_state = {"skin": None}
     for root in scene["nodes"]:
         visit(root, identity)
     if not vertices or not indices:
@@ -257,7 +277,8 @@ def main():
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("wb") as out:
-        out.write(struct.pack("<8sIIII", b"S3SKTR01", len(vertices), len(indices), len(materials), len(textures)))
+        magic = b"S3SKTR04" if args.skinned_character else b"S3SKTR01"
+        out.write(struct.pack("<8sIIII", magic, len(vertices), len(indices), len(materials), len(textures)))
         for v in vertices:
             out.write(struct.pack("<10fI2f4b", *v[:10], int(v[10]), *v[11:13], 0, 0, 0, 0))
         out.write(struct.pack(f"<{len(indices)}I", *indices))
@@ -272,6 +293,25 @@ def main():
             out.write(struct.pack("<H", len(raw_name)) + raw_name)
             out.write(struct.pack("<III", image.width, image.height, len(rgba)))
             out.write(rgba)
+        if args.skinned_character:
+            skin = nonlocal_state["skin"]
+            if skin is None or len(skin_rows) != len(vertices):
+                raise SystemExit("skinned character export needs one skin covering every vertex")
+            joint_nodes = skin["joints"]
+            parent_of = {}
+            for index, node in enumerate(doc["nodes"]):
+                for child in node.get("children", []):
+                    parent_of[child] = index
+            out.write(struct.pack("<I", len(joint_nodes)))
+            for node_index in joint_nodes:
+                raw = doc["nodes"][node_index].get("name", "").encode("utf-8")
+                parent = parent_of.get(node_index)
+                parent_joint = joint_nodes.index(parent) if parent in joint_nodes else -1
+                out.write(struct.pack("<H", len(raw)) + raw + struct.pack("<i", parent_joint))
+            for joints4, weights4 in skin_rows:
+                if any(j >= len(joint_nodes) or j > 255 for j in joints4):
+                    raise SystemExit("skin joint index outside the exported joint table")
+                out.write(struct.pack("<4B4f", *joints4, *weights4))
     print(f"SKATER_BUNDLE {args.output} vertices={len(vertices)} triangles={len(indices)//3} materials={len(materials)} textures={len(textures)} static_pose=1")
 
 

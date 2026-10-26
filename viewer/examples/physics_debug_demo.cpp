@@ -160,7 +160,8 @@ int main(int argc, char** argv) {
         else {
             auto discovered=resolve_demo_asset("work/retail-ui/core_menu.apt");
             if(std::filesystem::exists(discovered)){discovered.replace_extension();menu_base=discovered;}
-        }        if (!options.skater_model && options.map.extension() == ".skate") {
+        }
+        if (!options.skater_model && options.map.extension() == ".skate") {
             const std::filesystem::path retail_cas = "private/default-cas-retail.s3skater";
             if (std::filesystem::exists(retail_cas)) options.skater_model = retail_cas;
         }
@@ -561,12 +562,4 @@ int main(int argc, char** argv) {
         return 1;
     }
 }
-
-
-
-
-
-
-
-
 

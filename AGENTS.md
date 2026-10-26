@@ -1,0 +1,51 @@
+# Shared agent instructions
+
+These instructions apply to this Skate 3 C++ repository. Read `PROJECT_MEMORY.md`
+and `HANDOFF.md` before substantive work. Claude reads the same files through
+`CLAUDE.md`. The user's current instructions take precedence.
+
+## Continuity
+
+- `HANDOFF.md` is the single current cross-agent checkpoint. Preserve its v1
+  headings and replace stale state with the actual current state. Do not copy an
+  old chat prompt over newer work.
+- Update it after a meaningful milestone, before stopping or handing off, and
+  before context exhaustion. Include unfinished edits and failed checks. Start
+  that checkpoint early enough that another agent can continue without the chat.
+- Put stable preferences, reference locations and durable decisions in
+  `PROJECT_MEMORY.md`; put detailed findings and proof in `research/`. Link them
+  from the handoff instead of duplicating reports.
+- At startup check Git status, branch, HEAD and relevant files. A handoff is a
+  checkpoint, not permission to discard changes or proof that an old binary is
+  current. Check the user's current task before resuming the next physics item.
+- On another machine, resolve the repository and sibling reference paths locally.
+  Do not reuse historical G:/F: paths or deleted feature branches.
+
+## Project rules
+
+- Target: native C++ Skate 3 Xbox 360 TU3, Easy; prioritize physics and feel.
+  Consult existing implementations before inventing replacements. Keep the C++
+  runtime; references do not change the implementation language or target game.
+- Skate 1 source, Skate 2 Rust, Skate 3 Rust and ReXGlue are references. Verify
+  transferred behavior against Skate 3 evidence; never equate matching names,
+  passing differentials or successful rendering with Xbox hardware parity.
+- Preserve instruction/iteration/tie order and explicit numerical backends.
+  Do not hide gaps with guessed physics constants, clamps or fallback mechanics.
+  Existing provisional playtest guards must remain clearly identified as such.
+- Record evidence as RECOVERED, INFERRED or PROVISIONAL, including game/build,
+  addresses, data provenance, arithmetic policy, tests and remaining uncertainty.
+  Keep the unresolved base-XEX/TU3 identity/signature warning visible.
+- Proprietary images, disassembly, IDA databases and game data stay in ignored
+  `private/` or `research/private/`. Generated game-code transcriptions stay in
+  ignored `src/generated/`, regenerated using `tools/listing_transcriber`.
+- Do not modify either Rust reference without explicit user instruction. Preserve
+  attribution/license notices for any applicable reused source.
+- Do not touch RPCS3 files, settings, processes or assets; this restriction is
+  retained from the merged developer handoff.
+- Preserve other contributors' edits. Coordinate shared interfaces and CMake
+  changes; do not overwrite another agent's active checkpoint or implementation.
+- The user consolidated this checkout on `main`; do not recreate deleted branches
+  automatically. Do not commit, push or publish unless the user requests it.
+- Run checks appropriate to the change. Record the exact build directory,
+  configuration, command and result; distinguish a fresh build from running
+  existing binaries. Never silently omit optional generated-builder tests.

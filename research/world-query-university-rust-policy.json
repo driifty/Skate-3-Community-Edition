@@ -1,0 +1,154 @@
+{
+  "origin": "University-asset differential; NOT Xbox verification",
+  "cases": 8192,
+  "exact_cases": 8192,
+  "words_compared": 835584,
+  "zero_sign_mismatches": 0,
+  "other_mismatches": 0,
+  "accept_flips": 0,
+  "accepted_cpp": 1651,
+  "accepted_rust": 1651,
+  "by_field": {},
+  "cpp_output_sha256": "593364a3996535c4208bc579096404c74a9f92775d141aef51246b56cad19d6a",
+  "rust_output_sha256": "593364a3996535c4208bc579096404c74a9f92775d141aef51246b56cad19d6a",
+  "first_mismatches": "0 entries withheld (derived from game geometry)",
+  "input_sha256": "2870421bcf36a23c86bb631a4e88b712d174f2ac7c0d4c692c7b39019fea4a02",
+  "reference_sources": [
+    {
+      "source": "crates/skate-core/src/physics/native_arithmetic.rs",
+      "sha256": "4ea53657c8a75b67bbf821f0150ceb7b36a9273ab8859e11f977c0e1cff224aa"
+    },
+    {
+      "source": "crates/skate-core/src/physics/reciprocal_sqrt.rs",
+      "sha256": "3ad75aba974e077c83fb0d00bc8cc6637b85925724a2a0316ad5e879f5166c17"
+    },
+    {
+      "source": "crates/skate-core/src/physics/collision/arithmetic.rs",
+      "sha256": "16ddcf2ed10cb32000710a11f176fcdbc9f48357a7097b99d61918382173cfe6"
+    },
+    {
+      "source": "crates/skate-core/src/physics/collision/edge.rs",
+      "sha256": "05cef14d55f28126e50eb15d7f663f9da0f7dc2de6e0470f04f5f46c19259fad"
+    },
+    {
+      "source": "crates/skate-core/src/physics/collision/fixup.rs",
+      "sha256": "1d46170ca0027b8c5bfeec6e61cf0b5ea242c67b6036cf6e21b6c495960fd335"
+    },
+    {
+      "source": "crates/skate-core/src/physics/collision/mod.rs",
+      "sha256": "51b1d001a3bcfc5e84f12d6fae029ab6e485821696372b7f4300fab57d585cf7"
+    },
+    {
+      "source": "crates/skate-core/src/physics/collision/sphere_triangle.rs",
+      "sha256": "afa8d6c3b50a02b9549b75a8851d9af508d62252c3c5415b1a49b6460c511b53"
+    },
+    {
+      "source": "crates/skate-core/src/physics/collision/world_contact.rs",
+      "sha256": "a44c5df2d4fce5c99ade06afd1da411260e33fa21144fa6485aa5e38ddb7286d"
+    },
+    {
+      "source": "crates/skate-core/src/physics/world_contact/arithmetic.rs",
+      "sha256": "6926f2261011aa55f0b2b2853982e85f6e2475f931aa21f496595531f04d5dc1"
+    },
+    {
+      "source": "crates/skate-core/src/physics/world_contact/axes.rs",
+      "sha256": "49c73653b6fca3a4e6438f6f5de650b3d4aa72e3d14d9874026788d2c8f705f0"
+    },
+    {
+      "source": "crates/skate-core/src/physics/world_contact/box_box_sat.rs",
+      "sha256": "e471b10e51be66aee57ab2bcbbcd4e635749e216da22f8d40218c70b4ecb9197"
+    },
+    {
+      "source": "crates/skate-core/src/physics/world_contact/box_feature.rs",
+      "sha256": "b171e464378a30e940bb6c53592b3f6b093b45bc635c05ca8993b7afb561ed5d"
+    },
+    {
+      "source": "crates/skate-core/src/physics/world_contact/buffer.rs",
+      "sha256": "a9ef6987118722e04c4188b4f95b60016d7e16381694eddda0f6ba694b907093"
+    },
+    {
+      "source": "crates/skate-core/src/physics/world_contact/dispatch.rs",
+      "sha256": "764be3133b629ebe82c59d8f3c84f5806d03076ede250c0509ae29b163602594"
+    },
+    {
+      "source": "crates/skate-core/src/physics/world_contact/face_clip.rs",
+      "sha256": "31343a49b69c1acaad5fddaee3cab199bfa2f4b51cdef6ecf73b69e72c18e4c4"
+    },
+    {
+      "source": "crates/skate-core/src/physics/world_contact/face_edge.rs",
+      "sha256": "56c602f2d8876dc0f4705bc0cc6f64c793ef4ad132692b2e58dd3266cf77b3c4"
+    },
+    {
+      "source": "crates/skate-core/src/physics/world_contact/face_face.rs",
+      "sha256": "62f9cb0db9c9e97dd8b8788d21a5864bbc3981bfa4cf20451ac0988dc980a876"
+    },
+    {
+      "source": "crates/skate-core/src/physics/world_contact/face_specialized.rs",
+      "sha256": "2bb837216e343e3a5e3d1fdcd628c84a851e468ead5120b566fa2121479c5088"
+    },
+    {
+      "source": "crates/skate-core/src/physics/world_contact/feature.rs",
+      "sha256": "0aa6d2fd053f498e346a7ae32c9f5e13aaf5aa264b1d873f70e46bbf0b20f45c"
+    },
+    {
+      "source": "crates/skate-core/src/physics/world_contact/mod.rs",
+      "sha256": "932fb9c53d01d5125a0cdf20dcf38e2d7a6b618c443e379dc5ab7ad0dc42b00b"
+    },
+    {
+      "source": "crates/skate-core/src/physics/world_contact/point_feature.rs",
+      "sha256": "fb777e157bc2b7c9c7d8c712ca8d68480362e14bbcfdf8c76faf4ec222023fa6"
+    },
+    {
+      "source": "crates/skate-core/src/physics/world_contact/primitive_geometry.rs",
+      "sha256": "acec36b44acd9816070683b9484ecb209a3cbd26d2e139eb8eb64463cb53ab97"
+    },
+    {
+      "source": "crates/skate-core/src/physics/world_contact/primitive_pair.rs",
+      "sha256": "2e984e8ea89a2cf879a763b6922d821fbbcf808ef504c2829a6b747cf9126b7e"
+    },
+    {
+      "source": "crates/skate-core/src/physics/world_contact/primitive_query.rs",
+      "sha256": "8e69df840d11023122b56683f3f5f38bcb86bb9041d936cc0d2c3e615bad6696"
+    },
+    {
+      "source": "crates/skate-core/src/physics/world_contact/prism_math.rs",
+      "sha256": "a8976a2aeb940066093691e8e1a8ece02e8f4e85e3142e8bbf758e1b5d47e8ad"
+    },
+    {
+      "source": "crates/skate-core/src/physics/world_contact/projection.rs",
+      "sha256": "23e8ce56473bf96661560bd2fed5ba68a7f4128388b45b4fa330fa0b93ff3338"
+    },
+    {
+      "source": "crates/skate-core/src/physics/world_contact/reduction.rs",
+      "sha256": "db7b8cc273c7f6abc4934411a875a4f11914f679088dc99a74be1655fc8694d2"
+    },
+    {
+      "source": "crates/skate-core/src/physics/world_contact/segment_face.rs",
+      "sha256": "e7c821b059096278308f4bd64122365cfa3e5899f08a5eb454099aacdd28ed72"
+    },
+    {
+      "source": "crates/skate-core/src/physics/world_contact/segment_prism.rs",
+      "sha256": "1d6f39b1ad87a8d69e66a18755c305bcb08e05a2a0599044bcc1174732c3aa8e"
+    },
+    {
+      "source": "crates/skate-core/src/physics/world_contact/triangle_box_sat.rs",
+      "sha256": "47670b0dbe1cf3205581e72e4d85be6909c099f28cd32a46c8eb284b776056c8"
+    },
+    {
+      "source": "crates/skate-core/src/physics/world_contact/triangle_feature.rs",
+      "sha256": "9a343af1e82e858ae75feea3467b9bacede281436958554f30ba907820b90c99"
+    },
+    {
+      "source": "crates/skate-game/src/skate_world.rs",
+      "sha256": "c04c8f85773adeee09421e54fb7048b4aa57323f44a3ebd305b310c681a1c13d",
+      "excerpt": "decode_native_edges",
+      "excerpt_sha256": "f3887f58baf396817f3fe058bfa05b761593d71f3bac7f0b37df9a9746fd7113"
+    }
+  ],
+  "environment": {
+    "platform": "Windows 11 x64",
+    "compiler": "MSVC 19.44.35229 /W4 /WX /fp:strict Release",
+    "rustc": "1.99.1",
+    "reference_commit": "2e16697 (staged paths clean)"
+  }
+}

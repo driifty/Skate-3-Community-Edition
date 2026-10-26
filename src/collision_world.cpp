@@ -45,6 +45,20 @@ std::optional<RayHit> triangle_hit(const Triangle& triangle, std::uint32_t index
     return RayHit{t, {origin.x+direction.x*t,origin.y+direction.y*t,origin.z+direction.z*t}, {n.x/length,n.y/length,n.z/length}, index};
 }
 }
+std::vector<std::uint32_t> CollisionWorld::query_bounds(Vec3 low, Vec3 high) const {
+    if(!finite(low)||!finite(high)||low.x>high.x||low.y>high.y||low.z>high.z)
+        throw std::invalid_argument("Invalid broadphase bounds");
+    std::vector<std::uint32_t> result,stack;
+    if(!nodes_.empty())stack.push_back(0);
+    while(!stack.empty()) {
+        const auto index=stack.back();stack.pop_back();const auto& n=nodes_[index];
+        if(n.bounds.minimum.x>high.x||n.bounds.minimum.y>high.y||n.bounds.minimum.z>high.z||
+           low.x>n.bounds.maximum.x||low.y>n.bounds.maximum.y||low.z>n.bounds.maximum.z)continue;
+        if(!n.count){stack.push_back(n.right);stack.push_back(n.left);}
+        else for(unsigned i=0;i<n.count;++i)result.push_back(order_[n.first+i]);
+    }
+    std::sort(result.begin(),result.end());return result;
+}
 CollisionWorld::CollisionWorld(CollisionAsset asset) : asset_(std::move(asset)) {
     if (asset_.triangles.size() > std::numeric_limits<std::uint32_t>::max()/2) throw std::runtime_error("Too many collision triangles");
     for (const auto& triangle : asset_.triangles) for (const auto point : triangle.points)

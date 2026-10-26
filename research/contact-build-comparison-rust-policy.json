@@ -1,0 +1,35 @@
+{
+  "origin": "synthetic differential; NOT Xbox verification",
+  "scope": "build",
+  "cases": 128,
+  "exact_cases": 128,
+  "words_compared": 8960,
+  "zero_sign_mismatches": 0,
+  "other_mismatches": 0,
+  "cpp_output_sha256": "e6f866b58ebd1829a6cb9d7125b423bc32704229904985136372774dd84fced3",
+  "rust_output_sha256": "e6f866b58ebd1829a6cb9d7125b423bc32704229904985136372774dd84fced3",
+  "first_mismatches": [],
+  "input_sha256": "fc561b5bc5a6c5e6d34b7886538307637439b5128ecb8547cb2d10b84df9a68b",
+  "reference_sources": [
+    {
+      "name": "contact_build.rs",
+      "sha256": "25481eea96bab7818e3c3923817f49cc0d1d225f3d56e5d1e8e5bc7c4edbeae4"
+    },
+    {
+      "name": "geometry.rs",
+      "sha256": "36bef420e7b0512a915e732fad2f51458a18e5e5525c0ddb135903733d130de0"
+    },
+    {
+      "name": "input.rs",
+      "sha256": "73ee9625f51cc2bbab11b0b3061f049b7c98a7d1e725a317ab9438a3505e3695"
+    },
+    {
+      "name": "publication.rs",
+      "sha256": "9bc4e3eaebe24c85d84548321a25c06bc60564f8a1e9616cb6677feaaf533ba2"
+    },
+    {
+      "name": "native_arithmetic.rs",
+      "sha256": "4ea53657c8a75b67bbf821f0150ceb7b36a9273ab8859e11f977c0e1cff224aa"
+    }
+  ]
+}

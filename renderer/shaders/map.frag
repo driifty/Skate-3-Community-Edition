@@ -1,5 +1,9 @@
 #version 450
 #extension GL_EXT_nonuniform_qualifier : require
+#ifdef SKATE3_NATIVE_CHARACTER
+#extension GL_EXT_spirv_intrinsics : require
+#extension GL_GOOGLE_include_directive : require
+#endif
 // BASIC APPROXIMATION, not Skate 3 shading: (albedo over-composited with the
 // embedded decal by decal alpha) x lightmap x exposure, in the textures' stored
 // (gamma) space, plus a partial family-13/16 glass response from the existing
@@ -27,10 +31,15 @@ layout(location = 2) flat in uint material;
 layout(location = 3) in vec2 decal_uv;
 layout(location = 4) in vec3 world_position;
 layout(location = 5) in vec3 world_normal;
+layout(location = 6) in vec4 world_tangent;
+layout(location = 7) in vec4 native_fog;
+layout(location = 8) in vec3 native_n;
+layout(location = 9) in vec3 native_t;
+layout(location = 10) in vec3 native_b;
 layout(location = 0) out vec4 out_colour;
 
 const uint VIEW_LIT = 0u, VIEW_ALBEDO = 1u, VIEW_LIGHTMAP = 2u, VIEW_MATERIAL = 3u, VIEW_DECAL = 4u;
-const uint FLAG_DECAL_CLAMP = 1u, FLAG_TWO_SIDED = 4u;
+const uint FLAG_DECAL_CLAMP = 1u, FLAG_TWO_SIDED = 4u, FLAG_DYNAMIC_LIT = 8u;
 
 uint hash(uint x) {
     x ^= x >> 16; x *= 0x7feb352du;
@@ -38,10 +47,47 @@ uint hash(uint x) {
     x ^= x >> 16; return x;
 }
 
+// Character parameter strip (tools/material_maps.py): one float per RGBA8 texel.
+float strip(uint id, int i) {
+    return uintBitsToFloat(packUnorm4x8(texelFetch(sampler2D(textures[nonuniformEXT(id)], samplers[0]), ivec2(i, 0), 0)));
+}
+vec4 strip4(uint id, int i) { return vec4(strip(id, i), strip(id, i + 1), strip(id, i + 2), strip(id, i + 3)); }
+#ifdef SKATE3_NATIVE_CHARACTER
+uint s3_native_word(uint id,int index){return packUnorm4x8(texelFetch(sampler2D(textures[nonuniformEXT(id)],samplers[0]),ivec2(index,0),0));}
+uint s3_native_texture(uint id,int role){uint local=s3_native_word(id,role);return local==0u?0u:id-s3_native_word(id,6)+local;}
+vec4 s3_native_constant(uint id,int guest){return strip4(id,32+4*guest);}
+// Decoded single-layer 2D assets share the existing texture descriptors. Only
+// the array layer (always0 for these shader fetches) is removed, not PS math.
+#define s3_texture_grad(image,p,dx,dy) textureGrad(image,(p).xy,dx,dy)
+#define s3_texture_lod(image,p,lod) textureLod(image,(p).xy,lod)
+#define SPIRV_CROSS_BRANCH
+#define SPIRV_CROSS_LOOP
+#define SPIRV_CROSS_FLATTEN
+#define SPIRV_CROSS_UNROLL
+#include "character_native.glsl"
+#endif
+// The game's scene tone chain applied after exposure to every lit material
+// (reference recomp scene_common.hlsli ToneOut, ported from the retail pixel
+// shaders): input is post-exposure linear (squared-space) light.
+vec3 tone_out(vec3 xe) {
+    vec3 t1 = clamp(1.0 - xe, 0.0, 1.0);
+    vec3 tm = max(xe * 0.25 + 0.75, vec3(1.0)) - t1 * t1;
+    return clamp(sqrt(max(tm * 0.5, vec3(0.0))) * 1.41, 0.0, 1.0);
+}
+
 void main() {
+#ifdef SKATE3_NATIVE_CHARACTER
+    // The translated programs declare SampleMask. Initialize it on every path,
+    // including world and approximate materials which never call those programs.
+    gl_SampleMask[0] = -1;
+#endif
     uvec4 m = materials[3u * material];
     uvec4 m2 = materials[3u * material + 1u];
     uvec4 m3 = materials[3u * material + 2u];
+    bool native_character=false;
+#ifdef SKATE3_NATIVE_CHARACTER
+    native_character=(m2.w & FLAG_DYNAMIC_LIT)!=0u&&m3.w!=0u;
+#endif
     // Sample before any discard so implicit derivatives stay in uniform control flow.
     vec4 albedo = texture(sampler2D(textures[nonuniformEXT(m.x)], samplers[0]), uv); // id 0 = white
     // Lightmap atlas cells must not wrap or blend with neighbouring cells through
@@ -51,6 +97,23 @@ void main() {
     vec2 duv = (m2.w & FLAG_DECAL_CLAMP) != 0u ? clamp(decal_uv, 0.0, 1.0) : decal_uv;
     vec4 decal = texture(sampler2D(textures[nonuniformEXT(m2.x)], samplers[0]), duv);
     vec3 masks = texture(sampler2D(textures[nonuniformEXT(m2.z)], samplers[0]), uv).rgb;
+    // Skater/board maps (dynamic path): slot 0 is white, so absence is handled by the ids.
+    vec3 normal_texel = texture(sampler2D(textures[nonuniformEXT(m2.y)], samplers[0]), uv).rgb;
+    // Derivative normal basis of the existing retail character port
+    // (retail_character_common.wgsl character_normal), evaluated in uniform flow.
+    vec3 char_n;
+    {
+        vec3 n0 = normalize(world_normal);
+        vec3 rpos = world_position - pc.camera_position.xyz;
+        vec3 dp1 = dFdx(rpos), dp2 = dFdy(rpos);
+        vec2 du1 = dFdx(uv), du2 = dFdy(uv);
+        vec3 tt = cross(dp2, n0) * du1.x + cross(n0, dp1) * du2.x;
+        vec3 bb = cross(dp2, n0) * du1.y + cross(n0, dp1) * du2.y;
+        tt *= -inversesqrt(max(dot(tt, tt), 1e-12));
+        bb *= inversesqrt(max(dot(bb, bb), 1e-12));
+        vec2 nm = normal_texel.xy * 2.0 - 1.0;
+        char_n = normalize(nm.x * tt + nm.y * bb + n0 * sqrt(clamp(1.0 - dot(nm, nm), 0.0, 1.0)));
+    }
     // Reference cube lookup negates x and y of the reflection (retail_world.wgsl);
     // mip bias follows the reference's resolution-dependent log2(width / 640).
     vec3 n = normalize(world_normal);
@@ -58,7 +121,7 @@ void main() {
     vec3 reflected = reflect(to_camera, n);
     vec3 cube = texture(samplerCube(environment_maps[nonuniformEXT(m3.y)], samplers[2]),
                         vec3(-reflected.x, -reflected.y, reflected.z), log2(float(pc.extra.x) / 640.0)).rgb;
-    if (m.z == 1u && albedo.a < uintBitsToFloat(m.w)) discard;
+    if (!native_character&&m.z == 1u && albedo.a < uintBitsToFloat(m.w)) discard;
     bool glass = pc.extra.w != 0u && (m3.x == 13u || m3.x == 16u);
     // Culling is off in the pipeline; one-sided glass drops back faces here.
     if (glass && (m2.w & FLAG_TWO_SIDED) == 0u && !gl_FrontFacing) discard;
@@ -72,7 +135,82 @@ void main() {
     // still the basic stand-in, so convert back with sqrt for the gamma-space product below.
     vec3 base = has_decal ? sqrt(mix(albedo.rgb * albedo.rgb, decal.rgb * decal.rgb, decal.a)) : albedo.rgb;
     vec3 lit = base * lightmap * exposure;
-    float alpha = m.z == 2u ? albedo.a : 1.0;
+    bool character = false;
+    float native_alpha=1.0;
+#ifdef SKATE3_NATIVE_CHARACTER
+    if(native_character){
+        vec4 inputs[16];for(int i=0;i<16;++i)inputs[i]=vec4(0);
+        inputs[0]=vec4(uv,uv);inputs[1]=vec4(native_n,0);inputs[2]=vec4(native_t,0);inputs[3]=vec4(native_b,0);
+        inputs[4]=vec4(world_position,1);inputs[5]=native_fog;
+        vec4 result=s3_native_character(m3.w,inputs);
+        lit=result.rgb;native_alpha=result.a;character=true;
+        if(m.z==1u&&native_alpha<uintBitsToFloat(m.w))discard;
+    }else
+#endif
+    if ((m2.w & FLAG_DYNAMIC_LIT) != 0u && m3.z != 0u) {
+        // Port of the existing retail character shading (retail_character_common.wgsl
+        // shade_character): native per-material rows, default SH, authored map sun and
+        // retail scene exposure 2.5 from the parameter strip. No dynamic shadow term.
+        uint id = m3.z;
+        vec4 r0 = strip4(id, 0), r1 = strip4(id, 4), r2 = strip4(id, 8), r3 = strip4(id, 12);
+        vec4 r5 = strip4(id, 20), r6 = strip4(id, 24), r7 = strip4(id, 28);
+        vec4 light = strip4(id, 37);
+        vec3 vn = m2.y != 0u ? char_n : n;
+        if (!gl_FrontFacing) vn = -vn;
+        vec3 d = base * base;
+        vec3 vd = to_camera;
+        float smask = m2.z != 0u ? masks.r : albedo.a;
+        vec3 shaded;
+        if (strip(id, 36) > 0.0) {
+            float ndl = clamp(dot(vn, light.xyz), 0.0, 1.0);
+            float fres = pow(1.0 - clamp(dot(vn, vd), 0.0, 1.0), max(r2.w, 1.0));
+            vec3 hl = r1.rgb * (clamp(ndl * 0.75 + 0.25, 0.0, 1.0) + r5.w * 0.25) + r6.rgb * fres * clamp(ndl * 1.75 + 0.25, 0.0, 1.0);
+            shaded = d * hl * light.w;
+        } else {
+            vec3 v = vn * r7.y;
+            vec3 irr = clamp(strip4(id, 41).rgb + v.x * vec3(strip(id, 44), strip(id, 45), strip(id, 46))
+                + v.y * vec3(strip(id, 47), strip(id, 48), strip(id, 49)) + v.z * vec3(strip(id, 50), strip(id, 51), strip(id, 52))
+                + v.x * v.z * vec3(strip(id, 53), strip(id, 54), strip(id, 55)) + v.z * v.y * vec3(strip(id, 56), strip(id, 57), strip(id, 58))
+                + v.y * v.x * vec3(strip(id, 59), strip(id, 60), strip(id, 61)) + (3.0 * v.z * v.z - 1.0) * vec3(strip(id, 62), strip(id, 63), strip(id, 64))
+                + (v.x * v.x - v.y * v.y) * vec3(strip(id, 65), strip(id, 66), strip(id, 67)), 0.0, 1.0);
+            float ndl = dot(vn, light.xyz);
+            vec3 lit_c = r1.rgb * clamp(ndl, 0.0, 1.0) + irr * r5.w;
+            float fb = 1.0 - clamp(dot(vn, vd), 0.0, 1.0);
+            float kfres = pow(max(fb, 1e-6), r1.w), rfres = pow(max(fb, 1e-6), r0.z);
+            vec3 rd = normalize(light.xyz * vec3(-1.0, 0.2, -1.0) - vd);
+            lit_c += clamp(rfres * clamp(dot(vn, rd), 0.0, 1.0), 0.0, 1.0) * r6.rgb;
+            vec3 kr = light.xyz - 2.0 * ndl * vn;
+            float ks = pow(clamp(dot(vd, -kr), 0.0, 1.0), r2.w) * (ndl >= 0.0 ? 1.0 : 0.0);
+            vec3 rr = rd - 2.0 * dot(vn, rd) * vn;
+            float rs = pow(clamp(dot(vd, -rr), 0.0, 1.0), r3.w) * rfres;
+            vec3 spec = clamp((ks * r2.rgb * kfres + rs * r3.rgb) * smask * smask, 0.0, 1.0);
+            shaded = (d * lit_c + spec) * r0.y * light.w;
+        }
+        lit = tone_out(shaded * exposure);
+        character = true;
+    } else if ((m2.w & FLAG_DYNAMIC_LIT) != 0u) {
+        // HOST presentation stand-in for the unrecovered Xenos character shader:
+        // tangent-space normal map, hemisphere sky/ground ambient, one sun and a
+        // roughness-scaled Blinn highlight. Constants are display choices, not retail data.
+        vec3 nn = n;
+        if (m2.y != 0u && dot(world_tangent.xyz, world_tangent.xyz) > 1e-4) {
+            vec3 t = normalize(world_tangent.xyz - nn * dot(nn, world_tangent.xyz));
+            vec3 b = cross(nn, t) * (world_tangent.w < 0.0 ? -1.0 : 1.0);
+            vec3 tn = normal_texel * 2.0 - 1.0;
+            nn = normalize(t * tn.x + b * tn.y + nn * tn.z);
+        }
+        if (!gl_FrontFacing) nn = -nn;
+        const vec3 sun_dir = normalize(vec3(0.35, 0.85, 0.40));
+        const vec3 sun = vec3(1.0, 0.96, 0.88) * 0.72;
+        vec3 ambient = mix(vec3(0.30, 0.27, 0.22), vec3(0.52, 0.58, 0.68), nn.y * 0.5 + 0.5);
+        float ndl = max(dot(nn, sun_dir), 0.0);
+        float roughness = m2.z != 0u ? masks.r : 0.75;
+        vec3 h = normalize(sun_dir + to_camera);
+        float gloss = mix(12.0, 96.0, 1.0 - roughness);
+        float spec = pow(max(dot(nn, h), 0.0), gloss) * 0.35 * (1.0 - roughness) * (1.0 - roughness) * ndl;
+        lit = (base * (ambient + sun * ndl) + sun * spec) * exposure;
+    }
+    float alpha = native_character ? native_alpha : m.z == 2u ? albedo.a : 1.0;
     if (glass) {
         // Partial family 13/16 response from the existing retail reference:
         // alpha-scaled lightmapped diffuse in squared space, alpha-squared output.
@@ -95,6 +233,11 @@ void main() {
         colour = vec3(h & 255u, (h >> 8) & 255u, (h >> 16) & 255u) / 255.0;
     } else if (pc.mode.x == VIEW_DECAL)
         colour = has_decal ? mix(vec3(0.15), decal.rgb, decal.a) : vec3(0.15);
-    else colour = lit;
+    else {
+        // World (lightmapped, non-glass): feed the stand-in's result to the game's tone
+        // chain in squared space. The exact per-family world constants are not ported,
+        // so the input scale is approximate; characters already feed it directly.
+        colour = (character || glass || (m2.w & FLAG_DYNAMIC_LIT) != 0u) ? lit : tone_out(lit * lit);
+    }
     out_colour = vec4(min(colour, vec3(1.0)), alpha);
 }

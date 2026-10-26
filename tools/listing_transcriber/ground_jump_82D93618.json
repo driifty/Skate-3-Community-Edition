@@ -1,0 +1,83 @@
+{
+  "function": "82D93618 Toolkit_CalcGroundJump",
+  "root": "../../research/private/tu3",
+  "image": "tu3-mapped.bin",
+  "image_meta": "tu3-image.json",
+  "listing": "evidence/82D93618-ollie-rex.asm",
+  "arguments": {
+    "r3": "out",
+    "r4": "settings",
+    "r5": "processed"
+  },
+  "stack_entry": 896,
+  "regions": {
+    "stack": {
+      "expr": "m.stack",
+      "bytes": 1024
+    },
+    "out": {
+      "expr": "out",
+      "bytes": 32
+    },
+    "settings": {
+      "expr": "in.settings",
+      "bytes": 1700
+    },
+    "processed": {
+      "expr": "in.processed",
+      "bytes": 2672
+    },
+    "mode_holder": {
+      "expr": "in.mode_holder",
+      "bytes": 8
+    },
+    "mode": {
+      "expr": "in.mode",
+      "bytes": 112
+    }
+  },
+  "pointer_fields": {
+    "processed": {
+      "2548": "mode_holder"
+    },
+    "mode_holder": {
+      "4": "mode"
+    }
+  },
+  "skip_calls": {
+    "82F52108": [],
+    "82F53088": [
+      "r11"
+    ],
+    "82F570B4": [
+      "r11"
+    ],
+    "82F5734C": [
+      "r11"
+    ],
+    "82F530D4": [
+      "r11"
+    ]
+  },
+  "host_calls": {
+    "82481E10": "graph"
+  },
+  "inline_calls": {
+    "82453298": "evidence/82453298-ollie-rex.asm",
+    "82BD3D90": "evidence/82BD3D90-ollie-rex.asm"
+  },
+  "return_branches": [
+    "82F52158"
+  ],
+  "globals": {
+    "830BD350": {
+      "words": [
+        "358637BD",
+        "358637BD",
+        "358637BD",
+        "358637BD"
+      ],
+      "why": "CRT initializer 82F826F8 (table 82FA587C) splats .rdata 82181A88 (1e-6)"
+    }
+  }
+}

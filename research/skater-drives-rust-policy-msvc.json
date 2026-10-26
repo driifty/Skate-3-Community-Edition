@@ -1,0 +1,29 @@
+{
+  "SKATER_DRIVE": {
+    "records": 144,
+    "words": 3456,
+    "exact": 3456,
+    "zero_sign": 0,
+    "numeric": 0,
+    "cpp_sha256": "99c6ac9898ff188559a4b0d9a436276fd7fa3de0dd0c5a3e9027a73d6eb4e24b",
+    "rust_sha256": "99c6ac9898ff188559a4b0d9a436276fd7fa3de0dd0c5a3e9027a73d6eb4e24b"
+  },
+  "SKATER_TARGET": {
+    "records": 4,
+    "words": 72,
+    "exact": 72,
+    "zero_sign": 0,
+    "numeric": 0,
+    "cpp_sha256": "d69c6a3b1288e444f576775a7eff44a00a7b8bc146c3af7fca3bfb49c11379d6",
+    "rust_sha256": "d69c6a3b1288e444f576775a7eff44a00a7b8bc146c3af7fca3bfb49c11379d6"
+  },
+  "SKATER_DYNAMICS": {
+    "records": 36,
+    "words": 360,
+    "exact": 360,
+    "zero_sign": 0,
+    "numeric": 0,
+    "cpp_sha256": "ea9159ab21fe5b3c8d3664cfff57a41e72789ec48253e7df6f327eaf696244f0",
+    "rust_sha256": "ea9159ab21fe5b3c8d3664cfff57a41e72789ec48253e7df6f327eaf696244f0"
+  }
+}

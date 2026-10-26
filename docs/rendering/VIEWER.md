@@ -98,10 +98,12 @@ Pass any installed Rust-engine map, for example
   decodes to the same fingerprint as the bridge export (`b55b2ddd9b1c96d1`
   for University). No Rust tools are needed for this path.
 - **Shading is a BASIC APPROXIMATION:** albedo × lightmap × exposure, with an
-  alpha test or blend and a flat blue background. Not handled yet: normal
-  maps, specular, reflections, fog, sky, tone curve, original shader
-  families, cull modes and sorting of blended triangles. It is enough to see
-  and navigate the map, and makes no parity claim.
+  alpha test or blend and a flat blue background. Glass (families 13/16) has a
+  partial reference response with an environment cube, and blended triangles
+  are sorted far-to-near each frame (see GLASS.md). Not handled yet: normal
+  maps, direct specular, fog, sky, tone curve, most original shader families
+  and cull modes. It is enough to see and navigate the map, and makes no
+  parity claim.
 - University: about 1.5 s to parse and 4 s to be ready, 1.65 M triangles,
   2,046 textures, about 1 GB of GPU texture memory (uncompressed RGBA8 +
   mips).
@@ -113,6 +115,7 @@ Pass any installed Rust-engine map, for example
 | `[map.s3collision \| map.skate]` | Collision file, or a `.skate` package (visual map plus embedded collision). |
 | `--map-view NAME` | Visual map view: `lit` (basic albedo × lightmap), `albedo`, `lightmap`, `material`. |
 | `--exposure X` | Lightmap scale for the basic `lit` view (default 1; approximation). |
+| `--legacy-glass` | Previous diffuse-only family 13/16 response, for comparison (GLASS.md). Sorting stays on. |
 | `--with-collision` | Also draw collision over the visual map (hidden by default when a map is loaded). |
 | `--include-surfaceless` | Keep meshes the Rust bridge policy filters out (audit use). |
 | `--mode NAME` | Initial colour mode: `shaded surface group mesh sidedness edges`. |

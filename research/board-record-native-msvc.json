@@ -1,0 +1,13 @@
+{
+  "cases": 128,
+  "words": 62720,
+  "exact_cases": 128,
+  "exact_words": 62720,
+  "zero_sign_words": 0,
+  "numeric_words": 0,
+  "input_sha256": "69fd77f2936ea826e20a051a278de296b4a77d6e69ffec246c88374e622667a6",
+  "expected_sha256": "260b5da37628409318cdcc539d0a034479fe282aedf2a5d097fcca0e9e6f340a",
+  "actual_sha256": "260b5da37628409318cdcc539d0a034479fe282aedf2a5d097fcca0e9e6f340a",
+  "first_differences": [],
+  "origin": "unchanged Rust reference; not hardware Xbox capture"
+}

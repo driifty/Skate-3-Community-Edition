@@ -1,0 +1,39 @@
+{
+  "recordCount": 2048,
+  "wordsPerRecord": 132,
+  "cpp": {
+    "path": ".local\\skater-solve\\cpp-v2.bin",
+    "bytes": 1081344,
+    "sha256": "61d992406a086f771e78668942b95b0414b31508accd1a9ace20be91925f4364"
+  },
+  "rust": {
+    "path": ".local\\skater-solve\\rust-v2.bin",
+    "bytes": 1081344,
+    "sha256": "61d992406a086f771e78668942b95b0414b31508accd1a9ace20be91925f4364"
+  },
+  "exact": {
+    "words": 270336,
+    "records": 2048
+  },
+  "zeroSign": {
+    "wordDifferences": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "numeric": {
+    "wordDifferences": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "countDiff": {
+    "records": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "acceptFlips": {
+    "records": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "input": {
+    "path": ".local\\skater-solve\\input-v2.bin",
+    "bytes": 819200,
+    "sha256": "8a536b7c1872248512ed7fedce4c2b4bc0a4c9faae8cc23916be0ea8a6947397"
+  }
+}

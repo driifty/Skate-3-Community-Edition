@@ -1,0 +1,22 @@
+{
+  "origin": "synthetic differential; NOT Xbox verification",
+  "cases": 128,
+  "exact_cases": 128,
+  "words_compared": 12288,
+  "zero_sign_mismatches": 0,
+  "other_mismatches": 0,
+  "cpp_output_sha256": "efbfbbf0479f53f9d538c9cda279a4215a26ffc798366d15eda345581343b51a",
+  "rust_output_sha256": "efbfbbf0479f53f9d538c9cda279a4215a26ffc798366d15eda345581343b51a",
+  "first_mismatches": [],
+  "input_sha256": "e88f6a57095bfef8fcb41c3dd9164af495d7ff757cc56f498187d9f2efa23528",
+  "reference_sources": [
+    {
+      "name": "contact.rs",
+      "sha256": "c0bf6ebe63f9932abbdf1a8b6077ddf10426907194bf818b643b09e371d5e783"
+    },
+    {
+      "name": "contact_data.rs",
+      "sha256": "1a00d95ab3abb7e1f45e38bed2c116c6b8aaea18f42f9c443efe6995aed0d79d"
+    }
+  ]
+}

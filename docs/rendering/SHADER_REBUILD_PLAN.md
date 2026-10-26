@@ -51,7 +51,8 @@ contract). Both cite file:line evidence.
 | Attribulator VLT reader + material resolution (`assets/attrib_vlt.*`) | **done**; byte-identical to vlt.py over all 6,849 collections; 21/22 University names resolve (`model_default` has no entry; `water.flowing` has a null pass ref) |
 | `skate3_shader_inspect`: material → effect → program → per-constant source | **done**; every University material finds `<effect>_defaultVS/PS`; all texture roles and `m_params` bind by name; open: frame globals (`g_*`), CSM shadow inputs, and `i_embeddedDecal` (lost by the RX2 float bug) |
 | Fix RX2 float params read as "" (`embeddedDecal`, `exposure`): the vendor parser ignores the record type word | todo: native RX2 reader |
-| Vendor the translator into `third_party/rexglue_shader/` (about 22-25k LOC, BSD-3 + NOTICE, shims for runtime deps) | next |
+| Vendor the translator into `third_party/rexglue_shader/` (BSD-3 + NOTICE, shims for runtime deps) | **done**; see TRANSLATOR.md |
+| Read actual compiled math with CTAB names, native listings and GLSL | **done**; tools/shader_math.py, all392programs; see SHADER_MATH.md |
 | Vertex-fetch patcher from RX2 vertex declarations | next; validate against patched microcode dumped by the recomp |
 | First original shader on screen: `baseenvironment_default` on one University district | next |
 | All world families, then sky, water/ocean, trees, decals, shadows, post-FX | later |

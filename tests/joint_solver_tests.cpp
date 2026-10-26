@@ -1,0 +1,177 @@
+// Horus joint pass candidate tests. Analytic oracles below are independent of
+// the Rust reference; the corpus commands feed tools/compare_joint_reference.
+#include "skate3/joint_solver.hpp"
+#include <bit>
+#include <cmath>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+using namespace skate3;
+using namespace skate3::research;
+unsigned checks = 0;
+void require(bool ok, const char* why) { ++checks; if (!ok) throw std::runtime_error(why); }
+template<class F> void rejects(F action, const char* why) {
+    bool caught = false; try { action(); } catch (const std::exception&) { caught = true; } require(caught, why);
+}
+std::uint32_t u(float x) { return std::bit_cast<std::uint32_t>(x); }
+float f(std::uint32_t x) { return std::bit_cast<float>(x); }
+void col(JointWords& j, unsigned byte, float x, float y, float z, float w = 0) { j[byte/4] = u(x); j[byte/4+1] = u(y); j[byte/4+2] = u(z); j[byte/4+3] = u(w); }
+void rcol(ReactionWords& r, unsigned byte, float x, float y, float z) { r[byte/4] = u(x); r[byte/4+1] = u(y); r[byte/4+2] = u(z); }
+bool is3(const std::uint32_t* w, float x, float y, float z) { return f(w[0]) == x && f(w[1]) == y && f(w[2]) == z; }
+
+// Point joint: identity linear projection and impulse axes, unit inverse masses.
+JointWords point_joint(float low = 0, float high = 0) {
+    JointWords j{};
+    col(j, 64, 1, 0, 0); col(j, 96, 0, 1, 0); col(j, 128, 0, 0, 1);
+    col(j, 160, low, low, low); col(j, 176, high, high, high);
+    col(j, 192, 1, 0, 0); col(j, 208, 0, 1, 0); col(j, 224, 0, 0, 1);
+    col(j, 288, 0, 0, 0, 1); col(j, 336, 0, 0, 0, 1); // inverse masses in W, zero inertia
+    return j;
+}
+
+void analytic(JointOps ops) {
+    {   // Equality (zero limits): impulse = candidate = relative point velocity.
+        auto j = point_joint(); ReactionWords a{}, b{};
+        rcol(b, 0, 1, 0, 0);
+        const auto t = joint_iteration_candidate(j, a, b, ops);
+        require(is3(t.relative_point.data(), 1, 0, 0) && is3(j.data() + 8, 1, 0, 0), "Linear accumulator = relative point velocity");
+        require(is3(a.data(), 1, 0, 0) && is3(b.data(), 0, 0, 0), "Impulse moves A by +J/mA and B by -J/mB");
+    }
+    {   // Two-sided window: low=-0.5, high=+0.5 is a dead zone.
+        auto j = point_joint(-0.5f, 0.5f); ReactionWords a{}, b{};
+        rcol(b, 0, 0.25f, 0, 0);
+        joint_iteration_candidate(j, a, b, ops);
+        require(is3(j.data() + 8, 0, 0, 0) && is3(a.data(), 0, 0, 0), "Error inside the window gives no correction");
+        rcol(b, 0, 1, 0, 0);
+        joint_iteration_candidate(j, a, b, ops);
+        require(is3(j.data() + 8, 0.5f, 0, 0) && is3(a.data(), 0.5f, 0, 0), "max(low+c,0) + min(high+c,0)");
+    }
+    {   // Point velocity includes w x arm (82AE2C2C..2C98).
+        auto j = point_joint(); ReactionWords a{}, b{};
+        col(j, 0, 0, 1, 0);          // arm A
+        rcol(a, 32, 0, 0, 1);        // angular A
+        const auto t = joint_iteration_candidate(j, a, b, ops);
+        require(is3(t.point_a.data(), -1, 0, 0), "w x arm: (0,0,1) x (0,1,0) = (-1,0,0)");
+    }
+    {   // Torque = angular impulse + arm x J, applied through the inertia columns.
+        auto j = point_joint(); ReactionWords a{}, b{};
+        col(j, 0, 0, 1, 0);                                     // arm A
+        col(j, 288, 1, 0, 0, 1); col(j, 304, 0, 1, 0); col(j, 320, 0, 0, 1); // A inertia identity
+        rcol(b, 0, 1, 0, 0);
+        const auto t = joint_iteration_candidate(j, a, b, ops);
+        require(is3(t.torque_a.data(), 0, 0, -1) && is3(a.data() + 8, 0, 0, -1), "Torque (0,1,0) x (1,0,0) = (0,0,-1)");
+    }
+    std::vector<ReactionWords> r(2);
+    std::vector<JointConstraint> same{{point_joint(), 0, 0}};
+    rejects([&] { solve_joint_pass(same, r, ops); }, "Self-bound joint rejected");
+    JointOps missing = ops; missing.vector_min = nullptr;
+    rejects([&] { auto j = point_joint(); ReactionWords a{}, b{}; joint_iteration_candidate(j, a, b, missing); }, "Incomplete backend rejected");
+}
+
+// Drive row: identity projections/axes, softness W = 1 on the accumulators,
+// symmetric limits (W lanes of +96/+112/+160 linear, +128/+144/+176 angular).
+DriveWords drive_row(float limit, float target_x = 0) {
+    DriveWords d = point_joint();
+    col(d, 32, 0, 0, 0, 1); col(d, 48, 0, 0, 0, 1);                   // softness in W
+    col(d, 64, 1, 0, 0); col(d, 96, 0, 1, 0, limit); col(d, 128, 0, 0, 1, limit);
+    col(d, 112, 0, 0, 0, limit); col(d, 144, 0, 0, 0, limit);
+    col(d, 160, target_x, 0, 0, limit); col(d, 176, 0, 0, 0, limit);
+    return d;
+}
+void drives(JointOps ops) {
+    {   auto d = drive_row(10); ReactionWords a{}, b{};
+        rcol(b, 0, 1, 0, 0);
+        const auto t = drive_iteration_candidate(d, a, b, ops);
+        require(is3(t.linear_candidate.data(), 1, 0, 0) && is3(d.data() + 8, 1, 0, 0) && f(d[11]) == 1.f,
+                "Candidate = response * softness + target; accumulator keeps old W");
+        require(is3(a.data(), 1, 0, 0) && is3(b.data(), 0, 0, 0), "Drive impulse applied like a joint");
+    }
+    {   auto d = drive_row(0.5f); ReactionWords a{}, b{};
+        rcol(b, 0, 2, -3, 0);
+        const auto t = drive_iteration_candidate(d, a, b, ops);
+        require(is3(t.linear_impulse.data(), 0.5f, -0.5f, 0), "Symmetric clamp max(min(c, lim), -lim)");
+    }
+    {   auto d = drive_row(10, 0.25f); ReactionWords a{}, b{};
+        const auto t = drive_iteration_candidate(d, a, b, ops);
+        require(is3(t.linear_impulse.data(), 0.25f, 0, 0), "Target at +160 drives with no relative motion");
+    }
+}
+
+// --- differential corpus (SK3JNT01): joint[96], A[16], B[16] in; same out ---
+constexpr unsigned words_per_case = 128;
+struct Rng { std::uint32_t s; std::uint32_t next() { s ^= s << 13; s ^= s >> 17; s ^= s << 5; return s; }
+    float unit() { return static_cast<float>(next() >> 8) / 16777216.f; } };
+void put(std::vector<std::uint8_t>& b, std::uint32_t w) { for (int i = 3; i >= 0; --i) b.push_back(static_cast<std::uint8_t>(w >> (8 * i))); }
+std::uint32_t get(const std::vector<std::uint8_t>& b, std::size_t at) {
+    return (std::uint32_t(b[at]) << 24) | (std::uint32_t(b[at + 1]) << 16) | (std::uint32_t(b[at + 2]) << 8) | b[at + 3];
+}
+std::vector<std::uint8_t> header(std::uint32_t n) {
+    std::vector<std::uint8_t> b = {'S','K','3','J','N','T','0','1'};
+    for (unsigned i = 0; i < 4; ++i) b.push_back(static_cast<std::uint8_t>(n >> (8 * i)));
+    return b;
+}
+std::vector<std::uint8_t> corpus() {
+    Rng r{0x10147u}; constexpr std::uint32_t n = 1024; auto out = header(n);
+    for (std::uint32_t c = 0; c < n; ++c) {
+        for (unsigned i = 0; i < words_per_case; ++i) {
+            float v;
+            switch (r.next() % 4) {
+            case 0: v = static_cast<float>(static_cast<int>(r.next() % 33) - 16) * 0.125f; break; // dyadic
+            case 1: v = (r.unit() - 0.5f) * 4.f; break;
+            case 2: v = 0.f; break;
+            default: v = f((r.next() & 0x807FFFFF) | ((120u + r.next() % 10) << 23)); break;
+            }
+            // Reaction pointer words (+12, +28) are opaque; keep them as integers.
+            put(out, (i == 3 || i == 7) ? r.next() : u(v));
+        }
+    }
+    return out;
+}
+std::vector<std::uint8_t> evaluate(const std::vector<std::uint8_t>& in, JointOps ops, bool drive) {
+    if (in.size() < 12 || std::memcmp(in.data(), "SK3JNT01", 8) != 0) throw std::runtime_error("Bad joint corpus header");
+    const std::uint32_t n = in[8] | (in[9] << 8) | (in[10] << 16) | (std::uint32_t(in[11]) << 24);
+    if (in.size() != 12 + std::size_t(n) * words_per_case * 4) throw std::runtime_error("Bad joint corpus length");
+    auto out = header(n);
+    for (std::uint32_t c = 0; c < n; ++c) {
+        JointWords j; ReactionWords a, b;
+        const std::size_t base = 12 + std::size_t(c) * words_per_case * 4;
+        for (unsigned i = 0; i < 96; ++i) j[i] = get(in, base + i * 4);
+        for (unsigned i = 0; i < 16; ++i) { a[i] = get(in, base + (96 + i) * 4); b[i] = get(in, base + (112 + i) * 4); }
+        if (drive) drive_iteration_candidate(j, a, b, ops); else joint_iteration_candidate(j, a, b, ops);
+        for (auto w : j) put(out, w);
+        for (auto w : a) put(out, w);
+        for (auto w : b) put(out, w);
+    }
+    return out;
+}
+std::vector<std::uint8_t> read_file(const std::string& p) {
+    std::ifstream file(p, std::ios::binary); if (!file) throw std::runtime_error("Cannot read " + p);
+    return {std::istreambuf_iterator<char>(file), {}};
+}
+void write_new(const std::string& p, const std::vector<std::uint8_t>& bytes) {
+    if (std::filesystem::exists(p)) throw std::runtime_error("Refusing existing output file");
+    std::ofstream file(p, std::ios::binary);
+    file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+}
+} // namespace
+
+int main(int argc, char** argv) {
+    try {
+        const std::string mode = argc > 1 ? argv[1] : "";
+        if (mode == "--export-corpus" && argc == 3) { write_new(argv[2], corpus()); return 0; }
+        const bool drive = argc == 5 && std::string(argv[4]) == "--drive";
+        if (mode == "--evaluate-corpus" && (argc == 4 || drive)) { write_new(argv[3], evaluate(read_file(argv[2]), reference_joint_candidate(), drive)); return 0; }
+        if (mode == "--evaluate-corpus-rust-policy" && (argc == 4 || drive)) { write_new(argv[3], evaluate(read_file(argv[2]), rust_policy_joint_candidate(), drive)); return 0; }
+        if (argc != 1) { std::cerr << "Usage: skate3_joint_tests [--export-corpus NEW | --evaluate-corpus[-rust-policy] IN NEW]\n"; return 2; }
+        analytic(reference_joint_candidate()); analytic(rust_policy_joint_candidate());
+        drives(reference_joint_candidate()); drives(rust_policy_joint_candidate());
+        std::cout << "PASS " << checks << " joint/drive-pass checks (synthetic; not Xbox captures)\n";
+        return 0;
+    } catch (const std::exception& e) { std::cerr << "FAIL " << e.what() << '\n'; return 1; }
+}
