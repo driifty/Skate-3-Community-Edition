@@ -1,0 +1,9 @@
+{
+  "records": 22,
+  "words": 792,
+  "exact": 780,
+  "zero_sign": 0,
+  "numeric": 12,
+  "cpp_sha256": "5c232dab8a6477a6186b304bffc0721cf2f6c343dd460532e65328bb4499657e",
+  "rust_sha256": "be0734143a48fe451a30cf3228fa8ed673361becd5283b119424d5cbe951e720"
+}

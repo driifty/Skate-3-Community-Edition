@@ -5,6 +5,8 @@
 #include "skate3/assets/game_data.hpp"
 #include "skate3/assets/attrib_vlt.hpp"
 #include "skate3/skater_profile.hpp"
+#include "skate3/skater_joints.hpp"
+#include "skate3/skater_drives.hpp"
 #include <algorithm>
 #include <filesystem>
 #include <optional>
@@ -19,7 +21,7 @@ int main(int argc, char** argv) {
         if (argc != 4) { std::cerr << "Usage: skate3_skater_profile DB.big PHYS_TPOSE.txt NEW_OUT\n"; return 2; }
         if (std::filesystem::exists(argv[3])) throw std::runtime_error("Refusing existing output profile");
         auto db = load_attrib_database(argv[1]);
-        std::vector<char> bytes{'S','3','S','K','E','L','0','2'};
+        std::vector<char> bytes{'S','3','S','K','E','L','0','4'};
         const auto append = [&](std::uint32_t w) { for (unsigned j = 0; j < 4; ++j) bytes.push_back(static_cast<char>((w >> (j * 8)) & 255)); };
         // Bones: count, then per bone a 32-byte NUL-padded name and 28 raw words.
         std::ifstream in(argv[2]); std::string line;
@@ -65,13 +67,26 @@ int main(int argc, char** argv) {
         const auto scalar = [&](const char* cls, std::uint64_t key) {
             const auto* col = db.find_collection(cls, "default");
             const auto r = col ? db.resolve_field(*col, key) : std::nullopt;
-            if (!r || !r->value || r->value->raw.size() != 4) throw std::runtime_error(std::string("Unresolved scalar in ") + cls);
-            append(r->value->as_u32());
+            if (!r || !r->value || (r->value->raw.size() != 4 && r->value->raw.size() != 1)) throw std::runtime_error(std::string("Unresolved scalar in ") + cls);
+            // Full Bool attributes may contain one guest byte, not a padded
+            // word. Preserve native lbz at byte0 by placing it in the top byte.
+            append(r->value->raw.size()==1?std::uint32_t(r->value->raw[0])<<24:r->value->as_u32());
         };
         scalar("physics_skeleton_bones", 0x07204F10DD937907ull); // [+68] lookup 82BE4940..4970 (capsule radius scalar)
         scalar("physics_wipeout", 0x3689013D7ADBDD2Aull);        // +312, f25 at 82BE4A74
         scalar("animation", 0x6DDD9384BE03A6EAull);              // +352 inertia multiply type (82BE4EDC)
         scalar("animation", 0x425C501754441F41ull);              // +356 inertia factor (82BE4EF4/4F0C)
+        scalar("physics_skeleton_joints", 0x9CF0C7C389179E4Cull); // EnforceSwingFree, 82BE6674
+        scalar("physics_skeleton_joints", 0x265499FAEA27836Aull); // EnforceTwistFree, 82BE6848
+        // Explicit out-of-layout drive values: collision scalar, constructor
+        // +216..228, transition +232..276, and invocation-count scalar.
+        constexpr std::uint64_t drive_keys[]{0x057EDDFA341F9492ull,
+            0xE1A7F2DCFAB0B8D0ull,0xF300FFD599E1709Eull,0xF508D452B962F68Dull,0x15A26B6143E7DF97ull,
+            0x138976EAF99DF926ull,0xC313093118C7A83Full,0x1E6BDF62043784FCull,0xBD3E4F132848A588ull,
+            0xD7652B4B19BB4747ull,0xC4B564DFD233CF04ull,0x14A2DDDD0A35C267ull,0x24D5AA7F214A901Cull,
+            0x6C6CCD16A0A438ADull,0x7379F8AB250BF611ull,0x28446A9E25DCC04Cull,0xB59D493B3DB372C8ull,0xE1B89BB09D725EECull};
+        for(auto key:drive_keys)scalar("physics_skeleton_drives",key);
+        for(const char* name:{"Use_Drives","DriveStrengthLocal","DriveStrengthRootLocal"})scalar("animation",attrib_hash64(name));
         // 82BE7C20..7EC0 copies owner+172 + part*24 from a fixed layout offset
         // per part; require it to be PART_<bone> for that part's bone.
         const auto* bones_class = db.find_class(attrib_hash64("physics_skeleton_bones"));
@@ -82,8 +97,28 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("PART_" + bones[i].first + " is not at the 82BE7860 offset");
         }
         std::cout << "PART_<bone> offsets match 82BE7860\n";
+        constexpr const char* joint_names[]{"JOINT_NECK_NECK1","JOINT_SPINE3_NECK","JOINT_LEFT_FOREARM_HAND",
+            "JOINT_LEFT_ARM_FOREARM","JOINT_LEFT_SHOULDER_ARM","JOINT_SPINE3_LEFT_SHOULDER",
+            "JOINT_RIGHT_FOREARM_HAND","JOINT_RIGHT_ARM_FOREARM","JOINT_RIGHT_SHOULDER_ARM","JOINT_SPINE3_RIGHT_SHOULDER",
+            "JOINT_SPINE2_SPINE3","JOINT_SPINE1_SPINE2","JOINT_SPINE_SPINE1","JOINT_HIPS_SPINE",
+            "JOINT_LEFT_FOOT_TOE_BASE","JOINT_LEFT_LEG_FOOT","JOINT_LEFT_UPLEG_LEG","JOINT_HIPS_LEFT_LEG",
+            "JOINT_RIGHT_FOOT_TOE_BASE","JOINT_RIGHT_LEG_FOOT","JOINT_RIGHT_UPLEG_LEG","JOINT_HIPS_RIGHT_LEG"};
+        const auto* joint_class=db.find_class(attrib_hash64("physics_skeleton_joints"));
+        for(unsigned i=0;i<22;++i){const auto key=attrib_hash64(joint_names[i]);
+            const auto it=std::find_if(joint_class->fields.begin(),joint_class->fields.end(),[&](const auto& f){return f.key==key;});
+            if(it==joint_class->fields.end()||it->offset!=skate3::research::skeleton_joint_data_offsets[i]||it->size!=20)
+                throw std::runtime_error(std::string(joint_names[i])+" is not at the 82BE7EC4 offset");
+        }
+        std::cout << "22 JOINT_<bone> offsets match 82BE7EC4..812C\n";
+        const auto* drive_class=db.find_class(attrib_hash64("physics_skeleton_drives"));
+        for(unsigned part=1;part<24;++part){const auto key=attrib_hash64("PART_"+bones[part].first);
+            const auto it=std::find_if(drive_class->fields.begin(),drive_class->fields.end(),[&](const auto& f){return f.key==key;});
+            if(it==drive_class->fields.end()||it->offset!=skate3::research::skeleton_drive_data_offsets[part-1]||it->size!=36)
+                throw std::runtime_error("Drive PART_"+bones[part].first+" is not at the 82BE78C8 offset");
+        }
+        std::cout << "23 drive PART_<bone> offsets match 82BE78C8..7B40\n";
         std::ofstream out(argv[3], std::ios::binary); out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
         if (!out) throw std::runtime_error("Profile write failed");
-        std::cout << "Wrote S3SKEL02: 24 PHYS_TPOSE bones + skeleton/bones/joints/drives/animation_drives layouts + 4 scalars\n";
+        std::cout << "Wrote S3SKEL04: S3SKEL03 data + 21 explicit drive words\n";
     } catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

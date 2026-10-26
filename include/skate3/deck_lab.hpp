@@ -4,6 +4,9 @@
 #include "skate3/board_records.hpp"
 #include "skate3/ground_jump.hpp"
 #include "skate3/hook_drive.hpp"
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+#include "skate3/skater_assembly.hpp"
+#endif
 namespace skate3::research {
 struct DeckChildInput { bool enabled{}; GpInstance local; };
 // S3DECK03: raw retail Attribulator layouts for the ollie pop (82D93618).
@@ -36,6 +39,13 @@ public:
     explicit DeckLab(DeckProfile);
     void reset(Vec3 position,Vec3 velocity={},Vec3 angular_velocity={});
     void tick(const CollisionWorld&);
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+    void attach_skater(SkaterAssembly);
+    SkaterAssembly* skater(){return skater_?&*skater_:nullptr;}
+    const SkaterAssembly* skater()const{return skater_?&*skater_:nullptr;}
+#endif
+    struct SolveDebug{std::size_t contacts{},joints{},drives{},reactions{};};
+    SolveDebug last_solve()const{return last_solve_;}
     const BodyWords& body()const{return bodies_[deck_index_];}
     std::span<const BodyWords> bodies()const{return std::span(bodies_).first(body_count_);}
     bool full_board()const{return body_count_==7;}
@@ -76,6 +86,10 @@ public:
     // Toolkit-cache settings and a physics_mode layout from an S3DECK03 profile.
     GroundJumpInputs jump_inputs(std::size_t mode_index)const;
 private:
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+    std::optional<SkaterAssembly> skater_;
+#endif
+    SolveDebug last_solve_;
     struct HookState{HookDrive drive;BodyWords body{};};
     std::optional<HookState> hook_;
     std::array<std::uint32_t,7> saved_drag_{};

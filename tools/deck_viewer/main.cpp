@@ -3,14 +3,15 @@
 // TempContactBuffer -> contact builder -> contact iteration -> body update) on
 // the original collision, and drawn from its own world-space GP volumes.
 //
-// NOT gameplay: no skater, recovered pushing or controller steering. Tuning
-// beyond the explicit deck profile. Arrow keys add velocity as an explicit
+// NOT gameplay: optional static-pose physical skater, no recovered pushing or
+// controller steering. Arrow keys add velocity as an explicit
 // host TEST input. The renderer is used only through DebugViewer's public API.
 #include "skate3/deck_lab.hpp"
 #include "skate3/viewer/debug_viewer.hpp"
 #include <windows.h>
 #include <Xinput.h>
 #include "host_controls.hpp"
+#include "presentation_pose.hpp"
 #include "skate3/gesture.hpp"
 #include "skate3/ollie_graph.hpp"
 #include "skate3/animation_pose.hpp"
@@ -34,7 +35,20 @@ float f(std::uint32_t w) { return std::bit_cast<float>(w); }
 Vec3 at(const GpInstance& gp, unsigned word) { return {f(gp.words[word]), f(gp.words[word + 1]), f(gp.words[word + 2])}; }
 
 // Draws a world-space GP instance from its own words (layouts: world_query.hpp).
-void draw_volume(DebugDraw& draw, const GpInstance& gp, std::uint32_t rgba) {
+void draw_volume(DebugDraw& draw, const GpInstance& source_gp, std::uint32_t rgba,
+                 const BodyWords& physics,const BodyTransform& displayed) {
+    // Move this drawing copy from the current physics frame into the SAME
+    // interpolated frame used by the board model and follow camera.
+    auto gp=source_gp;const auto display_basis=quaternion_to_basis(displayed.rotation,QuaternionOrder::xyzw);
+    const std::array<Vec3,3> old{Vec3{f(physics[16]),f(physics[17]),f(physics[18])},Vec3{f(physics[20]),f(physics[21]),f(physics[22])},Vec3{f(physics[24]),f(physics[25]),f(physics[26])}};
+    const Vec3 origin{f(physics[4]),f(physics[5]),f(physics[6])},position{displayed.position[0],displayed.position[1],displayed.position[2]};
+    const auto transform=[&](unsigned word,bool point){auto v=at(source_gp,word);if(point)v=v-origin;
+        auto result=display_basis[0]*dot(v,old[0])+display_basis[1]*dot(v,old[1])+display_basis[2]*dot(v,old[2]);if(point)result=result+position;
+        gp.words[word]=std::bit_cast<std::uint32_t>(result.x);gp.words[word+1]=std::bit_cast<std::uint32_t>(result.y);gp.words[word+2]=std::bit_cast<std::uint32_t>(result.z);};
+    transform(0,true);
+    if(gp.type()==GpType::capsule)transform(16,false);
+    if(gp.type()==GpType::box)for(unsigned word:{4u,8u,12u})transform(word,false);
+    if(gp.type()==GpType::triangle)for(unsigned word:{8u,12u})transform(word,true);
     const float fat = f(gp.fatness());
     switch (gp.type()) {
     case GpType::sphere: draw.sphere(at(gp, 0), fat, rgba); break;
@@ -58,18 +72,37 @@ void draw_volume(DebugDraw& draw, const GpInstance& gp, std::uint32_t rgba) {
     default: break;
     }
 }
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+// Explicit HOST static-pose carrier, not recovered animation/root/IK gameplay.
+// Predict translation before publishing targets so a rolling board is not
+// tethered to stale world-space targets. Extra-capsule velocities are native.
+void target_static_skater(DeckLab& lab) {
+    if(!lab.skater())return;
+    const auto& body=lab.body();PoseWords carrier{};
+    for(unsigned c=0;c<3;++c)std::copy_n(body.begin()+16+4*c,3,carrier.begin()+4*c);
+    for(unsigned k=0;k<3;++k)carrier[12+k]=std::bit_cast<std::uint32_t>(std::fma(f(body[8+k]),lab.timestep(),f(body[4+k])));
+    auto& actor=*lab.skater();const auto pose=actor.bind_world_pose(carrier);auto com=pose[23];
+    const auto weights=skater_com_weights(actor.definition,reference_query_candidate());
+    for(unsigned k=0;k<3;++k){float sum=0;for(unsigned i=0;i<24;++i)sum+=f(weights.fractional[i])*f(pose[i][12+k]);com[12+k]=std::bit_cast<std::uint32_t>(sum);}
+    actor.set_targets({pose[23],carrier,com,com}); // explicit diagnostic lift=0
+}
+#endif
 } // namespace
 
 int main(int argc, char** argv) {
     try {
         if (argc < 3) {
-            std::cerr << "Usage: skate3_deck_viewer PROFILE.s3deck MAP(.skate|.s3collision) [--no-vsync] [--frames N] [--screenshot PNG]\n";
+            std::cerr << "Usage: skate3_deck_viewer PROFILE.s3deck MAP(.skate|.s3collision) [--physical-skater] [--no-vsync] [--frames N] [--screenshot PNG]\n";
             return 2;
         }
         const auto profile = read_deck_profile(argv[1]);
         viewer::DebugViewerOptions options;
         options.map = argv[2];
         options.board_body_id=profile.board?7u:1u;
+        // This host publishes board parts only. Body2 is a wheel, not a
+        // skater; bind Low follow to the deck's +Z riding direction.
+        options.skater_body_id=options.board_body_id;
+        options.low_camera=true;
         options.title = profile.board?"skate3_deck_viewer [seven-body board candidate - not gameplay]":"skate3_deck_viewer [free-deck candidate - not gameplay]";
         std::uint64_t advance_ticks=0;
         std::uint64_t drive_ticks=0;
@@ -79,6 +112,9 @@ int main(int argc, char** argv) {
         float inspection_height=.35f;
         float steer_degrees=profile.board?profile.board->truck_twist_angle_degrees:0.f;
         bool start_paused=false;
+        bool interpolate_poses=true;
+        bool physical_skater=false;
+        std::filesystem::path skater_profile="private/skater-drives.s3skel",skater_rig="private/skater-rig.s3rig",skater_parents="private/skater-parents.s3parents";
         bool controller_enabled=true, forward_arrow=true;
         bool load_retail_board = true, wire_volumes = false, explicit_board_model = false;
         std::filesystem::path board_model = "private/retail-board/board.s3skater";
@@ -91,6 +127,10 @@ int main(int argc, char** argv) {
             const std::string arg = argv[i];
             // Rendering only: physics stays on the profile's fixed timestep (accumulator below).
             if(arg=="--validation"){options.validation=true;continue;}
+            if(arg=="--physical-skater"){physical_skater=true;continue;}
+            if(arg=="--raw-poses"){interpolate_poses=false;continue;}
+            if(arg=="--standard-camera"){options.low_camera=false;continue;}
+            if(arg=="--low-camera"){options.low_camera=true;continue;}
             if (arg == "--no-vsync") { options.vsync = false; continue; }
             if (arg == "--no-board-model") { load_retail_board = false; continue; }
             if (arg == "--wire-volumes") { wire_volumes = true; continue; }
@@ -99,7 +139,10 @@ int main(int argc, char** argv) {
             if (arg == "--no-controller") { controller_enabled = false; continue; }
             if (arg == "--no-forward-arrow") { forward_arrow = false; continue; }
             if (i + 1 >= argc) throw std::invalid_argument(arg + " needs a value");
-            if(arg=="--board-model") { board_model=argv[++i]; explicit_board_model=true; }
+            if(arg=="--skater-profile")skater_profile=argv[++i];
+            else if(arg=="--skater-rig")skater_rig=argv[++i];
+            else if(arg=="--skater-parents")skater_parents=argv[++i];
+            else if(arg=="--board-model") { board_model=argv[++i]; explicit_board_model=true; }
             else if(arg=="--joystick") joystick_dir=argv[++i];
             else if(arg=="--ollie-clips") ollie_clips_path=argv[++i];
             else if(arg=="--ollie-poses") ollie_pose_path=argv[++i];
@@ -157,10 +200,37 @@ int main(int argc, char** argv) {
         const CollisionWorld& world = viewer.collision();
         const Vec3 spawn = world.asset().spawn;
         DeckLab lab(profile);
-        const auto drop = [&] { lab.reset({spawn.x, spawn.y + 1.f, spawn.z}); };
+        bool reset_since_snapshot=true;
+        const auto drop = [&] { lab.reset({spawn.x, spawn.y + 1.f, spawn.z});reset_since_snapshot=true; };
         drop();
-
-        for(std::uint64_t i=0;i<advance_ticks;++i)lab.tick(world);
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+        if(physical_skater){
+            auto data=SkaterProfile::read(skater_profile);auto rig=SkaterRigPose::read(skater_rig);auto top=SkaterJointTopology::read(skater_parents,data);
+            PoseWords root{0x3f800000,0,0,0,0,0x3f800000,0,0,0,0,0x3f800000,0,lab.body()[4],lab.body()[5],lab.body()[6],0};
+            lab.attach_skater(SkaterAssembly(std::move(data),std::move(rig),std::move(top),root,profile.simulation,cull_all_skater_pairs()));
+            std::cout<<"PHYSICAL_SKATER static bind-pose HOST carrier; explicit self-cull-all constructor input; no animation/IK; native normal board/skater groups filtered\n";
+        }
+#else
+        if(physical_skater)throw std::runtime_error("Physical skater needs regenerated spawn/joint/drive transcriptions");
+#endif
+        std::vector<BodyWords> previous_board(lab.bodies().begin(),lab.bodies().end());
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+        std::array<BodyWords,26> previous_actor{};
+#endif
+        const auto capture_previous=[&]{previous_board.assign(lab.bodies().begin(),lab.bodies().end());
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+            if(lab.skater())for(unsigned i=0;i<26;++i)previous_actor[i]=lab.skater()->state.parts[i].body;
+#endif
+        };
+        capture_previous();
+        const auto fixed_tick=[&]{
+            capture_previous();
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+            target_static_skater(lab);
+#endif
+            lab.tick(world);
+        };
+        for(std::uint64_t i=0;i<advance_ticks;++i)fixed_tick();
         const auto control_tick = [&](float push,float steer,bool brake=false) {
             // Positive host steer means left. The earlier negation turned the board
             // right for left input (user-tested with the controller, 2026-10-25).
@@ -175,7 +245,7 @@ int main(int argc, char** argv) {
                 const float delta=-std::copysign(std::min(std::abs(speed),push_acceleration*lab.timestep()),speed);
                 if(delta!=0.f)lab.add_velocity(forward*delta);
             } else if(push!=0.f)lab.add_velocity(forward*(push*push_acceleration*lab.timestep()));
-            lab.tick(world);
+            fixed_tick();
         };
         for(std::uint64_t i=0;i<drive_ticks;++i)control_tick(automatic_push,automatic_steer);
         if(drive_ticks) {
@@ -185,9 +255,9 @@ int main(int argc, char** argv) {
         }
         const std::uint32_t deck_id = lab.full_board()?7u:1u;
         for(std::size_t i=0;i<lab.bodies().size();++i)viewer.set_body_shape(static_cast<std::uint32_t>(i+1),{BodyShape::Kind::none,{},0.f,0.f,debug_colour::white,"physical board part"});
-        if(advance_ticks){const auto& b=lab.body();const Vec3 center{f(b[4]),f(b[5]),f(b[6])};auto camera=viewer.camera();camera.position=center+Vec3{.8f,inspection_height,.8f};camera.look_at(center);viewer.set_camera(camera);viewer.follow(std::nullopt);}
+        if(advance_ticks&&!options.low_camera){const auto& b=lab.body();const Vec3 center{f(b[4]),f(b[5]),f(b[6])};auto camera=viewer.camera();camera.position=center+(physical_skater?Vec3{2.f,1.4f,2.f}:Vec3{.8f,inspection_height,.8f});camera.look_at(center+(physical_skater?Vec3{0,.8f,0}:Vec3{}));viewer.set_camera(camera);viewer.follow(std::nullopt);}
         else viewer.follow(deck_id);
-        std::cout << "Bodies="<<lab.bodies().size()<<" iterations="<<profile.iterations<<" [candidate, not Xbox verified]\n";
+        std::cout << "Dynamic bodies="<<lab.bodies().size()+(physical_skater?26:0)<<" iterations="<<profile.iterations<<" [candidate, not Xbox verified]\n";
         std::cout << "Deck viewer: Up push | Down brake/reverse | Left/Right steer (HOST TEST controls) | Space pause | N step | T reset | H overlay | J shadow\n"
                      "Orange: deck | cyan: wheels | blue: trucks | yellow: contacts | green: normals\n";
 
@@ -280,7 +350,7 @@ int main(int argc, char** argv) {
             start_ollie(1.f);float apex=f(lab.body()[5]);const float initial=apex;
             for(std::uint64_t tick=0;tick<ollie_test_ticks;++tick){ollie_tick();control_tick(0,0);apex=std::max(apex,f(lab.body()[5]));}
             std::cout<<"POSE_OLLIE ticks="<<ollie_test_ticks<<" rise="<<apex-initial<<" state="<<static_cast<int>(air)<<" speed_before="<<initial_speed<<" speed_after="<<horizontal_speed()<<'\n';
-            const auto& b=lab.body();const Vec3 centre{f(b[4]),f(b[5]),f(b[6])};auto camera=viewer.camera();camera.position=centre+Vec3{.8f,inspection_height,.8f};camera.look_at(centre);viewer.set_camera(camera);viewer.follow(std::nullopt);
+            if(!options.low_camera){const auto& b=lab.body();const Vec3 centre{f(b[4]),f(b[5]),f(b[6])};auto camera=viewer.camera();camera.position=centre+Vec3{.8f,inspection_height,.8f};camera.look_at(centre);viewer.set_camera(camera);viewer.follow(std::nullopt);}
         }
         const auto gesture_tick=[&]{
             if(!gestures)return;
@@ -295,6 +365,7 @@ int main(int argc, char** argv) {
             }
         };
         bool paused = start_paused;
+        std::cout<<"POSE_PRESENTATION "<<(interpolate_poses?"interpolated (physics unchanged)":"raw fixed ticks")<<'\n';
         viewer::host::RawPad previous_pad{};
         int controller_slot=-1;
         double accumulator = 0.0;
@@ -341,24 +412,30 @@ int main(int argc, char** argv) {
             }
 
             const auto& body = lab.body();
+            if(reset_since_snapshot)capture_previous();
+            const float alpha=paused||!interpolate_poses?1.f:static_cast<float>(std::clamp(accumulator/step,0.0,1.0));
+            const auto deck_index=lab.full_board()?6u:0u;const auto& previous_deck=previous_board[deck_index];
+            viewer.set_follow_speed(std::hypot(std::lerp(f(previous_deck[8]),f(body[8]),alpha),std::lerp(f(previous_deck[10]),f(body[10]),alpha)));
             TransformSnapshot snapshot;
             snapshot.sim_tick = lab.ticks();
             const auto bodies=lab.bodies();
-            for(std::size_t n=0;n<bodies.size();++n){BodyTransform part{};part.stable_id=static_cast<std::uint32_t>(n+1);
-                for(unsigned i=0;i<3;++i)part.position[i]=f(bodies[n][4+i]);
-                for(unsigned i=0;i<4;++i)part.rotation[i]=f(bodies[n][i]);snapshot.bodies.push_back(part);}
+            for(std::size_t n=0;n<bodies.size();++n)snapshot.bodies.push_back(viewer::host::interpolate_body(previous_board[n],bodies[n],alpha,static_cast<std::uint32_t>(n+1),reset_since_snapshot));
             if(!viewer.publish(snapshot))throw std::runtime_error(viewer.last_snapshot_error());
+            reset_since_snapshot=false;
 
             auto& draw = viewer.draw();
             if(forward_arrow) {
-                const Vec3 centre{f(body[4]),f(body[5]),f(body[6])};
-                const Vec3 up{f(body[20]),f(body[21]),f(body[22])};
-                const Vec3 forward{f(body[24]),f(body[25]),f(body[26])};
+                const auto& deck=snapshot.bodies[deck_index];const Vec3 centre{deck.position[0],deck.position[1],deck.position[2]};
+                const auto basis=quaternion_to_basis(deck.rotation,QuaternionOrder::xyzw);
+                const Vec3 up=basis[1],forward=basis[2];
                 const Vec3 origin=centre+up*.04f;
                 draw.arrow(origin,origin+forward*.35f,debug_colour::cyan,DebugDepth::on_top);
             }
             const auto volumes=lab.volumes();const auto bindings=lab.volume_bodies();
-            if (wire_volumes) for(std::size_t i=0;i<volumes.size();++i){const auto colour=!lab.full_board()||bindings[i]==6?debug_colour::orange:bindings[i]<4?0xffffff00u:0xffff8040u;draw_volume(draw,volumes[i],colour);}
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+            if(lab.skater()){const auto actor_volumes=lab.skater()->volumes();for(unsigned i=1;i<26;++i){if(i>=24&&!wire_volumes)continue;const auto& current=lab.skater()->state.parts[i].body;const auto pose=viewer::host::interpolate_body(previous_actor[i],current,alpha,100+i);draw_volume(draw,actor_volumes[i],i<24?debug_colour::cyan:debug_colour::yellow,current,pose);}}
+#endif
+            if (wire_volumes) for(std::size_t i=0;i<volumes.size();++i){const auto colour=!lab.full_board()||bindings[i]==6?debug_colour::orange:bindings[i]<4?0xffffff00u:0xffff8040u;draw_volume(draw,volumes[i],colour,bodies[bindings[i]],snapshot.bodies[bindings[i]]);}
             if (wire_volumes) for (const auto& c : lab.last_contacts()) {
                 draw.line(c.a, c.b, debug_colour::yellow, DebugDepth::on_top);
                 draw.arrow(c.b, c.b + c.normal * 0.1f, debug_colour::green, DebugDepth::on_top);
@@ -366,10 +443,13 @@ int main(int argc, char** argv) {
 
             char status[200];
             std::snprintf(status, sizeof status, "tick %llu | bodies %zu | contacts %zu | y %.3f | vy %.3f%s",
-                          static_cast<unsigned long long>(lab.ticks()), lab.bodies().size(),lab.last_contacts().size(),
+                          static_cast<unsigned long long>(lab.ticks()), lab.bodies().size()+(physical_skater?26:0),lab.last_contacts().size(),
                           f(body[5]), f(body[9]), paused ? " | PAUSED" : "");
             viewer.set_status(status);
         }
+        if(options.frames&&options.low_camera){const auto& b=lab.body();const auto delta=viewer.camera().position-Vec3{f(b[4]),f(b[5]),f(b[6])};
+            const auto forward=normalize(Vec3{f(b[24]),0,f(b[26])});const auto side=Vec3{forward.z,0,-forward.x};
+            std::cout<<"CAMERA_CHECK forward_offset="<<dot(delta,forward)<<" side_offset="<<dot(delta,side)<<" (negative forward = behind deck)\n";}
         return viewer.validation_messages() == 0 ? 0 : 5;
     } catch (const std::exception& e) {
         std::cerr << "ERROR: " << e.what() << '\n';

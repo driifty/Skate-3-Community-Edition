@@ -53,6 +53,7 @@ struct DebugViewerOptions {
     bool glass_response = true; // false: previous diffuse-only glass, for comparison (docs/rendering/GLASS.md)
     std::optional<std::array<float, 5>> camera; // x, y, z, yaw, pitch
     bool overview = false;
+    bool low_camera = false; // start in the existing Low follow camera
     std::string title = "skate3_viewer [DIAGNOSTIC - not game UI]";
     bool print_controls = true;
     // Automation (tests/CI): exit after N presented frames, capture the last one.

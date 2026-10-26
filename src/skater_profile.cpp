@@ -16,7 +16,7 @@ std::array<float, 3> PhysicsBoneRecord::translation() const { return {f(words[16
 SkaterProfile SkaterProfile::read(const std::filesystem::path& path) {
     std::ifstream in(path, std::ios::binary);
     char magic[8]{};
-    if (!in.read(magic, 8) || std::string_view(magic, 8) != "S3SKEL02") throw std::runtime_error("Bad skater profile header");
+    if (!in.read(magic, 8) || (std::string_view(magic, 8) != "S3SKEL02" && std::string_view(magic, 8) != "S3SKEL03" && std::string_view(magic, 8) != "S3SKEL04")) throw std::runtime_error("Bad skater profile header");
     const auto word = [&] {
         unsigned char b[4];
         if (!in.read(reinterpret_cast<char*>(b), 4)) throw std::runtime_error("Truncated skater profile");
@@ -43,6 +43,10 @@ SkaterProfile SkaterProfile::read(const std::filesystem::path& path) {
     p.ragdoll_inverse_mass_factor = word();
     p.inertia_multiply_type = word();
     p.inertia_factor = word();
+    if (std::string_view(magic, 8) != "S3SKEL02") p.joint_free_modes = std::array{word(), word()};
+    if (std::string_view(magic, 8) == "S3SKEL04") {
+        p.drive_attributes.emplace();for(auto& w:*p.drive_attributes)w=word();
+    }
     if (in.peek() != std::char_traits<char>::eof()) throw std::runtime_error("Trailing data in skater profile");
     return p;
 }

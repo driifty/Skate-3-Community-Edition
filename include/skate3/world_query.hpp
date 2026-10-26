@@ -15,11 +15,9 @@
 //                                                    (82AC6EE8) and point/face (82ACC160) paths
 //   GP instances                                     sphere 82ADD860 (no transform), triangle 82ADE468
 //
-// Full pair queries support a sphere (type 1) against a world triangle (type
-// 3). Isolated capsule feature/projection callbacks are also available, with
-// explicit segment scratch; capsule pairs and other unrecovered prism paths are REJECTED
-// (std::domain_error), never approximated. Sphere use for wheels is NOT
-// assumed: which board primitives query the world is still unrecovered.
+// Full queries support sphere/capsule/triangle/box GP types1..4 through the
+// recovered SAT, feature and prism paths. Capsule/box callbacks require explicit
+// caller scratch. Type5 and unrecovered paths throw, never approximate.
 // Nothing here is hardware-verified Xbox arithmetic.
 namespace skate3::research {
 
@@ -167,4 +165,9 @@ struct PairQueryResult {
 PairQueryResult world_pair_query_candidate(const GpInstance& a, const GpInstance& b, std::uint32_t limit,
                                            const FixupSettings&, std::uint32_t normal_threshold,
                                            PairQueryRecord& out, QueryOps, GpFeatureScratch* = nullptr);
+// 82AD43A8: general assembly volume pair, triangle A then B correction,
+// is_object=false, rejected fixups do NOT publish. `limit` already contains
+// (padding_b + padding_a) + additional padding in native scalar order.
+PairQueryResult primitive_pair_query_candidate(const GpInstance&,const GpInstance&,std::uint32_t limit,
+    const FixupSettings&,std::uint32_t normal_threshold,PairQueryRecord&,QueryOps,GpFeatureScratch* = nullptr);
 } // namespace skate3::research

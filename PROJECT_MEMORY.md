@@ -1,7 +1,7 @@
 # Shared project memory
 
 Stable facts and user preferences; current execution state lives in `HANDOFF.md`.
-Last reviewed: 2026-10-25.
+Last reviewed: 2026-10-26.
 
 ## Target and approach
 
@@ -13,6 +13,8 @@ Last reviewed: 2026-10-25.
   cross-check: IDA has displayed extended-register and operand-order errors.
 - The user wants one shared handoff usable by both Codex and Claude, maintained
   as work progresses. It must include failures and uncertainties, not just wins.
+- User prefers Luna for straightforward delegated work, with harder physics,
+  native analysis and architecture handled by the primary agent.
 - On 2026-10-25 the user requested consolidation to `main`. All four old remote
   feature/physics branches were verified merged and deleted, along with the
   local physics branch. No automatic commits/pushes.
@@ -67,13 +69,48 @@ See `research/SKATE2_REFERENCE.md` for the inspected source map and limitations.
 - Board topology is implemented in the lab: deck, two trucks, four wheels; six
   joints and two truck drives. See `research/BOARD_ASSEMBLY.md`, `research/JOINTS.md`
   and `research/BOARD_PRIMITIVES.md`. S3DECK03 now optionally adds the separate
-  static animated-target hook and recovered jump routines; no skater body yet.
+  static animated-target hook and recovered jump routines. Physical-skater
+  candidate steps1–6 now exist (data,26 bodies,spawn,22 joints,48 drives,
+  shared live board/skater solve and world contacts). Physical COM publication
+  remains. See PHYSICAL_SKATER.md,SKATER_JOINTS.md,SKATER_DRIVES.md and
+  SKATER_SOLVE.md. V3 includes joint free-mode flags;
+  V4 adds21 standalone drive attributes absent from the raw layouts;
+  nearest physical ancestors come from the actual rig hierarchy.
+- Drive mode5 uses native fused fmsubs for endpoint differences and shares one
+  invocation counter between LOCAL/ROOT. Rust's split subtraction is an explicit
+  differential policy; do not change native arithmetic to force a match.
+- Normal board group4/skater group5 exclude own-board contacts in native
+  TU3 collision masks; don't force feet/deck contacts. Self-culling constructor
+  input stays explicit until live owner+8227 is recovered. VIEW_SKATER.cmd
+  selects a static bind-pose HOST carrier with cyan actual physics volumes;
+  it is not animation/IK/gameplay. VIEW_DECK keeps the existing board-only mode.
+- User wants the existing Low camera on by default, behind the board. Deck and
+  skater viewer now opt into it, binding to deck7/free-deck1 rather than wheel2.
+  Heading follows deck +Z, not the sideways skater stance; existing friend
+  camera math/tuning reused. L toggles; --standard-camera opts out for inspection.
+- Board/skater display poses interpolate previous/current completed physics
+  ticks using accumulator phase (one tick presentation buffering). Camera target,
+  retail board,debug rig and arrow must use that same phase; don't return to
+  raw60Hz snapshots at higher render rates. This is HOST presentation only,
+  not native physics/tuning. --raw-poses provides a comparison path.
+- Extra capsule followers82BE18B8 use recovered60-scaled displacement and
+  native82BD3D90 cap40; no extra guessed hold forces. Targets are inputs;
+  publishing PHYSICAL COM to processed+592 is still step7.
+- Correction: Rust reciprocal_sqrt::estimate ALSO forwards exact1/sqrt.
+  Do not inject native estimates into a Rust-policy preparation diagnostic.
+  Earlier3888-word drive differential was before preparation, not compiled rows.
 - The ollie COM export must compose **RIG_TPOSE** before hierarchy/physics-part
   mapping. Raw motion keys alone falsely put COM below the board; do not fix
   this with an axis flip or height constant. See `research/OLLIE_POSE.md`.
-  S3POSE02 provenance is required by the C++ reader. Stock COM now feeds the
+  S3POSE02 provenance is required by the C++ reader. Stock animation COM feeds the
   jump and stock board pose drives the hook. Graph sequencing/key hold/world
   carrier and other missing skater observations remain explicitly provisional.
+- Processed+592's native owner is the PHYSICAL skater COM, not animation COM.
+  The animation value is HOST until physical-record publication is connected.
+- Raw reference-decoder RIG_TPOSE has scale; native joint/spawn candidates
+  produce up to5.74mm initial anchor separation. Explicit rigid test inputs
+  meet. Recover initialization-pose ownership; do not invent normalization or
+  anchor offsets to hide it. See SKATER_JOINTS.md.
 - On 2026-10-25 the complete free board passed simultaneous four-wheel support
   and repeatable 1200-tick trajectories in Release/Debug (15/15 suites each).
   This is candidate evidence, not hardware verification. The optional older

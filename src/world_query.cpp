@@ -369,12 +369,19 @@ SeparatingDirection pair_separating_direction(const GpInstance& a, const GpInsta
     if (ta > 5 || tb > 5) throw std::invalid_argument("GP type outside the 82FD56F0 dispatch table");
     // Table 82FD56F0: (1,1) is 82ACE9C0, (3,4)/(4,3)/(4,4) and type 5 are
     // specialized; generic 82ACF070 elsewhere.
-    if (ta == 1 && tb == 1) throw std::domain_error("Sphere/sphere entry 82ACE9C0 not recovered");
+    if (ta == 1 && tb == 1) { // 82ACE9C0..EA2C
+        const Ops op{backend.feature};SeparatingDirection r;r.axis_count=1;
+        const auto delta=op.vsub(gp_vector(b,0),gp_vector(a,0));const auto squared=op.dot(delta,delta);
+        const auto inverse=op.rsqrt(squared,2);
+        r.separation=splat(op.eq(squared,0)?0:op.mul(squared,inverse));
+        r.normal=op.scaled(delta,inverse);r.axes[0]=r.normal;return r;
+    }
     if (ta == 3 && tb == 4) return world_kernels::triangle_box(a,b,backend);
     if (ta == 4 && tb == 3) {
         auto r=world_kernels::triangle_box(b,a,backend);r.normal=negate(r.normal);return r;
     }
-    if (ta == 5 || tb == 5 || (ta == 4 && tb == 4))
+    if (ta == 4 && tb == 4) return world_kernels::box_box(a,b,backend);
+    if (ta == 5 || tb == 5)
         throw std::domain_error("Specialized separating-direction entry not recovered");
     return generic_separating_direction(a, b, backend);
 }
@@ -467,9 +474,9 @@ std::uint32_t find_feature_intersection_prism(FeaturePrism& prism, MaximumFeatur
     return world_kernels::prism(prism,a,b,normal,normal_threshold,backend);
 }
 
-PairQueryResult world_pair_query_candidate(const GpInstance& a, const GpInstance& b, std::uint32_t limit,
+static PairQueryResult pair_query_impl(const GpInstance& a, const GpInstance& b, std::uint32_t limit,
                                            const FixupSettings& settings, std::uint32_t normal_threshold,
-                                           PairQueryRecord& out, QueryOps backend, GpFeatureScratch* scratch) {
+                                           PairQueryRecord& out, QueryOps backend, GpFeatureScratch* scratch,bool general) {
     const Q q = checked(backend);
     const Ops& op = q.op;
     PairQueryResult result;
@@ -518,6 +525,16 @@ PairQueryResult world_pair_query_candidate(const GpInstance& a, const GpInstance
         }
     }
     bool rejected = false;
+    if(general&&a.type()==GpType::triangle){ // 82AD4620..4658, A first
+        trace.fixup_called=true;const auto count=prism.words[132];
+        if(count>16)throw std::length_error("Prism holds at most sixteen contact pairs");
+        std::array<ContactPairWords,16> pairs{};
+        for(std::uint32_t i=0;i<count;++i)pairs[i]={load(prism.words.data()+4*i),load(prism.words.data()+64+4*i)};
+        auto fixup=settings;fixup.is_object=false;
+        trace.fixup=fix_up_triangle_candidate(gp_triangle_view(a),normal,std::span(pairs.data(),count),false,fixup,backend.feature);
+        if(!trace.fixup.native_return)return result;
+        for(std::uint32_t i=0;i<count;++i){store(prism.words.data()+4*i,pairs[i].a);store(prism.words.data()+64+4*i,pairs[i].b);}
+    }
     if (static_cast<std::int32_t>(b.words[36]) == 3) { // 8277B99C: fixup only for a triangle B
         trace.fixup_called = true;
         const auto count = prism.words[132];
@@ -525,14 +542,16 @@ PairQueryResult world_pair_query_candidate(const GpInstance& a, const GpInstance
         std::array<ContactPairWords,16> pairs{};
         for (std::uint32_t i = 0; i < count; ++i)
             pairs[i] = {load(prism.words.data() + 4 * i), load(prism.words.data() + 64 + 4 * i)};
+        auto fixup=settings;if(general)fixup.is_object=false;
         trace.fixup = fix_up_triangle_candidate(gp_triangle_view(b), normal, std::span(pairs.data(), count), true,
-                                                settings, backend.feature);
+                                                fixup, backend.feature);
         for (std::uint32_t i = 0; i < count; ++i) {
             store(prism.words.data() + 4 * i, pairs[i].a);
             store(prism.words.data() + 64 + 4 * i, pairs[i].b);
         }
         rejected = trace.fixup.native_return == 0;
     }
+    if(general&&rejected)return result; // 82AD4688/468C: no rejected publication
     trace.final_normal = normal;
     // 8277B9E0..BA7C: publication happens even when the fixup rejected.
     out.words[0] = a.words[33];
@@ -549,5 +568,11 @@ PairQueryResult world_pair_query_candidate(const GpInstance& a, const GpInstance
     }
     result.native_return = rejected ? 0 : out.words[4];
     return result;
+}
+PairQueryResult world_pair_query_candidate(const GpInstance& a,const GpInstance& b,std::uint32_t limit,const FixupSettings& settings,std::uint32_t normal_threshold,PairQueryRecord& out,QueryOps backend,GpFeatureScratch* scratch){
+    return pair_query_impl(a,b,limit,settings,normal_threshold,out,backend,scratch,false);
+}
+PairQueryResult primitive_pair_query_candidate(const GpInstance& a,const GpInstance& b,std::uint32_t limit,const FixupSettings& settings,std::uint32_t normal_threshold,PairQueryRecord& out,QueryOps backend,GpFeatureScratch* scratch){
+    return pair_query_impl(a,b,limit,settings,normal_threshold,out,backend,scratch,true);
 }
 } // namespace skate3::research

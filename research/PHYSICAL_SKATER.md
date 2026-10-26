@@ -1,11 +1,13 @@
 # Physical skater body: plan (TU3)
 
-Status: **steps 1–3 are ported**: the data, the 26 bodies with COM weights,
-and the spawn (see below). Steps 4–7 are plan only. The map below comes from the Skate 3
+Status: **steps 1–6 have candidate ports**: data,26 bodies,spawn,22 joints,
+48 drive channels and the shared board/skater solve with world contacts.
+See SKATER_JOINTS.md,SKATER_DRIVES.md and SKATER_SOLVE.md. Step7 remains:
+physical COM/history publication into processed+592 and the jump owner.
+The map below comes from the Skate 3
 Rust reference (read by a Sonnet agent, 2026-10-26). TU3 addresses and routine
-sizes come from `.pdata`. None of the semantics has been reviewed against TU3
-listings yet. Each step must be verified against the TU3 listing before it is
-called RECOVERED.
+sizes come from `.pdata`. The result sections describe subsequent TU3 listing
+reviews; remaining planned steps must be verified before being called RECOVERED.
 
 ## Why
 

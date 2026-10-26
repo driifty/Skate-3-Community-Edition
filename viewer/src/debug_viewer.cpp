@@ -305,12 +305,14 @@ struct DebugViewer::Impl {
                 // Retail's Low graph uses close bl_chase shots: 1.8 m at a slow
                 // pace, opening toward 2.5 m as speed rises. Camera elevation is
                 // about 7 degrees at low speed and 5 degrees at pace.
-                const Basis basis = quaternion_to_basis(target->rotation, snapshot->conventions.quaternion_order);
+                // Riding direction comes from the deck, not the skater's
+                // sideways stance (or a wheel's spinning local frame).
+                const BodyTransform* board = body(options.board_body_id);
+                const BodyTransform* reference = board ? board : target;
+                const Basis basis = quaternion_to_basis(reference->rotation, snapshot->conventions.quaternion_order);
                 Vec3 forward{basis[2].x, 0.f, basis[2].z};
                 forward = normalize(forward);
                 if (length(forward) < 0.001f) forward = camera.forward();
-                const BodyTransform* board = body(options.board_body_id);
-                const BodyTransform* reference = board ? board : target;
                 const Vec3 p{reference->position[0], reference->position[1], reference->position[2]};
                 const float pace = std::clamp((follow_speed - 1.5f) / 3.f, 0.f, 1.f);
                 const float distance = 1.8f + (2.5f - 1.8f) * pace;
@@ -540,7 +542,10 @@ struct DebugViewer::Impl {
 
 DebugViewer::DebugViewer(const DebugViewerOptions& options) : impl_(std::make_unique<Impl>()) {
     impl_->options = options;
+    impl_->low_camera = options.low_camera;
+    if(options.low_camera){impl_->follow_id=options.skater_body_id;impl_->last_follow_id=impl_->follow_id;}
     impl_->load();
+    if(options.low_camera)std::cout<<"CAMERA LOW (Skate 3 low follow), deck heading body="<<options.board_body_id<<'\n';
 }
 DebugViewer::~DebugViewer() {
     if (impl_ && impl_->renderer) impl_->finish();

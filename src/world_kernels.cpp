@@ -186,6 +186,25 @@ SeparatingDirection triangle_box(const GpInstance& triangle,const GpInstance& bo
     // vcsxwfp 1/-1), not a sign-bit flip, so FTZ policies flush here too.
     r.separation=splat(best);r.normal=o.scaled(r.axes[r.selected],flipped?0xbf800000u:one);r.flipped=flipped;return r;
 }
+SeparatingDirection box_box(const GpInstance& a,const GpInstance& b,QueryOps q){
+    // 82ACF448..F948: six face axes, nine edge crosses, repeated last cross.
+    // Crosses use raw vrsqrtefp, with NO refinement or parallel-axis repair.
+    const K k(q,0);const auto& o=k.o;SeparatingDirection r;r.axis_count=16;
+    for(unsigned i=0;i<3;++i){r.axes[i]=load(a.words,12-4*i);r.axes[3+i]=load(b.words,12-4*i);}
+    for(unsigned i=0;i<3;++i)for(unsigned j=0;j<3;++j){const auto axis=o.cross(load(a.words,16+4*i),load(b.words,16+4*j));
+        r.axes[6+3*i+j]=o.scaled(axis,q.feature.reciprocal_sqrt_estimate(o.dot(axis,axis)));}
+    r.axes[15]=r.axes[14];
+    std::array<V,3> ea,eb;for(unsigned i=0;i<3;++i){ea[i]=o.scaled(load(a.words,4+4*i),a.words[28+i]);eb[i]=o.scaled(load(b.words,4+4*i),b.words[28+i]);}
+    std::uint32_t best=0;bool flipped=false;
+    for(unsigned i=0;i<16;++i){const auto axis=r.axes[i];const auto ac=o.dot(load(a.words,0),axis),bc=o.dot(load(b.words,0),axis);
+        const auto ar=o.add(o.add(k.abs(o.dot(ea[0],axis)),k.abs(o.dot(ea[1],axis))),k.abs(o.dot(ea[2],axis)));
+        const auto br=o.add(o.add(k.abs(o.dot(eb[0],axis)),k.abs(o.dot(eb[1],axis))),k.abs(o.dot(eb[2],axis)));
+        const auto forward=o.sub(o.sub(ac,ar),o.add(bc,br)),reverse=o.sub(o.sub(bc,br),o.add(ac,ar));
+        const bool flip_axis=o.gt(forward,reverse);const auto score=flip_axis?forward:reverse;
+        if(i==0||o.gt(score,best)){best=score;r.selected=i;flipped=flip_axis;}
+    }
+    r.separation=splat(best);r.normal=o.scaled(r.axes[r.selected],flipped?0xbf800000u:one);r.flipped=flipped;return r;
+}
 std::uint32_t prism(FeaturePrism& out,MaximumFeature& a,MaximumFeature& b,const V& normal,std::uint32_t normal_threshold,QueryOps q){
     const K k(q,normal_threshold);if(a.count()>8||b.count()>8)throw std::length_error("Feature edge capacity");
     if(a.count()==1&&b.count()==1)return k.segments(out,a,b,normal);

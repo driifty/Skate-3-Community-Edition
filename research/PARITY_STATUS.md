@@ -2,6 +2,25 @@
 
 Initial target: Xbox Skate 3 with TU3, Easy. This project is not yet playable.
 
+## Shared physical skater milestone (2026-10-26)
+
+Steps1–6 now connect the real26part skater and7part board in one Horus
+iteration/reaction array:28joints,51drives,world contacts,static endpoints,
+then33dynamic body updates. Native normal group4/5 masks filter own-board/
+skater contacts. Extra COM capsules use recovered82BE18B8/82BD3D90 followers.
+General assembly query82AD43A8,sphere/sphere and box/box SAT added.
+VIEW_SKATER.cmd shows actual physics volumes using explicit HOST static-pose
+targets. This does not recover live animation/root/IK or physical COM+592.
+
+Full MSVC Release core39/39 and viewer42/42 pass; shared replay deterministic,
+board momentum word-exact to board-only normal mode.2048pair Rust-policy
+differential270336words exact; native521zero-sign/1025numeric,0count/accept
+changes. University180settle+600push/steer ticks clean with0Vulkan validation
+messages. Details,hashes and limits:SKATER_SOLVE.md. Raw rig scale/5.74mm initial
+anchors and native pose producer remain unresolved. Default iteration50 comes
+from the newer board-v4 profile; older25below describes the earlier milestone.
+Base-XEX/TU3 identity/signature warning persists; nothing is hardware verified.
+
 ## Current board milestone (2026-10-25)
 
 The full free board now simulates seven rigid bodies (four wheel spheres, two

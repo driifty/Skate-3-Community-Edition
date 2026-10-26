@@ -42,6 +42,12 @@ DeckLab::DeckLab(DeckProfile p):profile_(std::move(p)){
     reset({});
 }
 float DeckLab::timestep()const{return f(profile_.simulation[40]);}
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+void DeckLab::attach_skater(SkaterAssembly skater){
+    if(!full_board()||!hook_)throw std::logic_error("Shared skater solve requires seven-body board and hook target");
+    skater_=std::move(skater);
+}
+#endif
 void DeckLab::reset(Vec3 position,Vec3 velocity,Vec3 angular){
     for(auto& body:bodies_)body.fill(0);
     for(std::size_t i=0;i<body_count_;++i){auto& body=bodies_[i];inertias_[i]=i==deck_index_?profile_.inertia:board_->parts[i].inertia;
@@ -56,7 +62,10 @@ void DeckLab::reset(Vec3 position,Vec3 velocity,Vec3 angular){
         auto& h=hook_->body;h.fill(0);h[3]=one;store(h,4,vec(position));h[7]=static_cast<std::uint32_t>(body_count_);
         h[16]=h[21]=h[26]=one;h[35]=static_body_state;
         hook_->drive=create_hook_drive(reference_joint_build_candidate());}
-    truck_targets_={0,0};ticks_=contacts_=0;last_contacts_.clear();
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+    if(skater_){PoseWords pose{one,0,0,0,0,one,0,0,0,0,one,0,u(position.x),u(position.y),u(position.z),0};skater_->reset(pose,profile_.simulation);}
+#endif
+    truck_targets_={0,0};ticks_=contacts_=0;last_contacts_.clear();last_solve_={};
 }
 void DeckLab::add_velocity(Vec3 d){
     for(std::size_t i=0;i<body_count_;++i){auto& body=bodies_[i];body[8]=u(f(body[8])+d.x);body[9]=u(f(body[9])+d.y);body[10]=u(f(body[10])+d.z);}
@@ -102,7 +111,19 @@ void DeckLab::tick(const CollisionWorld& world){
     }
     std::vector<WorldTriangleInput> triangles;for(const auto index:world.query_bounds(low,high)){const auto& t=world.asset().triangles[index];triangles.push_back({triangle_gp_instance(build_world_gp_triangle(t,profile_.normal_threshold,q.feature),index),t.surface});}
     std::vector<ContactBodyInput> inputs;for(std::size_t i=0;i<body_count_;++i)inputs.push_back({bodies_[i],static_cast<std::uint32_t>(i)});
-    const auto world_reaction=static_cast<std::uint32_t>(body_count_+(hook_?1:0)); // hook reaction precedes the world
+    const auto actor_base=body_count_+(hook_?1:0);
+    std::size_t target_base=actor_base,world_index=actor_base;
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+    if(skater_){
+        if(hook_)inputs.push_back({hook_->body,static_cast<std::uint32_t>(body_count_)});
+        for(unsigned i=0;i<26;++i){auto& b=skater_->state.parts[i].body;b[7]=static_cast<std::uint32_t>(actor_base+i);inputs.push_back({b,b[7]});}
+        target_base=actor_base+26;world_index=target_base+4;
+        for(unsigned i=0;i<4;++i)skater_->drives.targets[i].body[7]=static_cast<std::uint32_t>(target_base+i);
+    }
+#else
+    (void)target_base;
+#endif
+    const auto world_reaction=static_cast<std::uint32_t>(world_index); // static targets precede world
     WorldDispatchSettings settings;settings.world_body.contact_id=world_reaction;settings.world_body.words[7]=world_reaction;settings.world_body.words[35]=1;settings.world_material=profile_.world_material;settings.maximum_separating_distance=profile_.maximum_separation;settings.normal_threshold=profile_.normal_threshold;
     settings.fixup={profile_.bend,profile_.epsilon,false,profile_.face_tolerance,profile_.edgeless_tolerance};
     TempContactBuffer buffer;buffer.capacity=std::numeric_limits<std::uint32_t>::max();buffer.distance_squared_threshold=u(-1.f);buffer.allow_flush=1;buffer.deferred_reduction=1;
@@ -116,6 +137,31 @@ void DeckLab::tick(const CollisionWorld& world){
         const auto dispatch=dispatch_world_triangles_candidate(triangles,body_volumes,inputs,settings,buffer,sink,q);
         if(dispatch.buffer_exhausted)throw std::runtime_error("Board contact buffer exhausted");}
     buffer.flush(sink,q.feature);
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+    if(skater_){
+        const auto actor_gps=skater_->volumes();
+        auto actor_settings=settings;actor_settings.fixup.edge_cos_bend_normal_threshold=u(-1.f); //82BE5094
+        TempContactBuffer actor_buffer;actor_buffer.capacity=std::numeric_limits<std::uint32_t>::max();actor_buffer.distance_squared_threshold=u(-1.f);actor_buffer.allow_flush=1;actor_buffer.deferred_reduction=1;
+        for(unsigned i=0;i<26;++i){if(!skater_->collision_enabled(i)||!native_collision_groups_allow(5,0))continue;
+            WorldMovingVolume v;v.gp=actor_gps[i];v.body=actor_base+i;v.native_type=static_cast<std::uint32_t>(v.gp.type());v.eligible=1;v.group=0;v.padding=profile_.padding;v.material=skater_->material(i);
+            for(unsigned k=0;k<3;++k){V axis{};axis[k]=one;const auto bounds=project_gp(v.gp,axis,true,q);const auto margin=o.add(v.gp.fatness(),profile_.maximum_separation);v.query_box.minimum[k]=o.sub(bounds.min[0],margin);v.query_box.maximum[k]=o.add(bounds.max[0],margin);}
+            std::vector<WorldTriangleInput> actor_triangles;for(const auto index:world.query_bounds(xyz(v.query_box.minimum),xyz(v.query_box.maximum))){const auto& t=world.asset().triangles[index];actor_triangles.push_back({triangle_gp_instance(build_world_gp_triangle(t,profile_.normal_threshold,q.feature),index),t.surface});}
+            const auto result=dispatch_world_triangles_candidate(actor_triangles,std::span(&v,1),inputs,actor_settings,actor_buffer,sink,q);if(result.buffer_exhausted)throw std::runtime_error("Skater world contact buffer exhausted");
+        }
+        actor_buffer.flush(sink,q.feature);
+        const auto pair=[&](const GpInstance& a,const GpInstance& b,std::size_t ia,std::size_t ib,ContactMaterialWords ma,ContactMaterialWords mb){
+            PairQueryRecord record;GpFeatureScratch scratch;const auto limit=o.add(o.add(profile_.padding,profile_.padding),0);
+            const auto result=primitive_pair_query_candidate(a,b,limit,settings.fixup,profile_.normal_threshold,record,q,&scratch);
+            const ContactMaterialWords material{o.gt(ma.static_friction,mb.static_friction)?ma.static_friction:mb.static_friction,o.gt(ma.dynamic_friction,mb.dynamic_friction)?ma.dynamic_friction:mb.dynamic_friction,o.gt(mb.restitution,ma.restitution)?ma.restitution:mb.restitution};
+            for(unsigned n=0;n<result.native_return;++n){const auto contact=generate_world_contact_candidate(load(record.words,12+8*n),load(record.words,16+8*n),load(record.words,8),inputs.at(ia),inputs.at(ib),material,0,q.feature);sink(std::span(&contact,1));}
+        };
+        // Normal riding assembly groups4/5 exclude all own-board/skater pairs.
+        // Keep the gate before narrowphase; posture/IK owns the deck relation.
+        if(native_collision_groups_allow(4,5))for(std::size_t a=0;a<gps.size();++a)for(unsigned b=0;b<26;++b)if(skater_->collision_enabled(b))pair(gps[a],actor_gps[b],bindings[a],actor_base+b,moving[a].material,skater_->material(b));
+        // Native publication is directed; do not coalesce symmetric pairs.
+        for(unsigned a=0;a<26;++a)for(unsigned b=0;b<26;++b)if(a!=b&&!skater_->self_culling[a][b]&&skater_->collision_enabled(a)&&skater_->collision_enabled(b))pair(actor_gps[a],actor_gps[b],actor_base+a,actor_base+b,skater_->material(a),skater_->material(b));
+    }
+#endif
     std::vector<JointConstraint> joints;std::vector<DriveConstraint> drives;
     if(board_){
 #if defined(SKATE3_HAS_JOINT_BUILDER) && defined(SKATE3_HAS_DRIVE_BUILDER)
@@ -137,10 +183,20 @@ void DeckLab::tick(const CollisionWorld& world){
             drives.push_back({build_drive_row_candidate(in,reference_joint_build_candidate()),body_count_,deck_index_});}
 #endif
     }
-    std::vector<ReactionWords> reactions(body_count_+(hook_?2:1));
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+    if(skater_){
+        auto actor_joints=build_skater_joint_rows(skater_->joints,skater_->state,actor_base,profile_.simulation,reference_joint_build_candidate());joints.insert(joints.end(),actor_joints.begin(),actor_joints.end());
+        auto actor_drives=build_skater_drive_rows(skater_->drives,skater_->state,actor_base,target_base,profile_.simulation,reference_skater_spawn_candidate(),q.feature);drives.insert(drives.end(),actor_drives.rows.begin(),actor_drives.rows.end());
+    }
+#endif
+    std::vector<ReactionWords> reactions(world_index+1);last_solve_={constraints.size(),joints.size(),drives.size(),reactions.size()};
     for(unsigned j=0;j<profile_.iterations;++j){solve_contact_pass(constraints,reactions,reference_contact_candidate());solve_joint_pass(joints,reactions,reference_joint_candidate());solve_drive_pass(drives,reactions,reference_joint_candidate());}
     for(std::size_t i=0;i<body_count_;++i){auto& body=bodies_[i];dynamic_update_candidate(body,reactions[i],profile_.simulation,inertias_[i],reference_body_candidate());
         for(unsigned j=0;j<44;++j)if(j!=7&&j!=19&&j!=23&&j!=27&&j!=31&&j!=35&&j!=43&&!std::isfinite(f(body[j])))throw std::runtime_error("Nonfinite board body state");}
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+    if(skater_)for(unsigned i=0;i<26;++i){auto& part=skater_->state.parts[i];dynamic_update_candidate(part.body,reactions[actor_base+i],profile_.simulation,part.inertia,reference_body_candidate());
+        for(unsigned k=0;k<44;++k)if(k!=7&&k!=19&&k!=23&&k!=27&&k!=31&&k!=35&&k!=43&&!std::isfinite(f(part.body[k])))throw std::runtime_error("Nonfinite shared skater body state");}
+#endif
     ++ticks_;contacts_=constraints.size();
 }
 void DeckLab::set_hook_target(const VectorWords& q,const BoardPose& pose){

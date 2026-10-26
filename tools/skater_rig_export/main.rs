@@ -13,8 +13,9 @@ use skate_data::physics_skeleton::PhysicsSkeleton;
 use std::fmt::Write;
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    if args.len() != 3 { eprintln!("Usage: skater-rig-export ASSET_ROOT NEW_OUT"); std::process::exit(2); }
+    if args.len() != 3 && args.len() != 4 { eprintln!("Usage: skater-rig-export ASSET_ROOT NEW_RIG [NEW_PARENTS]"); std::process::exit(2); }
     if std::path::Path::new(&args[2]).exists() { eprintln!("Refusing existing output"); std::process::exit(1); }
+    if args.len() == 4 && std::path::Path::new(&args[3]).exists() { eprintln!("Refusing existing parents output"); std::process::exit(1); }
     let root = std::path::Path::new(&args[1]);
     let banks = AnimationBanks::load(root).unwrap();
     let frames = AnimationFrames::from_banks(&banks).unwrap();
@@ -26,12 +27,25 @@ fn main() {
         sqt_to_matrix(Sqt { scale: [v[0], v[1], v[2], 1.0], rotation: [v[3], v[4], v[5], v[6]], translation: [v[7], v[8], v[9], 1.0] }) }).collect();
     compose_hierarchy_in_place(globals.len() as i32, &frames.parents, 0, &mut globals).unwrap();
     let mut out = format!("S3RIG01\nREFERENCE RIG_TPOSE\nSOURCE {}\n", frames.source_sha256);
+    let indices: Vec<_> = skeleton.bones.iter().map(|bone| frames.bone_names.iter().position(|n| n.eq_ignore_ascii_case(&bone.name)).expect("bone")).collect();
+    let mut parents_out = format!("S3PAREN01\nSOURCE {}\n", frames.source_sha256);
     for (part, bone) in skeleton.bones.iter().enumerate() {
         let index = frames.bone_names.iter().position(|n| n.eq_ignore_ascii_case(&bone.name)).expect("bone");
         let m = globals[index];
         let words: Vec<String> = m.iter().flatten().map(|v| format!("{:08x}", v.to_bits())).collect();
         writeln!(out, "PART {} {} {} {}", part, bone.name, index, words.join(" ")).unwrap();
+        let mut parent = frames.parents[index];
+        let mut physical = -1i32;
+        let mut visited = 0;
+        while parent != -1 {
+            let ancestor = usize::try_from(parent).expect("negative hierarchy parent");
+            assert!(ancestor < frames.parents.len() && visited < frames.parents.len(), "invalid/cyclic hierarchy");
+            if let Some(found) = indices.iter().position(|i| *i == ancestor) { physical = found as i32; break; }
+            parent = frames.parents[ancestor]; visited += 1;
+        }
+        writeln!(parents_out, "PART {} {} {}", part, bone.name, physical).unwrap();
     }
     std::fs::write(&args[2], out).unwrap();
+    if args.len() == 4 { std::fs::write(&args[3], parents_out).unwrap(); }
     println!("Exported 24 RIG_TPOSE part transforms");
 }

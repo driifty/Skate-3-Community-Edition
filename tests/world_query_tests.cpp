@@ -350,10 +350,10 @@ void kernels(QueryOps q) {
         b.words[140] = 9;
         rejects([&] { find_feature_intersection_prism(prism, a, b, vec(0, 1, 0), tu3_words::crt_normal_threshold, q); }, "Feature storage beyond eight segments rejected");
     }
-    rejects([&] { pair_separating_direction(sphere(0,0,0,1), sphere(0,0,1,1), q); }, "Sphere/sphere 82ACE9C0 not recovered");
+    require(pair_separating_direction(sphere(0,0,0,1),sphere(0,0,1,1),q).axis_count==1,"Sphere/sphere 82ACE9C0 recovered single axis");
     GpInstance box; box.words[36] = 4;
     GpInstance cylinder; cylinder.words[36] = 5;
-    rejects([&] { pair_separating_direction(box, box, q); }, "Box/box specialized entry 82ACF448 not recovered");
+    require(pair_separating_direction(box,box,q).axis_count==16,"Box/box 82ACF448 recovered ordered axes");
     rejects([&] { pair_separating_direction(cylinder, tri, q); }, "Type-5 entries not recovered");
     rejects([&] { project_gp(cylinder, vec(1, 0, 0), true, q); }, "Type-5 projection not recovered");
     QueryOps missing = q; missing.vector_min = nullptr;

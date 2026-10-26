@@ -2,14 +2,15 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
-// Private physical-skater profile S3SKEL02 (research/PHYSICAL_SKATER.md):
+// Private physical-skater profile S3SKEL02/03/04 (research/PHYSICAL_SKATER.md):
 // 24 stock PHYS_TPOSE bone records (raw words copied from the animation bank)
 // and raw retail Attribulator layouts read by the skater body construction
 // (82BE4900 and callees). Little-endian host words of big-endian guest words.
-// Data only: body construction, joints and drives are later steps.
+// Data only: body construction/spawn/joints consume these explicit inputs.
 namespace skate3::research {
 // 82BE7C20..7EC0: physics_skeleton_bones layout byte offset copied (6 words)
 // into owner+172 + part*24, in PHYS_TPOSE part order.
@@ -37,6 +38,13 @@ struct SkaterProfile {
     std::uint32_t ragdoll_inverse_mass_factor{}; // physics_wipeout +312
     std::uint32_t inertia_multiply_type{};       // animation +352
     std::uint32_t inertia_factor{};              // animation +356
+    // S3SKEL03 only: out-of-layout bool words from joint collection lookups
+    // 82BE6674 / 82BE6848. S3SKEL02 leaves them absent, never guessed false.
+    std::optional<std::array<std::uint32_t, 2>> joint_free_modes;
+    // S3SKEL04: 18 standalone physics_skeleton_drives scalars, followed by
+    // animation Use_Drives, DriveStrengthLocal, DriveStrengthRootLocal.
+    // Raw layout arrays above do NOT hold these out-of-layout attributes.
+    std::optional<std::array<std::uint32_t, 21>> drive_attributes;
     // physics_skeleton_bones PART_<bone> (Sk8::Physics::SkeletonBoneData) at
     // skeleton_bone_data_offsets[part] (82BE7860; the writer checks the name):
     // six raw words, as copied to owner+172 + part*24.
