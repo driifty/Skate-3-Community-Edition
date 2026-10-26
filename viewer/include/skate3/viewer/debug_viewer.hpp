@@ -9,6 +9,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 // Embeddable diagnostic viewer for physics / gameplay testing.
 //
@@ -32,6 +33,9 @@ struct DebugViewerOptions {
     // Board-only S3SKTR03 rig (v2 legacy direct bindings also readable).
     // Cannot be combined with the legacy static CAS model.
     std::optional<std::filesystem::path> articulated_board_model;
+    // Optional S3SKTR04 skinned character drawn with the articulated board and
+    // posed each frame by the host (set_character_joint_poses).
+    std::optional<std::filesystem::path> skinned_character_model;
     std::array<std::uint32_t, 7> board_part_body_ids{};
     std::array<render::Mat4, 7> board_inverse_rest{};
     std::array<render::Mat4, 2> board_truck_frames{};
@@ -90,6 +94,11 @@ public:
     // Optional speed hint used to blend the low camera between its slow and fast chase shots.
     void set_follow_speed(float world_units_per_second);
     void set_board_steering(std::array<float,2> radians); // presentation copy of host drive inputs
+    // Skinned character: joint names of the loaded model, and one bind-space ->
+    // world matrix per joint (presentation copy; empty hides the character).
+    std::vector<std::string> character_joint_names() const;
+    std::vector<std::int32_t> character_joint_parents() const;
+    void set_character_joint_poses(std::vector<render::Mat4>);
     std::optional<std::uint32_t> followed() const;
     const render::FreeFlyCamera& camera() const;
     void set_camera(const render::FreeFlyCamera&);

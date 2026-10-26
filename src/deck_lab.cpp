@@ -196,6 +196,10 @@ void DeckLab::tick(const CollisionWorld& world){
 #if defined(SKATE3_HAS_SKATER_DRIVES)
     if(skater_)for(unsigned i=0;i<26;++i){auto& part=skater_->state.parts[i];dynamic_update_candidate(part.body,reactions[actor_base+i],profile_.simulation,part.inertia,reference_body_candidate());
         for(unsigned k=0;k<44;++k)if(k!=7&&k!=19&&k!=23&&k!=27&&k!=31&&k!=35&&k!=43&&!std::isfinite(f(part.body[k])))throw std::runtime_error("Nonfinite shared skater body state");}
+    // Step 7 (82BD9EA8, 82BD9FB0): deck part via 82585CB0. The deck's local
+    // mass frame is identity (82C09290 resets it), INFERRED as in Rust.
+    if(skater_){constexpr PoseWords identity{one,0,0,0,0,one,0,0,0,0,one,0,0,0,0,0};
+        skater_->observe(skater_part_transform(identity,bodies_[deck_index_],reference_skater_spawn_candidate()),profile_.simulation[40]);}
 #endif
     ++ticks_;contacts_=constraints.size();
 }

@@ -15,6 +15,15 @@ void SkaterAssembly::reset(const PoseWords& spawn,const SimulationWords& simulat
     const auto ops=reference_skater_spawn_candidate();state=spawn_skater(profile_,definition,rig_,spawn,simulation,ops);
     drives=build_skater_drives(rig_,topology_,state,spawn,simulation,skater_drive_settings(profile_,ops),ops);
     update_animation(mapped_bind_pose(),false,0x3f800000);
+    // Init 82BD7FF0..804C: Reset seeds +16144, 82BEBAA8 weights, then two
+    // record observations with skater part 0 as the board frame.
+    weights=skater_com_weights(definition,reference_query_candidate());record={};com={};seed_com_publication(com,state);
+    for(unsigned k=0;k<2;++k)update_physical_record(record,skater_part_transform(state.parts[0].local_mass_frame,state.parts[0].body,ops),state,weights,ops);
+}
+void SkaterAssembly::observe(const PoseWords& deck_frame,std::uint32_t dt,bool flag){
+    const auto ops=reference_skater_spawn_candidate();
+    update_physical_record(record,deck_frame,state,weights,ops);
+    publish_centre_of_mass(com,record.centre_of_mass,dt,flag,ops);
 }
 VectorWords skater_velocity_clamp_candidate(const VectorWords& input,std::uint32_t maximum,const SkaterSpawnOps& ops){
     using namespace vmx;const Ops v{ops.vector.feature};const listing::Machine m{ops.vector};const auto squared=v.dot(input,input);

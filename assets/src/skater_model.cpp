@@ -49,8 +49,9 @@ SkaterModel load_skater_model(const std::filesystem::path& path) {
     char magic[8]{};
     r.bytes(magic, sizeof magic);
     const bool rig = std::string_view(magic, sizeof magic) == "S3SKTR03";
+    const bool skinned = std::string_view(magic, sizeof magic) == "S3SKTR04";
     const bool rigid = rig || std::string_view(magic, sizeof magic) == "S3SKTR02";
-    if (!rigid && std::string_view(magic, sizeof magic) != "S3SKTR01") throw std::runtime_error("skater bundle: bad magic/version");
+    if (!rigid && !skinned && std::string_view(magic, sizeof magic) != "S3SKTR01") throw std::runtime_error("skater bundle: bad magic/version");
     const auto vertex_count = r.scalar<std::uint32_t>();
     const auto index_count = r.scalar<std::uint32_t>();
     const auto material_count = r.scalar<std::uint32_t>();
@@ -103,6 +104,26 @@ SkaterModel load_skater_model(const std::filesystem::path& path) {
         for (auto& v : data.settings) {
             v = r.scalar<float>();
             if (!std::isfinite(v) || v < 0.f) throw std::runtime_error("skater bundle: invalid pose setting");
+        }
+    }
+    if (skinned) {
+        auto& skin = out.skin.emplace();
+        const auto joint_count = r.scalar<std::uint32_t>();
+        if (!joint_count || joint_count > 256u) throw std::runtime_error("skater bundle: invalid joint count");
+        for (std::uint32_t j = 0; j < joint_count; ++j) {
+            skin.joint_names.push_back(r.string());
+            const auto parent = r.scalar<std::int32_t>();
+            if (parent < -1 || parent >= static_cast<std::int32_t>(joint_count)) throw std::runtime_error("skater bundle: joint parent out of range");
+            skin.joint_parents.push_back(parent);
+        }
+        skin.joints.resize(vertex_count);
+        skin.weights.resize(vertex_count);
+        for (std::uint32_t i = 0; i < vertex_count; ++i) {
+            r.bytes(skin.joints[i].data(), 4);
+            float sum = 0.f;
+            for (auto& w : skin.weights[i]) { w = r.scalar<float>(); if (!std::isfinite(w) || w < 0.f) throw std::runtime_error("skater bundle: invalid skin weight"); sum += w; }
+            if (std::abs(sum - 1.f) > 1e-3f) throw std::runtime_error("skater bundle: skin weights are not normalized");
+            for (const auto j : skin.joints[i]) if (j >= joint_count) throw std::runtime_error("skater bundle: skin joint out of range");
         }
     }
     if (r.remaining()) throw std::runtime_error("skater bundle: trailing data");

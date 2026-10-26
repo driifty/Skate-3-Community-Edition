@@ -18,6 +18,12 @@ int main(int argc,char**argv){try{
     const VectorWords short_input{u(1e-8f),0,0,u(7)};require(skater_velocity_clamp_candidate(short_input,u(40),ops)==short_input,"Native short clamp preserves all four lanes");
     const auto capped=skater_velocity_clamp_candidate({u(30),u(40),0,0},u(40),ops);require(std::abs(f(capped[0])-24)<1e-5f&&std::abs(f(capped[1])-32)<1e-5f,"Native velocity cap independent 3-4-5 oracle");
     for(unsigned a=0;a<21;++a)for(unsigned b=0;b<21;++b)require(native_collision_groups_allow(a,b)==native_collision_groups_allow(b,a),"Native group matrix symmetric");
+    {   // 82BD9FB0 arithmetic: velocity = refined(1/dt) * (new - previous); 0x400 flag copies previous.
+        SkaterComPublication pub;pub.centre_of_mass={u(1),u(2),u(3),0};
+        publish_centre_of_mass(pub,{u(1.5f),u(2),u(2),0},u(1.f/60),false,ops);
+        require(pub.previous[0]==u(1)&&std::abs(f(pub.velocity[0])-30)<1e-3f&&f(pub.velocity[1])==0&&std::abs(f(pub.velocity[2])+60)<1e-3f,"COM publication velocity is (new-old)/dt");
+        publish_centre_of_mass(pub,{u(2),u(2),u(2),0},u(1.f/60),true,ops);require(pub.previous==pub.centre_of_mass,"0x400 flag replaces previous COM after the velocity");
+    }
     if(argc!=5)throw std::runtime_error("Usage: skater_solve_tests BOARD PROFILE RIG PARENTS");
     auto p=read_deck_profile(argv[1]);auto s=SkaterProfile::read(argv[2]);auto r=SkaterRigPose::read(argv[3]);auto t=SkaterJointTopology::read(argv[4],s);
     CollisionAsset floor;floor.name="shared analytic floor";Triangle tri;tri.points={Vec3{-100,0,-100},Vec3{0,0,100},Vec3{100,0,-100}};tri.one_sided=true;tri.has_edges=true;tri.edges={0x20,0x20,0x20};floor.triangles={tri};CollisionWorld world(std::move(floor));
@@ -33,6 +39,14 @@ int main(int argc,char**argv){try{
         if(tick==149)half_height=f(lab.body()[5]);
     }
     require(contact_ticks>0,"Shared board contacts reach solver");require(actor_contact_ticks>0,"Actual skater/world contacts reach shared solver");require(std::abs(f(lab.body()[5])-half_height)<.02f,"Shared board height bounded (HOST smoke threshold)");
+    {   // Step 7: record part 0 is the deck frame; COM is the 24-part weighted sum of record translations.
+        const auto& a=*lab.skater();require(a.record.pose[0][12]==lab.body()[4]&&a.record.pose[0][14]==lab.body()[6],"Record part 0 is the deck body frame");
+        float host[3]{};for(unsigned i=0;i<24;++i)for(unsigned k=0;k<3;++k)host[k]+=f(a.weights.fractional[i])*f(a.record.pose[i][12+k]);
+        bool close=true;for(unsigned k=0;k<3;++k)close=close&&std::abs(host[k]-f(a.record.centre_of_mass[k]))<1e-4f&&a.com.centre_of_mass[k]==a.record.centre_of_mass[k];
+        require(close,"Published COM equals the weighted record COM (independent host sum)");
+        const float height=f(a.com.centre_of_mass[1])-f(lab.body()[5]);require(height>.3f&&height<1.3f,"Physical COM sits above the deck (HOST smoke bounds)");
+        std::cout<<"physical COM height above deck "<<height<<" m, COM velocity y "<<f(a.com.velocity[1])<<'\n';
+    }
     const auto gp=lab.skater()->volumes();for(unsigned i=0;i<26;++i)require(gp[i].type()>=GpType::sphere&&gp[i].type()<=GpType::box,"Live primitive pose exported");
     std::cout<<"PASS "<<checks<<" shared checks; contacts ticks="<<contact_ticks<<" actor world ticks="<<actor_contact_ticks<<" board y="<<f(lab.body()[5])<<" velocity="<<f(lab.body()[10])<<" legacy="<<f(legacy.body()[10])<<" extras y="<<f(lab.skater()->state.parts[24].body[5])<<','<<f(lab.skater()->state.parts[25].body[5])<<" [static-pose HOST carrier; not Xbox capture]\n";
 }catch(const std::exception&e){std::cerr<<"FAIL "<<e.what()<<'\n';return 1;}}

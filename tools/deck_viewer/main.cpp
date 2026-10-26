@@ -31,6 +31,16 @@ using namespace skate3::render;
 using namespace skate3::research;
 
 namespace {
+// HOST presentation maths for the skinned character (float, not native policy).
+Mat4 pose_matrix(const PoseWords& p){Mat4 m{};for(unsigned i=0;i<16;++i)m[i]=std::bit_cast<float>(p[i]);m[3]=m[7]=m[11]=0.f;m[15]=1.f;return m;}
+Mat4 inverse_affine(const Mat4& m){ // general 3x3 (RIG_TPOSE carries scale) plus translation
+    const float a=m[0],b=m[4],c=m[8],d=m[1],e=m[5],f_=m[9],g=m[2],h=m[6],k=m[10];
+    const float A=e*k-f_*h,B=-(d*k-f_*g),C=d*h-e*g,det=a*A+b*B+c*C;
+    if(!(std::abs(det)>1e-12f))throw std::runtime_error("Singular character bind matrix");
+    const float r=1.f/det;Mat4 o{};
+    o[0]=A*r;o[4]=-(b*k-c*h)*r;o[8]=(b*f_-c*e)*r;o[1]=B*r;o[5]=(a*k-c*g)*r;o[9]=-(a*f_-c*d)*r;o[2]=C*r;o[6]=-(a*h-b*g)*r;o[10]=(a*e-b*d)*r;
+    for(unsigned i=0;i<3;++i)o[12+i]=-(o[i]*m[12]+o[4+i]*m[13]+o[8+i]*m[14]);o[15]=1.f;return o;
+}
 float f(std::uint32_t w) { return std::bit_cast<float>(w); }
 Vec3 at(const GpInstance& gp, unsigned word) { return {f(gp.words[word]), f(gp.words[word + 1]), f(gp.words[word + 2])}; }
 
@@ -115,6 +125,7 @@ int main(int argc, char** argv) {
         bool interpolate_poses=true;
         bool physical_skater=false;
         std::filesystem::path skater_profile="private/skater-drives.s3skel",skater_rig="private/skater-rig.s3rig",skater_parents="private/skater-parents.s3parents";
+        std::filesystem::path character_model="private/skater-skinned.s3skater";bool draw_character=true;
         bool controller_enabled=true, forward_arrow=true;
         bool load_retail_board = true, wire_volumes = false, explicit_board_model = false;
         std::filesystem::path board_model = "private/retail-board/board.s3skater";
@@ -128,6 +139,8 @@ int main(int argc, char** argv) {
             // Rendering only: physics stays on the profile's fixed timestep (accumulator below).
             if(arg=="--validation"){options.validation=true;continue;}
             if(arg=="--physical-skater"){physical_skater=true;continue;}
+            if(arg=="--character"&&i+1<argc){character_model=argv[++i];continue;}
+            if(arg=="--no-character"){draw_character=false;continue;}
             if(arg=="--raw-poses"){interpolate_poses=false;continue;}
             if(arg=="--standard-camera"){options.low_camera=false;continue;}
             if(arg=="--low-camera"){options.low_camera=true;continue;}
@@ -196,10 +209,13 @@ int main(int argc, char** argv) {
             std::cout << "Retail board not enabled/available; showing GP volumes. Export with tools/retail_board_export.py.\n";
         }
 
+        // Skinned default skater (S3SKTR04 from tools/glb_to_skater.py --skinned-character).
+        if(physical_skater&&draw_character&&options.articulated_board_model&&std::filesystem::exists(character_model))options.skinned_character_model=character_model;
         viewer::DebugViewer viewer(options);
         const CollisionWorld& world = viewer.collision();
         const Vec3 spawn = world.asset().spawn;
         DeckLab lab(profile);
+        std::vector<unsigned> character_part;std::array<Mat4,24> character_bind_inverse{};
         bool reset_since_snapshot=true;
         const auto drop = [&] { lab.reset({spawn.x, spawn.y + 1.f, spawn.z});reset_since_snapshot=true; };
         drop();
@@ -209,6 +225,14 @@ int main(int argc, char** argv) {
             PoseWords root{0x3f800000,0,0,0,0,0x3f800000,0,0,0,0,0x3f800000,0,lab.body()[4],lab.body()[5],lab.body()[6],0};
             lab.attach_skater(SkaterAssembly(std::move(data),std::move(rig),std::move(top),root,profile.simulation,cull_all_skater_pairs()));
             std::cout<<"PHYSICAL_SKATER static bind-pose HOST carrier; explicit self-cull-all constructor input; no animation/IK; native normal board/skater groups filtered\n";
+            const auto names=viewer.character_joint_names();const auto parents=viewer.character_joint_parents();
+            if(!names.empty()){const auto& prof=lab.skater()->profile();const auto rig_pose=SkaterRigPose::read(skater_rig);const auto ops=reference_skater_spawn_candidate();
+                for(unsigned i=0;i<24;++i)character_bind_inverse[i]=multiply(inverse_affine(pose_matrix(physics_bone_frame(prof.bones[i],ops))),inverse_affine(pose_matrix(rig_pose.parts[i])));
+                character_part.resize(names.size());
+                for(std::size_t j=0;j<names.size();++j){int joint=static_cast<int>(j),part=-1;
+                    while(joint>=0&&part<0){auto n=names[joint];if(const auto at=n.find("_REPARENTED");at!=std::string::npos)n=n.substr(0,at);part=prof.bone_index(n);if(part<0)joint=parents[joint];}
+                    character_part[j]=static_cast<unsigned>(part<0?0:part);}
+                std::cout<<"SKINNED_SKATER joints="<<names.size()<<" posed from the 24 physical parts (HOST presentation; H shows volumes)\n";}
         }
 #else
         if(physical_skater)throw std::runtime_error("Physical skater needs regenerated spawn/joint/drive transcriptions");
@@ -328,12 +352,19 @@ int main(int argc, char** argv) {
                     // the bind-composed stock 24-part animation COM in world space.
                     put(160,f(deck[24]),f(deck[25]),f(deck[26]));put(352,f(deck[24]),f(deck[25]),f(deck[26]));
                     put(400,f(deck[8]),f(deck[9]),f(deck[10]));put(480,f(deck[4]),f(deck[5]),f(deck[6]));
-                    put(544,0,1,0);put(576,0,1,0);put(592,f(world_pose.com[0]),f(world_pose.com[1]),f(world_pose.com[2]));put(704,f(deck[8]),f(deck[9]),f(deck[10]));
+                    put(544,0,1,0);put(576,0,1,0);
+                    // Processed +592: the physical skater's published COM (Skeleton+16144,
+                    // 82BD9FB0) when the physical skater is attached; otherwise the
+                    // bind-composed animation COM stand-in (HOST).
+                    const auto* actor_skater=lab.skater();
+                    std::array<std::uint32_t,3> com592{world_pose.com[0],world_pose.com[1],world_pose.com[2]};
+                    if(actor_skater)for(unsigned k=0;k<3;++k)com592[k]=actor_skater->com.centre_of_mass[k];
+                    put(592,f(com592[0]),f(com592[1]),f(com592[2]));put(704,f(deck[8]),f(deck[9]),f(deck[10]));
                     in.processed[2468/4]=0x00400000u|(j.prepare_jump?0x00200000u:0u);in.processed[2624/4]=std::bit_cast<std::uint32_t>(j.jump_strength);
                     in.processed[2648/4]=deck[37];in.processed[2656/4]=std::bit_cast<std::uint32_t>(std::sqrt(f(deck[8])*f(deck[8])+f(deck[10])*f(deck[10])));
                     const auto jump=lab.launch_jump(in);
                     if(ground_jump_active(jump)){lab.enter_air();air=Air::air;launch_tick=lab.ticks();
-                        std::cout<<"OLLIE pop: strength "<<j.jump_strength<<" velocity y "<<f(jump[1])<<" m/s; stock COM height "<<f(world_pose.com[1])-f(deck[5])<<" m\n";
+                        std::cout<<"OLLIE pop: strength "<<j.jump_strength<<" velocity y "<<f(jump[1])<<" m/s; COM height "<<f(com592[1])-f(deck[5])<<" m ("<<(lab.skater()?"physical skater":"animation stand-in")<<")\n";
                         viewer.set_status("Ollie pop "+std::to_string(f(jump[1]))+" m/s");}
                 }
                 if(air==Air::takeoff&&ollie->state()=="InAir"){lab.enter_ground();air=Air::ground;ollie.reset();} // no launch
@@ -433,7 +464,16 @@ int main(int argc, char** argv) {
             }
             const auto volumes=lab.volumes();const auto bindings=lab.volume_bodies();
 #if defined(SKATE3_HAS_SKATER_DRIVES)
-            if(lab.skater()){const auto actor_volumes=lab.skater()->volumes();for(unsigned i=1;i<26;++i){if(i>=24&&!wire_volumes)continue;const auto& current=lab.skater()->state.parts[i].body;const auto pose=viewer::host::interpolate_body(previous_actor[i],current,alpha,100+i);draw_volume(draw,actor_volumes[i],i<24?debug_colour::cyan:debug_colour::yellow,current,pose);}}
+            if(lab.skater()&&!character_part.empty()){ // HOST skinning: M = P_live x inverse(physics frame) x inverse(RIG bind)
+                std::vector<Mat4> joints(character_part.size());std::array<Mat4,24> live{};
+                for(unsigned i=0;i<24;++i){const auto pose=viewer::host::interpolate_body(previous_actor[i],lab.skater()->state.parts[i].body,alpha,100+i);
+                    const auto basis=quaternion_to_basis(pose.rotation,QuaternionOrder::xyzw);Mat4 m{};
+                    for(unsigned c=0;c<3;++c){m[c*4]=basis[c].x;m[c*4+1]=basis[c].y;m[c*4+2]=basis[c].z;}m[12]=pose.position[0];m[13]=pose.position[1];m[14]=pose.position[2];m[15]=1.f;
+                    live[i]=multiply(m,character_bind_inverse[i]);}
+                for(std::size_t j=0;j<joints.size();++j)joints[j]=live[character_part[j]];
+                viewer.set_character_joint_poses(std::move(joints));
+            }
+            if(lab.skater()&&(character_part.empty()||wire_volumes)){const auto actor_volumes=lab.skater()->volumes();for(unsigned i=1;i<26;++i){if(i>=24&&!wire_volumes)continue;const auto& current=lab.skater()->state.parts[i].body;const auto pose=viewer::host::interpolate_body(previous_actor[i],current,alpha,100+i);draw_volume(draw,actor_volumes[i],i<24?debug_colour::cyan:debug_colour::yellow,current,pose);}}
 #endif
             if (wire_volumes) for(std::size_t i=0;i<volumes.size();++i){const auto colour=!lab.full_board()||bindings[i]==6?debug_colour::orange:bindings[i]<4?0xffffff00u:0xffff8040u;draw_volume(draw,volumes[i],colour,bodies[bindings[i]],snapshot.bodies[bindings[i]]);}
             if (wire_volumes) for (const auto& c : lab.last_contacts()) {

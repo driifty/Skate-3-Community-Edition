@@ -46,6 +46,9 @@ struct FrameParams {
     // pass. Already in world space, material ids already rebased. Copied into the
     // current frame's host-coherent buffer after its fence; no simulation writes.
     std::span<const assets::SkateVertex> board_vertices;
+    // board_vertices also covers the character (actor) ranges of the model:
+    // draw them from the same dynamic stream with board_view_projection.
+    bool board_stream_includes_actor = false;
     // Approximate soft contact shadow on original collision receiver triangles.
     // Presentation settings, not recovered Xbox lighting constants.
     std::span<const Vec3> board_shadow_receiver;

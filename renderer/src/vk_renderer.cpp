@@ -1054,7 +1054,7 @@ struct VulkanRenderer::Impl {
                     vkCmdBindIndexBuffer(cb, map_indices.buffer, 0, VK_INDEX_TYPE_UINT32);
                 }
             }
-            if (p.show_skater) {
+            if (p.show_skater && !p.board_stream_includes_actor) {
                 std::memcpy(map_push.view_projection, p.skater_view_projection.data(), sizeof map_push.view_projection);
                 vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, map_opaque_pipeline);
                 vkCmdPushConstants(cb, map_layout, stages, 0, sizeof map_push, &map_push);
@@ -1116,6 +1116,15 @@ struct VulkanRenderer::Impl {
                     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, map_blend_pipeline);
                     vkCmdPushConstants(cb, map_layout, stages, 0, sizeof map_push, &map_push);
                     vkCmdDrawIndexed(cb, board_blend_indices, 1, board_blend_first, board_base, 0);
+                }
+                if (p.board_stream_includes_actor && !p.board_vertices.empty()) {
+                    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, map_opaque_pipeline);
+                    vkCmdPushConstants(cb, map_layout, stages, 0, sizeof map_push, &map_push);
+                    if (actor_opaque_indices) vkCmdDrawIndexed(cb, actor_opaque_indices, 1, actor_opaque_first, board_base, 0);
+                    if (actor_blend_indices) {
+                        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, map_blend_pipeline);
+                        vkCmdDrawIndexed(cb, actor_blend_indices, 1, actor_blend_first, board_base, 0);
+                    }
                 }
             }
         }

@@ -5,6 +5,24 @@ Updated: 2026-10-26
 Updated by: Codex
 Checkpoint: steps 4–6 and smooth default Low camera complete; publish to main authorized; step 7 next
 
+Latest (Claude, 14), on top of the Codex checkpoint below: STEP 7 DONE and the
+skater is RENDERED. Uncommitted.
+- **Step 7.** `skater_record.hpp/.cpp` port `82585CB0`, record `82BEBD28`, COM
+  `82BEC1E8` and the publish `82BD9FB0` (Reset seed = hips translation).
+  `SkaterAssembly::observe` runs after the shared solve with the deck frame.
+  The deck viewer pop now reads processed +592 = the physical COM, which stays
+  0.91 m above the deck in the 300-tick smoke test.
+- **Skinned skater.** `glb_to_skater.py --skinned-character` writes
+  `private/skater-skinned.s3skater` (S3SKTR04). The loader, renderer
+  (`skin_character_vertices`, `board_stream_includes_actor`), `DebugViewer`
+  (`skinned_character_model`, `set_character_joint_poses`) and the deck viewer
+  (joint→part map, M = P × inv(A) × inv(RIG)) all handle it. Run
+  VIEW_SKATER.cmd; H toggles the volumes. Screenshot:
+  `private/skater-skinned-shot.png`.
+- **Tests.** Core 39/39, viewer 43/43.
+- **Next.** Replace the HOST static carrier with real animation/root/IK so the
+  skater crouches and pops. The RIG scale issue is still open.
+
 ## 1. Active task and user instructions
 
 User tested the camera smoothing and said it looks good. Latest request:

@@ -114,6 +114,28 @@ std::vector<assets::SkateVertex> skin_rigid_vertices(const assets::SkaterModel& 
     return result;
 }
 
+std::vector<assets::SkateVertex> skin_character_vertices(const assets::SkaterModel& model, std::span<const Mat4> joints) {
+    if (!model.skin || model.skin->joints.size() != model.vertices.size())
+        throw std::invalid_argument("Character skin count differs from geometry");
+    if (joints.size() != model.skin->joint_names.size()) throw std::invalid_argument("Missing character joint pose");
+    auto result = model.vertices;
+    for (std::size_t i = 0; i < result.size(); ++i) {
+        auto& v = result[i];
+        std::array<float, 4> p{}, n{};
+        for (unsigned k = 0; k < 4; ++k) {
+            const float w = model.skin->weights[i][k];
+            if (w == 0.f) continue;
+            const auto& m = joints[model.skin->joints[i][k]];
+            const auto a = transform(m, {v.position[0], v.position[1], v.position[2], 1.f});
+            const auto b = transform(m, {v.normal[0], v.normal[1], v.normal[2], 0.f});
+            for (unsigned c = 0; c < 3; ++c) { p[c] += w * a[c]; n[c] += w * b[c]; }
+        }
+        const float length = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+        for (unsigned c = 0; c < 3; ++c) { v.position[c] = p[c]; v.normal[c] = length > 0.f ? n[c] / length : v.normal[c]; }
+    }
+    return result;
+}
+
 namespace {
 Vec3 column(const Mat4& m, unsigned c) { return {m[c*4],m[c*4+1],m[c*4+2]}; }
 Mat4 inverse_rigid(const Mat4& m) {

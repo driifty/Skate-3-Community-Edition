@@ -13,7 +13,8 @@ struct SkaterMaterial {
 
 // Local renderer bundle produced from owned assets/GLB. It preserves geometry,
 // UVs, base-colour textures and alpha mode. V2 adds rigid board skin ownership;
-// V3 adds retail bone bind frames and explicit pose settings. No character skinning.
+// V3 adds retail bone bind frames and explicit pose settings. V4 is a character
+// only bundle at its bind pose with skin joints and up to four weights per vertex.
 struct SkaterModel {
     struct BoardRig {
         std::array<std::array<float, 16>, 7> bind;
@@ -27,6 +28,13 @@ struct SkaterModel {
     // Cross-body triangles remain intact; each corner follows its own body.
     std::vector<std::uint8_t> rigid_bodies;
     std::optional<BoardRig> board_rig; // S3SKTR03, original RX2 bone binds + owned db values
+    struct Skin {
+        std::vector<std::string> joint_names;
+        std::vector<std::int32_t> joint_parents; // -1 for a root joint
+        std::vector<std::array<std::uint8_t, 4>> joints; // per vertex
+        std::vector<std::array<float, 4>> weights;       // per vertex, normalized
+    };
+    std::optional<Skin> skin; // S3SKTR04
 };
 
 SkaterModel load_skater_model(const std::filesystem::path&);

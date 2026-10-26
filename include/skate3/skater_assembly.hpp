@@ -1,5 +1,6 @@
 #pragma once
 #include "skate3/skater_drives.hpp"
+#include "skate3/skater_record.hpp"
 #include "skate3/world_contacts.hpp"
 
 namespace skate3::research {
@@ -32,6 +33,14 @@ public:
     SkaterJoints joints;
     SkaterDrives drives;
     SkaterSelfCulling self_culling;
+    // Step 7: SkeletonState physical record and Skeleton+16144 COM publication.
+    SkaterComWeights weights;
+    SkaterPhysicalRecord record;
+    SkaterComPublication com;
+    // After the shared solve: 82BD9EA8 record update with the deck part's
+    // 82585CB0 frame, then 82BD9FB0 publication with dt. The 0x400 flag
+    // (Skeleton[0]+2472) is an explicit caller input.
+    void observe(const PoseWords& deck_frame,std::uint32_t dt,bool flag_0x400=false);
     const SkaterProfile& profile()const{return profile_;}
 private:
     SkaterProfile profile_;

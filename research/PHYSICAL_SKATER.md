@@ -237,3 +237,66 @@ The code is `include/skate3/skater_spawn.hpp`, with tests in
   the Rust host arithmetic, all 26 parts are bit-exact: quaternion, position,
   basis rows and inertia cache. The default `--stock` run uses the reference
   VMX candidates.
+
+## Step 7 result (physical record and COM publication)
+
+The code is `include/skate3/skater_record.hpp`. Its tests are in
+`tests/skater_solve_tests.cpp`.
+
+- **GetPartTransform (`82585CB0`).** This is the local mass frame × the body
+  matrix: rows +64/+80/+96 and translation +16, all four lanes.
+- **Record update (`82BEBD28`).**
+  - Part 0 is the explicit board frame. Parts 1–25 come from `82585CB0`.
+  - For each part: velocity = (T − previous T) × 59.999996 (`822F860C`), the
+    velocity change = velocity − previous velocity, and the position = T.
+  - +5220 is set to `82084AC8` (13.2). Rust labels this the timestep
+    0x3C888889.
+- **COM (`82BEC1E8`).** Zero accumulators, then for each of the 24 parts in
+  order: `vmaddfp`(T, weight, acc) and `vmaddfp`(velocity, weight, acc). The
+  results go to +4464 and +4480.
+- **Runtime caller (`82BD9EA8`).** It runs after the solve and passes the
+  *board* deck part's `82585CB0` frame (board parts +576 = part 6) as part 0.
+  Init (`82BD8010`) instead updates twice with skater part 0.
+- **Publication (`82BD9FB0..A060`).**
+  - +16160 = the old +16144, then +16144 = record COM (+10928).
+  - +16176 = vrefp(dt) refined twice, × (new − old).
+  - If Skeleton[0]+2472 & 0x400 is set, +16160 = the new COM.
+  - The caller `82BD83C8` passes dt in f1.
+- **Reset seed.** Reset (`82BD9E80..9E94`) seeds +16144 with the **hips (part
+  23) translation**, not the spawn position. Rust's
+  `SkeletonBoardFrames::reset` uses the spawn.
+- **DeckLab.** After the shared solve, DeckLab calls `SkaterAssembly::observe`
+  with the deck body (identity deck mass frame, INFERRED) and the simulation
+  dt. The 0x400 flag is passed as false (HOST).
+  - **Inferred order:** within a tick, the record update and the publication
+    run back to back.
+- **Ollie hook-up.** The deck viewer's pop now feeds processed +592 from the
+  published physical COM whenever the physical skater is attached. Without it,
+  the old animation-COM stand-in remains.
+- **Shared-solve smoke test.**
+  - Over 300 ticks, the published COM equals an independent host weighted sum.
+  - The COM stays 0.91 m above the deck, with vertical velocity about 0.
+  - The publication arithmetic and the 0x400 flag are unit-checked.
+  - No Rust differential: the Rust record code takes the same inputs and runs
+    the same lane-wise arithmetic.
+
+## Skinned skater presentation (HOST, not physics)
+
+- **Bundle.** `tools/glb_to_skater.py --skinned-character` converts the
+  default-recipe `assets/private/skater.glb` (from the Rust asset pipeline)
+  into `private/skater-skinned.s3skater` (S3SKTR04).
+  - It holds the character only, at its bind pose: 7,130 vertices and 35 skin
+    joints (name and parent), with up to four normalized weights per vertex.
+  - The GLB bind pose is the RIG_TPOSE space. Joint positions agree to about
+    1 cm, the known raw RIG scale effect.
+- **Skinning.** The deck viewer with `--physical-skater` skins it on the CPU.
+  Each joint's matrix is M = part pose × inverse(physics bone frame) ×
+  inverse(RIG_TPOSE global).
+  - A joint uses its own physical part, or the base bone for `_REPARENTED`
+    joints, or else its nearest ancestor.
+  - Part poses are the interpolated presentation copies.
+- **Drawing.** The renderer draws the character from the board's dynamic
+  stream (`board_stream_includes_actor`). H shows the physics volumes again,
+  and `--no-character` disables the character.
+- **Not covered.** This is presentation only. The skater still holds the
+  static bind pose, because there is no animation, IK or root owner yet.

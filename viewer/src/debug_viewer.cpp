@@ -68,7 +68,10 @@ struct DebugViewer::Impl {
     FrameParams params;
     std::optional<assets::SkaterModel> rigid_board;
     std::vector<assets::SkateVertex> posed_board;
+    std::optional<assets::SkaterModel> character; // GPU material ids, after the board
+    std::vector<Mat4> character_poses;
     std::array<float,2> board_steering{};
+    std::size_t board_vertex_count = 0;
     std::vector<Vec3> shadow_receiver;
     float shadow_width{},shadow_length{};
     DebugDraw debug;
@@ -156,6 +159,25 @@ struct DebugViewer::Impl {
                         throw std::invalid_argument("Posed board requires explicit constructor truck frames");
             }
             has_board = true;
+            if (options.skinned_character_model) {
+                character = assets::load_skater_model(*options.skinned_character_model);
+                if (!character->skin) throw std::invalid_argument("Skinned character needs an S3SKTR04 bundle");
+                for (const auto& m : character->materials)
+                    if (m.name.starts_with("Retail_Skate")) throw std::invalid_argument("Skinned character contains board geometry");
+                // One upload: board vertices first, then the character (actor ranges).
+                const auto vertex_base = static_cast<std::uint32_t>(skater->vertices.size());
+                const auto material_base = static_cast<std::uint32_t>(skater->materials.size());
+                const auto texture_base = static_cast<std::uint32_t>(skater->textures.size());
+                board_vertex_count = vertex_base;
+                for (auto v : character->vertices) { v.material += material_base; skater->vertices.push_back(v); }
+                for (const auto i : character->indices) skater->indices.push_back(vertex_base + i);
+                for (auto m : character->materials) { if (m.albedo) m.albedo += texture_base; skater->materials.push_back(m); }
+                skater->textures.insert(skater->textures.end(), character->textures.begin(), character->textures.end());
+                for (auto& v : character->vertices) v.material += material_base;
+                character->textures.clear();
+                std::cout << "SKINNED_CHARACTER vertices=" << character->vertices.size() << " triangles=" << character->indices.size() / 3
+                          << " joints=" << character->skin->joint_names.size() << '\n';
+            }
         }
         if (options.skater_model) {
             if (!skate) throw std::runtime_error("skater model requires a .skate visual map");
@@ -193,6 +215,10 @@ struct DebugViewer::Impl {
             const VisualMapStats s = renderer->upload_visual_map(build_visual_map(visual, skater ? &*skater : nullptr), textures);
             if (options.articulated_board_model) {
                 rigid_board = *skater;
+                if (character) {
+                    rigid_board->vertices.resize(board_vertex_count);
+                    for (auto& v : character->vertices) v.material += static_cast<std::uint32_t>(visual.materials.size());
+                }
                 // GPU material ids share the visual map's namespace.
                 for (auto& v : rigid_board->vertices) v.material += static_cast<std::uint32_t>(visual.materials.size());
                 rigid_board->textures.clear();
@@ -449,6 +475,7 @@ struct DebugViewer::Impl {
             else params.show_board = false;
         }
         params.board_vertices = {};
+        params.board_stream_includes_actor = false;
         params.board_shadow_receiver = {};
         if (rigid_board) {
             std::array<Mat4, 7> poses;
@@ -486,6 +513,13 @@ struct DebugViewer::Impl {
                 }
                 else for(std::size_t i=0;i<7;++i) poses[i]=multiply(poses[i],options.board_inverse_rest[i]);
                 posed_board = skin_rigid_vertices(*rigid_board, poses);
+                if (character) {
+                    const bool posed = character_poses.size() == character->skin->joint_names.size();
+                    const auto body_vertices = posed ? skin_character_vertices(*character, character_poses) : character->vertices;
+                    posed_board.insert(posed_board.end(), body_vertices.begin(), body_vertices.end());
+                    params.board_stream_includes_actor = posed;
+                    params.show_skater = false;
+                }
                 params.board_vertices = posed_board;
                 params.board_view_projection = params.view_projection;
             }
@@ -575,6 +609,9 @@ void DebugViewer::follow(std::optional<std::uint32_t> id) {
 }
 void DebugViewer::set_follow_speed(float speed) { impl_->follow_speed = std::max(0.f, speed); }
 void DebugViewer::set_board_steering(std::array<float,2> radians) { impl_->board_steering=radians; }
+std::vector<std::string> DebugViewer::character_joint_names() const { return impl_->character ? impl_->character->skin->joint_names : std::vector<std::string>{}; }
+std::vector<std::int32_t> DebugViewer::character_joint_parents() const { return impl_->character ? impl_->character->skin->joint_parents : std::vector<std::int32_t>{}; }
+void DebugViewer::set_character_joint_poses(std::vector<Mat4> poses) { impl_->character_poses = std::move(poses); }
 std::optional<std::uint32_t> DebugViewer::followed() const { return impl_->follow_id; }
 const FreeFlyCamera& DebugViewer::camera() const { return impl_->camera; }
 void DebugViewer::set_camera(const FreeFlyCamera& c) { impl_->camera = c; }
