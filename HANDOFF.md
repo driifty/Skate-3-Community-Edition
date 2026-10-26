@@ -28,7 +28,7 @@ seen in 82BE7860 (bone-data loader): joint settings are copied as 9-word
 blocks to owner+784+36*j from the [+88] layout (physics_skeleton_joints) at
 fixed offsets 428,464,644,680,752,572,284,320,392,212,0,32,68,104,536,716,
 608,500,176,356,248,140,788 (+4 each; listing 82BE78C8..7B40). 82BE7BC4
-scales 23 joint blocks by two [+84]-instance floats (keys 0x8A1DFC1D61289767
+scales 23 joint blocks by two [+84]-instance floats (keys 0x851DFC1D6128976F
 and 0x057EDDFA341F9492). Drive settings: 5-word blocks to owner+1612+20*k
 from [+104] (82BE7EC4..812C). Joint names are in Rust JOINT_NAMES
 (skate-game/src/physics/skeleton_body.rs); joint frames use PHYS_TPOSE words
