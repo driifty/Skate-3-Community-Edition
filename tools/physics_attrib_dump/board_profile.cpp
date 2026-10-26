@@ -30,11 +30,13 @@ int main(int argc,char** argv){
         s.truck_material={bits(number("physicstrucks","TruckStaticFriction")),bits(number("physicstrucks","TruckDynamicFriction")),bits(number("physicstrucks","TruckRestitution"))};
         std::ifstream in(argv[2],std::ios::binary);std::vector<char> bytes{std::istreambuf_iterator<char>(in),{}};
         if(bytes.size()<8||std::string_view(bytes.data(),8)!="S3DECK01")throw std::runtime_error("Expected a legacy deck profile");
-        bytes[7]='3';
+        bytes[7]='4';
         const auto append=[&](std::uint32_t w){for(unsigned j=0;j<4;++j)bytes.push_back(static_cast<char>((w>>(j*8))&255));};
-        // Explicit stock iteration count, not the Rust live observation of 50.
-        const auto iterations=value("physics","RWMaxIterations").as_u32();
-        if(!iterations)throw std::runtime_error("Invalid stock iteration count");
+        // Solver iterations = Simulation+176, written by 82763E00: 50 for owner mode 3,
+        // else 25. Callers 8275DF14..30 pass mode 3 when the owner byte +16 is 0
+        // (the state observed live); the constructor 82AE4A30 default is also 50.
+        // RWMaxIterations is never read into +176.
+        const std::uint32_t iterations=50;
         if(bytes.size()<4)throw std::runtime_error("Truncated deck profile");
         for(unsigned j=0;j<4;++j)bytes[bytes.size()-4+j]=static_cast<char>((iterations>>(j*8))&255);
         // Physics/default layout +0x20 recovered in TRIANGLE_FEATURES.md.
@@ -57,7 +59,9 @@ int main(int argc,char** argv){
         };
         layout("physics_jump","default",460);
         for(const char* key:{"easy","normal","hardcore","motorized","test"})layout("physics_mode",key,112);
+        // S3DECK04: slot-292 trick-height settings, INFERRED anim_motion/jumping (layout match).
+        layout("anim_motion","jumping",1960);
         std::ofstream out(argv[3],std::ios::binary);out.write(bytes.data(),static_cast<std::streamsize>(bytes.size()));if(!out)throw std::runtime_error("Profile write failed");
-        std::cout<<"Wrote S3DECK03 retail board + jump settings; iterations="<<iterations<<'\n';
+        std::cout<<"Wrote S3DECK04 retail board + jump + anim_motion settings; iterations="<<iterations<<'\n';
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

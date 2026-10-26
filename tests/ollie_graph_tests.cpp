@@ -27,7 +27,7 @@ void analytic() {
     std::vector<ClipAttribute> attrs{{encode_attribute_name("jump"), 0, -1.f, -1.f, {0x3F800000u}},
                                      {encode_attribute_name("ManualInto"), 0, 2.f / 3, 2.f / 3, {0x3F800000u}}};
     require(clip_attributes(s, attrs, 0x05).size() == 1 && clip_attributes(s, attrs, 0x1F).size() == 2, "Mask 0x05 keeps only active timed attributes (untimed always pass)");
-    TrickHeightSettings off{}, bound{true, true, false, 0, 0}, replace{true, false, false, 0, 0};
+    TrickHeightSettings off{}, bound{true, true, false, 0, 0, true}, replace{true, false, false, 0, 0, true};
     require(height_op({}, {{"GestureSpeed", 0.6f}}, 0.9f, off).height == 0.9f, "Height from the 'from' attribute");
     require(height_op({}, {{"GestureSpeed", 0.6f}}, 0.9f, bound).height == 0.6f, "min(height, max(gesture,0)) when bounded");
     require(height_op({}, {{"GestureSpeed", 0.6f}}, 0.3f, replace).height == 0.6f, "Gesture replaces height");

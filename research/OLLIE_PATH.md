@@ -321,3 +321,57 @@ Remaining unknowns:
    ollie graph path and clip events before connecting the pop to the flick.
 4. **Board in the air:** the angular hook target is the animated board pose
    from the ollie clip (board bone). It needs the clip and the skeleton pose.
+
+## Slot-292 settings and solver iterations (2026-10-26)
+
+**Slot 292 (INFERRED: `anim_motion`, collection `jumping`).**
+
+- The settings global `830BFDA4` is filled at `823BD7F8..823BDC30`. Slot 292
+  comes from getter `823C6338` (request constant `0x524CEAAC`); slot 208 is
+  `0x5E3A2FB6`. The 32-bit constants are not yet mapped to class names in code.
+- The only db class whose layout matches every native load is `anim_motion`
+  (layout 1960):
+
+  | Offset | Load | Field type | `jumping` value |
+  | --- | --- | --- | --- |
+  | +1636 | `lbz` 82BAF004 | bool | 1 |
+  | +1884 | `lbz` 82BAF010 | bool | 1 |
+  | +1876 | `lbz` 82BDC4FC | bool | 1 |
+  | +1872 | `lfs` 82BDC508 | float | 0.495 |
+  | +1880 | `lfs` 82BDC51C | float | 0.9 |
+
+  Only `jumping` among its 19 collections has these set.
+- **The Rust reference mislabels this block:** it reads +1872 as the bool and
+  +1876/+1880 as floats. Native has +1876 as the bool and +1872 as a float.
+- **Jump-strength finalization `82BDC4DC..82BDC530`** is RECOVERED:
+  - when the jump flag is set and switch +1876 is on: if not TrickHeight >
+    low (+1872), MinJump; else if not TrickHeight < high (+1880), 1.0; else
+    TrickHeight;
+  - unordered comparisons select MinJump (C++ polarity fixed);
+  - the override additionally requires `physics_mode` byte +76 (82BDC548),
+    which is 1 for easy.
+
+**Solver iterations (Simulation+176): RECOVERED as 50.**
+
+- The solver thunk `82DC30B0` reads +176.
+- Writers:
+  - Simulation constructor `82AE4D64/4D8C`: 50;
+  - `82763E00`: 50 when owner mode == 3, else 25. Its callers `8275DF14..30`
+    pass mode 3 when the owner byte +16 is 0, which is the live state
+    observed by the Rust reference.
+- `physics/default.RWMaxIterations` (25) is **never** read into +176.
+- The board profile now writes 50 (S3DECK04).
+- The meaning of the owner byte is unknown; the Rust doc cites writers
+  `826E5E78` / `826DA6C8`.
+
+**S3DECK04:** S3DECK03 plus the raw `anim_motion/jumping` layout, with 50
+iterations. The private file is `private/board-v4.s3deck`, now the viewer's
+default when present.
+
+| Test on V4 | Result |
+| --- | --- |
+| Seven-body settle | FNV `be01a863cd766523`, tilt 1.2e-5, all four wheels |
+| Ollie smoke | rise 1.662 m, lands at tick 70 |
+| Flick chain | jump at tick 9, lands at tick 78 |
+
+The V2/V3 smokes and their hashes are unchanged.

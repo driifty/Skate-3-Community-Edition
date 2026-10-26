@@ -15,7 +15,8 @@ V vec(Vec3 v,float w=0){return {u(v.x),u(v.y),u(v.z),u(w)};}
 }
 DeckProfile read_deck_profile(const std::filesystem::path& path){
     std::ifstream in(path,std::ios::binary);char magic[8];in.read(magic,8);
-    const bool jump=std::string_view(magic,8)=="S3DECK03";
+    const bool motion=std::string_view(magic,8)=="S3DECK04";
+    const bool jump=motion||std::string_view(magic,8)=="S3DECK03";
     const bool board=jump||std::string_view(magic,8)=="S3DECK02";
     if(!board&&std::string_view(magic,8)!="S3DECK01")throw std::runtime_error("Bad deck profile header");
     auto word=[&](){std::array<unsigned char,4> b{};if(!in.read(reinterpret_cast<char*>(b.data()),4))throw std::runtime_error("Truncated deck profile");return std::uint32_t(b[0])|(std::uint32_t(b[1])<<8)|(std::uint32_t(b[2])<<16)|(std::uint32_t(b[3])<<24);};
@@ -24,7 +25,8 @@ DeckProfile read_deck_profile(const std::filesystem::path& path){
     for(unsigned j=0;j<n;++j){DeckChildInput c;c.enabled=word()!=0;for(auto& w:c.local.words)w=word();if(c.local.type()<GpType::sphere||c.local.type()>GpType::box)throw std::runtime_error("Unsupported deck child");p.children.push_back(c);}
     p.padding=word();p.maximum_separation=word();p.normal_threshold=word();p.bend=word();p.epsilon=word();p.face_tolerance=word();p.edgeless_tolerance=word();p.world_material={word(),word(),word()};p.iterations=word();
     if(board){BoardSettingsWords w;for(auto& x:w)x=word();p.board=unpack_board_settings(w);}
-    if(jump){BoardJumpData d;for(auto& x:d.physics_jump)x=word();for(auto& m:d.modes)for(auto& x:m)x=word();p.jump=d;}
+    if(jump){BoardJumpData d;for(auto& x:d.physics_jump)x=word();for(auto& m:d.modes)for(auto& x:m)x=word();
+        if(motion){std::array<std::uint32_t,490> a{};for(auto& x:a)x=word();d.anim_motion_jumping=a;}p.jump=d;}
     if(in.peek()!=std::char_traits<char>::eof()||p.iterations==0||p.iterations>1024||!(f(p.simulation[40])>0)||!std::isfinite(f(p.simulation[40])))throw std::runtime_error("Bad deck profile settings");
     return p;
 }

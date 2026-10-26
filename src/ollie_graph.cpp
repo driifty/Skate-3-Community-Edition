@@ -52,12 +52,19 @@ JumpAttributes finalize_jump(const std::vector<AnimationAttribute>& attributes, 
     const float minimum = scalar(attributes, "MinJump").value_or(0.f);
     const float trick_height = trick.value_or(0.f);
     if (j.jump) {
-        j.jump_strength = s.select_jump_extremes && trick_height <= s.low_jump_threshold ? minimum
-                        : s.select_jump_extremes && trick_height >= s.high_jump_threshold ? 1.f : trick_height;
+        // 82BDC4FC..82BDC530: fcmpu/bgt and fcmpu/blt, so unordered selects MinJump.
+        j.jump_strength = s.select_jump_extremes && !(trick_height > s.low_jump_threshold) ? minimum
+                        : s.select_jump_extremes && !(trick_height < s.high_jump_threshold) ? 1.f : trick_height;
     }
     if (trick && allow_height_override && height_override && *height_override - j.jump_strength >= 0.f)
         j.jump_strength = *height_override;
     return j;
+}
+
+TrickHeightSettings trick_height_settings(const AnimMotionLayout& w) {
+    const auto byte = [&](unsigned off) { return ((w.at(off / 4) >> (24 - 8 * (off % 4))) & 0xFFu) != 0; };
+    const auto word = [&](unsigned off) { return std::bit_cast<float>(w.at(off / 4)); };
+    return {byte(1636), byte(1884), byte(1876), word(1872), word(1880), false};
 }
 
 ClipLibrary ClipLibrary::read(const std::string& path) {
@@ -135,6 +142,6 @@ JumpAttributes OllieRunner::tick(float dt) {
     AnimationAttribute th; th.name = encode_attribute_name("TrickHeight"); th.kind = 0; th.status = 4; th.payload[0] = std::bit_cast<std::uint32_t>(height_.height);
     attributes.push_back(th);
     if (state_ == "Takeoff.FromAntic") { AnimationAttribute pj; pj.name = encode_attribute_name("PrepareJump"); pj.status = 4; attributes.push_back(pj); }
-    return finalize_jump(attributes, height_.jump_height_override, true, settings_);
+    return finalize_jump(attributes, height_.jump_height_override, settings_.allow_height_override, settings_);
 }
 }

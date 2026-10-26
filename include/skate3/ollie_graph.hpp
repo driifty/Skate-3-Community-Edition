@@ -17,13 +17,21 @@
 namespace skate3::research {
 
 // Settings the Height op and finalization read from the collection in slot 292
-// of the settings global 830BFDA4 (class not yet identified): explicit inputs.
+// of the settings global 830BFDA4. INFERRED to be anim_motion/"jumping": the
+// only db class whose layout matches every native load type here (lbz +1636,
+// +1876, +1884; lfs +1872, +1880). Slot 292's getter 823C6338 is not yet
+// mapped to the class name in code. Load with trick_height_settings().
 struct TrickHeightSettings {
-    bool shape_by_gesture{};      // layout +1636
-    bool gesture_is_upper_bound{}; // layout +1884: min(height, max(gesture,0)) instead of gesture
-    bool select_jump_extremes{};  // layout +1872
-    float low_jump_threshold{}, high_jump_threshold{}; // +1876 / +1880
+    bool shape_by_gesture{};       // +1636 (lbz 82BAF004)
+    bool gesture_is_upper_bound{}; // +1884 (lbz 82BAF010): min(height, max(gesture,0)) instead of gesture
+    bool select_jump_extremes{};   // +1876 (lbz 82BDC4FC)
+    float low_jump_threshold{};    // +1872 (lfs 82BDC508)
+    float high_jump_threshold{};   // +1880 (lfs 82BDC51C)
+    // Not slot 292: physics_mode layout byte +76 (82BDC548), gates JumpHeightOverride.
+    bool allow_height_override{};
 };
+using AnimMotionLayout = std::array<std::uint32_t, 490>; // 1960 bytes
+TrickHeightSettings trick_height_settings(const AnimMotionLayout&);
 struct HeightNode {
     std::optional<float> set_to_value; // node +68 / +72
     AttributeName from{};              // node +28 (e.g. AnticStrength)

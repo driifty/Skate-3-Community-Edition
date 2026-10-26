@@ -7,6 +7,18 @@ Checkpoint: rolling ollie momentum loss fixed; angular-only takeoff hook; native
 
 ## 1. Active task and user instructions
 
+Latest (Claude, 9): user asked for more Skate 3 physics parity. Recovered two
+standing unknowns (research/OLLIE_PATH.md "Slot-292 settings and solver
+iterations"): solver iterations = 50 (82763E00 mode 3 / ctor 82AE4D8C;
+RWMaxIterations is NOT the source); slot-292 = INFERRED anim_motion/jumping
+(+1636/+1884/+1876 bools, +1872/+1880 floats; Rust mislabels types);
+finalization 82BDC4DC..530 RECOVERED incl. NaN polarity + physics_mode +76.
+New S3DECK04 profile private/board-v4.s3deck (Run-Viewer prefers it). Code:
+ollie_graph.hpp/.cpp (TrickHeightSettings fields, trick_height_settings(),
+allow_height_override), deck_lab (S3DECK04 reader), board_profile.cpp,
+deck_viewer main.cpp, CMakeLists (v4 ctests), Run-Viewer.ps1. Sonnet subagents
+did the searches; claims verified here. Uncommitted.
+
 Latest user task: ollie loses all rolling momentum; fix it now. Fixed the
 free-board viewer's takeoff integration and rebuilt the playable viewer.
 Continue real C++ Skate3 Xbox TU3/Easy work using original/reference evidence.
@@ -82,6 +94,10 @@ WHEEL_GROUND_CONTROLLER.md, BOARD_POSE_CONTROLS.md and BOARD_RENDER_ASSETS.md.
 - No Rust runtime dependency: Rust is unchanged offline decoder/reference only.
 
 ## 4. Validation and reproduction
+
+Slot-292/iterations (Claude, rerun now): see section 1; build and
+build-vulkan-debug Release ctest 27/27 and 30/30.
+
 
 MSVC19.44, /W4 /WX /fp:strict, VS2022 x64:
 

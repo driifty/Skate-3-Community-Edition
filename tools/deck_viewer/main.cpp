@@ -221,7 +221,11 @@ int main(int argc, char** argv) {
         else std::cout<<"Ollie pop disabled: needs private/ollie.s3clips, an S3DECK03 profile and the private hook/jump transcriptions\n";
         const auto start_ollie=[&](float gesture_speed){
             if(!ollie_clips||air!=Air::ground)return;
-            ollie.emplace(*ollie_clips,TrickHeightSettings{});
+            // Slot-292 settings (INFERRED anim_motion/jumping) and physics_mode easy +76 from the profile.
+            TrickHeightSettings settings{};
+            if(profile.jump->anim_motion_jumping)settings=trick_height_settings(*profile.jump->anim_motion_jumping);
+            settings.allow_height_override=((profile.jump->modes[0][76/4]>>24)&0xFFu)!=0;
+            ollie.emplace(*ollie_clips,settings);
             // HOST: anticipation strength 1.0 = stock R_ANTIC_OLLIE_N_0_* ANTICSTRENGTH; crouch states not ported.
             ollie->start({{"Ollie",1.f},{"GestureSpeed",gesture_speed}},1.f);
             // Explicit HOST carrier until SkeletonRootFrames is ported: freeze
