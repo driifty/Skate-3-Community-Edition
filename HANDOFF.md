@@ -23,7 +23,16 @@ parts (82D9CE58/82D9CD60, f1=0), so parts 24/25 end with drag 0, not 30 (Rust
 misses this). Rust spawn differential tools/compare_skater_spawn_reference vs
 skate3_skater_spawn_tests --stock-rust: all 26 parts bit-exact. Stock test
 spawn: hips 0.832 m above the board root. ctest 33/33. Next: step 4 joints
-(82BE5B30, limits 82BE58A8) with the existing joint builder.
+(82BE5B30, limits 82BE58A8) with the existing joint builder. Leads already
+seen in 82BE7860 (bone-data loader): joint settings are copied as 9-word
+blocks to owner+784+36*j from the [+88] layout (physics_skeleton_joints) at
+fixed offsets 428,464,644,680,752,572,284,320,392,212,0,32,68,104,536,716,
+608,500,176,356,248,140,788 (+4 each; listing 82BE78C8..7B40). 82BE7BC4
+scales 23 joint blocks by two [+84]-instance floats (keys 0x8A1DFC1D61289767
+and 0x057EDDFA341F9492). Drive settings: 5-word blocks to owner+1612+20*k
+from [+104] (82BE7EC4..812C). Joint names are in Rust JOINT_NAMES
+(skate-game/src/physics/skeleton_body.rs); joint frames use PHYS_TPOSE words
+0..7 (parent/joint orientation) and 20/21 (twist/swing limits) per Rust.
 
 Latest (Claude, 12): physical skater STEP 2 DONE (26 bodies), uncommitted.
 include/skate3/skater_body.hpp + src/skater_body.cpp: build_skater_body
