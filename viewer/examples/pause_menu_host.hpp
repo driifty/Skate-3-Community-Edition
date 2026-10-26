@@ -191,7 +191,10 @@ private:
             return context;
         };
         // The crossbar rows come from the executable's tables (TU3 memory image, see docs/rendering/PAUSE_MENU.md).
-        if(o.exe_image.empty()) o.exe_image=resolve_demo_asset("../skate 3 recomp/.local/tu3-reference/tu3-mapped.bin");
+        if(o.exe_image.empty()){
+            const auto local=resolve_demo_asset("private/menu/tu3-mapped.bin");
+            o.exe_image=std::filesystem::is_regular_file(local)?local:resolve_demo_asset("../skate 3 recomp/.local/tu3-reference/tu3-mapped.bin");
+        }
         if(!std::filesystem::exists(o.exe_image)) throw std::runtime_error("crossbar tables need an unpacked executable image (--exe-image): "+o.exe_image.string());
         crossbar_tables=std::make_unique<assets::CrossbarTables>(assets::CrossbarTables::extract(read(o.exe_image),0x82000000u));
         crossbar_model=std::make_unique<assets::CrossbarMenuModel>(*crossbar_tables,pause_localization.get(),o.crossbar_mode);

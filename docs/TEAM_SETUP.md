@@ -1,0 +1,87 @@
+# Teammate setup
+
+Use current main plus the private build-input bundle. The bundle contains the
+existing generated CPU/GPU code and runtime assets; no IDA or Rust is needed
+for this route. It is deliberately separate from Git.
+
+## Fast path (same tested viewer)
+
+Requirements: Windows x64, Visual Studio2022 C++ tools with CMake, Vulkan SDK
+(including glslc), and Python3.10+. Clone/pull main, then from the C++ root:
+
+```powershell
+python -B tools/private_build_bundle.py import --zip "D:/Downloads/skate3-build-inputs.zip"
+.\BUILD_VIEWER.cmd
+.\VIEW_SKATER.cmd
+```
+
+Import verifies every SHA256 before writing. Different existing inputs are
+refused; use `--replace` only to deliberately replace an older bundle. It writes
+only ignored private/, src/generated/ and work/retail-ui/ inputs. The importer
+never extracts over repository source. Match the bundle's source checkpoint to
+the current handoff when updating physics; a bundle is not automatically valid
+for future physics revisions.
+
+The exporter includes generated physics transcriptions, all three native shader
+includes, paired character materials, board/skater/ollie profiles and models,
+University map/collision, sky, joystick PATs, retail menu assets, TU3 menu-table
+image and the required db.big/miscboot.big. Runtime discovery now supports
+private/game-data/big, private/joystick and private/menu/tu3-mapped.bin locally;
+no M: drive, sibling Rust install or TEMP shader cache is needed to play.
+
+On the source machine, create a new private bundle with:
+
+```powershell
+python -B tools/private_build_bundle.py export --zip private/sharing/skate3-build-inputs.zip --map "OWNED/maps/University.skate" --game-data "OWNED/game/data" --joystick "INSTALLED/assets/private/stock/data/joystick" --exe-image "TU3/tu3-mapped.bin"
+```
+
+Existing archive outputs are refused. This is a private local package; it is not
+uploaded by the script and does not contain compiler binaries or build outputs.
+Original game data/generated game code stay ignored, rather than forcing them
+into every Git checkout. Source, generators, tooling and documentation are on main.
+
+## Regenerate native GPU shaders from owned inputs
+
+For renderer changes, install Python/Pillow and the Vulkan SDK's spirv-cross,
+spirv-dis and spirv-val tools. Provide the read-only Rust tooling checkout and
+its prepared installed assets/private export:
+
+```powershell
+.\SETUP_NATIVE_SHADERS.cmd -GameData "OWNED/game/data" -RustRoot "C:/dev/skate3-rust" -InstalledPrivate "INSTALLED/assets/private" -Python "C:/Python/python.exe" -Build
+```
+
+This bootstraps the existing ReXGlue/Xenia translator, translates/validates owned
+shaders_final.big, exports fresh local character inputs, generates all native
+includes and the paired character sidecar, then optionally builds/tests. It
+backs up previous generated outputs under private/shader-setup/ before installing
+new ones. Rust source and original game files are not modified. Full translation
+is cached outside Git under system TEMP; its location is printed.
+
+`-ShaderBundle PATH` reuses a previously validated shader-math directory and skips
+translation. `-Translator PATH` uses an already-built translator. Regenerating GPU
+shaders does not recover the CPU transcriptions or board/animation assets; import
+the bundle first, or regenerate those separately with tools/listing_transcriber
+and the existing physics/asset export workflows. See its README and HANDOFF.md.
+
+Sky regeneration (already included in the private bundle):
+
+```powershell
+python -B tools/prepare_retail_sky.py "INSTALLED/assets/private/native-skies/University.json" private/retail-sky/University.s3skater
+```
+
+It refuses an existing output. Use a new private filename when comparing.
+
+## Validation
+
+Five synthetic bundle tests cover byte preservation, repeat import, unsafe paths,
+corruption and conflicting existing files before writes:
+`python -B tools/test_private_build_bundle.py`.
+Shader setup was exercised against current owned exports; regenerated runtime
+includes/character bank were byte-identical to the shared inputs. Game-derived
+files remain excluded from Git. Render/physics parity limitations remain in the
+shared handoff; this workflow reproduces the current candidate, not verified Xbox parity.
+
+Source-only build verification: a separate checkout plus the bundle built
+successfully and ran the physical skater/menu/native renderer using private
+joystick/BIG paths with zero Vulkan validation messages. All43 available suites
+passed (41 initial, plus2 stock tests after portable test-path setup).

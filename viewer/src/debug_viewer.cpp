@@ -275,6 +275,7 @@ struct DebugViewer::Impl {
                                                                             options.msaa_samples});
         renderer->upload_collision(mesh.vertices);
         renderer->upload_lines(lines);
+        if(!options.game_big_dir && std::filesystem::is_regular_file("private/game-data/big/db.big"))options.game_big_dir="private/game-data/big";
         if(!options.game_big_dir && std::filesystem::is_regular_file("../skate 3 data/game/data/big/db.big")) options.game_big_dir="../skate 3 data/game/data/big";
         if (options.game_big_dir) {
             try {

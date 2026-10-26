@@ -3,7 +3,7 @@
 Format version: 1
 Updated: 2026-10-26
 Updated by: Codex
-Checkpoint: original sky + final output/bloom + native foliage lighting; built/tested, main publication checkpoint
+Checkpoint: teammate setup workflow and private input package; renderer checkpoint284ec31
 
 ## 1. Active task and user instructions
 
@@ -17,7 +17,7 @@ Generated game shaders/data stay ignored. No Xbox hardware-parity claim.
 ## 2. Repository and working tree
 
 M:/Skate 3 Modding and saves/Native build/skate 3 cpp, branch main.
-Publication parent afc5ff5; resolve current HEAD with Git for this checkpoint.
+Renderer checkpoint284ec31; workflow publication parent284ec31; resolve current HEAD with Git for this checkpoint.
 That pushed checkpoint contains menu/MSAA integration; source branches already
 cleaned. Current working tree contains Claude CSM/deckAO plus Codex character
 frame/shadow-camera/filter/world/foliage work, included in this publication
@@ -26,6 +26,24 @@ Check actual Git/files before continuing; preserve teammate changes.
 Active build is build-vulkan-debug Release. Plain build directory is stale.
 
 ## 3. Implemented state and evidence
+
+LATEST TEAM SETUP: user requested sharing generated shaders/all inputs and
+accepted a build workflow instead. docs/TEAM_SETUP.md covers both routes.
+SETUP_NATIVE_SHADERS.cmd regenerates GPU includes and paired character bank;
+explicit owned-data/Rust/export roots, cached-bundle route tested byte-identical.
+private_build_bundle.py exports/imports1259 inputs with SHA256 verification and
+conflict refusal. Five synthetic tests pass. Ready local ignored bundle:
+private/sharing/skate3-build-inputs.zip (about317MB; renderer inputs284ec31).
+Portable runtime paths: private/game-data/big, private/menu/tu3-mapped.bin,
+private/joystick and private/University.skate. No generated game data/code is
+published. Independent source-only test under sibling Rust .local/team-check,
+build log TEMP/s3-team-clean-build.log. Source-only build passed. Fresh tests
+passed41/41, then the two installation-path stock tests passed after importing
+deck.s3deck and pointing CMake at private/joystick (43 total). Build-Viewer now
+sets that local joystick path automatically. Fresh physical-skater/menu runtime
+used only imported inputs, private joystick and local BIGs; validation0.
+User authorized workflow push. Physics unchanged.
+
 
 LATEST: docs/rendering/SKY_POSTFX.md. User requested sky, exposure/saturation
 and subtle bloom from matched RPCS3 comparison. Original sky dome230vertices/

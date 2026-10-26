@@ -13,6 +13,14 @@ Current milestone is collision plus native body-update and contact-iteration can
 There is deliberately no invented pushing/steering/landing model presented as
 retail physics. Rendering and custom UI are not priorities.
 
+## Current viewer / teammate setup
+
+For the current renderer and board/skater viewer, follow
+[teammate setup](docs/TEAM_SETUP.md). Import the private build-input bundle,
+run `BUILD_VIEWER.cmd`, then `VIEW_SKATER.cmd`. `SETUP_NATIVE_SHADERS.cmd`
+regenerates shaders from owned data. Generated code/data remain ignored.
+Older physics milestone notes below are historical; HANDOFF.md is current.
+
 ## Build
 
 Use Visual Studio 2022 C++ tools and CMake 3.24 or newer:
