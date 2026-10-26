@@ -30,6 +30,12 @@ const std::uint32_t map_vert_spv[] =
 const std::uint32_t map_frag_spv[] =
 #include "map.frag.spv.inc"
     ;
+const std::uint32_t board_shadow_vert_spv[] =
+#include "board_shadow.vert.spv.inc"
+    ;
+const std::uint32_t board_shadow_frag_spv[] =
+#include "board_shadow.frag.spv.inc"
+    ;
 
 void check(VkResult r, const char* what) {
     if (r != VK_SUCCESS) {
@@ -116,6 +122,10 @@ struct VulkanRenderer::Impl {
     // Per-frame debug lines: host-visible, persistently mapped, one per frame in flight.
     std::array<Buffer, frames_in_flight> debug_lines{};
     std::array<void*, frames_in_flight> debug_mapped{};
+    std::array<Buffer, frames_in_flight> board_vertices{};
+    std::array<Buffer, frames_in_flight> shadow_receivers{};
+    VkPipeline board_shadow_pipeline=VK_NULL_HANDLE;
+    std::uint32_t model_vertex_first = 0, model_vertex_count = 0;
 
     // Visual map (converted .skate intermediate).
     struct Texture {
@@ -608,6 +618,10 @@ struct VulkanRenderer::Impl {
             {1, 0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(LineVertex, rgba)}};
         lines_pipeline = make_pipeline(lines_vert_spv, lines_frag_spv, lb, la,
                                        VK_PRIMITIVE_TOPOLOGY_LINE_LIST, false, true);
+        const VkVertexInputBindingDescription sb{0,sizeof(Vec3),VK_VERTEX_INPUT_RATE_VERTEX};
+        const VkVertexInputAttributeDescription sa{0,0,VK_FORMAT_R32G32B32_SFLOAT,0};
+        board_shadow_pipeline=make_pipeline(board_shadow_vert_spv,board_shadow_frag_spv,sb,std::span(&sa,1),
+                                            VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,false,false,layout,true);
     }
 
     void destroy_visual_map() {
@@ -632,6 +646,8 @@ struct VulkanRenderer::Impl {
         blend_triangles.clear();
         for (Buffer& b : sorted_blend) destroy(b);
         destroy(map_vertices);
+        for (auto& b : board_vertices) destroy(b);
+        model_vertex_first = model_vertex_count = 0;
         destroy(map_indices);
         destroy(map_materials);
         map_opaque_indices = map_blend_indices = map_total_opaque_indices = 0;
@@ -809,6 +825,8 @@ struct VulkanRenderer::Impl {
         actor_opaque_first = data.actor_opaque_first;
         actor_opaque_indices = data.actor_opaque_count;
         board_opaque_first = data.board_opaque_first;
+        model_vertex_first = data.model_vertex_first;
+        model_vertex_count = data.model_vertex_count;
         board_opaque_indices = data.board_opaque_count;
         actor_blend_first = data.actor_blend_first;
         actor_blend_indices = data.actor_blend_count;
@@ -1047,16 +1065,57 @@ struct VulkanRenderer::Impl {
                     vkCmdDrawIndexed(cb, actor_blend_indices, 1, actor_blend_first, 0, 0);
                 }
             }
+            if (!p.board_shadow_receiver.empty()) {
+                Buffer& buffer=shadow_receivers[frame];
+                const auto size=p.board_shadow_receiver.size_bytes();
+                if(buffer.size<size) {
+                    destroy(buffer);
+                    buffer=make_buffer(size,VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+                }
+                void* mapped=nullptr;
+                check(vkMapMemory(device,buffer.memory,0,size,0,&mapped),"vkMapMemory(board shadow)");
+                std::memcpy(mapped,p.board_shadow_receiver.data(),size);vkUnmapMemory(device,buffer.memory);
+                PushConstants shadow=push;
+                shadow.camera_position[0]=p.board_shadow_centre.x;shadow.camera_position[1]=p.board_shadow_centre.y;
+                shadow.camera_position[2]=p.board_shadow_centre.z;shadow.camera_position[3]=p.board_shadow_width;
+                const float right[]{p.board_shadow_right.x,p.board_shadow_right.y,p.board_shadow_right.z,p.board_shadow_length};
+                const float forward[]{p.board_shadow_forward.x,p.board_shadow_forward.y,p.board_shadow_forward.z,p.board_shadow_strength};
+                std::memcpy(shadow.mode,right,sizeof right);std::memcpy(shadow.extra,forward,sizeof forward);
+                vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,board_shadow_pipeline);
+                vkCmdPushConstants(cb,layout,stages,0,sizeof shadow,&shadow);
+                vkCmdBindVertexBuffers(cb,0,1,&buffer.buffer,&zero);
+                vkCmdDraw(cb,static_cast<std::uint32_t>(p.board_shadow_receiver.size()),1,0,0);
+                vkCmdBindVertexBuffers(cb,0,1,&map_vertices.buffer,&zero);
+            }
             if (p.show_board) {
+                std::int32_t board_base = 0;
+                if (!p.board_vertices.empty()) {
+                    if (p.board_vertices.size() != model_vertex_count || model_vertex_first > INT32_MAX)
+                        throw std::invalid_argument("Dynamic board vertex count/base differs from upload");
+                    Buffer& buffer = board_vertices[frame];
+                    const VkDeviceSize size = p.board_vertices.size_bytes();
+                    if (buffer.size < size) {
+                        destroy(buffer);
+                        buffer = make_buffer(size, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+                    }
+                    void* mapped = nullptr;
+                    check(vkMapMemory(device, buffer.memory, 0, size, 0, &mapped), "vkMapMemory(board)");
+                    std::memcpy(mapped, p.board_vertices.data(), static_cast<std::size_t>(size));
+                    vkUnmapMemory(device, buffer.memory);
+                    vkCmdBindVertexBuffers(cb, 0, 1, &buffer.buffer, &zero);
+                    board_base = -static_cast<std::int32_t>(model_vertex_first);
+                }
                 std::memcpy(map_push.view_projection, p.board_view_projection.data(), sizeof map_push.view_projection);
                 vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, map_opaque_pipeline);
                 vkCmdPushConstants(cb, map_layout, stages, 0, sizeof map_push, &map_push);
                 if (board_opaque_indices)
-                    vkCmdDrawIndexed(cb, board_opaque_indices, 1, board_opaque_first, 0, 0);
+                    vkCmdDrawIndexed(cb, board_opaque_indices, 1, board_opaque_first, board_base, 0);
                 if (board_blend_indices) {
                     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, map_blend_pipeline);
                     vkCmdPushConstants(cb, map_layout, stages, 0, sizeof map_push, &map_push);
-                    vkCmdDrawIndexed(cb, board_blend_indices, 1, board_blend_first, 0, 0);
+                    vkCmdDrawIndexed(cb, board_blend_indices, 1, board_blend_first, board_base, 0);
                 }
             }
         }
@@ -1204,12 +1263,14 @@ struct VulkanRenderer::Impl {
             for (std::uint32_t i = 0; i < frames_in_flight; ++i) {
                 if (debug_mapped[i]) vkUnmapMemory(device, debug_lines[i].memory);
                 destroy(debug_lines[i]);
+                destroy(shadow_receivers[i]);
             }
             destroy(collision);
             destroy(lines);
             destroy(readback);
             if (collision_pipeline) vkDestroyPipeline(device, collision_pipeline, nullptr);
             if (lines_pipeline) vkDestroyPipeline(device, lines_pipeline, nullptr);
+            if (board_shadow_pipeline) vkDestroyPipeline(device,board_shadow_pipeline,nullptr);
             if (layout) vkDestroyPipelineLayout(device, layout, nullptr);
             for (std::uint32_t i = 0; i < frames_in_flight; ++i) {
                 if (image_available[i]) vkDestroySemaphore(device, image_available[i], nullptr);

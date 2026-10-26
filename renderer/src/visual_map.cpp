@@ -1,6 +1,10 @@
+// Board pose equations adapted from skate-3-rust-engine's GPL-3.0 source,
+// crates/skate-core/src/physics/skeleton_output/board.rs, (c) its contributors.
 #include "skate3/render/visual_map.hpp"
 #include <algorithm>
 #include <numeric>
+#include <stdexcept>
+#include <cmath>
 
 namespace skate3::render {
 
@@ -51,6 +55,8 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
     for (const auto& v : map.geometry.vertices) out.bounds.include({v.position[0], v.position[1], v.position[2]});
     if (skater) {
         const std::uint32_t vertex_base = static_cast<std::uint32_t>(out.vertices.size());
+        out.model_vertex_first = vertex_base;
+        out.model_vertex_count = static_cast<std::uint32_t>(skater->vertices.size());
         const std::uint32_t material_base = static_cast<std::uint32_t>(map.materials.size());
         const std::uint32_t texture_base = static_cast<std::uint32_t>(map.textures.size());
         for (std::size_t i = 0; i < skater->materials.size(); ++i) {
@@ -91,6 +97,93 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
         out.board_blend_count = static_cast<std::uint32_t>(board_blend.size());
     }
     return out;
+}
+
+std::vector<assets::SkateVertex> skin_rigid_vertices(const assets::SkaterModel& model, std::span<const Mat4> poses) {
+    if (model.rigid_bodies.size() != model.vertices.size())
+        throw std::invalid_argument("Rigid vertex ownership count differs from geometry");
+    auto result = model.vertices;
+    for (std::size_t i = 0; i < result.size(); ++i) {
+        const auto owner = model.rigid_bodies[i];
+        if (owner >= poses.size()) throw std::invalid_argument("Missing rigid vertex pose");
+        auto& v = result[i];
+        const auto position = transform(poses[owner], {v.position[0], v.position[1], v.position[2], 1.f});
+        const auto normal = transform(poses[owner], {v.normal[0], v.normal[1], v.normal[2], 0.f});
+        for (unsigned a = 0; a < 3; ++a) { v.position[a] = position[a]; v.normal[a] = normal[a]; }
+    }
+    return result;
+}
+
+namespace {
+Vec3 column(const Mat4& m, unsigned c) { return {m[c*4],m[c*4+1],m[c*4+2]}; }
+Mat4 inverse_rigid(const Mat4& m) {
+    Mat4 out{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+    for(unsigned r=0;r<3;++r) {
+        for(unsigned c=0;c<3;++c) out[c*4+r]=m[r*4+c];
+        out[12+r]=-dot(column(m,r),column(m,3));
+    }
+    return out;
+}
+Vec3 inverse_direction(const Mat4& m, Vec3 v) { return {dot(column(m,0),v),dot(column(m,1),v),dot(column(m,2),v)}; }
+Mat4 rotation_x(float angle) {
+    const auto s=std::sin(angle), c=std::cos(angle);
+    return {1,0,0,0, 0,c,s,0, 0,-s,c,0, 0,0,0,1};
+}
+float signed_board_angle(Vec3 a,Vec3 b,Vec3 axis) {
+    // 8296EC98 guard and signed 0..2pi result. Presentation host sqrt/acos.
+    const float aa=dot(a,a),bb=dot(b,b);
+    if(!(aa>.0001f&&bb>.0001f))return 0.f;
+    a=a*(1.f/std::sqrt(aa));b=b*(1.f/std::sqrt(bb));
+    const float angle=std::acos(std::clamp(dot(a,b),-1.f,1.f));
+    return dot(cross(a,b),axis)<0.f?6.2831854820251465f-angle:angle;
+}
+float wrap_board_angle(float angle) {
+    float fraction=angle*.15915493667125702f;fraction-=std::floor(fraction);
+    return (fraction-(fraction>.5f?1.f:0.f))*6.2831854820251465f;
+}
+}
+
+std::array<Mat4,7> board_skin_poses(const assets::SkaterModel::BoardRig& rig,
+    const std::array<Mat4,7>& bodies,const std::array<Mat4,2>& truck_frames,
+    float rest_height,std::array<float,2> steering,float wobble_tilt,float wobble_squish) {
+    // Recovered worker graph, adapted from unchanged Rust skeleton_output/board.rs.
+    // Render-only host float policy, not a new native numerical kernel.
+    std::array<Mat4,7> global, output;
+    const auto& deck=bodies[6];
+    global[6]=multiply(deck,rig.bind[6]);
+    const std::array<Mat4,2> frames{multiply(truck_frames[0],rotation_x(-steering[0])),
+                                    multiply(truck_frames[1],rotation_x(steering[1]))};
+    const std::array<Vec3,2> axles{column(bodies[0],3)-column(bodies[1],3),column(bodies[3],3)-column(bodies[2],3)};
+    for(unsigned end=0;end<2;++end) {
+        Vec3 axle=axles[end];const float len=length(axle);
+        axle=inverse_direction(deck,len>1.e-6f?axle*(1.f/len):Vec3{});
+        if(dot(axle,axle)<.5f)axle=column(frames[end],2)*(end?-1.f:1.f);
+        // Native 82DB9C60 / 82DB9E00 use opposite wheel subtraction order,
+        // so BOTH solved axle directions compare with -X. The rear constructor
+        // sphere positions do not define this reference: joints exchange their
+        // geometric sides as the initial assembly settles.
+        const float angle=wrap_board_angle(signed_board_angle(axle,{-1,0,0},column(frames[end],0)));
+        const float wobble=wobble_tilt*rig.settings[2];
+        const float tilt=std::clamp(-rig.settings[0]*angle+(end?-wobble:wobble),-rig.settings[1],rig.settings[1]);
+        const float h0=inverse_direction(deck,column(bodies[end*2],3)-column(deck,3)).y;
+        const float h1=inverse_direction(deck,column(bodies[end*2+1],3)-column(deck,3)).y;
+        float compression=(h0+h1)*.5f-rest_height;
+        if(compression<.001f)compression=0.f; // native 0x3A83126F
+        const float displacement=std::clamp(compression-wobble_squish,0.f,rig.settings[3]);
+        auto local=multiply(inverse_rigid(rig.bind[6]),rig.bind[4+end]);
+        local=multiply(local,rotation_x(tilt));local[13]+=displacement;
+        global[4+end]=multiply(global[6],local);
+    }
+    for(unsigned owner=0;owner<4;++owner) {
+        const unsigned end=owner/2, truck=4+end, physical=owner^1u;
+        const Vec3 up=inverse_direction(bodies[truck],column(bodies[physical],1));
+        const float spin=signed_board_angle(up,{0,1,0},{0,0,1});
+        auto local=multiply(inverse_rigid(rig.bind[truck]),rig.bind[owner]);
+        local=multiply(local,rotation_x(spin));
+        global[owner]=multiply(global[truck],local);
+    }
+    for(unsigned i=0;i<7;++i)output[i]=multiply(global[i],inverse_rigid(rig.bind[i]));
+    return output;
 }
 
 std::vector<BlendTriangle> build_blend_triangles(const VisualMapData& data) {

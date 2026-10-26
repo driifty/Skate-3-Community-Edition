@@ -9,6 +9,7 @@
 #include "skate3/render/debug_draw.hpp"
 #include "skate3/render/snapshot.hpp"
 #include "skate3/render/visual_map.hpp"
+#include "../../tools/deck_viewer/host_controls.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -577,6 +578,125 @@ void test_glass_materials() {
     require(sort_blend_triangles(triangles, vp) == std::vector<std::uint32_t>{0, 1, 2, 3, 4, 5, 6, 7, 8},
             "Reversed view reverses transparency order");
 }
+void test_rigid_board() {
+    assets::SkaterModel model;
+    model.vertices.resize(3);
+    model.indices = {0, 1, 2};
+    model.materials.push_back({"Retail_SkateTruck", 0, 0, .5f});
+    model.rigid_bodies = {6, 4, 5}; // a baseplate-to-hanger triangle stays intact
+    for (auto& v : model.vertices) {
+        v.position[0] = v.normal[0] = 1; v.uv[0] = .25f; v.uv[1] = .75f; v.material = 1;
+    }
+    std::array<Mat4, 7> poses;
+    for (auto& pose : poses) pose = Mat4{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+    poses[4] = Mat4{0,1,0,0, -1,0,0,0, 0,0,1,0, 10,20,30,1};
+    poses[5][13] = 5;
+    const auto vertices = skin_rigid_vertices(model, poses);
+    const auto triple = [](const float (&v)[3]) { return std::array<float,3>{v[0],v[1],v[2]}; };
+    require(triple(vertices[0].position) == triple(model.vertices[0].position), "Deck-owned corner remains on deck");
+    require(triple(vertices[1].position) == std::array<float,3>{10,21,30}, "Front hanger rotates and translates independently");
+    require(triple(vertices[1].normal) == std::array<float,3>{0,1,0}, "Normals rotate without translation");
+    require(triple(vertices[2].position) == std::array<float,3>{1,5,0}, "Rear hanger uses its own body");
+    require(vertices[1].uv[0] == .25f && vertices[1].uv[1] == .75f && vertices[1].material == 1, "Skinning preserves authored UV/material");
+    require(triple(model.vertices[1].position) == std::array<float,3>{1,0,0}, "Pose never mutates bind geometry");
+    rejects([&] { skin_rigid_vertices(model, std::span(poses).first(5)); }, "Missing part pose rejected");
+    auto bad = model; bad.rigid_bodies.pop_back();
+    rejects([&] { skin_rigid_vertices(bad, poses); }, "Missing vertex ownership rejected");
+    assets::SkateMap map;
+    map.geometry.vertices.resize(3); map.geometry.indices = {0,1,2};
+    const auto prepared = build_visual_map(map, &model);
+    require(prepared.model_vertex_first == 3 && prepared.model_vertex_count == 3, "Dynamic board base is map-relative");
+    require(prepared.board_opaque_count == 3 && prepared.actor_opaque_count == 0, "Cross-body triangle retained once");
+    require(prepared.opaque_indices == std::vector<std::uint32_t>{0,1,2,3,4,5}, "Board indices preserve topology after map offset");
+
+    const auto path = std::filesystem::temp_directory_path() / "skate3-rigid-board-test.s3skater";
+    const auto write_bundle = [&](bool v2, std::uint8_t last_owner, bool truncate) {
+        std::ofstream stream(path, std::ios::binary | std::ios::trunc);
+        stream.write(v2 ? "S3SKTR02" : "S3SKTR01", 8);
+        const auto scalar = [&](const auto& value) { stream.write(reinterpret_cast<const char*>(&value), sizeof value); };
+        for (const std::uint32_t value : {3u, 3u, 1u, 0u}) scalar(value);
+        for (const auto& v : model.vertices) scalar(v);
+        for (const auto index : model.indices) scalar(index);
+        const std::string name = "Retail_SkateTruck";
+        scalar(static_cast<std::uint16_t>(name.size())); stream.write(name.data(), static_cast<std::streamsize>(name.size()));
+        scalar(0u); scalar(0u); scalar(.5f);
+        if (v2) { scalar(std::uint8_t{6}); scalar(std::uint8_t{4}); if (!truncate) scalar(last_owner); }
+    };
+    write_bundle(true, 5, false);
+    require(assets::load_skater_model(path).rigid_bodies == model.rigid_bodies, "v2 ownership decoded exactly");
+    write_bundle(false, 0, false);
+    require(assets::load_skater_model(path).rigid_bodies.empty(), "Legacy v1 bundle remains supported");
+    write_bundle(true, 7, false);
+    rejects([&] { assets::load_skater_model(path); }, "Invalid body index rejected");
+    write_bundle(true, 5, true);
+    rejects([&] { assets::load_skater_model(path); }, "Truncated ownership rejected");
+    assets::SkaterModel::BoardRig rig{};
+    for(auto& bind:rig.bind)bind=poses[0];
+    rig.settings={.9f,.25f,.1f,.01f}; // explicit synthetic settings, not defaults
+    rig.bind[4][13]=rig.bind[5][13]=-.03f;
+    rig.bind[4][14]=.25f;rig.bind[5][14]=-.25f;
+    for(unsigned i=0;i<4;++i) {
+        rig.bind[i][12]=i%2?.1f:-.1f;rig.bind[i][13]=-.0565f;rig.bind[i][14]=i<2?.25f:-.25f;
+    }
+    write_bundle(true,5,false);
+    {
+        std::fstream stream(path,std::ios::binary|std::ios::in|std::ios::out);
+        stream.write("S3SKTR03",8);stream.seekp(0,std::ios::end);
+        for(const auto& matrix:rig.bind)stream.write(reinterpret_cast<const char*>(matrix.data()),sizeof matrix);
+        stream.write(reinterpret_cast<const char*>(rig.settings.data()),sizeof rig.settings);
+    }
+    require(assets::load_skater_model(path).board_rig->settings==rig.settings,"v3 owned pose inputs retained");
+    std::filesystem::resize_file(path,std::filesystem::file_size(path)-1);
+    rejects([&] { assets::load_skater_model(path); },"Truncated v3 rig rejected");
+
+    auto bodies=rig.bind;
+    // Native solved rear wheel order is reversed (rear axle = body3-body2).
+    // The constructor's initial free-sphere positions are not a pose reference.
+    for(unsigned axis=0;axis<3;++axis)std::swap(bodies[2][12+axis],bodies[3][12+axis]);
+    // Raw rear truck has a 90-degree physical frame, not the visual bone frame.
+    bodies[5][0]=0;bodies[5][2]=-1;bodies[5][8]=1;bodies[5][10]=0;
+    std::array<Mat4,2> frames{poses[0],poses[0]};
+    auto skin=board_skin_poses(rig,bodies,frames,-.0565f,{0,0});
+    const auto close=[](float a,float b) { return std::abs(a-b)<1.e-5f; };
+    require(close(skin[5][0],1)&&close(skin[5][10],1),"Rear physical frame is not applied as a visual truck rotation");
+    for(unsigned i=0;i<4;++i)require(close(skin[i][0],1)&&close(skin[i][5],1)&&close(skin[i][10],1),"Rest wheel bones preserve authored axle");
+    bodies[0][0]=0;bodies[0][1]=1;bodies[0][4]=-1;bodies[0][5]=0; // physical roll about Z
+    skin=board_skin_poses(rig,bodies,frames,-.0565f,{0,0});
+    const auto axle=transform(skin[1],{1,0,0,0});
+    require(close(axle[0],1)&&close(axle[1],0)&&close(axle[2],0),"Physical Z roll is projected to the visual X axle");
+    const auto radial=transform(skin[1],{0,1,0,0});
+    require(close(radial[1],0)&&close(radial[2],-1),"Wheel radial vector rolls in its proper plane");
+    // Flat support fixture: four physical spheres on y=0. Original bindings
+    // must not tip the camera-near pair below the floor or float the other side.
+    for(auto& b:bodies)b[13]+=.0875f;
+    skin=board_skin_poses(rig,bodies,frames,-.0565f,{0,0});
+    for(unsigned i=0;i<4;++i) {
+        const auto c=transform(skin[i],{rig.bind[i][12],rig.bind[i][13],rig.bind[i][14],1});
+        require(close(c[1]-.031f,0.f),"Every visual wheel centre preserves flat-floor support height");
+    }
+    std::filesystem::remove(path);
+}
+void test_board_pad_input() {
+    using namespace skate3::viewer::host;
+    constexpr std::int16_t dz=7849; // XInput SDK left-stick deadzone fixture
+    require(axis(0,dz)==0.f&&axis(dz,dz)==0.f&&axis(-dz,dz)==0.f,"Pad deadzone is centred and inclusive");
+    require(axis(32767,dz)==1.f&&axis(-32768,dz)==-1.f,"Both asymmetric stick endpoints normalize exactly");
+    require(axis(12000,dz)>0.f&&axis(12000,dz)<1.f,"Analog steering retains partial input");
+    RawPad previous{},now{};
+    now.steer_x=-32768;now.push=true;now.pause=now.reset=now.step=now.arrow=true;
+    auto input=decode(now,previous,dz);
+    require(input.push==1.f&&input.steer==1.f&&!input.brake,"Left stick negative steers left and held push is decoded");
+    require(input.pause&&input.reset&&input.step&&input.arrow,"Pad command buttons fire on initial press");
+    input=decode(now,now,dz);
+    require(input.push==1.f&&!input.pause&&!input.reset&&!input.step&&!input.arrow,"Held commands do not repeat but pushing continues");
+    previous=now;now={};input=decode(now,previous,dz);
+    require(input.push==0.f&&input.steer==0.f&&!input.brake&&!input.pause,"Release or disconnect neutralizes movement");
+    now.steer_x=32767;now.brake=true;input=decode(now,{},dz);
+    require(input.steer==-1.f&&input.brake&&input.push==0.f,"Right steering and brake remain independent");
+    now={};now.right_x=2000;now.right_y=-32768;now.left_y=32767;input=decode(now,{},dz);
+    require(input.gesture_axes[1][0]>0.f&&input.gesture_axes[1][0]<0.1f&&input.gesture_axes[1][1]==-1.f&&input.gesture_axes[0][1]==1.f,
+            "Gesture sticks are raw [-1,1] with no XInput deadzone (the recognizer applies the game's own)");
+}
 } // namespace
 
 int main() {
@@ -591,6 +711,8 @@ int main() {
         test_debug_draw_and_snapshot();
         test_university();
         test_glass_materials();
+        test_rigid_board();
+        test_board_pad_input();
         std::cout << "PASS " << checks << " rendering checks";
         if (skipped) std::cout << " (" << skipped << " optional group skipped)";
         std::cout << '\n';

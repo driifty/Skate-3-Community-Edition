@@ -19,7 +19,7 @@ target_link_libraries(skate3_render_scene PUBLIC skate3_core skate3_assets)
 set(SKATE3_SHADER_SOURCES
   shaders/collision.vert shaders/collision.frag
   shaders/lines.vert shaders/lines.frag
-  shaders/map.vert shaders/map.frag)
+  shaders/map.vert shaders/map.frag shaders/board_shadow.vert shaders/board_shadow.frag)
 set(SKATE3_SHADER_OUT "${CMAKE_CURRENT_BINARY_DIR}/shaders")
 set(SKATE3_SHADER_HEADERS)
 foreach(shader IN LISTS SKATE3_SHADER_SOURCES)

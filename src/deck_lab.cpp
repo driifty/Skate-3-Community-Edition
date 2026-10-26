@@ -15,7 +15,8 @@ V vec(Vec3 v,float w=0){return {u(v.x),u(v.y),u(v.z),u(w)};}
 }
 DeckProfile read_deck_profile(const std::filesystem::path& path){
     std::ifstream in(path,std::ios::binary);char magic[8];in.read(magic,8);
-    const bool board=std::string_view(magic,8)=="S3DECK02";
+    const bool jump=std::string_view(magic,8)=="S3DECK03";
+    const bool board=jump||std::string_view(magic,8)=="S3DECK02";
     if(!board&&std::string_view(magic,8)!="S3DECK01")throw std::runtime_error("Bad deck profile header");
     auto word=[&](){std::array<unsigned char,4> b{};if(!in.read(reinterpret_cast<char*>(b.data()),4))throw std::runtime_error("Truncated deck profile");return std::uint32_t(b[0])|(std::uint32_t(b[1])<<8)|(std::uint32_t(b[2])<<16)|(std::uint32_t(b[3])<<24);};
     DeckProfile p;for(auto& w:p.inertia)w=word();for(auto& w:p.simulation)w=word();
@@ -23,6 +24,7 @@ DeckProfile read_deck_profile(const std::filesystem::path& path){
     for(unsigned j=0;j<n;++j){DeckChildInput c;c.enabled=word()!=0;for(auto& w:c.local.words)w=word();if(c.local.type()<GpType::sphere||c.local.type()>GpType::box)throw std::runtime_error("Unsupported deck child");p.children.push_back(c);}
     p.padding=word();p.maximum_separation=word();p.normal_threshold=word();p.bend=word();p.epsilon=word();p.face_tolerance=word();p.edgeless_tolerance=word();p.world_material={word(),word(),word()};p.iterations=word();
     if(board){BoardSettingsWords w;for(auto& x:w)x=word();p.board=unpack_board_settings(w);}
+    if(jump){BoardJumpData d;for(auto& x:d.physics_jump)x=word();for(auto& m:d.modes)for(auto& x:m)x=word();p.jump=d;}
     if(in.peek()!=std::char_traits<char>::eof()||p.iterations==0||p.iterations>1024||!(f(p.simulation[40])>0)||!std::isfinite(f(p.simulation[40])))throw std::runtime_error("Bad deck profile settings");
     return p;
 }
@@ -30,6 +32,9 @@ DeckLab::DeckLab(DeckProfile p):profile_(std::move(p)){
     if(profile_.board){board_=build_board_records(*profile_.board,reference_board_record_candidate());body_count_=7;deck_index_=6;
 #if !defined(SKATE3_HAS_JOINT_BUILDER) || !defined(SKATE3_HAS_DRIVE_BUILDER)
         throw std::runtime_error("Full board requires regenerated private joint and drive builders; reconfigure CMake");
+#endif
+#if defined(SKATE3_HAS_HOOK_DRIVE)
+        hook_=HookState{create_hook_drive(reference_joint_build_candidate()),{}};
 #endif
     }
     reset({});
@@ -45,6 +50,10 @@ void DeckLab::reset(Vec3 position,Vec3 velocity,Vec3 angular){
         body[31]=inertias_[i][4];body[35]=4;store(body,36,load(profile_.simulation,36));
         rotation_inertia(body,inertias_[i],V{},reference_rotation_candidate());
     }
+    if(hook_){ // static target body at the board root (Rust set_board_transform), state 1
+        auto& h=hook_->body;h.fill(0);h[3]=one;store(h,4,vec(position));h[7]=static_cast<std::uint32_t>(body_count_);
+        h[16]=h[21]=h[26]=one;h[35]=static_body_state;
+        hook_->drive=create_hook_drive(reference_joint_build_candidate());}
     truck_targets_={0,0};ticks_=contacts_=0;last_contacts_.clear();
 }
 void DeckLab::add_velocity(Vec3 d){
@@ -91,7 +100,8 @@ void DeckLab::tick(const CollisionWorld& world){
     }
     std::vector<WorldTriangleInput> triangles;for(const auto index:world.query_bounds(low,high)){const auto& t=world.asset().triangles[index];triangles.push_back({triangle_gp_instance(build_world_gp_triangle(t,profile_.normal_threshold,q.feature),index),t.surface});}
     std::vector<ContactBodyInput> inputs;for(std::size_t i=0;i<body_count_;++i)inputs.push_back({bodies_[i],static_cast<std::uint32_t>(i)});
-    WorldDispatchSettings settings;settings.world_body.contact_id=static_cast<std::uint32_t>(body_count_);settings.world_body.words[7]=static_cast<std::uint32_t>(body_count_);settings.world_body.words[35]=1;settings.world_material=profile_.world_material;settings.maximum_separating_distance=profile_.maximum_separation;settings.normal_threshold=profile_.normal_threshold;
+    const auto world_reaction=static_cast<std::uint32_t>(body_count_+(hook_?1:0)); // hook reaction precedes the world
+    WorldDispatchSettings settings;settings.world_body.contact_id=world_reaction;settings.world_body.words[7]=world_reaction;settings.world_body.words[35]=1;settings.world_material=profile_.world_material;settings.maximum_separating_distance=profile_.maximum_separation;settings.normal_threshold=profile_.normal_threshold;
     settings.fixup={profile_.bend,profile_.epsilon,false,profile_.face_tolerance,profile_.edgeless_tolerance};
     TempContactBuffer buffer;buffer.capacity=std::numeric_limits<std::uint32_t>::max();buffer.distance_squared_threshold=u(-1.f);buffer.allow_flush=1;buffer.deferred_reduction=1;
     std::vector<ContactConstraint> constraints;last_contacts_.clear();
@@ -115,10 +125,46 @@ void DeckLab::tick(const CollisionWorld& world){
             DriveBuildInputs in;in.frames=d.frames;in.parameters=d.parameters;in.body_a=bodies_[d.body_a];in.body_b=bodies_[d.body_b];in.context=profile_.simulation;drives.push_back({build_drive_row_candidate(in,build),d.body_a,d.body_b});}
 #endif
     }
-    std::vector<ReactionWords> reactions(body_count_+1);
+    if(hook_){
+#if defined(SKATE3_HAS_DRIVE_BUILDER)
+        // 82763B08 live preparation: both hook frame quaternions normalized in place.
+        const auto backend=reference_board_record_candidate();const Ops ho{backend.query.feature};
+        for(unsigned n:{0u,8u}){auto quat=load(hook_->drive.frames,n);const auto squared=backend.dot4(quat,quat);store(hook_->drive.frames,n,ho.scaled(quat,ho.rsqrt(squared,2)));}
+        if((hook_->body[35]|bodies_[deck_index_][35])&4){
+            DriveBuildInputs in;in.frames=hook_->drive.frames;in.parameters=hook_->drive.dynamics;in.body_a=hook_->body;in.body_b=bodies_[deck_index_];in.context=profile_.simulation;
+            drives.push_back({build_drive_row_candidate(in,reference_joint_build_candidate()),body_count_,deck_index_});}
+#endif
+    }
+    std::vector<ReactionWords> reactions(body_count_+(hook_?2:1));
     for(unsigned j=0;j<profile_.iterations;++j){solve_contact_pass(constraints,reactions,reference_contact_candidate());solve_joint_pass(joints,reactions,reference_joint_candidate());solve_drive_pass(drives,reactions,reference_joint_candidate());}
     for(std::size_t i=0;i<body_count_;++i){auto& body=bodies_[i];dynamic_update_candidate(body,reactions[i],profile_.simulation,inertias_[i],reference_body_candidate());
         for(unsigned j=0;j<44;++j)if(j!=7&&j!=19&&j!=23&&j!=27&&j!=31&&j!=35&&j!=43&&!std::isfinite(f(body[j])))throw std::runtime_error("Nonfinite board body state");}
     ++ticks_;contacts_=constraints.size();
 }
+void DeckLab::set_hook_target(const VectorWords& q,const BoardPose& pose){
+    if(!hook_)throw std::logic_error("No hook drive on this lab");
+    auto& h=hook_->body;store(h,0,q);for(unsigned i=0;i<3;++i)h[4+i]=pose[3][i];h[7]=static_cast<std::uint32_t>(body_count_);
+    for(unsigned c=0;c<3;++c)for(unsigned k=0;k<3;++k)h[16+4*c+k]=pose[c][k];
+}
+void DeckLab::hook_enable_animation_soft(){if(!hook_)throw std::logic_error("No hook drive on this lab");::skate3::research::hook_enable_animation_soft(hook_->drive,reference_joint_build_candidate());}
+void DeckLab::enter_air(){if(!hook_)throw std::logic_error("No hook drive on this lab");hook_enable_angular_only(hook_->drive,reference_joint_build_candidate());}
+void DeckLab::enter_ground(){if(!hook_)throw std::logic_error("No hook drive on this lab");hook_disable_animation(hook_->drive);}
+GroundJumpInputs DeckLab::jump_inputs(std::size_t mode)const{
+    if(!profile_.jump||mode>=5)throw std::invalid_argument("Jump inputs need an S3DECK03 profile and a mode index 0..4");
+    GroundJumpInputs in;place_physics_jump(in.settings,profile_.jump->physics_jump);in.mode=profile_.jump->modes[mode];return in;
+}
+GroundJumpWords DeckLab::launch_jump(const GroundJumpInputs& in){
+#if defined(SKATE3_HAS_GROUND_JUMP)
+    const auto jump=ground_jump_candidate(in,reference_joint_build_candidate());
+    if(ground_jump_active(jump)){
+        set_board_linear_velocity(std::span(bodies_).first(body_count_),VectorWords{jump[0],jump[1],jump[2],jump[3]});
+        if(!drag_saved_){for(std::size_t i=0;i<body_count_;++i)saved_drag_[i]=inertias_[i][8];drag_saved_=true;}
+        for(std::size_t i=0;i<body_count_;++i)inertias_[i][8]=u(0.f*f(0x426FFFFFu)); // 82D9CD60(0): drag * .rdata 822F860C (59.999996)
+    }
+    return jump;
+#else
+    (void)in;throw std::runtime_error("Ground jump needs the private 82D93618 transcription");
+#endif
+}
+void DeckLab::restore_linear_drag(){if(!drag_saved_)return;for(std::size_t i=0;i<body_count_;++i)inertias_[i][8]=saved_drag_[i];drag_saved_=false;}
 }

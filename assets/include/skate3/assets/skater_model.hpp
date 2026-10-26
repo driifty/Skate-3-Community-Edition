@@ -11,13 +11,22 @@ struct SkaterMaterial {
     float alpha_cutoff = 0.5f;
 };
 
-// Local renderer bundle produced from a GLB. It preserves mesh geometry,
-// UVs, base-colour textures and alpha mode. Runtime skinning is not in v1.
+// Local renderer bundle produced from owned assets/GLB. It preserves geometry,
+// UVs, base-colour textures and alpha mode. V2 adds rigid board skin ownership;
+// V3 adds retail bone bind frames and explicit pose settings. No character skinning.
 struct SkaterModel {
+    struct BoardRig {
+        std::array<std::array<float, 16>, 7> bind;
+        std::array<float, 4> settings; // tilt scalar/max/wobble, displacement max
+    };
     std::vector<SkateVertex> vertices;
     std::vector<std::uint32_t> indices;
     std::vector<SkaterMaterial> materials;
     std::vector<SkateTexture> textures;
+    // S3SKTR02: one rigid board body (0..6) per vertex. Empty in v1.
+    // Cross-body triangles remain intact; each corner follows its own body.
+    std::vector<std::uint8_t> rigid_bodies;
+    std::optional<BoardRig> board_rig; // S3SKTR03, original RX2 bone binds + owned db values
 };
 
 SkaterModel load_skater_model(const std::filesystem::path&);

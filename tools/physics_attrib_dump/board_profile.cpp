@@ -30,7 +30,7 @@ int main(int argc,char** argv){
         s.truck_material={bits(number("physicstrucks","TruckStaticFriction")),bits(number("physicstrucks","TruckDynamicFriction")),bits(number("physicstrucks","TruckRestitution"))};
         std::ifstream in(argv[2],std::ios::binary);std::vector<char> bytes{std::istreambuf_iterator<char>(in),{}};
         if(bytes.size()<8||std::string_view(bytes.data(),8)!="S3DECK01")throw std::runtime_error("Expected a legacy deck profile");
-        bytes[7]='2';
+        bytes[7]='3';
         const auto append=[&](std::uint32_t w){for(unsigned j=0;j<4;++j)bytes.push_back(static_cast<char>((w>>(j*8))&255));};
         // Explicit stock iteration count, not the Rust live observation of 50.
         const auto iterations=value("physics","RWMaxIterations").as_u32();
@@ -41,7 +41,23 @@ int main(int argc,char** argv){
         const auto tolerance=value("physics","TriangleEdgeCullingTolerance").as_u32();
         for(unsigned j=0;j<4;++j)bytes[bytes.size()-20+j]=static_cast<char>((tolerance>>(j*8))&255);
         for(auto w:pack_board_settings(s))append(w);
+        // S3DECK03: raw layouts for the ollie pop kernel 82D93618. Each in-layout
+        // field's big-endian bytes are placed at its own offset; nothing is renamed.
+        const auto layout=[&](const char* cls,const char* key,std::size_t bytes_out){
+            const auto* c=db.find_class(attrib_hash64(cls));const auto* col=db.find_collection(cls,key);
+            if(!c||!col)throw std::runtime_error(std::string("Missing ")+cls+"/"+key);
+            if(c->layout!=bytes_out)throw std::runtime_error(std::string("Unexpected layout size for ")+cls);
+            std::vector<unsigned char> raw(bytes_out,0);
+            for(const auto& f:c->fields){if(!f.in_layout()||f.is_array())continue;
+                const auto r=db.resolve_field(*col,f.key);if(!r||!r->value)throw std::runtime_error(std::string("Unresolved field in ")+cls+"/"+key);
+                const auto& v=r->value->raw;if(f.offset+v.size()>raw.size()||v.size()>f.size)throw std::runtime_error("Field outside layout");
+                std::copy(v.begin(),v.end(),raw.begin()+f.offset);}
+            std::cout<<cls<<'/'<<key<<" layout "<<bytes_out<<" bytes\n";
+            for(std::size_t i=0;i<bytes_out;i+=4)append(std::uint32_t(raw[i])<<24|std::uint32_t(raw[i+1])<<16|std::uint32_t(raw[i+2])<<8|raw[i+3]);
+        };
+        layout("physics_jump","default",460);
+        for(const char* key:{"easy","normal","hardcore","motorized","test"})layout("physics_mode",key,112);
         std::ofstream out(argv[3],std::ios::binary);out.write(bytes.data(),static_cast<std::streamsize>(bytes.size()));if(!out)throw std::runtime_error("Profile write failed");
-        std::cout<<"Wrote explicit retail board settings; iterations="<<iterations<<'\n';
+        std::cout<<"Wrote S3DECK03 retail board + jump settings; iterations="<<iterations<<'\n';
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

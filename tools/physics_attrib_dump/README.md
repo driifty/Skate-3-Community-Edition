@@ -13,7 +13,10 @@ build/tools/physics_attrib_dump/Release/skate3_board_profile.exe OWNED_DB.big pr
 
 `skate3_board_profile` resolves stock board settings with inheritance from the
 original database, logs their keys/raw values, and appends their explicit words
-to a **new S3DECK02** profile. It accepts only a legacy **S3DECK01** deck input
+to a **new S3DECK03** profile.
+S3DECK03 is S3DECK02 plus the raw `physics_jump/default` (460-byte) and
+`physics_mode` easy/normal/hardcore/motorized/test (112-byte) layouts used by
+the ollie pop kernel (research/OLLIE_PATH.md). The reader accepts V1, V2 and V3. It accepts only a legacy **S3DECK01** deck input
 and refuses an existing output. Keep all profiles and dumps private. No Rust
 stock constants are used to populate the new truck/wheel/joint/drive settings.
 The supplied deck geometry/inertia remains constructor-derived, not a native

@@ -26,9 +26,9 @@ VEC_ALIAS = {
     'vmrghw': 'mrghw', 'vmrglw': 'mrglw', 'vcmpeqfp': 'cmpeqfp', 'vcmpgtfp': 'cmpgtfp',
     'vcmpgefp': 'cmpgefp', 'vcmpequw': 'cmpequw', 'vsel': 'sel', 'vperm': 'perm', 'vsldoi': 'sldoi',
     'vspltw': 'spltw', 'vspltisw': 'spltisw', 'vspltisb': 'spltisb', 'vcsxwfp': 'csxwfp',
-    'vpermwi': 'permwi', 'vrlimi': 'rlimi', 'lvx': 'lvx', 'stvx': 'stvx', 'lvlx': 'lvlx',
+    'vpermwi': 'permwi', 'vrlimi': 'rlimi', 'vandc': 'bandc', 'lvx': 'lvx', 'stvx': 'stvx', 'lvlx': 'lvlx',
 }
-BINARY = {'add', 'sub', 'mul', 'max', 'min', 'bor', 'bxor', 'band', 'bnor', 'slw', 'mrghw', 'mrglw', 'dot3',
+BINARY = {'add', 'sub', 'mul', 'max', 'min', 'bor', 'bxor', 'band', 'bandc', 'bnor', 'slw', 'mrghw', 'mrglw', 'dot3',
           'cmpeqfp', 'cmpgtfp', 'cmpgefp', 'cmpequw'}
 TERNARY = {'madd', 'nmsub', 'sel', 'perm'}
 UNARY = {'refp', 'rsqrte'}
@@ -68,8 +68,11 @@ class Gen:
         self.skip_calls = {int(k, 16): (sc[k] if isinstance(sc, dict) else []) for k in sc}
         self.inline_calls = {int(k, 16): root / v for k, v in cfg.get('inline_calls', {}).items()}
         self.ret_branches = {int(k, 16) for k in cfg.get('return_branches', [])}
+        # {address: "graph"}: 82481E10-style PointGraph evaluation, f1 = graph(r3 count, r4 xs, r5 ys, f1)
+        self.host_calls = {int(k, 16): v for k, v in cfg.get('host_calls', {}).items()}
         self.lines = []
         self.labels = set()
+        self.label_suffix = ''
 
     # ---- static state ----------------------------------------------------
     def fresh_state(self):
@@ -89,6 +92,16 @@ class Gen:
         if not any(lo <= a < hi for lo, hi in self.rdata):
             raise Refuse('Constant %08X is not .rdata and has no configured provenance' % a)
         return 'V{%s}' % ', '.join('0x%08Xu' % self.word(a + 4 * i) for i in range(4)), '.rdata %08X' % a
+
+    def const_word(self, a):
+        if a % 4:
+            raise Refuse('Unaligned constant word %08X' % a)
+        base = a - a % 16
+        if base in self.globals:
+            return int(self.globals[base]['words'][(a - base) // 4], 16), self.globals[base]['why']
+        if not any(lo <= a < hi for lo, hi in self.rdata):
+            raise Refuse('Constant %08X is not .rdata and has no configured provenance' % a)
+        return self.word(a), '.rdata %08X' % a
 
     def gpr(self, st, n):
         if n not in st['g']:
@@ -157,6 +170,8 @@ class Gen:
     # ---- one function ------------------------------------------------------
     def run(self, listing, st, inline=False):
         insns = parse(listing)
+        if not insns:
+            raise Refuse('Empty listing ' + str(listing))
         targets = set()
         for a, m, ops, _ in insns:
             if m in ('b', 'beq', 'bne', 'blt', 'bgt', 'ble', 'bge', 'bdzf', 'bdnzf') and ops:
@@ -165,22 +180,40 @@ class Gen:
                     targets.add(t)
         pending = {}
         live = True
+        returned = None   # merged state of every inlined blr
+        early_returns = 0
+        self.inline_id = getattr(self, 'inline_id', 0) + (1 if inline else 0)
+        my_id = self.inline_id
         for a, m, ops, text in insns:
             if a in targets:
                 st = self.merge(st if live else None, pending.pop(a, None))
                 if st is None:
                     raise Refuse('Unreachable label %08X' % a)
-                self.lines.append('L_%08X:' % a)
+                self.lines.append('L_%08X_%d:' % (a, my_id) if inline else 'L_%08X:' % a)
                 self.labels.add(a)
                 live = True
             if not live:
                 raise Refuse('Dead code at %08X' % a)
+            self.label_suffix = '_%d' % my_id if inline else ''
             r = self.step(st, a, m, ops, text, pending, inline)
             if r == 'return':
-                return st
+                import copy
+                returned = self.merge(returned, copy.deepcopy(st))
+                live = False
+                if a != insns[-1][0]:
+                    self.lines.append('    goto L_RET_%d;' % my_id)
+                    early_returns += 1
+                continue
             live = bool(r)
         if pending:
             raise Refuse('Branch targets outside listing: ' + ', '.join('%08X' % k for k in pending))
+        if inline:
+            if returned is None:
+                raise Refuse('Inlined callee never returns')
+            if early_returns:
+                self.lines.append('L_RET_%d:' % my_id)
+            self.label_suffix = ''
+            return returned
         return st
 
     def branch(self, st, pending, target):
@@ -202,35 +235,56 @@ class Gen:
                 for reg in self.skip_calls[t]:
                     g.pop(int(reg[1:]), None)   # clobbered: later reads must redefine
                 self.emit('/* register save/restore helper (no data effect) */', text); return True
+            if t in self.host_calls:
+                if self.host_calls[t] != 'graph':
+                    raise Refuse('Unknown host call kind')
+                count = self.gpr(st, 3)
+                if count[0] != 'const':
+                    raise Refuse('Graph count must be static')
+                xs, ys = self.gpr(st, 4), self.gpr(st, 5)
+                if xs[0] != 'ptr' or ys[0] != 'ptr':
+                    raise Refuse('Graph tables must be static pointers')
+                ex, ox = self.region_expr(xs, 4 * count[1]); ey, oy = self.region_expr(ys, 4 * count[1])
+                src = self.freg(st, 'f1')
+                self.emit('%s = m.graph(%d, %s, %d, %s, %d, %s);' % (self.freg(st, 'f1', True), count[1], ex, ox, ey, oy, src),
+                          text + ' ; host PointGraph 82481E10')
+                for n in (3, 4, 5, 6, 7, 8, 9, 10, 11, 12):
+                    g.pop(n, None)   # volatile GPRs clobbered by the callee
+                return True
             if t in self.inline_calls:
                 self.lines.append('    // ---- inlined callee %08X ----' % t)
-                self.run(self.inline_calls[t], st, inline=True)
+                outer = self.label_suffix
+                after = self.run(self.inline_calls[t], st, inline=True)
+                self.label_suffix = outer
+                st.clear(); st.update(after)
                 self.lines.append('    // ---- end of callee %08X ----' % t)
                 return True
             raise Refuse('Unhandled call %08X' % t)
+        if m == 'mtlr':
+            self.emit('/* link register restore (not modelled) */', text); return True
         if m == 'blr':
             if not inline:
-                raise Refuse('blr in outer function')
+                self.emit('return;', text); return False
             self.emit('/* return to caller */', text); return 'return'
         if m == 'b':
             t = int(ops[0], 16)
             if t in self.ret_branches:
                 self.emit('return;', text); return False
-            self.emit('goto L_%08X;' % t, text); self.branch(st, pending, t); return False
+            self.emit('goto L_%08X%s;' % (t, self.label_suffix), text); self.branch(st, pending, t); return False
         if m in ('beq', 'bne', 'blt', 'bgt', 'ble', 'bge'):
             cr, t = ops[0], int(ops[1], 16)
             if cr != 'cr6':
                 raise Refuse('Only cr6 branches are modelled')
             cond = {'beq': 'm.cr6.eq', 'bne': '!m.cr6.eq', 'blt': 'm.cr6.lt', 'bgt': 'm.cr6.gt',
                     'ble': '!m.cr6.gt', 'bge': '!m.cr6.lt'}[m]
-            self.emit('if (%s) goto L_%08X;' % (cond, t), text); self.branch(st, pending, t); return True
+            self.emit('if (%s) goto L_%08X%s;' % (cond, t, self.label_suffix), text); self.branch(st, pending, t); return True
         if m in ('bdzf', 'bdnzf'):
             bit, t = ops[0], int(ops[1], 16)
             mm = re.match(r'4\*cr6\+(lt|gt|eq|so)', bit)
             if not mm:
                 raise Refuse('Unhandled bdzf condition')
             ctr = '== 0u' if m == 'bdzf' else '!= 0u'
-            self.emit('if (--m.ctr %s && !m.cr6.%s) goto L_%08X;' % (ctr, mm.group(1), t), text)
+            self.emit('if (--m.ctr %s && !m.cr6.%s) goto L_%08X%s;' % (ctr, mm.group(1), t, self.label_suffix), text)
             self.branch(st, pending, t); return True
         if m == 'mtctr':
             self.need_val(st, ops[0]); self.emit('m.ctr = r[%s];' % ops[0][1:], text); return True
@@ -286,6 +340,9 @@ class Gen:
             ea = self.addr(st, int(mm.group(2)), None, int(mm.group(1)))
             if ea[0] != 'ptr':
                 raise Refuse('Absolute integer load')
+            if ea[1] == 'stack' and ea[2] in st.get('gsaved', set()):
+                g.pop(d, None)
+                self.emit('/* restore caller register r%d (not modelled) */' % d, text); return True
             if m == 'ld':
                 if ea[1] != 'stack' or ea[2] not in st['slots']:
                     raise Refuse('ld of non-spilled value')
@@ -303,6 +360,9 @@ class Gen:
         if m in ('stw', 'std'):
             s = int(ops[0][1:]); mm = re.match(r'(-?\d+)\(r(\d+)\)', ops[1])
             ea = self.addr(st, int(mm.group(2)), None, int(mm.group(1)))
+            if s not in g and ea[0] == 'ptr' and ea[1] == 'stack':
+                st['gsaved'] = st.get('gsaved', set()) | {ea[2]}   # caller's non-volatile GPR
+                self.emit('/* save caller register r%d (not modelled) */' % s, text); return True
             if ea[0] != 'ptr':
                 raise Refuse('Absolute store')
             src = self.gpr(st, s)
@@ -322,6 +382,11 @@ class Gen:
         if m in ('lfs', 'stfs'):
             mm = re.match(r'(-?\d+)\(r(\d+)\)', ops[1])
             ea = self.addr(st, int(mm.group(2)), None, int(mm.group(1)))
+            if ea[0] == 'abs':
+                if m != 'lfs':
+                    raise Refuse('Absolute float store')
+                w, why = self.const_word(ea[1])
+                self.emit('%s = 0x%08Xu;' % (self.freg(st, ops[0], True), w), text + ' ; ' + why); return True
             expr, off = self.region_expr(ea, 4)
             if m == 'lfs':
                 self.emit('%s = ldw(%s, %d);' % (self.freg(st, ops[0], True), expr, off), text)
@@ -329,8 +394,31 @@ class Gen:
                 self.clear_slots(st, ea, 4)
                 self.emit('stw(%s, %d, %s);' % (expr, off, self.freg(st, ops[0])), text)
             return True
-        if m == 'fsubs':
-            self.emit('%s = m.fsubs(%s, %s);' % (self.fpair(st, ops)), text); return True
+        if m in ('fsubs', 'fadds', 'fmuls', 'fdivs'):
+            fn = {'fsubs': 'fsubs', 'fadds': 'fadds', 'fmuls': 'fmuls', 'fdivs': 'fdivs'}[m]
+            self.emit('%%s = m.%s(%%s, %%s);' % fn % (self.fpair(st, ops)), text); return True
+        if m in ('fmadds', 'fsel'):
+            a_, c_, b_ = self.freg(st, ops[1]), self.freg(st, ops[2]), self.freg(st, ops[3])
+            self.emit('%s = m.%s(%s, %s, %s);' % (self.freg(st, ops[0], True), m, a_, c_, b_), text); return True
+        if m in ('fneg', 'fabs'):
+            src = self.freg(st, ops[1]); self.emit('%s = m.%s(%s);' % (self.freg(st, ops[0], True), m, src), text); return True
+        if m == 'fcmpu':
+            if ops[0] != 'cr6':
+                raise Refuse('Only cr6 fcmpu is modelled')
+            x, y = self.freg(st, ops[1]), self.freg(st, ops[2])
+            self.emit('m.cr6 = m.fcmpu(%s, %s);' % (x, y), text); return True
+        if m == 'lfsx':
+            ea = self.addr(st, int(ops[1][1:]), int(ops[2][1:]))
+            expr, off = self.region_expr(ea, 4)
+            self.emit('%s = ldw(%s, %d);' % (self.freg(st, ops[0], True), expr, off), text); return True
+        if m == 'stb':
+            mm = re.match(r'(-?\d+)\(r(\d+)\)', ops[1])
+            ea = self.addr(st, int(mm.group(2)), None, int(mm.group(1)))
+            expr, off = self.region_expr(ea, 1)
+            src = self.gpr(st, int(ops[0][1:]))
+            if src[0] == 'ptr':
+                raise Refuse('Byte store of a pointer')
+            self.emit('stb(%s, %d, r[%s]);' % (expr, off, ops[0][1:]), text); return True
         if m == 'fmr':
             src = self.freg(st, ops[1]); self.emit('%s = %s;' % (self.freg(st, ops[0], True), src), text); return True
         if m == 'stwu':
@@ -354,6 +442,13 @@ class Gen:
         op = VEC_ALIAS[stem]
         if op in ('lvx', 'lvlx'):
             ea = self.addr(st, int(ops[1][1:]), int(ops[2][1:]))
+            if ea[0] == 'abs' and op == 'lvlx' and ea[1] % 16:
+                # lvlx: words from EA to the block end, left-justified, zero fill
+                words = [self.const_word(a_)[0] for a_ in range(ea[1], ea[1] - ea[1] % 16 + 16, 4)]
+                why = self.const_word(ea[1])[1]
+                words += [0] * (4 - len(words))
+                self.emit('%s = V{%s};' % (self.vreg(st, ops[0], True), ', '.join('0x%08Xu' % w for w in words)), text + ' ; ' + why + ' (lvlx)')
+                return True
             if ea[0] == 'abs':
                 c, why = self.const_vector(ea[1])
                 self.emit('%s = %s;' % (self.vreg(st, ops[0], True), c), text + ' ; ' + why); return True

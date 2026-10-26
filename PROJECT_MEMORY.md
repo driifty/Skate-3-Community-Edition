@@ -66,11 +66,31 @@ See `research/SKATE2_REFERENCE.md` for the inspected source map and limitations.
   now connected in DeckLab and the physics-owned deck viewer, not that controller.
 - Board topology is implemented in the lab: deck, two trucks, four wheels; six
   joints and two truck drives. See `research/BOARD_ASSEMBLY.md`, `research/JOINTS.md`
-  and `research/BOARD_PRIMITIVES.md`. The animated hook is separate and omitted.
+  and `research/BOARD_PRIMITIVES.md`. S3DECK03 now optionally adds the separate
+  static animated-target hook and recovered jump routines; no skater body yet.
+- The ollie COM export must compose **RIG_TPOSE** before hierarchy/physics-part
+  mapping. Raw motion keys alone falsely put COM below the board; do not fix
+  this with an axis flip or height constant. See `research/OLLIE_POSE.md`.
+  S3POSE02 provenance is required by the C++ reader. Stock COM now feeds the
+  jump and stock board pose drives the hook. Graph sequencing/key hold/world
+  carrier and other missing skater observations remain explicitly provisional.
 - On 2026-10-25 the complete free board passed simultaneous four-wheel support
   and repeatable 1200-tick trajectories in Release/Debug (15/15 suites each).
   This is candidate evidence, not hardware verification. The optional older
   drive-builder arithmetic mismatch remains open.
+- DeckLab's viewer now renders the hash-checked retail fallback deck/trucks/
+  wheels from owned Xbox archives. See `research/BOARD_RENDER_ASSETS.md`.
+  V3 now carries original bone bind frames and owned physics_skeleton settings;
+  see `research/BOARD_POSE_CONTROLS.md`. Render-only wheel spin projection fixes
+  the physical/visual axle mismatch. Truck posing uses the recovered common -X
+  axle reference; the earlier constructor-rest override was wrong and buried a
+  wheel by about24mm. See `research/WHEEL_GROUND_CONTROLLER.md`. Full animated
+  carrier/wobble remains absent. XInput is now the default board test input:
+  LS steer, A/X push, B brake, Back reset, Start pause, RB step, Y arrow.
+  Cyan marker shows deck +Z forward; U toggles it from keyboard. Held arrows
+  remain secondary fixed-step HOST TEST push/steering through native drives;
+  they are not the retail controller. J toggles an approximate contact shadow.
+  Do not guess physics changes to fix render poses.
 - TU3 candidate provenance remains unresolved: base media ID `1488D4E4` versus
   update reference `5C087C2C`, plus the post-loader signature warning. Matching
   reconstructed outputs are candidate evidence, not Xbox verification.

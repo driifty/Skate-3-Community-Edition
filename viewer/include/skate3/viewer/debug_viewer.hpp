@@ -29,6 +29,14 @@ struct DebugViewerOptions {
     // .skate (visual map + embedded original collision) or .s3collision (collision only).
     std::filesystem::path map = "private/University.s3collision";
     std::optional<std::filesystem::path> skater_model;
+    // Board-only S3SKTR03 rig (v2 legacy direct bindings also readable).
+    // Cannot be combined with the legacy static CAS model.
+    std::optional<std::filesystem::path> articulated_board_model;
+    std::array<std::uint32_t, 7> board_part_body_ids{};
+    std::array<render::Mat4, 7> board_inverse_rest{};
+    std::array<render::Mat4, 2> board_truck_frames{};
+    float board_truck_rest_height{};
+    bool board_shadow = true;
     std::uint32_t skater_body_id = 2;
     std::uint32_t board_body_id = 1;
     float skater_scale = 1.f;
@@ -40,6 +48,7 @@ struct DebugViewerOptions {
     render::WireMode wire = render::WireMode::off;
     render::MapView map_view = render::MapView::lit;
     bool show_collision_with_map = false;
+    bool show_reference_gizmos = true;
     float exposure = 1.f;
     bool glass_response = true; // false: previous diffuse-only glass, for comparison (docs/rendering/GLASS.md)
     std::optional<std::array<float, 5>> camera; // x, y, z, yaw, pitch
@@ -79,6 +88,7 @@ public:
     void follow(std::optional<std::uint32_t> stable_id);
     // Optional speed hint used to blend the low camera between its slow and fast chase shots.
     void set_follow_speed(float world_units_per_second);
+    void set_board_steering(std::array<float,2> radians); // presentation copy of host drive inputs
     std::optional<std::uint32_t> followed() const;
     const render::FreeFlyCamera& camera() const;
     void set_camera(const render::FreeFlyCamera&);
@@ -87,7 +97,7 @@ public:
     const CollisionWorld& collision() const;
 
     // Host input. Viewer-reserved keys: WASD QE Shift Ctrl, 1-6, Z C G X R B O M V I P L,
-    // [ ] F1 F2 F, Esc, mouse. Free for the host: Space, N, T, Y, U, H, J, K, 7-9, 0,
+    // [ ] J F1 F2 F, Esc, mouse. Free for the host: Space, N, T, Y, U, H, K, 7-9, 0,
     // F3-F12, arrows, Enter, Tab, and letters not listed above.
     bool key_pressed(int virtual_key) const; // went down this frame
     bool key_down(int virtual_key) const;

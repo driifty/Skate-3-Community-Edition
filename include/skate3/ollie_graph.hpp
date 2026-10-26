@@ -1,0 +1,80 @@
+#pragma once
+#include "skate3/animation_clip.hpp"
+#include <map>
+#include <optional>
+#include <string>
+
+// Pieces that run the stock T_Ollie graph path (research/OLLIE_PATH.md).
+//   height_op           Graph "SetTrickHeight" operation 82BAEE90 (RECOVERED structure).
+//   finalize_jump       Jump subset of ProcessAnimAttributes 82BDA0D0: the `jump`
+//                       flag 82BDB7E4 (RECOVERED) plus the TrickHeight / MinJump /
+//                       JumpHeightOverride finalization (per the Rust reference;
+//                       not yet instruction-reviewed). Other attributes are not ported.
+//   OllieRunner         Host sequencing of T_Ollie's FromAntic path driven by the
+//                       authored data (PROVISIONAL: the general graph runtime,
+//                       its transition timing and blend weights are not ported).
+// Nothing here is hardware-verified Xbox arithmetic.
+namespace skate3::research {
+
+// Settings the Height op and finalization read from the collection in slot 292
+// of the settings global 830BFDA4 (class not yet identified): explicit inputs.
+struct TrickHeightSettings {
+    bool shape_by_gesture{};      // layout +1636
+    bool gesture_is_upper_bound{}; // layout +1884: min(height, max(gesture,0)) instead of gesture
+    bool select_jump_extremes{};  // layout +1872
+    float low_jump_threshold{}, high_jump_threshold{}; // +1876 / +1880
+};
+struct HeightNode {
+    std::optional<float> set_to_value; // node +68 / +72
+    AttributeName from{};              // node +28 (e.g. AnticStrength)
+    bool manual{}, grind{};            // node +76 / +77
+};
+struct HeightResult { float height{}, jump_height_override{}; };
+// intents: graph intent values (GestureSpeed, TrickHeight); from_value: the
+// last animation attribute named node.from, if any.
+HeightResult height_op(const HeightNode&, const std::map<std::string, float>& intents, std::optional<float> from_value,
+                       const TrickHeightSettings&);
+
+struct JumpAttributes {
+    bool jump{};                  // +2468 bit 0x00400000
+    bool prepare_jump{};          // +2468 bit 0x00200000
+    float jump_strength{};        // +2624
+};
+// Attributes of the current tick (already evaluated from the playing clips),
+// plus the cached JumpHeightOverride from the Height op.
+JumpAttributes finalize_jump(const std::vector<AnimationAttribute>&, std::optional<float> height_override,
+                             bool allow_height_override, const TrickHeightSettings&);
+
+// --- stock clip data (private export, tools/ollie_clip_export) ---
+struct ClipRecord { std::string name; float fps{}, frames{}, base_speed{}; std::uint32_t flags{}; std::vector<ClipAttribute> attributes; };
+struct PhaseBlendRecord { std::string name, parameter; std::vector<std::string> children; };
+struct ClipLibrary {
+    std::map<std::string, ClipRecord> clips;
+    std::map<std::string, PhaseBlendRecord> blends;
+    static ClipLibrary read(const std::string& path);
+};
+
+// Host sequencing of Ollie.Takeoff.FromAntic -> LeftGround (B_OLLIE_G, then
+// B_OLLIE_A on WillExpire InTime 0.05), one 60 Hz graph tick at a time.
+// PhaseBlend children are selected at the end of TRICKHEIGHT (0 low / 1 high)
+// rather than blended: PROVISIONAL until the blend runtime is ported.
+class OllieRunner {
+public:
+    OllieRunner(const ClipLibrary&, TrickHeightSettings);
+    void start(const std::map<std::string, float>& intents, float antic_strength);
+    // Advances one tick; returns this tick's jump attributes.
+    JumpAttributes tick(float dt);
+    std::string state() const { return state_; }
+    float trick_height() const { return height_.height; }
+    std::string clip_name()const { return clip_?clip_->name:std::string{}; }
+    float clip_time()const { return clock_.time; }
+private:
+    const ClipRecord& select(const std::string& tree) const;
+    const ClipLibrary& library_;
+    TrickHeightSettings settings_;
+    std::string state_{"Idle"};
+    HeightResult height_{};
+    const ClipRecord* clip_{};
+    ClipClock clock_{};
+};
+}

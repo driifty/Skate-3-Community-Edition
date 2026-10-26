@@ -1,3 +1,8 @@
+> **Superseded as the current handoff (2026-10-25).** Read the repository-root
+> [HANDOFF.md](../../HANDOFF.md), [AGENTS.md](../../AGENTS.md) and
+> [PROJECT_MEMORY.md](../../PROJECT_MEMORY.md). The text below is historical;
+> its G:/F: paths, deleted branches and old dirty/push state are not current.
+
 # Skate 3 physics and playable-build handoff
 
 Paste the prompt below into a new Claude Code session (or give it to a new

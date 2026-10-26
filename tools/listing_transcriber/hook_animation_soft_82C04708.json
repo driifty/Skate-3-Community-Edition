@@ -1,0 +1,36 @@
+{
+  "function": "82C04708 hook drive animation_soft",
+  "root": "../../research/private/tu3",
+  "image": "tu3-mapped.bin",
+  "image_meta": "tu3-image.json",
+  "listing": "evidence/82C04708-ollie-rex.asm",
+  "arguments": {
+    "r3": "controller"
+  },
+  "stack_entry": 896,
+  "regions": {
+    "stack": {
+      "expr": "m.stack",
+      "bytes": 1024
+    },
+    "controller": {
+      "expr": "controller",
+      "bytes": 304
+    },
+    "board": {
+      "expr": "board",
+      "bytes": 1008
+    }
+  },
+  "pointer_fields": {
+    "controller": {
+      "12": "board"
+    }
+  },
+  "skip_calls": {},
+  "inline_calls": {
+    "82C0D5C0": "evidence/82C0D5C0-ollie-rex.asm"
+  },
+  "return_branches": [],
+  "globals": {}
+}

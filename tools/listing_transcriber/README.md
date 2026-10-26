@@ -27,8 +27,18 @@ private listing and image under `research/private/tu3`.
 - **Constants:** these are read from `.rdata` in the image. Writable globals must
   be listed in the config with their provenance. `830BDE50` and `830BDE60` are
   CRT-initializer splats from the table at `82FA5A00`.
-- **Calls:** register save/restore helpers are skipped, and the RQD helper
-  `82AE0DB0` is inlined.
+- **Calls:** register save/restore helpers are skipped (with any GPRs they
+  clobber). Leaf callees can be inlined; each inlined `blr` jumps to a
+  per-call return label, so multi-exit callees work. `host_calls` maps a
+  callee to a reviewed C++ helper (`graph` = PointGraph `82481E10`).
+- **FPU singles:** `fadds`, `fsubs`, `fmuls`, `fdivs`, `fmadds`, `fsel`, `fneg`,
+  `fabs`, `fcmpu` and `lfsx` are supported. The `ble`/`bge` branches use
+  PowerPC CR semantics, so unordered takes `ble`.
+- **Caller saves:** stores of a caller's undefined GPR or VMX register to the
+  stack, and their reloads, are recorded as saves, not data. An outer `blr`
+  returns, and `mtlr` is ignored.
+- **Other:** `stb` stores a byte, and absolute `lfs`/`lvlx` constants come from
+  `.rdata` or from configured CRT globals.
 
 ## Refusals
 

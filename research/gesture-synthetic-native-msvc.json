@@ -1,0 +1,17 @@
+{
+  "sequences": 512,
+  "ticks": 49152,
+  "recognitions_cpp": 5612,
+  "recognitions_rust": 5612,
+  "held_ticks_cpp": 2729,
+  "mismatched_words": {
+    "held": 0,
+    "pattern": 0,
+    "strength": 0,
+    "distance": 0,
+    "elapsed": 0
+  },
+  "first_mismatch": null,
+  "cpp_sha256": "13786b0f9b79fe2db5090a4567b076958467fba171fa33937b0c475cd7909f8e",
+  "rust_sha256": "13786b0f9b79fe2db5090a4567b076958467fba171fa33937b0c475cd7909f8e"
+}

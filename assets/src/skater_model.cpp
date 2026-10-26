@@ -2,6 +2,7 @@
 #include <fstream>
 #include <limits>
 #include <stdexcept>
+#include <cmath>
 
 namespace skate3::assets {
 namespace {
@@ -47,7 +48,9 @@ SkaterModel load_skater_model(const std::filesystem::path& path) {
     Reader r(path);
     char magic[8]{};
     r.bytes(magic, sizeof magic);
-    if (std::string_view(magic, sizeof magic) != "S3SKTR01") throw std::runtime_error("skater bundle: bad magic/version");
+    const bool rig = std::string_view(magic, sizeof magic) == "S3SKTR03";
+    const bool rigid = rig || std::string_view(magic, sizeof magic) == "S3SKTR02";
+    if (!rigid && std::string_view(magic, sizeof magic) != "S3SKTR01") throw std::runtime_error("skater bundle: bad magic/version");
     const auto vertex_count = r.scalar<std::uint32_t>();
     const auto index_count = r.scalar<std::uint32_t>();
     const auto material_count = r.scalar<std::uint32_t>();
@@ -84,6 +87,23 @@ SkaterModel load_skater_model(const std::filesystem::path& path) {
         t.rgba.resize(byte_count);
         r.bytes(t.rgba.data(), t.rgba.size());
         out.textures.push_back(std::move(t));
+    }
+    if (rigid) {
+        out.rigid_bodies.resize(vertex_count);
+        r.bytes(out.rigid_bodies.data(), out.rigid_bodies.size());
+        for (auto body : out.rigid_bodies)
+            if (body >= 7) throw std::runtime_error("skater bundle: rigid body outside board");
+    }
+    if (rig) {
+        auto& data = out.board_rig.emplace();
+        for (auto& matrix : data.bind) for (auto& v : matrix) {
+            v = r.scalar<float>();
+            if (!std::isfinite(v)) throw std::runtime_error("skater bundle: non-finite bind matrix");
+        }
+        for (auto& v : data.settings) {
+            v = r.scalar<float>();
+            if (!std::isfinite(v) || v < 0.f) throw std::runtime_error("skater bundle: invalid pose setting");
+        }
     }
     if (r.remaining()) throw std::runtime_error("skater bundle: trailing data");
     for (const auto i : out.indices)

@@ -54,6 +54,12 @@ template<std::size_t N> void stv(std::array<std::uint32_t, N>& s, int byte, cons
     const auto i = static_cast<std::size_t>(byte / 4); for (std::size_t k = 0; k < 4; ++k) s.at(i + k) = v[k];
 }
 template<std::size_t N> void stw(std::array<std::uint32_t, N>& s, int byte, std::uint32_t w) { s.at(static_cast<std::size_t>(byte / 4)) = w; }
+// stb: big-endian byte `byte` of the containing word.
+template<std::size_t N> void stb(std::array<std::uint32_t, N>& s, int byte, std::uint32_t value) {
+    auto& w = s.at(static_cast<std::size_t>(byte / 4));
+    const unsigned shift = 24u - 8u * static_cast<unsigned>(byte % 4);
+    w = (w & ~(0xFFu << shift)) | ((value & 0xFFu) << shift);
+}
 template<std::size_t N> void zero_line(std::array<std::uint32_t, N>& s, int byte) { // dcbzl: 128 bytes
     for (std::size_t k = 0; k < 32; ++k) s.at(static_cast<std::size_t>(byte / 4) + k) = 0;
 }
@@ -90,6 +96,7 @@ struct Machine {
     static V bor(const V& a, const V& b) { return lanes([&](unsigned i) { return a[i] | b[i]; }); }
     static V bxor(const V& a, const V& b) { return lanes([&](unsigned i) { return a[i] ^ b[i]; }); }
     static V band(const V& a, const V& b) { return lanes([&](unsigned i) { return a[i] & b[i]; }); }
+    static V bandc(const V& a, const V& b) { return lanes([&](unsigned i) { return a[i] & ~b[i]; }); }
     static V bnor(const V& a, const V& b) { return lanes([&](unsigned i) { return ~(a[i] | b[i]); }); }
     static V slw(const V& a, const V& b) { return lanes([&](unsigned i) { return a[i] << (b[i] & 31u); }); }
     static V mrghw(const V& a, const V& b) { return {a[0], b[0], a[1], b[1]}; }
@@ -123,6 +130,40 @@ struct Machine {
         return lanes([&](unsigned i) { return (mask & (8u >> i)) ? b[(i + rot) & 3u] : d[i]; });
     }
     std::uint32_t fsubs(std::uint32_t a, std::uint32_t b) const { return w32(o.feature.scalar.add(f32(a), f32(b ^ 0x80000000u))); }
+    // FPU singles (no FTZ): fadds/fmuls/fdivs/fmadds, plus exact fsel/fneg/fabs/fcmpu.
+    std::uint32_t fadds(std::uint32_t a, std::uint32_t b) const { return w32(o.feature.scalar.add(f32(a), f32(b))); }
+    std::uint32_t fmuls(std::uint32_t a, std::uint32_t b) const { return w32(o.feature.scalar.multiply(f32(a), f32(b))); }
+    std::uint32_t fdivs(std::uint32_t a, std::uint32_t b) const { return w32(o.feature.scalar_divide(f32(a), f32(b))); }
+    std::uint32_t fmadds(std::uint32_t a, std::uint32_t c, std::uint32_t b) const { // a*c + b
+        return w32(o.feature.scalar.fused_multiply_add(f32(a), f32(c), f32(b)));
+    }
+    static std::uint32_t fsel(std::uint32_t a, std::uint32_t c, std::uint32_t b) { return f32(a) >= 0.f ? c : b; } // NaN -> b
+    static std::uint32_t fneg(std::uint32_t a) { return a ^ 0x80000000u; }
+    static std::uint32_t fabs(std::uint32_t a) { return a & 0x7FFFFFFFu; }
+    static Cr fcmpu(std::uint32_t a, std::uint32_t b) { // unordered sets SO only
+        const float x = f32(a), y = f32(b);
+        if (x != x || y != y) return {false, false, false, true};
+        return {x < y, x > y, x == y, false};
+    }
+    // TU3 PointGraph 82481E10 (host-coded, instruction-reviewed): count, xs, ys, x.
+    // fcmpu/blt endpoints; ble on width (unordered width takes the y[upper] branch);
+    // fsubs, fdivs, fmadds in native order.
+    template<std::size_t NX, std::size_t NY>
+    std::uint32_t graph(unsigned count, const std::array<std::uint32_t, NX>& xs_region, int xs, const std::array<std::uint32_t, NY>& ys_region,
+                        int ys, std::uint32_t x) const {
+        const auto X = [&](unsigned i) { return xs_region.at(static_cast<std::size_t>(xs / 4) + i); };
+        const auto Y = [&](unsigned i) { return ys_region.at(static_cast<std::size_t>(ys / 4) + i); };
+        if (fcmpu(x, X(0)).lt) return Y(0);
+        if (!fcmpu(x, X(count - 1)).lt) return Y(count - 1);
+        unsigned i = 1;
+        for (; i < count; ++i) if (fcmpu(x, X(i)).lt) break;
+        if (i >= count) return Y(0); // 82481E68 (unreachable for ordered keys)
+        const std::uint32_t width = fsubs(X(i), X(i - 1));
+        if (!fcmpu(width, 0).gt) return Y(i);
+        const std::uint32_t offset = fsubs(x, X(i - 1));
+        const std::uint32_t slope = fdivs(fsubs(Y(i), Y(i - 1)), width);
+        return fmadds(slope, offset, Y(i - 1));
+    }
     std::uint32_t cr6_field() const { // mfocrf FXM=0x02: CR6 in big-endian bits 24..27
         return (cr6.lt ? 0x80u : 0u) | (cr6.gt ? 0x40u : 0u) | (cr6.eq ? 0x20u : 0u) | (cr6.so ? 0x10u : 0u);
     }

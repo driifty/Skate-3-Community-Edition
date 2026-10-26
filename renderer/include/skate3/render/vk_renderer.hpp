@@ -42,6 +42,15 @@ struct FrameParams {
     Mat4 skater_view_projection{};
     bool show_board = false;
     Mat4 board_view_projection{};
+    // Optional complete replacement of the uploaded model vertices for the board
+    // pass. Already in world space, material ids already rebased. Copied into the
+    // current frame's host-coherent buffer after its fence; no simulation writes.
+    std::span<const assets::SkateVertex> board_vertices;
+    // Approximate soft contact shadow on original collision receiver triangles.
+    // Presentation settings, not recovered Xbox lighting constants.
+    std::span<const Vec3> board_shadow_receiver;
+    Vec3 board_shadow_centre{}, board_shadow_right{}, board_shadow_forward{};
+    float board_shadow_width{}, board_shadow_length{}, board_shadow_strength=.5f;
     MapView map_view = MapView::lit;
     float exposure = 1.f;                              // basic-lit lightmap scale (approximation)
     std::array<float, 3> clear_colour{0.075f, 0.08f, 0.095f}; // diagnostic background, not the sky

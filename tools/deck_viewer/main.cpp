@@ -9,6 +9,13 @@
 #include "skate3/deck_lab.hpp"
 #include "skate3/viewer/debug_viewer.hpp"
 #include <windows.h>
+#include <Xinput.h>
+#include "host_controls.hpp"
+#include "skate3/gesture.hpp"
+#include "skate3/ollie_graph.hpp"
+#include "skate3/animation_pose.hpp"
+#include <fstream>
+#include <sstream>
 #include <algorithm>
 #include <bit>
 #include <chrono>
@@ -16,6 +23,7 @@
 #include <exception>
 #include <iostream>
 #include <string>
+#include <cmath>
 
 using namespace skate3;
 using namespace skate3::render;
@@ -64,18 +72,86 @@ int main(int argc, char** argv) {
         options.board_body_id=profile.board?7u:1u;
         options.title = profile.board?"skate3_deck_viewer [seven-body board candidate - not gameplay]":"skate3_deck_viewer [free-deck candidate - not gameplay]";
         std::uint64_t advance_ticks=0;
+        std::uint64_t drive_ticks=0;
+        std::uint64_t ollie_test_ticks=0;
+        std::filesystem::path ollie_pose_path="private/ollie.s3pose";
+        float push_acceleration=1.5f, automatic_push=0.f, automatic_steer=0.f;
+        float inspection_height=.35f;
+        float steer_degrees=profile.board?profile.board->truck_twist_angle_degrees:0.f;
+        bool start_paused=false;
+        bool controller_enabled=true, forward_arrow=true;
+        bool load_retail_board = true, wire_volumes = false, explicit_board_model = false;
+        std::filesystem::path board_model = "private/retail-board/board.s3skater";
+        // Owned stock joystick PAT files (private). Gesture difficulty is an explicit
+        // input: the value TU3 passes for Easy is not recovered yet (PROVISIONAL 0).
+        std::filesystem::path joystick_dir = "../recomp build/data/installations/eca3010fa39e4723a617c970ef0e0190/assets/private/stock/data/joystick";
+        std::uint32_t gesture_difficulty = 0;
+        std::filesystem::path ollie_clips_path = "private/ollie.s3clips";
         for (int i = 3; i < argc; ++i) {
             const std::string arg = argv[i];
             // Rendering only: physics stays on the profile's fixed timestep (accumulator below).
             if(arg=="--validation"){options.validation=true;continue;}
             if (arg == "--no-vsync") { options.vsync = false; continue; }
+            if (arg == "--no-board-model") { load_retail_board = false; continue; }
+            if (arg == "--wire-volumes") { wire_volumes = true; continue; }
+            if (arg == "--no-board-shadow") { options.board_shadow = false; continue; }
+            if (arg == "--start-paused") { start_paused = true; continue; }
+            if (arg == "--no-controller") { controller_enabled = false; continue; }
+            if (arg == "--no-forward-arrow") { forward_arrow = false; continue; }
             if (i + 1 >= argc) throw std::invalid_argument(arg + " needs a value");
-            if(arg=="--advance-ticks") advance_ticks=std::stoull(argv[++i]);
+            if(arg=="--board-model") { board_model=argv[++i]; explicit_board_model=true; }
+            else if(arg=="--joystick") joystick_dir=argv[++i];
+            else if(arg=="--ollie-clips") ollie_clips_path=argv[++i];
+            else if(arg=="--ollie-poses") ollie_pose_path=argv[++i];
+            else if(arg=="--ollie-test-ticks") ollie_test_ticks=std::stoull(argv[++i]);
+            else if(arg=="--gesture-difficulty") gesture_difficulty=static_cast<std::uint32_t>(std::stoul(argv[++i]));
+            else if(arg=="--advance-ticks") advance_ticks=std::stoull(argv[++i]);
+            else if(arg=="--drive-ticks") drive_ticks=std::stoull(argv[++i]);
+            else if(arg=="--test-push") automatic_push=std::stof(argv[++i]);
+            else if(arg=="--test-steer") automatic_steer=std::stof(argv[++i]);
+            else if(arg=="--push-acceleration") push_acceleration=std::stof(argv[++i]);
+            else if(arg=="--steer-degrees") steer_degrees=std::stof(argv[++i]);
+            else if(arg=="--inspection-height") inspection_height=std::stof(argv[++i]);
             else if (arg == "--frames") options.frames = std::stoull(argv[++i]);
             else if (arg == "--screenshot") options.screenshot = argv[++i];
             else throw std::invalid_argument("unknown option " + arg);
         }
         if (options.screenshot && !options.frames) options.frames = 240;
+        if(!std::isfinite(push_acceleration)||push_acceleration<0.f||!std::isfinite(steer_degrees)||steer_degrees<0.f||
+           !std::isfinite(automatic_push)||std::abs(automatic_push)>1.f||!std::isfinite(automatic_steer)||std::abs(automatic_steer)>1.f||!std::isfinite(inspection_height))
+            throw std::invalid_argument("Invalid explicit host test control input");
+        if (explicit_board_model && (!profile.board || !std::filesystem::exists(board_model)))
+            throw std::invalid_argument("--board-model needs a full-board profile and an existing model bundle");
+        if (load_retail_board && profile.board && std::filesystem::exists(board_model)) {
+            options.articulated_board_model = board_model;
+            options.show_reference_gizmos = false;
+            const auto records = build_board_records(*profile.board, reference_board_record_candidate());
+            options.board_truck_rest_height=profile.board->truck_y;
+            for(unsigned side=0;side<2;++side) {
+                auto& matrix=options.board_truck_frames[side];
+                for(unsigned c=0;c<4;++c)for(unsigned r=0;r<3;++r)matrix[c*4+r]=f(records.truck_bases[side][c][r]);
+                matrix[15]=1.f;
+            }
+            for (std::size_t i = 0; i < 7; ++i) {
+                options.board_part_body_ids[i] = static_cast<std::uint32_t>(i + 1);
+                float rotation[4];
+                for (unsigned j = 0; j < 4; ++j) rotation[j] = f(records.parts[i].orientation[j]);
+                const auto basis = quaternion_to_basis(rotation, QuaternionOrder::xyzw);
+                const auto& origin = records.parts[i].pose[3];
+                const Vec3 position{f(origin[0]), f(origin[1]), f(origin[2])};
+                auto& inverse = options.board_inverse_rest[i];
+                for (unsigned row = 0; row < 3; ++row) {
+                    inverse[row] = basis[row].x;
+                    inverse[4 + row] = basis[row].y;
+                    inverse[8 + row] = basis[row].z;
+                    inverse[12 + row] = -dot(basis[row], position);
+                }
+                inverse[15] = 1.f;
+            }
+        } else {
+            wire_volumes = true;
+            std::cout << "Retail board not enabled/available; showing GP volumes. Export with tools/retail_board_export.py.\n";
+        }
 
         viewer::DebugViewer viewer(options);
         const CollisionWorld& world = viewer.collision();
@@ -85,15 +161,138 @@ int main(int argc, char** argv) {
         drop();
 
         for(std::uint64_t i=0;i<advance_ticks;++i)lab.tick(world);
+        const auto control_tick = [&](float push,float steer,bool brake=false) {
+            // Positive host steer means left. The earlier negation turned the board
+            // right for left input (user-tested with the controller, 2026-10-25).
+            const float target=steer==0.f?0.f:steer*steer_degrees*0.017453292519943295f;
+            if(lab.full_board())lab.set_truck_targets({std::bit_cast<std::uint32_t>(target),std::bit_cast<std::uint32_t>(target)});
+            viewer.set_board_steering({target,target});
+            const auto& body=lab.body();
+            // Explicit HOST input, not the original skater push/lean controller.
+            const Vec3 forward{f(body[24]),f(body[25]),f(body[26])};
+            if(brake) {
+                const float speed=dot(Vec3{f(body[8]),f(body[9]),f(body[10])},forward);
+                const float delta=-std::copysign(std::min(std::abs(speed),push_acceleration*lab.timestep()),speed);
+                if(delta!=0.f)lab.add_velocity(forward*delta);
+            } else if(push!=0.f)lab.add_velocity(forward*(push*push_acceleration*lab.timestep()));
+            lab.tick(world);
+        };
+        for(std::uint64_t i=0;i<drive_ticks;++i)control_tick(automatic_push,automatic_steer);
+        if(drive_ticks) {
+            const auto& b=lab.body();
+            std::cout<<"TEST_DRIVE ticks="<<drive_ticks<<" position="<<f(b[4])<<','<<f(b[5])<<','<<f(b[6])
+                     <<" forward="<<f(b[24])<<','<<f(b[25])<<','<<f(b[26])<<" velocity="<<f(b[8])<<','<<f(b[9])<<','<<f(b[10])<<'\n';
+        }
         const std::uint32_t deck_id = lab.full_board()?7u:1u;
         for(std::size_t i=0;i<lab.bodies().size();++i)viewer.set_body_shape(static_cast<std::uint32_t>(i+1),{BodyShape::Kind::none,{},0.f,0.f,debug_colour::white,"physical board part"});
-        if(advance_ticks){const auto& b=lab.body();const Vec3 center{f(b[4]),f(b[5]),f(b[6])};auto camera=viewer.camera();camera.position=center+Vec3{.8f,.35f,.8f};camera.look_at(center);viewer.set_camera(camera);viewer.follow(std::nullopt);}
+        if(advance_ticks){const auto& b=lab.body();const Vec3 center{f(b[4]),f(b[5]),f(b[6])};auto camera=viewer.camera();camera.position=center+Vec3{.8f,inspection_height,.8f};camera.look_at(center);viewer.set_camera(camera);viewer.follow(std::nullopt);}
         else viewer.follow(deck_id);
         std::cout << "Bodies="<<lab.bodies().size()<<" iterations="<<profile.iterations<<" [candidate, not Xbox verified]\n";
-        std::cout << "Deck viewer: Space pause | N step | T drop again | arrows add velocity (TEST input)\n"
+        std::cout << "Deck viewer: Up push | Down brake/reverse | Left/Right steer (HOST TEST controls) | Space pause | N step | T reset | H overlay | J shadow\n"
                      "Orange: deck | cyan: wheels | blue: trucks | yellow: contacts | green: normals\n";
 
-        bool paused = false;
+        std::cout<<"HOST control settings: push acceleration="<<push_acceleration<<" m/s^2; steer limit="<<steer_degrees<<" degrees (not retail input parity)\n";
+        std::cout<<"XInput: left stick steer | right stick flick-it gestures (shown in title) | hold A/X push | B brake | Back reset | Start pause | RB step | Y forward arrow (keyboard U)\n";
+        // Flick-it recognition (82696030 path), sampled once per fixed tick.
+        std::optional<GestureInput> gestures;
+        if(std::filesystem::exists(joystick_dir/"skater.pat")) {
+            const auto load=[&](const char* name){std::ifstream in(joystick_dir/name,std::ios::binary);std::stringstream t;t<<in.rdbuf();return parse_gesture_patterns(t.str());};
+            std::array<std::vector<std::vector<GesturePattern>>,2> files;
+            for(const char* n:{"skater.pat","skater90.pat","skaterN90.pat","skater_air.pat","skater_fingerflip.pat"})files[1].push_back(load(n));
+            for(const char* n:{"skaterls.pat","skaterstep.pat"})files[0].push_back(load(n));
+            gestures.emplace(std::move(files),std::array<std::uint8_t,2>{retail_recognizer_maximum_misses,retail_recognizer_maximum_misses},
+                             std::bit_cast<float>(gesture_deadzone_word),reference_gesture_candidate());
+            std::cout<<"Gestures: right stick flick-it from "<<joystick_dir.string()<<" (difficulty "<<gesture_difficulty
+                     <<" PROVISIONAL)\n";
+        } else std::cout<<"Gestures disabled: no skater.pat under "<<joystick_dir.string()<<" (--joystick DIR)\n";
+        std::array<std::array<float,2>,2> gesture_axes{};
+        std::string last_trick;
+        // Ollie: recognized gesture -> T_Ollie runner (stock clips) -> JUMP ->
+        // 82D93618 launch -> air (hook angular-only) -> ground on wheel contact.
+        std::optional<ClipLibrary> ollie_clips;
+        if(std::filesystem::exists(ollie_clips_path)&&profile.jump&&lab.has_hook())ollie_clips=ClipLibrary::read(ollie_clips_path.string());
+        std::optional<OllieRunner> ollie;
+        std::optional<AnimationPoseLibrary> ollie_poses;
+        if(ollie_clips)ollie_poses=AnimationPoseLibrary::read(ollie_pose_path);
+        BoardPose animation_carrier{};
+        enum class Air{ground,takeoff,air} air=Air::ground;
+        std::uint64_t launch_tick=0;
+        if(ollie_clips)std::cout<<"Ollie: flick the right stick down then up (stock T_Ollie clips, easy jump data; crouch/blend/graph timing PROVISIONAL)\n";
+        else std::cout<<"Ollie pop disabled: needs private/ollie.s3clips, an S3DECK03 profile and the private hook/jump transcriptions\n";
+        const auto start_ollie=[&](float gesture_speed){
+            if(!ollie_clips||air!=Air::ground)return;
+            ollie.emplace(*ollie_clips,TrickHeightSettings{});
+            // HOST: anticipation strength 1.0 = stock R_ANTIC_OLLIE_N_0_* ANTICSTRENGTH; crouch states not ported.
+            ollie->start({{"Ollie",1.f},{"GestureSpeed",gesture_speed}},1.f);
+            // Explicit HOST carrier until SkeletonRootFrames is ported: freeze
+            // the actual deck orientation at takeoff entry. Origin tracks COM.
+            const auto& deck=lab.body();
+            for(unsigned c=0;c<3;++c)for(unsigned k=0;k<3;++k)animation_carrier[c][k]=deck[16+4*c+k];
+            // Free-board HOST integration: only constrain animation rotation.
+            // The static hook has no translating skater/linear-target owner;
+            // enabling its linear spring here brakes the board before JUMP.
+            lab.enter_air(); // angular-only hook; Air state below is still takeoff
+            air=Air::takeoff;std::cout<<"OLLIE takeoff (gesture speed "<<gesture_speed<<", trick height "<<ollie->trick_height()<<")\n";
+        };
+        const auto ollie_tick=[&]{
+            if(air!=Air::ground&&ollie){
+                const auto j=ollie->tick(lab.timestep());
+                const auto& sample=ollie_poses->key(ollie->clip_name(),ollie->clip_time());
+                const auto& physical=lab.body();
+                // Root removal is an affine translation, as in 82BE0318.
+                animation_carrier[3]={};
+                AnimationPoseFrame origin;origin.com=sample.board[3];
+                const auto board_origin=animation_pose_to_world(origin,animation_carrier,reference_query_candidate()).com;
+                for(unsigned k=0;k<3;++k)animation_carrier[3][k]=std::bit_cast<std::uint32_t>(f(physical[4+k])-f(board_origin[k]));
+                const auto world_pose=animation_pose_to_world(sample,animation_carrier,reference_query_candidate());
+                lab.set_hook_target(animation_board_quaternion(world_pose.board,reference_joint_build_candidate()),world_pose.board);
+                if(air==Air::takeoff&&j.jump){
+                    auto in=lab.jump_inputs(0); // physics_mode easy
+                    const auto& deck=lab.body();
+                    const auto put=[&](unsigned byte,float x,float y,float z){in.processed[byte/4]=std::bit_cast<std::uint32_t>(x);in.processed[byte/4+1]=std::bit_cast<std::uint32_t>(y);in.processed[byte/4+2]=std::bit_cast<std::uint32_t>(z);};
+                    // Other skater observations remain HOST fields. COM is now
+                    // the bind-composed stock 24-part animation COM in world space.
+                    put(160,f(deck[24]),f(deck[25]),f(deck[26]));put(352,f(deck[24]),f(deck[25]),f(deck[26]));
+                    put(400,f(deck[8]),f(deck[9]),f(deck[10]));put(480,f(deck[4]),f(deck[5]),f(deck[6]));
+                    put(544,0,1,0);put(576,0,1,0);put(592,f(world_pose.com[0]),f(world_pose.com[1]),f(world_pose.com[2]));put(704,f(deck[8]),f(deck[9]),f(deck[10]));
+                    in.processed[2468/4]=0x00400000u|(j.prepare_jump?0x00200000u:0u);in.processed[2624/4]=std::bit_cast<std::uint32_t>(j.jump_strength);
+                    in.processed[2648/4]=deck[37];in.processed[2656/4]=std::bit_cast<std::uint32_t>(std::sqrt(f(deck[8])*f(deck[8])+f(deck[10])*f(deck[10])));
+                    const auto jump=lab.launch_jump(in);
+                    if(ground_jump_active(jump)){lab.enter_air();air=Air::air;launch_tick=lab.ticks();
+                        std::cout<<"OLLIE pop: strength "<<j.jump_strength<<" velocity y "<<f(jump[1])<<" m/s; stock COM height "<<f(world_pose.com[1])-f(deck[5])<<" m\n";
+                        viewer.set_status("Ollie pop "+std::to_string(f(jump[1]))+" m/s");}
+                }
+                if(air==Air::takeoff&&ollie->state()=="InAir"){lab.enter_ground();air=Air::ground;ollie.reset();} // no launch
+            }
+            if(air==Air::air&&lab.ticks()>launch_tick+10){
+                bool wheels=false;for(const auto& c:lab.last_contacts())wheels=wheels||(c.body_a<4&&c.normal.y>.5f);
+                if(wheels){lab.enter_ground();lab.restore_linear_drag();air=Air::ground;ollie.reset();std::cout<<"OLLIE landed\n";}
+            }
+        };
+        if(ollie_test_ticks) {
+            if(!ollie_clips||!ollie_poses)throw std::runtime_error("Ollie automation needs stock clips and bind-composed poses");
+            const auto horizontal_speed=[&]{return std::hypot(f(lab.body()[8]),f(lab.body()[10]));};
+            const float initial_speed=horizontal_speed();
+            start_ollie(1.f);float apex=f(lab.body()[5]);const float initial=apex;
+            for(std::uint64_t tick=0;tick<ollie_test_ticks;++tick){ollie_tick();control_tick(0,0);apex=std::max(apex,f(lab.body()[5]));}
+            std::cout<<"POSE_OLLIE ticks="<<ollie_test_ticks<<" rise="<<apex-initial<<" state="<<static_cast<int>(air)<<" speed_before="<<initial_speed<<" speed_after="<<horizontal_speed()<<'\n';
+            const auto& b=lab.body();const Vec3 centre{f(b[4]),f(b[5]),f(b[6])};auto camera=viewer.camera();camera.position=centre+Vec3{.8f,inspection_height,.8f};camera.look_at(centre);viewer.set_camera(camera);viewer.follow(std::nullopt);
+        }
+        const auto gesture_tick=[&]{
+            if(!gestures)return;
+            for(const auto& e:gestures->tick(gesture_axes,gesture_difficulty)) {
+                char text[96];
+                std::snprintf(text,sizeof text,"%s stick%u strength %.2f (tick %llu)",e.name.c_str(),e.stick,e.strength,
+                              static_cast<unsigned long long>(lab.ticks()));
+                last_trick=text;
+                if(e.name=="Ollie"&&e.stick==1)start_ollie(e.strength);
+                std::cout<<"GESTURE "<<text<<'\n';
+                viewer.set_status("Gesture: "+last_trick);
+            }
+        };
+        bool paused = start_paused;
+        viewer::host::RawPad previous_pad{};
+        int controller_slot=-1;
         double accumulator = 0.0;
         const double step = lab.timestep();
         auto previous = std::chrono::steady_clock::now();
@@ -101,20 +300,40 @@ int main(int argc, char** argv) {
             const auto now = std::chrono::steady_clock::now();
             accumulator += std::min(std::chrono::duration<double>(now - previous).count(), 0.25);
             previous = now;
-            if (viewer.key_pressed(VK_SPACE)) paused = !paused;
-            if (viewer.key_pressed('T')) { drop(); accumulator = 0.0; }
-            const float kick = 1.f;
-            if (viewer.key_pressed(VK_UP)) lab.add_velocity({0.f, 0.f, kick});
-            if (viewer.key_pressed(VK_DOWN)) lab.add_velocity({0.f, 0.f, -kick});
-            if (viewer.key_pressed(VK_LEFT)) lab.add_velocity({kick, 0.f, 0.f});
-            if (viewer.key_pressed(VK_RIGHT)) lab.add_velocity({-kick, 0.f, 0.f});
+            XINPUT_STATE pad_state{};
+            int found_slot=-1;
+            if(controller_enabled)for(DWORD slot=0;slot<XUSER_MAX_COUNT;++slot)
+                if(XInputGetState(slot,&pad_state)==ERROR_SUCCESS){found_slot=static_cast<int>(slot);break;}
+            if(found_slot!=controller_slot) {
+                controller_slot=found_slot;previous_pad={};
+                std::cout<<"XInput "<<(found_slot>=0?"connected slot ":"disconnected ")<<found_slot<<'\n';
+            }
+            viewer::host::RawPad raw_pad{};
+            if(found_slot>=0) {
+                const WORD buttons=pad_state.Gamepad.wButtons;
+                raw_pad={pad_state.Gamepad.sThumbLX,(buttons&(XINPUT_GAMEPAD_A|XINPUT_GAMEPAD_X))!=0,
+                    (buttons&XINPUT_GAMEPAD_B)!=0,(buttons&XINPUT_GAMEPAD_START)!=0,
+                    (buttons&XINPUT_GAMEPAD_BACK)!=0,(buttons&XINPUT_GAMEPAD_RIGHT_SHOULDER)!=0,
+                    (buttons&XINPUT_GAMEPAD_Y)!=0,pad_state.Gamepad.sThumbLY,pad_state.Gamepad.sThumbRX,pad_state.Gamepad.sThumbRY};
+            }
+            const auto pad=viewer::host::decode(raw_pad,previous_pad,XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
+            gesture_axes=pad.gesture_axes;
+            previous_pad=raw_pad;
+            if (viewer.key_pressed(VK_SPACE)||pad.pause) paused = !paused;
+            if (viewer.key_pressed('H')) wire_volumes = !wire_volumes;
+            if (viewer.key_pressed('U')||pad.arrow) forward_arrow = !forward_arrow;
+            if (viewer.key_pressed('T')||pad.reset) { lab.restore_linear_drag();drop();air=Air::ground;ollie.reset();accumulator = 0.0; }
+            const float keyboard_push=float(viewer.key_down(VK_UP))-float(viewer.key_down(VK_DOWN));
+            const float keyboard_steer=float(viewer.key_down(VK_LEFT))-float(viewer.key_down(VK_RIGHT));
+            const float push=pad.push!=0.f?pad.push:keyboard_push!=0.f?keyboard_push:automatic_push;
+            const float steer=pad.steer!=0.f?pad.steer:keyboard_steer!=0.f?keyboard_steer:automatic_steer;
 
             int steps = 0;
             if (paused) {
                 accumulator = 0.0;
-                if (viewer.key_pressed('N')) { lab.tick(world); steps = 1; }
+                if (viewer.key_pressed('N')||pad.step) { gesture_tick(); ollie_tick(); control_tick(push,steer,pad.brake); steps = 1; }
             } else {
-                while (accumulator >= step && steps < 8) { lab.tick(world); accumulator -= step; ++steps; }
+                while (accumulator >= step && steps < 8) { gesture_tick(); ollie_tick(); control_tick(push,steer,pad.brake); accumulator -= step; ++steps; }
             }
 
             const auto& body = lab.body();
@@ -127,9 +346,16 @@ int main(int argc, char** argv) {
             if(!viewer.publish(snapshot))throw std::runtime_error(viewer.last_snapshot_error());
 
             auto& draw = viewer.draw();
+            if(forward_arrow) {
+                const Vec3 centre{f(body[4]),f(body[5]),f(body[6])};
+                const Vec3 up{f(body[20]),f(body[21]),f(body[22])};
+                const Vec3 forward{f(body[24]),f(body[25]),f(body[26])};
+                const Vec3 origin=centre+up*.04f;
+                draw.arrow(origin,origin+forward*.35f,debug_colour::cyan,DebugDepth::on_top);
+            }
             const auto volumes=lab.volumes();const auto bindings=lab.volume_bodies();
-            for(std::size_t i=0;i<volumes.size();++i){const auto colour=!lab.full_board()||bindings[i]==6?debug_colour::orange:bindings[i]<4?0xffffff00u:0xffff8040u;draw_volume(draw,volumes[i],colour);}
-            for (const auto& c : lab.last_contacts()) {
+            if (wire_volumes) for(std::size_t i=0;i<volumes.size();++i){const auto colour=!lab.full_board()||bindings[i]==6?debug_colour::orange:bindings[i]<4?0xffffff00u:0xffff8040u;draw_volume(draw,volumes[i],colour);}
+            if (wire_volumes) for (const auto& c : lab.last_contacts()) {
                 draw.line(c.a, c.b, debug_colour::yellow, DebugDepth::on_top);
                 draw.arrow(c.b, c.b + c.normal * 0.1f, debug_colour::green, DebugDepth::on_top);
             }
