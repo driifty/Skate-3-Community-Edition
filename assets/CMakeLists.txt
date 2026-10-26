@@ -1,5 +1,12 @@
 # Visual asset loading (renderer-owned). No dependency on skate3_core or Vulkan.
 add_library(skate3_assets STATIC
+  src/apt.cpp
+  src/apt_localization.cpp
+  src/apt_renderer.cpp
+  src/apt_script.cpp
+  src/crossbar_menu.cpp
+  src/challenge_map.cpp
+  src/rx2_ui_textures.cpp
   src/zlib_inflate.cpp
   src/skate_map.cpp
   src/skater_model.cpp
@@ -8,7 +15,7 @@ add_library(skate3_assets STATIC
   src/xenos_shader.cpp
   src/game_data.cpp
   src/rx2_world.cpp)
-target_include_directories(skate3_assets PUBLIC include)
+target_include_directories(skate3_assets PUBLIC include ../renderer/include)
 target_compile_features(skate3_assets PUBLIC cxx_std_20)
 if(MSVC)
   target_compile_options(skate3_assets PRIVATE /W4 /WX /permissive-)

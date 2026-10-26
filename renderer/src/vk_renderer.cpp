@@ -30,6 +30,18 @@ const std::uint32_t map_vert_spv[] =
 const std::uint32_t map_frag_spv[] =
 #include "map.frag.spv.inc"
     ;
+const std::uint32_t ui_vert_spv[] =
+#include "ui.vert.spv.inc"
+    ;
+const std::uint32_t ui_frag_spv[] =
+#include "ui.frag.spv.inc"
+    ;
+const std::uint32_t blur_vert_spv[] =
+#include "blur.vert.spv.inc"
+    ;
+const std::uint32_t blur_frag_spv[] =
+#include "blur.frag.spv.inc"
+    ;
 const std::uint32_t board_shadow_vert_spv[] =
 #include "board_shadow.vert.spv.inc"
     ;
@@ -108,6 +120,22 @@ struct VulkanRenderer::Impl {
     VkImage depth_image = VK_NULL_HANDLE;
     VkDeviceMemory depth_memory = VK_NULL_HANDLE;
     VkImageView depth_view = VK_NULL_HANDLE;
+    // MSAA: the scene renders into msaa_image (and a multisampled depth_image) and
+    // resolves into colour_image; blur and UI then work on the resolved image.
+    VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
+    VkImage msaa_image = VK_NULL_HANDLE;
+    VkDeviceMemory msaa_memory = VK_NULL_HANDLE;
+    VkImageView msaa_view = VK_NULL_HANDLE;
+    // FE blur: [0] copy of the scene, [1] horizontal pass; the vertical pass writes colour_image.
+    std::array<VkImage, 2> blur_images{};
+    std::array<VkDeviceMemory, 2> blur_memory{};
+    std::array<VkImageView, 2> blur_views{};
+    VkSampler blur_sampler = VK_NULL_HANDLE;
+    VkDescriptorSetLayout blur_set_layout = VK_NULL_HANDLE;
+    VkDescriptorPool blur_pool = VK_NULL_HANDLE;
+    std::array<VkDescriptorSet, 2> blur_sets{};
+    VkPipelineLayout blur_layout = VK_NULL_HANDLE;
+    VkPipeline blur_pipeline = VK_NULL_HANDLE;
 
     VkCommandPool command_pool = VK_NULL_HANDLE;
     std::array<VkCommandBuffer, frames_in_flight> commands{};
@@ -135,6 +163,8 @@ struct VulkanRenderer::Impl {
     };
     std::vector<Texture> textures; // [0] = 1x1 white
     std::vector<Texture> cube_textures; // [0] = 1x1 white cube, then VisualMapData::environment_textures
+    std::vector<Texture> ui_textures; // [0] = white, then the original frontend RX2 textures
+    std::array<VkSampler, 2> ui_samplers{};
     // 0 base repeat/aniso, 1 lightmap clamp bilinear mip 0, 2 environment cube (see map.frag)
     std::array<VkSampler, 3> samplers{};
     std::vector<BlendTriangle> blend_triangles;           // map blend triangles, sorted per frame
@@ -153,6 +183,12 @@ struct VulkanRenderer::Impl {
     VkPipelineLayout map_layout = VK_NULL_HANDLE;
     VkPipeline map_opaque_pipeline = VK_NULL_HANDLE, map_blend_pipeline = VK_NULL_HANDLE;
     VkPipeline hair_back_faces = VK_NULL_HANDLE, hair_front_faces = VK_NULL_HANDLE;
+    VkDescriptorSetLayout ui_set_layout = VK_NULL_HANDLE;
+    VkDescriptorPool ui_pool = VK_NULL_HANDLE;
+    VkDescriptorSet ui_set = VK_NULL_HANDLE;
+    VkPipelineLayout ui_layout = VK_NULL_HANDLE;
+    VkPipeline ui_pipeline = VK_NULL_HANDLE;
+    std::array<Buffer, frames_in_flight> ui_vertices{};
 
     Impl(NativeWindow w, std::uint32_t width, std::uint32_t height, Options o)
         : options(o), window(w), requested_width(width), requested_height(height) {}
@@ -265,6 +301,10 @@ struct VulkanRenderer::Impl {
         VkPhysicalDeviceProperties props;
         vkGetPhysicalDeviceProperties(physical, &props);
         limits = props.limits;
+        // Largest supported power of two not above the request, for colour and depth together.
+        const VkSampleCountFlags supported_samples = limits.framebufferColorSampleCounts & limits.framebufferDepthSampleCounts;
+        for (std::uint32_t c = std::bit_floor(std::clamp(options.msaa_samples, 1u, 64u)); c > 1; c >>= 1)
+            if (supported_samples & c) { samples = static_cast<VkSampleCountFlagBits>(c); break; }
         const char* device_extensions[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
         VkDeviceCreateInfo info{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
         info.pNext = &enabled;
@@ -381,20 +421,23 @@ struct VulkanRenderer::Impl {
     }
 
     void destroy_render_targets() {
+        for (std::size_t i = 0; i < blur_images.size(); ++i) destroy_image(blur_images[i], blur_memory[i], blur_views[i]);
         destroy_image(colour_image, colour_memory, colour_view);
+        destroy_image(msaa_image, msaa_memory, msaa_view);
         destroy_image(depth_image, depth_memory, depth_view);
         render_size = {};
     }
 
     void make_image(Extent size, VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect,
-                    VkImage& image, VkDeviceMemory& memory, VkImageView& view) {
+                    VkImage& image, VkDeviceMemory& memory, VkImageView& view,
+                    VkSampleCountFlagBits image_samples = VK_SAMPLE_COUNT_1_BIT) {
         VkImageCreateInfo d{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
         d.imageType = VK_IMAGE_TYPE_2D;
         d.format = format;
         d.extent = {size.width, size.height, 1};
         d.mipLevels = 1;
         d.arrayLayers = 1;
-        d.samples = VK_SAMPLE_COUNT_1_BIT;
+        d.samples = image_samples;
         d.tiling = VK_IMAGE_TILING_OPTIMAL;
         d.usage = usage;
         check(vkCreateImage(device, &d, nullptr, &image), "vkCreateImage(render target)");
@@ -421,8 +464,24 @@ struct VulkanRenderer::Impl {
         destroy_render_targets();
         make_image(want, render_format, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
                    VK_IMAGE_ASPECT_COLOR_BIT, colour_image, colour_memory, colour_view);
+        if (samples != VK_SAMPLE_COUNT_1_BIT)
+            make_image(want, render_format, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT,
+                       VK_IMAGE_ASPECT_COLOR_BIT, msaa_image, msaa_memory, msaa_view, samples);
         make_image(want, depth_format, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_IMAGE_ASPECT_DEPTH_BIT,
-                   depth_image, depth_memory, depth_view);
+                   depth_image, depth_memory, depth_view, samples);
+        for (std::size_t i = 0; i < blur_images.size(); ++i)
+            make_image(want, render_format,
+                       VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                       VK_IMAGE_ASPECT_COLOR_BIT, blur_images[i], blur_memory[i], blur_views[i]);
+        for (std::size_t i = 0; i < blur_sets.size(); ++i) {
+            const VkDescriptorImageInfo image{blur_sampler, blur_views[i], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+            VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+            write.dstSet = blur_sets[i];
+            write.descriptorCount = 1;
+            write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            write.pImageInfo = &image;
+            vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+        }
         render_size = want;
     }
 
@@ -528,7 +587,8 @@ struct VulkanRenderer::Impl {
                              std::span<const VkVertexInputAttributeDescription> attributes,
                              VkPrimitiveTopology topology, bool depth_write, bool dynamic_depth_test,
                              VkPipelineLayout pipeline_layout = VK_NULL_HANDLE, bool alpha_blend = false,
-                             VkCullModeFlags cull = VK_CULL_MODE_NONE, bool hair_blend = false) {
+                             bool scene = true, VkCullModeFlags cull = VK_CULL_MODE_NONE,
+                             bool hair_blend = false) {
         VkShaderModule v = module(vs), f = module(fs);
         VkPipelineShaderStageCreateInfo stages[2]{};
         stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, v, "main", nullptr};
@@ -550,8 +610,10 @@ struct VulkanRenderer::Impl {
         // triangles whose authored corners are CCW in right-handed view space as front.
         raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
         raster.lineWidth = 1.f;
+        // Scene pipelines draw into the multisampled pass; the UI draws after the
+        // resolve, single-sampled and without a depth attachment.
         VkPipelineMultisampleStateCreateInfo msaa{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
-        msaa.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+        msaa.rasterizationSamples = scene ? samples : VK_SAMPLE_COUNT_1_BIT;
         VkPipelineDepthStencilStateCreateInfo depth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
         depth.depthTestEnable = VK_TRUE;
         depth.depthWriteEnable = depth_write ? VK_TRUE : VK_FALSE;
@@ -583,7 +645,7 @@ struct VulkanRenderer::Impl {
         rendering.colorAttachmentCount = 1;
         const VkFormat attachment_format = render_format; // internal target, not the swapchain
         rendering.pColorAttachmentFormats = &attachment_format;
-        rendering.depthAttachmentFormat = depth_format;
+        rendering.depthAttachmentFormat = scene ? depth_format : VK_FORMAT_UNDEFINED;
 
         VkGraphicsPipelineCreateInfo info{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
         info.pNext = &rendering;
@@ -625,12 +687,144 @@ struct VulkanRenderer::Impl {
             {1, 0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(LineVertex, rgba)}};
         lines_pipeline = make_pipeline(lines_vert_spv, lines_frag_spv, lb, la,
                                        VK_PRIMITIVE_TOPOLOGY_LINE_LIST, false, true);
+        create_blur_pipeline();
         const VkVertexInputBindingDescription sb{0,sizeof(Vec3),VK_VERTEX_INPUT_RATE_VERTEX};
         const VkVertexInputAttributeDescription sa{0,0,VK_FORMAT_R32G32B32_SFLOAT,0};
         board_shadow_pipeline=make_pipeline(board_shadow_vert_spv,board_shadow_frag_spv,sb,std::span(&sa,1),
                                             VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,false,false,layout,true);
     }
 
+    void create_blur_pipeline() {
+        VkSamplerCreateInfo sampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+        sampler.magFilter = sampler.minFilter = VK_FILTER_LINEAR;
+        sampler.addressModeU = sampler.addressModeV = sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        check(vkCreateSampler(device, &sampler, nullptr, &blur_sampler), "vkCreateSampler(FE blur)");
+        const VkDescriptorSetLayoutBinding binding{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+        VkDescriptorSetLayoutCreateInfo set_info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+        set_info.bindingCount = 1;
+        set_info.pBindings = &binding;
+        check(vkCreateDescriptorSetLayout(device, &set_info, nullptr, &blur_set_layout), "vkCreateDescriptorSetLayout(FE blur)");
+        const VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2};
+        VkDescriptorPoolCreateInfo pool_info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+        pool_info.maxSets = 2;
+        pool_info.poolSizeCount = 1;
+        pool_info.pPoolSizes = &size;
+        check(vkCreateDescriptorPool(device, &pool_info, nullptr, &blur_pool), "vkCreateDescriptorPool(FE blur)");
+        const std::array<VkDescriptorSetLayout, 2> layouts{blur_set_layout, blur_set_layout};
+        VkDescriptorSetAllocateInfo allocate{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        allocate.descriptorPool = blur_pool;
+        allocate.descriptorSetCount = 2;
+        allocate.pSetLayouts = layouts.data();
+        check(vkAllocateDescriptorSets(device, &allocate, blur_sets.data()), "vkAllocateDescriptorSets(FE blur)");
+        const VkPushConstantRange range{VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(float) * 8};
+        VkPipelineLayoutCreateInfo layout_info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+        layout_info.setLayoutCount = 1;
+        layout_info.pSetLayouts = &blur_set_layout;
+        layout_info.pushConstantRangeCount = 1;
+        layout_info.pPushConstantRanges = &range;
+        check(vkCreatePipelineLayout(device, &layout_info, nullptr, &blur_layout), "vkCreatePipelineLayout(FE blur)");
+
+        auto module = [&](std::span<const std::uint32_t> code) {
+            VkShaderModuleCreateInfo m{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+            m.codeSize = code.size_bytes();
+            m.pCode = code.data();
+            VkShaderModule out;
+            check(vkCreateShaderModule(device, &m, nullptr, &out), "vkCreateShaderModule(FE blur)");
+            return out;
+        };
+        const VkShaderModule v = module(blur_vert_spv), f = module(blur_frag_spv);
+        VkPipelineShaderStageCreateInfo stages[2]{};
+        for (auto& stage : stages) { stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO; stage.pName = "main"; }
+        stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+        stages[0].module = v;
+        stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+        stages[1].module = f;
+        VkPipelineVertexInputStateCreateInfo input{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+        VkPipelineInputAssemblyStateCreateInfo assembly{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+        assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+        VkPipelineViewportStateCreateInfo viewport{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+        viewport.viewportCount = viewport.scissorCount = 1;
+        VkPipelineRasterizationStateCreateInfo raster{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+        raster.polygonMode = VK_POLYGON_MODE_FILL;
+        raster.cullMode = VK_CULL_MODE_NONE;
+        raster.lineWidth = 1.f;
+        VkPipelineMultisampleStateCreateInfo msaa{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+        msaa.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+        VkPipelineColorBlendAttachmentState blend{};
+        blend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+        VkPipelineColorBlendStateCreateInfo colour{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+        colour.attachmentCount = 1;
+        colour.pAttachments = &blend;
+        const VkDynamicState dynamic[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+        VkPipelineDynamicStateCreateInfo dyn{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+        dyn.dynamicStateCount = 2;
+        dyn.pDynamicStates = dynamic;
+        VkPipelineRenderingCreateInfo rendering{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
+        rendering.colorAttachmentCount = 1;
+        const VkFormat format = render_format;
+        rendering.pColorAttachmentFormats = &format;
+        VkGraphicsPipelineCreateInfo info{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+        info.pNext = &rendering;
+        info.stageCount = 2;
+        info.pStages = stages;
+        info.pVertexInputState = &input;
+        info.pInputAssemblyState = &assembly;
+        info.pViewportState = &viewport;
+        info.pRasterizationState = &raster;
+        info.pMultisampleState = &msaa;
+        info.pColorBlendState = &colour;
+        info.pDynamicState = &dyn;
+        info.layout = blur_layout;
+        const VkResult r = vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, nullptr, &blur_pipeline);
+        vkDestroyShaderModule(device, v, nullptr);
+        vkDestroyShaderModule(device, f, nullptr);
+        check(r, "vkCreateGraphicsPipelines(FE blur)");
+    }
+
+    // One retail blur pass: `source` (shader-read) into `target` (colour attachment).
+    void blur_pass(VkCommandBuffer cb, VkDescriptorSet source, VkImageView target, VkExtent2D size,
+                   float step_u, float step_v, const float tint[4]) {
+        VkRenderingAttachmentInfo attachment{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+        attachment.imageView = target;
+        attachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        attachment.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        VkRenderingInfo rendering{VK_STRUCTURE_TYPE_RENDERING_INFO};
+        rendering.renderArea = {{0, 0}, size};
+        rendering.layerCount = 1;
+        rendering.colorAttachmentCount = 1;
+        rendering.pColorAttachments = &attachment;
+        vkCmdBeginRendering(cb, &rendering);
+        const VkViewport viewport{0.f, 0.f, static_cast<float>(size.width), static_cast<float>(size.height), 0.f, 1.f};
+        const VkRect2D scissor{{0, 0}, size};
+        vkCmdSetViewport(cb, 0, 1, &viewport);
+        vkCmdSetScissor(cb, 0, 1, &scissor);
+        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, blur_pipeline);
+        vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, blur_layout, 0, 1, &source, 0, nullptr);
+        const float push[8] = {step_u, step_v, 0.f, 0.f, tint[0], tint[1], tint[2], tint[3]};
+        vkCmdPushConstants(cb, blur_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, push);
+        vkCmdDraw(cb, 3, 1, 0, 0);
+        vkCmdEndRendering(cb);
+    }
+
+
+    void destroy_ui() {
+        if (ui_pipeline) vkDestroyPipeline(device, ui_pipeline, nullptr);
+        if (ui_layout) vkDestroyPipelineLayout(device, ui_layout, nullptr);
+        if (ui_pool) vkDestroyDescriptorPool(device, ui_pool, nullptr);
+        if (ui_set_layout) vkDestroyDescriptorSetLayout(device, ui_set_layout, nullptr);
+        ui_pipeline = VK_NULL_HANDLE;
+        ui_layout = VK_NULL_HANDLE;
+        ui_pool = VK_NULL_HANDLE;
+        ui_set_layout = VK_NULL_HANDLE;
+        ui_set = VK_NULL_HANDLE;
+        for (Texture& t : ui_textures) destroy_image(t.image, t.memory, t.view);
+        ui_textures.clear();
+        for (VkSampler& sampler : ui_samplers) {
+            if (sampler) vkDestroySampler(device, sampler, nullptr);
+            sampler = VK_NULL_HANDLE;
+        }
+    }
     void destroy_visual_map() {
         if (map_opaque_pipeline) vkDestroyPipeline(device, map_opaque_pipeline, nullptr);
         if (map_blend_pipeline) vkDestroyPipeline(device, map_blend_pipeline, nullptr);
@@ -676,13 +870,13 @@ struct VulkanRenderer::Impl {
     // With `cube`, each source is a vertical strip of six faces uploaded unchanged
     // as the six layers of a cube-compatible image; each layer gets its own mip
     // chain, so filtering never crosses face boundaries.
-    std::uint64_t upload_textures(std::span<const assets::SkateTexture> source, bool cube = false) {
+    std::uint64_t upload_textures(std::span<const assets::SkateTexture> source, bool cube = false, bool ui = false) {
         struct Pending { std::uint32_t slot, width, height, levels; VkDeviceSize offset; };
         constexpr VkDeviceSize batch_limit = 256ull << 20;
         std::uint64_t gpu_bytes = 0;
         std::array<std::uint8_t, 24> white;
         white.fill(255);
-        auto& target = cube ? cube_textures : textures;
+        auto& target = cube ? cube_textures : (ui ? ui_textures : textures);
         const std::uint32_t layers = cube ? 6u : 1u;
         target.resize(source.size() + 1);
 
@@ -938,12 +1132,80 @@ struct VulkanRenderer::Impl {
         // Far-facing hair first, then near-facing; no Z writes, SRCALPHA/
         // INVSRCALPHA RGB. Engine cull names differ from our CCW Vulkan frame.
         hair_back_faces=make_pipeline(map_vert_spv,map_frag_spv,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
-                                     false,false,map_layout,true,VK_CULL_MODE_FRONT_BIT,true);
+                                     false,false,map_layout,true,true,VK_CULL_MODE_FRONT_BIT,true);
         hair_front_faces=make_pipeline(map_vert_spv,map_frag_spv,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
-                                      false,false,map_layout,true,VK_CULL_MODE_BACK_BIT,true);
+                                      false,false,map_layout,true,true,VK_CULL_MODE_BACK_BIT,true);
         return stats;
     }
 
+    void upload_ui_textures(std::span<const assets::SkateTexture> source) {
+        vkDeviceWaitIdle(device);
+        destroy_ui();
+        const std::uint64_t image_count = source.size() + 1ull;
+        if (image_count > limits.maxPerStageDescriptorSampledImages || image_count > limits.maxDescriptorSetSampledImages)
+            throw std::runtime_error("Vulkan: too many APT textures for one descriptor array on this device");
+        for (const auto& texture : source) {
+            const std::uint64_t expected = std::uint64_t{texture.width} * texture.height * 4;
+            if (!texture.width || !texture.height || expected != texture.rgba.size())
+                throw std::runtime_error("Vulkan: invalid decoded APT texture '" + texture.name + "'");
+        }
+        upload_textures(source, false, true);
+
+        VkSamplerCreateInfo sampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+        sampler.magFilter = sampler.minFilter = VK_FILTER_LINEAR;
+        sampler.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+        sampler.addressModeU = sampler.addressModeV = sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        sampler.maxLod = VK_LOD_CLAMP_NONE;
+        check(vkCreateSampler(device, &sampler, nullptr, &ui_samplers[0]), "vkCreateSampler(APT clamp)");
+        sampler.addressModeU = sampler.addressModeV = sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+        check(vkCreateSampler(device, &sampler, nullptr, &ui_samplers[1]), "vkCreateSampler(APT wrap)");
+
+        const std::uint32_t count = static_cast<std::uint32_t>(ui_textures.size());
+        const VkDescriptorSetLayoutBinding bindings[] = {
+            {0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, count, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+            {1, VK_DESCRIPTOR_TYPE_SAMPLER, static_cast<std::uint32_t>(ui_samplers.size()), VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}};
+        VkDescriptorSetLayoutCreateInfo set_info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+        set_info.bindingCount = 2;
+        set_info.pBindings = bindings;
+        check(vkCreateDescriptorSetLayout(device, &set_info, nullptr, &ui_set_layout), "vkCreateDescriptorSetLayout(APT)");
+        const VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, count},
+                                               {VK_DESCRIPTOR_TYPE_SAMPLER, static_cast<std::uint32_t>(ui_samplers.size())}};
+        VkDescriptorPoolCreateInfo pool_info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+        pool_info.maxSets = 1;
+        pool_info.poolSizeCount = 2;
+        pool_info.pPoolSizes = sizes;
+        check(vkCreateDescriptorPool(device, &pool_info, nullptr, &ui_pool), "vkCreateDescriptorPool(APT)");
+        VkDescriptorSetAllocateInfo allocate{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        allocate.descriptorPool = ui_pool;
+        allocate.descriptorSetCount = 1;
+        allocate.pSetLayouts = &ui_set_layout;
+        check(vkAllocateDescriptorSets(device, &allocate, &ui_set), "vkAllocateDescriptorSets(APT)");
+        std::vector<VkDescriptorImageInfo> descriptor_images(count);
+        for (std::uint32_t i = 0; i < count; ++i)
+            descriptor_images[i] = {VK_NULL_HANDLE, ui_textures[i].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        std::array<VkDescriptorImageInfo, 2> descriptor_samplers{};
+        for (std::size_t i = 0; i < descriptor_samplers.size(); ++i) descriptor_samplers[i].sampler = ui_samplers[i];
+        const VkWriteDescriptorSet writes[] = {
+            {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, ui_set, 0, 0, count, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, descriptor_images.data(), nullptr, nullptr},
+            {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, ui_set, 1, 0, static_cast<std::uint32_t>(descriptor_samplers.size()), VK_DESCRIPTOR_TYPE_SAMPLER, descriptor_samplers.data(), nullptr, nullptr}};
+        vkUpdateDescriptorSets(device, 2, writes, 0, nullptr);
+
+        VkPushConstantRange range{VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(std::uint32_t)};
+        VkPipelineLayoutCreateInfo layout_info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+        layout_info.setLayoutCount = 1;
+        layout_info.pSetLayouts = &ui_set_layout;
+        layout_info.pushConstantRangeCount = 1;
+        layout_info.pPushConstantRanges = &range;
+        check(vkCreatePipelineLayout(device, &layout_info, nullptr, &ui_layout), "vkCreatePipelineLayout(APT)");
+        const VkVertexInputBindingDescription binding{0, sizeof(UiVertex), VK_VERTEX_INPUT_RATE_VERTEX};
+        const VkVertexInputAttributeDescription attributes[] = {
+            {0, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(UiVertex, position)},
+            {1, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(UiVertex, uv)},
+            {2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(UiVertex, colour)},
+            {3, 0, VK_FORMAT_R32_UINT, offsetof(UiVertex, texture)}};
+        ui_pipeline = make_pipeline(ui_vert_spv, ui_frag_spv, binding, attributes, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+                                    false, true, ui_layout, true, false);
+    }
     static void image_barrier(VkCommandBuffer cb, VkImage image, VkImageAspectFlags aspect,
                               VkPipelineStageFlags2 src_stage, VkAccessFlags2 src_access, VkImageLayout old_layout,
                               VkPipelineStageFlags2 dst_stage, VkAccessFlags2 dst_access, VkImageLayout new_layout) {
@@ -985,6 +1247,30 @@ struct VulkanRenderer::Impl {
                                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
         }
 
+        if (!p.ui.vertices.empty()) {
+            if (!ui_pipeline || !ui_set) throw std::runtime_error("Vulkan: APT UI textures are not uploaded");
+            Buffer& b = ui_vertices[frame];
+            const VkDeviceSize need = p.ui.vertices.size_bytes();
+            if (b.size < need) {
+                destroy(b);
+                b = make_buffer(std::max<VkDeviceSize>(need * 2, 64 * 1024), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+            }
+            void* mapped = nullptr;
+            check(vkMapMemory(device, b.memory, 0, need, 0, &mapped), "vkMapMemory(APT vertices)");
+            std::memcpy(mapped, p.ui.vertices.data(), static_cast<std::size_t>(need));
+            vkUnmapMemory(device, b.memory);
+            b.count = static_cast<std::uint32_t>(p.ui.vertices.size());
+            const std::size_t texture_count = ui_textures.size() - 1;
+            for (const UiVertex& v : p.ui.vertices)
+                if (v.texture != std::numeric_limits<std::uint32_t>::max() && v.texture >= texture_count)
+                    throw std::runtime_error("Vulkan: APT vertex texture index is out of range");
+            for (const UiBatch& batch : p.ui.batches)
+                if (batch.vertex_count % 3 || std::uint64_t{batch.first_vertex} + batch.vertex_count > p.ui.vertices.size())
+                    throw std::runtime_error("Vulkan: invalid APT UI triangle batch");
+        } else if (!p.ui.batches.empty()) {
+            throw std::runtime_error("Vulkan: APT UI batches supplied without vertices");
+        }
         if (!blend_triangles.empty() && p.show_map) {
             // This frame's fence has completed: its host-visible index buffer may be
             // rewritten without touching the other frame in flight.
@@ -1009,6 +1295,11 @@ struct VulkanRenderer::Impl {
                       VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, 0, VK_IMAGE_LAYOUT_UNDEFINED,
                       VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
                       VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        if (msaa_image)
+            image_barrier(cb, msaa_image, VK_IMAGE_ASPECT_COLOR_BIT,
+                          VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                          VK_IMAGE_LAYOUT_UNDEFINED, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                          VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
         image_barrier(cb, depth_image, VK_IMAGE_ASPECT_DEPTH_BIT,
                       VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
                       VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
@@ -1022,6 +1313,13 @@ struct VulkanRenderer::Impl {
         colour.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
         colour.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         colour.clearValue.color = {{p.clear_colour[0], p.clear_colour[1], p.clear_colour[2], 1.f}};
+        if (msaa_image) {
+            colour.imageView = msaa_view;
+            colour.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE; // only the resolved image is used after the pass
+            colour.resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
+            colour.resolveImageView = colour_view;
+            colour.resolveImageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        }
         VkRenderingAttachmentInfo depth{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
         depth.imageView = depth_view;
         depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
@@ -1204,7 +1502,72 @@ struct VulkanRenderer::Impl {
             vkCmdDraw(cb, static_cast<std::uint32_t>(p.debug_on_top.size()), 1,
                       static_cast<std::uint32_t>(p.debug_tested.size()), 0);
         }
-        vkCmdEndRendering(cb);
+        vkCmdEndRendering(cb); // scene (resolved into colour_image when multisampled)
+        if (p.screen_blur.enabled && (p.screen_blur.radius[0] >= 0.01f || p.screen_blur.radius[1] >= 0.01f)) {
+            // Retail sub_827D3740: copy the scene, hBlur into [1], vBlur back into the scene target,
+            // both passes multiplying by the tint. The UI then draws on top.
+            image_barrier(cb, colour_image, VK_IMAGE_ASPECT_COLOR_BIT,
+                          VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                          VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                          VK_ACCESS_2_TRANSFER_READ_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            image_barrier(cb, blur_images[0], VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
+                          VK_IMAGE_LAYOUT_UNDEFINED, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                          VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            VkImageCopy copy{};
+            copy.srcSubresource = copy.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            copy.extent = {internal.width, internal.height, 1};
+            vkCmdCopyImage(cb, colour_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, blur_images[0],
+                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+            image_barrier(cb, blur_images[0], VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                          VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                          VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            image_barrier(cb, blur_images[1], VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
+                          VK_IMAGE_LAYOUT_UNDEFINED, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                          VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            constexpr float tap = 0.0003125f; // blur_h/vBlurPS literal step per radius unit
+            blur_pass(cb, blur_sets[0], blur_views[1], internal, p.screen_blur.radius[0] * tap, 0.f, p.screen_blur.tint);
+            image_barrier(cb, blur_images[1], VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                          VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                          VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            image_barrier(cb, colour_image, VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                          VK_ACCESS_2_TRANSFER_READ_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                          VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                          VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            blur_pass(cb, blur_sets[1], colour_view, internal, 0.f, p.screen_blur.radius[1] * tap, p.screen_blur.tint);
+        }
+        if (!p.ui.vertices.empty()) {
+            // UI pass: single-sampled over the resolved (and possibly blurred) scene, no depth.
+            image_barrier(cb, colour_image, VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                          VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                          VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                          VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                          VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            VkRenderingAttachmentInfo ui_colour{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+            ui_colour.imageView = colour_view;
+            ui_colour.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            ui_colour.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+            ui_colour.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            VkRenderingInfo ui_rendering{VK_STRUCTURE_TYPE_RENDERING_INFO};
+            ui_rendering.renderArea = {{0, 0}, internal};
+            ui_rendering.layerCount = 1;
+            ui_rendering.colorAttachmentCount = 1;
+            ui_rendering.pColorAttachments = &ui_colour;
+            vkCmdBeginRendering(cb, &ui_rendering);
+            vkCmdSetViewport(cb, 0, 1, &viewport);
+            vkCmdSetScissor(cb, 0, 1, &scissor);
+            vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, ui_pipeline);
+            vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, ui_layout, 0, 1, &ui_set, 0, nullptr);
+            vkCmdSetDepthTestEnable(cb, VK_FALSE);
+            vkCmdBindVertexBuffers(cb, 0, 1, &ui_vertices[frame].buffer, &zero);
+            for (const UiBatch& batch : p.ui.batches) {
+                const std::uint32_t sampler_id = batch.wrapped ? 1u : 0u;
+                vkCmdPushConstants(cb, ui_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof sampler_id, &sampler_id);
+                vkCmdDraw(cb, batch.vertex_count, 1, batch.first_vertex, 0);
+            }
+            vkCmdEndRendering(cb);
+        }
 
         image_barrier(cb, colour_image, VK_IMAGE_ASPECT_COLOR_BIT,
                       VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
@@ -1300,9 +1663,11 @@ struct VulkanRenderer::Impl {
     ~Impl() {
         if (device) {
             vkDeviceWaitIdle(device);
+            destroy_ui();
             destroy_visual_map();
             for (std::uint32_t i = 0; i < frames_in_flight; ++i) {
                 if (debug_mapped[i]) vkUnmapMemory(device, debug_lines[i].memory);
+                destroy(ui_vertices[i]);
                 destroy(debug_lines[i]);
                 destroy(shadow_receivers[i]);
             }
@@ -1310,6 +1675,11 @@ struct VulkanRenderer::Impl {
             destroy(lines);
             destroy(readback);
             if (collision_pipeline) vkDestroyPipeline(device, collision_pipeline, nullptr);
+            if (blur_pipeline) vkDestroyPipeline(device, blur_pipeline, nullptr);
+            if (blur_layout) vkDestroyPipelineLayout(device, blur_layout, nullptr);
+            if (blur_pool) vkDestroyDescriptorPool(device, blur_pool, nullptr);
+            if (blur_set_layout) vkDestroyDescriptorSetLayout(device, blur_set_layout, nullptr);
+            if (blur_sampler) vkDestroySampler(device, blur_sampler, nullptr);
             if (lines_pipeline) vkDestroyPipeline(device, lines_pipeline, nullptr);
             if (board_shadow_pipeline) vkDestroyPipeline(device,board_shadow_pipeline,nullptr);
             if (layout) vkDestroyPipelineLayout(device, layout, nullptr);
@@ -1360,6 +1730,7 @@ bool VulkanRenderer::draw_frame(const FrameParams& p, Capture* capture) { return
 VisualMapStats VulkanRenderer::upload_visual_map(const VisualMapData& data, std::span<const assets::SkateTexture> textures) {
     return impl_->upload_visual_map(data, textures);
 }
+void VulkanRenderer::upload_ui_textures(std::span<const assets::SkateTexture> textures) { impl_->upload_ui_textures(textures); }
 bool VulkanRenderer::has_visual_map() const { return impl_->map_set != VK_NULL_HANDLE; }
 void VulkanRenderer::wait_idle() { vkDeviceWaitIdle(impl_->device); }
 const std::string& VulkanRenderer::device_name() const { return impl_->device_name; }
@@ -1378,5 +1749,6 @@ Rect VulkanRenderer::presented_rect() const {
 }
 std::uint64_t VulkanRenderer::validation_messages() const { return impl_->validation_count; }
 std::uint64_t VulkanRenderer::swapchain_recreations() const { return impl_->recreations; }
+std::uint32_t VulkanRenderer::msaa_samples() const { return static_cast<std::uint32_t>(impl_->samples); }
 
 } // namespace skate3::render

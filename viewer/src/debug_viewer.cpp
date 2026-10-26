@@ -56,6 +56,7 @@ Mat4 skater_view_projection(const Mat4& view_projection, const BodyTransform& bo
     model[15] = 1.f;
     return multiply(view_projection, model);
 }
+
 } // namespace
 
 struct DebugViewer::Impl {
@@ -78,6 +79,7 @@ struct DebugViewer::Impl {
     DebugDraw bodies_draw; // rebuilt every frame from the latest snapshot
     bool has_map = false;
     bool has_skater = false;
+    bool body_debug_visible = true;
     bool has_board = false;
     float base_speed = 10.f;
     std::uint64_t presented = 0, fps_frames = 0;
@@ -86,6 +88,9 @@ struct DebugViewer::Impl {
     int screenshot_index = 0, resize_step = 0;
     std::optional<std::filesystem::path> pending_screenshot;
     std::string status, snapshot_error;
+    std::vector<UiVertex> ui_vertices;
+    std::vector<UiBatch> ui_batches;
+    render::ScreenBlur screen_blur;
     std::optional<TransformSnapshot> snapshot;
     std::unordered_map<std::uint32_t, BodyShape> shapes;
     std::optional<std::uint32_t> follow_id, last_follow_id;
@@ -217,7 +222,8 @@ struct DebugViewer::Impl {
 
         window = std::make_unique<Win32Window>(widen(options.title), options.width, options.height);
         renderer = std::make_unique<VulkanRenderer>(window->native(), window->width(), window->height(),
-                                                    VulkanRenderer::Options{options.validation, options.vsync, options.resolution});
+                                                    VulkanRenderer::Options{options.validation, options.vsync, options.resolution,
+                                                                            options.msaa_samples});
         renderer->upload_collision(mesh.vertices);
         renderer->upload_lines(lines);
         if (skate || skater) {
@@ -255,7 +261,7 @@ struct DebugViewer::Impl {
             skate.reset();
             skater.reset();
         }
-        std::cout << "device=" << renderer->device_name() << " load_ms="
+        std::cout << "device=" << renderer->device_name() << " msaa=" << renderer->msaa_samples() << "x load_ms="
                   << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count()
                   << '\n';
         if (options.print_controls) print_controls();
@@ -471,17 +477,21 @@ struct DebugViewer::Impl {
             return true;
         }
         bodies_draw.clear();
-        if (snapshot)
+        if (snapshot && body_debug_visible)
             for (const auto& b : snapshot->bodies) {
                 const auto it = shapes.find(b.stable_id);
                 draw_body(bodies_draw, b, it != shapes.end() ? it->second : BodyShape{}, snapshot->conventions.quaternion_order);
             }
         // Merge host debug geometry and bodies into one list per depth mode.
-        std::vector<LineVertex> tested(debug.tested().begin(), debug.tested().end());
+        std::vector<LineVertex> tested;
+        if (body_debug_visible) tested.assign(debug.tested().begin(), debug.tested().end());
         tested.insert(tested.end(), bodies_draw.tested().begin(), bodies_draw.tested().end());
-        std::vector<LineVertex> on_top(debug.on_top().begin(), debug.on_top().end());
+        std::vector<LineVertex> on_top;
+        if (body_debug_visible) on_top.assign(debug.on_top().begin(), debug.on_top().end());
         on_top.insert(on_top.end(), bodies_draw.on_top().begin(), bodies_draw.on_top().end());
         params.debug_tested = tested;
+        params.ui = {ui_vertices, ui_batches};
+        params.screen_blur = screen_blur;
         params.debug_on_top = on_top;
         params.view_projection = camera.view_projection(static_cast<float>(internal.width) / static_cast<float>(internal.height));
         params.camera_position = camera.position;
@@ -624,6 +634,8 @@ bool DebugViewer::publish(const TransformSnapshot& s) {
 }
 const std::string& DebugViewer::last_snapshot_error() const { return impl_->snapshot_error; }
 void DebugViewer::set_body_shape(std::uint32_t id, BodyShape shape) { impl_->shapes[id] = std::move(shape); }
+void DebugViewer::set_body_debug_visible(bool visible) { impl_->body_debug_visible = visible; }
+void DebugViewer::set_gizmos_visible(bool visible) { impl_->params.show_gizmos = visible; }
 void DebugViewer::clear_bodies() {
     impl_->snapshot.reset();
     impl_->follow_id.reset();
@@ -645,6 +657,9 @@ const CollisionWorld& DebugViewer::collision() const { return *impl_->world; }
 bool DebugViewer::key_pressed(int vk) const { return impl_->window->key_pressed(vk); }
 bool DebugViewer::key_down(int vk) const { return impl_->window->key_down(vk); }
 void DebugViewer::set_status(std::string s) { impl_->status = std::move(s); }
+void DebugViewer::upload_ui_textures(std::span<const assets::SkateTexture> textures) { impl_->renderer->upload_ui_textures(textures); }
+void DebugViewer::set_screen_blur(const render::ScreenBlur& blur) { impl_->screen_blur = blur; }
+void DebugViewer::set_ui_frame(std::vector<UiVertex> vertices, std::vector<UiBatch> batches) { impl_->ui_vertices = std::move(vertices); impl_->ui_batches = std::move(batches); }
 std::optional<RayHit> DebugViewer::last_pick() const { return impl_->pick; }
 void DebugViewer::request_screenshot(std::filesystem::path p) { impl_->pending_screenshot = std::move(p); }
 void DebugViewer::request_close() { impl_->window->close(); }

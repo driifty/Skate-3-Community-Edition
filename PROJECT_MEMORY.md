@@ -160,3 +160,8 @@ See `research/SKATE2_REFERENCE.md` for the inspected source map and limitations.
   equation preservation does not establish pipeline parity: S3 color upload mapping,
   default SH, HOST tangent/UV bridge, disabled shadows and sampler/target state
   remain explicit. --approximate-character selects the old comparison path.
+
+- Drifty pause-menu/Challenge Map and scene MSAA are integrated. Deck/Skater
+  defaults4x MSAA; --no-aa disables it. Start/Tab opens the menu. UI/blur remain
+  single-sampled. tools/prepare_pause_menu.py builds ignored work/retail-ui from
+  owned BIG archives; frontend data and generated shaders must stay out of Git.

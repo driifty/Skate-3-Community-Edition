@@ -4,6 +4,7 @@
 #include "skate3/render/gizmos.hpp"
 #include "skate3/render/render_resolution.hpp"
 #include "skate3/render/visual_map.hpp"
+#include "skate3/render/ui.hpp"
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -26,6 +27,14 @@ enum class FilterKind : std::uint32_t { none, surface, group, mesh };
 // Visual map debug views. `lit` is a BASIC approximation (albedo x lightmap x exposure).
 enum class MapView : std::uint32_t { lit, albedo, lightmap, material, decal };
 inline constexpr std::uint32_t no_pick = 0xffffffffu;
+
+// Full-screen FE blur applied to the 3D scene before the UI (retail render manager
+// blur: radius in i_BlurRadius units, tint multiplied in by each of the two passes).
+struct ScreenBlur {
+    bool enabled = false;
+    float radius[2]{};
+    float tint[4]{1.f, 1.f, 1.f, 1.f};
+};
 
 struct FrameParams {
     Mat4 view_projection{};
@@ -59,6 +68,8 @@ struct FrameParams {
     std::array<float, 3> clear_colour{0.075f, 0.08f, 0.095f}; // diagnostic background, not the sky
     // Per-frame debug geometry (e.g. DebugDraw::tested()/on_top()); copied during draw_frame.
     std::span<const LineVertex> debug_tested, debug_on_top;
+    ScreenBlur screen_blur; // applied after the scene, before `ui`
+    UiFrame ui; // original APT frontend geometry, composited after the 3D scene
 };
 
 struct VisualMapStats {
@@ -79,6 +90,9 @@ public:
         bool validation = false; // VK_LAYER_KHRONOS_validation + debug messenger
         bool vsync = true;
         RenderResolution resolution{}; // default: parity 1280x720
+        // Scene MSAA sample count (1 = off). Clamped down to what the device supports;
+        // the FE blur and UI run single-sampled on the resolved image.
+        std::uint32_t msaa_samples = 1;
     };
     VulkanRenderer(NativeWindow, std::uint32_t width, std::uint32_t height, Options);
     ~VulkanRenderer();
@@ -91,6 +105,8 @@ public:
     // generated on the GPU with a box filter (approximation: original mips are
     // not in the .skate intermediate). Texture ids are one-based; slot 0 = white.
     VisualMapStats upload_visual_map(const VisualMapData&, std::span<const assets::SkateTexture>);
+    // Uploads decoded RX2 UI textures in the same order used by UiVertex::texture.
+    void upload_ui_textures(std::span<const assets::SkateTexture>);
     bool has_visual_map() const;
     // Marks the swapchain for recreation; zero size pauses drawing (minimised).
     void resize(std::uint32_t width, std::uint32_t height);
@@ -113,6 +129,7 @@ public:
     Rect presented_rect() const;
     std::uint64_t validation_messages() const; // warnings + errors reported by layers
     std::uint64_t swapchain_recreations() const;
+    std::uint32_t msaa_samples() const; // effective scene sample count
 
 private:
     struct Impl;

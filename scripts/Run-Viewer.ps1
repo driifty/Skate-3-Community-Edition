@@ -4,7 +4,8 @@ param(
     [Alias('Profile')][string]$BoardProfile,
     [uint64]$Frames=0,
     [switch]$Validation,
-    [switch]$PhysicalSkater
+    [switch]$PhysicalSkater,
+    [ValidateSet(0,1,2,4,8)][int]$Msaa=0
 )
 $ErrorActionPreference='Stop'
 $projectRoot=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
@@ -44,6 +45,7 @@ if($Mode -eq 'Deck'){
     if(-not(Test-Path -LiteralPath $deckProfile -PathType Leaf)){throw 'Board profile missing. Generate private/board.s3deck with skate3_board_profile, or pass -Profile for a deliberate free-deck test.'}
     $viewerArgs=@($deckProfile,$Map)
     if($PhysicalSkater){$viewerArgs+='--physical-skater'}
+    if($Msaa -gt 0){$viewerArgs+=@('--msaa',"$Msaa")}
 }
 elseif($PhysicalSkater){throw '-PhysicalSkater requires -Mode Deck'}
 # Uncapped render rate in every mode; the deck physics stays fixed-step.

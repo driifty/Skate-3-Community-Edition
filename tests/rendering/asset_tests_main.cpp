@@ -9,6 +9,7 @@ unsigned run_big_tests();
 unsigned run_vlt_tests();
 unsigned run_xenos_shader_tests();
 unsigned run_rx2_tests();
+unsigned run_crossbar_tests();
 
 int main() {
     try {
@@ -18,6 +19,7 @@ int main() {
         checks += run_vlt_tests();
         checks += run_xenos_shader_tests();
         checks += run_rx2_tests();
+        checks += run_crossbar_tests();
         std::printf("PASS %u asset loading checks\n", checks);
         return 0;
     } catch (const std::exception& e) {

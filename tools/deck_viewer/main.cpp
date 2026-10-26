@@ -12,6 +12,7 @@
 #include <Xinput.h>
 #include "host_controls.hpp"
 #include "presentation_pose.hpp"
+#include "../../viewer/examples/pause_menu_host.hpp"
 #include "skate3/gesture.hpp"
 #include "skate3/ollie_graph.hpp"
 #include "skate3/animation_pose.hpp"
@@ -115,11 +116,12 @@ void target_static_skater(DeckLab& lab) {
 int main(int argc, char** argv) {
     try {
         if (argc < 3) {
-            std::cerr << "Usage: skate3_deck_viewer PROFILE.s3deck MAP(.skate|.s3collision) [--physical-skater] [--no-vsync] [--frames N] [--screenshot PNG]\n";
+            std::cerr << "Usage: skate3_deck_viewer PROFILE.s3deck MAP(.skate|.s3collision) [--physical-skater] [--no-vsync] [--msaa 1|2|4|8] [--no-aa] [--no-menu] [--menu-open 0|1] [--frames N] [--screenshot PNG]\n";
             return 2;
         }
         const auto profile = read_deck_profile(argv[1]);
         viewer::DebugViewerOptions options;
+        options.msaa_samples = 4; // light scene anti-aliasing; --no-aa or --msaa 1 turns it off
         options.map = argv[2];
         options.board_body_id=profile.board?7u:1u;
         // This host publishes board parts only. Body2 is a wheel, not a
@@ -148,6 +150,7 @@ int main(int argc, char** argv) {
         std::filesystem::path joystick_dir = "../recomp build/data/installations/eca3010fa39e4723a617c970ef0e0190/assets/private/stock/data/joystick";
         std::uint32_t gesture_difficulty = 0;
         std::filesystem::path ollie_clips_path = "private/ollie.s3clips";
+        bool menu_enabled=true,open_menu=false;viewer::host::PauseMenuOptions menu_options;
         for (int i = 3; i < argc; ++i) {
             const std::string arg = argv[i];
             // Rendering only: physics stays on the profile's fixed timestep (accumulator below).
@@ -160,12 +163,14 @@ int main(int argc, char** argv) {
             if(arg=="--standard-camera"){options.low_camera=false;continue;}
             if(arg=="--low-camera"){options.low_camera=true;continue;}
             if (arg == "--no-vsync") { options.vsync = false; continue; }
+            if (arg == "--no-aa") { options.msaa_samples = 1; continue; }
             if (arg == "--no-board-model") { load_retail_board = false; continue; }
             if (arg == "--wire-volumes") { wire_volumes = true; continue; }
             if (arg == "--no-board-shadow") { options.board_shadow = false; continue; }
             if (arg == "--start-paused") { start_paused = true; continue; }
             if (arg == "--no-controller") { controller_enabled = false; continue; }
             if (arg == "--no-forward-arrow") { forward_arrow = false; continue; }
+            if (arg == "--no-menu") { menu_enabled = false; continue; }
             if (i + 1 >= argc) throw std::invalid_argument(arg + " needs a value");
             if(arg=="--skater-profile")skater_profile=argv[++i];
             else if(arg=="--skater-rig")skater_rig=argv[++i];
@@ -174,6 +179,8 @@ int main(int argc, char** argv) {
             else if(arg=="--joystick") joystick_dir=argv[++i];
             else if(arg=="--ollie-clips") ollie_clips_path=argv[++i];
             else if(arg=="--ollie-poses") ollie_pose_path=argv[++i];
+            else if(arg=="--menu-open") open_menu=std::string(argv[++i])!="0";
+            else if(arg=="--exe-image") menu_options.exe_image=argv[++i];
             else if(arg=="--ollie-test-ticks") ollie_test_ticks=std::stoull(argv[++i]);
             else if(arg=="--crouch-test-ticks") crouch_test_ticks=std::stoull(argv[++i]);
             else if(arg=="--ollie-trace") ollie_trace=true;
@@ -186,6 +193,7 @@ int main(int argc, char** argv) {
             else if(arg=="--steer-degrees") steer_degrees=std::stof(argv[++i]);
             else if(arg=="--inspection-height") inspection_height=std::stof(argv[++i]);
             else if (arg == "--frames") options.frames = std::stoull(argv[++i]);
+            else if (arg == "--msaa") options.msaa_samples = static_cast<std::uint32_t>(std::stoul(argv[++i]));
             else if (arg == "--screenshot") options.screenshot = argv[++i];
             else throw std::invalid_argument("unknown option " + arg);
         }
@@ -238,7 +246,18 @@ int main(int argc, char** argv) {
             std::cout<<"NATIVE_CHARACTER unavailable in this binary; regenerate src/generated/character_native.glsl and reconfigure CMake. Using approximate character shading.\n";
 #endif
         }
+        // HOST: retail pause frontend. Start opens it; while it is open the fixed-step
+        // physics simply is not advanced (same as the Space pause), nothing is changed.
+        std::unique_ptr<viewer::host::PauseMenuHost> menu;
+        if(menu_enabled) {
+            try { menu=viewer::host::PauseMenuHost::load(menu_options); }
+            catch(const std::exception& e) { std::cerr<<"Pause menu unavailable: "<<e.what()<<'\n'; }
+            if(!menu) std::cout<<"Pause menu disabled: work/retail-ui not found\n";
+            else if(open_menu) menu->toggle();
+        }
         viewer::DebugViewer viewer(options);
+        if(menu) menu->upload(viewer);
+        bool menu_overlays_hidden=false;
         const CollisionWorld& world = viewer.collision();
         const Vec3 spawn = world.asset().spawn;
         DeckLab lab(profile);
@@ -341,6 +360,8 @@ int main(int argc, char** argv) {
         std::cout<<"XInput: left stick steer | right stick flick-it gestures (shown in title) | hold A/X push | B brake | Back reset | Start pause | RB step | Y forward arrow (keyboard U)\n";
         // Flick-it recognition (82696030 path), sampled once per fixed tick.
         std::optional<GestureInput> gestures;
+        // Local fallback for machines without the Rust installation tree: the same owned PAT files under private/joystick.
+        if(!std::filesystem::exists(joystick_dir/"skater.pat")&&std::filesystem::exists("private/joystick/skater.pat"))joystick_dir="private/joystick";
         if(std::filesystem::exists(joystick_dir/"skater.pat")) {
             const auto load=[&](const char* name){std::ifstream in(joystick_dir/name,std::ios::binary);std::stringstream t;t<<in.rdbuf();return parse_gesture_patterns(t.str());};
             std::array<std::vector<std::vector<GesturePattern>>,2> files;
@@ -461,7 +482,8 @@ int main(int argc, char** argv) {
         auto previous = std::chrono::steady_clock::now();
         while (viewer.frame()) {
             const auto now = std::chrono::steady_clock::now();
-            accumulator += std::min(std::chrono::duration<double>(now - previous).count(), 0.25);
+            const double frame_seconds = std::min(std::chrono::duration<double>(now - previous).count(), 0.25);
+            accumulator += frame_seconds;
             previous = now;
             XINPUT_STATE pad_state{};
             int found_slot=-1;
@@ -479,6 +501,32 @@ int main(int argc, char** argv) {
                     (buttons&XINPUT_GAMEPAD_BACK)!=0,(buttons&XINPUT_GAMEPAD_RIGHT_SHOULDER)!=0,
                     (buttons&XINPUT_GAMEPAD_Y)!=0,pad_state.Gamepad.sThumbLY,pad_state.Gamepad.sThumbRX,pad_state.Gamepad.sThumbRY};
             }
+            bool menu_open=false;
+            if(menu) {
+                WORD menu_buttons=found_slot>=0?pad_state.Gamepad.wButtons:0;
+                // Keyboard stand-ins: Tab = Start, arrows = D-pad, Enter = A, Backspace = B.
+                if(viewer.key_down(VK_TAB))menu_buttons|=XINPUT_GAMEPAD_START;
+                if(menu->active()) {
+                    if(viewer.key_down(VK_UP))menu_buttons|=XINPUT_GAMEPAD_DPAD_UP;
+                    if(viewer.key_down(VK_DOWN))menu_buttons|=XINPUT_GAMEPAD_DPAD_DOWN;
+                    if(viewer.key_down(VK_LEFT))menu_buttons|=XINPUT_GAMEPAD_DPAD_LEFT;
+                    if(viewer.key_down(VK_RIGHT))menu_buttons|=XINPUT_GAMEPAD_DPAD_RIGHT;
+                    if(viewer.key_down(VK_RETURN))menu_buttons|=XINPUT_GAMEPAD_A;
+                    if(viewer.key_down(VK_BACK))menu_buttons|=XINPUT_GAMEPAD_B;
+                }
+                const bool was_open=menu->active();
+                menu->frame(viewer,menu_buttons,options.screenshot?1.0/60.0:frame_seconds);
+                // Start belongs to the menu; while it is (or just was) open the pad drives the FE only.
+                raw_pad.pause=false;
+                menu_open=was_open||menu->active();
+                if(menu_open)raw_pad={};
+                // Hide debug overlays under the menu; restore the viewer's own defaults when it closes.
+                if(menu->active()!=menu_overlays_hidden) {
+                    menu_overlays_hidden=menu->active();
+                    viewer.set_body_debug_visible(!menu_overlays_hidden);
+                    viewer.set_gizmos_visible(menu_overlays_hidden?false:options.show_reference_gizmos);
+                }
+            }
             const auto pad=viewer::host::decode(raw_pad,previous_pad,XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
             gesture_axes=pad.gesture_axes;
             { // HOST: right stick down deflection phases the crouch; after a full crouch the pose is held
@@ -488,26 +536,29 @@ int main(int argc, char** argv) {
                 crouch_amount=crouch_grace>0&&down<.95f?1.f:down;
             }
             previous_pad=raw_pad;
-            if (viewer.key_pressed(VK_SPACE)||pad.pause) paused = !paused;
-            if (viewer.key_pressed('H')) wire_volumes = !wire_volumes;
-            if (viewer.key_pressed('U')||pad.arrow) forward_arrow = !forward_arrow;
-            if (viewer.key_pressed('T')||pad.reset) { lab.restore_linear_drag();drop();air=Air::ground;ollie.reset();accumulator = 0.0; }
-            const float keyboard_push=float(viewer.key_down(VK_UP))-float(viewer.key_down(VK_DOWN));
-            const float keyboard_steer=float(viewer.key_down(VK_LEFT))-float(viewer.key_down(VK_RIGHT));
+            if (!menu_open) {
+                if (viewer.key_pressed(VK_SPACE)||pad.pause) paused = !paused;
+                if (viewer.key_pressed('H')) wire_volumes = !wire_volumes;
+                if (viewer.key_pressed('U')||pad.arrow) forward_arrow = !forward_arrow;
+                if (viewer.key_pressed('T')||pad.reset) { lab.restore_linear_drag();drop();air=Air::ground;ollie.reset();accumulator = 0.0; }
+            }
+            const float keyboard_push=menu_open?0.f:float(viewer.key_down(VK_UP))-float(viewer.key_down(VK_DOWN));
+            const float keyboard_steer=menu_open?0.f:float(viewer.key_down(VK_LEFT))-float(viewer.key_down(VK_RIGHT));
             const float push=pad.push!=0.f?pad.push:keyboard_push!=0.f?keyboard_push:automatic_push;
             const float steer=pad.steer!=0.f?pad.steer:keyboard_steer!=0.f?keyboard_steer:automatic_steer;
 
             int steps = 0;
-            if (paused) {
+            const bool held = paused || menu_open;
+            if (held) {
                 accumulator = 0.0;
-                if (viewer.key_pressed('N')||pad.step) { gesture_tick(); ollie_tick(); control_tick(push,steer,pad.brake); steps = 1; }
+                if (!menu_open && (viewer.key_pressed('N')||pad.step)) { gesture_tick(); ollie_tick(); control_tick(push,steer,pad.brake); steps = 1; }
             } else {
                 while (accumulator >= step && steps < 8) { gesture_tick(); ollie_tick(); control_tick(push,steer,pad.brake); accumulator -= step; ++steps; }
             }
 
             const auto& body = lab.body();
             if(reset_since_snapshot)capture_previous();
-            const float alpha=paused||!interpolate_poses?1.f:static_cast<float>(std::clamp(accumulator/step,0.0,1.0));
+            const float alpha=held||!interpolate_poses?1.f:static_cast<float>(std::clamp(accumulator/step,0.0,1.0));
             const auto deck_index=lab.full_board()?6u:0u;const auto& previous_deck=previous_board[deck_index];
             viewer.set_follow_speed(std::hypot(std::lerp(f(previous_deck[8]),f(body[8]),alpha),std::lerp(f(previous_deck[10]),f(body[10]),alpha)));
             TransformSnapshot snapshot;
@@ -518,7 +569,7 @@ int main(int argc, char** argv) {
             reset_since_snapshot=false;
 
             auto& draw = viewer.draw();
-            if(forward_arrow) {
+            if(forward_arrow&&!menu_open) {
                 const auto& deck=snapshot.bodies[deck_index];const Vec3 centre{deck.position[0],deck.position[1],deck.position[2]};
                 const auto basis=quaternion_to_basis(deck.rotation,QuaternionOrder::xyzw);
                 const Vec3 up=basis[1],forward=basis[2];
@@ -548,7 +599,7 @@ int main(int argc, char** argv) {
             std::snprintf(status, sizeof status, "tick %llu | bodies %zu | contacts %zu | y %.3f | vy %.3f%s",
                           static_cast<unsigned long long>(lab.ticks()), lab.bodies().size()+(physical_skater?26:0),lab.last_contacts().size(),
                           f(body[5]), f(body[9]), paused ? " | PAUSED" : "");
-            viewer.set_status(status);
+            viewer.set_status(menu&&menu->active()?std::string(menu->status()):std::string(status));
         }
         if(options.frames&&options.low_camera){const auto& b=lab.body();const auto delta=viewer.camera().position-Vec3{f(b[4]),f(b[5]),f(b[6])};
             const auto forward=normalize(Vec3{f(b[24]),0,f(b[26])});const auto side=Vec3{forward.z,0,-forward.x};

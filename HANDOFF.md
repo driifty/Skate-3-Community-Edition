@@ -3,7 +3,7 @@
 Format version: 1
 Updated: 2026-10-26
 Updated by: Codex
-Checkpoint: integrating Drifty menu/MSAA with preserved local renderer changes
+Checkpoint: Drifty menu/MSAA integrated and validated with local renderer fixes
 
 ## 1. Active task and user instructions
 
@@ -52,6 +52,13 @@ generate_character_shader.py and tests, rendering docs, memory and this handoff.
 No physics implementation edits. Git confirms native GLSL/data ignored.
 
 ## 3. Implemented state and evidence
+
+Menu/MSAA integration: preserved local work in5d137ff; merged Drifty playtest
+07756a5, which contains feature b5c41a0. Vulkan conflict resolved by retaining
+scene/MSAA selection plus hair culling/blending options. Scene defaults4x in
+Deck/Skater; UI/blur remain1x. Start/Tab opens the retail menu. --no-aa opts out.
+Added tools/prepare_pause_menu.py; prepared1212 original FE files (70MiB) under
+ignored work/retail-ui. No game data or generated shaders staged.
 
 Latest: HAIR_COVERAGE.md. Existing S3 recomp explicitly uses two opposite-cull
 hair color passes; independent S2 reference agrees but also has a depth-only
@@ -109,6 +116,15 @@ character-native-inputs.json. Default entry remains VIEW_SKATER.cmd.
 CMake reconfigure; a binary without native include reports approximation.
 
 ## 4. Validation and reproduction
+
+Integrated build: full MSVC Release build-vulkan-debug passes; CTest43/43 pass.
+Asset executable1472checks, including owned crossbar/Challenge Map flows.
+Deck menu-open captures with4x and --no-aa1x both run120frames with validation
+enabled and zero messages. Scripted demo A at frame100 opens Challenge Map,
+renders its authored map/glyphs and exits clean at220frames (demo validation
+layer not enabled). Menu still has documented host/progression/blur limitations.
+User authorized push to main and deletion of both source branches only after
+ancestry verification; inspect actual Git/remote state on continuation.
 
 Latest: full Release build of build-vulkan-debug passes; CTest43/43 pass.
 Rendering tests951checks; Python adapter2/2 includes hair tagging; six native

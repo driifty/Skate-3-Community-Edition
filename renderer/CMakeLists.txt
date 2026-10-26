@@ -19,7 +19,9 @@ target_link_libraries(skate3_render_scene PUBLIC skate3_core skate3_assets)
 set(SKATE3_SHADER_SOURCES
   shaders/collision.vert shaders/collision.frag
   shaders/lines.vert shaders/lines.frag
-  shaders/map.vert shaders/map.frag shaders/board_shadow.vert shaders/board_shadow.frag)
+  shaders/map.vert shaders/map.frag shaders/board_shadow.vert shaders/board_shadow.frag
+  shaders/ui.vert shaders/ui.frag
+  shaders/blur.vert shaders/blur.frag)
 set(SKATE3_SHADER_OUT "${CMAKE_CURRENT_BINARY_DIR}/shaders")
 set(SKATE3_SHADER_HEADERS)
 set(SKATE3_NATIVE_CHARACTER_INC "${CMAKE_CURRENT_SOURCE_DIR}/../src/generated/character_native.glsl")

@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -52,6 +53,7 @@ struct DebugViewerOptions {
     bool validation = false, vsync = true;
     int width = 1600, height = 900;
     render::RenderResolution resolution{};
+    std::uint32_t msaa_samples = 1; // scene MSAA (1 = off), clamped to the device
     render::ColourMode colour = render::ColourMode::shaded;
     render::WireMode wire = render::WireMode::off;
     render::MapView map_view = render::MapView::lit;
@@ -92,6 +94,8 @@ public:
     const std::string& last_snapshot_error() const;
     void set_body_shape(std::uint32_t stable_id, render::BodyShape);
     void clear_bodies();
+    void set_body_debug_visible(bool visible);
+    void set_gizmos_visible(bool visible);
 
     // Camera: follow a published body (orbit with right-drag, wheel = distance), or free-fly.
     void follow(std::optional<std::uint32_t> stable_id);
@@ -118,6 +122,11 @@ public:
 
     // Appended to the window title (e.g. "tick 1200 | paused").
     void set_status(std::string);
+
+    // Frontend integration: decoded original RX2 textures and authored APT batches.
+    void upload_ui_textures(std::span<const assets::SkateTexture>);
+    void set_ui_frame(std::vector<render::UiVertex>, std::vector<render::UiBatch>);
+    void set_screen_blur(const render::ScreenBlur&); // FE background blur under the UI
 
     // Last left-click collision hit (inspection raycast, one-sidedness ignored).
     std::optional<RayHit> last_pick() const;
