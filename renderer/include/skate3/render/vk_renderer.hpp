@@ -5,6 +5,7 @@
 #include "skate3/render/render_resolution.hpp"
 #include "skate3/render/visual_map.hpp"
 #include "skate3/render/ui.hpp"
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -36,6 +37,23 @@ struct ScreenBlur {
     float tint[4]{1.f, 1.f, 1.f, 1.f};
 };
 
+struct ShadowParams {
+    bool enabled = false;
+    std::array<Mat4, 3> caster_view_projection{};      // Vulkan transform per 512x512 atlas tile
+    std::array<std::array<float, 4>, 3> csm_row0{};    // CSM_Mat_Row0[0..2]
+    std::array<float, 4> csm_row1{}, csm_row2{};       // CSM_Mat_Row1 / CSM_Mat_Row2
+    std::array<float, 4> self_bias{}, blur_bias{};     // g_CSMSelfBias / g_CSMBlurBias
+    std::array<float, 4> weights_5{}, weights_3{};     // i_blurWeights for cascades 0 and 1
+};
+struct DeckOcclusionParams {
+    bool enabled = false;
+    // f_Deck_Matrix_row1..3 rebased to world space: board-space x, y, z = dot(row, (p, 1)).
+    std::array<std::array<float, 4>, 3> rows{};
+    std::array<float, 4> params{}, colour{};           // f_DeckAO_Params / f_DeckAO_Colour
+};
+
+struct BloomParams {bool enabled=false;bool native_output=false;bool colour_grade=false;float threshold{},saturation{},medium{},fine{};};
+
 struct FrameParams {
     Mat4 view_projection{};
     Vec3 camera_position{};
@@ -58,16 +76,20 @@ struct FrameParams {
     // board_vertices also covers the character (actor) ranges of the model:
     // draw them from the same dynamic stream with board_view_projection.
     bool board_stream_includes_actor = false;
-    // Approximate soft contact shadow on original collision receiver triangles.
-    // Presentation settings, not recovered Xbox lighting constants.
-    std::span<const Vec3> board_shadow_receiver;
-    Vec3 board_shadow_centre{}, board_shadow_right{}, board_shadow_forward{};
-    float board_shadow_width{}, board_shadow_length{}, board_shadow_strength=.5f;
+    // Skate 3 cascade shadow map (research/SHADOWS.md; fit_cascade_shadows in
+    // shadows.hpp). Casters are the dynamic board stream (board + actor ranges).
+    // Disabled: the atlas stays cleared, so every receiver is lit.
+    ShadowParams shadows;
+    std::array<float,4> view_light{}; // original g_ViewDotLight input
+    // postfx_deck_AO, the retail board shadow, applied to world (non-character) pixels.
+    DeckOcclusionParams deck_occlusion;
     MapView map_view = MapView::lit;
+    float world_exposure = 1.f; // explicit frame scale, independent of character baseline
     float exposure = 1.f;                              // basic-lit lightmap scale (approximation)
     std::array<float, 3> clear_colour{0.075f, 0.08f, 0.095f}; // diagnostic background, not the sky
     // Per-frame debug geometry (e.g. DebugDraw::tested()/on_top()); copied during draw_frame.
     std::span<const LineVertex> debug_tested, debug_on_top;
+    BloomParams bloom;
     ScreenBlur screen_blur; // applied after the scene, before `ui`
     UiFrame ui; // original APT frontend geometry, composited after the 3D scene
 };
@@ -105,6 +127,10 @@ public:
     // generated on the GPU with a box filter (approximation: original mips are
     // not in the .skate intermediate). Texture ids are one-based; slot 0 = white.
     VisualMapStats upload_visual_map(const VisualMapData&, std::span<const assets::SkateTexture>);
+    // The retail deck occlusion sprite (globaltextures.rx2 board_occlusion.Texture).
+    // Until set, a white texture is bound (no occlusion).
+    void set_board_occlusion_texture(const assets::SkateTexture&);
+    void set_colour_lut_texture(const assets::SkateTexture&);
     // Uploads decoded RX2 UI textures in the same order used by UiVertex::texture.
     void upload_ui_textures(std::span<const assets::SkateTexture>);
     bool has_visual_map() const;

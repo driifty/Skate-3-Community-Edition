@@ -13,6 +13,15 @@ import re
 import struct
 from PIL import Image
 
+# Per-frame shadow inputs (research/SHADOWS.md) come from map.frag's s3_frame
+# block, not the static bank. WorldShadow rows stay zero with the white
+# shadowWorld stand-in: the static world-shadow pass is not implemented (HOST).
+SHADOW_CONSTANTS = {
+    'CSM_Mat_Row0[0]': 's3_frame.csm_row0[0]', 'CSM_Mat_Row0[1]': 's3_frame.csm_row0[1]',
+    'CSM_Mat_Row0[2]': 's3_frame.csm_row0[2]', 'CSM_Mat_Row1': 's3_frame.csm_row1',
+    'CSM_Mat_Row2': 's3_frame.csm_row2', 'g_CSMSelfBias': 's3_frame.self_bias',
+    'WorldShadow_MatRow[0]': 'vec4(0)', 'WorldShadow_MatRow[1]': 'vec4(0)', 'WorldShadow_MatRow[2]': 'vec4(0)',
+}
 ROLES = {'i_diffuse': 0, 'i_normal': 1, 'i_specular': 2, 'i_alpha': 3, 'i_decal': 4, 'i_decal2': 5}
 HEADER = 32
 FOG = HEADER + 1024
@@ -71,14 +80,18 @@ def adapt(name, meta, source):
     for token in dict.fromkeys(re.findall(r'\bxe_texture\d+_\w+', body)):
         tf = int(re.match(r'xe_texture(\d+)_', token)[1])
         role = bindings[tf]
-        if role.startswith('shadow'):
-            aliases.append(f'#define {token} textures[0] // explicit unshadowed diagnostic input')
+        if role == 'shadowAtlasDepth':
+            aliases.append(f'#define {token} shadow_atlas_depth // per-frame CSM atlas (research/SHADOWS.md)')
+        elif role == 'shadowWorld':
+            aliases.append(f'#define {token} textures[0] // HOST: static world-shadow pass not implemented (white = lit)')
         elif role in ROLES:
             aliases.append(f'#define {token} textures[nonuniformEXT(s3_native_texture(profile, {ROLES[role]}))]')
         else:
             raise ValueError(f'{name}: unsupported texture role {role}')
     for token in dict.fromkeys(re.findall(r'\bxe_sampler\d+_\w+', body)):
-        aliases.append(f'#define {token} samplers[0]')
+        tf = int(re.match(r'xe_sampler(\d+)_', token)[1])
+        sampler = 'shadow_point_sampler' if bindings.get(tf, '').startswith('shadow') else 'samplers[0]'
+        aliases.append(f'#define {token} {sampler}')
     count = max(c['packed'] for c in meta['float_constants']) + 1
     setup = [f'vec4 s3_ps_{name}(uint profile, vec4 inputs[16]) {{', '    vec4 native_out;',
              f'    vec4 c[{count}];', '    uvec4 fetch[48]; uvec4 signs[2];',
@@ -87,18 +100,21 @@ def adapt(name, meta, source):
         expression = 's3_native_constant(profile, ' + str(c['guest']) + ')'
         if 'literal_words' in c:
             expression = 'uintBitsToFloat(uvec4(' + ','.join('0x'+w+'u' for w in c['literal_words']) + '))'
+        expression = SHADOW_CONSTANTS.get(c['name'], expression)
         setup.append(f'    c[{c["packed"]}]={expression};')
         if c['name'] == 'g_vViewPos':
             setup.append(f'    c[{c["packed"]}].xyz=pc.camera_position.xyz;')
         if c['name'] == 'g_charattributes[2]':
             setup.append(f'    c[{c["packed"]}].z*=uintBitsToFloat(pc.extra.y); // explicit viewer exposure multiplier')
     for tf, role in sorted(bindings.items()):
-        if role.startswith('shadow'):
-            texture = '0u'
+        if role == 'shadowAtlasDepth':
+            image = 'shadow_atlas_depth'
+        elif role.startswith('shadow'):
+            image = 'textures[nonuniformEXT(0u)]'
         else:
-            texture = f's3_native_texture(profile, {ROLES[role]})'
+            image = f'textures[nonuniformEXT(s3_native_texture(profile, {ROLES[role]}))]'
         index, component = divmod(tf * 6 + 2, 4)
-        setup += [f'    {{ ivec2 size=textureSize(sampler2D(textures[nonuniformEXT({texture})],samplers[0]),0);',
+        setup += [f'    {{ ivec2 size=textureSize(sampler2D({image},samplers[0]),0);',
                   f'      fetch[{index}][{component}]=uint(size.x-1)|(uint(size.y-1)<<13); }}']
     code = '\n'.join(aliases + setup) + body + '\n    return native_out;\n}\n'
     code += '\n'.join('#undef ' + x.split()[1] for x in aliases) + '\n'
@@ -147,7 +163,7 @@ def make_bank(material, data, meta, program_id):
         elif name.startswith('i_modulateColor'):
             rows = [material['instance_modulate_colors'][int(name.removeprefix('i_modulateColor'))-1]]
         elif name.startswith(('CSM_', 'WorldShadow_', 'g_CSM')):
-            rows = [[0,0,0,0] for _ in range(count)] # explicit shadows-disabled diagnostic inputs
+            rows = [[0,0,0,0] for _ in range(count)] # unused bank slots: s3_frame values replace them in GLSL
         else:
             raise ValueError('Unbound native float input '+name)
         if len(rows)!=count:
@@ -201,7 +217,7 @@ def main():
         for name,kind,image in entries:
             raw=name.encode();pixels=image.tobytes();out.write(struct.pack('<H',len(raw))+raw+struct.pack('<IIII',kind,image.width,image.height,len(pixels))+pixels)
     report={'schema':1,'source_inputs_sha256':hash_file(a.inputs),'programs':proof,'include_sha256':hash_file(a.include),'sidecar_sha256':hash_file(a.sidecar),
-            'adapter_gaps':['S3 recipe RGB recovered; same-name base/highlight upload mapping follows Skate 2 reference, S3 CPU writer pending','CAC decal producers not recovered','full-opacity instance input','authored-default SH; per-instance producer unverified','shadows disabled; no shadow textures','host tangent basis until native vertex layout recovered','host repeat/aniso sampler; native sampler and fetch state not verified','default character exposure; native per-frame tone-map writer pending']}
+            'adapter_gaps':['S3 recipe RGB recovered; same-name base/highlight upload mapping follows Skate 2 reference, S3 CPU writer pending','CAC decal producers not recovered','full-opacity instance input','authored-default SH; per-instance producer unverified','CSM atlas and rows per frame from the TU3 fitter; static world-shadow map not implemented (white, zero rows)','host tangent basis until native vertex layout recovered','host repeat/aniso sampler; native sampler and fetch state not verified','default character exposure; native per-frame tone-map writer pending']}
     a.sidecar.with_suffix('.json').write_text(json.dumps(report,indent=2)+'\n')
     print('NATIVE_CHARACTER',len(programs),'original pixel programs;',len(entries),'sidecar entries')
 

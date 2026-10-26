@@ -1,15 +1,15 @@
 #version 450
 #extension GL_EXT_nonuniform_qualifier : require
-#ifdef SKATE3_NATIVE_CHARACTER
+#if defined(SKATE3_NATIVE_CHARACTER) || defined(SKATE3_NATIVE_WORLD)
 #extension GL_EXT_spirv_intrinsics : require
 #extension GL_GOOGLE_include_directive : require
 #endif
-// BASIC APPROXIMATION, not Skate 3 shading: (albedo over-composited with the
+// Unsupported world families retain the diagnostic approximation: (albedo over-composited with the
 // embedded decal by decal alpha) x lightmap x exposure, in the textures' stored
 // (gamma) space, plus a partial family-13/16 glass response from the existing
-// retail reference (docs/rendering/GLASS.md). No normal/detail maps, direct
-// specular, macro overlay, fog or tone curve. Replaced once the original
-// Xenos shaders are translated (docs/rendering/SHADER_RECOVERY.md).
+// retail reference (docs/rendering/GLASS.md). Supported native world programs
+// instead execute the original translated normal/detail/specular/reflection ALU.
+// Full vertex/runtime input, sampler, target and fog parity remain incomplete.
 layout(set = 0, binding = 0) uniform texture2D textures[];
 // Three uvec4 per material: [albedo, lightmap, alpha mode, cutoff bits],
 // [decal, normal, specular, flags], [family, environment cube, reserved, reserved].
@@ -17,6 +17,25 @@ layout(set = 0, binding = 1, std430) readonly buffer Materials { uvec4 materials
 // 0 repeat trilinear aniso (base/decal/specular), 1 lightmap clamp bilinear mip 0, 2 environment cube.
 layout(set = 0, binding = 2) uniform sampler samplers[3];
 layout(set = 0, binding = 3) uniform textureCube environment_maps[]; // [0] = white
+// Skate 3 dynamic shadows and deck occlusion (research/SHADOWS.md).
+layout(set = 0, binding = 4) uniform texture2D shadow_atlas_depth;   // shadowAtlasDepth: 1536x512 D24 cascade atlas
+layout(set = 0, binding = 5) uniform texture2D shadow_atlas_blurred; // shadowAtlasBlurred: k_16_16 (depth, coverage)
+layout(set = 0, binding = 6) uniform sampler shadow_point_sampler;   // point, clamp (INFERRED; D3D default filter)
+layout(set = 0, binding = 7) uniform sampler shadow_border_sampler;  // linear, transparent-black border (INFERRED)
+layout(set = 0, binding = 8) uniform texture2D board_occlusion;      // globaltextures.rx2 board_occlusion.Texture
+layout(set = 0, binding = 9) uniform sampler board_sampler;          // bilinear clamp (INFERRED)
+layout(set = 0, binding = 10, std140) uniform ShadowFrame {
+    vec4 csm_row0[3];   // CSM_Mat_Row0[0..2]: cascade-0 x row, cascade 1/2 (scale.xy, offset.xy)
+    vec4 csm_row1;      // CSM_Mat_Row1: cascade-0 y row
+    vec4 csm_row2;      // CSM_Mat_Row2: height-ramp depth row
+    vec4 self_bias;     // g_CSMSelfBias (characters)
+    vec4 blur_bias;     // g_CSMBlurBias (environment)
+    vec4 deck_row[3];   // f_Deck_Matrix_row1..3, rebased to world space (HOST)
+    vec4 deck_params;   // f_DeckAO_Params
+    vec4 deck_colour;   // f_DeckAO_Colour
+    uvec4 flags;        // x shadows, y deck occlusion
+    vec4 view_light; // g_ViewDotLight
+} s3_frame;
 
 layout(push_constant) uniform Push {
     mat4 view_projection;
@@ -54,7 +73,7 @@ float strip(uint id, int i) {
     return uintBitsToFloat(packUnorm4x8(texelFetch(sampler2D(textures[nonuniformEXT(id)], samplers[0]), ivec2(i, 0), 0)));
 }
 vec4 strip4(uint id, int i) { return vec4(strip(id, i), strip(id, i + 1), strip(id, i + 2), strip(id, i + 3)); }
-#ifdef SKATE3_NATIVE_CHARACTER
+#if defined(SKATE3_NATIVE_CHARACTER) || defined(SKATE3_NATIVE_WORLD)
 uint s3_native_word(uint id,int index){return packUnorm4x8(texelFetch(sampler2D(textures[nonuniformEXT(id)],samplers[0]),ivec2(index,0),0));}
 uint s3_native_texture(uint id,int role){uint local=s3_native_word(id,role);return local==0u?0u:id-s3_native_word(id,6)+local;}
 vec4 s3_native_constant(uint id,int guest){return strip4(id,32+4*guest);}
@@ -66,8 +85,47 @@ vec4 s3_native_constant(uint id,int guest){return strip4(id,32+4*guest);}
 #define SPIRV_CROSS_LOOP
 #define SPIRV_CROSS_FLATTEN
 #define SPIRV_CROSS_UNROLL
+#ifdef SKATE3_NATIVE_CHARACTER
 #include "character_native.glsl"
 #endif
+#endif
+#ifdef SKATE3_NATIVE_WORLD
+#define s3_world_grad(image,p,dx,dy) textureGrad(image,vec2((p).x,1.0-(p).y),vec2((dx).x,-(dx).y),vec2((dy).x,-(dy).y))
+#define s3_world_lod(image,p,lod) textureLod(image,vec2((p).x,1.0-(p).y),lod)
+#define s3_world_atlas_grad(image,p,dx,dy) textureGrad(image,(p).xy,dx,dy)
+#define s3_world_atlas_lod(image,p,lod) textureLod(image,(p).xy,lod)
+#define s3_world_cube_grad(image,p,dx,dy) textureGrad(image,p,dx,dy)
+#define s3_world_cube_lod(image,p,lod) textureLod(image,p,lod)
+uint s3_world_word(uint profile,uint material,int word){uint index=(material-1u)*48u+uint(word);return packUnorm4x8(texelFetch(sampler2D(textures[nonuniformEXT(profile)],samplers[0]),ivec2(index%256u,index/256u),0));}
+vec4 s3_world_four(uint profile,uint material,int word){return uintBitsToFloat(uvec4(s3_world_word(profile,material,word),s3_world_word(profile,material,word+1),s3_world_word(profile,material,word+2),s3_world_word(profile,material,word+3)));}
+#include "world_native.glsl"
+#endif
+// World receiver: the shadow term of defaultenvironment_defaultPS, ucode 10..22
+// (finest covering cascade by max(|x|,|y|) < 0.99), 28-33 and 51-54
+// (s = saturate(1 - coverage + [blurred depth >= saturate(d - g_CSMBlurBias.x)])).
+float s3_environment_csm(vec3 p) {
+    const vec4 P = vec4(p, 1.0);
+    const float x0 = dot(s3_frame.csm_row0[0], P), y0 = dot(s3_frame.csm_row1, P), d = dot(s3_frame.csm_row2, P);
+    const vec2 c1 = vec2(x0, y0) * s3_frame.csm_row0[1].xy + s3_frame.csm_row0[1].zw;
+    const vec2 c2 = vec2(x0, y0) * s3_frame.csm_row0[2].xy + s3_frame.csm_row0[2].zw;
+    vec2 tc = vec2(-1.0);
+    if (max(abs(c2.x), abs(c2.y)) - 0.99 < 0.0) tc = vec2(c2.x * (1.0 / 6.0) + (5.0 / 6.0), c2.y * -0.5 + 0.5);
+    if (max(abs(c1.x), abs(c1.y)) - 0.99 < 0.0) tc = vec2(c1.x * (1.0 / 6.0) + 0.5, c1.y * -0.5 + 0.5);
+    if (max(abs(x0), abs(y0)) - 0.99 < 0.0) tc = vec2(x0 * (1.0 / 6.0) + (1.0 / 6.0), y0 * -0.5 + 0.5);
+    const vec2 blurred = textureLod(sampler2D(shadow_atlas_blurred, shadow_border_sampler), tc, 0.0).xy;
+    const float infront = blurred.x >= clamp(d - s3_frame.blur_bias.x, 0.0, 1.0) ? 1.0 : 0.0;
+    return clamp(1.0 - blurred.y + infront, 0.0, 1.0);
+}
+// postfx_deck_AO: saturate(board(uv) + |h| * params.z + colour.w); uv from the
+// board-space x/z, h = board-space y. The stencil mask of characters is the
+// caller's world-only condition.
+vec3 s3_deck_occlusion(vec3 p) {
+    const vec4 P = vec4(p, 1.0);
+    const vec3 local = vec3(dot(s3_frame.deck_row[0], P), dot(s3_frame.deck_row[1], P), dot(s3_frame.deck_row[2], P));
+    const vec2 tc = vec2(local.x, local.z) * s3_frame.deck_params.xy + 0.5;
+    const vec3 board = textureLod(sampler2D(board_occlusion, board_sampler), tc, 0.0).xyz;
+    return clamp(board + abs(local.y) * s3_frame.deck_params.z + s3_frame.deck_colour.w, 0.0, 1.0);
+}
 // The game's scene tone chain applied after exposure to every lit material
 // (reference recomp scene_common.hlsli ToneOut, ported from the retail pixel
 // shaders): input is post-exposure linear (squared-space) light.
@@ -78,7 +136,7 @@ vec3 tone_out(vec3 xe) {
 }
 
 void main() {
-#ifdef SKATE3_NATIVE_CHARACTER
+#if defined(SKATE3_NATIVE_CHARACTER) || defined(SKATE3_NATIVE_WORLD)
     // The translated programs declare SampleMask. Initialize it on every path,
     // including world and approximate materials which never call those programs.
     gl_SampleMask[0] = -1;
@@ -87,6 +145,10 @@ void main() {
     uvec4 m2 = materials[3u * material + 1u];
     uvec4 m3 = materials[3u * material + 2u];
     bool native_character=false;
+    bool native_world=false;
+#ifdef SKATE3_NATIVE_WORLD
+    native_world=(m2.w&64u)!=0u&&m3.w!=0u;
+#endif
 #ifdef SKATE3_NATIVE_CHARACTER
     native_character=(m2.w & FLAG_DYNAMIC_LIT)!=0u&&m3.w!=0u;
 #endif
@@ -130,6 +192,10 @@ void main() {
 
     float exposure = uintBitsToFloat(pc.extra.y);
     if (m.y == 0u) lightmap = vec3(1.0 / max(exposure, 1e-3)); // no lightmap: show albedo as-is
+    const bool world_receiver = (m2.w & FLAG_DYNAMIC_LIT) == 0u;
+    // defaultenvironment_defaultPS ucode 62-64: lightmap^2 = min(lightmap^2, s + (0.05, 0.09, 0.13)).
+    if (world_receiver && m.y != 0u && s3_frame.flags.x != 0u)
+        lightmap = sqrt(min(lightmap * lightmap, vec3(s3_environment_csm(world_position)) + vec3(0.05, 0.09, 0.13)));
     bool has_decal = m2.x != 0u;
     // RECOVERED from the original decalenvironment_defaultPS (translated disassembly):
     // base = lerp(diffuse.rgb^2, decal.rgb^2, decal.a), i.e. the blend happens in
@@ -139,6 +205,20 @@ void main() {
     vec3 lit = base * lightmap * exposure;
     bool character = false;
     float native_alpha=1.0;
+#ifdef SKATE3_NATIVE_WORLD
+    if(native_world){
+        vec4 inputs[16];for(int i=0;i<16;++i)inputs[i]=vec4(0);
+        inputs[0]=vec4(uv.x,1.0-uv.y,lightmap_uv.x,1.0-lightmap_uv.y);
+        inputs[1]=vec4(native_n,uintBitsToFloat(s3_world_word(m3.w,material,20)));
+        inputs[2]=vec4(native_t,uintBitsToFloat(s3_world_word(m3.w,material,22)));
+        inputs[3]=vec4(native_b,uintBitsToFloat(s3_world_word(m3.w,material,21)));
+        inputs[4]=vec4(world_position,uintBitsToFloat(s3_world_word(m3.w,material,23)));inputs[5]=vec4(0,0,0,1);inputs[6]=vec4(0,0,0,1);
+        if((m2.w&2u)!=0u)inputs[5]=vec4(decal_uv.x,1.0-decal_uv.y,0,0);
+        if((m2.w&128u)!=0u)inputs[1]=vec4(world_position,0);
+        if((m2.w&256u)!=0u){inputs[1]=vec4(0,0,0,1);inputs[2]=inputs[0];} // treeanimate o2 at explicit frozen animation time0
+        vec4 result=s3_native_world(m3.w,material,inputs);lit=result.rgb;native_alpha=result.a;character=true;
+    }else
+#endif
 #ifdef SKATE3_NATIVE_CHARACTER
     if(native_character){
         vec4 inputs[16];for(int i=0;i<16;++i)inputs[i]=vec4(0);
@@ -241,7 +321,8 @@ void main() {
         // World (lightmapped, non-glass): feed the stand-in's result to the game's tone
         // chain in squared space. The exact per-family world constants are not ported,
         // so the input scale is approximate; characters already feed it directly.
-        colour = (character || glass || (m2.w & FLAG_DYNAMIC_LIT) != 0u) ? lit : tone_out(lit * lit);
+        colour = (character || glass || (m2.w & FLAG_DYNAMIC_LIT) != 0u) ? lit : tone_out(lit * lit * uintBitsToFloat(pc.extra.z));
     }
+    if (world_receiver && (m2.w&128u)==0u && s3_frame.flags.y != 0u && pc.mode.x == VIEW_LIT) colour *= s3_deck_occlusion(world_position);
     out_colour = vec4(min(colour, vec3(1.0)), alpha);
 }

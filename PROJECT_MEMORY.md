@@ -148,7 +148,7 @@ See `research/SKATE2_REFERENCE.md` for the inspected source map and limitations.
   Native diffuse now stays original: recipe base/highlight floats are separate
   inputs, not an RGBA8 bake before shader squaring. S3 v6 records/IDs are verified;
   upload mapping follows the Skate 2 reference pending S3 CPU writer recovery.
-  Live exposure/world SH probes/shadows remain missing; do not mistake authored
+  Live exposure/world SH probes remain unresolved; current shadows are in research/SHADOWS.md; do not mistake authored
   default g_charattributes exposure for the original runtime value. See
   docs/rendering/CHARACTER_INPUTS.md. Hair uses UV1 for alpha and UV0 for diffuse/normal;
   preserve both signed streams. Old installed GLBs omit TEXCOORD_1: use glb_to_skater's explicit
@@ -158,10 +158,30 @@ See `research/SKATE2_REFERENCE.md` for the inspected source map and limitations.
   See docs/rendering/NATIVE_CHARACTER.md. Private generated include
   and S3MATX input bank must stay ignored and be regenerated together. Native
   equation preservation does not establish pipeline parity: S3 color upload mapping,
-  default SH, HOST tangent/UV bridge, disabled shadows and sampler/target state
+  default SH, incomplete native vertex/skin bridge, shadow state and sampler/target state
   remain explicit. --approximate-character selects the old comparison path.
 
 - Drifty pause-menu/Challenge Map and scene MSAA are integrated. Deck/Skater
   defaults4x MSAA; --no-aa disables it. Start/Tab opens the menu. UI/blur remain
   single-sampled. tools/prepare_pause_menu.py builds ignored work/retail-ui from
   owned BIG archives; frontend data and generated shaders must stay out of Git.
+
+- Character V5 bundles preserve original RX2 full-float tangent/binormal streams; never overwrite them with UV/SNORM reconstruction. See docs/rendering/CHARACTER_FRAMES.md. Debug inspection camera is independent of the gameplay shadow camera; Drifty owns current physics work.
+
+- World shader equations and inputs: docs/rendering/WORLD_MATERIALS.md. Owned
+  material effect/m_params select nine original programs; no guessed specular
+  knobs. Generated world_native.glsl stays ignored. Converted frames contain B,
+  not T; reconstruct the correct world frame. Native ALU uses original UVs and
+  fetch wrappers account for converted texture-row flips (runtime atlases do not).
+  Foliage30/255 is a PROVISIONAL Skate 2 reference state, not recovered TU3;
+  --legacy-foliage restores the package cutoff and --legacy-world compares the
+  old world path. Drifty owns physics; keep that work separate.
+
+- Sky/postFX: docs/rendering/SKY_POSTFX.md. Preserve the recovered final scene
+  multiplier1.41 (postfx_fast_uberPS bits3FB47AE1); material native PS outputs
+  need that step. Sky geometry/panorama/sun are owned assets, regenerated with
+  tools/prepare_retail_sky.py. Native trees need authored g_ViewDotLight, not
+  generic foliage lighting. World baseline2.5 is fixed reference/authored max,
+  not live exposure. Default LUT selection remains unresolved: requested
+  cc_financial.rgb absent; cc_petes.rgb stays opt-in --shipped-colour-cube.
+  Bloom runs before UI/FE blur, with original threshold/intensity inputs.

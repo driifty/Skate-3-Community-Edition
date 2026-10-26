@@ -1,6 +1,7 @@
 #include "skate3/assets/rx2_ui_textures.hpp"
 #include "skate3/assets/rx2_world.hpp"
 #include <algorithm>
+#include <bit>
 #include <array>
 #include <limits>
 #include <stdexcept>
@@ -8,8 +9,9 @@
 namespace skate3::assets {
 namespace {
 std::size_t tiled_offset(std::uint32_t x,std::uint32_t y,std::uint32_t width,std::uint32_t bpp) {
-    if(bpp!=16) throw std::runtime_error("RX2 UI: unsupported tiled block size");
-    const std::uint32_t aw=(width+31u)&~31u, log=4;
+    // XGAddress2DTiledOffset in bytes; `bpp` = bytes per element (texel or DXT block).
+    if(bpp!=2&&bpp!=4&&bpp!=8&&bpp!=16) throw std::runtime_error("RX2 UI: unsupported tiled block size");
+    const std::uint32_t aw=(width+31u)&~31u, log=static_cast<std::uint32_t>(std::countr_zero(bpp));
     const std::uint32_t group=((x>>5)+(y>>5)*(aw>>5))<<(log+7);
     const std::uint32_t intra=((x&7u)+((y&6u)<<2))<<log;
     const std::uint32_t tiled=group+((intra&~0x0fu)<<1)+(intra&0x0fu)+((y&8u)<<(3+log))+((y&1u)<<4);
@@ -67,5 +69,29 @@ std::vector<SkateTexture> decode_rx2_ui_textures(std::span<const std::uint8_t> b
         out.push_back(std::move(t));
     }
     return out;
+}
+std::optional<SkateTexture> decode_rx2_rgb565_texture(std::span<const std::uint8_t> bytes,std::string_view name) {
+    const auto arena=parse_rx2(bytes,std::string(name));
+    for(const auto& src:arena.textures) {
+        if(src.name!=name) continue;
+        if(src.format!=4) throw std::runtime_error("RX2: expected Xenos k_5_6_5 texture: "+src.name);
+        if(!src.width||!src.height||src.width>8192||src.height>8192) throw std::runtime_error("RX2: invalid dimensions: "+src.name);
+        const std::uint32_t pitch=std::max(src.width,((src.fetch[0]>>22)&0x1ffu)*32u);
+        if(src.data_offset>bytes.size() || src.data_size>bytes.size()-static_cast<std::size_t>(src.data_offset)) throw std::runtime_error("RX2: texture payload outside RX2: "+src.name);
+        const auto payload=bytes.subspan(static_cast<std::size_t>(src.data_offset),src.data_size);
+        SkateTexture t; t.name=src.name; t.width=src.width; t.height=src.height;
+        t.rgba.resize(std::size_t(t.width)*t.height*4);
+        for(std::uint32_t y=0;y<t.height;y++) for(std::uint32_t x=0;x<t.width;x++) {
+            const auto off=src.tiled?tiled_offset(x,y,src.width,2):(std::size_t(y)*pitch+x)*2;
+            if(off+2>payload.size()) throw std::runtime_error("RX2: top mip truncated: "+src.name);
+            std::uint8_t b0=payload[off],b1=payload[off+1];
+            if(src.endian==1) std::swap(b0,b1); // 8in16, then little-endian as in the DXT path
+            const unsigned v=b0|(unsigned(b1)<<8);
+            auto* d=t.rgba.data()+(std::size_t(y)*t.width+x)*4;
+            d[0]=expand5((v>>11)&31); d[1]=expand6((v>>5)&63); d[2]=expand5(v&31); d[3]=255;
+        }
+        return t;
+    }
+    return std::nullopt;
 }
 } // namespace skate3::assets

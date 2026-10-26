@@ -45,7 +45,16 @@ struct DebugViewerOptions {
     std::array<render::Mat4, 7> board_inverse_rest{};
     std::array<render::Mat4, 2> board_truck_frames{};
     float board_truck_rest_height{};
+    // Retail board shadow (postfx_deck_AO) and dynamic CSM shadows (research/SHADOWS.md).
+    // Their inputs come from the user's disc data: the folder holding db.big and
+    // miscboot.big. Without it both stay off and the reason is printed.
     bool board_shadow = true;
+    bool dynamic_shadows = true;
+    std::optional<std::filesystem::path> game_big_dir;
+    bool bloom=true,colour_grade=true,reference_world_exposure=true,shipped_cube_candidate=false;
+    bool native_world=true; // original supported world PS programs
+    bool reference_foliage=true; // Skate 2 coverage state, S3 raster state pending
+    std::string shadow_location = "university"; // render_locations collection for the sun
     std::uint32_t skater_body_id = 2;
     std::uint32_t board_body_id = 1;
     float skater_scale = 1.f;
@@ -115,7 +124,7 @@ public:
     const CollisionWorld& collision() const;
 
     // Host input. Viewer-reserved keys: WASD QE Shift Ctrl, 1-6, Z C G X R B O M V I P L,
-    // [ ] J F1 F2 F, Esc, mouse. Free for the host: Space, N, T, Y, U, H, K, 7-9, 0,
+    // [ ] J K F1 F2 F, Esc, mouse. Free for the host: Space, N, T, Y, U, H, 7-9, 0,
     // F3-F12, arrows, Enter, Tab, and letters not listed above.
     bool key_pressed(int virtual_key) const; // went down this frame
     bool key_down(int virtual_key) const;

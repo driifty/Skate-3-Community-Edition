@@ -1,0 +1,110 @@
+# Sky, final output, exposure and bloom
+
+2026-10-26. C++ renderer only; Drifty physics work untouched.
+
+## Evidence and implementation
+
+RECOVERED: original owned sky mesh/panorama/sun gradient, exported under
+installed assets/private/native-skies. tools/prepare_retail_sky.py packs the
+230 vertices and380 triangles into private/retail-sky/University.s3skater,
+retaining mesh/index order and texels. Source V/texture-row flips are accounted
+for by the existing native resource bridge. Repro output is byte-identical:
+SHA2561d3c00351345e6a29b1d170dd3054c4d4cf8c9b4d918a0a8cba58550ba2ad8cb.
+
+Original sky_defaultPS executes, including HDR sun-gradient lookup and original
+literal/tone math. Camera-relative dome uses horizontal camera translation and
+owned anchor165; reverse-Z far placement follows the Rust reference (HOST).
+Sky material has2 parameter rows; its PS reads the first. One-dimensional sun
+lookup uses width-only fetch size and clamp sampling. No generated sky ALU is
+published: world_native.glsl now contains12 original PS programs with exact
+reverse resource-substitution checks. It and its proof JSON stay ignored.
+
+RECOVERED: Xbox postfx_fast_uberPS instruction4 uses c254.x=bits3FB47AE1,
+1.4099999666. That final scene multiplier was missing. The new final pass
+applies scene*1.41 + bloom before frontend blur/UI. The decoded colour-cube
+lookup follows the original GRB / inverted-R,31/32 + half-texel coordinates.
+This avoids an arbitrary scene saturation multiplier.
+
+EXPOSURE POLICY (REFERENCE, not recovered adaptive output): world exposure is
+separate from character's existing exposure baseline. It starts at2.5, read
+from rendering/auto_exposure fieldA3BC00DBC916B065 (authored maximum, also the
+existing Rust reference startup). The original live adaptation/meter is not
+implemented. --legacy-exposure restores the prior world default1; bracket keys
+remain an explicit user exposure override. Character material scale is not
+multiplied by the world baseline again; final scene output applies to all.
+
+## Bloom
+
+Owned post_fx/bloom data supplies threshold.4, saturation offset0, medium.1 and
+fine.5 (fields1C226B5FDD1A430D,9EF7C9EADE67E97C,F3DCD6B381BCE484,
+88EBAC70289B826D). Original bloom_dof_tap4_minusthresholdPS squares four scene
+samples, thresholds/scales their average, then applies saturation. Native
+combine3PS combines two visible bloom levels. Its coarse third level belongs
+to exposure; no unsupported coarse glow is added.
+
+renderer/shaders/bloom.frag transcribes that extraction/combine and reuses the
+Skate2 reference nine-fetch/seventeen-tap Gaussian(sigma3, truncated weights not
+renormalized). Quarter/sixteenth targets and native-style horizontal/vertical
+passes feed the final composite. This is an INFERRED/reference render graph,
+not complete TU3 pass-state/arithmetic verification. Exact Xenos sampling phase,
+native target dimensions, radial blur, lens ghosts and frame matrix remain open.
+Current target sizes scale with internal render resolution (HOST policy).
+
+Four small targets have explicit write/read transitions and are recreated on
+resize. Composition runs after MSAA resolve and before FE blur/UI. --no-bloom
+keeps final1.41 while excluding bloom from the result. Bloom resources remain
+valid in that comparison mode. No fake sun flare or bloom painted into textures.
+
+## Colour LUT selection
+
+The location/database requests colour_cube/default = cc_financial.rgb, which
+is not shipped in the owned BIGs inspected. Default grading therefore reports
+COLOUR_GRADE off. miscboot.big contains one cube:data/colourcubes/cc_petes.rgb.
+It is available ONLY via --shipped-colour-cube; its runtime selection is INFERRED,
+not established by its presence or appearance. --no-grade disables lookup.
+
+Cube decoding ports the existing Skate2 tiled32^3 RGB address formula; every
+source address is checked for a complete32768-texel permutation. A1024x32 2D
+layout implements trilinear3D sampling without changing game RGB values.
+Native selection, upload channel/tiling parity and real tint enable remain
+unverified. The optional candidate visibly warms the scene and is not silently
+substituted for the missing legacy filename. Do not call saturation matched.
+
+## Foliage inputs
+
+Original tree_defaultPS and treeanimate_defaultPS now execute. Authored
+rendering/default direction(0.5,0,-.879,0), response(.5,.2,0,0), minimum.4 and
+backlit.02 come from D900AEF7EA4D75A2,222CBA2D46EA6839,0279CCE002B46BC4,
+9CDB53D164E5DA30. g_ViewDotLight producer follows the existing Skate2 formula
+with those actual S3 values (upload mapping/camera-axis convention INFERRED).
+This replaces the generic foliage lighting that washed out at higher exposure.
+Animated noise is sampled at base UV, the original o2 at explicit frozen time0;
+wind/vertex displacement remains unimplemented. Raster cutoff30/255 remains
+provisional reference state (WORLD_MATERIALS.md). Native material count is now
+7289/8547 including the sky;1258 retain diagnostic shading.
+
+## Reproduction and checks
+
+Python here: sibling Rust target/package-venv/Scripts/python.exe, always -B.
+
+```text
+python -B tools/prepare_retail_sky.py OWNED/native-skies/University.json private/retail-sky/University.s3skater
+python -B tools/generate_world_shader.py OWNED_SHADER_MATH_BUNDLE src/generated/world_native.glsl
+cmake --build build-vulkan-debug --config Release
+ctest --test-dir build-vulkan-debug -C Release --output-on-failure
+```
+
+Converter refuses overwriting and requires a private/ output. Current bundle
+is already prepared. VIEW_MAP.cmd/VIEW_SKATER.cmd use build-vulkan-debug Release.
+Default capture: private/sky-post-default.png. Optional LUT candidate:
+sky-tree-light-final.png / sky-bloom-cube-candidate.png. Earlier captures
+sky-exposure-first/sky-exposure-bound/bloom-first document intermediate states;
+do not use them as final validation.
+
+Full MSVC Release build passed. CTest43/43, rendering991 checks. Twelve original
+PS equation roundtrips exact. Default5-frame capture,15-frame4xMSAA/menu capture
+and76-frame resize/minimise/restore(5 swapchain recreations): clean shutdown,
+zero Vulkan validation messages. Private sky packing reproducibility verified.
+Exact RPCS3 camera match, Xbox hardware verification, live exposure, colour-LUT
+selection, fog and full bloom/native sampler state remain open. Base-media/
+TU3 signature warning in PARITY_STATUS.md remains unresolved.

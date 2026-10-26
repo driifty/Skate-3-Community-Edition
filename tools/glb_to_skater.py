@@ -6,7 +6,8 @@ By default this makes a complete static CAS preview, including its board
 (S3SKTR01). --skinned-character instead writes S3SKTR04: only the character
 (no Retail_Skate* board parts) at its bind pose, plus the skin joints (name,
 parent) and per-vertex up to four joint indices and normalized weights, so a
-host can pose it. Requires Pillow for embedded GLB images.
+host can pose it. --native-frames writes S3SKTR05 with original RX2 tangent/
+binormal streams instead of a reconstructed frame. Requires Pillow for GLB images.
 """
 from __future__ import annotations
 
@@ -61,6 +62,10 @@ def transform_normal(m, n):
     return x/length, y/length, z/length
 
 
+def transform_direction(m, v):
+    return tuple(sum(m[c*4+r]*v[c] for c in range(3)) for r in range(3))
+
+
 def secondary_uvs(primary, secondary, native, indices, material):
     """Preserve authored UV1; verify RX2 vertex correspondence before recovery."""
     if secondary is None and native is not None and 'uvs2' in native:
@@ -94,9 +99,12 @@ def main():
                         help='owned cas_db model root with per-slot folders, for UV1 omitted by older GLBs')
     parser.add_argument('--rx2-parser-dir', type=pathlib.Path,
                         help='read-only existing parser directory containing rx2_skeleton.py')
+    parser.add_argument('--native-frames',action='store_true',help='S3SKTR05: original RX2 tangent/binormal streams, full float precision')
     args = parser.parse_args()
     if bool(args.rx2_model_root) != bool(args.rx2_parser_dir):
         parser.error('--rx2-model-root and --rx2-parser-dir must be supplied together')
+    if args.native_frames and not (args.skinned_character and args.rx2_model_root):
+        parser.error('--native-frames requires --skinned-character and explicit RX2 inputs')
     native_models = {}
     if args.rx2_parser_dir:
         sys.path.insert(0,str(args.rx2_parser_dir.resolve()))
@@ -233,7 +241,7 @@ def main():
                 material_name = doc.get('materials', [])[primitive['material']].get('name', '') if 'material' in primitive else ''
                 local_indices = [row[0] for row in accessor(primitive['indices'])[0]] if 'indices' in primitive else list(range(len(pos)))
                 native = None
-                if secondary is None and args.rx2_model_root and material_name.startswith('Retail_'):
+                if (secondary is None or args.native_frames) and args.rx2_model_root and material_name.startswith('Retail_'):
                     slot = material_name.removeprefix('Retail_')
                     if slot not in native_models:
                         sources = list((args.rx2_model_root/slot).glob('*.rx2'))
@@ -245,6 +253,11 @@ def main():
                         native_models[slot] = meshes[0]
                     native = native_models[slot]
                 secondary = secondary_uvs(uv, secondary, native, local_indices, material_name)
+                if args.native_frames:
+                    if native is None or len(native.get('tangents',[]))!=len(pos) or len(native.get('binormals',[]))!=len(pos):
+                        raise ValueError('Missing authored frame '+material_name)
+                    if list(local_indices)!=list(native['indices']) or [struct.pack('<2f',*v) for v in uv]!=[struct.pack('<2f',*v) for v in native['uvs']]:
+                        raise ValueError('Authored frame source topology/UV mismatch '+material_name)
                 if skin:
                     if "JOINTS_0" not in attrs or "WEIGHTS_0" not in attrs:
                         raise SystemExit("skinned primitive is missing JOINTS_0 or WEIGHTS_0")
@@ -258,6 +271,7 @@ def main():
                     if skin:
                         wp = [0.0, 0.0, 0.0]
                         wn = [0.0, 0.0, 0.0]
+                        wt = [0.0]*3; wb = [0.0]*3
                         total = 0.0
                         for joint_index, weight in zip(joints[i], weights[i]):
                             weight = max(0.0, float(weight))
@@ -268,14 +282,22 @@ def main():
                             matrix = joint_world[joint_index]
                             point = transform_point(matrix, p)
                             normal = transform_normal(matrix, n)
+                            if args.native_frames:
+                                tangent = transform_direction(matrix,native['tangents'][i])
+                                binormal = transform_direction(matrix,native['binormals'][i])
                             for axis in range(3):
                                 wp[axis] += point[axis] * weight
                                 wn[axis] += normal[axis] * weight
+                                if args.native_frames:
+                                    wt[axis] += tangent[axis]*weight
+                                    wb[axis] += binormal[axis]*weight
                             total += weight
                         if total <= 1.0e-8:
                             raise SystemExit("skinned vertex has no nonzero weights")
                         wp = tuple(value / total for value in wp)
                         wn = transform_normal(identity, wn)
+                        if args.native_frames:
+                            wt = tuple(x/total for x in wt); wb = tuple(x/total for x in wb)
                     else:
                         wp = transform_point(world, p)
                         wn = transform_normal(world, n)
@@ -289,14 +311,18 @@ def main():
                         wp = (c * wp[0] + s * wp[2], wp[1] + args.skater_offset_y,
                               -s * wp[0] + c * wp[2])
                         wn = (c * wn[0] + s * wn[2], wn[1], -s * wn[0] + c * wn[2])
+                        if args.native_frames:
+                            wt = (c*wt[0]+s*wt[2],wt[1],-s*wt[0]+c*wt[2])
+                            wb = (c*wb[0]+s*wb[2],wb[1],-s*wb[0]+c*wb[2])
                     v[0:3] = wp
-                    v[3:6] = wn
+                    v[3:6] = wt if args.native_frames else wn
                     v[6:8] = t
                     # Reuse the existing 56-byte vertex's lightmap_uv storage:
                     # for character meshes it is the signed secondary UV stream.
                     v[8:10] = secondary[i]
                     v[10] = mat
                     v[11:13] = (0.0, 0.0)
+                    if args.native_frames: v[11:14] = wb
                     vertices.append(v)
                     if args.skinned_character:
                         pairs = [(int(j), max(0.0, float(w))) for j, w in zip(joints[i], weights[i])]
@@ -322,10 +348,11 @@ def main():
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("wb") as out:
-        magic = b"S3SKTR04" if args.skinned_character else b"S3SKTR01"
+        magic = b'S3SKTR05' if args.native_frames else b"S3SKTR04" if args.skinned_character else b"S3SKTR01"
         out.write(struct.pack("<8sIIII", magic, len(vertices), len(indices), len(materials), len(textures)))
         for v in vertices:
-            out.write(struct.pack("<10fI2f4b", *v[:10], int(v[10]), *v[11:13], 0, 0, 0, 0))
+            if args.native_frames: out.write(struct.pack('<10fI3f',*v[:10],int(v[10]),*v[11:14]))
+            else: out.write(struct.pack("<10fI2f4b", *v[:10], int(v[10]), *v[11:13], 0, 0, 0, 0))
         out.write(struct.pack(f"<{len(indices)}I", *indices))
         for name, albedo, alpha, cutoff in materials:
             raw = name.encode("utf-8")

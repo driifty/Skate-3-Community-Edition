@@ -5,6 +5,7 @@
 #include <numeric>
 #include <stdexcept>
 #include <cmath>
+#include <cstring>
 
 namespace skate3::render {
 
@@ -29,10 +30,13 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
         if (m.retail->shader.starts_with("environment.decal")) v.flags |= visual_material_flags::decal_shader;
         if (m.retail->render_flags & 4u) v.flags |= visual_material_flags::two_sided;
         v.family = m.retail->family;
+        // REFERENCE state: Skate 2 simple_materials.wgsl foliage_colour; S3 native state pending.
+        if(v.family==9u||v.family==10u)v.alpha_cutoff=30.f/255.f;
+        if(m.native_world_params){v.reserved[1]=m.native_world_params;v.flags|=visual_material_flags::native_world;if(v.family==40u)v.flags|=128u;if(v.family==9u||v.family==10u)v.flags|=256u;}
         if (v.family == 0 && m.retail->shader == "environment.transparent") v.family = 16;
         // Only complete height = 6 x width strips become cubes; a legacy single
         // face is never repeated into a fake cube. Shared cubes are bound once.
-        if (const auto* e = m.retail->binding("environment"); v.family == 13 && e && e->texture &&
+        if (const auto* e = m.retail->binding("environment"); (v.family == 13 || v.family == 5 || v.family == 6) && e && e->texture &&
                                                                e->texture <= map.textures.size()) {
             const auto& t = map.textures[e->texture - 1];
             if (t.width && t.height == t.width * 6) {
@@ -70,6 +74,7 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
             material.reserved[0] = source.params ? texture_base + source.params : 0; // character parameter strip
             material.reserved[1] = source.native_params ? texture_base + source.native_params : 0;
             if (source.dynamic_lit) material.flags |= visual_material_flags::dynamic_lit;
+            if (source.native_frame) material.flags |= visual_material_flags::native_frame;
             if (source.hair_passes) {
                 material.flags |= visual_material_flags::hair_passes;
                 material.alpha_mode = 2;
@@ -143,15 +148,19 @@ std::vector<assets::SkateVertex> skin_character_vertices(const assets::SkaterMod
             const auto& m = joints[model.skin->joints[i][k]];
             const auto a = transform(m, {v.position[0], v.position[1], v.position[2], 1.f});
             const auto b = transform(m, {v.normal[0], v.normal[1], v.normal[2], 0.f});
-            const auto d = transform(m, {v.tangent_frame[0] / 127.f, v.tangent_frame[1] / 127.f, v.tangent_frame[2] / 127.f, 0.f});
+            float bz=0.f;
+            if(model.native_frames)std::memcpy(&bz,v.tangent_frame,sizeof bz);
+            const auto d = model.native_frames ? transform(m,{v.decal_uv[0],v.decal_uv[1],bz,0.f}) :
+                transform(m, {v.tangent_frame[0] / 127.f, v.tangent_frame[1] / 127.f, v.tangent_frame[2] / 127.f, 0.f});
             for (unsigned c = 0; c < 3; ++c) { p[c] += w * a[c]; n[c] += w * b[c]; tg[c] += w * d[c]; }
         }
         const float length = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
         const float tlength = std::sqrt(tg[0] * tg[0] + tg[1] * tg[1] + tg[2] * tg[2]);
         for (unsigned c = 0; c < 3; ++c) {
-            v.position[c] = p[c]; v.normal[c] = length > 0.f ? n[c] / length : v.normal[c];
-            if (tlength > 0.f) v.tangent_frame[c] = static_cast<std::int8_t>(std::lround(tg[c] / tlength * 127.f));
+            v.position[c] = p[c]; v.normal[c] = model.native_frames ? n[c] : length > 0.f ? n[c] / length : v.normal[c];
+            if (!model.native_frames && tlength > 0.f) v.tangent_frame[c] = static_cast<std::int8_t>(std::lround(tg[c] / tlength * 127.f));
         }
+        if(model.native_frames){v.decal_uv[0]=tg[0];v.decal_uv[1]=tg[1];std::memcpy(v.tangent_frame,&tg[2],sizeof(float));}
     }
     return result;
 }

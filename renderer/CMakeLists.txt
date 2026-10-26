@@ -12,16 +12,18 @@ add_library(skate3_render_scene STATIC
   src/render_resolution.cpp
   src/visual_map.cpp
   src/debug_draw.cpp
-  src/snapshot.cpp)
+  src/snapshot.cpp
+  src/shadows.cpp)
 target_include_directories(skate3_render_scene PUBLIC include)
 target_link_libraries(skate3_render_scene PUBLIC skate3_core skate3_assets)
 
 set(SKATE3_SHADER_SOURCES
   shaders/collision.vert shaders/collision.frag
   shaders/lines.vert shaders/lines.frag
-  shaders/map.vert shaders/map.frag shaders/board_shadow.vert shaders/board_shadow.frag
+  shaders/map.vert shaders/map.frag
+  shaders/shadow_caster.vert shaders/shadow_quad.vert shaders/shadow_alias.frag shaders/shadow_post.frag
   shaders/ui.vert shaders/ui.frag
-  shaders/blur.vert shaders/blur.frag)
+  shaders/blur.vert shaders/blur.frag shaders/bloom.frag)
 set(SKATE3_SHADER_OUT "${CMAKE_CURRENT_BINARY_DIR}/shaders")
 set(SKATE3_SHADER_HEADERS)
 set(SKATE3_NATIVE_CHARACTER_INC "${CMAKE_CURRENT_SOURCE_DIR}/../src/generated/character_native.glsl")
@@ -31,6 +33,21 @@ if(EXISTS "${SKATE3_NATIVE_CHARACTER_INC}")
   set(SKATE3_NATIVE_CHARACTER_DEPENDENCY "${SKATE3_NATIVE_CHARACTER_INC}")
 else()
   message(STATUS "Native character equations unavailable: generate private character_native.glsl with tools/generate_character_shader.py")
+endif()
+# Translated TU3 shadow blur/convert programs (tools/generate_shadow_shader.py, private).
+set(SKATE3_NATIVE_SHADOW_INC "${CMAKE_CURRENT_SOURCE_DIR}/../src/generated/shadow_native.glsl")
+if(EXISTS "${SKATE3_NATIVE_SHADOW_INC}")
+  list(APPEND SKATE3_NATIVE_CHARACTER_FLAGS -DSKATE3_NATIVE_SHADOW=1 -I "${CMAKE_CURRENT_SOURCE_DIR}/../src/generated")
+  list(APPEND SKATE3_NATIVE_CHARACTER_DEPENDENCY "${SKATE3_NATIVE_SHADOW_INC}")
+else()
+  message(STATUS "Native shadow blur unavailable: generate private shadow_native.glsl with tools/generate_shadow_shader.py")
+endif()
+set(SKATE3_NATIVE_WORLD_INC "${CMAKE_CURRENT_SOURCE_DIR}/../src/generated/world_native.glsl")
+if(EXISTS "${SKATE3_NATIVE_WORLD_INC}")
+  list(APPEND SKATE3_NATIVE_CHARACTER_FLAGS -DSKATE3_NATIVE_WORLD=1 -I "${CMAKE_CURRENT_SOURCE_DIR}/../src/generated")
+  list(APPEND SKATE3_NATIVE_CHARACTER_DEPENDENCY "${SKATE3_NATIVE_WORLD_INC}")
+else()
+  message(STATUS "Native world equations unavailable: generate private world_native.glsl with tools/generate_world_shader.py")
 endif()
 foreach(shader IN LISTS SKATE3_SHADER_SOURCES)
   get_filename_component(name "${shader}" NAME)
@@ -52,6 +69,16 @@ if(EXISTS "${SKATE3_NATIVE_CHARACTER_INC}")
   target_compile_definitions(skate3_renderer PUBLIC SKATE3_HAS_NATIVE_CHARACTER=1)
 else()
   target_compile_definitions(skate3_renderer PUBLIC SKATE3_HAS_NATIVE_CHARACTER=0)
+endif()
+if(EXISTS "${SKATE3_NATIVE_SHADOW_INC}")
+  target_compile_definitions(skate3_renderer PUBLIC SKATE3_HAS_NATIVE_SHADOW=1)
+else()
+  target_compile_definitions(skate3_renderer PUBLIC SKATE3_HAS_NATIVE_SHADOW=0)
+endif()
+if(EXISTS "${SKATE3_NATIVE_WORLD_INC}")
+  target_compile_definitions(skate3_renderer PUBLIC SKATE3_HAS_NATIVE_WORLD=1)
+else()
+  target_compile_definitions(skate3_renderer PUBLIC SKATE3_HAS_NATIVE_WORLD=0)
 endif()
 add_dependencies(skate3_renderer skate3_renderer_shaders)
 target_include_directories(skate3_renderer PRIVATE "${SKATE3_SHADER_OUT}")

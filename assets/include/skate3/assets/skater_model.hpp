@@ -16,6 +16,7 @@ struct SkaterMaterial {
     std::uint32_t native_params{}; // explicit native PS input bank; source textures addressed from its header
     bool dynamic_lit = false;
     bool hair_passes = false; // original hair coverage: back-facing then front-facing blend
+    bool native_frame = false;
 };
 
 // Local renderer bundle produced from owned assets/GLB. It preserves geometry,
@@ -23,6 +24,10 @@ struct SkaterMaterial {
 // V3 adds retail bone bind frames and explicit pose settings. V4 is a character
 // only bundle at its bind pose with skin joints and up to four weights per vertex.
 struct SkaterModel {
+    // S3SKTR05 keeps the 56-byte wire vertex: normal stores authored T,
+    // decal_uv stores B.xy, final four bytes store full-float B.z (not SNORM).
+    // N is cross(T,B) as in the original VS. Legacy map/board layouts unchanged.
+    bool native_frames = false;
     struct BoardRig {
         std::array<std::array<float, 16>, 7> bind;
         std::array<float, 4> settings; // tilt scalar/max/wobble, displacement max
@@ -54,7 +59,8 @@ SkaterModel load_skater_model(const std::filesystem::path&);
 struct MaterialMap { std::string material; std::uint32_t kind{}; SkateTexture texture; };
 std::vector<MaterialMap> load_material_maps(const std::filesystem::path&);
 // Appends matching maps to the model's textures, marks every material
-// dynamically lit and computes per-vertex tangents (UV-derived, int8 frame).
+// dynamically lit. Legacy bundles receive UV-derived int8 tangents; V5 keeps
+// its original full-float tangent/binormal streams.
 void attach_material_maps(SkaterModel&, const std::vector<MaterialMap>&);
 
 } // namespace skate3::assets

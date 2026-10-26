@@ -135,6 +135,7 @@ int main(int argc, char** argv) {
         std::filesystem::path ollie_pose_path="private/ollie.s3pose";
         float push_acceleration=1.5f, automatic_push=0.f, automatic_steer=0.f;
         float inspection_height=.35f;
+        float inspection_scale=1.f; // diagnostic camera distance only; physics and shadow framing unchanged
         float steer_degrees=profile.board?profile.board->truck_twist_angle_degrees:0.f;
         bool start_paused=false;
         bool interpolate_poses=true;
@@ -160,6 +161,12 @@ int main(int argc, char** argv) {
             if(arg=="--no-character"){draw_character=false;continue;}
             if(arg=="--raw-poses"){interpolate_poses=false;continue;}
             if(arg=="--approximate-character"){native_character=false;continue;}
+            if(arg=="--no-bloom"){options.bloom=false;continue;}
+            if(arg=="--shipped-colour-cube"){options.shipped_cube_candidate=true;continue;}
+            if(arg=="--no-grade"){options.colour_grade=false;continue;}
+            if(arg=="--legacy-exposure"){options.reference_world_exposure=false;continue;}
+            if(arg=="--legacy-world"){options.native_world=false;continue;}
+            if(arg=="--legacy-foliage"){options.reference_foliage=false;continue;}
             if(arg=="--standard-camera"){options.low_camera=false;continue;}
             if(arg=="--low-camera"){options.low_camera=true;continue;}
             if (arg == "--no-vsync") { options.vsync = false; continue; }
@@ -167,6 +174,7 @@ int main(int argc, char** argv) {
             if (arg == "--no-board-model") { load_retail_board = false; continue; }
             if (arg == "--wire-volumes") { wire_volumes = true; continue; }
             if (arg == "--no-board-shadow") { options.board_shadow = false; continue; }
+            if (arg == "--no-dynamic-shadows") { options.dynamic_shadows = false; continue; }
             if (arg == "--start-paused") { start_paused = true; continue; }
             if (arg == "--no-controller") { controller_enabled = false; continue; }
             if (arg == "--no-forward-arrow") { forward_arrow = false; continue; }
@@ -176,6 +184,8 @@ int main(int argc, char** argv) {
             else if(arg=="--skater-rig")skater_rig=argv[++i];
             else if(arg=="--skater-parents")skater_parents=argv[++i];
             else if(arg=="--board-model") { board_model=argv[++i]; explicit_board_model=true; }
+            else if(arg=="--render-location") options.shadow_location=argv[++i];
+            else if(arg=="--game-data") options.game_big_dir=argv[++i];
             else if(arg=="--joystick") joystick_dir=argv[++i];
             else if(arg=="--ollie-clips") ollie_clips_path=argv[++i];
             else if(arg=="--ollie-poses") ollie_pose_path=argv[++i];
@@ -192,12 +202,16 @@ int main(int argc, char** argv) {
             else if(arg=="--push-acceleration") push_acceleration=std::stof(argv[++i]);
             else if(arg=="--steer-degrees") steer_degrees=std::stof(argv[++i]);
             else if(arg=="--inspection-height") inspection_height=std::stof(argv[++i]);
+            else if(arg=="--inspection-scale") {inspection_scale=std::stof(argv[++i]);if(!std::isfinite(inspection_scale)||inspection_scale<=0.f)throw std::invalid_argument("inspection scale must be finite and positive");}
             else if (arg == "--frames") options.frames = std::stoull(argv[++i]);
             else if (arg == "--msaa") options.msaa_samples = static_cast<std::uint32_t>(std::stoul(argv[++i]));
             else if (arg == "--screenshot") options.screenshot = argv[++i];
             else throw std::invalid_argument("unknown option " + arg);
         }
         if (options.screenshot && !options.frames) options.frames = 240;
+        // Retail shadow inputs (db.big, miscboot.big): the sibling owned data folder by default.
+        if (!options.game_big_dir && std::filesystem::exists("../skate 3 data/game/data/big/db.big"))
+            options.game_big_dir = "../skate 3 data/game/data/big";
         if(!std::isfinite(push_acceleration)||push_acceleration<0.f||!std::isfinite(steer_degrees)||steer_degrees<0.f||
            !std::isfinite(automatic_push)||std::abs(automatic_push)>1.f||!std::isfinite(automatic_steer)||std::abs(automatic_steer)>1.f||!std::isfinite(inspection_height))
             throw std::invalid_argument("Invalid explicit host test control input");
@@ -241,7 +255,7 @@ int main(int argc, char** argv) {
         if(native_character&&options.articulated_board_model&&std::filesystem::exists("private/character-native.s3matx")){
 #if SKATE3_HAS_NATIVE_CHARACTER
             options.native_material_maps="private/character-native.s3matx";
-            std::cout<<"NATIVE_CHARACTER original pixel equations; original diffuse + recipe base/highlight RGB, authored default SH, full-opacity instance; shadows disabled; S3 color/vertex/SH/frame producers pending\n";
+            std::cout<<"NATIVE_CHARACTER original pixel equations; original diffuse + recipe base/highlight RGB, authored default SH, full-opacity instance; TU3 CSM shadows (static world-shadow map not implemented); S3 color/vertex/SH/frame producers pending\n";
 #else
             std::cout<<"NATIVE_CHARACTER unavailable in this binary; regenerate src/generated/character_native.glsl and reconfigure CMake. Using approximate character shading.\n";
 #endif
@@ -350,10 +364,10 @@ int main(int argc, char** argv) {
         }
         const std::uint32_t deck_id = lab.full_board()?7u:1u;
         for(std::size_t i=0;i<lab.bodies().size();++i)viewer.set_body_shape(static_cast<std::uint32_t>(i+1),{BodyShape::Kind::none,{},0.f,0.f,debug_colour::white,"physical board part"});
-        if(advance_ticks&&!options.low_camera){const auto& b=lab.body();const Vec3 center{f(b[4]),f(b[5]),f(b[6])};auto camera=viewer.camera();camera.position=center+(physical_skater?Vec3{2.f,1.4f,2.f}:Vec3{.8f,inspection_height,.8f});camera.look_at(center+(physical_skater?Vec3{0,.8f,0}:Vec3{}));viewer.set_camera(camera);viewer.follow(std::nullopt);}
+        if(advance_ticks&&!options.low_camera){const auto& b=lab.body();const Vec3 center{f(b[4]),f(b[5]),f(b[6])};auto camera=viewer.camera();camera.position=center+(physical_skater?Vec3{2.f,1.4f,2.f}:Vec3{.8f,inspection_height,.8f})*inspection_scale;camera.look_at(center+(physical_skater?Vec3{0,.8f,0}:Vec3{}));viewer.set_camera(camera);viewer.follow(std::nullopt);}
         else viewer.follow(deck_id);
         std::cout << "Dynamic bodies="<<lab.bodies().size()+(physical_skater?26:0)<<" iterations="<<profile.iterations<<" [candidate, not Xbox verified]\n";
-        std::cout << "Deck viewer: Up push | Down brake/reverse | Left/Right steer (HOST TEST controls) | Space pause | N step | T reset | H overlay | J shadow\n"
+        std::cout << "Deck viewer: Up push | Down brake/reverse | Left/Right steer (HOST TEST controls) | Space pause | N step | T reset | H overlay | J board shadow | K dynamic shadows\n"
                      "Orange: deck | cyan: wheels | blue: trucks | yellow: contacts | green: normals\n";
 
         std::cout<<"HOST control settings: push acceleration="<<push_acceleration<<" m/s^2; steer limit="<<steer_degrees<<" degrees (not retail input parity)\n";
@@ -459,7 +473,7 @@ int main(int argc, char** argv) {
 #endif
                     std::cout<<'\n';}}
             std::cout<<"POSE_OLLIE ticks="<<ollie_test_ticks<<" rise="<<apex-initial<<" state="<<static_cast<int>(air)<<" speed_before="<<initial_speed<<" speed_after="<<horizontal_speed()<<'\n';
-            if(!options.low_camera){const auto& b=lab.body();const Vec3 centre{f(b[4]),f(b[5]),f(b[6])};auto camera=viewer.camera();camera.position=centre+Vec3{.8f,inspection_height,.8f};camera.look_at(centre);viewer.set_camera(camera);viewer.follow(std::nullopt);}
+            if(!options.low_camera){const auto& b=lab.body();const Vec3 centre{f(b[4]),f(b[5]),f(b[6])};auto camera=viewer.camera();camera.position=centre+Vec3{.8f,inspection_height,.8f}*inspection_scale;camera.look_at(centre);viewer.set_camera(camera);viewer.follow(std::nullopt);}
         }
         const auto gesture_tick=[&]{
             if(!gestures)return;

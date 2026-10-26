@@ -8,12 +8,14 @@
 #include "skate3/render/render_resolution.hpp"
 #include "skate3/render/debug_draw.hpp"
 #include "skate3/render/snapshot.hpp"
+#include "skate3/render/shadows.hpp"
 #include "skate3/render/visual_map.hpp"
 #include "../../tools/deck_viewer/host_controls.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstring>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -578,6 +580,21 @@ void test_glass_materials() {
     require(sort_blend_triangles(triangles, vp) == std::vector<std::uint32_t>{0, 1, 2, 3, 4, 5, 6, 7, 8},
             "Reversed view reverses transparency order");
 }
+void test_native_world_bindings() {
+    assets::SkateMap map;map.materials.resize(3);map.textures.resize(3);
+    map.textures[0].width=2;map.textures[0].height=12; // real cube strip
+    map.textures[1].width=map.textures[1].height=2; // not a cube
+    map.textures[2].width=256;map.textures[2].height=1; // input bank
+    for(std::size_t i=0;i<3;++i){auto& m=map.materials[i];m.native_world_params=3;
+        auto& r=m.retail.emplace();r.family=i==0?5u:6u;r.bindings.push_back({"environment",i==2?2u:1u,0,false,false});}
+    assets::SkaterModel actor;actor.materials.push_back({"Actor",1,0,.5f});actor.textures.resize(2);
+    actor.materials[0].native_params=2;actor.materials[0].dynamic_lit=true;
+    const auto data=build_visual_map(map,&actor);
+    require(data.environment_textures==std::vector<std::uint32_t>{1},"Native reflective families share the actual cube, excluding a single-face source");
+    require(data.materials[1].environment==1&&data.materials[2].environment==1&&data.materials[3].environment==0,"Reflective cube descriptor IDs stay distinct from 2D texture IDs");
+    for(std::size_t i=1;i<=3;++i)require(data.materials[i].reserved[1]==3&&(data.materials[i].flags&visual_material_flags::native_world),"Map input bank stays in map texture namespace when an actor is appended");
+    require(data.materials[4].reserved[1]==5&&!(data.materials[4].flags&visual_material_flags::native_world),"Appended actor bank rebases independently and never selects world ALU");
+}
 void test_rigid_board() {
     assets::SkaterModel model;
     model.vertices.resize(3);
@@ -722,6 +739,37 @@ void test_character_secondary_uvs() {
     const auto prepared=build_visual_map(map,&model);
     require(prepared.vertices[0].lightmap_uv[0]==-.25f,"Scene upload preserves secondary UV sign");
 }
+void test_authored_character_frame() {
+    assets::SkaterModel model;model.native_frames=true;model.vertices.resize(1);
+    model.materials.push_back({"Synthetic",0,0,.5f});model.materials[0].native_frame=true;
+    auto& v=model.vertices[0];v.material=1;v.position[0]=1;v.normal[0]=2;
+    v.uv[0]=.25f;v.lightmap_uv[0]=-.125f;v.decal_uv[1]=1;
+    const float bz=std::bit_cast<float>(0x3f008001u); // includes an 0x80 byte which SNORM cannot roundtrip
+    std::memcpy(v.tangent_frame,&bz,sizeof bz);
+    const auto before=v;
+    assets::attach_material_maps(model,{});
+    require(std::memcmp(&before,&v,sizeof v)==0,"Authored frame bypasses lossy UV/SNORM tangent reconstruction");
+    model.skin.emplace();model.skin->joint_names={"Synthetic"};
+    model.skin->joints.push_back({0,0,0,0});model.skin->weights.push_back({1,0,0,0});
+    const std::array<Mat4,1> pose{Mat4{0,0,-1,0,0,1,0,0,1,0,0,0,2,3,4,1}};
+    const auto posed=skin_character_vertices(model,pose);
+    float result_z;std::memcpy(&result_z,posed[0].tangent_frame,sizeof result_z);
+    require(posed[0].normal[0]==0&&posed[0].normal[2]==-2,"Original VS tangent transforms as direction without invented normalization");
+    require(posed[0].decal_uv[0]==bz&&posed[0].decal_uv[1]==1&&result_z==0,"Binormal transforms independently with full float precision");
+    require(posed[0].uv[0]==.25f&&posed[0].lightmap_uv[0]==-.125f,"Authored frame packing retains both UV streams");
+    const auto path=std::filesystem::temp_directory_path()/"skate3-authored-frame.s3skater";
+    { std::ofstream out(path,std::ios::binary);
+      const auto scalar=[&](const auto& value){out.write(reinterpret_cast<const char*>(&value),sizeof value);};
+      out.write("S3SKTR05",8);for(auto value:{1u,0u,1u,0u})scalar(value);scalar(before);
+      scalar(std::uint16_t{9});out.write("Synthetic",9);scalar(0u);scalar(0u);scalar(.5f);
+      scalar(1u);scalar(std::uint16_t{9});out.write("Synthetic",9);scalar(std::int32_t{-1});
+      for(int i=0;i<4;++i)scalar(std::uint8_t{0});for(float w:{1.f,0.f,0.f,0.f})scalar(w);
+    }
+    const auto loaded=assets::load_skater_model(path);
+    require(loaded.native_frames&&loaded.materials[0].native_frame,"Version 5 explicitly tags full-float frame wire layout");
+    require(std::memcmp(&loaded.vertices[0],&before,sizeof before)==0,"Version 5 reads authored T/B bits without SNORM interpretation");
+    std::filesystem::remove(path);
+}
 void test_hair_pass_routing() {
     assets::SkaterModel model;
     model.materials.push_back({"Retail_OuterTorso",0,0,.5f});
@@ -765,6 +813,64 @@ void test_board_pad_input() {
 }
 } // namespace
 
+
+// TU3 CSM fitting (research/SHADOWS.md): basis, height-ramp depth, texel snap,
+// packed sub-boxes and the Vulkan caster transform.
+void test_cascade_shadows() {
+    const Vec3 sun{-0.95f, 1.15f, 0.5f}; // render_locations/university.sun_position
+    const auto basis = shadow_light_basis(sun);
+    for (const auto& v : basis) require(std::abs(dot(v, v) - 1.f) < 1e-5f, "shadow basis unit");
+    require(std::abs(dot(basis[0], basis[1])) < 1e-5f && std::abs(dot(basis[1], basis[2])) < 1e-5f &&
+            std::abs(dot(basis[0], basis[2])) < 1e-5f, "shadow basis orthogonal");
+    require(dot(basis[2], sun) < 0.f && std::abs(basis[0].y) < 1e-6f, "shadow Z travels away from the sun, X horizontal");
+    for (int taps : {3, 5}) {
+        const auto w = shadow_blur_weights(taps == 5 ? 1.5f : 0.6f, taps);
+        require(std::abs(w[0] + 2.f * w[1] + 2.f * w[2] - 1.f) < 1e-5f && w[0] > w[1] && w[1] >= w[2], "shadow blur weights");
+    }
+    rejects([] { shadow_blur_weights(1.f, 4); }, "shadow blur tap count");
+    CascadeShadowSettings settings;
+    const Vec3 camera{12.3f, 205.4f, -40.7f}, forward = normalize(Vec3{0.3f, -0.2f, 0.93f});
+    const CasterBounds casters{{12.f, 200.1f, -38.f}, {12.8f, 202.0f, -37.2f}};
+    const auto frame = fit_cascade_shadows(settings, sun, forward, camera, casters);
+    require(std::abs(frame.depth_near - (201.05f - 6.f)) < 1e-4f && std::abs(frame.depth_far - (201.05f + 6.f)) < 1e-4f,
+            "shadow depth range = caster centre +- margin/2");
+    const auto apply = [](const GameMat4& m, Vec3 p) {
+        std::array<float, 4> r{};
+        for (int c = 0; c < 4; ++c) r[static_cast<std::size_t>(c)] = p.x * m[c] + p.y * m[4 + c] + p.z * m[8 + c] + m[12 + c];
+        return r;
+    };
+    const auto row = [](const std::array<float, 4>& r, Vec3 p) { return r[0] * p.x + r[1] * p.y + r[2] * p.z + r[3]; };
+    for (std::size_t i = 0; i < 3; ++i) {
+        const auto& m = frame.game_cascade[i];
+        const float s = settings.half_extent[i];
+        const Vec3 centre = camera + forward * s;
+        const auto c = apply(m, centre);
+        require(std::abs(c[0]) < 1.f / 256.f + 1e-4f && std::abs(c[1]) < 1.f / 256.f + 1e-4f, "cascade centred within one texel");
+        require(std::abs(m[12] * 256.f - std::round(m[12] * 256.f)) < 1e-3f && std::abs(m[13] * 256.f - std::round(m[13] * 256.f)) < 1e-3f,
+                "cascade translation snapped to 1/256");
+        const auto edge = apply(m, centre + basis[0] * s);
+        require(std::abs(edge[0] - c[0] - 1.f) < 1e-4f, "cascade x scale is 1/half-extent");
+        require(std::abs(apply(m, Vec3{0, frame.depth_far, 0})[2]) < 1e-5f && std::abs(apply(m, Vec3{0, frame.depth_near, 0})[2] - 1.f) < 1e-5f,
+                "cascade depth is the world height ramp");
+        const Vec3 p{14.f, 201.f, -36.f};
+        const auto clip = apply(m, p);
+        const auto vk = transform(frame.caster_view_projection[i], {p.x, p.y, p.z, 1.f});
+        require(std::abs(vk[0] - clip[0]) < 1e-5f && std::abs(vk[1] + clip[1]) < 1e-5f && std::abs(vk[2] - clip[2]) < 1e-5f && std::abs(vk[3] - 1.f) < 1e-6f,
+                "Vulkan caster transform negates clip y only");
+        if (i) {
+            const auto& packed = frame.row0[i];
+            const float x0 = row(frame.row0[0], p), y0 = row(frame.row1, p);
+            require(std::abs(x0 * packed[0] + packed[2] - clip[0]) < 1e-4f && std::abs(y0 * packed[1] + packed[3] - clip[1]) < 1e-4f,
+                    "packed sub-box reproduces cascade coordinates");
+        } else {
+            require(std::abs(row(frame.row0[0], p) - clip[0]) < 1e-6f && std::abs(row(frame.row2, p) - clip[2]) < 1e-6f, "cascade-0 receiver rows");
+        }
+    }
+    settings.fixed_depth_range = true; settings.fixed_near = 199.9f; settings.fixed_far = 202.5f;
+    const auto fixed = fit_cascade_shadows(settings, sun, forward, camera, casters);
+    require(fixed.depth_near == 199.9f && fixed.depth_far == 202.5f, "fixed shadow depth range override");
+}
+
 int main() {
     try {
         const auto bytes = fixture();
@@ -777,11 +883,14 @@ int main() {
         test_debug_draw_and_snapshot();
         test_university();
         test_glass_materials();
+        test_native_world_bindings();
         test_rigid_board();
         test_native_material_inputs();
         test_character_secondary_uvs();
+        test_authored_character_frame();
         test_hair_pass_routing();
         test_board_pad_input();
+        test_cascade_shadows();
         std::cout << "PASS " << checks << " rendering checks";
         if (skipped) std::cout << " (" << skipped << " optional group skipped)";
         std::cout << '\n';

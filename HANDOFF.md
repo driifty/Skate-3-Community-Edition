@@ -3,212 +3,181 @@
 Format version: 1
 Updated: 2026-10-26
 Updated by: Codex
-Checkpoint: Drifty menu/MSAA integrated and validated with local renderer fixes
+Checkpoint: original sky + final output/bloom + native foliage lighting; built/tested, main publication checkpoint
 
 ## 1. Active task and user instructions
 
-Current task: integrate origin/playtest/pause-menu-plus-main (07756a5), which
-already contains feature/pause-menu-challenge-map (b5c41a0), test the combined
-renderer/menu, push main and remove verified merged branches. Preserve all local
-hair/UV/color/camera changes and private artifacts.
-
-User corrected hair mapping: it has two UV sets and supplied a reference image.
-Native hair alpha now uses the second stream; diffuse/normal retain the first.
-Then user requested L cycle low/standard/free (confirmed) and supplied matching
-renderer comparison shots. Cycle implemented. Recipe color/tint-order issue
-corrected; full lighting mismatch remains (see CHARACTER_INPUTS.md).
-Latest user close-up showed hard hair cutout. Native hair now uses two opposite-
-cull alpha-blended color passes, no fixed0.5 cutoff/depth writes. See HAIR_COVERAGE.md.
-The previous shader work was pushed at the user's request as7a9186d. This hair
-fix, camera/color and coverage work are captured in this integration checkpoint.
-User now authorizes merging Drifty menu/MSAA, publishing main and deleting
-branches only after ancestry verification.
-Stay on main, preserve teammate work.
-No RPCS3 access: only the user-supplied reference image was inspected.
-Rust references stay read-only. Native data/listings are private; generated game
-shader code is ignored in src/generated. No claim of Xbox hardware parity.
+Latest user requested sky, exposure/saturation and subtle bloom. Prior task: world normal/specular/reflection rendering and fuller trees,
+with supplied RPCS3 ground/tree comparisons. Implemented a first native world
+material slice; ready for user testing. Drifty owns physics: no physics edits.
+Preserve Claude shadow work and all existing character/camera/menu changes.
+User now requested committing all current work and pushing main. Rust references stay read-only; no RPCS3 access.
+Generated game shaders/data stay ignored. No Xbox hardware-parity claim.
 
 ## 2. Repository and working tree
 
-Repo M:/Skate 3 Modding and saves/Native build/skate 3 cpp, main HEAD7a9186d.
-Claude steps14–18 and the native shader integration are committed/pushed.
-Hair edits: tools/glb_to_skater.py, tools/test_glb_to_skater.py, map.vert/frag,
-rendering tests, rendering docs, memory and this handoff. Private active character
-bundle regenerated; old bundle retained as skater-skinned-before-uv2.s3skater.
-Additional current edits: viewer/src/debug_viewer.cpp, tools/deck_viewer/main.cpp,
-export_character_inputs.py, generate_character_shader.py, new
-test_character_recipe_colours.py and CHARACTER_INPUTS.md. Active private native
-profile now has53entries and uses original diffuse + matched recipe RGB.
-Latest uncommitted hair-pass edits add SkaterMaterial.hair_passes, private bank
-word11, VisualMapData.hair_indices/range and two Vulkan PSOs. Tests and docs
-updated. All existing uncommitted camera/color/UV work is preserved.
-Prior detailed physics checkpoint archived as
-private/handoff-before-shader-math-20261026.md; resume research/PHYSICS_RETURN.md.
-
-The preceding committed changeset includes the offline shader reader and live character adapter:
-renderer shaders/CMake/Vulkan descriptors, asset input sidecars, visual map
-rebasing, viewer/deck hookup, tools/shader_math.py, export_character_inputs.py,
-generate_character_shader.py and tests, rendering docs, memory and this handoff.
-No physics implementation edits. Git confirms native GLSL/data ignored.
+M:/Skate 3 Modding and saves/Native build/skate 3 cpp, branch main.
+Publication parent afc5ff5; resolve current HEAD with Git for this checkpoint.
+That pushed checkpoint contains menu/MSAA integration; source branches already
+cleaned. Current working tree contains Claude CSM/deckAO plus Codex character
+frame/shadow-camera/filter/world/foliage work, included in this publication
+checkpoint. Fetch verified origin/main had no new commits before publication.
+Check actual Git/files before continuing; preserve teammate changes.
+Active build is build-vulkan-debug Release. Plain build directory is stale.
 
 ## 3. Implemented state and evidence
 
-Menu/MSAA integration: preserved local work in5d137ff; merged Drifty playtest
-07756a5, which contains feature b5c41a0. Vulkan conflict resolved by retaining
-scene/MSAA selection plus hair culling/blending options. Scene defaults4x in
-Deck/Skater; UI/blur remain1x. Start/Tab opens the retail menu. --no-aa opts out.
-Added tools/prepare_pause_menu.py; prepared1212 original FE files (70MiB) under
-ignored work/retail-ui. No game data or generated shaders staged.
+LATEST: docs/rendering/SKY_POSTFX.md. User requested sky, exposure/saturation
+and subtle bloom from matched RPCS3 comparison. Original sky dome230vertices/
+380tris, panorama and sun gradient are now packed by tools/prepare_retail_sky.py
+into ignored private/retail-sky/University.s3skater (byte-reproducible hash in doc).
+Original sky_defaultPS runs; camera-relative anchor from owned data, HOST far
+placement. Original tree_defaultPS/treeanimate_defaultPS now run with actual
+S3 rendering/default view/light fields; CPU producer follows S2 reference,
+camera convention INFERRED. Frozen noise UV at explicit animation time0;
+wind/displacement not implemented. World generator now12 programs; material
+count7289/8547 inclsky. Input flags128sky/256trees, bank word39noise.
 
-Latest: HAIR_COVERAGE.md. Existing S3 recomp explicitly uses two opposite-cull
-hair color passes; independent S2 reference agrees but also has a depth-only
-pass, which was not transferred without S3 evidence. Hair no longer uses the
-GLB MASK cutoff or opaque depth-writing pipeline. Shader alpha blends across
-back-facing then front-facing surfaces in preserved mesh order. Both static
-and dynamic actor paths handle the isolated hair index range/base correctly.
-This is REFERENCE state evidence, not a newly recovered S3 CPU constructor.
-No guessed dither pattern or MSAA state added; original shader ALU is unchanged.
+Recovered missing final output multiplier from Xbox postfx_fast_uberPS:
+c254.x bits3FB47AE1 =1.41. Final scene*1.41+bloom occurs before FE blur/UI.
+Bloom extraction/combine follows original S3 math; Gaussian/graph reuses S2
+reference, quarter/sixteenth two visible levels, owned post_fx/bloom values
+.4 threshold/0 saturation/.1 medium/.5 fine. Full native pass-state/sampling
+phase not verified. Four small images + six descriptors; resize and MSAA tested.
+World exposure separate from character baseline: fixed authored maximum2.5,
+matching Rust startup; NOT native live auto-exposure. --legacy-exposure selects
+prior default1, --no-bloom retains final1.41, --no-grade skips LUT.
 
-Current milestone: CHARACTER_INPUTS.md. L cycles low→standard follow→free→low;
-F/follow(nullopt) correctly detach Low. Existing tuning/smoothing retained.
-S3 customization-v6 recipe has13color records, three selected pairs match
-Arm/Hair/Rostral. Base/highlight floats now feed separate instance colors and
-original decoded diffuse overrides the old baked GLB texture on the native path.
-This avoids squaring/quantizing dye and losing highlights. Shader ALU unchanged.
-S3 recipe bytes/IDs recovered; same-name uniform mapping follows Skate 2's
-material admission and is INFERRED until S3's CPU upload writer is checked.
+Colour selection unresolved: database requests absent cc_financial.rgb. Default
+logs COLOUR_GRADE off; do not silently replace it. --shipped-colour-cube opts
+into unique shipped miscboot/data/colourcubes/cc_petes.rgb candidate. Its
+selection is INFERRED and it warms the scene. Decoder verifies complete32^3
+address permutation; flattened1024x32 implements trilinear3D lookup. Exact
+native selection/channel/tiling upload still needs verification.
 
-Hair correction: docs/rendering/HAIR_UVS.md. Native PS instruction10 samples
-tf5/i_alpha with r0.zw; diffuse/normal use r0.xy. Legacy installed GLB omitted
-TEXCOORD_1. Converter now retains it or recovers it from the exact owned RX2 via
-the existing read-only parser, requiring primary UV/topology correspondence.
-Hair missing UV1 is refused. Character lightmap_uv storage holds signed UV1;
-separate varying avoids the map's abs convention. Shader bridge packs both
-distinct pairs, leaving native equation bodies unchanged. All794hair pairs exact;
-all bundle bytes outside secondary-UV slots unchanged. Hash proof stays private.
+Final default capture private/sky-post-default.png: clean5frames validation0.
+15-frame4xMSAA/retail-menu capture private/sky-post-menu-msaa.png: validation0.
+Resize/minimise/restore:76frames,5recreations, validation0. Full MSVC Release
+build-vulkan-debug passed, CTest43/43, rendering991 checks. Twelve original PS
+roundtrips exact; world-only sky vertex/fragment compile + spirv-val passed.
+Public sky packer regenerates byte-identically. No unresolved build/test error.
+Last small rebuild added CLI help and excluded collision-only debug from postFX.
+No physics edits. User authorized this main publication; main launchers use rebuilt binaries.
 
-See docs/rendering/SHADER_MATH.md and NATIVE_CHARACTER.md for exact scope.
-Offline reader reuses existing ReXGlue/Xenia translator, not a new decoder.
-All392programs (261PS+131VS) decompile/validate; named/raw equation aliases
-reverse exactly. Private bundle:
-C:/Users/manni/AppData/Local/Temp/skate3-cpp/shader-math-20261026-verified/.
-Owned shaders_final.big SHA256:
-aac10b1fd571b0a6a874e7c25dbcdad42ab85a42bb06f6941677172e3fa652ba.
+World foundation: docs/rendering/WORLD_MATERIALS.md. Original translated Xbox world
+PS programs now execute with exact reverse resource substitutions. Original
+material effect selects PS; owned db.big m_params/envattributes and original
+texture roles supply inputs. University7289/8547 materials bind, including
+normal/detail/specular, macrooverlay, decals and real reflection cubes. Other
+1258 retain diagnostic shading. Runtime source viewer/src/retail_world.cpp;
+generator tools/generate_world_shader.py; generated source/proof are ignored
+src/generated/world_native.glsl/json. Regenerate before building elsewhere.
 
-Six actual current-appearance PS programs now run by default in Deck/Skater:
-cac_cloth,cac_face,cac_hair,cacstamp_shift,cacstamp_skin,defaultcharacter.
-Generator copies the translated equation bodies and changes only resource
-names/interpolator references; exact reverse-substitution is asserted for each.
-Translator host RT alpha/format epilogue is omitted; current render state owns it.
-Native literal words remain exact; no extra old character ToneOut is appended.
+HOST input bank: one256-wide RGBA8 texture,48 words per map material. See doc
+for layout. World flag64/reserved[1] bank stays separate from actor banks.
+Converted map frame stores B, not T; VS reconstructs proper T/N/B. Original UVs
+are restored for native ALU and stored2D fetch wrappers undo texture-row flips;
+runtime CSM atlas/cube fetches have separate wrappers. DecalVS o5=decalUV,
+o6=fog (earlier colored-terrain fault fixed). Fog disabled explicitly until
+native frame writer. Authored default exposure1; real live exposure unresolved.
 
-Game material collections select effects/m_params and g_charattributes.default;
-native raw AG normals/specular/alpha are separate from the old converted maps.
-University sun/fog/default SH are exported with source hashes. Input-bank header
-validates size/magic/required textures; stable program IDs avoid enumeration drift.
-Actor→board→world merges preserve local texture IDs via bank self-ID rebasing.
-Vertex descriptors/barriers permit texture reads from both VS and PS.
+Foliage: converted package inferred cutoff0.5 caused sparse pines. Existing
+Skate2 simple_materials.wgsl foliage cutoff30/255 restores canopy in matched
+captures. This is PROVISIONAL REFERENCE state, NOT recovered Skate3 raster
+state. --legacy-foliage restores package cutoff. Native tree pixel lighting is now wired as described above; wind/original mips,
+S3 ViewDotLight writer verification and native alpha/blend/MSAA state remain open.
+Original S3 tree VS is passthrough, PS returns diffuse alpha without kill.
+Skate1 has different alpha refs80/48; do not treat either reference as S3 truth.
 
-Generated private files: src/generated/character_native.glsl,
-private/character-native.s3matx (53entries), character-native.json (proof/hashes),
-character-native-inputs.json. Default entry remains VIEW_SKATER.cmd.
---approximate-character selects previous shading. First generation requires
-CMake reconfigure; a binary without native include reports approximation.
+Prior fixes: docs/rendering/CHARACTER_FRAMES.md. Original full-float RX2 T/B for
+7130 character vertices replaces reconstructed/quantized frame. Active private
+skater-skinned.s3skater is V5, original geometry/UV/texture/skin bytes unchanged;
+V4 backup skater-skinned-before-authored-frame.s3skater retained. Bright arm/
+shirt streaks clear without specular/exposure tuning. Incomplete native skin/
+morph frame pipeline remains. World banks are excluded from character VS fog
+strip reads. Six original character PS, native dye/UV2/two-pass hair preserved.
+See NATIVE_CHARACTER.md, CHARACTER_INPUTS.md, HAIR_UVS.md, HAIR_COVERAGE.md.
+
+Shadows: research/SHADOWS.md. Claude native fitter/caster/alias/blur/deckAO
+preserved. Gameplay Low camera evaluated independently of inspection camera;
+freecam no longer degrades cascades. Blurred world receiver now bilinear rather
+than nearest, smoothing texel steps (sampler INFERRED). Raw depth/blur taps point.
+J deckAO, K dynamic shadows. Static world-shadow pass remains absent.
+L cycles Low/follow/free; smooth camera and pose interpolation preserved.
+Menu Start/Tab and4xMSAA from Drifty integrated; UI/blur1x, --no-aa opts out.
+
+Physics checkpoint: research/PHYSICS_RETURN.md. Physical COM, skinned rendering,
+stock ride/crouch/ollie/landing and VBR verification exist. Native interpolation
+82D1DE08, SkeletonRootFrames82BE0318, graph/crossfades/IK were next. Drifty now
+owns physics; do not resume old physics items automatically. HOST carrier/
+sequencer and5.74mm native bind anchor issue remain documented.
 
 ## 4. Validation and reproduction
 
-Integrated build: full MSVC Release build-vulkan-debug passes; CTest43/43 pass.
-Asset executable1472checks, including owned crossbar/Challenge Map flows.
-Deck menu-open captures with4x and --no-aa1x both run120frames with validation
-enabled and zero messages. Scripted demo A at frame100 opens Challenge Map,
-renders its authored map/glyphs and exits clean at220frames (demo validation
-layer not enabled). Menu still has documented host/progression/blur limitations.
-User authorized push to main and deletion of both source branches only after
-ancestry verification; inspect actual Git/remote state on continuation.
+Fresh full MSVC Release build-vulkan-debug passes. CTest43/43 pass;
+rendering991 checks including world/actor bank isolation and reflection-cube
+namespace/deduplication. Twelve actual original world equation roundtrips exact.
+World-only and character-only fallback map.frag compile with glslc Vulkan1.3
+-O -Werror, then pass spirv-val. Generated game source/proof/captures verified
+ignored. git diff --check passes. No unresolved build/test failure.
 
-Latest: full Release build of build-vulkan-debug passes; CTest43/43 pass.
-Rendering tests951checks; Python adapter2/2 includes hair tagging; six native
-equation roundtrips exact. Hair blend capture at University tick180, five frames,
-standard camera: zero validation messages;360changed pixels confined to hair.
-private/hair-alpha-blend.png; prior baseline character-recipe-colors.png.
-Current private profile53entries; previous profile retained as
-character-native-before-hair-passes.s3matx. See HAIR_COVERAGE.md for hashes.
+Matched pine cutoff and native/legacy ground captures: clean3-frame shutdown,
+zero Vulkan validation messages. Final combined physical-skater capture after
+UV/resource correction: clean5frames, zero validation messages,
+private/world-native-final-deck.png. See WORLD_MATERIALS.md for other captures.
+No exact RPCS3 camera match or moving/controller playtest performed this session.
 
-Current camera/color build: fresh MSVC Release deck viewer succeeds. CTest43/43
-passes; two recipe/bank tests, two adapter tests, three UV tests pass. Six real
-equation roundtrips remain exact. Five-frame paused standard-camera capture
-character-recipe-colors.png: zero validation messages, 7930changed character
-pixels versus hair-after.png. Live UI observed low, follow7 and free; user input
-intervened, so viewer was left under user control. Return-to-low branch reviewed,
-not independently UI-exercised. No physics source changes.
+Launch VIEW_MAP.cmd or VIEW_SKATER.cmd (both rebuilt). Owned BIG directory
+is auto-detected at sibling skate3data game/data/big; --game-data overrides.
+--render-location KEY selects authored location (default university).
+--legacy-world and --legacy-foliage provide comparisons (map/deck CLI).
+Private shader bundle: C:/Users/manni/AppData/Local/Temp/skate3-cpp/shader-math-20261026-verified.
+Python is sibling Rust target/package-venv/Scripts/python.exe, always -B.
+Regenerate: python -B tools/generate_world_shader.py BUNDLE src/generated/world_native.glsl.
 
-Hair fix: fresh MSVC Release deck viewer/rendering test build, CTest43/43 pass.
-Three synthetic Python UV tests pass. Paused standard-camera University tick180,
-five frames: hair-before.png / hair-after.png each zero validation messages.
-491pixels change only within hair bbox(633,152)–(674,196). Reproduction and
-RX2 parser/model-root arguments in HAIR_UVS.md. Physics untouched.
-
-Fresh MSVC Release full build in build-vulkan-debug succeeds. CTest43/43 pass
-(including new native bank/channel/rebasing tests). Two Python adapter tests
-pass; four shader reader tests pass. Six real body roundtrips exact. glslc uses
-Vulkan1.3 -O -Werror. Both native/approximate paused University captures tick180,
-five frames,1280x720: zero validation messages, clean shutdown. World pixels
-outside character bounding box match exactly; 65,513changed pixels confined to
-(556,0)–(722,595). Captures private/character-native.png and
-private/character-approximate.png. Final header-bit read cleanup rebuilt/rechecked:
-private/character-native-final.png is pixel-identical, zero validation messages.
-Rendering test executable reports939checks. Git diff --check passes; all generated
-data remain ignored. No unresolved build/test failure. A sandbox TEMP cleanup
-error in the Python reader tests was resolved by rerunning outside that sandbox;
-all four tests pass. No source workaround was added for the environment issue.
-
-Reproduction commands/paths in NATIVE_CHARACTER.md. Python here is sibling Rust
-target/package-venv/Scripts/python.exe; always -B. Existing input/sidecar outputs
-are refused; use new private paths then deliberately replace paired artifacts.
-Vulkan SDK supplies glslc,spirv-cross,spirv-val,spirv-dis.
+Pine camera: --camera 294.641,75.2,-432.601,-2.95,0.4 --frames 3.
+Ground camera: --camera 294.641,75.0,-432.601,2.055,-0.65 --frames 3.
+Map: ../recomp build/data/installations/eca3010fa39e4723a617c970ef0e0190/maps/University.skate.
+Deck capture: private/board-v4.s3deck MAP --physical-skater --advance-ticks 180
+--start-paused --standard-camera --frames 5 --validation --screenshot private/NAME.png.
 
 ## 5. Open problems and failed checks
 
-Hair state: actual S3 CPU effect constructor/stencil/depth-only pass, sampler and
-MSAA still require verification. ReXGlue alpha-to-mask support alone does not
-prove this hair enables it. Current two-pass blend follows existing S3 reference;
-renderer remains1sample, so no original dither/sample-pattern parity claim.
+Native world shader equations are recovered, full input/render pipeline is not. Sky and native foliage pixel math are now present; older open-item wording below is superseded by SKY_POSTFX.md for that slice.
+Raw RX2 precision/vertex fetches, live exposure/probes/fog, original mips,
+sampler sign/swizzle/exponent state and cube orientation need verification.
+Unsupported effects, water, static world shadows, sky sampler state and foliage wind/state
+still remain. Authored defaults look darker than old approximation; do not
+invent exposure/highlight constants to hide missing frame inputs.
+Character tangent morph deltas, exact skin math, SH/recipe CPU upload mapping,
+target gamma and original hair render state remain open. See linked docs.
 
-Native equations are recovered; full input pipeline is not. Explicit bridge:
-original diffuse plus recipe colors (S3 CPU mapping pending), transparent decals, opacity1,
-authored-default SH (native per-instance producer/row mapping unverified),
-white shadow maps/zero shadow matrices (disabled), HOST UV-derived tangents,
-authored secondary UVs now retained, existing repeat/aniso sampler and unsigned
-RGBA/zero exponent fetch state. Native VS/skin layout, recipe uploads, shadows,
-AO and final target gamma remain. Native diffuse alpha now comes from original.
-The jeans remain lighter in the supplied comparison: actual frame exposure and
-world SH probe ownership, authored tangent basis and shadows need recovery.
-Do not tune a constant to hide it; default exposure is not a live frame capture.
-All131translated VS programs still have placeholder vertex fetch formats.
-World/glass stand-ins remain unchanged. No guessed physics tuning added.
+Resolved this session: initial unknown VS scalar input aborted whole world
+attachment; now material admission retains unsupported records on old path.
+Wrong decal/fog interpolator slots caused colored terrain; corrected. GLSL
+sampler helper functions rejected constructors; builtin-call macros fixed it.
+Private bad/intermediate captures retained as history; use final-deck image.
 
-Resolved failures: initial GLSL sampler wrapper rejected by glslc; replaced with
-builtin-call macros. Initial captures speckled due undefined SampleMask on other
-material branches; main now initializes it on every path and captures are clean.
-Scoped C++ writes/builds require escalation in this workspace; no permission
-change requested. Base media1488D4E4 versus update5C087C2C and post-loader
-signature warning remain unresolved. No hardware-verified Xbox parity.
+Base media1488D4E4 versus update5C087C2C and post-loader signature warning
+remain. Nothing is hardware-verified Xbox parity. Scoped C++ writes/builds
+require escalation under current workspace permissions; no permission change.
 
 ## 6. Next actions, in order
 
-1. Recover actual character VS fetch declarations/tangent frame
-   and S3 instance CAC/SH/fade/frame-exposure producer. Trace original shader inputs rather than
-   visually tuning constants. Replace explicit bridges only with evidence.
-2. Recover shadow inputs/pass and target format/gamma; world shader families
-   can reuse the same private translation adapter after their bindings are known.
-3. Physics return: research/PHYSICS_RETURN.md. Physical COM, skinned rendering,
-   stock ride/crouch/ollie/landing and VBR verification already exist. Native
-   interpolation82D1DE08, SkeletonRootFrames82BE0318, graph/crossfades/IK next.
-   HOST carrier/sequencer and native bind-pose5.74mm anchor issue remain.
-   Preserve existing smooth camera/pose interpolation and physical COM pop feed.
+0. User test current sky/postFX version. Next native work: actual live exposure
+   meter/adaptation and S3 colour-cube selection (missing legacy financial cube;
+   optional petes candidate only), then fog and wind. See SKY_POSTFX.md.
+
+1. User test rebuilt world materials/trees in VIEW_MAP and skater viewer.
+2. Recover native S3 tree raster alpha reference/state and ViewDotLight producer;
+   replace provisional Skate2 cutoff only with evidence. Original mip recovery.
+3. Native world input precision (raw RX2 frames/fetches), live exposure/fog and
+   reflection cube orientation/mips; then remaining world effects/sky.
+4. Static world shadow827FD0E0; see SHADOWS.md. Coordinate Drifty before physics.
+5. Commit/push only if requested. No branch recreation/remote cleanup inferred.
 
 ## 7. Handoff update protocol
 
 Keep seven v1 headings. Read AGENTS.md,PROJECT_MEMORY.md,HANDOFF.md and actual
-Git/files first. Replace stale state; detailed proof lives in research/rendering
-docs. Never commit generated game code/data. No commit/push without user request.
+Git/files first. Replace stale state; detailed evidence belongs in research/docs.
+Never publish generated game code/data. No commit/push without user request.

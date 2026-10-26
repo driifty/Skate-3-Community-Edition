@@ -1,8 +1,8 @@
 #version 450
-#ifdef SKATE3_NATIVE_CHARACTER
+layout(set=0,binding=1,std430) readonly buffer Materials {uvec4 materials[];};
+#if defined(SKATE3_NATIVE_CHARACTER) || defined(SKATE3_NATIVE_WORLD)
 #extension GL_EXT_nonuniform_qualifier : require
 layout(set=0,binding=0) uniform texture2D textures[];
-layout(set=0,binding=1,std430) readonly buffer Materials {uvec4 materials[];};
 layout(set=0,binding=2) uniform sampler samplers[3];
 float native_strip(uint id,int index){return uintBitsToFloat(packUnorm4x8(texelFetch(sampler2D(textures[nonuniformEXT(id)],samplers[0]),ivec2(index,0),0)));}
 vec4 native_strip4(uint id,int index){return vec4(native_strip(id,index),native_strip(id,index+1),native_strip(id,index+2),native_strip(id,index+3));}
@@ -15,6 +15,7 @@ layout(location = 3) in uint in_material;
 layout(location = 4) in vec2 in_decal_uv;
 layout(location = 5) in vec3 in_normal;
 layout(location = 6) in vec4 in_tangent; // int8 frame: xyz tangent, w handedness (0 when absent)
+layout(location = 12) in float in_binormal_z; // S3SKTR05 aliases the final four vertex bytes as float
 
 layout(push_constant) uniform Push {
     mat4 view_projection;
@@ -50,10 +51,26 @@ void main() {
     // native VS's cross(T,B) publication before interpolation, not derivatives
     // constructed from a fragment after rasterization.
     native_t=in_tangent.xyz;native_b=cross(in_normal,native_t)*in_tangent.w;native_n=cross(native_t,native_b);
+    if((materials[3u*in_material+1u].w&32u)!=0u){
+        native_t=in_normal;native_b=vec3(in_decal_uv,in_binormal_z);native_n=cross(native_t,native_b);
+        world_normal=native_n;world_tangent=vec4(native_t,1);
+    }
+    if((materials[3u*in_material+1u].w&64u)!=0u){
+        // The converted map stores B in its signed-byte frame, not T.
+        native_n=in_normal;native_b=in_tangent.xyz;
+        native_t=cross(native_b,native_n)*in_tangent.w;
+    }
+    if((materials[3u*in_material+1u].w&128u)!=0u){
+        uint profile=materials[3u*in_material+2u].w;
+        uint index=(in_material-1u)*48u+20u;
+        float anchor=uintBitsToFloat(packUnorm4x8(texelFetch(sampler2D(textures[nonuniformEXT(profile)],samplers[0]),ivec2(index%256u,index/256u),0)));
+        gl_Position=pc.view_projection*vec4(in_position+vec3(pc.camera_position.x,anchor,pc.camera_position.z),1);
+        gl_Position.z=0.0000001*gl_Position.w; // reference reverse-Z far placement
+    }
     native_fog=vec4(0,0,0,1);
 #ifdef SKATE3_NATIVE_CHARACTER
     uint profile=materials[3u*in_material+2u].w;
-    if(profile!=0u){vec4 ramp=native_strip4(profile,1056),colour=native_strip4(profile,1060);
+    if(profile!=0u&&(materials[3u*in_material+1u].w&8u)!=0u){vec4 ramp=native_strip4(profile,1056),colour=native_strip4(profile,1060);
         precise float distance_to_view=length(in_position-pc.camera_position.xyz);
         precise float scaled=distance_to_view*ramp.x;
         precise float phase=clamp(scaled+ramp.y,0.0,1.0);

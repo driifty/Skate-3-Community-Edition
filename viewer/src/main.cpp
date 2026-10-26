@@ -30,6 +30,14 @@ void usage() {
         "  --skater-scale X          model scale (default 2)\n"
         "  --with-collision          also draw collision over the visual map\n"
         "  --exposure X              basic-lit lightmap scale (approximation, default 1)\n"
+        "  --no-bloom               final output without highlight bloom\n"
+        "  --no-grade               disable colour LUT lookup\n"
+        "  --shipped-colour-cube    opt into unverified unique shipped LUT candidate\n"
+        "  --legacy-exposure        authored default world scale instead of reference startup\n"
+        "  --legacy-world           diagnostic world shading for comparison\n"
+        "  --legacy-foliage         converted package alpha cutoff for comparison\n"
+        "  --game-data DIR          owned db.big/miscboot.big folder\n"
+        "  --render-location KEY    Attribulator render_locations key (default university)\n"
         "  --legacy-glass            previous diffuse-only family 13/16 glass (comparison)\n"
         "  --include-surfaceless     keep meshes the Rust bridge policy filters out\n"
         "  --mode NAME               shaded|surface|group|mesh|sidedness|edges\n"
@@ -74,6 +82,14 @@ DebugViewerOptions parse(int argc, char** argv) {
         else if (a == "--resize-test") o.resize_test = true;
         else if (a == "--with-collision") o.show_collision_with_map = true;
         else if (a == "--exposure") o.exposure = std::stof(next());
+        else if(a=="--no-bloom") o.bloom=false;
+        else if(a=="--shipped-colour-cube") o.shipped_cube_candidate=true;
+        else if(a=="--no-grade") o.colour_grade=false;
+        else if(a=="--legacy-exposure") o.reference_world_exposure=false;
+        else if(a=="--legacy-world") o.native_world=false;
+        else if(a=="--legacy-foliage") o.reference_foliage=false;
+        else if(a=="--render-location") o.shadow_location=next();
+        else if(a=="--game-data") o.game_big_dir=next();
         else if (a == "--legacy-glass") o.glass_response = false;
         else if (a == "--skater") o.skater_model = next();
         else if (a == "--skater-scale") o.skater_scale = std::stof(next());
@@ -117,6 +133,7 @@ DebugViewerOptions parse(int argc, char** argv) {
 } // namespace
 
 int main(int argc, char** argv) {
+    std::cout << std::unitbuf;
     try {
         DebugViewer viewer(parse(argc, argv));
         while (viewer.frame()) {

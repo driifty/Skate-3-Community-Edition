@@ -23,7 +23,7 @@ add_subdirectory("${SKATE3_REPO_ROOT}/renderer" "${CMAKE_CURRENT_BINARY_DIR}/ren
 
 # Embeddable diagnostic viewer for physics/gameplay testing (window, debug camera,
 # map + collision, debug draw, body snapshots). Hosts link this and own the loop.
-add_library(skate3_debug_viewer STATIC src/debug_viewer.cpp src/win32_window.cpp)
+add_library(skate3_debug_viewer STATIC src/debug_viewer.cpp src/retail_shadows.cpp src/retail_world.cpp src/win32_window.cpp)
 target_include_directories(skate3_debug_viewer PUBLIC include PRIVATE src)
 target_link_libraries(skate3_debug_viewer PUBLIC skate3_renderer)
 target_compile_definitions(skate3_debug_viewer PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)

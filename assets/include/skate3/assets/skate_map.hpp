@@ -66,6 +66,7 @@ struct SkateMaterial {
     std::optional<std::uint32_t> depth_layer;
     std::vector<std::uint8_t> retail_definition; // raw v12+ retail block, empty if absent
     std::optional<RetailMaterial> retail;        // decoded form of retail_definition
+    std::uint32_t native_world_params{}; // HOST bank attachment; not a wire field
 };
 
 struct SkateTexture {

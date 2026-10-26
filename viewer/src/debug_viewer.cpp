@@ -4,7 +4,11 @@
 #include "skate3/render/collision_mesh.hpp"
 #include "skate3/render/gizmos.hpp"
 #include "skate3/render/png_writer.hpp"
+#include "skate3/render/shadows.hpp"
 #include "skate3/render/visual_map.hpp"
+#include "retail_shadows.hpp"
+#include "retail_world.hpp"
+#include "skate3/assets/game_data.hpp"
 #include "win32_window.hpp"
 #include <windows.h>
 #include <algorithm>
@@ -32,7 +36,7 @@ void print_controls() {
         "  LMB pick triangle (prints surface/group/mesh/edges/sidedness)\n"
         "  1-6 collision colour: shaded surface group mesh sidedness edges | Z wire off/overlay/only\n"
         "  I isolate picked surface/group/mesh | O clear isolation\n"
-        "  C collision on/off | G gizmos on/off | X gizmos x-ray | J board contact shadow | R spawn view | B overview\n"
+        "  C collision on/off | G gizmos on/off | X gizmos x-ray | J board shadow (deck AO) | K dynamic shadows | R spawn view | B overview\n"
         "  F follow first/last published body on/off\n"
         "  L cycle camera: low -> standard follow -> free -> low\n"
         "  F2 render resolution: parity 1280x720 <-> native window size\n"
@@ -66,6 +70,8 @@ struct DebugViewer::Impl {
     std::unique_ptr<Win32Window> window;
     std::unique_ptr<VulkanRenderer> renderer;
     FreeFlyCamera camera;
+    FreeFlyCamera gameplay_camera;
+    std::optional<RetailWorldLighting> world_lighting;
     FrameParams params;
     std::optional<assets::SkaterModel> rigid_board;
     std::vector<assets::SkateVertex> posed_board;
@@ -73,8 +79,7 @@ struct DebugViewer::Impl {
     std::vector<Mat4> character_poses;
     std::array<float,2> board_steering{};
     std::size_t board_vertex_count = 0;
-    std::vector<Vec3> shadow_receiver;
-    float shadow_width{},shadow_length{};
+    std::optional<RetailShadowData> retail_shadows;
     DebugDraw debug;
     DebugDraw bodies_draw; // rebuilt every frame from the latest snapshot
     bool has_map = false;
@@ -101,6 +106,50 @@ struct DebugViewer::Impl {
     float follow_speed = 0.f;
     std::optional<RayHit> pick;
     bool open = true;
+
+    // Per-frame inputs of the retail shadows (research/SHADOWS.md). `board_world`
+    // maps board-root bind space to world (the posed deck part).
+    void apply_retail_shadows(const Mat4& board_world) {
+        if (options.dynamic_shadows) {
+            // 827FC4D0 centres the depth range on the flagged scene instance's AABB
+            // (INFERRED: the player skater): the posed character, else the board.
+            const std::size_t first = character && posed_board.size() > board_vertex_count ? board_vertex_count : 0;
+            CasterBounds casters{{INFINITY, INFINITY, INFINITY}, {-INFINITY, -INFINITY, -INFINITY}};
+            for (std::size_t i = first; i < posed_board.size(); ++i) {
+                const auto& v = posed_board[i].position;
+                casters.minimum = {std::min(casters.minimum.x, v[0]), std::min(casters.minimum.y, v[1]), std::min(casters.minimum.z, v[2])};
+                casters.maximum = {std::max(casters.maximum.x, v[0]), std::max(casters.maximum.y, v[1]), std::max(casters.maximum.z, v[2])};
+            }
+            const auto& settings = retail_shadows->cascades;
+            const auto fit = fit_cascade_shadows(settings, retail_shadows->sun, gameplay_camera.forward(), gameplay_camera.position, casters);
+            params.shadows = {true, fit.caster_view_projection, fit.row0, fit.row1, fit.row2,
+                              settings.self_bias, settings.blur_bias, fit.weights_5, fit.weights_3};
+        }
+        if (options.board_shadow) {
+            // f_Deck_Matrix maps the game's camera space to board space (camWorld x
+            // inverse(boardWorld), 827F1710); map.frag has world positions, so the
+            // rows here are inverse(boardWorld) alone (HOST, same composition).
+            const float a = board_world[0], b = board_world[4], c = board_world[8];
+            const float d = board_world[1], e = board_world[5], f = board_world[9];
+            const float g = board_world[2], h = board_world[6], k = board_world[10];
+            const float det = a * (e * k - f * h) - b * (d * k - f * g) + c * (d * h - e * g);
+            if (std::abs(det) < 1e-12f) return;
+            const float inv[3][3] = {{(e * k - f * h) / det, (c * h - b * k) / det, (b * f - c * e) / det},
+                                     {(f * g - d * k) / det, (a * k - c * g) / det, (c * d - a * f) / det},
+                                     {(d * h - e * g) / det, (b * g - a * h) / det, (a * e - b * d) / det}};
+            const Vec3 t{board_world[12], board_world[13], board_world[14]};
+            for (int r = 0; r < 3; ++r)
+                params.deck_occlusion.rows[static_cast<std::size_t>(r)] = {inv[r][0], inv[r][1], inv[r][2],
+                    -(inv[r][0] * t.x + inv[r][1] * t.y + inv[r][2] * t.z)};
+            // Board-root space = model space minus the Skateboard_Root bind
+            // translation Y 0.0889999941 (RECOVERED, BOARD_RENDER_ASSETS.md); the
+            // game's board matrix is the model origin (INFERRED), so restore it.
+            params.deck_occlusion.rows[1][3] += 0.0889999941f;
+            params.deck_occlusion.params = retail_shadows->deck_params;
+            params.deck_occlusion.colour = retail_shadows->deck_colour;
+            params.deck_occlusion.enabled = true;
+        }
+    }
 
     void view_spawn() {
         const CollisionAsset& asset = world->asset();
@@ -226,13 +275,41 @@ struct DebugViewer::Impl {
                                                                             options.msaa_samples});
         renderer->upload_collision(mesh.vertices);
         renderer->upload_lines(lines);
+        if(!options.game_big_dir && std::filesystem::is_regular_file("../skate 3 data/game/data/big/db.big")) options.game_big_dir="../skate 3 data/game/data/big";
+        if (options.game_big_dir) {
+            try {
+                retail_shadows = load_retail_shadow_data(*options.game_big_dir, options.shadow_location);
+                renderer->set_board_occlusion_texture(*retail_shadows->board_occlusion);
+                const auto& c = retail_shadows->cascades;
+                std::cout << "RETAIL_SHADOWS cascade_shadowmap half_extents=" << c.half_extent[0] << ',' << c.half_extent[1] << ','
+                          << c.half_extent[2] << " margin=" << c.depth_margin << " sigma=" << c.blur_sigma_5 << ',' << c.blur_sigma_3
+                          << " sun(" << options.shadow_location << ")=" << retail_shadows->sun.x << ',' << retail_shadows->sun.y << ','
+                          << retail_shadows->sun.z << " deck_ao=" << retail_shadows->deck_params[0] << ',' << retail_shadows->deck_params[1]
+                          << ',' << retail_shadows->deck_params[2] << " board_occlusion=" << retail_shadows->board_occlusion->width << 'x'
+                          << retail_shadows->board_occlusion->height << '\n';
+            } catch (const std::exception& e) {
+                std::cout << "RETAIL_SHADOWS off: " << e.what() << '\n';
+            }
+        } else {
+            std::cout << "RETAIL_SHADOWS off: no game data folder (db.big, miscboot.big)\n";
+        }
+        #if SKATE3_HAS_NATIVE_WORLD
+        if(skate && options.game_big_dir && options.native_world){
+            try{world_lighting=load_retail_world_materials(*skate,*options.game_big_dir,options.shadow_location);}
+            catch(const std::exception& e){std::cout<<"NATIVE_WORLD unavailable: "<<e.what()<<'\n';}
+        }
+        #endif
         if (skate || skater) {
             // A retail board can also be inspected over the collision-only map.
             assets::SkateMap empty_map;
             const auto& visual = skate ? *skate : empty_map;
             std::vector<assets::SkateTexture> textures = visual.textures;
             if (skater) textures.insert(textures.end(), skater->textures.begin(), skater->textures.end());
-            const VisualMapStats s = renderer->upload_visual_map(build_visual_map(visual, skater ? &*skater : nullptr), textures);
+            auto visual_data=build_visual_map(visual,skater?&*skater:nullptr);
+            if(!options.reference_foliage)for(std::size_t i=0;i<visual.materials.size();++i)
+                if(visual_data.materials[i+1].family==9||visual_data.materials[i+1].family==10)
+                    visual_data.materials[i+1].alpha_cutoff=visual.materials[i].alpha_cutoff;
+            const VisualMapStats s = renderer->upload_visual_map(visual_data, textures);
             if (options.articulated_board_model) {
                 rigid_board = *skater;
                 if (character) {
@@ -242,11 +319,6 @@ struct DebugViewer::Impl {
                 // GPU material ids share the visual map's namespace.
                 for (auto& v : rigid_board->vertices) v.material += static_cast<std::uint32_t>(visual.materials.size());
                 rigid_board->textures.clear();
-                for(const auto& v:rigid_board->vertices) {
-                    shadow_width=std::max(shadow_width,std::abs(v.position[0])*1.8f);
-                    shadow_length=std::max(shadow_length,std::abs(v.position[2])*1.15f);
-                }
-                if(!(shadow_width>0.f&&shadow_length>0.f))throw std::invalid_argument("Degenerate board footprint");
                 std::cout << "RETAIL_BOARD vertices=" << rigid_board->vertices.size()
                           << " triangles=" << rigid_board->indices.size() / 3 << " articulated_bodies=7\n";
             }
@@ -281,6 +353,17 @@ struct DebugViewer::Impl {
         params.show_gizmos = options.show_reference_gizmos;
         params.map_view = options.map_view;
         params.exposure = options.exposure;
+        if(options.game_big_dir&&has_map){
+            const auto db=assets::load_attrib_database(*options.game_big_dir/"db.big");
+            const auto* c=db.find_collection("rendering","auto_exposure");
+            if(c){const auto f=db.resolve_field(*c,0xA3BC00DBC916B065ull);if(f&&f->value)if(options.reference_world_exposure)params.world_exposure=f->value->as_float();}
+            const auto* bloom=db.find_collection("post_fx","bloom");
+            if(bloom){const auto value=[&](std::uint64_t key){const auto f=db.resolve_field(*bloom,key);if(!f||!f->value)throw std::runtime_error("missing bloom field");return f->value->as_float();};
+                params.bloom={options.bloom,true,false,value(0x1C226B5FDD1A430Dull),value(0x9EF7C9EADE67E97Cull),value(0xF3DCD6B381BCE484ull),value(0x88EBAC70289B826Dull)};
+            }
+            try{if(options.colour_grade){renderer->set_colour_lut_texture(load_retail_colour_lut(*options.game_big_dir,options.shadow_location,options.shipped_cube_candidate));params.bloom.colour_grade=true;}}catch(const std::exception& e){std::cout<<"COLOUR_GRADE off: "<<e.what()<<'\n';}
+            std::cout<<"WORLD_EXPOSURE "<<params.world_exposure<<" [fixed authored maximum; reference baseline, not adaptive Xbox verification]\n";
+        }
         params.glass_response = options.glass_response;
         if (has_map) params.clear_colour = {0.45f, 0.6f, 0.78f}; // flat placeholder, not the original sky
         last = fps_start = std::chrono::steady_clock::now();
@@ -296,9 +379,10 @@ struct DebugViewer::Impl {
         if (w.key_pressed('C')) params.show_collision = !params.show_collision;
         if (w.key_pressed('G')) params.show_gizmos = !params.show_gizmos;
         if (w.key_pressed('J')) options.board_shadow = !options.board_shadow;
+        if (w.key_pressed('K')) options.dynamic_shadows = !options.dynamic_shadows;
         if (w.key_pressed('X')) params.gizmos_on_top = !params.gizmos_on_top;
-        if (w.key_pressed('R')) low_camera = false, low_camera_initialized = false, follow_id.reset(), view_spawn();
-        if (w.key_pressed('B')) low_camera = false, low_camera_initialized = false, follow_id.reset(), view_overview();
+        if (w.key_pressed('R')) low_camera = false, follow_id.reset(), view_spawn();
+        if (w.key_pressed('B')) low_camera = false, follow_id.reset(), view_overview();
         if (w.key_pressed('O')) params.filter = FilterKind::none;
         if (w.key_pressed('M')) params.show_map = !params.show_map;
         if (w.key_pressed('V')) params.map_view = static_cast<MapView>((static_cast<int>(params.map_view) + 1) % 5);
@@ -306,7 +390,6 @@ struct DebugViewer::Impl {
         if (w.key_pressed(VK_OEM_6)) params.exposure = std::min(8.f, params.exposure + 0.25f);
         if (w.key_pressed('F')) {
             low_camera = false;
-            low_camera_initialized = false;
             if (follow_id) follow_id.reset();
             else if (last_follow_id && body(*last_follow_id)) follow_id = last_follow_id;
             else if (snapshot && !snapshot->bodies.empty()) follow_id = snapshot->bodies.front().stable_id;
@@ -328,7 +411,6 @@ struct DebugViewer::Impl {
                 last_follow_id = follow_id;
                 std::cout << "CAMERA LOW (Skate 3 low follow)\n";
             }
-            low_camera_initialized = false;
         }
         if (w.key_pressed(VK_F2)) {
             RenderResolution r = renderer->resolution();
@@ -349,7 +431,54 @@ struct DebugViewer::Impl {
         if (w.key_pressed('P')) pending_screenshot = "viewer-capture-" + std::to_string(screenshot_index++) + ".png";
     }
 
+    // Keep gameplay shadow framing independent of standard/free inspection cameras.
+    void update_gameplay_camera(float dt) {
+        const auto* target=body(options.skater_body_id);
+        if(!target)return;
+        // Retail's Low graph uses close bl_chase shots: 1.8 m at a slow
+        // pace, opening toward 2.5 m as speed rises. Camera elevation is
+        // about 7 degrees at low speed and 5 degrees at pace.
+        // Riding direction comes from the deck, not the skater's
+        // sideways stance (or a wheel's spinning local frame).
+        const BodyTransform* board = body(options.board_body_id);
+        const BodyTransform* reference = board ? board : target;
+        const Basis basis = quaternion_to_basis(reference->rotation, snapshot->conventions.quaternion_order);
+        Vec3 forward{basis[2].x, 0.f, basis[2].z};
+        forward = normalize(forward);
+        if (length(forward) < 0.001f) forward = gameplay_camera.forward();
+        const Vec3 p{reference->position[0], reference->position[1], reference->position[2]};
+        const float pace = std::clamp((follow_speed - 1.5f) / 3.f, 0.f, 1.f);
+        const float distance = 1.8f + (2.5f - 1.8f) * pace;
+        const float elevation = (7.f - 2.f * pace) * 0.01745329252f;
+        // Retail's board reference is offset above the deck; the
+        // documented Low standing camera height is about 0.59 m.
+        const Vec3 aim = p + Vec3{0.f, 0.37f, 0.f};
+        const Vec3 desired = aim - forward * distance + Vec3{0.f, distance * std::tan(elevation), 0.f};
+        const bool reset_camera = !low_camera_initialized || (target->flags & body_flags::teleported);
+        if (reset_camera) {
+            low_camera_position = desired;
+            low_camera_initialized = true;
+        } else {
+            const float blend = 1.f - std::exp(-dt * 8.f);
+            low_camera_position = low_camera_position + (desired - low_camera_position) * blend;
+        }
+        gameplay_camera.position = low_camera_position;
+        const Vec3 look = normalize(aim - gameplay_camera.position);
+        const float wanted_yaw = std::atan2(look.x, look.z);
+        const float wanted_pitch = std::asin(std::clamp(look.y, -1.f, 1.f)) + 4.f * 0.01745329252f;
+        if (reset_camera) {
+            gameplay_camera.yaw = wanted_yaw;
+            gameplay_camera.pitch = wanted_pitch;
+        } else {
+            const float blend = 1.f - std::exp(-dt * 10.f);
+            gameplay_camera.yaw = std::remainder(gameplay_camera.yaw + std::remainder(wanted_yaw - gameplay_camera.yaw, 6.28318531f) * blend,
+                                        6.28318531f);
+            gameplay_camera.pitch += (wanted_pitch - gameplay_camera.pitch) * blend;
+        }
+    }
+
     void update_camera(float dt) {
+        update_gameplay_camera(dt);
         Win32Window& w = *window;
         const auto [mdx, mdy] = w.consume_mouse_delta();
         if (w.look_active()) camera.rotate(-mdx * 0.0035f, -mdy * 0.0035f);
@@ -358,49 +487,7 @@ struct DebugViewer::Impl {
         // the camera is free until it appears.
         const BodyTransform* target = low_camera ? body(options.skater_body_id) : (follow_id ? body(*follow_id) : nullptr);
         if (target) {
-            if (low_camera) {
-                // Retail's Low graph uses close bl_chase shots: 1.8 m at a slow
-                // pace, opening toward 2.5 m as speed rises. Camera elevation is
-                // about 7 degrees at low speed and 5 degrees at pace.
-                // Riding direction comes from the deck, not the skater's
-                // sideways stance (or a wheel's spinning local frame).
-                const BodyTransform* board = body(options.board_body_id);
-                const BodyTransform* reference = board ? board : target;
-                const Basis basis = quaternion_to_basis(reference->rotation, snapshot->conventions.quaternion_order);
-                Vec3 forward{basis[2].x, 0.f, basis[2].z};
-                forward = normalize(forward);
-                if (length(forward) < 0.001f) forward = camera.forward();
-                const Vec3 p{reference->position[0], reference->position[1], reference->position[2]};
-                const float pace = std::clamp((follow_speed - 1.5f) / 3.f, 0.f, 1.f);
-                const float distance = 1.8f + (2.5f - 1.8f) * pace;
-                const float elevation = (7.f - 2.f * pace) * 0.01745329252f;
-                // Retail's board reference is offset above the deck; the
-                // documented Low standing camera height is about 0.59 m.
-                const Vec3 aim = p + Vec3{0.f, 0.37f, 0.f};
-                const Vec3 desired = aim - forward * distance + Vec3{0.f, distance * std::tan(elevation), 0.f};
-                const bool reset_camera = !low_camera_initialized || (target->flags & body_flags::teleported);
-                if (reset_camera) {
-                    low_camera_position = desired;
-                    low_camera_initialized = true;
-                } else {
-                    const float blend = 1.f - std::exp(-dt * 8.f);
-                    low_camera_position = low_camera_position + (desired - low_camera_position) * blend;
-                }
-                camera.position = low_camera_position;
-                const Vec3 look = normalize(aim - camera.position);
-                const float wanted_yaw = std::atan2(look.x, look.z);
-                const float wanted_pitch = std::asin(std::clamp(look.y, -1.f, 1.f)) + 4.f * 0.01745329252f;
-                if (reset_camera) {
-                    camera.yaw = wanted_yaw;
-                    camera.pitch = wanted_pitch;
-                } else {
-                    const float blend = 1.f - std::exp(-dt * 10.f);
-                    camera.yaw = std::remainder(camera.yaw + std::remainder(wanted_yaw - camera.yaw, 6.28318531f) * blend,
-                                                6.28318531f);
-                    camera.pitch += (wanted_pitch - camera.pitch) * blend;
-                }
-                return;
-            }
+            if (low_camera) { camera=gameplay_camera; return; }
             if (wheel != 0.f) follow_distance = std::clamp(follow_distance * std::pow(0.85f, wheel), 0.5f, 200.f);
             const Vec3 p{target->position[0], target->position[1], target->position[2]};
             camera.position = p - camera.forward() * follow_distance;
@@ -495,6 +582,10 @@ struct DebugViewer::Impl {
         params.debug_on_top = on_top;
         params.view_projection = camera.view_projection(static_cast<float>(internal.width) / static_cast<float>(internal.height));
         params.camera_position = camera.position;
+        if(world_lighting){const auto& l=*world_lighting;const auto v=camera.forward();
+            const float d=std::fma(l.direction[2],v.z,std::fma(l.direction[1],v.y,l.direction[0]*v.x));
+            params.view_light={std::fma(d,l.response[1],l.response[0]),l.minimum,l.backlit,0};
+        }
         params.show_skater = has_skater;
         if (has_skater) {
             if (const BodyTransform* actor = body(options.skater_body_id))
@@ -511,7 +602,8 @@ struct DebugViewer::Impl {
         }
         params.board_vertices = {};
         params.board_stream_includes_actor = false;
-        params.board_shadow_receiver = {};
+        params.shadows.enabled = false;
+        params.deck_occlusion.enabled = false;
         if (rigid_board) {
             std::array<Mat4, 7> poses;
             bool complete = true;
@@ -525,23 +617,6 @@ struct DebugViewer::Impl {
             }
             params.show_board = complete;
             if (complete) {
-                if(options.board_shadow) {
-                    const auto& deck=poses[6];
-                    const Vec3 centre{deck[12],deck[13],deck[14]};
-                    const float radius=std::max(shadow_width,shadow_length);
-                    shadow_receiver.clear();
-                    for(auto index:world->query_bounds(centre-Vec3{radius,1.5f,radius},centre+Vec3{radius,0.f,radius})) {
-                        const auto& tri=world->asset().triangles[index];
-                        const auto normal=cross(tri.points[1]-tri.points[0],tri.points[2]-tri.points[0]);
-                        if(std::abs(normal.y)<.1f*length(normal))continue;
-                        shadow_receiver.insert(shadow_receiver.end(),tri.points.begin(),tri.points.end());
-                    }
-                    params.board_shadow_receiver=shadow_receiver;
-                    params.board_shadow_centre=centre;
-                    params.board_shadow_right={deck[0],deck[1],deck[2]};
-                    params.board_shadow_forward={deck[8],deck[9],deck[10]};
-                    params.board_shadow_width=shadow_width;params.board_shadow_length=shadow_length;
-                }
                 if (rigid_board->board_rig) {
                     poses = board_skin_poses(*rigid_board->board_rig, poses, options.board_truck_frames,
                                             options.board_truck_rest_height, board_steering);
@@ -557,6 +632,7 @@ struct DebugViewer::Impl {
                 }
                 params.board_vertices = posed_board;
                 params.board_view_projection = params.view_projection;
+                if (retail_shadows) apply_retail_shadows(poses[6]);
             }
         }
 
@@ -642,7 +718,7 @@ void DebugViewer::clear_bodies() {
 }
 void DebugViewer::follow(std::optional<std::uint32_t> id) {
     impl_->follow_id = id;
-    if (!id) impl_->low_camera = false, impl_->low_camera_initialized = false;
+    if (!id) impl_->low_camera = false;
     if (id) impl_->last_follow_id = id;
 }
 void DebugViewer::set_follow_speed(float speed) { impl_->follow_speed = std::max(0.f, speed); }

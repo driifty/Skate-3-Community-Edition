@@ -3,6 +3,7 @@
 #include <limits>
 #include <stdexcept>
 #include <cmath>
+#include <cstring>
 
 namespace skate3::assets {
 namespace {
@@ -49,7 +50,8 @@ SkaterModel load_skater_model(const std::filesystem::path& path) {
     char magic[8]{};
     r.bytes(magic, sizeof magic);
     const bool rig = std::string_view(magic, sizeof magic) == "S3SKTR03";
-    const bool skinned = std::string_view(magic, sizeof magic) == "S3SKTR04";
+    const bool native_frames = std::string_view(magic,sizeof magic)=="S3SKTR05";
+    const bool skinned = native_frames || std::string_view(magic, sizeof magic) == "S3SKTR04";
     const bool rigid = rig || std::string_view(magic, sizeof magic) == "S3SKTR02";
     if (!rigid && !skinned && std::string_view(magic, sizeof magic) != "S3SKTR01") throw std::runtime_error("skater bundle: bad magic/version");
     const auto vertex_count = r.scalar<std::uint32_t>();
@@ -58,6 +60,7 @@ SkaterModel load_skater_model(const std::filesystem::path& path) {
     const auto texture_count = r.scalar<std::uint32_t>();
     limit_count<SkateVertex>(vertex_count, r.remaining(), "vertex");
     SkaterModel out;
+    out.native_frames=native_frames;
     out.vertices.resize(vertex_count);
     for (auto& v : out.vertices) r.bytes(&v, sizeof v);
     limit_count<std::uint32_t>(index_count, r.remaining(), "index");
@@ -71,6 +74,7 @@ SkaterModel load_skater_model(const std::filesystem::path& path) {
         m.albedo = r.scalar<std::uint32_t>();
         m.alpha_mode = r.scalar<std::uint32_t>();
         m.alpha_cutoff = r.scalar<float>();
+        m.native_frame=native_frames;
         out.materials.push_back(std::move(m));
     }
     if (texture_count > 65535u) throw std::runtime_error("skater bundle: too many textures");
@@ -133,6 +137,11 @@ SkaterModel load_skater_model(const std::filesystem::path& path) {
         if (!v.material || v.material > out.materials.size()) throw std::runtime_error("skater bundle: vertex material out of range");
     for (const auto& m : out.materials)
         if (m.albedo > out.textures.size() || m.alpha_mode > 2u) throw std::runtime_error("skater bundle: material reference out of range");
+    if(native_frames)for(const auto& v:out.vertices){
+        float bz;std::memcpy(&bz,v.tangent_frame,sizeof bz);
+        for(float t:v.normal)if(!std::isfinite(t))throw std::runtime_error("skater bundle: nonfinite authored tangent");
+        if(!std::isfinite(v.decal_uv[0])||!std::isfinite(v.decal_uv[1])||!std::isfinite(bz))throw std::runtime_error("skater bundle: nonfinite authored binormal");
+    }
     return out;
 }
 
@@ -184,6 +193,7 @@ void attach_material_maps(SkaterModel& model, const std::vector<MaterialMap>& ma
             put(6,material.native_params);
         }
     }
+    if(model.native_frames) return; // original T/B streams must not be overwritten by UV reconstruction
     // Per-vertex tangents from triangle UV derivatives, Gram-Schmidt against the
     // normal; w = handedness. Stored as signed bytes (the vertex tangent frame).
     std::vector<std::array<float, 3>> tangent(model.vertices.size()), bitangent(model.vertices.size());
