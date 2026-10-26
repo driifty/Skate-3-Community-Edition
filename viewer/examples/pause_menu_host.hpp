@@ -1,0 +1,254 @@
+#pragma once
+// HOST: retail pause frontend (core_menu crossbar + Challenge Map) driven from an
+// XInput button word and composited by a DebugViewer. Shared by the kinematic
+// playtest and the deck viewer; presentation and FE state only, never simulation.
+#include "skate3/viewer/debug_viewer.hpp"
+#include "skate3/assets/apt.hpp"
+#include "skate3/assets/apt_renderer.hpp"
+#include "skate3/assets/crossbar_menu.hpp"
+#include "skate3/assets/challenge_map.hpp"
+#include "skate3/assets/rx2_ui_textures.hpp"
+#include "skate3/assets/rx2_world.hpp"
+#include <windows.h>
+#include <Xinput.h>
+#include <algorithm>
+#include <array>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iostream>
+#include <iterator>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+namespace skate3::viewer::host {
+
+// Looks next to the request first, then up to eight parents of the executable.
+inline std::filesystem::path resolve_demo_asset(const std::filesystem::path& requested) {
+    if (std::filesystem::exists(requested)) return std::filesystem::absolute(requested);
+    std::array<wchar_t, 32768> exe{};
+    const DWORD length=GetModuleFileNameW(nullptr,exe.data(),static_cast<DWORD>(exe.size()));
+    if(length && length<exe.size()) {
+        auto dir=std::filesystem::path(std::wstring(exe.data(),length)).parent_path();
+        for(unsigned depth=0;depth<8&&!dir.empty();++depth,dir=dir.parent_path()) {
+            const auto candidate=dir/requested;
+            if(std::filesystem::exists(candidate)) return candidate;
+        }
+    }
+    return requested;
+}
+
+struct PauseMenuOptions {
+    std::optional<std::filesystem::path> menu_base; // core_menu without extension; discovered under work/retail-ui when unset
+    std::filesystem::path exe_image;                // TU3 memory image for the crossbar tables
+    std::string crossbar_mode="Career";
+    assets::CrossbarProgression career_progress;
+};
+
+class PauseMenuHost {
+public:
+    // Returns null when no core_menu movie is available (the host runs without a menu).
+    static std::unique_ptr<PauseMenuHost> load(PauseMenuOptions o) {
+        if(o.menu_base) o.menu_base=resolve_demo_asset(*o.menu_base);
+        else {
+            auto discovered=resolve_demo_asset("work/retail-ui/core_menu.apt");
+            if(std::filesystem::exists(discovered)){discovered.replace_extension();o.menu_base=discovered;}
+        }
+        if(!o.menu_base) return {};
+        auto host=std::unique_ptr<PauseMenuHost>(new PauseMenuHost);
+        host->build(o);
+        return host;
+    }
+
+    void upload(DebugViewer& viewer) const { viewer.upload_ui_textures(pause_textures); }
+    void toggle() { pause_fe->toggle(); }
+    bool active() const { return pause_fe->active(); }
+    bool in_challenge_map() const { return pause_fe->in_challenge_map(); }
+
+    // One frame: Start opens/leaves the pause menu; A, B, Y, X, the shoulders and the D-pad
+    // are the FE input events the crossbar and challenge map states handle.
+    void frame(DebugViewer& viewer, WORD buttons, double dt) {
+        using assets::FeInput;
+        const auto pressed=[&](WORD b){return (buttons&b)!=0&&(previous_buttons&b)==0;};
+        if (pressed(XINPUT_GAMEPAD_START)) pause_fe->toggle();
+        if (pause_fe->active()) {
+            if (pressed(XINPUT_GAMEPAD_A)) pause_fe->input(FeInput::select);
+            if (pressed(XINPUT_GAMEPAD_B)) pause_fe->input(FeInput::back);
+            if (pressed(XINPUT_GAMEPAD_Y)) pause_fe->input(FeInput::legend);
+            if (pressed(XINPUT_GAMEPAD_X)) pause_fe->input(FeInput::option);
+            if (pressed(XINPUT_GAMEPAD_RIGHT_SHOULDER)) pause_fe->input(FeInput::tab_next);
+            if (pressed(XINPUT_GAMEPAD_LEFT_SHOULDER)) pause_fe->input(FeInput::tab_previous);
+            if (pressed(XINPUT_GAMEPAD_DPAD_UP)) pause_fe->input(FeInput::up);
+            if (pressed(XINPUT_GAMEPAD_DPAD_DOWN)) pause_fe->input(FeInput::down);
+            if (pressed(XINPUT_GAMEPAD_DPAD_LEFT)) pause_fe->input(FeInput::left);
+            if (pressed(XINPUT_GAMEPAD_DPAD_RIGHT)) pause_fe->input(FeInput::right);
+        }
+        previous_buttons=buttons;
+        pause_fe->update(dt);
+        pause_vertices.clear(); pause_batches.clear();
+        pause_fe->render(pause_vertices,pause_batches);
+        viewer.set_ui_frame(pause_vertices,pause_batches);
+        const auto& fe_blur=pause_fe->blur();
+        render::ScreenBlur screen_blur;
+        screen_blur.enabled=fe_blur.enabled;
+        screen_blur.radius[0]=fe_blur.radius[0]; screen_blur.radius[1]=fe_blur.radius[1];
+        for(int c=0;c<3;++c) screen_blur.tint[c]=static_cast<float>(fe_blur.tint[c])/255.f;
+        screen_blur.tint[3]=0.f;
+        viewer.set_screen_blur(screen_blur);
+        const auto& events=crossbar->events();
+        for(;logged_events<events.size();++logged_events) std::cout << "FE " << events[logged_events] << "\n";
+        for(;logged_fe_events<pause_fe->events.size();++logged_fe_events) std::cout << "FE " << pause_fe->events[logged_fe_events] << "\n";
+        if (challenge_map) {
+            const auto& map_events=challenge_map->events();
+            if (map_events.size() < logged_map_events) logged_map_events = 0;
+            for(;logged_map_events<map_events.size();++logged_map_events) std::cout << "FE map " << map_events[logged_map_events] << "\n";
+        }
+    }
+    const char* status() const {
+        return pause_fe->active()?(pause_fe->in_challenge_map()?"PAUSED | Challenge Map | B back, Y legend":"PAUSED | Start resumes"):"";
+    }
+
+private:
+    PauseMenuHost()=default;
+
+    static std::vector<std::uint8_t> read(const std::filesystem::path& path) {
+        std::ifstream f(path, std::ios::binary);
+        if (!f) throw std::runtime_error("cannot open menu asset: " + path.string());
+        return std::vector<std::uint8_t>((std::istreambuf_iterator<char>(f)), {});
+    }
+
+    void build(PauseMenuOptions& o) {
+        const auto retail_root=resolve_demo_asset("work/retail-ui");
+        const auto authored_root=resolve_demo_asset("work/retail-ui/authored");
+        const auto global_path=retail_root/"english-global.bin";
+        const auto histogram_path=retail_root/"english-histogram.bin";
+        if(std::filesystem::exists(global_path)&&std::filesystem::exists(histogram_path))
+            pause_localization=std::make_unique<assets::AptLocalization>(assets::AptLocalization::parse(read(global_path),read(histogram_path)));
+        // data/fe/fonts/*.bmpFont, bound by their Family field.
+        for(const char* font_stem:{"futuraheavy","futurashadow","futuraoverprint","futuraglow"}) {
+            const auto metrics_path=retail_root/(std::string(font_stem)+".bmpFont");
+            const auto atlas_path=retail_root/(std::string(font_stem)+".rx2");
+            if(!std::filesystem::exists(metrics_path)||!std::filesystem::exists(atlas_path)) continue;
+            const auto metrics_bytes=read(metrics_path),atlas_bytes=read(atlas_path);
+            const auto atlas_meta=assets::parse_rx2(atlas_bytes,atlas_path.string());
+            auto decoded=assets::decode_rx2_ui_textures(atlas_bytes,atlas_path.string());
+            if(atlas_meta.textures.empty()||decoded.empty()) continue;
+            const std::string text(metrics_bytes.begin(),metrics_bytes.end());
+            const auto family_at=text.find("Family:");
+            if(family_at==std::string::npos) continue;
+            auto family=text.substr(family_at+7,text.find_first_of("\r\n",family_at)-family_at-7);
+            family.erase(0,family.find_first_not_of(' '));
+            const auto slot=static_cast<std::uint32_t>(pause_textures.size());
+            const auto texture_info=atlas_meta.textures.front();
+            pause_textures.insert(pause_textures.end(),std::make_move_iterator(decoded.begin()),std::make_move_iterator(decoded.end()));
+            pause_fonts.emplace(family,assets::AptFontBinding{assets::parse_apt_bitmap_font(metrics_bytes),{slot,texture_info.width,texture_info.height}});
+        }
+        std::unordered_map<std::string,std::shared_ptr<assets::AptMovieContext>> movie_cache;
+        std::function<std::shared_ptr<assets::AptMovieContext>(const std::string&)> load_movie;
+        load_movie=[&](const std::string& key)->std::shared_ptr<assets::AptMovieContext>{
+            const auto normalized=std::filesystem::path(key).generic_string();
+            if(const auto it=movie_cache.find(normalized);it!=movie_cache.end()) return it->second;
+            auto apt_path=authored_root/std::filesystem::path(normalized); apt_path.replace_extension(".apt");
+            auto const_path=apt_path; const_path.replace_extension(".const");
+            auto geo_path=apt_path; geo_path.replace_extension(".geo");
+            auto rx2_path=apt_path; rx2_path.replace_extension(".rx2");
+            if(!std::filesystem::exists(apt_path)||!std::filesystem::exists(const_path)) return {};
+            auto context=std::make_shared<assets::AptMovieContext>();
+            context->asset=std::make_shared<assets::AptAsset>(assets::parse_apt(read(apt_path),read(const_path),apt_path.string()));
+            if(std::filesystem::exists(geo_path)) context->geometry=std::make_shared<assets::AptGeometry>(assets::parse_apt_geo(read(geo_path)));
+            else context->geometry=std::make_shared<assets::AptGeometry>();
+            context->fonts=pause_fonts;
+            context->fallback_font="Futura Std Medium";
+            context->localization=pause_localization.get();
+            movie_cache.emplace(normalized,context);
+            if(std::filesystem::exists(rx2_path)) {
+                const auto rx2_bytes=read(rx2_path);
+                const auto rx2=assets::parse_rx2(rx2_bytes,rx2_path.string());
+                auto decoded=assets::decode_rx2_ui_textures(rx2_bytes,rx2_path.string());
+                const auto slot_base=static_cast<std::uint32_t>(pause_textures.size());
+                pause_textures.insert(pause_textures.end(),std::make_move_iterator(decoded.begin()),std::make_move_iterator(decoded.end()));
+                for(std::size_t i=0;i<rx2.textures.size()&&i<decoded.size();++i) {
+                    const auto& texture=rx2.textures[i];
+                    const auto slash=texture.name.find_last_of("/\\");
+                    const auto stem=texture.name.substr(slash==std::string::npos?0:slash+1);
+                    const auto dot=stem.find(".Texture");
+                    if(dot==std::string::npos) continue;
+                    try { context->texture_slots[std::stoi(stem.substr(0,dot))]={slot_base+static_cast<std::uint32_t>(i),texture.width,texture.height}; } catch(...) {}
+                }
+            }
+            for(const auto& imported:context->asset->imports) {
+                auto child=load_movie(std::filesystem::path(imported.file).generic_string());
+                if(!child) { std::cerr << "Unresolved APT import " << imported.file << " (" << imported.name << ")\n"; continue; }
+                const auto target=std::find_if(child->asset->exports.begin(),child->asset->exports.end(),[&](const auto& e){return e.name==imported.name;});
+                if(target==child->asset->exports.end()) { std::cerr << "Missing APT export " << imported.name << " in " << imported.file << "\n"; continue; }
+                context->imports[imported.character_id]={child,target->character_id};
+            }
+            return context;
+        };
+        // The crossbar rows come from the executable's tables (TU3 memory image, see docs/rendering/PAUSE_MENU.md).
+        if(o.exe_image.empty()) o.exe_image=resolve_demo_asset("../skate 3 recomp/.local/tu3-reference/tu3-mapped.bin");
+        if(!std::filesystem::exists(o.exe_image)) throw std::runtime_error("crossbar tables need an unpacked executable image (--exe-image): "+o.exe_image.string());
+        crossbar_tables=std::make_unique<assets::CrossbarTables>(assets::CrossbarTables::extract(read(o.exe_image),0x82000000u));
+        crossbar_model=std::make_unique<assets::CrossbarMenuModel>(*crossbar_tables,pause_localization.get(),o.crossbar_mode);
+        crossbar_model->progression=o.career_progress;
+        const auto root_context=load_movie("source/screens/main/core_menu");
+        const auto dimmer_context=load_movie("source/screens/main/dimmer");
+        if(!root_context) throw std::runtime_error("core_menu movie not found under "+authored_root.string());
+        crossbar=std::make_unique<assets::CrossbarScreen>(assets::CrossbarScreen::Movies{root_context,dimmer_context},*crossbar_model);
+        // Career > Main > Challenge Map: map/challengemap.swf and the RX2 images it loads by name
+        // (image_renderer LoadRX2Texture "fe\source\images\map\<GetDefaultMapTexture>").
+        if(const auto map_context=load_movie("source/screens/map/challengemap")) {
+            for(const char* image:{"map/map1024"}) {
+                const auto rx2_path=authored_root/"source/images"/(std::string(image)+".rx2");
+                if(!std::filesystem::exists(rx2_path)) { std::cerr << "Missing FE image " << rx2_path << "\n"; continue; }
+                const auto rx2_bytes=read(rx2_path);
+                const auto rx2=assets::parse_rx2(rx2_bytes,rx2_path.string());
+                auto decoded=assets::decode_rx2_ui_textures(rx2_bytes,rx2_path.string());
+                if(decoded.empty()||rx2.textures.empty()) continue;
+                std::string key=std::string("fe\\source\\images\\")+image;
+                std::replace(key.begin(),key.end(),'/','\\');
+                fe_images[key]={static_cast<std::uint32_t>(pause_textures.size()),rx2.textures.front().width,rx2.textures.front().height};
+                pause_textures.push_back(std::move(decoded.front()));
+            }
+            // Controller glyphs for CustomButton components ("button_%s.Texture").
+            if(const auto buttons_path=retail_root/"buttons.rx2";std::filesystem::exists(buttons_path)) {
+                const auto rx2_bytes=read(buttons_path);
+                const auto rx2=assets::parse_rx2(rx2_bytes,buttons_path.string());
+                auto decoded=assets::decode_rx2_ui_textures(rx2_bytes,buttons_path.string());
+                for(std::size_t t=0;t<decoded.size()&&t<rx2.textures.size();++t) {
+                    const auto& name=rx2.textures[t].name;
+                    fe_images[name.substr(name.find_last_of("/\\")+1)]={static_cast<std::uint32_t>(pause_textures.size()),rx2.textures[t].width,rx2.textures[t].height};
+                    pause_textures.push_back(std::move(decoded[t]));
+                }
+            }
+            challenge_map=std::make_unique<assets::ChallengeMapScreen>(map_context,challenge_map_model,crossbar_tables.get(),
+                [this](std::string_view path)->const assets::AptTextureBinding* {
+                    const auto it=fe_images.find(path); return it==fe_images.end()?nullptr:&it->second; });
+        }
+        pause_fe=std::make_unique<assets::PauseFrontEnd>(*crossbar,challenge_map.get());
+        std::cout << "Crossbar: mode " << crossbar_model->mode().key << " (" << crossbar_tables->items.size() << " items) movies="
+                  << movie_cache.size() << " textures=" << pause_textures.size() << (challenge_map?" challenge map ready":"") << "\n";
+    }
+
+    std::unique_ptr<assets::AptLocalization> pause_localization;
+    std::vector<assets::SkateTexture> pause_textures;
+    std::map<std::string,assets::AptFontBinding> pause_fonts;
+    std::vector<render::UiVertex> pause_vertices;
+    std::vector<render::UiBatch> pause_batches;
+    std::unique_ptr<assets::CrossbarTables> crossbar_tables;
+    std::unique_ptr<assets::CrossbarMenuModel> crossbar_model;
+    std::unique_ptr<assets::CrossbarScreen> crossbar;
+    assets::ChallengeMapModel challenge_map_model;
+    std::map<std::string,assets::AptTextureBinding,std::less<>> fe_images; // fe\source\images\... -> UI texture slot
+    std::unique_ptr<assets::ChallengeMapScreen> challenge_map;
+    std::unique_ptr<assets::PauseFrontEnd> pause_fe;
+    WORD previous_buttons=0;
+    std::size_t logged_events=0, logged_map_events=0, logged_fe_events=0;
+};
+
+} // namespace skate3::viewer::host
