@@ -54,6 +54,11 @@ std::array<PoseWords,24> SkaterAssembly::bind_world_pose(const PoseWords& carrie
     for(unsigned i=0;i<24;++i)frames[i]=part_frame(physics_bone_frame(profile_.bones[i],ops),rig_.parts[i],ops);
     const auto world=skater_frames::compose(m,carrier,skater_frames::inverse(m,frames[0]));for(auto& frame:frames)frame=skater_frames::compose(m,world,frame);return frames;
 }
+std::array<PoseWords,24> SkaterAssembly::animation_world_pose(const std::array<PoseWords,24>& mapped,const PoseWords& carrier)const{
+    const auto ops=reference_skater_spawn_candidate();const listing::Machine m{ops.vector};
+    const auto world=skater_frames::compose(m,carrier,skater_frames::inverse(m,mapped[0]));
+    std::array<PoseWords,24> out;for(unsigned i=0;i<24;++i)out[i]=skater_frames::compose(m,world,mapped[i]);return out;
+}
 ContactMaterialWords SkaterAssembly::material(unsigned part)const{if(part>=26)throw std::out_of_range("Skater material part");if(part==0||part>=24)return {};return {profile_.skeleton[196/4],profile_.skeleton[196/4],profile_.skeleton[172/4]};}
 std::array<GpInstance,26> SkaterAssembly::volumes()const{
     using namespace vmx;std::array<GpInstance,26> out;const auto q=reference_query_candidate();

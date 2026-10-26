@@ -17,7 +17,8 @@ void end(std::istream& in){std::string extra;if(in>>extra)throw std::runtime_err
 }
 AnimationPoseLibrary AnimationPoseLibrary::read(const std::filesystem::path& path) {
     std::ifstream in(path);std::string line;
-    if(!std::getline(in,line)||line!="S3POSE02")throw std::runtime_error("Pose export requires bind-composed S3POSE02");
+    if(!std::getline(in,line)||(line!="S3POSE02"&&line!="S3POSE03"))throw std::runtime_error("Pose export requires bind-composed S3POSE02/03");
+    const bool with_parts=line=="S3POSE03";
     if(!std::getline(in,line)||line!="REFERENCE RIG_TPOSE")throw std::runtime_error("Missing RIG_TPOSE composition provenance");
     AnimationPoseLibrary out;
     if(!std::getline(in,line))throw std::runtime_error("Missing pose source identity");
@@ -26,7 +27,7 @@ AnimationPoseLibrary AnimationPoseLibrary::read(const std::filesystem::path& pat
             throw std::runtime_error("Invalid pose source identity");}
     AnimationPoseClip* current=nullptr;std::size_t remaining=0;
     while(std::getline(in,line)) {
-        if(line.size()>4096)throw std::runtime_error("Oversized pose record");
+        if(line.size()>8192)throw std::runtime_error("Oversized pose record");
         std::istringstream row(line);std::string tag;row>>tag;
         if(tag=="CLIP") {
             if(remaining)throw std::runtime_error("Truncated pose clip");
@@ -40,7 +41,13 @@ AnimationPoseLibrary AnimationPoseLibrary::read(const std::filesystem::path& pat
             if(!current||!remaining)throw std::runtime_error("Unexpected pose frame");
             AnimationPoseFrame frame;for(unsigned i=0;i<3;++i)frame.com[i]=word(row);
             for(unsigned c=0;c<4;++c)for(unsigned i=0;i<3;++i)frame.board[c][i]=word(row);
-            end(row);current->frames.push_back(frame);--remaining;
+            end(row);
+            if(with_parts){
+                if(!std::getline(in,line))throw std::runtime_error("Missing pose parts");
+                std::istringstream parts(line);std::string part_tag;parts>>part_tag;if(part_tag!="PARTS")throw std::runtime_error("Expected pose parts");
+                auto& p=frame.parts.emplace();for(auto& m:p)for(auto& w:m)w=word(parts);end(parts);
+            }
+            current->frames.push_back(frame);--remaining;
         } else throw std::runtime_error("Unknown pose record");
     }
     if(remaining||out.clips.empty())throw std::runtime_error("Incomplete pose library");

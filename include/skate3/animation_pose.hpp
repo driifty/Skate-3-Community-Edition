@@ -2,10 +2,16 @@
 #include "skate3/board_records.hpp"
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 namespace skate3::research {
-struct AnimationPoseFrame { VectorWords com{}; BoardPose board{}; };
+struct AnimationPoseFrame {
+    VectorWords com{}; BoardPose board{};
+    // S3POSE03: the 24 mapped physical parts in animation space (rows X, Y,
+    // Z, translation), i.e. map_animation_parts output after RIG_TPOSE add.
+    std::optional<std::array<std::array<std::uint32_t, 16>, 24>> parts;
+};
 struct AnimationPoseClip { float fps{}; std::vector<AnimationPoseFrame> frames; };
 // Private bind-composed stock samples. V1's raw delta poses are refused.
 struct AnimationPoseLibrary {

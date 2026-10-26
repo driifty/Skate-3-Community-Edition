@@ -300,3 +300,34 @@ The code is `include/skate3/skater_record.hpp`. Its tests are in
   and `--no-character` disables the character.
 - **Not covered.** This is presentation only. The skater still holds the
   static bind pose, because there is no animation, IK or root owner yet.
+
+## Clip-driven skater (HOST clip feed, first animation step)
+
+- **Export.** `tools/ollie_pose_export` now writes S3POSE03. After each FRAME
+  it adds a PARTS line: the 24 mapped physical parts (`map_animation_parts`
+  after the RIG_TPOSE add), in animation space. `--list WORDS` lists matching
+  clip names.
+  - The stock export holds OLLIE_LOW/HIGH_G/A, R_ANTIC_OLLIE_N_0_CYC and the
+    neutral riding cycle R_IDLE_RIDE_N_0_CYC.
+  - The previous S3POSE02 file is kept privately as
+    `private/ollie-v2-before-parts.s3pose`.
+- **Feed.** With `--physical-skater`, the deck viewer feeds a clip every fixed
+  tick: the active ollie clip while popping, otherwise the riding cycle looped
+  on the tick clock.
+  - The bone drives get the clip pose through `update_animation`, in animation
+    coordinates (full weight, not partial).
+  - The hips, board and COM targets come from the same pose. It is placed by
+    `SkaterAssembly::animation_world_pose`, which lands clip part 0 on the
+    predicted deck.
+- **Result.** The skater holds the stock riding stance, sideways on the board
+  with knees soft.
+  - The automated ollie pops at 3.79 m/s with the physical COM 0.977 m above
+    the deck. The board rises 0.60 m and lands.
+  - The board-only stand-in gives 3.86 m/s with a 0.63 m rise.
+- **Still HOST.** These are stand-ins for TU3 systems not yet ported:
+  - the clip choice and its key-hold sampling (not the animation graph/blend
+    tree);
+  - the board-aligned carrier (not SkeletonRootFrames);
+  - no IK or foot planting;
+  - collision weight fixed at 1;
+  - no crouch input or pushing animation.

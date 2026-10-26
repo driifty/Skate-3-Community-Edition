@@ -4,9 +4,10 @@
 //! No axis flip or COM-height correction. Neutral posture, head_has_hat=false.
 //! Uses the unchanged
 //! Skate 3 Rust skate-data/skate-core as reference DECODERS (not TU3-verified).
-//! Output S3POSE02 (private), floats as raw hex bits:
+//! Output S3POSE03 (private), floats as raw hex bits:
 //!   CLIP <name> <fps> <frame count>
 //!   FRAME <com x y z> <board part rows: 3x3 basis then translation, 12 words>
+//!   PARTS <24 mapped physical parts x 16 words: rows X, Y, Z, translation>
 use skate_core::animation::output::{Sqt, compose_hierarchy_in_place, sqt_to_matrix};
 use skate_core::math::Vector3;
 use skate_core::animation::pose_add;
@@ -23,6 +24,10 @@ fn main() {
     let root = std::path::Path::new(&args[1]);
     let banks = AnimationBanks::load(root).unwrap();
     let frames = AnimationFrames::from_banks(&banks).unwrap();
+    if args[3] == "--list" { // clip names containing a filter word (args[4..])
+        for name in frames.clip_names() { if args[4..].iter().any(|f| name.contains(f.as_str())) { println!("{name}"); } }
+        return;
+    }
     let data = Collections::load(root).unwrap();
     let skeleton = PhysicsSkeleton::load(&root.join("private/stock/physics-skeletons.json"), &frames.source_sha256, "PHYS_TPOSE").unwrap();
     assert_eq!(skeleton.bones.len(), 24);
@@ -44,7 +49,7 @@ fn main() {
     let masses = SkeletonAnimationMasses::from_bone_data(sizes, shapes, false);
     let bind = frames.named_pose("RIG_TPOSE").expect("required AddBindPose RIG_TPOSE");
     assert_eq!(bind.samples.len(), frames.parents.len());
-    let mut out = format!("S3POSE02\nREFERENCE RIG_TPOSE\nSOURCE {}\n",frames.source_sha256);
+    let mut out = format!("S3POSE03\nREFERENCE RIG_TPOSE\nSOURCE {}\n",frames.source_sha256);
     for name in &args[3..] {
         let clip = frames.clip(name).unwrap();
         writeln!(out, "CLIP {} {:08x} {}", name, clip.fps_bits, clip.frames.len()).unwrap();
@@ -64,6 +69,8 @@ fn main() {
             let words: Vec<String> = [com[0], com[1], com[2], b[0][0], b[0][1], b[0][2], b[1][0], b[1][1], b[1][2], b[2][0], b[2][1], b[2][2], b[3][0], b[3][1], b[3][2]]
                 .iter().map(|v| format!("{:08x}", v.to_bits())).collect();
             writeln!(out, "FRAME {}", words.join(" ")).unwrap();
+            let parts_words: Vec<String> = parts.iter().flat_map(|m| m.iter().flatten()).map(|v| format!("{:08x}", v.to_bits())).collect();
+            writeln!(out, "PARTS {}", parts_words.join(" ")).unwrap();
         }
     }
     std::fs::write(&args[2], out).unwrap();

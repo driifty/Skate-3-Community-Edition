@@ -23,6 +23,20 @@ skater is RENDERED. Uncommitted.
 - **Next.** Replace the HOST static carrier with real animation/root/IK so the
   skater crouches and pops. The RIG scale issue is still open.
 
+Latest (Claude, 15): the clip-driven skater works. Uncommitted.
+- **Export.** S3POSE03 adds per-frame PARTS (24 mapped parts). It is
+  `private/ollie.s3pose`; the old one is kept as
+  `private/ollie-v2-before-parts.s3pose`.
+- **Feed.** The deck viewer drives the bone drives and the hips/COM targets
+  from R_IDLE_RIDE_N_0_CYC on the ground and the ollie clips while popping
+  (HOST clip feed and carrier). It uses the new
+  `SkaterAssembly::animation_world_pose`.
+- **Result.** The skater stands in a real riding stance. The ollie pops at 3.79
+  m/s (physical COM 0.977 m) and the board rises 0.60 m.
+- **Tests.** Core 39/39, viewer 43/43.
+- **Next.** The native animation graph/blend instead of key-hold clips, the
+  SkeletonRootFrames carrier, IK, and the crouch/anticipation input.
+
 ## 1. Active task and user instructions
 
 User tested the camera smoothing and said it looks good. Latest request:

@@ -28,6 +28,9 @@ public:
     // Caller supplies all four world targets, including physical COM capsules.
     std::array<PoseWords,24> mapped_bind_pose()const;
     std::array<PoseWords,24> bind_world_pose(const PoseWords& carrier)const;
+    // HOST carrier for a clip pose: animation-space mapped parts placed so the
+    // clip's board part (part 0) lands on `carrier`. Not SkeletonRootFrames.
+    std::array<PoseWords,24> animation_world_pose(const std::array<PoseWords,24>& mapped,const PoseWords& carrier)const;
     SkaterSpawn state;
     SkaterBody definition;
     SkaterJoints joints;

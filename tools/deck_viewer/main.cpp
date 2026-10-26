@@ -86,6 +86,19 @@ void draw_volume(DebugDraw& draw, const GpInstance& source_gp, std::uint32_t rgb
 // Explicit HOST static-pose carrier, not recovered animation/root/IK gameplay.
 // Predict translation before publishing targets so a rolling board is not
 // tethered to stale world-space targets. Extra-capsule velocities are native.
+// HOST clip feed: a stock clip's 24 mapped parts (S3POSE03) drive the bone
+// drives in animation coordinates; hips/COM targets come from the same pose
+// placed on the predicted deck. Not the native graph/root/IK owners.
+void target_clip_skater(DeckLab& lab,const AnimationPoseFrame& frame) {
+    if(!lab.skater()||!frame.parts)return;
+    const auto& body=lab.body();PoseWords carrier{};
+    for(unsigned c=0;c<3;++c)std::copy_n(body.begin()+16+4*c,3,carrier.begin()+4*c);
+    for(unsigned k=0;k<3;++k)carrier[12+k]=std::bit_cast<std::uint32_t>(std::fma(f(body[8+k]),lab.timestep(),f(body[4+k])));
+    auto& actor=*lab.skater();const auto& mapped=*frame.parts;const auto pose=actor.animation_world_pose(mapped,carrier);auto com=pose[23];
+    for(unsigned k=0;k<3;++k){float sum=0;for(unsigned i=0;i<24;++i)sum+=f(actor.weights.fractional[i])*f(pose[i][12+k]);com[12+k]=std::bit_cast<std::uint32_t>(sum);}
+    actor.update_animation(mapped,false,0x3f800000);
+    actor.set_targets({pose[23],carrier,com,com});
+}
 void target_static_skater(DeckLab& lab) {
     if(!lab.skater())return;
     const auto& body=lab.body();PoseWords carrier{};
@@ -241,6 +254,16 @@ int main(int argc, char** argv) {
 #if defined(SKATE3_HAS_SKATER_DRIVES)
         std::array<BodyWords,26> previous_actor{};
 #endif
+        std::optional<ClipLibrary> ollie_clips;
+        if(std::filesystem::exists(ollie_clips_path)&&profile.jump&&lab.has_hook())ollie_clips=ClipLibrary::read(ollie_clips_path.string());
+        std::optional<OllieRunner> ollie;
+        std::optional<AnimationPoseLibrary> ollie_poses;
+        if(ollie_clips)ollie_poses=AnimationPoseLibrary::read(ollie_pose_path);
+        // Clip-driven skater when the pose export carries the 24 mapped parts (S3POSE03).
+        const bool skater_clips=lab.skater()&&ollie_poses&&ollie_poses->clips.contains("R_IDLE_RIDE_N_0_CYC")&&
+            ollie_poses->clips.at("R_IDLE_RIDE_N_0_CYC").frames.front().parts.has_value();
+        float ride_time=0.f;
+        if(lab.skater())std::cout<<(skater_clips?"SKATER_CLIPS riding cycle R_IDLE_RIDE_N_0_CYC + ollie clips drive the bone drives (HOST clip feed)":"SKATER_CLIPS unavailable: static bind pose")<<'\n';
         const auto capture_previous=[&]{previous_board.assign(lab.bodies().begin(),lab.bodies().end());
 #if defined(SKATE3_HAS_SKATER_DRIVES)
             if(lab.skater())for(unsigned i=0;i<26;++i)previous_actor[i]=lab.skater()->state.parts[i].body;
@@ -250,7 +273,11 @@ int main(int argc, char** argv) {
         const auto fixed_tick=[&]{
             capture_previous();
 #if defined(SKATE3_HAS_SKATER_DRIVES)
-            target_static_skater(lab);
+            if(skater_clips){ // ollie clip while popping, otherwise the neutral riding cycle
+                if(ollie)target_clip_skater(lab,ollie_poses->key(ollie->clip_name(),ollie->clip_time()));
+                else{const auto& ride=ollie_poses->clips.at("R_IDLE_RIDE_N_0_CYC");const float length=static_cast<float>(ride.frames.size())/ride.fps;
+                    ride_time=std::fmod(ride_time+lab.timestep(),length);target_clip_skater(lab,ollie_poses->key("R_IDLE_RIDE_N_0_CYC",ride_time));}
+            }else target_static_skater(lab);
 #endif
             lab.tick(world);
         };
@@ -303,11 +330,6 @@ int main(int argc, char** argv) {
         std::string last_trick;
         // Ollie: recognized gesture -> T_Ollie runner (stock clips) -> JUMP ->
         // 82D93618 launch -> air (hook angular-only) -> ground on wheel contact.
-        std::optional<ClipLibrary> ollie_clips;
-        if(std::filesystem::exists(ollie_clips_path)&&profile.jump&&lab.has_hook())ollie_clips=ClipLibrary::read(ollie_clips_path.string());
-        std::optional<OllieRunner> ollie;
-        std::optional<AnimationPoseLibrary> ollie_poses;
-        if(ollie_clips)ollie_poses=AnimationPoseLibrary::read(ollie_pose_path);
         BoardPose animation_carrier{};
         enum class Air{ground,takeoff,air} air=Air::ground;
         std::uint64_t launch_tick=0;
