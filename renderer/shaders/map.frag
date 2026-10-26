@@ -36,10 +36,12 @@ layout(location = 7) in vec4 native_fog;
 layout(location = 8) in vec3 native_n;
 layout(location = 9) in vec3 native_t;
 layout(location = 10) in vec3 native_b;
+layout(location = 11) in vec2 native_uv2;
 layout(location = 0) out vec4 out_colour;
 
 const uint VIEW_LIT = 0u, VIEW_ALBEDO = 1u, VIEW_LIGHTMAP = 2u, VIEW_MATERIAL = 3u, VIEW_DECAL = 4u;
 const uint FLAG_DECAL_CLAMP = 1u, FLAG_TWO_SIDED = 4u, FLAG_DYNAMIC_LIT = 8u;
+const uint FLAG_HAIR_PASSES = 16u;
 
 uint hash(uint x) {
     x ^= x >> 16; x *= 0x7feb352du;
@@ -140,11 +142,13 @@ void main() {
 #ifdef SKATE3_NATIVE_CHARACTER
     if(native_character){
         vec4 inputs[16];for(int i=0;i<16;++i)inputs[i]=vec4(0);
-        inputs[0]=vec4(uv,uv);inputs[1]=vec4(native_n,0);inputs[2]=vec4(native_t,0);inputs[3]=vec4(native_b,0);
+        inputs[0]=vec4(uv,native_uv2);inputs[1]=vec4(native_n,0);inputs[2]=vec4(native_t,0);inputs[3]=vec4(native_b,0);
         inputs[4]=vec4(world_position,1);inputs[5]=native_fog;
         vec4 result=s3_native_character(m3.w,inputs);
         lit=result.rgb;native_alpha=result.a;character=true;
-        if(m.z==1u&&native_alpha<uintBitsToFloat(m.w))discard;
+        // Hair's alpha is continuous strand coverage, composited by its two
+        // opposite-cull passes. The GLB's inferred MASK cutoff must not clip it.
+        if((m2.w & FLAG_HAIR_PASSES)==0u&&m.z==1u&&native_alpha<uintBitsToFloat(m.w))discard;
     }else
 #endif
     if ((m2.w & FLAG_DYNAMIC_LIT) != 0u && m3.z != 0u) {

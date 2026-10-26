@@ -31,14 +31,18 @@ data and source hashes are kept in ignored private files.
 
 ## Explicit adapter inputs and remaining work
 
-- Diffuse RGB still carries the GLB appearance bake. CAC modulation is one and
-  decal overlays are transparent; recover native recipe uploads before removing
-  the bake. Baked diffuse alpha may also differ from original material alpha.
+- Native diffuse RGBA now comes from the original decoded texture. Base/highlight
+  colors come from matching S3 recipe records; the binding follows the Skate 2
+  reference and remains unverified against the S3 CPU writer. CAC overlays remain
+  transparent. See [CHARACTER_INPUTS.md](CHARACTER_INPUTS.md).
 - Instance opacity is explicitly one. Native fade/state producer is unresolved.
 - `i_shmult` receives authored default SH rows. The per-instance producer and
   precise row correspondence are unverified; do not call these recovered bindings.
 - CPU/UV-derived tangents bridge normal/tangent/bitangent and world position.
-  Secondary UVs repeat UV0. Original native vertex fetch/skin layout is pending.
+  Authored secondary UVs are now retained; see [HAIR_UVS.md](HAIR_UVS.md).
+  Original native vertex fetch/skin layout is pending.
+  Hair now uses its reference two-pass alpha-blend route instead of the GLB's
+  fixed cutoff; see [HAIR_COVERAGE.md](HAIR_COVERAGE.md) for state/evidence limits.
   The translated vertex shaders still contain placeholder fetch declarations.
 - Shadow textures are white, matrices/bias zero: shadows-disabled diagnostic
   inputs. No new character shadow/AO pass was implemented.
@@ -47,7 +51,9 @@ data and source hashes are kept in ignored private files.
   and target gamma handling still need validation. The array layer is removed
   for these single-layer decoded 2D assets.
 - Authored University sun/fog/default SH are not a recovered generic frame or
-  instance upload system. Viewer exposure remains an explicit multiplier.
+  instance upload system. Viewer exposure remains an explicit multiplier; the
+  native frame exposure writer is unresolved, so the authored default can differ
+  from the live value.
 
 ## Reproduction
 

@@ -233,7 +233,7 @@ int main(int argc, char** argv) {
         if(native_character&&options.articulated_board_model&&std::filesystem::exists("private/character-native.s3matx")){
 #if SKATE3_HAS_NATIVE_CHARACTER
             options.native_material_maps="private/character-native.s3matx";
-            std::cout<<"NATIVE_CHARACTER original pixel equations; baked appearance, authored default SH, full-opacity instance; shadows disabled; native vertex/CAC input producers pending\n";
+            std::cout<<"NATIVE_CHARACTER original pixel equations; original diffuse + recipe base/highlight RGB, authored default SH, full-opacity instance; shadows disabled; S3 color/vertex/SH/frame producers pending\n";
 #else
             std::cout<<"NATIVE_CHARACTER unavailable in this binary; regenerate src/generated/character_native.glsl and reconfigure CMake. Using approximate character shading.\n";
 #endif

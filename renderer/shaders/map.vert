@@ -34,11 +34,13 @@ layout(location = 7) out vec4 native_fog;
 layout(location = 8) out vec3 native_n;
 layout(location = 9) out vec3 native_t;
 layout(location = 10) out vec3 native_b;
+layout(location = 11) out vec2 native_uv2;
 
 void main() {
     gl_Position = pc.view_projection * vec4(in_position, 1.0);
     uv = in_uv;                        // writer's V flip and row flip cancel: sample as stored
     lightmap_uv = abs(in_lightmap_uv); // sign bits carry frame data (pipeline convention)
+    native_uv2 = in_lightmap_uv;       // character UV1: preserve signed authored coordinates
     decal_uv = in_decal_uv;            // third UV set (decal role)
     material = in_material;
     world_position = in_position;      // map geometry is authored in world space

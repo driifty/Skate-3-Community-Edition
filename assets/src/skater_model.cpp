@@ -176,7 +176,8 @@ void attach_material_maps(SkaterModel& model, const std::vector<MaterialMap>& ma
         if(material.native_params){auto& profile=model.textures[material.native_params-1];
             if(profile.height!=1||profile.width!=1064||profile.rgba.size()!=1064u*4u)throw std::runtime_error("Native character input profile truncated");
             const auto get=[&](unsigned word){std::uint32_t value=0;for(unsigned byte=0;byte<4;++byte)value|=std::uint32_t(profile.rgba[word*4+byte])<<(byte*8);return value;};
-            if(get(8)!=0x53334e31u||get(7)==0u||get(9)!=15u||(get(10)&~63u))throw std::runtime_error("Invalid native character input profile");
+            if(get(8)!=0x53334e31u||get(7)==0u||get(9)!=15u||(get(10)&~63u)||get(11)>1u)throw std::runtime_error("Invalid native character input profile");
+            material.hair_passes=get(11)==1u;
             for(unsigned i=0;i<6;++i)if((get(10)&(1u<<i))&&(native_textures[i]==0u||native_textures[i]>model.textures.size()))throw std::runtime_error("Missing native character texture");
             const auto put=[&](unsigned word,std::uint32_t value){for(unsigned byte=0;byte<4;++byte)profile.rgba[word*4+byte]=static_cast<std::uint8_t>(value>>(byte*8));};
             for(unsigned i=0;i<6;++i)put(i,native_textures[i]);

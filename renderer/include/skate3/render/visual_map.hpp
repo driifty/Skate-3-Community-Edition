@@ -38,18 +38,21 @@ inline constexpr std::uint32_t decal_clamp = 1u << 0;   // INFERRED by the Rust 
 inline constexpr std::uint32_t decal_shader = 1u << 1;  // Attribulator name starts with "environment.decal"
 inline constexpr std::uint32_t two_sided = 1u << 2;     // retail render flag 4 (INFERRED by the Rust writer)
 inline constexpr std::uint32_t dynamic_lit = 1u << 3;   // HOST: skater/board sun + ambient + normal map path (map.frag)
+inline constexpr std::uint32_t hair_passes = 1u << 4;   // strand alpha blend, never a fixed alpha cutoff
 } // namespace visual_material_flags
 
 struct VisualMapData {
     std::vector<assets::SkateVertex> vertices;
     std::vector<std::uint32_t> opaque_indices;     // alpha modes 0 and 1, original order
     std::vector<std::uint32_t> blend_indices;      // alpha mode 2, original order
+    std::vector<std::uint32_t> hair_indices;       // kept in mesh order for the two opposite-cull passes
     std::vector<VisualMaterial> materials;
     std::vector<std::uint32_t> environment_textures; // original texture ids; complete six-face cubes only
     Bounds bounds;
     std::uint32_t map_opaque_count{}, map_blend_count{};
     std::uint32_t actor_opaque_first{}, actor_opaque_count{};
     std::uint32_t actor_blend_first{}, actor_blend_count{};
+    std::uint32_t actor_hair_first{}, actor_hair_count{};
     std::uint32_t board_opaque_first{}, board_opaque_count{};
     std::uint32_t board_blend_first{}, board_blend_count{};
     std::uint32_t model_vertex_first{}, model_vertex_count{};

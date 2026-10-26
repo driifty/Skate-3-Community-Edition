@@ -144,6 +144,7 @@ struct VulkanRenderer::Impl {
     std::uint32_t map_total_opaque_indices = 0;
     std::uint32_t actor_opaque_first = 0, actor_opaque_indices = 0;
     std::uint32_t actor_blend_first = 0, actor_blend_indices = 0;
+    std::uint32_t actor_hair_first = 0, actor_hair_indices = 0;
     std::uint32_t board_opaque_first = 0, board_opaque_indices = 0;
     std::uint32_t board_blend_first = 0, board_blend_indices = 0;
     VkDescriptorSetLayout map_set_layout = VK_NULL_HANDLE;
@@ -151,6 +152,7 @@ struct VulkanRenderer::Impl {
     VkDescriptorSet map_set = VK_NULL_HANDLE;
     VkPipelineLayout map_layout = VK_NULL_HANDLE;
     VkPipeline map_opaque_pipeline = VK_NULL_HANDLE, map_blend_pipeline = VK_NULL_HANDLE;
+    VkPipeline hair_back_faces = VK_NULL_HANDLE, hair_front_faces = VK_NULL_HANDLE;
 
     Impl(NativeWindow w, std::uint32_t width, std::uint32_t height, Options o)
         : options(o), window(w), requested_width(width), requested_height(height) {}
@@ -525,7 +527,8 @@ struct VulkanRenderer::Impl {
                              const VkVertexInputBindingDescription& binding,
                              std::span<const VkVertexInputAttributeDescription> attributes,
                              VkPrimitiveTopology topology, bool depth_write, bool dynamic_depth_test,
-                             VkPipelineLayout pipeline_layout = VK_NULL_HANDLE, bool alpha_blend = false) {
+                             VkPipelineLayout pipeline_layout = VK_NULL_HANDLE, bool alpha_blend = false,
+                             VkCullModeFlags cull = VK_CULL_MODE_NONE, bool hair_blend = false) {
         VkShaderModule v = module(vs), f = module(fs);
         VkPipelineShaderStageCreateInfo stages[2]{};
         stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, v, "main", nullptr};
@@ -542,7 +545,7 @@ struct VulkanRenderer::Impl {
         viewport.scissorCount = 1;
         VkPipelineRasterizationStateCreateInfo raster{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
         raster.polygonMode = VK_POLYGON_MODE_FILL;
-        raster.cullMode = VK_CULL_MODE_NONE; // collision sidedness is shown, never culled away
+        raster.cullMode = cull; // generic/collision paths remain uncull(ed)
         // With the projection's Y flip, VK_FRONT_FACE_COUNTER_CLOCKWISE classifies
         // triangles whose authored corners are CCW in right-handed view space as front.
         raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
@@ -563,6 +566,10 @@ struct VulkanRenderer::Impl {
             blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
             blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
             blend.alphaBlendOp = VK_BLEND_OP_ADD;
+        }
+        if(hair_blend) {
+            blend.srcAlphaBlendFactor=VK_BLEND_FACTOR_SRC_ALPHA;
+            blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
         }
         VkPipelineColorBlendStateCreateInfo colour{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
         colour.attachmentCount = 1;
@@ -627,10 +634,13 @@ struct VulkanRenderer::Impl {
     void destroy_visual_map() {
         if (map_opaque_pipeline) vkDestroyPipeline(device, map_opaque_pipeline, nullptr);
         if (map_blend_pipeline) vkDestroyPipeline(device, map_blend_pipeline, nullptr);
+        if (hair_back_faces) vkDestroyPipeline(device, hair_back_faces, nullptr);
+        if (hair_front_faces) vkDestroyPipeline(device, hair_front_faces, nullptr);
         if (map_layout) vkDestroyPipelineLayout(device, map_layout, nullptr);
         if (map_pool) vkDestroyDescriptorPool(device, map_pool, nullptr);
         if (map_set_layout) vkDestroyDescriptorSetLayout(device, map_set_layout, nullptr);
         map_opaque_pipeline = map_blend_pipeline = VK_NULL_HANDLE;
+        hair_back_faces=hair_front_faces=VK_NULL_HANDLE;
         map_layout = VK_NULL_HANDLE;
         map_pool = VK_NULL_HANDLE;
         map_set_layout = VK_NULL_HANDLE;
@@ -804,7 +814,7 @@ struct VulkanRenderer::Impl {
         stats.materials = static_cast<std::uint32_t>(data.materials.size() - 1);
         stats.vertices = data.vertices.size();
         stats.opaque_triangles = data.opaque_indices.size() / 3;
-        stats.blend_triangles = data.blend_indices.size() / 3;
+        stats.blend_triangles = (data.blend_indices.size()+data.hair_indices.size()) / 3;
         stats.texture_bytes = upload_textures(source);
         stats.texture_bytes += upload_textures(cube_source, true);
         stats.environment_cubes = static_cast<std::uint32_t>(cube_source.size());
@@ -818,6 +828,7 @@ struct VulkanRenderer::Impl {
                static_cast<std::uint32_t>(data.vertices.size()));
         std::vector<std::uint32_t> indices(data.opaque_indices);
         indices.insert(indices.end(), data.blend_indices.begin(), data.blend_indices.end());
+        indices.insert(indices.end(), data.hair_indices.begin(), data.hair_indices.end());
         upload(map_indices, indices.data(), indices.size() * 4, static_cast<std::uint32_t>(indices.size()), VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
         map_total_opaque_indices = static_cast<std::uint32_t>(data.opaque_indices.size());
         map_opaque_indices = data.map_opaque_count;
@@ -830,6 +841,8 @@ struct VulkanRenderer::Impl {
         board_opaque_indices = data.board_opaque_count;
         actor_blend_first = data.actor_blend_first;
         actor_blend_indices = data.actor_blend_count;
+        actor_hair_first=data.actor_hair_first;
+        actor_hair_indices=data.actor_hair_count;
         board_blend_first = data.board_blend_first;
         board_blend_indices = data.board_blend_count;
         upload(map_materials, data.materials.data(), data.materials.size() * sizeof(VisualMaterial),
@@ -922,6 +935,12 @@ struct VulkanRenderer::Impl {
                                             true, false, map_layout, false);
         map_blend_pipeline = make_pipeline(map_vert_spv, map_frag_spv, mb, ma, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
                                            false, false, map_layout, true);
+        // Far-facing hair first, then near-facing; no Z writes, SRCALPHA/
+        // INVSRCALPHA RGB. Engine cull names differ from our CCW Vulkan frame.
+        hair_back_faces=make_pipeline(map_vert_spv,map_frag_spv,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+                                     false,false,map_layout,true,VK_CULL_MODE_FRONT_BIT,true);
+        hair_front_faces=make_pipeline(map_vert_spv,map_frag_spv,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+                                      false,false,map_layout,true,VK_CULL_MODE_BACK_BIT,true);
         return stats;
     }
 
@@ -1065,6 +1084,12 @@ struct VulkanRenderer::Impl {
                     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, map_blend_pipeline);
                     vkCmdDrawIndexed(cb, actor_blend_indices, 1, actor_blend_first, 0, 0);
                 }
+                if(actor_hair_indices) {
+                    vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,hair_back_faces);
+                    vkCmdDrawIndexed(cb,actor_hair_indices,1,actor_hair_first,0,0);
+                    vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,hair_front_faces);
+                    vkCmdDrawIndexed(cb,actor_hair_indices,1,actor_hair_first,0,0);
+                }
             }
             if (!p.board_shadow_receiver.empty()) {
                 Buffer& buffer=shadow_receivers[frame];
@@ -1125,6 +1150,12 @@ struct VulkanRenderer::Impl {
                     if (actor_blend_indices) {
                         vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, map_blend_pipeline);
                         vkCmdDrawIndexed(cb, actor_blend_indices, 1, actor_blend_first, board_base, 0);
+                    }
+                    if(actor_hair_indices) {
+                        vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,hair_back_faces);
+                        vkCmdDrawIndexed(cb,actor_hair_indices,1,actor_hair_first,board_base,0);
+                        vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,hair_front_faces);
+                        vkCmdDrawIndexed(cb,actor_hair_indices,1,actor_hair_first,board_base,0);
                     }
                 }
             }

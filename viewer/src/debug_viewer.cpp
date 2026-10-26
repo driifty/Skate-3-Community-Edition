@@ -34,7 +34,7 @@ void print_controls() {
         "  I isolate picked surface/group/mesh | O clear isolation\n"
         "  C collision on/off | G gizmos on/off | X gizmos x-ray | J board contact shadow | R spawn view | B overview\n"
         "  F follow first/last published body on/off\n"
-        "  L Skate 3 low camera on/off (follows the skater)\n"
+        "  L cycle camera: low -> standard follow -> free -> low\n"
         "  F2 render resolution: parity 1280x720 <-> native window size\n"
         "  M visual map on/off | V map view lit/albedo/lightmap/material/decal | [ ] basic exposure\n"
         "  P screenshot (internal render image, unscaled) | F1 help | Esc quit\n";
@@ -299,19 +299,30 @@ struct DebugViewer::Impl {
         if (w.key_pressed(VK_OEM_4)) params.exposure = std::max(0.25f, params.exposure - 0.25f);
         if (w.key_pressed(VK_OEM_6)) params.exposure = std::min(8.f, params.exposure + 0.25f);
         if (w.key_pressed('F')) {
+            low_camera = false;
+            low_camera_initialized = false;
             if (follow_id) follow_id.reset();
             else if (last_follow_id && body(*last_follow_id)) follow_id = last_follow_id;
             else if (snapshot && !snapshot->bodies.empty()) follow_id = snapshot->bodies.front().stable_id;
             if (follow_id) last_follow_id = follow_id;
         }
         if (w.key_pressed('L')) {
-            low_camera = !low_camera;
             if (low_camera) {
+                low_camera = false;
+                follow_id = options.board_body_id;
+                last_follow_id = follow_id;
+                std::cout << "CAMERA STANDARD FOLLOW\n";
+            } else if (follow_id) {
+                last_follow_id = follow_id;
+                follow_id.reset();
+                std::cout << "CAMERA FREE (RMB look, WASD/QE move)\n";
+            } else {
+                low_camera = true;
                 follow_id = options.skater_body_id;
                 last_follow_id = follow_id;
+                std::cout << "CAMERA LOW (Skate 3 low follow)\n";
             }
             low_camera_initialized = false;
-            std::cout << "CAMERA " << (low_camera ? "LOW (Skate 3 low follow)" : "standard follow/free") << '\n';
         }
         if (w.key_pressed(VK_F2)) {
             RenderResolution r = renderer->resolution();
@@ -619,6 +630,7 @@ void DebugViewer::clear_bodies() {
 }
 void DebugViewer::follow(std::optional<std::uint32_t> id) {
     impl_->follow_id = id;
+    if (!id) impl_->low_camera = false, impl_->low_camera_initialized = false;
     if (id) impl_->last_follow_id = id;
 }
 void DebugViewer::set_follow_speed(float speed) { impl_->follow_speed = std::max(0.f, speed); }

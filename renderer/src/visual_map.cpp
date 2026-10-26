@@ -70,6 +70,10 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
             material.reserved[0] = source.params ? texture_base + source.params : 0; // character parameter strip
             material.reserved[1] = source.native_params ? texture_base + source.native_params : 0;
             if (source.dynamic_lit) material.flags |= visual_material_flags::dynamic_lit;
+            if (source.hair_passes) {
+                material.flags |= visual_material_flags::hair_passes;
+                material.alpha_mode = 2;
+            }
             out.materials[material_base + static_cast<std::uint32_t>(i) + 1] = material;
         }
         out.vertices.reserve(out.vertices.size() + skater->vertices.size());
@@ -86,7 +90,7 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
             const auto material = source_material + material_base;
             const bool is_board = source_material > 0 &&
                 skater->materials[source_material - 1].name.starts_with("Retail_Skate");
-            auto& target = out.materials[material].alpha_mode == 2
+            auto& target = (out.materials[material].flags & visual_material_flags::hair_passes) ? out.hair_indices : out.materials[material].alpha_mode == 2
                 ? (is_board ? board_blend : out.blend_indices)
                 : (is_board ? board_opaque : out.opaque_indices);
             target.insert(target.end(), {vertex_base + i0, vertex_base + i1, vertex_base + i2});
@@ -100,6 +104,8 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
         out.board_blend_first = static_cast<std::uint32_t>(out.opaque_indices.size() + out.blend_indices.size());
         out.blend_indices.insert(out.blend_indices.end(), board_blend.begin(), board_blend.end());
         out.board_blend_count = static_cast<std::uint32_t>(board_blend.size());
+        out.actor_hair_first=static_cast<std::uint32_t>(out.opaque_indices.size()+out.blend_indices.size());
+        out.actor_hair_count=static_cast<std::uint32_t>(out.hair_indices.size());
     }
     return out;
 }

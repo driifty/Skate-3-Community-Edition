@@ -61,6 +61,23 @@ def transform_normal(m, n):
     return x/length, y/length, z/length
 
 
+def secondary_uvs(primary, secondary, native, indices, material):
+    """Preserve authored UV1; verify RX2 vertex correspondence before recovery."""
+    if secondary is None and native is not None and 'uvs2' in native:
+        # GLB float accessors contain the RX2 values rounded to float32.
+        packed = lambda rows: b''.join(struct.pack('<2f', *row) for row in rows)
+        if packed(primary) != packed(native['uvs']) or list(indices) != list(native['indices']):
+            raise ValueError(f'{material}: RX2 primary UV/topology mismatch; refusing UV recovery')
+        secondary = native['uvs2']
+    if secondary is None:
+        if material == 'Retail_Hair':
+            raise ValueError('Retail_Hair requires TEXCOORD_1; supply --rx2-model-root and --rx2-parser-dir for older GLBs')
+        secondary = primary  # Single-UV materials; no authored secondary stream.
+    if len(secondary) != len(primary) or any(len(row) != 2 or not all(math.isfinite(x) for x in row) for row in secondary):
+        raise ValueError(f'{material}: malformed secondary UV stream')
+    return secondary
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", type=pathlib.Path)
@@ -73,7 +90,17 @@ def main():
                         help="rotate CAS skater around Y without rotating the board parts")
     parser.add_argument("--skinned-character", action="store_true",
                         help="write S3SKTR04: character only, with skin joints and weights")
+    parser.add_argument('--rx2-model-root', type=pathlib.Path,
+                        help='owned cas_db model root with per-slot folders, for UV1 omitted by older GLBs')
+    parser.add_argument('--rx2-parser-dir', type=pathlib.Path,
+                        help='read-only existing parser directory containing rx2_skeleton.py')
     args = parser.parse_args()
+    if bool(args.rx2_model_root) != bool(args.rx2_parser_dir):
+        parser.error('--rx2-model-root and --rx2-parser-dir must be supplied together')
+    native_models = {}
+    if args.rx2_parser_dir:
+        sys.path.insert(0,str(args.rx2_parser_dir.resolve()))
+        import rx2_skeleton
     skin_rows = []          # per exported vertex: (joints[4], weights[4])
     skin_joint_nodes = None  # node indices of the single exported skin
     blob = args.input.read_bytes()
@@ -202,6 +229,22 @@ def main():
                 pos, _ = accessor(attrs["POSITION"])
                 norm = accessor(attrs["NORMAL"])[0] if "NORMAL" in attrs else [(0, 1, 0)] * len(pos)
                 uv = accessor(attrs["TEXCOORD_0"])[0] if "TEXCOORD_0" in attrs else [(0, 0)] * len(pos)
+                secondary = accessor(attrs['TEXCOORD_1'])[0] if 'TEXCOORD_1' in attrs else None
+                material_name = doc.get('materials', [])[primitive['material']].get('name', '') if 'material' in primitive else ''
+                local_indices = [row[0] for row in accessor(primitive['indices'])[0]] if 'indices' in primitive else list(range(len(pos)))
+                native = None
+                if secondary is None and args.rx2_model_root and material_name.startswith('Retail_'):
+                    slot = material_name.removeprefix('Retail_')
+                    if slot not in native_models:
+                        sources = list((args.rx2_model_root/slot).glob('*.rx2'))
+                        if len(sources) != 1:
+                            raise ValueError(f'{slot}: expected one explicit RX2 source, got {len(sources)}')
+                        meshes = [m for m in rx2_skeleton.parse_rx2(str(sources[0]))['meshes'] if m.get('positions') and m.get('indices')]
+                        if len(meshes) != 1:
+                            raise ValueError(f'{slot}: ambiguous RX2 mesh')
+                        native_models[slot] = meshes[0]
+                    native = native_models[slot]
+                secondary = secondary_uvs(uv, secondary, native, local_indices, material_name)
                 if skin:
                     if "JOINTS_0" not in attrs or "WEIGHTS_0" not in attrs:
                         raise SystemExit("skinned primitive is missing JOINTS_0 or WEIGHTS_0")
@@ -249,7 +292,9 @@ def main():
                     v[0:3] = wp
                     v[3:6] = wn
                     v[6:8] = t
-                    v[8:10] = (0.0, 0.0)
+                    # Reuse the existing 56-byte vertex's lightmap_uv storage:
+                    # for character meshes it is the signed secondary UV stream.
+                    v[8:10] = secondary[i]
                     v[10] = mat
                     v[11:13] = (0.0, 0.0)
                     vertices.append(v)

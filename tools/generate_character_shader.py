@@ -115,6 +115,7 @@ def make_bank(material, data, meta, program_id):
     # are populated; missing input names are rejected, not silently zero-filled.
     words = [0] * HEADER + [0x7fc00000] * 1024 + [0] * 8
     words[7], words[8], words[9] = program_id, 0x53334e31, 15
+    words[11] = int(meta.get('program') in ('cac_hair_defaultPS','cac_hair_ropa_defaultPS','defaulthair_defaultPS','defaulthair_ropa_defaultPS'))
     for texture in meta['textures']:
         role = texture['name']
         if role in ROLES:
@@ -142,9 +143,9 @@ def make_bank(material, data, meta, program_id):
         elif name == 'i_shmult':
             rows = [r['value']+[0] for r in sh[:count]] # explicit authored-default SH input; instance producer unresolved
         elif name == 'i_params':
-            rows = [[1,0,0,0]] # explicit full-opacity, no live CAC decal overlay; appearance is already baked
+            rows = [[1,0,0,0]] # explicit full-opacity, no live CAC decal overlay
         elif name.startswith('i_modulateColor'):
-            rows = [[1,1,1,1]] # explicit baked-appearance adapter, not claimed native recipe binding
+            rows = [material['instance_modulate_colors'][int(name.removeprefix('i_modulateColor'))-1]]
         elif name.startswith(('CSM_', 'WorldShadow_', 'g_CSM')):
             rows = [[0,0,0,0] for _ in range(count)] # explicit shadows-disabled diagnostic inputs
         else:
@@ -184,9 +185,9 @@ def main():
         slot=material['slot'];name='Retail_'+slot;program=material['effect']+'_defaultPS'
         bank=make_bank(material,data,metas[program],program_id(program))
         entries.append((name,4,Image.frombytes('RGBA',(len(bank),1),struct.pack('<'+'I'*len(bank),*bank))))
-        # Diffuse remains the viewer's explicitly baked appearance. Keep original
-        # DXT5nm/specular/alpha samples separate instead of double-converting XY.
-        for role,kind in [('normal',6),('specular',7),('alpha',8)]:
+        # Original diffuse is squared by the PS BEFORE instance color modulation.
+        # Baking tint into RGBA8 first both squares the tint and quantizes it.
+        for role,kind in [('diffuse',5),('normal',6),('specular',7),('alpha',8)]:
             source=material['decoded_textures_rgba'].get(role)
             if source:
                 path=Path(source['decoded_png'].replace('\\\\','\\'))
@@ -200,7 +201,7 @@ def main():
         for name,kind,image in entries:
             raw=name.encode();pixels=image.tobytes();out.write(struct.pack('<H',len(raw))+raw+struct.pack('<IIII',kind,image.width,image.height,len(pixels))+pixels)
     report={'schema':1,'source_inputs_sha256':hash_file(a.inputs),'programs':proof,'include_sha256':hash_file(a.include),'sidecar_sha256':hash_file(a.sidecar),
-            'adapter_gaps':['baked appearance; CAC modulation/decal producers not recovered','full-opacity instance input','authored-default SH; per-instance producer unverified','shadows disabled; no shadow textures','host tangent basis until native vertex layout recovered','host repeat/aniso sampler; native sampler and fetch state not verified']}
+            'adapter_gaps':['S3 recipe RGB recovered; same-name base/highlight upload mapping follows Skate 2 reference, S3 CPU writer pending','CAC decal producers not recovered','full-opacity instance input','authored-default SH; per-instance producer unverified','shadows disabled; no shadow textures','host tangent basis until native vertex layout recovered','host repeat/aniso sampler; native sampler and fetch state not verified','default character exposure; native per-frame tone-map writer pending']}
     a.sidecar.with_suffix('.json').write_text(json.dumps(report,indent=2)+'\n')
     print('NATIVE_CHARACTER',len(programs),'original pixel programs;',len(entries),'sidecar entries')
 

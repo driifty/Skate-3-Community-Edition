@@ -15,6 +15,7 @@ struct SkaterMaterial {
     std::uint32_t normal{}, specular{}, params{};
     std::uint32_t native_params{}; // explicit native PS input bank; source textures addressed from its header
     bool dynamic_lit = false;
+    bool hair_passes = false; // original hair coverage: back-facing then front-facing blend
 };
 
 // Local renderer bundle produced from owned assets/GLB. It preserves geometry,

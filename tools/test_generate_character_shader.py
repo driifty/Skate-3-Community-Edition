@@ -36,6 +36,9 @@ class CharacterAdapterTests(unittest.TestCase):
         self.assertEqual(len(words), 1064)
         self.assertEqual(words[8], 0x53334e31)
         self.assertEqual(words[10], 2)
+        self.assertEqual(words[11], 0)
+        meta['program']='cac_hair_defaultPS'
+        self.assertEqual(make_bank(material, data, meta, program_id('synthetic'))[11],1)
         self.assertEqual(words[HEADER], 0x7fc00000)
         self.assertEqual(words[1056], 0x3f800000)
         self.assertNotEqual(program_id('synthetic'), program_id('other'))

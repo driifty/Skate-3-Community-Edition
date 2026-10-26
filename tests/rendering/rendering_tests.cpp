@@ -684,6 +684,7 @@ void test_native_material_inputs() {
     bank.texture.width=1064;bank.texture.height=1;bank.texture.rgba.resize(1064*4);
     const auto put=[&](unsigned word,std::uint32_t value){for(unsigned b=0;b<4;++b)bank.texture.rgba[word*4+b]=static_cast<std::uint8_t>(value>>(8*b));};
     put(7,123);put(8,0x53334e31u);put(9,15);put(10,3); // diffuse + normal required
+    put(11,1); // hair blend route from private program profile
     assets::MaterialMap normal{"Synthetic",6,{}};
     normal.texture.width=normal.texture.height=1;normal.texture.rgba={11,22,33,44};
     auto missing=model;
@@ -693,6 +694,7 @@ void test_native_material_inputs() {
     rejects([&]{assets::attach_material_maps(invalid,{broken,normal});},"Native bank schema checked before use");
     assets::attach_material_maps(model,{bank,normal});
     require(model.materials[0].native_params==2,"Input bank has one-based local texture id");
+    require(model.materials[0].hair_passes,"Private native profile enables hair's separate coverage passes");
     const auto& raw=model.textures[1].rgba;
     const auto get=[&](unsigned word){std::uint32_t value=0;for(unsigned b=0;b<4;++b)value|=std::uint32_t(raw[word*4+b])<<(8*b);return value;};
     require(get(0)==1&&get(1)==3&&get(6)==2,"Native texture roles and self id patched locally");
@@ -703,6 +705,42 @@ void test_native_material_inputs() {
     require(global==7,"Scene rebases native bank after world textures");
     require(global-get(6)+get(1)==8,"Shader local-to-global normal id survives rebasing");
     require(get(7)==123,"Scene preparation preserves stable native program id");
+}
+void test_character_secondary_uvs() {
+    assets::SkaterModel model;
+    model.vertices.resize(1);
+    auto& v=model.vertices[0];v.position[0]=1;v.normal[1]=1;
+    v.uv[0]=.125f;v.uv[1]=.25f;v.lightmap_uv[0]=-.25f;v.lightmap_uv[1]=.75f;
+    model.skin.emplace();model.skin->joint_names={"Synthetic"};
+    model.skin->joints.push_back({0,0,0,0});model.skin->weights.push_back({1,0,0,0});
+    const std::array<Mat4,1> pose{Mat4{1,0,0,0,0,1,0,0,0,0,1,0,2,3,4,1}};
+    const auto posed=skin_character_vertices(model,pose);
+    require(posed[0].position[0]==3,"Secondary UV fixture actually skins the vertex");
+    require(posed[0].uv[0]==.125f&&posed[0].uv[1]==.25f,"Skinning retains primary UV independently");
+    require(posed[0].lightmap_uv[0]==-.25f&&posed[0].lightmap_uv[1]==.75f,"Skinning preserves signed secondary character UVs");
+    assets::SkateMap map;
+    const auto prepared=build_visual_map(map,&model);
+    require(prepared.vertices[0].lightmap_uv[0]==-.25f,"Scene upload preserves secondary UV sign");
+}
+void test_hair_pass_routing() {
+    assets::SkaterModel model;
+    model.materials.push_back({"Retail_OuterTorso",0,0,.5f});
+    model.materials.push_back({"Retail_Hair",0,1,.5f}); // GLB MASK is overridden by recovered pass route
+    model.materials.push_back({"Retail_SkateBoard",0,0,.5f});
+    model.materials[1].hair_passes=true;model.materials[1].dynamic_lit=true;
+    model.vertices.resize(9);model.indices={0,1,2,3,4,5,6,7,8};
+    for(unsigned i=0;i<9;++i)model.vertices[i].material=i/3+1;
+    assets::SkateMap map;map.materials.resize(1);map.geometry.vertices.resize(3);
+    for(auto& v:map.geometry.vertices)v.material=1;
+    map.geometry.indices={0,1,2};
+    const auto prepared=build_visual_map(map,&model);
+    require(prepared.opaque_indices==std::vector<std::uint32_t>{0,1,2,3,4,5,9,10,11},"Hair never enters opaque depth-writing index ranges");
+    require(prepared.blend_indices.empty(),"Hair excluded from generic transparent draws");
+    require(prepared.hair_indices==std::vector<std::uint32_t>{6,7,8},"Hair has one mesh-ordered range reused by opposite-cull passes");
+    require(prepared.actor_hair_first==9&&prepared.actor_hair_count==3,"Hair index offset follows opaque and ordinary blend buffers");
+    require(prepared.actor_opaque_count==3&&prepared.board_opaque_count==3,"Hair route preserves actor/board opaque boundaries");
+    require(prepared.materials[3].alpha_mode==2&&(prepared.materials[3].flags&visual_material_flags::hair_passes),"Native hair output keeps continuous alpha rather than fixed cutoff");
+    require(prepared.hair_indices[0]-prepared.model_vertex_first==3,"Dynamic actor hair rebases into the shared model stream");
 }
 void test_board_pad_input() {
     using namespace skate3::viewer::host;
@@ -741,6 +779,8 @@ int main() {
         test_glass_materials();
         test_rigid_board();
         test_native_material_inputs();
+        test_character_secondary_uvs();
+        test_hair_pass_routing();
         test_board_pad_input();
         std::cout << "PASS " << checks << " rendering checks";
         if (skipped) std::cout << " (" << skipped << " optional group skipped)";

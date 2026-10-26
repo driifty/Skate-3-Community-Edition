@@ -138,8 +138,25 @@ See `research/SKATE2_REFERENCE.md` for the inspected source map and limitations.
 - Old `docs/rendering/HANDOFF.md` includes historical machine/branch assumptions.
   Root `HANDOFF.md` supersedes its current-state instructions.
 - Compiled character pixel equations now run by default for the current retail
-  appearance; see docs/rendering/NATIVE_CHARACTER.md. Private generated include
+  appearance. Hair needs continuous strand alpha in two opposite-cull blended
+  color passes with depth writes off; don't apply the GLB's inferred0.5 MASK
+  cutoff. Native profile word11 selects this route; keep hair separate from
+  opaque/generic blend indices. See docs/rendering/HAIR_COVERAGE.md for reference
+  evidence and unverified S3/MSAA/stencil state. No invented dither pattern.
+  L cycles existing Low/standard follow/free cameras (Low default);
+  free detaches, including F and follow(nullopt). Physics/camera tuning unchanged.
+  Native diffuse now stays original: recipe base/highlight floats are separate
+  inputs, not an RGBA8 bake before shader squaring. S3 v6 records/IDs are verified;
+  upload mapping follows the Skate 2 reference pending S3 CPU writer recovery.
+  Live exposure/world SH probes/shadows remain missing; do not mistake authored
+  default g_charattributes exposure for the original runtime value. See
+  docs/rendering/CHARACTER_INPUTS.md. Hair uses UV1 for alpha and UV0 for diffuse/normal;
+  preserve both signed streams. Old installed GLBs omit TEXCOORD_1: use glb_to_skater's explicit
+  RX2 recovery options (docs/rendering/HAIR_UVS.md). Never duplicate UV0 for hair.
+  Character lightmap_uv storage carries the second UV; do not apply the world's
+  abs convention to it. No vertex/bundle ABI change was needed.
+  See docs/rendering/NATIVE_CHARACTER.md. Private generated include
   and S3MATX input bank must stay ignored and be regenerated together. Native
-  equation preservation does not establish pipeline parity: baked appearance,
+  equation preservation does not establish pipeline parity: S3 color upload mapping,
   default SH, HOST tangent/UV bridge, disabled shadows and sampler/target state
   remain explicit. --approximate-character selects the old comparison path.
