@@ -6,6 +6,7 @@ layout(location = 2) in vec2 in_lightmap_uv;
 layout(location = 3) in uint in_material;
 layout(location = 4) in vec2 in_decal_uv;
 layout(location = 5) in vec3 in_normal;
+layout(location = 6) in vec4 in_tangent; // int8 frame: xyz tangent, w handedness (0 when absent)
 
 layout(push_constant) uniform Push {
     mat4 view_projection;
@@ -20,6 +21,7 @@ layout(location = 2) flat out uint material;
 layout(location = 3) out vec2 decal_uv;
 layout(location = 4) out vec3 world_position;
 layout(location = 5) out vec3 world_normal;
+layout(location = 6) out vec4 world_tangent;
 
 void main() {
     gl_Position = pc.view_projection * vec4(in_position, 1.0);
@@ -29,4 +31,5 @@ void main() {
     material = in_material;
     world_position = in_position;      // map geometry is authored in world space
     world_normal = in_normal;
+    world_tangent = in_tangent;
 }

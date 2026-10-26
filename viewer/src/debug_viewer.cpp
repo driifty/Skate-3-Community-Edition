@@ -159,8 +159,14 @@ struct DebugViewer::Impl {
                         throw std::invalid_argument("Posed board requires explicit constructor truck frames");
             }
             has_board = true;
+            std::vector<assets::MaterialMap> maps;
+            if (options.material_maps) {
+                maps = assets::load_material_maps(*options.material_maps);
+                assets::attach_material_maps(*skater, maps);
+            }
             if (options.skinned_character_model) {
                 character = assets::load_skater_model(*options.skinned_character_model);
+                if (options.material_maps) assets::attach_material_maps(*character, maps);
                 if (!character->skin) throw std::invalid_argument("Skinned character needs an S3SKTR04 bundle");
                 for (const auto& m : character->materials)
                     if (m.name.starts_with("Retail_Skate")) throw std::invalid_argument("Skinned character contains board geometry");
@@ -171,7 +177,12 @@ struct DebugViewer::Impl {
                 board_vertex_count = vertex_base;
                 for (auto v : character->vertices) { v.material += material_base; skater->vertices.push_back(v); }
                 for (const auto i : character->indices) skater->indices.push_back(vertex_base + i);
-                for (auto m : character->materials) { if (m.albedo) m.albedo += texture_base; skater->materials.push_back(m); }
+                for (auto m : character->materials) {
+                    if (m.albedo) m.albedo += texture_base;
+                    if (m.normal) m.normal += texture_base;
+                    if (m.roughness) m.roughness += texture_base;
+                    skater->materials.push_back(m);
+                }
                 skater->textures.insert(skater->textures.end(), character->textures.begin(), character->textures.end());
                 for (auto& v : character->vertices) v.material += material_base;
                 character->textures.clear();

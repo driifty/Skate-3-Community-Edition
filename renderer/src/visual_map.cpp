@@ -65,6 +65,9 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
             material.albedo = source.albedo ? texture_base + source.albedo : 0;
             material.alpha_mode = source.alpha_mode;
             material.alpha_cutoff = source.alpha_cutoff;
+            material.normal = source.normal ? texture_base + source.normal : 0;
+            material.specular = source.roughness ? texture_base + source.roughness : 0;
+            if (source.dynamic_lit) material.flags |= visual_material_flags::dynamic_lit;
             out.materials[material_base + static_cast<std::uint32_t>(i) + 1] = material;
         }
         out.vertices.reserve(out.vertices.size() + skater->vertices.size());
@@ -109,7 +112,11 @@ std::vector<assets::SkateVertex> skin_rigid_vertices(const assets::SkaterModel& 
         auto& v = result[i];
         const auto position = transform(poses[owner], {v.position[0], v.position[1], v.position[2], 1.f});
         const auto normal = transform(poses[owner], {v.normal[0], v.normal[1], v.normal[2], 0.f});
-        for (unsigned a = 0; a < 3; ++a) { v.position[a] = position[a]; v.normal[a] = normal[a]; }
+        const auto tangent = transform(poses[owner], {v.tangent_frame[0] / 127.f, v.tangent_frame[1] / 127.f, v.tangent_frame[2] / 127.f, 0.f});
+        for (unsigned a = 0; a < 3; ++a) {
+            v.position[a] = position[a]; v.normal[a] = normal[a];
+            v.tangent_frame[a] = static_cast<std::int8_t>(std::lround(std::clamp(tangent[a], -1.f, 1.f) * 127.f));
+        }
     }
     return result;
 }
@@ -121,17 +128,22 @@ std::vector<assets::SkateVertex> skin_character_vertices(const assets::SkaterMod
     auto result = model.vertices;
     for (std::size_t i = 0; i < result.size(); ++i) {
         auto& v = result[i];
-        std::array<float, 4> p{}, n{};
+        std::array<float, 4> p{}, n{}, tg{};
         for (unsigned k = 0; k < 4; ++k) {
             const float w = model.skin->weights[i][k];
             if (w == 0.f) continue;
             const auto& m = joints[model.skin->joints[i][k]];
             const auto a = transform(m, {v.position[0], v.position[1], v.position[2], 1.f});
             const auto b = transform(m, {v.normal[0], v.normal[1], v.normal[2], 0.f});
-            for (unsigned c = 0; c < 3; ++c) { p[c] += w * a[c]; n[c] += w * b[c]; }
+            const auto d = transform(m, {v.tangent_frame[0] / 127.f, v.tangent_frame[1] / 127.f, v.tangent_frame[2] / 127.f, 0.f});
+            for (unsigned c = 0; c < 3; ++c) { p[c] += w * a[c]; n[c] += w * b[c]; tg[c] += w * d[c]; }
         }
         const float length = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
-        for (unsigned c = 0; c < 3; ++c) { v.position[c] = p[c]; v.normal[c] = length > 0.f ? n[c] / length : v.normal[c]; }
+        const float tlength = std::sqrt(tg[0] * tg[0] + tg[1] * tg[1] + tg[2] * tg[2]);
+        for (unsigned c = 0; c < 3; ++c) {
+            v.position[c] = p[c]; v.normal[c] = length > 0.f ? n[c] / length : v.normal[c];
+            if (tlength > 0.f) v.tangent_frame[c] = static_cast<std::int8_t>(std::lround(tg[c] / tlength * 127.f));
+        }
     }
     return result;
 }

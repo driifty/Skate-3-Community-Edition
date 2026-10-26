@@ -914,7 +914,8 @@ struct VulkanRenderer::Impl {
             {2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(assets::SkateVertex, lightmap_uv)},
             {3, 0, VK_FORMAT_R32_UINT, offsetof(assets::SkateVertex, material)},
             {4, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(assets::SkateVertex, decal_uv)},
-            {5, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(assets::SkateVertex, normal)}};
+            {5, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(assets::SkateVertex, normal)},
+            {6, 0, VK_FORMAT_R8G8B8A8_SNORM, offsetof(assets::SkateVertex, tangent_frame)}};
         // Culling stays off: original per-material cull modes are not recovered.
         // One-sided glass discards back faces in map.frag from the retail flag.
         map_opaque_pipeline = make_pipeline(map_vert_spv, map_frag_spv, mb, ma, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,

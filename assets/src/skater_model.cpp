@@ -136,4 +136,75 @@ SkaterModel load_skater_model(const std::filesystem::path& path) {
     return out;
 }
 
+std::vector<MaterialMap> load_material_maps(const std::filesystem::path& path) {
+    Reader r(path);
+    char magic[8]{};
+    r.bytes(magic, sizeof magic);
+    if (std::string_view(magic, sizeof magic) != "S3MATX01") throw std::runtime_error("material maps: bad magic");
+    const auto count = r.scalar<std::uint32_t>();
+    if (count > 4096u) throw std::runtime_error("material maps: too many entries");
+    std::vector<MaterialMap> out(count);
+    for (auto& m : out) {
+        m.material = r.string();
+        m.kind = r.scalar<std::uint32_t>();
+        m.texture.name = m.material + (m.kind == 1 ? "_normal" : "_roughness");
+        m.texture.width = r.scalar<std::uint32_t>();
+        m.texture.height = r.scalar<std::uint32_t>();
+        const auto bytes = r.scalar<std::uint32_t>();
+        if ((m.kind != 1 && m.kind != 2) || !m.texture.width || !m.texture.height ||
+            static_cast<std::uint64_t>(m.texture.width) * m.texture.height * 4u != bytes || bytes > r.remaining())
+            throw std::runtime_error("material maps: invalid entry");
+        m.texture.rgba.resize(bytes);
+        r.bytes(m.texture.rgba.data(), bytes);
+    }
+    if (r.remaining()) throw std::runtime_error("material maps: trailing data");
+    return out;
+}
+
+void attach_material_maps(SkaterModel& model, const std::vector<MaterialMap>& maps) {
+    for (auto& material : model.materials) {
+        material.dynamic_lit = true;
+        for (const auto& m : maps) {
+            if (m.material != material.name) continue;
+            model.textures.push_back(m.texture);
+            (m.kind == 1 ? material.normal : material.roughness) = static_cast<std::uint32_t>(model.textures.size());
+        }
+    }
+    // Per-vertex tangents from triangle UV derivatives, Gram-Schmidt against the
+    // normal; w = handedness. Stored as signed bytes (the vertex tangent frame).
+    std::vector<std::array<float, 3>> tangent(model.vertices.size()), bitangent(model.vertices.size());
+    for (std::size_t t = 0; t + 2 < model.indices.size(); t += 3) {
+        const auto& a = model.vertices[model.indices[t]];
+        const auto& b = model.vertices[model.indices[t + 1]];
+        const auto& c = model.vertices[model.indices[t + 2]];
+        float e1[3], e2[3];
+        for (unsigned k = 0; k < 3; ++k) { e1[k] = b.position[k] - a.position[k]; e2[k] = c.position[k] - a.position[k]; }
+        const float du1 = b.uv[0] - a.uv[0], dv1 = b.uv[1] - a.uv[1], du2 = c.uv[0] - a.uv[0], dv2 = c.uv[1] - a.uv[1];
+        const float det = du1 * dv2 - du2 * dv1;
+        if (std::abs(det) < 1e-12f) continue;
+        const float r = 1.f / det;
+        for (unsigned v = 0; v < 3; ++v) {
+            const auto index = model.indices[t + v];
+            for (unsigned k = 0; k < 3; ++k) {
+                tangent[index][k] += (e1[k] * dv2 - e2[k] * dv1) * r;
+                bitangent[index][k] += (e2[k] * du1 - e1[k] * du2) * r;
+            }
+        }
+    }
+    for (std::size_t i = 0; i < model.vertices.size(); ++i) {
+        auto& v = model.vertices[i];
+        const float* n = v.normal;
+        auto& tg = tangent[i];
+        const float d = tg[0] * n[0] + tg[1] * n[1] + tg[2] * n[2];
+        for (unsigned k = 0; k < 3; ++k) tg[k] -= n[k] * d;
+        const float length = std::sqrt(tg[0] * tg[0] + tg[1] * tg[1] + tg[2] * tg[2]);
+        if (!(length > 1e-8f)) { v.tangent_frame[0] = v.tangent_frame[1] = v.tangent_frame[2] = v.tangent_frame[3] = 0; continue; }
+        const float cx = n[1] * tg[2] - n[2] * tg[1], cy = n[2] * tg[0] - n[0] * tg[2], cz = n[0] * tg[1] - n[1] * tg[0];
+        const auto& bt = bitangent[i];
+        const float w = cx * bt[0] + cy * bt[1] + cz * bt[2] < 0.f ? -1.f : 1.f;
+        for (unsigned k = 0; k < 3; ++k) v.tangent_frame[k] = static_cast<std::int8_t>(std::lround(tg[k] / length * 127.f));
+        v.tangent_frame[3] = static_cast<std::int8_t>(w * 127.f);
+    }
+}
+
 } // namespace skate3::assets

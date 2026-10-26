@@ -27,10 +27,11 @@ layout(location = 2) flat in uint material;
 layout(location = 3) in vec2 decal_uv;
 layout(location = 4) in vec3 world_position;
 layout(location = 5) in vec3 world_normal;
+layout(location = 6) in vec4 world_tangent;
 layout(location = 0) out vec4 out_colour;
 
 const uint VIEW_LIT = 0u, VIEW_ALBEDO = 1u, VIEW_LIGHTMAP = 2u, VIEW_MATERIAL = 3u, VIEW_DECAL = 4u;
-const uint FLAG_DECAL_CLAMP = 1u, FLAG_TWO_SIDED = 4u;
+const uint FLAG_DECAL_CLAMP = 1u, FLAG_TWO_SIDED = 4u, FLAG_DYNAMIC_LIT = 8u;
 
 uint hash(uint x) {
     x ^= x >> 16; x *= 0x7feb352du;
@@ -51,6 +52,8 @@ void main() {
     vec2 duv = (m2.w & FLAG_DECAL_CLAMP) != 0u ? clamp(decal_uv, 0.0, 1.0) : decal_uv;
     vec4 decal = texture(sampler2D(textures[nonuniformEXT(m2.x)], samplers[0]), duv);
     vec3 masks = texture(sampler2D(textures[nonuniformEXT(m2.z)], samplers[0]), uv).rgb;
+    // Skater/board maps (dynamic path): slot 0 is white, so absence is handled by the ids.
+    vec3 normal_texel = texture(sampler2D(textures[nonuniformEXT(m2.y)], samplers[0]), uv).rgb;
     // Reference cube lookup negates x and y of the reflection (retail_world.wgsl);
     // mip bias follows the reference's resolution-dependent log2(width / 640).
     vec3 n = normalize(world_normal);
@@ -72,6 +75,28 @@ void main() {
     // still the basic stand-in, so convert back with sqrt for the gamma-space product below.
     vec3 base = has_decal ? sqrt(mix(albedo.rgb * albedo.rgb, decal.rgb * decal.rgb, decal.a)) : albedo.rgb;
     vec3 lit = base * lightmap * exposure;
+    if ((m2.w & FLAG_DYNAMIC_LIT) != 0u) {
+        // HOST presentation stand-in for the unrecovered Xenos character shader:
+        // tangent-space normal map, hemisphere sky/ground ambient, one sun and a
+        // roughness-scaled Blinn highlight. Constants are display choices, not retail data.
+        vec3 nn = n;
+        if (m2.y != 0u && dot(world_tangent.xyz, world_tangent.xyz) > 1e-4) {
+            vec3 t = normalize(world_tangent.xyz - nn * dot(nn, world_tangent.xyz));
+            vec3 b = cross(nn, t) * (world_tangent.w < 0.0 ? -1.0 : 1.0);
+            vec3 tn = normal_texel * 2.0 - 1.0;
+            nn = normalize(t * tn.x + b * tn.y + nn * tn.z);
+        }
+        if (!gl_FrontFacing) nn = -nn;
+        const vec3 sun_dir = normalize(vec3(0.35, 0.85, 0.40));
+        const vec3 sun = vec3(1.0, 0.96, 0.88) * 0.72;
+        vec3 ambient = mix(vec3(0.30, 0.27, 0.22), vec3(0.52, 0.58, 0.68), nn.y * 0.5 + 0.5);
+        float ndl = max(dot(nn, sun_dir), 0.0);
+        float roughness = m2.z != 0u ? masks.r : 0.75;
+        vec3 h = normalize(sun_dir + to_camera);
+        float gloss = mix(12.0, 96.0, 1.0 - roughness);
+        float spec = pow(max(dot(nn, h), 0.0), gloss) * 0.35 * (1.0 - roughness) * (1.0 - roughness) * ndl;
+        lit = (base * (ambient + sun * ndl) + sun * spec) * exposure;
+    }
     float alpha = m.z == 2u ? albedo.a : 1.0;
     if (glass) {
         // Partial family 13/16 response from the existing retail reference:

@@ -63,6 +63,16 @@ sequence plays. Uncommitted.
   - The animation graph/crossfades.
   - IK.
 
+Latest (Claude, 17): skater and board render shading (HOST). Uncommitted.
+- **Maps.** Normal/roughness maps come from `private/skater-materials.s3matx`
+  (`tools/material_maps.py`).
+- **Shading.** Load-time tangents, skinned tangents, and a new
+  `FLAG_DYNAMIC_LIT` path in `map.frag` (normal map, sky/ground ambient, sun,
+  roughness highlight) replace the fullbright drawing of the skater and board.
+- **Viewer.** The deck viewer uses it automatically.
+- **Screenshots.** `private/render-lit*.png`.
+- **Tests.** Viewer 43/43.
+
 ## 1. Active task and user instructions
 
 User tested the camera smoothing and said it looks good. Latest request:

@@ -226,6 +226,8 @@ int main(int argc, char** argv) {
 
         // Skinned default skater (S3SKTR04 from tools/glb_to_skater.py --skinned-character).
         if(physical_skater&&draw_character&&options.articulated_board_model&&std::filesystem::exists(character_model))options.skinned_character_model=character_model;
+        // Normal/roughness maps + dynamically lit board/skater (HOST shading stand-in).
+        if(options.articulated_board_model&&std::filesystem::exists("private/skater-materials.s3matx"))options.material_maps="private/skater-materials.s3matx";
         viewer::DebugViewer viewer(options);
         const CollisionWorld& world = viewer.collision();
         const Vec3 spawn = world.asset().spawn;

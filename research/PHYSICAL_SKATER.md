@@ -372,3 +372,30 @@ The code is `include/skate3/skater_record.hpp`. Its tests are in
   - **Landing clip removed.** L_LAND_HIGH_LOOSE_1_N is a big-drop absorb (hips
     down to 0.31 m), too deep for a flat ollie, so it is no longer played.
     Landing returns straight to the riding cycle.
+
+## Skater and board shading (HOST presentation)
+
+- **Why.** The map shader is lightmap-only, so the skater and the board, which
+  have no lightmap, rendered fullbright.
+- **Material maps.** `tools/material_maps.py` packs the default skater's owned
+  per-part maps (`default_skater/textures/materials/*_normal.png`,
+  `*_roughness.png`) into `private/skater-materials.s3matx` (S3MATX01), keyed
+  by bundle material name (`Retail_<Slot>`). That covers normals for every
+  body part and the SkateBoard/Truck/Wheel, plus roughness for Arm and Rostral.
+- **Attach.** `assets::attach_material_maps` appends the maps, marks every
+  material dynamically lit, and computes per-vertex tangents from UVs (int8
+  tangent frame).
+- **Skinning.** CPU rigid and skinned skinning now transform tangents.
+- **Renderer.** The renderer passes the tangent as vertex attribute 6 (R8G8B8A8
+  SNORM).
+- **Shader.** `map.frag` `FLAG_DYNAMIC_LIT` (material flag bit 3) applies:
+  - a tangent-space normal map;
+  - hemisphere sky/ground ambient;
+  - one sun at direction (0.35, 0.85, 0.40);
+  - a roughness-scaled Blinn highlight (roughness 0.75 when no map).
+
+  These constants are display choices. The retail Xenos character shader is
+  not recovered.
+- **Deck viewer.** It loads the sidecar automatically when present.
+- **Not done:** skater shadow (only the board footprint shadow exists),
+  environment reflections, and the face/skin shader.
