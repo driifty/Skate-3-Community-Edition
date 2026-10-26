@@ -129,7 +129,7 @@ int main(int argc, char** argv) {
         options.title = profile.board?"skate3_deck_viewer [seven-body board candidate - not gameplay]":"skate3_deck_viewer [free-deck candidate - not gameplay]";
         std::uint64_t advance_ticks=0;
         std::uint64_t drive_ticks=0;
-        std::uint64_t ollie_test_ticks=0;
+        std::uint64_t ollie_test_ticks=0,crouch_test_ticks=0;bool ollie_trace=false;
         std::filesystem::path ollie_pose_path="private/ollie.s3pose";
         float push_acceleration=1.5f, automatic_push=0.f, automatic_steer=0.f;
         float inspection_height=.35f;
@@ -173,6 +173,8 @@ int main(int argc, char** argv) {
             else if(arg=="--ollie-clips") ollie_clips_path=argv[++i];
             else if(arg=="--ollie-poses") ollie_pose_path=argv[++i];
             else if(arg=="--ollie-test-ticks") ollie_test_ticks=std::stoull(argv[++i]);
+            else if(arg=="--crouch-test-ticks") crouch_test_ticks=std::stoull(argv[++i]);
+            else if(arg=="--ollie-trace") ollie_trace=true;
             else if(arg=="--gesture-difficulty") gesture_difficulty=static_cast<std::uint32_t>(std::stoul(argv[++i]));
             else if(arg=="--advance-ticks") advance_ticks=std::stoull(argv[++i]);
             else if(arg=="--drive-ticks") drive_ticks=std::stoull(argv[++i]);
@@ -262,7 +264,9 @@ int main(int argc, char** argv) {
         // Clip-driven skater when the pose export carries the 24 mapped parts (S3POSE03).
         const bool skater_clips=lab.skater()&&ollie_poses&&ollie_poses->clips.contains("R_IDLE_RIDE_N_0_CYC")&&
             ollie_poses->clips.at("R_IDLE_RIDE_N_0_CYC").frames.front().parts.has_value();
-        float ride_time=0.f;
+        float ride_time=0.f,crouch_time=0.f,crouch_amount=0.f;int crouch_grace=0;
+        for(const char* name:{"R_ANTIC_CROUCH_HIGHOLLIE_N_0_INTO","R_ANTIC_OLLIE_N_0_CYC"})
+            if(skater_clips&&!ollie_poses->clips.contains(name))throw std::runtime_error(std::string("Pose export lacks ")+name);
         if(lab.skater())std::cout<<(skater_clips?"SKATER_CLIPS riding cycle R_IDLE_RIDE_N_0_CYC + ollie clips drive the bone drives (HOST clip feed)":"SKATER_CLIPS unavailable: static bind pose")<<'\n';
         const auto capture_previous=[&]{previous_board.assign(lab.bodies().begin(),lab.bodies().end());
 #if defined(SKATE3_HAS_SKATER_DRIVES)
@@ -273,10 +277,19 @@ int main(int argc, char** argv) {
         const auto fixed_tick=[&]{
             capture_previous();
 #if defined(SKATE3_HAS_SKATER_DRIVES)
-            if(skater_clips){ // ollie clip while popping, otherwise the neutral riding cycle
+            if(skater_clips){ // HOST clip sequence: ride <-> stick-phased crouch -> ollie clips -> ride
+                const float dt=lab.timestep();
+                const auto length=[&](const char* name){const auto& c=ollie_poses->clips.at(name);return static_cast<float>(c.frames.size())/c.fps;};
+                const auto loop=[&](const char* name,float& t){t=std::fmod(t+dt,length(name));return ollie_poses->key(name,t);};
+                // R_ANTIC_CROUCH_HIGHOLLIE_N_0_INTO runs crouched (hips 0.49 m) -> standing (0.86 m): the
+                // stick deflection selects its phase (full down = frame 0); full deflection holds the
+                // R_ANTIC_OLLIE_N_0_CYC crouch loop. Phase mapping is HOST until the graph's phase owner is ported.
+                if(crouch_grace>0)--crouch_grace;
                 if(ollie)target_clip_skater(lab,ollie_poses->key(ollie->clip_name(),ollie->clip_time()));
-                else{const auto& ride=ollie_poses->clips.at("R_IDLE_RIDE_N_0_CYC");const float length=static_cast<float>(ride.frames.size())/ride.fps;
-                    ride_time=std::fmod(ride_time+lab.timestep(),length);target_clip_skater(lab,ollie_poses->key("R_IDLE_RIDE_N_0_CYC",ride_time));}
+                else if(crouch_amount>=.95f)target_clip_skater(lab,loop("R_ANTIC_OLLIE_N_0_CYC",crouch_time));
+                else if(crouch_amount>.05f){crouch_time=0.f;const float into=length("R_ANTIC_CROUCH_HIGHOLLIE_N_0_INTO");
+                    target_clip_skater(lab,ollie_poses->key("R_ANTIC_CROUCH_HIGHOLLIE_N_0_INTO",(1.f-crouch_amount)*into));}
+                else{crouch_time=0.f;target_clip_skater(lab,loop("R_IDLE_RIDE_N_0_CYC",ride_time));}
             }else target_static_skater(lab);
 #endif
             lab.tick(world);
@@ -400,8 +413,18 @@ int main(int argc, char** argv) {
             if(!ollie_clips||!ollie_poses)throw std::runtime_error("Ollie automation needs stock clips and bind-composed poses");
             const auto horizontal_speed=[&]{return std::hypot(f(lab.body()[8]),f(lab.body()[10]));};
             const float initial_speed=horizontal_speed();
+            if(crouch_test_ticks){for(std::uint64_t t=0;t<crouch_test_ticks;++t){crouch_amount=std::min(1.f,static_cast<float>(t+1)/10.f);ollie_tick();control_tick(0,0);
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+                if(ollie_trace&&lab.skater())std::cout<<"CROUCH "<<t<<" amount "<<crouch_amount<<" hips_above_deck "<<f(lab.skater()->state.parts[23].body[5])-f(lab.body()[5])<<'\n';
+#endif
+            }crouch_amount=0.f;}
             start_ollie(1.f);float apex=f(lab.body()[5]);const float initial=apex;
-            for(std::uint64_t tick=0;tick<ollie_test_ticks;++tick){ollie_tick();control_tick(0,0);apex=std::max(apex,f(lab.body()[5]));}
+            for(std::uint64_t tick=0;tick<ollie_test_ticks;++tick){ollie_tick();control_tick(0,0);apex=std::max(apex,f(lab.body()[5]));
+                if(ollie_trace){std::cout<<"TRACE "<<tick<<" deck_y "<<f(lab.body()[5])<<" deck_vy "<<f(lab.body()[9]);
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+                    if(lab.skater())std::cout<<" hips_y "<<f(lab.skater()->state.parts[23].body[5])<<" com_y "<<f(lab.skater()->com.centre_of_mass[1]);
+#endif
+                    std::cout<<'\n';}}
             std::cout<<"POSE_OLLIE ticks="<<ollie_test_ticks<<" rise="<<apex-initial<<" state="<<static_cast<int>(air)<<" speed_before="<<initial_speed<<" speed_after="<<horizontal_speed()<<'\n';
             if(!options.low_camera){const auto& b=lab.body();const Vec3 centre{f(b[4]),f(b[5]),f(b[6])};auto camera=viewer.camera();camera.position=centre+Vec3{.8f,inspection_height,.8f};camera.look_at(centre);viewer.set_camera(camera);viewer.follow(std::nullopt);}
         }
@@ -446,6 +469,12 @@ int main(int argc, char** argv) {
             }
             const auto pad=viewer::host::decode(raw_pad,previous_pad,XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
             gesture_axes=pad.gesture_axes;
+            { // HOST: right stick down deflection phases the crouch; after a full crouch the pose is held
+              // for 8 ticks so the up-flick passing through neutral does not stand the skater up first.
+                const float down=std::clamp(-gesture_axes[1][1],0.f,1.f);
+                if(down>=.95f)crouch_grace=8;
+                crouch_amount=crouch_grace>0&&down<.95f?1.f:down;
+            }
             previous_pad=raw_pad;
             if (viewer.key_pressed(VK_SPACE)||pad.pause) paused = !paused;
             if (viewer.key_pressed('H')) wire_volumes = !wire_volumes;

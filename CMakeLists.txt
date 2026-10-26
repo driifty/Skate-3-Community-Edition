@@ -245,4 +245,7 @@ target_link_libraries(skate3_pair_tests PRIVATE skate3_core)
 
 if(SKATE3_BUILD_PHYSICS_ATTRIB_TOOLS)
   add_subdirectory(tools/physics_attrib_dump)
+  if(TARGET skate3_core AND EXISTS "${SKATE3_JOINT_BUILD_INC}")
+    add_subdirectory(tools/listing_interpreter)
+  endif()
 endif()

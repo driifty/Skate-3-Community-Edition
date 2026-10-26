@@ -37,6 +37,32 @@ Latest (Claude, 15): the clip-driven skater works. Uncommitted.
 - **Next.** The native animation graph/blend instead of key-hold clips, the
   SkeletonRootFrames carrier, IK, and the crouch/anticipation input.
 
+Latest (Claude, 16): the animation decoder is VERIFIED, and the ollie
+sequence plays. Uncommitted.
+- **Decoder.** The new `tools/listing_interpreter` (guest-memory TU3 listing
+  interpreter) runs TU3's VBR decode (FetchSys `82D20298`, `82E891D8`,
+  InitPerAnim `82E88FA8`, frame `82E89A60`) on both stock banks.
+  - Under Rust host arithmetic it matches the Rust decoder word-exactly for
+    all 47,391,120 words (1,053,136 frames).
+  - Under the reference VMX candidate about 1% differ in the last bits.
+  - IDA headless cross-check of the 7 routines: every difference is a known
+    IDA display or extended-register issue.
+  - ctest `vbr_decode_tu3_vs_rust`; details in `research/ANIMATION_DECODER.md`.
+  - RIG_TPOSE scale is real data, not a decoder artefact.
+- **Ollie sequence.** `ollie.s3pose` is now 60 Hz samples (Rust-ported TU3
+  select/blend) with the crouch-into, anticipation and landing clips added.
+  The deck viewer's HOST sequencer plays ride, crouch (right stick held down),
+  ollie and land.
+  - Screenshots: `private/ollie-seq-*.png`.
+  - Board apex is 1.06 m with the max automated flick (ballistic after a 3.86
+    m/s pop, plus 0.27 m during the takeoff snap); not tuned.
+- **Next.**
+  - Run `82D1DE08` interpolation under the interpreter.
+  - SkeletonRootFrames carrier (`82BE0318`) in place of the deck-locked HOST
+    carrier.
+  - The animation graph/crossfades.
+  - IK.
+
 ## 1. Active task and user instructions
 
 User tested the camera smoothing and said it looks good. Latest request:

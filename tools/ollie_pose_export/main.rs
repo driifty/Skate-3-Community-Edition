@@ -4,13 +4,14 @@
 //! No axis flip or COM-height correction. Neutral posture, head_has_hat=false.
 //! Uses the unchanged
 //! Skate 3 Rust skate-data/skate-core as reference DECODERS (not TU3-verified).
-//! Output S3POSE03 (private), floats as raw hex bits:
+//! Output S3POSE03 (private), 60 Hz samples (TU3 frame selection/blend), floats as raw hex bits:
 //!   CLIP <name> <fps> <frame count>
 //!   FRAME <com x y z> <board part rows: 3x3 basis then translation, 12 words>
 //!   PARTS <24 mapped physical parts x 16 words: rows X, Y, Z, translation>
 use skate_core::animation::output::{Sqt, compose_hierarchy_in_place, sqt_to_matrix};
 use skate_core::math::Vector3;
 use skate_core::animation::pose_add;
+use skate_core::animation::pose_sample::{sample_key_vbr, select_frames};
 use skate_core::physics::skeleton_animation_record::{SkeletonAnimationMasses, map_animation_parts, physics_bone_frame};
 use skate_data::animation_banks::AnimationBanks;
 use skate_data::animation_frames::AnimationFrames;
@@ -52,10 +53,19 @@ fn main() {
     let mut out = format!("S3POSE03\nREFERENCE RIG_TPOSE\nSOURCE {}\n",frames.source_sha256);
     for name in &args[3..] {
         let clip = frames.clip(name).unwrap();
-        writeln!(out, "CLIP {} {:08x} {}", name, clip.fps_bits, clip.frames.len()).unwrap();
-        for frame in &clip.frames {
-            let pose: Vec<Sqt> = frame.iter().map(|w| { let v = w.map(f32::from_bits);
-                Sqt { scale: [v[0], v[1], v[2], 1.0], rotation: [v[3], v[4], v[5], v[6]], translation: [v[7], v[8], v[9], 1.0] } }).collect();
+        // 60 Hz samples through TU3 frame selection 82D20788 (blend enabled,
+        // zero truncation) and VBR two-key interpolation 82D1DE08, as ported in
+        // skate-core pose_sample; one sample per fixed physics tick.
+        let fps = f32::from_bits(clip.fps_bits);
+        let count = clip.frames.len();
+        let samples = (((count - 1) as f32 / fps) * 60.0).floor() as usize + 1;
+        writeln!(out, "CLIP {} {:08x} {}", name, 60f32.to_bits(), samples).unwrap();
+        let to_sqt = |w: &[u32; 10]| { let v = w.map(f32::from_bits);
+            Sqt { scale: [v[0], v[1], v[2], 1.0], rotation: [v[3], v[4], v[5], v[6]], translation: [v[7], v[8], v[9], 1.0] } };
+        for k in 0..samples {
+            let selection = select_frames(k as f32 / 60.0, fps, count, true, 0.0).unwrap();
+            let pose: Vec<Sqt> = (0..clip.frames[0].len()).map(|b| sample_key_vbr(to_sqt(&clip.frames[selection.first][b]),
+                to_sqt(&clip.frames[selection.second][b]), selection)).collect();
             let mut globals: Vec<_> = pose.into_iter().zip(&bind.samples).map(|(motion,w)| {
                 let v=w.map(f32::from_bits);
                 let reference=Sqt { scale:[v[0],v[1],v[2],1.0],rotation:[v[3],v[4],v[5],v[6]],translation:[v[7],v[8],v[9],1.0] };

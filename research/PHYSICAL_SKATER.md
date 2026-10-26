@@ -331,3 +331,44 @@ The code is `include/skate3/skater_record.hpp`. Its tests are in
   - no IK or foot planting;
   - collision weight fixed at 1;
   - no crouch input or pushing animation.
+
+## Ollie sequence presentation (HOST clip sequencer)
+
+- **Export.** The S3POSE03 export is now sampled at 60 Hz, one sample per fixed
+  tick. It uses TU3 frame selection (`82D20788`, blending enabled) and VBR
+  two-key interpolation (`82D1DE08`) as ported in Rust's
+  `pose_sample::select_frames` and `sample_key_vbr`.
+  - These two have not yet been run under the TU3 listing interpreter.
+  - The decode itself has been (see ANIMATION_DECODER.md).
+- **Sequence.** The deck viewer plays: R_IDLE_RIDE_N_0_CYC, then while the
+  right stick is held down R_ANTIC_CROUCH_HIGHOLLIE_N_0_INTO followed by the
+  R_ANTIC_OLLIE_N_0_CYC loop, then the ollie runner's G/A clips, then a
+  one-shot L_LAND_HIGH_LOOSE_1_N after the wheels land, then back to riding.
+  - This is HOST clip choice: there is no graph or crossfade. The drives
+    soften the switches.
+  - The stick threshold of −0.5 is a HOST presentation input.
+- **Automation.**
+  - `--crouch-test-ticks N` holds the crouch before `--ollie-test-ticks`.
+  - `--ollie-trace` prints deck/hips/COM heights per tick.
+- **Stock trace (crouch 40, max-strength automated flick, physical COM
+  0.970 m).**
+  - The board rises 0.27 m during the takeoff clip and hook snap before the
+    JUMP event.
+  - It then launches at 3.86 m/s.
+  - The arc is ballistic (−9.8 m/s²), with apex 1.06 m above the start at
+    about 0.6 s, landing at about 1.05 s.
+  - There is no hardware reference for this height, so no tuning was applied.
+- **Fix after user testing (video, 2026-10-26).** The crouch flickered: crouch,
+  half-stand, crouch.
+  - **Cause.** R_ANTIC_CROUCH_HIGHOLLIE_N_0_INTO runs *crouched → standing*
+    (hips 0.49 → 0.86 m above the board), so it is phase-driven, not played
+    forward in time.
+  - **Fix.** The stick-down deflection d now selects phase (1 − d). Full
+    deflection plays the R_ANTIC_OLLIE_N_0_CYC loop, which holds hips at
+    0.48–0.51 m, and releasing returns smoothly to riding.
+  - **Grace window.** After a full crouch the pose holds for 8 ticks, so the
+    up-flick passing through neutral does not stand the skater up before the
+    gesture fires. Both the phase mapping and the 8 ticks are HOST.
+  - **Landing clip removed.** L_LAND_HIGH_LOOSE_1_N is a big-drop absorb (hips
+    down to 0.31 m), too deep for a flat ollie, so it is no longer played.
+    Landing returns straight to the riding cycle.
