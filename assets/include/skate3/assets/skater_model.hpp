@@ -13,6 +13,7 @@ struct SkaterMaterial {
     // attach_material_maps (normal map, native specular mask, parameter strip)
     // and the dynamically lit shading path.
     std::uint32_t normal{}, specular{}, params{};
+    std::uint32_t native_params{}; // explicit native PS input bank; source textures addressed from its header
     bool dynamic_lit = false;
 };
 
@@ -46,6 +47,9 @@ SkaterModel load_skater_model(const std::filesystem::path&);
 
 // Private S3MATX01 sidecar (tools/material_maps.py): per bundle material name,
 // kind 1 normal map / 2 native specular mask / 3 character parameter strip, raw RGBA8.
+// Native PS adapter: 4 input bank, 5 diffuse, 6 raw AG normal, 7 specular,
+// 8 alpha, 9 decal, 10 decal2. Bank header carries stable program id/schema
+// and required-texture mask; local texture ids are patched on attachment.
 struct MaterialMap { std::string material; std::uint32_t kind{}; SkateTexture texture; };
 std::vector<MaterialMap> load_material_maps(const std::filesystem::path&);
 // Appends matching maps to the model's textures, marks every material

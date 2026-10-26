@@ -162,11 +162,12 @@ struct DebugViewer::Impl {
             std::vector<assets::MaterialMap> maps;
             if (options.material_maps) {
                 maps = assets::load_material_maps(*options.material_maps);
-                assets::attach_material_maps(*skater, maps);
             }
+            if(options.native_material_maps){auto native=assets::load_material_maps(*options.native_material_maps);maps.insert(maps.end(),native.begin(),native.end());}
+            if(!maps.empty())assets::attach_material_maps(*skater,maps);
             if (options.skinned_character_model) {
                 character = assets::load_skater_model(*options.skinned_character_model);
-                if (options.material_maps) assets::attach_material_maps(*character, maps);
+                if (!maps.empty()) assets::attach_material_maps(*character, maps);
                 if (!character->skin) throw std::invalid_argument("Skinned character needs an S3SKTR04 bundle");
                 for (const auto& m : character->materials)
                     if (m.name.starts_with("Retail_Skate")) throw std::invalid_argument("Skinned character contains board geometry");
@@ -182,6 +183,7 @@ struct DebugViewer::Impl {
                     if (m.normal) m.normal += texture_base;
                     if (m.specular) m.specular += texture_base;
                     if (m.params) m.params += texture_base;
+                    if (m.native_params) m.native_params += texture_base;
                     skater->materials.push_back(m);
                 }
                 skater->textures.insert(skater->textures.end(), character->textures.begin(), character->textures.end());

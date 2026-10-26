@@ -1,5 +1,9 @@
 #version 450
 #extension GL_EXT_nonuniform_qualifier : require
+#ifdef SKATE3_NATIVE_CHARACTER
+#extension GL_EXT_spirv_intrinsics : require
+#extension GL_GOOGLE_include_directive : require
+#endif
 // BASIC APPROXIMATION, not Skate 3 shading: (albedo over-composited with the
 // embedded decal by decal alpha) x lightmap x exposure, in the textures' stored
 // (gamma) space, plus a partial family-13/16 glass response from the existing
@@ -28,6 +32,10 @@ layout(location = 3) in vec2 decal_uv;
 layout(location = 4) in vec3 world_position;
 layout(location = 5) in vec3 world_normal;
 layout(location = 6) in vec4 world_tangent;
+layout(location = 7) in vec4 native_fog;
+layout(location = 8) in vec3 native_n;
+layout(location = 9) in vec3 native_t;
+layout(location = 10) in vec3 native_b;
 layout(location = 0) out vec4 out_colour;
 
 const uint VIEW_LIT = 0u, VIEW_ALBEDO = 1u, VIEW_LIGHTMAP = 2u, VIEW_MATERIAL = 3u, VIEW_DECAL = 4u;
@@ -44,6 +52,20 @@ float strip(uint id, int i) {
     return uintBitsToFloat(packUnorm4x8(texelFetch(sampler2D(textures[nonuniformEXT(id)], samplers[0]), ivec2(i, 0), 0)));
 }
 vec4 strip4(uint id, int i) { return vec4(strip(id, i), strip(id, i + 1), strip(id, i + 2), strip(id, i + 3)); }
+#ifdef SKATE3_NATIVE_CHARACTER
+uint s3_native_word(uint id,int index){return packUnorm4x8(texelFetch(sampler2D(textures[nonuniformEXT(id)],samplers[0]),ivec2(index,0),0));}
+uint s3_native_texture(uint id,int role){uint local=s3_native_word(id,role);return local==0u?0u:id-s3_native_word(id,6)+local;}
+vec4 s3_native_constant(uint id,int guest){return strip4(id,32+4*guest);}
+// Decoded single-layer 2D assets share the existing texture descriptors. Only
+// the array layer (always0 for these shader fetches) is removed, not PS math.
+#define s3_texture_grad(image,p,dx,dy) textureGrad(image,(p).xy,dx,dy)
+#define s3_texture_lod(image,p,lod) textureLod(image,(p).xy,lod)
+#define SPIRV_CROSS_BRANCH
+#define SPIRV_CROSS_LOOP
+#define SPIRV_CROSS_FLATTEN
+#define SPIRV_CROSS_UNROLL
+#include "character_native.glsl"
+#endif
 // The game's scene tone chain applied after exposure to every lit material
 // (reference recomp scene_common.hlsli ToneOut, ported from the retail pixel
 // shaders): input is post-exposure linear (squared-space) light.
@@ -54,9 +76,18 @@ vec3 tone_out(vec3 xe) {
 }
 
 void main() {
+#ifdef SKATE3_NATIVE_CHARACTER
+    // The translated programs declare SampleMask. Initialize it on every path,
+    // including world and approximate materials which never call those programs.
+    gl_SampleMask[0] = -1;
+#endif
     uvec4 m = materials[3u * material];
     uvec4 m2 = materials[3u * material + 1u];
     uvec4 m3 = materials[3u * material + 2u];
+    bool native_character=false;
+#ifdef SKATE3_NATIVE_CHARACTER
+    native_character=(m2.w & FLAG_DYNAMIC_LIT)!=0u&&m3.w!=0u;
+#endif
     // Sample before any discard so implicit derivatives stay in uniform control flow.
     vec4 albedo = texture(sampler2D(textures[nonuniformEXT(m.x)], samplers[0]), uv); // id 0 = white
     // Lightmap atlas cells must not wrap or blend with neighbouring cells through
@@ -90,7 +121,7 @@ void main() {
     vec3 reflected = reflect(to_camera, n);
     vec3 cube = texture(samplerCube(environment_maps[nonuniformEXT(m3.y)], samplers[2]),
                         vec3(-reflected.x, -reflected.y, reflected.z), log2(float(pc.extra.x) / 640.0)).rgb;
-    if (m.z == 1u && albedo.a < uintBitsToFloat(m.w)) discard;
+    if (!native_character&&m.z == 1u && albedo.a < uintBitsToFloat(m.w)) discard;
     bool glass = pc.extra.w != 0u && (m3.x == 13u || m3.x == 16u);
     // Culling is off in the pipeline; one-sided glass drops back faces here.
     if (glass && (m2.w & FLAG_TWO_SIDED) == 0u && !gl_FrontFacing) discard;
@@ -105,6 +136,17 @@ void main() {
     vec3 base = has_decal ? sqrt(mix(albedo.rgb * albedo.rgb, decal.rgb * decal.rgb, decal.a)) : albedo.rgb;
     vec3 lit = base * lightmap * exposure;
     bool character = false;
+    float native_alpha=1.0;
+#ifdef SKATE3_NATIVE_CHARACTER
+    if(native_character){
+        vec4 inputs[16];for(int i=0;i<16;++i)inputs[i]=vec4(0);
+        inputs[0]=vec4(uv,uv);inputs[1]=vec4(native_n,0);inputs[2]=vec4(native_t,0);inputs[3]=vec4(native_b,0);
+        inputs[4]=vec4(world_position,1);inputs[5]=native_fog;
+        vec4 result=s3_native_character(m3.w,inputs);
+        lit=result.rgb;native_alpha=result.a;character=true;
+        if(m.z==1u&&native_alpha<uintBitsToFloat(m.w))discard;
+    }else
+#endif
     if ((m2.w & FLAG_DYNAMIC_LIT) != 0u && m3.z != 0u) {
         // Port of the existing retail character shading (retail_character_common.wgsl
         // shade_character): native per-material rows, default SH, authored map sun and
@@ -168,7 +210,7 @@ void main() {
         float spec = pow(max(dot(nn, h), 0.0), gloss) * 0.35 * (1.0 - roughness) * (1.0 - roughness) * ndl;
         lit = (base * (ambient + sun * ndl) + sun * spec) * exposure;
     }
-    float alpha = m.z == 2u ? albedo.a : 1.0;
+    float alpha = native_character ? native_alpha : m.z == 2u ? albedo.a : 1.0;
     if (glass) {
         // Partial family 13/16 response from the existing retail reference:
         // alpha-scaled lightmapped diffuse in squared space, alpha-squared output.

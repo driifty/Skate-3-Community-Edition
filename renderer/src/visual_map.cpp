@@ -68,6 +68,7 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
             material.normal = source.normal ? texture_base + source.normal : 0;
             material.specular = source.specular ? texture_base + source.specular : 0;
             material.reserved[0] = source.params ? texture_base + source.params : 0; // character parameter strip
+            material.reserved[1] = source.native_params ? texture_base + source.native_params : 0;
             if (source.dynamic_lit) material.flags |= visual_material_flags::dynamic_lit;
             out.materials[material_base + static_cast<std::uint32_t>(i) + 1] = material;
         }

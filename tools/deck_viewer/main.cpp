@@ -136,6 +136,7 @@ int main(int argc, char** argv) {
         float steer_degrees=profile.board?profile.board->truck_twist_angle_degrees:0.f;
         bool start_paused=false;
         bool interpolate_poses=true;
+        bool native_character=true;
         bool physical_skater=false;
         std::filesystem::path skater_profile="private/skater-drives.s3skel",skater_rig="private/skater-rig.s3rig",skater_parents="private/skater-parents.s3parents";
         std::filesystem::path character_model="private/skater-skinned.s3skater";bool draw_character=true;
@@ -155,6 +156,7 @@ int main(int argc, char** argv) {
             if(arg=="--character"&&i+1<argc){character_model=argv[++i];continue;}
             if(arg=="--no-character"){draw_character=false;continue;}
             if(arg=="--raw-poses"){interpolate_poses=false;continue;}
+            if(arg=="--approximate-character"){native_character=false;continue;}
             if(arg=="--standard-camera"){options.low_camera=false;continue;}
             if(arg=="--low-camera"){options.low_camera=true;continue;}
             if (arg == "--no-vsync") { options.vsync = false; continue; }
@@ -228,6 +230,14 @@ int main(int argc, char** argv) {
         if(physical_skater&&draw_character&&options.articulated_board_model&&std::filesystem::exists(character_model))options.skinned_character_model=character_model;
         // Normal/roughness maps + dynamically lit board/skater (HOST shading stand-in).
         if(options.articulated_board_model&&std::filesystem::exists("private/skater-materials.s3matx"))options.material_maps="private/skater-materials.s3matx";
+        if(native_character&&options.articulated_board_model&&std::filesystem::exists("private/character-native.s3matx")){
+#if SKATE3_HAS_NATIVE_CHARACTER
+            options.native_material_maps="private/character-native.s3matx";
+            std::cout<<"NATIVE_CHARACTER original pixel equations; baked appearance, authored default SH, full-opacity instance; shadows disabled; native vertex/CAC input producers pending\n";
+#else
+            std::cout<<"NATIVE_CHARACTER unavailable in this binary; regenerate src/generated/character_native.glsl and reconfigure CMake. Using approximate character shading.\n";
+#endif
+        }
         viewer::DebugViewer viewer(options);
         const CollisionWorld& world = viewer.collision();
         const Vec3 spawn = world.asset().spawn;

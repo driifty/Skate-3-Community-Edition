@@ -22,15 +22,23 @@ set(SKATE3_SHADER_SOURCES
   shaders/map.vert shaders/map.frag shaders/board_shadow.vert shaders/board_shadow.frag)
 set(SKATE3_SHADER_OUT "${CMAKE_CURRENT_BINARY_DIR}/shaders")
 set(SKATE3_SHADER_HEADERS)
+set(SKATE3_NATIVE_CHARACTER_INC "${CMAKE_CURRENT_SOURCE_DIR}/../src/generated/character_native.glsl")
+set(SKATE3_NATIVE_CHARACTER_FLAGS)
+if(EXISTS "${SKATE3_NATIVE_CHARACTER_INC}")
+  list(APPEND SKATE3_NATIVE_CHARACTER_FLAGS -DSKATE3_NATIVE_CHARACTER=1 -I "${CMAKE_CURRENT_SOURCE_DIR}/../src/generated")
+  set(SKATE3_NATIVE_CHARACTER_DEPENDENCY "${SKATE3_NATIVE_CHARACTER_INC}")
+else()
+  message(STATUS "Native character equations unavailable: generate private character_native.glsl with tools/generate_character_shader.py")
+endif()
 foreach(shader IN LISTS SKATE3_SHADER_SOURCES)
   get_filename_component(name "${shader}" NAME)
   set(out "${SKATE3_SHADER_OUT}/${name}.spv.inc")
   add_custom_command(
     OUTPUT "${out}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${SKATE3_SHADER_OUT}"
-    COMMAND Vulkan::glslc --target-env=vulkan1.3 -O -Werror -mfmt=c
+    COMMAND Vulkan::glslc --target-env=vulkan1.3 -O -Werror -mfmt=c ${SKATE3_NATIVE_CHARACTER_FLAGS}
             "${CMAKE_CURRENT_SOURCE_DIR}/${shader}" -o "${out}"
-    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${shader}"
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${shader}" ${SKATE3_NATIVE_CHARACTER_DEPENDENCY}
     COMMENT "glslc ${name}"
     VERBATIM)
   list(APPEND SKATE3_SHADER_HEADERS "${out}")
@@ -38,6 +46,11 @@ endforeach()
 add_custom_target(skate3_renderer_shaders DEPENDS ${SKATE3_SHADER_HEADERS})
 
 add_library(skate3_renderer STATIC src/vk_renderer.cpp)
+if(EXISTS "${SKATE3_NATIVE_CHARACTER_INC}")
+  target_compile_definitions(skate3_renderer PUBLIC SKATE3_HAS_NATIVE_CHARACTER=1)
+else()
+  target_compile_definitions(skate3_renderer PUBLIC SKATE3_HAS_NATIVE_CHARACTER=0)
+endif()
 add_dependencies(skate3_renderer skate3_renderer_shaders)
 target_include_directories(skate3_renderer PRIVATE "${SKATE3_SHADER_OUT}")
 target_link_libraries(skate3_renderer PUBLIC skate3_render_scene Vulkan::Vulkan)

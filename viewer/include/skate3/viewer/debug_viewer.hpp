@@ -39,6 +39,7 @@ struct DebugViewerOptions {
     // Optional S3MATX01 normal/roughness maps (tools/material_maps.py); when set,
     // the articulated board and skinned character use the dynamically lit path.
     std::optional<std::filesystem::path> material_maps;
+    std::optional<std::filesystem::path> native_material_maps; // original equations' explicit input bank/raw maps
     std::array<std::uint32_t, 7> board_part_body_ids{};
     std::array<render::Mat4, 7> board_inverse_rest{};
     std::array<render::Mat4, 2> board_truck_frames{};

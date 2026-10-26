@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "archive_sha256": "aac10b1fd571b0a6a874e7c25dbcdad42ab85a42bb06f6941677172e3fa652ba",
+  "programs": 392,
+  "pixel": 261,
+  "vertex": 131,
+  "validated_spirv": 392,
+  "exact_annotation_roundtrips": 392,
+  "unpatched_vertex_fetches": 131,
+  "errors": 0,
+  "exporter_sha256": "c48b048a2a73ca75171dd0b8485bf847b4bdd8c042160b79ef90c93dc6001b37",
+  "tool_sha256": {
+    "spirv-cross": "6702f1d74b2aaff02cff452f7c96bddb947b8d93fee24af6af0df2692c2e0ea9",
+    "spirv-dis": "8f7784e7ba22625bee0d206a385b6dc8291a92d96b460f386709449b850f8e00",
+    "spirv-val": "ea84bd4b277f344d57fd05971603189df00b33184010d968bfd648bb46b61a82",
+    "translator": "456e1bc71065d3efd8e5031a412c162479284900b82937b31222a190e243bd0e"
+  },
+  "hardware_parity_verified": false
+}

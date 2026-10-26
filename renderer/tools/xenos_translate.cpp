@@ -42,7 +42,7 @@ std::vector<std::string> g_gpu_errors; // collected from REXGPU_ERROR via the lo
 
 void collect_gpu_error(const std::string& message) { g_gpu_errors.push_back(message); }
 
-fs::path default_out_dir() { return fs::path("C:/Users/frdri/AppData/Local/Temp/claude/translator-scratch/spv"); }
+fs::path default_out_dir() { return fs::temp_directory_path() / "skate3-cpp" / "shader-translation"; }
 
 bool is_inside(const fs::path& child, const fs::path& parent) {
     const fs::path c = fs::weakly_canonical(child), p = fs::weakly_canonical(parent);
@@ -107,6 +107,33 @@ struct Result {
     std::size_t spirv_bytes{};
     std::string reason;
 };
+
+// Machine-readable bindings make decompiled equations traceable back to CTAB
+// names and actual guest register numbers. Files remain game-derived/private.
+void json_string(std::ostream& out,std::string_view value){
+    constexpr char hex[]="0123456789abcdef";out<<'"';
+    for(unsigned char c:value){if(c=='"'||c=='\\')out<<'\\'<<char(c);else if(c<32)out<<"\\u00"<<hex[c>>4]<<hex[c&15];else out<<char(c);}out<<'"';
+}
+std::string hex64(std::uint64_t value){char buffer[17];std::snprintf(buffer,sizeof(buffer),"%016llx",static_cast<unsigned long long>(value));return buffer;}
+std::string hex32(std::uint32_t value){char buffer[9];std::snprintf(buffer,sizeof(buffer),"%08x",value);return buffer;}
+void write_metadata(const XenosShader& s,const rg::SpirvShader& shader,const fs::path& path,std::uint64_t hash,std::uint64_t modification){
+    std::ofstream out(path);if(!out)throw std::runtime_error("cannot write shader metadata");
+    const auto& map=shader.constant_register_map();out<<"{\n  \"schema\": 1,\n  \"program\": ";json_string(out,s.name);
+    out<<",\n  \"stage\": ";json_string(out,s.stage==XenosShaderStage::pixel?"pixel":"vertex");
+    out<<",\n  \"debug_path\": ";json_string(out,s.debug_path);
+    out<<",\n  \"ucode_fnv1a64\": ";json_string(out,hex64(hash));out<<",\n  \"modification\": ";json_string(out,hex64(modification));
+    out<<",\n  \"ucode_dwords\": "<<s.microcode.size()<<",\n  \"vertex_fetch_placeholders\": "<<(s.has_placeholder_vertex_fetches()?"true":"false")
+       <<",\n  \"float_dynamic_addressing\": "<<(map.float_dynamic_addressing?"true":"false")<<",\n  \"float_constants\": [";
+    bool comma=false;for(std::uint32_t r=0;r<256;++r){if(!(map.float_bitmap[r/64]&(std::uint64_t(1)<<(r%64))))continue;
+        if(comma)out<<',';comma=true;out<<"\n    {\"guest\": "<<r<<", \"packed\": "<<map.GetPackedFloatConstantIndex(r)<<", \"name\": ";json_string(out,float_register_name(s,r));
+        for(const auto& literal:s.literals){const auto first=literal.first_register>=256?literal.first_register-256:literal.first_register;if(r<first)continue;const auto offset=std::size_t(r-first)*4;
+            if(offset+4>literal.values.size())continue;out<<", \"literal_words\": [";for(unsigned k=0;k<4;++k){if(k)out<<',';json_string(out,hex32(std::bit_cast<std::uint32_t>(literal.values[offset+k])));}out<<']';break;}
+        out<<'}';}
+    out<<"\n  ],\n  \"constants\": [";comma=false;for(const auto& c:s.constants){if(comma)out<<',';comma=true;out<<"\n    {\"name\": ";json_string(out,c.name);out<<", \"set\": "<<unsigned(c.set)<<", \"index\": "<<c.index<<", \"count\": "<<c.count<<'}';}
+    out<<"\n  ],\n  \"textures\": [";comma=false;const auto& textures=shader.GetTextureBindingsAfterTranslation();for(std::size_t i=0;i<textures.size();++i){const auto& t=textures[i];if(comma)out<<',';comma=true;
+        out<<"\n    {\"binding\": "<<i<<", \"fetch\": "<<unsigned(t.fetch_constant)<<", \"name\": ";json_string(out,sampler_name(s,t.fetch_constant));out<<", \"dimension\": ";json_string(out,dimension_name(t.dimension));out<<", \"signed\": "<<(t.is_signed?"true":"false")<<'}';}
+    out<<"\n  ]\n}\n";if(!out)throw std::runtime_error("shader metadata write failed");
+}
 
 Result translate_one(const XenosShader& s, const fs::path& out_dir, bool disasm, bool verbose) {
     Result result;
@@ -241,6 +268,9 @@ Result translate_one(const XenosShader& s, const fs::path& out_dir, bool disasm,
         result.reason = "cannot write " + out.string();
         return result;
     }
+    std::ofstream listing(out_dir/(s.name+".xenos.txt"),std::ios::binary);
+    listing<<shader.ucode_disassembly();if(!listing)throw std::runtime_error("shader disassembly write failed");
+    write_metadata(s,shader,out_dir/(s.name+".bindings.json"),hash,modification);
     if (verbose) std::printf("  wrote %s\n", out.string().c_str());
     result.ok = true;
     result.spirv_bytes = binary.size();

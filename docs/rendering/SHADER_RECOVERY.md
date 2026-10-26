@@ -1,5 +1,10 @@
 # Running the original Skate 3 shaders: recovery and translation plan
 
+Historical snapshot below. Current implemented translator status is in
+[TRANSLATOR.md](TRANSLATOR.md); the working compiled-math reader is in
+[SHADER_MATH.md](SHADER_MATH.md). Historical G: paths are provenance references,
+not paths to reuse on this machine.
+
 Status: research notes, written 2026-10-24. **Nothing here is implemented.** No game bytes were
 written to disk. All inspection of `shaders_final.big` happened in memory (`python -I`, helper
 scripts under `%TEMP%\claude\shader-research\`, not part of this repo). It is not legal advice.

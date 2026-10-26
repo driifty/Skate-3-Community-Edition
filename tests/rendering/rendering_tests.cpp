@@ -676,6 +676,34 @@ void test_rigid_board() {
     }
     std::filesystem::remove(path);
 }
+void test_native_material_inputs() {
+    assets::SkaterModel model;
+    model.materials.push_back({"Synthetic", 1, 0, .5f});
+    model.textures.push_back({});
+    assets::MaterialMap bank{"Synthetic",4,{}};
+    bank.texture.width=1064;bank.texture.height=1;bank.texture.rgba.resize(1064*4);
+    const auto put=[&](unsigned word,std::uint32_t value){for(unsigned b=0;b<4;++b)bank.texture.rgba[word*4+b]=static_cast<std::uint8_t>(value>>(8*b));};
+    put(7,123);put(8,0x53334e31u);put(9,15);put(10,3); // diffuse + normal required
+    assets::MaterialMap normal{"Synthetic",6,{}};
+    normal.texture.width=normal.texture.height=1;normal.texture.rgba={11,22,33,44};
+    auto missing=model;
+    rejects([&]{assets::attach_material_maps(missing,{bank});},"Native bank refuses missing required texture");
+    auto broken=bank;broken.texture.rgba[32]=0;
+    auto invalid=model;
+    rejects([&]{assets::attach_material_maps(invalid,{broken,normal});},"Native bank schema checked before use");
+    assets::attach_material_maps(model,{bank,normal});
+    require(model.materials[0].native_params==2,"Input bank has one-based local texture id");
+    const auto& raw=model.textures[1].rgba;
+    const auto get=[&](unsigned word){std::uint32_t value=0;for(unsigned b=0;b<4;++b)value|=std::uint32_t(raw[word*4+b])<<(8*b);return value;};
+    require(get(0)==1&&get(1)==3&&get(6)==2,"Native texture roles and self id patched locally");
+    require(model.textures[2].rgba==normal.texture.rgba,"Raw alpha/green normal channels retained");
+    assets::SkateMap map;map.textures.resize(5);
+    const auto prepared=build_visual_map(map,&model);
+    const auto global=prepared.materials[1].reserved[1];
+    require(global==7,"Scene rebases native bank after world textures");
+    require(global-get(6)+get(1)==8,"Shader local-to-global normal id survives rebasing");
+    require(get(7)==123,"Scene preparation preserves stable native program id");
+}
 void test_board_pad_input() {
     using namespace skate3::viewer::host;
     constexpr std::int16_t dz=7849; // XInput SDK left-stick deadzone fixture
@@ -712,6 +740,7 @@ int main() {
         test_university();
         test_glass_materials();
         test_rigid_board();
+        test_native_material_inputs();
         test_board_pad_input();
         std::cout << "PASS " << checks << " rendering checks";
         if (skipped) std::cout << " (" << skipped << " optional group skipped)";

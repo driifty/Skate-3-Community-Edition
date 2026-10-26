@@ -1,5 +1,10 @@
 # Xenos -> SPIR-V translator (vendored ReXGlue/Xenia)
 
+2026-10-26 update: [SHADER_MATH.md](SHADER_MATH.md) adds a reproducible reading
+bundle: native disassembly, CTAB/packed-register metadata, validated SPIR-V,
+reflection and readable GLSL. All392programs export; live shader binding is
+still separate. The historical results below remain useful translator evidence.
+
 Status, 2026-10-25: **vendored and working offline.** All 261 original pixel
 shaders and all 131 original vertex shaders from the user's `shaders_final.big`
 translate to SPIR-V and validate with `spirv-val --target-env vulkan1.3
@@ -75,9 +80,12 @@ skate3_xenos_translate <data dir> --all [--ps|--vs] [--out DIR]
   `baseenvironment_defaultPS`. Seven PS names have no `PS` suffix: `bloom_dof_tap4/16`,
   `minimap_PixShader`, `postfx_basictex`, `postfx_deck_AO`, `shadow_convert_format`,
   `simpledraw_NullPixelShader`.
-- The default `--out` is `%TEMP%\claude\translator-scratch\spv`. A path inside the
+- The default `--out` is `%TEMP%\skate3-cpp\shader-translation`. A path inside the
   repository is refused with exit code 2.
 - `--disasm` prints the Xenos microcode disassembly to stdout. Never commit it.
+- Each successful program also writes NAME.xenos.txt and NAME.bindings.json
+  beside NAME.spv, all outside the repository. The metadata preserves CTAB
+  names, guest/packed float mappings, literal words and texture binding names.
 - Output: the ucode size and hash, `SQ_PROGRAM_CNTL`, the modification bits, analysis
   flags (interpolators written, colour targets, kill, depth, dynamic addressing,
   memexport), vertex bindings (fetch constant, stride, per-attribute format, offset and

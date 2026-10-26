@@ -70,9 +70,10 @@ See `research/SKATE2_REFERENCE.md` for the inspected source map and limitations.
   joints and two truck drives. See `research/BOARD_ASSEMBLY.md`, `research/JOINTS.md`
   and `research/BOARD_PRIMITIVES.md`. S3DECK03 now optionally adds the separate
   static animated-target hook and recovered jump routines. Physical-skater
-  candidate steps1–6 now exist (data,26 bodies,spawn,22 joints,48 drives,
-  shared live board/skater solve and world contacts). Physical COM publication
-  remains. See PHYSICAL_SKATER.md,SKATER_JOINTS.md,SKATER_DRIVES.md and
+  candidate steps1–7 now exist (data,26 bodies,spawn,22 joints,48 drives,
+  shared live solve/world contacts and physical COM publication into the pop).
+  Physics is set aside for renderer work; resume research/PHYSICS_RETURN.md.
+  See PHYSICAL_SKATER.md,SKATER_JOINTS.md,SKATER_DRIVES.md and
   SKATER_SOLVE.md. V3 includes joint free-mode flags;
   V4 adds21 standalone drive attributes absent from the raw layouts;
   nearest physical ancestors come from the actual rig hierarchy.
@@ -82,8 +83,9 @@ See `research/SKATE2_REFERENCE.md` for the inspected source map and limitations.
 - Normal board group4/skater group5 exclude own-board contacts in native
   TU3 collision masks; don't force feet/deck contacts. Self-culling constructor
   input stays explicit until live owner+8227 is recovered. VIEW_SKATER.cmd
-  selects a static bind-pose HOST carrier with cyan actual physics volumes;
-  it is not animation/IK/gameplay. VIEW_DECK keeps the existing board-only mode.
+  now uses a skinned character and stock ride/crouch/ollie/landing clips through
+  a HOST sequencer/deck-locked carrier. Native graph/root/IK remains incomplete.
+  VIEW_DECK keeps the existing board-only mode; H toggles physics volumes.
 - User wants the existing Low camera on by default, behind the board. Deck and
   skater viewer now opt into it, binding to deck7/free-deck1 rather than wheel2.
   Heading follows deck +Z, not the sideways skater stance; existing friend
@@ -95,18 +97,20 @@ See `research/SKATE2_REFERENCE.md` for the inspected source map and limitations.
   not native physics/tuning. --raw-poses provides a comparison path.
 - Extra capsule followers82BE18B8 use recovered60-scaled displacement and
   native82BD3D90 cap40; no extra guessed hold forces. Targets are inputs;
-  publishing PHYSICAL COM to processed+592 is still step7.
+  physical record/COM publication is now connected after the shared solve.
 - Correction: Rust reciprocal_sqrt::estimate ALSO forwards exact1/sqrt.
   Do not inject native estimates into a Rust-policy preparation diagnostic.
   Earlier3888-word drive differential was before preparation, not compiled rows.
 - The ollie COM export must compose **RIG_TPOSE** before hierarchy/physics-part
   mapping. Raw motion keys alone falsely put COM below the board; do not fix
   this with an axis flip or height constant. See `research/OLLIE_POSE.md`.
-  S3POSE02 provenance is required by the C++ reader. Stock animation COM feeds the
-  jump and stock board pose drives the hook. Graph sequencing/key hold/world
+  S3POSE03 adds24mapped parts to the provenance-bearing samples; the older
+  S3POSE02 export is retained privately. Stock board pose drives the hook;
+  physical skater COM feeds the pop when attached. Graph sequencing/world
   carrier and other missing skater observations remain explicitly provisional.
 - Processed+592's native owner is the PHYSICAL skater COM, not animation COM.
-  The animation value is HOST until physical-record publication is connected.
+  It is connected through SkaterAssembly::observe; the board-only path still
+  uses HOST animation COM. Do not revert the attached physical skater to it.
 - Raw reference-decoder RIG_TPOSE has scale; native joint/spawn candidates
   produce up to5.74mm initial anchor separation. Explicit rigid test inputs
   meet. Recover initialization-pose ownership; do not invent normalization or
@@ -133,3 +137,9 @@ See `research/SKATE2_REFERENCE.md` for the inspected source map and limitations.
   reconstructed outputs are candidate evidence, not Xbox verification.
 - Old `docs/rendering/HANDOFF.md` includes historical machine/branch assumptions.
   Root `HANDOFF.md` supersedes its current-state instructions.
+- Compiled character pixel equations now run by default for the current retail
+  appearance; see docs/rendering/NATIVE_CHARACTER.md. Private generated include
+  and S3MATX input bank must stay ignored and be regenerated together. Native
+  equation preservation does not establish pipeline parity: baked appearance,
+  default SH, HOST tangent/UV bridge, disabled shadows and sampler/target state
+  remain explicit. --approximate-character selects the old comparison path.
