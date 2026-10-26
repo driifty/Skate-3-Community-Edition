@@ -39,6 +39,20 @@ uint hash(uint x) {
     x ^= x >> 16; return x;
 }
 
+// Character parameter strip (tools/material_maps.py): one float per RGBA8 texel.
+float strip(uint id, int i) {
+    return uintBitsToFloat(packUnorm4x8(texelFetch(sampler2D(textures[nonuniformEXT(id)], samplers[0]), ivec2(i, 0), 0)));
+}
+vec4 strip4(uint id, int i) { return vec4(strip(id, i), strip(id, i + 1), strip(id, i + 2), strip(id, i + 3)); }
+// The game's scene tone chain applied after exposure to every lit material
+// (reference recomp scene_common.hlsli ToneOut, ported from the retail pixel
+// shaders): input is post-exposure linear (squared-space) light.
+vec3 tone_out(vec3 xe) {
+    vec3 t1 = clamp(1.0 - xe, 0.0, 1.0);
+    vec3 tm = max(xe * 0.25 + 0.75, vec3(1.0)) - t1 * t1;
+    return clamp(sqrt(max(tm * 0.5, vec3(0.0))) * 1.41, 0.0, 1.0);
+}
+
 void main() {
     uvec4 m = materials[3u * material];
     uvec4 m2 = materials[3u * material + 1u];
@@ -54,6 +68,21 @@ void main() {
     vec3 masks = texture(sampler2D(textures[nonuniformEXT(m2.z)], samplers[0]), uv).rgb;
     // Skater/board maps (dynamic path): slot 0 is white, so absence is handled by the ids.
     vec3 normal_texel = texture(sampler2D(textures[nonuniformEXT(m2.y)], samplers[0]), uv).rgb;
+    // Derivative normal basis of the existing retail character port
+    // (retail_character_common.wgsl character_normal), evaluated in uniform flow.
+    vec3 char_n;
+    {
+        vec3 n0 = normalize(world_normal);
+        vec3 rpos = world_position - pc.camera_position.xyz;
+        vec3 dp1 = dFdx(rpos), dp2 = dFdy(rpos);
+        vec2 du1 = dFdx(uv), du2 = dFdy(uv);
+        vec3 tt = cross(dp2, n0) * du1.x + cross(n0, dp1) * du2.x;
+        vec3 bb = cross(dp2, n0) * du1.y + cross(n0, dp1) * du2.y;
+        tt *= -inversesqrt(max(dot(tt, tt), 1e-12));
+        bb *= inversesqrt(max(dot(bb, bb), 1e-12));
+        vec2 nm = normal_texel.xy * 2.0 - 1.0;
+        char_n = normalize(nm.x * tt + nm.y * bb + n0 * sqrt(clamp(1.0 - dot(nm, nm), 0.0, 1.0)));
+    }
     // Reference cube lookup negates x and y of the reflection (retail_world.wgsl);
     // mip bias follows the reference's resolution-dependent log2(width / 640).
     vec3 n = normalize(world_normal);
@@ -75,7 +104,49 @@ void main() {
     // still the basic stand-in, so convert back with sqrt for the gamma-space product below.
     vec3 base = has_decal ? sqrt(mix(albedo.rgb * albedo.rgb, decal.rgb * decal.rgb, decal.a)) : albedo.rgb;
     vec3 lit = base * lightmap * exposure;
-    if ((m2.w & FLAG_DYNAMIC_LIT) != 0u) {
+    bool character = false;
+    if ((m2.w & FLAG_DYNAMIC_LIT) != 0u && m3.z != 0u) {
+        // Port of the existing retail character shading (retail_character_common.wgsl
+        // shade_character): native per-material rows, default SH, authored map sun and
+        // retail scene exposure 2.5 from the parameter strip. No dynamic shadow term.
+        uint id = m3.z;
+        vec4 r0 = strip4(id, 0), r1 = strip4(id, 4), r2 = strip4(id, 8), r3 = strip4(id, 12);
+        vec4 r5 = strip4(id, 20), r6 = strip4(id, 24), r7 = strip4(id, 28);
+        vec4 light = strip4(id, 37);
+        vec3 vn = m2.y != 0u ? char_n : n;
+        if (!gl_FrontFacing) vn = -vn;
+        vec3 d = base * base;
+        vec3 vd = to_camera;
+        float smask = m2.z != 0u ? masks.r : albedo.a;
+        vec3 shaded;
+        if (strip(id, 36) > 0.0) {
+            float ndl = clamp(dot(vn, light.xyz), 0.0, 1.0);
+            float fres = pow(1.0 - clamp(dot(vn, vd), 0.0, 1.0), max(r2.w, 1.0));
+            vec3 hl = r1.rgb * (clamp(ndl * 0.75 + 0.25, 0.0, 1.0) + r5.w * 0.25) + r6.rgb * fres * clamp(ndl * 1.75 + 0.25, 0.0, 1.0);
+            shaded = d * hl * light.w;
+        } else {
+            vec3 v = vn * r7.y;
+            vec3 irr = clamp(strip4(id, 41).rgb + v.x * vec3(strip(id, 44), strip(id, 45), strip(id, 46))
+                + v.y * vec3(strip(id, 47), strip(id, 48), strip(id, 49)) + v.z * vec3(strip(id, 50), strip(id, 51), strip(id, 52))
+                + v.x * v.z * vec3(strip(id, 53), strip(id, 54), strip(id, 55)) + v.z * v.y * vec3(strip(id, 56), strip(id, 57), strip(id, 58))
+                + v.y * v.x * vec3(strip(id, 59), strip(id, 60), strip(id, 61)) + (3.0 * v.z * v.z - 1.0) * vec3(strip(id, 62), strip(id, 63), strip(id, 64))
+                + (v.x * v.x - v.y * v.y) * vec3(strip(id, 65), strip(id, 66), strip(id, 67)), 0.0, 1.0);
+            float ndl = dot(vn, light.xyz);
+            vec3 lit_c = r1.rgb * clamp(ndl, 0.0, 1.0) + irr * r5.w;
+            float fb = 1.0 - clamp(dot(vn, vd), 0.0, 1.0);
+            float kfres = pow(max(fb, 1e-6), r1.w), rfres = pow(max(fb, 1e-6), r0.z);
+            vec3 rd = normalize(light.xyz * vec3(-1.0, 0.2, -1.0) - vd);
+            lit_c += clamp(rfres * clamp(dot(vn, rd), 0.0, 1.0), 0.0, 1.0) * r6.rgb;
+            vec3 kr = light.xyz - 2.0 * ndl * vn;
+            float ks = pow(clamp(dot(vd, -kr), 0.0, 1.0), r2.w) * (ndl >= 0.0 ? 1.0 : 0.0);
+            vec3 rr = rd - 2.0 * dot(vn, rd) * vn;
+            float rs = pow(clamp(dot(vd, -rr), 0.0, 1.0), r3.w) * rfres;
+            vec3 spec = clamp((ks * r2.rgb * kfres + rs * r3.rgb) * smask * smask, 0.0, 1.0);
+            shaded = (d * lit_c + spec) * r0.y * light.w;
+        }
+        lit = tone_out(shaded * exposure);
+        character = true;
+    } else if ((m2.w & FLAG_DYNAMIC_LIT) != 0u) {
         // HOST presentation stand-in for the unrecovered Xenos character shader:
         // tangent-space normal map, hemisphere sky/ground ambient, one sun and a
         // roughness-scaled Blinn highlight. Constants are display choices, not retail data.
@@ -120,6 +191,11 @@ void main() {
         colour = vec3(h & 255u, (h >> 8) & 255u, (h >> 16) & 255u) / 255.0;
     } else if (pc.mode.x == VIEW_DECAL)
         colour = has_decal ? mix(vec3(0.15), decal.rgb, decal.a) : vec3(0.15);
-    else colour = lit;
+    else {
+        // World (lightmapped, non-glass): feed the stand-in's result to the game's tone
+        // chain in squared space. The exact per-family world constants are not ported,
+        // so the input scale is approximate; characters already feed it directly.
+        colour = (character || glass || (m2.w & FLAG_DYNAMIC_LIT) != 0u) ? lit : tone_out(lit * lit);
+    }
     out_colour = vec4(min(colour, vec3(1.0)), alpha);
 }

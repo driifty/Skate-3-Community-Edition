@@ -73,6 +73,19 @@ Latest (Claude, 17): skater and board render shading (HOST). Uncommitted.
 - **Screenshots.** `private/render-lit*.png`.
 - **Tests.** Viewer 43/43.
 
+Latest (Claude, 18): skater and board shading v2. Uncommitted.
+- **Character model.** Native character parameter rows, specular masks,
+  default SH and the authored University sun now go through a parameter strip
+  (`tools/material_maps.py`, `private/skater-materials.s3matx`) into a port of
+  the character model in `map.frag`.
+- **Tone chain.** The game's `ToneOut` tone chain is applied to both the
+  character and the world. The world input is approximate, because the family
+  constants are not ported.
+- **Next.** Decode the character Xenos shader microcode from the game shader
+  data (the reference recomp has an offline ucode interpreter). Then add
+  dynamic shadows and AO.
+- **Screenshot.** `private/render-tone.png`.
+
 ## 1. Active task and user instructions
 
 User tested the camera smoothing and said it looks good. Latest request:

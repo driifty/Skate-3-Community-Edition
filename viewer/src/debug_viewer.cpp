@@ -180,7 +180,8 @@ struct DebugViewer::Impl {
                 for (auto m : character->materials) {
                     if (m.albedo) m.albedo += texture_base;
                     if (m.normal) m.normal += texture_base;
-                    if (m.roughness) m.roughness += texture_base;
+                    if (m.specular) m.specular += texture_base;
+                    if (m.params) m.params += texture_base;
                     skater->materials.push_back(m);
                 }
                 skater->textures.insert(skater->textures.end(), character->textures.begin(), character->textures.end());

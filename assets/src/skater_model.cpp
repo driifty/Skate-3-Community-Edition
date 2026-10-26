@@ -147,11 +147,11 @@ std::vector<MaterialMap> load_material_maps(const std::filesystem::path& path) {
     for (auto& m : out) {
         m.material = r.string();
         m.kind = r.scalar<std::uint32_t>();
-        m.texture.name = m.material + (m.kind == 1 ? "_normal" : "_roughness");
+        m.texture.name = m.material + (m.kind == 1 ? "_normal" : m.kind == 2 ? "_specular" : "_params");
         m.texture.width = r.scalar<std::uint32_t>();
         m.texture.height = r.scalar<std::uint32_t>();
         const auto bytes = r.scalar<std::uint32_t>();
-        if ((m.kind != 1 && m.kind != 2) || !m.texture.width || !m.texture.height ||
+        if ((m.kind < 1 || m.kind > 3) || !m.texture.width || !m.texture.height ||
             static_cast<std::uint64_t>(m.texture.width) * m.texture.height * 4u != bytes || bytes > r.remaining())
             throw std::runtime_error("material maps: invalid entry");
         m.texture.rgba.resize(bytes);
@@ -167,7 +167,7 @@ void attach_material_maps(SkaterModel& model, const std::vector<MaterialMap>& ma
         for (const auto& m : maps) {
             if (m.material != material.name) continue;
             model.textures.push_back(m.texture);
-            (m.kind == 1 ? material.normal : material.roughness) = static_cast<std::uint32_t>(model.textures.size());
+            (m.kind == 1 ? material.normal : m.kind == 2 ? material.specular : material.params) = static_cast<std::uint32_t>(model.textures.size());
         }
     }
     // Per-vertex tangents from triangle UV derivatives, Gram-Schmidt against the

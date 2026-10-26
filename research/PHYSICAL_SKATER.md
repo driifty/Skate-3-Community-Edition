@@ -399,3 +399,26 @@ The code is `include/skate3/skater_record.hpp`. Its tests are in
 - **Deck viewer.** It loads the sidecar automatically when present.
 - **Not done:** skater shadow (only the board footprint shadow exists),
   environment reflections, and the face/skin shader.
+- **Revision (user comparison against RPCS3).** The stand-in lighting was
+  replaced. Every input is owned-asset or port derived:
+  - **Parameter sidecar.** `tools/material_maps.py` (S3MATX01 v2) packs each
+    material's native character parameter rows (`character-lighting.json`),
+    the native specular masks (`native-character/*_specular.png`), the default
+    SH, and the authored University sun (`native-skies/University.json`
+    `sun_direction` = (-0.604, 0.731, 0.318)) with the retail scene exposure
+    2.5. The data sits in a 68×1 RGBA8 strip per material, which `map.frag`
+    reads with `texelFetch`.
+  - **Character shading.** It ports the Rust `shade_character` model:
+    derivative normal basis, SH ambient, key light and Fresnel, rim, key/rim
+    specular, and the hair branch.
+  - **Tone chain.** Output goes through the game's scene tone chain
+    `ToneOut`, which the reference recomp (`scene_common.hlsli`) recovered from
+    the retail pixel shaders. The world's lightmapped stand-in result also goes
+    through `ToneOut`, fed in squared space. The per-family world constants are
+    not ported, so the world's input scale is approximate.
+  - **Remaining gap.** The exact character pixel shaders are Xenos GPU
+    microcode in the game's shader data, not XEX PowerPC code. The Rust port
+    and the reference recomp's character path are both partly empirical.
+    Decoding that microcode is the remaining step.
+  - **Not done:** dynamic character shadows (retail with dynamic shadows off
+    shows only the board footprint shadow) and AO.
