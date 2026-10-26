@@ -222,7 +222,8 @@ struct DebugViewer::Impl {
 
         window = std::make_unique<Win32Window>(widen(options.title), options.width, options.height);
         renderer = std::make_unique<VulkanRenderer>(window->native(), window->width(), window->height(),
-                                                    VulkanRenderer::Options{options.validation, options.vsync, options.resolution});
+                                                    VulkanRenderer::Options{options.validation, options.vsync, options.resolution,
+                                                                            options.msaa_samples});
         renderer->upload_collision(mesh.vertices);
         renderer->upload_lines(lines);
         if (skate || skater) {
@@ -260,7 +261,7 @@ struct DebugViewer::Impl {
             skate.reset();
             skater.reset();
         }
-        std::cout << "device=" << renderer->device_name() << " load_ms="
+        std::cout << "device=" << renderer->device_name() << " msaa=" << renderer->msaa_samples() << "x load_ms="
                   << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count()
                   << '\n';
         if (options.print_controls) print_controls();

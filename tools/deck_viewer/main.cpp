@@ -116,11 +116,12 @@ void target_static_skater(DeckLab& lab) {
 int main(int argc, char** argv) {
     try {
         if (argc < 3) {
-            std::cerr << "Usage: skate3_deck_viewer PROFILE.s3deck MAP(.skate|.s3collision) [--physical-skater] [--no-vsync] [--no-menu] [--menu-open 0|1] [--frames N] [--screenshot PNG]\n";
+            std::cerr << "Usage: skate3_deck_viewer PROFILE.s3deck MAP(.skate|.s3collision) [--physical-skater] [--no-vsync] [--msaa 1|2|4|8] [--no-aa] [--no-menu] [--menu-open 0|1] [--frames N] [--screenshot PNG]\n";
             return 2;
         }
         const auto profile = read_deck_profile(argv[1]);
         viewer::DebugViewerOptions options;
+        options.msaa_samples = 4; // light scene anti-aliasing; --no-aa or --msaa 1 turns it off
         options.map = argv[2];
         options.board_body_id=profile.board?7u:1u;
         // This host publishes board parts only. Body2 is a wheel, not a
@@ -162,6 +163,7 @@ int main(int argc, char** argv) {
             if(arg=="--standard-camera"){options.low_camera=false;continue;}
             if(arg=="--low-camera"){options.low_camera=true;continue;}
             if (arg == "--no-vsync") { options.vsync = false; continue; }
+            if (arg == "--no-aa") { options.msaa_samples = 1; continue; }
             if (arg == "--no-board-model") { load_retail_board = false; continue; }
             if (arg == "--wire-volumes") { wire_volumes = true; continue; }
             if (arg == "--no-board-shadow") { options.board_shadow = false; continue; }
@@ -191,6 +193,7 @@ int main(int argc, char** argv) {
             else if(arg=="--steer-degrees") steer_degrees=std::stof(argv[++i]);
             else if(arg=="--inspection-height") inspection_height=std::stof(argv[++i]);
             else if (arg == "--frames") options.frames = std::stoull(argv[++i]);
+            else if (arg == "--msaa") options.msaa_samples = static_cast<std::uint32_t>(std::stoul(argv[++i]));
             else if (arg == "--screenshot") options.screenshot = argv[++i];
             else throw std::invalid_argument("unknown option " + arg);
         }

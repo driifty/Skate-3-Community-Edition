@@ -90,6 +90,9 @@ public:
         bool validation = false; // VK_LAYER_KHRONOS_validation + debug messenger
         bool vsync = true;
         RenderResolution resolution{}; // default: parity 1280x720
+        // Scene MSAA sample count (1 = off). Clamped down to what the device supports;
+        // the FE blur and UI run single-sampled on the resolved image.
+        std::uint32_t msaa_samples = 1;
     };
     VulkanRenderer(NativeWindow, std::uint32_t width, std::uint32_t height, Options);
     ~VulkanRenderer();
@@ -126,6 +129,7 @@ public:
     Rect presented_rect() const;
     std::uint64_t validation_messages() const; // warnings + errors reported by layers
     std::uint64_t swapchain_recreations() const;
+    std::uint32_t msaa_samples() const; // effective scene sample count
 
 private:
     struct Impl;

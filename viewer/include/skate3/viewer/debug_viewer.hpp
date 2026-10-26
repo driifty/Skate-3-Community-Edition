@@ -53,6 +53,7 @@ struct DebugViewerOptions {
     bool validation = false, vsync = true;
     int width = 1600, height = 900;
     render::RenderResolution resolution{};
+    std::uint32_t msaa_samples = 1; // scene MSAA (1 = off), clamped to the device
     render::ColourMode colour = render::ColourMode::shaded;
     render::WireMode wire = render::WireMode::off;
     render::MapView map_view = render::MapView::lit;

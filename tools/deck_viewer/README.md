@@ -74,6 +74,8 @@ present. Geometry, textures and provenance remain ignored/private. See
   are suppressed so the actual volumes remain visible.
 - `--no-vsync` uncaps rendering; simulation remains on the profile timestep.
 - `--validation` enables Vulkan layer checks.
+- `--msaa N` sets scene anti-aliasing samples (default 4, clamped to the GPU); `--no-aa` turns it off.
+  The pause-menu blur and UI draw single-sampled after the resolve, so they are unchanged.
 - `--advance-ticks N` performs N fixed ticks before presentation, then uses a
   static close inspection camera. It does not change the physics timestep.
 - `--frames N --screenshot private/board.png` automates presentation/capture.

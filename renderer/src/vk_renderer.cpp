@@ -120,6 +120,12 @@ struct VulkanRenderer::Impl {
     VkImage depth_image = VK_NULL_HANDLE;
     VkDeviceMemory depth_memory = VK_NULL_HANDLE;
     VkImageView depth_view = VK_NULL_HANDLE;
+    // MSAA: the scene renders into msaa_image (and a multisampled depth_image) and
+    // resolves into colour_image; blur and UI then work on the resolved image.
+    VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
+    VkImage msaa_image = VK_NULL_HANDLE;
+    VkDeviceMemory msaa_memory = VK_NULL_HANDLE;
+    VkImageView msaa_view = VK_NULL_HANDLE;
     // FE blur: [0] copy of the scene, [1] horizontal pass; the vertical pass writes colour_image.
     std::array<VkImage, 2> blur_images{};
     std::array<VkDeviceMemory, 2> blur_memory{};
@@ -293,6 +299,10 @@ struct VulkanRenderer::Impl {
         VkPhysicalDeviceProperties props;
         vkGetPhysicalDeviceProperties(physical, &props);
         limits = props.limits;
+        // Largest supported power of two not above the request, for colour and depth together.
+        const VkSampleCountFlags supported_samples = limits.framebufferColorSampleCounts & limits.framebufferDepthSampleCounts;
+        for (std::uint32_t c = std::bit_floor(std::clamp(options.msaa_samples, 1u, 64u)); c > 1; c >>= 1)
+            if (supported_samples & c) { samples = static_cast<VkSampleCountFlagBits>(c); break; }
         const char* device_extensions[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
         VkDeviceCreateInfo info{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
         info.pNext = &enabled;
@@ -411,19 +421,21 @@ struct VulkanRenderer::Impl {
     void destroy_render_targets() {
         for (std::size_t i = 0; i < blur_images.size(); ++i) destroy_image(blur_images[i], blur_memory[i], blur_views[i]);
         destroy_image(colour_image, colour_memory, colour_view);
+        destroy_image(msaa_image, msaa_memory, msaa_view);
         destroy_image(depth_image, depth_memory, depth_view);
         render_size = {};
     }
 
     void make_image(Extent size, VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect,
-                    VkImage& image, VkDeviceMemory& memory, VkImageView& view) {
+                    VkImage& image, VkDeviceMemory& memory, VkImageView& view,
+                    VkSampleCountFlagBits image_samples = VK_SAMPLE_COUNT_1_BIT) {
         VkImageCreateInfo d{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
         d.imageType = VK_IMAGE_TYPE_2D;
         d.format = format;
         d.extent = {size.width, size.height, 1};
         d.mipLevels = 1;
         d.arrayLayers = 1;
-        d.samples = VK_SAMPLE_COUNT_1_BIT;
+        d.samples = image_samples;
         d.tiling = VK_IMAGE_TILING_OPTIMAL;
         d.usage = usage;
         check(vkCreateImage(device, &d, nullptr, &image), "vkCreateImage(render target)");
@@ -450,8 +462,11 @@ struct VulkanRenderer::Impl {
         destroy_render_targets();
         make_image(want, render_format, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
                    VK_IMAGE_ASPECT_COLOR_BIT, colour_image, colour_memory, colour_view);
+        if (samples != VK_SAMPLE_COUNT_1_BIT)
+            make_image(want, render_format, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT,
+                       VK_IMAGE_ASPECT_COLOR_BIT, msaa_image, msaa_memory, msaa_view, samples);
         make_image(want, depth_format, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_IMAGE_ASPECT_DEPTH_BIT,
-                   depth_image, depth_memory, depth_view);
+                   depth_image, depth_memory, depth_view, samples);
         for (std::size_t i = 0; i < blur_images.size(); ++i)
             make_image(want, render_format,
                        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
@@ -569,7 +584,8 @@ struct VulkanRenderer::Impl {
                              const VkVertexInputBindingDescription& binding,
                              std::span<const VkVertexInputAttributeDescription> attributes,
                              VkPrimitiveTopology topology, bool depth_write, bool dynamic_depth_test,
-                             VkPipelineLayout pipeline_layout = VK_NULL_HANDLE, bool alpha_blend = false) {
+                             VkPipelineLayout pipeline_layout = VK_NULL_HANDLE, bool alpha_blend = false,
+                             bool scene = true) {
         VkShaderModule v = module(vs), f = module(fs);
         VkPipelineShaderStageCreateInfo stages[2]{};
         stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, v, "main", nullptr};
@@ -591,8 +607,10 @@ struct VulkanRenderer::Impl {
         // triangles whose authored corners are CCW in right-handed view space as front.
         raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
         raster.lineWidth = 1.f;
+        // Scene pipelines draw into the multisampled pass; the UI draws after the
+        // resolve, single-sampled and without a depth attachment.
         VkPipelineMultisampleStateCreateInfo msaa{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
-        msaa.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+        msaa.rasterizationSamples = scene ? samples : VK_SAMPLE_COUNT_1_BIT;
         VkPipelineDepthStencilStateCreateInfo depth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
         depth.depthTestEnable = VK_TRUE;
         depth.depthWriteEnable = depth_write ? VK_TRUE : VK_FALSE;
@@ -620,7 +638,7 @@ struct VulkanRenderer::Impl {
         rendering.colorAttachmentCount = 1;
         const VkFormat attachment_format = render_format; // internal target, not the swapchain
         rendering.pColorAttachmentFormats = &attachment_format;
-        rendering.depthAttachmentFormat = depth_format;
+        rendering.depthAttachmentFormat = scene ? depth_format : VK_FORMAT_UNDEFINED;
 
         VkGraphicsPipelineCreateInfo info{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
         info.pNext = &rendering;
@@ -1167,7 +1185,7 @@ struct VulkanRenderer::Impl {
             {2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(UiVertex, colour)},
             {3, 0, VK_FORMAT_R32_UINT, offsetof(UiVertex, texture)}};
         ui_pipeline = make_pipeline(ui_vert_spv, ui_frag_spv, binding, attributes, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
-                                    false, true, ui_layout, true);
+                                    false, true, ui_layout, true, false);
     }
     static void image_barrier(VkCommandBuffer cb, VkImage image, VkImageAspectFlags aspect,
                               VkPipelineStageFlags2 src_stage, VkAccessFlags2 src_access, VkImageLayout old_layout,
@@ -1258,6 +1276,11 @@ struct VulkanRenderer::Impl {
                       VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, 0, VK_IMAGE_LAYOUT_UNDEFINED,
                       VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
                       VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        if (msaa_image)
+            image_barrier(cb, msaa_image, VK_IMAGE_ASPECT_COLOR_BIT,
+                          VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                          VK_IMAGE_LAYOUT_UNDEFINED, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                          VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
         image_barrier(cb, depth_image, VK_IMAGE_ASPECT_DEPTH_BIT,
                       VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
                       VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
@@ -1271,6 +1294,13 @@ struct VulkanRenderer::Impl {
         colour.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
         colour.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         colour.clearValue.color = {{p.clear_colour[0], p.clear_colour[1], p.clear_colour[2], 1.f}};
+        if (msaa_image) {
+            colour.imageView = msaa_view;
+            colour.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE; // only the resolved image is used after the pass
+            colour.resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
+            colour.resolveImageView = colour_view;
+            colour.resolveImageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        }
         VkRenderingAttachmentInfo depth{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
         depth.imageView = depth_view;
         depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
@@ -1441,10 +1471,10 @@ struct VulkanRenderer::Impl {
             vkCmdDraw(cb, static_cast<std::uint32_t>(p.debug_on_top.size()), 1,
                       static_cast<std::uint32_t>(p.debug_tested.size()), 0);
         }
+        vkCmdEndRendering(cb); // scene (resolved into colour_image when multisampled)
         if (p.screen_blur.enabled && (p.screen_blur.radius[0] >= 0.01f || p.screen_blur.radius[1] >= 0.01f)) {
             // Retail sub_827D3740: copy the scene, hBlur into [1], vBlur back into the scene target,
             // both passes multiplying by the tint. The UI then draws on top.
-            vkCmdEndRendering(cb);
             image_barrier(cb, colour_image, VK_IMAGE_ASPECT_COLOR_BIT,
                           VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
                           VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
@@ -1475,18 +1505,27 @@ struct VulkanRenderer::Impl {
                           VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
                           VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
             blur_pass(cb, blur_sets[1], colour_view, internal, 0.f, p.screen_blur.radius[1] * tap, p.screen_blur.tint);
+        }
+        if (!p.ui.vertices.empty()) {
+            // UI pass: single-sampled over the resolved (and possibly blurred) scene, no depth.
             image_barrier(cb, colour_image, VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                           VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                           VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                           VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
                           VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-            colour.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-            depth.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-            vkCmdBeginRendering(cb, &rendering);
+            VkRenderingAttachmentInfo ui_colour{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+            ui_colour.imageView = colour_view;
+            ui_colour.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            ui_colour.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+            ui_colour.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            VkRenderingInfo ui_rendering{VK_STRUCTURE_TYPE_RENDERING_INFO};
+            ui_rendering.renderArea = {{0, 0}, internal};
+            ui_rendering.layerCount = 1;
+            ui_rendering.colorAttachmentCount = 1;
+            ui_rendering.pColorAttachments = &ui_colour;
+            vkCmdBeginRendering(cb, &ui_rendering);
             vkCmdSetViewport(cb, 0, 1, &viewport);
             vkCmdSetScissor(cb, 0, 1, &scissor);
-        }
-        if (!p.ui.vertices.empty()) {
             vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, ui_pipeline);
             vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, ui_layout, 0, 1, &ui_set, 0, nullptr);
             vkCmdSetDepthTestEnable(cb, VK_FALSE);
@@ -1496,8 +1535,8 @@ struct VulkanRenderer::Impl {
                 vkCmdPushConstants(cb, ui_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof sampler_id, &sampler_id);
                 vkCmdDraw(cb, batch.vertex_count, 1, batch.first_vertex, 0);
             }
+            vkCmdEndRendering(cb);
         }
-        vkCmdEndRendering(cb);
 
         image_barrier(cb, colour_image, VK_IMAGE_ASPECT_COLOR_BIT,
                       VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
@@ -1679,6 +1718,7 @@ Rect VulkanRenderer::presented_rect() const {
 }
 std::uint64_t VulkanRenderer::validation_messages() const { return impl_->validation_count; }
 std::uint64_t VulkanRenderer::swapchain_recreations() const { return impl_->recreations; }
+std::uint32_t VulkanRenderer::msaa_samples() const { return static_cast<std::uint32_t>(impl_->samples); }
 
 } // namespace skate3::render
 
