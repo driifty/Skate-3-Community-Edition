@@ -357,6 +357,8 @@ int main(int argc, char** argv) {
         std::cout<<"XInput: left stick steer | right stick flick-it gestures (shown in title) | hold A/X push | B brake | Back reset | Start pause | RB step | Y forward arrow (keyboard U)\n";
         // Flick-it recognition (82696030 path), sampled once per fixed tick.
         std::optional<GestureInput> gestures;
+        // Local fallback for machines without the Rust installation tree: the same owned PAT files under private/joystick.
+        if(!std::filesystem::exists(joystick_dir/"skater.pat")&&std::filesystem::exists("private/joystick/skater.pat"))joystick_dir="private/joystick";
         if(std::filesystem::exists(joystick_dir/"skater.pat")) {
             const auto load=[&](const char* name){std::ifstream in(joystick_dir/name,std::ios::binary);std::stringstream t;t<<in.rdbuf();return parse_gesture_patterns(t.str());};
             std::array<std::vector<std::vector<GesturePattern>>,2> files;
