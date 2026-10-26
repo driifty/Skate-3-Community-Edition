@@ -1,0 +1,730 @@
+#include "skate3/assets/apt_renderer.hpp"
+#include "skate3/assets/apt_script.hpp"
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
+#include <string>
+
+namespace skate3::assets {
+namespace {
+
+using Display = std::map<std::int32_t, AptPlacement>;
+
+AptMatrix concatenate(const AptMatrix& p, const AptMatrix& q) {
+    return {p.a * q.a + p.c * q.b, p.b * q.a + p.d * q.b, p.a * q.c + p.c * q.d, p.b * q.c + p.d * q.d,
+            p.a * q.tx + p.c * q.ty + p.tx, p.b * q.tx + p.d * q.ty + p.ty};
+}
+
+// SWF PlaceObject2 semantics: flag 1 modifies the instance already at the depth.
+void merge_placement(Display& display, const AptPlacement& p) {
+    const bool move = (p.flags & 1u) != 0;
+    auto found = display.find(p.depth);
+    if (found == display.end() || !move) {
+        if (p.character_id != UINT32_MAX) display[p.depth] = p;
+        return;
+    }
+    auto& dst = found->second;
+    if (p.flags & 2u) dst.character_id = p.character_id;
+    if (p.flags & 4u) dst.matrix = p.matrix;
+    if (p.flags & 8u) { dst.colour_scale = p.colour_scale; dst.colour_bias = p.colour_bias; }
+    if (p.flags & 16u) dst.ratio = p.ratio;
+    if (p.flags & 32u) dst.name = p.name;
+    if (p.flags & 64u) dst.clip_depth = p.clip_depth;
+    if (p.flags & 128u) dst.events = p.events;
+}
+
+const std::vector<AptFrame>* timeline(const AptCharacter* c) {
+    if (!c || (c->kind != AptCharacter::Kind::sprite && c->kind != AptCharacter::Kind::animation)) return nullptr;
+    return &c->frames;
+}
+
+std::u16string widen(std::string_view s) {
+    std::u16string out;
+    out.reserve(s.size());
+    for (unsigned char c : s) out.push_back(static_cast<char16_t>(c));
+    return out;
+}
+
+float channel(std::uint32_t word, unsigned shift) { return static_cast<float>((word >> shift) & 255u) / 255.f; }
+float signed_channel(std::uint32_t word, unsigned shift) {
+    return static_cast<float>(static_cast<std::int8_t>(static_cast<std::uint8_t>((word >> shift) & 255u))) / 255.f;
+}
+
+// Flash text fields inset their text by a 2 px gutter on each side.
+constexpr float text_gutter = 2.f;
+// bmpFont metrics are rasterised at 96 dpi from a point size.
+float em_pixels(const AptBitmapFont& f) { return f.size > 0.f ? f.size * 96.f / 72.f : std::max(1.f, f.line_height); }
+// INFERRED: bold bmpFonts (Weight 700) were rasterised with synthetic emboldening whose 1 px
+// overhang is not in the stored advances; the retail capture is ~4% wider without it.
+float glyph_advance(const AptBitmapFont& f, const AptGlyph& g) { return g.advance + (f.weight >= 700.f ? 1.f : 0.f); }
+
+} // namespace
+
+std::string_view AptMovieContext::export_name(std::uint32_t character_id) const {
+    if (!asset) return {};
+    for (const auto& e : asset->exports)
+        if (e.character_id == character_id && !e.name.starts_with("__Packages.")) return e.name;
+    return {};
+}
+
+AptColourTransform AptColourTransform::from_words(std::uint32_t scale, std::uint32_t bias) {
+    AptColourTransform c;
+    c.mul = {channel(scale, 16), channel(scale, 8), channel(scale, 0), channel(scale, 24)};
+    c.add = {signed_channel(bias, 16), signed_channel(bias, 8), signed_channel(bias, 0), signed_channel(bias, 24)};
+    return c;
+}
+
+AptColourTransform AptColourTransform::then(const AptColourTransform& inner) const {
+    AptColourTransform r;
+    for (std::size_t i = 0; i < 4; ++i) {
+        r.mul[i] = mul[i] * inner.mul[i];
+        r.add[i] = mul[i] * inner.add[i] + add[i];
+    }
+    return r;
+}
+
+double AptValue::to_number() const {
+    switch (kind) {
+    case Kind::boolean: return boolean ? 1.0 : 0.0;
+    case Kind::number: return number;
+    case Kind::null: return 0.0;
+    case Kind::string: {
+        const auto first = text.find_first_not_of(" \t\r\n");
+        if (first == std::string::npos) return 0.0;
+        try {
+            std::size_t used = 0;
+            const bool hex = text.compare(first, 2, "0x") == 0;
+            const double v = hex ? static_cast<double>(std::stoll(text.substr(first + 2), &used, 16)) : std::stod(text.substr(first), &used);
+            const auto rest = text.find_first_not_of(" \t\r\n", first + used + (hex ? 2 : 0));
+            return rest == std::string::npos ? v : std::numeric_limits<double>::quiet_NaN();
+        } catch (...) { return std::numeric_limits<double>::quiet_NaN(); }
+    }
+    default: return std::numeric_limits<double>::quiet_NaN();
+    }
+}
+
+std::string AptValue::to_string() const {
+    switch (kind) {
+    case Kind::boolean: return boolean ? "true" : "false";
+    case Kind::number: return AptScript::number_to_string(number);
+    case Kind::null: return "null";
+    case Kind::string: case Kind::path: return text;
+    case Kind::instance: return instance ? instance->name() : std::string();
+    case Kind::object: {
+        if (!object) return "null";
+        if (object->clip) {
+            std::string path;
+            for (const AptInstance* at = object->clip; at && at->parent(); at = at->parent()) path = "." + at->name() + path;
+            return "_level0" + path;
+        }
+        if (object->is_array) {
+            std::string out;
+            for (std::size_t i = 0; i < object->items.size(); ++i) {
+                if (i) out += ",";
+                if (!object->items[i].is_undefined()) out += object->items[i].to_string();
+            }
+            return out;
+        }
+        return object->callable() ? "[type Function]" : "[object Object]";
+    }
+    default: return "undefined";
+    }
+}
+
+bool AptValue::to_boolean() const {
+    switch (kind) {
+    case Kind::boolean: return boolean;
+    case Kind::number: return number != 0.0 && !std::isnan(number);
+    case Kind::string: return !text.empty();
+    case Kind::instance: return instance != nullptr;
+    case Kind::path: return true;
+    case Kind::object: return object != nullptr;
+    default: return false;
+    }
+}
+
+// ------------------------------------------------------------------ instance
+
+AptInstance::~AptInstance() {
+    if (script) script->clip = nullptr;
+    if (!player_ || player_->destroying_) return;
+    auto& pending = player_->pending_;
+    pending.erase(std::remove_if(pending.begin(), pending.end(), [this](const auto& p) { return p.instance == this; }), pending.end());
+}
+
+const AptCharacter* AptInstance::character() const {
+    const auto& chars = movie_->asset->characters;
+    return character_id_ < chars.size() && chars[character_id_] ? &*chars[character_id_] : nullptr;
+}
+
+AptInstance* AptInstance::child(std::string_view name) const {
+    for (const auto& [d, c] : children_)
+        if (c->name_ == name) return c.get();
+    return nullptr;
+}
+
+AptInstance* AptInstance::find(std::string_view path) {
+    AptInstance* at = this;
+    while (at && !path.empty()) {
+        const auto dot = path.find('.');
+        at = at->child(path.substr(0, dot));
+        path = dot == std::string_view::npos ? std::string_view{} : path.substr(dot + 1);
+    }
+    return at;
+}
+
+std::uint32_t AptInstance::frame_count() const {
+    const auto* frames = timeline(character());
+    return frames ? static_cast<std::uint32_t>(frames->size()) : 0u;
+}
+
+std::optional<std::uint32_t> AptInstance::frame_of_label(std::string_view label) const {
+    const auto* frames = timeline(character());
+    if (!frames) return std::nullopt;
+    for (std::uint32_t i = 0; i < frames->size(); ++i)
+        for (const auto& control : (*frames)[i].controls)
+            if (control.kind == AptControl::Kind::label && control.label == label) return i;
+    return std::nullopt;
+}
+
+void AptInstance::goto_frame(std::uint32_t target, bool play) {
+    const auto count = frame_count();
+    playing_ = play;
+    if (!count) return;
+    target = std::min(target, count - 1);
+    if (target == frame_) return;
+    if (target > frame_) {
+        for (auto f = frame_ + 1; f <= target; ++f) player_->apply_frame(*this, f);
+        frame_ = target;
+    } else {
+        player_->rebuild_to(*this, target);
+    }
+    player_->queue_actions(*this, target);
+}
+
+void AptInstance::goto_label(std::string_view label, bool play) {
+    if (const auto f = frame_of_label(label)) goto_frame(*f, play);
+}
+
+float AptInstance::xscale() const { return std::hypot(matrix_.a, matrix_.b) * 100.f; }
+float AptInstance::yscale() const { return std::hypot(matrix_.c, matrix_.d) * 100.f; }
+void AptInstance::set_x(float v) { matrix_.tx = v; script_matrix_ = true; }
+void AptInstance::set_y(float v) { matrix_.ty = v; script_matrix_ = true; }
+void AptInstance::set_xscale(float percent) {
+    const float current = std::hypot(matrix_.a, matrix_.b);
+    if (current > 0.f) { const float k = percent / 100.f / current; matrix_.a *= k; matrix_.b *= k; }
+    else { matrix_.a = percent / 100.f; matrix_.b = 0.f; }
+    script_matrix_ = true;
+}
+void AptInstance::set_yscale(float percent) {
+    const float current = std::hypot(matrix_.c, matrix_.d);
+    if (current > 0.f) { const float k = percent / 100.f / current; matrix_.c *= k; matrix_.d *= k; }
+    else { matrix_.d = percent / 100.f; matrix_.c = 0.f; }
+    script_matrix_ = true;
+}
+void AptInstance::set_alpha(float percent) { colour_.mul[3] = percent / 100.f; script_colour_ = true; }
+float AptInstance::rotation() const { return std::atan2(matrix_.b, matrix_.a) * 180.f / 3.14159265f; }
+void AptInstance::set_rotation(float degrees) {
+    const float sx = std::hypot(matrix_.a, matrix_.b), sy = std::hypot(matrix_.c, matrix_.d), r = degrees * 3.14159265f / 180.f;
+    matrix_.a = sx * std::cos(r);
+    matrix_.b = sx * std::sin(r);
+    matrix_.c = -sy * std::sin(r);
+    matrix_.d = sy * std::cos(r);
+    script_matrix_ = true;
+}
+
+void AptInstance::Bounds::add(float x, float y) {
+    if (empty) { x0 = x1 = x; y0 = y1 = y; empty = false; return; }
+    x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y);
+}
+
+AptInstance::Bounds AptInstance::local_bounds() const {
+    Bounds b;
+    const auto* c = character();
+    if (!c) return b;
+    if (c->kind == AptCharacter::Kind::shape || c->kind == AptCharacter::Kind::bitmap) {
+        if (const auto* shape = movie_->geometry ? movie_->geometry->shape(static_cast<std::int32_t>(character_id_)) : nullptr)
+            for (const auto& e : shape->elements)
+                for (const auto& p : e.positions) b.add(p.x, p.y);
+    } else if (c->kind == AptCharacter::Kind::text) {
+        const auto& r = c->text.bounds;
+        b.add(r.left, r.top);
+        b.add(auto_size_left_ ? r.left + text_width() + 2.f * text_gutter : r.right, r.bottom);
+    } else {
+        for (const auto& [d, child] : children_) {
+            const auto cb = child->local_bounds();
+            if (cb.empty) continue;
+            const auto& m = child->matrix_;
+            for (const auto& [px, py] : std::array<std::pair<float, float>, 4>{{{cb.x0, cb.y0}, {cb.x1, cb.y0}, {cb.x0, cb.y1}, {cb.x1, cb.y1}}})
+                b.add(m.a * px + m.c * py + m.tx, m.b * px + m.d * py + m.ty);
+        }
+    }
+    return b;
+}
+
+float AptInstance::width() const {
+    const auto b = local_bounds();
+    if (b.empty) return 0.f;
+    return (b.x1 - b.x0) * std::abs(matrix_.a) + (b.y1 - b.y0) * std::abs(matrix_.c);
+}
+
+float AptInstance::height() const {
+    const auto b = local_bounds();
+    if (b.empty) return 0.f;
+    return (b.x1 - b.x0) * std::abs(matrix_.b) + (b.y1 - b.y0) * std::abs(matrix_.d);
+}
+
+void AptInstance::set_width(float w) {
+    const auto b = local_bounds();
+    if (b.empty || b.x1 <= b.x0) return;
+    set_xscale(w / (b.x1 - b.x0) * 100.f);
+}
+
+bool AptInstance::is_text() const {
+    const auto* c = character();
+    return c && c->kind == AptCharacter::Kind::text;
+}
+
+// A leading '#' marks a literal (unlocalised) string and is not displayed: core_menu sets
+// "#" + GetLocalizedFormatNumberString(sales) and the retail screen shows only the number.
+void AptInstance::set_text(std::u16string value) {
+    if (!value.empty() && value.front() == u'#') value.erase(0, 1);
+    text_ = std::move(value);
+}
+void AptInstance::set_text(std::string_view ascii) { set_text(widen(ascii)); }
+void AptInstance::set_text_colour(std::uint32_t rgb) { text_colour_ = rgb & 0xffffffu; }
+void AptInstance::set_text_format(std::optional<std::string> family, std::optional<float> size, std::optional<std::uint32_t> rgb) {
+    if (family) font_family_ = std::move(family);
+    if (size && *size > 0.f) font_size_ = size;
+    if (rgb) set_text_colour(*rgb);
+}
+
+const AptFontBinding* AptInstance::font() const {
+    const auto* c = character();
+    if (!c || c->kind != AptCharacter::Kind::text) return nullptr;
+    const auto& chars = movie_->asset->characters;
+    const auto id = c->text.font_id;
+    const auto* f = id < chars.size() && chars[id] ? &*chars[id] : nullptr;
+    if (!f && !font_family_) return nullptr;
+    auto it = movie_->fonts.find(font_family_ ? *font_family_ : f->font_name);
+    if (it == movie_->fonts.end()) it = movie_->fonts.find(movie_->fallback_font);
+    return it == movie_->fonts.end() ? nullptr : &it->second;
+}
+
+float AptInstance::text_scale() const {
+    const auto* f = font();
+    const auto* c = character();
+    if (!f || !c) return 0.f;
+    return (font_size_ ? *font_size_ : c->text.height) / em_pixels(f->metrics);
+}
+
+float AptInstance::text_height() const {
+    const auto* f = font();
+    if (!f || text_.empty()) return 0.f;
+    const auto lines = 1 + std::count_if(text_.begin(), text_.end(), [](char16_t ch) { return ch == u'\n' || ch == u'\r'; });
+    return static_cast<float>(lines) * f->metrics.line_height * text_scale();
+}
+
+float AptInstance::text_width() const {
+    const auto* f = font();
+    const auto* c = character();
+    if (!f || !c) return 0.f;
+    const float scale = text_scale();
+    float widest = 0.f, line = 0.f;
+    for (char16_t ch : text_) {
+        if (ch == u'\r' || ch == u'\n') { widest = std::max(widest, line); line = 0.f; continue; }
+        if (const auto* g = f->metrics.mapped_glyph(static_cast<std::uint16_t>(ch))) line += glyph_advance(f->metrics, *g) * scale;
+    }
+    return std::max(widest, line);
+}
+
+// ------------------------------------------------------------------ player
+
+AptPlayer::AptPlayer(std::shared_ptr<const AptMovieContext> root, AptHost* host)
+    : movie_(std::move(root)), host_(host) {
+    if (!movie_ || !movie_->asset || movie_->asset->characters.empty() || !movie_->asset->characters[0])
+        throw std::runtime_error("APT player: movie has no root timeline");
+    script_ = std::make_unique<AptScript>(*this, host_);
+    root_ = std::make_unique<AptInstance>();
+    root_->player_ = this;
+    root_->movie_ = movie_.get();
+    root_->born_tick_ = 0;
+    script_->object_for(*root_);
+    // Init actions (class definitions, registerClass) run before the root's first frame.
+    script_->load_movie(*movie_);
+    enter(*root_, 0, true);
+    flush_actions();
+}
+
+AptPlayer::~AptPlayer() {
+    destroying_ = true;
+    root_.reset();
+    script_.reset();
+}
+
+AptValue AptPlayer::variable(AptInstance& timeline, std::string_view name) {
+    return script_->get_member(AptValue::of(script_->object_for(timeline)), std::string(name));
+}
+
+AptValue AptPlayer::call_method(const AptValue& object, std::string_view method, std::span<const AptValue> args) {
+    auto result = script_->call_method(object, std::string(method), args);
+    flush_actions();
+    return result;
+}
+
+AptInstance* AptPlayer::attach(AptInstance& parent, std::string_view linkage, std::string name, std::int32_t depth) {
+    const AptMovieContext& movie = *parent.movie_;
+    std::optional<std::uint32_t> id;
+    for (const auto& e : movie.asset->exports) if (e.name == linkage) { id = e.character_id; break; }
+    if (!id) for (const auto& i : movie.asset->imports) if (i.name == linkage) { id = i.character_id; break; }
+    if (!id) { warn("attachMovie: no linkage " + std::string(linkage) + " in " + movie.asset->source); return nullptr; }
+    AptPlacement p;
+    p.flags = 2u | 4u | 32u;
+    p.character_id = *id;
+    p.depth = depth;
+    p.name = std::move(name);
+    parent.children_.erase(depth);
+    auto child = create(&parent, movie, p);
+    if (!child) return nullptr;
+    auto* raw = child.get();
+    parent.children_[depth] = std::move(child);
+    return raw;
+}
+
+void AptPlayer::remove(AptInstance& instance) {
+    auto* parent = instance.parent_;
+    if (!parent) return;
+    for (auto it = parent->children_.begin(); it != parent->children_.end(); ++it)
+        if (it->second.get() == &instance) { parent->children_.erase(it); return; }
+}
+
+std::uint32_t AptPlayer::milliseconds_per_frame() const { return movie_->asset->milliseconds_per_frame; }
+
+void AptPlayer::warn(std::string message) {
+    if (std::find(warnings_.begin(), warnings_.end(), message) == warnings_.end()) warnings_.push_back(std::move(message));
+}
+
+std::unique_ptr<AptInstance> AptPlayer::create(AptInstance* parent, const AptMovieContext& movie, const AptPlacement& p) {
+    const AptMovieContext* m = &movie;
+    std::uint32_t id = p.character_id;
+    for (unsigned guard = 0; guard < 16; ++guard) {
+        const auto import = m->imports.find(id);
+        if (import == m->imports.end()) break;
+        if (!import->second.movie) { warn("unresolved import " + std::to_string(id) + " in " + m->asset->source); return nullptr; }
+        id = import->second.character_id;
+        m = import->second.movie.get();
+    }
+    if (id >= m->asset->characters.size() || !m->asset->characters[id]) return nullptr;
+    auto inst = std::make_unique<AptInstance>();
+    inst->player_ = this;
+    inst->movie_ = m;
+    inst->character_id_ = id;
+    inst->placed_id_ = p.character_id;
+    inst->parent_ = parent;
+    inst->name_ = p.name.value_or(std::string());
+    inst->depth_ = p.depth;
+    inst->clip_depth_ = p.clip_depth;
+    inst->matrix_ = p.matrix;
+    inst->colour_ = (p.flags & 8u) || p.colour_scale ? AptColourTransform::from_words(p.colour_scale, p.colour_bias) : AptColourTransform{};
+    inst->ratio_ = p.ratio;
+    inst->born_tick_ = tick_;
+    if (const auto* c = inst->character(); c && c->kind == AptCharacter::Kind::text) {
+        const auto& initial = c->text.initial_text;
+        if (initial.starts_with("ID_") && m->localization) {
+            if (auto localized = m->localization->find(initial)) inst->text_ = std::move(*localized);
+        } else {
+            inst->text_ = widen(initial);
+        }
+    }
+    if (p.clip_depth > 0) warn("clip-depth masks are not implemented (" + m->asset->source + ")");
+    enter(*inst, 0, true);
+    script_->on_created(*inst, p);
+    return inst;
+}
+
+void AptPlayer::enter(AptInstance& inst, std::uint32_t frame, bool run_actions) {
+    if (!timeline(inst.character())) return;
+    inst.frame_ = frame;
+    apply_frame(inst, frame);
+    if (run_actions) queue_actions(inst, frame);
+}
+
+void AptPlayer::apply_frame(AptInstance& inst, std::uint32_t frame) {
+    const auto* frames = timeline(inst.character());
+    if (!frames || frame >= frames->size()) return;
+    for (const auto& control : (*frames)[frame].controls) {
+        if (control.kind == AptControl::Kind::remove) { inst.children_.erase(control.depth); continue; }
+        if (control.kind != AptControl::Kind::place) continue;
+        const auto& p = control.placement;
+        const bool move = (p.flags & 1u) != 0;
+        auto found = inst.children_.find(p.depth);
+        if (found == inst.children_.end() || (!move && p.character_id != found->second->placed_id_)) {
+            if (move || p.character_id == UINT32_MAX) continue;
+            if (auto child = create(&inst, *inst.movie_, p)) inst.children_[p.depth] = std::move(child);
+            continue;
+        }
+        auto& child = *found->second;
+        if ((p.flags & 2u) && p.character_id != child.placed_id_) {
+            AptPlacement replaced = p;
+            replaced.flags |= 4u | 8u;
+            if (!(p.flags & 4u)) replaced.matrix = child.matrix_;
+            if (!(p.flags & 8u)) { replaced.flags &= ~8u; }
+            if (!(p.flags & 32u) && !child.name_.empty()) replaced.name = child.name_;
+            auto fresh = create(&inst, *inst.movie_, replaced);
+            if (fresh && !(p.flags & 8u)) fresh->colour_ = child.colour_;
+            if (fresh) found->second = std::move(fresh);
+            continue;
+        }
+        if ((p.flags & 4u) && !child.script_matrix_) child.matrix_ = p.matrix;
+        if ((p.flags & 8u) && !child.script_colour_) child.colour_ = AptColourTransform::from_words(p.colour_scale, p.colour_bias);
+        if (p.flags & 16u) child.ratio_ = p.ratio;
+        if ((p.flags & 32u) && p.name) child.name_ = *p.name;
+        if (p.flags & 64u) child.clip_depth_ = p.clip_depth;
+    }
+}
+
+void AptPlayer::rebuild_to(AptInstance& inst, std::uint32_t target) {
+    const auto* frames = timeline(inst.character());
+    if (!frames) return;
+    Display display;
+    for (std::uint32_t f = 0; f <= target && f < frames->size(); ++f)
+        for (const auto& control : (*frames)[f].controls) {
+            if (control.kind == AptControl::Kind::remove) display.erase(control.depth);
+            else if (control.kind == AptControl::Kind::place) merge_placement(display, control.placement);
+        }
+    for (auto it = inst.children_.begin(); it != inst.children_.end();) {
+        const auto want = display.find(it->first);
+        if (want == display.end() || want->second.character_id != it->second->placed_id_) it = inst.children_.erase(it);
+        else ++it;
+    }
+    for (const auto& [depth, p] : display) {
+        auto found = inst.children_.find(depth);
+        if (found == inst.children_.end()) {
+            if (auto child = create(&inst, *inst.movie_, p)) inst.children_[depth] = std::move(child);
+            continue;
+        }
+        auto& child = *found->second;
+        if (!child.script_matrix_) child.matrix_ = p.matrix;
+        if (!child.script_colour_) child.colour_ = (p.flags & 8u) || p.colour_scale ? AptColourTransform::from_words(p.colour_scale, p.colour_bias) : AptColourTransform{};
+        child.ratio_ = p.ratio;
+        if (p.name) child.name_ = *p.name;
+        child.clip_depth_ = p.clip_depth;
+    }
+    inst.frame_ = target;
+}
+
+void AptPlayer::queue_actions(AptInstance& inst, std::uint32_t frame) {
+    const auto* frames = timeline(inst.character());
+    if (!frames || frame >= frames->size()) return;
+    for (const auto& control : (*frames)[frame].controls)
+        if (control.kind == AptControl::Kind::action) pending_.push_back({&inst, control.action_offset});
+}
+
+void AptPlayer::advance() {
+    ++tick_;
+    advance(*root_);
+    flush_actions();
+}
+
+void AptPlayer::advance(AptInstance& inst) {
+    if (inst.born_tick_ == tick_) return;
+    const auto count = inst.frame_count();
+    if (inst.playing_ && count > 1) {
+        const auto next = inst.frame_ + 1;
+        if (next >= count) rebuild_to(inst, 0);
+        else { apply_frame(inst, next); inst.frame_ = next; }
+        queue_actions(inst, inst.frame_);
+    }
+    std::vector<AptInstance*> children;
+    children.reserve(inst.children_.size());
+    for (auto& [d, c] : inst.children_) children.push_back(c.get());
+    for (auto* c : children) {
+        // A frame script may have removed it in the meantime.
+        const bool alive = std::any_of(inst.children_.begin(), inst.children_.end(), [c](const auto& e) { return e.second.get() == c; });
+        if (alive) advance(*c);
+    }
+}
+
+void AptPlayer::flush_actions() {
+    for (unsigned guard = 0; !pending_.empty() && guard < 4096; ++guard) {
+        const auto next = pending_.front();
+        pending_.erase(pending_.begin());
+        run_action(*next.instance, next.offset);
+    }
+}
+
+// ------------------------------------------------------------------ frame scripts
+
+void AptPlayer::run_action(AptInstance& self, std::uint32_t offset) { script_->run_frame_action(self, offset); }
+
+// ------------------------------------------------------------------ rendering
+
+void AptPlayer::render(std::vector<render::UiVertex>& vertices, std::vector<render::UiBatch>& batches) const {
+    emit(*root_, AptMatrix{}, AptColourTransform{}, vertices, batches);
+}
+
+void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, const AptColourTransform& parent_colour,
+                     std::vector<render::UiVertex>& vertices, std::vector<render::UiBatch>& batches) const {
+    if (!inst.visible_ || inst.clip_depth_ > 0) return;
+    const bool is_root = &inst == root_.get();
+    const AptMatrix m = is_root ? parent_matrix : concatenate(parent_matrix, inst.matrix_);
+    const AptColourTransform colour = is_root ? parent_colour : parent_colour.then(inst.colour_);
+    if (colour.mul[3] <= 0.f && colour.add[3] <= 0.f) return;
+    const float stage_w = static_cast<float>(std::max(1u, movie_->asset->width));
+    const float stage_h = static_cast<float>(std::max(1u, movie_->asset->height));
+    auto clip = [&](float x, float y, render::UiVertex& v) {
+        const float sx = m.a * x + m.c * y + m.tx, sy = m.b * x + m.d * y + m.ty;
+        v.position[0] = 2.f * sx / stage_w - 1.f;
+        v.position[1] = 2.f * sy / stage_h - 1.f;
+    };
+    auto shade = [&](const float rgba[4], render::UiVertex& v) {
+        for (std::size_t k = 0; k < 4; ++k) v.colour[k] = std::clamp(rgba[k] * colour.mul[k] + colour.add[k], 0.f, 1.f);
+    };
+    const auto* c = inst.character();
+    if (!c) return;
+    if (c->kind == AptCharacter::Kind::shape || c->kind == AptCharacter::Kind::bitmap) {
+        const auto* shape = inst.movie_->geometry ? inst.movie_->geometry->shape(static_cast<std::int32_t>(inst.character_id_)) : nullptr;
+        if (!shape) return;
+        for (const auto& e : shape->elements) {
+            if (e.kind == AptGeometryElement::Kind::line || e.positions.empty()) continue;
+            const bool textured = e.kind != AptGeometryElement::Kind::solid;
+            AptTextureBinding binding{};
+            if (textured) {
+                const auto slot = inst.movie_->texture_slots.find(e.texture_id);
+                if (slot == inst.movie_->texture_slots.end()) continue;
+                binding = slot->second;
+            }
+            render::UiBatch batch{static_cast<std::uint32_t>(vertices.size()), 0, e.kind == AptGeometryElement::Kind::texture_wrapped};
+            for (const auto& pt : e.positions) {
+                render::UiVertex v;
+                clip(pt.x, pt.y, v);
+                const auto& t = e.texture_matrix;
+                v.uv[0] = (t.a * pt.x + t.c * pt.y + t.tx) / static_cast<float>(std::max(1u, binding.width));
+                v.uv[1] = (t.b * pt.x + t.d * pt.y + t.ty) / static_cast<float>(std::max(1u, binding.height));
+                shade(e.colour, v);
+                v.texture = textured ? binding.slot : std::numeric_limits<std::uint32_t>::max();
+                vertices.push_back(v);
+            }
+            batch.vertex_count = static_cast<std::uint32_t>(vertices.size()) - batch.first_vertex;
+            batches.push_back(batch);
+        }
+        return;
+    }
+    if (c->kind == AptCharacter::Kind::text) {
+        const auto* font = inst.font();
+        if (!font || inst.text_.empty()) return;
+        const auto& field = c->text;
+        const float scale = inst.text_scale();
+        const std::uint32_t argb = inst.text_colour_ ? (0xff000000u | *inst.text_colour_) : field.colour;
+        const float rgba[4] = {channel(argb, 16), channel(argb, 8), channel(argb, 0), channel(argb, 24)};
+        const float left = field.bounds.left + text_gutter;
+        const float wrap_width = field.bounds.right - field.bounds.left - 2.f * text_gutter;
+        // Break into lines at CR/LF, and at spaces when the field word-wraps.
+        std::vector<std::u16string> lines(1);
+        for (char16_t ch : inst.text_) {
+            if (ch == u'\n' || ch == u'\r') { lines.emplace_back(); continue; }
+            lines.back().push_back(ch);
+        }
+        auto advance_of = [&](const std::u16string& s) {
+            float w = 0.f;
+            for (char16_t ch : s) if (const auto* g = font->metrics.mapped_glyph(static_cast<std::uint16_t>(ch))) w += glyph_advance(font->metrics, *g) * scale;
+            return w;
+        };
+        if (field.word_wrap && !inst.auto_size_left_ && wrap_width > 0.f) {
+            std::vector<std::u16string> wrapped;
+            for (const auto& line : lines) {
+                std::u16string current;
+                std::size_t at = 0;
+                while (at <= line.size()) {
+                    const auto space = line.find(u' ', at);
+                    const auto word = line.substr(at, space == std::u16string::npos ? std::u16string::npos : space - at);
+                    const auto candidate = current.empty() ? word : current + u' ' + word;
+                    if (!current.empty() && advance_of(candidate) > wrap_width) { wrapped.push_back(current); current = word; }
+                    else current = candidate;
+                    if (space == std::u16string::npos) break;
+                    at = space + 1;
+                }
+                wrapped.push_back(current);
+            }
+            lines = std::move(wrapped);
+        }
+        const float field_width = inst.auto_size_left_ ? advance_of(inst.text_) : wrap_width;
+        for (std::size_t li = 0; li < lines.size(); ++li) {
+            const float extent = advance_of(lines[li]);
+            float pen = left;
+            if (field.alignment == 1) pen += field_width - extent;
+            else if (field.alignment == 2) pen += (field_width - extent) * .5f;
+            const float baseline = field.bounds.top + text_gutter + (font->metrics.ascent + static_cast<float>(li) * font->metrics.line_height) * scale;
+            for (char16_t ch : lines[li]) {
+                const auto* g = font->metrics.mapped_glyph(static_cast<std::uint16_t>(ch));
+                if (!g) continue;
+                const float x0 = pen + g->x_offset * scale, y0 = baseline + g->y_offset * scale;
+                const float x1 = x0 + g->width * scale, y1 = y0 + g->height * scale;
+                const float aw = static_cast<float>(std::max(1u, font->atlas.width)), ah = static_cast<float>(std::max(1u, font->atlas.height));
+                const float u0 = g->u / aw, v0 = g->v / ah, u1 = (g->u + g->width) / aw, v1 = (g->v + g->height) / ah;
+                const std::array<std::array<float, 4>, 6> quad{{{x0, y0, u0, v0}, {x1, y0, u1, v0}, {x1, y1, u1, v1},
+                                                                {x0, y0, u0, v0}, {x1, y1, u1, v1}, {x0, y1, u0, v1}}};
+                render::UiBatch batch{static_cast<std::uint32_t>(vertices.size()), 6, false};
+                for (const auto& q : quad) {
+                    render::UiVertex v;
+                    clip(q[0], q[1], v);
+                    v.uv[0] = q[2];
+                    v.uv[1] = q[3];
+                    shade(rgba, v);
+                    v.texture = font->atlas.slot;
+                    vertices.push_back(v);
+                }
+                batches.push_back(batch);
+                pen += glyph_advance(font->metrics, *g) * scale;
+            }
+        }
+        return;
+    }
+    // Native render components: clips tagged with `_type` (set by their construct events) are
+    // drawn by the FE render manager instead of their placeholder FillQuad (component hashes
+    // registered at 0x825BB850, dispatched at 0x825BC364..). ImageRenderComponent draws the image
+    // bound to the index in its name (sub_825C9888); CustomButton draws "button_%s.Texture"
+    // (INFERRED: %s is the owning Button Item's mButtonImage). The others (MapRenderComponent,
+    // MiniMap, Picture, Swatch, ...) draw native content that is not ported, so nothing.
+    if (inst.script) {
+        const auto type = inst.script->props.find("_type");
+        if (type != inst.script->props.end() && type->second.kind == AptValue::Kind::string) {
+            const auto& kind = type->second.text;
+            std::string key;
+            if (kind == "ImageRenderComponent") key = inst.name_;
+            else if (kind == "CustomButton") {
+                for (const AptInstance* at = inst.parent_; at && key.empty(); at = at->parent_)
+                    if (at->script)
+                        if (auto b = at->script->props.find("mButtonImage"); b != at->script->props.end() && !b->second.is_undefined())
+                            key = "button_" + b->second.to_string() + ".Texture";
+            }
+            const AptTextureBinding* image = host_ && !key.empty() ? host_->image_texture(key) : nullptr;
+            if (image) {
+                auto b = inst.local_bounds();
+                if (b.empty) return;
+                // INFERRED: button glyphs (64x64, the circle at 12..35) are drawn at their texel size
+                // from the component's origin, which puts them beside the label as button_menu lays it out.
+                if (kind == "CustomButton") { b.x1 = b.x0 + static_cast<float>(image->width); b.y1 = b.y0 + static_cast<float>(image->height); }
+                const float white[4] = {1.f, 1.f, 1.f, 1.f};
+                const std::array<std::array<float, 4>, 6> quad{{{b.x0, b.y0, 0.f, 0.f}, {b.x1, b.y0, 1.f, 0.f}, {b.x1, b.y1, 1.f, 1.f},
+                                                                {b.x0, b.y0, 0.f, 0.f}, {b.x1, b.y1, 1.f, 1.f}, {b.x0, b.y1, 0.f, 1.f}}};
+                batches.push_back({static_cast<std::uint32_t>(vertices.size()), 6, false});
+                for (const auto& q : quad) {
+                    render::UiVertex v;
+                    clip(q[0], q[1], v);
+                    v.uv[0] = q[2];
+                    v.uv[1] = q[3];
+                    shade(white, v);
+                    v.texture = image->slot;
+                    vertices.push_back(v);
+                }
+            }
+            if (kind.ends_with("Component") || kind == "CustomButton") return;
+        }
+    }
+    for (const auto& [depth, child] : inst.children_) emit(*child, m, colour, vertices, batches);
+}
+
+} // namespace skate3::assets

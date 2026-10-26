@@ -8,7 +8,9 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
+#include <vector>
 
 // Embeddable diagnostic viewer for physics / gameplay testing.
 //
@@ -41,6 +43,7 @@ struct DebugViewerOptions {
     render::MapView map_view = render::MapView::lit;
     bool show_collision_with_map = false;
     float exposure = 1.f;
+    bool glass_response = true; // false: previous diffuse-only glass, for comparison (docs/rendering/GLASS.md)
     std::optional<std::array<float, 5>> camera; // x, y, z, yaw, pitch
     bool overview = false;
     std::string title = "skate3_viewer [DIAGNOSTIC - not game UI]";
@@ -73,9 +76,13 @@ public:
     const std::string& last_snapshot_error() const;
     void set_body_shape(std::uint32_t stable_id, render::BodyShape);
     void clear_bodies();
+    void set_body_debug_visible(bool visible);
+    void set_gizmos_visible(bool visible);
 
     // Camera: follow a published body (orbit with right-drag, wheel = distance), or free-fly.
     void follow(std::optional<std::uint32_t> stable_id);
+    // Optional speed hint used to blend the low camera between its slow and fast chase shots.
+    void set_follow_speed(float world_units_per_second);
     std::optional<std::uint32_t> followed() const;
     const render::FreeFlyCamera& camera() const;
     void set_camera(const render::FreeFlyCamera&);
@@ -83,14 +90,19 @@ public:
     // Original collision (read-only) for host-side debug queries.
     const CollisionWorld& collision() const;
 
-    // Host input. Viewer-reserved keys: WASD QE Shift Ctrl, 1-6, Z C G X R B O M V I P,
-    // [ ] F1 F2 F, Esc, mouse. Free for the host: Space, N, T, Y, U, H, J, K, L, 7-9, 0,
+    // Host input. Viewer-reserved keys: WASD QE Shift Ctrl, 1-6, Z C G X R B O M V I P L,
+    // [ ] F1 F2 F, Esc, mouse. Free for the host: Space, N, T, Y, U, H, J, K, 7-9, 0,
     // F3-F12, arrows, Enter, Tab, and letters not listed above.
     bool key_pressed(int virtual_key) const; // went down this frame
     bool key_down(int virtual_key) const;
 
     // Appended to the window title (e.g. "tick 1200 | paused").
     void set_status(std::string);
+
+    // Frontend integration: decoded original RX2 textures and authored APT batches.
+    void upload_ui_textures(std::span<const assets::SkateTexture>);
+    void set_ui_frame(std::vector<render::UiVertex>, std::vector<render::UiBatch>);
+    void set_screen_blur(const render::ScreenBlur&); // FE background blur under the UI
 
     // Last left-click collision hit (inspection raycast, one-sidedness ignored).
     std::optional<RayHit> last_pick() const;
@@ -108,3 +120,5 @@ private:
 };
 
 } // namespace skate3::viewer
+
+

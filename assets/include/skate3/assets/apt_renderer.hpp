@@ -1,0 +1,261 @@
+#pragma once
+
+#include "skate3/assets/apt.hpp"
+#include "skate3/assets/apt_localization.hpp"
+#include "skate3/render/ui.hpp"
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace skate3::assets {
+
+struct AptTextureBinding { std::uint32_t slot{}, width{}, height{}; };
+struct AptFontBinding { AptBitmapFont metrics; AptTextureBinding atlas; };
+
+struct AptMovieContext;
+struct AptImportedCharacter {
+    std::shared_ptr<const AptMovieContext> movie;
+    std::uint32_t character_id{};
+};
+// One loaded movie: its authored files plus the resolved imports, texture slots and fonts.
+struct AptMovieContext {
+    std::shared_ptr<const AptAsset> asset;
+    std::shared_ptr<const AptGeometry> geometry;
+    std::map<std::int32_t, AptTextureBinding> texture_slots;
+    std::map<std::string, AptFontBinding> fonts; // by bmpFont family name
+    std::string fallback_font;                    // used for families without a bmpFont
+    std::map<std::uint32_t, AptImportedCharacter> imports;
+    const AptLocalization* localization{};
+    // Export name of a character (registerClass binds AS2 classes to these), or empty.
+    std::string_view export_name(std::uint32_t character_id) const;
+};
+
+// Placement colour transform, channels in RGBA order (APT stores ARGB words).
+struct AptColourTransform {
+    std::array<float, 4> mul{1.f, 1.f, 1.f, 1.f};
+    std::array<float, 4> add{};
+    static AptColourTransform from_words(std::uint32_t scale, std::uint32_t bias);
+    AptColourTransform then(const AptColourTransform& inner) const; // this applied after inner
+};
+
+class AptInstance;
+struct AptObject; // ActionScript object (apt_script.hpp)
+
+// ActionScript 2 value. Objects the movies do not define themselves (`_global.ScreenManager`,
+// `_global.Game`, ...) are "paths" that the host resolves.
+struct AptValue {
+    enum class Kind { undefined, null, boolean, number, string, instance, path, object } kind{Kind::undefined};
+    bool boolean{};
+    double number{};
+    std::string text; // string value (UTF-8) or path
+    AptInstance* instance{};
+    std::shared_ptr<AptObject> object;
+    static AptValue of(bool v) { AptValue r; r.kind = Kind::boolean; r.boolean = v; return r; }
+    static AptValue of(double v) { AptValue r; r.kind = Kind::number; r.number = v; return r; }
+    static AptValue of(int v) { return of(static_cast<double>(v)); }
+    static AptValue of(std::string v) { AptValue r; r.kind = Kind::string; r.text = std::move(v); return r; }
+    static AptValue of(const char* v) { return of(std::string(v)); }
+    static AptValue of(AptInstance* v) { AptValue r; r.kind = Kind::instance; r.instance = v; return r; }
+    static AptValue of(std::shared_ptr<AptObject> v) { AptValue r; r.kind = v ? Kind::object : Kind::null; r.object = std::move(v); return r; }
+    static AptValue null_value() { AptValue r; r.kind = Kind::null; return r; }
+    static AptValue path(std::string v) { AptValue r; r.kind = Kind::path; r.text = std::move(v); return r; }
+    bool is_undefined() const { return kind == Kind::undefined; }
+    double to_number() const;
+    std::string to_string() const;
+    bool to_boolean() const; // SWF 7+ rules: non-empty strings are true
+    AptInstance* clip() const; // the display instance an object/instance value refers to, if any
+};
+
+// Native side of the movies. Frame scripts and class code call out through this for objects
+// the movies do not define; registerClass-bound classes may be replaced by native ports.
+class AptHost {
+public:
+    virtual ~AptHost() = default;
+    // Return true when a native port replaces the movie's registered ActionScript class.
+    virtual bool construct(AptInstance&, std::string_view /*export_name*/) { return false; }
+    // A non-undefined result replaces `new class_name(...)` (native screen class ports).
+    virtual AptValue new_object(AptInstance& /*caller*/, std::string_view /*class_name*/, std::span<const AptValue>) { return {}; }
+    virtual AptValue get(const AptValue& object, std::string_view member) { return AptValue::path(object.text + "." + std::string(member)); }
+    virtual void call(const AptValue& /*object*/, std::string_view /*method*/, std::span<const AptValue>) {}
+    // A `_global` member the movies do not define themselves (native FE objects such as
+    // ScreenManager or FEChallengeMap). Undefined by default.
+    virtual AptValue global(std::string_view /*name*/) { return {}; }
+    // Method call on a host path that returns a value (FEChallengeMap.GetStuffMenuItems ...).
+    virtual AptValue invoke(const AptValue& object, std::string_view method, std::span<const AptValue> args) {
+        call(object, method, args);
+        return {};
+    }
+    // Texture shown by an image_renderer component whose render clip is named `name`
+    // (Game.ImageRenderer_Load binds an image to the clip's reserved index).
+    virtual const AptTextureBinding* image_texture(std::string_view /*name*/) const { return nullptr; }
+    // Trace output from the movies.
+    virtual void trace(std::string_view) {}
+};
+
+class AptPlayer;
+
+// A placed character: sprite/animation timelines keep their own playhead, as in Flash.
+class AptInstance {
+public:
+    AptInstance() = default;
+    AptInstance(const AptInstance&) = delete;
+    AptInstance& operator=(const AptInstance&) = delete;
+    ~AptInstance();
+    const AptMovieContext& movie() const { return *movie_; }
+    std::uint32_t character_id() const { return character_id_; }
+    const AptCharacter* character() const;
+    const std::string& name() const { return name_; }
+    std::int32_t depth() const { return depth_; }
+    AptInstance* parent() const { return parent_; }
+    AptPlayer& player() const { return *player_; }
+
+    // Child by instance name, or a dotted path of names ("mColumnAnim.mColumn.mSubcat0").
+    AptInstance* child(std::string_view name) const;
+    AptInstance* find(std::string_view path);
+    template <class F> void for_each_child(F&& f) const { for (const auto& [d, c] : children_) f(*c); }
+
+    // Timeline control (MovieClip.gotoAndPlay etc.). Unknown labels are ignored like Flash.
+    std::uint32_t current_frame() const { return frame_; }
+    std::uint32_t frame_count() const;
+    bool playing() const { return playing_; }
+    std::optional<std::uint32_t> frame_of_label(std::string_view) const;
+    void goto_frame(std::uint32_t frame, bool play);
+    void goto_label(std::string_view label, bool play);
+    void play() { playing_ = true; }
+    void stop() { playing_ = false; }
+
+    // Display properties. Writing a transform property detaches it from the timeline.
+    float x() const { return matrix_.tx; }
+    float y() const { return matrix_.ty; }
+    float xscale() const; // percent
+    float yscale() const;
+    void set_x(float);
+    void set_y(float);
+    void set_xscale(float percent);
+    void set_yscale(float percent);
+    float alpha() const { return colour_.mul[3] * 100.f; }
+    void set_alpha(float percent);
+    bool visible() const { return visible_; }
+    void set_visible(bool v) { visible_ = v; }
+    float width() const;  // _width: bounds in the parent's space
+    float height() const;
+    void set_width(float);
+    const AptMatrix& matrix() const { return matrix_; }
+    const AptColourTransform& colour() const { return colour_; }
+
+    // Dynamic text fields.
+    bool is_text() const;
+    const std::u16string& text() const { return text_; }
+    void set_text(std::u16string);
+    void set_text(std::string_view ascii);
+    void set_text_colour(std::uint32_t rgb);
+    void set_auto_size_left(bool v) { auto_size_left_ = v; }
+    bool auto_size_left() const { return auto_size_left_; }
+    float text_width() const; // laid-out width of the current text, without gutters
+    float text_height() const; // TextField.textHeight
+    // TextField.setTextFormat: font family, size (pixels) and colour overrides.
+    void set_text_format(std::optional<std::string> family, std::optional<float> size, std::optional<std::uint32_t> rgb);
+    void set_name(std::string name) { name_ = std::move(name); }
+    float rotation() const; // degrees
+    void set_rotation(float degrees);
+
+    // Timeline variables (DefineLocal) and the attached native class port.
+    std::map<std::string, AptValue> variables;
+    std::shared_ptr<void> native;
+    // The instance's ActionScript object (MovieClip / registered class), created by the player.
+    std::shared_ptr<AptObject> script;
+
+private:
+    friend class AptPlayer;
+    friend class AptScript;
+    struct Bounds { float x0, y0, x1, y1; bool empty = true; void add(float x, float y); };
+    Bounds local_bounds() const;
+    const AptFontBinding* font() const;
+    float text_scale() const;
+
+    AptPlayer* player_{};
+    const AptMovieContext* movie_{};
+    std::uint32_t character_id_{};
+    std::uint32_t placed_id_{}; // id in the parent's movie before import resolution
+    std::uint64_t born_tick_{};
+    AptInstance* parent_{};
+    std::string name_;
+    std::int32_t depth_{}, clip_depth_{};
+    AptMatrix matrix_;
+    AptColourTransform colour_;
+    float ratio_{};
+    bool visible_ = true, script_matrix_ = false, script_colour_ = false;
+    std::uint32_t frame_{};
+    bool playing_ = true;
+    std::map<std::int32_t, std::unique_ptr<AptInstance>> children_;
+    std::u16string text_;
+    std::optional<std::uint32_t> text_colour_;
+    std::optional<std::string> font_family_;
+    std::optional<float> font_size_;
+    bool auto_size_left_ = false;
+};
+
+class AptScript;
+
+// Retained APT movie: owns the instance tree, advances timelines one frame per tick and
+// emits UI triangles. Class code is not interpreted; registerClass-bound classes are
+// native ports supplied by the host.
+class AptPlayer {
+public:
+    AptPlayer(std::shared_ptr<const AptMovieContext> root, AptHost* host);
+    AptPlayer(const AptPlayer&) = delete;
+    AptPlayer& operator=(const AptPlayer&) = delete;
+    ~AptPlayer();
+
+    AptInstance& root() { return *root_; }
+    const AptMovieContext& movie() const { return *movie_; }
+    std::uint32_t milliseconds_per_frame() const;
+    void advance();       // one timeline tick for every playing instance, then frame scripts
+    void flush_actions(); // run frame scripts queued by gotos since the last flush
+    // Appends this movie's triangles; positions map the movie stage onto clip space.
+    void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const;
+
+    // Diagnostics: unsupported features met while playing (masks, unknown opcodes...).
+    const std::vector<std::string>& warnings() const { return warnings_; }
+
+    // ActionScript entry points for the host: read a timeline variable (`screen` on the root),
+    // call a method on a script value (screen.SetState(n)), and MovieClip.attachMovie.
+    AptValue variable(AptInstance& timeline, std::string_view name);
+    AptValue call_method(const AptValue& object, std::string_view method, std::span<const AptValue> args);
+    AptInstance* attach(AptInstance& parent, std::string_view linkage, std::string name, std::int32_t depth);
+    void remove(AptInstance& instance);
+    AptHost* host() const { return host_; }
+
+private:
+    friend class AptInstance;
+    friend class AptScript;
+    std::unique_ptr<AptInstance> create(AptInstance* parent, const AptMovieContext&, const AptPlacement&);
+    void apply_frame(AptInstance&, std::uint32_t frame);
+    void rebuild_to(AptInstance&, std::uint32_t frame);
+    void enter(AptInstance&, std::uint32_t frame, bool run_actions);
+    void advance(AptInstance&);
+    void queue_actions(AptInstance&, std::uint32_t frame);
+    void run_action(AptInstance&, std::uint32_t offset);
+    void warn(std::string);
+    void emit(const AptInstance&, const AptMatrix&, const AptColourTransform&,
+              std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const;
+
+    std::shared_ptr<const AptMovieContext> movie_;
+    AptHost* host_{};
+    std::unique_ptr<AptScript> script_;
+    std::unique_ptr<AptInstance> root_;
+    struct Pending { AptInstance* instance; std::uint32_t offset; };
+    std::vector<Pending> pending_;
+    std::vector<std::string> warnings_;
+    std::uint64_t tick_ = 1;
+    bool destroying_ = false;
+};
+
+} // namespace skate3::assets

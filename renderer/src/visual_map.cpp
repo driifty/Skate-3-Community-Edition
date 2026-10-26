@@ -1,4 +1,6 @@
 #include "skate3/render/visual_map.hpp"
+#include <algorithm>
+#include <numeric>
 
 namespace skate3::render {
 
@@ -21,6 +23,21 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
         if (const auto* d = m.retail->binding("decal"); d && (d->clamp_u || d->clamp_v))
             v.flags |= visual_material_flags::decal_clamp;
         if (m.retail->shader.starts_with("environment.decal")) v.flags |= visual_material_flags::decal_shader;
+        if (m.retail->render_flags & 4u) v.flags |= visual_material_flags::two_sided;
+        v.family = m.retail->family;
+        if (v.family == 0 && m.retail->shader == "environment.transparent") v.family = 16;
+        // Only complete height = 6 x width strips become cubes; a legacy single
+        // face is never repeated into a fake cube. Shared cubes are bound once.
+        if (const auto* e = m.retail->binding("environment"); v.family == 13 && e && e->texture &&
+                                                               e->texture <= map.textures.size()) {
+            const auto& t = map.textures[e->texture - 1];
+            if (t.width && t.height == t.width * 6) {
+                auto& cubes = out.environment_textures;
+                auto found = std::find(cubes.begin(), cubes.end(), e->texture);
+                if (found == cubes.end()) found = cubes.insert(cubes.end(), e->texture);
+                v.environment = static_cast<std::uint32_t>(found - cubes.begin() + 1);
+            }
+        }
     }
     const auto& indices = map.geometry.indices;
     for (std::size_t t = 0; t + 2 < indices.size(); t += 3) {
@@ -73,6 +90,35 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
         out.blend_indices.insert(out.blend_indices.end(), board_blend.begin(), board_blend.end());
         out.board_blend_count = static_cast<std::uint32_t>(board_blend.size());
     }
+    return out;
+}
+
+std::vector<BlendTriangle> build_blend_triangles(const VisualMapData& data) {
+    std::vector<BlendTriangle> out;
+    out.reserve(data.map_blend_count / 3);
+    for (std::size_t i = 0; i + 2 < data.map_blend_count; i += 3) {
+        BlendTriangle t{{data.blend_indices[i], data.blend_indices[i + 1], data.blend_indices[i + 2]}, {}};
+        for (const auto index : t.indices) {
+            const auto& p = data.vertices[index].position;
+            t.centre.x += p[0] / 3.f, t.centre.y += p[1] / 3.f, t.centre.z += p[2] / 3.f;
+        }
+        out.push_back(t);
+    }
+    return out;
+}
+
+std::vector<std::uint32_t> sort_blend_triangles(std::span<const BlendTriangle> triangles, const std::array<float, 16>& vp) {
+    std::vector<std::size_t> order(triangles.size());
+    std::iota(order.begin(), order.end(), std::size_t{0});
+    // Clip-space w of the centre (column-major view-projection, row 3).
+    const auto depth = [&](std::size_t i) {
+        const Vec3 p = triangles[i].centre;
+        return vp[3] * p.x + vp[7] * p.y + vp[11] * p.z + vp[15];
+    };
+    std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return depth(a) > depth(b); });
+    std::vector<std::uint32_t> out;
+    out.reserve(triangles.size() * 3);
+    for (const auto i : order) out.insert(out.end(), triangles[i].indices.begin(), triangles[i].indices.end());
     return out;
 }
 

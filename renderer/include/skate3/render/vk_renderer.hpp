@@ -4,6 +4,7 @@
 #include "skate3/render/gizmos.hpp"
 #include "skate3/render/render_resolution.hpp"
 #include "skate3/render/visual_map.hpp"
+#include "skate3/render/ui.hpp"
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -27,6 +28,14 @@ enum class FilterKind : std::uint32_t { none, surface, group, mesh };
 enum class MapView : std::uint32_t { lit, albedo, lightmap, material, decal };
 inline constexpr std::uint32_t no_pick = 0xffffffffu;
 
+// Full-screen FE blur applied to the 3D scene before the UI (retail render manager
+// blur: radius in i_BlurRadius units, tint multiplied in by each of the two passes).
+struct ScreenBlur {
+    bool enabled = false;
+    float radius[2]{};
+    float tint[4]{1.f, 1.f, 1.f, 1.f};
+};
+
 struct FrameParams {
     Mat4 view_projection{};
     Vec3 camera_position{};
@@ -38,6 +47,7 @@ struct FrameParams {
     bool show_collision = true, show_gizmos = true, gizmos_on_top = true;
     bool show_map = true;
     bool show_skater = true;
+    bool glass_response = true; // false: previous diffuse-only family 13/16 response (comparison)
     Mat4 skater_view_projection{};
     bool show_board = false;
     Mat4 board_view_projection{};
@@ -46,12 +56,15 @@ struct FrameParams {
     std::array<float, 3> clear_colour{0.075f, 0.08f, 0.095f}; // diagnostic background, not the sky
     // Per-frame debug geometry (e.g. DebugDraw::tested()/on_top()); copied during draw_frame.
     std::span<const LineVertex> debug_tested, debug_on_top;
+    ScreenBlur screen_blur; // applied after the scene, before `ui`
+    UiFrame ui; // original APT frontend geometry, composited after the 3D scene
 };
 
 struct VisualMapStats {
     std::uint32_t textures{}, materials{};
     std::uint64_t vertices{}, opaque_triangles{}, blend_triangles{};
     std::uint64_t texture_bytes{}; // GPU bytes incl. generated mips
+    std::uint32_t environment_cubes{}; // complete six-face environment textures bound as cubes
 };
 
 struct Capture {
@@ -77,6 +90,8 @@ public:
     // generated on the GPU with a box filter (approximation: original mips are
     // not in the .skate intermediate). Texture ids are one-based; slot 0 = white.
     VisualMapStats upload_visual_map(const VisualMapData&, std::span<const assets::SkateTexture>);
+    // Uploads decoded RX2 UI textures in the same order used by UiVertex::texture.
+    void upload_ui_textures(std::span<const assets::SkateTexture>);
     bool has_visual_map() const;
     // Marks the swapchain for recreation; zero size pauses drawing (minimised).
     void resize(std::uint32_t width, std::uint32_t height);
@@ -106,3 +121,5 @@ private:
 };
 
 } // namespace skate3::render
+
+

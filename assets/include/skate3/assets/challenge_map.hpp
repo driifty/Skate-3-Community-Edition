@@ -1,0 +1,116 @@
+#pragma once
+
+#include "skate3/assets/apt_renderer.hpp"
+#include "skate3/assets/crossbar_menu.hpp"
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace skate3::assets {
+
+// ---------------------------------------------------------------- native FEChallengeMap
+// What FrontEndState_ChallengeMap (vtable 0x8230040C) and its MapListingManager hand to
+// challengemap.apt through `_global.FEChallengeMap` (bindings registered by sub_8262D9C0).
+// The listings themselves come from the MapListing Lua script over the attribute database
+// and the career save, which the renderer does not run yet: an empty model is the
+// MapListingManager before any listing source is loaded.
+struct ChallengeMapModel {
+    struct Item {
+        std::u16string text;     // GetStuffMenuItems()[2][i]: localized "%s (%d)" (sub_8262DE10)
+        bool header = false;     // [3][i]
+        std::string icon, second_icon; // [4][i], [5][i]: menu_picker icon frame labels
+        std::u16string helper;   // GetMapHelperInfoString
+        bool selectable = true;  // IsSelectAvailable
+    };
+    std::vector<std::u16string> super_categories; // GetSuperCategories (sub_8262F328)
+    int super_category = 0;                       // GetCurrentSuperCategoryIndex (manager +408)
+    std::vector<Item> items;                      // the top listing's rows
+    int selected = 0;                             // manager +58856
+    std::u16string stuff_title;                   // GetStuffTitleText
+    bool sub_listing = false;                     // a listing is pushed (ShowStuffTitle / back pops it)
+    std::string map_texture;                      // state +236; empty = IsUsingDefaultMap
+    bool map_is_rx2 = true, map_is_skatepark = false; // GetMapTexture()[1], [2] (state +240, +241)
+    bool cursor_visible = false;                  // state +242
+    float cursor[2]{};                            // state +256, +260
+    std::string default_map = "map1024";         // GetDefaultMapTexture (sub_8262E5C8)
+};
+
+// FE input events the front-end states receive (crossbar sub_825FFDE0, challenge map sub_82629CD8).
+enum class FeInput { select = 2, back = 3, legend = 4, option = 5, tab_next = 7, tab_previous = 10, up = 12, down = 13, left = 14, right = 15 };
+
+// ---------------------------------------------------------------- challenge map screen
+// FrontEndState_ChallengeMap plus native ports of screenmanager.apt for the ChallengeMap
+// template (map/challengemap.swf). challengemap.apt and every control it uses (menu_picker,
+// tabs, panel, button_menu, scrollbar, image_renderer, challenge_info, pick_teammate) run as
+// ActionScript in AptPlayer.
+class ChallengeMapScreen final : public AptHost {
+public:
+    using TextureLookup = std::function<const AptTextureBinding*(std::string_view path)>;
+    ChallengeMapScreen(std::shared_ptr<const AptMovieContext> movie, ChallengeMapModel&, const CrossbarTables*, TextureLookup);
+    ~ChallengeMapScreen() override;
+
+    void open();  // OnEnter sub_82628B28: OpenScreen(ChallengeMap)
+    void close(); // OnExit sub_82629AF0: SetScreenState(70), CloseScreen
+    bool is_open() const { return static_cast<bool>(screen_); }
+    bool closing() const { return closing_; }
+    bool ready() const { return intro_complete_ && !closing_; }
+    // Input handling (sub_82629CD8 and the list's UpdateInput). Returns true when the state
+    // pops back to the crossbar (B with no pushed listing, sub_8262A4B8).
+    bool input(FeInput);
+    void update(double seconds);
+    void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const;
+
+    std::vector<std::string> take_sounds();
+    std::vector<std::string> warnings() const;
+    const std::vector<std::string>& events() const { return events_; }
+    AptPlayer* player() const { return screen_.get(); }
+
+    // AptHost
+    AptValue global(std::string_view name) override;
+    AptValue invoke(const AptValue& object, std::string_view method, std::span<const AptValue> args) override;
+    const AptTextureBinding* image_texture(std::string_view name) const override;
+    void trace(std::string_view) override;
+
+private:
+    void set_screen_state(int state);
+    AptValue fe_challenge_map(std::string_view method, std::span<const AptValue> args);
+    AptValue game(std::string_view method, std::span<const AptValue> args);
+
+    std::shared_ptr<const AptMovieContext> movie_;
+    ChallengeMapModel& model_;
+    const CrossbarTables* tables_;
+    TextureLookup textures_;
+    std::unique_ptr<AptPlayer> screen_;
+    AptValue screen_class_, screen_clip_;
+    double clock_ = 0.0;
+    bool closing_ = false, destroy_pending_ = false, intro_complete_ = false, legend_ = false;
+    int next_image_index_ = 0;
+    std::map<std::string, const AptTextureBinding*, std::less<>> images_; // by render clip name
+    std::vector<std::string> sounds_, events_, traces_;
+};
+
+// ---------------------------------------------------------------- pause front end
+// The FE state stack behind the pause menu: the crossbar (FE state 7) and the challenge map
+// (FE state 17) pushed over it when its row is chosen (sub_826004A8 case 1 -> sub_825FF7B0(17, push)).
+class PauseFrontEnd {
+public:
+    PauseFrontEnd(CrossbarScreen&, ChallengeMapScreen*);
+    void toggle();                     // Start: open the crossbar / leave the pause menu
+    void input(FeInput);
+    void update(double seconds);
+    void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const;
+    bool active() const;               // any pause screen open (the game is paused)
+    bool in_challenge_map() const { return state_ == State::challenge_map; }
+    const FeBlur& blur() const { return crossbar_.blur(); }
+    std::vector<std::string> events;   // FE state transitions, for diagnostics
+
+private:
+    enum class State { closed, crossbar, challenge_map };
+    CrossbarScreen& crossbar_;
+    ChallengeMapScreen* map_;
+    State state_ = State::closed;
+};
+
+} // namespace skate3::assets

@@ -1,0 +1,276 @@
+// Pause menu (crossbar) tests: APT colour transforms, localizer formatting, the RX2 UI
+// texture row pitch, and, when the user's extracted front end and TU3 image are present,
+// the whole core_menu open / navigate / close flow driven through the retail movies.
+#include "skate3/assets/crossbar_menu.hpp"
+#include "skate3/assets/challenge_map.hpp"
+#include "skate3/assets/apt_script.hpp"
+#include <functional>
+#include "skate3/assets/rx2_ui_textures.hpp"
+#include "skate3/assets/rx2_world.hpp"
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <memory>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+using namespace skate3::assets;
+
+namespace {
+unsigned checks = 0;
+void require(bool condition, const char* label) { ++checks; if (!condition) throw std::runtime_error(label); }
+bool near(float a, float b, float tol) { return std::fabs(a - b) <= tol; }
+
+std::vector<std::uint8_t> read(const std::filesystem::path& p) {
+    std::ifstream f(p, std::ios::binary);
+    if (!f) throw std::runtime_error("cannot open " + p.string());
+    return {std::istreambuf_iterator<char>(f), {}};
+}
+
+void test_fe_blur() {
+    FeBlur blur;
+    blur.request(true, true);
+    blur.update();
+    require(blur.enabled && near(blur.radius[0], 0.8f, 1e-6f) && blur.tint[0] == 240, "first FE blur update: +0.8 radius, -15 tint");
+    for (int i = 0; i < 20; ++i) blur.update();
+    require(blur.radius[0] == 8.f && blur.tint[0] == 90 && blur.tint[1] == 85 && blur.tint[2] == 81, "FE blur rests at 8 / 90,85,81");
+    blur.dark = true;
+    for (int i = 0; i < 10; ++i) blur.update();
+    require(blur.tint[0] == 30 && blur.tint[2] == 30, "dark FE blur floor 30");
+    blur.request(false, false);
+    for (int i = 0; i < 20; ++i) blur.update();
+    require(!blur.enabled && blur.radius[1] == 0.f && blur.tint[1] == 255, "released FE blur returns to rest and disables");
+}
+
+void test_colour_and_format() {
+    const auto c = AptColourTransform::from_words(0x19ffffffu, 0);
+    require(near(c.mul[3], 25.f / 255.f, 1e-6f) && c.mul[0] == 1.f, "ARGB placement scale: alpha in the top byte");
+    const auto inner = AptColourTransform::from_words(0x80ffffffu, 0);
+    require(near(c.then(inner).mul[3], (25.f / 255.f) * (128.f / 255.f), 1e-6f), "nested colour transforms multiply");
+    require(format_number(-5220) == u"-5,220" && format_number(1234567) == u"1,234,567" && format_number(7) == u"7",
+            "GetLocalizedFormatNumberString grouping");
+    const std::u16string args[2] = {u"4", u"7"};
+    require(format_custom(u"Board Sales Milestone {0:d}/{1:d}", args) == u"Board Sales Milestone 4/7", "FormatStringCustom");
+}
+
+std::shared_ptr<AptMovieContext> movie(const std::filesystem::path& authored, const std::string& key,
+                                       std::vector<SkateTexture>& textures, const std::map<std::string, AptFontBinding>& fonts,
+                                       const AptLocalization* loc, std::map<std::string, std::shared_ptr<AptMovieContext>>& cache) {
+    if (auto it = cache.find(key); it != cache.end()) return it->second;
+    auto base = authored / key;
+    auto ext = [&](const char* e) { auto p = base; p += e; return p; };
+    if (!std::filesystem::exists(ext(".apt"))) return {};
+    auto ctx = std::make_shared<AptMovieContext>();
+    ctx->asset = std::make_shared<AptAsset>(parse_apt(read(ext(".apt")), read(ext(".const")), ext(".apt").string()));
+    ctx->geometry = std::make_shared<AptGeometry>(std::filesystem::exists(ext(".geo")) ? parse_apt_geo(read(ext(".geo"))) : AptGeometry{});
+    ctx->fonts = fonts;
+    ctx->fallback_font = "Futura Std Medium";
+    ctx->localization = loc;
+    cache[key] = ctx;
+    if (std::filesystem::exists(ext(".rx2"))) {
+        const auto bytes = read(ext(".rx2"));
+        const auto rx2 = parse_rx2(bytes, ext(".rx2").string());
+        auto decoded = decode_rx2_ui_textures(bytes, ext(".rx2").string());
+        for (std::size_t i = 0; i < rx2.textures.size(); ++i) {
+            const auto& name = rx2.textures[i].name;
+            const auto stem = name.substr(name.find_last_of("/\\") + 1);
+            ctx->texture_slots[std::stoi(stem.substr(0, stem.find('.')))] = {static_cast<std::uint32_t>(textures.size() + i), rx2.textures[i].width, rx2.textures[i].height};
+        }
+        textures.insert(textures.end(), decoded.begin(), decoded.end());
+    }
+    for (const auto& imp : ctx->asset->imports) {
+        auto child = movie(authored, imp.file, textures, fonts, loc, cache);
+        if (!child) continue;
+        for (const auto& e : child->asset->exports)
+            if (e.name == imp.name) { ctx->imports[imp.character_id] = {child, e.character_id}; break; }
+    }
+    return ctx;
+}
+
+void test_retail_flow() {
+    const std::filesystem::path ui = SKATE3_RETAIL_UI_DIR, image = SKATE3_TU3_IMAGE;
+    const auto authored = ui / "authored";
+    if (!std::filesystem::exists(authored / "source/screens/main/core_menu.apt") || !std::filesystem::exists(image)) {
+        std::cout << "SKIP crossbar retail flow (extracted front end or TU3 image not present)\n";
+        return;
+    }
+    // Untiled UI textures use the fetch-constant pitch: the map icon (88) has pixels in block row 3.
+    {
+        const auto bytes = read(ui / "core_menu.rx2");
+        const auto textures = decode_rx2_ui_textures(bytes, "core_menu.rx2");
+        const auto it = std::find_if(textures.begin(), textures.end(), [](const auto& t) { return t.name.ends_with("\\88.Texture"); });
+        require(it != textures.end() && it->width == 64, "core_menu icon 88 decoded");
+        bool row_three = false;
+        for (std::uint32_t x = 0; x < 64; ++x) row_three |= it->rgba[(13u * 64u + x) * 4u + 3u] > 128;
+        require(row_three, "icon block row 3 is not the empty padding half");
+    }
+    const auto tables = CrossbarTables::extract(read(image), 0x82000000u);
+    const auto* career = tables.mode("Career");
+    require(career && career->tabs.size() == 5, "TU3 Career mode has five tabs");
+    require(career->tabs[0].items == std::vector<std::string>{"ChallengeMap", "MyCareerTeam", "SkateProfileOffline", "SkateWith",
+                                                             "SkateFeed", "SoloFreeskate", "PartyPlay"},
+            "TU3 Career > Main rows");
+
+    std::unique_ptr<AptLocalization> loc;
+    if (std::filesystem::exists(ui / "english-global.bin"))
+        loc = std::make_unique<AptLocalization>(AptLocalization::parse(read(ui / "english-global.bin"), read(ui / "english-histogram.bin")));
+    std::map<std::string, AptFontBinding> fonts;
+    if (std::filesystem::exists(ui / "futuraheavy.bmpFont"))
+        fonts["Futura Std Medium"] = {parse_apt_bitmap_font(read(ui / "futuraheavy.bmpFont")), {0, 512, 512}};
+    std::vector<SkateTexture> textures;
+    std::map<std::string, std::shared_ptr<AptMovieContext>> cache;
+    const auto core = movie(authored, "source/screens/main/core_menu", textures, fonts, loc.get(), cache);
+    const auto dimmer = movie(authored, "source/screens/main/dimmer", textures, fonts, loc.get(), cache);
+    CrossbarMenuModel model(tables, loc.get(), "Career");
+    model.progression.values = {6, 7, 0, 0, -5220};
+    CrossbarScreen screen({core, dimmer}, model);
+    screen.open();
+    screen.update(2.0);
+    const auto& ev = screen.events();
+    auto has = [&](const std::string& e) { return std::find(ev.begin(), ev.end(), e) != ev.end(); };
+    if (!has("Game.OnScreenIntroComplete")) {
+        for (const auto& e : ev) std::cout << "  event: " << e << "\n";
+        for (const auto& w : screen.warnings()) std::cout << "  warning: " << w << "\n";
+    }
+    require(has("Game.OnScreenLoaded") && has("Game.OnScreenIntroComplete") &&
+            has("ScreenManager.SetScreenState FECrossBarScreenMode_InitialiseMenu"),
+            "OpenScreen -> intro -> IntroComplete -> InitialiseMenu");
+    require(screen.blur().enabled && screen.blur().radius[0] == 8.f && screen.blur().tint[0] == 90 &&
+            screen.blur().tint[1] == 85 && screen.blur().tint[2] == 81, "FE blur ramps to radius 8, tint 90/85/81");
+    std::vector<skate3::render::UiVertex> v;
+    std::vector<skate3::render::UiBatch> b;
+    screen.render(v, b);
+    require(!v.empty() && !b.empty(), "open menu emits triangles");
+    require(screen.warnings().empty() || std::none_of(screen.warnings().begin(), screen.warnings().end(),
+            [](const std::string& w) { return w.find("opcode") != std::string::npos; }), "frame scripts use only supported opcodes");
+
+    if (loc) {
+        require(model.option_name(1, 0) == u"Edit Skaters" && model.option_name(6, 0) == u"Party Play", "localized rows, ##literal");
+        require(model.mode_title() == u"Career" && model.menu_name(0) == u"Main", "breadcrumb strings");
+        require(model.option_helper_description() == u"Access challenges and locations", "selected row help");
+    }
+    screen.navigate_option(1);
+    require(model.current_option_index() == 1, "D-pad down selects the next row");
+    screen.close();
+    screen.update(1.0);
+    require(!screen.is_open() && has("Game.OnScreenOutroComplete"), "CloseScreen -> outro -> OutroComplete -> DestroyScreen");
+    require(!screen.blur().enabled && screen.blur().radius[0] == 0.f && screen.blur().tint[2] == 255, "FE blur runs back out after close");
+}
+// Career > Main > Challenge Map: the row pushes FE state 17 over the crossbar, the retail
+// challengemap.apt class code (and every control it uses) runs in the ActionScript runtime.
+void test_challenge_map_flow() {
+    const std::filesystem::path ui = SKATE3_RETAIL_UI_DIR, image = SKATE3_TU3_IMAGE;
+    const auto authored = ui / "authored";
+    if (!std::filesystem::exists(authored / "source/screens/map/challengemap.apt") || !std::filesystem::exists(image)) {
+        std::cout << "SKIP challenge map flow (challengemap movie or TU3 image not present)\n";
+        return;
+    }
+    if (const auto map_rx2 = authored / "source/images/map/map1024.rx2"; std::filesystem::exists(map_rx2)) {
+        const auto decoded = decode_rx2_ui_textures(read(map_rx2), "map1024.rx2");
+        require(decoded.size() == 1 && decoded[0].width == 1024 && decoded[0].height == 1024, "map1024 is one 1024x1024 DXT5 image");
+        std::map<std::uint32_t, unsigned> colours;
+        for (std::size_t i = 0; i < decoded[0].rgba.size(); i += 4 * 97)
+            ++colours[(std::uint32_t{decoded[0].rgba[i]} << 16) | (std::uint32_t{decoded[0].rgba[i + 1]} << 8) | decoded[0].rgba[i + 2]];
+        std::cout << "  map1024 distinct sampled colours: " << colours.size() << "\n";
+        std::ofstream ppm(ui / "map1024-decoded.ppm", std::ios::binary);
+        ppm << "P6 1024 1024 255\n";
+        for (std::size_t i = 0; i < decoded[0].rgba.size(); i += 4) ppm.write(reinterpret_cast<const char*>(&decoded[0].rgba[i]), 3);
+    }
+    if (std::filesystem::exists(ui / "buttons.rx2")) {
+        const auto bytes = read(ui / "buttons.rx2");
+        const auto meta = parse_rx2(bytes, "buttons.rx2");
+        const auto decoded = decode_rx2_ui_textures(bytes, "buttons.rx2");
+        for (std::size_t t = 0; t < decoded.size(); ++t) {
+            if (!decoded[t].name.ends_with("button_A.Texture")) continue;
+            const auto& d = decoded[t];
+            std::uint32_t x0 = d.width, y0 = d.height, x1 = 0, y1 = 0;
+            for (std::uint32_t y = 0; y < d.height; ++y)
+                for (std::uint32_t x = 0; x < d.width; ++x)
+                    if (d.rgba[(std::size_t(y) * d.width + x) * 4 + 3] > 16) { x0 = std::min(x0, x); y0 = std::min(y0, y); x1 = std::max(x1, x); y1 = std::max(y1, y); }
+            std::cout << "  button_A " << d.width << "x" << d.height << " opaque " << x0 << "," << y0 << ".." << x1 << "," << y1 << " fetch0 " << std::hex << meta.textures[t].fetch[0] << std::dec << "\n";
+        }
+    }
+    const auto tables = CrossbarTables::extract(read(image), 0x82000000u);
+    require(tables.apt_keys.size() == 56 && tables.apt_keys.at("AptUp") == 0xe && tables.apt_keys.at("AptStart") == 0x12d, "Apt key table");
+    std::unique_ptr<AptLocalization> loc;
+    if (std::filesystem::exists(ui / "english-global.bin"))
+        loc = std::make_unique<AptLocalization>(AptLocalization::parse(read(ui / "english-global.bin"), read(ui / "english-histogram.bin")));
+    std::map<std::string, AptFontBinding> fonts;
+    if (std::filesystem::exists(ui / "futuraheavy.bmpFont"))
+        fonts["Futura Std Medium"] = {parse_apt_bitmap_font(read(ui / "futuraheavy.bmpFont")), {0, 512, 512}};
+    std::vector<SkateTexture> textures;
+    std::map<std::string, std::shared_ptr<AptMovieContext>> cache;
+    const auto core = movie(authored, "source/screens/main/core_menu", textures, fonts, loc.get(), cache);
+    const auto map_movie = movie(authored, "source/screens/map/challengemap", textures, fonts, loc.get(), cache);
+    CrossbarMenuModel model(tables, loc.get(), "Career");
+    CrossbarScreen crossbar({core, nullptr}, model);
+    ChallengeMapModel map_model;
+    const AptTextureBinding map_texture{999, 1024, 1024};
+    std::vector<std::string> requested;
+    ChallengeMapScreen map(map_movie, map_model, &tables, [&](std::string_view path) -> const AptTextureBinding* {
+        requested.emplace_back(path);
+        return path == "fe\\source\\images\\map\\map1024" ? &map_texture : nullptr;
+    });
+    PauseFrontEnd fe(crossbar, &map);
+    auto run = [&](double seconds) { for (double t = 0; t < seconds; t += 1.0 / 60.0) fe.update(1.0 / 60.0); };
+    fe.toggle();
+    run(2.0);
+    require(crossbar.ready() && crossbar.selected_item() && crossbar.selected_item()->name == "ChallengeMap", "crossbar opens on Challenge Map");
+    fe.input(FeInput::select);
+    require(fe.in_challenge_map() && crossbar.closing() && map.is_open(), "select pushes the challenge map state and closes the crossbar");
+    run(2.0);
+    const auto& ev = map.events();
+    auto has = [&](const std::string& e) { return std::find(ev.begin(), ev.end(), e) != ev.end(); };
+    const auto warnings = map.warnings();
+    for (const auto& w : warnings) std::cout << "  challengemap warning: " << w << "\n";
+    for (const auto& e : ev) if (e.find("unhandled") != std::string::npos || e.find("not recovered") != std::string::npos) std::cout << "  challengemap event: " << e << "\n";
+    if (auto* p = map.player(); p && !has("Game.OnScreenIntroComplete")) std::cout << "  root frame " << p->root().current_frame() << " playing " << p->root().playing() << " of " << p->root().frame_count() << "\n";
+    require(has("Game.OnScreenLoaded") && has("Game.OnScreenIntroComplete"), "challengemap: OnLoaded -> intro -> IntroComplete");
+    require(has("ScreenManager.SetScreenState 33") && std::find(requested.begin(), requested.end(), "fe\\source\\images\\map\\map1024") != requested.end(),
+            "LoadDefaultMapTexture loads fe\\source\\images\\map\\map1024 through image_renderer");
+    require(warnings.empty(), "challengemap class code runs without interpreter warnings");
+    require(!crossbar.is_open(), "crossbar outro finished");
+    require(crossbar.blur().enabled && crossbar.blur().radius[0] == 8.f, "pause blur stays up under the challenge map");
+    std::vector<skate3::render::UiVertex> v;
+    std::vector<skate3::render::UiBatch> b;
+    fe.render(v, b);
+    require(!v.empty(), "challenge map emits triangles");
+    if (!std::any_of(v.begin(), v.end(), [](const auto& x) { return x.texture == 999u; })) {
+        std::function<void(const AptInstance&, int)> dump = [&](const AptInstance& i, int depth) {
+            std::string type;
+            if (i.script) if (auto t = i.script->props.find("_type"); t != i.script->props.end()) type = t->second.to_string();
+            std::cout << std::string(depth * 2, ' ') << "[" << i.depth() << "] '" << i.name() << "' char " << i.character_id() << " vis " << i.visible()
+                      << " a " << i.alpha() << " type " << type << "\n";
+            i.for_each_child([&](const AptInstance& c) { dump(c, depth + 1); });
+        };
+        if (auto* d = map.player()->root().find("mDefaultMapImage")) dump(*d, 1);
+    }
+    require(std::any_of(v.begin(), v.end(), [](const auto& x) { return x.texture == 999u; }), "default map image is drawn");
+    auto* player = map.player();
+    require(player && player->root().find("mcStuffPanel") && player->root().find("mcStuffPanel")->visible(), "ShowStuffMenu shows the stuff panel");
+    fe.input(FeInput::legend);
+    run(1.0);
+    require(has("ScreenManager.SetScreenState 120"), "Y shows the legend");
+    for (const auto& w : map.warnings()) std::cout << "  legend warning: " << w << "\n";
+    fe.input(FeInput::back);
+    require(has("ScreenManager.SetScreenState 130") && fe.in_challenge_map(), "B hides the legend first");
+    fe.input(FeInput::back);
+    require(!fe.in_challenge_map() && map.closing(), "B with no listing pops back to the crossbar");
+    run(2.0);
+    require(!map.is_open() && has("Game.OnScreenOutroComplete") && crossbar.ready(), "challenge map outro, crossbar reopens");
+    require(model.current_option_index() == 0, "crossbar keeps its selection");
+}
+} // namespace
+
+unsigned run_crossbar_tests() {
+    test_colour_and_format();
+    test_fe_blur();
+    test_retail_flow();
+    test_challenge_map_flow();
+    return checks;
+}
