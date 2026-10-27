@@ -1,0 +1,10 @@
+# Deck viewer scripted input (HOST automation, see script_input.hpp).
+# Push off, roll, crouch + ollie, hold the left stick right through the pop and
+# the air (the input module's BodySpin / PhysBodySpin intents from left X, the
+# air reckoning's body spin 82D8DBD8), release, land and roll out.
+# Ticks are fixed physics ticks from the script start (the ollie pops near 163).
+0    hold A 90        # push
+120  right 0 -1 30    # anticipation crouch
+150  flick Ollie      # stock skater.pat trace: down point, then up
+160  left 1 0 45      # left stick right: body spin in the air
+360  end

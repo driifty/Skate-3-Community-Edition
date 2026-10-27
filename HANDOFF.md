@@ -2,16 +2,129 @@
 
 Format version: 1
 Updated: 2026-10-27
-Updated by: Codex
-Checkpoint: renderer pushed9fd563a; ESRB/EA-BlackBox/press-start presentation built and tested locally
+Updated by: Claude
+Checkpoint: main at origin 571bc6f (Drifty's retail camera, pulled into the dirty tree 2026-10-27); graph-driven trick animation, retail camera, game steering, state selection + KnownAir in the viewer (committed to main 2026-10-27 night with the board blend; root CTest 93/93). Later 2026-10-27: wheel-line distance 856 REF (82C07788 thin lines, TrajectoryWorld::thin_line_fraction; the spawn drop is now an air) and the KnownAir COM-following skeleton (82BDE7B8 root, 82BDE634 board target, 82C04270 velocity via new DeckLab::set_linear_velocity, 82BDE748): published time-to-land error 0.021 s (was 0.052). Fakie check: a 207 deg spin landing rolls fakie with the camera behind travel on 89/89 ticks until the graph switches to Switch. Board physics-to-animation blend (82C04368 capture / 82C041C0 apply) ported in tools/deck_viewer/board_animation.hpp and used for every animated-board hook target (CTest board_animation_vs_rust 520,000 words exact; private harness research/private/board-animation-ref-stage). Still HOST: grinds, wipeouts, off-board, plants (most of the remaining graph inputs). Friend/test setup: docs/TESTING_THE_SKATER.md; the private bundle now carries private/stock/data/{anim,state,joystick} and the camera files, and the viewer falls back to them (tested with --anim-assets pointing nowhere). animation/input/tests/data/synthetic.pat replaced with invented coordinates (it had copied stock skater.pat values).
 
 ## 1. Active task and user instructions
 
+DONE, committed (Claude, user /goal): "all trick animations with graph
+smoothing and game parity". Plan/status/evidence: research/ANIMATION_GRAPH.md.
+New tree `animation/` (data, graph, playback, input, host; independent of
+skate3_core physics) is a C++ port of the Rust reference's TU3-anchored stack:
+stock banks + VBR, stategraph runtime, playback trees/transitions (TU3
+smoothstep 82B963D8), ActionGraph + MotionGraph hosts (every family), input,
+stock settings from db.big, and the SkaterAnimation actor. Root option
+SKATE3_BUILD_ANIMATION (on with the deck viewer) adds it to the root build;
+VIEW_SKATER / VIEW_DECK now drive the skater with the stock graphs
+(tools/deck_viewer/graph_skater.cpp; HOST clip sequencer + OllieRunner removed;
+README observation table 99 REF / 81 HOST / 0 absent after porting the
+reckoning, turn conditioner, pumping, bump, COM-filter and deck-angle producers
+into tools/deck_viewer/riding_reference.hpp; A/X push now comes from the graph's
+push_contact event via the 82D948B8 speed change and lab.add_velocity;
+physics untouched).
+Evidence: every layer matches the Rust reference; the actor replays 357 / 357
+recorded reference scenarios bit for bit in Reference mode (217 production-
+frame + 144 actor-level scripted; 86,399 / 86,401 ticks, the other 2 the
+documented missing-clip TU3 deviation), covering 576 of 576 OnBoard.Trick
+states (3 NoComply/PlantingFoot states via an injected MG intent that nothing
+in TU3 publishes). TU3 runs the skater graphs as GENERATED controllers
+(found with the user's partial debug symbols, `s3 debug symbols/`): compiled
+graphs equal the data, controller semantics differ; `Tu3Generated` mode (the
+actor's default) reproduces all 5,460 stock expression evaluation trees, and the
+TU3 configuration runs all 86,399 recorded ticks without diagnostics. TU3's own
+pose code (tools/listing_interpreter anim_pose_tu3, ctest
+anim_pose_tu3_interpreter) matches the C++ VbrBlockBoundary path on all 86,399
+ticks: local/global matrices exact, pose words exact except the unread SQT scale
+lane 3 (TU3 copies lane 0). TU3 builds the skater's ACS in DEFERRED mode
+(82858A30, inferred for the physics skater), which quantises clip times and
+Blend/ChannelBlend weights before the arithmetic; ported as
+CommandEncoding::Deferred (pose_evaluator, SkaterAnimation default, viewer uses
+it) and compared with TU3's deferred pipeline in the harness's deferred task
+(results and formulas: ANIMATION_GRAPH.md "TU3 interpreter check of the pose
+path"). Reference-mode replays use Immediate. Drifty's 571bc6f (retail camera) was
+pulled 2026-10-27 by checking out its files and a 3-way merge of CMakeLists.txt
+and tools/deck_viewer/main.cpp (backup patches in the session scratchpad); the
+viewer feeds the camera a player frame (effective deck transform on the ground,
+held from takeoff to landing), pushes/steers in that frame, and the forward
+arrow is gone. private/camera.s3cam + camera-names.txt + stock/data/camera/*.shk
+generated locally. Root build-vulkan-debug Release (SKATE3_BUILD_PHYSICS_ATTRIB_TOOLS
+now ON): CTest 86/86. Standalone: build-anim-all 39/39.
+Recordings: research/private/anim-graph-parity (run.py, FORMAT.md); audit:
+research/private/tu3/symbols/audit/REPORT.md. Pop height NOT a bug: the jump
+is the transcribed 82D93618 and the stock physics_mode data makes Easy ignore
+jump strength (JumpMinHeight = JumpMaxHeight = 1.71 m; Normal 1.33-1.71,
+Hardcore 1.21-1.71; Hash_BE3F74F978D777E5 alt minimum 1.53 / 1.33 / 1.33);
+the viewer runs Easy (scripts: strength 0.2 and 1.0 both pop 3.9 m/s). Flips
+losing speed FIXED: the viewer passed the current deck velocity as Processed704;
+now the REF prepared jump velocity (PrepareJump snapshot of the ground velocity,
+slope gravity after) - kickflip keeps 4.70 m/s through the air (was 4.2).
+Open: lean/pump/bump, push forces, grinds/manual/wipeout/
+off-board observations in the viewer are HOST stand-ins or absent owners.
+PHYSICS RULE CHANGED (user, 2026-10-27): "drifty hasnt done any physics work
+ingore that well do our own shit its my repo" - physics edits are allowed now;
+the old "Drifty owns physics: no physics edits" lines below are superseded.
+Viewer skater placement (2026-10-27): SkeletonRootFrames 82BE0318 ported from
+skeleton_root.rs into tools/deck_viewer/skeleton_root.hpp; the physical skater
+is placed at animation_to_world x part (ground and air), the air hook target is
+its animated board target (82BDDA5C), and the graph's riding skeleton X/Z, fakie
+board axis and off-board analog Z read the previous tick's effective root
+(viewer README: 103 REF / 77 HOST). Flips no longer turn the skater (360 flip
+hips 55 -> 25 deg = the clip's own motion; `--skater-on-deck` restores the old
+carrier); the camera's reckoning up / ground normal are held from takeoff.
+Air reckoning (82D8DBD8, BodySpin 82D8BF58, BodyFlip update 82D8EC70) ported
+into tools/deck_viewer/air_reckoning.hpp and run in the graph skater's air phase
+(CTest air_reckoning_vs_rust: 364,604 words exact; held left-stick spin turns
+the heading 96 deg; README 106 REF / 74 HOST). In progress (background agents,
+2026-10-27): air trajectory selector / KnownAir time-to-land
+(tools/deck_viewer/air_trajectory.hpp, hook: GraphSkater::tick
+air_suggested_normal) and the PhysicalPlayer state selector 82D8ADE8
+(tools/deck_viewer/state_selector.hpp, header-only, integration pending). Then
+grinds, wipeouts, off-board. BeginBodyFlip/ResetBodyFlip belong to KnownAir.
+Rust is read-only (private staged copy
+under research/private/graph-ref-stage). cmake is in the VS BuildTools CMake
+bin (not on PATH).
+
+2026-10-27 (Claude, uncommitted): state selection + KnownAir INTEGRATED into the
+deck viewer; the physics state now comes from the game's logic, not the HOST
+Air owner. main.cpp `game_owner_tick` runs in frame.rs order: ForcePhysics
+latch (Skeleton16420), ProcessInput flags / contacts / ground position
+82C02840 + history, PostInput 82DB5588 + latches 82DB5CF8 (new
+tools/deck_viewer/physical_player.hpp), CalcSuggestedState 82D8ADE8
+(state_selector.hpp), SetPhysicsState Enter/Exit (hook via lab.enter_air /
+enter_ground), the GroundAnimation pop + trajectory launch, the PhysicsAir
+trajectory owner and the KnownAir clock (air_trajectory.cpp added to
+skate3_deck_viewer); State16 / Air 184 / 437 / 144 / 32 reach the graphs
+through GraphSkater::tick's new PhysicalPublication (graph_skater.*:
+FilteredState 103/201, force_mode, attribute flags, collections()). Every
+scripted trick runs 100 -> 103 -> 201 -> 100 (pop shuvits add 201 -> 200 ->
+201 on a tail contact under the DangerZone latch); all seven viewer scripts
+keep launches = landings with 0 diagnostics; `--host-air-owner` restores the
+old owner (logs equal the previous binary tick for tick). Published KnownAir
+time-to-land vs the actual landing: mean |error| 0.052 s (old ballistic
+stand-in 0.034 s; the prediction lands 2-6 ticks late on flat ground). README
+(tools/deck_viewer/README.md "State selection and KnownAir"): 117 REF / 63
+HOST. Air spins (coordinator: "much weaker than retail"): KnownAir now runs its
+own Reckoning call (new tools/deck_viewer/known_air.hpp: InitTrajectoryInfo,
+CalculateBodySpinSpeed 82D360B0 / BodyFlipSpeed 82D35F40, alignment weight,
+Enter/Exit, Reset/BeginBodyFlip in graph_skater.cpp), so held spins use
+BodySpin's proportional path instead of PhysicsAir's 2 rad/s auto clamp:
+air_body_spin peak 7.97 rad/s, heading turn 301 deg (old PhysicsAir path 4.6
+rad/s, 96 deg). CTest known_air_vs_rust (new private Rust harness
+research/private/known-air-ref-stage, skate-core air/known through a recording
+runtime): 20,000 cases, 2,880,000 words, 0 mismatches. HOST left: wheel-line
+distance 856 = 0 (no natural air, PROVISIONAL), grind / external path / slide
+/ revert / wipeout / off-board inputs neutral, KnownAir's COM-following
+skeleton, foot plants and RestoreVelocity not run, request_teleport ->
+T-style reset, unsupported selections kept at the current state. Root
+build-vulkan-debug Release, CTest 92/92.
+
+Previous task (Codex) kept below: original startup/boot/press-to-play, now
+committed with FE audio as 34e6a6d.
 Renderer fixes were pushed to main as9fd563a. Current task: original Skate3
 startup/boot/press-to-play. User asked for VIEW_STARTUP.cmd to inspect it. User
 explicitly prohibits approximating it: recover original states/assets/transitions
 from code before wiring them. References are leads; verify against Skate3 TU3.
-Drifty owns physics: no physics edits. Preserve prior renderer changes.
+(Superseded 2026-10-27: physics edits now allowed.) Preserve prior renderer changes.
 Rust is read-only; no RPCS3 access; original game inputs stay private.
 
 ## 2. Repository and working tree

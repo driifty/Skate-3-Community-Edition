@@ -1,0 +1,6 @@
+# Pop height vs anticipation: quick ollie flick without crouch, then a crouched one.
+0    hold A 90
+150  flick Ollie
+330  right 0 -1 40
+370  flick Ollie
+560  end

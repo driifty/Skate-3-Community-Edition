@@ -1,0 +1,9 @@
+# Deck viewer scripted input (HOST automation, see script_input.hpp).
+# Push off, roll, crouch + ollie, roll, crouch + kickflip, roll out.
+# Ticks are fixed physics ticks from the script start.
+0    hold A 90        # push: HOST push velocity + the graph's Pushing intent
+120  right 0 -1 30    # hold the right stick down: anticipation crouch (AnticStrength rises)
+150  flick Ollie      # stock skater.pat trace: down point, then up
+330  right 0 -1 30
+360  flick Kickflip
+600  end

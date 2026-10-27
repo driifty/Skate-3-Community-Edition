@@ -1,0 +1,24 @@
+# Deck viewer scripted input (HOST automation, see script_input.hpp).
+# Stationary trick tour: crouch (right stick held toward the first pattern
+# point), then one stock flick every 130 ticks (air ~50 + landing ~40).
+# Run after --advance-ticks 60 so the dropped board has settled.
+40    right 0 -1 20
+60    flick Heelflip
+170   right 0 -1 20
+190   flick PopShuvit
+300   right 0 -1 20
+320   flick FSPopShuvit
+430   right 0 -1 20
+450   flick VarialKickflip
+560   right 0 -1 20
+580   flick Hardflip
+690   right 0 -1 20
+710   flick 360Flip
+820   right 0 1 20      # nose anticipation for the nollie family
+840   flick Nollie
+950   right 0 1 20
+970   flick N_Kickflip
+1080  right 0 -1 20
+1100  flick Ollie
+1118  trigger RT 255 30   # grab while airborne
+1260  end

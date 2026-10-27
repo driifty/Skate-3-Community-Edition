@@ -1,0 +1,6 @@
+# Ollie with a short left-stick spin (fakie landing test), then roll.
+0    hold A 90
+120  right 0 -1 30
+150  flick Ollie
+160  left 1 0 16
+330  end

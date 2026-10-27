@@ -1,0 +1,29 @@
+# ride -> MikeCarroll kickflip (blend, sequences under) -> phase-blend landing -> selector -> blend space (channel blend) -> selection space (match frame) -> mirrored blend
+flags 0
+play R_IDLE_RIDE_N_0_CYC 1 0 0 0 1
+tick 20
+play B_KICKFLIP_MCARROLL_INTO_G 2 0.05 0 0 1
+tick 5
+play B_KICKFLIP_MCARROLL_INTO_A 4 0 1 0 1
+tick 30
+play B_KICKFLIP_MCARROLL_CYC 4 0 1 0 1
+tick 20
+param DISTTOCOG 0.4 0
+play BLEND_LAND 2 0.2 0 0 1
+tick 20
+param DISTTOCOG 0.8 1
+tick 10
+play B_360FLIP_G 2 0.1 0 2 1
+tick 15
+param TWEAK_X 0.3 0
+param TWEAK_Y -0.2 0
+play BLEND_FS_TWEAK2 3 0.25 0 0 1
+tick 20
+param TWIST 0.2 0
+play SS_DSLIDEOUT_BS_0 2 0.1 0 3 1
+tick 20
+flags 40000000
+play KICKFLIP_IN_HIGH_A 2 0.1 0 0 1.25
+tick 20 3c23d70a
+play OLLIE_HIGH_G 2 0.3 0 1 0.8 0.1
+tick 25

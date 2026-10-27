@@ -1,0 +1,11 @@
+# Runs a playback scenario and compares its output with the Rust reference text.
+execute_process(COMMAND "${EXE}" "${ROOT}" "${SCENARIO}" --sampling "${MODE}" OUTPUT_VARIABLE actual RESULT_VARIABLE code)
+if(NOT code EQUAL 0)
+  message(FATAL_ERROR "scenario runner failed (${code})")
+endif()
+file(READ "${EXPECTED}" expected)
+string(REPLACE "\r" "" actual "${actual}")
+string(REPLACE "\r" "" expected "${expected}")
+if(NOT actual STREQUAL expected)
+  message(FATAL_ERROR "playback output differs from the Rust reference (${MODE})")
+endif()

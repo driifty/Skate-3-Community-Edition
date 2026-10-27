@@ -1,0 +1,1044 @@
+// Graph-driven skater for the deck viewer. See graph_skater.hpp and the
+// observation table in tools/deck_viewer/README.md.
+//
+// Every per-tick field skate-game physics/animation_phase.rs publishes is
+// written below, in the reference's order, with one of two provenances:
+//   REF  the reference producer formula applied to completed lab output;
+//   HOST an explicit stand-in for a native producer the lab does not have
+//        (labelled at each assignment; the README table names the producer).
+// No field is left unpublished: the families throw on absent producers.
+// Physics state is only read (const DeckLab&).
+#include "graph_skater.hpp"
+#include "air_reckoning.hpp"
+#include "known_air.hpp"
+#include "anim_parts.hpp"
+#include "riding_reference.hpp"
+#include "steering.hpp"
+#include "skate3/anim/input/turning.hpp"
+#include "skate3/anim/action/conditions.hpp"
+#include "skate3/anim/core/landing_quality.hpp"
+#include "skate3/anim/core/wipeout_state.hpp"
+#include "skate3/anim/input/listener.hpp"
+#include "skate3/anim/skater_animation.hpp"
+#include "skate3/skater_body.hpp"
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <cstdio>
+#include <limits>
+#include <map>
+#include <stdexcept>
+
+namespace skate3::viewer::graph_skater {
+using namespace skate3::anim;
+namespace ref = skate3::viewer::reference;
+namespace {
+
+using research::PoseWords;
+using research::VectorWords;
+using V4 = std::array<float, 4>;
+
+float f(std::uint32_t w) { return std::bit_cast<float>(w); }
+V4 v4(const research::BodyWords& b, unsigned word) { return {f(b[word]), f(b[word + 1]), f(b[word + 2]), 0.f}; }
+float dot3(const V4& a, const V4& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+V4 sub(const V4& a, const V4& b) { return {a[0] - b[0], a[1] - b[1], a[2] - b[2], 0.f}; }
+V4 scale(const V4& a, float s) { return {a[0] * s, a[1] * s, a[2] * s, 0.f}; }
+V4 neg(const V4& a) { return {-a[0], -a[1], -a[2], 0.f}; }
+V4 cross(const V4& a, const V4& b) {
+    return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0], 0.f};
+}
+float length(const V4& a) { return std::sqrt(dot3(a, a)); }
+V4 normalized(const V4& a) {
+    const float l = length(a);
+    return l > 0.f ? scale(a, 1.f / l) : a;
+}
+[[maybe_unused]] V4 translation(const PoseWords& p) { return {f(p[12]), f(p[13]), f(p[14]), 0.f}; }
+
+// Native five-word base-38 attribute text (823C3C78), decoded for logging only
+// (inverse of encode_name; reference animation_grind.rs name_text weights).
+std::string attribute_text(const AttributeName& name) {
+    std::string text;
+    for (std::uint32_t word : name.words)
+        for (const std::uint32_t weight : {79235168u, 2085136u, 54872u, 1444u, 38u, 1u}) {
+            const std::uint32_t digit = word / weight;
+            word %= weight;
+            if (digit == 0) continue;
+            text.push_back(digit <= 10 ? static_cast<char>('0' + digit - 1)
+                           : digit <= 36 ? static_cast<char>('A' + digit - 11)
+                                         : '_');
+        }
+    return text;
+}
+
+// ---- skate-core physics/filtered_state.rs FilteredState::update 82DE5BA0 (REF) ----
+// Only the inputs the lab can produce are non-reset: grinds, wall rides,
+// off-board and teleports have no owner here (their states never occur).
+struct FilteredState {
+    std::uint32_t category{}, previous_category{};
+    std::int32_t previous_physics_state{}, air_count{}, frames_since_ground_stairs{};
+    bool must_change{true};
+    static std::int32_t count(std::int32_t previous, bool active) { return active ? previous + 1 : 0; }
+    void update(std::int32_t physics_category, std::int32_t physics_state, bool anything_in_contact) {
+        const std::uint32_t old = category;
+        previous_category = old;
+        must_change = old == 4 || old == 0 || (previous_physics_state == 702 && physics_state != 702);
+        air_count = count(air_count, physics_category == 200);
+        // !(category == 100 && surface == 8): the lab has no surface-type owner
+        // (HOST surface 0, never stairs), so the counter always advances.
+        frames_since_ground_stairs = count(frames_since_ground_stairs, true);
+        switch (physics_state) {
+        case 100: category = 1; break; // wall_ride_exit: no owner (HOST false)
+        case 101: case 102: case 103: case 104: case 105: case 602: category = 1; break;
+        case 201: // targeting_grind (Air 443): no grind owner (HOST false)
+            category = anything_in_contact && air_count > 5 ? 1u : 2u;
+            break;
+        case 200: {
+            const bool air_delay_passed = air_count > 3;
+            if (old == 2) category = (air_delay_passed && anything_in_contact) || must_change ? 1u : 2u;
+            else {
+                const bool may_enter_air = air_delay_passed && (old != 1 || frames_since_ground_stairs > 9);
+                category = may_enter_air || must_change ? 2u : old;
+            }
+            break;
+        }
+        default: break; // the viewer selects only 100 / 103 / 200 / 201 (others keep the prior category)
+        }
+        previous_physics_state = physics_state;
+    }
+};
+
+// ---- skate-core riding/speed_and_slope.rs CalculateHeadingAdjustFactor 82DB5E10 (REF) ----
+struct SpeedAndSlope {
+    input::PointGraph<8> speed, slope;
+    float maximum_speed{};
+    static input::PointGraph<8> graph(const StockCollections& data, const char* field) {
+        const auto w = data.words<16>("physics_heading", "default", field);
+        input::PointGraph<8> g;
+        for (std::size_t i = 0; i < 8; ++i) {
+            g.x[i] = f(w[i]);
+            g.y[i] = f(w[8 + i]);
+        }
+        return g;
+    }
+    float calculate(float ground_normal_y, float forward_speed) const {
+        const float normal_y = std::fmin(1.f, std::fmax(-1.f, ground_normal_y));
+        const float half_pi = f(0x3FC90FDBu);
+        float inverse = input::reciprocal_estimate(half_pi);
+        for (int i = 0; i < 2; ++i) inverse = std::fma(inverse, std::fma(-inverse, half_pi, 1.f), inverse);
+        // trigonometry.rs acos: half pi minus the native inverse-sine polynomial.
+        float slope_fraction = inverse * (f(0x40490FDBu) * 0.5f - action::native_asin(normal_y));
+        if (slope_fraction > f(0x3F99999Au)) slope_fraction = 0.f;
+        const float absolute = std::fabs(forward_speed);
+        const float nonnegative = -absolute >= -0.f ? 0.f : absolute;
+        const float bounded = maximum_speed - nonnegative >= -0.f ? nonnegative : maximum_speed;
+        return speed.evaluate(bounded / maximum_speed) * slope.evaluate(slope_fraction);
+    }
+};
+
+// skate-game physics/animation_feedback_settings.rs: PhysOutConditioner_Animation
+// turn settings (physics_animation/default, TU3 global 204).
+input::turn_conditioner::Settings load_turn_settings(const StockCollections& d) {
+    const char* c = "physics_animation";
+    input::turn_conditioner::Settings s;
+    for (const auto& [i, name] : {std::pair{0, "AnimationTurnLeanFilterSlow"}, std::pair{1, "AnimationTurnLeanFilter"},
+                                  std::pair{2, "AnimationTurnDirFilter"}})
+        s.filter_coefficients[static_cast<std::size_t>(i)] = ref::floats<4>(d, c, "default", name);
+    s.input_curve = ref::graph16(d, c, "AnimationTurnSpeedGraph");
+    s.quickness_curve = ref::graph16(d, c, "QuicknessVsQuickness");
+    const auto speed = ref::floats<20>(d, c, "default", "ScaleQuicknessAtSpeed");
+    const auto smoothing = ref::floats<12>(d, c, "default", "SpeedWobbleTurnBlend");
+    for (std::size_t i = 0; i < 8; ++i) { s.speed_curve.x[i] = speed[4 + i]; s.speed_curve.y[i] = speed[12 + i]; }
+    for (std::size_t i = 0; i < 4; ++i) { s.smoothing_curve.x[i] = smoothing[4 + i]; s.smoothing_curve.y[i] = smoothing[8 + i]; }
+    const char* names[13] = {"QuicknessMaxDelta", "InputQuicknessMax", "InputQuicknessBlendVal", "HoldingMinVal",
+                             "HoldingMaxAcceleration", "HoldingIntegralBlend", "HoldingBlendUp", "HoldingBlendDown",
+                             "AnimationTurnWobbleScalar", "AnimationTurnPhysicsWeight", "AnimationTurnMaxLean",
+                             "AnimationTurnGraphX", "AnimationTurnDirMax"};
+    for (std::size_t i = 0; i < 13; ++i) s.parameters[i] = d.real(c, "default", names[i]);
+    return s;
+}
+
+// Reference AnimationProfile (animation_phase_packet.rs) values used per tick.
+struct Profile {
+    float maximum_ground_angle_degrees{}; // anim_motion/pushing disable_push_brake_at_slope
+    float skitch_transition_time{};       // anim_skitching/default LongSkitchIntoReachTime
+    std::array<float, 3> handplant_thresholds{}; // anim_handplant/default out, into, antic
+    float magnitude_threshold{};          // inputlistener/default StickMagnitudeMinToCountHeld
+};
+
+} // namespace
+
+struct GraphSkater::Impl {
+    std::shared_ptr<const StockCollections> collections;
+    std::shared_ptr<const StockAnimation> source;
+    StockGraphs graphs;
+    std::unique_ptr<SkaterAnimation> skater;
+    research::AnimationPartMap part_map;
+    research::SkaterComWeights weights;
+    input::InputListener listener;
+    input::PadInput pad;
+    std::map<std::string, std::vector<input::GesturePattern>> patterns;
+    SpeedAndSlope speed_and_slope;
+    core::landing_quality::Settings landing_settings;
+    Profile profile;
+    research::TrickHeightSettings jump_settings;
+    // ProcessAnimAttributes JumpAttributeState (Skeleton16496/16511).
+    std::optional<float> height_override;
+    // HOST trackers (see README): filtered state, contact normals, takeoff plane.
+    FilteredState filtered;
+    V4 wheel_normal{0.f, 1.f, 0.f, 0.f}, overall_normal{0.f, 1.f, 0.f, 0.f};
+    float takeoff_plane_y{};
+    bool plane_valid{};
+    // Reference producers (riding_reference.hpp) over read-only lab output.
+    ref::GroundOrientationSettings orientation_settings;
+    std::optional<ref::GroundOrientation> reckoning;
+    ref::ReckoningFrames frames;
+    input::PointGraph<8> tilt_vs_rotation, tilt_vs_slope;
+    // Air reckoning (air_reckoning.hpp) on the same GroundOrientation / frames.
+    ref::AirReckoningSettings air_settings;
+    ref::AirPhaseSettings air_phase_settings;
+    V4 flip_axis_adjustment{}; // physics_reckoning FlipAxisAdjustment (BeginBodyFlip 82D8EAB0)
+    // REF ground truck steering (steering.hpp): PhysicsGround 2640/2644 (constructed
+    // 0) and the SkateboardBody truck targets 7680/7684.
+    ref::SteeringSettings steering_settings;
+    ref::TruckSteeringState truck_steering;
+    float steering_push_scalar{}, steering_damped_turn{};
+    ref::BodySpinState body_spin; // Reckoning BodySpin (ground caller history, air update)
+    ref::AirState air_state;      // Reckoning 1568..1597
+    // PhysicsAir time_in_state (enter 82D34388 zeroes it, advance adds Processed2604
+    // after the reckoning). It is also the Processed2664 state timer there:
+    // SetPhysicsState 82DB8540 zeroes it on the 100 -> 200 change and 82DB6120
+    // adds Processed2604 after each state update, so the two are equal in the air.
+    float air_time{};
+    ref::DynamicNormalSettings dynamic_normal_settings;
+    ref::BoardDynamicNormal dynamic_normal;
+    std::array<V4, 7> previous_velocities{}; // CollisionInfo 82C082B8 history
+    float previous_ground_speed{};            // Processed2656
+    ref::BumpSettings bump_settings;
+    input::turn_conditioner::Settings turn_settings;
+    input::turn_conditioner::State turn_state;
+    ref::PumpingSettings pumping_settings;
+    ref::PumpingMode pumping_mode;
+    ref::PumpingState pumping;
+    ref::CentreOfMassFilter com_filter;
+    ref::PushLimits push_limits;
+    V4 previous_lateral_tilt{}; // AnimationFeedback 82DEFB6C..FB7C
+    std::optional<ref::Frame> skeleton_root; // previous physics tick's animation_to_world (set_skeleton_root)
+    // ProcessAnimAttributes scalar/flag subset of the previous animation tick.
+    struct Processed {
+        float turn{}, balance{}, hard_turn{};
+        bool push_contact{}; // Processed2468 bit 27: an active push_contact event (contact_events.rs)
+        float body_spin{};          // Processed2640: -BodySpin (82BDB084)
+        float physical_body_spin{}; // Processed2812: PhysBodySpin (82BDB970)
+        bool carving{}, player_controlled_pump{}, coffin{};
+    } processed;
+    // Previous evaluated pose (animation record com_to_deck_world).
+    std::optional<std::array<research::PoseWords, 24>> previous_parts;
+    research::VectorWords previous_com{};
+    PhysicalPhase previous_phase{PhysicalPhase::ground};
+    std::uint32_t trajectory_bone{}; // ContactEventPose: hierarchy index 0
+
+    Impl(std::shared_ptr<const StockAnimation> s, StockGraphs g, std::optional<input::GestureInput> gestures)
+        : source(std::move(s)), graphs(std::move(g)), listener(std::move(gestures)) {}
+};
+
+GraphSkater::GraphSkater(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
+GraphSkater::~GraphSkater() = default;
+
+std::unique_ptr<GraphSkater> GraphSkater::load(const Paths& paths, const research::SkaterProfile& skater_profile,
+                                               const research::DeckProfile& deck, std::string& why) {
+#if !defined(SKATE3_HAS_SKATER_SPAWN)
+    (void)paths; (void)skater_profile; (void)deck;
+    why = "the physics-frame mapping needs the regenerated skater spawn transcriptions (src/generated)";
+    return nullptr;
+#else
+    const auto stock = paths.asset_root / "private" / "stock" / "data";
+    for (const auto& required : {stock / "anim" / "OnBoard.abin", stock / "state" / "ActionGraph_OnBoard.stategraph",
+                                 stock / "state" / "MotionGraph_OnBoard.stategraph", stock / "joystick" / "skater.pat",
+                                 paths.db_big})
+        if (!std::filesystem::exists(required)) {
+            why = "missing " + required.string();
+            return nullptr;
+        }
+    try {
+        auto shared_collections = std::make_shared<const StockCollections>(StockCollections::load(paths.db_big));
+        const StockCollections& collections = *shared_collections;
+        auto source = std::make_shared<const StockAnimation>(paths.asset_root);
+        auto graphs = StockGraphs::load(paths.asset_root);
+        const auto misses = input::retail_recognizer_maximum_misses;
+        auto impl = std::make_unique<Impl>(source, std::move(graphs),
+                                           input::GestureInput::load(stock / "joystick", {misses, misses}));
+        impl->collections = shared_collections;
+        impl->skater = std::make_unique<SkaterAnimation>(
+            source, impl->graphs, collections, motion::load_motion_settings(collections, source->metadata()), "");
+        impl->skater->evaluate_initial_pose();
+        impl->part_map = research::AnimationPartMap::build(skater_profile, source->frames().bone_names,
+                                                           research::reference_skater_spawn_candidate());
+        impl->weights = research::skater_com_weights(
+            research::build_skater_body(skater_profile, research::reference_query_candidate()),
+            research::reference_query_candidate());
+        for (const auto& [stick, file] : input::stock_gesture_files) {
+            (void)stick;
+            impl->patterns.emplace(std::string(file), input::load_gesture_patterns(stock / "joystick" / file));
+        }
+        impl->speed_and_slope = {SpeedAndSlope::graph(collections, "TurnTorqueVsSpeed"),
+                                 SpeedAndSlope::graph(collections, "TurnTorqueVsSlope"),
+                                 collections.real("physics_heading", "default", "HeadingAdjustMaxSpeed")};
+        impl->landing_settings = core::landing_quality::load_settings(collections);
+        impl->orientation_settings = ref::GroundOrientationSettings::load(collections);
+        impl->reckoning.emplace(impl->orientation_settings);
+        impl->tilt_vs_rotation = ref::graph16(collections, "physics_reckoning", "TiltVsRotGround");
+        impl->tilt_vs_slope = ref::graph16(collections, "physics_reckoning", "TiltVsSlopeGround");
+        impl->air_settings = ref::AirReckoningSettings::load(collections);
+        impl->air_phase_settings = ref::AirPhaseSettings::load(collections);
+        impl->flip_axis_adjustment = ref::floats<4>(collections, "physics_reckoning", "default", "FlipAxisAdjustment");
+        impl->steering_settings = ref::SteeringSettings::load(collections);
+        impl->dynamic_normal_settings = ref::DynamicNormalSettings::load(collections);
+        impl->bump_settings = {collections.real("anim_motion", "bumps", "scale_x_acc"),
+                               collections.real("anim_motion", "bumps", "min_bump_mag")};
+        impl->turn_settings = load_turn_settings(collections);
+        impl->pumping_settings = ref::PumpingSettings::load(collections);
+        impl->pumping_mode = ref::PumpingMode::load(collections, "easy"); // AnimationProfile physics_mode easy
+        impl->push_limits = ref::PushLimits::load(collections, "easy");
+        impl->profile.maximum_ground_angle_degrees = collections.real("anim_motion", "pushing", "disable_push_brake_at_slope");
+        impl->profile.skitch_transition_time = collections.real("anim_skitching", "default", "LongSkitchIntoReachTime");
+        impl->profile.handplant_thresholds = {collections.real("anim_handplant", "default", "Hash_B9012B86EB5258FE"),
+                                              collections.real("anim_handplant", "default", "Hash_512342FB1D4A7D57"),
+                                              collections.real("anim_handplant", "default", "Hash_673F3B1BD056C39E")};
+        impl->profile.magnitude_threshold = collections.real("inputlistener", "default", "StickMagnitudeMinToCountHeld");
+        // Same slot-292 (INFERRED anim_motion/jumping) and physics_mode easy +76
+        // inputs the old ollie path used, from the S3DECK03/04 profile (the
+        // viewer only launches when the profile carries them).
+        if (deck.jump) {
+            if (deck.jump->anim_motion_jumping) impl->jump_settings = research::trick_height_settings(*deck.jump->anim_motion_jumping);
+            impl->jump_settings.allow_height_override = ((deck.jump->modes[0][76 / 4] >> 24) & 0xFFu) != 0;
+        }
+        return std::unique_ptr<GraphSkater>(new GraphSkater(std::move(impl)));
+    } catch (const std::exception& error) {
+        why = error.what();
+        return nullptr;
+    }
+#endif
+}
+
+void GraphSkater::reset_host_trackers() {
+    impl_->filtered = {};
+    impl_->wheel_normal = impl_->overall_normal = {0.f, 1.f, 0.f, 0.f};
+    impl_->plane_valid = false;
+    impl_->height_override.reset();
+    // Board reset 82C0D680: previous velocities cleared; reckoning reset 82D8C3A8
+    // keeps filter history; the conditioner reset 82DEFAA0 clears its histories.
+    impl_->previous_velocities = {};
+    if (impl_->reckoning) {
+        auto& r = *impl_->reckoning;
+        r.dynamic_up = r.up = r.target = r.ground_normal = ref::kUp;
+        r.up_velocity = {};
+        r.ground_blend = 0.f;
+    }
+    impl_->turn_state.reset_history();
+    impl_->previous_lateral_tilt = {};
+    impl_->pumping = {};
+    impl_->com_filter = {};
+    // reset_board_state 82C06048/60/64: deck tilt and truck targets cleared;
+    // activation timers 8364/8368 are not written.
+    impl_->truck_steering.deck_tilt = 0.f;
+    impl_->truck_steering.targets = {};
+}
+
+const StockCollections& GraphSkater::collections() const { return *impl_->collections; }
+
+void GraphSkater::set_skeleton_root(const std::array<std::array<float, 4>, 4>& animation_to_world) {
+    impl_->skeleton_root = animation_to_world;
+}
+
+std::optional<std::vector<std::array<float, 2>>> GraphSkater::pattern(const std::string& file, const std::string& name) const {
+    const auto it = impl_->patterns.find(file);
+    if (it == impl_->patterns.end()) return std::nullopt;
+    for (const auto& p : it->second)
+        if (p.name == name) {
+            std::vector<std::array<float, 2>> out;
+            for (const auto& point : p.points) out.push_back({point[0], -point[1]}); // controller y = -pattern y
+            return out;
+        }
+    return std::nullopt;
+}
+
+TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, const Pads& pads, std::size_t device,
+                             std::optional<std::array<float, 4>> air_suggested_normal,
+                             const PhysicalPublication* publication, const KnownAirReckoning* known_air) {
+    auto& I = *impl_;
+    auto& skater = *I.skater;
+    auto& m = skater.motion;
+    const float dt = lab.timestep();
+    const bool on_ground = phase != PhysicalPhase::air; // PhysicsGround 100 (ground and animated takeoff)
+
+    // ------------------------------------------------ completed lab output (read only)
+    const auto& deck = lab.body();
+    const V4 deck_position = v4(deck, 4), deck_velocity = v4(deck, 8);
+    const V4 deck_x = v4(deck, 16), deck_y = v4(deck, 20), deck_z = v4(deck, 24);
+    const V4 gravity = v4(deck, 36); // simulation gravity vector copied into every body
+    const ref::Frame deck_frame{deck_x, deck_y, deck_z, deck_position}; // PhysOutDeck0..48 (part 6)
+    bool wheel_contact = false, anything_in_contact = false, trucks_or_deck = false;
+    std::array<bool, 7> part_contact{};
+    V4 wheel_sum{}, overall_sum{};
+    for (const auto& c : lab.last_contacts()) {
+        anything_in_contact = true;
+        const std::size_t part = c.body_a;
+        if (part < 7) {
+            part_contact[part] = true;
+            overall_sum = {overall_sum[0] + c.normal.x, overall_sum[1] + c.normal.y, overall_sum[2] + c.normal.z, 0.f};
+        }
+        const bool wheel = lab.full_board() && part < 4;
+        if (wheel && c.normal.y > .5f) {
+            wheel_contact = true;
+            wheel_sum = {wheel_sum[0] + c.normal.x, wheel_sum[1] + c.normal.y, wheel_sum[2] + c.normal.z, 0.f};
+        }
+        if (lab.full_board() ? (part >= 4 && part < 7) : part == 0) trucks_or_deck = true;
+    }
+    std::int32_t wheel_count = 0;
+    if (lab.full_board())
+        for (std::size_t i = 0; i < 4; ++i) wheel_count += part_contact[i] ? 1 : 0;
+    // HOST: BoardGround wheel normal (Ground96 / 80, wheel line queries 82C07788)
+    // and overall normal (Collision+32): normalised mean lab contact normals,
+    // held while nothing touches.
+    if (wheel_contact) I.wheel_normal = normalized(wheel_sum);
+    if (dot3(overall_sum, overall_sum) > 0.f) I.overall_normal = normalized(overall_sum);
+    // REF BoardGround::sample_accelerations (PostPhysics 82C082B8..8444).
+    std::array<V4, 7> accelerations{};
+    {
+        const float inverse_dt = 1.f / dt;
+        const auto bodies = lab.bodies();
+        for (std::size_t i = 0; i < bodies.size() && i < 7; ++i) {
+            const V4 v = v4(bodies[i], 8);
+            accelerations[i] = scale(sub(v, I.previous_velocities[i]), inverse_dt);
+            I.previous_velocities[i] = v;
+        }
+    }
+    const V4 deck_acceleration = accelerations[lab.full_board() ? 6 : 0];
+    // Processed2468 bit20 is the previous tick's AnimOut stance byte (board flipped).
+    const bool flipped = skater.packet.board_flipped;
+    // REF board_motion_output.rs GetEffectiveTransform 82C01BF8: X/Z negated when flipped.
+    const V4 effective_x = flipped ? neg(deck_x) : deck_x, effective_z = flipped ? neg(deck_z) : deck_z;
+    // REF GetEffectiveRoot 82BE3650 on the previous physics tick's skeleton root
+    // (set_skeleton_root): X/Z negated while Processed2476 bit 2, the packet's
+    // mirrored stance (flag 10370), is set. HOST before the first root: effective deck.
+    V4 root_x = effective_x, root_z = effective_z;
+    if (I.skeleton_root) {
+        root_x = skater.packet.mirrored ? neg((*I.skeleton_root)[0]) : (*I.skeleton_root)[0];
+        root_z = skater.packet.mirrored ? neg((*I.skeleton_root)[2]) : (*I.skeleton_root)[2];
+    }
+    // Physics state (PhysOut State16 / category State12): REF with a publication
+    // (CalcSuggestedState 82D8ADE8 + SetPhysicsState 82DB8540 in the viewer,
+    // state_selector.hpp); HOST without one (--host-air-owner: 100 / 200).
+    const std::uint32_t state_16 = publication ? publication->state_16 : phase == PhysicalPhase::air ? 200u : 100u;
+    const std::uint32_t category_12 = state_16 / 100u * 100u;
+    I.filtered.update(static_cast<std::int32_t>(category_12), static_cast<std::int32_t>(state_16), anything_in_contact);
+    const std::uint32_t category = I.filtered.category;
+    // Skeleton COM (Skeleton+16144 -> Reckoning64) and velocity (+16176 -> Reckoning16).
+    V4 com = deck_position, com_velocity = deck_velocity;
+    std::optional<float> hips_up_y;
+    V4 left_foot = deck_position, right_foot = deck_position, left_toe = deck_position, right_toe = deck_position;
+    bool physical_com = false;
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+    if (const auto* actor = lab.skater()) {
+        const auto& p = actor->com;
+        com = {f(p.centre_of_mass[0]), f(p.centre_of_mass[1]), f(p.centre_of_mass[2]), 0.f};
+        com_velocity = {f(p.velocity[0]), f(p.velocity[1]), f(p.velocity[2]), 0.f};
+        physical_com = true;
+        hips_up_y = f(actor->record.pose[23][5]);
+        left_foot = translation(actor->record.pose[15]);
+        right_foot = translation(actor->record.pose[19]);
+        left_toe = translation(actor->record.pose[16]);
+        right_toe = translation(actor->record.pose[20]);
+    }
+#endif
+    // ProcessAnimAttributes subset (previous animation tick): Processed2676 Turn,
+    // 2720 Balance, 2468 bit31 Carving, 2476 bit1 PlayerControlledPump, bit30 coffin.
+    const auto pa = I.processed;
+    // REF animation record 82BEBF88 com_to_deck_world (Skeleton11008): the
+    // previous pose's COM minus its board part, rotated by the animation-to-world
+    // frame; the HOST carrier places board part 0 on the physical deck, so that
+    // rotation is deck basis x board-part basis^T.
+    V4 com_to_deck{};
+    if (I.previous_parts) {
+        const auto& b = (*I.previous_parts)[0];
+        const V4 local{f(I.previous_com[0]) - f(b[12]), f(I.previous_com[1]) - f(b[13]), f(I.previous_com[2]) - f(b[14]), 0.f};
+        const V4 in_part{local[0] * f(b[0]) + local[1] * f(b[1]) + local[2] * f(b[2]),
+                         local[0] * f(b[4]) + local[1] * f(b[5]) + local[2] * f(b[6]),
+                         local[0] * f(b[8]) + local[1] * f(b[9]) + local[2] * f(b[10]), 0.f};
+        com_to_deck = ref::add(ref::add(scale(deck_x, in_part[0]), scale(deck_y, in_part[1])), scale(deck_z, in_part[2]));
+        // Board-only mode: the animation COM placed on the deck by the same carrier (HOST).
+        if (!physical_com) com = ref::add(deck_position, com_to_deck);
+    }
+    // REF BoardMotionOutput speeds (82C02A80).
+    const float speed_160 = length(deck_velocity);
+    const float forward_speed = dot3(deck_velocity, effective_z);
+    // ---- REF Reckoning on one set of filters and frames: PhysicsGround (82D4E250:
+    // BodySpin ground caller, GroundOrientation 82D8C8F0, CalculateTransform /
+    // DynamicLean / Tilt; the animated takeoff included) and PhysicsAir
+    // (advance 82D346C0 -> Reckoning::UpdateAirStates 82D8DBD8, air_reckoning.hpp).
+    if (on_ground != (I.previous_phase != PhysicalPhase::air)) I.pumping = {}; // Ground Enter 82D378DC / Exit 82D37B58
+    // PhysicsAir exit 82D346A0 and Ground Enter 82D37538 reset the spin pair;
+    // PhysicsAir enter 82D34388 (and SetPhysicsState) zero the air time.
+    if (on_ground && I.previous_phase == PhysicalPhase::air) I.air_state.reset_spin();
+    // PhysicsAir time_in_state / Processed2664 for the PhysicsAir inputs. HOST: a
+    // KnownAir <-> PhysicsAir change inside one air phase keeps it running (the
+    // game zeroes the state timer on every change).
+    if (!on_ground && I.previous_phase != PhysicalPhase::air) I.air_time = 0.f;
+    auto& reckoning = *I.reckoning;
+    // KnownAir's Reckoning writes of the completed tick, in its order (skate-game
+    // known_air/flip.rs, lifecycle.rs): ResetBodyFlip 82D8E9E0 on Enter / Exit and
+    // the Exit spin clear; BeginBodyFlip 82D8EAB0 runs below, before UpdateAirStates.
+    if (known_air && known_air->reset_flip) {
+        const auto rotate = [](const ref::Frame& m, const V4& v) {
+            V4 out{};
+            for (std::size_t i = 0; i < 4; ++i) out[i] = std::fma(m[2][i], v[2], std::fma(m[1][i], v[1], m[0][i] * v[0]));
+            return out;
+        };
+        const V4 flipped_up = rotate(I.frames.body_flip, ref::lanes3(reckoning.up));
+        reckoning.up = ref::lanes3(flipped_up);
+        I.frames.heading = rotate(I.frames.body_flip, I.frames.heading);
+        I.frames.body_flip = ref::kIdentity;
+        I.air_state.flip_active = false;
+        I.air_state.flip_speed = 0.f;
+        I.air_state.flip_side = false;
+        I.air_state.flip_angle = 0.f;
+    }
+    if (known_air && known_air->clear_spin) I.air_state.reset_spin(); // Exit 82D35920
+    if (on_ground) {
+        const V4 previous_right = I.frames.system[0];
+        if (phase == PhysicalPhase::ground) I.frames.heading = deck_z; // the animated takeoff retains its heading
+        ref::body_spin_update_ground(I.body_spin, pa.physical_body_spin); // BodySpin history (Processed2812)
+        ref::GroundOrientationInput in;
+        in.com_to_deck = com_to_deck;
+        in.ground_normal = I.wheel_normal;          // Processed464 <- Ground96 (HOST wheel normal)
+        in.dynamic_up = I.dynamic_normal.normal;     // Processed528 <- Ground64 (REF, previous publication)
+        in.speed = speed_160;                        // Processed2652 <- SkateboardMotion160
+        in.wheel_contact_count = wheel_count;        // Processed2556
+        in.animation_balance = pa.balance;           // Processed2720
+        in.deck_angle_curve_input = std::fabs(forward_speed); // Processed2616 toolkit absolute speed
+        in.board_up = deck_y;
+        in.board_forward = deck_z;
+        in.effective_board_forward = effective_z;
+        in.previous_reckoning_right = previous_right;
+        in.prevent_up_behind_board = pa.coffin;      // Processed2476 bit30
+        reckoning.update(I.orientation_settings, in);
+        I.frames.calculate_transform(reckoning.up, reckoning.ground_normal);
+        I.frames.calculate_dynamic_lean(reckoning.up, reckoning.dynamic_up);
+        I.frames.calculate_tilt(flipped, I.tilt_vs_rotation, I.tilt_vs_slope);
+    } else {
+        ref::AirReckoningInput in;
+        if (known_air && known_air->update) {
+            // KnownAir Update 82D35C58 (known_air.hpp, computed by the viewer's state
+            // update): BeginBodyFlip 82D8EAB0 when CalculateBodyFlipSpeed starts a
+            // flip, then UpdateAirStates with the selection's landing normal, the
+            // alignment weight 1 / frames-to-landing, CalculateBodySpinSpeed's
+            // target (0 unless manual or the landing-heading auto-alignment, so
+            // BodySpin's proportional path drives held spins) and the flip speed.
+            if (known_air->begin_flip && !I.air_state.flip_active) {
+                I.frames.body_flip = ref::kIdentity;
+                I.air_state.flip_speed = 0.f;
+                I.air_state.flip_angle = 0.f;
+                ref::Frame basis = I.frames.system;
+                if (flipped) { // BoardToolkit control sign < 0 (Processed2468 bit 20)
+                    for (std::size_t i = 0; i < 4; ++i) { basis[0][i] = basis[0][i] * -1.f; basis[2][i] = basis[2][i] * -1.f; }
+                }
+                const float v = pa.body_spin * 4.f; // Processed2640
+                const float lower = -v >= 0.f ? 0.f : v;
+                const float blend = 1.f - lower >= 0.f ? lower : 1.f;
+                V4 adjustment{};
+                for (std::size_t i = 0; i < 4; ++i) adjustment[i] = I.flip_axis_adjustment[i] * blend;
+                V4 axis{};
+                for (std::size_t i = 0; i < 4; ++i)
+                    axis[i] = std::fma(basis[2][i], adjustment[2], std::fma(basis[1][i], adjustment[1], basis[0][i]));
+                V4 unit = ref::known_air::math::normalized(axis).first;
+                if (*known_air->begin_flip)
+                    for (float& lane : unit) lane = lane * -1.f;
+                I.air_state.flip_axis = unit;
+                I.air_state.flip_side = *known_air->begin_flip;
+                I.air_state.flip_active = true;
+            }
+            in.landing_normal = known_air->landing_normal;
+            in.normal_blend = known_air->alignment_weight;
+            in.target_spin = known_air->body_spin_speed;
+            in.flip_request = known_air->body_flip_speed;
+        } else {
+            // PhysicsAir 82D346C0: landing normal = the trajectory selector's suggestion
+            // else Reckoning1152, the blend gate and the spin target from Processed2640,
+            // flip request 0.
+            const auto air = ref::air_phase_reckoning_inputs(I.air_phase_settings, ref::lanes3(reckoning.up), air_suggested_normal,
+                                                             I.air_time /* Processed2664 */, pa.body_spin /* Processed2640 */,
+                                                             I.air_time /* time_in_state */);
+            in.landing_normal = air.landing_normal;
+            in.normal_blend = air.normal_blend;
+            in.target_spin = air.target_spin;
+            in.flip_request = 0.f;                       // PhysicsAir passes 0
+        }
+        in.com_to_deck = com_to_deck;                // Processed752
+        in.timestep = dt;                            // Processed2604
+        in.physical_body_spin = pa.physical_body_spin; // Processed2812, PhysBodySpin of the previous animation tick
+        // Processed2484 bit 15 (with 2644, Skeleton 82BDD008's grind adjustment): no
+        // reference producer sets the bit (the 82BF9EF0 reset clears it); Processed2472
+        // bit 28 is packet byte 10689, published 0 (animation_phase_packet.rs).
+        // Stance: Processed2468 bit 20.
+        in.grind_adjusted_body_spin = 0.f;
+        in.additive_spin = false;
+        in.direct_spin = false;
+        in.reverse_stance = flipped;
+        in.easy_body_spins = I.air_settings.modes[0].easy_body_spins; // physics_mode easy (index 0)
+        in.perfect_body_flips = I.air_settings.modes[0].perfect_body_flips;
+        ref::air_reckoning_update(reckoning, I.frames, I.body_spin, I.air_state, I.air_settings, in);
+        I.air_time += dt;
+    }
+    const V4 up = reckoning.up; // Reckoning1152 -> PhysOutSystemReckoning96
+    // REF BoardDynamicNormal 82C02388 after physics (Ground64 for the next reckoning).
+    I.dynamic_normal.update(wheel_count, {part_contact[0], part_contact[1], part_contact[2]},
+                            {accelerations[0], accelerations[1], accelerations[2]}, gravity, I.previous_ground_speed,
+                            I.dynamic_normal_settings);
+    // REF ground speed: velocity rejected against the Reckoning ground normal.
+    const float normal_speed = dot3(deck_velocity, reckoning.ground_normal);
+    const float ground_speed = length(sub(deck_velocity, scale(reckoning.ground_normal, normal_speed)));
+    I.previous_ground_speed = ground_speed;
+    // REF Pumping 82D8F228 (Ground update only). HOST deck angle 0: under the
+    // HOST carrier the animated board target equals the physical deck.
+    if (on_ground)
+        I.pumping.update(I.pumping_settings, I.pumping_mode,
+                         {deck_position, reckoning.ground_normal, com_to_deck, 0.f,
+                          static_cast<std::uint8_t>(pa.player_controlled_pump ? 1 : 0)});
+    // REF physical_feedback.rs 82DB7A38..7A54: dot(system position - board position, system up).
+    const float animation_height = dot3(sub(com, deck_position), up);
+    // REF turn conditioner 82DEFF38 (input module port, physics_animation settings).
+    const std::uint32_t flags_2468 = (flipped ? 0x0010'0000u : 0u) | (pa.carving ? 0x8000'0000u : 0u);
+    const float lean = (flags_2468 & 0x0010'0000u) ? I.frames.target_lean_angle : -I.frames.target_lean_angle;
+    const auto conditioned = input::turn_conditioner::update(
+        I.turn_state,
+        {speed_160, 0.f /* HOST SpeedWobble+36: the wobble owner is not run by the lab */, lean, pa.turn,
+         static_cast<std::uint8_t>((flags_2468 >> 31) & 1u), static_cast<std::uint8_t>(skater.packet.mirrored ? 1 : 0)},
+        I.turn_settings);
+    // REF ground acceleration 82DF0508 / IsBumped 82BA7310 (anim_motion/bumps).
+    const V4 ground_acceleration = ref::condition_acceleration(deck_frame, I.frames.ground, deck_acceleration);
+    const bool bumped = ref::is_bumped(ground_acceleration, I.bump_settings);
+    // REF AnimationFeedback: publish the preceding lateral tilt, retain the current one.
+    const V4 published_previous_lateral_tilt = I.previous_lateral_tilt;
+    I.previous_lateral_tilt = I.frames.lateral_tilt;
+    // REF CentreOfMassFilter 82DE56B0 (Reckoning64/16 -> Reckoning0).
+    const V4 external_velocity = I.com_filter.update(com, com_velocity);
+    // HOST time-to-land stand-in: ballistic deck trajectory against the plane of
+    // the last grounded deck height (valid only in the air). Published only
+    // without a publication (--host-air-owner); always returned as a diagnostic.
+    if (on_ground) {
+        I.takeoff_plane_y = deck_position[1];
+        I.plane_valid = true;
+    }
+    float ballistic_time = 0.f;
+    bool ballistic_valid = false;
+    if (!on_ground && I.plane_valid) {
+        const float g = gravity[1];
+        const float vy = deck_velocity[1], dy = deck_position[1] - I.takeoff_plane_y;
+        const float disc = vy * vy - 2.f * g * dy;
+        if (g < 0.f && disc >= 0.f) {
+            ballistic_time = std::max(0.f, (-vy - std::sqrt(disc)) / g);
+            ballistic_valid = true;
+        }
+    }
+    // Air 184 / 437 / 144 / 32: REF with a publication (PhysicsAir Fill 82D34E90:
+    // 4.0 while the all-missed latch holds else the reset 0, landing normal 144;
+    // KnownAir Fill 82D36880: collision time - time in state, valid, landing
+    // normal 32 = 144; ground states: the ProcessOutput reset). HOST without one:
+    // the ballistic time and the overall contact normal.
+    const float time_to_land = publication ? publication->air_184 : ballistic_time;
+    const bool time_to_land_valid = publication ? publication->air_437 : ballistic_valid;
+    const float air_normal_144_y = publication ? publication->air_144[1] : I.overall_normal[1];
+    const float air_normal_36 = publication ? publication->air_32[1] : I.overall_normal[1];
+    // REF Skeleton Fill 82BE1AE8: deck yaw/pitch of the animation record's board
+    // part forward column (previous animation pose), flipped with the packet.
+    std::array<float, 2> deck_yaw_pitch{};
+    if (I.previous_parts) {
+        const auto& b = (*I.previous_parts)[0];
+        V4 forward{f(b[8]), f(b[9]), f(b[10]), 0.f};
+        if (flipped) forward = neg(forward);
+        const float x = forward[0], z = forward[2];
+        const float reciprocal = input::reciprocal_estimate(z);
+        const float refined = std::fma(reciprocal, std::fma(-reciprocal, z, 1.f), reciprocal);
+        const float basic = input::native_atan(std::fma(x, refined, 0.f));
+        const std::uint32_t sign = std::bit_cast<std::uint32_t>(x) & 0x8000'0000u;
+        const float pi = std::bit_cast<float>(0x40490FDBu | sign), half_pi = std::bit_cast<float>(0x3FC90FDBu | sign);
+        const float angle = 0.f > z ? pi + basic : basic;
+        deck_yaw_pitch = {z == 0.f ? half_pi : angle, forward[0] * 0.f + forward[1] * 1.f + forward[2] * 0.f};
+    }
+    // REF Skeleton Fill 82BE2148..2268 twist: physical record parts 10 - 6 against
+    // Processed352 (effective deck forward) about the reckoning up.
+    float twist = 0.f;
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+    if (const auto* actor = lab.skater()) {
+        const V4 across = sub(translation(actor->record.pose[10]), translation(actor->record.pose[6]));
+        const float squared = dot3(across, across);
+        const float inverse = ref::inverse_length_squared(squared, 2);
+        const float len = squared == 0.f ? 0.f : squared * inverse;
+        const V4 direction = len > 0.f ? scale(across, inverse) : V4{};
+        const float angle = core::wipeout_state::orientation::projected_angle(effective_z, direction, up);
+        const float turns = angle * std::bit_cast<float>(0x3E22F983u);
+        const float fraction = turns - std::floor(turns);
+        twist = (fraction - (fraction > 0.5f ? 1.f : 0.f)) * std::bit_cast<float>(0x40C90FDBu);
+    }
+#endif
+    I.previous_phase = phase;
+    const auto [fakie, mirrored] = skater.stance();
+
+    // ------------------------------------------------ pad -> input module -> AG intents
+    std::array<std::optional<input::XboxState>, input::device_slots> states{};
+    std::array<bool, input::device_slots> subtype{};
+    for (std::size_t s = 0; s < input::device_slots; ++s)
+        if (pads[s]) {
+            const auto& p = *pads[s];
+            states[s] = input::XboxState{p.buttons, {p.left_trigger, p.right_trigger}, {p.left_x, p.left_y}, {p.right_x, p.right_y}};
+            subtype[s] = p.subtype_7;
+        }
+    auto actions = I.pad.tick(states, subtype, device).value_or(input::GameplayActions{});
+    // Processed2636 (82DB4330 -> 825903C8, clamped to [-1, 1] with the native fsel pair).
+    float transition_action = 0.f;
+    {
+        const float value = actions.value(65);
+        const float lower = -1.f - value >= -0.f ? -1.f : value;
+        transition_action = 1.f - lower >= -0.f ? lower : 1.f;
+    }
+    input::ListenerContext context;
+    context.timestep = dt;
+    context.magnitude_held = {I.profile.magnitude_threshold, 0.f};
+    context.state_502 = false; // REF PlayerControls: bumper arbitration states never set
+    context.state_104 = false;
+    context.actor_flags = 0;   // REF PlayerControls actor_flags (free skate)
+    context.preferences = {};  // REF PushPreferences::default
+    // REF ConditionerCapabilityContext (no FE, HoM or challenge): 0x1C0.
+    context.physical_capabilities_204 = 0x1C0u;
+    // REF PhysOut Air 452: the ProcessOutput reset (82DB6EE8 -> 82DE53F0) clears it
+    // every tick; KnownAir Fill 82D36880 sets it only under Processed2468 bit 3
+    // (no producer in the viewer) and the wipeout output is not run.
+    context.air_reckoning_active = false;
+    // REF produce_analog runs every frame with the effective skeleton root Z;
+    // REF biped correction absent (biped contact inactive on board).
+    context.offboard_observation = input::OffboardAnalogObservation{root_z, std::nullopt};
+    context.gesture_difficulty = 0; // REF AnimationProfile physics_mode "easy" index 0
+    context.physical_state = state_16;
+    context.reverse_wipeout_control_x = false; // TU3 native (the reference's PC bail convention is off)
+    const auto intents = I.listener.tick(actions, context);
+
+    // ------------------------------------------------ animation_phase.rs observations
+    m.score_packet = {};
+    m.manual_exit = false;                       // HOST: Animation168 (ground manual opposition owner)
+    m.deck_yaw_pitch = deck_yaw_pitch;            // REF Skeleton 536/540 (82BE1AE8)
+    m.offboard_cadence_phase = 0.f;              // HOST: OffBoard 80 (biped owner)
+    m.offboard_locomotion_state = 0u;            // HOST: OffBoard 84
+    m.ground_slope_type = 0u;                    // HOST: OffBoard 88
+    m.biped_ground_thin = false;                 // HOST: OffBoard 330
+    skater.action.dropping_in = false;           // HOST: Grinds 324 (drop-in owner)
+    // Board possession 82D76D20: the skateboard controller is stopped outside
+    // states 500..502 (state_448 = 0), so REF held/free/returning are false.
+    m.toggle_board_physical = motion::offboard::ToggleBoardPhysical{
+        false,  // HOST grabbing_object: OffBoard 304 (world-grab owner)
+        false,  // REF holding_board: state_448 == 1
+        false,  // REF free_board: state_448 in 2..4
+        false,  // HOST retrieval_blocked: state flag 87
+        false,  // REF retrieval_active: state_448 == 4
+        0.f,    // HOST yaw: OffBoard 36 (bone 11 against the possession frame)
+        0.f};   // REF pitch: Fill writes 0.0
+    m.runout_physical = motion::offboard::RunoutObservation{
+        false,                // HOST OffBoard 331
+        {},                   // HOST OffBoard 64/128 velocity
+        com_velocity,         // REF Reckoning16 = Skeleton+16176 (HOST deck velocity without a skater)
+        up,                   // REF Reckoning96 = reckoning up
+        effective_x,          // HOST Skeleton drive frame 0 X (root frames owner): deck X
+        mirrored};            // REF animation stance
+    m.wipeout_physical = motion::wipeout::Physical{
+        // HOST wipeout-state outputs at their resets (Wipeout300 Fill 82D3EEE8 owner):
+        // Skeleton599, Animation144 (82DE3F38 stores FLT_MAX), Skeleton548, Animation148, flag 82.
+        false, std::numeric_limits<float>::max(), 0.f, 0u, false,
+        hips_up_y ? hips_up_y : std::optional<float>(deck_y[1]), // REF record.pose[23] Y.y (HOST deck Y.y without skater)
+        0.f, 0.f};                   // HOST Skeleton 496/500
+    // REF CalcLandingQuality 82DE61D0, reset every tick (publish_feedback).
+    core::landing_quality::Output landing{};
+    landing.update({I.filtered.previous_category, category, I.overall_normal /* HOST Collision+32 */, deck_velocity,
+                    flipped, deck_z, I.air_state.spin_speed /* REF Reckoning1572 (Ground Enter clears it first) */},
+                   I.landing_settings);
+    m.landing_physical = motion::landing::Physical{animation_height, landing.spin_92, landing.landing_type_96,
+                                                   m.riding.last_good_landing_velocity};
+    m.prelanding_physical = motion::air::PrelandingPhysical{
+        false,                               // HOST Air 444
+        air_normal_144_y,                    // REF Air 144 landing normal Y (HOST overall normal: --host-air-owner)
+        published_previous_lateral_tilt[0],  // REF Animation16 previous lateral tilt
+        com_velocity[1],                     // REF Reckoning16.Y
+        false, false, 0.f,                   // HOST OffBoard 316, 319, 32
+        time_to_land_valid,                  // REF Air 437 (HOST ballistic: --host-air-owner)
+        air_normal_36,                       // REF Air 32 landing normal Y (HOST overall normal: --host-air-owner)
+        time_to_land,                        // REF Air 184 (HOST ballistic: --host-air-owner)
+        animation_height};                   // REF
+    m.air_leg_physical = motion::air::AirLegPhysical{com_velocity, com, up, right_toe, left_toe, animation_height,
+                                                     false, time_to_land /* Air 184 */};
+    skater.action.physical_conditions = action::PhysicalConditions{false /* HOST flag 77 */, state_16};
+    motion::stock::GameplayConditions gameplay{};
+    gameplay.state = state_16;
+    gameplay.wants_runout = false;       // HOST flag 78
+    gameplay.physics_wiping = false;     // HOST flag 59
+    gameplay.body_flipping = I.air_state.flip_active; // REF Air 441 (82DB70D0; BeginBodyFlip 82D8EAB0 is KnownAir's)
+    gameplay.bumped = bumped;            // REF IsBumped 82BA7310
+    gameplay.wants_wipeout = false;      // HOST flags 63/65
+    gameplay.grabbing_object = false;    // HOST OffBoard 304
+    gameplay.retrieving_board = false;   // HOST OffBoard 323
+    gameplay.dropping_board = false;     // HOST OffBoard 322
+    gameplay.in_biped_air = false;       // HOST OffBoard 328
+    gameplay.hippy_hurdling = false;     // HOST OffBoard 317
+    gameplay.handplant_flags = 0;        // HOST Air 324
+    gameplay.handplant_time = 0.f;       // HOST Air 320
+    gameplay.handplant_thresholds = I.profile.handplant_thresholds; // REF
+    gameplay.footplant_active = false;   // HOST Air 448
+    gameplay.footplant_duration = 0.f;   // HOST Air 212
+    gameplay.footplant_contact_time = 0.f; // HOST Air 208
+    gameplay.time_to_skitch = -1.f;      // REF ground update: no skitch target writes -1
+    gameplay.skitch_transition_time = I.profile.skitch_transition_time; // REF
+    gameplay.time_to_land = time_to_land;             // REF Air 184 (HOST ballistic: --host-air-owner)
+    gameplay.time_to_land_valid = time_to_land_valid; // REF Air 437 (HOST ballistic: --host-air-owner)
+    gameplay.offboard_trajectory_time = 0.f;          // HOST OffBoard 120
+    gameplay.offboard_trajectory_valid = false;       // HOST OffBoard 331
+    gameplay.trucks_or_deck_contact = trucks_or_deck; // REF Collision 3472/3475 (lab truck/deck part contacts)
+    gameplay.offboard_time_to_land = 0.f;             // HOST OffBoard 32
+    gameplay.offboard_air_scalar_92 = 0.f;            // HOST OffBoard 92
+    gameplay.offboard_air_translation = {};           // HOST OffBoard 96
+    gameplay.offboard_landing_normal = {};            // HOST OffBoard 192
+    gameplay.offboard_committed_to_motion = false;    // HOST OffBoard 329
+    gameplay.offboard_obstacle_distance = 0.f;        // HOST OffBoard 112
+    gameplay.offboard_edge_distance = 0.f;            // HOST OffBoard 116
+    gameplay.reached_apex = com_velocity[1] < 0.f;    // REF 82BA5C78 Reckoning16.Y < 0
+    gameplay.can_land_on_board = false;               // HOST OffBoard 316
+    gameplay.landing_turning = false;                 // HOST OffBoard 318
+    gameplay.grind_contact = false;                   // HOST Grinds 318/322
+    gameplay.wheel_contact = wheel_contact;           // REF any Collision 3296..3299 (lab wheel contacts)
+    gameplay.tricks_blocked_on_stairs = false;        // REF constant
+    gameplay.moving_object = state_16 == 502;         // REF
+    m.gameplay_conditions = gameplay;
+    skater.action.gameplay_conditions = m.gameplay_conditions;
+    // REF 82DB70A0..70FC: Reckoning752 ground frame (Z at 32) and system up.
+    m.native_physical = motion::native::Physical{com_velocity, up, I.frames.ground[2], I.frames.ground};
+    m.bump_acceleration = ground_acceleration; // REF PhysOutAnimation 112 (82DF0508)
+    m.gesture_physical = motion::native::GesturePhysical{
+        false,                                       // HOST Processed2480 bit 12
+        false,                                       // REF category_12 == 500
+        std::array<std::uint32_t, 4>{0u, 1u, 2u, 3u}, // REF AnimationProfile gesture selections
+        false, false};                               // REF suppress_up, force_brake_bypass
+    m.shove_physical = motion::hand::ShovePhysical{
+        false,          // HOST interaction trigger: Processed probe 1792 (interaction probe owner)
+        {},             // REF zero without a trigger
+        false,          // REF category_12 == 500
+        false,          // REF OffBoard 311 (controller stopped)
+        animation_height};
+    // animation_grind.rs publish: FilteredState reset grind (no grind owner).
+    m.grind_physical = motion::grind::Physical{false, encode_name(""), {deck_velocity[0], deck_velocity[1], deck_velocity[2]},
+                                               {effective_z[0], effective_z[1], effective_z[2]}, flipped, mirrored,
+                                               animation_height, 0.f, twist /* REF Skeleton 504 (HOST 0 without a skater) */};
+    m.grind_conditions = motion::grind::conditions::Physical{false, 0u, 0u, 0u, false, time_to_land /* air_time_184 */, false};
+    motion::ConditionInputs conditions;
+    // Processed464.y (Ground96 wheel normal) for the slope factor: HOST wheel normal.
+    conditions.speeds = motion::SpeedInputs{ground_speed, forward_speed, I.speed_and_slope.calculate(I.wheel_normal[1], forward_speed)};
+    conditions.physical_state = motion::PhysicalStateInputs{category, false, ""};
+    conditions.time_since_last_input = 0.f; // HOST Processed2748 (bit 2472.23 has no producer; reference value 0)
+    conditions.mirrored = mirrored;
+    conditions.riding_fakie = fakie;
+    conditions.push_brake = motion::PushBrakeInputs{I.wheel_normal[1] /* HOST Ground80 */, false /* HOST foot IK support */,
+                                                    I.profile.maximum_ground_angle_degrees};
+    m.riding_conditions = motion::riding::RidingConditionInputs{com_velocity, root_x, root_z /* REF effective root */, deck_y[1],
+                                                                I.wheel_normal[1] /* HOST Ground80 */};
+    AnimationPhysical physical;
+    physical.conditions = conditions;
+    // REF physical_feedback.rs 82DB6EC0: conditioned turn, BoardMotion, Pumping.
+    physical.feedback.turning = {conditioned[0], conditioned[1], conditioned[5], conditioned[6], conditioned[7], forward_speed};
+    physical.feedback.crouching = {deck_velocity[1], ground_speed, I.pumping.pumping, I.pumping.absorption,
+                                   I.pumping.ground_normal_absorption, I.pumping.minimum_crouch,
+                                   I.pumping.deck_angle_absorption, animation_height};
+    physical.feedback.pumping_acceleration = I.pumping.pump_acceleration; // REF Pumping 268
+    physical.body_tilt = {I.frames.lateral_tilt[0], I.air_state.spin_speed /* REF Reckoning1572 */, category};
+    physical.fakie = {category, state_16, m.flags.doing_trick, root_z /* REF effective root Z */, deck_velocity,
+                      external_velocity, ground_speed};
+    physical.physical_stance = {skater.packet.regular_stance, skater.packet.riding_switch};
+    physical.foot_frame = motion::push::PushFootFrame{left_foot, right_foot, deck_position, deck_y, deck_z, flipped};
+    physical.board_present = false;      // REF OffBoard 311 (controller stopped on board)
+    physical.physical_28_byte75 = false; // REF category_12 == 500
+    physical.time_since_teleport = m.riding.time_since_teleport;
+
+    // ------------------------------------------------ advance
+    AdditionalResetFields reset{};
+    reset.requested_physics_mode = 1; // AnimationPhaseOutput::new
+    skater.advance(I.graphs, dt, intents.action_intents, physical, reset);
+
+    // ------------------------------------------------ outputs
+    TickOutput out;
+    out.parts = I.part_map.map(skater.hierarchy);
+    for (unsigned k = 0; k < 3; ++k) { // export order: fma over parts with the fractional weights
+        float sum = 0.f;
+        for (unsigned i = 0; i < 24; ++i) sum = std::fma(f(out.parts[i][12 + k]), f(I.weights.fractional[i]), sum);
+        out.com[k] = std::bit_cast<std::uint32_t>(sum);
+    }
+    I.previous_parts = out.parts;
+    I.previous_com = out.com;
+    // ProcessAnimAttributes 82BDA0D0 subset for the next tick's physical
+    // publication (scalar handlers 82BDACF0.., kind-3 contact events 82BDAAA0..).
+    I.processed = {};
+    float push_speed = 0.f;
+    bool push_requested = false;
+    const auto named = [](std::string_view text) { return encode_name(text); };
+    static const AttributeName kTurn = named("Turn"), kBalance = named("Balance"), kCarving = named("Carving"),
+                               kPump = named("PlayerControlledPump"), kEntering = named("EnteringCoffin"),
+                               kIn = named("InCoffin"), kLeaving = named("LeavingCoffin"), kPush = named("push_contact"),
+                               kBodySpin = named("BodySpin"), kPhysBodySpin = named("PhysBodySpin"),
+                               kHardTurn = named("HardTurn");
+    // extended_attributes.rs flag handlers the state selection / PostInput latches
+    // read (kind-0 attributes only, like dispatch_attribute). Wipeout, off-board,
+    // plant, hippy-jump and boneless flags stay 0: their states have no viewer owner.
+    static const AttributeName kDangerZone = named("DangerZone"), kLateTrick = named("LateTrick"),
+                               kNoDangerZone = named("NoDangerZone"), kChristAir = named("ChristAir"),
+                               kFootJump = named("FootJump"), kFrontFlip = named("FrontFlip"), kBackFlip = named("BackFlip"),
+                               kGrabbing = named("Grabbing"), kWantsLeft = named("WantsLeftAirGrab"),
+                               kWantsRight = named("WantsRightAirGrab"), kOneFootIntent = named("OneFootIntent");
+    for (const auto& a : skater.attributes.entries()) {
+        if (a.kind == 0) {
+            if (a.name == kFrontFlip) out.attribute_flags_2468 |= 0x80u;           // scalar_attributes.rs
+            else if (a.name == kBackFlip) out.attribute_flags_2468 |= 0x40u;
+            else if (a.name == kGrabbing) out.attribute_flags_2468 |= 0x20u;
+            else if (a.name == kWantsLeft || a.name == kWantsRight) out.attribute_flags_2468 |= 0x10u;
+            else if (a.name == kOneFootIntent) out.attribute_flags_2488 |= 0x0200'0000u; // extended_attributes.rs
+            else if (a.name == kDangerZone) out.attribute_flags_2472 |= 0x8000u;
+            else if (a.name == kLateTrick) out.attribute_flags_2472 |= 0x20u;
+            else if (a.name == kNoDangerZone) out.attribute_flags_2472 |= 0x10u;
+            else if (a.name == kChristAir) out.attribute_flags_2472 |= 0x40u;
+            else if (a.name == kFootJump) out.attribute_flags_2480 |= 0x2000u;
+        }
+        const float scalar = std::bit_cast<float>(a.payload[0].value_or(0u));
+        if (a.name == kTurn) I.processed.turn = -scalar;
+        else if (a.name == kHardTurn) I.processed.hard_turn = -scalar; // scalar_attributes.rs HardTurn
+        else if (a.name == kBalance) I.processed.balance = -scalar;
+        else if (a.name == kBodySpin) I.processed.body_spin = -scalar;              // 82BDB084
+        else if (a.name == kPhysBodySpin) I.processed.physical_body_spin = scalar;  // 82BDB970
+        else if (a.name == kCarving) I.processed.carving = true;
+        else if (a.name == kPump) I.processed.player_controlled_pump = true;
+        else if (a.name == kEntering || a.name == kIn || a.name == kLeaving) I.processed.coffin = true;
+        else if (a.name == kPush && a.kind == 3 && (a.status & 12) != 0) {
+            // contact_events.rs: strength 1.0 requests the push (Processed2468 bit25);
+            // push speed = |trajectory bone translation| / animation timestep.
+            const float strength = std::bit_cast<float>(a.payload[5].value_or(0u));
+            I.processed.push_contact = true;
+            push_requested = strength == 1.f;
+            const auto& t = skater.hierarchy.at(I.trajectory_bone)[3];
+            const float trajectory = ref::length({t[0], t[1], t[2], 0.f});
+            push_speed = push_requested ? trajectory * (1.f / dt) : 0.f;
+        }
+    }
+    // Ground propulsion 82D948B8 (PhysicsGround only; Processed2472 bit9 foot-IK
+    // suppression HOST false): the speed change along the effective deck forward.
+    // The HOST owner (--host-air-owner) keeps its old ground-or-takeoff gate.
+    if ((publication ? phase == PhysicalPhase::ground : on_ground) && push_requested) {
+        const float change = ref::push_speed_change(push_speed, forward_speed, std::fabs(forward_speed), I.push_limits);
+        out.push_velocity = std::array<float, 3>{effective_z[0] * change, effective_z[1] * change, effective_z[2] * change};
+        out.push_speed = push_speed;
+    }
+    out.conditioned_turn = conditioned;
+    out.lateral_tilt = I.frames.lateral_tilt[0];
+    out.target_lean = I.frames.target_lean_angle;
+    out.pump_acceleration = I.pumping.pump_acceleration;
+    out.bumped = bumped;
+    out.reckoning_up = {up[0], up[1], up[2]};
+    out.reckoning_ground_normal = {reckoning.ground_normal[0], reckoning.ground_normal[1], reckoning.ground_normal[2]};
+    out.reckoning_system = I.frames.system;
+    out.air_spin_speed = I.air_state.spin_speed;
+    out.air_spin_angle = I.air_state.spin_angle;
+    out.board_flipped = skater.packet.board_flipped; // AnimOut stance byte of this tick (Processed2468 bit20 next tick)
+    // This tick's steering attributes (the physics of this tick reads them: steering.hpp).
+    out.steering_turn = I.processed.turn;
+    out.steering_hard_turn = I.processed.hard_turn;
+    out.steering_balance = I.processed.balance;
+    out.push_contact = I.processed.push_contact;
+    // REF truck steering for this tick's physics (steering.hpp). PhysicsGround runs
+    // SteeringTilt 82D92440 on the animation's Turn / HardTurn / Balance with the
+    // BoardToolkit control sign; GroundAnimation (the viewer's takeoff) and the air
+    // pass a zero tilt. Processed2468 bit 20 is this tick's stance byte; 2472 bits
+    // 27/26 come from the completed tick's wheel contacts (HOST: the lab contact
+    // list for the solver's impulse reports). HOST: the speed wobble 82D93xxx owner
+    // between tilt and trucks is not run (as before, SpeedWobble+36 = 0).
+    {
+        const bool switched = skater.packet.board_flipped;
+        std::array<bool, 4> wheel{};
+        if (lab.full_board())
+            for (const auto& c : lab.last_contacts())
+                if (c.body_a < 4) wheel[c.body_a] = true;
+        const std::uint32_t truck_flags_2468 = switched ? 1u << 20 : 0u;
+        const std::uint32_t truck_flags_2472 = ref::wheel_contact_bits_2472(wheel, switched);
+        if (phase == PhysicalPhase::ground) {
+            const V4 forward = switched ? neg(deck_z) : deck_z;            // BoardToolkit effective Z
+            const float speed_2612 = dot3(deck_velocity, forward);           // SkateboardMotion168
+            const float absolute = speed_2612 * (speed_2612 > 0.f ? 1.f : -1.f);
+            const float tilt = ref::calculate_tilt(
+                I.steering_settings,
+                {I.processed.turn, I.processed.hard_turn, absolute, switched ? -1.f : 1.f, I.processed.balance,
+                 std::bit_cast<float>(0x3F333333u) /* Processed2760: initial equipment truck tightness 82593988/94 */,
+                 I.processed.push_contact},
+                &I.steering_push_scalar, &I.steering_damped_turn);
+            I.truck_steering.update(tilt, I.steering_settings.tilt_blending, truck_flags_2468, truck_flags_2472);
+        } else {
+            I.truck_steering.update(0.f, I.steering_settings.tilt_blending, truck_flags_2468, truck_flags_2472);
+        }
+        out.truck_targets = I.truck_steering.targets;
+    }
+    std::vector<research::AnimationAttribute> attributes;
+    for (const auto& a : skater.attributes.entries()) {
+        research::AnimationAttribute r;
+        r.name = a.name.words;
+        r.kind = a.kind;
+        r.status = a.status;
+        for (std::size_t i = 0; i < 6; ++i) r.payload[i] = a.payload[i].value_or(0u);
+        r.begin_time = a.begin_time;
+        r.end_time = a.end_time;
+        attributes.push_back(r);
+        auto text = attribute_text(a.name);
+        if ((a.kind == 0 || a.kind == 2) && a.payload[0]) text += "=" + std::to_string(std::bit_cast<float>(*a.payload[0]));
+        out.attribute_names.push_back(std::move(text));
+    }
+    // ProcessAnimAttributes 82BDA0D0 jump subset: JumpHeightOverride refreshes
+    // the cache during the scan; the suffix clears it without TrickHeight.
+    const auto override_name = encode_name("JumpHeightOverride");
+    for (const auto& a : skater.attributes.entries())
+        if (a.name == override_name) I.height_override = std::bit_cast<float>(a.payload[0].value_or(0u));
+    out.jump = research::finalize_jump(attributes, I.height_override, I.jump_settings.allow_height_override, I.jump_settings);
+    const auto trick_name = encode_name("TrickHeight");
+    const bool has_trick_height = std::any_of(skater.attributes.entries().begin(), skater.attributes.entries().end(),
+                                              [&](const auto& a) { return a.name == trick_name; });
+    if (!(has_trick_height && I.jump_settings.allow_height_override)) I.height_override.reset();
+    for (const auto& g : intents.gestures) {
+        char text[96];
+        std::snprintf(text, sizeof text, "%s stick%u strength %.2f", g.name.c_str(), g.stick, g.strength);
+        out.gestures.emplace_back(text);
+    }
+    for (const auto& p : intents.published)
+        if (std::fabs(p.value) > .01f) out.intents.push_back(p.name + "=" + std::to_string(p.value));
+    const auto& frame = skater.motion_controller.frame;
+    if (frame.current) {
+        std::vector<std::string> path;
+        for (std::optional<std::size_t> s = *frame.current; s; s = I.graphs.motion.binding.states[*s].parent)
+            path.push_back(I.graphs.motion.binding.states[*s].name);
+        for (auto it = path.rbegin(); it != path.rend(); ++it) out.state += (out.state.empty() ? "" : ".") + *it;
+    } else out.state = "(none)";
+    out.tree = m.animation.current_name().value_or("(none)");
+    out.physical_state = state_16;
+    out.filtered_category = category;
+    // ForcePhysics 82BB2868: the request is consumed once (frame.rs force_mode.take()).
+    if (m.riding.force_mode) {
+        out.force_mode = motion::riding::native_value(*m.riding.force_mode);
+        m.riding.force_mode.reset();
+    }
+    out.transition_action_2636 = transition_action;
+    out.wheel_normal = I.wheel_normal;
+    out.reckoning_ground = I.frames.ground;
+    out.body_flipping = I.air_state.flip_active;
+    out.body_spin_2640 = I.processed.body_spin;
+    out.reckoning_heading = I.frames.heading;
+    if (ballistic_valid) out.time_to_land = ballistic_time; // HOST stand-in (diagnostic with a publication)
+    out.doing_trick = m.flags.doing_trick;
+    return out;
+}
+
+} // namespace skate3::viewer::graph_skater

@@ -1,13 +1,489 @@
 # Board / free-deck viewer (physics-owned diagnostic)
 
-Ollie pose update: flick the right stick down then up with the S3DECK03 profile,
-private/ollie.s3clips and **bind-composed S3POSE02** private/ollie.s3pose.
-The launcher prefers private/board-jump.s3deck when present. The stock COM now
-feeds the pop and board animation drives the hook; this remains a partial graph
-and root-carrier implementation. See `research/OLLIE_POSE.md` for regeneration,
-checks and remaining parity gaps. `--ollie-poses PATH` selects the pose library;
-`--ollie-test-ticks N` runs a reproducible takeoff/air/landing sequence after
-`--advance-ticks` for inspection. Legacy unbound pose exports are refused.
+## Graph-driven skater
+
+The skater (and, without a physical skater, the board hook and pop) is driven
+by the game's own stock graphs through the animation tree (`animation/`,
+`research/ANIMATION_GRAPH.md`). This replaced the old HOST clip sequencer
+(ride/crouch/ollie clips picked by host code, `OllieRunner`, `private/ollie.s3clips`
+and `private/ollie.s3pose`). Each fixed physics tick (`graph_skater.cpp`):
+
+1. **Input.** Every XInput slot (or the script) goes through the input module:
+   `PadInput` (8296D5F8 conversion, pad history, stock gameplay map) ->
+   `InputListener::tick` (Derived controller, riding/manual/trick/anticipation/
+   wipeout/grind/off-board producers, flick-it recognisers on the seven stock PAT
+   files) -> this tick's ActionGraph intents.
+2. **Observations.** Every field `skate-game physics/animation_phase.rs`
+   publishes is written from the completed lab output of the preceding tick
+   (physics is read only), see the table below.
+3. **Graphs.** `SkaterAnimation::advance`: stock ActionGraph, MotionGraph,
+   playback trees with TU3 transition smoothing, pose evaluation (bind pose
+   included), hierarchy, AnimOutPhysIn packet and ordered attribute list.
+   Defaults: the TU3 generated-controller semantics (`Tu3Generated`, what
+   TU3 builds for the skater: shared cached conditions, operand order,
+   folded conditions; research/ANIMATION_GRAPH.md), TU3 VBR block-boundary
+   key sampling, and the deferred ACS command encoding the in-game skater uses
+   (clip times and Blend / ChannelBlend weights quantised as TU3's encoders do,
+   `CommandEncoding::Deferred`; equal to TU3's deferred pipeline on every
+   recorded tick).
+4. **Pose -> physics.** `AnimationPartMap` (ProcessData 82BD8BB4, word-exact
+   with S3POSE03, test `anim_parts_s3pose03`) maps the hierarchy to the 24
+   physical parts; `target_clip_skater` feeds them to the skater drives at
+   animation_to_world x part, the ported skeleton root (SkeletonRootFrames
+   82BE0318, `skeleton_root.hpp`: predicted board position x reckoning
+   system frame x heading alignment x the animation board's translation
+   removed; ground ticks re-derive the heading alignment, the animated
+   takeoff/air keeps it). In the air the hook target is the root's animated
+   board target (82BDDA5C). So the board's flip / shuvit and the physical
+   board's lag no longer turn the skater. Trick tour, largest hips rotation
+   from takeoff (physical / clip's own target): 360 flip 25.3 / 25.5 deg (55
+   with the old deck carrier), varial kickflip 19.7 / 20.0 (44), heelflip
+   24.7 / 24.7 (43), hardflip 30.5 / 30.2 (44); the nollies' ~45 deg is the
+   clip itself. `--skater-on-deck` restores the old deck carrier.
+5. **Jump.** The packet attributes go through `finalize_jump` (the jump subset
+   of ProcessAnimAttributes 82BDA0D0, with the JumpHeightOverride cache). The
+   game's state selection (see State selection and KnownAir) opens the
+   takeoff: the trick's ForcePhysics(0) plus the animated board pitch selects
+   GroundAnimation 103, whose Enter enables the angular-only hook (82C05658)
+   following the skeleton root's animated board target. The edge-filtered
+   `jump` (PostInput 82DB5588) in GroundAnimation calls 82D93618 through
+   `lab.launch_jump` (COM +592 = physical skater COM) and launches the
+   trajectory selector. The
+   prepared velocity +704 is the REF Processed704 (input-phase 1184,
+   motion_math prepared_jump_velocity): the PrepareJump tick snapshots the
+   ground velocity (Processed416: deck velocity minus its component along the
+   reckoning ground normal) and later ticks add only the slope's gravity, so the
+   takeoff's tail scrape no longer costs the pop its speed (kickflip: 4.70 m/s
+   in the air and 4.63 after landing, was 4.2 / 4.25 with the current deck
+   velocity). Pop height in Easy does not depend on jump strength: the stock
+   physics_mode easy JumpMinHeight and JumpMaxHeight are both 1.71 m (Normal
+   1.33-1.71, Hardcore 1.21-1.71). While airborne the hook target keeps
+   following the animation board part, so flip tricks rotate the board. The
+   selector lands (KnownAir / PhysicsAir -> PhysicsGround: hook disable, HOST
+   drag restore). `--host-air-owner` restores the old HOST owner (PrepareJump
+   opens the takeoff, `jump` launches, wheel contact after launch+10 ticks
+   lands).
+6. **Push.** The graph's `push_contact` event becomes the reference push
+   speed change, applied to the board with `lab.add_velocity` (see Push).
+
+The published physics state is the game's selected state (State selection
+and KnownAir below): PhysicsGround **100**, GroundAnimation **103**,
+PhysicsAir **200**, KnownAir **201**. The filtered category comes from the
+reference `FilteredState::update` (82DE5BA0, skate-core
+`physics/filtered_state.rs`) over that state and its category: 100 / 103 ->
+Ground **1**; 200 -> Air **2** after the native air delay (more than 3 air
+ticks), back to Ground on contact; 201 -> Air, Ground on contact after more
+than 5 air ticks (Air 443 targeting-grind: no grind owner, false). With
+`--host-air-owner` the old HOST owner publishes 100 (ground, takeoff) / 200
+(air). The MotionGraph trick states advance on clip expiry (`WillExpire`),
+not on the physical category.
+
+Missing data (banks, graphs, PATs or db.big) prints `GRAPH_SKATER unavailable
+(...)` and the skater keeps the static bind pose (`target_static_skater`);
+`--static-skater` selects that deliberately. Graph diagnostics (an exception
+from `advance`) are printed in full and the viewer falls back to the bind pose.
+
+Inputs: `--anim-assets DIR` (default the sibling recomp installation holding
+`private/stock/data/{anim,state,joystick}`), `--anim-db FILE` (default
+`<game data>/big/db.big`, then `private/game-data/big/db.big`). Removed with
+the old path: `--ollie-clips`, `--ollie-poses`, `--ollie-test-ticks`,
+`--crouch-test-ticks`, `--ollie-trace` (use `--script-input`), `--joystick`
+(the PATs come from the animation assets) and `--gesture-difficulty` (the
+reference AnimationProfile passes physics_mode easy = 0).
+
+Console log: `ANIM tick N phys S cat C [trick] | <MotionGraph state path> |
+<current tree>` whenever the state or tree changes; `GESTURE`, `GRAPH_SKATER
+takeoff/pop/landed` events; `STATE tick N: old -> new | mode, boardZ.y, 2572,
+bit10, wheels, contact, timer, 2472 | tree` for every selected change,
+`FORCE_PHYSICS` mode changes, `STATE_SEQUENCE` per trick and `TIME_TO_LAND`
+per air (published Air 184 and the HOST ballistic stand-in against the
+actual landing), summaries after `SCRIPT_DONE`; `--anim-trace` adds the
+ordered attribute list and the AG intents when they change, and the TRACE
+line carries `state` and the published `air184`.
+
+### Scripted input (headless)
+
+`--script-input FILE [--script-ticks N]` runs a scripted controller for N fixed
+ticks (default: the script length) before presentation, then prints
+`SCRIPT_DONE` (launches, landings, graph diagnostics, state, tree). Format in
+`script_input.hpp`; `scripts/ride_ollie_kickflip.txt` pushes, ollies and
+kickflips; `scripts/air_body_spin.txt` ollies with the left stick held (body
+spin, see Air reckoning). Flicks replay the stock PAT coordinates the same way the input
+module's reference corpus does. Combine with `--start-paused --frames 5
+--screenshot PNG` to capture the scripted state, e.g. mid-air:
+
+```powershell
+build-vulkan-debug/tools/deck_viewer/Release/skate3_deck_viewer.exe private/board-v4.s3deck MAP --physical-skater `
+  --script-input tools/deck_viewer/scripts/ride_ollie_kickflip.txt --script-ticks 383 --start-paused --frames 5 `
+  --no-menu --no-controller --standard-camera --screenshot research/private/anim-viewer/kickflip-side-t383.png
+```
+
+`scripts/trick_tour.txt` (run after `--advance-ticks 60`) crouches and flicks
+heelflip, pop shuvit, FS pop shuvit, varial kickflip, hardflip, 360 flip,
+nollie, nollie kickflip and an ollie with a right-trigger grab. A flick without
+the preceding crouch pops at the graph's JumpHeightOverride floor (strength
+0.2); after the crouch AnticStrength reaches 0.99 and TrickHeight selects
+strength 1, as the stock data authors it.
+
+### Feedback producers ported into the viewer
+
+The physical feedback the riding families read is produced by reference
+producers ported into `riding_reference.hpp` (viewer only; physics is read,
+never written). Lab inputs are named; where a lab input itself has no native
+owner it is a stand-in listed below.
+
+| Producer (reference, TU3) | Lab / graph inputs | Feeds |
+| --- | --- | --- |
+| BoardGround sample_accelerations (82C082B8) | the seven board bodies' velocity words, previous tick | part accelerations |
+| BoardDynamicNormal (82C02388) | wheels 0..2 contact flags and accelerations, body gravity words 36..38, previous ground speed; physics_reckoning Dynamic* | Ground64 (reckoning dynamic up) |
+| GroundOrientation (82D8C8F0) + ReckoningFrames (82D8D688/D930/C4F8), PhysicsGround (ground and animated takeoff); the BodySpin ground caller records the previous PhysBodySpin attribute | wheel normal (stand-in), Ground64, deck speed, wheel contact count, deck basis, effective forward, previous Balance / coffin / PhysBodySpin attributes, COM-to-deck (below); physics_reckoning curves | reckoning up (Reckoning96 / system up), ground frame (PhysOutGround 0..48), target lean, lateral tilt, BodySpin history |
+| air reckoning: PhysicsAir advance (82D346C0) -> Reckoning::UpdateAirStates (82D8DBD8) with BodySpin (82D8BF58/C2D8), UpdateBodyFlip (82D8EC70), limit_angle (82BD3E78), heading rotation (82D8DFD4) and the complete CalculateTransform (body flip 1008, inverse 944); `air_reckoning.hpp`, PhysicsAir 200 and KnownAir 201, on the same filters and frames | PhysicsAir: landing normal = the trajectory selector's suggestion (`tick` parameter `air_suggested_normal`) else the reckoning up; blend gate (DontAlignAnglePhysicsAir / SpeedToAlignToGround_PhysAir, 0 on the first air tick); spin target = -BodySpin attribute (Processed2640) x MaxSpinSpeed x pi/180 x BodySpinInputFilter(2 x air time). KnownAir (82D35C58, `known_air.hpp`): the selection's landing normal, alignment weight 1 / frames-to-landing, CalculateBodySpinSpeed / CalculateBodyFlipSpeed targets, BeginBodyFlip / ResetBodyFlip; previous PhysBodySpin attribute (Processed2812); COM-to-deck; physics_mode easy; physics_reckoning / physics_bodyspin / physics_airstates | reckoning up, system frame (so body spins turn the skeleton root and the skater), ground frame, lateral tilt (TiltVs*Air), air spin speed / angle (Reckoning1572/1568); spin pair reset on PhysicsAir exit / Ground Enter (82D346A0 / 82D37538) |
+| animation record com_to_deck_world (82BEBF88) | previous graph pose: COM minus board part, rotated by deck basis x board-part basis^T (the HOST carrier's root) | reckoning and pumping |
+| Pumping update/calculate (82D8F228/F470), PhysicsGround only, reset on ground enter/exit | deck position, reckoning ground normal, COM-to-deck, previous PlayerControlledPump attribute; physics_pumping, physics_mode easy | crouching 188/516/520/528/532, pumping_acceleration |
+| turn conditioner (82DEFF38, input module port) | deck speed, stance-signed target lean, previous Turn attribute (Processed2676), Carving attribute (2468 bit31), packet mirror; physics_animation | turning field_32/36/52/56/60 (PhysOutAnimation 32..60) |
+| ground acceleration / IsBumped (82DF0508 / 82BA7310) | deck acceleration, deck frame, reckoning ground frame; anim_motion/bumps | bump_acceleration, bumped |
+| AnimationFeedback lateral-tilt latch (82DEFB6C) | reckoning lateral tilt | Animation16 (prelanding) |
+| CentreOfMassFilter (82DE56B0) | physical skater COM and velocity (Skeleton+16144/16176 = Reckoning64/16) | fakie external velocity (Reckoning0) |
+| Skeleton Fill deck angles (82BE1AE8) | previous graph pose board part forward, packet board-flipped byte | deck_yaw_pitch (536/540) |
+| Skeleton Fill twist (82BE2148..2268) | physical record parts 10/6, effective deck forward, reckoning up | grind twist (504) |
+
+Verified effect (headless, `scripts/carve.txt`): carving right, the reckoning
+lean reaches +0.39 rad, the conditioned turn -0.51/-0.50 and the graph's turning
+blend parameter `ANGLE` moves 0 -> +0.56 with the `Carving` attribute; carving
+left (earlier run) `ANGLE` reaches -0.54. Below about 4 m/s the stock
+ActionGraph turns a held stick into `KickTurn`. On flat ground the reckoning up
+stays vertical, so the lateral tilt (a slope term) stays 0. A collision at
+speed raises `bumped` and the graph plays `RidingIdle.Bumped`.
+
+### Air reckoning
+
+PhysicsAir (state 200) runs the reference air reckoning
+(`air_reckoning.hpp`: skate-core `air/reckoning`, `air/body_spin.rs`,
+`air/body_flip.rs`; the caller rule of skate-game `physics/air_phase.rs`
+advance) on the same GroundOrientation filters and ReckoningFrames as the
+ground reckoning, so the reckoning up and the system frame (and with them the
+skeleton root, the skater and the animated air board target) follow it. The
+animated takeoff stays on the ground reckoning (PhysicsGround). Inputs: the
+previous tick's `BodySpin` (negated, Processed2640) and `PhysBodySpin`
+(Processed2812) attributes, which the stock graphs publish from the input
+module's left-stick intents; the COM-to-deck vector; the air time (PhysicsAir
+time_in_state, equal to the Processed2664 state timer there); physics_mode easy
+(EasyBodySpins and PerfectBodyFlips both set). The landing normal is the
+trajectory selector's suggestion (`tick` parameter `air_suggested_normal`,
+passed from the viewer's selector in 200 / 201), else the current reckoning up.
+KnownAir 201 runs its own call (Update 82D35C58, `known_air.hpp`, computed by
+the viewer's state update and performed by the next graph tick's reckoning):
+UpdateAirStates with the selection's landing normal (Air 64), the alignment
+weight 1 / max(remaining frames - 3, 2), the target of
+CalculateBodySpinSpeed 82D360B0 (0 while the stick is held unless Processed2472
+bit 28; after release the landing-heading auto-alignment, clamped to
+MaxAutoBodySpinSpeed) and the flip speed of CalculateBodyFlipSpeed 82D35F40.
+BodySpin (82D8BF58) clamps a non-zero auto target to +-2 rad/s, so under
+PhysicsAir a held spin caps at 2 rad/s; with KnownAir's zero target the
+proportional branch (PropBodySpinVsTime) drives it. ResetBodyFlip 82D8E9E0
+runs on KnownAir Enter / Exit and BeginBodyFlip 82D8EAB0 when
+CalculateBodyFlipSpeed starts a flip (2468 FrontFlip / BackFlip with Grabbing /
+Wants*AirGrab, collision time above Hash_AA79C93673533C5B, no OneFootIntent);
+Exit clears the spin pair. CTest `known_air_vs_rust` replays the skate-core
+functions (research/private/known-air-ref-stage: a recording KnownAirRuntime
+with the skate-game math adapters) on 20,000 random cases: settings 5/5,
+2,880,000 words, 0 mismatches. Not run (no owner): KnownAir's foot plants,
+grind air assist feet, COM-following skeleton (82BDE7B8), head tracking and
+Exit's RestoreVelocity 82D35998.
+
+Verification: CTest `air_reckoning_vs_rust` replays the private trace of a Rust
+harness (`research/private/air-reckoning-ref-stage`, read-only path
+dependencies on skate-core / skate-data; settings from the converted stock
+vault, checked word for word against the db.big values the C++ loads): ground,
+air and plant ticks (spins left/right in easy/normal/hardcore/test modes,
+release, random sticks, suggested and steep landing normals, varying
+COM-to-deck and timestep, perfect and timed body flips, direct/additive spin
+selections) plus BodySpin, UpdateBodyFlip and limit_angle sweeps: 364,604
+output words, 0 mismatches. The same replay shows the viewer's identity-flip
+ground transform equals the complete one in value (only the sign of a zero
+differs). `scripts/air_body_spin.txt` (left stick right through the ollie)
+in KnownAir 201: the proportional branch ramps the spin to -7.5 rad/s 9 ticks
+after the pop, peaks at -7.97 rad/s and stays below -6.6 rad/s while held; after
+release KnownAir's auto-alignment target decelerates it by 0.2 rad/s per tick
+(-5.4 rad/s at landing); the reckoning heading turns 301 deg in the 47 air
+ticks and the skater's hips 178 deg from takeoff. The old PhysicsAir path
+(`--host-air-owner`): held, the auto-spin branch holds -2 rad/s; after release
+the proportional branch reaches -4.6 rad/s by landing; heading 96 deg, hips 75
+deg (26 deg without the spin). Both land sideways and stop the board (0.2 m/s).
+
+### State selection and KnownAir
+
+The physics state is selected by the game's logic, not by a viewer owner
+(main.cpp `game_owner_tick`, in skate-game `physics/frame.rs` order each fixed
+tick):
+
+1. The graphs run; the MotionGraph ForcePhysics request (82BB2868 Begin) is
+   latched into Skeleton16420 (0 follow animation, 1 physics board, 2 animated
+   board; constructed 0) and consumed.
+2. ProcessInput: the flag reset 82BF9EF0 (2468 = 0x2000 | old & 8, 2472..2484
+   = 0, 2488 &= 0x1FFFFF), this tick's attributes (`jump`, `PrepareJump`,
+   DangerZone, LateTrick, NoDangerZone, ChristAir, FootJump) and the completed
+   tick's PhysOut (wheel contact count 2556 = wheels 0..3 touching, 2468 bit 16
+   deck / bit 17 truck contact, Air 441, Air 184 -> 2772, the GroundAnimation
+   launch Air 442 / 128); the ground position 82C02840 (lowest wheel centre in
+   the reckoning ground frame, Processed496) and the ground history (480 / 512).
+3. PostInput 82DB5588 (`physical_player.hpp`): the state-frame counter
+   (Player1304 -> Processed2572: +1 per tick, zeroed by the rising edge of
+   `jump` while Player1296 bit 30 is armed or by FootJump, 100 after any state
+   change), the `jump` edge filter, the trajectory selector Update 82D68800 ->
+   2468 bit 10 (valid), and the latches 82DB5CF8 (2472 bit 2 PrepareJump, bits
+   2 / 3 jump or LateTrick; they expire after more than 20 frames, on
+   NoDangerZone, or when DangerZone drops).
+4. CalcSuggestedState 82D8ADE8 (`state_selector.hpp`); on a change Player1304
+   = 100 and SetPhysicsState 82DB8540: the state timer (1344 / 2664) zeroed,
+   2504 / 2516 published, old Exit, new Enter.
+5. The selected state's update. GroundAnimation 82D33E30 pops on the
+   edge-filtered `jump` (82D93618, its inputs unchanged) and launches the
+   trajectory selector (GetLaunchInfo with the jump velocity and player_jumped,
+   7 trajectories under 2468 bit 13, Launch 82D67848 + Update; Fill 82D34150
+   publishes Air 442 / 128). PhysicsAir 82D346C0 runs the trajectory owner
+   (`PhysicsAirTrajectory::advance`: relaunch every 7 ticks, all-missed COM
+   latch, Air 184 / 144). KnownAir 82D35C58 (`known_air.hpp`):
+   InitTrajectoryInfo on a changed selection, CalculateBodyFlipSpeed /
+   CalculateBodySpinSpeed, the alignment weight and the time in state; its
+   Reckoning call (UpdateAirStates, BeginBodyFlip) runs in the next graph
+   tick's reckoning (see Air reckoning). Enter / Exit: GroundAnimation, PhysicsAir and
+   KnownAir enable the angular-only hook (`lab.enter_air`), PhysicsGround
+   disables it (`lab.enter_ground`, HOST drag restore); PhysicsAir Enter
+   82D34388; KnownAir Enter 82D352D0 (ResetBodyFlip, InitTrajectoryInfo) and
+   Exit 82D35920 (ResetBodyFlip, selector reset, spin pair cleared).
+6. State timer += dt; the solve; the PhysOut the next tick's graphs read:
+   State16 = the selected id; PhysicsAir: Air 184 = 4.0 while its all-missed
+   latch holds else 0, Air 437 false, Air 144 = its landing normal; KnownAir:
+   Air 184 = collision time - time in state, Air 437 true, Air 32 = Air 144 =
+   the selection's landing normal; ground states: the reset values. The graph
+   skater publishes them (prelanding, air legs, gameplay time-to-land, grind
+   conditions air_time_184) and the selector's suggested normal goes to the air
+   reckoning.
+
+Viewer mapping: PhysicsGround -> ground (ground reckoning, root heading
+re-derived), GroundAnimation -> the hook-driven takeoff (ground reckoning with
+the retained heading, zero truck tilt), PhysicsAir / KnownAir -> air (air
+reckoning, zero truck tilt). The skeleton root, the prepared jump velocity
+(Processed704), COM +592, the REF truck steering, the camera hooks and the hips
+diagnostics are unchanged. Module verification: CTest `state_selector_vs_rust`
+(300,085 ticks) and `air_trajectory_vs_rust` (750,920 words) against the Rust.
+
+Observed (University, `--advance-ticks 60`, the seven scripts): every trick
+runs PhysicsGround -> GroundAnimation -> KnownAir -> PhysicsGround. Ollie in
+`ride_ollie_kickflip`: ForcePhysics 1 -> 0 at tick 211 (B_OLLIE_G); 100 -> 103
+at 218 (animated board part Z.y 0.044 > MaxDeckZAxisYForAnimatedDeck 0.02);
+pop at 223 (same tick, pop and air speed as the HOST owner); 103 -> 201 at 224
+(2572 = 1, 2468 bit 10); ForcePhysics 0 -> 2 at 239 (B_AIR_CYC); 201 -> 100 at
+271 (wheel contact after the 0.04 s settle, latch clear; Land requests
+ForcePhysics 1 the same tick): 48 air ticks, as before. The pop shuvit and FS
+pop shuvit add 201 -> 200 -> 201 three ticks after the pop: a truck / deck
+contact after 0.04 s while DangerZone holds the jump latch (2472 bit 2) selects
+PhysicsAir, which relaunches the selector and returns to KnownAir the next
+tick. launches = landings and 0 graph diagnostics in all seven scripts
+(trick_tour 9, ride_ollie_kickflip 2, carve 0, shuvit_push 1, air_body_spin 1,
+kickflip_camera 1, pop_strength 2); no unsupported state was requested.
+
+Time-to-land: the KnownAir collision time at entry against the actual time
+from entry to landing: ollie 0.868 vs 0.783 s, heelflip 0.868 vs 0.850, varial
+kickflip 0.868 vs 0.767, hardflip 0.901 vs 0.983. Mean |published Air 184 -
+actual remaining time| over the KnownAir ticks of the seven scripts: 0.052 s
+(784 ticks); the old ballistic stand-in (deck to its takeoff height): 0.034 s
+(787 ticks). On this flat ground the prediction usually lands 2 to 6 ticks
+after the board does. The KnownAir time is the selector's COM-origin
+trajectory against the world (TrajectoryRadius sphere). Since the KnownAir
+COM-following skeleton is ported (skeleton_air.rs update_known_air: the root
+82BDE7B8 places the animation COM at the trajectory-follow target COM
+KnownAir+160, the hook target is root x board part 82BDE634, every board body
+gets the velocity that carries the deck body there in one step 82C04270, the
+applied board is the next prediction 82BDE748; `DeckLab::set_linear_velocity`),
+the deck follows the selection: mean |Air 184 - actual| 0.021 s on the trick
+tour (477 KnownAir ticks), 0.022 s on ride_ollie_kickflip, against 0.10-0.13 s
+for the old ballistic stand-in. The board physics-to-animation blend is REF
+(`board_animation.hpp`, board_animation.rs): every PhysicsGround tick captures
+the rotation from the animated target to the deck (82C04368), and the animated
+states' hook targets blend from it (82C041C0; GroundAnimation and KnownAir fast,
+PhysicsAir slow, PhysToAnimFast/Slow), so the board no longer snaps at takeoff
+(CTest board_animation_vs_rust: 2,000 cases, 24,000 blend steps, 520,000 words
+exact). HOST there: the air dismount revert (packet 10932 bit 28) is not run.
+
+HOST inputs that stay neutral: grind investigation (no grind edges: 1248 /
+1488 / 1516), the external path 1776 = 0, Slide 2732 / Revert 2744 = 0,
+wipeout / off-board / biped / plant / hippy-jump / boneless attribute flags 0,
+2468 bits 1 / 3 / 15 = 0 (bit 15, Collision 3478, has no producer in the
+reference either) and Processed464 = the HOST wheel normal. The wheel-line
+distance SkateboardBody+856 is REF: the four zero-radius lines 82C07788 (0.2 m
+from each wheel along -Reckoning1152 up, started before the graphs) against
+the map through the exact triangle_segment (`TrajectoryWorld::
+thin_line_fraction`, board_world.rs query_thin_line, static fatness 0),
+published as 82C079E0 does (nearest hit distance, 0.2 when all miss). So the
+selector's natural-air branches (NaturalAirMaxDist 0.12 m / MinDist 0.06 m)
+are live: rolling off a ledge selects PhysicsAir, and the spawn drop (1 m) is
+now an air (200 -> 201 -> 100, one extra landing per script). Time without
+wheel contact (7692) comes from the lab wheel contacts. Not run: foot plants
+and RestoreVelocity (its reckoning call is ported, see Air reckoning),
+GroundAnimation's non-jump forces and its Exit velocity re-application
+(82D33DB8), and the Teleporting / respawn path: a request_teleport (more than
+300 air frames) resets like the T key, and a selected state the viewer cannot
+run is reported while the current state is kept. Before the first completed
+tick the graphs read State16 100 (the game: the constructed zeros).
+
+`--host-air-owner` restores the old owner for comparison; its logs equal the
+previous viewer's tick for tick on all seven scripts.
+
+### Push
+
+The graph drives the push. The ordered tree attributes carry a kind-3
+`push_contact` event (status & 12, contact_events.rs 82BDAAA0..ACE4): strength
+1 requests the push (Processed2468 bit25) and its target speed is the
+trajectory bone's per-tick translation over the animation timestep. Ground
+propulsion `Toolkit_CalcPushAcceleration` 82D948B8 then limits the speed gap
+with physics_mode easy MaxPushDVStart/End (1.5 m/s per tick) and
+physics_push MaxPushableSpeed (8.5 m/s), along the effective deck forward. The
+native force is mass_sum x change / dt, queued on the deck (tag 3) and applied
+with the deck inverse mass by 82C03718; the viewer applies the same momentum as
+a uniform board `lab.add_velocity(forward x change)` in the next physics tick
+(HOST application of a REF speed change; the force queue and its solver
+distribution are physics-internal). With the graph active, A/X no longer adds
+the HOST impulse; keyboard Up/Down and `--test-push` remain HOST TEST inputs.
+Measured: one mongo push from rest reaches 4.8 m/s over its eight contact
+ticks; a second held push reaches 8.46 m/s (near the stock cap).
+
+### Observation table
+
+`animation_phase.rs` field -> what this viewer publishes. **REF** = the
+reference producer formula on lab output (inputs that are themselves stand-ins
+are named); **HOST** = explicit stand-in for a native producer the lab lacks
+(also labelled `HOST` in `graph_skater.cpp`). No field is left absent: every
+family reads its publication and throws on an absent producer.
+
+| Field (C++ / reference) | Kind | Value | Native producer / missing owner |
+| --- | --- | --- | --- |
+| dt | REF | `lab.timestep()` | simulation time step |
+| score_packet | REF | reset each tick | (per-tick reset, not an observation) |
+| manual_exit | HOST | false | Animation168: ground-state manual opposition (manual owner) |
+| deck_yaw_pitch | REF | 82BE1AE8 on the previous pose's board-part forward | Skeleton 536/540 |
+| offboard_cadence_phase / locomotion_state / ground_slope_type / biped_ground_thin | HOST | 0 / 0 / 0 / false | OffBoard 80/84/88/330 (biped owner) |
+| action.dropping_in | HOST | false | Grinds 324 (drop-in owner) |
+| toggle_board.grabbing_object | HOST | false | OffBoard 304 (world-grab owner) |
+| toggle_board.holding_board / free_board / retrieval_active | REF | false | 82D76D20 from state_448 = 0 (controller stopped outside 500..502) |
+| toggle_board.retrieval_blocked | HOST | false | state flag 87 (player state owner) |
+| toggle_board.yaw_radians | HOST | 0 | OffBoard 36 (board possession owner) |
+| toggle_board.pitch_radians | REF | 0 | Fill writes 0.0 |
+| runout.offboard_flag_331 / offboard_velocity_128 | HOST | false / 0 | OffBoard 331 / 64 (biped owner) |
+| runout.reckoning_velocity_16 | REF | Skeleton+16176 COM velocity (deck velocity without a skater: HOST) | Reckoning16 |
+| runout.reckoning_up_96 | REF | reckoning up | Reckoning96 |
+| runout.skeleton_vector_0 | HOST | effective deck X | Skeleton drive frame 0 (root frames owner 82BE0318) |
+| runout.animation_mirrored | REF | actor stance | ISkaterAnim virtual 28 |
+| wipeout.over_599 / no_support_time_548 / profile_148 / below_surface_82 / hips_right_angle_496 / hips_up_angle_500 | HOST | reset values (false / 0) | Wipeout300 Fill 82D3EEE8 (wipeout state owner), state flag 82 |
+| wipeout.collision_time_144 | HOST | FLT_MAX (82DE3F38 reset) | Wipeout300 Fill (wipeout state owner) |
+| wipeout.orientation_y | REF | physical record pose[23] Y.y (deck Y.y without a skater: HOST) | Skeleton Fill 82BE1E94 |
+| landing.height | REF | dot(COM - deck position, reckoning up) | PhysOutAnimation 72 (82DB7A38) |
+| landing.spin / kind | REF | `CalcLandingQuality` 82DE61D0, reset every tick; inputs overall normal (stand-in) and the air reckoning spin speed (Reckoning1572; Ground Enter clears it first) | conditioner 92/96 |
+| landing.last_good_landing_velocity | REF | MotionHost riding state | Specific MG +3156 |
+| prelanding.air_444 / offboard_316 / offboard_319 / offboard_time_32 | HOST | false / 0 | Air 444 (air state owner), OffBoard 316/319/32 (biped owner) |
+| prelanding.air_normal_144_y / air_normal_36 | REF | Air 144 / Air 32 landing normal Y of the completed tick: PhysicsAir Fill 82D34E90 (144 = its landing normal), KnownAir Fill 82D36880 (32 = 144 = the selection's landing normal), else the ProcessOutput reset (world up / 0); `--host-air-owner`: overall contact normal Y (HOST) | PhysicsAir / KnownAir Fill (`air_trajectory.hpp`) |
+| prelanding.animation_16_x | REF | previous lateral tilt | AnimationFeedback 82DEFB6C |
+| prelanding.com_velocity_y | REF | Reckoning16.Y | Skeleton+16176 |
+| prelanding.air_437 / air_remaining_184 | REF | KnownAir: true / collision time - time in state (`known_air.hpp`, the trajectory selector's world query); PhysicsAir: false / 4.0 while its all-missed latch holds, else 0; ground: false / 0; `--host-air-owner`: ballistic (HOST) | KnownAir 437 / 184, PhysicsAir Fill 184 |
+| prelanding.animation_height_72 | REF | as landing.height | PhysOutAnimation 72 |
+| air_leg.com_velocity / com_position / system_up / animation_height | REF | Reckoning16 / Reckoning64 / reckoning up / as landing.height | Skeleton+16176/16144, Reckoning1152 |
+| air_leg.right_toe / left_toe | HOST | physical record parts 20 / 16 translations | foot IK toe transform of parts 19 / 15 (foot IK owner) |
+| air_leg.offboard_316 | HOST | false | OffBoard 316 (biped owner) |
+| air_leg.remaining_air_time | REF | Air 184 as above (`--host-air-owner`: ballistic, HOST) | Air 184 |
+| action.physical_conditions.requests_dismount | HOST | false | state flag 77 (player state owner) |
+| action.physical_conditions.state, gameplay.state | REF | the selected state of the completed tick: CalcSuggestedState 82D8ADE8 + SetPhysicsState 82DB8540 (`state_selector.hpp`, main.cpp `game_owner_tick`): 100 / 103 / 200 / 201; `--host-air-owner`: 100 ground/takeoff, 200 air (HOST) | PhysOut State16 |
+| gameplay.wants_runout / physics_wiping / wants_wipeout | HOST | false | state flags 78/59/63/65 (wipeout owner) |
+| gameplay.body_flipping | REF | air reckoning flip_active (`air_reckoning.hpp`), started by BeginBodyFlip 82D8EAB0 from KnownAir's CalculateBodyFlipSpeed 82D35F40 (`known_air.hpp`) | Air 441 (82DB70D0) |
+| gameplay.bumped | REF | IsBumped 82BA7310 on the conditioned deck acceleration | anim_motion/bumps |
+| gameplay.grabbing_object / retrieving_board / dropping_board / in_biped_air / hippy_hurdling | HOST | false | OffBoard 304/323/322/328/317 (biped / possession owners) |
+| gameplay.handplant_flags / handplant_time | HOST | 0 | Air 324 / 320 (hand-plant owner) |
+| gameplay.handplant_thresholds | REF | anim_handplant/default (db.big) | HandPlantManager settings |
+| gameplay.footplant_active / duration / contact_time | HOST | false / 0 / 0 | Air 448 / 212 / 208 (foot-plant owner) |
+| gameplay.time_to_skitch | REF | -1 | ground update writes -1 without a skitch target |
+| gameplay.skitch_transition_time | REF | anim_skitching LongSkitchIntoReachTime | AnimationProfile |
+| gameplay.time_to_land / time_to_land_valid | REF | Air 184 / Air 437 as above (`--host-air-owner`: ballistic, HOST) | Air 184 / KnownAir 437 |
+| gameplay.offboard_* (time_to_land, air_scalar_92, air_translation, landing_normal, committed_to_motion, obstacle_distance, edge_distance, trajectory_time, trajectory_valid) | HOST | 0 / false | OffBoard 32/92/96/192/329/112/116/120/331 (biped owner) |
+| gameplay.reached_apex | REF | Reckoning16.Y < 0 | 82BA5C78 |
+| gameplay.can_land_on_board / landing_turning | HOST | false | OffBoard 316/318 (biped owner) |
+| gameplay.grind_contact | HOST | false | Grinds 318/322 (grind owner) |
+| gameplay.wheel_contact / trucks_or_deck_contact | REF | lab wheel / truck-deck part contacts | Collision 3296..3299 / 3472/3475 |
+| gameplay.tricks_blocked_on_stairs / moving_object | REF | false / state == 502 | constants of the reference |
+| action.gameplay_conditions | REF | copy of gameplay | (same publication) |
+| native.centre_of_mass_velocity / system_up | REF | Reckoning16 / reckoning up | Skeleton board frames, Reckoning1152 |
+| native.board_reckoning(_z) | REF | reckoning ground frame | Reckoning752 (82DB70A0) |
+| bump_acceleration | REF | 82DF0508 on the deck acceleration | PhysOutAnimation 112 |
+| gesture.ground321 | HOST | false | Processed2480 bit 12 (producer not identified) |
+| gesture.state_offboard75 / selections / suppress_up / force_brake_bypass | REF | false / [0,1,2,3] / false / false | category 500; AnimationProfile |
+| shove.interaction_trigger | HOST | false | interaction probe (Processed 1792 owner) |
+| shove.direction / in_biped_category / board_on_ground / animation_height | REF | 0 / false / false / as landing.height | 82DB7E38, State75, OffBoard 311 |
+| grind.grinding / grind_name / crouch | REF | false / "" / 0 | FilteredState reset grind |
+| grind.ground_axis / board_axis / ground_flag_273 / animation_mirrored / height | REF | deck velocity / effective Z / flipped / stance / as landing.height | Motion80, Basic128, Motion273 |
+| grind.twist | REF | 82BE2148 on physical record parts 10/6 (0 without a skater: HOST) | Skeleton 504 |
+| grind_conditions.filtered_grinding_80 | REF | false | filtered output |
+| grind_conditions.blunting / approach / trick_out / air_grind / dropping_in | HOST | 0 / false | Grinds 136/268/240, Air 443, Grinds 324 (grind owner) |
+| grind_conditions.air_time_184 | REF | Air 184 as above (`--host-air-owner`: ballistic, HOST) | Air 184 |
+| conditions.speeds.speed / forward_speed | REF | \|v - n(v.n)\| with the reckoning ground normal / v . effective Z | SkateboardMotion 164 / 168 |
+| conditions.speeds.speed_and_slope | REF | 82DB5E10 with physics_heading curves; wheel normal Y (stand-in) | SkateboardMotion 192 |
+| conditions.physical_state.category / grinding / grind_name | REF | FilteredState 82DE5BA0 over the published state / false / "" | filtered output |
+| conditions.time_since_last_input | HOST | 0 | Processed2748 (bit 2472.23 has no producer; the reference also publishes 0) |
+| conditions.mirrored / riding_fakie | REF | actor stance | 82BA4C30 / 82BA4C78 |
+| conditions.push_brake.ground_axis_y | HOST | wheel normal Y | Ground80 (BoardGround wheel normal / line queries) |
+| conditions.push_brake.skeleton_disables_push_brake | HOST | false | foot IK support failure (foot IK owner) |
+| conditions.push_brake.maximum_ground_angle_degrees | REF | anim_motion/pushing disable_push_brake_at_slope | AnimationProfile |
+| riding_conditions.com_velocity / skate_up_y | REF | Reckoning16 / deck Y.y | Skeleton+16176, deck basis |
+| riding_conditions.skeleton_x / skeleton_z | REF | previous tick's skeleton root X / Z, GetEffectiveRoot 82BE3650 (skeleton_root.hpp) | PhysOutSkeleton 432/464 |
+| riding_conditions.surface_up_y | HOST | wheel normal Y | Ground80 (BoardGround wheel normal) |
+| feedback.turning.field_32/36/52/56/60 / body_168 | REF | turn conditioner 82DEFF38 / forward speed | PhysOutAnimation 32..60 |
+| feedback.crouching.body_84 / body_164 / animation_height_72 | REF | deck velocity Y / ground speed / as landing.height | 82DB6EC0 |
+| feedback.crouching.body_188 / force_516 / ground_force_520 / minimum_crouch_528 / deck_angle_532 | REF | Pumping 82D8F228 (deck-angle input 0: HOST carrier) | Pumping +44/56/60/64/68 |
+| feedback.pumping_acceleration | REF | Pumping | Ground 268 |
+| body_tilt.lateral_tilt / filtered_category | REF | ReckoningFrames 82D8C4F8 / filtered category | Reckoning1248 |
+| body_tilt.body_spin_speed | REF | air reckoning spin speed (BodySpin 82D8BF58 in UpdateAirStates 82D8DBD8; 0 on the ground: Ground Enter / PhysicsAir exit clear it) | Reckoning1572 |
+| fakie.category / doing_trick / deck_velocity / ground_projected_speed | REF | filtered category / MG flag / deck velocity / ground speed | |
+| fakie.external_velocity | REF | CentreOfMassFilter 82DE56B0 | Reckoning0 |
+| fakie.grind_state | REF | the selected state (as gameplay.state) | State16 (PhysicalPlayer) |
+| fakie.board_axis | REF | previous tick's effective skeleton root Z (82BE3650) | Skeleton+0 |
+| physical_stance | REF | previous packet (regular_stance, riding_switch) | AnimOut 10374/10371 |
+| foot_frame.left_foot / right_foot | REF | physical record parts 15 / 19 | Skeleton record |
+| foot_frame.deck_position / deck_y / deck_z / skateboard_flipped | REF | deck body + basis, previous packet board_flipped | 82C02D0C, Processed2468 bit 20 |
+| board_present / physical_28_byte75 / time_since_teleport | REF | false / false / MG riding state | OffBoard 311, category 500 |
+| AG: grind + off-board discrete intents | REF | input module producers | 825999F0 |
+| AG: off-board analog effective skeleton Z | REF | previous tick's effective skeleton root Z (82BE3650) | Skeleton+0 |
+| AG: off-board analog biped correction | REF | none (biped contact inactive on board) | OffBoard 288/333 |
+| AG: off-board discrete air reckoning byte | REF | false: the ProcessOutput reset (82DB6EE8 -> 82DE53F0) clears it every tick; KnownAir Fill 82D36880 sets it only under Processed2468 bit 3 (no producer in the viewer) and the wipeout output is not run | Air 452 |
+| listener context (magnitude threshold, bumper states, actor flags, push preferences, capabilities 0x1C0, difficulty easy 0, TU3 bail X) | REF | db.big / reference PlayerControls defaults | |
+| listener physical_state | REF | the selected state (as gameplay.state) | State16 |
+
+Lab inputs without a native owner (shared by several REF producers): the
+**wheel normal** (Ground96/80) is the normalised mean of this tick's wheel
+contact normals and the **overall normal** (Collision+32) the mean of all
+board-part contact normals, both held while nothing touches (the native
+BoardGround normal selection 82C07D20 is not run; its wheel line distance 856
+is, see State selection and KnownAir). **Time-to-land**
+is REF: KnownAir's world trajectory query (Air 184 / 437 / 32 / 144, see State
+selection and KnownAir); the old stand-in, the deck's ballistic time to the
+last grounded deck height under the body gravity word, is published only with
+`--host-air-owner` and otherwise logged for comparison.
+**SpeedWobble+36** (turn conditioner input) is 0: the wobble owner alters the
+truck target tilt in physics, which the lab does not run.
+
+Totals over the 180 individually published fields (including `dt` and the four
+AG intent-merge inputs; grouped rows above): **117 REF**, **63 HOST**, **0
+absent** (before the feedback ports: 70 / 110 / 0; before the skeleton root
+port: 99 / 81; before the air reckoning port: 103 / 77; before the state
+selection / KnownAir integration: 106 / 74; `--host-air-owner` returns to
+106 / 74). The skeleton root
+(SkeletonRootFrames 82BE0318, `skeleton_root.hpp`) now also places the physical
+skater (every part at animation_to_world x part, ground and air) and gives the
+animated air board target (82BDDA5C) for the hook; the reckoning frame it reads
+follows the air reckoning in the air (see Air reckoning). The remaining HOST
+fields by missing owner: off-board / biped and board possession 28; wipeout
+state and player-state flags 12; grinds 7; hand / foot plants 5; foot IK 3;
+BoardGround wheel normal 2; unidentified producers 2 (Processed2480 bit 12,
+Processed2748); air state 1 (Air 444); skeleton drive frame 0 (runout) 1;
+ground manual owner 1; interaction probe 1. (Air state and KnownAir 9 -> 1
+and PhysicalPlayer state selection 3 -> 0 with the state selection.)
 
 `S3DECK02` profiles run the full seven-body board: four wheel spheres, two truck
 capsules, six joints, two truck drives and the existing deck. Every fixed tick
@@ -17,15 +493,20 @@ ownership. Optional GP volumes come from actual world-space collision records.
 
 `S3DECK01` still deliberately runs the old free-deck lab. There is no automatic
 physics fallback. This is not a skater controller: arrows add velocity as an
-explicit host test input, not recovered pushing. The hook body, animation/input
-coupling and original island/broadphase scheduling remain outside this viewer.
-See `research/BOARD_ASSEMBLY.md` and `research/JOINTS.md`.
+explicit host test input. With the graph skater, A/X pushes through the graph
+(see Push above). Original island/broadphase
+scheduling remains outside this viewer. See `research/BOARD_ASSEMBLY.md` and
+`research/JOINTS.md`.
 
 ## Build and run
 
 Regenerate the ignored joint/drive row-builder includes first. Generate
 `private/board.s3deck` from retail db.big and the existing legacy deck profile
-using `tools/physics_attrib_dump`.
+using `tools/physics_attrib_dump`. The deck viewer links the animation tree:
+the root option `SKATE3_BUILD_ANIMATION` (default: the value of
+`SKATE3_BUILD_DECK_VIEWER`) adds `animation/` with all five modules after the
+viewer's `skate3_assets`, and its tests join the root CTest (data-gated on the
+owned stock install and `../skate 3 data/game/data/big/db.big`).
 
 ```powershell
 cmake -S . -B build-vulkan-debug -G "Visual Studio 17 2022" -A x64 -DSKATE3_BUILD_VIEWER=ON -DSKATE3_BUILD_DECK_VIEWER=ON
@@ -50,15 +531,56 @@ present. Geometry, textures and provenance remain ignored/private. See
 
 ## Controls and automation
 
-- **XInput controller (default):** left stick steers; hold **A/X** to push;
+- **XInput controller (default):** left stick steers; hold **A/X** to push
+  (through the graph's push animation and the 82D948B8 speed change; without
+  the graph skater it is the HOST impulse);
   **B** brakes without commanding reverse; **Back** resets; **Start** pauses;
-  **RB** single-steps while paused; **Y** toggles the forward arrow. First
-  connected controller among slots 0..3 is used and disconnect clears input.
-- A small cyan arrow shows the actual deck local +Z forward direction by
-  default. Keyboard **U** also toggles it. It follows orientation, not velocity.
+  **RB** single-steps while paused. First
+  connected controller among slots 0..3 drives the HOST steer/brake and is the
+  graphs' device; every connected slot feeds the input module's pad history.
+  The graphs see the whole pad: right-stick flick-it tricks (stock PATs, Easy),
+  triggers for grabs, bumpers etc., exactly as the input module maps them.
+  An open pause menu leaves the graphs' pad neutral. With no controller
+  connected, keyboard Left/Right and Up drive a virtual pad in slot 0 (left
+  stick X, hold A), so they take the same game input path.
+- **Steering (REF, `steering.hpp`):** with the graph skater the truck targets
+  come from the game's ground steering, not the raw stick: SteeringTilt
+  82D92440 on the animation's Turn (the ActionGraph's FakieTurn intent through
+  SetTurning) / HardTurn / Balance attributes, times the BoardToolkit control
+  sign (-1 while Processed2468 bit 20, which the MotionGraph sets for a board
+  flipped by a 180 shuvit and when it switches to Switch while rolling
+  backward), then the truck targets 82C040F0 (each truck follows the tilt only
+  while its own wheels touch: Processed2472 bits 27/26, stance-relative).
+  GroundAnimation (takeoff) and the air pass a zero tilt. Physics constants from
+  physics_steering / physics_manual; truck tightness 0.7 (initial equipment,
+  82593988/94). HOST: the speed-wobble owner between tilt and trucks is not
+  run. Checked: a held left stick turns the board counterclockwise after an
+  ollie (+26 deg) and after a pop shuvit with the board flipped (+31 deg).
+  `--host-steering` restores the old raw-stick steering.
+- `--host-air-owner` (diagnostic): the old HOST air/ground owner instead of
+  the game's state selection (published 100 / 200, ballistic time-to-land;
+  see State selection and KnownAir).
+- Camera: Drifty's retail Low camera (`src/camera_rig.cpp`, research/CAMERA.md)
+  when `private/camera.s3cam` exists, else the built-in low follow. Generate the
+  profile with `skate3_camera_profile DB.big private/camera.s3cam
+  private/camera-names.txt` (names: the string literals of the Rust camera
+  loader) and the shake samples with `skate3_big_extract miscload.big 1.shk
+  private/stock/data/camera/1.shk` (same for 2.shk). `--no-retail-camera`,
+  `--no-camera-shake`, `--camera-goofy`, `--camera-profile`, `--camera-trace N`.
+- Player frame (HOST subject): the camera and the HOST push/brake use the
+  skater's frame, not the board's. On the ground it is the
+  effective deck transform (GetEffectiveTransform 82C01BF8: deck X/Z negated
+  while the animation reports the board flipped, e.g. after a 180 shuvit); from
+  takeoff to landing it is held at its takeoff value, so flips and shuvits do
+  not turn the camera. (The game's camera reads the skeleton root; the viewer's
+  ported root is not yet fed to Drifty's single-frame camera subject.) The camera up is the graph's REF
+  ground reckoning up; push/anticipation camera flags come from the MotionGraph
+  state (HOST). `scripts/shuvit_push.txt` checks it: the frame holds through
+  the air, the board flips at tick 232 and the next push accelerates forward.
 - Space: pause/resume; N: one fixed tick while paused; T: reset/drop.
-- Hold Up: push along the board; Down: brake/reverse. Left/Right: steer through
-  the existing truck drives. These are HOST TEST inputs, not retail skater input.
+- Without the graph skater (or with `--host-steering`): hold Up to push along the
+  player frame; Down: brake/reverse; Left/Right steer the truck drives directly
+  (negated while the board is flipped). These are HOST TEST inputs.
   Push is applied per fixed physics tick, independent of rendering frame rate.
 - Default test push acceleration is explicitly 1.5 m/s^2 (`--push-acceleration`).
   Steering magnitude uses the profile's TruckTwistAngle (`--steer-degrees` override).
@@ -83,8 +605,8 @@ present. Geometry, textures and provenance remain ignored/private. See
 - `--start-paused` freezes the initial presented state. `--drive-ticks N` runs
   fixed test-input ticks after `--advance-ticks`; `--test-push -1..1` and
   `--test-steer -1..1` supply reproducible inputs (positive steer means left).
-- `--no-controller` makes automation independent of attached pad inputs;
-  `--no-forward-arrow` hides the heading marker. `--inspection-height .08`
+- `--no-controller` makes automation independent of attached pad inputs.
+  `--inspection-height .08`
   gives a low contact inspection camera after `--advance-ticks`.
 
 The title/console distinguishes seven-body versus free-deck mode. Both are

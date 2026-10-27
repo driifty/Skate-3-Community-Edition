@@ -70,6 +70,9 @@ void DeckLab::reset(Vec3 position,Vec3 velocity,Vec3 angular){
 void DeckLab::add_velocity(Vec3 d){
     for(std::size_t i=0;i<body_count_;++i){auto& body=bodies_[i];body[8]=u(f(body[8])+d.x);body[9]=u(f(body[9])+d.y);body[10]=u(f(body[10])+d.z);}
 }
+void DeckLab::set_linear_velocity(Vec3 v){
+    for(std::size_t i=0;i<body_count_;++i){auto& body=bodies_[i];body[8]=u(v.x);body[9]=u(v.y);body[10]=u(v.z);}
+}
 namespace {
 std::vector<GpInstance> transform_children(std::span<const DeckChildInput> children,const BodyWords& body,std::uint32_t normal_threshold){
     const auto q=reference_query_candidate();const Ops o{q.feature};

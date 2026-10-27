@@ -104,8 +104,57 @@ confirmation of the ReXGlue decoding.
 - **Playback.** The remaining animation gaps are all in playback:
   - the graph and blend tree;
   - frame selection and interpolation (`82D20788`, `82D1DE08`, in Rust's
-    `pose_sample.rs`, not yet run under the interpreter);
+    `pose_sample.rs`; since run under the interpreter, next section);
   - SkeletonRootFrames;
   - IK.
 
-  The same interpreter can check `82D1DE08`'s interpolation next.
+  The same interpreter now checks the pose path (next section).
+
+## TU3 interpreter check of the pose path
+
+2026-10-27, Claude. The same interpreter now runs the playback side: the timed
+fetch (`FetchSys::GetSQTs 82D20160` -> `BatchFetch 82D20788` ->
+`Vector_ExtractPackedNVBR 82D1DE08` -> `DecompressTwoConsecFrames 82E89B80` /
+`DecompressFrame 82E89A60`, `TrajectoryCalculation 82D178D8`), a real
+`AnimCommandSystemImpl` (ctor `828CF6D8`) running every pose op, the hierarchy,
+the scalar weight paths, all recorded pose command lists, and the ACS in the
+game's deferred (command + job) mode. Harness, stubs and full results:
+ANIMATION_GRAPH.md, "TU3 interpreter check of the pose path".
+
+Summary (Rust host arithmetic): every compared word is exact except SQT scale
+lane 3, which TU3 fills with scale.x (two-frame extraction) or 1.0 (one-frame)
+where the C++ / reference pose has 1.0; that lane is never consumed. The game's
+skater ACS is deferred (ACSParams word 13 = 1) and quantises clip times
+(1/1456.35 s previous, 1/1023.5 s steps) and blend weights (1/8191) before the
+same arithmetic runs; the C++ evaluator equals that path only when fed the
+quantised values.
+
+**Interpreter changes.** `tools/listing_interpreter/interpreter.cpp` now decodes
+each listing line once (mnemonic -> enum, operands -> integers); unknown
+mnemonics still load and are refused only when executed. The VBR differential
+is unchanged (64,800 / 64,800 words host, 388 VMX-candidate differences).
+Faults now name the guest instruction (`--debug` adds the registers); `watch`
+observers (no replacement) and `unstub` were added. Semantics added, each from
+the PowerPC / VMX128 definition and commented in the source:
+
+- executed by the pose path: `and`, `bdnzf`, `dcbzl`, `divw.`, `extsw`, `fadd`,
+  `fcmpu`, `fctidz`, `fctiwz`, `fdivs`, `fmsubs`, `fneg`, `fnmsubs`, `fsel`,
+  `lfsu`, `lhzu`, `mfocrf`, `mr.`, `sradi`, `srawi.`, `stwx`, `subfc.`,
+  `subfe`, `vand`, `vcmpgtfp[.]` (policy compare, CR6), `vmrglw`,
+  `vmsum3fp` (policy Dot3), `vrsqrtefp` (policy estimate), `vxor`, `xori`;
+- added from the same listings, not executed by these runs: `add.`, `and.`,
+  `andc`, `andi.`, `bdnzlr`, `bdzf`, `bdzlr`, `clrlwi.`, `cmpd[i]`,
+  `cmpld[i]`, `dcbf`, `divw`, `divwu`, `extsb`, `extsh`, `fabs`, `fnmadds`,
+  `fsub`, `ldu`, `lwarx`, `mulld`, `nop`, `nor`, `not`, `or.`, `oris`,
+  `rldicl`, `rldicr`, `rldimi`, `sraw`, `srw`, `stdu`, `stfiwx`, `stfsx`,
+  `sthu`, `stvlx`, `stvrx`, `stwcx.`, `subf.`, `subfc`, `twllei`, `vminfp`,
+  `vnor`, `vrefp`, `xor`.
+
+Undefined cases stay refusals: `divw` by zero or INT_MIN/-1, `divwu` by zero,
+`mfocrf` with other than one field, a taken `twllei` trap, `vupkd3d128`
+outside its modelled case. Documented choices for bits the ISA leaves
+undefined: `fctiwz` high word 0 (only the low word is stored/read), `mfocrf`
+unselected fields 0 (the listings extract the selected bit), `divw` high word
+sign-extended; `lwarx`/`stwcx.` model one guest thread (the store succeeds
+while the reservation from `lwarx` is held); `dcbzl` zeroes the whole 128-byte
+line, so host-made buffers are sized like the game's SQT lists (+256 bytes).
