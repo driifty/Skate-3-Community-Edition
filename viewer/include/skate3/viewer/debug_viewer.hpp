@@ -110,6 +110,8 @@ public:
     void follow(std::optional<std::uint32_t> stable_id);
     // Optional speed hint used to blend the low camera between its slow and fast chase shots.
     void set_follow_speed(float world_units_per_second);
+    // Host-owned gameplay camera (the retail camera rig runs in the host): replaces the built-in low-follow approximation.
+    void set_gameplay_camera(const render::FreeFlyCamera&);
     void set_board_steering(std::array<float,2> radians); // presentation copy of host drive inputs
     // Skinned character: joint names of the loaded model, and one bind-space ->
     // world matrix per joint (presentation copy; empty hides the character).

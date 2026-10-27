@@ -7,3 +7,8 @@ add_executable(skate3_board_profile board_profile.cpp)
 target_link_libraries(skate3_board_profile PRIVATE skate3_assets skate3_core)
 add_executable(skate3_skater_profile skater_profile.cpp)
 target_link_libraries(skate3_skater_profile PRIVATE skate3_assets skate3_core)
+
+add_executable(skate3_camera_dump camera_dump.cpp)
+target_link_libraries(skate3_camera_dump PRIVATE skate3_assets)
+add_executable(skate3_camera_profile camera_profile.cpp)
+target_link_libraries(skate3_camera_profile PRIVATE skate3_assets)

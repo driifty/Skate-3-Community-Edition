@@ -60,7 +60,17 @@ Vec3 FreeFlyCamera::forward() const {
     return {std::sin(yaw) * cp, std::sin(pitch), std::cos(yaw) * cp};
 }
 Vec3 FreeFlyCamera::right() const { return normalize(cross(forward(), {0.f, 1.f, 0.f})); }
-Mat4 FreeFlyCamera::view() const { return look_to_rh(position, forward(), {0.f, 1.f, 0.f}); }
+Mat4 FreeFlyCamera::view() const {
+    const Vec3 f = forward();
+    Vec3 up{0.f, 1.f, 0.f};
+    if (roll != 0.f) { // Rodrigues: up' = up cos + (f x up) sin + f (f . up)(1 - cos)
+        const float c = std::cos(roll), s = std::sin(roll);
+        const Vec3 k = cross(f, up);
+        const float d = dot(f, up) * (1.f - c);
+        up = {up.x * c + k.x * s + f.x * d, up.y * c + k.y * s + f.y * d, up.z * c + k.z * s + f.z * d};
+    }
+    return look_to_rh(position, f, up);
+}
 Mat4 FreeFlyCamera::view_projection(float aspect) const {
     return multiply(perspective_reverse_z(fov_y, aspect, near_plane), view());
 }

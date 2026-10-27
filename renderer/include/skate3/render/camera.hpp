@@ -39,6 +39,7 @@ Vec3 heading_forward(float heading);
 struct FreeFlyCamera {
     Vec3 position{};
     float yaw{}, pitch{};
+    float roll{}; // radians about the view direction (standard rotation of the +Y up vector); 0 for every free/orbit camera
     float fov_y = 1.0471976f; // 60 degrees
     float near_plane = 0.05f;
 

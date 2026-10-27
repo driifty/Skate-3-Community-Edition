@@ -1,0 +1,167 @@
+// Retail Low camera: profile reading and rig behaviour on scripted rides (research/CAMERA.md).
+// Usage: skate3_camera_rig_tests PROFILE.s3cam [SCENARIO.txt RUST_RESULT.txt]
+#include "skate3/camera_rig.hpp"
+#include <cmath>
+#include <cstdio>
+#include <fstream>
+#include <iostream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+using namespace skate3::research;
+namespace {
+int failures = 0;
+void check(bool ok, const char* what) { if (!ok) { ++failures; std::printf("FAIL %s\n", what); } }
+CameraSubject ride(float z, float vz, float height = 0.f) {
+    CameraSubject s; s.deck_position = {0, height, z}; s.board = s.deck_position; s.velocity = {0, 0, vz};
+    s.com = {0, height + 0.95f, z}; s.damped_com = s.com; s.hips = s.com; s.head = {0, height + 1.6f, z}; s.left_foot = s.right_foot = s.deck_position;
+    return s;
+}
+}
+int main(int argc, char** argv) {
+    if (argc < 2) { std::puts("need PROFILE.s3cam"); return 2; }
+    const CameraProfile profile = CameraProfile::read(argv[1]);
+    const auto& chase = profile.shots.at("chase_flat_slow");
+    check(std::fabs(chase.shot.distance - 1.8f) < 1e-5f && std::fabs(chase.shot.elevation - 7.f * 0.0174532925f) < 1e-5f, "chase_flat_slow distance and elevation");
+    check(chase.shot.weights[4] == 1.f && chase.shot.weights[6] == 0.f, "chase aims at the board, not the anchor");
+    check(std::fabs(chase.shot.board_offset - .9f) < 1e-5f && std::fabs(chase.shot.framing[1] - 15.f * 0.0174532925f) < 1e-5f, "board offset and framing yaw");
+    check(profile.shots.at("bl_chase").type == 1 && profile.shots.at("bl_chase").children[0] == "bl_chase_down", "bl_chase blends down/flat/up");
+    check(std::fabs(profile.settings.heading.accel_min - 1000.f) < 1e-3f && std::fabs(profile.settings.heading.accel_max - 300.f) < 1e-3f, "heading tracker acceleration min 1000 / max 300");
+    { // every retail shot is read; the shots the Low graph can pick form complete trees (children exist, 1..3 per blend)
+        std::size_t blends = 0, leaves = 0, reachable = 0; bool all_ok = true;
+        for (const auto& [name, d] : profile.shots) {
+            (void)name;
+            if (d.type == 1) ++blends; else ++leaves;
+            if (!std::isfinite(d.shot.distance) || !std::isfinite(d.shot.lens_length)) all_ok = false;
+        }
+        std::vector<std::string> stack{"bl_chase", "bl_turning", "bl_air", "low_ollie", "air_small", "bl_manual"};
+        while (!stack.empty()) {
+            const std::string name = stack.back(); stack.pop_back(); ++reachable;
+            const auto it = profile.shots.find(name);
+            if (it == profile.shots.end()) { all_ok = false; std::cout << "missing shot " << name << std::endl; continue; }
+            std::size_t kids = 0;
+            for (const auto& c : it->second.children) { if (c.empty()) break; ++kids; stack.push_back(c); }
+            if (it->second.type == 1 && (kids == 0 || kids > 3)) { all_ok = false; std::cout << "blend shot " << name << " has " << kids << " children" << std::endl; }
+            if (it->second.shot.lens_length <= 0.f) { all_ok = false; std::cout << "shot " << name << " has lens " << it->second.shot.lens_length << std::endl; }
+        }
+        std::cout << "SHOTS total=" << profile.shots.size() << " blends=" << blends << " leaves=" << leaves << " reachable_from_graph=" << reachable << std::endl;
+        check(all_ok && profile.shots.size() == 243, "all 243 retail camera shots read; the graph's shot trees are complete");
+    }
+    CameraRig rig(profile);
+    float z = 0.f;
+    for (int i = 0; i < 480; ++i) { z += 4.5f / 60.f; rig.update(ride(z, 4.5f), 1.f / 60.f); }
+    const auto& v = rig.view();
+    std::printf("%s\n", rig.describe().c_str());
+    check(rig.shot() == "bl_chase", "ground riding uses bl_chase");
+    const float behind = z - v.position[2];
+    std::printf("behind %.3f above %.3f lateral %.3f yaw %.1f pitch %.1f roll %.2f\n", behind, v.position[1], v.position[0], v.yaw * 57.29578f, v.pitch * 57.29578f, v.roll * 57.29578f);
+    check(behind > 1.4f && behind < 2.1f, "camera sits about 1.7 m behind the board");
+    check(v.position[1] > 0.3f && v.position[1] < 0.8f, "camera is low");
+    float apex_y = 0.f; bool saw_low = false, saw_air = false;
+    for (int i = 0; i < 60; ++i) { // 0.5 s ollie to 0.6 m
+        z += 4.5f / 60.f;
+        const float t = i / 60.f, h = std::max(0.f, 4.f * t - 9.8f * .5f * t * t);
+        CameraSubject s = ride(z, 4.5f, h); s.in_ground_physics = h == 0.f; s.trajectory_valid = i > 2 && h > 0.f;
+        s.trajectory_time = std::max(0.f, t - 3.f / 60.f); s.trajectory_duration = 0.8f; s.apex_time = 0.4f;
+        s.launch_position = {0, 0, z - 0.1f}; s.landing_position = {0, 0, z + 3.f}; s.apex_position = {0, 0.75f, z + 1.f};
+        rig.update(s, 1.f / 60.f);
+        if (rig.shot() == "low_ollie") saw_low = true; if (rig.shot() == "bl_air") saw_air = true;
+        apex_y = std::max(apex_y, rig.view().position[1]);
+    }
+    std::printf("%s\n", rig.describe().c_str());
+    check(saw_low && !saw_air, "a 0.75 m ollie selects low_ollie");
+
+    if (argc > 3) { // differential vs the Rust skate-core CameraMan on the shared scenarios
+        std::ifstream sc(argv[2]), rs(argv[3]);
+        std::string line;
+        struct Scn { std::string name; std::vector<std::vector<float>> ticks; };
+        std::vector<Scn> scenarios;
+        while (std::getline(sc, line)) {
+            std::istringstream ls(line); std::string tag; ls >> tag;
+            if (tag == "SCN") { Scn s; ls >> s.name; scenarios.push_back(s); }
+            else if (tag == "T") { std::vector<float> t; float value; while (ls >> value) t.push_back(value); scenarios.back().ticks.push_back(t); }
+        }
+        std::ofstream cpp_out(argc > 4 ? argv[4] : "private/camera-cpp.txt");
+        const auto v3 = [](const std::vector<float>& t, std::size_t i) { return CamVec{t[i], t[i + 1], t[i + 2]}; };
+        for (const auto& scn : scenarios) {
+            std::getline(rs, line); // SCN header
+            cpp_out << "SCN " << scn.name << ' ' << scn.ticks.size() << char(10);
+            CameraRig diff_rig(profile);
+            for (int shake_index = 0; shake_index < 2; ++shake_index) diff_rig.load_shake_file(shake_index, std::filesystem::path(argv[1]).parent_path() / "stock/data/camera" / (std::to_string(shake_index + 1) + ".shk"));
+            diff_rig.set_collision([](const CamVec& a, const CamVec& b, float) -> std::optional<CameraHit> { // the harness world: floor with a ledge at z = 40, half wall at z = -43 (x <= -0.4)
+                const auto lerp = [&](float f) { return CamVec{a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f}; };
+                std::optional<CameraHit> best;
+                const float floor_y = b[2] >= 40.f ? -4.1f : -0.1f;
+                if (a[1] > floor_y && b[1] < floor_y) { const float f = (a[1] - floor_y) / (a[1] - b[1]); best = CameraHit{f, lerp(f), {0.f, 1.f, 0.f}}; }
+                if ((a[2] + 43.f) * (b[2] + 43.f) < 0.f) {
+                    const float f = (a[2] + 43.f) / (a[2] - b[2]);
+                    const CamVec p = lerp(f);
+                    if (p[0] <= -0.4f && p[1] > -1.f && (!best || f < best->fraction)) best = CameraHit{f, p, {0.f, 0.f, a[2] < -43.f ? -1.f : 1.f}};
+                }
+                return best;
+            });
+            double max_pos = 0, max_dir = 0, max_up = 0, max_fov = 0, max_avoid = 0, max_impulse = 0; std::size_t shot_mismatch = 0, first_mismatch = 0, worst_tick = 0;
+            std::string first_text;
+            for (std::size_t i = 0; i < scn.ticks.size(); ++i) {
+                const auto& t = scn.ticks[i];
+                CameraSubject s;
+                s.deck_position = v3(t, 0); s.deck_x = v3(t, 3); s.deck_y = v3(t, 6); s.deck_z = v3(t, 9); s.velocity = v3(t, 12); s.angular_velocity = v3(t, 15);
+                s.up = v3(t, 18); s.ground_normal = v3(t, 21); s.com = v3(t, 24); s.damped_com = v3(t, 27); s.hips = v3(t, 30); s.head = v3(t, 33);
+                s.left_foot = v3(t, 36); s.right_foot = v3(t, 39); s.board = v3(t, 42); s.trajectory_valid = t[45] != 0.f;
+                s.launch_position = v3(t, 46); s.launch_normal = v3(t, 49); s.landing_position = v3(t, 52); s.landing_normal = v3(t, 55); s.apex_position = v3(t, 58); s.trajectory_heading = v3(t, 61);
+                s.trajectory_time = t[64]; s.trajectory_duration = t[65]; s.apex_time = t[66];
+                s.in_ground_physics = t[67] != 0.f; s.wiping_out = t[68] != 0.f; s.pushing = t[69] != 0.f; s.pushable_speed = t[70] != 0.f; s.off_board = t[71] != 0.f; s.reset = t[72] != 0.f || i == 0;
+                s.pumping_acceleration = t[73]; s.steering = {t[74], t[75], t[76], t[77]}; s.goofy = t[78] != 0.f; s.preparing_to_jump = t[79] != 0.f; s.manual = t[80] != 0.f;
+                diff_rig.update(s, 1.f / 60.f);
+                max_avoid = std::max(max_avoid, static_cast<double>(diff_rig.avoidance_weight()));
+                max_impulse = std::max(max_impulse, static_cast<double>(diff_rig.shake_impulse()));
+                std::getline(rs, line);
+                std::istringstream rl(line); std::size_t idx; std::string shot; double r[13]; std::string state;
+                rl >> idx >> shot; for (double& x : r) rl >> x; rl >> state;
+                const auto& b = diff_rig.basis();
+                cpp_out << i << ' ' << diff_rig.shot() << ' ' << diff_rig.view().position[0] << ' ' << diff_rig.view().position[1] << ' ' << diff_rig.view().position[2] << ' ' << b[2][0] << ' ' << b[2][1] << ' ' << b[2][2] << ' ' << b[1][0] << ' ' << b[1][1] << ' ' << b[1][2] << ' ' << diff_rig.state() << char(10);
+                const double dp = std::sqrt(std::pow(diff_rig.view().position[0] - r[0], 2) + std::pow(diff_rig.view().position[1] - r[1], 2) + std::pow(diff_rig.view().position[2] - r[2], 2));
+                const double dd = std::acos(std::min(1.0, b[2][0] * r[3] + b[2][1] * r[4] + b[2][2] * r[5])) * 57.29578;
+                const double du = std::acos(std::min(1.0, b[1][0] * r[6] + b[1][1] * r[7] + b[1][2] * r[8])) * 57.29578;
+                max_fov = std::max(max_fov, std::fabs(diff_rig.fov_degrees() - r[12]));
+                if (dp > max_pos) { max_pos = dp; worst_tick = i; }
+                max_dir = std::max(max_dir, dd); max_up = std::max(max_up, du);
+                if (diff_rig.shot() != shot) { if (!shot_mismatch) { first_mismatch = i; first_text = "cpp " + diff_rig.shot() + " rust " + shot; } ++shot_mismatch; }
+            }
+            std::printf("CAMERA_DIFF %-11s ticks=%zu max_pos=%.4f m (tick %zu) max_look=%.3f deg max_up=%.3f deg max_fov=%.4f avoid_weight=%.3f landing_shake=%.3f shot_mismatch=%zu%s%s\n", scn.name.c_str(), scn.ticks.size(), max_pos, worst_tick, max_dir, max_up, max_fov,
+                        max_avoid, max_impulse, shot_mismatch, shot_mismatch ? " first at " : "", shot_mismatch ? (std::to_string(first_mismatch) + " " + first_text).c_str() : "");
+            if (max_pos > .01 || max_dir > .5 || max_up > .5 || shot_mismatch) ++failures;
+        }
+    }
+    { // a teleport (reset flag) snaps the camera next to the rider at once instead of letting it travel there
+        CameraRig tele(profile);
+        float tz = 0.f;
+        for (int i = 0; i < 200; ++i) { tz += 5.f / 60.f; tele.update(ride(tz, 5.f), 1.f / 60.f); }
+        CameraSubject far_rider = ride(tz + 80.f, 5.f); far_rider.reset = true;
+        tele.update(far_rider, 1.f / 60.f);
+        const float off = std::sqrt(std::pow(tele.view().position[0] - far_rider.deck_position[0], 2.f) + std::pow(tele.view().position[2] - far_rider.deck_position[2], 2.f));
+        std::cout << "TELEPORT camera is " << off << " m from the rider on the reset tick" << std::endl;
+        check(off < 2.5f, "a reset tick puts the camera at the rider (no slow travel)");
+    }
+    { // positioner collision: a wall 1 m behind the rider holds the camera in front of it (plane z = rider - 1)
+        CameraRig walled(profile);
+        float wz = 0.f;
+        walled.set_collision([&wz](const CamVec& a, const CamVec& b, float radius) -> std::optional<CameraHit> {
+            const float floor_y = -0.1f; /* flat floor so the drop predictor sees ground */
+            if ((a[1] - floor_y) * (b[1] - floor_y) < 0.f) { const float t = (a[1] - floor_y) / (a[1] - b[1]); return CameraHit{t, {a[0] + (b[0] - a[0]) * t, floor_y, a[2] + (b[2] - a[2]) * t}, {0.f, 1.f, 0.f}}; }
+            const float wall = wz - 1.f;
+            if ((a[2] - wall) * (b[2] - wall) >= 0.f) return std::nullopt;
+            const float len = std::sqrt((b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1]) + (b[2] - a[2]) * (b[2] - a[2]));
+            const float f = std::max(0.f, (a[2] - wall) / (a[2] - b[2]) - radius / len);
+            return CameraHit{f, {a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f}, {0.f, 0.f, 1.f}};
+        });
+        float rz = 0.f;
+        for (int i = 0; i < 240; ++i) { rz += 0.f; wz = rz; walled.update(ride(rz, 0.f), 1.f / 60.f); }
+        const float behind_wall = rz - walled.view().position[2];
+        std::printf("WALL camera %.3f m behind the rider (free camera would be 1.7 m)\n", behind_wall);
+        check(behind_wall < 1.05f && behind_wall > 0.5f, "a wall 1 m behind the rider pulls the camera in front of it");
+    }
+    std::puts(failures ? "FAILED" : "All camera rig checks passed");
+    return failures ? 1 : 0;
+}

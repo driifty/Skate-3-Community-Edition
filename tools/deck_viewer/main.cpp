@@ -16,6 +16,9 @@
 #include "skate3/gesture.hpp"
 #include "skate3/ollie_graph.hpp"
 #include "skate3/animation_pose.hpp"
+#include "skate3/camera_rig.hpp"
+#include "skate3/camera_sweep.hpp"
+#include <optional>
 #include <fstream>
 #include <sstream>
 #include <algorithm>
@@ -151,6 +154,7 @@ int main(int argc, char** argv) {
         std::filesystem::path joystick_dir = "../recomp build/data/installations/eca3010fa39e4723a617c970ef0e0190/assets/private/stock/data/joystick";
         std::uint32_t gesture_difficulty = 0;
         std::filesystem::path ollie_clips_path = "private/ollie.s3clips";
+        std::filesystem::path camera_profile_path="private/camera.s3cam";bool retail_camera=true,camera_goofy=false,camera_shake=true;std::uint64_t camera_trace_every=0;
         bool menu_enabled=true,open_menu=false;viewer::host::PauseMenuOptions menu_options;
         for (int i = 3; i < argc; ++i) {
             const std::string arg = argv[i];
@@ -179,6 +183,9 @@ int main(int argc, char** argv) {
             if (arg == "--no-controller") { controller_enabled = false; continue; }
             if (arg == "--no-forward-arrow") { forward_arrow = false; continue; }
             if (arg == "--no-menu") { menu_enabled = false; continue; }
+            if (arg == "--no-retail-camera") { retail_camera = false; continue; }
+            if (arg == "--no-camera-shake") { camera_shake = false; continue; }
+            if (arg == "--camera-goofy") { camera_goofy = true; continue; }
             if (i + 1 >= argc) throw std::invalid_argument(arg + " needs a value");
             if(arg=="--skater-profile")skater_profile=argv[++i];
             else if(arg=="--skater-rig")skater_rig=argv[++i];
@@ -188,6 +195,8 @@ int main(int argc, char** argv) {
             else if(arg=="--game-data") options.game_big_dir=argv[++i];
             else if(arg=="--joystick") joystick_dir=argv[++i];
             else if(arg=="--ollie-clips") ollie_clips_path=argv[++i];
+            else if(arg=="--camera-profile") camera_profile_path=argv[++i];
+            else if(arg=="--camera-trace") camera_trace_every=std::stoull(argv[++i]);
             else if(arg=="--ollie-poses") ollie_pose_path=argv[++i];
             else if(arg=="--menu-open") open_menu=std::string(argv[++i])!="0";
             else if(arg=="--exe-image") menu_options.exe_image=argv[++i];
@@ -393,6 +402,7 @@ int main(int argc, char** argv) {
         BoardPose animation_carrier{};
         enum class Air{ground,takeoff,air} air=Air::ground;
         std::uint64_t launch_tick=0;
+        float camera_takeoff_deck_y=0.f;
         if(ollie_clips)std::cout<<"Ollie: flick the right stick down then up (stock T_Ollie clips, easy jump data; crouch/blend/graph timing PROVISIONAL)\n";
         else std::cout<<"Ollie pop disabled: needs private/ollie.s3clips, an S3DECK03 profile and the private hook/jump transcriptions\n";
         const auto start_ollie=[&](float gesture_speed){
@@ -407,6 +417,7 @@ int main(int argc, char** argv) {
             // Explicit HOST carrier until SkeletonRootFrames is ported: freeze
             // the actual deck orientation at takeoff entry. Origin tracks COM.
             const auto& deck=lab.body();
+            camera_takeoff_deck_y=f(deck[5]);
             for(unsigned c=0;c<3;++c)for(unsigned k=0;k<3;++k)animation_carrier[c][k]=deck[16+4*c+k];
             // Free-board HOST integration: only constrain animation rotation.
             // The static hook has no translating skater/linear-target owner;
@@ -456,17 +467,72 @@ int main(int argc, char** argv) {
                 if(wheels){lab.enter_ground();lab.restore_linear_drag();air=Air::ground;ollie.reset();std::cout<<"OLLIE landed\n";}
             }
         };
+        // Retail Low camera (research/CAMERA.md): shots, trackers and framing from the retail camera attributes.
+        // HOST inputs: deck/skater state from the lab, flat-floor ballistic prediction, steer as animation lean.
+        std::optional<CameraRig> camera_rig;CameraView camera_previous,camera_current;bool camera_started=false;std::uint64_t camera_ticks=0;bool camera_was_air=false;
+        if(retail_camera&&std::filesystem::exists(camera_profile_path)){
+            camera_rig.emplace(CameraProfile::read(camera_profile_path));
+            camera_rig->set_collision([&world](const CamVec& a,const CamVec& b,float radius)->std::optional<CameraHit>{ // TU3 fat-line sweep (swept sphere vs triangles)
+                const auto hit=fat_line_query(world,Vec3{a[0],a[1],a[2]},Vec3{b[0],b[1],b[2]},radius);
+                if(!hit)return std::nullopt;
+                return CameraHit{hit->fraction,{hit->position.x,hit->position.y,hit->position.z},{hit->normal.x,hit->normal.y,hit->normal.z}};});
+            if(camera_shake){ // stock .shk samples (extract with skate3_big_extract miscload.big 1.shk private/stock/data/camera/1.shk, same for 2.shk)
+                const auto shake_dir=camera_profile_path.parent_path()/"stock/data/camera";
+                const bool shaken=camera_rig->load_shake_file(0,shake_dir/"1.shk")&&camera_rig->load_shake_file(1,shake_dir/"2.shk");
+                std::cout<<(shaken?"Camera shake: stock .shk samples loaded\n":"Camera shake: .shk files missing, camera does not shake\n");
+            }
+            std::cout<<"Camera: retail Low camera from "<<camera_profile_path.string()<<(camera_goofy?" (goofy stance mirroring)":"")<<"\n";
+        } else std::cout<<"Camera: built-in low-follow approximation (no "<<camera_profile_path.string()<<"; run skate3_camera_profile)\n";
+        float camera_takeoff_vy=0.f;CamVec camera_launch{};bool camera_force_reset=false;
+        const auto camera_tick=[&](float push,float steer){
+            if(!camera_rig)return;
+            const auto& deck=lab.body();const auto v3=[&](unsigned i){return CamVec{f(deck[i]),f(deck[i+1]),f(deck[i+2])};};
+            CameraSubject s;s.deck_position=v3(4);s.velocity=v3(8);s.deck_x=v3(16);s.deck_y=v3(20);s.deck_z=v3(24);CamVec reck_up=s.deck_y; // HOST fallback: physical deck up; native reckoning publication is not connected in this camera-only port
+            s.up=reck_up;s.ground_normal=reck_up;s.board=s.deck_position;
+            s.com={s.deck_position[0]+reck_up[0]*.95f,s.deck_position[1]+reck_up[1]*.95f,s.deck_position[2]+reck_up[2]*.95f};s.hips=s.com;
+            // HOST: the retail camera reads the reckoned (animation-driven) COM, which stays above the board. The physical skater's COM kicks 0.4 m forward
+            // at the pop (see research/CAMERA.md), so the camera uses the board-tied stand-in above instead of lab.skater()->com / hips.
+            s.damped_com=s.com;s.head={s.hips[0]+reck_up[0]*.6f,s.hips[1]+reck_up[1]*.6f,s.hips[2]+reck_up[2]*.6f};s.left_foot=s.right_foot=s.deck_position;
+            const float along=s.velocity[0]*s.deck_z[0]+s.velocity[1]*s.deck_z[1]+s.velocity[2]*s.deck_z[2];
+            const bool grounded=air==Air::ground;
+            s.goofy=camera_goofy;s.preparing_to_jump=crouch_amount>0.f&&grounded;s.pushing=push>.1f&&grounded;s.pushable_speed=std::fabs(along)<6.f;
+            s.in_ground_physics=air!=Air::air;s.steering={steer,steer,steer,0.f};
+            s.trajectory_valid=air==Air::air;
+            if(s.trajectory_valid){ // flat-floor ballistic prediction from the takeoff point (HOST; the game publishes the KnownAir trajectory)
+                const float g=9.8f,vy=s.velocity[1],h=std::max(0.f,s.deck_position[1]-camera_takeoff_deck_y);
+                const float remaining=(vy+std::sqrt(std::max(0.f,vy*vy+2.f*g*h)))/g;
+                const float elapsed=static_cast<float>(lab.ticks()-launch_tick)*static_cast<float>(lab.timestep());
+                if(!camera_was_air){camera_launch=s.deck_position;camera_takeoff_vy=std::max(vy,0.f);}
+                const float apex_time=camera_takeoff_vy/g;
+                s.trajectory_time=elapsed;s.trajectory_duration=elapsed+remaining;s.apex_time=apex_time;
+                s.launch_position=camera_launch;s.launch_position[1]=camera_takeoff_deck_y;
+                const CamVec horiz{s.velocity[0],0.f,s.velocity[2]};
+                s.landing_position={s.deck_position[0]+horiz[0]*remaining,camera_takeoff_deck_y,s.deck_position[2]+horiz[2]*remaining};
+                s.apex_position={camera_launch[0]+horiz[0]*apex_time,camera_takeoff_deck_y+camera_takeoff_vy*camera_takeoff_vy/(2.f*g),camera_launch[2]+horiz[2]*apex_time};
+                const float hl=std::hypot(horiz[0],horiz[2]);s.trajectory_heading=hl>1e-4f?CamVec{horiz[0]/hl,0.f,horiz[2]/hl}:s.deck_z;
+            }
+            { // a teleport (T / back button, respawn) or any jump larger than 2 m resets the camera instead of letting it travel there
+                static CamVec last_deck{};const float jx=s.deck_position[0]-last_deck[0],jy=s.deck_position[1]-last_deck[1],jz=s.deck_position[2]-last_deck[2];
+                s.reset=camera_force_reset||(camera_started&&jx*jx+jy*jy+jz*jz>4.f);camera_force_reset=false;last_deck=s.deck_position;
+            }
+            camera_was_air=s.trajectory_valid;
+            ++camera_ticks;
+            camera_previous=camera_current;camera_rig->update(s,static_cast<float>(lab.timestep()));camera_current=camera_rig->view();
+            if(!camera_started){camera_previous=camera_current;camera_started=true;}
+            if(camera_trace_every&&camera_ticks%camera_trace_every==0){char dbg[200];float clearance=-99.f;{const auto& v=camera_rig->view();const auto g=world.debug_raycast(Vec3{v.position[0],v.position[1]+1.f,v.position[2]},Vec3{0.f,-1.f,0.f},50.f,false);if(g)clearance=v.position[1]-(v.position[1]+1.f-g->distance);}
+                std::snprintf(dbg,sizeof dbg," DECK %.5f %.5f %.5f fwd_heading %.4f speed %.4f up_y %.5f steer %.3f push %.3f clear %.3f",s.deck_position[0],s.deck_position[1],s.deck_position[2],std::atan2(s.deck_z[0],s.deck_z[2])*57.29578f,std::hypot(s.velocity[0],s.velocity[2]),s.deck_y[1],steer,push,clearance);std::cout<<"tick "<<lab.ticks()<<' '<<camera_rig->describe()<<dbg;{const auto bodies=lab.bodies();std::cout<<" BODIES";for(std::size_t n=0;n<bodies.size()&&n<8;++n)std::cout<<' '<<f(bodies[n][4])<<','<<f(bodies[n][5])<<','<<f(bodies[n][6]);if(lab.skater()){const auto& h=lab.skater()->state.parts[23].body;std::cout<<" HIPS "<<f(h[4])<<','<<f(h[5])<<','<<f(h[6]);}}std::cout<<std::endl;}
+        };
         if(ollie_test_ticks) {
             if(!ollie_clips||!ollie_poses)throw std::runtime_error("Ollie automation needs stock clips and bind-composed poses");
             const auto horizontal_speed=[&]{return std::hypot(f(lab.body()[8]),f(lab.body()[10]));};
             const float initial_speed=horizontal_speed();
-            if(crouch_test_ticks){for(std::uint64_t t=0;t<crouch_test_ticks;++t){crouch_amount=std::min(1.f,static_cast<float>(t+1)/10.f);ollie_tick();control_tick(0,0);
+            if(crouch_test_ticks){for(std::uint64_t t=0;t<crouch_test_ticks;++t){crouch_amount=std::min(1.f,static_cast<float>(t+1)/10.f);ollie_tick();control_tick(0,0);camera_tick(0.f,0.f);
 #if defined(SKATE3_HAS_SKATER_DRIVES)
                 if(ollie_trace&&lab.skater())std::cout<<"CROUCH "<<t<<" amount "<<crouch_amount<<" hips_above_deck "<<f(lab.skater()->state.parts[23].body[5])-f(lab.body()[5])<<'\n';
 #endif
             }crouch_amount=0.f;}
             start_ollie(1.f);float apex=f(lab.body()[5]);const float initial=apex;
-            for(std::uint64_t tick=0;tick<ollie_test_ticks;++tick){ollie_tick();control_tick(0,0);apex=std::max(apex,f(lab.body()[5]));
+            for(std::uint64_t tick=0;tick<ollie_test_ticks;++tick){ollie_tick();control_tick(0,0);camera_tick(0.f,0.f);apex=std::max(apex,f(lab.body()[5]));
                 if(ollie_trace){std::cout<<"TRACE "<<tick<<" deck_y "<<f(lab.body()[5])<<" deck_vy "<<f(lab.body()[9]);
 #if defined(SKATE3_HAS_SKATER_DRIVES)
                     if(lab.skater())std::cout<<" hips_y "<<f(lab.skater()->state.parts[23].body[5])<<" com_y "<<f(lab.skater()->com.centre_of_mass[1]);
@@ -554,7 +620,7 @@ int main(int argc, char** argv) {
                 if (viewer.key_pressed(VK_SPACE)||pad.pause) paused = !paused;
                 if (viewer.key_pressed('H')) wire_volumes = !wire_volumes;
                 if (viewer.key_pressed('U')||pad.arrow) forward_arrow = !forward_arrow;
-                if (viewer.key_pressed('T')||pad.reset) { lab.restore_linear_drag();drop();air=Air::ground;ollie.reset();accumulator = 0.0; }
+                if (viewer.key_pressed('T')||pad.reset) { lab.restore_linear_drag();drop();air=Air::ground;ollie.reset();accumulator = 0.0;camera_force_reset=true; }
             }
             const float keyboard_push=menu_open?0.f:float(viewer.key_down(VK_UP))-float(viewer.key_down(VK_DOWN));
             const float keyboard_steer=menu_open?0.f:float(viewer.key_down(VK_LEFT))-float(viewer.key_down(VK_RIGHT));
@@ -565,15 +631,23 @@ int main(int argc, char** argv) {
             const bool held = paused || menu_open;
             if (held) {
                 accumulator = 0.0;
-                if (!menu_open && (viewer.key_pressed('N')||pad.step)) { gesture_tick(); ollie_tick(); control_tick(push,steer,pad.brake); steps = 1; }
+                if (!menu_open && (viewer.key_pressed('N')||pad.step)) { gesture_tick(); ollie_tick(); control_tick(push,steer,pad.brake); camera_tick(push,steer); steps = 1; }
             } else {
-                while (accumulator >= step && steps < 8) { gesture_tick(); ollie_tick(); control_tick(push,steer,pad.brake); accumulator -= step; ++steps; }
+                while (accumulator >= step && steps < 8) { gesture_tick(); ollie_tick(); control_tick(push,steer,pad.brake); camera_tick(push,steer); accumulator -= step; ++steps; }
             }
 
             const auto& body = lab.body();
             if(reset_since_snapshot)capture_previous();
             const float alpha=held||!interpolate_poses?1.f:static_cast<float>(std::clamp(accumulator/step,0.0,1.0));
             const auto deck_index=lab.full_board()?6u:0u;const auto& previous_deck=previous_board[deck_index];
+            if(camera_rig&&camera_started){ // presentation: interpolate the tick-rate camera with the same phase as the bodies
+                const auto lerp3=[&](float a,float b){return std::lerp(a,b,alpha);};
+                FreeFlyCamera cam;cam.position={lerp3(camera_previous.position[0],camera_current.position[0]),lerp3(camera_previous.position[1],camera_current.position[1]),lerp3(camera_previous.position[2],camera_current.position[2])};
+                const float dyaw=std::remainder(camera_current.yaw-camera_previous.yaw,6.28318531f);
+                cam.yaw=camera_previous.yaw+dyaw*alpha;cam.pitch=lerp3(camera_previous.pitch,camera_current.pitch);cam.fov_y=lerp3(camera_previous.fov_y,camera_current.fov_y);cam.roll=lerp3(camera_previous.roll,camera_current.roll);
+                viewer.set_gameplay_camera(cam);
+                if(camera_trace_every==1)std::cout<<"FRAME alpha "<<alpha<<" steps "<<steps<<" cam "<<cam.position.x<<' '<<cam.position.y<<' '<<cam.position.z<<" yaw "<<cam.yaw<<" pitch "<<cam.pitch<<" DECKI "<<std::lerp(f(previous_board[lab.full_board()?6u:0u][4]),f(lab.body()[4]),alpha)<<' '<<std::lerp(f(previous_board[lab.full_board()?6u:0u][5]),f(lab.body()[5]),alpha)<<' '<<std::lerp(f(previous_board[lab.full_board()?6u:0u][6]),f(lab.body()[6]),alpha)<<std::endl;
+            }
             viewer.set_follow_speed(std::hypot(std::lerp(f(previous_deck[8]),f(body[8]),alpha),std::lerp(f(previous_deck[10]),f(body[10]),alpha)));
             TransformSnapshot snapshot;
             snapshot.sim_tick = lab.ticks();

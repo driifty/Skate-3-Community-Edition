@@ -15,6 +15,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <iostream>
 #include <stdexcept>
 #include <string_view>
@@ -71,6 +72,7 @@ struct DebugViewer::Impl {
     std::unique_ptr<VulkanRenderer> renderer;
     FreeFlyCamera camera;
     FreeFlyCamera gameplay_camera;
+    bool host_gameplay_camera = false;
     std::optional<RetailWorldLighting> world_lighting;
     float water_time=0,water_frame_time=0;std::uint16_t water_frame=0;
     FrameParams params;
@@ -435,6 +437,7 @@ struct DebugViewer::Impl {
 
     // Keep gameplay shadow framing independent of standard/free inspection cameras.
     void update_gameplay_camera(float dt) {
+        if (host_gameplay_camera) return; // the host owns the camera (set_gameplay_camera): the built-in approximation below is only the fallback
         const auto* target=body(options.skater_body_id);
         if(!target)return;
         // Retail's Low graph uses close bl_chase shots: 1.8 m at a slow
@@ -555,6 +558,8 @@ struct DebugViewer::Impl {
         last = now;
         handle_viewer_keys();
         update_camera(dt);
+        static const bool trace_camera = [] { char* v = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&v, &n, "SKATE3_CAMERA_TRACE") == 0 && v; std::free(v); return on; }();
+        if (trace_camera) std::cout << "RENDERCAM " << camera.position.x << ' ' << camera.position.y << ' ' << camera.position.z << " yaw " << camera.yaw << " pitch " << camera.pitch << " fov " << camera.fov_y << " low " << low_camera << " target " << (low_camera ? (body(options.skater_body_id) != nullptr) : -1) << " hostcam " << host_gameplay_camera << " gp " << gameplay_camera.position.x << ' ' << gameplay_camera.yaw << std::endl;
         const Extent internal = renderer->render_extent();
         handle_pick(internal);
         if (window->consume_resized()) renderer->resize(window->width(), window->height());
@@ -727,6 +732,7 @@ void DebugViewer::follow(std::optional<std::uint32_t> id) {
     if (!id) impl_->low_camera = false;
     if (id) impl_->last_follow_id = id;
 }
+void DebugViewer::set_gameplay_camera(const render::FreeFlyCamera& camera) { impl_->gameplay_camera = camera; impl_->host_gameplay_camera = true; }
 void DebugViewer::set_follow_speed(float speed) { impl_->follow_speed = std::max(0.f, speed); }
 void DebugViewer::set_board_steering(std::array<float,2> radians) { impl_->board_steering=radians; }
 std::vector<std::string> DebugViewer::character_joint_names() const { return impl_->character ? impl_->character->skin->joint_names : std::vector<std::string>{}; }

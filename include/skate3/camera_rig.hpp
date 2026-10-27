@@ -1,0 +1,139 @@
+// Retail Skate 3 normal gameplay camera (Low angle): CameraMan, shot tree, compass, anchors, rig trackers, framing.
+// A C++ port of the readable Skate 3 candidate in the Rust recomp (skate-core/src/camera, skate-game/src/camera), which is
+// itself written from TU3 82DF..82E0 listings; data comes from the private S3CAM01 profile (skate3_camera_profile, retail
+// db.big camera classes). Plain float math (not the VMX-exact helpers). See research/CAMERA.md.
+#pragma once
+#include <array>
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <optional>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace skate3::research {
+using CamVec = std::array<float, 3>;
+
+// Camera-owned PointGraph scalar evaluator (TU3 82481E10); independent of the physics orientation port.
+struct CameraPointGraph8 {
+    std::array<float, 8> x{}, y{};
+    float evaluate(float input) const;
+};
+
+// What the physics/animation owners publish for one camera tick (Rust CameraSubjectSnapshot). Positions are world space.
+struct CameraSubject {
+    // Physical deck frame (effective basis columns x, y, z = forward) and position.
+    CamVec deck_position{}, deck_x{1, 0, 0}, deck_y{0, 1, 0}, deck_z{0, 0, 1};
+    CamVec velocity{}, angular_velocity{};
+    CamVec up{0, 1, 0}, ground_normal{0, 1, 0};             // reckoning up; last-valid ground normal
+    CamVec com{}, damped_com{}, hips{}, head{}, left_foot{}, right_foot{};
+    CamVec board{};                                            // skeleton root position (board under the skater)
+    // Trajectory (air) publication.
+    bool trajectory_valid = false;
+    CamVec launch_position{}, launch_normal{0, 1, 0}, landing_position{}, landing_normal{0, 1, 0}, apex_position{}, trajectory_heading{0, 0, 1};
+    float trajectory_time = 0.f, trajectory_duration = 0.f, apex_time = 0.f;
+    // Physics state.
+    bool in_ground_physics = true, wiping_out = false, pushing = false, pushable_speed = false, off_board = false, reset = false;
+    float pumping_acceleration = 0.f;
+    // Animation / input.
+    std::array<float, 4> steering{};                           // conditioned turn[4], conditioned turn[3], input turn, input kickturn
+    bool goofy = false, preparing_to_jump = false, manual = false;
+    float time_since_input = 0.f;
+    // Camera positioner floor clamp (player state flag 81 / surface height) and the gravity the avoidance trajectories fall with.
+    bool clamp_height = false;
+    float floor_height = 0.f;
+    CamVec gravity{0, -9.8f, 0};
+};
+
+struct CameraView { CamVec position{}; float yaw = 0.f, pitch = 0.f, roll = 0.f, fov_y = 1.f; }; // pitch + looks up, radians
+
+struct ShotParams {
+    float distance = 2.f, lens_length = 12.f;
+    std::array<float, 4> smoothing{.8f, .8f, .8f, .8f};       // direction, elevation, yaw, pitch
+    std::array<float, 10> weights{0, 0, 0, 0, 1, 0, 0, 0, 0, 0};
+    float board_offset = 0.f, heading = 3.14159265f, elevation = 0.f;
+    std::array<float, 3> framing{};                            // roll, yaw, pitch (radians)
+    bool follow_in_air = true, mirror_for_stance = true, snap = false, use_previous = false, use_drop_predictor = false, use_free_stick = false, avoidance_override = false;
+    float blur = 1.f, transition_blur = 1.f, opacity = 1.f, world_heading = 0.f;
+    unsigned collision_hint = 0, anchor = 0, compass_north = 0;
+    std::array<float, 4> arm{0, 0, 0, 1}, camera_orientation{0, 0, 0, 1};
+};
+struct ShotDefinition {
+    std::string name;
+    unsigned type = 0, transition_units = 0, blend_type = 0;
+    ShotParams shot;
+    float transition_time = .5f, blend_value = 0.f, blend_smoothing = 0.f;
+    std::array<std::string, 3> children;
+    std::array<float, 3> blend_points{};
+};
+
+struct TrackerLimits { // ScalarTrackerParameters
+    float umbra = 0.f, penumbra = 0.f, speed = 0.f, accel_min = 0.f, accel_max = 0.f, smooth_min = 0.f, smooth_max = 0.f;
+    bool overshoot_zeroes_velocity = true;
+};
+struct ScalarTracker {
+    float target = 0.f, position = 0.f, velocity = 0.f, acceleration = 0.f, acceleration_clamp = 0.f, smoothing = 0.f;
+    void update(float dt, float target, const TrackerLimits&);
+    void update_angle(float dt, float target, const TrackerLimits&);
+};
+struct VectorTracker {
+    CamVec target{}, position{}, velocity{}, acceleration{};
+    float acceleration_clamp = 0.f, smoothing = 0.f;
+    void update(float dt, const CamVec& target, const TrackerLimits&);
+};
+
+struct AngleSettings { float speed = 0, accel_min = 0, accel_max = 0, umbra = 0, penumbra = 0, smoothing_min = 0; };
+struct CameraSettings {
+    AngleSettings heading, elevation, pan, tilt;
+    CameraPointGraph8 latch_curve, input_curve, pan_curve;
+    float anchor_speed = 0, anchor_accel = 0, latch_scale = 0, input_threshold = 0, input_scale = 0;
+    float distance_speed = 0, distance_smoothing = 0, distance_accel = 0, min_distance = 0, min_distance_wipeout = 0;
+    float pan_umbra = 0, pan_penumbra = 0, pan_min_smoothing = 0;
+    float max_pitch = 0, roll_response = 0, steering_threshold = 0;
+    float avoid_horizon = 0, avoid_heading_smoothing = 0, avoid_elevation_smoothing = 0, avoid_ease_out = 1, avoid_radius_padding = 0;
+    std::array<std::array<float, 4>, 4> shake_amplitude_curve{}, shake_frequency_curve{};
+    float shake_impulse_magnitude = 0, shake_impulse_min_velocity = 0, shake_impulse_max_velocity = 1, shake_impulse_frequency = 0, shake_impulse_decay = 0;
+    float shake_amplitude_min = 0, shake_amplitude_max = 0, shake_amplitude_top_speed = 0, shake_frequency_min = 0, shake_frequency_max = 0, shake_frequency_top_speed = 0;
+    float shake_data_fps = 0, shake_translation_multiplier = 0, shake_rotation_multiplier = 0, shake_dutch_multiplier = 0;
+    float drop_min_test = 0, drop_total_time = 0, drop_max_test = 0, drop_max_depth = 0;
+    float compass_response = 0, compass_lineup_time = 0, compass_lineup_speed = 0, compass_min_speed = 0, compass_max_speed = 0, compass_max_size = 0, compass_smoothing = 0;
+};
+struct CameraProfile {
+    std::unordered_map<std::string, ShotDefinition> shots;
+    CameraSettings settings;
+    static CameraProfile read(const std::filesystem::path&);
+};
+
+// First hit of a swept sphere (radius) along start->end as a fraction of the segment, or nothing. The host answers it from the world collision.
+struct CameraHit { float fraction = 0.f; CamVec position{}, normal{}; };
+using CameraCollisionFn = std::function<std::optional<CameraHit>(const CamVec& start, const CamVec& end, float radius)>;
+
+class CameraRig {
+public:
+    explicit CameraRig(CameraProfile profile);
+    ~CameraRig();
+    CameraRig(CameraRig&&) noexcept;
+    void update(const CameraSubject&, float dt = 1.f / 60.f);
+    // Stock .shk samples (index 0 = normal camera, 1 = variant): eight floats per record. Without samples the camera does not shake.
+    void set_shake_samples(int index, const std::vector<std::array<float, 8>>& rows);
+    bool load_shake_file(int index, const std::filesystem::path&);
+    float shake_impulse() const;          // landing impulse currently decaying in the shake (0 = none)
+    float avoidance_weight() const;       // heading weight of the wall avoidance (0 = free, 1 = fully swung back along the trail)
+    void set_collision(CameraCollisionFn); // positioner collision (camera pulled in by walls and ground); none = free camera
+    const CameraView& view() const { return view_; }
+    const std::array<CamVec, 3>& basis() const { return basis_; } // right, up, at (camera frame, before the viewer's yaw/pitch/roll split)
+    float fov_degrees() const { return fov_degrees_; }
+    const std::string& state() const { return state_name_; }
+    std::string shot() const;
+    std::string describe() const;
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+    CameraView view_;
+    std::array<CamVec, 3> basis_{};
+    float fov_degrees_ = 0.f;
+    std::string state_name_;
+};
+} // namespace skate3::research
