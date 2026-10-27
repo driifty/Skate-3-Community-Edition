@@ -11,8 +11,8 @@ from generate_character_shader import extract_body
 PROGRAMS = ['defaultenvironment_defaultPS', 'baseenvironment_defaultPS',
             'decalenvironment_defaultPS', 'decalenvironment_tileable_defaultPS',
             'decalenvironment_simple_defaultPS', 'decalenvironment_simple_tileable_defaultPS',
-            'alphatestdefaultenvironment_defaultPS','baseenvironmentreflective_defaultPS','baseenvironmentreflective_simple_defaultPS','sky_defaultPS','tree_defaultPS','treeanimate_defaultPS']
-ROLES = ['i_diffuse','i_lightmap','i_normal','i_specular','i_decal','i_detail','i_macrooverlay','i_noise']
+            'alphatestdefaultenvironment_defaultPS','baseenvironmentreflective_defaultPS','baseenvironmentreflective_simple_defaultPS','sky_defaultPS','tree_defaultPS','treeanimate_defaultPS','water_defaultPS','flowingwater_defaultPS','environmentdiffuse_defaultPS']
+ROLES = ['i_diffuse','i_lightmap','i_normal','i_specular','i_decal','i_detail','i_macrooverlay','i_noise','i_normal2']
 
 def program_id(name):
     value=2166136261
@@ -50,7 +50,7 @@ def adapt(name,meta,source):
         if role=='i_environment': return 'environment_maps[nonuniformEXT(materials[3u*material+2u].y)]'
         return f'textures[nonuniformEXT(s3_world_word(profile,material,{32+ROLES.index(role)}))]'
     def sampler(role):
-        return 'samplers[1]' if name=='sky_defaultPS' and role=='i_specular' else 'samplers[2]' if role=='i_environment' else 'shadow_border_sampler' if role=='shadowAtlasBlurred' else 'samplers[1]' if role=='i_lightmap' else 'samplers[0]'
+        return 'samplers[3]' if role=='i_decal' and 'tileable' not in name else 'samplers[1]' if name=='sky_defaultPS' and role=='i_specular' else 'samplers[2]' if role=='i_environment' else 'shadow_border_sampler' if role=='shadowAtlasBlurred' else 'samplers[1]' if role=='i_lightmap' else 'samplers[0]'
     for token in dict.fromkeys(re.findall(r'\bxe_texture\d+_\w+',body)):
         tf=int(re.match(r'xe_texture(\d+)_',token)[1]);aliases.append(f'#define {token} {image(bindings[tf])}')
     for token in dict.fromkeys(re.findall(r'\bxe_sampler\d+_\w+',body)):
@@ -59,7 +59,10 @@ def adapt(name,meta,source):
       'CSM_Mat_Row0[2]':'s3_frame.csm_row0[2]','CSM_Mat_Row1':'s3_frame.csm_row1','CSM_Mat_Row2':'s3_frame.csm_row2',
       'g_ViewDotLight':'s3_frame.view_light','g_CSMBlurBias':'s3_frame.blur_bias','g_vViewPos':'vec4(pc.camera_position.xyz,1)',
       'g_vLightDir':'s3_world_four(profile,material,8)','m_params':'s3_world_four(profile,material,0)',
-      'g_envattributes[2]':'s3_world_four(profile,material,4)'}
+      'g_envattributes[2]':'s3_world_four(profile,material,4)',
+      'g_fAnimationTime':'s3_frame.water_time','g_fPcaMean':'s3_frame.water_pca[0]',
+      **{f'm_params[{i}]':f's3_world_four(profile,material,{0 if i==0 else 44+4*i})' for i in range(4)},
+      **{f'g_fPcaWeights{ch}_{i}':f's3_frame.water_pca[{1+2*j+i}]' for j,ch in enumerate('RGB') for i in range(2)}}
     count=max(x['packed'] for x in meta['float_constants'])+1
     setup=[f'vec4 s3_world_{name}(uint profile,uint material,vec4 inputs[16]) {{',f'vec4 c[{count}];vec4 native_out;',
       'uvec4 fetch[48];uvec4 signs[2];for(int i=0;i<48;++i)fetch[i]=uvec4(0);signs[0]=signs[1]=uvec4(0);']

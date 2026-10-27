@@ -85,3 +85,20 @@ Source-only build verification: a separate checkout plus the bundle built
 successfully and ran the physical skater/menu/native renderer using private
 joystick/BIG paths with zero Vulkan validation messages. All43 available suites
 passed (41 initial, plus2 stock tests after portable test-path setup).
+
+## World-frame and water inputs (27 October update)
+
+The current native world shader uses64words/material; regenerate it together
+with the current C++ source. Do not mix an older shader ZIP with newer source.
+The bundle tool includes private/University.s3frames and private/retail-water.s3water
+when present. They are game-derived private inputs. Regeneration from owned data:
+
+```powershell
+# BUILD_VIEWER.cmd also builds the world-frame extractor.
+build-vulkan-debug/viewer/assets/Release/skate3_world_frames.exe "OWNED/game/data" "MAP/University.skate" private/University.s3frames
+python -B tools/prepare_retail_water.py "OWNED-TU3-mapped.bin" private/retail-water.s3water
+```
+
+Both tools refuse an existing output. The water extractor rejects a different
+image/table hash; the frame sidecar is tied to its converted geometry. See
+[world rendering notes](rendering/WORLD_FIXES_WATER.md) for evidence and limits.

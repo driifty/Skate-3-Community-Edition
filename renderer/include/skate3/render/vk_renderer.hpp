@@ -80,6 +80,8 @@ struct FrameParams {
     // shadows.hpp). Casters are the dynamic board stream (board + actor ranges).
     // Disabled: the atlas stays cleared, so every receiver is lit.
     ShadowParams shadows;
+    std::array<std::array<float,4>,7> water_pca{};
+    std::array<float,4> water_time{};
     std::array<float,4> view_light{}; // original g_ViewDotLight input
     // postfx_deck_AO, the retail board shadow, applied to world (non-character) pixels.
     DeckOcclusionParams deck_occlusion;

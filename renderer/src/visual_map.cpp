@@ -31,12 +31,12 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
         if (m.retail->render_flags & 4u) v.flags |= visual_material_flags::two_sided;
         v.family = m.retail->family;
         // REFERENCE state: Skate 2 simple_materials.wgsl foliage_colour; S3 native state pending.
-        if(v.family==9u||v.family==10u)v.alpha_cutoff=30.f/255.f;
+        if(v.family==9u||v.family==10u||m.retail->shader=="environmentsimple.alphatest")v.alpha_cutoff=30.f/255.f;
         if(m.native_world_params){v.reserved[1]=m.native_world_params;v.flags|=visual_material_flags::native_world;if(v.family==40u)v.flags|=128u;if(v.family==9u||v.family==10u)v.flags|=256u;}
         if (v.family == 0 && m.retail->shader == "environment.transparent") v.family = 16;
         // Only complete height = 6 x width strips become cubes; a legacy single
         // face is never repeated into a fake cube. Shared cubes are bound once.
-        if (const auto* e = m.retail->binding("environment"); (v.family == 13 || v.family == 5 || v.family == 6) && e && e->texture &&
+        if (const auto* e = m.retail->binding("environment"); (v.family == 13 || v.family == 5 || v.family == 6 || v.family == 30 || v.family == 33) && e && e->texture &&
                                                                e->texture <= map.textures.size()) {
             const auto& t = map.textures[e->texture - 1];
             if (t.width && t.height == t.width * 6) {

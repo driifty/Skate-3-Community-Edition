@@ -83,7 +83,7 @@ constexpr VkFormat depth_format = VK_FORMAT_D32_SFLOAT;
 constexpr std::uint32_t shadow_tile = 512, shadow_atlas_width = 3 * shadow_tile;
 constexpr VkFormat shadow_blur_format = VK_FORMAT_R16G16_UNORM;
 constexpr VkFormat shadow_raw_format = VK_FORMAT_R8G8B8A8_UNORM;
-constexpr VkDeviceSize shadow_uniform_stride = 256;
+constexpr VkDeviceSize shadow_uniform_stride = 512;
 
 // map.frag ShadowFrame (std140).
 struct ShadowUniform {
@@ -94,6 +94,7 @@ struct ShadowUniform {
     float deck_params[4], deck_colour[4];
     std::uint32_t flags[4];
     float view_light[4];
+    float water_pca[7][4],water_time[4];
 };
 static_assert(sizeof(ShadowUniform) <= shadow_uniform_stride);
 
@@ -224,7 +225,7 @@ struct VulkanRenderer::Impl {
     std::vector<Texture> board_occlusion_textures; // [0] = white, [1] = board_occlusion once set
     std::array<VkSampler, 2> ui_samplers{};
     // 0 base repeat/aniso, 1 lightmap clamp bilinear mip 0, 2 environment cube (see map.frag)
-    std::array<VkSampler, 3> samplers{};
+    std::array<VkSampler, 4> samplers{};
     std::vector<BlendTriangle> blend_triangles;           // map blend triangles, sorted per frame
     std::array<Buffer, frames_in_flight> sorted_blend{};  // host-coherent, rewritten after its fence
     Buffer map_vertices, map_indices, map_materials;
@@ -1053,6 +1054,8 @@ struct VulkanRenderer::Impl {
         u.flags[0] = p.shadows.enabled ? 1u : 0u;
         u.flags[1] = p.deck_occlusion.enabled ? 1u : 0u;
         std::memcpy(u.view_light,p.view_light.data(),sizeof u.view_light);
+        std::memcpy(u.water_pca,p.water_pca.data(),sizeof u.water_pca);
+        std::memcpy(u.water_time,p.water_time.data(),sizeof u.water_time);
         std::memcpy(static_cast<std::uint8_t*>(shadow_uniform_mapped) + frame * shadow_uniform_stride, &u, sizeof u);
     }
 
@@ -1568,6 +1571,8 @@ struct VulkanRenderer::Impl {
         s.maxAnisotropy = std::min(8.f, limits.maxSamplerAnisotropy);
         s.maxLod = VK_LOD_CLAMP_NONE;
         check(vkCreateSampler(device, &s, nullptr, &samplers[0]), "vkCreateSampler(base)");
+        auto decal_sampler=s;decal_sampler.addressModeU=decal_sampler.addressModeV=decal_sampler.addressModeW=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        check(vkCreateSampler(device,&decal_sampler,nullptr,&samplers[3]),"vkCreateSampler(decal clamp)");
         // Lightmap atlas: clamped, bilinear, mip 0, no anisotropy (recomp scene.hlsl's recorded fetch).
         VkSamplerCreateInfo lm = s;
         lm.addressModeU = lm.addressModeV = lm.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;

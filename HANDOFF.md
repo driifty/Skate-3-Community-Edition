@@ -1,31 +1,66 @@
 # Shared Codex / Claude handoff
 
 Format version: 1
-Updated: 2026-10-26
+Updated: 2026-10-27
 Updated by: Codex
-Checkpoint: teammate setup workflow and private input package; renderer checkpoint284ec31
+Checkpoint: publishing renderer fixes; beginning code-derived Skate 3 startup research
 
 ## 1. Active task and user instructions
 
-Latest user requested sky, exposure/saturation and subtle bloom. Prior task: world normal/specular/reflection rendering and fuller trees,
-with supplied RPCS3 ground/tree comparisons. Implemented a first native world
-material slice; ready for user testing. Drifty owns physics: no physics edits.
-Preserve Claude shadow work and all existing character/camera/menu changes.
-User now requested committing all current work and pushing main. Rust references stay read-only; no RPCS3 access.
-Generated game shaders/data stay ignored. No Xbox hardware-parity claim.
+Latest user approved the stair/shrub/water fixes and requested pushing all of
+them to main. Next task: original Skate 3 startup/boot/press-to-play flow. User
+explicitly prohibits approximating it: recover original states/assets/transitions
+from code before wiring them. References are leads; verify against Skate3 TU3.
+Drifty owns physics: no physics edits. Preserve prior renderer changes.
+Rust is read-only; no RPCS3 access; original game inputs stay private.
 
 ## 2. Repository and working tree
 
 M:/Skate 3 Modding and saves/Native build/skate 3 cpp, branch main.
-Renderer checkpoint284ec31; workflow publication parent284ec31; resolve current HEAD with Git for this checkpoint.
-That pushed checkpoint contains menu/MSAA integration; source branches already
-cleaned. Current working tree contains Claude CSM/deckAO plus Codex character
-frame/shadow-camera/filter/world/foliage work, included in this publication
-checkpoint. Fetch verified origin/main had no new commits before publication.
-Check actual Git/files before continuing; preserve teammate changes.
+Renderer publication follows c9174b4 on main; resolve current Git HEAD and remote
+for the resulting commit. User authorized this publication; origin/main was
+unchanged after fetch. Startup work has not yet been implemented. Old317MB sharing ZIP still
+corresponds to prior source. Current world bank changed48->64 words, so regenerate
+shader/private bundle with this source when publishing next.
 Active build is build-vulkan-debug Release. Plain build directory is stale.
 
 ## 3. Implemented state and evidence
+
+LATEST: docs/rendering/WORLD_FIXES_WATER.md. Non-tileable native decals were
+incorrectly repeating; added a fourth clamp/aniso sampler, tileable stays repeat.
+Same-camera stairs capture removes repeated triangular stains. Spherical shrubs
+are environmentsimple.alphatest: fixed2-texture admission and original simple VS
+outputs(position,fog), extended reference30/255 cutoff to this class; native
+alpha rejection occurs after gradients. Near/far captures no longer show black
+centres. Cutoff remains provisional S3 raster state. Added environmentdiffuse PS.
+
+Original water/flowingwater PS now run, all4 parameter rows, normal2 and actual
+reflection cubes wired.15 world PS roundtrips exact. Seven water materials bound.
+Recovered all810 PCA float words in TU3 at830118D8/83011A40; exact byte match to
+the unchanged S2 reference. tools/prepare_retail_water.py verifies SHA256 and
+writes private/retail-water.s3water; runtime uses reference30Hz scheduling
+(INFERRED for TU3; HOST clock). Three/90-frame water captures validation0.
+
+World bank now64words/material schemaS3W2, word25simple vertex layout, word40
+normal2, rows48..59 extra water params. ShadowFrame appends PCA/time; stride512.
+Rebuilt src/generated/world_native.glsl is PRIVATE and must match this source.
+
+Added assets/tools/world_frames.cpp + private/University.s3frames:561,308 original
+frame patches from3,017 RX2 meshes;0 unmatched;78,128 ambiguous keys left alone.
+This fixed an exporter omission for environmentsimple.*, not the stair stains
+by itself. Source N + quantized B bridge. S3FRAME2 validates geometry fingerprint
+and all records before changing vertices. New20 asset checks; shrub/cube tests.
+Both private sidecars now optional bundle inputs; TEAM_SETUP has regen commands.
+
+Final MSVC Release build-vulkan-debug passes. CTest43/43;995 rendering checks,
+1492 asset checks(including20 new frame-sidecar checks);5 bundle tests pass.
+World-only Vulkan1.3 shader glslc -O -Werror + spirv-val pass. Final physical
+skater/menu4xMSAA run:5frames,validation0; native materials8444/8547 and
+561,308 frame patches loaded. CAMERA_CHECK behind deck=-1.8, side~9e-6.
+Ready for user testing:VIEW_MAP.cmd / VIEW_SKATER.cmd. User authorized publication.
+All temporary shader/point-sampler/texture-audit experiments were restored;
+private diagnostic scripts/captures remain ignored.
+
 
 LATEST TEAM SETUP: user requested sharing generated shaders/all inputs and
 accepted a build workflow instead. docs/TEAM_SETUP.md covers both routes.
@@ -131,6 +166,12 @@ owns physics; do not resume old physics items automatically. HOST carrier/
 sequencer and5.74mm native bind anchor issue remain documented.
 
 ## 4. Validation and reproduction
+
+Current Oct27 final logs(TEMP):s3-world-final-build.log,
+s3-world-final-ctest.log,s3-world-final-deck.log. All checks above are current.
+Prior paragraphs below retain earlier renderer checkpoint evidence; their991
+check/12-program/48word-bank counts are historical. Current15PS,64word bank,
+995 rendering checks and8444 native materials supersede them.
 
 Fresh full MSVC Release build-vulkan-debug passes. CTest43/43 pass;
 rendering991 checks including world/actor bank isolation and reflection-cube

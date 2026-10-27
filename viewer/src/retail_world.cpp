@@ -3,10 +3,12 @@
 #include "skate3/assets/game_data.hpp"
 #include "skate3/assets/big_archive.hpp"
 #include "skate3/assets/attrib_vlt.hpp"
+#include "skate3/assets/world_frames.hpp"
 #include <algorithm>
 #include <bit>
 #include <cmath>
 #include <iostream>
+#include <fstream>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -53,11 +55,27 @@ assets::SkateTexture load_retail_colour_lut(const std::filesystem::path& big,std
     std::cout<<"RETAIL_COLOUR_LUT "<<selected<<" [original tiled RGB; flattening bridge]\n";return out;
 }
 RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std::filesystem::path& big,std::string_view location){
+    const auto frames=std::filesystem::path("private")/(map.name+".s3frames");
+    if(std::filesystem::is_regular_file(frames))std::cout<<"NATIVE_WORLD_FRAMES vertices="<<assets::load_world_frames(map,frames)<<" [source RX2 frames; quantized B bridge]\n";
     const auto db=assets::load_attrib_database(big/"db.big");
     const auto* env=db.find_collection("material_envattributes","default");
     const auto* loc=db.find_collection("render_locations",location);
     if(!env||!loc)throw std::runtime_error("world: missing environment/location collection");
     RetailWorldLighting lighting;
+    // Private data extracted from the verified TU3 mapped image; no guessed PCA coefficients.
+    std::ifstream water_file("private/retail-water.s3water",std::ios::binary);
+    if(water_file){
+        std::array<char,8> magic{};water_file.read(magic.data(),8);
+        if(std::string_view(magic.data(),8)!="S3WATER1")throw std::runtime_error("water: invalid table header");
+        std::array<std::uint8_t,3240> data{};water_file.read(reinterpret_cast<char*>(data.data()),data.size());
+        if(!water_file||water_file.peek()!=std::char_traits<char>::eof())throw std::runtime_error("water: invalid table length");
+        for(unsigned frame=0;frame<30;++frame){
+            for(unsigned c=0;c<3;++c)lighting.water_frames[frame][0][c]=be_float(data,frame*12+c*4)*(1.f/255.f);
+            for(unsigned row=0;row<6;++row)for(unsigned c=0;c<4;++c)
+                lighting.water_frames[frame][row+1][c]=be_float(data,360+frame*96+row*16+c*4)*(1.f/255.f);
+            lighting.water_frames[frame][0][3]=1;
+        }lighting.has_water=true;std::cout<<"NATIVE_WATER TU3 PCA tables:30 frames; reference scheduling [INFERRED]\n";
+    }
     const auto* rendering=db.find_collection("rendering","default");if(!rendering)throw std::runtime_error("tree light: missing rendering/default");
     const auto raw=[&](std::uint64_t key){const auto f=db.resolve_field(*rendering,key);if(!f||!f->value)throw std::runtime_error("tree light: missing source field");return f->value->raw;};
     for(unsigned i=0;i<4;++i){lighting.direction[i]=be_float(raw(0xD900AEF7EA4D75A2ull),i*4);lighting.response[i]=be_float(raw(0x222CBA2D46EA6839ull),i*4);}
@@ -86,10 +104,10 @@ RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std:
     if(!(len>0))throw std::runtime_error("world: invalid authored sun");for(unsigned i=0;i<3;++i)sun[i]/=len;
     const std::set<std::string> supported{"defaultenvironment_defaultPS","baseenvironment_defaultPS",
       "decalenvironment_defaultPS","decalenvironment_tileable_defaultPS","decalenvironment_simple_defaultPS",
-      "decalenvironment_simple_tileable_defaultPS","alphatestdefaultenvironment_defaultPS","baseenvironmentreflective_defaultPS","baseenvironmentreflective_simple_defaultPS","sky_defaultPS","tree_defaultPS","treeanimate_defaultPS"};
+      "decalenvironment_simple_tileable_defaultPS","alphatestdefaultenvironment_defaultPS","baseenvironmentreflective_defaultPS","baseenvironmentreflective_simple_defaultPS","sky_defaultPS","tree_defaultPS","treeanimate_defaultPS","water_defaultPS","flowingwater_defaultPS","environmentdiffuse_defaultPS"};
     std::map<std::string,std::optional<assets::AttribMaterial>> resolved;
     const auto bank_id=static_cast<std::uint32_t>(map.textures.size()+1);
-    constexpr std::uint32_t width=256,words_per_material=48;
+    constexpr std::uint32_t width=256,words_per_material=64;
     const auto total=map.materials.size()*words_per_material;
     assets::SkateTexture bank;bank.name="__native_world_inputs";bank.width=width;
     bank.height=static_cast<std::uint32_t>((total+width-1)/width);bank.rgba.resize(std::size_t(width)*bank.height*4);
@@ -100,26 +118,32 @@ RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std:
     auto number=[&](std::size_t row,unsigned index,float value){if(!std::isfinite(value))throw std::runtime_error("world: nonfinite input");word(row,index,std::bit_cast<std::uint32_t>(value));};
     auto four=[&](std::size_t row,unsigned index,const auto& values){for(unsigned i=0;i<4;++i)number(row,index+i,values[i]);};
     std::vector<std::size_t> selected;
-    constexpr const char* roles[]{"diffuse","lightmap","normal","specular","decal","detail","macrooverlay","noise"};
+    constexpr const char* roles[]{"diffuse","lightmap","normal","specular","decal","detail","macrooverlay","noise","normal2"};
     for(std::size_t i=0;i<map.materials.size();++i){
         auto& m=map.materials[i];if(!m.retail)continue;const auto& r=*m.retail;
         if(!resolved.contains(r.shader))resolved[r.shader]=assets::resolve_material(db,r.shader);
         const auto& material=resolved.at(r.shader);if(!material||!material->effect)continue;
         const auto program=*material->effect+"_defaultPS";if(!supported.contains(program))continue;
-        if(material->m_params.empty()||(material->m_params.size()!=1&&program!="sky_defaultPS"&&program!="treeanimate_defaultPS"))throw std::runtime_error("world: unsupported m_params count for "+r.shader);
+        if(material->m_params.empty()||(material->m_params.size()!=1&&program!="sky_defaultPS"&&program!="treeanimate_defaultPS"&&program!="water_defaultPS"&&program!="flowingwater_defaultPS"))throw std::runtime_error("world: unsupported m_params count for "+r.shader);
+        const bool simple=program=="alphatestdefaultenvironment_defaultPS"||program=="environmentdiffuse_defaultPS";
+        const bool water=program=="water_defaultPS"||program=="flowingwater_defaultPS";
+        if(program=="water_defaultPS"&&!lighting.has_water)continue;
         const bool sky=program=="sky_defaultPS";const bool tree=program=="tree_defaultPS"||program=="treeanimate_defaultPS";
-        bool complete=true;for(unsigned k=0;k<(sky?0u:tree?2u:4u);++k)if(!r.binding(roles[k])||!r.binding(roles[k])->texture)complete=false;
+        bool complete=true;for(unsigned k=0;k<(sky?0u:(tree||simple)?2u:4u);++k)if(!r.binding(roles[k])||!r.binding(roles[k])->texture)complete=false;
         if(program=="treeanimate_defaultPS"&&(!r.binding("noise")||!r.binding("noise")->texture))complete=false;
-        if(program.find("reflective")!=std::string::npos){
+        if(water||program.find("reflective")!=std::string::npos){
             const auto* b=r.binding("environment");
             if(!b||!b->texture||b->texture>map.textures.size())complete=false;
             else {const auto& t=map.textures[b->texture-1];if(!t.width||t.height!=6*t.width)complete=false;}
         }
         if(!complete)continue; // explicit unsupported input set; retains the diagnostic path
+        if(water&&material->m_params.size()!=4)throw std::runtime_error("world: water needs four original parameter rows");
+        if(program=="water_defaultPS"&&(!r.binding("normal2")||!r.binding("normal2")->texture))continue;
+        if(water)for(unsigned row=1;row<4;++row)four(i,44+row*4,material->m_params[row]);
         four(i,0,material->m_params[0]);four(i,4,globals[2]);four(i,8,sun);
         // Fog is disabled explicitly until the original world frame producer is wired.
         four(i,12,std::array<float,4>{0,0,1,0});four(i,16,std::array<float,4>{0,0,0,0});
-        for(unsigned k=0;k<8;++k){const auto* b=r.binding(roles[k]);word(i,32+k,b?b->texture:0);}
+        for(unsigned k=0;k<9;++k){const auto* b=r.binding(roles[k]);word(i,32+k,b?b->texture:0);}
         for(const auto [name,index]:{std::pair{"macroOverlayUVScale",20u},{"detailNormalUVScale",21u},{"macroOverlayOpacity",22u}}){
             const auto* p=r.parameter(name);if(p&&!p->values.empty())number(i,index,std::stof(p->values.front()));
             else if((index==21&&r.binding("detail"))||(index!=21&&r.binding("macrooverlay")))complete=false;
@@ -127,7 +151,8 @@ RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std:
         number(i,23,r.parameter("embeddedDecal")?1.f:0.f);
         if(sky){number(i,20,std::stof(r.parameter("skyAnchor")->values.front()));}
         if(!complete)continue;
-        word(i,24,program_id(program));word(i,31,0x53335731u);selected.push_back(i);
+        word(i,25,(simple||program=="water_defaultPS")?1u:0u);
+        word(i,24,program_id(program));word(i,31,0x53335732u);selected.push_back(i);
     }
     if(selected.empty())throw std::runtime_error("world: no supported original pixel programs");
     map.textures.push_back(std::move(bank));for(auto i:selected)map.materials[i].native_world_params=bank_id;

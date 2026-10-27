@@ -72,6 +72,7 @@ struct DebugViewer::Impl {
     FreeFlyCamera camera;
     FreeFlyCamera gameplay_camera;
     std::optional<RetailWorldLighting> world_lighting;
+    float water_time=0,water_frame_time=0;std::uint16_t water_frame=0;
     FrameParams params;
     std::optional<assets::SkaterModel> rigid_board;
     std::vector<assets::SkateVertex> posed_board;
@@ -308,7 +309,7 @@ struct DebugViewer::Impl {
             if (skater) textures.insert(textures.end(), skater->textures.begin(), skater->textures.end());
             auto visual_data=build_visual_map(visual,skater?&*skater:nullptr);
             if(!options.reference_foliage)for(std::size_t i=0;i<visual.materials.size();++i)
-                if(visual_data.materials[i+1].family==9||visual_data.materials[i+1].family==10)
+                if(visual_data.materials[i+1].family==9||visual_data.materials[i+1].family==10||(visual.materials[i].retail&&visual.materials[i].retail->shader=="environmentsimple.alphatest"))
                     visual_data.materials[i+1].alpha_cutoff=visual.materials[i].alpha_cutoff;
             const VisualMapStats s = renderer->upload_visual_map(visual_data, textures);
             if (options.articulated_board_model) {
@@ -583,7 +584,11 @@ struct DebugViewer::Impl {
         params.debug_on_top = on_top;
         params.view_projection = camera.view_projection(static_cast<float>(internal.width) / static_cast<float>(internal.height));
         params.camera_position = camera.position;
-        if(world_lighting){const auto& l=*world_lighting;const auto v=camera.forward();
+        water_time+=dt;water_frame_time+=dt;
+        if(water_frame_time>1.f/30.f){water_frame_time-=1.f/30.f;++water_frame;}
+        params.water_time={water_time,water_time,water_time,water_time};
+        if(world_lighting){const auto& l=*world_lighting;
+            if(l.has_water)params.water_pca=l.water_frames[water_frame%30];const auto v=camera.forward();
             const float d=std::fma(l.direction[2],v.z,std::fma(l.direction[1],v.y,l.direction[0]*v.x));
             params.view_light={std::fma(d,l.response[1],l.response[0]),l.minimum,l.backlit,0};
         }

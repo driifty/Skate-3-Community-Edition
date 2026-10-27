@@ -15,7 +15,7 @@ layout(set = 0, binding = 0) uniform texture2D textures[];
 // [decal, normal, specular, flags], [family, environment cube, reserved, reserved].
 layout(set = 0, binding = 1, std430) readonly buffer Materials { uvec4 materials[]; };
 // 0 repeat trilinear aniso (base/decal/specular), 1 lightmap clamp bilinear mip 0, 2 environment cube.
-layout(set = 0, binding = 2) uniform sampler samplers[3];
+layout(set = 0, binding = 2) uniform sampler samplers[4];
 layout(set = 0, binding = 3) uniform textureCube environment_maps[]; // [0] = white
 // Skate 3 dynamic shadows and deck occlusion (research/SHADOWS.md).
 layout(set = 0, binding = 4) uniform texture2D shadow_atlas_depth;   // shadowAtlasDepth: 1536x512 D24 cascade atlas
@@ -35,6 +35,8 @@ layout(set = 0, binding = 10, std140) uniform ShadowFrame {
     vec4 deck_colour;   // f_DeckAO_Colour
     uvec4 flags;        // x shadows, y deck occlusion
     vec4 view_light; // g_ViewDotLight
+    vec4 water_pca[7];
+    vec4 water_time;
 } s3_frame;
 
 layout(push_constant) uniform Push {
@@ -96,7 +98,7 @@ vec4 s3_native_constant(uint id,int guest){return strip4(id,32+4*guest);}
 #define s3_world_atlas_lod(image,p,lod) textureLod(image,(p).xy,lod)
 #define s3_world_cube_grad(image,p,dx,dy) textureGrad(image,p,dx,dy)
 #define s3_world_cube_lod(image,p,lod) textureLod(image,p,lod)
-uint s3_world_word(uint profile,uint material,int word){uint index=(material-1u)*48u+uint(word);return packUnorm4x8(texelFetch(sampler2D(textures[nonuniformEXT(profile)],samplers[0]),ivec2(index%256u,index/256u),0));}
+uint s3_world_word(uint profile,uint material,int word){uint index=(material-1u)*64u+uint(word);return packUnorm4x8(texelFetch(sampler2D(textures[nonuniformEXT(profile)],samplers[0]),ivec2(index%256u,index/256u),0));}
 vec4 s3_world_four(uint profile,uint material,int word){return uintBitsToFloat(uvec4(s3_world_word(profile,material,word),s3_world_word(profile,material,word+1),s3_world_word(profile,material,word+2),s3_world_word(profile,material,word+3)));}
 #include "world_native.glsl"
 #endif
@@ -185,7 +187,8 @@ void main() {
     vec3 reflected = reflect(to_camera, n);
     vec3 cube = texture(samplerCube(environment_maps[nonuniformEXT(m3.y)], samplers[2]),
                         vec3(-reflected.x, -reflected.y, reflected.z), log2(float(pc.extra.x) / 640.0)).rgb;
-    if (!native_character&&m.z == 1u && albedo.a < uintBitsToFloat(m.w)) discard;
+    // Defer alpha rejection until native texture gradients have been evaluated.
+    // Terminating lanes here makes subsequent native derivatives undefined.
     bool glass = pc.extra.w != 0u && (m3.x == 13u || m3.x == 16u);
     // Culling is off in the pipeline; one-sided glass drops back faces here.
     if (glass && (m2.w & FLAG_TWO_SIDED) == 0u && !gl_FrontFacing) discard;
@@ -216,6 +219,7 @@ void main() {
         if((m2.w&2u)!=0u)inputs[5]=vec4(decal_uv.x,1.0-decal_uv.y,0,0);
         if((m2.w&128u)!=0u)inputs[1]=vec4(world_position,0);
         if((m2.w&256u)!=0u){inputs[1]=vec4(0,0,0,1);inputs[2]=inputs[0];} // treeanimate o2 at explicit frozen animation time0
+        if(s3_world_word(m3.w,material,25)==1u){inputs[1]=vec4(world_position,1);inputs[2]=vec4(0,0,0,1);} // simple/alphatest/water VS: o1=position, o2=fog
         vec4 result=s3_native_world(m3.w,material,inputs);lit=result.rgb;native_alpha=result.a;character=true;
     }else
 #endif
@@ -294,7 +298,8 @@ void main() {
         float spec = pow(max(dot(nn, h), 0.0), gloss) * 0.35 * (1.0 - roughness) * (1.0 - roughness) * ndl;
         lit = (base * (ambient + sun * ndl) + sun * spec) * exposure;
     }
-    float alpha = native_character ? native_alpha : m.z == 2u ? albedo.a : 1.0;
+    if (!native_character && m.z == 1u && (native_world ? native_alpha : albedo.a) < uintBitsToFloat(m.w)) discard;
+    float alpha = (native_character || native_world) ? native_alpha : m.z == 2u ? albedo.a : 1.0;
     if (glass) {
         // Partial family 13/16 response from the existing retail reference:
         // alpha-scaled lightmapped diffuse in squared space, alpha-squared output.

@@ -185,3 +185,14 @@ See `research/SKATE2_REFERENCE.md` for the inspected source map and limitations.
   not live exposure. Default LUT selection remains unresolved: requested
   cc_financial.rgb absent; cc_petes.rgb stays opt-in --shipped-colour-cube.
   Bloom runs before UI/FE blur, with original threshold/intensity inputs.
+
+## World shader bridge (2026-10-27)
+
+See docs/rendering/WORLD_FIXES_WATER.md. Native non-tileable decals must clamp;
+repeat produces stair-triangle stains. Alpha-tested spherical shrubs use
+environmentsimple.alphatest, require only diffuse/lightmap, and use the simple
+VS layout(position at o1, fog at o2). Their old guessed0.5 mask was thinning
+coverage;30/255 remains a provisional S3 raster policy. Original water programs
+and TU3 PCA table hashes are documented there. Bank layout is now64words/material;
+regenerate private world_native.glsl with matching source. Frame/water sidecars
+have public owned-data regeneration tools and remain private. Drifty owns physics.

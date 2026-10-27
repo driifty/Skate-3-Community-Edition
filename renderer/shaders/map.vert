@@ -3,7 +3,7 @@ layout(set=0,binding=1,std430) readonly buffer Materials {uvec4 materials[];};
 #if defined(SKATE3_NATIVE_CHARACTER) || defined(SKATE3_NATIVE_WORLD)
 #extension GL_EXT_nonuniform_qualifier : require
 layout(set=0,binding=0) uniform texture2D textures[];
-layout(set=0,binding=2) uniform sampler samplers[3];
+layout(set=0,binding=2) uniform sampler samplers[4];
 float native_strip(uint id,int index){return uintBitsToFloat(packUnorm4x8(texelFetch(sampler2D(textures[nonuniformEXT(id)],samplers[0]),ivec2(index,0),0)));}
 vec4 native_strip4(uint id,int index){return vec4(native_strip(id,index),native_strip(id,index+1),native_strip(id,index+2),native_strip(id,index+3));}
 #endif
@@ -62,7 +62,7 @@ void main() {
     }
     if((materials[3u*in_material+1u].w&128u)!=0u){
         uint profile=materials[3u*in_material+2u].w;
-        uint index=(in_material-1u)*48u+20u;
+        uint index=(in_material-1u)*64u+20u;
         float anchor=uintBitsToFloat(packUnorm4x8(texelFetch(sampler2D(textures[nonuniformEXT(profile)],samplers[0]),ivec2(index%256u,index/256u),0)));
         gl_Position=pc.view_projection*vec4(in_position+vec3(pc.camera_position.x,anchor,pc.camera_position.z),1);
         gl_Position.z=0.0000001*gl_Position.w; // reference reverse-Z far placement

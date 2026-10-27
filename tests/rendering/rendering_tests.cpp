@@ -580,6 +580,19 @@ void test_glass_materials() {
     require(sort_blend_triangles(triangles, vp) == std::vector<std::uint32_t>{0, 1, 2, 3, 4, 5, 6, 7, 8},
             "Reversed view reverses transparency order");
 }
+void test_shrub_and_water_materials() {
+    using namespace skate3::assets;
+    SkateMap map;map.materials.resize(3);map.textures.resize(1);map.textures[0].width=2;map.textures[0].height=12;
+    auto& shrub=map.materials[0];shrub.alpha_mode=1;shrub.alpha_cutoff=.5f;shrub.retail.emplace().shader="environmentsimple.alphatest";
+    for(unsigned i=1;i<3;++i){auto& m=map.materials[i];auto& r=m.retail.emplace();r.family=i==1?30u:33u;r.bindings.push_back({"environment",1,0,false,false});}
+    const auto result=build_visual_map(map);
+    require(result.materials[1].alpha_mode==1&&result.materials[1].alpha_cutoff==30.f/255.f,"Alpha-tested shrubs retain the reference coverage threshold");
+    require(result.materials[2].environment==1&&result.materials[3].environment==1,"Both original water families bind their complete environment cube");
+    require(result.environment_textures.size()==1,"Water families share the same cube descriptor");
+    map.textures[0].height=2;const auto partial=build_visual_map(map);
+    require(partial.environment_textures.empty()&&partial.materials[2].environment==0&&partial.materials[3].environment==0,"Partial water reflection strips remain unsupported");
+}
+
 void test_native_world_bindings() {
     assets::SkateMap map;map.materials.resize(3);map.textures.resize(3);
     map.textures[0].width=2;map.textures[0].height=12; // real cube strip
@@ -884,6 +897,7 @@ int main() {
         test_university();
         test_glass_materials();
         test_native_world_bindings();
+        test_shrub_and_water_materials();
         test_rigid_board();
         test_native_material_inputs();
         test_character_secondary_uvs();

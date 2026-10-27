@@ -51,7 +51,7 @@ def export(args):
             if f.is_file(): add(f, dest + '/' + f.relative_to(source).as_posix())
     for name in GENERATED: add(root/'src/generated'/name, 'src/generated/'+name)
     for name in RUNTIME: add(root/'private'/name, 'private/'+name)
-    for name in ['University.s3collision','skater.s3skel','skater-joints.s3skel']:
+    for name in ['University.s3collision','skater.s3skel','skater-joints.s3skel','retail-water.s3water','University.s3frames']:
         if (root/'private'/name).is_file(): add(root/'private'/name,'private/'+name)
     add(args.map, 'private/University.skate')
     add(args.exe_image, 'private/menu/tu3-mapped.bin')

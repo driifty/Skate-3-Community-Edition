@@ -7,7 +7,7 @@ target_compile_definitions(skate3_rendering_tests PRIVATE
 add_test(NAME rendering_scene COMMAND skate3_rendering_tests)
 
 add_executable(skate3_asset_tests inflate_tests.cpp skate_map_tests.cpp big_tests.cpp vlt_tests.cpp
-  xenos_shader_tests.cpp rx2_tests.cpp crossbar_tests.cpp asset_tests_main.cpp)
+  xenos_shader_tests.cpp rx2_tests.cpp crossbar_tests.cpp world_frame_tests.cpp asset_tests_main.cpp)
 # Optional: path to the user's own extracted disc data folder (the one containing big/ and content/).
 # Tests that need original game files are skipped when this is empty or missing.
 set(SKATE3_GAME_DATA_DIR "" CACHE PATH "Local Skate 3 data folder for optional asset tests")

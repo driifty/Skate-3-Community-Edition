@@ -14,7 +14,8 @@ add_library(skate3_assets STATIC
   src/attrib_vlt.cpp
   src/xenos_shader.cpp
   src/game_data.cpp
-  src/rx2_world.cpp)
+  src/rx2_world.cpp
+  src/world_frames.cpp)
 target_include_directories(skate3_assets PUBLIC include ../renderer/include)
 target_compile_features(skate3_assets PUBLIC cxx_std_20)
 if(MSVC)
@@ -56,4 +57,10 @@ add_executable(skate3_big_extract tools/big_extract.cpp)
 target_link_libraries(skate3_big_extract PRIVATE skate3_assets)
 if(MSVC)
   target_compile_options(skate3_big_extract PRIVATE /W4 /WX /permissive-)
+endif()
+
+add_executable(skate3_world_frames tools/world_frames.cpp)
+target_link_libraries(skate3_world_frames PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_world_frames PRIVATE /W4 /WX /permissive-)
 endif()
