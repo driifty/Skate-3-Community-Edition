@@ -3,12 +3,12 @@
 Format version: 1
 Updated: 2026-10-27
 Updated by: Codex
-Checkpoint: publishing renderer fixes; beginning code-derived Skate 3 startup research
+Checkpoint: renderer pushed9fd563a; ESRB/EA-BlackBox/press-start presentation built and tested locally
 
 ## 1. Active task and user instructions
 
-Latest user approved the stair/shrub/water fixes and requested pushing all of
-them to main. Next task: original Skate 3 startup/boot/press-to-play flow. User
+Renderer fixes were pushed to main as9fd563a. Current task: original Skate3
+startup/boot/press-to-play. User asked for VIEW_STARTUP.cmd to inspect it. User
 explicitly prohibits approximating it: recover original states/assets/transitions
 from code before wiring them. References are leads; verify against Skate3 TU3.
 Drifty owns physics: no physics edits. Preserve prior renderer changes.
@@ -19,12 +19,69 @@ Rust is read-only; no RPCS3 access; original game inputs stay private.
 M:/Skate 3 Modding and saves/Native build/skate 3 cpp, branch main.
 Renderer publication follows c9174b4 on main; resolve current Git HEAD and remote
 for the resulting commit. User authorized this publication; origin/main was
-unchanged after fetch. Startup work has not yet been implemented. Old317MB sharing ZIP still
+unchanged after fetch. Startup presentation changes are local/uncommitted; profile/storage admission remains unimplemented. Old317MB sharing ZIP still
 corresponds to prior source. Current world bank changed48->64 words, so regenerate
 shader/private bundle with this source when publishing next.
 Active build is build-vulkan-debug Release. Plain build directory is stale.
 
 ## 3. Implemented state and evidence
+
+LATEST STARTUP: docs/rendering/STARTUP.md is the complete evidence/reproduction
+record. VIEW_STARTUP.cmd now defaults ESRB4s -> original combined EA/BlackBox VP6
+(268frames,8.942305s, English EA-XA audio, original db volume.8) -> original
+press-start APT; native IntroComplete selects state1, Start down/release codes0/44
+with >1500ms gate selects state2. Original glyph tags now draw buttons.rx2 art
+using native formatter82CA14D0 and font82808388/82808708/82808E58 spacing/size.
+Shared assets apt_renderer + Vulkan update_ui_texture changed; no physics edits.
+Movie decoder adapts MIT Skate2 EA-XA (notice retained), FFmpeg video through
+hidden pipe, waveOut6ch48k audio clock. FFmpeg on PATH required.
+Fresh full build-vulkan-debug Release passes, CTest43/43, asset1498 checks
+without optional fixtures, plus original VLT fixture CTest. Fixed-clock1000frame
+boot+Start, glyph3frame capture and16s real-time audio boot+Start (3837frames)
+all validation0. Profiles/storage/gameplay admission is NOT implemented: stop at
+authored fadeout. Native FE title/menu sounds, idle attract and optional GVR
+remain; do not invent them. No hardware or subjective listening comparison.
+Claude (Oct27, user retail capture M:/videos/Videos/retail boot sequence.mp4):
+retail press-start plays a faint low-heavy ambience loop (fades in ~0.8s after
+the movie, out after Start) that we lack; retail then shows the autosave
+warning, a ~0.15s two-burst noise on black after it closes, loading, gameplay.
+Renderer Options.smooth_upscale (startup viewer only) makes the 720p->window
+present blit linear like the console output scaler; other viewers keep nearest.
+Press-start sound trace (Claude, Oct27): pressstart.const calls
+Audio.PlaySound(FE_SOUND_SKATE3_TITLE); startup viewer now logs Audio args
+(currently undefined: no host constant). No FE_SOUND string exists in TU3 or
+any fe .apt/.const, so native resolution is by hash (lookup NOT traced).
+FE_SOUND_<X> -> vault class fe record lower(<x>) (key=lookup8) holds for 47/52
+constants used by all screens (5 have no record). skate3_title = sk8_menu
+sound 375 level .94 -> container -> record173: 5 layers of samples52/53
+(pitch .5/1, delays .10/.60/.82/1.08/1.44s, fades, pans -20..-10), ~2.3s
+one-shot. skate3_start=376 (likely the Start click), skate3_welcome=377,
+skate3_tutorial=380. Retail's ~5s steady bed after it is NOT explained by 375;
+likely FE music/ambience state (untraced). WIRED (user-authorized download):
+vgmstream r2117 SHA-checked in private/tools; tools/prepare_startup_audio.py
+decodes 63 sk8_menu samples to private/startup-audio (frame counts exact);
+viewer/src/startup_fe_sound.hpp renders Splice sounds (Rsp0, fades, Pan2D1,
+CRT rand) into 5.1 waveOut one-shots (overlapping). Volume uses free-skate Master
+14568/32767. Press-start BED traced: backend22 -> table 83026088 -> record
+45CD33B77C942951 mode 10 -> audio +1196; +1204 (ctor 1, cleared by
+titlescreen_start on Start) -> 824D3E40 forces zone 5EADF1818A721AF9 = bed 23
+`23_Press_start_screen` (vol 1, fades 1s/1s, -11dB bed output). Wired as
+AmbienceBed; Start plays titlescreen_start (318) and fades the bed out.
+titlescreen_startfx is a dead hook (no sound) and logged silent. Retail capture:
+bed waveform corr 0.993 (starts 19.737s), Start click 24.603s, fade-out +0.083s;
+click level puts FE volume at ~15.7-16.7k, within ~1dB of 14568 (kept). Earlier
+"6-8dB quieter" note was wrong. Open: retail silent during ESRB (backend5 also
+mode 10). Fixed and real-time runs validation0. Details: STARTUP.md. Uncommitted.
+
+CRITICAL research correction: registry base8302F1A8 (Ignore/CommonBrowser precede
+Loading_PressStart at index2). Earlier base8302F1C8 and inferred demo disclaimer/
+save-warning/language order were WRONG. Correct path screen5 ESRB, fe_movie
+key2BA7201FC1C3D6C5 ea_intro, backend24 movie, backend22 opens press-start2.
+See STARTUP.md for addresses. All native listings/private configs ignored.
+New viewer/src/startup_movie.hpp, startup_preview.cpp, VIEW_STARTUP.cmd,
+STARTUP.md and tracked shared-renderer edits are LOCAL/UNCOMMITTED. Do not push
+without request. Old shader-sharing ZIP remains older9fd renderer source.
+
 
 LATEST: docs/rendering/WORLD_FIXES_WATER.md. Non-tileable native decals were
 incorrectly repeating; added a fourth clamp/aniso sampler, tileable stays repeat.
@@ -202,6 +259,12 @@ Deck capture: private/board-v4.s3deck MAP --physical-skater --advance-ticks 180
 
 ## 5. Open problems and failed checks
 
+Startup: see STARTUP.md limitations above. Initial build char16->char warning
+fixed with explicit ASCII conversion; installed FFmpeg removed -vsync, replaced
+with supported -fps_mode passthrough. Expected cancel broken-pipe diagnostics
+are retained in TEMP log. No unresolved build/validation failure.
+
+
 Native world shader equations are recovered, full input/render pipeline is not. Sky and native foliage pixel math are now present; older open-item wording below is superseded by SKY_POSTFX.md for that slice.
 Raw RX2 precision/vertex fetches, live exposure/probes/fog, original mips,
 sampler sign/swizzle/exponent state and cube orientation need verification.
@@ -222,6 +285,12 @@ remain. Nothing is hardware-verified Xbox parity. Scoped C++ writes/builds
 require escalation under current workspace permissions; no permission change.
 
 ## 6. Next actions, in order
+
+STARTUP FIRST: user test VIEW_STARTUP.cmd. Implement native profile/storage
+admission + optional GVR and30s idle-attract from recovered backend22 (82609050),
+then original FE sound callbacks. Do not turn old physics prompts into current
+work. Preserve Drifty physics. Check live Git before any requested commit/push.
+
 
 0. User test current sky/postFX version. Next native work: actual live exposure
    meter/adaptation and S3 colour-cube selection (missing legacy financial cube;

@@ -42,3 +42,12 @@ include(CTest)
 if(BUILD_TESTING)
   add_subdirectory("${SKATE3_REPO_ROOT}/tests/rendering" "${CMAKE_CURRENT_BINARY_DIR}/tests_rendering")
 endif()
+
+# Original startup APT inspection; no invented boot-state progression.
+add_executable(skate3_startup_viewer src/startup_preview.cpp)
+target_include_directories(skate3_startup_viewer PRIVATE src)
+target_link_libraries(skate3_startup_viewer PRIVATE skate3_debug_viewer Xinput winmm)
+target_compile_definitions(skate3_startup_viewer PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+if(MSVC)
+  target_compile_options(skate3_startup_viewer PRIVATE /W4 /WX /permissive-)
+endif()

@@ -117,6 +117,9 @@ public:
         // Scene MSAA sample count (1 = off). Clamped down to what the device supports;
         // the FE blur and UI run single-sampled on the resolved image.
         std::uint32_t msaa_samples = 1;
+        // Presentation only: enlarge the internal image with a linear filter, like
+        // the console's video-output scaler, instead of showing raw internal pixels.
+        bool smooth_upscale = false;
     };
     VulkanRenderer(NativeWindow, std::uint32_t width, std::uint32_t height, Options);
     ~VulkanRenderer();
@@ -135,6 +138,9 @@ public:
     void set_colour_lut_texture(const assets::SkateTexture&);
     // Uploads decoded RX2 UI textures in the same order used by UiVertex::texture.
     void upload_ui_textures(std::span<const assets::SkateTexture>);
+    // Replace pixels in an existing zero-based UI source slot (e.g. original FMV).
+    // Dimensions must remain unchanged; descriptors and pipelines are retained.
+    void update_ui_texture(std::uint32_t slot, const assets::SkateTexture&);
     bool has_visual_map() const;
     // Marks the swapchain for recreation; zero size pauses drawing (minimised).
     void resize(std::uint32_t width, std::uint32_t height);

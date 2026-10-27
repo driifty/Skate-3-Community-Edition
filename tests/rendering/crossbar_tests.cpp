@@ -268,6 +268,16 @@ void test_challenge_map_flow() {
 } // namespace
 
 unsigned run_crossbar_tests() {
+    {
+        const auto text = format_apt_button_text(u"Press <B:Start> / <B:~A> to continue");
+        require(text.text == u"Press \ue000 / \ue001 to continue", "native inline button tokens");
+        require(text.images.at(u'\ue000') == "button_Start.Texture", "original Start image name");
+        require(text.images.at(u'\ue001') == "button_A.Texture", "native optional tilde prefix");
+        require(format_apt_button_text(u"<B:Start").text == u"<B:Start", "truncated tag remains readable");
+        require(format_apt_button_text(u"unchanged | text").images.empty(), "ordinary bars are not icons");
+        std::u16string many;for(int i=0;i<17;++i)many+=u"<B:A>";
+        require(format_apt_button_text(many).images.size()==16,"native sixteen-inline-icon capacity");
+    }
     test_colour_and_format();
     test_fe_blur();
     test_retail_flow();

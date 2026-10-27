@@ -19,6 +19,11 @@ namespace skate3::assets {
 struct AptTextureBinding { std::uint32_t slot{}, width{}, height{}; };
 struct AptFontBinding { AptBitmapFont metrics; AptTextureBinding atlas; };
 
+// SkateAptString TU3 82CA14D0: up to sixteen <B:name> insertions.
+// Private markers are layout-only; the ActionScript text remains untouched.
+struct AptButtonText { std::u16string text; std::map<char16_t, std::string> images; };
+AptButtonText format_apt_button_text(std::u16string_view);
+
 struct AptMovieContext;
 struct AptImportedCharacter {
     std::shared_ptr<const AptMovieContext> movie;

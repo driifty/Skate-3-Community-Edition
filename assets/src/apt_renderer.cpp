@@ -62,6 +62,28 @@ float glyph_advance(const AptBitmapFont& f, const AptGlyph& g) { return g.advanc
 
 } // namespace
 
+AptButtonText format_apt_button_text(std::u16string_view source) {
+    AptButtonText out;
+    for (std::size_t at = 0; at < source.size();) {
+        if (source.substr(at, 3) == u"<B:" && out.images.size() < 16) {
+            const auto end = source.find(u'>', at + 3);
+            if (end != std::u16string_view::npos) {
+                auto name = source.substr(at + 3, end - at - 3);
+                if (name.starts_with(u"~")) name.remove_prefix(1);
+                if (!name.empty() && name.size() + 7 + 8 < 48 &&
+                    std::all_of(name.begin(), name.end(), [](char16_t c) { return c >= 32 && c < 127; })) {
+                    const auto marker = static_cast<char16_t>(0xe000 + out.images.size());
+                    std::string image="button_";for(char16_t c:name)image.push_back(static_cast<char>(c));image+=".Texture";
+                    out.images.emplace(marker, std::move(image));
+                    out.text.push_back(marker); at = end + 1; continue;
+                }
+            }
+        }
+        out.text.push_back(source[at++]);
+    }
+    return out;
+}
+
 std::string_view AptMovieContext::export_name(std::uint32_t character_id) const {
     if (!asset) return {};
     for (const auto& e : asset->exports)
@@ -333,7 +355,9 @@ float AptInstance::text_width() const {
     if (!f || !c) return 0.f;
     const float scale = text_scale();
     float widest = 0.f, line = 0.f;
-    for (char16_t ch : text_) {
+    const auto formatted = format_apt_button_text(text_);
+    for (char16_t ch : formatted.text) {
+        if (formatted.images.contains(ch)) { line += 48.f * scale - 2.f; continue; }
         if (ch == u'\r' || ch == u'\n') { widest = std::max(widest, line); line = 0.f; continue; }
         if (const auto* g = f->metrics.mapped_glyph(static_cast<std::uint16_t>(ch))) line += glyph_advance(f->metrics, *g) * scale;
     }
@@ -616,6 +640,7 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
         const auto* font = inst.font();
         if (!font || inst.text_.empty()) return;
         const auto& field = c->text;
+        const auto formatted = format_apt_button_text(inst.text_);
         const float scale = inst.text_scale();
         const std::uint32_t argb = inst.text_colour_ ? (0xff000000u | *inst.text_colour_) : field.colour;
         const float rgba[4] = {channel(argb, 16), channel(argb, 8), channel(argb, 0), channel(argb, 24)};
@@ -623,13 +648,16 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
         const float wrap_width = field.bounds.right - field.bounds.left - 2.f * text_gutter;
         // Break into lines at CR/LF, and at spaces when the field word-wraps.
         std::vector<std::u16string> lines(1);
-        for (char16_t ch : inst.text_) {
+        for (char16_t ch : formatted.text) {
             if (ch == u'\n' || ch == u'\r') { lines.emplace_back(); continue; }
             lines.back().push_back(ch);
         }
         auto advance_of = [&](const std::u16string& s) {
             float w = 0.f;
-            for (char16_t ch : s) if (const auto* g = font->metrics.mapped_glyph(static_cast<std::uint16_t>(ch))) w += glyph_advance(font->metrics, *g) * scale;
+            for (char16_t ch : s) {
+                if (formatted.images.contains(ch)) w += 48.f * scale - 2.f;
+                else if (const auto* g = font->metrics.mapped_glyph(static_cast<std::uint16_t>(ch))) w += glyph_advance(font->metrics, *g) * scale;
+            }
             return w;
         };
         if (field.word_wrap && !inst.auto_size_left_ && wrap_width > 0.f) {
@@ -650,7 +678,7 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
             }
             lines = std::move(wrapped);
         }
-        const float field_width = inst.auto_size_left_ ? advance_of(inst.text_) : wrap_width;
+        const float field_width = inst.auto_size_left_ ? advance_of(formatted.text) : wrap_width;
         for (std::size_t li = 0; li < lines.size(); ++li) {
             const float extent = advance_of(lines[li]);
             float pen = left;
@@ -658,6 +686,24 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
             else if (field.alignment == 2) pen += (field_width - extent) * .5f;
             const float baseline = field.bounds.top + text_gutter + (font->metrics.ascent + static_cast<float>(li) * font->metrics.line_height) * scale;
             for (char16_t ch : lines[li]) {
+                if (const auto icon = formatted.images.find(ch); icon != formatted.images.end()) {
+                    const auto* image = host_ ? host_->image_texture(icon->second) : nullptr;
+                    if (image) {
+                        // TU3 cFont 82808388/82808708 -> 82808E58: texture * .8,
+                        // centred on a 48px cell, offsets -4/-3. This quad is
+                        // transformed by the text field just like the native font matrix.
+                        const float w = static_cast<float>(image->width) * .8f;
+                        const float h = static_cast<float>(image->height) * .8f;
+                        const float x0 = pen - ((w - 48.f) * .5f + 4.f);
+                        const float y0 = field.bounds.top + text_gutter + static_cast<float>(li) * font->metrics.line_height * scale - ((h - 48.f) * .5f + 3.f);
+                        const std::array<std::array<float, 4>, 6> quad{{{x0,y0,0,0},{x0+w,y0,1,0},{x0+w,y0+h,1,1},{x0,y0,0,0},{x0+w,y0+h,1,1},{x0,y0+h,0,1}}};
+                        batches.push_back({static_cast<std::uint32_t>(vertices.size()), 6, false});
+                        const float white[4] = {1,1,1,1};
+                        for (const auto& q : quad) { render::UiVertex v; clip(q[0],q[1],v); v.uv[0]=q[2];v.uv[1]=q[3];shade(white,v);v.texture=image->slot;vertices.push_back(v); }
+                    }
+                    pen += 48.f * scale - 2.f;
+                    continue;
+                }
                 const auto* g = font->metrics.mapped_glyph(static_cast<std::uint16_t>(ch));
                 if (!g) continue;
                 const float x0 = pen + g->x_offset * scale, y0 = baseline + g->y_offset * scale;

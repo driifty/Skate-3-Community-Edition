@@ -220,6 +220,7 @@ struct VulkanRenderer::Impl {
     };
     std::vector<Texture> textures; // [0] = 1x1 white
     std::vector<Texture> cube_textures; // [0] = 1x1 white cube, then VisualMapData::environment_textures
+    std::vector<std::pair<std::uint32_t,std::uint32_t>> ui_sizes;
     std::vector<Texture> ui_textures; // [0] = white, then the original frontend RX2 textures
     std::vector<Texture> colour_lut_textures;
     std::vector<Texture> board_occlusion_textures; // [0] = white, [1] = board_occlusion once set
@@ -1671,6 +1672,34 @@ struct VulkanRenderer::Impl {
         return stats;
     }
 
+    void update_ui_texture(std::uint32_t slot,const assets::SkateTexture& source) {
+        if(slot>=ui_sizes.size()||ui_sizes[slot]!=std::pair{source.width,source.height}||
+           source.rgba.size()!=std::size_t(source.width)*source.height*4)
+            throw std::runtime_error("Vulkan: invalid UI texture update");
+        vkDeviceWaitIdle(device);
+        const auto bytes=static_cast<VkDeviceSize>(source.rgba.size());
+        Buffer staging=make_buffer(bytes,VK_BUFFER_USAGE_TRANSFER_SRC_BIT,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        void* mapped=nullptr;check(vkMapMemory(device,staging.memory,0,bytes,0,&mapped),"vkMapMemory(movie)");
+        std::memcpy(mapped,source.rgba.data(),source.rgba.size());vkUnmapMemory(device,staging.memory);
+        const auto image=ui_textures[slot+1].image;const auto levels=mip_count(source.width,source.height);
+        one_time_submit([&](VkCommandBuffer cb){
+            auto barrier=[&](std::uint32_t first,std::uint32_t count,VkImageLayout old,VkImageLayout next,VkPipelineStageFlags2 ss,VkAccessFlags2 sa,VkPipelineStageFlags2 ds,VkAccessFlags2 da){
+                VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};b.srcStageMask=ss;b.srcAccessMask=sa;b.dstStageMask=ds;b.dstAccessMask=da;b.oldLayout=old;b.newLayout=next;
+                b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;b.image=image;b.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,first,count,0,1};VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};dep.imageMemoryBarrierCount=1;dep.pImageMemoryBarriers=&b;vkCmdPipelineBarrier2(cb,&dep);
+            };
+            const auto t=VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+            barrier(0,levels,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT,VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,t,VK_ACCESS_2_TRANSFER_WRITE_BIT);
+            VkBufferImageCopy copy{};copy.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};copy.imageExtent={source.width,source.height,1};vkCmdCopyBufferToImage(cb,staging.buffer,image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&copy);
+            std::int32_t w=static_cast<std::int32_t>(source.width),h=static_cast<std::int32_t>(source.height);
+            for(std::uint32_t level=1;level<levels;++level){
+                barrier(level-1,1,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,t,VK_ACCESS_2_TRANSFER_WRITE_BIT,t,VK_ACCESS_2_TRANSFER_READ_BIT);
+                VkImageBlit blit{};blit.srcSubresource={VK_IMAGE_ASPECT_COLOR_BIT,level-1,0,1};blit.srcOffsets[1]={w,h,1};w=std::max(1,w/2);h=std::max(1,h/2);blit.dstSubresource={VK_IMAGE_ASPECT_COLOR_BIT,level,0,1};blit.dstOffsets[1]={w,h,1};vkCmdBlitImage(cb,image,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&blit,VK_FILTER_LINEAR);
+            }
+            barrier(levels-1,1,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,t,VK_ACCESS_2_TRANSFER_WRITE_BIT,t,VK_ACCESS_2_TRANSFER_READ_BIT);
+            barrier(0,levels,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,t,VK_ACCESS_2_TRANSFER_READ_BIT,VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT,VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        });destroy(staging);
+    }
+
     void upload_ui_textures(std::span<const assets::SkateTexture> source) {
         vkDeviceWaitIdle(device);
         destroy_ui();
@@ -1683,6 +1712,7 @@ struct VulkanRenderer::Impl {
                 throw std::runtime_error("Vulkan: invalid decoded APT texture '" + texture.name + "'");
         }
         upload_textures(source, false, true);
+        ui_sizes.clear();for(const auto& t:source)ui_sizes.emplace_back(t.width,t.height);
 
         VkSamplerCreateInfo sampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
         sampler.magFilter = sampler.minFilter = VK_FILTER_LINEAR;
@@ -2122,8 +2152,8 @@ struct VulkanRenderer::Impl {
 
         // ---- Presentation only: fit the internal image into the window ----
         // Identity copy when sizes match (match_output). Otherwise scaled for
-        // display: nearest when enlarging (shows the true internal pixels),
-        // linear when reducing (supersampled fixed mode).
+        // display: nearest when enlarging (shows the true internal pixels) unless
+        // smooth_upscale is set, linear when reducing (supersampled fixed mode).
         image_barrier(cb, images[index], VK_IMAGE_ASPECT_COLOR_BIT,
                       VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, 0, VK_IMAGE_LAYOUT_UNDEFINED,
                       VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
@@ -2146,7 +2176,7 @@ struct VulkanRenderer::Impl {
         blit.srcOffsets[1] = {static_cast<std::int32_t>(internal.width), static_cast<std::int32_t>(internal.height), 1};
         blit.dstOffsets[0] = {fit.x, fit.y, 0};
         blit.dstOffsets[1] = {fit.x + static_cast<std::int32_t>(fit.width), fit.y + static_cast<std::int32_t>(fit.height), 1};
-        const VkFilter filter = fit.width >= internal.width ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
+        const VkFilter filter = fit.width >= internal.width && !options.smooth_upscale ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
         vkCmdBlitImage(cb, colour_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, images[index],
                        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, filter);
         image_barrier(cb, images[index], VK_IMAGE_ASPECT_COLOR_BIT,
@@ -2275,6 +2305,7 @@ VisualMapStats VulkanRenderer::upload_visual_map(const VisualMapData& data, std:
 void VulkanRenderer::set_colour_lut_texture(const assets::SkateTexture& t){impl_->set_colour_lut(t);}
 void VulkanRenderer::set_board_occlusion_texture(const assets::SkateTexture& t) { impl_->set_board_occlusion(t); }
 void VulkanRenderer::upload_ui_textures(std::span<const assets::SkateTexture> textures) { impl_->upload_ui_textures(textures); }
+void VulkanRenderer::update_ui_texture(std::uint32_t slot,const assets::SkateTexture& texture) { impl_->update_ui_texture(slot,texture); }
 bool VulkanRenderer::has_visual_map() const { return impl_->map_set != VK_NULL_HANDLE; }
 void VulkanRenderer::wait_idle() { vkDeviceWaitIdle(impl_->device); }
 const std::string& VulkanRenderer::device_name() const { return impl_->device_name; }
