@@ -658,7 +658,11 @@ int main(int argc, char** argv) {
         std::array<rf::Frame,24> wipeout_drive_frames{}; // Skeleton12624 consumed by this tick's drives
         rf::V4 wipeout_deck_forward_96{};                // BoardToolkit deck[2] (PrepareBoardToolkit, before the solve)
         rf::V4 wipeout_reference_velocity{};             // Skeleton deck velocity at ProcessData
-        bool wipeout_teleport_pending=false;             // Fill State69 of the completed tick
+        bool wipeout_teleport_pending=false;             // Fill State69 of the completed tick (-> Processed2472 bit 18)
+        wpo::Teleport teleport_702;                      // Teleporting 702 (wipeout recovery only)
+        bool teleport_reply_pending=false;               // HOST checkpoint reply -> next input's Processed2468 bit 1
+        bool teleport_output_ready=false;                // 702 published its next state: the next input resets
+        std::uint32_t wipeout_teleports=0;
         bool wipeout_wiping_out=false;                   // IsWipeout 82DB9100 after this tick's post-physics checks
         bool correction_pending=false;                   // Skeleton16388, left pending by the on-board state updates
         struct WipeoutView{ // this tick's reckoning / air observations, for the post-physics checks
@@ -701,12 +705,14 @@ int main(int argc, char** argv) {
             case PS::PhysicsAir:return "PhysicsAir";case PS::KnownAir:return "KnownAir";
             case PS::GrindBoardslide:return "GrindBoardslide";case PS::GrindFiftyFifty:return "GrindFiftyFifty";case PS::GrindTipslide:return "GrindTipslide";
             case PS::GrindFiveO:return "GrindFiveO";case PS::GrindBackslash:return "GrindBackslash";case PS::GrindDarkslide:return "GrindDarkslide";
-            case PS::Nonspecific:return "Nonspecific";case PS::WipeoutGround:return "WipeoutGround";default:return "(not run by the viewer)";}};
+            case PS::Nonspecific:return "Nonspecific";case PS::WipeoutGround:return "WipeoutGround";case PS::Teleporting:return "Teleporting";
+            default:return "(not run by the viewer)";}};
         const auto is_grind_state=[](PS s){return rf::is_grind_state(s)||s==PS::Nonspecific;};
         const auto supported=[&](PS s){return s==PS::PhysicsGround||s==PS::GroundAnimation||s==PS::PhysicsAir||s==PS::KnownAir||(grind&&is_grind_state(s))
-                                                 ||(wipeout&&s==PS::WipeoutGround);}; // ==== wipeout ====
+                                                 ||(wipeout&&(s==PS::WipeoutGround||s==PS::Teleporting));}; // ==== wipeout ====
+        // ==== wipeout ==== Teleporting 702 holds the wipeout phase (its Update 82D431F0 runs no reckoning or skeleton update).
         const auto phase_of=[&](PS s){return s==PS::PhysicsGround?Air::ground:s==PS::GroundAnimation?Air::takeoff:is_grind_state(s)?Air::grind
-                                             :s==PS::WipeoutGround?Air::wipeout:Air::air;};
+                                             :s==PS::WipeoutGround||s==PS::Teleporting?Air::wipeout:Air::air;};
         const auto is_air=[](PS s){return rf::state_category(s)==200u;};
         const auto deck_v4=[&](unsigned w){const auto& d=lab.body();return rf::V4{f(d[w]),f(d[w+1]),f(d[w+2]),0.f};};
         // Processed592 / 608: the physical skater's published COM and velocity
@@ -1034,7 +1040,7 @@ int main(int argc, char** argv) {
         // AddWorldForce 82C03F98 -> lab.add_deck_world_force; the hook transform and
         // its angular-only / disabled modes; SetVelocity 82C04168 on every part; the
         // deck / wheel angular drag; the four foot collision volumes (82D91330).
-        // HOST: wipeout requests have no wipeout owner and are only reported.
+        // ==== wipeout ==== the wipeout requests go to the wipeout owner (only reported with --host-wipeout: HOST).
         std::uint64_t grind_wipeout_requests=0,grind_pops=0;
         const auto deck_frame4=[&]{const auto& d=lab.body();gro::gr::Frame4 m{};
             for(unsigned c=0;c<3;++c)m[c]={f(d[16+4*c]),f(d[17+4*c]),f(d[18+4*c]),0.f};m[3]={f(d[4]),f(d[5]),f(d[6]),0.f};return m;};
@@ -1102,6 +1108,10 @@ int main(int argc, char** argv) {
                     std::cout<<"WIPEOUT tick "<<lab.ticks()<<": enter WipeoutGround from "<<rf::state_value(old)<<" (requests "<<(reasons.empty()?"none":reasons)
                              <<"; Processed2468 bit 18) | ragdoll group "<<lab.skater()->assembly_group<<", board group "<<lab.collision_group()<<'\n';
                 }
+                break;
+            case PS::Teleporting: // ==== wipeout ==== Enter 82D431D8 (the lifecycle flags; Exit is the empty leaf)
+                teleport_702.enter();++wipeout_teleports;
+                std::cout<<"WIPEOUT tick "<<lab.ticks()<<": enter Teleporting from "<<rf::state_value(old)<<" (State69 -> Processed2472 bit 18)\n";
                 break;
 #endif
             case PS::PhysicsAir:lab.enter_air();if(out)physics_air.enter(air_frame(*out));break; // Enter 82D34388
@@ -1175,6 +1185,7 @@ int main(int argc, char** argv) {
             if(wipeout&&lab.skater()){ // ==== wipeout ==== 82DB8E40 SetUpNormal, ResetSystems 82DB9354, Teleport 82DB8DB4
                 wpo::restore_normal(*wipeout,*lab.skater());
                 wipeout->requests.reset_systems();wipeout->requests.teleport();wipeout_teleport_pending=false;
+                teleport_reply_pending=teleport_output_ready=false;
             }
 #endif
             known_air_call=gs::KnownAirReckoning{};known_air_call.reset_flip=known_air_call.clear_spin=true;known_air_call_pending=true;
@@ -1201,7 +1212,10 @@ int main(int argc, char** argv) {
             flags_2480=out.attribute_flags_2480;           // FootJump
             flags_2484=grind?out.attribute_flags_2484:0u;  // IsDark / GrindTrick
             flags_2488=(flags_2488&0x001F'FFFFu)|out.attribute_flags_2488; // OneFootIntent
-            if(wipeout){flags_2468|=out.wipeout_flags_2468;flags_2472|=out.wipeout_flags_2472;flags_2484|=out.wipeout_flags_2484;} // ==== wipeout attributes ====
+            if(wipeout){flags_2468|=out.wipeout_flags_2468;flags_2472|=out.wipeout_flags_2472;flags_2484|=out.wipeout_flags_2484; // ==== wipeout attributes ====
+                if(wipeout_teleport_pending)flags_2472|=0x0004'0000u; // the completed State69 (publication.rs replace_byte 2472 byte 18)
+                if(teleport_reply_pending){flags_2468|=2u;teleport_reply_pending=false;} // HOST checkpoint reply (825926F8 -> 2468 bit 1)
+            }
             if(ground_settings){
                 // ProcessAnimAttributes ground subset (graph skater GroundInputs: push / brake contact events, ManualBrake,
                 // Carving, NoInput, coffin, PlayerControlledPump, GrabWorld, PlayingLanding), publish_wheel_contacts
@@ -1338,9 +1352,10 @@ int main(int argc, char** argv) {
             const float board_z_y=f(out.parts[0][9]); // drive frame 0 (animation board part) Z.y
             si.skeleton={skeleton_mode_16420,board_z_y,selector_settings->animated_board_threshold};
             si.normal_off_ground=selector_settings->normal_off_ground;si.skitching_off_ground=selector_settings->skitching_off_ground;
-            // ==== wipeout ==== the Processed values the wipeout owner reads this tick; the completed tick's
-            // Fill State69 (Wipeout recovery 82D3EAE0) asks for the teleport (HOST: Teleporting 702 is not run,
-            // the viewer resets like T, as for the selector's request_teleport below).
+            // ==== wipeout ==== the Processed values the wipeout owner reads this tick. The wipeout recovery's
+            // State69 (82D3EAE0) selects Teleporting 702 through Processed2472 bit 18; once 702 has published
+            // its next state, this input is the teleport (frame.rs `teleported`: enter_after_teleport 100 and
+            // SetUpNormal 82DB8E40). HOST: the reset places the board like T (no checkpoint history).
             if(wipeout){
                 auto& wp=wipeout_p;
                 wp.flags_2468=flags_2468;wp.flags_2472=flags_2472;wp.flags_2476=flags_2476;wp.flags_2480=flags_2480;wp.flags_2484=flags_2484;wp.flags_2488=flags_2488;
@@ -1354,8 +1369,10 @@ int main(int argc, char** argv) {
                 wv.reckoning_up=wp.up_544;wv.ground_normal_1216={out.reckoning_ground_normal[0],out.reckoning_ground_normal[1],out.reckoning_ground_normal[2],0.f};
                 wv.plane_point_496=ground_history.current_1216;wv.reckoning_ground=out.reckoning_ground;wv.animation_board=wpo::frame_of(out.parts[0]);
                 wv.system_up_y=out.reckoning_system[1][1];wv.flip_active=out.body_flipping;wv.flip_requested_speed=out.flip_requested_speed;
-                if(wipeout_teleport_pending){
-                    std::cout<<"STATE tick "<<lab.ticks()<<": wipeout request_teleport (WipeoutGround recovery, "<<wipeout->state.time<<" s) -> reset like T (HOST Teleporting 702)\n";
+                if(teleport_output_ready){
+                    std::cout<<"STATE tick "<<lab.ticks()<<": Teleporting 702 published next state "<<teleport_702.next_state().value_or(0u)
+                             <<" -> teleport (HOST checkpoint: the board resets like T; WipeoutGround recovery after "<<wipeout->state.time<<" s)\n";
+                    teleport_output_ready=false;
                     if(!trick_sequence.empty())std::cout<<"STATE_SEQUENCE "<<trick_sequence<<" (ended tick "<<lab.ticks()<<" by the wipeout teleport)\n";
                     teleport_player_state();lab.restore_linear_drag();drop();graph->reset_host_trackers();camera_force_reset=true;
                     roots.supplied_prediction=std::array<float,4>{f(lab.body()[4]),f(lab.body()[5]),f(lab.body()[6]),0.f}; // 82BDFE58
@@ -1394,7 +1411,7 @@ int main(int argc, char** argv) {
             // Animated board target (82BDDA5C) for the hook while the state animates the board.
             std::optional<AnimationPoseFrame> world_pose;
             // (The grind states drive the hook from their own orientation / pop, below.)
-            if(state!=PS::PhysicsGround&&state!=PS::KnownAir&&!is_grind_state(state)&&state!=PS::WipeoutGround) // ==== wipeout: the hook is off ====
+            if(state!=PS::PhysicsGround&&state!=PS::KnownAir&&!is_grind_state(state)&&state!=PS::WipeoutGround&&state!=PS::Teleporting) // ==== wipeout: the hook is off ====
                 world_pose=hook_from_animation(out,state==PS::GroundAnimation); // 82BDDA10: GroundAnimation fast, PhysicsAir slow
             if(state==PS::KnownAir){ // 82D35C58: InitTrajectoryInfo on a changed selection, trajectory follow, time in state
                 const ka::ReckoningFields fields{{out.reckoning_up[0],out.reckoning_up[1],out.reckoning_up[2],0.f},out.reckoning_heading,
@@ -1427,7 +1444,9 @@ int main(int argc, char** argv) {
                     if(graph)graph->set_skeleton_root(roots.animation_to_world);
                 } else world_pose=hook_from_animation(out,true);
             }
-            if(!is_grind_state(state)&&state!=PS::WipeoutGround)place_skater(); // the grind / wipeout updates place the skater after their skeleton update
+            // The grind / wipeout updates place the skater after their skeleton update. ==== wipeout ==== Teleporting 702
+            // runs no skeleton update: the ragdoll stays as WipeoutGround left it until the teleport's SetUpNormal.
+            if(!is_grind_state(state)&&state!=PS::WipeoutGround&&state!=PS::Teleporting)place_skater();
             // ---- The selected state's update.
             launched_442=false;
             if(grind&&is_grind_state(state)){
@@ -1545,6 +1564,13 @@ int main(int argc, char** argv) {
                                  <<" slow "<<ws.slow<<" collision_w "<<ws.collision_weight<<" controlled_w "<<ws.controlled_weight<<" predicted "<<ws.predicted_time
                                  <<" contact "<<wipeout->feedback.flags.any<<" group "<<lab.skater()->assembly_group<<" | "<<out.state<<'\n';}
                 }
+                break;
+            case PS::Teleporting: // ==== wipeout ==== Update 82D431F0 + FillPhysOut 82D43280 (wipeout_owner.hpp Teleport)
+                if(!teleport_702.update(flags_2468,1u)){
+                    teleport_reply_pending=true; // HOST: the actor's checkpoint reply is the viewer's reset spot, on the board
+                    std::cout<<"WIPEOUT tick "<<lab.ticks()<<": Teleporting requests a checkpoint (HOST reply: the reset spot, on board)\n";
+                } else std::cout<<"WIPEOUT tick "<<lab.ticks()<<": Teleporting captured the checkpoint; next state "<<teleport_702.next_state().value_or(0u)<<'\n';
+                teleport_output_ready=teleport_702.next_state().has_value();
                 break;
 #endif
             default:break;
@@ -1800,8 +1826,8 @@ int main(int argc, char** argv) {
                 for(unsigned c=0;c<4;++c)for(unsigned k=0;k<4;++k)r[i][c][k]=f(w[4*c+k]);}return r;};
         std::uint64_t foot_ik_post_writes=0,foot_ik_post_ticks=0;
         // PostWipeoutCheck's IK passes (render_pose.rs publish): after the solve and the
-        // physical record / COM publication, before the render pose. HOST: no wipeout owner
-        // (IsWipeout false); the board is the deck part transform, or the wobbled record
+        // physical record / COM publication, before the render pose. IsWipeout comes from the
+        // wipeout owner (==== wipeout ==== false with --host-wipeout: HOST); the board is the deck part transform, or the wobbled record
         // part 0 while the deck wobble samples (advance_wobble);
         // Processed2484 / 2520 = 0 (no producers in the viewer).
         const auto foot_ik_post_physics=[&]{
@@ -1859,6 +1885,7 @@ int main(int argc, char** argv) {
             // upside-down 82D36650, grind Post 82D43098), Skateboard172 for the next Processed2736, then the
             // State 59 / 65 / 78 publication and the Wipeout300 Fill 82D3EEE8.
             wipeout_wiping_out=false;
+            wipeout_teleport_pending=false; // State69 is a per-tick publication (ProcessOutput reset)
 #if defined(SKATE3_HAS_SKATER_DRIVES)
             if(wipeout&&lab.skater()&&graph&&wipeout_view.valid){
                 auto& o=*wipeout;auto& actor=*lab.skater();const auto& v=wipeout_view;
@@ -1926,10 +1953,10 @@ int main(int argc, char** argv) {
                     publication.wipeout_no_support_time_548=w.no_support_time_548;publication.wipeout_profile_148=w.profile_148;
                     publication.wipeout_below_surface_82=w.below_surface_82;publication.wipeout_hips_right_angle_496=w.hips_right_angle_496;
                     publication.wipeout_hips_up_angle_500=w.hips_up_angle_500;
-                    if(w.request_teleport_69&&!wipeout_teleport_pending)std::cout<<"WIPEOUT tick "<<lab.ticks()<<": recovery requests the teleport (State69) after "<<o.state.time<<" s (over "<<w.over_599<<")\n";
-                    wipeout_teleport_pending=wipeout_teleport_pending||w.request_teleport_69;
+                    if(w.request_teleport_69)std::cout<<"WIPEOUT tick "<<lab.ticks()<<": recovery requests the teleport (State69) after "<<o.state.time<<" s (over "<<w.over_599<<")\n";
+                    wipeout_teleport_pending=w.request_teleport_69;
                 }
-                correction_pending=correction_pending||state!=PS::WipeoutGround; // the on-board updates leave Skeleton16388 pending
+                correction_pending=correction_pending||(state!=PS::WipeoutGround&&state!=PS::Teleporting); // the on-board updates leave Skeleton16388 pending
             }
 #endif
             // ==== end wipeout ====
@@ -2115,7 +2142,8 @@ int main(int argc, char** argv) {
             if(game_owner){
                 std::cout<<"STATE_SELECTION summary: physics state "<<rf::state_value(state)<<", "<<state_changes<<" changes, "<<unsupported_requests
                          <<" unsupported requests; selected ids: "<<state_sequence<<'\n';
-                if(wipeout)std::cout<<"WIPEOUT summary: "<<wipeout->wipeouts<<" WipeoutGround entries, "<<wipeout->ragdoll_requests<<" ragdoll collision requests; state "
+                if(wipeout)std::cout<<"WIPEOUT summary: "<<wipeout->wipeouts<<" WipeoutGround entries, "<<wipeout_teleports<<" Teleporting entries, "
+                                     <<wipeout->ragdoll_requests<<" ragdoll collision requests; state "
                                      <<rf::state_value(state)<<", ragdoll "<<wipeout->is_ragdoll<<'\n'; // ==== wipeout ====
                 if(grind)std::cout<<"GRIND summary: grind pops "<<grind_pops<<", "<<(wipeout?"":"HOST ")<<"wipeout requests "<<grind_wipeout_requests
                                   <<"; deck "<<f(b[4])<<','<<f(b[5])<<','<<f(b[6])<<'\n';

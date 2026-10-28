@@ -437,6 +437,29 @@ inline void ragdoll_request(Owner& o, research::SkaterAssembly& a, std::uint32_t
     finish_ragdoll_request(o, a, *mode);
     ++o.ragdoll_requests;
 }
+// Teleporting 702 (skate-core player/teleport_state.rs, TU3 VT823272FC: Enter 82D431D8, Update
+// 82D431F0, FillPhysOut 82D43280). The wipeout recovery's State69 reaches CalcSuggestedState as
+// Processed2472 bit 18; without Processed2468 bit 1 the Update asks the actor for a checkpoint
+// (82592518), whose reply arrives with the next input (825926F8: 2468 bit 1, 1536 / 1600). HOST:
+// the viewer has no checkpoint history (respawn.rs), so main.cpp replies with its own reset spot
+// on the board (the matrix is not carried: the reset drops the deck there, as T does).
+struct Teleport {
+    bool ready{}, received{}, on_board{true}; // 116 bits 31 / 30 / 29
+    void enter() { ready = false; received = false; on_board = true; }
+    // true: the reply was captured; false: RequestCheckpoint.
+    bool update(std::uint32_t flags_2468, std::uint8_t byte_1600) {
+        if ((flags_2468 & 2u) == 0u) return false;
+        received = true;
+        ready = true;
+        on_board = (byte_1600 & 1u) != 0u; // rlwimi 82D43254: byte 1600 bit 0
+        return true;
+    }
+    // The published next state (State8; State61 = 1, board 272 = 1) once a target is ready.
+    std::optional<std::uint32_t> next_state() const {
+        if (!ready) return std::nullopt;
+        return on_board ? 100u : 500u;
+    }
+};
 // SetUpNormal 82BE7280 at the teleport owner (82DB8E40): normal limits, the collision
 // observations' SetUpNormal, zero drags, the authored animated mass / inertia / material
 // and the normal collision group.

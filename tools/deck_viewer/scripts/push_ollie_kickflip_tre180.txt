@@ -3,6 +3,9 @@
 # 360 flip (tre flip) with the left stick held for a 180 body spin. Timed to
 # land all three before the planter ledge north of the University spawn.
 # Ticks are fixed physics ticks from the script start (run after --advance-ticks 60).
+# With the wipeout owner (2026-10-28) the 360 flip lands sketchy on the planter's
+# sloped edge and the deck error passes 1.1 rad: a reason-3 wipeout at tick 409
+# (README "Wipeouts"); --host-wipeout rides on as before.
 0    hold A 60        # push
 70   right 0 -1 25    # anticipation crouch
 95   flick Ollie

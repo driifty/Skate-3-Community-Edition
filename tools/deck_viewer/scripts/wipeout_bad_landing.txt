@@ -1,0 +1,18 @@
+# Deck viewer scripted input (HOST automation, see script_input.hpp); run after
+# --advance-ticks 60 on University (README "Wipeouts").
+# A deliberate bad landing: turn toward the stairs west of the spawn, push, and
+# ollie off the top so the board drops down the steps. The last impact goes into
+# the stairs (surface 8) at ~5.3 m/s, over physics_wipeout MaxSpeedIntoStairs
+# (5 m/s): the air check's bad landing 82D90D08 requests reason 6, IsWipeout
+# selects WipeoutGround 300 and the graph plays Motion.WipeOut.Air.Flailing ->
+# BraceForImpact -> RestAndRecover on the ragdoll. The recovery's State69 then
+# selects Teleporting 702 (Motion.Teleport) and the skater is reset onto the
+# board, riding again before the end. --host-wipeout rides on instead.
+0    left 0 0 20      # settle
+20   left 1 0 41      # turn toward the stairs
+61   left 0 0 40
+101  hold A 90        # mongo push
+251  hold A 60        # second push
+300  right 0 -1 30    # anticipation crouch
+330  flick Ollie      # pop off the top step
+800  end

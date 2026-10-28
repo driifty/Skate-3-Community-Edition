@@ -108,6 +108,7 @@ struct FilteredState {
             category = 3;
             break;
         case 300: category = 4; break; // ==== wipeout: WipeoutGround -> FilteredCategory Wipeout ====
+        case 702: category = 5; break; // ==== wipeout: Teleporting (the wipeout recovery) -> FilteredCategory Teleport ====
         case 200: {
             const bool air_delay_passed = air_count > 3;
             if (old == 2) category = (air_delay_passed && anything_in_contact) || must_change ? 1u : 2u;

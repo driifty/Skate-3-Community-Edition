@@ -557,14 +557,110 @@ landings, speeds and selected ids equal to the previous build).
 
 HOST / not run: the KnownAir grind air assist (skate-core physics/grind_air,
 skeleton_grind_air 82BDCFB0) and its foot collision disable; the grind Post
-82D43098 wipeout checks and every wipeout request (engagement reasons 9 / 13 /
-14, leaving 17, slide rail 10) are reported only (no wipeout owner, the Wipeout16
-impulse is not consumed); the collision response 82D944E8 (force 15 and its
+82D43098 wipeout checks and the grind wipeout requests (engagement reasons 9 /
+13 / 14, leaving 17, slide rail 10) now go to the wipeout owner (see Wipeouts;
+reported only with `--host-wipeout`), but the slide rail's Wipeout16 impulse is
+not published (Processed2472 bit 11 / 816, MoveBoard: WipeoutGround applies no
+board offset force); the collision response 82D944E8 (force 15 and its
 prediction) in the grind substate and Nonspecific (no Processed736 collision
 displacement owner); Nonspecific's anti-flip 82C075B8; the grind head tracking
 (look-ahead); PhysicsAirSecondary 202 (GrindTrick) is reported and the state
 kept; Grinds 322 has no producer (reset 0, as in the reference); moving grind
 providers are absent (as in the reference).
+
+### Wipeouts
+
+The TU3 wipeout owner runs on the physical skater (2026-10-28; Rust reference
+skate-core `player/wipeout*`, `player/wipeout_state*`, `player/teleport_state.rs`,
+`physics/skeleton_collision*`, `physics/board_ground*`, read only). Bad
+landings, grind wipeout requests and body collisions now put the skater into
+the game's states instead of being logged:
+
+- `wipeout.hpp` (namespace `reference::wipeout`): the request accumulator
+  (34 reasons, values, count, cooldowns 0.04 s initial / 0.4 s after a
+  teleport, contact frames, balance, mode), IsWipeout 82DB9100 / IsRunout
+  82DB9188 (one trigger of reason 2 (closing velocity), 10 (grind slide rail)
+  or 24 with an upright skater, |up.y| > 0.81, is a runout), the checks Ground 82D8F9E0, GroundAnimation
+  82D8F918, Air 82D90358 (bad landing 82D90D08: the landing-angle graph,
+  MaxSpeedIntoGround, MaxSpeedIntoStairs on surface 8 / collision flag bit 31),
+  air collision 82D8FEE8, plants 82D8FDC0, grind Post 82D43098 and the KnownAir
+  upside-down check 82D36650; WipeoutGround 300 (Enter 82D3B5E8, Update
+  82D3B9C8, Exit 82D3B990, post-physics 82D3ED30, Fill 82D3EEE8) with
+  UpdateWipeout 82BDFA88 (root transforms 82BDFBE8, weights and targets,
+  UpdateRagdoll 82BEB0C8), the root drives 82BEB790 / 82D3BE98, the contact
+  responses (materials 10 / 11) and the recovery 82D3EAE0 / 82D3E980; the
+  SkeletonController request gate (82D911A8) and the ragdoll joint limits.
+- `skeleton_feedback.hpp`: SkeletonCollision feedback 82BD4A30 from the solved
+  contact rows through the contact spy (82AE1608), the pose errors 82BEBEA8,
+  the normal response 82BE2438 (filter 82BD5A00), the wheel line publication
+  82C079E0 and BoardGround 82C07D20 (closing velocity, opposing contact,
+  overall normal, collision flags); the travel angle 82C030B8 (Processed2736).
+- `wipeout_owner.hpp`: every setting from db.big through StockCollections
+  (physics_wipeout, physics_mode, physics_wipeout_control,
+  physics_skeleton_drives / _joints, physics_skeleton, physics_collision,
+  physics_reckoning), the ragdoll collision modes (requests 8..11 -> modes
+  7..10: 82BE6D60 ragdoll masses / inertia / drags / FrictionRagdoll and Head
+  materials, collision group 6, the board in group 7 while wiping out, mode 9
+  group 7, mode 10 normal limits; SetUpNormal 82BE7280 at the teleport), the
+  WipeoutGround prediction through the trajectory world query, the update
+  order and Teleporting 702 (Enter 82D431D8 / Update 82D431F0 / Fill 82D43280).
+- main.cpp `game_owner_tick` / `fixed_tick` (delimited `==== wipeout ====`):
+  the Processed inputs, the post-physics observations in finish_skater order,
+  the per-state checks, State 59 / 65 / 78 and the Wipeout300 Fill for the next
+  graph tick; State65 -> MG OnBoard -> WipeOut (the graph's Wipeout attribute,
+  Processed2468 bit 18) -> CalcSuggestedState 300; the recovery's State69 ->
+  Processed2472 bit 18 -> Teleporting 702 -> the teleport (SetPhysicsState 100,
+  ResetSystems, SetUpNormal). IsWipeout blocks the skeleton error correction
+  (Skeleton16388 stays pending) and feeds the foot IK. `graph_skater.*`: the
+  FilteredState categories Wipeout (300) and Teleport (702), no reckoning in
+  those phases, the wipeout attribute subset (Wipeout, ControlledWipeout,
+  WipeOutRecover, StrongWipeoutLegs / Arms, IsWipeoutPushOff(Impulse),
+  IsStumbling, WipeoutControlX/Y, WipeoutGestureStickX/Y) and the zeroed truck
+  steering of Enter. DeckLab / SkaterAssembly: collision groups, the board and
+  per-part material overrides and the solved contact rows.
+
+Verification: CTest `wipeout_vs_rust` replays the private Rust trace
+(research/private/wipeout-ref-stage: the read-only crates through path
+dependencies; 12,000 request cases, 7,800 WipeoutGround operations over 26
+functions, 800 ragdoll drive builds, 500 contact responses, 600 collision
+feedback updates, 4,000 contact spies, 4,000 BoardGround updates and the
+stock settings): 29,701 records, 10,606,944 words, 0 mismatches. The drive
+builds compare under the Rust interpolation policy (split mode-5 subtraction);
+the viewer runs the native fused one. `wipeout_rust_tests` (unit checks from
+the reference tests) and `wipeout_stock_settings` (db.big: MaxSpeedIntoGround
+11.2 m/s, MaxSpeedIntoStairs 5 m/s, GroundMaxAngularDeckError 1.1 rad,
+TeleportMinTimeForAutoReset 3.5 s).
+
+Observed (`--advance-ticks 60`): `scripts/wipeout_bad_landing.txt` ollies off
+the top of the stairs west of the spawn; the board clatters down the steps and
+the last impact goes into the stairs at 5.30 m/s (> 5): reason 6, IsWipeout,
+200 -> 300 at tick 450 (Motion.WipeOut.Air.Flailing -> BraceForImpact ->
+RestAndRecover, ragdoll group 6 / board group 7, 3 ragdoll requests), the
+recovery's State69 after 5.2 s -> Teleporting 702 at tick 762 (Motion.Teleport,
+checkpoint captured at 763), the teleport at 764, then riding again; 0 graph
+diagnostics. The other scripts keep their state sequences; only
+`push_ollie_kickflip_tre180` changes: its 360 flip lands sketchy with one wheel
+on the planter's sloped edge (contact normal y 0.80) and the deck tips 1.109 rad
+from the animated board 4 ticks later (> GroundMaxAngularDeckError 1.1):
+reason 3 -> WipeoutGround at tick 409 (it rode on before). `--host-wipeout`
+reproduces the previous logs' sequences.
+
+HOST / not run: the checkpoint history (respawn.rs, actor 82592518 / 825926F8):
+702's reply is the viewer's reset spot on the board, and the teleport drops the
+board there like T; 702 runs no skeleton update (the ragdoll holds for its two
+ticks) and its State8 / 61 are not published; the KnownAir apex latch of the
+upside-down check; water / special surfaces (Processed2488 bit 30, collision
+scalar 2924 = 0); the external impulse (2488 bit 21 / 944), the living-world
+push (2468 bit 2 / 1520) and the interaction probe (1792); MoveBoard (2472 bit
+11 / 816, the grind's Wipeout16 impulse is not published; WipeoutGround
+throws if it ever appears); the skeleton controller's ground / air driven
+requests and the skateboard controller's partial-ragdoll request; State63
+(LandingOnDeck) false; BoardGround's wheel angular drag is not written; the
+C++ contact bodies carry no feedback subscription (contact word 11 bit 3), so
+the owner sets it on its observed copy of the solved rows; Exit restores the
+lab's standard wheel material (not the profile's); WipeoutGround's target 1 /
+COM lift start at 0 (the riding targets carry no COM lift); the off-board
+runout states (500s) are not run, so IsRunout only steers the motion graph.
 
 ### Push
 
@@ -626,8 +722,8 @@ ground ticks): the physical foot volumes sit 1.3-1.8 cm higher over the deck
 on average (the front foot no longer sinks through the deck edge).
 
 HOST: no board offset / landing adjustment owner (82BDD630: the record parts and
-targets are the unadjusted mapped ones); no wipeout owner (IsWipeout false, the
-wipeout feet height unused); no deck wobble record for the post-physics board
+targets are the unadjusted mapped ones); IsWipeout comes from the wipeout owner
+(see Wipeouts; false with `--host-wipeout`); no deck wobble record for the post-physics board
 (the deck part transform); Processed2484 / 2520 = 0; the ground runtime's
 flag_2722 support failure and the LandingOnDeck / biped / climbing / plant
 owners that disable or retarget limbs are not run (no external / local targets
@@ -663,8 +759,8 @@ family reads its publication and throws on an absent producer.
 | runout.reckoning_up_96 | REF | reckoning up | Reckoning96 |
 | runout.skeleton_vector_0 | HOST | effective deck X | Skeleton drive frame 0 (root frames owner 82BE0318) |
 | runout.animation_mirrored | REF | actor stance | ISkaterAnim virtual 28 |
-| wipeout.over_599 / no_support_time_548 / profile_148 / below_surface_82 / hips_right_angle_496 / hips_up_angle_500 | HOST | reset values (false / 0) | Wipeout300 Fill 82D3EEE8 (wipeout state owner), state flag 82 |
-| wipeout.collision_time_144 | HOST | FLT_MAX (82DE3F38 reset) | Wipeout300 Fill (wipeout state owner) |
+| wipeout.over_599 / no_support_time_548 / profile_148 / below_surface_82 / hips_right_angle_496 / hips_up_angle_500 | REF | Wipeout300 Fill 82D3EEE8 of the completed tick in WipeoutGround (`wipeout_owner.hpp` fill: recovery over / no-support time / control profile / below-surface flag / hips angles against the contact normal), else the reset values (false / 0); `--host-wipeout`: reset values (HOST) | Wipeout300 Fill, state flag 82 |
+| wipeout.collision_time_144 | REF | Wipeout300 Fill: the predicted collision time of the wipeout prediction (trajectory world query), else FLT_MAX (82DE3F38 reset); `--host-wipeout`: FLT_MAX (HOST) | Wipeout300 Fill |
 | wipeout.orientation_y | REF | physical record pose[23] Y.y (deck Y.y without a skater: HOST) | Skeleton Fill 82BE1E94 |
 | landing.height | REF | dot(COM - deck position, reckoning up) | PhysOutAnimation 72 (82DB7A38) |
 | landing.spin / kind | REF | `CalcLandingQuality` 82DE61D0, reset every tick; inputs overall normal (stand-in) and the air reckoning spin speed (Reckoning1572; Ground Enter clears it first) | conditioner 92/96 |
@@ -681,7 +777,7 @@ family reads its publication and throws on an absent producer.
 | air_leg.remaining_air_time | REF | Air 184 as above (`--host-air-owner`: ballistic, HOST) | Air 184 |
 | action.physical_conditions.requests_dismount | HOST | false | state flag 77 (player state owner) |
 | action.physical_conditions.state, gameplay.state | REF | the selected state of the completed tick: CalcSuggestedState 82D8ADE8 + SetPhysicsState 82DB8540 (`state_selector.hpp`, main.cpp `game_owner_tick`): 100 / 103 / 200 / 201; `--host-air-owner`: 100 ground/takeoff, 200 air (HOST) | PhysOut State16 |
-| gameplay.wants_runout / physics_wiping / wants_wipeout | HOST | false | state flags 78/59/63/65 (wipeout owner) |
+| gameplay.wants_runout / physics_wiping / wants_wipeout | REF | IsRunout 82DB9188 (State78) / Processed2468 bit 18 (State59, the graph's Wipeout attribute) / IsWipeout 82DB9100 (State65) after the completed tick's checks (`wipeout.hpp`); State63 (LandingOnDeck) is HOST false; `--host-wipeout`: false (HOST) | state flags 78/59/63/65 |
 | gameplay.body_flipping | REF | air reckoning flip_active (`air_reckoning.hpp`), started by BeginBodyFlip 82D8EAB0 from KnownAir's CalculateBodyFlipSpeed 82D35F40 (`known_air.hpp`) | Air 441 (82DB70D0) |
 | gameplay.bumped | REF | IsBumped 82BA7310 on the conditioned deck acceleration | anim_motion/bumps |
 | gameplay.grabbing_object / retrieving_board / dropping_board / in_biped_air / hippy_hurdling | HOST | false | OffBoard 304/323/322/328/317 (biped / possession owners) |
@@ -739,7 +835,7 @@ family reads its publication and throws on an absent producer.
 | AG: grind + off-board discrete intents | REF | input module producers | 825999F0 |
 | AG: off-board analog effective skeleton Z | REF | previous tick's effective skeleton root Z (82BE3650) | Skeleton+0 |
 | AG: off-board analog biped correction | REF | none (biped contact inactive on board) | OffBoard 288/333 |
-| AG: off-board discrete air reckoning byte | REF | false: the ProcessOutput reset (82DB6EE8 -> 82DE53F0) clears it every tick; KnownAir Fill 82D36880 sets it only under Processed2468 bit 3 (no producer in the viewer) and the wipeout output is not run | Air 452 |
+| AG: off-board discrete air reckoning byte | REF | false: the ProcessOutput reset (82DB6EE8 -> 82DE53F0) clears it every tick; KnownAir Fill 82D36880 sets it only under Processed2468 bit 3 (no producer in the viewer) and the Wipeout300 Fill (output.rs) does not write it | Air 452 |
 | listener context (magnitude threshold, bumper states, actor flags, push preferences, capabilities 0x1C0, difficulty easy 0, TU3 bail X) | REF | db.big / reference PlayerControls defaults | |
 | listener physical_state | REF | the selected state (as gameplay.state) | State16 |
 
@@ -757,24 +853,26 @@ last grounded deck height under the body gravity word, is published only with
 SpeedWobble 82C0DBE8 the ground steering now runs (completed tick).
 
 Totals over the 180 individually published fields (including `dt` and the four
-AG intent-merge inputs; grouped rows above): **128 REF**, **52 HOST**, **0
+AG intent-merge inputs; grouped rows above): **138 REF**, **42 HOST**, **0
 absent** (before the feedback ports: 70 / 110 / 0; before the skeleton root
 port: 99 / 81; before the air reckoning port: 103 / 77; before the state
 selection / KnownAir integration: 106 / 74; before the skeleton IK, ground
-riding and grind ports: 117 / 63; `--host-foot-ik` gives back the IK's 3 rows,
+riding and grind ports: 117 / 63; before the wipeout owner: 128 / 52;
+`--host-wipeout` gives back the wipeout's 10 rows, `--host-foot-ik` the IK's 3,
 `--host-air-owner` returns to 106 / 74). The skeleton root
 (SkeletonRootFrames 82BE0318, `skeleton_root.hpp`) now also places the physical
 skater (every part at animation_to_world x part, ground and air) and gives the
 animated air board target (82BDDA5C) for the hook; the reckoning frame it reads
 follows the air reckoning in the air (see Air reckoning). The remaining HOST
-fields by missing owner: off-board / biped and board possession 28; wipeout
-state and player-state flags 12; hand / foot plants 5;
+fields by missing owner: off-board / biped and board possession 28; player
+state flags 2 (State77 dismount, State87 retrieval); hand / foot plants 5;
 BoardGround wheel normal 2; unidentified producers 2 (Processed2480 bit 12,
 Processed2748); air state 1 (Air 444); skeleton drive frame 0 (runout) 1;
 interaction probe 1. (Air state and KnownAir 9 -> 1 and PhysicalPlayer state
 selection 3 -> 0 with the state selection; grinds 7 -> 0 with the grind owners,
-see Grinds; foot IK 3 -> 0 with the skeleton IK; the ground manual owner's
-Animation168 is REF since the ground riding port.)
+see Grinds; foot IK 3 -> 0 with the skeleton IK; wipeout state 10 -> 0 with
+the wipeout owner, see Wipeouts; the ground manual owner's Animation168 is REF
+since the ground riding port.)
 
 `S3DECK02` profiles run the full seven-body board: four wheel spheres, two truck
 capsules, six joints, two truck drives and the existing deck. Every fixed tick
@@ -851,6 +949,10 @@ present. Geometry, textures and provenance remain ignored/private. See
 - `--host-air-owner` (diagnostic): the old HOST air/ground owner instead of
   the game's state selection (published 100 / 200, ballistic time-to-land;
   see State selection and KnownAir).
+- `--host-wipeout` (diagnostic): no wipeout owner, the previous behaviour
+  (wipeout requests only reported, State 59 / 63 / 65 / 78 false, the wipeout
+  attributes ignored); `--wipeout-trace` prints the per-tick check inputs,
+  bad-landing inputs and WipeoutGround state (see Wipeouts).
 - Camera: Drifty's retail Low camera (`src/camera_rig.cpp`, research/CAMERA.md)
   when `private/camera.s3cam` exists, else the built-in low follow. Generate the
   profile with `skate3_camera_profile DB.big private/camera.s3cam

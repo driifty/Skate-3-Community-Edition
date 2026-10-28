@@ -7,6 +7,27 @@ Checkpoint: main local commits on top of origin 467622b (NOT pushed yet, 2026-10
 
 ## 1. Active task and user instructions
 
+2026-10-28 (Claude subagent, branch `wipeout-port` from 1415864, worktree
+`../cpp-wt-wipeout`, not merged): the TU3 wipeout owner is ported into the deck
+viewer. New `tools/deck_viewer/wipeout.hpp` (requests / IsWipeout / IsRunout,
+the Ground / GroundAnimation / Air / bad-landing / plant / grind Post / KnownAir
+upside-down checks, WipeoutGround 300 and its ragdoll drives, responses and
+recovery), `skeleton_feedback.hpp` (SkeletonCollision 82BD4A30 via the contact
+spy, pose errors, BoardGround 82C07D20) and `wipeout_owner.hpp` (stock settings,
+ragdoll collision modes 7..10 / SetUpNormal, Teleporting 702), wired in
+`main.cpp` and `graph_skater.*` (delimited `==== wipeout ====`); DeckLab /
+SkaterAssembly gained collision groups, material overrides and the solved
+contact rows. Bad landings, grind requests and collisions now reach
+WipeoutGround (stock MG WipeOut animations) and the recovery teleports through
+702 (MG Motion.Teleport) back onto the board; `--host-wipeout` keeps the old
+behaviour. CTest `wipeout_vs_rust` (private research/private/wipeout-ref-stage:
+10,606,944 words, 0 mismatches), `wipeout_rust_tests`, `wipeout_stock_settings`;
+root CTest 103/103 in `../wipeout-build`. New script `wipeout_bad_landing.txt`
+(stairs, reason 6 at 5.30 m/s); `push_ollie_kickflip_tre180` now ends in a
+reason-3 wipeout (its 360 flip lands on the planter's sloped edge, deck error
+1.109 > 1.1 rad); every other script keeps its sequence. README: 138 REF / 42
+HOST, section "Wipeouts" (HOST list: checkpoint history, MoveBoard / Wipeout16,
+water, external / living-world impulses, LandingOnDeck, off-board runouts).
 2026-10-28 (Claude, user away: "continue with grinds also add to the agenda get
 manuals, pivots/skitching ... make pop height correct ... relook into the
 animations, they are really close but something feels off"):
