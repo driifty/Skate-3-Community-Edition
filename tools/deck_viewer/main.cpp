@@ -827,6 +827,7 @@ int main(int argc, char** argv) {
         wpo::Teleport teleport_702;                      // Teleporting 702 (wipeout recovery only)
         bool teleport_reply_pending=false;               // HOST checkpoint reply -> next input's Processed2468 bit 1
         bool teleport_output_ready=false;                // 702 published its next state: the next input resets
+        bool respawn_pose_reset_pending=false;           // ==== respawn ==== update_teleport's reset_physical_pose waits for the post-reset pose
         std::uint32_t wipeout_teleports=0;
         bool wipeout_wiping_out=false;                   // IsWipeout 82DB9100 after this tick's post-physics checks
         bool correction_pending=false;                   // Skeleton16388, left pending by the on-board state updates
@@ -2137,23 +2138,11 @@ int main(int argc, char** argv) {
                     update_roots(out,true);
                     place_skater();
 #if defined(SKATE3_HAS_SKATER_DRIVES)
-                    if(respawn_deck&&lab.skater()){ // ==== respawn ==== update_teleport's reset_physical_pose -> reset_to_animation 82BE27B0
-                        // (skeleton_general.rs): parts 0..23 at animation_to_world x their animation part frame, rates cleared, the
-                        // gravity force; the extra COM followers 24 / 25 at the COM frame (HOST: the targets' weighted COM with the hips
-                        // basis, as target_clip_skater builds it); then the record / COM publication re-seeded (82BEBBB0).
-                        auto& actor=*lab.skater();const auto ops=reference_skater_spawn_candidate();
-                        const auto carrier=words_of(rf::compose_affine(roots.animation_to_world,frame_of(out.parts[0])));
-                        const auto pose=actor.animation_world_pose(out.parts,carrier);
-                        auto com_frame=pose[23]; // the COM frame of the targets (target_clip_skater: hips basis, weighted part translations)
-                        for(unsigned k=0;k<3;++k){float sum=0;for(unsigned i=0;i<24;++i)sum+=f(actor.weights.fractional[i])*f(pose[i][12+k]);com_frame[12+k]=std::bit_cast<std::uint32_t>(sum);}
-                        for(unsigned i=0;i<26;++i){set_part_transform(actor.state.parts[i],i<24?pose[i]:com_frame,ops);auto& b=actor.state.parts[i].body;
-                            for(unsigned k=0;k<3;++k){b[8+k]=0u;b[12+k]=0u;b[36+k]=profile.simulation[36+k];b[40+k]=0u;}}
-                        actor.record={};actor.com={};seed_com_publication(actor.com,actor.state);
-                        for(unsigned k=0;k<2;++k)update_physical_record(actor.record,skater_part_transform(actor.state.parts[0].local_mass_frame,actor.state.parts[0].body,ops),
-                                                                         actor.state,actor.weights,ops);
-                        // reset_physical_pose: board_frames.centre_of_mass = previous = the reset COM, com_velocity 0 (the publication
-                        // history starts at the new pose instead of the seeded hips).
-                        actor.com.centre_of_mass=actor.com.previous=actor.record.centre_of_mass;actor.com.velocity={};
+                    if(respawn_deck&&lab.skater()){ // ==== respawn ==== update_teleport (skeleton_input_teleport.rs 82BDF7C0)
+                        // runs after the player's ResetSystems 82DB92D0 and the real ProcessData, so its reset_physical_pose puts the
+                        // skater in the post-reset graph's pose. This tick's output is still Motion.Teleport; the reset waits for the
+                        // next graph tick (no solve runs in between: the teleport input returns before the physics).
+                        respawn_pose_reset_pending=true;
                         if(offboard){ // update_teleport's GeneralUpdate root derivative 82BDCA50 (skeleton_general root_velocity) at the new root
                             float inverse=1.f/dt;for(int k=0;k<2;++k)inverse=std::fma(inverse,std::fma(-inverse,dt,1.f),inverse);
                             for(unsigned k=0;k<4;++k)offboard->root_velocity[k]=(roots.animation_to_world[3][k]-offboard->previous_root_position[k])*inverse;
@@ -2278,6 +2267,26 @@ int main(int argc, char** argv) {
             // (prepare_ground / skeleton_air_frames update_com_lift(root, centre_of_mass, 0)); the Biped
             // update places its own skater (82BDE060). ====
 #if defined(SKATE3_HAS_SKATER_DRIVES)
+            if(respawn_pose_reset_pending&&lab.skater()){ // ==== respawn ==== update_teleport's reset_physical_pose ->
+                // reset_to_animation 82BE27B0 (skeleton_general.rs) on the post-reset graph pose of this tick: parts 0..23 at
+                // animation_to_world x their animation part frame, rates cleared, the gravity force; the extra COM followers
+                // 24 / 25 at the COM frame (HOST: the targets' weighted COM with the hips basis, as target_clip_skater builds
+                // it); then the record / COM publication re-seeded (82BEBBB0): board_frames.centre_of_mass = previous = the
+                // reset COM, com_velocity 0 (the publication history starts at the new pose instead of the seeded hips).
+                respawn_pose_reset_pending=false;
+                auto& actor=*lab.skater();const auto ops=reference_skater_spawn_candidate();
+                const auto carrier=words_of(rf::compose_affine(roots.animation_to_world,frame_of(out.parts[0])));
+                const auto pose=actor.animation_world_pose(out.parts,carrier);
+                auto com_frame=pose[23]; // the COM frame of the targets (target_clip_skater: hips basis, weighted part translations)
+                for(unsigned k=0;k<3;++k){float sum=0;for(unsigned i=0;i<24;++i)sum+=f(actor.weights.fractional[i])*f(pose[i][12+k]);com_frame[12+k]=std::bit_cast<std::uint32_t>(sum);}
+                for(unsigned i=0;i<26;++i){set_part_transform(actor.state.parts[i],i<24?pose[i]:com_frame,ops);auto& b=actor.state.parts[i].body;
+                    for(unsigned k=0;k<3;++k){b[8+k]=0u;b[12+k]=0u;b[36+k]=profile.simulation[36+k];b[40+k]=0u;}}
+                actor.record={};actor.com={};seed_com_publication(actor.com,actor.state);
+                for(unsigned k=0;k<2;++k)update_physical_record(actor.record,skater_part_transform(actor.state.parts[0].local_mass_frame,actor.state.parts[0].body,ops),
+                                                                 actor.state,actor.weights,ops);
+                actor.com.centre_of_mass=actor.com.previous=actor.record.centre_of_mass;actor.com.velocity={};
+                std::cout<<"RESPAWN tick "<<lab.ticks()<<": physical skater reset to the post-reset pose ("<<out.state<<")\n";
+            }
             if(offboard&&lab.skater()&&!is_offboard(state)&&state!=PS::WipeoutGround&&state!=PS::Teleporting)
                 offboard->com_lift.update(roots.animation_to_world,wpo::vec_of(lab.skater()->com.centre_of_mass),0.f);
 #endif

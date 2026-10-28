@@ -6,8 +6,11 @@
 # the air check requests reason 0 in KnownAir 201), IsWipeout selects
 # WipeoutGround 300 and the graph plays Motion.WipeOut.Air.Flailing ->
 # BraceForImpact -> RestAndRecover on the ragdoll. The recovery's State69 then
-# selects Teleporting 702 (Motion.Teleport) and the skater is reset onto the
-# board, riding again before the end. --host-wipeout rides on instead.
+# selects Teleporting 702 (Motion.Teleport); the checkpoint history picks the
+# bail spot on the stairs (an off-board checkpoint), so the skater respawns there
+# with the board, SpawnDismounts and stands holding it (README "Wipeouts",
+# checkpoint history). --host-respawn resets onto the board and rides away;
+# --host-wipeout rides on instead.
 # Timed for the physical ground speed model (BoardGround contact flags): the
 # turn toward the stairs takes 37 ticks (was 41; the kick turn turns faster
 # now), which puts the line (heading 4 deg off west, z -431.8 at the pop) back

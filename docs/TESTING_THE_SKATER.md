@@ -41,8 +41,11 @@ game.
 - **Wipeouts.** Bad landings (too fast into the ground or stairs, the deck
   twisted too far from the feet, landing upside down) and grind bails throw
   the skater into the game's ragdoll: flail, brace for impact, rest and
-  recover, then the game's teleport puts them back on the board. For now the
-  teleport puts them where they bailed, not at a saved respawn point.
+  recover, then the game's teleport respawns them. The respawn spot comes from
+  the game's checkpoint history: where they bailed if it's safe ground, else a
+  recent checkpoint; on stairs they respawn standing with the board in hand.
+- **Surfaces.** Each surface type behaves as in the game: grass and rough
+  paving slow you down, stairs count as stairs, and riding into water bails.
 - **Ground speed model.** Surface friction, slope gravity and the slow-down
   when you stop pushing come from the game's speed model (it was switched off
   by a wrong contact flag until 2026-10-28, so speeds feel different now).
@@ -127,7 +130,8 @@ forward them):
 owner), `--skater-on-deck` (old skater placement), `--host-skinning` (old rigid
 skinning to the 24 physical parts), `--host-foot-ik` (no foot IK),
 `--host-wipeout` (never bail), `--host-wallride`, `--host-slide-revert`,
-`--host-plants`, `--host-offboard` (each turns its port off),
+`--host-plants`, `--host-offboard`, `--host-surfaces`, `--host-respawn`,
+`--host-offboard-camera` (each turns its port off),
 `--host-board-contacts` (the old contact flags, speed model off),
 `--physics-mode easy|normal|hardcore`.
 
@@ -142,15 +146,16 @@ Other scripts in `tools\deck_viewer\scripts` record a bail down the stairs
 (`wipeout_bad_landing`), a wall ride, a power slide, a revert, the plants
 (`boneless`, `footplant`, `handplant`) and the off-board moves
 (`offboard_walk_remount`, `offboard_drop_pickup`, `offboard_jump`, `hippy_jump`,
-`offboard_grind_runout`).
+`offboard_grind_runout`) and the surfaces (`surface_water`, `surface_grass`).
 
 ## Not in this build yet
 
-- The camera still follows the board when you are on foot.
-- Wipeout extras: the respawn point, water, getting knocked over.
+- Getting knocked over by impacts or people.
 - No grab objects for the off-board world grab; skitching is not in the
   reference either.
-- Grind and ground surfaces are all treated as smooth concrete; no
-  hang-ups on grind edges yet.
+- The camera's wipeout shots and the look stick.
+- The hippy jump's takeoff lifts the feet with the crouched body; the
+  reference code does the same, so the real game's difference is not found
+  yet.
 - No parity check against real Xbox hardware or a running game: everything is
   checked against the game's code and the Rust reference.

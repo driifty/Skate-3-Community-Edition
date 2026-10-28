@@ -700,7 +700,11 @@ deck on horizontal_spawn(matrix) (At flattened, +0.1 m, the switch flip matched)
 through BoardRuntime::reset_physical (authored parts, cleared rates,
 set_board_transform). The physical skater is reset to the animation pose at the new
 root (update_teleport's reset_physical_pose -> reset_to_animation 82BE27B0) and the
-root derivative restarts there. An off-board checkpoint's State8 500 reaches
+root derivative restarts there. update_teleport runs after the player's
+ResetSystems 82DB92D0 and the real ProcessData (skeleton_input_teleport.rs), so the
+pose is the post-reset graph's: the viewer's teleport input still carries
+Motion.Teleport and returns before the solve, so the pose reset waits for the next
+graph tick (`respawn_pose_reset_pending`, before that tick's solve). An off-board checkpoint's State8 500 reaches
 Processed2496, and State77 (82DB78A8..78DC: three dismount-request publications)
 makes the graph dismount (Motion.Dismount.Ground.SpawnDismount, the stock respawn
 dismount); the reset continuation itself enters 100, as the reference's
@@ -724,12 +728,14 @@ of the steps, and 702's request takes the current position (the ragdoll COM at
 272.89, 73.50, -428.97 on the stairs, surface 8, so off board) with the last riding
 heading (-86 deg); the deck is placed 0.1 m above it, 702 publishes next state 500,
 the teleport enters 100 and State77 dismounts (SpawnDismount, 100 -> 500 two ticks
-after the teleport). OPEN, not chased: the Biped Ground entry of that dismount
-starts the controller at ~13.8 m/s (9.25, 0.12, -10.23; the physical COM itself moves
-0.23 m in that tick), so the skater sprints, the Ground launch fires at tick 11 and
-BipedAir wipes out (reason 31) at tick 12: selected ids ... 201 300 702 100 500 501
-300 (before: 300 702 100 200 201 100, the T-style drop riding away). A dismount two
-ticks after a teleport is new to the viewer; `--host-respawn` gives the old sequence.
+after the teleport), and the skater stands on the steps holding the board
+(Locomotion.Stand.WithBoard): selected ids ... 201 300 702 100 500 (before the
+port: 300 702 100 200 201 100, the T-style drop riding away; `--host-respawn` gives
+that sequence). Fixed 2026-10-28: the port first reset the physical skater to the
+teleport tick's Motion.Teleport pose, so the next tick's riding pose moved the COM
+0.23 m and the Biped Ground entry started the controller at ~13.8 m/s (sprint,
+launch, BipedAir wipeout reason 31); with the post-reset pose the entry velocity
+is (0.007, -0.29, -0.005) m/s.
 The other 33 scripts log identically up to SCRIPT_DONE with and without
 `--host-respawn --host-offboard-camera` (the RESPAWN / camera lines aside; 0 graph
 diagnostics in all 34); none of them reaches 702.
