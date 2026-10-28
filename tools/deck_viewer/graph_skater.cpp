@@ -280,6 +280,7 @@ struct GraphSkater::Impl {
     std::uint32_t trajectory_bone{}; // ContactEventPose: hierarchy index 0
     std::optional<FootIkObservation> foot_ik; // set_foot_ik (foot IK owner of the completed tick)
     std::optional<BoardGroundObservation> board_ground; // ==== wallride ==== set_board_ground (BoardGround 82C07D20 of the completed tick)
+    std::optional<std::array<std::array<float, 3>, 3>> camera_basis; // set_camera_basis: the completed presentation camera frame
     // ==== plants: the HandPlant Update's plant reckoning call (set_plant_reckoning), consumed once ====
     std::optional<std::pair<V4, V4>> plant_reckoning;
     // ==== offboard: physics_reckoning GroundNormalSmoothing / TiltVsRotGround / TiltVsSlopeGround
@@ -439,6 +440,7 @@ void GraphSkater::set_skeleton_root(const std::array<std::array<float, 4>, 4>& a
 void GraphSkater::set_foot_ik(std::optional<FootIkObservation> observation) { impl_->foot_ik = observation; }
 // ==== wallride ====
 void GraphSkater::set_board_ground(std::optional<BoardGroundObservation> observation) { impl_->board_ground = observation; }
+void GraphSkater::set_camera_basis(std::optional<std::array<std::array<float, 3>, 3>> basis) { impl_->camera_basis = basis; }
 
 std::optional<std::vector<std::array<float, 2>>> GraphSkater::pattern(const std::string& file, const std::string& name) const {
     const auto it = impl_->patterns.find(file);
@@ -947,7 +949,15 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     context.gesture_difficulty = static_cast<std::uint32_t>(I.physics_mode); // REF AnimationProfile physics_mode index
     context.physical_state = state_16;
     context.reverse_wipeout_control_x = false; // TU3 native (the reference's PC bail convention is off)
-    const auto intents = I.listener.tick(actions, context);
+    // PlayerUI 82898D20 off-board remap (skate-game physics/controls.rs update_for_physics): with the
+    // completed tick in category 500, not grabbing an object (OffBoard 304) and not LandingOnDeck 503, the
+    // left stick (actions 64 / 65) becomes the camera-relative world X / Z the off-board intents publish as
+    // OB_BipedWorldX / Z (82898D98..8FAC: [-LR, 0, UD] through the presentation camera basis).
+    std::optional<std::array<float, 2>> offboard_axes;
+    if (category_12 == 500u && !offboard.flag_304 && state_16 != 503u && I.camera_basis)
+        offboard_axes = input::offboard_camera_axes({actions.value(64), actions.value(65)}, *I.camera_basis);
+    input::OffboardActionMap remapped(actions, offboard_axes);
+    const auto intents = I.listener.tick(remapped, context);
 
     // ------------------------------------------------ animation_phase.rs observations
     m.score_packet = {};

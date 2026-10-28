@@ -1313,6 +1313,20 @@ collision flags 872 / wheel surfaces / hand contacts / extra pose errors are not
 observed (0). Runtime data: none beyond the private bundle (db.big, the stock
 OffBoard.abin / graphs, the map).
 
+**Camera-relative stick on foot** (2026-10-28; skate-game `physics/controls.rs`
+update_for_physics, PlayerUI 82898D20). With the completed tick in category 500,
+not grabbing an object (OffBoard 304) and not LandingOnDeck 503, the left stick
+(actions 64 / 65) is remapped through the completed presentation camera frame's
+basis (82898D98..8FAC: `[-LR, 0, UD]` along right / up / forward, the pad-channel
+split) before the input listener, so OB_BipedWorldX / Z are camera-relative world
+X / Z (`input::offboard_camera_axes` / `OffboardActionMap`, fed by
+`GraphSkater::set_camera_basis` after every camera update). Before this the remap
+existed but was never applied: on foot the raw stick reached the intents, so left /
+right were mirrored (the game's `-LR`) and directions ignored the camera. Checked
+with a scripted dismount: stick right / down / left move within 8 / 5 / 13 deg of
+the camera's right / toward-the-camera / left (the rest is the turn and the camera
+swing). Without a camera rig the raw stick is used (HOST).
+
 **Camera off the board** (2026-10-28, `==== camera ====`; Rust reference skate-game
 `camera/publication.rs`, skate-core `camera/subject_pose.rs`, `compass.rs`,
 `compass_orbit.rs`; the stock `cameragraph_low.xml`). The camera used to follow the

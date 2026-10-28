@@ -429,6 +429,10 @@ public:
     void set_foot_ik(std::optional<FootIkObservation> observation);
     // ==== wallride ==== BoardGround 82C07D20's normals for the next tick (nullopt: HOST lab contact means).
     void set_board_ground(std::optional<BoardGroundObservation> observation);
+    // The completed presentation camera frame's basis columns (right, up, forward) for PlayerUI's
+    // off-board left-stick remap 82898D20 (skate-game physics/controls.rs). nullopt: no camera rig
+    // (HOST: the raw stick reaches the off-board intents).
+    void set_camera_basis(std::optional<std::array<std::array<float, 3>, 3>> basis);
     // Scripted flick: the stock pattern's coordinates (controller Y, i.e. the
     // authored Y negated) from the loaded PAT file, nullopt when absent.
     std::optional<std::vector<std::array<float, 2>>> pattern(const std::string& file, const std::string& name) const;
