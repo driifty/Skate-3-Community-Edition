@@ -3844,7 +3844,7 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
                 // Free Play picker presentation (HOST): the retail capture shows the board upright beside the skater, nose in his left hand, tail on the floor.
                 // The whole board is moved rigidly (every part keeps its offset from the deck) to that pose; SKATE3_SCENE_BOARD="dx,dy,dz,qx,qy,qz,qw" tunes the deck offset
                 // from the hand and the deck orientation (xyzw).
-                static const int hand=[&]{const auto& prof=lab.skater()->profile();for(const char* n:{"LeftHand","lefthand","LEFTHAND","Left_Hand"}){const int i=prof.bone_index(n);if(i>=0)return i;}return -1;}();
+                static const int hand=[&]{const auto& prof=lab.skater()->profile();for(const char* n:{"RightHand","righthand","RIGHTHAND","Right_Hand"}){const int i=prof.bone_index(n);if(i>=0)return i;}return -1;}();
                 static const std::array<float,7> tune=[]{std::array<float,7> v{0.f,-0.40f,0.f,-0.70710678f,0.f,0.f,0.70710678f};char* e=nullptr;std::size_t len=0;
                     if(_dupenv_s(&e,&len,"SKATE3_SCENE_BOARD")==0&&e){sscanf_s(e,"%f,%f,%f,%f,%f,%f,%f",&v[0],&v[1],&v[2],&v[3],&v[4],&v[5],&v[6]);}std::free(e);return v;}();
                 if(hand>=0&&hand<24){
