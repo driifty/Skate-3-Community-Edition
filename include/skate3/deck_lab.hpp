@@ -88,6 +88,47 @@ public:
     void restore_linear_drag();
     // Toolkit-cache settings and a physics_mode layout from an S3DECK03 profile.
     GroundJumpInputs jump_inputs(std::size_t mode_index)const;
+
+    // --- Ground riding services (skate-core physics/force_queue.rs, point_force.rs,
+    // deck_angular_correction.rs, riding/grounded/drag.rs; TU3 addresses below) ---
+    // One queued board force (append 82C03EF0). The tag is attribution only;
+    // every record acts on the deck at point_body (+ DeckForceYOffset in Y).
+    struct QueuedPointForce{std::uint32_t tag{};Vec3 force_world{},point_body{};};
+    static constexpr std::size_t force_capacity=21;
+    // Returns false (record dropped) when 21 records are already queued.
+    bool queue_force(const QueuedPointForce&);
+    // GeneralUpdate 82C02360: cleared once per frame before the states queue
+    // this tick's forces; tick() consumes the queue (82C03718) without clearing it.
+    void clear_forces(){force_count_=0;}
+    std::span<const QueuedPointForce> forces()const{return std::span(forces_).first(force_count_);}
+    // physicsdeck DeckForceYOffset (the consumer 82C037EC adds it to each point's Y).
+    void set_force_point_y_offset(float offset){force_point_y_offset_=offset;}
+    // 82C07000: angular displacement limited against the displacement the deck's
+    // angular velocity already supplies along that axis (ApplyAngularTarget).
+    void apply_angular_target(Vec3 displacement);
+    // 82C075B8: angular displacement -> deck torque accumulator through the
+    // inverse / world inverse-inertia pair and the fixed 1/60 step.
+    void apply_angular_displacement(Vec3 displacement);
+    // Ground board update 82D389DC..82D38C98: fixed local-Y torque on the deck.
+    void apply_ground_body_torque();
+    // Body::SetLinearDrag 82D9CD60 on all seven parts: drag x 822F860C (59.999996).
+    void set_linear_drag(float drag);
+    // Direct inertia drag word for every part (Ground Exit 82D37B20 writes 0.0).
+    void set_linear_drag_coefficient(float coefficient);
+    // SetStandard 82C03AF8 (Ground Enter): the deck's angular drag coefficient.
+    void set_deck_angular_drag(float coefficient);
+    // 82C06F58: alternating-pair sum of the seven body masses (BoardToolkit mass).
+    float total_mass()const;
+    // Board part linear velocity (velocity words of body `part`, W preserved).
+    Vec3 part_linear_velocity(std::size_t part)const;
+    void set_part_linear_velocity(std::size_t part,Vec3 velocity);
+    void set_deck_angular_velocity(Vec3 angular);
+    // Base truck drive-frame translations (SkateboardBody 7712+48 / 7776+48).
+    std::array<Vec3,2> truck_base_translations()const;
+    // Wheel contact material (Ground SetWheelMaterials: the selected surface's
+    // wheel friction; Exit restores the standard material of the profile).
+    void set_wheel_material(const ContactMaterialWords&);
+    ContactMaterialWords standard_wheel_material()const{return standard_wheel_material_;}
 private:
 #if defined(SKATE3_HAS_SKATER_DRIVES)
     std::optional<SkaterAssembly> skater_;
@@ -105,5 +146,19 @@ private:
     std::array<std::uint32_t,2> truck_targets_{};
     std::uint64_t ticks_{},contacts_{};
     std::vector<ContactDebug> last_contacts_;
+    std::array<QueuedPointForce,force_capacity> forces_{};
+    std::size_t force_count_{};
+    float force_point_y_offset_{};
+    ContactMaterialWords standard_wheel_material_{};
+    void apply_deck_forces();
 };
+// The body services behind the DeckLab APIs, on raw body words (exposed for the
+// Rust-reference test): 82C03718/82C037DC queue consumer (records in order,
+// inverse mass of the deck, the DeckForceYOffset), 82C07000, 82C075B8, the
+// 82D389DC ground torque and 82C06F58's mass sum.
+void apply_point_forces(BodyWords& deck,float inverse_mass,std::span<const DeckLab::QueuedPointForce> records,float y_offset);
+void apply_limited_displacement(BodyWords& body,Vec3 requested);
+void apply_angular_displacement(BodyWords& body,Vec3 displacement);
+void apply_ground_body_torque(BodyWords& body);
+float total_body_mass(std::span<const float> inverse_masses);
 }

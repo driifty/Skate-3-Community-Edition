@@ -7,6 +7,7 @@ Checkpoint: main local commits on top of origin 467622b (NOT pushed yet, 2026-10
 
 ## 1. Active task and user instructions
 
+<<<<<<< HEAD
 2026-10-28 (Claude, user away: "continue with grinds also add to the agenda get
 manuals, pivots/skitching ... make pop height correct ... relook into the
 animations, they are really close but something feels off"):
@@ -63,6 +64,33 @@ push ends 4.95 m/s (was 5.59: the push leg's ground contacts change). HOST and
 evidence: tools/deck_viewer/README.md "Skeleton IK (foot IK)". Merge note:
 main's later deck wobble (32a799b) should become the post-physics board when
 sampled, and render_pose.rs runs the skeleton correction before the IK pass.
+=======
+2026-10-28 (Claude, branch ground-port, for the coordinator to merge): PhysicsGround
+ordinary riding ported into the deck viewer: manuals and kick turns / pivots now
+behave on the physics. New tools/deck_viewer/ground_riding.hpp (skate-core
+physics/manual CalcManualEffect 82C047F0 + manual entry 82D376F4 / 82D37960,
+heading torque 82D92CF8, SpeedWobble 82C0DBE8, foot forces 82D931E8, speed model
+82C04F68, slide friction 82D92970, pump force 82D933D0, straighten 82D92B60,
+anti-flip 82D94190, braking / linear drag / push 82D94AE0 / 82D94A20 / 82D948B8,
+propulsion, the 82D39338..82D39A18 corrections, PhysicsGroundState, FillPhysOut
+82D3A388, the UpdateSkateboard 82D38800 composition, Enter / Exit motion) and
+DeckLab ground services (force queue 82C03EF0 / 82C03718 with DeckForceYOffset,
+82C07000, 82C075B8, the 82D389DC ground torque, SetLinearDrag 82D9CD60, mass sum
+82C06F58, part velocities, truck bases, wheel material). main.cpp runs Ground
+Enter / Update / Exit and GroundAnimation's non-jump forces / Exit 82D33DB8 in
+game_owner_tick; the graph skater runs the steering prefix with the wobble and
+publishes the ground attributes (Spin, Brake, RawTurn, ManualBrake, NoInput,
+brake_contact ...) and Animation168 (manual_exit REF). The push is now the
+tag-3 force (no lab.add_velocity with the ground owner). CTest
+ground_riding_vs_rust (private research/private/ground-riding-ref-stage):
+281,000 cases, 14.6M words, 0 mismatches; root build Release 95/95. Scripts
+manual_roll.txt (TailManual, deck 16.9 deg on the back wheels) and
+pivot_left.txt (KickTurn Left / Right, +130 / -124 deg heading); pushes from
+rest 3.54 -> 4.84 m/s; the slow left carve now pivots. README: 118 REF / 62
+HOST, section "Ground riding, manuals and pivots" (HOST left: wheel normal,
+surface smooth, no wall-contact / skeleton-collision (2472 bit 17) / grind-edge
+producers, PredictFutureDeck displacement, contact-state tracking).
+>>>>>>> ground-port
 
 DONE, committed (Claude, user /goal): "all trick animations with graph
 smoothing and game parity". Plan/status/evidence: research/ANIMATION_GRAPH.md.

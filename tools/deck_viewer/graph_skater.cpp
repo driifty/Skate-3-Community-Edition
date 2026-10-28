@@ -14,6 +14,7 @@
 #include "anim_parts.hpp"
 #include "riding_reference.hpp"
 #include "steering.hpp"
+#include "ground_riding.hpp"
 #include "skate3/anim/input/turning.hpp"
 #include "skate3/anim/action/conditions.hpp"
 #include "skate3/anim/core/landing_quality.hpp"
@@ -203,6 +204,13 @@ struct GraphSkater::Impl {
     ref::TruckSteeringState truck_steering;
     float steering_push_scalar{}, steering_damped_turn{};
     std::size_t physics_mode = 1; // AnimationProfile physics_mode index (Paths::physics_mode)
+    // PhysicsGround UpdateSkateboard's steering prefix (ground_riding.hpp steer): SpeedWobble
+    // 82C0DBE8 between the tilt and the truck targets, its stock settings (physics_speed_wobble,
+    // the selected physics_mode) and the board-at-Y history of publish_adjusted_board (skeleton_motion.rs).
+    ref::ground::Settings ground_settings;
+    ref::ground::SpeedWobbleState wobble;
+    float previous_board_at_y{};
+    float heading_adjust_factor{}; // Processed2740 (82DB5E10)
     ref::BodySpinState body_spin; // Reckoning BodySpin (ground caller history, air update)
     ref::AirState air_state;      // Reckoning 1568..1597
     // PhysicsAir time_in_state (enter 82D34388 zeroes it, advance adds Processed2604
@@ -228,6 +236,8 @@ struct GraphSkater::Impl {
     struct Processed {
         float turn{}, balance{}, hard_turn{};
         bool push_contact{}; // Processed2468 bit 27: an active push_contact event (contact_events.rs)
+        float spin{}, brake{}, raw_turn{}; // Processed2672 -Spin, 2728 Brake, 2712 -RawTurn
+        std::uint32_t flags_2468{}, flags_2472{}, flags_2476{}; // ground flag subset (TickOutput::GroundInputs)
         float body_spin{};          // Processed2640: -BodySpin (82BDB084)
         float physical_body_spin{}; // Processed2812: PhysBodySpin (82BDB970)
         bool carving{}, player_controlled_pump{}, coffin{};
@@ -294,6 +304,7 @@ std::unique_ptr<GraphSkater> GraphSkater::load(const Paths& paths, const researc
         impl->air_phase_settings = ref::AirPhaseSettings::load(collections);
         impl->flip_axis_adjustment = ref::floats<4>(collections, "physics_reckoning", "default", "FlipAxisAdjustment");
         impl->steering_settings = ref::SteeringSettings::load(collections);
+        impl->ground_settings = ref::ground::Settings::load(collections, physics_mode_key(paths.physics_mode), "smooth"); // AnimationProfile physics_mode; HOST surface smooth
         impl->dynamic_normal_settings = ref::DynamicNormalSettings::load(collections);
         impl->bump_settings = {collections.real("anim_motion", "bumps", "scale_x_acc"),
                                collections.real("anim_motion", "bumps", "min_bump_mag")};
@@ -345,6 +356,11 @@ void GraphSkater::reset_host_trackers() {
     // activation timers 8364/8368 are not written.
     impl_->truck_steering.deck_tilt = 0.f;
     impl_->truck_steering.targets = {};
+    // The reset continuation re-enters PhysicsGround (82D37538): wobble reset 82D376D0,
+    // push scalar 2640 = 1 and damped turn 2644 = 0 (finish_entry).
+    impl_->wobble.reset();
+    impl_->steering_push_scalar = 1.f;
+    impl_->steering_damped_turn = 0.f;
 }
 
 const StockCollections& GraphSkater::collections() const { return *impl_->collections; }
@@ -499,6 +515,13 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     // DynamicLean / Tilt; the animated takeoff included) and PhysicsAir
     // (advance 82D346C0 -> Reckoning::UpdateAirStates 82D8DBD8, air_reckoning.hpp).
     if (on_ground != (I.previous_phase != PhysicalPhase::air)) I.pumping = {}; // Ground Enter 82D378DC / Exit 82D37B58
+    // PhysicsGround 100 Enter 82D37538 / Exit 82D37B20 (the viewer's ground phase): Enter resets
+    // the wobble (82D376D0) and sets 2640 = 1 / 2644 = 0 (finish_entry); Exit sets 2644 = 0 / 2640 = 1.
+    if ((phase == PhysicalPhase::ground) != (I.previous_phase == PhysicalPhase::ground)) {
+        if (phase == PhysicalPhase::ground) I.wobble.reset();
+        I.steering_push_scalar = 1.f;
+        I.steering_damped_turn = 0.f;
+    }
     // PhysicsAir exit 82D346A0 and Ground Enter 82D37538 reset the spin pair;
     // PhysicsAir enter 82D34388 (and SetPhysicsState) zero the air time.
     if (on_ground && I.previous_phase == PhysicalPhase::air) I.air_state.reset_spin();
@@ -633,7 +656,7 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     const float lean = (flags_2468 & 0x0010'0000u) ? I.frames.target_lean_angle : -I.frames.target_lean_angle;
     const auto conditioned = input::turn_conditioner::update(
         I.turn_state,
-        {speed_160, 0.f /* HOST SpeedWobble+36: the wobble owner is not run by the lab */, lean, pa.turn,
+        {speed_160, I.wobble.amplitude() /* REF SpeedWobble+36 of the completed physics tick */, lean, pa.turn,
          static_cast<std::uint8_t>((flags_2468 >> 31) & 1u), static_cast<std::uint8_t>(skater.packet.mirrored ? 1 : 0)},
         I.turn_settings);
     // REF ground acceleration 82DF0508 / IsBumped 82BA7310 (anim_motion/bumps).
@@ -746,7 +769,9 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
 
     // ------------------------------------------------ animation_phase.rs observations
     m.score_packet = {};
-    m.manual_exit = false;                       // HOST: Animation168 (ground manual opposition owner)
+    // REF Animation168: PhysicsGround Fill 82D3A388 publishes the manual controller's opposing-motion
+    // byte (ground_riding.hpp, main.cpp ground update); HOST false with --host-air-owner.
+    m.manual_exit = publication ? publication->manual_opposition_168 : false;
     m.deck_yaw_pitch = deck_yaw_pitch;            // REF Skeleton 536/540 (82BE1AE8)
     m.offboard_cadence_phase = 0.f;              // HOST: OffBoard 80 (biped owner)
     m.offboard_locomotion_state = 0u;            // HOST: OffBoard 84
@@ -858,7 +883,8 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     m.grind_conditions = motion::grind::conditions::Physical{false, 0u, 0u, 0u, false, time_to_land /* air_time_184 */, false};
     motion::ConditionInputs conditions;
     // Processed464.y (Ground96 wheel normal) for the slope factor: HOST wheel normal.
-    conditions.speeds = motion::SpeedInputs{ground_speed, forward_speed, I.speed_and_slope.calculate(I.wheel_normal[1], forward_speed)};
+    I.heading_adjust_factor = I.speed_and_slope.calculate(I.wheel_normal[1], forward_speed); // Processed2740 (82DB5E10)
+    conditions.speeds = motion::SpeedInputs{ground_speed, forward_speed, I.heading_adjust_factor};
     conditions.physical_state = motion::PhysicalStateInputs{category, false, ""};
     conditions.time_since_last_input = 0.f; // HOST Processed2748 (bit 2472.23 has no producer; reference value 0)
     conditions.mirrored = mirrored;
@@ -914,6 +940,11 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
                                kIn = named("InCoffin"), kLeaving = named("LeavingCoffin"), kPush = named("push_contact"),
                                kBodySpin = named("BodySpin"), kPhysBodySpin = named("PhysBodySpin"),
                                kHardTurn = named("HardTurn");
+    // scalar_attributes.rs handlers the ground update reads (Spin, Brake, RawTurn, ManualBrake, NoInput,
+    // GrabWorld, PlayingLanding, coffin flags) and contact_events.rs brake_contact.
+    static const AttributeName kSpin = named("Spin"), kBrake = named("Brake"), kRawTurn = named("RawTurn"),
+                               kManualBrake = named("ManualBrake"), kNoInput = named("NoInput"), kGrabWorld = named("GrabWorld"),
+                               kPlayingLanding = named("PlayingLanding"), kBrakeContact = named("brake_contact");
     // extended_attributes.rs flag handlers the state selection / PostInput latches
     // read (kind-0 attributes only, like dispatch_attribute). Wipeout, off-board,
     // plant, hippy-jump and boneless flags stay 0: their states have no viewer owner.
@@ -924,7 +955,7 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
                                kWantsRight = named("WantsRightAirGrab"), kOneFootIntent = named("OneFootIntent");
     // Foot IK inputs: DisableFeetTargetIK (2480 bit 27) and the contact events'
     // 2468 / 2472 bits (contact_events.rs).
-    static const AttributeName kDisableFeetTargetIK = named("DisableFeetTargetIK"), kBrakeContact = named("brake_contact"),
+    static const AttributeName kDisableFeetTargetIK = named("DisableFeetTargetIK"), // kBrakeContact: declared above
                                kRightHandGrab = named("right_hand_grab"), kLeftHandGrab = named("left_hand_grab"),
                                kRightHandBone = named("righthand");
     for (const auto& a : skater.attributes.entries()) {
@@ -946,15 +977,37 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
         else if (a.name == kBalance) I.processed.balance = -scalar;
         else if (a.name == kBodySpin) I.processed.body_spin = -scalar;              // 82BDB084
         else if (a.name == kPhysBodySpin) I.processed.physical_body_spin = scalar;  // 82BDB970
-        else if (a.name == kCarving) I.processed.carving = true;
-        else if (a.name == kPump) I.processed.player_controlled_pump = true;
-        else if (a.name == kEntering || a.name == kIn || a.name == kLeaving) I.processed.coffin = true;
+        else if (a.name == kCarving) { I.processed.carving = true; I.processed.flags_2468 |= 0x8000'0000u; }
+        else if (a.name == kPump) { I.processed.player_controlled_pump = true; I.processed.flags_2476 |= 2u; }
+        else if (a.name == kEntering || a.name == kIn || a.name == kLeaving) {
+            I.processed.coffin = true;
+            if (a.name == kEntering) { I.processed.flags_2472 |= 2u; I.processed.flags_2476 |= 0x4000'0000u; }
+            else if (a.name == kIn) { I.processed.flags_2472 |= 1u; I.processed.flags_2476 |= 0x4000'0000u; }
+            else I.processed.flags_2476 |= 0xC000'0000u;
+        }
+        else if (a.name == kSpin && a.kind == 0) I.processed.spin = -scalar;
+        else if (a.name == kBrake && a.kind == 0) I.processed.brake = scalar;
+        else if (a.name == kRawTurn && a.kind == 0) I.processed.raw_turn = -scalar;
+        else if (a.name == kManualBrake && a.kind == 0) I.processed.flags_2468 |= 0x2000'0000u;
+        else if (a.name == kNoInput && a.kind == 0) I.processed.flags_2472 |= 0x0080'0000u;
+        else if (a.name == kGrabWorld && a.kind == 0) I.processed.flags_2476 |= 0x0040'0000u;
+        else if (a.name == kPlayingLanding && a.kind == 0) I.processed.flags_2476 |= 0x1000'0000u;
+        else if (a.name == kBrakeContact && a.kind == 3 && (a.status & 12) != 0) {
+            // contact_events.rs brake_contact: 2468 bit 28, bit 30 strength 1, bit 23 strength -1.
+            const float strength = std::bit_cast<float>(a.payload[5].value_or(0u));
+            I.processed.flags_2468 |= 0x1000'0000u;
+            if (strength == 1.f) I.processed.flags_2468 |= 0x4000'0000u;
+            if (strength == -1.f) I.processed.flags_2468 |= 0x0080'0000u;
+        }
         else if (a.name == kPush && a.kind == 3 && (a.status & 12) != 0) {
             // contact_events.rs: strength 1.0 requests the push (Processed2468 bit25);
             // push speed = |trajectory bone translation| / animation timestep.
             const float strength = std::bit_cast<float>(a.payload[5].value_or(0u));
             I.processed.push_contact = true;
             push_requested = strength == 1.f;
+            I.processed.flags_2468 |= 0x0800'0000u;                       // push contact
+            if (strength == 1.f) I.processed.flags_2468 |= 0x0200'0000u;  // push request
+            if (strength == -1.f) I.processed.flags_2468 |= 0x0100'0000u;
             const auto& t = skater.hierarchy.at(I.trajectory_bone)[3];
             const float trajectory = ref::length({t[0], t[1], t[2], 0.f});
             push_speed = push_requested ? trajectory * (1.f / dt) : 0.f;
@@ -1027,13 +1080,21 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
             const V4 forward = switched ? neg(deck_z) : deck_z;            // BoardToolkit effective Z
             const float speed_2612 = dot3(deck_velocity, forward);           // SkateboardMotion168
             const float absolute = speed_2612 * (speed_2612 > 0.f ? 1.f : -1.f);
-            const float tilt = ref::calculate_tilt(
-                I.steering_settings,
+            // UpdateSkateboard 82D38800 prefix (ground_riding.hpp steer): SteeringTilt 82D92440, then
+            // SpeedWobble 82C0DBE8 with the COM height 82D38838 (length of Skeleton11008, the
+            // com_to_deck vector above) and the signed speed 2612, then the truck targets 82C040F0.
+            ref::ground::SpeedWobbleInput wobble_input{};
+            wobble_input.speed = speed_2612;
+            wobble_input.center_of_mass_height = ref::length(com_to_deck);
+            wobble_input.truck_tightness = std::bit_cast<float>(0x3F333333u); // Processed2760 (initial equipment 82593988/94)
+            out.ground.wobble_tilt = ref::ground::steer(
+                I.ground_settings,
                 {I.processed.turn, I.processed.hard_turn, absolute, switched ? -1.f : 1.f, I.processed.balance,
                  std::bit_cast<float>(0x3F333333u) /* Processed2760: initial equipment truck tightness 82593988/94 */,
                  I.processed.push_contact},
-                &I.steering_push_scalar, &I.steering_damped_turn);
-            I.truck_steering.update(tilt, I.steering_settings.tilt_blending, truck_flags_2468, truck_flags_2472);
+                wobble_input, I.steering_push_scalar, I.steering_damped_turn, I.wobble, I.truck_steering, truck_flags_2468,
+                truck_flags_2472);
+            out.ground.wobble_active = I.wobble.active();
         } else {
             I.truck_steering.update(0.f, I.steering_settings.tilt_blending, truck_flags_2468, truck_flags_2472);
         }
@@ -1093,6 +1154,28 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     out.reckoning_heading = I.frames.heading;
     if (ballistic_valid) out.time_to_land = ballistic_time; // HOST stand-in (diagnostic with a publication)
     out.doing_trick = m.flags.doing_trick;
+    // PhysicsGround riding inputs of this tick (main.cpp ground update).
+    {
+        auto& g = out.ground;
+        g.balance_2720 = I.processed.balance;
+        g.spin_2672 = I.processed.spin;
+        g.brake_2728 = I.processed.brake;
+        g.turn_2676 = I.processed.turn;
+        g.raw_turn_2712 = I.processed.raw_turn;
+        g.hard_turn_2716 = I.processed.hard_turn;
+        g.push_target_2608 = push_speed;
+        // skeleton_motion.rs publish_adjusted_board: this tick's animation board part Z.y minus the previous.
+        const float at_y = f(out.parts[0][9]);
+        g.board_at_y_delta_2768 = at_y - I.previous_board_at_y;
+        I.previous_board_at_y = at_y;
+        g.heading_adjust_2740 = I.heading_adjust_factor;
+        g.pumping_absorption_56 = I.pumping.absorption;
+        g.pump_acceleration = I.pumping.pump_acceleration;
+        g.flags_2468 = I.processed.flags_2468;
+        g.flags_2472 = I.processed.flags_2472;
+        g.flags_2476 = I.processed.flags_2476;
+        g.mirrored_2476_bit2 = skater.packet.mirrored;
+    }
     return out;
 }
 

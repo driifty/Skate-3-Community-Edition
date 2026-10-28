@@ -1,0 +1,12 @@
+# Deck viewer scripted input (HOST automation, see script_input.hpp).
+# Stand still and push the left stick sideways: below about 4 m/s the stock
+# ActionGraph turns the held stick into a kick turn / pivot (the graph pops the
+# board onto its back wheels with Balance and turns it with Spin; the physics is
+# PhysicsGround's manual controller and heading torque). Run after
+# --advance-ticks 60 (the skater is at rest).
+0    left 0 0 20      # settle at rest
+20   left -1 0 60     # pivot left
+80   left 0 0 40      # release
+120  left 1 0 60      # pivot right
+180  left 0 0 40
+220  end

@@ -123,3 +123,18 @@ add_executable(skate3_board_animation_tests board_animation_tests.cpp)
 target_link_libraries(skate3_board_animation_tests PRIVATE skate3_anim_host skate3_core)
 get_filename_component(_board_animation_trace "${CMAKE_CURRENT_SOURCE_DIR}/../../research/private/board-animation-ref-stage/trace.txt" ABSOLUTE)
 add_test(NAME board_animation_vs_rust COMMAND skate3_board_animation_tests "${_board_animation_trace}")
+
+# PhysicsGround ordinary riding port (ground_riding.hpp: manual controller 82C047F0, heading,
+# speed wobble, ground force, speed model, slide friction, pumping, straighten, anti flip,
+# braking / push / propulsion, the 82D39338..82D39A18 corrections, ground state, FillPhysOut,
+# steering, and the 82D38800 composition) plus the DeckLab body services behind it
+# (deck_lab.cpp: queue consumer 82C037DC, 82C07000, 82C075B8, 82D389DC torque, 82C06F58 mass)
+# word-exact against the private Rust trace research/private/ground-riding-ref-stage (the
+# read-only skate-core functions; board.rs update runs against a recording mock). Skips
+# (exit 0) when the trace is absent. The second test checks that Settings::load accepts the
+# stock db.big (skipped when it is absent).
+add_executable(skate3_ground_riding_tests ground_riding_tests.cpp)
+target_link_libraries(skate3_ground_riding_tests PRIVATE skate3_anim_host skate3_core)
+get_filename_component(_ground_riding_trace "${CMAKE_CURRENT_SOURCE_DIR}/../../research/private/ground-riding-ref-stage/trace.txt" ABSOLUTE)
+add_test(NAME ground_riding_vs_rust COMMAND skate3_ground_riding_tests "${_ground_riding_trace}")
+add_test(NAME ground_riding_stock_settings COMMAND skate3_ground_riding_tests --stock "${_air_reckoning_db}")
