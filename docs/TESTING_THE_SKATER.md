@@ -43,6 +43,21 @@ game.
   the skater into the game's ragdoll: flail, brace for impact, rest and
   recover, then the game's teleport puts them back on the board. For now the
   teleport puts them where they bailed, not at a saved respawn point.
+- **Ground speed model.** Surface friction, slope gravity and the slow-down
+  when you stop pushing come from the game's speed model (it was switched off
+  by a wrong contact flag until 2026-10-28, so speeds feel different now).
+- **Wall rides.** Ollie at a wall: the board rides it on the game's
+  anti-gravity force, then jumps off.
+- **Power slides and reverts.** Hold the left stick fully back-left or
+  back-right while riding to power slide; after landing fakie, a half circle
+  through the back of the left stick reverts.
+- **Boneless, foot plants, hand plants.** Boneless: LT ground grab, then A.
+  Foot plant: ollie at a ledge, grab, then A for the one-foot air. Hand plant:
+  ride up a quarter pipe and hold RB at the coping.
+- **Getting off the board.** Y gets off and on; walk, run and sprint with the
+  left stick; X jumps on foot; LT drops / picks up the board, RT throws it.
+  Hippy jump: A + X while riding. Bailing out of a grind can leave you running
+  out on foot.
 - **Normal physics mode.** The viewer runs the mode TU3's reset requests
   (Normal), so ollie height depends on how hard and how long you crouch and
   flick. The pop measures the skater's height from the ground under the
@@ -79,6 +94,8 @@ bundle.
 - Left stick: steer on the ground, spin in the air.
 - Right stick: flick-it tricks (hold down to crouch, flick to pop).
 - Hold A/X: push. B: brake. Triggers: grabs.
+- Y: get off / back on the board. On foot: X jumps, LT drops or picks up the
+  board, RT throws it. RB while riding: grab the world (hand plants).
 - Back: reset. Start: pause menu. RB: single step while paused.
 - Without a controller: arrow keys steer and push (Up), Space pauses, T resets.
 
@@ -109,7 +126,10 @@ forward them):
 `--host-steering` (old raw-stick steering), `--host-air-owner` (old air
 owner), `--skater-on-deck` (old skater placement), `--host-skinning` (old rigid
 skinning to the 24 physical parts), `--host-foot-ik` (no foot IK),
-`--host-wipeout` (never bail), `--physics-mode easy|normal|hardcore`.
+`--host-wipeout` (never bail), `--host-wallride`, `--host-slide-revert`,
+`--host-plants`, `--host-offboard` (each turns its port off),
+`--host-board-contacts` (the old contact flags, speed model off),
+`--physics-mode easy|normal|hardcore`.
 
 To record a clip of a scripted line (one PNG per physics tick, 60 fps):
 
@@ -118,14 +138,18 @@ To record a clip of a scripted line (one PNG per physics tick, 60 fps):
 ```
 
 then `ffmpeg -framerate 60 -i private\videos\frames\frame_%05d.png -c:v libx264 -crf 18 -pix_fmt yuv420p private\videos\clip.mp4`.
-`tools\deck_viewer\scripts\wipeout_bad_landing.txt` records a bail down the
-stairs west of the spawn and the recovery.
+Other scripts in `tools\deck_viewer\scripts` record a bail down the stairs
+(`wipeout_bad_landing`), a wall ride, a power slide, a revert, the plants
+(`boneless`, `footplant`, `handplant`) and the off-board moves
+(`offboard_walk_remount`, `offboard_drop_pickup`, `offboard_jump`, `hippy_jump`,
+`offboard_grind_runout`).
 
 ## Not in this build yet
 
-- Getting off the board, wall rides, hand/foot plants.
-- Wipeout extras: the respawn point, water, getting knocked over, running out
-  after stepping off the board.
+- The camera still follows the board when you are on foot.
+- Wipeout extras: the respawn point, water, getting knocked over.
+- No grab objects for the off-board world grab; skitching is not in the
+  reference either.
 - Grind and ground surfaces are all treated as smooth concrete; no
   hang-ups on grind edges yet.
 - No parity check against real Xbox hardware or a running game: everything is
