@@ -278,7 +278,7 @@ struct DebugViewer::Impl {
         append_spawn_marker(lines, a.spawn, a.heading, 2.5f);
         append_bounds(lines, mesh.bounds);
 
-        window = std::make_unique<Win32Window>(widen(options.title), options.width, options.height);
+        window = std::make_unique<Win32Window>(widen(options.title), options.width, options.height, !options.hidden);
         renderer = std::make_unique<VulkanRenderer>(window->native(), window->width(), window->height(),
                                                     VulkanRenderer::Options{options.validation, options.vsync, options.resolution,
                                                                             options.msaa_samples});

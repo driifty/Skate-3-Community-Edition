@@ -18,7 +18,7 @@ LRESULT CALLBACK window_procedure(HWND hwnd, UINT message, WPARAM wparam, LPARAM
 }
 } // namespace
 
-Win32Window::Win32Window(const std::wstring& title, int client_width, int client_height) {
+Win32Window::Win32Window(const std::wstring& title, int client_width, int client_height, bool visible) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     HINSTANCE instance = GetModuleHandleW(nullptr);
     hinstance_ = instance;
@@ -39,8 +39,10 @@ Win32Window::Win32Window(const std::wstring& title, int client_width, int client
     GetClientRect(hwnd, &client);
     width_ = static_cast<std::uint32_t>(client.right - client.left);
     height_ = static_cast<std::uint32_t>(client.bottom - client.top);
-    ShowWindow(hwnd, SW_SHOWNORMAL);
-    UpdateWindow(hwnd);
+    if (visible) {
+        ShowWindow(hwnd, SW_SHOWNORMAL);
+        UpdateWindow(hwnd);
+    }
 }
 
 Win32Window::~Win32Window() {

@@ -60,6 +60,9 @@ struct DebugViewerOptions {
     float skater_scale = 1.f;
     bool include_surfaceless = false;
     bool validation = false, vsync = true;
+    // Create the window without ever showing it (scripted runs, screenshots and
+    // --record frames render the same; nothing pops up or takes focus).
+    bool hidden = false;
     int width = 1600, height = 900;
     render::RenderResolution resolution{};
     std::uint32_t msaa_samples = 1; // scene MSAA (1 = off), clamped to the device

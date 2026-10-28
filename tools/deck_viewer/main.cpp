@@ -210,6 +210,7 @@ int main(int argc, char** argv) {
             const std::string arg = argv[i];
             // Rendering only: physics stays on the profile's fixed timestep (accumulator below).
             if(arg=="--validation"){options.validation=true;continue;}
+            if(arg=="--hidden"){options.hidden=true;continue;} // never show the window (scripted runs / screenshots / --record)
             if(arg=="--physical-skater"){physical_skater=true;continue;}
             if(arg=="--character"&&i+1<argc){character_model=argv[++i];continue;}
             if(arg=="--no-character"){draw_character=false;continue;}

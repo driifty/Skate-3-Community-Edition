@@ -114,8 +114,11 @@ ticks (default: the script length) before presentation, then prints
 `script_input.hpp`; `scripts/ride_ollie_kickflip.txt` pushes, ollies and
 kickflips; `scripts/air_body_spin.txt` ollies with the left stick held (body
 spin, see Air reckoning). Flicks replay the stock PAT coordinates the same way the input
-module's reference corpus does. Combine with `--start-paused --frames 5
---screenshot PNG` to capture the scripted state, e.g. mid-air:
+module's reference corpus does. `--hidden` creates the window without ever
+showing it (no pop-up, no focus change; screenshots and `--record` frames are
+byte-identical to a visible run), for scripted runs in the background. Combine
+with `--start-paused --frames 5 --screenshot PNG` to capture the scripted state,
+e.g. mid-air:
 
 `--record DIR` (with `--script-input`) instead plays the script live in the
 frame loop: exactly one fixed tick per frame, drawn at alpha 1 with the
