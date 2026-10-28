@@ -896,6 +896,10 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
                                kFootJump = named("FootJump"), kFrontFlip = named("FrontFlip"), kBackFlip = named("BackFlip"),
                                kGrabbing = named("Grabbing"), kWantsLeft = named("WantsLeftAirGrab"),
                                kWantsRight = named("WantsRightAirGrab"), kOneFootIntent = named("OneFootIntent");
+    out.score_trick = m.score_packet.trick_names.first;
+    if (m.score_packet.grab) out.score_grab = m.score_packet.grab->first;
+    if (m.score_packet.handplant) out.score_handplant = m.score_packet.handplant->first;
+    out.score_flags = m.score_packet.flags;
     for (const auto& a : skater.attributes.entries()) {
         if (a.kind == 0) {
             if (a.name == kFrontFlip) out.attribute_flags_2468 |= 0x80u;           // scalar_attributes.rs

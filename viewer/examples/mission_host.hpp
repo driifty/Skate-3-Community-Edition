@@ -8,22 +8,46 @@
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <algorithm>
 namespace skate3::viewer::host {
 class MissionHost {
     missions::Catalog catalog_;
+    missions::CareerProgression career_;
+    bool content_browser_{};
+    std::string active_district_;
     missions::EntryController entries_;
     const missions::Mission* initial_{};
     std::unique_ptr<missions::ObjectiveRuntime> runtime_;
-    std::uint64_t last_tick_=std::numeric_limits<std::uint64_t>::max();
+    std::uint64_t last_tick_=(std::numeric_limits<std::uint64_t>::max)();
     std::vector<missions::PredicateResult> results_;
     std::string error_,last_log_;
     WORD previous_buttons_{};
 public:
-    MissionHost(const std::filesystem::path& bundle,std::string_view id):catalog_(missions::Catalog::read(bundle)),entries_(catalog_){
+    MissionHost(const std::filesystem::path& bundle,std::string_view id,std::string district="DIST_University",bool content_browser=false):catalog_(missions::Catalog::read(bundle)),career_(catalog_),content_browser_(content_browser),active_district_(std::move(district)),entries_(catalog_,active_district_){
+        if(!content_browser_&&catalog_.career_start.empty())throw std::runtime_error("Career startup data missing; regenerate the mission bundle");
+        entries_.set_admission([this](std::string_view mission){return content_browser_||career_.available(mission);});
         initial_=catalog_.find(id);
-        if(id.empty())for(const auto& m:catalog_.missions)if(m.start&&!m.owned_objectives.empty()){initial_=&m;break;}
+        if(id.empty()||id.starts_with("fe:")||(!content_browser_&&!career_.available(id)))for(const auto& m:catalog_.missions)if((content_browser_||career_.available(m.id))&&m.district==active_district_&&m.start&&!m.owned_objectives.empty()){initial_=&m;break;}
+        // A map location (fe:) opens its district even when no mission there is unlocked yet: any mission of the district only serves as the placeholder definition.
+        if(!initial_&&id.starts_with("fe:"))for(const auto& m:catalog_.missions)if(m.district==active_district_&&m.start){initial_=&m;break;}
+        if(!initial_&&id.starts_with("fe:")&&!catalog_.missions.empty())initial_=&catalog_.missions.front();
         if(!initial_)throw std::runtime_error("Mission not in bundle district: "+std::string(id));
-        std::cout<<"MISSION_ENTRY district="<<catalog_.district<<" initial="<<initial_->id<<"; original signup HUD/poster; native progression admission and mission completion pending\n";
+        std::cout<<"MISSION_ENTRY district="<<active_district_<<" initial="<<initial_->id<<"; original signup HUD/poster; native progression admission and mission completion pending\n";
+    }
+    const std::string& active_district()const{return active_district_;}
+    std::string destination_district(std::string_view id)const{
+        for(const auto& location:catalog_.locations)if(location.id==id)return catalog_.district;
+        for(const auto& d:catalog_.map_districts)for(const auto& location:d.locations)if(location.id==id)return d.world;
+        if(const auto* m=catalog_.find(id))return m->district;
+        throw std::runtime_error("Unknown map destination");
+    }
+    static bool iequals(std::string_view a,std::string_view b){return a.size()==b.size()&&std::equal(a.begin(),a.end(),b.begin(),[](char x,char y){return std::tolower(static_cast<unsigned char>(x))==std::tolower(static_cast<unsigned char>(y));});}
+    static std::filesystem::path district_map(std::string_view district){
+        if(district=="DIST_University")return "private/University.skate";
+        const auto name=std::string(district.starts_with("DIST_")?district.substr(5):district);
+        const auto root=std::filesystem::path("private/missions/city-maps");
+        if(!std::filesystem::exists(root/(name+".json")))return {};
+        return root/"maps"/(name+".skate");
     }
     const missions::Mission& definition()const{return runtime_?runtime_->mission():entries_.selected()?*entries_.selected():*initial_;}
     void populate_map(assets::ChallengeMapModel& model)const{
@@ -33,25 +57,42 @@ public:
             if(n)MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,value.data(),static_cast<int>(value.size()),out.data(),n);
             return std::u16string(out.begin(),out.end());
         };
-        model.items.clear();model.super_categories={u"ID_CHALLENGE_MAP_ACTIVE_CHALLENGES",u"ID_MAP_OWN_THE_SPOT"};model.listings.resize(2);model.super_category=0;
-        for(auto& listing:model.listings){listing.items.clear();listing.selected=0;}
-        for(const auto& m:catalog_.missions){
-            if(!m.start||m.owned_objectives.empty()||m.title.empty()||m.family=="own_the_spots_battles")continue;
-            assets::ChallengeMapModel::Item row;row.mission_id=m.id;row.text=text(m.title);row.description=text(m.description);row.helper=text(m.description);
-            for(auto index:m.owned_objectives)if(index<m.objectives.size())row.objectives.push_back(text(m.objectives[index].label_hint));
-            const std::size_t tab=m.family=="own_the_spots"?1:0;auto& listing=model.listings[tab];
-            if(&m==initial_){model.super_category=static_cast<int>(tab);listing.selected=static_cast<int>(listing.items.size());}
-            listing.items.push_back(std::move(row));
+        model.items.clear();model.super_categories={u"ID_MAP_FILTER_CHALLENGE_ACTIVE",u"ID_MAP_FILTER_CHALLENGE_COMPLETED",u"ID_MAP_FILTER_LOCATION"};model.listings.assign(3,{});model.super_category=0;
+        for(const auto& filter:catalog_.map_filters){
+            assets::ChallengeMapModel::Item category;category.text=text(filter.label);category.helper=text(filter.helper);
+            for(const auto& m:catalog_.missions){
+                if(!content_browser_&&!career_.available(m.id))continue;
+                if(!m.start||m.title.empty()||m.id=="ots_ind_01")continue;
+                const auto match=missions::evaluate_map_filter(m,filter);
+                if(!match.error.empty())throw std::runtime_error("Original map filter "+filter.id+" failed: "+match.error);
+                if(!match.value.value_or(false))continue;
+                assets::ChallengeMapModel::Item row;row.mission_id=m.id;row.text=text(m.title);row.description=text(m.description);row.helper=category.helper;
+                row.can_travel=m.district==active_district_||!district_map(m.district).empty();row.can_sign_up=row.can_travel&&(!m.owned_objectives.empty()||(m.family=="tutorial"&&!m.objectives.empty()));
+                for(auto index:m.owned_objectives)if(index<m.objectives.size()&&!m.objectives[index].label_hint.empty())row.objectives.push_back(text(m.objectives[index].label_hint));
+                category.children.push_back(std::move(row));
+            }
+            if(!category.children.empty())model.listings[0].items.push_back(std::move(category));
         }
-        const auto& listing=model.listings[static_cast<std::size_t>(model.super_category)];model.items=listing.items;model.selected=listing.selected;
+        const auto lower=[](std::string v){for(auto& c:v)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));return v;};
+        for(const auto& d:catalog_.map_districts){ // retail listing order; destinations in another district need cross-district travel (not wired for locations yet)
+            assets::ChallengeMapModel::Item district;district.text=text(d.title);district.helper=text(d.helper);
+            for(const auto& location:d.locations){assets::ChallengeMapModel::Item row;row.mission_id=location.id;row.text=text(location.title);row.description=text(location.description);row.helper=row.description;row.can_travel=iequals(d.world,active_district_)||!district_map(d.world).empty();district.children.push_back(std::move(row));}
+            std::stable_sort(district.children.begin(),district.children.end(),[](const auto& a,const auto& b){return a.text<b.text;});
+            if(!district.children.empty())model.listings[2].items.push_back(std::move(district));
+        }
+        model.items=model.listings[0].items;model.selected=0;
     }
+
     missions::Point teleport_to(std::string_view id){
-        const auto* m=catalog_.find(id);if(!m||!m->start||m->owned_objectives.empty())throw std::runtime_error("Invalid map mission entry");
+        for(const auto& location:catalog_.locations)if(location.id==id){runtime_.reset();entries_.leave();reset();const auto& s=location.transform;std::cout<<"MISSION_MAP location "<<location.id<<" locator="<<location.locator<<'\n';return {s[12],s[13],s[14]};}
+        for(const auto& d:catalog_.map_districts)if(iequals(d.world,active_district_))for(const auto& location:d.locations)if(location.id==id){runtime_.reset();entries_.leave();reset();const auto& s=location.transform;std::cout<<"MISSION_MAP location "<<location.id<<" locator="<<location.locator<<" district="<<d.world<<'\n';return {s[12],s[13],s[14]};}
+        const auto* m=catalog_.find(id);if(!m||!m->start||m->district!=active_district_||(!content_browser_&&!career_.available(id)))throw std::runtime_error("Invalid or locked map mission entry");
         runtime_.reset();entries_.leave();initial_=m;reset();const auto& s=*m->start;
         std::cout<<"MISSION_MAP teleport "<<m->id<<" (HOST locator reset; native travel pending)\n";return {s[12],s[13],s[14]};
     }
+    void map_signup(std::string_view id){if(!entries_.open(id))throw std::runtime_error("Map challenge has no source-backed signup");std::cout<<"MISSION_ENTRY map confirmation "<<id<<'\n';}
     bool modal()const{return entries_.state()==missions::EntryController::State::confirmation;}
-    void reset(){if(runtime_)runtime_->reset();results_.clear();error_.clear();last_tick_=std::numeric_limits<std::uint64_t>::max();}
+    void reset(){if(runtime_)runtime_->reset();results_.clear();error_.clear();last_tick_=(std::numeric_limits<std::uint64_t>::max)();}
     bool input(WORD buttons,bool key_up,bool key_accept,bool key_decline,bool paused,std::string_view scripted={}){
         const auto pressed=[&](WORD bit){return (buttons&bit)&&!(previous_buttons_&bit);};
         const bool open=key_up||pressed(XINPUT_GAMEPAD_DPAD_UP)||scripted=="up";
@@ -60,7 +101,7 @@ public:
         previous_buttons_=buttons;if(paused)return false;
         if(modal()){
             if(decline){std::cout<<"MISSION_ENTRY decline "<<definition().id<<'\n';entries_.decline();}
-            else if(accept){runtime_=std::make_unique<missions::ObjectiveRuntime>(*entries_.selected());entries_.accept();results_.clear();last_tick_=std::numeric_limits<std::uint64_t>::max();std::cout<<"MISSION_ENTRY accept "<<definition().id<<" (objective probe; native mission admission pending)\n";}
+            else if(accept){runtime_=std::make_unique<missions::ObjectiveRuntime>(*entries_.selected());entries_.accept();results_.clear();last_tick_=(std::numeric_limits<std::uint64_t>::max)();std::cout<<"MISSION_ENTRY accept "<<definition().id<<" (objective probe; native mission admission pending)\n";}
             return true;
         }
         if(open&&entries_.open()){std::cout<<"MISSION_ENTRY confirmation "<<definition().id<<'\n';return true;}
@@ -70,8 +111,8 @@ public:
         model={};if(runtime_)return;
         const auto* selected=entries_.selected();if(!selected)return;
         model.view=modal()?assets::MissionEntryModel::View::confirmation:assets::MissionEntryModel::View::nearby;
-        model.title=selected->title;model.description=selected->description;model.family=selected->family;model.can_accept=!selected->owned_objectives.empty();
-        for(auto index:selected->owned_objectives)if(index<selected->objectives.size())model.objectives.push_back(selected->objectives[index].label_hint);
+        model.title=selected->title;model.description=selected->description;model.family=selected->family;model.can_accept=!selected->objectives.empty();
+        for(auto index:selected->owned_objectives)if(index<selected->objectives.size()&&!selected->objectives[index].label_hint.empty())model.objectives.push_back(selected->objectives[index].label_hint);
     }
     void step(missions::Point point,std::uint64_t tick){
         if(tick==last_tick_)return;last_tick_=tick;entries_.update(point);

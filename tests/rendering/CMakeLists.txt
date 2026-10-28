@@ -28,3 +28,16 @@ if(WIN32 AND EXISTS "${SKATE3_REPO_ROOT}/work/retail-ui/authored/source/screens/
   target_link_libraries(skate3_mission_entry_ui_tests PRIVATE skate3_assets skate3_debug_viewer)
   add_test(NAME mission_entry_authored_ui COMMAND skate3_mission_entry_ui_tests)
 endif()
+
+if(WIN32 AND TARGET skate3_missions AND EXISTS "${SKATE3_REPO_ROOT}/private/missions/University.s3mission")
+  add_executable(skate3_mission_map_catalog_tests mission_map_catalog_tests.cpp)
+  target_link_libraries(skate3_mission_map_catalog_tests PRIVATE skate3_missions skate3_assets skate3_debug_viewer)
+  target_compile_definitions(skate3_mission_map_catalog_tests PRIVATE SKATE3_MISSION_BUNDLE="${SKATE3_REPO_ROOT}/private/missions/University.s3mission")
+  add_test(NAME mission_map_catalog COMMAND skate3_mission_map_catalog_tests)
+endif()
+
+if(WIN32 AND EXISTS "${SKATE3_REPO_ROOT}/work/retail-ui/authored/source/screens/hud2/trickdisplay2.apt")
+  add_executable(skate3_trick_display_ui_tests trick_display_tests.cpp)
+  target_link_libraries(skate3_trick_display_ui_tests PRIVATE skate3_assets skate3_debug_viewer)
+  add_test(NAME trick_display_authored_ui COMMAND skate3_trick_display_ui_tests)
+endif()

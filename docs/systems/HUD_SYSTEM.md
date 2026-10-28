@@ -2,7 +2,21 @@
 
 Knowledge checkpoint: 27 October 2026. Scope: what was learned from owned frontend
 archives, the attribute database and the mapped executable. The offline parser
-is complete for the available assets; gameplay HUD integration is still pending.
+is complete for the available assets; live scoring integration is still pending.
+
+Runtime checkpoint (28 October 2026): assets/trick_display.cpp now runs the
+original trickdisplay2 movie, with typed native bindings and change/event
+publication. Authored UI tests check visible trick/sequence/line text and original
+geometry. PauseMenuHost loads it behind frontend overlays. It remains hidden
+without an authoritative scoring provider: collector awards, repetition,
+sequence/line lifecycle, timers and composed names are not yet connected to the
+C++ gameplay tick. Fixture test scores are not live gameplay values.
+
+Futura Shadow needs two original atlases: black shadow then sharp futuraheavy,
+with a native +1 text-X offset. fe_fonts supplies runtime aliases and scale;
+bitmap Family and Size alone are insufficient. The PCU signup prompt also uses
+center autoSize, whose resized width controls D-pad placement. See
+[frontend findings](../../research/FRONTEND_TEXT_AND_NPC_PARITY.md).
 [Evidence and validation](../../research/HUD_DATA.md).
 
 ## The HUD is authored content plus live game state

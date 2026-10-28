@@ -142,6 +142,7 @@ public:
     void play_native_sound(std::string sound) { sounds_.push_back(std::move(sound)); }
     bool is_open() const { return static_cast<bool>(screen_); }
     bool closing() const { return closing_; }
+    AptPlayer* player() const { return screen_.get(); }
     bool ready() const; // InitialiseMenu done and not closing: input is accepted
     const CrossbarItem* selected_item() const { return model_.current_item(); }
     // Native crossbar input: menu (left/right) and option (up/down) changes.

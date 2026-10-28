@@ -6,6 +6,11 @@
 #include <bit>
 #include <cstdio>
 #include <cstring>
+#include <future>
+#include <iostream>
+#include <filesystem>
+#include <fstream>
+#include <chrono>
 #include <optional>
 #include <stdexcept>
 
@@ -241,6 +246,7 @@ struct VulkanRenderer::Impl {
     VkDescriptorPool map_pool = VK_NULL_HANDLE;
     VkDescriptorSet map_set = VK_NULL_HANDLE;
     VkPipelineLayout map_layout = VK_NULL_HANDLE;
+    VkPipelineCache map_pipeline_cache=VK_NULL_HANDLE;
     VkPipeline map_opaque_pipeline = VK_NULL_HANDLE, map_blend_pipeline = VK_NULL_HANDLE;
     VkPipeline hair_back_faces = VK_NULL_HANDLE, hair_front_faces = VK_NULL_HANDLE;
     VkDescriptorSetLayout ui_set_layout = VK_NULL_HANDLE;
@@ -427,23 +433,24 @@ struct VulkanRenderer::Impl {
     }
 
     void upload(Buffer& target, const void* data, VkDeviceSize size, std::uint32_t count,
-                VkBufferUsageFlags usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT) {
+                VkBufferUsageFlags usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, const std::function<void()>& progress = {}) {
         vkDeviceWaitIdle(device);
         destroy(target);
         if (size == 0) return;
-        Buffer staging = make_buffer(size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-        void* mapped = nullptr;
-        check(vkMapMemory(device, staging.memory, 0, size, 0, &mapped), "vkMapMemory(staging)");
-        std::memcpy(mapped, data, static_cast<std::size_t>(size));
-        vkUnmapMemory(device, staging.memory);
         target = make_buffer(size, usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
         target.count = count;
-        one_time_submit([&](VkCommandBuffer cb) {
-            VkBufferCopy region{0, 0, size};
-            vkCmdCopyBuffer(cb, staging.buffer, target.buffer, 1, &region);
-        });
-        destroy(staging);
+        const VkDeviceSize limit=progress?(16ull<<20):size;
+        for(VkDeviceSize offset=0;offset<size;){
+            const VkDeviceSize bytes=std::min(limit,size-offset);
+            Buffer staging=make_buffer(bytes,VK_BUFFER_USAGE_TRANSFER_SRC_BIT,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+            void* mapped=nullptr;
+            check(vkMapMemory(device,staging.memory,0,bytes,0,&mapped),"vkMapMemory(staging)");
+            std::memcpy(mapped,static_cast<const std::uint8_t*>(data)+offset,static_cast<std::size_t>(bytes));
+            vkUnmapMemory(device,staging.memory);
+            one_time_submit([&](VkCommandBuffer cb){VkBufferCopy region{0,offset,bytes};vkCmdCopyBuffer(cb,staging.buffer,target.buffer,1,&region);});
+            destroy(staging);offset+=bytes;
+            if(progress)progress();
+        }
     }
 
     void create_frames() {
@@ -655,7 +662,7 @@ struct VulkanRenderer::Impl {
                              VkPrimitiveTopology topology, bool depth_write, bool dynamic_depth_test,
                              VkPipelineLayout pipeline_layout = VK_NULL_HANDLE, bool alpha_blend = false,
                              bool scene = true, VkCullModeFlags cull = VK_CULL_MODE_NONE,
-                             bool hair_blend = false) {
+                             bool hair_blend = false, VkPipelineCache cache=VK_NULL_HANDLE) {
         VkShaderModule v = module(vs), f = module(fs);
         VkPipelineShaderStageCreateInfo stages[2]{};
         stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, v, "main", nullptr};
@@ -728,7 +735,7 @@ struct VulkanRenderer::Impl {
         info.pDynamicState = &dyn;
         info.layout = pipeline_layout ? pipeline_layout : layout;
         VkPipeline pipeline;
-        const VkResult r = vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline);
+        const VkResult r = vkCreateGraphicsPipelines(device, cache, 1, &info, nullptr, &pipeline);
         vkDestroyShaderModule(device, v, nullptr);
         vkDestroyShaderModule(device, f, nullptr);
         check(r, "vkCreateGraphicsPipelines");
@@ -1345,7 +1352,57 @@ struct VulkanRenderer::Impl {
             sampler = VK_NULL_HANDLE;
         }
     }
-    void destroy_visual_map() {
+    // Driver cache is optional and private. Only the joined map compiler uses it.
+    // Validate the envelope and Vulkan device/driver UUID before giving data back
+    // to the driver. Never make a cache read/write failure prevent loading.
+    static std::uint64_t cache_hash(std::span<const char> data) {
+        std::uint64_t h=14695981039346656037ull;
+        for(unsigned char b:data){h^=b;h*=1099511628211ull;}return h;
+    }
+    void load_map_pipeline_cache() {
+        if(map_pipeline_cache)return;
+        std::vector<char> data;
+        constexpr std::uint64_t magic=0x3148434143333353ull;
+        try {
+            std::ifstream file("private/vulkan-pipeline.cache",std::ios::binary|std::ios::ate);
+            const auto size=file?static_cast<std::streamoff>(file.tellg()):0;
+            if(size>=static_cast<std::streamoff>(24+sizeof(VkPipelineCacheHeaderVersionOne))&&size<64*1024*1024) {
+                std::array<std::uint64_t,3> envelope{};file.seekg(0);
+                file.read(reinterpret_cast<char*>(envelope.data()),24);
+                if(envelope[0]==magic&&envelope[1]==static_cast<std::uint64_t>(size-24)) {
+                    data.resize(static_cast<std::size_t>(size-24));file.read(data.data(),static_cast<std::streamsize>(data.size()));
+                    VkPipelineCacheHeaderVersionOne header{};std::memcpy(&header,data.data(),sizeof(header));
+                    VkPhysicalDeviceProperties props{};vkGetPhysicalDeviceProperties(physical,&props);
+                    if(!file||cache_hash(data)!=envelope[2]||header.headerSize!=sizeof(header)||
+                       header.headerVersion!=VK_PIPELINE_CACHE_HEADER_VERSION_ONE||header.vendorID!=props.vendorID||header.deviceID!=props.deviceID||
+                       std::memcmp(header.pipelineCacheUUID,props.pipelineCacheUUID,VK_UUID_SIZE)!=0)data.clear();
+                }
+            }
+        }catch(...){data.clear();}
+        VkPipelineCacheCreateInfo info{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+        info.initialDataSize=data.size();info.pInitialData=data.empty()?nullptr:data.data();
+        auto result=vkCreatePipelineCache(device,&info,nullptr,&map_pipeline_cache);
+        if(result!=VK_SUCCESS&&!data.empty()) {data.clear();info.initialDataSize=0;info.pInitialData=nullptr;result=vkCreatePipelineCache(device,&info,nullptr,&map_pipeline_cache);}
+        if(result!=VK_SUCCESS)map_pipeline_cache=VK_NULL_HANDLE;
+        std::cout<<"LOADING pipeline_cache bytes="<<data.size()<<" enabled="<<(map_pipeline_cache!=VK_NULL_HANDLE)<<'\n';
+    }
+    void save_map_pipeline_cache() {
+        if(!map_pipeline_cache)return;
+        try {
+            std::size_t size=0;
+            if(vkGetPipelineCacheData(device,map_pipeline_cache,&size,nullptr)!=VK_SUCCESS||size>64*1024*1024)return;
+            std::vector<char> data(size);
+            if(vkGetPipelineCacheData(device,map_pipeline_cache,&size,data.data())!=VK_SUCCESS)return;
+            data.resize(size);
+            const std::array<std::uint64_t,3> envelope{0x3148434143333353ull,size,cache_hash(data)};
+            if(!std::filesystem::is_directory("private"))return;
+            const auto temp=std::filesystem::path("private")/("vulkan-pipeline-"+std::to_string(GetCurrentProcessId())+".tmp");
+            {std::ofstream file(temp,std::ios::binary|std::ios::trunc);file.write(reinterpret_cast<const char*>(envelope.data()),24);file.write(data.data(),static_cast<std::streamsize>(size));file.close();if(!file)return;}
+            if(!MoveFileExW(temp.c_str(),L"private/vulkan-pipeline.cache",MOVEFILE_REPLACE_EXISTING)) {std::error_code ec;std::filesystem::remove(temp,ec);}
+        }catch(...){ /* Optional optimization; no gameplay dependency. */ }
+    }
+
+    void destroy_visual_map(const std::function<void()>& progress={}) {
         if (map_opaque_pipeline) vkDestroyPipeline(device, map_opaque_pipeline, nullptr);
         if (map_blend_pipeline) vkDestroyPipeline(device, map_blend_pipeline, nullptr);
         if (hair_back_faces) vkDestroyPipeline(device, hair_back_faces, nullptr);
@@ -1359,7 +1416,15 @@ struct VulkanRenderer::Impl {
         map_pool = VK_NULL_HANDLE;
         map_set_layout = VK_NULL_HANDLE;
         map_set = VK_NULL_HANDLE;
-        for (Texture& t : textures) destroy_image(t.image, t.memory, t.view);
+        // Map descriptors/pipelines are detached above; the loader draws only its
+        // separate UI atlas. Yield while retiring thousands of old allocations.
+        auto last=std::chrono::steady_clock::now();
+        for (Texture& t : textures) {
+            destroy_image(t.image,t.memory,t.view);
+            if(progress&&std::chrono::steady_clock::now()-last>=std::chrono::milliseconds(8)) {
+                progress();last=std::chrono::steady_clock::now();
+            }
+        }
         textures.clear();
         for (Texture& t : cube_textures) destroy_image(t.image, t.memory, t.view);
         cube_textures.clear();
@@ -1391,25 +1456,27 @@ struct VulkanRenderer::Impl {
     // as the six layers of a cube-compatible image; each layer gets its own mip
     // chain, so filtering never crosses face boundaries.
     std::uint64_t upload_textures(std::span<const assets::SkateTexture> source, bool cube = false, bool ui = false,
-                                  std::vector<Texture>* custom_target = nullptr) {
+                                  std::vector<Texture>* custom_target = nullptr, const std::function<void()>& progress = {}, std::span<const std::uint32_t> selection = {}) {
         struct Pending { std::uint32_t slot, width, height, levels; VkDeviceSize offset; };
-        constexpr VkDeviceSize batch_limit = 256ull << 20;
+        const VkDeviceSize batch_limit = progress ? 16ull << 20 : 256ull << 20;
         std::uint64_t gpu_bytes = 0;
         std::array<std::uint8_t, 24> white;
         white.fill(255);
         auto& target = custom_target ? *custom_target : cube ? cube_textures : (ui ? ui_textures : textures);
         const std::uint32_t layers = cube ? 6u : 1u;
-        target.resize(source.size() + 1);
+        const std::size_t source_count=selection.empty()?source.size():selection.size();
+        const auto texture=[&](std::size_t index)->const assets::SkateTexture&{return source[selection.empty()?index:selection[index]-1];};
+        target.resize(source_count + 1);
 
         std::size_t next = 0; // index into [white, source...]
-        const std::size_t total = source.size() + 1;
+        const std::size_t total = source_count + 1;
         while (next < total) {
             std::vector<Pending> batch;
             VkDeviceSize bytes = 0;
             const std::size_t first = next;
             for (; next < total; ++next) {
-                const bool is_white = next == 0 || source[next - 1].width == 0;
-                const std::uint32_t w = is_white ? 1 : source[next - 1].width, h = is_white ? 1 : source[next - 1].height / layers;
+                const bool is_white = next == 0 || texture(next - 1).width == 0;
+                const std::uint32_t w = is_white ? 1 : texture(next - 1).width, h = is_white ? 1 : texture(next - 1).height / layers;
                 const VkDeviceSize size = VkDeviceSize{w} * h * layers * 4;
                 if (!batch.empty() && bytes + size > batch_limit) break;
                 batch.push_back({static_cast<std::uint32_t>(next), w, h, mip_count(w, h), bytes});
@@ -1421,11 +1488,11 @@ struct VulkanRenderer::Impl {
             void* mapped = nullptr;
             check(vkMapMemory(device, staging.memory, 0, bytes, 0, &mapped), "vkMapMemory(texture staging)");
             for (const Pending& p : batch) {
-                const bool is_white = p.slot == 0 || source[p.slot - 1].width == 0;
-                const std::uint8_t* src = is_white ? white.data() : source[p.slot - 1].rgba.data();
+                const bool is_white = p.slot == 0 || texture(p.slot - 1).width == 0;
+                const std::uint8_t* src = is_white ? white.data() : texture(p.slot - 1).rgba.data();
                 const std::size_t texel_bytes = std::size_t{p.width} * p.height * layers * 4;
-                if (!is_white && source[p.slot - 1].rgba.size() != texel_bytes)
-                    throw std::runtime_error("Vulkan: texture '" + source[p.slot - 1].name + "' has no decoded pixels");
+                if (!is_white && texture(p.slot - 1).rgba.size() != texel_bytes)
+                    throw std::runtime_error("Vulkan: texture '" + texture(p.slot - 1).name + "' has no decoded pixels");
                 std::memcpy(static_cast<std::uint8_t*>(mapped) + p.offset, src, texel_bytes);
                 Texture& t = target[p.slot];
                 VkImageCreateInfo d{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
@@ -1501,13 +1568,28 @@ struct VulkanRenderer::Impl {
                 }
             });
             destroy(staging);
+            if(progress)progress();
         }
         return gpu_bytes;
     }
 
-    VisualMapStats upload_visual_map(const VisualMapData& data, std::span<const assets::SkateTexture> source) {
+    VisualMapStats upload_visual_map(const VisualMapData& data, std::span<const assets::SkateTexture> source, const std::function<void()>& presentation) {
+        auto last=std::chrono::steady_clock::now(), began=last;
+        const char* phase="retire old district";
+        const std::function<void()> progress=presentation?std::function<void()>([&]{
+            const auto now=std::chrono::steady_clock::now();
+            const auto gap=std::chrono::duration<double,std::milli>(now-last).count();
+            if(gap>40.)std::cout<<"LOADING gpu gap_ms="<<gap<<" phase="<<phase<<'\n';
+            presentation();last=std::chrono::steady_clock::now();
+        }):std::function<void()>{};
+        const auto stage=[&](const char* next){
+            const auto now=std::chrono::steady_clock::now();
+            if(presentation)std::cout<<"LOADING gpu phase="<<phase<<" elapsed_ms="<<std::chrono::duration<double,std::milli>(now-began).count()<<'\n';
+            if(progress)progress();phase=next;began=std::chrono::steady_clock::now();
+        };
         vkDeviceWaitIdle(device);
-        destroy_visual_map();
+        destroy_visual_map(progress);
+        stage("textures");
         const std::size_t slots = source.size() + 1;
         const std::size_t cube_slots = data.environment_textures.size() + 1;
         if (slots + cube_slots > limits.maxPerStageDescriptorSampledImages || samplers.size() > limits.maxPerStageDescriptorSamplers ||
@@ -1517,11 +1599,9 @@ struct VulkanRenderer::Impl {
             if (m.albedo >= slots || m.lightmap >= slots || m.decal >= slots || m.normal >= slots || m.specular >= slots ||
                 m.environment >= cube_slots || m.reserved[0]>=slots || m.reserved[1]>=slots)
                 throw std::runtime_error("Vulkan: material references a missing texture");
-        std::vector<assets::SkateTexture> cube_source;
         for (const std::uint32_t id : data.environment_textures) {
             if (!id || id >= slots || !source[id - 1].width || source[id - 1].height != source[id - 1].width * 6)
                 throw std::runtime_error("Vulkan: environment texture is not a complete six-face cube");
-            cube_source.push_back(source[id - 1]);
         }
 
         VisualMapStats stats;
@@ -1530,9 +1610,11 @@ struct VulkanRenderer::Impl {
         stats.vertices = data.vertices.size();
         stats.opaque_triangles = data.opaque_indices.size() / 3;
         stats.blend_triangles = (data.blend_indices.size()+data.hair_indices.size()) / 3;
-        stats.texture_bytes = upload_textures(source);
-        stats.texture_bytes += upload_textures(cube_source, true);
-        stats.environment_cubes = static_cast<std::uint32_t>(cube_source.size());
+        stats.texture_bytes = upload_textures(source,false,false,nullptr,progress);
+        stage("environment cubes");
+        stats.texture_bytes += data.environment_textures.empty()?upload_textures({},true):upload_textures(source,true,false,nullptr,progress,data.environment_textures);
+        stats.environment_cubes = static_cast<std::uint32_t>(data.environment_textures.size());
+        stage("geometry");
         blend_triangles = build_blend_triangles(data);
         if (!blend_triangles.empty())
             for (Buffer& b : sorted_blend)
@@ -1540,11 +1622,11 @@ struct VulkanRenderer::Impl {
                                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
 
         upload(map_vertices, data.vertices.data(), data.vertices.size() * sizeof(assets::SkateVertex),
-               static_cast<std::uint32_t>(data.vertices.size()));
+               static_cast<std::uint32_t>(data.vertices.size()),VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,progress);
         std::vector<std::uint32_t> indices(data.opaque_indices);
         indices.insert(indices.end(), data.blend_indices.begin(), data.blend_indices.end());
         indices.insert(indices.end(), data.hair_indices.begin(), data.hair_indices.end());
-        upload(map_indices, indices.data(), indices.size() * 4, static_cast<std::uint32_t>(indices.size()), VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
+        upload(map_indices, indices.data(), indices.size() * 4, static_cast<std::uint32_t>(indices.size()), VK_BUFFER_USAGE_INDEX_BUFFER_BIT,progress);
         map_total_opaque_indices = static_cast<std::uint32_t>(data.opaque_indices.size());
         map_opaque_indices = data.map_opaque_count;
         map_blend_indices = data.map_blend_count;
@@ -1561,8 +1643,9 @@ struct VulkanRenderer::Impl {
         board_blend_first = data.board_blend_first;
         board_blend_indices = data.board_blend_count;
         upload(map_materials, data.materials.data(), data.materials.size() * sizeof(VisualMaterial),
-               static_cast<std::uint32_t>(data.materials.size()), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+               static_cast<std::uint32_t>(data.materials.size()), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,progress);
 
+        stage("descriptors");
         // Basic sampling: repeat, trilinear, 8x anisotropic. Original sampler state is not recovered.
         VkSamplerCreateInfo s{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
         s.magFilter = s.minFilter = VK_FILTER_LINEAR;
@@ -1659,16 +1742,29 @@ struct VulkanRenderer::Impl {
             {12,0,VK_FORMAT_R32_SFLOAT,offsetof(assets::SkateVertex,tangent_frame)}};
         // Culling stays off: original per-material cull modes are not recovered.
         // One-sided glass discards back faces in map.frag from the retail flag.
-        map_opaque_pipeline = make_pipeline(map_vert_spv, map_frag_spv, mb, ma, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
-                                            true, false, map_layout, false);
-        map_blend_pipeline = make_pipeline(map_vert_spv, map_frag_spv, mb, ma, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
-                                           false, false, map_layout, true);
-        // Far-facing hair first, then near-facing; no Z writes, SRCALPHA/
-        // INVSRCALPHA RGB. Engine cull names differ from our CCW Vulkan frame.
-        hair_back_faces=make_pipeline(map_vert_spv,map_frag_spv,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
-                                     false,false,map_layout,true,true,VK_CULL_MODE_FRONT_BIT,true);
-        hair_front_faces=make_pipeline(map_vert_spv,map_frag_spv,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
-                                      false,false,map_layout,true,true,VK_CULL_MODE_BACK_BIT,true);
+        // Pipeline compilation can take seconds in the driver. A dedicated pipeline
+        // cache used only by this worker and unpublished output handles are independent of queue
+        // submission/presentation, which remain on the constructing thread.
+        stage("pipelines");
+        const auto compile=[&]{
+            load_map_pipeline_cache();
+            std::array<VkPipeline,4> result{};
+            try{
+                result[0]=make_pipeline(map_vert_spv,map_frag_spv,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,true,false,map_layout,false,true,VK_CULL_MODE_NONE,false,map_pipeline_cache);
+                result[1]=make_pipeline(map_vert_spv,map_frag_spv,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,false,false,map_layout,true,true,VK_CULL_MODE_NONE,false,map_pipeline_cache);
+                result[2]=make_pipeline(map_vert_spv,map_frag_spv,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,false,false,map_layout,true,true,VK_CULL_MODE_FRONT_BIT,true,map_pipeline_cache);
+                result[3]=make_pipeline(map_vert_spv,map_frag_spv,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,false,false,map_layout,true,true,VK_CULL_MODE_BACK_BIT,true,map_pipeline_cache);
+            }catch(...){for(auto pipeline:result)if(pipeline)vkDestroyPipeline(device,pipeline,nullptr);throw;}
+            save_map_pipeline_cache();
+            return result;
+        };
+        std::array<VkPipeline,4> ready;
+        if(progress){auto pending=std::async(std::launch::async,compile);
+            while(pending.wait_for(std::chrono::milliseconds(0))!=std::future_status::ready)progress();
+            ready=pending.get();
+        }else ready=compile();
+        map_opaque_pipeline=ready[0];map_blend_pipeline=ready[1];hair_back_faces=ready[2];hair_front_faces=ready[3];
+        stage("complete");
         return stats;
     }
 
@@ -2233,6 +2329,7 @@ struct VulkanRenderer::Impl {
             vkDeviceWaitIdle(device);
             destroy_ui();
             destroy_visual_map();
+            if(map_pipeline_cache)vkDestroyPipelineCache(device,map_pipeline_cache,nullptr);
             for (std::uint32_t i = 0; i < frames_in_flight; ++i) {
                 if (debug_mapped[i]) vkUnmapMemory(device, debug_lines[i].memory);
                 destroy(ui_vertices[i]);
@@ -2287,8 +2384,8 @@ VulkanRenderer::VulkanRenderer(NativeWindow window, std::uint32_t width, std::ui
 
 VulkanRenderer::~VulkanRenderer() = default;
 
-void VulkanRenderer::upload_collision(std::span<const CollisionVertex> v) {
-    impl_->upload(impl_->collision, v.data(), v.size_bytes(), static_cast<std::uint32_t>(v.size()));
+void VulkanRenderer::upload_collision(std::span<const CollisionVertex> v, const std::function<void()>& progress) {
+    impl_->upload(impl_->collision, v.data(), v.size_bytes(), static_cast<std::uint32_t>(v.size()),VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,progress);
 }
 void VulkanRenderer::upload_lines(std::span<const LineVertex> v) {
     impl_->upload(impl_->lines, v.data(), v.size_bytes(), static_cast<std::uint32_t>(v.size()));
@@ -2299,8 +2396,8 @@ void VulkanRenderer::resize(std::uint32_t width, std::uint32_t height) {
     impl_->swapchain_dirty = true;
 }
 bool VulkanRenderer::draw_frame(const FrameParams& p, Capture* capture) { return impl_->draw(p, capture); }
-VisualMapStats VulkanRenderer::upload_visual_map(const VisualMapData& data, std::span<const assets::SkateTexture> textures) {
-    return impl_->upload_visual_map(data, textures);
+VisualMapStats VulkanRenderer::upload_visual_map(const VisualMapData& data, std::span<const assets::SkateTexture> textures, const std::function<void()>& progress) {
+    return impl_->upload_visual_map(data, textures, progress);
 }
 void VulkanRenderer::set_colour_lut_texture(const assets::SkateTexture& t){impl_->set_colour_lut(t);}
 void VulkanRenderer::set_board_occlusion_texture(const assets::SkateTexture& t) { impl_->set_board_occlusion(t); }

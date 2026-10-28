@@ -81,9 +81,9 @@ The reference is a TU3 capture with a purple colour mod applied (the user confir
 - Flow: `crossbar_tests.cpp` drives open, intro, InitialiseMenu, navigate, close and outro through the retail movies.
 
 **Inferred (reasoned, not proven):**
-- Bold bmpFonts (Weight 700) advance 1 px more than stored. Without it, text was about 4% narrower than the reference; with it, about 1% wider.
+- Historical per-glyph +1 advance was removed. With owned db.big available, fe_fonts supplies native ScaleX/ScaleY (.028 bold / .022 overprint), offsets and APT aliases; stored advances are used unchanged. Bitmap-only fixtures retain an inferred em fallback.
 - Text layout uses Flash conventions: a 2 px gutter, em = Size × 96/72, line advance from LineHeight.
-- Font families without a bmpFont (`FuturaOuterGlow`) fall back to Futura Std Medium.
+- FuturaOuterGlow is an original fe_fonts alias of futurashadow. Futura Shadow separately pairs its black coverage pass with the sharp futuraheavy foreground, +1 text X (825D6B68 / 82CA1FD8), verified against the mapped executable. These font records are recovered; fallback behavior for absent banks remains limited.
 - `FECrossBarScreenMode_*` values follow their order in the executable's string table (only equality is used).
 - Native navigation wraps, and doesn't skip disabled rows. Left/right on the D-pad changes tab.
 - The dimmer movie is not used for the pause crossbar (`CrossbarScreen::use_dimmer`, off by default): the reference has no brown vignette, and the blur tint accounts for the darkness. The same tint is bound for both blur passes, and the FE manager updates at 30 Hz.

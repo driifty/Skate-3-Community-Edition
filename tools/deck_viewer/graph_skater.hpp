@@ -100,6 +100,10 @@ struct TickOutput {
     // Wants{Left,Right}AirGrab 0x10; extended_attributes.rs 2488 OneFootIntent
     // 0x02000000 (read by KnownAir's CalculateBodyFlipSpeed).
     std::uint32_t attribute_flags_2468{}, attribute_flags_2488{};
+    // Published ScoringTrick / grab / handplant names of this tick (motion.score_packet; encoded names, match with anim::encode_name),
+    // flag bit 24 = a ScoringTrick node ran. The trick display consumes these; no points are decided here.
+    std::optional<anim::AttributeName> score_trick, score_grab, score_handplant;
+    std::uint32_t score_flags{};
     // Processed2640: -BodySpin attribute of this tick (KnownAir body spin input).
     float body_spin_2640{};
     std::array<float, 4> reckoning_heading{}; // ReckoningFrames heading (Reckoning1200)

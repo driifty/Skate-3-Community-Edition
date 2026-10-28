@@ -23,6 +23,8 @@ struct ChallengeMapModel {
         std::string icon, second_icon; // [4][i], [5][i]: menu_picker icon frame labels
         std::u16string helper;   // GetMapHelperInfoString
         bool selectable = true;  // IsSelectAvailable
+        bool can_sign_up=false,can_travel=true;
+        std::vector<Item> children;
         std::string mission_id; // local source-backed mission provider; no career save gating
         std::u16string description;
         std::vector<std::u16string> objectives;
@@ -40,6 +42,7 @@ struct ChallengeMapModel {
     bool map_is_rx2 = true, map_is_skatepark = false; // GetMapTexture()[1], [2] (state +240, +241)
     bool cursor_visible = false;                  // state +242
     float cursor[2]{};                            // state +256, +260
+    bool signup_request=false;
     std::string teleport_request; // consumed once by the host
     std::string default_map = "map1024";         // GetDefaultMapTexture (sub_8262E5C8)
 };
@@ -94,7 +97,9 @@ private:
     AptValue screen_class_, screen_clip_;
     double clock_ = 0.0;
     bool closing_ = false, destroy_pending_ = false, intro_complete_ = false, legend_ = false;
-    bool details_ = false;
+    bool details_ = false, provider_ready_=false;
+    std::vector<ChallengeMapModel::Listing> parent_listings_;
+    void initialize_listing();
     int next_image_index_ = 0;
     std::map<std::string, const AptTextureBinding*, std::less<>> images_; // by render clip name
     std::vector<std::string> sounds_, events_, traces_;

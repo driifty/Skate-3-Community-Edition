@@ -131,6 +131,14 @@ void test_retail_flow() {
     CrossbarScreen screen({core, dimmer}, model);
     screen.open();
     screen.update(2.0);
+    auto* finished=screen.player()->root().find("mProgressionPanel.mBoardsales.textLabel");
+    require(finished&&finished->text()==u"-5,220","Finish banner must use supplied board sales, not authored sample");
+    screen.close();screen.update(1.0);
+    model.progression.values={-1,0,0,0,0};screen.open();screen.update(2.0);
+    auto* welcome=screen.player()->root().find("mProgressionPanel");
+    require(welcome&&welcome->current_frame()==0,"Fresh career welcome ran into sample milestone frame");
+    screen.update(2.0);
+    require(welcome->current_frame()==0,"Welcome must remain on its authored stop frame");
     const auto& ev = screen.events();
     auto has = [&](const std::string& e) { return std::find(ev.begin(), ev.end(), e) != ev.end(); };
     if (!has("Game.OnScreenIntroComplete")) {

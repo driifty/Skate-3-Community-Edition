@@ -53,7 +53,8 @@ void ChallengeMapScreen::open() {
     if (screen_) return;
     events_.push_back("ScreenManager.OpenScreen map/challengemap.swf");
     closing_ = destroy_pending_ = intro_complete_ = legend_ = details_ = false;
-    model_.teleport_request.clear();
+    provider_ready_=false;parent_listings_.clear();
+    model_.teleport_request.clear();model_.signup_request=false;
     clock_ = 0.0;
     images_.clear();
     next_image_index_ = 0;
@@ -66,6 +67,12 @@ void ChallengeMapScreen::open() {
     if(!screen_class_.is_undefined())screen_->call_method(screen_class_,"OnLoaded",{});
     if(auto* clip=screen_clip_.clip())clip->goto_label("intro",true);
     screen_->flush_actions();
+    initialize_listing();
+}
+void ChallengeMapScreen::initialize_listing(){
+    set_screen_state(model_.selected>=0&&static_cast<std::size_t>(model_.selected)<model_.items.size()&&!model_.items[static_cast<std::size_t>(model_.selected)].helper.empty()?show_helper_text:hide_info_component);
+    for(int state:{refresh_stuff_menu,update_district_title,show_stuff_menu,load_default_map_texture,model_.sub_listing?show_stuff_title:hide_stuff_title,update_current_super_tab})set_screen_state(state);
+    provider_ready_=true;
 }
 
 void ChallengeMapScreen::close() {
@@ -89,6 +96,7 @@ bool ChallengeMapScreen::input(FeInput input) {
     auto refresh = [&] {
         // sub_826294A8 / sub_8262A250 / sub_8262D110 / sub_8262CE40, reduced to the states an
         // empty listing reaches (the per-listing branches need MapListing data).
+        set_screen_state(model_.selected>=0&&static_cast<std::size_t>(model_.selected)<model_.items.size()&&!model_.items[static_cast<std::size_t>(model_.selected)].helper.empty()?show_helper_text:hide_info_component);
         set_screen_state(refresh_stuff_menu);
         set_screen_state(show_stuff_menu);
         set_screen_state(update_current_super_tab);
@@ -99,8 +107,17 @@ bool ChallengeMapScreen::input(FeInput input) {
     switch (input) {
     case FeInput::select:
         if(legend_ || model_.selected<0 || static_cast<std::size_t>(model_.selected)>=model_.items.size())return false;
+        if(!details_&&!model_.items[static_cast<std::size_t>(model_.selected)].children.empty()){
+            const auto row=model_.items[static_cast<std::size_t>(model_.selected)];parent_listings_.push_back({model_.items,model_.selected});
+            model_.items=row.children;model_.selected=0;model_.sub_listing=true;model_.stuff_title=row.text;refresh();return false;
+        }
         if(const auto& item=model_.items[static_cast<std::size_t>(model_.selected)];item.selectable&&!item.mission_id.empty()){
-            if(details_){model_.teleport_request=item.mission_id;events_.push_back("mission teleport "+item.mission_id);}
+            if(details_){
+                if(!item.can_travel)return false;
+                int option=0;if(auto* picker=screen_->root().find("mcChallengeInfo.mMenuPicker"))option=static_cast<int>(screen_->call_method(AptValue::of(picker),"GetValue",{}).to_number());
+                model_.signup_request=item.can_sign_up&&option==1;model_.teleport_request=item.mission_id;
+                events_.push_back(std::string(model_.signup_request?"mission signup ":"mission teleport ")+item.mission_id);
+            }
             else {details_=true;set_screen_state(show_cic);set_screen_state(refresh_button_help);}
         }
         return false;
@@ -113,7 +130,7 @@ bool ChallengeMapScreen::input(FeInput input) {
         }
         sounds_.push_back(sound_hash(sound_back));
         if(details_){details_=false;refresh();return false;}
-        if (model_.sub_listing) { model_.sub_listing = false; refresh(); return false; } // sub_82CE2610 pops the listing
+        if (model_.sub_listing) { if(!parent_listings_.empty()){auto parent=std::move(parent_listings_.back());parent_listings_.pop_back();model_.items=std::move(parent.items);model_.selected=parent.selected;}model_.sub_listing=!parent_listings_.empty();refresh();return false; } // sub_82CE2610 pops the listing
         return true;                                                                     // sub_82CE1898 + FE pop
     case FeInput::legend:
         if (!legend_) { set_screen_state(show_legend); legend_ = true; sounds_.push_back(sound_hash(sound_legend)); }
@@ -127,10 +144,10 @@ bool ChallengeMapScreen::input(FeInput input) {
         const int next = model_.super_category + (input == FeInput::tab_next ? 1 : -1);
         if (next >= 0 && next < count) {
             if(!model_.listings.empty()){
-                model_.listings.at(static_cast<std::size_t>(model_.super_category)).selected=model_.selected;
+                model_.listings.at(static_cast<std::size_t>(model_.super_category)).selected=parent_listings_.empty()?model_.selected:parent_listings_.front().selected;
                 const auto& listing=model_.listings.at(static_cast<std::size_t>(next));model_.items=listing.items;model_.selected=listing.selected;
             }
-            details_=false;model_.super_category=next;refresh();
+            parent_listings_.clear();model_.sub_listing=false;details_=false;model_.super_category=next;refresh();
         }
         sounds_.push_back(sound_hash(sound_tab));
         return false;
@@ -142,6 +159,9 @@ bool ChallengeMapScreen::input(FeInput input) {
         if (key == tables_->apt_keys.end()) return false;
         const AptValue args[2] = {AptValue::of(static_cast<double>(key->second)), AptValue::of(0)};
         screen_->call_method(screen_class_, "UpdateInput", args);
+        // Same rule as when the screen opens/refreshes: the helper box exists only while the highlighted row has helper text
+        // (a category header with none keeps the box hidden instead of showing an empty one).
+        if(!details_)set_screen_state(model_.selected>=0&&static_cast<std::size_t>(model_.selected)<model_.items.size()&&!model_.items[static_cast<std::size_t>(model_.selected)].helper.empty()?show_helper_text:hide_info_component);
         return false;
     }
     default: return false;
@@ -176,9 +196,8 @@ void ChallengeMapScreen::update(double seconds) {
 }
 
 void ChallengeMapScreen::render(std::vector<render::UiVertex>& vertices, std::vector<render::UiBatch>& batches) const {
-    // Authored clips contain sample Own the Spot text before native providers
-    // have refreshed. Do not expose that authoring frame during screen entry.
-    if (screen_ && intro_complete_) screen_->render(vertices, batches);
+    // Providers initialize before intro starts; authored alpha keyframes remain visible.
+    if (screen_ && provider_ready_) screen_->render(vertices, batches);
 }
 
 std::vector<std::string> ChallengeMapScreen::take_sounds() { return std::exchange(sounds_, {}); }
@@ -220,8 +239,7 @@ AptValue ChallengeMapScreen::invoke(const AptValue& object, std::string_view met
             events_.push_back("Game.OnScreenIntroComplete");
             intro_complete_ = true;
             // FrontEndState_ChallengeMap vt[27] sub_82629870 (INFERRED: the intro-complete handler).
-            for (int state : {refresh_stuff_menu, update_district_title, show_stuff_menu, load_default_map_texture, hide_stuff_title, update_current_super_tab})
-                set_screen_state(state);
+            if(!provider_ready_)initialize_listing();
             return {};
         }
         if (method == "OutroComplete") { events_.push_back("Game.OnScreenOutroComplete"); destroy_pending_ = true; return {}; }
@@ -236,7 +254,7 @@ AptValue ChallengeMapScreen::invoke(const AptValue& object, std::string_view met
         if(method=="GetDescription")return model_.selected>=0&&static_cast<std::size_t>(model_.selected)<model_.items.size()?AptValue::of(utf8(model_.items[static_cast<std::size_t>(model_.selected)].description)):AptValue::of("");
     }
     if(path=="_global.Mission"){
-        if(method=="IsObjectivesEnabled")return AptValue::of(true);
+        if(method=="IsObjectivesEnabled")return AptValue::of(model_.selected>=0&&static_cast<std::size_t>(model_.selected)<model_.items.size()&&!model_.items[static_cast<std::size_t>(model_.selected)].objectives.empty());
         if(method=="AreRewardsShownForChallenge"||method=="IsChallengeKillable"||method=="IsChallengeOwned"||method=="IsChallengeKilled"||method=="ShowCareerTeammates")return AptValue::of(false);
     }
     if (path == "_global.Game") return game(method, args);
@@ -261,12 +279,16 @@ AptValue ChallengeMapScreen::fe_challenge_map(std::string_view method, std::span
         const int index=static_cast<int>(arg(0).to_number());
         return AptValue::of(selected_item&&!arg(1).to_boolean()&&index>=0&&static_cast<std::size_t>(index)<selected_item->objectives.size()?utf8(selected_item->objectives[static_cast<std::size_t>(index)]):std::string{});
     }
-    if(method=="GetChallengeComponentNumOptions")return AptValue::of(selected_item&&!selected_item->mission_id.empty()?1:0);
-    if(method=="GetChallengeComponentOption")return AptValue::of("ID_COMMON_TELEPORT");
+    if(method=="GetChallengeComponentNumOptions")return AptValue::of(selected_item&&selected_item->can_travel&&!selected_item->mission_id.empty()?(selected_item->can_sign_up?2:1):0);
+    if(method=="GetChallengeComponentOption")return AptValue::of(arg(0).to_number()==1?"ID_COMMON_SIGNUP":"ID_COMMON_TELEPORT");
     if (method == "GetStuffMenuItems") { // sub_8262E040
         std::vector<AptValue> text, header, icon, second;
         for (const auto& item : m.items) {
-            text.push_back(AptValue::of(utf8(item.text)));
+            auto label=item.text;
+            if(!item.children.empty()){
+                if(movie_->localization)if(auto translated=movie_->localization->find(utf8(label)))label=*translated;
+                text.push_back(AptValue::of(utf8(label)+" ("+std::to_string(item.children.size())+")"));
+            }else text.push_back(AptValue::of(utf8(label)));
             header.push_back(AptValue::of(item.header));
             icon.push_back(AptValue::of(item.icon));
             second.push_back(AptValue::of(item.second_icon));
@@ -289,7 +311,7 @@ AptValue ChallengeMapScreen::fe_challenge_map(std::string_view method, std::span
     if (method == "GetCursorCoordinates") // sub_8262E6A8: truncated to int
         return array({AptValue::of(static_cast<double>(static_cast<int>(m.cursor[0]))), AptValue::of(static_cast<double>(static_cast<int>(m.cursor[1])))});
     if (method == "IsSelectAvailable") // sub_8262E778
-        return AptValue::of(m.selected < 0 || static_cast<std::size_t>(m.selected) >= count || m.items[static_cast<std::size_t>(m.selected)].selectable);
+        return AptValue::of(selected_item&&selected_item->selectable&&(!details_||selected_item->can_travel));
     if (method == "GetMapHelperInfoString") { // sub_8262EC30
         if (m.selected >= 0 && static_cast<std::size_t>(m.selected) < count && !m.items[static_cast<std::size_t>(m.selected)].helper.empty())
             return AptValue::of(utf8(m.items[static_cast<std::size_t>(m.selected)].helper));

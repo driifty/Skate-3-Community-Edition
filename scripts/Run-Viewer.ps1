@@ -55,8 +55,6 @@ if($MissionInspect){
     if(-not $MissionBundle){$MissionBundle=Join-Path $projectRoot 'private/missions/University.s3mission'}
     if(-not(Test-Path -LiteralPath $MissionBundle -PathType Leaf)){throw 'Mission bundle missing. See missions/README.md.'}
     $viewerArgs+=@('--mission-inspect',$MissionInspect,'--mission-bundle',$MissionBundle)
-    $missionJoystick=Join-Path $projectRoot 'private/joystick'
-    if(Test-Path -LiteralPath $missionJoystick -PathType Container){$viewerArgs+=@('--joystick',$missionJoystick)}
 }
 
 # Uncapped render rate in every mode; the deck physics stays fixed-step.

@@ -5,7 +5,7 @@
 using namespace skate3::missions;
 void check(bool result,const char* message){if(!result)throw std::runtime_error(message);}
 int main(){try{
-    Catalog catalog;catalog.district="test";Mission a;a.id="a";a.signup_half_extent=3;a.start=std::array<float,16>{};a.start->at(12)=10;a.owned_objectives={0};a.objectives.push_back({"a","a","","return false",""});
+    Catalog catalog;catalog.district="test";Mission a;a.id="a";a.district="test";a.signup_half_extent=3;a.start=std::array<float,16>{};a.start->at(12)=10;a.owned_objectives={0};a.objectives.push_back({"a","a","","return false",""});
     Mission b=a;b.id="b";b.start->at(12)=12;Mission missing=a;missing.id="unsupported";missing.owned_objectives.clear();
     catalog.missions={a,b,missing};EntryController entries(catalog);
     entries.update({0,0,0});check(!entries.open(),"signup outside entry box");

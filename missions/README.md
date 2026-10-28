@@ -66,7 +66,7 @@ Synthetic traces validate the evaluator and must never be called native captures
 
 ## Runtime boundary
 
-`Catalog` loads a bounded S3MIS002 bundle (also reads legacy S3MIS001) generated from the existing private
+`Catalog` loads a bounded S3MIS007 bundle (also reads legacy S3MIS001–006) generated from the existing private
 catalog. Each mission retains authored strings, start matrix, volumes, objective
 source and initial Owned group references. Templates/debug/online/freeskate
 locations remain explicit data; record count is not a playable mission count.
@@ -95,3 +95,9 @@ A true predicate result is exposed as an observation. It does not itself mark
 the objective/mission complete or grant progression. The packet's initial Owned
 references are retained for future scheduling; the current probe evaluates each
 predicate independently, without claiming native phase/order.
+
+Current opening-career gating, supported completion actions and remaining runtime boundaries are documented in [CHALLENGE_TYPES_AND_PROGRESSION.md](../research/CHALLENGE_TYPES_AND_PROGRESSION.md). The normal viewer starts with original starting-state activations; loading a mission definition does not unlock it.
+
+## Mission bundle format S3MIS008 (Locations tab)
+
+`prepare_district.py` writes S3MIS008. After the v7 fields it stores the Locations tab districts in the original listing order (`progression_locations_*` map listings): per district a world name, localized title, localized helper text (the description box under the list) and its `fe_locations` destinations with locator transforms. `Catalog::map_districts` exposes them; `MissionHost::populate_map` builds the tab. Only the active district's destinations are travelable for now. skate.Park (world records, unlock-gated) and DLC districts are not packed. Re-run `python -B tools/mission_data/prepare_district.py` after any packer change and rebuild.

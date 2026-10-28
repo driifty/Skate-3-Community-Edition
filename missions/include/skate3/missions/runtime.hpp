@@ -23,6 +23,8 @@ struct Volume {
 struct Objective { std::string id, name, label_hint, source, source_record; };
 struct Mission {
     std::string id, title, description, family, district;
+    std::uint32_t challenge_type=0xffffffffu;
+    std::vector<std::string> map_tags;
     struct SpotRequirements { float own{},kill{}; };
     std::optional<SpotRequirements> spot;
     float signup_half_extent{}; // Original global field8022BA64CB8E431D (native bbox generation).
@@ -31,12 +33,40 @@ struct Mission {
     std::vector<Objective> objectives;
     std::vector<std::uint32_t> owned_objectives;
 };
+struct MapFilter { std::string id,label,helper,source; };
+struct MapLocation { std::string id,title,description,locator; std::array<float,16> transform{}; };
+struct MapDistrict { std::string world,title,helper; std::vector<MapLocation> locations; };
+struct ProgressionOperation { std::string method,target; };
+struct CompletionAction {
+    std::string id,mission,source;
+    std::vector<ProgressionOperation> operations;
+};
 class Catalog {
 public:
     static Catalog read(const std::filesystem::path&);
     const Mission* find(std::string_view id) const;
     std::string district;
     std::vector<Mission> missions;
+    std::vector<MapLocation> locations;
+    std::vector<MapFilter> map_filters;
+    std::string location_category_title;
+    std::vector<MapDistrict> map_districts; // v8: Locations tab districts in the retail listing order
+    std::vector<ProgressionOperation> career_start;
+    std::vector<CompletionAction> completion_actions;
+};
+// Original startup calls and the supported single-completion Observatory actions.
+// Only an authoritative completion event may advance this state; signup and
+// objective-probe booleans are deliberately not completion events.
+class CareerProgression {
+public:
+    explicit CareerProgression(const Catalog&);
+    bool available(std::string_view) const;
+    bool completed(std::string_view) const;
+    bool complete(std::string_view);
+private:
+    const Catalog& catalog_;
+    std::set<std::string> available_,completed_,actions_,fired_;
+    void apply(const std::vector<ProgressionOperation>&);
 };
 // Missing telemetry is an explicit gap, not false/success. Producers must supply
 // semantic gameplay events, not infer scores/trick groups from controller buttons.
@@ -50,6 +80,7 @@ struct PredicateResult {
     std::optional<bool> value;
     std::string error;
 };
+PredicateResult evaluate_map_filter(const Mission&,const MapFilter&);
 class ObjectiveRuntime {
 public:
     explicit ObjectiveRuntime(const Mission&);

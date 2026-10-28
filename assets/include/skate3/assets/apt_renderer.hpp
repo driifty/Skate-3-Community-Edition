@@ -4,6 +4,7 @@
 #include "skate3/assets/apt_localization.hpp"
 #include "skate3/render/ui.hpp"
 #include <array>
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -17,7 +18,8 @@
 namespace skate3::assets {
 
 struct AptTextureBinding { std::uint32_t slot{}, width{}, height{}; };
-struct AptFontBinding { AptBitmapFont metrics; AptTextureBinding atlas; };
+struct AptFontLayout { float scale_x{},scale_y{},offset_x{},offset_y{}; };
+struct AptFontBinding { AptBitmapFont metrics; AptTextureBinding atlas; std::optional<AptFontLayout> native_layout; };
 
 // SkateAptString TU3 82CA14D0: up to sixteen <B:name> insertions.
 // Private markers are layout-only; the ActionScript text remains untouched.
@@ -38,6 +40,8 @@ struct AptMovieContext {
     std::string fallback_font;                    // used for families without a bmpFont
     std::map<std::uint32_t, AptImportedCharacter> imports;
     const AptLocalization* localization{};
+    // Optional owner for movies that outlive their frontend host during district loading.
+    std::shared_ptr<const AptLocalization> localization_owner;
     // Export name of a character (registerClass binds AS2 classes to these), or empty.
     std::string_view export_name(std::uint32_t character_id) const;
 };
@@ -161,12 +165,17 @@ public:
     void set_text(std::u16string);
     void set_text(std::string_view ascii);
     void set_text_colour(std::uint32_t rgb);
-    void set_auto_size_left(bool v) { auto_size_left_ = v; }
-    bool auto_size_left() const { return auto_size_left_; }
+    // AS2 TextField autoSize: preserve the selected horizontal anchor as text changes.
+    void set_auto_size(std::string_view mode);
+    std::string_view auto_size()const{return auto_size_;}
+    void set_auto_size_left(bool v) { set_auto_size(v?"left":"none"); }
+    bool auto_size_left() const { return auto_size_=="left"; }
     float text_width() const; // laid-out width of the current text, without gutters
     float text_height() const; // TextField.textHeight
     std::vector<std::u16string> text_lines() const; // shared measured/rendered wrapping
     unsigned text_max_scroll() const;
+    unsigned text_scroll() const { return (std::min)(text_scroll_,text_max_scroll()); }
+    void set_text_scroll(unsigned value) { text_scroll_=(std::max)(1u,(std::min)(value,text_max_scroll())); }
     // TextField.setTextFormat: font family, size (pixels) and colour overrides.
     void set_text_format(std::optional<std::string> family, std::optional<float> size, std::optional<std::uint32_t> rgb);
     void set_name(std::string name) { name_ = std::move(name); }
@@ -185,7 +194,7 @@ private:
     struct Bounds { float x0, y0, x1, y1; bool empty = true; void add(float x, float y); };
     Bounds local_bounds() const;
     const AptFontBinding* font() const;
-    float text_scale() const;
+    float text_scale(bool vertical=false) const;
 
     AptPlayer* player_{};
     const AptMovieContext* movie_{};
@@ -203,10 +212,13 @@ private:
     bool playing_ = true;
     std::map<std::int32_t, std::unique_ptr<AptInstance>> children_;
     std::u16string text_;
+    bool literal_blank_line_ = false;
+    unsigned text_scroll_ = 1;
     std::optional<std::uint32_t> text_colour_;
     std::optional<std::string> font_family_;
     std::optional<float> font_size_;
-    bool auto_size_left_ = false;
+    std::string auto_size_="none";
+    void resize_text_anchor(float previous_width);
 };
 
 class AptScript;

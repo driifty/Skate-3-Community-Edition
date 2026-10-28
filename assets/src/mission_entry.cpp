@@ -48,7 +48,8 @@ struct MissionEntryScreen::Movie : AptHost {
         if(method=="GetSignUpTitle"||method=="SignUp_GetChallengeTitle"||method=="SignUpHUD_GetChallengeName")return AptValue::of(model.title);
         if(method=="GetSignUpDescription")return AptValue::of(model.description);
         if(method=="CanSignUpToChallenge")return AptValue::of(model.can_accept);
-        if(method=="IsDescriptionEnabled"||method=="IsObjectivesEnabled")return AptValue::of(true);
+        if(method=="IsDescriptionEnabled")return AptValue::of(true);
+        if(method=="IsObjectivesEnabled")return AptValue::of(!model.objectives.empty());
         if(method=="SignUp_GetNumObjectives")return AptValue::of(static_cast<double>(model.objectives.size()));
         if(method=="SignUp_GetObjectiveTitle"){
             const auto index=static_cast<int>(arg(0).to_number());
@@ -70,6 +71,7 @@ struct MissionEntryScreen::Movie : AptHost {
         // The movie's reward sample text is not live career data. Keep this
         // optional authored section disabled until the reward provider exists.
         if(!is_overlay){
+            if(model.objectives.empty())if(auto* objectives=player->root().find("mContent.mChallengeInfo.mObjectives"))objectives->set_visible(false);
             // Original challenge_info has both standalone and per-objective
             // reward displays. Keep their labels/icons/sample amounts together.
             for(const char* path:{"mContent.mChallengeInfo.mBoards","mContent.mChallengeInfo.mOnlineBonus"})
@@ -85,6 +87,7 @@ MissionEntryScreen::MissionEntryScreen(std::shared_ptr<const AptMovieContext> ov
 }
 MissionEntryScreen::~MissionEntryScreen()=default;
 AptPlayer* MissionEntryScreen::poster_player() const{return poster_->player.get();}
+AptPlayer* MissionEntryScreen::overlay_player() const{return overlay_->player.get();}
 void MissionEntryScreen::update(double seconds){
     const auto view=model_.view;
     if(view==MissionEntryModel::View::confirmation&&previous_!=view)poster_->restart();

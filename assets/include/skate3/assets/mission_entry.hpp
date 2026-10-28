@@ -20,6 +20,7 @@ public:
     std::vector<std::string> warnings()const;
     std::vector<std::u16string> visible_texts()const;
     AptPlayer* poster_player() const;
+    AptPlayer* overlay_player() const;
 private:
     struct Movie;
     std::unique_ptr<Movie> overlay_,poster_;

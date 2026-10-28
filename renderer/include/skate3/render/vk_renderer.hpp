@@ -7,6 +7,7 @@
 #include "skate3/render/ui.hpp"
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -126,12 +127,14 @@ public:
     VulkanRenderer(const VulkanRenderer&) = delete;
     VulkanRenderer& operator=(const VulkanRenderer&) = delete;
 
-    void upload_collision(std::span<const CollisionVertex>);
+    void upload_collision(std::span<const CollisionVertex>, const std::function<void()>& progress = {});
     void upload_lines(std::span<const LineVertex>);
     // Uploads visual map geometry, materials and RGBA8 mip-0 textures; mips are
     // generated on the GPU with a box filter (approximation: original mips are
     // not in the .skate intermediate). Texture ids are one-based; slot 0 = white.
-    VisualMapStats upload_visual_map(const VisualMapData&, std::span<const assets::SkateTexture>);
+    // Progress runs on the render thread between completed transfer batches.
+    // It may present UI-only frames; it must not start another scene upload.
+    VisualMapStats upload_visual_map(const VisualMapData&, std::span<const assets::SkateTexture>, const std::function<void()>& progress = {});
     // The retail deck occlusion sprite (globaltextures.rx2 board_occlusion.Texture).
     // Until set, a white texture is bound (no occlusion).
     void set_board_occlusion_texture(const assets::SkateTexture&);

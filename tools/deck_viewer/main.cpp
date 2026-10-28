@@ -16,6 +16,7 @@
 #include "host_controls.hpp"
 #include "presentation_pose.hpp"
 #include "graph_skater.hpp"
+#include "trick_feed.hpp"
 #include "script_input.hpp"
 #include "skeleton_root.hpp"
 #include "board_animation.hpp"
@@ -39,6 +40,10 @@
 #include <algorithm>
 #include <bit>
 #include <chrono>
+#include <future>
+#include <thread>
+#include <chrono>
+#include <cstdio>
 #include <cstdio>
 #include <exception>
 #include <iostream>
@@ -138,7 +143,8 @@ void target_static_skater(DeckLab& lab) {
 #endif
 } // namespace
 
-int main(int argc, char** argv) {
+struct MapTravelRequest { std::string id,district; std::filesystem::path map; bool signup=false; };
+int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,const std::optional<MapTravelRequest>& arrival,std::shared_ptr<void>& carried_window,std::shared_ptr<void>& carried_renderer,std::unique_ptr<viewer::host::PauseMenuHost>& carried_loader) {
     try {
         if (argc < 3) {
             std::cerr << "Usage: skate3_deck_viewer PROFILE.s3deck MAP(.skate|.s3collision) [--physical-skater] [--no-vsync] [--msaa 1|2|4|8] [--no-aa] [--no-menu] [--menu-open 0|1] [--frames N] [--screenshot PNG]\n"
@@ -149,6 +155,10 @@ int main(int argc, char** argv) {
         viewer::DebugViewerOptions options;
         options.msaa_samples = 4; // light scene anti-aliasing; --no-aa or --msaa 1 turns it off
         options.map = argv[2];
+        // Sun, fog, colour grade and lighting come from the district's render_locations collection (university, downtown, industrial, skateschool);
+        // an explicit --render-location below still wins. Unknown names keep the University defaults.
+        { std::string district=options.map.stem().string();for(auto& c:district)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+          if(district=="university"||district=="downtown"||district=="industrial"||district=="skateschool")options.shadow_location=district; }
         options.board_body_id=profile.board?7u:1u;
         // This host publishes board parts only. Body2 is a wheel, not a
         // skater; bind Low follow to the deck's +Z riding direction.
@@ -304,29 +314,75 @@ int main(int argc, char** argv) {
         mission_entries_enabled=mission_entries_enabled||std::filesystem::exists(viewer::host::resolve_demo_asset(mission_bundle));
 #endif
         menu_options.mission_entries=mission_entries_enabled;
+        // Loading presentation. A placeholder viewer owns the window and animates the original loading screen (screens/main/tiploader) while this
+        // district loads: on a reload the previous district's menu keeps the loading screen alive; on first launch the freshly loaded menu does.
+        std::unique_ptr<viewer::host::PauseMenuHost> previous_menu=std::move(carried_loader);
+        std::unique_ptr<viewer::DebugViewer> preloader;
+        viewer::host::PauseMenuHost* loading_host=previous_menu.get();
+        const auto start_preloader=[&]{
+            if(!loading_host||!loading_host->has_loading_screen())return;
+            viewer::DebugViewerOptions placeholder;placeholder.width=options.width;placeholder.height=options.height;placeholder.vsync=options.vsync;
+            placeholder.resolution=options.resolution;placeholder.validation=options.validation;placeholder.msaa_samples=options.msaa_samples;placeholder.print_controls=false;placeholder.title=options.title;
+            placeholder.placeholder_world=true;placeholder.reuse_window=std::move(carried_window);
+            const bool retained=static_cast<bool>(carried_renderer);placeholder.reuse_renderer=std::move(carried_renderer);
+            preloader=std::make_unique<viewer::DebugViewer>(placeholder);
+            if(!retained)loading_host->upload(*preloader);loading_host->begin_loading();
+        };
         if(menu_enabled||mission_entries_enabled) {
-            try { menu=viewer::host::PauseMenuHost::load(menu_options); }
-            catch(const std::exception& e) { std::cerr<<"Pause menu unavailable: "<<e.what()<<'\n'; }
+            if(previous_menu) { // district reload: load the new menu on a worker thread while the loading screen animates
+                start_preloader();
+                auto pending=std::async(std::launch::async,[&]{return viewer::host::PauseMenuHost::load(menu_options);});
+                try {
+                    while(pending.wait_for(std::chrono::milliseconds(0))!=std::future_status::ready){if(preloader)loading_host->tick_loading(*preloader);else std::this_thread::sleep_for(std::chrono::milliseconds(5));}
+                    menu=pending.get();
+                } catch(const std::exception& e) { std::cerr<<"Pause menu unavailable: "<<e.what()<<'\n'; }
+            } else {
+                try { menu=viewer::host::PauseMenuHost::load(menu_options); }
+                catch(const std::exception& e) { std::cerr<<"Pause menu unavailable: "<<e.what()<<'\n'; }
+                loading_host=menu.get();start_preloader(); // first launch
+            }
             if(!menu) std::cout<<"Pause menu disabled: work/retail-ui not found\n";
             else if(open_menu&&menu_enabled) menu->toggle();
         }
 #if defined(SKATE3_HAS_MISSIONS)
         if(mission_entries_enabled&&!menu)throw std::runtime_error("Mission entry presentation needs the original frontend resources under work/retail-ui");
         std::unique_ptr<viewer::host::MissionHost> mission_host;
-        if(mission_entries_enabled)mission_host=std::make_unique<viewer::host::MissionHost>(viewer::host::resolve_demo_asset(mission_bundle),mission_inspect);
+        if(mission_entries_enabled)mission_host=std::make_unique<viewer::host::MissionHost>(viewer::host::resolve_demo_asset(mission_bundle),mission_inspect,"DIST_"+options.map.stem().string());
 #else
         if(!mission_inspect.empty())throw std::runtime_error("--mission-inspect needs SKATE3_BUILD_MISSIONS=ON");
 #endif
 #if defined(SKATE3_HAS_MISSIONS)
         if(mission_host&&menu)mission_host->populate_map(menu->mission_map_model());
 #endif
+        const bool showed_loading=static_cast<bool>(preloader);
+        options.reuse_renderer=std::move(carried_renderer);
+        options.reuse_window=std::move(carried_window); // without a loading screen, a district reload still keeps the previous viewer's window
+        if(preloader){
+            options.loading_tick=[&]{if(preloader&&!loading_host->tick_loading(*preloader))throw std::runtime_error("Window closed while loading");};
+            options.before_renderer=[&]()->viewer::DebugViewerOptions::Presentation{if(!preloader)return {};return {preloader->share_window(),preloader->share_renderer()};};
+        }
         viewer::DebugViewer viewer(options);
-        if(menu) menu->upload(viewer);
+        if(menu){
+            const bool same=preloader&&loading_host&&menu->same_ui_textures(*loading_host);
+            if(!same)menu->upload(viewer);
+            if(preloader&&loading_host!=menu.get()){
+                if(same)menu->adopt_loading(*loading_host);else menu->begin_loading();
+                loading_host=menu.get();
+            }
+        }
+        previous_menu.reset();
+        const auto loading_work=[&](auto&& work)->decltype(work()){
+            if(!preloader)return work();
+            auto pending=std::async(std::launch::async,std::forward<decltype(work)>(work));
+            while(pending.wait_for(std::chrono::milliseconds(0))!=std::future_status::ready)options.loading_tick();
+            return pending.get();
+        };
+        if(options.loading_tick)options.loading_tick();
         bool menu_overlays_hidden=false;
         const CollisionWorld& world = viewer.collision();
         Vec3 spawn = world.asset().spawn;
 #if defined(SKATE3_HAS_MISSIONS)
-        if(mission_host&&!mission_inspect.empty()&&mission_host->definition().start){const auto& s=*mission_host->definition().start;spawn={s[12],s[13],s[14]};}
+        if(mission_host&&!mission_inspect.empty()){const auto destination=mission_inspect.starts_with("fe:")?mission_inspect:mission_host->definition().id;const auto p=mission_host->teleport_to(destination);spawn={p[0],p[1],p[2]};}
 #endif
         DeckLab lab(profile);
         std::vector<unsigned> character_part;std::array<Mat4,24> character_bind_inverse{};
@@ -337,6 +393,9 @@ int main(int argc, char** argv) {
 #endif
         };
         drop();
+#if defined(SKATE3_HAS_MISSIONS)
+        if(arrival&&arrival->signup&&mission_host)mission_host->map_signup(arrival->id);
+#endif
 #if defined(SKATE3_HAS_SKATER_DRIVES)
         if(physical_skater){
             auto data=SkaterProfile::read(skater_profile);auto rig=SkaterRigPose::read(skater_rig);auto top=SkaterJointTopology::read(skater_parents,data);
@@ -362,6 +421,9 @@ int main(int argc, char** argv) {
         // ---- Graph-driven skater (replaces the old HOST clip sequencer) ----
         // Without its stock inputs the viewer keeps the static bind pose.
         std::unique_ptr<gs::GraphSkater> graph;
+        gs::TrickFeed trick_feed;assets::TrickDisplayInput hud_input;
+        if(std::filesystem::exists("private/hud-data/tricks.csv")&&trick_feed.load("private/hud-data/tricks.csv"))std::cout<<"TRICK_DISPLAY fed by the graph skater's ScoringTrick names (provisional sequence/timer/multiplier; see tools/deck_viewer/trick_feed.hpp)
+";
         if(graph_enabled){
             std::string why;
             const bool attached=
@@ -382,7 +444,7 @@ int main(int argc, char** argv) {
             std::filesystem::path db=anim_db?*anim_db:options.game_big_dir?*options.game_big_dir/"db.big":std::filesystem::path("private/game-data/big/db.big");
             if(!anim_db&&!std::filesystem::exists(db)&&std::filesystem::exists("private/game-data/big/db.big"))db="private/game-data/big/db.big";
             if(!part_profile)why="no skater profile for the physical-part mapping ("+skater_profile.string()+")";
-            else graph=gs::GraphSkater::load({anim_assets,db},*part_profile,profile,why);
+            else graph=loading_work([&]{return gs::GraphSkater::load({anim_assets,db},*part_profile,profile,why);});
             if(graph)std::cout<<"GRAPH_SKATER stock ActionGraph + MotionGraph drive the "<<(attached?"physical skater":"board hook/jump (no physical skater attached)")
                              <<" (assets "<<anim_assets.string()<<", "<<db.string()<<"); observations: tools/deck_viewer/README.md\n"
                              <<"GRAPH_SKATER game configuration: Tu3Generated controllers, VBR block-boundary keys, deferred ACS command encoding"
@@ -922,6 +984,12 @@ int main(int argc, char** argv) {
                 out=graph->tick(lab,phase,tick_pads,tick_device,suggested,game_owner?&publication:nullptr,
                                 game_owner&&known_air_call_pending?&known_air_call:nullptr);
                 known_air_call_pending=false;
+                if(trick_feed.loaded()&&menu&&menu->trick_display_screen()){
+                    assets::TrickDisplayEvents events{};
+                    if(trick_feed.tick(out,1.0/60.0,hud_input,events)){menu->trick_display_screen()->publish(hud_input,events);}
+                    if(!trick_feed.last_log().empty())std::cout<<trick_feed.last_log()<<'
+';
+                }
             }
             catch(const std::exception& e){
                 ++graph_errors;std::cout<<"GRAPH_SKATER diagnostics at tick "<<lab.ticks()<<":\n"<<e.what()<<"\nGRAPH_SKATER stopped: static bind pose from now on\n";
@@ -1197,9 +1265,18 @@ int main(int argc, char** argv) {
         double accumulator = 0.0;
         const double step = lab.timestep();
         auto previous = std::chrono::steady_clock::now();
+        if(preloader){loading_host->report_loading();preloader.reset();loading_host=nullptr;}
+        if(showed_loading&&menu&&menu->has_loading_screen()){menu->begin_loading_outro();menu->frame(viewer,0,0.0);}
+        unsigned transition_frames=0;double transition_max_ms=0.;
         while (viewer.frame()) {
             const auto now = std::chrono::steady_clock::now();
-            const double frame_seconds = std::min(std::chrono::duration<double>(now - previous).count(), 0.25);
+            const double raw_frame_seconds=std::chrono::duration<double>(now-previous).count();
+            if(showed_loading&&transition_frames<60){
+                ++transition_frames;transition_max_ms=(std::max)(transition_max_ms,raw_frame_seconds*1000.);
+                if(raw_frame_seconds>.025)std::cout<<"LOADING arrival frame="<<transition_frames<<" gap_ms="<<raw_frame_seconds*1000.<<'\n';
+                if(transition_frames==60)std::cout<<"LOADING arrival max_gap_ms="<<transition_max_ms<<'\n';
+            }
+            const double frame_seconds = std::min(raw_frame_seconds, 0.25);
             accumulator += frame_seconds;
             previous = now;
             XINPUT_STATE pad_state{};
@@ -1268,8 +1345,18 @@ int main(int argc, char** argv) {
 #if defined(SKATE3_HAS_MISSIONS)
                 if(mission_host&&!menu->mission_map_model().teleport_request.empty()){
                     const auto request=std::exchange(menu->mission_map_model().teleport_request,{});
+                    const auto district=mission_host->destination_district(request);
+                    if(district!=mission_host->active_district()){
+                        const auto map=viewer::host::MissionHost::district_map(district);
+                        if(map.empty()||!std::filesystem::exists(map))throw std::runtime_error("District renderer package unavailable: "+district);
+                        carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();
+                        next_map=MapTravelRequest{request,district,map,std::exchange(menu->mission_map_model().signup_request,false)};
+                        carried_loader=std::move(menu); // keeps the loading screen alive for the next district's load
+                        std::cout<<"MISSION_MAP loading "<<district<<" destination="<<request<<'\n';break;
+                    }
                     const auto p=mission_host->teleport_to(request);spawn={p[0],p[1],p[2]};
                     lab.restore_linear_drag();drop();air=Air::ground;if(graph)graph->reset_host_trackers();accumulator=0;camera_force_reset=true;menu->toggle();
+                    if(std::exchange(menu->mission_map_model().signup_request,false))mission_host->map_signup(request);
                 }
 #endif
                 // Start belongs to the menu; while it is (or just was) open the pad drives the FE only.
@@ -1392,5 +1479,18 @@ int main(int argc, char** argv) {
     } catch (const std::exception& e) {
         std::cerr << "ERROR: " << e.what() << '\n';
         return 1;
+    }
+}
+
+int main(int argc,char** argv){
+    std::vector<std::string> arguments(argv,argv+argc);std::optional<MapTravelRequest> arrival;std::shared_ptr<void> carried_window,carried_renderer;std::unique_ptr<viewer::host::PauseMenuHost> carried_loader;
+    for(;;){std::vector<char*> raw;for(auto& arg:arguments)raw.push_back(arg.data());std::optional<MapTravelRequest> next;
+        const int result=run_viewer(static_cast<int>(raw.size()),raw.data(),next,arrival,carried_window,carried_renderer,carried_loader);
+        if(result||!next)return result;
+        arrival=std::move(next);if(arguments.size()<3)return 1;arguments[2]=arrival->map.string();
+        for(std::size_t i=3;i<arguments.size();){if(arguments[i]=="--mission-entry-input"||arguments[i]=="--mission-inspect"||arguments[i]=="--menu-open"){
+            const auto last=std::min(i+2,arguments.size());arguments.erase(arguments.begin()+i,arguments.begin()+last);
+        }else ++i;}
+        arguments.insert(arguments.end(),{"--mission-inspect",arrival->id,"--menu-open","0"});
     }
 }

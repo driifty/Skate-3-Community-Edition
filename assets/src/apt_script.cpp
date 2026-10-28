@@ -454,9 +454,9 @@ AptValue AptScript::clip_property(AptInstance& i, const std::string& name, bool&
             if (name == "text" || name == "htmlText") return AptValue::of(utf8(i.text()));
             if (name == "textWidth") return AptValue::of(static_cast<double>(i.text_width()));
             if (name == "textHeight") return AptValue::of(static_cast<double>(i.text_height()));
-            if (name == "autoSize") return AptValue::of(i.auto_size_left() ? std::string("left") : std::string("none"));
+            if (name == "autoSize") return AptValue::of(std::string(i.auto_size()));
             if (name == "maxscroll") return AptValue::of(static_cast<double>(i.text_max_scroll()));
-            if (name == "scroll") return AptValue::of(1.0);
+            if (name == "scroll") return AptValue::of(static_cast<double>(i.text_scroll()));
         }
         found = false;
         return {};
@@ -496,9 +496,9 @@ bool AptScript::set_clip_property(AptInstance& i, const std::string& name, const
             return true;
         }
         if (name == "textColor") { i.set_text_colour(static_cast<std::uint32_t>(value.to_number())); return true; }
+        if (name == "scroll") { const auto n=value.to_number();if(std::isfinite(n))i.set_text_scroll(static_cast<unsigned>(std::clamp(n,1.0,static_cast<double>(i.text_max_scroll()))));return true; }
         if (name == "autoSize") {
-            const bool left = value.kind == AptValue::Kind::boolean ? value.boolean : value.to_string() == "left";
-            i.set_auto_size_left(left);
+            i.set_auto_size(value.kind==AptValue::Kind::boolean?(value.boolean?"left":"none"):value.to_string());
             return true;
         }
         return false;
