@@ -38,6 +38,11 @@ game.
 - **Grinds.** Ollie onto a ledge or rail: 50-50, 5-0, boardslide,
   tipslide and the rest come from the game's grind manager and grind
   states, with the game's grind physics; ollie out of a grind.
+- **Wipeouts.** Bad landings (too fast into the ground or stairs, the deck
+  twisted too far from the feet, landing upside down) and grind bails throw
+  the skater into the game's ragdoll: flail, brace for impact, rest and
+  recover, then the game's teleport puts them back on the board. For now the
+  teleport puts them where they bailed, not at a saved respawn point.
 - **Normal physics mode.** The viewer runs the mode TU3's reset requests
   (Normal), so ollie height depends on how hard and how long you crouch and
   flick. The pop measures the skater's height from the ground under the
@@ -104,7 +109,7 @@ forward them):
 `--host-steering` (old raw-stick steering), `--host-air-owner` (old air
 owner), `--skater-on-deck` (old skater placement), `--host-skinning` (old rigid
 skinning to the 24 physical parts), `--host-foot-ik` (no foot IK),
-`--physics-mode easy|normal|hardcore`.
+`--host-wipeout` (never bail), `--physics-mode easy|normal|hardcore`.
 
 To record a clip of a scripted line (one PNG per physics tick, 60 fps):
 
@@ -113,10 +118,14 @@ To record a clip of a scripted line (one PNG per physics tick, 60 fps):
 ```
 
 then `ffmpeg -framerate 60 -i private\videos\frames\frame_%05d.png -c:v libx264 -crf 18 -pix_fmt yuv420p private\videos\clip.mp4`.
+`tools\deck_viewer\scripts\wipeout_bad_landing.txt` records a bail down the
+stairs west of the spawn and the recovery.
 
 ## Not in this build yet
 
-- Wipeouts, getting off the board, wall rides, hand/foot plants.
+- Getting off the board, wall rides, hand/foot plants.
+- Wipeout extras: the respawn point, water, getting knocked over, running out
+  after stepping off the board.
 - Grind and ground surfaces are all treated as smooth concrete; no
   hang-ups on grind edges yet.
 - No parity check against real Xbox hardware or a running game: everything is
