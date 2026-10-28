@@ -31,6 +31,7 @@ Host wiring: `PauseFrontEnd` (assets/src/challenge_map.cpp) states `spawn_skater
 * menu_picker callbacks: it asks `_global.Game.OnMenuGetItemEnabled(menuID, index)` for every row (and calls `Game.OnMenuHilight` /
   `Game.OnMenuSelect`); without a `Game` object every row is drawn disabled (grey) and no row highlights. Button help images come from
   the host's FE image table (`image_texture`). VERIFIED by screenshot against the user's retail capture (colours, selected glow, X/A/B icons).
+* Required pose (user capture): every listed skater stands upright facing the camera, left hand holding the board upright beside him, own CAS look; the displayed skater follows the highlighted row. Pose source lead: `data/anim/SkaterPresentationDB.abin` (miscload.big, 7,312 bytes, hashed names). NOT DONE (see HANDOFF "REQUIRED POSE").
 * Scene: while open, the viewer shows the character-creator set with a fixed camera (see section 5); physics keeps running on a neutral pad.
 * NOT DONE: skater holding the board beside him (retail pose), CAS lighting, purple selected glow, header dimness, localized names,
   SkateWith/DemoPublic modes, real unlock list.
