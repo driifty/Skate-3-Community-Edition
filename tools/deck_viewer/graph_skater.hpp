@@ -44,6 +44,9 @@ struct PhysicalPublication {
     bool air_437{};                          // KnownAir valid
     std::array<float, 4> air_144{0.f, 1.f, 0.f, 0.f}; // landing normal
     std::array<float, 4> air_32{};           // KnownAir landing normal
+    // PhysicsGround Fill 82D3A388 pointer+56 byte 168 (Animation168): the manual
+    // controller's opposing-motion-without-correction byte (manual_exit). Reset false.
+    bool manual_opposition_168{};
 };
 
 // The KnownAir state's Reckoning calls of the completed physics tick, made by
@@ -137,6 +140,23 @@ struct TickOutput {
     // REF truck targets for this tick's physics (SkateboardBody 7680/7684, radians).
     std::array<float, 2> truck_targets{};
     bool doing_trick{};
+    // ---- PhysicsGround riding inputs of this tick (ground_riding.hpp, main.cpp ground update) ----
+    // ProcessAnimAttributes 82BDA0D0 scalars / flags of this tick (scalar_attributes.rs,
+    // contact_events.rs) and the graph skater's ground producers.
+    struct GroundInputs {
+        float balance_2720{}, spin_2672{}, brake_2728{}, turn_2676{}, raw_turn_2712{}, hard_turn_2716{};
+        float push_target_2608{};       // push_contact speed (strength 1), contact_events.rs
+        float board_at_y_delta_2768{};  // skeleton_motion.rs publish_adjusted_board (animation board part Z.y delta)
+        float heading_adjust_2740{};    // CalculateHeadingAdjustFactor 82DB5E10
+        float pumping_absorption_56{}, pump_acceleration{}; // Pumping +56 / +48 of this tick
+        // 2468: push_contact 27/26/25/24, brake_contact 28/30/23, ManualBrake 29, Carving 31;
+        // 2472: NoInput 23, InCoffin 0, EnteringCoffin 1; 2476: PlayerControlledPump 1, GrabWorld 22,
+        // PlayingLanding 28, coffin 30/31.
+        std::uint32_t flags_2468{}, flags_2472{}, flags_2476{};
+        bool mirrored_2476_bit2{};      // packet flag 10370 (effective animation transform 82DB4xxx)
+        float wobble_tilt{};            // tilt after SpeedWobble (diagnostic)
+        bool wobble_active{};
+    } ground;
 };
 
 class GraphSkater {
