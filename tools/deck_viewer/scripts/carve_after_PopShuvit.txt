@@ -1,0 +1,7 @@
+# Push to speed, PopShuvit, then hold the left stick left (carve direction test).
+0    hold A 90
+100  hold A 90
+200  right 0 -1 20
+220  flick PopShuvit
+300  left -1 0 40
+345  end

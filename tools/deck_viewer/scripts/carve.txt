@@ -1,0 +1,9 @@
+# Deck viewer scripted input (HOST automation, see script_input.hpp).
+# One push, then carve right and left while the board is still fast (below
+# about 4 m/s the stock ActionGraph turns a held stick into a kick turn).
+# Run after --advance-ticks 60. Ticks are fixed physics ticks.
+0    hold A 35        # one push through the graph (push_contact -> 82D948B8)
+45   left 1 0 60      # carve right (HOST truck targets + the graph's Turn intents)
+105  left -1 0 60     # carve left
+165  left 0 0 40
+205  end

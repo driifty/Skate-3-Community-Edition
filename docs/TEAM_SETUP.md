@@ -35,6 +35,15 @@ On the source machine, create a new private bundle with:
 python -B tools/private_build_bundle.py export --zip private/sharing/skate3-build-inputs.zip --map "OWNED/maps/University.skate" --game-data "OWNED/game/data" --joystick "INSTALLED/assets/private/stock/data/joystick" --exe-image "TU3/tu3-mapped.bin"
 ```
 
+Since 27 October the export also carries the graph-driven skater's inputs: the
+stock animation banks and the ActionGraph/MotionGraph stategraphs (the `anim` and
+`state` folders beside `--joystick`, about 39 MB) as private/stock/data/{anim,state},
+and the retail Low camera (private/camera.s3cam, camera-names.txt and
+stock/data/camera/1.shk, 2.shk). The joystick PATs are also copied to
+private/stock/data/joystick, where the graph skater reads them. The viewer uses
+private/stock/data when the installed recomp assets are absent. Without
+anim/state it still runs but shows the static skater pose.
+
 Existing archive outputs are refused. This is a private local package; it is not
 uploaded by the script and does not contain compiler binaries or build outputs.
 Original game data/generated game code stay ignored, rather than forcing them

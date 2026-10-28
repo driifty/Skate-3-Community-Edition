@@ -1,0 +1,5 @@
+# Push, crouch, kickflip: camera pitch/roll through the pop.
+0    hold A 90
+130  right 0 -1 20
+150  flick Kickflip
+330  end

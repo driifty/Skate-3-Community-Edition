@@ -231,6 +231,27 @@ if(SKATE3_BUILD_VIEWER)
   add_subdirectory(viewer)
 endif()
 option(SKATE3_BUILD_DECK_VIEWER "Build the physics deck-lab live viewer (needs SKATE3_BUILD_VIEWER and Vulkan SDK)" OFF)
+# Skater animation tree (stock banks, TU3 graph runtime, playback, input and
+# graph host; research/ANIMATION_GRAPH.md). Independent of skate3_core; the deck
+# viewer's graph-driven skater links skate3_anim_host. Added after the viewer so
+# the Attribulator vault reuses skate3_assets (animation/CMakeLists.txt).
+option(SKATE3_BUILD_ANIMATION "Build the skater animation modules (data;graph;playback;input;host)" ${SKATE3_BUILD_DECK_VIEWER})
+if(SKATE3_BUILD_ANIMATION)
+  # The deck viewer needs every module; normal variables override the subproject's cache defaults.
+  set(SKATE3_ANIM_MODULES "data;graph;playback;input;host")
+  # tests/rendering declares SKATE3_GAME_DATA_DIR empty for its optional asset
+  # tests; the animation tests then fall back to the sibling owned data folder.
+  set(_skate3_anim_game_data_override OFF)
+  if(NOT SKATE3_GAME_DATA_DIR AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../skate 3 data/game/data/big/db.big")
+    get_filename_component(SKATE3_GAME_DATA_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../skate 3 data/game/data" ABSOLUTE)
+    set(_skate3_anim_game_data_override ON)
+  endif()
+  add_subdirectory(animation)
+  if(_skate3_anim_game_data_override)
+    unset(SKATE3_GAME_DATA_DIR)
+  endif()
+  unset(SKATE3_ANIM_MODULES)
+endif()
 if(SKATE3_BUILD_DECK_VIEWER)
   add_subdirectory(tools/deck_viewer)
 endif()
@@ -263,7 +284,10 @@ target_link_libraries(skate3_pair_tests PRIVATE skate3_core)
 
 if(SKATE3_BUILD_PHYSICS_ATTRIB_TOOLS)
   add_subdirectory(tools/physics_attrib_dump)
-  if(TARGET skate3_core AND EXISTS "${SKATE3_JOINT_BUILD_INC}")
-    add_subdirectory(tools/listing_interpreter)
-  endif()
+endif()
+# TU3 listing interpreter (research differentials: VBR decode; with the
+# animation modules also the pose path, research/ANIMATION_GRAPH.md). Its tests
+# are data-gated on private inputs.
+if((SKATE3_BUILD_PHYSICS_ATTRIB_TOOLS OR SKATE3_BUILD_ANIMATION) AND TARGET skate3_core AND EXISTS "${SKATE3_JOINT_BUILD_INC}")
+  add_subdirectory(tools/listing_interpreter)
 endif()

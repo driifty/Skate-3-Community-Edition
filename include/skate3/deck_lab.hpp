@@ -61,6 +61,9 @@ public:
     // Explicit HOST TEST INPUT (not recovered pushing/steering): adds to the
     // body's linear velocity words before the next tick.
     void add_velocity(Vec3 delta);
+    // 82C04270 (board_animation.rs target_velocity caller): KnownAir writes the same
+    // XYZ linear velocity into every board body, leaving W and angular rates alone.
+    void set_linear_velocity(Vec3 velocity);
     float timestep()const;
 
     // --- Hook drive (82C0D330) and ollie pop (82D93618/82C04168) ---

@@ -1,0 +1,193 @@
+#pragma once
+// Graph-driven skater for the deck viewer (research/ANIMATION_GRAPH.md):
+//   controller -> animation/input (pad, Derived controller, gestures) -> AG intents
+//   -> SkaterAnimation (stock ActionGraph + MotionGraph, TU3 playback trees and
+//   transition smoothing) -> local pose -> hierarchy -> 24 physical parts.
+// It replaces the old HOST clip sequencer. Physics is READ ONLY here: every
+// observation the graphs consume is derived from the completed lab output of
+// the preceding tick, either with the reference producer formula
+// (skate-game physics/animation_phase.rs) or as a labelled HOST stand-in.
+// The per-field decisions are tabulated in tools/deck_viewer/README.md.
+#include "skate3/deck_lab.hpp"
+#include "skate3/ollie_graph.hpp"
+#include "skate3/skater_profile.hpp"
+#include "skate3/skater_spawn.hpp"
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace skate3::anim {
+class StockCollections;
+}
+
+namespace skate3::viewer::graph_skater {
+
+// Which reckoning the tick runs: ground = PhysicsGround 100 (ground reckoning,
+// heading re-derived), takeoff = GroundAnimation 103 (ground reckoning, heading
+// retained), air = PhysicsAir 200 / KnownAir 201 (air reckoning). With a
+// PhysicalPublication the published state is the game's selected id; without
+// one (--host-air-owner) it is the old HOST owner's 100 (ground, takeoff) /
+// 200 (air).
+enum class PhysicalPhase { ground, takeoff, air };
+
+// PhysOut of the completed physics tick that the graphs read (ProcessOutput
+// 82DB6EE8 reset + the selected state's FillPhysOut): State16 and the air
+// fields of PhysicsAir Fill 82D34E90 / KnownAir Fill 82D36880. Reset values
+// (82DE2F70..78): Air 184 = 0, Air 437 = false, Air 144 = world up, Air 32 = 0.
+struct PhysicalPublication {
+    std::uint32_t state_16{100};             // selected PhysicalStateId
+    float air_184{};                         // time until collision (KnownAir), 4.0 latched (PhysicsAir)
+    bool air_437{};                          // KnownAir valid
+    std::array<float, 4> air_144{0.f, 1.f, 0.f, 0.f}; // landing normal
+    std::array<float, 4> air_32{};           // KnownAir landing normal
+};
+
+// The KnownAir state's Reckoning calls of the completed physics tick, made by
+// this tick's reckoning (the viewer runs the selected state's reckoning in the
+// next graph tick): ResetBodyFlip 82D8E9E0 (KnownAir Enter / Exit), the Exit's
+// spin speed / angle clear, then Update 82D35C58's BeginBodyFlip 82D8EAB0 and
+// its UpdateAirStates 82D8DBD8 inputs (known_air.hpp ReckoningCall).
+struct KnownAirReckoning {
+    bool reset_flip{};
+    bool clear_spin{};
+    bool update{};
+    std::optional<bool> begin_flip; // side
+    std::array<float, 4> landing_normal{};
+    float alignment_weight{}, body_spin_speed{}, body_flip_speed{};
+};
+
+// One XInput slot as the native pad converter 8296D5F8 receives it.
+struct PadState {
+    std::uint16_t buttons{};
+    std::uint8_t left_trigger{}, right_trigger{};
+    std::int16_t left_x{}, left_y{}, right_x{}, right_y{};
+    bool subtype_7{}; // XInput capability SubType == 7 (device byte 13)
+};
+using Pads = std::array<std::optional<PadState>, 4>; // nullopt = failed poll
+
+struct Paths {
+    std::filesystem::path asset_root; // contains private/stock/data/{anim,state,joystick}
+    std::filesystem::path db_big;     // owned game data big/db.big (Attribulator vault)
+};
+
+struct TickOutput {
+    std::array<research::PoseWords, 24> parts{}; // mapped physical parts, animation space (S3POSE03 layout)
+    research::VectorWords com{};                 // part-weighted animation COM, animation space
+    research::JumpAttributes jump;               // ProcessAnimAttributes jump subset of this tick
+    std::vector<std::string> attribute_names;    // ordered AnimOutPhysIn attribute list (MG then tree)
+    std::vector<std::string> gestures;           // flick recognitions this tick ("name stick strength")
+    std::vector<std::string> intents;            // AG intents published this tick (name=value)
+    std::string state, tree;                     // MotionGraph current state path and current tree
+    std::uint32_t physical_state{}, filtered_category{};
+    // HOST ballistic deck time-to-land against the last grounded deck height,
+    // when valid. Published to the graphs only without a PhysicalPublication
+    // (--host-air-owner); otherwise a diagnostic next to the published Air 184.
+    std::optional<float> time_to_land;
+    // ForcePhysics request of this tick (82BB2868 Begin writes Skeleton16420;
+    // native_value 0 follow animation, 1 physics board, 2 animated board),
+    // consumed once like frame.rs `force_mode.take()`.
+    std::optional<std::uint32_t> force_mode;
+    // ProcessAnimAttributes flag subset of this tick's kind-0 attributes
+    // (extended_attributes.rs): 2472 DangerZone 0x8000, LateTrick 0x20,
+    // NoDangerZone 0x10, ChristAir 0x40; 2480 FootJump 0x2000. jump /
+    // PrepareJump are in `jump`.
+    std::uint32_t attribute_flags_2472{}, attribute_flags_2480{};
+    // scalar_attributes.rs: 2468 FrontFlip 0x80, BackFlip 0x40, Grabbing 0x20,
+    // Wants{Left,Right}AirGrab 0x10; extended_attributes.rs 2488 OneFootIntent
+    // 0x02000000 (read by KnownAir's CalculateBodyFlipSpeed).
+    std::uint32_t attribute_flags_2468{}, attribute_flags_2488{};
+    // Processed2640: -BodySpin attribute of this tick (KnownAir body spin input).
+    float body_spin_2640{};
+    std::array<float, 4> reckoning_heading{}; // ReckoningFrames heading (Reckoning1200)
+    // Processed2636: clamped stock action 65 (signed left-stick Y) of this tick.
+    float transition_action_2636{};
+    // HOST wheel normal (Ground96 -> Processed464) and the reckoning ground
+    // frame (Reckoning752) used by this tick's reckoning.
+    std::array<float, 4> wheel_normal{0.f, 1.f, 0.f, 0.f};
+    std::array<std::array<float, 4>, 4> reckoning_ground{};
+    bool body_flipping{}; // Air 441 (air reckoning flip_active)
+    // Ground propulsion 82D948B8 for the next physics tick: the reference speed
+    // change along the effective deck forward, requested by the graph's
+    // push_contact event (strength 1). The viewer applies it with lab.add_velocity.
+    std::optional<std::array<float, 3>> push_velocity;
+    float push_speed{};
+    // Diagnostics of the ported feedback producers (riding_reference.hpp).
+    std::array<float, 8> conditioned_turn{}; // PhysOutAnimation 32..60
+    float lateral_tilt{}, target_lean{}, pump_acceleration{};
+    bool bumped{};
+    std::array<float, 3> reckoning_up{}, reckoning_ground_normal{};
+    // Reckoning system frame (PhysOutSystemReckoning, columns X, Y, Z, translation):
+    // the ground reckoning's output on the ground and in the takeoff, the air
+    // reckoning's (UpdateAirStates 82D8DBD8, body spins included) in the air.
+    std::array<std::array<float, 4>, 4> reckoning_system{};
+    // Air reckoning spin pair (Reckoning 1572 / 1568, rad/s and rad): the body
+    // spin speed published to body_tilt / landing quality, and its fixed-step angle.
+    float air_spin_speed{}, air_spin_angle{};
+    // Board flipped relative to the skater (a 180 shuvit): the deck X/Z are
+    // negated for the effective transform (GetEffectiveTransform 82C01BF8).
+    bool board_flipped{};
+    // ProcessAnimAttributes steering inputs of this tick (negated Turn / HardTurn /
+    // Balance scalars, Processed2468 bit 27 push contact) for the ported steering.
+    float steering_turn{}, steering_hard_turn{}, steering_balance{};
+    bool push_contact{};
+    // REF truck targets for this tick's physics (SkateboardBody 7680/7684, radians).
+    std::array<float, 2> truck_targets{};
+    bool doing_trick{};
+};
+
+class GraphSkater {
+public:
+    // Loads the stock banks and graphs (asset_root), the db.big settings and the
+    // seven stock PAT files. Returns nullptr and sets `why` when any input is
+    // missing or fails to load; the viewer then falls back to the bind pose.
+    static std::unique_ptr<GraphSkater> load(const Paths& paths, const research::SkaterProfile& profile,
+                                             const research::DeckProfile& deck, std::string& why);
+    ~GraphSkater();
+    GraphSkater(const GraphSkater&) = delete;
+    GraphSkater& operator=(const GraphSkater&) = delete;
+
+    // One fixed tick: pad -> input module -> AG intents, observations from the
+    // completed lab output, SkaterAnimation::advance, pose -> parts, jump
+    // attributes. Throws std::runtime_error with the graph diagnostics.
+    // air_suggested_normal: PhysicsAir advance (82D346C0) reads the air
+    // trajectory selector's suggested landing normal (selector.suggested_normal()
+    // after its update this tick) for the air reckoning; nullopt = no suggestion,
+    // the current landing normal (Reckoning1152, the reckoning up) is used.
+    // Read only in PhysicalPhase::air.
+    // publication: the game's PhysOut of the completed tick (state selection,
+    // PhysicsAir / KnownAir air fields); nullptr = the HOST owner (state 100 /
+    // 200 from `phase`, ballistic time-to-land).
+    // known_air: the KnownAir Reckoning calls of the completed tick (nullptr:
+    // none; the air phase then runs the PhysicsAir reckoning inputs).
+    TickOutput tick(const research::DeckLab& lab, PhysicalPhase phase, const Pads& pads, std::size_t device,
+                    std::optional<std::array<float, 4>> air_suggested_normal = std::nullopt,
+                    const PhysicalPublication* publication = nullptr, const KnownAirReckoning* known_air = nullptr);
+    // The db.big collections loaded for the graphs (settings of the viewer's
+    // physical-player owners).
+    const anim::StockCollections& collections() const;
+    // The skeleton root (animation_to_world of SkeletonRootFrames 82BE0318,
+    // skeleton_root.hpp) completed by the previous physics tick. The next tick
+    // reads its effective X/Z (GetEffectiveRoot 82BE3650: negated while the
+    // packet is mirrored, Processed2476 bit 2) for the riding conditions, the
+    // fakie board axis and the off-board analog input; before the first root
+    // they fall back to the effective deck (HOST).
+    void set_skeleton_root(const std::array<std::array<float, 4>, 4>& animation_to_world);
+    // Scripted flick: the stock pattern's coordinates (controller Y, i.e. the
+    // authored Y negated) from the loaded PAT file, nullopt when absent.
+    std::optional<std::vector<std::array<float, 2>>> pattern(const std::string& file, const std::string& name) const;
+    // Reset/drop: the actor keeps its graph state (the reference teleport path
+    // is not ported); only the HOST trackers (filtered state, time-to-land
+    // plane, ground normal) restart.
+    void reset_host_trackers();
+
+private:
+    struct Impl;
+    explicit GraphSkater(std::unique_ptr<Impl>);
+    std::unique_ptr<Impl> impl_;
+};
+
+} // namespace skate3::viewer::graph_skater

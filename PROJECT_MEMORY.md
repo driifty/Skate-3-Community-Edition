@@ -83,8 +83,9 @@ See `research/SKATE2_REFERENCE.md` for the inspected source map and limitations.
 - Normal board group4/skater group5 exclude own-board contacts in native
   TU3 collision masks; don't force feet/deck contacts. Self-culling constructor
   input stays explicit until live owner+8227 is recovered. VIEW_SKATER.cmd
-  now uses a skinned character and stock ride/crouch/ollie/landing clips through
-  a HOST sequencer/deck-locked carrier. Native graph/root/IK remains incomplete.
+  now poses the skinned skater with the stock ActionGraph/MotionGraph
+  (tools/deck_viewer/graph_skater.cpp; observation table in its README) through
+  the HOST deck-locked carrier. Native root/IK remains incomplete.
   VIEW_DECK keeps the existing board-only mode; H toggles physics volumes.
 - User wants the existing Low camera on by default, behind the board. Deck and
   skater viewer now opt into it, binding to deck7/free-deck1 rather than wheel2.
@@ -175,7 +176,8 @@ See `research/SKATE2_REFERENCE.md` for the inspected source map and limitations.
   fetch wrappers account for converted texture-row flips (runtime atlases do not).
   Foliage30/255 is a PROVISIONAL Skate 2 reference state, not recovered TU3;
   --legacy-foliage restores the package cutoff and --legacy-world compares the
-  old world path. Drifty owns physics; keep that work separate.
+  old world path. (2026-10-27: the user lifted the "Drifty owns physics" rule;
+  physics edits are allowed in this repo.)
 
 - Sky/postFX: docs/rendering/SKY_POSTFX.md. Preserve the recovered final scene
   multiplier1.41 (postfx_fast_uberPS bits3FB47AE1); material native PS outputs

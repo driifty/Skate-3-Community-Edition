@@ -58,6 +58,18 @@ def export(args):
     for name in ['db.big','miscboot.big']:
         add(args.game_data/'big'/name, 'private/game-data/big/'+name)
     tree(args.joystick, 'private/joystick')
+    # Graph-driven skater: the stock animation banks and the ActionGraph /
+    # MotionGraph stategraphs live beside the joystick PATs in the installed
+    # assets (.../private/stock/data/{anim,state}); the viewer finds them under
+    # the repository's private/stock/data when the installed tree is absent.
+    stock = Path(args.joystick).parent
+    for part in ['anim', 'state']:
+        if (stock/part).is_dir(): tree(stock/part, 'private/stock/data/'+part)
+        else: print(f'WARNING: no {stock/part}; the bundle will show the static skater pose')
+    if (stock/'anim').is_dir(): tree(args.joystick, 'private/stock/data/joystick')  # the graph skater's PATs sit beside anim/state
+    # Retail Low camera: profile from db.big, its field-name list, stock shake samples.
+    for name in ['camera.s3cam', 'camera-names.txt', 'stock/data/camera/1.shk', 'stock/data/camera/2.shk']:
+        if (root/'private'/name).is_file(): add(root/'private'/name, 'private/'+name)
     tree(root/'work/retail-ui', 'work/retail-ui')
     if 'private/joystick/skater.pat' not in sources: raise ValueError('Joystick source lacks skater.pat')
     if 'work/retail-ui/core_menu.apt' not in sources: raise ValueError('Menu source lacks core_menu.apt')

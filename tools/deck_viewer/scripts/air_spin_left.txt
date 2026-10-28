@@ -1,0 +1,6 @@
+# Push in the current stance, crouch, ollie, hold the left stick LEFT through the air.
+0    hold A 90
+120  right 0 -1 30
+150  flick Ollie
+158  left -1 0 50
+300  end

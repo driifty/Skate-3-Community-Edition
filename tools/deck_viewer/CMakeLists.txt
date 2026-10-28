@@ -1,15 +1,108 @@
 # Physics-owned live viewer for the free-deck lab. Built from the root project
 # with -DSKATE3_BUILD_VIEWER=ON -DSKATE3_BUILD_DECK_VIEWER=ON (needs Vulkan SDK);
-# consumes the renderer's DebugViewer through its public API only.
+# consumes the renderer's DebugViewer through its public API only. The skater is
+# posed by the stock graphs through the animation tree (SKATE3_BUILD_ANIMATION,
+# ON by default with the deck viewer).
 if(NOT TARGET skate3_debug_viewer)
   message(FATAL_ERROR "SKATE3_BUILD_DECK_VIEWER needs SKATE3_BUILD_VIEWER=ON (skate3_debug_viewer)")
 endif()
-add_executable(skate3_deck_viewer main.cpp)
-target_link_libraries(skate3_deck_viewer PRIVATE skate3_debug_viewer skate3_core Xinput9_1_0)
+if(NOT TARGET skate3_anim_host)
+  message(FATAL_ERROR "SKATE3_BUILD_DECK_VIEWER needs SKATE3_BUILD_ANIMATION=ON (skate3_anim_host, the graph-driven skater)")
+endif()
+# air_trajectory.cpp: the trajectory selector / PhysicsAir / KnownAir owners the
+# viewer's state selection runs (state_selector.hpp, physical_player.hpp).
+add_executable(skate3_deck_viewer main.cpp graph_skater.cpp air_trajectory.cpp)
+target_link_libraries(skate3_deck_viewer PRIVATE skate3_debug_viewer skate3_core skate3_anim_host Xinput9_1_0)
 target_compile_definitions(skate3_deck_viewer PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 add_executable(skate3_presentation_pose_tests presentation_pose_tests.cpp)
 target_link_libraries(skate3_presentation_pose_tests PRIVATE skate3_debug_viewer skate3_core)
 add_test(NAME presentation_pose_interpolation COMMAND skate3_presentation_pose_tests)
+get_filename_component(_deck_viewer_private "${CMAKE_CURRENT_SOURCE_DIR}/../../private" ABSOLUTE)
+# Evaluated graph pose -> 24 physical parts, word-exact against the S3POSE03
+# export that fed the drives before (owned stock data; data-gated).
+if(EXISTS "${SKATE3_PART_SET_TRANSFORM_INC}" AND EXISTS "${SKATE3_JOINT_BUILD_INC}") # physics_bone_frame transcription
+  add_executable(skate3_anim_parts_tests anim_parts_tests.cpp)
+  target_link_libraries(skate3_anim_parts_tests PRIVATE skate3_anim_host skate3_core)
+endif()
+if(TARGET skate3_anim_parts_tests AND EXISTS "${SKATE3_STOCK_ASSET_ROOT}/private/stock/data/anim/OnBoard.abin"
+   AND EXISTS "${_deck_viewer_private}/skater-drives.s3skel" AND EXISTS "${_deck_viewer_private}/ollie.s3pose")
+  add_test(NAME anim_parts_s3pose03 COMMAND skate3_anim_parts_tests "${SKATE3_STOCK_ASSET_ROOT}"
+           "${_deck_viewer_private}/skater-drives.s3skel" "${_deck_viewer_private}/ollie.s3pose")
+endif()
+# Air reckoning port (air_reckoning.hpp: Reckoning::UpdateAirStates 82D8DBD8,
+# BodySpin, BodyFlip) bit-exact against the private Rust reference trace
+# (research/private/air-reckoning-ref-stage); settings from db.big. The runner
+# skips (exit 0) when the trace or db.big is absent.
+add_executable(skate3_air_reckoning_tests air_reckoning_tests.cpp)
+target_link_libraries(skate3_air_reckoning_tests PRIVATE skate3_anim_host skate3_core)
+get_filename_component(_air_reckoning_trace "${CMAKE_CURRENT_SOURCE_DIR}/../../research/private/air-reckoning-ref-stage/trace.txt" ABSOLUTE)
+if(SKATE3_GAME_DATA_DIR)
+  set(_air_reckoning_db "${SKATE3_GAME_DATA_DIR}/big/db.big")
+else() # the viewer's default owned data folder (main.cpp)
+  get_filename_component(_air_reckoning_db "${CMAKE_SOURCE_DIR}/../skate 3 data/game/data/big/db.big" ABSOLUTE)
+endif()
+add_test(NAME air_reckoning_vs_rust COMMAND skate3_air_reckoning_tests "${_air_reckoning_trace}" "${_air_reckoning_db}")
+# Air trajectory selector port (air_trajectory.*: TrajectorySelector 82D67848 /
+# 82D68800, world trajectory query 82E099A0, PhysicsAir launch scheduling and
+# the KnownAir 184/437 clock) word-exact against the private Rust recording
+# (research/private/air-trajectory-ref-stage); settings from db.big. With the
+# University package the recording's cropped retail triangles are also compared
+# with this decoder's RWCM triangles. Skips (exit 0) when the recording or
+# db.big is absent.
+add_executable(skate3_air_trajectory_tests air_trajectory_tests.cpp air_trajectory.cpp)
+target_link_libraries(skate3_air_trajectory_tests PRIVATE skate3_anim_host skate3_core skate3_assets)
+get_filename_component(_air_trajectory_reference
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../research/private/air-trajectory-ref-stage/out/air_trajectory_reference.txt" ABSOLUTE)
+set(_air_trajectory_university "")
+if(EXISTS "${_deck_viewer_private}/University.skate")
+  set(_air_trajectory_university "${_deck_viewer_private}/University.skate")
+elseif(SKATE3_STOCK_ASSET_ROOT)
+  get_filename_component(_air_trajectory_installation "${SKATE3_STOCK_ASSET_ROOT}" DIRECTORY)
+  if(EXISTS "${_air_trajectory_installation}/maps/University.skate")
+    set(_air_trajectory_university "${_air_trajectory_installation}/maps/University.skate")
+  endif()
+endif()
+add_test(NAME air_trajectory_vs_rust COMMAND skate3_air_trajectory_tests "${_air_trajectory_reference}"
+         "${_air_reckoning_db}" "${_air_trajectory_university}")
+# KnownAir port (known_air.hpp: InitTrajectoryInfo 82D35508, CalculateBodyFlipSpeed
+# 82D35F40, CalculateBodySpinSpeed 82D360B0, Update 82D35C58, Enter 82D352D0)
+# word-exact against the private Rust trace (research/private/known-air-ref-stage,
+# the skate-core air/known functions through a recording runtime); settings from
+# db.big. Skips (exit 0) when the trace or db.big is absent.
+add_executable(skate3_known_air_tests known_air_tests.cpp air_trajectory.cpp)
+target_link_libraries(skate3_known_air_tests PRIVATE skate3_anim_host skate3_core)
+get_filename_component(_known_air_trace "${CMAKE_CURRENT_SOURCE_DIR}/../../research/private/known-air-ref-stage/trace.txt" ABSOLUTE)
+add_test(NAME known_air_vs_rust COMMAND skate3_known_air_tests "${_known_air_trace}" "${_air_reckoning_db}")
+# Physical player state selector port (state_selector.hpp: CalcSuggestedState
+# 82D8ADE8 and its predicates; run by the viewer's state selection). The skate-core selector tests;
+# the private Rust StateSelector trace (research/private/state-selector-ref-stage,
+# skips with exit 0 when absent); the stock thresholds through StockCollections
+# against the reference collections listing (data-gated).
+add_executable(skate3_state_selector_tests state_selector_tests.cpp)
+target_link_libraries(skate3_state_selector_tests PRIVATE skate3_anim_host)
+add_test(NAME state_selector_rust_tests COMMAND skate3_state_selector_tests)
+get_filename_component(_state_selector_trace
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../research/private/state-selector-ref-stage/selector-trace.txt" ABSOLUTE)
+add_test(NAME state_selector_vs_rust COMMAND skate3_state_selector_tests --vs-rust "${_state_selector_trace}")
+if(SKATE3_GAME_DATA_DIR)
+  set(_state_selector_db "${SKATE3_GAME_DATA_DIR}/big/db.big")
+else() # the viewer's default owned data folder (main.cpp)
+  get_filename_component(_state_selector_db "${CMAKE_SOURCE_DIR}/../skate 3 data/game/data/big/db.big" ABSOLUTE)
+endif()
+get_filename_component(_state_selector_listing
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../research/private/anim-collections/collections.tsv" ABSOLUTE)
+if(EXISTS "${_state_selector_db}" AND EXISTS "${_state_selector_listing}")
+  add_test(NAME state_selector_stock_settings COMMAND skate3_state_selector_tests --stock "${_state_selector_db}"
+           "${_state_selector_listing}")
+endif()
+
+# Board physics-to-animation blend port (board_animation.hpp: capture 82C04368,
+# blend 82C041C0, target velocity 82C04270) against the Rust reference trace in
+# the private research/private/board-animation-ref-stage (skips without it).
+add_executable(skate3_board_animation_tests board_animation_tests.cpp)
+target_link_libraries(skate3_board_animation_tests PRIVATE skate3_anim_host skate3_core)
+get_filename_component(_board_animation_trace "${CMAKE_CURRENT_SOURCE_DIR}/../../research/private/board-animation-ref-stage/trace.txt" ABSOLUTE)
+add_test(NAME board_animation_vs_rust COMMAND skate3_board_animation_tests "${_board_animation_trace}")
 
 if(TARGET skate3_missions)
   target_link_libraries(skate3_deck_viewer PRIVATE skate3_missions)
