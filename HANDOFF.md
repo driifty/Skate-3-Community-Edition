@@ -3,12 +3,13 @@
 Format version: 1
 Updated: 2026-10-28
 Updated by: Claude
-Checkpoint: main local commits on top of origin 467622b (NOT pushed yet, 2026-10-28): render pose + Normal mode (558a393), deck wobble (32a799b), skeleton correction (034fdfb), pop ground reference (10c8fe5), merged foot-ik (b5e416f), ground-port: PhysicsGround riding, manuals, pivots (da5bc6f), grind-port: grinds (79600eb), then --record capture + docs. Root CTest 100/100; all scripts run with 0 graph diagnostics. grind_ledge (100->103->201->401->403->701->200->201->100, ollie out FromGrind) and grind_rolloff (100->103->201->401->701->100) re-timed for the new push/pop. Open: pop_strength's last landing bounces once with foot IK (landing IK adjustment HOST); push should be confirmed with the user before pushing and re-exporting the friend bundle. Agent worktrees under skate 3 recomp/.claude/worktrees/agent-*/cpp contain directory junctions into private data: remove each junction with `cmd /c rmdir` before deleting a worktree (never a recursive delete). Build trees ../gw, ../grind-build and ../cpp-wt-footik/build-footik can be deleted.
+Checkpoint: origin/main is 1415864 (pushed 2026-10-28, friend bundle private/sharing/skate3-build-inputs-1415864.zip): render pose + Normal mode, deck wobble, skeleton correction, pop ground reference, foot IK, PhysicsGround riding / manuals / pivots, grinds, --record capture. Local main on top (NOT pushed): wipeout-port fast-forwarded (a663f05, 2ff4e75) plus the re-timed push_ollie_kickflip_tre180 demo. Root CTest 103/103 in build-vulkan-debug; all 21 scripts run with 0 graph diagnostics, and the 19 without a wipeout end identically with and without --host-wipeout. Clip of wipeout_bad_landing at private/videos/wipeout_bad_landing.mp4. Open: pop_strength's last landing bounces once with foot IK (landing IK adjustment HOST); the wipeout HOST list in the deck viewer README "Wipeouts"; confirm with the user before pushing and re-exporting the friend bundle. Agent worktrees under skate 3 recomp/.claude/worktrees/agent-*/cpp contain directory junctions into private data: remove each junction with `cmd /c rmdir` before deleting a worktree (never a recursive delete). Build trees ../gw, ../grind-build and ../cpp-wt-footik/build-footik can be deleted.
 
 ## 1. Active task and user instructions
 
 2026-10-28 (Claude subagent, branch `wipeout-port` from 1415864, worktree
-`../cpp-wt-wipeout`, not merged): the TU3 wipeout owner is ported into the deck
+`../cpp-wt-wipeout`; fast-forwarded into main, the worktree's junctions are
+removed and `../wipeout-build` can be deleted): the TU3 wipeout owner is ported into the deck
 viewer. New `tools/deck_viewer/wipeout.hpp` (requests / IsWipeout / IsRunout,
 the Ground / GroundAnimation / Air / bad-landing / plant / grind Post / KnownAir
 upside-down checks, WipeoutGround 300 and its ragdoll drives, responses and
@@ -23,9 +24,11 @@ WipeoutGround (stock MG WipeOut animations) and the recovery teleports through
 behaviour. CTest `wipeout_vs_rust` (private research/private/wipeout-ref-stage:
 10,606,944 words, 0 mismatches), `wipeout_rust_tests`, `wipeout_stock_settings`;
 root CTest 103/103 in `../wipeout-build`. New script `wipeout_bad_landing.txt`
-(stairs, reason 6 at 5.30 m/s); `push_ollie_kickflip_tre180` now ends in a
-reason-3 wipeout (its 360 flip lands on the planter's sloped edge, deck error
-1.109 > 1.1 rad); every other script keeps its sequence. README: 138 REF / 42
+(stairs, reason 6 at 5.30 m/s); `push_ollie_kickflip_tre180` ended in a
+reason-3 wipeout with its old timing (its 360 flip landed on the planter's
+sloped edge, deck error 1.109 > 1.1 rad and rising), so the demo's kickflip and
+360 flip were moved 10 / 20 ticks earlier and land on the flat; every other
+script keeps its sequence. README: 138 REF / 42
 HOST, section "Wipeouts" (HOST list: checkpoint history, MoveBoard / Wipeout16,
 water, external / living-world impulses, LandingOnDeck, off-board runouts).
 2026-10-28 (Claude, user away: "continue with grinds also add to the agenda get

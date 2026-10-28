@@ -121,7 +121,8 @@ module's reference corpus does. Combine with `--start-paused --frames 5
 frame loop: exactly one fixed tick per frame, drawn at alpha 1 with the
 retail camera, one `frame_NNNNN.png` per tick in DIR (60 fps real time;
 HOST capture). `scripts/push_ollie_kickflip_tre180.txt` is the demo line
-(push, ollie, kickflip, 360 flip with a ~181 deg body spin); encode with
+(push, ollie, kickflip, 360 flip with a ~188 deg body spin), and
+`scripts/wipeout_bad_landing.txt` records a wipeout and its recovery; encode with
 `ffmpeg -framerate 60 -i DIR/frame_%05d.png -c:v libx264 -crf 18 -pix_fmt yuv420p OUT.mp4`
 and keep the output under the ignored `private/`.
 
@@ -638,12 +639,14 @@ the last impact goes into the stairs at 5.30 m/s (> 5): reason 6, IsWipeout,
 RestAndRecover, ragdoll group 6 / board group 7, 3 ragdoll requests), the
 recovery's State69 after 5.2 s -> Teleporting 702 at tick 762 (Motion.Teleport,
 checkpoint captured at 763), the teleport at 764, then riding again; 0 graph
-diagnostics. The other scripts keep their state sequences; only
-`push_ollie_kickflip_tre180` changes: its 360 flip lands sketchy with one wheel
-on the planter's sloped edge (contact normal y 0.80) and the deck tips 1.109 rad
-from the animated board 4 ticks later (> GroundMaxAngularDeckError 1.1):
-reason 3 -> WipeoutGround at tick 409 (it rode on before). `--host-wipeout`
-reproduces the previous logs' sequences.
+diagnostics. The other scripts keep their state sequences and final speeds
+with and without the owner. The demo `push_ollie_kickflip_tre180` was re-timed:
+with its old timing the 360 flip landed sketchy with one wheel on the planter's
+sloped edge (contact normal y 0.80) and the deck tipped off the edge, 1.109 rad
+from the animated board 4 ticks later (> GroundMaxAngularDeckError 1.1) and
+still rising to ~1.55: reason 3 -> WipeoutGround at tick 409 (it rode on
+before). The kickflip and 360 flip now go 10 / 20 ticks earlier and all three
+land on the flat. `--host-wipeout` reproduces the previous logs' sequences.
 
 HOST / not run: the checkpoint history (respawn.rs, actor 82592518 / 825926F8):
 702's reply is the viewer's reset spot on the board, and the teleport drops the
