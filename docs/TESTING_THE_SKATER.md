@@ -26,6 +26,9 @@ game.
   the evaluated animation for every bone, the 24 physical parts on their bones,
   then the hierarchy recomposed. Neck, head and other bones without a physical
   part now follow the animation instead of riding rigidly on the nearest part.
+- **Deck wobble on landing (82BF2E48).** The board rolls and settles for a
+  second after every landing, from the game's TiltVsTime / SquishVsTime
+  curves, and the trucks tilt with it. Presentation only, like the game.
 - **Normal physics mode.** The viewer runs the mode TU3's reset requests
   (Normal), so ollie height depends on how hard and how long you crouch and
   flick (about 3.0 m/s for a quick flick, 3.9 m/s for a full crouch).

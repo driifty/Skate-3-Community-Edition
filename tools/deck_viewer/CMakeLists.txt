@@ -73,6 +73,12 @@ add_executable(skate3_known_air_tests known_air_tests.cpp air_trajectory.cpp)
 target_link_libraries(skate3_known_air_tests PRIVATE skate3_anim_host skate3_core)
 get_filename_component(_known_air_trace "${CMAKE_CURRENT_SOURCE_DIR}/../../research/private/known-air-ref-stage/trace.txt" ABSOLUTE)
 add_test(NAME known_air_vs_rust COMMAND skate3_known_air_tests "${_known_air_trace}" "${_air_reckoning_db}")
+# Deck wobble port (deck_wobble.hpp: SkateboardWobble 82BF2E48 / 82BF2F18 / 82BF2FB8
+# and the PostWipeoutCheck apply): the skate-core skeleton_output wobble tests and
+# the stock physics_deck_wobble settings from db.big (skipped when absent).
+add_executable(skate3_deck_wobble_tests deck_wobble_tests.cpp)
+target_link_libraries(skate3_deck_wobble_tests PRIVATE skate3_anim_host skate3_core)
+add_test(NAME deck_wobble_rust_tests COMMAND skate3_deck_wobble_tests "${_air_reckoning_db}")
 # Physical player state selector port (state_selector.hpp: CalcSuggestedState
 # 82D8ADE8 and its predicates; run by the viewer's state selection). The skate-core selector tests;
 # the private Rust StateSelector trace (research/private/state-selector-ref-stage,

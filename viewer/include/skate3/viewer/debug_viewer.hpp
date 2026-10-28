@@ -113,6 +113,9 @@ public:
     // Host-owned gameplay camera (the retail camera rig runs in the host): replaces the built-in low-follow approximation.
     void set_gameplay_camera(const render::FreeFlyCamera&);
     void set_board_steering(std::array<float,2> radians); // presentation copy of host drive inputs
+    // Deck wobble sample (skeleton_output/wobble.rs): rolls the drawn deck about its
+    // forward axis, moves it along the rolled up axis, and feeds board.rs truck tilt.
+    void set_board_wobble(float tilt,float squish);
     // Skinned character: joint names of the loaded model, and one bind-space ->
     // world matrix per joint (presentation copy; empty hides the character).
     std::vector<std::string> character_joint_names() const;

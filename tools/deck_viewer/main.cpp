@@ -18,6 +18,7 @@
 #include "graph_skater.hpp"
 #include "script_input.hpp"
 #include "skeleton_root.hpp"
+#include "deck_wobble.hpp"
 #include "board_animation.hpp"
 #include "state_selector.hpp"
 #include "air_trajectory.hpp"
@@ -486,6 +487,11 @@ int main(int argc, char** argv) {
         rf::BoardAnimation board_animation;
         std::optional<rf::BoardAnimationSettings> board_animation_settings;
         if(graph)board_animation_settings=rf::BoardAnimationSettings::load(graph->collections());
+        // Deck wobble (deck_wobble.hpp, SkateboardWobble 82BF2E48): triggered by the
+        // ground entry from an air category, sampled once per post-physics tick, drawn
+        // on the deck and the board.rs truck tilt only.
+        rf::DeckWobbleSettings deck_wobble_settings{};rf::DeckWobble deck_wobble;rf::DeckWobbleOutput deck_wobble_sample{};
+        if(graph)deck_wobble_settings=rf::DeckWobbleSettings::load(graph->collections());
         const auto blend_board=[&](const rf::Frame& target,bool fast){
             return board_animation_settings?board_animation.apply(target,fast,*board_animation_settings):target;};
         const auto capture_board_error=[&](const gs::TickOutput& out){ // 82D38008 UpdatePhysicsError, every PhysicsGround tick
@@ -693,6 +699,9 @@ int main(int argc, char** argv) {
             state_sequence+=(state_sequence.empty()?"":" ")+std::to_string(rf::state_value(requested));
             if(teleport)return;
             trick_sequence+=(trick_sequence.empty()?"":"->")+std::to_string(rf::state_value(requested));
+            if(requested==PS::PhysicsGround&&rf::state_category(old)==200) // GroundState::enter, category 2516 == 200
+                {const bool reverse=((flags_2468>>20)^(flags_2476>>2))&1u;deck_wobble.trigger(true,reverse);
+                 std::cout<<"DECK_WOBBLE landing at tick "<<lab.ticks()<<(reverse?" (reversed)":"")<<'\n';}
             if(old==PS::PhysicsGround&&requested==PS::GroundAnimation){
                 takeoff_tick=lab.ticks();camera_takeoff_deck_y=f(lab.body()[5]);hips_takeoff=hips_basis();hips_max_turn=target_max_turn=0.f;
                 trick_sequence="100->103";
@@ -1087,6 +1096,7 @@ int main(int argc, char** argv) {
             else target_static_skater(lab);
 #endif
             lab.tick(world);
+            if(graph){deck_wobble_sample=deck_wobble.update(deck_wobble_settings);viewer.set_board_wobble(deck_wobble_sample.tilt,deck_wobble_sample.squish);}
         };
         for(std::uint64_t i=0;i<advance_ticks;++i)fixed_tick();
         const auto control_tick = [&](float push,float steer,bool brake=false) {
