@@ -20,6 +20,10 @@ target_compile_definitions(skate3_deck_viewer PRIVATE UNICODE _UNICODE WIN32_LEA
 add_executable(skate3_presentation_pose_tests presentation_pose_tests.cpp)
 target_link_libraries(skate3_presentation_pose_tests PRIVATE skate3_debug_viewer skate3_core)
 add_test(NAME presentation_pose_interpolation COMMAND skate3_presentation_pose_tests)
+# ==== helpers ==== TU3 presentation twist / helper joints (presentation_helpers.hpp, 82474A80).
+add_executable(skate3_presentation_helpers_tests presentation_helpers_tests.cpp)
+target_link_libraries(skate3_presentation_helpers_tests PRIVATE skate3_anim_host)
+add_test(NAME presentation_helpers_units COMMAND skate3_presentation_helpers_tests)
 get_filename_component(_deck_viewer_private "${CMAKE_CURRENT_SOURCE_DIR}/../../private" ABSOLUTE)
 # Evaluated graph pose -> 24 physical parts, word-exact against the S3POSE03
 # export that fed the drives before (owned stock data; data-gated).

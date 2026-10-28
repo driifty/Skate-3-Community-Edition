@@ -34,6 +34,11 @@
 #include "offboard_owner.hpp" // ==== offboard ====
 #include "surfaces.hpp" // ==== surfaces ====
 #include "respawn.hpp" // ==== respawn ====
+#include "presentation_helpers.hpp" // ==== helpers ====
+#include "skate3/anim/animation_banks.hpp"
+#include "skate3/anim/animation_frames.hpp"
+#include "skate3/anim/pose_math.hpp"
+#include "skate3/anim/stock_collections.hpp"
 #include "skate3/camera_compass.hpp" // ==== camera ====
 #include "../../viewer/examples/pause_menu_host.hpp"
 #include "skate3/ollie_graph.hpp"
@@ -56,6 +61,7 @@ using namespace skate3;
 using namespace skate3::render;
 using namespace skate3::research;
 namespace gs = skate3::viewer::graph_skater;
+namespace helpers = skate3::viewer::helpers; // ==== helpers ====
 
 namespace {
 // HOST presentation maths for the skinned character (float, not native policy).
@@ -194,7 +200,7 @@ int main(int argc, char** argv) {
         // AnimationProfile physics_mode (Processed2528): the player's difficulty, 0 easy (default), 1 normal, 2 hardcore.
         std::size_t physics_mode=0;
         std::optional<std::filesystem::path> anim_db;
-        bool graph_enabled=true, anim_trace=false, skater_on_deck=false, host_steering=false, host_air_owner=false, host_skinning=false, host_hands=false, hands_trace=false;
+        bool graph_enabled=true, anim_trace=false, skater_on_deck=false, host_steering=false, host_air_owner=false, host_skinning=false, host_hands=false, hands_trace=false, host_helpers=false;
         bool host_foot_ik=false,foot_ik_trace=false; // --host-foot-ik: mapped parts straight to the drives, no post-physics IK
         bool host_wipeout=false,wipeout_trace=false; // ==== wipeout ==== --host-wipeout: the old HOST stand-ins (requests only logged / never made)
         bool host_wallride=false,wallride_trace=false; // ==== wallride ==== --host-wallride: empty wall record, HOST wheel / toolkit normals
@@ -236,6 +242,7 @@ int main(int argc, char** argv) {
             if(arg=="--host-steering"){host_steering=true;continue;} // diagnostic: the old raw-stick truck steering
             if(arg=="--host-skinning"){host_skinning=true;continue;} // diagnostic: the old rigid skinning to the 24 physical parts
             if(arg=="--hands-trace"){hands_trace=true;continue;} // ==== hands ==== bind check per joint, hand streams per tick
+            if(arg=="--host-helpers"){host_helpers=true;continue;} // ==== helpers ==== twist / helper skin joints rigid on their physical part (the old look)
             if(arg=="--host-hands"){host_hands=true;continue;} // ==== hands ==== the old HOST relaxed curl instead of the retail finger animation
             if(arg=="--host-air-owner"){host_air_owner=true;continue;} // diagnostic: the old HOST air/ground owner (100/200, ballistic time-to-land)
             if(arg=="--host-foot-ik"||arg=="--no-foot-ik"){host_foot_ik=true;continue;} // diagnostic: no skeleton IK (the old mapped-part drives)
@@ -454,6 +461,10 @@ int main(int argc, char** argv) {
         std::array<std::vector<int>,2> render_hand_joint;std::array<std::vector<Mat4>,2> render_hand_locals;bool retail_hands_ready=false;
         const auto mat_of=[](const std::array<std::array<float,4>,4>& g){Mat4 m{};for(unsigned c=0;c<4;++c)for(unsigned r=0;r<3;++r)m[c*4+r]=g[c][r];m[15]=1.f;return m;};
 #if defined(SKATE3_HAS_SKATER_DRIVES)
+        // ==== helpers ==== TU3 presentation twist / helper joints (presentation_helpers.hpp): the presentation bind
+        // (SkaterPresentationDB RIG_TPOSE), the 20 bone slots, their render bones / parents / skin joints and the ratios.
+        struct HelperRig{std::vector<anim::Sqt> bind;std::array<std::size_t,helpers::SlotCount> slots{};std::array<int,helpers::SlotCount> render_bone{},parent_bone{},skin_joint{};helpers::TwistRatios ratios;};
+        std::optional<HelperRig> helper_rig;
         if(graph&&lab.skater()&&!character_part.empty()&&!host_skinning){
             const auto names=viewer.character_joint_names();
             const auto& bones=graph->bone_names();
@@ -526,6 +537,65 @@ int main(int argc, char** argv) {
                              <<"; RX2 binds vs stock rest: body "<<body_worst<<", fingers "<<bind_worst<<"\n";
                 }
             }
+            // ==== helpers ==== TU3 presentation twist / helper joints (82474A80, research/HAND_ANIMATION.md "Helper joints").
+            // The S3SKTR06 skin weights the hips / thighs / shoulders / arms partly to ArmTwist, ForeArmTwist(1),
+            // UpLegTwist, ShoulderHlp and UpLegHlp, which no animation bank names; TU3's presentation derives them every
+            // frame from their driver bones. Without this port those joints stay rigid on their physical part.
+            if(render_pose_ready&&!host_helpers&&character_inverse_bind.size()==names.size())try{
+                const auto pres_path=anim_assets/"private/stock/data/anim/SkaterPresentationDB.abin";
+                auto bank=std::make_shared<anim::abin::Bank>(anim::abin::Bank::load(pres_path));bank->validate_positional_parts();
+                anim::AnimationBanks pres_banks{{bank},{"SkaterPresentationDB"}};
+                const auto pres=anim::AnimationFrames::from_banks(pres_banks);
+                HelperRig rig;for(const auto& w:pres.named_pose("RIG_TPOSE").samples)rig.bind.push_back(anim::sqt_from_words(w));
+                const auto find_pres=[&](const std::string& n){for(std::size_t b=0;b<pres.bone_names.size();++b)if(lower(pres.bone_names[b])==lower(n))return static_cast<int>(b);return -1;};
+                const auto find_render=[&](const std::string& n){for(std::size_t b=0;b<bones.size();++b)if(lower(bones[b])==lower(n))return static_cast<int>(b);return -1;};
+                const auto find_skin=[&](const std::string& n){for(std::size_t j=0;j<names.size();++j)if(lower(names[j])==lower(n))return static_cast<int>(j);return -1;};
+                bool complete=true;std::size_t skinned=0;float rest_worst=0.f;
+                for(std::size_t k=0;k<helpers::SlotCount;++k){
+                    const int pb=find_pres(helpers::kSlotNames[k]);if(pb<0){complete=false;continue;}
+                    rig.slots[k]=static_cast<std::size_t>(pb);
+                    rig.render_bone[k]=find_render(helpers::kSlotNames[k]);
+                    const int parent=pres.parents[static_cast<std::size_t>(pb)];
+                    rig.parent_bone[k]=parent<0?-1:find_render(pres.bone_names[static_cast<std::size_t>(parent)]);
+                    rig.skin_joint[k]=find_skin(helpers::kSlotNames[k]);
+                }
+                using S=helpers::Slot;
+                const std::array<S,8> drivers{S::LeftArm,S::LeftShoulder,S::LeftForeArm,S::LeftUpLeg,S::RightArm,S::RightShoulder,S::RightForeArm,S::RightUpLeg};
+                const std::array<S,12> driven{S::LeftArmTwist,S::LeftShoulderHlp,S::LeftForeArmTwist,S::LeftForeArmTwist1,S::LeftUpLegTwist,S::LeftUpLegHlp,
+                                              S::RightArmTwist,S::RightShoulderHlp,S::RightForeArmTwist,S::RightForeArmTwist1,S::RightUpLegTwist,S::RightUpLegHlp};
+                for(const auto d:drivers){complete=complete&&rig.render_bone[d]>=0&&render_parents[static_cast<std::size_t>(rig.render_bone[d])]>=0;
+                    if(!complete)break;
+                    // The rendered rest local against the presentation bind (diagnostic: they should agree).
+                    const auto b=static_cast<std::size_t>(rig.render_bone[d]);const auto p=static_cast<std::size_t>(render_parents[b]);
+                    const auto q=helpers::rotation_of(multiply(inverse_affine(mat_of(rest[p])),mat_of(rest[b])));const auto& r=rig.bind[rig.slots[d]].rotation;
+                    float dot=0.f;for(int i=0;i<4;++i)dot+=q[static_cast<std::size_t>(i)]*r[static_cast<std::size_t>(i)];
+                    const float angle=2.f*std::acos(std::min(1.f,std::fabs(dot)));rest_worst=std::max(rest_worst,angle);
+                    if(hands_trace)std::cout<<"HELPERS_BIND driver "<<helpers::kSlotNames[d]<<" render bone "<<b<<" (parent "<<bones[p]<<") rest vs presentation bind "<<angle<<" rad\n";}
+                for(const auto d:driven){complete=complete&&rig.parent_bone[d]>=0;skinned+=rig.skin_joint[d]>=0?1:0;
+                    if(hands_trace)std::cout<<"HELPERS_BIND driven "<<helpers::kSlotNames[d]<<" presentation bone "<<rig.slots[d]<<" parent render bone "<<rig.parent_bone[d]
+                                            <<" render bone "<<rig.render_bone[d]<<" skin joint "<<rig.skin_joint[d]<<"\n";}
+                const auto& c=graph->collections(); // animation/twistbones, layout +432 / +364 / +368 / +328
+                rig.ratios={c.real("animation","twistbones","Hash_38317705E5A4571A"),c.real("animation","twistbones","Hash_246FC198B6F1624D"),
+                            c.real("animation","twistbones","Hash_5CDB40CA8C5A5044"),c.real("animation","twistbones","Hash_3EB708886E6E4607")};
+                if(complete){
+                    // Bind consistency (diagnostic): 82474A80 on the stock rest pose, each helper under its rest parent and
+                    // carried through T, against the skin's RX2 bind of that joint (the HANDS_BIND check for the helpers).
+                    auto pose=rig.bind;
+                    for(const auto d:drivers){const auto b=static_cast<std::size_t>(rig.render_bone[d]);const auto p=static_cast<std::size_t>(render_parents[b]);
+                        const auto q=helpers::rotation_of(multiply(inverse_affine(mat_of(rest[p])),mat_of(rest[b])));pose[rig.slots[d]].rotation={q[0],q[1],q[2],q[3]};}
+                    helpers::update(rig.bind,pose,rig.slots,rig.ratios);
+                    float helper_worst=0.f;
+                    for(const auto d:driven){const int j=rig.skin_joint[d];if(j<0)continue;
+                        const auto predicted=multiply(T,multiply(mat_of(rest[static_cast<std::size_t>(rig.parent_bone[d])]),mat_of(anim::sqt_to_matrix(pose[rig.slots[d]]))));
+                        const auto actual=inverse_affine(character_inverse_bind[static_cast<std::size_t>(j)]);
+                        float e=0.f;for(unsigned k=0;k<16;++k)e=std::max(e,std::abs(predicted[k]-actual[k]));helper_worst=std::max(helper_worst,e);
+                        if(hands_trace)std::cout<<"HELPERS_BIND rest "<<helpers::kSlotNames[d]<<' '<<e<<" (translation "<<predicted[12]-actual[12]<<' '<<predicted[13]-actual[13]<<' '<<predicted[14]-actual[14]<<")\n";}
+                    helper_rig=std::move(rig);
+                    std::cout<<"HELPERS TU3 twist / helper joints (82474A80): "<<skinned<<"/12 on skin joints; twistbones ratios arm "<<helper_rig->ratios.arm
+                             <<" forearm "<<helper_rig->ratios.forearm<<" forearm1 "<<helper_rig->ratios.forearm1<<" upleg "<<helper_rig->ratios.upleg
+                             <<"; rest locals vs SkaterPresentationDB bind within "<<rest_worst<<" rad; RX2 binds vs rest helpers "<<helper_worst<<"\n";}
+                else std::cout<<"HELPERS unavailable: the presentation skeleton lacks a slot or its render parent\n";
+            }catch(const std::exception& e){std::cout<<"HELPERS unavailable: "<<e.what()<<"\n";}
         }
 #endif
         // ---- Skeleton IK (foot_ik.hpp; skate-game physics/foot_ik.rs) ----
@@ -3787,6 +3857,25 @@ int main(int argc, char** argv) {
                         if(hands_trace){const auto w=multiply(a2w,hand_global);const auto& d=lab.body(); // capture framing aid
                             std::cout<<"HANDS_WORLD tick "<<lab.ticks()<<' '<<(side==0?"left":"right")<<" hand "<<w[12]<<' '<<w[13]<<' '<<w[14]
                                      <<" deck "<<f(d[4])<<' '<<f(d[5])<<' '<<f(d[6])<<'\n';}
+                    }
+                    // ==== helpers ==== 82474A80 on this frame's driver locals (taken from the rendered globals; HOST
+                    // matrix -> quaternion), the rest of the presentation pose at its bind; the twist / helper joints
+                    // then hang off their presentation parents like every other joint.
+                    if(helper_rig){
+                        auto pose=helper_rig->bind;using S=helpers::Slot;
+                        for(const auto d:{S::LeftArm,S::LeftShoulder,S::LeftForeArm,S::LeftUpLeg,S::RightArm,S::RightShoulder,S::RightForeArm,S::RightUpLeg}){
+                            const auto b=static_cast<std::size_t>(helper_rig->render_bone[d]);const auto p=static_cast<std::size_t>(render_parents[b]);
+                            const auto q=helpers::rotation_of(multiply(inverse_affine(locals[p]),locals[b]));pose[helper_rig->slots[d]].rotation={q[0],q[1],q[2],q[3]};}
+                        helpers::update(helper_rig->bind,pose,helper_rig->slots,helper_rig->ratios);
+                        for(const auto d:{S::LeftArmTwist,S::LeftShoulderHlp,S::LeftForeArmTwist,S::LeftForeArmTwist1,S::LeftUpLegTwist,S::LeftUpLegHlp,
+                                          S::RightArmTwist,S::RightShoulderHlp,S::RightForeArmTwist,S::RightForeArmTwist1,S::RightUpLegTwist,S::RightUpLegHlp}){
+                            const int j=helper_rig->skin_joint[d];if(j<0)continue;
+                            const auto global=multiply(locals[static_cast<std::size_t>(helper_rig->parent_bone[d])],mat_of(anim::sqt_to_matrix(pose[helper_rig->slots[d]])));
+                            joints[static_cast<std::size_t>(j)]=multiply(a2w,multiply(global,character_inverse_bind[static_cast<std::size_t>(j)]));}
+                        if(hands_trace){const auto& d=lab.body(); // capture framing aid: hips and both up-legs in world
+                            const auto at=[&](int b){const auto w=multiply(a2w,locals[static_cast<std::size_t>(b)]);std::ostringstream o;o<<w[12]<<' '<<w[13]<<' '<<w[14];return o.str();};
+                            std::cout<<"HELPERS_WORLD tick "<<lab.ticks()<<" hips "<<at(helper_rig->parent_bone[S::LeftUpLegHlp])<<" left_upleg "<<at(helper_rig->render_bone[S::LeftUpLeg])
+                                     <<" right_upleg "<<at(helper_rig->render_bone[S::RightUpLeg])<<" deck "<<f(d[4])<<' '<<f(d[5])<<' '<<f(d[6])<<'\n';}
                     }
                 } else for(std::size_t j=0;j<joints.size();++j)joints[j]=live[character_part[j]];
                 if(host_hands){ // ==== hands ==== HOST: the old relaxed curl with a subtle idle flex (no game source)

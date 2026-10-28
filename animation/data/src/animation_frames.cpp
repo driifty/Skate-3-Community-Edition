@@ -73,13 +73,22 @@ public:
         frame_size_ = reader_.u16(h + 24);
         compressed_translation_ = reader_.u8(h + 27) != 0;
         compressed_quaternion_ = reader_.u8(h + 28) != 0;
-        if (!frame_size_) fail("RAW codec has zero frame size");
+        // A part whose masks select no channel stores no frame bytes (SkaterPresentationDB's
+        // trajectory and reparented-bone parts): every channel keeps the identity defaults.
+        bool any = false;
+        for (const auto mask : masks_) any = any || mask != 0;
+        if (!frame_size_ && any) fail("RAW codec has zero frame size");
     }
 
     std::size_t channel_count() const { return channels_; }
 
     void decode_frame(std::size_t frame, std::span<SqtWords> out) const {
         if (out.size() != channels_) fail("RAW output channel count differs from codec");
+        if (!frame_size_) {
+            const std::uint32_t zero = std::bit_cast<std::uint32_t>(0.f), one = std::bit_cast<std::uint32_t>(1.f);
+            for (auto& value : out) value = SqtWords{one, one, one, zero, zero, zero, one, zero, zero, zero};
+            return;
+        }
         if (frame > SIZE_MAX / frame_size_) fail("RAW frame offset overflow");
         const std::size_t delta = frame * frame_size_;
         if (delta > part_.compressed_data.size() || frame_size_ > part_.compressed_data.size() - delta)
