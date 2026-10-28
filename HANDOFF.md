@@ -1,11 +1,42 @@
 # Shared Codex / Claude handoff
 
 Format version: 1
-Updated: 2026-10-27
+Updated: 2026-10-28
 Updated by: Claude
-Checkpoint: main at origin 571bc6f (Drifty's retail camera, pulled into the dirty tree 2026-10-27); graph-driven trick animation, retail camera, game steering, state selection + KnownAir in the viewer (committed to main 2026-10-27 night with the board blend; root CTest 93/93). Later 2026-10-27: wheel-line distance 856 REF (82C07788 thin lines, TrajectoryWorld::thin_line_fraction; the spawn drop is now an air) and the KnownAir COM-following skeleton (82BDE7B8 root, 82BDE634 board target, 82C04270 velocity via new DeckLab::set_linear_velocity, 82BDE748): published time-to-land error 0.021 s (was 0.052). Fakie check: a 207 deg spin landing rolls fakie with the camera behind travel on 89/89 ticks until the graph switches to Switch. Board physics-to-animation blend (82C04368 capture / 82C041C0 apply) ported in tools/deck_viewer/board_animation.hpp and used for every animated-board hook target (CTest board_animation_vs_rust 520,000 words exact; private harness research/private/board-animation-ref-stage). Still HOST: grinds, wipeouts, off-board, plants (most of the remaining graph inputs). Friend/test setup: docs/TESTING_THE_SKATER.md; the private bundle now carries private/stock/data/{anim,state,joystick} and the camera files, and the viewer falls back to them (tested with --anim-assets pointing nowhere). animation/input/tests/data/synthetic.pat replaced with invented coordinates (it had copied stock skater.pat values).
+Checkpoint: main local commits on top of origin 467622b (NOT pushed yet, 2026-10-28): 558a393 game render pose + Normal physics mode, 32a799b deck wobble, 034fdfb skeleton error correction, 10c8fe5 pop ground reference; root CTest 94/94. Three worktree agents in flight (user asked for grinds, manuals, pivots and the animation feel while away): branch grind-port and branch ground-port (both from 467622b, worktrees under skate 3 recomp/.claude/worktrees/agent-*/cpp), branch foot-ik (from 558a393, worktree ../cpp-wt-footik). Merge them into main, re-run scripts + CTest, then push and re-export the friend bundle.
 
 ## 1. Active task and user instructions
+
+2026-10-28 (Claude, user away: "continue with grinds also add to the agenda get
+manuals, pivots/skitching ... make pop height correct ... relook into the
+animations, they are really close but something feels off"):
+- Render pose: the viewer skins the character like TU3's physical pose worker
+  82DB95E8 (render_pose.rs / skeleton_output): evaluated animation for every
+  bone, the 24 solved parts on their mapped bones, mapped locals against the
+  nearest physical ancestor, hierarchy recomposed (detached root 0). All 35
+  skin joints map to hierarchy bones; bind = RIG_TPOSE through the rig-part
+  transform (rig parts match within 1.2e-7). --host-skinning keeps the old
+  rigid part skinning. Visible change: neck/head follow the animation.
+- Physics mode: Normal by default (TU3 reset 82590028 requests mode 1);
+  --physics-mode easy|normal|hardcore. Supersedes "the viewer runs Easy" below.
+- Pop height FIXED: 82D93618 measures current height as (COM - Processed480) .
+  Processed544; the viewer passed the deck centre and world up. Now the ground
+  history's previous ground position (PlayerInput1200) and Reckoning96, so a
+  full flat pop is ~3.4-3.5 m/s (was ~3.9), quick flick ~2.4 (was ~3.0), air
+  ~46 ticks. Surface speed 2656 is the ground-plane deck speed. HOST still:
+  Processed576 (BoardToolkit filtered normal192) = world up (only matters on
+  slopes); the --host-air-owner pop site keeps the old stand-ins.
+- Deck wobble (82BF2E48/2F18/2FB8, tools/deck_viewer/deck_wobble.hpp, CTest
+  deck_wobble_rust_tests): landing from an air category rolls/squishes the
+  drawn deck for MaxTime 1 s and tilts the trucks (DebugViewer::set_board_wobble).
+- Skeleton error correction (82BD83E0 / 82BEC2C0, correction.rs): the drawn
+  skater's parts 1..23 move by the deck prediction error (up to ~3 cm at
+  landings); render only.
+- Known issue (pre-existing, seen in scripts/pop_strength.txt second pop): a
+  full pop with the tail still down (boardZ.y 0.69) goes 201 -> 100 after 3
+  ticks, then re-pops 448 -> 451 and flies normally. Not chased yet.
+- Missing for feel, in flight: foot IK (GeneralUpdate 82BDCA38, skate-core
+  animation/foot_ik, skate-game physics/foot_ik.rs) on branch foot-ik.
 
 DONE, committed (Claude, user /goal): "all trick animations with graph
 smoothing and game parity". Plan/status/evidence: research/ANIMATION_GRAPH.md.
