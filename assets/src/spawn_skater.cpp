@@ -3,6 +3,8 @@
 #include "skate3/assets/spawn_skater.hpp"
 #include "skate3/assets/apt_script.hpp"
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
 #include <stdexcept>
 namespace skate3::assets {
 namespace {
@@ -61,6 +63,13 @@ bool SpawnSkaterScreen::input(FeInput in) {
         const AptValue args[2] = {AptValue::of(static_cast<double>(in == FeInput::down ? key_down : key_up)), AptValue::of(0)};
         player_->call_method(screen_, "UpdateInput", args);
         player_->flush_actions();
+        if (auto* picker = player_->root().find("mSpawnSkater.mContent.mMenuPicker")) { // the control owns the real highlight (it skips headers itself)
+            const auto value = player_->call_method(AptValue::of(picker), "GetValue", {});
+            if (value.kind == AptValue::Kind::number) {
+                const int idx = static_cast<int>(value.to_number());
+                if (idx >= 0 && idx < count) model_.highlight = idx;
+            }
+        }
         return false;
     }
     default: return false;

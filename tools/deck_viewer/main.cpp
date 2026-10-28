@@ -162,7 +162,7 @@ void target_static_skater(DeckLab& lab) {
 } // namespace
 
 struct MapTravelRequest { std::string id,district; std::filesystem::path map; bool signup=false; std::filesystem::path character; /* non-empty: reload this map with that skinned character (Free Play skater picker) */
-                        bool scene=false, leave_scene=false, open_crossbar=false; /* scene: show the picker in the character-creator set; leave_scene: return to the saved map */ };
+                        bool scene=false, leave_scene=false, open_crossbar=false, scene_swap=false; int scene_row=1; /* scene: show the picker in the character-creator set; leave_scene: return to the saved map */ };
 int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,const std::optional<MapTravelRequest>& arrival,std::shared_ptr<void>& carried_window,std::shared_ptr<void>& carried_renderer,std::unique_ptr<viewer::host::PauseMenuHost>& carried_loader) {
     try {
         if (argc < 3) {
@@ -222,7 +222,7 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
         std::optional<std::filesystem::path> script_path;std::optional<std::uint64_t> script_ticks;
         std::optional<std::filesystem::path> record_dir; // --record DIR: play the script live, one tick and one PNG per frame
         std::filesystem::path camera_profile_path="private/camera.s3cam";bool retail_camera=true,camera_goofy=false,camera_shake=true;std::uint64_t camera_trace_every=0;
-        bool menu_enabled=true,open_menu=false,open_freeskate_options=false,scene_picker=false;viewer::host::PauseMenuOptions menu_options;
+        bool menu_enabled=true,open_menu=false,open_freeskate_options=false,scene_picker=false;int scene_row=1;viewer::host::PauseMenuOptions menu_options;
         std::string mission_inspect,mission_entry_inputs;std::filesystem::path mission_bundle="private/missions/University.s3mission";
         for (int i = 3; i < argc; ++i) {
             const std::string arg = argv[i];
@@ -298,6 +298,7 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
                 if(physics_mode==99u)throw std::invalid_argument("--physics-mode must be easy, normal or hardcore");}
             else if(arg=="--camera-trace") camera_trace_every=std::stoull(argv[++i]);
             else if(arg=="--menu-open") open_menu=std::string(argv[++i])!="0";
+            else if(arg=="--scene-row") scene_row=std::stoi(argv[++i]); // the picker row whose skater this scene viewer shows
             else if(arg=="--scene-picker") scene_picker=true; // started on the character-creator set with the Free Play skater picker open
             else if(arg=="--freeskate-options") open_freeskate_options=true; // opens the Free Play options screen (no crossbar route traced yet)
             else if(arg=="--exe-image") menu_options.exe_image=argv[++i];
@@ -404,7 +405,7 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
             if(!menu) std::cout<<"Pause menu disabled: work/retail-ui not found\n";
             else if(open_menu&&menu_enabled) menu->toggle();
             if(open_freeskate_options&&menu&&menu->freeskate_options_screen())menu->freeskate_options_screen()->open();
-            if(scene_picker&&menu)menu->open_spawn_picker();
+            if(scene_picker&&menu){menu->spawn_skater_model().highlight=scene_row;menu->open_spawn_picker();}
         }
 #if defined(SKATE3_HAS_MISSIONS)
         if(mission_entries_enabled&&!menu)throw std::runtime_error("Mission entry presentation needs the original frontend resources under work/retail-ui");
@@ -3682,6 +3683,13 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
                     (buttons&XINPUT_GAMEPAD_Y)!=0,pad_state.Gamepad.sThumbLY,pad_state.Gamepad.sThumbRX,pad_state.Gamepad.sThumbRY};
             }
             bool menu_open=false;
+            if(scene_picker&&menu){ // test hook inside the character-creator set: SKATE3_SCENE_INPUT="frame:input,..." (up down select back option)
+                static const std::string scene_inputs=[]{char* e=nullptr;std::size_t len=0;std::string v;if(_dupenv_s(&e,&len,"SKATE3_SCENE_INPUT")==0&&e)v=e;std::free(e);return v;}();
+                std::string action;std::istringstream commands(scene_inputs);std::string token;
+                while(std::getline(commands,token,',')){const auto colon=token.find(':');if(colon!=std::string::npos&&std::stoull(token.substr(0,colon))==viewer.presented_frames())action=token.substr(colon+1);}
+                if(action=="select")menu->input(assets::FeInput::select);else if(action=="down")menu->input(assets::FeInput::down);else if(action=="up")menu->input(assets::FeInput::up);
+                else if(action=="back")menu->input(assets::FeInput::back);else if(action=="option")menu->input(assets::FeInput::option);
+            }
 #if defined(SKATE3_HAS_MISSIONS)
             bool mission_consumed=false;
             if(mission_host){
@@ -3729,6 +3737,21 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
                     MapTravelRequest to_scene{};to_scene.map=cas_map;to_scene.scene=true;next_map=to_scene;carried_loader=std::move(menu);
                     std::cout<<"SKATER_PICKER entering the character-creator set\n";break;
                 }
+                if(scene_picker&&menu->in_spawn_skater()){ // show the highlighted skater: after the highlight rests for half a second the scene reloads with his model
+                    static int resting_row=-1,resting_frames=0;
+                    const int row=menu->spawn_skater_model().highlight;
+                    if(row!=resting_row){resting_row=row;resting_frames=0;}else ++resting_frames;
+                    if(row!=scene_row&&resting_frames>=30&&row>=0&&static_cast<std::size_t>(row)<menu->spawn_skater_model().rows.size()){
+                        const auto& r=menu->spawn_skater_model().rows[static_cast<std::size_t>(row)];
+                        const std::filesystem::path model=r.recipe=="player"?std::filesystem::path("private/skater-skinned.s3skater"):std::filesystem::path("private/npcs/pros")/(r.recipe+".s3skater");
+                        if(!r.header&&!r.recipe.empty()&&std::filesystem::exists(model)){
+                            carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();
+                            MapTravelRequest swap_request{};swap_request.scene=true;swap_request.scene_swap=true;swap_request.character=model;swap_request.scene_row=row;
+                            next_map=swap_request;carried_loader=std::move(menu);
+                            std::cout<<"SKATER_PICKER showing "<<r.recipe<<'\n';break;
+                        }
+                    }
+                }
                 if(auto& picked=menu->spawn_skater_model();picked.chosen>=0||(scene_picker&&!menu->in_spawn_skater()&&!menu->in_free_skate_options())){
                     std::filesystem::path model;bool swap=false;
                     if(picked.chosen>=0){
@@ -3736,7 +3759,7 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
                         model=row.recipe=="player"?std::filesystem::path("private/skater-skinned.s3skater"):std::filesystem::path("private/npcs/pros")/(row.recipe+".s3skater");
                         if(!std::filesystem::exists(model))std::cout<<"SKATER_PICKER no converted model for "<<row.recipe<<" ("<<model.string()<<"); run tools/convert_pros.py\n";
                         else swap=!std::filesystem::equivalent(model,character_model);
-                        if(!swap)model.clear();
+                        if(!swap&&!scene_picker)model.clear(); // inside the scene the chosen skater is applied to the saved map even when it is the one on show
                     }
                     if(swap||scene_picker){
                         carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();
@@ -3996,12 +4019,20 @@ int main(int argc,char** argv){
         if(arrival->scene||arrival->leave_scene||!arrival->character.empty()){
             const auto drop=[&](std::initializer_list<const char*> names,bool has_value){for(std::size_t i=3;i<arguments.size();){bool hit=false;for(const char* n:names)if(arguments[i]==n)hit=true;if(hit)arguments.erase(arguments.begin()+i,arguments.begin()+std::min(arguments.size(),i+(has_value?2:1)));else ++i;}};
             drop({"--mission-entry-input"},true);
+            if(arrival->scene&&arrival->scene_swap){ // another skater on show inside the set: same scene arguments, new --character / --scene-row
+                drop({"--character","--scene-row"},true);
+                arguments.insert(arguments.end(),{"--character",arrival->character.string(),"--scene-row",std::to_string(arrival->scene_row)});
+                arrival.reset();continue;
+            }
             if(arrival->scene){ // character-creator set: remember the current map and arguments, show the set with the picker open
                 saved_arguments=arguments;
                 drop({"--mission-inspect","--menu-open","--mission-bundle"},true);
                 arguments[2]=arrival->map.string();
                 arguments.insert(arguments.begin()+3,"--scene-picker"); // flag first: trailing flags are read as valued options
                 arguments.insert(arguments.end(),{"--mission-bundle","private/none.s3mission","--menu-open","0"});
+                {char* scripted=nullptr;std::size_t len=0; // test hook: SKATE3_SCENE_INPUT="frame:input,..." drives the picker inside the scene (same syntax as --mission-entry-input)
+                    if(_dupenv_s(&scripted,&len,"SKATE3_SCENE_INPUT")==0&&scripted&&*scripted)arguments.insert(arguments.end(),{"--mission-entry-input",std::string(scripted)});
+                    std::free(scripted);}
                 arrival.reset();continue;
             }
             if(arrival->leave_scene&&!saved_arguments.empty()){arguments=saved_arguments;drop({"--mission-entry-input"},true);if(arrival->open_crossbar){drop({"--menu-open"},true);arguments.insert(arguments.end(),{"--menu-open","1"});}}
