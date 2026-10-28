@@ -2283,7 +2283,14 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
                 // on-board root update belongs to the current state's skeleton update, after selection) ====
                 if(offboard&&offboard_restore_roots&&is_offboard(requested)){roots=offboard_roots_before;offboard_restore_roots=false;
                     if(graph)graph->set_skeleton_root(roots.animation_to_world);}
+                const PS left=state;
                 set_state(requested,&out,false);
+                // ==== offboard: leaving 500 for PhysicsGround / PhysicsAir, the new state's Update runs the root update
+                // this tick (PhysicsAir Update 82D346C0 -> 82BDDA10, the ground update 82BDF530 -> UpdateRootTransforms
+                // 82BE0318; the heading re-initialised by the Biped 82BDE0FC / PhysicsAir Enter 82D34560). The Biped tick
+                // ran none before selection, and the Biped never refreshes animation_to_board or the board prediction:
+                // without it the hook target below comes from the last on-board tick (the board snaps to that heading). ====
+                if(offboard&&is_offboard(left)&&(state==PS::PhysicsGround||state==PS::PhysicsAir))update_roots(out,state==PS::PhysicsGround);
             }
             // ==== offboard: a Biped tick runs no root update (undo this tick's ProcessInput update when 500 was
             // entered); PreState 82DB60EC consumes the grab manager's preceding validation / queries ====

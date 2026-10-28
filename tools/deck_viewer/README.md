@@ -1219,7 +1219,8 @@ Observed (`--advance-ticks 60`): `scripts/offboard_walk_remount.txt`: Y ->
 Dismount.Ground.UserDismount (100 -> 103 -> 500 at tick 74, the controller holds
 the board: 448 = 1), Stand.WithBoard, the left stick -> StandToRun -> Run_Flat
 .WithBoard at 6.0 m/s (Biped cadence 0 -> 2), release -> RunToStand, Y ->
-Mount.Ground.IntoMount.FromWalk -> 500 -> 200 -> 201 -> 100 riding (tick 281).
+Mount.Ground.IntoMount.FromWalk -> 500 -> 200 -> 201 -> 100 -> 103 -> 100 riding
+(tick 280; see Remount release below).
 `scripts/offboard_drop_pickup.txt`: LT drops the board (448 1 -> 2, Stand.NoBoard;
 the board stays on the ground as a released physical body: group 7,
 SkateboardFriction), Run_Flat.NoBoard away from it, LT retrieves it (448 4: the
@@ -1268,6 +1269,24 @@ CollideWithWorldOnly 82DB8E90 would clear it. The viewer now publishes the bit e
 tick (main.cpp ProcessInput): `scripts/ollie_kickout.txt` goes 201 -> 501 at tick
 185, the launch lands at frame 30 (y 74.0002) and 501 -> 500 at 215
 (NB_LAND_SML_FWD_75_INTO_RUN_FWD). No other script changes.
+
+Remount release (2026-10-28, from the TU3 listing). Leaving 500 / 501 for PhysicsAir
+200 or PhysicsGround 100, the new state's Update runs the skeleton root update in the
+same tick: PhysState_PhysicsAir::Update 82D346C0 -> 82BDDA10 -> UpdateRootTransforms
+82BE0318 (the ground update 82BDF530 -> 82BDF558 likewise), with the heading
+re-initialised (Skeleton+16417: the Biped update sets it every tick at 82BDE0FC, and
+82D34388, unnamed but the PhysicsAir Enter by its place and its call to
+PhysicsAir::CalcVelFromJump 82D34BC0, sets it for any previous state but 100 / 103 /
+201). The
+Biped and BipedAir updates (82BDE060, 82BDDD70) never call 82BE0318, so
+animation_to_board and the board prediction stay as the last on-board tick left them.
+The viewer runs its root update before selection and skips it on Biped ticks, so on
+the exit tick the hook target came from that stale frame: the released board snapped
+to the dismount heading for a step (24.5 deg in `offboard_walk_remount`, 47 deg after
+walking off to the side), fell tail-first, scraped and bounced. main.cpp now runs the
+root update right after that transition. `offboard_walk_remount` releases with the
+board on the clip (no step above 8 deg) and goes 201 -> 100 -> 103 -> 100 riding at
+tick 280 on two wheels; only the off-board mount scripts change.
 
 Hippy takeoff (2026-10-28, `==== hippy ====`). Ported: the ProcessAnimAttributes
 82BDA0D0 suffix's HippyJumping strength (skate-core attribute_finalization.rs
