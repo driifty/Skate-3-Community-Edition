@@ -16,6 +16,7 @@ def main():
     ap.add_argument('--clip-file', default='cac_viewer_male')
     ap.add_argument('--clip', default='CAS_STAND')
     ap.add_argument('--frame', type=int, default=0)
+    ap.add_argument('--bind-prefix', default='CAC_', help="name prefix of the bind pose block (CAC_ for cac_viewer_*, SK83_ for sk83_marquee_viewer, RIG_ for marquee_viewer)")
     ap.add_argument('--out', required=True, type=Path)
     a = ap.parse_args()
     sys.path.insert(0, str(a.setup_source)); sys.path.insert(0, str(a.setup_source / 'tools/vendor/skate3_anim'))
@@ -30,7 +31,7 @@ def main():
     # The clip stores per-bone DELTAS (near-identity rotations, zero translations) over the rig's bind pose (the file's CAC_MALE / CAC_FEMALE
     # pose block, raw 'RD' codec, identical to OnBoard.abin's reference pose). The host adds them with the game's ACS AddSQT (anim::add).
     bind = {}
-    pose = next(p for p in abin.poses if p.header.name.upper().startswith('CAC_'))
+    pose = next(p for p in abin.poses if p.header.name.upper().startswith(a.bind_prefix))
     for part in pose.parts:
         ab._place_part_sqts(bind, ab._raw_extract_frame(data, part, 0), part, abin.hierarchy)
     lines = ['parents ' + ' '.join(str(abin.hierarchy.parents[b]) for b in range(36))]  # the CAC hierarchy's parents (SKATEBOARD_ROOT hangs off the hips here)

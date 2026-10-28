@@ -568,7 +568,8 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
                 for(std::size_t b=0;b<rest.size();++b)render_bind_inverse[b]=inverse_affine(multiply(T,mat_of(rest[b])));
                 render_pose_ready=true;
                 if(scene_picker){ // Free Play picker: the retail CAS_STAND pose (tools/cas/bake_cas_pose.py): per-bone deltas over the bind pose, added with ACS AddSQT
-                    std::ifstream in("private/cas/cas_stand.sqt");
+                    std::string pose_path="private/cas/cas_stand.sqt";{char* e=nullptr;std::size_t len=0;if(_dupenv_s(&e,&len,"SKATE3_CAS_POSE")==0&&e&&*e)pose_path=e;std::free(e);} // SKATE3_CAS_POSE: another baked pose file (candidates in private/cas/cand)
+                    std::ifstream in(pose_path);
                     std::vector<Mat4> locals(rest.size());std::vector<std::int32_t> parents;bool ok=static_cast<bool>(in);
                     for(std::size_t b=0;b<locals.size();++b)locals[b]=mat_of(rest[b]);
                     for(std::string line;ok&&std::getline(in,line);){
