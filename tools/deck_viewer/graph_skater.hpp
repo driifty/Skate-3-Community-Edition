@@ -8,6 +8,7 @@
 // the preceding tick, either with the reference producer formula
 // (skate-game physics/animation_phase.rs) or as a labelled HOST stand-in.
 // The per-field decisions are tabulated in tools/deck_viewer/README.md.
+#include "skate3/anim/playback_tree.hpp"
 #include "skate3/deck_lab.hpp"
 #include "skate3/ollie_graph.hpp"
 #include "skate3/skater_profile.hpp"

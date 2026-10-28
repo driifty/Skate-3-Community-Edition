@@ -480,8 +480,7 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
         // Without its stock inputs the viewer keeps the static bind pose.
         std::unique_ptr<gs::GraphSkater> graph;
         gs::TrickFeed trick_feed;assets::TrickDisplayInput hud_input;
-        if(std::filesystem::exists("private/hud-data/tricks.csv")&&trick_feed.load("private/hud-data/tricks.csv"))std::cout<<"TRICK_DISPLAY fed by the graph skater's ScoringTrick names (provisional sequence/timer/multiplier; see tools/deck_viewer/trick_feed.hpp)
-";
+        if(std::filesystem::exists("private/hud-data/tricks.csv")&&trick_feed.load("private/hud-data/tricks.csv"))std::cout<<"TRICK_DISPLAY fed by the graph skater's ScoringTrick names (provisional sequence/timer/multiplier; see tools/deck_viewer/trick_feed.hpp)\n";
         if(graph_enabled){
             std::string why;
             const bool attached=
@@ -2790,8 +2789,7 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
                 if(trick_feed.loaded()&&menu&&menu->trick_display_screen()){
                     assets::TrickDisplayEvents events{};
                     if(trick_feed.tick(out,1.0/60.0,hud_input,events)){menu->trick_display_screen()->publish(hud_input,events);}
-                    if(!trick_feed.last_log().empty())std::cout<<trick_feed.last_log()<<'
-';
+                    if(!trick_feed.last_log().empty())std::cout<<trick_feed.last_log()<<'\n';
                 }
             }
             catch(const std::exception& e){
