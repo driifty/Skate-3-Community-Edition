@@ -52,6 +52,7 @@ bool SpawnSkaterScreen::input(FeInput in) {
     case FeInput::up: case FeInput::down: {
         const int count = static_cast<int>(model_.rows.size());
         if (count == 0) return false;
+        const int previous = model_.highlight;
         int next = model_.highlight;
         for (int n = 0; n < count; ++n) { // headers are skipped like the menu_picker does
             next = (next + (in == FeInput::down ? 1 : count - 1)) % count;
@@ -67,7 +68,8 @@ bool SpawnSkaterScreen::input(FeInput in) {
             const auto value = player_->call_method(AptValue::of(picker), "GetValue", {});
             if (value.kind == AptValue::Kind::number) {
                 const int idx = static_cast<int>(value.to_number());
-                if (idx >= 0 && idx < count) model_.highlight = idx;
+                // Trust the control only when it landed on a selectable row; otherwise keep the tracked row (before its intro has run it may not have moved).
+                if (idx >= 0 && idx < count && !model_.rows[static_cast<std::size_t>(idx)].header && idx != previous) model_.highlight = idx;
             }
         }
         return false;
