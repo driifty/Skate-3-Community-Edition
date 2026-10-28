@@ -207,8 +207,16 @@ struct DebugViewer::Impl {
             const auto rwcm = std::find_if(skate->extensions.begin(), skate->extensions.end(), [](const auto& e) {
                 return std::string_view(e.tag.data(), 4) == "RWCM" && e.schema == 1;
             });
-            if (rwcm == skate->extensions.end()) throw std::runtime_error("package has no RWCM collision archive");
-            asset = offload([&] { return decode_rwcmset(rwcm->payload, decode); });
+            if (rwcm == skate->extensions.end()) {
+                // HOST: a render-only scene map (character-creator set) carries its visible triangles as stand-in collision (assets/src/skate_map.cpp).
+                if (skate->geometry.collision.empty()) throw std::runtime_error("package has no RWCM collision archive");
+                for (const auto& c : skate->geometry.collision) {
+                    Triangle t;
+                    for (std::size_t k = 0; k < 3; ++k) t.points[k] = Vec3{c.points[k][0], c.points[k][1], c.points[k][2]};
+                    asset.triangles.push_back(t);
+                }
+            }
+            else asset = offload([&] { return decode_rwcmset(rwcm->payload, decode); });
             map_rails = skate->rails;
             for (const auto& e : skate->extensions)
                 if (std::string_view(e.tag.data(), 4) == "WMET") map_grind_extensions.push_back(e);

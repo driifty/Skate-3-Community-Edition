@@ -88,6 +88,7 @@ public:
     assets::SpawnSkaterScreen* spawn_skater_screen()const{return spawn_skater.get();}
     assets::SpawnSkaterModel& spawn_skater_model(){return spawn_model;}
     bool in_spawn_skater()const{return pause_fe->in_spawn_skater();}
+    void open_spawn_picker(){pause_fe->open_spawn_picker();}
     void toggle() { pause_fe->toggle(); }
     void update_for_test(double seconds){pause_fe->update(seconds);}
     void input(assets::FeInput key){pause_fe->input(key); }

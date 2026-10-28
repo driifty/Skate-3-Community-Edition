@@ -413,7 +413,20 @@ SkateMap parse_skate_map(std::span<const std::uint8_t> data, const SkateLoadOpti
     const bool has_rwcm = std::any_of(map.extensions.begin(), map.extensions.end(), [](const SkateExtension& e) {
         return std::memcmp(e.tag.data(), "RWCM", 4) == 0 && e.schema == 1 && !e.payload.empty();
     });
-    if (map.geometry.collision.empty() && !has_rwcm) fail("requires triangle collision or an embedded RWCM archive");
+    if (map.geometry.collision.empty() && !has_rwcm) {
+        // HOST: a render-only map (the character-creator set, tools/cas/pack_createskater.py) has no authored collision; its visible
+        // triangles stand in so the viewer can hold a skater on the floor. Maps with real collision never reach this.
+        const auto& g = map.geometry;
+        if (g.indices.size() < 3) fail("requires triangle collision or an embedded RWCM archive");
+        for (std::size_t i = 0; i + 2 < g.indices.size(); i += 3) {
+            SkateCollision c;
+            for (int k = 0; k < 3; ++k) {
+                const auto& v = g.vertices.at(g.indices[i + static_cast<std::size_t>(k)]);
+                c.points[static_cast<std::size_t>(k)] = {v.position[0], v.position[1], v.position[2]};
+            }
+            map.geometry.collision.push_back(c);
+        }
+    }
     if (r.at() != data.size()) fail(std::to_string(data.size() - r.at()) + " unexplained trailing bytes");
     return map;
 }

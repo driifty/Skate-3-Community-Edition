@@ -116,6 +116,8 @@ public:
     // INFERRED order: the user reports the picker sits between the pause menu and the traffic / pedestrian screen.
     void set_spawn_skater(SpawnSkaterScreen* screen) { picker_ = screen; }
     bool in_spawn_skater() const { return state_ == State::spawn_skater; }
+    // Opens the picker directly (the character-creator scene viewer starts with it open, no crossbar).
+    void open_spawn_picker();
     // The Free Play options screen (freeskate_options.apt): pushed over the crossbar by the SoloFreeskateOptions row.
     // INFERRED: the row names (Career: SoloFreeskate, Free Play mode: SoloFreeskateOptions) are the only evidence for this route
     // (the sub_826004A8 case that handles them is not traced; the native Career row may also switch the game mode).

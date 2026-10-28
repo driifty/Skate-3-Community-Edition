@@ -52,7 +52,7 @@ with `--character <model>` (`MapTravelRequest::character`). Marquee recipes: `da
 ## 5. Character-creator backdrop
 
 `data/content/world/models/DIST_CreateSakter.rx2` (+ `_Textures.rx2`) in `big/miscload.big`: 7 meshes (wall/ledge/floor), placed at
-y = 200. Rendering NOT DONE. See HANDOFF "PICKER BACKDROP FOUND".
+y = 200. Packed by `tools/cas/pack_createskater.py` into `private/cas/CreateSkater.skate` and shown as a stand-alone map while the picker is open (see HANDOFF "PICKER BACKDROP NOW RENDERS"): render-only skate with stand-in collision, scene switch through the district-reload mechanism (`MapTravelRequest::scene`, `--scene-picker`). Retail skater pose (holding the board), camera framing and CAS lighting NOT DONE.
 
 ## 6. Living world (population)
 

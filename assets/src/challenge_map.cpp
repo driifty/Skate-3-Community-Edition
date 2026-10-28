@@ -370,6 +370,13 @@ bool PauseFrontEnd::active() const {
     return state_ != State::closed || crossbar_.is_open() || (map_ && map_->is_open());
 }
 
+void PauseFrontEnd::open_spawn_picker() {
+    if (!picker_) return;
+    picker_->open();
+    state_ = State::spawn_skater;
+    events.push_back("FE push spawn skater (scene)");
+}
+
 void PauseFrontEnd::toggle() {
     switch (state_) {
     case State::closed:
