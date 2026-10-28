@@ -1253,14 +1253,21 @@ all; the 21 older scripts keep their sequences and logs (`--host-offboard`
 identical). With `--host-offboard` the new scripts take the old paths (no
 500..503: 103 -> 200 / 201, the runout's 500 unsupported, and wipeouts).
 
-Reference behaviour worth knowing: a BipedAir entered from the on-board air (Y
-while falling: KnownAir 201 -> 501 kickout) launches on Enter (selector not
-preinitialized) and the same tick's requery (82D6E798, restart allowed after the
-launch reset) replaces slot 0 with a query of the cleared selected candidate, so a
-single-candidate (kind 1) entry launch has no landing contact (valid 0, 10 s
-remaining) and the body target sinks into the ground (squash, reason 18 ->
-WipeoutGround). The C++ matches the reference here word for word (the air
-harness's entry-launch sequences show the same misses); it is not a viewer change.
+Air dismount (Y while falling: KnownAir 201 -> 501 kickout), fixed 2026-10-28 from
+the TU3 listing. BipedAir Enter 82D2E5C0 launches (selector not preinitialized;
+82D7BA78 with current 0 -> mode 2, one candidate) and the same tick's Update runs the
+requery 82D6E798, which queries the reset selection (+6080, zeroed by 82D6BD78)
+into the same slot (+48) as candidate 0 (82D6CC24 loop: +48 + i*240). The Rust
+reference never suppresses that requery, so the landing was lost (valid 0, 10 s
+remaining, the root fell through the floor -> reason 26 / 18 wipeouts). In TU3 its
+only gate that matters is Processed2488 bit 22 (82D6E7D4..E0; its only reader),
+transferred every tick from Player1296 bit 18, which the PhysicalPlayerHiLOD
+constructor 82DB18A0 sets through CollideNormally 82DB8F60 (82DB3030..307C; the
+teleport handler 82DB8E44 repeats the choice) for the normally colliding player;
+CollideWithWorldOnly 82DB8E90 would clear it. The viewer now publishes the bit every
+tick (main.cpp ProcessInput): `scripts/ollie_kickout.txt` goes 201 -> 501 at tick
+185, the launch lands at frame 30 (y 74.0002) and 501 -> 500 at 215
+(NB_LAND_SML_FWD_75_INTO_RUN_FWD). No other script changes.
 
 Hippy takeoff (2026-10-28, `==== hippy ====`). Ported: the ProcessAnimAttributes
 82BDA0D0 suffix's HippyJumping strength (skate-core attribute_finalization.rs

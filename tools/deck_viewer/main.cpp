@@ -1932,6 +1932,13 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
             }
             flags_2484=grind?out.attribute_flags_2484:0u;  // IsDark / GrindTrick
             flags_2488=(flags_2488&0x001F'FFFFu)|out.attribute_flags_2488; // OneFootIntent
+            // Processed2488 bit 22 <- Player1296 bit 18 (the input-phase publication transfers it every tick). The
+            // PhysicalPlayerHiLOD constructor 82DB18A0 (82DB3030..307C; again after a teleport, 82DB8E44) sets it with
+            // CollideNormally 82DB8F60 for the normally colliding player (Init_IPhysical+24 absent or its check true), the
+            // viewer's player; CollideWithWorldOnly 82DB8E90 would clear it. Its one TU3 reader is BipedAir's requery
+            // 82D6E798 (82D6E7D4..E0), which it suppresses: otherwise the requery of the reset selection (+6080 cleared by
+            // 82D6BD78) replaces the fresh launch's slot 0 (+48) on the Enter tick and an air dismount's landing is lost.
+            flags_2488|=1u<<22;
             if(surface_profiles){ // ==== surfaces ==== finish_input: select_surface (82DB4484..4514 + 82D86018) from the completed
                 // PhysOut's Collision+16, frame.rs's GroundProfiles select, and publish_physical_outputs' Processed2488 bit 30 /
                 // 2924 from the completed Collision 3481 / 28 (82DB8120's water flag / height).
