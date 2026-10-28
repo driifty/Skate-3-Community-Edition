@@ -5,6 +5,7 @@
 #include "skate3/anim/animation_banks.hpp"
 #include "skate3/anim/animation_frames.hpp"
 #include "skate3/anim/animation_metadata.hpp"
+#include "skate3/anim/blend_pose.hpp"
 #include "skate3/anim/playback.hpp"
 #include "skate3/anim/pose_evaluator.hpp"
 #include <filesystem>
@@ -21,7 +22,8 @@ PlaybackTree build_stock_tree(const AnimationMetadata& metadata, const std::stri
                               std::span<const std::pair<AttributeName, AttributeName>> construction);
 
 // Both stock skater banks (OnBoard, OffBoard), their merged metadata and frames.
-class StockAnimation : public FrameSource {
+// Also the clips' authored blend-pose streams (Clip::EvalBlendPose 82D26010).
+class StockAnimation : public FrameSource, public BlendPoseSource {
 public:
     explicit StockAnimation(const std::filesystem::path& asset_root);
     const AnimationMetadata& metadata() const { return metadata_; }
@@ -33,6 +35,7 @@ public:
     std::span<const std::int32_t> parents() const override { return frames_->parents; }
     std::span<const std::int32_t> mirror_indices() const override { return frames_->mirror_indices; }
     bool has_trajectory() const override { return frames_->has_trajectory; }
+    const std::vector<BlendPoseTrack>& blend_pose_tracks(const std::string& clip) const override;
 
 private:
     std::unique_ptr<AnimationBanks> banks_;
@@ -40,6 +43,7 @@ private:
     AnimationMetadata metadata_;
     mutable std::mutex mutex_;
     mutable std::map<std::string, ClipSamples, std::less<>> samples_;
+    mutable std::map<std::string, std::vector<BlendPoseTrack>, std::less<>> tracks_;
 };
 
 } // namespace skate3::anim

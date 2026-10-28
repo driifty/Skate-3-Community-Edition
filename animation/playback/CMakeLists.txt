@@ -1,4 +1,4 @@
-add_library(skate3_anim_playback STATIC src/pose_math.cpp src/playback_tree.cpp src/playback.cpp src/pose_evaluator.cpp)
+add_library(skate3_anim_playback STATIC src/pose_math.cpp src/playback_tree.cpp src/playback.cpp src/pose_evaluator.cpp src/blend_pose.cpp)
 target_include_directories(skate3_anim_playback PUBLIC include)
 target_link_libraries(skate3_anim_playback PUBLIC skate3_anim_common)
 
@@ -12,4 +12,10 @@ if(BUILD_TESTING)
   add_executable(skate3_anim_phase_blend_tu3_tests tests/phase_blend_tu3_tests.cpp)
   target_link_libraries(skate3_anim_phase_blend_tu3_tests PRIVATE skate3_anim_playback)
   add_test(NAME anim_phase_blend_tu3 COMMAND skate3_anim_phase_blend_tu3_tests)
+endif()
+
+if(BUILD_TESTING)
+  add_executable(skate3_anim_blend_pose_tests tests/blend_pose_tests.cpp)
+  target_link_libraries(skate3_anim_blend_pose_tests PRIVATE skate3_anim_playback)
+  add_test(NAME anim_blend_pose_units COMMAND skate3_anim_blend_pose_tests)
 endif()

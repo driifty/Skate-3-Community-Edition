@@ -13,7 +13,7 @@ endif()
 file(GLOB SKATE3_ANIM_MOTION_SOURCES CONFIGURE_DEPENDS src/motion/*.cpp src/core/*.cpp)
 target_sources(skate3_anim_host PRIVATE src/motion_play.cpp src/stock_collections.cpp ${SKATE3_ANIM_MOTION_SOURCES})
 # skater_animation.rs actor (needs the ActionGraph host below).
-target_sources(skate3_anim_host PRIVATE src/skater_animation.cpp)
+target_sources(skate3_anim_host PRIVATE src/skater_animation.cpp src/hand_animation.cpp)
 target_link_libraries(skate3_anim_host PUBLIC skate3_anim_graph skate3_anim_vault)
 
 # Per-family unit tests (tests/motion_family_<name>.cpp), each run with the
@@ -26,6 +26,11 @@ if(BUILD_TESTING)
     target_link_libraries(skate3_anim_${test_name} PRIVATE skate3_anim_host)
     add_test(NAME anim_${test_name} COMMAND skate3_anim_${test_name} "${SKATE3_STOCK_ASSET_ROOT}" "${SKATE3_GAME_DATA_DIR}")
   endforeach()
+
+  # Retail hand animation on the stock banks (data-gated; skips cleanly).
+  add_executable(skate3_anim_hand_animation_stock tests/hand_animation_stock.cpp)
+  target_link_libraries(skate3_anim_hand_animation_stock PRIVATE skate3_anim_host)
+  add_test(NAME anim_hand_animation_stock COMMAND skate3_anim_hand_animation_stock "${SKATE3_STOCK_ASSET_ROOT}")
 
   # SkaterAnimation actor wiring on the stock data (data-gated; skips cleanly).
   add_executable(skate3_anim_skater_animation_smoke tests/skater_animation_smoke.cpp)

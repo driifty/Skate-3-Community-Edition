@@ -336,6 +336,15 @@ struct TickOutput {
     // axes X, Y, Z then translation): the base of the render pose (render_pose.rs).
     std::vector<std::array<std::array<float, 4>, 4>> pose_locals;
     bool doing_trick{};
+    // ==== hands ==== Retail finger animation of this tick (hand_animation.hpp; DispatchHandsFaceAnim 82593318):
+    // [0] left, [1] right; locals are hand-bank hierarchy locals (roots relative to the body hand bone).
+    struct Hand {
+        std::vector<std::array<std::array<float, 4>, 4>> locals;
+        std::uint32_t poses{}, stream_words{};
+        bool failed{};
+    };
+    std::array<Hand, 2> hands;
+    bool hands_mirrored{}; // a Mirror node set the blend-pose buffer's flag: each hand reads the other's stream
     // ---- foot IK inputs (foot_ik.hpp, skate-game physics/foot_ik.rs update) ----
     // This tick's animation hierarchy globals (packet hierarchy): the IK's original
     // joints and its reparented targets.
@@ -407,6 +416,12 @@ public:
     // The db.big collections loaded for the graphs (settings of the viewer's
     // physical-player owners).
     const anim::StockCollections& collections() const;
+    // ==== hands ==== the retail hand banks (SkaterLeftHand / SkaterRightHand.abin) were found and loaded;
+    // side 0 left, 1 right: hand hierarchy bone names (LEFTHANDTHUMB1, ...) and parents (-1: the body hand bone).
+    bool has_hands() const;
+    const std::vector<std::string>& hand_bone_names(std::size_t side) const;
+    const std::vector<std::int32_t>& hand_bone_parents(std::size_t side) const;
+    std::vector<std::array<std::array<float, 4>, 4>> hand_rest_locals(std::size_t side) const; // the hand bank RIG_TPOSE
     const anim::AnimationMetadata& metadata() const; // ==== offboard: the stock ABIN clip metadata (Biped clip metrics) ====
     // Render pose inputs (render_pose.rs / skeleton_output 82DB95E8): the animation
     // hierarchy's bone names and parents, its RIG_TPOSE rest globals (animation space),

@@ -68,6 +68,31 @@ Clip read_clip(Reader r, const RecordHeader& h) {
     clip.loop_translation_words = r.words<4>(p);
     clip.loop_rotation_words = r.words<4>(p + 16);
     clip.parts = read_parts(r, p, 56, (clip.flags >> 8) & 31, (clip.flags & 0x20000000u) != 0);
+    // RECOVERED, Clip::EvalBlendPose 82D26010..60C4: flags bits 13..17 count the
+    // blend-pose streams; word +48 is the payload-relative offset of a table of
+    // payload-relative stream offsets. A stream holds two FastString36 names
+    // (BlendPoseBuffer::CreateStream 82D167F8's stream and mirror partner), a key
+    // count at +48 and 4-byte keys at +52: int16 time (x 1/8191 of the clip
+    // length, 822F8620) and uint16 pose id.
+    const std::size_t stream_count = (clip.flags >> 13) & 31;
+    if (stream_count != 0) {
+        const std::size_t table = r.relative(p, r.u32(p + 48), 4 * stream_count).begin;
+        clip.blend_pose_streams.reserve(stream_count);
+        for (std::size_t k = 0; k < stream_count; ++k) {
+            const std::size_t at = r.relative(p, r.u32(table + 4 * k), 52).begin;
+            BlendPoseStream stream;
+            stream.name_words = r.words<6>(at);
+            stream.mirror_words = r.words<6>(at + 24);
+            stream.name = r.name(at, 6);
+            stream.mirror_name = r.name(at + 24, 6);
+            const std::size_t keys = r.u32(at + 48);
+            r.take(at + 52, checked_mul(keys, 4, at, "blend pose key size overflow"));
+            stream.keys.reserve(keys);
+            for (std::size_t i = 0; i < keys; ++i)
+                stream.keys.push_back({static_cast<std::int16_t>(r.u16(at + 52 + 4 * i)), r.u16(at + 54 + 4 * i)});
+            clip.blend_pose_streams.push_back(std::move(stream));
+        }
+    }
     return clip;
 }
 

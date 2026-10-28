@@ -128,6 +128,22 @@ const ClipSamples& StockAnimation::clip(const std::string& name) const {
     return samples_.emplace(name, std::move(samples)).first->second;
 }
 
+const std::vector<BlendPoseTrack>& StockAnimation::blend_pose_tracks(const std::string& name) const {
+    std::lock_guard lock(mutex_);
+    if (const auto it = tracks_.find(name); it != tracks_.end()) return it->second;
+    std::vector<BlendPoseTrack> tracks;
+    for (const auto& bank : banks_->banks) // clip names are disjoint across the two banks
+        if (const auto clip = bank->clip(name)) {
+            for (const auto& stream : clip.data->blend_pose_streams) {
+                BlendPoseTrack track{stream.name_words, stream.mirror_words, {}};
+                for (const auto& key : stream.keys) track.keys.push_back({key.time, key.pose});
+                tracks.push_back(std::move(track));
+            }
+            break;
+        }
+    return tracks_.emplace(name, std::move(tracks)).first->second;
+}
+
 const std::vector<SqtWords>& StockAnimation::named_pose(const std::string& name) const { return frames_->named_pose(name).samples; }
 
 } // namespace skate3::anim

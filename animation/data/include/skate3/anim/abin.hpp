@@ -107,12 +107,26 @@ struct PartEntry {
     std::optional<AnimationPart> part;
 };
 
+// One authored blend-pose stream of a clip (hand / face pose keys), read as
+// Clip::EvalBlendPose 82D26010 does: the stream name, its mirror partner (the
+// pair BlendPoseBuffer::CreateStream 82D167F8 registers) and the keys.
+struct BlendPoseKey {
+    std::int16_t time{};   // fraction of the clip length in 1/8191 steps
+    std::uint16_t pose{};  // frame of the stream's POSES clip
+};
+struct BlendPoseStream {
+    std::array<std::uint32_t, 6> name_words{}, mirror_words{}; // FastString36 words
+    std::string name, mirror_name;                             // decoded, uppercase
+    std::vector<BlendPoseKey> keys;
+};
+
 struct Clip {
     std::uint32_t fps_bits{}, frame_count_bits{}, base_speed_bits{}, flags{};
     std::array<std::uint32_t, 4> loop_translation_words{}, loop_rotation_words{};
     std::size_t attribute_offset{};
     std::uint8_t attribute_count{};
     std::vector<PartEntry> parts;
+    std::vector<BlendPoseStream> blend_pose_streams; // flags bits 13..17 (82D26064)
     bool looping() const { return (flags & 0x10000000u) != 0; }
     bool channel_animation() const { return (flags & 0x20000000u) != 0; }
     bool phase_controlled() const { return (flags & 0x40000000u) != 0; }

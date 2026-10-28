@@ -4,6 +4,9 @@
 //                                       malformed-bank rejection.
 //   --stock ASSET_ROOT                  owned stock banks: load, identities,
 //                                       named clips/poses, lazy cache, metadata.
+//   --hands ASSET_ROOT                  owned retail hand banks (RAW decode,
+//                                       simulation vs presentation rest pose)
+//                                       and the body clips' blend-pose streams.
 //   --rust-parity ASSET_ROOT FRAMES METADATA
 //                                       every clip and named pose of both banks
 //                                       word-for-word against the unchanged Rust
@@ -18,6 +21,7 @@
 #include <algorithm>
 #include <bit>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -236,32 +240,115 @@ int run_stock(const std::filesystem::path& root) {
     return 0;
 }
 
-int list_hand_attributes(const std::filesystem::path& root) {
-    const auto metadata = AnimationBanks::load(root).metadata();
-    std::map<std::string, std::size_t> counts;
-    for (const auto& [clip_name, records] : metadata.clips())
-        for (const auto& clip : records)
-            for (const auto& attribute : clip.attributes) ++counts[attribute.name];
-    for (const auto& [name, count] : counts) std::cout << "ATTRIBUTE " << name << ' ' << count << '\n';
-    return 0;
-}
+// ---------------------------------------------------------------- hands
+// The retail hand banks (Simulation::InitAnimation 82858810 loads SkaterLeftHand /
+// SkaterRightHand and registers their 62 POSES frames; SkaterPresentation::
+// InitAnimation 82787EA8 loads the *Pres banks) and the body clips' blend-pose
+// streams (Clip::EvalBlendPose 82D26010).
 
-int inspect_hand_bank(const std::filesystem::path& path) {
+AnimationFrames single_bank_frames(const std::filesystem::path& path) {
     auto bank = std::make_shared<abin::Bank>(abin::Bank::load(path));
     bank->validate_positional_parts();
-    AnimationBanks banks{{bank}, {"retail-hand"}};
-    const auto frames = AnimationFrames::from_banks(banks);
-    const auto& clip = frames.clip("POSES");
-    std::cout << "HAND " << frames.bone_names.size() << " bones " << clip.frames.size() << " frames\n";
-    for (std::size_t f = 0; f < clip.frames.size(); ++f) {
-        double distance = 0.0;
-        for (std::size_t b = 0; b < clip.frames[f].size(); ++b)
-            for (std::size_t lane = 0; lane < 10; ++lane) {
-                const double d = std::bit_cast<float>(clip.frames[f][b][lane]) - std::bit_cast<float>(clip.frames[0][b][lane]);
-                distance += d * d;
-            }
-        std::cout << f << ' ' << std::sqrt(distance) << '\n';
+    AnimationBanks banks{{bank}, {"hand"}};
+    return AnimationFrames::from_banks(banks);
+}
+
+int run_hands(const std::filesystem::path& root) {
+    const auto anim = root / "private" / "stock" / "data" / "anim";
+    // raw_quaternion: unit quaternions with w >= 0 over a sweep of packed words.
+    double worst_norm = 0.0;
+    bool nonnegative_w = true;
+    for (std::uint64_t word = 0; word <= 0xffffffffull; word += 0x10001ull) {
+        const auto q = raw_quaternion(static_cast<std::uint32_t>(word));
+        const double n = std::sqrt(double(q[0]) * q[0] + double(q[1]) * q[1] + double(q[2]) * q[2] + double(q[3]) * q[3]);
+        worst_norm = std::max(worst_norm, std::abs(n - 1.0));
+        nonnegative_w = nonnegative_w && q[3] >= 0.f;
     }
+    check(worst_norm < 1e-5 && nonnegative_w, "raw_quaternion yields unit quaternions with w >= 0");
+    const auto identity = raw_quaternion(0);
+    check(identity[0] == 0.f && identity[1] == 0.f && identity[2] == 0.f && identity[3] == 1.f, "raw_quaternion(0) is identity");
+
+    for (const char* side : {"Left", "Right"}) {
+        const auto sim = single_bank_frames(anim / ("Skater" + std::string(side) + "Hand.abin"));
+        const auto pres = single_bank_frames(anim / ("Skater" + std::string(side) + "HandPres.abin"));
+        check(sim.bone_names.size() == 17 && sim.parents == pres.parents && sim.bone_names == pres.bone_names && !sim.has_trajectory,
+              std::string(side) + " hand: 17-bone hierarchy shared by the simulation and presentation banks");
+        const auto& poses = sim.clip("POSES");
+        check(poses.frame_count() == 62 && std::bit_cast<float>(poses.fps_bits) == 60.f, std::string(side) + " hand POSES: 62 frames at 60 fps");
+        // POSES are additive on RIG_TPOSE (SetUpBlendPoseStream 82592EB0..2F0C adds
+        // rig_TPose with AddSQT): their translations are millimetre deltas (the left
+        // hand authors a few, the right hand none), not the 2..9 cm bone offsets.
+        double largest_translation = 0.0;
+        for (const auto& frame : poses.frames)
+            for (const auto& bone : frame)
+                for (std::size_t lane = 7; lane < 10; ++lane)
+                    largest_translation = std::max(largest_translation, double(std::abs(std::bit_cast<float>(bone[lane]))));
+        std::cout << side << " hand POSES largest translation " << largest_translation << '\n';
+        check(largest_translation < 0.01, std::string(side) + " hand POSES carry delta translations (additive on RIG_TPOSE)");
+        // The simulation RIG_TPOSE (RAW, compressed rotations) against the presentation
+        // RIG_TPOSE (left: VBR through the verified decoder; right: RAW): the same rest
+        // skeleton, rotations within the 11/10/11-bit quantisation, translations within
+        // the VBR codec's error (the right hand's two RAW poses are identical).
+        const auto& a = sim.named_pose("RIG_TPOSE").samples;
+        const auto& b = pres.named_pose("RIG_TPOSE").samples;
+        double worst_angle = 0.0, worst_translation = 0.0;
+        std::ostringstream detail;
+        for (std::size_t bone = 0; bone < a.size() && bone < b.size(); ++bone) {
+            const Sqt x = sqt_from_words(a[bone]), y = sqt_from_words(b[bone]);
+            // VBR rotations are not renormalised by the codec: compare directions.
+            double dot = 0.0, nx = 0.0, ny = 0.0;
+            for (int i = 0; i < 4; ++i) {
+                dot += double(x.rotation[i]) * y.rotation[i];
+                nx += double(x.rotation[i]) * x.rotation[i];
+                ny += double(y.rotation[i]) * y.rotation[i];
+            }
+            dot /= std::sqrt(nx * ny);
+            worst_angle = std::max(worst_angle, 2.0 * std::acos(std::min(1.0, std::abs(dot))));
+            detail << "  " << sim.bone_names[bone] << " sim q " << x.rotation[0] << ' ' << x.rotation[1] << ' ' << x.rotation[2] << ' ' << x.rotation[3]
+                          << " pres q " << y.rotation[0] << ' ' << y.rotation[1] << ' ' << y.rotation[2] << ' ' << y.rotation[3]
+                          << " t " << x.translation[0] << ' ' << x.translation[1] << ' ' << x.translation[2] << " / " << y.translation[0] << ' ' << y.translation[1] << ' ' << y.translation[2] << '\n';
+            for (int i = 0; i < 3; ++i) worst_translation = std::max(worst_translation, double(std::abs(x.translation[i] - y.translation[i])));
+        }
+        std::cout << side << " hand RIG_TPOSE sim vs pres: worst rotation " << worst_angle << " rad, worst translation "
+                  << worst_translation << '\n';
+        if (!(worst_angle < 0.01 && worst_translation < 5e-4)) std::cout << detail.str();
+        check(a.size() == 17 && b.size() == 17 && worst_angle < 0.01 && worst_translation < 5e-4,
+              std::string(side) + " hand simulation and presentation rest poses agree");
+    }
+
+    // Blend-pose streams of the body clips: LEFTHAND / RIGHTHAND / FACE with their
+    // mirror partners, pose ids inside the 62 registered hand poses, key times in
+    // 0..8191 and non-decreasing.
+    const auto banks = AnimationBanks::load(root);
+    std::size_t clips = 0, streamed = 0;
+    bool names_ok = true, keys_ok = true;
+    std::uint16_t max_hand_pose = 0;
+    for (const auto& bank : banks.banks)
+        for (const auto& record : bank->records()) {
+            const auto* clip = std::get_if<abin::Clip>(&record.data);
+            if (!clip) continue;
+            ++clips;
+            streamed += clip->blend_pose_streams.empty() ? 0 : 1;
+            for (const auto& s : clip->blend_pose_streams) {
+                names_ok = names_ok && ((s.name == "LEFTHAND" && s.mirror_name == "RIGHTHAND") ||
+                                        (s.name == "RIGHTHAND" && s.mirror_name == "LEFTHAND") ||
+                                        (s.name == "FACE" && s.mirror_name == "FACE"));
+                // Authored keys may start before the clip (negative times).
+                std::int16_t previous = -8191;
+                for (const auto& key : s.keys) {
+                    keys_ok = keys_ok && key.time >= previous && key.time <= 8191;
+                    previous = key.time;
+                    if (s.name != "FACE") max_hand_pose = std::max(max_hand_pose, key.pose);
+                }
+            }
+        }
+    std::cout << "body clips " << clips << ", with blend-pose streams " << streamed << ", highest hand pose id " << max_hand_pose << '\n';
+    check(clips == 3324 && streamed == 3322, "blend-pose streams in 3322 of the 3324 stock body clips");
+    check(names_ok && keys_ok && max_hand_pose < 62, "blend-pose stream names, key times and hand pose ids");
+    const auto push = banks.banks[0]->clip("PUSHOFF_LEGS");
+    check(push && push.data->blend_pose_streams.size() == 3 && push.data->blend_pose_streams[0].keys.size() == 3 &&
+              push.data->blend_pose_streams[0].keys[1].time == 2867 && push.data->blend_pose_streams[0].keys[1].pose == 5,
+          "PUSHOFF_LEGS LEFTHAND keys (0:2 2867:5 8191:0)");
     return 0;
 }
 
@@ -558,10 +645,8 @@ int main(int argc, char** argv) {
             test_bank_rejection();
         } else if (args.size() == 2 && args[0] == "--stock") {
             run_stock(args[1]);
-        } else if (args.size() == 2 && args[0] == "--list-hand-attributes") {
-            list_hand_attributes(args[1]);
-        } else if (args.size() == 2 && args[0] == "--inspect-hand-bank") {
-            inspect_hand_bank(args[1]);
+        } else if (args.size() == 2 && args[0] == "--hands") {
+            run_hands(args[1]);
         } else if (args.size() == 4 && args[0] == "--rust-parity") {
             run_parity(args[1], args[2], args[3]);
         } else {

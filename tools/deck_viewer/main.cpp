@@ -40,9 +40,6 @@
 #include "skate3/animation_pose.hpp"
 #include "skate3/camera_rig.hpp"
 #include "skate3/camera_sweep.hpp"
-#include "skate3/anim/animation_banks.hpp"
-#include "skate3/anim/animation_frames.hpp"
-#include "skate3/anim/pose_math.hpp"
 #include <optional>
 #include <fstream>
 #include <sstream>
@@ -61,57 +58,6 @@ using namespace skate3::research;
 namespace gs = skate3::viewer::graph_skater;
 
 namespace {
-struct RetailHandBank {
-    std::shared_ptr<const anim::abin::Bank> bank;
-    std::unique_ptr<anim::AnimationFrames> frames;
-    std::vector<std::size_t> model_joints;
-};
-
-struct RetailHands {
-    RetailHandBank left, right;
-
-    static RetailHandBank load_bank(const std::filesystem::path& path, const std::vector<std::string>& model_names) {
-        auto bank = std::make_shared<anim::abin::Bank>(anim::abin::Bank::load(path));
-        bank->validate_positional_parts();
-        anim::AnimationBanks banks{{bank}, {"retail-hand"}};
-        auto frames = std::make_unique<anim::AnimationFrames>(anim::AnimationFrames::from_banks(banks));
-        RetailHandBank out{std::move(bank), std::move(frames), {}};
-        const auto upper=[](std::string s){for(char& c:s)c=static_cast<char>(std::toupper(static_cast<unsigned char>(c)));return s;};
-        for(const auto& bone:out.frames->bone_names){
-            const auto wanted=upper(bone);auto found=model_names.size();
-            for(std::size_t j=0;j<model_names.size();++j)if(upper(model_names[j])==wanted){found=j;break;}
-            if(found==model_names.size())throw std::runtime_error("Retail hand bone is absent from RX2 skin: "+bone);
-            out.model_joints.push_back(found);
-        }
-        const auto& clip=out.frames->clip("POSES");
-        if(clip.frames.size()!=62||out.model_joints.size()!=17)throw std::runtime_error("Unexpected retail hand pose bank shape");
-        return out;
-    }
-
-    static RetailHands load(const std::filesystem::path& root,const std::vector<std::string>& model_names){
-        const auto base=root/"private/stock/data/anim";
-        return {load_bank(base/"SkaterLeftHand.abin",model_names),load_bank(base/"SkaterRightHand.abin",model_names)};
-    }
-
-    static void apply(const RetailHandBank& hand,const Mat4& wrist_world,std::span<const Mat4> inverse_bind,
-                      std::span<Mat4> joints,float phase){
-        const auto& clip=hand.frames->clip("POSES");
-        const float weight=.35f+.10f*std::sin(phase);
-        std::vector<anim::Matrix> globals;globals.reserve(hand.model_joints.size());
-        for(std::size_t b=0;b<hand.model_joints.size();++b){
-            const auto a=anim::sqt_from_words(clip.frames[0][b]);
-            const auto c=anim::sqt_from_words(clip.frames[55][b]);
-            globals.push_back(anim::sqt_to_matrix(anim::blend_sample(a,c,weight)));
-        }
-        anim::compose_hierarchy_in_place(hand.frames->parents,-2,globals);
-        for(std::size_t b=0;b<hand.model_joints.size();++b){
-            Mat4 local{};for(unsigned c=0;c<4;++c)for(unsigned r=0;r<4;++r)local[c*4+r]=globals[b][c][r];
-            const auto joint=hand.model_joints[b];
-            joints[joint]=multiply(multiply(wrist_world,local),inverse_bind[joint]);
-        }
-    }
-};
-
 // HOST presentation maths for the skinned character (float, not native policy).
 Mat4 pose_matrix(const PoseWords& p){Mat4 m{};for(unsigned i=0;i<16;++i)m[i]=std::bit_cast<float>(p[i]);m[3]=m[7]=m[11]=0.f;m[15]=1.f;return m;}
 Mat4 inverse_affine(const Mat4& m){ // general 3x3 (RIG_TPOSE carries scale) plus translation
@@ -227,6 +173,11 @@ int main(int argc, char** argv) {
         float push_acceleration=1.5f, automatic_push=0.f, automatic_steer=0.f;
         float inspection_height=.35f;
         float inspection_scale=1.f; // diagnostic camera distance only; physics and shadow framing unchanged
+        // ==== hands ==== HOST diagnostic framing for close captures (physical skater): camera offset from the deck
+        // centre and look-at offset; defaults keep the existing (2, 1.4, 2) x scale and (0, 0.8, 0).
+        std::optional<Vec3> inspection_offset,inspection_look;
+        const auto vec3_arg=[](const std::string& text){Vec3 v{};char c1=0,c2=0;std::istringstream in(text);
+            if(!(in>>v.x>>c1>>v.y>>c2>>v.z)||c1!=','||c2!=','||!std::isfinite(v.x)||!std::isfinite(v.y)||!std::isfinite(v.z))throw std::invalid_argument("expected X,Y,Z: "+text);return v;};
         float steer_degrees=profile.board?profile.board->truck_twist_angle_degrees:0.f;
         bool start_paused=false;
         bool interpolate_poses=true;
@@ -243,7 +194,7 @@ int main(int argc, char** argv) {
         // AnimationProfile physics_mode (Processed2528): the player's difficulty, 0 easy (default), 1 normal, 2 hardcore.
         std::size_t physics_mode=0;
         std::optional<std::filesystem::path> anim_db;
-        bool graph_enabled=true, anim_trace=false, skater_on_deck=false, host_steering=false, host_air_owner=false, host_skinning=false;
+        bool graph_enabled=true, anim_trace=false, skater_on_deck=false, host_steering=false, host_air_owner=false, host_skinning=false, host_hands=false, hands_trace=false;
         bool host_foot_ik=false,foot_ik_trace=false; // --host-foot-ik: mapped parts straight to the drives, no post-physics IK
         bool host_wipeout=false,wipeout_trace=false; // ==== wipeout ==== --host-wipeout: the old HOST stand-ins (requests only logged / never made)
         bool host_wallride=false,wallride_trace=false; // ==== wallride ==== --host-wallride: empty wall record, HOST wheel / toolkit normals
@@ -284,6 +235,8 @@ int main(int argc, char** argv) {
             if(arg=="--skater-on-deck"){skater_on_deck=true;continue;} // diagnostic: the old placement on the physical deck in the air
             if(arg=="--host-steering"){host_steering=true;continue;} // diagnostic: the old raw-stick truck steering
             if(arg=="--host-skinning"){host_skinning=true;continue;} // diagnostic: the old rigid skinning to the 24 physical parts
+            if(arg=="--hands-trace"){hands_trace=true;continue;} // ==== hands ==== bind check per joint, hand streams per tick
+            if(arg=="--host-hands"){host_hands=true;continue;} // ==== hands ==== the old HOST relaxed curl instead of the retail finger animation
             if(arg=="--host-air-owner"){host_air_owner=true;continue;} // diagnostic: the old HOST air/ground owner (100/200, ballistic time-to-land)
             if(arg=="--host-foot-ik"||arg=="--no-foot-ik"){host_foot_ik=true;continue;} // diagnostic: no skeleton IK (the old mapped-part drives)
             if(arg=="--foot-ik-trace"){foot_ik_trace=true;continue;} // per-tick foot IK modes / blends / post-physics writes
@@ -341,6 +294,8 @@ int main(int argc, char** argv) {
             else if(arg=="--push-acceleration") push_acceleration=std::stof(argv[++i]);
             else if(arg=="--steer-degrees") steer_degrees=std::stof(argv[++i]);
             else if(arg=="--inspection-height") inspection_height=std::stof(argv[++i]);
+            else if(arg=="--inspection-offset") inspection_offset=vec3_arg(argv[++i]); // ==== hands ==== HOST capture framing
+            else if(arg=="--inspection-look") inspection_look=vec3_arg(argv[++i]);
             else if(arg=="--inspection-scale") {inspection_scale=std::stof(argv[++i]);if(!std::isfinite(inspection_scale)||inspection_scale<=0.f)throw std::invalid_argument("inspection scale must be finite and positive");}
             else if (arg == "--frames") options.frames = std::stoull(argv[++i]);
             else if (arg == "--msaa") options.msaa_samples = static_cast<std::uint32_t>(std::stoul(argv[++i]));
@@ -474,11 +429,6 @@ int main(int argc, char** argv) {
                              <<gs::physics_mode_key(physics_mode)<<" (--physics-mode easy|normal|hardcore; default easy)\n";
             else std::cout<<"GRAPH_SKATER unavailable ("<<why<<"): "<<(attached?"static bind pose":"board only")<<". Pass --anim-assets / --anim-db.\n";
         } else std::cout<<"GRAPH_SKATER disabled (--static-skater): static bind pose\n";
-        std::unique_ptr<RetailHands> retail_hands;
-        if(!character_inverse_bind.empty())try{
-            retail_hands=std::make_unique<RetailHands>(RetailHands::load(anim_assets,viewer.character_joint_names()));
-            std::cout<<"RETAIL_HANDS 17+17 RX2 finger joints, RAW 62-pose banks; provisional authored idle blend (clip selector stream pending)\n";
-        }catch(const std::exception& e){std::cerr<<"RETAIL_HANDS unavailable: "<<e.what()<<'\n';}
         const bool graph_jumps=graph&&profile.jump&&lab.has_hook();
         // REF render pose (skate-game render_pose.rs, physical pose worker 82DB95E8 /
         // skate-core physics/skeleton_output): this tick's evaluated animation is the base for
@@ -500,6 +450,8 @@ int main(int argc, char** argv) {
         std::array<int,24> render_parent_part{};
         std::vector<Mat4> render_locals;
         bool render_pose_ready=false;
+        // ==== hands ==== skin joint per hand bank bone ([0] left, [1] right; -1 unmapped) and this tick's hand locals.
+        std::array<std::vector<int>,2> render_hand_joint;std::array<std::vector<Mat4>,2> render_hand_locals;bool retail_hands_ready=false;
         const auto mat_of=[](const std::array<std::array<float,4>,4>& g){Mat4 m{};for(unsigned c=0;c<4;++c)for(unsigned r=0;r<3;++r)m[c*4+r]=g[c][r];m[15]=1.f;return m;};
 #if defined(SKATE3_HAS_SKATER_DRIVES)
         if(graph&&lab.skater()&&!character_part.empty()&&!host_skinning){
@@ -530,8 +482,50 @@ int main(int argc, char** argv) {
                 render_bind_inverse.resize(rest.size());
                 for(std::size_t b=0;b<rest.size();++b)render_bind_inverse[b]=inverse_affine(multiply(T,mat_of(rest[b])));
                 render_pose_ready=true;
-                std::cout<<"RENDER_POSE game render pose (82DB95E8): "<<matched<<"/"<<names.size()<<" joints on hierarchy bones, RIG_TPOSE bind (rig parts within "<<worst<<")\n";
+                std::cout<<"RENDER_POSE game render pose (82DB95E8): "<<matched<<"/"<<names.size()<<" joints on hierarchy bones, "
+                         <<(character_inverse_bind.size()==names.size()?"the skin's RX2 inverse binds (S3SKTR06)":"RIG_TPOSE bind")<<" (rig parts within "<<worst<<")\n";
             } else std::cout<<"RENDER_POSE unavailable (rig parts differ from RIG_TPOSE by "<<worst<<", "<<matched<<" joints matched): rigid part skinning\n";
+            // ==== hands ==== Retail finger animation (research/HAND_ANIMATION.md). The graph skater runs TU3's
+            // DispatchHandsFaceAnim 82593318 hand path every tick (the body clips' blend-pose streams pick and blend
+            // the hand banks' 62 POSES, added on each hand's RIG_TPOSE); here each hand bank bone drives the skin joint
+            // of the same name, under the body's LeftHand / RightHand bone (the hand hierarchies' roots have no parent).
+            // Needs the S3SKTR06 retail skin (RX2 finger joints and inverse binds). --host-hands keeps the old HOST curl.
+            if(render_pose_ready&&!host_hands){
+                if(!graph->has_hands())std::cout<<"RETAIL_HANDS unavailable: no SkaterLeftHand / SkaterRightHand banks under "<<anim_assets.string()<<"\n";
+                else if(character_inverse_bind.size()!=names.size())
+                    std::cout<<"RETAIL_HANDS unavailable: "<<character_model.string()<<" has no finger joints (S3SKTR05 or older); export S3SKTR06 with "
+                               "tools/glb_to_skater.py --skinned-character --native-frames (tools/deck_viewer/README.md, Hands)\n";
+                else{
+                    std::size_t mapped=0;float bind_worst=0.f,body_worst=0.f;
+                    for(std::size_t side=0;side<2;++side){
+                        const auto& hand_names=graph->hand_bone_names(side);
+                        render_hand_joint[side].assign(hand_names.size(),-1);
+                        for(std::size_t b=0;b<hand_names.size();++b)
+                            for(std::size_t j=0;j<names.size();++j)if(lower(names[j])==lower(hand_names[b])){render_hand_joint[side][b]=static_cast<int>(j);++mapped;break;}
+                    }
+                    // Bind consistency (diagnostic): the skin's RX2 binds against the stock rest pose carried through the
+                    // render bind transform T, for the body joints and for every finger (hand RIG_TPOSE under its hand bone).
+                    const auto bind_of=[&](std::size_t j){return inverse_affine(character_inverse_bind[j]);};
+                    const auto difference=[](const Mat4& a,const Mat4& b){float d=0.f;for(unsigned k=0;k<16;++k)d=std::max(d,std::abs(a[k]-b[k]));return d;};
+                    for(std::size_t j=0;j<names.size();++j)if(render_joint_bone[j]>=0){const auto predicted=multiply(T,mat_of(rest[static_cast<std::size_t>(render_joint_bone[j])]));const auto actual=bind_of(j);
+                        const float d=difference(predicted,actual);body_worst=std::max(body_worst,d);
+                        if(hands_trace)std::cout<<"HANDS_BIND body "<<names[j]<<' '<<d<<" (translation "<<predicted[12]-actual[12]<<' '<<predicted[13]-actual[13]<<' '<<predicted[14]-actual[14]<<")\n";}
+                    for(std::size_t side=0;side<2;++side){
+                        const int hand_bone=side==0?render_left_hand_bone:render_right_hand_bone;if(hand_bone<0)continue;
+                        const auto rest_locals=graph->hand_rest_locals(side);const auto& parents=graph->hand_bone_parents(side);
+                        std::vector<Mat4> global(rest_locals.size());
+                        for(std::size_t b=0;b<rest_locals.size();++b){const auto p=parents[b];
+                            global[b]=multiply(p<0?mat_of(rest[static_cast<std::size_t>(hand_bone)]):global[static_cast<std::size_t>(p)],mat_of(rest_locals[b]));
+                            if(render_hand_joint[side][b]<0)continue;
+                            const auto predicted=multiply(T,global[b]);const auto actual=bind_of(static_cast<std::size_t>(render_hand_joint[side][b]));
+                            const float d=difference(predicted,actual);bind_worst=std::max(bind_worst,d);
+                            if(hands_trace)std::cout<<"HANDS_BIND finger "<<graph->hand_bone_names(side)[b]<<' '<<d<<" (translation "<<predicted[12]-actual[12]<<' '<<predicted[13]-actual[13]<<' '<<predicted[14]-actual[14]<<")\n";}
+                    }
+                    retail_hands_ready=mapped==graph->hand_bone_names(0).size()+graph->hand_bone_names(1).size()&&render_left_hand_bone>=0&&render_right_hand_bone>=0;
+                    std::cout<<"RETAIL_HANDS "<<(retail_hands_ready?"":"unavailable: ")<<mapped<<"/34 hand bones on skin joints; TU3 blend-pose streams (82593318) drive the SkaterLeftHand / SkaterRightHand POSES"
+                             <<"; RX2 binds vs stock rest: body "<<body_worst<<", fingers "<<bind_worst<<"\n";
+                }
+            }
         }
 #endif
         // ---- Skeleton IK (foot_ik.hpp; skate-game physics/foot_ik.rs) ----
@@ -2785,6 +2779,13 @@ int main(int argc, char** argv) {
             }
             for(const auto& g:out.gestures)std::cout<<"GESTURE "<<g<<" (tick "<<lab.ticks()<<")\n";
             if(render_pose_ready){render_locals.resize(out.pose_locals.size());for(std::size_t b=0;b<out.pose_locals.size();++b)render_locals[b]=mat_of(out.pose_locals[b]);}
+            if(retail_hands_ready)for(std::size_t side=0;side<2;++side){ // ==== hands ====
+                render_hand_locals[side].resize(out.hands[side].locals.size());
+                for(std::size_t b=0;b<out.hands[side].locals.size();++b)render_hand_locals[side][b]=mat_of(out.hands[side].locals[b]);
+                if(out.hands[side].failed)std::cout<<"RETAIL_HANDS tick "<<lab.ticks()<<' '<<(side==0?"left":"right")<<" stream failed (previous pose kept)\n";
+                if(hands_trace)std::cout<<"HANDS tick "<<lab.ticks()<<' '<<(side==0?"left":"right")<<" words "<<out.hands[side].stream_words<<" poses "<<out.hands[side].poses
+                                        <<(out.hands_mirrored?" mirrored":"")<<" | "<<out.tree<<"\n";
+            }
             if(out.board_flipped!=board_flipped)std::cout<<"ANIM tick "<<lab.ticks()<<" board "<<(out.board_flipped?"flipped":"unflipped")<<" (player frame follows the skater)\n";
             board_flipped=out.board_flipped;
             // Camera up / ground normal (REF ground reckoning) held from takeoff to landing like the
@@ -3598,7 +3599,7 @@ int main(int argc, char** argv) {
         }
         const std::uint32_t deck_id = lab.full_board()?7u:1u;
         for(std::size_t i=0;i<lab.bodies().size();++i)viewer.set_body_shape(static_cast<std::uint32_t>(i+1),{BodyShape::Kind::none,{},0.f,0.f,debug_colour::white,"physical board part"});
-        if((advance_ticks||scripted)&&!options.low_camera){const auto& b=lab.body();const Vec3 center{f(b[4]),f(b[5]),f(b[6])};auto camera=viewer.camera();camera.position=center+(physical_skater?Vec3{2.f,1.4f,2.f}:Vec3{.8f,inspection_height,.8f})*inspection_scale;camera.look_at(center+(physical_skater?Vec3{0,.8f,0}:Vec3{}));viewer.set_camera(camera);viewer.follow(std::nullopt);}
+        if((advance_ticks||scripted)&&!options.low_camera){const auto& b=lab.body();const Vec3 center{f(b[4]),f(b[5]),f(b[6])};auto camera=viewer.camera();camera.position=center+(inspection_offset?*inspection_offset:(physical_skater?Vec3{2.f,1.4f,2.f}:Vec3{.8f,inspection_height,.8f})*inspection_scale);camera.look_at(center+(inspection_look?*inspection_look:(physical_skater?Vec3{0,.8f,0}:Vec3{})));viewer.set_camera(camera);viewer.follow(std::nullopt);}
         else viewer.follow(deck_id);
         std::cout << "Dynamic bodies="<<lab.bodies().size()+(physical_skater?26:0)<<" iterations="<<profile.iterations<<" [candidate, not Xbox verified]\n";
         std::cout << "Deck viewer: Up push | Down brake/reverse | Left/Right steer (HOST TEST controls) | Space pause | N step | T reset | H overlay | J board shadow | K dynamic shadows\n"
@@ -3772,12 +3773,26 @@ int main(int argc, char** argv) {
                         if(b<0)joints[j]=live[character_part[j]];
                         else {const Mat4& bind=character_inverse_bind.size()==joints.size()?character_inverse_bind[j]:render_bind_inverse[static_cast<std::size_t>(b)];
                             joints[j]=multiply(a2w,multiply(locals[static_cast<std::size_t>(b)],bind));}}
-                    if(retail_hands&&character_inverse_bind.size()==joints.size()&&render_left_hand_bone>=0&&render_right_hand_bone>=0){
-                        const float hand_phase=(static_cast<float>(lab.ticks())+alpha)*lab.timestep()*1.7f;
-                        RetailHands::apply(retail_hands->left,multiply(a2w,locals[static_cast<std::size_t>(render_left_hand_bone)]),character_inverse_bind,joints,hand_phase);
-                        RetailHands::apply(retail_hands->right,multiply(a2w,locals[static_cast<std::size_t>(render_right_hand_bone)]),character_inverse_bind,joints,hand_phase+.6f);
+                    // ==== hands ==== finger joints: the hand bank hierarchy composed under the body hand bone's
+                    // animation-space global (locals now hold the recomposed globals), into world through a2w.
+                    if(retail_hands_ready)for(std::size_t side=0;side<2;++side){
+                        const auto& hand_locals=render_hand_locals[side];if(hand_locals.size()!=render_hand_joint[side].size())continue;
+                        const auto& parents=graph->hand_bone_parents(side);
+                        const auto& hand_global=locals[static_cast<std::size_t>(side==0?render_left_hand_bone:render_right_hand_bone)];
+                        std::vector<Mat4> global(hand_locals.size());
+                        for(std::size_t b=0;b<hand_locals.size();++b){const auto p=parents[b];
+                            global[b]=multiply(p<0?hand_global:global[static_cast<std::size_t>(p)],hand_locals[b]);
+                            const int j=render_hand_joint[side][b];
+                            if(j>=0)joints[static_cast<std::size_t>(j)]=multiply(a2w,multiply(global[b],character_inverse_bind[static_cast<std::size_t>(j)]));}
+                        if(hands_trace){const auto w=multiply(a2w,hand_global);const auto& d=lab.body(); // capture framing aid
+                            std::cout<<"HANDS_WORLD tick "<<lab.ticks()<<' '<<(side==0?"left":"right")<<" hand "<<w[12]<<' '<<w[13]<<' '<<w[14]
+                                     <<" deck "<<f(d[4])<<' '<<f(d[5])<<' '<<f(d[6])<<'\n';}
                     }
                 } else for(std::size_t j=0;j<joints.size();++j)joints[j]=live[character_part[j]];
+                if(host_hands){ // ==== hands ==== HOST: the old relaxed curl with a subtle idle flex (no game source)
+                    const float hand_time=(static_cast<float>(lab.ticks())+alpha)*lab.timestep();
+                    viewer.set_character_hand_curl(.72f+.10f*std::sin(hand_time*2.1f));
+                }
                 viewer.set_character_joint_poses(std::move(joints));
             }
             if(lab.skater()&&(character_part.empty()||wire_volumes)){const auto actor_volumes=lab.skater()->volumes();for(unsigned i=1;i<26;++i){if(i>=24&&!wire_volumes)continue;const auto& current=lab.skater()->state.parts[i].body;const auto pose=viewer::host::interpolate_body(previous_actor[i],current,alpha,100+i);draw_volume(draw,actor_volumes[i],i<24?debug_colour::cyan:debug_colour::yellow,current,pose);}}

@@ -19,6 +19,7 @@ if(BUILD_TESTING)
   # Owned stock install (never committed).
   if(EXISTS "${SKATE3_STOCK_ASSET_ROOT}/private/stock/data/anim/OnBoard.abin")
     add_test(NAME anim_data_stock COMMAND skate3_anim_data_tests --stock "${SKATE3_STOCK_ASSET_ROOT}")
+    add_test(NAME anim_data_hands COMMAND skate3_anim_data_tests --hands "${SKATE3_STOCK_ASSET_ROOT}")
   else()
     message(STATUS "anim_data_stock skipped: no stock banks under SKATE3_STOCK_ASSET_ROOT=${SKATE3_STOCK_ASSET_ROOT}")
   endif()

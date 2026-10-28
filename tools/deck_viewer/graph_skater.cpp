@@ -24,6 +24,7 @@
 #include "skate3/anim/core/wipeout_state.hpp"
 #include "skate3/anim/input/listener.hpp"
 #include "skate3/anim/skater_animation.hpp"
+#include "skate3/anim/hand_animation.hpp" // ==== hands ====
 #include "skate3/skater_body.hpp"
 #include <algorithm>
 #include <bit>
@@ -287,6 +288,8 @@ struct GraphSkater::Impl {
     // (offboard skeleton_ground/state.rs) for the Biped reckoning call ====
     reference::offboard::settings::ReckoningSettings offboard_reckoning;
     std::uint32_t previous_offboard_2480{}; // the preceding tick's off-board 2480 attribute subset (Processed2480 at the animation phase)
+    // ==== hands ==== DispatchHandsFaceAnim 82593318's hand path (hand_animation.hpp); nullopt without the hand banks.
+    std::optional<HandAnimation> hands;
 
     Impl(std::shared_ptr<const StockAnimation> s, StockGraphs g, std::optional<input::GestureInput> gestures)
         : source(std::move(s)), graphs(std::move(g)), listener(std::move(gestures)) {}
@@ -322,6 +325,9 @@ std::unique_ptr<GraphSkater> GraphSkater::load(const Paths& paths, const researc
         impl->skater = std::make_unique<SkaterAnimation>(
             source, impl->graphs, collections, motion::load_motion_settings(collections, source->metadata()), "");
         impl->skater->evaluate_initial_pose();
+        // ==== hands ==== Simulation::InitAnimation 82858810 loads both hand banks with the body's.
+        if (std::filesystem::exists(stock / "anim" / "SkaterLeftHand.abin") && std::filesystem::exists(stock / "anim" / "SkaterRightHand.abin"))
+            impl->hands = HandAnimation::load(paths.asset_root);
         impl->part_map = research::AnimationPartMap::build(skater_profile, source->frames().bone_names,
                                                            research::reference_skater_spawn_candidate());
         impl->weights = research::skater_com_weights(
@@ -418,6 +424,19 @@ void GraphSkater::request_checkpoint_stance(std::uint32_t foot) { impl_->skater-
 // ==== end respawn ====
 
 const StockCollections& GraphSkater::collections() const { return *impl_->collections; }
+// ==== hands ====
+bool GraphSkater::has_hands() const { return impl_->hands.has_value(); }
+const std::vector<std::string>& GraphSkater::hand_bone_names(std::size_t side) const {
+    return (side == 0 ? impl_->hands->left() : impl_->hands->right()).bone_names;
+}
+const std::vector<std::int32_t>& GraphSkater::hand_bone_parents(std::size_t side) const {
+    return (side == 0 ? impl_->hands->left() : impl_->hands->right()).parents;
+}
+std::vector<std::array<std::array<float, 4>, 4>> GraphSkater::hand_rest_locals(std::size_t side) const {
+    std::vector<std::array<std::array<float, 4>, 4>> locals;
+    for (const auto& s : (side == 0 ? impl_->hands->left() : impl_->hands->right()).rig_tpose) locals.push_back(sqt_to_matrix(s));
+    return locals;
+}
 const AnimationMetadata& GraphSkater::metadata() const { return impl_->source->metadata(); } // ==== offboard ====
 const std::vector<std::string>& GraphSkater::bone_names() const { return impl_->source->frames().bone_names; }
 std::vector<std::int32_t> GraphSkater::bone_parents() const {
@@ -1148,6 +1167,20 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     out.pose_globals.assign(skater.hierarchy.begin(), skater.hierarchy.end()); // foot IK originals / targets
     out.pose_locals.reserve(skater.pose.size());
     for (const auto& s : skater.pose) out.pose_locals.push_back(sqt_to_matrix(s));
+    // ==== hands ==== SkaterManager::UpdateAnimation3 82596DB8 runs DispatchHandsFaceAnim after the
+    // body's evaluation: the same tree state writes the blend-pose buffer, then each hand's stream runs.
+    if (I.hands) {
+        I.hands->dispatch(skater.motion.animation, *skater.source);
+        for (std::size_t side = 0; side < 2; ++side) {
+            const auto& hand = side == 0 ? I.hands->left() : I.hands->right();
+            out.hands[side].locals = hand.locals;
+            out.hands[side].poses = hand.poses;
+            out.hands[side].failed = hand.failed;
+            const int stream = I.hands->buffer().stream_index(hand.stream);
+            out.hands[side].stream_words = stream < 0 ? 0u : static_cast<std::uint32_t>(I.hands->buffer().commands(static_cast<std::size_t>(stream)).size());
+        }
+        out.hands_mirrored = I.hands->buffer().mirrored();
+    }
     for (unsigned k = 0; k < 3; ++k) { // export order: fma over parts with the fractional weights
         float sum = 0.f;
         for (unsigned i = 0; i < 24; ++i) sum = std::fma(f(out.parts[i][12 + k]), f(I.weights.fractional[i]), sum);

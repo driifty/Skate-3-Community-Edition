@@ -127,6 +127,7 @@ public:
     bool query_attribute(const AttributeName&, std::uint32_t mask, AnimationAttribute& output) const; // 82B96AB0
     void evaluate(const Evaluation&, std::vector<PoseCommand>&);
     std::vector<Channel>& list() { return channels_; }
+    const std::vector<Channel>& list() const { return channels_; }
 private:
     Channel* find(std::string_view name);
     const Channel* find(std::string_view name) const;

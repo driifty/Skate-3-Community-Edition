@@ -33,6 +33,36 @@ void require_supported(std::uint32_t codec_word) {
     }
 }
 
+} // namespace
+
+// RECOVERED mapping: ANIM_CODEC::RawDiscretize::QuatDecompress 8258AD20 with its
+// spherical helper 8258A858 (listing 8258AD34..AE84, 8258A88C..A8E8). The in-game
+// RAW extractor Andale::Vector_ExtractPackedN 82D1E658 (FetchSys codec 0, GetSQTs
+// 82D201F8) unpacks the same 11/10/11-bit fields with the same 2047 / 1023 scales.
+//   r     = (bits 0..10)  x 1/2047            (822F9278 = 3A001002)
+//   phi   = (bits 11..20) x pi/1023 - pi/2    (822F927C = 3B49422C, 822538BC), fmsubs
+//   theta = (bits 21..31) x 2pi/2047 - pi     (822F9280 = 3B492900, 82060C44), fmsubs
+//   s = {sin theta, cos theta, sin phi, cos phi} (permutes 822FBAC0 / 822FBAD0, vsldoi 8)
+//   q = {(r cos theta) cos phi, (r sin theta) cos phi, r sin phi, sqrt(1 - r^2)}
+// with w = 0 when 1 - r^2 == 0 (vsel 8258AE78).
+// HOST arithmetic: std::sin / std::cos / std::sqrt stand in for XMVectorSin 824531C8,
+// XMVectorCos 82473930 and vrsqrtefp with two Newton steps, and 82D1E658's vectorized
+// variant (vrefp-refined reciprocals, inlined polynomials) is not ported; both can
+// differ from TU3 in the last bits only.
+std::array<float, 4> raw_quaternion(std::uint32_t packed) {
+    const float r = static_cast<float>(packed & 0x7ffu) * std::bit_cast<float>(0x3A001002u);
+    const float phi = std::fma(static_cast<float>((packed >> 11) & 0x3ffu), std::bit_cast<float>(0x3B49422Cu),
+                               -std::bit_cast<float>(0x3FC90FDBu));
+    const float theta = std::fma(static_cast<float>((packed >> 21) & 0x7ffu), std::bit_cast<float>(0x3B492900u),
+                                 -std::bit_cast<float>(0x40490FDBu));
+    const float s[4] = {std::sin(theta), std::cos(theta), std::sin(phi), std::cos(phi)};
+    const float rest = -std::fma(r, r, -1.f); // fnmsubs 8258ADD8
+    const float w = rest == 0.f ? 0.f : std::sqrt(rest);
+    return {(s[1] * r) * s[3], (s[0] * r) * s[3], s[2] * r, w};
+}
+
+namespace {
+
 class RawDecoder {
 public:
     RawDecoder(std::span<const std::uint8_t> bytes, const abin::AnimationPart& part)
@@ -64,15 +94,19 @@ public:
         };
         const std::uint32_t zero = std::bit_cast<std::uint32_t>(0.f);
         const std::uint32_t one = std::bit_cast<std::uint32_t>(1.f);
+        // Per channel in hierarchy order: rotation then translation, each present when
+        // its mask bit is set (masks words 2/3 rotation, 4/5 translation). INFERRED from
+        // the stock RAW records: SkaterLeftHand POSES frame size 212 = 17 compressed
+        // rotations + 12 translations, and only this interleaving yields finite,
+        // bone-length translations in every RAW record of the hand banks.
         for (std::size_t channel = 0; channel < channels_; ++channel) {
             SqtWords value{one, one, one, zero, zero, zero, one, zero, zero, zero};
-            if (has(channel, 0)) {
-                const std::size_t at = take(12);
-                for (std::size_t i = 0; i < 3; ++i) value[i] = reader_.u32(at + i * 4);
-            }
+            // No stock RAW record carries scale channels or compressed translations;
+            // their layout is not recovered, so they are refused rather than guessed.
+            if (has(channel, 0)) fail("RAW scale channels are not recovered");
             if (has(channel, 2)) {
                 if (compressed_quaternion_) {
-                    const auto q = quaternion(reader_.u32(take(4)));
+                    const auto q = raw_quaternion(reader_.u32(take(4)));
                     for (std::size_t i = 0; i < 4; ++i) value[3 + i] = std::bit_cast<std::uint32_t>(q[i]);
                 } else {
                     const std::size_t at = take(16);
@@ -80,17 +114,9 @@ public:
                 }
             }
             if (has(channel, 4)) {
-                if (compressed_translation_) {
-                    const std::size_t at = take(8);
-                    const float scale = static_cast<float>(reader_.u16(at + 6)) / 32768.f;
-                    for (std::size_t i = 0; i < 3; ++i) {
-                        const auto signed_value = static_cast<std::int16_t>(reader_.u16(at + i * 2));
-                        value[7 + i] = std::bit_cast<std::uint32_t>(static_cast<float>(signed_value) * scale);
-                    }
-                } else {
-                    const std::size_t at = take(12);
-                    for (std::size_t i = 0; i < 3; ++i) value[7 + i] = reader_.u32(at + i * 4);
-                }
+                if (compressed_translation_) fail("RAW compressed translations are not recovered");
+                const std::size_t at = take(12);
+                for (std::size_t i = 0; i < 3; ++i) value[7 + i] = reader_.u32(at + i * 4);
             }
             out[channel] = value;
         }
@@ -99,19 +125,6 @@ public:
 private:
     bool has(std::size_t channel, std::size_t kind) const {
         return (masks_[kind + (channel >> 5)] & (std::uint32_t{1} << (channel & 31))) != 0;
-    }
-
-    static std::array<float, 4> quaternion(std::uint32_t packed) {
-        const float a = (static_cast<float>((packed >> 21) & 0x7ffu) / 2047.f) * 2.f * std::numbers::pi_v<float> -
-                        std::numbers::pi_v<float>;
-        const float radius = static_cast<float>((packed >> 11) & 0x3ffu) / 1023.f;
-        const float b = (static_cast<float>(packed & 0x7ffu) / 2047.f) * 2.f * std::numbers::pi_v<float> -
-                        std::numbers::pi_v<float>;
-        std::array<float, 4> q{std::sin(b) * radius, std::cos(b) * radius, std::sin(a), std::cos(a)};
-        const float length = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
-        if (length < 1e-8f) return {0.f, 0.f, 0.f, 1.f};
-        for (float& lane : q) lane /= length;
-        return q;
     }
 
     abin::Reader reader_;

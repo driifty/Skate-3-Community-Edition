@@ -1,5 +1,11 @@
 # Retail hand animation WIP — 2026-10-28
 
+> Superseded later on 2026-10-28 (Claude): the blend-pose selector stream is
+> recovered and ported (research/HAND_ANIMATION.md), the provisional two-frame
+> idle blend below is gone, the RAW compressed-rotation decoder here was wrong
+> (now RawDiscretize::QuatDecompress 8258AD20), and the viewer path is built,
+> tested and captured (tools/deck_viewer/README.md, Hands). Kept as Codex's record.
+
 Branch/worktree: `codex/hand-curl-wip` in `cpp-wt-hand-curl`. This is isolated
 from Claude's checkout. Nothing was committed or pushed.
 

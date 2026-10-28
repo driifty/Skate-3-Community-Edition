@@ -125,6 +125,8 @@ public:
     std::vector<std::int32_t> character_joint_parents() const;
     std::vector<render::Mat4> character_joint_inverse_bind() const;
     void set_character_joint_poses(std::vector<render::Mat4>);
+    // HOST visual fallback (deck viewer --host-hands): the old relaxed finger curl.
+    void set_character_hand_curl(float radians);
     std::optional<std::uint32_t> followed() const;
     const render::FreeFlyCamera& camera() const;
     void set_camera(const render::FreeFlyCamera&);

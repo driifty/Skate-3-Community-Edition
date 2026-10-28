@@ -191,6 +191,16 @@ See `research/SKATE2_REFERENCE.md` for the inspected source map and limitations.
   cc_financial.rgb absent; cc_petes.rgb stays opt-in --shipped-colour-cube.
   Bloom runs before UI/FE blur, with original threshold/intensity inputs.
 
+## Skater hands (2026-10-28)
+
+Fingers are TU3's blend-pose path, not a HOST curl: body clips carry LEFTHAND /
+RIGHTHAND / FACE pose-id streams, the animation tree writes a BlendPoseBuffer
+(DispatchHandsFaceAnim 82593318) and SetUpBlendPoseStream 82592C90 blends the
+hand banks' 62 POSES on RIG_TPOSE. RAW compressed rotations are
+RawDiscretize::QuatDecompress 8258AD20 (r = low 11 bits / 2047, not the middle
+field). The finger skin needs the S3SKTR06 export (RX2 joints, weights, inverse
+binds). See research/HAND_ANIMATION.md; `--host-hands` keeps the old HOST curl.
+
 ## World shader bridge (2026-10-27)
 
 See docs/rendering/WORLD_FIXES_WATER.md. Native non-tileable decals must clamp;

@@ -45,6 +45,10 @@ struct ReferencePose {
 
 // SqtWords -> Sqt: use the shared sqt_from_words in skate3/anim/sqt.hpp.
 
+// RAW ("RD") compressed rotation word -> quaternion {x, y, z, w}
+// (RawDiscretize::QuatDecompress 8258AD20; see animation_frames.cpp).
+std::array<float, 4> raw_quaternion(std::uint32_t packed);
+
 namespace detail {
 template <class T>
 struct LazyRecord {

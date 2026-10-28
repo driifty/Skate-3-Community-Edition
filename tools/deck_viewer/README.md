@@ -41,12 +41,29 @@ and `private/ollie.s3pose`). Each fixed physics tick (`graph_skater.cpp`):
    24.7 / 24.7 (43), hardflip 30.5 / 30.2 (44); the nollies' ~45 deg is the
    clip itself. `--skater-on-deck` restores the old deck carrier.
 
-   **Hand presentation.** The assembled CAS mesh exposes `RIGHTHAND` and
-   `LEFTHAND` but no finger joints; the game's separate `SkaterLeftHand` /
-   `SkaterRightHand` banks therefore cannot pose this mesh directly. The viewer
-   applies a presentation-only relaxed curl to the finger-side vertices, with a
-   subtle idle flex. It does not alter the recovered body pose or physics and is
-   labelled HOST until the separate retail hand meshes/skeletons are recovered.
+   **Hands** (2026-10-28, `==== hands ====`; research/HAND_ANIMATION.md). The
+   fingers run TU3's hand path. Every tick, after the body's evaluation
+   (SkaterManager::UpdateAnimation3 82596DB8), Sk8::Actor::DispatchHandsFaceAnim
+   82593318 lets the current animation tree write a blend-pose buffer: every
+   body clip carries authored LEFTHAND / RIGHTHAND / FACE streams (pose id keys
+   over the clip's time, 3,322 of the 3,324 stock clips), Clip::EvalBlendPose
+   82D26010 pushes the two keys around the clip's time and their blend weight,
+   and the blend nodes push their own weights (PhaseBlend 82D24F38, BlendSpace
+   82D23FB8, TransitionBlend 82B96300, ChannelBlend 82D26928; a Mirror node
+   swaps the hands' streams). SetUpBlendPoseStream 82592C90 then runs each hand's
+   stream on that hand's deferred ACS: the hand bank's 62 `POSES` frames
+   (registered as fixed SQTs by Simulation::InitAnimation 82858810), two-key
+   Blend / N-way NBlend, and `rig_TPose` added under the result (AddSQT). The
+   17-bone `SkaterLeftHand` / `SkaterRightHand` hierarchies hang off the body's
+   LeftHand / RightHand bones and drive the skin joints of the same names
+   (`animation/{playback,host}`: `blend_pose.hpp`, `hand_animation.hpp`). The
+   finger joints need the S3SKTR06 retail skin (RX2 finger joints, weights and
+   inverse binds; `tools/glb_to_skater.py --skinned-character --native-frames`,
+   see Hands below); with an older character the viewer prints `RETAIL_HANDS
+   unavailable` and the fingers stay at the bind pose. `--host-hands` restores
+   the old HOST relaxed curl with its idle flex (no game source); `--hands-trace`
+   prints the bind check per joint and each tick's hand streams. Presentation
+   only: physics and the body pose are untouched.
 5. **Jump.** The packet attributes go through `finalize_jump` (the jump subset
    of ProcessAnimAttributes 82BDA0D0, with the JumpHeightOverride cache). The
    game's state selection (see State selection and KnownAir) opens the
@@ -1576,6 +1593,72 @@ behaviour exactly (mapped parts drive the skater, no post-physics pass, HOST
 toes / push-brake support); `--foot-ik-trace` prints per-tick modes, blends,
 flags, contact offsets, post-physics writes, the skater's world contacts and
 deck-local foot positions.
+
+### Hands
+
+TU3 animates the fingers from data the body clips already carry (evidence and
+addresses: research/HAND_ANIMATION.md; summary under Graph-driven skater, step
+4). Each body clip has LEFTHAND / RIGHTHAND / FACE blend-pose streams: pose id
+keys over the clip's length (`PUSHOFF_LEGS` LEFTHAND `0:2 2867:5 8191:0`, the
+backside grab cycle RIGHTHAND `0:9 8191:9`). Every tick the current animation
+tree turns them into a small postfix program per hand (clip keys, the blend
+nodes' weights, Mirror swapping the hands) and SetUpBlendPoseStream runs it on
+the hand's ACS over the 62 `POSES` frames of `SkaterLeftHand.abin` /
+`SkaterRightHand.abin` (frame 0 a relaxed hand, 2..4 progressive curls, 9 the
+grab grip, 32 / 57 / 58 fists), adding the result on the hand's `RIG_TPOSE`.
+The viewer composes the 17 finger bones of each hand under the body's
+LeftHand / RightHand bone and skins the S3SKTR06 finger joints with them.
+
+Character: the finger joints exist only in the S3SKTR06 export (Codex,
+`tools/glb_to_skater.py --native-frames`: the RX2 joints, per-vertex weights and
+inverse binds instead of the GLB's collapsed 35-joint preview skin). Regenerate
+it with the Pillow environment (`../skate 3 recomp/target/package-venv`, `-B`):
+
+```text
+python -B tools/glb_to_skater.py OWNED/assets/private/skater.glb private/skater-skinned.s3skater
+  --skinned-character --native-frames
+  --rx2-model-root OWNED/assets/private/stock/data/content/createacharacter/model/cas_db
+  --rx2-parser-dir "../skate 3 recomp/tools/vendor/skate3_anim"
+```
+
+(OWNED = `../recomp build/data/installations/eca3010fa39e4723a617c970ef0e0190`;
+SHA-256 DC9A254A..39704BC, 7,130 vertices, 103 joints.) In this worktree the
+active `private/skater-skinned.s3skater` is that S3SKTR06 file; the previous
+S3SKTR05 is `private/skater-skinned-v5.s3skater`. With an S3SKTR05 character the
+viewer prints `RETAIL_HANDS unavailable` and the fingers keep the bind pose.
+Every S3SKTR06 joint is skinned with its RX2 inverse bind (the model's own
+skin); those binds sit within 2 cm / ~1 deg of the stock RIG_TPOSE through the
+render bind transform (feet worst, hands consistent; `--hands-trace` lists every
+joint).
+
+Startup line: `RETAIL_HANDS 34/34 hand bones on skin joints; ...`. Flags:
+`--host-hands` (the old HOST relaxed curl and idle flex, no game source; finger
+joints then follow their hand), `--hands-trace` (bind check per joint, then each
+tick's stream length, pose count, mirror flag and tree), `--inspection-offset
+X,Y,Z` / `--inspection-look X,Y,Z` (HOST capture framing for the scripted
+inspection camera, offsets from the deck centre).
+
+Results (2026-10-28, hidden runs, Easy): all 36 scripts with the S3SKTR06
+character, with the S3SKTR05 character (no hands) and with `--host-hands` exit
+cleanly with 0 graph diagnostics and print identical logs up to `SCRIPT_DONE`
+(the hands are presentation only). Close-ups (`--hands-trace` gives the hand's
+world position, `--inspection-look` / `--inspection-offset` frame it) show the
+authored poses: the backside grab's fingers wrap the deck edge (trick_tour,
+script tick 1138 after `--advance-ticks 60`), the kickflip's free hand opens and
+spreads (ride_ollie_kickflip 376), pushing and riding keep a relaxed curl (80,
+270), and off the board the carrying hand hooks over the deck while the free hand
+relaxes (offboard_walk_remount 110 after `--advance-ticks 60`). The old HOST
+curl bent every finger the same way and pushed straight fingers through the
+deck in the grab.
+
+Provenance: RECOVERED the buffer, the node writers, the stream interpreter, the
+hand banks' registration and the RAW rotation fields; INFERRED the RAW
+per-channel order (from the data), the ACS error on a blend without operands and
+the local player's LOD 0; HOST arithmetic in the RAW rotation decode (host
+sin / cos / sqrt for the XMVector polynomials and vrsqrtefp) and HOST
+presentation (finger locals composed in the evaluated tick, simulation
+translations instead of the presentation banks' identical offsets; the face
+stream is evaluated but not drawn).
 
 ### Observation table
 

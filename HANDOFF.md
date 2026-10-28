@@ -2,23 +2,39 @@
 
 Format version: 1
 Updated: 2026-10-28
-Updated by: Codex
-Checkpoint: local `main` is 81090cc, two commits ahead of the locally recorded `origin/main` 7d3b970. Uncommitted current task: HOST relaxed finger curl/idle flex for the assembled CAS mesh, whose 35-joint skin has whole-hand joints but no finger joints. Release build passed; renderer 999 checks, root CTest 120/120, and a hidden University Vulkan capture exited clean with zero validation messages. The current `SkaterLeftHand` / `SkaterRightHand` banks cannot drive this mesh without recovering the separate retail hand meshes/skeletons. Current mode remains user-reported fixes one by one; do not start unrelated work unasked. Camera WipeOut/look-stick, grab objects, getting knocked over, the hippy takeoff TU3 check and the README HOST lists remain open. No commit or push was requested.
+Updated by: Claude (branch codex/hand-curl-wip)
+Checkpoint: branch `codex/hand-curl-wip` (worktree `../cpp-wt-hand-curl`, build `build-vulkan-debug` Release, reconfigured so the private generated sources are found), not merged, not pushed. The fingers now run TU3's blend-pose hand path (research/HAND_ANIMATION.md, tools/deck_viewer/README.md "Hands"): the body clips' LEFTHAND / RIGHTHAND streams pick and blend the SkaterLeftHand / SkaterRightHand POSES on the S3SKTR06 retail skin; `--host-hands` keeps the old HOST curl. Fresh full build, CTest 113/113 (serial), all 36 deck viewer scripts 0 graph diagnostics and identical up to SCRIPT_DONE with and without the hands. The main checkout's `private/skater-skinned.s3skater` is still S3SKTR05: after a merge regenerate S3SKTR06 there (README "Hands"). Main-checkout state before this branch: local `main` 81090cc (physics work continues there in another session). Camera WipeOut/look-stick, grab objects, getting knocked over, the hippy takeoff TU3 check and the README HOST lists remain open.
 
 ## 1. Active task and user instructions
 
-2026-10-28 (Codex, main checkout, uncommitted): the user asked to animate the
-hands because the fingers remained pointed. The active S3SKTR05 model has 35
-joints and only `RIGHTHAND` / `LEFTHAND`; its 694 vertices per hand are rigidly
-weighted without finger joints. `renderer/src/visual_map.cpp` now bends only the
-lower hand-dominated bind vertices inward, mirrored per side, before normal
-linear skinning; normals and authored tangent/binormal directions follow the
-bend. `main.cpp` supplies a relaxed 0.72 rad curl with a subtle 0.10 rad idle
-flex. This is explicitly HOST presentation, not a recovered hand-bank runtime.
-The wrist-side mesh is unchanged and physics/body animation are untouched.
-Release `skate3_rendering_tests` + `skate3_deck_viewer` rebuilt; renderer PASS
-999; root CTest 120/120; hidden University 5-frame capture clean with validation
-0 at `C:/Users/manni/.codex/visualizations/2026/10/28/01a183d3-2537-73b3-9acc-df12393d901e/hand-curl.png`.
+2026-10-28 (Claude subagent, branch `codex/hand-curl-wip`, worktree `../cpp-wt-hand-curl`):
+the user reported the fingers stay straight / pointed and that Codex's HOST relaxed curl
+did not work; do it from the game's data and code. Codex's state is checkpointed as
+9349a20 (HOST curl) and 83a031f (RAW decoder, S3SKTR06 RX2 skin, provisional idle
+blend). Found in the TU3 listing / a private copy of the symbol database: every body
+clip carries LEFTHAND / RIGHTHAND / FACE blend-pose streams (pose-id keys over its
+time); Sk8::Actor::DispatchHandsFaceAnim 82593318 lets the animation tree write a
+BlendPoseBuffer (Clip 82D26010, PhaseBlend 82D24F38, BlendSpace 82D23FB8,
+TransitionBlend 82B96300, ChannelBlend 82D26928, Mirror 825475C0 swapping the hands)
+and SetUpBlendPoseStream 82592C90 runs each hand's program over the hand bank's 62
+POSES (fixed SQTs registered by Simulation::InitAnimation 82858810), then adds
+rig_TPose (AddSQT). Ported: `animation/playback` blend_pose.* (buffer, writers,
+interpreter), `animation/host` hand_animation.* (banks, registration, dispatch), clip
+streams in abin.cpp, the RAW compressed rotation (RawDiscretize::QuatDecompress
+8258AD20; Codex's decoder was wrong), graph_skater / main.cpp `==== hands ====`
+(fingers composed under the body hand bones, RX2 binds). The worktree's active
+`private/skater-skinned.s3skater` is now Codex's S3SKTR06 export (reproduced
+byte-identically, SHA-256 DC9A254A..39704BC); S3SKTR05 kept as
+`private/skater-skinned-v5.s3skater`. Flags: `--host-hands`, `--hands-trace`,
+`--inspection-offset` / `--inspection-look` (HOST capture framing). Tests: new
+`anim_blend_pose_units`, `anim_data_hands`, `anim_hand_animation_stock`; root CTest
+113/113 serial (a parallel run once failed animation_pose_stock, the known flake, and
+segfaulted rendering_scene before the HOST curl guard fix); the 36 scripts x 3
+configurations (S3SKTR06 retail, S3SKTR05, `--host-hands`): exit 0, 0 graph
+diagnostics, logs identical up to SCRIPT_DONE. Captures (hidden) in the session
+scratchpad `hands/` folder: retail vs `--host-hands` close-ups (grab, kickflip, push,
+riding, standing / carrying the board) and `ollie_grab_retail*.mp4`. HOST / INFERRED
+items: research/HAND_ANIMATION.md "Viewer port and provenance".
 
 2026-10-28 (Claude subagent, branch `hippy-fix` from d188dfc, worktree
 `../cpp-wt-hippy`, build `../hippy-build` (Release, build-vulkan-debug's options),
@@ -751,10 +767,12 @@ Deck capture: private/board-v4.s3deck MAP --physical-skater --advance-ticks 180
 
 ## 5. Open problems and failed checks
 
-Branch-specific hand work is documented in
-`docs/rendering/HAND_ANIMATION_WIP_2026-10-28.md`. The old procedural hand curl
-was proved structurally wrong; retail 17-bone hand banks/RX2 skin restoration is
-partially implemented but the deck-viewer path is not yet compile/visual verified.
+Hands (branch `codex/hand-curl-wip`): the retail path is ported and verified in the
+viewer (research/HAND_ANIMATION.md). Open: the RAW extractor 82D1E658's vectorised
+arithmetic (host sin / cos / sqrt now; last bits only), the face stream (evaluated,
+not drawn), TU3's presentation-side hand composition (the viewer uses the
+simulation SQTs; the two rest poses agree within 0.17 mm). The S3SKTR06 skin
+changes body binds to the RX2 ones (within 2 cm of RIG_TPOSE).
 
 Startup: see STARTUP.md limitations above. Initial build char16->char warning
 fixed with explicit ASCII conversion; installed FFmpeg removed -vsync, replaced
@@ -800,6 +818,9 @@ work. Preserve Drifty physics. Check live Git before any requested commit/push.
    reflection cube orientation/mips; then remaining world effects/sky.
 4. Static world shadow827FD0E0; see SHADOWS.md. Coordinate Drifty before physics.
 5. Commit/push only if requested. No branch recreation/remote cleanup inferred.
+6. Hands: user review of the `codex/hand-curl-wip` captures; on approval merge the
+   branch and regenerate `private/skater-skinned.s3skater` as S3SKTR06 in the main
+   checkout (tools/deck_viewer/README.md "Hands").
 
 ## 7. Handoff update protocol
 
