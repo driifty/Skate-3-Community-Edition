@@ -1,0 +1,11 @@
+# Deck viewer scripted input (HOST automation, see script_input.hpp). Run after
+# --advance-ticks 60 (the skater has settled on the board at rest).
+# Get off the board (Y: ToggleOffBoardState -> MG Dismount.Ground.UserDismount ->
+# OB_Traj -> BipedGround 500, the SkateboardController holds the board), stand,
+# run forward on foot with the left stick (Biped controller, OffBoard cadence ->
+# Run_Flat.WithBoard), release (RunToStand), then Y again: Mount.Ground ->
+# PhysicsAir / KnownAir -> PhysicsGround, riding again.
+0    hold Y 6
+120  left 0 1 60
+200  hold Y 6
+320  end

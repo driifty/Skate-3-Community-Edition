@@ -173,7 +173,35 @@ public:
     // wheel friction; Exit restores the standard material of the profile).
     void set_wheel_material(const ContactMaterialWords&);
     ContactMaterialWords standard_wheel_material()const{return standard_wheel_material_;}
+
+    // ==== offboard (tools/deck_viewer/offboard_owner.hpp: the SkateboardController effects,
+    // skate-game physics/offboard/board_possession.rs, and its hand drives 82D74FD8) ====
+    // Live board volume flags (board_possession.rs VolumeFlags / LiveState::volume_enabled and
+    // publish_volumes): a disabled deck / truck / wheel volume (or deck child) takes no part in the
+    // world queries or the board / skater pairs. Default: every authored volume enabled.
+    void set_volume_flags(bool deck,bool trucks,bool wheels,const std::vector<bool>& deck_children);
+    // HookDriveState::disable_linear: the linear half (0,0,0,2); the angular half and animated flag survive.
+    void hook_disable_linear();
+    // Direct board body access for the possession effects (rates.linear_velocity, torque
+    // accumulator 40..42 / cool-down 43, angular velocity 12..14, packed world inverse inertia).
+    BodyWords& board_body(std::size_t index){if(index>=body_count_)throw std::out_of_range("Board body");return bodies_[index];}
+    // The board body's inertia words (BoardRuntime::set_transform / board_pose.rs set_part_transform
+    // reads the inverse tensor 0..2 and the inverse mass 4).
+    const InertiaWords& board_inertia(std::size_t index)const{if(index>=body_count_)throw std::out_of_range("Board body");return inertias_[index];}
+    // The hook target body (BoardRuntime::set_transform moves it with the board).
+    BodyWords& hook_body_words(){if(!hook_)throw std::logic_error("No hook drive on this lab");return hook_->body;}
+    // The two persistent possession hand drives (82D74FD8, AddDrive body A = skater part 3 / 7, body B
+    // = the deck): frames {child quaternion, translation, parent quaternion, translation} (normalized,
+    // 82763BC4) and the {linear, angular} {spring | max velocity, damping, strength, type} words. Built
+    // after the skater drives when (deck state | hand state) & 4.
+    struct HandDrive{std::array<std::uint32_t,16> frames{};std::array<std::uint32_t,8> dynamics{};unsigned skater_part{};};
+    void set_hand_drives(const std::array<std::optional<HandDrive>,2>& drives){hand_drives_=drives;}
+    // ==== end offboard ====
 private:
+    std::array<std::optional<HandDrive>,2> hand_drives_{}; // ==== offboard ====
+    bool volume_override_{},volume_deck_{true},volume_trucks_{true},volume_wheels_{true};std::vector<bool> volume_deck_children_; // ==== offboard ====
+    bool child_enabled(std::size_t child)const;       // ==== offboard ====
+    bool part_volume_enabled(std::size_t part)const;  // ==== offboard ====
 #if defined(SKATE3_HAS_SKATER_DRIVES)
     std::optional<SkaterAssembly> skater_;
 #endif

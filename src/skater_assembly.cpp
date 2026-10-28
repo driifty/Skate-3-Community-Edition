@@ -48,7 +48,9 @@ std::array<PoseWords,24> SkaterAssembly::mapped_bind_pose()const{
     const auto ops=reference_skater_spawn_candidate();const auto machine=listing::Machine{ops.vector};std::array<PoseWords,24> pose;
     for(unsigned i=0;i<24;++i)pose[i]=skater_frames::compose(machine,rig_.parts[i],physics_bone_frame(profile_.bones[i],ops));return pose;
 }
-bool SkaterAssembly::collision_enabled(unsigned part)const{if(part>=26)throw std::out_of_range("Skater collision part");return part>0&&part<24&&(profile_.skeleton[208/4]>>24)!=0&&!collision_disabled[part];}
+bool SkaterAssembly::collision_enabled(unsigned part)const{if(part>=26)throw std::out_of_range("Skater collision part");
+    if(part_enabled)return (*part_enabled)[part]&&(profile_.skeleton[208/4]>>24)!=0&&!collision_disabled[part]; // ==== offboard: the Biped policy ====
+    return part>0&&part<24&&(profile_.skeleton[208/4]>>24)!=0&&!collision_disabled[part];}
 std::array<PoseWords,24> SkaterAssembly::bind_world_pose(const PoseWords& carrier)const{
     const auto ops=reference_skater_spawn_candidate();const listing::Machine m{ops.vector};std::array<PoseWords,24> frames;
     for(unsigned i=0;i<24;++i)frames[i]=part_frame(physics_bone_frame(profile_.bones[i],ops),rig_.parts[i],ops);

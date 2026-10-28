@@ -1,0 +1,12 @@
+# Deck viewer scripted input (HOST automation, see script_input.hpp). Run after
+# --advance-ticks 60 (the skater has settled on the board at rest).
+# Get off (Y -> BipedGround 500), run with the board, jump on foot (X: the Ground
+# launch 82D32338 -> OffBoard 328 -> BipedAir 501 on the off-board AirSelector's
+# trajectory) and land running (501 -> 500), stop, jump standing, land, and get
+# back on (Y: Mount.Ground -> 200 / 201 -> 100).
+0    hold Y 6
+100  left 0 1 90      # run forward
+150  hold X 6         # running jump
+260  hold X 6         # standing jump
+380  hold Y 6         # mount
+500  end

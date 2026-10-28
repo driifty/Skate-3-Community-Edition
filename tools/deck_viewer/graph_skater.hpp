@@ -23,6 +23,7 @@
 
 namespace skate3::anim {
 class StockCollections;
+class AnimationMetadata; // ==== offboard ====
 }
 
 namespace skate3::viewer::graph_skater {
@@ -42,7 +43,59 @@ namespace skate3::viewer::graph_skater {
 // (the truck targets hold) and the revert pumping (82D435FC..36A0) ====
 // ==== plants: Boneless 602 / FootPlant 601 run no reckoning (frames held); HandPlant 600 runs the plant
 // reckoning 82D8E1C0 from its PlantReckoningCall (GraphSkater::set_plant_reckoning) ====
-enum class PhysicalPhase { ground, takeoff, air, grind, wipeout, slide, revert, plant };
+// ==== offboard (offboard_owner.hpp): biped = BipedGround 500 / OffBoardPushing 502; the Biped
+// skeleton update's reckoning call (82D8E3E0 through 82BDE2CC, BipedReckoningCall) ====
+enum class PhysicalPhase { ground, takeoff, air, grind, wipeout, slide, revert, plant, biped };
+
+// ==== offboard ====
+// The off-board PhysOut of the completed physics tick (ProcessOutput reset 82DE40C0..4170: every
+// OffBoard field 0) plus the selected state's Fill: the common ProcessOutput 82DB7218..7258 (the
+// shared Biped 720 / 716 / velocity 512 -> OffBoard 80 / 84 / 64, every state), SkateboardController
+// FillPhysOut 82D76D20 (36 / 40 / 311 / 312 / 313 / 321 / 322 / 323 / 324, every state) and BipedGround
+// Fill 82D32D38 / Feet Fill 82D785F8 (88 / 112 / 116 / 304 / 306 / 307 / 328 / 329 / 330 / 334 / 32).
+struct OffboardPublication {
+    bool owner{}; // published by the off-board owner (false: the reset, --host-offboard)
+    float cadence_phase_80{};
+    std::uint32_t locomotion_state_84{}, kind_88{};
+    float scalar_32{}, angle_36{}, angle_40{}, scalar_92{}, scalar_112{}, distance_116{}, trajectory_time_120{};
+    std::array<float, 4> vector_64{}, vector_96{}, vector_192{};
+    bool flag_304{}, flag_308{}, flag_311{}, free_board_312{}, returning_board_313{}, flag_314{}, flag_315{}, flag_316{},
+        hippy_hurdling_317{}, flag_318{}, flag_319{}, flag_320{}, hiding_board_321{}, dropping_board_322{},
+        retrieving_board_323{}, flag_324{}, flag_328{}, flag_329{}, flag_330{}, trajectory_valid_331{}, flag_334{};
+    // State flags of the common ProcessOutput 82DB7580..7790 the off-board families read: 77
+    // (dismount request: the teleport's next state 500, Processed2496), 86 (BipedGround Fill), 87
+    // (Processed2484 bit 10 IsStumbling).
+    bool state_77{}, state_86{}, state_87{};
+    // Biped contact correction (OffBoard 288 iff OffBoard 333): the listener's analog off-board input.
+    std::optional<std::array<float, 4>> biped_correction;
+    // Skeleton12624 drive frame 0 X of the completed tick (AddRunoutAttribs 82BBA620).
+    std::optional<std::array<float, 4>> drive_frame_0_x;
+};
+// The Biped skeleton update's terminal reckoning call 82D8E3E0 (offboard skeleton_ground/state.rs
+// finish_reckoning, ground_reckoning::update with r7 = 1) of the completed physics tick, made by this
+// tick's reckoning (like KnownAirReckoning): the root's up / forward, blend 0.5.
+struct BipedReckoningCall {
+    std::array<float, 4> up{}, forward{};
+    float blend{};
+    bool reverse_stance{};
+    float physical_body_spin{}; // Processed2812
+};
+// ProcessAnimAttributes 82BDA0D0 off-board subset of this tick's kind-0 attributes
+// (scalar_attributes.rs, extended_attributes.rs, attribute_finalization.rs finish) and the
+// AnimOut 10932 packet word.
+struct OffboardAttributes {
+    std::uint32_t flags_2476{}, flags_2480{}, flags_2484{}, flags_2488{};
+    float offboard_turn_2680{}, offboard_magnitude_2684{}, biped_world_z_2688{}, biped_world_x_2692{};
+    float look_x_2704{}, look_y_2708{};
+    std::array<float, 2> offboard_jump{};
+    float biped_start_angle_2936{}, biped_spin_angle_2940{}, biped_animation_time_2944{};
+    float turn_scale_2908{1.f}, magnitude_scale_2912{1.f};
+    std::array<float, 4> animation_end_com_2880{}, animation_translation_2864{};
+    float animation_time_2896{}, animation_physics_blend_seconds_2904{}, cadence_end_percent_2900{-1.f};
+    std::uint32_t packet_flags_10932{};
+    float physical_body_spin_2812{}; // PhysBodySpin of this tick (82BDB970)
+};
+// ==== end offboard ====
 
 // PhysOut of the completed physics tick that the graphs read (ProcessOutput
 // 82DB6EE8 reset + the selected state's FillPhysOut): State16 and the air
@@ -99,6 +152,7 @@ struct PhysicalPublication {
     bool footplant_448{};
     float footplant_duration_212{}, footplant_contact_time_208{};
     // ==== end plants ====
+    OffboardPublication offboard; // ==== offboard ==== (all zero without the off-board owner: the reset)
 };
 
 // ==== wallride ==== BoardGround 82C07D20 of the completed tick (wallride.hpp RidingOutputs): the wheel
@@ -215,6 +269,7 @@ struct TickOutput {
     std::uint32_t plant_flags_2480{};
     std::array<float, 2> body_adjust{};
     // ==== end plants ====
+    OffboardAttributes offboard; // ==== offboard ====
     bool riding_fakie{}; // the completed packet's byte 10372 (grind chromosome fakie 155)
     // Processed2640: -BodySpin attribute of this tick (KnownAir body spin input).
     float body_spin_2640{};
@@ -319,13 +374,15 @@ public:
     // none; the air phase then runs the PhysicsAir reckoning inputs).
     // grind: the grind states' reckoning call of the completed tick (required in
     // PhysicalPhase::grind).
+    // biped: ==== offboard ==== the Biped skeleton update's reckoning call (PhysicalPhase::biped).
     TickOutput tick(const research::DeckLab& lab, PhysicalPhase phase, const Pads& pads, std::size_t device,
                     std::optional<std::array<float, 4>> air_suggested_normal = std::nullopt,
                     const PhysicalPublication* publication = nullptr, const KnownAirReckoning* known_air = nullptr,
-                    const GrindReckoningCall* grind = nullptr);
+                    const GrindReckoningCall* grind = nullptr, const BipedReckoningCall* biped = nullptr);
     // The db.big collections loaded for the graphs (settings of the viewer's
     // physical-player owners).
     const anim::StockCollections& collections() const;
+    const anim::AnimationMetadata& metadata() const; // ==== offboard: the stock ABIN clip metadata (Biped clip metrics) ====
     // Render pose inputs (render_pose.rs / skeleton_output 82DB95E8): the animation
     // hierarchy's bone names and parents, its RIG_TPOSE rest globals (animation space),
     // and per physical part the hierarchy bone and forward physics frame

@@ -124,18 +124,35 @@ std::vector<GpInstance> transform_children(std::span<const DeckChildInput> child
     }return result;
 }
 }
+// ==== offboard: the live volume flags (board_possession.rs VolumeFlags) replace the authored deck-child and
+// truck enables once published (publish_volumes) and gate the deck aggregate and the wheels (volume_enabled). ====
+bool DeckLab::child_enabled(std::size_t child)const{
+    if(!volume_override_)return profile_.children[child].enabled;
+    return volume_deck_&&child<volume_deck_children_.size()&&volume_deck_children_[child];
+}
+bool DeckLab::part_volume_enabled(std::size_t part)const{
+    if(!volume_override_)return board_->parts[part].enabled;
+    return part>=4?volume_trucks_:board_->parts[part].enabled&&volume_wheels_;
+}
 std::vector<GpInstance> DeckLab::volumes()const{
     std::vector<GpInstance> result;
     for(std::size_t i=0;i<body_count_;++i){
-        if(i==deck_index_){auto children=transform_children(profile_.children,bodies_[i],profile_.normal_threshold);result.insert(result.end(),children.begin(),children.end());}
-        else{const DeckChildInput input{board_->parts[i].enabled,board_->parts[i].local_volume};auto children=transform_children(std::span(&input,1),bodies_[i],profile_.normal_threshold);result.insert(result.end(),children.begin(),children.end());}
+        if(i==deck_index_){std::vector<DeckChildInput> live(profile_.children);for(std::size_t c=0;c<live.size();++c)live[c].enabled=child_enabled(c);
+            auto children=transform_children(live,bodies_[i],profile_.normal_threshold);result.insert(result.end(),children.begin(),children.end());}
+        else{const DeckChildInput input{part_volume_enabled(i),board_->parts[i].local_volume};auto children=transform_children(std::span(&input,1),bodies_[i],profile_.normal_threshold);result.insert(result.end(),children.begin(),children.end());}
     }return result;
 }
 std::vector<std::size_t> DeckLab::volume_bodies()const{
     std::vector<std::size_t> bindings;
-    for(std::size_t i=0;i<body_count_;++i){if(i==deck_index_){for(const auto& c:profile_.children)if(c.enabled)bindings.push_back(i);}else if(board_->parts[i].enabled)bindings.push_back(i);}
+    for(std::size_t i=0;i<body_count_;++i){if(i==deck_index_){for(std::size_t c=0;c<profile_.children.size();++c)if(child_enabled(c))bindings.push_back(i);}else if(part_volume_enabled(i))bindings.push_back(i);}
     return bindings;
 }
+void DeckLab::set_volume_flags(bool deck,bool trucks,bool wheels,const std::vector<bool>& deck_children){
+    if(!full_board())throw std::logic_error("Board volume flags need a full board");
+    volume_override_=true;volume_deck_=deck;volume_trucks_=trucks;volume_wheels_=wheels;volume_deck_children_=deck_children;
+}
+void DeckLab::hook_disable_linear(){if(!hook_)throw std::logic_error("No hook drive on this lab");hook_->drive.dynamics[0]=0;hook_->drive.dynamics[1]=0;hook_->drive.dynamics[2]=0;hook_->drive.dynamics[3]=2;}
+
 void DeckLab::tick(const CollisionWorld& world){
     apply_deck_forces(); // board_step.rs apply_deck_forces: before contact generation copies the accumulators
     const auto q=reference_query_candidate();const Ops o{q.feature};const auto gps=volumes();
@@ -150,7 +167,8 @@ void DeckLab::tick(const CollisionWorld& world){
             v.query_box.minimum[k]=o.sub(bounds.min[0],margin);v.query_box.maximum[k]=o.add(bounds.max[0],margin);}
         const auto a=xyz(v.query_box.minimum),b=xyz(v.query_box.maximum);low={std::min(low.x,a.x),std::min(low.y,a.y),std::min(low.z,a.z)};high={std::max(high.x,b.x),std::max(high.y,b.y),std::max(high.z,b.z)};moving.push_back(v);
     }
-    std::vector<WorldTriangleInput> triangles;for(const auto index:world.query_bounds(low,high)){const auto& t=world.asset().triangles[index];triangles.push_back({triangle_gp_instance(build_world_gp_triangle(t,profile_.normal_threshold,q.feature),index),t.surface});}
+    // ==== offboard: every board volume may be disabled (possession hide / retrieval): no board world query ====
+    std::vector<WorldTriangleInput> triangles;if(!moving.empty())for(const auto index:world.query_bounds(low,high)){const auto& t=world.asset().triangles[index];triangles.push_back({triangle_gp_instance(build_world_gp_triangle(t,profile_.normal_threshold,q.feature),index),t.surface});}
     std::vector<ContactBodyInput> inputs;for(std::size_t i=0;i<body_count_;++i)inputs.push_back({bodies_[i],static_cast<std::uint32_t>(i)});
     const auto actor_base=body_count_+(hook_?1:0);
     std::size_t target_base=actor_base,world_index=actor_base;
@@ -199,7 +217,9 @@ void DeckLab::tick(const CollisionWorld& world){
         // Normal riding assembly groups4/5 exclude all own-board/skater pairs.
         // Keep the gate before narrowphase; posture/IK owns the deck relation.
         // The wipeout's board group 7 and ragdoll group 6 / 7 collide.
-        if(native_collision_groups_allow(board_group_,skater_->assembly_group))for(std::size_t a=0;a<gps.size();++a)for(unsigned b=0;b<26;++b)if(skater_->collision_enabled(b))pair(gps[a],actor_gps[b],bindings[a],actor_base+b,moving[a].material,skater_->material(b));
+        // ==== offboard: 8277A6C0 then culls each primitive pair with the skater part's Part92 group (equal to the
+        // assembly group outside the Biped policy) ====
+        if(native_collision_groups_allow(board_group_,skater_->assembly_group))for(std::size_t a=0;a<gps.size();++a)for(unsigned b=0;b<26;++b)if(skater_->collision_enabled(b)&&native_collision_groups_allow(board_group_,skater_->pair_group(b)))pair(gps[a],actor_gps[b],bindings[a],actor_base+b,moving[a].material,skater_->material(b));
         // Native publication is directed; do not coalesce symmetric pairs.
         for(unsigned a=0;a<26;++a)for(unsigned b=0;b<26;++b)if(a!=b&&!skater_->self_culling[a][b]&&skater_->collision_enabled(a)&&skater_->collision_enabled(b))pair(actor_gps[a],actor_gps[b],actor_base+a,actor_base+b,skater_->material(a),skater_->material(b));
     }
@@ -229,6 +249,13 @@ void DeckLab::tick(const CollisionWorld& world){
     if(skater_){
         auto actor_joints=build_skater_joint_rows(skater_->joints,skater_->state,actor_base,profile_.simulation,reference_joint_build_candidate());joints.insert(joints.end(),actor_joints.begin(),actor_joints.end());
         auto actor_drives=build_skater_drive_rows(skater_->drives,skater_->state,actor_base,target_base,profile_.simulation,reference_skater_spawn_candidate(),q.feature);drives.insert(drives.end(),actor_drives.rows.begin(),actor_drives.rows.end());
+#if defined(SKATE3_HAS_DRIVE_BUILDER)
+        // ==== offboard: the possession hand drives (82D74FD8; solve.rs appends them after the skeleton drives) ====
+        for(const auto& hand:hand_drives_){if(!hand)continue;auto& part=skater_->state.parts.at(hand->skater_part).body;
+            if(!((bodies_[deck_index_][35]|part[35])&4))continue;
+            DriveBuildInputs in;in.frames=hand->frames;in.parameters=hand->dynamics;in.body_a=part;in.body_b=bodies_[deck_index_];in.context=profile_.simulation;
+            drives.push_back({build_drive_row_candidate(in,reference_joint_build_candidate()),actor_base+hand->skater_part,deck_index_});}
+#endif
     }
 #endif
     std::vector<ReactionWords> reactions(world_index+1);last_solve_={constraints.size(),joints.size(),drives.size(),reactions.size()};
