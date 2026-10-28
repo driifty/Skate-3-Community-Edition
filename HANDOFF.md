@@ -2,10 +2,23 @@
 
 Format version: 1
 Updated: 2026-10-28
-Updated by: Claude
-Checkpoint: origin/main is 91a9518 (pushed 2026-10-28). Since 1415864 it adds: wipeouts + Teleporting 702; wall rides + BoardGround wheel normal / Processed576 / wheel drag; power slide 101 / revert 102; boneless 602 / foot plant 601 / hand plant 600; the board Collision flags from BoardGround (turns on the PhysicsGround speed model 82C04F68); the off-board owner (500..503, board possession, hippy jump, runouts); hippy jump strength; surface types; respawn checkpoint history + camera subject off the board; the teleport pose reset on the post-reset graph pose; `--hidden` (never show the viewer window: use it for every scripted run, screenshot and --record); EASY physics mode as the default and as the graph's requested physics mode (the user's target mode: always Easy); the camera-relative left stick on foot (PlayerUI 82898D20; left / right had been mirrored). Root CTest 120/120; all 36 scripts run with 0 graph diagnostics, but 13 of them were timed for Normal and miss their showcase trick in Easy (boneless, carve_after_Ollie, carve_after_PopShuvit, grind_ledge, grind_rolloff, handplant, offboard_grind_runout, push_ollie_kickflip_tre180, ride_ollie_kickflip, surface_grass, wallride, wipeout_bad_landing, offboard_walk_remount's tail): re-time them for Easy. The friend bundle (private/sharing/skate3-build-inputs-1415864.zip) needs no new inputs but should be re-exported for 91a9518 when the user asks. Current mode: the user is going through bug reports one by one (bug 1 Easy default and bug 2 walking controls are fixed); do not start other work unasked. Stopped by the user: the hippy takeoff TU3 check (branch hippy-tu3, worktree cpp-wt-hippy2, junctions removed; the feet still leave the deck with the crouched body, matching the Rust reference) and the camera WipeOut / look-stick port (never started). Open parity items: the hippy takeoff, the camera's WipeOut branch and look stick, grab objects, getting knocked over, the README HOST lists. Every port worktree under `M:\Skate 3 Modding and saves\Native build\` (cpp-wt-*) has its junctions removed; the *-build dirs beside them can be deleted. Agent worktrees under skate 3 recomp/.claude/worktrees/agent-*/cpp contain directory junctions into private data: remove each junction with `cmd /c rmdir` before deleting a worktree (never a recursive delete).
+Updated by: Codex
+Checkpoint: local `main` is 81090cc, two commits ahead of the locally recorded `origin/main` 7d3b970. Uncommitted current task: HOST relaxed finger curl/idle flex for the assembled CAS mesh, whose 35-joint skin has whole-hand joints but no finger joints. Release build passed; renderer 999 checks, root CTest 120/120, and a hidden University Vulkan capture exited clean with zero validation messages. The current `SkaterLeftHand` / `SkaterRightHand` banks cannot drive this mesh without recovering the separate retail hand meshes/skeletons. Current mode remains user-reported fixes one by one; do not start unrelated work unasked. Camera WipeOut/look-stick, grab objects, getting knocked over, the hippy takeoff TU3 check and the README HOST lists remain open. No commit or push was requested.
 
 ## 1. Active task and user instructions
+
+2026-10-28 (Codex, main checkout, uncommitted): the user asked to animate the
+hands because the fingers remained pointed. The active S3SKTR05 model has 35
+joints and only `RIGHTHAND` / `LEFTHAND`; its 694 vertices per hand are rigidly
+weighted without finger joints. `renderer/src/visual_map.cpp` now bends only the
+lower hand-dominated bind vertices inward, mirrored per side, before normal
+linear skinning; normals and authored tangent/binormal directions follow the
+bend. `main.cpp` supplies a relaxed 0.72 rad curl with a subtle 0.10 rad idle
+flex. This is explicitly HOST presentation, not a recovered hand-bank runtime.
+The wrist-side mesh is unchanged and physics/body animation are untouched.
+Release `skate3_rendering_tests` + `skate3_deck_viewer` rebuilt; renderer PASS
+999; root CTest 120/120; hidden University 5-frame capture clean with validation
+0 at `C:/Users/manni/.codex/visualizations/2026/10/28/01a183d3-2537-73b3-9acc-df12393d901e/hand-curl.png`.
 
 2026-10-28 (Claude subagent, branch `hippy-fix` from d188dfc, worktree
 `../cpp-wt-hippy`, build `../hippy-build` (Release, build-vulkan-debug's options),

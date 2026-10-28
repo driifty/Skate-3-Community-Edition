@@ -752,6 +752,22 @@ void test_character_secondary_uvs() {
     const auto prepared=build_visual_map(map,&model);
     require(prepared.vertices[0].lightmap_uv[0]==-.25f,"Scene upload preserves secondary UV sign");
 }
+void test_host_hand_curl() {
+    assets::SkaterModel model;model.vertices.resize(4);model.skin.emplace();
+    model.skin->joint_names={"RIGHTHAND","LEFTHAND"};
+    model.skin->joint_parents={-1,-1};
+    for(unsigned i=0;i<4;++i){auto& v=model.vertices[i];v.position[0]=i<2?-.5f:.5f;v.position[1]=(i&1)?.8f:1.f;v.normal[1]=1.f;
+        model.skin->joints.push_back({static_cast<std::uint8_t>(i<2?0:1),0,0,0});model.skin->weights.push_back({1,0,0,0});}
+    const std::array<Mat4,2> pose{Mat4{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1},Mat4{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1}};
+    const auto straight=skin_character_vertices(model,pose);
+    const auto curled=skin_character_vertices(model,pose,.7f);
+    require(std::equal(std::begin(curled[0].position),std::end(curled[0].position),std::begin(straight[0].position))&&
+            std::equal(std::begin(curled[2].position),std::end(curled[2].position),std::begin(straight[2].position)),
+            "Hand curl preserves the wrist side of each mesh");
+    require(curled[1].position[0]>straight[1].position[0]&&curled[3].position[0]<straight[3].position[0],"Mirrored fingers curl inward");
+    require(curled[1].position[1]>straight[1].position[1]&&curled[3].position[1]>straight[3].position[1],"Finger curl lifts both straight fingertips");
+    rejects([&]{skin_character_vertices(model,pose,std::numeric_limits<float>::quiet_NaN());},"Non-finite hand curl rejected");
+}
 void test_authored_character_frame() {
     assets::SkaterModel model;model.native_frames=true;model.vertices.resize(1);
     model.materials.push_back({"Synthetic",0,0,.5f});model.materials[0].native_frame=true;
@@ -901,6 +917,7 @@ int main() {
         test_rigid_board();
         test_native_material_inputs();
         test_character_secondary_uvs();
+        test_host_hand_curl();
         test_authored_character_frame();
         test_hair_pass_routing();
         test_board_pad_input();

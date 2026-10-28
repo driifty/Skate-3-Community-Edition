@@ -3709,6 +3709,12 @@ int main(int argc, char** argv) {
                     for(std::size_t j=0;j<joints.size();++j){const int b=render_joint_bone[j];
                         joints[j]=b<0?live[character_part[j]]:multiply(a2w,multiply(locals[static_cast<std::size_t>(b)],render_bind_inverse[static_cast<std::size_t>(b)]));}
                 } else for(std::size_t j=0;j<joints.size();++j)joints[j]=live[character_part[j]];
+                // HOST presentation: the current assembled CAS mesh has rigid hands and no
+                // finger joints, although the owned game data carries separate hand banks.
+                // Keep a relaxed curl with a small idle flex so the exported straight fingers
+                // do not remain pointed. Physics and the recovered 36-bone body pose are untouched.
+                const float hand_time=(static_cast<float>(lab.ticks())+alpha)*lab.timestep();
+                viewer.set_character_hand_curl(.72f+.10f*std::sin(hand_time*2.1f));
                 viewer.set_character_joint_poses(std::move(joints));
             }
             if(lab.skater()&&(character_part.empty()||wire_volumes)){const auto actor_volumes=lab.skater()->volumes();for(unsigned i=1;i<26;++i){if(i>=24&&!wire_volumes)continue;const auto& current=lab.skater()->state.parts[i].body;const auto pose=viewer::host::interpolate_body(previous_actor[i],current,alpha,100+i);draw_volume(draw,actor_volumes[i],i<24?debug_colour::cyan:debug_colour::yellow,current,pose);}}

@@ -124,6 +124,8 @@ public:
     std::vector<std::string> character_joint_names() const;
     std::vector<std::int32_t> character_joint_parents() const;
     void set_character_joint_poses(std::vector<render::Mat4>);
+    // HOST visual fallback for CAS meshes without separate finger joints.
+    void set_character_hand_curl(float radians);
     std::optional<std::uint32_t> followed() const;
     const render::FreeFlyCamera& camera() const;
     void set_camera(const render::FreeFlyCamera&);

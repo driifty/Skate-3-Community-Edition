@@ -40,6 +40,13 @@ and `private/ollie.s3pose`). Each fixed physics tick (`graph_skater.cpp`):
    with the old deck carrier), varial kickflip 19.7 / 20.0 (44), heelflip
    24.7 / 24.7 (43), hardflip 30.5 / 30.2 (44); the nollies' ~45 deg is the
    clip itself. `--skater-on-deck` restores the old deck carrier.
+
+   **Hand presentation.** The assembled CAS mesh exposes `RIGHTHAND` and
+   `LEFTHAND` but no finger joints; the game's separate `SkaterLeftHand` /
+   `SkaterRightHand` banks therefore cannot pose this mesh directly. The viewer
+   applies a presentation-only relaxed curl to the finger-side vertices, with a
+   subtle idle flex. It does not alter the recovered body pose or physics and is
+   labelled HOST until the separate retail hand meshes/skeletons are recovered.
 5. **Jump.** The packet attributes go through `finalize_jump` (the jump subset
    of ProcessAnimAttributes 82BDA0D0, with the JumpHeightOverride cache). The
    game's state selection (see State selection and KnownAir) opens the
