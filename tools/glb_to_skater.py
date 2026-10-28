@@ -6,8 +6,9 @@ By default this makes a complete static CAS preview, including its board
 (S3SKTR01). --skinned-character instead writes S3SKTR04: only the character
 (no Retail_Skate* board parts) at its bind pose, plus the skin joints (name,
 parent) and per-vertex up to four joint indices and normalized weights, so a
-host can pose it. --native-frames writes S3SKTR05 with original RX2 tangent/
-binormal streams instead of a reconstructed frame. Requires Pillow for GLB images.
+host can pose it. --native-frames writes S3SKTR06 with original RX2 tangent/
+binormal streams, skin weights, finger joints and inverse bind matrices instead
+of the GLB's collapsed preview skin. Requires Pillow for GLB images.
 """
 from __future__ import annotations
 
@@ -105,7 +106,11 @@ def main():
         parser.error('--rx2-model-root and --rx2-parser-dir must be supplied together')
     if args.native_frames and not (args.skinned_character and args.rx2_model_root):
         parser.error('--native-frames requires --skinned-character and explicit RX2 inputs')
+    if args.native_frames and (args.skater_offset_y != 0.0 or args.skater_yaw_degrees != 0.0):
+        parser.error('--native-frames retail inverse binds currently require zero skater offset/yaw')
     native_models = {}
+    retail_joints = []
+    retail_joint_index = {}
     if args.rx2_parser_dir:
         sys.path.insert(0,str(args.rx2_parser_dir.resolve()))
         import rx2_skeleton
@@ -247,11 +252,17 @@ def main():
                         sources = list((args.rx2_model_root/slot).glob('*.rx2'))
                         if len(sources) != 1:
                             raise ValueError(f'{slot}: expected one explicit RX2 source, got {len(sources)}')
-                        meshes = [m for m in rx2_skeleton.parse_rx2(str(sources[0]))['meshes'] if m.get('positions') and m.get('indices')]
+                        parsed = rx2_skeleton.parse_rx2(str(sources[0]))
+                        meshes = [m for m in parsed['meshes'] if m.get('positions') and m.get('indices')]
                         if len(meshes) != 1:
                             raise ValueError(f'{slot}: ambiguous RX2 mesh')
-                        native_models[slot] = meshes[0]
-                    native = native_models[slot]
+                        native_models[slot] = (parsed, meshes[0])
+                        for bone in parsed['bones']:
+                            key = bone['name'].upper()
+                            if key not in retail_joint_index:
+                                retail_joint_index[key] = len(retail_joints)
+                                retail_joints.append(bone)
+                    native_model, native = native_models[slot]
                 secondary = secondary_uvs(uv, secondary, native, local_indices, material_name)
                 if args.native_frames:
                     if native is None or len(native.get('tangents',[]))!=len(pos) or len(native.get('binormals',[]))!=len(pos):
@@ -325,8 +336,17 @@ def main():
                     if args.native_frames: v[11:14] = wb
                     vertices.append(v)
                     if args.skinned_character:
-                        pairs = [(int(j), max(0.0, float(w))) for j, w in zip(joints[i], weights[i])]
+                        if args.native_frames:
+                            if native is None or len(native.get('skin_bones', [])) != len(pos) or len(native.get('skin_weights', [])) != len(pos):
+                                raise ValueError('Missing authored RX2 skin '+material_name)
+                            source_bones = native_model['bones']
+                            pairs = [(retail_joint_index[source_bones[int(j)]['name'].upper()], max(0.0, float(w)))
+                                     for j, w in zip(native['skin_bones'][i], native['skin_weights'][i])]
+                        else:
+                            pairs = [(int(j), max(0.0, float(w))) for j, w in zip(joints[i], weights[i])]
                         total_w = sum(w for _, w in pairs)
+                        if total_w <= 1.0e-8:
+                            raise ValueError('RX2 skin vertex has no nonzero weights '+material_name)
                         skin_rows.append(([j if w > 0.0 else 0 for j, w in pairs], [w / total_w for _, w in pairs]))
                 if "indices" in primitive:
                     inds, _ = accessor(primitive["indices"])
@@ -348,7 +368,7 @@ def main():
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("wb") as out:
-        magic = b'S3SKTR05' if args.native_frames else b"S3SKTR04" if args.skinned_character else b"S3SKTR01"
+        magic = b'S3SKTR06' if args.native_frames else b"S3SKTR04" if args.skinned_character else b"S3SKTR01"
         out.write(struct.pack("<8sIIII", magic, len(vertices), len(indices), len(materials), len(textures)))
         for v in vertices:
             if args.native_frames: out.write(struct.pack('<10fI3f',*v[:10],int(v[10]),*v[11:14]))
@@ -369,19 +389,34 @@ def main():
             skin = nonlocal_state["skin"]
             if skin is None or len(skin_rows) != len(vertices):
                 raise SystemExit("skinned character export needs one skin covering every vertex")
-            joint_nodes = skin["joints"]
-            parent_of = {}
-            for index, node in enumerate(doc["nodes"]):
-                for child in node.get("children", []):
-                    parent_of[child] = index
-            out.write(struct.pack("<I", len(joint_nodes)))
-            for node_index in joint_nodes:
-                raw = doc["nodes"][node_index].get("name", "").encode("utf-8")
-                parent = parent_of.get(node_index)
-                parent_joint = joint_nodes.index(parent) if parent in joint_nodes else -1
-                out.write(struct.pack("<H", len(raw)) + raw + struct.pack("<i", parent_joint))
+            if args.native_frames:
+                joint_count = len(retail_joints)
+                out.write(struct.pack("<I", joint_count))
+                for bone in retail_joints:
+                    raw = bone['name'].encode('utf-8')
+                    parent_name = bone.get('parent_name')
+                    parent_joint = retail_joint_index.get(parent_name.upper(), -1) if parent_name else -1
+                    out.write(struct.pack("<H", len(raw)) + raw + struct.pack("<i", parent_joint))
+                for bone in retail_joints:
+                    # RX2 matrices are row-vector/row-major. Writing their rows
+                    # directly produces the equivalent column-vector Mat4 used by C++.
+                    flat = [lane for row in bone['ibp_matrix'] for lane in row]
+                    out.write(struct.pack('<16f', *flat))
+            else:
+                joint_nodes = skin["joints"]
+                parent_of = {}
+                for index, node in enumerate(doc["nodes"]):
+                    for child in node.get("children", []):
+                        parent_of[child] = index
+                joint_count = len(joint_nodes)
+                out.write(struct.pack("<I", joint_count))
+                for node_index in joint_nodes:
+                    raw = doc["nodes"][node_index].get("name", "").encode("utf-8")
+                    parent = parent_of.get(node_index)
+                    parent_joint = joint_nodes.index(parent) if parent in joint_nodes else -1
+                    out.write(struct.pack("<H", len(raw)) + raw + struct.pack("<i", parent_joint))
             for joints4, weights4 in skin_rows:
-                if any(j >= len(joint_nodes) or j > 255 for j in joints4):
+                if any(j >= joint_count or j > 255 for j in joints4):
                     raise SystemExit("skin joint index outside the exported joint table")
                 out.write(struct.pack("<4B4f", *joints4, *weights4))
     print(f"SKATER_BUNDLE {args.output} vertices={len(vertices)} triangles={len(indices)//3} materials={len(materials)} textures={len(textures)} static_pose=1")

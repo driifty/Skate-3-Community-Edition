@@ -135,38 +135,10 @@ std::vector<assets::SkateVertex> skin_rigid_vertices(const assets::SkaterModel& 
     return result;
 }
 
-std::vector<assets::SkateVertex> skin_character_vertices(const assets::SkaterModel& model, std::span<const Mat4> joints,
-                                                         float hand_curl_radians) {
+std::vector<assets::SkateVertex> skin_character_vertices(const assets::SkaterModel& model, std::span<const Mat4> joints) {
     if (!model.skin || model.skin->joints.size() != model.vertices.size())
         throw std::invalid_argument("Character skin count differs from geometry");
     if (joints.size() != model.skin->joint_names.size()) throw std::invalid_argument("Missing character joint pose");
-    if (!std::isfinite(hand_curl_radians)) throw std::invalid_argument("Character hand curl is not finite");
-    // HOST presentation fallback. The assembled CAS GLB has one rigid joint per
-    // hand, while the game keeps its finger animation in separate hand banks.
-    // Bend only the lower, hand-dominated part of the authored mesh; a zero curl
-    // is exactly the old linear skinning path. The mirrored signs curl both hands
-    // inward rather than leaving the fingers in their straight export pose.
-    struct Hand { int joint{-1}; float minimum_y{}, maximum_y{}; bool found{}; float sign{}; };
-    std::array<Hand,2> hands{{{-1,0,0,false,1.f},{-1,0,0,false,-1.f}}}; // right, left
-    const auto same=[](std::string_view a,std::string_view b){
-        if(a.size()!=b.size())return false;
-        for(std::size_t i=0;i<a.size();++i)
-            if(std::toupper(static_cast<unsigned char>(a[i]))!=std::toupper(static_cast<unsigned char>(b[i])))return false;
-        return true;
-    };
-    for(std::size_t j=0;j<model.skin->joint_names.size();++j){
-        if(same(model.skin->joint_names[j],"RIGHTHAND"))hands[0].joint=static_cast<int>(j);
-        if(same(model.skin->joint_names[j],"LEFTHAND"))hands[1].joint=static_cast<int>(j);
-    }
-    if(hand_curl_radians!=0.f)for(auto& hand:hands)if(hand.joint>=0){
-        for(std::size_t i=0;i<model.vertices.size();++i){
-            float weight=0.f;for(unsigned k=0;k<4;++k)if(model.skin->joints[i][k]==static_cast<std::uint8_t>(hand.joint))weight+=model.skin->weights[i][k];
-            if(weight<=.5f)continue;
-            const float y=model.vertices[i].position[1];
-            if(!hand.found){hand.minimum_y=hand.maximum_y=y;hand.found=true;}
-            else{hand.minimum_y=std::min(hand.minimum_y,y);hand.maximum_y=std::max(hand.maximum_y,y);}
-        }
-    }
     auto result = model.vertices;
     for (std::size_t i = 0; i < result.size(); ++i) {
         auto& v = result[i];
@@ -176,18 +148,6 @@ std::vector<assets::SkateVertex> skin_character_vertices(const assets::SkaterMod
         std::array<float,3> source_tangent=model.native_frames
             ?std::array<float,3>{v.decal_uv[0],v.decal_uv[1],authored_bz}
             :std::array<float,3>{v.tangent_frame[0]/127.f,v.tangent_frame[1]/127.f,v.tangent_frame[2]/127.f};
-        for(const auto& hand:hands)if(hand.found&&hand.maximum_y>hand.minimum_y){
-            float weight=0.f;for(unsigned k=0;k<4;++k)if(model.skin->joints[i][k]==static_cast<std::uint8_t>(hand.joint))weight+=model.skin->weights[i][k];
-            if(weight<=.5f)continue;
-            const float hinge=std::lerp(hand.minimum_y,hand.maximum_y,.55f);
-            if(source_position[1]>=hinge)continue;
-            float t=std::clamp((hinge-source_position[1])/(hinge-hand.minimum_y),0.f,1.f);t=t*t*(3.f-2.f*t);
-            const float angle=hand.sign*hand_curl_radians*t,c=std::cos(angle),s=std::sin(angle),dy=source_position[1]-hinge;
-            source_position[0]-=s*dy;source_position[1]=hinge+c*dy;
-            const auto rotate=[&](std::array<float,3>& q){const float x=q[0],y=q[1];q[0]=c*x-s*y;q[1]=s*x+c*y;};
-            rotate(source_normal);rotate(source_tangent);
-            break;
-        }
         std::array<float, 4> p{}, n{}, tg{};
         for (unsigned k = 0; k < 4; ++k) {
             const float w = model.skin->weights[i][k];

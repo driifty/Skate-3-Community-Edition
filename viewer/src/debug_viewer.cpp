@@ -82,7 +82,6 @@ struct DebugViewer::Impl {
     std::vector<assets::SkateVertex> posed_board;
     std::optional<assets::SkaterModel> character; // GPU material ids, after the board
     std::vector<Mat4> character_poses;
-    float character_hand_curl{};
     std::array<float,2> board_steering{};
     float board_wobble_tilt=0.f,board_wobble_squish=0.f;
     std::size_t board_vertex_count = 0;
@@ -652,7 +651,7 @@ struct DebugViewer::Impl {
                 posed_board = skin_rigid_vertices(*rigid_board, poses);
                 if (character) {
                     const bool posed = character_poses.size() == character->skin->joint_names.size();
-                    const auto body_vertices = posed ? skin_character_vertices(*character, character_poses, character_hand_curl) : character->vertices;
+                    const auto body_vertices = posed ? skin_character_vertices(*character, character_poses) : character->vertices;
                     posed_board.insert(posed_board.end(), body_vertices.begin(), body_vertices.end());
                     params.board_stream_includes_actor = posed;
                     params.show_skater = false;
@@ -754,8 +753,11 @@ void DebugViewer::set_board_steering(std::array<float,2> radians) { impl_->board
 void DebugViewer::set_board_wobble(float tilt,float squish) { impl_->board_wobble_tilt=tilt;impl_->board_wobble_squish=squish; }
 std::vector<std::string> DebugViewer::character_joint_names() const { return impl_->character ? impl_->character->skin->joint_names : std::vector<std::string>{}; }
 std::vector<std::int32_t> DebugViewer::character_joint_parents() const { return impl_->character ? impl_->character->skin->joint_parents : std::vector<std::int32_t>{}; }
+std::vector<Mat4> DebugViewer::character_joint_inverse_bind() const {
+    if (!impl_->character) return {};
+    return {impl_->character->skin->inverse_bind.begin(), impl_->character->skin->inverse_bind.end()};
+}
 void DebugViewer::set_character_joint_poses(std::vector<Mat4> poses) { impl_->character_poses = std::move(poses); }
-void DebugViewer::set_character_hand_curl(float radians) { impl_->character_hand_curl = radians; }
 std::optional<std::uint32_t> DebugViewer::followed() const { return impl_->follow_id; }
 const FreeFlyCamera& DebugViewer::camera() const { return impl_->camera; }
 void DebugViewer::set_camera(const FreeFlyCamera& c) { impl_->camera = c; }

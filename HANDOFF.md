@@ -751,6 +751,11 @@ Deck capture: private/board-v4.s3deck MAP --physical-skater --advance-ticks 180
 
 ## 5. Open problems and failed checks
 
+Branch-specific hand work is documented in
+`docs/rendering/HAND_ANIMATION_WIP_2026-10-28.md`. The old procedural hand curl
+was proved structurally wrong; retail 17-bone hand banks/RX2 skin restoration is
+partially implemented but the deck-viewer path is not yet compile/visual verified.
+
 Startup: see STARTUP.md limitations above. Initial build char16->char warning
 fixed with explicit ASCII conversion; installed FFmpeg removed -vsync, replaced
 with supported -fps_mode passthrough. Expected cancel broken-pipe diagnostics

@@ -50,7 +50,8 @@ SkaterModel load_skater_model(const std::filesystem::path& path) {
     char magic[8]{};
     r.bytes(magic, sizeof magic);
     const bool rig = std::string_view(magic, sizeof magic) == "S3SKTR03";
-    const bool native_frames = std::string_view(magic,sizeof magic)=="S3SKTR05";
+    const bool retail_skin = std::string_view(magic,sizeof magic)=="S3SKTR06";
+    const bool native_frames = retail_skin || std::string_view(magic,sizeof magic)=="S3SKTR05";
     const bool skinned = native_frames || std::string_view(magic, sizeof magic) == "S3SKTR04";
     const bool rigid = rig || std::string_view(magic, sizeof magic) == "S3SKTR02";
     if (!rigid && !skinned && std::string_view(magic, sizeof magic) != "S3SKTR01") throw std::runtime_error("skater bundle: bad magic/version");
@@ -119,6 +120,14 @@ SkaterModel load_skater_model(const std::filesystem::path& path) {
             const auto parent = r.scalar<std::int32_t>();
             if (parent < -1 || parent >= static_cast<std::int32_t>(joint_count)) throw std::runtime_error("skater bundle: joint parent out of range");
             skin.joint_parents.push_back(parent);
+        }
+        if (retail_skin) {
+            skin.inverse_bind.resize(joint_count);
+            for (auto& matrix : skin.inverse_bind)
+                for (float& lane : matrix) {
+                    lane = r.scalar<float>();
+                    if (!std::isfinite(lane)) throw std::runtime_error("skater bundle: non-finite inverse bind matrix");
+                }
         }
         skin.joints.resize(vertex_count);
         skin.weights.resize(vertex_count);

@@ -40,6 +40,9 @@
 #include "skate3/animation_pose.hpp"
 #include "skate3/camera_rig.hpp"
 #include "skate3/camera_sweep.hpp"
+#include "skate3/anim/animation_banks.hpp"
+#include "skate3/anim/animation_frames.hpp"
+#include "skate3/anim/pose_math.hpp"
 #include <optional>
 #include <fstream>
 #include <sstream>
@@ -58,6 +61,57 @@ using namespace skate3::research;
 namespace gs = skate3::viewer::graph_skater;
 
 namespace {
+struct RetailHandBank {
+    std::shared_ptr<const anim::abin::Bank> bank;
+    std::unique_ptr<anim::AnimationFrames> frames;
+    std::vector<std::size_t> model_joints;
+};
+
+struct RetailHands {
+    RetailHandBank left, right;
+
+    static RetailHandBank load_bank(const std::filesystem::path& path, const std::vector<std::string>& model_names) {
+        auto bank = std::make_shared<anim::abin::Bank>(anim::abin::Bank::load(path));
+        bank->validate_positional_parts();
+        anim::AnimationBanks banks{{bank}, {"retail-hand"}};
+        auto frames = std::make_unique<anim::AnimationFrames>(anim::AnimationFrames::from_banks(banks));
+        RetailHandBank out{std::move(bank), std::move(frames), {}};
+        const auto upper=[](std::string s){for(char& c:s)c=static_cast<char>(std::toupper(static_cast<unsigned char>(c)));return s;};
+        for(const auto& bone:out.frames->bone_names){
+            const auto wanted=upper(bone);auto found=model_names.size();
+            for(std::size_t j=0;j<model_names.size();++j)if(upper(model_names[j])==wanted){found=j;break;}
+            if(found==model_names.size())throw std::runtime_error("Retail hand bone is absent from RX2 skin: "+bone);
+            out.model_joints.push_back(found);
+        }
+        const auto& clip=out.frames->clip("POSES");
+        if(clip.frames.size()!=62||out.model_joints.size()!=17)throw std::runtime_error("Unexpected retail hand pose bank shape");
+        return out;
+    }
+
+    static RetailHands load(const std::filesystem::path& root,const std::vector<std::string>& model_names){
+        const auto base=root/"private/stock/data/anim";
+        return {load_bank(base/"SkaterLeftHand.abin",model_names),load_bank(base/"SkaterRightHand.abin",model_names)};
+    }
+
+    static void apply(const RetailHandBank& hand,const Mat4& wrist_world,std::span<const Mat4> inverse_bind,
+                      std::span<Mat4> joints,float phase){
+        const auto& clip=hand.frames->clip("POSES");
+        const float weight=.35f+.10f*std::sin(phase);
+        std::vector<anim::Matrix> globals;globals.reserve(hand.model_joints.size());
+        for(std::size_t b=0;b<hand.model_joints.size();++b){
+            const auto a=anim::sqt_from_words(clip.frames[0][b]);
+            const auto c=anim::sqt_from_words(clip.frames[55][b]);
+            globals.push_back(anim::sqt_to_matrix(anim::blend_sample(a,c,weight)));
+        }
+        anim::compose_hierarchy_in_place(hand.frames->parents,-2,globals);
+        for(std::size_t b=0;b<hand.model_joints.size();++b){
+            Mat4 local{};for(unsigned c=0;c<4;++c)for(unsigned r=0;r<4;++r)local[c*4+r]=globals[b][c][r];
+            const auto joint=hand.model_joints[b];
+            joints[joint]=multiply(multiply(wrist_world,local),inverse_bind[joint]);
+        }
+    }
+};
+
 // HOST presentation maths for the skinned character (float, not native policy).
 Mat4 pose_matrix(const PoseWords& p){Mat4 m{};for(unsigned i=0;i<16;++i)m[i]=std::bit_cast<float>(p[i]);m[3]=m[7]=m[11]=0.f;m[15]=1.f;return m;}
 Mat4 inverse_affine(const Mat4& m){ // general 3x3 (RIG_TPOSE carries scale) plus translation
@@ -362,7 +416,7 @@ int main(int argc, char** argv) {
             if(const auto v=viewer::host::ScriptInput::read_spawn(*script_path))spawn_override=Vec3{(*v)[0],(*v)[1],(*v)[2]};
         const Vec3 spawn = spawn_override?*spawn_override:world.asset().spawn; // ==== plants ==== --spawn: HOST test placement
         DeckLab lab(profile);
-        std::vector<unsigned> character_part;std::array<Mat4,24> character_bind_inverse{};
+        std::vector<unsigned> character_part;std::vector<Mat4> character_inverse_bind;std::array<Mat4,24> character_bind_inverse{};
         bool reset_since_snapshot=true;
         const auto drop = [&] { lab.reset({spawn.x, spawn.y + 1.f, spawn.z});reset_since_snapshot=true; };
         drop();
@@ -373,6 +427,7 @@ int main(int argc, char** argv) {
             lab.attach_skater(SkaterAssembly(std::move(data),std::move(rig),std::move(top),root,profile.simulation,cull_all_skater_pairs()));
             std::cout<<"PHYSICAL_SKATER HOST deck carrier; explicit self-cull-all constructor input; no root/IK owners; native normal board/skater groups filtered\n";
             const auto names=viewer.character_joint_names();const auto parents=viewer.character_joint_parents();
+            character_inverse_bind=viewer.character_joint_inverse_bind();
             if(!names.empty()){const auto& prof=lab.skater()->profile();const auto rig_pose=SkaterRigPose::read(skater_rig);const auto ops=reference_skater_spawn_candidate();
                 for(unsigned i=0;i<24;++i)character_bind_inverse[i]=multiply(inverse_affine(pose_matrix(physics_bone_frame(prof.bones[i],ops))),inverse_affine(pose_matrix(rig_pose.parts[i])));
                 character_part.resize(names.size());
@@ -419,6 +474,11 @@ int main(int argc, char** argv) {
                              <<gs::physics_mode_key(physics_mode)<<" (--physics-mode easy|normal|hardcore; default easy)\n";
             else std::cout<<"GRAPH_SKATER unavailable ("<<why<<"): "<<(attached?"static bind pose":"board only")<<". Pass --anim-assets / --anim-db.\n";
         } else std::cout<<"GRAPH_SKATER disabled (--static-skater): static bind pose\n";
+        std::unique_ptr<RetailHands> retail_hands;
+        if(!character_inverse_bind.empty())try{
+            retail_hands=std::make_unique<RetailHands>(RetailHands::load(anim_assets,viewer.character_joint_names()));
+            std::cout<<"RETAIL_HANDS 17+17 RX2 finger joints, RAW 62-pose banks; provisional authored idle blend (clip selector stream pending)\n";
+        }catch(const std::exception& e){std::cerr<<"RETAIL_HANDS unavailable: "<<e.what()<<'\n';}
         const bool graph_jumps=graph&&profile.jump&&lab.has_hook();
         // REF render pose (skate-game render_pose.rs, physical pose worker 82DB95E8 /
         // skate-core physics/skeleton_output): this tick's evaluated animation is the base for
@@ -432,6 +492,7 @@ int main(int argc, char** argv) {
         // it (checked at startup). HOST: the board bones (board.rs) are drawn by the separate
         // articulated board model. --host-skinning keeps the old rigid part skinning.
         std::vector<int> render_joint_bone;
+        int render_left_hand_bone=-1,render_right_hand_bone=-1;
         std::vector<Mat4> render_bind_inverse; // per hierarchy bone: model-space bind inverse
         std::vector<std::int32_t> render_parents;
         std::array<std::size_t,24> render_part_bone{};
@@ -454,6 +515,7 @@ int main(int argc, char** argv) {
                     for(unsigned k=0;k<24;++k)if(render_part_bone[k]==static_cast<std::size_t>(b)){render_parent_part[i]=static_cast<int>(k);break;}
             }
             const auto lower=[](std::string t){for(auto& c:t)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));return t;};
+            for(std::size_t b=0;b<bones.size();++b){const auto n=lower(bones[b]);if(n=="lefthand")render_left_hand_bone=static_cast<int>(b);if(n=="righthand")render_right_hand_bone=static_cast<int>(b);}
             render_joint_bone.assign(names.size(),-1);
             for(std::size_t j=0;j<names.size();++j){auto n=names[j];if(const auto at=n.find("_REPARENTED");at!=std::string::npos)n=n.substr(0,at);
                 for(std::size_t b=0;b<bones.size();++b)if(lower(bones[b])==lower(n)){render_joint_bone[j]=static_cast<int>(b);break;}}
@@ -3707,14 +3769,15 @@ int main(int argc, char** argv) {
                         locals[bone]=parent<0?globals[bone]:multiply(rigid_inverse(globals[render_part_bone[static_cast<std::size_t>(parent)]]),globals[bone]);}
                     compose(locals);
                     for(std::size_t j=0;j<joints.size();++j){const int b=render_joint_bone[j];
-                        joints[j]=b<0?live[character_part[j]]:multiply(a2w,multiply(locals[static_cast<std::size_t>(b)],render_bind_inverse[static_cast<std::size_t>(b)]));}
+                        if(b<0)joints[j]=live[character_part[j]];
+                        else {const Mat4& bind=character_inverse_bind.size()==joints.size()?character_inverse_bind[j]:render_bind_inverse[static_cast<std::size_t>(b)];
+                            joints[j]=multiply(a2w,multiply(locals[static_cast<std::size_t>(b)],bind));}}
+                    if(retail_hands&&character_inverse_bind.size()==joints.size()&&render_left_hand_bone>=0&&render_right_hand_bone>=0){
+                        const float hand_phase=(static_cast<float>(lab.ticks())+alpha)*lab.timestep()*1.7f;
+                        RetailHands::apply(retail_hands->left,multiply(a2w,locals[static_cast<std::size_t>(render_left_hand_bone)]),character_inverse_bind,joints,hand_phase);
+                        RetailHands::apply(retail_hands->right,multiply(a2w,locals[static_cast<std::size_t>(render_right_hand_bone)]),character_inverse_bind,joints,hand_phase+.6f);
+                    }
                 } else for(std::size_t j=0;j<joints.size();++j)joints[j]=live[character_part[j]];
-                // HOST presentation: the current assembled CAS mesh has rigid hands and no
-                // finger joints, although the owned game data carries separate hand banks.
-                // Keep a relaxed curl with a small idle flex so the exported straight fingers
-                // do not remain pointed. Physics and the recovered 36-bone body pose are untouched.
-                const float hand_time=(static_cast<float>(lab.ticks())+alpha)*lab.timestep();
-                viewer.set_character_hand_curl(.72f+.10f*std::sin(hand_time*2.1f));
                 viewer.set_character_joint_poses(std::move(joints));
             }
             if(lab.skater()&&(character_part.empty()||wire_volumes)){const auto actor_volumes=lab.skater()->volumes();for(unsigned i=1;i<26;++i){if(i>=24&&!wire_volumes)continue;const auto& current=lab.skater()->state.parts[i].body;const auto pose=viewer::host::interpolate_body(previous_actor[i],current,alpha,100+i);draw_volume(draw,actor_volumes[i],i<24?debug_colour::cyan:debug_colour::yellow,current,pose);}}

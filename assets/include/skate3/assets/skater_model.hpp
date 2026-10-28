@@ -27,6 +27,8 @@ struct SkaterModel {
     // S3SKTR05 keeps the 56-byte wire vertex: normal stores authored T,
     // decal_uv stores B.xy, final four bytes store full-float B.z (not SNORM).
     // N is cross(T,B) as in the original VS. Legacy map/board layouts unchanged.
+    // S3SKTR06 additionally restores the original RX2 joint palette and inverse
+    // bind matrices, including the separately animated finger bones.
     bool native_frames = false;
     struct BoardRig {
         std::array<std::array<float, 16>, 7> bind;
@@ -43,6 +45,7 @@ struct SkaterModel {
     struct Skin {
         std::vector<std::string> joint_names;
         std::vector<std::int32_t> joint_parents; // -1 for a root joint
+        std::vector<std::array<float, 16>> inverse_bind; // model -> joint bind space; V6
         std::vector<std::array<std::uint8_t, 4>> joints; // per vertex
         std::vector<std::array<float, 4>> weights;       // per vertex, normalized
     };

@@ -64,11 +64,8 @@ VisualMapData build_visual_map(const assets::SkateMap&, const assets::SkaterMode
 // Presentation-only rigid skinning. Transforms map board-root bind space into
 // world space. Normals follow rotations; original UVs/topology/materials survive.
 std::vector<assets::SkateVertex> skin_rigid_vertices(const assets::SkaterModel&, std::span<const Mat4>);
-// S3SKTR04 linear blend skinning: one bind-space -> world matrix per skin joint.
-// hand_curl_radians is a HOST presentation fallback for the current CAS export,
-// whose hand geometry has no finger joints. Zero preserves the authored mesh.
-std::vector<assets::SkateVertex> skin_character_vertices(const assets::SkaterModel&, std::span<const Mat4> joints,
-                                                         float hand_curl_radians = 0.f);
+// S3SKTR04/06 linear blend skinning: one bind-space -> world matrix per skin joint.
+std::vector<assets::SkateVertex> skin_character_vertices(const assets::SkaterModel&, std::span<const Mat4> joints);
 // Board-only pose adapter based on TU3 worker 82DB993C..A55C. Uses the native
 // common -X axle reference with opposite front/rear wheel subtraction order.
 // Host float policy; full animated carrier/wobble controller remains separate.

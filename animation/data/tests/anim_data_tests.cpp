@@ -236,6 +236,35 @@ int run_stock(const std::filesystem::path& root) {
     return 0;
 }
 
+int list_hand_attributes(const std::filesystem::path& root) {
+    const auto metadata = AnimationBanks::load(root).metadata();
+    std::map<std::string, std::size_t> counts;
+    for (const auto& [clip_name, records] : metadata.clips())
+        for (const auto& clip : records)
+            for (const auto& attribute : clip.attributes) ++counts[attribute.name];
+    for (const auto& [name, count] : counts) std::cout << "ATTRIBUTE " << name << ' ' << count << '\n';
+    return 0;
+}
+
+int inspect_hand_bank(const std::filesystem::path& path) {
+    auto bank = std::make_shared<abin::Bank>(abin::Bank::load(path));
+    bank->validate_positional_parts();
+    AnimationBanks banks{{bank}, {"retail-hand"}};
+    const auto frames = AnimationFrames::from_banks(banks);
+    const auto& clip = frames.clip("POSES");
+    std::cout << "HAND " << frames.bone_names.size() << " bones " << clip.frames.size() << " frames\n";
+    for (std::size_t f = 0; f < clip.frames.size(); ++f) {
+        double distance = 0.0;
+        for (std::size_t b = 0; b < clip.frames[f].size(); ++b)
+            for (std::size_t lane = 0; lane < 10; ++lane) {
+                const double d = std::bit_cast<float>(clip.frames[f][b][lane]) - std::bit_cast<float>(clip.frames[0][b][lane]);
+                distance += d * d;
+            }
+        std::cout << f << ' ' << std::sqrt(distance) << '\n';
+    }
+    return 0;
+}
+
 // ---------------------------------------------------------------- Rust parity
 
 struct In {
@@ -529,6 +558,10 @@ int main(int argc, char** argv) {
             test_bank_rejection();
         } else if (args.size() == 2 && args[0] == "--stock") {
             run_stock(args[1]);
+        } else if (args.size() == 2 && args[0] == "--list-hand-attributes") {
+            list_hand_attributes(args[1]);
+        } else if (args.size() == 2 && args[0] == "--inspect-hand-bank") {
+            inspect_hand_bank(args[1]);
         } else if (args.size() == 4 && args[0] == "--rust-parity") {
             run_parity(args[1], args[2], args[3]);
         } else {

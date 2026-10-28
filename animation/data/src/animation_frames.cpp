@@ -4,6 +4,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdio>
+#include <numbers>
 #include <span>
 #include <stdexcept>
 
@@ -24,13 +25,101 @@ void validate_samples(const std::vector<SqtWords>& samples, std::size_t bones) {
     if (!ok) fail("Decoded stock frame is incomplete or nonfinite");
 }
 
-void require_vbr(std::uint32_t codec_word) {
+void require_supported(std::uint32_t codec_word) {
     switch (abin::codec_from_word(codec_word)) {
-    case abin::Codec::vbr: return;
-    case abin::Codec::raw: fail("Unsupported native animation codec Raw");
+    case abin::Codec::vbr:
+    case abin::Codec::raw: return;
     default: fail("Unsupported native animation codec Other(" + std::to_string(codec_word) + ")");
     }
 }
+
+class RawDecoder {
+public:
+    RawDecoder(std::span<const std::uint8_t> bytes, const abin::AnimationPart& part)
+        : reader_(bytes), part_(part), channels_(part.channel_count) {
+        const std::size_t h = part.compression_header.begin;
+        reader_.take(h, 29);
+        for (std::size_t i = 0; i < masks_.size(); ++i) masks_[i] = reader_.u32(h + i * 4);
+        frame_size_ = reader_.u16(h + 24);
+        compressed_translation_ = reader_.u8(h + 27) != 0;
+        compressed_quaternion_ = reader_.u8(h + 28) != 0;
+        if (!frame_size_) fail("RAW codec has zero frame size");
+    }
+
+    std::size_t channel_count() const { return channels_; }
+
+    void decode_frame(std::size_t frame, std::span<SqtWords> out) const {
+        if (out.size() != channels_) fail("RAW output channel count differs from codec");
+        if (frame > SIZE_MAX / frame_size_) fail("RAW frame offset overflow");
+        const std::size_t delta = frame * frame_size_;
+        if (delta > part_.compressed_data.size() || frame_size_ > part_.compressed_data.size() - delta)
+            fail("RAW frame lies outside compressed data");
+        std::size_t p = part_.compressed_data.begin + delta;
+        const std::size_t end = p + frame_size_;
+        const auto take = [&](std::size_t bytes) {
+            if (bytes > end - p) fail("RAW frame is truncated");
+            const std::size_t at = p;
+            p += bytes;
+            return at;
+        };
+        const std::uint32_t zero = std::bit_cast<std::uint32_t>(0.f);
+        const std::uint32_t one = std::bit_cast<std::uint32_t>(1.f);
+        for (std::size_t channel = 0; channel < channels_; ++channel) {
+            SqtWords value{one, one, one, zero, zero, zero, one, zero, zero, zero};
+            if (has(channel, 0)) {
+                const std::size_t at = take(12);
+                for (std::size_t i = 0; i < 3; ++i) value[i] = reader_.u32(at + i * 4);
+            }
+            if (has(channel, 2)) {
+                if (compressed_quaternion_) {
+                    const auto q = quaternion(reader_.u32(take(4)));
+                    for (std::size_t i = 0; i < 4; ++i) value[3 + i] = std::bit_cast<std::uint32_t>(q[i]);
+                } else {
+                    const std::size_t at = take(16);
+                    for (std::size_t i = 0; i < 4; ++i) value[3 + i] = reader_.u32(at + i * 4);
+                }
+            }
+            if (has(channel, 4)) {
+                if (compressed_translation_) {
+                    const std::size_t at = take(8);
+                    const float scale = static_cast<float>(reader_.u16(at + 6)) / 32768.f;
+                    for (std::size_t i = 0; i < 3; ++i) {
+                        const auto signed_value = static_cast<std::int16_t>(reader_.u16(at + i * 2));
+                        value[7 + i] = std::bit_cast<std::uint32_t>(static_cast<float>(signed_value) * scale);
+                    }
+                } else {
+                    const std::size_t at = take(12);
+                    for (std::size_t i = 0; i < 3; ++i) value[7 + i] = reader_.u32(at + i * 4);
+                }
+            }
+            out[channel] = value;
+        }
+    }
+
+private:
+    bool has(std::size_t channel, std::size_t kind) const {
+        return (masks_[kind + (channel >> 5)] & (std::uint32_t{1} << (channel & 31))) != 0;
+    }
+
+    static std::array<float, 4> quaternion(std::uint32_t packed) {
+        const float a = (static_cast<float>((packed >> 21) & 0x7ffu) / 2047.f) * 2.f * std::numbers::pi_v<float> -
+                        std::numbers::pi_v<float>;
+        const float radius = static_cast<float>((packed >> 11) & 0x3ffu) / 1023.f;
+        const float b = (static_cast<float>(packed & 0x7ffu) / 2047.f) * 2.f * std::numbers::pi_v<float> -
+                        std::numbers::pi_v<float>;
+        std::array<float, 4> q{std::sin(b) * radius, std::cos(b) * radius, std::sin(a), std::cos(a)};
+        const float length = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+        if (length < 1e-8f) return {0.f, 0.f, 0.f, 1.f};
+        for (float& lane : q) lane /= length;
+        return q;
+    }
+
+    abin::Reader reader_;
+    abin::AnimationPart part_;
+    std::array<std::uint32_t, 6> masks_{};
+    std::size_t channels_{}, frame_size_{};
+    bool compressed_translation_{}, compressed_quaternion_{};
+};
 
 // Rust `f32 as usize` for a finite value >= 1 (saturating).
 std::size_t saturating_size(float count) {
@@ -41,13 +130,15 @@ std::size_t saturating_size(float count) {
 // Every part is checked (codec frame/channel counts, coverage) before any frame
 // storage is allocated; the reference interleaves checks with decoding, so only
 // the reported error can differ, and only for data that is malformed twice.
-Frames decode_parts(const abin::Bank& bank, const std::vector<abin::PartEntry>& parts, std::size_t count) {
+Frames decode_parts(const abin::Bank& bank, const std::vector<abin::PartEntry>& parts, std::size_t count,
+                    abin::Codec codec) {
     const abin::Hierarchy* hierarchy = bank.hierarchy();
     if (!hierarchy) fail("Missing stock hierarchy");
     const std::size_t bones = hierarchy->bone_count;
     if (parts.size() != hierarchy->parts.size()) fail("Animation part count differs from hierarchy");
     struct Pending {
-        VbrDecoder decoder;
+        std::optional<VbrDecoder> vbr;
+        std::optional<RawDecoder> raw;
         std::size_t start, end;
     };
     std::vector<Pending> pending;
@@ -56,10 +147,17 @@ Frames decode_parts(const abin::Bank& bank, const std::vector<abin::PartEntry>& 
         const abin::HierarchyPart& layout = hierarchy->parts[i];
         const auto& part = parts[i].part;
         if (!part) fail("Required stock animation part is absent");
-        VbrDecoder decoder(bank.bytes(), part->offset, part->compression_header_relative,
-                           part->compressed_data_relative);
-        if (decoder.frame_count() != count || decoder.channel_count() != layout.bone_count)
-            fail(layout.name + ": codec frame/channel count disagrees with bank header");
+        Pending item;
+        if (codec == abin::Codec::vbr) {
+            item.vbr.emplace(bank.bytes(), part->offset, part->compression_header_relative,
+                             part->compressed_data_relative);
+            if (item.vbr->frame_count() != count || item.vbr->channel_count() != layout.bone_count)
+                fail(layout.name + ": codec frame/channel count disagrees with bank header");
+        } else {
+            item.raw.emplace(bank.bytes(), *part);
+            if (item.raw->channel_count() != layout.bone_count)
+                fail(layout.name + ": RAW channel count disagrees with bank hierarchy");
+        }
         if (layout.sqt_offset < 0) fail("Negative animation part offset");
         const std::size_t start = static_cast<std::size_t>(layout.sqt_offset);
         const std::size_t end = start + layout.bone_count;
@@ -67,14 +165,17 @@ Frames decode_parts(const abin::Bank& bank, const std::vector<abin::PartEntry>& 
         for (std::size_t b = start; !overlap && b < end; ++b) overlap = assigned[b];
         if (overlap) fail("Overlapping animation parts");
         for (std::size_t b = start; b < end; ++b) assigned[b] = true;
-        pending.push_back({std::move(decoder), start, end});
+        item.start = start;
+        item.end = end;
+        pending.push_back(std::move(item));
     }
     for (const bool b : assigned)
         if (!b) fail("Incomplete animation hierarchy channels");
     Frames frames(count, std::vector<SqtWords>(bones, SqtWords{}));
     for (Pending& p : pending)
         for (std::size_t index = 0; index < count; ++index)
-            p.decoder.decode_frame(index, std::span<SqtWords>(frames[index]).subspan(p.start, p.end - p.start));
+            if (p.vbr) p.vbr->decode_frame(index, std::span<SqtWords>(frames[index]).subspan(p.start, p.end - p.start));
+            else p.raw->decode_frame(index, std::span<SqtWords>(frames[index]).subspan(p.start, p.end - p.start));
     for (const auto& frame : frames) validate_samples(frame, bones);
     return frames;
 }
@@ -84,13 +185,13 @@ ClipFrames decode_clip(const abin::Bank& bank, std::size_t offset) {
     if (!record) fail("Missing clip source record");
     const auto* clip = std::get_if<abin::Clip>(&record->data);
     if (!clip) fail("Source record is not a clip");
-    require_vbr(record->header.codec_word);
+    require_supported(record->header.codec_word);
     const std::string& name = record->header.name;
     const float count = std::bit_cast<float>(clip->frame_count_bits);
     if (!std::isfinite(count) || count < 1.f || count != std::trunc(count)) fail(name + ": invalid frame count");
     ClipFrames out;
     try {
-        out.frames = decode_parts(bank, clip->parts, saturating_size(count));
+        out.frames = decode_parts(bank, clip->parts, saturating_size(count), record->header.codec());
     } catch (const std::exception& e) {
         fail(name + ": " + e.what());
     }
@@ -125,10 +226,10 @@ ReferencePose decode_pose(const abin::Bank& bank, std::size_t offset) {
     if (!record) fail("Missing pose source record");
     const auto* pose = std::get_if<abin::Pose>(&record->data);
     if (!pose) fail("Source record is not a pose");
-    require_vbr(record->header.codec_word);
+    require_supported(record->header.codec_word);
     Frames frames;
     try {
-        frames = decode_parts(bank, pose->parts, 1);
+        frames = decode_parts(bank, pose->parts, 1, record->header.codec());
     } catch (const std::exception& e) {
         fail(record->header.name + ": " + e.what());
     }
