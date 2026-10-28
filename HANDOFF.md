@@ -1,11 +1,37 @@
 # Shared Codex / Claude handoff
 
 Format version: 1
-Updated: 2026-10-27
+Updated: 2026-10-28
 Updated by: Claude
 Checkpoint: main at origin 571bc6f (Drifty's retail camera, pulled into the dirty tree 2026-10-27); graph-driven trick animation, retail camera, game steering, state selection + KnownAir in the viewer (committed to main 2026-10-27 night with the board blend; root CTest 93/93). Later 2026-10-27: wheel-line distance 856 REF (82C07788 thin lines, TrajectoryWorld::thin_line_fraction; the spawn drop is now an air) and the KnownAir COM-following skeleton (82BDE7B8 root, 82BDE634 board target, 82C04270 velocity via new DeckLab::set_linear_velocity, 82BDE748): published time-to-land error 0.021 s (was 0.052). Fakie check: a 207 deg spin landing rolls fakie with the camera behind travel on 89/89 ticks until the graph switches to Switch. Board physics-to-animation blend (82C04368 capture / 82C041C0 apply) ported in tools/deck_viewer/board_animation.hpp and used for every animated-board hook target (CTest board_animation_vs_rust 520,000 words exact; private harness research/private/board-animation-ref-stage). Still HOST: grinds, wipeouts, off-board, plants (most of the remaining graph inputs). Friend/test setup: docs/TESTING_THE_SKATER.md; the private bundle now carries private/stock/data/{anim,state,joystick} and the camera files, and the viewer falls back to them (tested with --anim-assets pointing nowhere). animation/input/tests/data/synthetic.pat replaced with invented coordinates (it had copied stock skater.pat values).
 
 ## 1. Active task and user instructions
+
+2026-10-28 (Claude, branch ground-port, for the coordinator to merge): PhysicsGround
+ordinary riding ported into the deck viewer: manuals and kick turns / pivots now
+behave on the physics. New tools/deck_viewer/ground_riding.hpp (skate-core
+physics/manual CalcManualEffect 82C047F0 + manual entry 82D376F4 / 82D37960,
+heading torque 82D92CF8, SpeedWobble 82C0DBE8, foot forces 82D931E8, speed model
+82C04F68, slide friction 82D92970, pump force 82D933D0, straighten 82D92B60,
+anti-flip 82D94190, braking / linear drag / push 82D94AE0 / 82D94A20 / 82D948B8,
+propulsion, the 82D39338..82D39A18 corrections, PhysicsGroundState, FillPhysOut
+82D3A388, the UpdateSkateboard 82D38800 composition, Enter / Exit motion) and
+DeckLab ground services (force queue 82C03EF0 / 82C03718 with DeckForceYOffset,
+82C07000, 82C075B8, the 82D389DC ground torque, SetLinearDrag 82D9CD60, mass sum
+82C06F58, part velocities, truck bases, wheel material). main.cpp runs Ground
+Enter / Update / Exit and GroundAnimation's non-jump forces / Exit 82D33DB8 in
+game_owner_tick; the graph skater runs the steering prefix with the wobble and
+publishes the ground attributes (Spin, Brake, RawTurn, ManualBrake, NoInput,
+brake_contact ...) and Animation168 (manual_exit REF). The push is now the
+tag-3 force (no lab.add_velocity with the ground owner). CTest
+ground_riding_vs_rust (private research/private/ground-riding-ref-stage):
+281,000 cases, 14.6M words, 0 mismatches; root build Release 95/95. Scripts
+manual_roll.txt (TailManual, deck 16.9 deg on the back wheels) and
+pivot_left.txt (KickTurn Left / Right, +130 / -124 deg heading); pushes from
+rest 3.54 -> 4.84 m/s; the slow left carve now pivots. README: 118 REF / 62
+HOST, section "Ground riding, manuals and pivots" (HOST left: wheel normal,
+surface smooth, no wall-contact / skeleton-collision (2472 bit 17) / grind-edge
+producers, PredictFutureDeck displacement, contact-state tracking).
 
 DONE, committed (Claude, user /goal): "all trick animations with graph
 smoothing and game parity". Plan/status/evidence: research/ANIMATION_GRAPH.md.
