@@ -165,6 +165,8 @@ public:
     bool auto_size_left() const { return auto_size_left_; }
     float text_width() const; // laid-out width of the current text, without gutters
     float text_height() const; // TextField.textHeight
+    std::vector<std::u16string> text_lines() const; // shared measured/rendered wrapping
+    unsigned text_max_scroll() const;
     // TextField.setTextFormat: font family, size (pixels) and colour overrides.
     void set_text_format(std::optional<std::string> family, std::optional<float> size, std::optional<std::uint32_t> rgb);
     void set_name(std::string name) { name_ = std::move(name); }

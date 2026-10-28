@@ -10,3 +10,8 @@ target_compile_definitions(skate3_deck_viewer PRIVATE UNICODE _UNICODE WIN32_LEA
 add_executable(skate3_presentation_pose_tests presentation_pose_tests.cpp)
 target_link_libraries(skate3_presentation_pose_tests PRIVATE skate3_debug_viewer skate3_core)
 add_test(NAME presentation_pose_interpolation COMMAND skate3_presentation_pose_tests)
+
+if(TARGET skate3_missions)
+  target_link_libraries(skate3_deck_viewer PRIVATE skate3_missions)
+  target_compile_definitions(skate3_deck_viewer PRIVATE SKATE3_HAS_MISSIONS=1)
+endif()

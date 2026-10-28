@@ -7,6 +7,7 @@
 #include "skate3/assets/apt_renderer.hpp"
 #include "skate3/assets/crossbar_menu.hpp"
 #include "skate3/assets/challenge_map.hpp"
+#include "skate3/assets/mission_entry.hpp"
 #include "skate3/assets/rx2_ui_textures.hpp"
 #include "skate3/assets/rx2_world.hpp"
 #include <windows.h>
@@ -48,6 +49,7 @@ struct PauseMenuOptions {
     std::filesystem::path exe_image;                // TU3 memory image for the crossbar tables
     std::string crossbar_mode="Career";
     assets::CrossbarProgression career_progress;
+    bool mission_entries=false;
 };
 
 class PauseMenuHost {
@@ -67,7 +69,13 @@ public:
 
     void upload(DebugViewer& viewer) const { viewer.upload_ui_textures(pause_textures); }
     void toggle() { pause_fe->toggle(); }
+    void input(assets::FeInput key){pause_fe->input(key); }
+    assets::MissionEntryModel& mission_entry_model(){return entry_model;}
+    assets::MissionEntryScreen* mission_entry_screen(){return entry_screen.get();}
+    const assets::MissionEntryScreen* mission_entry_screen()const{return entry_screen.get();}
     bool active() const { return pause_fe->active(); }
+    assets::ChallengeMapModel& mission_map_model(){return challenge_map_model;}
+    assets::ChallengeMapScreen* mission_map_screen(){return challenge_map.get();}
     bool in_challenge_map() const { return pause_fe->in_challenge_map(); }
 
     // One frame: Start opens/leaves the pause menu; A, B, Y, X, the shoulders and the D-pad
@@ -75,7 +83,7 @@ public:
     void frame(DebugViewer& viewer, WORD buttons, double dt) {
         using assets::FeInput;
         const auto pressed=[&](WORD b){return (buttons&b)!=0&&(previous_buttons&b)==0;};
-        if (pressed(XINPUT_GAMEPAD_START)) pause_fe->toggle();
+        if (pressed(XINPUT_GAMEPAD_START)&&entry_model.view!=assets::MissionEntryModel::View::confirmation) pause_fe->toggle();
         if (pause_fe->active()) {
             if (pressed(XINPUT_GAMEPAD_A)) pause_fe->input(FeInput::select);
             if (pressed(XINPUT_GAMEPAD_B)) pause_fe->input(FeInput::back);
@@ -91,6 +99,7 @@ public:
         previous_buttons=buttons;
         pause_fe->update(dt);
         pause_vertices.clear(); pause_batches.clear();
+        if(entry_screen){entry_screen->update(dt);if(!pause_fe->active())entry_screen->render(pause_vertices,pause_batches);}
         pause_fe->render(pause_vertices,pause_batches);
         viewer.set_ui_frame(pause_vertices,pause_batches);
         const auto& fe_blur=pause_fe->blur();
@@ -233,11 +242,20 @@ private:
                 [this](std::string_view path)->const assets::AptTextureBinding* {
                     const auto it=fe_images.find(path); return it==fe_images.end()?nullptr:&it->second; });
         }
+        if(o.mission_entries){
+            const auto overlay=load_movie("source/screens/hud2/actionoverlay2");
+            const auto poster=load_movie("source/screens/challenge/challenge_signup");
+            entry_screen=std::make_unique<assets::MissionEntryScreen>(overlay,poster,entry_model,[this](std::string_view name)->const assets::AptTextureBinding*{const auto i=fe_images.find(name);return i==fe_images.end()?nullptr:&i->second;});
+        }
         pause_fe=std::make_unique<assets::PauseFrontEnd>(*crossbar,challenge_map.get());
+        std::cout << "FrontEnd screen registry: " << crossbar_tables->screen_templates.size() << " templates";
+        for(const auto& screen : crossbar_tables->screen_templates) if(screen.name=="TeamManagement"||screen.name=="OfflineProfile"||screen.name=="FreeSkateOption"||screen.name=="PartyPlay") std::cout << " [" << screen.name << "=" << screen.movie << "]";
+        std::cout << std::endl;
         std::cout << "Crossbar: mode " << crossbar_model->mode().key << " (" << crossbar_tables->items.size() << " items) movies="
                   << movie_cache.size() << " textures=" << pause_textures.size() << (challenge_map?" challenge map ready":"") << "\n";
     }
 
+    assets::MissionEntryModel entry_model;
     std::unique_ptr<assets::AptLocalization> pause_localization;
     std::vector<assets::SkateTexture> pause_textures;
     std::map<std::string,assets::AptFontBinding> pause_fonts;
@@ -250,6 +268,7 @@ private:
     std::map<std::string,assets::AptTextureBinding,std::less<>> fe_images; // fe\source\images\... -> UI texture slot
     std::unique_ptr<assets::ChallengeMapScreen> challenge_map;
     std::unique_ptr<assets::PauseFrontEnd> pause_fe;
+    std::unique_ptr<assets::MissionEntryScreen> entry_screen;
     WORD previous_buttons=0;
     std::size_t logged_events=0, logged_map_events=0, logged_fe_events=0;
 };

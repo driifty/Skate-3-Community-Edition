@@ -52,7 +52,8 @@ ChallengeMapScreen::~ChallengeMapScreen() { screen_.reset(); }
 void ChallengeMapScreen::open() {
     if (screen_) return;
     events_.push_back("ScreenManager.OpenScreen map/challengemap.swf");
-    closing_ = destroy_pending_ = intro_complete_ = legend_ = false;
+    closing_ = destroy_pending_ = intro_complete_ = legend_ = details_ = false;
+    model_.teleport_request.clear();
     clock_ = 0.0;
     images_.clear();
     next_image_index_ = 0;
@@ -60,6 +61,11 @@ void ChallengeMapScreen::open() {
     // OnEnter's MapListingManager refreshes (sub_82628EA8) reach ScreenManager before the
     // movie has loaded; INFERRED that they are dropped, the intro-complete sequence covers them.
     screen_ = std::make_unique<AptPlayer>(movie_, this);
+    // OnLoaded is emitted during AptPlayer construction, before screen_ is
+    // assigned. Finish its class initialization once the player can be called.
+    if(!screen_class_.is_undefined())screen_->call_method(screen_class_,"OnLoaded",{});
+    if(auto* clip=screen_clip_.clip())clip->goto_label("intro",true);
+    screen_->flush_actions();
 }
 
 void ChallengeMapScreen::close() {
@@ -91,6 +97,13 @@ bool ChallengeMapScreen::input(FeInput input) {
         set_screen_state(update_cursor);
     };
     switch (input) {
+    case FeInput::select:
+        if(legend_ || model_.selected<0 || static_cast<std::size_t>(model_.selected)>=model_.items.size())return false;
+        if(const auto& item=model_.items[static_cast<std::size_t>(model_.selected)];item.selectable&&!item.mission_id.empty()){
+            if(details_){model_.teleport_request=item.mission_id;events_.push_back("mission teleport "+item.mission_id);}
+            else {details_=true;set_screen_state(show_cic);set_screen_state(refresh_button_help);}
+        }
+        return false;
     case FeInput::back:
         if (legend_) {
             set_screen_state(hide_legend);
@@ -99,6 +112,7 @@ bool ChallengeMapScreen::input(FeInput input) {
             return false;
         }
         sounds_.push_back(sound_hash(sound_back));
+        if(details_){details_=false;refresh();return false;}
         if (model_.sub_listing) { model_.sub_listing = false; refresh(); return false; } // sub_82CE2610 pops the listing
         return true;                                                                     // sub_82CE1898 + FE pop
     case FeInput::legend:
@@ -111,7 +125,13 @@ bool ChallengeMapScreen::input(FeInput input) {
         if (legend_) return false;
         const int count = static_cast<int>(model_.super_categories.size());
         const int next = model_.super_category + (input == FeInput::tab_next ? 1 : -1);
-        if (next >= 0 && next < count) { model_.super_category = next; refresh(); }
+        if (next >= 0 && next < count) {
+            if(!model_.listings.empty()){
+                model_.listings.at(static_cast<std::size_t>(model_.super_category)).selected=model_.selected;
+                const auto& listing=model_.listings.at(static_cast<std::size_t>(next));model_.items=listing.items;model_.selected=listing.selected;
+            }
+            details_=false;model_.super_category=next;refresh();
+        }
         sounds_.push_back(sound_hash(sound_tab));
         return false;
     }
@@ -139,6 +159,11 @@ void ChallengeMapScreen::update(double seconds) {
         }
         if (clock_ > frame * 16) clock_ = 0.0;
     }
+    if(screen_&&details_){
+        for(const char* path:{"mcChallengeInfo.mBoards","mcChallengeInfo.mOnlineBonus"})if(auto* c=screen_->root().find(path))c->set_visible(false);
+        for(const char* group:{"mOwnedObjectives","mKilledObjectives"})for(const char* part:{"mBoardtext","mBoardIcon","titleText"})
+            if(auto* c=screen_->root().find(std::string("mcChallengeInfo.mObjectives.")+group+"."+part))c->set_visible(false);
+    }
     if (destroy_pending_) {
         // DestroyScreen (0x449): Class.Destroy(), unloadClip.
         if (screen_ && !screen_class_.is_undefined()) screen_->call_method(screen_class_, "Destroy", {});
@@ -151,7 +176,9 @@ void ChallengeMapScreen::update(double seconds) {
 }
 
 void ChallengeMapScreen::render(std::vector<render::UiVertex>& vertices, std::vector<render::UiBatch>& batches) const {
-    if (screen_) screen_->render(vertices, batches);
+    // Authored clips contain sample Own the Spot text before native providers
+    // have refreshed. Do not expose that authoring frame during screen entry.
+    if (screen_ && intro_complete_) screen_->render(vertices, batches);
 }
 
 std::vector<std::string> ChallengeMapScreen::take_sounds() { return std::exchange(sounds_, {}); }
@@ -166,7 +193,7 @@ const AptTextureBinding* ChallengeMapScreen::image_texture(std::string_view name
 }
 
 AptValue ChallengeMapScreen::global(std::string_view name) {
-    for (const char* object : {"ScreenManager", "Game", "Audio", "FEChallengeMap", "FELanguage"})
+    for (const char* object : {"ScreenManager", "Game", "Audio", "FEChallengeMap", "FELanguage", "CIC", "Mission", "TeammateSelect"})
         if (name == object) return AptValue::path("_global." + std::string(name));
     if (tables_)
         if (const auto key = tables_->apt_keys.find(name); key != tables_->apt_keys.end()) return AptValue::of(static_cast<double>(key->second));
@@ -193,7 +220,7 @@ AptValue ChallengeMapScreen::invoke(const AptValue& object, std::string_view met
             events_.push_back("Game.OnScreenIntroComplete");
             intro_complete_ = true;
             // FrontEndState_ChallengeMap vt[27] sub_82629870 (INFERRED: the intro-complete handler).
-            for (int state : {refresh_stuff_menu, update_district_title, show_stuff_menu, load_default_map_texture, hide_stuff_title})
+            for (int state : {refresh_stuff_menu, update_district_title, show_stuff_menu, load_default_map_texture, hide_stuff_title, update_current_super_tab})
                 set_screen_state(state);
             return {};
         }
@@ -202,6 +229,16 @@ AptValue ChallengeMapScreen::invoke(const AptValue& object, std::string_view met
         return {};
     }
     if (path == "_global.FEChallengeMap") return fe_challenge_map(method, args);
+    if (path == "_global.CIC") {
+        if(method=="RefreshData")return {};
+        if(method=="IsImageEnabled")return AptValue::of(false);
+        if(method=="IsDescriptionEnabled")return AptValue::of(true);
+        if(method=="GetDescription")return model_.selected>=0&&static_cast<std::size_t>(model_.selected)<model_.items.size()?AptValue::of(utf8(model_.items[static_cast<std::size_t>(model_.selected)].description)):AptValue::of("");
+    }
+    if(path=="_global.Mission"){
+        if(method=="IsObjectivesEnabled")return AptValue::of(true);
+        if(method=="AreRewardsShownForChallenge"||method=="IsChallengeKillable"||method=="IsChallengeOwned"||method=="IsChallengeKilled"||method=="ShowCareerTeammates")return AptValue::of(false);
+    }
     if (path == "_global.Game") return game(method, args);
     if (path == "_global.Audio") {
         if (method == "PlaySound") sounds_.push_back(arg(0).to_string());
@@ -217,6 +254,15 @@ AptValue ChallengeMapScreen::fe_challenge_map(std::string_view method, std::span
     auto arg = [&](std::size_t i) { return i < args.size() ? args[i] : AptValue{}; };
     const auto& m = model_;
     const auto count = m.items.size();
+    const auto* selected_item=m.selected>=0&&static_cast<std::size_t>(m.selected)<count?&m.items[static_cast<std::size_t>(m.selected)]:nullptr;
+    if(method=="GetChallengeTitle")return AptValue::of(selected_item?utf8(selected_item->text):std::string{});
+    if(method=="GetChallengeNumObjectives")return AptValue::of(selected_item&&!arg(0).to_boolean()?static_cast<double>(selected_item->objectives.size()):0.);
+    if(method=="GetChallengeObjectiveTitle"){
+        const int index=static_cast<int>(arg(0).to_number());
+        return AptValue::of(selected_item&&!arg(1).to_boolean()&&index>=0&&static_cast<std::size_t>(index)<selected_item->objectives.size()?utf8(selected_item->objectives[static_cast<std::size_t>(index)]):std::string{});
+    }
+    if(method=="GetChallengeComponentNumOptions")return AptValue::of(selected_item&&!selected_item->mission_id.empty()?1:0);
+    if(method=="GetChallengeComponentOption")return AptValue::of("ID_COMMON_TELEPORT");
     if (method == "GetStuffMenuItems") { // sub_8262E040
         std::vector<AptValue> text, header, icon, second;
         for (const auto& item : m.items) {
@@ -282,6 +328,11 @@ AptValue ChallengeMapScreen::game(std::string_view method, std::span<const AptVa
         return {};
     }
     if (method == "ImageRenderer_LockAspectRatio") return {};
+    if(method=="OnMenuHilight"){
+        const auto index=static_cast<int>(arg(1).to_number());
+        if(!details_&&index>=0&&static_cast<std::size_t>(index)<model_.items.size())model_.selected=index;
+        return {};
+    }
     if (method == "OnMenuGetItemEnabled") return AptValue::of(true);
     events_.push_back("Game." + std::string(method));
     return {};

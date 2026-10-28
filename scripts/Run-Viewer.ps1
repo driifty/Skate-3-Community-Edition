@@ -3,6 +3,8 @@ param(
     [string]$Map,
     [Alias('Profile')][string]$BoardProfile,
     [uint64]$Frames=0,
+    [string]$MissionInspect,
+    [string]$MissionBundle,
     [switch]$Validation,
     [switch]$PhysicalSkater,
     [ValidateSet(0,1,2,4,8)][int]$Msaa=0
@@ -48,6 +50,15 @@ if($Mode -eq 'Deck'){
     if($Msaa -gt 0){$viewerArgs+=@('--msaa',"$Msaa")}
 }
 elseif($PhysicalSkater){throw '-PhysicalSkater requires -Mode Deck'}
+if($MissionInspect){
+    if($Mode -ne 'Deck'){throw '-MissionInspect requires -Mode Deck'}
+    if(-not $MissionBundle){$MissionBundle=Join-Path $projectRoot 'private/missions/University.s3mission'}
+    if(-not(Test-Path -LiteralPath $MissionBundle -PathType Leaf)){throw 'Mission bundle missing. See missions/README.md.'}
+    $viewerArgs+=@('--mission-inspect',$MissionInspect,'--mission-bundle',$MissionBundle)
+    $missionJoystick=Join-Path $projectRoot 'private/joystick'
+    if(Test-Path -LiteralPath $missionJoystick -PathType Container){$viewerArgs+=@('--joystick',$missionJoystick)}
+}
+
 # Uncapped render rate in every mode; the deck physics stays fixed-step.
 $viewerArgs+='--no-vsync'
 if($Frames -gt 0){$viewerArgs+=@('--frames',"$Frames")}

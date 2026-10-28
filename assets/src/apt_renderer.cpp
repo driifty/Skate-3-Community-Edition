@@ -342,11 +342,42 @@ float AptInstance::text_scale() const {
     return (font_size_ ? *font_size_ : c->text.height) / em_pixels(f->metrics);
 }
 
+std::vector<std::u16string> AptInstance::text_lines() const {
+    const auto* f=font();const auto* c=character();
+    if(!f||!c)return {};
+    const auto formatted=format_apt_button_text(text_);
+    std::vector<std::u16string> lines(1);
+    bool cr=false;
+    for(char16_t ch:formatted.text){
+        if(ch==u'\n'&&cr){cr=false;continue;}
+        if(ch==u'\n'||ch==u'\r'){lines.emplace_back();cr=ch==u'\r';continue;}
+        cr=false;lines.back().push_back(ch);
+    }
+    const float scale=text_scale(),width=c->text.bounds.right-c->text.bounds.left-2.f*text_gutter;
+    if(!c->text.word_wrap||auto_size_left_||width<=0)return lines;
+    const auto advance=[&](std::u16string_view line){float w=0;for(char16_t ch:line){
+        if(formatted.images.contains(ch))w+=48.f*scale-2.f;
+        else if(const auto* g=f->metrics.mapped_glyph(static_cast<std::uint16_t>(ch)))w+=glyph_advance(f->metrics,*g)*scale;
+    }return w;};
+    std::vector<std::u16string> wrapped;
+    for(const auto& line:lines){std::u16string current;std::size_t at=0;
+        while(at<=line.size()){
+            const auto space=line.find(u' ',at);const auto word=line.substr(at,space==std::u16string::npos?std::u16string::npos:space-at);
+            const auto candidate=current.empty()?word:current+u' '+word;
+            if(!current.empty()&&advance(candidate)>width){wrapped.push_back(current);current=word;}else current=candidate;
+            if(space==std::u16string::npos)break;at=space+1;
+        }wrapped.push_back(current);
+    }return wrapped;
+}
 float AptInstance::text_height() const {
-    const auto* f = font();
-    if (!f || text_.empty()) return 0.f;
-    const auto lines = 1 + std::count_if(text_.begin(), text_.end(), [](char16_t ch) { return ch == u'\n' || ch == u'\r'; });
-    return static_cast<float>(lines) * f->metrics.line_height * text_scale();
+    const auto* f=font();if(!f||text_.empty())return 0;
+    return static_cast<float>(text_lines().size())*f->metrics.line_height*text_scale();
+}
+unsigned AptInstance::text_max_scroll() const {
+    const auto* f=font();const auto* c=character();if(!f||!c||auto_size_left_)return 1;
+    const float line=f->metrics.line_height*text_scale();if(line<=0)return 1;
+    const auto visible=static_cast<unsigned>(std::max(1.f,std::floor((c->text.bounds.bottom-c->text.bounds.top-2.f*text_gutter)/line)));
+    const auto count=static_cast<unsigned>(text_lines().size());return count>visible?count-visible+1:1;
 }
 
 float AptInstance::text_width() const {
@@ -646,12 +677,7 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
         const float rgba[4] = {channel(argb, 16), channel(argb, 8), channel(argb, 0), channel(argb, 24)};
         const float left = field.bounds.left + text_gutter;
         const float wrap_width = field.bounds.right - field.bounds.left - 2.f * text_gutter;
-        // Break into lines at CR/LF, and at spaces when the field word-wraps.
-        std::vector<std::u16string> lines(1);
-        for (char16_t ch : formatted.text) {
-            if (ch == u'\n' || ch == u'\r') { lines.emplace_back(); continue; }
-            lines.back().push_back(ch);
-        }
+        const auto lines = inst.text_lines();
         auto advance_of = [&](const std::u16string& s) {
             float w = 0.f;
             for (char16_t ch : s) {
@@ -660,24 +686,6 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
             }
             return w;
         };
-        if (field.word_wrap && !inst.auto_size_left_ && wrap_width > 0.f) {
-            std::vector<std::u16string> wrapped;
-            for (const auto& line : lines) {
-                std::u16string current;
-                std::size_t at = 0;
-                while (at <= line.size()) {
-                    const auto space = line.find(u' ', at);
-                    const auto word = line.substr(at, space == std::u16string::npos ? std::u16string::npos : space - at);
-                    const auto candidate = current.empty() ? word : current + u' ' + word;
-                    if (!current.empty() && advance_of(candidate) > wrap_width) { wrapped.push_back(current); current = word; }
-                    else current = candidate;
-                    if (space == std::u16string::npos) break;
-                    at = space + 1;
-                }
-                wrapped.push_back(current);
-            }
-            lines = std::move(wrapped);
-        }
         const float field_width = inst.auto_size_left_ ? advance_of(formatted.text) : wrap_width;
         for (std::size_t li = 0; li < lines.size(); ++li) {
             const float extent = advance_of(lines[li]);

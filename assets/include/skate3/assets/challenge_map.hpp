@@ -14,8 +14,8 @@ namespace skate3::assets {
 // What FrontEndState_ChallengeMap (vtable 0x8230040C) and its MapListingManager hand to
 // challengemap.apt through `_global.FEChallengeMap` (bindings registered by sub_8262D9C0).
 // The listings themselves come from the MapListing Lua script over the attribute database
-// and the career save, which the renderer does not run yet: an empty model is the
-// MapListingManager before any listing source is loaded.
+// and the career save. The host can supply source-backed local mission rows;
+// native filtering/save gating is still absent. An empty model means no provider.
 struct ChallengeMapModel {
     struct Item {
         std::u16string text;     // GetStuffMenuItems()[2][i]: localized "%s (%d)" (sub_8262DE10)
@@ -23,7 +23,13 @@ struct ChallengeMapModel {
         std::string icon, second_icon; // [4][i], [5][i]: menu_picker icon frame labels
         std::u16string helper;   // GetMapHelperInfoString
         bool selectable = true;  // IsSelectAvailable
+        std::string mission_id; // local source-backed mission provider; no career save gating
+        std::u16string description;
+        std::vector<std::u16string> objectives;
+
     };
+    struct Listing { std::vector<Item> items; int selected=0; };
+    std::vector<Listing> listings; // local providers, one per authored tab label
     std::vector<std::u16string> super_categories; // GetSuperCategories (sub_8262F328)
     int super_category = 0;                       // GetCurrentSuperCategoryIndex (manager +408)
     std::vector<Item> items;                      // the top listing's rows
@@ -34,6 +40,7 @@ struct ChallengeMapModel {
     bool map_is_rx2 = true, map_is_skatepark = false; // GetMapTexture()[1], [2] (state +240, +241)
     bool cursor_visible = false;                  // state +242
     float cursor[2]{};                            // state +256, +260
+    std::string teleport_request; // consumed once by the host
     std::string default_map = "map1024";         // GetDefaultMapTexture (sub_8262E5C8)
 };
 
@@ -66,6 +73,7 @@ public:
     std::vector<std::string> warnings() const;
     const std::vector<std::string>& events() const { return events_; }
     AptPlayer* player() const { return screen_.get(); }
+    bool showing_details() const { return details_; }
 
     // AptHost
     AptValue global(std::string_view name) override;
@@ -86,6 +94,7 @@ private:
     AptValue screen_class_, screen_clip_;
     double clock_ = 0.0;
     bool closing_ = false, destroy_pending_ = false, intro_complete_ = false, legend_ = false;
+    bool details_ = false;
     int next_image_index_ = 0;
     std::map<std::string, const AptTextureBinding*, std::less<>> images_; // by render clip name
     std::vector<std::string> sounds_, events_, traces_;

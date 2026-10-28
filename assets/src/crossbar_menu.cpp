@@ -273,6 +273,37 @@ CrossbarTables CrossbarTables::extract(std::span<const std::uint8_t> bytes, std:
         for (; key_at(record); record += 20) { auto k = *key_at(record); out.apt_keys.emplace(std::move(k.first), k.second); }
         break;
     }
+    // TU3 FrontEnd screen registry (screen_table in FE_MENU_REFERENCE): 16-byte records
+    // {flag (0/1), -1, template-name pointer, SWF-path pointer}. Locate by the CrossBar
+    // template's string pointer, then require its known path and neighboring ChallengeMap.
+    const auto screen_at = [&](std::uint32_t address) -> std::optional<CrossbarScreenTemplate> {
+        const auto flags = img.word(address), terminator = img.word(address + 4);
+        if (!flags || (*flags != 0u && *flags != 1u) || !terminator || *terminator != 0xffffffffu) return std::nullopt;
+        auto name = img.string_at(address + 8), movie = img.string_at(address + 12);
+        if (!name || !movie || name->empty() || movie->find(".swf") == std::string::npos) return std::nullopt;
+        return CrossbarScreenTemplate{*name, *movie};
+    };
+    for (const auto pointer : img.pointers_to_string("CrossBar")) {
+        if (pointer < img.base() + 8) continue;
+        const auto anchor = pointer - 8;
+        const auto row = screen_at(anchor);
+        if (!row || row->name != "CrossBar" || row->movie != "main/core_menu.swf") continue;
+        auto screen_begin = anchor;
+        while (screen_begin >= img.base() + 16 && screen_at(screen_begin - 16)) screen_begin -= 16;
+        std::vector<CrossbarScreenTemplate> candidate;
+        for (auto screen_record = screen_begin; const auto screen_item = screen_at(screen_record); screen_record += 16) {
+            candidate.push_back(*screen_item);
+            if (candidate.size() > 1024) break;
+        }
+        const auto has = [&](std::string_view name, std::string_view movie) {
+            return std::any_of(candidate.begin(), candidate.end(), [&](const auto& entry) { return entry.name == name && entry.movie == movie; });
+        };
+        if (candidate.size() >= 10 && has("ChallengeMap", "map/challengemap.swf")) {
+            out.screen_templates = std::move(candidate);
+            out.screen_templates_address = screen_begin;
+            break;
+        }
+    }
     return out;
 }
 
@@ -286,6 +317,11 @@ const CrossbarItem* CrossbarTables::item(std::string_view name) const {
 }
 const CrossbarCategory* CrossbarTables::category(std::string_view name) const {
     for (const auto& c : categories) if (c.name == name) return &c;
+    return nullptr;
+}
+
+const CrossbarScreenTemplate* CrossbarTables::screen_template(std::string_view name) const {
+    for (const auto& screen : screen_templates) if (screen.name == name) return &screen;
     return nullptr;
 }
 
