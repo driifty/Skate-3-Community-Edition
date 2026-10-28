@@ -73,7 +73,8 @@ reference `FilteredState::update` (82DE5BA0, skate-core
 `physics/filtered_state.rs`) over that state and its category: 100 / 103 ->
 Ground **1**; 200 -> Air **2** after the native air delay (more than 3 air
 ticks), back to Ground on contact; 201 -> Air, Ground on contact after more
-than 5 air ticks (Air 443 targeting-grind: no grind owner, false). With
+than 5 air ticks unless KnownAir targets a grind (213); the grind states
+400..405 -> Grind **3** with the published GrindState (see Grinds). With
 `--host-air-owner` the old HOST owner publishes 100 (ground, takeoff) / 200
 (air). The MotionGraph trick states advance on clip expiry (`WillExpire`),
 not on the physical category.
@@ -307,8 +308,9 @@ PhysicsAir slow, PhysToAnimFast/Slow), so the board no longer snaps at takeoff
 (CTest board_animation_vs_rust: 2,000 cases, 24,000 blend steps, 520,000 words
 exact). HOST there: the air dismount revert (packet 10932 bit 28) is not run.
 
-HOST inputs that stay neutral: grind investigation (no grind edges: 1248 /
-1488 / 1516), the external path 1776 = 0, Slide 2732 / Revert 2744 = 0,
+The grind investigation 1248 / 1488 / 1516 is REF (GrindManager 82D8AB08 over
+the map's grind edges, see Grinds). HOST inputs that stay neutral: the
+external path 1776 = 0, Slide 2732 / Revert 2744 = 0,
 wipeout / off-board / biped / plant / hippy-jump / boneless attribute flags 0,
 2468 bits 1 / 3 / 15 = 0 (bit 15, Collision 3478, has no producer in the
 reference either) and Processed464 = the HOST wheel normal. The wheel-line
@@ -330,6 +332,98 @@ tick the graphs read State16 100 (the game: the constructed zeros).
 
 `--host-air-owner` restores the old owner for comparison; its logs equal the
 previous viewer's tick for tick on all seven scripts.
+
+### Grinds
+
+The TU3 grinds run from the game's own selection (2026-10-28; Rust reference
+skate-game `physics/grind*`, `player_input/grind*`, `grind_world*`,
+`air_trajectory/grind.rs`, skate-core `physics/grind_contact*`,
+`physics/grind_forces*`, `air/trajectory/grind*`, read only):
+
+- `grind_world.*`: the map's static grind provider. The `.skate` rails (native
+  cubic payloads) and the WMET source identities (DebugViewer::map_rails /
+  map_grind_extensions) build the Pegasus spline blob (82C1E568 / 82C1F098:
+  chord D -> (A+B)+(C+D), near-vertical flag), one loose octree per source
+  section (82AD6830 insertion, 82476158 LIFO query) and the bounded static
+  query 82C1EAD8 (at most 40 primitives). University: 4,201 rails, 27,008
+  primitives, 121 source sections.
+- `grind_core.*`: the skate-core leaves: truck / deck / tip / inverted probe
+  rectangles (82C1FDC0, 82C1FB98, 82C20130, 82C1F968), family admission
+  (50-50 82D89150, boardslide 82D889A8, 5-0 82D89898, tipslide 82D89428,
+  darkslide 82D88E88, entry kinds 82D886B8), the investigator 82D875A8,
+  TweakGeometry 82D880D0, gravity relief 82D8ACF0, the jumper 82D739D8 /
+  launch 82D73AB0, balance 82D86318 / 82D86808 / 82D86C88, engagement
+  82D86DE8, one-truck control 82D89F58, the grind surface investigation
+  82C20728..82C213F4 and landing orientation 82C21930, the trajectory grind
+  acquisition (82D6A398, 82D6A168, 82D6A840, 82D6AF58), and the force /
+  orientation / noise / slide / release leaves (82D3FA18, 82D3FD88,
+  82D40080..401F8, 82D40290, 82D40890 with foot_ik interpolate 82BD3150,
+  82D40580, 82D419A0, 82D3F850).
+- `grind_game.*`: the grind line batches 82C20728 / 82E0AAD0 over the collision
+  world (nearest hit, zero triangle fatness, face normal 82ACA4E0), the
+  trajectory selector's GrindEvaluator (air_trajectory/grind.rs: 82D69D68
+  nearest distance, acquisition, admission, trajectory adjustment and landing
+  publication; KnownAir's selection locks onto the edge, Air 443 = selector
+  9653) and the GrindManager: PreUpdate 82D8A828 in ProcessInput (permission,
+  history, materials 82D89DC0, investigator, submitted surface probes) and
+  PostUpdate 82D8AB08 first in PostInput (geometry, balance, engagement,
+  controls, jumper; Processed1104..1519, 2476 jumper bit, 2468 bit 18).
+- `grind_state.*`: the physical states 400..405 and Nonspecific 701: Enter
+  82D3F318 (hook off, feet 19/15/20/16 collision off 82D91330, deck angular
+  drag 0x40666665) / Exit 82D3F430, the common Update 82D3F4E8 (substate
+  82D40AF8: pop with the grind jumper and SetVelocity on every part, entry
+  velocity, the family contact bodies, the release bodies and tip nudge
+  82D421B0), Nonspecific 82D42DF0, Fill 82D40EA0 (+ family overrides), the
+  orientation RNG, the chromosome 82DEE508 with the 384 grind names 82DE6678
+  and the contact conditioner 82DF0640.
+- `grind_owner.hpp` + main.cpp `game_owner_tick`: the frame order above, the
+  selection inputs 1248 / 1488 / 1516, the lab adapters (forces through
+  `DeckLab::add_deck_world_force` = AddWorldForce 82C03F98, the hook
+  transform with its angular-only / disabled modes, `set_angular_drag`,
+  `set_grind_materials` = the zero grind triplet 82C090C0,
+  `SkaterAssembly::collision_disabled`), the Fill's Air 442 / 128 pop
+  publication, and after the solve the grinding 316 / chromosome / camera
+  conditions read by the next graph tick. The graph skater runs
+  UpdateGrindStates 82D8E3E0 (grind_forces/reckoning.rs) on the ground
+  reckoning's filters and frames (PhysicalPhase::grind) and publishes the
+  FilteredState grind, grind_physical, grind_conditions, grind_contact and the
+  grind attribute subset (ExitGrind, GrabWorld, coffin, IsDark, GrindTrick,
+  PhysGrind* scalars).
+
+Verification: CTest `grind_vs_rust` replays the private recording
+(research/private/grind-ref-stage: the read-only crates, the skate-game files
+included verbatim by #[path], and a recording transcription of the grind state
+glue over the original state / RNG / settings / Fill files) on University:
+provider primitives and metadata (27,008) and 6,000 queries, 3,000 surface
+investigations, 6,000 evaluator calls (1,029 grind targets), 16,800 manager
+pre/post ticks (601 investigator candidates; valid after PostUpdate: 50-50
+36, boardslide 220, tipslide 20, 5-0 204, backslash 16, no darkslide), the
+force / orientation / interpolate / slide / release / launch / AddWorldForce
+leaves, the RNG, names, chromosome and camera, and 36,000 grind state ticks:
+167,195 records, 19,323,664 words, 0 mismatches.
+
+Observed (`--advance-ticks 60`): `scripts/grind_ledge.txt` pushes north, ollies
+at the round planter and the selector locks onto its ledge edge:
+STATE_SEQUENCE 100->103->201->401->403->701->200->201->100 (KnownAir ->
+GrindFiftyFifty at tick 343, `Motion.OnBoard.Grinding.FS_50_50.Cycle` /
+B_GRIND5050, 5-0 along the curved edge at 356 with `Grinding.FS_5_O.Cycle` /
+B_GRIND5_O, Nonspecific at 374, `Trick.TailTrick.Ollie.Takeoff.FromGrind` /
+B_OLLIE_G, the grind pop at 385, PhysicsAir / KnownAir, landing at 417);
+`scripts/grind_rolloff.txt` holds the 50-50 until the edge friction stops it
+(100->103->201->401->701->100, exit at tick 486). Both: 0 graph diagnostics,
+0 unsupported requests. The seven older scripts are unchanged (launches,
+landings, speeds and selected ids equal to the previous build).
+
+HOST / not run: the KnownAir grind air assist (skate-core physics/grind_air,
+skeleton_grind_air 82BDCFB0) and its foot collision disable; the grind Post
+82D43098 wipeout checks and every wipeout request (engagement reasons 9 / 13 /
+14, leaving 17, slide rail 10) are reported only (no wipeout owner, the Wipeout16
+impulse is not consumed); the collision response 82D944E8 (force 15 and its
+prediction) in the grind substate and Nonspecific (no Processed736 collision
+displacement owner); Nonspecific's anti-flip 82C075B8; the grind head tracking
+(look-ahead); PhysicsAirSecondary 202 (GrindTrick) is reported and the state
+kept; Grinds 322 has no producer (reset 0, as in the reference); moving grind
+providers are absent (as in the reference).
 
 ### Push
 
@@ -364,7 +458,7 @@ family reads its publication and throws on an absent producer.
 | manual_exit | HOST | false | Animation168: ground-state manual opposition (manual owner) |
 | deck_yaw_pitch | REF | 82BE1AE8 on the previous pose's board-part forward | Skeleton 536/540 |
 | offboard_cadence_phase / locomotion_state / ground_slope_type / biped_ground_thin | HOST | 0 / 0 / 0 / false | OffBoard 80/84/88/330 (biped owner) |
-| action.dropping_in | HOST | false | Grinds 324 (drop-in owner) |
+| action.dropping_in | REF | Grinds 324 of the completed tick (tipslide drop-in byte, Fill 82D42788; reset false; `grind_state.hpp`) | Grinds 324 |
 | toggle_board.grabbing_object | HOST | false | OffBoard 304 (world-grab owner) |
 | toggle_board.holding_board / free_board / retrieval_active | REF | false | 82D76D20 from state_448 = 0 (controller stopped outside 500..502) |
 | toggle_board.retrieval_blocked | HOST | false | state flag 87 (player state owner) |
@@ -406,7 +500,7 @@ family reads its publication and throws on an absent producer.
 | gameplay.offboard_* (time_to_land, air_scalar_92, air_translation, landing_normal, committed_to_motion, obstacle_distance, edge_distance, trajectory_time, trajectory_valid) | HOST | 0 / false | OffBoard 32/92/96/192/329/112/116/120/331 (biped owner) |
 | gameplay.reached_apex | REF | Reckoning16.Y < 0 | 82BA5C78 |
 | gameplay.can_land_on_board / landing_turning | HOST | false | OffBoard 316/318 (biped owner) |
-| gameplay.grind_contact | HOST | false | Grinds 318/322 (grind owner) |
+| gameplay.grind_contact | REF | Grinds 318 (tipslide / 5-0 / backslash front end, Fill) or 322 (no producer, reset 0) | Grinds 318/322 |
 | gameplay.wheel_contact / trucks_or_deck_contact | REF | lab wheel / truck-deck part contacts | Collision 3296..3299 / 3472/3475 |
 | gameplay.tricks_blocked_on_stairs / moving_object | REF | false / state == 502 | constants of the reference |
 | action.gameplay_conditions | REF | copy of gameplay | (same publication) |
@@ -417,15 +511,15 @@ family reads its publication and throws on an absent producer.
 | gesture.state_offboard75 / selections / suppress_up / force_brake_bypass | REF | false / [0,1,2,3] / false / false | category 500; AnimationProfile |
 | shove.interaction_trigger | HOST | false | interaction probe (Processed 1792 owner) |
 | shove.direction / in_biped_category / board_on_ground / animation_height | REF | 0 / false / false / as landing.height | 82DB7E38, State75, OffBoard 311 |
-| grind.grinding / grind_name / crouch | REF | false / "" / 0 | FilteredState reset grind |
+| grind.grinding / grind_name / crouch | REF | FilteredState 82DE5BA0 grind: category 3 in 400..405 with the cached GrindState (Grinds 156 chromosome name, 132 crouch); reset false / "" / 0 otherwise | FilteredState grind |
 | grind.ground_axis / board_axis / ground_flag_273 / animation_mirrored / height | REF | deck velocity / effective Z / flipped / stance / as landing.height | Motion80, Basic128, Motion273 |
 | grind.twist | REF | 82BE2148 on physical record parts 10/6 (0 without a skater: HOST) | Skeleton 504 |
-| grind_conditions.filtered_grinding_80 | REF | false | filtered output |
-| grind_conditions.blunting / approach / trick_out / air_grind / dropping_in | HOST | 0 / false | Grinds 136/268/240, Air 443, Grinds 324 (grind owner) |
+| grind_conditions.filtered_grinding_80 | REF | filtered grinding (as grind.grinding) | filtered output |
+| grind_conditions.blunting / approach / trick_out / air_grind / dropping_in | REF | Grinds 136 (published family, reset u32::MAX) / animation chromosome 268[0] / Grinds 240 (classification 104) / Air 443 = selector 9653 grind lock / Grinds 324 (`grind_owner.hpp`) | Grinds 136/268/240, Air 443, Grinds 324 |
 | grind_conditions.air_time_184 | REF | Air 184 as above (`--host-air-owner`: ballistic, HOST) | Air 184 |
 | conditions.speeds.speed / forward_speed | REF | \|v - n(v.n)\| with the reckoning ground normal / v . effective Z | SkateboardMotion 164 / 168 |
 | conditions.speeds.speed_and_slope | REF | 82DB5E10 with physics_heading curves; wheel normal Y (stand-in) | SkateboardMotion 192 |
-| conditions.physical_state.category / grinding / grind_name | REF | FilteredState 82DE5BA0 over the published state / false / "" | filtered output |
+| conditions.physical_state.category / grinding / grind_name | REF | FilteredState 82DE5BA0 over the published state / filtered grinding / filtered grind name text | filtered output |
 | conditions.time_since_last_input | HOST | 0 | Processed2748 (bit 2472.23 has no producer; the reference also publishes 0) |
 | conditions.mirrored / riding_fakie | REF | actor stance | 82BA4C30 / 82BA4C78 |
 | conditions.push_brake.ground_axis_y | HOST | wheel normal Y | Ground80 (BoardGround wheel normal / line queries) |
@@ -469,21 +563,22 @@ last grounded deck height under the body gravity word, is published only with
 truck target tilt in physics, which the lab does not run.
 
 Totals over the 180 individually published fields (including `dt` and the four
-AG intent-merge inputs; grouped rows above): **117 REF**, **63 HOST**, **0
+AG intent-merge inputs; grouped rows above): **124 REF**, **56 HOST**, **0
 absent** (before the feedback ports: 70 / 110 / 0; before the skeleton root
 port: 99 / 81; before the air reckoning port: 103 / 77; before the state
-selection / KnownAir integration: 106 / 74; `--host-air-owner` returns to
-106 / 74). The skeleton root
+selection / KnownAir integration: 106 / 74; before the grinds: 117 / 63;
+`--host-air-owner` returns to 106 / 74). The skeleton root
 (SkeletonRootFrames 82BE0318, `skeleton_root.hpp`) now also places the physical
 skater (every part at animation_to_world x part, ground and air) and gives the
 animated air board target (82BDDA5C) for the hook; the reckoning frame it reads
 follows the air reckoning in the air (see Air reckoning). The remaining HOST
 fields by missing owner: off-board / biped and board possession 28; wipeout
-state and player-state flags 12; grinds 7; hand / foot plants 5; foot IK 3;
+state and player-state flags 12; hand / foot plants 5; foot IK 3;
 BoardGround wheel normal 2; unidentified producers 2 (Processed2480 bit 12,
 Processed2748); air state 1 (Air 444); skeleton drive frame 0 (runout) 1;
 ground manual owner 1; interaction probe 1. (Air state and KnownAir 9 -> 1
-and PhysicalPlayer state selection 3 -> 0 with the state selection.)
+and PhysicalPlayer state selection 3 -> 0 with the state selection; grinds
+7 -> 0 with the grind owners, see Grinds.)
 
 `S3DECK02` profiles run the full seven-body board: four wheel spheres, two truck
 capsules, six joints, two truck drives and the existing deck. Every fixed tick

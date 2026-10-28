@@ -473,15 +473,16 @@ int main(int argc, char** argv) {
         // launch, PhysicsAir 82D346C0 trajectory owner, KnownAir 82D35C58 clock:
         // air_trajectory.hpp); state timer += dt; solve; PhysOut State16 / Air
         // 184 / 437 / 144 / 32 for the next tick's graphs.
-        // HOST neutral inputs (no viewer owner): grind investigation (1248 /
-        // 1488 / 1516, no grind edges), external path 1776 = 0, Slide 2732 /
-        // Revert 2744 = 0, wipeout / off-board / biped / plant / hippy-jump /
-        // boneless flags 0, Processed2468 bits 1 / 3 / 15 = 0. The wheel-line
-        // distance SkateboardBody+856 is REF (82C07788 thin lines against the
-        // map), so rolling off a ledge selects PhysicsAir as in the game. A request_teleport (more than
-        // 300 air frames) resets like the T key; a selected state the viewer
-        // cannot run (wipeout, grinds, off-board, plants...) is reported and the
-        // current state kept (HOST).
+        // The grind investigation 1248 / 1488 / 1516 is REF (the grind manager over
+        // the map's grind edges, grind_owner.hpp) and the grind states 400..405 /
+        // 701 run. HOST neutral inputs (no viewer owner): external path 1776 = 0,
+        // Slide 2732 / Revert 2744 = 0, wipeout / off-board / biped / plant /
+        // hippy-jump / boneless flags 0, Processed2468 bits 1 / 3 / 15 = 0. The
+        // wheel-line distance SkateboardBody+856 is REF (82C07788 thin lines
+        // against the map), so rolling off a ledge selects PhysicsAir as in the
+        // game. A request_teleport (more than 300 air frames) resets like the T
+        // key; a selected state the viewer cannot run (wipeout, grind trick 202,
+        // off-board, plants...) is reported and the current state kept (HOST).
         using PS=rf::PhysicalStateId;
         namespace tr=rf::trajectory;
         const bool game_owner=graph_jumps&&!host_air_owner;
