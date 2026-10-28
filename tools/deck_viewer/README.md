@@ -670,10 +670,79 @@ ticks later (> GroundMaxAngularDeckError 1.1) and still rising to ~1.55: reason
 now go 10 / 20 ticks earlier and all three land on the flat. `--host-wipeout`
 reproduces the previous logs' sequences.
 
-HOST / not run: the checkpoint history (respawn.rs, actor 82592518 / 825926F8):
-702's reply is the viewer's reset spot on the board, and the teleport drops the
-board there like T; 702 runs no skeleton update (the ragdoll holds for its two
-ticks) and its State8 / 61 are not published; the KnownAir apex latch of the
+**Checkpoint history (respawn)** (2026-10-28, `respawn.hpp`, main.cpp `==== respawn ====`;
+Rust reference skate-core `player/respawn.rs`, skate-game `physics/respawn.rs`,
+`physics/offboard/contact_queries.rs`, `physics/input_teleport.rs`, read only).
+Every completed tick (frame.rs `respawn::observe`, after the post-physics owners)
+the history observes: the conditioner sample count since the last teleport, the
+skeleton root and physical COM, State69, the state and its PreState count
+(Player1312), Processed grind 1516 bit 27, the Biped contact correction, the wheel
+surface vote (82C08818 over BoardGround's wheel contacts and wheel lines), the solved
+deck (82C01BF8, flipped by 2468 bit 20, raised 0.2 m, turned to the travel heading
+by 82591E30) and the effective skeleton root. History::observe (82BFB1E0 /
+82BFB3F8) records a candidate after 120 samples, at most every 21 ticks, 1.5 m away
+from every entry, in 100 / 104 after more than 15 state frames on an allowed
+surface (score 100 / 50 / 20 by category) or in 500 / 502 without the contact
+correction, when the scene accepts it: no authored static edge within 0.3 m
+(82C1EAD8; the retail University world has none) and ground under it (82BFBC18:
+a 10 m ray from 0.1 m above, normal y >= 0.75, drop <= 1 m, not surface 5 / 6 / 9 /
+12 / 13, the 0.5 m capsule 0.4 m above clear). Settings from db.big
+(Hash_12B64C0E804B0853: height 0.4, radius 0.5, drop 1, normal y 0.75, minimum
+frames 15). Teleporting 702's actor request (82592518) takes History::automatic
+(82BFC9B0): the current COM with the last riding orientation if the scene accepts
+it there (on surface 8 the y snaps to the ground and the checkpoint is off board),
+else the best history entries (newest wins ties; the newest -100, older than five
+-200; a selected entry is removed), else the newest / initial entry; its stance
+goes to ResetToGivenStance (82592C08). The reply (825926F8) is the next input's
+Processed1536 / byte 1600 / 2468 bit 1; 702 captures it (next state 100, or 500 for
+an off-board checkpoint) and the teleport (input_teleport.rs reset_player) puts the
+deck on horizontal_spawn(matrix) (At flattened, +0.1 m, the switch flip matched)
+through BoardRuntime::reset_physical (authored parts, cleared rates,
+set_board_transform). The physical skater is reset to the animation pose at the new
+root (update_teleport's reset_physical_pose -> reset_to_animation 82BE27B0) and the
+root derivative restarts there. An off-board checkpoint's State8 500 reaches
+Processed2496, and State77 (82DB78A8..78DC: three dismount-request publications)
+makes the graph dismount (Motion.Dismount.Ground.SpawnDismount, the stock respawn
+dismount); the reset continuation itself enters 100, as the reference's
+enter_after_teleport does for the automatic reply. `--host-respawn` keeps the old
+reply (the viewer's reset spot, on the board, dropped like T).
+
+Verification: CTest `respawn_camera_vs_rust` (private harness
+`research/private/respawn-camera-ref-stage`: skate-core History and a copy of
+respawn.rs with two accessors, checked step by step against each other, the
+skate-game scene / probe query / teleport spawn copied verbatim, the University
+world and the offboard harness's variant (9,600 static edges, pools, matching groups,
+island flags 3) and park worlds): 2,700 probe queries, 2,700 ground and 1,800 edge
+predicates, 4,000 each of heading / flip / horizontal_spawn + match_board_stance,
+62 history sessions (18,513 observations with 373 insertions, 635 recording_due,
+197 inserts, 743 automatic selections, 307 of them at the current position) and the
+settings; with the camera records 90,548 records, 2,433,682 words, 0 mismatches.
+
+Observed (`scripts/wipeout_bad_landing.txt`): nine checkpoints are recorded on the
+way to the stairs (one every 21..26 ticks, score 100); the bail ends at the bottom
+of the steps, and 702's request takes the current position (the ragdoll COM at
+272.89, 73.50, -428.97 on the stairs, surface 8, so off board) with the last riding
+heading (-86 deg); the deck is placed 0.1 m above it, 702 publishes next state 500,
+the teleport enters 100 and State77 dismounts (SpawnDismount, 100 -> 500 two ticks
+after the teleport). OPEN, not chased: the Biped Ground entry of that dismount
+starts the controller at ~13.8 m/s (9.25, 0.12, -10.23; the physical COM itself moves
+0.23 m in that tick), so the skater sprints, the Ground launch fires at tick 11 and
+BipedAir wipes out (reason 31) at tick 12: selected ids ... 201 300 702 100 500 501
+300 (before: 300 702 100 200 201 100, the T-style drop riding away). A dismount two
+ticks after a teleport is new to the viewer; `--host-respawn` gives the old sequence.
+The other 33 scripts log identically up to SCRIPT_DONE with and without
+`--host-respawn --host-offboard-camera` (the RESPAWN / camera lines aside; 0 graph
+diagnostics in all 34); none of them reaches 702.
+
+HOST / not run: (respawn) the scene's location / occupants predicates are true (normal
+world, no living-world actors, as the reference), no alternate world, and the foot
+surface records Processed2596 / 2600 are 0 (the reference has no producer), so
+off-board candidates score 0; the request_teleport path (more than 300 air frames)
+and T still reset like T (they bypass 702); the rest of update_teleport (its
+GeneralUpdate with the teleport flag, the IK / pose-error / collision-mode resets)
+is not run, and the extra COM followers 24 / 25 are put at the targets' COM frame.
+(wipeout) 702 runs no skeleton update (the ragdoll holds for its two ticks) and its
+State61 is not published (its State8 is, as Processed2496); the KnownAir apex latch of the
 upside-down check (water / special surfaces, Processed2488 bit 30 / 2924, are REF
 since the surface port, see Surfaces); the external impulse (2488 bit 21 / 944), the living-world
 push (2468 bit 2 / 1520) and the interaction probe (1792); MoveBoard (2472 bit
@@ -1025,6 +1094,24 @@ HandPlantAir.FS -> 100). With `--host-plants` the same inputs end in wipeouts
 (boneless 103 -> 200 -> 103 -> 200 -> 300, footplant 201 -> 103 -> 300,
 handplant 100 -> 200 -> 100 -> 300). Every other script keeps its state
 sequence and 0 graph diagnostics.
+
+**Hand plant camera** (2026-10-28, `==== camera ====`). Why it framed only the
+board: the viewer's camera graph transcribed only the stock Low graph's OnBoard
+Air / Ground states, and the HOST camera subject published the deck for every
+reference point (COM / hips = deck + 0.95 m along the reckoning up, the head above
+it, the feet on the deck) with the riding frame held, so 600 stayed in
+Ground.Forwards (`bl_chase`, the Skateboard anchor = deck + 0.3 m) looking down at
+the board held over the coping (pitch -37 deg, 1.8 m). Now 600 publishes the TU3
+subject (skate-game camera/publication.rs, as off-board below: the physical COM and
+record, the effective skeleton root, in_ground_physics false, no KnownAir
+trajectory) and the graph's OnBoard HandPlant state (after Air: FrontsideAngle < 0
+-> `handplant_fs`, else `handplant_bs`: COM reference, Hips anchor 1 = the COM,
+compass 1, 2.5 m, heading +-90 deg, 5 deg framing pitch). `handplant.txt`:
+HandPlant.Frontside from tick 396 (the plant starts at 391): the camera eases out
+to 2.5 m and swings toward the side, level with the skater's COM (pitch +4 deg),
+back to `bl_chase` after 600. `--host-offboard-camera` keeps the old framing. HOST:
+HighBoneless / FootPlant / Boneless are not transcribed (601 / 602 keep the OnBoard
+air / ground shots and the HOST subject).
 ### Off-board (BipedGround 500, BipedAir 501, LandingOnDeck 503, board possession)
 
 The TU3 off-board owner runs on the physical skater (2026-10-28; Rust reference
@@ -1208,12 +1295,53 @@ consumer in the tick); Processed1776 external physics (0); Processed2540 is REF
 AnimOut 10880 / Player1280 are only reset by the reference (0); GeneralUpdate's gravity displacement and
 the target discontinuity reset 82BE2798 (not run for any state in the viewer); the
 landing / board offset adjustment 82BDD630 (as the foot IK); the off-board collision
-plane override (Processed880 / 896 under 2480 bit 1); OffBoard 334 / 160..240 /
-152..156 (306 / 307 / 144 / 148 feed 82DB8120, see Surfaces), Ground 312 / 322 / 323, Collision 48 / 3482, Reckoning 144 / 164 and
-State 36 / 40 / 86 are computed by the Fills but not read by the viewer; with `--host-wipeout` the board collision flags 872 / wheel surfaces /
-hand contacts / extra pose errors are not observed (0). The camera stays the HOST
-board-following one (it follows the carried / left board). Runtime data: none
-beyond the private bundle (db.big, the stock OffBoard.abin / graphs, the map).
+plane override (Processed880 / 896 under 2480 bit 1); OffBoard 334 / 144..240
+(306 / 307 / 144 / 148 feed 82DB8120, see Surfaces), Ground 312 / 322 / 323,
+Collision 48 / 3482, Reckoning 144 / 164 and State 36 / 40 / 86 are computed by
+the Fills but not read by the viewer (OffBoard 152 / 156 / 160 / 176 / 208 / 224 /
+240 and Ground322 now are: the camera below); with `--host-wipeout` the board
+collision flags 872 / wheel surfaces / hand contacts / extra pose errors are not
+observed (0). Runtime data: none beyond the private bundle (db.big, the stock
+OffBoard.abin / graphs, the map).
+
+**Camera off the board** (2026-10-28, `==== camera ====`; Rust reference skate-game
+`camera/publication.rs`, skate-core `camera/subject_pose.rs`, `compass.rs`,
+`compass_orbit.rs`; the stock `cameragraph_low.xml`). The camera used to follow the
+board on foot: the HOST subject published the deck (and the riding frame held since
+the dismount) and the graph had no OffBoard states, so `bl_chase` kept anchoring the
+left / carried board. Now, in category 500 (500 / 501 / 502 / 503), main.cpp
+publishes the TU3 subject: State75 makes 82DF80D8 take the effective skeleton root
+(82BE3650: animation_to_world, X / Z negated with 2476 bit 2) as the subject
+transform instead of the one-frame-delayed physical deck transform; the root's
+translation is the "board" reference point and its Y the air anchor's up; the
+physical record's head / hips / feet (parts 1 / 23 / 15 / 19); the physical COM
+(Reckoning64) and its CentreOfMassFilter position (82DE56B0, run on the completed
+tick's COM) as the damped COM; the live effective deck transform / velocity for the
+board anchors; BoardGround's wheel normal (Ground80 / 96); the live reckoning up;
+off_board; in_ground_physics = category 100; and OffBoard 331's trajectory (92 / 152 /
+156 / 160 / 176 / 192 / 208 / 224 / 240). `camera_rig.cpp` runs the Low graph's
+OffBoard branch (IsOffboard: the off-board subject or Processed2480 bit 2 running
+out; transcribed like its OnBoard states): DroppingIn, OffboardAir
+(offboard_low_air_From_Low_ollie / offboard_low_air / offboard_air_follow),
+HippyHurdle, HippyJump Low / High, MovingObject (502), Default `offboard_ground`
+(DampedCOM anchor 5 and reference, compass 6, 3 m, 25 deg up). Compass headings 6
+(the free-look orbit 82DF4100), 7 (follow) and 8 were never computed (no chosen
+shot used them); `include/skate3/camera_compass.hpp` computes them exactly (native
+atan / sin / cos / reciprocals). On foot the camera now follows the skater's damped
+COM 3 m out and stays where the orbit compass keeps it (it only swings round past 30
+deg from the last camera direction), not the board. `offboard_walk_remount`:
+OffBoard.Default from the dismount (IsOffboard already holds in its 103 through 2480
+bit 2), the camera follows the run (its anchor moves 5.8 m with the skater), back to
+`bl_chase` at the remount; in `offboard_drop_pickup` the board stays at its drop
+point while the camera follows the skater. Verified: CTest `respawn_camera_vs_rust`
+(24,000 compass updates over 120 sessions against skate-core Compass::update,
+3,000 effective roots, 3,000 subject transform selections against
+SubjectPosePublisher; word for word). `--host-offboard-camera` keeps the HOST
+subject and graph. HOST: dropping-in (the graph host publishes no
+AnimationControlOutput bit 22, so DroppingIn is never chosen); the WipeOut branch
+ahead of OffBoard is not transcribed (the viewer publishes no WipingOut subject flag;
+it falls through as before); no look stick (0) and no fixed-in-air subject (452 = 0);
+the on-board categories keep the HOST subject (the board-tied COM, the held frame).
 
 ### Surfaces
 
@@ -1441,7 +1569,7 @@ family reads its publication and throws on an absent producer.
 | air_leg.right_toe / left_toe | REF | Skeleton Fill 82BE1D98: physical toe parts 19 / 15 through the adjacent inverse part frames 20 / 16 (`foot_ik.hpp` physical_toe_positions); `--host-foot-ik`: record parts 20 / 16 translations (HOST) | foot IK owner |
 | air_leg.offboard_316 | REF | OffBoard 316 (the landing manager publication in 501 / 503, else the reset) (`--host-offboard`: the HOST reset) | OffBoard 316 |
 | air_leg.remaining_air_time | REF | Air 184 as above (`--host-air-owner`: ballistic, HOST) | Air 184 |
-| action.physical_conditions.requests_dismount | REF | state flag 77: only the teleport's next state 500 (Processed2496) requests it; the viewer's teleport is on the board (false) (`--host-offboard`: the HOST reset) | State77 |
+| action.physical_conditions.requests_dismount | REF | state flag 77 (player_state publication.rs 82DB78A8..78DC): Teleporting 702's published next state 500 (Processed2496, an off-board checkpoint of the respawn history) refreshes three dismount-request publications (`--host-respawn` / `--host-offboard`: false, the teleport is on the board) | State77 |
 | action.physical_conditions.state, gameplay.state | REF | the selected state of the completed tick: CalcSuggestedState 82D8ADE8 + SetPhysicsState 82DB8540 (`state_selector.hpp`, main.cpp `game_owner_tick`): 100 / 101 / 102 / 103 / 200 / 201, the grind, wipeout and plant states and the off-board 500 / 501 / 503; `--host-air-owner`: 100 ground/takeoff, 200 air (HOST) | PhysOut State16 |
 | gameplay.wants_runout / physics_wiping / wants_wipeout | REF | IsRunout 82DB9188 (State78) / Processed2468 bit 18 (State59, the graph's Wipeout attribute) / IsWipeout 82DB9100 (State65) after the completed tick's checks (`wipeout.hpp`); State63 = LandingOnDeck's board flip (82D4E0E8: turning and time to land < .02; `--host-offboard`: false); `--host-wipeout`: false (HOST) | state flags 78/59/63/65 |
 | gameplay.body_flipping | REF | air reckoning flip_active (`air_reckoning.hpp`), started by BeginBodyFlip 82D8EAB0 from KnownAir's CalculateBodyFlipSpeed 82D35F40 (`known_air.hpp`) | Air 441 (82DB70D0) |
@@ -1527,9 +1655,11 @@ riding and grind ports: 117 / 63; before the wipeout owner: 128 / 52; before
 the wall ride feed: 138 / 42; before the plant owners: 141 / 39; before the
 off-board owner: 146 / 34; the slide / revert owners change no row: they make
 the selector inputs Processed2732 / 2744 REF and add states 101 / 102 to the
-published state; the surface port changes no row either: it makes the
-FilteredState stairs counter's Collision+16 REF and feeds State65 (wants_wipeout)
-from the special surfaces, see Surfaces; `--host-offboard` gives back the off-board owner's 32 rows,
+published state; the surface port, the respawn history and the camera subject
+change no row either (the surface port makes the FilteredState stairs counter's
+Collision+16 REF and feeds State65 (wants_wipeout) from the special surfaces, see
+Surfaces; State77 keeps its REF row, now with its producer for an off-board
+checkpoint); `--host-offboard` gives back the off-board owner's 32 rows,
 `--host-plants` the plants' 5, `--host-wipeout` the wipeout's 10,
 `--host-foot-ik` the IK's 3, `--host-wallride` the wall ride's 3,
 `--host-air-owner` returns to 106 / 74). The skeleton root
@@ -1640,13 +1770,20 @@ present. Geometry, textures and provenance remain ignored/private. See
   loader) and the shake samples with `skate3_big_extract miscload.big 1.shk
   private/stock/data/camera/1.shk` (same for 2.shk). `--no-retail-camera`,
   `--no-camera-shake`, `--camera-goofy`, `--camera-profile`, `--camera-trace N`.
+- `--host-respawn` (diagnostic): no checkpoint history; Teleporting 702's reply is
+  the viewer's reset spot on the board and the teleport drops it like T (see
+  Wipeouts, "Checkpoint history").
+- `--host-offboard-camera` (diagnostic): the HOST camera subject and graph off the
+  board and in the hand plant (the camera on the board; see Off-board, "Camera off
+  the board", and Plants, "Hand plant camera").
 - Player frame (HOST subject): the camera and the HOST push/brake use the
   skater's frame, not the board's. On the ground it is the
   effective deck transform (GetEffectiveTransform 82C01BF8: deck X/Z negated
   while the animation reports the board flipped, e.g. after a 180 shuvit); from
   takeoff to landing it is held at its takeoff value, so flips and shuvits do
-  not turn the camera. (The game's camera reads the skeleton root; the viewer's
-  ported root is not yet fed to Drifty's single-frame camera subject.) The camera up is the graph's REF
+  not turn the camera. (The game's camera reads the skeleton root; on the board the
+  viewer's ported root is not yet fed to Drifty's single-frame camera subject; off the
+  board and in the hand plant it is, with the rest of the TU3 subject.) The camera up is the graph's REF
   ground reckoning up; push/anticipation camera flags come from the MotionGraph
   state (HOST). `scripts/shuvit_push.txt` checks it: the frame holds through
   the air, the board flips at tick 232 and the next push accelerates forward.

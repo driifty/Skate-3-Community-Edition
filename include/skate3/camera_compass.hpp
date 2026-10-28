@@ -1,0 +1,244 @@
+// ==== camera ==== Exact native-arithmetic pieces of the normal camera subject the retail Low camera
+// (camera_rig.cpp) needs for the off-board and hand plant shots, ported from the read-only Rust
+// reference (skate 3 recomp 2e16697), lane for lane and in the reference's operation order:
+//   orbit compass (heading 6)      skate-core camera/compass_orbit.rs   update_orbit, TU3 82DF4100
+//   follow compass (heading 7)     skate-core camera/compass.rs         update_follow
+//   camera-side compass (heading 8) skate-core camera/compass.rs         Compass::update tail
+//   heading / wrap / wrap_floor    skate-core camera/compass.rs 82DF3888, rig_tracking.rs wrap_vmx
+//   atan_ratio                     skate-core camera/manager_incline.rs
+//   atan                           skate-core input/angle.rs (native SIMD atan 82473B98)
+//   sin / cos                      skate-core trigonometry.rs (standalone 824531C8 / 82473930)
+//   length / refined_reciprocal    skate-core camera/vector_tracker.rs, orientation_math.rs normalize
+//   subject transform selection    skate-core camera/subject_pose.rs 82DF80D8
+//   effective skeleton root        skate-game camera/publication.rs effective_skeleton_root (82BE3650)
+// The rest of camera_rig.cpp keeps its plain float math (research/CAMERA.md); these functions are
+// replayed word for word by CTest respawn_camera_vs_rust (tools/deck_viewer/respawn_camera_vs_rust.cpp).
+#pragma once
+#include <array>
+#include <bit>
+#include <cmath>
+#include <cstdint>
+#include <utility>
+
+namespace skate3::research::camera_native {
+using V4 = std::array<float, 4>;
+using M4 = std::array<V4, 4>; // columns Ri, Up, At, translation
+
+inline float bits(std::uint32_t w) { return std::bit_cast<float>(w); }
+inline constexpr std::uint32_t kPiBits = 0x40490fdbu, kTauBits = 0x40c90fdbu, kHalfPiBits = 0x3fc90fdbu;
+
+// vector_tracker.rs refined_reciprocal (two Newton steps on the estimate).
+inline float refined_reciprocal(float value) {
+    float estimate = 1.f / value;
+    for (int i = 0; i < 2; ++i) estimate = std::fma(estimate, std::fma(-estimate, value, 1.f), estimate);
+    return estimate;
+}
+// vector_tracker.rs dot / length (dot3, refined reciprocal square root, 0 for 0).
+inline float dot3(const V4& a, const V4& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+inline float length(const V4& v) {
+    const float square = dot3(v, v);
+    float estimate = 1.f / std::sqrt(square);
+    for (int i = 0; i < 2; ++i) {
+        const float residual = std::fma(-square, estimate * estimate, 1.f);
+        estimate = std::fma(estimate * 0.5f, residual, estimate);
+    }
+    return square == 0.f ? 0.f : square * estimate;
+}
+// orientation_math.rs normalize (every lane scaled).
+inline V4 normalize(const V4& v) {
+    const float square = dot3({v[0], v[1], v[2], 0.f}, {v[0], v[1], v[2], 0.f});
+    float inverse = 1.f / std::sqrt(square);
+    for (int i = 0; i < 2; ++i) inverse = std::fma(inverse * 0.5f, std::fma(-square, inverse * inverse, 1.f), inverse);
+    return {v[0] * inverse, v[1] * inverse, v[2] * inverse, v[3] * inverse};
+}
+inline V4 sub(const V4& a, const V4& b) { return {a[0] - b[0], a[1] - b[1], a[2] - b[2], a[3] - b[3]}; }
+inline V4 add(const V4& a, const V4& b) { return {a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]}; }
+inline V4 horizontal(const V4& v) { return {v[0], 0.f, v[2], v[3]}; }
+// compass_orbit.rs cross / rotate.
+inline V4 cross(const V4& a, const V4& b) {
+    return {std::fma(-a[2], b[1], a[1] * b[2]), std::fma(-a[0], b[2], a[2] * b[0]), std::fma(-a[1], b[0], a[0] * b[1]), 0.f};
+}
+inline V4 rotate(const V4& q, const V4& v) {
+    const V4 first = cross(q, v);
+    V4 intermediate{};
+    for (int i = 0; i < 4; ++i) intermediate[i] = std::fma(q[3], v[i], first[i]);
+    const V4 second = cross(q, intermediate);
+    V4 out{};
+    for (int i = 0; i < 4; ++i) out[i] = std::fma(2.f, second[i], v[i]);
+    return out;
+}
+// manager_state.rs clamp.
+inline float clamp(float value, float low, float high) {
+    value = low - value >= 0.f ? low : value;
+    return high - value >= 0.f ? value : high;
+}
+// input/angle.rs refined_reciprocal (NaN keeps the estimate) and atan.
+inline float atan_refined_reciprocal(float value) {
+    const float initial = 1.f / value;
+    const float first = std::fma(initial, std::fma(-value, initial, 1.f), initial);
+    const float second = std::fma(first, std::fma(-value, first, 1.f), first);
+    return std::isnan(first) ? initial : second;
+}
+inline float atan(float value) {
+    const float absolute = std::fabs(value);
+    const bool invert = absolute > 1.f;
+    const float reduced = invert ? atan_refined_reciprocal(absolute) : absolute;
+    const bool transform = reduced > bits(0x3e8930a3u);
+    const float offset = transform ? (invert ? bits(0x3f860a92u) : bits(0x3f060a92u)) : (invert ? bits(kHalfPiBits) : 0.f);
+    const float transformed = (std::fma(reduced, bits(0x3f3b67afu), reduced) - 1.f) * atan_refined_reciprocal(reduced + bits(0x3fddb3d7u));
+    const float t = transform ? transformed : reduced;
+    const float square = t * t;
+    float numerator = std::fma(square, bits(0xbf566bd7u), bits(0xc107e9fbu));
+    numerator = std::fma(square, numerator, bits(0xc1a40bfeu));
+    numerator = std::fma(square, numerator, bits(0xc15b0533u));
+    float denominator = std::fma(square, square + bits(0x4170624fu), bits(0x426e5052u));
+    denominator = std::fma(square, denominator, bits(0x42ac5090u));
+    denominator = std::fma(square, denominator, bits(0x422443e6u));
+    const float polynomial = std::fma(t, (numerator * square) * atan_refined_reciprocal(denominator), t);
+    float result = bits(0x39800000u) > std::fabs(t) ? t : polynomial;
+    result = (invert ? -result : result) + offset;
+    result = value < 0.f ? -result : result;
+    result = value > bits(0x7e800000u) ? bits(kHalfPiBits) : result;
+    return -bits(0x7e800000u) > value ? -bits(kHalfPiBits) : result;
+}
+// manager_incline.rs atan_ratio.
+inline float atan_ratio(float numerator, float denominator) {
+    const float initial = 1.f / denominator;
+    const float inverse = std::fma(initial, std::fma(-initial, denominator, 1.f), initial);
+    float angle = atan(std::fma(numerator, inverse, 0.f));
+    const std::uint32_t sign = std::bit_cast<std::uint32_t>(numerator) & 0x8000'0000u;
+    if (0.f > denominator) angle = bits(kPiBits | sign) + angle;
+    if (denominator == 0.f) angle = bits(kHalfPiBits | sign);
+    return angle;
+}
+// trigonometry.rs standalone sin (824531C8) and cos (82473930).
+inline float sin(float angle) {
+    const float turns = std::nearbyint(angle * bits(0x3E22F983u));
+    const float x = std::fma(-bits(kTauBits), turns, angle);
+    const float x2 = x * x;
+    float power = x * x2, result = x;
+    for (const std::uint32_t c : {0xBE2AAAABu, 0x3C088889u, 0xB9500D01u, 0x3638EF1Du, 0xB2D7322Bu, 0x2F309231u, 0xAB573F9Fu, 0x274A963Cu,
+                                  0xA317A4DAu, 0x1EB8DC78u, 0x9A3B0DA1u}) {
+        result = std::fma(bits(c), power, result);
+        power *= x2;
+    }
+    return result;
+}
+inline float cos(float angle) {
+    const float turns = std::nearbyint(angle * bits(0x3e22f983u));
+    const float x = std::fma(-bits(kTauBits), turns, angle);
+    const float x2 = x * x, x4 = x2 * x2, x6 = x4 * x2, x8 = x4 * x4, x10 = x6 * x4, x12 = x6 * x6, x14 = x8 * x6, x16 = x8 * x8;
+    const float x18 = x10 * x8, x22 = x12 * x10, x20 = x10 * x10;
+    float value = std::fma(-0.5f, x2, 1.f);
+    const std::array<std::pair<float, std::uint32_t>, 10> terms{{{x4, 0x3d2aaaabu}, {x6, 0xbab60b61u}, {x8, 0x37d00d01u}, {x10, 0xb493f27eu},
+                                                                 {x12, 0x310f76c8u}, {x14, 0xad49cba5u}, {x16, 0x29573f9fu}, {x18, 0xa53413c3u},
+                                                                 {x20, 0x20f2a15du}, {x22, 0x9c8671cbu}}};
+    for (const auto& [power, coefficient] : terms) value = std::fma(bits(coefficient), power, value);
+    return value;
+}
+// rig_tracking.rs wrap_vmx and compass.rs wrap_floor.
+inline float wrap(float angle) {
+    const float tau = bits(kTauBits), pi = bits(kPiBits);
+    const float turns = std::trunc(refined_reciprocal(tau) * angle);
+    const float reduced = std::fma(-turns, tau, angle);
+    const float lower = reduced + pi >= 0.f ? reduced : reduced + tau;
+    return reduced - pi >= 0.f ? reduced - tau : lower;
+}
+inline float wrap_floor(float v) {
+    const float turns = std::floor(std::fma(v, bits(0x3e22f983u), 0.5f));
+    return -std::fma(turns, bits(kTauBits), -v);
+}
+// compass.rs heading (82DF3888): positive Y only, XZ not normalized.
+inline float heading(const V4& v) { return v[1] > bits(0x3f7ff2e5u) ? 0.f : atan_ratio(-v[0], v[2]); }
+
+// The compass state these headings own (Compass 240.. / 320 / 384).
+struct Compass {
+    std::array<float, 9> headings{};
+    float orbit_delta{};
+    V4 orbit_position{};
+};
+// compass_orbit.rs update_orbit 82DF4100 (heading 6): the free-look orbit about the subject.
+inline void update_orbit(Compass& c, float dt, const V4& position, const V4& camera_position, float look_x, std::uint32_t selected) {
+    if (selected != 6u || dt == 0.f) {
+        c.orbit_position = camera_position;
+        c.headings[6] = heading(horizontal(sub(position, c.orbit_position)));
+        c.orbit_delta = 0.f;
+        return;
+    }
+    const float stick = -look_x;
+    float step = 0.f, retained = 0.95f;
+    if (std::fabs(stick) > 0.3f) {
+        retained = 0.9f;
+        step = ((stick - (stick >= 0.f ? 0.3f : -0.3f)) * dt) * bits(0x408f9d9cu);
+    }
+    c.orbit_delta = wrap(std::fma(1.f - retained, step, c.orbit_delta * retained));
+    const float half = c.orbit_delta * 0.5f;
+    const V4 axis{0.f, sin(half), 0.f, cos(half)};
+    c.orbit_position = add(position, rotate(axis, sub(c.orbit_position, position)));
+    const V4 from = horizontal(sub(c.orbit_position, position));
+    const V4 previous = horizontal(sub(camera_position, position));
+    const auto normalize_safe = [](const V4& v) { return length(v) > bits(0x358637bdu) ? normalize(v) : V4{}; };
+    const V4 from_direction = normalize_safe(from), previous_direction = normalize_safe(previous);
+    const V4 normal = cross(from_direction, previous_direction);
+    if (dot3(from_direction, previous_direction) < bits(0x3f5db22du)) {
+        const float magnitude = length(normal);
+        if (magnitude >= 0.001f) {
+            const float inverse = refined_reciprocal(magnitude);
+            const float limit = -bits(0x3f060a92u) * 0.5f;
+            const float sine = sin(limit);
+            const V4 limited{normal[0] * inverse * sine, normal[1] * inverse * sine, normal[2] * inverse * sine, cos(limit)};
+            c.orbit_position = add(position, rotate(limited, previous));
+        } else {
+            c.orbit_position = camera_position;
+        }
+    }
+    const V4 relative = sub(position, c.orbit_position);
+    const float distance = length(relative);
+    if (distance > 0.001f) {
+        const float scale = 2.f / distance;
+        c.orbit_position = sub(position, {relative[0] * scale, relative[1] * scale, relative[2] * scale, relative[3] * scale});
+    }
+    c.headings[6] = heading(horizontal(sub(position, c.orbit_position)));
+}
+// compass.rs update_follow (heading 7); `velocity` is the movement compass's velocity (Compass336).
+inline void update_follow(Compass& c, const V4& position, const V4& camera_position, std::uint32_t selected, bool air_flag_452,
+                          const V4& look_target, const V4& velocity) {
+    const V4 relative = sub(position, camera_position);
+    if (selected != 7u) {
+        c.headings[7] = heading(horizontal(relative));
+    } else if (air_flag_452) {
+        c.headings[7] = heading(horizontal(sub(look_target, position)));
+    } else {
+        const V4 flat = horizontal(velocity);
+        const float speed = length(flat);
+        if (speed > 0.7f) {
+            const float maximum = clamp((speed - 0.7f) * bits(0x3ede9bd3u), 0.f, 1.f) * 0.6f;
+            const float target = heading(flat);
+            const float previous = heading(relative);
+            c.headings[7] = clamp(wrap_floor(target - previous) * 0.25f, -maximum, maximum) + previous;
+        }
+    }
+}
+// compass.rs Compass::update tail (heading 8): the camera's own heading, kept 70 deg off the subject forward.
+inline float camera_heading_8(const V4& position, const V4& forward, const V4& camera_position) {
+    const V4 direction = horizontal(sub(position, camera_position));
+    const float subject = heading(forward);
+    const float camera = heading(direction);
+    const float delta = wrap_floor(camera - subject);
+    const float minimum = bits(0x3f9c61aau);
+    if (std::fabs(delta) <= minimum) return delta >= 0.f ? subject + minimum : subject - minimum;
+    return camera;
+}
+// subject_pose.rs 82DF80D8: the skeleton root while wiping out or off-board (State 59 / 75), else the
+// one-frame-delayed physical transform.
+inline const M4& subject_transform(const M4& previous_physical, const M4& skeleton_root, bool wiping_out, bool use_skeleton_root_75) {
+    return wiping_out || use_skeleton_root_75 ? skeleton_root : previous_physical;
+}
+// publication.rs effective_skeleton_root (82BE3650 with Processed2476 bit 2).
+inline M4 effective_skeleton_root(M4 root, std::uint32_t flags_2476) {
+    if ((flags_2476 & 4u) != 0u)
+        for (const int column : {0, 2})
+            for (float& lane : root[column]) lane = -lane;
+    return root;
+}
+} // namespace skate3::research::camera_native

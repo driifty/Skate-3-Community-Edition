@@ -411,6 +411,10 @@ void GraphSkater::zero_truck_steering() { impl_->truck_steering.targets = {}; }
 void GraphSkater::set_plant_reckoning(const std::array<float, 4>& up, const std::array<float, 4>& heading) {
     impl_->plant_reckoning = std::pair<V4, V4>{up, heading};
 }
+// ==== respawn ==== skater_animation.rs checkpoint_stance / request_checkpoint_stance.
+std::uint32_t GraphSkater::checkpoint_stance() const { return impl_->skater->checkpoint_stance(); }
+void GraphSkater::request_checkpoint_stance(std::uint32_t foot) { impl_->skater->request_checkpoint_stance(foot); }
+// ==== end respawn ====
 
 const StockCollections& GraphSkater::collections() const { return *impl_->collections; }
 const AnimationMetadata& GraphSkater::metadata() const { return impl_->source->metadata(); } // ==== offboard ====
