@@ -28,6 +28,7 @@
 #include "ground_riding.hpp"
 #include "grind_owner.hpp"
 #include "wipeout_owner.hpp" // ==== wipeout ====
+#include "wallride.hpp" // ==== wallride ====
 #include "../../viewer/examples/pause_menu_host.hpp"
 #include "skate3/ollie_graph.hpp"
 #include "skate3/animation_pose.hpp"
@@ -147,7 +148,8 @@ int main(int argc, char** argv) {
     try {
         if (argc < 3) {
             std::cerr << "Usage: skate3_deck_viewer PROFILE.s3deck MAP(.skate|.s3collision) [--physical-skater] [--no-vsync] [--msaa 1|2|4|8] [--no-aa] [--no-menu] [--menu-open 0|1] [--frames N] [--screenshot PNG]\n"
-                         "       [--anim-assets DIR] [--anim-db DB.BIG] [--static-skater] [--anim-trace] [--script-input FILE] [--script-ticks N]\n";
+                         "       [--anim-assets DIR] [--anim-db DB.BIG] [--static-skater] [--anim-trace] [--script-input FILE] [--script-ticks N]\n"
+                         "       [--host-wallride] [--wallride-trace]\n";
             return 2;
         }
         const auto profile = read_deck_profile(argv[1]);
@@ -184,6 +186,7 @@ int main(int argc, char** argv) {
         bool graph_enabled=true, anim_trace=false, skater_on_deck=false, host_steering=false, host_air_owner=false, host_skinning=false;
         bool host_foot_ik=false,foot_ik_trace=false; // --host-foot-ik: mapped parts straight to the drives, no post-physics IK
         bool host_wipeout=false,wipeout_trace=false; // ==== wipeout ==== --host-wipeout: the old HOST stand-ins (requests only logged / never made)
+        bool host_wallride=false,wallride_trace=false; // ==== wallride ==== --host-wallride: empty wall record, HOST wheel / toolkit normals
         std::optional<std::filesystem::path> script_path;std::optional<std::uint64_t> script_ticks;
         std::optional<std::filesystem::path> record_dir; // --record DIR: play the script live, one tick and one PNG per frame
         std::filesystem::path camera_profile_path="private/camera.s3cam";bool retail_camera=true,camera_goofy=false,camera_shake=true;std::uint64_t camera_trace_every=0;
@@ -215,6 +218,8 @@ int main(int argc, char** argv) {
             if(arg=="--foot-ik-trace"){foot_ik_trace=true;continue;} // per-tick foot IK modes / blends / post-physics writes
             if(arg=="--host-wipeout"){host_wipeout=true;continue;} // ==== wipeout ==== diagnostic: no wipeout owner (the old HOST stand-ins)
             if(arg=="--wipeout-trace"){wipeout_trace=true;continue;} // ==== wipeout ==== per-tick wipeout state / request trace
+            if(arg=="--host-wallride"){host_wallride=true;continue;} // ==== wallride ==== diagnostic: no wall ride feed (the old HOST stand-ins)
+            if(arg=="--wallride-trace"){wallride_trace=true;continue;} // ==== wallride ==== per-tick wall probe / response trace
             if (arg == "--no-vsync") { options.vsync = false; continue; }
             if (arg == "--no-aa") { options.msaa_samples = 1; continue; }
             if (arg == "--no-board-model") { load_retail_board = false; continue; }
@@ -746,7 +751,7 @@ int main(int argc, char** argv) {
         const auto selector_input=[&](const gs::TickOutput& out){
             tr::SelectorInput in;
             in.gravity=deck_v4(36);                                  // simulation gravity (body words 36..38)
-            in.ground_normal=out.wheel_normal;                       // Processed464 <- Ground96 (HOST wheel normal)
+            in.ground_normal=out.wheel_normal;                       // Processed464 <- Ground96 (REF BoardGround, wallride.hpp; HOST --host-wallride)
             in.contact_position=ground_history.current_1216;         // Processed496 (82C02840)
             in.heading_direction=ground_history.damped_delta_1248;   // Processed512
             in.reference_up={out.reckoning_up[0],out.reckoning_up[1],out.reckoning_up[2],0.f}; // Processed544 <- Reckoning96
@@ -809,6 +814,31 @@ int main(int argc, char** argv) {
         namespace gr=rf::ground;
         std::optional<gr::Settings> ground_settings;
         if(game_owner){ground_settings=gr::Settings::load(graph->collections(),gs::physics_mode_key(physics_mode),"smooth");lab.set_force_point_y_offset(ground_settings->force_point_y_offset);}
+        // ==== wallride (wallride.hpp; README "Wall rides") ====
+        // The riding outputs PhysicsGround's wall ride reads (skate-game riding_outputs.rs): BoardGround
+        // 82C07D20 after the solve (the wheel normal Ground96 / 80 -> the next tick's Processed464 and the
+        // overall normal Collision+32, the wheel angular drag 82C08634), the wall probe 82C01F10 (prepared
+        // post-physics, queried by the next tick's sixth StartBoard line) and the toolkit's retained normal
+        // 192 (Processed576, the pop's filtered ground normal). PhysicsGround runs the contact response
+        // 82D93DF0 on that record (anti-gravity tag-16 force, the auto wall jump: 82D38800's animated branch
+        // and the trajectory launch), Ground Exit 82D37B20 re-applies the wall-jump velocity, and the
+        // PhysOut carries Ground316 (wall-ride exit) and Air 444 (the selection's wall ride).
+        // --host-wallride keeps the old HOST stand-ins (empty wall record, the graph skater's mean lab wheel
+        // contact normal, Processed576 = world up, Ground316 / Air 444 false, no wheel angular drag writes).
+        namespace wr=rf::wallride;
+        std::optional<wr::RidingOutputs> riding;
+        if(game_owner&&!host_wallride){
+            riding=wr::RidingOutputs::load(graph->collections());
+            const auto& s=riding->wall_ride;
+            std::cout<<"WALLRIDE riding outputs: BoardGround 82C07D20 wheel normal (MaxAllowedGroundNormalFromUp "<<riding->maximum_ground_angle_degrees
+                     <<" deg), wall probe 82C01F10, contact response 82D93DF0 (WallRideMaxDotFloorWall "<<s.max_dot_floor_wall<<", AutoJumpHeight "
+                     <<s.auto_jump_height<<" m, MaxTime "<<s.max_time<<" s, AutoJumpForce "<<s.auto_jump_force<<" m/s); --host-wallride keeps the HOST stand-ins\n";
+        } else if(game_owner)std::cout<<"WALLRIDE off (--host-wallride): empty wall record, HOST wheel normal / Processed576\n";
+        struct WallrideInput{bool valid{};rf::V4 normal_464{},up_544{},deck_112{};float time_2752{};} wallride_in; // this tick's Processed values (82C01F10)
+        rf::V4 processed_576{0.f,1.f,0.f,0.f};     // BoardToolkit filtered normal of this tick's input
+        std::uint64_t wall_probe_hits=0,wall_contact_ticks=0,wall_jumps=0;
+        bool wall_selection_logged=false;         // diagnostic: Air 444 rising edge
+        // ==== end wallride ====
         const ContactMaterialWords surface_wheel_material=ground_settings
             ?ContactMaterialWords{ground_settings->wheel_material[0],ground_settings->wheel_material[1],ground_settings->wheel_material[2]}
             :lab.standard_wheel_material();
@@ -857,7 +887,7 @@ int main(int argc, char** argv) {
             lab.set_deck_angular_drag(s.deck_angular_drag);  // SetStandard 82C03AF8 (DeckAngularDrag x 822F860C)
             ground_state.begin_entry();
             lab.enter_ground();                              // 82D375D0: hook animation drives off
-            const rf::V4 normal=out?out->wheel_normal:rf::kUp; // Processed464 (HOST wheel normal)
+            const rf::V4 normal=out?out->wheel_normal:rf::kUp; // Processed464 (REF BoardGround, wallride.hpp; HOST --host-wallride)
             const auto angular=gr::entry_angular_velocity(normal,deck_v4(12)); // Processed720
             lab.set_deck_angular_velocity({angular[0],angular[1],angular[2]});
             speed_state.target_speed=gr::entry_target_speed(deck_v4(8),normal,ground_toolkit((flags_2468&0x0010'0000u)!=0u).forward);
@@ -870,9 +900,14 @@ int main(int argc, char** argv) {
             // state-503 landing-on-deck force (no LandingOnDeck owner).
             ground_state.finish_entry(state_2504);
         };
-        // Ground Exit 82D37B20 (2640 / 2644 and the pumping reset: the graph skater). Ground+2708 (the wall-ride
-        // launch velocity) is never set without a wall-contact owner.
-        const auto ground_exit=[&]{lab.set_linear_drag_coefficient(0.f);lab.set_wheel_material(lab.standard_wheel_material());};
+        // Ground Exit 82D37B20 (2640 / 2644 and the pumping reset: the graph skater). ==== wallride ==== with
+        // Ground+2708 set (the wall jump), 82D37BAC..82D37C30 re-applies its velocity plus one Processed2648
+        // gravity step, clamped against the current board velocity (ground_exit.rs); never set with --host-wallride.
+        const auto ground_exit=[&]{lab.set_linear_drag_coefficient(0.f);lab.set_wheel_material(lab.standard_wheel_material());
+            if(ground_state.flag_2708){
+                const auto v=wr::wall_jump_exit_velocity(ground_state.vector_2688,rf::bits(0xC11CCCCDu) /* Processed2648 */,lab.timestep(),deck_v4(8));
+                lab.set_linear_velocity({v[0],v[1],v[2]});
+            }};
         // GroundAnimation Exit 82D33DB8: drag 0, standard wheels, and the jump velocity re-applied (82C04168),
         // clamped to the current speed (air/state/math.rs clamp_jump_velocity).
         const auto ground_animation_exit=[&]{
@@ -896,10 +931,14 @@ int main(int argc, char** argv) {
         struct GroundServices{
             DeckLab& lab;const ContactMaterialWords& wheel;float dt;rf::V4 position,deck_y,deck_z;
             void set_contact_wheel_materials(){lab.set_wheel_material(wheel);}
-            // 82D93DF0: HOST no BoardProbes wall-contact record (flag 8084 false) -> its first gate, the reset response.
-            gr::GroundContactResponse contact_response(const gr::GroundContactFrame&,const rf::V4& previous){gr::GroundContactResponse r{};r.vector_2688=previous;return r;}
+            // 82D93DF0 (==== wallride ==== wall_response); --host-wallride: no BoardProbes wall-contact record (flag
+            // 8084 false) -> its first gate, the reset response (HOST).
+            gr::GroundContactResponse contact_response(const gr::GroundContactFrame& frame,const rf::V4& previous){
+                if(wall_response)return wall_response(frame,previous);
+                gr::GroundContactResponse r{};r.vector_2688=previous;return r;}
             void update_body_accumulator(){lab.apply_ground_body_torque();}            // 82D389DC
-            void animated(const rf::V4&){throw std::logic_error("Ground wall-ride launch selected without a wall-contact owner");}
+            // ==== wallride ==== the animated branch of 82D38800: 82C04168, Processed400, SetLinearDrag 0, the launch.
+            void animated(const rf::V4& v){if(!wall_jump)throw std::logic_error("Ground wall-ride launch selected without a wall-contact owner");wall_jump(v);}
             // 82D944E8 returns early without Processed2472 bit 17 (Skeleton collision contact_4070): no viewer producer.
             std::optional<gr::CollisionForceResponse> collision_force(const rf::V4&){return std::nullopt;}
             void apply_vector_82c07000(const rf::V4& v){lab.apply_angular_target({v[0],v[1],v[2]});}
@@ -915,6 +954,9 @@ int main(int argc, char** argv) {
             rf::V4 wheel_catch_displacement(){return gr::wheel_catch_displacement(deck_y,deck_z);}
             void apply_wheel_catch_displacement(const rf::V4& v){lab.apply_angular_displacement({v[0],v[1],v[2]});}
             void pin_to_captured_position(float x,float z){const auto v=gr::pinning_velocity(position,x,z,dt);lab.set_linear_velocity({v[0],v[1],v[2]});}
+            // ==== wallride ==== 82D93DF0 on this tick's record / Processed values and the wall jump (empty: HOST).
+            std::function<gr::GroundContactResponse(const gr::GroundContactFrame&,const rf::V4&)> wall_response{};
+            std::function<void(const rf::V4&)> wall_jump{};
         };
         rf::V4 effective_anim_z_224{};    // Processed192 column 2 (+224): previous skeleton root Z, effective (82DB4xxx)
         // PhysicsGround Update 82D37C88 after the graph skater's steering prefix.
@@ -925,13 +967,15 @@ int main(int argc, char** argv) {
             ground_state.push_suppressed_2730=false;           // PreUpdate 82D37C50
             (void)ground_state.begin_update_at(wheel_count,t.position); // 82D37CB4 (the Skeleton16505 signal has no viewer consumer)
             // 82D38430 contact-state tracking (handplant / grab objects) and the pumping update (graph skater) precede it.
-            const rf::V4 normal=out.wheel_normal;              // Processed464 (HOST wheel normal)
+            const rf::V4 normal=out.wheel_normal;              // Processed464 (REF BoardGround, wallride.hpp; HOST --host-wallride)
             const rf::V4 velocity=deck_v4(8),angular=deck_v4(12); // Processed400 / 720
             const rf::V4 ground_normal{out.reckoning_ground_normal[0],out.reckoning_ground_normal[1],out.reckoning_ground_normal[2],0.f}; // Ground1216
             const rf::V4 up{out.reckoning_up[0],out.reckoning_up[1],out.reckoning_up[2],0.f}; // Processed544 (Reckoning96)
             const auto [velocity_416,speed_2652,speed_2656]=motion_speeds(out);
             gr::BoardInput in{};
-            in.contact.scalar_2752=time_on_ground_1352;in.contact.scalar_2756=signed_ground_time_1356; // HOST: no wall-contact record
+            // ==== wallride ==== the wall probe record (riding_outputs/probes.rs wall_contact_frame); --host-wallride: empty (HOST)
+            in.contact=riding?riding->probe.contact_frame(time_on_ground_1352,signed_ground_time_1356)
+                             :gr::GroundContactFrame{{},{},{},0u,false,time_on_ground_1352,signed_ground_time_1356};
             in.ground_vector_1216=ground_normal;
             in.propulsion={flags_2468,flags_2472,g.push_target_2608,t.speed_2612,t.absolute_2616,t.mass,dt,g.brake_2728,
                            {t.forward[0],t.forward[1],t.forward[2]},{t.horizontal_forward[0],t.horizontal_forward[1],t.horizontal_forward[2]},
@@ -964,6 +1008,35 @@ int main(int argc, char** argv) {
             in.halfpipe_wheel_catch={0u,speed_2652,t.deck_x[1],t.deck_y[1],rf::dot3(t.deck_y,t.position) /* edge point 1232 = 0 */};
             in.pinning={flags_2488,static_cast<std::int32_t>(frames_since_teleport),flags_2472};
             GroundServices services{lab,surface_wheel_material,dt,t.position,t.deck_y,t.deck_z,wipeout?&wipeout->requests:nullptr};
+            if(riding){ // ==== wallride ==== ground_phase.rs WallRidePhysical (Processed464 / 544 / 400, toolkit mass, 2648, 2652, 2556)
+                const wr::WallRidePhysical wall{normal,up,velocity,t.mass,rf::bits(0xC11CCCCDu) /* Processed2648 reset value */,speed_2652,wheel_count};
+                services.wall_response=[&,wall](const gr::GroundContactFrame& frame,const rf::V4& previous){
+                    const auto r=wr::wall_ride_response(riding->wall_ride,wall,frame,previous);
+                    if(r.active_2731)++wall_contact_ticks;
+                    if(r.active_2731||wallride_trace)
+                        std::cout<<"WALLRIDE tick "<<lab.ticks()<<": contact "<<r.active_2731<<" probe "<<frame.flag_8084<<" | normal "<<wall.board_normal[0]<<','
+                                 <<wall.board_normal[1]<<','<<wall.board_normal[2]<<" up.n "<<rf::dot3(wall.up,wall.board_normal)<<" | floor "<<frame.vector_8048[1]
+                                 <<" height "<<std::fabs(frame.vector_8048[1]-frame.vector_8032[1])<<" floor.n "<<rf::dot3(frame.vector_8064,wall.board_normal)
+                                 <<" | 2752 "<<frame.scalar_2752<<" 2756 "<<frame.scalar_2756<<" speed "<<wall.speed<<" wheels "<<wall.contact_count
+                                 <<" | anti-gravity "<<r.tag_16_force.force_world.y<<" N"<<(r.animated_board_2708?" | AUTO JUMP":"")<<'\n';
+                    return r;};
+                // The animated branch (board.rs animated): 82C04168 sets every part's velocity, Processed400 <- 2688 (the
+                // viewer reads the deck velocity directly), SetLinearDrag 0 on all parts, the launch packet 82D33448 /
+                // 82BE33D0 (GetLaunchInfo's fill on this tick's Processed400 / 704) with both velocities overridden and
+                // byte 268 set (82D38CF4..D10), then TrajectorySelector Launch 82D67848 + Update 82D68800 with
+                // Processed404 = the jump's vertical velocity; sk83_na_f_01a4 (82B61BB8) is an empty leaf.
+                services.wall_jump=[&,velocity](const rf::V4& v){
+                    lab.set_linear_velocity({v[0],v[1],v[2]});
+                    lab.set_linear_drag(0.f);
+                    const auto info=wr::wall_jump_launch(launch_info(out,velocity),v);
+                    auto input=selector_input(out);input.board_vertical_velocity=v[1];
+                    trajectory->launch(info,input,*trajectory_world);
+                    trajectory->update(input,*trajectory_world);
+                    ++wall_jumps;
+                    const auto& selection=trajectory->selector().selection();
+                    std::cout<<"WALLRIDE tick "<<lab.ticks()<<": wall jump velocity "<<v[0]<<','<<v[1]<<','<<v[2]<<" (82D38800 animated branch) | selector "
+                             <<(selection?"valid":"no selection")<<(selection&&selection->wall_ride?" (wall ride)":"")<<'\n';};
+            }
             gr::ForceQueue queue; // std::mem::take of the board queue (cleared by GeneralUpdate this frame)
             for(const auto& e:lab.forces())queue.append({e.tag,{e.force_world.x,e.force_world.y,e.force_world.z},{e.point_body.x,e.point_body.y,e.point_body.z}});
             lab.clear_forces();
@@ -1181,6 +1254,9 @@ int main(int argc, char** argv) {
             selector.reset_systems();trajectory->selector().reset();
             skeleton_mode_16420=0;frames_since_teleport=0;launched_442=false;flags_2468&=~8u;
             publication=gs::PhysicalPublication{};trick_sequence.clear();
+            // ==== wallride ==== input_teleport.rs: Skateboard Reset 82C060B0 (retained toolkit normal = up) and
+            // Board 82C0D680 (CollisionInfo, wheel lines and the probe records reset; the wall line enable kept).
+            if(riding){riding->reset_board_toolkit();riding->reset_for_teleport();}
 #if defined(SKATE3_HAS_SKATER_DRIVES)
             if(wipeout&&lab.skater()){ // ==== wipeout ==== 82DB8E40 SetUpNormal, ResetSystems 82DB9354, Teleport 82DB8DB4
                 wpo::restore_normal(*wipeout,*lab.skater());
@@ -1236,6 +1312,12 @@ int main(int argc, char** argv) {
                 effective_anim_z_224={z[0]*sign,z[1]*sign,z[2]*sign,z[3]*sign};
             }
             state_2504=rf::state_value(state);category_2516=rf::state_category(state); // captured state
+            // ==== wallride ==== PrepareBoardToolkit 82C013F0: the retained normal 192 filtered by this input's
+            // Processed464 (-> Processed576); Processed112 / 464 / 544 / 2752 for the post-physics wall line.
+            if(riding){
+                processed_576=riding->prepare_toolkit(out.wheel_normal);
+                wallride_in={true,out.wheel_normal,{out.reckoning_up[0],out.reckoning_up[1],out.reckoning_up[2],0.f},deck_v4(4),time_on_ground_1352};
+            }
             if(wipeout){ // ==== wipeout ==== Processed192 (the previous root, X/Z negated under 2476 bit 2), BoardToolkit deck[2], Skeleton deck velocity
                 const float sign=out.ground.mirrored_2476_bit2?-1.f:1.f;auto e=roots.animation_to_world;
                 for(const unsigned c:{0u,2u})for(auto& lane:e[c])lane=lane*sign;
@@ -1266,7 +1348,7 @@ int main(int argc, char** argv) {
                 gp.grind_words_2532_2536=grind->output().words_136_140; // Grinds 136/140 of the completed tick
                 gp.timestep_2604=dt;
                 gp.state_timer_2664=state_timer_1344;
-                gp.ground_normal_464={out.wheel_normal[0],out.wheel_normal[1],out.wheel_normal[2],out.wheel_normal[3]}; // Ground96 (HOST wheel normal)
+                gp.ground_normal_464={out.wheel_normal[0],out.wheel_normal[1],out.wheel_normal[2],out.wheel_normal[3]}; // Ground96 (REF BoardGround, wallride.hpp; HOST --host-wallride)
                 gp.up_544={out.reckoning_up[0],out.reckoning_up[1],out.reckoning_up[2],0.f};                      // Reckoning96
                 gp.com_velocity_608=skater_com(out)[1];               // Reckoning16 (Air 452 never set)
                 auto& gc=grind->context;
@@ -1296,6 +1378,7 @@ int main(int argc, char** argv) {
             pin.flags_2468=flags_2468;pin.flags_2472=flags_2472;pin.flags_2480=flags_2480;pin.flags_2484=flags_2484;
             pin.current_state_2508=rf::state_value(state);
             pin.capture_jump_reference_442=launched_442;pin.jump_reference_128=launch_velocity_128;
+            pin.reset_state_frames_316=publication.ground_wall_ride_exit_316; // ==== wallride ==== Ground316 of the completed tick
             const auto trajectory_input=selector_input(out);
             rf::run_post_input(post,pin,[&]{auto in=trajectory_input;in.flags_2476=flags_2476;return trajectory->update(in,*trajectory_world);});
             flags_2468=pin.flags_2468;flags_2472=pin.flags_2472;flags_2480=pin.flags_2480;flags_2484=pin.flags_2484;
@@ -1332,6 +1415,23 @@ int main(int argc, char** argv) {
                     if(const auto hit=trajectory_world->thin_line_hit(start,end))hits[i]=wpo::fb::WheelLineHit{hit->fraction,hit->normal,hit->surface};
                 }
                 wipeout->wheel_lines.publish(hits);
+            }
+            if(riding){ // ==== wallride ==== StartBoard 82DB6310 -> 82C07788 (the four wheel lines and the sixth, wall, line
+                // prepared by the completed tick's post-physics), EndBoard 82C079E0 publication (riding_outputs.rs).
+                const float length=rf::bits(0x3E4CCCCDu);
+                const rf::V4 delta{wheel_line_up[0]*length,wheel_line_up[1]*length,wheel_line_up[2]*length,0.f};
+                const auto bodies=lab.bodies();std::array<std::optional<rf::feedback::WheelLineHit>,4> hits{};
+                for(unsigned i=0;i<4&&i<bodies.size();++i){
+                    const rf::V4 start{f(bodies[i][4]),f(bodies[i][5]),f(bodies[i][6]),0.f};
+                    const rf::V4 end{start[0]-delta[0],start[1]-delta[1],start[2]-delta[2],0.f};
+                    if(const auto hit=trajectory_world->thin_line_hit(start,end))hits[i]=rf::feedback::WheelLineHit{hit->fraction,hit->normal,hit->surface};
+                }
+                riding->wheel_lines.publish(hits);
+                riding->probe.start_and_publish([&](const rf::V4& s,const rf::V4& e){return wr::world_probe_hit(*trajectory_world,s,e);});
+                if(riding->probe.wall.hit)++wall_probe_hits;
+                if(wallride_trace&&riding->probe.line)
+                    std::cout<<"WALLRIDE tick "<<lab.ticks()<<": wall line "<<riding->probe.line->start[0]<<','<<riding->probe.line->start[1]<<','
+                             <<riding->probe.line->start[2]<<" -> "<<riding->probe.line->end[1]<<" hit "<<riding->probe.wall.hit<<" floor y "<<riding->probe.wall.point[1]<<'\n';
             }
             {
                 const float length=rf::bits(0x3E4CCCCDu);
@@ -1507,10 +1607,12 @@ int main(int argc, char** argv) {
                     // Processed480 <- PlayerInput1200 (the previous ground position of the ground
                     // history, on the ground under the wheels, not the deck centre) and Processed544
                     // <- Reckoning96: 82D93618's current height is (COM - 480) . 544, so these set
-                    // how much rise the pop still has to give. HOST: Processed576 (BoardToolkit
-                    // normal192, the filtered ground normal) stays world up.
+                    // how much rise the pop still has to give. ==== wallride ==== Processed576: the
+                    // BoardToolkit filtered normal (retained 192, 82C013F0) of this input; world up with
+                    // --host-wallride (HOST).
                     const auto& g480=ground_history.previous_1200;
-                    put(480,g480[0],g480[1],g480[2]);put(544,processed_up_544[0],processed_up_544[1],processed_up_544[2]);put(576,0,1,0);
+                    put(480,g480[0],g480[1],g480[2]);put(544,processed_up_544[0],processed_up_544[1],processed_up_544[2]);
+                    put(576,processed_576[0],processed_576[1],processed_576[2]);
                     // Processed +592: the physical skater's published COM (Skeleton+16144, 82BD9FB0)
                     // when attached; otherwise the graph pose's animation COM through the root.
                     std::array<std::uint32_t,3> com592{world_pose->com[0],world_pose->com[1],world_pose->com[2]};
@@ -1581,6 +1683,16 @@ int main(int argc, char** argv) {
             publication=gs::PhysicalPublication{};
             publication.state_16=rf::state_value(state);
             publication.manual_opposition_168=ground_settings&&state==PS::PhysicsGround&&ground_state.manual_opposition_2733; // Ground Fill 82D3A388
+            if(riding){ // ==== wallride ==== Ground Fill 82D3A388 Ground316 (wall-ride exit, flag 2720) and the common
+                // ProcessOutput 82DB7044 Air 444 (the trajectory selection's wall ride); HOST false with --host-wallride.
+                publication.ground_wall_ride_exit_316=ground_settings&&state==PS::PhysicsGround&&ground_state.flag_2720;
+                const auto& selection=trajectory->selector().selection();
+                publication.air_444=selection&&selection->wall_ride;
+                if(publication.air_444&&!wall_selection_logged)
+                    std::cout<<"WALLRIDE tick "<<lab.ticks()<<": the trajectory selection is a wall ride (Air 444) | landing normal "<<selection->landing_normal[0]<<','
+                             <<selection->landing_normal[1]<<','<<selection->landing_normal[2]<<" | state "<<rf::state_value(state)<<'\n';
+                wall_selection_logged=publication.air_444;
+            }
             if(state==PS::PhysicsAir){
                 publication.air_184=physics_air.air_184_write().value_or(0.f);
                 publication.air_144=physics_air.landing_normal();
@@ -1879,6 +1991,33 @@ int main(int argc, char** argv) {
             const rf::V4 wipeout_com_velocity_before=lab.skater()?wpo::vec_of(lab.skater()->com.velocity):rf::V4{}; // ==== wipeout ==== Skeleton16176 before the publication
 #endif
             lab.tick(world);
+            // ==== wallride ==== finish_skater: Skateboard UpdatePostPhysics 82C02158 prepares the wall line for the next
+            // StartBoard from this tick's Processed2508 / 464 / 544 / 112 / 2752 (82C01F10), then riding_outputs.rs
+            // finish_post_physics: BoardGround 82C07D20 over the solved rows (board_reports.rs), the velocity history,
+            // the wheel angular drag (82C08634: inertia+36 of wheels 0..3) and, for the next graph tick, the wheel
+            // normal (Ground96 / 80 -> Processed464) and overall normal (Collision+32).
+            if(riding&&graph){
+                if(wallride_in.valid)
+                    riding->probe.prepare({rf::state_value(state),wallride_in.normal_464,wallride_in.up_544,wallride_in.deck_112,wallride_in.time_2752});
+                const auto& solved=lab.solved_contacts();
+                const auto bodies=lab.bodies();
+                const auto body_of=[&](std::uint32_t id)->const research::BodyWords*{
+                    if(id<bodies.size())return &bodies[id];
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+                    if(const auto* actor=lab.skater()){
+                        if(id>=solved.actor_base&&id<solved.actor_base+26)return &actor->state.parts[id-solved.actor_base].body;
+                        if(id>=solved.target_base&&id<solved.target_base+4)return &actor->drives.targets[id-solved.target_base].body;
+                    }
+#endif
+                    return nullptr;}; // the static world (and the bodiless hook target)
+                const auto reports=wr::board_contact_reports(solved,body_of);
+                std::array<rf::V4,7> velocities{};
+                for(std::size_t i=0;i<7&&i<bodies.size();++i)velocities[i]={f(bodies[i][8]),f(bodies[i][9]),f(bodies[i][10]),0.f};
+                riding->finish_post_physics(reports,wallride_in.up_544 /* Reckoning1152 */,velocities,wipeout&&wipeout->board_wiping_out);
+                if(lab.full_board())for(std::size_t i=0;i<4;++i)lab.set_angular_drag(i,riding->ground.wheel_angular_drag[i]);
+                graph->set_board_ground(gs::BoardGroundObservation{riding->ground.wheel_normal,riding->ground.overall_normal});
+            }
+            // ==== end wallride ====
             // ==== wipeout ==== post-physics in finish_skater order: BoardGround 82C07D20, SkeletonCollision
             // 82BD4A30 / pose errors 82BEBEA8 / response 82BE2438, the state's post-physics (Wipeout 82D3ED30)
             // and checks (Ground 82D8F9E0, GroundAnimation 82D8F918, PhysicsAir / KnownAir 82D90358, KnownAir
@@ -2147,6 +2286,8 @@ int main(int argc, char** argv) {
                                      <<rf::state_value(state)<<", ragdoll "<<wipeout->is_ragdoll<<'\n'; // ==== wipeout ====
                 if(grind)std::cout<<"GRIND summary: grind pops "<<grind_pops<<", "<<(wipeout?"":"HOST ")<<"wipeout requests "<<grind_wipeout_requests
                                   <<"; deck "<<f(b[4])<<','<<f(b[5])<<','<<f(b[6])<<'\n';
+                if(riding)std::cout<<"WALLRIDE summary: wall probe hits "<<wall_probe_hits<<", wall contact ticks "<<wall_contact_ticks
+                                   <<", wall jumps "<<wall_jumps<<'\n'; // ==== wallride ====
                 if(ttl_count_published||ttl_count_ballistic)
                     std::cout<<"TIME_TO_LAND summary: mean |error| vs the actual landing: published Air184 "
                              <<(ttl_count_published?ttl_error_published/static_cast<double>(ttl_count_published):-1.)<<" s over "<<ttl_count_published

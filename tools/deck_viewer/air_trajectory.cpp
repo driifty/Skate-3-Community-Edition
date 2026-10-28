@@ -880,7 +880,7 @@ std::optional<TrajectoryWorld::ThinLineHit> TrajectoryWorld::thin_line_hit(const
     for (const std::uint32_t index : candidates(start, end, 0.f)) {
         TriangleLineHit hit;
         if (triangle_segment(hit, origin, delta, points(triangles[index]), 0.f, 0.f) && (!nearest || hit.fraction < nearest->fraction))
-            nearest = ThinLineHit{hit.fraction, lanes(hit.normal), triangles[index].surface};
+            nearest = ThinLineHit{hit.fraction, lanes(hit.normal), triangles[index].surface, lanes(hit.position)};
     }
     return nearest;
 }

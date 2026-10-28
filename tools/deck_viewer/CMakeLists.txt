@@ -175,3 +175,18 @@ endif()
 get_filename_component(_wipeout_trace "${CMAKE_CURRENT_SOURCE_DIR}/../../research/private/wipeout-ref-stage/trace.txt" ABSOLUTE)
 add_test(NAME wipeout_vs_rust COMMAND skate3_wipeout_tests --vs-rust "${_wipeout_trace}" "${_air_reckoning_db}"
          "${_deck_viewer_private}/skater-drives.s3skel")
+
+# ==== wallride ====
+# Wall ride feed (wallride.hpp: the wall probe 82C01F10 and its sixth StartBoard query,
+# the contact response 82D93DF0, the wall-jump launch packet and Ground Exit restore, the
+# toolkit's filtered normal 82C013F0, BoardGround 82C07D20 as the riding outputs' wheel
+# normal). Unit checks from the reference tests; the stock settings from db.big; and the
+# private Rust differential trace (research/private/wallride-ref-stage, with the cropped
+# University world it records; skips with exit 0 when absent).
+add_executable(skate3_wallride_tests wallride_tests.cpp air_trajectory.cpp grind_core.cpp)
+target_link_libraries(skate3_wallride_tests PRIVATE skate3_anim_host skate3_core skate3_assets)
+add_test(NAME wallride_rust_tests COMMAND skate3_wallride_tests)
+add_test(NAME wallride_stock_settings COMMAND skate3_wallride_tests --stock "${_air_reckoning_db}")
+get_filename_component(_wallride_trace "${CMAKE_CURRENT_SOURCE_DIR}/../../research/private/wallride-ref-stage/trace.txt" ABSOLUTE)
+add_test(NAME wallride_vs_rust COMMAND skate3_wallride_tests --vs-rust "${_wallride_trace}" "${_air_reckoning_db}")
+# ==== end wallride ====

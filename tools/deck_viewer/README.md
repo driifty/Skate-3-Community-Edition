@@ -122,7 +122,8 @@ frame loop: exactly one fixed tick per frame, drawn at alpha 1 with the
 retail camera, one `frame_NNNNN.png` per tick in DIR (60 fps real time;
 HOST capture). `scripts/push_ollie_kickflip_tre180.txt` is the demo line
 (push, ollie, kickflip, 360 flip with a ~188 deg body spin), and
-`scripts/wipeout_bad_landing.txt` records a wipeout and its recovery; encode with
+`scripts/wipeout_bad_landing.txt` records a wipeout and its recovery,
+`scripts/wallride.txt` a wall ride (see Wall rides); encode with
 `ffmpeg -framerate 60 -i DIR/frame_%05d.png -c:v libx264 -crf 18 -pix_fmt yuv420p OUT.mp4`
 and keep the output under the ignored `private/`.
 
@@ -150,7 +151,7 @@ owner it is a stand-in listed below.
 | --- | --- | --- |
 | BoardGround sample_accelerations (82C082B8) | the seven board bodies' velocity words, previous tick | part accelerations |
 | BoardDynamicNormal (82C02388) | wheels 0..2 contact flags and accelerations, body gravity words 36..38, previous ground speed; physics_reckoning Dynamic* | Ground64 (reckoning dynamic up) |
-| GroundOrientation (82D8C8F0) + ReckoningFrames (82D8D688/D930/C4F8), PhysicsGround (ground and animated takeoff); the BodySpin ground caller records the previous PhysBodySpin attribute | wheel normal (stand-in), Ground64, deck speed, wheel contact count, deck basis, effective forward, previous Balance / coffin / PhysBodySpin attributes, COM-to-deck (below); physics_reckoning curves | reckoning up (Reckoning96 / system up), ground frame (PhysOutGround 0..48), target lean, lateral tilt, BodySpin history |
+| GroundOrientation (82D8C8F0) + ReckoningFrames (82D8D688/D930/C4F8), PhysicsGround (ground and animated takeoff); the BodySpin ground caller records the previous PhysBodySpin attribute | wheel normal (REF BoardGround 82C07D20, see Wall rides; HOST with `--host-wallride`), Ground64, deck speed, wheel contact count, deck basis, effective forward, previous Balance / coffin / PhysBodySpin attributes, COM-to-deck (below); physics_reckoning curves | reckoning up (Reckoning96 / system up), ground frame (PhysOutGround 0..48), target lean, lateral tilt, BodySpin history |
 | air reckoning: PhysicsAir advance (82D346C0) -> Reckoning::UpdateAirStates (82D8DBD8) with BodySpin (82D8BF58/C2D8), UpdateBodyFlip (82D8EC70), limit_angle (82BD3E78), heading rotation (82D8DFD4) and the complete CalculateTransform (body flip 1008, inverse 944); `air_reckoning.hpp`, PhysicsAir 200 and KnownAir 201, on the same filters and frames | PhysicsAir: landing normal = the trajectory selector's suggestion (`tick` parameter `air_suggested_normal`) else the reckoning up; blend gate (DontAlignAnglePhysicsAir / SpeedToAlignToGround_PhysAir, 0 on the first air tick); spin target = -BodySpin attribute (Processed2640) x MaxSpinSpeed x pi/180 x BodySpinInputFilter(2 x air time). KnownAir (82D35C58, `known_air.hpp`): the selection's landing normal, alignment weight 1 / frames-to-landing, CalculateBodySpinSpeed / CalculateBodyFlipSpeed targets, BeginBodyFlip / ResetBodyFlip; previous PhysBodySpin attribute (Processed2812); COM-to-deck; physics_mode easy; physics_reckoning / physics_bodyspin / physics_airstates | reckoning up, system frame (so body spins turn the skeleton root and the skater), ground frame, lateral tilt (TiltVs*Air), air spin speed / angle (Reckoning1572/1568); spin pair reset on PhysicsAir exit / Ground Enter (82D346A0 / 82D37538) |
 | animation record com_to_deck_world (82BEBF88) | previous graph pose: COM minus board part, rotated by deck basis x board-part basis^T (the HOST carrier's root) | reckoning and pumping |
 | Pumping update/calculate (82D8F228/F470), PhysicsGround only, reset on ground enter/exit | deck position, reckoning ground normal, COM-to-deck, previous PlayerControlledPump attribute; physics_pumping, physics_mode easy | crouching 188/516/520/528/532, pumping_acceleration |
@@ -326,7 +327,8 @@ the map's grind edges, see Grinds). HOST inputs that stay neutral: the
 external path 1776 = 0, Slide 2732 / Revert 2744 = 0,
 wipeout / off-board / biped / plant / hippy-jump / boneless attribute flags 0,
 2468 bits 1 / 3 / 15 = 0 (bit 15, Collision 3478, has no producer in the
-reference either) and Processed464 = the HOST wheel normal. The wheel-line
+reference either). Processed464 is the BoardGround 82C07D20 wheel normal (see
+Wall rides; the HOST mean lab wheel contact normal with `--host-wallride`). The wheel-line
 distance SkateboardBody+856 is REF: the four zero-radius lines 82C07788 (0.2 m
 from each wheel along -Reckoning1152 up, started before the graphs) against
 the map through the exact triangle_segment (`TrajectoryWorld::
@@ -414,12 +416,12 @@ speeds 2612 / 2616 / 2652 / 2656 / 416 with the reckoning ground normal, the
 reckoning ground frame / up / ground normal, Processed2740 (82DB5E10), the
 pumping absorption / acceleration, board-at-Y delta 2768
 (publish_adjusted_board), Processed192 (previous skeleton root Z, effective),
-the state timer 2664, frames since teleport 2584, physics_mode easy. HOST:
-the wheel normal 464 (mean wheel contact normal, as elsewhere), surface
+the state timer 2664, frames since teleport 2584, physics_mode easy, the
+wheel normal 464 (BoardGround 82C07D20) and the wall probe record of 82D93DF0
+(see Wall rides; both HOST with `--host-wallride`). HOST: surface
 `smooth` (the wheel-line surface vote 82C08818 is not run), wheel hardness /
 truck tightness 0.7 (initial equipment 82593988/94, as the reference), no
-wall-contact record (82D93DF0 returns its reset response; Ground+2708 never
-set), no Processed2472 bit 17 (Skeleton collision contact_4070) so 82D944E8
+Processed2472 bit 17 (Skeleton collision contact_4070) so 82D944E8
 never responds, no grind edges (Processed1516 = 0: hang-ups / halfpipe catches
 idle), crouch 2776 = 0 (no reference writer), external path 1776 = 0, manual
 drag 2724 = 0 (only the 82BFA35C reset writes it). Not run: the contact-state
@@ -658,12 +660,125 @@ push (2468 bit 2 / 1520) and the interaction probe (1792); MoveBoard (2472 bit
 11 / 816, the grind's Wipeout16 impulse is not published; WipeoutGround
 throws if it ever appears); the skeleton controller's ground / air driven
 requests and the skateboard controller's partial-ragdoll request; State63
-(LandingOnDeck) false; BoardGround's wheel angular drag is not written; the
+(LandingOnDeck) false (BoardGround's wheel angular drag is now written by the wall ride's riding outputs); the
 C++ contact bodies carry no feedback subscription (contact word 11 bit 3), so
 the owner sets it on its observed copy of the solved rows; Exit restores the
 lab's standard wheel material (not the profile's); WipeoutGround's target 1 /
 COM lift start at 0 (the riding targets carry no COM lift); the off-board
 runout states (500s) are not run, so IsRunout only steers the motion graph.
+
+### Wall rides
+
+The TU3 wall ride runs from the game's own selection and contact response
+(2026-10-28; Rust reference skate-core `physics/board_probes.rs`,
+`riding/ground_contact_response.rs`, `physics/board_ground.rs`,
+`physics/board_toolkit.rs`, `physics/contact_feedback/board_reports.rs`,
+`riding/grounded/state/board.rs`, skate-game `physics/riding_outputs*`,
+`ground_runtime/launch.rs`, `ground_exit.rs`, `player_state/*`, read only). There
+is no dedicated input: an ollie toward a wall lets the trajectory selector score
+the wall (AddWallRideScores, already ported), KnownAir carries the board onto it,
+PhysicsGround rides it and the contact response jumps off it.
+
+- `wallride.hpp` (namespace `reference::wallride`): the wall line 82C01F10
+  (Skateboard UpdatePostPhysics 82C02158: Processed2508 100 / 101, |Processed464.y|
+  < 0.5, Processed544 . 464 > 0.71, Processed2752 > 0.01; from 0.05 m off the wall
+  at the input-phase deck position Processed112, 4 m down the wall plane), queried
+  as StartBoard's sixth line (zero radius, static world: `TrajectoryWorld::
+  thin_line_hit`, which now also returns the hit point) and published as 82C079E0
+  publishes (a miss keeps the previous point / normal / surface); the contact
+  response 82D93DF0 (physics_feet WallRide*: the tag-16 anti-gravity force
+  WallRideAntiGravityVsTime(time on ground) x toolkit mass x Processed2648, and
+  the auto jump when the floor is not parallel to the wall and the predicted
+  height, floor distance + vertical velocity x WallRideVelTimeToConsider, is below
+  WallRideAutoJumpHeight, the signed ground time is past WallRideMaxTime, or the
+  contact has just begun); the wall-jump packet (GetLaunchInfo's fill with both
+  velocities replaced by Ground+2688 and byte 268 set); the Ground Exit restore
+  82D37BAC..82D37C30; the toolkit's filtered normal (PrepareBoardToolkit 82C013F0,
+  retained 192 -> Processed576, the pop's filtered ground normal, previously world
+  up); the board contact reports (board_reports.rs collect over DeckLab's solved
+  rows); and `RidingOutputs`: BoardGround 82C07D20 after each solve with the
+  wheel lines, the velocity history and the wheel angular drag (82C08634, inertia
+  +36 of wheels 0..3: 0 in contact, 0.04 x 60 while the board wipes out, 0.006 x
+  60 off the ground), its teleport reset (Board 82C0D680) and Skateboard Reset
+  82C060B0.
+- main.cpp (delimited `==== wallride ====`): the toolkit normal and this tick's
+  Processed values at ProcessInput; the wall query with the other StartBoard
+  lines; 82D93DF0 inside UpdateSkateboard 82D38800 (`GroundServices::
+  contact_response`: Processed464 / 544 / 400, toolkit mass, 2648, 2652, 2556);
+  its animated branch (`GroundServices::animated`: 82C04168 on every part,
+  SetLinearDrag 0, TrajectorySelector Launch 82D67848 + Update 82D68800 with
+  Processed404 = the jump's vertical velocity); Ground Exit's restore; Ground316
+  (Ground+2720, the wall-ride exit) and Air 444 (the selection's wall ride) in
+  the PhysOut; Ground316 -> PostInput's state-frame reset (Processed2572 = 1, so
+  CalcSuggestedState leaves PhysicsGround for KnownAir / PhysicsAir); after the
+  solve BoardGround with the wheel drag writes and the wall line for the next
+  tick. `graph_skater.*`: BoardGround's wheel / overall normal replace the HOST
+  contact means (`set_board_ground`: Processed464 for the ground reckoning, the
+  speed-and-slope factor, the push / brake and riding conditions' Ground80, the
+  landing quality's Collision+32), FilteredState 100 with Ground316 -> Air, and
+  prelanding Air 444 (the prelanding override 825954C0).
+
+Verification: CTest `wallride_vs_rust` replays the private Rust trace
+(research/private/wallride-ref-stage: the read-only skate-core functions, the
+skate-game launch packet included verbatim by #[path], transcriptions of the
+probes.rs wall half, the ground_exit.rs restore and the settings loader, and a
+cropped University world of 13,120 triangles for the probe composition): stock
+settings, 40,000 wall lines, 4,000 probe-record sequences, 60,000 contact
+responses (31,155 active, 17,033 auto jumps), 20,000 filtered normals, 5,000
+launch packets, 10,000 exit restores and 6,000 three-tick probe compositions
+against the world (8,254 floor hits): 145,001 records, 2,119,740 words, 0
+mismatches. `wallride_rust_tests` ports the reference unit tests;
+`wallride_stock_settings` loads db.big (WallRideMaxDotFloorWall 0.5,
+WallRideFootForceTime 0.09 s, AutoJumpHeight 0.6 m, MaxTime 1 s,
+VelTimeToConsider 0.25 s, AutoJumpYDownScalar 0.66, AutoJumpForce 3 m/s,
+AntiGravityVsTime 0.1 -> 0 over the first 0.1 s; MaxAllowedGroundNormalFromUp
+80 deg). The BoardGround update itself is covered by `wipeout_vs_rust`.
+
+Observed (`--advance-ticks 60`): `scripts/wallride.txt` kick-turns ~9 deg right,
+pushes twice (5.8 m/s) past the planter toward the curved retaining wall NNW of
+the spawn and ollies about 2 m before it (pop at tick 671). The selector scores
+the wall (Air 444, landing normal -0.628, 0, -0.778; the wall is 3.4 m high
+there), KnownAir carries the board onto it and PhysicsGround takes over at tick
+694 with the BoardGround wheel normal on the wall; the wall probe finds the floor
+1.05 m below, 82D93DF0 applies the anti-gravity force (11.3 -> 0 N over 0.1 s)
+for 11 contact ticks with the deck on the wall (deck up Y ~0) while the stock
+riding animation plays in the wall's reckoning frame, then auto-jumps at tick
+707 (predicted height under 0.6 m): wall-jump velocity (-4.91, -0.96, 0.10),
+FilteredState Air (MotionGraph InAir), KnownAir, and a landing at tick 724
+(Land.Normal.Spin, B_LAND_NICE); it then rolls into the wall's curve and stops.
+0 graph diagnostics. With `--host-wallride` (no wall record; the HOST wheel
+normal only follows contacts with normal Y > 0.5) the same script reaches the
+ollie at 6.09 m/s instead of 5.82 (no wheel angular drag on wheels that briefly
+lose contact during the pushes), the board knocks against the wall and drops
+back (100 -> 103 -> 201 -> 100 -> 103 -> 100 -> 200 -> 201 -> 100): no wall ride.
+
+The other 21 scripts keep 0 graph diagnostics; `--host-wallride` reproduces the
+previous binary's logs exactly. With the feed, 16 keep their state sequences
+(final speeds within a few cm/s, except where the board stops at a balance point:
+grind_rolloff's roll-off from the planter ledge ends at 0.02 m/s, was 1.78);
+the five that change all ride over the round planter's ledge or the stairs, where
+a few-mm difference decides which edge is touched first: carve_after_Ollie's ollie
+lands straight into the planter grinds (201 -> 403 -> 401 -> 403 -> 401 -> 403 ->
+701 -> 100; it landed and then grinded the same ledge), carve_after_PopShuvit adds
+a 200 -> 100 roll-off after its two grinds, grind_ledge re-grinds once more
+(401 -> 403 -> 701 -> 403 -> 701 -> 200 -> 201 -> 100), pop_strength's last roll
+grinds the ledge (401 -> 701 -> 100 instead of a 200 -> 100 natural air), and
+wipeout_bad_landing loses a 200 -> 100 bounce on the steps (the reason-6 wipeout
+and the Teleporting recovery are unchanged). The physics changes behind them,
+measured one at a time: the wheel angular drag (the profile leaves the wheels
+at 0; BoardGround now writes 0.36 to any wheel that was off the ground for a
+tick, e.g. after the spawn drop: 0.1597 vs 0.1615 m/s at tick 24), the BoardGround wheel normal (per-wheel
+highest contact normal plus close wheel-line normals instead of the mean of all
+contacts: 3.2603 vs 3.2596 m/s in a push) and Processed576 (pop velocities
+within 0.0003 m/s).
+
+HOST / not run: the deck probe (StartBoard's fifth query; no consumer in the
+reference); SlideGround 101's wall riding (no slide owner in the viewer; the wall
+line admits state 101); the probes' dynamic-object queries (static world only, as
+the reference); the wall line uses the viewer's input-phase deck translation for
+Processed112 and out.reckoning_up for Processed544 (the conventions of the other
+ports); the wipeout owner keeps its own BoardGround instance (identical inputs;
+only the riding outputs write the wheel drag).
 
 ### Push
 
@@ -766,9 +881,10 @@ family reads its publication and throws on an absent producer.
 | wipeout.collision_time_144 | REF | Wipeout300 Fill: the predicted collision time of the wipeout prediction (trajectory world query), else FLT_MAX (82DE3F38 reset); `--host-wipeout`: FLT_MAX (HOST) | Wipeout300 Fill |
 | wipeout.orientation_y | REF | physical record pose[23] Y.y (deck Y.y without a skater: HOST) | Skeleton Fill 82BE1E94 |
 | landing.height | REF | dot(COM - deck position, reckoning up) | PhysOutAnimation 72 (82DB7A38) |
-| landing.spin / kind | REF | `CalcLandingQuality` 82DE61D0, reset every tick; inputs overall normal (stand-in) and the air reckoning spin speed (Reckoning1572; Ground Enter clears it first) | conditioner 92/96 |
+| landing.spin / kind | REF | `CalcLandingQuality` 82DE61D0, reset every tick; inputs the overall normal (Collision+32, BoardGround 82C07D20; HOST lab contact mean with `--host-wallride`) and the air reckoning spin speed (Reckoning1572; Ground Enter clears it first) | conditioner 92/96 |
 | landing.last_good_landing_velocity | REF | MotionHost riding state | Specific MG +3156 |
-| prelanding.air_444 / offboard_316 / offboard_319 / offboard_time_32 | HOST | false / 0 | Air 444 (air state owner), OffBoard 316/319/32 (biped owner) |
+| prelanding.air_444 | REF | the common ProcessOutput 82DB7044: the trajectory selection's wall ride (selector 9661, see Wall rides); `--host-wallride`: false (HOST) | Air 444 |
+| prelanding.offboard_316 / offboard_319 / offboard_time_32 | HOST | false / 0 | OffBoard 316/319/32 (biped owner) |
 | prelanding.air_normal_144_y / air_normal_36 | REF | Air 144 / Air 32 landing normal Y of the completed tick: PhysicsAir Fill 82D34E90 (144 = its landing normal), KnownAir Fill 82D36880 (32 = 144 = the selection's landing normal), else the ProcessOutput reset (world up / 0); `--host-air-owner`: overall contact normal Y (HOST) | PhysicsAir / KnownAir Fill (`air_trajectory.hpp`) |
 | prelanding.animation_16_x | REF | previous lateral tilt | AnimationFeedback 82DEFB6C |
 | prelanding.com_velocity_y | REF | Reckoning16.Y | Skeleton+16176 |
@@ -811,16 +927,16 @@ family reads its publication and throws on an absent producer.
 | grind_conditions.blunting / approach / trick_out / air_grind / dropping_in | REF | Grinds 136 (published family, reset u32::MAX) / animation chromosome 268[0] / Grinds 240 (classification 104) / Air 443 = selector 9653 grind lock / Grinds 324 (`grind_owner.hpp`) | Grinds 136/268/240, Air 443, Grinds 324 |
 | grind_conditions.air_time_184 | REF | Air 184 as above (`--host-air-owner`: ballistic, HOST) | Air 184 |
 | conditions.speeds.speed / forward_speed | REF | \|v - n(v.n)\| with the reckoning ground normal / v . effective Z | SkateboardMotion 164 / 168 |
-| conditions.speeds.speed_and_slope | REF | 82DB5E10 with physics_heading curves; wheel normal Y (stand-in) | SkateboardMotion 192 |
+| conditions.speeds.speed_and_slope | REF | 82DB5E10 with physics_heading curves; wheel normal Y (BoardGround; HOST with `--host-wallride`) | SkateboardMotion 192 |
 | conditions.physical_state.category / grinding / grind_name | REF | FilteredState 82DE5BA0 over the published state / filtered grinding / filtered grind name text | filtered output |
 | conditions.time_since_last_input | HOST | 0 | Processed2748 (bit 2472.23 has no producer; the reference also publishes 0) |
 | conditions.mirrored / riding_fakie | REF | actor stance | 82BA4C30 / 82BA4C78 |
-| conditions.push_brake.ground_axis_y | HOST | wheel normal Y | Ground80 (BoardGround wheel normal / line queries) |
+| conditions.push_brake.ground_axis_y | REF | Ground80 Y: BoardGround 82C07D20 wheel normal of the completed tick (wheel contacts and line queries, `wallride.hpp`); `--host-wallride`: the mean lab wheel contact normal (HOST) | Ground80 |
 | conditions.push_brake.skeleton_disables_push_brake | REF | SkeletonIK3185 support failure of the completed tick's IK update (`foot_ik.hpp`); `--host-foot-ik`: false (HOST) | foot IK owner |
 | conditions.push_brake.maximum_ground_angle_degrees | REF | anim_motion/pushing disable_push_brake_at_slope | AnimationProfile |
 | riding_conditions.com_velocity / skate_up_y | REF | Reckoning16 / deck Y.y | Skeleton+16176, deck basis |
 | riding_conditions.skeleton_x / skeleton_z | REF | previous tick's skeleton root X / Z, GetEffectiveRoot 82BE3650 (skeleton_root.hpp) | PhysOutSkeleton 432/464 |
-| riding_conditions.surface_up_y | HOST | wheel normal Y | Ground80 (BoardGround wheel normal) |
+| riding_conditions.surface_up_y | REF | Ground80 Y as above (`--host-wallride`: HOST) | Ground80 |
 | feedback.turning.field_32/36/52/56/60 / body_168 | REF | turn conditioner 82DEFF38 / forward speed | PhysOutAnimation 32..60 |
 | feedback.crouching.body_84 / body_164 / animation_height_72 | REF | deck velocity Y / ground speed / as landing.height | 82DB6EC0 |
 | feedback.crouching.body_188 / force_516 / ground_force_520 / minimum_crouch_528 / deck_angle_532 | REF | Pumping 82D8F228 (deck-angle input 0: HOST carrier) | Pumping +44/56/60/64/68 |
@@ -842,12 +958,12 @@ family reads its publication and throws on an absent producer.
 | listener context (magnitude threshold, bumper states, actor flags, push preferences, capabilities 0x1C0, difficulty easy 0, TU3 bail X) | REF | db.big / reference PlayerControls defaults | |
 | listener physical_state | REF | the selected state (as gameplay.state) | State16 |
 
-Lab inputs without a native owner (shared by several REF producers): the
-**wheel normal** (Ground96/80) is the normalised mean of this tick's wheel
-contact normals and the **overall normal** (Collision+32) the mean of all
-board-part contact normals, both held while nothing touches (the native
-BoardGround normal selection 82C07D20 is not run; its wheel line distance 856
-is, see State selection and KnownAir). **Time-to-land**
+Shared lab inputs: the **wheel normal** (Ground96/80 -> Processed464) and the
+**overall normal** (Collision+32) are REF since the wall ride port: BoardGround
+82C07D20 after each solve over the solved contact rows and the wheel lines
+(see Wall rides). With `--host-wallride` they are the old HOST stand-ins: the
+normalised mean of the tick's wheel contact normals (normal Y > 0.5) and of all
+board-part contact normals, held while nothing touches. **Time-to-land**
 is REF: KnownAir's world trajectory query (Air 184 / 437 / 32 / 144, see State
 selection and KnownAir); the old stand-in, the deck's ballistic time to the
 last grounded deck height under the body gravity word, is published only with
@@ -856,12 +972,13 @@ last grounded deck height under the body gravity word, is published only with
 SpeedWobble 82C0DBE8 the ground steering now runs (completed tick).
 
 Totals over the 180 individually published fields (including `dt` and the four
-AG intent-merge inputs; grouped rows above): **138 REF**, **42 HOST**, **0
+AG intent-merge inputs; grouped rows above): **141 REF**, **39 HOST**, **0
 absent** (before the feedback ports: 70 / 110 / 0; before the skeleton root
 port: 99 / 81; before the air reckoning port: 103 / 77; before the state
 selection / KnownAir integration: 106 / 74; before the skeleton IK, ground
-riding and grind ports: 117 / 63; before the wipeout owner: 128 / 52;
-`--host-wipeout` gives back the wipeout's 10 rows, `--host-foot-ik` the IK's 3,
+riding and grind ports: 117 / 63; before the wipeout owner: 128 / 52; before
+the wall ride feed: 138 / 42; `--host-wipeout` gives back the wipeout's 10
+rows, `--host-foot-ik` the IK's 3, `--host-wallride` the wall ride's 3,
 `--host-air-owner` returns to 106 / 74). The skeleton root
 (SkeletonRootFrames 82BE0318, `skeleton_root.hpp`) now also places the physical
 skater (every part at animation_to_world x part, ground and air) and gives the
@@ -869,9 +986,9 @@ animated air board target (82BDDA5C) for the hook; the reckoning frame it reads
 follows the air reckoning in the air (see Air reckoning). The remaining HOST
 fields by missing owner: off-board / biped and board possession 28; player
 state flags 2 (State77 dismount, State87 retrieval); hand / foot plants 5;
-BoardGround wheel normal 2; unidentified producers 2 (Processed2480 bit 12,
-Processed2748); air state 1 (Air 444); skeleton drive frame 0 (runout) 1;
-interaction probe 1. (Air state and KnownAir 9 -> 1 and PhysicalPlayer state
+unidentified producers 2 (Processed2480 bit 12, Processed2748); skeleton drive
+frame 0 (runout) 1; interaction probe 1. (BoardGround wheel normal 2 -> 0 and
+Air 444 1 -> 0 with the wall ride feed, see Wall rides; air state and KnownAir 9 -> 1 and PhysicalPlayer state
 selection 3 -> 0 with the state selection; grinds 7 -> 0 with the grind owners,
 see Grinds; foot IK 3 -> 0 with the skeleton IK; wipeout state 10 -> 0 with
 the wipeout owner, see Wipeouts; the ground manual owner's Animation168 is REF
@@ -956,6 +1073,11 @@ present. Geometry, textures and provenance remain ignored/private. See
   (wipeout requests only reported, State 59 / 63 / 65 / 78 false, the wipeout
   attributes ignored); `--wipeout-trace` prints the per-tick check inputs,
   bad-landing inputs and WipeoutGround state (see Wipeouts).
+- `--host-wallride` (diagnostic): no wall ride feed, the previous behaviour
+  (empty wall-contact record, the HOST mean lab wheel / overall contact
+  normals, Processed576 = world up, Ground316 / Air 444 false, no BoardGround
+  wheel angular drag writes); `--wallride-trace` prints the wall line, probe
+  and contact response every PhysicsGround tick (see Wall rides).
 - Camera: Drifty's retail Low camera (`src/camera_rig.cpp`, research/CAMERA.md)
   when `private/camera.s3cam` exists, else the built-in low follow. Generate the
   profile with `skate3_camera_profile DB.big private/camera.s3cam

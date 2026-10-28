@@ -76,6 +76,21 @@ struct PhysicalPublication {
     bool wipeout_below_surface_82{};
     float wipeout_hips_right_angle_496{}, wipeout_hips_up_angle_500{};
     // ==== end wipeout ====
+    // ==== wallride (wallride.hpp) ====
+    // PhysicsGround Fill 82D3A388 Ground316 (wall-ride exit, Ground+2720: the 82D38800 animated branch ran;
+    // FilteredState 100 -> Air) and the common ProcessOutput 82DB7044 Air 444 (the trajectory selection's
+    // wall ride; prelanding override 825954C0). Reset false.
+    bool ground_wall_ride_exit_316{};
+    bool air_444{};
+    // ==== end wallride ====
+};
+
+// ==== wallride ==== BoardGround 82C07D20 of the completed tick (wallride.hpp RidingOutputs): the wheel
+// normal (CollisionInfo+16 -> Ground96 / 80 -> Processed464) and the overall normal (CollisionInfo+0,
+// Collision+32). nullopt (--host-wallride): the HOST mean lab contact normals.
+struct BoardGroundObservation {
+    std::array<float, 4> wheel_normal{0.f, 1.f, 0.f, 0.f};
+    std::array<float, 4> overall_normal{0.f, 1.f, 0.f, 0.f};
 };
 
 // The grind states' Reckoning call of the completed physics tick (made by this
@@ -174,7 +189,7 @@ struct TickOutput {
     std::array<float, 4> reckoning_heading{}; // ReckoningFrames heading (Reckoning1200)
     // Processed2636: clamped stock action 65 (signed left-stick Y) of this tick.
     float transition_action_2636{};
-    // HOST wheel normal (Ground96 -> Processed464) and the reckoning ground
+    // Wheel normal (Ground96 -> Processed464: BoardGround via set_board_ground, HOST without) and the reckoning ground
     // frame (Reckoning752) used by this tick's reckoning.
     std::array<float, 4> wheel_normal{0.f, 1.f, 0.f, 0.f};
     std::array<std::array<float, 4>, 4> reckoning_ground{};
@@ -298,6 +313,8 @@ public:
     // Foot IK observations for the next tick (nullopt, --host-foot-ik: the old
     // HOST values, support false and the record's toe-part translations).
     void set_foot_ik(std::optional<FootIkObservation> observation);
+    // ==== wallride ==== BoardGround 82C07D20's normals for the next tick (nullopt: HOST lab contact means).
+    void set_board_ground(std::optional<BoardGroundObservation> observation);
     // Scripted flick: the stock pattern's coordinates (controller Y, i.e. the
     // authored Y negated) from the loaded PAT file, nullopt when absent.
     std::optional<std::vector<std::array<float, 2>>> pattern(const std::string& file, const std::string& name) const;

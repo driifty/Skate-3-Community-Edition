@@ -7,6 +7,34 @@ Checkpoint: origin/main is 1415864 (pushed 2026-10-28, friend bundle private/sha
 
 ## 1. Active task and user instructions
 
+2026-10-28 (Claude subagent, branch `wallride-port` from 2d6dd41, worktree
+`../cpp-wt-wallride`, not merged; its junctions are removed, build dir
+`../wallride-build` can be deleted after the merge): the TU3 WALL RIDE feed is
+ported into the deck viewer. New `tools/deck_viewer/wallride.hpp` (wall line
+82C01F10 + the sixth StartBoard query, contact response 82D93DF0, the wall-jump
+launch packet and Ground Exit restore, BoardToolkit filtered normal 82C013F0 ->
+Processed576 for the pop, board_reports collect, RidingOutputs = BoardGround
+82C07D20 with the wheel lines and the wheel angular drag 82C08634), wired in
+`main.cpp` / `graph_skater.*` (delimited `==== wallride ====`; also
+`TrajectoryWorld::ThinLineHit` gained `position`). An ollie at a wall: the
+selector scores it (Air 444), KnownAir lands the board on it, PhysicsGround rides
+it on the BoardGround wheel normal with the anti-gravity force, the auto jump
+(82D38800 animated branch, Ground316 -> FilteredState Air and PostInput's
+state-frame reset) launches KnownAir. The HOST wheel normal / overall normal
+stand-ins (Processed464, Ground80 for push_brake.ground_axis_y and
+riding_conditions.surface_up_y, Collision+32) and Processed576 = up are replaced;
+`--host-wallride` keeps the old behaviour (all 21 older scripts' logs equal the
+previous binary). CTest `wallride_vs_rust` (private research/private/wallride-ref-stage,
+copied to the main checkout's research/private: 145,001 records, 2,119,740 words,
+0 mismatches), `wallride_rust_tests`, `wallride_stock_settings`; root CTest
+106/106 in `../wallride-build` Release. New script `wallride.txt` (curved wall
+NNW of the spawn: 100->103->201->100->200->201, PhysicsGround on the wall at
+tick 694, 11 wall contact ticks, the wall jump at 707 -> 201 -> landing 724). With the feed 16 of 21 older scripts keep their sequences; five
+that cross the planter ledge or the stairs change (carve_after_Ollie,
+carve_after_PopShuvit, grind_ledge, pop_strength, wipeout_bad_landing; details
+and the measured causes in README "Wall rides"; the wipeout and grinds still
+happen). README 141 REF / 39 HOST.
+
 2026-10-28 (Claude subagent, branch `wipeout-port` from 1415864, worktree
 `../cpp-wt-wipeout`; fast-forwarded into main, the worktree's junctions are
 removed and `../wipeout-build` can be deleted): the TU3 wipeout owner is ported into the deck

@@ -89,7 +89,7 @@ struct FilteredState {
     Grind grind() const { return grinding() ? cached_grind : Grind{}; }
     static std::int32_t count(std::int32_t previous, bool active) { return active ? previous + 1 : 0; }
     void update(std::int32_t physics_category, std::int32_t physics_state, bool anything_in_contact, bool targeting_grind = false,
-                const Grind& grind = {}) {
+                const Grind& grind = {}, bool wall_ride_exit = false) {
         const std::uint32_t old = category;
         previous_category = old;
         must_change = old == 4 || old == 0 || (previous_physics_state == 702 && physics_state != 702);
@@ -98,7 +98,7 @@ struct FilteredState {
         // (HOST surface 0, never stairs), so the counter always advances.
         frames_since_ground_stairs = count(frames_since_ground_stairs, true);
         switch (physics_state) {
-        case 100: category = 1; break; // wall_ride_exit: no owner (HOST false)
+        case 100: category = wall_ride_exit ? 2u : 1u; break; // ==== wallride ==== Ground316 (HOST false: --host-wallride)
         case 101: case 102: case 103: case 104: case 105: case 602: category = 1; break;
         case 201: // targeting_grind: KnownAir 213 (publication; false without one)
             category = anything_in_contact && !targeting_grind && air_count > 5 ? 1u : 2u;
@@ -264,6 +264,7 @@ struct GraphSkater::Impl {
     PhysicalPhase previous_phase{PhysicalPhase::ground};
     std::uint32_t trajectory_bone{}; // ContactEventPose: hierarchy index 0
     std::optional<FootIkObservation> foot_ik; // set_foot_ik (foot IK owner of the completed tick)
+    std::optional<BoardGroundObservation> board_ground; // ==== wallride ==== set_board_ground (BoardGround 82C07D20 of the completed tick)
 
     Impl(std::shared_ptr<const StockAnimation> s, StockGraphs g, std::optional<input::GestureInput> gestures)
         : source(std::move(s)), graphs(std::move(g)), listener(std::move(gestures)) {}
@@ -402,6 +403,8 @@ void GraphSkater::set_skeleton_root(const std::array<std::array<float, 4>, 4>& a
     impl_->skeleton_root = animation_to_world;
 }
 void GraphSkater::set_foot_ik(std::optional<FootIkObservation> observation) { impl_->foot_ik = observation; }
+// ==== wallride ====
+void GraphSkater::set_board_ground(std::optional<BoardGroundObservation> observation) { impl_->board_ground = observation; }
 
 std::optional<std::vector<std::array<float, 2>>> GraphSkater::pattern(const std::string& file, const std::string& name) const {
     const auto it = impl_->patterns.find(file);
@@ -456,11 +459,17 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     std::int32_t wheel_count = 0;
     if (lab.full_board())
         for (std::size_t i = 0; i < 4; ++i) wheel_count += part_contact[i] ? 1 : 0;
-    // HOST: BoardGround wheel normal (Ground96 / 80, wheel line queries 82C07788)
+    // HOST (--host-wallride): BoardGround wheel normal (Ground96 / 80, wheel line queries 82C07788)
     // and overall normal (Collision+32): normalised mean lab contact normals,
     // held while nothing touches.
     if (wheel_contact) I.wheel_normal = normalized(wheel_sum);
     if (dot3(overall_sum, overall_sum) > 0.f) I.overall_normal = normalized(overall_sum);
+    // ==== wallride ==== REF with the riding outputs: BoardGround 82C07D20 of the completed tick (wheel
+    // normal Ground96 / 80 -> Processed464, overall normal Collision+32); the HOST means above otherwise.
+    if (I.board_ground) {
+        I.wheel_normal = I.board_ground->wheel_normal;
+        I.overall_normal = I.board_ground->overall_normal;
+    }
     // REF BoardGround::sample_accelerations (PostPhysics 82C082B8..8444).
     std::array<V4, 7> accelerations{};
     {
@@ -499,7 +508,8 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
             published_grind.crouch = publication->grind_crouch_132;
         }
         I.filtered.update(static_cast<std::int32_t>(category_12), static_cast<std::int32_t>(state_16), anything_in_contact,
-                          publication && state_16 == 201u && publication->targeting_grind_213, published_grind);
+                          publication && state_16 == 201u && publication->targeting_grind_213, published_grind,
+                          publication && publication->ground_wall_ride_exit_316); // ==== wallride ==== Ground316
     }
     const std::uint32_t category = I.filtered.category;
     // Skeleton COM (Skeleton+16144 -> Reckoning64) and velocity (+16176 -> Reckoning16).
@@ -626,7 +636,7 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
         ref::body_spin_update_ground(I.body_spin, pa.physical_body_spin); // BodySpin history (Processed2812)
         ref::GroundOrientationInput in;
         in.com_to_deck = com_to_deck;
-        in.ground_normal = I.wheel_normal;          // Processed464 <- Ground96 (HOST wheel normal)
+        in.ground_normal = I.wheel_normal;          // Processed464 <- Ground96 (REF BoardGround; HOST --host-wallride)
         in.dynamic_up = I.dynamic_normal.normal;     // Processed528 <- Ground64 (REF, previous publication)
         in.speed = speed_160;                        // Processed2652 <- SkateboardMotion160
         in.wheel_contact_count = wheel_count;        // Processed2556
@@ -881,13 +891,13 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     // ==== end wipeout ====
     // REF CalcLandingQuality 82DE61D0, reset every tick (publish_feedback).
     core::landing_quality::Output landing{};
-    landing.update({I.filtered.previous_category, category, I.overall_normal /* HOST Collision+32 */, deck_velocity,
+    landing.update({I.filtered.previous_category, category, I.overall_normal /* REF Collision+32 (HOST --host-wallride) */, deck_velocity,
                     flipped, deck_z, I.air_state.spin_speed /* REF Reckoning1572 (Ground Enter clears it first) */},
                    I.landing_settings);
     m.landing_physical = motion::landing::Physical{animation_height, landing.spin_92, landing.landing_type_96,
                                                    m.riding.last_good_landing_velocity};
     m.prelanding_physical = motion::air::PrelandingPhysical{
-        false,                               // HOST Air 444
+        publication && publication->air_444, // ==== wallride ==== REF Air 444 (selection wall ride; HOST false: --host-wallride)
         air_normal_144_y,                    // REF Air 144 landing normal Y (HOST overall normal: --host-air-owner)
         published_previous_lateral_tilt[0],  // REF Animation16 previous lateral tilt
         com_velocity[1],                     // REF Reckoning16.Y
@@ -974,18 +984,19 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
         time_to_land /* air_time_184 */,
         publication && publication->grind_dropping_in_324};          // Grinds 324
     motion::ConditionInputs conditions;
-    // Processed464.y (Ground96 wheel normal) for the slope factor: HOST wheel normal.
+    // Processed464.y (Ground96 wheel normal) for the slope factor: ==== wallride ==== REF BoardGround 82C07D20
+    // (HOST mean lab wheel contact normal with --host-wallride).
     I.heading_adjust_factor = I.speed_and_slope.calculate(I.wheel_normal[1], forward_speed); // Processed2740 (82DB5E10)
     conditions.speeds = motion::SpeedInputs{ground_speed, forward_speed, I.heading_adjust_factor};
     conditions.physical_state = motion::PhysicalStateInputs{category, grinding, grinding ? attribute_text(filtered_grind.name) : ""};
     conditions.time_since_last_input = 0.f; // HOST Processed2748 (bit 2472.23 has no producer; reference value 0)
     conditions.mirrored = mirrored;
     conditions.riding_fakie = fakie;
-    conditions.push_brake = motion::PushBrakeInputs{I.wheel_normal[1] /* HOST Ground80 */,
+    conditions.push_brake = motion::PushBrakeInputs{I.wheel_normal[1] /* REF Ground80 (BoardGround; HOST --host-wallride) */,
                                                     I.foot_ik && I.foot_ik->support_failed_this_update /* REF SkeletonIK3185; HOST false with --host-foot-ik */,
                                                     I.profile.maximum_ground_angle_degrees};
     m.riding_conditions = motion::riding::RidingConditionInputs{com_velocity, root_x, root_z /* REF effective root */, deck_y[1],
-                                                                I.wheel_normal[1] /* HOST Ground80 */};
+                                                                I.wheel_normal[1] /* REF Ground80 (BoardGround; HOST --host-wallride) */};
     AnimationPhysical physical;
     physical.conditions = conditions;
     // REF physical_feedback.rs 82DB6EC0: conditioned turn, BoardMotion, Pumping.
