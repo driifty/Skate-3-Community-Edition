@@ -160,7 +160,7 @@ void target_static_skater(DeckLab& lab) {
 #endif
 } // namespace
 
-struct MapTravelRequest { std::string id,district; std::filesystem::path map; bool signup=false; };
+struct MapTravelRequest { std::string id,district; std::filesystem::path map; bool signup=false; std::filesystem::path character; /* non-empty: reload this map with that skinned character (Free Play skater picker) */ };
 int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,const std::optional<MapTravelRequest>& arrival,std::shared_ptr<void>& carried_window,std::shared_ptr<void>& carried_renderer,std::unique_ptr<viewer::host::PauseMenuHost>& carried_loader) {
     try {
         if (argc < 3) {
@@ -3701,6 +3701,17 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
                 }
                 const bool was_open=menu->active();
                 menu->frame(viewer,menu_buttons,options.screenshot?1.0/60.0:frame_seconds);
+                if(auto& picked=menu->spawn_skater_model();picked.chosen>=0){ // Free Play 'Go Skate!': skate as the chosen pro
+                    const auto row=picked.rows.at(static_cast<std::size_t>(picked.chosen));picked.chosen=-1;
+                    std::filesystem::path model=row.recipe=="player"?std::filesystem::path("private/skater-skinned.s3skater"):std::filesystem::path("private/npcs/pros")/(row.recipe+".s3skater");
+                    if(!std::filesystem::exists(model))std::cout<<"SKATER_PICKER no converted model for "<<row.recipe<<" ("<<model.string()<<"); run tools/convert_pros.py\n";
+                    else if(std::filesystem::equivalent(model,character_model))std::cout<<"SKATER_PICKER "<<row.recipe<<" is already the current skater\n";
+                    else{
+                        carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();
+                        next_map=MapTravelRequest{{},{},{},false,model};carried_loader=std::move(menu);
+                        std::cout<<"SKATER_PICKER loading "<<row.recipe<<'\n';break;
+                    }
+                }
 #if defined(SKATE3_HAS_MISSIONS)
                 if(mission_host&&!menu->mission_map_model().teleport_request.empty()){
                     const auto request=std::exchange(menu->mission_map_model().teleport_request,{});
@@ -3879,7 +3890,13 @@ int main(int argc,char** argv){
     for(;;){std::vector<char*> raw;for(auto& arg:arguments)raw.push_back(arg.data());std::optional<MapTravelRequest> next;
         const int result=run_viewer(static_cast<int>(raw.size()),raw.data(),next,arrival,carried_window,carried_renderer,carried_loader);
         if(result||!next)return result;
-        arrival=std::move(next);if(arguments.size()<3)return 1;arguments[2]=arrival->map.string();
+        arrival=std::move(next);if(arguments.size()<3)return 1;
+        if(!arrival->character.empty()){ // skater swap: same map, same arguments, new --character
+            for(std::size_t i=3;i<arguments.size();){if((arguments[i]=="--character"||arguments[i]=="--mission-entry-input")&&i+1<arguments.size())arguments.erase(arguments.begin()+i,arguments.begin()+i+2);else ++i;} // a scripted menu run does not replay after the swap
+            arguments.insert(arguments.end(),{"--character",arrival->character.string()});
+            arrival.reset();continue;
+        }
+        arguments[2]=arrival->map.string();
         for(std::size_t i=3;i<arguments.size();){if(arguments[i]=="--mission-entry-input"||arguments[i]=="--mission-inspect"||arguments[i]=="--menu-open"){
             const auto last=std::min(i+2,arguments.size());arguments.erase(arguments.begin()+i,arguments.begin()+last);
         }else ++i;}
