@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "skate3/assets/mission_entry.hpp"
+#include "skate3/assets/apt_script.hpp"
+#include <algorithm>
+#include <set>
+
+
+#include <stdexcept>
+namespace skate3::assets {
+struct MissionEntryScreen::Movie : AptHost {
+    MissionEntryModel& model;
+    TextureLookup textures;
+    bool is_overlay,ready=false,initialized=false,closing=false;
+    std::shared_ptr<const AptMovieContext> context;
+    std::unique_ptr<AptPlayer> player;
+    AptValue screen;
+    double clock=0;
+    std::string shown;
+    int state=-1;
+    std::set<std::string> missing;
+    Movie(std::shared_ptr<const AptMovieContext> movie,MissionEntryModel& m,TextureLookup lookup,bool overlay):model(m),textures(std::move(lookup)),is_overlay(overlay),context(std::move(movie)){
+        restart();
+    }
+    void restart(){
+        screen={};player.reset();ready=false;closing=false;state=-1;shown.clear();clock=0;
+        if(!context)throw std::runtime_error("Original mission entry movie missing");
+        player=std::make_unique<AptPlayer>(context,this);
+        if(screen.is_undefined())screen=player->variable(player->root(),is_overlay?"overlay":"screen");
+        player->call_method(screen,"OnLoaded",{});
+        if(is_overlay)ready=true;else player->root().goto_label("intro",true);
+        player->flush_actions();
+    }
+    AptValue global(std::string_view name)override{
+        for(const char* object:{"ScreenManager","Game","SignUpPoster","HUDComponents","Mission","Audio","FELanguage","StartHub","TeammateSelect"})if(name==object)return AptValue::path("_global."+std::string(name));
+        if(name=="Screen_EdgeOffset")return AptValue::of(0);
+        return {};
+    }
+    const AptTextureBinding* image_texture(std::string_view name)const override{return textures?textures(name):nullptr;}
+    void trace(std::string_view)override{}
+    AptValue invoke(const AptValue& object,std::string_view method,std::span<const AptValue> args)override{
+        const auto arg=[&](std::size_t i){return i<args.size()?args[i]:AptValue{};};
+        if(object.text=="_global.ScreenManager"){
+            if(method=="OnLoaded"){screen=arg(1);if(screen.object)screen.object->props["Id"]=AptValue::of(1);return {};}
+            if(method=="IntroComplete"){ready=true;return {};}
+            if(method=="OutroComplete"){closing=false;return {};}
+        }
+        if(object.text=="_global.Audio")return {}; // Existing FE sound playback remains absent.
+        if(method=="GetSignUpTitle"||method=="SignUp_GetChallengeTitle"||method=="SignUpHUD_GetChallengeName")return AptValue::of(model.title);
+        if(method=="GetSignUpDescription")return AptValue::of(model.description);
+        if(method=="CanSignUpToChallenge")return AptValue::of(model.can_accept);
+        if(method=="IsDescriptionEnabled")return AptValue::of(true);
+        if(method=="IsObjectivesEnabled")return AptValue::of(!model.objectives.empty());
+        if(method=="SignUp_GetNumObjectives")return AptValue::of(static_cast<double>(model.objectives.size()));
+        if(method=="SignUp_GetObjectiveTitle"){
+            const auto index=static_cast<int>(arg(0).to_number());
+            return AptValue::of(index>=0&&static_cast<std::size_t>(index)<model.objectives.size()?model.objectives[static_cast<std::size_t>(index)]:std::string{});
+        }
+        if(method=="GetCICMenuOptions"||method=="GetSelectedTeammates"||method=="GetCompetitors")return AptValue::of(AptScript::make_array({}));
+        // These optional data services are not supplied by the local entry test.
+        if(method=="AreRewardsShownForChallenge"||method=="IsChallengeKillable"||method=="IsChallengeOwned"||method=="IsChallengeKilled"||method=="ShowCareerTeammates"||method=="IsCompetitorsEnabled"||method=="IsImageEnabled"||method=="HasTutorialNIS"||method=="GetSignUpHasStats")return AptValue::of(false);
+        if(method=="OnMenuGetItemEnabled")return AptValue::of(true);
+        if(object.text=="_global.FELanguage"&&method=="GetLocalizedFormatNumberString")return AptValue::of(std::to_string(static_cast<int>(arg(0).to_number())));
+        missing.insert(object.text+"."+std::string(method));return {};
+    }
+    void update(double seconds,int requested){
+        const double dt=std::max(1u,player->milliseconds_per_frame())/1000.0;clock+=seconds;
+        for(int n=0;clock>=dt&&n<16;++n){clock-=dt;player->advance();}
+        if(ready&&!closing&&(state!=requested||shown!=model.title)){
+            const AptValue args[]={AptValue::of(requested)};player->call_method(screen,"SetState",args);player->flush_actions();state=requested;shown=model.title;initialized=true;
+        }
+        // The movie's reward sample text is not live career data. Keep this
+        // optional authored section disabled until the reward provider exists.
+        if(!is_overlay){
+            if(model.objectives.empty())if(auto* objectives=player->root().find("mContent.mChallengeInfo.mObjectives"))objectives->set_visible(false);
+            // Original challenge_info has both standalone and per-objective
+            // reward displays. Keep their labels/icons/sample amounts together.
+            for(const char* path:{"mContent.mChallengeInfo.mBoards","mContent.mChallengeInfo.mOnlineBonus"})
+                if(auto* section=player->root().find(path))section->set_visible(false);
+            for(const char* group:{"mOwnedObjectives","mKilledObjectives"})
+                for(const char* part:{"mBoardtext","mBoardIcon","titleText"})
+                    if(auto* section=player->root().find(std::string("mContent.mChallengeInfo.mObjectives.")+group+"."+part))section->set_visible(false);
+        }
+    }
+};
+MissionEntryScreen::MissionEntryScreen(std::shared_ptr<const AptMovieContext> overlay,std::shared_ptr<const AptMovieContext> poster,MissionEntryModel& model,TextureLookup textures):model_(model){
+    overlay_=std::make_unique<Movie>(std::move(overlay),model,textures,true);poster_=std::make_unique<Movie>(std::move(poster),model,std::move(textures),false);
+}
+MissionEntryScreen::~MissionEntryScreen()=default;
+AptPlayer* MissionEntryScreen::poster_player() const{return poster_->player.get();}
+AptPlayer* MissionEntryScreen::overlay_player() const{return overlay_->player.get();}
+void MissionEntryScreen::update(double seconds){
+    const auto view=model_.view;
+    if(view==MissionEntryModel::View::confirmation&&previous_!=view)poster_->restart();
+    if(previous_==MissionEntryModel::View::confirmation&&view!=previous_){poster_->closing=true;poster_->player->root().goto_label("outro",true);poster_->player->flush_actions();}
+    overlay_->update(seconds,view==MissionEntryModel::View::nearby?1:0);
+    if(view==MissionEntryModel::View::confirmation||poster_->closing)poster_->update(seconds,20);
+    previous_=view;
+}
+void MissionEntryScreen::render(std::vector<render::UiVertex>& vertices,std::vector<render::UiBatch>& batches)const{
+    if(model_.view==MissionEntryModel::View::confirmation||poster_->closing)poster_->player->render(vertices,batches);
+    else if(model_.view==MissionEntryModel::View::nearby)overlay_->player->render(vertices,batches);
+}
+std::vector<std::u16string> MissionEntryScreen::visible_texts()const{
+    std::vector<std::u16string> out;
+    const auto collect=[&](const auto& self,const AptInstance& clip,bool parent_visible)->void{
+        const bool visible=parent_visible&&clip.visible()&&clip.alpha()>0;
+        if(visible&&clip.is_text())out.push_back(clip.text());
+        clip.for_each_child([&](const AptInstance& child){self(self,child,visible);});
+    };
+    if(model_.view==MissionEntryModel::View::confirmation||poster_->closing)collect(collect,poster_->player->root(),true);
+    else if(model_.view==MissionEntryModel::View::nearby)collect(collect,overlay_->player->root(),true);
+    return out;
+}
+std::vector<std::string> MissionEntryScreen::warnings()const{std::vector<std::string> out;for(auto* m:{overlay_.get(),poster_.get()}){out.insert(out.end(),m->player->warnings().begin(),m->player->warnings().end());out.insert(out.end(),m->missing.begin(),m->missing.end());}return out;}
+}
+
+
+
+
+
+

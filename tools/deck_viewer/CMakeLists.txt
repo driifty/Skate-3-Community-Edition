@@ -144,6 +144,10 @@ target_link_libraries(skate3_board_animation_tests PRIVATE skate3_anim_host skat
 get_filename_component(_board_animation_trace "${CMAKE_CURRENT_SOURCE_DIR}/../../research/private/board-animation-ref-stage/trace.txt" ABSOLUTE)
 add_test(NAME board_animation_vs_rust COMMAND skate3_board_animation_tests "${_board_animation_trace}")
 
+if(TARGET skate3_missions)
+  target_link_libraries(skate3_deck_viewer PRIVATE skate3_missions)
+  target_compile_definitions(skate3_deck_viewer PRIVATE SKATE3_HAS_MISSIONS=1)
+endif()
 # PhysicsGround ordinary riding port (ground_riding.hpp: manual controller 82C047F0, heading,
 # speed wobble, ground force, speed model, slide friction, pumping, straighten, anti flip,
 # braking / push / propulsion, the 82D39338..82D39A18 corrections, ground state, FillPhysOut,

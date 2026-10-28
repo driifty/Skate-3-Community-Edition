@@ -1227,6 +1227,10 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
                                kGrindTrick = named("GrindTrick"), kGrindTranslation = named("PhysGrindTranslation"),
                                kGrindNudge = named("PhysGrindStabilityNudge"), kGrindUpDown = named("PhysGrindUpDown"),
                                kGrindGrabMin = named("PhysGrindGrabMinHeight");
+    out.score_trick = m.score_packet.trick_names.first;
+    if (m.score_packet.grab) out.score_grab = m.score_packet.grab->first;
+    if (m.score_packet.handplant) out.score_handplant = m.score_packet.handplant->first;
+    out.score_flags = m.score_packet.flags;
     for (const auto& a : skater.attributes.entries()) {
         // ==== plants: process_attributes.rs sends every non-contact attribute (kind != 3) to the
         // extended_attributes.rs dispatch; the stock plant flags are not all kind 0 ====

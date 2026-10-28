@@ -10,8 +10,13 @@
 #include "retail_world.hpp"
 #include "skate3/assets/game_data.hpp"
 #include "win32_window.hpp"
+#include <chrono>
+#include <cstdio>
 #include <windows.h>
 #include <algorithm>
+#include <future>
+#include <source_location>
+#include <thread>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -70,8 +75,8 @@ struct DebugViewer::Impl {
     std::vector<assets::SkateRail> map_rails;               // .skate rails (grind splines)
     std::vector<assets::SkateExtension> map_grind_extensions; // WMET source identities
     Bounds bounds;
-    std::unique_ptr<Win32Window> window;
-    std::unique_ptr<VulkanRenderer> renderer;
+    std::shared_ptr<Win32Window> window;
+    std::shared_ptr<VulkanRenderer> renderer;
     FreeFlyCamera camera;
     FreeFlyCamera gameplay_camera;
     bool host_gameplay_camera = false;
@@ -176,19 +181,34 @@ struct DebugViewer::Impl {
         return nullptr;
     }
 
+    // Runs a pure-CPU load step. With a loading_tick the step runs on a worker thread while this thread keeps the host's loading screen alive.
+    template <class F> auto offload(F&& work, std::source_location site=std::source_location::current()) -> decltype(work()) {
+        if (!options.loading_tick) return work();
+        const auto began=std::chrono::steady_clock::now();
+        auto result = std::async(std::launch::async, std::forward<F>(work));
+        while (result.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready) options.loading_tick();
+        auto value=result.get();
+        std::cout<<"LOADING cpu line="<<site.line()<<" elapsed_ms="<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-began).count()<<'\n';
+        return value;
+    }
+
     void load() {
         const auto start = std::chrono::steady_clock::now();
         DecodeOptions decode;
         decode.include_surfaceless_meshes = options.include_surfaceless;
         std::optional<assets::SkateMap> skate;
         CollisionAsset asset;
-        if (options.map.extension() == ".skate") {
-            skate = assets::load_skate_map(options.map);
+        if (options.placeholder_world) {
+            asset.name = "loading";
+            Triangle floor; floor.points = {Vec3{-1.f, 0.f, -1.f}, Vec3{1.f, 0.f, -1.f}, Vec3{0.f, 0.f, 1.f}};
+            asset.triangles.push_back(floor);
+        } else if (options.map.extension() == ".skate") {
+            skate = offload([&] { return assets::load_skate_map(options.map); });
             const auto rwcm = std::find_if(skate->extensions.begin(), skate->extensions.end(), [](const auto& e) {
                 return std::string_view(e.tag.data(), 4) == "RWCM" && e.schema == 1;
             });
             if (rwcm == skate->extensions.end()) throw std::runtime_error("package has no RWCM collision archive");
-            asset = decode_rwcmset(rwcm->payload, decode);
+            asset = offload([&] { return decode_rwcmset(rwcm->payload, decode); });
             map_rails = skate->rails;
             for (const auto& e : skate->extensions)
                 if (std::string_view(e.tag.data(), 4) == "WMET") map_grind_extensions.push_back(e);
@@ -199,12 +219,12 @@ struct DebugViewer::Impl {
                       << " textures=" << skate->textures.size() << " triangles=" << skate->geometry.indices.size() / 3
                       << " [CONVERTED INTERMEDIATE - not the parity asset path]\n";
         } else {
-            asset = load_collision_asset(options.map, decode);
+            asset = offload([&] { return load_collision_asset(options.map, decode); });
         }
         std::optional<assets::SkaterModel> skater;
         if (options.articulated_board_model) {
             if (options.skater_model) throw std::invalid_argument("Choose articulated board or legacy CAS model");
-            skater = assets::load_skater_model(*options.articulated_board_model);
+            skater = offload([&]{return assets::load_skater_model(*options.articulated_board_model);});
             if (skater->rigid_bodies.empty()) throw std::invalid_argument("Articulated board requires rigid vertex ownership (v2/v3)");
             for (const auto& m : skater->materials)
                 if (!m.name.starts_with("Retail_Skate")) throw std::invalid_argument("Articulated model contains non-board geometry");
@@ -229,7 +249,7 @@ struct DebugViewer::Impl {
             if(options.native_material_maps){auto native=assets::load_material_maps(*options.native_material_maps);maps.insert(maps.end(),native.begin(),native.end());}
             if(!maps.empty())assets::attach_material_maps(*skater,maps);
             if (options.skinned_character_model) {
-                character = assets::load_skater_model(*options.skinned_character_model);
+                character = offload([&]{return assets::load_skater_model(*options.skinned_character_model);});
                 if (!maps.empty()) assets::attach_material_maps(*character, maps);
                 if (!character->skin) throw std::invalid_argument("Skinned character needs an S3SKTR04 bundle");
                 for (const auto& m : character->materials)
@@ -249,7 +269,7 @@ struct DebugViewer::Impl {
                     if (m.native_params) m.native_params += texture_base;
                     skater->materials.push_back(m);
                 }
-                skater->textures.insert(skater->textures.end(), character->textures.begin(), character->textures.end());
+                skater->textures.insert(skater->textures.end(), std::make_move_iterator(character->textures.begin()), std::make_move_iterator(character->textures.end()));
                 for (auto& v : character->vertices) v.material += material_base;
                 character->textures.clear();
                 std::cout << "SKINNED_CHARACTER vertices=" << character->vertices.size() << " triangles=" << character->indices.size() / 3
@@ -264,12 +284,29 @@ struct DebugViewer::Impl {
                 return material.name.starts_with("Retail_Skate");
             });
         }
-        world = std::make_unique<CollisionWorld>(std::move(asset));
+        world = offload([&] { return std::make_unique<CollisionWorld>(std::move(asset)); });
         const CollisionAsset& a = world->asset();
-        const CollisionMeshData mesh = build_collision_mesh(a.triangles);
+        CollisionMeshData mesh = offload([&] { return build_collision_mesh(a.triangles); });
+        if(!options.placeholder_world && !options.game_big_dir && std::filesystem::is_regular_file("private/game-data/big/db.big"))options.game_big_dir="private/game-data/big";
+        if(!options.placeholder_world && !options.game_big_dir && std::filesystem::is_regular_file("../skate 3 data/game/data/big/db.big")) options.game_big_dir="../skate 3 data/game/data/big";
+        #if SKATE3_HAS_NATIVE_WORLD
+        if(skate && options.game_big_dir && options.native_world){
+            try{world_lighting=offload([&]{return load_retail_world_materials(*skate,*options.game_big_dir,options.shadow_location);});}
+            catch(const std::exception& e){std::cout<<"NATIVE_WORLD unavailable: "<<e.what()<<'\n';}
+        }
+        #endif
+        // Visual map data is pure CPU too; build it before the renderer exists so the loading screen keeps animating through it.
+        std::optional<VisualMapData> prepared_visual;
+        assets::SkateMap empty_visual_map;
+        if (skate || skater) prepared_visual = offload([&] { return build_visual_map(skate ? *skate : empty_visual_map, skater ? &*skater : nullptr); });
+        if (options.before_renderer) { auto handed=options.before_renderer();
+            if(handed.window)options.reuse_window=std::move(handed.window);
+            if(handed.renderer)options.reuse_renderer=std::move(handed.renderer);
+        }
         bounds = mesh.bounds;
+        const auto fingerprint=offload([&]{return collision_fingerprint(a.triangles);});
         std::cout << "VIEWER [DIAGNOSTIC] map=" << a.name << " triangles=" << a.triangles.size()
-                  << " meshes=" << a.mesh_names.size() << " decoded_fnv64=" << std::hex << collision_fingerprint(a.triangles)
+                  << " meshes=" << a.mesh_names.size() << " decoded_fnv64=" << std::hex << fingerprint
                   << std::dec << " spawn=" << a.spawn.x << ',' << a.spawn.y << ',' << a.spawn.z << " heading=" << a.heading
                   << '\n';
 
@@ -278,17 +315,18 @@ struct DebugViewer::Impl {
         append_spawn_marker(lines, a.spawn, a.heading, 2.5f);
         append_bounds(lines, mesh.bounds);
 
-        window = std::make_unique<Win32Window>(widen(options.title), options.width, options.height, !options.hidden);
-        renderer = std::make_unique<VulkanRenderer>(window->native(), window->width(), window->height(),
+        if (options.reuse_window) { window = std::static_pointer_cast<Win32Window>(options.reuse_window); window->set_title(widen(options.title)); }
+        else window = std::make_shared<Win32Window>(widen(options.title), options.width, options.height, !options.hidden);
+        if(options.reuse_renderer){renderer=std::static_pointer_cast<VulkanRenderer>(options.reuse_renderer);std::cout<<"LOADING renderer retained\n";}
+        else renderer = std::make_shared<VulkanRenderer>(window->native(), window->width(), window->height(),
                                                     VulkanRenderer::Options{options.validation, options.vsync, options.resolution,
                                                                             options.msaa_samples});
-        renderer->upload_collision(mesh.vertices);
+        renderer->upload_collision(mesh.vertices,options.loading_tick);
         renderer->upload_lines(lines);
-        if(!options.game_big_dir && std::filesystem::is_regular_file("private/game-data/big/db.big"))options.game_big_dir="private/game-data/big";
-        if(!options.game_big_dir && std::filesystem::is_regular_file("../skate 3 data/game/data/big/db.big")) options.game_big_dir="../skate 3 data/game/data/big";
+        offload([&]{mesh={};return true;});
         if (options.game_big_dir) {
             try {
-                retail_shadows = load_retail_shadow_data(*options.game_big_dir, options.shadow_location);
+                retail_shadows = offload([&]{return load_retail_shadow_data(*options.game_big_dir, options.shadow_location);});
                 renderer->set_board_occlusion_texture(*retail_shadows->board_occlusion);
                 const auto& c = retail_shadows->cascades;
                 std::cout << "RETAIL_SHADOWS cascade_shadowmap half_extents=" << c.half_extent[0] << ',' << c.half_extent[1] << ','
@@ -303,23 +341,20 @@ struct DebugViewer::Impl {
         } else {
             std::cout << "RETAIL_SHADOWS off: no game data folder (db.big, miscboot.big)\n";
         }
-        #if SKATE3_HAS_NATIVE_WORLD
-        if(skate && options.game_big_dir && options.native_world){
-            try{world_lighting=load_retail_world_materials(*skate,*options.game_big_dir,options.shadow_location);}
-            catch(const std::exception& e){std::cout<<"NATIVE_WORLD unavailable: "<<e.what()<<'\n';}
-        }
-        #endif
         if (skate || skater) {
             // A retail board can also be inspected over the collision-only map.
             assets::SkateMap empty_map;
             const auto& visual = skate ? *skate : empty_map;
-            std::vector<assets::SkateTexture> textures = visual.textures;
-            if (skater) textures.insert(textures.end(), skater->textures.begin(), skater->textures.end());
-            auto visual_data=build_visual_map(visual,skater?&*skater:nullptr);
+            // Ownership transfers to the upload; copying a district's decoded
+            // pixels here otherwise blocks presentation while duplicating >1 GB.
+            std::vector<assets::SkateTexture> textures;
+            if(skate)textures=std::move(skate->textures);
+            if(skater)textures.insert(textures.end(),std::make_move_iterator(skater->textures.begin()),std::make_move_iterator(skater->textures.end()));
+            auto visual_data=std::move(*prepared_visual);
             if(!options.reference_foliage)for(std::size_t i=0;i<visual.materials.size();++i)
                 if(visual_data.materials[i+1].family==9||visual_data.materials[i+1].family==10||(visual.materials[i].retail&&visual.materials[i].retail->shader=="environmentsimple.alphatest"))
                     visual_data.materials[i+1].alpha_cutoff=visual.materials[i].alpha_cutoff;
-            const VisualMapStats s = renderer->upload_visual_map(visual_data, textures);
+            const VisualMapStats s = renderer->upload_visual_map(visual_data, textures, options.loading_tick);
             if (options.articulated_board_model) {
                 rigid_board = *skater;
                 if (character) {
@@ -340,13 +375,16 @@ struct DebugViewer::Impl {
                 std::cout << "SKATER_MODEL " << options.skater_model->string() << " body_id=" << options.skater_body_id
                           << " scale=" << options.skater_scale << " vertices=" << skater->vertices.size()
                           << " triangles=" << skater->indices.size() / 3 << " static_pose=1\n";
-            skate.reset();
-            skater.reset();
+            offload([&]{
+                // Free large CPU upload buffers away from the presentation thread too.
+                textures.clear();visual_data={};skate.reset();skater.reset();return true;
+            });
         }
         std::cout << "device=" << renderer->device_name() << " msaa=" << renderer->msaa_samples() << "x load_ms="
                   << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count()
                   << '\n';
         if (options.print_controls) print_controls();
+        if(options.loading_tick)options.loading_tick();
 
         if (options.camera) {
             const auto& c = *options.camera;
@@ -364,7 +402,7 @@ struct DebugViewer::Impl {
         params.map_view = options.map_view;
         params.exposure = options.exposure;
         if(options.game_big_dir&&has_map){
-            const auto db=assets::load_attrib_database(*options.game_big_dir/"db.big");
+            const auto db=offload([&]{return assets::load_attrib_database(*options.game_big_dir/"db.big");});
             const auto* c=db.find_collection("rendering","auto_exposure");
             if(c){const auto f=db.resolve_field(*c,0xA3BC00DBC916B065ull);if(f&&f->value)if(options.reference_world_exposure)params.world_exposure=f->value->as_float();}
             const auto* bloom=db.find_collection("post_fx","bloom");
@@ -376,6 +414,7 @@ struct DebugViewer::Impl {
         }
         params.glass_response = options.glass_response;
         if (has_map) params.clear_colour = {0.45f, 0.6f, 0.78f}; // flat placeholder, not the original sky
+        if(options.placeholder_world){params.show_map=false;params.show_collision=false;params.show_skater=false;params.show_board=false;params.show_gizmos=false;params.clear_colour={0.f,0.f,0.f};}
         last = fps_start = std::chrono::steady_clock::now();
     }
 
@@ -562,12 +601,12 @@ struct DebugViewer::Impl {
         const auto now = std::chrono::steady_clock::now();
         const float dt = std::min(std::chrono::duration<float>(now - last).count(), 0.1f);
         last = now;
-        handle_viewer_keys();
-        update_camera(dt);
+        if(!options.placeholder_world){handle_viewer_keys();update_camera(dt);}
+        else if(window->key_pressed(VK_ESCAPE))window->close();
         static const bool trace_camera = [] { char* v = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&v, &n, "SKATE3_CAMERA_TRACE") == 0 && v; std::free(v); return on; }();
         if (trace_camera) std::cout << "RENDERCAM " << camera.position.x << ' ' << camera.position.y << ' ' << camera.position.z << " yaw " << camera.yaw << " pitch " << camera.pitch << " fov " << camera.fov_y << " low " << low_camera << " target " << (low_camera ? (body(options.skater_body_id) != nullptr) : -1) << " hostcam " << host_gameplay_camera << " gp " << gameplay_camera.position.x << ' ' << gameplay_camera.yaw << std::endl;
         const Extent internal = renderer->render_extent();
-        handle_pick(internal);
+        if(!options.placeholder_world)handle_pick(internal);
         if (window->consume_resized()) renderer->resize(window->width(), window->height());
         if (options.resize_test) resize_test_step();
 
@@ -722,6 +761,8 @@ DebugViewer::~DebugViewer() {
     if (impl_ && impl_->renderer) impl_->finish();
 }
 bool DebugViewer::frame() { return impl_->frame(); }
+std::shared_ptr<void> DebugViewer::share_window() const { return impl_->window; }
+std::shared_ptr<void> DebugViewer::share_renderer() const { return impl_->renderer; }
 DebugDraw& DebugViewer::draw() { return impl_->debug; }
 
 bool DebugViewer::publish(const TransformSnapshot& s) {

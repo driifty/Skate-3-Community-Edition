@@ -8,6 +8,7 @@
 // the preceding tick, either with the reference producer formula
 // (skate-game physics/animation_phase.rs) or as a labelled HOST stand-in.
 // The per-field decisions are tabulated in tools/deck_viewer/README.md.
+#include "skate3/anim/playback_tree.hpp"
 #include "skate3/deck_lab.hpp"
 #include "skate3/ollie_graph.hpp"
 #include "skate3/skater_profile.hpp"
@@ -264,6 +265,10 @@ struct TickOutput {
     // Wants{Left,Right}AirGrab 0x10; extended_attributes.rs 2488 OneFootIntent
     // 0x02000000 (read by KnownAir's CalculateBodyFlipSpeed).
     std::uint32_t attribute_flags_2468{}, attribute_flags_2488{};
+    // Published ScoringTrick / grab / handplant names of this tick (motion.score_packet; encoded names, match with anim::encode_name),
+    // flag bit 24 = a ScoringTrick node ran. The trick display consumes these; no points are decided here.
+    std::optional<anim::AttributeName> score_trick, score_grab, score_handplant;
+    std::uint32_t score_flags{};
     // Grind attribute subset (scalar_attributes.rs / extended_attributes.rs,
     // kind-0 attributes): 2476 ExitGrind 0x20000000, GrabWorld 0x00400000,
     // Entering/In/LeavingCoffin 0x40000000; 2484 IsDark 0x00200000, GrindTrick
