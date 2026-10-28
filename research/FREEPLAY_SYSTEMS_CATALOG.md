@@ -82,3 +82,22 @@ y = 200. Packed by `tools/cas/pack_createskater.py` into `private/cas/CreateSkat
 * Retail grip: finger tracks inside `CAS_STAND` (cac_viewer_*.abin) over the CAC bind pose (ACS AddSQT deltas).
 * Gameplay: `SkaterRightHand.abin` / `SkaterLeftHand.abin` (17-bone hand rigs, clip `POSES` = 62 hand poses at 60 fps), `*HandPres.abin` bind rigs, driven by `Sk8::Actor::DispatchHandsFaceAnim` (82593318). Faces: `SkaterFacePres.abin` (49 bones, 102 poses).
 * Viewer bundles currently carry only the 36 body joints, so fingers are rigid (open hand). See HANDOFF 'HOW THE GAME'S HANDS WORK' for the fix plan.
+
+### 7b. Fingers: implemented for the pros (VERIFIED by screenshot)
+
+* Bone index space = `ABIN.BONE_NAMES` of the old pipeline (131 names): 0..31 body/board, 32..65 fingers (per hand Thumb1-3, Index1-3, Middle1-3, InHandRing+Ring1-3, InHandPinky+Pinky1-3; left 32..48, right 49..65), 66..69 `*_REPARENTED` helpers.
+* `tools/cas/convert_fingers.py` -> `private/npcs/pros_f/<recipe>.s3skater` (69 joints; re-execs character_glb.py with the helpers moved to 66..69 and an extended AnimSource).
+* `tools/cas/bake_cas_pose.py` -> `private/cas/cas_stand.sqt` (66 bones: parents, names, delta + bind SQT); `--right-hand-frame/--left-hand-frame` swap in a frame of the 62-pose hand library (`tools/cas/bake_hand_poses.py`).
+* Viewer (scene): joints matched by name to CAC bones, a2w * G[k] * inverse(T * bindG[k]).
+* Open: The Legend (default skater) has no fingers; the board-grip frame of the hand library is unknown; gameplay does not drive fingers.
+
+## 8. Tool and data index for this work
+
+| Tool / file | Purpose |
+|---|---|
+| tools/skater_roster.py | pro roster text for the picker (private/menu/skater-roster.txt) |
+| tools/convert_pros.py / tools/cas/convert_fingers.py | pro bundles without / with finger joints |
+| tools/cas/pack_createskater.py | character-creator set -> private/cas/CreateSkater.skate |
+| tools/cas/bake_cas_pose.py, bake_hand_poses.py | CAS_STAND pose / hand pose library |
+| tools/livingworld/extract_regions.py | district population layers |
+| SKATE3_SCENE_CAM / SKATE3_SCENE_BOARD / SKATE3_CAS_POSE / SKATE3_SCENE_INPUT | picker-scene tuning and test hooks (main.cpp) |
