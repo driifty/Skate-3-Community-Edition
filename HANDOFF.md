@@ -24,9 +24,14 @@ pairs counted separately) and scripts `offboard_walk_remount`,
 CMakeLists edits are in `==== offboard ====` blocks; DeckLab / SkaterAssembly
 gained volume flags, hook linear disable, hand drives and per-part pair groups.
 `--host-offboard` keeps the old behaviour; the 21 older scripts keep their logs.
-README "Off-board" (170 REF / 10 HOST). Not run yet: BipedAir 501, LandingOnDeck
-503 and the hippy jump (ported and tested in `offboard_air.hpp`, not wired) and
-the off-board runouts.
+README "Off-board" (170 REF / 10 HOST). Milestone 3 (same branch): BipedAir 501
+(jumping on foot from the Ground launch through the one persistent AirSelector,
+consumed at the top of each fixed step; the air mount 501 -> 200), LandingOnDeck
+503 and the hippy jump from riding (A + X: 100 -> 503 -> 100 on the landing
+manager's trajectory), State63; scripts `offboard_jump`, `offboard_air_mount`,
+`hippy_jump`. An off-board Enter now restores the pre-ProcessInput roots before
+SetPhysicsState (no script changed). Reference behaviour: a 201 -> 501 kickout's
+Enter launch is clobbered by the same tick's requery (README "Off-board").
 
 2026-10-28 (Claude subagent, branch `wipeout-port` from 1415864, worktree
 `../cpp-wt-wipeout`; fast-forwarded into main, the worktree's junctions are

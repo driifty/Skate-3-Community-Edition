@@ -1,0 +1,12 @@
+# Deck viewer scripted input (HOST automation, see script_input.hpp). Run after
+# --advance-ticks 60 (the skater has settled on the board at rest).
+# Push, then charge a hippy jump (A + X held, released after 25 ticks: the stock
+# graph's HippyJumpAntic -> HippyJumping -> LandingOnDeck 503), the board rolls
+# on under the rider, who lands back on it (OffBoard 315 near deck -> 100).
+# Then a second hippy jump from the roll.
+0    hold A 40        # push
+100  hold A 25        # A + X: hippy charge
+100  hold X 25
+260  hold A 25        # again, from the roll
+260  hold X 25
+420  end

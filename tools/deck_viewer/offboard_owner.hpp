@@ -387,6 +387,11 @@ struct Processed {
     graph_skater::OffboardAttributes attributes{}; // this tick's off-board attribute subset (fields 2864.. / extra 2680..)
     Vector skeleton_motion_velocity{};     // animated_skeleton.motion.velocity_world (82BD8B70 process_trajectory)
     Vector animation_com_10960{};          // animated record centre of mass (animation space)
+    // ---- read by BipedAir 501 / LandingOnDeck 503 (milestone 3)
+    Frame toolkit_deck_64 = ob::IDENTITY;  // BoardToolkit deck (PrepareBoardToolkit at ProcessInput: the deck part, lanes w = 0)
+    std::uint32_t wheel_count_2556{};      // Collision wheel_count_0
+    float jump_strength{};                 // animation_input.extra.jump_strength
+    ob::air_launch::DepartureGeometry grind_1120{}; // Processed1120 / 1136 (GrindManager investigation; zero without the grind owner)
 };
 
 // The SkateboardController's live board materials (physics settings wheel / truck / deck slots).
@@ -430,6 +435,14 @@ struct Owner {
     bool own_partial_ragdoll{}, own_board_wiping_out{};
     std::uint32_t alignment_flags_872{};                  // 0x0400_0000 release bit of publish when no BoardGround owner exists
     std::uint64_t enters{}, ground_updates{}, holds{}, let_gos{};
+    // ---- the off-board air owners (SkaterRuntime offboard_air_selector, biped_air, landing_deck, landing_on_deck)
+    ob::air_selector_game::AirSelector selector{ob::air_selector_game::Settings{}}; // the ONE persistent selector (Ground launch and 501)
+    ob::biped_air_game::BipedAir biped_air;               // State 501
+    ob::landing_deck_game::Owner landing;                 // LandingOnDeckManager 68 (shared by 501 and 503)
+    ob::landing_on_deck::Runtime landing_runtime;         // State 503
+    ob::Vector3 gravity{};                                // simulation gravity acceleration
+    rf::wipeout::Requests host_requests;                  // HOST (--host-wipeout): the requests nobody reads
+    std::uint64_t ground_launches{}, air_enters{}, air_updates{}, landing_enters{}, landing_updates{};
 
     Owner(ob::settings::Settings s, ob::ground_lifecycle::CollisionSettings c, ob::ground_geometry::State g, ob::board_manager::Owner p,
           ob::board_manager::runtime::LiveState l)
@@ -459,6 +472,11 @@ inline std::unique_ptr<Owner> load(const anim::StockCollections& data, const ani
     owner->deck_material = owner->authored_deck_material = view.deck_material;
     owner->world = std::make_unique<ob::board_world::BoardWorld>(ob::board_world::retail_collision_world(asset));
     owner->grab_registry = ob::grab_scene_game::Registry::create({}, {}, {});
+    owner->selector = ob::air_selector_game::AirSelector(ob::air_selector_game::Settings::load(data));
+    owner->biped_air = ob::biped_air_game::BipedAir::load(data);
+    owner->landing = ob::landing_deck_game::Owner::load(data);
+    owner->landing_runtime = ob::landing_on_deck::Runtime::load(data);
+    owner->gravity = {rf::bits(profile.simulation[36]), rf::bits(profile.simulation[37]), rf::bits(profile.simulation[38])};
     return owner;
 }
 
@@ -496,6 +514,13 @@ inline void request_collision(Owner& o, Context& c, std::uint32_t requested) {
 }
 inline Frame frame_of(const research::PoseWords& w) { return wipeout_owner::frame_of(w); }
 
+// PrepareBoardToolkit 82C01440..60: the toolkit deck = the unmodified deck part transform (lanes w = 0).
+inline Frame toolkit_deck(research::DeckLab& lab) {
+    const auto deck = board_pose::body_matrix(lab.board_body(6));
+    Frame m{deck[0], deck[1], deck[2], deck[3]};
+    for (auto& column : m) column[3] = 0.f;
+    return m;
+}
 // board_manager/runtime.rs observe as its pure inputs.
 inline ob::board_manager::runtime::ObserveInput observe_input(Owner& o, Context& c) {
     auto& lab = *c.lab;
@@ -616,6 +641,94 @@ inline ob::ground_query::QueryContext query_context(const Processed& p) {
     return {p.actor_query_2948, static_cast<std::int32_t>(p.actor_query_2952)};
 }
 
+// ---- shared input extraction of the off-board air owners (biped_air/input.rs, biped_ground/services.rs,
+// offboard/landing_deck/input.rs, air_feet.rs input)
+// biped_air/input.rs context: processed actor query 2948 / 2952, 544, 192[2].
+inline ob::air_selector::Context air_context(const Processed& p) {
+    return ob::biped_air_game::context(p.actor_query_2948, p.actor_query_2952, p.up_544, p.effective_192[2]);
+}
+// BoardToolkit effective[2] (82C01BF8): the deck forward, negated while the board is flipped (2468 bit 20).
+inline Vector effective_forward(const Processed& p) {
+    Vector z = p.toolkit_deck_64[2];
+    if ((p.flags_2468 & 0x0010'0000u) != 0)
+        for (float& v : z) v = -v;
+    return z;
+}
+// The feet sources: processed line tests 960 / 1008, the CURRENT (pre-skeleton) roots, the animation
+// record's local feet 15 / 16 / 19 / 20, 592 / 608, flags and state 2508.
+inline ob::air_feet::Sources feet_sources(const Context& c) {
+    const auto& p = c.p;
+    ob::air_feet::Sources src;
+    for (std::size_t i = 0; i < 2; ++i) src.lines[i] = {p.lines[i].position, p.lines[i].normal, p.lines[i].surface, p.lines[i].valid};
+    src.root = c.roots->animation_to_world;
+    src.inverse_root = c.roots->world_to_animation;
+    const std::array<std::size_t, 4> parts{15, 16, 19, 20};
+    for (std::size_t i = 0; i < 4; ++i) src.pose_15_16_19_20[i] = frame_of((*c.parts)[parts[i]]);
+    src.position_592 = p.position_592;
+    src.velocity_608 = p.velocity_608;
+    src.flags_2476 = p.flags_2476;
+    src.flags_2480 = p.flags_2480;
+    src.flags_2484 = p.flags_2484;
+    src.state_2508 = p.state_2508;
+    return src;
+}
+// The Biped launch snapshot (services.rs launch_input / biped_air/input.rs launch_packet). Ground has no
+// departure geometry; BipedAir always passes Processed1120 / 1136.
+inline ob::air_launch::Processed launch_processed(const Processed& p, std::optional<ob::air_launch::DepartureGeometry> departure) {
+    ob::air_launch::Processed lp;
+    lp.board_position_112 = p.toolkit_deck_64[3];
+    lp.forward_224 = p.effective_192[2];
+    lp.up_544 = p.up_544;
+    lp.position_592 = p.position_592;
+    lp.velocity_608 = p.velocity_608;
+    lp.velocity_912 = p.velocity_912;
+    lp.departure_geometry = departure;
+    lp.flags_2472 = p.flags_2472;
+    lp.flags_2476 = p.flags_2476;
+    lp.flags_2480 = p.flags_2480;
+    lp.previous_state_2504 = p.state_2504;
+    lp.current_state_2508 = p.state_2508;
+    lp.current_category_2512 = p.category_2512;
+    lp.previous_category_2516 = p.category_2516;
+    lp.raw_x_2692 = p.attributes.biped_world_x_2692;
+    lp.raw_z_2688 = p.attributes.biped_world_z_2688;
+    return lp;
+}
+// biped_air/input.rs height: world bones 15 / 19 of the animation record through the current root,
+// bone 1 of the mapped drive frames 12624 (82BE3170, NOT the record 6480).
+inline ob::biped_air::recovered::height::HeightInput height_input(const Owner& o, const Context& c) {
+    const Frame& root = c.roots->animation_to_world;
+    return {rf::compose_affine(root, frame_of((*c.parts)[15]))[3], rf::compose_affine(root, frame_of((*c.parts)[19]))[3],
+            rf::compose_affine(root, o.drive_frames[1])[3], c.p.up_544, c.p.velocity_608};
+}
+// offboard/landing_deck/input.rs: the completed toolkit deck[1] / deck[3], 400, 544, 2480, 2540, 2556,
+// 592 / 608, the query filter 2952, 2488 and 928.y.
+inline ob::landing_deck_game::Sources landing_sources(const Processed& p) {
+    ob::landing_deck_game::Sources s;
+    s.processed.board_up_80 = p.toolkit_deck_64[1];
+    s.processed.board_position_112 = p.toolkit_deck_64[3];
+    s.processed.board_velocity_400 = p.direction_400;
+    s.processed.up_544 = p.up_544;
+    s.processed.support_1776 = 0;  // HOST: external physics 1616 flags (no external-path owner; value-initialized 0)
+    s.processed.flags_2480 = p.flags_2480;
+    s.processed.mode_2540 = 1;     // select_surface_mode of physics_surfaces smooth (1..5 only; the 6 / 9 / 12 landing gate cannot fire)
+    s.processed.wheel_contacts_2556 = p.wheel_count_2556;
+    s.position_592 = p.position_592;
+    s.velocity_608 = p.velocity_608;
+    s.actor_query_2952 = p.actor_query_2952;
+    s.flags_2488 = p.flags_2488;
+    s.vector_928_y = 0.f;          // Processed928 = Player1280 queued vector: the reference only ever resets it (publication.rs 82DB4xxx)
+    return s;
+}
+inline rf::wipeout::Requests& requests_of(Owner& o, Context& c) { return c.wipeout ? c.wipeout->requests : o.host_requests; }
+// GeneralUpdate's root derivative 82BDCA50..CAB8 (Skeleton16352 / 16336).
+inline void root_derivative(Owner& o, const Frame& root, float dt) {
+    float inverse = ob::reciprocal_estimate(dt);
+    for (int i = 0; i < 2; ++i) inverse = std::fma(inverse, std::fma(-inverse, dt, 1.f), inverse);
+    for (std::size_t i = 0; i < 4; ++i) o.root_velocity[i] = (root[3][i] - o.previous_root_position[i]) * inverse;
+    o.previous_root_position = root[3];
+}
+
 // offboard skeleton_ground/frames.rs prepare_pose after its skate root (82BDE310 with the OLD root,
 // then prepare: the world frame mirrored under 2476 bit 2, reset_initial_alignment, the retained board
 // 16016 = the mapped drive frame 0 unless 2484 bit 0, 2468 |= 0x80000, target = world x retained).
@@ -643,7 +756,7 @@ struct GroundUpdate {
     Frame target = ob::IDENTITY;                   // board_frames.animation_target
     std::optional<Frame> applied_board;            // skeleton_air apply_board (2480 bit 15 / 2484 bit 0): the effective hook target
     graph_skater::BipedReckoningCall reckoning;    // 82D8E3E0 for the next graph tick
-    std::optional<ob::air_launch::Packet> launch;  // 82D32338's packet (BipedAir: not run, HOST)
+    std::optional<ob::air_launch::Packet> launch;  // 82D32338's packet (submitted to the AirSelector)
 };
 
 // biped_ground.rs update (Ground 82D31xxx .. Sync 82D32164) through the skeleton's frame
@@ -694,22 +807,7 @@ GroundUpdate update_ground(Owner& o, Context& c, std::uint32_t& flags_2468, Appl
     // solid_contacts::constrain_ground: single player has no solid proxies (no-op).
     ++o.ground_updates;
     // ---- 82D31CE8..D04 Ground FeetIK (the line tests, the OLD root, the animation record feet)
-    {
-        ob::air_feet::Sources src;
-        for (std::size_t i = 0; i < 2; ++i)
-            src.lines[i] = {p.lines[i].position, p.lines[i].normal, p.lines[i].surface, p.lines[i].valid};
-        src.root = c.roots->animation_to_world;
-        src.inverse_root = c.roots->world_to_animation;
-        const std::array<std::size_t, 4> parts{15, 16, 19, 20};
-        for (std::size_t i = 0; i < 4; ++i) src.pose_15_16_19_20[i] = frame_of((*c.parts)[parts[i]]);
-        src.position_592 = p.position_592;
-        src.velocity_608 = p.velocity_608;
-        src.flags_2476 = p.flags_2476;
-        src.flags_2480 = p.flags_2480;
-        src.flags_2484 = p.flags_2484;
-        src.state_2508 = p.state_2508;
-        ob::ground_feet::update(o.feet, ob::ground_feet::feet_input(src), c.foot_ik->state);
-    }
+    ob::ground_feet::update(o.feet, ob::ground_feet::feet_input(feet_sources(c)), c.foot_ik->state);
     // 82D31D14: the board steering owner with zero input (graph skater's non-ground truck update).
     // ---- 82D31D1C..DB0 ground_board::update_possession
     {
@@ -719,31 +817,19 @@ GroundUpdate update_ground(Owner& o, Context& c, std::uint32_t& flags_2468, Appl
                                                 [&] { return ob::board_manager::runtime::observe(observe_input(o, c)); }, e))
             publish_board(o, *c.lab);
     }
-    // ---- 82D32338 launch (the packet goes to the persistent off-board AirSelector: BipedAir is not
-    // run by the viewer, so the packet is only reported; HOST)
+    // ---- 82D32338 launch: the packet goes to the ONE persistent off-board AirSelector (82D6CA58), whose
+    // results BipedAir consumes (consume_selector 82DB3C78 at the next fixed step)
     {
         ob::ground_air::LaunchInput li;
-        auto& lp = li.processed;
-        const auto deck = board_pose::body_matrix(c.lab->board_body(6));
-        lp.board_position_112 = {deck[3][0], deck[3][1], deck[3][2], 0.f};
-        lp.forward_224 = p.effective_192[2];
-        lp.up_544 = p.up_544;
-        lp.position_592 = p.position_592;
-        lp.velocity_608 = p.velocity_608;
-        lp.velocity_912 = p.velocity_912;
-        lp.flags_2472 = p.flags_2472;
-        lp.flags_2476 = p.flags_2476;
-        lp.flags_2480 = p.flags_2480;
-        lp.previous_state_2504 = p.state_2504;
-        lp.current_state_2508 = p.state_2508;
-        lp.current_category_2512 = p.category_2512;
-        lp.previous_category_2516 = p.category_2516;
-        lp.raw_x_2692 = a.biped_world_x_2692;
-        lp.raw_z_2688 = a.biped_world_z_2688;
+        li.processed = launch_processed(p, std::nullopt);
         li.elapsed_2664 = p.state_timer_2664;
         li.skeleton_point_10960 = p.animation_com_10960;
         out.launch = ob::ground_air::prepare_air(o.ground, o.result, o.contact, o.controller.state,
                                                  o.settings.controller.movement_velocity.turn_vs_speed, o.settings.air_launch, li);
+        if (out.launch) {
+            ob::ground_air::submit_air(o.selector, *o.world, *out.launch, o.gravity, air_context(p));
+            ++o.ground_launches;
+        }
     }
     o.ground.flags_144_to_150[0] = false;
     // ---- Sync 82D31E64..82D32070
@@ -756,13 +842,7 @@ GroundUpdate update_ground(Owner& o, Context& c, std::uint32_t& flags_2468, Appl
     const Frame world = roots.animation_to_world;
     o.animation_target = out.target;
     if ((p.flags_2480 & 0x8000u) != 0 || (p.flags_2484 & 1u) != 0) out.applied_board = apply_board(out.target);
-    // GeneralUpdate's root derivative (82BDCA50..CAB8).
-    {
-        float inverse = ob::reciprocal_estimate(p.timestep_2604);
-        for (int i = 0; i < 2; ++i) inverse = std::fma(inverse, std::fma(-inverse, p.timestep_2604, 1.f), inverse);
-        for (std::size_t i = 0; i < 4; ++i) o.root_velocity[i] = (roots.animation_to_world[3][i] - o.previous_root_position[i]) * inverse;
-        o.previous_root_position = roots.animation_to_world[3];
-    }
+    root_derivative(o, roots.animation_to_world, p.timestep_2604); // GeneralUpdate's root derivative (82BDCA50..CAB8)
     o.next_trajectory = ob::IDENTITY; // finish_ground 82BDF778
     // 82D8E3E0 through 82BDE2CC: up / forward of the new root, blend .5, 2468 bit 20 stance.
     out.reckoning.up = world[1];
@@ -775,14 +855,18 @@ GroundUpdate update_ground(Owner& o, Context& c, std::uint32_t& flags_2468, Appl
 // skeleton_body/target_update.rs UpdateHookPositions 82BE1618 + UpdateExtraTargets 82BE18B8 for
 // the Biped update: hips = root x animation hips, board target = the skate root (82BDEE08: the OLD
 // root x the animation record board), extra COM targets from the lift.
-inline std::array<research::PoseWords, 4> biped_targets(const Owner& o, const Frame& root, const Frame& old_root, const Frame& animation_hips,
-                                                        const Frame& animation_board) {
+// The same writes for every skeleton update with an explicit board_frames.skate_root (501: the OLD root x
+// the record board, 503: skeleton_landing_on_board::skate_root).
+inline std::array<research::PoseWords, 4> hook_targets(const Owner& o, const Frame& root, const Frame& animation_hips, const Frame& skate_root) {
     const auto words = [](const board_pose::M& m) { return wipeout_owner::words_of(Frame{m[0], m[1], m[2], m[3]}); };
     const Frame hips = rf::compose_affine(root, animation_hips);
-    const Frame skate_root = rf::compose_affine(old_root, animation_board);
     return {words(board_pose::orthonormalize_rotation({hips[0], hips[1], hips[2], hips[3]})),
             words(board_pose::orthonormalize_rotation({skate_root[0], skate_root[1], skate_root[2], skate_root[3]})),
             wipeout_owner::words_of(o.com_lift.lifted_com_frame), wipeout_owner::words_of(o.com_lift.com_frame)};
+}
+inline std::array<research::PoseWords, 4> biped_targets(const Owner& o, const Frame& root, const Frame& old_root, const Frame& animation_hips,
+                                                        const Frame& animation_board) {
+    return hook_targets(o, root, animation_hips, rf::compose_affine(old_root, animation_board));
 }
 // 82D32088..32164 after the skeleton: grab sync, the toolkit and Ground geometry submissions
 // (visible at the next consume).
@@ -817,6 +901,210 @@ inline void update_possession(Owner& o, Context& c) {
     publish_board(o, *c.lab);
     if (o.fields.state_448 == 1 && before != 1) ++o.holds;
     if (o.fields.state_448 != 1 && before == 1) ++o.let_gos;
+}
+
+// ============================================================ BipedAir 501 (skate-game physics/biped_air.rs)
+// 82DB3C78 at the early fixed step, before this tick's queries / ProcessInput / selection, with the
+// RETAINED processed input of the preceding tick.
+inline void consume_selector(Owner& o, const Processed& retained) {
+    ob::biped_air_game::consume_selector(o.selector, *o.world, air_context(retained));
+}
+// biped_air.rs enter 82D2E5C0: Air reset, landing manager reset, begin_enter_after_reset, air feet
+// ConsiderReset, the skeleton request 4, the launch only while the selector is not preinitialized (8494),
+// the common Biped placement 82D7B7A0 and finish_enter. The request runs before the slice's enter: it
+// only selects the skeleton collision policy, which no other enter step reads.
+inline void enter_air(Owner& o, Context& c) {
+    const auto& p = c.p;
+    ob::biped_air::recovered::EnterInput entry;
+    entry.animation_frame = ob::biped_air_game::effective_frame(c.roots->animation_to_world, p.flags_2476); // 82BE3650
+    entry.body_position_15872 = o.com_lift.com_frame[3];
+    entry.body_position_15936 = o.com_lift.lifted_com_frame[3];
+    entry.position_592 = p.position_592;
+    entry.up_544 = p.up_544;
+    entry.flags_2484 = p.flags_2484;
+    ob::biped_air_game::EnterSources src;
+    src.entry = entry;
+    src.state_2504 = p.state_2504;
+    src.state_2508 = p.state_2508;
+    src.launch = launch_processed(p, p.grind_1120);
+    src.gravity = o.gravity;
+    src.context = air_context(p);
+    src.velocity_608 = p.velocity_608;
+    src.previous_frame_192 = p.effective_192;
+    request_collision(o, c, 4);
+    ob::biped_air_game::enter(o.biped_air, o.landing, o.feet, c.foot_ik->state, o.selector, *o.world, o.controller.state,
+                              o.settings.controller.movement_velocity.turn_vs_speed, o.settings.air_launch, src);
+    ++o.air_enters;
+}
+inline void exit_air(Owner& o) { ob::biped_air_game::exit(o.biped_air, o.selector); }
+
+// What a 501 / 503 skeleton update hands back to main.cpp (it then runs GeneralUpdate's IK / drives /
+// targets, the finish and the reckoning call).
+struct AirUpdate {
+    Frame target = ob::IDENTITY;                // board_frames.animation_target
+    Frame skate_root = ob::IDENTITY;            // board_frames.skate_root
+    std::optional<Frame> applied_board;         // skeleton_air apply_board (2480 bit 15): the effective hook target
+    graph_skater::BipedReckoningCall reckoning; // 82D8E3E0 for the next graph tick
+    // LandingOnDeck only: the manager update and the advance inputs advance_finish reads.
+    ob::landing_deck::UpdateOutput landing{};
+    ob::landing_on_deck::AdvanceSources advance{};
+};
+inline graph_skater::BipedReckoningCall reckoning_call(const Frame& root, const Processed& p, std::uint32_t flags_2468) {
+    graph_skater::BipedReckoningCall r;
+    r.up = root[1];
+    r.forward = p.toolkit_deck_64[2]; // the actual processed board forward 96 (toolkit deck[2]), NOT 224
+    r.blend = 0.5f;
+    r.reverse_stance = (flags_2468 & 0x0010'0000u) != 0;
+    r.physical_body_spin = p.physical_body_spin_2812;
+    return r;
+}
+// biped_air/update.rs 82D2EF38 up to and including the numerical skeleton 82BDDD70 (offboard/skeleton_air.rs):
+// request 7 / 4, update_begin (frame, air feet, animation adjustment, sample, orientation, collision
+// response / restart, height, requery), then the skate root and COM lift on the OLD root (body target 416,
+// lift 436), the new root, the held-board target and apply_board while 2480 bit 15. HOST: the board
+// steering update 82C040F0(0) (the graph skater's non-ground truck update, as in 500).
+template <class ApplyBoard>
+AirUpdate update_air(Owner& o, Context& c, std::uint32_t& flags_2468, ApplyBoard&& apply_board) {
+    const auto& p = c.p;
+    const auto& a = p.attributes;
+    request_collision(o, c, (p.flags_2484 & 2u) != 0 ? 7u : 4u);
+    ob::biped_air_game::UpdateSources src;
+    src.flags_2472 = p.flags_2472;
+    src.flags_2476 = p.flags_2476;
+    src.flags_2488 = p.flags_2488;
+    src.animation_end_com = a.animation_end_com_2880;
+    src.biped_start_angle = a.biped_start_angle_2936;
+    src.up_544 = p.up_544;
+    src.position_592 = p.position_592;
+    if (c.wipeout) src.collision_extra_errors = c.wipeout->collision_extra_errors; // Skeleton16288 / 16304 (HOST 0 with --host-wipeout)
+    src.context = air_context(p);
+    src.launch = launch_processed(p, p.grind_1120);
+    src.height = height_input(o, c);
+    src.effective_frame = ob::biped_air_game::effective_frame(c.roots->animation_to_world, p.flags_2476);
+    src.gravity = o.gravity;
+    src.board_deck = p.toolkit_deck_64;
+    src.feet = feet_sources(c);
+    const auto skeleton = ob::biped_air_game::update_begin(o.biped_air, o.selector, o.feet, c.foot_ik->state, *o.world, o.controller.state,
+                                                           o.settings.controller.movement_velocity.turn_vs_speed, o.settings.air_launch,
+                                                           requests_of(o, c), src);
+    auto& roots = *c.roots;
+    AirUpdate out;
+    o.com_lift.update(roots.animation_to_world, skeleton.body_target_416, skeleton.lift_436); // 82BDE310 on the OLD root
+    const auto placement = ob::biped_air_game::skeleton_air_prepare(roots, skeleton, frame_of((*c.parts)[0]), p.animation_com_10960,
+                                                                    o.drive_frames[0], p.flags_2476, flags_2468);
+    out.skate_root = placement.skate_root;
+    out.target = placement.target;
+    o.animation_target = placement.target;
+    if ((p.flags_2480 & 0x8000u) != 0) out.applied_board = apply_board(placement.target);
+    root_derivative(o, roots.animation_to_world, p.timestep_2604);
+    out.reckoning = reckoning_call(roots.animation_to_world, p, flags_2468);
+    o.next_trajectory = ob::IDENTITY; // finish_ground 82BDF778
+    ++o.air_updates;
+    return out;
+}
+// After GeneralUpdate: cadence (the SAME Biped cadence), landing assistance 82D78D30, the landing latch.
+inline void finish_air(Owner& o, Context& c) {
+    const auto& p = c.p;
+    ob::biped_air_game::update_finish(o.biped_air, o.controller.state, o.landing, ob::contact_toolkit::StaticScene(*o.world), landing_sources(p),
+                                      p.attributes.cadence_end_percent_2900, p.state_timer_2664);
+}
+// post.rs 82D2FFF8 after the physical skeleton feedback: the landing manager sync, then the Air checks.
+// HOST (--host-wipeout): no observation frame / mode; only the manager is synchronized.
+inline void post_air(Owner& o, Context& c, const rf::wipeout::Frame* frame, const rf::wipeout::Mode* mode) {
+    const auto& p = c.p;
+    if (!frame || !mode || !c.wipeout) {
+        o.landing.post_physics(landing_sources(p));
+        return;
+    }
+    const ob::biped_air::recovered::post::PostInput in{p.flags_2484, p.state_timer_2664, p.effective_192[2], p.effective_192[0],
+                                                       p.attributes.look_y_2708, p.attributes.look_x_2704};
+    ob::biped_air_game::post(o.biped_air, o.landing, landing_sources(p), in, *frame, *mode, o.root_velocity, c.wipeout->requests);
+}
+
+// ============================================================ LandingOnDeck 503 (skate-game physics/landing_on_deck.rs)
+// enter 82D4D418: skeleton request 6, the landing state on the SAME manager, clear IK, the board effects
+// (disable animation, standard board, volumes). Returns the hippy wobble to trigger.
+inline std::optional<ob::landing_on_deck::Wobble> enter_landing(Owner& o, Context& c) {
+    const auto& p = c.p;
+    request_collision(o, c, 6);
+    ob::landing_on_deck::EnterSources src;
+    src.category_2516 = p.category_2516;
+    src.flags_2468 = p.flags_2468;
+    src.flags_2476 = p.flags_2476;
+    src.flags_2480 = p.flags_2480;
+    src.jump_strength = p.jump_strength;
+    src.board_deck = p.toolkit_deck_64;
+    src.position_592 = p.position_592;
+    src.velocity_608 = p.velocity_608;
+    src.board_velocity_400 = p.direction_400;
+    src.up_544 = p.up_544;
+    src.hips = rf::compose_affine(c.roots->animation_to_world, frame_of((*c.parts)[23]));
+    src.animation_right_192 = p.effective_192[0];
+    const auto wobble = ob::landing_on_deck::enter(o.landing_runtime, o.landing.manager, c.foot_ik->state, src);
+    LabBoard board{*c.lab};
+    auto e = effects(o, c, board);
+    e.disable_animation();
+    e.standard_board();
+    publish_board(o, *c.lab);
+    ++o.landing_enters;
+    return wobble;
+}
+inline void exit_landing(Owner& o) { ob::landing_on_deck::exit(o.landing); }
+// advance 82D4D838.. through the numerical skeleton 82BDE428 (landing_on_deck/skeleton.rs): the manager
+// update and align, then the skate root and COM lift (physical COM, 0) on the OLD root, the trajectory
+// reset, the new root from the manager position and the applied spin, the target from drive frame 0, and
+// apply_board while 2480 bit 15. HOST: the AirDismounting revert (packet 10932 bit 28 / revert frames: the
+// viewer's graph host has no AirDismounting operation, so the bit never rises; none passed); AnimOut 10880
+// (Processed880.y, the skate-root ground clamp under 2480 bit 0) is only reset by the reference (0).
+template <class ApplyBoard>
+AirUpdate update_landing(Owner& o, Context& c, std::uint32_t& flags_2468, ApplyBoard&& apply_board) {
+    const auto& p = c.p;
+    AirUpdate out;
+    auto& s = out.advance;
+    s.landing = landing_sources(p);
+    s.toolkit_effective_forward = effective_forward(p);
+    s.animation_forward_224 = p.effective_192[2];
+    s.state_timer_2664 = p.state_timer_2664;
+    s.physical_body_spin = p.physical_body_spin_2812;
+    s.flags_2468 = flags_2468; // the tick-start copy (advance's `let p = processed`)
+    s.flags_2476 = p.flags_2476;
+    s.flags_2484 = p.flags_2484;
+    out.landing = ob::landing_on_deck::advance_begin(o.landing_runtime, o.landing, ob::contact_toolkit::StaticScene(*o.world), s);
+    auto& roots = *c.roots;
+    const Vector physical_com = wipeout_owner::vec_of(c.actor->com.centre_of_mass); // Skeleton record / board_frames COM 16144
+    o.com_lift.update(roots.animation_to_world, physical_com, 0.f);                // update_com_lift(OLD root, centre_of_mass, 0)
+    o.next_trajectory = ob::IDENTITY;                                               // motion.trajectory = IDENTITY
+    const auto placement = ob::landing_on_deck::skeleton_prepare(o.landing_runtime, roots, out.landing.position, physical_com, p.animation_com_10960,
+                                                                 p.flags_2476, p.flags_2480, 0.f, std::nullopt, o.drive_frames[0], flags_2468);
+    out.skate_root = placement.skate_root;
+    out.target = placement.target;
+    o.animation_target = placement.target;
+    if ((p.flags_2480 & 0x8000u) != 0) out.applied_board = apply_board(placement.target);
+    root_derivative(o, roots.animation_to_world, p.timestep_2604);
+    out.reckoning = reckoning_call(roots.animation_to_world, p, flags_2468);
+    o.next_trajectory = ob::IDENTITY; // finish_ground 82BDF778
+    ++o.landing_updates;
+    return out;
+}
+// advance 82D4DB10..DD58 after the skeleton: spin, accurate landing time / IK offset, the feet gate,
+// finish. Returns the near-deck wobble to trigger.
+inline std::optional<ob::landing_on_deck::Wobble> finish_landing(Owner& o, Context& c, const AirUpdate& u) {
+    ob::landing_on_deck::FinishSources f;
+    f.physical_toe_y = {frame_of(c.actor->record.pose[15])[3][1], frame_of(c.actor->record.pose[19])[3][1]};
+    f.animation_to_world = c.roots->animation_to_world;
+    f.animation_com_10960 = c.p.animation_com_10960;
+    f.unadjusted_board = frame_of((*c.parts)[0]); // the mapped record board before any board offset (the viewer applies none)
+    return ob::landing_on_deck::advance_finish(o.landing_runtime, o.landing, c.foot_ik->state, u.landing, u.advance, f);
+}
+// 82D4DF08: the manager sync, rejection 24 / danger 27, then the shared air collision check 82D8FEE8.
+// HOST (--host-wipeout): only the manager is synchronized.
+inline void post_landing(Owner& o, Context& c, const rf::wipeout::Frame* frame, const rf::wipeout::Mode* mode) {
+    if (!frame || !mode || !c.wipeout) {
+        o.landing.post_physics(landing_sources(c.p));
+        return;
+    }
+    ob::landing_on_deck::post(o.landing_runtime, o.landing, landing_sources(c.p), c.wipeout->requests);
+    rf::wipeout::check_air_collision(c.wipeout->requests, c.wipeout->s.requests, *mode, *frame);
 }
 
 // The completed tick's off-board PhysOut (player_state/publication.rs: board_manager::runtime::publish,
@@ -883,6 +1171,34 @@ inline graph_skater::OffboardPublication publish(Owner& o, Context& c, rf::Physi
         out.scalar_32 = f.offboard_scalar_32;
         out.flag_328 = f.offboard_flag_328;
         out.state_86 = f.physics_flag_86;
+    }
+    // BipedAir Fill 82D30300 (+ the feet 82D785F8 and landing manager 82D79420 publications) / LandingOnDeck
+    // Fill 82D4DFC8: only the fields each Fill writes (the rest keep the ProcessOutput reset, all zero for
+    // OffBoard). The vectors 144..240 / scalars 148..156, the feet bytes 306 / 307, the Ground 312 / 322 /
+    // 323 and the collision 48 / 3482 writes are computed but read by no viewer consumer.
+    if (state == rf::PhysicalStateId::BipedAir || state == rf::PhysicalStateId::LandingOnDeck) {
+        ob::OffBoardFields f{};
+        ob::GroundFields ground{};
+        ob::RawVector collision_48{};
+        std::uint8_t collision_3482{};
+        const auto vec = [](const ob::RawVector& w) { return std::array<float, 4>{ob::from_bits(w[0]), ob::from_bits(w[1]), ob::from_bits(w[2]), ob::from_bits(w[3])}; };
+        if (state == rf::PhysicalStateId::BipedAir) {
+            ob::biped_air_game::fill(o.biped_air, o.feet, o.landing, f, collision_48, collision_3482);
+            out.vector_64 = vec(f.vector_64); // overwrites the common 82DB7218 velocity with the sampled trajectory velocity
+            out.vector_96 = vec(f.vector_96);
+            out.flag_320 = f.flag_320 != 0;
+            out.flag_328 = f.flag_328 != 0;
+        } else {
+            ob::landing_on_deck::fill(o.landing_runtime, o.landing, f, ground, collision_48, collision_3482);
+            out.flag_315 = f.flag_315 != 0;
+            out.flag_318 = f.flag_318 != 0;
+        }
+        out.scalar_32 = f.scalar_32;
+        out.scalar_92 = f.scalar_92;
+        out.vector_192 = vec(f.vector_192);
+        out.trajectory_valid_331 = f.trajectory_valid_331 != 0;
+        out.flag_316 = f.flag_316 != 0;
+        out.hippy_hurdling_317 = f.hippy_hurdling_317 != 0;
     }
     // Common ProcessOutput 82DB76E0..76F4 / state flags.
     out.flag_308 = (c.p.flags_2480 & (1u << 19)) != 0;

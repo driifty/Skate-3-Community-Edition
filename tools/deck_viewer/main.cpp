@@ -749,11 +749,12 @@ int main(int argc, char** argv) {
         const auto is_grind_state=[](PS s){return rf::is_grind_state(s)||s==PS::Nonspecific;};
         const auto supported=[&](PS s){return s==PS::PhysicsGround||s==PS::GroundAnimation||s==PS::PhysicsAir||s==PS::KnownAir||(grind&&is_grind_state(s))
                                                  ||(wipeout&&(s==PS::WipeoutGround||s==PS::Teleporting))
-                                                 ||(offboard&&(s==PS::BipedGround||s==PS::OffBoardPushing));}; // ==== wipeout ==== ==== offboard ====
+                                                 ||(offboard&&rf::state_category(s)==500u);}; // ==== wipeout ==== ==== offboard ==== 500..503
         const auto is_biped=[](PS s){return s==PS::BipedGround||s==PS::OffBoardPushing;}; // ==== offboard ====
+        const auto is_offboard=[](PS s){return rf::state_category(s)==500u;}; // ==== offboard ==== 500..503: the state's skeleton update places the roots
         // ==== wipeout ==== Teleporting 702 holds the wipeout phase (its Update 82D431F0 runs no reckoning or skeleton update).
         const auto phase_of=[&](PS s){return s==PS::PhysicsGround?Air::ground:s==PS::GroundAnimation?Air::takeoff:is_grind_state(s)?Air::grind
-                                             :s==PS::WipeoutGround||s==PS::Teleporting?Air::wipeout:is_biped(s)?Air::biped:Air::air;}; // ==== offboard: biped ====
+                                             :s==PS::WipeoutGround||s==PS::Teleporting?Air::wipeout:is_offboard(s)?Air::biped:Air::air;}; // ==== offboard: biped (500..503: 82D8E3E0) ====
         const auto is_air=[](PS s){return rf::state_category(s)==200u;};
         const auto deck_v4=[&](unsigned w){const auto& d=lab.body();return rf::V4{f(d[w]),f(d[w+1]),f(d[w+2]),0.f};};
         // Processed592 / 608: the physical skater's published COM and velocity
@@ -1133,6 +1134,8 @@ int main(int argc, char** argv) {
             if(ground_settings&&old==PS::GroundAnimation)ground_animation_exit();
             if(wipeout&&old==PS::WipeoutGround)wpo::exit(*wipeout,lab); // ==== wipeout ==== Exit 82D3B990
             if(offboard&&is_biped(old))obo::exit_ground(*offboard); // ==== offboard ==== BipedGround Exit 82D30CC0
+            if(offboard&&old==PS::BipedAir)obo::exit_air(*offboard);      // ==== offboard ==== BipedAir Exit 82D2EF20
+            if(offboard&&old==PS::LandingOnDeck)obo::exit_landing(*offboard); // ==== offboard ==== LandingOnDeck Exit 82D4D830
             // ==== offboard: the Processed state fields SetPhysicsState published before Exit / Enter ====
             if(offboard){offboard_p.state_2504=state_2504;offboard_p.state_2508=rf::state_value(requested);
                 offboard_p.category_2512=rf::state_category(requested);offboard_p.category_2516=category_2516;offboard_p.state_timer_2664=0.f;}
@@ -1174,6 +1177,19 @@ int main(int argc, char** argv) {
                     std::cout<<"OFFBOARD tick "<<lab.ticks()<<": enter "<<rf::state_value(requested)<<" from "<<rf::state_value(old)<<" | controller 448 "<<offboard->fields.state_448
                              <<" system "<<offboard->fields.system_on_452<<" | Biped frame "<<offboard->ground.frame_80[3][0]<<','<<offboard->ground.frame_80[3][1]<<','<<offboard->ground.frame_80[3][2]
                              <<" | skeleton group "<<lab.skater()->assembly_group<<", board group "<<lab.collision_group()<<'\n';}
+                break;
+            case PS::BipedAir: // ==== offboard ==== Enter 82D2E5C0 (biped_air.rs enter)
+                if(offboard&&lab.skater()&&out){auto c=offboard_context(&out->parts);obo::enter_air(*offboard,c);
+                    std::cout<<"OFFBOARD tick "<<lab.ticks()<<": enter 501 from "<<rf::state_value(old)<<" | selector pending "<<offboard->selector.core.sampling.pending_8492
+                             <<" preinitialized "<<offboard->selector.core.sampling.preinitialized_8494<<" | controller 448 "<<offboard->fields.state_448<<'\n';}
+                break;
+            case PS::LandingOnDeck: // ==== offboard ==== Enter 82D4D418 (landing_on_deck.rs enter)
+                if(offboard&&lab.skater()&&out){auto c=offboard_context(&out->parts);
+                    if(const auto wobble=obo::enter_landing(*offboard,c)){deck_wobble.trigger(wobble->near_deck,wobble->mirrored);
+                        std::cout<<"DECK_WOBBLE hippy entry at tick "<<lab.ticks()<<(wobble->mirrored?" (reversed)":"")<<'\n';}
+                    const auto& ls=offboard->landing_runtime.state;
+                    std::cout<<"OFFBOARD tick "<<lab.ticks()<<": enter 503 from "<<rf::state_value(old)<<" | hippy "<<ls.hippy<<" | trajectory valid "
+                             <<offboard->landing.manager.trajectory_valid_164<<" | board group "<<lab.collision_group()<<'\n';}
                 break;
 #endif
             case PS::KnownAir: // Enter 82D352D0: hook angular-only, ResetBodyFlip, InitTrajectoryInfo
@@ -1244,6 +1260,7 @@ int main(int argc, char** argv) {
                 offboard->possession.reset_for_teleport(offboard->fields,obo::ob::board_manager::runtime::observe(obo::observe_input(*offboard,c)),e);
                 offboard->live.output.reset();obo::publish_board(*offboard,lab);
                 offboard->toolkit.reset_history();offboard->controller.reset();
+                offboard->selector.reset(); // input_phase.rs: the resetting input resets the off-board AirSelector
             }
 #endif
             set_state(PS::PhysicsGround,nullptr,true);
@@ -1357,7 +1374,7 @@ int main(int argc, char** argv) {
             // ==== offboard: the Biped states do not update the roots (82BDE060 places them from the controller);
             // keep the pre-update roots in case this tick's selection enters 500 ====
             offboard_restore_roots=false;
-            if(offboard&&is_biped(state)){}
+            if(offboard&&is_offboard(state)){}
             else{if(offboard){offboard_roots_before=roots;offboard_restore_roots=true;}
                 update_roots(out,state==PS::PhysicsGround);}
             // ==== end offboard ====
@@ -1428,6 +1445,9 @@ int main(int argc, char** argv) {
                 op.direction_400=deck_v4(8);op.hide_direction_464=out.wheel_normal;
                 op.physical_body_spin_2812=out.offboard.physical_body_spin_2812;op.attributes=out.offboard;
                 op.animation_com_10960={f(out.com[0]),f(out.com[1]),f(out.com[2]),0.f};
+                op.toolkit_deck_64=obo::toolkit_deck(lab);op.wheel_count_2556=static_cast<std::uint32_t>(wheel_count);
+                op.jump_strength=out.jump.jump_strength;
+                op.grind_1120={};if(grind)op.grind_1120={grind->investigation().point_1120,grind->investigation().direction_1136}; // HOST 0 without the grind owner
                 // grab manager: execute the preceding queries (frame.rs before PostInput), PostInput consumes them.
                 const obo::NoGrabWorld no_grab;
                 offboard->grab.execute_queries(obo::grab_scene(*offboard,no_grab));
@@ -1536,12 +1556,16 @@ int main(int argc, char** argv) {
                          <<" wheels "<<wheel_count<<" contact "<<(deck_contact||truck_contact)<<" timer "<<state_timer_1344<<" 2472 "<<std::hex<<flags_2472<<std::dec
                          <<" | "<<out.tree<<'\n';
                 post.state_frames_1304=100; // 82DB5FF4
+                // ==== offboard: an off-board Enter / the controller branch read the previous tick's roots (the
+                // on-board root update belongs to the current state's skeleton update, after selection) ====
+                if(offboard&&offboard_restore_roots&&is_offboard(requested)){roots=offboard_roots_before;offboard_restore_roots=false;
+                    if(graph)graph->set_skeleton_root(roots.animation_to_world);}
                 set_state(requested,&out,false);
             }
             // ==== offboard: a Biped tick runs no root update (undo this tick's ProcessInput update when 500 was
             // entered); PreState 82DB60EC consumes the grab manager's preceding validation / queries ====
             if(offboard){
-                if(offboard_restore_roots&&is_biped(state)){roots=offboard_roots_before;if(graph)graph->set_skeleton_root(roots.animation_to_world);}
+                if(offboard_restore_roots&&is_offboard(state)){roots=offboard_roots_before;offboard_restore_roots=false;if(graph)graph->set_skeleton_root(roots.animation_to_world);}
                 const obo::NoGrabWorld no_grab;offboard->grab.sync(obo::grab_scene(*offboard,no_grab),obo::query_context(offboard_p));
                 offboard_p.flags_2468=flags_2468;offboard_p.flags_2472=flags_2472;offboard_p.flags_2476=flags_2476;
                 offboard_p.flags_2480=flags_2480;offboard_p.flags_2484=flags_2484;offboard_p.flags_2488=flags_2488;
@@ -1554,7 +1578,7 @@ int main(int argc, char** argv) {
             // Animated board target (82BDDA5C) for the hook while the state animates the board.
             std::optional<AnimationPoseFrame> world_pose;
             // (The grind states drive the hook from their own orientation / pop, below.)
-            if(state!=PS::PhysicsGround&&state!=PS::KnownAir&&!is_grind_state(state)&&state!=PS::WipeoutGround&&state!=PS::Teleporting&&!is_biped(state)) // ==== wipeout: the hook is off ==== ==== offboard: possession owns it ====
+            if(state!=PS::PhysicsGround&&state!=PS::KnownAir&&!is_grind_state(state)&&state!=PS::WipeoutGround&&state!=PS::Teleporting&&!is_offboard(state)) // ==== wipeout: the hook is off ==== ==== offboard: possession / the state's skeleton owns it ====
                 world_pose=hook_from_animation(out,state==PS::GroundAnimation); // 82BDDA10: GroundAnimation fast, PhysicsAir slow
             if(state==PS::KnownAir){ // 82D35C58: InitTrajectoryInfo on a changed selection, trajectory follow, time in state
                 const ka::ReckoningFields fields{{out.reckoning_up[0],out.reckoning_up[1],out.reckoning_up[2],0.f},out.reckoning_heading,
@@ -1593,10 +1617,10 @@ int main(int argc, char** argv) {
             // (prepare_ground / skeleton_air_frames update_com_lift(root, centre_of_mass, 0)); the Biped
             // update places its own skater (82BDE060). ====
 #if defined(SKATE3_HAS_SKATER_DRIVES)
-            if(offboard&&lab.skater()&&!is_biped(state)&&state!=PS::WipeoutGround&&state!=PS::Teleporting)
+            if(offboard&&lab.skater()&&!is_offboard(state)&&state!=PS::WipeoutGround&&state!=PS::Teleporting)
                 offboard->com_lift.update(roots.animation_to_world,wpo::vec_of(lab.skater()->com.centre_of_mass),0.f);
 #endif
-            if(!is_grind_state(state)&&state!=PS::WipeoutGround&&state!=PS::Teleporting&&!is_biped(state))place_skater();
+            if(!is_grind_state(state)&&state!=PS::WipeoutGround&&state!=PS::Teleporting&&!is_offboard(state))place_skater();
             // ---- The selected state's update.
             launched_442=false;
             if(grind&&is_grind_state(state)){
@@ -1725,6 +1749,45 @@ int main(int argc, char** argv) {
                                  <<(u.launch?" LAUNCH":"")<<" | "<<out.state<<'\n';}
                 }
                 break;
+            case PS::BipedAir: case PS::LandingOnDeck: // ==== offboard ==== biped_air update.rs 82D2EF38 / landing_on_deck.rs advance 82D4D838 (offboard_owner.hpp)
+                if(offboard&&lab.skater()){
+                    auto c=offboard_context(&out.parts);
+                    const bool landing=state==PS::LandingOnDeck;
+                    const auto apply=[&](const rf::Frame& target){ // skeleton_air apply_board (fast blend), as the Biped update
+                        const auto effective=blend_board(target,true);ik_physical_board=effective;
+                        BoardPose board{};for(unsigned col=0;col<4;++col)for(unsigned k=0;k<4;++k)board[col][k]=std::bit_cast<std::uint32_t>(effective[col][k]);
+                        lab.set_hook_target(animation_board_quaternion(board,reference_joint_build_candidate()),board);return effective;};
+                    const auto u=landing?obo::update_landing(*offboard,c,flags_2468,apply):obo::update_air(*offboard,c,flags_2468,apply);
+                    // GeneralUpdate 82BDCA38: IK (the air feet targets / the 503 IK branch, packet bone 0 reset by 503), the drives, the four targets.
+                    const auto drive_words=foot_ik_drive_words(landing);
+                    const std::array<PoseWords,24> drives=drive_words?*drive_words:out.parts;
+                    auto& actor=*lab.skater();
+                    const bool partial=wipeout?wipeout->partial_ragdoll:offboard->own_partial_ragdoll;
+                    const std::uint32_t weight=wipeout?std::bit_cast<std::uint32_t>(wipeout->feedback.drive_weight):0x3f800000u;
+                    actor.update_animation(drives,partial,weight);
+                    actor.set_targets(obo::hook_targets(*offboard,roots.animation_to_world,wpo::frame_of(out.parts[23]),u.skate_root));
+                    for(unsigned i=0;i<24;++i)offboard->drive_frames[i]=wpo::frame_of(drives[i]);
+                    if(wipeout)wipeout_drive_frames=offboard->drive_frames;
+                    if(landing){
+                        if(const auto wobble=obo::finish_landing(*offboard,c,u)){deck_wobble.trigger(wobble->near_deck,wobble->mirrored);
+                            std::cout<<"DECK_WOBBLE near deck at tick "<<lab.ticks()<<(wobble->mirrored?" (reversed)":"")<<'\n';}
+                    } else obo::finish_air(*offboard,c);
+                    biped_call=u.reckoning;
+                    if(graph)graph->set_skeleton_root(roots.animation_to_world);
+                    if(offboard_trace){
+                        if(landing){const auto& ls=offboard->landing_runtime.state;
+                            std::cout<<"OFFBOARD tick "<<lab.ticks()<<" state 503 pos "<<u.landing.position[0]<<','<<u.landing.position[1]<<','<<u.landing.position[2]
+                                     <<" time_to_land "<<ls.time_to_land<<" near "<<ls.near_deck<<" hippy "<<ls.hippy<<" can_land "<<u.landing.can_land
+                                     <<" valid "<<u.landing.trajectory_valid<<(u.applied_board?" apply_board":"")<<" | "<<out.state<<'\n';}
+                        else{const auto& as=offboard->biped_air.state;
+                            std::cout<<"OFFBOARD tick "<<lab.ticks()<<" state 501 pos "<<as.result.position_272[0]<<','<<as.result.position_272[1]<<','<<as.result.position_272[2]
+                                     <<" remaining "<<as.time_remaining_444<<" valid "<<as.result.valid_404<<" 448 "<<offboard->fields.state_448
+                                     <<" selector pending "<<offboard->selector.core.sampling.pending_8492<<" restart "<<offboard->selector.core.sampling.restart_allowed_8493
+                                     <<" extra "<<(wipeout?rf::length(wipeout->collision_extra_errors[0]):0.f)<<','<<(wipeout?rf::length(wipeout->collision_extra_errors[1]):0.f)
+                                     <<(u.applied_board?" apply_board":"")<<" | "<<out.state<<'\n';}
+                    }
+                }
+                break;
 #endif
 #if defined(SKATE3_HAS_SKATER_DRIVES)
             case PS::WipeoutGround: // ==== wipeout ==== Update 82D3B9C8 (wipeout_owner.hpp advance; Skeleton::UpdateWipeout places the skater)
@@ -1762,7 +1825,7 @@ int main(int argc, char** argv) {
             // hand drives for this tick's solve ====
 #if defined(SKATE3_HAS_SKATER_DRIVES)
             if(offboard&&lab.skater()){
-                if(!is_biped(state)&&state!=PS::WipeoutGround&&state!=PS::Teleporting){
+                if(!is_offboard(state)&&state!=PS::WipeoutGround&&state!=PS::Teleporting){
                     float inverse=1.f/dt;for(int k=0;k<2;++k)inverse=std::fma(inverse,std::fma(-inverse,dt,1.f),inverse);
                     for(unsigned k=0;k<4;++k)offboard->root_velocity[k]=(roots.animation_to_world[3][k]-offboard->previous_root_position[k])*inverse;
                     offboard->previous_root_position=roots.animation_to_world[3];
@@ -1914,10 +1977,15 @@ int main(int argc, char** argv) {
             // observations. HOST: no board offset / landing adjustment (82BDD630 owners not run),
             // so the record parts and targets are the unadjusted mapped ones. (Also the
             // wipeout's first-tick IK, Skeleton::UpdateWipeout 82BDFA88.)
-            const auto foot_ik_drive_words=[&]()->std::optional<std::array<PoseWords,24>>{
+            // ==== offboard: reset_trajectory_bone = the LandingOnDeck skeleton's packet bone-0 reset (82BE090C..0950:
+            // hierarchy / local bone 0 = identity before its GeneralUpdate reads the globals) ====
+            const auto foot_ik_drive_words=[&](bool reset_trajectory_bone=false)->std::optional<std::array<PoseWords,24>>{
                 std::optional<std::array<PoseWords,24>> drive_words;
 #if defined(SKATE3_HAS_SKATER_DRIVES)
                 if(foot_ik&&lab.skater()&&out.pose_globals.size()>0){
+                    std::vector<std::array<std::array<float,4>,4>> reset_globals;
+                    if(reset_trajectory_bone){reset_globals=out.pose_globals;reset_globals[0]=rf::kIdentity;} // skeleton_animation_record IDENTITY (translation w 0)
+                    const auto& globals=reset_trajectory_bone?reset_globals:out.pose_globals;
                     std::array<fik::Frame,24> parts{};
                     for(unsigned i=0;i<24;++i)for(unsigned c=0;c<4;++c)for(unsigned k=0;k<4;++k)parts[i][c][k]=f(out.parts[i][4*c+k]);
                     const auto ops=reference_skater_spawn_candidate();
@@ -1929,7 +1997,7 @@ int main(int argc, char** argv) {
                     const auto hips_part=skater_part_transform(lab.skater()->state.parts[23].local_mass_frame,lab.skater()->state.parts[23].body,ops);
                     in.hips_world_position={f(hips_part[12]),f(hips_part[13]),f(hips_part[14]),f(hips_part[15])};
                     in.current_contacts=foot_lines_processed;
-                    const auto drives=foot_ik->update(parts,out.pose_globals,foot_ik->animation_targets(out.pose_globals),roots,in);
+                    const auto drives=foot_ik->update(parts,globals,foot_ik->animation_targets(globals),roots,in);
                     std::array<PoseWords,24> w{};
                     for(unsigned i=0;i<24;++i)for(unsigned c=0;c<4;++c)for(unsigned k=0;k<4;++k)w[i][4*c+k]=std::bit_cast<std::uint32_t>(drives[i][c][k]);
                     drive_words=w;
@@ -2062,6 +2130,21 @@ int main(int argc, char** argv) {
 #endif
         const auto fixed_tick=[&]{
             capture_previous();
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+            // ==== offboard ==== 8285A0D0 -> Player slot 16 82DB3C78: the off-board AirSelector consumes its completed
+            // launch / requery with the RETAINED Processed input, before this tick's queries and ProcessInput
+            if(offboard&&lab.skater()){
+                const bool was_pending=offboard->selector.core.sampling.pending_8492&&offboard->selector.completed_launch.has_value();
+                obo::consume_selector(*offboard,offboard_p);
+                if(offboard_trace&&was_pending){const auto& core=offboard->selector.core;
+                    std::cout<<"OFFBOARD tick "<<lab.ticks()<<" selector launch consumed: kind "<<core.launch.kind_108<<" position "<<core.launch.position_32[0]<<','<<core.launch.position_32[1]<<','<<core.launch.position_32[2]
+                             <<" velocity "<<core.launch.velocity_0[0]<<','<<core.launch.velocity_0[1]<<','<<core.launch.velocity_0[2]<<" | candidates";
+                    for(std::size_t k=0;k<core.candidates.size();++k){const auto& cd=core.candidates[k];
+                        std::cout<<" ["<<k<<" start "<<cd.trajectory.position[1]<<" v "<<cd.trajectory.velocity[1]<<" hit "<<cd.valid_120<<" frame "<<cd.landing_frame_116
+                                 <<" y "<<cd.contact_position_96[1]<<" score "<<(k<core.scores.size()?core.scores[k]:0.f)<<"]";}
+                    std::cout<<" selected "<<(core.selected_index?static_cast<long>(*core.selected_index):-1L)<<'\n';}
+            }
+#endif
             lab.clear_forces(); // GeneralUpdate 82C02360: the board force queue is cleared once per frame
 #if defined(SKATE3_HAS_SKATER_DRIVES)
             // ProcessInput copies the player's published line tests (Processed960 / 1008);
@@ -2106,7 +2189,7 @@ int main(int argc, char** argv) {
                 wpo::ObservationInputs oi;
                 oi.deck=wpo::frame_of(skater_part_transform(PoseWords{0x3f800000,0,0,0,0,0x3f800000,0,0,0,0,0x3f800000,0,0,0,0,0},lab.body(),ops));
                 oi.input_board=state==PS::KnownAir&&!skater_on_deck?roots.known_air_board_target(v.animation_board):roots.animated_board_target(v.animation_board);
-                if(offboard&&is_biped(state))oi.input_board=offboard->animation_target; // ==== offboard ==== board_frames.animation_target of the Biped update
+                if(offboard&&is_offboard(state))oi.input_board=offboard->animation_target; // ==== offboard ==== board_frames.animation_target of the off-board skeleton update
                 oi.world_to_animation=roots.world_to_animation;oi.flip_active=v.flip_active;oi.flip_requested_speed=v.flip_requested_speed;oi.system_up_y=v.system_up_y;
                 oi.grind_locked_to_middle=trajectory->selector().grind_locked_to_middle();oi.grind_normal=trajectory->selector().grind_normal();
                 const auto frame=wpo::observations(o,wipeout_p,oi);
@@ -2128,6 +2211,12 @@ int main(int argc, char** argv) {
                                                                 o.collision_extra_errors[1],offboard->contact.kind_164};
                         obo::ob::ground_lifecycle::post_physics(offboard->ground,o.requests,offboard->collision_settings,pi);
                     }
+                    break;
+                case PS::BipedAir: // ==== offboard ==== biped_air post.rs 82D2FFF8 (the landing manager sync, the Air checks)
+                    if(offboard){auto c=offboard_context(nullptr);obo::post_air(*offboard,c,&frame,&mode);}
+                    break;
+                case PS::LandingOnDeck: // ==== offboard ==== landing_on_deck.rs post 82D4DF08 (sync, 24 / 27, the air collision check)
+                    if(offboard){auto c=offboard_context(nullptr);obo::post_landing(*offboard,c,&frame,&mode);}
                     break;
                 default:if(grind&&is_grind_state(state))wpo::wo::grind_post_check(o.requests,o.s.grind_post,frame);break;
                 }
@@ -2173,14 +2262,19 @@ int main(int argc, char** argv) {
                     if(w.request_teleport_69)std::cout<<"WIPEOUT tick "<<lab.ticks()<<": recovery requests the teleport (State69) after "<<o.state.time<<" s (over "<<w.over_599<<")\n";
                     wipeout_teleport_pending=w.request_teleport_69;
                 }
-                correction_pending=correction_pending||(state!=PS::WipeoutGround&&state!=PS::Teleporting&&!is_biped(state)); // the on-board updates leave Skeleton16388 pending (==== offboard ==== the Biped update does not)
+                correction_pending=correction_pending||(state!=PS::WipeoutGround&&state!=PS::Teleporting&&!is_offboard(state)); // the on-board updates leave Skeleton16388 pending (==== offboard ==== the 500..503 updates do not)
             }
 #endif
             // ==== end wipeout ====
             // ==== offboard: the off-board PhysOut of this tick (player_state publication.rs: runtime::publish's
             // alignment release bit and Fill 82D76D20, the common Biped 64 / 80 / 84, BipedGround Fill) ====
 #if defined(SKATE3_HAS_SKATER_DRIVES)
-            if(offboard&&lab.skater()&&graph&&game_owner){auto c=offboard_context(nullptr);publication.offboard=obo::publish(*offboard,c,state);}
+            if(offboard&&lab.skater()&&graph&&game_owner){auto c=offboard_context(nullptr);
+                if(!wipeout&&state==PS::BipedAir)obo::post_air(*offboard,c,nullptr,nullptr);         // HOST (--host-wipeout): the manager sync only
+                if(!wipeout&&state==PS::LandingOnDeck)obo::post_landing(*offboard,c,nullptr,nullptr);
+                publication.offboard=obo::publish(*offboard,c,state);
+                publication.state_63=state==PS::LandingOnDeck&&offboard->landing_runtime.state.requests_board_flip(); // LandingOnDeckManager Fill 82D4E0E8..E0F4
+            }
 #endif
             // PostWipeoutCheck order (render_pose.rs publish): the error correction moves
             // record parts 1..23, the deck wobble replaces record part 0 (and is the IK
@@ -2365,7 +2459,9 @@ int main(int argc, char** argv) {
                 std::cout<<"STATE_SELECTION summary: physics state "<<rf::state_value(state)<<", "<<state_changes<<" changes, "<<unsupported_requests
                          <<" unsupported requests; selected ids: "<<state_sequence<<'\n';
                 if(offboard)std::cout<<"OFFBOARD summary: "<<offboard->enters<<" BipedGround entries, "<<offboard->ground_updates<<" Biped ground updates, holds "<<offboard->holds
-                                     <<", let-gos "<<offboard->let_gos<<"; controller 448 "<<offboard->fields.state_448<<" system "<<offboard->fields.system_on_452<<'\n'; // ==== offboard ====
+                                     <<", let-gos "<<offboard->let_gos<<"; controller 448 "<<offboard->fields.state_448<<" system "<<offboard->fields.system_on_452
+                                     <<"; Ground launches "<<offboard->ground_launches<<", BipedAir entries "<<offboard->air_enters<<" / updates "<<offboard->air_updates
+                                     <<", LandingOnDeck entries "<<offboard->landing_enters<<" / updates "<<offboard->landing_updates<<'\n'; // ==== offboard ====
                 if(wipeout)std::cout<<"WIPEOUT summary: "<<wipeout->wipeouts<<" WipeoutGround entries, "<<wipeout_teleports<<" Teleporting entries, "
                                      <<wipeout->ragdoll_requests<<" ragdoll collision requests; state "
                                      <<rf::state_value(state)<<", ragdoll "<<wipeout->is_ragdoll<<'\n'; // ==== wipeout ====
