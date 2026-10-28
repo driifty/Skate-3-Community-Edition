@@ -190,3 +190,19 @@ add_test(NAME wallride_stock_settings COMMAND skate3_wallride_tests --stock "${_
 get_filename_component(_wallride_trace "${CMAKE_CURRENT_SOURCE_DIR}/../../research/private/wallride-ref-stage/trace.txt" ABSOLUTE)
 add_test(NAME wallride_vs_rust COMMAND skate3_wallride_tests --vs-rust "${_wallride_trace}" "${_air_reckoning_db}")
 # ==== end wallride ====
+# ==== slide/revert ====
+# SlideGround 101 / RevertGround 102 port (slide_revert.hpp: RevertState Enter 82D43488 / Update
+# 82D43518 / correction 82D43800, the revert pumping 82D435FC..36A0, Slide Enter 82D3A700 / Exit
+# 82D3A828, angular correction 82D3AB14..AE4C, sliding force 82D925E0 and the UpdateSkateboard
+# 82D3A900 composition). The ported Rust unit tests; the stock settings from db.big (data-gated);
+# and the private Rust differential trace (research/private/slide-revert-ref-stage; skips with
+# exit 0 when absent; with db.big the trace's Collections settings line is compared too).
+add_executable(skate3_slide_revert_tests slide_revert_tests.cpp)
+target_link_libraries(skate3_slide_revert_tests PRIVATE skate3_anim_host skate3_core)
+add_test(NAME slide_revert_rust_tests COMMAND skate3_slide_revert_tests)
+if(EXISTS "${_air_reckoning_db}")
+  add_test(NAME slide_revert_stock_settings COMMAND skate3_slide_revert_tests --stock "${_air_reckoning_db}")
+endif()
+get_filename_component(_slide_revert_trace "${CMAKE_CURRENT_SOURCE_DIR}/../../research/private/slide-revert-ref-stage/trace.txt" ABSOLUTE)
+add_test(NAME slide_revert_vs_rust COMMAND skate3_slide_revert_tests --vs-rust "${_slide_revert_trace}" "${_air_reckoning_db}")
+# ==== end slide/revert ====

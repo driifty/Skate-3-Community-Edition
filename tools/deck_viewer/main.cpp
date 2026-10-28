@@ -29,6 +29,7 @@
 #include "grind_owner.hpp"
 #include "wipeout_owner.hpp" // ==== wipeout ====
 #include "wallride.hpp" // ==== wallride ====
+#include "slide_revert.hpp" // ==== slide/revert ====
 #include "../../viewer/examples/pause_menu_host.hpp"
 #include "skate3/ollie_graph.hpp"
 #include "skate3/animation_pose.hpp"
@@ -187,6 +188,7 @@ int main(int argc, char** argv) {
         bool host_foot_ik=false,foot_ik_trace=false; // --host-foot-ik: mapped parts straight to the drives, no post-physics IK
         bool host_wipeout=false,wipeout_trace=false; // ==== wipeout ==== --host-wipeout: the old HOST stand-ins (requests only logged / never made)
         bool host_wallride=false,wallride_trace=false; // ==== wallride ==== --host-wallride: empty wall record, HOST wheel / toolkit normals
+        bool host_slide_revert=false; // ==== slide/revert ==== --host-slide-revert: no SlideGround 101 / RevertGround 102 owner (Processed2732 / 2744 = 0)
         std::optional<std::filesystem::path> script_path;std::optional<std::uint64_t> script_ticks;
         std::optional<std::filesystem::path> record_dir; // --record DIR: play the script live, one tick and one PNG per frame
         std::filesystem::path camera_profile_path="private/camera.s3cam";bool retail_camera=true,camera_goofy=false,camera_shake=true;std::uint64_t camera_trace_every=0;
@@ -220,6 +222,7 @@ int main(int argc, char** argv) {
             if(arg=="--wipeout-trace"){wipeout_trace=true;continue;} // ==== wipeout ==== per-tick wipeout state / request trace
             if(arg=="--host-wallride"){host_wallride=true;continue;} // ==== wallride ==== diagnostic: no wall ride feed (the old HOST stand-ins)
             if(arg=="--wallride-trace"){wallride_trace=true;continue;} // ==== wallride ==== per-tick wall probe / response trace
+            if(arg=="--host-slide-revert"){host_slide_revert=true;continue;} // ==== slide/revert ==== diagnostic: the old HOST neutral 2732 / 2744
             if (arg == "--no-vsync") { options.vsync = false; continue; }
             if (arg == "--no-aa") { options.msaa_samples = 1; continue; }
             if (arg == "--no-board-model") { load_retail_board = false; continue; }
@@ -675,6 +678,15 @@ int main(int argc, char** argv) {
             float system_up_y{},flip_requested_speed{};bool flip_active{};bool valid{};
         } wipeout_view;
         // ==== end wipeout ====
+        // ==== slide/revert (slide_revert.hpp; README "Slides and reverts") ====
+        // SlideGround 101 (power slide) and RevertGround 102, selected by CalcSuggestedState from the
+        // Slide / Revert attributes (Processed2732 / 2744); loaded with the ground owner (below).
+        namespace sr=rf::slide_revert;
+        struct SlideRevertOwner{sr::RevertSettings revert;sr::SlideStock slide;};
+        std::optional<SlideRevertOwner> slide_revert;
+        sr::RevertState revert_state;sr::SlideState slide_state;
+        bool revert_active_66=false; // Fill 82D43B10 State66 of the completed tick (-> Processed2472 bit 21)
+        // ==== end slide/revert ====
         PS state=PS::PhysicsGround;             // Ctor 82DB3008 -> SetPhysicsState 100
         rf::StateSelector selector;
         rf::PostInputPlayer post;
@@ -711,12 +723,15 @@ int main(int argc, char** argv) {
             case PS::GrindBoardslide:return "GrindBoardslide";case PS::GrindFiftyFifty:return "GrindFiftyFifty";case PS::GrindTipslide:return "GrindTipslide";
             case PS::GrindFiveO:return "GrindFiveO";case PS::GrindBackslash:return "GrindBackslash";case PS::GrindDarkslide:return "GrindDarkslide";
             case PS::Nonspecific:return "Nonspecific";case PS::WipeoutGround:return "WipeoutGround";case PS::Teleporting:return "Teleporting";
+            case PS::SlideGround:return "SlideGround";case PS::RevertGround:return "RevertGround"; // ==== slide/revert ====
             default:return "(not run by the viewer)";}};
         const auto is_grind_state=[](PS s){return rf::is_grind_state(s)||s==PS::Nonspecific;};
         const auto supported=[&](PS s){return s==PS::PhysicsGround||s==PS::GroundAnimation||s==PS::PhysicsAir||s==PS::KnownAir||(grind&&is_grind_state(s))
-                                                 ||(wipeout&&(s==PS::WipeoutGround||s==PS::Teleporting));}; // ==== wipeout ====
+                                                 ||(wipeout&&(s==PS::WipeoutGround||s==PS::Teleporting)) // ==== wipeout ====
+                                                 ||(slide_revert&&(s==PS::SlideGround||s==PS::RevertGround));}; // ==== slide/revert ====
         // ==== wipeout ==== Teleporting 702 holds the wipeout phase (its Update 82D431F0 runs no reckoning or skeleton update).
-        const auto phase_of=[&](PS s){return s==PS::PhysicsGround?Air::ground:s==PS::GroundAnimation?Air::takeoff:is_grind_state(s)?Air::grind
+        // ==== slide/revert ==== SlideGround 101 / RevertGround 102 are ground phases (the graph tick maps them to its slide / revert reckoning).
+        const auto phase_of=[&](PS s){return s==PS::PhysicsGround||s==PS::SlideGround||s==PS::RevertGround?Air::ground:s==PS::GroundAnimation?Air::takeoff:is_grind_state(s)?Air::grind
                                              :s==PS::WipeoutGround||s==PS::Teleporting?Air::wipeout:Air::air;};
         const auto is_air=[](PS s){return rf::state_category(s)==200u;};
         const auto deck_v4=[&](unsigned w){const auto& d=lab.body();return rf::V4{f(d[w]),f(d[w+1]),f(d[w+2]),0.f};};
@@ -1109,6 +1124,135 @@ int main(int argc, char** argv) {
             lab.queue_force({brake.tag,{brake.force_world.x,brake.force_world.y,brake.force_world.z},{brake.point_body.x,brake.point_body.y,brake.point_body.z}});
             lab.set_linear_drag(drag);
         };
+        // ==== slide/revert (slide_revert.hpp; README "Slides and reverts") ====
+        // SlideGround 101: Enter 82D3A700, Update 82D3A890 (Reckoning 82D8C8F0 and the steering prefix in the
+        // graph skater, the skeleton ground update / error capture as for PhysicsGround, then UpdateSkateboard
+        // 82D3A900's board part here), Exit 82D3A828, Fill 82D3B010 (State84 = wall riding). RevertGround 102:
+        // Enter 82D43488, Update 82D43518 (reckoning and pumping in the graph skater; capture, correction
+        // 82D43800, anti flip, pump force and manual here), empty Exit, Fill 82D43B10 (State66 = active).
+        // Their Post is the Ground wipeout check. HOST (as the ground owner): physics_surfaces smooth (Processed2540
+        // - 1 = 0, no wheel-line surface vote), no BoardProbes wall-contact record (82D93DF0 returns the reset
+        // response: no wall riding, no wall launch 82D3AB10, a zero tag-16 force), no Processed2472 bit 17 producer
+        // (82D944E8 never answers). --host-slide-revert: no owner, Processed2732 / 2744 = 0 as before.
+        constexpr std::size_t slide_surface_index=0; // Processed2540 - 1 (physics_surfaces smooth)
+        if(game_owner&&ground_settings&&!host_slide_revert){
+            const auto& c=graph->collections();
+            slide_revert.emplace(SlideRevertOwner{sr::RevertSettings::load(c),sr::SlideStock::load(c)});
+            const auto& rv=slide_revert->revert;const auto& sl=slide_revert->slide;
+            std::cout<<"SLIDE_REVERT owners: SlideGround 101 (AngularForceScalar "<<sl.settings.angular_force<<", PowerSlideForceYOffset "
+                     <<sl.settings.force_y_offset<<", PowerSlideScalar "<<sl.manual_scalar<<", smooth yaw "<<sl.surfaces[slide_surface_index].yaw_strength
+                     <<" / "<<sl.surfaces[slide_surface_index].yaw_damping<<") and RevertGround 102 (gain "<<rv.gain<<", delay "<<rv.delay<<" s, duration "
+                     <<rv.duration<<" s); --host-slide-revert keeps the HOST neutral Processed2732 / 2744\n";
+        } else if(game_owner)std::cout<<"SLIDE_REVERT owners off ("<<(host_slide_revert?"--host-slide-revert":"no ground owner")<<"): Processed2732 / 2744 = 0 (HOST)\n";
+        const auto slide_angle=[](const rf::V4& a,const rf::V4& b,const rf::V4& axis){return rf::signed_angle(a,b,axis);}; // 8296EC98
+        // ground_runtime/input.rs ManualInput, as the PhysicsGround update builds it.
+        const auto slide_manual_input=[&](const gs::TickOutput& out,const GroundToolkit& t){
+            const auto [velocity_416,speed_2652,speed_2656]=motion_speeds(out);(void)speed_2652;(void)speed_2656;
+            gr::manual::Input mi;const auto& g=out.ground;
+            mi.balance=g.balance_2720;mi.flipped_controls=t.control_sign;mi.procedural_noise_time=state_timer_1344;
+            mi.absolute_speed=t.absolute_2616;mi.animation_noise=g.board_at_y_delta_2768;mi.timestep=lab.timestep();
+            mi.braking=(flags_2468&0x2000'0000u)!=0u;mi.positive_balance_contact=(flags_2472&0x0800'0000u)!=0u;
+            mi.negative_balance_contact=(flags_2472&0x0400'0000u)!=0u;mi.reversed_point_selection=(flags_2468&0x0010'0000u)!=0u;
+            mi.reference_x=out.reckoning_ground[0];mi.reference_z=out.reckoning_ground[2];mi.deck_z=t.deck_z;
+            mi.velocity_frame_z=effective_anim_z_224;mi.angular_velocity_world=velocity_416;
+            if(lab.full_board()){const auto trucks=lab.truck_base_translations();
+                mi.correction_point_7888={trucks[0].x,trucks[0].y,trucks[0].z,0.f};mi.correction_point_7952={trucks[1].x,trucks[1].y,trucks[1].z,0.f};}
+            return mi;};
+        struct SlideRevertEpisode{std::uint64_t start{},ticks{};float yaw_start{},yaw_total{},last_yaw{},speed_start{},speed_end{};bool any_active_end{};};
+        SlideRevertEpisode slide_episode,revert_episode;
+        const auto deck_yaw=[&]{return std::atan2(f(lab.body()[24]),f(lab.body()[26]));};
+        const auto start_episode=[&](SlideRevertEpisode& e){e=SlideRevertEpisode{};e.start=lab.ticks();e.yaw_start=e.last_yaw=deck_yaw();
+            e.speed_start=e.speed_end=std::hypot(f(lab.body()[8]),f(lab.body()[10]));};
+        const auto step_episode=[&](SlideRevertEpisode& e){const float yaw=deck_yaw();e.yaw_total+=std::remainder(yaw-e.last_yaw,6.28318531f);e.last_yaw=yaw;
+            ++e.ticks;e.speed_end=std::hypot(f(lab.body()[8]),f(lab.body()[10]));};
+        std::uint64_t slide_updates=0,revert_updates=0,slide_entries=0,revert_entries=0;
+        const auto slide_enter=[&](const gs::TickOutput& out){ // Enter 82D3A700
+            // Skeleton16505 (skeleton_elapsed) has no viewer consumer; the spin pair reset is the graph skater's (Slide phase).
+            lab.enter_ground();                         // hook drive disable_animation (inline 82D375D0)
+            lab.set_deck_angular_velocity({0.f,0.f,0.f}); // Body652 (the deck dynamics) +48 angular velocity
+            lab.set_linear_drag_coefficient(0.f);       // every board body's linear drag word
+            if(category_2516!=100u)manual_state.reset(); // Processed2516: the old state's category
+            if(wipeout)wipeout->requests.enter_ground(); // ==== wipeout ==== mode 1 (balance 0 unless already mode 1)
+            const auto [velocity_416,speed_2652,speed_2656]=motion_speeds(out);(void)velocity_416;(void)speed_2652;
+            slide_state.enter(speed_2656);              // Processed2656
+            ++slide_entries;start_episode(slide_episode);
+            std::cout<<"SLIDE tick "<<lab.ticks()<<": enter SlideGround (Processed2732 "<<out.slide_2732<<", speed 2656 "<<speed_2656<<")\n";
+        };
+        const auto slide_exit=[&]{ // Exit 82D3A828: the standard wheel material 8280
+            slide_state.exit();lab.set_wheel_material(lab.standard_wheel_material());
+            std::cout<<"SLIDE_EPISODE ticks "<<slide_episode.start<<".."<<lab.ticks()<<" ("<<slide_episode.ticks<<" updates): heading change "
+                     <<slide_episode.yaw_total*57.29578f<<" deg, speed "<<slide_episode.speed_start<<" -> "<<slide_episode.speed_end<<" m/s\n";
+        };
+        const auto slide_update=[&](const gs::TickOutput& out){ // UpdateSkateboard 82D3A900 after its steering prefix
+            const auto& s=*ground_settings;const auto& stock=slide_revert->slide;
+            const auto t=ground_toolkit((flags_2468&0x0010'0000u)!=0u);
+            const auto& g=out.ground;
+            const auto& surface=stock.surfaces[slide_surface_index];
+            const auto& m=stock.materials[slide_surface_index];
+            lab.set_wheel_material(ContactMaterialWords{m[0],m[1],m[2]}); // all four wheel volumes: the surface material (2552)
+            const rf::V4 normal=out.wheel_normal,velocity=deck_v4(8),angular=deck_v4(12); // Processed464 (HOST wheel normal) / 400 / 720
+            const rf::V4 up{out.reckoning_up[0],out.reckoning_up[1],out.reckoning_up[2],0.f}; // Processed544
+            const auto [velocity_416,speed_2652,speed_2656]=motion_speeds(out);(void)velocity_416;(void)speed_2652;
+            sr::SlideBoardInput in;
+            in.manual=slide_manual_input(out,t);
+            in.slide={velocity,normal,t.deck_x,t.forward /* BoardToolkit effective[2] */,t.forward /* BoardToolkit forward */,angular,
+                      t.absolute_2616,speed_2656,out.slide_2732 /* Processed2732 */,state_timer_1344 /* Processed2664 */,wheel_hardness_2764};
+            in.force={time_on_ground_1352,0.f /* 2776 */,0.f /* 2780 */,g.pumping_absorption_56,s.foot_force_offset,s.absorption_front,
+                      s.absorption_rear,s.foot_force_offset,g.balance_2720,speed_2656,t.transverse_up,velocity,up};
+            // HOST: no BoardProbes wall-contact record -> 82D93DF0's reset response (contact frame 2756 = 0 is not read).
+            const gr::GroundContactResponse response{};
+            slide_state.wall_riding=response.active_2731; // response.animated_board_2708 false: no wall launch 82D3AB10
+            const auto o=sr::slide_board(stock,surface,s.force,s.manual_,s.manual_mode,manual_state,in,slide_angle);
+            lab.apply_angular_displacement({o.angular[0],o.angular[1],o.angular[2]});             // 82C075B8
+            lab.apply_angular_displacement({o.manual_scaled[0],o.manual_scaled[1],o.manual_scaled[2]});
+            // 82D944E8 collision response: no Processed2472 bit 17 producer -> the force branch (HOST, as the ground owner).
+            const auto queue=[&](std::uint32_t tag,const std::array<float,8>& v){lab.queue_force({tag,{v[0],v[1],v[2]},{v[4],v[5],v[6]}});};
+            queue(4u,o.front);queue(5u,o.rear);
+            lab.queue_force({16u,{response.tag_16_force.force_world.x,response.tag_16_force.force_world.y,response.tag_16_force.force_world.z},
+                             {response.tag_16_force.point_body.x,response.tag_16_force.point_body.y,response.tag_16_force.point_body.z}});
+            lab.queue_force({o.sliding.tag,{o.sliding.force_world.x,o.sliding.force_world.y,o.sliding.force_world.z},
+                             {o.sliding.point_body.x,o.sliding.point_body.y,o.sliding.point_body.z}});
+            ++slide_updates;step_episode(slide_episode);
+            const float slip=std::remainder(std::atan2(velocity[0],velocity[2])-std::atan2(t.forward[0],t.forward[2]),6.28318531f)*57.29578f; // travel vs effective deck Z
+            std::cout<<"SLIDE tick "<<lab.ticks()<<" slide "<<out.slide_2732<<" timer "<<state_timer_1344<<" | yaw "<<deck_yaw()*57.29578f<<" slip "<<slip<<" deg speed "
+                     <<speed_2652<<" | correction y "<<o.angular[1]<<" manual y "<<o.manual_scaled[1]<<" sliding "<<o.sliding.force_world.x<<','
+                     <<o.sliding.force_world.y<<','<<o.sliding.force_world.z<<" balance "<<g.balance_2720<<" | "<<out.state<<'\n';
+        };
+        const auto revert_enter=[&](const gs::TickOutput& out){ // Enter 82D43488
+            // Skeleton16505 (skeleton_elapsed) has no viewer consumer.
+            lab.enter_ground();                          // hook drive disable_animation
+            revert_state.enter(out.revert_direction_2744); // Processed2744 (the RevertDir attribute)
+            if(wipeout)wipeout->requests.enter_ground(); // ==== wipeout ==== Requests::enter_ground
+            ++revert_entries;start_episode(revert_episode);
+            std::cout<<"REVERT tick "<<lab.ticks()<<": enter RevertGround (direction "<<revert_state.direction<<", speed 2656 "
+                     <<std::get<2>(motion_speeds(out))<<")\n";
+        };
+        const auto revert_update=[&](const gs::TickOutput& out){ // Update 82D43518 (board part)
+            const auto& s=*ground_settings;const auto& settings=slide_revert->revert;const float dt=lab.timestep();
+            const auto t=ground_toolkit((flags_2468&0x0010'0000u)!=0u);
+            const auto& g=out.ground;
+            const rf::V4 up{out.reckoning_up[0],out.reckoning_up[1],out.reckoning_up[2],0.f}; // Processed544
+            sr::RevertBoardInput in;
+            in.velocity_400=deck_v4(8);in.deck_z_96=t.deck_z;in.normal_464=out.wheel_normal;in.angular_720=deck_v4(12);
+            in.anti_flip={flags_2468,g.balance_2720,t.deck_z,t.deck_x,up};
+            in.pump={flags_2476,s.unintentional_pump_scalar,g.pump_acceleration /* the revert pumping of this tick */,t.mass,dt,t.forward_velocity,
+                     gr::normal_threshold()};
+            in.manual=slide_manual_input(out,t);
+            const auto o=sr::revert_board(revert_state,settings,s.anti_flip_,s.manual_,s.manual_mode,manual_state,in,slide_angle);
+            lab.set_linear_drag_coefficient(0.f); // 82C040F0(0): zero linear drag on every board body
+            for(const auto& v:{o.correction,o.manual.angular_displacement,o.anti_flip})lab.apply_angular_displacement({v[0],v[1],v[2]}); // 82C075B8
+            lab.queue_force({8u,{o.pump[0],o.pump[1],o.pump[2]},{o.pump[4],o.pump[5],o.pump[6]}});
+            revert_state.advance(settings,dt);
+            ++revert_updates;step_episode(revert_episode);revert_episode.any_active_end=revert_state.active;
+            std::string parts="lab";for(const auto& c:lab.last_contacts())if(c.body_a<7)parts+=' '+std::to_string(c.body_a); // narrowphase board parts
+            if(wipeout){parts+=" | BoardGround (loaded) ";for(unsigned i=0;i<7;++i)parts+=wipeout->board_ground.parts[i].in_contact?'1':'0';}
+            parts+=' ';
+            std::cout<<"REVERT tick "<<lab.ticks()<<" elapsed "<<revert_state.elapsed<<" captured "<<revert_state.captured<<" travel "<<revert_state.travel_sign
+                     <<" active "<<revert_state.active<<" | yaw "<<deck_yaw()*57.29578f<<" speed "<<std::hypot(f(lab.body()[8]),f(lab.body()[10]))
+                     <<" | correction y "<<o.correction[1]<<" manual y "<<o.manual.angular_displacement[1]<<" pump "<<o.pump[0]<<','<<o.pump[2]
+                     <<" | 2468 "<<std::hex<<flags_2468<<std::dec<<" contacts "<<parts<<"| "<<out.state<<'\n';
+        };
+        // ==== end slide/revert ====
         // ---- Grinds: the lab adapters of the native board calls (GrindBoard) ----
         // AddWorldForce 82C03F98 -> lab.add_deck_world_force; the hook transform and
         // its angular-only / disabled modes; SetVelocity 82C04168 on every part; the
@@ -1159,6 +1303,15 @@ int main(int argc, char** argv) {
             if(ground_settings&&old==PS::PhysicsGround)ground_exit();
             if(ground_settings&&old==PS::GroundAnimation)ground_animation_exit();
             if(wipeout&&old==PS::WipeoutGround)wpo::exit(*wipeout,lab); // ==== wipeout ==== Exit 82D3B990
+            // ==== slide/revert ==== Slide Exit 82D3A828; Revert's Exit is the empty leaf (diagnostic summary only).
+            // A teleport's ProcessOutput publishes no State66.
+            if(slide_revert&&old==PS::SlideGround)slide_exit();
+            if(slide_revert&&old==PS::RevertGround)
+                std::cout<<"REVERT_EPISODE ticks "<<revert_episode.start<<".."<<lab.ticks()<<" ("<<revert_episode.ticks<<" updates, owner "
+                         <<(revert_state.active?"still active":"done")<<"): heading change "<<revert_episode.yaw_total*57.29578f<<" deg, speed "
+                         <<revert_episode.speed_start<<" -> "<<revert_episode.speed_end<<" m/s -> "<<rf::state_value(requested)<<'\n';
+            if(teleport)revert_active_66=false;
+            // ==== end slide/revert ====
             // Ground Enter (ground_runtime/entry.rs), PhysicsAir Enter 82D34388 and KnownAir
             // Enter set SkeletonIK464 (feet enabled); no viewer state disables it (HOST: the
             // LandingOnDeck / biped / climbing owners that clear it are not run).
@@ -1187,6 +1340,8 @@ int main(int argc, char** argv) {
                 std::cout<<"WIPEOUT tick "<<lab.ticks()<<": enter Teleporting from "<<rf::state_value(old)<<" (State69 -> Processed2472 bit 18)\n";
                 break;
 #endif
+            case PS::SlideGround:if(slide_revert&&out)slide_enter(*out);break;   // ==== slide/revert ==== Enter 82D3A700
+            case PS::RevertGround:if(slide_revert&&out)revert_enter(*out);break; // ==== slide/revert ==== Enter 82D43488
             case PS::PhysicsAir:lab.enter_air();if(out)physics_air.enter(air_frame(*out));break; // Enter 82D34388
             case PS::KnownAir: // Enter 82D352D0: hook angular-only, ResetBodyFlip, InitTrajectoryInfo
                 lab.enter_air();
@@ -1292,6 +1447,19 @@ int main(int argc, char** argv) {
                 if(wipeout_teleport_pending)flags_2472|=0x0004'0000u; // the completed State69 (publication.rs replace_byte 2472 byte 18)
                 if(teleport_reply_pending){flags_2468|=2u;teleport_reply_pending=false;} // HOST checkpoint reply (825926F8 -> 2468 bit 1)
             }
+            if(slide_revert){ // ==== slide/revert ==== RevertDir sets 2472 bit 21; publish_post_skeleton then replaces a set bit with
+                flags_2472|=out.revert_flags_2472; // the completed tick's State66 (RevertGround and its owner still active)
+                if((flags_2472&0x0020'0000u)!=0u)flags_2472=(flags_2472&~0x0020'0000u)|(revert_active_66?0x0020'0000u:0u);
+                // REF Collision 3475 / 3472 -> 2468 bits 16 / 17 (board_input_output.rs, publication.rs) while the completed tick ran
+                // RevertGround: the deck / truck parts of its BoardGround 82C07D20 (positively loaded contact reports,
+                // skeleton_feedback.hpp). The viewer's general stand-in is the lab narrowphase list, which also holds the unloaded
+                // speculative deck / truck contacts of ordinary riding, so RevertGround's exit (2468 bit 16 -> 100) would end every
+                // revert after one tick. Scoped to 102: the same stand-in also gates the PhysicsGround speed model (2468 bit 16) and
+                // the other selections, and replacing it everywhere changes every existing script (README "Slides and reverts").
+                // Needs the wipeout owner's BoardGround; without it the lab stand-in stays (HOST).
+                if(wipeout&&wipeout_view.valid&&state==PS::RevertGround){const auto& bg=wipeout->board_ground.parts;
+                    flags_2468=(flags_2468&~0x0003'0000u)|(bg[6].in_contact?0x0001'0000u:0u)|(bg[4].in_contact||bg[5].in_contact?0x0002'0000u:0u);}
+            }
             if(ground_settings){
                 // ProcessAnimAttributes ground subset (graph skater GroundInputs: push / brake contact events, ManualBrake,
                 // Carving, NoInput, coffin, PlayerControlledPump, GrabWorld, PlayingLanding), publish_wheel_contacts
@@ -1301,7 +1469,8 @@ int main(int argc, char** argv) {
                 flags_2468|=out.ground.flags_2468;flags_2472|=out.ground.flags_2472;flags_2476|=out.ground.flags_2476;
                 flags_2472|=rf::wheel_contact_bits_2472(wheel,out.board_flipped);
                 const float step=rf::bits(0x3C888889u),previous=signed_ground_time_1356;
-                const bool signed_step_84=state==PS::PhysicsGround&&ground_state.flag_2731; // Ground Fill flag_84 of the completed tick
+                const bool signed_step_84=(state==PS::PhysicsGround&&ground_state.flag_2731) // Ground Fill flag_84 of the completed tick
+                                         ||(state==PS::SlideGround&&slide_state.wall_riding); // ==== slide/revert ==== Slide Fill 82D3B010
                 signed_ground_time_1356=signed_step_84?rf::fsel(previous,previous,0.f)+step:rf::fsel(previous,0.f,previous)-step;
                 if(rf::state_category(state)==100u){flags_2472|=1u<<13;time_on_ground_1352+=dt;}else time_on_ground_1352=0.f;
                 time_since_input_1348=(flags_2472&0x0080'0000u)!=0u?time_since_input_1348+dt:0.f;
@@ -1325,7 +1494,7 @@ int main(int argc, char** argv) {
             }
             // Skeleton root (82BE0318, ProcessInput's skeleton update 82BD8918, after Processed192 is taken from the
             // previous root): the PhysicsGround update of the completed tick re-derives the heading (82BDF550).
-            update_roots(out,state==PS::PhysicsGround);
+            update_roots(out,state==PS::PhysicsGround||state==PS::SlideGround||state==PS::RevertGround); // ==== slide/revert: their update calls the same skeleton ground update ====
             ++frames_since_teleport;
             {
                 const auto bodies=lab.bodies();std::array<rf::V4,4> wheels{};
@@ -1399,6 +1568,7 @@ int main(int argc, char** argv) {
                 p.grind_investigation_flags_1516=grind->investigation().flags_1516;
             }
             // HOST neutral: external path 1776, Slide 2732, Revert 2744 (value-initialized 0).
+            if(slide_revert){p.field_2732=out.slide_2732;p.field_2744=out.revert_direction_2744;} // ==== slide/revert ==== REF Processed2732 / 2744
             si.skateboard_contact_count_869=static_cast<std::uint8_t>(wheel_count);
             // REF wheel lines 82C07788 / publish 82C079E0 (board_ground.rs): four zero-radius
             // queries 0.2 m (3E4CCCCD) from each wheel along -Reckoning1152 up, started before
@@ -1511,7 +1681,8 @@ int main(int argc, char** argv) {
             // Animated board target (82BDDA5C) for the hook while the state animates the board.
             std::optional<AnimationPoseFrame> world_pose;
             // (The grind states drive the hook from their own orientation / pop, below.)
-            if(state!=PS::PhysicsGround&&state!=PS::KnownAir&&!is_grind_state(state)&&state!=PS::WipeoutGround&&state!=PS::Teleporting) // ==== wipeout: the hook is off ====
+            if(state!=PS::PhysicsGround&&state!=PS::KnownAir&&!is_grind_state(state)&&state!=PS::WipeoutGround&&state!=PS::Teleporting // ==== wipeout: the hook is off ====
+               &&state!=PS::SlideGround&&state!=PS::RevertGround) // ==== slide/revert: Enter disabled the board animation ====
                 world_pose=hook_from_animation(out,state==PS::GroundAnimation); // 82BDDA10: GroundAnimation fast, PhysicsAir slow
             if(state==PS::KnownAir){ // 82D35C58: InitTrajectoryInfo on a changed selection, trajectory follow, time in state
                 const ka::ReckoningFields fields{{out.reckoning_up[0],out.reckoning_up[1],out.reckoning_up[2],0.f},out.reckoning_heading,
@@ -1647,6 +1818,8 @@ int main(int argc, char** argv) {
                 break;
             case PS::KnownAir: // updated above, before the skater placement (its root places the skater)
                 break;
+            case PS::SlideGround:if(slide_revert)slide_update(out);break;   // ==== slide/revert ==== Update 82D3A890 (board 82D3A900)
+            case PS::RevertGround:if(slide_revert)revert_update(out);break; // ==== slide/revert ==== Update 82D43518
 #if defined(SKATE3_HAS_SKATER_DRIVES)
             case PS::WipeoutGround: // ==== wipeout ==== Update 82D3B9C8 (wipeout_owner.hpp advance; Skeleton::UpdateWipeout places the skater)
                 if(wipeout&&lab.skater()){
@@ -1677,7 +1850,7 @@ int main(int argc, char** argv) {
 #endif
             default:break;
             }
-            if(state==PS::PhysicsGround)capture_board_error(out);
+            if(state==PS::PhysicsGround||state==PS::SlideGround||state==PS::RevertGround)capture_board_error(out); // ==== slide/revert: input_phase update_ground (82D38008) ====
             state_timer_1344+=dt; // 82DB6120
             // ---- PhysOut (ProcessOutput reset + the selected state's Fill) for the next tick.
             publication=gs::PhysicalPublication{};
@@ -1693,6 +1866,7 @@ int main(int argc, char** argv) {
                              <<selection->landing_normal[1]<<','<<selection->landing_normal[2]<<" | state "<<rf::state_value(state)<<'\n';
                 wall_selection_logged=publication.air_444;
             }
+            revert_active_66=state==PS::RevertGround&&revert_state.active; // ==== slide/revert ==== Revert Fill 82D43B10 State66
             if(state==PS::PhysicsAir){
                 publication.air_184=physics_air.air_184_write().value_or(0.f);
                 publication.air_144=physics_air.landing_normal();
@@ -1721,7 +1895,8 @@ int main(int argc, char** argv) {
                     std::cout<<"GRAPH_SKATER air "<<lab.ticks()-launch_tick<<" ticks, deck rise "<<air_max_y-launch_y<<" m\n";land("landed");}
             }
             gs::TickOutput out;
-            const auto phase=air==Air::ground?gs::PhysicalPhase::ground:air==Air::takeoff?gs::PhysicalPhase::takeoff
+            const auto phase=air==Air::ground?(state==PS::SlideGround?gs::PhysicalPhase::slide:state==PS::RevertGround?gs::PhysicalPhase::revert // ==== slide/revert ====
+                                                                 :gs::PhysicalPhase::ground):air==Air::takeoff?gs::PhysicalPhase::takeoff
                             :air==Air::grind?gs::PhysicalPhase::grind:air==Air::wipeout?gs::PhysicalPhase::wipeout:gs::PhysicalPhase::air;
             // ---- Grinds: the publication conditions after the completed solve (82DB7948 grinding 316,
             // chromosome 82DEE508 with the deck part / effective forward / physical feet, contact
@@ -2043,7 +2218,8 @@ int main(int argc, char** argv) {
                 const auto& mode=o.mode(physics_mode);
                 const auto before=o.requests.reasons;
                 switch(state){
-                case PS::PhysicsGround:wpo::wo::check_ground(o.requests,o.s.requests,mode,frame);break;
+                case PS::PhysicsGround:case PS::SlideGround:case PS::RevertGround: // ==== slide/revert: their Post is the Ground check ====
+                    wpo::wo::check_ground(o.requests,o.s.requests,mode,frame);break;
                 case PS::GroundAnimation:wpo::wo::check_ground_animation(o.requests,o.s.requests,mode,frame,1.f);break;
                 case PS::PhysicsAir:wpo::wo::check_air(o.requests,o.s.requests,mode,frame,false);break;
                 case PS::KnownAir: // 82D36590: CheckForAirWipeout(true), then CheckUpsideDownFallingWipeout 82D36650 (HOST: the apex latch is not run)
@@ -2284,6 +2460,8 @@ int main(int argc, char** argv) {
                 if(wipeout)std::cout<<"WIPEOUT summary: "<<wipeout->wipeouts<<" WipeoutGround entries, "<<wipeout_teleports<<" Teleporting entries, "
                                      <<wipeout->ragdoll_requests<<" ragdoll collision requests; state "
                                      <<rf::state_value(state)<<", ragdoll "<<wipeout->is_ragdoll<<'\n'; // ==== wipeout ====
+                if(slide_revert)std::cout<<"SLIDE_REVERT summary: "<<slide_entries<<" SlideGround entries ("<<slide_updates<<" updates), "<<revert_entries
+                                         <<" RevertGround entries ("<<revert_updates<<" updates)\n"; // ==== slide/revert ====
                 if(grind)std::cout<<"GRIND summary: grind pops "<<grind_pops<<", "<<(wipeout?"":"HOST ")<<"wipeout requests "<<grind_wipeout_requests
                                   <<"; deck "<<f(b[4])<<','<<f(b[5])<<','<<f(b[6])<<'\n';
                 if(riding)std::cout<<"WALLRIDE summary: wall probe hits "<<wall_probe_hits<<", wall contact ticks "<<wall_contact_ticks

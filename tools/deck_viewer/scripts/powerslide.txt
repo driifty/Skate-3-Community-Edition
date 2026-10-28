@@ -1,0 +1,12 @@
+# Deck viewer scripted input (HOST automation, see script_input.hpp).
+# Power slide: push up to speed, then hold the left stick fully deflected back
+# and to the right (the RightSlideStart / RightSlide intent window of the TU3
+# input listener 825999F0, riding_intentions.rs: magnitude > 0.9 and the stick
+# angle in (0, 0.91) rad from straight back). The stock MotionGraph enters
+# Riding.Sliding.Right.RightSlide (CanEnterSlide above slide_speed_threshold)
+# and publishes Slide; CalcSuggestedState selects SlideGround 101 while it is
+# non-zero. Run after --advance-ticks 60.
+0    hold A 90        # push (graph push_contact -> 82D948B8 tag-3 force)
+150  left 0.5 -0.866 45  # stick back-right, full deflection: the power slide
+195  left 0 0 75      # release: the slide ends, back to PhysicsGround
+270  end
