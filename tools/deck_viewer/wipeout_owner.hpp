@@ -505,7 +505,7 @@ struct Processed {
     V com_position_592{}, com_velocity_608{}; // Reckoning64 / 16
     Frame effective_192 = rf::kIdentity; // the previous skeleton root, X/Z negated under 2476 bit 2
     std::array<float, 2> wipeout_control_2824{}, wipeout_gesture_2916{};
-    float collision_scalar_2924{};       // HOST 0: no water / special surface owner
+    float collision_scalar_2924{};       // ==== surfaces ==== REF Collision28 (82DB8120's water height); 0 with --host-surfaces
     std::int32_t jump_fix_frames{};      // Player1308
     wo::RequestInput request_input() const { return {flags_2468, flags_2476, flags_2480, flags_2484, up_544[1], category_2512}; }
 };
@@ -751,7 +751,7 @@ inline void enter(Owner& o, EnterContext& c) {
         lab.set_deck_angular_velocity({0.f, 0.f, 0.f});
     }
     wo::body::limit_velocity(sk, 20.f);
-    o.state.special_surface = (p.flags_2488 & 0x4000'0000u) != 0u; // HOST: never set (no water owner)
+    o.state.special_surface = (p.flags_2488 & 0x4000'0000u) != 0u; // ==== surfaces ==== REF Collision3481 (never set with --host-surfaces)
     o.state.surface_height = p.collision_scalar_2924;
     write_skeleton(a, sk);
     ragdoll_request(o, a, o.state.special_surface ? 10u : 8u);
@@ -863,7 +863,7 @@ inline void advance(Owner& o, AdvanceContext& c) {
     auto& s = o.state;
     const bool contact = o.feedback.flags.any || s.below_surface;
     s.airborne_frames = contact ? -1 : s.airborne_frames + 1;
-    if (!s.special_surface && (p.flags_2488 & 0x4000'0000u) != 0u) { // HOST: never set
+    if (!s.special_surface && (p.flags_2488 & 0x4000'0000u) != 0u) { // ==== surfaces ==== REF Collision3481 (never set with --host-surfaces)
         s.special_surface = true;
         s.surface_height = p.collision_scalar_2924;
         ragdoll_request(o, a, 10);

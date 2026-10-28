@@ -35,6 +35,33 @@ sequences, only hippy_jump's log changes (`--host-offboard` identical). README
 keeps the feet down longer, the cause is outside the recovered path (none of the
 HOST items runs at the takeoff); a hardware / IDA check of 82BE0858's COM input
 and the Into blend would be the next step.
+2026-10-28 (Claude subagent, branch `surfaces-port` from d188dfc, worktree
+`../cpp-wt-surfaces`, build `../surfaces-build`; not merged, junctions removed):
+TU3 SURFACE TYPES in the deck viewer, replacing the HOST "always smooth". New
+`tools/deck_viewer/surfaces.hpp`: the wheel surface vote 82C08818 -> Collision+16
+(FillPhysOut 82C02FE0) -> the next ProcessInput's state variant override
+(82DB4484..4514) and SurfacePhysics 82D86018 -> Processed2540 / 2544 / 2552, which
+select the ground profile (PhysicsGround / GroundAnimation / Revert / Slide settings
+and wheel material, Slide's power-slide surface); the special-surface writer
+82DB8120 (surface 6 -> State69 teleport, 9 / 12 -> State65 wipeout, water ->
+Collision 3481 / 28 -> Processed2488 bit 30 / 2924 for WipeoutGround's water path);
+the FilteredState stairs counter; LandingOnDeck's 2540. RECOVERED from the TU3
+listing (the Rust reference never writes its `surface_default_mode`, so it always
+selects smooth): Processed2540's input is PhysOut+24 (collision record) +16, see
+README "Surfaces". main.cpp / graph_skater.* / CMakeLists edits are in `==== surfaces
+====` blocks; `--host-surfaces` reproduces the previous logs on all 34 older scripts;
+`--surfaces-trace`. CTest `surfaces_vs_rust` (private research/private/surfaces-ref-stage,
+copied to the main checkout's research/private: 132,416 records, 1,076,520 words, 0
+mismatches), `surfaces_rust_tests`, `surfaces_stock_settings`; root CTest 118/118 in
+`../surfaces-build` Release. With surfaces the 34 older scripts keep their state
+sequences and 0 graph diagnostics (the planter rims north of the spawn are rough;
+only carve_after_PopShuvit's speeds move by <0.03 m/s); no re-timing. New scripts
+(HOST placements): `surface_water.txt` (drops onto the water channel: 100 -> 300 by
+State65, the water path, teleport, then 201 -> 300 by KnownAir's water probe) and
+`surface_grass.txt` (the veryslow lawn: one push peaks at 3.6 m/s and the board
+stops on the slope; smooth rolls to 9.7 m/s into the wall). Open: the respawn ground
+category (the parallel respawn port can use `surfaces::choose_surface`), GrindTrick
+202, audio.
 
 2026-10-28 (Claude subagent, branch `retime-scripts` from 9b3612a, worktree
 `../cpp-wt-retime`, not merged; only `tools/deck_viewer/scripts/*.txt` and the

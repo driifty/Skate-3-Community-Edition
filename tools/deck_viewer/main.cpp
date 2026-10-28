@@ -32,6 +32,7 @@
 #include "slide_revert.hpp" // ==== slide/revert ====
 #include "plants.hpp" // ==== plants ====
 #include "offboard_owner.hpp" // ==== offboard ====
+#include "surfaces.hpp" // ==== surfaces ====
 #include "../../viewer/examples/pause_menu_host.hpp"
 #include "skate3/ollie_graph.hpp"
 #include "skate3/animation_pose.hpp"
@@ -196,6 +197,7 @@ int main(int argc, char** argv) {
         bool host_plants=false,plants_trace=false; // ==== plants ==== --host-plants: no plant owner (602 / 601 / 600 reported and kept, plant bits 0)
         bool host_offboard=false,offboard_trace=false; // ==== offboard ==== --host-offboard: no off-board owner (500s unsupported, the old HOST observations)
         bool hippy_trace=false; // ==== hippy ==== --hippy-trace: per-tick deck / root / COM / hips / feet heights (world and deck-local)
+        bool host_surfaces=false,surfaces_trace=false; // ==== surfaces ==== --host-surfaces: physics_surfaces smooth, no surface vote / special-surface publication
         std::optional<std::filesystem::path> script_path;std::optional<std::uint64_t> script_ticks;
         std::optional<std::filesystem::path> record_dir; // --record DIR: play the script live, one tick and one PNG per frame
         std::filesystem::path camera_profile_path="private/camera.s3cam";bool retail_camera=true,camera_goofy=false,camera_shake=true;std::uint64_t camera_trace_every=0;
@@ -237,6 +239,8 @@ int main(int argc, char** argv) {
             if(arg=="--host-offboard"){host_offboard=true;continue;} // ==== offboard ==== diagnostic: no off-board owner
             if(arg=="--offboard-trace"){offboard_trace=true;continue;} // ==== offboard ==== per-tick Biped / possession trace
             if(arg=="--hippy-trace"){hippy_trace=true;continue;} // ==== hippy ==== per-tick deck / root / COM / feet heights
+            if(arg=="--host-surfaces"){host_surfaces=true;continue;} // ==== surfaces ==== diagnostic: the old HOST smooth surface
+            if(arg=="--surfaces-trace"){surfaces_trace=true;continue;} // ==== surfaces ==== per-tick vote / Processed2540 trace
             if (arg == "--no-vsync") { options.vsync = false; continue; }
             if (arg == "--no-aa") { options.msaa_samples = 1; continue; }
             if (arg == "--no-board-model") { load_retail_board = false; continue; }
@@ -918,7 +922,8 @@ int main(int argc, char** argv) {
         // (Animation168 = manual_exit); GroundAnimation 82D33E30's non-jump forces and Exit 82D33DB8.
         // Forces go through the lab's force queue (82C03EF0 / consumer 82C03718, DeckForceYOffset), angular
         // corrections through 82C07000 / 82C075B8, drag through 82D9CD60. Stock settings: the selected physics_mode,
-        // physics_surfaces smooth (HOST: the wheel-line surface vote 82C08818 is not run).
+        // physics_surfaces smooth until ProcessInput selects the Processed2540 profile (==== surfaces ====; with
+        // --host-surfaces it stays smooth: HOST, the wheel-line surface vote 82C08818 is not run).
         namespace gr=rf::ground;
         std::optional<gr::Settings> ground_settings;
         if(game_owner){ground_settings=gr::Settings::load(graph->collections(),gs::physics_mode_key(physics_mode),"smooth");lab.set_force_point_y_offset(ground_settings->force_point_y_offset);}
@@ -959,9 +964,37 @@ int main(int argc, char** argv) {
             return parts;};
         if(riding)std::cout<<"BOARD_CONTACTS Collision 3296..3299 / 3472 / 3475 from BoardGround 82C07D20 (FillPhysOut 82C02A80)"
                            <<(host_board_contacts?": off (--host-board-contacts), lab narrowphase list":"")<<'\n';
-        const ContactMaterialWords surface_wheel_material=ground_settings
+        ContactMaterialWords surface_wheel_material=ground_settings // ==== surfaces ==== the selected profile's wheel material (Processed2552)
             ?ContactMaterialWords{ground_settings->wheel_material[0],ground_settings->wheel_material[1],ground_settings->wheel_material[2]}
             :lab.standard_wheel_material();
+        // ==== surfaces (surfaces.hpp; README "Surfaces") ====
+        // The wheel surface vote 82C08818 over this tick's wheel lines (82C079E0) and BoardGround 82C07D20 ->
+        // Collision+16 (FillPhysOut 82C02FE0, after the solve) -> the next ProcessInput: the state variant's
+        // override (physics_mode Hash_5548109D7B0CB70C, Processed2528) and SurfacePhysics 82D86018 ->
+        // Processed2540 / 2544 / 2552, which select the ground profile (frame.rs GroundProfiles: PhysicsGround,
+        // GroundAnimation, RevertGround and SlideGround's settings and wheel material) and Slide's power-slide
+        // surface. ProcessOutput's special-surface writer 82DB8120 then turns surface 6 into State69 (teleport),
+        // 9 / 12 into State65 (wipeout) and a water contact into Collision 3481 / 28 -> the next Processed2488
+        // bit 30 / 2924 (WipeoutGround's special surface). Needs the riding outputs (BoardGround, wheel lines).
+        // --host-surfaces keeps the old HOST smooth surface (Processed2540 1, no State65 / 69, 2488 bit 30 0).
+        namespace sfc=rf::surfaces;
+        std::optional<sfc::Profiles> surface_profiles;
+        if(game_owner&&ground_settings&&riding&&!host_surfaces){
+            surface_profiles=sfc::Profiles::load(graph->collections(),gs::physics_mode_key(physics_mode));
+            const auto& v=surface_profiles->surface_override_enabled_60;
+            std::cout<<"SURFACES wheel surface vote 82C08818 -> Collision+16 -> Processed2540 (state variant "<<physics_mode<<" override "
+                     <<v[physics_mode]<<"; physics_surfaces smooth / rough / slow / slippery / veryslow BrakingScalar";
+            for(const auto& g:surface_profiles->ground)std::cout<<' '<<g.surface_braking_factor;
+            std::cout<<", Friction_MaxSpeedChange";
+            for(const auto& g:surface_profiles->ground)std::cout<<' '<<g.speed.speed_error_bound;
+            std::cout<<"), special surfaces 82DB8120; --host-surfaces keeps physics_surfaces smooth\n";
+        } else if(game_owner&&ground_settings&&!host_surfaces)std::cout<<"SURFACES off (no riding outputs: --host-wallride): physics_surfaces smooth\n";
+        std::uint32_t processed_2540=1;           // Processed2540 (1..5; smooth before the first ProcessInput and with --host-surfaces)
+        float processed_2924=0.f;                 // Processed2924 (Collision28 of the completed tick: the water height)
+        std::array<std::uint64_t,6> surface_mode_ticks{}; // ticks per Processed2540 (summary)
+        std::uint64_t surface_vote_changes=0,special_surface_65=0,special_surface_69=0,water_ticks=0;
+        std::uint32_t last_collision_16=0;
+        // ==== end surfaces ====
         const float wheel_hardness_2764=rf::bits(0x3F333333u); // Processed2764: initial equipment wheel hardness 82593988/94 (HOST equipment)
         gr::PhysicsGroundState ground_state;ground_state.human_player_2724=true; // ctor 82D37358, the human player
         gr::manual::State manual_state;gr::SpeedModelState speed_state;float heading_previous_284=0.f;
@@ -1237,11 +1270,11 @@ int main(int argc, char** argv) {
         // 82D3A900's board part here), Exit 82D3A828, Fill 82D3B010 (State84 = wall riding). RevertGround 102:
         // Enter 82D43488, Update 82D43518 (reckoning and pumping in the graph skater; capture, correction
         // 82D43800, anti flip, pump force and manual here), empty Exit, Fill 82D43B10 (State66 = active).
-        // Their Post is the Ground wipeout check. HOST (as the ground owner): physics_surfaces smooth (Processed2540
-        // - 1 = 0, no wheel-line surface vote), no BoardProbes wall-contact record (82D93DF0 returns the reset
+        // Their Post is the Ground wipeout check. The power-slide surface and wheel material are Processed2540 - 1
+        // (==== surfaces ====; smooth with --host-surfaces). HOST: no BoardProbes wall-contact record (82D93DF0 returns the reset
         // response: no wall riding, no wall launch 82D3AB10, a zero tag-16 force), no Processed2472 bit 17 producer
         // (82D944E8 never answers). --host-slide-revert: no owner, Processed2732 / 2744 = 0 as before.
-        constexpr std::size_t slide_surface_index=0; // Processed2540 - 1 (physics_surfaces smooth)
+        constexpr std::size_t slide_surface_index=0; // the startup line's smooth profile (==== surfaces ====: Update uses Processed2540 - 1)
         if(game_owner&&ground_settings&&!host_slide_revert){
             const auto& c=graph->collections();
             slide_revert.emplace(SlideRevertOwner{sr::RevertSettings::load(c),sr::SlideStock::load(c)});
@@ -1294,8 +1327,9 @@ int main(int argc, char** argv) {
             const auto& s=*ground_settings;const auto& stock=slide_revert->slide;
             const auto t=ground_toolkit((flags_2468&0x0010'0000u)!=0u);
             const auto& g=out.ground;
-            const auto& surface=stock.surfaces[slide_surface_index];
-            const auto& m=stock.materials[slide_surface_index];
+            const std::size_t surface_index=processed_2540-1u; // ==== surfaces ==== Processed2540 - 1 (2544 / 2552; 0 with --host-surfaces)
+            const auto& surface=stock.surfaces[surface_index];
+            const auto& m=stock.materials[surface_index];
             lab.set_wheel_material(ContactMaterialWords{m[0],m[1],m[2]}); // all four wheel volumes: the surface material (2552)
             const rf::V4 normal=out.wheel_normal,velocity=deck_v4(8),angular=deck_v4(12); // Processed464 (HOST wheel normal) / 400 / 720
             const rf::V4 up{out.reckoning_up[0],out.reckoning_up[1],out.reckoning_up[2],0.f}; // Processed544
@@ -1727,6 +1761,26 @@ int main(int argc, char** argv) {
             }
             flags_2484=grind?out.attribute_flags_2484:0u;  // IsDark / GrindTrick
             flags_2488=(flags_2488&0x001F'FFFFu)|out.attribute_flags_2488; // OneFootIntent
+            if(surface_profiles){ // ==== surfaces ==== finish_input: select_surface (82DB4484..4514 + 82D86018) from the completed
+                // PhysOut's Collision+16, frame.rs's GroundProfiles select, and publish_physical_outputs' Processed2488 bit 30 /
+                // 2924 from the completed Collision 3481 / 28 (82DB8120's water flag / height).
+                const auto po=sfc::publish_physical_outputs(flags_2488,publication.collision_3481,publication.collision_28);
+                flags_2488=po.flags_2488;processed_2924=po.collision_scalar_2924;
+                const auto selection=sfc::select_surface(surface_profiles->surface_override_enabled_60,static_cast<std::uint32_t>(physics_mode),
+                                                         publication.collision_surface_16);
+                if(selection.mode_2540!=processed_2540){
+                    std::cout<<"SURFACE tick "<<lab.ticks()<<": Collision+16 "<<publication.collision_surface_16<<" -> Processed2540 "<<processed_2540
+                             <<' '<<sfc::surface_key(processed_2540)<<" -> "<<selection.mode_2540<<' '<<sfc::surface_key(selection.mode_2540)
+                             <<" (2544 +"<<selection.primary_2544<<", 2552 +"<<selection.secondary_2552<<") | state "<<rf::state_value(state)
+                             <<" speed "<<rf::length(deck_v4(8))<<'\n';
+                    processed_2540=selection.mode_2540;
+                    ground_settings=surface_profiles->ground[processed_2540-1u];
+                    surface_wheel_material={ground_settings->wheel_material[0],ground_settings->wheel_material[1],ground_settings->wheel_material[2]};
+                }
+                ++surface_mode_ticks[processed_2540];
+                if((flags_2488&0x4000'0000u)!=0u)++water_ticks;
+                if(offboard)offboard_p.surface_mode_2540=processed_2540;
+            }
             if(wipeout){flags_2468|=out.wipeout_flags_2468;flags_2472|=out.wipeout_flags_2472;flags_2484|=out.wipeout_flags_2484; // ==== wipeout attributes ====
                 if(wipeout_teleport_pending)flags_2472|=0x0004'0000u; // the completed State69 (publication.rs replace_byte 2472 byte 18)
                 if(teleport_reply_pending){flags_2468|=2u;teleport_reply_pending=false;} // HOST checkpoint reply (825926F8 -> 2468 bit 1)
@@ -1974,6 +2028,7 @@ int main(int argc, char** argv) {
                 auto& wp=wipeout_p;
                 wp.flags_2468=flags_2468;wp.flags_2472=flags_2472;wp.flags_2476=flags_2476;wp.flags_2480=flags_2480;wp.flags_2484=flags_2484;wp.flags_2488=flags_2488;
                 wp.category_2512=rf::state_category(state);wp.timestep_2604=dt;wp.state_timer_2664=state_timer_1344;wp.time_on_ground_2752=time_on_ground_1352;
+                wp.collision_scalar_2924=processed_2924; // ==== surfaces ==== Processed2924 (0 with --host-surfaces)
                 wp.deck_velocity_400=deck_v4(8);wp.speed_2652=rf::length(wp.deck_velocity_400);wp.ground_normal_464=out.wheel_normal;
                 wp.up_544={out.reckoning_up[0],out.reckoning_up[1],out.reckoning_up[2],0.f};
                 const auto com=skater_com(out);wp.com_position_592=com[0];wp.com_velocity_608=com[1];
@@ -2792,6 +2847,26 @@ int main(int argc, char** argv) {
                 gs::BoardGroundObservation observation{riding->ground.wheel_normal,riding->ground.overall_normal};
                 if(const auto parts=board_part_contacts())observation.part_contact=*parts; // Collision 3296..3299 / 3472 / 3475
                 graph->set_board_ground(observation);
+                if(surface_profiles){ // ==== surfaces ==== FillPhysOut 82C02FE0: Collision+16 = the wheel surface vote 82C08818 (CollisionInfo
+                    // +776) over this tick's wheel lines (82C079E0, published before the solve) and BoardGround's contacts / water flag.
+                    std::array<bool,4> contacts{};for(std::size_t i=0;i<4;++i)contacts[i]=riding->ground.parts[i].in_contact;
+                    const auto& lines=riding->wheel_lines.physics_surfaces;
+                    const bool water=(riding->ground.collision_flags&0x0200'0000u)!=0u;
+                    publication.surfaces=true;
+                    publication.collision_surface_16=sfc::choose_surface(lines,contacts,water);
+                    if(publication.collision_surface_16!=last_collision_16){
+                        ++surface_vote_changes;
+                        std::cout<<"SURFACE tick "<<lab.ticks()<<": vote 82C08818 "<<last_collision_16<<" -> "<<publication.collision_surface_16<<" (wheel lines "
+                                 <<lines[0]<<' '<<lines[1]<<' '<<lines[2]<<' '<<lines[3]<<", contacts "<<contacts[0]<<contacts[1]<<contacts[2]<<contacts[3]
+                                 <<", water "<<water<<") | state "<<rf::state_value(state)<<" deck "<<f(lab.body()[4])<<','<<f(lab.body()[5])<<','
+                                 <<f(lab.body()[6])<<'\n';
+                        last_collision_16=publication.collision_surface_16;
+                    } else if(surfaces_trace)
+                        std::cout<<"SURFACES tick "<<lab.ticks()<<": vote "<<publication.collision_surface_16<<" lines "<<lines[0]<<' '<<lines[1]<<' '<<lines[2]
+                                 <<' '<<lines[3]<<" contacts "<<contacts[0]<<contacts[1]<<contacts[2]<<contacts[3]<<" Processed2540 "<<processed_2540
+                                 <<" | state "<<rf::state_value(state)<<" deck "<<f(lab.body()[4])<<','<<f(lab.body()[5])<<','<<f(lab.body()[6])
+                                 <<" speed "<<rf::length(deck_v4(8))<<'\n';
+                }
             }
             // ==== end wallride ====
             // ==== wipeout ==== post-physics in finish_skater order: BoardGround 82C07D20, SkeletonCollision
@@ -2894,6 +2969,7 @@ int main(int argc, char** argv) {
                     publication.wipeout_no_support_time_548=w.no_support_time_548;publication.wipeout_profile_148=w.profile_148;
                     publication.wipeout_below_surface_82=w.below_surface_82;publication.wipeout_hips_right_angle_496=w.hips_right_angle_496;
                     publication.wipeout_hips_up_angle_500=w.hips_up_angle_500;
+                    publication.collision_3483=w.imminent_surface_twelve_3483;publication.collision_predicted_64_y=w.predicted_position_64[1]; // ==== surfaces ==== read by 82DB8120
                     if(w.request_teleport_69)std::cout<<"WIPEOUT tick "<<lab.ticks()<<": recovery requests the teleport (State69) after "<<o.state.time<<" s (over "<<w.over_599<<")\n";
                     wipeout_teleport_pending=w.request_teleport_69;
                 }
@@ -2923,6 +2999,43 @@ int main(int argc, char** argv) {
                 publication.state_63=state==PS::LandingOnDeck&&offboard->landing_runtime.state.requests_board_flip(); // LandingOnDeckManager Fill 82D4E0E8..E0F4
             }
 #endif
+            // ==== surfaces ==== ProcessOutput's special-surface writer 82DB8120 after the component and selected-state Fills:
+            // the current state (Processed2508 after SetPhysicsState), Collision+16, BoardGround's water flag / height, the
+            // trajectory selection's surface category with KnownAir's Air 184 / 16, the SkeletonCollision Fill's material 6 /
+            // 12 contacts (Collision 214 / 217 / 208), the Wipeout300 Fill's 3483 / 64, the skeleton line tests (Processed960 /
+            // 1008 / 1056), the off-board feet bytes / BipedAir 144 / 148 / 32 and the footplant's surface. Surface 6 -> State69
+            // (the teleport request), 9 / 12 -> State65 (IsWipeout's publication: the graphs' wipeout), water -> Collision
+            // 3481 / 28 (the next Processed2488 bit 30 / 2924). Inputs without their owner keep the ProcessOutput reset.
+            if(surface_profiles&&riding){
+                sfc::SpecialSurfaceFrame sf;
+                sf.state_2508=rf::state_value(state);
+                sf.collision_surface_16=publication.collision_surface_16;
+                sf.board_flags_808=riding->ground.collision_flags;
+                sf.board_height=riding->ground.surface_twelve_height;
+                if(const auto& selection=trajectory->selector().selection())sf.air_surface_category_232=selection->surface_category;
+                sf.air_184=publication.air_184;
+                if(state==PS::KnownAir)sf.air_collision_position_16_y=known_air.collision_position_112[1]; // KnownAir Fill 82D36880 Air 16
+                if(wipeout){const auto& fbk=wipeout->feedback;sf.collision_214=fbk.flags.material_6;sf.collision_217=fbk.flags.material_12;
+                    sf.collision_surface_height_208=fbk.material_12_height;}
+                sf.collision_3483=publication.collision_3483;sf.collision_predicted_position_64_y=publication.collision_predicted_64_y;
+                if(offboard)for(std::size_t k=0;k<3;++k){const auto& l=offboard_p.lines[k];sf.line_tests_960_1008_1056[k]={l.surface,l.position[1],l.valid};}
+                sf.offboard_306_307=publication.offboard.flags_306_307;sf.offboard_word_144=publication.offboard.word_144;
+                sf.offboard_scalar_32=publication.offboard.scalar_32;sf.offboard_scalar_148=publication.offboard.scalar_148;
+                if(plants){const auto& fo=plants->footplant_out;sf.air_448=fo.flag_448;sf.footplant_surface_224=fo.surface_224;
+                    sf.footplant_surface_height_216=fo.surface_height_216;}
+                sfc::SpecialSurfaceOutput so;
+                so.state_65=publication.state_65;so.state_69=wipeout_teleport_pending;
+                sfc::publish_special_surface(sf,so);
+                if(so.state_65&&!publication.state_65){++special_surface_65;
+                    std::cout<<"SURFACE tick "<<lab.ticks()<<": special surface 82DB8120 State65 (wipeout) | state "<<sf.state_2508<<" Collision+16 "
+                             <<sf.collision_surface_16<<" water "<<int(so.collision_3481)<<" height "<<so.collision_28<<'\n';}
+                if(so.state_69&&!wipeout_teleport_pending){++special_surface_69;
+                    std::cout<<"SURFACE tick "<<lab.ticks()<<": special surface 82DB8120 State69 (teleport) | state "<<sf.state_2508<<" Collision+16 "
+                             <<sf.collision_surface_16<<'\n';}
+                publication.state_65=so.state_65;wipeout_teleport_pending=so.state_69;
+                publication.collision_3481=so.collision_3481;publication.collision_28=so.collision_28;
+            }
+            // ==== end surfaces ====
             // PostWipeoutCheck order (render_pose.rs publish): the error correction moves
             // record parts 1..23, the deck wobble replaces record part 0 (and is the IK
             // board), then the IK passes write live parts and record. The drawn skater
@@ -3134,6 +3247,11 @@ int main(int argc, char** argv) {
                                   <<"; deck "<<f(b[4])<<','<<f(b[5])<<','<<f(b[6])<<'\n';
                 if(riding)std::cout<<"WALLRIDE summary: wall probe hits "<<wall_probe_hits<<", wall contact ticks "<<wall_contact_ticks
                                    <<", wall jumps "<<wall_jumps<<'\n'; // ==== wallride ====
+                if(surface_profiles)std::cout<<"SURFACES summary: ticks per Processed2540 smooth "<<surface_mode_ticks[1]<<" rough "<<surface_mode_ticks[2]
+                                             <<" slow "<<surface_mode_ticks[3]<<" slippery "<<surface_mode_ticks[4]<<" veryslow "<<surface_mode_ticks[5]
+                                             <<", vote changes "<<surface_vote_changes<<", special-surface State65 "<<special_surface_65<<" / State69 "
+                                             <<special_surface_69<<", water ticks (2488 bit 30) "<<water_ticks<<"; deck "<<f(lab.body()[4])<<','
+                                             <<f(lab.body()[5])<<','<<f(lab.body()[6])<<'\n'; // ==== surfaces ====
                 if(ttl_count_published||ttl_count_ballistic)
                     std::cout<<"TIME_TO_LAND summary: mean |error| vs the actual landing: published Air184 "
                              <<(ttl_count_published?ttl_error_published/static_cast<double>(ttl_count_published):-1.)<<" s over "<<ttl_count_published

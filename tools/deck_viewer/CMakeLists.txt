@@ -270,3 +270,20 @@ target_link_libraries(skate3_hippy_jump_tests PRIVATE skate3_anim_host skate3_co
 get_filename_component(_hippy_trace "${CMAKE_CURRENT_SOURCE_DIR}/../../research/private/hippy-ref-stage/trace.txt" ABSOLUTE)
 add_test(NAME hippy_jump_vs_rust COMMAND skate3_hippy_jump_tests "${_hippy_trace}")
 # ==== end hippy ====
+# ==== surfaces ====
+# TU3 surface types (surfaces.hpp, README "Surfaces"): the wheel surface vote 82C08818 ->
+# Collision+16 (FillPhysOut 82C02FE0) -> ProcessInput's state variant override and SurfacePhysics
+# 82D86018 -> Processed2540 / 2544 / 2552 (the five physics_surfaces ground profiles), the
+# special-surface publication 82DB8120 (State65 / State69, Collision 3481 / 28 -> Processed2488
+# bit 30 / 2924) and the FilteredState stairs counter. The ported Rust unit tests; the stock
+# profiles from db.big (data-gated); and the private Rust differential trace
+# (research/private/surfaces-ref-stage; skips with exit 0 when absent).
+add_executable(skate3_surfaces_tests surfaces_tests.cpp)
+target_link_libraries(skate3_surfaces_tests PRIVATE skate3_anim_host skate3_core skate3_assets)
+add_test(NAME surfaces_rust_tests COMMAND skate3_surfaces_tests)
+if(EXISTS "${_air_reckoning_db}")
+  add_test(NAME surfaces_stock_settings COMMAND skate3_surfaces_tests --stock "${_air_reckoning_db}")
+endif()
+get_filename_component(_surfaces_trace "${CMAKE_CURRENT_SOURCE_DIR}/../../research/private/surfaces-ref-stage/trace.txt" ABSOLUTE)
+add_test(NAME surfaces_vs_rust COMMAND skate3_surfaces_tests --vs-rust "${_surfaces_trace}" "${_air_reckoning_db}")
+# ==== end surfaces ====

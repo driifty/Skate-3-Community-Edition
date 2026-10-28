@@ -127,7 +127,9 @@ HOST capture). `scripts/push_ollie_kickflip_tre180.txt` is the demo line
 `scripts/powerslide.txt` / `scripts/revert_after_180.txt` a power slide and a
 revert (see Slides and reverts; `lflick` replays a left-stick pattern),
 `scripts/offboard_walk_remount.txt` gets off, runs and gets back on, `scripts/hippy_jump.txt`
-hippy-jumps twice and `scripts/offboard_jump.txt` jumps on foot (see Off-board); encode with
+hippy-jumps twice and `scripts/offboard_jump.txt` jumps on foot (see Off-board),
+`scripts/surface_water.txt` drops into the water and `scripts/surface_grass.txt`
+rolls on grass (see Surfaces); encode with
 `ffmpeg -framerate 60 -i DIR/frame_%05d.png -c:v libx264 -crf 18 -pix_fmt yuv420p OUT.mp4`
 and keep the output under the ignored `private/`.
 
@@ -423,8 +425,8 @@ pumping absorption / acceleration, board-at-Y delta 2768
 (publish_adjusted_board), Processed192 (previous skeleton root Z, effective),
 the state timer 2664, frames since teleport 2584, physics_mode easy, the
 wheel normal 464 (BoardGround 82C07D20) and the wall probe record of 82D93DF0
-(see Wall rides; both HOST with `--host-wallride`). HOST: surface
-`smooth` (the wheel-line surface vote 82C08818 is not run), wheel hardness /
+(see Wall rides; both HOST with `--host-wallride`), the surface profile of
+Processed2540 (see Surfaces; smooth with `--host-surfaces`). HOST: wheel hardness /
 truck tightness 0.7 (initial equipment 82593988/94, as the reference), no
 Processed2472 bit 17 (Skeleton collision contact_4070) so 82D944E8
 never responds, no grind edges (Processed1516 = 0: hang-ups / halfpipe catches
@@ -672,8 +674,8 @@ HOST / not run: the checkpoint history (respawn.rs, actor 82592518 / 825926F8):
 702's reply is the viewer's reset spot on the board, and the teleport drops the
 board there like T; 702 runs no skeleton update (the ragdoll holds for its two
 ticks) and its State8 / 61 are not published; the KnownAir apex latch of the
-upside-down check; water / special surfaces (Processed2488 bit 30, collision
-scalar 2924 = 0); the external impulse (2488 bit 21 / 944), the living-world
+upside-down check (water / special surfaces, Processed2488 bit 30 / 2924, are REF
+since the surface port, see Surfaces); the external impulse (2488 bit 21 / 944), the living-world
 push (2468 bit 2 / 1520) and the interaction probe (1792); MoveBoard (2472 bit
 11 / 816, the grind's Wipeout16 impulse is not published; WipeoutGround
 throws if it ever appears); the skeleton controller's ground / air driven
@@ -890,8 +892,9 @@ Revert transition, so a gesture at the old 344 never reverted. The 21 older
 scripts produce identical logs (every line up to SCRIPT_DONE) with and without
 the owner, and `--host-slide-revert` reproduces the previous binary's logs.
 
-HOST / not run: physics_surfaces smooth (Processed2540 - 1 = 0; the wheel-line
-surface vote 82C08818 is not run, as for the ground owner); no BoardProbes
+The power-slide surface (Powerslide_YawStrength / YawDamping) and wheel
+material are Processed2540 - 1's (see Surfaces; smooth with `--host-surfaces`).
+HOST / not run: no BoardProbes
 wall-contact record, so 82D93DF0 returns the reset response (no wall riding,
 no Slide wall launch 82D3AB10, a zero tag-16 force); no Processed2472 bit 17
 producer, so the collision response 82D944E8 never answers; Processed2472 bit
@@ -1003,8 +1006,8 @@ volumes when FootPlant exits (unless a count holds them); Processed464 is the
 HOST wheel normal, so the hand plant's slope gate and the grind_surface probes
 see the lab's mean contact normal; the plant reckoning and the plant roots use
 the reckoning frame of the completed tick (one graph tick later than the game,
-as for KnownAir); the special-surface footplant path (special_surface.rs 601)
-and the plant scoring are not run; the HandPlantManager's actor query context
+as for KnownAir); the plant scoring is not run (the special-surface footplant
+path, 82DB8120's 601 / 602 branches, runs since the surface port, see Surfaces); the HandPlantManager's actor query context
 (Processed2948 / 2952) is not carried into the surface probes.
 
 Verification: CTest `plants_vs_rust` (private harness
@@ -1200,16 +1203,129 @@ the AirDismounting revert (AnimOut 10932 bit 28 / revert frames: the viewer's gr
 host has no AirDismounting operation, the LandingOnDeck skeleton gets none) and the
 LandingOnBoard pose adjustment 82BDCC28 (as the other landing adjustments); the
 LandingOnDeck packet bone-0 reset reaches the foot IK's globals only (its one
-consumer in the tick); Processed1776 external physics (0) and 2540 (smooth, 1);
+consumer in the tick); Processed1776 external physics (0); Processed2540 is REF
+(see Surfaces; smooth with `--host-surfaces`);
 AnimOut 10880 / Player1280 are only reset by the reference (0); GeneralUpdate's gravity displacement and
 the target discontinuity reset 82BE2798 (not run for any state in the viewer); the
 landing / board offset adjustment 82BDD630 (as the foot IK); the off-board collision
-plane override (Processed880 / 896 under 2480 bit 1); OffBoard 306 / 307 / 334 /
-144..240, Ground 312 / 322 / 323, Collision 48 / 3482, Reckoning 144 / 164 and
+plane override (Processed880 / 896 under 2480 bit 1); OffBoard 334 / 160..240 /
+152..156 (306 / 307 / 144 / 148 feed 82DB8120, see Surfaces), Ground 312 / 322 / 323, Collision 48 / 3482, Reckoning 144 / 164 and
 State 36 / 40 / 86 are computed by the Fills but not read by the viewer; with `--host-wipeout` the board collision flags 872 / wheel surfaces /
 hand contacts / extra pose errors are not observed (0). The camera stays the HOST
 board-following one (it follows the carried / left board). Runtime data: none
 beyond the private bundle (db.big, the stock OffBoard.abin / graphs, the map).
+
+### Surfaces
+
+The TU3 surface types run from the map's collision (2026-10-28; Rust reference
+skate-core `physics/contact_feedback/collision_info.rs`, `physics/board_ground.rs`,
+`player/input_phase/{publication,special_surface}.rs`, `physics/filtered_state.rs`,
+skate-game `ground_runtime/{surface,settings}.rs`, `player_input/initial.rs`,
+`player_state/publication.rs`, `slide_state/*`, read only). Every collision
+triangle carries a packed surface; its physics type is `(tag >> 7) & 31`
+(University: 1 smooth paving, 2 rough, 3 slow and 5 veryslow lawns, 7 trees, 8
+stairs, 12 water, 6 / 9 / 13 elsewhere; `skate3_surfaces_tests --survey` lists
+them). Before this port the viewer always ran physics_surfaces smooth.
+
+- `surfaces.hpp` (namespace `reference::surfaces`): the wheel surface vote
+  82C08818 (`choose_surface`: each wheel line's physics type, 82C079E0, counts 4
+  with a contact and 1 without, ties keep the lower ID, 14 / 15 never win, no
+  hit is smooth, BoardGround's water flag CollisionInfo 808 bit 25 forces 12);
+  ProcessInput's selection (82DB4484..82DB4514: the state variant's +60 byte,
+  physics_mode Hash_5548109D7B0CB70C, maps 1..3 -> 1, 5 -> 3, 13 -> 2; then
+  SurfacePhysics 82D86018: 1..5 stay, 6 -> 3, anything else -> 1, plus the 2544 /
+  2552 record offsets); the special-surface writer 82DB8120 (riding states 100..104
+  / 503: Collision+16 6 -> State69 (teleport), 9 / 12 -> State65 (wipeout) and
+  Collision 3481 / 28 = BoardGround's water flag / height; KnownAir 201: the
+  trajectory selection's surface category 12 under 0.065 s to land; WipeoutGround
+  300: SkeletonCollision's material 6 / 12 contacts, else Wipeout300's imminent
+  water; BipedGround / pushing 500 / 502: the feet's line tests; BipedAir 501;
+  FootPlant 601; Boneless 602); publish_physical_outputs' Processed2488 bit 30 /
+  2924 from Collision 3481 / 28; the FilteredState stairs counter (`!(category
+  100 && surface 8)`); and `Profiles` (the five physics_surfaces ground profiles of
+  the selected physics_mode, the five state variants' override byte).
+- RECOVERED link the reference leaves open: input_phase/types.rs names
+  ProcessInput's default surface `player+1896 -> +0 -> +24 -> +16` but keeps it in a
+  host field nothing writes (`surface_default_mode`), so the reference always
+  selects smooth. In TU3 player+1896 is the SurfacePhysics object (constructor
+  82D85D08 called at 82DB1CD0..1CE4 with +0 = player+1800, the PhysOut, and +4 =
+  player+1804, Processed), PhysOut+24 is the collision record (82DE4AEC..4B00;
+  FillPhysOut 82C02A80 writes Collision 3296.. through it) and 82C02FD8..2FE0 stores
+  the vote (CollisionInfo+776) at its +16. So Processed2540 is the completed tick's
+  vote, one tick late, as the viewer runs it.
+- main.cpp (delimited `==== surfaces ====`): the vote after the solve (riding
+  outputs: this tick's wheel lines and BoardGround) -> the PhysOut's Collision+16;
+  the next ProcessInput selects Processed2540 and with it the ground profile
+  (frame.rs GroundProfiles: PhysicsGround, GroundAnimation, RevertGround and
+  SlideGround read every surface binding, BrakingScalar, Friction_MaxSpeedChange,
+  FrictionVsSpeedNew, StraightenOut_ForceTime / _Scalar, SideFriction_Scalar and
+  the wheel material WheelStatic / DynamicFriction) and Slide's power-slide surface
+  / wheel material (2544 / 2552); 82DB8120 after the state Fills (State65 joins
+  IsWipeout's publication, State69 the recovery's teleport request, Collision
+  3481 / 28 -> the next Processed2488 bit 30 / 2924 for WipeoutGround's special
+  surface: Enter's ragdoll request 10 and Update's buoyancy 82BE3998);
+  LandingOnDeck's can-land gate reads Processed2540; `graph_skater.*`: Collision+16
+  -> the FilteredState stairs counter, the off-board publication carries OffBoard
+  306 / 307 / 144 / 148. `SURFACE` lines log every vote / Processed2540 change and
+  special-surface request, `SURFACES summary` the ticks per profile;
+  `--surfaces-trace` prints the vote every tick. `--host-surfaces` keeps the old
+  behaviour (smooth, no vote, no special surfaces; every script's log equals the
+  previous binary's, after the volatile load / camera / post-script IK lines).
+
+Stock data (db.big, `surfaces_stock_settings`): smooth / rough / slow / slippery /
+veryslow BrakingScalar 1 / 1.2 / 2 / 0.5 / 2, Friction_MaxSpeedChange 0.3 / 0.2 /
+0.1 / 0.7 / 0.4, SideFriction_Scalar 70 / 80 / 100 / 70 / 100, StraightenOut_Scalar
+0.018 (slippery 0.005), wheel friction 0.8 / 0.7, 0.85 / 0.75, 0.9 / 0.8, 0.7 / 0.5,
+1 / 0.99. Only easy has the state variant override, so in easy rough and slow ride
+as smooth and veryslow as slow; normal (the viewer's default) and hardcore use
+the voted profile directly. The grind states read no surface-dependent setting
+(Nonspecific's tilt blending / anti-flip are surface independent; GrindTrick 202,
+whose wheel material would be the profile's, is not run), so grinds behave the
+same on every surface; the graph skater's steering prefix reads no surface
+binding either.
+
+Verification: CTest `surfaces_vs_rust` replays the private Rust trace
+(`research/private/surfaces-ref-stage`: the read-only skate-core choose_surface,
+publish_special_surface and FilteredState; select_surface / select_surface_mode /
+replace_byte and the ground_runtime surface bindings copied verbatim; 40,000
+votes, 20,000 selections, 60,000 special-surface publications, 10,000 output
+publications, 400 FilteredState sequences, 2,000 composed vote -> special surface
+-> next ProcessInput sequences with the stock variant table, the 15 stock
+profile lines and the variant table): 132,416 records, 1,076,520 words, 0
+mismatches. `surfaces_rust_tests` (special_surface.rs's tests, the input_phase
+selection test and vote edges) and `surfaces_stock_settings`.
+
+Observed (`--advance-ticks 60`, physics_mode normal): `scripts/surface_water.txt`
+(HOST placement above the water channel north-east of the spawn): the board lands
+on the water at tick 23, the vote forces 12 and 82DB8120 publishes State65 and the
+water flag (height 67.94): 100 -> WipeoutGround 300 at 24 with no request (the
+graphs' wipeout), the special-surface ragdoll, 382 ticks with Processed2488 bit 30,
+the recovery teleports after 4.07 s; the second drop takes the KnownAir branch
+(201 -> 300 at 24). With `--host-surfaces` the board lands on the water and stays
+(200 201 100). `scripts/surface_grass.txt` (HOST placement at the top of the
+veryslow lawn north of the spawn, ~7 % downhill): Processed2540 5 from the
+landing (tick 26), one push peaks at 3.6 m/s, the board is at 0.64 m/s 50 ticks
+later and creeps at 0.11 m/s (veryslow's FrictionVsSpeedNew holds it on the
+slope); smooth (`--host-surfaces`) rolls on (7.05 m/s at the end of the push, 9.7
+m/s down the slope) and runs out into the wall at the bottom (100 -> 500 -> 300 at
+tick 284).
+The 34 older scripts keep their state sequences and 0 graph diagnostics; the
+planter rims north of the spawn are rough (type 2), so the scripts that land or
+grind on them select rough for those ticks (carve_after_Ollie 51, grind_ledge 65,
+grind_rolloff 116, carve_after_PopShuvit 24, footplant 5, offboard_grind_runout 20)
+and wipeout_bad_landing votes stairs (8 -> smooth); only carve_after_PopShuvit's
+speeds change (its 50-50 entry 5.97 -> 5.95 m/s, final 5.187 -> 5.178 m/s: two
+landing ticks on the rough rim). No script needed re-timing.
+
+HOST / not run: the vote needs the riding outputs (`--host-wallride` keeps smooth);
+the respawn checkpoint's ground category (respawn.rs active_surface; the viewer's
+teleport reply is the HOST reset spot) and the audio record (board surface,
+rolling sounds) are not run; GrindTrick 202 (its profile wheel material) is not
+run; with `--host-wipeout` the graphs still read a surface State65 (the
+selector's 300 is then reported and the state kept) and State69 has no consumer
+(Processed2472 bit 18 is the wipeout owner's); the off-board line tests (Processed960 /
+1008 / 1056) exist only with the off-board owner, so 82DB8120's 500 / 502 / 602
+branches read the reset (no hit) without it.
 
 ### Push
 
@@ -1359,7 +1475,7 @@ family reads its publication and throws on an absent producer.
 | grind_conditions.air_time_184 | REF | Air 184 as above (`--host-air-owner`: ballistic, HOST) | Air 184 |
 | conditions.speeds.speed / forward_speed | REF | \|v - n(v.n)\| with the reckoning ground normal / v . effective Z | SkateboardMotion 164 / 168 |
 | conditions.speeds.speed_and_slope | REF | 82DB5E10 with physics_heading curves; wheel normal Y (BoardGround; HOST with `--host-wallride`) | SkateboardMotion 192 |
-| conditions.physical_state.category / grinding / grind_name | REF | FilteredState 82DE5BA0 over the published state / filtered grinding / filtered grind name text | filtered output |
+| conditions.physical_state.category / grinding / grind_name | REF | FilteredState 82DE5BA0 over the published state / filtered grinding / filtered grind name text; its stairs counter reads Collision+16 (the wheel surface vote, see Surfaces; `--host-surfaces`: HOST surface 0, the counter always advances) | filtered output |
 | conditions.time_since_last_input | HOST | 0 | Processed2748 (bit 2472.23 has no producer; the reference also publishes 0) |
 | conditions.mirrored / riding_fakie | REF | actor stance | 82BA4C30 / 82BA4C78 |
 | conditions.push_brake.ground_axis_y | REF | Ground80 Y: BoardGround 82C07D20 wheel normal of the completed tick (wheel contacts and line queries, `wallride.hpp`); `--host-wallride`: the mean lab wheel contact normal (HOST) | Ground80 |
@@ -1411,7 +1527,9 @@ riding and grind ports: 117 / 63; before the wipeout owner: 128 / 52; before
 the wall ride feed: 138 / 42; before the plant owners: 141 / 39; before the
 off-board owner: 146 / 34; the slide / revert owners change no row: they make
 the selector inputs Processed2732 / 2744 REF and add states 101 / 102 to the
-published state; `--host-offboard` gives back the off-board owner's 32 rows,
+published state; the surface port changes no row either: it makes the
+FilteredState stairs counter's Collision+16 REF and feeds State65 (wants_wipeout)
+from the special surfaces, see Surfaces; `--host-offboard` gives back the off-board owner's 32 rows,
 `--host-plants` the plants' 5, `--host-wipeout` the wipeout's 10,
 `--host-foot-ik` the IK's 3, `--host-wallride` the wall ride's 3,
 `--host-air-owner` returns to 106 / 74). The skeleton root

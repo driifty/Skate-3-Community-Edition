@@ -1,0 +1,16 @@
+# Deck viewer scripted input (HOST automation, see script_input.hpp); run after
+# --advance-ticks 60 on University (README "Surfaces").
+# HOST test placement: above the water channel north-east of the spawn (x
+# 340..343, y 67.94, physics type 12), facing +Z. The board drops 1 m onto the
+# water: BoardGround's contact reports carry surface 12 (CollisionInfo 808 bit
+# 25), the vote forces Collision+16 12 and the special-surface writer 82DB8120
+# publishes State65 (the graphs' wipeout) and the water flag / height
+# (Collision 3481 / 28 -> Processed2488 bit 30 / 2924): 100 -> WipeoutGround
+# 300 on the water path (Enter's special-surface ragdoll request 10; Update's
+# buoyancy 82BE3998 lifts the parts below the water height + 0.1 m and drags
+# them) until the recovery teleports (HOST checkpoint: the
+# same spot), then the second drop takes KnownAir's water probe (82DB8120's
+# 201 branch: the selection's surface category 12 under 0.065 s to land):
+# 201 -> 300. Compare --host-surfaces (the board lands on the water and stays).
+0    spawn 341.5 67.94 -320
+400  end
