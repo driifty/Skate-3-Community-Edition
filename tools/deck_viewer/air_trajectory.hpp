@@ -189,6 +189,10 @@ public:
     // board_world.rs query_thin_line (the zero-radius wheel line queries 82C07788):
     // the nearest triangle_segment fraction, unclamped, static triangles' fatness 0.
     std::optional<float> thin_line_fraction(const V4& start, const V4& end) const;
+    // The same nearest hit with its triangle_segment normal and the triangle's packed
+    // surface (riding_outputs.rs WheelLineHit: geometry.fraction / normal, entry tag).
+    struct ThinLineHit { float fraction{}; V4 normal{}; std::uint32_t surface{}; };
+    std::optional<ThinLineHit> thin_line_hit(const V4& start, const V4& end) const;
     std::vector<std::array<V4, 3>> nearby(const V4& center, float radius) const;
     QueryResult query(const QueryRequest& request) const; // 82E099A0
     const CollisionWorld& world() const { return *world_; }

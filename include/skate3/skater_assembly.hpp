@@ -27,6 +27,14 @@ public:
     // Enter 82D91330 disables the four foot parts 19/15/20/16; Exit restores
     // them). Default: none suppressed.
     std::array<bool,26> collision_disabled{};
+    // Skeleton collision assembly group (SkeletonCollisionMode::set_group, collision_mode.rs):
+    // 5 normal (82BE70D8), 6 ragdoll (82BE6D60), 7 for the wipeout request 10 (selector
+    // 82D913C0 mode 9). Gates the world and board pairs in DeckLab with the native table.
+    std::uint32_t assembly_group{5};
+    // Per-part contact material while the ragdoll owns it (82BE6D60 FrictionRagdoll /
+    // FrictionRagdollHead, selector mode 8 constructor material 3076); nullopt = the
+    // normal FrictionNormal / RestitutionNormal (SetUpNormal 82BE7280).
+    std::array<std::optional<ContactMaterialWords>,26> material_override{};
     ContactMaterialWords material(unsigned part)const;
     // HOST diagnostic carrier for a static rig. Does not implement animation/IK.
     // Caller supplies all four world targets, including physical COM capsules.

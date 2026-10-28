@@ -91,6 +91,22 @@ public:
     // grind triplet; otherwise the profile's standard materials.
     void set_grind_materials(bool grind){grind_materials_=grind;}
     bool grind_materials()const{return grind_materials_;}
+    // ---- Wipeout (skate-game physics/wipeout_states lifecycle.rs, Enter 82D3B5E8 / Exit 82D3B990) ----
+    // Board collision group (BoardRuntime::set_collision_group): 4 riding, 7 while the
+    // wipeout owner has the board. The skater's group is SkaterAssembly::assembly_group;
+    // the native table (native_collision_groups_allow) gates board/skater pairs with both.
+    void set_collision_group(std::uint32_t group){board_group_=group;}
+    std::uint32_t collision_group()const{return board_group_;}
+    // Enter: wheel, truck and deck materials = physics_wipeout SkateboardFriction /
+    // SkateboardRestitution (all three parts); nullopt (Exit) restores the part materials.
+    void set_board_material_override(std::optional<ContactMaterialWords> material){board_material_override_=material;}
+    // The compiled contact rows after the last tick's iterations (64 words each, the
+    // solver's accumulated impulse in words 20..23), for the post-physics reports
+    // (contact_feedback board_reports.rs / skeleton_feedback.rs collect). Row words 31 / 43
+    // hold the reaction ids: board parts 0..6, hook 7, skater actor_base + part,
+    // targets target_base + i, the static world world_id.
+    struct SolvedContacts{std::vector<std::array<std::uint32_t,64>> rows;std::size_t actor_base{},target_base{},world_id{};};
+    const SolvedContacts& solved_contacts()const{return solved_;}
 
     // --- Hook drive (82C0D330) and ollie pop (82D93618/82C04168) ---
     // Present on full boards when the private hook/jump transcriptions exist.
@@ -165,6 +181,9 @@ private:
     std::array<std::uint32_t,7> saved_drag_{};
     bool drag_saved_{};
     bool grind_materials_{};
+    std::uint32_t board_group_{4};
+    std::optional<ContactMaterialWords> board_material_override_;
+    SolvedContacts solved_;
     DeckProfile profile_;
     std::array<BodyWords,7> bodies_{};
     std::array<InertiaWords,7> inertias_{};

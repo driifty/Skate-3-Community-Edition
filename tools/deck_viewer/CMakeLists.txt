@@ -158,3 +158,20 @@ target_link_libraries(skate3_ground_riding_tests PRIVATE skate3_anim_host skate3
 get_filename_component(_ground_riding_trace "${CMAKE_CURRENT_SOURCE_DIR}/../../research/private/ground-riding-ref-stage/trace.txt" ABSOLUTE)
 add_test(NAME ground_riding_vs_rust COMMAND skate3_ground_riding_tests "${_ground_riding_trace}")
 add_test(NAME ground_riding_stock_settings COMMAND skate3_ground_riding_tests --stock "${_air_reckoning_db}")
+
+# Wipeout owner port (wipeout.hpp: the request checks Ground 82D8F9E0 / Air 82D90358 /
+# plants / grind Post 82D43098 and WipeoutGround 300's state functions; skeleton_feedback.hpp:
+# SkeletonCollision 82BD4A30, pose errors 82BEBEA8, contact spy, BoardGround 82C07D20;
+# wipeout_owner.hpp: the stock settings, the ragdoll collision modes and the update order).
+# Unit checks; the stock settings from db.big with the skater profile (data-gated); and the
+# private Rust differential trace (research/private/wipeout-ref-stage: the read-only
+# skate-core wipeout / feedback functions; skips with exit 0 when absent).
+add_executable(skate3_wipeout_tests wipeout_tests.cpp wipeout_vs_rust.cpp grind_core.cpp air_trajectory.cpp)
+target_link_libraries(skate3_wipeout_tests PRIVATE skate3_anim_host skate3_core skate3_assets)
+add_test(NAME wipeout_rust_tests COMMAND skate3_wipeout_tests)
+if(EXISTS "${_air_reckoning_db}" AND EXISTS "${_deck_viewer_private}/skater-drives.s3skel")
+  add_test(NAME wipeout_stock_settings COMMAND skate3_wipeout_tests --stock "${_air_reckoning_db}" "${_deck_viewer_private}/skater-drives.s3skel")
+endif()
+get_filename_component(_wipeout_trace "${CMAKE_CURRENT_SOURCE_DIR}/../../research/private/wipeout-ref-stage/trace.txt" ABSOLUTE)
+add_test(NAME wipeout_vs_rust COMMAND skate3_wipeout_tests --vs-rust "${_wipeout_trace}" "${_air_reckoning_db}"
+         "${_deck_viewer_private}/skater-drives.s3skel")

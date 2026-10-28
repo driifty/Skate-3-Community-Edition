@@ -143,8 +143,9 @@ void DeckLab::tick(const CollisionWorld& world){
     if(bindings.size()!=gps.size())throw std::logic_error("Volume/body binding mismatch");
     std::size_t volume_index=0;
     std::vector<WorldMovingVolume> moving;float inf=std::numeric_limits<float>::infinity();Vec3 low{inf,inf,inf},high{-inf,-inf,-inf};
-    for(const auto& gp:gps){WorldMovingVolume v;v.gp=gp;v.native_type=static_cast<std::uint32_t>(gp.type());v.group=4;v.eligible=1;v.body=bindings.at(volume_index++);v.material=v.body==deck_index_?profile_.material:board_->parts[v.body].material;v.padding=profile_.padding;
+    for(const auto& gp:gps){WorldMovingVolume v;v.gp=gp;v.native_type=static_cast<std::uint32_t>(gp.type());v.group=board_group_;v.eligible=1;v.body=bindings.at(volume_index++);v.material=v.body==deck_index_?profile_.material:board_->parts[v.body].material;v.padding=profile_.padding;
         if(grind_materials_)v.material=ContactMaterialWords{0,0,0}; // 82C090C0 grind triplet: zero friction / restitution
+        if(board_material_override_)v.material=*board_material_override_; // wipeout Enter 82D3B5E8: SkateboardFriction / Restitution
         for(unsigned k=0;k<3;++k){V axis{};axis[k]=one;const auto bounds=project_gp(gp,axis,true,q);const auto margin=o.add(gp.fatness(),profile_.maximum_separation);
             v.query_box.minimum[k]=o.sub(bounds.min[0],margin);v.query_box.maximum[k]=o.add(bounds.max[0],margin);}
         const auto a=xyz(v.query_box.minimum),b=xyz(v.query_box.maximum);low={std::min(low.x,a.x),std::min(low.y,a.y),std::min(low.z,a.z)};high={std::max(high.x,b.x),std::max(high.y,b.y),std::max(high.z,b.z)};moving.push_back(v);
@@ -182,7 +183,7 @@ void DeckLab::tick(const CollisionWorld& world){
         const auto actor_gps=skater_->volumes();
         auto actor_settings=settings;actor_settings.fixup.edge_cos_bend_normal_threshold=u(-1.f); //82BE5094
         TempContactBuffer actor_buffer;actor_buffer.capacity=std::numeric_limits<std::uint32_t>::max();actor_buffer.distance_squared_threshold=u(-1.f);actor_buffer.allow_flush=1;actor_buffer.deferred_reduction=1;
-        for(unsigned i=0;i<26;++i){if(!skater_->collision_enabled(i)||!native_collision_groups_allow(5,0))continue;
+        for(unsigned i=0;i<26;++i){if(!skater_->collision_enabled(i)||!native_collision_groups_allow(skater_->assembly_group,0))continue;
             WorldMovingVolume v;v.gp=actor_gps[i];v.body=actor_base+i;v.native_type=static_cast<std::uint32_t>(v.gp.type());v.eligible=1;v.group=0;v.padding=profile_.padding;v.material=skater_->material(i);
             for(unsigned k=0;k<3;++k){V axis{};axis[k]=one;const auto bounds=project_gp(v.gp,axis,true,q);const auto margin=o.add(v.gp.fatness(),profile_.maximum_separation);v.query_box.minimum[k]=o.sub(bounds.min[0],margin);v.query_box.maximum[k]=o.add(bounds.max[0],margin);}
             std::vector<WorldTriangleInput> actor_triangles;for(const auto index:world.query_bounds(xyz(v.query_box.minimum),xyz(v.query_box.maximum))){const auto& t=world.asset().triangles[index];actor_triangles.push_back({triangle_gp_instance(build_world_gp_triangle(t,profile_.normal_threshold,q.feature),index),t.surface});}
@@ -197,7 +198,8 @@ void DeckLab::tick(const CollisionWorld& world){
         };
         // Normal riding assembly groups4/5 exclude all own-board/skater pairs.
         // Keep the gate before narrowphase; posture/IK owns the deck relation.
-        if(native_collision_groups_allow(4,5))for(std::size_t a=0;a<gps.size();++a)for(unsigned b=0;b<26;++b)if(skater_->collision_enabled(b))pair(gps[a],actor_gps[b],bindings[a],actor_base+b,moving[a].material,skater_->material(b));
+        // The wipeout's board group 7 and ragdoll group 6 / 7 collide.
+        if(native_collision_groups_allow(board_group_,skater_->assembly_group))for(std::size_t a=0;a<gps.size();++a)for(unsigned b=0;b<26;++b)if(skater_->collision_enabled(b))pair(gps[a],actor_gps[b],bindings[a],actor_base+b,moving[a].material,skater_->material(b));
         // Native publication is directed; do not coalesce symmetric pairs.
         for(unsigned a=0;a<26;++a)for(unsigned b=0;b<26;++b)if(a!=b&&!skater_->self_culling[a][b]&&skater_->collision_enabled(a)&&skater_->collision_enabled(b))pair(actor_gps[a],actor_gps[b],actor_base+a,actor_base+b,skater_->material(a),skater_->material(b));
     }
@@ -231,6 +233,8 @@ void DeckLab::tick(const CollisionWorld& world){
 #endif
     std::vector<ReactionWords> reactions(world_index+1);last_solve_={constraints.size(),joints.size(),drives.size(),reactions.size()};
     for(unsigned j=0;j<profile_.iterations;++j){solve_contact_pass(constraints,reactions,reference_contact_candidate());solve_joint_pass(joints,reactions,reference_joint_candidate());solve_drive_pass(drives,reactions,reference_joint_candidate());}
+    solved_.rows.clear();for(const auto& c:constraints)solved_.rows.push_back(c.words);
+    solved_.actor_base=actor_base;solved_.target_base=target_base;solved_.world_id=world_index;
     for(std::size_t i=0;i<body_count_;++i){auto& body=bodies_[i];dynamic_update_candidate(body,reactions[i],profile_.simulation,inertias_[i],reference_body_candidate());
         for(unsigned j=0;j<44;++j)if(j!=7&&j!=19&&j!=23&&j!=27&&j!=31&&j!=35&&j!=43&&!std::isfinite(f(body[j])))throw std::runtime_error("Nonfinite board body state");}
 #if defined(SKATE3_HAS_SKATER_DRIVES)

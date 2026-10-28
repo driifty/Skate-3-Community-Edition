@@ -15,6 +15,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -34,7 +35,8 @@ namespace skate3::viewer::graph_skater {
 // 200 (air).
 // grind = the grind states 400..405 and Nonspecific 701 (UpdateGrindStates
 // 82D8E3E0 on the ground reckoning's filters and frames, from GrindReckoningCall).
-enum class PhysicalPhase { ground, takeoff, air, grind };
+// ==== wipeout (wipeout_owner.hpp): WipeoutGround 300 runs no reckoning (frames held) ====
+enum class PhysicalPhase { ground, takeoff, air, grind, wipeout };
 
 // PhysOut of the completed physics tick that the graphs read (ProcessOutput
 // 82DB6EE8 reset + the selected state's FillPhysOut): State16 and the air
@@ -61,6 +63,19 @@ struct PhysicalPublication {
     std::int32_t grind_scorable_152{-1};
     bool air_443{};                                   // selector grind locked to middle (9653)
     bool targeting_grind_213{};                       // KnownAir targeting grind (FilteredState 201)
+    // ==== wipeout (wipeout_owner.hpp) ====
+    // State flags of the common ProcessOutput 82DB7580..7790: 59 = Processed2468 bit 18, 63 = the
+    // LandingOnDeck board flip (HOST false: no LandingOnDeck owner), 65 = IsWipeout 82DB9100,
+    // 78 = IsRunout 82DB9188. Wipeout300 Fill 82D3EEE8 (state 300 only; otherwise the resets):
+    // Skeleton599 / 548 / 496 / 500, Animation144 (82DE3F38 stores FLT_MAX) / 148, State82.
+    bool state_59{}, state_63{}, state_65{}, state_78{};
+    bool wipeout_over_599{};
+    float wipeout_collision_time_144{std::numeric_limits<float>::max()};
+    float wipeout_no_support_time_548{};
+    std::uint32_t wipeout_profile_148{};
+    bool wipeout_below_surface_82{};
+    float wipeout_hips_right_angle_496{}, wipeout_hips_up_angle_500{};
+    // ==== end wipeout ====
 };
 
 // The grind states' Reckoning call of the completed physics tick (made by this
@@ -144,6 +159,15 @@ struct TickOutput {
     std::uint32_t attribute_flags_2476{}, attribute_flags_2484{};
     float grind_translation_2796{}, grind_stability_nudge_2800{}, grind_up_down_2804{}, grind_grab_min_height_2808{};
     float balance_2720{};
+    // ==== wipeout attribute subset (extended_attributes.rs / scalar_attributes.rs, kind-0 attributes) ====
+    // 2468 Wipeout 0x40000; 2472 ControlledWipeout 0x80000, WipeOutRecover 0x100000; 2484 StrongWipeoutLegs
+    // 0x10, StrongWipeoutArms 0x20, IsWipeoutPushOffImpulse 0x100, IsWipeoutPushOff 0x200, IsStumbling 0x400;
+    // Processed2824 / 2828 WipeoutControlX / Y, 2916 / 2920 WipeoutGestureStickX / Y. Air 441's flip
+    // request (Reckoning flip_requested_speed) for the air wipeout check.
+    std::uint32_t wipeout_flags_2468{}, wipeout_flags_2472{}, wipeout_flags_2484{};
+    std::array<float, 2> wipeout_control_2824{}, wipeout_gesture_2916{};
+    float flip_requested_speed{};
+    // ==== end wipeout ====
     bool riding_fakie{}; // the completed packet's byte 10372 (grind chromosome fakie 155)
     // Processed2640: -BodySpin attribute of this tick (KnownAir body spin input).
     float body_spin_2640{};
@@ -281,6 +305,8 @@ public:
     // is not ported); only the HOST trackers (filtered state, time-to-land
     // plane, ground normal) restart.
     void reset_host_trackers();
+    // ==== wipeout: WipeoutGround Enter 82D3B5E8 zeroes the ground steering targets ====
+    void zero_truck_steering();
 
 private:
     struct Impl;

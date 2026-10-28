@@ -872,6 +872,18 @@ std::optional<float> TrajectoryWorld::thin_line_fraction(const V4& start, const 
     }
     return nearest;
 }
+std::optional<TrajectoryWorld::ThinLineHit> TrajectoryWorld::thin_line_hit(const V4& start, const V4& end) const {
+    const P3 origin = xyz(start);
+    const P3 delta{end[0] - origin[0], end[1] - origin[1], end[2] - origin[2]};
+    std::optional<ThinLineHit> nearest;
+    const auto& triangles = world_->asset().triangles;
+    for (const std::uint32_t index : candidates(start, end, 0.f)) {
+        TriangleLineHit hit;
+        if (triangle_segment(hit, origin, delta, points(triangles[index]), 0.f, 0.f) && (!nearest || hit.fraction < nearest->fraction))
+            nearest = ThinLineHit{hit.fraction, lanes(hit.normal), triangles[index].surface};
+    }
+    return nearest;
+}
 std::vector<std::array<V4, 3>> TrajectoryWorld::nearby(const V4& center, float radius) const {
     if (!std::isfinite(radius) || radius < 0.f) throw std::runtime_error("Invalid nearby-trajectory triangle radius");
     V4 minimum{}, maximum{};

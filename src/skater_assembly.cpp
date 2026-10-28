@@ -59,7 +59,7 @@ std::array<PoseWords,24> SkaterAssembly::animation_world_pose(const std::array<P
     const auto world=skater_frames::compose(m,carrier,skater_frames::inverse(m,mapped[0]));
     std::array<PoseWords,24> out;for(unsigned i=0;i<24;++i)out[i]=skater_frames::compose(m,world,mapped[i]);return out;
 }
-ContactMaterialWords SkaterAssembly::material(unsigned part)const{if(part>=26)throw std::out_of_range("Skater material part");if(part==0||part>=24)return {};return {profile_.skeleton[196/4],profile_.skeleton[196/4],profile_.skeleton[172/4]};}
+ContactMaterialWords SkaterAssembly::material(unsigned part)const{if(part>=26)throw std::out_of_range("Skater material part");if(material_override[part])return *material_override[part];if(part==0||part>=24)return {};return {profile_.skeleton[196/4],profile_.skeleton[196/4],profile_.skeleton[172/4]};}
 std::array<GpInstance,26> SkaterAssembly::volumes()const{
     using namespace vmx;std::array<GpInstance,26> out;const auto q=reference_query_candidate();
     for(unsigned i=0;i<26;++i){const auto& b=state.parts[i].body;const auto& d=definition.parts[i];auto& gp=out[i];

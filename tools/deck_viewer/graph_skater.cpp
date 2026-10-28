@@ -107,6 +107,7 @@ struct FilteredState {
             cached_grind = grind;
             category = 3;
             break;
+        case 300: category = 4; break; // ==== wipeout: WipeoutGround -> FilteredCategory Wipeout ====
         case 200: {
             const bool air_delay_passed = air_count > 3;
             if (old == 2) category = (air_delay_passed && anything_in_contact) || must_change ? 1u : 2u;
@@ -377,6 +378,9 @@ void GraphSkater::reset_host_trackers() {
     impl_->steering_damped_turn = 0.f;
 }
 
+// ==== wipeout: WipeoutGround Enter 82D3B5E8 writes ground.steering.targets = 0 ====
+void GraphSkater::zero_truck_steering() { impl_->truck_steering.targets = {}; }
+
 const StockCollections& GraphSkater::collections() const { return *impl_->collections; }
 const std::vector<std::string>& GraphSkater::bone_names() const { return impl_->source->frames().bone_names; }
 std::vector<std::int32_t> GraphSkater::bone_parents() const {
@@ -422,6 +426,7 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     // their own reckoning (UpdateGrindStates) on the same filters and frames.
     const bool on_ground = phase == PhysicalPhase::ground || phase == PhysicalPhase::takeoff;
     const bool grinding_phase = phase == PhysicalPhase::grind;
+    const bool wipeout_phase = phase == PhysicalPhase::wipeout; // ==== wipeout: WipeoutGround 300 runs no reckoning ====
     const bool was_ground = I.previous_phase == PhysicalPhase::ground || I.previous_phase == PhysicalPhase::takeoff;
 
     // ------------------------------------------------ completed lab output (read only)
@@ -555,7 +560,7 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     // PhysicsAir enter 82D34388 (and SetPhysicsState) zero the air time.
     // The grind Update keeps it (UpdateGrindStates has no ResetSpin); Ground
     // Enter after a grind resets it, Nonspecific Enter 82D42D80 resets it.
-    if ((on_ground || grinding_phase) && I.previous_phase == PhysicalPhase::air) I.air_state.reset_spin();
+    if ((on_ground || grinding_phase || wipeout_phase) && I.previous_phase == PhysicalPhase::air) I.air_state.reset_spin();
     if (on_ground && I.previous_phase == PhysicalPhase::grind) I.air_state.reset_spin();
     if (grind && grind->reset_spin) I.air_state.reset_spin();
     // PhysicsAir time_in_state / Processed2664 for the PhysicsAir inputs. HOST: a
@@ -635,7 +640,7 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
         I.frames.calculate_transform(reckoning.up, reckoning.ground_normal);
         I.frames.calculate_dynamic_lean(reckoning.up, reckoning.dynamic_up);
         I.frames.calculate_tilt(flipped, I.tilt_vs_rotation, I.tilt_vs_slope);
-    } else {
+    } else if (!wipeout_phase) { // ==== wipeout: Wipeout300 Update 82D3B9C8 calls no reckoning; the frames hold ====
         ref::AirReckoningInput in;
         if (known_air && known_air->update) {
             // KnownAir Update 82D35C58 (known_air.hpp, computed by the viewer's state
@@ -861,12 +866,18 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
         up,                   // REF Reckoning96 = reckoning up
         effective_x,          // HOST Skeleton drive frame 0 X (root frames owner): deck X
         mirrored};            // REF animation stance
+    // ==== wipeout: Wipeout300 Fill 82D3EEE8 of the completed tick (wipeout_owner.hpp); without a
+    // publication (--host-air-owner) or outside state 300 the ProcessOutput resets ====
     m.wipeout_physical = motion::wipeout::Physical{
-        // HOST wipeout-state outputs at their resets (Wipeout300 Fill 82D3EEE8 owner):
-        // Skeleton599, Animation144 (82DE3F38 stores FLT_MAX), Skeleton548, Animation148, flag 82.
-        false, std::numeric_limits<float>::max(), 0.f, 0u, false,
+        publication && publication->wipeout_over_599,                                            // Skeleton599
+        publication ? publication->wipeout_collision_time_144 : std::numeric_limits<float>::max(), // Animation144
+        publication ? publication->wipeout_no_support_time_548 : 0.f,                            // Skeleton548
+        publication ? publication->wipeout_profile_148 : 0u,                                     // Animation148
+        publication && publication->wipeout_below_surface_82,                                    // State82
         hips_up_y ? hips_up_y : std::optional<float>(deck_y[1]), // REF record.pose[23] Y.y (HOST deck Y.y without skater)
-        0.f, 0.f};                   // HOST Skeleton 496/500
+        publication ? publication->wipeout_hips_right_angle_496 : 0.f,                           // Skeleton496
+        publication ? publication->wipeout_hips_up_angle_500 : 0.f};                             // Skeleton500
+    // ==== end wipeout ====
     // REF CalcLandingQuality 82DE61D0, reset every tick (publish_feedback).
     core::landing_quality::Output landing{};
     landing.update({I.filtered.previous_category, category, I.overall_normal /* HOST Collision+32 */, deck_velocity,
@@ -889,11 +900,13 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     skater.action.physical_conditions = action::PhysicalConditions{false /* HOST flag 77 */, state_16};
     motion::stock::GameplayConditions gameplay{};
     gameplay.state = state_16;
-    gameplay.wants_runout = false;       // HOST flag 78
-    gameplay.physics_wiping = false;     // HOST flag 59
+    // ==== wipeout: State 78 / 59 / 63 || 65 of the completed tick (wipeout_owner.hpp; the resets without a publication) ====
+    gameplay.wants_runout = publication && publication->state_78;     // IsRunout 82DB9188
+    gameplay.physics_wiping = publication && publication->state_59;   // Processed2468 bit 18
     gameplay.body_flipping = I.air_state.flip_active; // REF Air 441 (82DB70D0; BeginBodyFlip 82D8EAB0 is KnownAir's)
     gameplay.bumped = bumped;            // REF IsBumped 82BA7310
-    gameplay.wants_wipeout = false;      // HOST flags 63/65
+    gameplay.wants_wipeout = publication && (publication->state_63 || publication->state_65); // 82BA4400 (63: HOST false)
+    // ==== end wipeout ====
     gameplay.grabbing_object = false;    // HOST OffBoard 304
     gameplay.retrieving_board = false;   // HOST OffBoard 323
     gameplay.dropping_board = false;     // HOST OffBoard 322
@@ -1037,6 +1050,14 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
                                kRightHandGrab = named("right_hand_grab"), kLeftHandGrab = named("left_hand_grab"),
                                kRightHandBone = named("righthand");
     // Grind subset (scalar_attributes.rs / extended_attributes.rs dispatch, kind 0).
+    // ==== wipeout attribute subset (extended_attributes.rs / scalar_attributes.rs, kind 0) ====
+    static const AttributeName kWipeout = named("Wipeout"), kControlledWipeout = named("ControlledWipeout"),
+                               kWipeOutRecover = named("WipeOutRecover"), kStrongLegs = named("StrongWipeoutLegs"),
+                               kStrongArms = named("StrongWipeoutArms"), kPushOffImpulse = named("IsWipeoutPushOffImpulse"),
+                               kPushOff = named("IsWipeoutPushOff"), kStumbling = named("IsStumbling"),
+                               kWipeoutControlX = named("WipeoutControlX"), kWipeoutControlY = named("WipeoutControlY"),
+                               kWipeoutGestureX = named("WipeoutGestureStickX"), kWipeoutGestureY = named("WipeoutGestureStickY");
+    // ==== end wipeout ====
     static const AttributeName kExitGrind = named("ExitGrind"), kIsDark = named("IsDark"),
                                kGrindTrick = named("GrindTrick"), kGrindTranslation = named("PhysGrindTranslation"),
                                kGrindNudge = named("PhysGrindStabilityNudge"), kGrindUpDown = named("PhysGrindUpDown"),
@@ -1053,6 +1074,20 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
             else if (a.name == kGrindNudge) out.grind_stability_nudge_2800 = value;
             else if (a.name == kGrindUpDown) out.grind_up_down_2804 = value;
             else if (a.name == kGrindGrabMin) out.grind_grab_min_height_2808 = value;
+            // ==== wipeout attribute subset ====
+            if (a.name == kWipeout) out.wipeout_flags_2468 |= 0x0004'0000u;
+            else if (a.name == kControlledWipeout) out.wipeout_flags_2472 |= 0x0008'0000u;
+            else if (a.name == kWipeOutRecover) out.wipeout_flags_2472 |= 0x0010'0000u;
+            else if (a.name == kStrongLegs) out.wipeout_flags_2484 |= 0x10u;
+            else if (a.name == kStrongArms) out.wipeout_flags_2484 |= 0x20u;
+            else if (a.name == kPushOffImpulse) out.wipeout_flags_2484 |= 0x100u;
+            else if (a.name == kPushOff) out.wipeout_flags_2484 |= 0x200u;
+            else if (a.name == kStumbling) out.wipeout_flags_2484 |= 0x400u;
+            else if (a.name == kWipeoutControlX) out.wipeout_control_2824[0] = value;
+            else if (a.name == kWipeoutControlY) out.wipeout_control_2824[1] = value;
+            else if (a.name == kWipeoutGestureX) out.wipeout_gesture_2916[0] = value;
+            else if (a.name == kWipeoutGestureY) out.wipeout_gesture_2916[1] = value;
+            // ==== end wipeout ====
             if (a.name == kFrontFlip) out.attribute_flags_2468 |= 0x80u;           // scalar_attributes.rs
             else if (a.name == kBackFlip) out.attribute_flags_2468 |= 0x40u;
             else if (a.name == kGrabbing) out.attribute_flags_2468 |= 0x20u;
@@ -1245,6 +1280,7 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     out.wheel_normal = I.wheel_normal;
     out.reckoning_ground = I.frames.ground;
     out.body_flipping = I.air_state.flip_active;
+    out.flip_requested_speed = I.air_state.flip_requested_speed; // ==== wipeout: the air check's flip request ====
     out.body_spin_2640 = I.processed.body_spin;
     out.reckoning_heading = I.frames.heading;
     if (ballistic_valid) out.time_to_land = ballistic_time; // HOST stand-in (diagnostic with a publication)
