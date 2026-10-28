@@ -1,0 +1,13 @@
+# Deck viewer scripted input (HOST automation, see script_input.hpp); run after
+# --advance-ticks 60 on University (README "Surfaces").
+# HOST test placement: the top of the lawn north of the spawn (physics type 5,
+# physics_surfaces "veryslow"; it slopes down ~7 % along +Z to a wall at z
+# -287), facing +Z. The board lands on the grass, so the wheel surface vote
+# 82C08818 publishes Collision+16 5 and every later ProcessInput selects
+# Processed2540 5: PhysicsGround runs the veryslow profile (FrictionVsSpeedNew,
+# Friction_MaxSpeedChange 0.4, BrakingScalar 2, SideFriction 100, wheel
+# friction 1 / 0.99). One push, then the board rolls down the slope.
+# Compare --host-surfaces (the smooth profile: it rolls much faster).
+0    spawn 310.4 69.93 -313.4
+0    hold A 40        # one push
+330  end

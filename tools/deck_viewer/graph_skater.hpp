@@ -70,6 +70,12 @@ struct OffboardPublication {
     std::optional<std::array<float, 4>> biped_correction;
     // Skeleton12624 drive frame 0 X of the completed tick (AddRunoutAttribs 82BBA620).
     std::optional<std::array<float, 4>> drive_frame_0_x;
+    // ==== surfaces ==== the fields the special-surface publication 82DB8120 reads: the feet bytes 306 / 307
+    // (BipedGround Fill / feet Fill 82D785F8) and BipedAir Fill's landing surface category 144 / height 148.
+    std::array<bool, 2> flags_306_307{};
+    std::uint32_t word_144{};
+    float scalar_148{};
+    // ==== end surfaces ====
 };
 // The Biped skeleton update's terminal reckoning call 82D8E3E0 (offboard skeleton_ground/state.rs
 // finish_reckoning, ground_reckoning::update with r7 = 1) of the completed physics tick, made by this
@@ -153,6 +159,18 @@ struct PhysicalPublication {
     float footplant_duration_212{}, footplant_contact_time_208{};
     // ==== end plants ====
     OffboardPublication offboard; // ==== offboard ==== (all zero without the off-board owner: the reset)
+    // ==== surfaces (surfaces.hpp) ====
+    // Collision+16 (Skateboard::FillPhysOut 82C02FE0: the wheel surface vote 82C08818) for the FilteredState
+    // stairs counter; `surfaces` false (--host-surfaces, no riding outputs): HOST, the counter always advances.
+    // Collision 3481 / 28 (82DB8120's water flag / height -> the next ProcessInput's Processed2488 bit 30 /
+    // 2924) and the Wipeout300 Fill's Collision 3483 / 64 y that 82DB8120 reads. Reset 0.
+    bool surfaces{};
+    std::uint32_t collision_surface_16{};
+    std::uint8_t collision_3481{};
+    float collision_28{};
+    bool collision_3483{};
+    float collision_predicted_64_y{};
+    // ==== end surfaces ====
 };
 
 // ==== wallride ==== BoardGround 82C07D20 of the completed tick (wallride.hpp RidingOutputs): the wheel

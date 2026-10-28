@@ -392,6 +392,7 @@ struct Processed {
     std::uint32_t wheel_count_2556{};      // Collision wheel_count_0
     float jump_strength{};                 // animation_input.extra.jump_strength
     ob::air_launch::DepartureGeometry grind_1120{}; // Processed1120 / 1136 (GrindManager investigation; zero without the grind owner)
+    std::uint32_t surface_mode_2540{1};    // ==== surfaces ==== Processed2540 (surfaces.hpp select_surface; 1 = smooth with --host-surfaces)
 };
 
 // The SkateboardController's live board materials (physics settings wheel / truck / deck slots).
@@ -711,7 +712,7 @@ inline ob::landing_deck_game::Sources landing_sources(const Processed& p) {
     s.processed.up_544 = p.up_544;
     s.processed.support_1776 = 0;  // HOST: external physics 1616 flags (no external-path owner; value-initialized 0)
     s.processed.flags_2480 = p.flags_2480;
-    s.processed.mode_2540 = 1;     // select_surface_mode of physics_surfaces smooth (1..5 only; the 6 / 9 / 12 landing gate cannot fire)
+    s.processed.mode_2540 = p.surface_mode_2540; // ==== surfaces ==== Processed2540 (82D86018 normalizes it to 1..5, so the 6 / 9 / 12 landing gate cannot fire)
     s.processed.wheel_contacts_2556 = p.wheel_count_2556;
     s.position_592 = p.position_592;
     s.velocity_608 = p.velocity_608;
@@ -1171,11 +1172,12 @@ inline graph_skater::OffboardPublication publish(Owner& o, Context& c, rf::Physi
         out.scalar_32 = f.offboard_scalar_32;
         out.flag_328 = f.offboard_flag_328;
         out.state_86 = f.physics_flag_86;
+        out.flags_306_307 = f.offboard_hand_flags_306_307; // ==== surfaces ==== the feet bytes, read by 82DB8120 (500 / 502)
     }
     // BipedAir Fill 82D30300 (+ the feet 82D785F8 and landing manager 82D79420 publications) / LandingOnDeck
     // Fill 82D4DFC8: only the fields each Fill writes (the rest keep the ProcessOutput reset, all zero for
-    // OffBoard). The vectors 144..240 / scalars 148..156, the feet bytes 306 / 307, the Ground 312 / 322 /
-    // 323 and the collision 48 / 3482 writes are computed but read by no viewer consumer.
+    // OffBoard). The vectors 160..240 / scalars 152..156, the Ground 312 / 322 / 323 and the collision 48 /
+    // 3482 writes are computed but read by no viewer consumer (==== surfaces ====: 144 / 148 / 306 / 307 feed 82DB8120).
     if (state == rf::PhysicalStateId::BipedAir || state == rf::PhysicalStateId::LandingOnDeck) {
         ob::OffBoardFields f{};
         ob::GroundFields ground{};
@@ -1197,6 +1199,10 @@ inline graph_skater::OffboardPublication publish(Owner& o, Context& c, rf::Physi
         out.scalar_92 = f.scalar_92;
         out.vector_192 = vec(f.vector_192);
         out.trajectory_valid_331 = f.trajectory_valid_331 != 0;
+        // ==== surfaces ==== read by 82DB8120: the feet bytes 306 / 307, BipedAir's landing surface 144 / height 148
+        out.flags_306_307 = {f.flags_306_307[0] != 0, f.flags_306_307[1] != 0};
+        out.word_144 = f.word_144;
+        out.scalar_148 = f.scalar_148;
         out.flag_316 = f.flag_316 != 0;
         out.hippy_hurdling_317 = f.hippy_hurdling_317 != 0;
     }

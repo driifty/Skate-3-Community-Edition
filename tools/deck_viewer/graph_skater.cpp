@@ -17,6 +17,7 @@
 #include "ground_riding.hpp"
 #include "slide_revert.hpp" // ==== slide/revert ====
 #include "offboard_controller.hpp" // ==== offboard ==== ground_reckoning (82D8E3E0 Biped caller), physics_reckoning settings
+#include "surfaces.hpp" // ==== surfaces ==== the FilteredState stairs counter
 #include "skate3/anim/input/turning.hpp"
 #include "skate3/anim/action/conditions.hpp"
 #include "skate3/anim/core/landing_quality.hpp"
@@ -91,14 +92,18 @@ struct FilteredState {
     Grind grind() const { return grinding() ? cached_grind : Grind{}; }
     static std::int32_t count(std::int32_t previous, bool active) { return active ? previous + 1 : 0; }
     void update(std::int32_t physics_category, std::int32_t physics_state, bool anything_in_contact, bool targeting_grind = false,
-                const Grind& grind = {}, bool wall_ride_exit = false, bool offboard_has_landed = false, bool offboard_on_deck = false) {
+                const Grind& grind = {}, bool wall_ride_exit = false, bool offboard_has_landed = false, bool offboard_on_deck = false,
+                std::optional<std::int32_t> physics_surface_type = std::nullopt) { // ==== surfaces ==== Collision+16
         const std::uint32_t old = category;
         previous_category = old;
         must_change = old == 4 || old == 0 || (previous_physics_state == 702 && physics_state != 702);
         air_count = count(air_count, physics_category == 200);
-        // !(category == 100 && surface == 8): the lab has no surface-type owner
-        // (HOST surface 0, never stairs), so the counter always advances.
-        frames_since_ground_stairs = count(frames_since_ground_stairs, true);
+        // !(category == 100 && surface == 8). ==== surfaces ==== REF Collision+16 (surfaces.hpp
+        // frames_since_ground_stairs); without it (--host-surfaces) HOST surface 0, never stairs, so the
+        // counter always advances.
+        frames_since_ground_stairs = physics_surface_type
+                                         ? ref::surfaces::frames_since_ground_stairs(frames_since_ground_stairs, physics_category, *physics_surface_type)
+                                         : count(frames_since_ground_stairs, true);
         switch (physics_state) {
         case 100: category = wall_ride_exit ? 2u : 1u; break; // ==== wallride ==== Ground316 (HOST false: --host-wallride)
         case 101: case 102: case 103: case 104: case 105: case 602: category = 1; break;
@@ -338,7 +343,10 @@ std::unique_ptr<GraphSkater> GraphSkater::load(const Paths& paths, const researc
         impl->offboard_reckoning = reference::offboard::settings::ReckoningSettings::load(collections); // ==== offboard ====
         impl->flip_axis_adjustment = ref::floats<4>(collections, "physics_reckoning", "default", "FlipAxisAdjustment");
         impl->steering_settings = ref::SteeringSettings::load(collections);
-        impl->ground_settings = ref::ground::Settings::load(collections, physics_mode_key(paths.physics_mode), "smooth"); // AnimationProfile physics_mode; HOST surface smooth
+        // AnimationProfile physics_mode. ==== surfaces ==== The surface key does not matter here: the steering
+        // prefix (ground::steer: SteeringTilt, SpeedWobble, truck targets) reads only physics_steering /
+        // physics_speed_wobble / physics_mode bindings; main.cpp selects the Processed2540 profile for the rest.
+        impl->ground_settings = ref::ground::Settings::load(collections, physics_mode_key(paths.physics_mode), "smooth");
         impl->dynamic_normal_settings = ref::DynamicNormalSettings::load(collections);
         impl->bump_settings = {collections.real("anim_motion", "bumps", "scale_x_acc"),
                                collections.real("anim_motion", "bumps", "min_bump_mag")};
@@ -546,7 +554,10 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
         I.filtered.update(static_cast<std::int32_t>(category_12), static_cast<std::int32_t>(state_16), anything_in_contact,
                           publication && state_16 == 201u && publication->targeting_grind_213, published_grind,
                           publication && publication->ground_wall_ride_exit_316, // ==== wallride ==== Ground316
-                          publication && publication->offboard.flag_320, publication && publication->offboard.flag_315); // ==== offboard ====
+                          publication && publication->offboard.flag_320, publication && publication->offboard.flag_315, // ==== offboard ====
+                          publication && publication->surfaces // ==== surfaces ==== Collision+16 of the completed tick
+                              ? std::optional<std::int32_t>{static_cast<std::int32_t>(publication->collision_surface_16)}
+                              : std::nullopt);
     }
     const std::uint32_t category = I.filtered.category;
     // Skeleton COM (Skeleton+16144 -> Reckoning64) and velocity (+16176 -> Reckoning16).
