@@ -8,7 +8,11 @@ pro_skaters records); this lists every named person recipe (no _prop, z_*, ai_sk
 import argparse, json, sys
 from pathlib import Path
 
-SKIP = ('z_', 'ai_skater', 'tutorial', 'coach_frank', 'security', 'big_black', 'cuz_can', 'deerman', 'lizard', 'sammy', 'mike_prop', 'dem_bones_hom')
+# INFERRED from the user's retail capture of the Free Play picker (header 'Pro Skaters:' lists Andrew Reynolds ... Coach Frank ... Darren Navarrette
+# alphabetically; Alex Chalmers and the specials are not in it).
+SKIP = ('z_', 'ai_skater', 'tutorial', 'security', 'big_black', 'cuz', 'deerman', 'lizard', 'sammy', 'mike_prop', 'dem_bones', 'giovanni_reda', 'seb', 'shingo', 'skate_ambassador', 'alex_chalmers')
+# Retail spellings seen in the capture (title-casing the recipe name is wrong for these).
+SPELLING = {'attiba_jefferson': 'Atiba Jefferson', 'brayden_szafranski': 'Braydon Szafranski', 'colin_mckay': 'Colin McKay', 'darren_navarette': 'Darren Navarrette', 'pj_ladd': 'PJ Ladd'}
 
 def main():
     ap = argparse.ArgumentParser()
@@ -20,7 +24,7 @@ def main():
     from tools.owned_game.big import BigArchive
     big = BigArchive(a.game_root / 'content/marquee.big')
     names = sorted({e.path.split('/')[-1].rsplit('.', 1)[0] for e in big.entries if '/recipe/marquee/' in e.path and e.path.endswith('.recipe')})
-    skaters = [{'recipe': n, 'name': n.replace('_', ' ').title()} for n in names if not n.endswith('_prop') and not n.startswith(SKIP)]
+    skaters = [{'recipe': n, 'name': SPELLING.get(n, n.replace('_', ' ').title())} for n in names if not n.endswith('_prop') and not n.startswith(SKIP)]
     ai = [{'recipe': n, 'name': n.replace('_', ' ').title()} for n in names if n.startswith('ai_skater')]
     a.out.parent.mkdir(parents=True, exist_ok=True)
     a.out.write_text(json.dumps({'skaters': skaters, 'ai_skaters': ai}, indent=1))

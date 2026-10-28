@@ -38,7 +38,7 @@ int main(){try{
             for(const auto& t:picker_text){std::string a;for(char16_t c:t)a.push_back(c<128?static_cast<char>(c):'?');std::cout<<"SPAWN_TEXT "<<a<<'\n';}
             for(const auto& w:host->spawn_skater_screen()->missing())std::cout<<"SPAWN_MISSING "<<w<<'\n';
             std::cout<<"SPAWN_KEYS "<<host->spawn_skater_screen()->key_up<<" "<<host->spawn_skater_screen()->key_down<<'\n';
-            step(assets::FeInput::down);check(host->spawn_skater_model().highlight==1,"Picker highlight did not move");
+            step(assets::FeInput::down);check(host->spawn_skater_model().highlight==3,"Picker highlight did not move past the header");
             step(assets::FeInput::option); // X = Settings
         }
         check(host->in_free_skate_options(),"Settings (X) did not reach the options screen");

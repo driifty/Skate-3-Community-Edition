@@ -50,7 +50,12 @@ bool SpawnSkaterScreen::input(FeInput in) {
     case FeInput::up: case FeInput::down: {
         const int count = static_cast<int>(model_.rows.size());
         if (count == 0) return false;
-        model_.highlight = (model_.highlight + (in == FeInput::down ? 1 : count - 1)) % count;
+        int next = model_.highlight;
+        for (int n = 0; n < count; ++n) { // headers are skipped like the menu_picker does
+            next = (next + (in == FeInput::down ? 1 : count - 1)) % count;
+            if (!model_.rows[static_cast<std::size_t>(next)].header) break;
+        }
+        model_.highlight = next;
         // ScreenManager.UpdateInput -> spawnskater.UpdateInput(keycode, controller); the menu_picker moves its own highlight.
         // Keycodes are the Apt key table's AptUp / AptDown; the control reads them as 0x?? - supplied by the host through key_codes.
         const AptValue args[2] = {AptValue::of(static_cast<double>(in == FeInput::down ? key_down : key_up)), AptValue::of(0)};
@@ -96,6 +101,7 @@ AptValue SpawnSkaterScreen::invoke(const AptValue& object, std::string_view meth
             return array({AptValue::of(static_cast<double>(model_.rows.size())), array(std::move(names)), array(std::move(headers)), array(std::move(spawned))});
         }
     }
+    if (method == "OnMenuGetItemEnabled") return AptValue::of(true); // menu_picker asks the owner per row; headers are not selectable but are drawn by their own type
     if (object.text == "_global.Audio" || object.text == "_global.LetterBox") return {};
     if (object.text == "_global.FELanguage" && method == "GetLanguage") return AptValue::of("english");
     missing_.insert(object.text + "." + std::string(method));

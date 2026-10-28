@@ -351,13 +351,20 @@ private:
         // Free Play skater picker (cas/spawnskater). HOST rows: private/menu/skater-roster.txt (tools/skater_roster.py).
         if(const auto picker=load_movie("source/screens/cas/spawnskater")){
             std::ifstream roster(resolve_demo_asset("private/menu/skater-roster.txt"));
+            const auto text16=[](std::string_view s){std::u16string out;for(char c:s)out.push_back(static_cast<char16_t>(static_cast<unsigned char>(c)));return out;};
+            // Retail capture: header 'You' / the player's skater 'The Legend' / header 'Pro Skaters:' / the pros alphabetically.
+            // HOST: the strings are literal (their FE label ids are not recovered).
+            spawn_model.rows.push_back({"",text16("You"),true,false});
+            spawn_model.rows.push_back({"player",text16("The Legend"),false,false});
+            spawn_model.rows.push_back({"",text16("Pro Skaters:"),true,false});
             for(std::string line;std::getline(roster,line);){
                 const auto bar=line.find('|');if(bar==std::string::npos)continue;
                 assets::SpawnSkaterModel::Row row;row.recipe=line.substr(0,bar);
                 for(char c:line.substr(bar+1))if(c!='')row.name.push_back(static_cast<char16_t>(static_cast<unsigned char>(c)));
                 spawn_model.rows.push_back(std::move(row));
             }
-            if(!spawn_model.rows.empty()){
+            spawn_model.highlight=1; // 'The Legend'
+            if(spawn_model.rows.size()>3){
                 spawn_skater=std::make_unique<assets::SpawnSkaterScreen>(picker,spawn_model);
                 if(const auto up=crossbar_tables->apt_keys.find("AptUp");up!=crossbar_tables->apt_keys.end())spawn_skater->key_up=up->second;
                 if(const auto down=crossbar_tables->apt_keys.find("AptDown");down!=crossbar_tables->apt_keys.end())spawn_skater->key_down=down->second;
