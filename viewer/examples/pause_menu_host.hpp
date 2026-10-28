@@ -10,6 +10,7 @@
 #include "skate3/assets/mission_entry.hpp"
 #include "skate3/assets/loading_screen.hpp"
 #include "skate3/assets/trick_display.hpp"
+#include "skate3/assets/freeskate_options.hpp"
 #include "skate3/assets/rx2_ui_textures.hpp"
 #include "skate3/assets/rx2_world.hpp"
 #include "skate3/assets/game_data.hpp"
@@ -81,6 +82,8 @@ public:
         return true;
     }
     assets::TrickDisplayScreen* trick_display_screen()const{return trick_display.get();}
+    assets::FreeSkateOptionsScreen* freeskate_options_screen()const{return freeskate_options.get();}
+    assets::FreeSkateOptionsModel& freeskate_options_model(){return freeskate_model;}
     void toggle() { pause_fe->toggle(); }
     void input(assets::FeInput key){pause_fe->input(key); }
     assets::MissionEntryModel& mission_entry_model(){return entry_model;}
@@ -90,12 +93,21 @@ public:
     assets::ChallengeMapModel& mission_map_model(){return challenge_map_model;}
     assets::ChallengeMapScreen* mission_map_screen(){return challenge_map.get();}
     bool in_challenge_map() const { return pause_fe->in_challenge_map(); }
+    bool freeskate_open() const { return freeskate_options&&freeskate_options->is_open(); }
 
     // One frame: Start opens/leaves the pause menu; A, B, Y, X, the shoulders and the D-pad
     // are the FE input events the crossbar and challenge map states handle.
     void frame(DebugViewer& viewer, WORD buttons, double dt) {
         using assets::FeInput;
         const auto pressed=[&](WORD b){return (buttons&b)!=0&&(previous_buttons&b)==0;};
+        if (freeskate_options&&freeskate_options->is_open()) { // Free Play options: the pad drives only this screen
+            if (pressed(XINPUT_GAMEPAD_B)) freeskate_options->input(FeInput::back);
+            if (pressed(XINPUT_GAMEPAD_DPAD_UP)) freeskate_options->input(FeInput::up);
+            if (pressed(XINPUT_GAMEPAD_DPAD_DOWN)) freeskate_options->input(FeInput::down);
+            if (pressed(XINPUT_GAMEPAD_DPAD_LEFT)) freeskate_options->input(FeInput::left);
+            if (pressed(XINPUT_GAMEPAD_DPAD_RIGHT)) freeskate_options->input(FeInput::right);
+            previous_buttons=buttons;
+        } else
         if (pressed(XINPUT_GAMEPAD_START)&&entry_model.view!=assets::MissionEntryModel::View::confirmation) pause_fe->toggle();
         if (pause_fe->active()) {
             if (pressed(XINPUT_GAMEPAD_A)) pause_fe->input(FeInput::select);
@@ -114,6 +126,7 @@ public:
         pause_vertices.clear(); pause_batches.clear();
         if(trick_display&&!pause_fe->active()&&!loading_outro){trick_display->update(dt);trick_display->render(pause_vertices,pause_batches);}
         if(entry_screen){entry_screen->update(dt);if(!pause_fe->active())entry_screen->render(pause_vertices,pause_batches);}
+        if(freeskate_options&&freeskate_options->is_open()){freeskate_options->update(dt);freeskate_options->render(pause_vertices,pause_batches);}
         pause_fe->render(pause_vertices,pause_batches);
         if(loading_outro&&loading_screen){loading_screen->update(dt);loading_screen->render(pause_vertices,pause_batches);if(loading_screen->outro_complete())loading_outro=false;}
         viewer.set_ui_frame(pause_vertices,pause_batches);
@@ -322,6 +335,7 @@ private:
             entry_screen=std::make_unique<assets::MissionEntryScreen>(overlay,poster,entry_model,[this](std::string_view name)->const assets::AptTextureBinding*{const auto i=fe_images.find(name);return i==fe_images.end()?nullptr:&i->second;});
         }
         if(const auto hud=load_movie("source/screens/hud2/trickdisplay2"))trick_display=std::make_unique<assets::TrickDisplayScreen>(hud);
+        if(const auto fso=load_movie("source/screens/main/freeskate_options"))freeskate_options=std::make_unique<assets::FreeSkateOptionsScreen>(fso,freeskate_model);
         if(const auto loading_context=load_movie("source/screens/main/tiploader")){loading_screen=std::make_unique<assets::LoadingScreen>(loading_context,load_movie("source/controls/autosave"));
             // HOST placeholder: the retail screen shows five lifetime stats of the player's profile (names/format from a retail capture); there is no profile here, so a new career's zeros are shown.
             loading_screen->set_stats({{"Groin Hits","0"},{"Total Invert Time","00:00.00 s"},{"Distance Travelled","0.0 ft"},{"Total Bail Distance","0.0 ft"},{"Total Spread Eagle Time","00:00.00 s"}});
@@ -350,6 +364,8 @@ private:
     std::unique_ptr<assets::MissionEntryScreen> entry_screen;
     std::unique_ptr<assets::LoadingScreen> loading_screen;
     std::unique_ptr<assets::TrickDisplayScreen> trick_display;
+    assets::FreeSkateOptionsModel freeskate_model;
+    std::unique_ptr<assets::FreeSkateOptionsScreen> freeskate_options;
     std::chrono::steady_clock::time_point loading_clock=std::chrono::steady_clock::now();
     bool loading_outro=false;
     unsigned loading_frames=0;double loading_max_gap=0;

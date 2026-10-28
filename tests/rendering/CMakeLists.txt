@@ -41,3 +41,9 @@ if(WIN32 AND EXISTS "${SKATE3_REPO_ROOT}/work/retail-ui/authored/source/screens/
   target_link_libraries(skate3_trick_display_ui_tests PRIVATE skate3_assets skate3_debug_viewer)
   add_test(NAME trick_display_authored_ui COMMAND skate3_trick_display_ui_tests)
 endif()
+
+if(WIN32 AND EXISTS "${SKATE3_REPO_ROOT}/work/retail-ui/authored/source/screens/main/freeskate_options.apt")
+  add_executable(skate3_freeskate_options_ui_tests freeskate_options_tests.cpp)
+  target_link_libraries(skate3_freeskate_options_ui_tests PRIVATE skate3_assets skate3_debug_viewer)
+  add_test(NAME freeskate_options_authored_ui COMMAND skate3_freeskate_options_ui_tests)
+endif()

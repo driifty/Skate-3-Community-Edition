@@ -220,7 +220,7 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
         std::optional<std::filesystem::path> script_path;std::optional<std::uint64_t> script_ticks;
         std::optional<std::filesystem::path> record_dir; // --record DIR: play the script live, one tick and one PNG per frame
         std::filesystem::path camera_profile_path="private/camera.s3cam";bool retail_camera=true,camera_goofy=false,camera_shake=true;std::uint64_t camera_trace_every=0;
-        bool menu_enabled=true,open_menu=false;viewer::host::PauseMenuOptions menu_options;
+        bool menu_enabled=true,open_menu=false,open_freeskate_options=false;viewer::host::PauseMenuOptions menu_options;
         std::string mission_inspect,mission_entry_inputs;std::filesystem::path mission_bundle="private/missions/University.s3mission";
         for (int i = 3; i < argc; ++i) {
             const std::string arg = argv[i];
@@ -296,6 +296,7 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
                 if(physics_mode==99u)throw std::invalid_argument("--physics-mode must be easy, normal or hardcore");}
             else if(arg=="--camera-trace") camera_trace_every=std::stoull(argv[++i]);
             else if(arg=="--menu-open") open_menu=std::string(argv[++i])!="0";
+            else if(arg=="--freeskate-options") open_freeskate_options=true; // opens the Free Play options screen (no crossbar route traced yet)
             else if(arg=="--exe-image") menu_options.exe_image=argv[++i];
             else if(arg=="--advance-ticks") advance_ticks=std::stoull(argv[++i]);
             else if(arg=="--drive-ticks") drive_ticks=std::stoull(argv[++i]);
@@ -399,6 +400,7 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
             }
             if(!menu) std::cout<<"Pause menu disabled: work/retail-ui not found\n";
             else if(open_menu&&menu_enabled) menu->toggle();
+            if(open_freeskate_options&&menu&&menu->freeskate_options_screen())menu->freeskate_options_screen()->open();
         }
 #if defined(SKATE3_HAS_MISSIONS)
         if(mission_entries_enabled&&!menu)throw std::runtime_error("Mission entry presentation needs the original frontend resources under work/retail-ui");
@@ -3718,7 +3720,7 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
 #endif
                 // Start belongs to the menu; while it is (or just was) open the pad drives the FE only.
                 raw_pad.pause=false;
-                menu_open=was_open||menu->active();
+                menu_open=was_open||menu->active()||menu->freeskate_open();
 #if defined(SKATE3_HAS_MISSIONS)
                 menu_open=menu_open||mission_consumed||(mission_host&&mission_host->modal());
 #endif
