@@ -190,8 +190,9 @@ public:
     // the nearest triangle_segment fraction, unclamped, static triangles' fatness 0.
     std::optional<float> thin_line_fraction(const V4& start, const V4& end) const;
     // The same nearest hit with its triangle_segment normal and the triangle's packed
-    // surface (riding_outputs.rs WheelLineHit: geometry.fraction / normal, entry tag).
-    struct ThinLineHit { float fraction{}; V4 normal{}; std::uint32_t surface{}; };
+    // surface (riding_outputs.rs WheelLineHit: geometry.fraction / normal, entry tag);
+    // position = geometry.position (the wall probe's BoardProbeHit point, wallride.hpp).
+    struct ThinLineHit { float fraction{}; V4 normal{}; std::uint32_t surface{}; V4 position{}; };
     std::optional<ThinLineHit> thin_line_hit(const V4& start, const V4& end) const;
     std::vector<std::array<V4, 3>> nearby(const V4& center, float radius) const;
     QueryResult query(const QueryRequest& request) const; // 82E099A0
