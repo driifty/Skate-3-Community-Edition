@@ -195,6 +195,7 @@ int main(int argc, char** argv) {
         std::optional<Vec3> spawn_override; // ==== plants ==== --spawn X,Y,Z (HOST test placement)
         bool host_plants=false,plants_trace=false; // ==== plants ==== --host-plants: no plant owner (602 / 601 / 600 reported and kept, plant bits 0)
         bool host_offboard=false,offboard_trace=false; // ==== offboard ==== --host-offboard: no off-board owner (500s unsupported, the old HOST observations)
+        bool hippy_trace=false; // ==== hippy ==== --hippy-trace: per-tick deck / root / COM / hips / feet heights (world and deck-local)
         std::optional<std::filesystem::path> script_path;std::optional<std::uint64_t> script_ticks;
         std::optional<std::filesystem::path> record_dir; // --record DIR: play the script live, one tick and one PNG per frame
         std::filesystem::path camera_profile_path="private/camera.s3cam";bool retail_camera=true,camera_goofy=false,camera_shake=true;std::uint64_t camera_trace_every=0;
@@ -235,6 +236,7 @@ int main(int argc, char** argv) {
             if(arg=="--host-plants"){host_plants=true;continue;} // ==== plants ==== diagnostic: no plant owner (the old HOST behaviour)
             if(arg=="--host-offboard"){host_offboard=true;continue;} // ==== offboard ==== diagnostic: no off-board owner
             if(arg=="--offboard-trace"){offboard_trace=true;continue;} // ==== offboard ==== per-tick Biped / possession trace
+            if(arg=="--hippy-trace"){hippy_trace=true;continue;} // ==== hippy ==== per-tick deck / root / COM / feet heights
             if (arg == "--no-vsync") { options.vsync = false; continue; }
             if (arg == "--no-aa") { options.msaa_samples = 1; continue; }
             if (arg == "--no-board-model") { load_retail_board = false; continue; }
@@ -725,6 +727,12 @@ int main(int argc, char** argv) {
         (void)host_offboard;
 #endif
         (void)offboard_trace;
+        // ==== hippy ==== --hippy-trace: this tick's mapped animation parts (animation space) and the HIPPY_REF
+        // dump of the 503 takeoff inputs / outputs (hex float words) that research/private/hippy-ref-stage replays
+        std::array<PoseWords,24> hippy_trace_parts{};
+        const auto hippy_hex=[](const float* v,std::size_t n){std::string s;char b[12];
+            for(std::size_t i=0;i<n;++i){std::snprintf(b,sizeof b," %08X",std::bit_cast<std::uint32_t>(v[i]));s+=b;}return s;};
+        // ==== end hippy ====
         obo::Processed offboard_p;                       // the Processed view of this tick (filled at ProcessInput)
         std::optional<gs::BipedReckoningCall> biped_call; // the Biped skeleton's reckoning call for the next graph tick
         std::array<obo::LineTest,3> offboard_lines{};    // the skeleton line tests published before the solve (next tick's Processed)
@@ -1540,6 +1548,12 @@ int main(int argc, char** argv) {
                 break;
             case PS::LandingOnDeck: // ==== offboard ==== Enter 82D4D418 (landing_on_deck.rs enter)
                 if(offboard&&lab.skater()&&out){auto c=offboard_context(&out->parts);
+                    if(hippy_trace){const auto s=obo::landing_enter_sources(c); // ==== hippy ==== the Entry the reference's State::enter reads
+                        const float words[]={std::bit_cast<float>(s.category_2516),std::bit_cast<float>(s.flags_2468),std::bit_cast<float>(s.flags_2476),
+                                             std::bit_cast<float>(s.flags_2480),s.jump_strength};
+                        std::cout<<"HIPPY_REF E"<<hippy_hex(words,5)<<hippy_hex(&s.board_deck[0][0],16)<<hippy_hex(s.position_592.data(),4)
+                                 <<hippy_hex(s.velocity_608.data(),4)<<hippy_hex(s.board_velocity_400.data(),4)<<hippy_hex(s.up_544.data(),4)
+                                 <<hippy_hex(&s.hips[0][0],16)<<hippy_hex(s.animation_right_192.data(),4)<<hippy_hex(&roots.animation_to_world[0][0],16)<<'\n';}
                     if(const auto wobble=obo::enter_landing(*offboard,c)){deck_wobble.trigger(wobble->near_deck,wobble->mirrored);
                         std::cout<<"DECK_WOBBLE hippy entry at tick "<<lab.ticks()<<(wobble->mirrored?" (reversed)":"")<<'\n';}
                     const auto& ls=offboard->landing_runtime.state;
@@ -2312,7 +2326,14 @@ int main(int argc, char** argv) {
                         const auto effective=blend_board(target,true);ik_physical_board=effective;
                         BoardPose board{};for(unsigned col=0;col<4;++col)for(unsigned k=0;k<4;++k)board[col][k]=std::bit_cast<std::uint32_t>(effective[col][k]);
                         lab.set_hook_target(animation_board_quaternion(board,reference_joint_build_candidate()),board);return effective;};
+                    const rf::Frame hippy_old_root=roots.animation_to_world; // ==== hippy ====
                     const auto u=landing?obo::update_landing(*offboard,c,flags_2468,apply):obo::update_air(*offboard,c,flags_2468,apply);
+                    if(hippy_trace&&landing){ // ==== hippy ==== old root, manager position, applied spin, local COM, 2476, parts 15 / 19 / 23, deck, new root
+                        const auto& ls=offboard->landing_runtime.state;const float head[]={ls.applied_spin,std::bit_cast<float>(c.p.flags_2476)};
+                        std::cout<<"HIPPY_REF U"<<hippy_hex(&hippy_old_root[0][0],16)<<hippy_hex(u.landing.position.data(),4)<<hippy_hex(head,2)
+                                 <<hippy_hex(c.p.animation_com_10960.data(),4);
+                        for(const unsigned part:{15u,19u,23u}){const auto frame=wpo::frame_of(out.parts[part]);std::cout<<hippy_hex(frame[3].data(),4);}
+                        std::cout<<hippy_hex(&c.p.toolkit_deck_64[0][0],16)<<hippy_hex(&roots.animation_to_world[0][0],16)<<'\n';}
                     // GeneralUpdate 82BDCA38: IK (the air feet targets / the 503 IK branch, packet bone 0 reset by 503), the drives, the four targets.
                     const auto drive_words=foot_ik_drive_words(landing);
                     const std::array<PoseWords,24> drives=drive_words?*drive_words:out.parts;
@@ -2481,6 +2502,7 @@ int main(int argc, char** argv) {
                                 game_owner&&known_air_call_pending?&known_air_call:nullptr,grind_call?&*grind_call:nullptr,
                                 biped_call?&*biped_call:nullptr); // ==== offboard ====
                 known_air_call_pending=false;biped_call.reset();
+                hippy_trace_parts=out.parts; // ==== hippy ====
             }
             catch(const std::exception& e){
                 ++graph_errors;std::cout<<"GRAPH_SKATER diagnostics at tick "<<lab.ticks()<<":\n"<<e.what()<<"\nGRAPH_SKATER stopped: static bind pose from now on\n";
@@ -2953,6 +2975,19 @@ int main(int argc, char** argv) {
                 std::cout<<"FOOT_IK feet tick "<<lab.ticks();
                 for(const unsigned part:{16u,15u,20u,19u}){const auto p=rf::transform_point(inverse,record[part][3]);std::cout<<" p"<<part<<' '<<p[0]<<','<<p[1]<<','<<p[2];}
                 std::cout<<'\n';
+            }
+            if(hippy_trace&&graph&&lab.skater()){ // ==== hippy ==== world Y and deck-local Y (physical / animation target) after post-physics
+                const auto ops=reference_skater_spawn_candidate();
+                const auto deck=skater_part_transform(PoseWords{0x3f800000,0,0,0,0,0x3f800000,0,0,0,0,0x3f800000,0,0,0,0,0},lab.body(),ops);
+                rf::Frame board{};for(unsigned c=0;c<4;++c)for(unsigned k=0;k<4;++k)board[c][k]=f(deck[4*c+k]);
+                const auto inverse=rf::inverse_rigid(board);const auto record=physical_record();const auto& actor=*lab.skater();
+                const auto target=[&](unsigned part){return rf::compose_affine(roots.animation_to_world,wpo::frame_of(hippy_trace_parts[part]))[3];};
+                const auto local=[&](const rf::V4& p){return rf::transform_point(inverse,p)[1];};
+                const rf::V4 com=wpo::vec_of(actor.com.centre_of_mass);
+                std::cout<<"HIPPY tick "<<lab.ticks()<<" state "<<rf::state_value(state)<<" deck_y "<<board[3][1]<<" drawn_deck_y "<<f(actor.record.pose[0][13])
+                         <<" squish "<<deck_wobble_sample.squish<<" root_y "<<roots.animation_to_world[3][1]<<" com_y "<<com[1]<<" com_local "<<local(com)
+                         <<" hips_y "<<record[23][3][1]<<" hips_local "<<local(record[23][3])<<" hips_target_local "<<local(target(23))
+                         <<" feet_local "<<local(record[15][3])<<','<<local(record[19][3])<<" feet_target_local "<<local(target(15))<<','<<local(target(19))<<'\n';
             }
             if(graph&&foot_ik&&lab.skater()){ // the next graph tick's foot IK observations
                 gs::FootIkObservation o;o.support_failed_this_update=foot_ik->state.contacts.support_failed_this_update;

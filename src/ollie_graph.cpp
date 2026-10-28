@@ -44,7 +44,7 @@ HeightResult height_op(const HeightNode& n, const std::map<std::string, float>& 
 }
 
 JumpAttributes finalize_jump(const std::vector<AnimationAttribute>& attributes, std::optional<float> height_override,
-                             bool allow_height_override, const TrickHeightSettings& s) {
+                             bool allow_height_override, const TrickHeightSettings& s, bool hippy_jumping) {
     JumpAttributes j;
     j.jump = present(attributes, "jump");                             // 82BDB7E4 (830C0AEC)
     j.prepare_jump = present(attributes, "PrepareJump");
@@ -58,6 +58,17 @@ JumpAttributes finalize_jump(const std::vector<AnimationAttribute>& attributes, 
     }
     if (trick && allow_height_override && height_override && *height_override - j.jump_strength >= 0.f)
         j.jump_strength = *height_override;
+    if (hippy_jumping) j.jump_strength = trick_height; // suffix: extra.flags2480 & 0x1000 -> the hippy jump strength
+    return j;
+}
+
+JumpAttributes process_jump_attributes(const std::vector<AnimationAttribute>& attributes, std::optional<float>& height_override,
+                                       const TrickHeightSettings& s, bool hippy_jumping) {
+    const auto override_name = encode_attribute_name("JumpHeightOverride");
+    for (const auto& a : attributes)
+        if (a.name == override_name) height_override = std::bit_cast<float>(a.payload[0]);
+    const JumpAttributes j = finalize_jump(attributes, height_override, s.allow_height_override, s, hippy_jumping);
+    if (!(present(attributes, "TrickHeight") && s.allow_height_override)) height_override.reset();
     return j;
 }
 
