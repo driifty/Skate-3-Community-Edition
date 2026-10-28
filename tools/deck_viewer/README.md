@@ -204,8 +204,8 @@ Wants*AirGrab, collision time above Hash_AA79C93673533C5B, no OneFootIntent);
 Exit clears the spin pair. CTest `known_air_vs_rust` replays the skate-core
 functions (research/private/known-air-ref-stage: a recording KnownAirRuntime
 with the skate-game math adapters) on 20,000 random cases: settings 5/5,
-2,880,000 words, 0 mismatches. Not run (no owner): KnownAir's foot plants,
-grind air assist feet, COM-following skeleton (82BDE7B8), head tracking and
+2,880,000 words, 0 mismatches. KnownAir's foot plant prediction 82D36728 runs
+with the plant owner (see Plants). Not run (no owner): the grind air assist feet, COM-following skeleton (82BDE7B8), head tracking and
 Exit's RestoreVelocity 82D35998.
 
 Verification: CTest `air_reckoning_vs_rust` replays the private trace of a Rust
@@ -328,7 +328,8 @@ The grind investigation 1248 / 1488 / 1516 is REF (GrindManager 82D8AB08 over
 the map's grind edges, see Grinds). HOST inputs that stay neutral: the
 external path 1776 = 0 (Slide 2732 / Revert 2744 are REF since the slide /
 revert owners, see Slides and reverts; 0 with `--host-slide-revert`),
-wipeout / off-board / biped / plant / hippy-jump / boneless attribute flags 0,
+off-board / biped / hippy-jump attribute flags 0 (the plant and boneless flags
+are REF with the plant owners, see Plants),
 2468 bits 1 / 3 / 15 = 0 (bit 15, Collision 3478, has no producer in the
 reference either). Processed464 is the BoardGround 82C07D20 wheel normal (see
 Wall rides; the HOST mean lab wheel contact normal with `--host-wallride`). The wheel-line
@@ -340,8 +341,7 @@ published as 82C079E0 does (nearest hit distance, 0.2 when all miss). So the
 selector's natural-air branches (NaturalAirMaxDist 0.12 m / MinDist 0.06 m)
 are live: rolling off a ledge selects PhysicsAir, and the spawn drop (1 m) is
 now an air (200 -> 201 -> 100, one extra landing per script). Time without
-wheel contact (7692) comes from the lab wheel contacts. Not run: foot plants
-and RestoreVelocity (its reckoning call is ported, see Air reckoning),
+wheel contact (7692) comes from the lab wheel contacts. Not run: RestoreVelocity (its reckoning call is ported, see Air reckoning),
 and the Teleporting / respawn path (GroundAnimation's non-jump forces and its
 Exit velocity re-application 82D33DB8 now run, see Ground riding): a request_teleport (more than
 300 air frames) resets like the T key, and a selected state the viewer cannot
@@ -902,6 +902,98 @@ instead of 1.59) and landings settle sooner (trick_tour's
 KnownAir -> PhysicsAir -> KnownAir re-launches mostly become clean 201 -> 100
 landings). Scripts timed on the old speeds drift: see HANDOFF for the ones that
 need re-timing.
+### Plants
+
+The TU3 plant states run on the physical skater (2026-10-28; Rust reference
+skate-game `physics/boneless.rs`, `plant_skeleton.rs`, `footplant*`,
+`handplant*`, skate-core `air/known/footplant.rs`,
+`physics/skeleton_air_frames.rs` update_plant_roots, read only). The state
+selector already chose them (state_selector.hpp); the viewer used to report the
+request and keep its state. `plants.hpp` holds the pure updates, main.cpp's
+"==== plants ====" blocks the lab / skater glue:
+
+- **Boneless 602** (vtable 82327434): GroundAnimation 103 -> 602 on
+  AnimSkateboard (Processed2480 bit 14, the B_*_BONELESS / FASTPLANT clips).
+  Enter 82D4C900 sets the hook (animated, linear HardDrive Globals12 / 912,
+  82C0D5C0 angular soft; `DeckLab::hook_enable_linear_and_angular_soft`) and
+  anchors the planted toe (Processed2468 bit 26: right toe 19, else 15) at its
+  last physical position. Update 82D4C9B8: the plant skeleton on that toe, the
+  foot held as an external IK target with its three volumes out of collision for
+  3 frames, and on FootJump (2480 bit 13) the launch 82D4CB18 / 82D4CC18: the
+  four Hash_CCB95A83C78B4FF9 curves turn the prepared jump velocity (Processed704)
+  into the start velocity (10 m/s change limit, 1.92 m/s forward floor along
+  Processed224) from the toe height + 0.25 m, then the trajectory selector
+  Launch + Update -> KnownAir 201.
+- **FootPlant 601**: KnownAir's update_footplant 82D36728 (OneFootAir 2480 bit
+  26, no body flip, more than 0.1 s in state) runs the FootPlantManager
+  prediction 82D6FD60 (a physical toe outside DeckBB), lock 82D6F5F0 (the launch
+  direction limited to 35 deg about the current down) and pose 82D6F910: the
+  1 s, 0.04 m trajectory world query of the predicted foot, the nearby grind
+  edges 82D6FBB0 (ledge filter 82C1F310, descending plane time), contact
+  activation at 0.11..0.3 s, FootPlanting (2480 bit 23) requesting the local
+  foot target 82D70070 and the perform test. Fill 82D71040 publishes Air 447 /
+  448 -> 2480 bits 25 / 24: KnownAir -> 601. Enter: hook angular-only, the four
+  foot volumes out (82D91330), Start 82D704B0 (the radial release curve and its
+  collision frames); Update 82D70E40 moves the plant COM along the curve
+  (BodyAdjustX / Z, 82D70CE0) with the planted foot held, and launches from the
+  foot (+0.2 m) at the end; 601 leaves when 2480 bit 24 clears. Post-physics
+  82D4C6D8: 82D8FDC0 and the descending / horizontal speed requests 6 / 23.
+- **HandPlant 600**: in PhysicsGround with GrabWorld (2476 bit 22) the
+  HandPlantManager query 82D38430 (ascending above the minimum speed on a slope
+  over 45 deg, |Ny| <= 0.95; PositionSelector 82D63D40 over the provider's grind
+  edges, the velocity window 82D64420 and the clipping 82D651E0, the direction
+  hint) and 82D37F38 (grind_surface investigate / prepare, Launch 82D613B0: apex,
+  trajectories, frames, flags 0x80000000 | new | front | committed); 2476 bit 0
+  (Air 446) with the committed bit (2480 bit 30, two wheels or fewer) or no
+  wheel contact selects 600. Enter: hook angular-only, the entry trajectory and
+  the outgoing selection 82D66318 / 66948 (six recorded trajectory queries).
+  Update 82D4C3D8: the hands out of collision for 2 frames (82D91298), the time
+  warp / apex estimate, the plant COM / up / heading 82D625C0 (curve 82D62408,
+  frame blend 82BD3150), Reckoning::update_plant 82D8E1C0 (made by the next
+  graph tick's reckoning, like KnownAir's), the hand IK 82D633B0 / 82BD9728 and
+  the plant skeleton. State 74 (continuation) -> 2480 bit 31 keeps it; the
+  filtered category is Air for 600 / 601.
+- **Plant skeleton** (82BDEC48 / 82BDF090): update_plant_roots 82BDEEB8 (the
+  bone or the record COM at the world anchor, heading kept), the board target
+  through the fast physics-to-animation blend on the hook (82C041C0), the COM
+  plants' board velocity 82C04270, then the skater placement (GeneralUpdate:
+  IK and drives). The SkeletonCollision disable counts (collision_mode.rs) tick
+  after the solve (82BD8364).
+
+Published: the AnimSkateboard / OneFootAir / FootPlanting / NewHandPlant /
+AnimCommittedHandPlant flags and BodyAdjustX / Z (extended_attributes.rs, every
+non-contact attribute kind), Air 446 / 447 / 448, the committed and State 74
+bits, and the graphs' Air 324 / 320 / 448 / 212 / 208 (gameplay conditions
+IsHandPlanting, IsFootPlanting, ShouldPrepareOneFootAirForFootplant,
+HasNewHandPlantPos, ShouldPlayHandPlantAnim). `--host-plants` restores the old
+behaviour (plant states reported and kept, plant bits 0); `--plants-trace`
+prints the KnownAir foot plant and the GrabWorld hand plant query per tick.
+
+HOST / not run: the driven skeleton collision request of the next state's Enter
+(82D911A8 -> normal_collision 82BE70D8) - the viewer re-enables the four foot
+volumes when FootPlant exits (unless a count holds them); Processed464 is the
+HOST wheel normal, so the hand plant's slope gate and the grind_surface probes
+see the lab's mean contact normal; the plant reckoning and the plant roots use
+the reckoning frame of the completed tick (one graph tick later than the game,
+as for KnownAir); the special-surface footplant path (special_surface.rs 601)
+and the plant scoring are not run; the HandPlantManager's actor query context
+(Processed2948 / 2952) is not carried into the surface probes.
+
+Verification: CTest `plants_vs_rust` (private harness
+`research/private/plants-ref-stage`: the skate-game plant code copied verbatim
+over read-only skate-core, recorded query / probe callbacks): 30,097 records,
+3,201,254 words, 0 mismatches, settings (245 words: Hash_CCB95A83C78B4FF9,
+physics_footplantmanager, physics_handplantmanager, Hash_55B5940075F78842,
+anim_handplant, physics_grinds DeckCenterToTruck) equal to the db.big loads.
+Scripts (run after `--advance-ticks 60`): `boneless.txt` (LT ground grab + A:
+100 -> 103 -> 602 -> 201 -> 100, the FootJump launch at 3.24 m/s forward),
+`footplant.txt` (FSGrab + A one foot air over the round planter: 201 -> 601 on
+the planter top at y 74.39 -> 201 -> 100), `handplant.txt` (`0 spawn`, the
+skatepark quarter pipe at z -623.4, four pushes, RB: 100 -> 600
+HandPlantAir.FS -> 100). With `--host-plants` the same inputs end in wipeouts
+(boneless 103 -> 200 -> 103 -> 200 -> 300, footplant 201 -> 103 -> 300,
+handplant 100 -> 200 -> 100 -> 300). Every other script keeps its state
+sequence and 0 graph diagnostics.
 
 ### Push
 
@@ -1023,9 +1115,9 @@ family reads its publication and throws on an absent producer.
 | gameplay.body_flipping | REF | air reckoning flip_active (`air_reckoning.hpp`), started by BeginBodyFlip 82D8EAB0 from KnownAir's CalculateBodyFlipSpeed 82D35F40 (`known_air.hpp`) | Air 441 (82DB70D0) |
 | gameplay.bumped | REF | IsBumped 82BA7310 on the conditioned deck acceleration | anim_motion/bumps |
 | gameplay.grabbing_object / retrieving_board / dropping_board / in_biped_air / hippy_hurdling | HOST | false | OffBoard 304/323/322/328/317 (biped / possession owners) |
-| gameplay.handplant_flags / handplant_time | HOST | 0 | Air 324 / 320 (hand-plant owner) |
+| gameplay.handplant_flags / handplant_time | REF | the HandPlantManager animation flags (bits 28..31) / its phase of the completed tick (common ProcessOutput 82DB7130..7180, `plants.hpp`); `--host-plants`: 0 (HOST) | Air 324 / 320 |
 | gameplay.handplant_thresholds | REF | anim_handplant/default (db.big) | HandPlantManager settings |
-| gameplay.footplant_active / duration / contact_time | HOST | false / 0 / 0 | Air 448 / 212 / 208 (foot-plant owner) |
+| gameplay.footplant_active / duration / contact_time | REF | FootPlantManager Fill 82D71040 of the completed tick (perform or the planted release, Start's duration, the predicted contact time; reset values without a hit, `plants.hpp`); `--host-plants`: false / 0 / 0 (HOST) | Air 448 / 212 / 208 |
 | gameplay.time_to_skitch | REF | -1 | ground update writes -1 without a skitch target |
 | gameplay.skitch_transition_time | REF | anim_skitching LongSkitchIntoReachTime | AnimationProfile |
 | gameplay.time_to_land / time_to_land_valid | REF | Air 184 / Air 437 as above (`--host-air-owner`: ballistic, HOST) | Air 184 / KnownAir 437 |
@@ -1095,28 +1187,31 @@ last grounded deck height under the body gravity word, is published only with
 SpeedWobble 82C0DBE8 the ground steering now runs (completed tick).
 
 Totals over the 180 individually published fields (including `dt` and the four
-AG intent-merge inputs; grouped rows above): **141 REF**, **39 HOST**, **0
+AG intent-merge inputs; grouped rows above): **146 REF**, **34 HOST**, **0
 absent** (before the feedback ports: 70 / 110 / 0; before the skeleton root
 port: 99 / 81; before the air reckoning port: 103 / 77; before the state
 selection / KnownAir integration: 106 / 74; before the skeleton IK, ground
 riding and grind ports: 117 / 63; before the wipeout owner: 128 / 52; before
-the wall ride feed: 138 / 42; the slide / revert owners change no row: they
-make the selector inputs Processed2732 / 2744 REF and add states 101 / 102 to
-the published state; `--host-wipeout` gives back the wipeout's 10
-rows, `--host-foot-ik` the IK's 3, `--host-wallride` the wall ride's 3,
+the wall ride feed: 138 / 42; before the plant owners: 141 / 39; the slide /
+revert owners change no row: they make the selector inputs Processed2732 /
+2744 REF and add states 101 / 102 to the published state; `--host-plants`
+gives back the plants' 5 rows, `--host-wipeout` the wipeout's 10,
+`--host-foot-ik` the IK's 3, `--host-wallride` the wall ride's 3,
 `--host-air-owner` returns to 106 / 74). The skeleton root
 (SkeletonRootFrames 82BE0318, `skeleton_root.hpp`) now also places the physical
 skater (every part at animation_to_world x part, ground and air) and gives the
 animated air board target (82BDDA5C) for the hook; the reckoning frame it reads
 follows the air reckoning in the air (see Air reckoning). The remaining HOST
 fields by missing owner: off-board / biped and board possession 28; player
-state flags 2 (State77 dismount, State87 retrieval); hand / foot plants 5;
-unidentified producers 2 (Processed2480 bit 12, Processed2748); skeleton drive
-frame 0 (runout) 1; interaction probe 1. (BoardGround wheel normal 2 -> 0 and
-Air 444 1 -> 0 with the wall ride feed, see Wall rides; air state and KnownAir 9 -> 1 and PhysicalPlayer state
+state flags 2 (State77 dismount, State87 retrieval); unidentified producers 2
+(Processed2480 bit 12, Processed2748); skeleton drive frame 0 (runout) 1;
+interaction probe 1. (Hand / foot plants 5 -> 0 with the plant owners, see
+Plants; BoardGround wheel normal 2 -> 0 and Air 444 1 -> 0 with the wall ride
+feed, see Wall rides; air state and KnownAir 9 -> 1 and PhysicalPlayer state
 selection 3 -> 0 with the state selection; grinds 7 -> 0 with the grind owners,
 see Grinds; foot IK 3 -> 0 with the skeleton IK; wipeout state 10 -> 0 with
-the wipeout owner, see Wipeouts; the ground manual owner's Animation168 is REF
+the wipeout owner, see Wipeouts; hand / foot plants 5 -> 0 with the plant
+owners, see Plants; the ground manual owner's Animation168 is REF
 since the ground riding port.)
 
 `S3DECK02` profiles run the full seven-body board: four wheel spheres, two truck

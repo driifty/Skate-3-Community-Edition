@@ -40,7 +40,9 @@ namespace skate3::viewer::graph_skater {
 // the ground reckoning with the deck heading (Slide Update 82D3A890 -> 82D8C8F0); slide runs the
 // Slide state's own steering prefix (SteeringTilt 82D92440, no SpeedWobble), revert runs no steering
 // (the truck targets hold) and the revert pumping (82D435FC..36A0) ====
-enum class PhysicalPhase { ground, takeoff, air, grind, wipeout, slide, revert };
+// ==== plants: Boneless 602 / FootPlant 601 run no reckoning (frames held); HandPlant 600 runs the plant
+// reckoning 82D8E1C0 from its PlantReckoningCall (GraphSkater::set_plant_reckoning) ====
+enum class PhysicalPhase { ground, takeoff, air, grind, wipeout, slide, revert, plant };
 
 // PhysOut of the completed physics tick that the graphs read (ProcessOutput
 // 82DB6EE8 reset + the selected state's FillPhysOut): State16 and the air
@@ -87,6 +89,16 @@ struct PhysicalPublication {
     bool ground_wall_ride_exit_316{};
     bool air_444{};
     // ==== end wallride ====
+    // ==== plants (plants.hpp; common ProcessOutput 82DB7130..7180 and FootPlantManager Fill 82D71040) ====
+    // Air 324 = the HandPlantManager animation flags (bits 28..31), Air 320 = its phase (FLT_MAX reset),
+    // Air 448 / 212 / 208 = the footplant active / duration / contact time (reset 0).
+    // `plants`: the plant owner published them (false: --host-plants, the old HOST zeros).
+    bool plants{};
+    std::uint32_t handplant_flags_324{};
+    float handplant_time_320{};
+    bool footplant_448{};
+    float footplant_duration_212{}, footplant_contact_time_208{};
+    // ==== end plants ====
 };
 
 // ==== wallride ==== BoardGround 82C07D20 of the completed tick (wallride.hpp RidingOutputs): the wheel
@@ -198,6 +210,11 @@ struct TickOutput {
     float slide_2732{}, revert_direction_2744{};
     std::uint32_t revert_flags_2472{};
     // ==== end slide/revert ====
+    // ==== plants: extended_attributes.rs kind-0 subset: 2480 AnimSkateboard 0x4000, OneFootAir 0x04000000,
+    // FootPlanting 0x00800000, NewHandPlant 0x20000000, AnimCommittedHandPlant 0x10000000; BodyAdjustX / Z ====
+    std::uint32_t plant_flags_2480{};
+    std::array<float, 2> body_adjust{};
+    // ==== end plants ====
     bool riding_fakie{}; // the completed packet's byte 10372 (grind chromosome fakie 155)
     // Processed2640: -BodySpin attribute of this tick (KnownAir body spin input).
     float body_spin_2640{};
@@ -339,6 +356,9 @@ public:
     void reset_host_trackers();
     // ==== wipeout: WipeoutGround Enter 82D3B5E8 zeroes the ground steering targets ====
     void zero_truck_steering();
+    // ==== plants: the HandPlant Update's Reckoning::update_plant 82D8E1C0 call (plant up, heading) of the
+    // completed physics tick, made by the next tick's reckoning in PhysicalPhase::plant ====
+    void set_plant_reckoning(const std::array<float, 4>& up, const std::array<float, 4>& heading);
 
 private:
     struct Impl;

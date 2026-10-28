@@ -61,6 +61,31 @@ and without the owner; new `powerslide.txt` (100 -> 101 -> 100, SL_FS_INTO / CYC
 OUT, deck turns 127 deg, 3.48 -> 1.87 m/s) and `revert_after_180.txt` (SlideFs180
 after a 180, B_FS_REVERT, 100 -> 102 -> 100, 171 deg in 23 ticks). README 138 REF /
 42 HOST unchanged (selector inputs, not observation rows).
+2026-10-28 (Claude subagent, branch `plants-port` from 2d6dd41, worktree
+`../cpp-wt-plants`, build `../plants-build`; not merged): the TU3 plant states
+are ported into the deck viewer. New `tools/deck_viewer/plants.hpp` (Boneless
+602 82D4C900 / 82D4C9B8 / launch 82D4CB18; FootPlantManager 82D6FD60 /
+82D6F5F0 / 82D6F910 / 82D70070 / Start 82D704B0 / 82D70E40 / Fill 82D71040 and
+the KnownAir gate 82D36728; HandPlantManager 82D38430 / 82D37F38 / 82D63D40 /
+Launch 82D613B0 / 82D66318 / 82D625C0 / IK 82D633B0; update_plant_roots
+82BDEEB8; the ledge filter 82C1F310), wired in `main.cpp` / `graph_skater.*`
+(delimited `==== plants ====`: Enter / Update / Exit, the plant skeleton on the
+hook, the SkeletonCollision disable counts, Air 446 / 447 / 448, the committed
+and State74 bits, the graphs' Air 324 / 320 / 448 / 212 / 208, the plant
+attribute flags of every non-contact kind, FilteredState 600 / 601 -> Air, the
+handplant's plant reckoning 82D8E1C0) plus `DeckLab::hook_enable_linear_and_angular_soft`
+and a script `0 spawn X Y Z` / `--spawn` HOST test placement. `--host-plants`
+keeps the old behaviour, `--plants-trace` traces the queries. CTest
+`plants_vs_rust` (private research/private/plants-ref-stage, copied to the main
+checkout's research/private): 30,097 records, 3,201,254 words, 0 mismatches;
+root CTest 104/104 in `../plants-build`. New scripts boneless.txt (100 -> 103
+-> 602 -> 201 -> 100), footplant.txt (201 -> 601 on the round planter -> 201 ->
+100), handplant.txt (skatepark quarter pipe: 100 -> 600 -> 100); the other 21
+scripts keep their state sequences and 0 diagnostics (`--host-plants`
+comparison). README 143 REF / 37 HOST, section "Plants" (HOST list: the next
+state's driven collision request, the HOST wheel normal in the hand plant gate,
+the one-tick-late plant reckoning frame, special surfaces, scoring).
+
 2026-10-28 (Claude subagent, branch `wipeout-port` from 1415864, worktree
 `../cpp-wt-wipeout`; fast-forwarded into main, the worktree's junctions are
 removed and `../wipeout-build` can be deleted): the TU3 wipeout owner is ported into the deck

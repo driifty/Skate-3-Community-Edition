@@ -206,3 +206,15 @@ endif()
 get_filename_component(_slide_revert_trace "${CMAKE_CURRENT_SOURCE_DIR}/../../research/private/slide-revert-ref-stage/trace.txt" ABSOLUTE)
 add_test(NAME slide_revert_vs_rust COMMAND skate3_slide_revert_tests --vs-rust "${_slide_revert_trace}" "${_air_reckoning_db}")
 # ==== end slide/revert ====
+# ==== plants ====
+# Plant states port (plants.hpp: Boneless 602, FootPlant 601 / the KnownAir footplant
+# 82D36728, HandPlant 600 and the shared plant skeleton roots) word-exact against the
+# private Rust trace research/private/plants-ref-stage (verbatim copies of the
+# crate-private skate-game plant code over the read-only skate-core leaves, recorded
+# trajectory queries / grind surface probes) plus the stock settings from db.big.
+# Skips (exit 0) when the trace or db.big is absent.
+add_executable(skate3_plants_tests plants_vs_rust.cpp air_trajectory.cpp grind_core.cpp)
+target_link_libraries(skate3_plants_tests PRIVATE skate3_anim_host skate3_core)
+get_filename_component(_plants_trace "${CMAKE_CURRENT_SOURCE_DIR}/../../research/private/plants-ref-stage/trace.txt" ABSOLUTE)
+add_test(NAME plants_vs_rust COMMAND skate3_plants_tests "${_plants_trace}" "${_air_reckoning_db}")
+# ==== end plants ====

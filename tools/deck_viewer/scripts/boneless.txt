@@ -1,0 +1,11 @@
+# Deck viewer scripted input (HOST automation, see script_input.hpp); run after
+# --advance-ticks 60 on University (README "Plants").
+# Push off from the spawn, then hold the left trigger (LeftGroundGrab, the AG
+# ground grab) and press A (RightPush): the stock T_GroundGrab maps the push to
+# FSBoneless (not mirrored). B_FS_BONELESS_F / _L carry AnimSkateboard
+# (Processed2480 bit 14): GroundAnimation 103 -> Boneless 602 on the planted
+# right toe; FootJump (bit 13) launches the trajectory selector -> KnownAir 201.
+0    hold A 90        # mongo push
+200  trigger LT 255 40
+215  hold A 5         # RightPush under the ground grab: FSBoneless
+400  end
