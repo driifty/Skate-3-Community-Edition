@@ -31,8 +31,10 @@ game.
   curves, and the trucks tilt with it. Presentation only, like the game.
 - **Normal physics mode.** The viewer runs the mode TU3's reset requests
   (Normal), so ollie height depends on how hard and how long you crouch and
-  flick (about 3.0 m/s for a quick flick, 3.9 m/s for a full crouch).
-  `--physics-mode easy|normal|hardcore` picks another mode.
+  flick. The pop measures the skater's height from the ground under the
+  wheels, as the game does (it used to measure from the deck centre and popped
+  too high): about 2.4 m/s for a quick flick, 3.4-3.5 m/s for a full crouch on
+  flat ground. `--physics-mode easy|normal|hardcore` picks another mode.
 
 ## Setup (Windows x64)
 

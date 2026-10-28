@@ -622,6 +622,12 @@ int main(int argc, char** argv) {
         // only its downward part, unless 2468 bit 18. The record is the drawn skater;
         // the board, solver states, COM and velocity history are left alone.
         rf::V4 processed_up_544{0.f,1.f,0.f,0.f},record_offset{},previous_record_offset{};
+        // Processed2656 <- Skateboard164 (board_motion_output.rs 82C01BF8 path): the deck's
+        // speed in the reckoning ground plane, |v - (v.n) n|, not its horizontal speed,
+        // so pops off ramps and banks read the game's speed fraction (82D93618).
+        const auto surface_speed_2656=[&](const gs::TickOutput& out){
+            const rf::V4 v=deck_v4(8),n{out.reckoning_ground_normal[0],out.reckoning_ground_normal[1],out.reckoning_ground_normal[2],0.f};
+            const rf::V4 ground=rf::sub(v,rf::scale(n,rf::dot3(v,n)));return std::sqrt(rf::dot3(ground,ground));};
         const auto selector_input=[&](const gs::TickOutput& out){
             tr::SelectorInput in;
             in.gravity=deck_v4(36);                                  // simulation gravity (body words 36..38)
@@ -895,8 +901,14 @@ int main(int argc, char** argv) {
                     const auto put=[&](unsigned byte,float x,float y,float z){in.processed[byte/4]=std::bit_cast<std::uint32_t>(x);in.processed[byte/4+1]=std::bit_cast<std::uint32_t>(y);in.processed[byte/4+2]=std::bit_cast<std::uint32_t>(z);};
                     // Other processed-input fields remain the old HOST values.
                     put(160,f(deck[24]),f(deck[25]),f(deck[26]));put(352,f(deck[24]),f(deck[25]),f(deck[26]));
-                    put(400,f(deck[8]),f(deck[9]),f(deck[10]));put(480,f(deck[4]),f(deck[5]),f(deck[6]));
-                    put(544,0,1,0);put(576,0,1,0);
+                    put(400,f(deck[8]),f(deck[9]),f(deck[10]));
+                    // Processed480 <- PlayerInput1200 (the previous ground position of the ground
+                    // history, on the ground under the wheels, not the deck centre) and Processed544
+                    // <- Reckoning96: 82D93618's current height is (COM - 480) . 544, so these set
+                    // how much rise the pop still has to give. HOST: Processed576 (BoardToolkit
+                    // normal192, the filtered ground normal) stays world up.
+                    const auto& g480=ground_history.previous_1200;
+                    put(480,g480[0],g480[1],g480[2]);put(544,processed_up_544[0],processed_up_544[1],processed_up_544[2]);put(576,0,1,0);
                     // Processed +592: the physical skater's published COM (Skeleton+16144, 82BD9FB0)
                     // when attached; otherwise the graph pose's animation COM through the root.
                     std::array<std::uint32_t,3> com592{world_pose->com[0],world_pose->com[1],world_pose->com[2]};
@@ -905,11 +917,11 @@ int main(int argc, char** argv) {
 #endif
                     put(592,f(com592[0]),f(com592[1]),f(com592[2]));put(704,prepared_jump[0],prepared_jump[1],prepared_jump[2]); // REF prepared jump velocity
                     in.processed[2468/4]=0x00400000u|(out.jump.prepare_jump?0x00200000u:0u);in.processed[2624/4]=std::bit_cast<std::uint32_t>(out.jump.jump_strength);
-                    in.processed[2648/4]=deck[37];in.processed[2656/4]=std::bit_cast<std::uint32_t>(std::sqrt(f(deck[8])*f(deck[8])+f(deck[10])*f(deck[10])));
+                    in.processed[2648/4]=deck[37];in.processed[2656/4]=std::bit_cast<std::uint32_t>(surface_speed_2656(out));
                     const auto jump=lab.launch_jump(in);
                     if(ground_jump_active(jump)){
                         launch_tick=lab.ticks();++launches;launch_y=air_max_y=f(deck[5]);
-                        std::cout<<"GRAPH_SKATER pop at tick "<<lab.ticks()<<": strength "<<out.jump.jump_strength<<" velocity y "<<f(jump[1])<<" m/s; COM height "<<f(com592[1])-f(deck[5])<<" m ("<<out.tree<<")\n";
+                        std::cout<<"GRAPH_SKATER pop at tick "<<lab.ticks()<<": strength "<<out.jump.jump_strength<<" velocity y "<<f(jump[1])<<" m/s; COM height "<<rf::dot3(rf::sub(rf::V4{f(com592[0]),f(com592[1]),f(com592[2]),0.f},g480),processed_up_544)<<" m above the ground ("<<out.tree<<")\n";
                         // Trajectory selector launch (82D33E30 -> Launch 82D67848, Update 82D68800):
                         // GetLaunchInfo with the jump velocity, player_jumped; count 7 under 2468 bit 13.
                         auto info=launch_info(out,velocity_400);
@@ -1088,7 +1100,7 @@ int main(int argc, char** argv) {
 #endif
                 put(592,f(com592[0]),f(com592[1]),f(com592[2]));put(704,prepared_jump[0],prepared_jump[1],prepared_jump[2]); // REF prepared jump velocity
                 in.processed[2468/4]=0x00400000u|(out.jump.prepare_jump?0x00200000u:0u);in.processed[2624/4]=std::bit_cast<std::uint32_t>(out.jump.jump_strength);
-                in.processed[2648/4]=deck[37];in.processed[2656/4]=std::bit_cast<std::uint32_t>(std::sqrt(f(deck[8])*f(deck[8])+f(deck[10])*f(deck[10])));
+                in.processed[2648/4]=deck[37];in.processed[2656/4]=std::bit_cast<std::uint32_t>(surface_speed_2656(out));
                 const auto jump=lab.launch_jump(in);
                 if(ground_jump_active(jump)){lab.enter_air();air=Air::air;launch_tick=lab.ticks();++launches;launch_y=air_max_y=f(deck[5]);
                     std::cout<<"GRAPH_SKATER pop at tick "<<lab.ticks()<<": strength "<<out.jump.jump_strength<<" velocity y "<<f(jump[1])<<" m/s; COM height "<<f(com592[1])-f(deck[5])<<" m ("<<out.tree<<")\n";}
