@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Original spawnskater APT script API (Free Play skater picker).
+#include "skate3/assets/spawn_skater.hpp"
+#include "skate3/assets/apt_script.hpp"
+#include <algorithm>
+#include <stdexcept>
+namespace skate3::assets {
+namespace {
+AptValue array(std::vector<AptValue> v){return AptValue::of(AptScript::make_array(std::move(v)));}
+}
+SpawnSkaterScreen::SpawnSkaterScreen(std::shared_ptr<const AptMovieContext> movie, SpawnSkaterModel& model)
+    : movie_(std::move(movie)), model_(model) {
+    if (!movie_) throw std::runtime_error("Original spawnskater movie missing");
+    player_ = std::make_unique<AptPlayer>(movie_, this);
+    screen_ = player_->variable(player_->root(), "screen");
+    if (screen_.is_undefined()) throw std::runtime_error("Original spawnskater controller missing");
+    player_->flush_actions();
+}
+SpawnSkaterScreen::~SpawnSkaterScreen() = default;
+void SpawnSkaterScreen::open() {
+    open_ = true; closing_ = false; intro_complete_ = false; outro_done_ = false;
+    model_.chosen = -1;
+    player_->call_method(screen_, "OnLoaded", {});
+    player_->root().goto_label("intro", true);
+    player_->flush_actions();
+    for (int state : {1, 2}) { // State_UpdateList, State_UpdateButtonHelp (native SetScreenState after OnLoaded)
+        const AptValue args[] = {AptValue::of(state)};
+        player_->call_method(screen_, "SetState", args);
+        player_->flush_actions();
+    }
+    if (auto* picker = player_->root().find("mSpawnSkater.mContent.mMenuPicker")) { // the picker highlights its row only while enabled
+        const AptValue on[] = {AptValue::of(true)};
+        player_->call_method(AptValue::of(picker), "Enable", on);
+        player_->flush_actions();
+    }
+}
+void SpawnSkaterScreen::close() {
+    if (!open_ || closing_) return;
+    closing_ = true;
+    player_->root().goto_label("outro", true);
+    player_->flush_actions();
+}
+bool SpawnSkaterScreen::input(FeInput in) {
+    if (!ready()) return false;
+    switch (in) {
+    case FeInput::back: model_.chosen = -1; close(); return true;
+    case FeInput::select:
+        if (model_.rows.empty() || model_.highlight < 0 || static_cast<std::size_t>(model_.highlight) >= model_.rows.size() || model_.rows[static_cast<std::size_t>(model_.highlight)].header) return false;
+        model_.chosen = model_.highlight; close(); return true;
+    case FeInput::up: case FeInput::down: {
+        const int count = static_cast<int>(model_.rows.size());
+        if (count == 0) return false;
+        model_.highlight = (model_.highlight + (in == FeInput::down ? 1 : count - 1)) % count;
+        // ScreenManager.UpdateInput -> spawnskater.UpdateInput(keycode, controller); the menu_picker moves its own highlight.
+        // Keycodes are the Apt key table's AptUp / AptDown; the control reads them as 0x?? - supplied by the host through key_codes.
+        const AptValue args[2] = {AptValue::of(static_cast<double>(in == FeInput::down ? key_down : key_up)), AptValue::of(0)};
+        player_->call_method(screen_, "UpdateInput", args);
+        player_->flush_actions();
+        return false;
+    }
+    default: return false;
+    }
+}
+void SpawnSkaterScreen::update(double seconds) {
+    if (!open_) return;
+    const auto step = std::max(1u, player_->milliseconds_per_frame()) / 1000.;
+    clock_ += std::max(0., seconds);
+    for (int n = 0; clock_ >= step && n < 16; ++n) { clock_ -= step; player_->advance(); }
+    if (closing_ && outro_done_) { open_ = false; closing_ = false; }
+}
+void SpawnSkaterScreen::render(std::vector<render::UiVertex>& v, std::vector<render::UiBatch>& b) const { if (open_) player_->render(v, b); }
+AptValue SpawnSkaterScreen::global(std::string_view name) {
+    for (const char* object : {"ScreenManager", "SkaterSpawner", "Audio", "LetterBox", "FELanguage"})
+        if (name == object) return AptValue::path("_global." + std::string(name));
+    if (name == "Screen_EdgeOffset") return AptValue::of(0);
+    return {};
+}
+AptValue SpawnSkaterScreen::invoke(const AptValue& object, std::string_view method, std::span<const AptValue> args) {
+    if (object.text == "_global.ScreenManager") {
+        if (method == "OnLoaded") { if (args.size() > 1) screen_ = args[1]; return {}; }
+        if (method == "IntroComplete") { intro_complete_ = true; return {}; }
+        if (method == "OutroComplete") { outro_done_ = true; return {}; }
+    }
+    if (object.text == "_global.SkaterSpawner") {
+        if (method == "GetScreenMode") return AptValue::of(model_.mode);
+        if (method == "GetLastMenuHighlightIndex") return AptValue::of(model_.highlight);
+        if (method == "GetSkatersData") {
+            std::vector<AptValue> names, headers, spawned;
+            for (const auto& r : model_.rows) {
+                std::string ascii;
+                for (char16_t c : r.name) ascii.push_back(c < 128 ? static_cast<char>(c) : '?');
+                names.push_back(AptValue::of(ascii));
+                headers.push_back(AptValue::of(r.header));
+                spawned.push_back(AptValue::of(r.spawned));
+            }
+            return array({AptValue::of(static_cast<double>(model_.rows.size())), array(std::move(names)), array(std::move(headers)), array(std::move(spawned))});
+        }
+    }
+    if (object.text == "_global.Audio" || object.text == "_global.LetterBox") return {};
+    if (object.text == "_global.FELanguage" && method == "GetLanguage") return AptValue::of("english");
+    missing_.insert(object.text + "." + std::string(method));
+    return {};
+}
+}

@@ -11,6 +11,7 @@
 #include "skate3/assets/loading_screen.hpp"
 #include "skate3/assets/trick_display.hpp"
 #include "skate3/assets/freeskate_options.hpp"
+#include "skate3/assets/spawn_skater.hpp"
 #include "skate3/assets/rx2_ui_textures.hpp"
 #include "skate3/assets/rx2_world.hpp"
 #include "skate3/assets/game_data.hpp"
@@ -84,6 +85,9 @@ public:
     assets::TrickDisplayScreen* trick_display_screen()const{return trick_display.get();}
     assets::FreeSkateOptionsScreen* freeskate_options_screen()const{return freeskate_options.get();}
     assets::FreeSkateOptionsModel& freeskate_options_model(){return freeskate_model;}
+    assets::SpawnSkaterScreen* spawn_skater_screen()const{return spawn_skater.get();}
+    assets::SpawnSkaterModel& spawn_skater_model(){return spawn_model;}
+    bool in_spawn_skater()const{return pause_fe->in_spawn_skater();}
     void toggle() { pause_fe->toggle(); }
     void update_for_test(double seconds){pause_fe->update(seconds);}
     void input(assets::FeInput key){pause_fe->input(key); }
@@ -344,6 +348,22 @@ private:
             loading_screen->restart();}
         pause_fe=std::make_unique<assets::PauseFrontEnd>(*crossbar,challenge_map.get());
         pause_fe->set_free_skate_options(freeskate_options.get());
+        // Free Play skater picker (cas/spawnskater). HOST rows: private/menu/skater-roster.txt (tools/skater_roster.py).
+        if(const auto picker=load_movie("source/screens/cas/spawnskater")){
+            std::ifstream roster(resolve_demo_asset("private/menu/skater-roster.txt"));
+            for(std::string line;std::getline(roster,line);){
+                const auto bar=line.find('|');if(bar==std::string::npos)continue;
+                assets::SpawnSkaterModel::Row row;row.recipe=line.substr(0,bar);
+                for(char c:line.substr(bar+1))if(c!='')row.name.push_back(static_cast<char16_t>(static_cast<unsigned char>(c)));
+                spawn_model.rows.push_back(std::move(row));
+            }
+            if(!spawn_model.rows.empty()){
+                spawn_skater=std::make_unique<assets::SpawnSkaterScreen>(picker,spawn_model);
+                if(const auto up=crossbar_tables->apt_keys.find("AptUp");up!=crossbar_tables->apt_keys.end())spawn_skater->key_up=up->second;
+                if(const auto down=crossbar_tables->apt_keys.find("AptDown");down!=crossbar_tables->apt_keys.end())spawn_skater->key_down=down->second;
+                pause_fe->set_spawn_skater(spawn_skater.get());
+            }
+        }
         std::cout << "FrontEnd screen registry: " << crossbar_tables->screen_templates.size() << " templates";
         for(const auto& screen : crossbar_tables->screen_templates) if(screen.name=="TeamManagement"||screen.name=="OfflineProfile"||screen.name=="FreeSkateOption"||screen.name=="PartyPlay") std::cout << " [" << screen.name << "=" << screen.movie << "]";
         std::cout << std::endl;
@@ -369,6 +389,8 @@ private:
     std::unique_ptr<assets::TrickDisplayScreen> trick_display;
     assets::FreeSkateOptionsModel freeskate_model;
     std::unique_ptr<assets::FreeSkateOptionsScreen> freeskate_options;
+    assets::SpawnSkaterModel spawn_model;
+    std::unique_ptr<assets::SpawnSkaterScreen> spawn_skater;
     std::chrono::steady_clock::time_point loading_clock=std::chrono::steady_clock::now();
     bool loading_outro=false;
     unsigned loading_frames=0;double loading_max_gap=0;

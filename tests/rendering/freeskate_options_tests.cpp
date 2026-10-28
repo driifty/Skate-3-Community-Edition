@@ -24,14 +24,27 @@ int main(){try{
     screen->input(assets::FeInput::down);screen->input(assets::FeInput::left);
     check(!resources->freeskate_options_model().ai_skaters,"AI skaters did not switch off");
     for(int i=0;i<10;++i)screen->update(.016);dump();
-    { // Career pause menu: the SoloFreeskate row (Career > Main) pushes this screen
+    { // Career pause menu: Free Play row -> skater picker (spawnskater) -> options -> back -> back
         auto host=viewer::host::PauseMenuHost::load({});host->toggle();for(int i=0;i<90;++i)host->update_for_test(.016);
         for(int row=0;row<8&&host->selected_crossbar_item()!="SoloFreeskate";++row){host->input(assets::FeInput::down);for(int i=0;i<20;++i)host->update_for_test(.016);}
         check(host->selected_crossbar_item()=="SoloFreeskate","Career crossbar has no SoloFreeskate row");
-        host->input(assets::FeInput::select);for(int i=0;i<90;++i)host->update_for_test(.016);
-        check(host->in_free_skate_options(),"Career Free Play row did not push the options screen");
-        host->input(assets::FeInput::back);for(int i=0;i<90;++i)host->update_for_test(.016);
-        check(!host->in_free_skate_options(),"Back did not pop the options screen");
+        const auto step=[&](assets::FeInput k){host->input(k);for(int i=0;i<90;++i)host->update_for_test(.016);};
+        step(assets::FeInput::select);
+        if(host->spawn_skater_screen()){
+            check(host->in_spawn_skater(),"Career Free Play row did not push the skater picker");
+            std::vector<std::u16string> picker_text;
+            const auto collect_picker=[&](const auto& self,const assets::AptInstance& node)->void{if(!node.visible()||node.alpha()<=0)return;if(node.is_text())picker_text.push_back(node.text());node.for_each_child([&](const assets::AptInstance& c){self(self,c);});};
+            collect_picker(collect_picker,host->spawn_skater_screen()->player()->root());
+            for(const auto& t:picker_text){std::string a;for(char16_t c:t)a.push_back(c<128?static_cast<char>(c):'?');std::cout<<"SPAWN_TEXT "<<a<<'\n';}
+            for(const auto& w:host->spawn_skater_screen()->missing())std::cout<<"SPAWN_MISSING "<<w<<'\n';
+            std::cout<<"SPAWN_KEYS "<<host->spawn_skater_screen()->key_up<<" "<<host->spawn_skater_screen()->key_down<<'\n';
+            step(assets::FeInput::down);check(host->spawn_skater_model().highlight==1,"Picker highlight did not move");
+            step(assets::FeInput::option); // X = Settings
+        }
+        check(host->in_free_skate_options(),"Settings (X) did not reach the options screen");
+        step(assets::FeInput::back);
+        if(host->spawn_skater_screen()){check(host->in_spawn_skater(),"Back from options did not return to the picker");step(assets::FeInput::back);}
+        check(!host->in_spawn_skater()&&!host->in_free_skate_options(),"Back did not return to the crossbar");
         std::cout<<"FSO_CAREER_ROUTE ok\n";
     }
     // Crossbar route: the SoloFreeskateOptions row of the Free Play crossbar pushes this screen.

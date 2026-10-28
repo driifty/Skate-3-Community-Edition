@@ -1,6 +1,7 @@
 #include "skate3/assets/challenge_map.hpp"
 #include "skate3/assets/apt_script.hpp"
 #include "skate3/assets/freeskate_options.hpp"
+#include "skate3/assets/spawn_skater.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <stdexcept>
@@ -383,6 +384,12 @@ void PauseFrontEnd::toggle() {
         state_ = State::closed;
         events.push_back("FE pop crossbar");
         break;
+    case State::spawn_skater:
+        if (picker_) picker_->close();
+        crossbar_.release_blur();
+        state_ = State::closed;
+        events.push_back("FE pop all");
+        break;
     case State::free_skate_options:
         if (options_) options_->close();
         crossbar_.release_blur();
@@ -411,8 +418,13 @@ void PauseFrontEnd::input(FeInput input) {
                 map_->open();                                     // OnEnter sub_82628B28
                 state_ = State::challenge_map;
                 events.push_back("FE push challenge map");
-            } else if ((item->name == "SoloFreeskateOptions" || item->name == "SoloFreeskate") && options_) {
+            } else if (item->name == "SoloFreeskate" && (picker_ || options_)) { // Career Free Play: the skater picker (X = Settings, A = Go Skate!)
                 crossbar_.leave(sound_hash(sound_crossbar_leave));
+                if (picker_) { picker_->open(); state_ = State::spawn_skater; events.push_back("FE push spawn skater"); }
+                else { options_->open(); state_ = State::free_skate_options; events.push_back("FE push free skate options"); }
+            } else if (item->name == "SoloFreeskateOptions" && options_) { // Free Play mode row
+                crossbar_.leave(sound_hash(sound_crossbar_leave));
+                options_from_picker_ = false;
                 options_->open();
                 state_ = State::free_skate_options;
                 events.push_back("FE push free skate options");
@@ -431,11 +443,26 @@ void PauseFrontEnd::input(FeInput input) {
         default: return;
         }
     }
+    if (state_ == State::spawn_skater && picker_) {
+        // The movie's button help: A = Go Skate! (ID_FREEPLAY_ACTION), X = Settings (opens freeskate_options), B = Back.
+        if (input == FeInput::option && options_ && picker_->ready()) {
+            picker_->close();
+            options_from_picker_ = true;
+            options_->open();
+            state_ = State::free_skate_options;
+            events.push_back("FE push free skate options");
+            return;
+        }
+        if (picker_->input(input)) {
+            if (input == FeInput::select) { crossbar_.release_blur(); state_ = State::closed; events.push_back("FE go skate"); }
+            else { crossbar_.open(false); state_ = State::crossbar; events.push_back("FE pop spawn skater"); }
+        }
+        return;
+    }
     if (state_ == State::free_skate_options && options_) {
         if (options_->input(input)) {
-            crossbar_.open(false);
-            state_ = State::crossbar;
-            events.push_back("FE pop free skate options");
+            if (picker_ && (picker_->is_open() || options_from_picker_)) { picker_->open(); state_ = State::spawn_skater; events.push_back("FE pop free skate options to spawn skater"); }
+            else { crossbar_.open(false); state_ = State::crossbar; events.push_back("FE pop free skate options"); }
         }
         return;
     }
@@ -451,6 +478,7 @@ void PauseFrontEnd::update(double seconds) {
     crossbar_.update(seconds);
     if (map_) map_->update(seconds);
     if (options_ && options_->is_open()) options_->update(seconds);
+    if (picker_ && picker_->is_open()) picker_->update(seconds);
 }
 
 void PauseFrontEnd::render(std::vector<render::UiVertex>& vertices, std::vector<render::UiBatch>& batches) const {
@@ -458,6 +486,7 @@ void PauseFrontEnd::render(std::vector<render::UiVertex>& vertices, std::vector<
     // INFERRED: ChallengeMap's template registers after CrossBar, so its screen clip is deeper.
     if (map_) map_->render(vertices, batches);
     if (options_ && options_->is_open()) options_->render(vertices, batches);
+    if (picker_ && picker_->is_open()) picker_->render(vertices, batches);
 }
 
 } // namespace skate3::assets
