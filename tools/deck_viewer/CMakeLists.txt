@@ -102,6 +102,20 @@ if(EXISTS "${_state_selector_db}" AND EXISTS "${_state_selector_listing}")
            "${_state_selector_listing}")
 endif()
 
+# Skeleton IK / foot IK port (foot_ik.hpp: GeneralUpdate 82BDCA38's six stages,
+# Math::_TwoBoneIKSolve 8296F8C0, PostWipeoutCheck 82BF0680 / 82BF0C28 /
+# 82BEDC10). The skate-core foot_ik unit tests ported plus synthetic stage
+# checks; the stock settings from db.big (data-gated); and the private Rust
+# differential trace (research/private/foot-ik-ref-stage: FootIkState::update,
+# two-bone solves, interpolation / inverse; skips with exit 0 when absent).
+add_executable(skate3_foot_ik_tests foot_ik_tests.cpp foot_ik_vs_rust.cpp)
+target_link_libraries(skate3_foot_ik_tests PRIVATE skate3_anim_host skate3_core)
+add_test(NAME foot_ik_rust_tests COMMAND skate3_foot_ik_tests)
+if(EXISTS "${_air_reckoning_db}")
+  add_test(NAME foot_ik_stock_settings COMMAND skate3_foot_ik_tests --stock "${_air_reckoning_db}")
+endif()
+get_filename_component(_foot_ik_trace "${CMAKE_CURRENT_SOURCE_DIR}/../../research/private/foot-ik-ref-stage/trace.txt" ABSOLUTE)
+add_test(NAME foot_ik_vs_rust COMMAND skate3_foot_ik_tests --vs-rust "${_foot_ik_trace}")
 # Board physics-to-animation blend port (board_animation.hpp: capture 82C04368,
 # blend 82C041C0, target velocity 82C04270) against the Rust reference trace in
 # the private research/private/board-animation-ref-stage (skips without it).

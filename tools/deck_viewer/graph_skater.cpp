@@ -237,6 +237,7 @@ struct GraphSkater::Impl {
     research::VectorWords previous_com{};
     PhysicalPhase previous_phase{PhysicalPhase::ground};
     std::uint32_t trajectory_bone{}; // ContactEventPose: hierarchy index 0
+    std::optional<FootIkObservation> foot_ik; // set_foot_ik (foot IK owner of the completed tick)
 
     Impl(std::shared_ptr<const StockAnimation> s, StockGraphs g, std::optional<input::GestureInput> gestures)
         : source(std::move(s)), graphs(std::move(g)), listener(std::move(gestures)) {}
@@ -365,6 +366,7 @@ std::array<research::PoseWords, 24> GraphSkater::part_physics_frames() const { r
 void GraphSkater::set_skeleton_root(const std::array<std::array<float, 4>, 4>& animation_to_world) {
     impl_->skeleton_root = animation_to_world;
 }
+void GraphSkater::set_foot_ik(std::optional<FootIkObservation> observation) { impl_->foot_ik = observation; }
 
 std::optional<std::vector<std::array<float, 2>>> GraphSkater::pattern(const std::string& file, const std::string& name) const {
     const auto it = impl_->patterns.find(file);
@@ -465,6 +467,10 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
         right_foot = translation(actor->record.pose[19]);
         left_toe = translation(actor->record.pose[16]);
         right_toe = translation(actor->record.pose[20]);
+        if (I.foot_ik) { // REF Skeleton Fill 82BE1D98 toe transform (foot_ik.rs physical_toe_positions)
+            right_toe = I.foot_ik->toes[0];
+            left_toe = I.foot_ik->toes[1];
+        }
     }
 #endif
     // ProcessAnimAttributes subset (previous animation tick): Processed2676 Turn,
@@ -857,7 +863,8 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     conditions.time_since_last_input = 0.f; // HOST Processed2748 (bit 2472.23 has no producer; reference value 0)
     conditions.mirrored = mirrored;
     conditions.riding_fakie = fakie;
-    conditions.push_brake = motion::PushBrakeInputs{I.wheel_normal[1] /* HOST Ground80 */, false /* HOST foot IK support */,
+    conditions.push_brake = motion::PushBrakeInputs{I.wheel_normal[1] /* HOST Ground80 */,
+                                                    I.foot_ik && I.foot_ik->support_failed_this_update /* REF SkeletonIK3185; HOST false with --host-foot-ik */,
                                                     I.profile.maximum_ground_angle_degrees};
     m.riding_conditions = motion::riding::RidingConditionInputs{com_velocity, root_x, root_z /* REF effective root */, deck_y[1],
                                                                 I.wheel_normal[1] /* HOST Ground80 */};
@@ -886,6 +893,7 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     // ------------------------------------------------ outputs
     TickOutput out;
     out.parts = I.part_map.map(skater.hierarchy);
+    out.pose_globals.assign(skater.hierarchy.begin(), skater.hierarchy.end()); // foot IK originals / targets
     out.pose_locals.reserve(skater.pose.size());
     for (const auto& s : skater.pose) out.pose_locals.push_back(sqt_to_matrix(s));
     for (unsigned k = 0; k < 3; ++k) { // export order: fma over parts with the fractional weights
@@ -914,6 +922,11 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
                                kFootJump = named("FootJump"), kFrontFlip = named("FrontFlip"), kBackFlip = named("BackFlip"),
                                kGrabbing = named("Grabbing"), kWantsLeft = named("WantsLeftAirGrab"),
                                kWantsRight = named("WantsRightAirGrab"), kOneFootIntent = named("OneFootIntent");
+    // Foot IK inputs: DisableFeetTargetIK (2480 bit 27) and the contact events'
+    // 2468 / 2472 bits (contact_events.rs).
+    static const AttributeName kDisableFeetTargetIK = named("DisableFeetTargetIK"), kBrakeContact = named("brake_contact"),
+                               kRightHandGrab = named("right_hand_grab"), kLeftHandGrab = named("left_hand_grab"),
+                               kRightHandBone = named("righthand");
     for (const auto& a : skater.attributes.entries()) {
         if (a.kind == 0) {
             if (a.name == kFrontFlip) out.attribute_flags_2468 |= 0x80u;           // scalar_attributes.rs
@@ -945,6 +958,30 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
             const auto& t = skater.hierarchy.at(I.trajectory_bone)[3];
             const float trajectory = ref::length({t[0], t[1], t[2], 0.f});
             push_speed = push_requested ? trajectory * (1.f / dt) : 0.f;
+        }
+        if (a.kind == 0 && a.name == kDisableFeetTargetIK) out.attribute_flags_2480 |= 0x0800'0000u; // extended_attributes.rs
+        if (a.kind == 3 && (a.status & 12) != 0) { // contact_events.rs dispatch (foot IK contact inputs)
+            // ProcessedPhysIn2560: the payload bone's hierarchy index (-1 when absent).
+            AttributeName bone{};
+            for (std::size_t k = 0; k < 5; ++k) bone.words[k] = a.payload[k].value_or(0u);
+            const auto& names = I.source->frames().bone_names;
+            out.contact_bone_2560 = -1;
+            for (std::size_t b = 0; b < names.size(); ++b)
+                if (encode_name(names[b]) == bone) { out.contact_bone_2560 = static_cast<std::int32_t>(b); break; }
+            const float strength = std::bit_cast<float>(a.payload[5].value_or(0u));
+            const auto replace = [&](unsigned bit, bool set) { out.attribute_flags_2468 = (out.attribute_flags_2468 & ~(1u << bit)) | (set ? 1u << bit : 0u); };
+            if (a.name == kPush) { // 2468 bits 27 / 26 (right toe, Skeleton4748 = part 19's bone) / 25 / 24
+                out.attribute_flags_2468 |= 1u << 27;
+                replace(26, out.contact_bone_2560 == static_cast<std::int32_t>(I.part_map.bone_indices[19]));
+                replace(25, strength == 1.f);
+                replace(24, strength == -1.f);
+            } else if (a.name == kBrakeContact) { // 2468 bits 28 / 30 / 23
+                out.attribute_flags_2468 |= 1u << 28;
+                replace(30, strength == 1.f);
+                replace(23, strength == -1.f);
+            } else if (a.name == kRightHandGrab || a.name == kLeftHandGrab) { // the payload bone selects the hand
+                out.attribute_flags_2472 |= bone == kRightHandBone ? 0x100u : 0x80u;
+            }
         }
     }
     // Ground propulsion 82D948B8 (PhysicsGround only; Processed2472 bit9 foot-IK

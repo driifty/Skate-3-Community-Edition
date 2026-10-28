@@ -35,8 +35,34 @@ animations, they are really close but something feels off"):
 - Known issue (pre-existing, seen in scripts/pop_strength.txt second pop): a
   full pop with the tail still down (boardZ.y 0.69) goes 201 -> 100 after 3
   ticks, then re-pops 448 -> 451 and flies normally. Not chased yet.
-- Missing for feel, in flight: foot IK (GeneralUpdate 82BDCA38, skate-core
-  animation/foot_ik, skate-game physics/foot_ik.rs) on branch foot-ik.
+- Foot IK merged (branch foot-ik a227dff, tools/deck_viewer/foot_ik.hpp; see
+  the agent's paragraph below). Post-physics order now follows render_pose.rs:
+  correction into record parts 1..23, deck wobble into record part 0 (and the
+  IK board while it samples), then the IK passes; the drawn correction skips
+  parts the IK rewrote.
+  Merged scripts: trick_tour sequences/landing ticks unchanged, pops within
+  0.006 m/s. pop_strength's last landing now touches one wheel 4 ticks early
+  (482), bounces 5 ticks, lands 488 (was a clean 486): the IK-posed feet change
+  the deck attitude; the landing IK adjustment (landing_on_deck
+  calculate_accurate_ik_offset) is still HOST.
+2026-10-28 (Claude subagent, branch `foot-ik` from 558a393, worktree
+`../cpp-wt-footik`, not merged): skeleton IK / foot IK ported. New
+`tools/deck_viewer/foot_ik.hpp` (skate-core animation/foot_ik: GeneralUpdate
+82BDCA38's six stages, two-bone 8296F8C0, PostWipeoutCheck IK 82BF0680 /
+82BF0C28 / 82BEDC10; skate-game physics/foot_ik.rs + foot_ik_queries.rs),
+wired in `main.cpp` (IK drive frames into `update_animation`, post-physics
+leg re-solve after `lab.tick`, toe line tests) and `graph_skater.*`
+(pose_globals, Processed2560 contact bone, contact-event 2468 / 2472 bits,
+DisableFeetTargetIK, REF support failure + toe positions). `--host-foot-ik`
+reproduces the previous binary's logs exactly. CTest `foot_ik_vs_rust`
+(private Rust trace research/private/foot-ik-ref-stage, 2,794,000 words, 0
+mismatches), `foot_ik_rust_tests`, `foot_ik_stock_settings`; root CTest 96/96 in
+`build-footik` Release. Scripts: state sequences unchanged, pops within
+0.005 m/s, ride_ollie_kickflip 2nd landing 2 ticks earlier, shuvit_push 2nd
+push ends 4.95 m/s (was 5.59: the push leg's ground contacts change). HOST and
+evidence: tools/deck_viewer/README.md "Skeleton IK (foot IK)". Merge note:
+main's later deck wobble (32a799b) should become the post-physics board when
+sampled, and render_pose.rs runs the skeleton correction before the IK pass.
 
 DONE, committed (Claude, user /goal): "all trick animations with graph
 smoothing and game parity". Plan/status/evidence: research/ANIMATION_GRAPH.md.
