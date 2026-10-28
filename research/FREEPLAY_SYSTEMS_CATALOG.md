@@ -101,3 +101,8 @@ y = 200. Packed by `tools/cas/pack_createskater.py` into `private/cas/CreateSkat
 | tools/cas/bake_cas_pose.py, bake_hand_poses.py | CAS_STAND pose / hand pose library |
 | tools/livingworld/extract_regions.py | district population layers |
 | SKATE3_SCENE_CAM / SKATE3_SCENE_BOARD / SKATE3_CAS_POSE / SKATE3_SCENE_INPUT | picker-scene tuning and test hooks (main.cpp) |
+
+### 7c. Waiting loops (VERIFIED playing)
+
+* `cac_viewer_male/female.abin` CAS_STAND and `marquee_viewer.abin` MARQUEE_STAND: 501 frames @ 30 fps, 148-bone hierarchy, tracks for body, board and finger bones 0..65, stored as deltas over CAC_MALE / CAC_FEMALE / RIG_TPOSE bind.
+* Baked by `tools/cas/bake_cas_clip.py` (format 'CASC'); played by the scene viewer with blend_sample + ACS AddSQT per frame; the presentation root is frozen after the skater settles.
