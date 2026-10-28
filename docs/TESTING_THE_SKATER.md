@@ -142,6 +142,8 @@ To record a clip of a scripted line (one PNG per physics tick, 60 fps):
 ```
 
 then `ffmpeg -framerate 60 -i private\videos\frames\frame_%05d.png -c:v libx264 -crf 18 -pix_fmt yuv420p private\videos\clip.mp4`.
+Add `--hidden` to record (or take `--screenshot`s) without the viewer window
+popping up; the frames come out the same.
 Other scripts in `tools\deck_viewer\scripts` record a bail down the stairs
 (`wipeout_bad_landing`), a wall ride, a power slide, a revert, the plants
 (`boneless`, `footplant`, `handplant`) and the off-board moves

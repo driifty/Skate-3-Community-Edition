@@ -13,7 +13,8 @@ struct Click { int x{}, y{}; };
 
 class Win32Window {
 public:
-    Win32Window(const std::wstring& title, int client_width, int client_height);
+    // visible = false creates the window without showing it (no taskbar entry, no focus change).
+    Win32Window(const std::wstring& title, int client_width, int client_height, bool visible = true);
     ~Win32Window();
     Win32Window(const Win32Window&) = delete;
     Win32Window& operator=(const Win32Window&) = delete;
