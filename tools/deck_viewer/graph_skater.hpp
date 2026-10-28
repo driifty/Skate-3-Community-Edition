@@ -95,6 +95,9 @@ struct PhysicalPublication {
 struct BoardGroundObservation {
     std::array<float, 4> wheel_normal{0.f, 1.f, 0.f, 0.f};
     std::array<float, 4> overall_normal{0.f, 1.f, 0.f, 0.f};
+    // Per-part in_contact (wheels 0..3, trucks 4 / 5, deck 6) as FillPhysOut 82C02A80 publishes them:
+    // Collision 3296..3299 / 3472 / 3475 / 3477. nullopt (--host-board-contacts): the lab contact list.
+    std::optional<std::array<bool, 7>> part_contact;
 };
 
 // The grind states' Reckoning call of the completed physics tick (made by this

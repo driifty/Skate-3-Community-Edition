@@ -463,6 +463,15 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
         }
         if (lab.full_board() ? (part >= 4 && part < 7) : part == 0) trucks_or_deck = true;
     }
+    // REF with the riding outputs: Collision 3296..3299 / 3472 / 3475 / 3477 are BoardGround's per-part
+    // in_contact (FillPhysOut 82C02A80, board_input_output.rs); the lab list above (which also holds unloaded
+    // speculative contacts and the skater's) is the HOST stand-in. The normal sums stay as the HOST means.
+    if (I.board_ground && I.board_ground->part_contact) {
+        part_contact = *I.board_ground->part_contact;
+        wheel_contact = part_contact[0] || part_contact[1] || part_contact[2] || part_contact[3];
+        trucks_or_deck = part_contact[4] || part_contact[5] || part_contact[6];
+        anything_in_contact = wheel_contact || trucks_or_deck; // Collision 3477
+    }
     std::int32_t wheel_count = 0;
     if (lab.full_board())
         for (std::size_t i = 0; i < 4; ++i) wheel_count += part_contact[i] ? 1 : 0;
@@ -1253,7 +1262,9 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     {
         const bool switched = skater.packet.board_flipped;
         std::array<bool, 4> wheel{};
-        if (lab.full_board())
+        if (I.board_ground && I.board_ground->part_contact) // REF Collision 3296..3299 (FillPhysOut 82C02A80)
+            for (std::size_t i = 0; i < 4; ++i) wheel[i] = (*I.board_ground->part_contact)[i];
+        else if (lab.full_board())
             for (const auto& c : lab.last_contacts())
                 if (c.body_a < 4) wheel[c.body_a] = true;
         const std::uint32_t truck_flags_2468 = switched ? 1u << 20 : 0u;

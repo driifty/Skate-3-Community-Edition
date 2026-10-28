@@ -188,6 +188,7 @@ int main(int argc, char** argv) {
         bool host_foot_ik=false,foot_ik_trace=false; // --host-foot-ik: mapped parts straight to the drives, no post-physics IK
         bool host_wipeout=false,wipeout_trace=false; // ==== wipeout ==== --host-wipeout: the old HOST stand-ins (requests only logged / never made)
         bool host_wallride=false,wallride_trace=false; // ==== wallride ==== --host-wallride: empty wall record, HOST wheel / toolkit normals
+        bool host_board_contacts=false; // --host-board-contacts: Collision 3296..3299 / 3472 / 3475 from the lab narrowphase list (HOST)
         bool host_slide_revert=false; // ==== slide/revert ==== --host-slide-revert: no SlideGround 101 / RevertGround 102 owner (Processed2732 / 2744 = 0)
         std::optional<std::filesystem::path> script_path;std::optional<std::uint64_t> script_ticks;
         std::optional<std::filesystem::path> record_dir; // --record DIR: play the script live, one tick and one PNG per frame
@@ -221,6 +222,7 @@ int main(int argc, char** argv) {
             if(arg=="--host-wipeout"){host_wipeout=true;continue;} // ==== wipeout ==== diagnostic: no wipeout owner (the old HOST stand-ins)
             if(arg=="--wipeout-trace"){wipeout_trace=true;continue;} // ==== wipeout ==== per-tick wipeout state / request trace
             if(arg=="--host-wallride"){host_wallride=true;continue;} // ==== wallride ==== diagnostic: no wall ride feed (the old HOST stand-ins)
+            if(arg=="--host-board-contacts"){host_board_contacts=true;continue;} // diagnostic: the old lab-contact stand-in for the Collision flags
             if(arg=="--wallride-trace"){wallride_trace=true;continue;} // ==== wallride ==== per-tick wall probe / response trace
             if(arg=="--host-slide-revert"){host_slide_revert=true;continue;} // ==== slide/revert ==== diagnostic: the old HOST neutral 2732 / 2744
             if (arg == "--no-vsync") { options.vsync = false; continue; }
@@ -854,6 +856,18 @@ int main(int argc, char** argv) {
         std::uint64_t wall_probe_hits=0,wall_contact_ticks=0,wall_jumps=0;
         bool wall_selection_logged=false;         // diagnostic: Air 444 rising edge
         // ==== end wallride ====
+        // Collision 3296..3299 (wheels), 3472 (trucks), 3475 (deck) and 3477 (any of them) of the completed
+        // tick: Skateboard::FillPhysOut 82C02A80 (board_input_output.rs) publishes BoardGround 82C07D20's per-part
+        // in_contact, i.e. the positively loaded contact reports. They feed Processed2468 bits 16 / 17 (and with
+        // them the PhysicsGround speed model 82C04F68's gate), the wheel count 2556, the 2472 wheel bits, the
+        // filtered state, the grinds and the IK. nullopt (HOST: --host-wallride, --host-board-contacts or a
+        // deck-only board): the lab narrowphase list, which also holds the unloaded speculative contacts.
+        const auto board_part_contacts=[&]()->std::optional<std::array<bool,7>>{
+            if(!riding||host_board_contacts||!lab.full_board())return std::nullopt;
+            std::array<bool,7> parts{};for(unsigned i=0;i<7;++i)parts[i]=riding->ground.parts[i].in_contact;
+            return parts;};
+        if(riding)std::cout<<"BOARD_CONTACTS Collision 3296..3299 / 3472 / 3475 from BoardGround 82C07D20 (FillPhysOut 82C02A80)"
+                           <<(host_board_contacts?": off (--host-board-contacts), lab narrowphase list":"")<<'\n';
         const ContactMaterialWords surface_wheel_material=ground_settings
             ?ContactMaterialWords{ground_settings->wheel_material[0],ground_settings->wheel_material[1],ground_settings->wheel_material[2]}
             :lab.standard_wheel_material();
@@ -1072,7 +1086,9 @@ int main(int argc, char** argv) {
             if(g.balance_2720!=0.f)++ground_manual_ticks;
             if(g.spin_2672!=0.f)++ground_spin_ticks;
             if(ground_state.manual_opposition_2733)++ground_opposition_ticks;
-            std::array<bool,4> wheel{};for(const auto& c:lab.last_contacts())if(c.body_a<4)wheel[c.body_a]=true;
+            std::array<bool,4> wheel{};
+            if(const auto parts=board_part_contacts())for(unsigned i=0;i<4;++i)wheel[i]=(*parts)[i];
+            else for(const auto& c:lab.last_contacts())if(c.body_a<4)wheel[c.body_a]=true;
             if(riding_episode){
                 if(!episode.active){episode=GroundEpisode{};episode.active=true;episode.start=lab.ticks();episode.yaw_start=episode.last_yaw=yaw;episode.speed_start=speed_2652;}
                 ++episode.ticks;episode.balance=g.balance_2720!=0.f?g.balance_2720:episode.balance;episode.spin+=g.spin_2672;
@@ -1431,7 +1447,11 @@ int main(int argc, char** argv) {
             }
             // ---- ProcessInput 82DB4048: reset 82BF9EF0, this tick's attributes, the completed PhysOut.
             std::array<bool,4> wheel{};bool deck_contact=false,truck_contact=false;
-            for(const auto& c:lab.last_contacts()){if(c.body_a<4)wheel[c.body_a]=true;else if(c.body_a<6)truck_contact=true;else if(c.body_a==6)deck_contact=true;}
+            if(const auto parts=board_part_contacts()){ // REF Collision 3296..3299 / 3472 / 3475 (FillPhysOut 82C02A80)
+                for(unsigned i=0;i<4;++i)wheel[i]=(*parts)[i];
+                truck_contact=(*parts)[4]||(*parts)[5];deck_contact=(*parts)[6];
+            } else
+                for(const auto& c:lab.last_contacts()){if(c.body_a<4)wheel[c.body_a]=true;else if(c.body_a<6)truck_contact=true;else if(c.body_a==6)deck_contact=true;}
             std::int32_t wheel_count=0;for(const bool w:wheel)wheel_count+=w?1:0; // Collision wheel_count_0 -> Processed2556
             time_without_wheels_7692=wheel_count>0?0.f:time_without_wheels_7692+dt;
             flags_2468=0x2000u|(flags_2468&8u)|(out.jump.jump?0x0040'0000u:0u)|(out.jump.prepare_jump?0x0020'0000u:0u)
@@ -1739,7 +1759,8 @@ int main(int argc, char** argv) {
                 gi.state_variant_2528=static_cast<std::uint32_t>(physics_mode); // Processed2528: AnimationProfile physics_mode
                 gi.jump_strength=out.jump.jump_strength;
                 gi.stability_nudge_2800=out.grind_stability_nudge_2800;
-                for(const auto& c:lab.last_contacts())if(c.body_a<4)gi.wheel_contacts[c.body_a]=true;
+                if(const auto parts=board_part_contacts())for(unsigned i=0;i<4;++i)gi.wheel_contacts[i]=(*parts)[i]; // Collision 3296..3299
+                else for(const auto& c:lab.last_contacts())if(c.body_a<4)gi.wheel_contacts[c.body_a]=true;
                 const auto result=grind->update(gi,flags_2476,grind_board);
                 if(result.prediction_velocity){ // 82D40CFC / 82D40D0C: predicted board position = position + v dt
                     const auto& v=*result.prediction_velocity;
@@ -2124,7 +2145,8 @@ int main(int argc, char** argv) {
             fik::PostPhysicsInput in;
             in.state_id=game_owner?rf::state_value(state):air==Air::air?200u:100u;
             in.category_id=in.state_id/100u*100u;
-            for(const auto& c:lab.last_contacts())in.board_body_flag_868=in.board_body_flag_868||c.body_a<(lab.full_board()?7u:1u); // BoardGround part contacts
+            if(const auto parts=board_part_contacts()){for(const bool p:*parts)in.board_body_flag_868=in.board_body_flag_868||p;} // BoardGround part contacts
+            else for(const auto& c:lab.last_contacts())in.board_body_flag_868=in.board_body_flag_868||c.body_a<(lab.full_board()?7u:1u);
             in.flags_2468=flags_2468;in.flags_2484=flags_2484;in.value_2664=processed_2664;in.state_2520=0u;
             in.wipeout=wipeout_wiping_out; // ==== wipeout ==== IsWipeout 82DB9100 (false without the owner)
             in.world_to_animation=roots.world_to_animation;
@@ -2190,7 +2212,9 @@ int main(int argc, char** argv) {
                 for(std::size_t i=0;i<7&&i<bodies.size();++i)velocities[i]={f(bodies[i][8]),f(bodies[i][9]),f(bodies[i][10]),0.f};
                 riding->finish_post_physics(reports,wallride_in.up_544 /* Reckoning1152 */,velocities,wipeout&&wipeout->board_wiping_out);
                 if(lab.full_board())for(std::size_t i=0;i<4;++i)lab.set_angular_drag(i,riding->ground.wheel_angular_drag[i]);
-                graph->set_board_ground(gs::BoardGroundObservation{riding->ground.wheel_normal,riding->ground.overall_normal});
+                gs::BoardGroundObservation observation{riding->ground.wheel_normal,riding->ground.overall_normal};
+                if(const auto parts=board_part_contacts())observation.part_contact=*parts; // Collision 3296..3299 / 3472 / 3475
+                graph->set_board_ground(observation);
             }
             // ==== end wallride ====
             // ==== wipeout ==== post-physics in finish_skater order: BoardGround 82C07D20, SkeletonCollision

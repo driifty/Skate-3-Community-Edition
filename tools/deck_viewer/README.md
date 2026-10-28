@@ -872,17 +872,36 @@ producer, so the collision response 82D944E8 never answers; Processed2472 bit
 none either); Skeleton16505 has no consumer; the reckoning, steering prefix
 and revert pumping run in the next graph tick (the viewer's order for every
 state, so a 100 -> 101 / 102 change runs that tick's PhysicsGround prefix);
-Collision 3475 / 3472 are REF only in RevertGround (above).
+Collision 3475 / 3472 are REF in every state since the board contact
+publication below (the RevertGround-only override is now the same value).
 
-Open finding (not changed here): the same lab-narrowphase stand-in for 2468
-bit 16 disables the PhysicsGround speed model (UpdateSpeedModel 82C04F68 runs
-only with `(2468 & 0x62010000) == 0`, ground_riding.hpp) during ordinary riding,
-because the unloaded deck contacts are always listed. With the BoardGround
-flags in every state, one push ends at 3.57 m/s instead of 3.48, carve ends at
-3.24 instead of 3.51 m/s, and 7 of the 21 scripts change their state sequences
-(grind entries, PhysicsAir re-launches, one fewer landing in pop_strength;
-grind_rolloff only its timing). That is a separate Collision publication port
-for the coordinator to schedule.
+### Board contact publication (Collision 3296..3299 / 3472 / 3475 / 3477)
+
+Skateboard::FillPhysOut 82C02A80 (skate-core `physics/board_input_output.rs`)
+publishes BoardGround 82C07D20's per-part in_contact, i.e. the positively loaded
+contact reports of the completed solve: wheels 0..3 -> Collision 3296..3299 and
+the wheel count (Processed2556), the trucks -> 3472 (Processed2468 bit 17), the
+deck -> 3475 (bit 16), any of them -> 3477 (the filtered state's
+anything_in_contact). Since 2026-10-28 the viewer feeds all of them from the
+riding outputs' BoardGround (`board_part_contacts` in main.cpp, `BoardGround
+Observation::part_contact` in the graph skater): ProcessInput's 2468 bits, the
+wheel count and time without wheels, the 2472 wheel bits 27 / 26, the grind
+manager's wheel contacts, the foot IK's board contact flag 868, the gameplay
+wheel / trucks-or-deck contacts, the dynamic normal and FilteredState. The old
+stand-in was the lab narrowphase list, which also holds the unloaded speculative
+deck contacts of ordinary riding, so 2468 bit 16 was always set and the
+PhysicsGround speed model (UpdateSpeedModel 82C04F68 runs only with `(2468 &
+0x62010000) == 0`: surface friction, slope gravity, no-input and manual friction,
+tag 6) never ran. `--host-board-contacts` (and `--host-wallride`, which has no
+riding outputs) keeps the stand-in; with it every script reproduces the previous
+logs.
+
+Effect with the speed model running: every ground speed changes (carve ends at
+3.26 m/s instead of 3.50, steer_left 0.25 instead of 0.85, pivot_left 0.61
+instead of 1.59) and landings settle sooner (trick_tour's
+KnownAir -> PhysicsAir -> KnownAir re-launches mostly become clean 201 -> 100
+landings). Scripts timed on the old speeds drift: see HANDOFF for the ones that
+need re-timing.
 
 ### Push
 
@@ -1014,7 +1033,7 @@ family reads its publication and throws on an absent producer.
 | gameplay.reached_apex | REF | Reckoning16.Y < 0 | 82BA5C78 |
 | gameplay.can_land_on_board / landing_turning | HOST | false | OffBoard 316/318 (biped owner) |
 | gameplay.grind_contact | REF | Grinds 318 (tipslide / 5-0 / backslash front end, Fill) or 322 (no producer, reset 0) | Grinds 318/322 |
-| gameplay.wheel_contact / trucks_or_deck_contact | REF | lab wheel / truck-deck part contacts | Collision 3296..3299 / 3472/3475 |
+| gameplay.wheel_contact / trucks_or_deck_contact | REF | BoardGround wheel / truck-deck part in_contact (FillPhysOut 82C02A80; lab contacts with --host-board-contacts) | Collision 3296..3299 / 3472/3475 |
 | gameplay.tricks_blocked_on_stairs / moving_object | REF | false / state == 502 | constants of the reference |
 | action.gameplay_conditions | REF | copy of gameplay | (same publication) |
 | native.centre_of_mass_velocity / system_up | REF | Reckoning16 / reckoning up | Skeleton board frames, Reckoning1152 |
