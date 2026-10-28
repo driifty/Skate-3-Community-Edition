@@ -7,7 +7,6 @@ Checkpoint: main local commits on top of origin 467622b (NOT pushed yet, 2026-10
 
 ## 1. Active task and user instructions
 
-<<<<<<< HEAD
 2026-10-28 (Claude, user away: "continue with grinds also add to the agenda get
 manuals, pivots/skitching ... make pop height correct ... relook into the
 animations, they are really close but something feels off"):
@@ -64,7 +63,6 @@ push ends 4.95 m/s (was 5.59: the push leg's ground contacts change). HOST and
 evidence: tools/deck_viewer/README.md "Skeleton IK (foot IK)". Merge note:
 main's later deck wobble (32a799b) should become the post-physics board when
 sampled, and render_pose.rs runs the skeleton correction before the IK pass.
-=======
 2026-10-28 (Claude, branch ground-port, for the coordinator to merge): PhysicsGround
 ordinary riding ported into the deck viewer: manuals and kick turns / pivots now
 behave on the physics. New tools/deck_viewer/ground_riding.hpp (skate-core
@@ -90,7 +88,36 @@ rest 3.54 -> 4.84 m/s; the slow left carve now pivots. README: 118 REF / 62
 HOST, section "Ground riding, manuals and pivots" (HOST left: wheel normal,
 surface smooth, no wall-contact / skeleton-collision (2472 bit 17) / grind-edge
 producers, PredictFutureDeck displacement, contact-state tracking).
->>>>>>> ground-port
+2026-10-28 (Claude, branch grind-port, worktree under skate 3 recomp/.claude/
+worktrees/agent-ae5e6c181c9910d03/cpp, for the coordinator to merge): TU3 GRINDS
+in the deck viewer from the game's selection. New tools/deck_viewer modules
+(Rust reference read only): grind_world (static provider of the .skate rails +
+WMET: spline blob 82C1E568/82C1F098, loose octrees 82AD6830/82476158, query
+82C1EAD8; University 27,008 primitives), grind_core (skate-core grind_contact /
+grind_surface / trajectory grind / grind_forces leaves), grind_game (grind line
+batches 82C20728/82E0AAD0, the trajectory selector's real GrindEvaluator,
+GrindManager pre 82D8A828 / post 82D8AB08), grind_state (states 400..405 and
+Nonspecific 701: Enter/Update/Exit, contact + release bodies, pops, Fill
+82D40EA0, chromosome + 384 names, camera conditioner), grind_owner.hpp (frame
+order glue). Physics APIs added (unused paths unchanged): DeckLab
+add_deck_world_force (AddWorldForce 82C03F98), set_angular_drag,
+set_grind_materials, update_frequency, total_body_mass;
+SkaterAssembly::collision_disabled; DebugViewer::map_rails /
+map_grind_extensions. Graph skater: PhysicalPhase::grind runs UpdateGrindStates
+82D8E3E0; FilteredState grind, grind_physical / grind_conditions / grind_contact
+/ dropping_in published (README 124 REF / 56 HOST, was 117 / 63). CTest
+grind_vs_rust (private harness research/private/grind-ref-stage, in the branch
+worktree's research/private: copy it to the main checkout's research/private
+for the test to run there): 167,195 records, 19,323,664 words, 0 mismatches.
+scripts/grind_ledge.txt: 100->103->201->401->403->701->200->201->100 on the
+round planter north of the University spawn (Grinding.FS_50_50.Cycle /
+FS_5_O.Cycle, Ollie.Takeoff.FromGrind); grind_rolloff.txt 100->103->201->401->
+701->100; seven older scripts unchanged. Still HOST: KnownAir grind air assist,
+grind Post wipeout checks and all wipeout requests (reported only), collision
+response 82D944E8 in grinds, Nonspecific anti-flip, grind head tracking, grind
+trick 202. README "Grinds". Root CTest (fresh Release build in the external
+build dir Native build/grind-build: the nested worktree path is too long for
+MSBuild's tracker logs) 94/94 = the 93 base tests + grind_vs_rust.
 
 DONE, committed (Claude, user /goal): "all trick animations with graph
 smoothing and game parity". Plan/status/evidence: research/ANIMATION_GRAPH.md.

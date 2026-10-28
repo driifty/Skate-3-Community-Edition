@@ -23,6 +23,10 @@ public:
     void update_animation(const std::array<PoseWords,24>&,bool partial,std::uint32_t collision_weight);
     std::array<GpInstance,26> volumes()const;
     bool collision_enabled(unsigned part)const;
+    // Per-part collision suppression requested by a physical state (grind
+    // Enter 82D91330 disables the four foot parts 19/15/20/16; Exit restores
+    // them). Default: none suppressed.
+    std::array<bool,26> collision_disabled{};
     ContactMaterialWords material(unsigned part)const;
     // HOST diagnostic carrier for a static rig. Does not implement animation/IK.
     // Caller supplies all four world targets, including physical COM capsules.

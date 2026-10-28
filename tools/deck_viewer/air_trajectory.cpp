@@ -695,6 +695,9 @@ QueryResult QueryResult::miss() {
     return r;
 }
 V4 QueryResult::suggested_normal() const { return valid() ? landing_normal : kUpVector; }
+void adjust_trajectory_82d609e0(Trajectory& trajectory, std::int32_t frame, const V4& adjustment, float maximum) {
+    adjust_trajectory(trajectory, frame, adjustment, maximum);
+}
 V4 Prediction::collision_position() const { return request.trajectory.position_at(result.contact_time); }
 V4 Prediction::collision_velocity() const {
     return request.trajectory.velocity_at(static_cast<float>(result.contact_frame) * kStep);

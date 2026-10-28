@@ -67,6 +67,8 @@ Mat4 skater_view_projection(const Mat4& view_projection, const BodyTransform& bo
 struct DebugViewer::Impl {
     DebugViewerOptions options;
     std::unique_ptr<CollisionWorld> world;
+    std::vector<assets::SkateRail> map_rails;               // .skate rails (grind splines)
+    std::vector<assets::SkateExtension> map_grind_extensions; // WMET source identities
     Bounds bounds;
     std::unique_ptr<Win32Window> window;
     std::unique_ptr<VulkanRenderer> renderer;
@@ -187,6 +189,9 @@ struct DebugViewer::Impl {
             });
             if (rwcm == skate->extensions.end()) throw std::runtime_error("package has no RWCM collision archive");
             asset = decode_rwcmset(rwcm->payload, decode);
+            map_rails = skate->rails;
+            for (const auto& e : skate->extensions)
+                if (std::string_view(e.tag.data(), 4) == "WMET") map_grind_extensions.push_back(e);
             asset.name = skate->name;
             asset.spawn = {skate->spawn[0], skate->spawn[1], skate->spawn[2]};
             asset.heading = skate->heading;
@@ -753,6 +758,8 @@ std::optional<std::uint32_t> DebugViewer::followed() const { return impl_->follo
 const FreeFlyCamera& DebugViewer::camera() const { return impl_->camera; }
 void DebugViewer::set_camera(const FreeFlyCamera& c) { impl_->camera = c; }
 const CollisionWorld& DebugViewer::collision() const { return *impl_->world; }
+const std::vector<assets::SkateRail>& DebugViewer::map_rails() const { return impl_->map_rails; }
+const std::vector<assets::SkateExtension>& DebugViewer::map_grind_extensions() const { return impl_->map_grind_extensions; }
 bool DebugViewer::key_pressed(int vk) const { return impl_->window->key_pressed(vk); }
 bool DebugViewer::key_down(int vk) const { return impl_->window->key_down(vk); }
 void DebugViewer::set_status(std::string s) { impl_->status = std::move(s); }

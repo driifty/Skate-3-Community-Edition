@@ -31,6 +31,11 @@ struct DeckProfile {
     std::optional<BoardJumpData> jump;
 };
 DeckProfile read_deck_profile(const std::filesystem::path&);
+// AddWorldForce 82C03F98 arithmetic on one body's words (skate-core
+// point_force.rs accumulate_point_force, identity basis): force acceleration
+// 36..38, torque acceleration 40..42, cool-down 43; position 4..6 and the packed
+// world inverse inertia 28..34 are read. `inverse_mass_word` is the inertia word 4.
+void accumulate_world_force(BodyWords& body,std::uint32_t inverse_mass_word,Vec3 force,Vec3 point);
 // V1 profiles simulate a free deck; V2 profiles simulate all seven board bodies.
 // Host scheduling and conservative broadphase are diagnostic;
 // all contacts, compilation, iterations and integration use explicit candidates.
@@ -65,6 +70,27 @@ public:
     // XYZ linear velocity into every board body, leaving W and angular rates alone.
     void set_linear_velocity(Vec3 velocity);
     float timestep()const;
+    float update_frequency()const; // simulation frequency word (A4), the integrator's drag base
+    // force_queue.rs total_body_mass over the board bodies' inverse masses
+    // (BoardToolkit total mass, Processed2660).
+    float total_body_mass()const;
+    // AddWorldForce 82C03F98 (grind forces, skate-game grind/board.rs): the
+    // immediate deck accumulator, no queue/tag/force-point offset. The force
+    // acceleration (force x inverse mass) and the torque acceleration (world
+    // inverse inertia x (point - deck position) x force, native fused order)
+    // are added to body words 36..38 / 40..42 and the cool-down word 43 is
+    // cleared; the next tick() integrates and resets them.
+    void add_deck_world_force(Vec3 force,Vec3 point);
+    // Inertia angular drag word of one board body (already scaled by 822F860C):
+    // grind Enter/Exit deck drag (82D3F318 / 82D3F430) and wheel spin
+    // (82D3F710 / 82D3F7D0).
+    void set_angular_drag(std::size_t body,float drag);
+    float angular_drag(std::size_t body)const;
+    // Grind materials (82D89DC0 / 82C090C0, skate-game grind_materials.rs):
+    // while set, the wheel, truck and deck contact materials are the zero
+    // grind triplet; otherwise the profile's standard materials.
+    void set_grind_materials(bool grind){grind_materials_=grind;}
+    bool grind_materials()const{return grind_materials_;}
 
     // --- Hook drive (82C0D330) and ollie pop (82D93618/82C04168) ---
     // Present on full boards when the private hook/jump transcriptions exist.
@@ -138,6 +164,7 @@ private:
     std::optional<HookState> hook_;
     std::array<std::uint32_t,7> saved_drag_{};
     bool drag_saved_{};
+    bool grind_materials_{};
     DeckProfile profile_;
     std::array<BodyWords,7> bodies_{};
     std::array<InertiaWords,7> inertias_{};

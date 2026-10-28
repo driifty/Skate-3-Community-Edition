@@ -72,14 +72,24 @@ std::string attribute_text(const AttributeName& name) {
 }
 
 // ---- skate-core physics/filtered_state.rs FilteredState::update 82DE5BA0 (REF) ----
-// Only the inputs the lab can produce are non-reset: grinds, wall rides,
-// off-board and teleports have no owner here (their states never occur).
+// Wall rides, off-board and teleports have no owner here (their states never
+// occur). Grinds: states 400..405 cache the published GrindState (Grinds
+// output, grind_state.hpp filtered_grind); KnownAir reads targeting grind 213.
 struct FilteredState {
+    struct Grind {
+        std::int32_t kind{-1}, scorable_id{-1};
+        AttributeName name = encode_name("");
+        float crouch{};
+    };
     std::uint32_t category{}, previous_category{};
     std::int32_t previous_physics_state{}, air_count{}, frames_since_ground_stairs{};
     bool must_change{true};
+    Grind cached_grind{};
+    bool grinding() const { return category == 3; }
+    Grind grind() const { return grinding() ? cached_grind : Grind{}; }
     static std::int32_t count(std::int32_t previous, bool active) { return active ? previous + 1 : 0; }
-    void update(std::int32_t physics_category, std::int32_t physics_state, bool anything_in_contact) {
+    void update(std::int32_t physics_category, std::int32_t physics_state, bool anything_in_contact, bool targeting_grind = false,
+                const Grind& grind = {}) {
         const std::uint32_t old = category;
         previous_category = old;
         must_change = old == 4 || old == 0 || (previous_physics_state == 702 && physics_state != 702);
@@ -90,8 +100,12 @@ struct FilteredState {
         switch (physics_state) {
         case 100: category = 1; break; // wall_ride_exit: no owner (HOST false)
         case 101: case 102: case 103: case 104: case 105: case 602: category = 1; break;
-        case 201: // targeting_grind (Air 443): no grind owner (HOST false)
-            category = anything_in_contact && air_count > 5 ? 1u : 2u;
+        case 201: // targeting_grind: KnownAir 213 (publication; false without one)
+            category = anything_in_contact && !targeting_grind && air_count > 5 ? 1u : 2u;
+            break;
+        case 400: case 401: case 402: case 403: case 404: case 405:
+            cached_grind = grind;
+            category = 3;
             break;
         case 200: {
             const bool air_delay_passed = air_count > 3;
@@ -102,7 +116,7 @@ struct FilteredState {
             }
             break;
         }
-        default: break; // the viewer selects only 100 / 103 / 200 / 201 (others keep the prior category)
+        default: break; // 701 and the states the viewer does not run keep the prior category
         }
         previous_physics_state = physics_state;
     }
@@ -398,12 +412,17 @@ std::optional<std::vector<std::array<float, 2>>> GraphSkater::pattern(const std:
 
 TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, const Pads& pads, std::size_t device,
                              std::optional<std::array<float, 4>> air_suggested_normal,
-                             const PhysicalPublication* publication, const KnownAirReckoning* known_air) {
+                             const PhysicalPublication* publication, const KnownAirReckoning* known_air,
+                             const GrindReckoningCall* grind) {
     auto& I = *impl_;
     auto& skater = *I.skater;
     auto& m = skater.motion;
     const float dt = lab.timestep();
-    const bool on_ground = phase != PhysicalPhase::air; // PhysicsGround 100 (ground and animated takeoff)
+    // PhysicsGround 100 (ground and animated takeoff); the grind states run
+    // their own reckoning (UpdateGrindStates) on the same filters and frames.
+    const bool on_ground = phase == PhysicalPhase::ground || phase == PhysicalPhase::takeoff;
+    const bool grinding_phase = phase == PhysicalPhase::grind;
+    const bool was_ground = I.previous_phase == PhysicalPhase::ground || I.previous_phase == PhysicalPhase::takeoff;
 
     // ------------------------------------------------ completed lab output (read only)
     const auto& deck = lab.body();
@@ -465,7 +484,17 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     // state_selector.hpp); HOST without one (--host-air-owner: 100 / 200).
     const std::uint32_t state_16 = publication ? publication->state_16 : phase == PhysicalPhase::air ? 200u : 100u;
     const std::uint32_t category_12 = state_16 / 100u * 100u;
-    I.filtered.update(static_cast<std::int32_t>(category_12), static_cast<std::int32_t>(state_16), anything_in_contact);
+    {
+        FilteredState::Grind published_grind; // Runtime::filtered_output of the Grinds block (400..405 only)
+        if (publication && state_16 >= 400u && state_16 <= 405u) {
+            published_grind.kind = static_cast<std::int32_t>(publication->grind_family_136);
+            published_grind.scorable_id = publication->grind_scorable_152;
+            published_grind.name.words = publication->grind_name_156;
+            published_grind.crouch = publication->grind_crouch_132;
+        }
+        I.filtered.update(static_cast<std::int32_t>(category_12), static_cast<std::int32_t>(state_16), anything_in_contact,
+                          publication && state_16 == 201u && publication->targeting_grind_213, published_grind);
+    }
     const std::uint32_t category = I.filtered.category;
     // Skeleton COM (Skeleton+16144 -> Reckoning64) and velocity (+16176 -> Reckoning16).
     V4 com = deck_position, com_velocity = deck_velocity;
@@ -514,7 +543,7 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     // BodySpin ground caller, GroundOrientation 82D8C8F0, CalculateTransform /
     // DynamicLean / Tilt; the animated takeoff included) and PhysicsAir
     // (advance 82D346C0 -> Reckoning::UpdateAirStates 82D8DBD8, air_reckoning.hpp).
-    if (on_ground != (I.previous_phase != PhysicalPhase::air)) I.pumping = {}; // Ground Enter 82D378DC / Exit 82D37B58
+    if (on_ground != was_ground) I.pumping = {}; // Ground Enter 82D378DC / Exit 82D37B58
     // PhysicsGround 100 Enter 82D37538 / Exit 82D37B20 (the viewer's ground phase): Enter resets
     // the wobble (82D376D0) and sets 2640 = 1 / 2644 = 0 (finish_entry); Exit sets 2644 = 0 / 2640 = 1.
     if ((phase == PhysicalPhase::ground) != (I.previous_phase == PhysicalPhase::ground)) {
@@ -524,11 +553,15 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     }
     // PhysicsAir exit 82D346A0 and Ground Enter 82D37538 reset the spin pair;
     // PhysicsAir enter 82D34388 (and SetPhysicsState) zero the air time.
-    if (on_ground && I.previous_phase == PhysicalPhase::air) I.air_state.reset_spin();
+    // The grind Update keeps it (UpdateGrindStates has no ResetSpin); Ground
+    // Enter after a grind resets it, Nonspecific Enter 82D42D80 resets it.
+    if ((on_ground || grinding_phase) && I.previous_phase == PhysicalPhase::air) I.air_state.reset_spin();
+    if (on_ground && I.previous_phase == PhysicalPhase::grind) I.air_state.reset_spin();
+    if (grind && grind->reset_spin) I.air_state.reset_spin();
     // PhysicsAir time_in_state / Processed2664 for the PhysicsAir inputs. HOST: a
     // KnownAir <-> PhysicsAir change inside one air phase keeps it running (the
     // game zeroes the state timer on every change).
-    if (!on_ground && I.previous_phase != PhysicalPhase::air) I.air_time = 0.f;
+    if (phase == PhysicalPhase::air && I.previous_phase != PhysicalPhase::air) I.air_time = 0.f;
     auto& reckoning = *I.reckoning;
     // KnownAir's Reckoning writes of the completed tick, in its order (skate-game
     // known_air/flip.rs, lifecycle.rs): ResetBodyFlip 82D8E9E0 on Enter / Exit and
@@ -549,7 +582,39 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
         I.air_state.flip_angle = 0.f;
     }
     if (known_air && known_air->clear_spin) I.air_state.reset_spin(); // Exit 82D35920
-    if (on_ground) {
+    if (grinding_phase) {
+        // ---- REF UpdateGrindStates 82D8E3E0 (skate-core grind_forces/reckoning.rs),
+        // called by the grind Update 82D3F4E8 / Nonspecific 82D42DF0 of the completed
+        // physics tick with its support normal, deck heading and smoothing.
+        if (!grind) throw std::runtime_error("The grind phase requires the grind states' reckoning call");
+        const V4 old_up = ref::lanes3(reckoning.up);
+        reckoning.dynamic_up = reckoning.up;
+        reckoning.up_velocity = {};
+        I.frames.target_lean_angle = 0.f;
+        I.air_state.secondary_lean_angle = 0.f;
+        reckoning.ground_blend = 0.f;
+        const V4 ground = reckoning.ground_filter.update(I.orientation_settings.ground_normal_smoothing, grind->normal);
+        reckoning.ground_normal = ref::lanes3(ground);
+        I.frames.heading = grind->heading;
+        V4 candidate{};
+        for (std::size_t i = 0; i < 4; ++i) candidate[i] = std::fma(old_up[i], grind->smoothing, grind->normal[i] * (1.f - grind->smoothing));
+        // NormalizeSafe with 830BD350 (1e-6): short candidates retain the preceding up.
+        V4 up_vector = old_up;
+        if (ref::length(candidate) > std::bit_cast<float>(0x358637BDu)) {
+            const float inverse = ref::inverse_length_squared(dot3(candidate, candidate), 2);
+            for (std::size_t i = 0; i < 4; ++i) up_vector[i] = candidate[i] * inverse;
+        }
+        reckoning.up = ref::lanes3(up_vector);
+        reckoning.target = reckoning.up;
+        (void)reckoning.slow_filter.filter(up_vector);
+        (void)reckoning.fast_filter.filter(up_vector);
+        reckoning.slow_filter.publish_current(up_vector);
+        reckoning.fast_filter.publish_current(up_vector);
+        I.frames.calculate_transform(up_vector, ground);
+        I.frames.calculate_tilt(grind->reverse_stance, I.tilt_vs_rotation, I.tilt_vs_slope);
+        // The grind caller passes updateBodySpin = false: the ground branch with 0.
+        ref::body_spin_update_ground(I.body_spin, 0.f);
+    } else if (on_ground) {
         const V4 previous_right = I.frames.system[0];
         if (phase == PhysicalPhase::ground) I.frames.heading = deck_z; // the animated takeoff retains its heading
         ref::body_spin_update_ground(I.body_spin, pa.physical_body_spin); // BodySpin history (Processed2812)
@@ -777,7 +842,8 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     m.offboard_locomotion_state = 0u;            // HOST: OffBoard 84
     m.ground_slope_type = 0u;                    // HOST: OffBoard 88
     m.biped_ground_thin = false;                 // HOST: OffBoard 330
-    skater.action.dropping_in = false;           // HOST: Grinds 324 (drop-in owner)
+    // REF Grinds 324 (tipslide drop-in byte, grind Fill; reset false). HOST false without a publication.
+    skater.action.dropping_in = publication && publication->grind_dropping_in_324;
     // Board possession 82D76D20: the skateboard controller is stopped outside
     // states 500..502 (state_448 = 0), so REF held/free/returning are false.
     m.toggle_board_physical = motion::offboard::ToggleBoardPhysical{
@@ -856,7 +922,7 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     gameplay.reached_apex = com_velocity[1] < 0.f;    // REF 82BA5C78 Reckoning16.Y < 0
     gameplay.can_land_on_board = false;               // HOST OffBoard 316
     gameplay.landing_turning = false;                 // HOST OffBoard 318
-    gameplay.grind_contact = false;                   // HOST Grinds 318/322
+    gameplay.grind_contact = publication && publication->grind_contact_318_322; // REF Grinds 318 || 322 (322: reset 0)
     gameplay.wheel_contact = wheel_contact;           // REF any Collision 3296..3299 (lab wheel contacts)
     gameplay.tricks_blocked_on_stairs = false;        // REF constant
     gameplay.moving_object = state_16 == 502;         // REF
@@ -876,16 +942,28 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
         false,          // REF category_12 == 500
         false,          // REF OffBoard 311 (controller stopped)
         animation_height};
-    // animation_grind.rs publish: FilteredState reset grind (no grind owner).
-    m.grind_physical = motion::grind::Physical{false, encode_name(""), {deck_velocity[0], deck_velocity[1], deck_velocity[2]},
+    // animation_grind.rs publish: the FilteredState grind (82DE5BA0 caches the
+    // Grinds block in 400..405) and the Grinds / Air 443 conditions of the
+    // completed tick. Without a publication (--host-air-owner): the resets.
+    const auto filtered_grind = I.filtered.grind();
+    const bool grinding = I.filtered.grinding();
+    m.grind_physical = motion::grind::Physical{grinding, filtered_grind.name, {deck_velocity[0], deck_velocity[1], deck_velocity[2]},
                                                {effective_z[0], effective_z[1], effective_z[2]}, flipped, mirrored,
-                                               animation_height, 0.f, twist /* REF Skeleton 504 (HOST 0 without a skater) */};
-    m.grind_conditions = motion::grind::conditions::Physical{false, 0u, 0u, 0u, false, time_to_land /* air_time_184 */, false};
+                                               animation_height, filtered_grind.crouch,
+                                               twist /* REF Skeleton 504 (HOST 0 without a skater) */};
+    m.grind_conditions = motion::grind::conditions::Physical{
+        grinding,
+        publication ? publication->grind_family_136 : 0xFFFFFFFFu,  // Grinds 136 (reset u32::MAX)
+        publication ? publication->grind_approach_268 : 0u,          // animation chromosome 268[0]
+        publication ? publication->grind_trick_out_240 : 0u,         // Grinds 240
+        publication && publication->air_443,                         // Air 443 = selector 9653
+        time_to_land /* air_time_184 */,
+        publication && publication->grind_dropping_in_324};          // Grinds 324
     motion::ConditionInputs conditions;
     // Processed464.y (Ground96 wheel normal) for the slope factor: HOST wheel normal.
     I.heading_adjust_factor = I.speed_and_slope.calculate(I.wheel_normal[1], forward_speed); // Processed2740 (82DB5E10)
     conditions.speeds = motion::SpeedInputs{ground_speed, forward_speed, I.heading_adjust_factor};
-    conditions.physical_state = motion::PhysicalStateInputs{category, false, ""};
+    conditions.physical_state = motion::PhysicalStateInputs{category, grinding, grinding ? attribute_text(filtered_grind.name) : ""};
     conditions.time_since_last_input = 0.f; // HOST Processed2748 (bit 2472.23 has no producer; reference value 0)
     conditions.mirrored = mirrored;
     conditions.riding_fakie = fakie;
@@ -958,8 +1036,23 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     static const AttributeName kDisableFeetTargetIK = named("DisableFeetTargetIK"), // kBrakeContact: declared above
                                kRightHandGrab = named("right_hand_grab"), kLeftHandGrab = named("left_hand_grab"),
                                kRightHandBone = named("righthand");
+    // Grind subset (scalar_attributes.rs / extended_attributes.rs dispatch, kind 0).
+    static const AttributeName kExitGrind = named("ExitGrind"), kIsDark = named("IsDark"),
+                               kGrindTrick = named("GrindTrick"), kGrindTranslation = named("PhysGrindTranslation"),
+                               kGrindNudge = named("PhysGrindStabilityNudge"), kGrindUpDown = named("PhysGrindUpDown"),
+                               kGrindGrabMin = named("PhysGrindGrabMinHeight");
     for (const auto& a : skater.attributes.entries()) {
         if (a.kind == 0) {
+            const float value = std::bit_cast<float>(a.payload[0].value_or(0u));
+            if (a.name == kExitGrind) out.attribute_flags_2476 |= 0x20000000u;
+            else if (a.name == kGrabWorld) out.attribute_flags_2476 |= 0x00400000u;
+            else if (a.name == kEntering || a.name == kIn || a.name == kLeaving) out.attribute_flags_2476 |= 0x40000000u;
+            else if (a.name == kIsDark) out.attribute_flags_2484 |= 0x00200000u;
+            else if (a.name == kGrindTrick) out.attribute_flags_2484 |= 0x00100000u;
+            else if (a.name == kGrindTranslation) out.grind_translation_2796 = value;
+            else if (a.name == kGrindNudge) out.grind_stability_nudge_2800 = value;
+            else if (a.name == kGrindUpDown) out.grind_up_down_2804 = value;
+            else if (a.name == kGrindGrabMin) out.grind_grab_min_height_2808 = value;
             if (a.name == kFrontFlip) out.attribute_flags_2468 |= 0x80u;           // scalar_attributes.rs
             else if (a.name == kBackFlip) out.attribute_flags_2468 |= 0x40u;
             else if (a.name == kGrabbing) out.attribute_flags_2468 |= 0x20u;
@@ -1060,6 +1153,8 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     out.steering_turn = I.processed.turn;
     out.steering_hard_turn = I.processed.hard_turn;
     out.steering_balance = I.processed.balance;
+    out.balance_2720 = I.processed.balance; // Processed2720 (grind manager)
+    out.riding_fakie = skater.packet.riding_fakie;
     out.push_contact = I.processed.push_contact;
     // REF truck steering for this tick's physics (steering.hpp). PhysicsGround runs
     // SteeringTilt 82D92440 on the animation's Turn / HardTurn / Balance with the

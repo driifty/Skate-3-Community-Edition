@@ -11,7 +11,10 @@ if(NOT TARGET skate3_anim_host)
 endif()
 # air_trajectory.cpp: the trajectory selector / PhysicsAir / KnownAir owners the
 # viewer's state selection runs (state_selector.hpp, physical_player.hpp).
-add_executable(skate3_deck_viewer main.cpp graph_skater.cpp air_trajectory.cpp)
+# grind_*.cpp: the static grind edge provider, the grind leaves, the grind
+# manager / trajectory grind evaluator and the grind physical states (Grinds).
+add_executable(skate3_deck_viewer main.cpp graph_skater.cpp air_trajectory.cpp grind_world.cpp grind_core.cpp grind_game.cpp
+               grind_state.cpp)
 target_link_libraries(skate3_deck_viewer PRIVATE skate3_debug_viewer skate3_core skate3_anim_host Xinput9_1_0)
 target_compile_definitions(skate3_deck_viewer PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 add_executable(skate3_presentation_pose_tests presentation_pose_tests.cpp)
@@ -64,6 +67,23 @@ elseif(SKATE3_STOCK_ASSET_ROOT)
 endif()
 add_test(NAME air_trajectory_vs_rust COMMAND skate3_air_trajectory_tests "${_air_trajectory_reference}"
          "${_air_reckoning_db}" "${_air_trajectory_university}")
+# Grinds port (grind_world / grind_core / grind_game / grind_state: the static
+# University grind provider 82C1EAD8, the grind manager 82D8A828 / 82D8AB08 with
+# its contact / surface / balance / engagement / control / jumper leaves, the
+# trajectory grind evaluator 82D69D68 / 82D6A840, the grind force / orientation
+# / launch leaves, Fill 82D40EA0, the chromosome / names and the camera
+# conditioner) word-exact against the private Rust recording
+# (research/private/grind-ref-stage). Skips (exit 0) without the recording,
+# db.big or the University package.
+add_executable(skate3_grind_tests grind_tests.cpp grind_world.cpp grind_core.cpp grind_game.cpp grind_state.cpp air_trajectory.cpp)
+target_link_libraries(skate3_grind_tests PRIVATE skate3_anim_host skate3_core skate3_assets)
+get_filename_component(_grind_trace "${CMAKE_CURRENT_SOURCE_DIR}/../../research/private/grind-ref-stage/trace.txt" ABSOLUTE)
+if(_air_trajectory_university)
+  set(_grind_university "${_air_trajectory_university}")
+else()
+  set(_grind_university "${CMAKE_CURRENT_SOURCE_DIR}/../../private/University.skate")
+endif()
+add_test(NAME grind_vs_rust COMMAND skate3_grind_tests "${_grind_trace}" "${_air_reckoning_db}" "${_grind_university}")
 # KnownAir port (known_air.hpp: InitTrajectoryInfo 82D35508, CalculateBodyFlipSpeed
 # 82D35F40, CalculateBodySpinSpeed 82D360B0, Update 82D35C58, Enter 82D352D0)
 # word-exact against the private Rust trace (research/private/known-air-ref-stage,
