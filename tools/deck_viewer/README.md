@@ -1338,9 +1338,15 @@ launch normal Ground96). It replaces the HOST board-tied stand-in (COM 0.95 m ab
 deck, a ballistic arc from the deck), which `--host-board-camera` keeps. Measured with
 `--camera-trace 1` (camera position second difference): in the air the 95th percentile
 drops from 22 mm to 4 mm (ride_ollie_kickflip) and 22 mm to 10 mm (trick_tour); riding
-is unchanged (the deck itself moves < 1 mm). OPEN: on landing the shot change
-low_ollie -> bl_chase lifts the camera ~10 cm in one tick, then it settles back; the
-camera rig's transitions have no differential test against the Rust camera manager yet.
+is unchanged (the deck itself moves < 1 mm). The landing lift (~10 cm in one tick,
+then back over ~7 ticks) is TU3's own logic, checked in the listing: the landing shot
+change low_ollie -> bl_chase switches the anchor DampedCOM (#5) -> Skateboard (#0);
+RigFraming 82E03560 then stores the measured camera-to-anchor distance as the rig
+distance (82E037A0 `stfs f10,344`), Positioner::resolve 82E01BA0 publishes it as the
+available distance (82E01BC0 `stfs f0,320`), and the next bind_shot 82DFF4FC..53C
+compares it with the new shot's distance: (1.8 - 1.68) / 1.8 -> a 3.4 deg collision
+elevation target, stepped up at 50 deg x 0.0667 per update and released at 0.5 deg.
+No collision line hits anything there.
 
 **Camera off the board** (2026-10-28, `==== camera ====`; Rust reference skate-game
 `camera/publication.rs`, skate-core `camera/subject_pose.rs`, `compass.rs`,
