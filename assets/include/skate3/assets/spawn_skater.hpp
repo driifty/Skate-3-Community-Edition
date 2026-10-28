@@ -2,6 +2,7 @@
 #pragma once
 #include "skate3/assets/apt_renderer.hpp"
 #include "skate3/assets/challenge_map.hpp"
+#include <functional>
 #include <set>
 
 namespace skate3::assets {
@@ -35,6 +36,9 @@ public:
     std::uint32_t key_up{}, key_down{}; // Apt key table AptUp / AptDown (CrossbarTables::apt_keys), set by the host
     const std::set<std::string>& missing() const { return missing_; }
     AptValue global(std::string_view) override;
+    // FE image slots (fe\source\images\... -> UI texture), set by the host like the other screens' texture lookup.
+    std::function<const AptTextureBinding*(std::string_view)> textures;
+    const AptTextureBinding* image_texture(std::string_view name) const override { return textures ? textures(name) : nullptr; }
     AptValue invoke(const AptValue&, std::string_view, std::span<const AptValue>) override;
 private:
     std::shared_ptr<const AptMovieContext> movie_;

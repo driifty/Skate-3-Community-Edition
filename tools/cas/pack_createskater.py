@@ -46,8 +46,14 @@ def main():
             print('MESH', i, material.get('shader_name'), mesh.vertex_count, 'verts', material.get('retail_texture_ids'))
             meshes.append(dict(material, index=i, name=groups[i]['Name'][0], retail_material_guid=f"0x{binding['material_guid']:016X}",
                                retail_material_handle=f"0x{binding['material_handle']:08X}", retail_material_group_index=binding['group_index'], source_offsets=mesh.source_offsets))
-            # HOST: the set sits at (x -3.5, y 200, z -7) in the retail model; render-only maps spawn at the origin, so move the set there.
-            arrays[f'vertices_{i}'] = mesh.vertices - np.array([-3.5, 200.0, -7.0], dtype=mesh.vertices.dtype); arrays[f'faces_{i}'] = mesh.faces; arrays[f'uvs_{i}'] = mesh.uvs; arrays[f'normals_{i}'] = mesh.normals
+            # HOST: the set sits at (x -3.5, y 200, z -7) in the retail model; render-only maps spawn at the origin, so move the set there, and turn it
+            # 90 degrees about Y ((x, y, z) -> (z, y, -x)) so its tall wall is at -z, behind a skater who spawns facing +z towards the camera.
+            def place(v):
+                v = v - np.array([-3.5, 200.0, -7.0], dtype=v.dtype)
+                return np.stack([v[:, 2], v[:, 1], -v[:, 0]], axis=1).astype(v.dtype)
+            def turn(n):
+                return np.stack([n[:, 2], n[:, 1], -n[:, 0]], axis=1).astype(n.dtype)
+            arrays[f'vertices_{i}'] = place(mesh.vertices); arrays[f'faces_{i}'] = mesh.faces; arrays[f'uvs_{i}'] = mesh.uvs; arrays[f'normals_{i}'] = turn(mesh.normals)
             lm = decode_lightmap_uvs(raw, vertex_buffer_offset=mesh.source_offsets['vertex_buffer'], vertex_count=mesh.vertex_count, vertex_stride=mesh.vertex_stride, attributes=mesh.attributes)
             if lm is not None:
                 arrays[f'lightmap_uvs_{i}'] = lm.values

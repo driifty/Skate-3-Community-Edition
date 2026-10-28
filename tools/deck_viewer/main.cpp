@@ -3795,7 +3795,7 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
             const float steer=pad.steer!=0.f?pad.steer:keyboard_steer!=0.f?keyboard_steer:automatic_steer;
 
             int steps = 0;
-            const bool held = paused || menu_open;
+            const bool held = paused || (menu_open&&!scene_picker); // the character-creator set keeps simulating (neutral pad) so the skater settles on its floor
             if (held) {
                 accumulator = 0.0;
                 if (!menu_open && (viewer.key_pressed('N')||pad.step)) { control_tick(push,steer,pad.brake); camera_tick(push,steer); steps = 1; }
@@ -3827,6 +3827,12 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
                 cam.yaw=camera_previous.yaw+dyaw*alpha;cam.pitch=lerp3(camera_previous.pitch,camera_current.pitch);cam.fov_y=lerp3(camera_previous.fov_y,camera_current.fov_y);cam.roll=lerp3(camera_previous.roll,camera_current.roll);
                 viewer.set_gameplay_camera(cam);
                 if(camera_trace_every==1)std::cout<<"FRAME alpha "<<alpha<<" steps "<<steps<<" cam "<<cam.position.x<<' '<<cam.position.y<<' '<<cam.position.z<<" yaw "<<cam.yaw<<" pitch "<<cam.pitch<<'\n';
+            }
+            if(scene_picker){ // character-creator set: fixed shot (HOST framing, tuned against the retail capture; SKATE3_SCENE_CAM="px,py,pz,tx,ty,tz,fov_degrees" overrides)
+                static const std::array<float,7> shot=[]{std::array<float,7> v{0.45f,1.15f,3.2f,-0.35f,0.9f,0.f,40.f};char* e=nullptr;std::size_t n=0;
+                    if(_dupenv_s(&e,&n,"SKATE3_SCENE_CAM")==0&&e){sscanf_s(e,"%f,%f,%f,%f,%f,%f,%f",&v[0],&v[1],&v[2],&v[3],&v[4],&v[5],&v[6]);}std::free(e);return v;}();
+                FreeFlyCamera cam;cam.position={shot[0],shot[1],shot[2]};cam.look_at({shot[3],shot[4],shot[5]});cam.fov_y=shot[6]*3.14159265f/180.f;
+                viewer.set_gameplay_camera(cam);
             }
             viewer.set_follow_speed(std::hypot(std::lerp(f(previous_deck[8]),f(body[8]),alpha),std::lerp(f(previous_deck[10]),f(body[10]),alpha)));
             TransformSnapshot snapshot;

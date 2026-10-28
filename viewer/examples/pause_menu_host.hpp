@@ -348,6 +348,8 @@ private:
             loading_screen->set_stats({{"Groin Hits","0"},{"Total Invert Time","00:00.00 s"},{"Distance Travelled","0.0 ft"},{"Total Bail Distance","0.0 ft"},{"Total Spread Eagle Time","00:00.00 s"}});
             loading_screen->restart();}
         pause_fe=std::make_unique<assets::PauseFrontEnd>(*crossbar,challenge_map.get());
+        const auto fe_lookup=[this](std::string_view name)->const assets::AptTextureBinding*{const auto i=fe_images.find(name);return i==fe_images.end()?nullptr:&i->second;};
+        if(freeskate_options)freeskate_options->textures=fe_lookup;
         pause_fe->set_free_skate_options(freeskate_options.get());
         // Free Play skater picker (cas/spawnskater). HOST rows: private/menu/skater-roster.txt (tools/skater_roster.py).
         if(const auto picker=load_movie("source/screens/cas/spawnskater")){
@@ -367,6 +369,7 @@ private:
             spawn_model.highlight=1; // 'The Legend'
             if(spawn_model.rows.size()>3){
                 spawn_skater=std::make_unique<assets::SpawnSkaterScreen>(picker,spawn_model);
+                spawn_skater->textures=fe_lookup;
                 if(const auto up=crossbar_tables->apt_keys.find("AptUp");up!=crossbar_tables->apt_keys.end())spawn_skater->key_up=up->second;
                 if(const auto down=crossbar_tables->apt_keys.find("AptDown");down!=crossbar_tables->apt_keys.end())spawn_skater->key_down=down->second;
                 pause_fe->set_spawn_skater(spawn_skater.get());

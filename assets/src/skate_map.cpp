@@ -413,8 +413,9 @@ SkateMap parse_skate_map(std::span<const std::uint8_t> data, const SkateLoadOpti
     const bool has_rwcm = std::any_of(map.extensions.begin(), map.extensions.end(), [](const SkateExtension& e) {
         return std::memcmp(e.tag.data(), "RWCM", 4) == 0 && e.schema == 1 && !e.payload.empty();
     });
+    if (map.geometry.collision.empty() && !has_rwcm && !options.render_only_collision) fail("requires triangle collision or an embedded RWCM archive");
     if (map.geometry.collision.empty() && !has_rwcm) {
-        // HOST: a render-only map (the character-creator set, tools/cas/pack_createskater.py) has no authored collision; its visible
+        // HOST (opt-in via SkateLoadOptions::render_only_collision): a render-only map (the character-creator set, tools/cas/pack_createskater.py) has no authored collision; its visible
         // triangles stand in so the viewer can hold a skater on the floor. Maps with real collision never reach this.
         const auto& g = map.geometry;
         if (g.indices.size() < 3) fail("requires triangle collision or an embedded RWCM archive");

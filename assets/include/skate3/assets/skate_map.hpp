@@ -155,6 +155,7 @@ struct SkateMap {
 struct SkateLoadOptions {
     unsigned decode_workers = 0;  // 0 = hardware concurrency (capped at 8)
     bool decode_textures = true;  // false: keep texture headers only (fast inspection)
+    bool render_only_collision = false; // HOST: a map without collision (character-creator set) uses its visible triangles instead of failing
 };
 
 // Throws std::runtime_error ("SKATE: ...") on malformed or unsupported input.

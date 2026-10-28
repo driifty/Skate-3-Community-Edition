@@ -75,7 +75,7 @@ void SpawnSkaterScreen::update(double seconds) {
 }
 void SpawnSkaterScreen::render(std::vector<render::UiVertex>& v, std::vector<render::UiBatch>& b) const { if (open_) player_->render(v, b); }
 AptValue SpawnSkaterScreen::global(std::string_view name) {
-    for (const char* object : {"ScreenManager", "SkaterSpawner", "Audio", "LetterBox", "FELanguage"})
+    for (const char* object : {"ScreenManager", "SkaterSpawner", "Game", "Audio", "LetterBox", "FELanguage"}) // menu_picker asks _global.Game.OnMenuGetItemEnabled / OnMenuHilight / OnMenuSelect
         if (name == object) return AptValue::path("_global." + std::string(name));
     if (name == "Screen_EdgeOffset") return AptValue::of(0);
     return {};
@@ -101,6 +101,7 @@ AptValue SpawnSkaterScreen::invoke(const AptValue& object, std::string_view meth
             return array({AptValue::of(static_cast<double>(model_.rows.size())), array(std::move(names)), array(std::move(headers)), array(std::move(spawned))});
         }
     }
+    if (object.text == "_global.Game" && (method == "OnMenuHilight" || method == "OnMenuSelect")) return {};
     if (method == "OnMenuGetItemEnabled") return AptValue::of(true); // menu_picker asks the owner per row; headers are not selectable but are drawn by their own type
     if (object.text == "_global.Audio" || object.text == "_global.LetterBox") return {};
     if (object.text == "_global.FELanguage" && method == "GetLanguage") return AptValue::of("english");

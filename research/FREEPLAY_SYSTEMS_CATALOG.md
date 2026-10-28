@@ -28,7 +28,12 @@ Host wiring: `PauseFrontEnd` (assets/src/challenge_map.cpp) states `spawn_skater
   alphabetically with Coach Frank in the list; the background is the character-creator set (section 5).
 * Port: `assets/spawn_skater.hpp/.cpp` (`SpawnSkaterScreen`, `SpawnSkaterModel`). The host supplies rows from
   `private/menu/skater-roster.txt` (`tools/skater_roster.py`). Up/Down calls `screen.UpdateInput(AptUp/AptDown key, 0)`.
-* NOT DONE: row highlight/selected colour, button icons, localized names, SkateWith/DemoPublic modes, real unlock list.
+* menu_picker callbacks: it asks `_global.Game.OnMenuGetItemEnabled(menuID, index)` for every row (and calls `Game.OnMenuHilight` /
+  `Game.OnMenuSelect`); without a `Game` object every row is drawn disabled (grey) and no row highlights. Button help images come from
+  the host's FE image table (`image_texture`). VERIFIED by screenshot against the user's retail capture (colours, selected glow, X/A/B icons).
+* Scene: while open, the viewer shows the character-creator set with a fixed camera (see section 5); physics keeps running on a neutral pad.
+* NOT DONE: skater holding the board beside him (retail pose), CAS lighting, purple selected glow, header dimness, localized names,
+  SkateWith/DemoPublic modes, real unlock list.
 
 ## 3. Options screen (`main/freeskate_options.apt`)
 

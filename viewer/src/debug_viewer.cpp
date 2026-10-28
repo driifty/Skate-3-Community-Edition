@@ -203,7 +203,7 @@ struct DebugViewer::Impl {
             Triangle floor; floor.points = {Vec3{-1.f, 0.f, -1.f}, Vec3{1.f, 0.f, -1.f}, Vec3{0.f, 0.f, 1.f}};
             asset.triangles.push_back(floor);
         } else if (options.map.extension() == ".skate") {
-            skate = offload([&] { return assets::load_skate_map(options.map); });
+            skate = offload([&] { assets::SkateLoadOptions load; load.render_only_collision = options.map.stem() == "CreateSkater"; return assets::load_skate_map(options.map, load); });
             const auto rwcm = std::find_if(skate->extensions.begin(), skate->extensions.end(), [](const auto& e) {
                 return std::string_view(e.tag.data(), 4) == "RWCM" && e.schema == 1;
             });
