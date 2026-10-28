@@ -3839,6 +3839,34 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
             snapshot.sim_tick = lab.ticks();
             const auto bodies=lab.bodies();
             for(std::size_t n=0;n<bodies.size();++n)snapshot.bodies.push_back(viewer::host::interpolate_body(previous_board[n],bodies[n],alpha,static_cast<std::uint32_t>(n+1),reset_since_snapshot));
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+            if(scene_picker&&lab.skater()&&is_offboard(state)){
+                // Free Play picker presentation (HOST): the retail capture shows the board upright beside the skater, nose in his left hand, tail on the floor.
+                // The whole board is moved rigidly (every part keeps its offset from the deck) to that pose; SKATE3_SCENE_BOARD="dx,dy,dz,qx,qy,qz,qw" tunes the deck offset
+                // from the hand and the deck orientation (xyzw).
+                static const int hand=[&]{const auto& prof=lab.skater()->profile();for(const char* n:{"LeftHand","lefthand","LEFTHAND","Left_Hand"}){const int i=prof.bone_index(n);if(i>=0)return i;}return -1;}();
+                static const std::array<float,7> tune=[]{std::array<float,7> v{0.f,-0.40f,0.f,-0.70710678f,0.f,0.f,0.70710678f};char* e=nullptr;std::size_t len=0;
+                    if(_dupenv_s(&e,&len,"SKATE3_SCENE_BOARD")==0&&e){sscanf_s(e,"%f,%f,%f,%f,%f,%f,%f",&v[0],&v[1],&v[2],&v[3],&v[4],&v[5],&v[6]);}std::free(e);return v;}();
+                if(hand>=0&&hand<24){
+                    const auto hand_pose=viewer::host::interpolate_body(previous_actor[static_cast<unsigned>(hand)],lab.skater()->state.parts[static_cast<unsigned>(hand)].body,alpha,100u+static_cast<unsigned>(hand));
+                    const auto qmul=[](const std::array<float,4>& a,const std::array<float,4>& b)->std::array<float,4>{return {a[3]*b[0]+a[0]*b[3]+a[1]*b[2]-a[2]*b[1],a[3]*b[1]-a[0]*b[2]+a[1]*b[3]+a[2]*b[0],a[3]*b[2]+a[0]*b[1]-a[1]*b[0]+a[2]*b[3],a[3]*b[3]-a[0]*b[0]-a[1]*b[1]-a[2]*b[2]};};
+                    const auto qconj=[](const std::array<float,4>& a)->std::array<float,4>{return {-a[0],-a[1],-a[2],a[3]};};
+                    const auto qrot=[&](const std::array<float,4>& q,const std::array<float,3>& v)->std::array<float,3>{const auto r=qmul(qmul(q,{v[0],v[1],v[2],0.f}),qconj(q));return {r[0],r[1],r[2]};};
+                    auto& deck=snapshot.bodies.at(deck_index);
+                    const std::array<float,4> q_old{deck.rotation[0],deck.rotation[1],deck.rotation[2],deck.rotation[3]},q_new{tune[3],tune[4],tune[5],tune[6]};
+                    const std::array<float,3> p_old{deck.position[0],deck.position[1],deck.position[2]};
+                    const std::array<float,3> p_new{hand_pose.position[0]+tune[0],std::max(0.40f,hand_pose.position[1]+tune[1]),hand_pose.position[2]+tune[2]};
+                    const auto delta=qmul(q_new,qconj(q_old));
+                    for(std::size_t n=0;n<7&&n<snapshot.bodies.size();++n){ // board parts are bodies 0..6
+                        auto& part=snapshot.bodies[n];
+                        const auto offset=qrot(delta,{part.position[0]-p_old[0],part.position[1]-p_old[1],part.position[2]-p_old[2]});
+                        for(int k=0;k<3;++k)part.position[k]=p_new[static_cast<std::size_t>(k)]+offset[static_cast<std::size_t>(k)];
+                        const auto q=qmul(delta,{part.rotation[0],part.rotation[1],part.rotation[2],part.rotation[3]});
+                        for(int k=0;k<4;++k)part.rotation[k]=q[static_cast<std::size_t>(k)];
+                    }
+                }
+            }
+#endif
             if(!viewer.publish(snapshot))throw std::runtime_error(viewer.last_snapshot_error());
             reset_since_snapshot=false;
 
