@@ -202,6 +202,7 @@ struct GraphSkater::Impl {
     ref::SteeringSettings steering_settings;
     ref::TruckSteeringState truck_steering;
     float steering_push_scalar{}, steering_damped_turn{};
+    std::size_t physics_mode = 1; // AnimationProfile physics_mode index (Paths::physics_mode)
     ref::BodySpinState body_spin; // Reckoning BodySpin (ground caller history, air update)
     ref::AirState air_state;      // Reckoning 1568..1597
     // PhysicsAir time_in_state (enter 82D34388 zeroes it, advance adds Processed2604
@@ -297,20 +298,21 @@ std::unique_ptr<GraphSkater> GraphSkater::load(const Paths& paths, const researc
                                collections.real("anim_motion", "bumps", "min_bump_mag")};
         impl->turn_settings = load_turn_settings(collections);
         impl->pumping_settings = ref::PumpingSettings::load(collections);
-        impl->pumping_mode = ref::PumpingMode::load(collections, "easy"); // AnimationProfile physics_mode easy
-        impl->push_limits = ref::PushLimits::load(collections, "easy");
+        impl->physics_mode = paths.physics_mode; // AnimationProfile physics_mode (Processed2528)
+        impl->pumping_mode = ref::PumpingMode::load(collections, physics_mode_key(paths.physics_mode));
+        impl->push_limits = ref::PushLimits::load(collections, physics_mode_key(paths.physics_mode));
         impl->profile.maximum_ground_angle_degrees = collections.real("anim_motion", "pushing", "disable_push_brake_at_slope");
         impl->profile.skitch_transition_time = collections.real("anim_skitching", "default", "LongSkitchIntoReachTime");
         impl->profile.handplant_thresholds = {collections.real("anim_handplant", "default", "Hash_B9012B86EB5258FE"),
                                               collections.real("anim_handplant", "default", "Hash_512342FB1D4A7D57"),
                                               collections.real("anim_handplant", "default", "Hash_673F3B1BD056C39E")};
         impl->profile.magnitude_threshold = collections.real("inputlistener", "default", "StickMagnitudeMinToCountHeld");
-        // Same slot-292 (INFERRED anim_motion/jumping) and physics_mode easy +76
+        // Same slot-292 (INFERRED anim_motion/jumping) and physics_mode +76
         // inputs the old ollie path used, from the S3DECK03/04 profile (the
         // viewer only launches when the profile carries them).
         if (deck.jump) {
             if (deck.jump->anim_motion_jumping) impl->jump_settings = research::trick_height_settings(*deck.jump->anim_motion_jumping);
-            impl->jump_settings.allow_height_override = ((deck.jump->modes[0][76 / 4] >> 24) & 0xFFu) != 0;
+            impl->jump_settings.allow_height_override = ((deck.jump->modes[paths.physics_mode][76 / 4] >> 24) & 0xFFu) != 0;
         }
         return std::unique_ptr<GraphSkater>(new GraphSkater(std::move(impl)));
     } catch (const std::exception& error) {
@@ -345,6 +347,20 @@ void GraphSkater::reset_host_trackers() {
 }
 
 const StockCollections& GraphSkater::collections() const { return *impl_->collections; }
+const std::vector<std::string>& GraphSkater::bone_names() const { return impl_->source->frames().bone_names; }
+std::vector<std::int32_t> GraphSkater::bone_parents() const {
+    const auto p = impl_->source->parents();
+    return {p.begin(), p.end()};
+}
+std::vector<std::array<std::array<float, 4>, 4>> GraphSkater::rest_globals() const {
+    PoseCommand command;
+    command.kind = PoseCommand::Kind::Pose;
+    command.name = "RIG_TPOSE";
+    const auto& evaluator = impl_->skater->evaluator;
+    return evaluator.hierarchy(evaluator.evaluate(std::span<const PoseCommand>(&command, 1)));
+}
+std::array<std::size_t, 24> GraphSkater::part_bones() const { return impl_->part_map.bone_indices; }
+std::array<research::PoseWords, 24> GraphSkater::part_physics_frames() const { return impl_->part_map.physics_frames; }
 
 void GraphSkater::set_skeleton_root(const std::array<std::array<float, 4>, 4>& animation_to_world) {
     impl_->skeleton_root = animation_to_world;
@@ -584,8 +600,8 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
         in.additive_spin = false;
         in.direct_spin = false;
         in.reverse_stance = flipped;
-        in.easy_body_spins = I.air_settings.modes[0].easy_body_spins; // physics_mode easy (index 0)
-        in.perfect_body_flips = I.air_settings.modes[0].perfect_body_flips;
+        in.easy_body_spins = I.air_settings.modes[I.physics_mode].easy_body_spins; // the selected physics_mode
+        in.perfect_body_flips = I.air_settings.modes[I.physics_mode].perfect_body_flips;
         ref::air_reckoning_update(reckoning, I.frames, I.body_spin, I.air_state, I.air_settings, in);
         I.air_time += dt;
     }
@@ -717,7 +733,7 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     // REF produce_analog runs every frame with the effective skeleton root Z;
     // REF biped correction absent (biped contact inactive on board).
     context.offboard_observation = input::OffboardAnalogObservation{root_z, std::nullopt};
-    context.gesture_difficulty = 0; // REF AnimationProfile physics_mode "easy" index 0
+    context.gesture_difficulty = static_cast<std::uint32_t>(I.physics_mode); // REF AnimationProfile physics_mode index
     context.physical_state = state_16;
     context.reverse_wipeout_control_x = false; // TU3 native (the reference's PC bail convention is off)
     const auto intents = I.listener.tick(actions, context);
@@ -870,6 +886,8 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     // ------------------------------------------------ outputs
     TickOutput out;
     out.parts = I.part_map.map(skater.hierarchy);
+    out.pose_locals.reserve(skater.pose.size());
+    for (const auto& s : skater.pose) out.pose_locals.push_back(sqt_to_matrix(s));
     for (unsigned k = 0; k < 3; ++k) { // export order: fma over parts with the fractional weights
         float sum = 0.f;
         for (unsigned i = 0; i < 24; ++i) sum = std::fma(f(out.parts[i][12 + k]), f(I.weights.fractional[i]), sum);

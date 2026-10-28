@@ -168,8 +168,10 @@ int main(int argc, char** argv) {
         // Graph skater inputs: the owned stock install (private/stock/data/{anim,state,joystick})
         // and db.big (default: the game data folder the renderer uses).
         std::filesystem::path anim_assets = "../recomp build/data/installations/eca3010fa39e4723a617c970ef0e0190/assets";
+        // AnimationProfile physics_mode (Processed2528): the TU3 actor reset 82590028 requests 1 (normal).
+        std::size_t physics_mode=1;
         std::optional<std::filesystem::path> anim_db;
-        bool graph_enabled=true, anim_trace=false, skater_on_deck=false, host_steering=false, host_air_owner=false;
+        bool graph_enabled=true, anim_trace=false, skater_on_deck=false, host_steering=false, host_air_owner=false, host_skinning=false;
         std::optional<std::filesystem::path> script_path;std::optional<std::uint64_t> script_ticks;
         std::filesystem::path camera_profile_path="private/camera.s3cam";bool retail_camera=true,camera_goofy=false,camera_shake=true;std::uint64_t camera_trace_every=0;
         bool menu_enabled=true,open_menu=false;viewer::host::PauseMenuOptions menu_options;
@@ -194,6 +196,7 @@ int main(int argc, char** argv) {
             if(arg=="--anim-trace"){anim_trace=true;continue;}
             if(arg=="--skater-on-deck"){skater_on_deck=true;continue;} // diagnostic: the old placement on the physical deck in the air
             if(arg=="--host-steering"){host_steering=true;continue;} // diagnostic: the old raw-stick truck steering
+            if(arg=="--host-skinning"){host_skinning=true;continue;} // diagnostic: the old rigid skinning to the 24 physical parts
             if(arg=="--host-air-owner"){host_air_owner=true;continue;} // diagnostic: the old HOST air/ground owner (100/200, ballistic time-to-land)
             if (arg == "--no-vsync") { options.vsync = false; continue; }
             if (arg == "--no-aa") { options.msaa_samples = 1; continue; }
@@ -219,6 +222,8 @@ int main(int argc, char** argv) {
             else if(arg=="--script-input") script_path=argv[++i];
             else if(arg=="--script-ticks") script_ticks=std::stoull(argv[++i]);
             else if(arg=="--camera-profile") camera_profile_path=argv[++i];
+            else if(arg=="--physics-mode"){const std::string m=argv[++i];physics_mode=m=="easy"?0u:m=="normal"?1u:m=="hardcore"?2u:99u;
+                if(physics_mode==99u)throw std::invalid_argument("--physics-mode must be easy, normal or hardcore");}
             else if(arg=="--camera-trace") camera_trace_every=std::stoull(argv[++i]);
             else if(arg=="--menu-open") open_menu=std::string(argv[++i])!="0";
             else if(arg=="--exe-image") menu_options.exe_image=argv[++i];
@@ -351,14 +356,67 @@ int main(int argc, char** argv) {
             std::filesystem::path db=anim_db?*anim_db:options.game_big_dir?*options.game_big_dir/"db.big":std::filesystem::path("private/game-data/big/db.big");
             if(!anim_db&&!std::filesystem::exists(db)&&std::filesystem::exists("private/game-data/big/db.big"))db="private/game-data/big/db.big";
             if(!part_profile)why="no skater profile for the physical-part mapping ("+skater_profile.string()+")";
-            else graph=gs::GraphSkater::load({anim_assets,db},*part_profile,profile,why);
+            else graph=gs::GraphSkater::load({anim_assets,db,physics_mode},*part_profile,profile,why);
             if(graph)std::cout<<"GRAPH_SKATER stock ActionGraph + MotionGraph drive the "<<(attached?"physical skater":"board hook/jump (no physical skater attached)")
                              <<" (assets "<<anim_assets.string()<<", "<<db.string()<<"); observations: tools/deck_viewer/README.md\n"
                              <<"GRAPH_SKATER game configuration: Tu3Generated controllers, VBR block-boundary keys, deferred ACS command encoding"
-                               " (the SkaterAnimation defaults verified against TU3's deferred pipeline)\n";
+                               " (the SkaterAnimation defaults verified against TU3's deferred pipeline); physics_mode "
+                             <<gs::physics_mode_key(physics_mode)<<" (--physics-mode easy|normal|hardcore; TU3 reset requests normal)\n";
             else std::cout<<"GRAPH_SKATER unavailable ("<<why<<"): "<<(attached?"static bind pose":"board only")<<". Pass --anim-assets / --anim-db.\n";
         } else std::cout<<"GRAPH_SKATER disabled (--static-skater): static bind pose\n";
         const bool graph_jumps=graph&&profile.jump&&lab.has_hook();
+        // REF render pose (skate-game render_pose.rs, physical pose worker 82DB95E8 /
+        // skate-core physics/skeleton_output): this tick's evaluated animation is the base for
+        // every hierarchy bone; the 24 mapped bones are replaced by their solved physical
+        // volumes (world -> animation through the skeleton root, volume -> bone through the
+        // inverse forward physics frame); each mapped bone's local is taken against its nearest
+        // physical ancestor (82DB97F4..9938) and the whole hierarchy recomposed. Unmapped bones
+        // (spine twists, neck, wrists, fingers...) keep the animation instead of riding rigidly
+        // on a physical part. Renderer joints map to hierarchy bones by name; the model-space
+        // bind is the stock RIG_TPOSE through the transform that takes the rig's bind parts onto
+        // it (checked at startup). HOST: the board bones (board.rs) are drawn by the separate
+        // articulated board model. --host-skinning keeps the old rigid part skinning.
+        std::vector<int> render_joint_bone;
+        std::vector<Mat4> render_bind_inverse; // per hierarchy bone: model-space bind inverse
+        std::vector<std::int32_t> render_parents;
+        std::array<std::size_t,24> render_part_bone{};
+        std::array<Mat4,24> render_inverse_physics{};
+        std::array<int,24> render_parent_part{};
+        std::vector<Mat4> render_locals;
+        bool render_pose_ready=false;
+        const auto mat_of=[](const std::array<std::array<float,4>,4>& g){Mat4 m{};for(unsigned c=0;c<4;++c)for(unsigned r=0;r<3;++r)m[c*4+r]=g[c][r];m[15]=1.f;return m;};
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+        if(graph&&lab.skater()&&!character_part.empty()&&!host_skinning){
+            const auto names=viewer.character_joint_names();
+            const auto& bones=graph->bone_names();
+            render_parents=graph->bone_parents();
+            render_part_bone=graph->part_bones();
+            const auto frames=graph->part_physics_frames();
+            for(unsigned i=0;i<24;++i)render_inverse_physics[i]=inverse_affine(pose_matrix(frames[i]));
+            for(unsigned i=0;i<24;++i){ // nearest physical ancestor (skeleton_output Geometry parents)
+                render_parent_part[i]=-1;
+                for(std::int32_t b=render_parents[render_part_bone[i]];b>=0&&render_parent_part[i]<0;b=render_parents[static_cast<std::size_t>(b)])
+                    for(unsigned k=0;k<24;++k)if(render_part_bone[k]==static_cast<std::size_t>(b)){render_parent_part[i]=static_cast<int>(k);break;}
+            }
+            const auto lower=[](std::string t){for(auto& c:t)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));return t;};
+            render_joint_bone.assign(names.size(),-1);
+            for(std::size_t j=0;j<names.size();++j){auto n=names[j];if(const auto at=n.find("_REPARENTED");at!=std::string::npos)n=n.substr(0,at);
+                for(std::size_t b=0;b<bones.size();++b)if(lower(bones[b])==lower(n)){render_joint_bone[j]=static_cast<int>(b);break;}}
+            // Model-space bind: rig bind part R_i (skater-rig.s3rig) = T x RIG_TPOSE global of its bone.
+            const auto rest=graph->rest_globals();const auto rig_pose=SkaterRigPose::read(skater_rig);
+            const Mat4 T=multiply(pose_matrix(rig_pose.parts[23]),inverse_affine(mat_of(rest[render_part_bone[23]])));
+            float worst=0.f;
+            for(unsigned i=0;i<24;++i){const auto predicted=multiply(T,mat_of(rest[render_part_bone[i]]));const auto actual=pose_matrix(rig_pose.parts[i]);
+                for(unsigned k=0;k<16;++k)worst=std::max(worst,std::abs(predicted[k]-actual[k]));}
+            std::size_t matched=0;for(const int b:render_joint_bone)matched+=b>=0?1:0;
+            if(worst<1e-3f&&matched>0){
+                render_bind_inverse.resize(rest.size());
+                for(std::size_t b=0;b<rest.size();++b)render_bind_inverse[b]=inverse_affine(multiply(T,mat_of(rest[b])));
+                render_pose_ready=true;
+                std::cout<<"RENDER_POSE game render pose (82DB95E8): "<<matched<<"/"<<names.size()<<" joints on hierarchy bones, RIG_TPOSE bind (rig parts within "<<worst<<")\n";
+            } else std::cout<<"RENDER_POSE unavailable (rig parts differ from RIG_TPOSE by "<<worst<<", "<<matched<<" joints matched): rigid part skinning\n";
+        }
+#endif
         if(graph&&!graph_jumps)std::cout<<"GRAPH_SKATER jump disabled: needs an S3DECK03 profile and the private hook/jump transcriptions\n";
         const auto capture_previous=[&]{previous_board.assign(lab.bodies().begin(),lab.bodies().end());
 #if defined(SKATE3_HAS_SKATER_DRIVES)
@@ -494,7 +552,7 @@ int main(int argc, char** argv) {
             selector_settings=rf::StateSelectorSettings::load(c);
             trajectory_world=std::make_unique<tr::TrajectoryWorld>(world);
             trajectory=std::make_unique<tr::AirTrajectoryRuntime>(tr::SelectorSettings::load(c));
-            grind_lock_distance=tr::grind_lock_distance(c,"easy"); // AnimationProfile physics_mode easy
+            grind_lock_distance=tr::grind_lock_distance(c,gs::physics_mode_key(physics_mode)); // AnimationProfile physics_mode
             const auto& s=*selector_settings;
             std::cout<<"STATE_SELECTION CalcSuggestedState 82D8ADE8 + PostInput 82DB5588 + trajectory selector / PhysicsAir / KnownAir own the"
                        " physics state (NaturalAirMaxDist "<<s.normal_off_ground.field_856_primary<<" m, NaturalAirMinDist "
@@ -511,7 +569,7 @@ int main(int argc, char** argv) {
         namespace ka=rf::known_air;
         ka::State known_air;
         std::optional<ka::Settings> known_air_settings;ka::ModeSettings known_air_mode{};
-        if(game_owner){known_air_settings=ka::Settings::load(graph->collections());known_air_mode=ka::ModeSettings::load(graph->collections(),"easy");}
+        if(game_owner){known_air_settings=ka::Settings::load(graph->collections());known_air_mode=ka::ModeSettings::load(graph->collections(),gs::physics_mode_key(physics_mode));}
         gs::KnownAirReckoning known_air_call;bool known_air_call_pending=false;
         // PhysOut of the completed tick. HOST: State16 = 100 before the first tick
         // (the game's first graph tick reads the constructed zeros).
@@ -813,7 +871,7 @@ int main(int argc, char** argv) {
             switch(state){
             case PS::GroundAnimation:
                 if((flags_2468&0x0040'0000u)!=0u){ // 82D33E30 jump branch on the edge-filtered `jump`: 82D93618
-                    auto in=lab.jump_inputs(0); // physics_mode easy
+                    auto in=lab.jump_inputs(physics_mode); // AnimationProfile physics_mode
                     const auto& deck=lab.body();
                     const rf::V4 velocity_400=deck_v4(8);
                     const auto put=[&](unsigned byte,float x,float y,float z){in.processed[byte/4]=std::bit_cast<std::uint32_t>(x);in.processed[byte/4+1]=std::bit_cast<std::uint32_t>(y);in.processed[byte/4+2]=std::bit_cast<std::uint32_t>(z);};
@@ -917,6 +975,7 @@ int main(int argc, char** argv) {
                 spin_last_yaw=yaw;
             }
             for(const auto& g:out.gestures)std::cout<<"GESTURE "<<g<<" (tick "<<lab.ticks()<<")\n";
+            if(render_pose_ready){render_locals.resize(out.pose_locals.size());for(std::size_t b=0;b<out.pose_locals.size();++b)render_locals[b]=mat_of(out.pose_locals[b]);}
             if(out.board_flipped!=board_flipped)std::cout<<"ANIM tick "<<lab.ticks()<<" board "<<(out.board_flipped?"flipped":"unflipped")<<" (player frame follows the skater)\n";
             board_flipped=out.board_flipped;
             // Camera up / ground normal (REF ground reckoning) held from takeoff to landing like the
@@ -995,7 +1054,7 @@ int main(int argc, char** argv) {
             const auto world_pose=hook_from_animation(out,air==Air::takeoff);
             place_skater();
             if(air==Air::takeoff&&out.jump.jump){
-                auto in=lab.jump_inputs(0); // physics_mode easy
+                auto in=lab.jump_inputs(physics_mode); // AnimationProfile physics_mode
                 const auto& deck=lab.body();
                 const auto put=[&](unsigned byte,float x,float y,float z){in.processed[byte/4]=std::bit_cast<std::uint32_t>(x);in.processed[byte/4+1]=std::bit_cast<std::uint32_t>(y);in.processed[byte/4+2]=std::bit_cast<std::uint32_t>(z);};
                 // Other processed-input fields remain the old HOST values.
@@ -1285,12 +1344,28 @@ int main(int argc, char** argv) {
             const auto volumes=lab.volumes();const auto bindings=lab.volume_bodies();
 #if defined(SKATE3_HAS_SKATER_DRIVES)
             if(lab.skater()&&!character_part.empty()){ // HOST skinning: M = P_live x inverse(physics frame) x inverse(RIG bind)
-                std::vector<Mat4> joints(character_part.size());std::array<Mat4,24> live{};
+                std::vector<Mat4> joints(character_part.size());std::array<Mat4,24> live{},part_world{};
                 for(unsigned i=0;i<24;++i){const auto pose=viewer::host::interpolate_body(previous_actor[i],lab.skater()->state.parts[i].body,alpha,100+i);
                     const auto basis=quaternion_to_basis(pose.rotation,QuaternionOrder::xyzw);Mat4 m{};
                     for(unsigned c=0;c<3;++c){m[c*4]=basis[c].x;m[c*4+1]=basis[c].y;m[c*4+2]=basis[c].z;}m[12]=pose.position[0];m[13]=pose.position[1];m[14]=pose.position[2];m[15]=1.f;
-                    live[i]=multiply(m,character_bind_inverse[i]);}
-                for(std::size_t j=0;j<joints.size();++j)joints[j]=live[character_part[j]];
+                    part_world[i]=m;live[i]=multiply(m,character_bind_inverse[i]);}
+                if(render_pose_ready&&render_locals.size()==render_bind_inverse.size()){
+                    // Game render pose (render_pose.rs / 82DB95E8): animation globals, mapped bones
+                    // from the physical volumes in animation space, mapped locals against the
+                    // nearest physical ancestor (rigid transpose inverse), then the hierarchy
+                    // recomposed with the evaluator's detached root (compose_hierarchy_in_place).
+                    const auto compose=[&](std::vector<Mat4>& m){for(std::size_t b=0;b<m.size();++b){const auto p=render_parents[b];if(p<=0)continue;m[b]=multiply(m[static_cast<std::size_t>(p)],m[b]);}};
+                    const auto rigid_inverse=[](const Mat4& m){Mat4 r{};for(unsigned a=0;a<3;++a)for(unsigned k=0;k<3;++k)r[a*4+k]=m[k*4+a];
+                        for(unsigned k=0;k<3;++k)r[12+k]=-(m[12]*r[k]+m[13]*r[4+k]+m[14]*r[8+k]);r[15]=1.f;return r;};
+                    std::vector<Mat4> locals=render_locals,globals=render_locals;compose(globals);
+                    const Mat4 w2a=mat_of(roots.world_to_animation),a2w=mat_of(roots.animation_to_world);
+                    for(unsigned i=0;i<24;++i)globals[render_part_bone[i]]=multiply(w2a,multiply(part_world[i],render_inverse_physics[i]));
+                    for(int i=23;i>=0;--i){const auto bone=render_part_bone[static_cast<std::size_t>(i)];const int parent=render_parent_part[static_cast<std::size_t>(i)];
+                        locals[bone]=parent<0?globals[bone]:multiply(rigid_inverse(globals[render_part_bone[static_cast<std::size_t>(parent)]]),globals[bone]);}
+                    compose(locals);
+                    for(std::size_t j=0;j<joints.size();++j){const int b=render_joint_bone[j];
+                        joints[j]=b<0?live[character_part[j]]:multiply(a2w,multiply(locals[static_cast<std::size_t>(b)],render_bind_inverse[static_cast<std::size_t>(b)]));}
+                } else for(std::size_t j=0;j<joints.size();++j)joints[j]=live[character_part[j]];
                 viewer.set_character_joint_poses(std::move(joints));
             }
             if(lab.skater()&&(character_part.empty()||wire_volumes)){const auto actor_volumes=lab.skater()->volumes();for(unsigned i=1;i<26;++i){if(i>=24&&!wire_volumes)continue;const auto& current=lab.skater()->state.parts[i].body;const auto pose=viewer::host::interpolate_body(previous_actor[i],current,alpha,100+i);draw_volume(draw,actor_volumes[i],i<24?debug_colour::cyan:debug_colour::yellow,current,pose);}}

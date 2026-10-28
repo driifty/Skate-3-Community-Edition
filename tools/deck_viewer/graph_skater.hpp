@@ -72,7 +72,15 @@ using Pads = std::array<std::optional<PadState>, 4>; // nullopt = failed poll
 struct Paths {
     std::filesystem::path asset_root; // contains private/stock/data/{anim,state,joystick}
     std::filesystem::path db_big;     // owned game data big/db.big (Attribulator vault)
+    // AnimationProfile physics_mode (Processed2528 / packet 10928): 0 easy, 1 normal,
+    // 2 hardcore. The TU3 actor reset 82590028 requests 1 (normal).
+    std::size_t physics_mode = 1;
 };
+// The stock physics_mode collection keys, in the 82DB1B08 order.
+inline const char* physics_mode_key(std::size_t index) {
+    static const char* keys[5] = {"easy", "normal", "hardcore", "motorized", "test"};
+    return keys[index < 5 ? index : 1];
+}
 
 struct TickOutput {
     std::array<research::PoseWords, 24> parts{}; // mapped physical parts, animation space (S3POSE03 layout)
@@ -136,6 +144,9 @@ struct TickOutput {
     bool push_contact{};
     // REF truck targets for this tick's physics (SkateboardBody 7680/7684, radians).
     std::array<float, 2> truck_targets{};
+    // This tick's evaluated animation locals (SQTtoLocal 828CE348 per hierarchy bone,
+    // axes X, Y, Z then translation): the base of the render pose (render_pose.rs).
+    std::vector<std::array<std::array<float, 4>, 4>> pose_locals;
     bool doing_trick{};
 };
 
@@ -169,6 +180,15 @@ public:
     // The db.big collections loaded for the graphs (settings of the viewer's
     // physical-player owners).
     const anim::StockCollections& collections() const;
+    // Render pose inputs (render_pose.rs / skeleton_output 82DB95E8): the animation
+    // hierarchy's bone names and parents, its RIG_TPOSE rest globals (animation space),
+    // and per physical part the hierarchy bone and forward physics frame
+    // (ProcessData 82BD8BB4: part = bone global x physics frame).
+    const std::vector<std::string>& bone_names() const;
+    std::vector<std::int32_t> bone_parents() const;
+    std::vector<std::array<std::array<float, 4>, 4>> rest_globals() const;
+    std::array<std::size_t, 24> part_bones() const;
+    std::array<research::PoseWords, 24> part_physics_frames() const;
     // The skeleton root (animation_to_world of SkeletonRootFrames 82BE0318,
     // skeleton_root.hpp) completed by the previous physics tick. The next tick
     // reads its effective X/Z (GetEffectiveRoot 82BE3650: negated while the

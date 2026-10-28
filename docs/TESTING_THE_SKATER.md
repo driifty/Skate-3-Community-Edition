@@ -22,6 +22,14 @@ game.
 - **Air reckoning, skater root frame, prepared jump velocity.** Spins turn the
   skater in the air, the skater no longer rotates with the board during flips,
   and flips keep their speed.
+- **Game render pose (82DB95E8).** The skin is posed the way the game does it:
+  the evaluated animation for every bone, the 24 physical parts on their bones,
+  then the hierarchy recomposed. Neck, head and other bones without a physical
+  part now follow the animation instead of riding rigidly on the nearest part.
+- **Normal physics mode.** The viewer runs the mode TU3's reset requests
+  (Normal), so ollie height depends on how hard and how long you crouch and
+  flick (about 3.0 m/s for a quick flick, 3.9 m/s for a full crouch).
+  `--physics-mode easy|normal|hardcore` picks another mode.
 
 ## Setup (Windows x64)
 
@@ -80,12 +88,11 @@ forward them):
 ```
 
 `--host-steering` (old raw-stick steering), `--host-air-owner` (old air
-owner), `--skater-on-deck` (old skater placement).
+owner), `--skater-on-deck` (old skater placement), `--host-skinning` (old rigid
+skinning to the 24 physical parts), `--physics-mode easy|normal|hardcore`.
 
 ## Not in this build yet
 
 - Grinds, manuals, wipeouts and getting off the board.
-- The viewer runs the Easy physics mode (Easy ollie height does not depend on
-  flick strength; that is the game's data).
 - No parity check against real Xbox hardware or a running game: everything is
   checked against the game's code and the Rust reference.
