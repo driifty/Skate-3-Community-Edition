@@ -10,11 +10,15 @@
 # first point does not age it). The stock Revert state (B_FS_REVERT, RevertDir)
 # publishes Revert / RevertDir; CalcSuggestedState selects RevertGround 102
 # until the RevertDir attribute ends or the revert owner completes.
+# The gesture has to start before script tick ~283: the fakie roll after the 180
+# ends in Turning.Switch.NoPush (the board flips under the skater; 75 ticks after
+# the landing with the BoardGround contact flags, 100 before them), and Switch
+# has no Revert transition, so a gesture made there is ignored.
 # Run after --advance-ticks 60.
 0    hold A 90
 120  right 0 -1 30    # crouch (anticipation)
 150  flick Ollie
 160  left 1 0 16      # body spin in the air
-272  left 0.851 -0.531 12  # the gesture's first point (back-right), held
-284  lflick SlideFs180     # back-right -> back -> left, one tick per point, left held 8 ticks
+260  left 0.851 -0.531 12  # the gesture's first point (back-right), held
+272  lflick SlideFs180     # back-right -> back -> left, one tick per point, left held 8 ticks
 400  end
