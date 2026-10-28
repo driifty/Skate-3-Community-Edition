@@ -17,6 +17,7 @@
 #include "presentation_pose.hpp"
 #include "graph_skater.hpp"
 #include "trick_feed.hpp"
+#include "skate3/anim/pose_math.hpp"
 #include "script_input.hpp"
 #include "skeleton_root.hpp"
 #include "deck_wobble.hpp"
@@ -533,6 +534,8 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
         std::array<Mat4,24> render_inverse_physics{};
         std::array<int,24> render_parent_part{};
         std::vector<Mat4> render_locals;
+        std::vector<std::int32_t> cas_parents; // the CAC hierarchy's parents of bones 0..35
+        std::vector<Mat4> cas_locals; // scene_picker: local matrices of the retail CAS_STAND frame (rig bones; the rest pose elsewhere)
         bool render_pose_ready=false;
         const auto mat_of=[](const std::array<std::array<float,4>,4>& g){Mat4 m{};for(unsigned c=0;c<4;++c)for(unsigned r=0;r<3;++r)m[c*4+r]=g[c][r];m[15]=1.f;return m;};
 #if defined(SKATE3_HAS_SKATER_DRIVES)
@@ -563,6 +566,20 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
                 render_bind_inverse.resize(rest.size());
                 for(std::size_t b=0;b<rest.size();++b)render_bind_inverse[b]=inverse_affine(multiply(T,mat_of(rest[b])));
                 render_pose_ready=true;
+                if(scene_picker){ // Free Play picker: the retail CAS_STAND pose (tools/cas/bake_cas_pose.py): per-bone deltas over the bind pose, added with ACS AddSQT
+                    std::ifstream in("private/cas/cas_stand.sqt");
+                    std::vector<Mat4> locals(rest.size());std::vector<std::int32_t> parents;bool ok=static_cast<bool>(in);
+                    for(std::size_t b=0;b<locals.size();++b)locals[b]=mat_of(rest[b]);
+                    for(std::string line;ok&&std::getline(in,line);){
+                        if(line.empty())continue;std::istringstream fields(line);
+                        if(line.rfind("parents",0)==0){std::string word;fields>>word;for(std::int32_t p;fields>>p;)parents.push_back(p);continue;}
+                        std::size_t bone{};anim::Sqt delta,bind;
+                        fields>>bone>>delta.translation[0]>>delta.translation[1]>>delta.translation[2]>>delta.rotation[0]>>delta.rotation[1]>>delta.rotation[2]>>delta.rotation[3]>>delta.scale[0]>>delta.scale[1]>>delta.scale[2]
+                              >>bind.translation[0]>>bind.translation[1]>>bind.translation[2]>>bind.rotation[0]>>bind.rotation[1]>>bind.rotation[2]>>bind.rotation[3]>>bind.scale[0]>>bind.scale[1]>>bind.scale[2];
+                        if(fields&&bone<locals.size())locals[bone]=mat_of(anim::sqt_to_matrix(anim::add(delta,bind,true)));
+                    }
+                    if(ok&&parents.size()==36){cas_locals=std::move(locals);cas_parents=std::move(parents);std::cout<<"SCENE_POSE retail CAS_STAND pose loaded for "<<cas_locals.size()<<" bones\n";}
+                }
                 std::cout<<"RENDER_POSE game render pose (82DB95E8): "<<matched<<"/"<<names.size()<<" joints on hierarchy bones, RIG_TPOSE bind (rig parts within "<<worst<<")\n";
             } else std::cout<<"RENDER_POSE unavailable (rig parts differ from RIG_TPOSE by "<<worst<<", "<<matched<<" joints matched): rigid part skinning\n";
         }
@@ -3840,13 +3857,41 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
             const auto bodies=lab.bodies();
             for(std::size_t n=0;n<bodies.size();++n)snapshot.bodies.push_back(viewer::host::interpolate_body(previous_board[n],bodies[n],alpha,static_cast<std::uint32_t>(n+1),reset_since_snapshot));
 #if defined(SKATE3_HAS_SKATER_DRIVES)
-            if(scene_picker&&lab.skater()&&is_offboard(state)){
+            if(scene_picker&&lab.skater()&&(is_offboard(state)||!cas_locals.empty())){
                 // Free Play picker presentation (HOST): the retail capture shows the board upright beside the skater, nose in his left hand, tail on the floor.
                 // The whole board is moved rigidly (every part keeps its offset from the deck) to that pose; SKATE3_SCENE_BOARD="dx,dy,dz,qx,qy,qz,qw" tunes the deck offset
                 // from the hand and the deck orientation (xyzw).
                 static const int hand=[&]{const auto& prof=lab.skater()->profile();for(const char* n:{"RightHand","righthand","RIGHTHAND","Right_Hand"}){const int i=prof.bone_index(n);if(i>=0)return i;}return -1;}();
                 static const std::array<float,7> tune=[]{std::array<float,7> v{0.f,-0.40f,0.f,-0.70710678f,0.f,0.f,0.70710678f};char* e=nullptr;std::size_t len=0;
                     if(_dupenv_s(&e,&len,"SKATE3_SCENE_BOARD")==0&&e){sscanf_s(e,"%f,%f,%f,%f,%f,%f,%f",&v[0],&v[1],&v[2],&v[3],&v[4],&v[5],&v[6]);}std::free(e);return v;}();
+                if(!cas_locals.empty()&&render_parents.size()==cas_locals.size()){ // retail pose: the deck is the clip's SKATEBOARD_ROOT bone in animation space
+                    std::vector<Mat4> globals=cas_locals;
+                    for(std::size_t b=0;b<globals.size();++b){const auto par=b<cas_parents.size()?cas_parents[b]:render_parents[b];if(par<=0&&!(par==0&&b>1))continue;globals[b]=multiply(globals[static_cast<std::size_t>(par)],globals[b]);}
+                    const auto mat_of2=[](const std::array<std::array<float,4>,4>& g){Mat4 m{};for(unsigned c=0;c<4;++c)for(unsigned r=0;r<3;++r)m[c*4+r]=g[c][r];m[15]=1.f;return m;};
+                    // The clip's SKATEBOARD_ROOT track (bone 25, translation 0.72 -1.07 -0.05 in the hips frame) does not land at the hand with the bind+delta
+                    // reading used for the other bones (it sits 1.2 m in front of the hips), so the deck is placed from the pose's RIGHTHAND bone (12) instead:
+                    // upright, nose at the hand, tail on the floor (SKATE3_SCENE_BOARD tunes the offset / orientation).
+                    Mat4 scene_a2w=mat_of2(roots.animation_to_world);scene_a2w[13]-=0.09f;const Mat4 hand_world=multiply(scene_a2w,globals[12]);
+                    static const std::array<float,7> tune2=[]{std::array<float,7> v{0.f,-0.40f,0.f,-0.70710678f,0.f,0.f,0.70710678f};char* e=nullptr;std::size_t len=0;
+                        if(_dupenv_s(&e,&len,"SKATE3_SCENE_BOARD")==0&&e){sscanf_s(e,"%f,%f,%f,%f,%f,%f,%f",&v[0],&v[1],&v[2],&v[3],&v[4],&v[5],&v[6]);}std::free(e);return v;}();
+                    std::array<float,4> q{tune2[3],tune2[4],tune2[5],tune2[6]};
+                    const auto qmul=[](const std::array<float,4>& a,const std::array<float,4>& b)->std::array<float,4>{return {a[3]*b[0]+a[0]*b[3]+a[1]*b[2]-a[2]*b[1],a[3]*b[1]-a[0]*b[2]+a[1]*b[3]+a[2]*b[0],a[3]*b[2]+a[0]*b[1]-a[1]*b[0]+a[2]*b[3],a[3]*b[3]-a[0]*b[0]-a[1]*b[1]-a[2]*b[2]};};
+                    const auto qconj=[](const std::array<float,4>& a)->std::array<float,4>{return {-a[0],-a[1],-a[2],a[3]};};
+                    const auto qrot=[&](const std::array<float,4>& qq,const std::array<float,3>& v)->std::array<float,3>{const auto r=qmul(qmul(qq,{v[0],v[1],v[2],0.f}),qconj(qq));return {r[0],r[1],r[2]};};
+                    auto& deck=snapshot.bodies.at(deck_index);
+                    const std::array<float,4> q_old{deck.rotation[0],deck.rotation[1],deck.rotation[2],deck.rotation[3]};
+                    const std::array<float,3> p_old{deck.position[0],deck.position[1],deck.position[2]};
+                    const std::array<float,3> p_new{hand_world[12]+tune2[0],std::max(0.40f,hand_world[13]+tune2[1]),hand_world[14]+tune2[2]};
+                    {static int shown=0;if(shown++==300)std::cout<<"SCENE_BOARD deck_old "<<p_old[0]<<' '<<p_old[1]<<' '<<p_old[2]<<" new "<<p_new[0]<<' '<<p_new[1]<<' '<<p_new[2]<<" q "<<q[0]<<' '<<q[1]<<' '<<q[2]<<' '<<q[3]<<'\n';}
+                    const auto delta=qmul(q,qconj(q_old));
+                    for(std::size_t n=0;n<7&&n<snapshot.bodies.size();++n){
+                        auto& part=snapshot.bodies[n];
+                        const auto offset=qrot(delta,{part.position[0]-p_old[0],part.position[1]-p_old[1],part.position[2]-p_old[2]});
+                        for(int k=0;k<3;++k)part.position[k]=p_new[static_cast<std::size_t>(k)]+offset[static_cast<std::size_t>(k)];
+                        const auto rq=qmul(delta,{part.rotation[0],part.rotation[1],part.rotation[2],part.rotation[3]});
+                        for(int k=0;k<4;++k)part.rotation[k]=rq[static_cast<std::size_t>(k)];
+                    }
+                } else
                 if(hand>=0&&hand<24){
                     const auto hand_pose=viewer::host::interpolate_body(previous_actor[static_cast<unsigned>(hand)],lab.skater()->state.parts[static_cast<unsigned>(hand)].body,alpha,100u+static_cast<unsigned>(hand));
                     const auto qmul=[](const std::array<float,4>& a,const std::array<float,4>& b)->std::array<float,4>{return {a[3]*b[0]+a[0]*b[3]+a[1]*b[2]-a[2]*b[1],a[3]*b[1]-a[0]*b[2]+a[1]*b[3]+a[2]*b[0],a[3]*b[2]+a[0]*b[1]-a[1]*b[0]+a[2]*b[3],a[3]*b[3]-a[0]*b[0]-a[1]*b[1]-a[2]*b[2]};};
@@ -3883,6 +3928,13 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
                     for(unsigned c=0;c<3;++c){m[c*4]=basis[c].x;m[c*4+1]=basis[c].y;m[c*4+2]=basis[c].z;}m[12]=pose.position[0];m[13]=pose.position[1];m[14]=pose.position[2];m[15]=1.f;
                     if(!host_skinning)for(unsigned k=0;k<3;++k)m[12+k]+=std::lerp(previous_part_offset[i][k],part_offset[i][k],alpha); // 82BEC2C0
                     part_world[i]=m;live[i]=multiply(m,character_bind_inverse[i]);}
+                if(scene_picker&&!cas_locals.empty()&&cas_locals.size()==render_bind_inverse.size()){
+                    std::vector<Mat4> globals=cas_locals;
+                    for(std::size_t b=0;b<globals.size();++b){const auto p=b<cas_parents.size()?cas_parents[b]:render_parents[b];if(p<=0&&!(p==0&&b>1))continue;globals[b]=multiply(globals[static_cast<std::size_t>(p)],globals[b]);}
+                    Mat4 a2w=mat_of(roots.animation_to_world);a2w[13]-=0.09f; // HOST: the physical skater stands on the board (wheels + deck); the retail presentation stands on the floor
+                    for(std::size_t j=0;j<joints.size();++j){const int b=render_joint_bone[j];
+                        joints[j]=b<0?live[character_part[j]]:multiply(a2w,multiply(globals[static_cast<std::size_t>(b)],render_bind_inverse[static_cast<std::size_t>(b)]));}
+                } else
                 if(render_pose_ready&&render_locals.size()==render_bind_inverse.size()){
                     // Game render pose (render_pose.rs / 82DB95E8): animation globals, mapped bones
                     // from the physical volumes in animation space, mapped locals against the
@@ -3949,14 +4001,6 @@ int main(int argc,char** argv){
                 drop({"--mission-inspect","--menu-open","--mission-bundle"},true);
                 arguments[2]=arrival->map.string();
                 arguments.insert(arguments.begin()+3,"--scene-picker"); // flag first: trailing flags are read as valued options
-                { // pre-simulated scripted input: Y once the skater has settled = get off the board, so he stands holding it (the picker pose; see HANDOFF 'REQUIRED POSE')
-                    const std::filesystem::path hold="private/cas/hold_board.txt";
-                    if(!std::filesystem::exists(hold)){std::ofstream out(hold);out<<R"(# Free Play picker: get off the board (Y) once the skater has settled, he stands holding it.
-90   hold Y 6
-600  end
-)";}
-                    arguments.insert(arguments.begin()+3,{"--script-input",hold.string()});
-                }
                 arguments.insert(arguments.end(),{"--mission-bundle","private/none.s3mission","--menu-open","0"});
                 arrival.reset();continue;
             }
