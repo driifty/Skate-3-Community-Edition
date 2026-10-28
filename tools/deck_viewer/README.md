@@ -1095,7 +1095,8 @@ graphs:
   flags, hook linear disable, body / inertia access, the two hand drives in the
   shared solve, the per-part skater pair groups (SkaterAssembly part_enabled /
   part_group). `--host-offboard` keeps the old behaviour (500..503 unsupported,
-  the OffBoard observations reset); `--offboard-trace` prints the Biped, BipedAir,
+  the OffBoard observations reset); `--hippy-trace` (==== hippy ====) the per-tick deck /
+  root / COM / hips / feet heights and the `HIPPY_REF` 503 dump; `--offboard-trace` prints the Biped, BipedAir,
   LandingOnDeck and selector per tick.
 
 Verification: five CTests replay private Rust traces word for word
@@ -1108,7 +1109,12 @@ glue: board SetTransform, prepare_pose, hook targets, collision policy, line
 tests over University); 0 mismatches. Words where both sides are NaN with a
 different sign / payload (x86 NaN propagation order of the two compilers) are
 counted separately: 3,492 (controller), 178 (contacts), 9 (possession), 0 (air,
-integration); every non-NaN word is bit-exact.
+integration); every non-NaN word is bit-exact. `hippy_jump_vs_rust`
+(research/private/hippy-ref-stage, a cargo package on read-only skate-core: 20,004
+generated 82BDA0D0 jump passes through process_attributes::process, incl. the
+tick-185 HippyJumping / TrickHeight set, 80,016 words; the two dumped hippy
+entries, 34 words, and 88 503 updates, 3,168 words): 0 mismatches, and the
+viewer's dumped 503 position / root equal the replay at all 88 updates.
 
 Observed (`--advance-ticks 60`): `scripts/offboard_walk_remount.txt`: Y ->
 Dismount.Ground.UserDismount (100 -> 103 -> 500 at tick 74, the controller holds
@@ -1130,10 +1136,11 @@ over 0.85 s), BR_LAND_BIG_FWD_25_INTO_RUN_FWD -> 500; the standing jump the same
 Y in the running jump: Mount.Air.IntoBSGrabMount puts the board under the feet,
 501 -> 200 -> 201 -> 100 riding at 4.4 -> 5.2 m/s. `scripts/hippy_jump.txt`: A + X
 held 25 ticks then released: HippyJumpAntic / HippyJumping (2480 bit 12) ->
-LandingOnDeck 503 (tick 185, B_HIPPYJUMP_INTO, the hippy wobble), the rider rises
-0.58 m above the rolling board on the landing manager's trajectory and lands on it
-(OffBoard 315 near deck -> 2476 bit 16 -> 100 at 224, LandingOnBoard.Default); the
-second from the roll (345 -> 383). Runouts: IsRunout 82DB9188 (State78) is the
+LandingOnDeck 503 (tick 185, B_HIPPYJUMP_INTO, the hippy wobble; strength =
+TrickHeight 0.4615, launch 3.91 m/s), the rider rises 0.72 m above the rolling board
+on the landing manager's trajectory (COM apex 1.49 m above the deck) and lands on it
+(OffBoard 315 near deck -> 2476 bit 16 -> 100 at 229, LandingOnBoard.Default); the
+second from the roll (345 -> 389). See "Hippy takeoff" below. Runouts: IsRunout 82DB9188 (State78) is the
 wipeout owner's (one of reasons 2 / 10 / 24 with an upright animation, or
 Processed2484 bit 12 OB_Toggle in the grind category); the stock graph's runout
 then publishes OB_Traj / OB_Air and the selector takes the off-board states.
@@ -1155,6 +1162,37 @@ single-candidate (kind 1) entry launch has no landing contact (valid 0, 10 s
 remaining) and the body target sinks into the ground (squash, reason 18 ->
 WipeoutGround). The C++ matches the reference here word for word (the air
 harness's entry-launch sequences show the same misses); it is not a viewer change.
+
+Hippy takeoff (2026-10-28, `==== hippy ====`). Ported: the ProcessAnimAttributes
+82BDA0D0 suffix's HippyJumping strength (skate-core attribute_finalization.rs
+finish: with Processed2480 bit 12 from this tick's HippyJumping attribute,
+jump_strength = the last TrickHeight, after the JumpHeightOverride step;
+`research::process_jump_attributes`, called by graph_skater; HOST: off with
+`--host-offboard`, like the other HippyJumping consumers). The 503 Enter reads it as
+the hippy strength: desired height (1 - s) 1.35 + s 1.65 (82D79F00). The viewer
+used 0 (no `jump` attribute), so every hippy launched at the MINI height (3.55 m/s,
+COM apex 1.35 m) while the graph played the TrickHeight 0.46 (LOW) clips; now 3.91
+m/s, 1.49 m, 503 lasts 5 ticks longer (both jumps). Reported "the feet come off the
+board before you actually go up": the reference does the same. Skeleton 82BE0858
+places the animation root so the animated record COM sits on the manager's
+trajectory, which InitTraj starts at the physical COM (Processed592) with the full
+launch velocity, so the body rises 5.8 (old) / 6.4 cm on the first tick; Enter's
+clear_ik turns the feet off until time_to_land < 0.2; the graph's Into state
+creates HippyJumping at its first tick and blends B_HIPPYJUMP_INTO in over 0.1 s
+(speed 1.1) from the crouched anticipation pose: the COM-to-foot distance grows
+only 0.7 / 0.5 / 1.0 / 1.8 / 3.1 cm in the first five ticks. The physical skater follows its targets
+(hips / feet within 0.1 mm). Per tick (`--hippy-trace`, heights above the deck,
+the physical foot parts 15 / 19 and hips): tick 185 (last 100) feet 0.044 / 0.043,
+hips 0.636; 503 ticks 186 / 187 / 188 / 190 / 193: feet 0.101 / 0.157 / 0.206 / 0.266 /
+0.330, hips 0.701 / 0.761 / 0.817 / 0.918 / 1.054 (with strength 0: feet 0.095 /
+0.145 / 0.187 / 0.235 / 0.282). research/private/hippy-ref-stage replays the dumped
+takeoffs (`HIPPY_REF` lines) through the read-only skate-core State::enter, the
+trajectory and update_root: the same numbers, and the viewer's dumped position /
+root equal the reference's at every 503 tick (88 of 88; 77 of 77 with strength 0).
+None of the HOST items below runs at the takeoff: 82BDCC28 only while descending,
+the 82BD9028 landing adjustment only on landings into ground / grind, the
+AirDismounting revert not in this graph path, and the bone-0 reset reaches only the
+disabled foot IK. `--hippy-trace` prints the heights per tick and the dump.
 
 HOST / not run: grab objects (none registered); the board steering helper
 82C040F0(0) of BipedAir (the graph skater's non-ground truck update, as in 500);

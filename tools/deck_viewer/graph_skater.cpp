@@ -1488,14 +1488,10 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     }
     // ProcessAnimAttributes 82BDA0D0 jump subset: JumpHeightOverride refreshes
     // the cache during the scan; the suffix clears it without TrickHeight.
-    const auto override_name = encode_name("JumpHeightOverride");
-    for (const auto& a : skater.attributes.entries())
-        if (a.name == override_name) I.height_override = std::bit_cast<float>(a.payload[0].value_or(0u));
-    out.jump = research::finalize_jump(attributes, I.height_override, I.jump_settings.allow_height_override, I.jump_settings);
-    const auto trick_name = encode_name("TrickHeight");
-    const bool has_trick_height = std::any_of(skater.attributes.entries().begin(), skater.attributes.entries().end(),
-                                              [&](const auto& a) { return a.name == trick_name; });
-    if (!(has_trick_height && I.jump_settings.allow_height_override)) I.height_override.reset();
+    // ==== hippy ==== and the suffix's HippyJumping strength (Processed2480 bit 12 of this tick's attributes ->
+    // the last TrickHeight; HOST: not applied with --host-offboard, as the other HippyJumping consumers) ====
+    const bool hippy_jumping = offboard.owner && (out.offboard.flags_2480 & 0x1000u) != 0u;
+    out.jump = research::process_jump_attributes(attributes, I.height_override, I.jump_settings, hippy_jumping);
     for (const auto& g : intents.gestures) {
         char text[96];
         std::snprintf(text, sizeof text, "%s stick%u strength %.2f", g.name.c_str(), g.stick, g.strength);

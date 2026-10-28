@@ -1022,11 +1022,9 @@ inline void post_air(Owner& o, Context& c, const rf::wipeout::Frame* frame, cons
 }
 
 // ============================================================ LandingOnDeck 503 (skate-game physics/landing_on_deck.rs)
-// enter 82D4D418: skeleton request 6, the landing state on the SAME manager, clear IK, the board effects
-// (disable animation, standard board, volumes). Returns the hippy wobble to trigger.
-inline std::optional<ob::landing_on_deck::Wobble> enter_landing(Owner& o, Context& c) {
+// The Processed / animated-skeleton view enter reads (also dumped by --hippy-trace, ==== hippy ====).
+inline ob::landing_on_deck::EnterSources landing_enter_sources(const Context& c) {
     const auto& p = c.p;
-    request_collision(o, c, 6);
     ob::landing_on_deck::EnterSources src;
     src.category_2516 = p.category_2516;
     src.flags_2468 = p.flags_2468;
@@ -1040,6 +1038,13 @@ inline std::optional<ob::landing_on_deck::Wobble> enter_landing(Owner& o, Contex
     src.up_544 = p.up_544;
     src.hips = rf::compose_affine(c.roots->animation_to_world, frame_of((*c.parts)[23]));
     src.animation_right_192 = p.effective_192[0];
+    return src;
+}
+// enter 82D4D418: skeleton request 6, the landing state on the SAME manager, clear IK, the board effects
+// (disable animation, standard board, volumes). Returns the hippy wobble to trigger.
+inline std::optional<ob::landing_on_deck::Wobble> enter_landing(Owner& o, Context& c) {
+    request_collision(o, c, 6);
+    const auto src = landing_enter_sources(c);
     const auto wobble = ob::landing_on_deck::enter(o.landing_runtime, o.landing.manager, c.foot_ik->state, src);
     LabBoard board{*c.lab};
     auto e = effects(o, c, board);

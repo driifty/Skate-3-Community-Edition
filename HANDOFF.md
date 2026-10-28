@@ -7,6 +7,35 @@ Checkpoint: origin/main is 1415864 (pushed 2026-10-28, friend bundle private/sha
 
 ## 1. Active task and user instructions
 
+2026-10-28 (Claude subagent, branch `hippy-fix` from d188dfc, worktree
+`../cpp-wt-hippy`, build `../hippy-build` (Release, build-vulkan-debug's options),
+not merged; junctions removed): the user reported that in the hippy jump "your
+feet come off the board before you actually go up". Measured with the new
+`--hippy-trace` (heights above the deck): the last 100 tick 185 has the feet at
+0.044 and the hips at 0.636; from the first 503 tick the whole crouched skater rises
+with the trajectory (feet 0.095 / 0.145 / 0.187 at ticks 186..188) while the legs
+extend only 0.5..3 cm per tick. The reference does the same: the 503 skeleton
+(82BE0858) puts the animated COM on InitTraj's ballistic trajectory, which starts
+at the physical COM with the full launch velocity; Enter's clear_ik keeps the feet
+off until time_to_land < 0.2; the graph's Into state raises HippyJumping at its
+first tick and blends B_HIPPYJUMP_INTO in over 0.1 s from the crouch. A new private
+harness research/private/hippy-ref-stage (copied to the main checkout) replays the
+viewer's dumped takeoffs through read-only skate-core: identical positions / roots
+at every 503 tick, so the takeoff itself was not changed. One real deviation on
+this path was found and ported: the ProcessAnimAttributes 82BDA0D0 suffix's
+HippyJumping strength (jump_strength = TrickHeight; the viewer launched every
+hippy at strength 0 = the MINI height). Now `research::process_jump_attributes`
+(src/ollie_graph.cpp, graph_skater; off with `--host-offboard`): strength 0.4615,
+launch 3.55 -> 3.91 m/s, COM apex 1.35 -> 1.49 m above the deck, hippy_jump.txt
+503 185 -> 229 (was 224) and 345 -> 389 (was 383). CTest `hippy_jump_vs_rust`
+(20,004 jump passes, 2 entries, 88 updates, 0 mismatches); root CTest 116/116 in
+`../hippy-build` Release; all 34 scripts 0 graph diagnostics and unchanged state
+sequences, only hippy_jump's log changes (`--host-offboard` identical). README
+"Off-board" paragraph "Hippy takeoff" has the per-tick numbers. If the real game
+keeps the feet down longer, the cause is outside the recovered path (none of the
+HOST items runs at the takeoff); a hardware / IDA check of 82BE0858's COM input
+and the Into blend would be the next step.
+
 2026-10-28 (Claude subagent, branch `retime-scripts` from 9b3612a, worktree
 `../cpp-wt-retime`, not merged; only `tools/deck_viewer/scripts/*.txt` and the
 README / HANDOFF text changed, its junctions are removed): the deck viewer test

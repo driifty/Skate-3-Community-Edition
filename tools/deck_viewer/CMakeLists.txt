@@ -261,3 +261,12 @@ target_link_libraries(skate3_offboard_integration_tests PRIVATE skate3_anim_host
 add_test(NAME offboard_integration_vs_rust COMMAND skate3_offboard_integration_tests "${_offboard_stage}/integration/trace.txt"
          "${_air_trajectory_university}")
 # ==== end offboard ====
+# ==== hippy ==== (README "Off-board", hippy takeoff): the ProcessAnimAttributes 82BDA0D0 jump pass with the
+# HippyJumping strength suffix, and the viewer's dumped LandingOnDeck 503 takeoffs (State::enter, the
+# manager trajectory, Skeleton 82BE0858) against research/private/hippy-ref-stage/trace.txt; skips
+# (exit 0) when the trace is absent.
+add_executable(skate3_hippy_jump_tests hippy_jump_vs_rust.cpp offboard_contacts.cpp air_trajectory.cpp)
+target_link_libraries(skate3_hippy_jump_tests PRIVATE skate3_anim_host skate3_core skate3_assets)
+get_filename_component(_hippy_trace "${CMAKE_CURRENT_SOURCE_DIR}/../../research/private/hippy-ref-stage/trace.txt" ABSOLUTE)
+add_test(NAME hippy_jump_vs_rust COMMAND skate3_hippy_jump_tests "${_hippy_trace}")
+# ==== end hippy ====
