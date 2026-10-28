@@ -7,6 +7,25 @@ Checkpoint: main at origin 571bc6f (Drifty's retail camera, pulled into the dirt
 
 ## 1. Active task and user instructions
 
+2026-10-28 (Claude subagent, branch `foot-ik` from 558a393, worktree
+`../cpp-wt-footik`, not merged): skeleton IK / foot IK ported. New
+`tools/deck_viewer/foot_ik.hpp` (skate-core animation/foot_ik: GeneralUpdate
+82BDCA38's six stages, two-bone 8296F8C0, PostWipeoutCheck IK 82BF0680 /
+82BF0C28 / 82BEDC10; skate-game physics/foot_ik.rs + foot_ik_queries.rs),
+wired in `main.cpp` (IK drive frames into `update_animation`, post-physics
+leg re-solve after `lab.tick`, toe line tests) and `graph_skater.*`
+(pose_globals, Processed2560 contact bone, contact-event 2468 / 2472 bits,
+DisableFeetTargetIK, REF support failure + toe positions). `--host-foot-ik`
+reproduces the previous binary's logs exactly. CTest `foot_ik_vs_rust`
+(private Rust trace research/private/foot-ik-ref-stage, 2,794,000 words, 0
+mismatches), `foot_ik_rust_tests`, `foot_ik_stock_settings`; root CTest 96/96 in
+`build-footik` Release. Scripts: state sequences unchanged, pops within
+0.005 m/s, ride_ollie_kickflip 2nd landing 2 ticks earlier, shuvit_push 2nd
+push ends 4.95 m/s (was 5.59: the push leg's ground contacts change). HOST and
+evidence: tools/deck_viewer/README.md "Skeleton IK (foot IK)". Merge note:
+main's later deck wobble (32a799b) should become the post-physics board when
+sampled, and render_pose.rs runs the skeleton correction before the IK pass.
+
 DONE, committed (Claude, user /goal): "all trick animations with graph
 smoothing and game parity". Plan/status/evidence: research/ANIMATION_GRAPH.md.
 New tree `animation/` (data, graph, playback, input, host; independent of

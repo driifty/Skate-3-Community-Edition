@@ -148,6 +148,24 @@ struct TickOutput {
     // axes X, Y, Z then translation): the base of the render pose (render_pose.rs).
     std::vector<std::array<std::array<float, 4>, 4>> pose_locals;
     bool doing_trick{};
+    // ---- foot IK inputs (foot_ik.hpp, skate-game physics/foot_ik.rs update) ----
+    // This tick's animation hierarchy globals (packet hierarchy): the IK's original
+    // joints and its reparented targets.
+    std::vector<std::array<std::array<float, 4>, 4>> pose_globals;
+    // ProcessedPhysIn2560 (contact_events.rs): hierarchy index of the last active
+    // kind-3 bone event's payload bone, -1 when the name is absent, 0 (the
+    // ProcessedPhysIn reset) without an event.
+    std::int32_t contact_bone_2560{};
+};
+
+// Foot IK observations the graphs read (skate-game animation_phase.rs), from the
+// IK owner of the completed physics tick: the IK's per-update support failure
+// (SkeletonIK3185 -> push/brake disable) and the Skeleton Fill 82BE1D98 toe
+// positions (physical toe parts 19 / 15 through the adjacent inverse part
+// frames) for the air leg extension.
+struct FootIkObservation {
+    bool support_failed_this_update{};
+    std::array<std::array<float, 4>, 2> toes{}; // {right toe, left toe}
 };
 
 class GraphSkater {
@@ -196,6 +214,9 @@ public:
     // fakie board axis and the off-board analog input; before the first root
     // they fall back to the effective deck (HOST).
     void set_skeleton_root(const std::array<std::array<float, 4>, 4>& animation_to_world);
+    // Foot IK observations for the next tick (nullopt, --host-foot-ik: the old
+    // HOST values, support false and the record's toe-part translations).
+    void set_foot_ik(std::optional<FootIkObservation> observation);
     // Scripted flick: the stock pattern's coordinates (controller Y, i.e. the
     // authored Y negated) from the loaded PAT file, nullopt when absent.
     std::optional<std::vector<std::array<float, 2>>> pattern(const std::string& file, const std::string& name) const;

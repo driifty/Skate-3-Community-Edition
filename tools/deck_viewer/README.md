@@ -349,6 +349,60 @@ the HOST impulse; keyboard Up/Down and `--test-push` remain HOST TEST inputs.
 Measured: one mongo push from rest reaches 4.8 m/s over its eight contact
 ticks; a second held push reaches 8.46 m/s (near the stock cap).
 
+### Skeleton IK (foot IK)
+
+`foot_ik.hpp` ports skate-core `animation/foot_ik` (TU3 GeneralUpdate 82BDCA38
+and its six stages: UpdateStatus 82BEDCF8, UpdateBlendValues 82BEEC00,
+CalculateExternalIKOffset 82BEE390, CalculateInitialPartTransforms 82BEDF08,
+BlendTransforms 82BEEEB8, foot contact 82BEFC80, UpdateDriveFrames 82BF0198 /
+SolveDrives 82BF0FA8 with Math::_TwoBoneIKSolve 8296F8C0) and PostWipeoutCheck's
+IK passes (feet 82BF0680 with CheckFootAgainstBoard 82BF0D70, hands 82BF0C28,
+external 82BEDC10, SolvePhysical 82BF1480), plus skate-game
+`physics/foot_ik.rs` (settings from physics_skeletonik / physics_animation /
+physicsdeck / animation in db.big, physical-ancestor parents 82BD3720, the
+reparented toe / hand targets 82BED688) and `foot_ik_queries.rs` (the toe line
+tests 82DB63C0, swept with the camera's fat-line query). Per tick
+(`main.cpp`, frame.rs order): the toe line tests start from the physical toes
+and are published before the solve (the next tick's Processed960 / 1008); the
+graph tick's mapped parts, hierarchy globals and contact bone (Processed2560)
+go through the IK with the skeleton root, Skeleton12496 (the actual deck on
+the ground, the blended animated board target in GroundAnimation / PhysicsAir,
+the effective KnownAir board) and the processed flags (2468 incl. the contact
+events' bits 23..30, 2472 hand grabs, 2480 DisableFeetTargetIK); the IK's drive
+frames replace the mapped parts in `update_animation`; after the solve and the
+record / COM publication the post-physics pass re-solves the physical legs so
+the feet sit on the deck (SetPartTransform 82BE2A38 on the live parts and the
+record). The graphs then read the IK's support failure (push / brake disable)
+and the Skeleton Fill toe positions. Ground / PhysicsAir / KnownAir Enter set
+SkeletonIK464.
+
+Evidence: CTest `foot_ik_vs_rust` replays the private Rust trace
+(`research/private/foot-ik-ref-stage`: 1,500 FootIkState updates over 60
+random skeleton / settings cases covering all four limb modes, contact hits /
+misses and support failures, 20,000 two-bone solves incl. extended / invalid
+paths, 20,000 interpolation / inverse cases) word for word: 2,794,000 words, 0
+mismatches. `foot_ik_rust_tests` ports skate-core `foot_ik/tests.rs` and the
+post_contact tangent test plus synthetic stage checks; `foot_ik_stock_settings`
+loads the stock settings (IK angles 20..165, FeetIKMaxBlendDelta 0.25,
+IKBoneOnDeckBBox 0.2 / 0.07 / 0.45, deck half width 0.12, half lengths 0.295 /
+0.425, PostIKMinYAxisVal 0.05, FeetRelativeHeightOnDeck 0.06). The
+post-physics pass has no Rust differential (it needs a SkeletonBody); it is a
+line-by-line port checked by the synthetic tests. Riding (trick_tour, 787
+ground ticks): the physical foot volumes sit 1.3-1.8 cm higher over the deck
+on average (the front foot no longer sinks through the deck edge).
+
+HOST: no board offset / landing adjustment owner (82BDD630: the record parts and
+targets are the unadjusted mapped ones); no wipeout owner (IsWipeout false, the
+wipeout feet height unused); no deck wobble record for the post-physics board
+(the deck part transform); Processed2484 / 2520 = 0; the ground runtime's
+flag_2722 support failure and the LandingOnDeck / biped / climbing / plant
+owners that disable or retarget limbs are not run (no external / local targets
+are ever set). `--host-foot-ik` (alias `--no-foot-ik`) keeps the old
+behaviour exactly (mapped parts drive the skater, no post-physics pass, HOST
+toes / push-brake support); `--foot-ik-trace` prints per-tick modes, blends,
+flags, contact offsets, post-physics writes, the skater's world contacts and
+deck-local foot positions.
+
 ### Observation table
 
 `animation_phase.rs` field -> what this viewer publishes. **REF** = the
@@ -388,7 +442,7 @@ family reads its publication and throws on an absent producer.
 | prelanding.air_437 / air_remaining_184 | REF | KnownAir: true / collision time - time in state (`known_air.hpp`, the trajectory selector's world query); PhysicsAir: false / 4.0 while its all-missed latch holds, else 0; ground: false / 0; `--host-air-owner`: ballistic (HOST) | KnownAir 437 / 184, PhysicsAir Fill 184 |
 | prelanding.animation_height_72 | REF | as landing.height | PhysOutAnimation 72 |
 | air_leg.com_velocity / com_position / system_up / animation_height | REF | Reckoning16 / Reckoning64 / reckoning up / as landing.height | Skeleton+16176/16144, Reckoning1152 |
-| air_leg.right_toe / left_toe | HOST | physical record parts 20 / 16 translations | foot IK toe transform of parts 19 / 15 (foot IK owner) |
+| air_leg.right_toe / left_toe | REF | Skeleton Fill 82BE1D98: physical toe parts 19 / 15 through the adjacent inverse part frames 20 / 16 (`foot_ik.hpp` physical_toe_positions); `--host-foot-ik`: record parts 20 / 16 translations (HOST) | foot IK owner |
 | air_leg.offboard_316 | HOST | false | OffBoard 316 (biped owner) |
 | air_leg.remaining_air_time | REF | Air 184 as above (`--host-air-owner`: ballistic, HOST) | Air 184 |
 | action.physical_conditions.requests_dismount | HOST | false | state flag 77 (player state owner) |
@@ -429,7 +483,7 @@ family reads its publication and throws on an absent producer.
 | conditions.time_since_last_input | HOST | 0 | Processed2748 (bit 2472.23 has no producer; the reference also publishes 0) |
 | conditions.mirrored / riding_fakie | REF | actor stance | 82BA4C30 / 82BA4C78 |
 | conditions.push_brake.ground_axis_y | HOST | wheel normal Y | Ground80 (BoardGround wheel normal / line queries) |
-| conditions.push_brake.skeleton_disables_push_brake | HOST | false | foot IK support failure (foot IK owner) |
+| conditions.push_brake.skeleton_disables_push_brake | REF | SkeletonIK3185 support failure of the completed tick's IK update (`foot_ik.hpp`); `--host-foot-ik`: false (HOST) | foot IK owner |
 | conditions.push_brake.maximum_ground_angle_degrees | REF | anim_motion/pushing disable_push_brake_at_slope | AnimationProfile |
 | riding_conditions.com_velocity / skate_up_y | REF | Reckoning16 / deck Y.y | Skeleton+16176, deck basis |
 | riding_conditions.skeleton_x / skeleton_z | REF | previous tick's skeleton root X / Z, GetEffectiveRoot 82BE3650 (skeleton_root.hpp) | PhysOutSkeleton 432/464 |
@@ -469,17 +523,18 @@ last grounded deck height under the body gravity word, is published only with
 truck target tilt in physics, which the lab does not run.
 
 Totals over the 180 individually published fields (including `dt` and the four
-AG intent-merge inputs; grouped rows above): **117 REF**, **63 HOST**, **0
+AG intent-merge inputs; grouped rows above): **120 REF**, **60 HOST**, **0
 absent** (before the feedback ports: 70 / 110 / 0; before the skeleton root
 port: 99 / 81; before the air reckoning port: 103 / 77; before the state
 selection / KnownAir integration: 106 / 74; `--host-air-owner` returns to
-106 / 74). The skeleton root
+109 / 71; before the skeleton IK port: 117 / 63, which `--host-foot-ik`
+restores). The skeleton root
 (SkeletonRootFrames 82BE0318, `skeleton_root.hpp`) now also places the physical
 skater (every part at animation_to_world x part, ground and air) and gives the
 animated air board target (82BDDA5C) for the hook; the reckoning frame it reads
 follows the air reckoning in the air (see Air reckoning). The remaining HOST
 fields by missing owner: off-board / biped and board possession 28; wipeout
-state and player-state flags 12; grinds 7; hand / foot plants 5; foot IK 3;
+state and player-state flags 12; grinds 7; hand / foot plants 5;
 BoardGround wheel normal 2; unidentified producers 2 (Processed2480 bit 12,
 Processed2748); air state 1 (Air 444); skeleton drive frame 0 (runout) 1;
 ground manual owner 1; interaction probe 1. (Air state and KnownAir 9 -> 1
