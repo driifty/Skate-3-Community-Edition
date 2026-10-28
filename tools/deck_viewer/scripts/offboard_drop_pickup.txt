@@ -1,0 +1,13 @@
+# Deck viewer scripted input (HOST automation, see script_input.hpp). Run after
+# --advance-ticks 60. Get off (Y; the SkateboardController holds the board), drop
+# it with the left trigger (OB_DropBoard -> OB_ReleaseBoard: LetGoOfSkateboard,
+# 448 = 2, the board left on the ground as a released physical body), run away
+# from it on foot (Run_Flat.NoBoard), retrieve it with the left trigger
+# (OB_RetrieveBoard: 448 = 4, the hook carries it back, then Hold), and get back
+# on from the stand (Y).
+0    hold Y 6
+100  trigger LT 255 10
+160  left 0 1 40
+240  trigger LT 255 10
+340  hold Y 6
+460  end

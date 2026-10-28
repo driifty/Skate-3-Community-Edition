@@ -1,0 +1,24 @@
+# Deck viewer scripted input (HOST automation, see script_input.hpp); run after
+# --advance-ticks 60 on University (README "Wall rides").
+# A wall ride on the curved retaining wall north-north-west of the spawn: a
+# short kick turn right (heading about 8 deg west of north, past the west side
+# of the round planter), two mongo pushes (6.15 m/s), then crouch and ollie about
+# 2 m before the wall, where it is 3.4 m high. The trajectory selector scores
+# the wall (Air 444, landing normal = the wall normal), KnownAir carries the
+# board onto it, PhysicsGround rides it on the BoardGround wheel normal with the
+# wall probe's floor record (82D93DF0: anti-gravity force), and the contact
+# response's auto jump (82D38800's animated branch) launches it off the wall
+# into KnownAir and a landing on the ground beside the wall.
+# Timed for the physical ground speed model (the BoardGround contact flags): the
+# kick turn turns about twice as far now (13 ticks gave ~16 deg instead of ~8
+# and missed the wall; 9 ticks give ~8 deg) and the board rolls 6.15 m/s instead
+# of 5.8, so the crouch and the pop come 23 ticks earlier. The window is narrow: moving crouch and pop 22..24 ticks earlier
+# rides the wall; 21 or fewer and 25 or more end in WipeoutGround 300.
+0    left 0 0 20      # settle
+20   left 1 0 9       # kick turn right
+33   left 0 0 40
+73   hold A 90        # mongo push
+200  hold A 60        # second push
+545  right 0 -1 30    # anticipation crouch
+575  flick Ollie      # pop toward the wall
+848  end

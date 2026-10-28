@@ -1,0 +1,14 @@
+# Deck viewer scripted input (HOST automation, see script_input.hpp); run after
+# --advance-ticks 60 on University (README "Off-board").
+# Push toward the round planter, ollie onto its ledge (KnownAir 201 -> 50-50 401,
+# as grind_ledge.txt), then Y on the ledge: OB_Toggle in the grind category is
+# IsRunout (82DB9188, Processed2484 bit 12 with category 400), the stock graph
+# runs out (Motion.Runout -> OB_Traj) and the selector takes BipedGround 500 with
+# the board let go (SkateboardController 448 = 2). Y again: the mount retrieves
+# the board and gets back on.
+0    hold A 90        # mongo push
+290  right 0 -1 30    # anticipation crouch
+320  flick Ollie      # pop toward the ledge
+385  hold Y 6         # runout off the ledge
+520  hold Y 6         # mount (retrieval)
+760  end

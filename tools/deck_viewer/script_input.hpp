@@ -12,7 +12,12 @@
 //                                   skater.pat, dwell 1 tick per point, end held 8 ticks),
 //                                   the same construction as the input module's
 //                                   reference corpus (make_scenarios.py trace/stick)
+//   TICK lflick NAME [FILE] [DWELL] [HOLD]
+//                                   the same on the left stick (default skaterls.pat, e.g. the
+//                                   SlideFs180 / SlideBs180 revert gestures)
 //   TICK end                        script length (default: last command's end)
+//   0 spawn X Y Z                   HOST test placement: the viewer's spawn / reset spot (the deck
+//                                   drops 1 m above it, facing +Z) instead of the map spawn
 // Buttons OR together; the last stick/trigger write for a tick wins.
 #include <algorithm>
 #include <array>
@@ -80,10 +85,11 @@ public:
                     (command == "left" ? pad.left_x : pad.right_x) = linear(x);
                     (command == "left" ? pad.left_y : pad.right_y) = linear(y);
                 }
-            } else if (command == "flick") {
-                std::string name, file = "skater.pat";
+            } else if (command == "flick" || command == "lflick") { // ==== slide/revert: lflick = the left stick (default skaterls.pat) ====
+                const bool left = command == "lflick";
+                std::string name, file = left ? "skaterls.pat" : "skater.pat";
                 unsigned dwell = 1, hold = 8;
-                if (!(row >> name)) fail(path, number, "flick NAME [FILE] [DWELL] [HOLD]");
+                if (!(row >> name)) fail(path, number, command + " NAME [FILE] [DWELL] [HOLD]");
                 row >> file >> dwell >> hold;
                 const auto points = lookup(file, name);
                 if (!points || points->empty()) fail(path, number, "no pattern " + name + " in " + file);
@@ -91,13 +97,17 @@ public:
                 for (std::size_t i = 0; i < points->size(); ++i) {
                     const auto raw = stick((*points)[i][0], (*points)[i][1]);
                     for (unsigned k = 0; k < dwell + (i + 1 == points->size() ? hold : 0u); ++k, ++t) {
-                        script.at(t).right_x = raw[0];
-                        script.at(t).right_y = raw[1];
+                        (left ? script.at(t).left_x : script.at(t).right_x) = raw[0];
+                        (left ? script.at(t).left_y : script.at(t).right_y) = raw[1];
                     }
                 }
                 script.flicks_.emplace_back(tick, name);
             } else if (command == "end") {
                 end = tick;
+            } else if (command == "spawn") {
+                std::array<float, 3> v{};
+                if (tick != 0 || !(row >> v[0] >> v[1] >> v[2])) fail(path, number, "0 spawn X Y Z");
+                script.spawn_ = v;
             } else fail(path, number, "unknown command " + command);
         }
         if (end) script.ticks_.resize(static_cast<std::size_t>(*end));
@@ -106,6 +116,21 @@ public:
     std::uint64_t length() const { return ticks_.size(); }
     ScriptPad pad(std::uint64_t tick) const { return tick < ticks_.size() ? ticks_[tick] : ScriptPad{}; }
     const std::vector<std::pair<std::uint64_t, std::string>>& flicks() const { return flicks_; }
+    const std::optional<std::array<float, 3>>& spawn() const { return spawn_; }
+    // The spawn line alone, before the patterns are available (the viewer places the deck first).
+    static std::optional<std::array<float, 3>> read_spawn(const std::filesystem::path& path) {
+        std::ifstream in(path);
+        std::string line;
+        while (std::getline(in, line)) {
+            if (const auto hash = line.find('#'); hash != std::string::npos) line.resize(hash);
+            std::istringstream row(line);
+            std::uint64_t tick{};
+            std::string command;
+            std::array<float, 3> v{};
+            if (row >> tick >> command && command == "spawn" && row >> v[0] >> v[1] >> v[2]) return v;
+        }
+        return std::nullopt;
+    }
 
 private:
     static constexpr std::uint16_t DU = 0x1, DD = 0x2, DL = 0x4, DR = 0x8, START = 0x10, BACK = 0x20, LS = 0x40,
@@ -136,6 +161,7 @@ private:
     }
     std::vector<ScriptPad> ticks_;
     std::vector<std::pair<std::uint64_t, std::string>> flicks_;
+    std::optional<std::array<float, 3>> spawn_;
 };
 
 } // namespace skate3::viewer::host

@@ -1,6 +1,7 @@
 // C++ port of the Skate 3 normal-camera candidate (Rust: skate-core/src/camera/*, skate-game/src/camera/*). Collision queries,
 // avoidance, shake and drop prediction follow the candidate; see research/CAMERA.md for remaining native-parity gaps.
 #include "skate3/camera_rig.hpp"
+#include "skate3/camera_compass.hpp" // ==== camera ==== exact compass headings 6 / 7 / 8
 #include <algorithm>
 #include <bit>
 #include <cctype>
@@ -796,6 +797,7 @@ struct CameraRig::Impl {
         float headings[9]{}, movement_heading = 0, orbit_delta = 0; V velocity{}, damped_velocity{}, previous_position{}; bool previous_reset = true; float stopped_time = 0, deadzone_size = 0;
         float deadzone_position[2]{}, deadzone_velocity[2]{};
     } compass;
+    camera_native::Compass native_compass; // ==== camera ==== the orbit / follow / camera headings (camera_compass.hpp)
     // graph
     std::string active_state;
     CameraCollisionFn collision;
@@ -1349,13 +1351,16 @@ struct CameraRig::Impl {
         auto mat = [](const CameraSubject& c) { Mat m; m.c[0] = c.deck_x; m.c[1] = c.deck_y; m.c[2] = c.deck_z; m.c[3] = c.deck_position; return m; };
         const Mat physical = mat(in);
         Mat root; root.c[0] = in.deck_x; root.c[1] = in.deck_y; root.c[2] = in.deck_z; root.c[3] = in.board;
+        if (in.root_valid) { root.c[0] = in.root_x; root.c[1] = in.root_y; root.c[2] = in.root_z; } // ==== camera ==== the effective skeleton root
         s.reset = in.reset;
         s.skeleton_root = root;
-        s.transform = in.wiping_out ? root : previous_physical;
+        // 82DF80D8 (camera_native::subject_transform): the root while wiping out (State59) or off-board (State75).
+        s.transform = (in.wiping_out || in.use_skeleton_root) ? root : previous_physical;
         previous_physical = physical;
         V damped = in.damped_com;
         { const V delta = sub(damped, in.com); const float d = length(delta); const float maximum = 0.145f; if (d > maximum) damped = add(scale(delta, maximum / d), in.com); }
-        s.hips_position = in.hips; s.last_valid_ground_up = in.ground_normal; s.root_up = in.up;
+        // The air anchor's skeleton root up: the published root's Y (HOST without a root: the reckoning up).
+        s.hips_position = in.hips; s.last_valid_ground_up = in.ground_normal; s.root_up = in.root_valid ? in.root_y : in.up;
         s.clamp_height = in.clamp_height; s.floor_height = in.floor_height; s.gravity = in.gravity;
         s.pumping_acceleration = in.pumping_acceleration;
         s.in_ground_physics = in.in_ground_physics; s.grinding = false; s.trajectory_valid = in.trajectory_valid; s.wiping_out = in.wiping_out;
@@ -1429,6 +1434,20 @@ struct CameraRig::Impl {
                 c.headings[0] = wrap(std::fma(wrap(c.headings[4] - c.headings[0]), trajectory_fraction, c.headings[0]));
             }
             c.headings[3] = heading(s.transform.c[2]);
+            { // ==== camera ==== compass.rs update_orbit (82DF4100, heading 6), update_follow (7) and the camera heading (8),
+              // exact (camera_compass.hpp). Selected compass: the current shot's (5 before the first shot), the previous
+              // frame's camera position; no look stick (look 0) and no fixed-in-air subject (452 = 0) in the viewer.
+                namespace cn = camera_native;
+                const cn::V4 position{s.transform.c[3][0], s.transform.c[3][1], s.transform.c[3][2], 0.f};
+                const cn::V4 forward{s.transform.c[2][0], s.transform.c[2][1], s.transform.c[2][2], 0.f};
+                const cn::V4 camera{frame.position[0], frame.position[1], frame.position[2], 0.f};
+                const cn::V4 velocity{c.velocity[0], c.velocity[1], c.velocity[2], 0.f};
+                const std::uint32_t selected = current.def.name.empty() ? 5u : current.def.shot.compass_north;
+                cn::update_orbit(native_compass, dt, position, camera, 0.f, selected);
+                cn::update_follow(native_compass, position, camera, selected, s.air_flag_452, cn::V4{}, velocity);
+                native_compass.headings[8] = cn::camera_heading_8(position, forward, camera);
+                for (const int i : {6, 7, 8}) c.headings[i] = native_compass.headings[i];
+            }
             c.previous_reset = dt == 0.f;
             for (int i = 0; i < 9; ++i) s.compass[i] = c.headings[i];
         }
@@ -1443,6 +1462,27 @@ struct CameraRig::Impl {
         const bool on_ground = rig.height_mode == 0, grinding = rig.height_mode == 2, was_grinding = rig.previous_height_mode == 2;
         const bool reentry = (state.flags & 0x10) != 0;
         const float launch_incline = state.launch_incline * kRad;
+        // ==== camera ==== cameragraph_low.xml "OffBoard" (IsOffboard = off-board subject or running out), transcribed
+        // from the stock graph like the OnBoard states below. Its "WipeOut" sibling ahead of it is not transcribed here
+        // (the viewer publishes no WipingOut subject flag), so it falls through as before.
+        if (host.graph_branches && (s.off_board || host.running_out)) {
+            if (host.dropping_in) return {"OffBoard.DroppingIn", "drop_in", -1.f, .3f};
+            if (host.offboard_air || host.onboard_air) {
+                if (current.def.name == "low_ollie" || current.def.name == "offboard_low_air")
+                    return {"OffBoard.OffboardAir.offboard_low_air_From_Low_ollie", "offboard_low_air", .2f, .5f};
+                if (!reentry && state.apex_height_ratio < .67f && state.apex_height < 2.f && state.landing_height_delta > -.5f && launch_incline < 45.f &&
+                    state.landing_incline * kRad < 10.f)
+                    return {"OffBoard.OffboardAir.offboard_low_air", "offboard_low_air", .2f, .5f};
+                return {"OffBoard.OffboardAir.offboard_air_follow", "offboard_air", -1.f, .5f};
+            }
+            if (host.hippy_hurdle || (host.hippy_jump && current.def.name == "hippyhurdle")) return {"OffBoard.HippyHurdle", "hippyhurdle", 0.f, .5f};
+            if (host.hippy_jump) {
+                if (state.apex_height_ratio < .47f && state.apex_height < 1.f && state.landing_height_delta > -.5f) return {"OffBoard.HippyJump.Low", "hippyjump", 0.f, .5f};
+                return {"OffBoard.HippyJump.High", "hippyjump_high", .5f, .5f};
+            }
+            if (host.moving_object) return {"OffBoard.MovingObject", "moving_object", -1.f, -1.f};
+            return {"OffBoard.Default", "offboard_ground", 1.f, -1.f};
+        }
         if (air_time > 0.1f && !on_ground && !grinding) {
             if (state.landing_height_delta < -400000.f) return {"Air.PredictorBugFix", "low_ollie", -1.f, .3f};
             if (!was_grinding && air_time > 2.f) return {"Air.MegaParkAirBugFix", "bl_air", -1.f, .5f};
@@ -1450,6 +1490,12 @@ struct CameraRig::Impl {
             if (launch_incline > 60.f) return {"Air.Air_Up_High", "bl_air", -1.f, .5f};
             if (!reentry && state.apex_height_ratio < .47f && state.apex_height < 1.f && state.landing_height_delta > -.5f) return {"Air.LowOllie", "low_ollie", 1.f, .3f};
             return {"Air.DefaultAir", "bl_air", -1.f, .5f};
+        }
+        // ==== camera ==== OnBoard "HandPlant" (SkaterIsPerformingHandPlant: state 600), after "Air"; Frontside when
+        // FrontsideAngle < 0, else Backside.
+        if (host.graph_branches && host.handplant) {
+            if (state.frontside_angle < 0.f) return {"HandPlant.Frontside", "handplant_fs", -1.f, .5f};
+            return {"HandPlant.Backside", "handplant_bs", -1.f, .5f};
         }
         if (host.manual && launch_incline < 45.f) return {"Ground.Manual", "bl_manual", 2.f, -1.f};
         if (host.preparing_to_jump && launch_incline < 30.f) return {"Ground.OllieAnticipation", "bl_chase", -1.f, -1.f};

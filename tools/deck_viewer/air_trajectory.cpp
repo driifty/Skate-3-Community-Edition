@@ -695,6 +695,9 @@ QueryResult QueryResult::miss() {
     return r;
 }
 V4 QueryResult::suggested_normal() const { return valid() ? landing_normal : kUpVector; }
+void adjust_trajectory_82d609e0(Trajectory& trajectory, std::int32_t frame, const V4& adjustment, float maximum) {
+    adjust_trajectory(trajectory, frame, adjustment, maximum);
+}
 V4 Prediction::collision_position() const { return request.trajectory.position_at(result.contact_time); }
 V4 Prediction::collision_velocity() const {
     return request.trajectory.velocity_at(static_cast<float>(result.contact_frame) * kStep);
@@ -866,6 +869,18 @@ std::optional<float> TrajectoryWorld::thin_line_fraction(const V4& start, const 
         TriangleLineHit hit;
         if (triangle_segment(hit, origin, delta, points(triangles[index]), 0.f, 0.f) && (!nearest || hit.fraction < *nearest))
             nearest = hit.fraction;
+    }
+    return nearest;
+}
+std::optional<TrajectoryWorld::ThinLineHit> TrajectoryWorld::thin_line_hit(const V4& start, const V4& end) const {
+    const P3 origin = xyz(start);
+    const P3 delta{end[0] - origin[0], end[1] - origin[1], end[2] - origin[2]};
+    std::optional<ThinLineHit> nearest;
+    const auto& triangles = world_->asset().triangles;
+    for (const std::uint32_t index : candidates(start, end, 0.f)) {
+        TriangleLineHit hit;
+        if (triangle_segment(hit, origin, delta, points(triangles[index]), 0.f, 0.f) && (!nearest || hit.fraction < nearest->fraction))
+            nearest = ThinLineHit{hit.fraction, lanes(hit.normal), triangles[index].surface, lanes(hit.position)};
     }
     return nearest;
 }

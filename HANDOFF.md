@@ -139,9 +139,375 @@ ative-skies\<Name>.json`, `python -B tools/prepare_retail_sky.py <json> private/
 Upstream checkpoint merged from origin/main 467622b (kept verbatim; the section above is the local pause-menu/camera checkpoint):
 
 Updated by: Claude
-Checkpoint: main at origin 571bc6f (Drifty's retail camera, pulled into the dirty tree 2026-10-27); graph-driven trick animation, retail camera, game steering, state selection + KnownAir in the viewer (committed to main 2026-10-27 night with the board blend; root CTest 93/93). Later 2026-10-27: wheel-line distance 856 REF (82C07788 thin lines, TrajectoryWorld::thin_line_fraction; the spawn drop is now an air) and the KnownAir COM-following skeleton (82BDE7B8 root, 82BDE634 board target, 82C04270 velocity via new DeckLab::set_linear_velocity, 82BDE748): published time-to-land error 0.021 s (was 0.052). Fakie check: a 207 deg spin landing rolls fakie with the camera behind travel on 89/89 ticks until the graph switches to Switch. Board physics-to-animation blend (82C04368 capture / 82C041C0 apply) ported in tools/deck_viewer/board_animation.hpp and used for every animated-board hook target (CTest board_animation_vs_rust 520,000 words exact; private harness research/private/board-animation-ref-stage). Still HOST: grinds, wipeouts, off-board, plants (most of the remaining graph inputs). Friend/test setup: docs/TESTING_THE_SKATER.md; the private bundle now carries private/stock/data/{anim,state,joystick} and the camera files, and the viewer falls back to them (tested with --anim-assets pointing nowhere). animation/input/tests/data/synthetic.pat replaced with invented coordinates (it had copied stock skater.pat values).
+Checkpoint: origin/main is 91a9518 (pushed 2026-10-28). Since 1415864 it adds: wipeouts + Teleporting 702; wall rides + BoardGround wheel normal / Processed576 / wheel drag; power slide 101 / revert 102; boneless 602 / foot plant 601 / hand plant 600; the board Collision flags from BoardGround (turns on the PhysicsGround speed model 82C04F68); the off-board owner (500..503, board possession, hippy jump, runouts); hippy jump strength; surface types; respawn checkpoint history + camera subject off the board; the teleport pose reset on the post-reset graph pose; `--hidden` (never show the viewer window: use it for every scripted run, screenshot and --record); EASY physics mode as the default and as the graph's requested physics mode (the user's target mode: always Easy); the camera-relative left stick on foot (PlayerUI 82898D20; left / right had been mirrored). Root CTest 120/120; all 36 scripts run with 0 graph diagnostics, but 13 of them were timed for Normal and miss their showcase trick in Easy (boneless, carve_after_Ollie, carve_after_PopShuvit, grind_ledge, grind_rolloff, handplant, offboard_grind_runout, push_ollie_kickflip_tre180, ride_ollie_kickflip, surface_grass, wallride, wipeout_bad_landing, offboard_walk_remount's tail): re-time them for Easy. The friend bundle (private/sharing/skate3-build-inputs-1415864.zip) needs no new inputs but should be re-exported for 91a9518 when the user asks. Current mode: the user is going through bug reports one by one (bug 1 Easy default and bug 2 walking controls are fixed); do not start other work unasked. Stopped by the user: the hippy takeoff TU3 check (branch hippy-tu3, worktree cpp-wt-hippy2, junctions removed; the feet still leave the deck with the crouched body, matching the Rust reference) and the camera WipeOut / look-stick port (never started). Open parity items: the hippy takeoff, the camera's WipeOut branch and look stick, grab objects, getting knocked over, the README HOST lists. Every port worktree under `M:\Skate 3 Modding and saves\Native build\` (cpp-wt-*) has its junctions removed; the *-build dirs beside them can be deleted. Agent worktrees under skate 3 recomp/.claude/worktrees/agent-*/cpp contain directory junctions into private data: remove each junction with `cmd /c rmdir` before deleting a worktree (never a recursive delete).
 
 ### 1. (upstream, Drifty/Claude at origin 467622b) Active task and user instructions
+
+2026-10-28 (Claude subagent, branch `hippy-fix` from d188dfc, worktree
+`../cpp-wt-hippy`, build `../hippy-build` (Release, build-vulkan-debug's options),
+not merged; junctions removed): the user reported that in the hippy jump "your
+feet come off the board before you actually go up". Measured with the new
+`--hippy-trace` (heights above the deck): the last 100 tick 185 has the feet at
+0.044 and the hips at 0.636; from the first 503 tick the whole crouched skater rises
+with the trajectory (feet 0.095 / 0.145 / 0.187 at ticks 186..188) while the legs
+extend only 0.5..3 cm per tick. The reference does the same: the 503 skeleton
+(82BE0858) puts the animated COM on InitTraj's ballistic trajectory, which starts
+at the physical COM with the full launch velocity; Enter's clear_ik keeps the feet
+off until time_to_land < 0.2; the graph's Into state raises HippyJumping at its
+first tick and blends B_HIPPYJUMP_INTO in over 0.1 s from the crouch. A new private
+harness research/private/hippy-ref-stage (copied to the main checkout) replays the
+viewer's dumped takeoffs through read-only skate-core: identical positions / roots
+at every 503 tick, so the takeoff itself was not changed. One real deviation on
+this path was found and ported: the ProcessAnimAttributes 82BDA0D0 suffix's
+HippyJumping strength (jump_strength = TrickHeight; the viewer launched every
+hippy at strength 0 = the MINI height). Now `research::process_jump_attributes`
+(src/ollie_graph.cpp, graph_skater; off with `--host-offboard`): strength 0.4615,
+launch 3.55 -> 3.91 m/s, COM apex 1.35 -> 1.49 m above the deck, hippy_jump.txt
+503 185 -> 229 (was 224) and 345 -> 389 (was 383). CTest `hippy_jump_vs_rust`
+(20,004 jump passes, 2 entries, 88 updates, 0 mismatches); root CTest 116/116 in
+`../hippy-build` Release; all 34 scripts 0 graph diagnostics and unchanged state
+sequences, only hippy_jump's log changes (`--host-offboard` identical). README
+"Off-board" paragraph "Hippy takeoff" has the per-tick numbers. If the real game
+keeps the feet down longer, the cause is outside the recovered path (none of the
+HOST items runs at the takeoff); a hardware / IDA check of 82BE0858's COM input
+and the Into blend would be the next step.
+2026-10-28 (Claude subagent, branch `surfaces-port` from d188dfc, worktree
+`../cpp-wt-surfaces`, build `../surfaces-build`; not merged, junctions removed):
+TU3 SURFACE TYPES in the deck viewer, replacing the HOST "always smooth". New
+`tools/deck_viewer/surfaces.hpp`: the wheel surface vote 82C08818 -> Collision+16
+(FillPhysOut 82C02FE0) -> the next ProcessInput's state variant override
+(82DB4484..4514) and SurfacePhysics 82D86018 -> Processed2540 / 2544 / 2552, which
+select the ground profile (PhysicsGround / GroundAnimation / Revert / Slide settings
+and wheel material, Slide's power-slide surface); the special-surface writer
+82DB8120 (surface 6 -> State69 teleport, 9 / 12 -> State65 wipeout, water ->
+Collision 3481 / 28 -> Processed2488 bit 30 / 2924 for WipeoutGround's water path);
+the FilteredState stairs counter; LandingOnDeck's 2540. RECOVERED from the TU3
+listing (the Rust reference never writes its `surface_default_mode`, so it always
+selects smooth): Processed2540's input is PhysOut+24 (collision record) +16, see
+README "Surfaces". main.cpp / graph_skater.* / CMakeLists edits are in `==== surfaces
+====` blocks; `--host-surfaces` reproduces the previous logs on all 34 older scripts;
+`--surfaces-trace`. CTest `surfaces_vs_rust` (private research/private/surfaces-ref-stage,
+copied to the main checkout's research/private: 132,416 records, 1,076,520 words, 0
+mismatches), `surfaces_rust_tests`, `surfaces_stock_settings`; root CTest 118/118 in
+`../surfaces-build` Release. With surfaces the 34 older scripts keep their state
+sequences and 0 graph diagnostics (the planter rims north of the spawn are rough;
+only carve_after_PopShuvit's speeds move by <0.03 m/s); no re-timing. New scripts
+(HOST placements): `surface_water.txt` (drops onto the water channel: 100 -> 300 by
+State65, the water path, teleport, then 201 -> 300 by KnownAir's water probe) and
+`surface_grass.txt` (the veryslow lawn: one push peaks at 3.6 m/s and the board
+stops on the slope; smooth rolls to 9.7 m/s into the wall). Open: the respawn ground
+category (the parallel respawn port can use `surfaces::choose_surface`), GrindTrick
+202, audio.
+2026-10-28 (Claude subagent, branch `respawn-camera-port` from d188dfc, worktree
+`../cpp-wt-respawn`, build `../respawn-build` Release; not merged, its junctions are
+removed): the TU3 respawn checkpoint history and the camera subject off the board.
+New `tools/deck_viewer/respawn.hpp` (skate-core player/respawn.rs History; skate-game
+respawn.rs Scene / settings / heading, offboard/contact_queries.rs, input_teleport.rs
+horizontal_spawn) and `include/skate3/camera_compass.hpp` (compass headings 6 / 7 / 8
+exact, the subject transform selection, the effective skeleton root). main.cpp
+`==== respawn ====`: observe every tick, Teleporting 702's request takes
+History::automatic, the reply carries Processed1536 / 1600, the teleport places the
+deck at horizontal_spawn(checkpoint) and resets the physical skater to the animation
+pose; State77 (Processed2496 = 500) for an off-board checkpoint. `==== camera ====`:
+the TU3 camera subject in category 500 and in HandPlant 600, the Low graph's OffBoard
+branch and OnBoard HandPlant state in `camera_rig.cpp`. Flags `--host-respawn`,
+`--host-offboard-camera`. CTest `respawn_camera_vs_rust` (private harness
+research/private/respawn-camera-ref-stage, copied to the main checkout's
+research/private): 90,548 records, 2,433,682 words, 0 mismatches; root CTest 116/116
+in `../respawn-build` Release (serial; one parallel run had animation_pose_stock fail
+and pass on rerun). All 34 scripts: 0 graph diagnostics; 33 log identically up to
+SCRIPT_DONE with and without the two flags; the on-board camera trace is unchanged
+(trick_tour 1,260 / grind_ledge 700 frames identical). Cross-check: with the flags 33
+scripts also match the main checkout's build-vulkan-debug exe; hippy_jump differs from
+that exe (landings 229 / 389) but matches the README's d188dfc values (224 / 383), so
+that exe predates the final off-board merge (rebuild it). Result:
+`wipeout_bad_landing` now respawns at the bail spot on the stairs (surface 8 =
+off-board checkpoint), SpawnDismounts, and (OPEN, see README "Wipeouts") the Biped
+entry starts at ~13.8 m/s and wipes out again (ids ... 300 702 100 500 501 300); on
+foot the camera follows the skater (offboard_ground); the hand plant uses
+handplant_fs. Details, HOST lists and script results: README "Wipeouts", "Off-board"
+(Camera off the board), "Plants" (Hand plant camera).
+
+2026-10-28 (Claude subagent, branch `retime-scripts` from 9b3612a, worktree
+`../cpp-wt-retime`, not merged; only `tools/deck_viewer/scripts/*.txt` and the
+README / HANDOFF text changed, its junctions are removed): the deck viewer test
+scripts were re-timed after 87e34e4 (BoardGround contact flags, so the game's
+ground speed model runs). Checked against the main checkout's build-vulkan-debug
+viewer; `--host-board-contacts` shows the old behaviour. Ticks below: file ticks
+for the script edits, log (lab) ticks = file ticks + 60 for the results.
+Re-timed (selected ids new, was): `revert_after_180` first stick point 272 ->
+260 and `lflick` 284 -> 272 (the fakie roll goes Turning.Switch.NoPush at tick
+343, which has no Revert transition): 200 201 100 103 201 100 102 100 (was no
+102), Revert.Fs 334, 100 -> 102 at 337, 23 updates, 3.13 -> 1.85 m/s, -> 100 at
+360. `wallride` kick turn 13 -> 9 ticks (13 now turns ~16 deg, was ~8), crouch /
+pop 568 / 598 -> 545 / 575: 200 201 100 103 201 100 200 201 100 201 100 (was ...
+103 201 100 300: past the wall, a wipeout on the ground), PhysicsGround on the
+wall at 673, 12 contact ticks, wall jump 686, landing 703. `wipeout_bad_landing`
+turn 41 -> 37 ticks: 200 201 100 103 201 300 702 100 200 201 100 (was it rode
+away), WipeoutGround 441 from KnownAir (reason 0, regional force; the old header
+/ README said reason 6, which does not fire on this line), Teleporting 727,
+riding again. `grind_ledge` both crouches and ollies 11 ticks earlier (279 / 309
+/ 384 / 414): 200 201 100 103 201 401 403 701 200 201 100 (was 401 403 701 403
+701 200 103 200 201 100: the 5-0 ended at tick 472, before the ollie), 401 at
+421, 403 at 452, Takeoff.FromGrind 475, grind pop 479, landing 516. `footplant`
+6 ticks later (296 / 326 / 344 / 352): 200 201 100 103 201 601 201 100 (was ...
+601 201 401 701 200 100: the release landed back on the ledge as a 50-50).
+Rechecked and left alone (same state sequences or cleaner, 0 graph diagnostics,
+the header still holds): `pop_strength` (pops of strength 0.2 and 1, 200 201 100
+103 201 100 103 201 100; the old-flag run bounced on the ledge and grinded),
+`ride_ollie_kickflip` (ollie, kickflip, clean landings, no ledge grind),
+grind_rolloff, carve_after_Ollie / PopShuvit (both still end up in the planter
+grinds, as before), shuvit_push (the second push is interrupted by a Bumped
+against the planter at tick 388, then pushes on), trick_tour (nine tricks, one
+200 hop), boneless, handplant, powerslide, push_ollie_kickflip_tre180 (kickflip
+pop strength 0.89), carve, manual_roll, pivot_left, steer_left, spin180_*,
+air_*, kickflip_camera, fakie_roll. The windows are narrow (wallride 22..24
+ticks, wipeout turn 37 only of 34..38, grind_ledge 10..12, footplant 4..8), so a
+further physics change will drift them again; README "Wall rides", "Wipeouts",
+"Grinds", "Slides and reverts" carry the new ticks.
+
+2026-10-28 (Claude subagent, branch `wallride-port` from 2d6dd41, worktree
+`../cpp-wt-wallride`, not merged; its junctions are removed, build dir
+`../wallride-build` can be deleted after the merge): the TU3 WALL RIDE feed is
+ported into the deck viewer. New `tools/deck_viewer/wallride.hpp` (wall line
+82C01F10 + the sixth StartBoard query, contact response 82D93DF0, the wall-jump
+launch packet and Ground Exit restore, BoardToolkit filtered normal 82C013F0 ->
+Processed576 for the pop, board_reports collect, RidingOutputs = BoardGround
+82C07D20 with the wheel lines and the wheel angular drag 82C08634), wired in
+`main.cpp` / `graph_skater.*` (delimited `==== wallride ====`; also
+`TrajectoryWorld::ThinLineHit` gained `position`). An ollie at a wall: the
+selector scores it (Air 444), KnownAir lands the board on it, PhysicsGround rides
+it on the BoardGround wheel normal with the anti-gravity force, the auto jump
+(82D38800 animated branch, Ground316 -> FilteredState Air and PostInput's
+state-frame reset) launches KnownAir. The HOST wheel normal / overall normal
+stand-ins (Processed464, Ground80 for push_brake.ground_axis_y and
+riding_conditions.surface_up_y, Collision+32) and Processed576 = up are replaced;
+`--host-wallride` keeps the old behaviour (all 21 older scripts' logs equal the
+previous binary). CTest `wallride_vs_rust` (private research/private/wallride-ref-stage,
+copied to the main checkout's research/private: 145,001 records, 2,119,740 words,
+0 mismatches), `wallride_rust_tests`, `wallride_stock_settings`; root CTest
+106/106 in `../wallride-build` Release. New script `wallride.txt` (curved wall
+NNW of the spawn: 100->103->201->100->200->201, PhysicsGround on the wall at
+tick 694, 11 wall contact ticks, the wall jump at 707 -> 201 -> landing 724). With the feed 16 of 21 older scripts keep their sequences; five
+that cross the planter ledge or the stairs change (carve_after_Ollie,
+carve_after_PopShuvit, grind_ledge, pop_strength, wipeout_bad_landing; details
+and the measured causes in README "Wall rides"; the wipeout and grinds still
+happen). README 141 REF / 39 HOST.
+
+2026-10-28 (Claude subagent, branch `slide-revert-port` from 2d6dd41, worktree
+`../cpp-wt-slide`, build `../slide-build`; not merged, junctions removed):
+SlideGround 101 (power slide) and RevertGround 102 owners ported into the deck
+viewer. New `tools/deck_viewer/slide_revert.hpp` (revert_state.rs: Enter 82D43488,
+capture / correction 82D43800 / duration, revert pumping 82D435FC..36A0;
+slide_state: Enter 82D3A700 / Exit 82D3A828, angular correction 82D3AB14..AE4C,
+sliding force 82D925E0, the UpdateSkateboard 82D3A900 composition; stock settings
+from db.big), `graph_skater.*` (Slide / Revert / RevertDir attributes -> Processed
+2732 / 2744 / 2472 bit 21; phases slide / revert: ground reckoning, the Slide
+steering pair, no revert steering, revert pumping) and `main.cpp` (Enter / Update /
+Exit, State66 -> bit 21, State84, Ground wipeout Post; all in `==== slide/revert
+====` blocks; `--host-slide-revert`). `script_input.hpp` gains `lflick`. Collision
+3475 / 3472 (2468 bits 16 / 17) are REF from the wipeout owner's BoardGround only
+while the completed tick ran 102: the viewer's lab-narrowphase stand-in lists the
+unloaded deck contacts and ended every revert after one tick. OPEN FINDING (not
+changed): the same stand-in keeps the PhysicsGround speed model 82C04F68 off during
+ordinary riding (its 2468 & 0x62010000 gate); the global BoardGround flags change
+7 of 21 scripts' sequences and every speed (README "Slides and reverts"). CTest
+`slide_revert_vs_rust` (private research/private/slide-revert-ref-stage, copied to
+the main checkout's research/private: 101,001 records, 5,499,924 words, 0 mismatches),
+`slide_revert_rust_tests`, `slide_revert_stock_settings`; root CTest 106/106 in
+`../slide-build` Release (serial). Scripts: the 21 older ones log identically with
+and without the owner; new `powerslide.txt` (100 -> 101 -> 100, SL_FS_INTO / CYC /
+OUT, deck turns 127 deg, 3.48 -> 1.87 m/s) and `revert_after_180.txt` (SlideFs180
+after a 180, B_FS_REVERT, 100 -> 102 -> 100, 171 deg in 23 ticks). README 138 REF /
+42 HOST unchanged (selector inputs, not observation rows).
+2026-10-28 (Claude subagent, branch `plants-port` from 2d6dd41, worktree
+`../cpp-wt-plants`, build `../plants-build`; not merged): the TU3 plant states
+are ported into the deck viewer. New `tools/deck_viewer/plants.hpp` (Boneless
+602 82D4C900 / 82D4C9B8 / launch 82D4CB18; FootPlantManager 82D6FD60 /
+82D6F5F0 / 82D6F910 / 82D70070 / Start 82D704B0 / 82D70E40 / Fill 82D71040 and
+the KnownAir gate 82D36728; HandPlantManager 82D38430 / 82D37F38 / 82D63D40 /
+Launch 82D613B0 / 82D66318 / 82D625C0 / IK 82D633B0; update_plant_roots
+82BDEEB8; the ledge filter 82C1F310), wired in `main.cpp` / `graph_skater.*`
+(delimited `==== plants ====`: Enter / Update / Exit, the plant skeleton on the
+hook, the SkeletonCollision disable counts, Air 446 / 447 / 448, the committed
+and State74 bits, the graphs' Air 324 / 320 / 448 / 212 / 208, the plant
+attribute flags of every non-contact kind, FilteredState 600 / 601 -> Air, the
+handplant's plant reckoning 82D8E1C0) plus `DeckLab::hook_enable_linear_and_angular_soft`
+and a script `0 spawn X Y Z` / `--spawn` HOST test placement. `--host-plants`
+keeps the old behaviour, `--plants-trace` traces the queries. CTest
+`plants_vs_rust` (private research/private/plants-ref-stage, copied to the main
+checkout's research/private): 30,097 records, 3,201,254 words, 0 mismatches;
+root CTest 104/104 in `../plants-build`. New scripts boneless.txt (100 -> 103
+-> 602 -> 201 -> 100), footplant.txt (201 -> 601 on the round planter -> 201 ->
+100), handplant.txt (skatepark quarter pipe: 100 -> 600 -> 100); the other 21
+scripts keep their state sequences and 0 diagnostics (`--host-plants`
+comparison). README 143 REF / 37 HOST, section "Plants" (HOST list: the next
+state's driven collision request, the HOST wheel normal in the hand plant gate,
+the one-tick-late plant reckoning frame, special surfaces, scoring).
+2026-10-28 (Claude subagent, branch `offboard-port` from 2d6dd41, worktree
+`../cpp-wt-offboard`, build `../offboard-build`, not merged): the TU3 off-board
+owner in the deck viewer, milestones 1 and 2. Getting off (Y), standing,
+walking / running / sprinting on foot with the stock biped graph (Biped
+controller, cadence, contact toolkit, Ground geometry queries, Ground FeetIK,
+the Biped skeleton update and reckoning call), carrying, dropping (LT),
+throwing (RT), hiding past MaxDistance and retrieving (LT / the mount) the board
+(SkateboardController with its two hand drives in the shared solve), and
+getting back on (Mount.Ground -> 200 / 201 -> 100). New files
+`tools/deck_viewer/offboard_{types,controller,contacts,possession,air,owner}.hpp`,
+`offboard_contacts.cpp`, five CTests `offboard_*_vs_rust` (private harness
+`research/private/offboard-ref-stage`, a cargo workspace; 0 mismatches, NaN-payload
+pairs counted separately) and scripts `offboard_walk_remount`,
+`offboard_drop_pickup`, `offboard_throw_mount`; main.cpp / graph_skater.* /
+CMakeLists edits are in `==== offboard ====` blocks; DeckLab / SkaterAssembly
+gained volume flags, hook linear disable, hand drives and per-part pair groups.
+`--host-offboard` keeps the old behaviour; the 21 older scripts keep their logs.
+README "Off-board" (170 REF / 10 HOST). Milestone 3 (same branch): BipedAir 501
+(jumping on foot from the Ground launch through the one persistent AirSelector,
+consumed at the top of each fixed step; the air mount 501 -> 200), LandingOnDeck
+503 and the hippy jump from riding (A + X: 100 -> 503 -> 100 on the landing
+manager's trajectory), State63; scripts `offboard_jump`, `offboard_air_mount`,
+`hippy_jump`. An off-board Enter now restores the pre-ProcessInput roots before
+SetPhysicsState (no script changed). Reference behaviour: a 201 -> 501 kickout's
+Enter launch is clobbered by the same tick's requery (README "Off-board").
+Milestone 4: the runouts IsRunout leads to need no further owner code (the
+stock graph's runout publishes OB_Traj / OB_Air into 500 / 501); verified with
+`offboard_grind_runout` (Y on a ledge: 401 -> 500, board let go, remount).
+
+2026-10-28 (Claude subagent, branch `wipeout-port` from 1415864, worktree
+`../cpp-wt-wipeout`; fast-forwarded into main, the worktree's junctions are
+removed and `../wipeout-build` can be deleted): the TU3 wipeout owner is ported into the deck
+viewer. New `tools/deck_viewer/wipeout.hpp` (requests / IsWipeout / IsRunout,
+the Ground / GroundAnimation / Air / bad-landing / plant / grind Post / KnownAir
+upside-down checks, WipeoutGround 300 and its ragdoll drives, responses and
+recovery), `skeleton_feedback.hpp` (SkeletonCollision 82BD4A30 via the contact
+spy, pose errors, BoardGround 82C07D20) and `wipeout_owner.hpp` (stock settings,
+ragdoll collision modes 7..10 / SetUpNormal, Teleporting 702), wired in
+`main.cpp` and `graph_skater.*` (delimited `==== wipeout ====`); DeckLab /
+SkaterAssembly gained collision groups, material overrides and the solved
+contact rows. Bad landings, grind requests and collisions now reach
+WipeoutGround (stock MG WipeOut animations) and the recovery teleports through
+702 (MG Motion.Teleport) back onto the board; `--host-wipeout` keeps the old
+behaviour. CTest `wipeout_vs_rust` (private research/private/wipeout-ref-stage:
+10,606,944 words, 0 mismatches), `wipeout_rust_tests`, `wipeout_stock_settings`;
+root CTest 103/103 in `../wipeout-build`. New script `wipeout_bad_landing.txt`
+(stairs, reason 6 at 5.30 m/s); `push_ollie_kickflip_tre180` ended in a
+reason-3 wipeout with its old timing (its 360 flip landed on the planter's
+sloped edge, deck error 1.109 > 1.1 rad and rising), so the demo's kickflip and
+360 flip were moved 10 / 20 ticks earlier and land on the flat; every other
+script keeps its sequence. README: 138 REF / 42
+HOST, section "Wipeouts" (HOST list: checkpoint history, MoveBoard / Wipeout16,
+water, external / living-world impulses, LandingOnDeck, off-board runouts).
+2026-10-28 (Claude, user away: "continue with grinds also add to the agenda get
+manuals, pivots/skitching ... make pop height correct ... relook into the
+animations, they are really close but something feels off"):
+- Render pose: the viewer skins the character like TU3's physical pose worker
+  82DB95E8 (render_pose.rs / skeleton_output): evaluated animation for every
+  bone, the 24 solved parts on their mapped bones, mapped locals against the
+  nearest physical ancestor, hierarchy recomposed (detached root 0). All 35
+  skin joints map to hierarchy bones; bind = RIG_TPOSE through the rig-part
+  transform (rig parts match within 1.2e-7). --host-skinning keeps the old
+  rigid part skinning. Visible change: neck/head follow the animation.
+- Physics mode: Normal by default (TU3 reset 82590028 requests mode 1);
+  --physics-mode easy|normal|hardcore. Supersedes "the viewer runs Easy" below.
+- Pop height FIXED: 82D93618 measures current height as (COM - Processed480) .
+  Processed544; the viewer passed the deck centre and world up. Now the ground
+  history's previous ground position (PlayerInput1200) and Reckoning96, so a
+  full flat pop is ~3.4-3.5 m/s (was ~3.9), quick flick ~2.4 (was ~3.0), air
+  ~46 ticks. Surface speed 2656 is the ground-plane deck speed. HOST still:
+  Processed576 (BoardToolkit filtered normal192) = world up (only matters on
+  slopes); the --host-air-owner pop site keeps the old stand-ins.
+- Deck wobble (82BF2E48/2F18/2FB8, tools/deck_viewer/deck_wobble.hpp, CTest
+  deck_wobble_rust_tests): landing from an air category rolls/squishes the
+  drawn deck for MaxTime 1 s and tilts the trucks (DebugViewer::set_board_wobble).
+- Skeleton error correction (82BD83E0 / 82BEC2C0, correction.rs): the drawn
+  skater's parts 1..23 move by the deck prediction error (up to ~3 cm at
+  landings); render only.
+- Known issue (pre-existing, seen in scripts/pop_strength.txt second pop): a
+  full pop with the tail still down (boardZ.y 0.69) goes 201 -> 100 after 3
+  ticks, then re-pops 448 -> 451 and flies normally. Not chased yet.
+- Foot IK merged (branch foot-ik a227dff, tools/deck_viewer/foot_ik.hpp; see
+  the agent's paragraph below). Post-physics order now follows render_pose.rs:
+  correction into record parts 1..23, deck wobble into record part 0 (and the
+  IK board while it samples), then the IK passes; the drawn correction skips
+  parts the IK rewrote.
+  Merged scripts: trick_tour sequences/landing ticks unchanged, pops within
+  0.006 m/s. pop_strength's last landing now touches one wheel 4 ticks early
+  (482), bounces 5 ticks, lands 488 (was a clean 486): the IK-posed feet change
+  the deck attitude; the landing IK adjustment (landing_on_deck
+  calculate_accurate_ik_offset) is still HOST.
+2026-10-28 (Claude subagent, branch `foot-ik` from 558a393, worktree
+`../cpp-wt-footik`, not merged): skeleton IK / foot IK ported. New
+`tools/deck_viewer/foot_ik.hpp` (skate-core animation/foot_ik: GeneralUpdate
+82BDCA38's six stages, two-bone 8296F8C0, PostWipeoutCheck IK 82BF0680 /
+82BF0C28 / 82BEDC10; skate-game physics/foot_ik.rs + foot_ik_queries.rs),
+wired in `main.cpp` (IK drive frames into `update_animation`, post-physics
+leg re-solve after `lab.tick`, toe line tests) and `graph_skater.*`
+(pose_globals, Processed2560 contact bone, contact-event 2468 / 2472 bits,
+DisableFeetTargetIK, REF support failure + toe positions). `--host-foot-ik`
+reproduces the previous binary's logs exactly. CTest `foot_ik_vs_rust`
+(private Rust trace research/private/foot-ik-ref-stage, 2,794,000 words, 0
+mismatches), `foot_ik_rust_tests`, `foot_ik_stock_settings`; root CTest 96/96 in
+`build-footik` Release. Scripts: state sequences unchanged, pops within
+0.005 m/s, ride_ollie_kickflip 2nd landing 2 ticks earlier, shuvit_push 2nd
+push ends 4.95 m/s (was 5.59: the push leg's ground contacts change). HOST and
+evidence: tools/deck_viewer/README.md "Skeleton IK (foot IK)". Merge note:
+main's later deck wobble (32a799b) should become the post-physics board when
+sampled, and render_pose.rs runs the skeleton correction before the IK pass.
+2026-10-28 (Claude, branch ground-port, for the coordinator to merge): PhysicsGround
+ordinary riding ported into the deck viewer: manuals and kick turns / pivots now
+behave on the physics. New tools/deck_viewer/ground_riding.hpp (skate-core
+physics/manual CalcManualEffect 82C047F0 + manual entry 82D376F4 / 82D37960,
+heading torque 82D92CF8, SpeedWobble 82C0DBE8, foot forces 82D931E8, speed model
+82C04F68, slide friction 82D92970, pump force 82D933D0, straighten 82D92B60,
+anti-flip 82D94190, braking / linear drag / push 82D94AE0 / 82D94A20 / 82D948B8,
+propulsion, the 82D39338..82D39A18 corrections, PhysicsGroundState, FillPhysOut
+82D3A388, the UpdateSkateboard 82D38800 composition, Enter / Exit motion) and
+DeckLab ground services (force queue 82C03EF0 / 82C03718 with DeckForceYOffset,
+82C07000, 82C075B8, the 82D389DC ground torque, SetLinearDrag 82D9CD60, mass sum
+82C06F58, part velocities, truck bases, wheel material). main.cpp runs Ground
+Enter / Update / Exit and GroundAnimation's non-jump forces / Exit 82D33DB8 in
+game_owner_tick; the graph skater runs the steering prefix with the wobble and
+publishes the ground attributes (Spin, Brake, RawTurn, ManualBrake, NoInput,
+brake_contact ...) and Animation168 (manual_exit REF). The push is now the
+tag-3 force (no lab.add_velocity with the ground owner). CTest
+ground_riding_vs_rust (private research/private/ground-riding-ref-stage):
+281,000 cases, 14.6M words, 0 mismatches; root build Release 95/95. Scripts
+manual_roll.txt (TailManual, deck 16.9 deg on the back wheels) and
+pivot_left.txt (KickTurn Left / Right, +130 / -124 deg heading); pushes from
+rest 3.54 -> 4.84 m/s; the slow left carve now pivots. README: 118 REF / 62
+HOST, section "Ground riding, manuals and pivots" (HOST left: wheel normal,
+surface smooth, no wall-contact / skeleton-collision (2472 bit 17) / grind-edge
+producers, PredictFutureDeck displacement, contact-state tracking).
+2026-10-28 (Claude, branch grind-port, worktree under skate 3 recomp/.claude/
+worktrees/agent-ae5e6c181c9910d03/cpp, for the coordinator to merge): TU3 GRINDS
+in the deck viewer from the game's selection. New tools/deck_viewer modules
+(Rust reference read only): grind_world (static provider of the .skate rails +
+WMET: spline blob 82C1E568/82C1F098, loose octrees 82AD6830/82476158, query
+82C1EAD8; University 27,008 primitives), grind_core (skate-core grind_contact /
+grind_surface / trajectory grind / grind_forces leaves), grind_game (grind line
+batches 82C20728/82E0AAD0, the trajectory selector's real GrindEvaluator,
+GrindManager pre 82D8A828 / post 82D8AB08), grind_state (states 400..405 and
+Nonspecific 701: Enter/Update/Exit, contact + release bodies, pops, Fill
+82D40EA0, chromosome + 384 names, camera conditioner), grind_owner.hpp (frame
+order glue). Physics APIs added (unused paths unchanged): DeckLab
+add_deck_world_force (AddWorldForce 82C03F98), set_angular_drag,
+set_grind_materials, update_frequency, total_body_mass;
+SkaterAssembly::collision_disabled; DebugViewer::map_rails /
+map_grind_extensions. Graph skater: PhysicalPhase::grind runs UpdateGrindStates
+82D8E3E0; FilteredState grind, grind_physical / grind_conditions / grind_contact
+/ dropping_in published (README 124 REF / 56 HOST, was 117 / 63). CTest
+grind_vs_rust (private harness research/private/grind-ref-stage, in the branch
+worktree's research/private: copy it to the main checkout's research/private
+for the test to run there): 167,195 records, 19,323,664 words, 0 mismatches.
+scripts/grind_ledge.txt: 100->103->201->401->403->701->200->201->100 on the
+round planter north of the University spawn (Grinding.FS_50_50.Cycle /
+FS_5_O.Cycle, Ollie.Takeoff.FromGrind); grind_rolloff.txt 100->103->201->401->
+701->100; seven older scripts unchanged. Still HOST: KnownAir grind air assist,
+grind Post wipeout checks and all wipeout requests (reported only), collision
+response 82D944E8 in grinds, Nonspecific anti-flip, grind head tracking, grind
+trick 202. README "Grinds". Root CTest (fresh Release build in the external
+build dir Native build/grind-build: the nested worktree path is too long for
+MSBuild's tracker logs) 94/94 = the 93 base tests + grind_vs_rust.
 
 DONE, committed (Claude, user /goal): "all trick animations with graph
 smoothing and game parity". Plan/status/evidence: research/ANIMATION_GRAPH.md.

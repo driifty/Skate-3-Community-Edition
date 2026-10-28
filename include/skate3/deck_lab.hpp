@@ -31,6 +31,11 @@ struct DeckProfile {
     std::optional<BoardJumpData> jump;
 };
 DeckProfile read_deck_profile(const std::filesystem::path&);
+// AddWorldForce 82C03F98 arithmetic on one body's words (skate-core
+// point_force.rs accumulate_point_force, identity basis): force acceleration
+// 36..38, torque acceleration 40..42, cool-down 43; position 4..6 and the packed
+// world inverse inertia 28..34 are read. `inverse_mass_word` is the inertia word 4.
+void accumulate_world_force(BodyWords& body,std::uint32_t inverse_mass_word,Vec3 force,Vec3 point);
 // V1 profiles simulate a free deck; V2 profiles simulate all seven board bodies.
 // Host scheduling and conservative broadphase are diagnostic;
 // all contacts, compilation, iterations and integration use explicit candidates.
@@ -65,6 +70,43 @@ public:
     // XYZ linear velocity into every board body, leaving W and angular rates alone.
     void set_linear_velocity(Vec3 velocity);
     float timestep()const;
+    float update_frequency()const; // simulation frequency word (A4), the integrator's drag base
+    // force_queue.rs total_body_mass over the board bodies' inverse masses
+    // (BoardToolkit total mass, Processed2660).
+    float total_body_mass()const;
+    // AddWorldForce 82C03F98 (grind forces, skate-game grind/board.rs): the
+    // immediate deck accumulator, no queue/tag/force-point offset. The force
+    // acceleration (force x inverse mass) and the torque acceleration (world
+    // inverse inertia x (point - deck position) x force, native fused order)
+    // are added to body words 36..38 / 40..42 and the cool-down word 43 is
+    // cleared; the next tick() integrates and resets them.
+    void add_deck_world_force(Vec3 force,Vec3 point);
+    // Inertia angular drag word of one board body (already scaled by 822F860C):
+    // grind Enter/Exit deck drag (82D3F318 / 82D3F430) and wheel spin
+    // (82D3F710 / 82D3F7D0).
+    void set_angular_drag(std::size_t body,float drag);
+    float angular_drag(std::size_t body)const;
+    // Grind materials (82D89DC0 / 82C090C0, skate-game grind_materials.rs):
+    // while set, the wheel, truck and deck contact materials are the zero
+    // grind triplet; otherwise the profile's standard materials.
+    void set_grind_materials(bool grind){grind_materials_=grind;}
+    bool grind_materials()const{return grind_materials_;}
+    // ---- Wipeout (skate-game physics/wipeout_states lifecycle.rs, Enter 82D3B5E8 / Exit 82D3B990) ----
+    // Board collision group (BoardRuntime::set_collision_group): 4 riding, 7 while the
+    // wipeout owner has the board. The skater's group is SkaterAssembly::assembly_group;
+    // the native table (native_collision_groups_allow) gates board/skater pairs with both.
+    void set_collision_group(std::uint32_t group){board_group_=group;}
+    std::uint32_t collision_group()const{return board_group_;}
+    // Enter: wheel, truck and deck materials = physics_wipeout SkateboardFriction /
+    // SkateboardRestitution (all three parts); nullopt (Exit) restores the part materials.
+    void set_board_material_override(std::optional<ContactMaterialWords> material){board_material_override_=material;}
+    // The compiled contact rows after the last tick's iterations (64 words each, the
+    // solver's accumulated impulse in words 20..23), for the post-physics reports
+    // (contact_feedback board_reports.rs / skeleton_feedback.rs collect). Row words 31 / 43
+    // hold the reaction ids: board parts 0..6, hook 7, skater actor_base + part,
+    // targets target_base + i, the static world world_id.
+    struct SolvedContacts{std::vector<std::array<std::uint32_t,64>> rows;std::size_t actor_base{},target_base{},world_id{};};
+    const SolvedContacts& solved_contacts()const{return solved_;}
 
     // --- Hook drive (82C0D330) and ollie pop (82D93618/82C04168) ---
     // Present on full boards when the private hook/jump transcriptions exist.
@@ -80,6 +122,8 @@ public:
     void hook_enable_animation_soft();  // 82C04708
     void enter_air();                   // air enter: 82C05658 hook angular-only
     void enter_ground();                // ground enter: inline 82D375D0 disable
+    // ==== plants ==== Boneless Enter 82D4C900: animated, linear words (Globals12/912 HardDrive) then 82C0D5C0 angular soft.
+    void hook_enable_linear_and_angular_soft(const std::array<std::uint32_t,4>& linear);
     // 82D33E30 jump branch: 82D93618; if active, 82C04168 on all seven parts
     // and linear drag 0 (82D9CD60). Returns the JumpInfo words.
     GroundJumpWords launch_jump(const GroundJumpInputs&);
@@ -88,7 +132,76 @@ public:
     void restore_linear_drag();
     // Toolkit-cache settings and a physics_mode layout from an S3DECK03 profile.
     GroundJumpInputs jump_inputs(std::size_t mode_index)const;
+
+    // --- Ground riding services (skate-core physics/force_queue.rs, point_force.rs,
+    // deck_angular_correction.rs, riding/grounded/drag.rs; TU3 addresses below) ---
+    // One queued board force (append 82C03EF0). The tag is attribution only;
+    // every record acts on the deck at point_body (+ DeckForceYOffset in Y).
+    struct QueuedPointForce{std::uint32_t tag{};Vec3 force_world{},point_body{};};
+    static constexpr std::size_t force_capacity=21;
+    // Returns false (record dropped) when 21 records are already queued.
+    bool queue_force(const QueuedPointForce&);
+    // GeneralUpdate 82C02360: cleared once per frame before the states queue
+    // this tick's forces; tick() consumes the queue (82C03718) without clearing it.
+    void clear_forces(){force_count_=0;}
+    std::span<const QueuedPointForce> forces()const{return std::span(forces_).first(force_count_);}
+    // physicsdeck DeckForceYOffset (the consumer 82C037EC adds it to each point's Y).
+    void set_force_point_y_offset(float offset){force_point_y_offset_=offset;}
+    // 82C07000: angular displacement limited against the displacement the deck's
+    // angular velocity already supplies along that axis (ApplyAngularTarget).
+    void apply_angular_target(Vec3 displacement);
+    // 82C075B8: angular displacement -> deck torque accumulator through the
+    // inverse / world inverse-inertia pair and the fixed 1/60 step.
+    void apply_angular_displacement(Vec3 displacement);
+    // Ground board update 82D389DC..82D38C98: fixed local-Y torque on the deck.
+    void apply_ground_body_torque();
+    // Body::SetLinearDrag 82D9CD60 on all seven parts: drag x 822F860C (59.999996).
+    void set_linear_drag(float drag);
+    // Direct inertia drag word for every part (Ground Exit 82D37B20 writes 0.0).
+    void set_linear_drag_coefficient(float coefficient);
+    // SetStandard 82C03AF8 (Ground Enter): the deck's angular drag coefficient.
+    void set_deck_angular_drag(float coefficient);
+    // 82C06F58: alternating-pair sum of the seven body masses (BoardToolkit mass).
+    float total_mass()const;
+    // Board part linear velocity (velocity words of body `part`, W preserved).
+    Vec3 part_linear_velocity(std::size_t part)const;
+    void set_part_linear_velocity(std::size_t part,Vec3 velocity);
+    void set_deck_angular_velocity(Vec3 angular);
+    // Base truck drive-frame translations (SkateboardBody 7712+48 / 7776+48).
+    std::array<Vec3,2> truck_base_translations()const;
+    // Wheel contact material (Ground SetWheelMaterials: the selected surface's
+    // wheel friction; Exit restores the standard material of the profile).
+    void set_wheel_material(const ContactMaterialWords&);
+    ContactMaterialWords standard_wheel_material()const{return standard_wheel_material_;}
+
+    // ==== offboard (tools/deck_viewer/offboard_owner.hpp: the SkateboardController effects,
+    // skate-game physics/offboard/board_possession.rs, and its hand drives 82D74FD8) ====
+    // Live board volume flags (board_possession.rs VolumeFlags / LiveState::volume_enabled and
+    // publish_volumes): a disabled deck / truck / wheel volume (or deck child) takes no part in the
+    // world queries or the board / skater pairs. Default: every authored volume enabled.
+    void set_volume_flags(bool deck,bool trucks,bool wheels,const std::vector<bool>& deck_children);
+    // HookDriveState::disable_linear: the linear half (0,0,0,2); the angular half and animated flag survive.
+    void hook_disable_linear();
+    // Direct board body access for the possession effects (rates.linear_velocity, torque
+    // accumulator 40..42 / cool-down 43, angular velocity 12..14, packed world inverse inertia).
+    BodyWords& board_body(std::size_t index){if(index>=body_count_)throw std::out_of_range("Board body");return bodies_[index];}
+    // The board body's inertia words (BoardRuntime::set_transform / board_pose.rs set_part_transform
+    // reads the inverse tensor 0..2 and the inverse mass 4).
+    const InertiaWords& board_inertia(std::size_t index)const{if(index>=body_count_)throw std::out_of_range("Board body");return inertias_[index];}
+    // The hook target body (BoardRuntime::set_transform moves it with the board).
+    BodyWords& hook_body_words(){if(!hook_)throw std::logic_error("No hook drive on this lab");return hook_->body;}
+    // The two persistent possession hand drives (82D74FD8, AddDrive body A = skater part 3 / 7, body B
+    // = the deck): frames {child quaternion, translation, parent quaternion, translation} (normalized,
+    // 82763BC4) and the {linear, angular} {spring | max velocity, damping, strength, type} words. Built
+    // after the skater drives when (deck state | hand state) & 4.
+    struct HandDrive{std::array<std::uint32_t,16> frames{};std::array<std::uint32_t,8> dynamics{};unsigned skater_part{};};
+    void set_hand_drives(const std::array<std::optional<HandDrive>,2>& drives){hand_drives_=drives;}
+    // ==== end offboard ====
 private:
+    std::array<std::optional<HandDrive>,2> hand_drives_{}; // ==== offboard ====
+    bool volume_override_{},volume_deck_{true},volume_trucks_{true},volume_wheels_{true};std::vector<bool> volume_deck_children_; // ==== offboard ====
+    bool child_enabled(std::size_t child)const;       // ==== offboard ====
+    bool part_volume_enabled(std::size_t part)const;  // ==== offboard ====
 #if defined(SKATE3_HAS_SKATER_DRIVES)
     std::optional<SkaterAssembly> skater_;
 #endif
@@ -97,6 +210,10 @@ private:
     std::optional<HookState> hook_;
     std::array<std::uint32_t,7> saved_drag_{};
     bool drag_saved_{};
+    bool grind_materials_{};
+    std::uint32_t board_group_{4};
+    std::optional<ContactMaterialWords> board_material_override_;
+    SolvedContacts solved_;
     DeckProfile profile_;
     std::array<BodyWords,7> bodies_{};
     std::array<InertiaWords,7> inertias_{};
@@ -105,5 +222,19 @@ private:
     std::array<std::uint32_t,2> truck_targets_{};
     std::uint64_t ticks_{},contacts_{};
     std::vector<ContactDebug> last_contacts_;
+    std::array<QueuedPointForce,force_capacity> forces_{};
+    std::size_t force_count_{};
+    float force_point_y_offset_{};
+    ContactMaterialWords standard_wheel_material_{};
+    void apply_deck_forces();
 };
+// The body services behind the DeckLab APIs, on raw body words (exposed for the
+// Rust-reference test): 82C03718/82C037DC queue consumer (records in order,
+// inverse mass of the deck, the DeckForceYOffset), 82C07000, 82C075B8, the
+// 82D389DC ground torque and 82C06F58's mass sum.
+void apply_point_forces(BodyWords& deck,float inverse_mass,std::span<const DeckLab::QueuedPointForce> records,float y_offset);
+void apply_limited_displacement(BodyWords& body,Vec3 requested);
+void apply_angular_displacement(BodyWords& body,Vec3 displacement);
+void apply_ground_body_torque(BodyWords& body);
+float total_body_mass(std::span<const float> inverse_masses);
 }

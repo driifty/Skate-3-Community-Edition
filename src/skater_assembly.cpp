@@ -48,7 +48,9 @@ std::array<PoseWords,24> SkaterAssembly::mapped_bind_pose()const{
     const auto ops=reference_skater_spawn_candidate();const auto machine=listing::Machine{ops.vector};std::array<PoseWords,24> pose;
     for(unsigned i=0;i<24;++i)pose[i]=skater_frames::compose(machine,rig_.parts[i],physics_bone_frame(profile_.bones[i],ops));return pose;
 }
-bool SkaterAssembly::collision_enabled(unsigned part)const{if(part>=26)throw std::out_of_range("Skater collision part");return part>0&&part<24&&(profile_.skeleton[208/4]>>24)!=0;}
+bool SkaterAssembly::collision_enabled(unsigned part)const{if(part>=26)throw std::out_of_range("Skater collision part");
+    if(part_enabled)return (*part_enabled)[part]&&(profile_.skeleton[208/4]>>24)!=0&&!collision_disabled[part]; // ==== offboard: the Biped policy ====
+    return part>0&&part<24&&(profile_.skeleton[208/4]>>24)!=0&&!collision_disabled[part];}
 std::array<PoseWords,24> SkaterAssembly::bind_world_pose(const PoseWords& carrier)const{
     const auto ops=reference_skater_spawn_candidate();const listing::Machine m{ops.vector};std::array<PoseWords,24> frames;
     for(unsigned i=0;i<24;++i)frames[i]=part_frame(physics_bone_frame(profile_.bones[i],ops),rig_.parts[i],ops);
@@ -59,7 +61,7 @@ std::array<PoseWords,24> SkaterAssembly::animation_world_pose(const std::array<P
     const auto world=skater_frames::compose(m,carrier,skater_frames::inverse(m,mapped[0]));
     std::array<PoseWords,24> out;for(unsigned i=0;i<24;++i)out[i]=skater_frames::compose(m,world,mapped[i]);return out;
 }
-ContactMaterialWords SkaterAssembly::material(unsigned part)const{if(part>=26)throw std::out_of_range("Skater material part");if(part==0||part>=24)return {};return {profile_.skeleton[196/4],profile_.skeleton[196/4],profile_.skeleton[172/4]};}
+ContactMaterialWords SkaterAssembly::material(unsigned part)const{if(part>=26)throw std::out_of_range("Skater material part");if(material_override[part])return *material_override[part];if(part==0||part>=24)return {};return {profile_.skeleton[196/4],profile_.skeleton[196/4],profile_.skeleton[172/4]};}
 std::array<GpInstance,26> SkaterAssembly::volumes()const{
     using namespace vmx;std::array<GpInstance,26> out;const auto q=reference_query_candidate();
     for(unsigned i=0;i<26;++i){const auto& b=state.parts[i].body;const auto& d=definition.parts[i];auto& gp=out[i];

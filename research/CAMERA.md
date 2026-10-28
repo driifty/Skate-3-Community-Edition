@@ -39,8 +39,11 @@ angle trackers, roll about the view axis. FOV = atan(35/(2 lens))*114.59 deg, di
 Ported later: world collision (exact TU3 swept-sphere query, `camera_sweep.cpp`) and the drop predictor (see Verification).
 Ported later: wall avoidance (path evaluators, trail breadcrumbs; `pillar` scenario).
 Ported later: shake (`.shk` samples + landing impulse).
-Not ported: grind/manual/wipeout/offboard
-states, compass orbit/follow headings (2, 5, 6, 7), look stick.
+Not ported: grind/manual/wipeout
+states, look stick. (2026-10-28: the Low graph's OffBoard branch and its OnBoard HandPlant state are transcribed in
+`choose()`, fed by the deck viewer's TU3 subject off the board / in the hand plant; compass headings 6 (orbit), 7
+(follow) and 8 are computed exactly by `include/skate3/camera_compass.hpp`; headings 2 and 5 stay 0, as the reference
+never writes them. See tools/deck_viewer/README.md "Camera off the board" / "Hand plant camera".)
 
 ## Inferred / host-provided
 Host values (deck viewer): board-under-skater = deck, head/feet from the hips, damped COM = COM, flat-floor ballistic trajectory

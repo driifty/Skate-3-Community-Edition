@@ -476,8 +476,9 @@ struct PumpingState {
         return result;
     }
     // 82D8F228 Update (ground: literal timestep 0x3C888889).
-    void update(const PumpingSettings& s, const PumpingMode& mode, const PumpingSample& sample) {
-        const float timestep = bits(0x3C888889u);
+    void update(const PumpingSettings& s, const PumpingMode& mode, const PumpingSample& sample) { update(s, mode, sample, bits(0x3C888889u)); }
+    // controller.rs update with the caller's timestep (Revert 82D435FC..36A0 passes Processed2604).
+    void update(const PumpingSettings& s, const PumpingMode& mode, const PumpingSample& sample, float timestep) {
         pump_acceleration = 0.f;
         const float height = dot3(sample.normal, sample.com_to_deck_world);
         if (record_valid) {

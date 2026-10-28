@@ -86,6 +86,9 @@ See `research/SKATE2_REFERENCE.md` for the inspected source map and limitations.
   now poses the skinned skater with the stock ActionGraph/MotionGraph
   (tools/deck_viewer/graph_skater.cpp; observation table in its README) through
   the HOST deck-locked carrier. Native root/IK remains incomplete.
+  (2026-10-28: skeleton root and foot IK are now ported: skeleton_root.hpp,
+  foot_ik.hpp; the post-physics IK pass moves live skater parts, so physical
+  COM / pops shift by millimetres. `--host-foot-ik` is the comparison path.)
   VIEW_DECK keeps the existing board-only mode; H toggles physics volumes.
 - User wants the existing Low camera on by default, behind the board. Deck and
   skater viewer now opt into it, binding to deck7/free-deck1 rather than wheel2.

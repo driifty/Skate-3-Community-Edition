@@ -23,6 +23,26 @@ public:
     void update_animation(const std::array<PoseWords,24>&,bool partial,std::uint32_t collision_weight);
     std::array<GpInstance,26> volumes()const;
     bool collision_enabled(unsigned part)const;
+    // Per-part collision suppression requested by a physical state (grind
+    // Enter 82D91330 disables the four foot parts 19/15/20/16; Exit restores
+    // them). Default: none suppressed.
+    std::array<bool,26> collision_disabled{};
+    // Skeleton collision assembly group (SkeletonCollisionMode::set_group, collision_mode.rs):
+    // 5 normal (82BE70D8), 6 ragdoll (82BE6D60), 7 for the wipeout request 10 (selector
+    // 82D913C0 mode 9). Gates the world and board pairs in DeckLab with the native table.
+    std::uint32_t assembly_group{5};
+    // Per-part contact material while the ragdoll owns it (82BE6D60 FrictionRagdoll /
+    // FrictionRagdollHead, selector mode 8 constructor material 3076); nullopt = the
+    // normal FrictionNormal / RestitutionNormal (SetUpNormal 82BE7280).
+    std::array<std::optional<ContactMaterialWords>,26> material_override{};
+    // ==== offboard: the driven selector's Biped policy (collision_mode.rs select_biped, request 4 ->
+    // mode 3, 82D914B0 / 82BE5248): per-part Volume92 enable bits while that policy owns them (nullopt:
+    // the normal policy, parts 1..23) and the per-part Part92 groups the board / skater pair walker
+    // 8277A6C0 culls with (0: the assembly group, as set_group writes every part in the other modes).
+    std::optional<std::array<bool,26>> part_enabled;
+    std::array<std::uint32_t,26> part_group{};
+    std::uint32_t pair_group(unsigned part)const{return part_group.at(part)!=0?part_group[part]:assembly_group;}
+    // ==== end offboard ====
     ContactMaterialWords material(unsigned part)const;
     // HOST diagnostic carrier for a static rig. Does not implement animation/IK.
     // Caller supplies all four world targets, including physical COM capsules.

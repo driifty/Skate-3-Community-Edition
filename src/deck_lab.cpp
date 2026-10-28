@@ -38,10 +38,44 @@ DeckLab::DeckLab(DeckProfile p):profile_(std::move(p)){
 #if defined(SKATE3_HAS_HOOK_DRIVE)
         hook_=HookState{create_hook_drive(reference_joint_build_candidate()),{}};
 #endif
+        standard_wheel_material_=board_->parts[0].material;
     }
     reset({});
 }
 float DeckLab::timestep()const{return f(profile_.simulation[40]);}
+float DeckLab::update_frequency()const{return f(profile_.simulation[0xA4/4]);}
+float DeckLab::total_body_mass()const{
+    float even=0.f,odd=0.f;std::size_t i=0;
+    for(;i+1<body_count_;i+=2){even=1.f/f(inertias_[i][4])+even;odd=1.f/f(inertias_[i+1][4])+odd;}
+    const float paired=odd+even;
+    return paired+(i<body_count_?1.f/f(inertias_[i][4]):0.f);
+}
+void accumulate_world_force(BodyWords& body,std::uint32_t inverse_mass_word,Vec3 force,Vec3 point){
+    // skate-core point_force.rs accumulate_point_force with an identity basis
+    // (grind/board.rs apply_to_deck): scalar force adds, the identity basis
+    // product of the arm (multiply, then two fused adds), the native torque
+    // cross, the world inverse inertia unpacked from the packed full/split
+    // words 28/32 (rigid_body.rs unpack_world_inverse_inertia).
+    const float inverse_mass=f(inverse_mass_word);
+    body[36]=u(f(body[36])+force.x*inverse_mass);
+    body[37]=u(f(body[37])+force.y*inverse_mass);
+    body[38]=u(f(body[38])+force.z*inverse_mass);
+    const float raw[3]{point.x-f(body[4]),point.y-f(body[5]),point.z-f(body[6])};
+    constexpr float identity[3][3]{{1.f,0.f,0.f},{0.f,1.f,0.f},{0.f,0.f,1.f}};
+    float arm[3];
+    for(unsigned i=0;i<3;++i)arm[i]=std::fma(identity[2][i],raw[2],std::fma(identity[1][i],raw[1],identity[0][i]*raw[0]));
+    const float torque[3]{std::fma(-arm[2],force.y,arm[1]*force.z),std::fma(-arm[0],force.z,arm[2]*force.x),std::fma(-arm[1],force.x,arm[0]*force.y)};
+    const float full[3]{f(body[28]),f(body[29]),f(body[30])},split[3]{f(body[32]),f(body[33]),f(body[34])};
+    const float columns[3][3]{{full[0],full[1],full[2]},{full[1],split[1],split[2]},{full[2],split[2],split[0]}};
+    for(unsigned i=0;i<3;++i){
+        const float lane=std::fma(columns[2][i],torque[2],std::fma(columns[1][i],torque[1],columns[0][i]*torque[0]));
+        body[40+i]=u(f(body[40+i])+lane);
+    }
+    body[43]=0; // cool_down
+}
+void DeckLab::add_deck_world_force(Vec3 force,Vec3 point){accumulate_world_force(bodies_[deck_index_],inertias_[deck_index_][4],force,point);}
+void DeckLab::set_angular_drag(std::size_t index,float drag){if(index>=body_count_)throw std::out_of_range("Board body");inertias_[index][9]=u(drag);}
+float DeckLab::angular_drag(std::size_t index)const{if(index>=body_count_)throw std::out_of_range("Board body");return f(inertias_[index][9]);}
 #if defined(SKATE3_HAS_SKATER_DRIVES)
 void DeckLab::attach_skater(SkaterAssembly skater){
     if(!full_board()||!hook_)throw std::logic_error("Shared skater solve requires seven-body board and hook target");
@@ -66,6 +100,7 @@ void DeckLab::reset(Vec3 position,Vec3 velocity,Vec3 angular){
     if(skater_){PoseWords pose{one,0,0,0,0,one,0,0,0,0,one,0,u(position.x),u(position.y),u(position.z),0};skater_->reset(pose,profile_.simulation);}
 #endif
     truck_targets_={0,0};ticks_=contacts_=0;last_contacts_.clear();last_solve_={};
+    force_count_=0; // board reset 82C05F50 clears the force queue
 }
 void DeckLab::add_velocity(Vec3 d){
     for(std::size_t i=0;i<body_count_;++i){auto& body=bodies_[i];body[8]=u(f(body[8])+d.x);body[9]=u(f(body[9])+d.y);body[10]=u(f(body[10])+d.z);}
@@ -89,30 +124,51 @@ std::vector<GpInstance> transform_children(std::span<const DeckChildInput> child
     }return result;
 }
 }
+// ==== offboard: the live volume flags (board_possession.rs VolumeFlags) replace the authored deck-child and
+// truck enables once published (publish_volumes) and gate the deck aggregate and the wheels (volume_enabled). ====
+bool DeckLab::child_enabled(std::size_t child)const{
+    if(!volume_override_)return profile_.children[child].enabled;
+    return volume_deck_&&child<volume_deck_children_.size()&&volume_deck_children_[child];
+}
+bool DeckLab::part_volume_enabled(std::size_t part)const{
+    if(!volume_override_)return board_->parts[part].enabled;
+    return part>=4?volume_trucks_:board_->parts[part].enabled&&volume_wheels_;
+}
 std::vector<GpInstance> DeckLab::volumes()const{
     std::vector<GpInstance> result;
     for(std::size_t i=0;i<body_count_;++i){
-        if(i==deck_index_){auto children=transform_children(profile_.children,bodies_[i],profile_.normal_threshold);result.insert(result.end(),children.begin(),children.end());}
-        else{const DeckChildInput input{board_->parts[i].enabled,board_->parts[i].local_volume};auto children=transform_children(std::span(&input,1),bodies_[i],profile_.normal_threshold);result.insert(result.end(),children.begin(),children.end());}
+        if(i==deck_index_){std::vector<DeckChildInput> live(profile_.children);for(std::size_t c=0;c<live.size();++c)live[c].enabled=child_enabled(c);
+            auto children=transform_children(live,bodies_[i],profile_.normal_threshold);result.insert(result.end(),children.begin(),children.end());}
+        else{const DeckChildInput input{part_volume_enabled(i),board_->parts[i].local_volume};auto children=transform_children(std::span(&input,1),bodies_[i],profile_.normal_threshold);result.insert(result.end(),children.begin(),children.end());}
     }return result;
 }
 std::vector<std::size_t> DeckLab::volume_bodies()const{
     std::vector<std::size_t> bindings;
-    for(std::size_t i=0;i<body_count_;++i){if(i==deck_index_){for(const auto& c:profile_.children)if(c.enabled)bindings.push_back(i);}else if(board_->parts[i].enabled)bindings.push_back(i);}
+    for(std::size_t i=0;i<body_count_;++i){if(i==deck_index_){for(std::size_t c=0;c<profile_.children.size();++c)if(child_enabled(c))bindings.push_back(i);}else if(part_volume_enabled(i))bindings.push_back(i);}
     return bindings;
 }
+void DeckLab::set_volume_flags(bool deck,bool trucks,bool wheels,const std::vector<bool>& deck_children){
+    if(!full_board())throw std::logic_error("Board volume flags need a full board");
+    volume_override_=true;volume_deck_=deck;volume_trucks_=trucks;volume_wheels_=wheels;volume_deck_children_=deck_children;
+}
+void DeckLab::hook_disable_linear(){if(!hook_)throw std::logic_error("No hook drive on this lab");hook_->drive.dynamics[0]=0;hook_->drive.dynamics[1]=0;hook_->drive.dynamics[2]=0;hook_->drive.dynamics[3]=2;}
+
 void DeckLab::tick(const CollisionWorld& world){
+    apply_deck_forces(); // board_step.rs apply_deck_forces: before contact generation copies the accumulators
     const auto q=reference_query_candidate();const Ops o{q.feature};const auto gps=volumes();
     const auto bindings=volume_bodies();
     if(bindings.size()!=gps.size())throw std::logic_error("Volume/body binding mismatch");
     std::size_t volume_index=0;
     std::vector<WorldMovingVolume> moving;float inf=std::numeric_limits<float>::infinity();Vec3 low{inf,inf,inf},high{-inf,-inf,-inf};
-    for(const auto& gp:gps){WorldMovingVolume v;v.gp=gp;v.native_type=static_cast<std::uint32_t>(gp.type());v.group=4;v.eligible=1;v.body=bindings.at(volume_index++);v.material=v.body==deck_index_?profile_.material:board_->parts[v.body].material;v.padding=profile_.padding;
+    for(const auto& gp:gps){WorldMovingVolume v;v.gp=gp;v.native_type=static_cast<std::uint32_t>(gp.type());v.group=board_group_;v.eligible=1;v.body=bindings.at(volume_index++);v.material=v.body==deck_index_?profile_.material:board_->parts[v.body].material;v.padding=profile_.padding;
+        if(grind_materials_)v.material=ContactMaterialWords{0,0,0}; // 82C090C0 grind triplet: zero friction / restitution
+        if(board_material_override_)v.material=*board_material_override_; // wipeout Enter 82D3B5E8: SkateboardFriction / Restitution
         for(unsigned k=0;k<3;++k){V axis{};axis[k]=one;const auto bounds=project_gp(gp,axis,true,q);const auto margin=o.add(gp.fatness(),profile_.maximum_separation);
             v.query_box.minimum[k]=o.sub(bounds.min[0],margin);v.query_box.maximum[k]=o.add(bounds.max[0],margin);}
         const auto a=xyz(v.query_box.minimum),b=xyz(v.query_box.maximum);low={std::min(low.x,a.x),std::min(low.y,a.y),std::min(low.z,a.z)};high={std::max(high.x,b.x),std::max(high.y,b.y),std::max(high.z,b.z)};moving.push_back(v);
     }
-    std::vector<WorldTriangleInput> triangles;for(const auto index:world.query_bounds(low,high)){const auto& t=world.asset().triangles[index];triangles.push_back({triangle_gp_instance(build_world_gp_triangle(t,profile_.normal_threshold,q.feature),index),t.surface});}
+    // ==== offboard: every board volume may be disabled (possession hide / retrieval): no board world query ====
+    std::vector<WorldTriangleInput> triangles;if(!moving.empty())for(const auto index:world.query_bounds(low,high)){const auto& t=world.asset().triangles[index];triangles.push_back({triangle_gp_instance(build_world_gp_triangle(t,profile_.normal_threshold,q.feature),index),t.surface});}
     std::vector<ContactBodyInput> inputs;for(std::size_t i=0;i<body_count_;++i)inputs.push_back({bodies_[i],static_cast<std::uint32_t>(i)});
     const auto actor_base=body_count_+(hook_?1:0);
     std::size_t target_base=actor_base,world_index=actor_base;
@@ -145,7 +201,7 @@ void DeckLab::tick(const CollisionWorld& world){
         const auto actor_gps=skater_->volumes();
         auto actor_settings=settings;actor_settings.fixup.edge_cos_bend_normal_threshold=u(-1.f); //82BE5094
         TempContactBuffer actor_buffer;actor_buffer.capacity=std::numeric_limits<std::uint32_t>::max();actor_buffer.distance_squared_threshold=u(-1.f);actor_buffer.allow_flush=1;actor_buffer.deferred_reduction=1;
-        for(unsigned i=0;i<26;++i){if(!skater_->collision_enabled(i)||!native_collision_groups_allow(5,0))continue;
+        for(unsigned i=0;i<26;++i){if(!skater_->collision_enabled(i)||!native_collision_groups_allow(skater_->assembly_group,0))continue;
             WorldMovingVolume v;v.gp=actor_gps[i];v.body=actor_base+i;v.native_type=static_cast<std::uint32_t>(v.gp.type());v.eligible=1;v.group=0;v.padding=profile_.padding;v.material=skater_->material(i);
             for(unsigned k=0;k<3;++k){V axis{};axis[k]=one;const auto bounds=project_gp(v.gp,axis,true,q);const auto margin=o.add(v.gp.fatness(),profile_.maximum_separation);v.query_box.minimum[k]=o.sub(bounds.min[0],margin);v.query_box.maximum[k]=o.add(bounds.max[0],margin);}
             std::vector<WorldTriangleInput> actor_triangles;for(const auto index:world.query_bounds(xyz(v.query_box.minimum),xyz(v.query_box.maximum))){const auto& t=world.asset().triangles[index];actor_triangles.push_back({triangle_gp_instance(build_world_gp_triangle(t,profile_.normal_threshold,q.feature),index),t.surface});}
@@ -160,7 +216,10 @@ void DeckLab::tick(const CollisionWorld& world){
         };
         // Normal riding assembly groups4/5 exclude all own-board/skater pairs.
         // Keep the gate before narrowphase; posture/IK owns the deck relation.
-        if(native_collision_groups_allow(4,5))for(std::size_t a=0;a<gps.size();++a)for(unsigned b=0;b<26;++b)if(skater_->collision_enabled(b))pair(gps[a],actor_gps[b],bindings[a],actor_base+b,moving[a].material,skater_->material(b));
+        // The wipeout's board group 7 and ragdoll group 6 / 7 collide.
+        // ==== offboard: 8277A6C0 then culls each primitive pair with the skater part's Part92 group (equal to the
+        // assembly group outside the Biped policy) ====
+        if(native_collision_groups_allow(board_group_,skater_->assembly_group))for(std::size_t a=0;a<gps.size();++a)for(unsigned b=0;b<26;++b)if(skater_->collision_enabled(b)&&native_collision_groups_allow(board_group_,skater_->pair_group(b)))pair(gps[a],actor_gps[b],bindings[a],actor_base+b,moving[a].material,skater_->material(b));
         // Native publication is directed; do not coalesce symmetric pairs.
         for(unsigned a=0;a<26;++a)for(unsigned b=0;b<26;++b)if(a!=b&&!skater_->self_culling[a][b]&&skater_->collision_enabled(a)&&skater_->collision_enabled(b))pair(actor_gps[a],actor_gps[b],actor_base+a,actor_base+b,skater_->material(a),skater_->material(b));
     }
@@ -190,10 +249,19 @@ void DeckLab::tick(const CollisionWorld& world){
     if(skater_){
         auto actor_joints=build_skater_joint_rows(skater_->joints,skater_->state,actor_base,profile_.simulation,reference_joint_build_candidate());joints.insert(joints.end(),actor_joints.begin(),actor_joints.end());
         auto actor_drives=build_skater_drive_rows(skater_->drives,skater_->state,actor_base,target_base,profile_.simulation,reference_skater_spawn_candidate(),q.feature);drives.insert(drives.end(),actor_drives.rows.begin(),actor_drives.rows.end());
+#if defined(SKATE3_HAS_DRIVE_BUILDER)
+        // ==== offboard: the possession hand drives (82D74FD8; solve.rs appends them after the skeleton drives) ====
+        for(const auto& hand:hand_drives_){if(!hand)continue;auto& part=skater_->state.parts.at(hand->skater_part).body;
+            if(!((bodies_[deck_index_][35]|part[35])&4))continue;
+            DriveBuildInputs in;in.frames=hand->frames;in.parameters=hand->dynamics;in.body_a=part;in.body_b=bodies_[deck_index_];in.context=profile_.simulation;
+            drives.push_back({build_drive_row_candidate(in,reference_joint_build_candidate()),actor_base+hand->skater_part,deck_index_});}
+#endif
     }
 #endif
     std::vector<ReactionWords> reactions(world_index+1);last_solve_={constraints.size(),joints.size(),drives.size(),reactions.size()};
     for(unsigned j=0;j<profile_.iterations;++j){solve_contact_pass(constraints,reactions,reference_contact_candidate());solve_joint_pass(joints,reactions,reference_joint_candidate());solve_drive_pass(drives,reactions,reference_joint_candidate());}
+    solved_.rows.clear();for(const auto& c:constraints)solved_.rows.push_back(c.words);
+    solved_.actor_base=actor_base;solved_.target_base=target_base;solved_.world_id=world_index;
     for(std::size_t i=0;i<body_count_;++i){auto& body=bodies_[i];dynamic_update_candidate(body,reactions[i],profile_.simulation,inertias_[i],reference_body_candidate());
         for(unsigned j=0;j<44;++j)if(j!=7&&j!=19&&j!=23&&j!=27&&j!=31&&j!=35&&j!=43&&!std::isfinite(f(body[j])))throw std::runtime_error("Nonfinite board body state");}
 #if defined(SKATE3_HAS_SKATER_DRIVES)
@@ -214,6 +282,9 @@ void DeckLab::set_hook_target(const VectorWords& q,const BoardPose& pose){
 void DeckLab::hook_enable_animation_soft(){if(!hook_)throw std::logic_error("No hook drive on this lab");::skate3::research::hook_enable_animation_soft(hook_->drive,reference_joint_build_candidate());}
 void DeckLab::enter_air(){if(!hook_)throw std::logic_error("No hook drive on this lab");hook_enable_angular_only(hook_->drive,reference_joint_build_candidate());}
 void DeckLab::enter_ground(){if(!hook_)throw std::logic_error("No hook drive on this lab");hook_disable_animation(hook_->drive);}
+// ==== plants ==== Boneless Enter 82D4C900 (boneless.rs enter): the animated byte, the linear half, then 82C0D5C0.
+void DeckLab::hook_enable_linear_and_angular_soft(const std::array<std::uint32_t,4>& linear){if(!hook_)throw std::logic_error("No hook drive on this lab");
+    hook_->drive.animated=true;std::copy(linear.begin(),linear.end(),hook_->drive.dynamics.begin());hook_enable_angular_soft(hook_->drive,reference_joint_build_candidate());}
 GroundJumpInputs DeckLab::jump_inputs(std::size_t mode)const{
     if(!profile_.jump||mode>=5)throw std::invalid_argument("Jump inputs need an S3DECK03 profile and a mode index 0..4");
     GroundJumpInputs in;place_physics_jump(in.settings,profile_.jump->physics_jump);in.mode=profile_.jump->modes[mode];return in;
@@ -232,4 +303,147 @@ GroundJumpWords DeckLab::launch_jump(const GroundJumpInputs& in){
 #endif
 }
 void DeckLab::restore_linear_drag(){if(!drag_saved_)return;for(std::size_t i=0;i<body_count_;++i)inertias_[i][8]=saved_drag_[i];drag_saved_=false;}
+
+// ---- Ground riding services --------------------------------------------------
+// Ported from the Rust reference (read only): skate-core physics/force_queue.rs
+// (append 82C03EF0, consumer 82C03718), point_force.rs (82C037DC..82C03908),
+// deck_angular_correction.rs (82C07000, 82C075B8, 82D389DC), riding/grounded/
+// drag.rs (82D9CD60, literal 822F860C) and force_queue.rs total_body_mass
+// (82C06F58). Arithmetic: the reference host policy (vrefp / vrsqrtefp are the
+// exact IEEE reciprocal / reciprocal square root, std::fma exactly where the
+// reference uses mul_add). Body words: 12..14 angular velocity, 16..27 basis
+// columns, 28..30 / 32..34 the packed world inverse inertia (mIfull / mIsplt),
+// 36..38 force and 40..42 torque accumulators, 43 cool-down.
+namespace {
+struct G3{float x{},y{},z{};};
+using Basis=std::array<G3,3>; // columns
+G3 g3(Vec3 v){return {v.x,v.y,v.z};}
+G3 words3(const BodyWords& b,std::size_t n){return {f(b[n]),f(b[n+1]),f(b[n+2])};}
+Basis body_basis(const BodyWords& b){return {words3(b,16),words3(b,20),words3(b,24)};}
+// rigid_body.rs unpack_world_inverse_inertia.
+Basis world_inverse_inertia(const BodyWords& b){
+    const G3 full=words3(b,28),split=words3(b,32);
+    return {G3{full.x,full.y,full.z},G3{full.y,split.y,split.z},G3{full.z,split.z,split.x}};}
+float gdot(G3 a,G3 b){return a.x*b.x+a.y*b.y+a.z*b.z;} // native_arithmetic::dot3
+G3 gscale(G3 v,float s){return {v.x*s,v.y*s,v.z*s};}
+G3 gsub(G3 a,G3 b){return {a.x-b.x,a.y-b.y,a.z-b.z};}
+// Native multiply column 0, then fused column 1, then column 2.
+G3 gmul(const Basis& m,G3 v){
+    const auto lane=[&](int i){const auto c=[&](int k)->const G3&{return m[k];};
+        const auto at=[](const G3& g,int j){return j==0?g.x:j==1?g.y:g.z;};
+        return std::fma(at(c(2),i),v.z,std::fma(at(c(1),i),v.y,at(c(0),i)*v.x));};
+    return {lane(0),lane(1),lane(2)};}
+G3 gcross(G3 a,G3 b){return {std::fma(-a.z,b.y,a.y*b.z),std::fma(-a.x,b.z,a.z*b.x),std::fma(-a.y,b.x,a.x*b.y)};}
+// board_motion_output.rs inverse_length_squared (subnormal rescale kept).
+float rsqrt_refined(float squared,int refinements){
+    float rescale=1.f;
+    if(squared>0.f&&std::fpclassify(squared)==FP_SUBNORMAL){squared*=16777216.f;rescale=4096.f;}
+    float inverse=1.f/std::sqrt(squared);
+    for(int i=0;i<refinements;++i){const float correction=std::fma(-squared,inverse*inverse,1.f);inverse=std::fma(inverse*.5f,correction,inverse);}
+    return inverse*rescale;}
+float reciprocal_refined(float value){
+    const float estimate=1.f/value;
+    const float first=std::fma(estimate,std::fma(-estimate,value,1.f),estimate);
+    return std::fma(first,std::fma(-first,value,1.f),first);}
+constexpr std::uint32_t kStep=0x3C888889u;            // 1/60
+constexpr std::uint32_t kNormalMinimum=0x358637BDu;   // 82F826F8 -> 830BD350
+// deck_angular_correction.rs invert_symmetric.
+Basis invert_symmetric(const Basis& t){
+    const G3 first=gcross(t[1],t[2]),second=gcross(t[2],t[0]),third=gcross(t[0],t[1]);
+    const float inverse_det=reciprocal_refined(gdot(t[0],first));
+    return {G3{first.x*inverse_det,second.x*inverse_det,third.x*inverse_det},
+            G3{first.y*inverse_det,second.y*inverse_det,third.y*inverse_det},
+            G3{first.z*inverse_det,second.z*inverse_det,third.z*inverse_det}};}
+void add_torque(BodyWords& b,G3 acceleration){
+    b[40]=u(f(b[40])+acceleration.x);b[41]=u(f(b[41])+acceleration.y);b[42]=u(f(b[42])+acceleration.z);b[43]=0;}
+void angular_displacement(BodyWords& b,G3 displacement){
+    const Basis tensor=world_inverse_inertia(b);
+    const Basis inverse=invert_symmetric(tensor);
+    const float step=f(kStep);
+    const G3 target_rate=gscale(displacement,reciprocal_refined(step));
+    const G3 momentum=gmul(inverse,target_rate);
+    const G3 torque=gscale(momentum,reciprocal_refined(step));
+    const G3 acceleration=gmul(tensor,torque);
+    add_torque(b,acceleration);}
+// deck_angular_correction.rs ground_torque_scalar (fixed pow(10, -1) trees).
+float ground_torque_scalar(){
+    const float x=.25f,square=x*x,cube=x*square,fourth=square*square;
+    const std::uint32_t lw[8]={0x3fb8aa0e,0xbf389e52,0x3ef5162d,0xbeb1d204,0x3e77adbd,0xbe0cd4fb,0x3d5541c6,0xbc188b0b};
+    const auto L=[&](int i){return f(lw[i]);};
+    const float low=std::fma(cube,L(3),std::fma(square,L(2),std::fma(x,L(1),L(0))));
+    const float high=std::fma(cube,L(7),std::fma(square,L(6),std::fma(x,L(5),L(4))));
+    const float exponent=std::fma(-x,std::fma(fourth,high,low),-3.f);
+    const float integral=std::floor(exponent),fraction=exponent-integral;
+    const float s2=fraction*fraction,c3=fraction*s2,f4=s2*s2;
+    const std::uint32_t ew[8]={0x3f800000,0xbf317218,0x3e75fded,0xbd6357ca,0x3c1d8c54,0xbaae1854,0x391aa7d7,0xb7364261};
+    const auto E=[&](int i){return f(ew[i]);};
+    const float elow=std::fma(c3,E(3),std::fma(s2,E(2),std::fma(fraction,E(1),E(0))));
+    const float ehigh=std::fma(c3,E(7),std::fma(s2,E(6),std::fma(fraction,E(5),E(4))));
+    const float polynomial=std::fma(f4,ehigh,elow);
+    const float power_of_two=f(static_cast<std::uint32_t>(127+static_cast<std::int32_t>(integral))<<23);
+    return (power_of_two*reciprocal_refined(polynomial))*f(0xC0C1999Au);}
+}
+void apply_point_forces(BodyWords& deck,float inverse_mass,std::span<const DeckLab::QueuedPointForce> records,float y_offset){
+    if(records.empty())return;
+    const Basis basis=body_basis(deck),tensor=world_inverse_inertia(deck);
+    G3 force_acc=words3(deck,36),torque_acc=words3(deck,40);
+    for(const auto& e:records){
+        const G3 force=g3(e.force_world);
+        const G3 point{e.point_body.x+0.f,e.point_body.y+y_offset,e.point_body.z+0.f};
+        force_acc.x+=force.x*inverse_mass;force_acc.y+=force.y*inverse_mass;force_acc.z+=force.z*inverse_mass;
+        const G3 arm=gmul(basis,point);
+        const G3 torque{std::fma(-arm.z,force.y,arm.y*force.z),std::fma(-arm.x,force.z,arm.z*force.x),std::fma(-arm.y,force.x,arm.x*force.y)};
+        const G3 angular=gmul(tensor,torque);
+        torque_acc.x+=angular.x;torque_acc.y+=angular.y;torque_acc.z+=angular.z;}
+    deck[36]=u(force_acc.x);deck[37]=u(force_acc.y);deck[38]=u(force_acc.z);
+    deck[40]=u(torque_acc.x);deck[41]=u(torque_acc.y);deck[42]=u(torque_acc.z);deck[43]=0;
+}
+void apply_limited_displacement(BodyWords& b,Vec3 requested_v){
+    const G3 requested=g3(requested_v);
+    const float squared=gdot(requested,requested),inverse=rsqrt_refined(squared,2);
+    const float length=squared==0.f?0.f:squared*inverse;
+    const G3 direction=length>f(kNormalMinimum)?gscale(requested,inverse):G3{};
+    const G3 existing=gscale(direction,gdot(direction,gscale(words3(b,12),f(kStep))));
+    G3 remainder=gsub(requested,existing);
+    if(gdot(remainder,requested)<0.f)remainder=G3{};
+    const G3 selected=gdot(existing,requested)<0.f?requested:remainder;
+    angular_displacement(b,selected);
+}
+void apply_angular_displacement(BodyWords& b,Vec3 displacement){angular_displacement(b,g3(displacement));}
+void apply_ground_body_torque(BodyWords& b){
+    const G3 world=gmul(body_basis(b),G3{0.f,ground_torque_scalar(),0.f});
+    const G3 acceleration=gmul(world_inverse_inertia(b),world);
+    b[40]=u(acceleration.x+f(b[40]));b[41]=u(acceleration.y+f(b[41]));b[42]=u(acceleration.z+f(b[42]));b[43]=0;
+}
+float total_body_mass(std::span<const float> inverse_masses){
+    float even=0.f,odd=0.f;std::size_t i=0;
+    for(;i+1<inverse_masses.size();i+=2){even=1.f/inverse_masses[i]+even;odd=1.f/inverse_masses[i+1]+odd;}
+    const float paired=odd+even;
+    return i<inverse_masses.size()?paired+1.f/inverse_masses[i]:paired+0.f;
+}
+bool DeckLab::queue_force(const QueuedPointForce& entry){
+    if(force_count_==force_capacity)return false; // 82C03EF0 drops the new record
+    forces_[force_count_++]=entry;return true;
+}
+// 82C03718 -> 82C037DC per record, on the deck before the shared solve.
+void DeckLab::apply_deck_forces(){apply_point_forces(bodies_[deck_index_],f(inertias_[deck_index_][4]),forces(),force_point_y_offset_);}
+void DeckLab::apply_angular_target(Vec3 v){apply_limited_displacement(bodies_[deck_index_],v);}
+void DeckLab::apply_angular_displacement(Vec3 v){::skate3::research::apply_angular_displacement(bodies_[deck_index_],v);}
+void DeckLab::apply_ground_body_torque(){::skate3::research::apply_ground_body_torque(bodies_[deck_index_]);}
+void DeckLab::set_linear_drag(float drag){ // 82D9CD60, all parts (groups of four, then the tail: same value)
+    const float coefficient=drag*f(0x426FFFFFu);
+    for(std::size_t i=0;i<body_count_;++i)inertias_[i][8]=u(coefficient);
+    drag_saved_=false; // the ground owner now holds the drag; the HOST restore is void
+}
+void DeckLab::set_linear_drag_coefficient(float coefficient){for(std::size_t i=0;i<body_count_;++i)inertias_[i][8]=u(coefficient);drag_saved_=false;}
+void DeckLab::set_deck_angular_drag(float coefficient){inertias_[deck_index_][9]=u(coefficient);}
+float DeckLab::total_mass()const{std::array<float,7> m{};for(std::size_t i=0;i<body_count_;++i)m[i]=f(inertias_[i][4]);return skate3::research::total_body_mass(std::span(m).first(body_count_));}
+Vec3 DeckLab::part_linear_velocity(std::size_t part)const{const auto& b=bodies_.at(part);return {f(b[8]),f(b[9]),f(b[10])};}
+void DeckLab::set_part_linear_velocity(std::size_t part,Vec3 v){auto& b=bodies_.at(part);b[8]=u(v.x);b[9]=u(v.y);b[10]=u(v.z);}
+void DeckLab::set_deck_angular_velocity(Vec3 v){auto& b=bodies_[deck_index_];b[12]=u(v.x);b[13]=u(v.y);b[14]=u(v.z);}
+std::array<Vec3,2> DeckLab::truck_base_translations()const{
+    if(!board_)throw std::logic_error("Truck bases need a full board");
+    std::array<Vec3,2> out{};for(unsigned i=0;i<2;++i){const auto& t=board_->truck_bases[i][3];out[i]={f(t[0]),f(t[1]),f(t[2])};}return out;
+}
+void DeckLab::set_wheel_material(const ContactMaterialWords& m){if(!board_)return;for(unsigned i=0;i<4;++i)board_->parts[i].material=m;}
 }

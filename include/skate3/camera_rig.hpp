@@ -45,6 +45,16 @@ struct CameraSubject {
     bool clamp_height = false;
     float floor_height = 0.f;
     CamVec gravity{0, -9.8f, 0};
+    // ==== camera ==== skate-game camera/publication.rs: the subject's own skeleton root and the stock graph inputs the
+    // OffBoard / HandPlant branches read. root_valid: root_x/y/z (with `board` its translation) are the effective
+    // skeleton root (PhysOutSkeleton432, 82BE3650); otherwise the deck frame stands in for it (the HOST on-board
+    // subject). use_skeleton_root: State75 (category 500), so 82DF80D8 publishes the root instead of the delayed
+    // physical transform. graph_branches: the host publishes the CameraGraphSubject flags below (false: the graph
+    // runs only its OnBoard air / ground states, as before).
+    bool root_valid = false, use_skeleton_root = false, graph_branches = false;
+    CamVec root_x{1, 0, 0}, root_y{0, 1, 0}, root_z{0, 0, 1};
+    bool offboard_air = false, onboard_air = false, running_out = false, handplant = false, hippy_jump = false, hippy_hurdle = false,
+         moving_object = false, dropping_in = false;
 };
 
 struct CameraView { CamVec position{}; float yaw = 0.f, pitch = 0.f, roll = 0.f, fov_y = 1.f; }; // pitch + looks up, radians

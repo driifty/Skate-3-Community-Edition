@@ -72,6 +72,8 @@ Mat4 skater_view_projection(const Mat4& view_projection, const BodyTransform& bo
 struct DebugViewer::Impl {
     DebugViewerOptions options;
     std::unique_ptr<CollisionWorld> world;
+    std::vector<assets::SkateRail> map_rails;               // .skate rails (grind splines)
+    std::vector<assets::SkateExtension> map_grind_extensions; // WMET source identities
     Bounds bounds;
     std::shared_ptr<Win32Window> window;
     std::shared_ptr<VulkanRenderer> renderer;
@@ -86,6 +88,7 @@ struct DebugViewer::Impl {
     std::optional<assets::SkaterModel> character; // GPU material ids, after the board
     std::vector<Mat4> character_poses;
     std::array<float,2> board_steering{};
+    float board_wobble_tilt=0.f,board_wobble_squish=0.f;
     std::size_t board_vertex_count = 0;
     std::optional<RetailShadowData> retail_shadows;
     DebugDraw debug;
@@ -206,6 +209,9 @@ struct DebugViewer::Impl {
             });
             if (rwcm == skate->extensions.end()) throw std::runtime_error("package has no RWCM collision archive");
             asset = offload([&] { return decode_rwcmset(rwcm->payload, decode); });
+            map_rails = skate->rails;
+            for (const auto& e : skate->extensions)
+                if (std::string_view(e.tag.data(), 4) == "WMET") map_grind_extensions.push_back(e);
             asset.name = skate->name;
             asset.spawn = {skate->spawn[0], skate->spawn[1], skate->spawn[2]};
             asset.heading = skate->heading;
@@ -310,7 +316,7 @@ struct DebugViewer::Impl {
         append_bounds(lines, mesh.bounds);
 
         if (options.reuse_window) { window = std::static_pointer_cast<Win32Window>(options.reuse_window); window->set_title(widen(options.title)); }
-        else window = std::make_shared<Win32Window>(widen(options.title), options.width, options.height);
+        else window = std::make_shared<Win32Window>(widen(options.title), options.width, options.height, !options.hidden);
         if(options.reuse_renderer){renderer=std::static_pointer_cast<VulkanRenderer>(options.reuse_renderer);std::cout<<"LOADING renderer retained\n";}
         else renderer = std::make_shared<VulkanRenderer>(window->native(), window->width(), window->height(),
                                                     VulkanRenderer::Options{options.validation, options.vsync, options.resolution,
@@ -668,8 +674,17 @@ struct DebugViewer::Impl {
             params.show_board = complete;
             if (complete) {
                 if (rigid_board->board_rig) {
+                    if (board_wobble_tilt != 0.f || board_wobble_squish != 0.f) {
+                        // wobble.rs apply: deck x R_z(tilt), then along the rolled Y by the squish.
+                        auto& deck = poses[6];
+                        const float wobble_cos = std::cos(board_wobble_tilt), wobble_sin = std::sin(board_wobble_tilt);
+                        const Mat4 roll{wobble_cos,wobble_sin,0,0, -wobble_sin,wobble_cos,0,0, 0,0,1,0, 0,0,0,1};
+                        deck = multiply(deck, roll);
+                        for (unsigned r = 0; r < 3; ++r) deck[12 + r] += deck[4 + r] * board_wobble_squish;
+                    }
                     poses = board_skin_poses(*rigid_board->board_rig, poses, options.board_truck_frames,
-                                            options.board_truck_rest_height, board_steering);
+                                            options.board_truck_rest_height, board_steering,
+                                            board_wobble_tilt, board_wobble_squish);
                 }
                 else for(std::size_t i=0;i<7;++i) poses[i]=multiply(poses[i],options.board_inverse_rest[i]);
                 posed_board = skin_rigid_vertices(*rigid_board, poses);
@@ -776,6 +791,7 @@ void DebugViewer::follow(std::optional<std::uint32_t> id) {
 void DebugViewer::set_gameplay_camera(const render::FreeFlyCamera& camera) { impl_->gameplay_camera = camera; impl_->host_gameplay_camera = true; }
 void DebugViewer::set_follow_speed(float speed) { impl_->follow_speed = std::max(0.f, speed); }
 void DebugViewer::set_board_steering(std::array<float,2> radians) { impl_->board_steering=radians; }
+void DebugViewer::set_board_wobble(float tilt,float squish) { impl_->board_wobble_tilt=tilt;impl_->board_wobble_squish=squish; }
 std::vector<std::string> DebugViewer::character_joint_names() const { return impl_->character ? impl_->character->skin->joint_names : std::vector<std::string>{}; }
 std::vector<std::int32_t> DebugViewer::character_joint_parents() const { return impl_->character ? impl_->character->skin->joint_parents : std::vector<std::int32_t>{}; }
 void DebugViewer::set_character_joint_poses(std::vector<Mat4> poses) { impl_->character_poses = std::move(poses); }
@@ -783,6 +799,8 @@ std::optional<std::uint32_t> DebugViewer::followed() const { return impl_->follo
 const FreeFlyCamera& DebugViewer::camera() const { return impl_->camera; }
 void DebugViewer::set_camera(const FreeFlyCamera& c) { impl_->camera = c; }
 const CollisionWorld& DebugViewer::collision() const { return *impl_->world; }
+const std::vector<assets::SkateRail>& DebugViewer::map_rails() const { return impl_->map_rails; }
+const std::vector<assets::SkateExtension>& DebugViewer::map_grind_extensions() const { return impl_->map_grind_extensions; }
 bool DebugViewer::key_pressed(int vk) const { return impl_->window->key_pressed(vk); }
 bool DebugViewer::key_down(int vk) const { return impl_->window->key_down(vk); }
 void DebugViewer::set_status(std::string s) { impl_->status = std::move(s); }

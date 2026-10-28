@@ -1,0 +1,9 @@
+# Deck viewer scripted input (HOST automation, see script_input.hpp).
+# Roll, then hold a manual: one push, the right stick held partly back (the
+# Manual intent, manual_intentions.rs, below the 0.9 ManualBrake threshold),
+# then released. Run after --advance-ticks 60. Logs GROUND lines while the
+# Balance attribute is non-zero and a GROUND_EPISODE summary when it ends.
+0    hold A 35        # one push through the graph (push_contact -> 82D948B8 tag-3 force)
+60   right 0 -0.6 100 # manual: right stick 60 % back, held
+160  right 0 0 60     # release (exit the manual)
+220  end

@@ -49,9 +49,20 @@ struct JumpAttributes {
     float jump_strength{};        // +2624
 };
 // Attributes of the current tick (already evaluated from the playing clips),
-// plus the cached JumpHeightOverride from the Height op.
+// plus the cached JumpHeightOverride from the Height op. hippy_jumping: this
+// tick's Processed2480 bit 12 (the HippyJumping attribute, extended dispatch
+// 82BDBEBC); the 82BDA0D0 suffix then replaces jump_strength with the last
+// scalar TrickHeight (0 without one), after the JumpHeightOverride step
+// (skate-core attribute_finalization.rs finish; the LandingOnDeck 503 Enter
+// reads it as the hippy jump strength).
 JumpAttributes finalize_jump(const std::vector<AnimationAttribute>&, std::optional<float> height_override,
-                             bool allow_height_override, const TrickHeightSettings&);
+                             bool allow_height_override, const TrickHeightSettings&, bool hippy_jumping = false);
+// One ProcessAnimAttributes 82BDA0D0 jump pass with the Skeleton16496 / 16511 JumpHeightOverride
+// cache (`height_override`, retained by the caller): JumpHeightOverride refreshes it during the
+// scan, finalize_jump (settings.allow_height_override), then the suffix clears it unless this
+// tick carries a TrickHeight and the override is allowed.
+JumpAttributes process_jump_attributes(const std::vector<AnimationAttribute>&, std::optional<float>& height_override,
+                                       const TrickHeightSettings&, bool hippy_jumping);
 
 // --- stock clip data (private export, tools/ollie_clip_export) ---
 struct ClipRecord { std::string name; float fps{}, frames{}, base_speed{}; std::uint32_t flags{}; std::vector<ClipAttribute> attributes; };

@@ -15,6 +15,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -22,6 +23,7 @@
 
 namespace skate3::anim {
 class StockCollections;
+class AnimationMetadata; // ==== offboard ====
 }
 
 namespace skate3::viewer::graph_skater {
@@ -32,7 +34,81 @@ namespace skate3::viewer::graph_skater {
 // PhysicalPublication the published state is the game's selected id; without
 // one (--host-air-owner) it is the old HOST owner's 100 (ground, takeoff) /
 // 200 (air).
-enum class PhysicalPhase { ground, takeoff, air };
+// grind = the grind states 400..405 and Nonspecific 701 (UpdateGrindStates
+// 82D8E3E0 on the ground reckoning's filters and frames, from GrindReckoningCall).
+// ==== wipeout (wipeout_owner.hpp): WipeoutGround 300 runs no reckoning (frames held) ====
+// ==== slide/revert (slide_revert.hpp): slide = SlideGround 101, revert = RevertGround 102. Both run
+// the ground reckoning with the deck heading (Slide Update 82D3A890 -> 82D8C8F0); slide runs the
+// Slide state's own steering prefix (SteeringTilt 82D92440, no SpeedWobble), revert runs no steering
+// (the truck targets hold) and the revert pumping (82D435FC..36A0) ====
+// ==== plants: Boneless 602 / FootPlant 601 run no reckoning (frames held); HandPlant 600 runs the plant
+// reckoning 82D8E1C0 from its PlantReckoningCall (GraphSkater::set_plant_reckoning) ====
+// ==== offboard (offboard_owner.hpp): biped = BipedGround 500 / OffBoardPushing 502; the Biped
+// skeleton update's reckoning call (82D8E3E0 through 82BDE2CC, BipedReckoningCall) ====
+enum class PhysicalPhase { ground, takeoff, air, grind, wipeout, slide, revert, plant, biped };
+
+// ==== offboard ====
+// The off-board PhysOut of the completed physics tick (ProcessOutput reset 82DE40C0..4170: every
+// OffBoard field 0) plus the selected state's Fill: the common ProcessOutput 82DB7218..7258 (the
+// shared Biped 720 / 716 / velocity 512 -> OffBoard 80 / 84 / 64, every state), SkateboardController
+// FillPhysOut 82D76D20 (36 / 40 / 311 / 312 / 313 / 321 / 322 / 323 / 324, every state) and BipedGround
+// Fill 82D32D38 / Feet Fill 82D785F8 (88 / 112 / 116 / 304 / 306 / 307 / 328 / 329 / 330 / 334 / 32).
+struct OffboardPublication {
+    bool owner{}; // published by the off-board owner (false: the reset, --host-offboard)
+    float cadence_phase_80{};
+    std::uint32_t locomotion_state_84{}, kind_88{};
+    float scalar_32{}, angle_36{}, angle_40{}, scalar_92{}, scalar_112{}, distance_116{}, trajectory_time_120{};
+    std::array<float, 4> vector_64{}, vector_96{}, vector_192{};
+    bool flag_304{}, flag_308{}, flag_311{}, free_board_312{}, returning_board_313{}, flag_314{}, flag_315{}, flag_316{},
+        hippy_hurdling_317{}, flag_318{}, flag_319{}, flag_320{}, hiding_board_321{}, dropping_board_322{},
+        retrieving_board_323{}, flag_324{}, flag_328{}, flag_329{}, flag_330{}, trajectory_valid_331{}, flag_334{};
+    // State flags of the common ProcessOutput 82DB7580..7790 the off-board families read: 77
+    // (dismount request: the teleport's next state 500, Processed2496), 86 (BipedGround Fill), 87
+    // (Processed2484 bit 10 IsStumbling).
+    bool state_77{}, state_86{}, state_87{};
+    // Biped contact correction (OffBoard 288 iff OffBoard 333): the listener's analog off-board input.
+    std::optional<std::array<float, 4>> biped_correction;
+    // Skeleton12624 drive frame 0 X of the completed tick (AddRunoutAttribs 82BBA620).
+    std::optional<std::array<float, 4>> drive_frame_0_x;
+    // ==== surfaces ==== the fields the special-surface publication 82DB8120 reads: the feet bytes 306 / 307
+    // (BipedGround Fill / feet Fill 82D785F8) and BipedAir Fill's landing surface category 144 / height 148.
+    std::array<bool, 2> flags_306_307{};
+    std::uint32_t word_144{};
+    float scalar_148{};
+    // ==== end surfaces ====
+    // ==== camera ==== the off-board trajectory the camera subject reads when 331 is set (publication.rs
+    // CameraOffboardOutput: 92 duration, 152 time, 156 apex time, 160 / 176 launch normal / position, 192 / 208
+    // landing normal / position, 224 heading, 240 apex) and LandingOnDeck's Ground322 (hippy jumping).
+    float time_152{}, apex_time_156{};
+    std::array<float, 4> vector_160{}, vector_176{}, vector_208{}, vector_224{}, vector_240{};
+    bool hippy_jumping_ground_322{};
+    // ==== end camera ====
+};
+// The Biped skeleton update's terminal reckoning call 82D8E3E0 (offboard skeleton_ground/state.rs
+// finish_reckoning, ground_reckoning::update with r7 = 1) of the completed physics tick, made by this
+// tick's reckoning (like KnownAirReckoning): the root's up / forward, blend 0.5.
+struct BipedReckoningCall {
+    std::array<float, 4> up{}, forward{};
+    float blend{};
+    bool reverse_stance{};
+    float physical_body_spin{}; // Processed2812
+};
+// ProcessAnimAttributes 82BDA0D0 off-board subset of this tick's kind-0 attributes
+// (scalar_attributes.rs, extended_attributes.rs, attribute_finalization.rs finish) and the
+// AnimOut 10932 packet word.
+struct OffboardAttributes {
+    std::uint32_t flags_2476{}, flags_2480{}, flags_2484{}, flags_2488{};
+    float offboard_turn_2680{}, offboard_magnitude_2684{}, biped_world_z_2688{}, biped_world_x_2692{};
+    float look_x_2704{}, look_y_2708{};
+    std::array<float, 2> offboard_jump{};
+    float biped_start_angle_2936{}, biped_spin_angle_2940{}, biped_animation_time_2944{};
+    float turn_scale_2908{1.f}, magnitude_scale_2912{1.f};
+    std::array<float, 4> animation_end_com_2880{}, animation_translation_2864{};
+    float animation_time_2896{}, animation_physics_blend_seconds_2904{}, cadence_end_percent_2900{-1.f};
+    std::uint32_t packet_flags_10932{};
+    float physical_body_spin_2812{}; // PhysBodySpin of this tick (82BDB970)
+};
+// ==== end offboard ====
 
 // PhysOut of the completed physics tick that the graphs read (ProcessOutput
 // 82DB6EE8 reset + the selected state's FillPhysOut): State16 and the air
@@ -44,6 +120,86 @@ struct PhysicalPublication {
     bool air_437{};                          // KnownAir valid
     std::array<float, 4> air_144{0.f, 1.f, 0.f, 0.f}; // landing normal
     std::array<float, 4> air_32{};           // KnownAir landing normal
+    // PhysicsGround Fill 82D3A388 pointer+56 byte 168 (Animation168): the manual
+    // controller's opposing-motion-without-correction byte (manual_exit). Reset false.
+    bool manual_opposition_168{};
+    // Grinds PhysOut (reset 82DE3518 + grind Fill 82D40EA0 + chromosome
+    // 82DEE508, grind_state.hpp) and the grind selector flags of the completed tick.
+    std::uint32_t grind_family_136{0xFFFFFFFFu};      // Grinds 136 (u32::MAX = reset)
+    std::uint32_t grind_approach_268{};               // animation chromosome component 0
+    std::uint32_t grind_trick_out_240{};              // classification 104
+    bool grind_dropping_in_324{};                     // tipslide drop-in byte
+    bool grind_contact_318_322{};                     // Grinds 318 || 322
+    std::array<std::uint32_t, 5> grind_name_156{};    // animation name (FastString words; filtered GrindState name)
+    float grind_crouch_132{};
+    std::int32_t grind_scorable_152{-1};
+    bool air_443{};                                   // selector grind locked to middle (9653)
+    bool targeting_grind_213{};                       // KnownAir targeting grind (FilteredState 201)
+    // ==== wipeout (wipeout_owner.hpp) ====
+    // State flags of the common ProcessOutput 82DB7580..7790: 59 = Processed2468 bit 18, 63 = the
+    // LandingOnDeck board flip (HOST false: no LandingOnDeck owner), 65 = IsWipeout 82DB9100,
+    // 78 = IsRunout 82DB9188. Wipeout300 Fill 82D3EEE8 (state 300 only; otherwise the resets):
+    // Skeleton599 / 548 / 496 / 500, Animation144 (82DE3F38 stores FLT_MAX) / 148, State82.
+    bool state_59{}, state_63{}, state_65{}, state_78{};
+    bool wipeout_over_599{};
+    float wipeout_collision_time_144{std::numeric_limits<float>::max()};
+    float wipeout_no_support_time_548{};
+    std::uint32_t wipeout_profile_148{};
+    bool wipeout_below_surface_82{};
+    float wipeout_hips_right_angle_496{}, wipeout_hips_up_angle_500{};
+    // ==== end wipeout ====
+    // ==== wallride (wallride.hpp) ====
+    // PhysicsGround Fill 82D3A388 Ground316 (wall-ride exit, Ground+2720: the 82D38800 animated branch ran;
+    // FilteredState 100 -> Air) and the common ProcessOutput 82DB7044 Air 444 (the trajectory selection's
+    // wall ride; prelanding override 825954C0). Reset false.
+    bool ground_wall_ride_exit_316{};
+    bool air_444{};
+    // ==== end wallride ====
+    // ==== plants (plants.hpp; common ProcessOutput 82DB7130..7180 and FootPlantManager Fill 82D71040) ====
+    // Air 324 = the HandPlantManager animation flags (bits 28..31), Air 320 = its phase (FLT_MAX reset),
+    // Air 448 / 212 / 208 = the footplant active / duration / contact time (reset 0).
+    // `plants`: the plant owner published them (false: --host-plants, the old HOST zeros).
+    bool plants{};
+    std::uint32_t handplant_flags_324{};
+    float handplant_time_320{};
+    bool footplant_448{};
+    float footplant_duration_212{}, footplant_contact_time_208{};
+    // ==== end plants ====
+    OffboardPublication offboard; // ==== offboard ==== (all zero without the off-board owner: the reset)
+    // ==== surfaces (surfaces.hpp) ====
+    // Collision+16 (Skateboard::FillPhysOut 82C02FE0: the wheel surface vote 82C08818) for the FilteredState
+    // stairs counter; `surfaces` false (--host-surfaces, no riding outputs): HOST, the counter always advances.
+    // Collision 3481 / 28 (82DB8120's water flag / height -> the next ProcessInput's Processed2488 bit 30 /
+    // 2924) and the Wipeout300 Fill's Collision 3483 / 64 y that 82DB8120 reads. Reset 0.
+    bool surfaces{};
+    std::uint32_t collision_surface_16{};
+    std::uint8_t collision_3481{};
+    float collision_28{};
+    bool collision_3483{};
+    float collision_predicted_64_y{};
+    // ==== end surfaces ====
+};
+
+// ==== wallride ==== BoardGround 82C07D20 of the completed tick (wallride.hpp RidingOutputs): the wheel
+// normal (CollisionInfo+16 -> Ground96 / 80 -> Processed464) and the overall normal (CollisionInfo+0,
+// Collision+32). nullopt (--host-wallride): the HOST mean lab contact normals.
+struct BoardGroundObservation {
+    std::array<float, 4> wheel_normal{0.f, 1.f, 0.f, 0.f};
+    std::array<float, 4> overall_normal{0.f, 1.f, 0.f, 0.f};
+    // Per-part in_contact (wheels 0..3, trucks 4 / 5, deck 6) as FillPhysOut 82C02A80 publishes them:
+    // Collision 3296..3299 / 3472 / 3475 / 3477. nullopt (--host-board-contacts): the lab contact list.
+    std::optional<std::array<bool, 7>> part_contact;
+};
+
+// The grind states' Reckoning call of the completed physics tick (made by this
+// tick's reckoning, like KnownAirReckoning): UpdateGrindStates 82D8E3E0 with
+// the state's support normal, heading and smoothing (skate-core
+// grind_forces/reckoning.rs), and Nonspecific Enter's spin pair reset.
+struct GrindReckoningCall {
+    std::array<float, 4> normal{}, heading{};
+    float smoothing{};
+    bool reverse_stance{};
+    bool reset_spin{};
 };
 
 // The KnownAir state's Reckoning calls of the completed physics tick, made by
@@ -72,7 +228,15 @@ using Pads = std::array<std::optional<PadState>, 4>; // nullopt = failed poll
 struct Paths {
     std::filesystem::path asset_root; // contains private/stock/data/{anim,state,joystick}
     std::filesystem::path db_big;     // owned game data big/db.big (Attribulator vault)
+    // AnimationProfile physics_mode (Processed2528 / packet 10928): 0 easy (default), 1 normal,
+    // 2 hardcore: the player's difficulty, published as the packet's requested physics mode.
+    std::size_t physics_mode = 0;
 };
+// The stock physics_mode collection keys, in the 82DB1B08 order.
+inline const char* physics_mode_key(std::size_t index) {
+    static const char* keys[5] = {"easy", "normal", "hardcore", "motorized", "test"};
+    return keys[index < 5 ? index : 1];
+}
 
 struct TickOutput {
     std::array<research::PoseWords, 24> parts{}; // mapped physical parts, animation space (S3POSE03 layout)
@@ -104,12 +268,44 @@ struct TickOutput {
     // flag bit 24 = a ScoringTrick node ran. The trick display consumes these; no points are decided here.
     std::optional<anim::AttributeName> score_trick, score_grab, score_handplant;
     std::uint32_t score_flags{};
+    // Grind attribute subset (scalar_attributes.rs / extended_attributes.rs,
+    // kind-0 attributes): 2476 ExitGrind 0x20000000, GrabWorld 0x00400000,
+    // Entering/In/LeavingCoffin 0x40000000; 2484 IsDark 0x00200000, GrindTrick
+    // 0x00100000; Processed2796..2808 PhysGrindTranslation / StabilityNudge /
+    // UpDown / GrabMinHeight and Processed2720 Balance.
+    std::uint32_t attribute_flags_2476{}, attribute_flags_2484{};
+    float grind_translation_2796{}, grind_stability_nudge_2800{}, grind_up_down_2804{}, grind_grab_min_height_2808{};
+    float balance_2720{};
+    // ==== wipeout attribute subset (extended_attributes.rs / scalar_attributes.rs, kind-0 attributes) ====
+    // 2468 Wipeout 0x40000; 2472 ControlledWipeout 0x80000, WipeOutRecover 0x100000; 2484 StrongWipeoutLegs
+    // 0x10, StrongWipeoutArms 0x20, IsWipeoutPushOffImpulse 0x100, IsWipeoutPushOff 0x200, IsStumbling 0x400;
+    // Processed2824 / 2828 WipeoutControlX / Y, 2916 / 2920 WipeoutGestureStickX / Y. Air 441's flip
+    // request (Reckoning flip_requested_speed) for the air wipeout check.
+    std::uint32_t wipeout_flags_2468{}, wipeout_flags_2472{}, wipeout_flags_2484{};
+    std::array<float, 2> wipeout_control_2824{}, wipeout_gesture_2916{};
+    float flip_requested_speed{};
+    // ==== end wipeout ====
+    // ==== slide/revert (kind-0 attributes) ====
+    // scalar_attributes.rs Slide: Processed2732 = -Slide (the power slide value; SlideGround 101 while
+    // non-zero). attribute_finalization.rs accumulator: Revert marks a revert, RevertDir carries its
+    // direction (default 1.0) and sets Processed2472 bit 21; Processed2744 = the direction only with
+    // Revert, else the reset 0 (RevertGround 102 while non-zero).
+    float slide_2732{}, revert_direction_2744{};
+    std::uint32_t revert_flags_2472{};
+    // ==== end slide/revert ====
+    // ==== plants: extended_attributes.rs kind-0 subset: 2480 AnimSkateboard 0x4000, OneFootAir 0x04000000,
+    // FootPlanting 0x00800000, NewHandPlant 0x20000000, AnimCommittedHandPlant 0x10000000; BodyAdjustX / Z ====
+    std::uint32_t plant_flags_2480{};
+    std::array<float, 2> body_adjust{};
+    // ==== end plants ====
+    OffboardAttributes offboard; // ==== offboard ====
+    bool riding_fakie{}; // the completed packet's byte 10372 (grind chromosome fakie 155)
     // Processed2640: -BodySpin attribute of this tick (KnownAir body spin input).
     float body_spin_2640{};
     std::array<float, 4> reckoning_heading{}; // ReckoningFrames heading (Reckoning1200)
     // Processed2636: clamped stock action 65 (signed left-stick Y) of this tick.
     float transition_action_2636{};
-    // HOST wheel normal (Ground96 -> Processed464) and the reckoning ground
+    // Wheel normal (Ground96 -> Processed464: BoardGround via set_board_ground, HOST without) and the reckoning ground
     // frame (Reckoning752) used by this tick's reckoning.
     std::array<float, 4> wheel_normal{0.f, 1.f, 0.f, 0.f};
     std::array<std::array<float, 4>, 4> reckoning_ground{};
@@ -140,7 +336,45 @@ struct TickOutput {
     bool push_contact{};
     // REF truck targets for this tick's physics (SkateboardBody 7680/7684, radians).
     std::array<float, 2> truck_targets{};
+    // This tick's evaluated animation locals (SQTtoLocal 828CE348 per hierarchy bone,
+    // axes X, Y, Z then translation): the base of the render pose (render_pose.rs).
+    std::vector<std::array<std::array<float, 4>, 4>> pose_locals;
     bool doing_trick{};
+    // ---- foot IK inputs (foot_ik.hpp, skate-game physics/foot_ik.rs update) ----
+    // This tick's animation hierarchy globals (packet hierarchy): the IK's original
+    // joints and its reparented targets.
+    std::vector<std::array<std::array<float, 4>, 4>> pose_globals;
+    // ProcessedPhysIn2560 (contact_events.rs): hierarchy index of the last active
+    // kind-3 bone event's payload bone, -1 when the name is absent, 0 (the
+    // ProcessedPhysIn reset) without an event.
+    std::int32_t contact_bone_2560{};
+    // ---- PhysicsGround riding inputs of this tick (ground_riding.hpp, main.cpp ground update) ----
+    // ProcessAnimAttributes 82BDA0D0 scalars / flags of this tick (scalar_attributes.rs,
+    // contact_events.rs) and the graph skater's ground producers.
+    struct GroundInputs {
+        float balance_2720{}, spin_2672{}, brake_2728{}, turn_2676{}, raw_turn_2712{}, hard_turn_2716{};
+        float push_target_2608{};       // push_contact speed (strength 1), contact_events.rs
+        float board_at_y_delta_2768{};  // skeleton_motion.rs publish_adjusted_board (animation board part Z.y delta)
+        float heading_adjust_2740{};    // CalculateHeadingAdjustFactor 82DB5E10
+        float pumping_absorption_56{}, pump_acceleration{}; // Pumping +56 / +48 of this tick
+        // 2468: push_contact 27/26/25/24, brake_contact 28/30/23, ManualBrake 29, Carving 31;
+        // 2472: NoInput 23, InCoffin 0, EnteringCoffin 1; 2476: PlayerControlledPump 1, GrabWorld 22,
+        // PlayingLanding 28, coffin 30/31.
+        std::uint32_t flags_2468{}, flags_2472{}, flags_2476{};
+        bool mirrored_2476_bit2{};      // packet flag 10370 (effective animation transform 82DB4xxx)
+        float wobble_tilt{};            // tilt after SpeedWobble (diagnostic)
+        bool wobble_active{};
+    } ground;
+};
+
+// Foot IK observations the graphs read (skate-game animation_phase.rs), from the
+// IK owner of the completed physics tick: the IK's per-update support failure
+// (SkeletonIK3185 -> push/brake disable) and the Skeleton Fill 82BE1D98 toe
+// positions (physical toe parts 19 / 15 through the adjacent inverse part
+// frames) for the air leg extension.
+struct FootIkObservation {
+    bool support_failed_this_update{};
+    std::array<std::array<float, 4>, 2> toes{}; // {right toe, left toe}
 };
 
 class GraphSkater {
@@ -167,12 +401,26 @@ public:
     // 200 from `phase`, ballistic time-to-land).
     // known_air: the KnownAir Reckoning calls of the completed tick (nullptr:
     // none; the air phase then runs the PhysicsAir reckoning inputs).
+    // grind: the grind states' reckoning call of the completed tick (required in
+    // PhysicalPhase::grind).
+    // biped: ==== offboard ==== the Biped skeleton update's reckoning call (PhysicalPhase::biped).
     TickOutput tick(const research::DeckLab& lab, PhysicalPhase phase, const Pads& pads, std::size_t device,
                     std::optional<std::array<float, 4>> air_suggested_normal = std::nullopt,
-                    const PhysicalPublication* publication = nullptr, const KnownAirReckoning* known_air = nullptr);
+                    const PhysicalPublication* publication = nullptr, const KnownAirReckoning* known_air = nullptr,
+                    const GrindReckoningCall* grind = nullptr, const BipedReckoningCall* biped = nullptr);
     // The db.big collections loaded for the graphs (settings of the viewer's
     // physical-player owners).
     const anim::StockCollections& collections() const;
+    const anim::AnimationMetadata& metadata() const; // ==== offboard: the stock ABIN clip metadata (Biped clip metrics) ====
+    // Render pose inputs (render_pose.rs / skeleton_output 82DB95E8): the animation
+    // hierarchy's bone names and parents, its RIG_TPOSE rest globals (animation space),
+    // and per physical part the hierarchy bone and forward physics frame
+    // (ProcessData 82BD8BB4: part = bone global x physics frame).
+    const std::vector<std::string>& bone_names() const;
+    std::vector<std::int32_t> bone_parents() const;
+    std::vector<std::array<std::array<float, 4>, 4>> rest_globals() const;
+    std::array<std::size_t, 24> part_bones() const;
+    std::array<research::PoseWords, 24> part_physics_frames() const;
     // The skeleton root (animation_to_world of SkeletonRootFrames 82BE0318,
     // skeleton_root.hpp) completed by the previous physics tick. The next tick
     // reads its effective X/Z (GetEffectiveRoot 82BE3650: negated while the
@@ -180,6 +428,15 @@ public:
     // fakie board axis and the off-board analog input; before the first root
     // they fall back to the effective deck (HOST).
     void set_skeleton_root(const std::array<std::array<float, 4>, 4>& animation_to_world);
+    // Foot IK observations for the next tick (nullopt, --host-foot-ik: the old
+    // HOST values, support false and the record's toe-part translations).
+    void set_foot_ik(std::optional<FootIkObservation> observation);
+    // ==== wallride ==== BoardGround 82C07D20's normals for the next tick (nullopt: HOST lab contact means).
+    void set_board_ground(std::optional<BoardGroundObservation> observation);
+    // The completed presentation camera frame's basis columns (right, up, forward) for PlayerUI's
+    // off-board left-stick remap 82898D20 (skate-game physics/controls.rs). nullopt: no camera rig
+    // (HOST: the raw stick reaches the off-board intents).
+    void set_camera_basis(std::optional<std::array<std::array<float, 3>, 3>> basis);
     // Scripted flick: the stock pattern's coordinates (controller Y, i.e. the
     // authored Y negated) from the loaded PAT file, nullopt when absent.
     std::optional<std::vector<std::array<float, 2>>> pattern(const std::string& file, const std::string& name) const;
@@ -187,6 +444,17 @@ public:
     // is not ported); only the HOST trackers (filtered state, time-to-land
     // plane, ground normal) restart.
     void reset_host_trackers();
+    // ==== wipeout: WipeoutGround Enter 82D3B5E8 zeroes the ground steering targets ====
+    void zero_truck_steering();
+    // ==== plants: the HandPlant Update's Reckoning::update_plant 82D8E1C0 call (plant up, heading) of the
+    // completed physics tick, made by the next tick's reckoning in PhysicalPhase::plant ====
+    void set_plant_reckoning(const std::array<float, 4>& up, const std::array<float, 4>& heading);
+    // ==== respawn ==== the actor's checkpoint stance: 82592B68 (the physical leading foot, fakie
+    // inverted) for the history and its reply, and 82592C08 / 82B97350 (save 15200, consumed by the
+    // teleport graph's ResetToGivenStance) for the selected checkpoint's stance.
+    std::uint32_t checkpoint_stance() const;
+    void request_checkpoint_stance(std::uint32_t foot);
+    // ==== end respawn ====
 
 private:
     struct Impl;

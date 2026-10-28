@@ -14,6 +14,10 @@
 #include "anim_parts.hpp"
 #include "riding_reference.hpp"
 #include "steering.hpp"
+#include "ground_riding.hpp"
+#include "slide_revert.hpp" // ==== slide/revert ====
+#include "offboard_controller.hpp" // ==== offboard ==== ground_reckoning (82D8E3E0 Biped caller), physics_reckoning settings
+#include "surfaces.hpp" // ==== surfaces ==== the FilteredState stairs counter
 #include "skate3/anim/input/turning.hpp"
 #include "skate3/anim/action/conditions.hpp"
 #include "skate3/anim/core/landing_quality.hpp"
@@ -71,27 +75,52 @@ std::string attribute_text(const AttributeName& name) {
 }
 
 // ---- skate-core physics/filtered_state.rs FilteredState::update 82DE5BA0 (REF) ----
-// Only the inputs the lab can produce are non-reset: grinds, wall rides,
-// off-board and teleports have no owner here (their states never occur).
+// Wall rides, off-board and teleports have no owner here (their states never
+// occur). Grinds: states 400..405 cache the published GrindState (Grinds
+// output, grind_state.hpp filtered_grind); KnownAir reads targeting grind 213.
 struct FilteredState {
+    struct Grind {
+        std::int32_t kind{-1}, scorable_id{-1};
+        AttributeName name = encode_name("");
+        float crouch{};
+    };
     std::uint32_t category{}, previous_category{};
     std::int32_t previous_physics_state{}, air_count{}, frames_since_ground_stairs{};
     bool must_change{true};
+    Grind cached_grind{};
+    bool grinding() const { return category == 3; }
+    Grind grind() const { return grinding() ? cached_grind : Grind{}; }
     static std::int32_t count(std::int32_t previous, bool active) { return active ? previous + 1 : 0; }
-    void update(std::int32_t physics_category, std::int32_t physics_state, bool anything_in_contact) {
+    void update(std::int32_t physics_category, std::int32_t physics_state, bool anything_in_contact, bool targeting_grind = false,
+                const Grind& grind = {}, bool wall_ride_exit = false, bool offboard_has_landed = false, bool offboard_on_deck = false,
+                std::optional<std::int32_t> physics_surface_type = std::nullopt) { // ==== surfaces ==== Collision+16
         const std::uint32_t old = category;
         previous_category = old;
         must_change = old == 4 || old == 0 || (previous_physics_state == 702 && physics_state != 702);
         air_count = count(air_count, physics_category == 200);
-        // !(category == 100 && surface == 8): the lab has no surface-type owner
-        // (HOST surface 0, never stairs), so the counter always advances.
-        frames_since_ground_stairs = count(frames_since_ground_stairs, true);
+        // !(category == 100 && surface == 8). ==== surfaces ==== REF Collision+16 (surfaces.hpp
+        // frames_since_ground_stairs); without it (--host-surfaces) HOST surface 0, never stairs, so the
+        // counter always advances.
+        frames_since_ground_stairs = physics_surface_type
+                                         ? ref::surfaces::frames_since_ground_stairs(frames_since_ground_stairs, physics_category, *physics_surface_type)
+                                         : count(frames_since_ground_stairs, true);
         switch (physics_state) {
-        case 100: category = 1; break; // wall_ride_exit: no owner (HOST false)
+        case 100: category = wall_ride_exit ? 2u : 1u; break; // ==== wallride ==== Ground316 (HOST false: --host-wallride)
         case 101: case 102: case 103: case 104: case 105: case 602: category = 1; break;
-        case 201: // targeting_grind (Air 443): no grind owner (HOST false)
-            category = anything_in_contact && air_count > 5 ? 1u : 2u;
+        case 201: // targeting_grind: KnownAir 213 (publication; false without one)
+            category = anything_in_contact && !targeting_grind && air_count > 5 ? 1u : 2u;
             break;
+        case 400: case 401: case 402: case 403: case 404: case 405:
+            cached_grind = grind;
+            category = 3;
+            break;
+        case 300: category = 4; break; // ==== wipeout: WipeoutGround -> FilteredCategory Wipeout ====
+        case 702: category = 5; break; // ==== wipeout: Teleporting (the wipeout recovery) -> FilteredCategory Teleport ====
+        case 600: case 601: category = 2; break; // ==== plants: HandPlant / FootPlant -> FilteredCategory Air ====
+        // ==== offboard: 82DE6078..60C0 (OffBoard 320 / 315 of the completed tick) ====
+        case 500: case 502: category = 6; break;                     // Offboard
+        case 501: category = offboard_has_landed ? 6u : 7u; break;   // Offboard / OffboardAir
+        case 503: category = offboard_on_deck ? 1u : 6u; break;      // Ground / Offboard
         case 200: {
             const bool air_delay_passed = air_count > 3;
             if (old == 2) category = (air_delay_passed && anything_in_contact) || must_change ? 1u : 2u;
@@ -101,7 +130,7 @@ struct FilteredState {
             }
             break;
         }
-        default: break; // the viewer selects only 100 / 103 / 200 / 201 (others keep the prior category)
+        default: break; // 701 and the states the viewer does not run keep the prior category
         }
         previous_physics_state = physics_state;
     }
@@ -202,6 +231,17 @@ struct GraphSkater::Impl {
     ref::SteeringSettings steering_settings;
     ref::TruckSteeringState truck_steering;
     float steering_push_scalar{}, steering_damped_turn{};
+    std::size_t physics_mode = 1; // AnimationProfile physics_mode index (Paths::physics_mode)
+    // PhysicsGround UpdateSkateboard's steering prefix (ground_riding.hpp steer): SpeedWobble
+    // 82C0DBE8 between the tilt and the truck targets, its stock settings (physics_speed_wobble,
+    // the selected physics_mode) and the board-at-Y history of publish_adjusted_board (skeleton_motion.rs).
+    ref::ground::Settings ground_settings;
+    ref::ground::SpeedWobbleState wobble;
+    float previous_board_at_y{};
+    float heading_adjust_factor{}; // Processed2740 (82DB5E10)
+    // ==== slide/revert ==== SlideGround's own SteeringTilt pair (SlideState steering_push / damped_turn;
+    // Enter 82D3A700 and Exit 82D3A828 set 1 / 0).
+    float slide_steering_push{1.f}, slide_damped_turn{};
     ref::BodySpinState body_spin; // Reckoning BodySpin (ground caller history, air update)
     ref::AirState air_state;      // Reckoning 1568..1597
     // PhysicsAir time_in_state (enter 82D34388 zeroes it, advance adds Processed2604
@@ -227,6 +267,8 @@ struct GraphSkater::Impl {
     struct Processed {
         float turn{}, balance{}, hard_turn{};
         bool push_contact{}; // Processed2468 bit 27: an active push_contact event (contact_events.rs)
+        float spin{}, brake{}, raw_turn{}; // Processed2672 -Spin, 2728 Brake, 2712 -RawTurn
+        std::uint32_t flags_2468{}, flags_2472{}, flags_2476{}; // ground flag subset (TickOutput::GroundInputs)
         float body_spin{};          // Processed2640: -BodySpin (82BDB084)
         float physical_body_spin{}; // Processed2812: PhysBodySpin (82BDB970)
         bool carving{}, player_controlled_pump{}, coffin{};
@@ -236,6 +278,15 @@ struct GraphSkater::Impl {
     research::VectorWords previous_com{};
     PhysicalPhase previous_phase{PhysicalPhase::ground};
     std::uint32_t trajectory_bone{}; // ContactEventPose: hierarchy index 0
+    std::optional<FootIkObservation> foot_ik; // set_foot_ik (foot IK owner of the completed tick)
+    std::optional<BoardGroundObservation> board_ground; // ==== wallride ==== set_board_ground (BoardGround 82C07D20 of the completed tick)
+    std::optional<std::array<std::array<float, 3>, 3>> camera_basis; // set_camera_basis: the completed presentation camera frame
+    // ==== plants: the HandPlant Update's plant reckoning call (set_plant_reckoning), consumed once ====
+    std::optional<std::pair<V4, V4>> plant_reckoning;
+    // ==== offboard: physics_reckoning GroundNormalSmoothing / TiltVsRotGround / TiltVsSlopeGround
+    // (offboard skeleton_ground/state.rs) for the Biped reckoning call ====
+    reference::offboard::settings::ReckoningSettings offboard_reckoning;
+    std::uint32_t previous_offboard_2480{}; // the preceding tick's off-board 2480 attribute subset (Processed2480 at the animation phase)
 
     Impl(std::shared_ptr<const StockAnimation> s, StockGraphs g, std::optional<input::GestureInput> gestures)
         : source(std::move(s)), graphs(std::move(g)), listener(std::move(gestures)) {}
@@ -290,27 +341,33 @@ std::unique_ptr<GraphSkater> GraphSkater::load(const Paths& paths, const researc
         impl->tilt_vs_slope = ref::graph16(collections, "physics_reckoning", "TiltVsSlopeGround");
         impl->air_settings = ref::AirReckoningSettings::load(collections);
         impl->air_phase_settings = ref::AirPhaseSettings::load(collections);
+        impl->offboard_reckoning = reference::offboard::settings::ReckoningSettings::load(collections); // ==== offboard ====
         impl->flip_axis_adjustment = ref::floats<4>(collections, "physics_reckoning", "default", "FlipAxisAdjustment");
         impl->steering_settings = ref::SteeringSettings::load(collections);
+        // AnimationProfile physics_mode. ==== surfaces ==== The surface key does not matter here: the steering
+        // prefix (ground::steer: SteeringTilt, SpeedWobble, truck targets) reads only physics_steering /
+        // physics_speed_wobble / physics_mode bindings; main.cpp selects the Processed2540 profile for the rest.
+        impl->ground_settings = ref::ground::Settings::load(collections, physics_mode_key(paths.physics_mode), "smooth");
         impl->dynamic_normal_settings = ref::DynamicNormalSettings::load(collections);
         impl->bump_settings = {collections.real("anim_motion", "bumps", "scale_x_acc"),
                                collections.real("anim_motion", "bumps", "min_bump_mag")};
         impl->turn_settings = load_turn_settings(collections);
         impl->pumping_settings = ref::PumpingSettings::load(collections);
-        impl->pumping_mode = ref::PumpingMode::load(collections, "easy"); // AnimationProfile physics_mode easy
-        impl->push_limits = ref::PushLimits::load(collections, "easy");
+        impl->physics_mode = paths.physics_mode; // AnimationProfile physics_mode (Processed2528)
+        impl->pumping_mode = ref::PumpingMode::load(collections, physics_mode_key(paths.physics_mode));
+        impl->push_limits = ref::PushLimits::load(collections, physics_mode_key(paths.physics_mode));
         impl->profile.maximum_ground_angle_degrees = collections.real("anim_motion", "pushing", "disable_push_brake_at_slope");
         impl->profile.skitch_transition_time = collections.real("anim_skitching", "default", "LongSkitchIntoReachTime");
         impl->profile.handplant_thresholds = {collections.real("anim_handplant", "default", "Hash_B9012B86EB5258FE"),
                                               collections.real("anim_handplant", "default", "Hash_512342FB1D4A7D57"),
                                               collections.real("anim_handplant", "default", "Hash_673F3B1BD056C39E")};
         impl->profile.magnitude_threshold = collections.real("inputlistener", "default", "StickMagnitudeMinToCountHeld");
-        // Same slot-292 (INFERRED anim_motion/jumping) and physics_mode easy +76
+        // Same slot-292 (INFERRED anim_motion/jumping) and physics_mode +76
         // inputs the old ollie path used, from the S3DECK03/04 profile (the
         // viewer only launches when the profile carries them).
         if (deck.jump) {
             if (deck.jump->anim_motion_jumping) impl->jump_settings = research::trick_height_settings(*deck.jump->anim_motion_jumping);
-            impl->jump_settings.allow_height_override = ((deck.jump->modes[0][76 / 4] >> 24) & 0xFFu) != 0;
+            impl->jump_settings.allow_height_override = ((deck.jump->modes[paths.physics_mode][76 / 4] >> 24) & 0xFFu) != 0;
         }
         return std::unique_ptr<GraphSkater>(new GraphSkater(std::move(impl)));
     } catch (const std::exception& error) {
@@ -342,13 +399,48 @@ void GraphSkater::reset_host_trackers() {
     // activation timers 8364/8368 are not written.
     impl_->truck_steering.deck_tilt = 0.f;
     impl_->truck_steering.targets = {};
+    // The reset continuation re-enters PhysicsGround (82D37538): wobble reset 82D376D0,
+    // push scalar 2640 = 1 and damped turn 2644 = 0 (finish_entry).
+    impl_->wobble.reset();
+    impl_->steering_push_scalar = 1.f;
+    impl_->steering_damped_turn = 0.f;
 }
 
+// ==== wipeout: WipeoutGround Enter 82D3B5E8 writes ground.steering.targets = 0 ====
+void GraphSkater::zero_truck_steering() { impl_->truck_steering.targets = {}; }
+// ==== plants ====
+void GraphSkater::set_plant_reckoning(const std::array<float, 4>& up, const std::array<float, 4>& heading) {
+    impl_->plant_reckoning = std::pair<V4, V4>{up, heading};
+}
+// ==== respawn ==== skater_animation.rs checkpoint_stance / request_checkpoint_stance.
+std::uint32_t GraphSkater::checkpoint_stance() const { return impl_->skater->checkpoint_stance(); }
+void GraphSkater::request_checkpoint_stance(std::uint32_t foot) { impl_->skater->request_checkpoint_stance(foot); }
+// ==== end respawn ====
+
 const StockCollections& GraphSkater::collections() const { return *impl_->collections; }
+const AnimationMetadata& GraphSkater::metadata() const { return impl_->source->metadata(); } // ==== offboard ====
+const std::vector<std::string>& GraphSkater::bone_names() const { return impl_->source->frames().bone_names; }
+std::vector<std::int32_t> GraphSkater::bone_parents() const {
+    const auto p = impl_->source->parents();
+    return {p.begin(), p.end()};
+}
+std::vector<std::array<std::array<float, 4>, 4>> GraphSkater::rest_globals() const {
+    PoseCommand command;
+    command.kind = PoseCommand::Kind::Pose;
+    command.name = "RIG_TPOSE";
+    const auto& evaluator = impl_->skater->evaluator;
+    return evaluator.hierarchy(evaluator.evaluate(std::span<const PoseCommand>(&command, 1)));
+}
+std::array<std::size_t, 24> GraphSkater::part_bones() const { return impl_->part_map.bone_indices; }
+std::array<research::PoseWords, 24> GraphSkater::part_physics_frames() const { return impl_->part_map.physics_frames; }
 
 void GraphSkater::set_skeleton_root(const std::array<std::array<float, 4>, 4>& animation_to_world) {
     impl_->skeleton_root = animation_to_world;
 }
+void GraphSkater::set_foot_ik(std::optional<FootIkObservation> observation) { impl_->foot_ik = observation; }
+// ==== wallride ====
+void GraphSkater::set_board_ground(std::optional<BoardGroundObservation> observation) { impl_->board_ground = observation; }
+void GraphSkater::set_camera_basis(std::optional<std::array<std::array<float, 3>, 3>> basis) { impl_->camera_basis = basis; }
 
 std::optional<std::vector<std::array<float, 2>>> GraphSkater::pattern(const std::string& file, const std::string& name) const {
     const auto it = impl_->patterns.find(file);
@@ -364,12 +456,23 @@ std::optional<std::vector<std::array<float, 2>>> GraphSkater::pattern(const std:
 
 TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, const Pads& pads, std::size_t device,
                              std::optional<std::array<float, 4>> air_suggested_normal,
-                             const PhysicalPublication* publication, const KnownAirReckoning* known_air) {
+                             const PhysicalPublication* publication, const KnownAirReckoning* known_air,
+                             const GrindReckoningCall* grind, const BipedReckoningCall* biped) {
     auto& I = *impl_;
     auto& skater = *I.skater;
     auto& m = skater.motion;
     const float dt = lab.timestep();
-    const bool on_ground = phase != PhysicalPhase::air; // PhysicsGround 100 (ground and animated takeoff)
+    // PhysicsGround 100 (ground and animated takeoff); the grind states run
+    // their own reckoning (UpdateGrindStates) on the same filters and frames.
+    const bool on_ground = phase == PhysicalPhase::ground || phase == PhysicalPhase::takeoff;
+    const bool grinding_phase = phase == PhysicalPhase::grind;
+    const bool wipeout_phase = phase == PhysicalPhase::wipeout; // ==== wipeout: WipeoutGround 300 runs no reckoning ====
+    const bool plant_phase = phase == PhysicalPhase::plant;     // ==== plants: 602 / 601 hold the frames, 600 runs 82D8E1C0 ====
+    const bool biped_phase = phase == PhysicalPhase::biped;     // ==== offboard: BipedGround 500 / 502 (the skeleton's reckoning call) ====
+    const bool was_ground = I.previous_phase == PhysicalPhase::ground || I.previous_phase == PhysicalPhase::takeoff;
+    // ==== slide/revert ==== SlideGround 101 / RevertGround 102: the ground reckoning (deck heading).
+    const bool slide_phase = phase == PhysicalPhase::slide, revert_phase = phase == PhysicalPhase::revert;
+    const bool ground_reckoning = on_ground || slide_phase || revert_phase;
 
     // ------------------------------------------------ completed lab output (read only)
     const auto& deck = lab.body();
@@ -394,14 +497,29 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
         }
         if (lab.full_board() ? (part >= 4 && part < 7) : part == 0) trucks_or_deck = true;
     }
+    // REF with the riding outputs: Collision 3296..3299 / 3472 / 3475 / 3477 are BoardGround's per-part
+    // in_contact (FillPhysOut 82C02A80, board_input_output.rs); the lab list above (which also holds unloaded
+    // speculative contacts and the skater's) is the HOST stand-in. The normal sums stay as the HOST means.
+    if (I.board_ground && I.board_ground->part_contact) {
+        part_contact = *I.board_ground->part_contact;
+        wheel_contact = part_contact[0] || part_contact[1] || part_contact[2] || part_contact[3];
+        trucks_or_deck = part_contact[4] || part_contact[5] || part_contact[6];
+        anything_in_contact = wheel_contact || trucks_or_deck; // Collision 3477
+    }
     std::int32_t wheel_count = 0;
     if (lab.full_board())
         for (std::size_t i = 0; i < 4; ++i) wheel_count += part_contact[i] ? 1 : 0;
-    // HOST: BoardGround wheel normal (Ground96 / 80, wheel line queries 82C07788)
+    // HOST (--host-wallride): BoardGround wheel normal (Ground96 / 80, wheel line queries 82C07788)
     // and overall normal (Collision+32): normalised mean lab contact normals,
     // held while nothing touches.
     if (wheel_contact) I.wheel_normal = normalized(wheel_sum);
     if (dot3(overall_sum, overall_sum) > 0.f) I.overall_normal = normalized(overall_sum);
+    // ==== wallride ==== REF with the riding outputs: BoardGround 82C07D20 of the completed tick (wheel
+    // normal Ground96 / 80 -> Processed464, overall normal Collision+32); the HOST means above otherwise.
+    if (I.board_ground) {
+        I.wheel_normal = I.board_ground->wheel_normal;
+        I.overall_normal = I.board_ground->overall_normal;
+    }
     // REF BoardGround::sample_accelerations (PostPhysics 82C082B8..8444).
     std::array<V4, 7> accelerations{};
     {
@@ -431,7 +549,22 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     // state_selector.hpp); HOST without one (--host-air-owner: 100 / 200).
     const std::uint32_t state_16 = publication ? publication->state_16 : phase == PhysicalPhase::air ? 200u : 100u;
     const std::uint32_t category_12 = state_16 / 100u * 100u;
-    I.filtered.update(static_cast<std::int32_t>(category_12), static_cast<std::int32_t>(state_16), anything_in_contact);
+    {
+        FilteredState::Grind published_grind; // Runtime::filtered_output of the Grinds block (400..405 only)
+        if (publication && state_16 >= 400u && state_16 <= 405u) {
+            published_grind.kind = static_cast<std::int32_t>(publication->grind_family_136);
+            published_grind.scorable_id = publication->grind_scorable_152;
+            published_grind.name.words = publication->grind_name_156;
+            published_grind.crouch = publication->grind_crouch_132;
+        }
+        I.filtered.update(static_cast<std::int32_t>(category_12), static_cast<std::int32_t>(state_16), anything_in_contact,
+                          publication && state_16 == 201u && publication->targeting_grind_213, published_grind,
+                          publication && publication->ground_wall_ride_exit_316, // ==== wallride ==== Ground316
+                          publication && publication->offboard.flag_320, publication && publication->offboard.flag_315, // ==== offboard ====
+                          publication && publication->surfaces // ==== surfaces ==== Collision+16 of the completed tick
+                              ? std::optional<std::int32_t>{static_cast<std::int32_t>(publication->collision_surface_16)}
+                              : std::nullopt);
+    }
     const std::uint32_t category = I.filtered.category;
     // Skeleton COM (Skeleton+16144 -> Reckoning64) and velocity (+16176 -> Reckoning16).
     V4 com = deck_position, com_velocity = deck_velocity;
@@ -449,6 +582,10 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
         right_foot = translation(actor->record.pose[19]);
         left_toe = translation(actor->record.pose[16]);
         right_toe = translation(actor->record.pose[20]);
+        if (I.foot_ik) { // REF Skeleton Fill 82BE1D98 toe transform (foot_ik.rs physical_toe_positions)
+            right_toe = I.foot_ik->toes[0];
+            left_toe = I.foot_ik->toes[1];
+        }
     }
 #endif
     // ProcessAnimAttributes subset (previous animation tick): Processed2676 Turn,
@@ -476,14 +613,36 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     // BodySpin ground caller, GroundOrientation 82D8C8F0, CalculateTransform /
     // DynamicLean / Tilt; the animated takeoff included) and PhysicsAir
     // (advance 82D346C0 -> Reckoning::UpdateAirStates 82D8DBD8, air_reckoning.hpp).
-    if (on_ground != (I.previous_phase != PhysicalPhase::air)) I.pumping = {}; // Ground Enter 82D378DC / Exit 82D37B58
+    if (on_ground != was_ground) I.pumping = {}; // Ground Enter 82D378DC / Exit 82D37B58
+    // PhysicsGround 100 Enter 82D37538 / Exit 82D37B20 (the viewer's ground phase): Enter resets
+    // the wobble (82D376D0) and sets 2640 = 1 / 2644 = 0 (finish_entry); Exit sets 2644 = 0 / 2640 = 1.
+    if ((phase == PhysicalPhase::ground) != (I.previous_phase == PhysicalPhase::ground)) {
+        if (phase == PhysicalPhase::ground) I.wobble.reset();
+        I.steering_push_scalar = 1.f;
+        I.steering_damped_turn = 0.f;
+    }
+    // ==== slide/revert ==== Slide Enter 82D3A700 / Exit 82D3A828 (SlideState::exit) set the Slide
+    // pair to 1 / 0; Slide Enter clears the spin pair (Reckoning 1568 / 1572), and so does Ground
+    // Enter 82D37538 after a slide or a revert.
+    if (slide_phase != (I.previous_phase == PhysicalPhase::slide)) {
+        I.slide_steering_push = 1.f;
+        I.slide_damped_turn = 0.f;
+    }
+    if (slide_phase && I.previous_phase != PhysicalPhase::slide) I.air_state.reset_spin();
+    if (phase == PhysicalPhase::ground && (I.previous_phase == PhysicalPhase::slide || I.previous_phase == PhysicalPhase::revert))
+        I.air_state.reset_spin();
+    // ==== end slide/revert ====
     // PhysicsAir exit 82D346A0 and Ground Enter 82D37538 reset the spin pair;
     // PhysicsAir enter 82D34388 (and SetPhysicsState) zero the air time.
-    if (on_ground && I.previous_phase == PhysicalPhase::air) I.air_state.reset_spin();
+    // The grind Update keeps it (UpdateGrindStates has no ResetSpin); Ground
+    // Enter after a grind resets it, Nonspecific Enter 82D42D80 resets it.
+    if ((on_ground || grinding_phase || wipeout_phase) && I.previous_phase == PhysicalPhase::air) I.air_state.reset_spin();
+    if (on_ground && I.previous_phase == PhysicalPhase::grind) I.air_state.reset_spin();
+    if (grind && grind->reset_spin) I.air_state.reset_spin();
     // PhysicsAir time_in_state / Processed2664 for the PhysicsAir inputs. HOST: a
     // KnownAir <-> PhysicsAir change inside one air phase keeps it running (the
     // game zeroes the state timer on every change).
-    if (!on_ground && I.previous_phase != PhysicalPhase::air) I.air_time = 0.f;
+    if (phase == PhysicalPhase::air && I.previous_phase != PhysicalPhase::air) I.air_time = 0.f;
     auto& reckoning = *I.reckoning;
     // KnownAir's Reckoning writes of the completed tick, in its order (skate-game
     // known_air/flip.rs, lifecycle.rs): ResetBodyFlip 82D8E9E0 on Enter / Exit and
@@ -504,13 +663,45 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
         I.air_state.flip_angle = 0.f;
     }
     if (known_air && known_air->clear_spin) I.air_state.reset_spin(); // Exit 82D35920
-    if (on_ground) {
+    if (grinding_phase) {
+        // ---- REF UpdateGrindStates 82D8E3E0 (skate-core grind_forces/reckoning.rs),
+        // called by the grind Update 82D3F4E8 / Nonspecific 82D42DF0 of the completed
+        // physics tick with its support normal, deck heading and smoothing.
+        if (!grind) throw std::runtime_error("The grind phase requires the grind states' reckoning call");
+        const V4 old_up = ref::lanes3(reckoning.up);
+        reckoning.dynamic_up = reckoning.up;
+        reckoning.up_velocity = {};
+        I.frames.target_lean_angle = 0.f;
+        I.air_state.secondary_lean_angle = 0.f;
+        reckoning.ground_blend = 0.f;
+        const V4 ground = reckoning.ground_filter.update(I.orientation_settings.ground_normal_smoothing, grind->normal);
+        reckoning.ground_normal = ref::lanes3(ground);
+        I.frames.heading = grind->heading;
+        V4 candidate{};
+        for (std::size_t i = 0; i < 4; ++i) candidate[i] = std::fma(old_up[i], grind->smoothing, grind->normal[i] * (1.f - grind->smoothing));
+        // NormalizeSafe with 830BD350 (1e-6): short candidates retain the preceding up.
+        V4 up_vector = old_up;
+        if (ref::length(candidate) > std::bit_cast<float>(0x358637BDu)) {
+            const float inverse = ref::inverse_length_squared(dot3(candidate, candidate), 2);
+            for (std::size_t i = 0; i < 4; ++i) up_vector[i] = candidate[i] * inverse;
+        }
+        reckoning.up = ref::lanes3(up_vector);
+        reckoning.target = reckoning.up;
+        (void)reckoning.slow_filter.filter(up_vector);
+        (void)reckoning.fast_filter.filter(up_vector);
+        reckoning.slow_filter.publish_current(up_vector);
+        reckoning.fast_filter.publish_current(up_vector);
+        I.frames.calculate_transform(up_vector, ground);
+        I.frames.calculate_tilt(grind->reverse_stance, I.tilt_vs_rotation, I.tilt_vs_slope);
+        // The grind caller passes updateBodySpin = false: the ground branch with 0.
+        ref::body_spin_update_ground(I.body_spin, 0.f);
+    } else if (ground_reckoning) { // ==== slide/revert: Slide / Revert run 82D8C8F0 too (riding_outputs.rs update_slide_reckoning) ====
         const V4 previous_right = I.frames.system[0];
-        if (phase == PhysicalPhase::ground) I.frames.heading = deck_z; // the animated takeoff retains its heading
+        if (phase == PhysicalPhase::ground || slide_phase || revert_phase) I.frames.heading = deck_z; // the animated takeoff retains its heading
         ref::body_spin_update_ground(I.body_spin, pa.physical_body_spin); // BodySpin history (Processed2812)
         ref::GroundOrientationInput in;
         in.com_to_deck = com_to_deck;
-        in.ground_normal = I.wheel_normal;          // Processed464 <- Ground96 (HOST wheel normal)
+        in.ground_normal = I.wheel_normal;          // Processed464 <- Ground96 (REF BoardGround; HOST --host-wallride)
         in.dynamic_up = I.dynamic_normal.normal;     // Processed528 <- Ground64 (REF, previous publication)
         in.speed = speed_160;                        // Processed2652 <- SkateboardMotion160
         in.wheel_contact_count = wheel_count;        // Processed2556
@@ -525,7 +716,31 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
         I.frames.calculate_transform(reckoning.up, reckoning.ground_normal);
         I.frames.calculate_dynamic_lean(reckoning.up, reckoning.dynamic_up);
         I.frames.calculate_tilt(flipped, I.tilt_vs_rotation, I.tilt_vs_slope);
-    } else {
+    } else if (plant_phase) {
+        // ==== plants: HandPlant Update 82D4C3D8 -> AirReckoning::update_plant (Reckoning 82D8E1C0) with the
+        // plant frame's up / heading of the completed tick (stance Processed2468 bit 20); Boneless 82D4C9B8 and
+        // FootPlant 82D70E40 call no reckoning, so the frames hold.
+        if (I.plant_reckoning)
+            ref::air_reckoning_plant(reckoning, I.frames, I.body_spin, I.air_state, I.air_settings, I.plant_reckoning->first,
+                                     I.plant_reckoning->second, flipped);
+        // ==== end plants ====
+    } else if (biped_phase) {
+        // ==== offboard: the Biped skeleton update 82BDE060's terminal call 82D8E3E0 (82BDE2CC passes
+        // r7 = 1, physical body spin 2812) of the completed physics tick: ground_reckoning::update on the
+        // shared reckoning owners (offboard skeleton_ground/state.rs finish_reckoning). ====
+        if (biped) {
+            const auto& up_before = reckoning.up;
+            reference::offboard::ground_reckoning::Input in;
+            in.previous_up = {up_before[0], up_before[1], up_before[2], 0.f};
+            in.requested_up = biped->up;
+            in.requested_forward = biped->forward;
+            in.blend = biped->blend;
+            in.reverse_stance = biped->reverse_stance;
+            in.enable_body_spin_input = true;
+            in.physical_body_spin_2812 = biped->physical_body_spin;
+            (void)reference::offboard::ground_reckoning::update(reckoning, I.frames, I.body_spin, I.air_state, I.offboard_reckoning.view(), in);
+        }
+    } else if (!wipeout_phase) { // ==== wipeout: Wipeout300 Update 82D3B9C8 calls no reckoning; the frames hold ====
         ref::AirReckoningInput in;
         if (known_air && known_air->update) {
             // KnownAir Update 82D35C58 (known_air.hpp, computed by the viewer's state
@@ -584,8 +799,8 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
         in.additive_spin = false;
         in.direct_spin = false;
         in.reverse_stance = flipped;
-        in.easy_body_spins = I.air_settings.modes[0].easy_body_spins; // physics_mode easy (index 0)
-        in.perfect_body_flips = I.air_settings.modes[0].perfect_body_flips;
+        in.easy_body_spins = I.air_settings.modes[I.physics_mode].easy_body_spins; // the selected physics_mode
+        in.perfect_body_flips = I.air_settings.modes[I.physics_mode].perfect_body_flips;
         ref::air_reckoning_update(reckoning, I.frames, I.body_spin, I.air_state, I.air_settings, in);
         I.air_time += dt;
     }
@@ -604,6 +819,16 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
         I.pumping.update(I.pumping_settings, I.pumping_mode,
                          {deck_position, reckoning.ground_normal, com_to_deck, 0.f,
                           static_cast<std::uint8_t>(pa.player_controlled_pump ? 1 : 0)});
+    // ==== slide/revert ==== REF Revert Update 82D435FC..36A0 (pumping.rs update_revert): controller
+    // Update with the processed timestep 2604, the deck angle |(|angle(deck Z, Reckoning up)|) - pi/2|
+    // (0 with a Balance) and Processed2472 bit 16 as the intentional byte (no reference producer sets
+    // that bit). SlideGround runs no pumping update.
+    else if (revert_phase)
+        I.pumping.update(I.pumping_settings, I.pumping_mode,
+                         {deck_position, reckoning.ground_normal, com_to_deck,
+                          ref::slide_revert::revert_pumping_deck_angle(pa.balance /* Processed2720 */, deck_z, reckoning.up),
+                          static_cast<std::uint8_t>((pa.flags_2472 >> 16) & 1u)},
+                         dt);
     // REF physical_feedback.rs 82DB7A38..7A54: dot(system position - board position, system up).
     const float animation_height = dot3(sub(com, deck_position), up);
     // REF turn conditioner 82DEFF38 (input module port, physics_animation settings).
@@ -611,7 +836,7 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     const float lean = (flags_2468 & 0x0010'0000u) ? I.frames.target_lean_angle : -I.frames.target_lean_angle;
     const auto conditioned = input::turn_conditioner::update(
         I.turn_state,
-        {speed_160, 0.f /* HOST SpeedWobble+36: the wobble owner is not run by the lab */, lean, pa.turn,
+        {speed_160, I.wobble.amplitude() /* REF SpeedWobble+36 of the completed physics tick */, lean, pa.turn,
          static_cast<std::uint8_t>((flags_2468 >> 31) & 1u), static_cast<std::uint8_t>(skater.packet.mirrored ? 1 : 0)},
         I.turn_settings);
     // REF ground acceleration 82DF0508 / IsBumped 82BA7310 (anim_motion/bumps).
@@ -625,13 +850,13 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     // HOST time-to-land stand-in: ballistic deck trajectory against the plane of
     // the last grounded deck height (valid only in the air). Published only
     // without a publication (--host-air-owner); always returned as a diagnostic.
-    if (on_ground) {
+    if (ground_reckoning) { // ==== slide/revert: the ground states ====
         I.takeoff_plane_y = deck_position[1];
         I.plane_valid = true;
     }
     float ballistic_time = 0.f;
     bool ballistic_valid = false;
-    if (!on_ground && I.plane_valid) {
+    if (!ground_reckoning && I.plane_valid) {
         const float g = gravity[1];
         const float vy = deck_velocity[1], dy = deck_position[1] - I.takeoff_plane_y;
         const float disc = vy * vy - 2.f * g * dy;
@@ -682,6 +907,7 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     }
 #endif
     I.previous_phase = phase;
+    I.plant_reckoning.reset(); // ==== plants: one call per completed tick ====
     const auto [fakie, mirrored] = skater.stance();
 
     // ------------------------------------------------ pad -> input module -> AG intents
@@ -701,6 +927,8 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
         const float lower = -1.f - value >= -0.f ? -1.f : value;
         transition_action = 1.f - lower >= -0.f ? lower : 1.f;
     }
+    // ==== offboard: the completed tick's off-board PhysOut (all zero: the reset, without the owner) ====
+    const OffboardPublication offboard = publication ? publication->offboard : OffboardPublication{};
     input::ListenerContext context;
     context.timestep = dt;
     context.magnitude_held = {I.profile.magnitude_threshold, 0.f};
@@ -716,100 +944,130 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     context.air_reckoning_active = false;
     // REF produce_analog runs every frame with the effective skeleton root Z;
     // REF biped correction absent (biped contact inactive on board).
-    context.offboard_observation = input::OffboardAnalogObservation{root_z, std::nullopt};
-    context.gesture_difficulty = 0; // REF AnimationProfile physics_mode "easy" index 0
+    // ==== offboard: REF the Biped contact correction (OffBoard 288 iff 333) of the completed tick ====
+    context.offboard_observation = input::OffboardAnalogObservation{root_z, publication ? publication->offboard.biped_correction : std::nullopt};
+    context.gesture_difficulty = static_cast<std::uint32_t>(I.physics_mode); // REF AnimationProfile physics_mode index
     context.physical_state = state_16;
     context.reverse_wipeout_control_x = false; // TU3 native (the reference's PC bail convention is off)
-    const auto intents = I.listener.tick(actions, context);
+    // PlayerUI 82898D20 off-board remap (skate-game physics/controls.rs update_for_physics): with the
+    // completed tick in category 500, not grabbing an object (OffBoard 304) and not LandingOnDeck 503, the
+    // left stick (actions 64 / 65) becomes the camera-relative world X / Z the off-board intents publish as
+    // OB_BipedWorldX / Z (82898D98..8FAC: [-LR, 0, UD] through the presentation camera basis).
+    std::optional<std::array<float, 2>> offboard_axes;
+    if (category_12 == 500u && !offboard.flag_304 && state_16 != 503u && I.camera_basis)
+        offboard_axes = input::offboard_camera_axes({actions.value(64), actions.value(65)}, *I.camera_basis);
+    input::OffboardActionMap remapped(actions, offboard_axes);
+    const auto intents = I.listener.tick(remapped, context);
 
     // ------------------------------------------------ animation_phase.rs observations
     m.score_packet = {};
-    m.manual_exit = false;                       // HOST: Animation168 (ground manual opposition owner)
+    // REF Animation168: PhysicsGround Fill 82D3A388 publishes the manual controller's opposing-motion
+    // byte (ground_riding.hpp, main.cpp ground update); HOST false with --host-air-owner.
+    m.manual_exit = publication ? publication->manual_opposition_168 : false;
     m.deck_yaw_pitch = deck_yaw_pitch;            // REF Skeleton 536/540 (82BE1AE8)
-    m.offboard_cadence_phase = 0.f;              // HOST: OffBoard 80 (biped owner)
-    m.offboard_locomotion_state = 0u;            // HOST: OffBoard 84
-    m.ground_slope_type = 0u;                    // HOST: OffBoard 88
-    m.biped_ground_thin = false;                 // HOST: OffBoard 330
-    skater.action.dropping_in = false;           // HOST: Grinds 324 (drop-in owner)
+    // ==== offboard: REF OffBoard 80 / 84 (ProcessOutput 82DB7218..7258 from the shared Biped 720 / 716,
+    // every state) and 88 / 330 (BipedGround Fill 82D32D38) of the completed tick; the resets (0)
+    // without a publication or the off-board owner (--host-offboard: HOST) ====
+    m.offboard_cadence_phase = offboard.cadence_phase_80;
+    m.offboard_locomotion_state = offboard.locomotion_state_84;
+    m.ground_slope_type = offboard.kind_88;
+    m.biped_ground_thin = offboard.flag_330;
+    // REF Grinds 324 (tipslide drop-in byte, grind Fill; reset false). HOST false without a publication.
+    skater.action.dropping_in = publication && publication->grind_dropping_in_324;
     // Board possession 82D76D20: the skateboard controller is stopped outside
     // states 500..502 (state_448 = 0), so REF held/free/returning are false.
+    // ==== offboard: SkateboardController FillPhysOut 82D76D20 (every state) / BipedGround Fill of the completed tick ====
     m.toggle_board_physical = motion::offboard::ToggleBoardPhysical{
-        false,  // HOST grabbing_object: OffBoard 304 (world-grab owner)
-        false,  // REF holding_board: state_448 == 1
-        false,  // REF free_board: state_448 in 2..4
-        false,  // HOST retrieval_blocked: state flag 87
-        false,  // REF retrieval_active: state_448 == 4
-        0.f,    // HOST yaw: OffBoard 36 (bone 11 against the possession frame)
-        0.f};   // REF pitch: Fill writes 0.0
+        offboard.flag_304,            // REF grabbing_object: OffBoard 304 (BipedGround Fill; no grab objects in the viewer)
+        offboard.flag_311,            // REF holding_board: state_448 == 1
+        offboard.free_board_312,      // REF free_board: state_448 in 2..4
+        offboard.state_87,            // REF retrieval_blocked: state flag 87 (Processed2484 bit 10)
+        offboard.returning_board_313, // REF retrieval_active: state_448 == 4
+        offboard.angle_36,            // REF yaw: OffBoard 36 (bone 11 against the possession frame)
+        offboard.angle_40};           // REF pitch: Fill writes 0.0
     m.runout_physical = motion::offboard::RunoutObservation{
-        false,                // HOST OffBoard 331
-        {},                   // HOST OffBoard 64/128 velocity
+        offboard.trajectory_valid_331, // REF OffBoard 331 (BipedAir Fill; reset 0) ==== offboard ====
+        offboard.vector_64,            // REF OffBoard 64 (the shared Biped velocity 512, every state) ==== offboard ====
         com_velocity,         // REF Reckoning16 = Skeleton+16176 (HOST deck velocity without a skater)
         up,                   // REF Reckoning96 = reckoning up
-        effective_x,          // HOST Skeleton drive frame 0 X (root frames owner): deck X
+        offboard.drive_frame_0_x ? *offboard.drive_frame_0_x : effective_x, // REF Skeleton12624 drive frame 0 X (HOST deck X without the off-board owner)
         mirrored};            // REF animation stance
+    // ==== wipeout: Wipeout300 Fill 82D3EEE8 of the completed tick (wipeout_owner.hpp); without a
+    // publication (--host-air-owner) or outside state 300 the ProcessOutput resets ====
     m.wipeout_physical = motion::wipeout::Physical{
-        // HOST wipeout-state outputs at their resets (Wipeout300 Fill 82D3EEE8 owner):
-        // Skeleton599, Animation144 (82DE3F38 stores FLT_MAX), Skeleton548, Animation148, flag 82.
-        false, std::numeric_limits<float>::max(), 0.f, 0u, false,
+        publication && publication->wipeout_over_599,                                            // Skeleton599
+        publication ? publication->wipeout_collision_time_144 : std::numeric_limits<float>::max(), // Animation144
+        publication ? publication->wipeout_no_support_time_548 : 0.f,                            // Skeleton548
+        publication ? publication->wipeout_profile_148 : 0u,                                     // Animation148
+        publication && publication->wipeout_below_surface_82,                                    // State82
         hips_up_y ? hips_up_y : std::optional<float>(deck_y[1]), // REF record.pose[23] Y.y (HOST deck Y.y without skater)
-        0.f, 0.f};                   // HOST Skeleton 496/500
+        publication ? publication->wipeout_hips_right_angle_496 : 0.f,                           // Skeleton496
+        publication ? publication->wipeout_hips_up_angle_500 : 0.f};                             // Skeleton500
+    // ==== end wipeout ====
     // REF CalcLandingQuality 82DE61D0, reset every tick (publish_feedback).
     core::landing_quality::Output landing{};
-    landing.update({I.filtered.previous_category, category, I.overall_normal /* HOST Collision+32 */, deck_velocity,
+    landing.update({I.filtered.previous_category, category, I.overall_normal /* REF Collision+32 (HOST --host-wallride) */, deck_velocity,
                     flipped, deck_z, I.air_state.spin_speed /* REF Reckoning1572 (Ground Enter clears it first) */},
                    I.landing_settings);
     m.landing_physical = motion::landing::Physical{animation_height, landing.spin_92, landing.landing_type_96,
                                                    m.riding.last_good_landing_velocity};
     m.prelanding_physical = motion::air::PrelandingPhysical{
-        false,                               // HOST Air 444
+        publication && publication->air_444, // ==== wallride ==== REF Air 444 (selection wall ride; HOST false: --host-wallride)
         air_normal_144_y,                    // REF Air 144 landing normal Y (HOST overall normal: --host-air-owner)
         published_previous_lateral_tilt[0],  // REF Animation16 previous lateral tilt
         com_velocity[1],                     // REF Reckoning16.Y
-        false, false, 0.f,                   // HOST OffBoard 316, 319, 32
+        offboard.flag_316, offboard.flag_319, offboard.scalar_32, // REF OffBoard 316, 319, 32 ==== offboard ====
         time_to_land_valid,                  // REF Air 437 (HOST ballistic: --host-air-owner)
         air_normal_36,                       // REF Air 32 landing normal Y (HOST overall normal: --host-air-owner)
         time_to_land,                        // REF Air 184 (HOST ballistic: --host-air-owner)
         animation_height};                   // REF
     m.air_leg_physical = motion::air::AirLegPhysical{com_velocity, com, up, right_toe, left_toe, animation_height,
-                                                     false, time_to_land /* Air 184 */};
-    skater.action.physical_conditions = action::PhysicalConditions{false /* HOST flag 77 */, state_16};
+                                                     offboard.flag_316 /* REF OffBoard 316 ==== offboard ==== */, time_to_land /* Air 184 */};
+    skater.action.physical_conditions = action::PhysicalConditions{offboard.state_77 /* REF flag 77 ==== offboard ==== */, state_16};
     motion::stock::GameplayConditions gameplay{};
     gameplay.state = state_16;
-    gameplay.wants_runout = false;       // HOST flag 78
-    gameplay.physics_wiping = false;     // HOST flag 59
+    // ==== wipeout: State 78 / 59 / 63 || 65 of the completed tick (wipeout_owner.hpp; the resets without a publication) ====
+    gameplay.wants_runout = publication && publication->state_78;     // IsRunout 82DB9188
+    gameplay.physics_wiping = publication && publication->state_59;   // Processed2468 bit 18
     gameplay.body_flipping = I.air_state.flip_active; // REF Air 441 (82DB70D0; BeginBodyFlip 82D8EAB0 is KnownAir's)
     gameplay.bumped = bumped;            // REF IsBumped 82BA7310
-    gameplay.wants_wipeout = false;      // HOST flags 63/65
-    gameplay.grabbing_object = false;    // HOST OffBoard 304
-    gameplay.retrieving_board = false;   // HOST OffBoard 323
-    gameplay.dropping_board = false;     // HOST OffBoard 322
-    gameplay.in_biped_air = false;       // HOST OffBoard 328
-    gameplay.hippy_hurdling = false;     // HOST OffBoard 317
-    gameplay.handplant_flags = 0;        // HOST Air 324
-    gameplay.handplant_time = 0.f;       // HOST Air 320
+    gameplay.wants_wipeout = publication && (publication->state_63 || publication->state_65); // 82BA4400 (63: HOST false)
+    // ==== end wipeout ====
+    // ==== offboard: REF OffBoard 304 / 323 / 322 / 328 / 317 of the completed tick ====
+    gameplay.grabbing_object = offboard.flag_304;
+    gameplay.retrieving_board = offboard.retrieving_board_323;
+    gameplay.dropping_board = offboard.dropping_board_322;
+    gameplay.in_biped_air = offboard.flag_328;
+    gameplay.hippy_hurdling = offboard.hippy_hurdling_317;
+    // ==== plants: REF HandPlantManager Air 324 / 320 and FootPlantManager Air 448 / 212 / 208 of the completed
+    // tick (plants.hpp); HOST zeros with --host-plants or without a publication ====
+    const bool plants = publication && publication->plants;
+    gameplay.handplant_flags = plants ? publication->handplant_flags_324 : 0u;
+    gameplay.handplant_time = plants ? publication->handplant_time_320 : 0.f;
     gameplay.handplant_thresholds = I.profile.handplant_thresholds; // REF
-    gameplay.footplant_active = false;   // HOST Air 448
-    gameplay.footplant_duration = 0.f;   // HOST Air 212
-    gameplay.footplant_contact_time = 0.f; // HOST Air 208
+    gameplay.footplant_active = plants && publication->footplant_448;
+    gameplay.footplant_duration = plants ? publication->footplant_duration_212 : 0.f;
+    gameplay.footplant_contact_time = plants ? publication->footplant_contact_time_208 : 0.f;
+    // ==== end plants ====
     gameplay.time_to_skitch = -1.f;      // REF ground update: no skitch target writes -1
     gameplay.skitch_transition_time = I.profile.skitch_transition_time; // REF
     gameplay.time_to_land = time_to_land;             // REF Air 184 (HOST ballistic: --host-air-owner)
     gameplay.time_to_land_valid = time_to_land_valid; // REF Air 437 (HOST ballistic: --host-air-owner)
-    gameplay.offboard_trajectory_time = 0.f;          // HOST OffBoard 120
-    gameplay.offboard_trajectory_valid = false;       // HOST OffBoard 331
+    gameplay.offboard_trajectory_time = offboard.trajectory_time_120;      // REF OffBoard 120 ==== offboard ====
+    gameplay.offboard_trajectory_valid = offboard.trajectory_valid_331;    // REF OffBoard 331
     gameplay.trucks_or_deck_contact = trucks_or_deck; // REF Collision 3472/3475 (lab truck/deck part contacts)
-    gameplay.offboard_time_to_land = 0.f;             // HOST OffBoard 32
-    gameplay.offboard_air_scalar_92 = 0.f;            // HOST OffBoard 92
-    gameplay.offboard_air_translation = {};           // HOST OffBoard 96
-    gameplay.offboard_landing_normal = {};            // HOST OffBoard 192
-    gameplay.offboard_committed_to_motion = false;    // HOST OffBoard 329
-    gameplay.offboard_obstacle_distance = 0.f;        // HOST OffBoard 112
-    gameplay.offboard_edge_distance = 0.f;            // HOST OffBoard 116
+    // ==== offboard: REF OffBoard 32 / 92 / 96 / 192 / 329 / 112 / 116 of the completed tick ====
+    gameplay.offboard_time_to_land = offboard.scalar_32;
+    gameplay.offboard_air_scalar_92 = offboard.scalar_92;
+    gameplay.offboard_air_translation = offboard.vector_96;
+    gameplay.offboard_landing_normal = offboard.vector_192;
+    gameplay.offboard_committed_to_motion = offboard.flag_329;
+    gameplay.offboard_obstacle_distance = offboard.scalar_112;
+    gameplay.offboard_edge_distance = offboard.distance_116;
     gameplay.reached_apex = com_velocity[1] < 0.f;    // REF 82BA5C78 Reckoning16.Y < 0
-    gameplay.can_land_on_board = false;               // HOST OffBoard 316
-    gameplay.landing_turning = false;                 // HOST OffBoard 318
-    gameplay.grind_contact = false;                   // HOST Grinds 318/322
+    gameplay.can_land_on_board = offboard.flag_316;   // REF OffBoard 316 ==== offboard ====
+    gameplay.landing_turning = offboard.flag_318;     // REF OffBoard 318
+    gameplay.grind_contact = publication && publication->grind_contact_318_322; // REF Grinds 318 || 322 (322: reset 0)
     gameplay.wheel_contact = wheel_contact;           // REF any Collision 3296..3299 (lab wheel contacts)
     gameplay.tricks_blocked_on_stairs = false;        // REF constant
     gameplay.moving_object = state_16 == 502;         // REF
@@ -819,32 +1077,47 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     m.native_physical = motion::native::Physical{com_velocity, up, I.frames.ground[2], I.frames.ground};
     m.bump_acceleration = ground_acceleration; // REF PhysOutAnimation 112 (82DF0508)
     m.gesture_physical = motion::native::GesturePhysical{
-        false,                                       // HOST Processed2480 bit 12
-        false,                                       // REF category_12 == 500
+        offboard.owner && (I.previous_offboard_2480 & 0x1000u) != 0u, // REF 82DB74D8 Processed2480 bit 12 (HippyJumping; HOST false with --host-offboard) ==== offboard ====
+        category_12 == 500u,                         // REF category_12 == 500 ==== offboard ====
         std::array<std::uint32_t, 4>{0u, 1u, 2u, 3u}, // REF AnimationProfile gesture selections
         false, false};                               // REF suppress_up, force_brake_bypass
     m.shove_physical = motion::hand::ShovePhysical{
         false,          // HOST interaction trigger: Processed probe 1792 (interaction probe owner)
         {},             // REF zero without a trigger
-        false,          // REF category_12 == 500
-        false,          // REF OffBoard 311 (controller stopped)
+        category_12 == 500u, // REF category_12 == 500 ==== offboard ====
+        offboard.flag_311,   // REF OffBoard 311
         animation_height};
-    // animation_grind.rs publish: FilteredState reset grind (no grind owner).
-    m.grind_physical = motion::grind::Physical{false, encode_name(""), {deck_velocity[0], deck_velocity[1], deck_velocity[2]},
+    // animation_grind.rs publish: the FilteredState grind (82DE5BA0 caches the
+    // Grinds block in 400..405) and the Grinds / Air 443 conditions of the
+    // completed tick. Without a publication (--host-air-owner): the resets.
+    const auto filtered_grind = I.filtered.grind();
+    const bool grinding = I.filtered.grinding();
+    m.grind_physical = motion::grind::Physical{grinding, filtered_grind.name, {deck_velocity[0], deck_velocity[1], deck_velocity[2]},
                                                {effective_z[0], effective_z[1], effective_z[2]}, flipped, mirrored,
-                                               animation_height, 0.f, twist /* REF Skeleton 504 (HOST 0 without a skater) */};
-    m.grind_conditions = motion::grind::conditions::Physical{false, 0u, 0u, 0u, false, time_to_land /* air_time_184 */, false};
+                                               animation_height, filtered_grind.crouch,
+                                               twist /* REF Skeleton 504 (HOST 0 without a skater) */};
+    m.grind_conditions = motion::grind::conditions::Physical{
+        grinding,
+        publication ? publication->grind_family_136 : 0xFFFFFFFFu,  // Grinds 136 (reset u32::MAX)
+        publication ? publication->grind_approach_268 : 0u,          // animation chromosome 268[0]
+        publication ? publication->grind_trick_out_240 : 0u,         // Grinds 240
+        publication && publication->air_443,                         // Air 443 = selector 9653
+        time_to_land /* air_time_184 */,
+        publication && publication->grind_dropping_in_324};          // Grinds 324
     motion::ConditionInputs conditions;
-    // Processed464.y (Ground96 wheel normal) for the slope factor: HOST wheel normal.
-    conditions.speeds = motion::SpeedInputs{ground_speed, forward_speed, I.speed_and_slope.calculate(I.wheel_normal[1], forward_speed)};
-    conditions.physical_state = motion::PhysicalStateInputs{category, false, ""};
+    // Processed464.y (Ground96 wheel normal) for the slope factor: ==== wallride ==== REF BoardGround 82C07D20
+    // (HOST mean lab wheel contact normal with --host-wallride).
+    I.heading_adjust_factor = I.speed_and_slope.calculate(I.wheel_normal[1], forward_speed); // Processed2740 (82DB5E10)
+    conditions.speeds = motion::SpeedInputs{ground_speed, forward_speed, I.heading_adjust_factor};
+    conditions.physical_state = motion::PhysicalStateInputs{category, grinding, grinding ? attribute_text(filtered_grind.name) : ""};
     conditions.time_since_last_input = 0.f; // HOST Processed2748 (bit 2472.23 has no producer; reference value 0)
     conditions.mirrored = mirrored;
     conditions.riding_fakie = fakie;
-    conditions.push_brake = motion::PushBrakeInputs{I.wheel_normal[1] /* HOST Ground80 */, false /* HOST foot IK support */,
+    conditions.push_brake = motion::PushBrakeInputs{I.wheel_normal[1] /* REF Ground80 (BoardGround; HOST --host-wallride) */,
+                                                    I.foot_ik && I.foot_ik->support_failed_this_update /* REF SkeletonIK3185; HOST false with --host-foot-ik */,
                                                     I.profile.maximum_ground_angle_degrees};
     m.riding_conditions = motion::riding::RidingConditionInputs{com_velocity, root_x, root_z /* REF effective root */, deck_y[1],
-                                                                I.wheel_normal[1] /* HOST Ground80 */};
+                                                                I.wheel_normal[1] /* REF Ground80 (BoardGround; HOST --host-wallride) */};
     AnimationPhysical physical;
     physical.conditions = conditions;
     // REF physical_feedback.rs 82DB6EC0: conditioned turn, BoardMotion, Pumping.
@@ -858,18 +1131,23 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
                       external_velocity, ground_speed};
     physical.physical_stance = {skater.packet.regular_stance, skater.packet.riding_switch};
     physical.foot_frame = motion::push::PushFootFrame{left_foot, right_foot, deck_position, deck_y, deck_z, flipped};
-    physical.board_present = false;      // REF OffBoard 311 (controller stopped on board)
-    physical.physical_28_byte75 = false; // REF category_12 == 500
+    physical.board_present = offboard.flag_311;          // REF OffBoard 311 ==== offboard ====
+    physical.physical_28_byte75 = category_12 == 500u;   // REF category_12 == 500
     physical.time_since_teleport = m.riding.time_since_teleport;
 
     // ------------------------------------------------ advance
     AdditionalResetFields reset{};
-    reset.requested_physics_mode = 1; // AnimationPhaseOutput::new
+    // skate-game animation_phase_packet.rs: the reset's requested physics mode is the profile's
+    // physics_mode (the selected difficulty), published as packet state variant 10928.
+    reset.requested_physics_mode = static_cast<std::uint32_t>(I.physics_mode);
     skater.advance(I.graphs, dt, intents.action_intents, physical, reset);
 
     // ------------------------------------------------ outputs
     TickOutput out;
     out.parts = I.part_map.map(skater.hierarchy);
+    out.pose_globals.assign(skater.hierarchy.begin(), skater.hierarchy.end()); // foot IK originals / targets
+    out.pose_locals.reserve(skater.pose.size());
+    for (const auto& s : skater.pose) out.pose_locals.push_back(sqt_to_matrix(s));
     for (unsigned k = 0; k < 3; ++k) { // export order: fma over parts with the fractional weights
         float sum = 0.f;
         for (unsigned i = 0; i < 24; ++i) sum = std::fma(f(out.parts[i][12 + k]), f(I.weights.fractional[i]), sum);
@@ -888,6 +1166,11 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
                                kIn = named("InCoffin"), kLeaving = named("LeavingCoffin"), kPush = named("push_contact"),
                                kBodySpin = named("BodySpin"), kPhysBodySpin = named("PhysBodySpin"),
                                kHardTurn = named("HardTurn");
+    // scalar_attributes.rs handlers the ground update reads (Spin, Brake, RawTurn, ManualBrake, NoInput,
+    // GrabWorld, PlayingLanding, coffin flags) and contact_events.rs brake_contact.
+    static const AttributeName kSpin = named("Spin"), kBrake = named("Brake"), kRawTurn = named("RawTurn"),
+                               kManualBrake = named("ManualBrake"), kNoInput = named("NoInput"), kGrabWorld = named("GrabWorld"),
+                               kPlayingLanding = named("PlayingLanding"), kBrakeContact = named("brake_contact");
     // extended_attributes.rs flag handlers the state selection / PostInput latches
     // read (kind-0 attributes only, like dispatch_attribute). Wipeout, off-board,
     // plant, hippy-jump and boneless flags stay 0: their states have no viewer owner.
@@ -896,12 +1179,166 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
                                kFootJump = named("FootJump"), kFrontFlip = named("FrontFlip"), kBackFlip = named("BackFlip"),
                                kGrabbing = named("Grabbing"), kWantsLeft = named("WantsLeftAirGrab"),
                                kWantsRight = named("WantsRightAirGrab"), kOneFootIntent = named("OneFootIntent");
+    // Foot IK inputs: DisableFeetTargetIK (2480 bit 27) and the contact events'
+    // 2468 / 2472 bits (contact_events.rs).
+    static const AttributeName kDisableFeetTargetIK = named("DisableFeetTargetIK"), // kBrakeContact: declared above
+                               kRightHandGrab = named("right_hand_grab"), kLeftHandGrab = named("left_hand_grab"),
+                               kRightHandBone = named("righthand");
+    // Grind subset (scalar_attributes.rs / extended_attributes.rs dispatch, kind 0).
+    // ==== wipeout attribute subset (extended_attributes.rs / scalar_attributes.rs, kind 0) ====
+    static const AttributeName kWipeout = named("Wipeout"), kControlledWipeout = named("ControlledWipeout"),
+                               kWipeOutRecover = named("WipeOutRecover"), kStrongLegs = named("StrongWipeoutLegs"),
+                               kStrongArms = named("StrongWipeoutArms"), kPushOffImpulse = named("IsWipeoutPushOffImpulse"),
+                               kPushOff = named("IsWipeoutPushOff"), kStumbling = named("IsStumbling"),
+                               kWipeoutControlX = named("WipeoutControlX"), kWipeoutControlY = named("WipeoutControlY"),
+                               kWipeoutGestureX = named("WipeoutGestureStickX"), kWipeoutGestureY = named("WipeoutGestureStickY");
+    // ==== end wipeout ====
+    // ==== slide/revert (scalar_attributes.rs Slide; attribute_finalization.rs Revert / RevertDir, kind 0) ====
+    static const AttributeName kSlide = named("Slide"), kRevert = named("Revert"), kRevertDir = named("RevertDir");
+    bool revert_attribute = false;
+    float revert_direction = 1.f; // the accumulator's default direction (Accumulator::new)
+    // ==== end slide/revert ====
+    // ==== plants: extended_attributes.rs flag / scalar subset (kind 0) ====
+    static const AttributeName kAnimSkateboard = named("AnimSkateboard"), kOneFootAir = named("OneFootAir"),
+                               kFootPlanting = named("FootPlanting"), kNewHandPlant = named("NewHandPlant"),
+                               kAnimCommittedHandPlant = named("AnimCommittedHandPlant"), kBodyAdjustX = named("BodyAdjustX"),
+                               kBodyAdjustZ = named("BodyAdjustZ");
+    // ==== end plants ====
+    // ==== offboard attribute subset (scalar_attributes.rs / extended_attributes.rs dispatch, kind 0) ====
+    struct OffboardName { AttributeName name; int id; };
+    static const std::array<OffboardName, 59> kOffboard{{
+        {named("OB_Traj"), 0}, {named("OB_Air"), 1}, {named("OB_Jump"), 2}, {named("OB_StandingJump"), 3},
+        {named("OB_HoldBoard"), 4}, {named("OB_ReleaseBoard"), 5}, {named("OB_ThrowBoard"), 6}, {named("OB_RetrieveBoard"), 7},
+        {named("OB_RetrievingBoard"), 8}, {named("OB_DroppingBoard"), 9}, {named("OB_Sprint"), 10}, {named("BipedBoardOnGround"), 11},
+        {named("IsGroundMount"), 12}, {named("OB_DropIn"), 13}, {named("OB_Mounting"), 14}, {named("OB_Unmounting"), 15},
+        {named("OB_Dismount"), 16}, {named("AnimSkateboard"), 17}, {named("HippyJumping"), 18}, {named("PushTricking"), 19},
+        {named("KickoutDismount"), 20}, {named("RunoutDismount"), 21}, {named("FixLeftFoot"), 22}, {named("FixRightFoot"), 23},
+        {named("DoLandOnBoard"), 24}, {named("TransitioningOnOffBoard"), 25}, {named("OneFootAir"), 26},
+        {named("JumpAboutToTakeOff"), 27}, {named("JumpInProgress"), 28}, {named("SkaterOffBoard"), 29}, {named("Shoving"), 30},
+        {named("ShoveDirection"), 31}, {named("BipedStartAngle"), 32}, {named("BipedSpinAngle"), 33}, {named("BipedAnimTime"), 34},
+        {named("InManualZone"), 35}, {named("OB_Toggle"), 36}, {named("TrickFromManual"), 37}, {named("OB_Turn"), 38},
+        {named("OB_Mag"), 39}, {named("OB_BipedWorldX"), 40}, {named("OB_BipedWorldZ"), 41}, {named("OB_LookAtX"), 42},
+        {named("OB_LookAtY"), 43}, {named("OB_JumpX"), 44}, {named("OB_JumpZ"), 45}, {named("TurnScale"), 46}, {named("MagScale"), 47},
+        {named("AnimEndCOMX"), 48}, {named("AnimEndCOMY"), 49}, {named("AnimEndCOMZ"), 50}, {named("AnimTransX"), 51},
+        {named("AnimTransY"), 52}, {named("AnimTransZ"), 53}, {named("AnimTime"), 54}, {named("AnimPhysBlendSec"), 55},
+        {named("CadenceEndPercent"), 56}, {named("IsAnimInterpToEdge"), 57}, {named("IsStumbling"), 58}}};
+    // ==== end offboard ====
+    static const AttributeName kExitGrind = named("ExitGrind"), kIsDark = named("IsDark"),
+                               kGrindTrick = named("GrindTrick"), kGrindTranslation = named("PhysGrindTranslation"),
+                               kGrindNudge = named("PhysGrindStabilityNudge"), kGrindUpDown = named("PhysGrindUpDown"),
+                               kGrindGrabMin = named("PhysGrindGrabMinHeight");
     out.score_trick = m.score_packet.trick_names.first;
     if (m.score_packet.grab) out.score_grab = m.score_packet.grab->first;
     if (m.score_packet.handplant) out.score_handplant = m.score_packet.handplant->first;
     out.score_flags = m.score_packet.flags;
     for (const auto& a : skater.attributes.entries()) {
+        // ==== plants: process_attributes.rs sends every non-contact attribute (kind != 3) to the
+        // extended_attributes.rs dispatch; the stock plant flags are not all kind 0 ====
+        if (a.kind != 3) {
+            if (a.name == kAnimSkateboard) out.plant_flags_2480 |= 0x4000u;
+            else if (a.name == kOneFootAir) out.plant_flags_2480 |= 0x0400'0000u;
+            else if (a.name == kFootPlanting) out.plant_flags_2480 |= 0x0080'0000u;
+            else if (a.name == kNewHandPlant) out.plant_flags_2480 |= 0x2000'0000u;
+            else if (a.name == kAnimCommittedHandPlant) out.plant_flags_2480 |= 0x1000'0000u;
+            else if (a.name == kBodyAdjustX) out.body_adjust[0] = std::bit_cast<float>(a.payload[0].value_or(0u));
+            else if (a.name == kBodyAdjustZ) out.body_adjust[1] = std::bit_cast<float>(a.payload[0].value_or(0u));
+        }
+        // ==== end plants ====
         if (a.kind == 0) {
+            const float value = std::bit_cast<float>(a.payload[0].value_or(0u));
+            if (a.name == kExitGrind) out.attribute_flags_2476 |= 0x20000000u;
+            else if (a.name == kGrabWorld) out.attribute_flags_2476 |= 0x00400000u;
+            else if (a.name == kEntering || a.name == kIn || a.name == kLeaving) out.attribute_flags_2476 |= 0x40000000u;
+            else if (a.name == kIsDark) out.attribute_flags_2484 |= 0x00200000u;
+            else if (a.name == kGrindTrick) out.attribute_flags_2484 |= 0x00100000u;
+            else if (a.name == kGrindTranslation) out.grind_translation_2796 = value;
+            else if (a.name == kGrindNudge) out.grind_stability_nudge_2800 = value;
+            else if (a.name == kGrindUpDown) out.grind_up_down_2804 = value;
+            else if (a.name == kGrindGrabMin) out.grind_grab_min_height_2808 = value;
+            // ==== wipeout attribute subset ====
+            if (a.name == kWipeout) out.wipeout_flags_2468 |= 0x0004'0000u;
+            else if (a.name == kControlledWipeout) out.wipeout_flags_2472 |= 0x0008'0000u;
+            else if (a.name == kWipeOutRecover) out.wipeout_flags_2472 |= 0x0010'0000u;
+            else if (a.name == kStrongLegs) out.wipeout_flags_2484 |= 0x10u;
+            else if (a.name == kStrongArms) out.wipeout_flags_2484 |= 0x20u;
+            else if (a.name == kPushOffImpulse) out.wipeout_flags_2484 |= 0x100u;
+            else if (a.name == kPushOff) out.wipeout_flags_2484 |= 0x200u;
+            else if (a.name == kStumbling) out.wipeout_flags_2484 |= 0x400u;
+            else if (a.name == kWipeoutControlX) out.wipeout_control_2824[0] = value;
+            else if (a.name == kWipeoutControlY) out.wipeout_control_2824[1] = value;
+            else if (a.name == kWipeoutGestureX) out.wipeout_gesture_2916[0] = value;
+            else if (a.name == kWipeoutGestureY) out.wipeout_gesture_2916[1] = value;
+            // ==== end wipeout ====
+            // ==== slide/revert ==== Slide (scalar handler: Processed2732 = -Slide); Revert / RevertDir
+            // (the ProcessAnimAttributes accumulator, finished after the scan).
+            if (a.name == kSlide) out.slide_2732 = -value;
+            else if (a.name == kRevert) revert_attribute = true;
+            else if (a.name == kRevertDir) { revert_direction = value; out.revert_flags_2472 |= 0x0020'0000u; }
+            // ==== end slide/revert ====
+            // ==== offboard attribute subset (dispatch order: OB_ReleaseBoard clears 0x3000 first) ====
+            for (const auto& o : kOffboard) {
+                if (a.name != o.name) continue;
+                auto& ob = out.offboard;
+                switch (o.id) {
+                case 0: ob.flags_2476 |= 1u << 15; break;   // OB_Traj
+                case 1: ob.flags_2476 |= 1u << 7; break;    // OB_Air
+                case 2: ob.flags_2476 |= 0x80000u; break;   // OB_Jump
+                case 3: ob.flags_2476 |= 0x40000u; break;   // OB_StandingJump
+                case 4: ob.flags_2476 |= 0x4000u; break;    // OB_HoldBoard
+                case 5: ob.flags_2476 = (ob.flags_2476 & ~0x3000u) | 0x2000u; break; // OB_ReleaseBoard
+                case 6: ob.flags_2476 |= 0x3000u; break;    // OB_ThrowBoard
+                case 7: ob.flags_2476 |= 0x800u; break;     // OB_RetrieveBoard
+                case 8: ob.flags_2476 |= 0x400u; break;     // OB_RetrievingBoard
+                case 9: ob.flags_2476 |= 0x200u; break;     // OB_DroppingBoard
+                case 10: ob.flags_2484 |= 0x20000u; break;  // OB_Sprint
+                case 11: ob.flags_2484 |= 1u; break;        // BipedBoardOnGround
+                case 12: ob.flags_2488 |= 0x80000000u; break; // IsGroundMount
+                case 13: ob.flags_2488 |= 0x10000000u; break; // OB_DropIn
+                case 14: ob.flags_2480 |= 0x80000u; break;  // OB_Mounting
+                case 15: ob.flags_2480 |= 0x40000u; break;  // OB_Unmounting
+                case 16: ob.flags_2480 |= 0x20000u; break;  // OB_Dismount
+                case 17: ob.flags_2480 |= 0x4000u; break;   // AnimSkateboard
+                case 18: ob.flags_2480 |= 0x1000u; break;   // HippyJumping
+                case 19: ob.flags_2480 |= 0x800u; break;    // PushTricking
+                case 20: ob.flags_2480 |= 0x100u; break;    // KickoutDismount
+                case 21: ob.flags_2480 |= 0x80u; break;     // RunoutDismount
+                case 22: ob.flags_2480 |= 0x40u; break;     // FixLeftFoot
+                case 23: ob.flags_2480 |= 0x20u; break;     // FixRightFoot
+                case 24: ob.flags_2480 |= 0x10u; break;     // DoLandOnBoard
+                case 25: ob.flags_2480 |= 4u; break;        // TransitioningOnOffBoard
+                case 26: ob.flags_2480 |= 0x04000000u; break; // OneFootAir
+                case 27: ob.flags_2484 |= 0x40000000u; break; // JumpAboutToTakeOff
+                case 28: ob.flags_2484 |= 0x20000000u; break; // JumpInProgress
+                case 29: ob.flags_2484 |= 0x08000000u; break; // SkaterOffBoard
+                case 30: ob.flags_2484 |= 0x80000u; break;  // Shoving
+                case 31: ob.flags_2484 |= 0x40000u; break;  // ShoveDirection
+                case 32: ob.flags_2484 |= 0x4000u; ob.biped_start_angle_2936 = value; break; // BipedStartAngle
+                case 33: ob.biped_spin_angle_2940 = value; break;
+                case 34: ob.biped_animation_time_2944 = value; break;
+                case 35: ob.flags_2484 |= 0x2000u; break;   // InManualZone
+                case 36: ob.flags_2484 |= 0x1000u; break;   // OB_Toggle
+                case 37: ob.flags_2484 |= 0x800u; break;    // TrickFromManual
+                case 38: ob.offboard_turn_2680 = -value; break;
+                case 39: ob.offboard_magnitude_2684 = value; break;
+                case 40: ob.biped_world_x_2692 = value; break;
+                case 41: ob.biped_world_z_2688 = value; break;
+                case 42: ob.look_x_2704 = value; break;
+                case 43: ob.look_y_2708 = value; break;
+                case 44: ob.offboard_jump[0] = -value; break; // OB_JumpX
+                case 45: ob.offboard_jump[1] = value; break;  // OB_JumpZ
+                case 46: ob.turn_scale_2908 = value; break;
+                case 47: ob.magnitude_scale_2912 = value; break;
+                case 48: case 49: case 50: ob.animation_end_com_2880[static_cast<std::size_t>(o.id - 48)] = value; break;
+                case 51: case 52: case 53: ob.animation_translation_2864[static_cast<std::size_t>(o.id - 51)] = value; break;
+                case 54: ob.animation_time_2896 = value; break;
+                case 55: ob.animation_physics_blend_seconds_2904 = value; break;
+                case 56: ob.cadence_end_percent_2900 = value; break;
+                case 57: ob.flags_2488 |= 1u << 27; break;  // IsAnimInterpToEdge
+                case 58: ob.flags_2484 |= 1u << 10; break;  // IsStumbling (State87)
+                default: break;
+                }
+            }
+            // ==== end offboard ====
             if (a.name == kFrontFlip) out.attribute_flags_2468 |= 0x80u;           // scalar_attributes.rs
             else if (a.name == kBackFlip) out.attribute_flags_2468 |= 0x40u;
             else if (a.name == kGrabbing) out.attribute_flags_2468 |= 0x20u;
@@ -919,20 +1356,67 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
         else if (a.name == kBalance) I.processed.balance = -scalar;
         else if (a.name == kBodySpin) I.processed.body_spin = -scalar;              // 82BDB084
         else if (a.name == kPhysBodySpin) I.processed.physical_body_spin = scalar;  // 82BDB970
-        else if (a.name == kCarving) I.processed.carving = true;
-        else if (a.name == kPump) I.processed.player_controlled_pump = true;
-        else if (a.name == kEntering || a.name == kIn || a.name == kLeaving) I.processed.coffin = true;
+        else if (a.name == kCarving) { I.processed.carving = true; I.processed.flags_2468 |= 0x8000'0000u; }
+        else if (a.name == kPump) { I.processed.player_controlled_pump = true; I.processed.flags_2476 |= 2u; }
+        else if (a.name == kEntering || a.name == kIn || a.name == kLeaving) {
+            I.processed.coffin = true;
+            if (a.name == kEntering) { I.processed.flags_2472 |= 2u; I.processed.flags_2476 |= 0x4000'0000u; }
+            else if (a.name == kIn) { I.processed.flags_2472 |= 1u; I.processed.flags_2476 |= 0x4000'0000u; }
+            else I.processed.flags_2476 |= 0xC000'0000u;
+        }
+        else if (a.name == kSpin && a.kind == 0) I.processed.spin = -scalar;
+        else if (a.name == kBrake && a.kind == 0) I.processed.brake = scalar;
+        else if (a.name == kRawTurn && a.kind == 0) I.processed.raw_turn = -scalar;
+        else if (a.name == kManualBrake && a.kind == 0) I.processed.flags_2468 |= 0x2000'0000u;
+        else if (a.name == kNoInput && a.kind == 0) I.processed.flags_2472 |= 0x0080'0000u;
+        else if (a.name == kGrabWorld && a.kind == 0) I.processed.flags_2476 |= 0x0040'0000u;
+        else if (a.name == kPlayingLanding && a.kind == 0) I.processed.flags_2476 |= 0x1000'0000u;
+        else if (a.name == kBrakeContact && a.kind == 3 && (a.status & 12) != 0) {
+            // contact_events.rs brake_contact: 2468 bit 28, bit 30 strength 1, bit 23 strength -1.
+            const float strength = std::bit_cast<float>(a.payload[5].value_or(0u));
+            I.processed.flags_2468 |= 0x1000'0000u;
+            if (strength == 1.f) I.processed.flags_2468 |= 0x4000'0000u;
+            if (strength == -1.f) I.processed.flags_2468 |= 0x0080'0000u;
+        }
         else if (a.name == kPush && a.kind == 3 && (a.status & 12) != 0) {
             // contact_events.rs: strength 1.0 requests the push (Processed2468 bit25);
             // push speed = |trajectory bone translation| / animation timestep.
             const float strength = std::bit_cast<float>(a.payload[5].value_or(0u));
             I.processed.push_contact = true;
             push_requested = strength == 1.f;
+            I.processed.flags_2468 |= 0x0800'0000u;                       // push contact
+            if (strength == 1.f) I.processed.flags_2468 |= 0x0200'0000u;  // push request
+            if (strength == -1.f) I.processed.flags_2468 |= 0x0100'0000u;
             const auto& t = skater.hierarchy.at(I.trajectory_bone)[3];
             const float trajectory = ref::length({t[0], t[1], t[2], 0.f});
             push_speed = push_requested ? trajectory * (1.f / dt) : 0.f;
         }
+        if (a.kind == 0 && a.name == kDisableFeetTargetIK) out.attribute_flags_2480 |= 0x0800'0000u; // extended_attributes.rs
+        if (a.kind == 3 && (a.status & 12) != 0) { // contact_events.rs dispatch (foot IK contact inputs)
+            // ProcessedPhysIn2560: the payload bone's hierarchy index (-1 when absent).
+            AttributeName bone{};
+            for (std::size_t k = 0; k < 5; ++k) bone.words[k] = a.payload[k].value_or(0u);
+            const auto& names = I.source->frames().bone_names;
+            out.contact_bone_2560 = -1;
+            for (std::size_t b = 0; b < names.size(); ++b)
+                if (encode_name(names[b]) == bone) { out.contact_bone_2560 = static_cast<std::int32_t>(b); break; }
+            const float strength = std::bit_cast<float>(a.payload[5].value_or(0u));
+            const auto replace = [&](unsigned bit, bool set) { out.attribute_flags_2468 = (out.attribute_flags_2468 & ~(1u << bit)) | (set ? 1u << bit : 0u); };
+            if (a.name == kPush) { // 2468 bits 27 / 26 (right toe, Skeleton4748 = part 19's bone) / 25 / 24
+                out.attribute_flags_2468 |= 1u << 27;
+                replace(26, out.contact_bone_2560 == static_cast<std::int32_t>(I.part_map.bone_indices[19]));
+                replace(25, strength == 1.f);
+                replace(24, strength == -1.f);
+            } else if (a.name == kBrakeContact) { // 2468 bits 28 / 30 / 23
+                out.attribute_flags_2468 |= 1u << 28;
+                replace(30, strength == 1.f);
+                replace(23, strength == -1.f);
+            } else if (a.name == kRightHandGrab || a.name == kLeftHandGrab) { // the payload bone selects the hand
+                out.attribute_flags_2472 |= bone == kRightHandBone ? 0x100u : 0x80u;
+            }
+        }
     }
+    out.revert_direction_2744 = revert_attribute ? revert_direction : 0.f; // ==== slide/revert ==== Accumulator::finish
     // Ground propulsion 82D948B8 (PhysicsGround only; Processed2472 bit9 foot-IK
     // suppression HOST false): the speed change along the effective deck forward.
     // The HOST owner (--host-air-owner) keeps its old ground-or-takeoff gate.
@@ -956,6 +1440,8 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     out.steering_turn = I.processed.turn;
     out.steering_hard_turn = I.processed.hard_turn;
     out.steering_balance = I.processed.balance;
+    out.balance_2720 = I.processed.balance; // Processed2720 (grind manager)
+    out.riding_fakie = skater.packet.riding_fakie;
     out.push_contact = I.processed.push_contact;
     // REF truck steering for this tick's physics (steering.hpp). PhysicsGround runs
     // SteeringTilt 82D92440 on the animation's Turn / HardTurn / Balance with the
@@ -967,7 +1453,9 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     {
         const bool switched = skater.packet.board_flipped;
         std::array<bool, 4> wheel{};
-        if (lab.full_board())
+        if (I.board_ground && I.board_ground->part_contact) // REF Collision 3296..3299 (FillPhysOut 82C02A80)
+            for (std::size_t i = 0; i < 4; ++i) wheel[i] = (*I.board_ground->part_contact)[i];
+        else if (lab.full_board())
             for (const auto& c : lab.last_contacts())
                 if (c.body_a < 4) wheel[c.body_a] = true;
         const std::uint32_t truck_flags_2468 = switched ? 1u << 20 : 0u;
@@ -976,14 +1464,41 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
             const V4 forward = switched ? neg(deck_z) : deck_z;            // BoardToolkit effective Z
             const float speed_2612 = dot3(deck_velocity, forward);           // SkateboardMotion168
             const float absolute = speed_2612 * (speed_2612 > 0.f ? 1.f : -1.f);
-            const float tilt = ref::calculate_tilt(
-                I.steering_settings,
+            // UpdateSkateboard 82D38800 prefix (ground_riding.hpp steer): SteeringTilt 82D92440, then
+            // SpeedWobble 82C0DBE8 with the COM height 82D38838 (length of Skeleton11008, the
+            // com_to_deck vector above) and the signed speed 2612, then the truck targets 82C040F0.
+            ref::ground::SpeedWobbleInput wobble_input{};
+            wobble_input.speed = speed_2612;
+            wobble_input.center_of_mass_height = ref::length(com_to_deck);
+            wobble_input.truck_tightness = std::bit_cast<float>(0x3F333333u); // Processed2760 (initial equipment 82593988/94)
+            out.ground.wobble_tilt = ref::ground::steer(
+                I.ground_settings,
                 {I.processed.turn, I.processed.hard_turn, absolute, switched ? -1.f : 1.f, I.processed.balance,
                  std::bit_cast<float>(0x3F333333u) /* Processed2760: initial equipment truck tightness 82593988/94 */,
                  I.processed.push_contact},
-                &I.steering_push_scalar, &I.steering_damped_turn);
-            I.truck_steering.update(tilt, I.steering_settings.tilt_blending, truck_flags_2468, truck_flags_2472);
-        } else {
+                wobble_input, I.steering_push_scalar, I.steering_damped_turn, I.wobble, I.truck_steering, truck_flags_2468,
+                truck_flags_2472);
+            out.ground.wobble_active = I.wobble.active();
+        }
+        // ==== slide/revert ====
+        else if (slide_phase) {
+            // REF UpdateSkateboard 82D3A900 prefix: SteeringTilt 82D92440 on the Slide state's own
+            // pair (no SpeedWobble), then the truck targets 82C040F0.
+            const V4 forward = switched ? neg(deck_z) : deck_z;
+            const float speed_2612 = dot3(deck_velocity, forward);
+            const float absolute = speed_2612 * (speed_2612 > 0.f ? 1.f : -1.f);
+            const float tilt = ref::calculate_tilt(
+                I.ground_settings.steering,
+                {I.processed.turn, I.processed.hard_turn, absolute, switched ? -1.f : 1.f, I.processed.balance,
+                 std::bit_cast<float>(0x3F333333u) /* Processed2760: initial equipment truck tightness 82593988/94 */,
+                 I.processed.push_contact},
+                &I.slide_steering_push, &I.slide_damped_turn);
+            I.truck_steering.update(tilt, I.ground_settings.steering.tilt_blending, truck_flags_2468, truck_flags_2472);
+        } else if (revert_phase) {
+            // REF Revert Update 82D43518 runs no steering: the truck targets hold.
+        }
+        // ==== end slide/revert ====
+        else {
             I.truck_steering.update(0.f, I.steering_settings.tilt_blending, truck_flags_2468, truck_flags_2472);
         }
         out.truck_targets = I.truck_steering.targets;
@@ -1004,14 +1519,10 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     }
     // ProcessAnimAttributes 82BDA0D0 jump subset: JumpHeightOverride refreshes
     // the cache during the scan; the suffix clears it without TrickHeight.
-    const auto override_name = encode_name("JumpHeightOverride");
-    for (const auto& a : skater.attributes.entries())
-        if (a.name == override_name) I.height_override = std::bit_cast<float>(a.payload[0].value_or(0u));
-    out.jump = research::finalize_jump(attributes, I.height_override, I.jump_settings.allow_height_override, I.jump_settings);
-    const auto trick_name = encode_name("TrickHeight");
-    const bool has_trick_height = std::any_of(skater.attributes.entries().begin(), skater.attributes.entries().end(),
-                                              [&](const auto& a) { return a.name == trick_name; });
-    if (!(has_trick_height && I.jump_settings.allow_height_override)) I.height_override.reset();
+    // ==== hippy ==== and the suffix's HippyJumping strength (Processed2480 bit 12 of this tick's attributes ->
+    // the last TrickHeight; HOST: not applied with --host-offboard, as the other HippyJumping consumers) ====
+    const bool hippy_jumping = offboard.owner && (out.offboard.flags_2480 & 0x1000u) != 0u;
+    out.jump = research::process_jump_attributes(attributes, I.height_override, I.jump_settings, hippy_jumping);
     for (const auto& g : intents.gestures) {
         char text[96];
         std::snprintf(text, sizeof text, "%s stick%u strength %.2f", g.name.c_str(), g.stick, g.strength);
@@ -1035,13 +1546,39 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
         m.riding.force_mode.reset();
     }
     out.transition_action_2636 = transition_action;
+    out.offboard.packet_flags_10932 = skater.packet.flags; // ==== offboard: AnimOut 10932 of this tick ====
+    out.offboard.physical_body_spin_2812 = I.processed.physical_body_spin; // ==== offboard ====
+    I.previous_offboard_2480 = out.offboard.flags_2480;                     // ==== offboard ====
     out.wheel_normal = I.wheel_normal;
     out.reckoning_ground = I.frames.ground;
     out.body_flipping = I.air_state.flip_active;
+    out.flip_requested_speed = I.air_state.flip_requested_speed; // ==== wipeout: the air check's flip request ====
     out.body_spin_2640 = I.processed.body_spin;
     out.reckoning_heading = I.frames.heading;
     if (ballistic_valid) out.time_to_land = ballistic_time; // HOST stand-in (diagnostic with a publication)
     out.doing_trick = m.flags.doing_trick;
+    // PhysicsGround riding inputs of this tick (main.cpp ground update).
+    {
+        auto& g = out.ground;
+        g.balance_2720 = I.processed.balance;
+        g.spin_2672 = I.processed.spin;
+        g.brake_2728 = I.processed.brake;
+        g.turn_2676 = I.processed.turn;
+        g.raw_turn_2712 = I.processed.raw_turn;
+        g.hard_turn_2716 = I.processed.hard_turn;
+        g.push_target_2608 = push_speed;
+        // skeleton_motion.rs publish_adjusted_board: this tick's animation board part Z.y minus the previous.
+        const float at_y = f(out.parts[0][9]);
+        g.board_at_y_delta_2768 = at_y - I.previous_board_at_y;
+        I.previous_board_at_y = at_y;
+        g.heading_adjust_2740 = I.heading_adjust_factor;
+        g.pumping_absorption_56 = I.pumping.absorption;
+        g.pump_acceleration = I.pumping.pump_acceleration;
+        g.flags_2468 = I.processed.flags_2468;
+        g.flags_2472 = I.processed.flags_2472;
+        g.flags_2476 = I.processed.flags_2476;
+        g.mirrored_2476_bit2 = skater.packet.mirrored;
+    }
     return out;
 }
 

@@ -25,11 +25,13 @@
 // constants as hex words. Vectors keep all four lanes like the Rust [f32; 4].
 // Nothing here is hardware-verified Xenon arithmetic.
 //
-// Not ported (explicit inputs instead): the static grind-edge provider and
-// grind acquisition (skate-game air_trajectory/grind.rs). The viewer's world has
-// no grind primitives, so the default GrindEvaluator returns exactly what that
-// Rust evaluator returns for a provider with no edges. External (moving) query
-// geometry of BoardWorld is absent in the viewer and is not queried.
+// The grind evaluator is pluggable: the default GrindEvaluator returns exactly
+// what the Rust evaluator returns for a provider with no edges; the deck viewer
+// installs the real static-provider evaluator (grind_game.hpp
+// TrajectoryGrindEvaluator, skate-game air_trajectory/grind.rs over the map's
+// grind splines, grind_world.hpp). External (moving) query geometry of
+// BoardWorld is absent in the viewer and is not queried.
+#include "grind_types.hpp"
 #include "riding_reference.hpp"
 #include "skate3/collision.hpp"
 #include <array>
@@ -140,6 +142,8 @@ struct Prediction {
     V4 collision_position() const;
     V4 collision_velocity() const;
 };
+// launch.rs adjust_trajectory (AdjustTrajectory 82D609E0).
+void adjust_trajectory_82d609e0(Trajectory& trajectory, std::int32_t frame, const V4& adjustment, float maximum);
 // ---- query.rs ----
 struct SurfaceHit {
     V4 position{}, normal{};
@@ -150,10 +154,14 @@ using LineQuery = std::function<std::optional<SurfaceHit>(const V4& start, const
 using NearbyQuery = std::function<std::vector<std::array<V4, 3>>(const V4& center, float radius)>;
 QueryResult query_trajectory(const QueryRequest&, const LineQuery&, const NearbyQuery&);
 
-// ---- grind.rs (only the selector's consumption) ----
+// ---- grind.rs GrindTarget (skate-core air/trajectory/grind.rs) ----
 struct GrindTarget {
-    V4 vertical_normal{};    // selector 2896
+    grind::Primitive edge{};
     std::size_t provider_index{};
+    std::uint32_t primitive_flags{};
+    grind::LandingOrientation orientation{};
+    V4 point{};
+    V4 vertical_normal{};    // selector 2896, distinct from the landing contact normal
 };
 struct GrindEvaluation {
     std::optional<GrindTarget> target;
@@ -181,6 +189,11 @@ public:
     // board_world.rs query_thin_line (the zero-radius wheel line queries 82C07788):
     // the nearest triangle_segment fraction, unclamped, static triangles' fatness 0.
     std::optional<float> thin_line_fraction(const V4& start, const V4& end) const;
+    // The same nearest hit with its triangle_segment normal and the triangle's packed
+    // surface (riding_outputs.rs WheelLineHit: geometry.fraction / normal, entry tag);
+    // position = geometry.position (the wall probe's BoardProbeHit point, wallride.hpp).
+    struct ThinLineHit { float fraction{}; V4 normal{}; std::uint32_t surface{}; V4 position{}; };
+    std::optional<ThinLineHit> thin_line_hit(const V4& start, const V4& end) const;
     std::vector<std::array<V4, 3>> nearby(const V4& center, float radius) const;
     QueryResult query(const QueryRequest& request) const; // 82E099A0
     const CollisionWorld& world() const { return *world_; }

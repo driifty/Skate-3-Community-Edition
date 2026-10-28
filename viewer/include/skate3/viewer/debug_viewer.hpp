@@ -61,6 +61,9 @@ struct DebugViewerOptions {
     float skater_scale = 1.f;
     bool include_surfaceless = false;
     bool validation = false, vsync = true;
+    // Create the window without ever showing it (scripted runs, screenshots and
+    // --record frames render the same; nothing pops up or takes focus).
+    bool hidden = false;
     int width = 1600, height = 900;
     render::RenderResolution resolution{};
     std::uint32_t msaa_samples = 1; // scene MSAA (1 = off), clamped to the device
@@ -129,6 +132,9 @@ public:
     // Host-owned gameplay camera (the retail camera rig runs in the host): replaces the built-in low-follow approximation.
     void set_gameplay_camera(const render::FreeFlyCamera&);
     void set_board_steering(std::array<float,2> radians); // presentation copy of host drive inputs
+    // Deck wobble sample (skeleton_output/wobble.rs): rolls the drawn deck about its
+    // forward axis, moves it along the rolled up axis, and feeds board.rs truck tilt.
+    void set_board_wobble(float tilt,float squish);
     // Skinned character: joint names of the loaded model, and one bind-space ->
     // world matrix per joint (presentation copy; empty hides the character).
     std::vector<std::string> character_joint_names() const;
@@ -140,6 +146,10 @@ public:
 
     // Original collision (read-only) for host-side debug queries.
     const CollisionWorld& collision() const;
+    // Grind splines of a .skate map (its rails and WMET extensions, the inputs
+    // of a static grind provider); empty for .s3collision maps.
+    const std::vector<assets::SkateRail>& map_rails() const;
+    const std::vector<assets::SkateExtension>& map_grind_extensions() const;
 
     // Host input. Viewer-reserved keys: WASD QE Shift Ctrl, 1-6, Z C G X R B O M V I P L,
     // [ ] J K F1 F2 F, Esc, mouse. Free for the host: Space, N, T, Y, U, H, 7-9, 0,
