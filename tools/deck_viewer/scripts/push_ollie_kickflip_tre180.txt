@@ -1,0 +1,14 @@
+# Deck viewer scripted input (HOST automation, see script_input.hpp).
+# Demo line for a recording (--record DIR): one push, ollie, kickflip, then a
+# 360 flip (tre flip) with the left stick held for a 180 body spin. Timed to
+# land all three before the planter ledge north of the University spawn.
+# Ticks are fixed physics ticks from the script start (run after --advance-ticks 60).
+0    hold A 60        # push
+70   right 0 -1 25    # anticipation crouch
+95   flick Ollie
+165  right 0 -1 25
+190  flick Kickflip
+265  right 0 -1 25
+290  flick 360Flip
+292  left 1 0 24      # left stick right through the air: heading turns ~181 deg
+420  end

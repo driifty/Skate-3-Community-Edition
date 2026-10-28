@@ -117,6 +117,14 @@ spin, see Air reckoning). Flicks replay the stock PAT coordinates the same way t
 module's reference corpus does. Combine with `--start-paused --frames 5
 --screenshot PNG` to capture the scripted state, e.g. mid-air:
 
+`--record DIR` (with `--script-input`) instead plays the script live in the
+frame loop: exactly one fixed tick per frame, drawn at alpha 1 with the
+retail camera, one `frame_NNNNN.png` per tick in DIR (60 fps real time;
+HOST capture). `scripts/push_ollie_kickflip_tre180.txt` is the demo line
+(push, ollie, kickflip, 360 flip with a ~181 deg body spin); encode with
+`ffmpeg -framerate 60 -i DIR/frame_%05d.png -c:v libx264 -crf 18 -pix_fmt yuv420p OUT.mp4`
+and keep the output under the ignored `private/`.
+
 ```powershell
 build-vulkan-debug/tools/deck_viewer/Release/skate3_deck_viewer.exe private/board-v4.s3deck MAP --physical-skater `
   --script-input tools/deck_viewer/scripts/ride_ollie_kickflip.txt --script-ticks 383 --start-paused --frames 5 `

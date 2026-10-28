@@ -183,6 +183,7 @@ int main(int argc, char** argv) {
         bool graph_enabled=true, anim_trace=false, skater_on_deck=false, host_steering=false, host_air_owner=false, host_skinning=false;
         bool host_foot_ik=false,foot_ik_trace=false; // --host-foot-ik: mapped parts straight to the drives, no post-physics IK
         std::optional<std::filesystem::path> script_path;std::optional<std::uint64_t> script_ticks;
+        std::optional<std::filesystem::path> record_dir; // --record DIR: play the script live, one tick and one PNG per frame
         std::filesystem::path camera_profile_path="private/camera.s3cam";bool retail_camera=true,camera_goofy=false,camera_shake=true;std::uint64_t camera_trace_every=0;
         bool menu_enabled=true,open_menu=false;viewer::host::PauseMenuOptions menu_options;
         for (int i = 3; i < argc; ++i) {
@@ -233,6 +234,7 @@ int main(int argc, char** argv) {
             else if(arg=="--anim-db") anim_db=argv[++i];
             else if(arg=="--script-input") script_path=argv[++i];
             else if(arg=="--script-ticks") script_ticks=std::stoull(argv[++i]);
+            else if(arg=="--record") record_dir=argv[++i];
             else if(arg=="--camera-profile") camera_profile_path=argv[++i];
             else if(arg=="--physics-mode"){const std::string m=argv[++i];physics_mode=m=="easy"?0u:m=="normal"?1u:m=="hardcore"?2u:99u;
                 if(physics_mode==99u)throw std::invalid_argument("--physics-mode must be easy, normal or hardcore");}
@@ -1832,11 +1834,17 @@ int main(int argc, char** argv) {
         }
         // HOST automation: scripted controller ticks before presentation.
         std::uint64_t scripted=0;
+        std::optional<viewer::host::ScriptInput> record_script;std::uint64_t record_ticks=0,record_tick=0,record_tail=0;
         if(script_path){
             if(!graph)throw std::runtime_error("--script-input needs the graph skater (stock banks, graphs and db.big)");
             const auto script=viewer::host::ScriptInput::read(*script_path,[&](const std::string& file,const std::string& name){return graph?graph->pattern(file,name):std::nullopt;});
             const auto count=script_ticks?*script_ticks:script.length();
             std::cout<<"SCRIPT "<<script_path->string()<<": "<<count<<" ticks";for(const auto& [t,n]:script.flicks())std::cout<<" | flick "<<n<<" @"<<t;std::cout<<'\n';
+            if(record_dir){
+                // HOST capture: the script plays in the frame loop below (one fixed tick per frame).
+                record_script.emplace(script);record_ticks=count;std::filesystem::create_directories(*record_dir);
+                std::cout<<"RECORD "<<count<<" ticks, one PNG per tick (60 fps) into "<<record_dir->string()<<'\n';
+            } else {
             const auto start_tick=lab.ticks();
             for(std::uint64_t t=0;t<count;++t){
                 const auto s=script.pad(t);
@@ -1865,6 +1873,7 @@ int main(int argc, char** argv) {
                              <<(ttl_count_published?ttl_error_published/static_cast<double>(ttl_count_published):-1.)<<" s over "<<ttl_count_published
                              <<" KnownAir ticks; HOST ballistic stand-in "<<(ttl_count_ballistic?ttl_error_ballistic/static_cast<double>(ttl_count_ballistic):-1.)
                              <<" s over "<<ttl_count_ballistic<<" air ticks\n";
+            }
             }
         }
         const std::uint32_t deck_id = lab.full_board()?7u:1u;
@@ -1978,6 +1987,19 @@ int main(int argc, char** argv) {
             if (held) {
                 accumulator = 0.0;
                 if (!menu_open && (viewer.key_pressed('N')||pad.step)) { control_tick(push,steer,pad.brake); camera_tick(push,steer); steps = 1; }
+            } else if (record_script) {
+                // --record: exactly one scripted tick per frame, drawn at alpha 1, one PNG each.
+                if (record_tick < record_ticks) {
+                    const auto rs=record_script->pad(record_tick);
+                    tick_pads={};tick_pads[0]=gs::PadState{rs.buttons,rs.left_trigger,rs.right_trigger,rs.left_x,rs.left_y,rs.right_x,rs.right_y,false};tick_device=0;
+                    const viewer::host::RawPad raw{rs.left_x,(rs.buttons&(XINPUT_GAMEPAD_A|XINPUT_GAMEPAD_X))!=0,(rs.buttons&XINPUT_GAMEPAD_B)!=0,false,false,false,false,rs.left_y,rs.right_x,rs.right_y};
+                    const auto script_pad=viewer::host::decode(raw,{},XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
+                    control_tick(0.f,script_pad.steer,script_pad.brake);camera_tick(0.f,script_pad.steer);steps=1;
+                    char name[32];std::snprintf(name,sizeof name,"frame_%05llu.png",static_cast<unsigned long long>(record_tick));
+                    viewer.request_screenshot(*record_dir/name);
+                    ++record_tick;
+                } else if (++record_tail > 3) { std::cout<<"RECORD done: "<<record_ticks<<" frames\n"; break; }
+                accumulator = step;
             } else {
                 while (accumulator >= step && steps < 8) { control_tick(push,steer,pad.brake); camera_tick(push,steer); accumulator -= step; ++steps; }
             }

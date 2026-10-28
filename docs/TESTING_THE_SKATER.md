@@ -29,6 +29,15 @@ game.
 - **Deck wobble on landing (82BF2E48).** The board rolls and settles for a
   second after every landing, from the game's TiltVsTime / SquishVsTime
   curves, and the trucks tilt with it. Presentation only, like the game.
+- **Foot IK (82BDCA38).** The game's skeleton IK keeps the feet planted on
+  the deck while riding, at the catch and on landing.
+- **Manuals and pivots.** The game's PhysicsGround riding: manuals tip the
+  board onto its back wheels (about 16 deg) and hold it; standing still,
+  kick turns pop onto the back wheels and turn about 125-130 deg. Pushing,
+  carving, speed loss and the speed wobble follow the game's ground forces.
+- **Grinds.** Ollie onto a ledge or rail: 50-50, 5-0, boardslide,
+  tipslide and the rest come from the game's grind manager and grind
+  states, with the game's grind physics; ollie out of a grind.
 - **Normal physics mode.** The viewer runs the mode TU3's reset requests
   (Normal), so ollie height depends on how hard and how long you crouch and
   flick. The pop measures the skater's height from the ground under the
@@ -94,10 +103,21 @@ forward them):
 
 `--host-steering` (old raw-stick steering), `--host-air-owner` (old air
 owner), `--skater-on-deck` (old skater placement), `--host-skinning` (old rigid
-skinning to the 24 physical parts), `--physics-mode easy|normal|hardcore`.
+skinning to the 24 physical parts), `--host-foot-ik` (no foot IK),
+`--physics-mode easy|normal|hardcore`.
+
+To record a clip of a scripted line (one PNG per physics tick, 60 fps):
+
+```powershell
+.\build-vulkan-debug\tools\deck_viewer\Release\skate3_deck_viewer.exe private\board-v4.s3deck private\University.skate --physical-skater --no-vsync --no-menu --no-controller --advance-ticks 60 --script-input tools\deck_viewer\scripts\push_ollie_kickflip_tre180.txt --record private\videos\frames
+```
+
+then `ffmpeg -framerate 60 -i private\videos\frames\frame_%05d.png -c:v libx264 -crf 18 -pix_fmt yuv420p private\videos\clip.mp4`.
 
 ## Not in this build yet
 
-- Grinds, manuals, wipeouts and getting off the board.
+- Wipeouts, getting off the board, wall rides, hand/foot plants.
+- Grind and ground surfaces are all treated as smooth concrete; no
+  hang-ups on grind edges yet.
 - No parity check against real Xbox hardware or a running game: everything is
   checked against the game's code and the Rust reference.
