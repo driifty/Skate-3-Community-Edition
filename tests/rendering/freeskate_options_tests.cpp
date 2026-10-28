@@ -24,5 +24,27 @@ int main(){try{
     screen->input(assets::FeInput::down);screen->input(assets::FeInput::left);
     check(!resources->freeskate_options_model().ai_skaters,"AI skaters did not switch off");
     for(int i=0;i<10;++i)screen->update(.016);dump();
+    // Crossbar route: the SoloFreeskateOptions row of the Free Play crossbar pushes this screen.
+    {
+        viewer::host::PauseMenuOptions o;o.crossbar_mode="FreePlay";
+        auto host=viewer::host::PauseMenuHost::load(o);check(bool(host),"Free Play frontend unavailable");
+        host->toggle();for(int i=0;i<90;++i)host->update_for_test(.016);
+        bool found=false;
+        for(int tab=0;tab<12&&!found;++tab){
+            for(int row=0;row<16&&!found;++row){
+                std::cout<<"FSO_ROW "<<host->selected_crossbar_item()<<'\n';
+                if(host->selected_crossbar_item()=="SoloFreeskateOptions"){found=true;break;}
+                host->input(assets::FeInput::down);for(int i=0;i<30;++i)host->update_for_test(.016);
+            }
+            if(!found){host->input(assets::FeInput::right);for(int i=0;i<30;++i)host->update_for_test(.016);}
+        }
+        std::cout<<(found?"FSO_ROUTE row found\n":"FSO_ROUTE row NOT reachable in FreePlay mode\n");
+        if(found){
+            host->input(assets::FeInput::select);for(int i=0;i<90;++i)host->update_for_test(.016);
+            check(host->in_free_skate_options(),"Selecting the row did not push the screen");
+            host->input(assets::FeInput::back);for(int i=0;i<90;++i)host->update_for_test(.016);
+            check(!host->in_free_skate_options(),"Back did not pop the screen");
+        }
+    }
     std::cout<<"PASS original freeskate options host\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

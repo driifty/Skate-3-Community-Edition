@@ -1,5 +1,6 @@
 #include "skate3/assets/challenge_map.hpp"
 #include "skate3/assets/apt_script.hpp"
+#include "skate3/assets/freeskate_options.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <stdexcept>
@@ -382,6 +383,12 @@ void PauseFrontEnd::toggle() {
         state_ = State::closed;
         events.push_back("FE pop crossbar");
         break;
+    case State::free_skate_options:
+        if (options_) options_->close();
+        crossbar_.release_blur();
+        state_ = State::closed;
+        events.push_back("FE pop all");
+        break;
     case State::challenge_map:
         // INFERRED: Start leaves the whole pause stack (the map state does not handle it).
         if (map_) map_->close();
@@ -404,6 +411,11 @@ void PauseFrontEnd::input(FeInput input) {
                 map_->open();                                     // OnEnter sub_82628B28
                 state_ = State::challenge_map;
                 events.push_back("FE push challenge map");
+            } else if (item->name == "SoloFreeskateOptions" && options_) {
+                crossbar_.leave(sound_hash(sound_crossbar_leave));
+                options_->open();
+                state_ = State::free_skate_options;
+                events.push_back("FE push free skate options");
             } else {
                 events.push_back("crossbar select " + item->name + " (state not ported)");
             }
@@ -419,6 +431,14 @@ void PauseFrontEnd::input(FeInput input) {
         default: return;
         }
     }
+    if (state_ == State::free_skate_options && options_) {
+        if (options_->input(input)) {
+            crossbar_.open(false);
+            state_ = State::crossbar;
+            events.push_back("FE pop free skate options");
+        }
+        return;
+    }
     if (state_ == State::challenge_map && map_ && map_->input(input)) {
         map_->close();             // OnExit sub_82629AF0
         crossbar_.open(false);     // crossbar OnEnter sub_825FF570; the pause blur stays up
@@ -430,12 +450,14 @@ void PauseFrontEnd::input(FeInput input) {
 void PauseFrontEnd::update(double seconds) {
     crossbar_.update(seconds);
     if (map_) map_->update(seconds);
+    if (options_ && options_->is_open()) options_->update(seconds);
 }
 
 void PauseFrontEnd::render(std::vector<render::UiVertex>& vertices, std::vector<render::UiBatch>& batches) const {
     crossbar_.render(vertices, batches);
     // INFERRED: ChallengeMap's template registers after CrossBar, so its screen clip is deeper.
     if (map_) map_->render(vertices, batches);
+    if (options_ && options_->is_open()) options_->render(vertices, batches);
 }
 
 } // namespace skate3::assets

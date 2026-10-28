@@ -85,6 +85,7 @@ public:
     assets::FreeSkateOptionsScreen* freeskate_options_screen()const{return freeskate_options.get();}
     assets::FreeSkateOptionsModel& freeskate_options_model(){return freeskate_model;}
     void toggle() { pause_fe->toggle(); }
+    void update_for_test(double seconds){pause_fe->update(seconds);}
     void input(assets::FeInput key){pause_fe->input(key); }
     assets::MissionEntryModel& mission_entry_model(){return entry_model;}
     assets::MissionEntryScreen* mission_entry_screen(){return entry_screen.get();}
@@ -93,14 +94,16 @@ public:
     assets::ChallengeMapModel& mission_map_model(){return challenge_map_model;}
     assets::ChallengeMapScreen* mission_map_screen(){return challenge_map.get();}
     bool in_challenge_map() const { return pause_fe->in_challenge_map(); }
-    bool freeskate_open() const { return freeskate_options&&freeskate_options->is_open(); }
+    std::string selected_crossbar_item()const{const auto* i=crossbar->selected_item();return i?i->name:std::string{};}
+    bool in_free_skate_options()const{return pause_fe->in_free_skate_options();}
+    bool freeskate_open() const { return freeskate_options&&freeskate_options->is_open()&&!pause_fe->active(); }
 
     // One frame: Start opens/leaves the pause menu; A, B, Y, X, the shoulders and the D-pad
     // are the FE input events the crossbar and challenge map states handle.
     void frame(DebugViewer& viewer, WORD buttons, double dt) {
         using assets::FeInput;
         const auto pressed=[&](WORD b){return (buttons&b)!=0&&(previous_buttons&b)==0;};
-        if (freeskate_options&&freeskate_options->is_open()) { // Free Play options: the pad drives only this screen
+        if (freeskate_options&&freeskate_options->is_open()&&!pause_fe->active()) { // opened without the pause menu (--freeskate-options): the pad drives only this screen
             if (pressed(XINPUT_GAMEPAD_B)) freeskate_options->input(FeInput::back);
             if (pressed(XINPUT_GAMEPAD_DPAD_UP)) freeskate_options->input(FeInput::up);
             if (pressed(XINPUT_GAMEPAD_DPAD_DOWN)) freeskate_options->input(FeInput::down);
@@ -126,7 +129,6 @@ public:
         pause_vertices.clear(); pause_batches.clear();
         if(trick_display&&!pause_fe->active()&&!loading_outro){trick_display->update(dt);trick_display->render(pause_vertices,pause_batches);}
         if(entry_screen){entry_screen->update(dt);if(!pause_fe->active())entry_screen->render(pause_vertices,pause_batches);}
-        if(freeskate_options&&freeskate_options->is_open()){freeskate_options->update(dt);freeskate_options->render(pause_vertices,pause_batches);}
         pause_fe->render(pause_vertices,pause_batches);
         if(loading_outro&&loading_screen){loading_screen->update(dt);loading_screen->render(pause_vertices,pause_batches);if(loading_screen->outro_complete())loading_outro=false;}
         viewer.set_ui_frame(pause_vertices,pause_batches);
@@ -341,6 +343,7 @@ private:
             loading_screen->set_stats({{"Groin Hits","0"},{"Total Invert Time","00:00.00 s"},{"Distance Travelled","0.0 ft"},{"Total Bail Distance","0.0 ft"},{"Total Spread Eagle Time","00:00.00 s"}});
             loading_screen->restart();}
         pause_fe=std::make_unique<assets::PauseFrontEnd>(*crossbar,challenge_map.get());
+        pause_fe->set_free_skate_options(freeskate_options.get());
         std::cout << "FrontEnd screen registry: " << crossbar_tables->screen_templates.size() << " templates";
         for(const auto& screen : crossbar_tables->screen_templates) if(screen.name=="TeamManagement"||screen.name=="OfflineProfile"||screen.name=="FreeSkateOption"||screen.name=="PartyPlay") std::cout << " [" << screen.name << "=" << screen.movie << "]";
         std::cout << std::endl;

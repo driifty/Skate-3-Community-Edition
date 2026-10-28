@@ -108,8 +108,13 @@ private:
 // ---------------------------------------------------------------- pause front end
 // The FE state stack behind the pause menu: the crossbar (FE state 7) and the challenge map
 // (FE state 17) pushed over it when its row is chosen (sub_826004A8 case 1 -> sub_825FF7B0(17, push)).
+class FreeSkateOptionsScreen;
 class PauseFrontEnd {
 public:
+    // The Free Play options screen (freeskate_options.apt): pushed over the crossbar by the SoloFreeskateOptions row.
+    // INFERRED: the row name is the only evidence for this route (the sub_826004A8 case that handles it is not traced).
+    void set_free_skate_options(FreeSkateOptionsScreen* screen) { options_ = screen; }
+    bool in_free_skate_options() const { return state_ == State::free_skate_options; }
     PauseFrontEnd(CrossbarScreen&, ChallengeMapScreen*);
     void toggle();                     // Start: open the crossbar / leave the pause menu
     void input(FeInput);
@@ -121,9 +126,10 @@ public:
     std::vector<std::string> events;   // FE state transitions, for diagnostics
 
 private:
-    enum class State { closed, crossbar, challenge_map };
+    enum class State { closed, crossbar, challenge_map, free_skate_options };
     CrossbarScreen& crossbar_;
     ChallengeMapScreen* map_;
+    FreeSkateOptionsScreen* options_ = nullptr;
     State state_ = State::closed;
 };
 
