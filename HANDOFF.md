@@ -32,6 +32,9 @@ manager's trajectory), State63; scripts `offboard_jump`, `offboard_air_mount`,
 `hippy_jump`. An off-board Enter now restores the pre-ProcessInput roots before
 SetPhysicsState (no script changed). Reference behaviour: a 201 -> 501 kickout's
 Enter launch is clobbered by the same tick's requery (README "Off-board").
+Milestone 4: the runouts IsRunout leads to need no further owner code (the
+stock graph's runout publishes OB_Traj / OB_Air into 500 / 501); verified with
+`offboard_grind_runout` (Y on a ledge: 401 -> 500, board let go, remount).
 
 2026-10-28 (Claude subagent, branch `wipeout-port` from 1415864, worktree
 `../cpp-wt-wipeout`; fast-forwarded into main, the worktree's junctions are

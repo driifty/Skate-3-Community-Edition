@@ -778,10 +778,19 @@ held 25 ticks then released: HippyJumpAntic / HippyJumping (2480 bit 12) ->
 LandingOnDeck 503 (tick 185, B_HIPPYJUMP_INTO, the hippy wobble), the rider rises
 0.58 m above the rolling board on the landing manager's trajectory and lands on it
 (OffBoard 315 near deck -> 2476 bit 16 -> 100 at 224, LandingOnBoard.Default); the
-second from the roll (345 -> 383). 0 graph diagnostics in all; the 21 older
-scripts keep their sequences and logs (`--host-offboard` identical). With
-`--host-offboard` the new scripts take the old paths (no 500..503: 103 -> 200 /
-201 and wipeouts).
+second from the roll (345 -> 383). Runouts: IsRunout 82DB9188 (State78) is the
+wipeout owner's (one of reasons 2 / 10 / 24 with an upright animation, or
+Processed2484 bit 12 OB_Toggle in the grind category); the stock graph's runout
+then publishes OB_Traj / OB_Air and the selector takes the off-board states.
+`scripts/offboard_grind_runout.txt`: Y on the planter ledge (50-50 401) ->
+SS_RUNOUT_GROUND -> 401 -> 500 at tick 446 with the board let go (448 = 2, group 7)
+and kicked away, Stand.NoBoard; Y again: the mount retrieves the board
+(BR_WALK_FWD_INTO_MOUNT, 500 -> 200 -> 201 -> 100 at 601). LandingOnDeck's
+rejection 24 (no landing contact) is the hippy's runout through the same path;
+the scripts here do not provoke reasons 2 / 10 / 24 alone. 0 graph diagnostics in
+all; the 21 older scripts keep their sequences and logs (`--host-offboard`
+identical). With `--host-offboard` the new scripts take the old paths (no
+500..503: 103 -> 200 / 201, the runout's 500 unsupported, and wipeouts).
 
 Reference behaviour worth knowing: a BipedAir entered from the on-board air (Y
 while falling: KnownAir 201 -> 501 kickout) launches on Enter (selector not
