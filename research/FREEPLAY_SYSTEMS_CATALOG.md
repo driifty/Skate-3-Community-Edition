@@ -1,0 +1,69 @@
+# Free Play systems: how each piece works (catalogue)
+
+Standing user instruction (2026-10-28): everything we work on must be parsed and catalogued, with how it works, in the handoff
+and research notes. Evidence labels: VERIFIED (read from game data or checked by a test/screenshot), INFERRED (a reasoned guess),
+HOST (a placeholder the renderer supplies), NOT DONE.
+
+## 1. Flow
+
+Career pause menu (crossbar, Career > Main) -> `SoloFreeskate` row (VERIFIED name in the TU3 row table at 0x206be0) ->
+skater picker (`cas/spawnskater.swf`, Free Play mode) -> X Settings -> options (`main/freeskate_options.swf`) -> B back to the
+picker; A "Go Skate!" starts free skate as the picked skater. The Free Play mode crossbar's `SoloFreeskateOptions` row (0x206c44)
+opens the options screen directly (INFERRED route; the native `sub_826004A8` case is not traced).
+Host wiring: `PauseFrontEnd` (assets/src/challenge_map.cpp) states `spawn_skater` and `free_skate_options`;
+`PauseMenuHost` (viewer/examples/pause_menu_host.hpp) owns the screens; test `freeskate_options_authored_ui`.
+
+## 2. Skater picker (`cas/spawnskater.apt`)
+
+* Class `spawnskater` (frame 0: `screen = new spawnskater(this)`); statics `kMaxVisibleMenuItems = 14`,
+  `State_UpdateList = 1`, `State_UpdateButtonHelp = 2`, `State_ShowGamercard = 3`, `State_HideGamercard = 4`,
+  `eScreenMode_SkateWith = 100`, `eScreenMode_Freeskate = 200`, `eScreenMode_DemoPublic = 300`.
+* Native service `_global.SkaterSpawner`: `GetScreenMode()`, `GetSkatersData()` = `[count, names[], isHeader[], isSpawned[]]`,
+  `GetLastMenuHighlightIndex()`. Controls: `menu_picker` (`AddItem`, `SetValue`, `GetValue`, `EnableWrap`, `UpdateInput`,
+  `IsAtTopOfMenu`), `panel` (`SetHeader`, `AddButtonItem`), `scrollbar` (`SetNumberOfItems`, `SetSliderLength`).
+* Freeskate mode: header `ID_FREEPLAY_HEADER`, buttons B `ID_COMMON_BACK`, A `ID_FREEPLAY_ACTION` ("Go Skate!"),
+  X `ID_FREESKATEOPTION_SETTING_TITLE` ("Settings"). Skate With mode: header `ID_CROSSBAR_SKATE_WITH`, extra X
+  `ID_SKATEWITH_DISMISS_SKATER`, gamercard line (`ID_ONLINE_HUB_VIEW_GAMERCARD`). Demo mode header `ID_DEMO_SELECT_SKATER_HEADER`.
+* Retail capture (user screenshot): headers "You" and "Pro Skaters:", the player's skater "The Legend", then the pros
+  alphabetically with Coach Frank in the list; the background is the character-creator set (section 5).
+* Port: `assets/spawn_skater.hpp/.cpp` (`SpawnSkaterScreen`, `SpawnSkaterModel`). The host supplies rows from
+  `private/menu/skater-roster.txt` (`tools/skater_roster.py`). Up/Down calls `screen.UpdateInput(AptUp/AptDown key, 0)`.
+* NOT DONE: row highlight/selected colour, button icons, localized names, SkateWith/DemoPublic modes, real unlock list.
+
+## 3. Options screen (`main/freeskate_options.apt`)
+
+* Class `freeskate_options`; rows `mTraffic`, `mPedestrians` (both `highlight_slider`, `SetNumBars(10)`, `GenerateSlider`) and
+  `mAISkaters` (`highlight_selector`, On/Off). `kState_Traffic = 0`, `kState_Pedestrian = 1`, `kState_AISkaters = 2`;
+  `SetState(999)` = `UpdateSelection`.
+* Native service `_global.FreeSkateOption`: `GetTrafficSetting()`, `GetPedestrianSetting()`, `GetAISkatersSetting()`,
+  `GetSelection()` (TU3 family at 0x825AD680). The screen compares the slider value with the setting to pick the audio cue and
+  sets the subtitle (traffic: none/light/medium/high text; pedestrians: none/some/...; AI: `ID_COMMON_ON/OFF`).
+* Port: `assets/freeskate_options.hpp/.cpp` (`FreeSkateOptionsScreen`, `FreeSkateOptionsModel`: traffic 0..10, pedestrians 0..10,
+  ai_skaters). HOST defaults 5/5/on. The values drive nothing yet.
+
+## 4. Pro swap
+
+`tools/convert_pros.py` -> `private/npcs/pros/<recipe>.s3skater` for the 32 roster pros (old recomp pipeline native_roster.prepare for
+recipe -> `character.glb`, then `tools/glb_to_skater.py --skinned-character --native-frames`). Pros share the player's 35-joint
+skeleton, so the physical skater poses them unchanged. Go Skate! sets `SpawnSkaterModel::chosen`; deck_viewer reloads the same map
+with `--character <model>` (`MapTravelRequest::character`). Marquee recipes: `data/content/recipe/marquee/<name>.xml` (+ models
+`marquee/model/<name>/<slot>/<arena>.rx2`, textures `marquee/texture`). `ai_skater_01..09` recipes are the A.I. skater actors.
+
+## 5. Character-creator backdrop
+
+`data/content/world/models/DIST_CreateSakter.rx2` (+ `_Textures.rx2`) in `big/miscload.big`: 7 meshes (wall/ledge/floor), placed at
+y = 200. Rendering NOT DONE. See HANDOFF "PICKER BACKDROP FOUND".
+
+## 6. Living world (population)
+
+* Content: `content/livingworld.big` (196 pedestrian model files, 217 textures, recipes `recipe/livingworld/*.recipe|xml`, vehicle
+  recipes `recipe/vehicle/*`, 112 vehicle rx2). Behaviour: `big/miscload.big` `data/state/livingworldentities/{pedestrian,vehicle,marquee}`
+  (AI graphs, motion graphs, plugins), `data/livingworld/PluginDescriptor/*.xml`, anim banks `Pedestrian*.abin`, `VehiclesDB.abin`.
+* Placement: district `cSim_*.xsf` region layers `livingworld_npc_census`, `livingworld_vehicle_census`,
+  `livingworld_security_guard_areas`, `livingworld_dmo_safety` (RW4 arenas, ATOC processor 0xAB329A6A; record types 0x00EB000F
+  layer / 0x00EB0010 quadtree / 0x00EB0011 key table). Extractor: `tools/livingworld/extract_regions.py`. Layer leaf keys are vault
+  keys: a census key resolves (db.big skatercollections) to `tLWCensusEntry` {group, key, count word}, a `tLWGroupEntry` and a
+  `RefSpec` array of `livingworld_entity` keys (class 60D703C77CAB1631). Entity key names are `<kind>_<gender>NN`
+  (`skater_male01`, `tourist_female01`, `jock01`, `bum03`, `male_ambassador_big`, `female_granny_1`) hashed with the vault hash64.
+* NOT DONE: entity records (not in the shipped db.big), pedestrian conversion, the pedestrian motion-graph runtime, spawner,
+  vehicles.
