@@ -7,6 +7,36 @@ Checkpoint: origin/main is 1415864 (pushed 2026-10-28, friend bundle private/sha
 
 ## 1. Active task and user instructions
 
+2026-10-28 (Claude subagent, branch `respawn-camera-port` from d188dfc, worktree
+`../cpp-wt-respawn`, build `../respawn-build` Release; not merged, its junctions are
+removed): the TU3 respawn checkpoint history and the camera subject off the board.
+New `tools/deck_viewer/respawn.hpp` (skate-core player/respawn.rs History; skate-game
+respawn.rs Scene / settings / heading, offboard/contact_queries.rs, input_teleport.rs
+horizontal_spawn) and `include/skate3/camera_compass.hpp` (compass headings 6 / 7 / 8
+exact, the subject transform selection, the effective skeleton root). main.cpp
+`==== respawn ====`: observe every tick, Teleporting 702's request takes
+History::automatic, the reply carries Processed1536 / 1600, the teleport places the
+deck at horizontal_spawn(checkpoint) and resets the physical skater to the animation
+pose; State77 (Processed2496 = 500) for an off-board checkpoint. `==== camera ====`:
+the TU3 camera subject in category 500 and in HandPlant 600, the Low graph's OffBoard
+branch and OnBoard HandPlant state in `camera_rig.cpp`. Flags `--host-respawn`,
+`--host-offboard-camera`. CTest `respawn_camera_vs_rust` (private harness
+research/private/respawn-camera-ref-stage, copied to the main checkout's
+research/private): 90,548 records, 2,433,682 words, 0 mismatches; root CTest 116/116
+in `../respawn-build` Release (serial; one parallel run had animation_pose_stock fail
+and pass on rerun). All 34 scripts: 0 graph diagnostics; 33 log identically up to
+SCRIPT_DONE with and without the two flags; the on-board camera trace is unchanged
+(trick_tour 1,260 / grind_ledge 700 frames identical). Cross-check: with the flags 33
+scripts also match the main checkout's build-vulkan-debug exe; hippy_jump differs from
+that exe (landings 229 / 389) but matches the README's d188dfc values (224 / 383), so
+that exe predates the final off-board merge (rebuild it). Result:
+`wipeout_bad_landing` now respawns at the bail spot on the stairs (surface 8 =
+off-board checkpoint), SpawnDismounts, and (OPEN, see README "Wipeouts") the Biped
+entry starts at ~13.8 m/s and wipes out again (ids ... 300 702 100 500 501 300); on
+foot the camera follows the skater (offboard_ground); the hand plant uses
+handplant_fs. Details, HOST lists and script results: README "Wipeouts", "Off-board"
+(Camera off the board), "Plants" (Hand plant camera).
+
 2026-10-28 (Claude subagent, branch `retime-scripts` from 9b3612a, worktree
 `../cpp-wt-retime`, not merged; only `tools/deck_viewer/scripts/*.txt` and the
 README / HANDOFF text changed, its junctions are removed): the deck viewer test

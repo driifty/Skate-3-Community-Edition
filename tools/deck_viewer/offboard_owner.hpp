@@ -1196,6 +1196,16 @@ inline graph_skater::OffboardPublication publish(Owner& o, Context& c, rf::Physi
         out.scalar_32 = f.scalar_32;
         out.scalar_92 = f.scalar_92;
         out.vector_192 = vec(f.vector_192);
+        // ==== camera ==== the rest of the trajectory the camera subject reads (publication.rs CameraOffboardOutput)
+        out.time_152 = f.scalar_152;
+        out.apex_time_156 = f.scalar_156;
+        out.vector_160 = vec(f.vector_160);
+        out.vector_176 = vec(f.vector_176);
+        out.vector_208 = vec(f.vector_208);
+        out.vector_224 = vec(f.vector_224);
+        out.vector_240 = vec(f.vector_240);
+        out.hippy_jumping_ground_322 = ground.hippy_jumping_322 != 0;
+        // ==== end camera ====
         out.trajectory_valid_331 = f.trajectory_valid_331 != 0;
         out.flag_316 = f.flag_316 != 0;
         out.hippy_hurdling_317 = f.hippy_hurdling_317 != 0;
@@ -1203,7 +1213,7 @@ inline graph_skater::OffboardPublication publish(Owner& o, Context& c, rf::Physi
     // Common ProcessOutput 82DB76E0..76F4 / state flags.
     out.flag_308 = (c.p.flags_2480 & (1u << 19)) != 0;
     out.state_87 = (c.p.flags_2484 & (1u << 10)) != 0;
-    out.state_77 = false; // REF: only the teleport's next state 500 (Processed2496) requests it; the viewer's teleport is on board
+    out.state_77 = false; // REF: only the teleport's next state 500 (Processed2496) requests it: main.cpp's ==== respawn ==== block publishes it
     const auto& contact = o.controller.state.contact;
     if (contact.active) out.biped_correction = contact.direction; // OffBoard 288 iff 333
     out.drive_frame_0_x = o.drive_frames[0][0];

@@ -70,6 +70,13 @@ struct OffboardPublication {
     std::optional<std::array<float, 4>> biped_correction;
     // Skeleton12624 drive frame 0 X of the completed tick (AddRunoutAttribs 82BBA620).
     std::optional<std::array<float, 4>> drive_frame_0_x;
+    // ==== camera ==== the off-board trajectory the camera subject reads when 331 is set (publication.rs
+    // CameraOffboardOutput: 92 duration, 152 time, 156 apex time, 160 / 176 launch normal / position, 192 / 208
+    // landing normal / position, 224 heading, 240 apex) and LandingOnDeck's Ground322 (hippy jumping).
+    float time_152{}, apex_time_156{};
+    std::array<float, 4> vector_160{}, vector_176{}, vector_208{}, vector_224{}, vector_240{};
+    bool hippy_jumping_ground_322{};
+    // ==== end camera ====
 };
 // The Biped skeleton update's terminal reckoning call 82D8E3E0 (offboard skeleton_ground/state.rs
 // finish_reckoning, ground_reckoning::update with r7 = 1) of the completed physics tick, made by this
@@ -416,6 +423,12 @@ public:
     // ==== plants: the HandPlant Update's Reckoning::update_plant 82D8E1C0 call (plant up, heading) of the
     // completed physics tick, made by the next tick's reckoning in PhysicalPhase::plant ====
     void set_plant_reckoning(const std::array<float, 4>& up, const std::array<float, 4>& heading);
+    // ==== respawn ==== the actor's checkpoint stance: 82592B68 (the physical leading foot, fakie
+    // inverted) for the history and its reply, and 82592C08 / 82B97350 (save 15200, consumed by the
+    // teleport graph's ResetToGivenStance) for the selected checkpoint's stance.
+    std::uint32_t checkpoint_stance() const;
+    void request_checkpoint_stance(std::uint32_t foot);
+    // ==== end respawn ====
 
 private:
     struct Impl;

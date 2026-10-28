@@ -32,6 +32,8 @@
 #include "slide_revert.hpp" // ==== slide/revert ====
 #include "plants.hpp" // ==== plants ====
 #include "offboard_owner.hpp" // ==== offboard ====
+#include "respawn.hpp" // ==== respawn ====
+#include "skate3/camera_compass.hpp" // ==== camera ====
 #include "../../viewer/examples/pause_menu_host.hpp"
 #include "skate3/ollie_graph.hpp"
 #include "skate3/animation_pose.hpp"
@@ -195,6 +197,8 @@ int main(int argc, char** argv) {
         std::optional<Vec3> spawn_override; // ==== plants ==== --spawn X,Y,Z (HOST test placement)
         bool host_plants=false,plants_trace=false; // ==== plants ==== --host-plants: no plant owner (602 / 601 / 600 reported and kept, plant bits 0)
         bool host_offboard=false,offboard_trace=false; // ==== offboard ==== --host-offboard: no off-board owner (500s unsupported, the old HOST observations)
+        bool host_respawn=false; // ==== respawn ==== --host-respawn: no checkpoint history (702's reply is the viewer's reset spot, the board dropped like T)
+        bool host_offboard_camera=false; // ==== camera ==== --host-offboard-camera: the old HOST camera subject off-board and in the hand plant (the board)
         std::optional<std::filesystem::path> script_path;std::optional<std::uint64_t> script_ticks;
         std::optional<std::filesystem::path> record_dir; // --record DIR: play the script live, one tick and one PNG per frame
         std::filesystem::path camera_profile_path="private/camera.s3cam";bool retail_camera=true,camera_goofy=false,camera_shake=true;std::uint64_t camera_trace_every=0;
@@ -235,6 +239,8 @@ int main(int argc, char** argv) {
             if(arg=="--host-plants"){host_plants=true;continue;} // ==== plants ==== diagnostic: no plant owner (the old HOST behaviour)
             if(arg=="--host-offboard"){host_offboard=true;continue;} // ==== offboard ==== diagnostic: no off-board owner
             if(arg=="--offboard-trace"){offboard_trace=true;continue;} // ==== offboard ==== per-tick Biped / possession trace
+            if(arg=="--host-respawn"){host_respawn=true;continue;} // ==== respawn ==== diagnostic: no checkpoint history (the old HOST reply)
+            if(arg=="--host-offboard-camera"){host_offboard_camera=true;continue;} // ==== camera ==== diagnostic: the old HOST camera subject
             if (arg == "--no-vsync") { options.vsync = false; continue; }
             if (arg == "--no-aa") { options.msaa_samples = 1; continue; }
             if (arg == "--no-board-model") { load_retail_board = false; continue; }
@@ -519,6 +525,7 @@ int main(int argc, char** argv) {
         // keeps the frame; from takeoff to landing the frame held at takeoff, so
         // flips and shuvits do not turn it.
         bool board_flipped=false,graph_pushing=false,graph_anticipation=false;std::optional<Vec3> reckoning_up,reckoning_ground;
+        std::optional<std::array<float,4>> camera_live_up; // ==== camera ==== the graph's reckoning up of the latest tick (the REF subject)
         std::array<Vec3,3> player_frame{Vec3{1.f,0.f,0.f},Vec3{0.f,1.f,0.f},Vec3{0.f,0.f,1.f}};
         const auto update_player_frame=[&]{
             if(air!=Air::ground)return;
@@ -738,6 +745,68 @@ int main(int argc, char** argv) {
 #endif
             c.foot_ik=foot_ik?&*foot_ik:nullptr;c.roots=&roots;c.wipeout=wipeout?&*wipeout:nullptr;c.p=offboard_p;c.parts=parts;return c;};
         // ==== end offboard ====
+        // ==== respawn (respawn.hpp; README "Wipeouts") ====
+        // The TU3 checkpoint history (skate-core player/respawn.rs, skate-game physics/respawn.rs): every
+        // completed tick observes the physical publication (frame.rs respawn::observe, after the COM filter);
+        // Teleporting 702's actor request (82592518) takes History::automatic and the reply (825926F8)
+        // carries the checkpoint matrix and its on-board byte (Processed1536 / 1600, 2468 bit 1); the teleport
+        // (input_teleport.rs reset_player) puts the deck on horizontal_spawn(matrix). The scene queries run
+        // over the off-board owner's static BoardWorld (or its own copy of the same retail_collision_world).
+        // --host-respawn keeps the old reply (the viewer's reset spot, the board dropped like T).
+        namespace rsp=rf::respawn;
+        struct RespawnOwner{
+            rsp::Settings settings;
+            std::unique_ptr<obo::ob::board_world::BoardWorld> own_world;const obo::ob::board_world::BoardWorld* world{};
+            rsp::History history;
+            std::int32_t measurements=0;       // conditioner164 samples since the last teleport (respawn.rs Runtime)
+            std::uint32_t state_count_1312=0;  // Player1312: PreState ticks since SetPhysicsState
+            std::optional<rsp::Candidate> reply; // the actor's reply, published by the next input
+            rsp::Matrix matrix_1536=rf::kIdentity;std::uint8_t byte_1600=1; // Processed1536 / 1600 of the reply
+            rsp::Matrix target=rf::kIdentity;    // Teleporting 702's captured target (State61 output transform)
+            std::uint32_t processed_2496=0;      // Processed2496: the completed PhysOut State8 (702's next state, else the reset 0)
+            std::uint32_t dismount_frames_1332=0; // Player1332: the dismount request publications left (State77)
+            std::uint64_t requests=0,insertions=0;
+            rsp::Scene scene()const{return rsp::Scene{world,&settings};}
+        };
+        std::optional<RespawnOwner> respawn;
+        // BoardRuntime::reset_physical (82C05F50 / 82C0D680) at a checkpoint deck transform: the authored part
+        // poses with cleared rates (DeckLab::reset), then set_board_transform (board_pose.rs: the deck to the
+        // request, the other parts by its rigid delta, the hook to the request). The physical skater is first reset
+        // as for T (SkaterAssembly::reset at the board root, turned by the same rigid delta); the teleport branch
+        // then puts it in the animation pose at the new root (reset_to_animation 82BE27B0).
+        const auto drop_at=[&](const rsp::Matrix& deck){
+            if(!lab.full_board()){drop();return;}
+            lab.reset({deck[3][0],deck[3][1],deck[3][2]});
+            const auto old_deck=obo::board_pose::body_matrix(lab.board_body(6));
+            const auto delta=obo::board_pose::compose(obo::board_pose::orthonormalize_rotation(deck),obo::board_pose::inverse_rigid(old_deck));
+            obo::board_pose::set_board_transform(lab,deck);
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+            if(auto* actor=lab.skater()){
+                obo::board_pose::M root=rf::kIdentity;root[3]={deck[3][0],deck[3][1],deck[3][2],0.f};
+                const auto r=obo::board_pose::compose(delta,root);
+                PoseWords w{};for(unsigned c=0;c<4;++c)for(unsigned k=0;k<4;++k)w[4*c+k]=std::bit_cast<std::uint32_t>(k==3?0.f:r[c][k]);
+                actor->reset(w,profile.simulation);
+            }
+#endif
+            reset_since_snapshot=true;
+        };
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+        if(wipeout&&lab.skater()&&graph&&!host_respawn){
+            const auto& d=lab.body();
+            rsp::Matrix spawn_deck=rf::kIdentity; // skater.rs: the initial deck part transform
+            for(unsigned c=0;c<3;++c)spawn_deck[c]={f(d[16+4*c]),f(d[17+4*c]),f(d[18+4*c]),0.f};
+            spawn_deck[3]={f(d[4]),f(d[5]),f(d[6]),0.f};
+            respawn.emplace(RespawnOwner{rsp::Settings::load(graph->collections()),{},nullptr,rsp::History(rsp::Candidate{spawn_deck,graph->checkpoint_stance(),false,0.f})});
+            if(offboard)respawn->world=offboard->world.get();
+            else{respawn->own_world=std::make_unique<obo::ob::board_world::BoardWorld>(obo::ob::board_world::retail_collision_world(world.asset()));respawn->world=respawn->own_world.get();}
+            const auto& s=respawn->settings;
+            std::cout<<"RESPAWN checkpoint history (Hash_12B64C0E804B0853: height "<<s.height<<" m, radius "<<s.radius<<" m, drop "<<s.drop
+                     <<" m, normal y "<<s.normal_y<<", minimum frames "<<s.minimum_frames<<"); --host-respawn keeps the HOST reset spot\n";
+        } else if(game_owner&&wipeout)std::cout<<"RESPAWN history off (--host-respawn): 702's reply is the reset spot (HOST)\n";
+#else
+        (void)host_respawn;
+#endif
+        // ==== end respawn ====
         wpo::Processed wipeout_p;                        // the Processed values of this tick (filled before selection)
         std::array<rf::Frame,24> wipeout_drive_frames{}; // Skeleton12624 consumed by this tick's drives
         rf::V4 wipeout_deck_forward_96{};                // BoardToolkit deck[2] (PrepareBoardToolkit, before the solve)
@@ -1453,6 +1522,7 @@ int main(int argc, char** argv) {
 #endif
             ++state_changes;
             state_timer_1344=0.f;state_2504=rf::state_value(old);category_2516=rf::state_category(old);state=requested;
+            if(respawn)respawn->state_count_1312=0; // ==== respawn ==== lifecycle.rs SetPhysicsState: Player1312 = 0
             if(grind&&is_grind_state(old)){ // grind Exit 82D3F430 (701: the empty 82B61BB8)
                 grind->exit(grind_board);
                 std::cout<<"GRIND tick "<<lab.ticks()<<": exit "<<state_name(old)<<" -> "<<state_name(requested)<<'\n';
@@ -1679,6 +1749,8 @@ int main(int argc, char** argv) {
                 teleport_reply_pending=teleport_output_ready=false;
             }
 #endif
+            if(respawn){respawn->measurements=0;respawn->reply.reset();respawn->dismount_frames_1332=0;} // ==== respawn ==== frame.rs teleported: reset_measurements; reset_player Player1332 = 0
+
             known_air_call=gs::KnownAirReckoning{};known_air_call.reset_flip=known_air_call.clear_spin=true;known_air_call_pending=true;
         };
         // One game-owner tick after the graphs (`place_skater` places the physical skater).
@@ -1715,7 +1787,10 @@ int main(int argc, char** argv) {
             flags_2488=(flags_2488&0x001F'FFFFu)|out.attribute_flags_2488; // OneFootIntent
             if(wipeout){flags_2468|=out.wipeout_flags_2468;flags_2472|=out.wipeout_flags_2472;flags_2484|=out.wipeout_flags_2484; // ==== wipeout attributes ====
                 if(wipeout_teleport_pending)flags_2472|=0x0004'0000u; // the completed State69 (publication.rs replace_byte 2472 byte 18)
-                if(teleport_reply_pending){flags_2468|=2u;teleport_reply_pending=false;} // HOST checkpoint reply (825926F8 -> 2468 bit 1)
+                if(teleport_reply_pending){flags_2468|=2u;teleport_reply_pending=false;} // the checkpoint reply (825926F8 -> 2468 bit 1)
+                if(respawn&&respawn->reply){ // ==== respawn ==== the reply's ExternalReset -> Processed1536 / byte 1600 (on board)
+                    respawn->matrix_1536=respawn->reply->transform;respawn->byte_1600=respawn->reply->offboard?0u:1u;respawn->reply.reset();}
+                if(respawn)respawn->processed_2496=teleport_output_ready?teleport_702.next_state().value_or(0u):0u; // ==== respawn ==== runtime.rs 2496 = State8
             }
             if(slide_revert){ // ==== slide/revert ==== RevertDir sets 2472 bit 21; publish_post_skeleton then replaces a set bit with
                 flags_2472|=out.revert_flags_2472; // the completed tick's State66 (RevertGround and its owner still active)
@@ -1971,14 +2046,53 @@ int main(int argc, char** argv) {
                 wv.system_up_y=out.reckoning_system[1][1];wv.flip_active=out.body_flipping;wv.flip_requested_speed=out.flip_requested_speed;
                 if(teleport_output_ready){
                     std::cout<<"STATE tick "<<lab.ticks()<<": Teleporting 702 published next state "<<teleport_702.next_state().value_or(0u)
-                             <<" -> teleport (HOST checkpoint: the board resets like T; WipeoutGround recovery after "<<wipeout->state.time<<" s)\n";
+                             <<" -> teleport ("<<(respawn?"the checkpoint":"HOST checkpoint: the board resets like T")<<"; WipeoutGround recovery after "<<wipeout->state.time<<" s)\n";
                     teleport_output_ready=false;
                     if(!trick_sequence.empty())std::cout<<"STATE_SEQUENCE "<<trick_sequence<<" (ended tick "<<lab.ticks()<<" by the wipeout teleport)\n";
-                    teleport_player_state();lab.restore_linear_drag();drop();graph->reset_host_trackers();camera_force_reset=true;
+                    // ==== respawn ==== input_teleport.rs reset_player: horizontal_spawn(the 702 target) matched to the
+                    // switch stance, then BoardRuntime::reset_physical (82C05F50 / 82C0D680) flips it back and places the deck.
+                    std::optional<rsp::Matrix> respawn_deck;
+                    if(respawn){
+                        rsp::Matrix deck=rsp::match_board_stance(rsp::horizontal_spawn(respawn->target),flags_2468);
+                        if((flags_2468&0x0010'0000u)!=0u)rsp::flip(deck);
+                        respawn_deck=deck;
+                        std::cout<<"RESPAWN tick "<<lab.ticks()<<": teleport places the deck at "<<deck[3][0]<<','<<deck[3][1]<<','<<deck[3][2]
+                                 <<" heading "<<std::atan2(deck[2][0],deck[2][2])*57.29578f<<" deg\n";
+                    }
+                    teleport_player_state();lab.restore_linear_drag();
+                    if(respawn_deck)drop_at(*respawn_deck);else drop();
+                    graph->reset_host_trackers();camera_force_reset=true;
+                    // ==== end respawn ====
                     roots.supplied_prediction=std::array<float,4>{f(lab.body()[4]),f(lab.body()[5]),f(lab.body()[6]),0.f}; // 82BDFE58
                     board_animation.reset(); // reset_board 82C0606C
                     update_roots(out,true);
-                    place_skater();return;
+                    place_skater();
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+                    if(respawn_deck&&lab.skater()){ // ==== respawn ==== update_teleport's reset_physical_pose -> reset_to_animation 82BE27B0
+                        // (skeleton_general.rs): parts 0..23 at animation_to_world x their animation part frame, rates cleared, the
+                        // gravity force; the extra COM followers 24 / 25 at the COM frame (HOST: the targets' weighted COM with the hips
+                        // basis, as target_clip_skater builds it); then the record / COM publication re-seeded (82BEBBB0).
+                        auto& actor=*lab.skater();const auto ops=reference_skater_spawn_candidate();
+                        const auto carrier=words_of(rf::compose_affine(roots.animation_to_world,frame_of(out.parts[0])));
+                        const auto pose=actor.animation_world_pose(out.parts,carrier);
+                        auto com_frame=pose[23]; // the COM frame of the targets (target_clip_skater: hips basis, weighted part translations)
+                        for(unsigned k=0;k<3;++k){float sum=0;for(unsigned i=0;i<24;++i)sum+=f(actor.weights.fractional[i])*f(pose[i][12+k]);com_frame[12+k]=std::bit_cast<std::uint32_t>(sum);}
+                        for(unsigned i=0;i<26;++i){set_part_transform(actor.state.parts[i],i<24?pose[i]:com_frame,ops);auto& b=actor.state.parts[i].body;
+                            for(unsigned k=0;k<3;++k){b[8+k]=0u;b[12+k]=0u;b[36+k]=profile.simulation[36+k];b[40+k]=0u;}}
+                        actor.record={};actor.com={};seed_com_publication(actor.com,actor.state);
+                        for(unsigned k=0;k<2;++k)update_physical_record(actor.record,skater_part_transform(actor.state.parts[0].local_mass_frame,actor.state.parts[0].body,ops),
+                                                                         actor.state,actor.weights,ops);
+                        // reset_physical_pose: board_frames.centre_of_mass = previous = the reset COM, com_velocity 0 (the publication
+                        // history starts at the new pose instead of the seeded hips).
+                        actor.com.centre_of_mass=actor.com.previous=actor.record.centre_of_mass;actor.com.velocity={};
+                        if(offboard){ // update_teleport's GeneralUpdate root derivative 82BDCA50 (skeleton_general root_velocity) at the new root
+                            float inverse=1.f/dt;for(int k=0;k<2;++k)inverse=std::fma(inverse,std::fma(-inverse,dt,1.f),inverse);
+                            for(unsigned k=0;k<4;++k)offboard->root_velocity[k]=(roots.animation_to_world[3][k]-offboard->previous_root_position[k])*inverse;
+                            offboard->previous_root_position=roots.animation_to_world[3];
+                        }
+                    }
+#endif
+                    return;
                 }
             }
             // ==== end wipeout ====
@@ -2365,10 +2479,22 @@ int main(int argc, char** argv) {
                 }
                 break;
             case PS::Teleporting: // ==== wipeout ==== Update 82D431F0 + FillPhysOut 82D43280 (wipeout_owner.hpp Teleport)
-                if(!teleport_702.update(flags_2468,1u)){
-                    teleport_reply_pending=true; // HOST: the actor's checkpoint reply is the viewer's reset spot, on the board
-                    std::cout<<"WIPEOUT tick "<<lab.ticks()<<": Teleporting requests a checkpoint (HOST reply: the reset spot, on board)\n";
-                } else std::cout<<"WIPEOUT tick "<<lab.ticks()<<": Teleporting captured the checkpoint; next state "<<teleport_702.next_state().value_or(0u)<<'\n';
+                if(!teleport_702.update(flags_2468,respawn?respawn->byte_1600:1u)){
+                    teleport_reply_pending=true;
+                    if(respawn){ // ==== respawn ==== actor 82592518: History::automatic (82BFC9B0), the stance saved for ResetToGivenStance
+                        auto scene=respawn->scene();
+                        const auto c=respawn->history.automatic(graph->checkpoint_stance(),scene);
+                        graph->request_checkpoint_stance(c.stance);
+                        respawn->reply=c;++respawn->requests;
+                        std::cout<<"RESPAWN tick "<<lab.ticks()<<": Teleporting requests a checkpoint -> position "<<c.transform[3][0]<<','<<c.transform[3][1]<<','<<c.transform[3][2]
+                                 <<" heading "<<std::atan2(c.transform[2][0],c.transform[2][2])*57.29578f<<" deg stance "<<c.stance<<" offboard "<<c.offboard<<" score "<<c.score
+                                 <<" ("<<(c.transform[3][0]==respawn->history.current_position[0]&&c.transform[3][2]==respawn->history.current_position[2]?"the current position":"history / initial")
+                                 <<", "<<respawn->history.entries().size()<<" entries left)\n";
+                    } else std::cout<<"WIPEOUT tick "<<lab.ticks()<<": Teleporting requests a checkpoint (HOST reply: the reset spot, on board)\n";
+                } else {
+                    if(respawn)respawn->target=respawn->matrix_1536; // ==== respawn ==== Update 82D431F0 captures Processed1536
+                    std::cout<<"WIPEOUT tick "<<lab.ticks()<<": Teleporting captured the checkpoint; next state "<<teleport_702.next_state().value_or(0u)<<'\n';
+                }
                 teleport_output_ready=teleport_702.next_state().has_value();
                 break;
 #endif
@@ -2514,6 +2640,7 @@ int main(int argc, char** argv) {
             // player frame: the takeoff runs the ground reckoning on a board being flicked by the hook.
             if(air==Air::ground){reckoning_up=Vec3{out.reckoning_up[0],out.reckoning_up[1],out.reckoning_up[2]};
                 reckoning_ground=Vec3{out.reckoning_ground_normal[0],out.reckoning_ground_normal[1],out.reckoning_ground_normal[2]};}
+            camera_live_up=rf::V4{out.reckoning_up[0],out.reckoning_up[1],out.reckoning_up[2],0.f}; // ==== camera ==== Reckoning96, not held
             // HOST camera flags from the MotionGraph state (the game's player physics flags are not ported).
             graph_pushing=out.state.find(".Push.")!=std::string::npos;graph_anticipation=out.state.find(".Anticipation.")!=std::string::npos;
             // REF truck steering (steering.hpp, computed by the graph skater from the animation's
@@ -2899,6 +3026,14 @@ int main(int argc, char** argv) {
                 if(!wipeout&&state==PS::LandingOnDeck)obo::post_landing(*offboard,c,nullptr,nullptr);
                 publication.offboard=obo::publish(*offboard,c,state);
                 publication.state_63=state==PS::LandingOnDeck&&offboard->landing_runtime.state.requests_board_flip(); // LandingOnDeckManager Fill 82D4E0E8..E0F4
+                if(respawn){ // ==== respawn ==== player_state publication.rs 82DB78A8..78DC: Processed2496 (Teleporting 702's published
+                             // next state) == 500 refreshes the dismount request (Player1332 = 3); State77 while it counts down
+                    if(respawn->processed_2496==500u)respawn->dismount_frames_1332=3u;
+                    const bool requested=respawn->dismount_frames_1332>0u;
+                    if(requested)--respawn->dismount_frames_1332;
+                    publication.offboard.state_77=requested;
+                    if(requested)std::cout<<"RESPAWN tick "<<lab.ticks()<<": State77 dismount request (the off-board checkpoint's next state 500)\n";
+                }
             }
 #endif
             // PostWipeoutCheck order (render_pose.rs publish): the error correction moves
@@ -2962,6 +3097,49 @@ int main(int argc, char** argv) {
 #else
             for(unsigned i=1;i<24;++i)part_offset[i]=record_offset;
 #endif
+            // ==== respawn ==== frame.rs respawn::observe: one completed physical publication per tick, after the
+            // post-physics owners (skate-game respawn.rs observe: the solved deck 82C01BF8 flipped by 2468 bit 20 and
+            // raised 0.2, 82591E30's heading from the deck velocity; the effective skeleton root; State69; State4).
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+            if(respawn&&lab.skater()&&game_owner){
+                auto& o=*respawn;
+                ++o.state_count_1312; // PreState 82DB6050 once per tick (this tick's SetPhysicsState already reset it)
+                const auto& d=lab.body();
+                rsp::Matrix deck=rf::kIdentity;
+                for(unsigned c=0;c<3;++c)deck[c]={f(d[16+4*c]),f(d[17+4*c]),f(d[18+4*c]),0.f};
+                deck[3]={f(d[4]),f(d[5]),f(d[6]),0.f};
+                if((flags_2468&0x0010'0000u)!=0u)rsp::flip(deck);
+                deck[3][1]+=0.2f;
+                rsp::Matrix offboard_frame=roots.animation_to_world;
+                if((flags_2476&4u)!=0u)rsp::flip(offboard_frame);
+                o.measurements=static_cast<std::int32_t>(static_cast<std::uint32_t>(o.measurements)+1u); // wrapping_add
+                rsp::Observation ob;
+                ob.measurements=o.measurements;
+                ob.root_position=roots.animation_to_world[3];                  // Skeleton416
+                ob.com_position=wpo::vec_of(lab.skater()->com.centre_of_mass); // Reckoning64 (physical COM)
+                ob.teleport_requested=wipeout_teleport_pending;                // State69 of this tick
+                ob.physical_state=rf::state_value(state);
+                ob.state_frames=o.state_count_1312;
+                ob.ground_suppressed=grind&&(grind->investigation().flags_1516&0x0800'0000u)!=0u; // Processed grind 1516 bit 27
+                ob.offboard_correction=offboard&&offboard->controller.state.contact.active;      // Biped contact correction
+                std::array<bool,4> wheels{};for(unsigned i=0;i<4;++i)wheels[i]=wipeout->board_ground.parts[i].in_contact;
+                ob.ground_category=obo::ob::board_manager::runtime::surface(wipeout->board_ground.collision_flags,wipeout->wheel_lines.physics_surfaces,wheels)&0xFFFFu;
+                ob.foot_categories={0u,0u}; // Processed2596 / 2600: the reference publishes no foot surface record (0)
+                ob.riding_transform=rsp::heading(deck,{f(d[8]),f(d[9]),f(d[10]),0.f});
+                ob.offboard_transform=offboard_frame;
+                ob.stance=graph->checkpoint_stance();
+                ob.alternate_world=false; // no alternate-world / challenge controller
+                const std::size_t before=o.history.entries().size();const std::int32_t cooldown_before=o.history.cooldown();
+                auto scene=o.scene();
+                o.history.observe(ob,o.settings.minimum_frames,scene);
+                if(o.history.cooldown()==20&&(o.history.entries().size()!=before||cooldown_before!=20)){
+                    ++o.insertions;const auto& e=o.history.entries().back();
+                    std::cout<<"RESPAWN tick "<<lab.ticks()<<": checkpoint recorded in "<<rf::state_value(state)<<" at "<<e.transform[3][0]<<','<<e.transform[3][1]<<','
+                             <<e.transform[3][2]<<" score "<<e.score<<(e.offboard?" (off board)":"")<<", "<<o.history.entries().size()<<" entries\n";
+                }
+            }
+#endif
+            // ==== end respawn ====
         };
         for(std::uint64_t i=0;i<advance_ticks;++i)fixed_tick();
         const auto control_tick = [&](float push,float steer,bool brake=false) {
@@ -3002,6 +3180,7 @@ int main(int argc, char** argv) {
             std::cout<<"Camera: retail Low camera from "<<camera_profile_path.string()<<(camera_goofy?" (goofy stance mirroring)":"")<<"\n";
         } else std::cout<<"Camera: built-in low-follow approximation (no "<<camera_profile_path.string()<<"; run skate3_camera_profile)\n";
         float camera_takeoff_vy=0.f;CamVec camera_launch{};
+        rf::CentreOfMassFilter camera_com_filter; // ==== camera ==== 82DE56B0 on the completed tick's physical COM (PhysOutSystemReckoning80)
         const auto camera_tick=[&](float push,float steer){
             if(!camera_rig)return;
             update_player_frame();
@@ -3032,11 +3211,64 @@ int main(int argc, char** argv) {
                 s.apex_position={camera_launch[0]+horiz[0]*apex_time,camera_takeoff_deck_y+camera_takeoff_vy*camera_takeoff_vy/(2.f*g),camera_launch[2]+horiz[2]*apex_time};
                 const float hl=std::hypot(horiz[0],horiz[2]);s.trajectory_heading=hl>1e-4f?CamVec{horiz[0]/hl,0.f,horiz[2]/hl}:s.deck_z;
             }
-            { // a teleport (T / back button, respawn) or any jump larger than 2 m resets the camera instead of letting it travel there
-                static CamVec last_deck{};const float jx=s.deck_position[0]-last_deck[0],jy=s.deck_position[1]-last_deck[1],jz=s.deck_position[2]-last_deck[2];
-                s.reset=camera_force_reset||(camera_started&&jx*jx+jy*jy+jz*jz>4.f);camera_force_reset=false;last_deck=s.deck_position;
+            const bool host_trajectory=s.trajectory_valid;
+            // ==== camera ==== skate-game camera/publication.rs for the categories whose camera follows the skater: the
+            // off-board states (500..503: State75, the subject transform is the effective skeleton root) and the hand
+            // plant (600: the stock HandPlant shots aim at the COM). REF there: the physical record's head / hips / feet,
+            // the physical COM (Reckoning64) and its CentreOfMassFilter position (82DE56B0; the camera's damped COM),
+            // the effective skeleton root (82BE3650) as the subject root and the "board" reference point, the live
+            // effective deck transform and velocity, BoardGround's wheel normal (Ground80 / 96), the live reckoning up,
+            // the category flags, the off-board trajectory (OffBoard 331: 92 / 152 / 156 / 160..240) and the
+            // CameraGraphSubject getters. The on-board categories keep the HOST subject above; --host-offboard-camera
+            // keeps it everywhere.
+            bool ref_subject=false;
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+            if(const auto* actor=lab.skater()){ // the COM filter runs every tick (its history), reset with the teleports
+                if(camera_force_reset)camera_com_filter=rf::CentreOfMassFilter{};
+                camera_com_filter.update(wpo::vec_of(actor->com.centre_of_mass),wpo::vec_of(actor->com.velocity));
             }
-            camera_was_air=s.trajectory_valid;
+            const std::uint32_t category=rf::state_category(state);
+            if(!host_offboard_camera&&lab.skater()&&graph&&game_owner){
+                s.graph_branches=true;
+                s.running_out=(flags_2480&4u)!=0u; // Processed2480 bit 2 (IsOffboard also holds while running out)
+                s.onboard_air=category==200u;
+                if(category==500u||state==PS::HandPlant){
+                    ref_subject=true;
+                    const auto* actor=lab.skater();
+                    const auto root=camera_native::effective_skeleton_root(roots.animation_to_world,flags_2476);
+                    const auto c3=[](const rf::V4& v){return CamVec{v[0],v[1],v[2]};};
+                    const auto part=[&](unsigned i){const auto& w=actor->record.pose[i];return CamVec{f(w[12]),f(w[13]),f(w[14])};};
+                    s.root_valid=true;s.root_x=c3(root[0]);s.root_y=c3(root[1]);s.root_z=c3(root[2]);s.board=c3(root[3]);
+                    s.use_skeleton_root=category==500u;s.off_board=category==500u;s.in_ground_physics=false; // State75; category 500; category == 100
+                    s.wiping_out=(flags_2468&0x0004'0000u)!=0u; // State59
+                    const float sign=board_flipped?-1.f:1.f; // GetEffectiveTransform 82C01BF8 of the solved deck
+                    s.deck_x={f(deck[16])*sign,f(deck[17])*sign,f(deck[18])*sign};s.deck_y=v3(20);s.deck_z={f(deck[24])*sign,f(deck[25])*sign,f(deck[26])*sign};
+                    s.com=c3(wpo::vec_of(actor->com.centre_of_mass));s.damped_com=c3(camera_com_filter.position);
+                    s.hips=part(23);s.head=part(1);s.left_foot=part(15);s.right_foot=part(19);
+                    if(camera_live_up)s.up=c3(*camera_live_up);
+                    if(riding)s.ground_normal=c3(riding->ground.wheel_normal);
+                    const auto& ob=publication.offboard;
+                    s.trajectory_valid=ob.trajectory_valid_331; // else KnownAir 437: none of these states' Fills publishes it
+                    if(s.trajectory_valid){
+                        s.launch_position=c3(ob.vector_176);s.launch_normal=c3(ob.vector_160);s.landing_position=c3(ob.vector_208);s.landing_normal=c3(ob.vector_192);
+                        s.apex_position=c3(ob.vector_240);s.trajectory_heading=c3(ob.vector_224);
+                        s.trajectory_time=ob.time_152;s.trajectory_duration=ob.scalar_92;s.apex_time=ob.apex_time_156;
+                    }
+                    s.offboard_air=state==PS::BipedAir;s.handplant=state==PS::HandPlant;s.moving_object=state==PS::OffBoardPushing;
+                    s.hippy_jump=ob.hippy_jumping_ground_322;s.hippy_hurdle=ob.hippy_hurdling_317;
+                    s.dropping_in=false; // HOST: the graph host publishes no dropping-in intent (AnimationControlOutput bit 22)
+                }
+            }
+#else
+            (void)host_offboard_camera;
+#endif
+            { // a teleport (T / back button, respawn) or any jump larger than 2 m resets the camera instead of letting it travel there
+              // (==== camera ==== the followed point: the skeleton root with the REF subject, else the deck)
+                const CamVec followed=ref_subject?s.board:s.deck_position;
+                static CamVec last_deck{};const float jx=followed[0]-last_deck[0],jy=followed[1]-last_deck[1],jz=followed[2]-last_deck[2];
+                s.reset=camera_force_reset||(camera_started&&jx*jx+jy*jy+jz*jz>4.f);camera_force_reset=false;last_deck=followed;
+            }
+            camera_was_air=host_trajectory;
             ++camera_ticks;
             camera_previous=camera_current;camera_rig->update(s,static_cast<float>(lab.timestep()));camera_current=camera_rig->view();
             if(!camera_started){camera_previous=camera_current;camera_started=true;}
@@ -3090,6 +3322,8 @@ int main(int argc, char** argv) {
                 if(wipeout)std::cout<<"WIPEOUT summary: "<<wipeout->wipeouts<<" WipeoutGround entries, "<<wipeout_teleports<<" Teleporting entries, "
                                      <<wipeout->ragdoll_requests<<" ragdoll collision requests; state "
                                      <<rf::state_value(state)<<", ragdoll "<<wipeout->is_ragdoll<<'\n'; // ==== wipeout ====
+                if(respawn)std::cout<<"RESPAWN summary: "<<respawn->insertions<<" checkpoints recorded, "<<respawn->requests<<" checkpoint requests, "
+                                    <<respawn->history.entries().size()<<" entries\n"; // ==== respawn ====
                 if(slide_revert)std::cout<<"SLIDE_REVERT summary: "<<slide_entries<<" SlideGround entries ("<<slide_updates<<" updates), "<<revert_entries
                                          <<" RevertGround entries ("<<revert_updates<<" updates)\n"; // ==== slide/revert ====
                 if(plants)std::cout<<"PLANTS summary: HandPlant "<<plants->entries[0]<<" entries ("<<plants->handplant_launches<<" candidate launches), FootPlant "

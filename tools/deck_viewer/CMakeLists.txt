@@ -261,3 +261,14 @@ target_link_libraries(skate3_offboard_integration_tests PRIVATE skate3_anim_host
 add_test(NAME offboard_integration_vs_rust COMMAND skate3_offboard_integration_tests "${_offboard_stage}/integration/trace.txt"
          "${_air_trajectory_university}")
 # ==== end offboard ====
+# ==== respawn / camera ==== the TU3 checkpoint history (respawn.hpp: skate-core player/respawn.rs and
+# the skate-game respawn scene, probe query and teleport spawn) and the camera subject pieces
+# (include/skate3/camera_compass.hpp: the orbit / follow / camera compass headings, the subject
+# transform selection, the effective skeleton root) against the private Rust trace
+# (research/private/respawn-camera-ref-stage); skips when the trace is absent.
+get_filename_component(_respawn_camera_trace "${CMAKE_CURRENT_SOURCE_DIR}/../../research/private/respawn-camera-ref-stage/trace.txt" ABSOLUTE)
+add_executable(skate3_respawn_camera_tests respawn_camera_vs_rust.cpp offboard_contacts.cpp air_trajectory.cpp)
+target_link_libraries(skate3_respawn_camera_tests PRIVATE skate3_anim_host skate3_core skate3_assets)
+add_test(NAME respawn_camera_vs_rust COMMAND skate3_respawn_camera_tests "${_respawn_camera_trace}" "${_air_reckoning_db}"
+         "${_air_trajectory_university}")
+# ==== end respawn / camera ====
