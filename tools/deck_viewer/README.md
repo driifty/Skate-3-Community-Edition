@@ -122,7 +122,9 @@ frame loop: exactly one fixed tick per frame, drawn at alpha 1 with the
 retail camera, one `frame_NNNNN.png` per tick in DIR (60 fps real time;
 HOST capture). `scripts/push_ollie_kickflip_tre180.txt` is the demo line
 (push, ollie, kickflip, 360 flip with a ~188 deg body spin), and
-`scripts/wipeout_bad_landing.txt` records a wipeout and its recovery; encode with
+`scripts/wipeout_bad_landing.txt` records a wipeout and its recovery,
+`scripts/powerslide.txt` / `scripts/revert_after_180.txt` a power slide and a
+revert (see Slides and reverts; `lflick` replays a left-stick pattern); encode with
 `ffmpeg -framerate 60 -i DIR/frame_%05d.png -c:v libx264 -crf 18 -pix_fmt yuv420p OUT.mp4`
 and keep the output under the ignored `private/`.
 
@@ -323,7 +325,8 @@ exact). HOST there: the air dismount revert (packet 10932 bit 28) is not run.
 
 The grind investigation 1248 / 1488 / 1516 is REF (GrindManager 82D8AB08 over
 the map's grind edges, see Grinds). HOST inputs that stay neutral: the
-external path 1776 = 0, Slide 2732 / Revert 2744 = 0,
+external path 1776 = 0 (Slide 2732 / Revert 2744 are REF since the slide /
+revert owners, see Slides and reverts; 0 with `--host-slide-revert`),
 wipeout / off-board / biped / plant / hippy-jump / boneless attribute flags 0,
 2468 bits 1 / 3 / 15 = 0 (bit 15, Collision 3478, has no producer in the
 reference either) and Processed464 = the HOST wheel normal. The wheel-line
@@ -665,6 +668,108 @@ lab's standard wheel material (not the profile's); WipeoutGround's target 1 /
 COM lift start at 0 (the riding targets carry no COM lift); the off-board
 runout states (500s) are not run, so IsRunout only steers the motion graph.
 
+### Slides and reverts
+
+The TU3 power slide (SlideGround 101) and revert (RevertGround 102) owners run
+on the game's selection (2026-10-28; Rust reference skate-core
+`player/slide_state`, skate-game `physics/revert_state.rs`,
+`physics/slide_state*`, `ground_runtime/pumping.rs`, read only). Before, the
+selector's Processed2732 / 2744 inputs were the HOST neutral 0 and the states
+were never selected.
+
+- `slide_revert.hpp` (namespace `reference::slide_revert`): RevertState (Enter
+  82D43488, the delayed velocity capture and travel sign, the remaining-angle
+  correction 82D43800 with the stock speed curve, tolerance curve and gain, the
+  duration end) and its stock layout 018E8A2E5028AB3F; the revert pumping deck
+  angle (update_revert 82D435FC..36A0: |(|angle(deck Z, Reckoning up)|) - pi/2|,
+  0 with a Balance); `revert_board` (correction, AntiFlip 82D94190, CalcPumpForce
+  82D933D0, CalcManualEffect 82C047F0); SlideState (Enter 82D3A700 / Exit
+  82D3A828), the angular correction 82D3AB14..AE4C, the sliding force 82D925E0
+  (tag 9), the two foot-force factors 82D3AEC0..AF10 and `slide_board`
+  (UpdateSkateboard 82D3A900 after its steering prefix: manual with powersliding,
+  correction, manual x PowerSlideScalar, foot forces 4 / 5, sliding force);
+  SlideStock (physics_slide, physicswheels, physics_manual and the five
+  physics_surfaces power-slide curves and wheel materials). Every setting comes
+  from db.big through StockCollections.
+- `graph_skater.*` (delimited `==== slide/revert ====`): the kind-0 attributes
+  Slide (Processed2732 = -Slide) and the ProcessAnimAttributes accumulator's
+  Revert / RevertDir (Processed2744 = RevertDir, default 1, only with Revert;
+  RevertDir sets Processed2472 bit 21); PhysicalPhase `slide` / `revert`: the
+  ground reckoning with the deck heading (Slide Update 82D3A890 -> 82D8C8F0),
+  the Slide state's own SteeringTilt pair (no SpeedWobble; Enter / Exit set 1 /
+  0) then the truck targets, no steering in the revert (targets hold), the revert
+  pumping (controller Update with Processed2604), the spin pair cleared by Slide
+  Enter and by Ground Enter after either state. `riding_reference.hpp`: the
+  pumping Update takes the caller's timestep (the ground keeps 0x3C888889).
+- main.cpp (delimited `==== slide/revert ====`): Enter / Update / Exit in
+  frame.rs order, the skeleton ground update and error capture as for
+  PhysicsGround, the hook off (Enter disables the board animation), Fill State66
+  (revert active) -> the next tick's Processed2472 bit 21 (publish_post_skeleton
+  replaces a set RevertDir bit), Slide Fill State84 (wall riding) -> the signed
+  ground step, the Ground wipeout check as their Post, `--host-slide-revert`.
+- Collision 3475 / 3472 (Processed2468 bits 16 / 17) are REF while the completed
+  tick ran RevertGround: the deck / truck parts of the wipeout owner's BoardGround
+  82C07D20 (positively loaded reports). The viewer's general stand-in is the lab
+  narrowphase list, which also holds unloaded speculative deck / truck contacts
+  during ordinary riding; with it RevertGround's exit (2468 bit 16 -> 100) ended
+  every revert after one tick.
+- Inputs: the power slide is the left stick held back-left / back-right at full
+  deflection above slide_speed_threshold 1 m/s (input listener 825999F0,
+  riding_intentions.rs: magnitude > 0.9, RightSlideStart / LeftSlideStart within
+  0.91 rad of straight back, the continuous RightSlide / LeftSlide values; the
+  MotionGraph's Sliding.Right / Left with CanEnterSlide and CreateSlide). The
+  revert is the left-stick gesture SlideFs180 / SlideBs180 (skaterls.pat: a
+  half circle through the back of the stick) in Riding.Turning.Idle or a slide
+  (MotionGraph Revert.Fs / Bs, B_FS_REVERT / B_BS_REVERT, RevertDir -1 / +1).
+  The scripts' `lflick NAME [FILE]` replays a left-stick pattern (default
+  skaterls.pat).
+
+Verification: CTest `slide_revert_vs_rust` replays the private Rust trace
+(research/private/slide-revert-ref-stage: the read-only crates through path
+dependencies, the crate-private skate-game pieces copied verbatim; 28,000
+revert corrections, 5,000 revert Update sequences, 7,000 revert pumping
+sequences, 28,000 angular corrections, 28,000 sliding forces, 5,000 Slide
+Enter / Update / Exit sequences with the steering prefix, the stock settings
+line against db.big): 101,001 records, 5,499,924 words, 0 mismatches.
+`slide_revert_rust_tests` (the Rust unit tests of both modules) and
+`slide_revert_stock_settings` (revert gain 0.06, delay 0 s, duration 1 s;
+AngularForceScalar 0.04, PowerSlideForceYOffset -0.12, PowerSlideScalar 1,
+smooth Powerslide_YawStrength 1 / YawDamping -0.05).
+
+Observed (`--advance-ticks 60`): `scripts/powerslide.txt` pushes, then holds the
+stick back-right: MG Sliding.Right.RightSlide (SL_FS_INTO, SL_FS_CYC), 100 ->
+101 at tick 211 (Processed2732 -0.41), 44 Slide updates, the deck turns 127 deg
+while it runs 23-25 deg across its travel, 3.48 -> 1.87 m/s; the release ends
+Slide (2732 = 0) -> 100 at 255, then SL_FS_OUT. `scripts/revert_after_180.txt`
+lands a 180 riding fakie, then SlideFs180: MG Revert.Fs (B_FS_REVERT) at 346,
+100 -> 102 at 349 (direction -1), the deck turns 171 deg in 23 updates (2.62 ->
+1.76 m/s), the owner completes on its tolerance curve, State66 clears 2472 bit
+21 and the selector exits normally -> 100 at 372; 0 graph diagnostics in both.
+The 21 older scripts produce identical logs (every line up to SCRIPT_DONE) with
+and without the owner, and `--host-slide-revert` reproduces the previous
+binary's logs.
+
+HOST / not run: physics_surfaces smooth (Processed2540 - 1 = 0; the wheel-line
+surface vote 82C08818 is not run, as for the ground owner); no BoardProbes
+wall-contact record, so 82D93DF0 returns the reset response (no wall riding,
+no Slide wall launch 82D3AB10, a zero tag-16 force); no Processed2472 bit 17
+producer, so the collision response 82D944E8 never answers; Processed2472 bit
+16 (the revert's intentional pumping) has no producer (the reference publishes
+none either); Skeleton16505 has no consumer; the reckoning, steering prefix
+and revert pumping run in the next graph tick (the viewer's order for every
+state, so a 100 -> 101 / 102 change runs that tick's PhysicsGround prefix);
+Collision 3475 / 3472 are REF only in RevertGround (above).
+
+Open finding (not changed here): the same lab-narrowphase stand-in for 2468
+bit 16 disables the PhysicsGround speed model (UpdateSpeedModel 82C04F68 runs
+only with `(2468 & 0x62010000) == 0`, ground_riding.hpp) during ordinary riding,
+because the unloaded deck contacts are always listed. With the BoardGround
+flags in every state, one push ends at 3.57 m/s instead of 3.48, carve ends at
+3.24 instead of 3.51 m/s, and 7 of the 21 scripts change their state sequences
+(grind entries, PhysicsAir re-launches, one fewer landing in pop_strength;
+grind_rolloff only its timing). That is a separate Collision publication port
+for the coordinator to schedule.
+
 ### Push
 
 The graph drives the push. The ordered tree attributes carry a kind-3
@@ -779,7 +884,7 @@ family reads its publication and throws on an absent producer.
 | air_leg.offboard_316 | HOST | false | OffBoard 316 (biped owner) |
 | air_leg.remaining_air_time | REF | Air 184 as above (`--host-air-owner`: ballistic, HOST) | Air 184 |
 | action.physical_conditions.requests_dismount | HOST | false | state flag 77 (player state owner) |
-| action.physical_conditions.state, gameplay.state | REF | the selected state of the completed tick: CalcSuggestedState 82D8ADE8 + SetPhysicsState 82DB8540 (`state_selector.hpp`, main.cpp `game_owner_tick`): 100 / 103 / 200 / 201; `--host-air-owner`: 100 ground/takeoff, 200 air (HOST) | PhysOut State16 |
+| action.physical_conditions.state, gameplay.state | REF | the selected state of the completed tick: CalcSuggestedState 82D8ADE8 + SetPhysicsState 82DB8540 (`state_selector.hpp`, main.cpp `game_owner_tick`): 100 / 101 / 102 / 103 / 200 / 201 and the grind / wipeout states; `--host-air-owner`: 100 ground/takeoff, 200 air (HOST) | PhysOut State16 |
 | gameplay.wants_runout / physics_wiping / wants_wipeout | REF | IsRunout 82DB9188 (State78) / Processed2468 bit 18 (State59, the graph's Wipeout attribute) / IsWipeout 82DB9100 (State65) after the completed tick's checks (`wipeout.hpp`); State63 (LandingOnDeck) is HOST false; `--host-wipeout`: false (HOST) | state flags 78/59/63/65 |
 | gameplay.body_flipping | REF | air reckoning flip_active (`air_reckoning.hpp`), started by BeginBodyFlip 82D8EAB0 from KnownAir's CalculateBodyFlipSpeed 82D35F40 (`known_air.hpp`) | Air 441 (82DB70D0) |
 | gameplay.bumped | REF | IsBumped 82BA7310 on the conditioned deck acceleration | anim_motion/bumps |
@@ -860,7 +965,9 @@ AG intent-merge inputs; grouped rows above): **138 REF**, **42 HOST**, **0
 absent** (before the feedback ports: 70 / 110 / 0; before the skeleton root
 port: 99 / 81; before the air reckoning port: 103 / 77; before the state
 selection / KnownAir integration: 106 / 74; before the skeleton IK, ground
-riding and grind ports: 117 / 63; before the wipeout owner: 128 / 52;
+riding and grind ports: 117 / 63; before the wipeout owner: 128 / 52; the
+slide / revert owners change no row: they make the selector inputs Processed2732
+/ 2744 REF and add states 101 / 102 to the published state;
 `--host-wipeout` gives back the wipeout's 10 rows, `--host-foot-ik` the IK's 3,
 `--host-air-owner` returns to 106 / 74). The skeleton root
 (SkeletonRootFrames 82BE0318, `skeleton_root.hpp`) now also places the physical

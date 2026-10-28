@@ -1,0 +1,20 @@
+# Deck viewer scripted input (HOST automation, see script_input.hpp).
+# Revert: push, ollie with a held left-stick body spin (lands a 180 and rides
+# away fakie, as spin180_16.txt), then the left-stick SlideFs180 gesture
+# (skaterls.pat: back-right -> back -> left) while the MotionGraph is back in
+# Riding.Turning.Idle (its Revert transition; Turning.Switch has none). The
+# gesture's first point is held for 12 ticks first: from neutral the stick would
+# complete a BackFlip pattern of the same recognizer on the gesture's second
+# point (the FrontFlip / BackFlip nodes armed at neutral time out after more
+# than NumTicksPatternNotInRangeBeforeCulling = 10 misses; holding a gesture's
+# first point does not age it). The stock Revert state (B_FS_REVERT, RevertDir)
+# publishes Revert / RevertDir; CalcSuggestedState selects RevertGround 102
+# until the RevertDir attribute ends or the revert owner completes.
+# Run after --advance-ticks 60.
+0    hold A 90
+120  right 0 -1 30    # crouch (anticipation)
+150  flick Ollie
+160  left 1 0 16      # body spin in the air
+272  left 0.851 -0.531 12  # the gesture's first point (back-right), held
+284  lflick SlideFs180     # back-right -> back -> left, one tick per point, left held 8 ticks
+400  end

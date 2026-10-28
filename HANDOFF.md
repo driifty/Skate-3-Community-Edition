@@ -7,6 +7,32 @@ Checkpoint: origin/main is 1415864 (pushed 2026-10-28, friend bundle private/sha
 
 ## 1. Active task and user instructions
 
+2026-10-28 (Claude subagent, branch `slide-revert-port` from 2d6dd41, worktree
+`../cpp-wt-slide`, build `../slide-build`; not merged, junctions removed):
+SlideGround 101 (power slide) and RevertGround 102 owners ported into the deck
+viewer. New `tools/deck_viewer/slide_revert.hpp` (revert_state.rs: Enter 82D43488,
+capture / correction 82D43800 / duration, revert pumping 82D435FC..36A0;
+slide_state: Enter 82D3A700 / Exit 82D3A828, angular correction 82D3AB14..AE4C,
+sliding force 82D925E0, the UpdateSkateboard 82D3A900 composition; stock settings
+from db.big), `graph_skater.*` (Slide / Revert / RevertDir attributes -> Processed
+2732 / 2744 / 2472 bit 21; phases slide / revert: ground reckoning, the Slide
+steering pair, no revert steering, revert pumping) and `main.cpp` (Enter / Update /
+Exit, State66 -> bit 21, State84, Ground wipeout Post; all in `==== slide/revert
+====` blocks; `--host-slide-revert`). `script_input.hpp` gains `lflick`. Collision
+3475 / 3472 (2468 bits 16 / 17) are REF from the wipeout owner's BoardGround only
+while the completed tick ran 102: the viewer's lab-narrowphase stand-in lists the
+unloaded deck contacts and ended every revert after one tick. OPEN FINDING (not
+changed): the same stand-in keeps the PhysicsGround speed model 82C04F68 off during
+ordinary riding (its 2468 & 0x62010000 gate); the global BoardGround flags change
+7 of 21 scripts' sequences and every speed (README "Slides and reverts"). CTest
+`slide_revert_vs_rust` (private research/private/slide-revert-ref-stage, copied to
+the main checkout's research/private: 101,001 records, 5,499,924 words, 0 mismatches),
+`slide_revert_rust_tests`, `slide_revert_stock_settings`; root CTest 106/106 in
+`../slide-build` Release (serial). Scripts: the 21 older ones log identically with
+and without the owner; new `powerslide.txt` (100 -> 101 -> 100, SL_FS_INTO / CYC /
+OUT, deck turns 127 deg, 3.48 -> 1.87 m/s) and `revert_after_180.txt` (SlideFs180
+after a 180, B_FS_REVERT, 100 -> 102 -> 100, 171 deg in 23 ticks). README 138 REF /
+42 HOST unchanged (selector inputs, not observation rows).
 2026-10-28 (Claude subagent, branch `wipeout-port` from 1415864, worktree
 `../cpp-wt-wipeout`; fast-forwarded into main, the worktree's junctions are
 removed and `../wipeout-build` can be deleted): the TU3 wipeout owner is ported into the deck

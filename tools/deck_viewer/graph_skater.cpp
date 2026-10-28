@@ -15,6 +15,7 @@
 #include "riding_reference.hpp"
 #include "steering.hpp"
 #include "ground_riding.hpp"
+#include "slide_revert.hpp" // ==== slide/revert ====
 #include "skate3/anim/input/turning.hpp"
 #include "skate3/anim/action/conditions.hpp"
 #include "skate3/anim/core/landing_quality.hpp"
@@ -227,6 +228,9 @@ struct GraphSkater::Impl {
     ref::ground::SpeedWobbleState wobble;
     float previous_board_at_y{};
     float heading_adjust_factor{}; // Processed2740 (82DB5E10)
+    // ==== slide/revert ==== SlideGround's own SteeringTilt pair (SlideState steering_push / damped_turn;
+    // Enter 82D3A700 and Exit 82D3A828 set 1 / 0).
+    float slide_steering_push{1.f}, slide_damped_turn{};
     ref::BodySpinState body_spin; // Reckoning BodySpin (ground caller history, air update)
     ref::AirState air_state;      // Reckoning 1568..1597
     // PhysicsAir time_in_state (enter 82D34388 zeroes it, advance adds Processed2604
@@ -429,6 +433,9 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     const bool grinding_phase = phase == PhysicalPhase::grind;
     const bool wipeout_phase = phase == PhysicalPhase::wipeout; // ==== wipeout: WipeoutGround 300 runs no reckoning ====
     const bool was_ground = I.previous_phase == PhysicalPhase::ground || I.previous_phase == PhysicalPhase::takeoff;
+    // ==== slide/revert ==== SlideGround 101 / RevertGround 102: the ground reckoning (deck heading).
+    const bool slide_phase = phase == PhysicalPhase::slide, revert_phase = phase == PhysicalPhase::revert;
+    const bool ground_reckoning = on_ground || slide_phase || revert_phase;
 
     // ------------------------------------------------ completed lab output (read only)
     const auto& deck = lab.body();
@@ -557,6 +564,17 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
         I.steering_push_scalar = 1.f;
         I.steering_damped_turn = 0.f;
     }
+    // ==== slide/revert ==== Slide Enter 82D3A700 / Exit 82D3A828 (SlideState::exit) set the Slide
+    // pair to 1 / 0; Slide Enter clears the spin pair (Reckoning 1568 / 1572), and so does Ground
+    // Enter 82D37538 after a slide or a revert.
+    if (slide_phase != (I.previous_phase == PhysicalPhase::slide)) {
+        I.slide_steering_push = 1.f;
+        I.slide_damped_turn = 0.f;
+    }
+    if (slide_phase && I.previous_phase != PhysicalPhase::slide) I.air_state.reset_spin();
+    if (phase == PhysicalPhase::ground && (I.previous_phase == PhysicalPhase::slide || I.previous_phase == PhysicalPhase::revert))
+        I.air_state.reset_spin();
+    // ==== end slide/revert ====
     // PhysicsAir exit 82D346A0 and Ground Enter 82D37538 reset the spin pair;
     // PhysicsAir enter 82D34388 (and SetPhysicsState) zero the air time.
     // The grind Update keeps it (UpdateGrindStates has no ResetSpin); Ground
@@ -620,9 +638,9 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
         I.frames.calculate_tilt(grind->reverse_stance, I.tilt_vs_rotation, I.tilt_vs_slope);
         // The grind caller passes updateBodySpin = false: the ground branch with 0.
         ref::body_spin_update_ground(I.body_spin, 0.f);
-    } else if (on_ground) {
+    } else if (ground_reckoning) { // ==== slide/revert: Slide / Revert run 82D8C8F0 too (riding_outputs.rs update_slide_reckoning) ====
         const V4 previous_right = I.frames.system[0];
-        if (phase == PhysicalPhase::ground) I.frames.heading = deck_z; // the animated takeoff retains its heading
+        if (phase == PhysicalPhase::ground || slide_phase || revert_phase) I.frames.heading = deck_z; // the animated takeoff retains its heading
         ref::body_spin_update_ground(I.body_spin, pa.physical_body_spin); // BodySpin history (Processed2812)
         ref::GroundOrientationInput in;
         in.com_to_deck = com_to_deck;
@@ -720,6 +738,16 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
         I.pumping.update(I.pumping_settings, I.pumping_mode,
                          {deck_position, reckoning.ground_normal, com_to_deck, 0.f,
                           static_cast<std::uint8_t>(pa.player_controlled_pump ? 1 : 0)});
+    // ==== slide/revert ==== REF Revert Update 82D435FC..36A0 (pumping.rs update_revert): controller
+    // Update with the processed timestep 2604, the deck angle |(|angle(deck Z, Reckoning up)|) - pi/2|
+    // (0 with a Balance) and Processed2472 bit 16 as the intentional byte (no reference producer sets
+    // that bit). SlideGround runs no pumping update.
+    else if (revert_phase)
+        I.pumping.update(I.pumping_settings, I.pumping_mode,
+                         {deck_position, reckoning.ground_normal, com_to_deck,
+                          ref::slide_revert::revert_pumping_deck_angle(pa.balance /* Processed2720 */, deck_z, reckoning.up),
+                          static_cast<std::uint8_t>((pa.flags_2472 >> 16) & 1u)},
+                         dt);
     // REF physical_feedback.rs 82DB7A38..7A54: dot(system position - board position, system up).
     const float animation_height = dot3(sub(com, deck_position), up);
     // REF turn conditioner 82DEFF38 (input module port, physics_animation settings).
@@ -741,13 +769,13 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     // HOST time-to-land stand-in: ballistic deck trajectory against the plane of
     // the last grounded deck height (valid only in the air). Published only
     // without a publication (--host-air-owner); always returned as a diagnostic.
-    if (on_ground) {
+    if (ground_reckoning) { // ==== slide/revert: the ground states ====
         I.takeoff_plane_y = deck_position[1];
         I.plane_valid = true;
     }
     float ballistic_time = 0.f;
     bool ballistic_valid = false;
-    if (!on_ground && I.plane_valid) {
+    if (!ground_reckoning && I.plane_valid) {
         const float g = gravity[1];
         const float vy = deck_velocity[1], dy = deck_position[1] - I.takeoff_plane_y;
         const float disc = vy * vy - 2.f * g * dy;
@@ -1059,6 +1087,11 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
                                kWipeoutControlX = named("WipeoutControlX"), kWipeoutControlY = named("WipeoutControlY"),
                                kWipeoutGestureX = named("WipeoutGestureStickX"), kWipeoutGestureY = named("WipeoutGestureStickY");
     // ==== end wipeout ====
+    // ==== slide/revert (scalar_attributes.rs Slide; attribute_finalization.rs Revert / RevertDir, kind 0) ====
+    static const AttributeName kSlide = named("Slide"), kRevert = named("Revert"), kRevertDir = named("RevertDir");
+    bool revert_attribute = false;
+    float revert_direction = 1.f; // the accumulator's default direction (Accumulator::new)
+    // ==== end slide/revert ====
     static const AttributeName kExitGrind = named("ExitGrind"), kIsDark = named("IsDark"),
                                kGrindTrick = named("GrindTrick"), kGrindTranslation = named("PhysGrindTranslation"),
                                kGrindNudge = named("PhysGrindStabilityNudge"), kGrindUpDown = named("PhysGrindUpDown"),
@@ -1089,6 +1122,12 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
             else if (a.name == kWipeoutGestureX) out.wipeout_gesture_2916[0] = value;
             else if (a.name == kWipeoutGestureY) out.wipeout_gesture_2916[1] = value;
             // ==== end wipeout ====
+            // ==== slide/revert ==== Slide (scalar handler: Processed2732 = -Slide); Revert / RevertDir
+            // (the ProcessAnimAttributes accumulator, finished after the scan).
+            if (a.name == kSlide) out.slide_2732 = -value;
+            else if (a.name == kRevert) revert_attribute = true;
+            else if (a.name == kRevertDir) { revert_direction = value; out.revert_flags_2472 |= 0x0020'0000u; }
+            // ==== end slide/revert ====
             if (a.name == kFrontFlip) out.attribute_flags_2468 |= 0x80u;           // scalar_attributes.rs
             else if (a.name == kBackFlip) out.attribute_flags_2468 |= 0x40u;
             else if (a.name == kGrabbing) out.attribute_flags_2468 |= 0x20u;
@@ -1166,6 +1205,7 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
             }
         }
     }
+    out.revert_direction_2744 = revert_attribute ? revert_direction : 0.f; // ==== slide/revert ==== Accumulator::finish
     // Ground propulsion 82D948B8 (PhysicsGround only; Processed2472 bit9 foot-IK
     // suppression HOST false): the speed change along the effective deck forward.
     // The HOST owner (--host-air-owner) keeps its old ground-or-takeoff gate.
@@ -1226,7 +1266,26 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
                 wobble_input, I.steering_push_scalar, I.steering_damped_turn, I.wobble, I.truck_steering, truck_flags_2468,
                 truck_flags_2472);
             out.ground.wobble_active = I.wobble.active();
-        } else {
+        }
+        // ==== slide/revert ====
+        else if (slide_phase) {
+            // REF UpdateSkateboard 82D3A900 prefix: SteeringTilt 82D92440 on the Slide state's own
+            // pair (no SpeedWobble), then the truck targets 82C040F0.
+            const V4 forward = switched ? neg(deck_z) : deck_z;
+            const float speed_2612 = dot3(deck_velocity, forward);
+            const float absolute = speed_2612 * (speed_2612 > 0.f ? 1.f : -1.f);
+            const float tilt = ref::calculate_tilt(
+                I.ground_settings.steering,
+                {I.processed.turn, I.processed.hard_turn, absolute, switched ? -1.f : 1.f, I.processed.balance,
+                 std::bit_cast<float>(0x3F333333u) /* Processed2760: initial equipment truck tightness 82593988/94 */,
+                 I.processed.push_contact},
+                &I.slide_steering_push, &I.slide_damped_turn);
+            I.truck_steering.update(tilt, I.ground_settings.steering.tilt_blending, truck_flags_2468, truck_flags_2472);
+        } else if (revert_phase) {
+            // REF Revert Update 82D43518 runs no steering: the truck targets hold.
+        }
+        // ==== end slide/revert ====
+        else {
             I.truck_steering.update(0.f, I.steering_settings.tilt_blending, truck_flags_2468, truck_flags_2472);
         }
         out.truck_targets = I.truck_steering.targets;

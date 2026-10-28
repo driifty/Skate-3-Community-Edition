@@ -36,7 +36,11 @@ namespace skate3::viewer::graph_skater {
 // grind = the grind states 400..405 and Nonspecific 701 (UpdateGrindStates
 // 82D8E3E0 on the ground reckoning's filters and frames, from GrindReckoningCall).
 // ==== wipeout (wipeout_owner.hpp): WipeoutGround 300 runs no reckoning (frames held) ====
-enum class PhysicalPhase { ground, takeoff, air, grind, wipeout };
+// ==== slide/revert (slide_revert.hpp): slide = SlideGround 101, revert = RevertGround 102. Both run
+// the ground reckoning with the deck heading (Slide Update 82D3A890 -> 82D8C8F0); slide runs the
+// Slide state's own steering prefix (SteeringTilt 82D92440, no SpeedWobble), revert runs no steering
+// (the truck targets hold) and the revert pumping (82D435FC..36A0) ====
+enum class PhysicalPhase { ground, takeoff, air, grind, wipeout, slide, revert };
 
 // PhysOut of the completed physics tick that the graphs read (ProcessOutput
 // 82DB6EE8 reset + the selected state's FillPhysOut): State16 and the air
@@ -168,6 +172,14 @@ struct TickOutput {
     std::array<float, 2> wipeout_control_2824{}, wipeout_gesture_2916{};
     float flip_requested_speed{};
     // ==== end wipeout ====
+    // ==== slide/revert (kind-0 attributes) ====
+    // scalar_attributes.rs Slide: Processed2732 = -Slide (the power slide value; SlideGround 101 while
+    // non-zero). attribute_finalization.rs accumulator: Revert marks a revert, RevertDir carries its
+    // direction (default 1.0) and sets Processed2472 bit 21; Processed2744 = the direction only with
+    // Revert, else the reset 0 (RevertGround 102 while non-zero).
+    float slide_2732{}, revert_direction_2744{};
+    std::uint32_t revert_flags_2472{};
+    // ==== end slide/revert ====
     bool riding_fakie{}; // the completed packet's byte 10372 (grind chromosome fakie 155)
     // Processed2640: -BodySpin attribute of this tick (KnownAir body spin input).
     float body_spin_2640{};
