@@ -112,7 +112,8 @@ class FreeSkateOptionsScreen;
 class PauseFrontEnd {
 public:
     // The Free Play options screen (freeskate_options.apt): pushed over the crossbar by the SoloFreeskateOptions row.
-    // INFERRED: the row name is the only evidence for this route (the sub_826004A8 case that handles it is not traced).
+    // INFERRED: the row names (Career: SoloFreeskate, Free Play mode: SoloFreeskateOptions) are the only evidence for this route
+    // (the sub_826004A8 case that handles them is not traced; the native Career row may also switch the game mode).
     void set_free_skate_options(FreeSkateOptionsScreen* screen) { options_ = screen; }
     bool in_free_skate_options() const { return state_ == State::free_skate_options; }
     PauseFrontEnd(CrossbarScreen&, ChallengeMapScreen*);

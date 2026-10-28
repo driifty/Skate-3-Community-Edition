@@ -411,7 +411,7 @@ void PauseFrontEnd::input(FeInput input) {
                 map_->open();                                     // OnEnter sub_82628B28
                 state_ = State::challenge_map;
                 events.push_back("FE push challenge map");
-            } else if (item->name == "SoloFreeskateOptions" && options_) {
+            } else if ((item->name == "SoloFreeskateOptions" || item->name == "SoloFreeskate") && options_) {
                 crossbar_.leave(sound_hash(sound_crossbar_leave));
                 options_->open();
                 state_ = State::free_skate_options;

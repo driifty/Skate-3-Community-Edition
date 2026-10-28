@@ -24,6 +24,16 @@ int main(){try{
     screen->input(assets::FeInput::down);screen->input(assets::FeInput::left);
     check(!resources->freeskate_options_model().ai_skaters,"AI skaters did not switch off");
     for(int i=0;i<10;++i)screen->update(.016);dump();
+    { // Career pause menu: the SoloFreeskate row (Career > Main) pushes this screen
+        auto host=viewer::host::PauseMenuHost::load({});host->toggle();for(int i=0;i<90;++i)host->update_for_test(.016);
+        for(int row=0;row<8&&host->selected_crossbar_item()!="SoloFreeskate";++row){host->input(assets::FeInput::down);for(int i=0;i<20;++i)host->update_for_test(.016);}
+        check(host->selected_crossbar_item()=="SoloFreeskate","Career crossbar has no SoloFreeskate row");
+        host->input(assets::FeInput::select);for(int i=0;i<90;++i)host->update_for_test(.016);
+        check(host->in_free_skate_options(),"Career Free Play row did not push the options screen");
+        host->input(assets::FeInput::back);for(int i=0;i<90;++i)host->update_for_test(.016);
+        check(!host->in_free_skate_options(),"Back did not pop the options screen");
+        std::cout<<"FSO_CAREER_ROUTE ok\n";
+    }
     // Crossbar route: the SoloFreeskateOptions row of the Free Play crossbar pushes this screen.
     {
         viewer::host::PauseMenuOptions o;o.crossbar_mode="FreePlay";
