@@ -202,6 +202,7 @@ int main(int argc, char** argv) {
         bool host_surfaces=false,surfaces_trace=false; // ==== surfaces ==== --host-surfaces: physics_surfaces smooth, no surface vote / special-surface publication
         bool host_respawn=false; // ==== respawn ==== --host-respawn: no checkpoint history (702's reply is the viewer's reset spot, the board dropped like T)
         bool host_offboard_camera=false; // ==== camera ==== --host-offboard-camera: the old HOST camera subject off-board and in the hand plant (the board)
+        bool host_board_camera=false;    // ==== camera ==== --host-board-camera: the old board-tied camera subject while riding
         std::optional<std::filesystem::path> script_path;std::optional<std::uint64_t> script_ticks;
         std::optional<std::filesystem::path> record_dir; // --record DIR: play the script live, one tick and one PNG per frame
         std::filesystem::path camera_profile_path="private/camera.s3cam";bool retail_camera=true,camera_goofy=false,camera_shake=true;std::uint64_t camera_trace_every=0;
@@ -248,6 +249,7 @@ int main(int argc, char** argv) {
             if(arg=="--surfaces-trace"){surfaces_trace=true;continue;} // ==== surfaces ==== per-tick vote / Processed2540 trace
             if(arg=="--host-respawn"){host_respawn=true;continue;} // ==== respawn ==== diagnostic: no checkpoint history (the old HOST reply)
             if(arg=="--host-offboard-camera"){host_offboard_camera=true;continue;} // ==== camera ==== diagnostic: the old HOST camera subject
+            if(arg=="--host-board-camera"){host_board_camera=true;continue;} // ==== camera ==== diagnostic: the old board-tied riding subject
             if (arg == "--no-vsync") { options.vsync = false; continue; }
             if (arg == "--no-aa") { options.msaa_samples = 1; continue; }
             if (arg == "--no-board-model") { load_retail_board = false; continue; }
@@ -3415,6 +3417,33 @@ int main(int argc, char** argv) {
                     s.offboard_air=state==PS::BipedAir;s.handplant=state==PS::HandPlant;s.moving_object=state==PS::OffBoardPushing;
                     s.hippy_jump=ob.hippy_jumping_ground_322;s.hippy_hurdle=ob.hippy_hurdling_317;
                     s.dropping_in=false; // HOST: the graph host publishes no dropping-in intent (AnimationControlOutput bit 22)
+                } else if(!host_board_camera){
+                    // ==== camera ==== the on-board subject (publication.rs snapshot): the subject transform is the solved deck
+                    // with the effective basis (GetEffectiveTransform 82C01BF8), but every point the shots aim at is the
+                    // skater's: the physical COM (Reckoning64) and its CentreOfMassFilter position as the damped COM, the
+                    // physical record's head / hips / feet, the reckoning up; the jump arc is KnownAir Fill 82D36880's (Air 0 /
+                    // 16 / 32 / 48 / 80 / 176 / 180 / 196, valid 437) with Ground96 as the launch normal. --host-board-camera
+                    // keeps the board-tied stand-in (COM 0.95 m above the deck, the ballistic arc).
+                    ref_subject=true;
+                    const auto* actor=lab.skater();
+                    const auto c3=[](const rf::V4& v){return CamVec{v[0],v[1],v[2]};};
+                    const auto part=[&](unsigned i){const auto& w=actor->record.pose[i];return CamVec{f(w[12]),f(w[13]),f(w[14])};};
+                    const float sign=board_flipped?-1.f:1.f;
+                    s.deck_x={f(deck[16])*sign,f(deck[17])*sign,f(deck[18])*sign};s.deck_y=v3(20);s.deck_z={f(deck[24])*sign,f(deck[25])*sign,f(deck[26])*sign};
+                    s.board=s.deck_position;s.in_ground_physics=category==100u;s.off_board=false;s.use_skeleton_root=false;
+                    s.wiping_out=(flags_2468&0x0004'0000u)!=0u; // State59
+                    s.com=c3(wpo::vec_of(actor->com.centre_of_mass));s.damped_com=c3(camera_com_filter.position);
+                    s.hips=part(23);s.head=part(1);s.left_foot=part(15);s.right_foot=part(19);
+                    if(camera_live_up)s.up=c3(*camera_live_up);
+                    if(riding)s.ground_normal=c3(riding->ground.wheel_normal);
+                    s.trajectory_valid=state==PS::KnownAir; // KnownAir Fill publishes 437; the ProcessOutput reset clears it otherwise
+                    if(s.trajectory_valid){
+                        const auto& k=known_air;
+                        s.launch_position=c3(k.selector_vector_128);s.launch_normal=riding?c3(riding->ground.wheel_normal):s.up;
+                        s.landing_position=c3(k.collision_position_112);s.landing_normal=c3(k.landing_normal_64);
+                        s.apex_position=c3(k.trajectory_apex_96);s.trajectory_heading=c3(k.landing_heading_80);
+                        s.trajectory_time=k.time_in_state_180;s.trajectory_duration=k.collision_time_196;s.apex_time=k.time_to_apex_200;
+                    }
                 }
             }
 #else

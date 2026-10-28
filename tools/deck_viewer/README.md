@@ -1327,6 +1327,21 @@ with a scripted dismount: stick right / down / left move within 8 / 5 / 13 deg o
 the camera's right / toward-the-camera / left (the rest is the turn and the camera
 swing). Without a camera rig the raw stick is used (HOST).
 
+**Camera subject while riding** (2026-10-28, `==== camera ====`; skate-game
+`camera/publication.rs` snapshot). On the board the subject transform stays the solved
+deck with the effective basis, but the points the shots aim at are now the skater's:
+the physical COM (Reckoning64) and its CentreOfMassFilter position (damped COM), the
+physical record's head / hips / feet (parts 1 / 23 / 15 / 19), the live reckoning up,
+BoardGround's wheel normal, and KnownAir Fill 82D36880's jump arc (apex Air 0, landing
+16 / 32, launch 48, heading 80, time 176, duration 180, apex time 196, valid 437; the
+launch normal Ground96). It replaces the HOST board-tied stand-in (COM 0.95 m above the
+deck, a ballistic arc from the deck), which `--host-board-camera` keeps. Measured with
+`--camera-trace 1` (camera position second difference): in the air the 95th percentile
+drops from 22 mm to 4 mm (ride_ollie_kickflip) and 22 mm to 10 mm (trick_tour); riding
+is unchanged (the deck itself moves < 1 mm). OPEN: on landing the shot change
+low_ollie -> bl_chase lifts the camera ~10 cm in one tick, then it settles back; the
+camera rig's transitions have no differential test against the Rust camera manager yet.
+
 **Camera off the board** (2026-10-28, `==== camera ====`; Rust reference skate-game
 `camera/publication.rs`, skate-core `camera/subject_pose.rs`, `compass.rs`,
 `compass_orbit.rs`; the stock `cameragraph_low.xml`). The camera used to follow the
