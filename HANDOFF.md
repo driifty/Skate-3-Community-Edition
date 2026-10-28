@@ -8,10 +8,10 @@ Checkpoint: branch snapshot published; loading improved; sample sales + PCU prom
 ## Claude off-board physics checkpoint (2026-10-28)
 
 User request: off-board physics bugs, from TU3 code (xex listing), Rust reference only if unavoidable; Easy physics mode; viewer runs `--hidden`.
-FIXED on main checkout, NOT pushed ((1) committed locally, (2) uncommitted until the user approves): (1) ollie + Y bailed: Processed2488 bit 22 (CollideNormally 82DB8F60) published every tick, so the
+FIXED on main checkout, committed locally, NOT pushed: (1) ollie + Y bailed: Processed2488 bit 22 (CollideNormally 82DB8F60) published every tick, so the
 BipedAir requery 82D6E798 no longer erases the launch (commit ebb5e8b; `scripts/ollie_kickout.txt`). (2) remount wheel clipping: leaving 500 / 501 for
 PhysicsAir / PhysicsGround now runs the skeleton root update on the exit tick (TU3 PhysicsAir::Update 82D346C0 -> 82BDDA10 -> UpdateRootTransforms 82BE0318);
-before, the released board was hooked to the stale pre-dismount animation_to_board and snapped 24-47 deg, landing tail-first. Details: tools/deck_viewer/README.md
+before, the released board was hooked to the stale pre-dismount animation_to_board and snapped 24-47 deg, landing tail-first (commit 24e4c95). Details: tools/deck_viewer/README.md
 "Remount release". Verified: all 37 scripts run `--hidden`, only the off-board mount scripts change, all end riding. NOT verified by the user in play yet.
 Open: the air-mount landing (`offboard_air_mount`) still bounces PhysicsGround <-> PhysicsAir twice before riding (pre-existing, not investigated).
 Hands: a background Claude agent works in M:\Skate 3 Modding and saves\Native build\cpp-wt-hand-curl (branch codex/hand-curl-wip); nothing merged.
