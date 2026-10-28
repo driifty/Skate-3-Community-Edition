@@ -162,6 +162,9 @@ void target_static_skater(DeckLab& lab) {
 
 struct MapTravelRequest { std::string id,district; std::filesystem::path map; bool signup=false; };
 int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,const std::optional<MapTravelRequest>& arrival,std::shared_ptr<void>& carried_window,std::shared_ptr<void>& carried_renderer,std::unique_ptr<viewer::host::PauseMenuHost>& carried_loader) {
+#if !defined(SKATE3_HAS_MISSIONS)
+    (void)next_map;(void)arrival; // mission map travel needs SKATE3_BUILD_MISSIONS (local Lua 5.1 source); the default build has none
+#endif
     try {
         if (argc < 3) {
             std::cerr << "Usage: skate3_deck_viewer PROFILE.s3deck MAP(.skate|.s3collision) [--physical-skater] [--no-vsync] [--msaa 1|2|4|8] [--no-aa] [--no-menu] [--menu-open 0|1] [--frames N] [--screenshot PNG]\n"
