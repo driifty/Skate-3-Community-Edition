@@ -3921,6 +3921,14 @@ int main(int argc,char** argv){
                 drop({"--mission-inspect","--menu-open","--mission-bundle"},true);
                 arguments[2]=arrival->map.string();
                 arguments.insert(arguments.begin()+3,"--scene-picker"); // flag first: trailing flags are read as valued options
+                { // pre-simulated scripted input: Y once the skater has settled = get off the board, so he stands holding it (the picker pose; see HANDOFF 'REQUIRED POSE')
+                    const std::filesystem::path hold="private/cas/hold_board.txt";
+                    if(!std::filesystem::exists(hold)){std::ofstream out(hold);out<<R"(# Free Play picker: get off the board (Y) once the skater has settled, he stands holding it.
+90   hold Y 6
+600  end
+)";}
+                    arguments.insert(arguments.begin()+3,{"--script-input",hold.string()});
+                }
                 arguments.insert(arguments.end(),{"--mission-bundle","private/none.s3mission","--menu-open","0"});
                 arrival.reset();continue;
             }
