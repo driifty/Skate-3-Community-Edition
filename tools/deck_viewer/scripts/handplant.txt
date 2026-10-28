@@ -1,0 +1,16 @@
+# Deck viewer scripted input (HOST automation, see script_input.hpp); run after
+# --advance-ticks 60 on University (README "Plants").
+# HOST test placement: the flat between the two skatepark quarter pipes south
+# of the campus (coping z -623.43 / -650.58, floor y 97.02), facing +Z.
+# Four mongo pushes reach ~8 m/s, then the right bumper (GrabWorld, Processed2476
+# bit 22) is held up the far quarter pipe: the HandPlantManager query (82D38430)
+# selects the coping, Ground 82D37F38 launches it (Air 446), and with two wheels
+# left on the ramp and the plant committed (2480 bit 30) PhysicsGround 100 ->
+# HandPlant 600 (HandPlantAir.FS Into / Cyc / Out), then back to 100 down the ramp.
+0    spawn 411.5 97.05 -648
+0    hold A 90
+140  hold A 70
+220  hold A 60
+280  hold A 60
+300  hold RB 200      # GrabWorld
+560  end

@@ -28,6 +28,7 @@
 #include "ground_riding.hpp"
 #include "grind_owner.hpp"
 #include "wipeout_owner.hpp" // ==== wipeout ====
+#include "plants.hpp" // ==== plants ====
 #include "../../viewer/examples/pause_menu_host.hpp"
 #include "skate3/ollie_graph.hpp"
 #include "skate3/animation_pose.hpp"
@@ -184,6 +185,8 @@ int main(int argc, char** argv) {
         bool graph_enabled=true, anim_trace=false, skater_on_deck=false, host_steering=false, host_air_owner=false, host_skinning=false;
         bool host_foot_ik=false,foot_ik_trace=false; // --host-foot-ik: mapped parts straight to the drives, no post-physics IK
         bool host_wipeout=false,wipeout_trace=false; // ==== wipeout ==== --host-wipeout: the old HOST stand-ins (requests only logged / never made)
+        std::optional<Vec3> spawn_override; // ==== plants ==== --spawn X,Y,Z (HOST test placement)
+        bool host_plants=false,plants_trace=false; // ==== plants ==== --host-plants: no plant owner (602 / 601 / 600 reported and kept, plant bits 0)
         std::optional<std::filesystem::path> script_path;std::optional<std::uint64_t> script_ticks;
         std::optional<std::filesystem::path> record_dir; // --record DIR: play the script live, one tick and one PNG per frame
         std::filesystem::path camera_profile_path="private/camera.s3cam";bool retail_camera=true,camera_goofy=false,camera_shake=true;std::uint64_t camera_trace_every=0;
@@ -215,6 +218,9 @@ int main(int argc, char** argv) {
             if(arg=="--foot-ik-trace"){foot_ik_trace=true;continue;} // per-tick foot IK modes / blends / post-physics writes
             if(arg=="--host-wipeout"){host_wipeout=true;continue;} // ==== wipeout ==== diagnostic: no wipeout owner (the old HOST stand-ins)
             if(arg=="--wipeout-trace"){wipeout_trace=true;continue;} // ==== wipeout ==== per-tick wipeout state / request trace
+            if(arg=="--spawn"&&i+1<argc){std::string t=argv[++i];std::replace(t.begin(),t.end(),',',' ');std::istringstream in(t);Vec3 v{};if(!(in>>v.x>>v.y>>v.z))throw std::runtime_error("--spawn expects X,Y,Z");spawn_override=v;continue;} // ==== plants ==== HOST test placement (the deck drops 1 m above it)
+            if(arg=="--plants-trace"){plants_trace=true;continue;} // ==== plants ==== per-tick footplant / handplant trace
+            if(arg=="--host-plants"){host_plants=true;continue;} // ==== plants ==== diagnostic: no plant owner (the old HOST behaviour)
             if (arg == "--no-vsync") { options.vsync = false; continue; }
             if (arg == "--no-aa") { options.msaa_samples = 1; continue; }
             if (arg == "--no-board-model") { load_retail_board = false; continue; }
@@ -323,7 +329,9 @@ int main(int argc, char** argv) {
         if(menu) menu->upload(viewer);
         bool menu_overlays_hidden=false;
         const CollisionWorld& world = viewer.collision();
-        const Vec3 spawn = world.asset().spawn;
+        if(!spawn_override&&script_path) // ==== plants ==== the script's `0 spawn X Y Z` (HOST test placement)
+            if(const auto v=viewer::host::ScriptInput::read_spawn(*script_path))spawn_override=Vec3{(*v)[0],(*v)[1],(*v)[2]};
+        const Vec3 spawn = spawn_override?*spawn_override:world.asset().spawn; // ==== plants ==== --spawn: HOST test placement
         DeckLab lab(profile);
         std::vector<unsigned> character_part;std::array<Mat4,24> character_bind_inverse{};
         bool reset_since_snapshot=true;
@@ -484,12 +492,12 @@ int main(int argc, char** argv) {
         // --host-air-owner restores the old HOST owner (ground until the graph's
         // takeoff, air from the 82D93618 launch until wheel contact, published to
         // the graphs as 100/200 with the ballistic time-to-land).
-        enum class Air{ground,takeoff,air,grind,wipeout} air=Air::ground; // grind: the grind states 400..405 / 701; wipeout: WipeoutGround 300
+        enum class Air{ground,takeoff,air,grind,wipeout,plant} air=Air::ground; // grind: the grind states 400..405 / 701; wipeout: WipeoutGround 300
         bool camera_force_reset=false;
         std::uint64_t launch_tick=0,takeoff_tick=0;float launch_y=0.f,air_max_y=0.f,best_rise=0.f;
         std::string last_state,last_tree,last_attributes,last_intents;
         std::uint64_t graph_errors=0,launches=0,landings=0,graph_pushes=0;
-        const auto phase_name=[](Air a){return a==Air::ground?"ground":a==Air::takeoff?"takeoff":a==Air::grind?"grind":a==Air::wipeout?"wipeout":"air";};
+        const auto phase_name=[](Air a){return a==Air::ground?"ground":a==Air::takeoff?"takeoff":a==Air::grind?"grind":a==Air::wipeout?"wipeout":a==Air::plant?"plant":"air";};
         // Player frame (HOST subject for the camera and the HOST pushes). The game's
         // camera follows the skater's skeleton root, not the board: on the ground
         // the effective deck transform (GetEffectiveTransform 82C01BF8: deck X/Z
@@ -654,6 +662,34 @@ int main(int argc, char** argv) {
 #else
         (void)host_wipeout;
 #endif
+        // ==== plants (plants.hpp; README "Plants") ====
+        // Boneless 602, FootPlant 601 (its KnownAir prediction 82D36728) and HandPlant 600 (the PhysicsGround
+        // candidate query 82D38430 / 82D37F38) on the stock physics_footplantmanager / physics_handplantmanager /
+        // Hash_CCB95A83C78B4FF9 settings. The SkeletonCollision disable counts (collision_mode.rs 82BD8364) live
+        // here; the viewer has no driven collision-mode owner (82D911A8 / 82BE70D8, HOST).
+        namespace pl=skate3::viewer::reference::plants;
+        struct PlantOwner{
+            pl::BonelessSettings boneless_settings;pl::Boneless boneless;pl::Footplant footplant;pl::Handplant handplant;
+            std::array<std::uint32_t,24> disable_count{};bool pending_reenable=false; // SkeletonCollision 24 counters / pending flag
+            std::array<rf::Frame,24> drive_frames{};bool drive_frames_valid=false;   // Skeleton12624 of the last GeneralUpdate
+            pl::Footplant::Publication footplant_out{};                               // FootPlantManager Fill 82D71040 of the completed tick
+            std::uint32_t flags_1876{};bool state_74{};                                 // HandPlantManager flags, State74 of the completed tick
+            std::uint64_t entries[3]{},launches[3]{},handplant_launches=0,footplant_contacts=0; // [0] 600, [1] 601, [2] 602
+        };
+        std::optional<PlantOwner> plants;
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+        if(game_owner&&grind&&lab.skater()&&!host_plants){
+            const auto& c=graph->collections();
+            plants.emplace(PlantOwner{pl::BonelessSettings::load(c),{},pl::Footplant(pl::FootplantSettings::load(c)),pl::Handplant(pl::HandplantSettings::load(c))});
+            const auto& fs=plants->footplant.settings;const auto& hs=plants->handplant.settings;
+            std::cout<<"PLANTS owner: Boneless 602, FootPlant 601 (LegLengthOnLanding "<<fs.leg_length_on_landing<<" m, DeckBB "<<fs.deck_bounds[0]<<','<<fs.deck_bounds[1]
+                     <<','<<fs.deck_bounds[2]<<"), HandPlant 600 (minimum speed "<<hs.minimum_speed<<" m/s, minimum slope "<<hs.minimum_slope
+                     <<" deg, apex radius "<<hs.apex_radius<<" m); --host-plants keeps the HOST behaviour\n";
+        } else if(game_owner)std::cout<<"PLANTS owner off ("<<(host_plants?"--host-plants":"no physical skater / grind provider")<<"): plant states reported and kept (HOST)\n";
+#else
+        (void)host_plants;
+#endif
+        // ==== end plants ====
         wpo::Processed wipeout_p;                        // the Processed values of this tick (filled before selection)
         std::array<rf::Frame,24> wipeout_drive_frames{}; // Skeleton12624 consumed by this tick's drives
         rf::V4 wipeout_deck_forward_96{};                // BoardToolkit deck[2] (PrepareBoardToolkit, before the solve)
@@ -706,13 +742,17 @@ int main(int argc, char** argv) {
             case PS::GrindBoardslide:return "GrindBoardslide";case PS::GrindFiftyFifty:return "GrindFiftyFifty";case PS::GrindTipslide:return "GrindTipslide";
             case PS::GrindFiveO:return "GrindFiveO";case PS::GrindBackslash:return "GrindBackslash";case PS::GrindDarkslide:return "GrindDarkslide";
             case PS::Nonspecific:return "Nonspecific";case PS::WipeoutGround:return "WipeoutGround";case PS::Teleporting:return "Teleporting";
+            case PS::HandPlant:return "HandPlant";case PS::FootPlant:return "FootPlant";case PS::Boneless:return "Boneless"; // ==== plants ====
             default:return "(not run by the viewer)";}};
         const auto is_grind_state=[](PS s){return rf::is_grind_state(s)||s==PS::Nonspecific;};
         const auto supported=[&](PS s){return s==PS::PhysicsGround||s==PS::GroundAnimation||s==PS::PhysicsAir||s==PS::KnownAir||(grind&&is_grind_state(s))
-                                                 ||(wipeout&&(s==PS::WipeoutGround||s==PS::Teleporting));}; // ==== wipeout ====
+                                                 ||(wipeout&&(s==PS::WipeoutGround||s==PS::Teleporting)) // ==== wipeout ====
+                                                 ||(plants&&(s==PS::HandPlant||s==PS::FootPlant||s==PS::Boneless));}; // ==== plants ====
+        const auto is_plant=[](PS s){return s==PS::HandPlant||s==PS::FootPlant||s==PS::Boneless;}; // ==== plants ====
         // ==== wipeout ==== Teleporting 702 holds the wipeout phase (its Update 82D431F0 runs no reckoning or skeleton update).
         const auto phase_of=[&](PS s){return s==PS::PhysicsGround?Air::ground:s==PS::GroundAnimation?Air::takeoff:is_grind_state(s)?Air::grind
-                                             :s==PS::WipeoutGround||s==PS::Teleporting?Air::wipeout:Air::air;};
+                                             :s==PS::WipeoutGround||s==PS::Teleporting?Air::wipeout
+                                             :s==PS::HandPlant||s==PS::FootPlant||s==PS::Boneless?Air::plant:Air::air;}; // ==== plants ====
         const auto is_air=[](PS s){return rf::state_category(s)==200u;};
         const auto deck_v4=[&](unsigned w){const auto& d=lab.body();return rf::V4{f(d[w]),f(d[w+1]),f(d[w+2]),0.f};};
         // Processed592 / 608: the physical skater's published COM and velocity
@@ -1065,6 +1105,66 @@ int main(int argc, char** argv) {
             if(wipeout){wipeout->requests.request(reason,0.f); // ==== wipeout ==== the wipeout manager Request
                 std::cout<<"GRIND tick "<<lab.ticks()<<": wipeout request "<<reason<<"\n";return;}
             std::cout<<"GRIND tick "<<lab.ticks()<<": wipeout request "<<reason<<" (HOST: no wipeout owner)\n";};
+        // ==== plants: lab / skater adapters of the plant states ====
+        // plant_apply: the IK targets (SkeletonIK 544 / 608, external / local target set, target blend) and the
+        // SkeletonCollision disables (collision_mode.rs: count, pending re-enable, volume disabled) the pure updates return.
+        namespace grd=skate3::viewer::reference::grind;
+        const auto plant_apply=[&](const pl::PlantEffects& fx){
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+            if(!plants)return;
+            if(foot_ik)for(const auto& t:fx.targets){auto& st=foot_ik->state;
+                if(t.external){st.external_targets[t.limb].world_position=t.position;st.limbs[t.limb].external_target_set=true;}
+                else{st.external_targets[t.limb].animation_position=t.position;st.limbs[t.limb].local_target_set=true;}
+                st.limbs[t.limb].target_blend=t.blend;}
+            if(auto* actor=lab.skater())for(const auto& d:fx.disables){plants->pending_reenable=true;plants->disable_count[d.part]=d.frames;actor->collision_disabled[d.part]=true;}
+#else
+            (void)fx;
+#endif
+        };
+        // plant_skeleton.rs advance (Skeleton 82BDEC48 anchored bone / 82BDF090 plant COM): the plant root
+        // (update_plant_roots 82BDEEB8 / 82BE0E80, heading kept, no board prediction consumed), the board target
+        // root x (animation board part | the last drive frame 0) with 2468 bit 19, the fast physics-to-animation
+        // blend on the hook (apply_board 82C041C0), the COM plants' board velocity (82C04270), then GeneralUpdate
+        // (the skater placement: skeleton IK and drives). The reckoning system frame is this graph tick's.
+        const auto plant_advance=[&](const gs::TickOutput& out,auto&& place_skater,const rf::V4& anchor,std::optional<std::size_t> bone){
+            const auto drive=[&](std::size_t i){return plants->drive_frames_valid?plants->drive_frames[i]:frame_of(out.parts[i]);};
+            const rf::V4 local=bone?drive(*bone)[3]:rf::V4{f(out.com[0]),f(out.com[1]),f(out.com[2]),0.f}; // Skeleton12624 bone | record COM
+            pl::update_plant_roots(roots,out.reckoning_system,anchor,local);
+            const rf::Frame target=rf::compose_affine(roots.animation_to_world,bone?frame_of(out.parts[0]):drive(0));
+            flags_2468|=1u<<19;
+            const auto effective=blend_board(target,true);
+            BoardPose board{};
+            for(unsigned c=0;c<4;++c)for(unsigned k=0;k<4;++k)board[c][k]=std::bit_cast<std::uint32_t>(effective[c][k]);
+            lab.set_hook_target(animation_board_quaternion(board,reference_joint_build_candidate()),board);
+            ik_physical_board=effective; // Skeleton12496
+            if(!bone){const auto& deck=lab.body();
+                const auto velocity=rf::target_velocity(effective[3],{f(deck[4]),f(deck[5]),f(deck[6]),0.f},lab.timestep());
+                lab.set_linear_velocity({velocity[0],velocity[1],velocity[2]});}
+            if(graph)graph->set_skeleton_root(roots.animation_to_world);
+            place_skater();
+        };
+        // The plant launches: GetLaunchInfo (Processed400) with the start / board position override and
+        // player_jumped, then the trajectory selector Launch 82D67848 + Update 82D68800.
+        const auto plant_launch=[&](const gs::TickOutput& out,const rf::V4& velocity,const rf::V4& position,const rf::V4& board_position){
+            auto info=launch_info(out,deck_v4(8));
+            info.start_velocity=velocity;info.start_position_override=position;info.board_position_override=board_position;
+            info.use_position_override=true;info.player_jumped=true;
+            const auto in=selector_input(out);
+            trajectory->launch(info,in,*trajectory_world);
+            trajectory->update(in,*trajectory_world);
+        };
+        const pl::WorldQuery plant_query=[&](const tr::QueryRequest& r){return trajectory_world->query(r);}; // 82E099A0
+        // HandPlantManager skeleton reads: the root, the animation record parts and the IK's reparented limb targets.
+        const auto handplant_skeleton=[&](const gs::TickOutput& out){
+            pl::HandplantSkeleton sk;sk.animation_to_world=roots.animation_to_world;
+            for(unsigned i=0;i<24;++i)sk.record_translations[i]={f(out.parts[i][12]),f(out.parts[i][13]),f(out.parts[i][14]),f(out.parts[i][15])};
+            if(foot_ik){const auto targets=foot_ik->animation_targets(out.pose_globals);for(unsigned l=0;l<4;++l)sk.target_translations[l]=targets[l][3];}
+            return sk;};
+        // Processed560 (board_input_output.rs): the effective deck X, negated under Processed2476 bit 2.
+        const auto processed_560=[&](const gs::TickOutput& out){
+            const float sign=(out.board_flipped?-1.f:1.f)*(out.ground.mirrored_2476_bit2?-1.f:1.f);
+            return rf::V4{f(lab.body()[16])*sign,f(lab.body()[17])*sign,f(lab.body()[18])*sign,0.f};};
+        // ==== end plants ====
         // SetPhysicsState 82DB8540 (timers zeroed, 2504/2516 published, old Exit, new Enter) plus the
         // viewer's bookkeeping (takeoff/landing diagnostics). `teleport`: the reset continuation.
         const auto set_state=[&](PS requested,const gs::TickOutput* out,bool teleport){
@@ -1085,6 +1185,16 @@ int main(int argc, char** argv) {
             // exit owns no viewer state here; the spin-pair reset (82D346A0 / Ground Enter 82D37538) runs in the graph skater.
             if(ground_settings&&old==PS::PhysicsGround)ground_exit();
             if(ground_settings&&old==PS::GroundAnimation)ground_animation_exit();
+            if(plants){ // ==== plants ==== Exit: HandPlant 82D62F20 reset, FootPlant 82D4C5A8 reset, Boneless empty 82D4C9B4
+                if(old==PS::HandPlant)plants->handplant.reset();
+                if(old==PS::FootPlant){plants->footplant.reset();
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+                    // HOST: the next state's driven collision request (82D911A8 -> normal_collision 82BE70D8) is not run
+                    // by the viewer; the four foot volumes of the Enter come back unless a disable count holds them.
+                    if(auto* actor=lab.skater())for(const unsigned part:{15u,16u,19u,20u})if(plants->disable_count[part]==0u)actor->collision_disabled[part]=false;
+#endif
+                }
+            }
             if(wipeout&&old==PS::WipeoutGround)wpo::exit(*wipeout,lab); // ==== wipeout ==== Exit 82D3B990
             // Ground Enter (ground_runtime/entry.rs), PhysicsAir Enter 82D34388 and KnownAir
             // Enter set SkeletonIK464 (feet enabled); no viewer state disables it (HOST: the
@@ -1117,10 +1227,51 @@ int main(int argc, char** argv) {
             case PS::PhysicsAir:lab.enter_air();if(out)physics_air.enter(air_frame(*out));break; // Enter 82D34388
             case PS::KnownAir: // Enter 82D352D0: hook angular-only, ResetBodyFlip, InitTrajectoryInfo
                 lab.enter_air();
+                if(plants)plants->footplant.full_reset(); // ==== plants ==== set_footplant_flag_240(false), reset_footplants
                 known_air_call=gs::KnownAirReckoning{};known_air_call.reset_flip=true;known_air_call_pending=true;
                 if(out)ka::enter(known_air,known_frame(*out),*known_air_settings,known_air_mode,ka::SelectionView::of(trajectory->selector()),
                                  f(lab.body()[5]),skater_com(*out)[0]);
                 break;
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+            case PS::Boneless: // ==== plants ==== Enter 82D4C900: animated hook, linear HardDrive (Globals12/912), angular soft
+                if(plants&&lab.skater()){
+                    lab.hook_enable_linear_and_angular_soft({0x426FFFFFu,0u,0x4560FFFEu,2u});
+                    const auto& pose=lab.skater()->record.pose;
+                    const auto toe=[&](unsigned part){return rf::V4{f(pose[part][12]),f(pose[part][13]),f(pose[part][14]),f(pose[part][15])};};
+                    plants->boneless.enter(flags_2468,toe(19),toe(15));++plants->entries[2];
+                    std::cout<<"PLANTS tick "<<lab.ticks()<<": enter Boneless from "<<rf::state_value(old)<<" | toe "<<plants->boneless.toe<<" anchor "
+                             <<plants->boneless.anchor[0]<<','<<plants->boneless.anchor[1]<<','<<plants->boneless.anchor[2]<<'\n';
+                }
+                break;
+            case PS::FootPlant: // ==== plants ==== Enter (vtable 82327400): hook angular-only, 82D91330 foot volumes, Start 82D704B0
+                if(plants&&lab.skater()&&out){
+                    lab.enter_air();
+                    auto* actor=lab.skater();
+                    for(const unsigned part:{15u,16u,19u,20u}){actor->collision_disabled[part]=true;plants->disable_count[part]=0u;}
+                    const auto com=skater_com(*out);
+                    const std::uint32_t frames=plants->footplant.start(com[0],com[1]);
+                    if(frames!=0u){pl::PlantEffects fx;
+                        for(const unsigned part:plants->footplant.selected_toe==std::optional<std::size_t>{19u}?std::array<unsigned,3>{19,20,21}:std::array<unsigned,3>{15,16,17})
+                            fx.disables.push_back({part,frames});
+                        plant_apply(fx);}
+                    ++plants->entries[1];
+                    const auto& fp=plants->footplant;
+                    std::cout<<"PLANTS tick "<<lab.ticks()<<": enter FootPlant from "<<rf::state_value(old)<<" | toe "<<fp.selected_toe.value_or(0)<<" contact "
+                             <<fp.adjusted_contact[0]<<','<<fp.adjusted_contact[1]<<','<<fp.adjusted_contact[2]<<" duration "<<fp.scalar_596<<" s, release speed "
+                             <<fp.scalar_612<<" m/s, collision frames "<<frames<<'\n';
+                }
+                break;
+            case PS::HandPlant: // ==== plants ==== Enter: hook angular-only, the entry trajectory and the outgoing selection 82D66318
+                if(plants&&out){
+                    lab.enter_air();
+                    const auto com=skater_com(*out);
+                    plants->handplant.enter(com[0],com[1],plant_query);++plants->entries[0];
+                    const auto& h=plants->handplant;
+                    std::cout<<"PLANTS tick "<<lab.ticks()<<": enter HandPlant from "<<rf::state_value(old)<<" | anchor "<<h.anchor[0]<<','<<h.anchor[1]<<','<<h.anchor[2]
+                             <<" flags "<<std::hex<<h.flags<<std::dec<<" apex "<<h.apex<<" s phase "<<h.phase<<" out "<<h.out_duration<<" s continuation "<<h.continuation<<'\n';
+                }
+                break;
+#endif
             default:
                 if(grind&&is_grind_state(requested)){ // grind Enter 82D3F318 / Nonspecific 82D42D80
                     grind->enter(rf::state_value(requested),deck_frame4(),grind_board);
@@ -1210,6 +1361,12 @@ int main(int argc, char** argv) {
             flags_2476=(out.body_flipping?0x0400'0000u:0u)  // Air 441
                       |(grind?out.attribute_flags_2476:0u); // ExitGrind / GrabWorld / coffin (grind attribute subset)
             flags_2480=out.attribute_flags_2480;           // FootJump
+            if(plants){ // ==== plants ==== this tick's plant attributes; the completed PhysOut: Air 446 -> 2476 bit 0, Air 447 / 448 ->
+                        // 2480 bits 25 / 24, HandPlantManager flags bit 28 -> 2480 bit 30, State74 -> 2480 bit 31 (publication.rs)
+                const auto& fo=plants->footplant_out;
+                flags_2476|=(plants->flags_1876&0x8000'0000u)!=0u?1u:0u;
+                flags_2480|=out.plant_flags_2480|(fo.flag_447?1u<<25:0u)|(fo.flag_448?1u<<24:0u)|(((plants->flags_1876>>28)&1u)<<30)|(plants->state_74?1u<<31:0u);
+            }
             flags_2484=grind?out.attribute_flags_2484:0u;  // IsDark / GrindTrick
             flags_2488=(flags_2488&0x001F'FFFFu)|out.attribute_flags_2488; // OneFootIntent
             if(wipeout){flags_2468|=out.wipeout_flags_2468;flags_2472|=out.wipeout_flags_2472;flags_2484|=out.wipeout_flags_2484; // ==== wipeout attributes ====
@@ -1411,11 +1568,41 @@ int main(int argc, char** argv) {
             // Animated board target (82BDDA5C) for the hook while the state animates the board.
             std::optional<AnimationPoseFrame> world_pose;
             // (The grind states drive the hook from their own orientation / pop, below.)
-            if(state!=PS::PhysicsGround&&state!=PS::KnownAir&&!is_grind_state(state)&&state!=PS::WipeoutGround&&state!=PS::Teleporting) // ==== wipeout: the hook is off ====
+            if(state!=PS::PhysicsGround&&state!=PS::KnownAir&&!is_grind_state(state)&&state!=PS::WipeoutGround&&state!=PS::Teleporting // ==== wipeout: the hook is off ====
+               &&!is_plant(state)) // ==== plants: the plant skeleton drives the hook ====
                 world_pose=hook_from_animation(out,state==PS::GroundAnimation); // 82BDDA10: GroundAnimation fast, PhysicsAir slow
             if(state==PS::KnownAir){ // 82D35C58: InitTrajectoryInfo on a changed selection, trajectory follow, time in state
                 const ka::ReckoningFields fields{{out.reckoning_up[0],out.reckoning_up[1],out.reckoning_up[2],0.f},out.reckoning_heading,
                                                  out.air_spin_angle,out.air_spin_speed}; // Reckoning 1152 / 1200 / 1568 / 1572
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+                if(plants&&lab.skater()&&trajectory->selector().selection()){ // ==== plants ==== update_footplant 82D36728 (first in Update)
+                    const auto& d=lab.body();const float sign=(flags_2468&0x0010'0000u)!=0u?-1.f:1.f;
+                    rf::Frame effective{};for(unsigned c=0;c<3;++c)effective[c]={f(d[16+4*c])*(c==1?1.f:sign),f(d[17+4*c])*(c==1?1.f:sign),f(d[18+4*c])*(c==1?1.f:sign),0.f};
+                    effective[3]={f(d[4]),f(d[5]),f(d[6]),0.f};
+                    const auto& rec=lab.skater()->record.pose;
+                    const auto lanes=[](const PoseWords& w){return rf::V4{f(w[12]),f(w[13]),f(w[14]),f(w[15])};};
+                    pl::FootplantFrame fr;
+                    fr.flags_2480=flags_2480;fr.up_544={out.reckoning_up[0],out.reckoning_up[1],out.reckoning_up[2],0.f};
+                    fr.inverse_effective=rf::inverse_rigid(effective);fr.deck_position=effective[3];
+                    fr.board_com=skater_com(out)[0];fr.animation_to_world=roots.animation_to_world;fr.world_to_animation=roots.world_to_animation;
+                    fr.animation_com={f(out.com[0]),f(out.com[1]),f(out.com[2]),0.f};
+                    fr.animation_toes={lanes(out.parts[15]),lanes(out.parts[19])};fr.physical_toes={lanes(rec[15]),lanes(rec[19])};
+                    fr.gravity={f(profile.simulation[36]),f(profile.simulation[37]),f(profile.simulation[38]),0.f};
+                    fr.edges=&grind->provider().primitives();
+                    pl::PlantEffects fx;auto& fp=plants->footplant;const bool was_active=fp.contact_active;
+                    pl::known_air_footplant(fp,flags_2476,known_air.time_in_state_180,known_air.collision_time_196,known_air.collision_position_112,
+                                            known_air.landing_normal_64,known_air.trajectory_index_216,trajectory->selector().selection()->com_trajectory,fr,fx,plant_query);
+                    plant_apply(fx);
+                    if(plants_trace)std::cout<<"PLANTS_FP tick "<<lab.ticks()<<" gate "<<((flags_2480>>26)&1u)<<((flags_2476>>26)&1u)<<" t "<<known_air.time_in_state_180
+                                            <<" candidate "<<fp.candidate<<" toe "<<fp.selected_toe.value_or(0)<<" hit "<<fp.hit<<" contact_time "<<fp.contact_time
+                                            <<" next "<<fp.result.contact_time<<" active "<<fp.contact_active<<" requested "<<fp.requested<<" perform "<<fp.perform
+                                            <<" contact "<<fp.contact[0]<<','<<fp.contact[1]<<','<<fp.contact[2]<<" request "<<fp.request.position[0]<<','<<fp.request.position[1]
+                                            <<','<<fp.request.position[2]<<'\n';
+                    if(fp.contact_active&&!was_active){++plants->footplant_contacts;
+                        std::cout<<"PLANTS tick "<<lab.ticks()<<": footplant contact "<<fp.contact[0]<<','<<fp.contact[1]<<','<<fp.contact[2]<<" in "<<fp.contact_time
+                                 <<" s, toe "<<fp.selected_toe.value_or(0)<<", FootPlanting "<<((flags_2480>>23)&1u)<<'\n';}
+                }
+#endif
                 const auto call=ka::update(known_air,known_frame(out),*known_air_settings,known_air_mode,fields,
                                            ka::SelectionView::of(trajectory->selector()),f(lab.body()[5]),skater_com(out)[0]);
                 if(!known_air_call_pending)known_air_call=gs::KnownAirReckoning{};
@@ -1446,7 +1633,7 @@ int main(int argc, char** argv) {
             }
             // The grind / wipeout updates place the skater after their skeleton update. ==== wipeout ==== Teleporting 702
             // runs no skeleton update: the ragdoll stays as WipeoutGround left it until the teleport's SetUpNormal.
-            if(!is_grind_state(state)&&state!=PS::WipeoutGround&&state!=PS::Teleporting)place_skater();
+            if(!is_grind_state(state)&&state!=PS::WipeoutGround&&state!=PS::Teleporting&&!is_plant(state))place_skater(); // ==== plants: placed by their update ====
             // ---- The selected state's update.
             launched_442=false;
             if(grind&&is_grind_state(state)){
@@ -1492,8 +1679,80 @@ int main(int argc, char** argv) {
             bool ground_animation_launched=false;
             switch(state){
             case PS::PhysicsGround: // Update 82D37C88 (ground_riding.hpp; the steering prefix ran in the graph skater)
+                if(plants&&grind) // ==== plants ==== Ground 82D38430: the HandPlantManager candidate query (ground_phase.rs advance)
+                    plants->handplant.ground_query(flags_2476,flags_2480,skater_com(out)[0],deck_v4(8),out.wheel_normal /* Processed464: HOST wheel normal */,
+                                                   processed_560(out),grind->provider().primitives());
+                if(plants&&plants_trace&&(flags_2476&0x0040'0000u)!=0u){const auto& h=plants->handplant;const auto v=deck_v4(8);
+                    std::cout<<"PLANTS_HP tick "<<lab.ticks()<<" normal "<<out.wheel_normal[0]<<','<<out.wheel_normal[1]<<','<<out.wheel_normal[2]<<" speed "<<rf::length(v)
+                             <<" vy "<<v[1]<<" com "<<skater_com(out)[0][0]<<','<<skater_com(out)[0][1]<<','<<skater_com(out)[0][2]<<" 2480 "<<std::hex<<flags_2480<<std::dec
+                             <<" hint "<<h.direction_hint<<" wheels "<<wheel_count<<" flags "<<std::hex<<h.flags<<std::dec<<" phase "<<h.phase<<" candidate "<<h.candidate.has_value();
+                    if(h.candidate)std::cout<<" point "<<h.candidate->point[0]<<','<<h.candidate->point[1]<<','<<h.candidate->point[2]<<" side "<<h.candidate->side;
+                    std::cout<<'\n';}
                 if(ground_settings)ground_update(out,wheel_count);
+                if(plants){ // ==== plants ==== Ground 82D37F38: consume the candidate (grind_surface investigate / prepare), then 82D633B0
+                    const bool had_launch=(plants->handplant.flags&0x8000'0000u)!=0u;
+                    const auto surface_valid=[&](const pl::HandplantCandidate& c){
+                        const grd::InvestigationInput q{c.edge.start,c.edge.end,c.point,std::nullopt,plants->handplant.settings.truck_distance};
+                        const auto surface=grd::investigate_surface(q,[&](std::size_t i,const grd::Probe& probe){return grd::surface_probe(*trajectory_world,i,probe);});
+                        return grd::prepare_surface(q).has_value()&&surface.kind!=grd::GeometryType::Impossible;};
+                    if(plants->handplant.ground_update(flags_2476,{out.reckoning_heading[0],out.reckoning_heading[1],out.reckoning_heading[2],out.reckoning_heading[3]},surface_valid)){
+                        pl::PlantEffects fx;
+                        plants->handplant.ik_update(true,flags_2480,out.ground.mirrored_2476_bit2,handplant_skeleton(out),fx);
+                        plant_apply(fx);
+                        const auto& h=plants->handplant;
+                        if(!had_launch){++plants->handplant_launches;
+                            std::cout<<"PLANTS tick "<<lab.ticks()<<": handplant launch at "<<h.anchor[0]<<','<<h.anchor[1]<<','<<h.anchor[2]<<" flags "<<std::hex<<h.flags
+                                     <<std::dec<<" phase "<<h.phase<<" s apex "<<h.apex<<" s\n";}
+                    }
+                }
                 break;
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+            case PS::Boneless: // ==== plants ==== Update 82D4C9B8: anchored toe, hold the foot 3 frames, FootJump launches
+                if(plants){
+                    auto& b=plants->boneless;
+                    plant_advance(out,place_skater,b.anchor,b.toe);
+                    pl::PlantEffects fx;pl::hold_foot(fx,b.right,b.anchor,3u);plant_apply(fx);
+                    if((flags_2480&0x2000u)!=0u){ // 82D4CB18 / 82D4CC18
+                        const auto com=skater_com(out);
+                        const rf::V4 prepared{prepared_jump[0],prepared_jump[1],prepared_jump[2],prepared_jump[3]};
+                        const auto l=pl::boneless_launch(plants->boneless_settings,b.anchor,{out.reckoning_up[0],out.reckoning_up[1],out.reckoning_up[2],0.f},
+                                                         com[1],prepared,effective_anim_z_224,com[0]);
+                        plant_launch(out,l.velocity,l.position,l.position);++plants->launches[2];
+                        std::cout<<"PLANTS tick "<<lab.ticks()<<": Boneless FootJump launch velocity "<<l.velocity[0]<<','<<l.velocity[1]<<','<<l.velocity[2]
+                                 <<" | trajectory valid "<<trajectory->selector().selection().has_value()<<'\n';
+                    }
+                }
+                break;
+            case PS::FootPlant: // ==== plants ==== Update 82D70E40: the release curve, the held planted foot, the launch at the end
+                if(plants){
+                    auto& fp=plants->footplant;
+                    const auto st=fp.ground_step(out.body_adjust);
+                    pl::PlantEffects fx;pl::hold_foot(fx,st.right,st.anchor,0u);plant_apply(fx);
+                    plant_advance(out,place_skater,st.position,std::nullopt);
+                    if(st.launched){
+                        const rf::V4 start=pl::pm::add(st.anchor,{0.f,0.2f,0.f,0.f});
+                        plant_launch(out,st.velocity,start,pl::pm::add(start,{0.f,-0.1f,0.f,0.f}));++plants->launches[1];
+                        std::cout<<"PLANTS tick "<<lab.ticks()<<": FootPlant release velocity "<<st.velocity[0]<<','<<st.velocity[1]<<','<<st.velocity[2]
+                                 <<" | trajectory valid "<<trajectory->selector().selection().has_value()<<'\n';
+                    }
+                }
+                break;
+            case PS::HandPlant: // ==== plants ==== Update 82D4C3D8: hands out of collision, the plant clock, COM / frame, reckoning, IK, skeleton
+                if(plants){
+                    auto& h=plants->handplant;
+                    pl::PlantEffects fx;
+                    for(const std::size_t part:{7u,3u,8u,4u,1u})fx.disables.push_back({part,2u}); // 82D91298 disable_handplant_contacts(2)
+                    h.advance_clock();
+                    const auto sk=handplant_skeleton(out);
+                    const float foot_y=std::fmax(pl::pm::point(sk.animation_to_world,sk.record_translations[15])[1],pl::pm::point(sk.animation_to_world,sk.record_translations[19])[1]);
+                    const auto v=h.values(foot_y,skater_com(out)[0]);
+                    if(graph)graph->set_plant_reckoning(v.up,v.heading); // Reckoning 82D8E1C0, run by the next graph tick's reckoning
+                    h.ik_update(false,flags_2480,out.ground.mirrored_2476_bit2,sk,fx);
+                    plant_apply(fx);
+                    plant_advance(out,place_skater,v.com,std::nullopt);
+                }
+                break;
+#endif
             case PS::GroundAnimation:
                 ground_animation_jump.reset(); // 82D33E30 recalculates the GroundJump every update
                 if((flags_2468&0x0040'0000u)!=0u){ // 82D33E30 jump branch on the edge-filtered `jump`: 82D93618
@@ -1580,6 +1839,13 @@ int main(int argc, char** argv) {
             // ---- PhysOut (ProcessOutput reset + the selected state's Fill) for the next tick.
             publication=gs::PhysicalPublication{};
             publication.state_16=rf::state_value(state);
+            if(plants){ // ==== plants ==== common ProcessOutput 82DB7130..7180 (HandPlantManager word 1876, Air 320 / 324 / 446), Fill 82D71040, State74
+                const auto& h=plants->handplant;
+                plants->flags_1876=h.flags;plants->state_74=state==PS::HandPlant&&h.continuation;plants->footplant_out=plants->footplant.publish();
+                publication.plants=true;publication.handplant_flags_324=h.animation_flags_324();publication.handplant_time_320=h.phase;
+                publication.footplant_448=plants->footplant_out.flag_448;publication.footplant_duration_212=plants->footplant_out.duration_212;
+                publication.footplant_contact_time_208=plants->footplant_out.contact_time_208;
+            }
             publication.manual_opposition_168=ground_settings&&state==PS::PhysicsGround&&ground_state.manual_opposition_2733; // Ground Fill 82D3A388
             if(state==PS::PhysicsAir){
                 publication.air_184=physics_air.air_184_write().value_or(0.f);
@@ -1610,7 +1876,8 @@ int main(int argc, char** argv) {
             }
             gs::TickOutput out;
             const auto phase=air==Air::ground?gs::PhysicalPhase::ground:air==Air::takeoff?gs::PhysicalPhase::takeoff
-                            :air==Air::grind?gs::PhysicalPhase::grind:air==Air::wipeout?gs::PhysicalPhase::wipeout:gs::PhysicalPhase::air;
+                            :air==Air::grind?gs::PhysicalPhase::grind:air==Air::wipeout?gs::PhysicalPhase::wipeout
+                            :air==Air::plant?gs::PhysicalPhase::plant:gs::PhysicalPhase::air; // ==== plants ====
             // ---- Grinds: the publication conditions after the completed solve (82DB7948 grinding 316,
             // chromosome 82DEE508 with the deck part / effective forward / physical feet, contact
             // conditioner 82DF0640) and Air 443 (ProcessOutput copies selector 9653), then the
@@ -1753,6 +2020,7 @@ int main(int argc, char** argv) {
                 const auto carrier=words_of(rf::compose_affine(roots.animation_to_world,frame_of(out.parts[0])));
                 const auto drive_words=foot_ik_drive_words();
                 if(wipeout)for(unsigned i=0;i<24;++i)wipeout_drive_frames[i]=wpo::frame_of(drive_words?(*drive_words)[i]:out.parts[i]); // ==== wipeout ==== Skeleton12624 for the pose errors
+                if(plants){for(unsigned i=0;i<24;++i)plants->drive_frames[i]=wpo::frame_of(drive_words?(*drive_words)[i]:out.parts[i]);plants->drive_frames_valid=true;} // ==== plants ==== Skeleton12624
                 const auto hips=target_clip_skater(lab,frame,skater_on_deck?nullptr:&carrier,drive_words?&*drive_words:nullptr);
                 if(hips&&air!=Air::ground){const auto b=words_basis(*hips);if(lab.ticks()==takeoff_tick)target_takeoff=b;target_max_turn=std::max(target_max_turn,turn(target_takeoff,b));}
 #endif
@@ -1912,6 +2180,13 @@ int main(int argc, char** argv) {
                     if(known_air_mode.upside_down_falling_wipeout_enabled_2&&(wipeout_p.flags_2468&0x20u)==0u&&wipeout_p.up_544[1]<o.s.air_falling_min_up_y_260
                        &&rf::dot3(known_air.landing_normal_64,wipeout_p.up_544)<o.s.air_falling_max_angle_264)o.requests.request(15,0.f);
                     break;
+                case PS::FootPlant: // ==== plants ==== 82D4C6D8: 82D8FDC0, then the footplant speed requests
+                    wpo::wo::check_plant(o.requests,o.s.requests,frame);
+                    if(plants)for(const auto& [reason,value]:pl::footplant_post_physics(plants->footplant.settings,wipeout_p.up_544,wipeout_p.com_velocity_608))
+                        o.requests.request(reason,value);
+                    break;
+                case PS::HandPlant: // ==== plants ==== vtable 823273CC slot 40 -> 82D4C530 -> CheckForAirWipeout 82D90358(false)
+                    wpo::wo::check_air(o.requests,o.s.requests,mode,frame,false);break;
                 default:if(grind&&is_grind_state(state))wpo::wo::grind_post_check(o.requests,o.s.grind_post,frame);break;
                 }
                 { // BoardMotionOutput 82C02A80 / board_input_output.rs: Skateboard172 -> the next tick's Processed2736
@@ -1956,10 +2231,22 @@ int main(int argc, char** argv) {
                     if(w.request_teleport_69)std::cout<<"WIPEOUT tick "<<lab.ticks()<<": recovery requests the teleport (State69) after "<<o.state.time<<" s (over "<<w.over_599<<")\n";
                     wipeout_teleport_pending=w.request_teleport_69;
                 }
-                correction_pending=correction_pending||(state!=PS::WipeoutGround&&state!=PS::Teleporting); // the on-board updates leave Skeleton16388 pending
+                correction_pending=correction_pending||(state!=PS::WipeoutGround&&state!=PS::Teleporting&&!is_plant(state)); // the on-board updates leave Skeleton16388 pending (==== plants: not the plant updates ====)
             }
 #endif
             // ==== end wipeout ====
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+            if(plants&&plants->pending_reenable&&lab.skater()){ // ==== plants ==== SkeletonCollision finish_contact_frame 82BD8364..83BC
+                bool remaining=false;auto* actor=lab.skater();
+                for(unsigned part=0;part<24;++part){
+                    if(static_cast<std::int32_t>(plants->disable_count[part])>0){
+                        --plants->disable_count[part];const bool enabled=plants->disable_count[part]==0u;
+                        actor->collision_disabled[part]=!enabled;remaining=remaining||!enabled;
+                    }
+                }
+                plants->pending_reenable=remaining;
+            }
+#endif
             // PostWipeoutCheck order (render_pose.rs publish): the error correction moves
             // record parts 1..23, the deck wobble replaces record part 0 (and is the IK
             // board), then the IK passes write live parts and record. The drawn skater
@@ -2145,6 +2432,9 @@ int main(int argc, char** argv) {
                 if(wipeout)std::cout<<"WIPEOUT summary: "<<wipeout->wipeouts<<" WipeoutGround entries, "<<wipeout_teleports<<" Teleporting entries, "
                                      <<wipeout->ragdoll_requests<<" ragdoll collision requests; state "
                                      <<rf::state_value(state)<<", ragdoll "<<wipeout->is_ragdoll<<'\n'; // ==== wipeout ====
+                if(plants)std::cout<<"PLANTS summary: HandPlant "<<plants->entries[0]<<" entries ("<<plants->handplant_launches<<" candidate launches), FootPlant "
+                                   <<plants->entries[1]<<" entries ("<<plants->footplant_contacts<<" KnownAir contacts, "<<plants->launches[1]<<" releases), Boneless "
+                                   <<plants->entries[2]<<" entries ("<<plants->launches[2]<<" FootJump launches)\n"; // ==== plants ====
                 if(grind)std::cout<<"GRIND summary: grind pops "<<grind_pops<<", "<<(wipeout?"":"HOST ")<<"wipeout requests "<<grind_wipeout_requests
                                   <<"; deck "<<f(b[4])<<','<<f(b[5])<<','<<f(b[6])<<'\n';
                 if(ttl_count_published||ttl_count_ballistic)

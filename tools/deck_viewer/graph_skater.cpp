@@ -109,6 +109,7 @@ struct FilteredState {
             break;
         case 300: category = 4; break; // ==== wipeout: WipeoutGround -> FilteredCategory Wipeout ====
         case 702: category = 5; break; // ==== wipeout: Teleporting (the wipeout recovery) -> FilteredCategory Teleport ====
+        case 600: case 601: category = 2; break; // ==== plants: HandPlant / FootPlant -> FilteredCategory Air ====
         case 200: {
             const bool air_delay_passed = air_count > 3;
             if (old == 2) category = (air_delay_passed && anything_in_contact) || must_change ? 1u : 2u;
@@ -264,6 +265,8 @@ struct GraphSkater::Impl {
     PhysicalPhase previous_phase{PhysicalPhase::ground};
     std::uint32_t trajectory_bone{}; // ContactEventPose: hierarchy index 0
     std::optional<FootIkObservation> foot_ik; // set_foot_ik (foot IK owner of the completed tick)
+    // ==== plants: the HandPlant Update's plant reckoning call (set_plant_reckoning), consumed once ====
+    std::optional<std::pair<V4, V4>> plant_reckoning;
 
     Impl(std::shared_ptr<const StockAnimation> s, StockGraphs g, std::optional<input::GestureInput> gestures)
         : source(std::move(s)), graphs(std::move(g)), listener(std::move(gestures)) {}
@@ -381,6 +384,10 @@ void GraphSkater::reset_host_trackers() {
 
 // ==== wipeout: WipeoutGround Enter 82D3B5E8 writes ground.steering.targets = 0 ====
 void GraphSkater::zero_truck_steering() { impl_->truck_steering.targets = {}; }
+// ==== plants ====
+void GraphSkater::set_plant_reckoning(const std::array<float, 4>& up, const std::array<float, 4>& heading) {
+    impl_->plant_reckoning = std::pair<V4, V4>{up, heading};
+}
 
 const StockCollections& GraphSkater::collections() const { return *impl_->collections; }
 const std::vector<std::string>& GraphSkater::bone_names() const { return impl_->source->frames().bone_names; }
@@ -428,6 +435,7 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     const bool on_ground = phase == PhysicalPhase::ground || phase == PhysicalPhase::takeoff;
     const bool grinding_phase = phase == PhysicalPhase::grind;
     const bool wipeout_phase = phase == PhysicalPhase::wipeout; // ==== wipeout: WipeoutGround 300 runs no reckoning ====
+    const bool plant_phase = phase == PhysicalPhase::plant;     // ==== plants: 602 / 601 hold the frames, 600 runs 82D8E1C0 ====
     const bool was_ground = I.previous_phase == PhysicalPhase::ground || I.previous_phase == PhysicalPhase::takeoff;
 
     // ------------------------------------------------ completed lab output (read only)
@@ -641,6 +649,14 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
         I.frames.calculate_transform(reckoning.up, reckoning.ground_normal);
         I.frames.calculate_dynamic_lean(reckoning.up, reckoning.dynamic_up);
         I.frames.calculate_tilt(flipped, I.tilt_vs_rotation, I.tilt_vs_slope);
+    } else if (plant_phase) {
+        // ==== plants: HandPlant Update 82D4C3D8 -> AirReckoning::update_plant (Reckoning 82D8E1C0) with the
+        // plant frame's up / heading of the completed tick (stance Processed2468 bit 20); Boneless 82D4C9B8 and
+        // FootPlant 82D70E40 call no reckoning, so the frames hold.
+        if (I.plant_reckoning)
+            ref::air_reckoning_plant(reckoning, I.frames, I.body_spin, I.air_state, I.air_settings, I.plant_reckoning->first,
+                                     I.plant_reckoning->second, flipped);
+        // ==== end plants ====
     } else if (!wipeout_phase) { // ==== wipeout: Wipeout300 Update 82D3B9C8 calls no reckoning; the frames hold ====
         ref::AirReckoningInput in;
         if (known_air && known_air->update) {
@@ -798,6 +814,7 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     }
 #endif
     I.previous_phase = phase;
+    I.plant_reckoning.reset(); // ==== plants: one call per completed tick ====
     const auto [fakie, mirrored] = skater.stance();
 
     // ------------------------------------------------ pad -> input module -> AG intents
@@ -913,12 +930,16 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     gameplay.dropping_board = false;     // HOST OffBoard 322
     gameplay.in_biped_air = false;       // HOST OffBoard 328
     gameplay.hippy_hurdling = false;     // HOST OffBoard 317
-    gameplay.handplant_flags = 0;        // HOST Air 324
-    gameplay.handplant_time = 0.f;       // HOST Air 320
+    // ==== plants: REF HandPlantManager Air 324 / 320 and FootPlantManager Air 448 / 212 / 208 of the completed
+    // tick (plants.hpp); HOST zeros with --host-plants or without a publication ====
+    const bool plants = publication && publication->plants;
+    gameplay.handplant_flags = plants ? publication->handplant_flags_324 : 0u;
+    gameplay.handplant_time = plants ? publication->handplant_time_320 : 0.f;
     gameplay.handplant_thresholds = I.profile.handplant_thresholds; // REF
-    gameplay.footplant_active = false;   // HOST Air 448
-    gameplay.footplant_duration = 0.f;   // HOST Air 212
-    gameplay.footplant_contact_time = 0.f; // HOST Air 208
+    gameplay.footplant_active = plants && publication->footplant_448;
+    gameplay.footplant_duration = plants ? publication->footplant_duration_212 : 0.f;
+    gameplay.footplant_contact_time = plants ? publication->footplant_contact_time_208 : 0.f;
+    // ==== end plants ====
     gameplay.time_to_skitch = -1.f;      // REF ground update: no skitch target writes -1
     gameplay.skitch_transition_time = I.profile.skitch_transition_time; // REF
     gameplay.time_to_land = time_to_land;             // REF Air 184 (HOST ballistic: --host-air-owner)
@@ -1059,11 +1080,29 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
                                kWipeoutControlX = named("WipeoutControlX"), kWipeoutControlY = named("WipeoutControlY"),
                                kWipeoutGestureX = named("WipeoutGestureStickX"), kWipeoutGestureY = named("WipeoutGestureStickY");
     // ==== end wipeout ====
+    // ==== plants: extended_attributes.rs flag / scalar subset (kind 0) ====
+    static const AttributeName kAnimSkateboard = named("AnimSkateboard"), kOneFootAir = named("OneFootAir"),
+                               kFootPlanting = named("FootPlanting"), kNewHandPlant = named("NewHandPlant"),
+                               kAnimCommittedHandPlant = named("AnimCommittedHandPlant"), kBodyAdjustX = named("BodyAdjustX"),
+                               kBodyAdjustZ = named("BodyAdjustZ");
+    // ==== end plants ====
     static const AttributeName kExitGrind = named("ExitGrind"), kIsDark = named("IsDark"),
                                kGrindTrick = named("GrindTrick"), kGrindTranslation = named("PhysGrindTranslation"),
                                kGrindNudge = named("PhysGrindStabilityNudge"), kGrindUpDown = named("PhysGrindUpDown"),
                                kGrindGrabMin = named("PhysGrindGrabMinHeight");
     for (const auto& a : skater.attributes.entries()) {
+        // ==== plants: process_attributes.rs sends every non-contact attribute (kind != 3) to the
+        // extended_attributes.rs dispatch; the stock plant flags are not all kind 0 ====
+        if (a.kind != 3) {
+            if (a.name == kAnimSkateboard) out.plant_flags_2480 |= 0x4000u;
+            else if (a.name == kOneFootAir) out.plant_flags_2480 |= 0x0400'0000u;
+            else if (a.name == kFootPlanting) out.plant_flags_2480 |= 0x0080'0000u;
+            else if (a.name == kNewHandPlant) out.plant_flags_2480 |= 0x2000'0000u;
+            else if (a.name == kAnimCommittedHandPlant) out.plant_flags_2480 |= 0x1000'0000u;
+            else if (a.name == kBodyAdjustX) out.body_adjust[0] = std::bit_cast<float>(a.payload[0].value_or(0u));
+            else if (a.name == kBodyAdjustZ) out.body_adjust[1] = std::bit_cast<float>(a.payload[0].value_or(0u));
+        }
+        // ==== end plants ====
         if (a.kind == 0) {
             const float value = std::bit_cast<float>(a.payload[0].value_or(0u));
             if (a.name == kExitGrind) out.attribute_flags_2476 |= 0x20000000u;

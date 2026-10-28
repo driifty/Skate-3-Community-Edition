@@ -122,6 +122,8 @@ public:
     void hook_enable_animation_soft();  // 82C04708
     void enter_air();                   // air enter: 82C05658 hook angular-only
     void enter_ground();                // ground enter: inline 82D375D0 disable
+    // ==== plants ==== Boneless Enter 82D4C900: animated, linear words (Globals12/912 HardDrive) then 82C0D5C0 angular soft.
+    void hook_enable_linear_and_angular_soft(const std::array<std::uint32_t,4>& linear);
     // 82D33E30 jump branch: 82D93618; if active, 82C04168 on all seven parts
     // and linear drag 0 (82D9CD60). Returns the JumpInfo words.
     GroundJumpWords launch_jump(const GroundJumpInputs&);

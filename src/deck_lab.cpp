@@ -255,6 +255,9 @@ void DeckLab::set_hook_target(const VectorWords& q,const BoardPose& pose){
 void DeckLab::hook_enable_animation_soft(){if(!hook_)throw std::logic_error("No hook drive on this lab");::skate3::research::hook_enable_animation_soft(hook_->drive,reference_joint_build_candidate());}
 void DeckLab::enter_air(){if(!hook_)throw std::logic_error("No hook drive on this lab");hook_enable_angular_only(hook_->drive,reference_joint_build_candidate());}
 void DeckLab::enter_ground(){if(!hook_)throw std::logic_error("No hook drive on this lab");hook_disable_animation(hook_->drive);}
+// ==== plants ==== Boneless Enter 82D4C900 (boneless.rs enter): the animated byte, the linear half, then 82C0D5C0.
+void DeckLab::hook_enable_linear_and_angular_soft(const std::array<std::uint32_t,4>& linear){if(!hook_)throw std::logic_error("No hook drive on this lab");
+    hook_->drive.animated=true;std::copy(linear.begin(),linear.end(),hook_->drive.dynamics.begin());hook_enable_angular_soft(hook_->drive,reference_joint_build_candidate());}
 GroundJumpInputs DeckLab::jump_inputs(std::size_t mode)const{
     if(!profile_.jump||mode>=5)throw std::invalid_argument("Jump inputs need an S3DECK03 profile and a mode index 0..4");
     GroundJumpInputs in;place_physics_jump(in.settings,profile_.jump->physics_jump);in.mode=profile_.jump->modes[mode];return in;
