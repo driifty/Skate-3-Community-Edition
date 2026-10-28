@@ -535,7 +535,10 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
         std::array<Mat4,24> render_inverse_physics{};
         std::array<int,24> render_parent_part{};
         std::vector<Mat4> render_locals;
-        std::vector<std::int32_t> cas_parents; // the CAC hierarchy's parents of bones 0..35
+        std::vector<std::int32_t> cas_parents; // the CAC hierarchy's parents of bones 0..65 (body + fingers)
+        std::vector<std::string> cas_names;      // ABIN.BONE_NAMES[0..65], upper case
+        std::vector<Mat4> cas_bind_inverse;      // inverse(T * CAC bind global) per bone
+        std::vector<int> cas_joint_bone;         // per character joint: index into the CAC bones, -1 when it has none
         std::vector<Mat4> cas_locals; // scene_picker: local matrices of the retail CAS_STAND frame (rig bones; the rest pose elsewhere)
         bool render_pose_ready=false;
         const auto mat_of=[](const std::array<std::array<float,4>,4>& g){Mat4 m{};for(unsigned c=0;c<4;++c)for(unsigned r=0;r<3;++r)m[c*4+r]=g[c][r];m[15]=1.f;return m;};
@@ -567,20 +570,27 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
                 render_bind_inverse.resize(rest.size());
                 for(std::size_t b=0;b<rest.size();++b)render_bind_inverse[b]=inverse_affine(multiply(T,mat_of(rest[b])));
                 render_pose_ready=true;
-                if(scene_picker){ // Free Play picker: the retail CAS_STAND pose (tools/cas/bake_cas_pose.py): per-bone deltas over the bind pose, added with ACS AddSQT
+                if(scene_picker){ // Free Play picker: the retail CAS_STAND pose (tools/cas/bake_cas_pose.py): per-bone deltas over the CAC bind pose, added with ACS AddSQT
                     std::string pose_path="private/cas/cas_stand.sqt";{char* e=nullptr;std::size_t len=0;if(_dupenv_s(&e,&len,"SKATE3_CAS_POSE")==0&&e&&*e)pose_path=e;std::free(e);} // SKATE3_CAS_POSE: another baked pose file (candidates in private/cas/cand)
                     std::ifstream in(pose_path);
-                    std::vector<Mat4> locals(rest.size());std::vector<std::int32_t> parents;bool ok=static_cast<bool>(in);
-                    for(std::size_t b=0;b<locals.size();++b)locals[b]=mat_of(rest[b]);
+                    std::vector<Mat4> locals,bind_locals;std::vector<std::int32_t> parents;std::vector<std::string> pose_names;bool ok=static_cast<bool>(in);
                     for(std::string line;ok&&std::getline(in,line);){
                         if(line.empty())continue;std::istringstream fields(line);
-                        if(line.rfind("parents",0)==0){std::string word;fields>>word;for(std::int32_t p;fields>>p;)parents.push_back(p);continue;}
+                        if(line.rfind("parents",0)==0){std::string word;fields>>word;for(std::int32_t p;fields>>p;)parents.push_back(p);locals.assign(parents.size(),Mat4{});bind_locals=locals;continue;}
+                        if(line.rfind("names",0)==0){std::string word;fields>>word;for(std::string n;fields>>n;){for(auto& c:n)c=static_cast<char>(std::toupper(static_cast<unsigned char>(c)));pose_names.push_back(n);}continue;}
                         std::size_t bone{};anim::Sqt delta,bind;
                         fields>>bone>>delta.translation[0]>>delta.translation[1]>>delta.translation[2]>>delta.rotation[0]>>delta.rotation[1]>>delta.rotation[2]>>delta.rotation[3]>>delta.scale[0]>>delta.scale[1]>>delta.scale[2]
                               >>bind.translation[0]>>bind.translation[1]>>bind.translation[2]>>bind.rotation[0]>>bind.rotation[1]>>bind.rotation[2]>>bind.rotation[3]>>bind.scale[0]>>bind.scale[1]>>bind.scale[2];
-                        if(fields&&bone<locals.size())locals[bone]=mat_of(anim::sqt_to_matrix(anim::add(delta,bind,true)));
+                        if(fields&&bone<locals.size()){locals[bone]=mat_of(anim::sqt_to_matrix(anim::add(delta,bind,true)));bind_locals[bone]=mat_of(anim::sqt_to_matrix(bind));}
                     }
-                    if(ok&&parents.size()==36){cas_locals=std::move(locals);cas_parents=std::move(parents);std::cout<<"SCENE_POSE retail CAS_STAND pose loaded for "<<cas_locals.size()<<" bones\n";}
+                    if(ok&&!parents.empty()&&pose_names.size()==parents.size()){
+                        std::vector<Mat4> bind_globals=bind_locals;
+                        for(std::size_t k=0;k<bind_globals.size();++k)if(parents[k]>=0)bind_globals[k]=multiply(bind_globals[static_cast<std::size_t>(parents[k])],bind_globals[k]);
+                        cas_bind_inverse.resize(bind_globals.size());
+                        for(std::size_t k=0;k<bind_globals.size();++k)cas_bind_inverse[k]=inverse_affine(multiply(T,bind_globals[k]));
+                        cas_locals=std::move(locals);cas_parents=std::move(parents);cas_names=std::move(pose_names);
+                        std::cout<<"SCENE_POSE retail CAS_STAND pose loaded for "<<cas_locals.size()<<" bones (incl. fingers)\n";
+                    }
                 }
                 std::cout<<"RENDER_POSE game render pose (82DB95E8): "<<matched<<"/"<<names.size()<<" joints on hierarchy bones, RIG_TPOSE bind (rig parts within "<<worst<<")\n";
             } else std::cout<<"RENDER_POSE unavailable (rig parts differ from RIG_TPOSE by "<<worst<<", "<<matched<<" joints matched): rigid part skinning\n";
@@ -3744,7 +3754,7 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
                     if(row!=resting_row){resting_row=row;resting_frames=0;}else ++resting_frames;
                     if(row!=scene_row&&resting_frames>=30&&row>=0&&static_cast<std::size_t>(row)<menu->spawn_skater_model().rows.size()){
                         const auto& r=menu->spawn_skater_model().rows[static_cast<std::size_t>(row)];
-                        const std::filesystem::path model=r.recipe=="player"?std::filesystem::path("private/skater-skinned.s3skater"):std::filesystem::path("private/npcs/pros")/(r.recipe+".s3skater");
+                        const std::filesystem::path model=r.recipe=="player"?std::filesystem::path("private/skater-skinned.s3skater"):(std::filesystem::exists(std::filesystem::path("private/npcs/pros_f")/(r.recipe+".s3skater"))?std::filesystem::path("private/npcs/pros_f"):std::filesystem::path("private/npcs/pros"))/(r.recipe+".s3skater");
                         if(!r.header&&!r.recipe.empty()&&std::filesystem::exists(model)){
                             carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();
                             MapTravelRequest swap_request{};swap_request.scene=true;swap_request.scene_swap=true;swap_request.character=model;swap_request.scene_row=row;
@@ -3757,7 +3767,7 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
                     std::filesystem::path model;bool swap=false;
                     if(picked.chosen>=0){
                         const auto row=picked.rows.at(static_cast<std::size_t>(picked.chosen));picked.chosen=-1;
-                        model=row.recipe=="player"?std::filesystem::path("private/skater-skinned.s3skater"):std::filesystem::path("private/npcs/pros")/(row.recipe+".s3skater");
+                        model=row.recipe=="player"?std::filesystem::path("private/skater-skinned.s3skater"):(std::filesystem::exists(std::filesystem::path("private/npcs/pros_f")/(row.recipe+".s3skater"))?std::filesystem::path("private/npcs/pros_f"):std::filesystem::path("private/npcs/pros"))/(row.recipe+".s3skater");
                         if(!std::filesystem::exists(model))std::cout<<"SKATER_PICKER no converted model for "<<row.recipe<<" ("<<model.string()<<"); run tools/convert_pros.py\n";
                         else swap=!std::filesystem::equivalent(model,character_model);
                         if(!swap&&!scene_picker)model.clear(); // inside the scene the chosen skater is applied to the saved map even when it is the one on show
@@ -3888,9 +3898,9 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
                 static const int hand=[&]{const auto& prof=lab.skater()->profile();for(const char* n:{"RightHand","righthand","RIGHTHAND","Right_Hand"}){const int i=prof.bone_index(n);if(i>=0)return i;}return -1;}();
                 static const std::array<float,7> tune=[]{std::array<float,7> v{0.03f,-0.45f,-0.05f,-0.70710678f,0.f,0.f,0.70710678f};char* e=nullptr;std::size_t len=0;
                     if(_dupenv_s(&e,&len,"SKATE3_SCENE_BOARD")==0&&e){sscanf_s(e,"%f,%f,%f,%f,%f,%f,%f",&v[0],&v[1],&v[2],&v[3],&v[4],&v[5],&v[6]);}std::free(e);return v;}();
-                if(!cas_locals.empty()&&render_parents.size()==cas_locals.size()){ // retail pose: the deck is the clip's SKATEBOARD_ROOT bone in animation space
+                if(!cas_locals.empty()){ // retail pose: the deck is the clip's SKATEBOARD_ROOT bone in animation space
                     std::vector<Mat4> globals=cas_locals;
-                    for(std::size_t b=0;b<globals.size();++b){const auto par=b<cas_parents.size()?cas_parents[b]:render_parents[b];if(par<=0&&!(par==0&&b>1))continue;globals[b]=multiply(globals[static_cast<std::size_t>(par)],globals[b]);}
+                    for(std::size_t b=0;b<globals.size();++b){const auto par=cas_parents[b];if(par<0)continue;globals[b]=multiply(globals[static_cast<std::size_t>(par)],globals[b]);}
                     const auto mat_of2=[](const std::array<std::array<float,4>,4>& g){Mat4 m{};for(unsigned c=0;c<4;++c)for(unsigned r=0;r<3;++r)m[c*4+r]=g[c][r];m[15]=1.f;return m;};
                     // The clip's SKATEBOARD_ROOT track (bone 25, translation 0.72 -1.07 -0.05 in the hips frame) does not land at the hand with the bind+delta
                     // reading used for the other bones (it sits 1.2 m in front of the hips), so the deck is placed from the pose's RIGHTHAND bone (12) instead:
@@ -3952,12 +3962,18 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
                     for(unsigned c=0;c<3;++c){m[c*4]=basis[c].x;m[c*4+1]=basis[c].y;m[c*4+2]=basis[c].z;}m[12]=pose.position[0];m[13]=pose.position[1];m[14]=pose.position[2];m[15]=1.f;
                     if(!host_skinning)for(unsigned k=0;k<3;++k)m[12+k]+=std::lerp(previous_part_offset[i][k],part_offset[i][k],alpha); // 82BEC2C0
                     part_world[i]=m;live[i]=multiply(m,character_bind_inverse[i]);}
-                if(scene_picker&&!cas_locals.empty()&&cas_locals.size()==render_bind_inverse.size()){
+                if(scene_picker&&!cas_locals.empty()){
+                    if(cas_joint_bone.size()!=joints.size()){ // match the bundle's joint names (RX2 bone names) to the CAC bones once
+                        const auto joint_names=viewer.character_joint_names();cas_joint_bone.assign(joints.size(),-1);
+                        for(std::size_t j=0;j<joints.size()&&j<joint_names.size();++j){std::string n=joint_names[j];for(auto& c:n)c=static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+                            for(std::size_t k=0;k<cas_names.size();++k)if(cas_names[k]==n){cas_joint_bone[j]=static_cast<int>(k);break;}}
+                        std::size_t matched=0;for(const int k:cas_joint_bone)matched+=k>=0?1:0;std::cout<<"SCENE_POSE joints on CAC bones: "<<matched<<'/'<<joints.size()<<'\n';
+                    }
                     std::vector<Mat4> globals=cas_locals;
-                    for(std::size_t b=0;b<globals.size();++b){const auto p=b<cas_parents.size()?cas_parents[b]:render_parents[b];if(p<=0&&!(p==0&&b>1))continue;globals[b]=multiply(globals[static_cast<std::size_t>(p)],globals[b]);}
+                    for(std::size_t b=0;b<globals.size();++b){const auto par=cas_parents[b];if(par<0)continue;globals[b]=multiply(globals[static_cast<std::size_t>(par)],globals[b]);}
                     Mat4 a2w=mat_of(roots.animation_to_world);a2w[13]-=0.09f; // HOST: the physical skater stands on the board (wheels + deck); the retail presentation stands on the floor
-                    for(std::size_t j=0;j<joints.size();++j){const int b=render_joint_bone[j];
-                        joints[j]=b<0?live[character_part[j]]:multiply(a2w,multiply(globals[static_cast<std::size_t>(b)],render_bind_inverse[static_cast<std::size_t>(b)]));}
+                    for(std::size_t j=0;j<joints.size();++j){const int k=cas_joint_bone[j];
+                        joints[j]=k<0?live[character_part[j]]:multiply(a2w,multiply(globals[static_cast<std::size_t>(k)],cas_bind_inverse[static_cast<std::size_t>(k)]));}
                 } else
                 if(render_pose_ready&&render_locals.size()==render_bind_inverse.size()){
                     // Game render pose (render_pose.rs / 82DB95E8): animation globals, mapped bones

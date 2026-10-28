@@ -2,7 +2,7 @@
 """Bake one frame of the retail CAS_STAND clip (data/anim/cac_viewer_male.abin in big/miscload.big) for the Free Play skater picker.
 
 Read-only on the game data. Uses the old recomp project's abin_importer (--setup-source). The clip is authored on the standard
-148-bone hierarchy; bones 0..35 are the skater rig the viewer already uses (OnBoard.abin order: TRAJECTORY, HIPS ... SKATEBOARD_ROOT = 25).
+148-bone hierarchy; bones 0..31 are the skater rig the viewer already uses (OnBoard.abin order: TRAJECTORY, HIPS ... SKATEBOARD_ROOT = 25, trucks and wheels), 32..65 the finger bones (names from the old pipeline's ABIN.BONE_NAMES).
 Bones the clip does not drive take the OnBoard.abin reference pose. The trajectory bone is reset (the host places the skater).
 Output (private/cas/cas_stand.sqt): a 'parents' line, then one line per bone 'index  delta: tx ty tz qx qy qz qw sx sy sz  bind: tx ty tz qx qy qz qw sx sy sz' (quaternion xyzw).
 """
@@ -17,6 +17,8 @@ def main():
     ap.add_argument('--clip', default='CAS_STAND')
     ap.add_argument('--frame', type=int, default=0)
     ap.add_argument('--bind-prefix', default='CAC_', help="name prefix of the bind pose block (CAC_ for cac_viewer_*, SK83_ for sk83_marquee_viewer, RIG_ for marquee_viewer)")
+    ap.add_argument('--right-hand-frame', type=int, default=-1, help='replace the right-hand finger tracks (bones 49..65) with frame N of SkaterRightHand.abin POSES')
+    ap.add_argument('--left-hand-frame', type=int, default=-1, help='same for the left hand (bones 32..48) from SkaterLeftHand.abin')
     ap.add_argument('--out', required=True, type=Path)
     a = ap.parse_args()
     sys.path.insert(0, str(a.setup_source)); sys.path.insert(0, str(a.setup_source / 'tools/vendor/skate3_anim'))
@@ -34,8 +36,20 @@ def main():
     pose = next(p for p in abin.poses if p.header.name.upper().startswith(a.bind_prefix))
     for part in pose.parts:
         ab._place_part_sqts(bind, ab._raw_extract_frame(data, part, 0), part, abin.hierarchy)
-    lines = ['parents ' + ' '.join(str(abin.hierarchy.parents[b]) for b in range(36))]  # the CAC hierarchy's parents (SKATEBOARD_ROOT hangs off the hips here)
-    for b in range(36):
+    from tools.asset_pipeline.character_glb import ABIN
+    for side, first, option in (('Right', 49, a.right_hand_frame), ('Left', 32, a.left_hand_frame)):
+        if option < 0:
+            continue
+        hand_entry = next(e for e in big.entries if e.path.endswith(f'data/anim/Skater{side}Hand.abin'))
+        hand_data = big.read(hand_entry)
+        hand = ab.AbinFile(hand_data)
+        hand_clip = next(c for c in hand.clips if c.header.name.upper() == 'POSES')
+        hand_frame = ab.decode_clip_frame(hand_data, hand_clip, {}, option, hand.hierarchy)
+        for k in range(17):
+            if k in hand_frame:
+                frame[first + k] = hand_frame[k]
+    lines = ['parents ' + ' '.join(str(abin.hierarchy.parents[b]) for b in range(66)), 'names ' + ' '.join(ABIN.BONE_NAMES[b] for b in range(66))]  # the CAC hierarchy's parents (SKATEBOARD_ROOT hangs off the hips here)
+    for b in range(66):
         d = frame.get(b)
         r = bind[b]
         if d is None:
