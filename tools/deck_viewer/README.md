@@ -550,16 +550,21 @@ leaves, the RNG, names, chromosome and camera, and 36,000 grind state ticks:
 167,195 records, 19,323,664 words, 0 mismatches.
 
 Observed (`--advance-ticks 60`): `scripts/grind_ledge.txt` pushes north, ollies
-at the round planter and the selector locks onto its ledge edge:
-STATE_SEQUENCE 100->103->201->401->403->701->200->201->100 (KnownAir ->
-GrindFiftyFifty at tick 343, `Motion.OnBoard.Grinding.FS_50_50.Cycle` /
-B_GRIND5050, 5-0 along the curved edge at 356 with `Grinding.FS_5_O.Cycle` /
-B_GRIND5_O, Nonspecific at 374, `Trick.TailTrick.Ollie.Takeoff.FromGrind` /
-B_OLLIE_G, the grind pop at 385, PhysicsAir / KnownAir, landing at 417);
-`scripts/grind_rolloff.txt` holds the 50-50 until the edge friction stops it
-(100->103->201->401->701->100, exit at tick 486). Both: 0 graph diagnostics,
-0 unsupported requests. The seven older scripts are unchanged (launches,
-landings, speeds and selected ids equal to the previous build).
+at the round planter and the selector locks onto its ledge edge: STATE_SEQUENCE
+100->103->201->401->403->701->200->201->100 (KnownAir -> GrindFiftyFifty at tick
+421, `Motion.OnBoard.Grinding.FS_50_50.Cycle` / B_GRIND5050, 5-0 along the
+curved edge at 452 with `Grinding.FS_5_O.Cycle` / B_GRIND5_O,
+`Trick.TailTrick.Ollie.Takeoff.FromGrind` / B_OLLIE_G at 475 (still in 403), the
+grind pop from the 5-0 at 479, Nonspecific at 481, PhysicsAir / KnownAir at 484
+/ 485, landing at 516. Re-timed 2026-10-28, both crouches and ollies 11 ticks
+earlier, for the BoardGround contact flags' ground speed model: at the old
+timing the 5-0 reached the end of the edge at tick 472, before the ollie, which
+then left from PhysicsAir 200 with a 1.9 m/s pop); `scripts/grind_rolloff.txt`
+holds the 50-50 until the edge friction stops it (100->103->201->401->701->100,
+exit at tick 548, then a 200 -> 100 roll-off hop at 555..562; unchanged). Both:
+0 graph diagnostics, 0 unsupported requests. The seven older scripts are
+unchanged (launches, landings, speeds and selected ids equal to the previous
+build).
 
 HOST / not run: the KnownAir grind air assist (skate-core physics/grind_air,
 skeleton_grind_air 82BDCFB0) and its foot collision disable; the grind Post
@@ -637,21 +642,29 @@ the reference tests) and `wipeout_stock_settings` (db.big: MaxSpeedIntoGround
 11.2 m/s, MaxSpeedIntoStairs 5 m/s, GroundMaxAngularDeckError 1.1 rad,
 TeleportMinTimeForAutoReset 3.5 s).
 
-Observed (`--advance-ticks 60`): `scripts/wipeout_bad_landing.txt` ollies off
-the top of the stairs west of the spawn; the board clatters down the steps and
-the last impact goes into the stairs at 5.30 m/s (> 5): reason 6, IsWipeout,
-200 -> 300 at tick 450 (Motion.WipeOut.Air.Flailing -> BraceForImpact ->
-RestAndRecover, ragdoll group 6 / board group 7, 3 ragdoll requests), the
-recovery's State69 after 5.2 s -> Teleporting 702 at tick 762 (Motion.Teleport,
-checkpoint captured at 763), the teleport at 764, then riding again; 0 graph
-diagnostics. The other scripts keep their state sequences and final speeds
-with and without the owner. The demo `push_ollie_kickflip_tre180` was re-timed:
-with its old timing the 360 flip landed sketchy with one wheel on the planter's
-sloped edge (contact normal y 0.80) and the deck tipped off the edge, 1.109 rad
-from the animated board 4 ticks later (> GroundMaxAngularDeckError 1.1) and
-still rising to ~1.55: reason 3 -> WipeoutGround at tick 409 (it rode on
-before). The kickflip and 360 flip now go 10 / 20 ticks earlier and all three
-land on the flat. `--host-wipeout` reproduces the previous logs' sequences.
+Observed (`--advance-ticks 60`; re-timed 2026-10-28 for the BoardGround contact
+flags' ground speed model): `scripts/wipeout_bad_landing.txt` ollies off the top
+of the stairs west of the spawn (the turn toward the stairs is 37 ticks of
+stick, was 41: the kick turn turns faster now); the board clatters down the
+steps and the last impact goes into the stairs while rolling at 5.30 m/s: a
+regional contact force of 5.46 over the air limit (reason 0 in KnownAir; the
+earlier text here quoted reason 6, but the closing speed into the surface is 2.6
+m/s, under MaxSpeedIntoStairs, so the stairs-speed check does not fire),
+IsWipeout, 201 -> 300 at tick 441 (Motion.WipeOut.Air.Flailing -> BraceForImpact
+-> RestAndRecover, ragdoll group 6 / board group 7, 1 ragdoll request), the
+recovery's State69 after 4.77 s -> Teleporting 702 at tick 727 (Motion.Teleport,
+checkpoint captured at 728), the teleport at 729, then riding again (200 201 100
+103 201 300 702 100 200 201 100); 0 graph diagnostics. The window is narrow: 34
+or 38 ticks of turn clear the steps and ride on, 35 and 36 wipe out on the
+ground after landing (reason 16). The other scripts keep their state sequences
+and final speeds with and without the owner. The demo
+`push_ollie_kickflip_tre180` was re-timed: with its old timing the 360 flip
+landed sketchy with one wheel on the planter's sloped edge (contact normal y
+0.80) and the deck tipped off the edge, 1.109 rad from the animated board 4
+ticks later (> GroundMaxAngularDeckError 1.1) and still rising to ~1.55: reason
+3 -> WipeoutGround at tick 409 (it rode on before). The kickflip and 360 flip
+now go 10 / 20 ticks earlier and all three land on the flat. `--host-wipeout`
+reproduces the previous logs' sequences.
 
 HOST / not run: the checkpoint history (respawn.rs, actor 82592518 / 825926F8):
 702's reply is the viewer's reset spot on the board, and the teleport drops the
@@ -737,23 +750,30 @@ VelTimeToConsider 0.25 s, AutoJumpYDownScalar 0.66, AutoJumpForce 3 m/s,
 AntiGravityVsTime 0.1 -> 0 over the first 0.1 s; MaxAllowedGroundNormalFromUp
 80 deg). The BoardGround update itself is covered by `wipeout_vs_rust`.
 
-Observed (`--advance-ticks 60`): `scripts/wallride.txt` kick-turns ~9 deg right,
-pushes twice (5.8 m/s) past the planter toward the curved retaining wall NNW of
-the spawn and ollies about 2 m before it (pop at tick 671). The selector scores
+Observed (`--advance-ticks 60`; re-timed 2026-10-28 for the BoardGround contact
+flags' ground speed model, see "Board contact publication"):
+`scripts/wallride.txt` kick-turns ~8 deg right (9 ticks of stick; the kick turn
+now turns about twice as far: 13 ticks gave ~16 deg instead of ~8 and missed the
+wall), pushes twice (6.15 m/s) past the planter toward the curved retaining wall
+NNW of the spawn and ollies about 2.3 m before it (crouch at script tick 545,
+pop at tick 648 = 23 ticks earlier than at the old 5.8 m/s). The selector scores
 the wall (Air 444, landing normal -0.628, 0, -0.778; the wall is 3.4 m high
-there), KnownAir carries the board onto it and PhysicsGround takes over at tick
-694 with the BoardGround wheel normal on the wall; the wall probe finds the floor
-1.05 m below, 82D93DF0 applies the anti-gravity force (11.3 -> 0 N over 0.1 s)
-for 11 contact ticks with the deck on the wall (deck up Y ~0) while the stock
-riding animation plays in the wall's reckoning frame, then auto-jumps at tick
-707 (predicted height under 0.6 m): wall-jump velocity (-4.91, -0.96, 0.10),
-FilteredState Air (MotionGraph InAir), KnownAir, and a landing at tick 724
-(Land.Normal.Spin, B_LAND_NICE); it then rolls into the wall's curve and stops.
-0 graph diagnostics. With `--host-wallride` (no wall record; the HOST wheel
-normal only follows contacts with normal Y > 0.5) the same script reaches the
-ollie at 6.09 m/s instead of 5.82 (no wheel angular drag on wheels that briefly
-lose contact during the pushes), the board knocks against the wall and drops
-back (100 -> 103 -> 201 -> 100 -> 103 -> 100 -> 200 -> 201 -> 100): no wall ride.
+there), KnownAir carries the board onto it (a first touch at 652 bounces 201 ->
+100 -> 200 -> 201 again) and PhysicsGround takes over at tick 673 with the
+BoardGround wheel normal on the wall; the wall probe finds the floor 1.07 m
+below, 82D93DF0 applies the anti-gravity force (11.3 -> 0 N over 0.1 s) for 12
+contact ticks (675..686) with the deck on the wall (deck up Y ~0) while the
+stock riding animation plays in the wall's reckoning frame, then auto-jumps at
+tick 686 (predicted height under 0.6 m): wall-jump velocity (-4.61, -1.08,
+-0.14), FilteredState Air (MotionGraph InAir), KnownAir at 687, and a landing at
+tick 703 (Land.Normal.Spin, B_LAND_NICE); it then rolls into the wall's curve
+and slows to 0.47 m/s. State sequence 200 201 100 103 201 100 200 201 100 201
+100, 0 graph diagnostics. The window is narrow (crouch and pop 22..24 ticks
+earlier than the old timing ride the wall; 21 or fewer and 25 or more end in
+WipeoutGround 300). With `--host-wallride` (no riding outputs, so also the HOST
+board contacts and the old 5.8 m/s ground speeds) the same script rams the wall
+on the ground and wipes out (100 -> 103 -> 300, reason 20, tick 646): no wall
+ride.
 
 The other 21 scripts keep 0 graph diagnostics; `--host-wallride` reproduces the
 previous binary's logs exactly. With the feed, 16 keep their state sequences
@@ -853,15 +873,19 @@ smooth Powerslide_YawStrength 1 / YawDamping -0.05).
 Observed (`--advance-ticks 60`): `scripts/powerslide.txt` pushes, then holds the
 stick back-right: MG Sliding.Right.RightSlide (SL_FS_INTO, SL_FS_CYC), 100 ->
 101 at tick 211 (Processed2732 -0.41), 44 Slide updates, the deck turns 127 deg
-while it runs 23-25 deg across its travel, 3.48 -> 1.87 m/s; the release ends
-Slide (2732 = 0) -> 100 at 255, then SL_FS_OUT. `scripts/revert_after_180.txt`
-lands a 180 riding fakie, then SlideFs180: MG Revert.Fs (B_FS_REVERT) at 346,
-100 -> 102 at 349 (direction -1), the deck turns 171 deg in 23 updates (2.62 ->
-1.76 m/s), the owner completes on its tolerance curve, State66 clears 2472 bit
-21 and the selector exits normally -> 100 at 372; 0 graph diagnostics in both.
-The 21 older scripts produce identical logs (every line up to SCRIPT_DONE) with
-and without the owner, and `--host-slide-revert` reproduces the previous
-binary's logs.
+while it runs 23-25 deg across its travel, 3.57 -> 1.88 m/s (3.48 -> 1.87 before
+the BoardGround contact flags); the release ends Slide (2732 = 0) -> 100 at 255,
+then SL_FS_OUT. `scripts/revert_after_180.txt` lands a 180 riding fakie, then
+SlideFs180: MG Revert.Fs (B_FS_REVERT) at 334, 100 -> 102 at 337 (direction -1),
+the deck turns 171 deg in 23 updates (3.13 -> 1.85 m/s), the owner completes on
+its tolerance curve, State66 clears 2472 bit 21 and the selector exits normally
+-> 100 at 360 (state sequence 200 201 100 103 201 100 102 100); 0 graph
+diagnostics in both. The gesture was moved 12 ticks earlier (2026-10-28): with
+the ground speed model the fakie roll ends in Turning.Switch.NoPush (the board
+flips under the skater) 75 ticks after the landing, tick 343, and Switch has no
+Revert transition, so a gesture at the old 344 never reverted. The 21 older
+scripts produce identical logs (every line up to SCRIPT_DONE) with and without
+the owner, and `--host-slide-revert` reproduces the previous binary's logs.
 
 HOST / not run: physics_surfaces smooth (Processed2540 - 1 = 0; the wheel-line
 surface vote 82C08818 is not run, as for the ground owner); no BoardProbes
@@ -900,8 +924,9 @@ Effect with the speed model running: every ground speed changes (carve ends at
 3.26 m/s instead of 3.50, steer_left 0.25 instead of 0.85, pivot_left 0.61
 instead of 1.59) and landings settle sooner (trick_tour's
 KnownAir -> PhysicsAir -> KnownAir re-launches mostly become clean 201 -> 100
-landings). Scripts timed on the old speeds drift: see HANDOFF for the ones that
-need re-timing.
+landings). Scripts timed on the old speeds drifted; HANDOFF section 1 (2026-10-28,
+branch retime-scripts) lists the ones that were re-timed: revert_after_180,
+wallride, wipeout_bad_landing, grind_ledge, footplant.
 ### Plants
 
 The TU3 plant states run on the physical skater (2026-10-28; Rust reference

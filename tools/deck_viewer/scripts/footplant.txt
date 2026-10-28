@@ -7,9 +7,13 @@
 # the right foot, Footplant.Into publishes FootPlanting (bit 23) and the
 # contact performs: KnownAir 201 -> FootPlant 601 on the planter, the release
 # curve, then the launch back into KnownAir and the landing beyond the planter.
+# Timed for the physical ground speed model (BoardGround contact flags): the
+# crouch, ollie, grab and A come 6 ticks later than they did before the speed
+# model (a 4..8 tick shift lands on the ground past the planter; a shift of 2 or
+# less lands the release back on the ledge as a 50-50 grind, 201 -> 401).
 0    hold A 90        # mongo push
-290  right 0 -1 30    # anticipation crouch
-320  flick Ollie
-338  trigger LT 255 60  # FSGrab
-346  hold A 40        # RightOneFootAir (one foot off, the foot plant)
+296  right 0 -1 30    # anticipation crouch
+326  flick Ollie
+344  trigger LT 255 60  # FSGrab
+352  hold A 40        # RightOneFootAir (one foot off, the foot plant)
 700  end

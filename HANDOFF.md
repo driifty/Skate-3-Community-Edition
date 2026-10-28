@@ -7,6 +7,44 @@ Checkpoint: origin/main is 1415864 (pushed 2026-10-28, friend bundle private/sha
 
 ## 1. Active task and user instructions
 
+2026-10-28 (Claude subagent, branch `retime-scripts` from 9b3612a, worktree
+`../cpp-wt-retime`, not merged; only `tools/deck_viewer/scripts/*.txt` and the
+README / HANDOFF text changed, its junctions are removed): the deck viewer test
+scripts were re-timed after 87e34e4 (BoardGround contact flags, so the game's
+ground speed model runs). Checked against the main checkout's build-vulkan-debug
+viewer; `--host-board-contacts` shows the old behaviour. Ticks below: file ticks
+for the script edits, log (lab) ticks = file ticks + 60 for the results.
+Re-timed (selected ids new, was): `revert_after_180` first stick point 272 ->
+260 and `lflick` 284 -> 272 (the fakie roll goes Turning.Switch.NoPush at tick
+343, which has no Revert transition): 200 201 100 103 201 100 102 100 (was no
+102), Revert.Fs 334, 100 -> 102 at 337, 23 updates, 3.13 -> 1.85 m/s, -> 100 at
+360. `wallride` kick turn 13 -> 9 ticks (13 now turns ~16 deg, was ~8), crouch /
+pop 568 / 598 -> 545 / 575: 200 201 100 103 201 100 200 201 100 201 100 (was ...
+103 201 100 300: past the wall, a wipeout on the ground), PhysicsGround on the
+wall at 673, 12 contact ticks, wall jump 686, landing 703. `wipeout_bad_landing`
+turn 41 -> 37 ticks: 200 201 100 103 201 300 702 100 200 201 100 (was it rode
+away), WipeoutGround 441 from KnownAir (reason 0, regional force; the old header
+/ README said reason 6, which does not fire on this line), Teleporting 727,
+riding again. `grind_ledge` both crouches and ollies 11 ticks earlier (279 / 309
+/ 384 / 414): 200 201 100 103 201 401 403 701 200 201 100 (was 401 403 701 403
+701 200 103 200 201 100: the 5-0 ended at tick 472, before the ollie), 401 at
+421, 403 at 452, Takeoff.FromGrind 475, grind pop 479, landing 516. `footplant`
+6 ticks later (296 / 326 / 344 / 352): 200 201 100 103 201 601 201 100 (was ...
+601 201 401 701 200 100: the release landed back on the ledge as a 50-50).
+Rechecked and left alone (same state sequences or cleaner, 0 graph diagnostics,
+the header still holds): `pop_strength` (pops of strength 0.2 and 1, 200 201 100
+103 201 100 103 201 100; the old-flag run bounced on the ledge and grinded),
+`ride_ollie_kickflip` (ollie, kickflip, clean landings, no ledge grind),
+grind_rolloff, carve_after_Ollie / PopShuvit (both still end up in the planter
+grinds, as before), shuvit_push (the second push is interrupted by a Bumped
+against the planter at tick 388, then pushes on), trick_tour (nine tricks, one
+200 hop), boneless, handplant, powerslide, push_ollie_kickflip_tre180 (kickflip
+pop strength 0.89), carve, manual_roll, pivot_left, steer_left, spin180_*,
+air_*, kickflip_camera, fakie_roll. The windows are narrow (wallride 22..24
+ticks, wipeout turn 37 only of 34..38, grind_ledge 10..12, footplant 4..8), so a
+further physics change will drift them again; README "Wall rides", "Wipeouts",
+"Grinds", "Slides and reverts" carry the new ticks.
+
 2026-10-28 (Claude subagent, branch `wallride-port` from 2d6dd41, worktree
 `../cpp-wt-wallride`, not merged; its junctions are removed, build dir
 `../wallride-build` can be deleted after the merge): the TU3 WALL RIDE feed is
