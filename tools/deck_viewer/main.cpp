@@ -301,7 +301,7 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
             else if(arg=="--camera-trace") camera_trace_every=std::stoull(argv[++i]);
             else if(arg=="--menu-open") open_menu=std::string(argv[++i])!="0";
             else if(arg=="--scene-row") scene_row=std::stoi(argv[++i]); // the picker row whose skater this scene viewer shows
-            else if(arg=="--scene-picker") {scene_picker=true;viewer::scene_sun_yaw_degrees=90.f;} // started on the character-creator set with the Free Play skater picker open
+            else if(arg=="--scene-picker") {scene_picker=true;viewer::scene_sun_yaw_degrees=90.f;char* e=nullptr;std::size_t len=0;if(_dupenv_s(&e,&len,"SKATE3_SCENE_SUN_YAW")==0&&e&&*e)viewer::scene_sun_yaw_degrees=std::stof(e);std::free(e);} // started on the character-creator set with the Free Play skater picker open
             else if(arg=="--freeskate-options") open_freeskate_options=true; // opens the Free Play options screen (no crossbar route traced yet)
             else if(arg=="--exe-image") menu_options.exe_image=argv[++i];
             else if(arg=="--advance-ticks") advance_ticks=std::stoull(argv[++i]);
@@ -3925,7 +3925,7 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
                 // The whole board is moved rigidly (every part keeps its offset from the deck) to that pose; SKATE3_SCENE_BOARD="dx,dy,dz,qx,qy,qz,qw" tunes the deck offset
                 // from the hand and the deck orientation (xyzw).
                 static const int hand=[&]{const auto& prof=lab.skater()->profile();for(const char* n:{"RightHand","righthand","RIGHTHAND","Right_Hand"}){const int i=prof.bone_index(n);if(i>=0)return i;}return -1;}();
-                static const std::array<float,7> tune=[]{std::array<float,7> v{0.03f,-0.45f,-0.05f,-0.70710678f,0.f,0.f,0.70710678f};char* e=nullptr;std::size_t len=0;
+                static const std::array<float,7> tune=[]{std::array<float,7> v{-0.04f,-0.43f,0.18f,-0.6645f,0.2418f,0.2418f,0.6645f};char* e=nullptr;std::size_t len=0;
                     if(_dupenv_s(&e,&len,"SKATE3_SCENE_BOARD")==0&&e){sscanf_s(e,"%f,%f,%f,%f,%f,%f,%f",&v[0],&v[1],&v[2],&v[3],&v[4],&v[5],&v[6]);}std::free(e);return v;}();
                 if(!cas_locals.empty()){ // retail pose: the deck is the clip's SKATEBOARD_ROOT bone in animation space
                     std::vector<Mat4> globals=cas_locals;
@@ -3935,7 +3935,7 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
                     // reading used for the other bones (it sits 1.2 m in front of the hips), so the deck is placed from the pose's RIGHTHAND bone (12) instead:
                     // upright, nose at the hand, tail on the floor (SKATE3_SCENE_BOARD tunes the offset / orientation).
                     Mat4 scene_a2w=scene_root_frozen?*scene_root_frozen:mat_of2(roots.animation_to_world);if(!scene_root_frozen)scene_a2w[13]-=0.09f;const Mat4 hand_world=multiply(scene_a2w,globals[12]);
-                    static const std::array<float,7> tune2=[]{std::array<float,7> v{0.03f,-0.45f,-0.05f,-0.70710678f,0.f,0.f,0.70710678f};char* e=nullptr;std::size_t len=0;
+                    static const std::array<float,7> tune2=[]{std::array<float,7> v{-0.04f,-0.43f,0.18f,-0.6645f,0.2418f,0.2418f,0.6645f};char* e=nullptr;std::size_t len=0;
                         if(_dupenv_s(&e,&len,"SKATE3_SCENE_BOARD")==0&&e){sscanf_s(e,"%f,%f,%f,%f,%f,%f,%f",&v[0],&v[1],&v[2],&v[3],&v[4],&v[5],&v[6]);}std::free(e);return v;}();
                     std::array<float,4> q{tune2[3],tune2[4],tune2[5],tune2[6]};
                     const auto qmul=[](const std::array<float,4>& a,const std::array<float,4>& b)->std::array<float,4>{return {a[3]*b[0]+a[0]*b[3]+a[1]*b[2]-a[2]*b[1],a[3]*b[1]-a[0]*b[2]+a[1]*b[3]+a[2]*b[0],a[3]*b[2]+a[0]*b[1]-a[1]*b[0]+a[2]*b[3],a[3]*b[3]-a[0]*b[0]-a[1]*b[1]-a[2]*b[2]};};

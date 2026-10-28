@@ -1,6 +1,7 @@
 ﻿#include "retail_shadows.hpp"
 #include "skate3/viewer/scene_sun.hpp"
 #include <cmath>
+#include <iostream>
 #include "skate3/assets/attrib_vlt.hpp"
 #include "skate3/assets/big_archive.hpp"
 #include "skate3/assets/game_data.hpp"
