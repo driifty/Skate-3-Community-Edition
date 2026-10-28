@@ -373,6 +373,7 @@ struct Owner {
     fb::WheelLineState wheel_lines;
     V collision_pose_error{};
     std::optional<float> collision_maximum_error;
+    std::array<V, 2> collision_extra_errors{}; // ==== offboard ==== Skeleton16288 / 16304 (the response's extra errors)
     float landing_angle_2736{};       // Processed2736 <- Skateboard172 of the completed tick
     wo::Output output{};              // Fill 82D3EEE8 of the completed tick (state 300)
     std::uint64_t wipeouts{}, ragdoll_requests{};
@@ -572,6 +573,8 @@ struct ContactInputs {
     V com_velocity{};          // Skeleton16176 before this tick's publication
     Frame animation_to_world = rf::kIdentity;
     std::array<Frame, 24> drive_frames{}; // Skeleton12624 used by this tick's drives
+    // ==== offboard: skeleton_feedback.rs publish: category 500 outside 501 / 503, and 501 / 503 ====
+    bool offboard{}, entering_offboard{};
 };
 inline V body_v4(const research::BodyWords& b, std::size_t o) { return {rf::bits(b[o]), rf::bits(b[o + 1]), rf::bits(b[o + 2]), 0.f}; }
 inline void observe_contacts(Owner& o, const research::SkaterAssembly& actor, const Processed& p, const ContactInputs& in) {
@@ -679,7 +682,7 @@ inline void observe_contacts(Owner& o, const research::SkaterAssembly& actor, co
     ci.ragdoll = o.is_ragdoll;
     ci.disable_ground_filter = (p.flags_2472 & 0x8000u) != 0u;
     ci.ai_collision_scalar = (p.flags_2472 & 0x1000'0000u) != 0u;
-    ci.offboard = ci.entering_offboard = ci.category_600 = false; // on-board states only
+    ci.offboard = in.offboard; ci.entering_offboard = in.entering_offboard; ci.category_600 = false; // ==== offboard ==== (no plants: category 600 false)
     ci.request_partial_ragdoll = false; // HOST: no skateboard controller partial request
     ci.pose = &pose;
     ci.velocities = &record_velocities;
@@ -694,6 +697,7 @@ inline void observe_contacts(Owner& o, const research::SkaterAssembly& actor, co
     const auto response = o.partial_ragdoll ? o.pose_errors.partial_response() : o.pose_errors.normal_response(o.feedback, in.ground_normal_1216);
     o.collision_pose_error = response.impulse;
     o.collision_maximum_error = response.maximum_error;
+    o.collision_extra_errors = response.extra; // ==== offboard ====
 }
 
 // ============================================================ WipeoutGround 300 (wipeout_states/*.rs)

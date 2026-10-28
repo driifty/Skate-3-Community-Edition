@@ -175,3 +175,47 @@ endif()
 get_filename_component(_wipeout_trace "${CMAKE_CURRENT_SOURCE_DIR}/../../research/private/wipeout-ref-stage/trace.txt" ABSOLUTE)
 add_test(NAME wipeout_vs_rust COMMAND skate3_wipeout_tests --vs-rust "${_wipeout_trace}" "${_air_reckoning_db}"
          "${_deck_viewer_private}/skater-drives.s3skel")
+
+# ==== offboard ==== (README "Off-board"; the TU3 off-board owner: BipedGround 500, board possession,
+# BipedAir 501 / LandingOnDeck 503). Each port replays its private Rust trace word for word
+# (research/private/offboard-ref-stage/<member>/trace.txt: the read-only skate-core off-board
+# functions and verbatim copies of the crate-private skate-game adapters) and skips (exit 0)
+# when the trace, db.big or the stock install is absent.
+get_filename_component(_offboard_stage "${CMAKE_CURRENT_SOURCE_DIR}/../../research/private/offboard-ref-stage" ABSOLUTE)
+# The viewer's off-board owner (offboard_owner.hpp) runs the contact toolkit / Ground geometry world adapter.
+target_sources(skate3_deck_viewer PRIVATE offboard_contacts.cpp)
+target_link_libraries(skate3_deck_viewer PRIVATE skate3_assets)
+# Biped ground controller (skate-core player/offboard controller 82D7C818, cadence, movement
+# intent / velocity, ground motion, surface frame, slide, contact correction, ground entry /
+# input / job / sync / query consume / reckoning / lifecycle; physics_biped settings).
+add_executable(skate3_offboard_controller_tests offboard_controller_vs_rust.cpp)
+target_link_libraries(skate3_offboard_controller_tests PRIVATE skate3_anim_host skate3_core)
+add_test(NAME offboard_controller_vs_rust COMMAND skate3_offboard_controller_tests "${_offboard_stage}/controller/trace.txt"
+         "${_air_reckoning_db}" "${SKATE3_STOCK_ASSET_ROOT}")
+# OffboardGroundAnalyzer contact toolkit (82D81068 / 82D811C8) and the Ground geometry
+# query submission, against the static University world (the trajectory world queries).
+add_executable(skate3_offboard_contacts_tests offboard_contacts_vs_rust.cpp offboard_contacts.cpp air_trajectory.cpp)
+target_link_libraries(skate3_offboard_contacts_tests PRIVATE skate3_anim_host skate3_core skate3_assets)
+add_test(NAME offboard_contacts_vs_rust COMMAND skate3_offboard_contacts_tests "${_offboard_stage}/contacts/trace.txt"
+         "${_air_reckoning_db}" "${_air_trajectory_university}")
+# SkateboardController board possession (HoldSkateboard 82D75370, LetGoOfSkateboard 82D75440,
+# UpdateState 82D75F00, Fill 82D76D20, the hand drives 82D74FD8), toggle-board retrieval and
+# the grab-scene registry.
+add_executable(skate3_offboard_possession_tests offboard_possession_vs_rust.cpp)
+target_link_libraries(skate3_offboard_possession_tests PRIVATE skate3_anim_host skate3_core)
+add_test(NAME offboard_possession_vs_rust COMMAND skate3_offboard_possession_tests "${_offboard_stage}/possession/trace.txt"
+         "${_air_reckoning_db}")
+# BipedAir 501 (the recovered path), the Ground air launch and the off-board air trajectory
+# selector, the hippy jump and LandingOnDeck 503 (82D79F00, 82D4D418, 82D78B28, 82D78D30, 82D794A0).
+add_executable(skate3_offboard_air_tests offboard_air_vs_rust.cpp offboard_contacts.cpp air_trajectory.cpp)
+target_link_libraries(skate3_offboard_air_tests PRIVATE skate3_anim_host skate3_core skate3_assets)
+add_test(NAME offboard_air_vs_rust COMMAND skate3_offboard_air_tests "${_offboard_stage}/air/trace.txt"
+         "${_air_reckoning_db}" "${_air_trajectory_university}" "${SKATE3_STOCK_ASSET_ROOT}")
+# The viewer's off-board glue (offboard_owner.hpp: board SetTransform 82C0B2C8, the Biped skeleton
+# frames 82BDE060, the Biped hook targets, the driven collision policy 82D914B0, the skeleton line
+# tests 82DB63C0 over the University world).
+add_executable(skate3_offboard_integration_tests offboard_integration_vs_rust.cpp offboard_contacts.cpp air_trajectory.cpp grind_core.cpp)
+target_link_libraries(skate3_offboard_integration_tests PRIVATE skate3_anim_host skate3_core skate3_assets)
+add_test(NAME offboard_integration_vs_rust COMMAND skate3_offboard_integration_tests "${_offboard_stage}/integration/trace.txt"
+         "${_air_trajectory_university}")
+# ==== end offboard ====

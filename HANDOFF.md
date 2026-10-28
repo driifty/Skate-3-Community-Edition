@@ -7,6 +7,27 @@ Checkpoint: origin/main is 1415864 (pushed 2026-10-28, friend bundle private/sha
 
 ## 1. Active task and user instructions
 
+2026-10-28 (Claude subagent, branch `offboard-port` from 2d6dd41, worktree
+`../cpp-wt-offboard`, build `../offboard-build`, not merged): the TU3 off-board
+owner in the deck viewer, milestones 1 and 2. Getting off (Y), standing,
+walking / running / sprinting on foot with the stock biped graph (Biped
+controller, cadence, contact toolkit, Ground geometry queries, Ground FeetIK,
+the Biped skeleton update and reckoning call), carrying, dropping (LT),
+throwing (RT), hiding past MaxDistance and retrieving (LT / the mount) the board
+(SkateboardController with its two hand drives in the shared solve), and
+getting back on (Mount.Ground -> 200 / 201 -> 100). New files
+`tools/deck_viewer/offboard_{types,controller,contacts,possession,air,owner}.hpp`,
+`offboard_contacts.cpp`, five CTests `offboard_*_vs_rust` (private harness
+`research/private/offboard-ref-stage`, a cargo workspace; 0 mismatches, NaN-payload
+pairs counted separately) and scripts `offboard_walk_remount`,
+`offboard_drop_pickup`, `offboard_throw_mount`; main.cpp / graph_skater.* /
+CMakeLists edits are in `==== offboard ====` blocks; DeckLab / SkaterAssembly
+gained volume flags, hook linear disable, hand drives and per-part pair groups.
+`--host-offboard` keeps the old behaviour; the 21 older scripts keep their logs.
+README "Off-board" (170 REF / 10 HOST). Not run yet: BipedAir 501, LandingOnDeck
+503 and the hippy jump (ported and tested in `offboard_air.hpp`, not wired) and
+the off-board runouts.
+
 2026-10-28 (Claude subagent, branch `wipeout-port` from 1415864, worktree
 `../cpp-wt-wipeout`; fast-forwarded into main, the worktree's junctions are
 removed and `../wipeout-build` can be deleted): the TU3 wipeout owner is ported into the deck

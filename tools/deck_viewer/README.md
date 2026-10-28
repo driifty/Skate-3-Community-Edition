@@ -122,7 +122,8 @@ frame loop: exactly one fixed tick per frame, drawn at alpha 1 with the
 retail camera, one `frame_NNNNN.png` per tick in DIR (60 fps real time;
 HOST capture). `scripts/push_ollie_kickflip_tre180.txt` is the demo line
 (push, ollie, kickflip, 360 flip with a ~188 deg body spin), and
-`scripts/wipeout_bad_landing.txt` records a wipeout and its recovery; encode with
+`scripts/wipeout_bad_landing.txt` records a wipeout and its recovery,
+`scripts/offboard_walk_remount.txt` gets off, runs and gets back on (see Off-board); encode with
 `ffmpeg -framerate 60 -i DIR/frame_%05d.png -c:v libx264 -crf 18 -pix_fmt yuv420p OUT.mp4`
 and keep the output under the ignored `private/`.
 
@@ -665,6 +666,105 @@ lab's standard wheel material (not the profile's); WipeoutGround's target 1 /
 COM lift start at 0 (the riding targets carry no COM lift); the off-board
 runout states (500s) are not run, so IsRunout only steers the motion graph.
 
+### Off-board (BipedGround 500 and board possession)
+
+The TU3 off-board owner runs on the physical skater (2026-10-28; Rust reference
+skate-core `player/offboard/**`, skate-game `physics/biped_ground*`,
+`physics/offboard/**`, read only). Getting off the board, standing, walking,
+running and sprinting on foot, carrying, dropping, throwing and retrieving the
+board and getting back on are the game's states and the stock biped graph:
+
+- `offboard_controller.hpp`: the Biped ground controller (dispatcher 82D7C818,
+  constructor 82D7AFD8, reset 82D7B1C0, placement 82D7B7A0: cadence 82D80720,
+  movement intent / velocity, ground motion 82D7EDC8, surface frame, slide,
+  contact correction 82D7C9E0, frame / position output 82D80360 / 82D80548), Ground
+  entry, input, job (PreUpdate 82D30D30, prefix 82D31040, geometry 82D31620),
+  Sync 82D31E64, the geometry consume side, the Biped reckoning call 82D8E3E0,
+  PostPhysics 82D32AA0 and Fill 82D32D38; the stock physics_biped /
+  physics_state_offboard / physics_wipeout settings and the walk / run / sprint
+  clip metrics (ANIMTRANSZ of NB_*_FWD_CYC in the stock OffBoard.abin).
+- `offboard_contacts.hpp/.cpp`: the OffboardGroundAnalyzer contact toolkit
+  (82D81068 / 82D811C8: probes, collection, infill, profile, candidates,
+  classification, publication) and the Ground geometry queries (seven lines and
+  edges, 82C209E4 / 82D321CC) over the static BoardWorld (skate_world.rs
+  retail_collision_world over the viewer's RWCM decode, the query pools /
+  matching groups / rejection masks of skate-core board_world).
+- `offboard_possession.hpp`: the SkateboardController (HoldSkateboard 82D75370,
+  LetGoOfSkateboard 82D75440, StopController 82D75EA0, UpdateState 82D75F00,
+  update 82DB6150, FillPhysOut 82D76D20, the throw velocity / torques, the hand
+  drive frames 82D751D8 / 82D74FD8), SetPhysicsState's controller branch, the Ground
+  carried-board update 82D31D1C, the Ground state56 feet manager and the grab
+  manager (82D73FC0..; the viewer registers no grab objects, so it runs empty).
+- `offboard_air.hpp`: Ground FeetIK (82D77330 / 82D775D8 around the recovered feet
+  update, 82D770D8 enter) and the Ground air launch 82D32338; its BipedAir 501 /
+  air selector / LandingOnDeck 503 / hippy jump parts are ported and tested but not
+  run yet (see HOST below).
+- `offboard_owner.hpp`: the viewer glue in skate-game order: the board SetTransform
+  82C0B2C8 (board_pose.rs), the Effects board (hook modes, standard / released
+  board materials, collision groups 4 / 7, deck drag, volume flags, velocity /
+  position / hook frame / torque), the driven collision policy (request 4 ->
+  select_biped 82D914B0: assembly group 6, legs 17 / torso 18 / extras 20, partial
+  ragdoll; Ground Enter's request 6 restores the normal policy), the skeleton line
+  tests 82DB63C0 (hips / toes, full records), the Biped skeleton update 82BDE060
+  (frames.rs prepare_pose: the old-root skate root and COM lift .24, the root reset
+  to the Biped frame, the retained board, apply_board while carried, the hook
+  targets, GeneralUpdate's IK / drives with the partial ragdoll and drive weight)
+  and the PhysOut publication.
+- `main.cpp` (`==== offboard ====`): ProcessInput (the toolkit's begin_input, the
+  off-board attribute subset and the AnimOut 10932 / OffBoard PhysOut bits,
+  Processed192, SkeletonMotion process_trajectory, Skeleton12624), the grab
+  manager's execute / publish / PreState sync, SetPhysicsState's controller branch
+  and the 500 Enter / Exit, the 500 / 502 update, the possession update and hand
+  drives before the solve, the Biped post-physics checks (reasons 0 / 1 / 7 / 18 /
+  28 / 31 / 32 into the wipeout owner), the OffBoard publication and the teleport
+  (reset_for_teleport, the Biped reset, finish_teleport). `graph_skater.*`: the
+  off-board attribute subset (OB_* flags and scalars, BipedStartAngle, the Anim*
+  scalars, IsStumbling), the FilteredState off-board categories, the Biped
+  reckoning phase, and every OffBoard observation (table below). DeckLab: volume
+  flags, hook linear disable, body / inertia access, the two hand drives in the
+  shared solve, the per-part skater pair groups (SkaterAssembly part_enabled /
+  part_group). `--host-offboard` keeps the old behaviour (500s unsupported, the
+  OffBoard observations reset); `--offboard-trace` prints the Biped per tick.
+
+Verification: five CTests replay private Rust traces word for word
+(research/private/offboard-ref-stage, a cargo workspace on the read-only crates):
+`offboard_controller_vs_rust` 132,721 records / 10,464,870 words,
+`offboard_contacts_vs_rust` 42,872 / 7,113,525 (University and a park world),
+`offboard_possession_vs_rust` 112,577 / 17,952,650, `offboard_air_vs_rust`
+100,676 / 20,533,551, `offboard_integration_vs_rust` 22,064 / 2,358,800 (the
+glue: board SetTransform, prepare_pose, hook targets, collision policy, line
+tests over University); 0 mismatches. Words where both sides are NaN with a
+different sign / payload (x86 NaN propagation order of the two compilers) are
+counted separately: 3,492 (controller), 178 (contacts), 9 (possession), 0 (air,
+integration); every non-NaN word is bit-exact.
+
+Observed (`--advance-ticks 60`): `scripts/offboard_walk_remount.txt`: Y ->
+Dismount.Ground.UserDismount (100 -> 103 -> 500 at tick 74, the controller holds
+the board: 448 = 1), Stand.WithBoard, the left stick -> StandToRun -> Run_Flat
+.WithBoard at 6.0 m/s (Biped cadence 0 -> 2), release -> RunToStand, Y ->
+Mount.Ground.IntoMount.FromWalk -> 500 -> 200 -> 201 -> 100 riding (tick 281).
+`scripts/offboard_drop_pickup.txt`: LT drops the board (448 1 -> 2, Stand.NoBoard;
+the board stays on the ground as a released physical body: group 7,
+SkateboardFriction), Run_Flat.NoBoard away from it, LT retrieves it (448 4: the
+hook carries it back over RetrievalTimeVsDist, then 1 WithBoard), Y mounts from
+the stand. `scripts/offboard_throw_mount.txt`: RT throws it (ThrownSkateboard*
+velocity and the 8-tick torques; it rolls away at 2.7 m/s), Y mounts from the walk
+(the mount retrieval brings it back from where it rolled). 0 graph diagnostics;
+the 21 older scripts keep their sequences and logs (`--host-offboard` identical).
+
+HOST / not run: BipedAir 501, LandingOnDeck 503 and the hippy jump (ported in
+`offboard_air.hpp`, not wired: the Ground launch packet 82D32338 is computed and
+dropped, a 501 / 503 request keeps the current state) and therefore the off-board
+runouts; grab objects (none registered); GeneralUpdate's gravity displacement and
+the target discontinuity reset 82BE2798 (not run for any state in the viewer); the
+landing / board offset adjustment 82BDD630 (as the foot IK); the off-board collision
+plane override (Processed880 / 896 under 2480 bit 1); OffBoard 306 / 307 / 334,
+Reckoning 144 / 164 and State 36 / 40 / 86 are computed by the Fill but not read by
+the viewer; with `--host-wipeout` the board collision flags 872 / wheel surfaces /
+hand contacts / extra pose errors are not observed (0). The camera stays the HOST
+board-following one (it follows the carried / left board). Runtime data: none
+beyond the private bundle (db.big, the stock OffBoard.abin / graphs, the map).
+
 ### Push
 
 The graph drives the push. The ordered tree attributes carry a kind-3
@@ -750,17 +850,17 @@ family reads its publication and throws on an absent producer.
 | score_packet | REF | reset each tick | (per-tick reset, not an observation) |
 | manual_exit | REF | PhysicsGround Fill 82D3A388: the manual controller's opposing-motion byte (CalcManualEffect 82C047F0 result+81, `ground_riding.hpp`); false outside PhysicsGround and with `--host-air-owner` (HOST) | Animation168 |
 | deck_yaw_pitch | REF | 82BE1AE8 on the previous pose's board-part forward | Skeleton 536/540 |
-| offboard_cadence_phase / locomotion_state / ground_slope_type / biped_ground_thin | HOST | 0 / 0 / 0 / false | OffBoard 80/84/88/330 (biped owner) |
+| offboard_cadence_phase / locomotion_state / ground_slope_type / biped_ground_thin | REF | the completed tick's OffBoard 80 / 84 (ProcessOutput 82DB7218..7258 from the shared Biped cadence 720 / 716, every state) and 88 / 330 (BipedGround Fill 82D32D38; the reset outside 500 / 502) (`--host-offboard`: the HOST reset) | OffBoard 80/84/88/330 (`offboard_owner.hpp`) |
 | action.dropping_in | REF | Grinds 324 of the completed tick (tipslide drop-in byte, Fill 82D42788; reset false; `grind_state.hpp`) | Grinds 324 |
-| toggle_board.grabbing_object | HOST | false | OffBoard 304 (world-grab owner) |
-| toggle_board.holding_board / free_board / retrieval_active | REF | false | 82D76D20 from state_448 = 0 (controller stopped outside 500..502) |
-| toggle_board.retrieval_blocked | HOST | false | state flag 87 (player state owner) |
-| toggle_board.yaw_radians | HOST | 0 | OffBoard 36 (board possession owner) |
+| toggle_board.grabbing_object | REF | OffBoard 304 of the BipedGround Fill (false: the viewer registers no grab objects; the grab manager runs empty) (`--host-offboard`: the HOST reset) | OffBoard 304 |
+| toggle_board.holding_board / free_board / retrieval_active | REF | SkateboardController FillPhysOut 82D76D20 of the completed tick: state_448 == 1 / 2..4 / 4 (`offboard_possession.hpp`; false with `--host-offboard`) | OffBoard 311/312/313 |
+| toggle_board.retrieval_blocked | REF | state flag 87 = Processed2484 bit 10 (IsStumbling) (`--host-offboard`: the HOST reset) | State87 |
+| toggle_board.yaw_radians | REF | 82D76D20: the quadrant angle of the board (or the hidden retrieval start) about the effective root, from bone 11 (root x drive frame 11) (`--host-offboard`: the HOST reset) | OffBoard 36 |
 | toggle_board.pitch_radians | REF | 0 | Fill writes 0.0 |
-| runout.offboard_flag_331 / offboard_velocity_128 | HOST | false / 0 | OffBoard 331 / 64 (biped owner) |
+| runout.offboard_flag_331 / offboard_velocity_128 | REF | OffBoard 331 (BipedAir Fill: the reset, 501 is not run) / OffBoard 64 (the shared Biped velocity 512, every state) (`--host-offboard`: the HOST reset) | OffBoard 331 / 64 |
 | runout.reckoning_velocity_16 | REF | Skeleton+16176 COM velocity (deck velocity without a skater: HOST) | Reckoning16 |
 | runout.reckoning_up_96 | REF | reckoning up | Reckoning96 |
-| runout.skeleton_vector_0 | HOST | effective deck X | Skeleton drive frame 0 (root frames owner 82BE0318) |
+| runout.skeleton_vector_0 | REF | Skeleton12624 drive frame 0 X of the completed tick (the mapped record at ProcessData, the IK output after a Biped update); `--host-offboard`: effective deck X (HOST) | Skeleton drive frame 0 |
 | runout.animation_mirrored | REF | actor stance | ISkaterAnim virtual 28 |
 | wipeout.over_599 / no_support_time_548 / profile_148 / below_surface_82 / hips_right_angle_496 / hips_up_angle_500 | REF | Wipeout300 Fill 82D3EEE8 of the completed tick in WipeoutGround (`wipeout_owner.hpp` fill: recovery over / no-support time / control profile / below-surface flag / hips angles against the contact normal), else the reset values (false / 0); `--host-wipeout`: reset values (HOST) | Wipeout300 Fill, state flag 82 |
 | wipeout.collision_time_144 | REF | Wipeout300 Fill: the predicted collision time of the wipeout prediction (trajectory world query), else FLT_MAX (82DE3F38 reset); `--host-wipeout`: FLT_MAX (HOST) | Wipeout300 Fill |
@@ -768,7 +868,8 @@ family reads its publication and throws on an absent producer.
 | landing.height | REF | dot(COM - deck position, reckoning up) | PhysOutAnimation 72 (82DB7A38) |
 | landing.spin / kind | REF | `CalcLandingQuality` 82DE61D0, reset every tick; inputs overall normal (stand-in) and the air reckoning spin speed (Reckoning1572; Ground Enter clears it first) | conditioner 92/96 |
 | landing.last_good_landing_velocity | REF | MotionHost riding state | Specific MG +3156 |
-| prelanding.air_444 / offboard_316 / offboard_319 / offboard_time_32 | HOST | false / 0 | Air 444 (air state owner), OffBoard 316/319/32 (biped owner) |
+| prelanding.air_444 | HOST | false | Air 444 (air state owner) |
+| prelanding.offboard_316 / offboard_319 / offboard_time_32 | REF | OffBoard 316 / 319 (LandingDeck Fill in BipedAir: the reset, 501 is not run) / 32 (BipedGround Fill) (`--host-offboard`: the HOST reset) | OffBoard 316/319/32 |
 | prelanding.air_normal_144_y / air_normal_36 | REF | Air 144 / Air 32 landing normal Y of the completed tick: PhysicsAir Fill 82D34E90 (144 = its landing normal), KnownAir Fill 82D36880 (32 = 144 = the selection's landing normal), else the ProcessOutput reset (world up / 0); `--host-air-owner`: overall contact normal Y (HOST) | PhysicsAir / KnownAir Fill (`air_trajectory.hpp`) |
 | prelanding.animation_16_x | REF | previous lateral tilt | AnimationFeedback 82DEFB6C |
 | prelanding.com_velocity_y | REF | Reckoning16.Y | Skeleton+16176 |
@@ -776,23 +877,23 @@ family reads its publication and throws on an absent producer.
 | prelanding.animation_height_72 | REF | as landing.height | PhysOutAnimation 72 |
 | air_leg.com_velocity / com_position / system_up / animation_height | REF | Reckoning16 / Reckoning64 / reckoning up / as landing.height | Skeleton+16176/16144, Reckoning1152 |
 | air_leg.right_toe / left_toe | REF | Skeleton Fill 82BE1D98: physical toe parts 19 / 15 through the adjacent inverse part frames 20 / 16 (`foot_ik.hpp` physical_toe_positions); `--host-foot-ik`: record parts 20 / 16 translations (HOST) | foot IK owner |
-| air_leg.offboard_316 | HOST | false | OffBoard 316 (biped owner) |
+| air_leg.offboard_316 | REF | OffBoard 316 (the reset, 501 is not run) (`--host-offboard`: the HOST reset) | OffBoard 316 |
 | air_leg.remaining_air_time | REF | Air 184 as above (`--host-air-owner`: ballistic, HOST) | Air 184 |
-| action.physical_conditions.requests_dismount | HOST | false | state flag 77 (player state owner) |
+| action.physical_conditions.requests_dismount | REF | state flag 77: only the teleport's next state 500 (Processed2496) requests it; the viewer's teleport is on the board (false) (`--host-offboard`: the HOST reset) | State77 |
 | action.physical_conditions.state, gameplay.state | REF | the selected state of the completed tick: CalcSuggestedState 82D8ADE8 + SetPhysicsState 82DB8540 (`state_selector.hpp`, main.cpp `game_owner_tick`): 100 / 103 / 200 / 201; `--host-air-owner`: 100 ground/takeoff, 200 air (HOST) | PhysOut State16 |
 | gameplay.wants_runout / physics_wiping / wants_wipeout | REF | IsRunout 82DB9188 (State78) / Processed2468 bit 18 (State59, the graph's Wipeout attribute) / IsWipeout 82DB9100 (State65) after the completed tick's checks (`wipeout.hpp`); State63 (LandingOnDeck) is HOST false; `--host-wipeout`: false (HOST) | state flags 78/59/63/65 |
 | gameplay.body_flipping | REF | air reckoning flip_active (`air_reckoning.hpp`), started by BeginBodyFlip 82D8EAB0 from KnownAir's CalculateBodyFlipSpeed 82D35F40 (`known_air.hpp`) | Air 441 (82DB70D0) |
 | gameplay.bumped | REF | IsBumped 82BA7310 on the conditioned deck acceleration | anim_motion/bumps |
-| gameplay.grabbing_object / retrieving_board / dropping_board / in_biped_air / hippy_hurdling | HOST | false | OffBoard 304/323/322/328/317 (biped / possession owners) |
+| gameplay.grabbing_object / retrieving_board / dropping_board / in_biped_air / hippy_hurdling | REF | OffBoard 304 / 328 (BipedGround Fill), 323 / 322 (SkateboardController Fill), 317 (LandingOnDeck Fill: the reset) (`--host-offboard`: the HOST reset) | OffBoard 304/323/322/328/317 |
 | gameplay.handplant_flags / handplant_time | HOST | 0 | Air 324 / 320 (hand-plant owner) |
 | gameplay.handplant_thresholds | REF | anim_handplant/default (db.big) | HandPlantManager settings |
 | gameplay.footplant_active / duration / contact_time | HOST | false / 0 / 0 | Air 448 / 212 / 208 (foot-plant owner) |
 | gameplay.time_to_skitch | REF | -1 | ground update writes -1 without a skitch target |
 | gameplay.skitch_transition_time | REF | anim_skitching LongSkitchIntoReachTime | AnimationProfile |
 | gameplay.time_to_land / time_to_land_valid | REF | Air 184 / Air 437 as above (`--host-air-owner`: ballistic, HOST) | Air 184 / KnownAir 437 |
-| gameplay.offboard_* (time_to_land, air_scalar_92, air_translation, landing_normal, committed_to_motion, obstacle_distance, edge_distance, trajectory_time, trajectory_valid) | HOST | 0 / false | OffBoard 32/92/96/192/329/112/116/120/331 (biped owner) |
+| gameplay.offboard_* (time_to_land, air_scalar_92, air_translation, landing_normal, committed_to_motion, obstacle_distance, edge_distance, trajectory_time, trajectory_valid) | REF | OffBoard 32 / 329 / 112 / 116 (BipedGround Fill); 92 / 96 / 192 / 120 / 331 (BipedAir Fill: the reset, 501 is not run) (`--host-offboard`: the HOST reset) | OffBoard 32/92/96/192/329/112/116/120/331 |
 | gameplay.reached_apex | REF | Reckoning16.Y < 0 | 82BA5C78 |
-| gameplay.can_land_on_board / landing_turning | HOST | false | OffBoard 316/318 (biped owner) |
+| gameplay.can_land_on_board / landing_turning | REF | OffBoard 316 / 318 (LandingDeck Fill: the reset, 501 / 503 are not run) (`--host-offboard`: the HOST reset) | OffBoard 316/318 |
 | gameplay.grind_contact | REF | Grinds 318 (tipslide / 5-0 / backslash front end, Fill) or 322 (no producer, reset 0) | Grinds 318/322 |
 | gameplay.wheel_contact / trucks_or_deck_contact | REF | lab wheel / truck-deck part contacts | Collision 3296..3299 / 3472/3475 |
 | gameplay.tricks_blocked_on_stairs / moving_object | REF | false / state == 502 | constants of the reference |
@@ -800,8 +901,8 @@ family reads its publication and throws on an absent producer.
 | native.centre_of_mass_velocity / system_up | REF | Reckoning16 / reckoning up | Skeleton board frames, Reckoning1152 |
 | native.board_reckoning(_z) | REF | reckoning ground frame | Reckoning752 (82DB70A0) |
 | bump_acceleration | REF | 82DF0508 on the deck acceleration | PhysOutAnimation 112 |
-| gesture.ground321 | HOST | false | Processed2480 bit 12 (producer not identified) |
-| gesture.state_offboard75 / selections / suppress_up / force_brake_bypass | REF | false / [0,1,2,3] / false / false | category 500; AnimationProfile |
+| gesture.ground321 | REF | Processed2480 bit 12 of the preceding ProcessInput = the HippyJumping attribute (extended_attributes.rs); `--host-offboard`: false (HOST) | 82DB74D8 |
+| gesture.state_offboard75 / selections / suppress_up / force_brake_bypass | REF | category == 500 / [0,1,2,3] / false / false | category 500; AnimationProfile |
 | shove.interaction_trigger | HOST | false | interaction probe (Processed 1792 owner) |
 | shove.direction / in_biped_category / board_on_ground / animation_height | REF | 0 / false / false / as landing.height | 82DB7E38, State75, OffBoard 311 |
 | grind.grinding / grind_name / crouch | REF | FilteredState 82DE5BA0 grind: category 3 in 400..405 with the cached GrindState (Grinds 156 chromosome name, 132 crouch); reset false / "" / 0 otherwise | FilteredState grind |
@@ -834,10 +935,10 @@ family reads its publication and throws on an absent producer.
 | physical_stance | REF | previous packet (regular_stance, riding_switch) | AnimOut 10374/10371 |
 | foot_frame.left_foot / right_foot | REF | physical record parts 15 / 19 | Skeleton record |
 | foot_frame.deck_position / deck_y / deck_z / skateboard_flipped | REF | deck body + basis, previous packet board_flipped | 82C02D0C, Processed2468 bit 20 |
-| board_present / physical_28_byte75 / time_since_teleport | REF | false / false / MG riding state | OffBoard 311, category 500 |
+| board_present / physical_28_byte75 / time_since_teleport | REF | OffBoard 311 / category == 500 / MG riding state | OffBoard 311, category 500 |
 | AG: grind + off-board discrete intents | REF | input module producers | 825999F0 |
 | AG: off-board analog effective skeleton Z | REF | previous tick's effective skeleton root Z (82BE3650) | Skeleton+0 |
-| AG: off-board analog biped correction | REF | none (biped contact inactive on board) | OffBoard 288/333 |
+| AG: off-board analog biped correction | REF | the Biped contact correction direction while active (OffBoard 288 iff 333) of the completed tick | OffBoard 288/333 |
 | AG: off-board discrete air reckoning byte | REF | false: the ProcessOutput reset (82DB6EE8 -> 82DE53F0) clears it every tick; KnownAir Fill 82D36880 sets it only under Processed2468 bit 3 (no producer in the viewer) and the Wipeout300 Fill (output.rs) does not write it | Air 452 |
 | listener context (magnitude threshold, bumper states, actor flags, push preferences, capabilities 0x1C0, difficulty easy 0, TU3 bail X) | REF | db.big / reference PlayerControls defaults | |
 | listener physical_state | REF | the selected state (as gameplay.state) | State16 |
@@ -856,22 +957,26 @@ last grounded deck height under the body gravity word, is published only with
 SpeedWobble 82C0DBE8 the ground steering now runs (completed tick).
 
 Totals over the 180 individually published fields (including `dt` and the four
-AG intent-merge inputs; grouped rows above): **138 REF**, **42 HOST**, **0
+AG intent-merge inputs; grouped rows above): **170 REF**, **10 HOST**, **0
 absent** (before the feedback ports: 70 / 110 / 0; before the skeleton root
 port: 99 / 81; before the air reckoning port: 103 / 77; before the state
 selection / KnownAir integration: 106 / 74; before the skeleton IK, ground
-riding and grind ports: 117 / 63; before the wipeout owner: 128 / 52;
-`--host-wipeout` gives back the wipeout's 10 rows, `--host-foot-ik` the IK's 3,
-`--host-air-owner` returns to 106 / 74). The skeleton root
+riding and grind ports: 117 / 63; before the wipeout owner: 128 / 52; before
+the off-board owner: 138 / 42; `--host-offboard` gives back its 32 rows,
+`--host-wipeout` the wipeout's 10, `--host-foot-ik` the IK's 3,
+`--host-air-owner` returns to 106 / 74). Twelve of the off-board REF fields are the
+ProcessOutput resets of BipedAir 501 / LandingOnDeck 503 Fills: the viewer
+does not run those states (see Off-board), so in every state it does run the
+reset is the game's value. The skeleton root
 (SkeletonRootFrames 82BE0318, `skeleton_root.hpp`) now also places the physical
 skater (every part at animation_to_world x part, ground and air) and gives the
 animated air board target (82BDDA5C) for the hook; the reckoning frame it reads
 follows the air reckoning in the air (see Air reckoning). The remaining HOST
-fields by missing owner: off-board / biped and board possession 28; player
-state flags 2 (State77 dismount, State87 retrieval); hand / foot plants 5;
-BoardGround wheel normal 2; unidentified producers 2 (Processed2480 bit 12,
-Processed2748); air state 1 (Air 444); skeleton drive frame 0 (runout) 1;
-interaction probe 1. (Air state and KnownAir 9 -> 1 and PhysicalPlayer state
+fields by missing owner: hand / foot plants 5; BoardGround wheel normal 2;
+unidentified producer 1 (Processed2748); air state 1 (Air 444); interaction
+probe 1. (Off-board / biped / board possession 28, the state flags 77 / 87, the
+runout drive frame 0 and Processed2480 bit 12 -> 0 with the off-board owner;
+air state and KnownAir 9 -> 1 and PhysicalPlayer state
 selection 3 -> 0 with the state selection; grinds 7 -> 0 with the grind owners,
 see Grinds; foot IK 3 -> 0 with the skeleton IK; wipeout state 10 -> 0 with
 the wipeout owner, see Wipeouts; the ground manual owner's Animation168 is REF

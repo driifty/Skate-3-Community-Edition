@@ -1,0 +1,10 @@
+# Deck viewer scripted input (HOST automation, see script_input.hpp). Run after
+# --advance-ticks 60. Get off (Y), throw the board with the right trigger
+# (OB_ThrowBoard: LetGo with the ThrownSkateboard* velocity and the eight torque
+# ticks), run after it (left stick), then Y: the mount retrieves the board from
+# where it rolled (DistanceForMountedReturn clamp) and gets back on.
+0    hold Y 6
+100  trigger RT 255 10
+160  left 0 1 60
+260  hold Y 6
+420  end

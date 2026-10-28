@@ -35,6 +35,14 @@ public:
     // FrictionRagdollHead, selector mode 8 constructor material 3076); nullopt = the
     // normal FrictionNormal / RestitutionNormal (SetUpNormal 82BE7280).
     std::array<std::optional<ContactMaterialWords>,26> material_override{};
+    // ==== offboard: the driven selector's Biped policy (collision_mode.rs select_biped, request 4 ->
+    // mode 3, 82D914B0 / 82BE5248): per-part Volume92 enable bits while that policy owns them (nullopt:
+    // the normal policy, parts 1..23) and the per-part Part92 groups the board / skater pair walker
+    // 8277A6C0 culls with (0: the assembly group, as set_group writes every part in the other modes).
+    std::optional<std::array<bool,26>> part_enabled;
+    std::array<std::uint32_t,26> part_group{};
+    std::uint32_t pair_group(unsigned part)const{return part_group.at(part)!=0?part_group[part]:assembly_group;}
+    // ==== end offboard ====
     ContactMaterialWords material(unsigned part)const;
     // HOST diagnostic carrier for a static rig. Does not implement animation/IK.
     // Caller supplies all four world targets, including physical COM capsules.
