@@ -10,8 +10,12 @@
 #include "retail_world.hpp"
 #include "skate3/assets/game_data.hpp"
 #include "win32_window.hpp"
+#include <chrono>
+#include <cstdio>
 #include <windows.h>
 #include <algorithm>
+#include <future>
+#include <thread>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -68,7 +72,7 @@ struct DebugViewer::Impl {
     DebugViewerOptions options;
     std::unique_ptr<CollisionWorld> world;
     Bounds bounds;
-    std::unique_ptr<Win32Window> window;
+    std::shared_ptr<Win32Window> window;
     std::unique_ptr<VulkanRenderer> renderer;
     FreeFlyCamera camera;
     FreeFlyCamera gameplay_camera;
@@ -173,19 +177,31 @@ struct DebugViewer::Impl {
         return nullptr;
     }
 
+    // Runs a pure-CPU load step. With a loading_tick the step runs on a worker thread while this thread keeps the host's loading screen alive.
+    template <class F> auto offload(F&& work) -> decltype(work()) {
+        if (!options.loading_tick) return work();
+        auto result = std::async(std::launch::async, std::forward<F>(work));
+        while (result.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready) options.loading_tick();
+        return result.get();
+    }
+
     void load() {
         const auto start = std::chrono::steady_clock::now();
         DecodeOptions decode;
         decode.include_surfaceless_meshes = options.include_surfaceless;
         std::optional<assets::SkateMap> skate;
         CollisionAsset asset;
-        if (options.map.extension() == ".skate") {
-            skate = assets::load_skate_map(options.map);
+        if (options.placeholder_world) {
+            asset.name = "loading";
+            Triangle floor; floor.points = {Vec3{-1.f, 0.f, -1.f}, Vec3{1.f, 0.f, -1.f}, Vec3{0.f, 0.f, 1.f}};
+            asset.triangles.push_back(floor);
+        } else if (options.map.extension() == ".skate") {
+            skate = offload([&] { return assets::load_skate_map(options.map); });
             const auto rwcm = std::find_if(skate->extensions.begin(), skate->extensions.end(), [](const auto& e) {
                 return std::string_view(e.tag.data(), 4) == "RWCM" && e.schema == 1;
             });
             if (rwcm == skate->extensions.end()) throw std::runtime_error("package has no RWCM collision archive");
-            asset = decode_rwcmset(rwcm->payload, decode);
+            asset = offload([&] { return decode_rwcmset(rwcm->payload, decode); });
             asset.name = skate->name;
             asset.spawn = {skate->spawn[0], skate->spawn[1], skate->spawn[2]};
             asset.heading = skate->heading;
@@ -193,7 +209,7 @@ struct DebugViewer::Impl {
                       << " textures=" << skate->textures.size() << " triangles=" << skate->geometry.indices.size() / 3
                       << " [CONVERTED INTERMEDIATE - not the parity asset path]\n";
         } else {
-            asset = load_collision_asset(options.map, decode);
+            asset = offload([&] { return load_collision_asset(options.map, decode); });
         }
         std::optional<assets::SkaterModel> skater;
         if (options.articulated_board_model) {
@@ -258,9 +274,22 @@ struct DebugViewer::Impl {
                 return material.name.starts_with("Retail_Skate");
             });
         }
-        world = std::make_unique<CollisionWorld>(std::move(asset));
+        world = offload([&] { return std::make_unique<CollisionWorld>(std::move(asset)); });
         const CollisionAsset& a = world->asset();
-        const CollisionMeshData mesh = build_collision_mesh(a.triangles);
+        const CollisionMeshData mesh = offload([&] { return build_collision_mesh(a.triangles); });
+        if(!options.game_big_dir && std::filesystem::is_regular_file("private/game-data/big/db.big"))options.game_big_dir="private/game-data/big";
+        if(!options.game_big_dir && std::filesystem::is_regular_file("../skate 3 data/game/data/big/db.big")) options.game_big_dir="../skate 3 data/game/data/big";
+        #if SKATE3_HAS_NATIVE_WORLD
+        if(skate && options.game_big_dir && options.native_world){
+            try{world_lighting=offload([&]{return load_retail_world_materials(*skate,*options.game_big_dir,options.shadow_location);});}
+            catch(const std::exception& e){std::cout<<"NATIVE_WORLD unavailable: "<<e.what()<<'\n';}
+        }
+        #endif
+        // Visual map data is pure CPU too; build it before the renderer exists so the loading screen keeps animating through it.
+        std::optional<VisualMapData> prepared_visual;
+        assets::SkateMap empty_visual_map;
+        if (skate || skater) prepared_visual = offload([&] { return build_visual_map(skate ? *skate : empty_visual_map, skater ? &*skater : nullptr); });
+        if (options.before_renderer) if (auto handed = options.before_renderer()) options.reuse_window = std::move(handed);
         bounds = mesh.bounds;
         std::cout << "VIEWER [DIAGNOSTIC] map=" << a.name << " triangles=" << a.triangles.size()
                   << " meshes=" << a.mesh_names.size() << " decoded_fnv64=" << std::hex << collision_fingerprint(a.triangles)
@@ -272,14 +301,13 @@ struct DebugViewer::Impl {
         append_spawn_marker(lines, a.spawn, a.heading, 2.5f);
         append_bounds(lines, mesh.bounds);
 
-        window = std::make_unique<Win32Window>(widen(options.title), options.width, options.height);
+        if (options.reuse_window) { window = std::static_pointer_cast<Win32Window>(options.reuse_window); window->set_title(widen(options.title)); }
+        else window = std::make_shared<Win32Window>(widen(options.title), options.width, options.height);
         renderer = std::make_unique<VulkanRenderer>(window->native(), window->width(), window->height(),
                                                     VulkanRenderer::Options{options.validation, options.vsync, options.resolution,
                                                                             options.msaa_samples});
         renderer->upload_collision(mesh.vertices);
         renderer->upload_lines(lines);
-        if(!options.game_big_dir && std::filesystem::is_regular_file("private/game-data/big/db.big"))options.game_big_dir="private/game-data/big";
-        if(!options.game_big_dir && std::filesystem::is_regular_file("../skate 3 data/game/data/big/db.big")) options.game_big_dir="../skate 3 data/game/data/big";
         if (options.game_big_dir) {
             try {
                 retail_shadows = load_retail_shadow_data(*options.game_big_dir, options.shadow_location);
@@ -297,19 +325,13 @@ struct DebugViewer::Impl {
         } else {
             std::cout << "RETAIL_SHADOWS off: no game data folder (db.big, miscboot.big)\n";
         }
-        #if SKATE3_HAS_NATIVE_WORLD
-        if(skate && options.game_big_dir && options.native_world){
-            try{world_lighting=load_retail_world_materials(*skate,*options.game_big_dir,options.shadow_location);}
-            catch(const std::exception& e){std::cout<<"NATIVE_WORLD unavailable: "<<e.what()<<'\n';}
-        }
-        #endif
         if (skate || skater) {
             // A retail board can also be inspected over the collision-only map.
             assets::SkateMap empty_map;
             const auto& visual = skate ? *skate : empty_map;
             std::vector<assets::SkateTexture> textures = visual.textures;
             if (skater) textures.insert(textures.end(), skater->textures.begin(), skater->textures.end());
-            auto visual_data=build_visual_map(visual,skater?&*skater:nullptr);
+            auto visual_data=std::move(*prepared_visual);
             if(!options.reference_foliage)for(std::size_t i=0;i<visual.materials.size();++i)
                 if(visual_data.materials[i+1].family==9||visual_data.materials[i+1].family==10||(visual.materials[i].retail&&visual.materials[i].retail->shader=="environmentsimple.alphatest"))
                     visual_data.materials[i+1].alpha_cutoff=visual.materials[i].alpha_cutoff;
@@ -707,6 +729,7 @@ DebugViewer::~DebugViewer() {
     if (impl_ && impl_->renderer) impl_->finish();
 }
 bool DebugViewer::frame() { return impl_->frame(); }
+std::shared_ptr<void> DebugViewer::share_window() const { return impl_->window; }
 DebugDraw& DebugViewer::draw() { return impl_->debug; }
 
 bool DebugViewer::publish(const TransformSnapshot& s) {

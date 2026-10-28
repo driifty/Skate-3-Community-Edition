@@ -6,6 +6,8 @@ add_library(skate3_assets STATIC
   src/apt_script.cpp
   src/crossbar_menu.cpp
   src/challenge_map.cpp
+  src/mission_entry.cpp
+  src/loading_screen.cpp
   src/rx2_ui_textures.cpp
   src/zlib_inflate.cpp
   src/skate_map.cpp

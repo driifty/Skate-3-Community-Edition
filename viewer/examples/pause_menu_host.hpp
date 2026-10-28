@@ -7,12 +7,16 @@
 #include "skate3/assets/apt_renderer.hpp"
 #include "skate3/assets/crossbar_menu.hpp"
 #include "skate3/assets/challenge_map.hpp"
+#include "skate3/assets/mission_entry.hpp"
+#include "skate3/assets/loading_screen.hpp"
 #include "skate3/assets/rx2_ui_textures.hpp"
 #include "skate3/assets/rx2_world.hpp"
 #include <windows.h>
 #include <Xinput.h>
 #include <algorithm>
 #include <array>
+#include <chrono>
+#include <thread>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -48,6 +52,7 @@ struct PauseMenuOptions {
     std::filesystem::path exe_image;                // TU3 memory image for the crossbar tables
     std::string crossbar_mode="Career";
     assets::CrossbarProgression career_progress;
+    bool mission_entries=false;
 };
 
 class PauseMenuHost {
@@ -67,7 +72,13 @@ public:
 
     void upload(DebugViewer& viewer) const { viewer.upload_ui_textures(pause_textures); }
     void toggle() { pause_fe->toggle(); }
+    void input(assets::FeInput key){pause_fe->input(key); }
+    assets::MissionEntryModel& mission_entry_model(){return entry_model;}
+    assets::MissionEntryScreen* mission_entry_screen(){return entry_screen.get();}
+    const assets::MissionEntryScreen* mission_entry_screen()const{return entry_screen.get();}
     bool active() const { return pause_fe->active(); }
+    assets::ChallengeMapModel& mission_map_model(){return challenge_map_model;}
+    assets::ChallengeMapScreen* mission_map_screen(){return challenge_map.get();}
     bool in_challenge_map() const { return pause_fe->in_challenge_map(); }
 
     // One frame: Start opens/leaves the pause menu; A, B, Y, X, the shoulders and the D-pad
@@ -75,7 +86,7 @@ public:
     void frame(DebugViewer& viewer, WORD buttons, double dt) {
         using assets::FeInput;
         const auto pressed=[&](WORD b){return (buttons&b)!=0&&(previous_buttons&b)==0;};
-        if (pressed(XINPUT_GAMEPAD_START)) pause_fe->toggle();
+        if (pressed(XINPUT_GAMEPAD_START)&&entry_model.view!=assets::MissionEntryModel::View::confirmation) pause_fe->toggle();
         if (pause_fe->active()) {
             if (pressed(XINPUT_GAMEPAD_A)) pause_fe->input(FeInput::select);
             if (pressed(XINPUT_GAMEPAD_B)) pause_fe->input(FeInput::back);
@@ -91,7 +102,9 @@ public:
         previous_buttons=buttons;
         pause_fe->update(dt);
         pause_vertices.clear(); pause_batches.clear();
+        if(entry_screen){entry_screen->update(dt);if(!pause_fe->active())entry_screen->render(pause_vertices,pause_batches);}
         pause_fe->render(pause_vertices,pause_batches);
+        if(loading_outro&&loading_screen){loading_screen->update(dt);loading_screen->render(pause_vertices,pause_batches);if(loading_screen->outro_complete())loading_outro=false;}
         viewer.set_ui_frame(pause_vertices,pause_batches);
         const auto& fe_blur=pause_fe->blur();
         render::ScreenBlur screen_blur;
@@ -108,6 +121,44 @@ public:
             if (map_events.size() < logged_map_events) logged_map_events = 0;
             for(;logged_map_events<map_events.size();++logged_map_events) std::cout << "FE map " << map_events[logged_map_events] << "\n";
         }
+    }
+    // ---- Original loading screen (screens/main/tiploader + the autosave wheel) ----
+    bool has_loading_screen() const { return static_cast<bool>(loading_screen); }
+    void begin_loading() { if(loading_screen) { loading_screen->restart(); loading_clock = std::chrono::steady_clock::now(); } }
+    // One animated loading frame on `viewer` (a placeholder viewer that owns the window). Returns false once the window was closed.
+    bool tick_loading(DebugViewer& viewer) {
+        if(!loading_screen) return true;
+        const auto now=std::chrono::steady_clock::now();
+        const double dt=(std::min)(0.1,std::chrono::duration<double>(now-loading_clock).count());
+        loading_clock=now;
+        loading_screen->update(dt);
+        pause_vertices.clear(); pause_batches.clear();
+        loading_screen->render(pause_vertices,pause_batches);
+        viewer.set_ui_frame(pause_vertices,pause_batches);
+        viewer.set_screen_blur(render::ScreenBlur{});
+        const bool open=viewer.frame();
+        std::this_thread::sleep_for(std::chrono::milliseconds(3));
+        return open;
+    }
+    // Fade the loading screen out over the world that just finished loading (its own outro timeline).
+    void begin_loading_outro() { if(loading_screen) { loading_screen->restart(); loading_screen->settle(); loading_screen->begin_outro(); loading_outro=true; } }
+    // Legacy blocking presentation (kept for reference): plays the intro for at least `minimum_frames` presented frames.
+    bool show_loading(DebugViewer& viewer, unsigned minimum_frames = 72) {
+        if(!loading_screen) return true;
+        loading_screen->restart();
+        render::ScreenBlur no_blur;
+        for(unsigned n=0;n<300&&(n<minimum_frames||!loading_screen->intro_complete());++n) {
+            loading_screen->update(1.0/60.0);
+            pause_vertices.clear(); pause_batches.clear();
+            loading_screen->render(pause_vertices,pause_batches);
+            viewer.set_ui_frame(pause_vertices,pause_batches);
+            viewer.set_screen_blur(no_blur);
+            if(!viewer.frame()) return false;
+        }
+        std::cout << "LOADING screen shown (original tiploader movie)\n";
+        for(const auto& m:loading_screen->missing())std::cout<<"LOADING unhandled host call "<<m<<"\n";
+        for(const auto& w:loading_screen->warnings())std::cout<<"LOADING warning "<<w<<"\n";
+        return true;
     }
     const char* status() const {
         return pause_fe->active()?(pause_fe->in_challenge_map()?"PAUSED | Challenge Map | B back, Y legend":"PAUSED | Start resumes"):"";
@@ -233,11 +284,24 @@ private:
                 [this](std::string_view path)->const assets::AptTextureBinding* {
                     const auto it=fe_images.find(path); return it==fe_images.end()?nullptr:&it->second; });
         }
+        if(o.mission_entries){
+            const auto overlay=load_movie("source/screens/hud2/actionoverlay2");
+            const auto poster=load_movie("source/screens/challenge/challenge_signup");
+            entry_screen=std::make_unique<assets::MissionEntryScreen>(overlay,poster,entry_model,[this](std::string_view name)->const assets::AptTextureBinding*{const auto i=fe_images.find(name);return i==fe_images.end()?nullptr:&i->second;});
+        }
+        if(const auto loading_context=load_movie("source/screens/main/tiploader")){loading_screen=std::make_unique<assets::LoadingScreen>(loading_context,load_movie("source/controls/autosave"));
+            // HOST placeholder: the retail screen shows five lifetime stats of the player's profile (names/format from a retail capture); there is no profile here, so a new career's zeros are shown.
+            loading_screen->set_stats({{"Groin Hits","0"},{"Total Invert Time","00:00.00 s"},{"Distance Travelled","0.0 ft"},{"Total Bail Distance","0.0 ft"},{"Total Spread Eagle Time","00:00.00 s"}});
+            loading_screen->restart();}
         pause_fe=std::make_unique<assets::PauseFrontEnd>(*crossbar,challenge_map.get());
+        std::cout << "FrontEnd screen registry: " << crossbar_tables->screen_templates.size() << " templates";
+        for(const auto& screen : crossbar_tables->screen_templates) if(screen.name=="TeamManagement"||screen.name=="OfflineProfile"||screen.name=="FreeSkateOption"||screen.name=="PartyPlay") std::cout << " [" << screen.name << "=" << screen.movie << "]";
+        std::cout << std::endl;
         std::cout << "Crossbar: mode " << crossbar_model->mode().key << " (" << crossbar_tables->items.size() << " items) movies="
                   << movie_cache.size() << " textures=" << pause_textures.size() << (challenge_map?" challenge map ready":"") << "\n";
     }
 
+    assets::MissionEntryModel entry_model;
     std::unique_ptr<assets::AptLocalization> pause_localization;
     std::vector<assets::SkateTexture> pause_textures;
     std::map<std::string,assets::AptFontBinding> pause_fonts;
@@ -250,6 +314,10 @@ private:
     std::map<std::string,assets::AptTextureBinding,std::less<>> fe_images; // fe\source\images\... -> UI texture slot
     std::unique_ptr<assets::ChallengeMapScreen> challenge_map;
     std::unique_ptr<assets::PauseFrontEnd> pause_fe;
+    std::unique_ptr<assets::MissionEntryScreen> entry_screen;
+    std::unique_ptr<assets::LoadingScreen> loading_screen;
+    std::chrono::steady_clock::time_point loading_clock=std::chrono::steady_clock::now();
+    bool loading_outro=false;
     WORD previous_buttons=0;
     std::size_t logged_events=0, logged_map_events=0, logged_fe_events=0;
 };

@@ -4,6 +4,7 @@
 #include "skate3/assets/apt_localization.hpp"
 #include "skate3/render/ui.hpp"
 #include <array>
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -165,6 +166,10 @@ public:
     bool auto_size_left() const { return auto_size_left_; }
     float text_width() const; // laid-out width of the current text, without gutters
     float text_height() const; // TextField.textHeight
+    std::vector<std::u16string> text_lines() const; // shared measured/rendered wrapping
+    unsigned text_max_scroll() const;
+    unsigned text_scroll() const { return (std::min)(text_scroll_,text_max_scroll()); }
+    void set_text_scroll(unsigned value) { text_scroll_=(std::max)(1u,(std::min)(value,text_max_scroll())); }
     // TextField.setTextFormat: font family, size (pixels) and colour overrides.
     void set_text_format(std::optional<std::string> family, std::optional<float> size, std::optional<std::uint32_t> rgb);
     void set_name(std::string name) { name_ = std::move(name); }
@@ -201,6 +206,8 @@ private:
     bool playing_ = true;
     std::map<std::int32_t, std::unique_ptr<AptInstance>> children_;
     std::u16string text_;
+    bool literal_blank_line_ = false;
+    unsigned text_scroll_ = 1;
     std::optional<std::uint32_t> text_colour_;
     std::optional<std::string> font_family_;
     std::optional<float> font_size_;

@@ -36,7 +36,17 @@ try{
     if(-not $ShaderBundle){
         if(-not $Translator){
             $bootstrap=Join-Path $projectRoot 'build-shader-tools'
-            Run $cmakeExe @('-S',$projectRoot,'-B',$bootstrap,'-G','Visual Studio 17 2022','-A','x64',
+            # Match the newest installed Visual Studio (2022 = 17, 2026 = 18), or the existing bootstrap cache.
+            $generator='Visual Studio 17 2022'
+            $cache=Join-Path $bootstrap 'CMakeCache.txt'
+            $cached=if(Test-Path -LiteralPath $cache){Select-String -LiteralPath $cache -Pattern '^CMAKE_GENERATOR:INTERNAL=(.+)$' | Select-Object -First 1}
+            if($cached){$generator=$cached.Matches[0].Groups[1].Value.Trim()}
+            else{
+                $vswhere=Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+                $vsVersion=if(Test-Path -LiteralPath $vswhere){& $vswhere -latest -products * -property installationVersion | Select-Object -First 1}
+                if($vsVersion -match '^18\.'){$generator='Visual Studio 18 2026'}
+            }
+            Run $cmakeExe @('-S',$projectRoot,'-B',$bootstrap,'-G',$generator,'-A','x64',
                 '-DSKATE3_BUILD_VIEWER=ON','-DSKATE3_BUILD_DECK_VIEWER=OFF','-DSKATE3_BUILD_FEATURE_VIEWER=OFF')
             Run $cmakeExe @('--build',$bootstrap,'--config','Release','--target','skate3_xenos_translate','--parallel','4')
             $Translator=Join-Path $bootstrap 'viewer/renderer/Release/skate3_xenos_translate.exe'

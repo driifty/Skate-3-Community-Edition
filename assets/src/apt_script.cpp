@@ -455,7 +455,8 @@ AptValue AptScript::clip_property(AptInstance& i, const std::string& name, bool&
             if (name == "textWidth") return AptValue::of(static_cast<double>(i.text_width()));
             if (name == "textHeight") return AptValue::of(static_cast<double>(i.text_height()));
             if (name == "autoSize") return AptValue::of(i.auto_size_left() ? std::string("left") : std::string("none"));
-            if (name == "maxscroll" || name == "scroll") return AptValue::of(1.0);
+            if (name == "maxscroll") return AptValue::of(static_cast<double>(i.text_max_scroll()));
+            if (name == "scroll") return AptValue::of(static_cast<double>(i.text_scroll()));
         }
         found = false;
         return {};
@@ -495,6 +496,7 @@ bool AptScript::set_clip_property(AptInstance& i, const std::string& name, const
             return true;
         }
         if (name == "textColor") { i.set_text_colour(static_cast<std::uint32_t>(value.to_number())); return true; }
+        if (name == "scroll") { const auto n=value.to_number();if(std::isfinite(n))i.set_text_scroll(static_cast<unsigned>(std::clamp(n,1.0,static_cast<double>(i.text_max_scroll()))));return true; }
         if (name == "autoSize") {
             const bool left = value.kind == AptValue::Kind::boolean ? value.boolean : value.to_string() == "left";
             i.set_auto_size_left(left);
@@ -584,7 +586,9 @@ AptValue AptScript::member_of(const AptValue& object, const std::string& name, s
     if (auto it = o->props.find(name); it != o->props.end()) { if (home) *home = o; return it->second; }
     if (name == "__proto__") return AptValue::of(o->proto);
     if (o->clip) if (auto* child = o->clip->child(name)) return AptValue::of(object_for(*child));
-    for (auto p = o->proto; p; p = p->proto)
+    // Arrays created by native Array(), host providers and slice/splice also
+    // need the current player's Array.prototype methods (not only InitArray).
+    for (auto p = o->proto ? o->proto : (o->is_array ? array_proto_ : nullptr); p; p = p->proto)
         if (auto it = p->props.find(name); it != p->props.end()) { if (home) *home = p; return it->second; }
     if (o == global_ && host_) return host_->global(name);
     return {};

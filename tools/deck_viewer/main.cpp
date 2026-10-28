@@ -24,16 +24,25 @@
 #include "physical_player.hpp"
 #include "known_air.hpp"
 #include "../../viewer/examples/pause_menu_host.hpp"
+#if defined(SKATE3_HAS_MISSIONS)
+#include "../../viewer/examples/mission_host.hpp"
+#endif
+#include "skate3/gesture.hpp"
 #include "skate3/ollie_graph.hpp"
 #include "skate3/animation_pose.hpp"
 #include "skate3/camera_rig.hpp"
 #include "skate3/camera_sweep.hpp"
 #include <optional>
+#include <utility>
 #include <fstream>
 #include <sstream>
 #include <algorithm>
 #include <bit>
 #include <chrono>
+#include <future>
+#include <thread>
+#include <chrono>
+#include <cstdio>
 #include <cstdio>
 #include <exception>
 #include <iostream>
@@ -133,7 +142,8 @@ void target_static_skater(DeckLab& lab) {
 #endif
 } // namespace
 
-int main(int argc, char** argv) {
+struct MapTravelRequest { std::string id,district; std::filesystem::path map; bool signup=false; };
+int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,const std::optional<MapTravelRequest>& arrival,std::shared_ptr<void>& carried_window,std::unique_ptr<viewer::host::PauseMenuHost>& carried_loader) {
     try {
         if (argc < 3) {
             std::cerr << "Usage: skate3_deck_viewer PROFILE.s3deck MAP(.skate|.s3collision) [--physical-skater] [--no-vsync] [--msaa 1|2|4|8] [--no-aa] [--no-menu] [--menu-open 0|1] [--frames N] [--screenshot PNG]\n"
@@ -144,6 +154,10 @@ int main(int argc, char** argv) {
         viewer::DebugViewerOptions options;
         options.msaa_samples = 4; // light scene anti-aliasing; --no-aa or --msaa 1 turns it off
         options.map = argv[2];
+        // Sun, fog, colour grade and lighting come from the district's render_locations collection (university, downtown, industrial, skateschool);
+        // an explicit --render-location below still wins. Unknown names keep the University defaults.
+        { std::string district=options.map.stem().string();for(auto& c:district)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+          if(district=="university"||district=="downtown"||district=="industrial"||district=="skateschool")options.shadow_location=district; }
         options.board_body_id=profile.board?7u:1u;
         // This host publishes board parts only. Body2 is a wheel, not a
         // skater; bind Low follow to the deck's +Z riding direction.
@@ -173,6 +187,7 @@ int main(int argc, char** argv) {
         std::optional<std::filesystem::path> script_path;std::optional<std::uint64_t> script_ticks;
         std::filesystem::path camera_profile_path="private/camera.s3cam";bool retail_camera=true,camera_goofy=false,camera_shake=true;std::uint64_t camera_trace_every=0;
         bool menu_enabled=true,open_menu=false;viewer::host::PauseMenuOptions menu_options;
+        std::string mission_inspect,mission_entry_inputs;std::filesystem::path mission_bundle="private/missions/University.s3mission";
         for (int i = 3; i < argc; ++i) {
             const std::string arg = argv[i];
             // Rendering only: physics stays on the profile's fixed timestep (accumulator below).
@@ -219,6 +234,9 @@ int main(int argc, char** argv) {
             else if(arg=="--script-input") script_path=argv[++i];
             else if(arg=="--script-ticks") script_ticks=std::stoull(argv[++i]);
             else if(arg=="--camera-profile") camera_profile_path=argv[++i];
+            else if(arg=="--mission-inspect") mission_inspect=argv[++i];
+            else if(arg=="--mission-bundle") mission_bundle=argv[++i];
+            else if(arg=="--mission-entry-input") mission_entry_inputs=argv[++i];
             else if(arg=="--camera-trace") camera_trace_every=std::stoull(argv[++i]);
             else if(arg=="--menu-open") open_menu=std::string(argv[++i])!="0";
             else if(arg=="--exe-image") menu_options.exe_image=argv[++i];
@@ -290,22 +308,78 @@ int main(int argc, char** argv) {
         // HOST: retail pause frontend. Start opens it; while it is open the fixed-step
         // physics simply is not advanced (same as the Space pause), nothing is changed.
         std::unique_ptr<viewer::host::PauseMenuHost> menu;
-        if(menu_enabled) {
-            try { menu=viewer::host::PauseMenuHost::load(menu_options); }
-            catch(const std::exception& e) { std::cerr<<"Pause menu unavailable: "<<e.what()<<'\n'; }
+        bool mission_entries_enabled=!mission_inspect.empty();
+#if defined(SKATE3_HAS_MISSIONS)
+        mission_entries_enabled=mission_entries_enabled||std::filesystem::exists(viewer::host::resolve_demo_asset(mission_bundle));
+#endif
+        menu_options.mission_entries=mission_entries_enabled;
+        // Loading presentation. A placeholder viewer owns the window and animates the original loading screen (screens/main/tiploader) while this
+        // district loads: on a reload the previous district's menu keeps the loading screen alive; on first launch the freshly loaded menu does.
+        std::unique_ptr<viewer::host::PauseMenuHost> previous_menu=std::move(carried_loader);
+        std::unique_ptr<viewer::DebugViewer> preloader;
+        viewer::host::PauseMenuHost* loading_host=previous_menu.get();
+        const auto start_preloader=[&]{
+            if(!loading_host||!loading_host->has_loading_screen())return;
+            viewer::DebugViewerOptions placeholder;placeholder.width=options.width;placeholder.height=options.height;placeholder.vsync=options.vsync;
+            placeholder.resolution=options.resolution;placeholder.validation=options.validation;placeholder.msaa_samples=1;placeholder.title=options.title;
+            placeholder.placeholder_world=true;placeholder.reuse_window=std::move(carried_window);
+            preloader=std::make_unique<viewer::DebugViewer>(placeholder);
+            loading_host->upload(*preloader);loading_host->begin_loading();
+        };
+        if(menu_enabled||mission_entries_enabled) {
+            if(previous_menu) { // district reload: load the new menu on a worker thread while the loading screen animates
+                start_preloader();
+                auto pending=std::async(std::launch::async,[&]{return viewer::host::PauseMenuHost::load(menu_options);});
+                try {
+                    while(pending.wait_for(std::chrono::milliseconds(0))!=std::future_status::ready){if(preloader)loading_host->tick_loading(*preloader);else std::this_thread::sleep_for(std::chrono::milliseconds(5));}
+                    menu=pending.get();
+                } catch(const std::exception& e) { std::cerr<<"Pause menu unavailable: "<<e.what()<<'\n'; }
+            } else {
+                try { menu=viewer::host::PauseMenuHost::load(menu_options); }
+                catch(const std::exception& e) { std::cerr<<"Pause menu unavailable: "<<e.what()<<'\n'; }
+                loading_host=menu.get();start_preloader(); // first launch
+            }
             if(!menu) std::cout<<"Pause menu disabled: work/retail-ui not found\n";
-            else if(open_menu) menu->toggle();
+            else if(open_menu&&menu_enabled) menu->toggle();
+        }
+#if defined(SKATE3_HAS_MISSIONS)
+        if(mission_entries_enabled&&!menu)throw std::runtime_error("Mission entry presentation needs the original frontend resources under work/retail-ui");
+        std::unique_ptr<viewer::host::MissionHost> mission_host;
+        if(mission_entries_enabled)mission_host=std::make_unique<viewer::host::MissionHost>(viewer::host::resolve_demo_asset(mission_bundle),mission_inspect,"DIST_"+options.map.stem().string());
+#else
+        if(!mission_inspect.empty())throw std::runtime_error("--mission-inspect needs SKATE3_BUILD_MISSIONS=ON");
+#endif
+#if defined(SKATE3_HAS_MISSIONS)
+        if(mission_host&&menu)mission_host->populate_map(menu->mission_map_model());
+#endif
+        const bool showed_loading=static_cast<bool>(preloader);
+        options.reuse_window=std::move(carried_window); // without a loading screen, a district reload still keeps the previous viewer's window
+        if(preloader){
+            options.loading_tick=[&]{if(preloader)loading_host->tick_loading(*preloader);};
+            options.before_renderer=[&]()->std::shared_ptr<void>{if(!preloader)return {};auto window=preloader->share_window();preloader.reset();return window;};
         }
         viewer::DebugViewer viewer(options);
+        previous_menu.reset();loading_host=nullptr;
         if(menu) menu->upload(viewer);
+        if(showed_loading&&menu&&menu->has_loading_screen())menu->begin_loading_outro(); // fade the loading screen out over the new district
         bool menu_overlays_hidden=false;
         const CollisionWorld& world = viewer.collision();
-        const Vec3 spawn = world.asset().spawn;
+        Vec3 spawn = world.asset().spawn;
+#if defined(SKATE3_HAS_MISSIONS)
+        if(mission_host&&!mission_inspect.empty()){const auto destination=mission_inspect.starts_with("fe:")?mission_inspect:mission_host->definition().id;const auto p=mission_host->teleport_to(destination);spawn={p[0],p[1],p[2]};}
+#endif
         DeckLab lab(profile);
         std::vector<unsigned> character_part;std::array<Mat4,24> character_bind_inverse{};
         bool reset_since_snapshot=true;
-        const auto drop = [&] { lab.reset({spawn.x, spawn.y + 1.f, spawn.z});reset_since_snapshot=true; };
+        const auto drop = [&] { lab.reset({spawn.x, spawn.y + 1.f, spawn.z});reset_since_snapshot=true;
+#if defined(SKATE3_HAS_MISSIONS)
+            if(mission_host)mission_host->reset();
+#endif
+        };
         drop();
+#if defined(SKATE3_HAS_MISSIONS)
+        if(arrival&&arrival->signup&&mission_host)mission_host->map_signup(arrival->id);
+#endif
 #if defined(SKATE3_HAS_SKATER_DRIVES)
         if(physical_skater){
             auto data=SkaterProfile::read(skater_profile);auto rig=SkaterRigPose::read(skater_rig);auto top=SkaterJointTopology::read(skater_parents,data);
@@ -1028,6 +1102,9 @@ int main(int argc, char** argv) {
             else target_static_skater(lab);
 #endif
             lab.tick(world);
+#if defined(SKATE3_HAS_MISSIONS)
+            if(mission_host){const auto& b=lab.body();mission_host->step({f(b[4]),f(b[5]),f(b[6])},lab.ticks());}
+#endif
         };
         for(std::uint64_t i=0;i<advance_ticks;++i)fixed_tick();
         const auto control_tick = [&](float push,float steer,bool brake=false) {
@@ -1192,6 +1269,24 @@ int main(int argc, char** argv) {
                     (buttons&XINPUT_GAMEPAD_Y)!=0,pad_state.Gamepad.sThumbLY,pad_state.Gamepad.sThumbRX,pad_state.Gamepad.sThumbRY};
             }
             bool menu_open=false;
+#if defined(SKATE3_HAS_MISSIONS)
+            bool mission_consumed=false;
+            if(mission_host){
+                std::string action;std::istringstream commands(mission_entry_inputs);std::string token;
+                while(std::getline(commands,token,',')){const auto colon=token.find(':');if(colon!=std::string::npos&&std::stoull(token.substr(0,colon))==viewer.presented_frames())action=token.substr(colon+1);}
+                // Deterministic frontend smoke inputs; normal pad/key routes stay above/below.
+                if(menu){
+                    if(action=="pause")menu->toggle();
+                    else if(action=="select")menu->input(assets::FeInput::select);
+                    else if(action=="down")menu->input(assets::FeInput::down);
+                    else if(action=="back")menu->input(assets::FeInput::back);
+                    else if(action=="tab_next")menu->input(assets::FeInput::tab_next);
+                    else if(action=="tab_previous")menu->input(assets::FeInput::tab_previous);
+                }
+                mission_consumed=mission_host->input(pad_state.Gamepad.wButtons,viewer.key_pressed(VK_F3),viewer.key_pressed(VK_RETURN),viewer.key_pressed(VK_BACK),menu&&menu->active(),action);
+                if(menu)mission_host->fill(menu->mission_entry_model());
+            }
+#endif
             if(menu) {
                 WORD menu_buttons=found_slot>=0?pad_state.Gamepad.wButtons:0;
                 // Keyboard stand-ins: Tab = Start, arrows = D-pad, Enter = A, Backspace = B.
@@ -1204,11 +1299,38 @@ int main(int argc, char** argv) {
                     if(viewer.key_down(VK_RETURN))menu_buttons|=XINPUT_GAMEPAD_A;
                     if(viewer.key_down(VK_BACK))menu_buttons|=XINPUT_GAMEPAD_B;
                 }
+                if(!menu_enabled)menu_buttons&=static_cast<WORD>(~XINPUT_GAMEPAD_START);
+                if(menu->in_challenge_map()){
+                    // Original map tabs show LT/RT glyphs; translate their analog
+                    // edges into the same FE tab events already used by shoulders.
+                    if(pad_state.Gamepad.bLeftTrigger>XINPUT_GAMEPAD_TRIGGER_THRESHOLD)menu_buttons|=XINPUT_GAMEPAD_LEFT_SHOULDER;
+                    if(pad_state.Gamepad.bRightTrigger>XINPUT_GAMEPAD_TRIGGER_THRESHOLD)menu_buttons|=XINPUT_GAMEPAD_RIGHT_SHOULDER;
+                }
                 const bool was_open=menu->active();
                 menu->frame(viewer,menu_buttons,options.screenshot?1.0/60.0:frame_seconds);
+#if defined(SKATE3_HAS_MISSIONS)
+                if(mission_host&&!menu->mission_map_model().teleport_request.empty()){
+                    const auto request=std::exchange(menu->mission_map_model().teleport_request,{});
+                    const auto district=mission_host->destination_district(request);
+                    if(district!=mission_host->active_district()){
+                        const auto map=viewer::host::MissionHost::district_map(district);
+                        if(map.empty()||!std::filesystem::exists(map))throw std::runtime_error("District renderer package unavailable: "+district);
+                        carried_window=viewer.share_window();
+                        next_map=MapTravelRequest{request,district,map,std::exchange(menu->mission_map_model().signup_request,false)};
+                        carried_loader=std::move(menu); // keeps the loading screen alive for the next district's load
+                        std::cout<<"MISSION_MAP loading "<<district<<" destination="<<request<<'\n';break;
+                    }
+                    const auto p=mission_host->teleport_to(request);spawn={p[0],p[1],p[2]};
+                    lab.restore_linear_drag();drop();air=Air::ground;if(graph)graph->reset_host_trackers();accumulator=0;camera_force_reset=true;menu->toggle();
+                    if(std::exchange(menu->mission_map_model().signup_request,false))mission_host->map_signup(request);
+                }
+#endif
                 // Start belongs to the menu; while it is (or just was) open the pad drives the FE only.
                 raw_pad.pause=false;
                 menu_open=was_open||menu->active();
+#if defined(SKATE3_HAS_MISSIONS)
+                menu_open=menu_open||mission_consumed||(mission_host&&mission_host->modal());
+#endif
                 if(menu_open)raw_pad={};
                 // Hide debug overlays under the menu; restore the viewer's own defaults when it closes.
                 if(menu->active()!=menu_overlays_hidden) {
@@ -1282,6 +1404,9 @@ int main(int argc, char** argv) {
             reset_since_snapshot=false;
 
             auto& draw = viewer.draw();
+#if defined(SKATE3_HAS_MISSIONS)
+            if(mission_host&&!menu_open)mission_host->draw(draw);
+#endif
             const auto volumes=lab.volumes();const auto bindings=lab.volume_bodies();
 #if defined(SKATE3_HAS_SKATER_DRIVES)
             if(lab.skater()&&!character_part.empty()){ // HOST skinning: M = P_live x inverse(physics frame) x inverse(RIG bind)
@@ -1305,15 +1430,33 @@ int main(int argc, char** argv) {
             std::snprintf(status, sizeof status, "tick %llu | bodies %zu | contacts %zu | y %.3f | vy %.3f | %s%s",
                           static_cast<unsigned long long>(lab.ticks()), lab.bodies().size()+(physical_skater?26:0),lab.last_contacts().size(),
                           f(body[5]), f(body[9]), graph?last_tree.c_str():"static pose", paused ? " | PAUSED" : "");
+#if defined(SKATE3_HAS_MISSIONS)
+            viewer.set_status(menu&&menu->active()?std::string(menu->status()):mission_host?mission_host->status():std::string(status));
+#else
             viewer.set_status(menu&&menu->active()?std::string(menu->status()):std::string(status));
+#endif
         }
         if(options.frames&&options.low_camera){const auto& b=lab.body();const auto delta=viewer.camera().position-Vec3{f(b[4]),f(b[5]),f(b[6])};
             const auto forward=normalize(Vec3{f(b[24]),0,f(b[26])});const auto side=Vec3{forward.z,0,-forward.x};
             std::cout<<"CAMERA_CHECK forward_offset="<<dot(delta,forward)<<" side_offset="<<dot(delta,side)<<" (negative forward = behind deck)\n";}
+        if(menu&&menu->mission_entry_screen())for(const auto& warning:menu->mission_entry_screen()->warnings())std::cout<<"ENTRY_UI "<<warning<<'\n';
         if(graph||graph_errors)std::cout<<"GRAPH_SKATER summary: launches="<<launches<<" landings="<<landings<<" diagnostics="<<graph_errors<<'\n';
         return viewer.validation_messages() == 0 ? 0 : 5;
     } catch (const std::exception& e) {
         std::cerr << "ERROR: " << e.what() << '\n';
         return 1;
+    }
+}
+
+int main(int argc,char** argv){
+    std::vector<std::string> arguments(argv,argv+argc);std::optional<MapTravelRequest> arrival;std::shared_ptr<void> carried_window;std::unique_ptr<viewer::host::PauseMenuHost> carried_loader;
+    for(;;){std::vector<char*> raw;for(auto& arg:arguments)raw.push_back(arg.data());std::optional<MapTravelRequest> next;
+        const int result=run_viewer(static_cast<int>(raw.size()),raw.data(),next,arrival,carried_window,carried_loader);
+        if(result||!next)return result;
+        arrival=std::move(next);if(arguments.size()<3)return 1;arguments[2]=arrival->map.string();
+        for(std::size_t i=3;i<arguments.size();){if(arguments[i]=="--mission-entry-input"||arguments[i]=="--mission-inspect"||arguments[i]=="--menu-open"){
+            const auto last=std::min(i+2,arguments.size());arguments.erase(arguments.begin()+i,arguments.begin()+last);
+        }else ++i;}
+        arguments.insert(arguments.end(),{"--mission-inspect",arrival->id,"--menu-open","0"});
     }
 }

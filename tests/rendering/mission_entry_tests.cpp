@@ -1,0 +1,67 @@
+#include "../../viewer/examples/pause_menu_host.hpp"
+#include <iostream>
+#include <cmath>
+#include "skate3/assets/apt_script.hpp"
+#include <stdexcept>
+using namespace skate3;
+void check(bool value,const char* message){if(!value)throw std::runtime_error(message);}
+int main(){try{
+    viewer::host::PauseMenuOptions options;options.mission_entries=true;auto resources=viewer::host::PauseMenuHost::load(options);check(bool(resources),"Original frontend resources missing");
+    auto* screen=resources->mission_entry_screen();check(screen!=nullptr,"entry screen unavailable");auto& model=resources->mission_entry_model();model.title="Mission Entry Test";model.description="A description long enough to wrap across multiple lines in the original text field so its following objective section must move down correctly.";model.objectives={"First objective test","Second objective test"};model.can_accept=true;
+    const auto tick=[&]{for(int i=0;i<90;++i)screen->update(1./60.);};
+    const auto contains=[&](std::u16string_view wanted){for(const auto& text:screen->visible_texts())if(text.find(wanted)!=std::u16string::npos)return true;return false;};
+    model.view=assets::MissionEntryModel::View::nearby;tick();check(contains(u"Mission Entry Test"),"Nearby HUD title missing");
+    model.view=assets::MissionEntryModel::View::confirmation;tick();check(contains(u"Mission Entry Test"),"Poster title missing");check(contains(u"First objective test")&&contains(u"Second objective test"),"Original poster objective list not populated");check(!contains(u"Reward:"),"Unavailable reward label leaked into runtime");check(!contains(u"1234"),"Authored sample reward leaked into runtime");
+    auto* poster=screen->poster_player();auto* description=poster->root().find("mContent.mChallengeInfo.mDescription");auto* objectives=poster->root().find("mContent.mChallengeInfo.mObjectives");
+    check(description&&objectives,"Original layout clips missing");auto* text=description->child("labelText");
+    check(text&&text->text_lines().size()>1&&text->text_max_scroll()>1,"Wrapped text reports only one line");
+    check(objectives->y()>=description->y()+text->text_height(),"Objectives overlap the wrapped description");
+    std::vector<render::UiVertex> vertices;std::vector<render::UiBatch> batches;screen->render(vertices,batches);check(vertices.size()>100&&!batches.empty(),"Original poster geometry empty");
+    model.view=assets::MissionEntryModel::View::nearby;tick();check(contains(u"Mission Entry Test"),"Decline did not return to signup prompt");
+    model.view=assets::MissionEntryModel::View::confirmation;tick();check(contains(u"Second objective test"),"Reopening poster lost data");
+    model.view=assets::MissionEntryModel::View::hidden;tick();vertices.clear();batches.clear();screen->render(vertices,batches);check(vertices.empty(),"Accepted poster did not finish its authored outro");
+    auto& map_model=resources->mission_map_model();assets::ChallengeMapModel::Item row;row.text=u"First map mission";row.mission_id="first";row.can_sign_up=true;row.description=u"Map description test";row.objectives={u"Map objective test"};map_model.items.push_back(row);
+    row.text=u"Second map mission";row.mission_id="second";row.description=u"Second map description";map_model.items.push_back(row);map_model.super_categories={u"ID_CHALLENGE_MAP_ACTIVE_CHALLENGES"};
+    map_model.super_categories.push_back(u"ID_MAP_OWN_THE_SPOT");map_model.listings.resize(2);map_model.listings[0].items=map_model.items;
+    auto spot=row;spot.text=u"Spot test";spot.mission_id="spot";map_model.listings[1].items={spot};
+    auto* map=resources->mission_map_screen();check(map!=nullptr,"Original map screen missing");map->open();
+    bool visible_during_intro=false;
+    for(int fade_tick=0;fade_tick<30;++fade_tick){
+        const auto& root=map->player()->root();const auto& frames=root.movie().asset->characters[0]->frames;
+        std::uint32_t expected=255;
+        for(std::size_t f=0;f<=root.current_frame();++f)for(const auto& c:frames[f].controls)if(c.kind==assets::AptControl::Kind::place&&c.placement.depth==3&&(c.placement.flags&8))expected=c.placement.colour_scale>>24;
+        auto* image=map->player()->root().find("mDefaultMapImage");check(image&&std::fabs(image->alpha()-expected*100.f/255.f)<.001f,"Map fade differs from original alpha keyframe");
+        std::vector<render::UiVertex> fade_vertices;std::vector<render::UiBatch> fade_batches;map->render(fade_vertices,fade_batches);
+        if(!map->ready()&&image->alpha()>0&&image->alpha()<100&&!fade_vertices.empty())visible_during_intro=true;
+        map->update(map->player()->milliseconds_per_frame()/1000.);
+    }
+    check(visible_during_intro,"Map intro hidden instead of playing authored fade");
+    auto* footer_text=map->player()->root().find("mcStuffPanel.mButtons.mText0");
+    auto* footer_button=map->player()->root().find("mcStuffPanel.mButtons.mButton0");
+    check(footer_text&&footer_button,"Original footer clips missing");
+    check(std::abs(footer_text->y()+footer_text->text_height()/2.f+4.f-footer_button->y())<.01f,"Footer labels lost authored vertical centering");
+    const auto saved_footer=footer_text->text();footer_text->set_text("#");
+    check(footer_text->text().empty()&&footer_text->text_height()>0,"Literal blank lost native one-line metrics");
+    footer_text->set_text("");check(footer_text->text_height()==0,"Empty text inherited literal blank metrics");footer_text->set_text(saved_footer);
+    const auto map_tick=[&]{for(int i=0;i<90;++i)map->update(1./60.);};map_tick();check(map->ready(),"Map intro incomplete");
+    map->input(assets::FeInput::down);map_tick();
+    check(map_model.selected==1,"Map highlight did not select next mission");
+    map->input(assets::FeInput::select);map_tick();check(map->showing_details(),"Map mission details did not open");
+    auto* map_info=map->player()->root().find("mcChallengeInfo");check(map_info&&map_info->visible(),"Map details clip hidden");
+    auto* map_desc=map_info->find("mDescription.labelText");check(map_desc&&map_desc->text()==u"Second map description","Map details use stale/wrong mission text");
+    check(map_info->find("mObjectives.mOwnedObjectives.mObjective0.labelText")->text()==u"Map objective test","Map original objective rows unbound");
+    map->input(assets::FeInput::back);map_tick();check(!map->showing_details()&&map_model.teleport_request.empty(),"Back did not return to mission listing");
+    map->input(assets::FeInput::select);map_tick();map->input(assets::FeInput::select);check(map_model.teleport_request=="second","Teleport did not request selected mission");
+    map_model.teleport_request.clear();map->input(assets::FeInput::down);map_tick();map->input(assets::FeInput::select);check(map_model.signup_request&&map_model.teleport_request=="second","Map Sign up action did not select its mission");
+    map_model.signup_request=false;
+    map_model.teleport_request.clear();map->input(assets::FeInput::back);map_tick();
+    map->input(assets::FeInput::tab_next);map_tick();check(map_model.super_category==1&&map_model.items.size()==1&&map_model.items[0].mission_id=="spot","Spot tab did not filter listings");
+    map->input(assets::FeInput::select);map_tick();map->input(assets::FeInput::select);check(map_model.teleport_request=="spot","Spot travel uses wrong mission ID");
+    map->input(assets::FeInput::tab_previous);map_tick();check(map_model.super_category==0&&map_model.selected==1,"Returning tab lost mission selection");
+    map->close();map_tick();assets::ChallengeMapModel::Item category;category.text=u"ID_MAP_FILTER_CHALLENGETYPES_OTS";category.helper=u"ID_MAP_HELPER_CHALLENGE_OTS";category.children=map_model.listings[0].items;
+    map_model.listings[0].items={category};map_model.items={category};map_model.selected=0;map_model.super_category=0;map->open();map_tick();
+    map->input(assets::FeInput::select);map_tick();check(map_model.sub_listing&&map_model.items.size()==2,"Own the Spot category did not open its listing");
+    map->input(assets::FeInput::back);map_tick();check(!map_model.sub_listing&&map_model.items.size()==1&&!map_model.items[0].children.empty(),"Back did not restore challenge category");
+    for(const auto& warning:screen->warnings())std::cout<<"ENTRY_UI "<<warning<<'\n';
+    std::cout<<"PASS: original signup text layout; map listing/navigation/details/objectives/back/teleport; signup decline/reopen/outro\n";return 0;
+}catch(const std::exception& e){std::cerr<<"FAIL: "<<e.what()<<'\n';return 1;}}

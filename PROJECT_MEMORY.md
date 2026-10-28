@@ -1,7 +1,7 @@
 # Shared project memory
 
 Stable facts and user preferences; current execution state lives in `HANDOFF.md`.
-Last reviewed: 2026-10-26.
+Last reviewed: 2026-10-27.
 
 ## Target and approach
 
@@ -197,4 +197,23 @@ VS layout(position at o1, fog at o2). Their old guessed0.5 mask was thinning
 coverage;30/255 remains a provisional S3 raster policy. Original water programs
 and TU3 PCA table hashes are documented there. Bank layout is now64words/material;
 regenerate private world_native.glsl with matching source. Frame/water sidecars
-have public owned-data regeneration tools and remain private.
+have public owned-data regeneration tools and remain private. Drifty owns physics.
+
+## Supplied Skate 3 annotation databases (27 October 2026)
+
+On frdri's machine, `G:\Skate 3 recomp\s3 partial debug symbols` contains two
+IDA databases and their input XEX. Treat them read-only. The fuller database has
+substantial type information as well as method names; see
+[PARTIAL_DEBUG_SYMBOLS.md](research/PARTIAL_DEBUG_SYMBOLS.md) and
+`private/symbol-research/README.md`. Offline inspection works even though the
+local idalib initialization exits2. Original IDB input hashes match the supplied
+XEX; mapped code/data aboveoffset1000 match our earlier image exactly.
+
+Names/types are supplied annotations, not automatically compiler-verified truth.
+Some data labels conflict with original bytes and some enum definitions omit
+retail additions. Verify field-name hashes, native function boundaries, callback
+registration and actual values before transferring behavior. The old826004A8
+crossbar handler lead is withdrawn by new boundary/symbol evidence. The user's
+physics cleanup remains in force; symbol availability is not authorization to
+restore archived physics implementations. All original/derived payloads stay
+ignored and local; no commits/uploads without explicit instruction.

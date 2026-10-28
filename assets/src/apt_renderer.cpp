@@ -55,10 +55,12 @@ float signed_channel(std::uint32_t word, unsigned shift) {
 // Flash text fields inset their text by a 2 px gutter on each side.
 constexpr float text_gutter = 2.f;
 // bmpFont metrics are rasterised at 96 dpi from a point size.
-float em_pixels(const AptBitmapFont& f) { return f.size > 0.f ? f.size * 96.f / 72.f : std::max(1.f, f.line_height); }
-// INFERRED: bold bmpFonts (Weight 700) were rasterised with synthetic emboldening whose 1 px
-// overhang is not in the stored advances; the retail capture is ~4% wider without it.
-float glyph_advance(const AptBitmapFont& f, const AptGlyph& g) { return g.advance + (f.weight >= 700.f ? 1.f : 0.f); }
+// INFERRED from retail measurements (user's RPCS3 Locations screenshot; 4 helper-text lines of Futura bold 28, ink widths 289.3/247.1/261.5/85.6 px at 1280x720, and the
+// district rows): the retail advance of the bold 28 pt bmpFonts is Sigma(stored advance) x height/36 with NO per-glyph addition, i.e. an em of 36 px, not 28pt x 96/72 =
+// 37.33 px. This fits all lines within ~1% and replaces the earlier +1 px/glyph approximation (which overshot by ~3%). cFont::TextExtent (TU3 82807658/828076D0) is a plain
+// sum of glyph advances x scale, consistent with this. The 36 is not yet derived from the font header (Size 28, Ascent 37, Descent -6, Leading 7); other weights keep 96 dpi.
+float em_pixels(const AptBitmapFont& f) { return f.size > 0.f ? (f.weight >= 700.f ? (f.size - 1.f) : f.size) * 96.f / 72.f : std::max(1.f, f.line_height); }
+float glyph_advance(const AptBitmapFont&, const AptGlyph& g) { return g.advance; }
 
 } // namespace
 
@@ -312,6 +314,7 @@ bool AptInstance::is_text() const {
 // A leading '#' marks a literal (unlocalised) string and is not displayed: core_menu sets
 // "#" + GetLocalizedFormatNumberString(sales) and the retail screen shows only the number.
 void AptInstance::set_text(std::u16string value) {
+    literal_blank_line_ = value == u"#";
     if (!value.empty() && value.front() == u'#') value.erase(0, 1);
     text_ = std::move(value);
 }
@@ -342,11 +345,45 @@ float AptInstance::text_scale() const {
     return (font_size_ ? *font_size_ : c->text.height) / em_pixels(f->metrics);
 }
 
+std::vector<std::u16string> AptInstance::text_lines() const {
+    const auto* f=font();const auto* c=character();
+    if(!f||!c)return {};
+    const auto formatted=format_apt_button_text(text_);
+    std::vector<std::u16string> lines(1);
+    bool cr=false;
+    for(char16_t ch:formatted.text){
+        if(ch==u'\n'&&cr){cr=false;continue;}
+        if(ch==u'\n'||ch==u'\r'){lines.emplace_back();cr=ch==u'\r';continue;}
+        cr=false;lines.back().push_back(ch);
+    }
+    const float scale=text_scale(),width=c->text.bounds.right-c->text.bounds.left-2.f*text_gutter;
+    if(!c->text.word_wrap||auto_size_left_||width<=0)return lines;
+    const auto advance=[&](std::u16string_view line){float w=0;for(char16_t ch:line){
+        if(formatted.images.contains(ch))w+=48.f*scale-2.f;
+        else if(const auto* g=f->metrics.mapped_glyph(static_cast<std::uint16_t>(ch)))w+=glyph_advance(f->metrics,*g)*scale;
+    }return w;};
+    std::vector<std::u16string> wrapped;
+    for(const auto& line:lines){std::u16string current;std::size_t at=0;
+        while(at<=line.size()){
+            const auto space=line.find(u' ',at);const auto word=line.substr(at,space==std::u16string::npos?std::u16string::npos:space-at);
+            const auto candidate=current.empty()?word:current+u' '+word;
+            if(!current.empty()&&advance(candidate)>width){wrapped.push_back(current);current=word;}else current=candidate;
+            if(space==std::u16string::npos)break;at=space+1;
+        }wrapped.push_back(current);
+    }
+    return wrapped;
+}
 float AptInstance::text_height() const {
-    const auto* f = font();
-    if (!f || text_.empty()) return 0.f;
-    const auto lines = 1 + std::count_if(text_.begin(), text_.end(), [](char16_t ch) { return ch == u'\n' || ch == u'\r'; });
-    return static_cast<float>(lines) * f->metrics.line_height * text_scale();
+    // APT textHeight tests the unlocalised string before FE strips '#'
+    // (82E56B98,82CA15A4). Its blank literal still takes one font line.
+    const auto* f=font();if(!f||(text_.empty()&&!literal_blank_line_))return 0;
+    return static_cast<float>(text_lines().size())*f->metrics.line_height*text_scale();
+}
+unsigned AptInstance::text_max_scroll() const {
+    const auto* f=font();const auto* c=character();if(!f||!c||auto_size_left_)return 1;
+    const float line=f->metrics.line_height*text_scale();if(line<=0)return 1;
+    const auto visible=static_cast<unsigned>(std::max(1.f,std::floor((c->text.bounds.bottom-c->text.bounds.top-2.f*text_gutter)/line)));
+    const auto count=static_cast<unsigned>(text_lines().size());return count>visible?count-visible+1:1;
 }
 
 float AptInstance::text_width() const {
@@ -646,12 +683,7 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
         const float rgba[4] = {channel(argb, 16), channel(argb, 8), channel(argb, 0), channel(argb, 24)};
         const float left = field.bounds.left + text_gutter;
         const float wrap_width = field.bounds.right - field.bounds.left - 2.f * text_gutter;
-        // Break into lines at CR/LF, and at spaces when the field word-wraps.
-        std::vector<std::u16string> lines(1);
-        for (char16_t ch : formatted.text) {
-            if (ch == u'\n' || ch == u'\r') { lines.emplace_back(); continue; }
-            lines.back().push_back(ch);
-        }
+        const auto lines = inst.text_lines();
         auto advance_of = [&](const std::u16string& s) {
             float w = 0.f;
             for (char16_t ch : s) {
@@ -660,31 +692,14 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
             }
             return w;
         };
-        if (field.word_wrap && !inst.auto_size_left_ && wrap_width > 0.f) {
-            std::vector<std::u16string> wrapped;
-            for (const auto& line : lines) {
-                std::u16string current;
-                std::size_t at = 0;
-                while (at <= line.size()) {
-                    const auto space = line.find(u' ', at);
-                    const auto word = line.substr(at, space == std::u16string::npos ? std::u16string::npos : space - at);
-                    const auto candidate = current.empty() ? word : current + u' ' + word;
-                    if (!current.empty() && advance_of(candidate) > wrap_width) { wrapped.push_back(current); current = word; }
-                    else current = candidate;
-                    if (space == std::u16string::npos) break;
-                    at = space + 1;
-                }
-                wrapped.push_back(current);
-            }
-            lines = std::move(wrapped);
-        }
         const float field_width = inst.auto_size_left_ ? advance_of(formatted.text) : wrap_width;
-        for (std::size_t li = 0; li < lines.size(); ++li) {
+        const auto first_line=static_cast<std::size_t>(inst.text_scroll()-1);
+        for (std::size_t li = first_line; li < lines.size(); ++li) {
             const float extent = advance_of(lines[li]);
             float pen = left;
             if (field.alignment == 1) pen += field_width - extent;
             else if (field.alignment == 2) pen += (field_width - extent) * .5f;
-            const float baseline = field.bounds.top + text_gutter + (font->metrics.ascent + static_cast<float>(li) * font->metrics.line_height) * scale;
+            const float baseline = field.bounds.top + text_gutter + (font->metrics.ascent + static_cast<float>(li-first_line) * font->metrics.line_height) * scale;
             for (char16_t ch : lines[li]) {
                 if (const auto icon = formatted.images.find(ch); icon != formatted.images.end()) {
                     const auto* image = host_ ? host_->image_texture(icon->second) : nullptr;
@@ -695,7 +710,7 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
                         const float w = static_cast<float>(image->width) * .8f;
                         const float h = static_cast<float>(image->height) * .8f;
                         const float x0 = pen - ((w - 48.f) * .5f + 4.f);
-                        const float y0 = field.bounds.top + text_gutter + static_cast<float>(li) * font->metrics.line_height * scale - ((h - 48.f) * .5f + 3.f);
+                        const float y0 = field.bounds.top + text_gutter + static_cast<float>(li-first_line) * font->metrics.line_height * scale - ((h - 48.f) * .5f + 3.f);
                         const std::array<std::array<float, 4>, 6> quad{{{x0,y0,0,0},{x0+w,y0,1,0},{x0+w,y0+h,1,1},{x0,y0,0,0},{x0+w,y0+h,1,1},{x0,y0+h,0,1}}};
                         batches.push_back({static_cast<std::uint32_t>(vertices.size()), 6, false});
                         const float white[4] = {1,1,1,1};
@@ -706,10 +721,21 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
                 }
                 const auto* g = font->metrics.mapped_glyph(static_cast<std::uint16_t>(ch));
                 if (!g) continue;
-                const float x0 = pen + g->x_offset * scale, y0 = baseline + g->y_offset * scale;
-                const float x1 = x0 + g->width * scale, y1 = y0 + g->height * scale;
+                const float x0 = pen + g->x_offset * scale;
+                float y0 = baseline + g->y_offset * scale;
+                const float x1 = x0 + g->width * scale;
+                float y1 = y0 + g->height * scale;
                 const float aw = static_cast<float>(std::max(1u, font->atlas.width)), ah = static_cast<float>(std::max(1u, font->atlas.height));
-                const float u0 = g->u / aw, v0 = g->v / ah, u1 = (g->u + g->width) / aw, v1 = (g->v + g->height) / ah;
+                const float u0 = g->u / aw, u1 = (g->u + g->width) / aw;
+                float v0 = g->v / ah, v1 = (g->v + g->height) / ah;
+                // Multiline TextField bounds are the text viewport, including
+                // after AS2 changes scroll. Clip glyph UVs with the geometry.
+                if(field.word_wrap&&!inst.auto_size_left_){
+                    const float top=field.bounds.top,bottom=field.bounds.bottom;
+                    if(y1<=top||y0>=bottom){pen+=glyph_advance(font->metrics,*g)*scale;continue;}
+                    const float old_y0=y0,old_y1=y1,old_v0=v0,old_v1=v1;
+                    if(old_y1>old_y0){y0=std::max(y0,top);y1=std::min(y1,bottom);v0=old_v0+(old_v1-old_v0)*(y0-old_y0)/(old_y1-old_y0);v1=old_v0+(old_v1-old_v0)*(y1-old_y0)/(old_y1-old_y0);}
+                }
                 const std::array<std::array<float, 4>, 6> quad{{{x0, y0, u0, v0}, {x1, y0, u1, v0}, {x1, y1, u1, v1},
                                                                 {x0, y0, u0, v0}, {x1, y1, u1, v1}, {x0, y1, u0, v1}}};
                 render::UiBatch batch{static_cast<std::uint32_t>(vertices.size()), 6, false};
@@ -750,9 +776,10 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
             if (image) {
                 auto b = inst.local_bounds();
                 if (b.empty) return;
-                // INFERRED: button glyphs (64x64, the circle at 12..35) are drawn at their texel size
-                // from the component's origin, which puts them beside the label as button_menu lays it out.
-                if (kind == "CustomButton") { b.x1 = b.x0 + static_cast<float>(image->width); b.y1 = b.y0 + static_cast<float>(image->height); }
+                // RECOVERED scalar quad construction in TU3 RenderButton825DF618:
+                // half texture dimensions, offset by half(width/height -48).
+                // This yields (-24,-24)..(texture_width-24,texture_height-24).
+                if(kind=="CustomButton"){b.x0=b.y0=-24.f;b.x1=static_cast<float>(image->width)-24.f;b.y1=static_cast<float>(image->height)-24.f;}
                 const float white[4] = {1.f, 1.f, 1.f, 1.f};
                 const std::array<std::array<float, 4>, 6> quad{{{b.x0, b.y0, 0.f, 0.f}, {b.x1, b.y0, 1.f, 0.f}, {b.x1, b.y1, 1.f, 1.f},
                                                                 {b.x0, b.y0, 0.f, 0.f}, {b.x1, b.y1, 1.f, 1.f}, {b.x0, b.y1, 0.f, 1.f}}};

@@ -103,3 +103,8 @@ add_executable(skate3_board_animation_tests board_animation_tests.cpp)
 target_link_libraries(skate3_board_animation_tests PRIVATE skate3_anim_host skate3_core)
 get_filename_component(_board_animation_trace "${CMAKE_CURRENT_SOURCE_DIR}/../../research/private/board-animation-ref-stage/trace.txt" ABSOLUTE)
 add_test(NAME board_animation_vs_rust COMMAND skate3_board_animation_tests "${_board_animation_trace}")
+
+if(TARGET skate3_missions)
+  target_link_libraries(skate3_deck_viewer PRIVATE skate3_missions)
+  target_compile_definitions(skate3_deck_viewer PRIVATE SKATE3_HAS_MISSIONS=1)
+endif()

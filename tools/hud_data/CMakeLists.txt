@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.20)
+project(skate3_hud_data LANGUAGES CXX)
+get_filename_component(REPO_ROOT "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+set(SKATE3_ASSETS_LIBRARY "${REPO_ROOT}/build-vulkan-debug/viewer/assets/Release/skate3_assets.lib" CACHE FILEPATH "Existing native asset library")
+add_executable(hud_native_dump native_dump.cpp "${REPO_ROOT}/renderer/src/png_writer.cpp")
+target_compile_features(hud_native_dump PRIVATE cxx_std_20)
+target_include_directories(hud_native_dump PRIVATE "${REPO_ROOT}/assets/include" "${REPO_ROOT}/renderer/include")
+target_link_libraries(hud_native_dump PRIVATE "${SKATE3_ASSETS_LIBRARY}")
