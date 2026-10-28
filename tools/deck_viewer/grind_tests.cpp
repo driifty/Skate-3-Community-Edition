@@ -5,6 +5,7 @@
 //   skate3_grind_tests TRACE.txt DB.BIG UNIVERSITY.skate
 // Exits 0 (skip) when the private trace, db.big or the University package is absent.
 #include "grind_state.hpp"
+#include "skate3/deck_lab.hpp"
 #include "skate3/anim/stock_collections.hpp"
 #include "skate3/assets/skate_map.hpp"
 #include "skate3/collision.hpp"
@@ -165,6 +166,21 @@ int run(const std::filesystem::path& trace, const std::filesystem::path& db, con
     std::optional<Chromosome> chromosome;
     GrindCamera camera;
     V cam_direction{}, cam_target{};
+    // The grind states over a recording board (encoding of the harness mirror.rs Op).
+    std::optional<GrindRuntime> runtime;
+    Jumper runtime_jumper;
+    Words ops;
+    std::size_t op_count = 0;
+    GrindBoard recording;
+    recording.apply_world_force = [&](const V& force, const V& point) { ++op_count; ops.u(0).v(force).v(point); };
+    recording.set_hook_transform = [&](const Frame4& m) { ++op_count; ops.u(1).frame(m); };
+    recording.enable_angular_only = [&] { ++op_count; ops.u(2); };
+    recording.disable_animation = [&] { ++op_count; ops.u(3); };
+    recording.set_velocity_all = [&](const V& v) { ++op_count; ops.u(4).v(v); };
+    recording.set_deck_angular_drag = [&](float d) { ++op_count; ops.u(5).f(d); };
+    recording.set_wheel_angular_drag = [&](std::size_t w, float d) { ++op_count; ops.u(6).u(static_cast<std::uint32_t>(w)).f(d); };
+    recording.set_feet_collision_disabled = [&](bool b) { ++op_count; ops.u(7).b(b); };
+    recording.request_wipeout = [&](std::size_t reason) { ++op_count; ops.u(8).u(static_cast<std::uint32_t>(reason)); };
     while (std::getline(file, line)) {
         if (line == "END") break;
         std::istringstream in(line);
@@ -395,6 +411,81 @@ int run(const std::filesystem::path& trace, const std::filesystem::path& db, con
             out.v(o.velocity);
             jumper_words(out, o.jumper);
             out.u(o.flags_2476_to_or);
+            compare(stats, tag, words, out.w, record);
+        } else if (tag == "WFORCE") {
+            research::BodyWords body{};
+            const V position = r.v(), full = r.v(), split = r.v(), force_acceleration = r.v(), torque_acceleration = r.v();
+            const std::uint32_t cool_down = r.u();
+            const float inverse_mass = r.f();
+            const V force = r.v(), point = r.v();
+            for (unsigned k = 0; k < 4; ++k) {
+                body[4 + k] = fw(position[k]); body[28 + k] = fw(full[k]); body[32 + k] = fw(split[k]);
+                body[36 + k] = fw(force_acceleration[k]); body[40 + k] = fw(torque_acceleration[k]);
+            }
+            body[43] = cool_down;
+            out.w.assign(words.begin(), words.begin() + static_cast<std::ptrdiff_t>(r.at));
+            research::accumulate_world_force(body, fw(inverse_mass), Vec3{force[0], force[1], force[2]}, Vec3{point[0], point[1], point[2]});
+            for (unsigned k = 0; k < 3; ++k) out.u(body[36 + k]);
+            for (unsigned k = 0; k < 3; ++k) out.u(body[40 + k]);
+            out.u(body[43]);
+            compare(stats, tag, words, out.w, record);
+        } else if (tag == "RTSEQ") {
+            const std::uint32_t state = r.u();
+            const Frame4 deck = r.frame();
+            runtime.emplace(runtime_settings);
+            runtime_jumper = Jumper{};
+            out.u(state).frame(deck);
+            ops.w.clear();
+            op_count = 0;
+            runtime->enter(state, deck, recording);
+            out.u(static_cast<std::uint32_t>(op_count)).w.insert(out.w.end(), ops.w.begin(), ops.w.end());
+            ops.w.clear();
+            op_count = 0;
+            compare(stats, tag, words, out.w, record);
+        } else if (tag == "RT") {
+            GrindTickInput t;
+            ManagerProcessed p;
+            t.deck = r.frame(); t.effective_forward = r.v(); t.total_mass_2660 = r.f(); t.update_frequency = r.f();
+            p.flags_2468 = r.u(); p.flags_2472 = r.u(); p.flags_2476 = r.u(); p.flags_2484 = r.u(); p.speed_2652 = r.f();
+            p.velocity_400 = r.v(); p.up_544 = r.v(); p.grind.point_1120 = r.v(); p.grind.geometry_kind_1464 = r.u();
+            p.grind.flags_1516 = r.u(); p.grind.entry_velocity_1184 = r.v(); p.grind.yaw_1504 = r.f(); p.grind.pitch_1508 = r.f();
+            t.state_variant_2528 = r.u(); t.jump_strength = r.f(); t.stability_nudge_2800 = r.f();
+            for (auto& c : t.wheel_contacts) c = r.b();
+            ManagerObservation m;
+            m.geometry.point_1120 = r.v(); m.geometry.direction_1136 = r.v(); m.geometry.normal_1152 = r.v(); m.geometry.target_up_1168 = r.v();
+            m.geometry.primitive_start_1264 = r.v(); m.geometry.primitive_end_1280 = r.v();
+            { const bool has = r.b(); const std::array<std::uint64_t, 2> g{r.u64(), r.u64()}; if (has) m.geometry.spline_guids_1296 = g; }
+            m.geometry.upmost_normal_1408 = r.v(); m.geometry.high_side_1440 = r.v(); m.geometry.kind_1464 = r.u();
+            m.geometry.flags_1476 = r.u(); m.geometry.impact_speed_1492 = r.f();
+            m.surface.audio_surface_1468 = r.u(); m.surface.material_1472 = r.u(); m.surface.friction_vs_time_1496 = r.f();
+            m.surface.reckon_blend_selector_1500 = r.f(); m.surface.gravity_relief_1512 = r.f();
+            m.control.flags_1516 = r.u(); m.control.flags_2488 = r.u(); m.control.translation_2796 = r.f(); m.control.balance_2800 = r.f();
+            m.engagement.kind_1248 = r.u();
+            runtime_jumper = read_jumper(r);
+            t.processed = &p;
+            out.w.assign(words.begin(), words.begin() + static_cast<std::ptrdiff_t>(r.at));
+            std::uint32_t flags_2476 = p.flags_2476;
+            ops.w.clear();
+            op_count = 0;
+            const auto result = runtime->advance(t, m, runtime_jumper, flags_2476, recording);
+            if (result.reckoning) out.u(1).v(result.reckoning->normal).v(result.reckoning->heading).f(result.reckoning->smoothing).b(result.reckoning->reverse_stance);
+            else out.u(0);
+            out.opt_v(result.prediction_velocity).b(result.jumped_now).b(result.ground_skeleton).b(result.animated_skeleton_target)
+                .opt_v(result.launched_velocity);
+            out.u(static_cast<std::uint32_t>(op_count)).w.insert(out.w.end(), ops.w.begin(), ops.w.end());
+            jumper_words(out, runtime_jumper);
+            out.u(flags_2476);
+            GrindOutputFields f;
+            const auto fx = runtime->fill(m, f);
+            out.opt_v(fx.air_jump_velocity_128);
+            out.v(f.direction_0).v(f.point_16).v(f.normal_32).v(f.across_48).f(f.crouch_132).u(f.words_136_140[0]).u(f.words_136_140[1])
+                .u(f.trick_out_240).u(f.leaving_317).u(f.flag_318).u(f.dropping_in_324).u(f.tipslide_325).u(f.tipslide_326);
+            compare(stats, tag, words, out.w, record);
+        } else if (tag == "RTEXIT") {
+            ops.w.clear();
+            op_count = 0;
+            runtime->exit(recording);
+            out.u(static_cast<std::uint32_t>(op_count)).w.insert(out.w.end(), ops.w.begin(), ops.w.end());
             compare(stats, tag, words, out.w, record);
         } else if (tag == "RNG") {
             OrientationRandom random;

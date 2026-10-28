@@ -32,7 +32,9 @@ namespace skate3::viewer::graph_skater {
 // PhysicalPublication the published state is the game's selected id; without
 // one (--host-air-owner) it is the old HOST owner's 100 (ground, takeoff) /
 // 200 (air).
-enum class PhysicalPhase { ground, takeoff, air };
+// grind = the grind states 400..405 and Nonspecific 701 (UpdateGrindStates
+// 82D8E3E0 on the ground reckoning's filters and frames, from GrindReckoningCall).
+enum class PhysicalPhase { ground, takeoff, air, grind };
 
 // PhysOut of the completed physics tick that the graphs read (ProcessOutput
 // 82DB6EE8 reset + the selected state's FillPhysOut): State16 and the air
@@ -44,6 +46,29 @@ struct PhysicalPublication {
     bool air_437{};                          // KnownAir valid
     std::array<float, 4> air_144{0.f, 1.f, 0.f, 0.f}; // landing normal
     std::array<float, 4> air_32{};           // KnownAir landing normal
+    // Grinds PhysOut (reset 82DE3518 + grind Fill 82D40EA0 + chromosome
+    // 82DEE508, grind_state.hpp) and the grind selector flags of the completed tick.
+    std::uint32_t grind_family_136{0xFFFFFFFFu};      // Grinds 136 (u32::MAX = reset)
+    std::uint32_t grind_approach_268{};               // animation chromosome component 0
+    std::uint32_t grind_trick_out_240{};              // classification 104
+    bool grind_dropping_in_324{};                     // tipslide drop-in byte
+    bool grind_contact_318_322{};                     // Grinds 318 || 322
+    std::array<std::uint32_t, 5> grind_name_156{};    // animation name (FastString words; filtered GrindState name)
+    float grind_crouch_132{};
+    std::int32_t grind_scorable_152{-1};
+    bool air_443{};                                   // selector grind locked to middle (9653)
+    bool targeting_grind_213{};                       // KnownAir targeting grind (FilteredState 201)
+};
+
+// The grind states' Reckoning call of the completed physics tick (made by this
+// tick's reckoning, like KnownAirReckoning): UpdateGrindStates 82D8E3E0 with
+// the state's support normal, heading and smoothing (skate-core
+// grind_forces/reckoning.rs), and Nonspecific Enter's spin pair reset.
+struct GrindReckoningCall {
+    std::array<float, 4> normal{}, heading{};
+    float smoothing{};
+    bool reverse_stance{};
+    bool reset_spin{};
 };
 
 // The KnownAir state's Reckoning calls of the completed physics tick, made by
@@ -100,6 +125,15 @@ struct TickOutput {
     // Wants{Left,Right}AirGrab 0x10; extended_attributes.rs 2488 OneFootIntent
     // 0x02000000 (read by KnownAir's CalculateBodyFlipSpeed).
     std::uint32_t attribute_flags_2468{}, attribute_flags_2488{};
+    // Grind attribute subset (scalar_attributes.rs / extended_attributes.rs,
+    // kind-0 attributes): 2476 ExitGrind 0x20000000, GrabWorld 0x00400000,
+    // Entering/In/LeavingCoffin 0x40000000; 2484 IsDark 0x00200000, GrindTrick
+    // 0x00100000; Processed2796..2808 PhysGrindTranslation / StabilityNudge /
+    // UpDown / GrabMinHeight and Processed2720 Balance.
+    std::uint32_t attribute_flags_2476{}, attribute_flags_2484{};
+    float grind_translation_2796{}, grind_stability_nudge_2800{}, grind_up_down_2804{}, grind_grab_min_height_2808{};
+    float balance_2720{};
+    bool riding_fakie{}; // the completed packet's byte 10372 (grind chromosome fakie 155)
     // Processed2640: -BodySpin attribute of this tick (KnownAir body spin input).
     float body_spin_2640{};
     std::array<float, 4> reckoning_heading{}; // ReckoningFrames heading (Reckoning1200)
@@ -163,9 +197,12 @@ public:
     // 200 from `phase`, ballistic time-to-land).
     // known_air: the KnownAir Reckoning calls of the completed tick (nullptr:
     // none; the air phase then runs the PhysicsAir reckoning inputs).
+    // grind: the grind states' reckoning call of the completed tick (required in
+    // PhysicalPhase::grind).
     TickOutput tick(const research::DeckLab& lab, PhysicalPhase phase, const Pads& pads, std::size_t device,
                     std::optional<std::array<float, 4>> air_suggested_normal = std::nullopt,
-                    const PhysicalPublication* publication = nullptr, const KnownAirReckoning* known_air = nullptr);
+                    const PhysicalPublication* publication = nullptr, const KnownAirReckoning* known_air = nullptr,
+                    const GrindReckoningCall* grind = nullptr);
     // The db.big collections loaded for the graphs (settings of the viewer's
     // physical-player owners).
     const anim::StockCollections& collections() const;

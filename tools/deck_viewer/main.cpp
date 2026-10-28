@@ -23,6 +23,7 @@
 #include "air_trajectory.hpp"
 #include "physical_player.hpp"
 #include "known_air.hpp"
+#include "grind_owner.hpp"
 #include "../../viewer/examples/pause_menu_host.hpp"
 #include "skate3/ollie_graph.hpp"
 #include "skate3/animation_pose.hpp"
@@ -374,12 +375,12 @@ int main(int argc, char** argv) {
         // --host-air-owner restores the old HOST owner (ground until the graph's
         // takeoff, air from the 82D93618 launch until wheel contact, published to
         // the graphs as 100/200 with the ballistic time-to-land).
-        enum class Air{ground,takeoff,air} air=Air::ground;
+        enum class Air{ground,takeoff,air,grind} air=Air::ground; // grind: the grind states 400..405 / 701
         bool camera_force_reset=false;
         std::uint64_t launch_tick=0,takeoff_tick=0;float launch_y=0.f,air_max_y=0.f,best_rise=0.f;
         std::string last_state,last_tree,last_attributes,last_intents;
         std::uint64_t graph_errors=0,launches=0,landings=0,graph_pushes=0;
-        const auto phase_name=[](Air a){return a==Air::ground?"ground":a==Air::takeoff?"takeoff":"air";};
+        const auto phase_name=[](Air a){return a==Air::ground?"ground":a==Air::takeoff?"takeoff":a==Air::grind?"grind":"air";};
         // Player frame (HOST subject for the camera and the HOST pushes). The game's
         // camera follows the skater's skeleton root, not the board: on the ground
         // the effective deck transform (GetEffectiveTransform 82C01BF8: deck X/Z
@@ -489,11 +490,19 @@ int main(int argc, char** argv) {
         rf::V4 wheel_line_up{0.f,1.f,0.f,0.f}; // Reckoning1152 when the wheel line queries start
         std::unique_ptr<tr::AirTrajectoryRuntime> trajectory;
         float grind_lock_distance=0.f;
+        // ---- Grinds (grind_owner.hpp): the map's static grind provider, the grind
+        // manager, the grind states and their publication; the trajectory selector's
+        // GrindEvaluator uses the provider's real edges.
+        namespace gro=skate3::viewer::grind_owner;
+        std::unique_ptr<gro::ViewerGrind> grind;
         if(game_owner){
             const auto& c=graph->collections();
             selector_settings=rf::StateSelectorSettings::load(c);
             trajectory_world=std::make_unique<tr::TrajectoryWorld>(world);
-            trajectory=std::make_unique<tr::AirTrajectoryRuntime>(tr::SelectorSettings::load(c));
+            grind=std::make_unique<gro::ViewerGrind>(c,viewer.map_rails(),viewer.map_grind_extensions(),*trajectory_world);
+            std::cout<<"GRINDS static provider: "<<viewer.map_rails().size()<<" rails, "<<grind->provider().primitives().size()
+                     <<" primitives, "<<grind->provider().asset_count()<<" source sections (grind_world.hpp); grind manager, states 400..405 / 701\n";
+            trajectory=std::make_unique<tr::AirTrajectoryRuntime>(tr::SelectorSettings::load(c),grind->evaluator());
             grind_lock_distance=tr::grind_lock_distance(c,"easy"); // AnimationProfile physics_mode easy
             const auto& s=*selector_settings;
             std::cout<<"STATE_SELECTION CalcSuggestedState 82D8ADE8 + PostInput 82DB5588 + trajectory selector / PhysicsAir / KnownAir own the"
@@ -516,6 +525,7 @@ int main(int argc, char** argv) {
         // PhysOut of the completed tick. HOST: State16 = 100 before the first tick
         // (the game's first graph tick reads the constructed zeros).
         gs::PhysicalPublication publication;
+        bool grind_riding_fakie=false,grind_prepare_jump_439=false; // completed packet byte 10372 / Air 439 for the grind conditions
         std::uint32_t flags_2468=0,flags_2472=0,flags_2476=0,flags_2480=0,flags_2484=0,flags_2488=0;
         std::uint32_t state_2504=100,category_2516=100;
         float state_timer_1344=0.f;              // Player+1344 -> Processed2664
@@ -532,9 +542,13 @@ int main(int argc, char** argv) {
         std::uint64_t air_enter_tick=0;PS air_entered=PS::PhysicsGround;float air_enter_collision_time=-1.f;
         double ttl_error_published=0.,ttl_error_ballistic=0.;std::size_t ttl_count_published=0,ttl_count_ballistic=0;
         const auto state_name=[](PS s)->const char*{switch(s){case PS::PhysicsGround:return "PhysicsGround";case PS::GroundAnimation:return "GroundAnimation";
-            case PS::PhysicsAir:return "PhysicsAir";case PS::KnownAir:return "KnownAir";default:return "(not run by the viewer)";}};
-        const auto supported=[](PS s){return s==PS::PhysicsGround||s==PS::GroundAnimation||s==PS::PhysicsAir||s==PS::KnownAir;};
-        const auto phase_of=[](PS s){return s==PS::PhysicsGround?Air::ground:s==PS::GroundAnimation?Air::takeoff:Air::air;};
+            case PS::PhysicsAir:return "PhysicsAir";case PS::KnownAir:return "KnownAir";
+            case PS::GrindBoardslide:return "GrindBoardslide";case PS::GrindFiftyFifty:return "GrindFiftyFifty";case PS::GrindTipslide:return "GrindTipslide";
+            case PS::GrindFiveO:return "GrindFiveO";case PS::GrindBackslash:return "GrindBackslash";case PS::GrindDarkslide:return "GrindDarkslide";
+            case PS::Nonspecific:return "Nonspecific";default:return "(not run by the viewer)";}};
+        const auto is_grind_state=[](PS s){return rf::is_grind_state(s)||s==PS::Nonspecific;};
+        const auto supported=[&](PS s){return s==PS::PhysicsGround||s==PS::GroundAnimation||s==PS::PhysicsAir||s==PS::KnownAir||(grind&&is_grind_state(s));};
+        const auto phase_of=[&](PS s){return s==PS::PhysicsGround?Air::ground:s==PS::GroundAnimation?Air::takeoff:is_grind_state(s)?Air::grind:Air::air;};
         const auto is_air=[](PS s){return rf::state_category(s)==200u;};
         const auto deck_v4=[&](unsigned w){const auto& d=lab.body();return rf::V4{f(d[w]),f(d[w+1]),f(d[w+2]),0.f};};
         // Processed592 / 608: the physical skater's published COM and velocity
@@ -605,6 +619,33 @@ int main(int argc, char** argv) {
             kf.selector_landing_normal_2656=selection?selection->landing_normal:rf::V4{};
             return kf;
         };
+        // ---- Grinds: the lab adapters of the native board calls (GrindBoard) ----
+        // AddWorldForce 82C03F98 -> lab.add_deck_world_force; the hook transform and
+        // its angular-only / disabled modes; SetVelocity 82C04168 on every part; the
+        // deck / wheel angular drag; the four foot collision volumes (82D91330).
+        // HOST: wipeout requests have no wipeout owner and are only reported.
+        std::uint64_t grind_wipeout_requests=0,grind_pops=0;
+        const auto deck_frame4=[&]{const auto& d=lab.body();gro::gr::Frame4 m{};
+            for(unsigned c=0;c<3;++c)m[c]={f(d[16+4*c]),f(d[17+4*c]),f(d[18+4*c]),0.f};m[3]={f(d[4]),f(d[5]),f(d[6]),0.f};return m;};
+        gro::gr::GrindBoard grind_board;
+        grind_board.apply_world_force=[&](const rf::V4& force,const rf::V4& point){lab.add_deck_world_force({force[0],force[1],force[2]},{point[0],point[1],point[2]});};
+        grind_board.set_hook_transform=[&](const gro::gr::Frame4& frame){BoardPose board{};
+            for(unsigned c=0;c<4;++c)for(unsigned k=0;k<4;++k)board[c][k]=std::bit_cast<std::uint32_t>(frame[c][k]);
+            lab.set_hook_target(animation_board_quaternion(board,reference_joint_build_candidate()),board);};
+        grind_board.enable_angular_only=[&]{lab.enter_air();};
+        grind_board.disable_animation=[&]{lab.enter_ground();};
+        grind_board.set_velocity_all=[&](const rf::V4& v){lab.set_linear_velocity({v[0],v[1],v[2]});};
+        grind_board.set_deck_angular_drag=[&](float d){lab.set_angular_drag(6,d);};
+        grind_board.set_wheel_angular_drag=[&](std::size_t w,float d){lab.set_angular_drag(w,d);};
+        grind_board.set_feet_collision_disabled=[&](bool disabled){
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+            if(auto* actor=lab.skater())for(const unsigned part:{19u,15u,20u,16u})actor->collision_disabled[part]=disabled;
+#else
+            (void)disabled;
+#endif
+        };
+        grind_board.request_wipeout=[&](std::size_t reason){++grind_wipeout_requests;
+            std::cout<<"GRIND tick "<<lab.ticks()<<": wipeout request "<<reason<<" (HOST: no wipeout owner)\n";};
         // SetPhysicsState 82DB8540 (timers zeroed, 2504/2516 published, old Exit, new Enter) plus the
         // viewer's bookkeeping (takeoff/landing diagnostics). `teleport`: the reset continuation.
         const auto set_state=[&](PS requested,const gs::TickOutput* out,bool teleport){
@@ -612,6 +653,10 @@ int main(int argc, char** argv) {
             if(requested==old)return;
             ++state_changes;
             state_timer_1344=0.f;state_2504=rf::state_value(old);category_2516=rf::state_category(old);state=requested;
+            if(grind&&is_grind_state(old)){ // grind Exit 82D3F430 (701: the empty 82B61BB8)
+                grind->exit(grind_board);
+                std::cout<<"GRIND tick "<<lab.ticks()<<": exit "<<state_name(old)<<" -> "<<state_name(requested)<<'\n';
+            }
             if(old==PS::KnownAir){ // Exit 82D35920: ResetBodyFlip, selector Reset 82D67228, spin pair cleared
                 trajectory->selector().reset();
                 known_air_call=gs::KnownAirReckoning{};known_air_call.reset_flip=known_air_call.clear_spin=true;known_air_call_pending=true;
@@ -629,7 +674,16 @@ int main(int argc, char** argv) {
                 if(out)ka::enter(known_air,known_frame(*out),*known_air_settings,known_air_mode,ka::SelectionView::of(trajectory->selector()),
                                  f(lab.body()[5]),skater_com(*out)[0]);
                 break;
-            default:break;
+            default:
+                if(grind&&is_grind_state(requested)){ // grind Enter 82D3F318 / Nonspecific 82D42D80
+                    grind->enter(rf::state_value(requested),deck_frame4(),grind_board);
+                    const auto& g=grind->investigation();
+                    const auto& d=lab.body();
+                    std::cout<<"GRIND tick "<<lab.ticks()<<": enter "<<state_name(requested)<<" from "<<state_name(old)<<" | point "
+                             <<g.point_1120[0]<<','<<g.point_1120[1]<<','<<g.point_1120[2]<<" kind "<<g.geometry_kind_1464<<" entry "<<g.entry_kind_1252
+                             <<" deck "<<f(d[4])<<','<<f(d[5])<<','<<f(d[6])<<" speed "<<std::hypot(f(d[8]),f(d[10]))<<'\n';
+                }
+                break;
             }
             air=phase_of(state);
             state_sequence+=(state_sequence.empty()?"":" ")+std::to_string(rf::state_value(requested));
@@ -644,7 +698,8 @@ int main(int argc, char** argv) {
                 air_enter_tick=lab.ticks();air_entered=requested;published_ttl.clear();ballistic_ttl.clear();
                 air_enter_collision_time=requested==PS::KnownAir?known_air.collision_time_196:-1.f;
             }
-            if(is_air(old)&&!is_air(requested)){
+            // A landing is an air -> ground-family change; air -> grind is a grind entry (logged above).
+            if(is_air(old)&&rf::state_category(requested)==100u){
                 ++landings;best_rise=std::max(best_rise,air_max_y-launch_y);
                 const float dt=lab.timestep();
                 const auto error=[&](const std::vector<TtlSample>& v,double& total,std::size_t& count){
@@ -698,9 +753,11 @@ int main(int argc, char** argv) {
                       |out.attribute_flags_2468 // FrontFlip / BackFlip / Grabbing / WantsAirGrab
                       |(out.board_flipped?0x0010'0000u:0u)|(deck_contact?0x0001'0000u:0u)|(truck_contact?0x0002'0000u:0u); // Collision 3475 / 3472
             flags_2472=out.attribute_flags_2472;           // DangerZone / LateTrick / NoDangerZone / ChristAir
-            flags_2476=out.body_flipping?0x0400'0000u:0u;  // Air 441
+            flags_2476=(out.body_flipping?0x0400'0000u:0u)  // Air 441
+                      |(grind?out.attribute_flags_2476:0u); // ExitGrind / GrabWorld / coffin (grind attribute subset)
             flags_2480=out.attribute_flags_2480;           // FootJump
-            flags_2484=0;flags_2488=(flags_2488&0x001F'FFFFu)|out.attribute_flags_2488; // OneFootIntent
+            flags_2484=grind?out.attribute_flags_2484:0u;  // IsDark / GrindTrick
+            flags_2488=(flags_2488&0x001F'FFFFu)|out.attribute_flags_2488; // OneFootIntent
             state_2504=rf::state_value(state);category_2516=rf::state_category(state); // captured state
             ++frames_since_teleport;
             {
@@ -708,6 +765,45 @@ int main(int argc, char** argv) {
                 for(unsigned i=0;i<4;++i)wheels[i]={f(bodies[i][4]),f(bodies[i][5]),f(bodies[i][6]),0.f};
                 ground_history.update(rf::ground_position_82c02840(wheels,out.reckoning_ground),rf::state_category(state),
                                       post.state_frames_1304,frames_since_teleport,dt);
+            }
+            // ---- Grinds: GrindManager PreUpdate 82D8A828 (ProcessInput's prepare_grind):
+            // the Processed fields of this tick and the fresh board / animation values.
+            const auto grind_materials=[&](gro::gr::MaterialMode mode){ // 82D89DC0 / 82C090C0
+                if(mode!=gro::gr::MaterialMode::Unchanged)lab.set_grind_materials(mode==gro::gr::MaterialMode::Grind);};
+            if(grind){
+                auto& gp=grind->processed;
+                gp.state_2504=gp.state_2508=rf::state_value(state); // captured state
+                gp.category_2512=rf::state_category(state);           // PhysOut State12 of the completed tick
+                gp.flags_2468=flags_2468;gp.flags_2472=flags_2472;gp.flags_2476=flags_2476;gp.flags_2484=flags_2484;gp.flags_2488=flags_2488;
+                gp.velocity_400=deck_v4(8);                            // SkateboardMotion 80
+                gp.speed_2652=rf::length(gp.velocity_400);             // SkateboardMotion 160
+                gp.wheel_count_2556=wheel_count;
+                gp.grind_words_2532_2536=grind->output().words_136_140; // Grinds 136/140 of the completed tick
+                gp.timestep_2604=dt;
+                gp.state_timer_2664=state_timer_1344;
+                gp.ground_normal_464={out.wheel_normal[0],out.wheel_normal[1],out.wheel_normal[2],out.wheel_normal[3]}; // Ground96 (HOST wheel normal)
+                gp.up_544={out.reckoning_up[0],out.reckoning_up[1],out.reckoning_up[2],0.f};                      // Reckoning96
+                gp.com_velocity_608=skater_com(out)[1];               // Reckoning16 (Air 452 never set)
+                auto& gc=grind->context;
+                gc.board=deck_frame4();                                // Processed64..127
+                gc.air_counter=selector.post_grind_jump_counter;       // selector +40 before this tick's update
+                gc.tip_state=gp.state_2504;
+                gc.air_targeting_grind_9653=trajectory->selector().grind_locked_to_middle();
+                gc.balance_2720=out.balance_2720;
+                gc.translation_2796=out.grind_translation_2796;
+                gc.stability_nudge_2800=out.grind_stability_nudge_2800;
+                gc.up_down_2804=out.grind_up_down_2804;
+                gc.grab_min_height_2808=out.grind_grab_min_height_2808;
+                grind->pre_update(grind_materials);
+                // PostInput 82DB5588 starts with GrindManager PostUpdate 82D8AB08; the
+                // selector Update below reads its 2476 jumper bits.
+                for(const std::size_t reason:grind->post_update(grind_materials)){
+                    ++grind_wipeout_requests;
+                    std::cout<<"GRIND tick "<<lab.ticks()<<": engagement wipeout request "<<reason<<" (HOST: no wipeout owner)\n";
+                }
+                flags_2476=gp.flags_2476;
+                // Selector GrindContext (board position, Processed592) for this tick's updates.
+                grind->update_context(gc.board[3],skater_com(out)[0],grind_lock_distance);
             }
             // ---- PostInput 82DB5588.
             rf::PostInputFrame pin;
@@ -717,6 +813,7 @@ int main(int argc, char** argv) {
             const auto trajectory_input=selector_input(out);
             rf::run_post_input(post,pin,[&]{auto in=trajectory_input;in.flags_2476=flags_2476;return trajectory->update(in,*trajectory_world);});
             flags_2468=pin.flags_2468;flags_2472=pin.flags_2472;flags_2480=pin.flags_2480;flags_2484=pin.flags_2484;
+            if(grind)flags_2468|=grind->processed.flags_2468&0x0004'0000u; // engagement wipeout bit 18 (post_input.rs)
             // ---- CalcSuggestedState 82D8ADE8.
             rf::StateSelectionInput si;
             auto& p=si.processed;
@@ -726,7 +823,13 @@ int main(int argc, char** argv) {
             p.field_2572=pin.state_frames_2572;
             p.state_timer_2664=state_timer_1344;
             p.trajectory_collision_time_2772=publication.air_184; // Processed2772 <- Air 184 of the completed tick
-            // HOST neutral: grind 1248/1488/1516, external path 1776, Slide 2732, Revert 2744 (value-initialized 0).
+            // REF grind investigation (GrindManager PostUpdate 82D8AB08): Processed1248 / 1488 / 1516.
+            if(grind){
+                p.grind_type_1248=grind->investigation().family_1248;
+                p.grind_candidate_1488=grind->investigation().valid_1488;
+                p.grind_investigation_flags_1516=grind->investigation().flags_1516;
+            }
+            // HOST neutral: external path 1776, Slide 2732, Revert 2744 (value-initialized 0).
             si.skateboard_contact_count_869=static_cast<std::uint8_t>(wheel_count);
             // REF wheel lines 82C07788 / publish 82C079E0 (board_ground.rs): four zero-radius
             // queries 0.2 m (3E4CCCCD) from each wheel along -Reckoning1152 up, started before
@@ -776,7 +879,9 @@ int main(int argc, char** argv) {
             }
             // Animated board target (82BDDA5C) for the hook while the state animates the board.
             std::optional<AnimationPoseFrame> world_pose;
-            if(state!=PS::PhysicsGround&&state!=PS::KnownAir)world_pose=hook_from_animation(out,state==PS::GroundAnimation); // 82BDDA10: GroundAnimation fast, PhysicsAir slow
+            // (The grind states drive the hook from their own orientation / pop, below.)
+            if(state!=PS::PhysicsGround&&state!=PS::KnownAir&&!is_grind_state(state))
+                world_pose=hook_from_animation(out,state==PS::GroundAnimation); // 82BDDA10: GroundAnimation fast, PhysicsAir slow
             if(state==PS::KnownAir){ // 82D35C58: InitTrajectoryInfo on a changed selection, trajectory follow, time in state
                 const ka::ReckoningFields fields{{out.reckoning_up[0],out.reckoning_up[1],out.reckoning_up[2],0.f},out.reckoning_heading,
                                                  out.air_spin_angle,out.air_spin_speed}; // Reckoning 1152 / 1200 / 1568 / 1572
@@ -807,9 +912,49 @@ int main(int argc, char** argv) {
                     if(graph)graph->set_skeleton_root(roots.animation_to_world);
                 } else world_pose=hook_from_animation(out,true);
             }
-            place_skater();
+            if(!is_grind_state(state))place_skater(); // the grind update places the skater after its skeleton update
             // ---- The selected state's update.
             launched_442=false;
+            if(grind&&is_grind_state(state)){
+                // ---- Grinds: common Update 82D3F4E8 (substate 82D40AF8, family contact / release
+                // bodies) or Nonspecific 82D42DF0 (grind_state.hpp), then the skeleton update the
+                // state asks for: a pop's animated update 82BDDA10 (slow blend), else the ground
+                // update 82BDF530 + error capture 82C04368.
+                const auto& d=lab.body();
+                gro::gr::GrindTickInput gi;
+                gi.deck=deck_frame4();
+                const bool flipped=(flags_2468&0x0010'0000u)!=0;
+                gi.effective_forward=flipped?rf::V4{-f(d[24]),-f(d[25]),-f(d[26]),0.f}:rf::V4{f(d[24]),f(d[25]),f(d[26]),0.f}; // BoardToolkit effective[2]
+                gi.total_mass_2660=lab.total_body_mass();
+                gi.update_frequency=lab.update_frequency();
+                // The state update reads the Processed flag words after PostInput (edge-filtered `jump`, latches).
+                auto& gp=grind->processed;
+                gp.flags_2468=flags_2468;gp.flags_2472=flags_2472;gp.flags_2476=flags_2476;gp.flags_2484=flags_2484;gp.flags_2488=flags_2488;
+                gi.processed=&gp;
+                gi.state_variant_2528=0; // physics_mode easy
+                gi.jump_strength=out.jump.jump_strength;
+                gi.stability_nudge_2800=out.grind_stability_nudge_2800;
+                for(const auto& c:lab.last_contacts())if(c.body_a<4)gi.wheel_contacts[c.body_a]=true;
+                const auto result=grind->update(gi,flags_2476,grind_board);
+                if(result.prediction_velocity){ // 82D40CFC / 82D40D0C: predicted board position = position + v dt
+                    const auto& v=*result.prediction_velocity;
+                    roots.supplied_prediction=std::array<float,4>{std::fma(v[0],dt,f(d[4])),std::fma(v[1],dt,f(d[5])),std::fma(v[2],dt,f(d[6])),0.f};
+                }
+                if(result.jumped_now){
+                    ++grind_pops;
+                    std::cout<<"GRIND tick "<<lab.ticks()<<": pop from "<<state_name(state)<<" velocity "<<f(d[8])<<','<<f(d[9])<<','<<f(d[10])<<'\n';
+                    if(!skater_on_deck)world_pose=hook_from_animation(out,false); // skeleton::animated (fast_blend false)
+                } else if(result.ground_skeleton){
+                    // Nonspecific with 2472 bit 22 on an animated board takes the animated target.
+                    const bool animated=result.animated_skeleton_target&&rf::is_skateboard_animated(
+                        rf::SkeletonAnimationState{skeleton_mode_16420,f(out.parts[0][9]),selector_settings->animated_board_threshold});
+                    if(animated)world_pose=hook_from_animation(out,false);
+                    else update_roots(out,true); // 82BDF530 ground skeleton update
+                    capture_board_error(out);    // 82C04368
+                }
+                if(result.launched_velocity)lab.set_linear_velocity({(*result.launched_velocity)[0],(*result.launched_velocity)[1],(*result.launched_velocity)[2]});
+                place_skater();
+            }
             switch(state){
             case PS::GroundAnimation:
                 if((flags_2468&0x0040'0000u)!=0u){ // 82D33E30 jump branch on the edge-filtered `jump`: 82D93618
@@ -869,6 +1014,13 @@ int main(int argc, char** argv) {
                 publication.air_32=publication.air_144=known_air.landing_normal_64;
                 published_ttl.push_back({lab.ticks(),publication.air_184});
             }
+            // Grinds PhysOut: reset 82DE3518 + grind Fill 82D40EA0 (its pop publishes Air 442 / 128);
+            // the chromosome / camera conditions run after the solve (next graph tick).
+            if(grind){
+                if(const auto velocity=grind->fill(rf::state_value(state))){launched_442=true;launch_velocity_128=*velocity;}
+                grind_riding_fakie=out.riding_fakie;
+                grind_prepare_jump_439=(flags_2468&0x0020'0000u)!=0;
+            }
         };
         const auto graph_tick=[&]{
             if(air!=Air::ground&&lab.skater())hips_max_turn=std::max(hips_max_turn,turn(hips_takeoff,hips_basis()));
@@ -881,7 +1033,31 @@ int main(int argc, char** argv) {
                     std::cout<<"GRAPH_SKATER air "<<lab.ticks()-launch_tick<<" ticks, deck rise "<<air_max_y-launch_y<<" m\n";land("landed");}
             }
             gs::TickOutput out;
-            const auto phase=air==Air::ground?gs::PhysicalPhase::ground:air==Air::takeoff?gs::PhysicalPhase::takeoff:gs::PhysicalPhase::air;
+            const auto phase=air==Air::ground?gs::PhysicalPhase::ground:air==Air::takeoff?gs::PhysicalPhase::takeoff
+                            :air==Air::grind?gs::PhysicalPhase::grind:gs::PhysicalPhase::air;
+            // ---- Grinds: the publication conditions after the completed solve (82DB7948 grinding 316,
+            // chromosome 82DEE508 with the deck part / effective forward / physical feet, contact
+            // conditioner 82DF0640) and Air 443 (ProcessOutput copies selector 9653), then the
+            // graphs read them with the rest of the PhysOut.
+            std::optional<gs::GrindReckoningCall> grind_call;
+            if(game_owner&&grind){
+                const auto& d=lab.body();
+                gro::ViewerGrind::CompletedPose pose;
+                pose.deck_right={f(d[16]),f(d[17]),f(d[18]),0.f};
+                pose.deck_forward={f(d[24]),f(d[25]),f(d[26]),0.f};
+                pose.deck_position=pose.deck_com={f(d[4]),f(d[5]),f(d[6]),0.f};
+                const float sign=board_flipped?-1.f:1.f; // BoardMotionOutput effective basis (control sign of the completed tick)
+                pose.effective_forward={f(d[24])*sign,f(d[25])*sign,f(d[26])*sign,0.f};
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+                if(const auto* actor=lab.skater())
+                    for(unsigned k=0;k<2;++k){const auto& part=actor->record.pose[k==0?19:15];pose.feet[k]={f(part[0]),f(part[1]),f(part[2]),f(part[3])};}
+#endif
+                pose.riding_fakie=grind_riding_fakie;
+                pose.prepare_jump_439=grind_prepare_jump_439;
+                grind->condition(rf::state_value(state),pose);
+                grind->publish(publication,trajectory->selector().grind_locked_to_middle(),state==PS::KnownAir&&known_air.targeting_grind_213);
+                if(air==Air::grind)grind_call=grind->take_call();
+            }
             // PhysicsAir 82D346C0 reads the trajectory selector's suggested landing normal for the air
             // reckoning; KnownAir runs the same air reckoning here (HOST: its own 82D35C58 reckoning call
             // with the selection's landing normal and alignment blend is not ported).
@@ -889,7 +1065,7 @@ int main(int argc, char** argv) {
             if(game_owner&&air==Air::air)suggested=trajectory->suggested_normal();
             try{
                 out=graph->tick(lab,phase,tick_pads,tick_device,suggested,game_owner?&publication:nullptr,
-                                game_owner&&known_air_call_pending?&known_air_call:nullptr);
+                                game_owner&&known_air_call_pending?&known_air_call:nullptr,grind_call?&*grind_call:nullptr);
                 known_air_call_pending=false;
             }
             catch(const std::exception& e){
@@ -938,7 +1114,7 @@ int main(int argc, char** argv) {
                 last_state=out.state;last_tree=out.tree;
             }
             if(anim_trace){
-                std::cout<<"TRACE tick "<<lab.ticks()<<" "<<phase_name(air)<<" deck_y "<<f(deck_now[5])<<" vy "<<f(deck_now[9])<<" speed "<<std::hypot(f(deck_now[8]),f(deck_now[10]))
+                std::cout<<"TRACE tick "<<lab.ticks()<<" "<<phase_name(air)<<" deck_xz "<<f(deck_now[4])<<','<<f(deck_now[6])<<" deck_y "<<f(deck_now[5])<<" vy "<<f(deck_now[9])<<" speed "<<std::hypot(f(deck_now[8]),f(deck_now[10]))
                          <<" up_y "<<f(deck_now[21])<<" fwd "<<f(deck_now[24])<<','<<f(deck_now[26])
                          <<" ttl "<<(out.time_to_land?std::to_string(*out.time_to_land):std::string("-"))
                          <<" state "<<out.physical_state<<" air184 "<<(game_owner?std::to_string(publication.air_184):std::string("-"))
@@ -1139,6 +1315,8 @@ int main(int argc, char** argv) {
             if(game_owner){
                 std::cout<<"STATE_SELECTION summary: physics state "<<rf::state_value(state)<<", "<<state_changes<<" changes, "<<unsupported_requests
                          <<" unsupported requests; selected ids: "<<state_sequence<<'\n';
+                if(grind)std::cout<<"GRIND summary: grind pops "<<grind_pops<<", HOST wipeout requests "<<grind_wipeout_requests
+                                  <<"; deck "<<f(b[4])<<','<<f(b[5])<<','<<f(b[6])<<'\n';
                 if(ttl_count_published||ttl_count_ballistic)
                     std::cout<<"TIME_TO_LAND summary: mean |error| vs the actual landing: published Air184 "
                              <<(ttl_count_published?ttl_error_published/static_cast<double>(ttl_count_published):-1.)<<" s over "<<ttl_count_published

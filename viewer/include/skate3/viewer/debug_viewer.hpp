@@ -124,6 +124,10 @@ public:
 
     // Original collision (read-only) for host-side debug queries.
     const CollisionWorld& collision() const;
+    // Grind splines of a .skate map (its rails and WMET extensions, the inputs
+    // of a static grind provider); empty for .s3collision maps.
+    const std::vector<assets::SkateRail>& map_rails() const;
+    const std::vector<assets::SkateExtension>& map_grind_extensions() const;
 
     // Host input. Viewer-reserved keys: WASD QE Shift Ctrl, 1-6, Z C G X R B O M V I P L,
     // [ ] J K F1 F2 F, Esc, mouse. Free for the host: Space, N, T, Y, U, H, 7-9, 0,

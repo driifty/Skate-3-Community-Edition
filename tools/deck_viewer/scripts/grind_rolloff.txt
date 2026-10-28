@@ -1,0 +1,8 @@
+# Deck viewer scripted input (HOST automation, see script_input.hpp); run after
+# --advance-ticks 60 on University (README "Grinds").
+# The same ollie onto the planter ledge, then hold the 50-50 along the curved
+# edge until the grind ends on its own (Nonspecific 701 -> PhysicsGround 100).
+0    hold A 90        # mongo push
+195  right 0 -1 30    # anticipation crouch
+225  flick Ollie      # pop toward the ledge
+520  end

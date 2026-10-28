@@ -1,0 +1,12 @@
+# Deck viewer scripted input (HOST automation, see script_input.hpp); run after
+# --advance-ticks 60 on University (README "Grinds").
+# Push off from the spawn toward the round planter north of it, crouch and
+# ollie so the trajectory selector locks onto the planter's ledge edge
+# (KnownAir 201 -> GrindFiftyFifty 401, then 5-0 403 along the curved edge),
+# then crouch and ollie out of the grind (Ollie.Takeoff.FromGrind) and land.
+0    hold A 90        # mongo push
+195  right 0 -1 30    # anticipation crouch
+225  flick Ollie      # pop toward the ledge
+290  right 0 -1 30    # crouch on the ledge
+320  flick Ollie      # ollie out of the grind
+620  end
