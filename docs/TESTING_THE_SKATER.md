@@ -61,8 +61,9 @@ game.
   left stick; X jumps on foot; LT drops / picks up the board, RT throws it.
   Hippy jump: A + X while riding. Bailing out of a grind can leave you running
   out on foot.
-- **Normal physics mode.** The viewer runs the mode TU3's reset requests
-  (Normal), so ollie height depends on how hard and how long you crouch and
+- **Easy physics mode (default).** The viewer runs Easy, published to the
+  animation graph as the requested physics mode like the game's difficulty
+  setting. Ollie height depends on how hard and how long you crouch and
   flick. The pop measures the skater's height from the ground under the
   wheels, as the game does (it used to measure from the deck centre and popped
   too high): about 2.4 m/s for a quick flick, 3.4-3.5 m/s for a full crouch on

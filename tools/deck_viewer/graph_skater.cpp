@@ -1127,7 +1127,9 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
 
     // ------------------------------------------------ advance
     AdditionalResetFields reset{};
-    reset.requested_physics_mode = 1; // AnimationPhaseOutput::new
+    // skate-game animation_phase_packet.rs: the reset's requested physics mode is the profile's
+    // physics_mode (the selected difficulty), published as packet state variant 10928.
+    reset.requested_physics_mode = static_cast<std::uint32_t>(I.physics_mode);
     skater.advance(I.graphs, dt, intents.action_intents, physical, reset);
 
     // ------------------------------------------------ outputs

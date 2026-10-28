@@ -228,9 +228,9 @@ using Pads = std::array<std::optional<PadState>, 4>; // nullopt = failed poll
 struct Paths {
     std::filesystem::path asset_root; // contains private/stock/data/{anim,state,joystick}
     std::filesystem::path db_big;     // owned game data big/db.big (Attribulator vault)
-    // AnimationProfile physics_mode (Processed2528 / packet 10928): 0 easy, 1 normal,
-    // 2 hardcore. The TU3 actor reset 82590028 requests 1 (normal).
-    std::size_t physics_mode = 1;
+    // AnimationProfile physics_mode (Processed2528 / packet 10928): 0 easy (default), 1 normal,
+    // 2 hardcore: the player's difficulty, published as the packet's requested physics mode.
+    std::size_t physics_mode = 0;
 };
 // The stock physics_mode collection keys, in the 82DB1B08 order.
 inline const char* physics_mode_key(std::size_t index) {

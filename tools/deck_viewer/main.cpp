@@ -186,8 +186,8 @@ int main(int argc, char** argv) {
         // Graph skater inputs: the owned stock install (private/stock/data/{anim,state,joystick})
         // and db.big (default: the game data folder the renderer uses).
         std::filesystem::path anim_assets = "../recomp build/data/installations/eca3010fa39e4723a617c970ef0e0190/assets";
-        // AnimationProfile physics_mode (Processed2528): the TU3 actor reset 82590028 requests 1 (normal).
-        std::size_t physics_mode=1;
+        // AnimationProfile physics_mode (Processed2528): the player's difficulty, 0 easy (default), 1 normal, 2 hardcore.
+        std::size_t physics_mode=0;
         std::optional<std::filesystem::path> anim_db;
         bool graph_enabled=true, anim_trace=false, skater_on_deck=false, host_steering=false, host_air_owner=false, host_skinning=false;
         bool host_foot_ik=false,foot_ik_trace=false; // --host-foot-ik: mapped parts straight to the drives, no post-physics IK
@@ -414,7 +414,7 @@ int main(int argc, char** argv) {
                              <<" (assets "<<anim_assets.string()<<", "<<db.string()<<"); observations: tools/deck_viewer/README.md\n"
                              <<"GRAPH_SKATER game configuration: Tu3Generated controllers, VBR block-boundary keys, deferred ACS command encoding"
                                " (the SkaterAnimation defaults verified against TU3's deferred pipeline); physics_mode "
-                             <<gs::physics_mode_key(physics_mode)<<" (--physics-mode easy|normal|hardcore; TU3 reset requests normal)\n";
+                             <<gs::physics_mode_key(physics_mode)<<" (--physics-mode easy|normal|hardcore; default easy)\n";
             else std::cout<<"GRAPH_SKATER unavailable ("<<why<<"): "<<(attached?"static bind pose":"board only")<<". Pass --anim-assets / --anim-db.\n";
         } else std::cout<<"GRAPH_SKATER disabled (--static-skater): static bind pose\n";
         const bool graph_jumps=graph&&profile.jump&&lab.has_hook();
