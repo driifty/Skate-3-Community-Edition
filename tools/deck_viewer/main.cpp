@@ -11,6 +11,7 @@
 // DebugViewer's public API.
 #include "skate3/deck_lab.hpp"
 #include "skate3/viewer/debug_viewer.hpp"
+#include "skate3/viewer/scene_sun.hpp"
 #include <windows.h>
 #include <Xinput.h>
 #include "host_controls.hpp"
@@ -178,7 +179,8 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
         // Sun, fog, colour grade and lighting come from the district's render_locations collection (university, downtown, industrial, skateschool);
         // an explicit --render-location below still wins. Unknown names keep the University defaults.
         { std::string district=options.map.stem().string();for(auto& c:district)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-          if(district=="university"||district=="downtown"||district=="industrial"||district=="skateschool")options.shadow_location=district; }
+          if(district=="university"||district=="downtown"||district=="industrial"||district=="skateschool")options.shadow_location=district;
+          if(district=="createskater")options.shadow_location="cas"; } // the retail character-creator render location (sun, fog, grade)
         options.board_body_id=profile.board?7u:1u;
         // This host publishes board parts only. Body2 is a wheel, not a
         // skater; bind Low follow to the deck's +Z riding direction.
@@ -299,7 +301,7 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
             else if(arg=="--camera-trace") camera_trace_every=std::stoull(argv[++i]);
             else if(arg=="--menu-open") open_menu=std::string(argv[++i])!="0";
             else if(arg=="--scene-row") scene_row=std::stoi(argv[++i]); // the picker row whose skater this scene viewer shows
-            else if(arg=="--scene-picker") scene_picker=true; // started on the character-creator set with the Free Play skater picker open
+            else if(arg=="--scene-picker") {scene_picker=true;viewer::scene_sun_yaw_degrees=90.f;} // started on the character-creator set with the Free Play skater picker open
             else if(arg=="--freeskate-options") open_freeskate_options=true; // opens the Free Play options screen (no crossbar route traced yet)
             else if(arg=="--exe-image") menu_options.exe_image=argv[++i];
             else if(arg=="--advance-ticks") advance_ticks=std::stoull(argv[++i]);

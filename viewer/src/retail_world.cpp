@@ -1,4 +1,5 @@
 #include "retail_world.hpp"
+#include "skate3/viewer/scene_sun.hpp"
 #include "skate3/assets/skater_model.hpp"
 #include "skate3/assets/game_data.hpp"
 #include "skate3/assets/big_archive.hpp"
@@ -100,6 +101,7 @@ RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std:
     if(globals.size()<3)throw std::runtime_error("world: short g_envattributes");
     const auto& s=field(db,*loc,"sun_position").raw;
     std::array<float,4> sun{be_float(s,0),be_float(s,4),be_float(s,8),0};
+    if(viewer::scene_sun_yaw_degrees!=0.f){const float yaw=viewer::scene_sun_yaw_degrees*3.14159265358979f/180.f,c=std::cos(yaw),si=std::sin(yaw);const float x=sun[0],z=sun[2];sun[0]=x*c+z*si;sun[2]=-x*si+z*c;} // see scene_sun.hpp
     const auto len=std::sqrt(sun[0]*sun[0]+sun[1]*sun[1]+sun[2]*sun[2]);
     if(!(len>0))throw std::runtime_error("world: invalid authored sun");for(unsigned i=0;i<3;++i)sun[i]/=len;
     const std::set<std::string> supported{"defaultenvironment_defaultPS","baseenvironment_defaultPS",
