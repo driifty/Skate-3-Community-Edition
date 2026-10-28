@@ -74,3 +74,11 @@ y = 200. Packed by `tools/cas/pack_createskater.py` into `private/cas/CreateSkat
   (`skater_male01`, `tourist_female01`, `jock01`, `bum03`, `male_ambassador_big`, `female_granny_1`) hashed with the vault hash64.
 * NOT DONE: entity records (not in the shipped db.big), pedestrian conversion, the pedestrian motion-graph runtime, spawner,
   vehicles.
+
+## 7. Hands and fingers (how they work)
+
+* Mesh: Arm slot skinned to finger joints (per hand 17: Hand, Index1-3, Middle1-3, InHandPinky, Pinky1-3, InHandRing, Ring1-3, Thumb1-3).
+* Rig: 148-bone hierarchy; body 0..31 (+ board bones 25..31), left fingers 32..48 (parent LEFTHAND 16), right fingers 49..65 (parent RIGHTHAND 12).
+* Retail grip: finger tracks inside `CAS_STAND` (cac_viewer_*.abin) over the CAC bind pose (ACS AddSQT deltas).
+* Gameplay: `SkaterRightHand.abin` / `SkaterLeftHand.abin` (17-bone hand rigs, clip `POSES` = 62 hand poses at 60 fps), `*HandPres.abin` bind rigs, driven by `Sk8::Actor::DispatchHandsFaceAnim` (82593318). Faces: `SkaterFacePres.abin` (49 bones, 102 poses).
+* Viewer bundles currently carry only the 36 body joints, so fingers are rigid (open hand). See HANDOFF 'HOW THE GAME'S HANDS WORK' for the fix plan.
