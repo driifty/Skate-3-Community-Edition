@@ -614,6 +614,14 @@ int main(int argc, char** argv) {
             r[0]={c[0],c[1],c[2],0.f};r[1]=deck_v4(8);return r;
         };
         // air_phase/input.rs selector_input: the Processed fields of this tick.
+        // Skeleton error correction (skate-core skeleton_output/correction.rs,
+        // PostWipeoutCheck 82BD83E0 / 82BEC2C0): every on-board update (ground,
+        // GroundAnimation, air, KnownAir) leaves Skeleton16388 pending; post-physics
+        // the observed record parts 1..23 move by the board prediction error
+        // (82BD8194: solved deck minus Skeleton16112), tangential to Processed544 plus
+        // only its downward part, unless 2468 bit 18. The record is the drawn skater;
+        // the board, solver states, COM and velocity history are left alone.
+        rf::V4 processed_up_544{0.f,1.f,0.f,0.f},record_offset{},previous_record_offset{};
         const auto selector_input=[&](const gs::TickOutput& out){
             tr::SelectorInput in;
             in.gravity=deck_v4(36);                                  // simulation gravity (body words 36..38)
@@ -621,6 +629,7 @@ int main(int argc, char** argv) {
             in.contact_position=ground_history.current_1216;         // Processed496 (82C02840)
             in.heading_direction=ground_history.damped_delta_1248;   // Processed512
             in.reference_up={out.reckoning_up[0],out.reckoning_up[1],out.reckoning_up[2],0.f}; // Processed544 <- Reckoning96
+            processed_up_544=in.reference_up;
             in.board_vertical_velocity=f(lab.body()[9]);             // Processed404
             in.directional_input=out.transition_action_2636;         // Processed2636
             in.previous_physics_state=state_2504;
@@ -1096,6 +1105,13 @@ int main(int argc, char** argv) {
             else target_static_skater(lab);
 #endif
             lab.tick(world);
+            previous_record_offset=record_offset;record_offset={};
+            if(graph&&!(flags_2468&(1u<<18))){
+                const auto& d=lab.body();rf::V4 error{};
+                for(unsigned k=0;k<3;++k)error[k]=f(d[4+k])-roots.predicted_board_position[k];
+                const float distance=rf::dot3(error,processed_up_544),allowed=std::min(0.f,distance);
+                for(unsigned k=0;k<4;++k)record_offset[k]=std::fma(processed_up_544[k],allowed,error[k]-processed_up_544[k]*distance);
+            }
             if(graph){deck_wobble_sample=deck_wobble.update(deck_wobble_settings);viewer.set_board_wobble(deck_wobble_sample.tilt,deck_wobble_sample.squish);}
         };
         for(std::uint64_t i=0;i<advance_ticks;++i)fixed_tick();
@@ -1358,6 +1374,7 @@ int main(int argc, char** argv) {
                 for(unsigned i=0;i<24;++i){const auto pose=viewer::host::interpolate_body(previous_actor[i],lab.skater()->state.parts[i].body,alpha,100+i);
                     const auto basis=quaternion_to_basis(pose.rotation,QuaternionOrder::xyzw);Mat4 m{};
                     for(unsigned c=0;c<3;++c){m[c*4]=basis[c].x;m[c*4+1]=basis[c].y;m[c*4+2]=basis[c].z;}m[12]=pose.position[0];m[13]=pose.position[1];m[14]=pose.position[2];m[15]=1.f;
+                    if(i>0&&!host_skinning)for(unsigned k=0;k<3;++k)m[12+k]+=std::lerp(previous_record_offset[k],record_offset[k],alpha); // 82BEC2C0
                     part_world[i]=m;live[i]=multiply(m,character_bind_inverse[i]);}
                 if(render_pose_ready&&render_locals.size()==render_bind_inverse.size()){
                     // Game render pose (render_pose.rs / 82DB95E8): animation globals, mapped bones
