@@ -4523,7 +4523,13 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
                         std::cout<<"MISSION_MAP loading "<<district<<" destination="<<request<<'\n';break;
                     }
                     const auto p=mission_host->teleport_to(request);spawn={p[0],p[1],p[2]};
-                    lab.restore_linear_drag();drop();air=Air::ground;if(graph)graph->reset_host_trackers();accumulator=0;camera_force_reset=true;menu->toggle();
+                    // The same reset as T: without the game owner's ResetSystems / prediction / board reset the physical
+                    // skater stayed at the old spot and wiped out (pose error ~ the teleport distance) a few ticks later.
+                    teleport_player_state();if(air!=Air::ground&&lab.has_hook())lab.enter_ground();
+                    lab.restore_linear_drag();drop();air=Air::ground;if(graph)graph->reset_host_trackers();accumulator=0;camera_force_reset=true;
+                    roots.supplied_prediction=std::array<float,4>{f(lab.body()[4]),f(lab.body()[5]),f(lab.body()[6]),0.f}; // teleport 82BDFE58
+                    board_animation.reset(); // reset_board 82C0606C
+                    menu->toggle();
                     if(std::exchange(menu->mission_map_model().signup_request,false))mission_host->map_signup(request);
                 }
 #endif

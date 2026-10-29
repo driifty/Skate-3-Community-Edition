@@ -1448,3 +1448,12 @@ writes the hands skin), cas/CreateSkater.skate, cas_stand.sqt, cas_stand_male.cl
 although their banks differ; not investigated). Picker fix: with 103-joint pros the --scene-picker path left 45 joints without a CAC
 bone on the physics parts (face smeared, lower legs gone); they now ride on their nearest posed ancestor like the render pose.
 Missions / district travel need SKATE3_BUILD_MISSIONS=ON, which needs Lua 5.1.5 source (none on this machine; download not done).
+(31) 2026-10-29 21:30: missions ON. Lua 5.1.5 fetched with tools/mission_data/setup_lua51.py (user OK'd the download; SHA256
+checked) into ignored private/third-party; build-vulkan-debug reconfigured -DSKATE3_BUILD_MISSIONS=ON. Release all targets clean,
+CTest 130/130, university_regression PASS (7 scenarios, 12 checks), 37 scripts identical apart from the menu / mission / trick-score
+lines. Mission data is University only, so Challenge Map > Locations teleports within University (cross-district travel for
+locations is not wired). FIX: the map teleport only dropped the deck; the physical skater stayed behind and wiped out (pose error
+~395 = the distance). It now runs the T reset (teleport_player_state, enter_ground, prediction, board_animation.reset). Verified
+hidden: --mission-entry-input "60:pause,90:select,150:tab_next,170:tab_next,220:down,235:down,255:select,290:select,330:select"
+teleports to Campus Entrance and lands at tick 29. OPEN: --mission-inspect fe:dist_university_observatory --frames 200 --hidden never
+exited (stopped after 5 min); the location resolved; not diagnosed (developer flag only).
