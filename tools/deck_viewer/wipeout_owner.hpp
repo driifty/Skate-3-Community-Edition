@@ -624,6 +624,7 @@ inline void observe_contacts(Owner& o, const research::SkaterAssembly& actor, co
         const V own = velocity(static_cast<std::uint32_t>(part)), other = velocity(is_a ? b : a);
         r.relative_linear_velocity = {own[0] - other[0], own[1] - other[1], own[2] - other[2], 0.f};
         r.other_surface = static_cast<std::uint16_t>(is_a ? w[55] : w[55] >> 16);
+        r.own_entity = is_a ? b_attached : a_attached; // the attached bodies are the rider's skeleton (82C07F38..7F4C)
         board_reports.push_back(r);
     }
     o.board_ground.update(board_reports, o.wheel_lines, in.reckoning_up, o.s.maximum_ground_angle_degrees, o.board_wiping_out);

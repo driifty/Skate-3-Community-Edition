@@ -39,3 +39,45 @@
 450 left 0 1 60
 530 hold Y 6
 680 end
+== c_cannonball_early
+0 hold Y 6
+100 trigger LT 255 10
+160 left 0 1 100
+160 hold A 100
+230 hold X 6
+245 hold Y 6
+460 end
+== c_cannonball_late
+0 hold Y 6
+100 trigger LT 255 10
+160 left 0 1 100
+160 hold A 100
+230 hold X 6
+262 hold Y 3
+460 end
+== c_cannonball_too_late
+0 hold Y 6
+100 trigger LT 255 10
+160 left 0 1 100
+160 hold A 100
+230 hold X 6
+268 hold Y 3
+460 end
+== d_airmount_lateflip
+0 hold Y 6
+100 trigger LT 255 10
+160 left 0 1 100
+160 hold A 100
+230 hold X 6
+233 hold Y 4
+250 flick L_F_Kickflip skater_air.pat
+460 end
+== d_airmount_lateflip_short
+0 hold Y 6
+100 trigger LT 255 10
+160 left 0 1 100
+160 hold A 100
+230 hold X 6
+245 hold Y 6
+261 flick L_F_Kickflip skater_air.pat
+460 end

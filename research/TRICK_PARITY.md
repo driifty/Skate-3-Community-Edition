@@ -62,6 +62,19 @@ coping).
 
 ## Port bugs fixed during the audit (TU3 listing)
 
+- Air mount hand-back (2026-10-29; README "Off-board" -> "Air mount hand-back"). (1) BoardGround 82C07D20 skips a
+  board contact whose other body has the board's entity (Body+32, 82C07F38..7F4C). The viewer counted the rider's
+  feet on the released board (group 7) as Collision 3472 / 3475, so KnownAir landed 0.05 s after every air mount
+  and a late flip ran out. (2) PhysicsAir Enter's Request(7) + Request(6) and KnownAir Enter's Request(7)
+  (82D343A0..343C0, 82D352F4..352FC) now run, so the Biped collision policy ends at the mount. fix_cases:
+  `d_airmount_lateflip` lands a late kickflip after an air mount (before: lost to a mid-air "landing");
+  `c_cannonball_early` lands once (before: a contact landing 1 m up and a bounce); in `d_airmount_lateflip_short`
+  the flip now starts and is still turning at the real landing (WipeoutGround, request 2). Before, it ran out at once.
+  Matrix (PAR=1): misc, darkslide and bank_spin summaries are identical with and without the HOST flags. Only
+  off-board board speeds after run-outs differ. The original fix_cases are unchanged. Board retrieval (teleport to DistanceForMountedReturn, the 0.1 s
+  mounting pull, TargetPositionWithVelocity) was checked and matches TU3. The cannonball's speed gain was not found:
+  `c_cannonball_late` mounts and rolls away at about 4.9 m/s, and `c_cannonball_too_late` wipes out as TU3's
+  graph does. `--host-board-own-contacts --host-air-collision-request` give the previous behaviour.
 - Skeleton collision publication and the collision response (2026-10-29; README "Ground riding",
   "Collision response"): ProcessData 82BD8E54..8E88 publishes Processed2472 bit 17 (SkeletonCollision+4070,
   a compliant skater part touching the world) and Processed736 (Skeleton16272 while +4077); 82D944E8

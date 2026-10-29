@@ -538,6 +538,9 @@ struct BoardContactReport {
     std::size_t part{};               // BodyId: wheels 0..3, trucks 4 / 5, deck 6
     V normal{}, position{}, relative_linear_velocity{};
     std::uint16_t other_surface{};
+    // The other body is a Sk8::Physics::Body of the same entity as the board (Body+32, written by the
+    // SkateboardBody / SkeletonBody constructors 82C067F4 / 82BE4620): the rider's own skeleton.
+    bool own_entity{};
 };
 struct PartGroundContact {
     bool in_contact{};
@@ -554,11 +557,14 @@ struct BoardGround {
     std::uint8_t part_contact_count{}, wheel_contact_count{};
     std::array<float, 4> wheel_angular_drag{};
     std::array<std::uint32_t, 3> part_audio_surfaces{};
+    // HOST switch (--host-board-own-contacts): the rider's own skeleton contacts count as board part contacts
+    // (the reference's board_reports.rs routing, before the 82C07F38..7F4C entity test was ported).
+    bool host_own_entity_contacts{};
 
     // PostPhysics 82C082B8..8444: only the previous velocities (the accelerations are not read here).
     void sample_velocities(const std::array<V, 7>& velocities) { previous_velocities = velocities; }
 
-    // 82C07D20 over the static world reports, in report order.
+    // 82C07D20 over the static world and attached-body reports, in report order.
     void update(const std::vector<BoardContactReport>& reports, const WheelLineState& lines, const V& reckoning_up,
                 float maximum_ground_angle_degrees, bool board_wiping_out) {
         const V up{0.f, 1.f, 0.f, 0.f};
@@ -591,6 +597,11 @@ struct BoardGround {
                 maximum_closing_speed = closing;
                 closing_velocity = scale(report.normal, -closing);
             }
+            // 82C07F30..7F4C (TU3 listing): a contact whose other body (record+76) is a Body of the board's own
+            // entity (+32 equal, i.e. the rider's skeleton) skips the rest of the record (82C0822C): no surface,
+            // no part contact (844 + part, 82C0819C), no normal / point. The deck projection range and the closing
+            // velocity above are taken before the test. host_own_entity_contacts: the previous (reference) behaviour.
+            if (report.own_entity && !host_own_entity_contacts) continue;
             const std::uint32_t surface = (static_cast<std::uint32_t>(report.other_surface) >> 7) & 31u;
             if (surface == 12) { collision_flags |= 1u << 25; surface_twelve_height = report.position[1]; }
             if (i >= 4) { surfaces[i] = surface; part_audio_surfaces[i - 4] = report.other_surface & 0x7Fu; }

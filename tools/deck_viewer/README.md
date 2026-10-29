@@ -1768,6 +1768,74 @@ ahead of OffBoard is not transcribed (the viewer publishes no WipingOut subject 
 it falls through as before); no look stick (0) and no fixed-in-air subject (452 = 0);
 the on-board categories keep the HOST subject (the board-tied COM, the held frame).
 
+#### Air mount hand-back (board retrieval, rider contacts, air collision requests)
+
+Audited 2026-10-29 from the TU3 listing after the user's play test (cannonball speed glitch, late flip after an
+air mount). Board retrieval matches TU3 and is unchanged:
+InitSkateboardRetrieval 82D75720 reads DistanceForMountedReturn while Processed2480 bit 19 (OB_Mounting) is set,
+else DistanceForBoardReturn (64-bit keys 3076CD606165BBEC / EA33D94184358327 at 82D758FC..592C, checked against the
+attribute hash). If the board is further away, or state 448 is 3, it moves the start to that distance on the
+board-to-target line and calls Skateboard::SetPosition (82D7593C..5990). This is the port's `e.position` teleport,
+so it is TU3 behaviour, not a port cap. The duration is RetrievalTimeVsDist(distance) (34E2F89331F2EB83), capped
+while mounting by MinTimeToRetrieveBoardWhileMounting (4BF44E392C384895, `fsel` at 82D75AA0 = min).
+UpdateSkateboardRetrieval 82D75D58 steps +1/60, warps the fraction with RetrievalSpeedCurve, interpolates start ->
+PART_SKATEBOARD_ROOT, calls Part::SetTransform on the hook and then TargetPositionWithVelocity 82C04270 (every
+board body's linear velocity = (target - deck body position) / dt, W kept). UpdateState 82D75F00 holds once
+progress >= 1: SetVelocity(0) first, then HoldSkateboard 82D75370. LetGoOfSkateboard 82D75440 zeroes the velocity
+only from 448 = 4. Update3_State 82DB6120 orders these as the port does. Measured in `c_cannonball_early`: the
+board at 7 m is moved to 5 m and arrives in 0.1 s (6 ticks, 9 -> 138 m/s on the last step), then held with zero
+velocity. `Sk8::Behaviours::MapButtonPressToChangeVel` 82BAD658 is called only by ComputeFirstPushStrength
+82BAD7A8 and PushCycle 82BADE38, so it affects the push after landing and is not on the mount path.
+
+Two port bugs were fixed, both from the listing:
+
+- **Rider contacts are not board ground contacts.** SkateboardBody::UpdatePostPhysics 82C07D20 runs over the board's
+  contact records. When the other body (record+76) is a Sk8::Physics::Body with the same entity as the board
+  (Body+32, written as the Entity* by the SkateboardBody / SkeletonBody constructors at 82C067F4 / 82BE4620), it
+  skips the rest of the record (82C07F38..7F4C -> 82C0822C). That record sets no part contact (844 + part at
+  82C0819C), no normal or point, and no surface. The deck projection range and the closing velocity are taken
+  before the test. The reference's board_reports.rs routes every attached body into BoardGround, so in the viewer
+  the rider's own skater parts set Collision 3472 / 3475 (Processed2468 bits 16 / 17) whenever the two collide.
+  That happens when the board is released (group 7, which collides with skater group 5 / 6 / 17) or the skater uses
+  the Biped policy. After an air mount, the feet resting on the released board looked like ground contact.
+  KnownAir "landed" 0.05 s after the mount, with the deck up to 1 m in the air, bounced through PhysicsGround ->
+  PhysicsAir, and a late flip turned the contact into a run-out (play test 3: 736 contact, 740 run-out, 744 reason
+  31). `BoardContactReport::own_entity` now marks attached (skater) bodies, and BoardGround::update skips them after
+  the closing velocity (skeleton_feedback.hpp; both report builders, wallride.hpp and wipeout_owner.hpp).
+- **The air Enters' skeleton collision requests.** PhysicsAir Enter 82D34388 sets SkeletonController+18 = 1 and
+  calls Request(7), then Request(6) (82D34398..343C0). KnownAir Enter 82D352D0 sets +18 and calls Request(7)
+  (82D352EC..352FC). Through selector 82D913C0, mode 6 is 82BE3700 and mode 5 is SetUpNormalCollision 82BE70D8 +
+  partial ragdoll off. The viewer ran only Ground Enter's Request(6), so a mount (501 -> 200 -> 201) kept the Biped
+  policy (request 4: group 6, legs 17 / torso 18 / extras 20, partial ragdoll) until the next Ground Enter. Both
+  Enters now send their requests (main.cpp). The normal policy is the viewer's default, so riding states are
+  unchanged.
+
+Results: in `c_cannonball_early` KnownAir now lasts 320 -> 335 and lands once (before: a contact landing at 323
+with the deck 1 m up, a bounce to 200, and landing at 341). `d_airmount_lateflip` (Y two ticks after the running jump,
+L_F_Kickflip 4 ticks into KnownAir): B_LATE_KICKFLIP plays 312 -> 335 and lands riding at 340. Before, KnownAir
+"landed" at 311 and the flick was lost. `d_airmount_lateflip_short` (flick one tick into a 15-tick KnownAir) used to
+run out at once (201 -> 200 -> 500 -> reason 31, the play-test sequence). The flip now starts. The board is still turning at the real
+landing 15 ticks later (338, request 2), which ends in WipeoutGround. Late-Y air mounts (the cannonball timing:
+`c_cannonball_late`) complete when Y comes at least 14 ticks before the Biped landing. That is the 15-frame
+BR_*_AIR_INTO_MOUNT_BSGRAB clip; `c_cannonball_too_late` wipes out through IntoBSGrabMount's `PhysFilteredState
+offboard` transition, as in TU3 (82DE60AC: 501 -> category 6 once OffBoard 320 = time remaining <= dt, 82D30354).
+They roll away at about 4.9 m/s from a 7 m/s jump (4.6 with the HOST flags).
+
+NOT FOUND: the cannonball's speed gain. Where TU3 adds the speed is unknown: retrieval, hold, the hand-back
+(StopController's LetGo), PhysicsAir Enter / Update / UpdateSkateboard, the COM-trajectory placement
+(82BDE600 -> 82C04270) and PhysicsGround Enter (82D37538: only the 503 force) all match the port. Unchecked
+candidates are the first push after the mount (ComputeFirstPushStrength / MapButtonPressToChangeVel with X pressed
+in the air just before Y: the user's input display shows X then Y in every attempt) and the stick-gesture boost.
+Verified: build-vulkan-debug Release builds clean (/W4 /WX). All 37 scripts run `--hidden`, exit 0 with 0 graph
+diagnostics. Thirty-four are identical to the previous logs. Three change, and all still end riding:
+`offboard_air_mount` (KnownAir 240 -> 256 and one landing; it used to land at 243 and bounce 200 -> 100 at 262, the
+open "bounces once" item), `offboard_throw_mount` (one landing at 343, no 103 hop) and `offboard_walk_remount`
+(lands at 278, then a 2-tick GroundAnimation under the mount clip's ForcePhysics mode 0; it used to land at 275 and
+bounce 200 -> 100 at 283). With both HOST flags the 37 logs are identical to the previous ones.
+`--host-board-own-contacts` and `--host-air-collision-request` restore the previous behaviour. `--offboard-trace` now
+also prints a `POSSESSION` line per tick while the controller runs and for 60 ticks after it stops: 448, mounting,
+the retrieval progress, deck position and velocity, skater group and partial ragdoll, and the board part contacts.
+
 #### Mirrored stance (Processed2476 bit 2)
 
 Fixed 2026-10-29 (user play test: getting off after riding fakie / switch, or
@@ -2369,6 +2437,11 @@ present. Geometry, textures and provenance remain ignored/private. See
   82DB452C) is not published in the flag word, the previous behaviour (a
   switch / fakie dismount then turns the Biped root 180 deg; see Off-board,
   "Mirrored stance"). With `--host-grind-trick` it reproduces the previous logs.
+- `--host-board-own-contacts` (diagnostic): the board's contacts with the rider's own skater parts count as board
+  part contacts in BoardGround 82C07D20 (Collision 3472 / 3475, the wheel count). This was the previous behaviour,
+  the reference's routing. TU3 skips them at 82C07F38..7F4C. `--host-air-collision-request` (diagnostic):
+  PhysicsAir Enter (requests 7, 6) and KnownAir Enter (request 7) send no skeleton collision request 82D911A8, the
+  previous behaviour. Together they reproduce the previous logs (see Off-board, "Air mount hand-back").
 - Case-authoring diagnostics (`research/TRICK_PARITY.md`): `--grind-edges R`
   prints every grind primitive within R m of the spawn (`GRIND_EDGE owner start
   end length`); `--action-trace` prints the ActionGraph state path whenever it

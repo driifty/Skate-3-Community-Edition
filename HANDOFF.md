@@ -1350,3 +1350,45 @@ The S3SKTR06 skin changes body binds to the RX2 ones (within 2 cm of RIG_TPOSE).
 private/skater-skinned.s3skater as S3SKTR06 in the main checkout (tools/deck_viewer/README.md "Hands"), keeping the S3SKTR05 file as
 skater-skinned-v5.s3skater; until then the main viewer prints RETAIL_HANDS unavailable (bind-pose fingers). Format tags: S3SKTR06 = hands
 skin, S3SKTR07 = board with authored frames (lighting fix).
+(23) 2026-10-29 19:25: user asked to pull/merge/push. origin/main had nothing new; committed 102904f (board lighting, S3SKTR07) and
+2cdc11f (trick parity + playtest fixes) and pushed to origin/main (l-S4M-l/skate3-cpp). build-play refreshed with both. Still uncommitted /
+in progress: the cannonball + air mount agent (item 21). Hands branch codex/hand-curl-wip and hippy-tu3 are still unmerged.
+(25) 2026-10-29 19:55: playtest package build-dist/Skate3Native-playtest (+ .zip, 44 MB; git-ignored). It holds the build-play exe
+(2cdc11f + lighting), app-local VC143 runtime DLLs, play.bat, README.txt and the generated private/ inputs the viewer needs
+(board-v4.s3deck, skater/board/sky/water/camera bundles, University.s3frames, stock camera .shk, db.big + miscboot.big under
+private/game-data/big, work/retail-ui for the pause menu). The tester moves their recomp data/ folder in; play.bat finds
+data/installations/*/maps/University.skate and passes --anim-assets. Verified hidden: log matches build-play line for line. Paths past
+MAX_PATH (deep unzip folders) make the stategraph check fail, hence the README's short-path note. User report: the hands test build
+(build-play-hands, ec7aef2) deforms the face (nose/eyes pulled forward; clip M:/videos/Videos/2026-10-29 19-39-31.mp4), so the
+hands merge is on hold until that is fixed.
+(26) 2026-10-29 20:05: hands face fix, made in the hands worktree (cpp-wt-hand-curl, main.cpp + README + research/HAND_ANIMATION.md,
+uncommitted on top of ec7aef2). The S3SKTR06 face joints (33, under Head) have no animation bone, so they fell back to the physics head
+part while Head used the render pose, and the face slid off. Every unmatched skin joint now takes its nearest posed ancestor's palette.
+Before/after front close-ups (scratchpad face/front_pair.jpg) confirm it. build-play-hands refreshed; the merge waits for the user's OK.
+The playtest dist now also carries the minimal recomp data (University.skate/.irradiance/.triggers + assets/private/stock, 441 MB) in
+its folder for reference; the zip still has no data. A PUBLIC build must read the raw game data folder only (user, 2026-10-29), not the
+recomp install or bundled private/ files.
+(27) (requested as item 23; 23..26 were taken) CANNONBALL + LATE FLIP AFTER AIR MOUNT (Claude subagent, 2026-10-29, uncommitted, TU3
+listing): README "Off-board" -> "Air mount hand-back". Board retrieval matches TU3: InitSkateboardRetrieval 82D75720 does the same
+DistanceForMountedReturn / DistanceForBoardReturn clamp + Skateboard::SetPosition (64-bit keys checked by hash), with duration
+min(RetrievalTimeVsDist, MinTimeToRetrieveBoardWhileMounting). UpdateSkateboardRetrieval 82D75D58 -> Part::SetTransform + 82C04270,
+then UpdateState 82D75F00 (SetVelocity 0 + Hold), LetGo 82D75440, FillPhysOut 82D76D20. So the teleport lead is TU3 behaviour.
+MapButtonPressToChangeVel 82BAD658 is only used by the push behaviours. FIXED: (a) BoardGround 82C07D20 skips contacts with a body of
+the board's own entity (82C07F38..7F4C, Body+32 = Entity*). The viewer counted the rider's feet on the released board as Collision
+3472 / 3475, so KnownAir "landed" in mid-air after every air mount and late flips ran out (the play_test3 736..744 sequence).
+`--host-board-own-contacts`. (b) PhysicsAir Enter Request(7)+(6) and KnownAir Enter Request(7) (82D343A0..C0, 82D352F4..FC) end the
+Biped collision policy at the mount. `--host-air-collision-request`. Build build-vulkan-debug Release clean (/W4 /WX). 37 scripts
+--hidden: all exit 0, 0 diagnostics. 34 are identical to ob/all_mp; offboard_air_mount / throw_mount / walk_remount land once (the
+air-mount bounce open item is gone). With both host flags all 37 are identical. Matrix PAR=1 (scratchpad fix2/mx_new, mx_host): misc /
+darkslide / bank_spin summaries are identical; new fix_cases c_cannonball_early / _late / _too_late, d_airmount_lateflip (late
+kickflip lands after an air mount; host: lost to a mid-air landing) and d_airmount_lateflip_short. NOT FOUND: the cannonball's speed
+gain. The late-Y mount works when Y comes >= 14 ticks before the Biped landing (the BSGrab clip; later Y wipes out through the graph,
+as in TU3) and rolls away at about 4.9 m/s from a 7 m/s jump. The user's pad shows X, then Y about 0.5 s after the jump, in every attempt.
+--offboard-trace gained a POSSESSION line. IDA: sk83_tu3-natepop.i64 now fails to open (internal error 1228) after two good runs (last save 19:11);
+its stale unpacked files were moved to scratchpad fix2/ida_crash_leftovers*. Analysis then continued from the listing.
+(28) 2026-10-29 20:25: user OK'd the face ("Face is fixed, merge"). Face fix committed on the hands branch as 9bc2a31; main
+fast-forwarded 2cdc11f -> 9bc2a31 (hands, helpers, face fix; not pushed). The item (27) air-mount work was set aside in a tagged
+stash, reapplied on top (identical diff, stash dropped) and is still UNCOMMITTED. private/skater-skinned.s3skater in main is now
+S3SKTR06 (hands skin); the old S3SKTR05 is kept as private/skater-skinned-v5.s3skater (and -v6 copied for reference). Playtest
+dist gained play-observatory.bat (--spawn -553,222.58,-831.14, University teleport Z_UN_observatory; the teleport list is
+recomp assets/private/teleports.json). Verification of the merged build (37 scripts vs fix2/s_new) is in progress.

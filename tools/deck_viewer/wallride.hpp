@@ -255,6 +255,7 @@ std::vector<feedback::BoardContactReport> board_contact_reports(const research::
         const V own = body_v(static_cast<std::uint32_t>(part), 8), other = body_v(is_a ? b : a, 8);
         r.relative_linear_velocity = {own[0] - other[0], own[1] - other[1], own[2] - other[2], 0.f};
         r.other_surface = static_cast<std::uint16_t>(is_a ? w[55] : w[55] >> 16);
+        r.own_entity = is_a ? b_attached : a_attached; // the attached bodies are the rider's skeleton (82C07F38..7F4C)
         reports.push_back(r);
     }
     return reports;
@@ -289,8 +290,10 @@ struct RidingOutputs {
     // wheel angular drag preserved; the wall query's enable bit survives.
     void reset_for_teleport() {
         const auto drag = ground.wheel_angular_drag;
+        const bool host_own = ground.host_own_entity_contacts;
         ground = feedback::BoardGround{};
         ground.wheel_angular_drag = drag;
+        ground.host_own_entity_contacts = host_own; // HOST switch, not board state
         wheel_lines = feedback::WheelLineState{};
         probe.reset_results();
     }

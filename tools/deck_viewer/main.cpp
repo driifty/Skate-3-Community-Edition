@@ -244,6 +244,14 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
         std::optional<Vec3> spawn_override; // ==== plants ==== --spawn X,Y,Z (HOST test placement)
         bool host_plants=false,plants_trace=false; // ==== plants ==== --host-plants: no plant owner (602 / 601 / 600 reported and kept, plant bits 0)
         bool host_offboard=false,offboard_trace=false; // ==== offboard ==== --host-offboard: no off-board owner (500s unsupported, the old HOST observations)
+        unsigned offboard_trace_after=0u; // ==== offboard ==== --offboard-trace: ticks the POSSESSION line keeps printing after the controller stops
+        // ==== offboard ==== --host-air-collision-request: PhysicsAir Enter 82D34388 (requests 7 then 6) and KnownAir Enter 82D352D0
+        // (request 7) do not send the skeleton collision request 82D911A8 (the previous HOST: only Ground Enter's request 6 and
+        // the off-board / LandingOnDeck / wipeout requests ran, so an air mount kept the Biped policy until the next Ground Enter).
+        bool host_air_collision_request=false;
+        // --host-board-own-contacts: the board's contacts with the rider's own skeleton count as board part contacts in
+        // BoardGround 82C07D20 (the reference's routing; TU3 skips them at 82C07F38..7F4C, Body+32 = the same entity).
+        bool host_board_own_contacts=false;
         float grind_edges_radius=0.f; // --grind-edges R: list the grind primitives within R m (xz) of the spawn at startup
         bool hippy_trace=false; // ==== hippy ==== --hippy-trace: per-tick deck / root / COM / hips / feet heights (world and deck-local)
         bool host_surfaces=false,surfaces_trace=false; // ==== surfaces ==== --host-surfaces: physics_surfaces smooth, no surface vote / special-surface publication
@@ -315,6 +323,8 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
             if(arg=="--host-plants"){host_plants=true;continue;} // ==== plants ==== diagnostic: no plant owner (the old HOST behaviour)
             if(arg=="--host-offboard"){host_offboard=true;continue;} // ==== offboard ==== diagnostic: no off-board owner
             if(arg=="--offboard-trace"){offboard_trace=true;continue;} // ==== offboard ==== per-tick Biped / possession trace
+            if(arg=="--host-air-collision-request"){host_air_collision_request=true;continue;} // ==== offboard ==== diagnostic: no PhysicsAir / KnownAir Enter skeleton request
+            if(arg=="--host-board-own-contacts"){host_board_own_contacts=true;continue;} // diagnostic: rider contacts count as board ground contacts
             if(arg=="--grind-edges"&&i+1<argc){grind_edges_radius=std::stof(argv[++i]);continue;} // diagnostic: grind primitives near the spawn
             if(arg=="--hippy-trace"){hippy_trace=true;continue;} // ==== hippy ==== per-tick deck / root / COM / feet heights
             if(arg=="--host-surfaces"){host_surfaces=true;continue;} // ==== surfaces ==== diagnostic: the old HOST smooth surface
@@ -976,6 +986,7 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
             wpo::BoneInputs bones;
             for(unsigned i=0;i<24;++i){bones.names[i]=prof.bones[i].name;bones.limit_words[i]={prof.bones[i].words[21],prof.bones[i].words[20]};}
             wipeout.emplace(wpo::StockSettings::load(graph->collections(),bones));
+            wipeout->board_ground.host_own_entity_contacts=host_board_own_contacts; // --host-board-own-contacts
             wpo::verify_normal_limits(*wipeout,*lab.skater());
             const auto& ws=wipeout->s;
             std::cout<<"WIPEOUT owner: requests (MaxSpeedIntoGround "<<ws.requests.air.max_landing_speed<<" m/s, MaxAngularDeckError "
@@ -1350,6 +1361,7 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
         std::optional<wr::RidingOutputs> riding;
         if(game_owner&&!host_wallride){
             riding=wr::RidingOutputs::load(graph->collections());
+            riding->ground.host_own_entity_contacts=host_board_own_contacts; // --host-board-own-contacts
             const auto& s=riding->wall_ride;
             std::cout<<"WALLRIDE riding outputs: BoardGround 82C07D20 wheel normal (MaxAllowedGroundNormalFromUp "<<riding->maximum_ground_angle_degrees
                      <<" deg), wall probe 82C01F10, contact response 82D93DF0 (WallRideMaxDotFloorWall "<<s.max_dot_floor_wall<<", AutoJumpHeight "
@@ -2079,7 +2091,16 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
 #endif
             case PS::SlideGround:if(slide_revert&&out)slide_enter(*out);break;   // ==== slide/revert ==== Enter 82D3A700
             case PS::RevertGround:if(slide_revert&&out)revert_enter(*out);break; // ==== slide/revert ==== Enter 82D43488
-            case PS::PhysicsAir:lab.enter_air();if(out)physics_air.enter(air_frame(*out));break; // Enter 82D34388
+            case PS::PhysicsAir:lab.enter_air();if(out)physics_air.enter(air_frame(*out)); // Enter 82D34388
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+                // ==== offboard ==== 82D34398..343C0 (TU3 listing): SkeletonController+18 = 1, Request(7) (82D911A8 -> 82D913C0 mode 6,
+                // 82BE3700), then Request(6) (mode 5, SetUpNormalCollision 82BE70D8 + partial ragdoll off). After an air mount
+                // (501 -> 200) this replaces the Biped policy (request 4: legs 17 / torso 18 / extras 20, partial ragdoll), whose
+                // legs otherwise touch the held deck and publish Collision 3475 (Processed2468 bit 16) through 200 / 201.
+                if(!host_air_collision_request&&offboard&&lab.skater()){auto c=offboard_context(nullptr);obo::controller_of(*offboard,c).flag_18=true;
+                    obo::request_collision(*offboard,c,7);obo::request_collision(*offboard,c,6);}
+#endif
+                break;
 #if defined(SKATE3_HAS_SKATER_DRIVES)
             case PS::BipedGround: case PS::OffBoardPushing: // ==== offboard ==== Enter 82D30808 (biped_ground.rs enter)
                 if(offboard&&lab.skater()&&out){auto c=offboard_context(&out->parts);obo::enter_ground(*offboard,c);
@@ -2109,6 +2130,11 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
 #endif
             case PS::KnownAir: // Enter 82D352D0: hook angular-only, ResetBodyFlip, InitTrajectoryInfo
                 lab.enter_air();
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+                // ==== offboard ==== 82D352EC..352FC (TU3 listing): SkeletonController+18 (mNeedAirCollision) = 1, Request(7).
+                if(!host_air_collision_request&&offboard&&lab.skater()){auto c=offboard_context(nullptr);obo::controller_of(*offboard,c).flag_18=true;
+                    obo::request_collision(*offboard,c,7);}
+#endif
                 if(plants)plants->footplant.full_reset(); // ==== plants ==== set_footplant_flag_240(false), reset_footplants
                 known_air_call=gs::KnownAirReckoning{};known_air_call.reset_flip=true;known_air_call_pending=true;
                 if(out)ka::enter(known_air,known_frame(*out),*known_air_settings,known_air_mode,ka::SelectionView::of(trajectory->selector()),
@@ -3213,6 +3239,8 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
                                      <<" remaining "<<as.time_remaining_444<<" valid "<<as.result.valid_404<<" 448 "<<offboard->fields.state_448
                                      <<" selector pending "<<offboard->selector.core.sampling.pending_8492<<" restart "<<offboard->selector.core.sampling.restart_allowed_8493
                                      <<" extra "<<(wipeout?rf::length(wipeout->collision_extra_errors[0]):0.f)<<','<<(wipeout?rf::length(wipeout->collision_extra_errors[1]):0.f)
+                                     <<" end_com "<<out.offboard.animation_end_com_2880[1]<<" adjust "<<as.flags_544_550[0]<<as.flags_544_550[1]<<' '<<as.adjustment_496[1]
+                                     <<" landing_frame "<<offboard->selector.core.sampling.selection.landing_frame_8480
                                      <<(u.applied_board?" apply_board":"")<<" | "<<out.state<<'\n';}
                     }
                 }
@@ -3276,6 +3304,18 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
                 c.p.flags_2468=flags_2468;
                 obo::update_possession(*offboard,c);
                 obo::publish_hand_drives(*offboard,c);
+                if(offboard->fields.system_on_452)offboard_trace_after=60u;else if(offboard_trace_after>0u)--offboard_trace_after;
+                if(offboard_trace&&offboard_trace_after>0u){ // ==== offboard ==== possession / board contact trace (diagnostic only)
+                    const auto& r=offboard->possession.state.retrieval;const auto& d=lab.body();
+                    std::cout<<"POSSESSION tick "<<lab.ticks()<<" state "<<rf::state_value(state)<<" 448 "<<offboard->fields.state_448
+                             <<" mounting "<<((c.p.flags_2480&0x80000u)!=0u)<<" 2476 "<<std::hex<<c.p.flags_2476<<std::dec
+                             <<" progress "<<r.progress_200<<" elapsed "<<r.elapsed_192<<" duration "<<r.duration_196
+                             <<" deck "<<f(d[4])<<','<<f(d[5])<<','<<f(d[6])<<" velocity "<<f(d[8])<<','<<f(d[9])<<','<<f(d[10]);
+                    std::cout<<" skater group "<<lab.skater()->assembly_group<<" partial "<<obo::partial_ragdoll_of(*offboard,c);
+                    if(riding)for(unsigned i=0;i<7;++i)if(const auto& pc=riding->ground.parts[i];pc.in_contact)
+                        std::cout<<" | part "<<i<<" at "<<pc.point[0]<<','<<pc.point[1]<<','<<pc.point[2]<<" n "<<pc.normal[0]<<','<<pc.normal[1]<<','<<pc.normal[2];
+                    std::cout<<'\n';
+                }
             }
 #endif
             // ==== end offboard ====
