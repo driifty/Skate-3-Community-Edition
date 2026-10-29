@@ -951,6 +951,79 @@ struct Settings {
 struct GroundContactFrame { V4 vector_8032{}, vector_8048{}, vector_8064{}; std::uint32_t word_8080{}; bool flag_8084{}; float scalar_2752{}, scalar_2756{}; };
 struct GroundContactResponse { bool active_2731{}; QueuedForce tag_16_force{16u, {}, {}}; V4 vector_2688{}; float scalar_2704{}; bool animated_board_2708{}; };
 struct CollisionForceResponse { V4 force_2528{}, point_2544{}, vector_2592{}; };
+
+// ---------------------------------------------------------------- collision response 82D944E8
+// Transcribed from the TU3 listing 82D944E8..82D948B0 (RECOVERED arithmetic; the reference
+// skate-core riding/collision_response.rs was read only to locate it). Callers: PhysicsGround
+// UpdateSkateboard 82D38D9C, GroundAnimation 82D340A8 (non-jump branch), SlideGround 82D3AF98,
+// PhysicsAir UpdateSkateboard 82D34B50 (and the grind substate / Nonspecific, not wired here).
+// Settings: the caller's +32 layout read at +0 / +4 / +8 / +12 and the eight-point curve at +704 / +736;
+// bound to physics_collision MaxVelDelta / ForceYOffset / CollisionForceScalar / TargetDisplacementVel /
+// CollisionTorqueVsAngle by the reference's names (INFERRED binding).
+struct CollisionResponseSettings {
+    float max_velocity_delta{}, force_y_offset{}, force_scalar{}, target_displacement_velocity{};
+    PointGraph<8> torque_vs_angle;
+    static CollisionResponseSettings load(const anim::StockCollections& d) {
+        const auto f = [&](const char* n) { return d.real("physics_collision", "default", n); };
+        CollisionResponseSettings s;
+        s.max_velocity_delta = f("MaxVelDelta");
+        s.force_y_offset = f("ForceYOffset");
+        s.force_scalar = f("CollisionForceScalar");
+        s.target_displacement_velocity = f("TargetDisplacementVel");
+        s.torque_vs_angle = curve8(d, "physics_collision", "CollisionTorqueVsAngle");
+        return s;
+    }
+};
+struct CollisionResponseInput {
+    std::uint32_t flags_2472{};
+    V4 displacement_736{};   // Processed736 (Skeleton16272 when SkeletonCollision+4077, else 0)
+    V4 velocity_416{};       // Processed416 (deck velocity tangential to the reckoning ground normal)
+    V4 forward_448{};        // Processed448 (BoardToolkit travel direction)
+    V4 up_544{};             // Processed544 (Reckoning96)
+    V4 ground_normal{};      // the caller's Reckoning1216
+    float timestep_2604{}, mass_2660{};
+};
+struct CollisionResponseResult { bool applied{}; V4 force{}, point{}, angular{}, target_velocity{}; };
+// nullopt: the two early returns (no Processed2472 bit 17, or the displacement within 1.5258789e-5 of the
+// ground normal) that write nothing; `applied` is the native return value (false when the velocity change is
+// below 0.01, which still writes a zero force, the point and the yaw displacement).
+inline std::optional<CollisionResponseResult> collision_response(const CollisionResponseSettings& s, const CollisionResponseInput& in) {
+    if ((in.flags_2472 & 0x0002'0000u) == 0u) return std::nullopt;            // 82D944F8..8510
+    const float projection = dot3(in.displacement_736, in.ground_normal);    // 82D94548
+    V4 displaced{};
+    for (std::size_t i = 0; i < 4; ++i) displaced[i] = in.displacement_736[i] - in.ground_normal[i] * projection;
+    const float distance = length(displaced);                                // 82D94560..9598
+    if (distance < bits(0x37800000u)) return std::nullopt;                    // 82098D0C, fcmpu / blt
+    const float inverse = bits(0x3F800000u) / distance;                       // fdivs 8231A844 (1.0)
+    const V4 direction = map4(displaced, inverse);
+    const float toward = dot3(in.velocity_416, direction);
+    CollisionResponseResult r;
+    V4 tangent{};
+    for (std::size_t i = 0; i < 4; ++i) tangent[i] = in.velocity_416[i] - direction[i] * toward;
+    for (std::size_t i = 0; i < 4; ++i) r.target_velocity[i] = std::fma(direction[i], s.target_displacement_velocity, tangent[i]);
+    V4 delta{};
+    // 82D94670 fcmpu / ble: only an ordered toward <= target keeps the velocity change.
+    if (toward <= s.target_displacement_velocity)
+        for (std::size_t i = 0; i < 4; ++i) delta[i] = (r.target_velocity[i] - in.velocity_416[i]) * s.force_scalar;
+    const float magnitude = length(delta);
+    const float inverse_dt = reciprocal_refined(in.timestep_2604);           // vrefp, two refinements
+    for (std::size_t i = 0; i < 4; ++i) r.force[i] = inverse_dt * (delta[i] * in.mass_2660);
+    // 82D94770 fcmpu / bge 820D71E8 (0.01): below it the force is zero and the result false.
+    if (magnitude >= bits(0x3C23D70Au)) {
+        r.applied = true;
+        const float clamp = magnitude <= s.max_velocity_delta ? bits(0x3F800000u) : s.max_velocity_delta / magnitude;
+        r.force = map4(r.force, clamp);
+    } else {
+        r.force = {};
+    }
+    r.point = {0.f, s.force_y_offset, 0.f, 0.f};
+    // 82D94838..48A4: AngleBetweenVectors 8296EC98 (Processed448, direction, about Processed544), Angle::Normalize
+    // 8258DB98, |angle| x 822F8610 (1/pi) through the curve, signed by the angle (fsel).
+    const float angle = manual::normalize(signed_angle(in.forward_448, direction, in.up_544));
+    const float amount = s.torque_vs_angle.evaluate(std::fabs(angle) * bits(0x3EA2F983u));
+    r.angular = map4(in.up_544, angle >= -0.f ? amount : -amount);
+    return r;
+}
 struct GroundForceFrame {
     float argument_1_2752{}, processed_2776{}, processed_2780{}, previous_state_scalar_56{};
     float ground_scalar_1216{}, ground_scalar_1232{}, ground_scalar_1236{}, ground_scalar_1240{}, balance_2720{}, surface_speed_2656{};

@@ -1,0 +1,42 @@
+== ff_182
+0 hold A 90
+120 right 0 -1 30
+150 flick Ollie
+164 trigger RT 255 40
+182 flick Fingerflip skater_fingerflip.pat
+400 end
+== ff_188
+0 hold A 90
+120 right 0 -1 30
+150 flick Ollie
+164 trigger RT 255 40
+188 flick Fingerflip skater_fingerflip.pat
+400 end
+== ffshuv_FS_182
+0 hold A 90
+120 right 0 -1 30
+150 flick Ollie
+164 trigger RT 255 40
+182 flick FS_Varial skater_fingerflip.pat
+400 end
+== ffvar_BS_182
+0 hold A 90
+120 right 0 -1 30
+150 flick Ollie
+164 trigger RT 255 40
+182 flick BS_Varial skater_fingerflip.pat
+400 end
+== ffvar_LT_FS_182
+0 hold A 90
+120 right 0 -1 30
+150 flick Ollie
+164 trigger LT 255 40
+182 flick FS_Varial skater_fingerflip.pat
+400 end
+== ffvar_LT_BS_182
+0 hold A 90
+120 right 0 -1 30
+150 flick Ollie
+164 trigger LT 255 40
+182 flick BS_Varial skater_fingerflip.pat
+400 end

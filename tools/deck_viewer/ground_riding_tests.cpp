@@ -1401,7 +1401,51 @@ int run_stock(const char* db) {
         const auto s = gr::Settings::load(data, "easy", "smooth");
         std::printf("ground::Settings::load(easy, smooth) ok (steering tilt_blending %08X, speed_error_bound %08X)\n", wd(s.steering.tilt_blending),
                     wd(s.speed.speed_error_bound));
-        return 0;
+        // CalcManualEffect 82C047F0 reads physics_manual at +160 / +164 / +172 / +184 / +188 / +200..208 / +216 / +224 /
+        // +232..240 / +244 / +248 / +252 (layout dump: tools/physics_attrib_dump physics_manual default).
+        const auto& m = s.manual_;
+        std::printf("manual settings: +160 %g +164 %g +172 %g +184 %g +188 %g power %g %g %g +216 %g +224 %g manual %g %g %g +244 %g +248 %g +252 %g\n",
+                    m.torque_scale_without_contact, m.torque_bleed_without_contact, m.start_torque_scale, m.procedural_noise_scale,
+                    m.procedural_noise_frequency, m.powerslide.proportional, m.powerslide.integral, m.powerslide.derivative,
+                    m.maximum_tilt_degrees, m.maximum_angle_error, m.manual.proportional, m.manual.integral, m.manual.derivative,
+                    m.derivative_limit, m.brake_tilt_degrees, m.animation_noise_scale);
+        // Toolkit_AntiFlipTorque 82D94190: settings +1816 (the deck-Z / pitch response, scaling Processed64) is
+        // physics_feet +160 AntiFlipTorqueX and +1896 (the deck-X / roll response, scaling Processed96) is +80
+        // AntiFlipTorqueZ (the copies at 82D95364 / 82D95380); the inputs are angle x 2/pi.
+        for (const auto& [name, g] : {std::pair{"AntiFlipTorqueX (+1816)", &s.anti_flip_.axis_96_response},
+                                      std::pair{"AntiFlipTorqueZ (+1896)", &s.anti_flip_.axis_64_response}}) {
+            std::printf("anti-flip %s:", name);
+            for (std::size_t i = 0; i < 8; ++i) std::printf(" (%g, %g)", g->x[i], g->y[i]);
+            std::printf("\n");
+        }
+        // Collision response 82D944E8 (ground::collision_response) on the stock physics_collision settings and
+        // hand-checked cases: no bit 17 / a displacement along the ground normal write nothing; a 1 m/s target
+        // reached from 2 m/s along the push is a late false (zero force, target and yaw written); from -20 m/s the
+        // change clamps to MaxVelDelta: force = mass x 8 / dt.
+        auto cs = gr::CollisionResponseSettings::load(data);
+        std::printf("collision response settings: MaxVelDelta %g ForceYOffset %g CollisionForceScalar %g TargetDisplacementVel %g\n",
+                    cs.max_velocity_delta, cs.force_y_offset, cs.force_scalar, cs.target_displacement_velocity);
+        cs.max_velocity_delta = 8.f; cs.force_y_offset = -0.05f; cs.force_scalar = 1.f; cs.target_displacement_velocity = 1.f;
+        for (std::size_t i = 0; i < 8; ++i) { cs.torque_vs_angle.x[i] = static_cast<float>(i); cs.torque_vs_angle.y[i] = 0.03f; }
+        gr::CollisionResponseInput in;
+        in.flags_2472 = 0x20000u; in.displacement_736 = {1.f, 0.f, 0.f, 0.f}; in.velocity_416 = {2.f, 0.f, 4.f, 0.f};
+        in.forward_448 = {0.f, 0.f, 1.f, 0.f}; in.up_544 = {0.f, 1.f, 0.f, 0.f}; in.ground_normal = {0.f, 1.f, 0.f, 0.f};
+        in.timestep_2604 = 1.f / 60.f; in.mass_2660 = 8.f;
+        int failures = 0;
+        const auto check = [&](bool ok, const char* what) { if (!ok) { ++failures; std::printf("FAIL collision response: %s\n", what); } };
+        const auto late = gr::collision_response(cs, in);
+        check(late && !late->applied && late->force == ref::V4{} && late->target_velocity == ref::V4{1.f, 0.f, 4.f, 0.f} && late->angular[1] > 0.f,
+              "late false still writes the target and the yaw");
+        in.velocity_416 = {-20.f, 0.f, 4.f, 0.f};
+        const auto clamped = gr::collision_response(cs, in);
+        check(clamped && clamped->applied && std::fabs(clamped->force[0] - 3840.f) < 0.01f && clamped->point == ref::V4{0.f, -0.05f, 0.f, 0.f},
+              "the clamp to MaxVelDelta (force 3840, point (0, -0.05, 0))");
+        in.displacement_736 = in.ground_normal;
+        check(!gr::collision_response(cs, in), "a displacement along the ground normal writes nothing");
+        in.displacement_736 = {1.f, 0.f, 0.f, 0.f}; in.flags_2472 = 0u;
+        check(!gr::collision_response(cs, in), "no Processed2472 bit 17 writes nothing");
+        std::printf("collision response cases: %s\n", failures == 0 ? "ok" : "FAILED");
+        return failures == 0 ? 0 : 1;
     } catch (const std::exception& e) {
         std::printf("FAIL ground::Settings::load: %s\n", e.what());
         return 1;

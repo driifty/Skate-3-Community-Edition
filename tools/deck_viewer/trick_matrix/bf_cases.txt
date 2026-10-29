@@ -1,0 +1,24 @@
+== dropbf_1
+0 spawn 294.641 83.0 -432.601
+0 trigger RT 255 70
+1 lflick BackFlip
+200 end
+== dropbf_4
+0 spawn 294.641 83.0 -432.601
+0 trigger RT 255 70
+4 lflick BackFlip
+200 end
+== dropff_1
+0 spawn 294.641 83.0 -432.601
+0 trigger RT 255 70
+1 lflick FrontFlip
+200 end
+== bank_backflip_pop
+0 spawn 411.5 97.05 -648
+0 hold A 90
+140 hold A 70
+205 right 0 -1 30
+235 flick Ollie
+236 trigger RT 255 60
+238 lflick BackFlip
+520 end

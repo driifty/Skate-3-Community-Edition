@@ -375,3 +375,36 @@ default when present.
 | Flick chain | jump at tick 9, lands at tick 78 |
 
 The V2/V3 smokes and their hashes are unchanged.
+
+## Height check against TU3 (2026-10-29, Easy)
+
+Question: is the viewer's ollie too high? Answer from the listing: no, the chain matches TU3; Easy gives every
+ollie the full pop by design.
+
+- `82D93618` (IDA decompile, matching the transcription): target COM height =
+  lerp(low, high, jump_strength), low = base(+1552) + SpeedCurve(+1424)(speed / max) x (mode min - base),
+  high = base + SpeedCurve(+1488)(speed / max) x (mode +72 - base); mode min = +68, or +64 under Processed2484
+  bit 0x800; lift = sqrt(-2 x Processed2648 x max(0, target - dot(Processed592 - Processed480, Processed544))).
+  Easy +68 = +72 = 1.71 m, so jump strength does not change the Easy pop.
+- Processed2648 = 822F8B40 (-9.8), set only by ProcessedPhysIn::Reset 82BF9EF0.
+- Processed592 = Skeleton+16144, copied by UpdateRecords 82BD9FB0 from Skeleton+10928, which
+  SkeletonState::CalculateCentreOfMass 82BEC1E8 fills with the mass-weighted sum of the 24 physical body
+  positions: the physical skater's COM, as the viewer feeds it.
+- KnownAir: UpdateRootTransformsKnownAir 82BDE7B8 puts the root translation at comPos - R x Skeleton+10960 (the
+  animation COM), so the board's height over the COM comes from the ollie air clip (OLLIE_LOW_A / OLLIE_HIGH_A
+  by TRICKHEIGHT).
+
+Measured (deck viewer, flat University spawn; the GRAPH_SKATER pop line now also prints the animation COM and
+the deck height):
+
+| Pop | Mode | Strength | Lift (m/s) | Physical / animation COM at pop (m) | Deck rise (m) |
+| --- | --- | --- | --- | --- | --- |
+| full crouch ollie | easy | 1 | 3.38 | 1.126 / 1.146 | 1.04 |
+| full crouch ollie | normal | 1 | 3.38 | 1.126 / 1.144 | 1.04 |
+| 4-tick crouch ollie | easy | 0.2 | 3.40 | 1.119 / 1.152 | 0.70 |
+| 4-tick crouch ollie | normal | 0.2 | 2.37 | 1.119 / 1.150 | 0.39 |
+
+The physical COM sits 2 cm (ollie) to 6 cm (kickflip) below the animation COM at the pop, which raises the
+apex by that much; not checked against hardware. Not reviewed against the listing: the TrickHeight /
+jump_strength finalization (82BDA0D0 suffix, Height op 82BAEE90), which sets the strength and so the Normal
+height and the clip blend.

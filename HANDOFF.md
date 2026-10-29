@@ -1,7 +1,7 @@
 # Shared Codex / Claude handoff
 
 Format version: 1
-Updated: 2026-10-28
+Updated: 2026-10-29
 Updated by: Claude (2026-10-28 off-board physics; Codex loading / HUD and career/map checkpoints preserved below)
 Checkpoint: branch snapshot published; loading improved; sample sales + PCU prompt fixed with native fonts; Release build +77/77 tests pass; Reda actor/arrow and live scoring still incomplete
 
@@ -12,9 +12,142 @@ FIXED on main checkout, committed locally, NOT pushed: (1) ollie + Y bailed: Pro
 BipedAir requery 82D6E798 no longer erases the launch (commit ebb5e8b; `scripts/ollie_kickout.txt`). (2) remount wheel clipping: leaving 500 / 501 for
 PhysicsAir / PhysicsGround now runs the skeleton root update on the exit tick (TU3 PhysicsAir::Update 82D346C0 -> 82BDDA10 -> UpdateRootTransforms 82BE0318);
 before, the released board was hooked to the stale pre-dismount animation_to_board and snapped 24-47 deg, landing tail-first (commit 24e4c95). Details: tools/deck_viewer/README.md
-"Remount release". Verified: all 37 scripts run `--hidden`, only the off-board mount scripts change, all end riding. NOT verified by the user in play yet.
-Open: the air-mount landing (`offboard_air_mount`) still bounces PhysicsGround <-> PhysicsAir twice before riding (pre-existing, not investigated).
-Hands: a background Claude agent works in M:\Skate 3 Modding and saves\Native build\cpp-wt-hand-curl (branch codex/hand-curl-wip); nothing merged.
+"Remount release". Verified: all 37 scripts run `--hidden`, only the off-board mount scripts change, all end riding.
+USER PLAY TEST (2026-10-28 evening): ollie-to-get-off works; after getting back on, ollies bailed and manuals sped you up.
+(3) FIXED 2026-10-29, uncommitted: the board stayed "released" (group 7, SkateboardFriction on all volumes) after a remount. PhysicsGround Enter 82D37538 runs
+SetStandard 82C03AF8 first, unconditionally; the viewer's ground Enter only ran its angular drag. Now the full standard board (README "Riding board after
+a remount"). Repro scripts (scratchpad only): remount then ollie launches and lands (was wipeout request 20); remount then manual slows 6.52 -> 6.19 m/s
+(was 6.36 -> 8.62, then Bumped). All 37 scripts clean; only the off-board scripts change, every remount now ends Idle.Default (was Switch.NoPush).
+NOT verified by the user in play yet. Not checked against TU3: the ~2 m/s the walk-into-mount carries onto the board.
+TRICK PARITY GOAL (user /goal 2026-10-29 "parity of all tricks with skate 3"): audit in research/TRICK_PARITY.md, runners and case
+files in tools/deck_viewer/trick_matrix/. All 30 flip tricks, switch flips, late flips, grabs, fingerflips/varials, superman, body flips,
+dark catch, underflip, coffin, ground grabs, manuals and bank grinds reach their authored nodes. (4) FIXED, uncommitted: KnownAir Exit's
+RestoreVelocity 82D35998 now runs (known_air.hpp restore_velocity; all scripts change slightly, none break). (5) FIXED, uncommitted:
+PhysicsGround Enter's LandingOnDeck 503 force (hippy landing; AddSkateboardForce type 19, physics_feet +280/+284). (6) also uncommitted:
+UpdatePredictedSkateboardPos 82D38630 prediction step, the air dismount revert (AnimOut 10932 bit 28 / 10800 into the KnownAir and
+503 roots), the KnownAir apex latch 82D36590, the --grind-edges R and --action-trace diagnostics; 90/N90 slide flip-outs exercised
+(planter FS_BLUNT, tools/deck_viewer/trick_matrix/slide_flipout_cases.txt). (7) DONE, uncommitted (2026-10-29): the KnownAir grind air
+assist from the TU3 listing, new tools/deck_viewer/grind_air_adjust.hpp (GrindAirAdjust 82D34FE8 / 82D712E0 and callees 82D718F8..82D72B40,
+Skeleton::UpdateGrindAirAdjust 82BDCFB0, UpdateSkateboardOffsetTransform 82BDD630, SkeletonIK::AddOffsetTransform 82BF1C68) wired in main.cpp
+(KnownAir Enter / Update / Exit, ProcessData before the root update, drive frame 0 `drive_part_0`, IK targets; `--host-grind-air`,
+`--grind-air-trace`); known_air.hpp reports the 82D35D28 activation. Build build-vulkan-debug Release skate3_deck_viewer clean (/W4 /WX);
+CTest grind_vs_rust, known_air_vs_rust, state_selector_vs_rust pass. 37 scripts --hidden: all exit 0, 0 diagnostics, only boneless changes
+(rolls away from its planter 5-0 instead of bailing); --host-grind-air reproduces the old logs. Trick matrix: new FS_5_O / FS_FEEBLE /
+FS_NOSEGRIND (bank), BS_SALAD / BF_BS_* (ledge 1504, was 18/18 bails). Reviewed by Claude against the listing (82D71BB0 spot-checked) and
+re-run: same 37-script and grind results. (8) DONE, uncommitted: ProcessData's DangerZone 82BD8CB0..8D2C (|drive frame 0 X.y| > 0.71 sets
+Processed2472 bit 15; main.cpp before the grind air block, `--host-danger-zone`); flips and grind cases unchanged, six off-board scripts shift
+slightly via the wipeout ground filter, all end riding. (9) BS_TAILSLIDE reached (GrindTipslide 402, `Grinding.BS_TAILSLIDE.Cycle`):
+tools/deck_viewer/trick_matrix/tipslide_cases.txt, ledge 1504 from spawn x 265.7 with a quarter turn (left stick 19..22 ticks), 6/6, lands
+riding. No noseslide yet (needs a fakie / other-side approach). Demo video (ignored): private/videos/trick_parity_demo_2026-10-29.mp4.
+(10) USER ASKED "is the ollie too high?" (2026-10-29): checked against the listing, it matches TU3 (82D93618 target COM height, Processed2648
+-9.8 from ProcessedPhysIn::Reset, Processed592 = physical COM via CalculateCentreOfMass 82BEC1E8, KnownAir root 82BDE7B8 pins the
+animation COM). Easy's JumpMin = JumpMax = 1.71 m, so every Easy ollie gets the full pop; Normal quick pops are far lower. Numbers in
+research/OLLIE_PATH.md "Height check". No code change beyond the pop print (now also animation COM and deck height). Noseslide work
+paused, then resumed (below).
+(11) Grind families all reached (2026-10-29, uncommitted case files in tools/deck_viewer/trick_matrix/): bank_spin_cases (FS_TAILSLIDE at speed,
+Grinding.DroppingIn.Nose, FS_LIP, overcrooks, BF_FS_SMITH, BS_FEEBLE), darkslide_cases (dark catch onto the coping -> GrindDarkslide 405
+BS_DARKSLIDE_B), tipslide_cases (+ nollie BS_BLUNT.Backslash). CORRECTION: the ledge-1504 BS_TAILSLIDE is an ollie from standstill beside the
+ledge end with a ~170 deg turn, sliding ~0.3 m/s, not a riding quarter turn. Still not reached: noseslide / noseblunt. Tip contact 82C20130
+checked against the listing (matches); the nose never lands because a spin moves the board centre towards the nose (INFERRED cause: air-pose
+COM towards the tail). Fakie approaches tried, none reach an edge (speed loss, veer, no fakie pop). New `--pos-trace N` diagnostic.
+(12) FS_NOSESLIDE (4/4) and FS_NOSEBLUNT reached in Hardcore (tools/deck_viewer/trick_matrix/nose_cases_hardcore.txt, --physics-mode hardcore).
+Easy never reaches them: physics_mode GrindLockDist 1.35 m (Normal 0.9, Hardcore 0.15) makes the selector pick a launch whose COM lands over
+the edge, and the animation COM sits 0.11..0.15 m towards the tail (measured with --pos-trace), so nose-towards-edge = boardslide. TU3 data/code
+as ported; not verified against the real game. New startup line TRAJECTORY (radius 0.2, displacement 0.85, lock distance). Skeleton+10960 writer found: SkeletonState::UpdateAnimRecord
+82BEBF88 (animation COM = pose parts x record mass fractions), matching the port; 36 stronger-turn Easy cases give FS_LIP / FS_BOARD, no noseslide.
+(13) USER REQUEST 2026-10-29: the "Nate pop" (a consistent TU3 bug-pop; crail pop and seatbelt pop already work in the port, Nate pop does
+not, user suspects a Rust-copied physics interaction). Video https://youtu.be/GxzZrdWfoiE?t=204, pop at 3:26. YouTube blocks playback and
+yt-dlp without sign-in cookies (not used); waiting on the user for the clip file or the inputs before briefing an agent. yt-dlp + Deno
+installed via winget (user approved). A read-only Invidious fetch of the description was denied by the permission classifier as bot-check
+circumvention; do not route around it. UPDATE: the user supplied the clip locally; investigation and status in item (15).
+Open items in research/TRICK_PARITY.md.
+Open: the air-mount landing (`offboard_air_mount`) still bounces PhysicsGround <-> PhysicsAir once before riding (was twice; not investigated).
+Hands: DONE on branch codex/hand-curl-wip (worktree M:\Skate 3 Modding and saves\Native build\cpp-wt-hand-curl, commit 0210feb on Codex's 83a031f / 9349a20):
+TU3 blend-pose finger animation (DispatchHandsFaceAnim 82593318, SkaterLeft/RightHand.abin POSES + RIG_TPOSE, corrected RAW decode QuatDecompress 8258AD20);
+113/113 ctest serially, 36 scripts x 3 setups identical physics. NOT merged, awaiting the user. Dry-run merge into main: only HANDOFF.md conflicts. After a merge,
+regenerate private/skater-skinned.s3skater as S3SKTR06 in the main checkout (worktree README "Hands"), else RETAIL_HANDS unavailable (bind-pose fingers).
+BUTT FIX DONE (commit 42bae47 on codex/hand-curl-wip): TU3 presentation helper/twist joints 82474A80 (from 8278CBA0; twist 82475080 x8, shoulder 82475298,
+up-leg 824756E0; SkaterPresentationDB RIG_TPOSE; Attribulator animation/twistbones arm -0.55, forearm -0.5, forearm1 -0.3, up-leg -0.9). Side / back crouch
+captures match S3SKTR05; 114/114 ctest; 36 scripts x 3 configs identical physics. Branch READY, NOT merged: awaiting the user (only HANDOFF.md conflicts).
+(14) BOARD OFFSET OWNERS (Claude subagent, 2026-10-29, uncommitted, from the TU3 listing, no Rust): new tools/deck_viewer/board_offset_owners.hpp ports
+UpdateOffboardAdjust 82BD8F10 (+ GetIKHandToAnimHandMapping 82BF1A78), UpdateLandingOnSkateboardAdjust 82BDCC28 (Processed2476 bit 8 AND bit 16 clear;
+translation y negated by VECFLOAT_NEG_ONE as in TU3) and UpdateLandingAdjust 82BD9028 (state Skeleton16512..16544, physics_animation LandingAdjust*,
+Processed2524 = PhysOut_Filtered+0), wired in main.cpp's ProcessData block in TU3 order (82BD8D40..8D88); TickOutput gained com_weights for Skeleton10960
+(82BEBF88, post-offset). Also: the skeleton root now reads drive frame 0 after the offset (Skeleton11728 copy 82BD8DEC -> UpdateRootTransforms 82BE0318)
+and so does the wipeout deck-error board target (Processed+0 82BDDB5C -> 82D909B0); without the latter all darkslides wiped out. Flags: --host-offset-owners
+(old behaviour; reproduces 37/37 baseline logs), singly --host-offboard-adjust / --host-landing-on-board-adjust / --host-landing-adjust / --host-root-board;
+--board-offset-trace. Build build-vulkan-debug Release clean; CTest known_air|grind|state_selector 6/6. 37 scripts --hidden: all exit 0, 0 diagnostics, 22 change
+(hippy_jump 3.76 vs 4.18 m/s, walk/throw remounts one extra hop, ride_ollie_kickflip 0.86 vs 1.15). Matrix: flips / tipslides unchanged, 7 grind cases change
+(BS_FEEBLE no longer reached in b_240_0_L18). README "Board offset owners", TRICK_PARITY "Port bugs fixed". Still HOST: Skitching 82D4A0C0, Processed2768 /
+2468 bits 11..12 from the post-offset copy, the hook-body half of 82D38630. NOT verified in play.
+(15) NATE POP (Claude subagent, 2026-10-29, uncommitted): NOT REPRODUCED. User supplied the tutorial (local mp4); inputs decoded from its 60 fps
+overlay: late heelflip flicked late (L_F_Heelflip) landing into a nose manual (right stick ~0.7 up), the manual revert SlideFs180 at the landing,
+RB held, N_360Hardflip out of the manual; in the video the manual board pitches to ~80 deg and stands vertical at the pop (~0.77 s air).
+Narration (rough local dictation): "a delayed flip into a manual ... barely land ... if you jump the board tweaks out". Port: one tick
+separates "late flip done 2 ticks before the landing -> normal manual" from "animated board still rolled > 45 deg at contact -> run-out"
+(82D90AB8 trick thresholds); the rest (NoseManualRevert -> RevertGround -> GroundAnimation pop 3.75 m/s -> 0.82 s KnownAir -> DarkCatch) runs,
+but the manual pitch stays ~6 deg. Open: what holds the board near vertical in TU3's manual (not found). Scratch cases / overlay table /
+transcript are in the session scratchpad (natepop/), not in the repo. Ported on the way, from the TU3 listing (README "Ground riding" ->
+"Collision response", "State selection and KnownAir"): (a) ProcessData 82BD8E54..8E88 publishes Processed2472 bit 17 (SkeletonCollision+4070) and
+Processed736 (Skeleton16272 while +4077) from the wipeout owner's post-physics observation; (b) 82D944E8 collision response
+(ground_riding.hpp collision_response, physics_collision settings) in PhysicsGround / GroundAnimation / SlideGround / PhysicsAir (tag 15);
+(c) PhysicsAir 82D349A4..34A48: 82BDE600 placement on the COM trajectory, UpdateSkateboard 82D34AB0 (CalcVelFromJump -> 82C04168 for
+Processed2576 < 12 off the COM trajectory). Flags --host-skeleton-collision / --host-physics-air-board (both: 37/37 identical to
+ob/all_owners), --collision-response-trace. Build build-vulkan-debug Release clean; CTest ground_riding|slide_revert|wallride|wipeout|
+state_selector|air_trajectory|known_air|grind 17/17 (ground_riding_stock_settings now checks 82D944E8 cases). 37 scripts: all exit 0,
+0 diagnostics, 24 change: a foot / leg against a wall face pushes the board away at 1 m/s (most share one toe contact on the default ride
+line, ending several runs Bumped), six off-board exits use the COM placement, trick_tour's pop shuvit gets one CalcVelFromJump tick,
+surface_water only prints bit 17. Matrix (TRICK_PARITY "Port bugs fixed"): flips 30/30 land; ledge1504 18/18 and the tipslide setups now
+lose their grinds because their spawns rest the foot on the ledge side (re-author the spawns); slide_flipout reaches the planter
+differently. The skater-world contact fidelity (collision modes 82D911A8: PhysicsGround Enter requests 6 -> EnterState 5 ->
+SetUpNormalCollision 82BE70D8, i.e. normal collision while riding) is INFERRED equal to the port's fixed setup. NOT verified in play.
+(16) Claude, after verifying (14) and (15): rebuilt, 37 scripts both ways (host flags reproduce ob/all_owners exactly; 24 change with the new
+default). The ride_ollie_kickflip "Bumped" is a real toe contact (part 19) with the low planter beside the default ride line (x ~294.5-294.75,
+tick 337), not a phantom. Re-authored: tipslide_cases (spawn 265.88 / 265.9, BS_TAILSLIDE in both modes) and ledge1504_cases (spawn 265.9,
+grinds again with the response on). slide_flipout_cases now say to run with --host-skeleton-collision --host-physics-air-board; they still
+reach FS_BLUNT and At90 / AtN90, but run out on the drop since the root reads the post-offset board (--host-root-board lands them).
+USER PLAYTEST 2026-10-29 evening (build-play snapshot): the collision response (82D944E8) "feels correct" -> stays ON by default. Remount
+session played (test 3), feedback pending. Still pending: commit approval.
+(19) NATE POP LEAD (Claude, listing only, 2026-10-29 evening; not yet tested): TU3 KnownAir landing order is the same as the port's
+(82D90358 runs from KnownAir/PhysicsAir UpdatePostPhysics 82D3662C / 82D34E74, and CalcSuggestedState's KnownAir branch lands a DangerZone
+board into GroundAnimation 103 unless a run-out request comes first), so the gap is the board's closing speed at a mid-flip contact
+(port: 2.9 m/s at flick 188, 4.2 at 189 -> run-out). TU3 Skateboard::ApplyBoardAnimation 82C041C0 (43 insns) = the 82C01878 blend THEN
+Part::SetTransform 82BD4318 (453 insns) on the board part, before TargetPositionWithVelocity 82C04270 (checked: matches the port's
+target_velocity). The port's blend_board (main.cpp, REF from board_animation.rs) skips SetTransform entirely. If SetTransform places the
+board body at the target, TU3's KnownAir board velocity at contact is ~0 and the run-out would not fire: the "barely land". Next: decompile
+82BD4318, port it into blend_board's callers (KnownAir 82BDE600, animated 82BDDA10), re-run the Nate pop sweep. Listing check: 82BD4318 loads the part's body (part+76, the same body whose +32 velocity 82C04270
+writes) and stores through it and through the part transform (82BD4A00..4A18); its only calls are OrthoNormalize3x3 82AE0A40. Still to
+settle: whether 82C04270's position read (skateboard..+652 -> +16) is the moved body or a stored previous pose. Agent a43addd stopped at the
+user's request (PC lag while play-testing); its phase-4 batches (mx4_*, p4?) were interrupted, results incomplete.
+(17) NATE POP PHASE 3 (Claude subagent, 2026-10-29, uncommitted): audited the manual / ground-riding chain against the TU3 listing
+(own IDA copy sk83_tu3-natepop.i64): CalcManualEffect 82C047F0 (+ Normalize 8258DB98, AngleBetween 8296EC98, reset 82C04EEC), Enter slice
+82D376F4..7750, RemoveVelIntoGroundForManual 82D37960, anti-flip 82D94190 (settings +1816 / +1896 = physics_feet AntiFlipTorqueX / Z, copied at
+82D95364 / 82D95380), nudge 82D39338, apply 82C075B8, the PhysicsGround tail 82D390B4..9330 and the reckoning frame 752 / 784 (82D8D884: ground
+normal 1216 + heading Processed96 at all ground callers). All match; one input fixed: the manual noise time is Processed2664 (82DB46A4, before
+SetPhysicsState) instead of Player+1344 (main.cpp, both manual call sites; --host-manual-noise-time restores it; only the state-entry tick
+differs and its error is clamped, so 37 scripts are identical to ob/all_np both ways). ground_riding_tests --stock also prints the anti-flip
+curves. Finding: TU3's manual cannot stand the board up (ground-relative target <= 24 deg / 30 braking; D -0.8 accumulates into the
+correction); port nose manuals reach -5 deg in 18 ticks, ~-17 deg after ~40. Barely-land window unchanged (188 lands, 189+ runs out). A late
+LT + BackFlip before the landing becomes a tail grab in the port (no body flip), so the reckoning-tilt idea could not be exercised, and the
+manual frame does not use the reckoning up anyway. Next: TU3 at the delayed landing itself (rolled board at contact, bit 15, 82D90AB8).
+(20) USER PLAY TEST BUGS (Claude subagent, 2026-10-29, uncommitted, TU3 listing only): (A) a darkslide flip-out crashed the viewer
+(Nonfinite board body, exit 1): the selector's PhysicsAirSecondary 202 was unsupported and the grind kept. 202 is PHYSICS_STATE_GRIND_TRICK
+(inline object at Player+1716, vtable 82327174, GetId 82D33160): new tools/deck_viewer/grind_trick.hpp + main.cpp ports Enter 82D335F8,
+Update 82D336F8 / UpdateSkateboard 82D33928, UpdatePostPhysics 82D33A70 (82D8F918 scale 0.5 / 2.0, deck velocity steered to 1.26 x the
+motion-trajectory velocity) and Exit 82D33678; graph_skater PhysicalPhase::grind_trick = GroundAnimation's reckoning with the heading
+turned by Skeleton12048 (HOST: one tick late); FilteredState 82DE5BA0 maps 202 to Air (was: prior category, so the flip-out ended back in
+the darkslide cycle). `--host-grind-trick`, `--grind-trick-trace`. (B) switch / fakie dismounts (and remounts after them) exploded: the
+viewer never published Processed2476 bit 2 (ProcessInput 82DB4524..4530 <- AnimOut 10370, mirrored stance), so BipedGround's root
+(82BDE060) was not re-mirrored while its Enter frame (Processed192, 82BE3650) was: the first 500 root turned 180 deg, pose error
+0.97 -> request 18. Now published; `--host-mirror-2476`. Repros tools/deck_viewer/trick_matrix/fix_cases.txt: a_dslide_out_330 / _345
+crash -> 405 -> 202 (19 updates, board up.y -0.96 -> +0.86) -> 200 -> 201 -> 100 B_LAND_NICE, ride away; b_switch_dismount / b_fakie_dismount
+wipeout (pose 0.966 / 0.985) -> stand (first-tick pose 0.0006, max 0.021); b_switch_remount rides away. Build build-vulkan-debug Release
+clean (/W4 /WX). 37 scripts --hidden sequential: all exit 0, 0 diagnostics, identical to this session's pre-fix baseline both with the new
+defaults and with both host flags (no script reaches 202 or a mirrored dismount); vs ob/all_np only the 3 known print-only 2472 bit 14
+lines (the earlier danger latch). Matrix PAR=1 darkslide / bank_spin / tipslide / misc / switch: identical with and without the host
+flags. README "Grind tricks (GrindTrick 202)", "Mirrored stance (Processed2476 bit 2)", flags; TRICK_PARITY "Port bugs fixed". NOT verified
+in play; the FS darkslide on the bowl coping of the play test was not re-created (the cases are BS, same code); the "mount while riding up a
+slope" report was not reproduced separately (both play-test mount wipeouts followed a mirrored dismount).
 
 ## Current UI / Reda / HUD checkpoint (2026-10-28)
 
@@ -1185,3 +1318,25 @@ Original stash retained:408780a828ab555dd4190692d6ccc5cc1f83273f. Four restore
 conflicts were resolved without publishing the restored files. No further
 commits/pushes authorized. Resume the pause-menu/submenu task, preserving the
 friend's physics work.
+(21) USER PLAYTEST BUGS (2026-10-29 evening), queued after the fix agent (crash + switch explosions):
+- CANNONBALL SPEED GLITCH (user footage M:/videos/Videos/2026-10-29 18-04-46.mp4, real game, input display; attempts 1-2 work, 3-4 the
+  user's deliberate fails; frames in scratchpad/cannonball): on foot, run away from the board with A (board left on the ground behind),
+  X to jump, Y in mid-air -> the board ends up under the feet and the skater lands crouched (cannonball) and rides off. Stick gestures only
+  make it faster. The D-pad-up "Go To Marker" + static is the user's reset, not the glitch. LEAD (listing): the board is brought in by
+  SkateboardController::UpdateSkateboardRetrieval 82D75D58 -> Skateboard::TargetPositionWithVelocity 82C04270 (velocity = (target - pos) /
+  dt). The port's retrieval (offboard_possession.hpp, "ported one to one from the Rust") TELEPORTS the board to Mounted/ReturnDistance
+  before pulling (e.position at ~line 444), which caps the per-tick velocity; if TU3 does not, a long-distance air mount flings the board
+  (speed glitch). Audit the retrieve / UpdateSkateboardRetrieval chain against the listing.
+- AIR MOUNT TOO LATE FOR A LATE FLIP (scratchpad/play_test3.log ~3300-3320): jump, BS-grab air mount, KnownAir starts with the board already
+  in contact (tick 736), late kickflip at 739 -> run-out -> wipeout reason 31. TU3 lets a late flip start as soon as the feet touch the
+  board. Same mount / retrieval code as above.
+- 5-0 MID-GRIND BAIL (scratchpad/play_test4.log ~406): reason 3 (deck >1.1 rad off its animation) with pose error 1.37 mid-grind.
+- RUN-OUTS TURNING INTO WIPEOUTS: reason 31 (offboard_air.hpp post_physics: run-out sideways > 4 m/s / backwards) 4 ticks after a run-out;
+  verify against TU3.
+- NATE POP: more user footage C:/Users/manni/Downloads/2026-10-28 18-39-30 - Trim.mp4 (input display; Front Foot 180 -> Nollie 360
+  Hardflip Dark Catch -> big pop at ~3.75-4.5 s); frames in scratchpad/natepop2.
+(22) Claude verified (20) (listing check 82DB4524..4530: AnimOut 10370 -> Processed2476 bit 2; fix_cases 5/5 fixed) and fixed manual pops
+being too high (user report "popping"): the 82D93618 input now carries Processed2484 (TrickFromManual 0x800 -> physics_mode +64, Easy
+1.53 m) and 2488; nose-manual pops 3.20..3.30 m/s (were 3.58..3.67). 37 scripts unchanged. --host-manual-pop. build-play refreshed
+18:56 with all of this. Board lighting fix (worktree .claude/worktrees/agent-a940231cda2c86f40, format renamed S3SKTR07 to avoid the
+hands branch's S3SKTR06) is uncommitted and NOT merged. Next: cannonball speed glitch + late air mount (item 21).

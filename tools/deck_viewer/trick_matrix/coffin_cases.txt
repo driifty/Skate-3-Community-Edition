@@ -1,0 +1,16 @@
+== coffin_grabs_first
+0 hold A 90
+150 trigger LT 255 90
+150 trigger RT 255 90
+165 hold A 70
+165 hold X 70
+400 end
+== ground_grab_right
+0 hold A 90
+150 trigger RT 255 60
+300 end
+== ground_grab_double
+0 hold A 90
+150 trigger RT 255 60
+150 trigger LT 255 60
+300 end

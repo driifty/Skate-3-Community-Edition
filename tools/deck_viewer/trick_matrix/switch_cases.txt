@@ -1,0 +1,48 @@
+== sw_Ollie
+0 hold A 90
+120 right 0 -1 30
+150 flick Ollie
+160 left 1 0 22
+260 right 0 -1 30
+290 flick Ollie
+500 end
+== sw_Kickflip
+0 hold A 90
+120 right 0 -1 30
+150 flick Ollie
+160 left 1 0 22
+260 right 0 -1 30
+290 flick Kickflip
+500 end
+== sw_Heelflip
+0 hold A 90
+120 right 0 -1 30
+150 flick Ollie
+160 left 1 0 22
+260 right 0 -1 30
+290 flick Heelflip
+500 end
+== sw_360Flip
+0 hold A 90
+120 right 0 -1 30
+150 flick Ollie
+160 left 1 0 22
+260 right 0 -1 30
+290 flick 360Flip
+500 end
+== sw_Nollie
+0 hold A 90
+120 right 0 -1 30
+150 flick Ollie
+160 left 1 0 22
+260 right 0 1 30
+290 flick Nollie
+500 end
+== sw_N_Kickflip
+0 hold A 90
+120 right 0 -1 30
+150 flick Ollie
+160 left 1 0 22
+260 right 0 1 30
+290 flick N_Kickflip
+500 end

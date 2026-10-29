@@ -1,0 +1,28 @@
+== drop_plain
+0 spawn 294.641 83.0 -432.601
+200 end
+== drop_backflip
+0 spawn 294.641 83.0 -432.601
+4 trigger RT 255 70
+12 lflick BackFlip
+200 end
+== drop_frontflip
+0 spawn 294.641 83.0 -432.601
+4 trigger RT 255 70
+12 lflick FrontFlip
+200 end
+== drop_fingerflip
+0 spawn 294.641 83.0 -432.601
+4 trigger RT 255 70
+26 flick Fingerflip skater_fingerflip.pat
+200 end
+== drop_superman
+0 spawn 294.641 83.0 -432.601
+4 trigger LT 255 70
+4 trigger RT 255 70
+16 hold B 40
+200 end
+== drop_lateflip
+0 spawn 294.641 83.0 -432.601
+10 flick L_F_Kickflip skater_air.pat
+200 end

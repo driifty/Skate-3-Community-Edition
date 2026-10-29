@@ -1,0 +1,66 @@
+# Ledge 1504 tip slides (research/TRICK_PARITY.md). Spawn x 265.88 / 265.9 keeps the skater's foot clear of the ledge side,
+# so they work with the TU3 collision response on (default) and off (--host-skeleton-collision --host-physics-air-board).
+== t_265.88_L19
+0 spawn 265.88 74.3 -506
+0 hold A 40
+40 left -0.35 0 25
+45 right 0 -1 25
+70 flick Ollie
+78 left -1 0 19
+250 end
+== t_265.88_L21
+0 spawn 265.88 74.3 -506
+0 hold A 40
+40 left -0.35 0 25
+45 right 0 -1 25
+70 flick Ollie
+78 left -1 0 21
+250 end
+== nl_265.88_m0.7_10
+0 spawn 265.88 74.3 -506
+0 hold A 40
+40 left -0.35 0 25
+45 right 0 1 25
+70 flick Nollie
+78 left 0.7 0 10
+250 end
+== nl_265.88_m-1_20
+0 spawn 265.88 74.3 -506
+0 hold A 40
+40 left -0.35 0 25
+45 right 0 1 25
+70 flick Nollie
+78 left -1 0 20
+250 end
+== t_265.9_L19
+0 spawn 265.9 74.3 -506
+0 hold A 40
+40 left -0.35 0 25
+45 right 0 -1 25
+70 flick Ollie
+78 left -1 0 19
+250 end
+== t_265.9_L21
+0 spawn 265.9 74.3 -506
+0 hold A 40
+40 left -0.35 0 25
+45 right 0 -1 25
+70 flick Ollie
+78 left -1 0 21
+250 end
+== nl_265.9_m0.7_10
+0 spawn 265.9 74.3 -506
+0 hold A 40
+40 left -0.35 0 25
+45 right 0 1 25
+70 flick Nollie
+78 left 0.7 0 10
+250 end
+== nl_265.9_m-1_20
+0 spawn 265.9 74.3 -506
+0 hold A 40
+40 left -0.35 0 25
+45 right 0 1 25
+70 flick Nollie
+78 left -1 0 20
+250 end

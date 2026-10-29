@@ -212,8 +212,21 @@ Exit clears the spin pair. CTest `known_air_vs_rust` replays the skate-core
 functions (research/private/known-air-ref-stage: a recording KnownAirRuntime
 with the skate-game math adapters) on 20,000 random cases: settings 5/5,
 2,880,000 words, 0 mismatches. KnownAir's foot plant prediction 82D36728 runs
-with the plant owner (see Plants). Not run (no owner): the grind air assist feet, COM-following skeleton (82BDE7B8), head tracking and
-Exit's RestoreVelocity 82D35998.
+with the plant owner (see Plants). Not run (no owner): the grind air assist feet, COM-following skeleton (82BDE7B8) and head tracking.
+Exit's RestoreVelocity 82D35998 runs (2026-10-29, from the TU3 listing; `known_air.hpp restore_velocity`): when the
+next state (Processed2500) is PhysicsGround, the selected prediction's velocity at the follow index (index 0 as 1,
+t = index x 1/60 from 820849C8) has its part along Processed464 removed and is scaled by
+LandingSpeedScalarVsGroundNormalY (settings +240) at the normal's y, as far as it points down the slope
+(cross(N, cross(N, up)), up = 82139A20; both units need a length above the 830BD350 epsilon, 1e-6 from 82181A88
+through the static initialiser 82F826F8); the deck keeps its own velocity along the normal; Skateboard::SetVelocity
+82C04168 sets the board, and Processed2612 (its dot with GetEffectiveTransform 82C01BF8's Z, the toolkit forward)
+follows from the new velocity. On flat ground the scale is 1: the board lands with the trajectory's horizontal
+velocity instead of whatever the hook-driven air left on it (an ollie at 4.84 m/s now rolls away at 4.81; the
+pop_strength crouch after a landing no longer scrubs 0.5 m/s of sideways velocity).
+KnownAir UpdatePostPhysics 82D36590's apex latch also runs (2026-10-29): KnownAir+208 is set once the deck
+falls (0 > its velocity y), before the air / upside-down wipeout checks; the grind air adjust gate (82D35D00) reads
+it, so a trajectory can start its grind assist after the apex, not only in the last FramesForGrindAirAssist
+frames. All scripts unchanged; on the bank coping one nosegrind approach becomes a crooked grind.
 
 Verification: CTest `air_reckoning_vs_rust` replays the private trace of a Rust
 harness (`research/private/air-reckoning-ref-stage`, read-only path
@@ -267,7 +280,20 @@ tick):
    7 trajectories under 2468 bit 13, Launch 82D67848 + Update; Fill 82D34150
    publishes Air 442 / 128). PhysicsAir 82D346C0 runs the trajectory owner
    (`PhysicsAirTrajectory::advance`: relaunch every 7 ticks, all-missed COM
-   latch, Air 184 / 144). KnownAir 82D35C58 (`known_air.hpp`):
+   latch, Air 184 / 144), then (2026-10-29, from the TU3 listing 82D349A4..34A48)
+   its skeleton and board parts: on the COM trajectory (PhysicsAir+173, set by
+   Enter 82D34388 for a previous state other than 100 / 103 / 201) the skater is
+   placed by Skeleton::UpdateKnownAir 82BDE600 at the trajectory position just
+   stepped (root on the animation COM, board target root x board part, 82C04270
+   board velocity), otherwise by 82BDDA10 (the slow animated board); then
+   PhysicsAir::UpdateSkateboard 82D34AB0: the collision response 82D944E8 on
+   Reckoning1216 -> tag 15 when it applies, else, off the COM trajectory and
+   fewer than 12 frames after a GroundAnimation launch (Processed2576), every
+   board body's linear velocity := CalcVelFromJump 82D34BC0 (82C04168), which
+   keeps a pop on its ballistic path through a PhysicsAir stretch (the pop
+   shuvit's 201 -> 200 -> 201). Before, PhysicsAir ran only the trajectory part
+   and always the board-relative root (`--host-physics-air-board` restores it).
+   KnownAir 82D35C58 (`known_air.hpp`):
    InitTrajectoryInfo on a changed selection, CalculateBodyFlipSpeed /
    CalculateBodySpinSpeed, the alignment weight and the time in state; its
    Reckoning call (UpdateAirStates, BeginBodyFlip) runs in the next graph
@@ -348,8 +374,7 @@ published as 82C079E0 does (nearest hit distance, 0.2 when all miss). So the
 selector's natural-air branches (NaturalAirMaxDist 0.12 m / MinDist 0.06 m)
 are live: rolling off a ledge selects PhysicsAir, and the spawn drop (1 m) is
 now an air (200 -> 201 -> 100, one extra landing per script). Time without
-wheel contact (7692) comes from the lab wheel contacts. Not run: RestoreVelocity (its reckoning call is ported, see Air reckoning),
-and the Teleporting / respawn path (GroundAnimation's non-jump forces and its
+wheel contact (7692) comes from the lab wheel contacts. Not run: the Teleporting / respawn path (GroundAnimation's non-jump forces and its
 Exit velocity re-application 82D33DB8 now run, see Ground riding): a request_teleport (more than
 300 air frames) resets like the T key, and a selected state the viewer cannot
 run is reported while the current state is kept. Before the first completed
@@ -395,6 +420,29 @@ services / settings; main.cpp `ground_update`, called from `game_owner_tick`):
    graph skater).
 4. FillPhysOut 82D3A388: Animation168 (`manual_exit`) is the manual
    controller's opposing-motion byte (REF in the observation table).
+   Manual controller audit (2026-10-29, Nate pop phase 3): CalcManualEffect
+   82C047F0 (with Angle::Normalize 8258DB98, AngleBetween 8296EC98 and the reset
+   82C04EEC), the Enter slice 82D376F4..7750, RemoveVelIntoGroundForManual
+   82D37960, the anti-flip 82D94190, the nudge 82D39338 and the apply path
+   82C075B8 match TU3 instruction by instruction (constants from the image;
+   physics_manual +160..+252 and the anti-flip curves are printed by
+   `skate3_ground_riding_tests --stock`: settings +1816 = physics_feet
+   AntiFlipTorqueX scales Processed64 from the deck-Z / pitch angle and is off
+   while Balance is held, +1896 = AntiFlipTorqueZ scales Processed96 from the
+   roll angle, 0 below 18.6 deg and 0.4 rad of displacement past 81 deg). The
+   manual's reference frame is Reckoning 752 / 784, built (82D8D884) from the
+   filtered ground normal 1216 and the heading 1200 = Processed96 at every
+   ground caller (82D3A8C0 / 82D43150 / 82D435D8 / 82D47988), so the target is
+   always relative to the ground plane: MaxTiltAngle 24 deg (BrakeTiltAngle 30)
+   x (0.25 + 0.75 |Balance|) plus noise. ManualScalar_D (-0.8) is accumulated
+   into the persistent correction (Board+276), so it acts as a spring back to
+   the entry angle while P (0.05 on an error clamped to MaxAngleDiff 0.1) and I
+   (0.03) ramp the command: a nose manual reaches -5 deg after 18 ticks and
+   settles at ~-17 deg after ~40 (TU3 arithmetic). The one input fixed: the
+   noise time is Processed2664 (published at 82DB46A4 before
+   CalcSuggestedState), not Player+1344, which SetPhysicsState zeroes before
+   the update; it differs only on a state-entry tick (`--host-manual-noise-time`
+   restores the old input).
 5. GroundAnimation (103) runs 82D33E30's non-jump branch the same way (foot
    forces with argument 1, slide friction on the state timer, braking, drag)
    and its Exit 82D33DB8 (drag 0, standard wheels, the jump velocity re-applied
@@ -430,13 +478,43 @@ the state timer 2664, frames since teleport 2584, physics_mode easy, the
 wheel normal 464 (BoardGround 82C07D20) and the wall probe record of 82D93DF0
 (see Wall rides; both HOST with `--host-wallride`), the surface profile of
 Processed2540 (see Surfaces; smooth with `--host-surfaces`). HOST: wheel hardness /
-truck tightness 0.7 (initial equipment 82593988/94, as the reference), no
-Processed2472 bit 17 (Skeleton collision contact_4070) so 82D944E8
-never responds, no grind edges (Processed1516 = 0: hang-ups / halfpipe catches
+truck tightness 0.7 (initial equipment 82593988/94, as the reference), no grind edges (Processed1516 = 0: hang-ups / halfpipe catches
 idle), crouch 2776 = 0 (no reference writer), external path 1776 = 0, manual
 drag 2724 = 0 (only the 82BFA35C reset writes it). Not run: the contact-state
-tracking 82D38430, PredictFutureDeck's skeleton-target displacement 82D38630,
-the category-200 air landing modifier 82BF2F18 and the state-503 landing force.
+tracking 82D38430 and the hook-body half of UpdatePredictedSkateboardPos 82D38630.
+
+Collision response (2026-10-29, from the TU3 listing). Skeleton::ProcessData
+82BD8E54..8E88 publishes Processed2472 bit 17 from SkeletonCollision+4070 (a
+compliant skater part touching the world in the completed tick's SkeletonCollision
+Update 82BD4A30; the skater's own board is not reported, 82768418) and, while
++4077, Processed736 from Skeleton16272 (the normal-response pose error 82BE2438);
+ProcessedPhysIn::Reset zeroes 736 each tick (82BFA1A0). The wipeout owner's
+post-physics observation already computed both (`skeleton_feedback.hpp`); main.cpp
+now publishes them. The collision response 82D944E8 (`ground::collision_response`,
+transcribed from 82D944E8..48B0): the part of Processed736 off the caller's
+Reckoning1216 gives a push direction (nothing below 1.5258789e-5 m); the board's
+Processed416 velocity along it is set to TargetDisplacementVel (1 m/s) unless already
+faster, x CollisionForceScalar (1), force = Processed2660 mass x the change / dt,
+clamped to MaxVelDelta (8 m/s), at the deck point (0, ForceYOffset -0.05, 0); below a
+0.01 m/s change it returns false with a zero force; the yaw displacement is
+Processed544 x CollisionTorqueVsAngle(|angle(Processed448, direction)| / pi)
+(physics_collision; field binding INFERRED by the reference's names; Processed448 =
+the toolkit travel direction, INFERRED source). When it applies, PhysicsGround
+takes its existing collision branch (tag 15, 82C07000 with the yaw, the 2652
+countdown, speed-model flag 1360 bit 31, 2722), GroundAnimation's non-jump update
+(82D340A8) queues only tag 15 and leaves the drag, SlideGround (82D3AF98) only tag
+15, PhysicsAir (82D34B50) tag 15; RevertGround leaves for PhysicsGround on bit 17
+(82D8ADE8, already in the selector). The grind substate / Nonspecific callers stay
+unwired (no grind collision owner). In the scripts it answers when a foot or leg
+meets a wall, kerb side or bank (normals near horizontal; e.g. `ride_ollie_kickflip`
+tick 337, part 19 against (-0.97, 0, -0.25)) and pushes the board away from it at
+1 m/s. `--host-skeleton-collision` publishes neither input (the previous behaviour);
+`--collision-response-trace` prints each answer (contact parts and plane normals).
+Now run (2026-10-29, from the TU3 listing): 82D38630's board prediction step (the
+queued forces x 1/Processed2660 x dt, tangential to Processed464, x dt again, added
+to Skeleton16112 = roots.predicted_board_position unless Ground+2720 / +2732), the
+category-200 landing wobble 82BF2F18 (deck_wobble.trigger, as before) and the
+LandingOnDeck 503 force (see Off-board, "Hippy landing back on the board").
 
 Verification: CTest `ground_riding_vs_rust` replays the private Rust trace
 (`research/private/ground-riding-ref-stage`: the read-only skate-core
@@ -573,8 +651,72 @@ exit at tick 548, then a 200 -> 100 roll-off hop at 555..562; unchanged). Both:
 unchanged (launches, landings, speeds and selected ids equal to the previous
 build).
 
-HOST / not run: the KnownAir grind air assist (skate-core physics/grind_air,
-skeleton_grind_air 82BDCFB0) and its foot collision disable; the grind Post
+#### KnownAir grind air assist (GrindAirAdjust)
+
+`grind_air_adjust.hpp` (2026-10-29), RECOVERED from the TU3 listing and
+tu3-mapped.bin constants, settings from db.big; native VMX operation order, the
+project's HOST IEEE estimates; no differential, not hardware verified (the Rust
+skate-core physics/grind_air.rs was read for orientation only; it reads other
+deck settings and limits differently). It turns and shifts the animated board
+in the last frames of a KnownAir that locked a grind, so the board meets the
+edge in the grind it is closest to:
+
+- Start 82D34FE8 (KnownAir Enter 82D3544C, selector grind lock 9653): the
+  acquired primitive (selector 2944 / 2960) and its landing orientation
+  (selector 9568, 82C21930) become GrindAirAdjustIn; +288 started. KnownAir
+  Update 82D35D28 activates it (+289) when KnownAir+212 latches (apex or
+  FramesForGrindAirAssist); Exit 82D35978 clears both.
+- Settings 82D72B40: physics_grinds_air (GlobalAttributeCollection +168),
+  physicsdeck DeckMidLength / Hash_49F429AE2E66F063 / Hash_00E949F6D567BB10
+  (+148), physicstrucks TruckZPosFront / TruckYPos (+220). Five deck-local
+  contact points (centre, nose tip, front truck, back truck, tail tip) and seven
+  grind types: 0 / 3 boardslide (centre, 90 deg), 1 nose tip and 2 tail tip
+  (tipslide / backslash, 90 deg), 4 50-50 (front truck, 0 deg), 5 / 6 5-0 (front /
+  back truck, 0 deg), each with its AngleRange*, MaxDist* x truck distance and
+  AngleYAssist*.
+- UpdateGrindAdjust 82D712E0 at ProcessData (Processed2476 bit 8 clear; zeroed by
+  2480 bit 26, 2472 bit 15 or 2468 bit 3): the grind frames 82D718F8, ProjectPoints
+  82D71430 (NumFramesToTest 8 board frames under the angular velocity, gravity and
+  StompAccelerationAdjust; the deck heading to the rail per frame 82D71F40),
+  SelectContactPoint 82D721A0 (where each point first comes down through the rail
+  height, and its distance from the rail), SelectGrind 82D723D0 /
+  IsThisGrindTypeWithinRange 82D724E8 (IsDark: type 0 only; else the first type 1..4
+  in range wins, 5 / 6 the nearer; a boardslide keeps a previous tip type), the
+  offset 82D72610 (MaxOffsetDeltaPerFrame / MaxOffsetDist) and UpdateAngle
+  82D72810 (yaw about the grind normal to 90 / 0 deg with AngleYAssist, roll about
+  the rail to the target orientation 82D71D50, the slide types' deck correction
+  82D71BB0; MaxAngleDeltaPerFrame).
+- Skeleton::UpdateGrindAirAdjust 82BDCFB0: the board offset transform (root x
+  rotations about the physical board Z, the rail and the grind normal x inverse
+  root, about the animated board position, plus the offset in animation space),
+  both timers 15. UpdateSkateboardOffsetTransform 82BDD630 blends it to identity
+  over the following 15 ticks and applies it to drive frame 0 (Skeleton12624:
+  the board KnownAir's hook follows, the GroundAnimation / PhysicsAir hook
+  targets, the is-animated Z.y) and to the IK targets (AddOffsetTransform
+  82BF1C68). KnownAir 82D35D38: targeting a grind and adjusting disables the
+  foot volumes 15..17 / 19..21 for 2 ticks (plants' SkeletonCollision countdown).
+
+Dead in TU3 (not ported): the 82BDCFD8 branch that sets Processed2484 bit 15
+and 2644 from GrindAirAdjustOut +49 / +52 (UpdateGrindAdjust never sets them).
+The other board offset owners (UpdateOffboardAdjust 82BD8F10,
+UpdateLandingOnSkateboardAdjust 82BDCC28, UpdateLandingAdjust 82BD9028) run
+since 2026-10-29: see "Board offset owners" below (Skitching 82D4A0C0 is not a
+viewer state). ProcessData's own DangerZone (82BD8CB0..8D2C, every tick
+before the offset owners): |X.y| of the animated board (Skeleton12624, drive
+frame 0) beyond 820C6AE4 (0.71) sets Processed2472 bit 15 on top of the graph's
+DangerZone attribute, so the assist stops during a roll and every other reader
+of the bit sees it (`--host-danger-zone`: the attribute only, the previous
+behaviour). `--host-grind-air` disables the assist; `--grind-air-trace`
+prints its selection per tick. Observed (trick matrix, `research/TRICK_PARITY.md`):
+it engages 4..9 ticks before contact; bank coping now also reaches FS_5_O,
+FS_FEEBLE and FS_NOSEGRIND, ledge 1504 reaches BS_SALAD / BF_BS_SALAD / BF_BS_5_O /
+BF_BS_50_50 (all 18 cases bailed before); the planter picks the tail tip type but
+lands FS_BLUNT as before; a quarter turn onto ledge 1504 with the board centre
+about 0.3 m short of the edge reaches BS_TAILSLIDE (GrindTipslide 402,
+`trick_matrix/tipslide_cases.txt`); no noseslide yet. Of the 37 scripts
+only `boneless` changes (its planter 5-0 now rolls away instead of bailing).
+
+HOST / not run: the grind Post
 82D43098 wipeout checks and the grind wipeout requests (engagement reasons 9 /
 13 / 14, leaving 17, slide rail 10) now go to the wipeout owner (see Wipeouts;
 reported only with `--host-wipeout`), but the slide rail's Wipeout16 impulse is
@@ -582,9 +724,165 @@ not published (Processed2472 bit 11 / 816, MoveBoard: WipeoutGround applies no
 board offset force); the collision response 82D944E8 (force 15 and its
 prediction) in the grind substate and Nonspecific (no Processed736 collision
 displacement owner); Nonspecific's anti-flip 82C075B8; the grind head tracking
-(look-ahead); PhysicsAirSecondary 202 (GrindTrick) is reported and the state
-kept; Grinds 322 has no producer (reset 0, as in the reference); moving grind
-providers are absent (as in the reference).
+(look-ahead); Grinds 322 has no producer (reset 0, as in the reference); moving
+grind providers are absent (as in the reference). PhysicsAirSecondary 202
+(GrindTrick) runs since 2026-10-29 (below); with `--host-grind-trick` it is
+reported and the grind state kept, as before.
+
+#### Grind tricks (GrindTrick 202)
+
+`grind_trick.hpp` (2026-10-29), RECOVERED from the TU3 listing (the Rust
+reference has no 202 state). A darkslide flip-out (the DarkSlideTrick graph:
+`darkslideout_FS/BS straight / left / right`, any trick intent with IsDark in a
+grind; it creates the GrindTrick attribute -> Processed2484 bit 20) makes
+CalcSuggestedState pick 202 from the grind (82D8B784..B794) and keep it while
+bit 20 holds, then PhysicsAir 200 (82D8B748..B758). Before, the viewer kept the
+grind state under the flip-out animation and the board body went nonfinite (the
+user's play test: FS darkslide on the bowl coping, flick out, exit 1).
+
+- The state object: PhysicalPlayerHiLOD 82DB18A0 builds it inline at
+  82DB2760..2824 (80 bytes, Player+1716, vtable 82327174; its allocation name is
+  a second "PhysState_PhysicsAir" string, a copy-paste in the game). GetId
+  82D33160 = 202, GetName 82D33168 = PHYSICS_STATE_GRIND_TRICK. No FillPhysOut
+  (slot 9 is the empty 82B61BB8).
+- Enter 82D335F8 = GroundAnimation's Enter 82D33BF8 (hook angular-only 82C05658,
+  Wipeout mode 1 / balance 0, Skeleton16505) plus its own fields: +48 the
+  animation velocity, +64 a no-contact tick count, +68 the airborne latch.
+- Update 82D336F8: the count (Processed2468 bit 14 = Collision3477, wheels /
+  trucks / deck in contact, 82DB4C74 and 82C03438..3468; four ticks without
+  contact set the latch); the animation velocity = Skeleton11920 (the root
+  before this update) x (the motion trajectory Skeleton12048's translation x
+  60.0, a literal); Reckoning1200 (heading) = normalize(Skeleton12048 rotation x
+  heading); GroundAnimation's reckoning (82D8E5C0 + 82D8C8F0); the animated board
+  82BDDA10 with the FAST blend; UpdateSkateboard 82D33928: truck targets with a
+  zero tilt (82C040F0), the surface wheel material (Processed2552), the collision
+  response 82D944E8 (type 15) or else the linear drag 82D94A20. No foot forces,
+  brake, friction or jump.
+- UpdatePostPhysics 82D33A70: the GroundAnimation wipeout check 82D8F918 with
+  the opposing-contact scale 0.5 once airborne, else 2.0; then, unless
+  Processed2472 bit 15 (DangerZone), the deck body's velocity v becomes
+  (v - p) + 1.26 a + 0.1 p, with a the animation velocity and p the part of v
+  along a (0.9 x 1.4 and 1 - 0.9; 82098F70 / 8208EA90).
+- Exit 82D33678: linear drag 0 on every part and the standard wheel material.
+- The motion graph's filtered state: FilteredState::update 82DE5BA0 maps 202 to
+  Air (82DE5F58..5F60 -> 82DE5DDC); the viewer had kept the previous category
+  (grind), so the flip-out's end went back to the darkslide cycle instead of
+  InAir.
+
+HOST / INFERRED: the viewer runs the reckoning before its animation update, so
+the heading turn uses the preceding tick's trajectory (one tick late, like the
+KnownAir reckoning call); Skeleton12048 is taken as `pose_globals[0]` (the
+viewer's trajectory bone, as the off-board motion velocity), with Skeleton12176
+identity because every skeleton update ends by resetting it (RECOVERED for
+82BDDA10 at 82BDDC38 and the Biped 82BDE2C0; INFERRED for the grind update
+before the entry). Reckoning1136 = Processed528 (82D33898) is left out: 82D8C8F0
+writes the same value from its input. `--grind-trick-trace` prints every update
+(contact count, latch, animation velocity, deck position / velocity / up.y).
+Repros: `trick_matrix/fix_cases.txt` `a_dslide_out_330` / `a_dslide_out_345`
+(the darkslide cases plus an Ollie flick in the slide): before, a crash at the
+flip-out (exit 1, `ERROR: Nonfinite board body state`); now 405 -> 202 (19
+updates; the board turns from up.y -0.96 to +0.86, the latch sets after 4 ticks)
+-> 200 -> 201 -> PhysicsGround, `Land.Normal.Spin` (B_LAND_NICE), riding away.
+
+### Board offset owners (Skeleton::ProcessData)
+
+`board_offset_owners.hpp` (2026-10-29), RECOVERED from the TU3 listing and
+tu3-mapped.bin constants (settings: physics_animation/default from db.big, field
+names resolved from the layout offsets); no Rust reference read; native operation
+order, not hardware verified. ProcessData 82BD8918 runs, after this tick's
+attributes (ProcessAnimAttributes 82BDA0D0), Skeleton12624 <- the record, the
+DangerZone test and SkeletonIK::CalculateTargetTransforms 82BF1990, in this order:
+
+1. UpdateOffboardAdjust 82BD8F10: in a 500 state other than LandingOnDeck 503
+   (Processed2512 / 2508), the offset = SkeletonIK::GetIKHandToAnimHandMapping
+   82BF1A78: the inverse of the hand's IK target bone ({Left,Right}Hand_Reparented,
+   SkeletonIK+852 / 856 from Init 82BED688) times the hand's animated bone (part 3 /
+   7's record bone, SkeletonIK+524 / 528 = Skeleton+4684 / 4700), both from the pose
+   globals (AnimOutPhysIn+0); Processed2476 bit 2 picks the left hand. Both timers
+   15, both set flags, so the carried board follows the animated hand and blends
+   back over 15 ticks after the 500s. Measured: 1..4 cm, a few degrees.
+2. Processed2476 bit 8 (OffBoard 316, can land on the deck): with bit 16 clear
+   (OffBoard 315) UpdateLandingOnSkateboardAdjust 82BDCC28, with it set no owner;
+   bit 8 clear: UpdateGrindAirAdjust 82BDCFB0 (above). 82BDCC28, while the published
+   COM velocity (Skeleton16176) falls and Processed2480 bit 1 (OffBoard 318) is
+   clear: InterpolateMatrix44Affine 82E0A570 (SLerp 82BD3150, the existing
+   foot_ik.hpp port; translation linear) from drive frame 0 to the physical board
+   (Processed64..127) in animation space (Skeleton11984), translated to drive frame
+   0's position plus Processed864 (LandingOnDeckManager+176, the landing IK offset)
+   rotated into animation space, its y the physical board's height above the
+   animated one when positive (else 0); weight physics_animation
+   Hash_6AEA4C4EFBBA747B (layout 96, 8 points: 1 at 0, 0 from 0.16) at Processed2832
+   (OffBoard 32, the time to land). The offset = inverse(drive frame 0) x that,
+   its translation y NEGATED (x Math::VECFLOAT_NEG_ONE 830BD4A0, -1 from 8216DEE0 at
+   82F825F0: as in TU3), both timers 15.
+3. UpdateLandingAdjust 82BD9028 (state Skeleton16512..16544; physics_animation
+   LandingAdjust*): on a filtered-category change (Processed2524 = PhysOut_Filtered+0,
+   82DB4D48) starts a spring on the COM height above the board: coffin bounce
+   (InCoffin and air -> ground / the grind start), manual (air -> ground with
+   Balance), ground (air or off-board -> ground with PlayingLanding, 2476 bit 28),
+   grind (air -> grind without Grabbing). Start height = the physical COM above the
+   deck part along Processed544 (SkeletonState 4464 - 3216), velocity = the COM
+   velocity along 544 (the previous tick's for grind / coffin) in [-MaxVel, 0].
+   Each tick (1/60 steps): K1 / K2 towards LandingAdjustDesiredCom 0.85 (Ground
+   60 / 6, Manual 60 / 17.5, Grind 60 / 10; grind after 0.15 s towards the animation
+   COM height at 0.01 a tick), velocity in [-8, 8] (ground [-8, 0]: the ground
+   landing only compresses), height at least LandingAdjustMinYPos 0.5; coffin:
+   CoffinBounceHeight(t / 0.04) x min(|v| / 5, 1) + 0.2. It writes only the
+   translation y: (animation COM y (Skeleton10960 of the previous ProcessData) -
+   board y - height) x blend (ground / coffin 1; ManualBlend / GrindBlend graphs),
+   timer 15 (coffin 7; PrepareJump: 6 and stop). It stops when the filtered category
+   changes, on Grabbing in a grind, after 1.5 s, when the ground type's animation
+   COM rises after 0.05 s, after the coffin time, or below a 0.05 blend.
+4. UpdateSkateboardOffsetTransform 82BDD630 (grind_air_adjust.hpp) applies it to
+   drive frame 0 and the IK targets; then UpdateAnimRecord 82BEBF88 computes
+   Skeleton10960 from the drive frames (frame 0 after the offset), and 82BD8DEC
+   copies drive frame 0 to Skeleton11728, which UpdateRootTransforms 82BE0318 reads
+   (11760 heading Z, 11776 translation): the viewer's skeleton root now uses drive
+   frame 0 after the offset (before: the record's board part). The board target
+   UpdateAnimatedSkateboard 82BDDA38 (and KnownAir 82BDE61C) builds from
+   Skeleton12624 is stored at Processed+0..63 (82BDDB5C) and is what the wipeout
+   deck error check 82D909B0 compares with the deck, so the wipeout view's board
+   target also takes drive frame 0 after the offset (before: the record's). Part 0
+   has record mass fraction 0 (research/PHYSICAL_SKATER.md), so Skeleton10960 is
+   the graph's COM; the landing adjust reads the previous ProcessData's.
+
+Observed (37 scripts, `--board-offset-trace`): every landing into ground starts the
+ground type (the spawn drop too); its height compresses from ~0.73..0.89 m to
+0.5 m and the animated board rises up to 0.29 m against the animation, so the
+skater lands lower on the deck for ~15 ticks plus 15 of blending. Of the 37
+scripts 22 change, all still exit 0 with 0 graph diagnostics and the same final
+phase / state; by single flags: `hippy_jump` ends at 3.76 m/s instead of 4.18
+(82BDCC28: the animated board turns onto the physical board in the last 0.16 s,
+Z.y at the 503 -> 100 landing 0.0055 instead of 0.0203), `offboard_walk_remount` /
+`offboard_throw_mount` (82BD8F10's hand offset still blending after the mount:
+the board leaves the ground one tick earlier, 100 -> 200 -> 100 with an extra
+landing instead of 100 -> 103 -> 100), `ride_ollie_kickflip` 0.86 m/s instead of
+1.15 and `pop_strength` 2.27 instead of 2.35 (82BD9028), `surface_grass` /
+`surface_water` wipe out on the same surfaces 18 / 1 ticks later / earlier, the
+other off-board scripts and the remaining landings by mm / hundredths of m/s.
+`--host-offset-owners` reproduces the previous logs (37 of 37); singly
+`--host-offboard-adjust`, `--host-landing-on-board-adjust`, `--host-landing-adjust`
+and `--host-root-board` (the root and the wipeout board target on the record's
+board part). `--board-offset-trace` prints every owner write. Trick matrix
+(research/TRICK_PARITY.md): the 30 flips and the 11 tipslide cases are unchanged;
+of the grind sets 7 cases change: after a grind the ground landing compresses
+instead of bouncing (bank_spin `b_246_0_m0.7_14`, ledge 1504 `x_n_70_R`, grind
+`g_235_n` now FS_NOSEGRIND and rides out, `g_240_p` lands instead of wiping out;
+`b_240_0_L18` lands switch after its FS_LIP, so its bounce back into
+BF_FS_OVERCROOK / BS_FEEBLE, the matrix's only BS_FEEBLE, is gone; `b_246_0_m-0.5_18`
+hops twice after its 50-50); the four darkslide cases still reach BS_DARKSLIDE_B
+(`d_250_0_Kickflip_B12` wipes out after its run-out dismount). The root alone (without
+the board target change) made every darkslide wipe out on its first 405 tick (the
+deck error check against the record's board while the grind air offset still turned
+the board), which is why the board target follows drive frame 0 too.
+
+HOST / not run: Processed2768 and 2468 bits 11 / 12 (82BD8E14..8E50 read the
+post-offset copy Skeleton11764; the viewer takes the board Z.y delta from the
+record's board part and sets neither bit); Skitching 82D4A0C0; Processed2524 is the
+viewer's FilteredState port (REF, graph_skater.cpp); Skeleton9680 (the record's deck
+part) is the lab deck (deck mass frame identity, INFERRED as in PHYSICAL_SKATER.md);
+the landing adjust state is kept across the viewer's teleports (82BE3508 leaves it,
+as in TU3).
 
 ### Wipeouts
 
@@ -974,8 +1272,9 @@ The power-slide surface (Powerslide_YawStrength / YawDamping) and wheel
 material are Processed2540 - 1's (see Surfaces; smooth with `--host-surfaces`).
 HOST / not run: no BoardProbes
 wall-contact record, so 82D93DF0 returns the reset response (no wall riding,
-no Slide wall launch 82D3AB10, a zero tag-16 force); no Processed2472 bit 17
-producer, so the collision response 82D944E8 never answers; Processed2472 bit
+no Slide wall launch 82D3AB10, a zero tag-16 force); the collision response
+82D944E8 answers from the skeleton collision publication (see Ground riding,
+"Collision response"; never with `--host-skeleton-collision`); Processed2472 bit
 16 (the revert's intentional pumping) has no producer (the reference publishes
 none either); Skeleton16505 has no consumer; the reckoning, steering prefix
 and revert pumping run in the next graph tick (the viewer's order for every
@@ -1288,6 +1587,21 @@ root update right after that transition. `offboard_walk_remount` releases with t
 board on the clip (no step above 8 deg) and goes 201 -> 100 -> 103 -> 100 riding at
 tick 280 on two wheels; only the off-board mount scripts change.
 
+Riding board after a remount (2026-10-29, from the TU3 listing). StopController's
+LetGoOfSkateboard 82D75440 releases the board on the way out of 500 (Board+8384 |=
+0x80, angular drag, 82C09160: group 7 and SkateboardFriction on every volume).
+SetStandard 82C03AF8 undoes it (clears 0x80, 82C091F8 / 82C090C0 group 4 and the
+standard materials, 82C06ED8 the volumes); its callers are PhysicsGround Enter
+82D37538 (its first call, unconditional), WipeoutGround Exit 82D3B990, the
+LandingOnDeck enter 82D4D418, HoldSkateboard 82D75370 and 82D75AC8. The viewer's
+ground Enter only ran its angular drag, so after a walk / stand / throw / drop
+remount the board rode on as released: ollies wiped out (request 20, deck contact
+at the pop), a manual sped up (6.36 -> 8.62 m/s, then Bumped), rolling gained speed
+and the remount scripts ended in Switch.NoPush. Ground Enter now runs the full
+standard board through the off-board owner's effects. Remount-then-manual slows
+6.52 -> 6.19 m/s like a manual without a remount (4.83 -> 4.53), remount-then-ollie
+launches and lands; scripts that never leave the board are unchanged.
+
 Hippy takeoff (2026-10-28, `==== hippy ====`). Ported: the ProcessAnimAttributes
 82BDA0D0 suffix's HippyJumping strength (skate-core attribute_finalization.rs
 finish: with Processed2480 bit 12 from this tick's HippyJumping attribute,
@@ -1314,22 +1628,37 @@ hips 0.636; 503 ticks 186 / 187 / 188 / 190 / 193: feet 0.101 / 0.157 / 0.206 / 
 takeoffs (`HIPPY_REF` lines) through the read-only skate-core State::enter, the
 trajectory and update_root: the same numbers, and the viewer's dumped position /
 root equal the reference's at every 503 tick (88 of 88; 77 of 77 with strength 0).
-None of the HOST items below runs at the takeoff: 82BDCC28 only while descending,
-the 82BD9028 landing adjustment only on landings into ground / grind, the
-AirDismounting revert not in this graph path, and the bone-0 reset reaches only the
-disabled foot IK. `--hippy-trace` prints the heights per tick and the dump.
+None of the HOST items below runs at the takeoff (82BDCC28, ported since, only while
+descending; the 82BD9028 landing adjustment only on landings into ground / grind; see
+"Board offset owners"), the AirDismounting revert not in this graph path, and the
+bone-0 reset reaches only the disabled foot IK. `--hippy-trace` prints the heights per tick and the dump.
+
+Air dismount revert (2026-10-29, from the TU3 listing): grab + Y with more than 0.3 s to land enters the grab's
+ToOffBoard state, whose AirDismounting operation (82BB93E0 / 82BB94C0, the motion host's execute_air_dismounting)
+raises AnimOut 10932 bit 28 with the frame count AnimOut 10800 while the clip carries "airdismountrevert". The
+KnownAir root (82BDE7B8, 82BDE8F4..9D0) then turns the heading by pi / frames a tick (positive under Processed2476
+bit 2), and the LandingOnDeck root (82BDE428) receives the same frames; before, the viewer passed neither. With the
+FS grab (BR_DISMOUNT_L) on the 9 m drop case the root turns pi / 13 for 14 ticks (`AIR_DISMOUNT_REVERT`); the BS
+grab clip carries no revert attribute. No script uses a grab dismount; all are unchanged.
+
+Hippy landing back on the board (2026-10-29, from the TU3 listing): PhysicsGround Enter 82D37538 entered from
+LandingOnDeck 503 (82D37790..78A8) adds a skateboard force (AddSkateboardForce 82C03EF0 type 19): the skater's
+velocity relative to the board (Processed608 - Processed400) without its part along Processed544, x physics_feet
+Hash_D5E239291AA44155 (0.8) x Processed2660 (the board mass) / (1/60), at (0, physics_feet Hash_62A60BAEAE01ED89
+(-0.04 m), 0). physics_feet is the class behind the physics settings object's +188 (8289ED48: class key
+5338958C408B6009); the two fields have no known names. `hippy_jump` (the only script that lands 503 -> 100) ends
+at 4.18 m/s instead of 4.28; every other script is unchanged.
 
 HOST / not run: grab objects (none registered); the board steering helper
 82C040F0(0) of BipedAir (the graph skater's non-ground truck update, as in 500);
 the AirDismounting revert (AnimOut 10932 bit 28 / revert frames: the viewer's graph
-host has no AirDismounting operation, the LandingOnDeck skeleton gets none) and the
-LandingOnBoard pose adjustment 82BDCC28 (as the other landing adjustments); the
-LandingOnDeck packet bone-0 reset reaches the foot IK's globals only (its one
+host has no AirDismounting operation, the LandingOnDeck skeleton gets none; ported
+since, see "Air dismount revert"); the LandingOnDeck packet bone-0 reset reaches the foot IK's globals only (its one
 consumer in the tick); Processed1776 external physics (0); Processed2540 is REF
 (see Surfaces; smooth with `--host-surfaces`);
 AnimOut 10880 / Player1280 are only reset by the reference (0); GeneralUpdate's gravity displacement and
 the target discontinuity reset 82BE2798 (not run for any state in the viewer); the
-landing / board offset adjustment 82BDD630 (as the foot IK); the off-board collision
+off-board collision
 plane override (Processed880 / 896 under 2480 bit 1); OffBoard 334 / 144..240
 (306 / 307 / 144 / 148 feed 82DB8120, see Surfaces), Ground 312 / 322 / 323,
 Collision 48 / 3482, Reckoning 144 / 164 and State 36 / 40 / 86 are computed by
@@ -1413,6 +1742,35 @@ ahead of OffBoard is not transcribed (the viewer publishes no WipingOut subject 
 it falls through as before); no look stick (0) and no fixed-in-air subject (452 = 0);
 the on-board categories keep the HOST subject (the board-tied COM, the held frame).
 
+#### Mirrored stance (Processed2476 bit 2)
+
+Fixed 2026-10-29 (user play test: getting off after riding fakie / switch, or
+getting back on after such a dismount, blew the skater up). ProcessInput
+82DB4524..4530 publishes Processed2476 bit 2 from AnimOut 10370, the packet's
+mirrored stance, every tick (`rlwimi r9,r8,2,29,29`; no later ProcessInput
+writer touches the bit). RECOVERED. The viewer never set the bit in its flag
+word (it kept the stance only as `mirrored_2476_bit2`), so every reader of
+`flags_2476 & 4` saw 0, while Processed192 (GetEffectiveAnimToWorldTransform
+82BE3650) negated X / Z from the stance itself. BipedGround Enter 82D30808
+places the Biped frame at Processed192 (X / Z negated when mirrored) and the
+Biped skeleton update 82BDE060 negates them again for the root under the same
+bit; without the bit the first 500 root came out turned 180 deg from the
+physical skater: on its first post-physics tick the pose error was 0.73..0.98 m
+(request 18, squash), WipeoutGround and the ragdoll. The same bit sets the
+BipedAir / landing frames, the KnownAir air dismount revert direction (82BDE8F4)
+and the respawn frame's flip. A mirrored dismount that did not trip the check
+left the Biped root turned, and the remount's root jumped back (the play tests'
+two mount wipeouts, reasons 5 / 2, came after such dismounts).
+
+Repros (`trick_matrix/fix_cases.txt`): `b_switch_dismount` (the 180 of
+`spin180_16`, `Turning.Switch.NoPush`, then Y), `b_fakie_dismount` (Y in the
+fakie roll: FakieDismount -> RegDismount) and `b_switch_remount` (the switch
+dismount, a walk, Y again). Before: 100 -> 103 -> 500 -> 300 on the first
+Biped tick (pose error 0.966 switch / 0.985 fakie; deck error 2.65 rad). Now the first 500 tick has
+pose error 0.0006 (at most 0.021 while on foot) and deck error 0.05 rad; the
+dismounts stand, and the remount rides away (500 -> 200 -> 201 -> 100).
+`--host-mirror-2476` leaves the bit unpublished (the previous behaviour).
+
 ### Surfaces
 
 The TU3 surface types run from the map's collision (2026-10-28; Rust reference
@@ -1477,9 +1835,9 @@ veryslow BrakingScalar 1 / 1.2 / 2 / 0.5 / 2, Friction_MaxSpeedChange 0.3 / 0.2 
 1 / 0.99. Only easy has the state variant override, so in easy rough and slow ride
 as smooth and veryslow as slow; normal (the viewer's default) and hardcore use
 the voted profile directly. The grind states read no surface-dependent setting
-(Nonspecific's tilt blending / anti-flip are surface independent; GrindTrick 202,
-whose wheel material would be the profile's, is not run), so grinds behave the
-same on every surface; the graph skater's steering prefix reads no surface
+(Nonspecific's tilt blending / anti-flip are surface independent), so grinds
+behave the same on every surface (GrindTrick 202, the flip-out after a grind,
+uses the profile's wheel material, Processed2552, as GroundAnimation does); the graph skater's steering prefix reads no surface
 binding either.
 
 Verification: CTest `surfaces_vs_rust` replays the private Rust trace
@@ -1518,8 +1876,7 @@ landing ticks on the rough rim). No script needed re-timing.
 HOST / not run: the vote needs the riding outputs (`--host-wallride` keeps smooth);
 the respawn checkpoint's ground category (respawn.rs active_surface; the viewer's
 teleport reply is the HOST reset spot) and the audio record (board surface,
-rolling sounds) are not run; GrindTrick 202 (its profile wheel material) is not
-run; with `--host-wipeout` the graphs still read a surface State65 (the
+rolling sounds) are not run; with `--host-wipeout` the graphs still read a surface State65 (the
 selector's 300 is then reported and the state kept) and State69 has no consumer
 (Processed2472 bit 18 is the wipeout owner's); the off-board line tests (Processed960 /
 1008 / 1056) exist only with the off-board owner, so 82DB8120's 500 / 502 / 602
@@ -1584,8 +1941,10 @@ line-by-line port checked by the synthetic tests. Riding (trick_tour, 787
 ground ticks): the physical foot volumes sit 1.3-1.8 cm higher over the deck
 on average (the front foot no longer sinks through the deck edge).
 
-HOST: no board offset / landing adjustment owner (82BDD630: the record parts and
-targets are the unadjusted mapped ones); IsWipeout comes from the wipeout owner
+HOST: the board offset 82BDD630 reaches the IK only from the grind air assist
+(drive frame 0 and the targets through AddOffsetTransform 82BF1C68, see Grinds);
+its landing / off-board owners are not run, so otherwise the record parts and
+targets are the unadjusted mapped ones; IsWipeout comes from the wipeout owner
 (see Wipeouts; false with `--host-wipeout`); no deck wobble record for the post-physics board
 (the deck part transform); Processed2484 / 2520 = 0; the ground runtime's
 flag_2722 support failure and the LandingOnDeck / biped / climbing / plant
@@ -1828,6 +2187,52 @@ present. Geometry, textures and provenance remain ignored/private. See
   (wipeout requests only reported, State 59 / 63 / 65 / 78 false, the wipeout
   attributes ignored); `--wipeout-trace` prints the per-tick check inputs,
   bad-landing inputs and WipeoutGround state (see Wipeouts).
+- `--host-grind-air` (diagnostic): no KnownAir grind air assist (no
+  GrindAirAdjust, no board offset transform), the previous behaviour;
+  `--grind-air-trace` prints its contact times / distances, selected grind type,
+  heading, roll, angles and offset per active tick (see Grinds).
+- `--host-skeleton-collision` (diagnostic): no Processed2472 bit 17 /
+  Processed736 publication, so the collision response 82D944E8 never answers
+  (the previous behaviour; see Ground riding, "Collision response").
+  `--host-physics-air-board` (diagnostic): PhysicsAir runs only its trajectory
+  part (no UpdateSkateboard 82D34AB0, no 82BDE600 placement on the COM
+  trajectory; see State selection and KnownAir). Both together reproduce the
+  previous logs. `--collision-response-trace` prints every 82D944E8 answer and
+  each PhysicsAir CalcVelFromJump board velocity.
+- `--host-manual-noise-time` (diagnostic): CalcManualEffect's procedural
+  noise time is the state timer Player+1344 (zeroed by a state change before
+  the update) instead of Processed2664, the previous behaviour (see Ground
+  riding, "Manual controller audit").
+- `--host-manual-pop` (diagnostic): the GroundAnimation pop's 82D93618 input without Processed2484 / 2488,
+  the previous behaviour. By default the jump kernel gets Processed2484 (bit 0x800 TrickFromManual selects
+  physics_mode +64 as the minimum target height: Easy 1.53 m instead of 1.71) and Processed2488 (bit
+  0x10000000, the forward x 2.3 branch), as TU3 reads them. Pops out of a nose manual drop from 3.58..3.67 to
+  3.20..3.30 m/s (deck rise 0.72..0.80 -> 0.61..0.64 m); flat-ground pops are unchanged.
+- `--host-danger-zone` (diagnostic): Processed2472 bit 15 from the graph's
+  DangerZone attribute only, without ProcessData's animated board roll test
+  (82BD8CB0, see Grinds), the previous behaviour.
+- `--host-offset-owners` (diagnostic): none of UpdateOffboardAdjust 82BD8F10,
+  UpdateLandingOnSkateboardAdjust 82BDCC28 and UpdateLandingAdjust 82BD9028, and the
+  skeleton root / wipeout board target on the record's board part: the previous
+  behaviour (see Board offset owners). Singly: `--host-offboard-adjust`,
+  `--host-landing-on-board-adjust`, `--host-landing-adjust`, `--host-root-board`.
+  `--board-offset-trace` prints every owner write (hand offset, landing-on-board
+  weight, landing adjust start / height / velocity / blend / offset y / end).
+- `--host-grind-trick` (diagnostic): no GrindTrick 202 owner, the previous
+  behaviour (the selector's 202 is reported and the grind state kept; a
+  darkslide flip-out then ends in a nonfinite board). `--grind-trick-trace`
+  prints every 202 update (see Grinds, "Grind tricks").
+- `--host-mirror-2476` (diagnostic): Processed2476 bit 2 (the mirrored stance,
+  82DB452C) is not published in the flag word, the previous behaviour (a
+  switch / fakie dismount then turns the Biped root 180 deg; see Off-board,
+  "Mirrored stance"). With `--host-grind-trick` it reproduces the previous logs.
+- Case-authoring diagnostics (`research/TRICK_PARITY.md`): `--grind-edges R`
+  prints every grind primitive within R m of the spawn (`GRIND_EDGE owner start
+  end length`); `--action-trace` prints the ActionGraph state path whenever it
+  changes; `--pos-trace N` prints the deck position, velocity and forward axis
+  and the physics state every N ticks. The `GRAPH_SKATER pop` line also gives
+  the animation COM and deck heights at the pop (see research/OLLIE_PATH.md
+  "Height check").
 - `--host-wallride` (diagnostic): no wall ride feed, the previous behaviour
   (empty wall-contact record, the HOST mean lab wheel / overall contact
   normals, Processed576 = world up, Ground316 / Air 444 false, no BoardGround

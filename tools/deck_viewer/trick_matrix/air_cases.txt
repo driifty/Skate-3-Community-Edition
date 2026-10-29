@@ -1,0 +1,76 @@
+== late_F_Kickflip
+0 hold A 90
+120 right 0 -1 30
+150 flick Ollie
+172 flick L_F_Kickflip skater_air.pat
+400 end
+== late_B_Heelflip
+0 hold A 90
+120 right 0 -1 30
+150 flick Ollie
+172 flick L_B_Heelflip skater_air.pat
+400 end
+== late_FS_Shuvit
+0 hold A 90
+120 right 0 -1 30
+150 flick Ollie
+172 flick L_FS_Shuvit skater_air.pat
+400 end
+== fingerflip
+0 hold A 90
+120 right 0 -1 30
+150 flick Ollie
+166 trigger RT 255 30
+172 flick Fingerflip skater_fingerflip.pat
+400 end
+== fingerflip_FS_Varial
+0 hold A 90
+120 right 0 -1 30
+150 flick Ollie
+166 trigger RT 255 30
+172 flick FS_Varial skater_fingerflip.pat
+400 end
+== fingerflip_BS_Varial
+0 hold A 90
+120 right 0 -1 30
+150 flick Ollie
+166 trigger LT 255 30
+172 flick BS_Varial skater_fingerflip.pat
+400 end
+== ls_FrontFlip
+0 hold A 90
+120 right 0 -1 30
+150 flick Ollie
+168 lflick FrontFlip
+400 end
+== ls_BackFlip
+0 hold A 90
+120 right 0 -1 30
+150 flick Ollie
+168 lflick BackFlip
+400 end
+== grab_right
+0 hold A 90
+120 right 0 -1 30
+150 flick Ollie
+166 trigger RT 255 30
+400 end
+== grab_left
+0 hold A 90
+120 right 0 -1 30
+150 flick Ollie
+166 trigger LT 255 30
+400 end
+== grab_double
+0 hold A 90
+120 right 0 -1 30
+150 flick Ollie
+166 trigger RT 255 30
+166 trigger LT 255 30
+400 end
+== one_foot_air
+0 hold A 90
+120 right 0 -1 30
+150 flick Ollie
+168 hold A 20
+400 end

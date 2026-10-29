@@ -1,0 +1,51 @@
+== bank_ollie
+0 spawn 411.5 97.05 -648
+0 hold A 90
+140 hold A 70
+205 right 0 -1 30
+235 flick Ollie
+520 end
+== bank_backflip
+0 spawn 411.5 97.05 -648
+0 hold A 90
+140 hold A 70
+205 right 0 -1 30
+235 flick Ollie
+244 trigger RT 255 60
+250 lflick BackFlip
+520 end
+== bank_frontflip
+0 spawn 411.5 97.05 -648
+0 hold A 90
+140 hold A 70
+205 right 0 -1 30
+235 flick Ollie
+244 trigger RT 255 60
+250 lflick FrontFlip
+520 end
+== bank_fingerflip
+0 spawn 411.5 97.05 -648
+0 hold A 90
+140 hold A 70
+205 right 0 -1 30
+235 flick Ollie
+244 trigger RT 255 50
+262 flick Fingerflip skater_fingerflip.pat
+520 end
+== bank_superman
+0 spawn 411.5 97.05 -648
+0 hold A 90
+140 hold A 70
+205 right 0 -1 30
+235 flick Ollie
+244 trigger LT 255 60
+244 trigger RT 255 60
+254 hold B 30
+520 end
+== bank_360flip
+0 spawn 411.5 97.05 -648
+0 hold A 90
+140 hold A 70
+205 right 0 -1 30
+235 flick 360Flip
+520 end

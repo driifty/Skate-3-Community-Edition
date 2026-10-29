@@ -1059,8 +1059,8 @@ inline void exit_landing(Owner& o) { ob::landing_on_deck::exit(o.landing); }
 // advance 82D4D838.. through the numerical skeleton 82BDE428 (landing_on_deck/skeleton.rs): the manager
 // update and align, then the skate root and COM lift (physical COM, 0) on the OLD root, the trajectory
 // reset, the new root from the manager position and the applied spin, the target from drive frame 0, and
-// apply_board while 2480 bit 15. HOST: the AirDismounting revert (packet 10932 bit 28 / revert frames: the
-// viewer's graph host has no AirDismounting operation, so the bit never rises; none passed); AnimOut 10880
+// apply_board while 2480 bit 15; the AirDismounting revert (packet 10932 bit 28, frames AnimOut 10800) is passed
+// when the motion graph's AirDismounting operation (82BB93E0 / 82BB94C0) raises it; AnimOut 10880
 // (Processed880.y, the skate-root ground clamp under 2480 bit 0) is only reset by the reference (0).
 template <class ApplyBoard>
 AirUpdate update_landing(Owner& o, Context& c, std::uint32_t& flags_2468, ApplyBoard&& apply_board) {
@@ -1081,7 +1081,11 @@ AirUpdate update_landing(Owner& o, Context& c, std::uint32_t& flags_2468, ApplyB
     o.com_lift.update(roots.animation_to_world, physical_com, 0.f);                // update_com_lift(OLD root, centre_of_mass, 0)
     o.next_trajectory = ob::IDENTITY;                                               // motion.trajectory = IDENTITY
     const auto placement = ob::landing_on_deck::skeleton_prepare(o.landing_runtime, roots, out.landing.position, physical_com, p.animation_com_10960,
-                                                                 p.flags_2476, p.flags_2480, 0.f, std::nullopt, o.drive_frames[0], flags_2468);
+                                                                 p.flags_2476, p.flags_2480, 0.f,
+                                                                 (p.attributes.packet_flags_10932 & 0x1000'0000u) != 0u
+                                                                     ? std::optional<std::uint32_t>(static_cast<std::uint32_t>(p.attributes.air_dismount_revert_frames_10800))
+                                                                     : std::nullopt,
+                                                                 o.drive_frames[0], flags_2468);
     out.skate_root = placement.skate_root;
     out.target = placement.target;
     o.animation_target = placement.target;
