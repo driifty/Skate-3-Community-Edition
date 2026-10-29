@@ -15,6 +15,8 @@ Implementation: `animation/playback/{include/skate3/anim,src}/blend_pose.*`
 (bank load, fixed-SQT registration, per-tick dispatch),
 `animation/data/src/abin.cpp` (clip streams), `animation_frames.cpp` (RAW
 rotations), `tools/deck_viewer/graph_skater.cpp` / `main.cpp` (`==== hands ====`).
+The presentation's helper and twist joints (the seat / shoulder fix, 82474A80) are
+in "Helper and twist joints" below (`presentation_helpers.hpp`, `==== helpers ====`).
 
 ## Data (RECOVERED)
 
@@ -147,8 +149,179 @@ SkaterPresentation::InitOffsets 82789E18 from the presentation banks.
   The RX2 binds sit within 2 cm / ~1 deg of the stock RIG_TPOSE (feet worst),
   fingers within 1.2 cm, hands consistently (`--hands-trace` prints each joint).
 
+## Helper and twist joints
+
+Status 2026-10-29 (Claude, same branch). This section supersedes the interrupted
+`HAND_HELPER_JOINTS_WIP.md` checkpoint (commit 5b6c57a). Dumps:
+`research/private/hand-research/claude/r15..r17`.
+
+**Bug.** The user saw the skater's butt poke out of the jeans in a crouch with
+S3SKTR06 (side view, pushing). S3SKTR05 looked fine.
+
+**Cause.** The S3SKTR06 skin has 103 joints. Only 58 of them were animated: the
+24 body joints on hierarchy bones and the 34 fingers. Twelve helper and twist
+joints carry real weight around the seat, the hips, the shoulders and the arms:
+
+| Joint (L / R) | Skin joint index |
+| --- | --- |
+| ArmTwist | 10 / 34 |
+| ForeArmTwist | 12 / 36 |
+| ForeArmTwist1 | 13 / 37 |
+| ShoulderHlp | 57 / 56 |
+| UpLegTwist | 58 / 59 |
+| UpLegHlp | 61 / 60 |
+
+These joints fell back to rigid skinning on their physical part. No animation bank
+names them. S3SKTR05 had no such joints, so the problem did not show there.
+
+### Load (RECOVERED)
+
+SkaterPresentation::InitAnimation 82787EA8 does three things:
+
+- loads `data/anim/SkaterPresentationDB.abin`, the 131-bone presentation skeleton;
+- takes its RIG_TPOSE as the bind (RAW, 17 parts; parts 0 and 9 have frame size 0
+  and all masks zero);
+- looks up 20 bones (82788640..887D0) in this struct order per side: Arm, ArmTwist,
+  Shoulder, ShoulderHlp, ForeArm, ForeArmTwist, ForeArmTwist1, UpLeg, UpLegTwist,
+  UpLegHlp.
+
+PresDB parents:
+
+| Bones | PresDB index (R / L) | Parent |
+| --- | --- | --- |
+| ShoulderHlp | 70 / 74 | SPINE3 |
+| ArmTwist | 71 / 75 | Arm |
+| ForeArmTwist, ForeArmTwist1 | 72-73 / 76-77 | ForeArm |
+| UpLegHlp | 78 / 80 | HIPS |
+| UpLegTwist | 79 / 81 | UpLeg |
+
+The face bones are 82-130.
+
+The twist ratios come from Attribulator class `animation`, collection
+`twistbones` (db.big; GlobalAttributeCollection layout +432 / +364 / +368 / +328):
+
+| Field | Ratio |
+| --- | --- |
+| arm `Hash_38317705E5A4571A` | -0.55 |
+| forearm `Hash_246FC198B6F1624D` | -0.5 |
+| forearm1 `Hash_5CDB40CA8C5A5044` | -0.3 |
+| up-leg `Hash_3EB708886E6E4607` | -0.9 |
+
+### Per frame (RECOVERED)
+
+8278CBA0 passes {bind SQTs, the pose's local SQTs, the 20 indices} to 82474A80.
+After that come SetData SQT / MATRIX, PoseWithMatMult and ExtractData.
+
+82474A80 runs, in this order:
+
+1. twist 82475080 eight times: L arm→ArmTwist, L forearm→ForeArmTwist, L
+   forearm→ForeArmTwist1, L up-leg→UpLegTwist, then the same four for the right side;
+2. the shoulder helper 82475298, left then right;
+3. the up-leg helper 824756E0, left then right.
+
+It writes rotations only, plus the shoulder helpers' uniform scale.
+
+- **Swing 82474DA8.**
+  - It rotates the axis by q and normalises the result twice.
+  - The angle is acos of its dot with the normalised axis, clamped to ±1.
+  - The returned axis is `cross(once-normalised rotated axis, axis)`. It is **not
+    normalised**: its length is sin(angle). This is TU3's quirk, ported as is. A
+    small swing is barely removed; a 90° swing is removed exactly.
+- **Twist 82475080.**
+  - `rel = inv(BPsrc)⊗src`
+  - `qt = (swing.axis·sin(a/2), cos(a/2))⊗rel`
+  - `half = atan(qt.x / qt.w)`. 82474ED0 returns ±π/2 when w = 0.
+  - `dst = BPdst⊗(sin(half·ratio), 0, 0, cos(half·ratio))`
+- **Shoulder helper 82475298.**
+  - `A = inv(BPshoulder)⊗shoulder`.
+  - `B = inv(BParm)⊗BParm`. Both operands are the *bind*, so B ≈ identity. The
+    listing and the decompile agree; it looks like a TU3 slip, and it is ported as is.
+  - d1 is the Y swing of A, d2 the Z swing of A, d3 the Y swing of B, all in degrees
+    (×57.29578).
+  - angle1 is `(d1·0.5 − 4.671)°` when d1 ≥ 9.343, otherwise 0.
+  - scale is `min(1, 0.944 − 0.003·(2·d1 + d3))` when |d3 + d1| > 9.343, otherwise 1.
+  - angle2 is `(d2 + 5.843)°`.
+  - `hlp = BPhlp⊗(0, Q1.y, 0, Q1.w)⊗(0, 0, Q2.z, Q2.w)`.
+  - The scale goes to the SQT's scale slot.
+- **Up-leg helper 824756E0.**
+  - `rel = inv(BPleg)⊗leg`, then its X swing.
+  - k is 0.6 when the swing exceeds 0.673°, otherwise 1.
+  - `Q = (axis·sin(a·k/2), cos(a·k/2))`.
+  - `hlp = BPhlp⊗((0, 0, Q.z, Q.w)⊗rel)`.
+
+Constants read from the TU3 image:
+
+| Address | Value |
+| --- | --- |
+| 822F9340 | 9.343 |
+| 822F9344 | 4.671 |
+| 822F9348 | 0.003 |
+| 822F934C | 0.944 |
+| 822F9350 | 5.843 |
+| 822F933C | 0.673 |
+| 821EE79C | 0.6 |
+| 82084620 | 57.29578 |
+| 8206D110 | 0.0174533 |
+| 82139A10 / A20 / A30 | the X / Y / Z axes |
+
+Quaternion products use Hamilton order with the listing's fused operations.
+
+### Viewer port
+
+- **Code.**
+  - `tools/deck_viewer/presentation_helpers.hpp` holds the math: `swing`, `twist`,
+    `shoulder_helper`, `upleg_helper` and `update` (= 82474A80).
+  - main.cpp `==== helpers ====` does the rest:
+    - at startup, with S3SKTR06 only, it loads the PresDB RIG_TPOSE, maps the slots
+      by name and reads the ratios from `graph->collections()`;
+    - each frame it builds the pose from the PresDB bind, sets the 8 driver rotations
+      from the render pose (`inv(parent global)·global`), runs `update`, and skins
+      each helper joint as `a2w · global(PresDB parent) · sqt_to_matrix(helper) ·
+      RX2 inverse bind`.
+  - `animation_frames.cpp`: the RAW decoder accepts frame size 0 when every mask
+    is zero. The PresDB RIG_TPOSE parts 0 and 9 need this.
+- **RECOVERED:** the setup, the per-frame order, every formula, constant and ratio
+  above, and the PresDB bind.
+- **INFERRED:**
+  - The helpers' translations stay at the PresDB bind, because 82474A80 writes no
+    translation.
+  - The helper SQT goes through the same SQT → matrix as the other bones (the
+    port's `sqt_to_matrix`).
+  - The driver locals TU3 feeds 82474A80 are the render pose's locals. The OnBoard
+    rest differs from the PresDB bind by up to 0.044 rad (RightShoulder); TU3 sees
+    the same gap.
+- **HOST:**
+  - `rotation_of`: the driver rotations recovered from the viewer's render matrices
+    (normalised columns, Shepperd, w ≥ 0, as 827876D8 sends them).
+  - std acos / atan / sin / cos / sqrt in place of the XMVector routines and the
+    vrefp / vrsqrtefp Newton steps.
+- **Bind check.** On the stock rest pose, the 12 helpers land on the skin's RX2 binds
+  within 0.013 (largest matrix element; translations within 9 mm, UpLegHlp exact). The
+  body joints are 0.020 by the same measure. See the `HELPERS` line and
+  `HELPERS_BIND` under `--hands-trace`.
+- **Flags.** `--host-helpers` keeps the old rigid helpers. Under `--hands-trace`,
+  `HELPERS_WORLD` prints the hips and up-legs in world space for capture framing.
+- **Not ported:** the face joints (PresDB 82-130). They stay rigid on the head, as
+  with S3SKTR05.
+
+**Visual check (2026-10-29, hidden, Easy).** Each capture compares three renders:
+S3SKTR06 with `--host-helpers`, S3SKTR06 with the port, and S3SKTR05. The scenes
+are the push (ride_ollie_kickflip ticks 68 and 80), the ollie anticipation crouch
+(148), the Biped walk (offboard_walk_remount 165 after `--advance-ticks 60`), the
+kickflip with raised arms (378) and a backside grab (100 after `--advance-ticks 60`).
+
+- Before the port, the seat deforms in every crouch:
+  - from behind, a cheek sags into a lump below the pocket;
+  - from the side, the butt hangs out under the jeans with a dark crease;
+  - the kickflip and the grab tuck show it worst.
+- With the port, the seat stays round and matches S3SKTR05 in every view. The
+  shoulders and armpits of raised arms look smooth and match S3SKTR05; before the
+  port they were pinched.
+
 ## Checks
 
+`presentation_helpers_units` (twist / swing / shoulder / up-leg helper cases,
+`update`'s slot writes, `rotation_of` against `sqt_to_matrix`),
 `anim_blend_pose_units` (synthetic buffer, writers, interpreter),
 `anim_data_hands` (bank shapes, RAW decode vs VBR, streams of all 3,324 clips),
 `anim_hand_animation_stock` (fixed-SQT frames, a stock clip's program, mirror,

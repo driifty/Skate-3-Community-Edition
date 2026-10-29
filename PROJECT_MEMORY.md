@@ -201,6 +201,14 @@ RawDiscretize::QuatDecompress 8258AD20 (r = low 11 bits / 2047, not the middle
 field). The finger skin needs the S3SKTR06 export (RX2 joints, weights, inverse
 binds). See research/HAND_ANIMATION.md; `--host-hands` keeps the old HOST curl.
 
+S3SKTR06's 12 helper / twist joints (ArmTwist, ForeArmTwist(1), ShoulderHlp,
+UpLegTwist, UpLegHlp) are not in any animation bank: TU3's presentation derives
+them every frame (82474A80 from 8278CBA0; twist ratios from Attribulator
+`animation` / `twistbones`; bind = SkaterPresentationDB RIG_TPOSE). Leaving them
+rigid makes the butt poke out of the jeans in a crouch. Viewer: `==== helpers ====`,
+`--host-helpers` for the old rigid look (research/HAND_ANIMATION.md "Helper and
+twist joints").
+
 ## World shader bridge (2026-10-27)
 
 See docs/rendering/WORLD_FIXES_WATER.md. Native non-tileable decals must clamp;

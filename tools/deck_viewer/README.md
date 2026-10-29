@@ -62,8 +62,10 @@ and `private/ollie.s3pose`). Each fixed physics tick (`graph_skater.cpp`):
    see Hands below); with an older character the viewer prints `RETAIL_HANDS
    unavailable` and the fingers stay at the bind pose. `--host-hands` restores
    the old HOST relaxed curl with its idle flex (no game source); `--hands-trace`
-   prints the bind check per joint and each tick's hand streams. Presentation
-   only: physics and the body pose are untouched.
+   prints the bind check per joint and each tick's hand streams. The S3SKTR06
+   helper and twist joints (seat, shoulders, arms) run TU3's presentation
+   function 82474A80 (`==== helpers ====`; `--host-helpers` keeps them rigid;
+   see Hands below). Presentation only: physics and the body pose are untouched.
 5. **Jump.** The packet attributes go through `finalize_jump` (the jump subset
    of ProcessAnimAttributes 82BDA0D0, with the JumpHeightOverride cache). The
    game's state selection (see State selection and KnownAir) opens the
@@ -1651,6 +1653,35 @@ relaxes (offboard_walk_remount 110 after `--advance-ticks 60`). The old HOST
 curl bent every finger the same way and pushed straight fingers through the
 deck in the grab.
 
+**Helper and twist joints** (2026-10-29, `==== helpers ====`;
+research/HAND_ANIMATION.md "Helper and twist joints"). S3SKTR06 also weights the
+seat, hips, shoulders and arms to 12 joints that no animation bank names:
+ArmTwist, ForeArmTwist, ForeArmTwist1, ShoulderHlp, UpLegTwist and UpLegHlp, on
+each side. They used to stay rigid on their physical part, which made the butt
+poke out of the jeans in a crouch. TU3's presentation computes them every frame
+(82474A80, called from 8278CBA0):
+
+- the twist joints keep a fraction of their driver's x-axis twist (Attribulator
+  `animation` / `twistbones`: arm -0.55, forearm -0.5, forearm1 -0.3, up-leg -0.9);
+- the shoulder helpers follow part of the shoulder's swing and shrink uniformly
+  past 9.343°;
+- the up-leg helpers follow the thigh with part of its x swing removed.
+
+All of this is measured against the SkaterPresentationDB RIG_TPOSE bind. The
+viewer runs the same function (`presentation_helpers.hpp`) on the render pose.
+
+- The startup line is `HELPERS TU3 twist / helper joints (82474A80): 12/12 on
+  skin joints; twistbones ratios ...; RX2 binds vs rest helpers 0.013`.
+- `--host-helpers` keeps the old rigid helpers.
+- `--hands-trace` adds `HELPERS_BIND`, the per-joint bind check, and
+  `HELPERS_WORLD`, the hips and up-legs in world space for capture framing.
+
+Hidden comparison captures were taken in the push, the ollie anticipation crouch,
+a Biped walk step, a kickflip and a grab. Each compares S3SKTR06 before the port,
+S3SKTR06 after it, and S3SKTR05. With the port the seat stays round and the
+shoulders stay smooth, matching S3SKTR05. The face joints are not driven: they
+stay rigid on the head, as with S3SKTR05.
+
 Provenance: RECOVERED the buffer, the node writers, the stream interpreter, the
 hand banks' registration and the RAW rotation fields; INFERRED the RAW
 per-channel order (from the data), the ACS error on a blend without operands and
@@ -1659,6 +1690,16 @@ sin / cos / sqrt for the XMVector polynomials and vrsqrtefp) and HOST
 presentation (finger locals composed in the evaluated tick, simulation
 translations instead of the presentation banks' identical offsets; the face
 stream is evaluated but not drawn).
+
+Helper joints:
+
+- **RECOVERED:** 82474A80 and its callees, the twistbones ratios and the
+  PresDB bind.
+- **INFERRED:** the helper translations stay at the bind; the helper SQTs use
+  the same SQT-to-matrix as the other bones; the driver locals are the render
+  pose's.
+- **HOST:** the driver rotations are read back from the render matrices, and the
+  host's acos / atan / sin / cos / sqrt are used.
 
 ### Observation table
 

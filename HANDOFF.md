@@ -1,11 +1,53 @@
 # Shared Codex / Claude handoff
 
 Format version: 1
-Updated: 2026-10-28
+Updated: 2026-10-29
 Updated by: Claude (branch codex/hand-curl-wip)
-Checkpoint: branch `codex/hand-curl-wip` (worktree `../cpp-wt-hand-curl`, build `build-vulkan-debug` Release, reconfigured so the private generated sources are found), not merged, not pushed. The fingers now run TU3's blend-pose hand path (research/HAND_ANIMATION.md, tools/deck_viewer/README.md "Hands"): the body clips' LEFTHAND / RIGHTHAND streams pick and blend the SkaterLeftHand / SkaterRightHand POSES on the S3SKTR06 retail skin; `--host-hands` keeps the old HOST curl. Fresh full build, CTest 113/113 (serial), all 36 deck viewer scripts 0 graph diagnostics and identical up to SCRIPT_DONE with and without the hands. The main checkout's `private/skater-skinned.s3skater` is still S3SKTR05: after a merge regenerate S3SKTR06 there (README "Hands"). Main-checkout state before this branch: local `main` 81090cc (physics work continues there in another session). Camera WipeOut/look-stick, grab objects, getting knocked over, the hippy takeoff TU3 check and the README HOST lists remain open.
+Checkpoint: branch `codex/hand-curl-wip` (worktree `../cpp-wt-hand-curl`, build `build-vulkan-debug` Release, reconfigured so the private generated sources are found), not merged, not pushed. The fingers now run TU3's blend-pose hand path (research/HAND_ANIMATION.md, tools/deck_viewer/README.md "Hands"): the body clips' LEFTHAND / RIGHTHAND streams pick and blend the SkaterLeftHand / SkaterRightHand POSES on the S3SKTR06 retail skin; `--host-hands` keeps the old HOST curl. The S3SKTR06 helper / twist joints (seat, shoulders, arms) run TU3's presentation function 82474A80 (the crouch "butt out of the jeans" fix, research/HAND_ANIMATION.md "Helper and twist joints"); `--host-helpers` keeps them rigid. Fresh full build, CTest 114/114 (serial), all 36 deck viewer scripts 0 graph diagnostics and identical up to SCRIPT_DONE with the helpers, with `--host-helpers`, with S3SKTR05 and against the hands-only runs. The main checkout's `private/skater-skinned.s3skater` is still S3SKTR05: after a merge regenerate S3SKTR06 there (README "Hands"). Main-checkout state before this branch: local `main` 81090cc (physics work continues there in another session). Camera WipeOut/look-stick, grab objects, getting knocked over, the hippy takeoff TU3 check and the README HOST lists remain open.
 
 ## 1. Active task and user instructions
+
+2026-10-29 (Claude subagent, branch `codex/hand-curl-wip`, worktree `../cpp-wt-hand-curl`).
+
+- **Bug.** The user's play test found that with S3SKTR06 the butt pokes out of the
+  jeans when crouching (side view, pushing). S3SKTR05 was fine.
+- **Cause.** The skin's 12 helper / twist joints were rigid on their physical part:
+  L/R ArmTwist, ForeArmTwist, ForeArmTwist1, ShoulderHlp, UpLegTwist and UpLegHlp.
+- **What TU3 does** (TU3 listing and the private IDA copy):
+  - SkaterPresentation::InitAnimation 82787EA8 loads SkaterPresentationDB.abin.
+    Its RIG_TPOSE is the bind, and it looks up 20 bones.
+  - Each frame, 8278CBA0 calls 82474A80 before the skinning matrices are built.
+    82474A80 runs twist 82475080 eight times, the shoulder helper 82475298 for each
+    side and the up-leg helper 824756E0 for each side. Swing is 82474DA8, whose
+    axis is not normalised.
+  - The ratios come from Attribulator `animation` / `twistbones`: -0.55, -0.5,
+    -0.3, -0.9.
+- **Ported.**
+  - `tools/deck_viewer/presentation_helpers.hpp` (the math);
+  - main.cpp `==== helpers ====`: the PresDB bind, slots, ratios, the driver locals
+    from the render pose, and the skin joints with their RX2 binds;
+  - the RAW decoder now accepts zero-size frame parts, which the PresDB RIG_TPOSE
+    has;
+  - the `presentation_helpers_units` test;
+  - flags: `--host-helpers` for the old rigid look, and `HELPERS_BIND` /
+    `HELPERS_WORLD` under `--hands-trace`.
+- **Checks.**
+  - At rest the helpers sit on the RX2 binds within 0.013, the body joints within
+    0.020.
+  - Hidden captures compare `--host-helpers`, the port and S3SKTR05. Scenes: push
+    ticks 68 and 80, the ollie anticipation crouch at 148, the Biped walk at 165
+    (after `--advance-ticks 60`), the kickflip at 378 and a backside grab.
+  - Before the port, the seat sags and juts out of the jeans in every crouch.
+    After it, the seat and shoulders match S3SKTR05.
+  - The captures are in the session scratchpad's `helpers/` folder.
+  - The scripts ran 108 times (3 configurations): exit 0, 0 graph diagnostics,
+    identical up to SCRIPT_DONE. CTest passed 114/114 serially.
+- **Open.**
+  - The face joints are still rigid on the head.
+  - INFERRED / HOST items are listed in research/HAND_ANIMATION.md "Helper and
+    twist joints".
+- The interrupted WIP checkpoint (5b6c57a, `research/HAND_HELPER_JOINTS_WIP.md`) is
+  superseded and its file removed.
 
 2026-10-28 (Claude subagent, branch `codex/hand-curl-wip`, worktree `../cpp-wt-hand-curl`):
 the user reported the fingers stay straight / pointed and that Codex's HOST relaxed curl
@@ -772,7 +814,10 @@ viewer (research/HAND_ANIMATION.md). Open: the RAW extractor 82D1E658's vectoris
 arithmetic (host sin / cos / sqrt now; last bits only), the face stream (evaluated,
 not drawn), TU3's presentation-side hand composition (the viewer uses the
 simulation SQTs; the two rest poses agree within 0.17 mm). The S3SKTR06 skin
-changes body binds to the RX2 ones (within 2 cm of RIG_TPOSE).
+changes body binds to the RX2 ones (within 2 cm of RIG_TPOSE). Helper / twist
+joints (82474A80) are ported; still open: the face joints (rigid on the head), and
+the driver locals are read back from the render matrices (HOST) rather than taken
+from TU3's presentation SQTs.
 
 Startup: see STARTUP.md limitations above. Initial build char16->char warning
 fixed with explicit ASCII conversion; installed FFmpeg removed -vsync, replaced
