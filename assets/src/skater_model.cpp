@@ -49,11 +49,13 @@ SkaterModel load_skater_model(const std::filesystem::path& path) {
     Reader r(path);
     char magic[8]{};
     r.bytes(magic, sizeof magic);
-    const bool rig = std::string_view(magic, sizeof magic) == "S3SKTR03";
-    const bool native_frames = std::string_view(magic,sizeof magic)=="S3SKTR05";
-    const bool skinned = native_frames || std::string_view(magic, sizeof magic) == "S3SKTR04";
-    const bool rigid = rig || std::string_view(magic, sizeof magic) == "S3SKTR02";
-    if (!rigid && !skinned && std::string_view(magic, sizeof magic) != "S3SKTR01") throw std::runtime_error("skater bundle: bad magic/version");
+    const std::string_view version(magic, sizeof magic);
+    // V7 is the V3 rigid board with V5's authored full-float T/B vertex layout.
+    const bool rig = version == "S3SKTR03" || version == "S3SKTR07";
+    const bool native_frames = version == "S3SKTR05" || version == "S3SKTR07";
+    const bool skinned = version == "S3SKTR04" || version == "S3SKTR05";
+    const bool rigid = rig || version == "S3SKTR02";
+    if (!rigid && !skinned && version != "S3SKTR01") throw std::runtime_error("skater bundle: bad magic/version");
     const auto vertex_count = r.scalar<std::uint32_t>();
     const auto index_count = r.scalar<std::uint32_t>();
     const auto material_count = r.scalar<std::uint32_t>();

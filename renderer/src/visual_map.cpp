@@ -124,12 +124,21 @@ std::vector<assets::SkateVertex> skin_rigid_vertices(const assets::SkaterModel& 
         if (owner >= poses.size()) throw std::invalid_argument("Missing rigid vertex pose");
         auto& v = result[i];
         const auto position = transform(poses[owner], {v.position[0], v.position[1], v.position[2], 1.f});
+        // S3SKTR07: the normal slot holds authored T; both T and B are plain
+        // directions (no renormalization, no SNORM quantization).
         const auto normal = transform(poses[owner], {v.normal[0], v.normal[1], v.normal[2], 0.f});
-        const auto tangent = transform(poses[owner], {v.tangent_frame[0] / 127.f, v.tangent_frame[1] / 127.f, v.tangent_frame[2] / 127.f, 0.f});
-        for (unsigned a = 0; a < 3; ++a) {
-            v.position[a] = position[a]; v.normal[a] = normal[a];
-            v.tangent_frame[a] = static_cast<std::int8_t>(std::lround(std::clamp(tangent[a], -1.f, 1.f) * 127.f));
+        for (unsigned a = 0; a < 3; ++a) { v.position[a] = position[a]; v.normal[a] = normal[a]; }
+        if (model.native_frames) {
+            float bz;
+            std::memcpy(&bz, v.tangent_frame, sizeof bz);
+            const auto binormal = transform(poses[owner], {v.decal_uv[0], v.decal_uv[1], bz, 0.f});
+            v.decal_uv[0] = binormal[0]; v.decal_uv[1] = binormal[1];
+            std::memcpy(v.tangent_frame, &binormal[2], sizeof(float));
+            continue;
         }
+        const auto tangent = transform(poses[owner], {v.tangent_frame[0] / 127.f, v.tangent_frame[1] / 127.f, v.tangent_frame[2] / 127.f, 0.f});
+        for (unsigned a = 0; a < 3; ++a)
+            v.tangent_frame[a] = static_cast<std::int8_t>(std::lround(std::clamp(tangent[a], -1.f, 1.f) * 127.f));
     }
     return result;
 }
