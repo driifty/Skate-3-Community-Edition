@@ -4063,6 +4063,7 @@ int main(int argc,char** argv){
         const int result=run_viewer(static_cast<int>(raw.size()),raw.data(),next,arrival,carried_window,carried_renderer,carried_loader);
         if(result||!next)return result;
         arrival=std::move(next);if(arguments.size()<3)return 1;
+        if(arrival->leave_scene&&saved_arguments.empty())return 0; // the scene was launched directly (--scene-picker): there is no map to return to, so leaving it just ends the run
         if(arrival->scene||arrival->leave_scene||!arrival->character.empty()){
             const auto drop=[&](std::initializer_list<const char*> names,bool has_value){for(std::size_t i=3;i<arguments.size();){bool hit=false;for(const char* n:names)if(arguments[i]==n)hit=true;if(hit)arguments.erase(arguments.begin()+i,arguments.begin()+std::min(arguments.size(),i+(has_value?2:1)));else ++i;}};
             drop({"--mission-entry-input"},true);
