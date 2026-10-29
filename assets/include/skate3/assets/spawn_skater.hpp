@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include "skate3/assets/apt_renderer.hpp"
+#include "skate3/assets/challenge_map.hpp"
+#include <functional>
+#include <set>
+
+namespace skate3::assets {
+// What the native SkaterSpawner service (_global.SkaterSpawner) hands source/screens/cas/spawnskater: GetScreenMode and
+// GetSkatersData [count, names, isHeader, isSpawned] plus GetLastMenuHighlightIndex. HOST: the rows come from
+// private/menu/skater-roster.json (tools/skater_roster.py: every named person recipe of marquee.big); the native selection and
+// order (pro_skaters records) are not recovered.
+struct SpawnSkaterModel {
+    static constexpr int kModeSkateWith = 100, kModeFreeskate = 200, kModeDemoPublic = 300; // spawnskater.eScreenMode_*
+    struct Row { std::string recipe; std::u16string name; bool header = false, spawned = false; };
+    int mode = kModeFreeskate;
+    std::vector<Row> rows;
+    int highlight = 0;
+    int chosen = -1; // consumed by the host: the row A selected
+};
+
+// Runs the original spawnskater movie (menu_picker, panel, scrollbar controls).
+class SpawnSkaterScreen final : public AptHost {
+public:
+    SpawnSkaterScreen(std::shared_ptr<const AptMovieContext>, SpawnSkaterModel&);
+    ~SpawnSkaterScreen() override;
+    void open();
+    void close();
+    bool is_open() const { return open_; }
+    bool ready() const { return intro_complete_ && !closing_; }
+    // up/down move the highlight, A selects (returns true), B returns true with chosen < 0.
+    bool input(FeInput);
+    void update(double seconds);
+    void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const;
+    AptPlayer* player() const { return player_.get(); }
+    std::uint32_t key_up{}, key_down{}; // Apt key table AptUp / AptDown (CrossbarTables::apt_keys), set by the host
+    const std::set<std::string>& missing() const { return missing_; }
+    AptValue global(std::string_view) override;
+    // FE image slots (fe\source\images\... -> UI texture), set by the host like the other screens' texture lookup.
+    std::function<const AptTextureBinding*(std::string_view)> textures;
+    const AptTextureBinding* image_texture(std::string_view name) const override { return textures ? textures(name) : nullptr; }
+    AptValue invoke(const AptValue&, std::string_view, std::span<const AptValue>) override;
+private:
+    std::shared_ptr<const AptMovieContext> movie_;
+    SpawnSkaterModel& model_;
+    std::unique_ptr<AptPlayer> player_;
+    AptValue screen_;
+    double clock_{};
+    bool open_{}, closing_{}, intro_complete_{}, outro_done_{};
+    std::set<std::string> missing_;
+};
+}

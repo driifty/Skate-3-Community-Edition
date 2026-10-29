@@ -108,8 +108,21 @@ private:
 // ---------------------------------------------------------------- pause front end
 // The FE state stack behind the pause menu: the crossbar (FE state 7) and the challenge map
 // (FE state 17) pushed over it when its row is chosen (sub_826004A8 case 1 -> sub_825FF7B0(17, push)).
+class FreeSkateOptionsScreen;
+class SpawnSkaterScreen;
 class PauseFrontEnd {
 public:
+    // The Free Play skater picker (cas/spawnskater.apt, eScreenMode_Freeskate) shown between the Free Play row and the options screen.
+    // INFERRED order: the user reports the picker sits between the pause menu and the traffic / pedestrian screen.
+    void set_spawn_skater(SpawnSkaterScreen* screen) { picker_ = screen; }
+    bool in_spawn_skater() const { return state_ == State::spawn_skater; }
+    // Opens the picker directly (the character-creator scene viewer starts with it open, no crossbar).
+    void open_spawn_picker();
+    // The Free Play options screen (freeskate_options.apt): pushed over the crossbar by the SoloFreeskateOptions row.
+    // INFERRED: the row names (Career: SoloFreeskate, Free Play mode: SoloFreeskateOptions) are the only evidence for this route
+    // (the sub_826004A8 case that handles them is not traced; the native Career row may also switch the game mode).
+    void set_free_skate_options(FreeSkateOptionsScreen* screen) { options_ = screen; }
+    bool in_free_skate_options() const { return state_ == State::free_skate_options; }
     PauseFrontEnd(CrossbarScreen&, ChallengeMapScreen*);
     void toggle();                     // Start: open the crossbar / leave the pause menu
     void input(FeInput);
@@ -121,9 +134,12 @@ public:
     std::vector<std::string> events;   // FE state transitions, for diagnostics
 
 private:
-    enum class State { closed, crossbar, challenge_map };
+    enum class State { closed, crossbar, challenge_map, spawn_skater, free_skate_options };
     CrossbarScreen& crossbar_;
     ChallengeMapScreen* map_;
+    FreeSkateOptionsScreen* options_ = nullptr;
+    SpawnSkaterScreen* picker_ = nullptr;
+    bool options_from_picker_ = false;
     State state_ = State::closed;
 };
 

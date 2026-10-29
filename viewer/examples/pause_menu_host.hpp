@@ -10,6 +10,8 @@
 #include "skate3/assets/mission_entry.hpp"
 #include "skate3/assets/loading_screen.hpp"
 #include "skate3/assets/trick_display.hpp"
+#include "skate3/assets/freeskate_options.hpp"
+#include "skate3/assets/spawn_skater.hpp"
 #include "skate3/assets/rx2_ui_textures.hpp"
 #include "skate3/assets/rx2_world.hpp"
 #include "skate3/assets/game_data.hpp"
@@ -81,7 +83,14 @@ public:
         return true;
     }
     assets::TrickDisplayScreen* trick_display_screen()const{return trick_display.get();}
+    assets::FreeSkateOptionsScreen* freeskate_options_screen()const{return freeskate_options.get();}
+    assets::FreeSkateOptionsModel& freeskate_options_model(){return freeskate_model;}
+    assets::SpawnSkaterScreen* spawn_skater_screen()const{return spawn_skater.get();}
+    assets::SpawnSkaterModel& spawn_skater_model(){return spawn_model;}
+    bool in_spawn_skater()const{return pause_fe->in_spawn_skater();}
+    void open_spawn_picker(){pause_fe->open_spawn_picker();}
     void toggle() { pause_fe->toggle(); }
+    void update_for_test(double seconds){pause_fe->update(seconds);}
     void input(assets::FeInput key){pause_fe->input(key); }
     assets::MissionEntryModel& mission_entry_model(){return entry_model;}
     assets::MissionEntryScreen* mission_entry_screen(){return entry_screen.get();}
@@ -90,12 +99,23 @@ public:
     assets::ChallengeMapModel& mission_map_model(){return challenge_map_model;}
     assets::ChallengeMapScreen* mission_map_screen(){return challenge_map.get();}
     bool in_challenge_map() const { return pause_fe->in_challenge_map(); }
+    std::string selected_crossbar_item()const{const auto* i=crossbar->selected_item();return i?i->name:std::string{};}
+    bool in_free_skate_options()const{return pause_fe->in_free_skate_options();}
+    bool freeskate_open() const { return freeskate_options&&freeskate_options->is_open()&&!pause_fe->active(); }
 
     // One frame: Start opens/leaves the pause menu; A, B, Y, X, the shoulders and the D-pad
     // are the FE input events the crossbar and challenge map states handle.
     void frame(DebugViewer& viewer, WORD buttons, double dt) {
         using assets::FeInput;
         const auto pressed=[&](WORD b){return (buttons&b)!=0&&(previous_buttons&b)==0;};
+        if (freeskate_options&&freeskate_options->is_open()&&!pause_fe->active()) { // opened without the pause menu (--freeskate-options): the pad drives only this screen
+            if (pressed(XINPUT_GAMEPAD_B)) freeskate_options->input(FeInput::back);
+            if (pressed(XINPUT_GAMEPAD_DPAD_UP)) freeskate_options->input(FeInput::up);
+            if (pressed(XINPUT_GAMEPAD_DPAD_DOWN)) freeskate_options->input(FeInput::down);
+            if (pressed(XINPUT_GAMEPAD_DPAD_LEFT)) freeskate_options->input(FeInput::left);
+            if (pressed(XINPUT_GAMEPAD_DPAD_RIGHT)) freeskate_options->input(FeInput::right);
+            previous_buttons=buttons;
+        } else
         if (pressed(XINPUT_GAMEPAD_START)&&entry_model.view!=assets::MissionEntryModel::View::confirmation) pause_fe->toggle();
         if (pause_fe->active()) {
             if (pressed(XINPUT_GAMEPAD_A)) pause_fe->input(FeInput::select);
@@ -322,11 +342,39 @@ private:
             entry_screen=std::make_unique<assets::MissionEntryScreen>(overlay,poster,entry_model,[this](std::string_view name)->const assets::AptTextureBinding*{const auto i=fe_images.find(name);return i==fe_images.end()?nullptr:&i->second;});
         }
         if(const auto hud=load_movie("source/screens/hud2/trickdisplay2"))trick_display=std::make_unique<assets::TrickDisplayScreen>(hud);
+        if(const auto fso=load_movie("source/screens/main/freeskate_options"))freeskate_options=std::make_unique<assets::FreeSkateOptionsScreen>(fso,freeskate_model);
         if(const auto loading_context=load_movie("source/screens/main/tiploader")){loading_screen=std::make_unique<assets::LoadingScreen>(loading_context,load_movie("source/controls/autosave"));
             // HOST placeholder: the retail screen shows five lifetime stats of the player's profile (names/format from a retail capture); there is no profile here, so a new career's zeros are shown.
             loading_screen->set_stats({{"Groin Hits","0"},{"Total Invert Time","00:00.00 s"},{"Distance Travelled","0.0 ft"},{"Total Bail Distance","0.0 ft"},{"Total Spread Eagle Time","00:00.00 s"}});
             loading_screen->restart();}
         pause_fe=std::make_unique<assets::PauseFrontEnd>(*crossbar,challenge_map.get());
+        const auto fe_lookup=[this](std::string_view name)->const assets::AptTextureBinding*{const auto i=fe_images.find(name);return i==fe_images.end()?nullptr:&i->second;};
+        if(freeskate_options)freeskate_options->textures=fe_lookup;
+        pause_fe->set_free_skate_options(freeskate_options.get());
+        // Free Play skater picker (cas/spawnskater). HOST rows: private/menu/skater-roster.txt (tools/skater_roster.py).
+        if(const auto picker=load_movie("source/screens/cas/spawnskater")){
+            std::ifstream roster(resolve_demo_asset("private/menu/skater-roster.txt"));
+            const auto text16=[](std::string_view s){std::u16string out;for(char c:s)out.push_back(static_cast<char16_t>(static_cast<unsigned char>(c)));return out;};
+            // Retail capture: header 'You' / the player's skater 'The Legend' / header 'Pro Skaters:' / the pros alphabetically.
+            // HOST: the strings are literal (their FE label ids are not recovered).
+            spawn_model.rows.push_back({"",text16("You"),true,false});
+            spawn_model.rows.push_back({"player",text16("The Legend"),false,false});
+            spawn_model.rows.push_back({"",text16("Pro Skaters:"),true,false});
+            for(std::string line;std::getline(roster,line);){
+                const auto bar=line.find('|');if(bar==std::string::npos)continue;
+                assets::SpawnSkaterModel::Row row;row.recipe=line.substr(0,bar);
+                for(char c:line.substr(bar+1))if(c!='')row.name.push_back(static_cast<char16_t>(static_cast<unsigned char>(c)));
+                spawn_model.rows.push_back(std::move(row));
+            }
+            spawn_model.highlight=1; // 'The Legend'
+            if(spawn_model.rows.size()>3){
+                spawn_skater=std::make_unique<assets::SpawnSkaterScreen>(picker,spawn_model);
+                spawn_skater->textures=fe_lookup;
+                if(const auto up=crossbar_tables->apt_keys.find("AptUp");up!=crossbar_tables->apt_keys.end())spawn_skater->key_up=up->second;
+                if(const auto down=crossbar_tables->apt_keys.find("AptDown");down!=crossbar_tables->apt_keys.end())spawn_skater->key_down=down->second;
+                pause_fe->set_spawn_skater(spawn_skater.get());
+            }
+        }
         std::cout << "FrontEnd screen registry: " << crossbar_tables->screen_templates.size() << " templates";
         for(const auto& screen : crossbar_tables->screen_templates) if(screen.name=="TeamManagement"||screen.name=="OfflineProfile"||screen.name=="FreeSkateOption"||screen.name=="PartyPlay") std::cout << " [" << screen.name << "=" << screen.movie << "]";
         std::cout << std::endl;
@@ -350,6 +398,10 @@ private:
     std::unique_ptr<assets::MissionEntryScreen> entry_screen;
     std::unique_ptr<assets::LoadingScreen> loading_screen;
     std::unique_ptr<assets::TrickDisplayScreen> trick_display;
+    assets::FreeSkateOptionsModel freeskate_model;
+    std::unique_ptr<assets::FreeSkateOptionsScreen> freeskate_options;
+    assets::SpawnSkaterModel spawn_model;
+    std::unique_ptr<assets::SpawnSkaterScreen> spawn_skater;
     std::chrono::steady_clock::time_point loading_clock=std::chrono::steady_clock::now();
     bool loading_outro=false;
     unsigned loading_frames=0;double loading_max_gap=0;

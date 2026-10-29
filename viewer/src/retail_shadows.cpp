@@ -1,4 +1,7 @@
-#include "retail_shadows.hpp"
+﻿#include "retail_shadows.hpp"
+#include "skate3/viewer/scene_sun.hpp"
+#include <cmath>
+#include <iostream>
 #include "skate3/assets/attrib_vlt.hpp"
 #include "skate3/assets/big_archive.hpp"
 #include "skate3/assets/game_data.hpp"
@@ -48,6 +51,12 @@ RetailShadowData load_retail_shadow_data(const std::filesystem::path& big_dir, s
     const auto sun = db.resolve_field(*where, std::string_view("sun_position"));
     if (!sun || !sun->value) throw std::runtime_error("shadow data: sun_position missing");
     out.sun = {be_float(sun->value->raw, 0), be_float(sun->value->raw, 4), be_float(sun->value->raw, 8)};
+    if (viewer::scene_sun_yaw_degrees != 0.f) { // character-creator set is turned (see scene_sun.hpp)
+        const float yaw = viewer::scene_sun_yaw_degrees * 3.14159265358979f / 180.f, c = std::cos(yaw), si = std::sin(yaw);
+        const float px = out.sun.x, pz = out.sun.z;
+        out.sun.x = px * c + pz * si;
+        out.sun.z = -px * si + pz * c;
+    }
 
     // 827F1710 fills f_DeckAO_Params x/y/z from these deck_ao fields (INFERRED:
     // the post-FX collection at +2368 is rendering/deck_ao; it alone holds them).
