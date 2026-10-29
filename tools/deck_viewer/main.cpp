@@ -199,6 +199,7 @@ int main(int argc, char** argv) {
         bool host_plants=false,plants_trace=false; // ==== plants ==== --host-plants: no plant owner (602 / 601 / 600 reported and kept, plant bits 0)
         bool host_offboard=false,offboard_trace=false; // ==== offboard ==== --host-offboard: no off-board owner (500s unsupported, the old HOST observations)
         bool hippy_trace=false; // ==== hippy ==== --hippy-trace: per-tick deck / root / COM / hips / feet heights (world and deck-local)
+        bool host_feet_deck=false; // ==== hippy ==== --host-feet-deck: Processed2480 bits 10 / 9 (feet in the deck box, 82BF22A0) stay 0
         bool host_surfaces=false,surfaces_trace=false; // ==== surfaces ==== --host-surfaces: physics_surfaces smooth, no surface vote / special-surface publication
         bool host_respawn=false; // ==== respawn ==== --host-respawn: no checkpoint history (702's reply is the viewer's reset spot, the board dropped like T)
         bool host_offboard_camera=false; // ==== camera ==== --host-offboard-camera: the old HOST camera subject off-board and in the hand plant (the board)
@@ -244,6 +245,7 @@ int main(int argc, char** argv) {
             if(arg=="--host-offboard"){host_offboard=true;continue;} // ==== offboard ==== diagnostic: no off-board owner
             if(arg=="--offboard-trace"){offboard_trace=true;continue;} // ==== offboard ==== per-tick Biped / possession trace
             if(arg=="--hippy-trace"){hippy_trace=true;continue;} // ==== hippy ==== per-tick deck / root / COM / feet heights
+            if(arg=="--host-feet-deck"){host_feet_deck=true;continue;} // ==== hippy ==== diagnostic: no feet-in-deck-box publication
             if(arg=="--host-surfaces"){host_surfaces=true;continue;} // ==== surfaces ==== diagnostic: the old HOST smooth surface
             if(arg=="--surfaces-trace"){surfaces_trace=true;continue;} // ==== surfaces ==== per-tick vote / Processed2540 trace
             if(arg=="--host-respawn"){host_respawn=true;continue;} // ==== respawn ==== diagnostic: no checkpoint history (the old HOST reply)
@@ -496,6 +498,15 @@ int main(int argc, char** argv) {
                 std::cout<<"; --host-foot-ik disables it\n";
             }catch(const std::exception& e){foot_ik.reset();std::cout<<"FOOT_IK unavailable ("<<e.what()<<"): mapped parts drive the skater\n";}
         } else if(graph&&lab.skater())std::cout<<"FOOT_IK off (--host-foot-ik): mapped parts drive the skater, no post-physics IK\n";
+#endif
+        // ==== hippy ==== SkeletonIK::FillPhysOut_FeetDeckInteraction 82BF22A0 (fik::feet_in_deck_box): TU3 runs it every
+        // tick from Skeleton::FillPhysOut 82BE2140, so its settings (IK+3168 / 3176, FootOnDeckPadding) load even with
+        // --host-foot-ik. feet_in_deck_box is the last PhysOut skeleton +600 / +601 (zero before the first fill), which the
+        // next ProcessInput copies to Processed2480 bits 10 / 9 (82DB4D00..4D34). HOST (--host-feet-deck): the bits stay 0.
+        std::optional<fik::Settings> feet_deck_settings;
+        std::array<bool,2> feet_in_deck_box{};
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+        if(graph&&lab.skater()&&!host_feet_deck)feet_deck_settings=foot_ik?foot_ik->settings:fik::load_settings(graph->collections());
 #endif
         // Foot line tests (foot_ik_queries.rs 82DB63C0 / 82DB6580): started from the
         // physical toes at the tick start, published to the player before the solve, and
@@ -1827,6 +1838,10 @@ int main(int argc, char** argv) {
             flags_2476=(out.body_flipping?0x0400'0000u:0u)  // Air 441
                       |(grind?out.attribute_flags_2476:0u); // ExitGrind / GrabWorld / coffin (grind attribute subset)
             flags_2480=out.attribute_flags_2480;           // FootJump
+            // ==== hippy ==== ProcessInput 82DB4D00..4D34: the completed PhysOut skeleton +600 / +601 (82BF22A0, feet in the
+            // deck box) -> bits 10 / 9; CalcSuggestedState 82D8B214..B238 enters LandingOnDeck on HippyJumping only once a foot
+            // has left the box (publication.rs replace_byte 10 / 9). HOST with --host-feet-deck: 0.
+            flags_2480|=(feet_in_deck_box[0]?0x400u:0u)|(feet_in_deck_box[1]?0x200u:0u);
             if(plants){ // ==== plants ==== this tick's plant attributes; the completed PhysOut: Air 446 -> 2476 bit 0, Air 447 / 448 ->
                         // 2480 bits 25 / 24, HandPlantManager flags bit 28 -> 2480 bit 30, State74 -> 2480 bit 31 (publication.rs)
                 const auto& fo=plants->footplant_out;
@@ -3224,6 +3239,18 @@ int main(int argc, char** argv) {
                 std::cout<<'\n';}
             foot_ik_written={};
             foot_ik_post_physics();
+            // ==== hippy ==== Skeleton::FillPhysOut 82BE2140 -> 82BF22A0 on the final physical record (after the record
+            // correction, the deck wobble and the post-physics IK, render_pose.rs publish order): PhysOut skeleton +600 / +601.
+            if(feet_deck_settings&&graph&&lab.skater()){
+                const auto r=physical_record();const auto& s=*feet_deck_settings;
+                feet_in_deck_box=fik::feet_in_deck_box(s,r);
+                if(hippy_trace){ // HIPPY_REF D: 82BF22A0's settings (IK+3168 / 3176, FootOnDeckPadding), record parts 0 / 15 / 19, the bytes
+                    const float head[]={s.deck_half_width,s.deck_total_half_length};
+                    const float bytes[]={std::bit_cast<float>(feet_in_deck_box[0]?1u:0u),std::bit_cast<float>(feet_in_deck_box[1]?1u:0u)};
+                    std::cout<<"HIPPY_REF D"<<hippy_hex(head,2)<<hippy_hex(s.foot_on_deck_padding.data(),4)<<hippy_hex(&r[0][0][0],16)
+                             <<hippy_hex(r[15][3].data(),4)<<hippy_hex(r[19][3].data(),4)<<hippy_hex(bytes,2)<<'\n';
+                }
+            }
             for(unsigned i=1;i<24;++i)if(!foot_ik_written[i])part_offset[i]=record_offset;
             if(foot_ik_trace&&lab.skater()){ // deck-local physical foot / toe volume positions after post-physics
                 const auto ops=reference_skater_spawn_candidate();
@@ -3245,7 +3272,8 @@ int main(int argc, char** argv) {
                 std::cout<<"HIPPY tick "<<lab.ticks()<<" state "<<rf::state_value(state)<<" deck_y "<<board[3][1]<<" drawn_deck_y "<<f(actor.record.pose[0][13])
                          <<" squish "<<deck_wobble_sample.squish<<" root_y "<<roots.animation_to_world[3][1]<<" com_y "<<com[1]<<" com_local "<<local(com)
                          <<" hips_y "<<record[23][3][1]<<" hips_local "<<local(record[23][3])<<" hips_target_local "<<local(target(23))
-                         <<" feet_local "<<local(record[15][3])<<','<<local(record[19][3])<<" feet_target_local "<<local(target(15))<<','<<local(target(19))<<'\n';
+                         <<" feet_local "<<local(record[15][3])<<','<<local(record[19][3])<<" feet_target_local "<<local(target(15))<<','<<local(target(19))
+                         <<" in_deck_box "<<feet_in_deck_box[0]<<feet_in_deck_box[1]<<'\n'; // 82BF22A0 PhysOut skeleton +600 / +601
             }
             if(graph&&foot_ik&&lab.skater()){ // the next graph tick's foot IK observations
                 gs::FootIkObservation o;o.support_failed_this_update=foot_ik->state.contacts.support_failed_this_update;

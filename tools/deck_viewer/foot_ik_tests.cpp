@@ -6,9 +6,11 @@
 //   skate3_foot_ik_tests --stock DB.BIG       stock settings (skips, exit 0, without db.big)
 //   skate3_foot_ik_tests --vs-rust TRACE.txt  differential trace (skips, exit 0, without it)
 #include "foot_ik.hpp"
+#include "skate3/assets/attrib_vlt.hpp"
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -216,6 +218,55 @@ void post_physics_puts_the_contact_foot_on_the_board() {
     const auto none = ik::post_physics_update(state, air, geometry, settings, post, in);
     CHECK(!none[0] && !air.written[15]);
 }
+// ==== hippy ==== SkeletonIK::FillPhysOut_FeetDeckInteraction 82BF22A0 (PhysOut skeleton +600 / +601 ->
+// Processed2480 bits 10 / 9, the LandingOnDeck gate 82D8B214..B238). The first two cases are skate-core
+// foot_physical_output.rs's own test; the rest follow the TU3 listing: the box's Y half extent is the padding
+// alone (82BF22EC: 82165A10 = 0.0 at -76), every compare is strict and NaN fails (82BF2484..2500 fcmpu / bge),
+// the toes are taken in the physical board part's frame (inverse 82BF2318..23C8, transform 82BF2398..244C),
+// and the toes are record parts 15 / 19 (82BF2350 / 2364: +2560 / +2816 from part 0 at +1552).
+void feet_deck_box_follows_82BF22A0() {
+    ik::Settings s;
+    s.deck_half_width = 0.3f;
+    s.deck_total_half_length = 0.5f;
+    s.foot_on_deck_padding = {0.f, 0.1f, 0.f, 0.f};
+    std::array<Frame, 24> record{};
+    for (auto& f : record) f = ref::kIdentity;
+    record[0][3] = {10.f, 2.f, 3.f, 0.f};
+    record[15][3] = {10.2f, 2.f, 3.3f, 0.f};
+    record[19][3] = {9.8f, 2.f, 2.7f, 0.f};
+    CHECK((ik::feet_in_deck_box(s, record) == std::array<bool, 2>{true, true}));
+    for (auto& f : record) f = ref::kIdentity;
+    record[15][3] = {0.3f, 0.f, 0.f, 0.f}; // on the X boundary: strict
+    record[19][3] = {0.f, 0.1f, 0.f, 0.f}; // on the Y boundary (padding only): strict
+    CHECK((ik::feet_in_deck_box(s, record) == std::array<bool, 2>{false, false}));
+    // Only the padding gives the box height: with padding.y 0 even a toe exactly on the deck plane is outside.
+    s.foot_on_deck_padding = {0.f, 0.f, 0.f, 0.f};
+    record[15][3] = {0.f, 0.f, 0.f, 0.f};
+    record[19][3] = {0.f, 0.f, 0.f, 0.f};
+    CHECK((ik::feet_in_deck_box(s, record) == std::array<bool, 2>{false, false}));
+    // Padding is added to every axis; Z uses the total half length (DeckFrontEndSize + DeckMidLength / 2).
+    s.foot_on_deck_padding = {0.05f, 0.06f, 0.05f, 0.f};
+    record[15][3] = {0.34f, 0.05f, 0.54f, 0.f};
+    record[19][3] = {0.f, 0.f, 0.56f, 0.f};
+    CHECK((ik::feet_in_deck_box(s, record) == std::array<bool, 2>{true, false}));
+    // NaN fails (bge on unordered).
+    record[15][3] = {std::numeric_limits<float>::quiet_NaN(), 0.f, 0.f, 0.f};
+    record[19][3] = {0.f, 0.f, 0.f, 0.f};
+    CHECK((ik::feet_in_deck_box(s, record) == std::array<bool, 2>{false, true}));
+    // The board part's frame: a deck yawed 90 degrees (X -> -Z, Z -> X) and raised 1 m. A toe 0.4 m along the deck's
+    // forward (its Z, world +X) is inside; 0.4 m along world Z is the deck's X and outside.
+    record[0] = {V4{0.f, 0.f, -1.f, 0.f}, V4{0.f, 1.f, 0.f, 0.f}, V4{1.f, 0.f, 0.f, 0.f}, V4{5.f, 1.f, 7.f, 0.f}};
+    record[15][3] = {5.4f, 1.03f, 7.f, 0.f};
+    record[19][3] = {5.f, 1.03f, 7.4f, 0.f};
+    CHECK((ik::feet_in_deck_box(s, record) == std::array<bool, 2>{true, false}));
+    // A raised toe leaves through the top: 0.07 m above the deck plane is outside (padding.y 0.06), 0.05 m inside.
+    record[15][3] = {5.f, 1.07f, 7.f, 0.f};
+    record[19][3] = {5.f, 1.05f, 7.f, 0.f};
+    CHECK((ik::feet_in_deck_box(s, record) == std::array<bool, 2>{false, true}));
+    // Other parts are not read (only 0, 15 and 19).
+    for (const std::size_t part : {16u, 20u, 23u}) record[part][3] = {100.f, 100.f, 100.f, 0.f};
+    CHECK((ik::feet_in_deck_box(s, record) == std::array<bool, 2>{false, true}));
+}
 void foot_queries_start_raised_and_sweep_down() {
     std::array<Frame, 24> physical{};
     for (auto& f : physical) f = ref::kIdentity;
@@ -243,6 +294,19 @@ int stock_settings(const std::filesystem::path& db) {
     CHECK(s.angle_limits.minimum_degrees < s.angle_limits.maximum_degrees);
     CHECK(s.deck_half_width > 0.f && s.deck_half_length > 0.f && s.deck_total_half_length > s.deck_half_length);
     CHECK(s.blend.board_blend_step > 0.f);
+    // ==== hippy ==== the 82BF22A0 deck box: SkeletonIK 82BED4CC..5A4 reads physicsdeck by these 64-bit keys
+    // (lis / ori / rldimi pairs): IK+3168 = key D76D9DB5EE1FD008 * 0.5 (8209975C), IK+3172 = key C94D65091DCB828B * 0.5,
+    // IK+3176 = key 1D53BC53932190E7 + IK+3172 (fadds).
+    CHECK(skate3::assets::attrib_hash64("DeckWidth") == 0xD76D9DB5EE1FD008ull);
+    CHECK(skate3::assets::attrib_hash64("DeckMidLength") == 0xC94D65091DCB828Bull);
+    CHECK(skate3::assets::attrib_hash64("DeckFrontEndSize") == 0x1D53BC53932190E7ull);
+    CHECK(s.deck_half_width == data.real("physicsdeck", "default", "DeckWidth") * 0.5f);
+    CHECK(s.deck_total_half_length == data.real("physicsdeck", "default", "DeckFrontEndSize") +
+                                          data.real("physicsdeck", "default", "DeckMidLength") * 0.5f);
+    std::printf("feet deck box (82BF22A0) %g %g %g (FootOnDeckPadding %g %g %g)\n", s.deck_half_width + s.foot_on_deck_padding[0],
+                0.f + s.foot_on_deck_padding[1], s.deck_total_half_length + s.foot_on_deck_padding[2], s.foot_on_deck_padding[0],
+                s.foot_on_deck_padding[1], s.foot_on_deck_padding[2]);
+    CHECK(s.foot_on_deck_padding[1] > 0.f); // the box's only height
     return failures == 0 ? 0 : 1;
 }
 
@@ -261,6 +325,7 @@ int main(int argc, char** argv) {
     mode_machine_follows_the_native_transitions();
     drive_stage_moves_the_chain_end_and_keeps_segment_lengths();
     post_physics_puts_the_contact_foot_on_the_board();
+    feet_deck_box_follows_82BF22A0();
     foot_queries_start_raised_and_sweep_down();
     if (failures) {
         std::fprintf(stderr, "%d failure(s)\n", failures);
