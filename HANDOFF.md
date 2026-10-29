@@ -1437,3 +1437,14 @@ pro model / finger converters, living world inventory; 35 commits) into main. On
 --scene-picker CAS_STAND pose block kept, our hands RENDER_POSE line kept) and this file (both kept). His older snapshot branch
 origin/playtest/current-build-2026-10-28 was NOT merged: it is a whole-tree snapshot 71 commits back, and his later commit caf11f4
 (already in main) carries its menus, missions, travel and loading screens.
+(30) 2026-10-29 21:00: pushed main 2e76600 (hands + face fix, air-mount fixes, Drifty's Free Play merge). Branch cleanup: 14 merged
+local branches deleted; worktrees cpp-wt-hand-curl, cpp-wt-hippy2, .claude/worktrees/agent-a940..., and the two skate 3 recomp agent
+worktrees recycled (the grind one had 35 junctions into main's private / research/private / src/generated / work/retail-ui; removed
+with rmdir first, targets verified). hippy-tu3 kept: commit cf2eaae saves its uncommitted, unverified FillPhysOut_FeetDeckInteraction
+82BF22A0 port. Feature data generated here (Sonnet agent, Drifty's tools via skate 3 recomp/target/package-venv python): missions
+University.s3mission (S3MIS008), menu/skater-roster.txt, menu/tu3-mapped.bin (copy of research/private/tu3), hud-data/tricks.csv
+(export.py stops at its native helper afterwards), npcs/pros + pros_f (32 each, now S3SKTR06 / 103 joints because glb_to_skater
+writes the hands skin), cas/CreateSkater.skate, cas_stand.sqt, cas_stand_male.clip, marquee_stand.clip (the two clips are byte-identical
+although their banks differ; not investigated). Picker fix: with 103-joint pros the --scene-picker path left 45 joints without a CAC
+bone on the physics parts (face smeared, lower legs gone); they now ride on their nearest posed ancestor like the render pose.
+Missions / district travel need SKATE3_BUILD_MISSIONS=ON, which needs Lua 5.1.5 source (none on this machine; download not done).

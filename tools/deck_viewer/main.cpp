@@ -618,6 +618,7 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
         std::optional<Mat4> scene_root_frozen; // the presentation root: captured once the physical skater has settled so the waiting loop does not follow his rolling
         std::vector<Mat4> cas_bind_inverse;      // inverse(T * CAC bind global) per bone
         std::vector<int> cas_joint_bone;         // per character joint: index into the CAC bones, -1 when it has none
+        std::vector<int> cas_rigid_ancestor;     // per joint without a CAC bone: nearest skin ancestor that has one (-1 none)
         std::vector<Mat4> cas_locals; // scene_picker: local matrices of the retail CAS_STAND frame (rig bones; the rest pose elsewhere)
         bool render_pose_ready=false;
         // ==== hands ==== skin joint per hand bank bone ([0] left, [1] right; -1 unmapped) and this tick's hand locals.
@@ -4698,7 +4699,15 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
                         const auto joint_names=viewer.character_joint_names();cas_joint_bone.assign(joints.size(),-1);
                         for(std::size_t j=0;j<joints.size()&&j<joint_names.size();++j){std::string n=joint_names[j];for(auto& c:n)c=static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
                             for(std::size_t k=0;k<cas_names.size();++k)if(cas_names[k]==n){cas_joint_bone[j]=static_cast<int>(k);break;}}
-                        std::size_t matched=0;for(const int k:cas_joint_bone)matched+=k>=0?1:0;std::cout<<"SCENE_POSE joints on CAC bones: "<<matched<<'/'<<joints.size()<<'\n';
+                        // S3SKTR06 bundles also carry the RX2 face rig and twist / helper joints, which have no CAC bone: they
+                        // ride rigidly on their nearest skin ancestor that has one (the face on Head), as in the render pose.
+                        const auto joint_parents=viewer.character_joint_parents();cas_rigid_ancestor.assign(joints.size(),-1);
+                        for(std::size_t j=0;j<joints.size()&&joint_parents.size()==joints.size();++j)if(cas_joint_bone[j]<0){
+                            std::int32_t p=joint_parents[j];
+                            for(std::size_t hop=0;p>=0&&hop<joints.size()&&cas_joint_bone[static_cast<std::size_t>(p)]<0;++hop)p=joint_parents[static_cast<std::size_t>(p)];
+                            if(p>=0&&cas_joint_bone[static_cast<std::size_t>(p)]>=0)cas_rigid_ancestor[j]=p;}
+                        std::size_t matched=0,rigid=0;for(const int k:cas_joint_bone)matched+=k>=0?1:0;for(const int a:cas_rigid_ancestor)rigid+=a>=0?1:0;
+                        std::cout<<"SCENE_POSE joints on CAC bones: "<<matched<<'/'<<joints.size()<<", "<<rigid<<" rigid on their nearest posed ancestor\n";
                     }
                     std::vector<Mat4> globals=cas_locals;
                     for(std::size_t b=0;b<globals.size();++b){const auto par=cas_parents[b];if(par<0)continue;globals[b]=multiply(globals[static_cast<std::size_t>(par)],globals[b]);}
@@ -4706,6 +4715,8 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
                     Mat4 a2w=scene_root_frozen?*scene_root_frozen:mat_of(roots.animation_to_world);if(!scene_root_frozen)a2w[13]-=0.09f;
                     for(std::size_t j=0;j<joints.size();++j){const int k=cas_joint_bone[j];
                         joints[j]=k<0?live[character_part[j]]:multiply(a2w,multiply(globals[static_cast<std::size_t>(k)],cas_bind_inverse[static_cast<std::size_t>(k)]));}
+                    for(std::size_t j=0;j<joints.size()&&cas_rigid_ancestor.size()==joints.size();++j)
+                        if(cas_rigid_ancestor[j]>=0)joints[j]=joints[static_cast<std::size_t>(cas_rigid_ancestor[j])];
                 } else
                 if(render_pose_ready&&render_locals.size()==render_bind_inverse.size()){
                     // Game render pose (render_pose.rs / 82DB95E8): animation globals, mapped bones
