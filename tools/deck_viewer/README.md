@@ -2067,6 +2067,18 @@ S3SKTR06 after it, and S3SKTR05. With the port the seat stays round and the
 shoulders stay smooth, matching S3SKTR05. The face joints are not driven: they
 stay rigid on the head, as with S3SKTR05.
 
+**Face fix** (2026-10-29). The S3SKTR06 face rig (Face, Jaw, eyes, nose, lips,
+cheeks: 33 joints under Head) has no animation bone. Those joints used to fall
+back to the physical head part's pose and the HOST rig bind, while Head itself
+took the render pose with the RX2 binds. The two disagree whenever the head
+moves, so the nose, eyes and mouth slid off the skull (user clip, crouching).
+Now every skin joint without a hierarchy bone takes the palette matrix of its
+nearest skin ancestor that has one: the face rides on Head. Fingers and twist /
+helper joints start there and are then overwritten as before. Startup line:
+`RENDER_POSE ... 24/103 joints on hierarchy bones, 75 rigid on their nearest
+posed ancestor`. A hidden front close-up of the ollie crouch
+(ride_ollie_kickflip tick 148) shows the face back in place.
+
 Provenance: RECOVERED the buffer, the node writers, the stream interpreter, the
 hand banks' registration and the RAW rotation fields; INFERRED the RAW
 per-channel order (from the data), the ACS error on a blend without operands and

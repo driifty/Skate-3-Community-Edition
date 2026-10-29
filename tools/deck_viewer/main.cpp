@@ -583,6 +583,7 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
         // it (checked at startup). HOST: the board bones (board.rs) are drawn by the separate
         // articulated board model. --host-skinning keeps the old rigid part skinning.
         std::vector<int> render_joint_bone;
+        std::vector<int> render_rigid_ancestor; // per skin joint without a hierarchy bone: nearest skin ancestor that has one (-1 none)
         int render_left_hand_bone=-1,render_right_hand_bone=-1;
         std::vector<Mat4> render_bind_inverse; // per hierarchy bone: model-space bind inverse
         std::vector<std::int32_t> render_parents;
@@ -616,6 +617,18 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
             render_joint_bone.assign(names.size(),-1);
             for(std::size_t j=0;j<names.size();++j){auto n=names[j];if(const auto at=n.find("_REPARENTED");at!=std::string::npos)n=n.substr(0,at);
                 for(std::size_t b=0;b<bones.size();++b)if(lower(bones[b])==lower(n)){render_joint_bone[j]=static_cast<int>(b);break;}}
+            // Skin joints with no hierarchy bone ride rigidly on their nearest skin ancestor that has one, i.e. take its
+            // palette matrix: the S3SKTR06 face rig (Face / Jaw / eyes / lips..., PresDB 82-130, which TU3 drives from the
+            // FACE blend-pose stream, not ported) on Head, as the S3SKTR05 skin's head-weighted face did. The physical
+            // part fallback put the face on the physics head while Head took the render pose, so it slid off the skull.
+            // Fingers and twist / helper joints start here and are overwritten below.
+            const auto joint_parents=viewer.character_joint_parents();
+            render_rigid_ancestor.assign(names.size(),-1);
+            for(std::size_t j=0;j<names.size()&&joint_parents.size()==names.size();++j)if(render_joint_bone[j]<0){
+                std::int32_t p=joint_parents[j];
+                for(std::size_t step=0;p>=0&&step<names.size()&&render_joint_bone[static_cast<std::size_t>(p)]<0;++step)p=joint_parents[static_cast<std::size_t>(p)];
+                if(p>=0&&render_joint_bone[static_cast<std::size_t>(p)]>=0)render_rigid_ancestor[j]=p;}
+            std::size_t rigid_on_ancestor=0;for(const int a:render_rigid_ancestor)rigid_on_ancestor+=a>=0?1:0;
             // Model-space bind: rig bind part R_i (skater-rig.s3rig) = T x RIG_TPOSE global of its bone.
             const auto rest=graph->rest_globals();const auto rig_pose=SkaterRigPose::read(skater_rig);
             const Mat4 T=multiply(pose_matrix(rig_pose.parts[23]),inverse_affine(mat_of(rest[render_part_bone[23]])));
@@ -628,6 +641,7 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
                 for(std::size_t b=0;b<rest.size();++b)render_bind_inverse[b]=inverse_affine(multiply(T,mat_of(rest[b])));
                 render_pose_ready=true;
                 std::cout<<"RENDER_POSE game render pose (82DB95E8): "<<matched<<"/"<<names.size()<<" joints on hierarchy bones, "
+                         <<rigid_on_ancestor<<" rigid on their nearest posed ancestor, "
                          <<(character_inverse_bind.size()==names.size()?"the skin's RX2 inverse binds (S3SKTR06)":"RIG_TPOSE bind")<<" (rig parts within "<<worst<<")\n";
             } else std::cout<<"RENDER_POSE unavailable (rig parts differ from RIG_TPOSE by "<<worst<<", "<<matched<<" joints matched): rigid part skinning\n";
             // ==== hands ==== Retail finger animation (research/HAND_ANIMATION.md). The graph skater runs TU3's
@@ -4486,6 +4500,8 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
                         if(b<0)joints[j]=live[character_part[j]];
                         else {const Mat4& bind=character_inverse_bind.size()==joints.size()?character_inverse_bind[j]:render_bind_inverse[static_cast<std::size_t>(b)];
                             joints[j]=multiply(a2w,multiply(locals[static_cast<std::size_t>(b)],bind));}}
+                    for(std::size_t j=0;j<joints.size()&&render_rigid_ancestor.size()==joints.size();++j) // the face on Head (setup above)
+                        if(render_rigid_ancestor[j]>=0)joints[j]=joints[static_cast<std::size_t>(render_rigid_ancestor[j])];
                     // ==== hands ==== finger joints: the hand bank hierarchy composed under the body hand bone's
                     // animation-space global (locals now hold the recomposed globals), into world through a2w.
                     if(retail_hands_ready)for(std::size_t side=0;side<2;++side){

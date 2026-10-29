@@ -302,7 +302,9 @@ Quaternion products use Hamilton order with the listing's fused operations.
 - **Flags.** `--host-helpers` keeps the old rigid helpers. Under `--hands-trace`,
   `HELPERS_WORLD` prints the hips and up-legs in world space for capture framing.
 - **Not ported:** the face joints (PresDB 82-130). They stay rigid on the head, as
-  with S3SKTR05.
+  with S3SKTR05. Until 2026-10-29 they fell back to the physical head part instead
+  of Head's render pose and slid off the skull; they now take Head's palette matrix
+  (tools/deck_viewer/README.md, Face fix).
 
 **Visual check (2026-10-29, hidden, Easy).** Each capture compares three renders:
 S3SKTR06 with `--host-helpers`, S3SKTR06 with the port, and S3SKTR05. The scenes
