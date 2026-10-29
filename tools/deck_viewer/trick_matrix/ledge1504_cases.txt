@@ -1,0 +1,158 @@
+# Ledge 1504 grinds. Spawn x 265.9 (was 265.4, where the foot rested on the ledge side and the TU3 collision response
+# pushed the board away before the ollie). Results in research/TRICK_PARITY.md are for the default (response on).
+== x_n_70_0
+0 spawn 265.9 74.3 -506
+0 hold A 40
+40 left -0.35 0 25
+45 right 0 -1 25
+70 flick Ollie
+115 flick Kickflip
+300 end
+== x_n_70_L
+0 spawn 265.9 74.3 -506
+0 hold A 40
+40 left -0.35 0 25
+45 right 0 -1 25
+70 flick Ollie
+78 left -1 0 11
+115 flick Kickflip
+300 end
+== x_n_70_R
+0 spawn 265.9 74.3 -506
+0 hold A 40
+40 left -0.35 0 25
+45 right 0 -1 25
+70 flick Ollie
+78 left 1 0 11
+115 flick Kickflip
+300 end
+== x_n_85_0
+0 spawn 265.9 74.3 -506
+0 hold A 40
+55 left -0.35 0 25
+60 right 0 -1 25
+85 flick Ollie
+130 flick Kickflip
+300 end
+== x_n_85_L
+0 spawn 265.9 74.3 -506
+0 hold A 40
+55 left -0.35 0 25
+60 right 0 -1 25
+85 flick Ollie
+93 left -1 0 11
+130 flick Kickflip
+300 end
+== x_n_85_R
+0 spawn 265.9 74.3 -506
+0 hold A 40
+55 left -0.35 0 25
+60 right 0 -1 25
+85 flick Ollie
+93 left 1 0 11
+130 flick Kickflip
+300 end
+== x_n_100_0
+0 spawn 265.9 74.3 -506
+0 hold A 40
+70 left -0.35 0 25
+75 right 0 -1 25
+100 flick Ollie
+145 flick Kickflip
+300 end
+== x_n_100_L
+0 spawn 265.9 74.3 -506
+0 hold A 40
+70 left -0.35 0 25
+75 right 0 -1 25
+100 flick Ollie
+108 left -1 0 11
+145 flick Kickflip
+300 end
+== x_n_100_R
+0 spawn 265.9 74.3 -506
+0 hold A 40
+70 left -0.35 0 25
+75 right 0 -1 25
+100 flick Ollie
+108 left 1 0 11
+145 flick Kickflip
+300 end
+== x_p_70_0
+0 spawn 265.9 74.3 -506
+0 hold A 40
+40 left 0.35 0 25
+45 right 0 -1 25
+70 flick Ollie
+115 flick Kickflip
+300 end
+== x_p_70_L
+0 spawn 265.9 74.3 -506
+0 hold A 40
+40 left 0.35 0 25
+45 right 0 -1 25
+70 flick Ollie
+78 left -1 0 11
+115 flick Kickflip
+300 end
+== x_p_70_R
+0 spawn 265.9 74.3 -506
+0 hold A 40
+40 left 0.35 0 25
+45 right 0 -1 25
+70 flick Ollie
+78 left 1 0 11
+115 flick Kickflip
+300 end
+== x_p_85_0
+0 spawn 265.9 74.3 -506
+0 hold A 40
+55 left 0.35 0 25
+60 right 0 -1 25
+85 flick Ollie
+130 flick Kickflip
+300 end
+== x_p_85_L
+0 spawn 265.9 74.3 -506
+0 hold A 40
+55 left 0.35 0 25
+60 right 0 -1 25
+85 flick Ollie
+93 left -1 0 11
+130 flick Kickflip
+300 end
+== x_p_85_R
+0 spawn 265.9 74.3 -506
+0 hold A 40
+55 left 0.35 0 25
+60 right 0 -1 25
+85 flick Ollie
+93 left 1 0 11
+130 flick Kickflip
+300 end
+== x_p_100_0
+0 spawn 265.9 74.3 -506
+0 hold A 40
+70 left 0.35 0 25
+75 right 0 -1 25
+100 flick Ollie
+145 flick Kickflip
+300 end
+== x_p_100_L
+0 spawn 265.9 74.3 -506
+0 hold A 40
+70 left 0.35 0 25
+75 right 0 -1 25
+100 flick Ollie
+108 left -1 0 11
+145 flick Kickflip
+300 end
+== x_p_100_R
+0 spawn 265.9 74.3 -506
+0 hold A 40
+70 left 0.35 0 25
+75 right 0 -1 25
+100 flick Ollie
+108 left 1 0 11
+145 flick Kickflip
+300 end

@@ -33,6 +33,60 @@ streams before any separately applied morph-frame deltas.
 
 No specular-strength, exposure, dye or native PS equation changes were made.
 
+## Board frames (2026-10-29)
+
+User report: board brightness very wrong, underside barely lit. Cause: the
+board still used S3SKTR03 (normal only), so the host built T from UVs with a
+handedness w and map.vert published `cross(T, cross(N,T)*w) = w*N` to the
+native PS. RX2 data: the deck's large top and bottom faces and most wheel
+sides are w = -1, so they were lit inside out (top lit as if facing down,
+underside dark when facing the sky and bright when facing the ground). Only the
+narrow deck rim (w = +1) was right.
+
+RECOVERED: the board materials run character programs; cacstamp_shift_defaultVS
+and defaultcharacter_defaultVS fetch TANGENT/BINORMAL (not NORMAL) and publish
+o2 = T, o3 = B, o1 = cross(T,B). The owned RX2 streams (deck/truck/wheel SHA-256
+as in research/BOARD_RENDER_ASSETS.md) give cross(T,B) along the face normal on
+all but 8 deck and a few wheel triangles. They also show B tracks -dP/dv
+everywhere and T flips with the UV mirror, so a UV rebuild can't reproduce them.
+
+- `tools/board_native_frames.py` writes S3SKTR07 = the S3SKTR03 payload with the
+  S3SKTR05 frame layout. It matches every corner bit for bit against its RX2
+  source (position minus the root bind, normal, UV, material) and refuses on any
+  mismatch. All 7,860 corners match.
+  Output SHA-256 624bc509c372fab7cd6cec5c626afd2b3911c115fe26434f510d8b8cf90fcce5
+  from input 668a609f… (V3). The loader reads V7 as rigged rigid + native frames.
+  `skin_rigid_vertices` rotates T and full-float B without renormalizing them.
+- HOST fallback for bundles without authored frames (board V2/V3, character
+  V1/V4): map.vert now publishes the bundle's authored normal as N instead of
+  w*N. T/B stay the UV rebuild, so normal-map xy orientation is unverified there.
+  With the V3 board, N matches the V7 result: mean underside colour is equal to
+  0.1/255.
+
+Captures (private, University, paused): the underside facing the sky in the
+skater's shadow went from (48,57,78) to (58,70,104). Facing down toward the Low
+camera mid-kickflip it went from (147,161,196) to (71,81,103), correctly darker. The sunlit griptape is no
+longer near black. Pixel changes stay inside the board's bounding box. Zero
+Vulkan validation messages with `--validation`.
+
+Not changed, still open (these affect the board and the skater equally):
+- `i_shmult` still gets the authored `render_locations/freeskate` default SH
+  (strong +y/+z terms, 0.09 for a ground-facing surface). TU3 instead uses the
+  world probes. 827E6AC8 picks the nearest RX2 0xEB0024 irradiance record
+  (+144 position, +156 link; falls back to manager+16), and 827E6D90 copies it
+  raw. 827824E8..82782574 blends it into the instance's +512 rows by
+  `old*(1-k)+new*k`, with k at (*(inst+920))+28. 82783E70..82783E98 then calls
+  SetParameter(i_shmult 0x040E4D1E, inst+512, 9). A second class does the same
+  through 827C2AD4 into +1232 (bound at 827C26D0). Supporting this needs a
+  per-frame SH input in the generated program (generator change and
+  regeneration), the probe query box/cache constants and k. Recovering those
+  values is the next step. The University spawn probe (330,133.5,-710) is
+  sh0 = (0.072,0.096,0.128), much dimmer than the default's 0.3, so swapping it
+  in alone would darken shaded faces.
+- 826DE7D8 binds `g_charattributes` (0x22500DA4) by pointer to the VLT record
+  `default` (hash64 key D7EDBD362D7D2152). So the authored exposure row is at
+  least the bound source. A later runtime overwrite was not ruled out.
+
 ## Shadow camera ownership
 
 PROVISIONAL inspection policy: the existing Low gameplay camera is evaluated

@@ -18,6 +18,7 @@
 #include "slide_revert.hpp" // ==== slide/revert ====
 #include "offboard_controller.hpp" // ==== offboard ==== ground_reckoning (82D8E3E0 Biped caller), physics_reckoning settings
 #include "surfaces.hpp" // ==== surfaces ==== the FilteredState stairs counter
+#include "grind_trick.hpp" // ==== grind trick ==== rotate_heading (82D33884..38E4)
 #include "skate3/anim/input/turning.hpp"
 #include "skate3/anim/action/conditions.hpp"
 #include "skate3/anim/core/landing_quality.hpp"
@@ -118,6 +119,7 @@ struct FilteredState {
         case 300: category = 4; break; // ==== wipeout: WipeoutGround -> FilteredCategory Wipeout ====
         case 702: category = 5; break; // ==== wipeout: Teleporting (the wipeout recovery) -> FilteredCategory Teleport ====
         case 600: case 601: category = 2; break; // ==== plants: HandPlant / FootPlant -> FilteredCategory Air ====
+        case 202: category = 2; break; // ==== grind trick: GrindTrick -> FilteredCategory Air (82DE5F58..5F60 -> 82DE5DDC, RECOVERED) ====
         // ==== offboard: 82DE6078..60C0 (OffBoard 320 / 315 of the completed tick) ====
         case 500: case 502: category = 6; break;                     // Offboard
         case 501: category = offboard_has_landed ? 6u : 7u; break;   // Offboard / OffboardAir
@@ -284,6 +286,8 @@ struct GraphSkater::Impl {
     std::optional<std::array<std::array<float, 3>, 3>> camera_basis; // set_camera_basis: the completed presentation camera frame
     // ==== plants: the HandPlant Update's plant reckoning call (set_plant_reckoning), consumed once ====
     std::optional<std::pair<V4, V4>> plant_reckoning;
+    // ==== grind trick: the GrindTrick Update's motion trajectory rotation (set_grind_trick_reckoning), consumed once ====
+    std::optional<std::array<V4, 3>> grind_trick_rotation;
     // ==== offboard: physics_reckoning GroundNormalSmoothing / TiltVsRotGround / TiltVsSlopeGround
     // (offboard skeleton_ground/state.rs) for the Biped reckoning call ====
     reference::offboard::settings::ReckoningSettings offboard_reckoning;
@@ -418,6 +422,10 @@ void GraphSkater::zero_truck_steering() { impl_->truck_steering.targets = {}; }
 void GraphSkater::set_plant_reckoning(const std::array<float, 4>& up, const std::array<float, 4>& heading) {
     impl_->plant_reckoning = std::pair<V4, V4>{up, heading};
 }
+// ==== grind trick ====
+void GraphSkater::set_grind_trick_reckoning(const std::array<std::array<float, 4>, 3>& trajectory_rotation) {
+    impl_->grind_trick_rotation = trajectory_rotation;
+}
 // ==== respawn ==== skater_animation.rs checkpoint_stance / request_checkpoint_stance.
 std::uint32_t GraphSkater::checkpoint_stance() const { return impl_->skater->checkpoint_stance(); }
 void GraphSkater::request_checkpoint_stance(std::uint32_t foot) { impl_->skater->request_checkpoint_stance(foot); }
@@ -492,6 +500,7 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     // ==== slide/revert ==== SlideGround 101 / RevertGround 102: the ground reckoning (deck heading).
     const bool slide_phase = phase == PhysicalPhase::slide, revert_phase = phase == PhysicalPhase::revert;
     const bool ground_reckoning = on_ground || slide_phase || revert_phase;
+    const bool grind_trick_phase = phase == PhysicalPhase::grind_trick; // ==== grind trick: 202 (GroundAnimation's reckoning, turned heading) ====
 
     // ------------------------------------------------ completed lab output (read only)
     const auto& deck = lab.body();
@@ -714,9 +723,17 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
         I.frames.calculate_tilt(grind->reverse_stance, I.tilt_vs_rotation, I.tilt_vs_slope);
         // The grind caller passes updateBodySpin = false: the ground branch with 0.
         ref::body_spin_update_ground(I.body_spin, 0.f);
-    } else if (ground_reckoning) { // ==== slide/revert: Slide / Revert run 82D8C8F0 too (riding_outputs.rs update_slide_reckoning) ====
+    } else if (ground_reckoning || grind_trick_phase) { // ==== slide/revert: Slide / Revert run 82D8C8F0 too (riding_outputs.rs update_slide_reckoning) ====
         const V4 previous_right = I.frames.system[0];
         if (phase == PhysicalPhase::ground || slide_phase || revert_phase) I.frames.heading = deck_z; // the animated takeoff retains its heading
+        // ==== grind trick ==== GrindTrick Update 82D33884..38E4: Reckoning1200 = normalize(Skeleton12048 rotation x
+        // Reckoning1200) before 82D8E5C0 / 82D8C8F0 (grind_trick.hpp rotate_heading). HOST: the viewer runs this
+        // reckoning before its animation update, so the rotation is the preceding tick's trajectory (one tick late,
+        // as the KnownAir call); its Reckoning1136 = Processed528 write is the one 82D8C8F0 repeats.
+        if (grind_trick_phase && I.grind_trick_rotation) {
+            const auto& r = *I.grind_trick_rotation;
+            I.frames.heading = ref::grind_trick::rotate_heading(ref::Frame{r[0], r[1], r[2], V4{}}, I.frames.heading);
+        }
         ref::body_spin_update_ground(I.body_spin, pa.physical_body_spin); // BodySpin history (Processed2812)
         ref::GroundOrientationInput in;
         in.com_to_deck = com_to_deck;
@@ -927,6 +944,7 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
 #endif
     I.previous_phase = phase;
     I.plant_reckoning.reset(); // ==== plants: one call per completed tick ====
+    I.grind_trick_rotation.reset(); // ==== grind trick: one call per completed tick ====
     const auto [fakie, mirrored] = skater.stance();
 
     // ------------------------------------------------ pad -> input module -> AG intents
@@ -1186,6 +1204,7 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
         for (unsigned i = 0; i < 24; ++i) sum = std::fma(f(out.parts[i][12 + k]), f(I.weights.fractional[i]), sum);
         out.com[k] = std::bit_cast<std::uint32_t>(sum);
     }
+    out.com_weights = I.weights.fractional;
     I.previous_parts = out.parts;
     I.previous_com = out.com;
     // ProcessAnimAttributes 82BDA0D0 subset for the next tick's physical
@@ -1260,6 +1279,10 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
                                kGrindTrick = named("GrindTrick"), kGrindTranslation = named("PhysGrindTranslation"),
                                kGrindNudge = named("PhysGrindStabilityNudge"), kGrindUpDown = named("PhysGrindUpDown"),
                                kGrindGrabMin = named("PhysGrindGrabMinHeight");
+    out.score_trick = m.score_packet.trick_names.first;
+    if (m.score_packet.grab) out.score_grab = m.score_packet.grab->first;
+    if (m.score_packet.handplant) out.score_handplant = m.score_packet.handplant->first;
+    out.score_flags = m.score_packet.flags;
     for (const auto& a : skater.attributes.entries()) {
         // ==== plants: process_attributes.rs sends every non-contact attribute (kind != 3) to the
         // extended_attributes.rs dispatch; the stock plant flags are not all kind 0 ====
@@ -1566,6 +1589,12 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
             path.push_back(I.graphs.motion.binding.states[*s].name);
         for (auto it = path.rbegin(); it != path.rend(); ++it) out.state += (out.state.empty() ? "" : ".") + *it;
     } else out.state = "(none)";
+    if (const auto& action = skater.action_controller.frame; action.current) {
+        std::vector<std::string> path;
+        for (std::optional<std::size_t> s = *action.current; s; s = I.graphs.action.binding.states[*s].parent)
+            path.push_back(I.graphs.action.binding.states[*s].name);
+        for (auto it = path.rbegin(); it != path.rend(); ++it) out.action_state += (out.action_state.empty() ? "" : ".") + *it;
+    }
     out.tree = m.animation.current_name().value_or("(none)");
     out.physical_state = state_16;
     out.filtered_category = category;
@@ -1576,6 +1605,7 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     }
     out.transition_action_2636 = transition_action;
     out.offboard.packet_flags_10932 = skater.packet.flags; // ==== offboard: AnimOut 10932 of this tick ====
+    out.offboard.air_dismount_revert_frames_10800 = skater.packet.air_dismount_revert_frames;
     out.offboard.physical_body_spin_2812 = I.processed.physical_body_spin; // ==== offboard ====
     I.previous_offboard_2480 = out.offboard.flags_2480;                     // ==== offboard ====
     out.wheel_normal = I.wheel_normal;

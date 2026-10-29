@@ -17,12 +17,13 @@
 // weight 1 / frames, body spin speed, body flip speed) and any BeginBodyFlip
 // 82D8EAB0 request; the deck viewer's graph skater performs that reckoning call
 // (air_reckoning.hpp) with ResetBodyFlip 82D8E9E0 / BeginBodyFlip on its own
-// Reckoning state (graph_skater.cpp). Not run (no viewer owner, see the README):
-// the foot plants (82D36728; Processed2480 bit 26 never set), the air collision
-// update, the grind air assist feet, the COM-following skeleton (82BDE7B8),
-// head tracking, the skateboard-error flag, Exit's RestoreVelocity 82D35998 and
-// the post-physics apex / wipeout checks (82D36590). Replay test:
-// known_air_tests.cpp (CTest known_air_vs_rust) against the Rust functions.
+// Reckoning state (graph_skater.cpp). The deck viewer's main.cpp runs the
+// COM-following skeleton (82BDE7B8), Exit's RestoreVelocity 82D35998, the apex
+// latch (82D36590), the foot plants (plants.hpp) and the grind air assist
+// (GrindAirAdjust start / activation / reset and the targeting-grind foot
+// collision disable, grind_air_adjust.hpp). Not run: the air collision update,
+// head tracking, the skateboard-error flag. Replay test: known_air_tests.cpp
+// (CTest known_air_vs_rust) against the Rust functions.
 #include "air_trajectory.hpp"
 #include <array>
 #include <cmath>
@@ -221,6 +222,34 @@ inline void update_trajectory_follow(State& s, const Frame& f, const Settings& s
     if ((f.flags_2468 & 0x8u) != 0u) s.trajectory_index_216 = static_cast<std::int32_t>(static_cast<std::uint32_t>(s.trajectory_index_216) - 1u);
 }
 
+// PhysState_KnownAir::RestoreVelocity 82D35998, from the TU3 listing: KnownAir Exit 82D35920 runs it when the
+// next state (Processed2500) is PhysicsGround 100, after ResetBodyFlip and before the selector Reset. The selected
+// prediction's velocity at the follow index (index 0 taken as 1; t = index x 820849C8), its part along the board
+// normal (Processed464) removed, is scaled by LandingSpeedScalarVsGroundNormalY at the normal's y as far as it
+// points down the slope (cross(N, cross(N, 82139A20 up)), both units guarded by the 830BD350 epsilon 1e-6 from
+// 82181A88); the deck keeps its own velocity along the normal. The result goes to Skateboard::SetVelocity 82C04168
+// (Processed2612 = its dot with the effective Z, GetEffectiveTransform 82C01BF8: the board toolkit's forward).
+inline V4 restore_velocity(State& s, const Settings& settings, const trajectory::Trajectory& prediction, const V4& normal_464,
+                           const V4& deck_velocity) {
+    using namespace math;
+    if (s.trajectory_index_216 == 0) s.trajectory_index_216 = 1;
+    const float t = static_cast<float>(s.trajectory_index_216) * detail::kFixedStep;
+    V4 velocity{};
+    for (std::size_t i = 0; i < 4; ++i) velocity[i] = std::fma(prediction.acceleration[i], t, prediction.velocity[i]);
+    const V4& n = normal_464;
+    // 82D35A18..AA4: the two lane-permuted cross products with up (0, 1, 0), lane by lane.
+    const V4 downhill{n[1] * n[0], std::fma(-n[0], n[0], n[2] * -n[2]), std::fma(-n[1], -n[2], n[0] * 0.f), 0.f};
+    const V4 tangent = sub4(velocity, scale4(n, dot(velocity, n)));
+    const float alignment = dot(normalized(downhill).first, normalized(tangent).first);
+    const float downhill_part = detail::select(-alignment, 0.f, alignment);
+    const float curve = settings.landing_speed_scalar_vs_ground_normal_y_240.evaluate(n[1]);
+    const float scale = std::fma(curve - 1.f, detail::select(1.f - downhill_part, downhill_part, 1.f), 1.f);
+    const float deck_along = dot(deck_velocity, n);
+    V4 out{};
+    for (std::size_t i = 0; i < 4; ++i) out[i] = std::fma(deck_along, n[i], tangent[i] * scale); // vmaddcfp128
+    return out;
+}
+
 // ---- body.rs ----
 // begin_flip receives the BeginBodyFlip side (2468 bit 7) when a flip starts.
 inline float calculate_body_flip_speed(State& s, const Frame& f, const Settings& settings, const ModeSettings& mode,
@@ -302,7 +331,7 @@ inline void enter(State& s, const Frame& f, const Settings& settings, const Mode
     s.max_y_188 = board_height;
     s.com_max_y_192 = skeleton_com[1];
     init_trajectory_info(s, f, settings, mode, sel);
-    // A grind lock would start the selector's grind air adjustment (no grind edges here).
+    // 82D353A0..3450: a grind lock (selector 9653) starts the GrindAirAdjust 82D34FE8 (the caller) and sets +213.
     if (sel.targeting_grind) s.targeting_grind_213 = true;
     // selector_closest_trajectory_point (runtime.rs) on the selection's COM trajectory.
     {
@@ -334,6 +363,7 @@ struct ReckoningCall {
     V4 landing_normal{};
     float alignment_weight{}, body_spin_speed{}, body_flip_speed{};
     std::optional<bool> begin_flip; // BeginBodyFlip side (returns early while a flip is active)
+    bool grind_air_adjust_activated{}; // 82D35D28 this tick: GrindAirAdjust+289 = +288 (grind_air_adjust.hpp, the caller)
 };
 inline ReckoningCall update(State& s, const Frame& f, const Settings& settings, const ModeSettings& mode,
                             const ReckoningFields& r, const SelectionView& sel, float board_height, const V4& skeleton_com) {
@@ -347,10 +377,11 @@ inline ReckoningCall update(State& s, const Frame& f, const Settings& settings, 
     const float after_lead = remaining_frames - bits(0x40400000u);
     const float alignment_frames = detail::select(after_lead - bits(0x40000000u), after_lead, bits(0x40000000u));
     if (!s.grind_air_adjust_activated_212 && (s.reached_apex_208 || alignment_frames < settings.frames_for_grind_air_assist_436)) {
-        // grind_air_adjust_started(): the selector never starts one without grind edges.
+        // 82D35D28: GrindAirAdjust+289 = +288 (started by Enter's grind lock); the caller owns the GrindAirAdjust.
+        call.grind_air_adjust_activated = true;
         s.grind_air_adjust_activated_212 = true;
     }
-    // Targeting-grind foot collision disable: grind owner (not run).
+    // 82D35D38: targeting a grind, activated and GrindAirAdjust+290 -> the foot collision disable (the caller).
     call.landing_normal = s.landing_normal_64;
     call.alignment_weight = bits(0x3F800000u) / alignment_frames;
     update_trajectory_follow(s, f, settings, sel);

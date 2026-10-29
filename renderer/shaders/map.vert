@@ -47,10 +47,15 @@ void main() {
     world_position = in_position;      // map geometry is authored in world space
     world_normal = in_normal;
     world_tangent = in_tangent;
-    // Input bridge until original native vertex fetches are patched. Match the
-    // native VS's cross(T,B) publication before interpolation, not derivatives
-    // constructed from a fragment after rasterization.
-    native_t=in_tangent.xyz;native_b=cross(in_normal,native_t)*in_tangent.w;native_n=cross(native_t,native_b);
+    // Input bridge until original native vertex fetches are patched. The native
+    // character VS (e.g. cacstamp_shift_defaultVS o1..o3) publishes authored T, B
+    // and cross(T,B), which is the authored outward normal. Bundles without
+    // authored T/B (board V2/V3, character V1/V4) only carry a UV-derived int8 T
+    // whose w is the UV handedness, so cross(T, cross(N,T)*w) = w*N: every
+    // mirrored-UV face would be lit inside out (the deck's whole top and bottom
+    // are w = -1). Publish the bundle's authored normal for N instead; T/B stay
+    // the explicit HOST reconstruction (normal-map xy orientation unverified).
+    native_t=in_tangent.xyz;native_b=cross(in_normal,native_t)*in_tangent.w;native_n=in_normal;
     if((materials[3u*in_material+1u].w&32u)!=0u){
         native_t=in_normal;native_b=vec3(in_decal_uv,in_binormal_z);native_n=cross(native_t,native_b);
         world_normal=native_n;world_tangent=vec4(native_t,1);

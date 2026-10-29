@@ -1,0 +1,41 @@
+== a_dslide_out_330
+0 spawn 411.5 97.05 -648
+0 hold A 90
+140 hold A 70
+216 right 0 -1 30
+246 flick Kickflip
+254 hold B 25
+330 flick Ollie
+520 end
+== a_dslide_out_345
+0 spawn 411.5 97.05 -648
+0 hold A 90
+140 hold A 70
+216 right 0 -1 30
+246 flick Kickflip
+254 hold B 25
+345 flick Ollie
+520 end
+== b_switch_dismount
+0 hold A 90
+120 right 0 -1 30
+150 flick Ollie
+160 left 1 0 16
+330 hold Y 6
+460 end
+== b_fakie_dismount
+0 hold A 90
+120 right 0 -1 30
+150 flick Ollie
+160 left 1 0 16
+236 hold Y 6
+400 end
+== b_switch_remount
+0 hold A 90
+120 right 0 -1 30
+150 flick Ollie
+160 left 1 0 16
+330 hold Y 6
+450 left 0 1 60
+530 hold Y 6
+680 end

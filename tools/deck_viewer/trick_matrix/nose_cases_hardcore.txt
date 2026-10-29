@@ -1,0 +1,34 @@
+== k_265.6_90_m-0.7_10
+0 spawn 265.6 64.2 -172
+0 hold A 40
+65 right 0 -1 25
+90 flick Ollie
+98 left -0.7 0 10
+260 end
+== k_265.6_90_m-0.7_14
+0 spawn 265.6 64.2 -172
+0 hold A 40
+65 right 0 -1 25
+90 flick Ollie
+98 left -0.7 0 14
+260 end
+== k_265.6_110_m-0.7_10
+0 spawn 265.6 64.2 -172
+0 hold A 40
+85 right 0 -1 25
+110 flick Ollie
+118 left -0.7 0 10
+280 end
+== k_265.6_110_m-0.7_14
+0 spawn 265.6 64.2 -172
+0 hold A 40
+85 right 0 -1 25
+110 flick Ollie
+118 left -0.7 0 14
+280 end
+== n_181_102
+0 spawn 275 64.1 -181
+0 hold A 40
+77 right 0 -1 25
+102 flick Ollie
+272 end

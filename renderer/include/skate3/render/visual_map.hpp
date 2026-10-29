@@ -40,7 +40,7 @@ inline constexpr std::uint32_t two_sided = 1u << 2;     // retail render flag 4 
 inline constexpr std::uint32_t dynamic_lit = 1u << 3;   // HOST: skater/board sun + ambient + normal map path (map.frag)
 inline constexpr std::uint32_t hair_passes = 1u << 4;   // strand alpha blend, never a fixed alpha cutoff
 inline constexpr std::uint32_t native_world = 1u << 6; // original world PS input bank
-inline constexpr std::uint32_t native_frame = 1u << 5; // full-float authored T/B packed in S3SKTR05 vertex
+inline constexpr std::uint32_t native_frame = 1u << 5; // full-float authored T/B packed in S3SKTR05/06 vertex
 } // namespace visual_material_flags
 
 struct VisualMapData {

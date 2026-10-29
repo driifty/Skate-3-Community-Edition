@@ -26,9 +26,11 @@ struct SkaterMaterial {
 struct SkaterModel {
     // S3SKTR05 keeps the 56-byte wire vertex: normal stores authored T,
     // decal_uv stores B.xy, final four bytes store full-float B.z (not SNORM).
-    // N is cross(T,B) as in the original VS. Legacy map/board layouts unchanged.
-    // S3SKTR06 additionally restores the original RX2 joint palette and inverse
-    // bind matrices, including the separately animated finger bones.
+    // N is cross(T,B) as in the original VS. S3SKTR06 additionally restores the
+    // original RX2 joint palette and inverse bind matrices, including the
+    // separately animated finger bones. S3SKTR07 is the S3SKTR03 rigid board with
+    // this same frame layout (tools/board_native_frames.py). Legacy map/board
+    // layouts unchanged.
     bool native_frames = false;
     struct BoardRig {
         std::array<std::array<float, 16>, 7> bind;
@@ -62,8 +64,8 @@ SkaterModel load_skater_model(const std::filesystem::path&);
 struct MaterialMap { std::string material; std::uint32_t kind{}; SkateTexture texture; };
 std::vector<MaterialMap> load_material_maps(const std::filesystem::path&);
 // Appends matching maps to the model's textures, marks every material
-// dynamically lit. Legacy bundles receive UV-derived int8 tangents; V5 keeps
-// its original full-float tangent/binormal streams.
+// dynamically lit. Legacy bundles receive UV-derived int8 tangents; V5/V7 keep
+// their original full-float tangent/binormal streams.
 void attach_material_maps(SkaterModel&, const std::vector<MaterialMap>&);
 
 } // namespace skate3::assets

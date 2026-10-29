@@ -6,6 +6,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -77,6 +78,17 @@ struct DebugViewerOptions {
     bool overview = false;
     bool low_camera = false; // start in the existing Low follow camera
     std::string title = "skate3_viewer [DIAGNOSTIC - not game UI]";
+    // Window handed over by a previous viewer (DebugViewer::share_window) so a district reload keeps the same window open.
+    std::shared_ptr<void> reuse_window;
+    std::shared_ptr<void> reuse_renderer; // same render-thread device/swapchain across a loading handoff
+    struct Presentation { std::shared_ptr<void> window,renderer; };
+    // Loading presentation. While the pure-CPU load steps (map parse, collision mesh, visual data) run on a worker thread the constructing
+    // thread calls loading_tick repeatedly, so the host can keep drawing a loading screen with another viewer that owns the window;
+    // before_renderer runs once, just before this viewer creates its renderer (the host releases that other viewer there and returns its window).
+    std::function<void()> loading_tick;
+    std::function<Presentation()> before_renderer;
+    // One-triangle placeholder world instead of a map file: a viewer that only owns the window and renderer (used to show the loading screen).
+    bool placeholder_world = false;
     bool print_controls = true;
     // Automation (tests/CI): exit after N presented frames, capture the last one.
     std::optional<std::uint64_t> frames;
@@ -95,6 +107,10 @@ public:
     // bodies and this frame's debug geometry, presents, then clears draw().
     // Returns false once the window was closed (or the automation limit hit).
     bool frame();
+
+    // The window this viewer renders into; pass it as DebugViewerOptions::reuse_window to the next viewer before this one is destroyed.
+    std::shared_ptr<void> share_window() const;
+    std::shared_ptr<void> share_renderer() const;
 
     // Debug geometry for the NEXT frame() call (cleared after each frame).
     render::DebugDraw& draw();

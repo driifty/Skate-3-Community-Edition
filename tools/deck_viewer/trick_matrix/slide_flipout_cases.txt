@@ -1,0 +1,59 @@
+# Planter FS blunt flip-outs (90 / N90 tables). Run with --host-skeleton-collision --host-physics-air-board: with the
+# TU3 collision response on, the default ride line's toe brushes the first planter (tick ~337), the run drifts left
+# and misses this planter. Re-authoring the approach for the default is open (research/TRICK_PARITY.md).
+== b_90_Kickflip_610
+0 hold A 90
+473 right 0 -1 30
+503 flick Ollie
+513 left -1 0 11
+610 flick 90_Kickflip skater90.pat
+760 end
+== b_90_Kickflip_630
+0 hold A 90
+473 right 0 -1 30
+503 flick Ollie
+513 left -1 0 11
+630 flick 90_Kickflip skater90.pat
+760 end
+== b_90_Ollie_610
+0 hold A 90
+473 right 0 -1 30
+503 flick Ollie
+513 left -1 0 11
+610 flick 90_Ollie skater90.pat
+760 end
+== b_90_Ollie_630
+0 hold A 90
+473 right 0 -1 30
+503 flick Ollie
+513 left -1 0 11
+630 flick 90_Ollie skater90.pat
+760 end
+== b_N90_Kickflip_610
+0 hold A 90
+473 right 0 -1 30
+503 flick Ollie
+513 left -1 0 11
+610 flick N90_Kickflip skaterN90.pat
+760 end
+== b_N90_Kickflip_630
+0 hold A 90
+473 right 0 -1 30
+503 flick Ollie
+513 left -1 0 11
+630 flick N90_Kickflip skaterN90.pat
+760 end
+== b_Kickflip_610
+0 hold A 90
+473 right 0 -1 30
+503 flick Ollie
+513 left -1 0 11
+610 flick Kickflip skater.pat
+760 end
+== b_Kickflip_630
+0 hold A 90
+473 right 0 -1 30
+503 flick Ollie
+513 left -1 0 11
+630 flick Kickflip skater.pat
+760 end

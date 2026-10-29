@@ -806,6 +806,39 @@ void test_authored_character_frame() {
     require(std::memcmp(&loaded.vertices[0],&before,sizeof before)==0,"Version 5 reads authored T/B bits without SNORM interpretation");
     std::filesystem::remove(path);
 }
+void test_authored_board_frame() {
+    // S3SKTR07 = S3SKTR03 rigid board + the V5 authored T/B vertex layout.
+    assets::SkateVertex v{};v.material=1;v.position[1]=.03f;v.uv[0]=.5f;
+    v.normal[0]=1; // authored T
+    v.decal_uv[0]=0;v.decal_uv[1]=0; // authored B.xy
+    const float bz=std::bit_cast<float>(0xbf808001u); // B.z = -1.0000x, includes an 0x80 byte
+    std::memcpy(v.tangent_frame,&bz,sizeof bz);
+    const auto path=std::filesystem::temp_directory_path()/"skate3-authored-board-frame.s3skater";
+    { std::ofstream out(path,std::ios::binary);
+      const auto scalar=[&](const auto& value){out.write(reinterpret_cast<const char*>(&value),sizeof value);};
+      out.write("S3SKTR07",8);for(auto value:{3u,3u,1u,0u})scalar(value);for(int i=0;i<3;++i)scalar(v);
+      for(auto index:{0u,1u,2u})scalar(index);
+      scalar(std::uint16_t{17});out.write("Retail_SkateBoard",17);scalar(0u);scalar(0u);scalar(.5f);
+      for(int i=0;i<3;++i)scalar(std::uint8_t{6});
+      for(int bone=0;bone<7;++bone)for(int i=0;i<16;++i)scalar(i%5==0?1.f:0.f);
+      for(float s:{.9f,.25f,.1f,.01f})scalar(s);
+    }
+    auto loaded=assets::load_skater_model(path);
+    std::filesystem::remove(path);
+    require(loaded.native_frames&&loaded.materials[0].native_frame&&loaded.board_rig&&!loaded.skin,"Version 6 is a rigid rigged board with authored frames, not a skinned character");
+    require(loaded.rigid_bodies==std::vector<std::uint8_t>{6,6,6},"Version 6 keeps rigid ownership");
+    require(std::memcmp(&loaded.vertices[0],&v,sizeof v)==0,"Version 6 reads authored T/B bits without SNORM interpretation");
+    assets::attach_material_maps(loaded,{});
+    require(std::memcmp(&loaded.vertices[0],&v,sizeof v)==0,"Version 6 frames bypass UV/SNORM tangent reconstruction");
+    std::array<Mat4,7> poses;
+    for(auto& pose:poses)pose=Mat4{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
+    poses[6]=Mat4{0,1,0,0, -1,0,0,0, 0,0,1,0, 2,3,4,1}; // deck rotated 90 degrees about Z
+    const auto posed=skin_rigid_vertices(loaded,poses);
+    float posed_bz;std::memcpy(&posed_bz,posed[0].tangent_frame,sizeof posed_bz);
+    require(posed[0].normal[0]==0&&posed[0].normal[1]==1&&posed[0].normal[2]==0,"Rigid deck rotates authored T as a direction");
+    require(posed[0].decal_uv[0]==0&&posed[0].decal_uv[1]==0&&posed_bz==bz,"Rigid deck keeps full-float authored B");
+    require(posed[0].position[0]==2-.03f&&posed[0].position[1]==3&&posed[0].position[2]==4,"Rigid deck still poses positions");
+}
 void test_hair_pass_routing() {
     assets::SkaterModel model;
     model.materials.push_back({"Retail_OuterTorso",0,0,.5f});
@@ -926,6 +959,7 @@ int main() {
         test_character_secondary_uvs();
         test_host_hand_curl();
         test_authored_character_frame();
+        test_authored_board_frame();
         test_hair_pass_routing();
         test_board_pad_input();
         test_cascade_shadows();

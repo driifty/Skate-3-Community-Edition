@@ -4,6 +4,9 @@ Historical V2 milestone. The wrong wheel/rear-truck axes reported afterward
 are corrected by the V3 pose adapter in **BOARD_POSE_CONTROLS.md**, which also
 documents current controls, shadow, export command and validation. Keep the V2
 hashes below as historical evidence; they are not the current runtime bundle.
+2026-10-29: the inside-out deck/wheel lighting and the S3SKTR07 authored
+tangent/binormal bundle are covered in docs/rendering/CHARACTER_FRAMES.md
+("Board frames").
 
 2026-10-25. **RECOVERED assets; INFERRED diagnostic body binding.**
 This adds owned Xbox board geometry to the existing seven-body diagnostic.

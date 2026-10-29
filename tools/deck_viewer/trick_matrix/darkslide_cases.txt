@@ -1,0 +1,33 @@
+== d_246_0_Kickflip_B8
+0 spawn 411.5 97.05 -648
+0 hold A 90
+140 hold A 70
+216 right 0 -1 30
+246 flick Kickflip
+254 hold B 25
+520 end
+== d_250_0_Kickflip_B12
+0 spawn 411.5 97.05 -648
+0 hold A 90
+140 hold A 70
+220 right 0 -1 30
+250 flick Kickflip
+262 hold B 25
+520 end
+== d_243_n_Heelflip_B8
+0 spawn 411.5 97.05 -648
+0 hold A 90
+140 hold A 70
+150 left -0.35 0 70
+213 right 0 -1 30
+243 flick Heelflip
+251 hold B 25
+520 end
+== d_250_0_Heelflip_B12
+0 spawn 411.5 97.05 -648
+0 hold A 90
+140 hold A 70
+220 right 0 -1 30
+250 flick Heelflip
+262 hold B 25
+520 end

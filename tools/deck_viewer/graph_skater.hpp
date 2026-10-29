@@ -8,6 +8,7 @@
 // the preceding tick, either with the reference producer formula
 // (skate-game physics/animation_phase.rs) or as a labelled HOST stand-in.
 // The per-field decisions are tabulated in tools/deck_viewer/README.md.
+#include "skate3/anim/playback_tree.hpp"
 #include "skate3/deck_lab.hpp"
 #include "skate3/ollie_graph.hpp"
 #include "skate3/skater_profile.hpp"
@@ -45,7 +46,11 @@ namespace skate3::viewer::graph_skater {
 // reckoning 82D8E1C0 from its PlantReckoningCall (GraphSkater::set_plant_reckoning) ====
 // ==== offboard (offboard_owner.hpp): biped = BipedGround 500 / OffBoardPushing 502; the Biped
 // skeleton update's reckoning call (82D8E3E0 through 82BDE2CC, BipedReckoningCall) ====
-enum class PhysicalPhase { ground, takeoff, air, grind, wipeout, slide, revert, plant, biped };
+// ==== grind trick (grind_trick.hpp): grind_trick = PhysState 202 (PHYSICS_STATE_GRIND_TRICK); Update 82D336F8
+// runs GroundAnimation's reckoning (82D8E5C0 + 82D8C8F0, the heading retained) after turning the heading by the
+// motion trajectory's rotation (GraphSkater::set_grind_trick_reckoning), and none of the ground-state side
+// effects (no pumping, no spin-pair reset, a zero truck tilt as 82C040F0(0)) ====
+enum class PhysicalPhase { ground, takeoff, air, grind, wipeout, slide, revert, plant, biped, grind_trick };
 
 // ==== offboard ====
 // The off-board PhysOut of the completed physics tick (ProcessOutput reset 82DE40C0..4170: every
@@ -106,6 +111,7 @@ struct OffboardAttributes {
     std::array<float, 4> animation_end_com_2880{}, animation_translation_2864{};
     float animation_time_2896{}, animation_physics_blend_seconds_2904{}, cadence_end_percent_2900{-1.f};
     std::uint32_t packet_flags_10932{};
+    std::int32_t air_dismount_revert_frames_10800{}; // AnimOut 10800: the AirDismounting revert frame count (bit 28 of 10932)
     float physical_body_spin_2812{}; // PhysBodySpin of this tick (82BDB970)
 };
 // ==== end offboard ====
@@ -241,11 +247,13 @@ inline const char* physics_mode_key(std::size_t index) {
 struct TickOutput {
     std::array<research::PoseWords, 24> parts{}; // mapped physical parts, animation space (S3POSE03 layout)
     research::VectorWords com{};                 // part-weighted animation COM, animation space
+    std::array<std::uint32_t, 24> com_weights{}; // the record mass fractions `com` uses (SkeletonState 4656.., 82BEBF88)
     research::JumpAttributes jump;               // ProcessAnimAttributes jump subset of this tick
     std::vector<std::string> attribute_names;    // ordered AnimOutPhysIn attribute list (MG then tree)
     std::vector<std::string> gestures;           // flick recognitions this tick ("name stick strength")
     std::vector<std::string> intents;            // AG intents published this tick (name=value)
     std::string state, tree;                     // MotionGraph current state path and current tree
+    std::string action_state;                    // ActionGraph current state path (--action-trace)
     std::uint32_t physical_state{}, filtered_category{};
     // HOST ballistic deck time-to-land against the last grounded deck height,
     // when valid. Published to the graphs only without a PhysicalPublication
@@ -264,6 +272,10 @@ struct TickOutput {
     // Wants{Left,Right}AirGrab 0x10; extended_attributes.rs 2488 OneFootIntent
     // 0x02000000 (read by KnownAir's CalculateBodyFlipSpeed).
     std::uint32_t attribute_flags_2468{}, attribute_flags_2488{};
+    // Published ScoringTrick / grab / handplant names of this tick (motion.score_packet; encoded names, match with anim::encode_name),
+    // flag bit 24 = a ScoringTrick node ran. The trick display consumes these; no points are decided here.
+    std::optional<anim::AttributeName> score_trick, score_grab, score_handplant;
+    std::uint32_t score_flags{};
     // Grind attribute subset (scalar_attributes.rs / extended_attributes.rs,
     // kind-0 attributes): 2476 ExitGrind 0x20000000, GrabWorld 0x00400000,
     // Entering/In/LeavingCoffin 0x40000000; 2484 IsDark 0x00200000, GrindTrick
@@ -460,6 +472,9 @@ public:
     // ==== plants: the HandPlant Update's Reckoning::update_plant 82D8E1C0 call (plant up, heading) of the
     // completed physics tick, made by the next tick's reckoning in PhysicalPhase::plant ====
     void set_plant_reckoning(const std::array<float, 4>& up, const std::array<float, 4>& heading);
+    // ==== grind trick: the GrindTrick Update's heading turn (82D33884..38E4, Skeleton12048's rotation columns
+    // X / Y / Z) of the completed physics tick, made by the next tick's reckoning in PhysicalPhase::grind_trick ====
+    void set_grind_trick_reckoning(const std::array<std::array<float, 4>, 3>& trajectory_rotation);
     // ==== respawn ==== the actor's checkpoint stance: 82592B68 (the physical leading foot, fakie
     // inverted) for the history and its reply, and 82592C08 / 82B97350 (save 15200, consumed by the
     // teleport graph's ResetToGivenStance) for the selected checkpoint's stance.

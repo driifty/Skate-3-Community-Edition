@@ -22,6 +22,7 @@ struct CrossbarItem {
 };
 struct CrossbarCategory { std::string name, label, icon; };
 struct CrossbarTab { std::string category; std::vector<std::string> items; };
+struct CrossbarScreenTemplate { std::string name, movie; };
 struct CrossbarMode {
     std::string key, title; // key: Career, CareerPark, FreePlay, FreePlayPark, FreeSkateRestricted, ...
     std::uint32_t slots{};
@@ -32,15 +33,18 @@ struct CrossbarTables {
     std::vector<CrossbarCategory> categories;
     std::vector<CrossbarItem> items;
     std::vector<CrossbarMode> modes;
+    // Retail FrontEnd screen registry: 16-byte {flags, -1, template, movie} records.
+    std::vector<CrossbarScreenTemplate> screen_templates;
     // Apt key table (20-byte {action, name, key, released, kind} records found through
     // "AptStart"): the key codes the movies compare against (_global.AptUp == 0xe ...).
     std::map<std::string, std::uint32_t, std::less<>> apt_keys;
-    std::uint32_t items_address{}, categories_address{}, apt_keys_address{};
+    std::uint32_t items_address{}, categories_address{}, apt_keys_address{}, screen_templates_address{};
     // `image` is the executable mapped at `base` (for example the TU3 memory image at 0x82000000).
     static CrossbarTables extract(std::span<const std::uint8_t> image, std::uint32_t base);
     const CrossbarMode* mode(std::string_view key) const;
     const CrossbarItem* item(std::string_view name) const;
     const CrossbarCategory* category(std::string_view name) const;
+    const CrossbarScreenTemplate* screen_template(std::string_view name) const;
 };
 
 // ---------------------------------------------------------------- native coremenu
@@ -138,6 +142,7 @@ public:
     void play_native_sound(std::string sound) { sounds_.push_back(std::move(sound)); }
     bool is_open() const { return static_cast<bool>(screen_); }
     bool closing() const { return closing_; }
+    AptPlayer* player() const { return screen_.get(); }
     bool ready() const; // InitialiseMenu done and not closing: input is accepted
     const CrossbarItem* selected_item() const { return model_.current_item(); }
     // Native crossbar input: menu (left/right) and option (up/down) changes.

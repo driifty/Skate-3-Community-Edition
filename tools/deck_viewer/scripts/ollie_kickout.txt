@@ -1,0 +1,10 @@
+# Deck viewer scripted input (HOST automation, see script_input.hpp). Run after
+# --advance-ticks 60 (README "Off-board", air dismount).
+# Push, ollie, then Y near the apex: the stock graph's KickoutToAir dismount takes
+# KnownAir 201 -> BipedAir 501 (tick 185); the BipedAir launch lands (frame 30) and
+# the skater lands on foot, 501 -> 500 BipedGround (NB_LAND_SML_FWD_75_INTO_RUN_FWD).
+0    hold A 60        # push
+70   right 0 -1 25    # anticipation crouch
+95   flick Ollie
+112  hold Y 6         # Y near the apex: kick the board out
+300  end

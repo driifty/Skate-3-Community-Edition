@@ -1,0 +1,161 @@
+== g_225_0
+0 spawn 411.5 97.05 -648
+0 hold A 90
+140 hold A 70
+195 right 0 -1 30
+225 flick Ollie
+520 end
+== g_225_n
+0 spawn 411.5 97.05 -648
+0 hold A 90
+140 hold A 70
+150 left -0.35 0 70
+195 right 0 -1 30
+225 flick Ollie
+520 end
+== g_225_p
+0 spawn 411.5 97.05 -648
+0 hold A 90
+140 hold A 70
+150 left 0.35 0 70
+195 right 0 -1 30
+225 flick Ollie
+520 end
+== g_230_0
+0 spawn 411.5 97.05 -648
+0 hold A 90
+140 hold A 70
+200 right 0 -1 30
+230 flick Ollie
+520 end
+== g_230_n
+0 spawn 411.5 97.05 -648
+0 hold A 90
+140 hold A 70
+150 left -0.35 0 70
+200 right 0 -1 30
+230 flick Ollie
+520 end
+== g_230_p
+0 spawn 411.5 97.05 -648
+0 hold A 90
+140 hold A 70
+150 left 0.35 0 70
+200 right 0 -1 30
+230 flick Ollie
+520 end
+== g_235_0
+0 spawn 411.5 97.05 -648
+0 hold A 90
+140 hold A 70
+205 right 0 -1 30
+235 flick Ollie
+520 end
+== g_235_n
+0 spawn 411.5 97.05 -648
+0 hold A 90
+140 hold A 70
+150 left -0.35 0 70
+205 right 0 -1 30
+235 flick Ollie
+520 end
+== g_235_p
+0 spawn 411.5 97.05 -648
+0 hold A 90
+140 hold A 70
+150 left 0.35 0 70
+205 right 0 -1 30
+235 flick Ollie
+520 end
+== g_240_0
+0 spawn 411.5 97.05 -648
+0 hold A 90
+140 hold A 70
+210 right 0 -1 30
+240 flick Ollie
+520 end
+== g_240_n
+0 spawn 411.5 97.05 -648
+0 hold A 90
+140 hold A 70
+150 left -0.35 0 70
+210 right 0 -1 30
+240 flick Ollie
+520 end
+== g_240_p
+0 spawn 411.5 97.05 -648
+0 hold A 90
+140 hold A 70
+150 left 0.35 0 70
+210 right 0 -1 30
+240 flick Ollie
+520 end
+== g_245_0
+0 spawn 411.5 97.05 -648
+0 hold A 90
+140 hold A 70
+215 right 0 -1 30
+245 flick Ollie
+520 end
+== g_245_n
+0 spawn 411.5 97.05 -648
+0 hold A 90
+140 hold A 70
+150 left -0.35 0 70
+215 right 0 -1 30
+245 flick Ollie
+520 end
+== g_245_p
+0 spawn 411.5 97.05 -648
+0 hold A 90
+140 hold A 70
+150 left 0.35 0 70
+215 right 0 -1 30
+245 flick Ollie
+520 end
+== g_250_0
+0 spawn 411.5 97.05 -648
+0 hold A 90
+140 hold A 70
+220 right 0 -1 30
+250 flick Ollie
+520 end
+== g_250_n
+0 spawn 411.5 97.05 -648
+0 hold A 90
+140 hold A 70
+150 left -0.35 0 70
+220 right 0 -1 30
+250 flick Ollie
+520 end
+== g_250_p
+0 spawn 411.5 97.05 -648
+0 hold A 90
+140 hold A 70
+150 left 0.35 0 70
+220 right 0 -1 30
+250 flick Ollie
+520 end
+== g_255_0
+0 spawn 411.5 97.05 -648
+0 hold A 90
+140 hold A 70
+225 right 0 -1 30
+255 flick Ollie
+520 end
+== g_255_n
+0 spawn 411.5 97.05 -648
+0 hold A 90
+140 hold A 70
+150 left -0.35 0 70
+225 right 0 -1 30
+255 flick Ollie
+520 end
+== g_255_p
+0 spawn 411.5 97.05 -648
+0 hold A 90
+140 hold A 70
+150 left 0.35 0 70
+225 right 0 -1 30
+255 flick Ollie
+520 end
