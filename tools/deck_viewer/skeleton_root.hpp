@@ -175,10 +175,15 @@ struct SkeletonRootFrames {
     }
     // prepare_known_air 82BDE634..6DC: the board target is animation_to_world x board part.
     Frame known_air_board_target(const Frame& mapped_board) const { return compose_affine(animation_to_world, mapped_board); }
-    // finish_known_air 82BDE748..7A4: the applied board becomes the next prediction.
+    // finish_known_air 82BDE748..7A4 stores the applied board in Skeleton16112 (+ flag 16416). Only this tick's post-physics
+    // error (82BD80D8, deck minus prediction at 82BD8194) reads it: the next tick's PreState 82DB6050 (82DB60A4..60C0, after the
+    // selection, before the state update) overwrites 16112 with the state's +24 board frame, 82D2D860 = deck position + deck
+    // velocity x Processed2604, before UpdateRootTransforms 82BE0318 consumes the flag. RECOVERED. That is update()'s own
+    // prediction, so no supplied value carries over (host_carry_prediction: the previous behaviour, --host-prestate).
+    bool host_carry_prediction = false;
     void finish_known_air(const Frame& effective_board) {
         predicted_board_position = effective_board[3];
-        supplied_prediction = effective_board[3];
+        if (host_carry_prediction) supplied_prediction = effective_board[3];
     }
 };
 

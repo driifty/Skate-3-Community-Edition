@@ -248,7 +248,7 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
         // --host-skeleton-collision: no Processed2472 bit 17 / Processed736 publication (ProcessData 82BD8E54..8E88), so the
         // collision response 82D944E8 never answers (the previous behaviour); --host-physics-air-board: PhysicsAir runs only its
         // trajectory part (no UpdateSkateboard 82D34AB0, no 82BDE600 placement on the COM trajectory; the previous behaviour).
-        bool host_skeleton_collision=false,host_physics_air_board=false,collision_response_trace=false,host_manual_noise_time=false,host_danger_latch=false;
+        bool host_skeleton_collision=false,host_physics_air_board=false,collision_response_trace=false,host_manual_noise_time=false,host_danger_latch=false,host_any_contact=false,host_prestate=false,host_mount_heading=false;
         // --host-offset-owners: none of the other ProcessData board offset owners (the previous HOST); singly --host-offboard-adjust
         // (82BD8F10), --host-landing-on-board-adjust (82BDCC28), --host-landing-adjust (82BD9028). --board-offset-trace: per-tick trace.
         bool host_offboard_adjust=false,host_landing_on_board_adjust=false,host_landing_adjust=false,board_offset_trace=false;
@@ -325,6 +325,9 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
             if(arg=="--grind-trick-trace"){grind_trick_trace=true;continue;} // ==== grind trick ==== per-update 202 trace
             if(arg=="--host-mirror-2476"){host_mirror_2476=true;continue;} // diagnostic: no Processed2476 bit 2 (82DB452C, the mirrored stance) in the flag word
             if(arg=="--host-danger-latch"){host_danger_latch=true;continue;} // diagnostic: no Processed2472 bit 14 (82DB40CC, the preceding tick's DangerZone)
+            if(arg=="--host-any-contact"){host_any_contact=true;continue;} // diagnostic: no Processed2468 bit 14 (Collision 3477, 82DB4C74; the previous behaviour)
+            if(arg=="--host-prestate"){host_prestate=true;continue;} // diagnostic: finish_known_air's board carries into the next root update (no PreState 82DB6050)
+            if(arg=="--host-mount-heading"){host_mount_heading=true;continue;} // diagnostic: no PhysicsAir Enter heading re-initialisation (82D34560); the 501 exit root update before UpdateKnownAir
             if(arg=="--host-manual-noise-time"){host_manual_noise_time=true;continue;} // diagnostic: CalcManualEffect noise time = the reset Player+1344
             if(arg=="--collision-response-trace"){collision_response_trace=true;continue;} // per-call 82D944E8 inputs / outputs
             if(arg=="--grind-air-trace"){grind_air_trace=true;continue;} // per-tick GrindAirAdjust selection / offset trace
@@ -933,7 +936,7 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
         // body spins turn it). HOST: the KnownAir COM-controlled root 82BDE7B8 is
         // not ported; the viewer runs the animated PhysicsAir root path only.
         namespace rf=skate3::viewer::reference;
-        rf::SkeletonRootFrames roots;
+        rf::SkeletonRootFrames roots;roots.host_carry_prediction=host_prestate; // --host-prestate: no PreState 82DB6050 overwrite
         const auto frame_of=[](const PoseWords& w){rf::Frame m{};for(unsigned c=0;c<4;++c)for(unsigned k=0;k<3;++k)m[c][k]=f(w[4*c+k]);return m;};
         const auto words_of=[](const rf::Frame& m){PoseWords w{};for(unsigned c=0;c<4;++c)for(unsigned k=0;k<4;++k)w[4*c+k]=std::bit_cast<std::uint32_t>(m[c][k]);return w;};
         const auto update_roots=[&](const gs::TickOutput& out,bool ground){
@@ -2188,7 +2191,11 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
 #endif
             case PS::SlideGround:if(slide_revert&&out)slide_enter(*out);break;   // ==== slide/revert ==== Enter 82D3A700
             case PS::RevertGround:if(slide_revert&&out)revert_enter(*out);break; // ==== slide/revert ==== Enter 82D43488
-            case PS::PhysicsAir:lab.enter_air();if(out)physics_air.enter(air_frame(*out)); // Enter 82D34388
+            case PS::PhysicsAir:lab.enter_air();if(out){const auto enter_frame=air_frame(*out);physics_air.enter(enter_frame); // Enter 82D34388
+                // 82D34468..34488 / 82D34550..34560: an Enter on the COM trajectory from outside 100 / 103 / 201 (not after a grind or 701)
+                // sets Skeleton16417, the heading (re-)initialisation the first Update's UpdateKnownAir 82BDE7B8 consumes. RECOVERED.
+                const auto previous=enter_frame.previous_physics_state_2504;
+                if(!host_mount_heading&&enter_frame.previous_physics_category_2516!=400&&previous!=701&&previous!=100&&previous!=103&&previous!=201)roots.initialize_heading=true;}
 #if defined(SKATE3_HAS_SKATER_DRIVES)
                 // ==== offboard ==== 82D34398..343C0 (TU3 listing): SkeletonController+18 = 1, Request(7) (82D911A8 -> 82D913C0 mode 6,
                 // 82BE3700), then Request(6) (mode 5, SetUpNormalCollision 82BE70D8 + partial ragdoll off). After an air mount
@@ -2397,7 +2404,11 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
             time_without_wheels_7692=wheel_count>0?0.f:time_without_wheels_7692+dt;
             flags_2468=0x2000u|(flags_2468&8u)|(out.jump.jump?0x0040'0000u:0u)|(out.jump.prepare_jump?0x0020'0000u:0u)
                       |out.attribute_flags_2468 // FrontFlip / BackFlip / Grabbing / WantsAirGrab
-                      |(out.board_flipped?0x0010'0000u:0u)|(deck_contact?0x0001'0000u:0u)|(truck_contact?0x0002'0000u:0u); // Collision 3475 / 3472
+                      |(out.board_flipped?0x0010'0000u:0u)|(deck_contact?0x0001'0000u:0u)|(truck_contact?0x0002'0000u:0u) // Collision 3475 / 3472
+                      // Collision 3477 -> bit 14 (ProcessInput 82DB4C74..4C80): any board part in contact, FillPhysOut 82C03438..3468 =
+                      // wheel count > 0 || 3472 || 3475. PhysicsAir Update reads it (82D348F8..3490C: off the COM trajectory once the
+                      // board touches, so a mount hand-back keeps the deck's velocity) and Enter after a grind / 701. RECOVERED.
+                      |(!host_any_contact&&(wheel_count>0||truck_contact||deck_contact)?0x4000u:0u); // --host-any-contact: never set (the previous behaviour)
             flags_2472=out.attribute_flags_2472;           // DangerZone / LateTrick / NoDangerZone / ChristAir
             // 82DB40B8..40D4 (right after the reset 82BF9EF0): Processed2472 bit 14 <- Player1296 bit 27, the DangerZone bit
             // (2472 bit 15) that PostInput's latches 82DB5CF8 copied on the preceding tick. Its one reader is KnownAir's landing
@@ -2892,7 +2903,10 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
                 // 82BE0318; the heading re-initialised by the Biped 82BDE0FC / PhysicsAir Enter 82D34560). The Biped tick
                 // ran none before selection, and the Biped never refreshes animation_to_board or the board prediction:
                 // without it the hook target below comes from the last on-board tick (the board snaps to that heading). ====
-                if(offboard&&is_offboard(left)&&(state==PS::PhysicsGround||state==PS::PhysicsAir))update_roots(out,state==PS::PhysicsGround);
+                // An Enter on the COM trajectory (501 -> 200, the air-mount hand-back) runs only UpdateKnownAir 82BDE600 this tick
+                // (82D349A4..34A40), which takes the heading from the Biped root (82BDE7C4..8F0): no 82BE0318 update first.
+                if(offboard&&is_offboard(left)&&(state==PS::PhysicsGround||state==PS::PhysicsAir)
+                   &&(host_mount_heading||state!=PS::PhysicsAir||!physics_air.use_centre_of_mass_velocity()))update_roots(out,state==PS::PhysicsGround);
                 // The root update belongs to the SELECTED state (player vtable 82328688: slot 9 82DB5FA8 selects, slots 11 / 12
                 // then run its Update +8 / +12): the ground skeleton update 82BDF530 (PhysicsGround +12 82D37F38, Slide / Revert)
                 // sets the heading re-derivation (82BDF550) before 82BE0318, the animated update 82BDDA10 (GroundAnimation +8

@@ -1846,11 +1846,16 @@ BR_*_AIR_INTO_MOUNT_BSGRAB clip; `c_cannonball_too_late` wipes out through IntoB
 offboard` transition, as in TU3 (82DE60AC: 501 -> category 6 once OffBoard 320 = time remaining <= dt, 82D30354).
 They roll away at about 4.9 m/s from a 7 m/s jump (4.6 with the HOST flags).
 
-NOT FOUND: the cannonball's speed gain. Where TU3 adds the speed is unknown: retrieval, hold, the hand-back
-(StopController's LetGo), PhysicsAir Enter / Update / UpdateSkateboard, the COM-trajectory placement
-(82BDE600 -> 82C04270) and PhysicsGround Enter (82D37538: only the 503 force) all match the port. Unchecked
-candidates are the first push after the mount (ComputeFirstPushStrength / MapButtonPressToChangeVel with X pressed
-in the air just before Y: the user's input display shows X then Y in every attempt) and the stick-gesture boost.
+The cannonball's speed gain (found 2026-10-31 from TU3 recomp traces, HANDOFF item 45): it IS the COM-trajectory
+placement. The first PhysicsAir tick after the 501 hand-back is on the COM trajectory and 82C04270 gives every board body
+the one-step velocity to the board target (root x board part, the root at the COM trajectory), ~47 m/s in the user's
+backwards attempt. What the port lacked to keep it: Processed2468 bit 14 (Collision3477, any board contact; ProcessInput
+82DB4C74..4C80), which takes PhysicsAir off the COM trajectory from its second tick (82D348F8..3490C;
+`--host-any-contact`); PreState 82DB6050, which roots the skater at deck + velocity x dt every tick, so the carried rider
+keeps up and the released board does not run into its legs (`--host-prestate`); and PhysicsAir Enter's heading
+re-initialisation 82D34560 consumed by UpdateKnownAir 82BDE7B8 on the hand-back tick (`--host-mount-heading`). The
+backwards variant also needs the spawn immunity of an off-board Go To Marker return (TeleportPlayerNow's wipeout cooldown
+0.4 s, frozen off board; research/SESSION_MARKER.md), else the bad-landing check 82D90D08 wipes it out (in TU3 too).
 Verified: build-vulkan-debug Release builds clean (/W4 /WX). All 37 scripts run `--hidden`, exit 0 with 0 graph
 diagnostics. Thirty-four are identical to the previous logs. Three change, and all still end riding:
 `offboard_air_mount` (KnownAir 240 -> 256 and one landing; it used to land at 243 and bounce 200 -> 100 at 262, the

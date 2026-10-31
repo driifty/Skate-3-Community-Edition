@@ -1661,3 +1661,75 @@ TRICK_PARITY's Nate pop row and this handoff's Nate pop items (32, 33, 35 test b
 HANDOFF items) stays uncommitted as it was. private/gesture-test-assets (junctions) is no longer needed: remove with cmd /c rmdir.
 More TEMPORARY code: playback.cpp SKATE3_PLAY_TRACE (PLAY lines + describe_transitions), SKATE3_SKIP_ANIM / SKIP_NTH; main.cpp
 HOOK_TARGET line and align / reckoning fields in --animated-board-trace.
+(45) 2026-10-31 SPEED GLITCH (CANNONBALL / AIR-MOUNT HAND-BACK) vs TU3 (Claude side session; user: "it works", "Commit it").
+COMMITTED on main: FIX A / C / D (main.cpp hunks staged as HEAD + those hunks, compile-checked against a clean HEAD export with
+build-marker's cl command), skeleton_root.hpp, the trace-mod watches, the README paragraph and this item. NOT COMMITTED: FIX B
+(the marker return), because it sits on the uncommitted session-marker feature (session_marker.hpp, research/SESSION_MARKER.md,
+main.cpp's marker block and --marker-test / --marker-preset); it stays in the working tree with that feature.
+User: the marker return matters only for the backwards-facing variant (it needs the spawn immunity); the real port bug is the
+wheels clipping through the world after the hand-back ("a snowboard almost") instead of rolling on.
+TU3 RECORDINGS (recomp + TU3Trace): tu3-20261031-122303 (removed from Mods/TU3Trace/recordings by the user after analysis) and
+tu3-20261031-131529 (copy in the side session's scratchpad speed/). F7 attempts land 15.9 / 25.7 / 43.5 m/s from a walk. The user's
+technique: Go To Marker (placed off board) -> 702 x1 -> 100 x2 -> 500 standing -> walk -> X jump (501) -> RB -> Y in the air ->
+retrieval 82D75D58 pulls the board in (6 ticks, up to 72 m/s) -> hold -> hand-back 501 -> 200. The first PhysicsAir tick is on the
+COM trajectory (Enter from 501) and TargetPositionWithVelocity 82C04270 gives the deck the one-step velocity to the COM-trajectory
+board target: that IS the glitch speed (47 m/s in the 43 m/s attempt) -> 200 x5 -> 100 riding at 43 m/s.
+TRACE MOD: new default-ini watches (tools/recomp_trace_mod/tu3_trace.cpp): wipeout requests (current state +12: reason bytes +20..,
+value 6 +80, cooldown +192, contact frames +196, count +200, mode +208), Processed+400 deck velocity, +592 / +608 COM position /
+velocity, +2736 landing angle, 2480 / 2484, PhysOut State +65 IsWipeout / +78 IsRunout. DLL md5 9718310e705b6fb13531878e157ee14e in
+Mods/TU3Trace and build-dist/Skate3Native-playtest/_internal/recomp-mod/TU3Trace (old inis moved to the scratchpad). Mods/TU3Trace
+replay.txt = the 43 m/s attempt from the marker press (122303 rows 2642..2965); the user's F8 run (131529 rows 4437..4761)
+reproduced it (47.04 m/s hand-back, 43.2 riding).
+FINDING 1 (spawn immunity, RECOVERED + measured): the bad-landing check 82D90D08 is the same in port and TU3 and fires in both
+without a marker (131529 row 7776, Y dismount: requests 5 + 6, value 22.568 = speed into ground, IsWipeout 1 -> 300; port 5 + 6,
+22.67). After an off-board marker return TU3 skips it: TeleportPlayerNow 82DB8998 sets the wipeout cooldown 0.4 s (82DB8DB4); only
+check_ground 82D8FA34 / check_air 82D9040C consume it, so it stays 0.3667 through 500 / 501 and the hand-back tick still has 0.35 s.
+FIX A (main.cpp, RECOVERED): Processed2468 bit 14 = Collision3477 (ProcessInput 82DB4C74..4C80; FillPhysOut 82C03438..3468 = wheel
+count > 0 || trucks 3472 || deck 3475) was never published. PhysicsAir Update 82D348F8..3490C leaves the COM trajectory once it is
+set (state timer > 0): without it every PhysicsAir tick after a mount re-aimed the board at the slow skater COM trajectory
+(likely the user's "wheels clip through" in the playtest build). --host-any-contact restores the old word.
+FIX B (main.cpp marker_step + research/SESSION_MARKER.md, RECOVERED by a research subagent, findings in the side session's
+scratchpad speed/marker_teleport_findings.md, key addresses re-checked): the session marker stores 82591E30 (off board / State59:
+effective skeleton root; on board: effective deck + 0.2 m re-headed along the velocity), the stance 82592B68 and isOnBoard; the
+return runs AdjustSpawnPosition 82598428 (ray from +0.75 m, 500 m down, hit + 0.15 m), SpawnFootForwardStance and Actor::Teleport
+825926F8 through the respawn reply route (respawn->reply / teleport_reply_pending -> 2468 bit 1 -> 702 -> 100 / 500). Scripted
+replays drive the marker from the script's LB / D-pad; --marker-preset X,Y,Z,YAW places an off-board mark (HOST test placement).
+VERIFIED: replay of the user's F8 run (TU3 rows 4438..4830, --spawn 308.462,73.087,-438.244 --spawn-yaw -167.46 --marker-preset
+315.36,74.5,-410.27,-164.02): 702 at k 13 (TU3 14), 100 x2, 500 at 16 (17), jump 501 at 244 (244), hand-back 200 at 291 (291);
+retrieval / hold within ~0.2-0.6 m and a few degrees of TU3; hand-back 59.0 m/s (TU3 47.0).
+THE HAND-BACK (port vs TU3 after it; diagnosed with a TEMPORARY contact trace, since removed): the released board (LetGo
+82D75440 at SetPhysicsState(200) 82DB85EC -> StopController 82D75EA0: group 7, SkateboardFriction; TU3 does the same and only
+PhysicsGround Enter 82D37560 restores SetStandard) hit its own standing rider's legs (skater group 5, 192 kg summed animated
+mass; native table row 7 0x279f1 lets 7 and 5 collide), lost ~45 m/s and flipped; TU3's rider is carried with the board
+(Processed592 / 608, the physical COM publication: 0.53 m with the deck's 0.76 m on k 292, then -43 m/s; the deck loses ~1.4 m/s
+per tick). Research subagent findings (side session scratchpad speed/handback_findings.md; IDA copy in scratchpad hb/):
+FIX C (skeleton_root.hpp finish_known_air, RECOVERED): TU3 runs PreState 82DB6050 every tick after the selection and before the
+state update (world update 8275EB10 stage order); it writes the current state's +24 board frame (82D2D860, or 82D34DA8 = the
+same for 103 / 104 / 105 / 200 / 201 / 202 / 701 / 702) = deck position + deck velocity x Processed2604 into Skeleton16112 and
+sets +16416 (82DB60A4..60C0), so UpdateRootTransforms 82BE0318 always roots the skater at the deck's predicted position.
+finish_known_air's stored board (82BDE790..7A4) only feeds that tick's post-physics error (82BD80D8 / 82BD8194). The port
+carried it into the next tick's root update: on the tick after a COM-trajectory tick (the hand-back, also every KnownAir exit)
+the skater's drive targets sat ~1 m behind a 58 m/s board. --host-prestate restores the carry.
+FIX D (main.cpp PhysicsAir Enter + the 501 exit root update, RECOVERED): PhysicsAir Enter sets Skeleton16417 (heading
+re-initialisation) at 82D34560 only on its general branch (previous state not 100 / 103 / 201, not after a grind / 701:
+82D34468..34488, r30); the first Update then runs only UpdateKnownAir 82BDE600, whose 82BDE7B8 takes the heading from the
+Biped root x inverse reckoning (82BDE7C4..8F0). The port ran update_roots (82BE0318, animation-board heading) first when
+leaving 501 and never set the flag at Enter. --host-mount-heading restores the old order.
+RESULT (replay of the user's F8 run, TU3 131529 rows 4438..4830, --spawn 308.462,73.087,-438.244 --spawn-yaw -167.46
+--marker-preset 315.36,74.5,-410.27,-164.02; scratchpad speed/f8z-*): states 100x13 702 100x2 500x228 501x47 200x5 100 = TU3's
+(702 one tick early); hand-back speed k 292 47.0 m/s (TU3 45.6), k 296 46.0 (43.2), k 304 43.3 (41.6), k 330 41.6 (41.0), yaw
+50 / 23 / -20 / -4 deg (TU3 47 / 25 / -11 / -2). The port's path is ~1.5-2 m to the side from the walk / hold (hold z ~0.6 m
+off), so it rides past the obstacle TU3 hits at k 347. Remaining small differences: that walk / hold offset, the board's resting
+spot after the off-board return (TU3's knock onto its edge at 500 entry is untraced), and the 82D91660 UpdateAirCollision
+re-requests (both group 5, minor).
+TEMPORARY hooks (SKATE3_COOLDOWN_AT, SKATE3_CONTACT_TRACE, SKATE3_STANDARD_AT_MOUNT) are removed; the replay trace is
+byte-identical before / after the removal.
+REGRESSION (build-marker, all four fixes, frozen copy scratchpad speed/viewer_reg2.exe; 37 scripts --advance-ticks 60 --hidden;
+reg2_host = --host-any-contact --host-prestate --host-mount-heading, reg2_new = default; comparators speed/cmp37.py and
+speed/outcomes37.py): all 74 runs exit 0 with 0 graph diagnostics. The host flags reproduce the pre-change logs byte for byte
+(37 / 37 vs the first FIX A run's baseline). Default vs host: 11 logs identical up to SCRIPT_DONE, 26 differ numerically after
+their first COM-trajectory / KnownAir tick (PreState); OUTCOMES (state transitions, sequences, landings, wipeouts, grinds,
+SCRIPT_DONE phase) identical in 34 of 37: surface_water's water-wipeout teleport ends at 275 (was 272), trick_tour one transition
+1 tick earlier (702 -> 701), and wallride no longer bails at 688 (item 44's side effect): its 673 re-take-off is now 200 -> 201 ->
+lands 694 and the script ends riding (RidingIdle.Bumped). Not packaged by this session (another session repackaged the playtest
+exe at 15:48, after these changes were in the tree; the user reported "it works").
