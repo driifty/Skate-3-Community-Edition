@@ -227,6 +227,20 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
         std::optional<std::filesystem::path> anim_db;
         bool action_trace=false; // --action-trace: print the ActionGraph state path when it changes
         unsigned pos_trace=0; // --pos-trace N: print the deck position, velocity and forward every N ticks
+        // --pad-record BASE: every physics tick of live play, as BASE-<map>-<time>.script.txt (the raw pad per tick, replayable with
+        // --script-input) and BASE-<map>-<time>.trace.tsv (pad, states, trick, deck position / velocity / angles per tick).
+        // Ticks count up across resets and respawns (lab.ticks() restarts at both); each restart is a comment in the script.
+        struct PadRecorder {
+            std::ofstream script, trace;
+            std::uint64_t count=0, lab_last=0;
+            ~PadRecorder(){ if(script.is_open()) script<<count<<" end\n"; }
+        };
+        std::optional<std::filesystem::path> pad_record;PadRecorder pad_recorder;
+        // --f8-replay FILE: F8 plays a pad script (the --script-input format, e.g. a --pad-record script or the recomp
+        // TU3Trace replay.txt) from the current tick, one script tick per simulated tick, in place of the controller;
+        // F8 again restarts it, T / Back cancels it. --f8-test-at FRAME presses F8 at that presented frame and quits
+        // 120 ticks after the replay ends (hidden automated runs).
+        std::optional<std::filesystem::path> f8_replay;std::optional<std::uint64_t> f8_test_at;
         bool graph_enabled=true, anim_trace=false, skater_on_deck=false, host_steering=false, host_air_owner=false, host_skinning=false, host_hands=false, hands_trace=false, host_helpers=false;
         bool host_foot_ik=false,foot_ik_trace=false; // --host-foot-ik: mapped parts straight to the drives, no post-physics IK
         bool host_wipeout=false,wipeout_trace=false; // ==== wipeout ==== --host-wipeout: the old HOST stand-ins (requests only logged / never made)
@@ -245,7 +259,9 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
         bool host_wallride=false,wallride_trace=false; // ==== wallride ==== --host-wallride: empty wall record, HOST wheel / toolkit normals
         bool host_board_contacts=false; // --host-board-contacts: Collision 3296..3299 / 3472 / 3475 from the lab narrowphase list (HOST)
         bool host_slide_revert=false; // ==== slide/revert ==== --host-slide-revert: no SlideGround 101 / RevertGround 102 owner (Processed2732 / 2744 = 0)
+        bool animated_board_trace=false; // --animated-board-trace: per tick, the selector's animated-board input (Skeleton12656 Z.y, mode 16420)
         std::optional<Vec3> spawn_override; // ==== plants ==== --spawn X,Y,Z (HOST test placement)
+        std::optional<float> spawn_yaw; // --spawn-yaw DEG: the spawn deck's heading, atan2(forward.x, forward.z) as the trace yaw_deg (HOST test placement; default +Z)
         bool host_plants=false,plants_trace=false; // ==== plants ==== --host-plants: no plant owner (602 / 601 / 600 reported and kept, plant bits 0)
         bool host_offboard=false,offboard_trace=false; // ==== offboard ==== --host-offboard: no off-board owner (500s unsupported, the old HOST observations)
         unsigned offboard_trace_after=0u; // ==== offboard ==== --offboard-trace: ticks the POSSESSION line keeps printing after the controller stops
@@ -322,6 +338,7 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
             if(arg=="--host-board-contacts"){host_board_contacts=true;continue;} // diagnostic: the old lab-contact stand-in for the Collision flags
             if(arg=="--wallride-trace"){wallride_trace=true;continue;} // ==== wallride ==== per-tick wall probe / response trace
             if(arg=="--host-slide-revert"){host_slide_revert=true;continue;} // ==== slide/revert ==== diagnostic: the old HOST neutral 2732 / 2744
+            if(arg=="--spawn-yaw"&&i+1<argc){spawn_yaw=std::stof(argv[++i]);continue;}
             if(arg=="--spawn"&&i+1<argc){std::string t=argv[++i];std::replace(t.begin(),t.end(),',',' ');std::istringstream in(t);Vec3 v{};if(!(in>>v.x>>v.y>>v.z))throw std::runtime_error("--spawn expects X,Y,Z");spawn_override=v;continue;} // ==== plants ==== HOST test placement (the deck drops 1 m above it)
             if(arg=="--plants-trace"){plants_trace=true;continue;} // ==== plants ==== per-tick footplant / handplant trace
             if(arg=="--host-plants"){host_plants=true;continue;} // ==== plants ==== diagnostic: no plant owner (the old HOST behaviour)
@@ -360,6 +377,10 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
             else if(arg=="--script-input") script_path=argv[++i];
             else if(arg=="--script-ticks") script_ticks=std::stoull(argv[++i]);
             else if(arg=="--record") record_dir=argv[++i];
+            else if(arg=="--pad-record") pad_record=argv[++i];
+            else if(arg=="--f8-replay") f8_replay=argv[++i];
+            else if(arg=="--f8-test-at") f8_test_at=std::stoull(argv[++i]);
+            else if(arg=="--animated-board-trace") animated_board_trace=true;
             else if(arg=="--camera-profile") camera_profile_path=argv[++i];
             else if(arg=="--mission-inspect") mission_inspect=argv[++i];
             else if(arg=="--mission-bundle") mission_bundle=argv[++i];
@@ -949,7 +970,14 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
             board_animation.capture_physics_error(roots.animated_board_target(frame_of(drive_part_0)),deck); // Skeleton12624
         };
         const auto hook_from_animation=[&](const gs::TickOutput& out,bool fast){
-            const auto target=blend_board(roots.animated_board_target(frame_of(drive_part_0)),fast); // 82BDDA38: Skeleton12624
+            const auto raw_target=roots.animated_board_target(frame_of(drive_part_0));
+            const auto target=blend_board(raw_target,fast); // 82BDDA38: Skeleton12624
+            if(animated_board_trace){const auto& bd=lab.body();const auto yaw=[](float x,float z){return std::atan2(x,z)*57.29578f;}; // the hook target vs deck / reckoning / root heading
+                std::cout<<"HOOK_TARGET tick "<<lab.ticks()<<" fast "<<fast<<" raw Z "<<raw_target[2][0]<<','<<raw_target[2][1]<<','<<raw_target[2][2]
+                         <<" yaw "<<yaw(raw_target[2][0],raw_target[2][2])<<" blended yaw "<<yaw(target[2][0],target[2][2])<<" pitchY "<<target[2][1]
+                         <<" deck yaw "<<yaw(f(bd[24]),f(bd[26]))<<" reckoning yaw "<<yaw(out.reckoning_system[2][0],out.reckoning_system[2][2])
+                         <<" align yaw "<<yaw(roots.heading_alignment[2][0],roots.heading_alignment[2][2])<<" error w "<<board_animation.rotation_error[3]
+                         <<" blending "<<board_animation.blending<<'\n';}
             ik_physical_board=target; // skeleton_air.rs update_animated: Skeleton12496 = apply_board(target)
             AnimationPoseFrame world_pose;
             for(unsigned c=0;c<4;++c)for(unsigned k=0;k<4;++k)world_pose.board[c][k]=std::bit_cast<std::uint32_t>(target[c][k]);
@@ -1174,6 +1202,12 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
 #endif
             reset_since_snapshot=true;
         };
+        if(spawn_yaw){ // --spawn-yaw: turn the spawn deck about +Y before the respawn history takes it as the start spot
+            const float a=*spawn_yaw*0.017453292519943295f,s=std::sin(a),c=std::cos(a);
+            rsp::Matrix deck=rf::kIdentity;deck[0]={c,0.f,-s,0.f};deck[2]={s,0.f,c,0.f};deck[3]={spawn.x,spawn.y+1.f,spawn.z,0.f}; // Ri, Up, At, translation
+            drop_at(deck);
+            std::cout<<"SPAWN_YAW "<<*spawn_yaw<<" deg at "<<spawn.x<<','<<spawn.y+1.f<<','<<spawn.z<<'\n';
+        }
 #if defined(SKATE3_HAS_SKATER_DRIVES)
         if(wipeout&&lab.skater()&&graph&&!host_respawn){
             const auto& d=lab.body();
@@ -2605,9 +2639,11 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
             // keep the pre-update roots in case this tick's selection enters 500 ====
             offboard_restore_roots=false;
             grind_trick_root_11920=roots.animation_to_world; // ==== grind trick ==== Skeleton11920 before this tick's root update (GrindTrick Update 82D33820)
+            const auto ground_skeleton_state=[](PS s){return s==PS::PhysicsGround||s==PS::SlideGround||s==PS::RevertGround;}; // ==== slide/revert: their update calls the same skeleton ground update ====
+            const rf::SkeletonRootFrames roots_before_update=roots;const bool roots_ground=ground_skeleton_state(state); // redone after the selection below
             if(offboard&&is_offboard(state)){}
             else{if(offboard){offboard_roots_before=roots;offboard_restore_roots=true;}
-                update_roots(out,state==PS::PhysicsGround||state==PS::SlideGround||state==PS::RevertGround);} // ==== slide/revert: their update calls the same skeleton ground update ====
+                update_roots(out,roots_ground);}
             // ==== end offboard ====
             ++frames_since_teleport;
             {
@@ -2757,6 +2793,12 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
             si.board_body={wheel_line_distance_856,time_without_wheels_7692};
             const float board_z_y=f(drive_part_0[9]); // drive frame 0 (Skeleton12656, after the board offset) Z.y
             si.skeleton={skeleton_mode_16420,board_z_y,selector_settings->animated_board_threshold};
+            if(animated_board_trace){const auto& bd=lab.body();
+                std::cout<<"ANIMATED_BOARD tick "<<lab.ticks()<<" Z.y "<<board_z_y<<" mode "<<skeleton_mode_16420<<" state "<<rf::state_value(state)
+                         <<" flipped "<<out.board_flipped
+                         <<" | animated Z "<<f(drive_part_0[8])<<','<<f(drive_part_0[9])<<','<<f(drive_part_0[10])<<" deck Z "<<f(bd[24])<<','<<f(bd[25])<<','<<f(bd[26])
+                         <<" | align yaw "<<std::atan2(roots.heading_alignment[2][0],roots.heading_alignment[2][2])*57.29578f
+                         <<" reckoning Z "<<out.reckoning_system[2][0]<<','<<out.reckoning_system[2][1]<<','<<out.reckoning_system[2][2]<<" | "<<out.tree<<'\n';}
             si.normal_off_ground=selector_settings->normal_off_ground;si.skitching_off_ground=selector_settings->skitching_off_ground;
             // ==== wipeout ==== the Processed values the wipeout owner reads this tick. The wipeout recovery's
             // State69 (82D3EAE0) selects Teleporting 702 through Processed2472 bit 18; once 702 has published
@@ -2851,6 +2893,16 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
                 // ran none before selection, and the Biped never refreshes animation_to_board or the board prediction:
                 // without it the hook target below comes from the last on-board tick (the board snaps to that heading). ====
                 if(offboard&&is_offboard(left)&&(state==PS::PhysicsGround||state==PS::PhysicsAir))update_roots(out,state==PS::PhysicsGround);
+                // The root update belongs to the SELECTED state (player vtable 82328688: slot 9 82DB5FA8 selects, slots 11 / 12
+                // then run its Update +8 / +12): the ground skeleton update 82BDF530 (PhysicsGround +12 82D37F38, Slide / Revert)
+                // sets the heading re-derivation (82BDF550) before 82BE0318, the animated update 82BDDA10 (GroundAnimation +8
+                // 82D33DB8, PhysicsAir +8 82D346C0) keeps it. So a take-off from the ground keeps the previous tick's heading (TU3
+                // trace: the ollie out of a tail-grab landing aims the board ~60 deg off the deck on its first 103 tick): redo this
+                // tick's update without the re-derivation (same deck, board, reckoning). OPEN: by the same code a landing re-derives
+                // on its own tick; doing that here bails the first line's tail-grab landing (pose error 1.32) that TU3 lands, so
+                // the landing tick keeps the old order until the KnownAir root / landing path is checked.
+                else if(!(offboard&&(is_offboard(left)||is_offboard(state)))&&roots_ground&&!ground_skeleton_state(state)){
+                    roots=roots_before_update;update_roots(out,false);}
             }
             // ==== offboard: a Biped tick runs no root update (undo this tick's ProcessInput update when 500 was
             // entered); PreState 82DB60EC consumes the grab manager's preceding validation / queries ====
@@ -3534,6 +3586,39 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
                 last_state=out.state;last_tree=out.tree;
             }
             if(action_trace&&out.action_state!=last_action_state){std::cout<<"ACTION tick "<<lab.ticks()<<" | "<<out.action_state<<'\n';last_action_state=out.action_state;}
+            if(pad_record){ // ==== pad recording ==== (--pad-record) the pad this tick's graph read, and what followed
+                auto& rec=pad_recorder;
+                if(!rec.script.is_open()){
+                    const auto tt=std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());std::tm tm{};localtime_s(&tm,&tt);
+                    char stamp[32];std::strftime(stamp,sizeof stamp,"%Y%m%d-%H%M%S",&tm);
+                    const std::string base=pad_record->string()+"-"+options.map.stem().string()+"-"+stamp;
+                    std::error_code ec;if(const auto dir=std::filesystem::path(base).parent_path();!dir.empty())std::filesystem::create_directories(dir,ec);
+                    rec.script.open(base+".script.txt");rec.trace.open(base+".trace.tsv");rec.lab_last=lab.ticks();
+                    static constexpr std::array<const char*,3> modes{"easy","normal","hardcore"};
+                    rec.script<<"# Skate 3 native pad recording ("<<stamp<<"), map "<<options.map.filename().string()<<", physics "<<(physics_mode<3?modes[physics_mode]:"?")
+                              <<". One line per tick with input; other ticks are neutral. Replay (from the same start):\n#   skate3_deck_viewer.exe PROFILE MAP --physical-skater --anim-assets ASSETS --physics-mode "
+                              <<(physics_mode<3?modes[physics_mode]:"easy");
+                    if(spawn_override)rec.script<<" --spawn "<<spawn_override->x<<','<<spawn_override->y<<','<<spawn_override->z;
+                    rec.script<<" --script-input <this file>\n";
+                    rec.trace<<"tick\tbuttons\tlt\trt\tlx\tly\trx\try\tphys\tphase\ttrick_active\tstate\ttree\taction\ttrick\tx\ty\tz\tvx\tvy\tvz\tspeed\tpitch_deg\troll_deg\tyaw_deg\n";
+                    std::cout<<"PAD_RECORD "<<base<<".script.txt / .trace.tsv\n";
+                }
+                if(lab.ticks()<rec.lab_last)rec.script<<"# tick "<<rec.count<<": the skater was reset / respawned: a replay differs from here\n";
+                rec.lab_last=lab.ticks();
+                const auto t=rec.count++;
+                const auto& slot=tick_pads[tick_device<tick_pads.size()?tick_device:0];
+                const gs::PadState s=slot?*slot:gs::PadState{};
+                if(s.buttons||s.left_trigger||s.right_trigger||s.left_x||s.left_y||s.right_x||s.right_y)
+                    rec.script<<t<<" pad "<<std::hex<<s.buttons<<std::dec<<' '<<int(s.left_trigger)<<' '<<int(s.right_trigger)<<' '<<s.left_x<<' '<<s.left_y<<' '<<s.right_x<<' '<<s.right_y<<'\n';
+                const auto& d=lab.body();
+                const auto deg=[](float r){return r*57.29578f;};
+                const float pitch=deg(std::asin(std::clamp(f(d[25]),-1.f,1.f))),roll=deg(std::asin(std::clamp(f(d[17]),-1.f,1.f))),yaw=deg(std::atan2(f(d[24]),f(d[26])));
+                const std::string trick=trick_feed.loaded()&&trick_feed.current()?std::string(trick_feed.current()->identifier):std::string();
+                rec.trace<<t<<'\t'<<std::hex<<s.buttons<<std::dec<<'\t'<<int(s.left_trigger)<<'\t'<<int(s.right_trigger)<<'\t'<<s.left_x<<'\t'<<s.left_y<<'\t'<<s.right_x<<'\t'<<s.right_y
+                         <<'\t'<<rf::state_value(state)<<'\t'<<phase_name(air)<<'\t'<<(out.doing_trick?1:0)<<'\t'<<out.state<<'\t'<<out.tree<<'\t'<<out.action_state<<'\t'<<trick
+                         <<'\t'<<f(d[4])<<'\t'<<f(d[5])<<'\t'<<f(d[6])<<'\t'<<f(d[8])<<'\t'<<f(d[9])<<'\t'<<f(d[10])<<'\t'<<std::hypot(f(d[8]),f(d[10]))
+                         <<'\t'<<pitch<<'\t'<<roll<<'\t'<<yaw<<'\n';
+            }
             if(pos_trace!=0u&&lab.ticks()%pos_trace==0u){const auto& d=lab.body();
                 std::cout<<"POS tick "<<lab.ticks()<<" | deck "<<f(d[4])<<','<<f(d[5])<<','<<f(d[6])<<" velocity "<<f(d[8])<<','<<f(d[9])<<','<<f(d[10])
                          <<" forward "<<f(d[24])<<','<<f(d[25])<<','<<f(d[26])<<" state "<<rf::state_value(state);
@@ -4296,6 +4381,7 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
         // HOST automation: scripted controller ticks before presentation.
         std::uint64_t scripted=0;
         std::optional<viewer::host::ScriptInput> record_script;std::uint64_t record_ticks=0,record_tick=0,record_tail=0;
+        std::optional<viewer::host::ScriptInput> f8_script;std::uint64_t f8_tick=0;std::optional<std::uint64_t> f8_test_quit; // --f8-replay
         if(script_path){
             if(!graph)throw std::runtime_error("--script-input needs the graph skater (stock banks, graphs and db.big)");
             const auto script=viewer::host::ScriptInput::read(*script_path,[&](const std::string& file,const std::string& name){return graph?graph->pattern(file,name):std::nullopt;});
@@ -4556,7 +4642,18 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
             if (!menu_open) {
                 if (viewer.key_pressed(VK_SPACE)||pad.pause) paused = !paused;
                 if (viewer.key_pressed('H')) wire_volumes = !wire_volumes;
+                if(f8_replay&&(viewer.key_pressed(VK_F8)||(f8_test_at&&viewer.presented_frames()==*f8_test_at))){ // ==== F8 replay ====
+                    try{
+                        f8_script=viewer::host::ScriptInput::read(*f8_replay,[&](const std::string& file,const std::string& name){return graph?graph->pattern(file,name):std::nullopt;});
+                        f8_tick=0;
+                        std::cout<<"F8_REPLAY tick "<<lab.ticks()<<": start "<<f8_replay->string()<<" ("<<f8_script->length()<<" ticks)\n";
+                        if(pad_recorder.script.is_open())pad_recorder.script<<"# tick "<<pad_recorder.count<<": F8 replay start ("<<f8_replay->filename().string()<<", "<<f8_script->length()<<" ticks)\n";
+                    }catch(const std::exception& e){f8_script.reset();std::cout<<"F8_REPLAY failed: "<<e.what()<<'\n';}
+                }
                 if (viewer.key_pressed('T')||pad.reset) {
+                    if(pad_recorder.script.is_open())pad_recorder.script<<"# tick "<<pad_recorder.count<<": reset (T / Back)\n";
+                    if(f8_script){f8_script.reset();std::cout<<"F8_REPLAY cancelled by the reset\n";
+                        if(pad_recorder.script.is_open())pad_recorder.script<<"# F8 replay cancelled by the reset\n";}
                     teleport_player_state(); // game owner: ResetSystems + SetPhysicsState 100
                     if(air!=Air::ground&&lab.has_hook())lab.enter_ground();
                     lab.restore_linear_drag();drop();air=Air::ground;if(graph)graph->reset_host_trackers();accumulator = 0.0;camera_force_reset=true;
@@ -4601,8 +4698,28 @@ int run_viewer(int argc,char** argv,std::optional<MapTravelRequest>& next_map,co
                 } else if (++record_tail > 3) { std::cout<<"RECORD done: "<<record_ticks<<" frames\n"; break; }
                 accumulator = step;
             } else {
-                while (accumulator >= step && steps < 8) { control_tick(push,steer,pad.brake); camera_tick(push,steer); accumulator -= step; ++steps; }
+                const auto live_pads=tick_pads;const auto live_device=tick_device;
+                while (accumulator >= step && steps < 8) {
+                    if(f8_script){ // ==== F8 replay ==== this tick's script pad in place of the controller
+                        const auto s=f8_script->pad(f8_tick);
+                        tick_pads={};tick_pads[0]=gs::PadState{s.buttons,s.left_trigger,s.right_trigger,s.left_x,s.left_y,s.right_x,s.right_y,false};tick_device=0;
+                        const viewer::host::RawPad raw{s.left_x,(s.buttons&(XINPUT_GAMEPAD_A|XINPUT_GAMEPAD_X))!=0,(s.buttons&XINPUT_GAMEPAD_B)!=0,false,false,false,false,s.left_y,s.right_x,s.right_y};
+                        const auto script_pad=viewer::host::decode(raw,{},XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
+                        control_tick(0.f,script_pad.steer,script_pad.brake);camera_tick(0.f,script_pad.steer);
+                        if(++f8_tick>=f8_script->length()){
+                            f8_script.reset();
+                            std::cout<<"F8_REPLAY tick "<<lab.ticks()<<": done\n";
+                            if(pad_recorder.script.is_open())pad_recorder.script<<"# tick "<<pad_recorder.count<<": F8 replay done\n";
+                            if(f8_test_at)f8_test_quit=lab.ticks()+120;
+                        }
+                    } else {
+                        tick_pads=live_pads;tick_device=live_device;
+                        control_tick(push,steer,pad.brake); camera_tick(push,steer);
+                    }
+                    accumulator -= step; ++steps;
+                }
             }
+            if(f8_test_quit&&lab.ticks()>=*f8_test_quit)break; // --f8-test-at
 
             const auto& body = lab.body();
             if(reset_since_snapshot)capture_previous();

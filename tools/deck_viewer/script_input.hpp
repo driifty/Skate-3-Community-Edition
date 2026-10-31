@@ -15,6 +15,8 @@
 //   TICK lflick NAME [FILE] [DWELL] [HOLD]
 //                                   the same on the left stick (default skaterls.pat, e.g. the
 //                                   SlideFs180 / SlideBs180 revert gestures)
+//   TICK pad BUTTONS_HEX LT RT LX LY RX RY [COUNT]
+//                                   the raw XInput state (as --pad-record writes it), replacing the tick's pad
 //   TICK end                        script length (default: last command's end)
 //   0 spawn X Y Z                   HOST test placement: the viewer's spawn / reset spot (the deck
 //                                   drops 1 m above it, facing +Z) instead of the map spawn
@@ -102,6 +104,16 @@ public:
                     }
                 }
                 script.flicks_.emplace_back(tick, name);
+            } else if (command == "pad") { // a recorded tick (--pad-record): the raw XInput state, replacing the tick's pad
+                std::string buttons;
+                long lt{}, rt{}, lx{}, ly{}, rx{}, ry{};
+                std::uint64_t count = 1;
+                if (!(row >> buttons >> lt >> rt >> lx >> ly >> rx >> ry)) fail(path, number, "pad BUTTONS_HEX LT RT LX LY RX RY [COUNT]");
+                row >> count;
+                const auto raw16 = [](long v) { return static_cast<std::int16_t>(std::clamp(v, -32768L, 32767L)); };
+                const ScriptPad state{static_cast<std::uint16_t>(std::stoul(buttons, nullptr, 16)), static_cast<std::uint8_t>(std::clamp(lt, 0L, 255L)),
+                                      static_cast<std::uint8_t>(std::clamp(rt, 0L, 255L)), raw16(lx), raw16(ly), raw16(rx), raw16(ry)};
+                for (std::uint64_t t = 0; t < count; ++t) script.at(tick + t) = state;
             } else if (command == "end") {
                 end = tick;
             } else if (command == "spawn") {

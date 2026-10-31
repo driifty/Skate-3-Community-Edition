@@ -1457,3 +1457,207 @@ locations is not wired). FIX: the map teleport only dropped the deck; the physic
 hidden: --mission-entry-input "60:pause,90:select,150:tab_next,170:tab_next,220:down,235:down,255:select,290:select,330:select"
 teleports to Campus Entrance and lands at tick 29. OPEN: --mission-inspect fe:dist_university_observatory --frames 200 --hidden never
 exited (stopped after 5 min); the location resolved; not diagnosed (developer flag only).
+(32) 2026-10-30: NATE POP LEAD (19) DISPROVED from the TU3 listing. ApplyBoardAnimation 82C041C0 = copy *(Board+304) -> if Board288 blend
+82C01878 -> Part::SetTransform 82BD4318 on *(*(*(Board+12)+996)+8). Skateboard+996 is the HOOK physics object: created on its own at
+82C0D4F0 (82E0AC58 from the description at +1000, then SetTransform to place it), and BoardRuntime::set_transform 82C0B2C8 SetTransforms the
+7 board parts (82C0B41C..B538) and then *(+996)+8 with the original request (82C0B53C..B548), i.e. the port's board_pose
+set_board_transform hook step. So ApplyBoardAnimation's SetTransform = the hook to the blended target = the port's lab.set_hook_target in
+every animated caller (hook_from_animation, KnownAir 2939..2943). 82BD4318 itself writes body pose +16, rotation rows +64/+80/+96,
+quaternion +0, world inertia +112/+128 only when body+92 is set, and the part matrix (part+0..48); no velocities. 82C04270 reads the deck
+(skateboard part 6 body +16) and writes every board body's +32 velocity = (target - deck) / dt, as the port's target_velocity. Nothing to
+port here. Nate pop still open: what holds the board near vertical in TU3 before the pop (items 15 / 17).
+(33) 2026-10-30 NATE POP, new angle (Claude). Late-flip window unchanged by the own-entity fix (lf_186..188 land into Manual.Nose,
+189+ run out). Cause: 82D90358 air check limits, verified against the listing: DangerZone (2472 bit 15) && Processed2576 > +340
+(FramesAtStartOfAirToIgnoreDangerZone) -> xz +224 / y +216 = Wipeout_AirXZTrick 0.1 / AirYTrick 0.6 m/s (else wheel contact: ground
+pair; else air +228 / +220 = 3.1 / 60; body flip +268 / +368; light DMO +92). So TU3 also runs out any mid-rotation touchdown; the port's
+188 flick completes ~14 ticks before landing, matching the clip 1 overlay (flick L-24, done L-14). Air+442 writers: GroundAnimation
+82D341A0, grind 82D40FDC, Nonspecific fill 82D430A0 (vtable 0x82328640), reset 82DE2FD8; the late flip does not restart the grace
+counter. 82D93618 also reads Processed2628 / 2632 (pop lean, x JumpAdjustXFactor 0.2 / JumpAdjustZFactor 0.18): the port leaves them
+0 (lab.jump_inputs) - affects pop direction only; not ported yet. Clip 2 (30 fps; sheet labels are 1/100 s): Front Foot 180 (hold A in
+the air = ollie_onefoot_front), ~2 s of normal riding with the board flat, then Nollie 360 Hardflip Dark Catch: pop ~3.85 s, lands
+CLEAN ~4.72 s (~0.87 s air, full backflip, well above the ledge). Port (scratchpad natepop/ff2): front foot + nollie crouch +
+N_360Hardflip + RB: pop 3.56 m/s (strength 0.78), 0.77 s air, dark catch lands as darkslide B_DS_IDLE_N_N_CYC then runs out
+(closing 3.69); no backflip / late heelflip-out scripted. Without the front foot the same nollie crouch reads AnticTail after the
+ollie landing ("Bumped"), so the nollie never fires - worth checking separately. Open: decode clip 2's controller overlay.
+(35) 2026-10-30 NATE POP TEST BUILD (user: "give me a build specifically to test nate pops ... add extra detailed input recording"):
+--pad-record BASE (main.cpp PadRecorder; script_input.hpp gained `TICK pad BUTTONS_HEX LT RT LX LY RX RY [COUNT]`): the pad
+each tick's graph read as a replayable script + a per-tick trace TSV (states, trick, deck pose / velocity / angles). Round trip
+verified (grind_ledge recorded, replay identical). build-dist/Skate3Native-natepop.zip = the playtest folder (no data/, no pipeline
+cache) + play-natepop.bat (--pad-record recordings\natepop) + README-NATEPOP.txt. When recordings come back: replay a .script.txt
+with --script-input (same physics mode), and read the .trace.tsv around the tester's pops (board pitch before the pop = the open
+question of items 15 / 17 / 33).
+(41) 2026-10-30 NATE POP RECORDING ANALYSIS (Claude, uncommitted). Tester recording (a player who lands ~80% of Nate pops in retail;
+user: "only able to do 1"): C:/Users/manni/Downloads/recordings/natepop-University-20261030-183951.{script.txt,trace.tsv}, 5844 ticks,
+Easy. TECHNIQUE (21 attempts, very consistent, = the tutorial of item 15): late heelflip / kickflip done 11-15 ticks before the landing
+-> nose manual (right stick +0.1..+0.66) -> FS / BS revert 0-5 ticks after contact -> RB -> right stick sweep up -> N_360Hardflip flick
+13-21 ticks after contact, out of RevertGround 102. PORT: every one pops the same ~1.5 m deck rise (scripted 82D93618 jump, 103 ->
+201) because the board is 0-23 deg in the manual / revert (retail clip: 35 -> 80 deg). THE ONE BIG POP (row 547, 2.44 m, 1.35 s air)
+was a different line: dark catch -> darktolight heelflip -> tail grab -> landed in B_TAIL_MANUAL pitched ~18 deg -> ollie 3 ticks later
+(Ollie.Takeoff.FromManual). Mechanism: GroundAnimation 103 lifted the wheels off at tick 550 BEFORE the animation's jump attribute (551),
+so the selector took 103 -> 200 PhysicsAir and the skater kept the animation-driven deck velocity (~6 m/s) instead of the ~3 m/s
+scripted pop. Replay (segment 1 = rows 0..978 before the first T reset; identical pads / states / positions; scratchpad
+natepop/replay + natepop/win): grab timing -2..+8 ticks irrelevant (2.43-2.58 m; no grab 1.99 m); ollie flick -2 / -1 / 0 / +2 ticks
+-> PhysicsAir big pop (2.30 / 2.37 / 2.44 / 2.12 m), +1 / +3 -> scripted pop first (1.09 / 0.98 m, wipeout), -3 / +5 no ollie.
+The tester's three repeats with the board at 0-17 deg got ~1 m. So in the port the big pop is a tick race (wheels-off vs jump
+attribute) that only a pitched board wins. LEAD (not verified): retail's ~80 deg board would make the wheels leave at once on every
+N_360Hardflip -> PhysicsAir every time, i.e. the 80% reliability; the open question is still what stands the board up in TU3's
+manual / RevertGround (items 15 / 17 / 33). Ground-truth route: Skate3Recomp-Windows is the ReXGlue recomp of TU3 3.0.3.0
+(skate3.exe + rexruntime.dll; XInput1_4.dll proxy modloader loads Mods/<mod>/... DLLs, SCE patch runtime) -> a trace / replay mod there
+would give the real board pitch for these exact inputs. RECORDER FIX (main.cpp PadRecorder; build-marker rebuilt 2026-10-30 after the
+camera session finished; verified: a replay with a wipeout respawn records ticks 0..870 without restarting, "# tick 748: ... reset /
+respawned" and "871 end"; PACKAGED: build-dist playtest exe = this build (camera + recorder), playtest folder updated (the natepop zip was later removed by the user)): ticks are now a monotonic count (lab.ticks() restarts at T resets AND wipeout respawns, which
+broke the first recording's script after row 979), each restart is a "# tick N" comment; README: replay without --advance-ticks. Verified hidden with screenshots (session notes sub2/sub3/sub4/depth). Not tested by a person; nothing committed.
+(43) 2026-10-30 TU3 RECOMP TRACE MOD (Claude, uncommitted; user: "Do this task here: TU3 recomp trace mod for Nate pop ground truth").
+tools/recomp_trace_mod (standalone CMake -> build-recomp-mod/Release/tu3_trace.dll; README there), installed as
+Skate3Recomp-Windows/Mods/TU3Trace (+ replay.txt = the tester's line, port rows 3060..3229). Mechanism (all checked in the binaries):
+the XInput1_4.dll proxy LoadLibrary's every DLL under Mods; rexruntime exports rex::Runtime::instance() / virtual_membase(); the
+function table sits at guest 0x831B0000 (Memory::InitializeFunctionTable rexruntime 0x18036C840: image base + size, code size x 2 +
+0x20000), [0x831B0000 + (addr - 0x82380000) * 2] = host fn, and skate3.exe's indirect calls load it (0x14013217D..218F), so swapping an
+entry hooks every vtable / bctr call; PPCContext.r3 at +0 (82D33160 li r3,202 = mov qword [rcx],0CAh); r4 measured at start. Hooks:
+Player (Sk8::Physics::PhysicalPlayerHiLOD, vtable 82328688) slot 16 82DB6CB0 "Post 5-Jobs" = last per-tick call (RunPhysicsJobs
+8275F1E8 -> thunk 829CC608), filtered to vtable + Actor index 0; cXenonPadDevice::SampleButtons 8296D3D0 (24 floats per poll, user 0);
+the proxy XInputGetState slot for F8 replay (may not see the pad: input goes through embedded SDL). Verified TU3 facts (subagent +
+my spot checks): state object Player+1796 (SetPhysicsState 82DB8540), Processed = Player+1804: +2500 / +2508 new id, +2504 previous,
++2528 physics mode (from AnimOut+10928), +2604 timestep; state table Player+1692..+1792 by id; state vtable +28 GetId; deck body =
+*(*(*(*(*(Player+1880)+12)+24)+8)+652): +0 quat, +16 pos, +32 vel, +64/+80/+96 rows. Input: 4 XamInputGetState per 60 Hz timer tick
+on the timer thread (Sk8AppMan::TimerCallback). CORRECTIONS to older notes: KnownAir UpdatePostPhysics starts 82D36590 (82D3662C is
+inside it), PhysicsAir's 82D34DD8 (82D34E74 inside), Nonspecific vtable is 8232861C (82328640 = its slot 9), 82BD8E54 is Skeleton
+code. Subagent notes: scratchpad recomp_mod/NOTES.txt. PACKAGED (user: "pack it all into the playtest build"): build-dist/Skate3Native-playtest/recomp-mod (TU3Trace folder + README-TU3TRACE.txt), README-NATEPOP.txt points to it; the user removed the zips (make_natepop.py --zip rebuilds one). USER RUN 19:51 / 19:53: CRASHED at startup right after "self test passed": the r4 probe called the recompiled mr r3,r4 with every context slot set to markers (r1 +0x10 and LR +0x100 included). FIXED: r4 = +0x20 read from skate3.exe code (82D33178: lis r4 -> [rdi+20h]), probe removed, guest >= 0xE0000000 = base + a + 0x1000, recording in __try (/EHa, stops after 3 faults); DLL replaced in Mods/TU3Trace and the playtest recomp-mod. USER RUN 20:01-20:03 (fixed build): no crash; XInput proxy sees the pad (~60 reads/s = sampler polls), F8 replay delivered the script on all 510 replayed ticks. BUT the game slowed to 35-51 ticks/s (dt stays 1/60, so per-tick physics is unaffected): VirtualQuery in every guest read (~25 per tick) walks the huge committed guest region (~0.5 ms each). FIXED (not yet re-run): readability cached per 64 KB granule, all hot-path reads inside __try, per-hook-call cost logged every 10 s, ms column; phys column now maps the current state vtable (Player+1796 -> +0) to its id (26 GetIds read from the image; Processed+2500 is only set on the entry tick); installed ini moved to scratchpad recomp_mod/tu3_trace.ini.old-run1 so the new default is written. RESULT (recording Mods/TU3Trace/recordings/tu3-20261030-200202, 3 F8 replays of the tester line, port rows 3060..3229): TU3 does what the port does: manual / revert board |pitch| 5.5-15.7 deg (port 4.6-14.5), N_360Hardflip pop rise 1.47 m from a slow start (port 1.57; 0.73 m when started at 4 m/s), same state sequence 100 -> 103 -> 201 -> 100 -> 102 -> 100 -> 103 -> 201 -> 300 wipeout. The 85 deg TU3 maximum is mid tail grab in the air (port -64 there). Pitch sign is opposite to the port's (TU3 rows likely transposed vs the port body array), magnitudes match. So with these inputs the real game does NOT stand the board up or pop big either: the port is not missing a mechanism for this line. Next: record real Nate pops done live in the recomp (the mod is in the playtest recomp-mod for the tester). USER RUN 20:09 of the cached build: F8 did nothing - the startup wait used the cached check, cached "not mapped" for the function table and never finished; FIXED (startup uses an uncached guest_committed, cache cleared after startup). USER RUN 20:12-20:14 (startup fix): works at full speed, mod cost ~9 us avg per hook call (first-touch spikes of a few ms). RECORDING C:/Users/manni/Downloads/recordings/tu3-20261030-203226.{trace.tsv,script.txt} (3945 rows, 70 s, University, live play, not from the run in the user log; F7 at 2439 2867 2935 2953 3064, all while idle after the pop): the marked pop is row 2247 = the same trick as the tester's one big port pop (port row 547): tail grab landing into a tail manual (board 14-16 deg), ollie 4 ticks later, FS grab; TU3 goes 103 x4 -> 200 PhysicsAir at 2251 -> 201 (wheels off before the jump attribute, as in the port): 1.07 s air, 1.72 m deck rise. Port 547: same path, 1.33 s air, 2.44 m. Normal ollies in TU3 here 0.83-0.87 s / 0.59 m; the N_360Hardflip revert lines (rows 1371 / 1912 / 2187) 0.93-0.95 s / 1.46-1.50 m, like the port. So TU3 has the mechanic and the port's version is stronger, not weaker; reliability not judged (one TU3 success). NEXT (user, 2026-10-30 night: "we'll get started on this tomorrow"): replay the TU3 script in the port from the TU3 placement (row 522: 299.19, 74.25, -434.68, standing, TU3 yaw -64.8 deg with the transposed-row convention) - the port's --spawn / script spawn only faces +Z, so a spawn heading is needed; then compare tick by tick and measure both timing windows (more TU3 attempts incl. misses from the tester help). Pitch sign TU3 vs port is opposite (rows transposed). Latest DLL in Mods/TU3Trace and the playtest recomp-mod is this working build (window), play in Easy free
+skate, F8 on flat ground. The recomp's settings.toml runs uncapped (frame limiter 240, vsync off): check the tick rate / dt column.
+(44) 2026-10-31 NATE POP: PORT vs TU3 ON IDENTICAL INPUTS (Claude, /goal "make nate pops work", uncommitted, in progress). New
+--spawn-yaw DEG (main.cpp; drop_at with a yaw matrix before the respawn history) + --animated-board-trace (per tick Skeleton12656
+Z.y, mode 16420, animated / deck Z). Replay: TU3 recording tu3-20261030-203226 rows 1736..2329 (after the mate's LB+Dpad-up
+reset to 299.189,74.249,-434.678 yaw -64.81) -> scratchpad natepop/tu3rep/tu3_1736.txt, run with --spawn 299.189,73.249,-434.678
+--spawn-yaw -64.81. RESULT: the port tracks TU3 tick for tick through ~450 ticks (pushes, powerslide, reverts, two 360 hardflips,
+nollie 360 hardflip dark catch -> darktolight heelflip -> tail grab -> landing; pitch curves within ~1 deg). Port STATE->103 tick
+== TU3 trace row (the port trace phys column lags its own STATE log by one). Two divergences, both knife edges:
+ (a) GESTURE at k=449: right stick right->up (quarter circle 438..444), 2 neutral ticks, down-right flick (449/450), RB held;
+     TU3 did N_360Hardflip (board curves identical to its earlier N_360 line), the port fires N_Hardflip: skater.pat pattern
+     [34] (line 208, tol 0.45, last point 0.394,0.783) completes on the 449 sample (0.3187,0.3433) at d2 0.1989 <= 0.2025, its
+     refractory then wipes N_360Hardflip [38] (last point 0.371,0.760, would complete at 450 and win on n^4). TU3's own
+     pad_floats give the same sample, so the port's matcher on the 8296D5F8 floats != TU3's recogniser input/logic. Checked and
+     ruled out: duplicate patterns (82696F40 allocates every `pattern`, TU3 keeps all 78), the input map (82590438 / 8255E010 ->
+     8296C350 for GP_RStickX/Y = indices 67/68 = RStickR-RStickL / RStickU-RStickD, same as the port). Without [34]
+     (scratch assets private/gesture-test-assets, junctions + a skater.pat copy) the port follows TU3 to the tail-manual landing.
+ (b) THE POP: tail-manual landing (both k=507), ollie flick 511: TU3 enters 103 at 511 and goes 200 PhysicsAir at 515 (wheels off
+     before the jump attribute; 60 ticks air, the big pop). Port: GESTURE Ollie 511, Ollie.Takeoff.FromManual B_OLLIE_G (JumpInto
+     manualInto HIT begin 0.1333 of 0.2 s), but the 0.05 s smoothstep blend (82B963D8, verified) from the tail-manual pose lands the
+     animated board at Z.y +0.009 on that tick (< MaxDeckZAxisYForAnimatedDeck 0.02, 82BDC6C8 |Z.y| test, mode 0) -> 103 only at 512,
+     scripted pop 3.4 m/s at 515 -> 201, 49 ticks (normal). Cause: in this tail manual (TailManual.Cycle.RollingBackwards after
+     the tail grab, board reversed) the ANIMATED board Z.y (-0.25) has the OPPOSITE sign to the physical deck (+0.20; TU3 physical
+     agrees with the port), while every nose manual / revert in the run has the same sign; the ollie pose is +0.3..+0.57, so the
+     blend crosses flat exactly on the first take-off tick. Experiments: holding the manual one more tick: still +0.002; no blend
+     into B_OLLIE_G (SKATE3_NOBLEND_ANIM=B_OLLIE_G, TEMPORARY env hook in playback.cpp): 103 at 511 like TU3, but the board then rises
+     7.9/9.2/7.1/4.4 deg per tick to ~46 deg vs TU3 10.4/11.0/10.9/6.6 to 58 deg -> still the scripted pop. Other ollies in the run
+     (99, 374, the 360 hardflips) match TU3 tick for tick, so only the ollie out of this reversed tail manual is off.
+RULED OUT since: the AnimOut stance / board_flipped flag (orientation bit31 != mirrored, animboardbackward events; now in --animated-board-trace as "flipped") stays 0 through the whole tail manual and take-off (505..514); it toggles only at the dark catches (106 -> 1, 181 -> 0, 381 -> 1, 456 -> 0). The first line's nose manual ran with flipped 1 and animated / physical agreed. The playback transition weight (smoothstep, 82B963D8) is listing-verified. Default behaviour unchanged: 37/37 scripts identical to ob/perf_off (scratchpad ob/natepop_goal). CHECKED AGAINST THE LISTING (all identical to the port, so the take-off difference is in the animation state going into the manual, not in these rules): gesture recogniser 82697168 per-sample (passes newest / previous / delta, node tick uses only the newest), node tick 826974A8 (activation cursor count-2, hold exemption count-cursor==2, elapsed+misses together, reset at misses > byte+33), selection 826972B8 (n^4/(mean*elapsed), strict >, strength ramp), PAT loader 82696B18 (82696F40 allocates every pattern; tolerance_dist squared into pattern+28; 82696198 re-runs the node builder 82696A90 after loading, so node+12 = final tolerance), input map 82590438 / 8255E010 -> 8296C350 (operand fetch 8296C180: <64 regs, 64..95 context, >=96 pad records slot/6 field) = RStickR-RStickL; per-tick order SkaterManager::UpdateAnimation1/2/3 -> Actor::UpdatePhase1 82592FD8 (AG then MG controller Update(dt) via +28 vtable+8) / UpdatePhase2 82593128 (animation advance) / 82593230 (pose), same as the port; SetManualAngle update 82BA8C60 (balance curve 82481E10, velocity / acceleration clamps +1800 / +1804) = core::manual; MaxDeckZAxisYForAnimatedDeck 0.02 at physics_animation default layout 0x320 (only "default" exists); PlayAnimation ctor 82BB4B38 transType default kind 2 (play 1, sequence 4, channelblend 3) = port. Also identical: the board physics-to-animation blend 82C01878 (= board_animation.hpp apply: error angle -> PhysToAnimSlow/Fast curve, done at 0.95, else nlerp / slerp the error toward identity by the fraction) and the root heading 82BE0318 (AngleBetweenVectors 8296EC98 + XMVectorSinCos 82473A08 -> yaw-only, = skeleton_root.hpp). Experiments on the take-off (TEMPORARY env hooks, off by default): SKATE3_NOERROR_TAKEOFF (main.cpp GroundAnimation enter: drop the captured ground error) alone: no change (103 at 512, scripted pop); with SKATE3_NOBLEND_ANIM=B_OLLIE_G: 103 at 511 like TU3 but still the scripted pop at 515 (board ~46-48 deg vs TU3 58 deg). So no rule on this path differs; the port's animated board target during the ollie out of this tail manual is simply flatter than TU3's effective one (port anim Z.y peaks ~0.57). The animated tail-manual pose is tilted against the physical deck (anim -0.25 vs deck +0.20, flipped 0) while TU3's deck agrees with the port's: TU3's animated value (skel_board_zy) decides it. The flick: most likely TU3 input timing (60 Hz timer-thread polls vs sim ticks; the gesture driver reads the latest poll at tick start, so a mid-flick poll can be skipped: skipping (0.319,0.343) makes N_360Hardflip and N_Hardflip complete together at 450 and N_360 win) - happens in TU3 too. NEEDS TU3 DATA (user "can't right now" 2026-10-31): Mods/TU3Trace now has context_hook=826D78B0 (GameModule::Update via vtables
+8230C764 / 823451B8 -> chain start "gm") and watches gesture_rx/ry (gm +4 * +8 * +B8 * +4 * * +24 * +10 *: the recogniser's newest
+right-stick sample, ring push 82699738), skel_mode / skel_board_zy (Player+1884 Skeleton +16420 / +12660) - installed, NOT RUN.
+replay.txt = the mate's line (reset presses removed): user stands still on flat ground, F8, x3. That gives TU3's recogniser input at
+449 and TU3's animated board Z.y through the tail manual and the take-off. Also identical: UpdateRidingFakie 82BB2330 (filtered categories 1/2 or 6+grind 503, doing-trick veto, speed thresholds settings +28/+32/+36; velocity = PhysOut+4 SkateboardMotion+80 on the ground else PhysOut+36 SystemReckoning+0; axis = PhysOut+20 PhysOut_Skeleton+0, written by the skeleton fill 82BE1AE8 at 82BE20E0..20F8 from GetEffectiveRoot 82BE3650 column 32 = the effective root Z, as graph_skater root_z); PhysOut layout from its ctor 82DE4940: +0 SkateboardReckoning +4 SkateboardMotion +8 Air +12 Physics +16 Grinds +20 Skeleton +24 Collision +28 State +32 Ground +36 SystemReckoning +40 Audio +44 Camera +48 Trick. Port stance timeline in this replay (SKATE3_STANCE_TRACE, TEMPORARY in animation/host/src/skater_animation.cpp): animboardbackward at each dark catch (bit31 on 107, off 182, on 382, off 457); fakie bit29 toggles 479 (darktolight) / 498 (tail grab) / 508 (tail-manual landing); no animboardbackward in the darktolight. Mod now also logs proc_2468 / 2472 / 2476 (TU3 Processed flags; 2468 bit20 = board flipped) for the same run; reader: scratchpad natepop/tu3rep/read_tu3_run.py. TEMPORARY code to remove when done: animation/host/src/skater_animation.cpp STANCE_EVENT / STANCE_BITS (SKATE3_STANCE_TRACE), tools/deck_viewer/main.cpp NOERROR_TAKEOFF (SKATE3_NOERROR_TAKEOFF), playback.cpp
+JUMP_INTO trace (SKATE3_JUMPINTO_TRACE) and NOBLEND experiment (SKATE3_NOBLEND_ANIM), env-gated, no effect otherwise.
+2026-10-31 later (user cleared the /goal: "work more gradually"). FIX 1 (default behaviour, animation/playback): the animation service's
+transition-node pool. SkaterAnim init 82B97E38 calls the service init 82D181D0 with r9 = 4 nodes (service+14160) / r10 = 3 blends
+(service+14236); blend nodes are inline (service+14240, 36 bytes, 3 slots). Blend 82D186F8 (wrappers 82D18A78 sequence r6=0 /
+82D18AB8 blend r6=1 / 82D18AF8 channel blend r6=2), before allocating: blend kinds with 3 live blends (list service+14420, count
++14428) collapse the OLDEST blend; then 3 live nodes of any kind (list +14164, count +14172) collapse the oldest node. Collapse
+82D18658 = the node is replaced by its target (+12; +16 = source is freed). Lists are push_back (82C43DA0), head = oldest.
+transitionUnder nests under the NEWEST node's target (*(+14168)+8), not the top-level one. Advance 825310F0 collapses complete nodes
+first (Blend +72 82B963B8 elapsed > seconds, Sequence 82B95D78 byte +20) = the port's prune. Port: PlaybackTransition::serial,
+MotionAnimation::next_serial_, collect_transitions / collapse_transition / oldest_transition in playback.cpp, play() applies both caps
+and the newest-node rule. EFFECT in the mate's replay: the port had 3 blends alive at the ollie (B_TAIL_MANUAL 507, B_TAIL_MANUAL_LOW
+508, BTREE_RIDING 510): old port Z.y +0.009 -> 103 at 512; with the pool the oldest (tail grab -> tail manual) collapses, Z.y +0.31,
+103 at 511 = TU3, but the take-off is still the scripted pop (201 at 516; TU3 200 at 515). TIMING NOTE: the port trace row k+1 equals
+TU3 row k for every take-off in this replay (deck values, not only phys), i.e. the port logs one tick later; compare with that offset.
+EXPERIMENTS (TEMPORARY SKATE3_SKIP_ANIM=<clip> [+ SKATE3_SKIP_NTH=n] in playback.cpp drops a graph Play): dropping the 508
+B_TAIL_MANUAL_LOW (2 blends at 511, the tail-grab pose survives) reproduces TU3: Z.y -0.038, 103 at 511, 200 PhysicsAir at 515,
+201 at 516, pitch 515..529 within ~1 deg of TU3 (59.0 vs 58.3 ...), 74 ticks air (TU3 60). Dropping the 510 BTREE_RIDING instead
+(manual held): Z.y +0.002, 103 at 512, scripted pop. BUT the graph should play B_TAIL_MANUAL_LOW in TU3 too: TailManual.xml
+RollingBackwards = PhysicsSpeedCompare alongSkateZ less -0.5 (SkateboardMotion +168 = deck body velocity (+32, 82C02A80) dot the
+effective board Z 82C01BF8, X/Z negated under Processed2468 bit 20 = the port's forward_speed); TU3's own deck after 507 rolls
+FORWARD +0.32 m/s along Z (velocity checked against its position deltas), after 506 -1.74, so TU3 switches at 508 like the port
+unless bit 20 was set (the first line's flipped=1 nose manual had stick up + nose up; here stick down + nose up says flipped 0).
+The interruptable="Cycle" re-selection (82C14248) is listing-matched. So the 66 deg TU3 yaw swing in 103 (-89 -> -23) is NOT
+explained yet: either TU3 had 2 blends (tree differs) or its 103 target heading differs (port pool run: target yaw -122..-129,
+deck chases it, reckoning yaw ~deck yaw at landing; align (heading frozen at 511) -0.8 deg). NEW TRACE-MOD WATCHES (rebuilt,
+installed in Skate3Recomp-Windows/Mods/TU3Trace and build-dist recomp-mod; no ini there, so the new default is written):
+anim_nodes / anim_blends (this +8 * +70C * -314 / -214: Actor+1804 = service+14960 per Actor::UpdatePhase2 82593128) and target_zx /
+zy / zz (Processed+0x20..0x28, the animated board target stored by 82BDDB5C). Reader updated (read_tu3_run.py prints flipped, nodes,
+blends, target yaw). NEXT: the user's F8 x3 run -> anim_blends at 510/511 (2 or 3), flipped at 506..510, target yaw at 511..515.
+REGRESSION (build-marker, 37 scripts vs ob/perf_off, scratchpad ob/pool3): 36 identical, push_ollie_kickflip_tre180 differs from
+tick 342 only numerically (same tricks / states / landing ticks; final speed 4.50756 -> 4.50819): at 330 the under-Play nests under
+the newest node and at 332 B_ANTIC_CYC finds 3 blends (the 0.8 s channel blend + two 0.3 s) and collapses the channel blend.
+TU3 RUN (user, 2026-10-31 10:15 / 10:17, recomp + TU3Trace, replay.txt = the mate's line, 3 replays: recordings
+tu3-20261031-101555 row 1165, tu3-20261031-101712 rows 3281 / 14462): all three nate-pop identically (511: 103 x4 -> 200, 60 ticks
+air; user: "the second one works every time"). TU3 internals: flipped 0 throughout; anim_nodes / blends 507 1/1, 508 2/2, 510 3/3,
+511 3/3 (the pool collapse happens in TU3 too); skel_board_zy 507..516 = -0.252 -0.245 -0.208 -0.153 0.310565 0.376966 0.493 0.55336
+0.57009 0.583557 = the pool build to the digit. The difference left was the 103 target: TU3 aims it +60.3 deg off the deck on 511
+(target yaw 75.0, deck 14.7 at 510); the port aimed it at the deck. (Processed+0..63 on ground ticks is the tick-start board, not
+the target.) FIX 2 (tools/deck_viewer/main.cpp, after set_state): the root update belongs to the SELECTED state. 82BE0318 has two
+callers only: 82BDF530 (ground skeleton update; sets the re-derivation byte Skeleton+16417 at 82BDF550 unconditionally) and
+82BDDA10 (animated board update; keeps it); player vtable 82328688 runs slot 9 82DB5FA8 (CalcSuggestedState 82D8ADE8 +
+SetPhysicsState 82DB8540) BEFORE slot 11 82DB6120 (state +8 Update: GroundAnimation 82D33DB8 -> 82BDDA10, PhysicsAir 82D346C0) and
+slot 12 82DB62F8 (state +12: PhysicsGround 82D37F38 -> 82BDF530). State vtable slots: +8 Update, +12 skeleton, +16 Enter, +20 Exit
+(so "GroundAnimation Exit 82D33DB8" in older comments is its Update; its Exit is 82D33C70). The port ran the update before the
+selection keyed on the previous state; now a tick that selects a non-ground state after a ground one redoes the update without the
+re-derivation (roots_before_update / roots_ground at main.cpp ~2843). RESULT in the mate's replay: 103 at 511, 200 PhysicsAir at
+515, 201 at 516, 57 ticks air (TU3 60); deck pitch / roll / height / vy within ~1 deg / mm of TU3 from 511 (pitch 28.4 38.6 49.7
+57.0 59.4 vs 26.8 37.8 48.7 55.3 58.3), yaw swing +66 deg like TU3. All five take-offs vs TU3 (mean |diff|, yaw as swing from the
+pre-take-off tick): 99 yaw 2.2 -> 3.4, 176 13.2 -> 4.3, 374 2.1 -> 3.3, 451 14.3 -> 5.9, 511 66 -> 1.8 deg (pitch 9.4 -> 0.7).
+OPEN (landing half): by the same code a LANDING re-derives on its own tick; doing that bails the first line's tail-grab landing at
+150 (pose error 1.32) that TU3 lands. Cause: the port computes the reckoning frame in the graph tick BEFORE the selection, so on the
+landing tick it is still the air reckoning (yaw -163 vs deck -39 at 150; the air alignment 1.7 + anim yaw 119 compensates, root
+continuous: -161 in the air, -164 re-derived on the next ground tick); re-deriving against it puts the root ~120 deg off. TU3 runs the
+ground reckoning in PhysicsGround Update (+8, 82D4E250 / GroundOrientation 82D8C8F0) before the +12 skeleton update. So landings keep
+the old order (re-derive the tick after) until the reckoning moves after the selection too; the kept air root on a landing tick is
+within a few degrees of the re-derived one (wallride 659 -> 660: kept 0.88 deg vs re-derived 3.01 deg; a flat ollie 643: 0.6 deg).
+REGRESSION FIX 1 + 2 (scratchpad ob/root1 vs ob/perf_off): 11 identical; 26 differ numerically from their first take-off (speed in
+the 4th decimal at the first 103 tick); OUTCOMES (tricks / state sequences / landings / bails / grinds) identical in 33 of 37:
+boneless grind entry points move ~1 mm; kickflip_camera / ride_ollie_kickflip end in RidingIdle.Bumped vs Riding...Idle.Default
+(swapped); wallride now bails at 688 (KnownAir landing 686 -> PhysicsAir bounce 687 -> WipeoutGround, regions max 5.19) where it
+used to bounce and land sketchy at 697 (marginal landing next to the wall; its 660 re-take-off heading moved 2.1 deg). Tester recordings (port-made, no TU3 truth):
+seg1's tail-grab line now bails at its landing (543, landing angle 1.27) because earlier take-offs moved; seg2 gains a nate pop
+(597 landing -> 103 600 -> 200 604).
+PACKAGED (user: "Yes, refresh it", 2026-10-31): build-dist/Skate3Native-playtest/skate3_deck_viewer.exe = build-marker 10:30 build
+(md5 c2ef365544b76fd257320a455a2ff8c6; only this item's sources changed since the previous package: the env / trace-gated TEMPORARY
+diagnostics ride along, off by default). README-NATEPOP.txt says what is new. Packaged exe run hidden from its own folder with
+play.bat's arguments on the mate's line: with the gesture-test assets it nate-pops exactly like the dev build (103 511 -> 200 515
+-> 201 516, lands 572); with the packaged assets the k=449 flick fires N_Hardflip (divergence (a), TU3 input timing) and the line
+ends in a wipeout at 506, as before. No zip (make_natepop.py --zip builds one).
+FIX 3 (divergence (a) SOLVED, MEASURED not yet located in code; animation/input/src/gesture.cpp GestureInput::publish): the TU3
+recogniser's own samples (watch gesture_rx / ry, all 3 user replays) equal the mapped stick value truncated toward zero to 1/127
+steps (0.3187 -> 40/127, -0.3433 -> -43/127, 0.5479 -> 69/127, 0.99997 -> 126/127; 13 ticks x 3 replays, all exact), then the
+0.1 component dead zone. At 449 that sample (0.314961, 0.338583) misses N_Hardflip [34] (d2 0.2037 > 0.2025) where the port's
+plain float hit (0.1990), so TU3 did N_360Hardflip: it was never input timing (the recogniser sees the 449 poll). Searched and
+ruled out as the site: 8296D5F8 (radial dead zone 0.25 x 1.42857, plain floats = the trace's pad_floats), pad record update
+82966F30, history 8296D0D0 / 82699230 / 8296D1F0, ring push 82699738, per-stick manager 826962D8 (dead zone only), operand fetch
+8296C180 (field 0 = record float +8); the constants 127.0 (822F90E0) and -1/127 / 1/127 (822F90DC / 822F8EF4, next to
+8296D5F8's 1.42857) exist but their loads were not traced; the gesture driver 82696030 reads device +432 input maps through
+82590438 / 8255E010 / 825903C8 / 82590358 -> 8296C350 (a 32-op expression VM, not fully read). The port applies the step in
+GestureInput::publish (gesture axes only, what was measured; other actions unchanged). Result: the mate's line with the STOCK
+assets now follows TU3 through 449 (N_360Hardflip at 450) to the nate pop (103 511 -> 200 515 -> 201 516, lands 572) = the
+gesture-test-assets result; private/gesture-test-assets is no longer needed for it.
+F8 REPLAY (tools/deck_viewer/main.cpp, user: "add in the nate pop playtest, that pressing F8 runs the same example that runs on
+the rexglue"): --f8-replay FILE (script-input format) - F8 (VK_F8, menu closed) loads it and plays one script tick per simulated
+tick in place of the controller from the current tick (tick_pads slot 0, like the --record path; live pads restored after);
+F8 again restarts, T / Back cancels; PAD_RECORD comments "# tick N: F8 replay start (file, n ticks)" / "done" / "cancelled";
+--f8-test-at FRAME presses it at a presented frame and quits 120 ticks after the end (hidden tests). Hidden test from the default
+University spawn with the recomp's replay.txt: F8 at tick 112 -> both lines (360 hardflip / nollie 360 hardflip dark catches) ->
+103 623 -> 200 PhysicsAir 627 (= script tick 515) -> lands 683 (56 ticks air), recording markers at 112 / 706.
+PLAYTEST: exe = build-marker 79135d885961bbc608615cbdf1d2b3b6 (F8 + FIX 1..3); natepop-example.txt (= the recomp replay.txt with a
+player header); play-natepop.bat passes --f8-replay "%~dp0natepop-example.txt"; recomp-mod/TU3Trace/replay.txt = the mate's line
+(the old tester line kept as tester_line_3060.txt); README-NATEPOP.txt "F8: the real-game example", README-TU3TRACE.txt F8 line.
+REGRESSION FIX 3 (scratchpad ob/q127 vs ob/root1): 37 of 37 logs byte-identical up to SCRIPT_DONE (no scripted gesture sits near a
+tolerance edge). Packaged exe from its own folder with play-natepop.bat's arguments (+ --no-menu --f8-test-at 300, recording to the
+scratchpad): F8 at 76 -> 200 PhysicsAir 591 (script tick 515) -> lands 647, done 670. USER (play): "right nate pops work now".
+CLEANUP + COMMIT (user "Commit it", 2026-10-31): the TEMPORARY hooks are removed (playback.cpp NOBLEND / SKIP_ANIM / PLAY_TRACE /
+JUMP_INTO and describe_transitions, skater_animation.cpp STANCE traces restored to HEAD, main.cpp NOERROR_TAKEOFF); HOOK_TARGET stays
+as part of --animated-board-trace. The mate's line after the cleanup: states / tricks / gestures identical to before. Committed on
+main with ONLY the nate pop work: animation/playback (pool), animation/input/src/gesture.cpp (1/127), main.cpp's pad recorder /
+--spawn-yaw / --animated-board-trace / take-off root order / F8 replay hunks (staged as HEAD + those hunks), script_input.hpp `pad`
+command, trick_feed.hpp current(), tools/recomp_trace_mod, the README "Pad recording" / "F8 replay" / "Comparison aids" paragraphs,
+TRICK_PARITY's Nate pop row and this handoff's Nate pop items (32, 33, 35 test build, 41, 43, 44). Everything else in the tree
+(living world, session marker, pause submenus, skate.Park, camera look stick, replay editor, assets / viewer / CAS changes and their
+HANDOFF items) stays uncommitted as it was. private/gesture-test-assets (junctions) is no longer needed: remove with cmd /c rmdir.
+More TEMPORARY code: playback.cpp SKATE3_PLAY_TRACE (PLAY lines + describe_transitions), SKATE3_SKIP_ANIM / SKIP_NTH; main.cpp
+HOOK_TARGET line and align / reckoning fields in --animated-board-trace.

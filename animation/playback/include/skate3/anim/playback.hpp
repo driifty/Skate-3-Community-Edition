@@ -246,6 +246,7 @@ private:
     TreeFactory factory_;
     std::optional<PlaybackTree> current_;
     std::optional<std::string> current_name_;
+    std::uint32_t next_serial_{}; // allocation order of the transition nodes (the pool lists are oldest first)
     std::shared_ptr<const AttributeMirror> mirror_ = std::make_shared<AttributeMirror>();
     SettableAttributes settable_;
     std::vector<AnimationAttribute> tree_attributes_;

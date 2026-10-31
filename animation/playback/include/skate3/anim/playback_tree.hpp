@@ -232,6 +232,7 @@ struct PlaybackTransition {
     TransitionSettings settings;
     float elapsed{};
     bool sequence_complete{};
+    std::uint32_t serial{}; // MotionAnimation node-pool allocation order (82D186F8); 0 for channel transitions
     PlaybackTransition(PlaybackTree from, PlaybackTree to, TransitionSettings);
     bool complete() const;
     void advance(float dt, float phase, AdvanceResult&);

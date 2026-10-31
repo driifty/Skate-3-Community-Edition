@@ -53,6 +53,7 @@ public:
         return !records_.empty();
     }
     bool loaded() const { return !records_.empty(); }
+    const TrickRecord* current() const { return current_; } // the trick on display (its identifier is the scoring_trick name)
     const std::string& last_log() const { return log_; }
 
     // One fixed tick (dt seconds). Returns true when the display input changed.

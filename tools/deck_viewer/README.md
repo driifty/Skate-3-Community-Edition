@@ -175,6 +175,31 @@ the preceding crouch pops at the graph's JumpHeightOverride floor (strength
 0.2); after the crouch AnticStrength reaches 0.99 and TrickHeight selects
 strength 1, as the stock data authors it.
 
+Pad recording (`--pad-record BASE`, playtest launcher `play-natepop.bat`): every physics tick of play, from the first tick
+after a map loads, is written to `BASE-<map>-<time>.script.txt` (the raw XInput state the tick's graph read, as `TICK pad
+BUTTONS_HEX LT RT LX LY RX RY` lines for ticks with input, then `N end`; replay with `--script-input` from the same start and
+physics mode) and `BASE-<map>-<time>.trace.tsv` (per tick: the pad, physics state, phase, trick flag, animation state / tree /
+action state, the trick display's trick, deck position, velocity, speed, pitch / roll / yaw in degrees). Ticks count up across
+resets and respawns (lab.ticks() restarts at both); each restart is a comment in the script (`# tick N: ...`), and a replay is
+only faithful up to the first one. Each map load starts a new pair. Replay WITHOUT `--advance-ticks` (the recording's tick 0 is
+the first physics tick after the load; `--advance-ticks 60` shifts the script 60 ticks). Verified: recording `grind_ledge.txt`
+and replaying the recording gives identical STATE / ANIM transitions and SCRIPT_DONE; the tester's first Nate pop recording
+segment (979 ticks, 2026-10-30) replays with identical pads, states and deck positions.
+
+F8 replay (`--f8-replay FILE`; playtest launcher `play-natepop.bat` with `natepop-example.txt`): F8 (menu closed) plays a pad
+script in the `--script-input` format (a `--pad-record` script, or the recomp TU3Trace `replay.txt`) from the current tick, one
+script tick per simulated tick in place of the controller (slot 0, as `--record` does); F8 again restarts it, T / Back cancels
+it, and the pad recording marks `# tick N: F8 replay start / done / cancelled`. `--f8-test-at FRAME` presses F8 at a presented
+frame and quits 120 ticks after the replay ends (hidden tests). Verified 2026-10-31: the recomp's `replay.txt` (a real-game Nate
+pop line) pressed at the default University spawn follows TU3's states through the Nate pop (103 -> 200 PhysicsAir at script
+tick 515, as in TU3) and lands.
+
+Comparison aids: `--spawn-yaw DEG` turns the spawn deck about +Y (heading = atan2(forward.x, forward.z), the trace's yaw_deg),
+so a TU3 recording replays from its exact start (`--spawn X,Y,Z --spawn-yaw DEG --script-input ...`). `--animated-board-trace`
+prints ANIMATED_BOARD lines per tick (the selector's animated-board input Skeleton12656 Z.y, mode 16420, board flipped, the
+animated / deck Z, the root heading alignment and the reckoning Z) and HOOK_TARGET lines (the animated board target against the
+deck, reckoning and root headings).
+
 ### Feedback producers ported into the viewer
 
 The physical feedback the riding families read is produced by reference

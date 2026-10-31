@@ -24,6 +24,34 @@ bool has_transition(const PlaybackTree& tree) {
                       tree.node);
 }
 
+// The service's transition-node pool (82D181D0; SkaterAnim 82B97F50 passes 4 nodes, 3 of them blends): the
+// transitions alive in the tree. play() only creates them on the from/to chain, never inside a BindPose.
+void collect_transitions(PlaybackTree& tree, std::vector<PlaybackTransition*>& out) {
+    if (auto* t = std::get_if<PlaybackTransition>(&tree.node)) {
+        out.push_back(t);
+        collect_transitions(*t->from, out);
+        collect_transitions(*t->to, out);
+    }
+}
+// 82D18658: the parent's from / to (or the current tree) takes the node's target (+12); the source (+16) is freed.
+bool collapse_transition(PlaybackTree& tree, std::uint32_t serial) {
+    auto* t = std::get_if<PlaybackTransition>(&tree.node);
+    if (!t) return false;
+    if (t->serial == serial) {
+        PlaybackTree target = std::move(*t->to);
+        tree = std::move(target);
+        return true;
+    }
+    return collapse_transition(*t->from, serial) || collapse_transition(*t->to, serial);
+}
+// The oldest (lowest serial) node, of the blend kinds only when `blends` is set; nullptr when none qualifies.
+PlaybackTransition* oldest_transition(const std::vector<PlaybackTransition*>& nodes, bool blends) {
+    PlaybackTransition* oldest = nullptr;
+    for (auto* t : nodes)
+        if ((!blends || t->settings.kind != 4) && (!oldest || t->serial < oldest->serial)) oldest = t;
+    return oldest;
+}
+
 PlaybackTree prune(PlaybackTree tree) {
     if (auto* transition = std::get_if<PlaybackTransition>(&tree.node)) {
         if (transition->complete()) return prune(std::move(*transition->to));
@@ -192,16 +220,42 @@ bool MotionAnimation::play(const PlaybackRequest& request) {
     current_.reset();
     // 82D186F8's no-current branch calls Play with start 0.
     if (request.start_time > 0.f && (request.transition.kind == 1 || prior)) tree.set_time(request.start_time);
+    std::vector<PlaybackTransition*> nodes;
+    if (prior) {
+        // 82D18780..87CC, before the new node is allocated: a blend (82D18AB8 / 82D18AF8, kinds 2 / 3) with all
+        // 3 blend nodes alive collapses the oldest blend; then 3 alive nodes of any kind (capacity 4 - 1)
+        // collapse the oldest node. The collapsed transition jumps to its target.
+        collect_transitions(*prior, nodes);
+        std::size_t blends = 0;
+        for (const auto* t : nodes) blends += t->settings.kind != 4 ? 1u : 0u;
+        if (request.transition.kind != 4 && blends == 3) {
+            collapse_transition(*prior, oldest_transition(nodes, true)->serial);
+            nodes.clear();
+            collect_transitions(*prior, nodes);
+        }
+        if (nodes.size() == 3) {
+            collapse_transition(*prior, oldest_transition(nodes, false)->serial);
+            nodes.clear();
+            collect_transitions(*prior, nodes);
+        }
+    }
+    const auto make_node = [&](PlaybackTree from, PlaybackTree to) {
+        PlaybackTransition node(std::move(from), std::move(to), request.transition);
+        node.serial = ++next_serial_;
+        return PlaybackTree{std::move(node)};
+    };
     if (!prior) {
         current_ = std::move(tree);
-    } else if (request.transition.under != 0 && std::holds_alternative<PlaybackTransition>(prior->node)) {
-        // transitionUnder: the running transition's target becomes the source of a nested one.
-        auto& running = std::get<PlaybackTransition>(prior->node);
-        PlaybackTree old_to = std::move(*running.to);
-        *running.to = PlaybackTree{PlaybackTransition(std::move(old_to), std::move(tree), request.transition)};
+    } else if (request.transition.under != 0 && !nodes.empty()) {
+        // transitionUnder (82D188AC / 82D18954): the NEWEST node's target becomes the source of the new one.
+        auto* newest = nodes.front();
+        for (auto* t : nodes)
+            if (t->serial > newest->serial) newest = t;
+        PlaybackTree old_to = std::move(*newest->to);
+        *newest->to = make_node(std::move(old_to), std::move(tree));
         current_ = std::move(prior);
     } else {
-        current_ = PlaybackTree{PlaybackTransition(std::move(*prior), std::move(tree), request.transition)};
+        current_ = make_node(std::move(*prior), std::move(tree));
     }
     current_name_ = request.animation;
     return true;
