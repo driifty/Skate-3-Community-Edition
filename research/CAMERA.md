@@ -39,11 +39,65 @@ angle trackers, roll about the view axis. FOV = atan(35/(2 lens))*114.59 deg, di
 Ported later: world collision (exact TU3 swept-sphere query, `camera_sweep.cpp`) and the drop predictor (see Verification).
 Ported later: wall avoidance (path evaluators, trail breadcrumbs; `pillar` scenario).
 Ported later: shake (`.shk` samples + landing impulse).
-Not ported: grind/manual/wipeout
-states, look stick. (2026-10-28: the Low graph's OffBoard branch and its OnBoard HandPlant state are transcribed in
+Ported later: the look stick (2026-10-30, "Look stick" below). Ported later: the WipeOut states and the
+wipeout subject (2026-10-31, research/BAILS.md "The bail camera"). Not ported: grind/manual states. (2026-10-28: the Low graph's OffBoard branch and its OnBoard HandPlant state are transcribed in
 `choose()`, fed by the deck viewer's TU3 subject off the board / in the hand plant; compass headings 6 (orbit), 7
 (follow) and 8 are computed exactly by `include/skate3/camera_compass.hpp`; headings 2 and 5 stay 0, as the reference
 never writes them. See tools/deck_viewer/README.md "Camera off the board" / "Hand plant camera".)
+
+## Look stick (off-board right stick), 2026-10-30
+
+Ported from the TU3 listing (feature_dis over tu3-mapped.bin, IDA copy `research/private/tu3/symbols/sk83_tu3-camera.i64`,
+retail data `private/camera.s3cam`, retail `data/config/input.cfg`); the Rust reference was not used for anything new.
+Code: `include/skate3/camera_compass.hpp` (`update_orbit` checked, `update_free_cam` new), `src/camera_rig.cpp`
+(subject look, FreeCamManager step, Rig+360, blend types 17..19), `tools/deck_viewer/main.cpp` (publication).
+
+Chain, all RECOVERED:
+1. Pad: 8296D5F8 radial dead zone 0.25 (820C6D98), x 1.42857 (822F8EF0), clamp 1; input.cfg `RStickU = Button22`,
+   `RightAnalogStickUD = RStickU - RStickD` (up = +1). Off-board intents 8259C260: `OB_LookAtX / Y` = right X / Y.
+2. The stock graph returns them as `OB_LookAtX / Y` attributes; ProcessAnimAttributes 82BDBB90 / 82BDBBB4 store
+   Processed2704 / 2708 (cleared every tick by ProcessedPhysIn::Reset 82BF9EF0, 82BFA334 / 33C).
+3. PhysicalPlayerHiLOD::Update5_ProcessOutput 82DB75CC..75EC copies them to PhysOut_Skeleton +552 / +556.
+4. Subject publisher 82DF69C0, 82DF76DC..773C: look = (+552, +556, 0, 0), X negated when camera globals +24 is set and Y
+   when +25 is set; Iris::Subject setter vtable +120 stores it at Subject+576 (getter +472 = 82DFD868). CameraManager
+   8252FF6C..FFB0 fills +24 / +25 from ProfileBackEnd bytes 193 / 192, which FrontEndState_Options::GetStringValue
+   8260D968 shows as ID_GAMESETTINGS_AXIS_INVERTED / NORMAL and 8260C5FC / C68C toggle. Fresh profile: both 0
+   (ProfileBackEnd settings init 824FFAB0, 824FFB64 / 824FFB68). Viewer: `--camera-invert-x` / `--camera-invert-y`.
+5. Readers of Subject+576 (every vtable +472 call in the image): the compass input (82DF7B90 -> +208), CameraMan::Update
+   82DFEC90 (FreeCamManager) and ShotManager2::GetBlendRawValue 82E07708 (blend types 17 = X, 18 = Y, 19 =
+   GetLookStickHeading 82E00F78). No retail shot uses blend types 17..19.
+6. Orbit compass 82DF4100 (heading 6, only while the shot's compass north is 6; any other compass resets the orbit
+   point to the camera position and the delta to 0): stick = -look X, dead zone 0.3, step = (stick -+0.3) * dt *
+   4.48799 (pi / 0.7: a full stick turns 180 deg/s), delta = delta * r + (1 - r) * step with r = 0.95 idle / 0.9 turning
+   (so after release the orbit coasts about 60 deg more), wrap 82DF3500, the orbit point kept 2 m from the subject and
+   within 30 deg of the camera's actual direction. The compass dt is 1/60 (0 on a reset), 82DF7B90. The port's
+   `update_orbit` (written earlier from the Rust candidate) was rechecked instruction by instruction and matches; TU3
+   rotates with XMVectorSinCos 82473A08 where the port uses XMVectorSin / Cos 824531C8 / 82473930: an exact binary32
+   emulation of both orders gives identical bits for all 405 sampled angles in the orbit's range (|angle| <= 0.2).
+7. FreeCamManager (CameraMan+588, tag "FreeCamManager", ctor zeroes pitch +4 / yaw +8): CameraMan::Update passes the look
+   stick when the active shot's OptionUseFreeCamStick (Shot+153; the first leaf on a reset) is set, else zero, and clears /
+   sets Rig+517 bit 4 the same way. Update 82E084A0, fixed 1/60 step: target = clamp(look * offset * deg, +-(pi/2 - 5 deg));
+   value += (target - value) * speed / 60. Pitch from Y with FreeCamElevationOffset 30 / FreeCamElevationSpeed 2, yaw
+   from X with FreeCamHeadingOffset 0 / FreeCamHeadingSpeed 1 (GameCameraParameters 936 / 944 / 948 / 956 =
+   CameraAttribManager 952 / 960 / 964 / 972, parameters at +16 per 8252FBF0, ReadAttribs 8252F6E4..F728 from the camera
+   `freecam` collection, Init 8252E884 key 42C5FF847BC2C700 = attrib_hash64("freecam")). Only the pitch is read: 82DFF30C,
+   then 82DFF73C stores Rig+360 = drop-predictor elevation + pitch. Rig+360 is the port's `elevation_offset`
+   (positioning 82E03880..38FC adds it to the elevation tracker and Rig+364; framing 82E036C0). The yaw is never read.
+8. Shots: `offboard_ground` (OffBoard.Default) has OptionUseFreeCamStick 1 and compass 6, distance 3, elevation 25,
+   smoothing 0.1; also free-cam: offboard, drop_in, runout, high_offboard_ground. Compass 6 without the free-cam option:
+   offboard_low_air, offboard_air, high_offboard, high_runout, observer. On the board (bl_chase etc.) neither applies:
+   the orbit resets and the pitch eases back to 0 at 2/s.
+
+Result (scripted, `--hidden --camera-trace 1`, right 1 0 / 0 1 / -0.5 0 off the board): delta -0.005236 on the first
+full-right tick, -0.05236 per tick held (3 deg per tick), about 207 deg turned by 1 s of stick plus the coast; full up
+gives 1.000 deg then 1.967 deg of pitch, 26.08 deg after 1 s (the camera rises and looks down), easing back after the
+release; a half stick (raw 0.5 -> 0.357 after the pad dead zone) turns 0.256 rad/s. CTest `camera_rig_retail_profile`
+checks these values; `respawn_camera_vs_rust` is unchanged (word for word).
+
+Remaining approximations (shared with the rest of the port, not new): reciprocals use an exact 1/x before the Newton
+steps where TU3 starts from the hardware vrefp estimate (HeadingFromDirection 82DF3888, Normalize 82DF3500); for the
+orbit's angles this cannot change `trunc` in Normalize, and the 1-ulp question for the heading's atan input is open.
+Not verified against the real game in play.
 
 ## Inferred / host-provided
 Host values (deck viewer): board-under-skater = deck, head/feet from the hips, damped COM = COM, flat-floor ballistic trajectory

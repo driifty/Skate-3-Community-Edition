@@ -234,6 +234,12 @@ struct GraphSkater::Impl {
     ref::SteeringSettings steering_settings;
     ref::TruckSteeringState truck_steering;
     float steering_push_scalar{}, steering_damped_turn{};
+    // Processed2760: the player's truck tightness (PlayersBackEnd entry +144 -> AnimOut +10788 at 82593988 -> ProcessDataAnimOut
+    // 82DB5CC0); 0.7 is TU3's default entry (sub_824FA9A0) and AI skaters' constant (0x821161AC)
+    float truck_tightness_2760 = std::bit_cast<float>(0x3F333333u);
+    // ==== Create-A-Skater ==== the D-pad gestures {Up, Down, Left, Right} (record +8220..+8232 -> SkaterAnim +15228, read by
+    // CharacterGesture::Update 0x82BAA320 through ISkaterAnim +56); GestureSet::Reset 0x824FA730 gives {0, 1, 2, 3}
+    std::array<std::uint32_t, 4> gesture_selections{0u, 1u, 2u, 3u};
     std::size_t physics_mode = 1; // AnimationProfile physics_mode index (Paths::physics_mode)
     // PhysicsGround UpdateSkateboard's steering prefix (ground_riding.hpp steer): SpeedWobble
     // 82C0DBE8 between the tilt and the truck targets, its stock settings (physics_speed_wobble,
@@ -427,6 +433,16 @@ void GraphSkater::set_grind_trick_reckoning(const std::array<std::array<float, 4
     impl_->grind_trick_rotation = trajectory_rotation;
 }
 // ==== respawn ==== skater_animation.rs checkpoint_stance / request_checkpoint_stance.
+void GraphSkater::set_natural_stance(bool regular) { impl_->skater->set_natural_stance(regular ? 0u : 1u); }
+// ==== Create-A-Skater ==== the custom skater's record at spawn (ApplyPlayerAttributes 0x827D8450 -> GetCACSettings 0x82590B50 ->
+// SkaterAnim::Initialize 0x82B97E38): NaturalStance 0 regular / 1 goofy; style 1 Loose, 2 Gonzo, 3 and above Aggressive, and
+// style 0 (a null name) makes no style call, so the default stays.
+void GraphSkater::set_customisation(bool regular, int style) {
+    if (style <= 0) impl_->skater->set_natural_stance(regular ? 0u : 1u);
+    else impl_->skater->set_customisation(regular ? 0u : 1u, static_cast<std::uint32_t>(std::min(style, 3)));
+}
+void GraphSkater::set_truck_tightness(float tightness) { impl_->truck_tightness_2760 = tightness; }
+void GraphSkater::set_gesture_selections(const std::array<std::uint32_t, 4>& up_down_left_right) { impl_->gesture_selections = up_down_left_right; }
 std::uint32_t GraphSkater::checkpoint_stance() const { return impl_->skater->checkpoint_stance(); }
 void GraphSkater::request_checkpoint_stance(std::uint32_t foot) { impl_->skater->request_checkpoint_stance(foot); }
 // ==== end respawn ====
@@ -990,8 +1006,12 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     // completed tick in category 500, not grabbing an object (OffBoard 304) and not LandingOnDeck 503, the
     // left stick (actions 64 / 65) becomes the camera-relative world X / Z the off-board intents publish as
     // OB_BipedWorldX / Z (82898D98..8FAC: [-LR, 0, UD] through the presentation camera basis).
+    // ==== bails ==== 82898B80..8BE0: with State75 clear the remap runs on State+83 instead (the Wipeout300 Fill,
+    // 82D3EF84, and the FootPlant Fill's 626 || 627, 82D7112C), so the bail's WipeoutControlX / Y (Processed2824 /
+    // 2828, read as world X / Z by 82D3C3F8 / 82D3CB50 / 82D3DD40 / 82D3E678) are camera-relative too.
+    const bool remap = category_12 == 500u ? !offboard.flag_304 && state_16 != 503u : publication && publication->state_83;
     std::optional<std::array<float, 2>> offboard_axes;
-    if (category_12 == 500u && !offboard.flag_304 && state_16 != 503u && I.camera_basis)
+    if (remap && I.camera_basis)
         offboard_axes = input::offboard_camera_axes({actions.value(64), actions.value(65)}, *I.camera_basis);
     input::OffboardActionMap remapped(actions, offboard_axes);
     const auto intents = I.listener.tick(remapped, context);
@@ -1116,8 +1136,9 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     m.gesture_physical = motion::native::GesturePhysical{
         offboard.owner && (I.previous_offboard_2480 & 0x1000u) != 0u, // REF 82DB74D8 Processed2480 bit 12 (HippyJumping; HOST false with --host-offboard) ==== offboard ====
         category_12 == 500u,                         // REF category_12 == 500 ==== offboard ====
-        std::array<std::uint32_t, 4>{0u, 1u, 2u, 3u}, // REF AnimationProfile gesture selections
-        false, false};                               // REF suppress_up, force_brake_bypass
+        I.gesture_selections,                        // REF AnimationProfile gesture selections (the record's)
+        false,                                       // REF suppress_up: a HUD claiming D-pad Up (sub_82B988B8; none shown)
+        true};                                       // REF force_brake_bypass: !FE state 55 / 27 on the stack (sub_82594AA8), true in play
     m.shove_physical = motion::hand::ShovePhysical{
         false,          // HOST interaction trigger: Processed probe 1792 (interaction probe owner)
         {},             // REF zero without a trigger
@@ -1522,11 +1543,11 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
             ref::ground::SpeedWobbleInput wobble_input{};
             wobble_input.speed = speed_2612;
             wobble_input.center_of_mass_height = ref::length(com_to_deck);
-            wobble_input.truck_tightness = std::bit_cast<float>(0x3F333333u); // Processed2760 (initial equipment 82593988/94)
+            wobble_input.truck_tightness = I.truck_tightness_2760; // Processed2760 (equipment 82593988)
             out.ground.wobble_tilt = ref::ground::steer(
                 I.ground_settings,
                 {I.processed.turn, I.processed.hard_turn, absolute, switched ? -1.f : 1.f, I.processed.balance,
-                 std::bit_cast<float>(0x3F333333u) /* Processed2760: initial equipment truck tightness 82593988/94 */,
+                 I.truck_tightness_2760 /* Processed2760: equipment truck tightness 82593988 */,
                  I.processed.push_contact},
                 wobble_input, I.steering_push_scalar, I.steering_damped_turn, I.wobble, I.truck_steering, truck_flags_2468,
                 truck_flags_2472);
@@ -1542,7 +1563,7 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
             const float tilt = ref::calculate_tilt(
                 I.ground_settings.steering,
                 {I.processed.turn, I.processed.hard_turn, absolute, switched ? -1.f : 1.f, I.processed.balance,
-                 std::bit_cast<float>(0x3F333333u) /* Processed2760: initial equipment truck tightness 82593988/94 */,
+                 I.truck_tightness_2760 /* Processed2760: equipment truck tightness 82593988 */,
                  I.processed.push_contact},
                 &I.slide_steering_push, &I.slide_damped_turn);
             I.truck_steering.update(tilt, I.ground_settings.steering.tilt_blending, truck_flags_2468, truck_flags_2472);

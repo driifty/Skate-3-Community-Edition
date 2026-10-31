@@ -2,6 +2,7 @@
 #include "skate3/assets/apt_script.hpp"
 #include "skate3/assets/freeskate_options.hpp"
 #include "skate3/assets/spawn_skater.hpp"
+#include "skate3/assets/retail_screen.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <stdexcept>
@@ -29,6 +30,7 @@ std::string sound_hash(std::uint32_t hash) {
 // Native FE sound cues (sub_825C7300(hash)) the states play; names are not recovered.
 constexpr std::uint32_t sound_back = 1288222744u, sound_legend = 2098979331u, sound_tab = 952178913u;
 constexpr std::uint32_t sound_crossbar_select = 0xEA160671u /* -367625615 */, sound_crossbar_leave = 0x83ADA44Bu /* -2085775541 */;
+constexpr std::uint32_t sound_crossbar_back = 0x4CC8B818u; // StartHub level 2 B (0x8261B560)
 
 // challengemap.apt SetState codes; names from the kChallengeMap_* table (disc 0x82FCA1C0).
 enum MapState {
@@ -367,6 +369,7 @@ AptValue ChallengeMapScreen::game(std::string_view method, std::span<const AptVa
 PauseFrontEnd::PauseFrontEnd(CrossbarScreen& crossbar, ChallengeMapScreen* map) : crossbar_(crossbar), map_(map) {}
 
 bool PauseFrontEnd::active() const {
+    for (const auto& [row, screen] : screens_) if (screen && screen->is_open()) return true;
     return state_ != State::closed || crossbar_.is_open() || (map_ && map_->is_open());
 }
 
@@ -377,8 +380,25 @@ void PauseFrontEnd::open_spawn_picker() {
     events.push_back("FE push spawn skater (scene)");
 }
 
+bool PauseFrontEnd::open_screen(std::string_view row) {
+    const auto found = screens_.find(row);
+    if (found == screens_.end() || !found->second) return false;
+    if (crossbar_.is_open()) crossbar_.leave(sound_hash(sound_crossbar_leave));
+    current_ = found->second;
+    current_->open();
+    state_ = State::screen;
+    events.push_back("FE push " + std::string(row));
+    return true;
+}
+
 void PauseFrontEnd::toggle() {
     switch (state_) {
+    case State::screen:
+        if (current_) current_->close();
+        crossbar_.release_blur();
+        state_ = State::closed;
+        events.push_back("FE pop all");
+        break;
     case State::closed:
         if (crossbar_.is_open()) return; // still playing its outro
         crossbar_.open();
@@ -414,27 +434,55 @@ void PauseFrontEnd::toggle() {
 }
 
 void PauseFrontEnd::input(FeInput input) {
+    if (state_ == State::crossbar && crossbar_.model().menu_level() == 2) { // StartHub ReceiveInput 0x8261B560, sub-option level
+        switch (input) {
+        case FeInput::up: crossbar_.navigate_sub_option(-1); return;
+        case FeInput::down: crossbar_.navigate_sub_option(1); return;
+        case FeInput::back:
+            crossbar_.play_native_sound(sound_hash(sound_crossbar_back));
+            crossbar_.close_sub_options();
+            return;
+        case FeInput::select: { // the movie's picker -> Game.OnMenuSelect(0, sub) -> StartHub OnMenuSelect 0x8261E4A0
+            const auto* item = crossbar_.selected_item();
+            const int sub = crossbar_.model().sub_option();
+            events.push_back("crossbar sub-option " + (item ? item->name : std::string("?")) + " " + std::to_string(sub));
+            if (item && sub_option_selected && sub_option_selected(*item, sub)) { // PopToState(0): the pause menu closes
+                crossbar_.close();
+                state_ = State::closed;
+                events.push_back("FE pop all");
+            }
+            return;
+        }
+        default: return;
+        }
+    }
     if (state_ == State::crossbar) {
         switch (input) {
         case FeInput::select: {
             const auto* item = crossbar_.selected_item();
-            if (!item || !crossbar_.ready()) return;
+            if (!item || !crossbar_.ready() || !crossbar_.selected_item_enabled()) return;
             crossbar_.play_native_sound(sound_hash(sound_crossbar_select));
-            if (item->name == "ChallengeMap" && map_) { // sub_826004A8 case 1: push FE state 17
+            if (item->name == "ChallengeMap" && map_) { // Host route: original ChallengeMap screen; native dispatch address unresolved.
                 crossbar_.leave(sound_hash(sound_crossbar_leave)); // OnLeave sub_825FF880
                 map_->open();                                     // OnEnter sub_82628B28
                 state_ = State::challenge_map;
                 events.push_back("FE push challenge map");
-            } else if (item->name == "SoloFreeskate" && (picker_ || options_)) { // Career Free Play: the skater picker (X = Settings, A = Go Skate!)
+            } else if ((item->name == "SoloFreeskate" || item->name == "SoloFreeskateOptions") && (picker_ || options_)) { // Career Free Play: the skater picker (X = Settings, A = Go Skate!)
                 crossbar_.leave(sound_hash(sound_crossbar_leave));
                 if (picker_) { picker_->open(); state_ = State::spawn_skater; events.push_back("FE push spawn skater"); }
                 else { options_->open(); state_ = State::free_skate_options; events.push_back("FE push free skate options"); }
-            } else if (item->name == "SoloFreeskateOptions" && options_) { // Free Play mode row
+            } else if(item->name=="ResumeCareer"){
+                resume_career_=true;crossbar_.close();state_=State::closed;
+                events.push_back("FE resume career requested");
+            } else if (item->sub_option_kind >= 0 && crossbar_.model().num_sub_options() > 0) { // row select 0x8261BC30 -> 0x8261DA58
+                crossbar_.open_sub_options();
+                events.push_back("crossbar sub-options " + item->name);
+            } else if (const auto found = screens_.find(item->name); found != screens_.end() && found->second) {
                 crossbar_.leave(sound_hash(sound_crossbar_leave));
-                options_from_picker_ = false;
-                options_->open();
-                state_ = State::free_skate_options;
-                events.push_back("FE push free skate options");
+                current_ = found->second;
+                current_->open();
+                state_ = State::screen;
+                events.push_back("FE push " + item->name);
             } else {
                 events.push_back("crossbar select " + item->name + " (state not ported)");
             }
@@ -461,7 +509,12 @@ void PauseFrontEnd::input(FeInput input) {
             return;
         }
         if (picker_->input(input)) {
-            if (input == FeInput::select) { crossbar_.release_blur(); state_ = State::closed; events.push_back("FE go skate"); }
+            if (input == FeInput::select) {
+                crossbar_.release_blur(); state_ = State::closed; events.push_back("FE go skate");
+                // INFERRED from the row help ("Disable career mode and play using custom options"): Go Skate! from the Career
+                // Free Play row leaves career mode, so the crossbar becomes the FreePlay mode's (ResumeCareer goes back).
+                if (crossbar_.model().mode().key == "Career" && crossbar_.model().set_mode("FreePlay")) events.push_back("FE crossbar mode FreePlay");
+            }
             else { crossbar_.open(false); state_ = State::crossbar; events.push_back("FE pop spawn skater"); }
         }
         return;
@@ -470,6 +523,15 @@ void PauseFrontEnd::input(FeInput input) {
         if (options_->input(input)) {
             if (picker_ && (picker_->is_open() || options_from_picker_)) { picker_->open(); state_ = State::spawn_skater; events.push_back("FE pop free skate options to spawn skater"); }
             else { crossbar_.open(false); state_ = State::crossbar; events.push_back("FE pop free skate options"); }
+        }
+        return;
+    }
+    if (state_ == State::screen && current_) {
+        if (current_->input(input)) {
+            current_->close();
+            crossbar_.open(false); // the pause blur stays up
+            state_ = State::crossbar;
+            events.push_back("FE pop screen");
         }
         return;
     }
@@ -486,6 +548,7 @@ void PauseFrontEnd::update(double seconds) {
     if (map_) map_->update(seconds);
     if (options_ && options_->is_open()) options_->update(seconds);
     if (picker_ && picker_->is_open()) picker_->update(seconds);
+    for (auto& [row, screen] : screens_) if (screen && screen->is_open()) screen->update(seconds);
 }
 
 void PauseFrontEnd::render(std::vector<render::UiVertex>& vertices, std::vector<render::UiBatch>& batches) const {
@@ -494,6 +557,7 @@ void PauseFrontEnd::render(std::vector<render::UiVertex>& vertices, std::vector<
     if (map_) map_->render(vertices, batches);
     if (options_ && options_->is_open()) options_->render(vertices, batches);
     if (picker_ && picker_->is_open()) picker_->render(vertices, batches);
+    for (const auto& [row, screen] : screens_) if (screen && screen->is_open()) screen->render(vertices, batches);
 }
 
 } // namespace skate3::assets

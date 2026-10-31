@@ -16,6 +16,8 @@ def main():
     ap.add_argument('--repo', type=Path, default=Path(__file__).resolve().parents[2])
     ap.add_argument('--only', default='eric_koston')
     ap.add_argument('--debug', action='store_true')
+    ap.add_argument('--derive-missing-frames', action='store_true', help='pass through to glb_to_skater: derive T/B for meshes whose RX2 has none (ai_skater_06 InnerTorso)')
+    ap.add_argument('--out', type=Path, default=None, help='output folder (default <repo>/private/npcs/pros_f); work/ and library/ go below it')
     a = ap.parse_args()
     args_debug = a.debug
     S = a.setup_source
@@ -59,18 +61,34 @@ def main():
     nr_mod.convert = cg.convert
     if args_debug:
         nr_mod.CONTENT_ERRORS = ()  # let the traceback through
+    # native_roster.prepare merges an `alpha` texture into the diffuse with putalpha(); the A.I. skater hair has a 64x64 alpha next to a
+    # 128x128 diffuse ('images do not match'). Resize the alpha to the diffuse (only reached where it used to raise).
+    from PIL import Image
+    _putalpha = Image.Image.putalpha
+    def putalpha(self, alpha):
+        if isinstance(alpha, Image.Image) and alpha.size != self.size:
+            alpha = alpha.resize(self.size, Image.BILINEAR)
+        return _putalpha(self, alpha)
+    Image.Image.putalpha = putalpha
     keys = a.only.split(',')
     nr.roster = lambda rows: [{'key': k, 'recipe': k, 'name': k.replace('_', ' ').title(), 'category': 'Pro', 'animation_style': 'Aggressive'} for k in keys]
-    out = a.repo / 'private/npcs/pros_f'
+    out = a.out or a.repo / 'private/npcs/pros_f'
     lib = out / 'library'; lib.mkdir(parents=True, exist_ok=True)
     report = nr.prepare(a.game_root, a.repo, lib, a.repo / 'private/npcs/skater-collections.json', out / 'work', only=set(keys), report_path=out / 'report.json')
+    failures = []
     for row in report:
         if row['status'] != 'ready':
-            print('SKIP', row['key'], row.get('error')); continue
+            print('SKIP', row['key'], row.get('error')); failures.append(row['key']); continue
         glb = lib / 'entries' / row['id'] / 'character.glb'
         target = out / f"{row['key']}.s3skater"
-        subprocess.run([sys.executable, '-B', str(a.repo / 'tools/glb_to_skater.py'), str(glb), str(target), '--skinned-character', '--native-frames',
-                        '--rx2-model-root', str(out / 'work' / row['key'] / 'models'), '--rx2-parser-dir', str(S / 'tools/vendor/skate3_anim')], check=True)
+        cmd = [sys.executable, '-B', str(a.repo / 'tools/glb_to_skater.py'), str(glb), str(target), '--skinned-character', '--native-frames',
+               '--rx2-model-root', str(out / 'work' / row['key'] / 'models'), '--rx2-parser-dir', str(S / 'tools/vendor/skate3_anim')]
+        if a.derive_missing_frames:
+            cmd.append('--derive-missing-frames')
+        if subprocess.run(cmd).returncode:
+            print('FAIL', row['key']); failures.append(row['key'])
+    if failures:
+        print('NOT CONVERTED:', ','.join(failures)); sys.exit(1)
 
 if __name__ == '__main__':
     main()

@@ -175,31 +175,6 @@ the preceding crouch pops at the graph's JumpHeightOverride floor (strength
 0.2); after the crouch AnticStrength reaches 0.99 and TrickHeight selects
 strength 1, as the stock data authors it.
 
-Pad recording (`--pad-record BASE`, playtest launcher `play-natepop.bat`): every physics tick of play, from the first tick
-after a map loads, is written to `BASE-<map>-<time>.script.txt` (the raw XInput state the tick's graph read, as `TICK pad
-BUTTONS_HEX LT RT LX LY RX RY` lines for ticks with input, then `N end`; replay with `--script-input` from the same start and
-physics mode) and `BASE-<map>-<time>.trace.tsv` (per tick: the pad, physics state, phase, trick flag, animation state / tree /
-action state, the trick display's trick, deck position, velocity, speed, pitch / roll / yaw in degrees). Ticks count up across
-resets and respawns (lab.ticks() restarts at both); each restart is a comment in the script (`# tick N: ...`), and a replay is
-only faithful up to the first one. Each map load starts a new pair. Replay WITHOUT `--advance-ticks` (the recording's tick 0 is
-the first physics tick after the load; `--advance-ticks 60` shifts the script 60 ticks). Verified: recording `grind_ledge.txt`
-and replaying the recording gives identical STATE / ANIM transitions and SCRIPT_DONE; the tester's first Nate pop recording
-segment (979 ticks, 2026-10-30) replays with identical pads, states and deck positions.
-
-F8 replay (`--f8-replay FILE`; playtest launcher `play-natepop.bat` with `natepop-example.txt`): F8 (menu closed) plays a pad
-script in the `--script-input` format (a `--pad-record` script, or the recomp TU3Trace `replay.txt`) from the current tick, one
-script tick per simulated tick in place of the controller (slot 0, as `--record` does); F8 again restarts it, T / Back cancels
-it, and the pad recording marks `# tick N: F8 replay start / done / cancelled`. `--f8-test-at FRAME` presses F8 at a presented
-frame and quits 120 ticks after the replay ends (hidden tests). Verified 2026-10-31: the recomp's `replay.txt` (a real-game Nate
-pop line) pressed at the default University spawn follows TU3's states through the Nate pop (103 -> 200 PhysicsAir at script
-tick 515, as in TU3) and lands.
-
-Comparison aids: `--spawn-yaw DEG` turns the spawn deck about +Y (heading = atan2(forward.x, forward.z), the trace's yaw_deg),
-so a TU3 recording replays from its exact start (`--spawn X,Y,Z --spawn-yaw DEG --script-input ...`). `--animated-board-trace`
-prints ANIMATED_BOARD lines per tick (the selector's animated-board input Skeleton12656 Z.y, mode 16420, board flipped, the
-animated / deck Z, the root heading alignment and the reckoning Z) and HOOK_TARGET lines (the animated board target against the
-deck, reckoning and root headings).
-
 ### Feedback producers ported into the viewer
 
 The physical feedback the riding families read is produced by reference
@@ -1112,8 +1087,35 @@ wall ride's riding outputs); the
 C++ contact bodies carry no feedback subscription (contact word 11 bit 3), so
 the owner sets it on its observed copy of the solved rows; Exit restores the
 lab's standard wheel material (not the profile's); WipeoutGround's target 1 /
-COM lift start at 0 (the riding targets carry no COM lift); the off-board
-runout states (500s) are not run, so IsRunout only steers the motion graph.
+COM lift start at 0 (the riding targets carry no COM lift). (Corrected 2026-10-31:
+the off-board states run now, so a runout plays Dismount.Ground.Runout and goes to
+BipedGround 500 by the graph attributes, as TU3 does.)
+
+**Bail camera and the bail's left stick** (2026-10-31, `==== bails ====`, from the
+TU3 listing; every address in research/BAILS.md). The audit of the whole bail path
+against the listing (requests, IsWipeout / IsRunout, WipeoutGround 300, the drive
+weights, the recovery, Teleporting 702, runouts) found it matching; two pieces
+were missing:
+- The camera graph's first state, WipeOut (IsWipingOut = State59): Freefall ->
+  `wipeout` (in 0.1), the body tweaks (the latched Wipeout300 profile, Animation148)
+  -> `wipeout_cannonball` / `_judokick` / `_swandive` / `_torpedo`, SlowMo (HOST
+  false: no Hall of Meat bone scorer) -> `wipeout_slowmo`. While State59 the subject
+  root is the effective skeleton root (82DF80D8; the wipeout root keeps it on the
+  ragdoll) instead of the deck, and during 300 Air452 / the predicted impact feed the
+  follow compass. So a bail now pulls the camera back to 3.4 m, 35 deg up, following
+  the skater's COM, instead of chasing the flying board at 1.8 m. The HOST "jump >
+  2 m" camera reset skips the tick where the followed point switches between the deck
+  and the wipeout root (TU3 resets only at TeleportPlayerNow). `--host-wipeout-camera`
+  keeps the old camera.
+- State+83 (Wipeout300 Fill 82D3EF84; FootPlant Fill when its 626 || 627, 82D7112C):
+  with State75 clear, PlayerUI 82898B80..8BE0 remaps the left stick camera-relative,
+  as off the board. The bail's WipeoutControlX / Y (profile input, tilt, air control,
+  push-off) now follow the camera; before they were raw stick axes used as world X / Z.
+  `--host-state83` keeps the raw stick.
+Check: `--camera-trace 1` on a 9 m drop shows `wipeout state=WipeOut.Freefall` from
+the bail tick, distance 2.0 -> 3.4 and elevation 5 -> 35 deg over about a second, then
+`bl_chase` at the teleport; the manual bail chord (LT + RT full, LS + RS) in the air
+with the left stick held gives different hips paths with and without `--host-state83`.
 
 ### Wall rides
 
@@ -1789,9 +1791,24 @@ point while the camera follows the skater. Verified: CTest `respawn_camera_vs_ru
 SubjectPosePublisher; word for word). `--host-offboard-camera` keeps the HOST
 subject and graph. HOST: dropping-in (the graph host publishes no
 AnimationControlOutput bit 22, so DroppingIn is never chosen); the WipeOut branch
-ahead of OffBoard is not transcribed (the viewer publishes no WipingOut subject flag;
-it falls through as before); no look stick (0) and no fixed-in-air subject (452 = 0);
+ahead of OffBoard is transcribed since 2026-10-31 (Wipeouts, "Bail camera"); the
+fixed-in-air subject (452) is published only by the wipeout's retained-velocity phase;
 the on-board categories keep the HOST subject (the board-tied COM, the held frame).
+
+**Look stick off the board** (2026-10-30, `==== camera ====`, from the TU3 listing only; details and every address in
+research/CAMERA.md "Look stick"). On foot the right stick moves the camera as in TU3: main.cpp publishes the completed
+tick's Processed2704 / 2708 (the stock graph's `OB_LookAtX / Y` attributes, PhysOutSkeleton +552 / +556) as the
+subject's look stick (Subject+576, 82DF76DC..773C) in every REF category, negated by `--camera-invert-x` / `-y` (the
+game's axis invert options, off in a fresh profile). `offboard_ground` uses compass 6 and OptionUseFreeCamStick, so:
+X turns the orbit compass 82DF4100 (dead zone 0.3 after the pad's own 0.25, a full stick 180 deg/s, smoothing 0.9 while
+turning / 0.95 idle, so it coasts about 60 deg after release, held within 30 deg of the camera's actual direction);
+Y drives FreeCamManager 82E084A0 (camera/freecam: +-30 deg at full stick, eased at 2/s, clamp 85 deg) whose pitch adds to
+the rig's elevation offset (Rig+360, 82DFF73C): stick up raises the camera and looks down. Released, the pitch eases back
+to 0; the heading stays where the orbit left it. Back on the board (bl_chase: compass 0, no free-cam option) the orbit
+resets to the camera and the pitch eases out. Check: `--camera-trace 1` prints `look=(x y) orbit_delta heading6
+freecam_pitch elev_offset`; scratch script `0 hold Y 6` / `120 right 1 0 60` / `240 right 0 1 60` gives delta
+-0.005236 on the first tick (-0.05236 held), pitch 1.000 / 1.967 deg on the first two up ticks, 26.08 deg after 1 s.
+CTest `camera_rig_retail_profile` checks those values.
 
 #### Air mount hand-back (board retrieval, rider contacts, air collision requests)
 
@@ -2393,6 +2410,133 @@ The launcher automatically loads `private/retail-board/board.s3skater` when
 present. Geometry, textures and provenance remain ignored/private. See
 `research/BOARD_RENDER_ASSETS.md` for source hashes and binding limitations.
 
+## Living world
+
+`--living-world` adds the population: census pedestrians, traffic on the RAIN roads and ambient AI skaters on the
+district's recorded lines, at the Free Play sliders' density (pause menu > Free Play > X Settings). Inputs, TU3 rules,
+what is still HOST, verification and the other `--lw-*` flags: research/LIVING_WORLD.md "Port (deck viewer)".
+Regenerate the inputs with tools/livingworld/convert_{peds,vehicles,aiskaters}.py, pack_population.py and pack_aipaths.py
+(research/LIVING_WORLD.md "Data" / "Models"). `--lw-list-clips` prints the pedestrian and skater bank clip names (to check
+the clip names the population plays). Each spawn draws its clothing / paint colours from the model's colour lists (the
+S3CENSUS2 `model` lines) and fades with the camera distance (pedestrians 45 -> 55 m, vehicles 65 -> 75 m; dithered, HOST);
+AI skaters fade in over a second and join another line within 4 m at the end of theirs. The `LIVING_WORLD tick` trace
+counts `line joins` and skaters `at a line end` (research/LIVING_WORLD.md "Colours and fade"). Pedestrians walk the game's
+navmesh (`<map>.s3navmesh` from tools/livingworld/navmesh_data.py + pack_population.py; TU3's NoRoadWander targets, A* paths;
+research/LIVING_WORLD.md "Pedestrian navmesh"); cars drive the intersection passages and stop at the unlit intersections.
+The pedestrians within 5 m of the skater put their skater collision capsules into the board / skater solve (DeckLab
+`set_external_capsules`, group 11; the S3CENSUS3 `collision` lines): the board and the skater's body hit them, TU3's
+skeleton feedback bumps the skater or makes it bail on the usual contact limits, and a touched pedestrian is knocked
+down. The trace counts `knockdowns (N by capsule contact)`, and `events=1` prints each `skater contact` (research/LIVING_WORLD.md "The
+skater hitting pedestrians").
+More capture diagnostics: `drive=1` with `stand_in` (the population follows the stand-in; `follow=drive` puts the camera
+behind it) and `events=1` (`LIVING_WORLD_EVENT` lines for every visible pop with distance, angle and reason, vehicle jumps,
+pedestrian steps off the navmesh, and `LIVING_WORLD_PED` tracks to plot over the mesh). Capture diagnostics come from the environment, `SKATE3_LW_DIAG="key=value;..."`
+(living_world_system.hpp `Diagnostics`): `follow=ai|ped|car` (camera; use with `--standard-camera --no-retail-camera
+--advance-ticks 1` so the camera is free), `ped_ahead=D;ped_side=S;ped_face=DEG` (a pedestrian placed in front of the
+moving skater), `stand_in=V;stand_in_heading=DEG` (pedestrians react to a point moving at V m/s from the player instead:
+a hidden run cannot push the graph skater, `--test-push` is HOST-only and `--script-input` runs before the population;
+`--script-input` with `--record DIR` plays the script live, so the real skater can ride into a `ped_ahead` pedestrian),
+`no_avoid=1` (pedestrians do not step or jump aside: a skater collision test), `no_give_way=1` (no give-way between pedestrians),
+`ped_toward=D` (while the skater is stopped, a pedestrian walks at it from D m away every 15 s; prints the closest approach),
+`freeze=ai_air|ai_flip|ai_push|ai_grab|ped_avoid|ped_fall|ped_down|ped_getup|car_stop` (the population stops at that moment
+for a still screenshot; the player keeps going, so keep `--frames` short). Example (a knockdown):
+`SKATE3_LW_DIAG="follow=ped;ped_ahead=2;stand_in=6;freeze=ped_fall"` with `--living-world --hidden --standard-camera
+--no-retail-camera --advance-ticks 1 --no-controller --frames 3000 --screenshot out.png`.
+
+## Session marker
+
+The game's marker, using the same buttons as TU3 (input.cfg):
+- **Hold LB** to open the original LB quick menu (hud2/hudphonelist).
+- **LB + D-pad down** places the marker at the board.
+- **LB + D-pad up, held** returns to the marker. The hold needed is 0.2 s up to 100 m away, growing to 1 s at 1000 m;
+  nothing happens within 0.5 m. One return per hold.
+- **Keyboard:** Q is LB; with Q held, Down places and Up returns.
+
+The return is the T reset with the board put back at the marked deck transform, using the wipeout respawn's `drop_at`.
+While LB is held, D-pad up belongs to the quick menu, not a nearby sign-up.
+
+`--marker-test A,B` places at tick A and holds the return from tick B for 2 s, logging `MARKER frame N placed` /
+`teleport`.
+
+TU3 functions, the quick-menu movie API and what is still HOST: research/SESSION_MARKER.md.
+
+## Pause menu submenus
+
+The pause crossbar rows open the game's own screens (research/PAUSE_SUBMENUS.md lists each one with its TU3 evidence):
+- **Learn > Trick Guide**: categories, tricks, descriptions and the stick gestures / buttons for each trick.
+- **Learn > On Screen Help**: A opens the two options; *Enable Trick Analyzer* shows the gesture of each trick you land,
+  *Manual Meter On* shows the manual balance meter (right stick). Picking one turns the other off and closes the menu.
+- **SinglePlayer > skate.Profile: Career**: progression, stats and personal bests (LB / RB tabs). No career save yet, so the
+  numbers are zero.
+- **Options > Game Settings**: Difficulty (Play Mode), Audio, Video (with Video Calibration), Control and Online settings.
+  Changing **Play Mode** (Easy / Normal / Hardcore) reloads the district in place with that physics when you close the menu.
+  The **HUD** setting (free skate video settings) hides the trick display. Other values are kept for the session only.
+- **Options > Music Player**: volume, Interactive / Playlist mode and the song list (Down enters the list, X turns a song
+  on / off, A marks it playing). Song names are not decoded yet and there is no music playback.
+- **Options > Extras**: Enter Cheat Code (type the code on the keyboard, Enter to submit, Backspace to erase, Esc to cancel;
+  the game's message is shown, the cheat itself is not applied yet), Credits, Videos list.
+
+- **Create > Replay Editor**: the last 3 minutes of play are recorded (30 fps). RB plays / pauses, LT / RT scrub, D-pad
+  left / right jump to the start / end, A opens the Pro Edit Menu (Follow / Tripod / Game camera, Speed, Shake), B leaves.
+  In the Follow camera the right stick turns the view. People and cars stand still during a replay.
+- **SinglePlayer > Edit Skaters > Edit Skater**: Create-A-Skater with the game's parts (hats, tops, pants, shoes, boards ...).
+  Pick parts, back out and close the pause menu: the skater is rebuilt (about 3 s, needs the old recomp project's
+  package-venv) and the district reloads with it. No live preview yet.
+- **Create > skate.Park > New Park**: pick a lot and template, A takes you to that park. In a park, **LB + B** opens the
+  park editor: the left stick moves the cursor (the camera follows it), the right stick turns the camera, A / X choose an
+  object (Terrain / Other / Props tabs on LB / RB), up / down nudge it, left / right turn it, A places it (its outline shows
+  where), Y deletes the nearest placed object, B leaves; the park then reloads with your objects (solid, rideable, and their
+  rails and ledges grindable). Layouts are kept in `private/parks/<map>.layout`.
+
+- **SinglePlayer > Party Play** (the DLC's screens): left / right the number of players, A; up / down a player, left / right
+  their pro, A; left / right the event (Spot Battle, S.K.A.T.E., Hall of Meat, 1-Up), A; left / right the location, A takes you
+  to that challenge's spot (its district reloads there). B goes back a page. The party rounds themselves are not in yet.
+
+One-time data: `tools/park/convert_park_objects.py` (park objects), `tools/cas/cas_setup.py` (Create-A-Skater), both with the
+old recomp project's package-venv python, `python tools/menus/prepare_party_play.py [DLC data folder]` (Party Play's movies and
+strings from the extracted DLC), then `python tools/menus/export_menu_data.py`.
+
+- **SinglePlayer > Edit Skaters**: your card shows a picture of your skater (taken from one frame about 1.5 s after a map
+  loads, so you may see a one-frame camera cut then). X names the team (type on the keyboard, Enter accepts, Esc cancels), Y picks a team logo,
+  Change Name renames your skater, Import Skater shows the import list (empty: there are no other profiles' saves). Kept in
+  `private/cas/team.txt`.
+- **Create > Save Park** (in a park): type a name for the park (Enter saves, Esc cancels); My Parks then lists it under that
+  name. **Create > skate.Reel > My Replays / My Photos** open the game's browser (empty: replays and photos are not saved yet).
+- **Create > skate.Park > My Parks** lists the parks you have placed objects in (A loads one); **Tutorial** takes you to the
+  park tutorial's sign-up spot in StartPark.
+
+Not available: the Party Play rounds, the park tutorial's challenge, Community parks, and the online rows.
+
+Pad recording (`--pad-record BASE`, playtest launcher `play-natepop.bat`): every physics tick of play, from the first tick
+after a map loads, is written to `BASE-<map>-<time>.script.txt` (the raw XInput state the tick's graph read, as `TICK pad
+BUTTONS_HEX LT RT LX LY RX RY` lines for ticks with input, then `N end`; replay with `--script-input` from the same start and
+physics mode) and `BASE-<map>-<time>.trace.tsv` (per tick: the pad, physics state, phase, trick flag, animation state / tree /
+action state, the trick display's trick, deck position, velocity, speed, pitch / roll / yaw in degrees). Ticks count up across
+resets and respawns (lab.ticks() restarts at both); each restart is a comment in the script (`# tick N: ...`), and a replay is
+only faithful up to the first one. Each map load starts a new pair. Replay WITHOUT `--advance-ticks` (the recording's tick 0 is
+the first physics tick after the load; `--advance-ticks 60` shifts the script 60 ticks). Verified: recording `grind_ledge.txt`
+and replaying the recording gives identical STATE / ANIM transitions and SCRIPT_DONE; the tester's first Nate pop recording
+segment (979 ticks, 2026-10-30) replays with identical pads, states and deck positions.
+
+F8 replay (`--f8-replay FILE`; playtest launcher `play-natepop.bat` with `natepop-example.txt`): F8 (menu closed) plays a pad
+script in the `--script-input` format (a `--pad-record` script, or the recomp TU3Trace `replay.txt`) from the current tick, one
+script tick per simulated tick in place of the controller (slot 0, as `--record` does); F8 again restarts it, T / Back cancels
+it, and the pad recording marks `# tick N: F8 replay start / done / cancelled`. `--f8-test-at FRAME` presses F8 at a presented
+frame and quits 120 ticks after the replay ends (hidden tests). Verified 2026-10-31: the recomp's `replay.txt` (a real-game Nate
+pop line) pressed at the default University spawn follows TU3's states through the Nate pop (103 -> 200 PhysicsAir at script
+tick 515, as in TU3) and lands.
+
+Comparison aids: `--spawn-yaw DEG` turns the spawn deck about +Y (heading = atan2(forward.x, forward.z), the trace's yaw_deg),
+so a TU3 recording replays from its exact start (`--spawn X,Y,Z --spawn-yaw DEG --script-input ...`). `--animated-board-trace`
+prints ANIMATED_BOARD lines per tick (the selector's animated-board input Skeleton12656 Z.y, mode 16420, board flipped, the
+animated / deck Z, the root heading alignment and the reckoning Z) and HOOK_TARGET lines (the animated board target against the
+deck, reckoning and root headings).
+
+Test flags: `--menu-screen ROW` opens a row's screen at start and prints its missing native calls at exit;
+`--menu-input "frame:action,..."` sends FE inputs (up down left right select back option legend tab_next tab_previous pause
+type=TEXT enter_code); `--menu-trace` adds the movies' trace output and the live clip tree; `--on-screen-help analyzer|meter`
+presets On Screen Help. Menu data comes from `python tools/menus/export_menu_data.py` (writes `private/menu/*.txt`).
+
 ## Controls and automation
 
 - **XInput controller (default):** left stick steers; hold **A/X** to push
@@ -2491,12 +2635,17 @@ present. Geometry, textures and provenance remain ignored/private. See
   loader) and the shake samples with `skate3_big_extract miscload.big 1.shk
   private/stock/data/camera/1.shk` (same for 2.shk). `--no-retail-camera`,
   `--no-camera-shake`, `--camera-goofy`, `--camera-profile`, `--camera-trace N`.
+  Off the board the right stick moves the camera (TU3 look stick, see Off-board, "Look stick off the board");
+  `--camera-invert-x` / `--camera-invert-y` are the game's camera axis invert options (off by default, as in a new profile).
 - `--host-respawn` (diagnostic): no checkpoint history; Teleporting 702's reply is
   the viewer's reset spot on the board and the teleport drops it like T (see
   Wipeouts, "Checkpoint history").
 - `--host-offboard-camera` (diagnostic): the HOST camera subject and graph off the
   board and in the hand plant (the camera on the board; see Off-board, "Camera off
   the board", and Plants, "Hand plant camera").
+- `--host-wipeout-camera` / `--host-state83` (diagnostics): no WipeOut camera states
+  (the board chase during a bail) / the raw left stick in a bail or foot plant (see
+  Wipeouts, "Bail camera").
 - Player frame (HOST subject): the camera and the HOST push/brake use the
   skater's frame, not the board's. On the ground it is the
   effective deck transform (GetEffectiveTransform 82C01BF8: deck X/Z negated

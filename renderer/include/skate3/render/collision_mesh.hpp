@@ -40,6 +40,9 @@ struct CollisionMeshData {
 // Throws std::length_error if the mesh index cannot be packed into 16 bits.
 CollisionMeshData build_collision_mesh(std::span<const Triangle>);
 
+// Mesh names are optional diagnostic metadata (render-only scene collision has none).
+const char* collision_mesh_label(const CollisionAsset&, std::uint32_t mesh) noexcept;
+
 // Geometric normal of the authored corner order, (p1-p0) x (p2-p0), unnormalized.
 // Reported for winding diagnostics only; front-face semantics are unverified.
 Vec3 corner_order_normal(const Triangle&);

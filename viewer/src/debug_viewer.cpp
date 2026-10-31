@@ -8,12 +8,15 @@
 #include "skate3/render/visual_map.hpp"
 #include "retail_shadows.hpp"
 #include "retail_world.hpp"
+#include "character_scene_lighting.hpp"
+#include "skate3/viewer/scene_sun.hpp"
 #include "skate3/assets/game_data.hpp"
 #include "win32_window.hpp"
 #include <chrono>
 #include <cstdio>
 #include <windows.h>
 #include <algorithm>
+#include <execution>
 #include <future>
 #include <source_location>
 #include <thread>
@@ -30,6 +33,12 @@ namespace skate3::viewer {
 using namespace skate3::render;
 
 namespace {
+// Pose slots of a rigid bundle (living world extra actor): one per owning body.
+std::size_t rigid_body_count(const assets::SkaterModel& model) {
+    std::size_t count = 0;
+    for (const auto body : model.rigid_bodies) count = std::max<std::size_t>(count, static_cast<std::size_t>(body) + 1);
+    return count;
+}
 const char* const colour_names[] = {"shaded", "surface", "group", "mesh", "sidedness", "edges"};
 const char* const wire_names[] = {"off", "overlay", "only"};
 const char* const filter_names[] = {"none", "surface", "group", "mesh"};
@@ -71,7 +80,7 @@ Mat4 skater_view_projection(const Mat4& view_projection, const BodyTransform& bo
 
 struct DebugViewer::Impl {
     DebugViewerOptions options;
-    std::unique_ptr<CollisionWorld> world;
+    std::shared_ptr<CollisionWorld> world;
     std::vector<assets::SkateRail> map_rails;               // .skate rails (grind splines)
     std::vector<assets::SkateExtension> map_grind_extensions; // WMET source identities
     Bounds bounds;
@@ -87,6 +96,20 @@ struct DebugViewer::Impl {
     std::vector<assets::SkateVertex> posed_board;
     std::optional<assets::SkaterModel> character; // GPU material ids, after the board
     std::vector<Mat4> character_poses;
+    // Living world actors (ViewerOptions::extra_actor_models): the shared bundle (GPU material ids, like
+    // `character`), the latest poses and, once needed, the collapsed vertices that hide the instance. Their slices of
+    // posed_board persist between frames: an instance is re-skinned only when set_extra_actor_poses changed it (`dirty`).
+    // `slot`: the bundle's look slot (actor_looks[slot - 1]; 0 none), shared by the instances of one bundle.
+    struct ExtraActor { std::shared_ptr<assets::SkaterModel> model; std::vector<Mat4> poses; std::vector<assets::SkateVertex> hidden; bool dirty = true; std::uint32_t slot = 0; };
+    std::vector<ExtraActor> extra_actors;
+    // Per look slot: i_colorize_red, i_colorize_blue, opacity (FrameParams::actor_looks); each bundle's materials in
+    // `skater` (first, count, colourised) until build_visual_map has assigned their GPU materials.
+    std::vector<std::array<float, 12>> actor_looks;
+    std::array<render::FrameParams::CasGraphic, 5> cas_graphics{}; // set_cas_graphics (Create-A-Skater live stamp placement)
+    struct ActorBundleMaterials { std::uint32_t first = 0, slot = 0; std::vector<bool> colorize; };
+    std::vector<ActorBundleMaterials> actor_bundle_materials;
+    std::size_t player_vertex_end = 0; // posed_board: [0, board_vertex_count) board, then the character up to here, then the extra actors
+    double extra_actor_ms = 0.0; std::uint64_t extra_actor_frames = 0; // skinning time since the last fps print
     float character_hand_curl{};
     std::array<float,2> board_steering{};
     float board_wobble_tilt=0.f,board_wobble_squish=0.f;
@@ -96,6 +119,7 @@ struct DebugViewer::Impl {
     DebugDraw bodies_draw; // rebuilt every frame from the latest snapshot
     bool has_map = false;
     bool has_skater = false;
+    bool preview_visible=true;
     bool body_debug_visible = true;
     bool has_board = false;
     float base_speed = 10.f;
@@ -104,6 +128,7 @@ struct DebugViewer::Impl {
     double fps = 0.0;
     int screenshot_index = 0, resize_step = 0;
     std::optional<std::filesystem::path> pending_screenshot;
+    std::function<void(const Capture&)> pending_capture; // request_capture (host portrait pass)
     std::string status, snapshot_error;
     std::vector<UiVertex> ui_vertices;
     std::vector<UiBatch> ui_batches;
@@ -113,6 +138,7 @@ struct DebugViewer::Impl {
     std::optional<std::uint32_t> follow_id, last_follow_id;
     float follow_distance = 6.f;
     bool low_camera = false;
+    bool text_input = false; // host text entry: the viewer's own key controls are suspended
     bool low_camera_initialized = false;
     Vec3 low_camera_position{};
     float follow_speed = 0.f;
@@ -125,9 +151,10 @@ struct DebugViewer::Impl {
         if (options.dynamic_shadows) {
             // 827FC4D0 centres the depth range on the flagged scene instance's AABB
             // (INFERRED: the player skater): the posed character, else the board.
-            const std::size_t first = character && posed_board.size() > board_vertex_count ? board_vertex_count : 0;
+            const std::size_t end = std::min(player_vertex_end, posed_board.size()); // the player only, not the living world actors
+            const std::size_t first = character && end > board_vertex_count ? board_vertex_count : 0;
             CasterBounds casters{{INFINITY, INFINITY, INFINITY}, {-INFINITY, -INFINITY, -INFINITY}};
-            for (std::size_t i = first; i < posed_board.size(); ++i) {
+            for (std::size_t i = first; i < end; ++i) {
                 const auto& v = posed_board[i].position;
                 casters.minimum = {std::min(casters.minimum.x, v[0]), std::min(casters.minimum.y, v[1]), std::min(casters.minimum.z, v[2])};
                 casters.maximum = {std::max(casters.maximum.x, v[0]), std::max(casters.maximum.y, v[1]), std::max(casters.maximum.z, v[2])};
@@ -187,7 +214,7 @@ struct DebugViewer::Impl {
         if (!options.loading_tick) return work();
         const auto began=std::chrono::steady_clock::now();
         auto result = std::async(std::launch::async, std::forward<F>(work));
-        while (result.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready) options.loading_tick();
+        while (result.wait_for(std::chrono::milliseconds(2)) != std::future_status::ready) options.loading_tick();
         auto value=result.get();
         std::cout<<"LOADING cpu line="<<site.line()<<" elapsed_ms="<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-began).count()<<'\n';
         return value;
@@ -204,7 +231,30 @@ struct DebugViewer::Impl {
             Triangle floor; floor.points = {Vec3{-1.f, 0.f, -1.f}, Vec3{1.f, 0.f, -1.f}, Vec3{0.f, 0.f, 1.f}};
             asset.triangles.push_back(floor);
         } else if (options.map.extension() == ".skate") {
-            skate = offload([&] { assets::SkateLoadOptions load; load.render_only_collision = options.map.stem() == "CreateSkater"; return assets::load_skate_map(options.map, load); });
+            skate = offload([&] {
+                assets::SkateLoadOptions load;load.render_only_collision=options.map.stem()=="CreateSkater";
+                if(load.render_only_collision)return assets::load_skate_map(options.map,load);
+                // Bound the CPU cache to one original district. Copies are working
+                // data because lighting/upload moves its textures/materials later.
+                static std::shared_ptr<const assets::SkateMap> retained;
+                static std::filesystem::path path;
+                static std::filesystem::file_time_type stamp;
+                static std::uintmax_t size=0;
+                const auto next_path=std::filesystem::absolute(options.map).lexically_normal();
+                const auto next_stamp=std::filesystem::last_write_time(options.map);
+                const auto next_size=std::filesystem::file_size(options.map);
+                MEMORYSTATUSEX memory{};memory.dwLength=sizeof(memory);
+                if(GlobalMemoryStatusEx(&memory)&&memory.ullAvailPageFile<next_size*3ull+(512ull<<20)){
+                    retained.reset();
+                    std::cout<<"LOADING decoded cache bypassed: low commit headroom\n";
+                    return assets::load_skate_map(options.map,load);
+                }
+                if(!retained||path!=next_path||stamp!=next_stamp||size!=next_size){
+                    retained=std::make_shared<const assets::SkateMap>(assets::load_skate_map(options.map,load));
+                    path=next_path;stamp=next_stamp;size=next_size;
+                }else std::cout<<"LOADING reused decoded district package\n";
+                return *retained;
+            });
             const auto rwcm = std::find_if(skate->extensions.begin(), skate->extensions.end(), [](const auto& e) {
                 return std::string_view(e.tag.data(), 4) == "RWCM" && e.schema == 1;
             });
@@ -218,9 +268,23 @@ struct DebugViewer::Impl {
                 }
             }
             else asset = offload([&] { return decode_rwcmset(rwcm->payload, decode); });
-            map_rails = skate->rails;
             for (const auto& e : skate->extensions)
                 if (std::string_view(e.tag.data(), 4) == "WMET") map_grind_extensions.push_back(e);
+            for (std::size_t n = 0; n < options.map_objects.size(); ++n) { // HOST skate.Park objects: drawn with the map, solid in its collision, grindable
+                const auto& object = options.map_objects[n];
+                try {
+                    assets::SkateLoadOptions load; load.render_only_collision = true;
+                    const auto part = offload([&] { return assets::load_skate_map(object.path, load); });
+                    const auto instance = std::to_string(n) + ":" + object.path.stem().string();
+                    for (const auto& c : assets::merge_skate_object(*skate, part, object.position, object.yaw, instance)) {
+                        Triangle t;
+                        for (std::size_t k = 0; k < 3; ++k) t.points[k] = Vec3{c.points[k][0], c.points[k][1], c.points[k][2]};
+                        asset.triangles.push_back(t);
+                    }
+                } catch (const std::exception& e) { std::cout << "MAP_OBJECT skipped " << object.path.string() << ": " << e.what() << '\n'; }
+            }
+            map_rails = skate->rails; // the map's own rails, then the placed objects' (named "object:<n>:<asset>/...")
+            if (!options.map_objects.empty()) std::cout << "MAP_OBJECTS " << options.map_objects.size() << " merged\n";
             asset.name = skate->name;
             asset.spawn = {skate->spawn[0], skate->spawn[1], skate->spawn[2]};
             asset.heading = skate->heading;
@@ -251,15 +315,20 @@ struct DebugViewer::Impl {
                         throw std::invalid_argument("Posed board requires explicit constructor truck frames");
             }
             has_board = true;
+            board_vertex_count=skater->vertices.size();
             std::vector<assets::MaterialMap> maps;
             if (options.material_maps) {
-                maps = assets::load_material_maps(*options.material_maps);
+                maps = offload([&]{return assets::load_material_maps(*options.material_maps);});
             }
-            if(options.native_material_maps){auto native=assets::load_material_maps(*options.native_material_maps);maps.insert(maps.end(),native.begin(),native.end());}
-            if(!maps.empty())assets::attach_material_maps(*skater,maps);
+            if(options.native_material_maps){auto native=offload([&]{return assets::load_material_maps(*options.native_material_maps);});maps.insert(maps.end(),std::make_move_iterator(native.begin()),std::make_move_iterator(native.end()));}
+            offload([&]{
+                if(options.game_big_dir&&options.shadow_location=="cas")apply_character_scene_lighting(maps,*options.game_big_dir,"cas",scene_sun_yaw_degrees);
+                if(!maps.empty())assets::attach_material_maps(*skater,maps);
+                return true;
+            });
             if (options.skinned_character_model) {
                 character = offload([&]{return assets::load_skater_model(*options.skinned_character_model);});
-                if (!maps.empty()) assets::attach_material_maps(*character, maps);
+                if (!maps.empty()) offload([&]{assets::attach_material_maps(*character,maps);return true;});
                 if (!character->skin) throw std::invalid_argument("Skinned character needs an S3SKTR04 bundle");
                 for (const auto& m : character->materials)
                     if (m.name.starts_with("Retail_Skate")) throw std::invalid_argument("Skinned character contains board geometry");
@@ -284,6 +353,62 @@ struct DebugViewer::Impl {
                 std::cout << "SKINNED_CHARACTER vertices=" << character->vertices.size() << " triangles=" << character->indices.size() / 3
                           << " joints=" << character->skin->joint_names.size() << '\n';
             }
+            if (!options.extra_actor_models.empty()) {
+                if (!character) throw std::invalid_argument("Living world actors need the skinned character");
+                // Same merge as the character: each bundle's materials and textures once, each instance's
+                // vertices and indices after it. The uploaded copy starts collapsed (hidden) because the
+                // static actor range is drawn whenever the stream is not used.
+                std::unordered_map<std::string, std::shared_ptr<assets::SkaterModel>> loaded;
+                std::unordered_map<const assets::SkaterModel*, std::uint32_t> slots;
+                std::size_t vertices = 0;
+                for (const auto& path : options.extra_actor_models) {
+                    auto& shared = loaded[path.generic_string()];
+                    if (!shared) {
+                        auto model = offload([&] { return assets::load_skater_model(path); });
+                        // Skinned (pedestrians, vehicles, AI skaters) or rigid (an AI skater's board: one pose per body).
+                        if (!model.skin && model.rigid_bodies.size() != model.vertices.size())
+                            throw std::invalid_argument("Living world actor needs a skinned or rigid bundle: " + path.string());
+                        // The bundle's own material maps (tools/livingworld converters write <name>.s3matx beside
+                        // <name>[.lod2].s3skater), else the character's.
+                        auto own = path;
+                        own.replace_extension(".s3matx");
+                        if (!std::filesystem::exists(own) && own.stem().extension() == ".lod2") own = own.parent_path() / (own.stem().stem().string() + ".s3matx");
+                        if (std::filesystem::exists(own)) assets::attach_material_maps(model, assets::load_material_maps(own));
+                        else if (!maps.empty()) assets::attach_material_maps(model, maps);
+                        const auto material_base = static_cast<std::uint32_t>(skater->materials.size());
+                        const auto texture_base = static_cast<std::uint32_t>(skater->textures.size());
+                        // A look slot per bundle; the pedestrian body (pedestrian_high_stamp -> livingworld_stamp) and the
+                        // vehicle body (vehicle_chassis -> vehicle) carry the colourise mask (tools/livingworld material names:
+                        // '<slot>:<type>' for pedestrians, '<type>' for vehicles).
+                        ActorBundleMaterials bundle{material_base, 0, {}};
+                        if (actor_looks.size() < render::max_actor_looks) {
+                            actor_looks.push_back({1.f, 0.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 1.f, 0.f, 0.f, 0.f});
+                            bundle.slot = static_cast<std::uint32_t>(actor_looks.size());
+                        }
+                        for (auto m : model.materials) {
+                            bundle.colorize.push_back(m.name.ends_with(":pedestrian_high_stamp") || m.name == "vehicle_chassis" || m.name.ends_with(":vehicle_chassis"));
+                            if (m.albedo) m.albedo += texture_base;
+                            if (m.normal) m.normal += texture_base;
+                            if (m.specular) m.specular += texture_base;
+                            if (m.params) m.params += texture_base;
+                            if (m.native_params) m.native_params += texture_base;
+                            skater->materials.push_back(m);
+                        }
+                        skater->textures.insert(skater->textures.end(), std::make_move_iterator(model.textures.begin()), std::make_move_iterator(model.textures.end()));
+                        model.textures.clear();
+                        for (auto& v : model.vertices) v.material += material_base;
+                        shared = std::make_shared<assets::SkaterModel>(std::move(model));
+                        slots[shared.get()] = bundle.slot;
+                        actor_bundle_materials.push_back(std::move(bundle));
+                    }
+                    const auto vertex_base = static_cast<std::uint32_t>(skater->vertices.size());
+                    for (auto v : shared->vertices) { v.position[0] = 0.f; v.position[1] = -1.0e4f; v.position[2] = 0.f; skater->vertices.push_back(v); }
+                    for (const auto i : shared->indices) skater->indices.push_back(vertex_base + i);
+                    extra_actors.push_back({shared, {}, {}, true, slots[shared.get()]});
+                    vertices += shared->vertices.size();
+                }
+                std::cout << "LIVING_WORLD_ACTORS instances=" << extra_actors.size() << " bundles=" << loaded.size() << " vertices=" << vertices << '\n';
+            }
         }
         if (options.skater_model) {
             if (!skate) throw std::runtime_error("skater model requires a .skate visual map");
@@ -293,7 +418,25 @@ struct DebugViewer::Impl {
                 return material.name.starts_with("Retail_Skate");
             });
         }
-        world = offload([&] { return std::make_unique<CollisionWorld>(std::move(asset)); });
+        // The district collision tree is immutable during gameplay. Keep one
+        // original tree across CAS visits instead of rebuilding >1M triangles.
+        static std::shared_ptr<CollisionWorld> retained_district_collision;
+        static std::filesystem::path retained_collision_path;
+        static std::filesystem::file_time_type retained_collision_stamp;
+        static std::uintmax_t retained_collision_size=0;
+        static bool retained_collision_surfaceless=false;
+        const bool district=!options.placeholder_world&&options.map.extension()==".skate"&&options.map.stem()!="CreateSkater";
+        const auto collision_path=district?std::filesystem::absolute(options.map).lexically_normal():std::filesystem::path{};
+        const auto stamp=district?std::filesystem::last_write_time(options.map):std::filesystem::file_time_type{};
+        const auto size=district?std::filesystem::file_size(options.map):0;
+        if(district&&retained_district_collision&&retained_collision_path==collision_path&&retained_collision_stamp==stamp&&retained_collision_size==size&&retained_collision_surfaceless==options.include_surfaceless){
+            world=retained_district_collision;
+            offload([&]{asset={};return true;});
+            std::cout<<"LOADING reused district collision tree\n";
+        }else{
+            world=offload([&]{return std::make_shared<CollisionWorld>(std::move(asset));});
+            if(district){retained_district_collision=world;retained_collision_path=collision_path;retained_collision_stamp=stamp;retained_collision_size=size;retained_collision_surfaceless=options.include_surfaceless;}
+        }
         const CollisionAsset& a = world->asset();
         CollisionMeshData mesh = offload([&] { return build_collision_mesh(a.triangles); });
         if(!options.placeholder_world && !options.game_big_dir && std::filesystem::is_regular_file("private/game-data/big/db.big"))options.game_big_dir="private/game-data/big";
@@ -363,12 +506,26 @@ struct DebugViewer::Impl {
             if(!options.reference_foliage)for(std::size_t i=0;i<visual.materials.size();++i)
                 if(visual_data.materials[i+1].family==9||visual_data.materials[i+1].family==10||(visual.materials[i].retail&&visual.materials[i].retail->shader=="environmentsimple.alphatest"))
                     visual_data.materials[i+1].alpha_cutoff=visual.materials[i].alpha_cutoff;
+            // Living world bundles: their GPU materials follow the map's (build_visual_map: map count + skater index + 1).
+            for (const auto& bundle : actor_bundle_materials)
+                for (std::size_t k = 0; k < bundle.colorize.size(); ++k) {
+                    auto& m = visual_data.materials[visual.materials.size() + bundle.first + k + 1];
+                    m.flags |= bundle.slot << render::visual_material_flags::actor_slot_shift;
+                    if (bundle.slot && bundle.colorize[k]) m.flags |= render::visual_material_flags::colorize;
+                }
+            actor_bundle_materials.clear();
             const VisualMapStats s = renderer->upload_visual_map(visual_data, textures, options.loading_tick);
             if (options.articulated_board_model) {
                 rigid_board = *skater;
                 if (character) {
                     rigid_board->vertices.resize(board_vertex_count);
                     for (auto& v : character->vertices) v.material += static_cast<std::uint32_t>(visual.materials.size());
+                }
+                std::vector<const assets::SkaterModel*> offset_bundles; // living world bundles are shared by their instances
+                for (auto& actor : extra_actors) {
+                    if (std::find(offset_bundles.begin(), offset_bundles.end(), actor.model.get()) != offset_bundles.end()) continue;
+                    offset_bundles.push_back(actor.model.get());
+                    for (auto& v : actor.model->vertices) v.material += static_cast<std::uint32_t>(visual.materials.size());
                 }
                 // GPU material ids share the visual map's namespace.
                 for (auto& v : rigid_board->vertices) v.material += static_cast<std::uint32_t>(visual.materials.size());
@@ -412,9 +569,17 @@ struct DebugViewer::Impl {
         params.exposure = options.exposure;
         if(options.game_big_dir&&has_map){
             const auto db=offload([&]{return assets::load_attrib_database(*options.game_big_dir/"db.big");});
-            const auto* c=db.find_collection("rendering","auto_exposure");
+            const auto* location=db.find_collection("render_locations",options.shadow_location);
+            const auto selected=[&](std::string_view group,std::uint64_t field,std::string_view fallback){
+                if(location)if(const auto ref=db.resolve_field(*location,field);ref&&ref->value&&ref->value->raw.size()>=8){
+                    std::uint64_t key=0;for(unsigned i=0;i<8;++i)key=(key<<8)|ref->value->raw[i];
+                    if(const auto* value=db.find_collection(assets::attrib_hash64(group),key))return value;
+                }
+                return db.find_collection(group,fallback);
+            };
+            const auto* c=selected("rendering",0xC345507C4B9B6F62ull,"auto_exposure");
             if(c){const auto f=db.resolve_field(*c,0xA3BC00DBC916B065ull);if(f&&f->value)if(options.reference_world_exposure)params.world_exposure=f->value->as_float();}
-            const auto* bloom=db.find_collection("post_fx","bloom");
+            const auto* bloom=selected("post_fx",0xFCA631C5B7DE4BE2ull,"bloom");
             if(bloom){const auto value=[&](std::uint64_t key){const auto f=db.resolve_field(*bloom,key);if(!f||!f->value)throw std::runtime_error("missing bloom field");return f->value->as_float();};
                 params.bloom={options.bloom,true,false,value(0x1C226B5FDD1A430Dull),value(0x9EF7C9EADE67E97Cull),value(0xF3DCD6B381BCE484ull),value(0x88EBAC70289B826Dull)};
             }
@@ -565,7 +730,12 @@ struct DebugViewer::Impl {
     }
 
     void handle_pick(const Extent& internal) {
-        const auto click = window->consume_click();
+        auto click = window->consume_click();
+        if(options.pick_test&&presented>=20&&presented<110&&(presented-20)%10==0){
+            const auto cell=(presented-20)/10;
+            click=Click{static_cast<int>((2*(cell%3)+1)*window->width()/6),static_cast<int>((2*(cell/3)+1)*window->height()/6)};
+            std::cout<<"PICK_TEST cell="<<cell<<" click="<<click->x<<','<<click->y<<'\n';
+        }
         if (!click || !internal.width || !internal.height) return;
         const auto px = output_to_internal(static_cast<float>(click->x), static_cast<float>(click->y),
                                            renderer->presented_rect(), internal);
@@ -580,7 +750,7 @@ struct DebugViewer::Impl {
             std::printf("PICK tri=%u point=%.4f,%.4f,%.4f dist=%.3f surface=%u%s group=%u mesh=%u(%s) "
                         "cluster=%u unit=%u one_sided=%d edges=%s%02x,%02x,%02x\n",
                         pick->triangle, pick->point.x, pick->point.y, pick->point.z, pick->distance, t.surface,
-                        t.has_surface ? "" : "(none)", t.group, t.mesh, a.mesh_names.at(t.mesh).c_str(), t.cluster, t.unit,
+                        t.has_surface ? "" : "(none)", t.group, t.mesh, collision_mesh_label(a,t.mesh), t.cluster, t.unit,
                         t.one_sided ? 1 : 0, t.has_edges ? "" : "(none)", t.edges[0], t.edges[1], t.edges[2]);
         } else {
             params.picked_triangle = no_pick;
@@ -607,10 +777,13 @@ struct DebugViewer::Impl {
     bool frame() {
         if (!open) return false;
         if (!window->pump()) return finish();
+        // Hidden verification should not run an uncapped GPU workload while
+        // the user is using the desktop. Interactive presentation is unchanged.
+        if(options.hidden)std::this_thread::sleep_until(last+std::chrono::milliseconds(33));
         const auto now = std::chrono::steady_clock::now();
         const float dt = std::min(std::chrono::duration<float>(now - last).count(), 0.1f);
         last = now;
-        if(!options.placeholder_world){handle_viewer_keys();update_camera(dt);}
+        if(!options.placeholder_world){if(!text_input)handle_viewer_keys();update_camera(dt);}
         else if(window->key_pressed(VK_ESCAPE))window->close();
         static const bool trace_camera = [] { char* v = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&v, &n, "SKATE3_CAMERA_TRACE") == 0 && v; std::free(v); return on; }();
         if (trace_camera) std::cout << "RENDERCAM " << camera.position.x << ' ' << camera.position.y << ' ' << camera.position.z << " yaw " << camera.yaw << " pitch " << camera.pitch << " fov " << camera.fov_y << " low " << low_camera << " target " << (low_camera ? (body(options.skater_body_id) != nullptr) : -1) << " hostcam " << host_gameplay_camera << " gp " << gameplay_camera.position.x << ' ' << gameplay_camera.yaw << std::endl;
@@ -646,6 +819,7 @@ struct DebugViewer::Impl {
         water_time+=dt;water_frame_time+=dt;
         if(water_frame_time>1.f/30.f){water_frame_time-=1.f/30.f;++water_frame;}
         params.water_time={water_time,water_time,water_time,water_time};
+        params.cas_graphics=cas_graphics;
         if(world_lighting){const auto& l=*world_lighting;
             if(l.has_water)params.water_pca=l.water_frames[water_frame%30];const auto v=camera.forward();
             const float d=std::fma(l.direction[2],v.z,std::fma(l.direction[1],v.y,l.direction[0]*v.x));
@@ -696,15 +870,65 @@ struct DebugViewer::Impl {
                                             board_wobble_tilt, board_wobble_squish);
                 }
                 else for(std::size_t i=0;i<7;++i) poses[i]=multiply(poses[i],options.board_inverse_rest[i]);
-                posed_board = skin_rigid_vertices(*rigid_board, poses);
-                if (character) {
-                    const bool posed = character_poses.size() == character->skin->joint_names.size();
-                    const auto body_vertices = posed ? skin_character_vertices(*character, character_poses, character_hand_curl) : character->vertices;
-                    posed_board.insert(posed_board.end(), body_vertices.begin(), body_vertices.end());
-                    params.board_stream_includes_actor = posed;
-                    params.show_skater = false;
+                if (extra_actors.empty()) {
+                    posed_board = skin_rigid_vertices(*rigid_board, poses);
+                    if (character) {
+                        const bool posed = character_poses.size() == character->skin->joint_names.size();
+                        const auto body_vertices = posed ? skin_character_vertices(*character, character_poses, character_hand_curl) : character->vertices;
+                        posed_board.insert(posed_board.end(), body_vertices.begin(), body_vertices.end());
+                        params.board_stream_includes_actor = posed;
+                        params.show_skater = false;
+                    }
+                    player_vertex_end = posed_board.size();
+                } else {
+                    // The board and the character are rewritten every frame at the front; the extra actors follow, in
+                    // instance order (the merged upload's order), and keep their slices until their poses change.
+                    const auto skin_start = std::chrono::steady_clock::now();
+                    const auto board_vertices = skin_rigid_vertices(*rigid_board, poses);
+                    std::vector<assets::SkateVertex> body_vertices;
+                    if (character) {
+                        const bool posed = character_poses.size() == character->skin->joint_names.size();
+                        body_vertices = posed ? skin_character_vertices(*character, character_poses, character_hand_curl) : character->vertices;
+                        params.board_stream_includes_actor = posed;
+                        params.show_skater = false;
+                    }
+                    const std::size_t head = board_vertices.size() + body_vertices.size();
+                    std::vector<std::size_t> offsets(extra_actors.size());
+                    std::size_t total = head;
+                    for (std::size_t a = 0; a < extra_actors.size(); ++a) { offsets[a] = total; total += extra_actors[a].model->vertices.size(); }
+                    if (posed_board.size() != total || player_vertex_end != head) {
+                        posed_board.resize(total);
+                        for (auto& actor : extra_actors) actor.dirty = true;
+                    }
+                    std::copy(board_vertices.begin(), board_vertices.end(), posed_board.begin());
+                    std::copy(body_vertices.begin(), body_vertices.end(), posed_board.begin() + static_cast<std::ptrdiff_t>(board_vertices.size()));
+                    player_vertex_end = head;
+                    std::vector<std::size_t> order;
+                    for (std::size_t a = 0; a < extra_actors.size(); ++a) {
+                        auto& actor = extra_actors[a];
+                        if (!actor.dirty) continue;
+                        if (actor.hidden.empty()) {
+                            actor.hidden = actor.model->vertices;
+                            for (auto& v : actor.hidden) { v.position[0] = 0.f; v.position[1] = -1.0e4f; v.position[2] = 0.f; }
+                        }
+                        order.push_back(a);
+                        actor.dirty = false;
+                    }
+                    // Each changed instance skins into its own slice, so they run in parallel.
+                    std::for_each(std::execution::par, order.begin(), order.end(), [&](std::size_t a) {
+                        const auto& actor = extra_actors[a];
+                        const std::size_t slots = actor.model->skin ? actor.model->skin->joint_names.size() : rigid_body_count(*actor.model);
+                        auto* out = posed_board.data() + offsets[a];
+                        if (!actor.poses.empty() && actor.poses.size() == slots) {
+                            const auto skinned = actor.model->skin ? skin_character_vertices(*actor.model, actor.poses) : skin_rigid_vertices(*actor.model, actor.poses);
+                            std::copy(skinned.begin(), skinned.end(), out);
+                        } else std::copy(actor.hidden.begin(), actor.hidden.end(), out);
+                    });
+                    extra_actor_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - skin_start).count();
+                    ++extra_actor_frames;
                 }
                 params.board_vertices = posed_board;
+                params.actor_looks = actor_looks;
                 params.board_view_projection = params.view_projection;
                 if (retail_shadows) apply_retail_shadows(poses[6]);
             }
@@ -713,7 +937,9 @@ struct DebugViewer::Impl {
         const bool last_frame = options.frames && presented + 1 >= *options.frames;
         if (last_frame && options.screenshot) pending_screenshot = options.screenshot;
         Capture capture;
-        if (renderer->draw_frame(params, pending_screenshot ? &capture : nullptr)) {
+        if(!preview_visible){params.show_board=false;params.show_skater=false;params.shadows.enabled=false;params.deck_occlusion.enabled=false;}
+        if(options.defer_character_presentation&&character&&character_poses.empty())return true;
+        if (renderer->draw_frame(params, pending_screenshot || pending_capture ? &capture : nullptr)) {
             ++presented;
             ++fps_frames;
             if (pending_screenshot) {
@@ -721,6 +947,7 @@ struct DebugViewer::Impl {
                 std::cout << "SCREENSHOT " << pending_screenshot->string() << ' ' << capture.width << 'x' << capture.height << '\n';
                 pending_screenshot.reset();
             }
+            if (pending_capture) std::exchange(pending_capture, {})(capture);
             if (last_frame) window->close();
         }
         params.debug_tested = {};
@@ -731,6 +958,14 @@ struct DebugViewer::Impl {
             fps = static_cast<double>(fps_frames) / elapsed;
             fps_frames = 0;
             fps_start = now;
+            if (options.print_fps) {
+                std::cout << "FPS " << fps << " camera " << camera.position.x << ',' << camera.position.y << ',' << camera.position.z
+                          << " yaw " << camera.yaw << " pitch " << camera.pitch;
+                if (extra_actor_frames) std::cout << " actor_skin_ms " << extra_actor_ms / static_cast<double>(extra_actor_frames);
+                std::cout << '\n';
+            }
+            extra_actor_ms = 0.0;
+            extra_actor_frames = 0;
             char title[768];
             std::snprintf(title, sizeof title,
                           "%s | render %ux%u %s | map %s x%.2f | collision %s | wire %s | filter %s | %s%s | pos %.2f, %.2f, "
@@ -771,6 +1006,9 @@ DebugViewer::~DebugViewer() {
 }
 bool DebugViewer::frame() { return impl_->frame(); }
 std::shared_ptr<void> DebugViewer::share_window() const { return impl_->window; }
+bool DebugViewer::pump_shared_window(const std::shared_ptr<void>& window) {
+    return window && std::static_pointer_cast<Win32Window>(window)->pump();
+}
 std::shared_ptr<void> DebugViewer::share_renderer() const { return impl_->renderer; }
 DebugDraw& DebugViewer::draw() { return impl_->debug; }
 
@@ -788,6 +1026,7 @@ const std::string& DebugViewer::last_snapshot_error() const { return impl_->snap
 void DebugViewer::set_body_shape(std::uint32_t id, BodyShape shape) { impl_->shapes[id] = std::move(shape); }
 void DebugViewer::set_body_debug_visible(bool visible) { impl_->body_debug_visible = visible; }
 void DebugViewer::set_gizmos_visible(bool visible) { impl_->params.show_gizmos = visible; }
+void DebugViewer::set_text_input(bool active) { impl_->text_input = active; }
 void DebugViewer::clear_bodies() {
     impl_->snapshot.reset();
     impl_->follow_id.reset();
@@ -809,6 +1048,62 @@ std::vector<Mat4> DebugViewer::character_joint_inverse_bind() const {
 }
 void DebugViewer::set_character_joint_poses(std::vector<Mat4> poses) { impl_->character_poses = std::move(poses); }
 void DebugViewer::set_character_hand_curl(float radians) { impl_->character_hand_curl = radians; }
+std::size_t DebugViewer::extra_actor_count() const { return impl_->extra_actors.size(); }
+// Rigid bundles report one pose slot per body ("body0".."bodyN", no parents, identity binds).
+std::vector<std::string> DebugViewer::extra_actor_joint_names(std::size_t i) const {
+    const auto& model = *impl_->extra_actors.at(i).model;
+    if (model.skin) return model.skin->joint_names;
+    std::vector<std::string> names(rigid_body_count(model));
+    for (std::size_t b = 0; b < names.size(); ++b) names[b] = "body" + std::to_string(b);
+    return names;
+}
+std::vector<std::int32_t> DebugViewer::extra_actor_joint_parents(std::size_t i) const {
+    const auto& model = *impl_->extra_actors.at(i).model;
+    return model.skin ? model.skin->joint_parents : std::vector<std::int32_t>(rigid_body_count(model), -1);
+}
+std::vector<Mat4> DebugViewer::extra_actor_inverse_bind(std::size_t i) const {
+    const auto& model = *impl_->extra_actors.at(i).model;
+    if (!model.skin) return std::vector<Mat4>(rigid_body_count(model), Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1});
+    return {model.skin->inverse_bind.begin(), model.skin->inverse_bind.end()};
+}
+void DebugViewer::set_extra_actor_poses(std::size_t i, std::vector<Mat4> poses) {
+    auto& actor = impl_->extra_actors.at(i);
+    if (poses.empty() && actor.poses.empty()) return; // still hidden: its slice already holds the collapsed vertices
+    actor.poses = std::move(poses);
+    actor.dirty = true;
+}
+void DebugViewer::set_cas_graphics(const std::array<render::FrameParams::CasGraphic, 5>& graphics) { impl_->cas_graphics = graphics; }
+void DebugViewer::set_extra_actor_look(std::size_t i, const std::array<float, 3>& red, const std::array<float, 3>& blue, float opacity) {
+    const auto slot = impl_->extra_actors.at(i).slot;
+    if (slot) impl_->actor_looks[slot - 1] = {red[0], red[1], red[2], 0.f, blue[0], blue[1], blue[2], 0.f, opacity, 0.f, 0.f, 0.f};
+}
+std::optional<float> DebugViewer::character_pose_min_y(const std::vector<Mat4>& poses) const {
+    if(!impl_->character||poses.size()!=impl_->character->skin->joint_names.size())return {};
+    const auto vertices=skin_character_vertices(*impl_->character,poses);
+    std::optional<float> minimum;
+    for(const auto& vertex:vertices)if(!minimum||vertex.position[1]<*minimum)minimum=vertex.position[1];
+    return minimum;
+}
+std::optional<float> DebugViewer::board_pose_min_y(const TransformSnapshot& snapshot) const {
+    if(!impl_->rigid_board)return {};
+    std::array<Mat4,7> poses;
+    const Mat4 identity{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
+    for(std::size_t i=0;i<7;++i){
+        const auto id=impl_->options.board_part_body_ids[i];
+        const auto part=std::find_if(snapshot.bodies.begin(),snapshot.bodies.end(),[&](const auto& b){return b.stable_id==id;});
+        if(part==snapshot.bodies.end())return {};
+        poses[i]=skater_view_projection(identity,*part,snapshot.conventions.quaternion_order,1.f);
+    }
+    if(impl_->rigid_board->board_rig)poses=board_skin_poses(*impl_->rigid_board->board_rig,poses,impl_->options.board_truck_frames,impl_->options.board_truck_rest_height,impl_->board_steering,0.f,0.f);
+    else for(std::size_t i=0;i<7;++i)poses[i]=multiply(poses[i],impl_->options.board_inverse_rest[i]);
+    const auto vertices=skin_rigid_vertices(*impl_->rigid_board,poses);std::optional<float> minimum;
+    for(const auto& vertex:vertices)if(!minimum||vertex.position[1]<*minimum)minimum=vertex.position[1];
+    return minimum;
+}
+std::optional<Mat4> DebugViewer::board_root_bind() const {
+    if(!impl_->rigid_board||!impl_->rigid_board->board_rig)return {};
+    return impl_->rigid_board->board_rig->bind[6];
+}
 std::optional<std::uint32_t> DebugViewer::followed() const { return impl_->follow_id; }
 const FreeFlyCamera& DebugViewer::camera() const { return impl_->camera; }
 void DebugViewer::set_camera(const FreeFlyCamera& c) { impl_->camera = c; }
@@ -821,8 +1116,12 @@ void DebugViewer::set_status(std::string s) { impl_->status = std::move(s); }
 void DebugViewer::upload_ui_textures(std::span<const assets::SkateTexture> textures) { impl_->renderer->upload_ui_textures(textures); }
 void DebugViewer::set_screen_blur(const render::ScreenBlur& blur) { impl_->screen_blur = blur; }
 void DebugViewer::set_ui_frame(std::vector<UiVertex> vertices, std::vector<UiBatch> batches) { impl_->ui_vertices = std::move(vertices); impl_->ui_batches = std::move(batches); }
+void DebugViewer::set_preview_visible(bool value){impl_->preview_visible=value;}
+bool DebugViewer::character_pose_ready() const {return !impl_->character || impl_->character_poses.size()==impl_->character->skin->joint_names.size();}
 std::optional<RayHit> DebugViewer::last_pick() const { return impl_->pick; }
 void DebugViewer::request_screenshot(std::filesystem::path p) { impl_->pending_screenshot = std::move(p); }
+void DebugViewer::request_capture(std::function<void(const render::Capture&)> done) { impl_->pending_capture = std::move(done); }
+void DebugViewer::update_ui_texture(std::uint32_t slot, const assets::SkateTexture& texture) { impl_->renderer->update_ui_texture(slot, texture); }
 void DebugViewer::request_close() { impl_->window->close(); }
 std::uint64_t DebugViewer::presented_frames() const { return impl_->presented; }
 std::uint64_t DebugViewer::validation_messages() const { return impl_->renderer->validation_messages(); }

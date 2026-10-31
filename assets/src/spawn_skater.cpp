@@ -36,6 +36,11 @@ void SpawnSkaterScreen::open() {
         player_->flush_actions();
     }
 }
+void SpawnSkaterScreen::set_state(int state) {
+    const AptValue args[] = {AptValue::of(state)};
+    player_->call_method(screen_, "SetState", args);
+    player_->flush_actions();
+}
 void SpawnSkaterScreen::close() {
     if (!open_ || closing_) return;
     closing_ = true;
@@ -47,7 +52,7 @@ bool SpawnSkaterScreen::input(FeInput in) {
     switch (in) {
     case FeInput::back: model_.chosen = -1; close(); return true;
     case FeInput::select:
-        if (model_.rows.empty() || model_.highlight < 0 || static_cast<std::size_t>(model_.highlight) >= model_.rows.size() || model_.rows[static_cast<std::size_t>(model_.highlight)].header) return false;
+        if (model_.rows.empty() || model_.highlight < 0 || static_cast<std::size_t>(model_.highlight) >= model_.rows.size() || model_.rows[static_cast<std::size_t>(model_.highlight)].header || !model_.rows[static_cast<std::size_t>(model_.highlight)].enabled) return false;
         model_.chosen = model_.highlight; close(); return true;
     case FeInput::up: case FeInput::down: {
         const int count = static_cast<int>(model_.rows.size());
@@ -56,7 +61,7 @@ bool SpawnSkaterScreen::input(FeInput in) {
         int next = model_.highlight;
         for (int n = 0; n < count; ++n) { // headers are skipped like the menu_picker does
             next = (next + (in == FeInput::down ? 1 : count - 1)) % count;
-            if (!model_.rows[static_cast<std::size_t>(next)].header) break;
+            if (!model_.rows[static_cast<std::size_t>(next)].header&&model_.rows[static_cast<std::size_t>(next)].enabled) break;
         }
         model_.highlight = next;
         // ScreenManager.UpdateInput -> spawnskater.UpdateInput(keycode, controller); the menu_picker moves its own highlight.
@@ -69,8 +74,14 @@ bool SpawnSkaterScreen::input(FeInput in) {
             if (value.kind == AptValue::Kind::number) {
                 const int idx = static_cast<int>(value.to_number());
                 // Trust the control only when it landed on a selectable row; otherwise keep the tracked row (before its intro has run it may not have moved).
-                if (idx >= 0 && idx < count && !model_.rows[static_cast<std::size_t>(idx)].header && idx != previous) model_.highlight = idx;
+                if (idx >= 0 && idx < count && !model_.rows[static_cast<std::size_t>(idx)].header && model_.rows[static_cast<std::size_t>(idx)].enabled && idx != previous) model_.highlight = idx;
             }
+            // If the native key bridge did not move the control, apply the tracked
+            // selection through its original SetValue API so preview and highlight agree.
+            const AptValue selected[]{AptValue::of(model_.highlight)};
+            player_->call_method(AptValue::of(picker),"SetValue",selected);
+            player_->call_method(AptValue::of(picker),"Update",{});
+            player_->flush_actions();
         }
         return false;
     }
@@ -85,6 +96,31 @@ void SpawnSkaterScreen::update(double seconds) {
     if (closing_ && outro_done_) { open_ = false; closing_ = false; }
 }
 void SpawnSkaterScreen::render(std::vector<render::UiVertex>& v, std::vector<render::UiBatch>& b) const { if (open_) player_->render(v, b); }
+SkateWithScreen::SkateWithScreen(std::shared_ptr<const AptMovieContext> movie, SpawnSkaterModel& model)
+    : model_(model), screen_(std::move(movie), (model.mode = SpawnSkaterModel::kModeSkateWith, model)) {} // the movie reads GetScreenMode while it is built
+bool SkateWithScreen::input(FeInput in) {
+    if (!screen_.ready()) return false;
+    const auto row = model_.highlight;
+    const bool valid = row >= 0 && static_cast<std::size_t>(row) < model_.rows.size() && !model_.rows[static_cast<std::size_t>(row)].header;
+    if (in == FeInput::option) { // X: dismiss a called skater
+        if (!valid || !model_.rows[static_cast<std::size_t>(row)].spawned) return false;
+        model_.dismissed = row;
+        events.push_back("SkateWith dismiss " + model_.rows[static_cast<std::size_t>(row)].recipe);
+        screen_.close();
+        return true;
+    }
+    if (in == FeInput::select) {
+        if (!valid || model_.rows[static_cast<std::size_t>(row)].spawned) return false;
+        int called = 0;
+        for (const auto& r : model_.rows) called += r.spawned ? 1 : 0;
+        if (called >= kMaxCalled) { events.push_back("SkateWith limit reached (ID_CALL_SKATER_LIMIT_REACHED)"); return false; }
+        events.push_back("SkateWith call " + model_.rows[static_cast<std::size_t>(row)].recipe);
+    }
+    const bool leave = screen_.input(in);
+    if (!leave && (in == FeInput::up || in == FeInput::down)) screen_.set_state(2); // OnMenuHilight 8264DD68: SetScreenState(2), the X hint
+    return leave;
+}
+
 AptValue SpawnSkaterScreen::global(std::string_view name) {
     for (const char* object : {"ScreenManager", "SkaterSpawner", "Game", "Audio", "LetterBox", "FELanguage"}) // menu_picker asks _global.Game.OnMenuGetItemEnabled / OnMenuHilight / OnMenuSelect
         if (name == object) return AptValue::path("_global." + std::string(name));
@@ -113,7 +149,10 @@ AptValue SpawnSkaterScreen::invoke(const AptValue& object, std::string_view meth
         }
     }
     if (object.text == "_global.Game" && (method == "OnMenuHilight" || method == "OnMenuSelect")) return {};
-    if (method == "OnMenuGetItemEnabled") return AptValue::of(true); // menu_picker asks the owner per row; headers are not selectable but are drawn by their own type
+    if (method == "OnMenuGetItemEnabled") {
+        const auto index=args.empty()?-1:static_cast<int>(args.back().to_number());
+        return AptValue::of(index>=0&&static_cast<std::size_t>(index)<model_.rows.size()&&model_.rows[static_cast<std::size_t>(index)].enabled);
+    }
     if (object.text == "_global.Audio" || object.text == "_global.LetterBox") return {};
     if (object.text == "_global.FELanguage" && method == "GetLanguage") return AptValue::of("english");
     missing_.insert(object.text + "." + std::string(method));

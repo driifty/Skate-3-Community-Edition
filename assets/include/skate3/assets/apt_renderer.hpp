@@ -187,6 +187,7 @@ public:
     std::shared_ptr<void> native;
     // The instance's ActionScript object (MovieClip / registered class), created by the player.
     std::shared_ptr<AptObject> script;
+    std::shared_ptr<AptCharacter> synthetic_; // createEmptyMovieClip / createTextField: a character made at run time
 
 private:
     friend class AptPlayer;
@@ -247,8 +248,12 @@ public:
     // ActionScript entry points for the host: read a timeline variable (`screen` on the root),
     // call a method on a script value (screen.SetState(n)), and MovieClip.attachMovie.
     AptValue variable(AptInstance& timeline, std::string_view name);
+    AptValue global_member(std::string_view name); // _global.<name> as the movies set it (e.g. _global.MeterForManualing)
     AptValue call_method(const AptValue& object, std::string_view method, std::span<const AptValue> args);
     AptInstance* attach(AptInstance& parent, std::string_view linkage, std::string name, std::int32_t depth);
+    // MovieClip.createEmptyMovieClip / createTextField: a child with a run-time character (an empty sprite, or a
+    // dynamic text field of the given box at x, y in the parent).
+    AptInstance* create_runtime(AptInstance& parent, std::string name, std::int32_t depth, std::shared_ptr<AptCharacter>, float x, float y);
     void remove(AptInstance& instance);
     AptHost* host() const { return host_; }
 

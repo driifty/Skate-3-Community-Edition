@@ -157,7 +157,14 @@ struct Compass {
     float orbit_delta{};
     V4 orbit_position{};
 };
-// compass_orbit.rs update_orbit 82DF4100 (heading 6): the free-look orbit about the subject.
+// compass_orbit.rs update_orbit 82DF4100 (heading 6): the free-look orbit about the subject. Checked against the TU3
+// listing itself (2026-10-30, research/CAMERA.md "Look stick"): look_x is the compass input's look stick (+208, the
+// subject's Subject+576 from 82DF7B90); stick = -look_x (82DF4178); dead zone 0.3 (820D06C0) with fsel(stick, 0.3,
+// -0.3 at 822F862C); step = ((stick - dead zone) * dt) * 4.48799 (822F9170 = pi / 0.7, so a full stick turns the
+// orbit 180 deg/s); the delta keeps 0.95 (82072818) idle and 0.9 (820997B8) while turning; CameraAngle::Normalize
+// 82DF3500 = wrap; the 30 deg limit (dot 0.866 at 822F9174, half angle -0.5236 * 0.5 at 822F916C); 2 m (82060C50).
+// TU3 rotates with XMVectorSinCos 82473A08; sin / cos below (824531C8 / 82473930) give the same bits for every
+// angle this function passes (|angle| <= 0.2 rad, 405 checked in exact binary32 fma arithmetic).
 inline void update_orbit(Compass& c, float dt, const V4& position, const V4& camera_position, float look_x, std::uint32_t selected) {
     if (selected != 6u || dt == 0.f) {
         c.orbit_position = camera_position;
@@ -199,6 +206,31 @@ inline void update_orbit(Compass& c, float dt, const V4& position, const V4& cam
         c.orbit_position = sub(position, {relative[0] * scale, relative[1] * scale, relative[2] * scale, relative[3] * scale});
     }
     c.headings[6] = heading(horizontal(sub(position, c.orbit_position)));
+}
+// FreeCamManager (CameraMan+588; allocation tag "FreeCamManager" 8206D1F8; ctor 82DFDD34..DD64 zeroes both) Update
+// 82E084A0, from the TU3 listing (no reference port): CameraMan::Update 82DFEC90 passes the subject's look stick
+// (Subject+576) when the shot's OptionUseFreeCamStick (Shot+153) is set, else zero (82DFED2C..ED80). Fixed 1/60 step
+// (820849C8), not the frame dt. Only the pitch is read back: 82DFF30C loads +4 and 82DFF73C adds it to the rig's
+// elevation offset (Rig+360 = drop elevation + pitch); nothing reads the yaw (+8). The four settings are
+// GameCameraParameters 936 / 944 / 948 / 956 = CameraAttribManager 952 / 960 / 964 / 972 (the parameters start at +16,
+// 8252FBF0), which ReadAttribs 8252F6E4..F728 fills from the camera "freecam" collection (CameraAttribManager+1296,
+// key 42C5FF847BC2C700): FreeCamElevationOffset 30, FreeCamElevationSpeed 2, FreeCamHeadingOffset 0, FreeCamHeadingSpeed 1.
+struct FreeCamSettings {
+    float elevation_offset_936{}, elevation_speed_944{}, heading_offset_948{}, heading_speed_956{};
+};
+struct FreeCam {
+    float pitch_4{}, yaw_8{};
+};
+inline void update_free_cam(FreeCam& f, const FreeCamSettings& p, float look_x, float look_y) {
+    const float degrees = bits(0x3c8efa35u);                       // 8206D110
+    const float step = bits(0x3c888889u);                          // 820849C8 (1/60)
+    const float five_degrees = bits(0x40a00000u) * degrees;        // 821F1790 x 8206D110
+    const float limit = bits(kHalfPiBits) - five_degrees;          // 822538BC: the target stays within +-85 deg
+    const float yaw_rate = p.heading_speed_956 * step, pitch_rate = p.elevation_speed_944 * step;
+    const float yaw_target = clamp((look_x * p.heading_offset_948) * degrees, -limit, limit);
+    f.yaw_8 = std::fma(yaw_target - f.yaw_8, yaw_rate, f.yaw_8);
+    const float pitch_target = clamp((look_y * p.elevation_offset_936) * degrees, -limit, limit);
+    f.pitch_4 = std::fma(pitch_target - f.pitch_4, pitch_rate, f.pitch_4);
 }
 // compass.rs update_follow (heading 7); `velocity` is the movement compass's velocity (Compass336).
 inline void update_follow(Compass& c, const V4& position, const V4& camera_position, std::uint32_t selected, bool air_flag_452,

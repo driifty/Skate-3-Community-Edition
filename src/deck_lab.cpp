@@ -102,6 +102,31 @@ void DeckLab::reset(Vec3 position,Vec3 velocity,Vec3 angular){
     truck_targets_={0,0};ticks_=contacts_=0;last_contacts_.clear();last_solve_={};
     force_count_=0; // board reset 82C05F50 clears the force queue
 }
+// ==== living world ==== one dynamic capsule body per external capsule: local Z along the segment (the
+// CapsuleVolume axis), the 82AE7228 per-unit-mass moments for its mass as the board's capsule parts (mass_inertia),
+// active (state 4), no force accumulators (TU3 cancels the gravity of these bodies, 82E0DE60 IgnoreGravity).
+void DeckLab::set_external_capsules(const std::vector<ExternalCapsule>& capsules){
+    external_.clear();const auto q=reference_query_candidate();
+    for(const auto& c:capsules){
+        const Vec3 d{c.b.x-c.a.x,c.b.y-c.a.y,c.b.z-c.a.z};const float length=std::sqrt(d.x*d.x+d.y*d.y+d.z*d.z);
+        if(!(c.radius>0.f)||!(c.mass>0.f)||!std::isfinite(length))continue;
+        const Vec3 axis=length>1e-6f?Vec3{d.x/length,d.y/length,d.z/length}:Vec3{0.f,1.f,0.f};
+        float qx=-axis.y,qy=axis.x,qw=1.f+axis.z; // the shortest arc from +Z, (x, y, z, w)
+        if(qw<1e-6f){qx=1.f;qy=0.f;qw=0.f;}
+        const float n=1.f/std::sqrt(qx*qx+qy*qy+qw*qw);
+        ExternalBody e;e.half=u(length*.5f);e.radius=u(c.radius);e.group=c.group;
+        const auto m=sphere_capsule_moments(e.radius,e.half,true,q);
+        const float inv_xy=1.f/(f(m.moments[0])*c.mass),inv_z=1.f/(f(m.moments[2])*c.mass);
+        e.inertia={u(inv_xy),u(inv_xy),u(inv_z),0,u(1.f/c.mass),u(1.f/std::min(inv_xy,inv_z)),0x7f7fffffu,0x7f7fffffu,0,0};
+        auto& b=e.body;store(b,0,V{u(qx*n),u(qy*n),0,u(qw*n)});
+        store(b,4,vec({(c.a.x+c.b.x)*.5f,(c.a.y+c.b.y)*.5f,(c.a.z+c.b.z)*.5f}));store(b,8,vec(c.velocity));
+        b[31]=e.inertia[4];b[35]=4;
+        rotation_inertia(b,e.inertia,V{},reference_rotation_candidate()); // the basis and packed world inverse inertia
+        if(f(b[24])*axis.x+f(b[25])*axis.y+f(b[26])*axis.z<.999f)throw std::logic_error("External capsule basis Z is not its axis");
+        external_.push_back(e);
+    }
+    external_touches_.assign(external_.size(),{});
+}
 void DeckLab::add_velocity(Vec3 d){
     for(std::size_t i=0;i<body_count_;++i){auto& body=bodies_[i];body[8]=u(f(body[8])+d.x);body[9]=u(f(body[9])+d.y);body[10]=u(f(body[10])+d.z);}
 }
@@ -183,6 +208,13 @@ void DeckLab::tick(const CollisionWorld& world){
     (void)target_base;
 #endif
     const auto world_reaction=static_cast<std::uint32_t>(world_index); // static targets precede world
+    // ==== living world ==== the external capsules (ids after the world), their volumes and query boxes
+    const std::size_t external_base=world_index+1;std::vector<ContactBodyInput> external_inputs;std::vector<GpInstance> external_gps;std::vector<std::pair<Vec3,Vec3>> external_boxes;
+    for(std::size_t k=0;k<external_.size();++k){auto& e=external_[k];e.body[7]=static_cast<std::uint32_t>(external_base+k);external_inputs.push_back({e.body,e.body[7]});
+        auto center=load(e.body,4);center[3]=one;auto axis=load(e.body,24);axis[3]=0;GpInstance gp;capsule_gp_instance(center,axis,e.half,e.radius,0,0,nullptr,gp,q);external_gps.push_back(gp);
+        const float reach=f(e.half)+f(e.radius)+f(profile_.maximum_separation);const auto c=xyz(center);external_boxes.push_back({{c.x-reach,c.y-reach,c.z-reach},{c.x+reach,c.y+reach,c.z+reach}});}
+    const auto input_of=[&](std::size_t id)->const ContactBodyInput&{return id>=external_base?external_inputs.at(id-external_base):inputs.at(id);};
+    const auto boxes_meet=[](const std::pair<Vec3,Vec3>& a,Vec3 low,Vec3 high){return a.first.x<=high.x&&low.x<=a.second.x&&a.first.y<=high.y&&low.y<=a.second.y&&a.first.z<=high.z&&low.z<=a.second.z;};
     WorldDispatchSettings settings;settings.world_body.contact_id=world_reaction;settings.world_body.words[7]=world_reaction;settings.world_body.words[35]=1;settings.world_material=profile_.world_material;settings.maximum_separating_distance=profile_.maximum_separation;settings.normal_threshold=profile_.normal_threshold;
     settings.fixup={profile_.bend,profile_.epsilon,false,profile_.face_tolerance,profile_.edgeless_tolerance};
     TempContactBuffer buffer;buffer.capacity=std::numeric_limits<std::uint32_t>::max();buffer.distance_squared_threshold=u(-1.f);buffer.allow_flush=1;buffer.deferred_reduction=1;
@@ -212,7 +244,7 @@ void DeckLab::tick(const CollisionWorld& world){
             PairQueryRecord record;GpFeatureScratch scratch;const auto limit=o.add(o.add(profile_.padding,profile_.padding),0);
             const auto result=primitive_pair_query_candidate(a,b,limit,settings.fixup,profile_.normal_threshold,record,q,&scratch);
             const ContactMaterialWords material{o.gt(ma.static_friction,mb.static_friction)?ma.static_friction:mb.static_friction,o.gt(ma.dynamic_friction,mb.dynamic_friction)?ma.dynamic_friction:mb.dynamic_friction,o.gt(mb.restitution,ma.restitution)?ma.restitution:mb.restitution};
-            for(unsigned n=0;n<result.native_return;++n){const auto contact=generate_world_contact_candidate(load(record.words,12+8*n),load(record.words,16+8*n),load(record.words,8),inputs.at(ia),inputs.at(ib),material,0,q.feature);sink(std::span(&contact,1));}
+            for(unsigned n=0;n<result.native_return;++n){const auto contact=generate_world_contact_candidate(load(record.words,12+8*n),load(record.words,16+8*n),load(record.words,8),input_of(ia),input_of(ib),material,0,q.feature);sink(std::span(&contact,1));}
         };
         // Normal riding assembly groups4/5 exclude all own-board/skater pairs.
         // Keep the gate before narrowphase; posture/IK owns the deck relation.
@@ -222,6 +254,17 @@ void DeckLab::tick(const CollisionWorld& world){
         if(native_collision_groups_allow(board_group_,skater_->assembly_group))for(std::size_t a=0;a<gps.size();++a)for(unsigned b=0;b<26;++b)if(skater_->collision_enabled(b)&&native_collision_groups_allow(board_group_,skater_->pair_group(b)))pair(gps[a],actor_gps[b],bindings[a],actor_base+b,moving[a].material,skater_->material(b));
         // Native publication is directed; do not coalesce symmetric pairs.
         for(unsigned a=0;a<26;++a)for(unsigned b=0;b<26;++b)if(a!=b&&!skater_->self_culling[a][b]&&skater_->collision_enabled(a)&&skater_->collision_enabled(b))pair(actor_gps[a],actor_gps[b],actor_base+a,actor_base+b,skater_->material(a),skater_->material(b));
+        // ==== living world ==== the board volumes and the skater parts against the external capsules (gated by the
+        // native group table; the board volume's world query box, each part's bounds plus the separation)
+        if(!external_.empty()){std::array<std::pair<Vec3,Vec3>,26> part_boxes{};
+            for(unsigned b=0;b<26;++b){float lo[3]{},hi[3]{};for(unsigned k=0;k<3;++k){V axis{};axis[k]=one;const auto bounds=project_gp(actor_gps[b],axis,true,q);const auto margin=o.add(actor_gps[b].fatness(),profile_.maximum_separation);
+                    lo[k]=f(o.sub(bounds.min[0],margin));hi[k]=f(o.add(bounds.max[0],margin));}part_boxes[b]={{lo[0],lo[1],lo[2]},{hi[0],hi[1],hi[2]}};}
+            for(std::size_t k=0;k<external_.size();++k){const auto& e=external_[k];const auto id=external_base+k;
+                if(native_collision_groups_allow(board_group_,e.group))for(std::size_t a=0;a<gps.size();++a)
+                    if(boxes_meet(external_boxes[k],xyz(moving[a].query_box.minimum),xyz(moving[a].query_box.maximum)))pair(gps[a],external_gps[k],bindings[a],id,moving[a].material,profile_.world_material);
+                for(unsigned b=0;b<26;++b)if(skater_->collision_enabled(b)&&native_collision_groups_allow(skater_->pair_group(b),e.group)&&boxes_meet(external_boxes[k],part_boxes[b].first,part_boxes[b].second))
+                    pair(actor_gps[b],external_gps[k],actor_base+b,id,skater_->material(b),profile_.world_material);}
+        }
     }
 #endif
     std::vector<JointConstraint> joints;std::vector<DriveConstraint> drives;
@@ -258,10 +301,15 @@ void DeckLab::tick(const CollisionWorld& world){
 #endif
     }
 #endif
-    std::vector<ReactionWords> reactions(world_index+1);last_solve_={constraints.size(),joints.size(),drives.size(),reactions.size()};
+    std::vector<ReactionWords> reactions(world_index+1+external_.size());last_solve_={constraints.size(),joints.size(),drives.size(),reactions.size()};
+    for(const auto& c:constraints)for(const auto [own,other]:{std::pair{c.reaction_a,c.reaction_b},std::pair{c.reaction_b,c.reaction_a}}) // ==== living world ====
+        if(own>=external_base&&own<external_base+external_.size()){auto& t=external_touches_.at(own-external_base);if(other<body_count_)t.board=true;else if(other>=actor_base&&other<actor_base+26)t.skater=true;}
     for(unsigned j=0;j<profile_.iterations;++j){solve_contact_pass(constraints,reactions,reference_contact_candidate());solve_joint_pass(joints,reactions,reference_joint_candidate());solve_drive_pass(drives,reactions,reference_joint_candidate());}
     solved_.rows.clear();for(const auto& c:constraints)solved_.rows.push_back(c.words);
     solved_.actor_base=actor_base;solved_.target_base=target_base;solved_.world_id=world_index;
+    solved_.external_base=external_base;solved_.external_bodies.clear();solved_.external_groups.clear(); // ==== living world ====
+    for(auto& e:external_){solved_.external_bodies.push_back(e.body);solved_.external_groups.push_back(e.group);
+        for(unsigned k=0;k<3;++k)e.body[4+k]=u(f(e.body[4+k])+f(e.body[8+k])*f(profile_.simulation[40]));} // HOST: on at its velocity until the owner places it again
     for(std::size_t i=0;i<body_count_;++i){auto& body=bodies_[i];dynamic_update_candidate(body,reactions[i],profile_.simulation,inertias_[i],reference_body_candidate());
         for(unsigned j=0;j<44;++j)if(j!=7&&j!=19&&j!=23&&j!=27&&j!=31&&j!=35&&j!=43&&!std::isfinite(f(body[j])))throw std::runtime_error("Nonfinite board body state");}
 #if defined(SKATE3_HAS_SKATER_DRIVES)

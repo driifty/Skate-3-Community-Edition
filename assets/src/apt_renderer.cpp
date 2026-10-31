@@ -179,6 +179,7 @@ AptInstance::~AptInstance() {
 }
 
 const AptCharacter* AptInstance::character() const {
+    if (synthetic_) return synthetic_.get();
     const auto& chars = movie_->asset->characters;
     return character_id_ < chars.size() && chars[character_id_] ? &*chars[character_id_] : nullptr;
 }
@@ -338,9 +339,11 @@ void AptInstance::set_auto_size(std::string_view mode) {
 void AptInstance::set_text(std::string_view ascii) { set_text(widen(ascii)); }
 void AptInstance::set_text_colour(std::uint32_t rgb) { text_colour_ = rgb & 0xffffffu; }
 void AptInstance::set_text_format(std::optional<std::string> family, std::optional<float> size, std::optional<std::uint32_t> rgb) {
+    const float previous_width=text_width()+2.f*text_gutter; // an autoSize field keeps its anchor when the format resizes it
     if (family) font_family_ = std::move(family);
     if (size && *size > 0.f) font_size_ = size;
     if (rgb) set_text_colour(*rgb);
+    resize_text_anchor(previous_width);
 }
 
 const AptFontBinding* AptInstance::font() const {
@@ -396,7 +399,12 @@ float AptInstance::text_height() const {
     // APT textHeight tests the unlocalised string before FE strips '#'
     // (82E56B98,82CA15A4). Its blank literal still takes one font line.
     const auto* f=font();if(!f||(text_.empty()&&!literal_blank_line_))return 0;
-    return static_cast<float>(text_lines().size())*f->metrics.line_height*text_scale(true);
+    // RECOVERED 82CA1A60..7C calls cFont vtable+0x44 (828063C0):
+    // Ascent at +0x164, scaled by the font Y matrix. ReadHeader82807920
+    // loads Ascent there; LineHeight is +0x168 and is a different metric.
+    // The constructor stores this one-line ascent at output+0x68 even for
+    // wrapped strings. button_menu.SetInfo uses it to centre labels.
+    return f->metrics.ascent*text_scale(true);
 }
 unsigned AptInstance::text_max_scroll() const {
     const auto* f=font();const auto* c=character();if(!f||!c||(auto_size_!="none"))return 1;
@@ -448,11 +456,20 @@ AptValue AptPlayer::variable(AptInstance& timeline, std::string_view name) {
     return script_->get_member(AptValue::of(script_->object_for(timeline)), std::string(name));
 }
 
+AptValue AptPlayer::global_member(std::string_view name) {
+    return script_->get_member(AptValue::of(script_->global()), std::string(name));
+}
+
 AptValue AptPlayer::call_method(const AptValue& object, std::string_view method, std::span<const AptValue> args) {
     auto result = script_->call_method(object, std::string(method), args);
     flush_actions();
     return result;
 }
+
+// Flash keeps timeline placements at depth -16384 + d and script-created clips (attachMovie, createEmptyMovieClip,
+// createTextField) at the depth the script gives, so a scripted depth 0 draws above every timeline clip. Timeline
+// children are keyed by their raw depth here, so a script child is keyed 16384 higher; depth() stays the script's value.
+constexpr std::int32_t kScriptDepthKey = 16384;
 
 AptInstance* AptPlayer::attach(AptInstance& parent, std::string_view linkage, std::string name, std::int32_t depth) {
     const AptMovieContext& movie = *parent.movie_;
@@ -465,11 +482,37 @@ AptInstance* AptPlayer::attach(AptInstance& parent, std::string_view linkage, st
     p.character_id = *id;
     p.depth = depth;
     p.name = std::move(name);
-    parent.children_.erase(depth);
+    parent.children_.erase(depth + kScriptDepthKey);
     auto child = create(&parent, movie, p);
     if (!child) return nullptr;
     auto* raw = child.get();
-    parent.children_[depth] = std::move(child);
+    parent.children_[depth + kScriptDepthKey] = std::move(child);
+    return raw;
+}
+
+AptInstance* AptPlayer::create_runtime(AptInstance& parent, std::string name, std::int32_t depth, std::shared_ptr<AptCharacter> character, float x, float y) {
+    auto inst = std::make_unique<AptInstance>();
+    inst->player_ = this;
+    inst->movie_ = parent.movie_;
+    inst->character_id_ = 0xFFFFFFFFu;
+    inst->placed_id_ = 0xFFFFFFFFu;
+    inst->synthetic_ = std::move(character);
+    inst->parent_ = &parent;
+    inst->name_ = name;
+    inst->depth_ = depth;
+    inst->matrix_.tx = x;
+    inst->matrix_.ty = y;
+    inst->born_tick_ = tick_;
+    if (inst->synthetic_->kind == AptCharacter::Kind::text) inst->font_family_ = parent.movie_->fallback_font; // no font character
+    AptPlacement p;
+    p.flags = 2u | 4u | 32u;
+    p.character_id = 0xFFFFFFFFu;
+    p.depth = depth;
+    p.name = std::move(name);
+    auto* raw = inst.get();
+    parent.children_.erase(depth + kScriptDepthKey);
+    parent.children_[depth + kScriptDepthKey] = std::move(inst);
+    script_->on_created(*raw, p);
     return raw;
 }
 
@@ -610,6 +653,9 @@ void AptPlayer::advance() {
 
 void AptPlayer::advance(AptInstance& inst) {
     if (inst.born_tick_ == tick_) return;
+    if (inst.script) // MovieClip.onEnterFrame: called once per movie frame while it is set
+        if (const auto f = inst.script->props.find("onEnterFrame"); f != inst.script->props.end() && f->second.kind == AptValue::Kind::object && f->second.object && f->second.object->callable())
+            script_->call(f->second, AptValue::of(inst.script), {});
     const auto count = inst.frame_count();
     if (inst.playing_ && count > 1) {
         const auto next = inst.frame_ + 1;
@@ -802,7 +848,8 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
         if (type != inst.script->props.end() && type->second.kind == AptValue::Kind::string) {
             const auto& kind = type->second.text;
             std::string key;
-            if (kind == "ImageRenderComponent") key = inst.name_;
+            // SwatchRenderComponent (swatch_renderer.apt): the host binds a one-colour texture to its index (SwatchRenderer_SetColour)
+            if (kind == "ImageRenderComponent" || kind == "SwatchRenderComponent") key = inst.name_;
             else if (kind == "CustomButton") {
                 for (const AptInstance* at = inst.parent_; at && key.empty(); at = at->parent_)
                     if (at->script)

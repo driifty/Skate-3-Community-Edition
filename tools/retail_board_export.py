@@ -109,7 +109,9 @@ def main():
                 vertices = []
                 for i in triangle:
                     position = [mesh['positions'][i][a] - root_position[a] for a in range(3)]
-                    vertices.append((position, mesh['normals'][i], mesh['uvs'][i], len(materials)))
+                    # the second UV set (the deck's decal chart: CAS stamps, i_customGraphic) in the vertex's secondary-UV slot
+                    secondary = mesh['uvs2'][i] if 'uvs2' in mesh else (0.0, 0.0)
+                    vertices.append((position, mesh['normals'][i], mesh['uvs'][i], secondary, len(materials)))
                     owners.append(vertex_parts[i])
                 triangles.append(vertices)
     if set(owners) != set(range(7)):
@@ -120,8 +122,8 @@ def main():
         count = len(triangles) * 3
         stream.write(struct.pack('<8sIIII', b'S3SKTR03', count, count, len(materials), len(textures)))
         for triangle in triangles:
-            for p, n, uv, material in triangle:
-                stream.write(struct.pack('<10fI2f4b', *p, *n, *uv, 0, 0, material, 0, 0, 0, 0, 0, 0))
+            for p, n, uv, secondary, material in triangle:
+                stream.write(struct.pack('<10fI2f4b', *p, *n, *uv, *secondary, material, 0, 0, 0, 0, 0, 0))
         stream.write(struct.pack(f'<{count}I', *range(count)))
         for name, albedo, alpha, cutoff in materials:
             encoded = name.encode()

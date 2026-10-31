@@ -31,6 +31,9 @@ namespace skate3::viewer {
 struct DebugViewerOptions {
     // .skate (visual map + embedded original collision) or .s3collision (collision only).
     std::filesystem::path map = "private/University.s3collision";
+    // HOST (skate.Park editor): render-only object maps merged into a .skate map at load (geometry and collision).
+    struct MapObject { std::filesystem::path path; std::array<float, 3> position{}; float yaw{}; };
+    std::vector<MapObject> map_objects;
     std::optional<std::filesystem::path> skater_model;
     // Board-only S3SKTR03 rig (v2 legacy direct bindings also readable).
     // Cannot be combined with the legacy static CAS model.
@@ -38,6 +41,11 @@ struct DebugViewerOptions {
     // Optional S3SKTR04 skinned character drawn with the articulated board and
     // posed each frame by the host (set_character_joint_poses).
     std::optional<std::filesystem::path> skinned_character_model;
+    // Living world actors (pedestrians, AI skaters, vehicles): one skinned bundle path per
+    // instance, drawn with the character and posed each frame by the host
+    // (set_extra_actor_poses). Instances of one bundle share its materials and textures; an
+    // instance without a pose this frame is hidden. Needs the skinned character.
+    std::vector<std::filesystem::path> extra_actor_models;
     // Optional S3MATX01 normal/roughness maps (tools/material_maps.py); when set,
     // the articulated board and skinned character use the dynamically lit path.
     std::optional<std::filesystem::path> material_maps;
@@ -64,6 +72,7 @@ struct DebugViewerOptions {
     // Create the window without ever showing it (scripted runs, screenshots and
     // --record frames render the same; nothing pops up or takes focus).
     bool hidden = false;
+    bool print_fps = false; // diagnostic: print the half-second fps with the camera position / forward (perf checks)
     int width = 1600, height = 900;
     render::RenderResolution resolution{};
     std::uint32_t msaa_samples = 1; // scene MSAA (1 = off), clamped to the device
@@ -94,10 +103,15 @@ struct DebugViewerOptions {
     std::optional<std::uint64_t> frames;
     std::optional<std::filesystem::path> screenshot;
     bool resize_test = false;
+    bool defer_character_presentation = false; // keep prior pixels until host publishes initial character pose
+    bool pick_test = false; // deterministic 3x3 click grid through the normal inspection handler
 };
 
 class DebugViewer {
 public:
+    // Keep the retained picker window responsive during asset replacement,
+    // without submitting a loading overlay or touching GPU resources.
+    static bool pump_shared_window(const std::shared_ptr<void>&);
     explicit DebugViewer(const DebugViewerOptions&);
     ~DebugViewer();
     DebugViewer(const DebugViewer&) = delete;
@@ -124,6 +138,8 @@ public:
     void clear_bodies();
     void set_body_debug_visible(bool visible);
     void set_gizmos_visible(bool visible);
+    // Host text entry (e.g. a cheat code typed on the keyboard): suspends the viewer's own key controls (Esc, letters, digits).
+    void set_text_input(bool active);
 
     // Camera: follow a published body (orbit with right-drag, wheel = distance), or free-fly.
     void follow(std::optional<std::uint32_t> stable_id);
@@ -141,8 +157,24 @@ public:
     std::vector<std::int32_t> character_joint_parents() const;
     std::vector<render::Mat4> character_joint_inverse_bind() const;
     void set_character_joint_poses(std::vector<render::Mat4>);
+    // Living world actors (ViewerOptions::extra_actor_models, same order): the skin of each
+    // instance and its joint poses (bind-space -> world per joint; empty hides it).
+    std::size_t extra_actor_count() const;
+    std::vector<std::string> extra_actor_joint_names(std::size_t instance) const;
+    std::vector<std::int32_t> extra_actor_joint_parents(std::size_t instance) const;
+    std::vector<render::Mat4> extra_actor_inverse_bind(std::size_t instance) const;
+    void set_extra_actor_poses(std::size_t instance, std::vector<render::Mat4> poses);
+    // Its look: the colourise mask colours (i_colorize_red / i_colorize_blue) and the opacity. Instances of one bundle
+    // share a look; the default is the identity (red, blue, opaque).
+    void set_extra_actor_look(std::size_t instance, const std::array<float, 3>& red, const std::array<float, 3>& blue, float opacity);
+    // Create-A-Skater: the live i_customGraphic map per stamp zone (FrameParams::cas_graphics), held until changed.
+    void set_cas_graphics(const std::array<render::FrameParams::CasGraphic, 5>&);
     // HOST visual fallback (deck viewer --host-hands): the old relaxed finger curl.
     void set_character_hand_curl(float radians);
+    // Presentation bounds only (e.g. placing the CAS preview on its set floor).
+    std::optional<float> character_pose_min_y(const std::vector<render::Mat4>&) const;
+    std::optional<float> board_pose_min_y(const render::TransformSnapshot&) const;
+    std::optional<render::Mat4> board_root_bind() const;
     std::optional<std::uint32_t> followed() const;
     const render::FreeFlyCamera& camera() const;
     void set_camera(const render::FreeFlyCamera&);
@@ -169,10 +201,16 @@ public:
     void set_screen_blur(const render::ScreenBlur&); // FE background blur under the UI
 
     // Last left-click collision hit (inspection raycast, one-sidedness ignored).
+    void set_preview_visible(bool);
+    bool character_pose_ready() const;
     std::optional<RayHit> last_pick() const;
 
     // Capture the next frame's internal render image to a PNG.
     void request_screenshot(std::filesystem::path);
+    // Capture the next frame's internal render image into memory; the callback runs once that frame is drawn.
+    void request_capture(std::function<void(const render::Capture&)>);
+    // Replace the pixels of an uploaded UI texture slot (zero-based, same dimensions).
+    void update_ui_texture(std::uint32_t slot, const assets::SkateTexture&);
     void request_close();
 
     std::uint64_t presented_frames() const;

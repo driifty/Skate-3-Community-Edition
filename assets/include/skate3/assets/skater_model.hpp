@@ -24,6 +24,9 @@ struct SkaterMaterial {
 // V3 adds retail bone bind frames and explicit pose settings. V4 is a character
 // only bundle at its bind pose with skin joints and up to four weights per vertex.
 struct SkaterModel {
+    // S3SKTR07 appends a seven-joint V4 skin to V6; marquee boards have
+    // authored blended truck/deck vertices. rigid_bodies is compatibility only.
+    // S3SKTR06 uses the V3 rigid board layout with the same native T/B wire frame as V5.
     // S3SKTR05 keeps the 56-byte wire vertex: normal stores authored T,
     // decal_uv stores B.xy, final four bytes store full-float B.z (not SNORM).
     // N is cross(T,B) as in the original VS. S3SKTR06 additionally restores the

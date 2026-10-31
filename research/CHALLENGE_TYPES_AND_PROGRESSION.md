@@ -1,3 +1,5 @@
+> 2026-10-29 correction: native textHeight returns scaled **Ascent**, not LineHeight. The old blank-literal fix remains valid, but its historical “font-line height” description below was imprecise. See [MENU_BUTTON_LAYOUT.md](MENU_BUTTON_LAYOUT.md) for recovered getter/header addresses and the shared footer alignment fix.
+
 # Challenge categories and career progression
 
 Evidence checkpoint: 2026-10-28. Target is Skate 3 Xbox 360 TU3. The unresolved base-XEX/TU3 identity/signature warning still applies. RECOVERED means present in the supplied data/bytecode; INFERRED means a binding or runtime interpretation awaiting native confirmation. No Xbox hardware comparison has been completed.

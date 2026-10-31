@@ -1,3 +1,12 @@
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 // SPDX-License-Identifier: GPL-3.0-only
 // Port of skate-3-rust-engine crates/skate-data/src/skate_map.rs (GPL-3.0).
 // See skate_map.hpp for provenance and what the format does/doesn't preserve.
@@ -433,6 +442,25 @@ SkateMap parse_skate_map(std::span<const std::uint8_t> data, const SkateLoadOpti
 }
 
 SkateMap load_skate_map(const std::filesystem::path& path, const SkateLoadOptions& options) {
+#if defined(_WIN32)
+    // File-backed read-only pages do not require a second private allocation of
+    // the entire district while textures and geometry are decoded. The parser
+    // owns every returned value; no spans escape this mapping's lifetime.
+    struct Mapping {
+        HANDLE file=INVALID_HANDLE_VALUE, mapping=nullptr;
+        const void* view=nullptr;
+        ~Mapping(){if(view)UnmapViewOfFile(view);if(mapping)CloseHandle(mapping);if(file!=INVALID_HANDLE_VALUE)CloseHandle(file);}
+    } mapped;
+    mapped.file=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if(mapped.file==INVALID_HANDLE_VALUE)throw std::runtime_error("SKATE: cannot open "+path.string());
+    LARGE_INTEGER length{};
+    if(!GetFileSizeEx(mapped.file,&length)||length.QuadPart<=0)throw std::runtime_error("SKATE: invalid file size for "+path.string());
+    mapped.mapping=CreateFileMappingW(mapped.file,nullptr,PAGE_READONLY,0,0,nullptr);
+    if(!mapped.mapping)throw std::runtime_error("SKATE: cannot map "+path.string());
+    mapped.view=MapViewOfFile(mapped.mapping,FILE_MAP_READ,0,0,0);
+    if(!mapped.view)throw std::runtime_error("SKATE: cannot view "+path.string());
+    const auto bytes=std::span<const std::uint8_t>(static_cast<const std::uint8_t*>(mapped.view),static_cast<std::size_t>(length.QuadPart));
+#else
     std::ifstream file(path, std::ios::binary | std::ios::ate);
     if (!file) throw std::runtime_error("SKATE: cannot open " + path.string());
     const auto size = static_cast<std::size_t>(file.tellg());
@@ -440,11 +468,78 @@ SkateMap load_skate_map(const std::filesystem::path& path, const SkateLoadOption
     file.seekg(0);
     file.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(size));
     if (!file) throw std::runtime_error("SKATE: read failed for " + path.string());
+#endif
     try {
         return parse_skate_map(bytes, options);
     } catch (const std::exception& e) {
         throw std::runtime_error(path.string() + ": " + e.what());
     }
+}
+
+std::vector<SkateCollision> merge_skate_object(SkateMap& map, const SkateMap& object, std::array<float, 3> position, float yaw,
+                                               std::string_view instance) {
+    const float c = std::cos(yaw), s = std::sin(yaw);
+    const auto rotate = [&](const float* v) { return std::array<float, 3>{c * v[0] + s * v[2], v[1], -s * v[0] + c * v[2]}; };
+    const auto place = [&](const float* v) { auto r = rotate(v); for (int k = 0; k < 3; ++k) r[static_cast<std::size_t>(k)] += position[static_cast<std::size_t>(k)]; return r; };
+    const auto texture_base = static_cast<std::uint32_t>(map.textures.size());
+    const auto material_base = static_cast<std::uint32_t>(map.materials.size());
+    const auto vertex_base = static_cast<std::uint32_t>(map.geometry.vertices.size());
+    map.textures.insert(map.textures.end(), object.textures.begin(), object.textures.end());
+    for (auto material : object.materials) {
+        for (auto& t : material.textures) if (t) t += texture_base;
+        if (material.retail) for (auto& b : material.retail->bindings) if (b.texture) b.texture += texture_base;
+        map.materials.push_back(std::move(material));
+    }
+    for (auto v : object.geometry.vertices) {
+        const auto p = place(v.position);
+        const auto n = rotate(v.normal);
+        for (int k = 0; k < 3; ++k) { v.position[k] = p[static_cast<std::size_t>(k)]; v.normal[k] = n[static_cast<std::size_t>(k)]; }
+        if (v.material) v.material += material_base;
+        map.geometry.vertices.push_back(v);
+    }
+    for (const auto i : object.geometry.indices) map.geometry.indices.push_back(i + vertex_base);
+    std::vector<SkateCollision> world;
+    for (auto t : object.geometry.collision) {
+        for (auto& p : t.points) p = place(p.data());
+        if (t.material) t.material += material_base;
+        world.push_back(t);
+        map.geometry.collision.push_back(t);
+    }
+    // Native rails (representation 1): 28 header bytes, then 120-byte segments of 30 little-endian floats. Position(t) =
+    // D + C*t + B*t^2 + A*t^3 with A / B / C at words 0 / 4 / 8 (directions: rotated) and D at 12 (a point: placed); words 20 and
+    // 24 are the segment's bounds (min / max), rebuilt around the rotated box.
+    for (const auto& source : object.rails) {
+        if (source.native.size() < 28 || (source.native.size() - 28) % 120 != 0) continue;
+        SkateRail rail = source;
+        rail.name = "object:" + std::string(instance) + "/" + source.name;
+        const auto word = [&](std::size_t segment, std::size_t w) { return rail.native.data() + 28 + segment * 120 + w * 4; };
+        const auto get = [&](std::size_t segment, std::size_t w) {
+            std::array<float, 3> v{};
+            for (std::size_t k = 0; k < 3; ++k) std::memcpy(&v[k], word(segment, w + k), 4);
+            return v;
+        };
+        const auto set = [&](std::size_t segment, std::size_t w, const std::array<float, 3>& v) {
+            for (std::size_t k = 0; k < 3; ++k) std::memcpy(word(segment, w + k), &v[k], 4);
+        };
+        for (std::size_t segment = 0; segment < (rail.native.size() - 28) / 120; ++segment) {
+            for (const std::size_t w : {0u, 4u, 8u}) set(segment, w, rotate(get(segment, w).data()));
+            set(segment, 12, place(get(segment, 12).data()));
+            const auto low = get(segment, 20), high = get(segment, 24);
+            std::array<float, 3> lo{INFINITY, INFINITY, INFINITY}, hi{-INFINITY, -INFINITY, -INFINITY};
+            for (const float x : {low[0], high[0]})
+                for (const float z : {low[2], high[2]}) {
+                    const float corner[3]{x, low[1], z};
+                    const auto p = place(corner);
+                    for (std::size_t k = 0; k < 3; k += 2) { lo[k] = std::min(lo[k], p[k]); hi[k] = std::max(hi[k], p[k]); }
+                }
+            lo[1] = low[1] + position[1];
+            hi[1] = high[1] + position[1];
+            set(segment, 20, lo);
+            set(segment, 24, hi);
+        }
+        map.rails.push_back(std::move(rail));
+    }
+    return world;
 }
 
 } // namespace skate3::assets

@@ -188,6 +188,14 @@ void test_collision_mesh(const std::vector<std::uint8_t>& bytes) {
     // Fixture triangles: bit-exact copy, 3t+k indexing, packing.
     const CollisionAsset decoded = decode_rwcmset(bytes);
     const CollisionMeshData m = build_collision_mesh(decoded.triangles);
+    {
+        CollisionAsset scene; // Same optional-metadata case as generated CAS room collision.
+        require(std::string(collision_mesh_label(scene,0))=="unnamed","Picking render-only collision without mesh names is safe");
+        scene.mesh_names={"floor"};
+        require(std::string(collision_mesh_label(scene,0))=="floor","Picking retains a real authored mesh label");
+        require(std::string(collision_mesh_label(scene,7))=="unnamed","Picking an unnamed mesh index is safe");
+    }
+
     require(m.vertices.size() == decoded.triangles.size() * 3, "Three vertices per triangle");
     for (std::size_t t = 0; t < decoded.triangles.size(); ++t) {
         const Triangle& tr = decoded.triangles[t];
@@ -630,6 +638,25 @@ void test_rigid_board() {
     require(vertices[1].uv[0] == .25f && vertices[1].uv[1] == .75f && vertices[1].material == 1, "Skinning preserves authored UV/material");
     require(triple(model.vertices[1].position) == std::array<float,3>{1,0,0}, "Pose never mutates bind geometry");
     rejects([&] { skin_rigid_vertices(model, std::span(poses).first(5)); }, "Missing part pose rejected");
+    { // Original RX2 frame: rotate T/B independently; B.z is a float, not packed bytes.
+        auto native=model;native.native_frames=true;
+        native.vertices[1].normal[0]=1.f;native.vertices[1].normal[1]=0.f;native.vertices[1].normal[2]=0.f;
+        native.vertices[1].decal_uv[0]=0.f;native.vertices[1].decal_uv[1]=.6f;
+        const float bz=.8f;std::memcpy(native.vertices[1].tangent_frame,&bz,sizeof bz);
+        const auto result=skin_rigid_vertices(native,poses);
+        float transformed_bz=0;std::memcpy(&transformed_bz,result[1].tangent_frame,sizeof transformed_bz);
+        require(triple(result[1].normal)==std::array<float,3>{0,1,0},"Native rigid tangent follows owner rotation");
+        require(result[1].decal_uv[0]==-.6f&&result[1].decal_uv[1]==0.f&&transformed_bz==.8f,"Native rigid binormal preserves float and rotation");
+    }
+    { // Marquee board corners may blend deck + truck; dominant ownership loses this motion.
+        auto blended=model;blended.board_rig.emplace();auto& skin=blended.skin.emplace();
+        skin.joint_names.resize(7);skin.joint_parents.resize(7,-1);
+        skin.joints.resize(3,{6,4,0,0});skin.weights.resize(3,{.75f,.25f,0.f,0.f});
+        const auto result=skin_rigid_vertices(blended,poses);
+        require(triple(result[0].position)==std::array<float,3>{3.25f,5.25f,7.5f},"Board preserves authored deck/truck blend instead of dominant joint");
+        require(result[0].uv[0]==.25f&&result[0].material==1,"Blended board preserves UV and material");
+        rejects([&]{skin_rigid_vertices(blended,std::span(poses).first(6));},"Weighted board rejects incomplete pose palette");
+    }
     auto bad = model; bad.rigid_bodies.pop_back();
     rejects([&] { skin_rigid_vertices(bad, poses); }, "Missing vertex ownership rejected");
     assets::SkateMap map;
@@ -940,6 +967,26 @@ void test_cascade_shadows() {
     require(fixed.depth_near == 199.9f && fixed.depth_far == 202.5f, "fixed shadow depth range override");
 }
 
+void test_merged_freeplay_board_formats(){
+#ifdef SKATE3_FREEPLAY_PRIVATE
+    const auto root=std::filesystem::path(SKATE3_FREEPLAY_PRIVATE);
+    const auto rigid=root/"retail-board/board-nativeframes.s3skater";
+    if(std::filesystem::exists(rigid)){
+        const auto model=assets::load_skater_model(rigid);
+        require(model.native_frames&&model.board_rig&&!model.skin,"Merged local native board format remains rigid");
+    }
+    const auto boards=root/"npcs/boards";
+    if(std::filesystem::exists(boards))for(const auto& entry:std::filesystem::directory_iterator(boards)){
+        if(entry.path().extension()!=".s3skater")continue;
+        const auto model=assets::load_skater_model(entry.path());
+        require(model.native_frames&&model.board_rig&&model.skin&&model.skin->joint_names.size()==7,"Merged pro board retains original seven-joint weighted skin");
+        const std::array<Mat4,7> identity{Mat4{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1},Mat4{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1},Mat4{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1},Mat4{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1},Mat4{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1},Mat4{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1},Mat4{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1}};
+        const auto posed=skin_rigid_vertices(model,identity);
+        require(posed.size()==model.vertices.size(),"Merged weighted board dispatch accepts all original vertices");
+    }
+#endif
+}
+
 int main() {
     try {
         const auto bytes = fixture();
@@ -959,6 +1006,7 @@ int main() {
         test_character_secondary_uvs();
         test_host_hand_curl();
         test_authored_character_frame();
+        test_merged_freeplay_board_formats();
         test_authored_board_frame();
         test_hair_pass_routing();
         test_board_pad_input();

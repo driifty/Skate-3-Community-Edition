@@ -21,6 +21,7 @@ public:
     void set_stats(std::vector<std::pair<std::string, std::string>> rows) { stats_ = std::move(rows); }
     void update(double seconds);
     void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const;
+    void render_black_transition(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const;
     bool intro_complete() const { return ready_; }
     // Plays the movie forward without drawing until its intro is done and the stats are populated (the steady loading picture).
     void settle();

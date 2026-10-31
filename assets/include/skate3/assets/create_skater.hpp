@@ -1,0 +1,273 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+// Edit Skaters > Edit Skater: TU3's Create-A-Skater front end (Sk8::FE::FrontEndState_CaC, FE state 15) run on the retail
+// cas/createskater movie, with the part database, record, filters and menu tables it uses. Evidence and addresses:
+// research/CREATE_A_SKATER.md. Data: tools/cas/cas_export.py -> private/menu/cas/ (parts.txt, attrib.txt, thumbs/).
+#include "skate3/assets/retail_screen.hpp"
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <unordered_map>
+
+namespace skate3::assets::cac {
+
+// Sk8::CAC::PARTSLOT (CACPartDB::mPartSlotNames 0x82FCA0A0).
+enum Slot : int {
+    arm, leg, hair, rostral, torso, feet, accessory, equipment, skeleton, organ, misc, skate_board, skate_truck, skate_wheel, beard,
+    pants, underwear, sock, hat, belt, glasses, wrist_item, inner_torso, outer_torso, piercings, jewellery, slot_count
+};
+const char* slot_name(int slot);
+// The u8 fields after ComponentType (CACPart +36..+68, CACPart::SetUp 0x82DDE1B8); 1 set, 0 clear, 0xFF missing.
+enum Flag : int { is_colourizable, is_default, is_default_wear_style, is_layered_type, is_logoable, is_necklace_removed, is_skinned,
+                  is_tattoo_viewing_choice, is_used_in_game, flag_count };
+// The u16 string fields (CACPart +72 + 4 * field), ids into PartDb::strings; 0xFFFF missing.
+enum Field : int {
+    alternate_material_name, arm_model_required, arm_model_type, cost_category, costume_id, deck_colour, description_id, dlc_id,
+    eyebrow_colour, eyebrow_style, eye_colour, facial_hair_colour, facial_hair_style, gender, hairline_shadow_colour,
+    hairline_shadow_style, hair_model_type, hair_style, hat_orientation, hat_type, inner_cut_type, inner_cut_type_required,
+    leg_model_required, leg_model_type, location, manufacturer_id, material_variant_name, model_name, outer_torso_material,
+    outer_torso_model, requires_hairline_shadow_style, requires_hair_model_type, requires_removal_of_components,
+    requires_sock_style, skin_normal, skin_tone, sock_style, sponsor_unlock, style_subcategory, supports_wrist_item,
+    tattoo_category, top_type, unlock, wear_style, field_count
+};
+constexpr std::uint16_t missing16 = 0xFFFF;
+constexpr std::uint8_t missing8 = 0xFF;
+
+struct Part {
+    int index = -1, slot = 0;
+    std::string model, material;            // asset ids (hex), the build's selection
+    std::uint32_t cost = 0xFFFFFFFFu;       // 0xFFFFFFFF missing
+    std::array<std::uint8_t, flag_count> flags{};
+    std::array<std::uint16_t, field_count> fields{};
+    std::array<std::array<float, 4>, 5> stamp{}; // StampBorderConstraint, StampUVConstraintQ1..Q4
+    std::string thumbnail;                  // "<gender>/<slot>/<model>_<material>" ('*' = the skater's gender: GetThumbnailPath)
+    bool flag(Flag f) const { return flags[f] != 0 && flags[f] != missing8; }
+};
+
+// Sk8::CAC::CACPartDB over the authored part database.
+class PartDb {
+public:
+    bool load(const std::filesystem::path& parts_txt);
+    std::vector<Part> parts;
+    std::array<std::vector<int>, slot_count> by_slot;
+    const std::string& string(std::uint16_t id) const; // GetString ("" for missing)
+    std::uint16_t index(std::string_view text) const;  // CACDBStringContainer::GetIndex (missing16 if absent)
+    const std::string& text(const Part& p, Field f) const { return string(p.fields[f]); }
+    const Part* find(std::string_view model, std::string_view material) const;
+    enum Gender { male, female, unisex };
+    Gender gender(const Part&) const; // GetGender: "female" / "male", anything else unisex
+    std::uint16_t wear_style_group(const Part&) const; // GetWearStyleGroupID: StyleSubcategory (hats: their material variant)
+    std::vector<int> wear_style_parts(const Part&) const; // GetAllPartsInWearStyleGroup
+    bool empty() const { return parts.empty(); }
+private:
+    std::vector<std::string> strings_;
+    std::unordered_map<std::string, std::uint16_t> ids_;
+    std::unordered_map<std::string, int> by_id_;
+};
+
+// The cac_* / sponsor attribute collections (private/menu/cas/attrib.txt; fields by their exported names / hashes).
+struct Collection { std::string cls, key, name, parent; std::map<std::string, std::string, std::less<>> fields; };
+class AttribDb {
+public:
+    bool load(const std::filesystem::path& attrib_txt);
+    const Collection* find(std::string_view cls, std::string_view name) const;
+    const Collection* by_key(std::string_view cls, std::uint64_t key) const;
+    std::vector<const Collection*> of_class(std::string_view cls) const; // file order
+    // The field, following the parent chain like Attrib inheritance ("" when no level has it).
+    std::string field(const Collection&, std::string_view name) const;
+private:
+    std::vector<Collection> all_;
+};
+
+// One colour of a cac_colour family (the swatch the movie draws and the base / highlight the character shader takes).
+struct Colour { std::string name, value; std::array<float, 4> swatch{}; std::array<float, 3> base{}, highlight{}; int order = 0; };
+
+// Sk8::CAC::CACRecord: what the player's skater wears and does (private/cas/record.txt).
+struct Record {
+    bool male = true;                                  // +8240
+    std::string body = "average";                      // +8241 the body (skin normal) name SetSkinNormal stores
+    std::array<int, slot_count> installed{};           // part index per slot (+23328), -1 none
+    float truck = .7f, wheel = .7f;                    // +8196 / +8200 (0..1); a fresh record's 0.7 (sub_82519538, InitializePlayer 0x8253D470)
+    // +8208 (1 regular, 0 goofy: GetStringValue 0x82600118), +8212, +8216; a fresh record is goofy, style 3 (CACRecord reset
+    // sub_82DDE700; sub_82519538 sets no stance after it)
+    int stance = 0, style = 3, posture = 0;
+    std::array<int, 4> gestures{0, 1, 2, 3};           // +8220..+8232 (gesture table indices)
+    std::array<float, 21> morphs{};                    // raw morph values per MORPH_ZONE (cac_morph_params range)
+    std::array<std::string, 13> colours;               // COLOURIZED_SLOT (0..12) -> cac_colour name ("" = the zone default)
+    // Character::Customizations (+23780): the texture stamps, one per KEY (0 hat, 1 shirt, 2 board, 3 upper tattoo, 4 lower
+    // tattoo; max 5), and the tattoo block per ZONE SLOT (0 shirt, 1 upper tattoo, 2 lower tattoo, 3 board, 4 hat): location
+    // (-1 none; shirt / upper 0 front, 1 back, 2 left arm, 3 right arm; lower 0 left leg, 1 right leg; board / hat 0) and
+    // placement {Rotate (rad), Scale, TranslateX, TranslateY}; isTopless (+112) while no outer torso is worn.
+    struct Stamp { int key = -1; std::string path, material; }; // path = the Misc part's MaterialVariantName, material its id
+    std::vector<Stamp> stamps;
+    std::array<int, 5> locations{-1, -1, -1, -1, -1};
+    std::array<std::array<float, 4>, 5> placements{};  // not reset by Customizations::Initialize (U initial contents)
+    bool topless = false;
+    const Stamp* stamp(int key) const { for (const auto& s : stamps) if (s.key == key) return &s; return nullptr; }
+    void set_stamp(int key, std::string path, std::string material); // SetStampInformation (replace, or append below 5)
+    void remove_stamp(int key) { std::erase_if(stamps, [key](const Stamp& s) { return s.key == key; }); } // RemoveStamp
+    Record() { installed.fill(-1); placements.fill({0.f, 1.f, -1.f, -1.f}); }
+    bool load(const std::filesystem::path&, const PartDb&);
+    void save(const std::filesystem::path&, const PartDb&) const;
+};
+
+} // namespace skate3::assets::cac
+
+namespace skate3::assets {
+
+// Everything the Edit Skater screen and the viewer share across the CAS set's reloads (process lifetime).
+struct CasSession {
+    cac::PartDb parts;
+    cac::AttribDb attrib;
+    cac::Record record, undo;               // the record being edited and the part-undo point (RestoreToLastUndoPoint)
+    std::array<float, 21> morph_undo{};     // RestoreMorphsToLastUndoPoint
+    int preview = -1;                       // CASSimManager::PreviewItem part (-1 none)
+    std::uint64_t camera_key = 0xAD454A0ECD0E2EDFull; // SetCACCameraPresentationState (cac_camera key), "standing"
+    std::uint64_t body_key = 0xAD454A0ECD0E2EDFull;   // CASSimManager+16 (cac_body state)
+    float rotation = 0.f;                   // skater turn (LT / RT, sub_82536818)
+    int gesture_request = -1;               // PlayGestureAnimation (gesture table index)
+    std::uint64_t revision = 0;             // bumped whenever the built skater would differ
+    std::vector<const cac::Collection*> brands; // FrontEndState_CaC+6128: the leaf sponsor collections by key (ctor GetCollections)
+    bool loaded = false, dirty = false, active = false;
+    std::filesystem::path data_dir = "private/menu/cas", record_path = "private/cas/record.txt";
+    bool ensure_loaded();                   // parts + attrib + record (the record from private/cas/profile.txt once)
+    cac::Record built(bool going_into_game = false) const; // record + preview, corrected (CASAssembler::Correct 0x8253F648)
+    std::string colour_value(int colour_slot) const;       // the record colour's value string (CASColourHelper::GetCASColourName)
+    std::string profile_text(bool going_into_game = false) const; // tools/cas/cas_build.py input for built()
+    std::vector<cac::Colour> colours_for_zone(int colour_slot) const; // CASColourHelper::GetColoursAvailableForZone
+    void set_colour(int colour_slot, const std::string& name); // CASSimManager::SetColourForZone 0x82538060 (eye / board parts)
+    struct Gesture { const char* label; std::uint64_t animation; const char* clip; };
+    static const std::array<Gesture, 37>& gestures(); // FrontEndState_CaC+6192 (ctor 0x825F4B98)
+    // FrontEndState_CaC's own fields, kept here so a reload of the set (a rebuilt skater) resumes the screen where it was.
+    struct FeState {
+        struct Menu { int current = 0, window = 0; std::vector<int> options; };
+        std::vector<int> stack;                  // +5840 the menu stack
+        std::array<Menu, 37> menus{};            // gCACMenu records: current / window index, options
+        int banner = 0;                          // +6012: 0 Merchandise, 1 Body Mods, 2 Edit Skater
+        int part_filter = 0, extra_filter = 0;   // +6028 option filter, +6036 the Filters menu choice
+        std::uint16_t brand = 0xFFFF;            // the brand filter's sponsor name (+5260+16, a part string id)
+        const char* thumbs_title = "";           // +6024
+        std::vector<int> parts;                  // +6040 (-2 = the remove entry, +6788)
+        std::vector<int> stamps;                 // +6112 the stamp list (Misc parts; -2 = the remove entry +6792)
+        int tattoo_category = 0;                 // the Tattoo Categories row (cac_tattoo_category_order index)
+        int tattoo_lower = 0;                    // +6064: 0 upper, 1 lower tattoo flow
+        int stamp_zone = -1;                     // +6104 the selected cac_stamp_zone, as its zone slot (0 shirt .. 4 hat)
+        // tattoo preview (0x825FB718 / 0x825FB8C8): the shirt taken off (+5860) / the pants swapped for shorts (+5861) and
+        // what they carried (+5864.. the shirt graphic, +5944 / +5960 the parts)
+        bool shirt_hidden = false, pants_swapped = false;
+        int saved_torso = -1, saved_pants = -1, saved_shirt_location = -1;
+        std::optional<cac::Record::Stamp> saved_shirt_stamp;
+        std::array<float, 4> saved_shirt_placement{};
+        int current_part = -1;                   // +6056
+        int wear_index = 0, selector_index = 0;  // +6060, +6152
+        std::array<int, 4> gesture_slots{};      // +6156..+6168
+        std::vector<int> gesture_list;           // +6172
+        int preset = 0;                          // the preset instance (+7200) number: 0 custom
+    } fe;
+};
+
+// StateManagerFrontEnd::OpenPopup (sPopupInfo: title, description, options, select callback) on the retail popup/sk8popup
+// movie: Popup.GetDescription / GetNumOptions / GetOption / IsPopupCancelable, the option picked with Game.OnMenuSelect.
+class ConfirmPopup final : public RetailScreen {
+public:
+    explicit ConfirmPopup(std::shared_ptr<const AptMovieContext>);
+    std::string description;               // ID_ key
+    std::vector<std::string> options;      // ID_ keys
+    std::function<void(int)> chosen;       // the option, -1 when cancelled with B
+protected:
+    void on_open() override;
+    bool on_input(FeInput) override;
+    std::optional<AptValue> native(std::string_view object, std::string_view method, std::span<const AptValue> args) override;
+private:
+    bool armed_ = false;
+};
+
+class CreateSkaterScreen final : public RetailScreen {
+public:
+    CreateSkaterScreen(std::shared_ptr<const AptMovieContext>, CasSession&);
+    ConfirmPopup* popup_screen = nullptr; // the host's sk8popup (drawn over this screen while a popup is open)
+    // SwatchRenderer_SetColour: a UI texture of one colour (RGBA8, 0xRRGGBBAA) for a colour row's swatch (host slots)
+    std::function<const AptTextureBinding*(std::uint32_t)> solid_texture;
+    void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const override;
+    std::function<void()> finished; // B at the top level confirmed (Finish 0x82603290): the record is saved
+    bool resume = false;            // the CAS set reloaded with a rebuilt skater: keep the menu where it was
+protected:
+    void on_prepare() override;
+    void on_open() override;
+    bool on_input(FeInput) override;
+    std::optional<AptValue> native(std::string_view object, std::string_view method, std::span<const AptValue> args) override;
+public:
+    void update(double seconds) override;
+    // OnUpdate's held inputs, per frame (shoulders = LB - RB; sticks -1..1, up / right positive)
+    void analog(float left_x, float dpad_x, float left_trigger, float right_trigger, float left_y = 0.f, float right_x = 0.f,
+                float right_y = 0.f, float shoulders = 0.f);
+    struct Popup { std::string title, text; std::vector<std::string> options; std::function<void(int)> chosen; };
+    std::optional<Popup> popup;     // an open StateManagerFrontEnd popup (shown on popup_screen)
+    void popup_choice(int option);
+    void show_popup(Popup);
+private:
+    using Menu = CasSession::FeState::Menu;
+    int top() const { return stack_.empty() ? 15 : stack_.back(); } // the movie asks before OnEnter: EditSkaterMain
+    int option_at(int menu, int index) const;
+    void push(int menu);            // 0x82600780
+    void pop_to(int menu);          // 0x82600820
+    void pop();                     // PopScreenState 0x826008C0
+    void set_screen_state(int menu); // SetScreenState 0x82600AF8
+    void update_parts_list();       // 0x82603480
+    void sort_parts(std::vector<int>&) const; // SortPartList 0x826035F0
+    bool accept(int filter, const cac::Part&) const;
+    bool filter_slot(int filter, int slot) const;
+    std::string part_status(int part) const; // GetPartStatus 0x825FF5E8
+    std::string item_text(int index) const;
+    std::string description(int index) const;
+    std::string option_type(int index) const;
+    std::string thumbnail(int index) const;
+    std::string string_value(int index) const;
+    int integer_value(int index) const;
+    int colour_slot(int option) const; // sub_82603E98
+    int colour_index(int option) const;
+    void step_value(int option, int direction); // ReceiveInput left / right
+    void select(int index);          // OnMenuSelect 0x825FE3C0
+    void select_thumbnail(int index); // CAC_OnThumbnailSelect 0x825FD9F0
+    void back();                     // 0x825FC768
+    void finish();                   // Finish 0x82603290
+    void wear(int part);             // CASSimManager::WearPart
+    void remove(int slot, bool discard); // CASSimManager::RemovePart
+    void apply_morph(int zone, float normalized);
+    float morph_value(int zone) const; // normalized 0..1
+    void changed(bool appearance = true);
+    std::vector<int> wear_alternates(int part) const; // GetWearStyleAlternates
+    std::vector<int> stamp_parts(bool brand, bool team, bool tattoo, const cac::Collection* category) const; // sub_8253E4D8
+    std::vector<const cac::Collection*> presets() const; // the leaf cac_presets
+    bool preset_male(const cac::Collection&) const;
+    int preset_number(const cac::Collection&) const;  // Hash_0DF636FBCE4D41B0 (0 custom)
+    bool stamp_menu(int menu) const { return menu == 11 || menu == 13 || menu == 14; } // tattoo / brand / team graphic thumbnails
+    int adjust_zone(int menu) const;  // the zone slot an adjust screen (7 / 8 / 34 / 35 / 36) edits, -1 for other menus
+    void begin_tattoo(bool lower, int option); // sub_825FE0E0 / sub_825FE280
+    void show_location(int zone);     // the zone's camera / body for its location (0x83044528.. / 0x830445C8..)
+    void set_placement(int zone, const std::array<float, 4>&); // sub_82536FA0
+    void default_placement(int zone); // the region's table defaults (0x830442B8)
+    void adjust_stamp(int zone, int axis, float delta); // sub_82536C40 -> 0x82C2E698
+    void toggle_shirt();              // sub_825FB718
+    void toggle_pants();              // sub_825FB8C8
+    CasSession& s_;
+    // the FE state's fields (CasSession::FeState)
+    std::vector<int>& stack_ = s_.fe.stack;
+    std::array<Menu, 37>& menus_ = s_.fe.menus;
+    int& banner_ = s_.fe.banner;
+    int& part_filter_ = s_.fe.part_filter;
+    int& extra_filter_ = s_.fe.extra_filter;
+    const char*& thumbs_title_ = s_.fe.thumbs_title;
+    std::vector<int>& parts_ = s_.fe.parts;
+    std::vector<int>& stamps_ = s_.fe.stamps;
+    int& current_part_ = s_.fe.current_part;
+    int& wear_index_ = s_.fe.wear_index;
+    int& selector_index_ = s_.fe.selector_index;
+    std::array<int, 4>& gesture_slots_ = s_.fe.gesture_slots;
+    std::vector<int>& gesture_list_ = s_.fe.gesture_list;
+    int& preset_ = s_.fe.preset;
+    bool preview_pending_ = false; double preview_timer_ = 0.0; // +7232 / +7236
+    bool morph_sound_ = false;       // +6785
+};
+
+} // namespace skate3::assets

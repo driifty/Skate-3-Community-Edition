@@ -53,6 +53,12 @@ int main(){try{
     auto* footer_button=map->player()->root().find("mcStuffPanel.mButtons.mButton0");
     check(footer_text&&footer_button,"Original footer clips missing");
     check(std::abs(footer_text->y()+footer_text->text_height()/2.f+4.f-footer_button->y())<.01f,"Footer labels lost authored vertical centering");
+    { // Independent native getter contract: font Ascent, not LineHeight or row count.
+        const auto saved=footer_text->text();const float one_line=footer_text->text_height();
+        footer_text->set_text("#one\ntwo");
+        check(one_line>0.f&&std::abs(footer_text->text_height()-one_line)<.001f,"Native ascent textHeight incorrectly includes wrapped line advances");
+        footer_text->set_text(saved);
+    }
     const auto saved_footer=footer_text->text();footer_text->set_text("#");
     check(footer_text->text().empty()&&footer_text->text_height()>0,"Literal blank lost native one-line metrics");
     footer_text->set_text("");check(footer_text->text_height()==0,"Empty text inherited literal blank metrics");footer_text->set_text(saved_footer);

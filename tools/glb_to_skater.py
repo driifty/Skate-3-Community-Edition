@@ -84,6 +84,47 @@ def secondary_uvs(primary, secondary, native, indices, material):
     return secondary
 
 
+def derive_frames(positions, uvs, indices):
+    """DERIVED tangent frame for a mesh whose RX2 ships none (e.g. the 85-vertex ai_skater_06 InnerTorso: position + UV + skin).
+
+    N = area-weighted vertex normal of the authored triangles, T = the UV-u direction projected onto the normal plane, B = cross(N, T),
+    so cross(T, B) == N as the native-frame vertex layout expects. Only used with --derive-missing-frames; never for authored frames."""
+    n = len(positions)
+    acc = [[0.0, 0.0, 0.0] for _ in range(n)]
+    tan = [[0.0, 0.0, 0.0] for _ in range(n)]
+    for t in range(0, len(indices) - 2, 3):
+        a, b, c = indices[t], indices[t + 1], indices[t + 2]
+        e1 = [positions[b][k] - positions[a][k] for k in range(3)]
+        e2 = [positions[c][k] - positions[a][k] for k in range(3)]
+        f = (e1[1]*e2[2] - e1[2]*e2[1], e1[2]*e2[0] - e1[0]*e2[2], e1[0]*e2[1] - e1[1]*e2[0])
+        du1, dv1 = uvs[b][0] - uvs[a][0], uvs[b][1] - uvs[a][1]
+        du2, dv2 = uvs[c][0] - uvs[a][0], uvs[c][1] - uvs[a][1]
+        det = du1*dv2 - du2*dv1
+        tg = [0.0, 0.0, 0.0] if abs(det) < 1e-12 else [(e1[k]*dv2 - e2[k]*dv1) / det for k in range(3)]
+        for v in (a, b, c):
+            for k in range(3):
+                acc[v][k] += f[k]
+                tan[v][k] += tg[k]
+    tangents, binormals = [], []
+    for i in range(n):
+        nx, ny, nz = acc[i]
+        ln = math.sqrt(nx*nx + ny*ny + nz*nz)
+        nrm = (nx/ln, ny/ln, nz/ln) if ln > 1e-12 else (0.0, 1.0, 0.0)
+        tg = tan[i]
+        d = tg[0]*nrm[0] + tg[1]*nrm[1] + tg[2]*nrm[2]
+        tg = [tg[k] - nrm[k]*d for k in range(3)]
+        lt = math.sqrt(sum(x*x for x in tg))
+        if lt < 1e-9:  # any vector off the normal
+            ref = (1.0, 0.0, 0.0) if abs(nrm[0]) < 0.9 else (0.0, 1.0, 0.0)
+            d = ref[0]*nrm[0] + ref[1]*nrm[1] + ref[2]*nrm[2]
+            tg = [ref[k] - nrm[k]*d for k in range(3)]
+            lt = math.sqrt(sum(x*x for x in tg))
+        tg = tuple(x/lt for x in tg)
+        tangents.append(tg)
+        binormals.append((nrm[1]*tg[2] - nrm[2]*tg[1], nrm[2]*tg[0] - nrm[0]*tg[2], nrm[0]*tg[1] - nrm[1]*tg[0]))
+    return tangents, binormals
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", type=pathlib.Path)
@@ -101,6 +142,7 @@ def main():
     parser.add_argument('--rx2-parser-dir', type=pathlib.Path,
                         help='read-only existing parser directory containing rx2_skeleton.py')
     parser.add_argument('--native-frames',action='store_true',help='S3SKTR05: original RX2 tangent/binormal streams, full float precision')
+    parser.add_argument('--derive-missing-frames',action='store_true',help='with --native-frames: derive T/B (from authored triangles + UVs) for a mesh whose RX2 has no tangent frame instead of refusing; reported as DERIVED_FRAMES')
     args = parser.parse_args()
     if bool(args.rx2_model_root) != bool(args.rx2_parser_dir):
         parser.error('--rx2-model-root and --rx2-parser-dir must be supplied together')
@@ -115,6 +157,7 @@ def main():
         sys.path.insert(0,str(args.rx2_parser_dir.resolve()))
         import rx2_skeleton
     skin_rows = []          # per exported vertex: (joints[4], weights[4])
+    derived_frames = []     # (material, vertex count) of meshes whose T/B were derived (--derive-missing-frames)
     skin_joint_nodes = None  # node indices of the single exported skin
     blob = args.input.read_bytes()
     if len(blob) < 20 or blob[:4] != b"glTF":
@@ -265,6 +308,10 @@ def main():
                     native_model, native = native_models[slot]
                 secondary = secondary_uvs(uv, secondary, native, local_indices, material_name)
                 if args.native_frames:
+                    if native is not None and args.derive_missing_frames and (len(native.get('tangents',[]))!=len(pos) or len(native.get('binormals',[]))!=len(pos)):
+                        native = dict(native)
+                        native['tangents'], native['binormals'] = derive_frames(pos, uv, local_indices)
+                        derived_frames.append((material_name, len(pos)))
                     if native is None or len(native.get('tangents',[]))!=len(pos) or len(native.get('binormals',[]))!=len(pos):
                         raise ValueError('Missing authored frame '+material_name)
                     if list(local_indices)!=list(native['indices']) or [struct.pack('<2f',*v) for v in uv]!=[struct.pack('<2f',*v) for v in native['uvs']]:
@@ -419,6 +466,8 @@ def main():
                 if any(j >= joint_count or j > 255 for j in joints4):
                     raise SystemExit("skin joint index outside the exported joint table")
                 out.write(struct.pack("<4B4f", *joints4, *weights4))
+    for material_name, count in derived_frames:
+        print(f"DERIVED_FRAMES {args.output.name} {material_name} vertices={count}")
     print(f"SKATER_BUNDLE {args.output} vertices={len(vertices)} triangles={len(indices)//3} materials={len(materials)} textures={len(textures)} static_pose=1")
 
 

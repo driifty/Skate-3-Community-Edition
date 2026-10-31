@@ -37,6 +37,10 @@ layout(set = 0, binding = 10, std140) uniform ShadowFrame {
     vec4 view_light; // g_ViewDotLight
     vec4 water_pca[7];
     vec4 water_time;
+    // Living world look slots (FrameParams::actor_looks): i_colorize_red, i_colorize_blue, (opacity, 0, 0, 0).
+    vec4 actor_look[3 * 128];
+    // Create-A-Skater live stamp placement (FrameParams::cas_graphics): per zone (a, b, c, live), (d, e, f, 0).
+    vec4 cas_graphic[10];
 } s3_frame;
 
 layout(push_constant) uniform Push {
@@ -63,6 +67,7 @@ layout(location = 0) out vec4 out_colour;
 const uint VIEW_LIT = 0u, VIEW_ALBEDO = 1u, VIEW_LIGHTMAP = 2u, VIEW_MATERIAL = 3u, VIEW_DECAL = 4u;
 const uint FLAG_DECAL_CLAMP = 1u, FLAG_TWO_SIDED = 4u, FLAG_DYNAMIC_LIT = 8u;
 const uint FLAG_HAIR_PASSES = 16u;
+const uint FLAG_COLORIZE = 512u; // visual_material_flags::colorize; bits 16..23 the actor look slot
 
 uint hash(uint x) {
     x ^= x >> 16; x *= 0x7feb352du;
@@ -205,6 +210,14 @@ void main() {
     // squared ("linear") space with the decal's own alpha. The rest of this shader is
     // still the basic stand-in, so convert back with sqrt for the gamma-space product below.
     vec3 base = has_decal ? sqrt(mix(albedo.rgb * albedo.rgb, decal.rgb * decal.rgb, decal.a)) : albedo.rgb;
+    const uint look_slot = (m2.w >> 16) & 255u;
+    if (look_slot != 0u && (m2.w & FLAG_COLORIZE) != 0u) {
+        // RECOVERED from livingworld_stamp_defaultPS ucode 10-21 / vehicle_defaultPS 33-39 (translated disassembly): the
+        // squared diffuse; a texel with G^2 under 0.001225 is mask and becomes R^2 i_colorize_red + B^2 i_colorize_blue.
+        // The rest of the pedestrian / vehicle program is not ported (the dynamic-lit stand-in below shades it).
+        const vec3 d2 = base * base;
+        if (0.001225 > d2.g) base = sqrt(d2.r * s3_frame.actor_look[3u * look_slot - 3u].rgb + d2.b * s3_frame.actor_look[3u * look_slot - 2u].rgb);
+    }
     vec3 lit = base * lightmap * exposure;
     bool character = false;
     float native_alpha=1.0;
@@ -228,6 +241,22 @@ void main() {
         vec4 inputs[16];for(int i=0;i<16;++i)inputs[i]=vec4(0);
         inputs[0]=vec4(uv,native_uv2);inputs[1]=vec4(native_n,0);inputs[2]=vec4(native_t,0);inputs[3]=vec4(native_b,0);
         inputs[4]=vec4(world_position,1);inputs[5]=native_fog;
+        // A stamped part (bank word 12 = zone slot + 1): the cacstamp vertex programs pass i_customGraphic (c190 / c191) x the
+        // second UV as the i_decal coordinate (o0.zw), research/CREATE_A_SKATER.md "Stamps". The live zone map comes from the
+        // frame (the set's adjust screens), else the bank's own (words 20..25, the placement it was built with). Outside the
+        // stamp the sheet's edge texels repeat (I: a clamped decal sampler).
+        const uint stamp_zone=s3_native_word(m3.w,12);
+        if(stamp_zone!=0u&&stamp_zone<=5u){
+            const uint z=2u*(stamp_zone-1u);
+            vec3 r0=s3_frame.cas_graphic[z].xyz,r1=s3_frame.cas_graphic[z+1u].xyz;
+            if(s3_frame.cas_graphic[z].w==0.0){
+                r0=uintBitsToFloat(uvec3(s3_native_word(m3.w,20),s3_native_word(m3.w,21),s3_native_word(m3.w,22)));
+                r1=uintBitsToFloat(uvec3(s3_native_word(m3.w,23),s3_native_word(m3.w,24),s3_native_word(m3.w,25)));
+            }
+            const vec2 mapped=vec2(dot(r0,vec3(native_uv2,1.0)),dot(r1,vec3(native_uv2,1.0)));
+            const vec2 edge=0.5/vec2(textureSize(sampler2D(textures[nonuniformEXT(s3_native_texture(m3.w,4))],samplers[0]),0));
+            inputs[0].zw=clamp(mapped,edge,1.0-edge);
+        }
         vec4 result=s3_native_character(m3.w,inputs);
         lit=result.rgb;native_alpha=result.a;character=true;
         // Hair's alpha is continuous strand coverage, composited by its two
@@ -299,6 +328,14 @@ void main() {
         lit = (base * (ambient + sun * ndl) + sun * spec) * exposure;
     }
     if (!native_character && m.z == 1u && (native_world ? native_alpha : albedo.a) < uintBitsToFloat(m.w)) discard;
+    if (look_slot != 0u) {
+        // The instance opacity (i_params.x, cLivingWorldPresEntity::Update's distance fade). HOST: a 4x4 ordered dither in
+        // the opaque pass instead of the game's transparent technique (no sorting).
+        const float opacity = s3_frame.actor_look[3u * look_slot - 1u].x;
+        const uvec2 q = uvec2(gl_FragCoord.xy) & 3u;
+        const uint bayer[16] = uint[16](0u, 8u, 2u, 10u, 12u, 4u, 14u, 6u, 3u, 11u, 1u, 9u, 15u, 7u, 13u, 5u);
+        if (opacity <= (float(bayer[q.y * 4u + q.x]) + 0.5) / 16.0) discard;
+    }
     float alpha = (native_character || native_world) ? native_alpha : m.z == 2u ? albedo.a : 1.0;
     if (glass) {
         // Partial family 13/16 response from the existing retail reference:

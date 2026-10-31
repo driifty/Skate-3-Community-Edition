@@ -642,9 +642,11 @@ struct Footplant {
         float contact_time_208{}, duration_212{}, surface_height_216{};
         std::uint32_t surface_224{};
         bool flag_447{}, flag_448{}, left_449{}, right_450{};
+        bool state_83{}; // ==== bails ==== State+83 = 626 || 627, outside the hit block (82D710F8..7112C)
     };
     Publication publish() const {
         Publication p; // the ProcessOutput reset values (82DE53F0)
+        p.state_83 = perform || flag_627;
         if (hit) {
             p.contact_time_208 = contact_time;
             p.duration_212 = scalar_596;

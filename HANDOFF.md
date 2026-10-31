@@ -1,9 +1,127 @@
 # Shared Codex / Claude handoff
 
 Format version: 1
-Updated: 2026-10-29
+Updated: 2026-10-31
 Updated by: Claude (2026-10-28 off-board physics; Codex loading / HUD and career/map checkpoints preserved below)
-Checkpoint: branch snapshot published; loading improved; sample sales + PCU prompt fixed with native fonts; Release build +77/77 tests pass; Reda actor/arrow and live scoring still incomplete
+Checkpoint: latest main + Free Play merge tested; retail new-career setup implementation active, welcome controller verified; full startup/profile saving incomplete
+
+## Active task: retail new-career/profile setup (2026-10-31)
+
+User requests intro/press-start setup for skater name, team name/logo, camera height, difficulty, persistent progress/board sales and name propagation. Parse actual game first; save as work proceeds. Prior NPC goal cleared. Latest merged Free Play build remains intact; no upload. Initial retail screen/native trace documented in research/NEW_CAREER_PROFILE_SETUP.md. Original welcome handles difficulty state0 ->camera1/2 ->async wait3; GetNewTeamState returns0/10. Found actual TeamManagement translator registration, logo vector/selection methods and ProfileBackEnd name setter/getter. Private decoded screens/listings saved. Startup viewer still stops at profile/storage admission and deck viewer enters gameplay directly: NOT implemented yet. Implemented assets/welcome_setup.hpp/.cpp and opt-in setup_resources frontend loading; no gameplay reload overhead. Fresh welcome-verified-build.log and welcome-verified-test.log PASS original authored UI, no missing callbacks/interpreter warnings. Actual authored initial difficulty is middle answer (SetValue1,1). APT up/down14/15 differ from FE up/down12/13; native camera FE14/15 means left/right. Native completion remains explicit two-preview-release boundary, not a finished career flag. Decoder audit tool tools/profile_setup/inspect_retail_setup.py added. Keyboard callback82710760 rejects empty/all-space/non-space-non-isalnum bytes, then Reset825009F0/SetProfileName82500BC8. Teammate rename826522A0 must not be confused with company name. Native profile Save82500428 delegates settings/profile/music; exact complete save and startup integration remain open. Latest playable EXE is still merged Free Play build; new welcome is tested standalone CPU only and not shown during normal launch. Next recover company/team keyboard and overall flow order, actual original logos and profile serializers; wire startup and persistence, not another fake save. Keep user game untouched.
+
+## Local Free Play merge into latest main (2026-10-31)
+
+User stopped NPC goal and requested latest main, then restored Free Play while keeping everything else. Base is origin/main 6c61aa3. Original local commits preserved on backup/local-main-20261031-before-update; all unfinished edits retained in stash named Local unfinished work preserved before latest main update 2026-10-31. No commit/push. Applied cd32895 without commit, retaining newer main physics/camera/retail hand code; restored selected saved Free Play session/roster/unlock/settings/loading fixes and their dependencies. Unfinished population pipeline remains stashed and goal paused.
+
+IMPORTANT format collision resolved: keep main S3SKTR06 retail character skin and S3SKTR07 rigid native-frame board; local weighted pro boards now S3SKTR09, local native-frame rigid boards S3SKTR10. Private local board payloads retagged only, original bytes backed up as .before-freeplay-merge. Exporters updated. Main's newer skin/hand and nearest-ancestor pose changes must remain. Fresh dependencies and game Release builds PASS (freeplay-main-merge-build-retry.log / freeplay-main-merge-game-build.log). First build failed from stray scene_actor include; removed without restoring NPC code. Focused CTest6/6 PASS (rendering_scene, asset_loading, mission_map_catalog, freeskate_options_authored_ui, cas_animation_playback, cas_animation_owned_edit_idle). Hidden90-frame player and Terry picker renders PASS, zero validation messages; original pro personal board selected, skin colour correct in inspected screenshot, shoe/board minima above floor. Latest main physics/retail hands/helpers and map teleport reset preserved; standalone native profile components restored, full career save remains incomplete. No full parity claim. User subsequently cleared NPC goal.
+
+## Edit Skater (Create-A-Skater) 1:1 checkpoint (Claude, 2026-10-31; uncommitted working-tree changes, commit only when the user asks)
+
+User goal: "implement all of edit skater 1-1". Evidence: research/CREATE_A_SKATER.md (+ private notes research/private/cas/,
+the assembler spec in the side-session notes folder `cas-assembler-spec.md`). Replaces the old homemade CAS tree (CasModel,
+cas_menu.txt) with a port of TU3's FrontEndState_CaC (FE state 15).
+- DONE: data export `tools/cas/cas_export.py` -> private/menu/cas/ (parts.txt 4595 parts from the authored cas_db XML in TU3
+  field order, attrib.txt cac_* / sponsor collections, thumbs/ 2099 fe/cas RX2, gestures/ 90 clips). New
+  `assets/{include/skate3/assets,src}/create_skater.{hpp,cpp}`: PartDb / AttribDb / Record / CasSession / CreateSkaterScreen /
+  ConfirmPopup; option table (115) + menu records (37) generated from the image; filters, GetParts, PruneWearStyles,
+  SortPartList, wear-style alternates, all CAC_* natives, ReceiveInput value rows, OnUpdate morph sliders, OnMenuSelect,
+  OnThumbnailSelect, popups (gender switch, exit) on popup/sk8popup, CASAssembler::Correct (hair / head / torso+arms / necklace
+  / wrist / legs from pants / socks / feet+deck+wheel display or in-game twins / removals), RemovePart defaults. Old CasModel /
+  CreateSkaterScreen removed from pause_submenus.*. Host (viewer/examples/pause_menu_host.hpp): CasSession (process lifetime),
+  Edit Skaters > Edit Skater -> take_cas_enter, lazy thumbnail slots, swatch slots, popup movie, Start disabled in CAS.
+  apt_renderer.cpp: SwatchRenderComponent drawn like ImageRenderComponent. main.cpp: `--cas` / `--cas-resume` (with
+  --scene-picker), travel to private/cas/CreateSkater.skate with the skater at the retail cac_body spot (`--spawn
+  -0.05,0,-2.5`), retail cac_camera per menu (position + look-at, set packed at (-3.5,200,-7) turned 90 deg), LT / RT turn,
+  async rebuild (tools/cas/cas_build.py, now female-capable) + reload that resumes the screen (CasSession::FeState), Finish
+  -> final build private/cas/custom.s3skater -> back to the saved map. cas_build.py: male / colour lines, female parts.
+- DONE 2026-10-31 (later): CAS colours (research/CREATE_A_SKATER.md "Colours"): Record colours are 13 COLOURIZED_SLOTs (was 12, the
+  pants slot overflowed); CasSession::set_colour (eye / board colours swap parts as SetColourForZone does), CorrectColours apply-to
+  parts -> profile `tint` lines; tools/cas/cas_build.py builds a NATIVE profile for every selected part (RX2 shader -> VLT
+  material_character -> effect / m_params -> make_bank; bit-exact against the shipped default banks) with i_modulateColor1/2 =
+  base / highlight, and tints the GLB factor for the approximate path. src/generated/character_native.glsl regenerated as a strict
+  superset (12 programs; old 6 byte-identical; previous copy in the session scratchpad) with
+  `generate_character_shader.py --extra-programs cac_alpha,cac_cloth_ropa,cacstamp_cloth,cac_hair_ropa,character_skin,cacstamp_cloth_ropa
+  --programs-meta private/character-native-programs.json` (bundle: C:/Users/manni/AppData/Local/Temp/skate3-cpp/shader-math-20261026-verified).
+  Brand filters (menu 32: leaf sponsors by key; unreachable in retail). Tattoo categories from cac_tattoo_category_order. Gesture
+  playback in the set (tools/cas/bake_gestures.py -> private/menu/cas/gestures/*.clip; PlayGestureAnimation requests play once over
+  the CAS_Stand loop; 3 table clip names fixed). main.cpp: `--menu-input` parts split by "|" run one per scene (CAS entry, each
+  rebuild, exit) and the reload log prints the menu stack.
+- DONE 2026-10-31 (evening): STAMPS (research/CREATE_A_SKATER.md "Stamps"; full spec with addresses in the side-session notes
+  `cas-stamps-spec.md`): Record now holds TU3's Customizations (stamps by key, locations / placements by zone slot, isTopless;
+  record.txt lines stamp / location / placement / topless), stamp lists (11 / 13 / 14), tattoo regions + change confirmation,
+  shirt-off / retro-shorts preview, Edit Clothing add / remove graphic, shirt location, adjust screens (A / B / Y reset / X
+  clothing; LB-RB, L-stick Y, right stick with the fit test), Correct's logoable tail. Render: the i_customGraphic mapping was
+  recovered by running 0x82C2E3A8 concretely (research/private/tu3/vmx_run.py + the rw swizzle initializer 0x82F83480);
+  cas_build.py bakes the stamp's decal through it into the part's i_decal (HOST: rebuild per edit). Also: presets per TU3
+  (clamped numbers, 0 restores, colours applied), female heads build (fixed second material loop, undriven ethnicity morphs),
+  female CAS_STAND pose / loop, posture poses, sponsor logos in the info panel (GetSponsorLogoFileName by brand name).
+  tools/retail_board_export.py now writes the deck's second UV (the stamp chart) into the vertex's secondary-UV slot;
+  private/retail-board/board.s3skater regenerated (only vertex fields 8-9 differ; old copy board-before-uv2.s3skater) so the
+  held deck shows board graphics. cac_body turn applied in the set (tattoo / graphic locations turn the skater).
+  main.cpp test hook: `--menu-input` action `stick=ly;rx;ry;lb-rb;frames` holds adjust-screen input.
+- VERIFIED hidden (build-cas Release, `--no-controller`): main menu, Hats grid + preview rebuild/reload resume, Skin / Hair / Eyes
+  / Edit Style / Decks / exit popup; skin + hair + Customizable Tee colours through the native shaders; Edit Clothing colour
+  row; crossbar round trip on BlackBoxPark; gestures; female switch (female head / hair / clothes / stand loop); adidas logo
+  on the Customizable Tee front at the table default, then moved / scaled / rotated with the `stick=` hook (fit test stopped
+  it at the tee's front region); upper tattoo on the bare chest and on the left arm (skater turned by cac_body); lower tattoo
+  on the left calf with the retro shorts; adidas on the hat front and along the deck underside; adidas sponsor logo in the
+  T-Shirts info panel. Screenshots only in the scratchpad.
+  CAVEAT: the viewer polls XInput even hidden; the user's pad fed stray presses into tests - pass `--no-controller`.
+- DONE 2026-10-31 (night): LIVE GRAPHIC ADJUST: a stamped part's bank holds the stamp sheet as i_decal, its zone (word 12) and
+  its build-time i_customGraphic (words 20..25); map.frag maps the second UV into o0.zw (where all four cacstamp programs
+  sample i_decal) with the frame's live per-zone map (FrameParams::cas_graphics, DebugViewer::set_cas_graphics, filled
+  from the record each frame in the set) or the bank's outside it. set_placement no longer bumps the revision. Verified:
+  adidas on the tee moved / shrunk / rotated by the stick= hook inside one build (revision 3), and the Free Play picker
+  shows the build-time placement. GAMEPLAY FEED (TU3 trace in side-session notes cas-equipment-feed.md): at spawn the
+  record's truck / wheel feed Processed2760 (GraphSkater::set_truck_tightness) / 2764 unchanged, and a custom skater's
+  stance / style go to SkaterAnimation (GraphSkater::set_customisation, style 0 = no call); Record defaults = a fresh TU3
+  record (truck = wheel = 0.7, style 3). Verified: carve.txt ends at deck z -423.01 / -422.04 / -421.76 for truck = wheel
+  0 / 0.7 / 1 (temporary record, removed). The feed applies only once a record is saved (private/cas/record.txt): scripted
+  runs without one keep the old defaults (a record with style 3 changes 4 of the 37 scripts' outcomes; logs in the session
+  scratchpad style/). Record defaults = a fresh TU3 record: goofy (reset sub_82DDE700 stores 0, label 0x82600118 0 = GOOFY,
+  no other writer), style 3, 0.7 / 0.7. Posture: the gameplay pose sub_82B984C8 is gated on SkaterAnim +15004, which nothing
+  sets (store scan), so it never applies in TU3 gameplay - nothing to port. NOTE (not CAS): TU3's SkaterAnim::Initialize
+  always applies a stance (handedness bits); the port's default skater never calls set_natural_stance, and calling it
+  changes carve.txt's end position. Gesture clips park SKATEBOARD_ROOT 1 m under the floor (the deck leaves view
+  during a gesture: authored). TESTS (worktree builds of each commit): anim_input_rust_parity passes at 6c61aa3 and fails
+  from a2afa82 "Nate pop" (1647 of 235836 lines: its TU3-measured 1/127 gesture input steps vs the Rust reference);
+  anim_graph_parity_replay passes at 6c61aa3 and a2afa82 (217 / 217) and fails from 0128f17 "Speed glitch" (215 / 217, a
+  wipeout-brace key) - both from those sessions' commits, unchanged by this work; freeskate_options_authored_ui passes once private/npcs/pros_f/{cuz,seb,shingo}.s3skater exist
+  (tools/cas/convert_fingers.py --only cuz,seb,shingo, done here) with private/menu/freeplay-roster.txt
+  (export_freeplay_roster.py) and private/mission-data/character-unlocks.tsv (export_challenge_rewards.py).
+  POST-MERGE CHECKS (hidden, --no-controller): tee sleeves clean at clip times 0 / 3 / 6.5 / 10 / 13.5 s (SKATE3_CAS_TIME, both
+  shoulders in view) and mid-gesture (checktime); cac_camera shots main / Hair / Face Modification / Facial Hair / left-arm
+  tattoo (turned, shirt off) frame head + shoulders or the region; full ctest 130 / 132 (the two pre-existing anim failures).
+- DONE 2026-10-31 (late): D-PAD GESTURES in gameplay fed from the record (GraphSkater::set_gesture_selections; the port's
+  CharacterGesture node already matched TU3; force_brake_bypass true) - verified: a record with Up = CHECKTIME plays it while
+  riding. POSTURE is a whole loop swap (cac_edit CAS_STAND_STIFF / _SLOUCH / _BUFF, baked to private/cas/cas_edit_<g>_<v>.clip);
+  the old additive poses pulled the hand off the board (user report, Hunched). CAMERA cuts between menus (user report: it
+  eased). Thumbnails went blank after a rebuild reload because Drifty's menu-host reuse kept the old host: a CAS rebuild now
+  reloads the host (main.cpp reuse branches skip scene_swap + cas). PLAYTEST (build-dist/Skate3Native-playtest, local):
+  new exe + private/menu/cas, cas_edit clips, upgraded banks, uv2 / native-frame boards, starter NPCs, roster, unlock gates;
+  launch.bat passes --game-data private\game-data\big; .before-cas backups kept. Rebuilds there use the repo's tools and the
+  recomp package-venv (works on this machine, not in a zip for others).
+- OPEN: push-back sign bookkeeping of 0x82C2E698 INFERRED; the pedestrian scatter for the Down gesture (Living World); the human player's backend index taken as 0 (I); unlock policy HOST; menus 31 / 32
+  (filters) unreachable in retail but ported; no retail CAS screenshots on this machine to compare framing against (the
+  shots follow cac_camera through the recovered projection).
+- MERGED 2026-10-31 (user: "freeplay has a update, if you wanna pull that down it fixes the hands bug"): origin/main 0b5e024
+  (Drifty, Free Play / CAS hands / pro boards) applied to the WORKING TREE by a per-file 3-way merge against 6c61aa3 (no
+  git merge: the shared checkout is dirty and stash is off-limits; HEAD is still the local main, so a later
+  `git merge origin/main` sees identical changes). 59 files taken, 11 auto-merged, 9 resolved by hand (main.cpp CAS scene:
+  his cac_edit clip / authored root / grounding / board-from-SKATEBOARD_ROOT + my cas_turned, gestures on the scene clock,
+  posture, helpers, per-menu cac_camera; challenge_map ResumeCareer = his request flag; freeskate options = his native
+  normalized model, living-world sliders read displayed_bars; generate_character_shader both arg sets). Pre-merge copies:
+  session scratchpad premerge-0b5e024/. Private data made here: private/cas/cas_edit_{male,female}.clip (bake_cas_clip.py
+  --bank-path <game>/data/anim/cac_edit_<g>.abin, package-venv python), private/character-native.s3matx upgraded with
+  upgrade_scene_bindings.py (old: character-native.before-scene-bindings.s3matx), private/retail-board/board-nativeframes
+  .s3skater (restore_board_frames.py; keeps the uv2 stamp chart), src/generated/character_native.glsl regenerated (only the
+  12 exposure lines changed). CAS builds made before this lack the scene-binding words and are refused by his scene
+  lighting: rebuild them. HANDS FIXED: the set plays cac_edit_<gender> CAS_STAND (82532E58), its right hand grips the deck.
+  CAMERA FIXED: cac_camera FOV through his recovered projection, 2 atan(fov / 90) (hair close-up frames head + shoulders).
+  Verified hidden (build-cas Release, --no-controller): main menu grip at frames 120 / 400, gestures + posture, Hair close-up,
+  Skin rebuild, female switch (cac_edit_female, grip).
+- FIXED: the Customizable Tee sleeve flap. The CAS pose now runs the TU3 helper / twist joint pass (82474A80) like gameplay
+  (main.cpp CAS pose branch, HelperRig parent_name); frames 300 / 500 / 700 / 900 clean.
 
 ## Claude off-board physics checkpoint (2026-10-28)
 
@@ -1479,6 +1597,177 @@ CLEAN ~4.72 s (~0.87 s air, full backflip, well above the ledge). Port (scratchp
 N_360Hardflip + RB: pop 3.56 m/s (strength 0.78), 0.77 s air, dark catch lands as darkslide B_DS_IDLE_N_N_CYC then runs out
 (closing 3.69); no backflip / late heelflip-out scripted. Without the front foot the same nollie crouch reads AnticTail after the
 ollie landing ("Bumped"), so the nollie never fires - worth checking separately. Open: decode clip 2's controller overlay.
+(34) 2026-10-30 LIVING WORLD (user goal: "implement living world, so like peds cars other ai skaters"), in progress, uncommitted.
+VIEWER: DebugViewer extra actors (ViewerOptions::extra_actor_models, one skinned bundle path per instance; bundles merged once,
+instances' vertices appended after the character; CPU-skinned into the existing board/actor stream each frame; unposed instances
+collapse to a point at y -1e4; own <bundle>.s3matx sidecar attached when present). API: extra_actor_count / joint names / parents /
+inverse binds / set_extra_actor_poses. --actor-test N renders N posed copies of the character (verified: lit, shadows).
+ANIMATION: tools/deck_viewer/living_world.hpp: ClipBank (PedestrianSkeletonPres.abin: 50-bone hierarchy with TRAJECTORY, 10
+parts; all 462 clips are VBR with 6 parts = positional prefix, no fingers / face / twist -> NEW anim::PartCoverage::prefix in
+animation_frames (opt-in; ClipFrames::animated mask; strict stays the default, 49 anim ctests pass); clips are deltas over the
+bind Pose record PEDESTRIAN_RIG_TPOSE (add(sample, bind, true) as the evaluator's AddBindPose 82B98118); select_frames + VBR keys
+like PoseEvaluator::sample_bone; trajectory detached; root motion = FetchSys trajectory_delta 82D178D8 with the clip loop
+transform on wrap). Binding: bundle joints -> bank bones by name, unbound joints rigid on the nearest bound ancestor, alignment
+fitted on Hips from the bind Pose (peds: 39/39 bound, error 0.013 = identity). Vehicle: VehiclesDB rig (8 joints, wheels spin by
+distance / bind centre height). Archetype clips: <BUM|FEM|NPC|SG|PHOT|IP|ZOMBIE>_WNDR_WLK_N_0_CYC / WLKBRSK / STND_IDLEn etc.
+TEST FLAGS (HOST placement, no spawner yet): --living-world, --lw-test-walk N, --lw-test-peds a,b (private/livingworld/peds),
+--lw-test-cars a,b (private/livingworld/vehicles); HOST ground placement by debug_raycast. Verified hidden: 6 retail peds walking
+their archetype cycles; 3 cars driving with wheels; screenshots scratchpad lw/peds.jpg, cars.jpg.
+MODELS (Sonnet agent): tools/livingworld/{convert_peds,convert_vehicles,convert_aiskaters,validate_bundles,contact_sheet,lw_common}.py
+-> private/livingworld/{peds (51 + lod2), vehicles (18), aiskaters (9)}, all S3SKTR06; research/LIVING_WORLD.md "Models".
+Civilian clothes / car paint are tint masks (red / blue); the tint source (livingworld_entity records) is not in the shipped vault.
+OPEN: population data (agent), TU3 runtime rules (agent), spawner, paths / lanes, AI skaters, Free Play sliders, tint colours.
+(35) 2026-10-30 LIVING WORLD, continued. AI SKATERS: University has 1411 recorded skater lines (record 0x00EB0014, data agent:
+private/livingworld/University.aipaths.json; nodes at 60 fps with position, velocity, board / skater quaternions, events, flags;
+recorded 2009 = TU3's AI skater lines). tools/livingworld/pack_aipaths.py -> <District>.s3aipath (10 MB); living_world.hpp AiPaths /
+sample_path; an AI skater's animation root = the line's board frame, body = OnBoard.abin clip (RIG_TPOSE bind, 24/103 skin joints on
+bank bones, alignment 0.020), retail board (rigid extra actor; viewer extra actors now accept rigid bundles) on SKATEBOARD_ROOT.
+Verified hidden (scratchpad lw/ailine_pair.jpg): rides its line across the plaza to the stair rail. Clip is R_IDLE_RIDE_N_0_CYC only
+(no air / trick / push selection yet). SYSTEM: tools/deck_viewer/living_world_system.hpp lw::System: fixed pools (viewer merges all
+extra actors at load) of pedestrians (every LOD0 bundle cycled) and AI skaters (+ board), filled around the player at the Free Play
+sliders' density (menu->freeskate_options_model(): pedestrians 0..10 share of the pool; AI skaters on / off); pedestrians wander
+(walk <A>_WNDR_WLK_N_0_CYC, idle <A>_WNDR_STND_IDLE1_0_CYC, turn), turn back at ledges; AI skaters take a random free line starting
+within 60 m and are replaced when it ends. All numbers in lw::Policy are HOST until the TU3 spawner is ported. Flags: --living-world
+(the system), --lw-peds N / --lw-ai N (pool sizes, default 16 / 4), --lw-camera-ai (capture framing), --print-fps (now also
+actor_skin_ms). PERF: skinning the extra actors is parallel (std::execution::par, one slice per instance): 24 pedestrian + 4 AI
+slots 182 fps uncapped (2.0 ms skin) vs 647 without; serial was 75. MegaPark check (user report): hidden runs at the MegaPark spawn
+640-800 fps live / paused, facing toward vs away within 3%; the port has no world streaming (whole district drawn, no culling / LOD);
+not reproduced, needs the user's fps numbers / window size.
+(36) 2026-10-30 LIVING WORLD on TU3 data and rules (uncommitted). Agents finished: research/LIVING_WORLD.md "Data" (census
+campus 15 / observatory 6 pedestrians, univ 10 vehicles, all entities resolved; RAIN road network 26 roads / 605 Hermite
+segments; recorded AI lines; waypoints), "Models", "Runtime" (CensusMan rules, vehicles, AI skaters, update order), and my
+"Port (deck viewer)". NEW tools/livingworld/pack_population.py -> <District>.s3census / .s3rain; living_world.hpp Census / Roads
+loaders (Hermite + arc tables, pin connectivity); living_world_system.hpp rewritten on the recovered rules (census centre ahead of
+the player, speed-blended rings, rotation 2 tries / 1 spawn, initial fill, int(count x slider/10) caps, weighted pick, 8 m
+neighbour test, pools 40 / 24, vehicles on RAIN with braking + random exits, ambient AI <= 3 on the 60..90 m ring, unspawn 120 m).
+HOST items listed in that section (pedestrian targets, AI intents / clip choice, lights, contact with the player, tints). Verified
+hidden: default spawn 7 pedestrians + 1 AI; Daly Estates 7 pedestrians + 5 vehicles (car in lane on the road: scratchpad
+lw/car_follow.jpg). ~210 fps. The CensusMan scale constructor constant is 1.0 (0x8231A844); Free Skate copies the sliders / 10.
+Also: README "Living world"; MegaPark drops not reproduced (item 35); 37-script check with --living-world off pending.
+(37) 2026-10-30 LIVING WORLD REACTIONS + AI CLIPS (Claude side session, uncommitted). From the TU3 IDB copy and the decoded
+skatercollections (research/LIVING_WORLD.md R5 "Skater avoidance and knockdown" and "Port"): pedestrians step / jump aside from
+the skater (82E2E538 / 82E2E738 / 82E2E890: 10 m + 1 m/s gate, closest point on the velocity ray, jump vs step, F/B/L/R sectors,
+livingworld_entity_animation clip lists, right = left clip mirrored, mirror trajectory mode 1) and are knocked down on contact
+(NPC_HRH_STND -> GRND cycle -> GETUP, PedestrianColliding 8269DA00); vehicles use UpdateAcceleration 82C3FA08 (ramp 0.2/frame to a
+per-car 2..5 m/s^2, brake inside speed + 0.5 x length, stop inside it) for the car ahead and the skater in the vision quad, and now
+drive their one-way roads (origin -> destination pin, lane centre; before they drove both ways half a lane off-centre); AI skaters
+push (8246FA30 rule), pop / flip (RandomSwap over the bank's flips, LOW / HIGH by air time, <T>_G then <T>_A), grab, with 0.15 s
+crossfades, body on the skater frame in the air. pack_aipaths.py writes S3AIPTH2 (trick class + nollie / grab byte; repacked).
+HOST values: avoid prediction 2 s / radii 2 and 1 m / big speed 8 m/s / 45 deg, contact 0.6 m, 2 s down, vision 1.3 m.
+Files: living_world.hpp, living_world_system.hpp, pack_aipaths.py, LIVING_WORLD.md, deck viewer README (--lw-list-clips and the
+SKATE3_LW_DIAG capture diagnostics: follow / ped_ahead / stand_in / freeze). Verified hidden with screenshots (session notes
+folder living-world-screens/): AI push, ollie, nollie inward heelflip; pedestrian dodges both sides (mirrored right moves right),
+jump, knockdown / ground / get-up (stand-in skater: the graph skater can't be driven in a hidden run); a car stopping behind the
+parked player on its lane. Live (the real player pushing, --record playing the script one tick per frame): a pedestrian 10 m
+ahead dodges every pass, one 2.5 m ahead at 8.5 m/s is knocked over (live_player_*.png). 37 scripts with --living-world off: 37
+compared, 0 differing. PACKAGED 09:31: build-dist exe = build-vulkan-debug Release 09:26 (main.cpp 09:17 with the session marker
++ these headers; --marker-test placed a marker), new University.s3aipath (S3AIPTH2, needs this exe), README living-world and
+markers bullets; zip rebuilt 132 MB, 0 data entries (package_playtest.ps1 in the side-session notes repeats it). Not tested by a
+person yet; nothing committed.
+(38) 2026-10-30 SESSION MARKER + LB QUICK MENU (Claude, uncommitted), user request "implement the marker system so we can place and
+return to marker, make sure you add the ui for it too". From the TU3 symbol IDB copy (research/private/tu3/symbols/sk83_tu3-marker.i64)
+and the retail data, write-up research/SESSION_MARKER.md: input.cfg (miscboot.big) SessionMarkerSet = LBumper.held && DPadD.pressed
+(cInput 42), SessionMarkerUse = LBumper.held && DPadU.held (43), TopLeftShoulderHeld (29) opens the quick menu; PlayerUI::
+UpdateSessionMarker 82898FC8 (use needs > 0.5 m, hold 0.2 s to 100 m, d x 0.000888889 + 0.111111 to 1000 m, 1 s beyond, one
+return per hold, cMsgTeleport progress = the static); PhonelistHUD (open sub_82668A40 / close sub_82668998 / refresh 50) driving the
+retail hud2/hudphonelist movie. Files: tools/deck_viewer/session_marker.hpp, assets/phone_list.{hpp,cpp} (+ assets/CMakeLists.txt),
+viewer/examples/pause_menu_host.hpp (movie, button glyphs, HOST blur for the static), main.cpp (LB / D-pad and keyboard Q + Up/Down,
+return = T reset + drop_at at the marked deck transform, the quick menu takes D-pad up from a nearby sign-up while LB is held,
+--marker-test A,B), deck viewer README "Session marker", playtest README bullet. HOST: no FE sounds, blur instead of the TV static,
+VerifyPosition / safety checks pass (only Teleporting blocks), no foot-forward / off-board restore, menu B / Y / music rows inert.
+Verified hidden (build-marker, Release, a second build tree so the living-world session kept build-vulkan-debug): --marker-test
+60,600 places once and returns to the marked spot riding; screenshots show the retail quick menu (Go To Marker / Place Marker with
+D-pad glyphs, Object Dropper greyed) and the blur mid-hold. 37 scripts on the final tree: 37 compared, 0 differing (filter adds the
+"Crossbar: ... movies=25 textures=334" load line, from the new movie). The same final build reproduces the living-world reactions
+(stand-in dodges 18 / jumps 10 / knockdowns 3, 19 car stops at the Daly Estates spawn). The 09:31 playtest exe contains it. Earlier
+in this session a text-mode Python edit turned a raw CR char literal in pause_menu_host.hpp into a line break; the byte is back to the committed original (a raw CR inside the quotes, same as HEAD).
+Not tested by a person yet; nothing committed.
+(39) 2026-10-30 LIVING WORLD PERFORMANCE (Claude, uncommitted; user "Yes, cut it"). Shipped exe before: ~574 fps without / ~159
+with the living world (hidden, University spawn, vsync off). Fixes: main.cpp poses the population only when a physics tick has
+passed (lw_posed); viewer/src/debug_viewer.cpp keeps the extra actors' slices of posed_board between frames and re-skins only
+instances whose poses changed (set_extra_actor_poses marks them dirty; empty -> empty is no change); the retail shadow caster bounds
+stop at the player's character (player_vertex_end) instead of walking all 155k actor vertices incl. the hidden ones at y = -1e4
+(that also stretched the cascade fit: dynamic shadows were missing with the living world on, now back); AI skaters sample their
+pose once for body + board (Pedestrian::palettes). After: ~386 fps with the living world (2.6 ms), skin pass 0.8 ms. Verified
+hidden: AI flip, pedestrian knockdown and car stop captures render as before (scratchpad perf/*.png), 37 scripts 37 compared /
+0 differing, playtest folder + zip exe replaced (zip entries otherwise unchanged, 1450). Still uploads the whole 8.7 MB stream
+every frame (renderer memcpy); dirty-range uploads would be the next step. Nothing committed; user playtests before any push.
+(40) 2026-10-30 PAUSE SUBMENUS (Claude, uncommitted; /goal "implement all submenus that do not require networking ... not
+freeplay or challenge map"). Write-up: research/PAUSE_SUBMENUS.md (rows, TU3 addresses, HOST list, test flags). Each row runs its
+retail movie through assets RetailScreen (retail_screen.{hpp,cpp}); screens in assets pause_submenus.{hpp,cpp}: Trick Guide (217
+tricks, gestures + buttons), Extras (cheat entry on the PC keyboard, codes 0x83025F00) + Credits (retail credits.txt), Profile:
+Career (progression with real challenge totals, 47 stats, 35 bests; values 0, no career save), Music Player (45 songs, volume,
+modes, on/off; names not decoded: ipod.mpf), Game Settings (TU3 tables 0x83026EC8/FE8/E90, all value rows; Play Mode reloads the
+district in place with --physics-mode when the menu closes; HUD toggle hides the trick display in free skate) + Video
+Calibration, Learn > On Screen Help (crossbar sub-options: native port of core_menu's mSubColumn menu_picker subset; toggles
++0x9F/+0xA1 and closes the pause stack; Trick Analyzer and Manual Meter HUD movies fed per tick). Settings are carried across
+reloads (PauseMenuOptions::settings), not saved to disk. Shared Apt runtime fixes: opcode 114 PushZeroSetVar, script-created clips
+above timeline depths (FE captures byte-identical except 296 edge px of the Call Skater panel fill), autoSize re-anchor on
+setTextFormat, AptPlayer::global_member. Gesture mirroring follows the player's stance (regular default, --camera-goofy).
+New data export tools/menus/export_menu_data.py -> private/menu/{trickguide,analyzer,progression,music,profile,credits}.txt;
+the packaged playtest needs that folder. Test flags: --menu-screen ROW, --menu-input "frame:action,...", --menu-trace,
+--on-screen-help analyzer|meter. Later in the session: Replay Editor (host recorder of the presentation at 30 fps, 5400 frames; replay_editor2 timeline, play /
+scrub, Pro Edit Menu, Follow / Tripod / Game cameras) and Edit Skaters (team_management with the player card and the Edit
+Skater menu). Not ported (own subsystems, documented): skate.Park editor (sub-options listed; ParkSetup's lot/template
+attribute class is not in mission-data.sqlite), Create-A-Skater, Party Play (movies absent). Viewer: set_text_input suspends
+its own keys while a cheat code is typed (Esc would close the window). 37 scripts: identical up to SCRIPT_DONE (load lines
+filtered). PACKAGED: build-dist exe = build-marker Release (all of the above), private/menu/*.txt (6 files) added,
+README bullet; zip 1456 entries, exe hash matches; the packaged exe opens the Trick Guide from its own folder.
+Then (stop-hook follow-up) skate.Park New Park -> ParkSetupScreen (lots / templates / titles / thumbnails from `world` collections,
+private/menu/parks.txt; A travels to the park map, crossbar CareerPark / FreePlayPark there; see PAUSE_SUBMENUS.md "skate.Park").
+Object dropper and Create-A-Skater still to do (no DMO / CAS pipelines yet).
+PARK EDITOR PLAN (in progress; the stop hook requires it): (1) tools/park/convert_park_objects.py: game content/parkassets.big
+(1280 RX2: static models rails/street/vert/plaza/hubbas/premade/..., dynamic dmo_*; textures in data/content/{static,dynamic}/texture)
+-> private/parks/objects/<asset>.skate (render_only, like tools/cas/pack_createskater.py; old pipeline at
+"skate 3 recomp/target/release-packages/20261024-200354-6868/setup-source", mdl_parser / rx2_parser / map_writer.write);
+(2) catalogue fe_park_categories + dmo_models -> private/menu/park_catalog.txt; (3) C++ merge of object .skate files into the
+park SkateMap at load (viewer option, geometry + collision + rails); (4) layout file private/parks/<lot>.layout, Save Park
+writes it; (5) objectdropper movie on LB+B (Edit Park) with catalogue natives, place / delete -> reload in place.
+CAS after that (createacharacter.big holds the CAS parts).
+PARK EDITOR DONE (steps 1-5): 652 objects converted (private/parks/objects, ~390 MB, regenerate with the package-venv python),
+catalogue private/menu/park_catalog.txt, ObjectDropperScreen + host cursor / preview / layout / reload, map_objects merge in the
+viewer. Verified hidden: catalogue tabs and items, held preview, place -> reload with the object merged. Details:
+research/PAUSE_SUBMENUS.md "skate.Park editor".
+CREATE-A-SKATER DONE: tools/cas/cas_setup.py (old customiser catalogue + menu_index -> private/menu/cas_menu.txt, default
+profile private/cas/profile.txt), CreateSkaterScreen (cas/createskater, CAC_* natives from the tree), tools/cas/cas_build.py
+(customisation_worker.build + glb_to_skater -> private/cas/custom.s3skater) run by main.cpp when the menu closes with changes,
+then a --character reload (scripted menu args dropped). Verified hidden: Merchandise > Hats pick -> rebuilt skater wears the
+cap. PARTY PLAY IS DLC (user, 2026-10-30): its movies are in the user's extracted DLC at "skate 3 map
+file/work/skate3_dlc_agpark/raw/data/fe/source/screens/partyplay/" (copied into work/retail-ui/authored/source/screens/partyplay,
+ignored). partyplay.apt: SetState modes 1 SelectPlayers, 2 RefreshSelectPlayers, 3 PlayerSelectCharacter, 4 RefreshSelectCharacter,
+5 RefreshSelectCharacterIndex, 6 SetupPartyPlayChallenge, 7 RefreshPartyPlayChallenge, 8 SetupSelectLocation, 9
+RefreshSelectLocation, 10 RefreshImage; events 0 Spot Battle, 1 S.K.A.T.E., 2 Hall of Meat; natives FEPartyPlay.GetPlayerCount /
+GetPlayerIndex / GetPlayerName(i) / GetPartyPlayChallenge / GetPartyPlayLocation / GetPartyPlayLargeImage; partyplay_start.apt:
+GetRoundText / GetPlayerReadyText. DLC challenge vaults db/challenge_local_data/dlc_play_* (s_k_a_t_e, own_the_spots_battles ...),
+image fe/source/images/map/map_partypack.rx2. TU3: PartyPlayCmdTranslator 825BA9A8, PartyPlayBackEnd vtable 822FDD1C.
+PARTY PLAY DONE (menus): PartyPlayScreen (assets/pause_submenus) on the DLC movie, FE state 31 (vtable 0x82303710,
+OnEnter 0x8260EAB8, ReceiveInput 0x8260F0B8, natives 0x825BA9A8); DLC strings via AptLocalization::set_fallback
+(tools/menus/prepare_party_play.py copies movies + english-dlc_play*.bin into work/retail-ui); private/menu/partyplay.txt (33
+marquee pros, 72 locations: types 53 / 4 / 33 / 32 from ChallengeAIManager 0x82565B28 with start locators). A on a location
+reloads that district at the challenge start (HOST: no GM_PartyPlay round runtime; --mission-inspect fe:party_play skips the
+career teleport). Verified hidden: every page, 4 players, B paths, crossbar route, University + DownTown starts. research/PAUSE_SUBMENUS.md "Party Play".
+CAS FROM THE PLAYTEST: main.cpp finds the old venv and tools/cas/cas_build.py by walking up from the working folder (absolute
+profile / model paths); verified from build-dist/Skate3Native-playtest (cap applied; its default profile restored).
+PLACED RAILS GRIND: tools/park/convert_park_objects.py keeps each model's tSplineData (3146 rails, objects re-converted);
+merge_skate_object places them ("object:<n>:<asset>/..."); grind_world.cpp from_map groups them per object after the WMET rails.
+Verified: grind_ledge inputs onto a placed rail in IndustrialSkatePark -> 401 GrindFiftyFifty. EDITOR CURSOR: left stick moves
+it, right stick turns the camera, camera follows (HOST rig; TU3 0x8288C310 speeds from `objectdropper` free_cam noted).
+Regression 37/37 identical after the grind change (ob/rails_off).
+MY PARKS + TUTORIAL DONE: MyParksScreen on browser/browser (CommonBrowser natives 0x825B75C0, state 59 vtable 0x82304260):
+parks with a non-empty private/parks/<park>.layout, A travels there. Tutorial (0x8261E68C) = teleport to
+tut_park_01_challengelocator_01 in StartPark (parks.txt `tutorial` record; park travel honours --spawn). Verified hidden: My
+Parks lists Team HQ, A loads it with its object; crossbar Create > skate.Park > Tutorial lands in StartPark. Not committed.
+EDIT SKATERS DONE: team state 63 (0x82305898): X team name / Change Name = keyboard state 46 (PC keyboard typed in place),
+Y logo grid (49 logos from fedynamic.big, private/menu/teamlogos*), Import Skater = state 68 / import_skater.swf (empty: no
+other profiles' saves) nested in the team screen; saved in private/cas/team.txt. Verified hidden (name, logo, rename, import,
+back). research/PAUSE_SUBMENUS.md "Edit Skaters".
+FULL ROW SWEEP (research/PAUSE_SUBMENUS.md "Sweep"): --menu-trace dumps every TU3 crossbar mode; the last offline rows were
+Save Park (TextEntryPopup on popup/sk8popup, private/parks/<park>.name) and skate.Reel My Replays / My Photos (the
+CommonBrowserScreen, renamed from MyParksScreen, with photo / video content: empty lists). skate.Feed is online (0x825DF898).
+TEAM PORTRAIT (HOST): a captured frame 1.5 s after load fills the player card slot (DebugViewer::request_capture /
+update_ui_texture, main.cpp "team portrait"). HIDDEN TRAVEL FIX: the loading-screen placeholder viewer now copies --hidden
+(travel tests popped a focused window; verified: a Party Play -> DownTown run shows no visible window). Left (not menus):
+party rounds, the park tutorial challenge, saved screenshots.
 (35) 2026-10-30 NATE POP TEST BUILD (user: "give me a build specifically to test nate pops ... add extra detailed input recording"):
 --pad-record BASE (main.cpp PadRecorder; script_input.hpp gained `TICK pad BUTTONS_HEX LT RT LX LY RX RY [COUNT]`): the pad
 each tick's graph read as a replayable script + a per-tick trace TSV (states, trick, deck pose / velocity / angles). Round trip
@@ -1659,6 +1948,20 @@ command, trick_feed.hpp current(), tools/recomp_trace_mod, the README "Pad recor
 TRICK_PARITY's Nate pop row and this handoff's Nate pop items (32, 33, 35 test build, 41, 43, 44). Everything else in the tree
 (living world, session marker, pause submenus, skate.Park, camera look stick, replay editor, assets / viewer / CAS changes and their
 HANDOFF items) stays uncommitted as it was. private/gesture-test-assets (junctions) is no longer needed: remove with cmd /c rmdir.
+PLAYTEST LAYOUT (user, 2026-10-31: "so its just got a folder called game_data in it and a run.bat and a run_with_living_world then
+everything else is hidden away"): build-dist/Skate3Native-playtest now holds only game_data\ (the recomp data folder's contents:
+installations\<id>\...; also accepts game_data\data\installations\... and the flat maps\ layouts; HOW_TO_ADD_GAME_DATA.txt inside),
+run.bat, run_with_living_world.bat (--living-world) and _internal\ (exe, VC runtime DLLs, private\, work\, recomp-mod\, recordings\,
+README.txt / README-NATEPOP.txt, natepop-example.txt, launch.bat, run_natepop_recording.bat (--pad-record into _internal\recordings),
+run_observatory.bat). launch.bat cds into _internal (the exe reads private\ / work\ relative to the working folder; the CAS rebuild's
+find_up still reaches the dev checkout), passes the game data as absolute paths and --f8-replay natepop-example.txt, and sets the
+hidden flag on _internal (a zip does not keep it). The old play*.bat are in the scratchpad (playtest_old_launchers). _internal exe =
+build-marker fbc8b4acde8258017024c171fca1ae78 (the post-cleanup build). Verified hidden, launched from another folder: run.bat finds
+game_data, F8 at 153 -> PhysicsAir 668 (script tick 515); run_with_living_world.bat brings up pedestrians / AI skaters from
+game_data's banks; with an empty game_data run.bat prints the setup message; startup log lines identical to the old layout (the
+COLOUR_GRADE miscload.big line is pre-existing). Zip: python tools/make_playtest_zip.py (new, uncommitted; leaves out game_data
+except the how-to, _internal\recordings and the pipeline cache) -> build-dist/Skate3Native-playtest.zip; not built (user removed the
+zips); the scratchpad make_natepop.py is obsolete (it reads the old play.bat).
 More TEMPORARY code: playback.cpp SKATE3_PLAY_TRACE (PLAY lines + describe_transitions), SKATE3_SKIP_ANIM / SKIP_NTH; main.cpp
 HOOK_TARGET line and align / reckoning fields in --animated-board-trace.
 (45) 2026-10-31 SPEED GLITCH (CANNONBALL / AIR-MOUNT HAND-BACK) vs TU3 (Claude side session; user: "it works", "Commit it").
@@ -1733,3 +2036,186 @@ SCRIPT_DONE phase) identical in 34 of 37: surface_water's water-wipeout teleport
 1 tick earlier (702 -> 701), and wallride no longer bails at 688 (item 44's side effect): its 673 re-take-off is now 200 -> 201 ->
 lands 694 and the script ends riding (RidingIdle.Bumped). Not packaged by this session (another session repackaged the playtest
 exe at 15:48, after these changes were in the tree; the user reported "it works").
+(42) 2026-10-30 OFF-BOARD RIGHT-STICK CAMERA (Claude side session, uncommitted; user "when off board make it so i can move my camera like
+i can in retail ... use game references ... no mistakes"). From the TU3 listing + IDA copy research/private/tu3/symbols/sk83_tu3-camera.i64
++ retail data only (no Rust for anything new); full chain with addresses in research/CAMERA.md "Look stick", viewer README Off-board
+"Look stick off the board". Pad dead zone 0.25 (8296D5F8) -> OB_LookAtX / Y intents (8259C260) -> graph attributes -> Processed2704 /
+2708 -> PhysOutSkeleton 552 / 556 (82DB75CC) -> Subject+576 (82DF76DC..773C, invert X / Y = profile bytes 193 / 192, both 0 in a new
+profile at 824FFB64 / 68). Readers: orbit compass 82DF4100 (heading 6; dead zone 0.3, full stick 180 deg/s, smoothing 0.9 / 0.95;
+the existing port already matched instruction for instruction, SinCos vs Sin/Cos bit-identical in its range), FreeCamManager 82E084A0
+(NEW: camera/freecam ElevationOffset 30 / ElevationSpeed 2; pitch added to Rig+360 at 82DFF73C; yaw never read), blend types 17..19
+(no retail shot uses them). offboard_ground has OptionUseFreeCamStick + compass 6, bl_chase neither (orbit resets, pitch eases out).
+Code: include/skate3/camera_compass.hpp (update_free_cam, orbit comments), include/skate3/camera_rig.hpp (CameraSubject::look,
+free-cam settings), src/camera_rig.cpp (profile read, FreeCam step, elevation offset, blend 17..19, describe fields),
+tools/deck_viewer/main.cpp (camera_look from out.offboard, s.look, --camera-invert-x / -y), tests/camera_rig_tests.cpp (TU3 values).
+Build build-marker Release skate3_deck_viewer clean (/W4 /WX); CTest camera_rig_retail_profile + respawn_camera_vs_rust pass.
+Scripted hidden run (`0 hold Y 6`, `120 right 1 0 60`, `240 right 0 1 60`, `390 right -0.5 0 60`, --camera-trace 1): every value
+matches the hand-worked TU3 numbers (delta -0.005236 first tick, pitch 1.000 / 1.967 deg, 26.08 deg after 1 s, stick up = camera
+rises and looks down). Hidden screenshots (--frames 240; 5 frames only shows the loading screen): stick right turns the view right,
+stick up raises the camera and it eases back level after release. Remount with the stick held: the graph drops OB_LookAt at the mount,
+the orbit coasts, bl_chase resets it, the pitch eases out (4.75 deg at the bl_chase switch, 0.08 deg 2 s later). 37 scripts (baseline
+= the pre-change build-marker exe, 18:02 build): 37 identical, 0 differing. The new exe also contains item (41)'s PadRecorder edit.
+Not checked in play. PACKAGED (user: "Package it"): the build-dist playtest exe is already this build (item 41's session copied the
+19:02 build-marker exe at 19:44; md5 identical, no viewer source is newer); playtest README.txt gained a right-stick bullet; no zip (the
+user removed the zips). Do NOT rerun package_playtest.ps1 as written: it copies build-vulkan-debug's exe, which is older (12:08) and
+would drop this camera + item 41. Packaged exe run hidden from its own folder (look_right script, --camera-trace 1, 299 ticks): camera,
+deck and body trace identical to the build-marker run; screenshot at tick 299 shows the raised camera.
+(45) 2026-10-31 LIVING WORLD BUGS: COLOURS, POP-IN / POP-OUT (Claude side session, uncommitted; user went through bugs:
+"red and blue ... completly wrong" with an RPCS3 screenshot, "same on the cars", "cars kinda just pop in and out same with peds").
+Found in TU3 (research/LIVING_WORLD.md Runtime "Port" > "Colours and fade" and the AI line-end bullet): (1) the clothing /
+paint colours are per-spawn draws from the livingworld_models colour lists (Num_Colors1 / 2, Pedestrian::InitModels 82E34EB8,
+Vehicle::InitModels 82C3CB30) fed to livingworld_stamp_defaultPS / vehicle_defaultPS i_colorize_red / blue, which replace a
+texel with G^2 < 0.001225 by R^2 red + B^2 blue (translated shader bundle ucode); (2) living-world models fade by camera
+distance (cLivingWorldPresEntity::Update 827C1188, tLWOpacityDistance: pedestrians 45 -> 55 m, vehicles 65 -> 75 m); (3) AI
+skaters join another line within 4 m at a line's end (AdvanceAndBranch 8246D3C0 -> FindNewPath 8246C7F8, ai_skater
+...0DA11691 = 4 m) instead of vanishing; (4) the Free Play sliders default to 1.0 = 10 bars (sub_824FAB90; the port started
+at 5 = half the population). Car dead ends were not the cause: 0 of 26 University roads end in a one-way dead end.
+Files: tools/livingworld/extract_living_world.py (model colours / opacity / category per entity) + pack_population.py
+(S3CENSUS2 `model` lines; private/livingworld/University.json and .s3census regenerated, census keys byte-identical; an exe
+from before today rejects S3CENSUS2, the new loader reads both), living_world.hpp (ModelLook, Census::look), living_world_system.hpp
+(Look per slot, dress() at spawn, opacity in pose(), join_line(), Settings 10/10), main.cpp living-world trace line (+ line
+joins, at a line end), viewer debug_viewer.{hpp,cpp} (look slot per bundle, set_extra_actor_look, FrameParams::actor_looks),
+renderer vk_renderer.{hpp,cpp} (ShadowUniform + 128 look slots, stride 512 -> 8192), visual_map.hpp (flags colorize bit 9,
+slot bits 16..23), map.frag (colourise + HOST 4x4 dither for opacity), assets freeskate_options.hpp (defaults 10) and
+tests/rendering/freeskate_options_tests.cpp (now checks the defaults and steps down / up from 10).
+HOST: the colour / line choice random stream, the fade distance to the root + 1 m (TU3 GetBoundsCenter), dither instead of
+the transparent technique (opacity 0 hides the instance; a partly faded one casts a full shadow), PickBestPath (nearest
+aligned free line with >= 2 s left, not ending at the same place; 0.5 s pose ease), holding the last node when no line is near.
+Built build-vulkan-debug Release (/W4 /WX clean, 12:44). Verified hidden (session scratchpad lw/shots): a tourist in a dark
+green patterned shirt and grey-blue shorts (was red / blue), a minivan painted orange-tan with pedestrians in ordinary colours
+at Daly Estates, a far pedestrian dithered at about half opacity; 14 pedestrians at tick 1 (sliders 10; was 7); a 2000-tick
+run: 3 AI line joins, 0 skaters stuck at a line end, AI 3 -> 2 -> 3 only by the 120 m unspawn. From the line data: 1376 of
+1411 line ends have a line to join, median gap 0.58 m, heading change 4 deg. Playtest folder NOT updated (its exe and census
+must change together). Nothing committed.
+(45, continued) AUDIT of the living world against the TU3 notes (same session, after the fixes above; code changed after the
+12:44 build, rebuild pending): FIXED (a) the pedestrian census rings / centre shift were blended by clamp(km/h / 80), TU3 blends
+between the circles' own speeds clamp((km/h - 45) / 35) (826B7D60); (b) vehicles used the pedestrian centre (up to 20 m ahead),
+their circles have shift 0 (centre = the skater); (c) ambient AI unspawn is 3D (8245D520) and node 0 within 5 m of the player is
+rejected (8245C018); (d) AI skaters fade in over 1 s at spawn (Actor ctor 82590DC0 +0x74C = 0, UpdateSkaterOpacity 82594488;
+body only, the shared board bundle stays opaque, HOST). OPEN, not changed: whether Vehicle::UpdateAcceleration's 0.2 step is per
+call (vehicles update in 30 / 10 / 3 Hz execution groups) or per 60 Hz frame as ported (decompile unclear); vehicle spawn
+sampling (TU3: a point in the annulus with a road within 10 m and 15 m from the SuperRoad ends; port: a uniform road, no end
+margin); the AI path skater_mask filter (ambient profiles may use 249 of 508 University paths, INFERRED link, not packed);
+how the stored colours reach i_colorize_* (only their storage is traced: +1168 / +1184, unchanged).
+(45, checks) 37 scripts --hidden, living world off, the 12:44 exe against the 11:13 build-marker exe (copied to the session
+scratchpad first; the same md5 as the playtest exe): all 74 runs exit 0, 37 compared, 0 differing (ignoring timing lines and the
+SHUTDOWN presented= frame count). Rebuilt build-vulkan-debug Release 12:57 with the audit fixes (/W4 /WX clean; only
+living_world_system.hpp changed since 12:44, inactive without --living-world): a 1800-tick University run keeps 3 AI skaters with
+3 line joins and 0 at a line end; Daly Estates 10 vehicles at tick 1, 6 at tick 603 (driven past 110 m), palette paint. CTest
+freeskate_options_authored_ui passes. Not played by a person; playtest folder untouched; nothing committed.
+(45, packaged; user "Update playtest") build-dist/Skate3Native-playtest/_internal: skate3_deck_viewer.exe = build-vulkan-debug Release
+12:57 (md5 8d755315...; the previous exe was build-marker 11:13 fbc8b4ac..., and no other viewer source changed between them), private/
+livingworld/University.s3census = S3CENSUS2 (dd8fd248...; s3aipath / s3rain already current), README.txt living-world bullet (game
+colours, distance fade, AI carry on, sliders start full). Old exe / census / README backed up in this session's scratchpad
+(lw/playtest-backup). The 850 MB 31-10-2026--11-48.zip in the playtest folder was NOT rebuilt or touched: it holds the old exe.
+Verified: the packaged exe run hidden from _internal with the launch.bat arguments + --living-world at Daly Estates (1200 frames):
+exit 0, 13 pedestrians / 10 vehicles / 1 AI at tick 1, a green muscle car in palette paint; traffic thins to 4 vehicles by tick 601
+as cars drive past 110 m while the player stands still (the vehicle spawn sampling item above).
+(46) 2026-10-31 LIVING WORLD PATHING + POPS (Claude, same side session, uncommitted; user: "your living world pathing is sooo broken
+... people pop in and out ... look deeply for the gamedata ... the map actually has like pathing data for the peds and cars ... when
+they just like dissapear random especially the skaters"). Research (Sonnet helper on an IDB copy; key rules re-checked in the
+decompiles) in the session notes lw-pathing-research.md / -ped-rules.md / -passages.md; summary in research/LIVING_WORLD.md
+"Pops and jumps traced", "Pedestrian navmesh" and the Data table rows (corrected: the 2026-10-30 "no navmesh" was wrong).
+FOUND + FIXED: (1) cars jumped 100-127 m at road joins (Roads::exits offered roads pinned at the far end of the next road);
+(2) cars skipped the 13-17 m intersection crossings: the 4 University passages (curve p0 = in-road end, p1 = out-road start,
+words[0] / [2] = in / out pin) are packed (S3RAIN2 `passage`, max speed = `value`) and driven, with TU3's unlit-intersection stop
+(approval speed 0.1 m/s; HOST constant-deceleration profile); (3) University ships a NavPower navmesh (arena 0x00EB0027, 105 tiles,
+18,147 polygons, class = A* cost 1/10/15): tools/livingworld/navmesh_data.py (decoder) -> pack_population.py -> <map>.s3navmesh
+(S3NAVM01); tools/deck_viewer/living_world_nav.hpp (point location, mesh raycast, A*, funnel); pedestrians spawn snapped to it and
+walk NoRoadWander targets exactly (40 m / 90 deg x5, 10 m / 270 deg x9, 3 m; snap 0.65 m, clear mesh raycast, class <= 1, arrival
+2 m), HOST steering / idles / U-turn; the RAIN sidewalk code is dead in TU3 for census peds; (4) AI skaters only leave by the 120 m
+unspawn (TU3 has no skater draw-distance cull: UpdateEntityLOD 827E1D60), now measured from the camera like TU3. Diagnostics
+SKATE3_LW_DIAG drive=1 / follow=drive / events=1 (visible pops, vehicle jumps, steps off the mesh, pedestrian tracks).
+Files: living_world.hpp (Roads: S3RAIN2 passages, exits fix), living_world_nav.hpp (new), living_world_system.hpp (nav walking,
+passages, stop, AI origin, diagnostics, set_ray_probe / set_navmesh), main.cpp living-world block (loads <map>.s3navmesh, sets the
+navmesh + collision ray, trace text), tools/livingworld/navmesh_data.py (new), pack_population.py, private/livingworld/
+University.{s3rain (S3RAIN2), navmesh.json, s3navmesh}, research/LIVING_WORLD.md, deck viewer README.
+Verified hidden (scratchpad lw/shots): 0 vehicle jumps over 42-46 road changes (campus and SW roundabout spawns); pedestrians over
+3600-4800 ticks: 43-52 paths, 0-1 failures, 0 steps off the mesh, tracks plotted over the mesh stay on walkable polygons and round
+obstacles (bugs found on the way: wrong portal at polygon corners, clamping onto corners, 44 inside-out tiny polygons from float
+sums). Build build-vulkan-debug Release clean (/W4 /WX). NOT DONE: the playtest is not updated (an exe built now also carries
+another session's in-progress skeleton_root.hpp / main.cpp change from 15:06; the new exe needs the new s3rain + s3navmesh, the
+old exe rejects S3RAIN2); the 37-script run was not repeated (only living-world code changed since the 12:44 run, plus the other
+session's change); fps not measured cleanly (other sessions were building); not played by a person. Nothing committed.
+(46, packaged; user "Package it", told it carries another session's 15:06 skeleton_root.hpp / main.cpp change) build-dist/
+Skate3Native-playtest/_internal: skate3_deck_viewer.exe = build-vulkan-debug Release 15:15 (md5 8837077f...; no source newer),
+private/livingworld/University.s3rain (S3RAIN2), University.s3navmesh (new, md5 77336870...), census / aipath unchanged; README
+living-world bullet (game walking paths, junctions). Previous exe / s3rain / census / README in this session's scratchpad
+lw/playtest-backup-2. The 31-10-2026--11-48.zip is untouched (old exe). Verified: the packaged exe run hidden from _internal with
+the launch.bat arguments + --living-world (6000 frames): navmesh 18147 polygons loaded, 15 pedestrians, 28 paths, 0 failures,
+0 steps off the mesh, AI line joins, clean shutdown. Seen in the capture: two pedestrians walking through each other (no
+pedestrian-pedestrian avoidance in the port; TU3 avoids; deterministic targets can stack walkers on one path) - next item.
+(47) 2026-10-31 PEDESTRIANS GIVE WAY TO EACH OTHER (Claude, same side session, uncommitted; user "Yes, do it" after seeing two
+pedestrians walk through each other). TU3: Pedestrian::EvaluateNavModifiers 82E37518 -> GeneralNavModifier (82E2D3F8 ResolveSituation
+82E2D4E0, ResolveRulesOfTheRoad 82E2D7B8, HandleBurdened_Avoid 82E2DDB8, HandleBurdened_Oncoming 82E2DFB8) over the pedestrians
+within 4 m: crossing predicted paths -> one stops; head-on / near miss -> re-target 3 m at 51 deg. Port in living_world_system.hpp
+give_way / turn_aside / separate (+ HOST following gap, walking round standers, separation); research/LIVING_WORLD.md "Pedestrians
+giving way to each other" lists what is RECOVERED / INFERRED / HOST. Diagnostic no_give_way=1. Built build-vulkan-debug Release
+clean. Verified hidden (University spawn, events=1): overlapping pedestrian pairs 6,981 pair-updates without -> 0 with; 0 path
+failures; capture shows the two formerly overlapping walkers 2 m apart. Playtest NOT updated with this (it has the 15:15 build).
+Nothing committed.
+(47, packaged; user "Package it") build-dist/Skate3Native-playtest/_internal/skate3_deck_viewer.exe = build-vulkan-debug Release 15:44
+(md5 e0426eb3...; the only source change since the 15:15 packaged build is living_world_system.hpp), README bullet (pedestrians give
+way to each other); the living-world data files were already current. Previous exe / README in this session's scratchpad
+lw/playtest-backup-3. Verified: the packaged exe run hidden from _internal with the launch.bat arguments + --living-world (8000
+frames): navmesh loaded, 15 pedestrians, 30 paths, 0 failures, 0 overlapping pairs, 0 steps off the mesh, clean shutdown. The
+31-10-2026--11-48.zip is still the old exe.
+(48) 2026-10-31 BAILS vs TU3 (Claude side session, uncommitted; user: bails "look to be using skate 2 bails" and "the camera [is]
+wrong when bailing"; asked, the user named the body while falling, lying / getting up and when it bails, not the reset; code
+only, no TU3 recordings). Research with addresses: research/BAILS.md (three research subagents on own IDA copies under
+research/private/tu3/symbols/bails/; their notes in the session scratchpad bails/*_findings.md). FINDINGS: TU3 has two bail
+states only, WipeoutGround 300 (vtable 82327280) and Teleporting 702; 300 always ends in 702 -> TeleportPlayerNow (no physical
+get-up, no ragdoll -> animation blend); no animated trick bail (EnableAnimTrickWipeOuts 82BC3F68 returns 0); the runout is the
+only animated bail (Dismount.Ground.Runout -> 500s). Compared line by line and MATCHING the port: the requests (82D8F9E0,
+82D8F918, 82D90358, 82D8FEE8, 82D90D08, 82D90AB8, 82D909B0, 82D907B0; layout offsets checked against the db.big schema,
+e.g. [62] 5 m/s stairs / [63] 11.2 ground), IsWipeout 82DB9100 / IsRunout 82DB9188, Update 82D3B9C8 order, profiles 82D3C3F8,
+drive weights ([87] 0.0075 / [88] 0.1, TimeToRemoveDrives 1.5), collision modes 82D3EC08 / 82D911A8, Fill 82D3EEE8 (hips
+angles incl. +pi, 82D3F128), ManageRecovery 82D3EAE0 / 82D3E980 (A / X ends a bail once settled or after 1.6 s; auto 3.5 s +
+2.5 s settled + 0.5 s), 702, runouts (a current-build runout case stays on foot). A --wipeout-trace of a 9 m drop shows the
+TU3 weight schedule (contact at once, collision weight 1 in 9 ticks, over at 1.2 s). FIXED (marked `==== bails ====`):
+(1) CAMERA: src/camera_rig.cpp choose() now runs the Low graph's first state WipeOut (IsWipingOut = State59): Freefall ->
+`wipeout` (in 0.1), body tweaks -> wipeout_cannonball / judokick / swandive / torpedo, SlowMo -> wipeout_slowmo (HOST false:
+no HoM bone scorer); main.cpp camera_tick publishes it in every REF category with the effective skeleton root as the subject
+while State59 (82DF80D8), the latched tweak (Animation148), Air452 / the predicted impact during 300 (new CameraSubject
+fixed_in_air / compass_look_target, fed to update_follow), and the HOST >2 m camera reset skips the deck <-> wipeout-root
+switch tick. Result: a bail pulls the camera to 3.4 m / 35 deg on the COM instead of the 1.8 m board chase on the flying
+deck. `--host-wipeout-camera`. (2) LEFT STICK: State+83 (Wipeout300 Fill 82D3EF84, FootPlant Fill 626 || 627 82D7112C;
+graph_skater.hpp publication, plants.hpp Publication::state_83) gates the PlayerUI remap (82898B80..8BE0) in
+graph_skater.cpp, so WipeoutControlX / Y are camera-relative in a bail (and the stick in a foot plant). `--host-state83`.
+VERIFIED: build-marker Release skate3_deck_viewer clean (other sessions' tree edits included; frozen copies: scratchpad
+bails/base/viewer_base.exe = md5 e0426eb3 the packaged exe, bails/new/viewer_new.exe); CTest camera_rig_retail_profile,
+respawn_camera_vs_rust, wipeout_rust_tests / stock_settings / vs_rust, plants_vs_rust 6/6; 37 scripts --hidden: new
+defaults, host flags and the baseline all exit 0 with 0 diagnostics and are identical up to SCRIPT_DONE (no script uses the
+left stick in a bail; camera lines print only with --camera-trace); hidden --camera-trace / --record runs of a 9 m drop
+(WipeOut.Freefall from the bail tick, 2.0 -> 3.4 m, 5 -> 35 deg, bl_chase after the teleport) and of the manual bail chord
+(LT+RT+LS+RS) in the air with the left stick held (hips paths differ with / without --host-state83); A during a settled
+bail resets 3 ticks later (tick 203 vs the automatic 331). PACKAGED (user asked, 2026-10-31 ~17:55):
+build-dist/Skate3Native-playtest/_internal/skate3_deck_viewer.exe = bails/new/viewer_new.exe (md5 5ce6b205; build-marker,
+tree as of ~16:55, so it also carries the 16:40 pause-submenu edits); the previous exe (md5 e0426eb3) is in the session
+scratchpad bails/playtest-backup/; _internal/README.txt has a bails bullet. Smoke test: the packaged exe run hidden from
+_internal with the launcher arguments + --living-world on the 9 m drop: WipeOut.Freefall, teleport, 0 diagnostics, clean
+shutdown. No zip rebuilt. NOT verified in play. OPEN (BAILS.md section 7): if the falling / lying body still looks "Skate 2", the
+cause is below the matching 300 logic (soft-drive rows, joint enforcement, ragdoll masses / limits: checked only against
+Rust); broken-bone slow-mo gate 8275F558; Subject+689 shake 1; runout-time off-board launch pre-submit; air-frames > 300 /
+T reset bypass 702; ProcessAnimAttributes 82BDA0D0 bit table for the wipeout attributes. Scratch bail scripts (drop,
+air_request, runout1) are in the session scratchpad bails/, not the repo.
+(49) 2026-10-31 THE SKATER HITS PEDESTRIANS (Claude, living-world side session, uncommitted; user: "i cant collide with peds bro").
+TU3 (IDB copy): each pedestrian has a group 11 skater collision assembly (cLWPedestrianCollision::InitCollisionBodies 82E268C8,
+built 82E26640): main body capsule r 0.2 / length 1.15 / 10 kg + two arm capsules r 0.08 / 0.4 / 20 kg (livingworld_models
+"pedestrians" tLWCollisionCapsuleParams, LWPedestrianModel::Create 82E26430), velocity-driven to the pose every frame (82E0DE60);
+the native group table pairs 11 with the board and skater groups, and the skater's response is the ordinary skeleton feedback
+(Wipeout_GroundSkeletonMaxContact 8.5, air 3.5, displacement 0.4; below that the graph's Bumped / B_BUMP). PORT (marked
+`==== living world ====` / `==== skater contact ====`): DeckLab::set_external_capsules + SolvedContacts external_* + external_touches
+(include/skate3/deck_lab.hpp, src/deck_lab.cpp: dynamic bodies of their mass in the board / skater pair solve, after the world id);
+wipeout_owner.hpp observe_contacts reports them as group 11 with their velocity and mass; living_world_system.hpp skater_collision()
+(Hips aimed at Neck, Arm -> ForeArm: INFERRED), touched() (knockdown, replaces the 0.6 m test when a skater assembly exists), a HOST
+walk-round for a stopped skater, diagnostics no_avoid=1 / ped_toward=D; main.cpp passes the capsules within 5 m each frame and the
+touches back; data: extract_living_world.py skater_collision_main / _arm, pack_population.py S3CENSUS3 `collision` lines
+(private/livingworld/University.json + .s3census regenerated: only the new fields / lines differ). research/LIVING_WORLD.md "The
+skater hitting pedestrians" has RECOVERED / INFERRED / HOST. VERIFIED: build-vulkan-debug Release clean; 37 scripts --hidden, living
+world off, against the 17:49 playtest exe (bails build; only CAS / menu files changed since besides these): identical apart from the
+presented-frame count, 74 runs exit 0; hidden `--script-input push_straight --record` (scratchpad lw/push_straight.txt) with
+ped_ahead=4;no_avoid=1;events=1: 4.7 m/s board hit -> she falls, skater slowed to 2.9 m/s and deflected; 8.1 m/s body hit -> she falls,
+skater plays RidingIdle.Bumped (under 8.5, no bail); rolling into her lying on the ground tips the board (wipeout 16). ped_toward=6:
+walkers pass a stopped skater at 1.5..1.9 m, no bail. Frames: scratchpad lw/shots/hit2-keep. NOT played by a person; NOT packaged
+(the user was running the playtest); no AI skater / vehicle collision yet (vehicles: group 8 -> wipeout reason 7, not in the solve).

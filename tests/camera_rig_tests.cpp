@@ -1,6 +1,7 @@
 // Retail Low camera: profile reading and rig behaviour on scripted rides (research/CAMERA.md).
 // Usage: skate3_camera_rig_tests PROFILE.s3cam [SCENARIO.txt RUST_RESULT.txt]
 #include "skate3/camera_rig.hpp"
+#include "skate3/camera_compass.hpp"
 #include <cmath>
 #include <cstdio>
 #include <fstream>
@@ -28,6 +29,32 @@ int main(int argc, char** argv) {
     check(std::fabs(chase.shot.board_offset - .9f) < 1e-5f && std::fabs(chase.shot.framing[1] - 15.f * 0.0174532925f) < 1e-5f, "board offset and framing yaw");
     check(profile.shots.at("bl_chase").type == 1 && profile.shots.at("bl_chase").children[0] == "bl_chase_down", "bl_chase blends down/flat/up");
     check(std::fabs(profile.settings.heading.accel_min - 1000.f) < 1e-3f && std::fabs(profile.settings.heading.accel_max - 300.f) < 1e-3f, "heading tracker acceleration min 1000 / max 300");
+    { // ==== camera ==== the off-board look stick (research/CAMERA.md "Look stick"): camera/freecam settings, the
+      // offboard_ground options, FreeCamManager 82E084A0 and the orbit compass 82DF4100 against hand-worked TU3 values.
+        const CameraSettings& s = profile.settings;
+        check(s.free_cam_elevation_offset == 30.f && s.free_cam_elevation_speed == 2.f && s.free_cam_heading_offset == 0.f && s.free_cam_heading_speed == 1.f,
+              "camera/freecam FreeCamElevationOffset 30, ElevationSpeed 2, HeadingOffset 0, HeadingSpeed 1");
+        const auto& ground = profile.shots.at("offboard_ground").shot;
+        check(ground.use_free_stick && ground.compass_north == 6u, "offboard_ground: OptionUseFreeCamStick, compass 6 (orbit)");
+        namespace cn = camera_native;
+        const cn::FreeCamSettings p{s.free_cam_elevation_offset, s.free_cam_elevation_speed, s.free_cam_heading_offset, s.free_cam_heading_speed};
+        cn::FreeCam f;
+        cn::update_free_cam(f, p, 0.f, 1.f);
+        check(std::fabs(f.pitch_4 - 0.01745329f) < 1e-7f && f.yaw_8 == 0.f, "full stick up: 1 deg of pitch after one tick (30 deg x 2/60)");
+        for (int i = 1; i < 60; ++i) cn::update_free_cam(f, p, 0.f, 1.f);
+        check(std::fabs(f.pitch_4 * 57.29578f - 30.f * (1.f - std::pow(29.f / 30.f, 60.f))) < 0.01f, "one second of full stick up: 26.08 deg");
+        for (int i = 0; i < 600; ++i) cn::update_free_cam(f, p, 0.f, 3.f);
+        check(std::fabs(f.pitch_4 * 57.29578f - 85.f) < 0.01f, "the pitch target is clamped to 85 deg");
+        for (int i = 0; i < 600; ++i) cn::update_free_cam(f, p, 0.f, 0.f);
+        check(std::fabs(f.pitch_4) < 1e-6f, "a released stick eases the pitch back to 0");
+        cn::Compass c;
+        const cn::V4 subject{0.f, 0.f, 0.f, 0.f}, camera{0.f, 0.f, -2.f, 0.f};
+        cn::update_orbit(c, 0.f, subject, camera, 0.f, 6u); // reset: the orbit starts at the camera
+        cn::update_orbit(c, 1.f / 60.f, subject, camera, 1.f, 6u);
+        check(std::fabs(c.orbit_delta - (-0.7f / 60.f * 4.48798943f * 0.1f)) < 1e-7f, "full stick right: orbit delta -0.1 x 0.7 x pi/0.7 / 60");
+        cn::update_orbit(c, 1.f / 60.f, subject, camera, 0.25f, 6u);
+        check(std::fabs(c.orbit_delta - 0.95f * (-0.7f / 60.f * 4.48798943f * 0.1f)) < 1e-7f, "inside the 0.3 dead zone the delta decays by 0.95");
+    }
     { // every retail shot is read; the shots the Low graph can pick form complete trees (children exist, 1..3 per blend)
         std::size_t blends = 0, leaves = 0, reachable = 0; bool all_ok = true;
         for (const auto& [name, d] : profile.shots) {

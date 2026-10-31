@@ -304,6 +304,61 @@ CrossbarTables CrossbarTables::extract(std::span<const std::uint8_t> bytes, std:
             break;
         }
     }
+
+    // Sub-option labels / helper texts: one 6-pointer row per sub_option_kind the items use (null = no entry).
+    int kinds = 0;
+    for (const auto& item : out.items) if (item.sub_option_kind >= 0 && item.sub_option_kind < 16) kinds = std::max(kinds, item.sub_option_kind + 1);
+    const auto sub_table = [&](std::string_view first, std::uint32_t& address) {
+        std::vector<std::array<std::string, 6>> table;
+        const auto anchors = img.pointers_to_string(first);
+        if (anchors.size() != 1) return table;
+        address = anchors[0];
+        for (int kind = 0; kind < kinds; ++kind) {
+            std::array<std::string, 6> row{};
+            for (std::uint32_t slot = 0; slot < 6; ++slot) {
+                const auto at = address + (static_cast<std::uint32_t>(kind) * 6 + slot) * 4;
+                if (const auto w = img.word(at); w && *w) if (auto s = img.cstr(*w)) row[slot] = *s;
+            }
+            table.push_back(std::move(row));
+        }
+        return table;
+    };
+    out.sub_option_labels = sub_table("ID_CROSSBAR_NEW_PARK", out.sub_option_labels_address);
+    out.sub_option_helpers = sub_table("ID_CROSSBAR_MY_PARKS_HELPER_TEXT", out.sub_option_helpers_address);
+
+    // Options rows {id, widget} (8 bytes), the screens' 16-word row lists right after them, the screen titles right
+    // before them followed by a -1 word (so titles end at rows - 8).
+    const auto settings_row = [&](std::uint32_t at) -> std::optional<SettingsRow> {
+        auto id = img.string_at(at), widget = img.string_at(at + 4);
+        if (!id || !widget || (*widget != "option" && *widget != "slider" && *widget != "selector")) return std::nullopt;
+        return SettingsRow{*id, *widget};
+    };
+    for (const auto p : img.pointers_to_string("ID_GAMESETTINGS_SFXVOLUME")) {
+        const auto row = settings_row(p);
+        if (!row || row->widget != "slider") continue;
+        auto rows_begin = p;
+        while (settings_row(rows_begin - 8)) rows_begin -= 8;
+        auto end = rows_begin;
+        while (settings_row(end)) { out.settings_rows.push_back(*settings_row(end)); end += 8; }
+        if (img.word(rows_begin - 4) != 0xffffffffu) { out.settings_rows.clear(); continue; }
+        std::vector<std::string> titles;
+        for (auto t = rows_begin - 8; t > img.base(); t -= 4) {
+            auto title = img.string_at(t);
+            if (!title || !title->starts_with("ID_GAMESETTINGS")) break;
+            titles.insert(titles.begin(), *title);
+        }
+        for (std::size_t s = 0; s < titles.size(); ++s) {
+            SettingsScreen screen{titles[s], {}};
+            for (std::uint32_t k = 0; k < 16; ++k) {
+                const auto v = img.word(end + static_cast<std::uint32_t>(s) * 64 + k * 4);
+                if (!v || !*v || *v >= out.settings_rows.size()) break;
+                screen.rows.push_back(static_cast<int>(*v));
+            }
+            out.settings_screens.push_back(std::move(screen));
+        }
+        out.settings_rows_address = rows_begin;
+        break;
+    }
     return out;
 }
 
@@ -361,6 +416,15 @@ CrossbarMenuModel::CrossbarMenuModel(const CrossbarTables& tables, const AptLoca
     : tables_(&tables), localization_(localization), mode_(tables.mode(mode_key)) {
     if (!mode_) throw std::runtime_error("crossbar mode not found: " + mode_key);
     option_.assign(mode_->tabs.size(), 0);
+}
+
+bool CrossbarMenuModel::set_mode(std::string_view key) {
+    const auto* next = tables_->mode(key);
+    if (!next) return false;
+    mode_ = next;
+    menu_ = 0;
+    option_.assign(mode_->tabs.size(), 0);
+    return true;
 }
 
 std::u16string CrossbarMenuModel::localize(std::string_view id) const {
@@ -421,9 +485,41 @@ const CrossbarItem* CrossbarMenuModel::current_item() const {
     const auto o = current_option_index();
     return o >= 0 && static_cast<std::size_t>(o) < r.size() ? r[static_cast<std::size_t>(o)] : nullptr;
 }
-std::u16string CrossbarMenuModel::option_helper_description() const {
+std::u16string CrossbarMenuModel::option_helper_description() const { // 0x8261E270
     const auto* item = current_item();
+    if (level_ == 2) {
+        const int kind = sub_option_kind();
+        if (kind >= 0 && static_cast<std::size_t>(kind) < tables_->sub_option_helpers.size() && sub_option_ >= 0 && sub_option_ < 6)
+            return localize(tables_->sub_option_helpers[static_cast<std::size_t>(kind)][static_cast<std::size_t>(sub_option_)]);
+        return {};
+    }
     return item ? localize(item->help) : std::u16string();
+}
+int CrossbarMenuModel::sub_option_kind() const {
+    const auto* item = current_item();
+    return item ? item->sub_option_kind : -1;
+}
+int CrossbarMenuModel::num_sub_options() const { // GetNumSubOptions 0x8261DB48: the kind's non-null labels
+    const int kind = sub_option_kind();
+    if (kind < 0 || static_cast<std::size_t>(kind) >= tables_->sub_option_labels.size()) return 0;
+    int n = 0;
+    for (const auto& label : tables_->sub_option_labels[static_cast<std::size_t>(kind)]) if (!label.empty()) ++n;
+    // Kind 0 (skate.Park) drops the last entry (Tutorial) unless the game-mode word 0x830B7AE8 is 1.
+    // INFERRED: mode 1 is the career game mode (crossbar mode "Career").
+    if (kind == 0 && mode_->key != "Career") --n;
+    return n;
+}
+std::u16string CrossbarMenuModel::sub_option_name(int index) const { // GetSubOptionName 0x8261DE88
+    const int kind = sub_option_kind();
+    if (kind < 0 || static_cast<std::size_t>(kind) >= tables_->sub_option_labels.size() || index < 0 || index >= 6) return {};
+    if (kind == 4 && index == 0 && facts.trick_analyzer) return localize("ID_CROSSBAR_TRICK_ANALYZER_OFF");
+    if (kind == 4 && index == 1 && facts.manual_meter) return localize("ID_CROSSBAR_MANUAL_METER_OFF");
+    return localize(tables_->sub_option_labels[static_cast<std::size_t>(kind)][static_cast<std::size_t>(index)]);
+}
+void CrossbarMenuModel::move_sub_option(int delta) { // StartHub ReceiveInput 0x8261B560, level 2: up/down wrap
+    const int n = num_sub_options();
+    if (n <= 0) return;
+    sub_option_ = ((sub_option_ + delta) % n + n) % n;
 }
 std::u16string CrossbarMenuModel::mode_title() const { return localize(mode_->title); }
 
@@ -556,7 +652,8 @@ constexpr std::array<std::string_view, 6> screen_mode_names{
 
 // core_menu.apt `__Packages.core_menu` (init action 0xbfb4).
 struct CrossbarScreen::CoreMenu final : NativeClass {
-    static constexpr int max_subcats = 8, max_cats = 11, null_item = 1;
+    static constexpr int max_subcats = 8, max_cats = 11, null_item = 1, max_sub_options = 6; // GetMaxSubOptions 0x825B7238
+    static constexpr float submenu_linespacing = 30.f, submenu_spacing = 50.f;
     static constexpr float column_y = 225.f, max_fill = 462.f, base_spacing = 44.f, select_margin = 9.f;
 
     CrossbarScreen& owner;
@@ -585,8 +682,10 @@ struct CrossbarScreen::CoreMenu final : NativeClass {
             }
         }
         if (model.facts.demo) if (auto* dlc = at("mDLC")) dlc->set_visible(false);
-        // mSubColumn (menu_picker) is hidden until a sub-option list opens; its class is not ported.
+        // mSubColumn (menu_picker) is hidden until a sub-option list opens: GetMaxSubOptions() = 6, SetItemOffset(30),
+        // SetNumOptions(6 - NULL_ITEM).
         if (auto* column = at("mColumnAnim.mSubColumn")) column->set_visible(false);
+        picker_allocate(max_sub_options - null_item);
         progression();
         register_screen();
     }
@@ -652,8 +751,8 @@ struct CrossbarScreen::CoreMenu final : NativeClass {
         case refresh_menu: set_category(); break;
         case refresh_option: set_index(); break;
         case initialise_menu: initialize_menu(); break;
-        case initialise_sub_option: case init_sub_option_online_team:
-            owner.events_.push_back("core_menu.InitializeSubOption (menu_picker not ported)"); break;
+        case initialise_sub_option: initialize_sub_option(); break;
+        case init_sub_option_online_team: button_presses++; initialize_sub_option(); break;
         case refresh_dlc_banner: update_dlc_banner(); break;
         default: break;
         }
@@ -735,6 +834,82 @@ struct CrossbarScreen::CoreMenu final : NativeClass {
         position_column();
     }
 
+    // ---- mSubColumn: the subset of menu_picker.apt (Menu_Picker_Component) core_menu uses. CreateItemMovieClips attaches
+    // ITEMLABEL "Item"+i, HEADER "Header"+i, CHECKITEM "Check"+i (depths 3i..3i+2, _y = mLineSpacing*i) into
+    // mMenuPicker.mItemGroup; UpdateText titles the standard items; SetTextState is the item's mText.SetState.
+    int picker_clips = 0;
+    AptInstance* picker_group() { return at("mColumnAnim.mSubColumn.mMenuPicker.mItemGroup"); }
+    void picker_allocate(int n) {
+        if (auto* picker = at("mColumnAnim.mSubColumn.mMenuPicker"))
+            for (int i = 0; i < 8; ++i) if (auto* dummy = picker->child("dummy" + std::to_string(i))) dummy->set_visible(false); // HideDummyDisplay
+        auto* group = picker_group();
+        if (!group) { owner.events_.push_back("core_menu: no mSubColumn.mMenuPicker.mItemGroup"); return; }
+        int depth = 0;
+        for (int i = 0; i < n; ++i)
+            for (const auto& [linkage, prefix] : {std::pair<const char*, const char*>{"ITEMLABEL", "Item"}, {"HEADER", "Header"}, {"CHECKITEM", "Check"}})
+                if (auto* clip = group->player().attach(*group, linkage, prefix + std::to_string(i), depth++)) {
+                    clip->set_y(submenu_linespacing * static_cast<float>(i));
+                    clip->set_visible(false);
+                }
+        picker_clips = n;
+    }
+    void picker_update(const std::vector<std::u16string>& items, int value) { // Clear + AddItem* + SetValue + Update (UpdateText)
+        auto* group = picker_group();
+        if (!group) return;
+        for (int i = 0; i < picker_clips; ++i) {
+            const auto index = std::to_string(i);
+            if (auto* header = group->child("Header" + index)) header->set_visible(false);
+            if (auto* check = group->child("Check" + index)) check->set_visible(false);
+            auto* item = group->child("Item" + index);
+            if (!item) continue;
+            const bool used = i < static_cast<int>(items.size());
+            item->set_visible(used);
+            if (!used) continue;
+            item->set_x(0.f);
+            if (auto* text = highlight(item->child("mText"))) {
+                text->set_title(items[static_cast<std::size_t>(i)]);
+                text->set_state(i == value ? "selected" : "unselected"); // OnMenuGetItemEnabled is true for every row
+            }
+        }
+    }
+    void initialize_sub_option() { // InitializeSubOption 0xc8ff
+        std::vector<std::u16string> items;
+        const int n = model.num_sub_options();
+        for (int i = 0; i < n; ++i) items.push_back(model.sub_option_name(i));
+        picker_update(items, model.sub_option());
+        auto* column = at("mColumnAnim.mSubColumn");
+        auto* main_column = at("mColumnAnim.mColumn");
+        if (column && main_column) {
+            if (auto* c = cat(menu_index)) column->set_x(c->x() + submenu_spacing);
+            const auto* row = sub(option_index);
+            const float y = main_column->y() + (row ? row->y() : 0.f) - (submenu_linespacing * static_cast<float>(n) / 2.f + 6.f);
+            column->set_y(y < main_column->y() ? main_column->y() : y);
+        }
+        for (int i = 0; i < max_subcats; ++i)
+            if (auto* row = sub(i)) {
+                if (auto* t = row->child("mText")) t->set_visible(false);
+                if (auto* h = row->child("mHelptext")) h->set_visible(false);
+            }
+        if (column) column->set_visible(true);
+    }
+    void move_sub_option() { // the picker's PrevValue / NextValue -> SetValue (UpdateHelperText first, as UpdateInput does)
+        update_helper_text();
+        std::vector<std::u16string> items;
+        for (int i = 0, n = model.num_sub_options(); i < n; ++i) items.push_back(model.sub_option_name(i));
+        picker_update(items, model.sub_option());
+    }
+    void close_sub_option() { // UpdateInput 0xccb9, level 1 + AptPrevious
+        button_presses = 0;
+        state = refresh_option;
+        if (auto* column = at("mColumnAnim.mSubColumn")) column->set_visible(false);
+        update_helper_text();
+        for (int i = 0; i < max_subcats; ++i)
+            if (auto* row = sub(i)) {
+                if (auto* t = row->child("mText")) t->set_visible(true);
+                if (auto* h = row->child("mHelptext")) h->set_visible(true);
+            }
+    }
+
     void update_dlc_banner() { // UpdateDLCBanner 0xcae1: image_renderer.LoadRX2Texture, not ported
         if (auto* image = at("mDLC.dlcImage")) image->set_visible(true);
         owner.events_.push_back("core_menu.UpdateDLCBanner (image_renderer not ported)");
@@ -800,6 +975,7 @@ CrossbarScreen::~CrossbarScreen() {
 
 void CrossbarScreen::open(bool pause_blur) {
     if (screen_) return;
+    model_.close_sub_options(); // StartHub OnEnter: menu level 1
     events_.push_back("ScreenManager.OpenScreen main/core_menu.swf");
     closing_ = destroy_pending_ = false;
     screen_clock_ = {};
@@ -839,6 +1015,26 @@ void CrossbarScreen::navigate_menu(int delta) {
 void CrossbarScreen::navigate_option(int delta) {
     if (!core_ || !core_->initialised || closing_) return;
     if (model_.move_option(delta)) set_screen_state(refresh_option);
+}
+
+void CrossbarScreen::open_sub_options() { // 0x8261DA58: level 2, sub-option 0, SetScreenState(InitialiseSubOption)
+    if (!core_ || !core_->initialised || closing_) return;
+    model_.open_sub_options();
+    set_screen_state(initialise_sub_option);
+}
+
+void CrossbarScreen::navigate_sub_option(int delta) {
+    if (!core_ || !core_->initialised || closing_ || model_.menu_level() != 2) return;
+    model_.move_sub_option(delta);
+    core_->move_sub_option();
+    if (screen_) screen_->flush_actions();
+}
+
+void CrossbarScreen::close_sub_options() {
+    if (!core_ || model_.menu_level() != 2) return;
+    model_.close_sub_options();
+    core_->close_sub_option();
+    if (screen_) screen_->flush_actions();
 }
 
 void CrossbarScreen::tick(AptPlayer& player, Clock& clock, double seconds) {

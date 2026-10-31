@@ -13,6 +13,7 @@ def main():
     ap.add_argument('--game-root', required=True, type=Path)
     ap.add_argument('--out', required=True, type=Path)
     a = ap.parse_args()
+    a.out.parent.mkdir(parents=True, exist_ok=True)
     S = a.setup_source
     sys.path.insert(0, str(S))
     vendor = S / 'tools/vendor'
@@ -21,7 +22,7 @@ def main():
     import numpy as np
     import mdl_parser, rx2_parser
     import prepare_hawaiian_dream as prep
-    from retail_lightmap_uv import decode_lightmap_uvs
+    from retail_lightmap_uv import decode_lightmap_uvs, decode_decal_uvs
     from retail_texture_decode import B5G6R5_FORMAT_ID, decode_b5g6r5
     from tools.owned_game.big import BigArchive
     from tools.asset_pipeline.map_writer import write
@@ -57,6 +58,10 @@ def main():
             lm = decode_lightmap_uvs(raw, vertex_buffer_offset=mesh.source_offsets['vertex_buffer'], vertex_count=mesh.vertex_count, vertex_stride=mesh.vertex_stride, attributes=mesh.attributes)
             if lm is not None:
                 arrays[f'lightmap_uvs_{i}'] = lm.values
+            decal = decode_decal_uvs(raw, vertex_buffer_offset=mesh.source_offsets['vertex_buffer'], vertex_count=mesh.vertex_count, vertex_stride=mesh.vertex_stride, attributes=mesh.attributes)
+            if decal is not None:
+                arrays[f'decal_uvs_{i}'] = decal.values
+                print('DECAL_UV', i, 'range', decal.values.min(axis=0), decal.values.max(axis=0))
             for role, name in material['retail_texture_ids'].items():
                 if name in exported:
                     continue
@@ -70,6 +75,7 @@ def main():
         manifest = dict(map_name='CreateSkater', district_name='DIST_CreateSakter', models=[dict(asset_id='0x' + hashlib.sha256(raw).hexdigest()[:16], npz='model.npz', meshes=meshes)],
                         textures=exported, normal_texture_policy=dict(excluded_texture_ids=[]), grind_splines=[], source_model=model_name, source_textures=texture_name, source_sha256=hashlib.sha256(raw).hexdigest())
         (root / 'manifest.json').write_text(json.dumps(manifest))
+        a.out.with_suffix('.source.json').write_text(json.dumps(dict(manifest, mesh_uvs={str(i):dict(decal=arrays.get(f'decal_uvs_{i}',[]).tolist() if f'decal_uvs_{i}' in arrays else None) for i,_ in selected}),indent=2))
         a.out.parent.mkdir(parents=True, exist_ok=True)
         write(root / 'manifest.json', a.out, None, render_only=True)
     print('WROTE', a.out, a.out.stat().st_size)

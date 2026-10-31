@@ -23,6 +23,9 @@ struct CrossbarItem {
 struct CrossbarCategory { std::string name, label, icon; };
 struct CrossbarTab { std::string category; std::vector<std::string> items; };
 struct CrossbarScreenTemplate { std::string name, movie; };
+// Options (Game Settings) tables: rows {id, widget}, screens {title, row indices} (TU3 0x83026EC8 / 0x83026FE8 / 0x83026E90).
+struct SettingsRow { std::string id, widget; };
+struct SettingsScreen { std::string title; std::vector<int> rows; };
 struct CrossbarMode {
     std::string key, title; // key: Career, CareerPark, FreePlay, FreePlayPark, FreeSkateRestricted, ...
     std::uint32_t slots{};
@@ -38,7 +41,13 @@ struct CrossbarTables {
     // Apt key table (20-byte {action, name, key, released, kind} records found through
     // "AptStart"): the key codes the movies compare against (_global.AptUp == 0xe ...).
     std::map<std::string, std::uint32_t, std::less<>> apt_keys;
+    // Sub-option labels and helper texts per item sub_option_kind (6 pointers per kind; TU3 0x83027958 / 0x83027A00),
+    // found through the pointers to "ID_CROSSBAR_NEW_PARK" and "ID_CROSSBAR_MY_PARKS_HELPER_TEXT" (kind 0, slot 0).
+    std::vector<std::array<std::string, 6>> sub_option_labels, sub_option_helpers;
+    std::vector<SettingsRow> settings_rows;       // found through {"ID_GAMESETTINGS_SFXVOLUME", "slider"} (row 7)
+    std::vector<SettingsScreen> settings_screens; // 16-word row lists after the rows; titles before them (then a -1)
     std::uint32_t items_address{}, categories_address{}, apt_keys_address{}, screen_templates_address{};
+    std::uint32_t sub_option_labels_address{}, sub_option_helpers_address{}, settings_rows_address{};
     // `image` is the executable mapped at `base` (for example the TU3 memory image at 0x82000000).
     static CrossbarTables extract(std::span<const std::uint8_t> image, std::uint32_t base);
     const CrossbarMode* mode(std::string_view key) const;
@@ -60,12 +69,16 @@ struct CrossbarFacts {
     bool project10_unlocked = false; // retail row getter skips Project10 until unlocked
     bool dlc_enabled = false;        // IsDLCEnabled: shows the DLC banner panel
     bool demo = false;               // GetIsDemo: hides the DLC panel
+    // On Screen Help labels (GetSubOptionName 0x8261DE88 swaps ON -> OFF): settings +0x9F / +0xA1.
+    bool trick_analyzer = false, manual_meter = false;
 };
 
 class CrossbarMenuModel {
 public:
     CrossbarMenuModel(const CrossbarTables&, const AptLocalization*, std::string mode_key);
     const CrossbarMode& mode() const { return *mode_; }
+    // Another crossbar mode's tabs (Career <-> FreePlay); false when the tables have no such mode.
+    bool set_mode(std::string_view key);
 
     // GetNumMenus .. GetCurrentMenuLevel, as core_menu.apt uses them.
     int num_menus() const;
@@ -86,6 +99,16 @@ public:
     bool move_menu(int delta);
     bool move_option(int delta);
 
+    // Sub-options (StartHub +384 menu level, +376 sub-option; GetNumSubOptions 0x8261DB48, GetSubOptionName 0x8261DE88).
+    int menu_level() const { return level_; }
+    int sub_option() const { return sub_option_; }
+    int sub_option_kind() const;   // the current item's kind, -1 without sub-options
+    int num_sub_options() const;
+    std::u16string sub_option_name(int index) const;
+    void open_sub_options() { level_ = 2; sub_option_ = 0; }  // 0x8261DA58
+    void close_sub_options() { level_ = 1; }
+    void move_sub_option(int delta);                           // StartHub ReceiveInput level 2: up/down wrap
+
     CrossbarProgression progression;
     CrossbarFacts facts;
 
@@ -96,7 +119,7 @@ private:
     const CrossbarTables* tables_;
     const AptLocalization* localization_;
     const CrossbarMode* mode_;
-    int menu_ = 0;
+    int menu_ = 0, level_ = 1, sub_option_ = 0;
     std::vector<int> option_;
 };
 
@@ -145,9 +168,15 @@ public:
     AptPlayer* player() const { return screen_.get(); }
     bool ready() const; // InitialiseMenu done and not closing: input is accepted
     const CrossbarItem* selected_item() const { return model_.current_item(); }
+    CrossbarMenuModel& model() { return model_; }
+    bool selected_item_enabled() const { return model_.item_enabled(model_.current_option_index(),model_.current_menu_index()); }
     // Native crossbar input: menu (left/right) and option (up/down) changes.
     void navigate_menu(int delta);
     void navigate_option(int delta);
+    // Sub-option list (core_menu InitializeSubOption / mSubColumn): open on A, move, close on B.
+    void open_sub_options();
+    void navigate_sub_option(int delta);
+    void close_sub_options();
 
     void update(double seconds);
     void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const;

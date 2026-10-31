@@ -234,11 +234,14 @@ void SkaterAnimation::request_checkpoint_stance(std::uint32_t foot) {
     motion.animation.requested_stance = static_cast<std::uint32_t>(foot == 0 ? natural != 1 : natural == 1);
 }
 
-void SkaterAnimation::set_customisation(std::uint32_t natural, std::uint32_t style) {
+void SkaterAnimation::set_natural_stance(std::uint32_t natural) {
     if (natural <= 1 && state.publication.natural_stance != static_cast<std::int32_t>(natural)) {
         state.publication.natural_stance = static_cast<std::int32_t>(natural);
         state.flags ^= 0xC000'0000u;
     }
+}
+void SkaterAnimation::set_customisation(std::uint32_t natural, std::uint32_t style) {
+    set_natural_stance(natural);
     // GetCACSettings 82590D20..D84: 0 = null, 1 = Loose, 2 = Gonzo, 3 = Aggressive.
     const std::string_view name = style == 1 ? "Loose" : style == 2 ? "Gonzo" : style == 3 ? "Aggressive" : "";
     motion.playback_context.pro_skater = encode_name(name);

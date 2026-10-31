@@ -29,6 +29,7 @@ enum class FilterKind : std::uint32_t { none, surface, group, mesh };
 // Visual map debug views. `lit` is a BASIC approximation (albedo x lightmap x exposure).
 enum class MapView : std::uint32_t { lit, albedo, lightmap, material, decal };
 inline constexpr std::uint32_t no_pick = 0xffffffffu;
+inline constexpr std::size_t max_actor_looks = 128; // FrameParams::actor_looks (map.frag ShadowFrame actor_look)
 
 // Full-screen FE blur applied to the 3D scene before the UI (retail render manager
 // blur: radius in i_BlurRadius units, tint multiplied in by each of the two passes).
@@ -84,6 +85,15 @@ struct FrameParams {
     std::array<std::array<float,4>,7> water_pca{};
     std::array<float,4> water_time{};
     std::array<float,4> view_light{}; // original g_ViewDotLight input
+    // Living world look slots (visual_material_flags::actor_slot_shift; slot s = actor_looks[s - 1], at most
+    // max_actor_looks): i_colorize_red rgb + 0, i_colorize_blue rgb + 0, opacity (i_params.x) + 3 reserved.
+    // Slots past the span draw unchanged (red / blue identity, opaque).
+    std::span<const std::array<float, 12>> actor_looks;
+    // Create-A-Skater live stamp placement (i_customGraphic, research/CREATE_A_SKATER.md "Stamps"): per zone slot (0 shirt,
+    // 1 upper, 2 lower, 3 board, 4 hat) the 2 x 3 map from the part's second UV to the stamp, rows (a, b, c) and (d, e, f).
+    // A zone with live = false draws with the placement its bank was built with.
+    struct CasGraphic { std::array<float, 6> map{}; bool live = false; };
+    std::array<CasGraphic, 5> cas_graphics{};
     // postfx_deck_AO, the retail board shadow, applied to world (non-character) pixels.
     DeckOcclusionParams deck_occlusion;
     MapView map_view = MapView::lit;

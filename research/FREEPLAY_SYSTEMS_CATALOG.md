@@ -1,3 +1,7 @@
+> 2026-10-29 follow-up: original freeskate camera eye/target and native linear projection conversion recovered; original board T/B restored (fixes dark underside without changing shadows); native APT ascent textHeight fixes shared footer label/icon alignment. See [CAS guide](CREATE_A_CHARACTER_POSES_AND_FINGER_ANIMATION.md) and [menu button layout](MENU_BUTTON_LAYOUT.md). Upstream riding-camera update merged locally as2392c21; no upload. Full Release build and104/104 registered tests pass.
+
+> 2026-10-29 current implementation: see [Create-a-Character poses and finger animation](CREATE_A_CHARACTER_POSES_AND_FINGER_ANIMATION.md) and the top of HANDOFF.md. Correct cac_edit bank, authored board track/standing placement, original room decal UVs, CAS lighting/shared exposure and calibrated camera are now implemented; full Release build and104/104 tests pass. Older viewer-bank/fixed-pose/fingerless-default descriptions below are historical. Native camera/adaptive exposure and all pro materials remain gaps.
+
 # Free Play systems: how each piece works (catalogue)
 
 Standing user instruction (2026-10-28): everything we work on must be parsed and catalogued, with how it works, in the handoff
@@ -63,17 +67,33 @@ y = 200. Packed by `tools/cas/pack_createskater.py` into `private/cas/CreateSkat
 
 ## 6. Living world (population)
 
+Full data description, formats, offsets, evidence and regeneration commands: `research/LIVING_WORLD.md` section "Data". Summary (University; every item
+RECOVERED from game data / TU3 unless marked):
+
 * Content: `content/livingworld.big` (196 pedestrian model files, 217 textures, recipes `recipe/livingworld/*.recipe|xml`, vehicle
   recipes `recipe/vehicle/*`, 112 vehicle rx2). Behaviour: `big/miscload.big` `data/state/livingworldentities/{pedestrian,vehicle,marquee}`
   (AI graphs, motion graphs, plugins), `data/livingworld/PluginDescriptor/*.xml`, anim banks `Pedestrian*.abin`, `VehiclesDB.abin`.
-* Placement: district `cSim_*.xsf` region layers `livingworld_npc_census`, `livingworld_vehicle_census`,
-  `livingworld_security_guard_areas`, `livingworld_dmo_safety` (RW4 arenas, ATOC processor 0xAB329A6A; record types 0x00EB000F
-  layer / 0x00EB0010 quadtree / 0x00EB0011 key table). Extractor: `tools/livingworld/extract_regions.py`. Layer leaf keys are vault
-  keys: a census key resolves (db.big skatercollections) to `tLWCensusEntry` {group, key, count word}, a `tLWGroupEntry` and a
-  `RefSpec` array of `livingworld_entity` keys (class 60D703C77CAB1631). Entity key names are `<kind>_<gender>NN`
-  (`skater_male01`, `tourist_female01`, `jock01`, `bum03`, `male_ambassador_big`, `female_granny_1`) hashed with the vault hash64.
-* NOT DONE: entity records (not in the shipped db.big), pedestrian conversion, the pedestrian motion-graph runtime, spawner,
-  vehicles.
+* Placement: district `cSim_*.xsf` WorldPainter region layers (RW4 arenas, ATOC processor 0xAB329A6A; record types 0x00EB000F layer / 0x00EB0010
+  quadtree / 0x00EB0011 key table), world x/z metres in the map's own space. University: npc census `campus` (178k m2, 1345 merged rectangles) and `observatory`
+  (12k m2), vehicle census `univ` (968k m2), guard areas present but empty, dmo_safety absent. Tools: `tools/livingworld/extract_regions.py` (raw quadtrees),
+  `extract_living_world.py` (merged rectangles + resolved census -> `private/livingworld/University.json`).
+* Census chain (db.big skatercollections, all names resolved with the vault's own `skatercollections_summaryreport.txt`): layer key = hash64 of a
+  `livingworld_census` collection -> `tLWCensusEntry` {group, count} (campus 15, observatory 6, univ 10; cap = int(count * CensusMan scalar)) ->
+  `livingworld_categorygroups` (category + probability) -> `livingworld_entitycategories` -> `livingworld_entities` (23 / 13 / 13 members; the entity records ARE in
+  the shipped db.big) -> `livingworld_models` -> recipe name in `livingworld.big` (all but `skater_male03` / `skater_female03` exist). `skater_*` entities are
+  pedestrians dressed as skaters.
+* Cars: the RAIN road network, arena record 0x00EB0013 (SuperRoad / Road / Hermite Segment / Intersection / Passage; 12 cells, 26 roads, 4 intersections, 2.3 km in
+  University; `rain_data.py` -> `University.rain.json`). Pedestrians: no separate walk network; `PedRainNode`s are built from RAIN roads and intersections, plus the
+  `Wander` / `UseCrossWalk` graphs; stored waypoints (0x00EB001A, 37 groups: trash cans and vending machines) via `waypoint_data.py` -> `University.waypoints.json`.
+* A.I. skaters: not census entities. `ai_character_groups/ambient_skaters` = `ambient_skater_01..09` -> marquee recipes `ai_skater_01..09`; they spawn (max 5 at a time) at
+  the first node of recorded paths (0x00EB0014, 508 unique paths / 47k nodes in University, 60 frames/s; `aipath_data.py` -> `University.aipaths.json`) selected by
+  `AISkaterManager::CalculateAmbientPathScore` and steered by `AI::PathController`.
+* NOT DONE: the pedestrian motion-graph runtime, spawner, vehicle runtime (road following), A.I. skater path follower; open data questions are listed at the end of the
+  Data section of `research/LIVING_WORLD.md` (census scalar writer, `tLWCensusCircle` fields, traffic-light placement).
+
+## Hand research correction (2026-10-29)
+
+Read [FINGERS_AND_HAND_POSES.md](FINGERS_AND_HAND_POSES.md) before using the historical hand notes below. Gameplay selectors have now been found inside ABIN clips; modern CAS uses direct finger tracks. The reference packed RAW quaternion decoder is wrong for hand POSES and old hand-library bakes must be regenerated. Modern uncompressed CAS finger tracks are unaffected by that specific defect. Legacy sk83_marquee_viewer part routing is unresolved, so its existing single-pose bakes are not authoritative. There are 34 finger joints, with names/order checked against the existing game-name dictionary. Board attachment remains a separate unresolved transform. The report provides native addresses, formats, measured bind errors, an implementation plan and local evidence paths.
 
 ## 7. Hands and fingers (how they work)
 
@@ -100,6 +120,8 @@ y = 200. Packed by `tools/cas/pack_createskater.py` into `private/cas/CreateSkat
 | tools/cas/pack_createskater.py | character-creator set -> private/cas/CreateSkater.skate |
 | tools/cas/bake_cas_pose.py, bake_hand_poses.py | CAS_STAND pose / hand pose library |
 | tools/livingworld/extract_regions.py | district population layers |
+| tools/livingworld/convert_peds.py / convert_vehicles.py / convert_aiskaters.py | pedestrian / vehicle / A.I. skater bundles -> private/livingworld/{peds,vehicles,aiskaters} (shared code lw_common.py) |
+| tools/livingworld/validate_bundles.py / contact_sheet.py | S3SKTR bundle reader mirroring skater_model.cpp / orthographic contact sheets |
 | SKATE3_SCENE_CAM / SKATE3_SCENE_BOARD / SKATE3_CAS_POSE / SKATE3_SCENE_INPUT | picker-scene tuning and test hooks (main.cpp) |
 
 ### 7c. Waiting loops (VERIFIED playing)

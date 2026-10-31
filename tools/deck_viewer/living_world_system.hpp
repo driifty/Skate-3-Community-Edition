@@ -1,0 +1,1420 @@
+#pragma once
+// ==== living world ==== The population around the player (research/LIVING_WORLD.md "Runtime"): TU3's
+// LivingWorld::CensusMan rules over the district census and RAIN roads, with fixed pools of viewer extra actors (the
+// viewer merges every extra actor at load: one slot per census recipe, the ambient AI skater slots and their boards).
+//
+// RECOVERED (research/LIVING_WORLD.md R1..R7): the census centre (the player shifted ahead along the velocity), the
+// spawn / cull rings of livingworld_census_ranges blended by speed (826B7D60), one entity type evaluated per frame in
+// rotation (EvaluateCensus 826B71F0) with at most 2 random tries and 1 spawn (826B9940 / 826B9B90), the initial fill
+// (6000 tries / 600 spawns at 8..80 m), the cap int(region count x slider scale) under the random point (826B8A28),
+// the weighted category then uniform entity pick, the pool caps (40 pedestrians, 24 vehicles), the pedestrian 8 m
+// neighbour query, the Free Skate slider scale (826B7010: slider / 10 clamped 0..1, below 0.09 -> 0); pedestrians
+// stepping or jumping out of the skater's way (SkaterAvoidanceNavModifier 82E2E538..82E2ED24: the closest point on the
+// skater's velocity ray, jump vs step, the escape direction sectors, the livingworld_entity_animation clip lists) and
+// knocked down by it (PedestrianColliding 8269DA00: fall, on the ground for a recovery time, get up); vehicles kinematic
+// on RAIN at the road speed limit with TU3's acceleration (82C3FA08: ramp 0.2 per frame to a per-car 2..5 m/s^2, brake
+// -v^2 / (2 (d - m)) inside v + m, stop inside m = 0.5 x length) for the vehicle ahead and the skater in the vision quad
+// (82C40B70), one-way roads (origin pin -> destination pin, lane centre 82E139C8), random passage choice, culled at a dead
+// end or beyond 110 m; ambient AI skaters at most 3, spawned once
+// a second on a 60..90 m ring, unspawned beyond 120 m, on recorded lines, pushing below 0.97 x the recorded speed 30
+// frames ahead (8246FA30), flips redrawn at random (ambient RandomSwap), joining a line within 4 m at a line's end
+// (AdvanceAndBranch 8246D3C0 -> FindNewPath 8246C7F8); the clothing / paint colours drawn per spawn from the model's
+// colour lists (82E34EB8 / 82C3CB30) and the opacity fade by camera distance (cLivingWorldPresEntity::Update 827C1188).
+// HOST (not recovered yet): pedestrian targets (TU3 walks toward sidewalk / crosswalk / waypoint targets with a NavRig;
+// here: wander walk / idle / turn and turn back at ledges), the skater-avoid attribute values (prediction time, radii,
+// big-avoid speed, forward angle: their attribute hashes are not mapped), the contact radius and time down, the ground
+// probe (TU3 batched line tests), the AI path cost (here: a random free line on the ring; at a line's end the nearest
+// free line heading the same way, eased over 0.5 s) and its intent-driven physics
+// (here: time playback of the line, with clips chosen from the line's events instead of the skater action graph), the
+// lane change / parking decisions, the vision quad width, traffic lights (TU3: 4 global, 17 s cycle) and vehicle ground
+// fit (TU3: 3 rays; here: the road curve's height).
+#include "living_world.hpp"
+#include "living_world_nav.hpp"
+
+#include <cstdint>
+#include <cstdlib>
+#include <functional>
+#include <iostream>
+#include <limits>
+#include <random>
+#include <sstream>
+#include <type_traits>
+
+namespace skate3::viewer::living_world {
+
+inline std::string environment_text(const char* name) {
+#ifdef _MSC_VER
+    char* value = nullptr;
+    std::size_t size = 0;
+    if (_dupenv_s(&value, &size, name) != 0 || !value) return {};
+    std::string out(value);
+    std::free(value);
+    return out;
+#else
+    const char* value = std::getenv(name);
+    return value ? value : "";
+#endif
+}
+// Capture diagnostics (HOST test placement and framing, not game behaviour), from SKATE3_LW_DIAG="key=value;...":
+//   follow=ai|ped|car   the camera follows the AI skater doing a trick (else the first), the test pedestrian (else the
+//                       first), the car braking for the skater (else the first);
+//   ped_ahead=D, ped_side=S, ped_face=DEG
+//                       one census pedestrian stands D m ahead of the moving skater, S m to its left (negative: right),
+//                       facing DEG from the skater's travel; placed again once the skater has passed it;
+//   stand_in=V, stand_in_heading=DEG
+//                       the pedestrians react to a stand-in skater instead of the player: a point leaving the player's
+//                       position at V m/s along world heading DEG (0 = +Z), back to the start once past the test
+//                       pedestrian (a hidden run cannot steer the graph skater into one);
+//   freeze=ai_air|ai_flip|ai_push|ai_grab|ped_avoid|ped_fall|ped_down|ped_getup|car_stop
+//                       the population stops at the first such moment (for a still capture);
+//   drive=1             with stand_in: the whole population (census centre, AI rings, vehicle vision) follows the stand-in
+//                       instead of the player, as if the player skated that line; follow=drive puts the camera behind it;
+//   events=1            prints LIVING_WORLD_EVENT lines whenever an actor appears above 25% opacity or vanishes from above
+//                       it (a visible pop), with its camera distance and the reason (cull / unspawn / dead end / fade);
+//   no_give_way=1       pedestrians neither give way to each other nor get separated (an A/B comparison);
+//   no_avoid=1          pedestrians do not step or jump out of the skater's way (a skater collision test);
+//   ped_toward=D        while the skater is stopped, a pedestrian walks at it from D m away (every 15 s, a new heading),
+//                       to check that walkers go round a stopped skater; prints the closest approach.
+struct Diagnostics {
+    std::string follow, freeze;
+    float ahead = 0.f, side = 0.f, face = 0.f, stand_in = 0.f, stand_in_heading = 0.f, toward = 0.f;
+    bool drive = false, events = false, no_give_way = false, no_avoid = false;
+    static Diagnostics from_environment() {
+        Diagnostics d;
+        std::istringstream in(environment_text("SKATE3_LW_DIAG"));
+        for (std::string item; std::getline(in, item, ';');) {
+            const auto eq = item.find('=');
+            if (eq == std::string::npos) continue;
+            const auto key = item.substr(0, eq), value = item.substr(eq + 1);
+            if (key == "follow") d.follow = value;
+            else if (key == "freeze") d.freeze = value;
+            else if (key == "ped_ahead") d.ahead = std::stof(value);
+            else if (key == "ped_side") d.side = std::stof(value);
+            else if (key == "ped_face") d.face = std::stof(value);
+            else if (key == "stand_in") d.stand_in = std::stof(value);
+            else if (key == "stand_in_heading") d.stand_in_heading = std::stof(value);
+            else if (key == "drive") d.drive = value == "1";
+            else if (key == "events") d.events = value == "1";
+            else if (key == "no_give_way") d.no_give_way = value == "1";
+            else if (key == "no_avoid") d.no_avoid = value == "1";
+            else if (key == "ped_toward") d.toward = std::stof(value);
+        }
+        return d;
+    }
+};
+
+struct Policy {
+    // RECOVERED (livingworld_census_ranges, CensusMan): the pedestrian circles low (50, 60, 70, shift 0, 45 km/h) and high
+    // (50, 80, 90, shift 20, 80 km/h), lerped by clamp((km/h - 45) / (80 - 45)) (826B7D60); the vehicle circles are equal
+    // (80, 100, 110, shift 0), so vehicles use the skater's own position as their centre.
+    float ped_spawn_min = 50.f, ped_spawn_max_slow = 60.f, ped_spawn_max_fast = 80.f;
+    float ped_cull_slow = 70.f, ped_cull_fast = 90.f, centre_ahead_fast = 20.f, slow_kmh = 45.f, fast_kmh = 80.f;
+    float vehicle_spawn_min = 80.f, vehicle_spawn_max = 100.f, vehicle_cull = 110.f;
+    float initial_min = 8.f, initial_max = 80.f;
+    int initial_tries = 6000, initial_spawns = 600;
+    std::size_t pedestrian_cap = 40, vehicle_cap = 24, ambient_ai = 3;
+    float neighbour = 8.f;
+    float ai_spawn_min = 60.f, ai_spawn_max = 90.f, ai_unspawn = 120.f, ai_spawn_period = 1.f, ai_spawn_clear = 5.f;
+    // RECOVERED (SkaterAvoidanceNavModifier::RecommendTarget 82E2E538): the skater counts within 10 m at 1 m/s or more.
+    float avoid_consider = 10.f, avoid_min_speed = 1.f;
+    // RECOVERED (Vehicle::UpdateAcceleration 82C3FA08, UpdateFrontVehicleParams 82C41120, livingworld_vehicle_characteristics
+    // default): acceleration ramps 0.2 per frame up to a per-car default uniform in 2..5 m/s^2; stop margin 0.5 x length.
+    float accel_min = 2.f, accel_max = 5.f, accel_ramp = 0.2f, gap_margin = 0.5f;
+    // RECOVERED (PathController::Update 8246FA30, ai_skater default): push below 0.97 x the recorded speed 30 frames ahead
+    // when the heading error is under 40 degrees.
+    float push_ratio = 0.97f, push_heading_deg = 40.f;
+    unsigned push_lookahead = 30;
+    // RECOVERED (PathController::AdvanceAndBranch 8246D3C0 -> FindNewPath 8246C7F8, ai_skater default ...0DA11691): at
+    // the line's last node the skater joins a line with a node within 4 m.
+    float ai_join_radius = 4.f;
+    // HOST stand-ins:
+    float walk_min = 4.f, walk_max = 12.f, idle_min = 2.f, idle_max = 6.f, ledge_drop = 0.8f;
+    float avoid_prediction = 2.f, avoid_outer = 2.f, avoid_inner = 1.f, avoid_big_speed = 8.f, avoid_forward_deg = 45.f;
+    float contact_radius = 0.6f, recovery_time = 2.f;
+    float vision_half_width = 1.3f, vision_min_distance = 2.f;
+    float push_high_speed = 6.f, high_air = 0.6f, ai_blend = 0.15f;
+    // RECOVERED (NoRoadWanderTargetIterator::IncrementTarget 82E30F58, its pick sub_82E311A8, research/LIVING_WORLD.md
+    // "Pedestrian navmesh"): a target 40 m ahead in a 90 deg fan of 5 steps, else 10 m in a 270 deg fan of 9 steps, else a
+    // 3 m step ahead; accepted when it snaps to the mesh within 0.65 m, the mesh raycast to it is clear and its polygon class
+    // is at most 1; re-targeted within 2 m of it (arrival radius) or after a path failure.
+    float nav_far = 40.f, nav_far_fan = 90.f, nav_near = 10.f, nav_near_fan = 270.f, nav_step = 3.f, nav_arrive = 2.f, nav_snap = 0.65f;
+    unsigned nav_far_steps = 5, nav_near_steps = 9;
+    float nav_class_max = 1.001f;
+    // HOST: the turn rate toward the next path corner, the corner radius and the chance to stand a while on arrival (the
+    // NavRig's steering and TU3's wander idles are not ported).
+    float nav_turn_deg = 150.f, nav_corner = 0.6f, nav_idle_chance = 0.25f;
+    // RECOVERED (Pedestrian::EvaluateNavModifiers 82E37518, GeneralNavModifier 82E2D3F8..82E2DFB8): pedestrians within 4 m;
+    // ResolveRulesOfTheRoad 82E2D7B8 ignores one slower than 0.5 m/s or behind, gives way (stops) on crossing predicted paths,
+    // turns an oncoming one (head-on within 3 deg, or paths missing by less than 1 m) aside: HandleBurdened_Oncoming 82E2DFB8
+    // re-targets 3 m along the heading turned 51 deg. INFERRED: which of two crossing walkers yields (here the one with the
+    // other on its right) and the turn side (right). HOST: the prediction time (mPredictTime not traced), the 0.5 m stand,
+    // the 1.5 s cool-down, the walk speed estimate, and the separation of touching pedestrians (TU3: physics contacts).
+    float give_way_range = 4.f, give_way_min_speed = 0.5f, give_way_predict = 2.f, oncoming_miss = 1.f, oncoming_deg = 3.f;
+    float oncoming_turn_deg = 51.f, oncoming_step = 3.f, give_way_stand = 0.5f, give_way_cooldown = 1.5f, walk_speed = 1.4f, separation = 0.5f;
+    float follow_gap = 1.2f; // HOST: a walker this close behind another going the same way stands (TU3: following chains)
+    // PickBestPath's cost is not recovered: the nearest node of a free line heading the same way with this much left,
+    // not ending where the current one ends (duplicate recordings); the pose eases over the blend (TU3 steers onto it).
+    float ai_join_remaining = 2.f, ai_join_blend = 0.5f;
+};
+// Free Play sliders (0..10, on / off); RECOVERED defaults 1.0, 1.0, on (sub_824FAB90, research/LIVING_WORLD.md R3.7).
+struct Settings { int traffic = 10, pedestrians = 10; bool ai_skaters = true; };
+// Height of the first surface below (x, y, z), searching `depth` metres down; nullopt when there is none.
+using GroundProbe = std::function<std::optional<float>(float x, float y, float z, float depth)>;
+// Distance to the first collision surface from `from` along the unit `direction` within `length`; nullopt when clear.
+using RayProbe = std::function<std::optional<float>(const std::array<float, 3>& from, const std::array<float, 3>& direction, float length)>;
+
+inline std::string archetype_of(std::string_view recipe) {
+    const auto name = lower(recipe);
+    if (name.find("bum") != std::string::npos) return "BUM";
+    if (name.starts_with("female")) return "FEM";
+    return "NPC";
+}
+inline Mat4 yaw_matrix(float heading, float x, float y, float z) {
+    const float c = std::cos(heading), s = std::sin(heading);
+    return {c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, x, y, z, 1};
+}
+// The Free Skate slider as the CensusMan scale (826B7010): slider / 10 clamped to 0..1; values below 0.09 are 0.
+inline float slider_scale(int slider) {
+    const float v = std::clamp(static_cast<float>(slider) / 10.f, 0.f, 1.f);
+    return v < 0.09f ? 0.f : v;
+}
+
+class System {
+public:
+    System(Policy policy, const Census* census, const Roads* roads, const std::filesystem::path& pedestrian_dir,
+           const std::filesystem::path& vehicle_dir, const std::vector<std::filesystem::path>& ai_skaters, const std::filesystem::path& board,
+           const std::vector<std::filesystem::path>& called = {})
+        : policy_(policy), census_(census), roads_(roads) {
+        if (census_) {
+            for (const auto& recipe : census_->recipes(false)) {
+                const auto model = pedestrian_dir / (recipe + ".s3skater");
+                if (std::filesystem::exists(model) && peds_.size() < policy.pedestrian_cap) { peds_.push_back({recipe, model}); peds_.back().look.model = census_->look(recipe); }
+            }
+            if (roads_)
+                for (const auto& recipe : census_->recipes(true)) {
+                    const auto model = vehicle_dir / (recipe + ".s3skater");
+                    if (std::filesystem::exists(model) && cars_.size() < policy.vehicle_cap) { cars_.push_back({recipe, model}); cars_.back().look.model = census_->look(recipe); }
+                }
+        }
+        if (std::filesystem::exists(board))
+            for (std::size_t k = 0; k < policy.ambient_ai && k < ai_skaters.size(); ++k) ais_.push_back({ai_skaters[k], board});
+        // Call Skater: up to 3 reserved recipes (the living-world SkateWith slots, TU3 LivingMan+8). The ambient spawn pass
+        // (AISkaterManager::UpdateAmbientSkatersSpawning 8245C548) accepts a slot recipe even with the Free Play AI option off.
+        if (std::filesystem::exists(board))
+            for (std::size_t k = 0; k < called.size() && k < 3; ++k) { AiSlot slot{called[k], board}; slot.reserved = true; ais_.push_back(std::move(slot)); }
+    }
+    // Extra actor bundles in instance order (append to ViewerOptions::extra_actor_models; remember the first index).
+    std::vector<std::filesystem::path> models() const {
+        std::vector<std::filesystem::path> out;
+        for (const auto& p : peds_) out.push_back(p.model);
+        for (const auto& c : cars_) out.push_back(c.model);
+        for (const auto& a : ais_) { out.push_back(a.model); out.push_back(a.board); }
+        return out;
+    }
+    template <class Viewer>
+    void bind(Viewer& viewer, std::size_t first, const ClipBank* pedestrian_bank, const ClipBank* skater_bank, const AiPaths* lines) {
+        ped_bank_ = pedestrian_bank;
+        skater_bank_ = skater_bank;
+        lines_ = lines;
+        if (ped_bank_) {
+            std::size_t k = 0;
+            for (const char* name : {"Hips", "Neck", "RightArm", "RightForeArm", "LeftArm", "LeftForeArm"}) collision_bones_[k++] = bone_index(*ped_bank_, name);
+        }
+        std::size_t i = first;
+        for (auto& p : peds_) {
+            p.actor.instance = i++;
+            if (ped_bank_)
+                p.actor.binding = Binding::make(*ped_bank_, viewer.extra_actor_joint_names(p.actor.instance), viewer.extra_actor_joint_parents(p.actor.instance),
+                                                viewer.extra_actor_inverse_bind(p.actor.instance), "PEDESTRIAN_RIG_TPOSE", "Hips");
+            p.archetype = archetype_of(p.recipe);
+        }
+        for (auto& c : cars_) {
+            c.vehicle.instance = i++;
+            c.vehicle.bind(viewer.extra_actor_joint_names(c.vehicle.instance), viewer.extra_actor_inverse_bind(c.vehicle.instance));
+        }
+        for (auto& a : ais_) {
+            a.actor.instance = i++;
+            const auto board = i++;
+            if (skater_bank_) {
+                a.actor.binding = Binding::make(*skater_bank_, viewer.extra_actor_joint_names(a.actor.instance), viewer.extra_actor_joint_parents(a.actor.instance),
+                                                viewer.extra_actor_inverse_bind(a.actor.instance), "RIG_TPOSE", "Hips");
+                a.actor.attachment = Pedestrian::Attachment{board, viewer.extra_actor_joint_names(board).size(), bone_index(*skater_bank_, "SKATEBOARD_ROOT")};
+            }
+        }
+        if (skater_bank_) { // the pops the bank has (each needs its LOW / HIGH ground and air halves)
+            const auto has_pop = [&](const std::string& base) {
+                for (const char* part : {"_LOW_G", "_LOW_A", "_HIGH_G", "_HIGH_A"}) if (!skater_bank_->has_clip(base + part)) return false;
+                return true;
+            };
+            for (const char* base : {"KICKFLIP_IN", "HEELFLIP_IN", "POPSHUVIT", "FSPOPSHUVIT_D", "VARIALKICKFLIP", "VARIALHEELFLIP_D",
+                                     "INWARDHEELFLIP", "HARDFLIP", "360POPSHUVIT", "FS360POPSHUVIT", "360FLIP_D", "360INWARDHEELFLIP"}) {
+                if (has_pop(base)) flips_.emplace_back(base);
+                if (has_pop(std::string("N_") + base)) nollie_flips_.push_back(std::string("N_") + base);
+            }
+            if (has_pop("OLLIE")) ollie_ = "OLLIE";
+            for (const char* base : {"NOLLIE", "N_OLLIE"}) if (nollie_.empty() && has_pop(base)) nollie_ = base;
+        }
+    }
+
+    void update(float dt, const std::array<float, 3>& real_player, const std::array<float, 3>& real_velocity, const Settings& settings, const GroundProbe& ground) {
+        if (dt <= 0.f || frozen_) return;
+        auto player = real_player;
+        auto velocity = real_velocity;
+        auto skater = player;
+        auto skater_velocity = velocity;
+        if (diag_.stand_in > 0.f) stand_in(dt, real_player, skater, skater_velocity);
+        if (diag_.drive && diag_.stand_in > 0.f) { player = skater; velocity = skater_velocity; drive_ = skater; drive_velocity_ = skater_velocity; }
+        // The census centre: the player shifted ahead along the velocity, rings blended by speed (826B7D60).
+        const float speed = std::sqrt(velocity[0] * velocity[0] + velocity[2] * velocity[2]);
+        const float fast = std::clamp((speed * 3.6f - policy_.slow_kmh) / (policy_.fast_kmh - policy_.slow_kmh), 0.f, 1.f);
+        vehicle_centre_ = player;
+        speed_kmh_ = speed * 3.6f; // the opacity distance's speed (INFERRED: the local skater's; every University model's two records have speed 0)
+        // The spawn fade: +1/30 per presentation update (INFERRED 30 Hz: one second).
+        for (auto& p : peds_) p.look.spawn_fade = std::min(1.f, p.look.spawn_fade + dt);
+        for (auto& c : cars_) c.look.spawn_fade = std::min(1.f, c.look.spawn_fade + dt);
+        centre_ = player;
+        if (speed > 0.f) { centre_[0] += velocity[0] / speed * policy_.centre_ahead_fast * fast; centre_[2] += velocity[2] / speed * policy_.centre_ahead_fast * fast; }
+        const float ped_max = policy_.ped_spawn_max_slow + (policy_.ped_spawn_max_fast - policy_.ped_spawn_max_slow) * fast;
+        const float ped_cull = policy_.ped_cull_slow + (policy_.ped_cull_fast - policy_.ped_cull_slow) * fast;
+        const float ped_scale = slider_scale(settings.pedestrians), car_scale = slider_scale(settings.traffic);
+        if (!filled_) { // the initial fill
+            filled_ = true;
+            int spawned = 0;
+            for (int t = 0; t < policy_.initial_tries && spawned < policy_.initial_spawns; ++t) {
+                if (try_pedestrian(policy_.initial_min, policy_.initial_max, ped_scale, ground)) ++spawned;
+                if (try_vehicle(policy_.initial_min, policy_.initial_max, car_scale)) ++spawned;
+            }
+        }
+        // One entity type per frame in rotation over four (pedestrians, vehicles, two not ported), 2 tries, 1 spawn.
+        const auto turn = frame_++ % 4;
+        for (auto& p : peds_) if (p.active && (distance_xz(p.actor.world) > ped_cull || ped_scale == 0.f)) { p.active = false; p.gone = "census cull"; }
+        for (auto& c : cars_) if (c.active && (distance_xz(c.vehicle.world, vehicle_centre_) > policy_.vehicle_cull || car_scale == 0.f)) { c.active = false; c.gone = "census cull"; }
+        if (turn == 0) for (int t = 0; t < 2; ++t) if (try_pedestrian(policy_.ped_spawn_min, ped_max, ped_scale, ground)) break;
+        if (turn == 1) for (int t = 0; t < 2; ++t) if (try_vehicle(policy_.vehicle_spawn_min, policy_.vehicle_spawn_max, car_scale)) break;
+        if (diag_.ahead > 0.f) place_test_pedestrian(skater, skater_velocity, ground);
+        if (diag_.toward > 0.f) send_test_pedestrian(skater, skater_velocity);
+        for (auto& p : peds_) if (p.active) update_pedestrian(p, dt, ground, skater, skater_velocity);
+        if (nav_ && !diag_.no_give_way) separate();
+        for (auto& c : cars_) {
+            if (!c.active) continue;
+            const std::array<float, 3> before{c.vehicle.world[12], c.vehicle.world[13], c.vehicle.world[14]};
+            const auto road_before = c.road;
+            update_vehicle(c, dt, player);
+            const float jump = std::hypot(c.vehicle.world[12] - before[0], c.vehicle.world[13] - before[1], c.vehicle.world[14] - before[2]);
+            if (diag_.events && c.active && jump > 3.f) // diagnostics: a vehicle moving more than 3 m in one update
+                std::cout << "LIVING_WORLD_EVENT frame " << frame_ << " vehicle " << c.recipe << " jumped " << jump << " m (road " << road_before << " -> " << c.road << ")\n";
+            if (diag_.events && c.road != road_before) ++road_changes_;
+        }
+        // The ambient AI passes measure from the camera (UpdateAmbientSkatersSpawning 8245C548 / unspawn 8245D520: the camera
+        // or stream focus); the last posed camera, else the player. The 5 m spawn rejection is from the human skater.
+        update_ai(dt, eye_ && !diag_.drive ? *eye_ : player, player, settings);
+        if (diag_.events && frame_ % 30 == 0) // diagnostics: an AI skater under or far above the collision ground
+            for (const auto& a : ais_) {
+                if (!a.active || a.airborne) continue;
+                const auto& w = a.actor.world;
+                const auto y = ground(w[12], w[13] + 2.f, w[14], 6.f);
+                if (!y || std::abs(w[13] - *y - 0.95f) > 0.5f) // line nodes ride about 0.95 m above the ground (median, University)
+                    std::cout << "LIVING_WORLD_EVENT frame " << frame_ << " ai_skater " << a.model.stem().string() << " off the ground: line y " << w[13]
+                              << " ground " << (y ? std::to_string(*y) : std::string("none within 4 m below")) << '\n';
+            }
+        if (diag_.events) { // diagnostics: pedestrian pairs overlapping (closer than 0.35 m) after this update
+            for (std::size_t i = 0; i < peds_.size(); ++i)
+                for (std::size_t j = i + 1; j < peds_.size(); ++j)
+                    if (peds_[i].active && peds_[j].active &&
+                        std::hypot(peds_[i].actor.world[12] - peds_[j].actor.world[12], peds_[i].actor.world[14] - peds_[j].actor.world[14]) < 0.35f &&
+                        std::abs(peds_[i].actor.world[13] - peds_[j].actor.world[13]) < 1.f) ++overlap_updates_;
+        }
+        if (diag_.events && frame_ % 600 == 0) std::cout << "LIVING_WORLD_EVENT frame " << frame_ << " pedestrian overlap pair-updates " << overlap_updates_ << ", vehicle road changes so far " << road_changes_
+                                                         << ", pedestrian steps off the navmesh " << nav_off_mesh_ << ", give-way stands " << give_ways_
+                                                         << ", turn-asides " << turn_asides_ << ", separations " << separations_ << " (walk/walk "
+                                                         << separations_by_state_[0] << ", walk/stand " << separations_by_state_[1] << ", stand/stand "
+                                                         << separations_by_state_[2] << ")\n";
+        if (diag_.events && frame_ % 30 == 0) // diagnostics: pedestrian tracks (x z mode) to plot over the navmesh
+            for (std::size_t k = 0; k < peds_.size(); ++k)
+                if (peds_[k].active) std::cout << "LIVING_WORLD_PED " << frame_ << ' ' << k << ' ' << peds_[k].actor.world[12] << ' ' << peds_[k].actor.world[14]
+                                               << ' ' << static_cast<int>(peds_[k].mode) << '\n';
+        if (!diag_.freeze.empty() && freeze_moment()) {
+            frozen_ = true;
+            std::cout << "LIVING_WORLD_DIAG frozen at " << diag_.freeze << " (player " << player[0] << ',' << player[1] << ',' << player[2] << ')';
+            if (const auto view = follow_view()) std::cout << " camera target " << (*view)[3] << ',' << (*view)[4] << ',' << (*view)[5];
+            std::cout << '\n';
+        }
+    }
+    template <class Viewer>
+    void pose(Viewer& viewer) const {
+        if (const auto view = follow_view()) {
+            auto camera = viewer.camera();
+            using V = std::remove_cvref_t<decltype(camera.position)>;
+            camera.position = V{(*view)[0], (*view)[1], (*view)[2]};
+            camera.look_at(V{(*view)[3], (*view)[4], (*view)[5]});
+            viewer.set_camera(camera);
+        }
+        // cLivingWorldPresEntity::Update 827C1188: opacity = min(the distance fade from the camera, the spawn fade), the
+        // shader's i_params.x. HOST: the distance runs to the root raised 1 m (TU3: GetBoundsCenter); an instance at
+        // opacity 0 is hidden outright (no draw, no shadow; TU3 switches it to a transparent technique).
+        const auto eye = viewer.camera().position;
+        eye_ = std::array<float, 3>{eye.x, eye.y, eye.z};
+        const auto opacity = [&](const Look& look, const Mat4& w) {
+            const float dx = w[12] - eye.x, dy = w[13] + 1.f - eye.y, dz = w[14] - eye.z;
+            const float fade = look.model ? look.model->opacity(std::sqrt(dx * dx + dy * dy + dz * dz), speed_kmh_) : 1.f;
+            return std::min(fade, look.spawn_fade);
+        };
+        // Diagnostics events=1: a visible pop is an actor drawn above 25% opacity right after not being drawn, or the reverse.
+        const auto forward = viewer.camera().forward();
+        const auto note = [&](const char* kind, const std::string& name, float& shown, float now, const Mat4& w, bool active, const std::string& gone) {
+            if (diag_.events && ((shown <= 0.f && now > 0.25f) || (shown > 0.25f && now <= 0.f))) {
+                const float dx = w[12] - eye.x, dy = w[13] + 1.f - eye.y, dz = w[14] - eye.z, d = std::sqrt(dx * dx + dy * dy + dz * dz);
+                const float angle = std::acos(std::clamp((dx * forward.x + dy * forward.y + dz * forward.z) / std::max(d, 1e-3f), -1.f, 1.f)) * 57.29578f;
+                std::cout << "LIVING_WORLD_EVENT frame " << frame_ << ' ' << (now > 0.f ? "appears " : "vanishes ") << kind << ' ' << name << " opacity "
+                          << (now > 0.f ? now : shown) << " camera distance " << d << " off-axis " << angle << " reason "
+                          << (now > 0.f ? "spawn" : active ? "fade" : gone) << '\n';
+            }
+            shown = now;
+        };
+        for (const auto& p : peds_) {
+            const float o = p.active ? opacity(p.look, p.actor.world) : 0.f;
+            note("pedestrian", p.recipe, p.shown, o, p.actor.world, p.active, p.gone);
+            viewer.set_extra_actor_poses(p.actor.instance, o > 0.f ? p.actor.palette(*ped_bank_) : std::vector<Mat4>{});
+            viewer.set_extra_actor_look(p.actor.instance, p.look.red, p.look.blue, o);
+        }
+        for (const auto& c : cars_) {
+            const float o = c.active ? opacity(c.look, c.vehicle.world) : 0.f;
+            note("vehicle", c.recipe, c.shown, o, c.vehicle.world, c.active, c.gone);
+            viewer.set_extra_actor_poses(c.vehicle.instance, o > 0.f ? c.vehicle.palette() : std::vector<Mat4>{});
+            viewer.set_extra_actor_look(c.vehicle.instance, c.look.red, c.look.blue, o);
+        }
+        for (const auto& a : ais_) {
+            auto [body, board] = a.active ? a.actor.palettes(*skater_bank_) : std::pair<std::vector<Mat4>, std::vector<Mat4>>{};
+            note("ai_skater", a.model.stem().string(), a.shown, a.active ? std::max(a.fade, 1e-3f) : 0.f, a.actor.world, a.active, a.gone);
+            viewer.set_extra_actor_poses(a.actor.instance, std::move(body));
+            if (a.actor.attachment) viewer.set_extra_actor_poses(a.actor.attachment->instance, std::move(board));
+            // The skater's fade-in (HOST: the body only; the board bundle, and so its look, is shared by every AI slot).
+            viewer.set_extra_actor_look(a.actor.instance, {1.f, 0.f, 0.f}, {0.f, 0.f, 1.f}, a.fade);
+        }
+    }
+    // ==== skater contact ==== The pedestrians' skater collision capsules (cLWPedestrianCollision::InitCollisionBodies
+    // 82E268C8: collision group 11, a 3-part assembly built at 82E26640 from the model's capsules {radius, length, mass},
+    // half-length = length / 2) near `centre`, for the physics solve (DeckLab external capsules). Placement
+    // (Pedestrian::FillSkaterCollisionPartTargetTransforms 82E35838): the main body on one skeleton matrix, aimed by a
+    // look-at; each arm at the midpoint of a matrix and the next one. INFERRED: those matrices read as Hips aimed at Neck
+    // and Arm -> ForeArm (the sim skeleton's order is not decoded). They follow the pose in every state, falls included.
+    struct Capsule {
+        std::array<float, 3> a{}, b{}, velocity{};
+        float radius = 0.f, mass = 0.f;
+        std::size_t ped = 0; // the pedestrian slot (touched())
+    };
+    std::vector<Capsule> skater_collision(const std::array<float, 3>& centre, float range) const {
+        std::vector<Capsule> out;
+        if (!ped_bank_) return out;
+        for (const int b : collision_bones_) if (b < 0) return out;
+        for (std::size_t s = 0; s < peds_.size(); ++s) {
+            const auto& p = peds_[s];
+            if (!p.active || !p.look.model || !p.actor.clip) continue;
+            const auto& main = p.look.model->collision_main;
+            const auto& arm = p.look.model->collision_arm;
+            if (!(main[0] > 0.f) || !(arm[0] > 0.f)) continue;
+            const float dx = p.actor.world[12] - centre[0], dy = p.actor.world[13] - centre[1], dz = p.actor.world[14] - centre[2];
+            if (dx * dx + dy * dy + dz * dz > range * range) continue;
+            const auto globals = ped_bank_->globals(p.actor.locals(*ped_bank_));
+            const Mat4 base = render::multiply(p.actor.world, p.actor.binding.alignment);
+            std::array<std::array<float, 3>, 6> at{};
+            for (std::size_t k = 0; k < 6; ++k) {
+                const auto w = render::multiply(base, globals.at(static_cast<std::size_t>(collision_bones_[k])));
+                at[k] = {w[12], w[13], w[14]};
+            }
+            const auto segment = [&](const std::array<float, 3>& centre_point, const std::array<float, 3>& toward, const std::array<float, 3>& fallback,
+                                     const std::array<float, 3>& params) {
+                std::array<float, 3> axis{toward[0] - centre_point[0], toward[1] - centre_point[1], toward[2] - centre_point[2]};
+                const float n = std::sqrt(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]);
+                axis = n > 1e-4f ? std::array<float, 3>{axis[0] / n, axis[1] / n, axis[2] / n} : fallback;
+                const float h = params[1] * 0.5f;
+                Capsule c;
+                for (std::size_t k = 0; k < 3; ++k) { c.a[k] = centre_point[k] - axis[k] * h; c.b[k] = centre_point[k] + axis[k] * h; }
+                c.radius = params[0];
+                c.mass = params[2];
+                c.velocity = p.velocity;
+                c.ped = s;
+                out.push_back(c);
+            };
+            segment(at[0], at[1], {0.f, 1.f, 0.f}, main);
+            for (std::size_t k : {2u, 4u}) {
+                const std::array<float, 3> mid{(at[k][0] + at[k + 1][0]) * 0.5f, (at[k][1] + at[k + 1][1]) * 0.5f, (at[k][2] + at[k + 1][2]) * 0.5f};
+                segment(mid, at[k + 1], {0.f, -1.f, 0.f}, arm);
+            }
+        }
+        return out;
+    }
+    // The board or the skater's body touched this pedestrian's capsules on the last physics ticks: Pedestrian::
+    // OnEntityCollision 82E38FB8 -> PedestrianColliding, here always the Full knockdown in the direction pushed. HOST: only
+    // a skater moving at the avoid speed or more knocks one down (DetermineOverallCollisionType 82E38400 not ported).
+    void touched(std::size_t ped, bool by_board, const std::array<float, 3>& player, const std::array<float, 3>& velocity) {
+        if (ped >= peds_.size()) return;
+        auto& p = peds_[ped];
+        if (!p.active || p.mode == Mode::fall || p.mode == Mode::down || p.mode == Mode::getup) return;
+        const float speed = std::sqrt(velocity[0] * velocity[0] + velocity[2] * velocity[2]);
+        if (diag_.events)
+            std::cout << "LIVING_WORLD_EVENT skater contact pedestrian " << ped << " by the " << (by_board ? "board" : "skater") << " at " << speed << " m/s mode "
+                      << static_cast<int>(p.mode) << '\n';
+        if (speed < policy_.avoid_min_speed) return;
+        ++contacts_;
+        knock_down(p, facing(p.actor.world), p.actor.world[12] - player[0], p.actor.world[14] - player[2]);
+    }
+    // With the capsules in the solve the knockdown comes from their contacts (touched()), not the HOST contact radius.
+    void set_physics_contacts(bool on) { physics_contacts_ = on; }
+    std::size_t contacts() const { return contacts_; }
+    // The collision ray the pedestrians test their way with (they collide with the world in TU3).
+    void set_ray_probe(RayProbe probe) { ray_ = std::move(probe); }
+    // The district navmesh the pedestrians walk (null: the HOST wander).
+    void set_navmesh(const NavMesh* nav) { nav_ = nav; }
+    std::size_t nav_paths() const { return nav_paths_; }
+    std::size_t nav_failures() const { return nav_failures_; }
+    std::size_t active_pedestrians() const { return count_active(peds_); }
+    std::size_t active_vehicles() const { return count_active(cars_); }
+    std::size_t active_ai_skaters() const { return count_active(ais_); }
+    // Reactions so far (trace): pedestrians that stepped / jumped aside, were knocked down; vehicles braking for the skater.
+    std::size_t avoids() const { return avoids_; }
+    std::size_t knockdowns() const { return knockdowns_; }
+    std::size_t skater_stops() const { return skater_stops_; }
+    std::size_t ai_pushes() const { return ai_pushes_; }
+    std::size_t ai_pops() const { return ai_pops_; }
+    std::size_t ai_joins() const { return ai_joins_; } // AI skaters that rode on onto another line (FindNewPath)
+    std::size_t ai_at_line_end() const { std::size_t n = 0; for (const auto& a : ais_) n += a.active && a.at_end ? 1 : 0; return n; }
+    // Capture framing: the first active vehicle's placement.
+    std::optional<Mat4> first_vehicle() const {
+        for (const auto& c : cars_) if (c.active) return c.vehicle.world;
+        return std::nullopt;
+    }
+    std::size_t pedestrian_slots() const { return peds_.size(); }
+    std::size_t vehicle_slots() const { return cars_.size(); }
+    std::size_t ai_skater_slots() const { return ais_.size(); }
+
+private:
+    enum class Mode { walk, idle, avoid, fall, down, getup };
+    // The model's presentation (Census::look) and the colours drawn at spawn (Pedestrian::InitModels 82E34EB8 /
+    // Vehicle::InitModels 82C3CB30: rand % Num_Colors1 / Num_Colors2); default the identity red / blue.
+    struct Look {
+        const ModelLook* model = nullptr;
+        std::array<float, 3> red{1.f, 0.f, 0.f}, blue{0.f, 0.f, 1.f};
+        float spawn_fade = 1.f; // cLivingWorldPresEntity +576 (0 at creation only for Model_Type != 0, +1/30 a frame)
+    };
+    struct PedSlot {
+        std::string recipe;
+        std::filesystem::path model;
+        std::string archetype;
+        Pedestrian actor;
+        Look look;
+        std::string gone;           // why it was last removed (diagnostics)
+        mutable float shown = 0.f;  // the opacity it was last drawn at (diagnostics)
+        // Navmesh walking: the current target, the path corners to it, the iterator's failure memory.
+        std::vector<NavMesh::Vec> path;
+        std::size_t corner = 0;
+        NavMesh::Vec target{};
+        bool last_failed = false, last_timeout = false;
+        int failures = 0;
+        bool resume = false;        // standing to give way: walk on along the same path afterwards
+        float give_way_cooldown = 0.f;
+        bool active = false;
+        Mode mode = Mode::walk;
+        float timer = 0.f;
+        std::string fall;            // knockdown direction clip part: F, B, L1
+        bool fall_mirrored = false;  // knocked to the right: the left clips mirrored
+        std::array<float, 3> velocity{}; // over the last update (the collision capsules' velocity)
+    };
+    struct CarSlot {
+        std::string recipe;
+        std::filesystem::path model;
+        Vehicle vehicle;
+        Look look;
+        std::string gone;
+        mutable float shown = 0.f;
+        bool active = false;
+        std::size_t road = 0;
+        float distance = 0.f, speed = 0.f, accel = 0.f, default_accel = 3.f;
+        bool braking_for_skater = false;
+    };
+    enum class Move { ride, push_into, push, push_out, pop, air, grab };
+    struct AiSlot {
+        std::filesystem::path model, board;
+        Pedestrian actor;
+        const AiPath* line = nullptr;
+        float seconds = 0.f;
+        bool active = false, airborne = false;
+        std::size_t node = 0;
+        Move move = Move::ride;
+        std::string trick, push_set; // the pop's clip base (e.g. KICKFLIP_IN_LOW), the push clip set
+        bool reserved = false;       // a called skater (Call Skater), not an ambient one
+        bool at_end = false;         // at its line's last node with no line to join yet
+        // Actor opacity +0x74C: 0 from the Actor constructor 82590DC0, +dT a frame to 1 (UpdateSkaterOpacity 82594488).
+        float fade = 1.f;
+        std::string gone;
+        mutable float shown = 0.f;
+        // The pose it left the previous line with, eased into the new line over Policy::ai_join_blend (HOST).
+        std::array<float, 4> join_q{0.f, 0.f, 0.f, 1.f};
+        std::array<float, 3> join_p{};
+        float join_time = -1.f;      // < 0: not blending
+    };
+    template <class T> static std::size_t count_active(const std::vector<T>& v) {
+        std::size_t n = 0;
+        for (const auto& s : v) n += s.active ? 1 : 0;
+        return n;
+    }
+    float uniform(float a, float b) { return std::uniform_real_distribution<float>(a, b)(rng_); }
+    float distance_xz(const Mat4& w) const { return distance_xz(w, centre_); }
+    static float distance_xz(const Mat4& w, const std::array<float, 3>& c) { const float dx = w[12] - c[0], dz = w[14] - c[2]; return std::sqrt(dx * dx + dz * dz); }
+    // Weighted category, then a uniform member (the census pick); "" when no category has a free slot of that layer.
+    template <class Slots>
+    typename Slots::value_type* pick(const CensusKey& key, Slots& slots) {
+        float total = 0.f;
+        for (const auto& c : key.categories) total += c.probability;
+        if (total <= 0.f) return nullptr;
+        float roll = uniform(0.f, total);
+        const CensusKey::Category* category = &key.categories.back();
+        for (const auto& c : key.categories) { if (roll < c.probability) { category = &c; break; } roll -= c.probability; }
+        const auto& recipe = category->recipes[std::uniform_int_distribution<std::size_t>(0, category->recipes.size() - 1)(rng_)];
+        for (auto& s : slots) if (!s.active && s.recipe == recipe) return &s;
+        return nullptr; // that entity is already out (one slot per recipe): no spawn this try
+    }
+
+    bool try_pedestrian(float min_r, float max_r, float scale, const GroundProbe& ground) {
+        if (!census_ || !ped_bank_ || scale == 0.f) return false;
+        const float angle = uniform(0.f, 6.2831853f), radius = uniform(min_r, max_r);
+        const float x = centre_[0] + std::cos(angle) * radius, z = centre_[2] + std::sin(angle) * radius;
+        const auto* key = census_->at(false, x, z);
+        if (!key || active_pedestrians() >= static_cast<std::size_t>(static_cast<float>(key->count) * scale)) return false;
+        for (const auto& other : peds_) // the 8 m neighbour query
+            if (other.active) { const float dx = other.actor.world[12] - x, dz = other.actor.world[14] - z; if (dx * dx + dz * dz < policy_.neighbour * policy_.neighbour) return false; }
+        auto y = ground(x, centre_[1] + 30.f, z, 80.f);
+        if (!y) return false;
+        float px = x, pz = z;
+        if (nav_) { // the spawn placement probe (sub_82C46460 -> sub_82C46348, 0.5 x 1.3 m): the point must snap to the navmesh
+            const auto on = nav_->locate(x, *y, z, policy_.nav_snap, 2.f);
+            if (!on) return false;
+            px = on->position[0];
+            pz = on->position[2];
+            y = ground(px, on->position[1] + 0.5f, pz, 1.5f).value_or(on->position[1]);
+        }
+        auto* slot = pick(*key, peds_);
+        if (!slot) return false;
+        slot->actor.world = yaw_matrix(uniform(0.f, 6.2831853f), px, *y, pz);
+        slot->path.clear();
+        slot->last_failed = slot->last_timeout = false;
+        slot->failures = 0;
+        start_walk(*slot, 0.f);
+        dress(slot->look, true);
+        slot->active = true;
+        return true;
+    }
+    // NoRoadWanderTargetIterator::IncrementTarget 82E30F58: the next target from the pedestrian's position along its
+    // facing (after a timeout: away from the last target), then the NavRig path to it (A*). Path failures (codes 1-3,
+    // Pedestrian::OnPathingFailure 82E38B68) skip the 40 m search next time; HOST: two in a row turn it round (code 4's
+    // source for plain wandering is not traced).
+    void retarget(PedSlot& p) {
+        const auto& w = p.actor.world;
+        const auto here = nav_->locate(w[12], w[13], w[14], policy_.nav_snap, 1.5f);
+        p.path.clear();
+        p.corner = 0;
+        if (!here) { p.last_failed = true; ++nav_failures_; return; }
+        float fx = w[8], fz = w[10];
+        if (p.last_timeout) { fx = w[12] - p.target[0]; fz = w[14] - p.target[2]; }
+        const float fl = std::hypot(fx, fz);
+        if (fl < 1e-4f) { fx = 0.f; fz = 1.f; } else { fx /= fl; fz /= fl; }
+        // sub_82E311A8: straight ahead first, then alternately -k and +k steps of (fan / 2) / (steps / 2) (rotation sign
+        // about +Y INFERRED).
+        const auto pick_target = [&](float distance, float fan, unsigned steps) -> std::optional<NavMesh::Point> {
+            const float step = fan * 0.5f * 0.017453293f / static_cast<float>(steps >> 1);
+            for (unsigned k = 0; k <= steps; ++k) {
+                const float a = static_cast<float>((k + 1) >> 1) * step * (k & 1 ? -1.f : 1.f);
+                const float dx = fx * std::cos(a) + fz * std::sin(a), dz = -fx * std::sin(a) + fz * std::cos(a);
+                const auto at = nav_->locate(here->position[0] + dx * distance, here->position[1], here->position[2] + dz * distance, policy_.nav_snap, 6.f);
+                if (at && nav_->polygons[at->polygon].cost <= policy_.nav_class_max && nav_->raycast(*here, *at)) return at;
+            }
+            return std::nullopt;
+        };
+        std::optional<NavMesh::Point> goal;
+        if (!p.last_failed) goal = pick_target(policy_.nav_far, policy_.nav_far_fan, policy_.nav_far_steps);
+        if (!goal) goal = pick_target(policy_.nav_near, policy_.nav_near_fan, policy_.nav_near_steps);
+        if (!goal) goal = nav_->locate(here->position[0] + fx * policy_.nav_step, here->position[1], here->position[2] + fz * policy_.nav_step, policy_.nav_snap, 2.f);
+        p.last_failed = p.last_timeout = false;
+        if (goal) {
+            p.target = goal->position;
+            p.path = nav_->path(*here, *goal);
+        }
+        if (p.path.empty()) {
+            p.last_failed = true;
+            ++nav_failures_;
+            if (++p.failures >= 2) { p.last_timeout = true; p.failures = 0; if (goal) p.target = goal->position; }
+            return;
+        }
+        p.failures = 0;
+        ++nav_paths_;
+    }
+    // GeneralNavModifier (the pedestrian nav modifier; Policy::give_way_* has the rules and their evidence): the first other
+    // walker within range that is a situation makes this one stand (giving way on crossing paths) or turn aside (oncoming).
+    void give_way(PedSlot& p, float dt, const std::array<float, 3>& player, const std::array<float, 3>& velocity) {
+        p.give_way_cooldown = std::max(0.f, p.give_way_cooldown - dt);
+        if (p.give_way_cooldown > 0.f || p.path.empty()) return;
+        const auto& w = p.actor.world;
+        const float hx = w[8], hz = w[10], reach = policy_.walk_speed * policy_.give_way_predict;
+        { // HOST: walk round a skater stopped in the way like a standing pedestrian (SkaterAvoidance only acts on a skater moving
+          // at 1 m/s or more, and the capsules now collide: walking into the skater would shove it)
+            const float dx = player[0] - w[12], dz = player[2] - w[14], ahead = dx * hx + dz * hz;
+            if (velocity[0] * velocity[0] + velocity[2] * velocity[2] < policy_.avoid_min_speed * policy_.avoid_min_speed && ahead > 0.f && ahead < 2.5f &&
+                std::abs(cross(hx, hz, dx, dz)) < 0.7f && std::abs(player[1] - w[13]) < 2.f) { turn_aside(p); return; }
+        }
+        const auto meets = [](float ax, float az, float bx, float bz, float cx, float cz, float dx, float dz) { // segments ab, cd (x / z)
+            const float rx = bx - ax, rz = bz - az, sx = dx - cx, sz = dz - cz, den = cross(rx, rz, sx, sz);
+            if (std::abs(den) < 1e-6f) return false;
+            const float t = cross(cx - ax, cz - az, sx, sz) / den, u = cross(cx - ax, cz - az, rx, rz) / den;
+            return t >= 0.f && t <= 1.f && u >= 0.f && u <= 1.f;
+        };
+        for (const auto& q : peds_) {
+            if (&q == &p || !q.active) continue;
+            const auto& u = q.actor.world;
+            const float dx = u[12] - w[12], dz = u[14] - w[14];
+            if (q.mode != Mode::walk || q.path.empty()) { // TU3's rules skip one slower than 0.5 m/s (its capsule collides)
+                // HOST: walk round someone standing in the way (2.5 m ahead, within 0.7 m of the walking line).
+                const float ahead = dx * hx + dz * hz;
+                if (ahead > 0.f && ahead < 2.5f && std::abs(cross(hx, hz, dx, dz)) < 0.7f && std::abs(u[13] - w[13]) < 2.f) { turn_aside(p); return; }
+                continue;
+            }
+            if (dx * dx + dz * dz > policy_.give_way_range * policy_.give_way_range || std::abs(u[13] - w[13]) > 2.f) continue;
+            if (dx * hx + dz * hz <= 0.f) continue; // behind
+            const float qx = u[8], qz = u[10];
+            if (meets(w[12], w[14], w[12] + hx * reach, w[14] + hz * reach, u[12], u[14], u[12] + qx * reach, u[14] + qz * reach)) {
+                const float head_on = std::acos(std::clamp(-(hx * qx + hz * qz), -1.f, 1.f)) * 57.29578f;
+                if (head_on < policy_.oncoming_deg) { turn_aside(p); return; }
+                if (cross(hx, hz, dx, dz) < 0.f) { // the other comes from the right: stand and let it pass
+                    start_idle(p);
+                    p.timer = policy_.give_way_stand;
+                    p.resume = true;
+                    ++give_ways_;
+                    return;
+                }
+                continue;
+            }
+            if (hx * qx + hz * qz < 0.f && std::abs(cross(hx, hz, dx, dz)) < policy_.oncoming_miss) { turn_aside(p); return; }
+            // HOST (TU3 forms master / slave following chains, Pedestrian::ClearPathingMasterSlaveChain, not ported): close
+            // behind a walker going the same way, stand until the gap opens.
+            if (hx * qx + hz * qz > 0.7f && dx * dx + dz * dz < policy_.follow_gap * policy_.follow_gap) {
+                start_idle(p);
+                p.timer = policy_.give_way_stand;
+                p.resume = true;
+                ++give_ways_;
+                return;
+            }
+        }
+    }
+    // HandleBurdened_Oncoming 82E2DFB8: a detour point 3 m along the heading turned 51 deg (right, INFERRED; left if that is
+    // off the mesh or not reachable, HOST), walked before the rest of the path.
+    void turn_aside(PedSlot& p) {
+        const auto& w = p.actor.world;
+        const auto here = nav_->locate(w[12], w[13], w[14], policy_.nav_snap, 1.5f);
+        p.give_way_cooldown = policy_.give_way_cooldown;
+        if (!here) return;
+        const float a = policy_.oncoming_turn_deg * 0.017453293f;
+        for (const float side : {1.f, -1.f}) {
+            const float dx = w[8] * std::cos(side * a) + w[10] * std::sin(side * a), dz = -w[8] * std::sin(side * a) + w[10] * std::cos(side * a);
+            const auto at = nav_->locate(w[12] + dx * policy_.oncoming_step, w[13], w[14] + dz * policy_.oncoming_step, policy_.nav_snap, 1.5f);
+            if (!at || !nav_->raycast(*here, *at)) continue;
+            p.path.insert(p.path.begin() + static_cast<std::ptrdiff_t>(std::min(p.corner, p.path.size())), at->position);
+            ++turn_asides_;
+            return;
+        }
+    }
+    // HOST: touching pedestrians are pushed apart (TU3 resolves it with their collision capsules), each half the overlap, only
+    // where the new spot stays connected on the navmesh.
+    void separate() {
+        for (std::size_t i = 0; i < peds_.size(); ++i)
+            for (std::size_t j = i + 1; j < peds_.size(); ++j) {
+                auto& a = peds_[i];
+                auto& b = peds_[j];
+                if (!a.active || !b.active) continue;
+                float dx = b.actor.world[12] - a.actor.world[12], dz = b.actor.world[14] - a.actor.world[14];
+                const float d = std::hypot(dx, dz);
+                if (d >= policy_.separation || std::abs(b.actor.world[13] - a.actor.world[13]) > 1.f) continue;
+                if (d < 1e-3f) { dx = 1.f; dz = 0.f; } else { dx /= d; dz /= d; }
+                const float push = (policy_.separation - d) * 0.5f;
+                for (auto [s, sign] : {std::pair{&a, -1.f}, std::pair{&b, 1.f}}) {
+                    auto& m = s->actor.world;
+                    const float x = m[12] + sign * dx * push, z = m[14] + sign * dz * push;
+                    const auto from = nav_->locate(m[12], m[13], m[14], policy_.nav_snap, 1.5f);
+                    const auto to = nav_->locate(x, m[13], z, 0.25f, 1.5f);
+                    if (from && to && (from->polygon == to->polygon || nav_->raycast(*from, *to))) { m[12] = x; m[14] = z; }
+                }
+                ++separations_;
+                ++separations_by_state_[(a.mode == Mode::walk ? 0 : 1) + (b.mode == Mode::walk ? 0 : 1)];
+            }
+    }
+    // HOST steering: turn toward the next path corner at Policy::nav_turn_deg (the clip's root motion walks it forward).
+    void steer(PedSlot& p, float dt) {
+        auto& w = p.actor.world;
+        while (p.corner < p.path.size() && std::hypot(p.path[p.corner][0] - w[12], p.path[p.corner][2] - w[14]) < policy_.nav_corner) ++p.corner;
+        if (p.corner >= p.path.size()) return;
+        const float want = std::atan2(p.path[p.corner][0] - w[12], p.path[p.corner][2] - w[14]), have = std::atan2(w[8], w[10]);
+        float error = std::remainder(want - have, 6.2831853f);
+        const float limit = policy_.nav_turn_deg * 0.017453293f * dt;
+        error = std::clamp(error, -limit, limit);
+        if (std::abs(error) > 1e-5f) w = render::multiply(w, yaw_matrix(error, 0.f, 0.f, 0.f));
+    }
+    // Pedestrian::InitModels 82E34EB8 / Vehicle::InitModels 82C3CB30: a random entry of each colour list (rand % count;
+    // HOST random stream). The spawn fade starts at 0 only for a pedestrian whose Model_Type is not 0
+    // (CreatePresPedestrian 827BB978); census pedestrians (0) and vehicles (cPresVehicle) start opaque.
+    void dress(Look& look, bool pedestrian) {
+        if (!look.model) return;
+        const auto draw = [&](const std::vector<std::array<float, 3>>& list, std::array<float, 3>& out) {
+            if (!list.empty()) out = list[std::uniform_int_distribution<std::size_t>(0, list.size() - 1)(rng_)];
+        };
+        draw(look.model->red, look.red);
+        draw(look.model->blue, look.blue);
+        look.spawn_fade = pedestrian && look.model->category != 0 ? 0.f : 1.f;
+    }
+    void start_walk(PedSlot& p, float blend = 0.25f) {
+        p.mode = Mode::walk;
+        p.timer = uniform(policy_.walk_min, policy_.walk_max);
+        p.actor.play(*ped_bank_, p.archetype + "_WNDR_WLK_N_0_CYC", uniform(0.f, 1.f), true, false, blend);
+    }
+    void start_idle(PedSlot& p, float blend = 0.25f) {
+        p.mode = Mode::idle;
+        p.timer = uniform(policy_.idle_min, policy_.idle_max);
+        p.actor.play(*ped_bank_, p.archetype + "_WNDR_STND_IDLE1_0_CYC", 0.f, true, false, blend);
+    }
+    // The archetype's clip (BUM_ / FEM_ / NPC_ + suffix), else the NPC_ one; "" when the bank has neither.
+    std::string ped_clip(const PedSlot& p, const std::string& suffix) const {
+        for (const auto& base : {p.archetype, std::string("NPC")})
+            if (ped_bank_->has_clip(base + suffix)) return base + suffix;
+        return {};
+    }
+    // One of the listed clips at random (the attribute lists, e.g. livingworld_entity_animation AvoidJumpLeft).
+    std::string pick_clip(const PedSlot& p, std::initializer_list<const char*> suffixes) {
+        std::vector<std::string> found;
+        for (const char* s : suffixes) if (auto n = ped_clip(p, s); !n.empty()) found.push_back(std::move(n));
+        if (found.empty()) return {};
+        return found[std::uniform_int_distribution<std::size_t>(0, found.size() - 1)(rng_)];
+    }
+    // The trajectory's forward on the ground plane (the bank's forward axis: Z when the sideways axis is X).
+    std::array<float, 2> facing(const Mat4& w) const {
+        const bool z = ped_bank_->lateral_x();
+        const float x = z ? w[8] : w[0], y = z ? w[10] : w[2], n = std::sqrt(x * x + y * y);
+        return n > 0.f ? std::array<float, 2>{x / n, y / n} : std::array<float, 2>{0.f, 1.f};
+    }
+    // The sector of (tx, tz) seen from facing f, the angle wound about +Y (HandleBurdened_SkaterAvoid 82E2E890): 'F' within
+    // the forward angle either side of ahead, 'B' within it of behind, 'L' / 'R' between.
+    char sector(const std::array<float, 2>& f, float tx, float tz) const {
+        float a = std::atan2(f[1] * tx - f[0] * tz, f[0] * tx + f[1] * tz);
+        if (a < 0.f) a += 6.2831853f;
+        const float forward = policy_.avoid_forward_deg * 0.017453293f;
+        if (a < forward || a > 6.2831853f - forward) return 'F';
+        if (a >= 3.1415927f - forward) return a >= 3.1415927f + forward ? 'R' : 'B';
+        return 'L';
+    }
+    // Reactions to the skater: TU3 SkaterAvoidanceNavModifier (RecommendTarget 82E2E538, Condition_ShouldAvoidSkater
+    // 82E2E738, HandleBurdened_SkaterAvoid 82E2E890) and contact -> PedestrianColliding (8269DA00).
+    void react(PedSlot& p, const std::array<float, 3>& player, const std::array<float, 3>& velocity) {
+        if (p.mode == Mode::fall || p.mode == Mode::down || p.mode == Mode::getup) return;
+        const float dx = p.actor.world[12] - player[0], dz = p.actor.world[14] - player[2];
+        if (std::abs(p.actor.world[13] - player[1]) > 2.f) return; // HOST: the tests are planar here (TU3: 3D)
+        const float speed2 = velocity[0] * velocity[0] + velocity[2] * velocity[2], d2 = dx * dx + dz * dz;
+        if (d2 > policy_.avoid_consider * policy_.avoid_consider || speed2 < policy_.avoid_min_speed * policy_.avoid_min_speed) return;
+        const auto f = facing(p.actor.world);
+        if (!physics_contacts_ && d2 < policy_.contact_radius * policy_.contact_radius) { knock_down(p, f, dx, dz); return; }
+        if (p.mode == Mode::avoid || diag_.no_avoid) return;
+        // The closest point on the skater's velocity ray: 0 < t < prediction time and inside the outer radius.
+        const float t = (dx * velocity[0] + dz * velocity[2]) / speed2;
+        if (!(t > 0.f && t < policy_.avoid_prediction)) return;
+        const float ex = dx - velocity[0] * t, ez = dz - velocity[2] * t, miss2 = ex * ex + ez * ez;
+        if (miss2 >= policy_.avoid_outer * policy_.avoid_outer) return;
+        // Jump when the skater is fast and the miss is inside the inner radius, else step; the escape direction (closest
+        // point -> me) against my facing picks the clip list. Right uses the left clips mirrored (no right clips in the bank;
+        // CollisionRightStanding is empty in livingworld_entity_animation default).
+        const bool jump = speed2 > policy_.avoid_big_speed * policy_.avoid_big_speed && miss2 < policy_.avoid_inner * policy_.avoid_inner;
+        const char side = miss2 > 1e-8f ? sector(f, ex, ez) : 'F';
+        std::string clip;
+        if (jump) clip = side == 'F' ? pick_clip(p, {"_AVOID_BIG_F_0_N", "_AVOID_BIG_F2_0_N"})
+                       : side == 'B' ? pick_clip(p, {"_AVOID_BIG_B_0_N"})
+                                     : pick_clip(p, {"_AVOID_BIG_L_0_N", "_AVOID_BIG_L2_0_N", "_AVOID_BIG_L3_0_N"});
+        else clip = side == 'F' ? pick_clip(p, {"_AVOID_SML_F_0_N"})
+                  : side == 'B' ? pick_clip(p, {"_AVOID_SML_B_0_N"})
+                                : pick_clip(p, {"_AVOID_SML_L_0_N", "_AVOID_SML_L2_0_N", "_AVOID_SML_L3_0_N", "_AVOID_SML_L4_0_N"});
+        if (clip.empty()) return;
+        p.actor.play(*ped_bank_, clip, 0.f, false, side == 'R', 0.15f);
+        p.mode = Mode::avoid;
+        ++avoids_;
+    }
+    // Knocked down in the direction pushed (me - skater) against my facing: fall, the ground cycle for the recovery time,
+    // get up (PedestrianColliding knockdown / recovering / getup; the NPC_HRH_* clips).
+    void knock_down(PedSlot& p, const std::array<float, 2>& f, float dx, float dz) {
+        const char side = sector(f, dx, dz);
+        const std::string dir = side == 'F' ? "F" : side == 'B' ? "B" : "L1";
+        const auto clip = ped_clip(p, "_HRH_STND_" + dir + "_0_N");
+        if (clip.empty()) return;
+        p.fall = dir;
+        p.fall_mirrored = side == 'R';
+        p.actor.play(*ped_bank_, clip, 0.f, false, p.fall_mirrored, 0.1f);
+        p.mode = Mode::fall;
+        ++knockdowns_;
+    }
+    void update_pedestrian(PedSlot& p, float dt, const GroundProbe& ground, const std::array<float, 3>& player, const std::array<float, 3>& velocity) {
+        react(p, player, velocity);
+        const Mat4 previous = p.actor.world;
+        if (nav_ && p.mode == Mode::walk && !diag_.no_give_way) give_way(p, dt, player, velocity);
+        if (nav_ && p.mode == Mode::walk) steer(p, dt);
+        p.actor.advance(*ped_bank_, dt);
+        if (nav_) { // on the navmesh: stays on it (the NavRig keeps TU3's walkers on the mesh), feet on the ground near it
+            // A step must stay connected on the mesh (a mesh raycast from where it was): no stepping over a thin wall. A step
+            // that overshoots the border is put back on the nearest mesh point (HOST: TU3's NavRig steers it off the border).
+            auto was = nav_->locate(previous[12], previous[13], previous[14], policy_.nav_snap, 1.5f);
+            auto on = nav_->locate(p.actor.world[12], previous[13], p.actor.world[14], policy_.nav_snap, 1.5f);
+            if (was && !nav_->inside(was->polygon, was->position[0], was->position[2], 0.f)) was = nav_->inset(*was);
+            if (on && !nav_->inside(on->polygon, p.actor.world[12], p.actor.world[14], 0.f)) {
+                on = nav_->inset(*on);
+                p.actor.world[12] = on->position[0];
+                p.actor.world[14] = on->position[2];
+            }
+            if (on && was && was->polygon != on->polygon && !nav_->raycast(*was, *on)) {
+                if (diag_.events && nav_off_mesh_ < 12) {
+                    bool linked = false;
+                    for (const auto& l : nav_->links[was->polygon]) linked = linked || l.to == on->polygon;
+                    std::cout << "LIVING_WORLD_EVENT step blocked: polygon " << was->polygon << " (" << was->position[0] << ',' << was->position[2] << ") -> " << on->polygon
+                              << " (" << on->position[0] << ',' << on->position[2] << ") linked " << linked << " inside_from " << nav_->inside(was->polygon, was->position[0], was->position[2])
+                              << " inside_to " << nav_->inside(on->polygon, on->position[0], on->position[2]) << '\n';
+                }
+                on.reset();
+            }
+            if (!on && diag_.events && nav_off_mesh_ < 12) {
+                const auto closest = nav_->locate(p.actor.world[12], previous[13], p.actor.world[14], 3.f, 3.f);
+                std::cout << "LIVING_WORLD_EVENT off mesh at " << p.actor.world[12] << ',' << p.actor.world[13] << ',' << p.actor.world[14] << " mode " << static_cast<int>(p.mode)
+                          << " nearest mesh " << (closest ? std::hypot(closest->position[0] - p.actor.world[12], closest->position[2] - p.actor.world[14]) : -1.f)
+                          << " mesh y " << (closest ? closest->position[1] : 0.f) << " corner " << p.corner << '/' << p.path.size();
+                if (p.corner < p.path.size()) std::cout << " next " << p.path[p.corner][0] << ',' << p.path[p.corner][2];
+                std::cout << " heading " << std::atan2(p.actor.world[8], p.actor.world[10]) * 57.29578f << '\n';
+            }
+            if (!on) { // walked off the mesh: back, and a new target (a path failure)
+                p.actor.world = previous;
+                ++nav_off_mesh_;
+                if (p.mode == Mode::walk) { p.path.clear(); p.last_failed = true; }
+            } else p.actor.world[13] = ground(p.actor.world[12], on->position[1] + 0.5f, p.actor.world[14], 1.5f).value_or(on->position[1]);
+        } else {
+            const auto y = ground(p.actor.world[12], previous[13] + 1.5f, p.actor.world[14], 4.f);
+            if (!y || previous[13] - *y > policy_.ledge_drop) { // no ground or a drop ahead: stay put; walkers turn round (HOST)
+                p.actor.world = previous;
+                if (p.mode == Mode::walk) p.actor.world = render::multiply(p.actor.world, yaw_matrix(3.1415927f, 0.f, 0.f, 0.f));
+            } else p.actor.world[13] = *y;
+        }
+        if (dt > 0.f) for (std::size_t k = 0; k < 3; ++k) p.velocity[k] = (p.actor.world[12 + k] - previous[12 + k]) / dt;
+        switch (p.mode) {
+        case Mode::walk:
+            if (nav_) {
+                const bool arrived = !p.path.empty() && std::hypot(p.target[0] - p.actor.world[12], p.target[2] - p.actor.world[14]) < policy_.nav_arrive;
+                if (p.path.empty() || arrived || p.corner >= p.path.size()) {
+                    if (arrived && uniform(0.f, 1.f) < policy_.nav_idle_chance) start_idle(p); // HOST: a pause on arrival
+                    else {
+                        retarget(p);
+                        if (p.path.empty()) { start_idle(p); p.timer = 1.f; } // HOST: stands a second before the next try
+                    }
+                }
+                break;
+            }
+            [[fallthrough]];
+        case Mode::idle:
+            p.timer -= dt;
+            if (p.timer > 0.f) break;
+            if (p.mode == Mode::walk) start_idle(p);
+            else if (nav_) { if (!p.resume) p.path.clear(); p.resume = false; start_walk(p); } // on along the path, or to a new target
+            else { p.actor.world = render::multiply(p.actor.world, yaw_matrix(uniform(-1.5707963f, 1.5707963f), 0.f, 0.f, 0.f)); start_walk(p); }
+            break;
+        case Mode::avoid:
+            if (p.actor.finished()) { p.path.clear(); start_walk(p); }
+            break;
+        case Mode::fall:
+            if (!p.actor.finished()) break;
+            if (const auto clip = ped_clip(p, "_HRH_GRND_" + p.fall + "_0_CYC"); !clip.empty()) {
+                p.actor.play(*ped_bank_, clip, 0.f, true, p.fall_mirrored, 0.1f);
+                p.mode = Mode::down;
+                p.timer = policy_.recovery_time;
+            } else start_idle(p);
+            break;
+        case Mode::down:
+            p.timer -= dt;
+            if (p.timer > 0.f) break;
+            if (const auto clip = ped_clip(p, "_HRH_GETUP_" + p.fall + "_0_N"); !clip.empty()) {
+                p.actor.play(*ped_bank_, clip, 0.f, false, p.fall_mirrored, 0.1f);
+                p.mode = Mode::getup;
+            } else start_idle(p);
+            break;
+        case Mode::getup:
+            if (p.actor.finished()) start_idle(p);
+            break;
+        }
+    }
+
+    bool try_vehicle(float min_r, float max_r, float scale) {
+        if (!census_ || !roads_ || roads_->roads.empty() || scale == 0.f) return false;
+        const auto road = std::uniform_int_distribution<std::size_t>(0, roads_->roads.size() - 1)(rng_);
+        const auto& r = roads_->roads[road];
+        if (r.out) return false; // vehicles spawn on roads (RAINMan::GetRoadData), not in intersections
+        const float d = uniform(0.f, r.length);
+        const auto [p, t] = r.at(d);
+        const float dx = p[0] - vehicle_centre_[0], dz = p[2] - vehicle_centre_[2], radius = std::sqrt(dx * dx + dz * dz);
+        if (radius < min_r || radius > max_r) return false;
+        const auto* key = census_->at(true, p[0], p[2]);
+        if (!key || active_vehicles() >= static_cast<std::size_t>(static_cast<float>(key->count) * scale)) return false;
+        for (const auto& other : cars_) // HOST spawn spacing: two car lengths
+            if (other.active && other.road == road && std::abs(other.distance - d) < 2.f * other.vehicle.length) return false;
+        auto* slot = pick(*key, cars_);
+        if (!slot) return false;
+        slot->road = road;
+        slot->distance = d;
+        slot->speed = r.speed_limit;
+        slot->accel = 0.f;
+        slot->default_accel = uniform(policy_.accel_min, policy_.accel_max);
+        slot->vehicle.travelled = 0.f;
+        dress(slot->look, false);
+        slot->active = true;
+        place_vehicle(*slot);
+        return true;
+    }
+    void update_vehicle(CarSlot& c, float dt, const std::array<float, 3>& player) {
+        const auto& road = roads_->roads[c.road];
+        const float length = c.vehicle.length, margin = policy_.gap_margin * length;
+        // The nearest obstacle ahead: the next vehicle in the lane (gap = front pos - my pos - half lengths,
+        // UpdateFrontVehicleParams 82C41120) or the skater inside the vision quad (CheckEntitiesAgainstVision 82C40B70; the
+        // quad runs speed + the minimum entity distance past the bumper).
+        float gap = std::numeric_limits<float>::max();
+        for (const auto& other : cars_) {
+            if (!other.active || &other == &c || other.road != c.road) continue;
+            const float ahead = other.distance - c.distance;
+            if (ahead > 0.f) gap = std::min(gap, ahead - 0.5f * (length + other.vehicle.length));
+        }
+        const auto& w = c.vehicle.world;
+        const float px = player[0] - w[12], pz = player[2] - w[14];
+        const float along = px * w[8] + pz * w[10] - 0.5f * length, side = px * w[0] + pz * w[2];
+        bool skater = false;
+        if (std::abs(player[1] - w[13]) < 3.f && along > -0.5f * length && std::abs(side) < policy_.vision_half_width &&
+            along < c.speed + policy_.vision_min_distance && along < gap) { gap = along; skater = true; }
+        // UpdateAcceleration 82C3FA08: clear beyond speed + margin (ramp to the default), brake inside it, stop inside the margin.
+        if (gap > c.speed + margin) c.accel = std::min(c.default_accel, c.accel + policy_.accel_ramp * dt * 60.f);
+        else if (gap > margin) c.accel = -c.speed * c.speed / (2.f * (gap - margin) + 0.001f);
+        else { c.accel = 0.f; c.speed = 0.f; }
+        const bool braking = skater && (c.accel < 0.f || c.speed == 0.f);
+        if (braking && !c.braking_for_skater) ++skater_stops_;
+        c.braking_for_skater = braking;
+        // UpdateSpeed 82C3FF38: speed += accel dt, capped at the road limit (the acceleration drops to 0 there).
+        c.speed = std::max(0.f, c.speed + c.accel * dt);
+        if (c.speed >= road.speed_limit) { c.speed = road.speed_limit; c.accel = std::min(c.accel, 0.f); }
+        // An unlit intersection ahead (every University one): PassageApproved 82E11E90 refuses a car faster than the passage's
+        // max speed, which is forced to 0.1 m/s without lights (a stop sign). HOST: the car slows on a constant-deceleration
+        // profile (its default acceleration) to 0.1 m/s at the line, then rolls into the passage.
+        if (!road.out) {
+            bool into_passage = false;
+            for (const auto& [r, at_b] : roads_->exits(c.road, true)) into_passage = into_passage || (!at_b && roads_->roads[r].out);
+            if (into_passage) {
+                const float allowed = std::max(0.1f, std::sqrt(2.f * c.default_accel * std::max(0.f, road.length - c.distance - 0.3f)));
+                if (c.speed > allowed) { c.speed = allowed; c.accel = std::min(c.accel, 0.f); }
+            }
+        }
+        const float step = c.speed * dt;
+        c.vehicle.travelled += step;
+        c.distance += step;
+        if (c.distance > road.length) { // through the destination pin onto a road leaving from there (random passage)
+            const float over = c.distance - road.length;
+            std::vector<std::size_t> next;
+            for (const auto& [r, at_b] : roads_->exits(c.road, true)) if (!at_b) next.push_back(r); // entered at its origin pin
+            if (next.empty()) { c.active = false; c.gone = "dead end"; return; } // a dead end: culled
+            c.road = next[std::uniform_int_distribution<std::size_t>(0, next.size() - 1)(rng_)];
+            c.distance = over;
+        }
+        place_vehicle(c);
+    }
+    void place_vehicle(CarSlot& c) {
+        const auto& road = roads_->roads[c.road];
+        const auto [p, forward] = road.at(c.distance);
+        std::array<float, 3> left{forward[2], 0.f, -forward[0]}; // up x forward (+X is the vehicle's left)
+        const float n = std::sqrt(left[0] * left[0] + left[2] * left[2]);
+        if (n > 0.f) { left[0] /= n; left[2] /= n; }
+        const std::array<float, 3> up{forward[1] * left[2] - forward[2] * left[1], forward[2] * left[0] - forward[0] * left[2],
+                                      forward[0] * left[1] - forward[1] * left[0]}; // forward x left
+        // Lane 0: Road::EvaluateWidthDistance 82E139C8 w = (2 lane + 1) / (2 numLanes), Segment::EvaluateTransform 82E13E80
+        // offsets the curve by (w - 0.5) of the width (sign INFERRED); every University road has one lane, so the centre line.
+        const float lanes = static_cast<float>(std::max(1, road.lanes)), lane = (1.f / (2.f * lanes) - 0.5f) * lanes * road.lane_width;
+        c.vehicle.world = {left[0], left[1], left[2], 0, up[0], up[1], up[2], 0, forward[0], forward[1], forward[2], 0,
+                           p[0] - left[0] * lane, p[1], p[2] - left[2] * lane, 1};
+    }
+
+    void ride(AiSlot& a, float blend) {
+        a.actor.play(*skater_bank_, "R_IDLE_RIDE_N_0_CYC", uniform(0.f, 1.f), true, false, blend);
+        a.move = Move::ride;
+    }
+    // Seconds of air after node k (the first airborne node within a second, to the next ground node).
+    static float air_after(const AiPath& path, std::size_t k) {
+        std::size_t j = k;
+        while (j + 1 < path.nodes.size() && !(path.nodes[j].flags & 4) && path.time[j] - path.time[k] < 1.f) ++j;
+        if (!(path.nodes[j].flags & 4)) return 0.f;
+        const float start = path.time[j];
+        while (j + 1 < path.nodes.size() && (path.nodes[j + 1].flags & 4)) ++j;
+        return path.time[std::min(j + 1, path.nodes.size() - 1)] - start;
+    }
+    // A trick event on the line (event 1; PathController GenerateTrickIntents 8246A2E0 fires them from the line).
+    void ai_trick(AiSlot& a, std::size_t k) {
+        const auto& n = a.line->nodes[k];
+        const bool nollie = (n.trick_variant & 0x80) != 0;
+        if (n.trick_class == 1 || n.trick_class == 2) {
+            // The pop. Ambient TrickSwapMode RandomSwap (WeightGroup::GetRandomTrick 8245FE58): flips are redrawn at random
+            // (HOST: uniformly; the ai_skater_profiles weights are not read); ollies keep the ollie / nollie.
+            const auto& flips = nollie ? nollie_flips_ : flips_;
+            std::string base = n.trick_class == 2 && !flips.empty() ? flips[std::uniform_int_distribution<std::size_t>(0, flips.size() - 1)(rng_)]
+                                                                     : nollie && !nollie_.empty() ? nollie_ : ollie_;
+            if (base.empty()) return;
+            a.trick = base + (air_after(*a.line, k) > policy_.high_air ? "_HIGH" : "_LOW");
+            a.actor.play(*skater_bank_, a.trick + "_G", 0.f, false, false, policy_.ai_blend);
+            a.move = Move::pop;
+            ++ai_pops_;
+            if (!diag_.freeze.empty()) std::cout << "LIVING_WORLD_DIAG AI pop " << a.trick << " (line trick class " << int(n.trick_class) << ")\n";
+        } else if (n.trick_class == 4 && (n.flags & 4)) { // a grab in the air
+            static constexpr std::array<const char*, 7> grabs{"GR_GRAB_N_BS_0_CYC", "GR_GRAB_N_FS_0_CYC", "GR_MUTEGRAB_N_0_CYC", "GR_NOSEGRAB_N_BS_0_CYC",
+                                                              "GR_TAILGRAB_N_BS_0_CYC", "GR_STALEGRAB_N_0_CYC", "GR_SEATBELTGRAB_N_0_CYC"};
+            const auto kind = static_cast<std::size_t>(n.trick_variant & 0x7F);
+            if (kind < grabs.size() && skater_bank_->has_clip(grabs[kind])) {
+                a.actor.play(*skater_bank_, grabs[kind], 0.f, true, false, policy_.ai_blend);
+                a.move = Move::grab;
+            }
+        }
+    }
+    // Clips from the line: the pop's ground half then air half, held to the landing; a grab cycle in the air; pushing
+    // strokes when the line speeds up (PathController::Update 8246FA30's push rule), else riding.
+    void ai_locomotion(AiSlot& a, std::size_t i, bool air) {
+        const auto& nodes = a.line->nodes;
+        switch (a.move) {
+        case Move::pop:
+            if (a.actor.finished()) { a.actor.play(*skater_bank_, a.trick + "_A", 0.f, false); a.move = Move::air; }
+            return;
+        case Move::air:
+        case Move::grab:
+            if (!air && (a.airborne || (a.move == Move::air && a.actor.finished()))) ride(a, policy_.ai_blend); // landed
+            return;
+        default: break;
+        }
+        if (air) return; // off a drop without a trick event: keep rolling
+        std::size_t j = i;
+        unsigned ahead = 0;
+        while (j + 1 < nodes.size() && ahead < policy_.push_lookahead) ahead += nodes[++j].frames;
+        const auto& n = nodes[i];
+        const float v = 60.f * std::hypot(n.velocity[0], n.velocity[2]), desired = 60.f * std::hypot(nodes[j].velocity[0], nodes[j].velocity[2]);
+        const float tx = nodes[j].position[0] - n.position[0], tz = nodes[j].position[2] - n.position[2];
+        const float norm = std::hypot(tx, tz) * std::hypot(n.velocity[0], n.velocity[2]);
+        const bool aligned = norm > 0.f && (tx * n.velocity[0] + tz * n.velocity[2]) / norm > std::cos(policy_.push_heading_deg * 0.017453293f);
+        const bool push = v < policy_.push_ratio * desired && aligned;
+        switch (a.move) {
+        case Move::ride:
+            if (!push) break;
+            a.push_set = v > policy_.push_high_speed ? "R_PUSHHSP_LSTR_N_0_" : "R_PUSHLSP_LSTR_N_0_";
+            a.actor.play(*skater_bank_, a.push_set + "INTO", 0.f, false, false, policy_.ai_blend);
+            a.move = Move::push_into;
+            ++ai_pushes_;
+            break;
+        case Move::push_into:
+            if (a.actor.finished()) { a.actor.play(*skater_bank_, a.push_set + "CYC2", 0.f, false); a.move = Move::push; }
+            break;
+        case Move::push:
+            if (!a.actor.finished()) break;
+            if (push) a.actor.play(*skater_bank_, a.push_set + "CYC2", 0.f, false); // another stroke
+            else {
+                a.actor.play(*skater_bank_, a.push_set.starts_with("R_PUSHHSP") ? "R_PUSH_H_N_OUT_BACK" : "R_PUSH_L_N_OUT_BACK", 0.f, false, false, policy_.ai_blend);
+                a.move = Move::push_out;
+            }
+            break;
+        case Move::push_out:
+            if (a.actor.finished()) ride(a, policy_.ai_blend);
+            break;
+        default: break;
+        }
+    }
+    // PathController::AdvanceAndBranch 8246D3C0 at the last node: FindNewPath 8246C7F8 takes the lines with a node within
+    // ai_join_radius of the skater and joins the best (PickBestPath, cost not recovered: Policy::ai_join_remaining) at
+    // that node. False when there is none.
+    bool join_line(AiSlot& a) {
+        const auto& end = a.line->nodes.back();
+        const auto& at = end.position;
+        const float r = policy_.ai_join_radius, r2 = r * r;
+        const auto d2 = [&](const std::array<float, 3>& p) { const float x = p[0] - at[0], y = p[1] - at[1], z = p[2] - at[2]; return x * x + y * y + z * z; };
+        const AiPath* best = nullptr;
+        std::size_t best_node = 0;
+        float best_d2 = r2;
+        for (const auto& path : lines_->paths) {
+            if (&path == a.line || path.nodes.size() < 2) continue;
+            bool outside = false;
+            for (unsigned k = 0; k < 3; ++k) outside = outside || at[k] < path.aabb_min[k] - r || at[k] > path.aabb_max[k] + r;
+            if (outside || d2(path.nodes.back().position) <= r2) continue;
+            bool taken = false;
+            for (const auto& other : ais_) taken = taken || (other.active && other.line == &path);
+            if (taken) continue;
+            for (std::size_t k = 0; k + 1 < path.nodes.size(); ++k) {
+                const auto& n = path.nodes[k];
+                const float d = d2(n.position);
+                if (d > best_d2 || path.seconds() - path.time[k] < policy_.ai_join_remaining) continue;
+                if (n.velocity[0] * end.velocity[0] + n.velocity[2] * end.velocity[2] <= 0.f) continue;
+                best = &path;
+                best_node = k;
+                best_d2 = d;
+            }
+        }
+        if (!best) return false;
+        const auto last = sample_path(*a.line, a.line->seconds());
+        a.join_q = a.airborne ? last.skater : last.board;
+        a.join_p = last.position;
+        a.join_time = 0.f;
+        a.line = best;
+        a.seconds = best->time[best_node];
+        a.node = best_node;
+        a.at_end = false;
+        ++ai_joins_;
+        return true;
+    }
+    void update_ai(float dt, const std::array<float, 3>& origin, const std::array<float, 3>& player, const Settings& settings) {
+        const bool usable = skater_bank_ && lines_;
+        const auto allowed = [&](const AiSlot& a) { return usable && (a.reserved || settings.ai_skaters); };
+        for (std::size_t k = 0; k < ais_.size(); ++k) {
+            auto& a = ais_[k];
+            if (!a.active) continue;
+            const float dx = a.actor.world[12] - origin[0], dy = a.actor.world[13] - origin[1], dz = a.actor.world[14] - origin[2];
+            if (!allowed(a) || dx * dx + dy * dy + dz * dz > policy_.ai_unspawn * policy_.ai_unspawn) { // 3D (8245D520)
+                a.active = false;
+                a.gone = allowed(a) ? "unspawn 120 m" : "not allowed";
+                continue;
+            }
+            a.seconds += dt;
+            a.fade = std::min(1.f, a.fade + dt);
+            if (a.seconds >= a.line->seconds() && !join_line(a)) { // TU3 keeps searching every update at the last node
+                if (!a.at_end) { a.at_end = true; ride(a, policy_.ai_blend); }
+                a.seconds = a.line->seconds(); // HOST: holds the last node (TU3's physical skater rolls on)
+            }
+            if (a.join_time >= 0.f) a.join_time += dt;
+            const auto i = node_at(*a.line, a.seconds);
+            for (std::size_t n = a.node + 1; n <= i; ++n) if (a.line->nodes[n].event == 1) ai_trick(a, n);
+            a.node = i;
+            const bool air = (a.line->nodes[i].flags & 4) != 0;
+            ai_locomotion(a, i, air);
+            a.airborne = air;
+            a.actor.advance(*skater_bank_, dt);
+            // On the ground the body rides the board frame (slopes, banks); in the air the skater frame (level, along the
+            // travel), so the clip's board flips without turning the body.
+            const auto sample = sample_path(*a.line, a.seconds);
+            auto q = air ? sample.skater : sample.board;
+            auto p = sample.position;
+            if (a.join_time >= 0.f) { // easing from the previous line's last pose
+                const float w = std::clamp(a.join_time / policy_.ai_join_blend, 0.f, 1.f);
+                if (w >= 1.f) a.join_time = -1.f;
+                const float sign = a.join_q[0] * q[0] + a.join_q[1] * q[1] + a.join_q[2] * q[2] + a.join_q[3] * q[3] < 0.f ? -1.f : 1.f;
+                float len = 0.f;
+                for (unsigned c = 0; c < 4; ++c) { q[c] = a.join_q[c] + (sign * q[c] - a.join_q[c]) * w; len += q[c] * q[c]; }
+                for (auto& v : q) v /= std::sqrt(std::max(len, 1e-12f));
+                for (unsigned c = 0; c < 3; ++c) p[c] = a.join_p[c] + (p[c] - a.join_p[c]) * w;
+            }
+            a.actor.world = pose_matrix(q, p);
+        }
+        ai_clock_ += dt;
+        if (ai_clock_ < policy_.ai_spawn_period) return; // spawning once a second
+        ai_clock_ = 0.f;
+        for (int pass = 0; pass < 2; ++pass) // called skaters first
+        for (std::size_t k = 0; k < ais_.size(); ++k) {
+            auto& a = ais_[k];
+            if (a.active || !allowed(a) || a.reserved != (pass == 0)) continue;
+            std::vector<const AiPath*> candidates; // lines starting on the 60..90 m ring, not in use
+            for (const auto& path : lines_->paths) {
+                if (path.nodes.size() < 2) continue;
+                bool taken = false;
+                for (const auto& other : ais_) taken = taken || (other.active && other.line == &path);
+                const auto& n = path.nodes.front().position;
+                const float dx = n[0] - origin[0], dz = n[2] - origin[2], r2 = dx * dx + dz * dz;
+                // CalculateAmbientPathScore 8245C018 rejects a path whose node 0 is within 5 m of a human skater.
+                const float px = n[0] - player[0], py = n[1] - player[1], pz = n[2] - player[2];
+                const bool clear = px * px + py * py + pz * pz > policy_.ai_spawn_clear * policy_.ai_spawn_clear;
+                if (!taken && clear && r2 >= policy_.ai_spawn_min * policy_.ai_spawn_min && r2 <= policy_.ai_spawn_max * policy_.ai_spawn_max) candidates.push_back(&path);
+            }
+            if (candidates.empty()) return;
+            a.line = candidates[std::uniform_int_distribution<std::size_t>(0, candidates.size() - 1)(rng_)];
+            a.seconds = 0.f;
+            a.node = 0;
+            a.airborne = false;
+            a.at_end = false;
+            a.join_time = -1.f;
+            a.fade = 0.f; // a new Actor (SkaterManager::SpawnAi 82598600)
+            ride(a, 0.f);
+            const auto sample = sample_path(*a.line, 0.f);
+            a.actor.world = pose_matrix(sample.board, sample.position);
+            a.active = true;
+            return; // one a second
+        }
+    }
+
+    // ==== capture diagnostics (Diagnostics above) ====
+    void stand_in(float dt, const std::array<float, 3>& player, std::array<float, 3>& at, std::array<float, 3>& velocity) {
+        const float h = diag_.stand_in_heading * 0.017453293f, dx = std::sin(h), dz = std::cos(h);
+        if (!stand_in_start_) stand_in_start_ = player;
+        stand_in_travel_ += diag_.stand_in * dt;
+        if (test_ped_ && stand_in_travel_ > diag_.ahead + 6.f) {
+            const auto& p = peds_[*test_ped_];
+            if (p.mode == Mode::walk || p.mode == Mode::idle) { stand_in_travel_ = 0.f; peds_[*test_ped_].active = false; test_ped_.reset(); }
+        }
+        const auto& s = *stand_in_start_;
+        at = {s[0] + dx * stand_in_travel_, s[1], s[2] + dz * stand_in_travel_};
+        velocity = {dx * diag_.stand_in, 0.f, dz * diag_.stand_in};
+    }
+    void place_test_pedestrian(const std::array<float, 3>& player, const std::array<float, 3>& velocity, const GroundProbe& ground) {
+        const float speed = std::hypot(velocity[0], velocity[2]);
+        if (speed < 2.f || peds_.empty() || !ped_bank_) return;
+        const float fx = velocity[0] / speed, fz = velocity[2] / speed;
+        if (test_ped_) { // keep it until the skater has passed it and it is done reacting
+            const auto& p = peds_[*test_ped_];
+            const float ahead = (p.actor.world[12] - player[0]) * fx + (p.actor.world[14] - player[2]) * fz;
+            if (frame_ % 30 == 0)
+                std::cout << "LIVING_WORLD_DIAG skater " << player[0] << ',' << player[2] << " speed " << speed << " test pedestrian ahead " << ahead << " beside "
+                          << (p.actor.world[12] - player[0]) * fz - (p.actor.world[14] - player[2]) * fx << " mode " << static_cast<int>(p.mode) << '\n';
+            if (p.active && (ahead > -5.f || !(p.mode == Mode::walk || p.mode == Mode::idle))) return;
+        }
+        std::size_t k = test_ped_ ? *test_ped_ : 0;
+        if (!test_ped_) while (k < peds_.size() && peds_[k].active) ++k;
+        if (k == peds_.size()) k = 0;
+        // left of the travel: the travel turned +90 degrees about +Y
+        const float x = player[0] + fx * diag_.ahead + fz * diag_.side, z = player[2] + fz * diag_.ahead - fx * diag_.side;
+        const auto y = ground(x, player[1] + 3.f, z, 10.f);
+        if (!y) return;
+        auto& p = peds_[k];
+        p.actor.world = yaw_matrix(std::atan2(fx, fz) + diag_.face * 0.017453293f, x, *y, z);
+        start_idle(p, 0.f);
+        p.timer = 1e9f; // stands until it reacts
+        if (!p.active) dress(p.look, true);
+        p.active = true;
+        test_ped_ = k;
+        std::cout << "LIVING_WORLD_DIAG test pedestrian " << p.recipe << " at " << x << ',' << *y << ',' << z << " (skater " << player[0] << ','
+                  << player[1] << ',' << player[2] << " velocity " << velocity[0] << ',' << velocity[1] << ',' << velocity[2] << ")\n";
+    }
+    void send_test_pedestrian(const std::array<float, 3>& player, const std::array<float, 3>& velocity) {
+        if (!nav_ || !ped_bank_ || peds_.empty() || std::hypot(velocity[0], velocity[2]) > policy_.avoid_min_speed) return;
+        if (test_ped_) toward_min_ = std::min(toward_min_, std::hypot(peds_[*test_ped_].actor.world[12] - player[0], peds_[*test_ped_].actor.world[14] - player[2]));
+        if (frame_ < toward_next_) return;
+        if (test_ped_) std::cout << "LIVING_WORLD_DIAG walking test pedestrian closest approach " << toward_min_ << " m\n";
+        toward_next_ = frame_ + 900;
+        toward_min_ = 1e9f;
+        const float d = diag_.toward;
+        for (int tries = 0; tries < 8; ++tries) {
+            const float a = static_cast<float>(toward_turn_++ % 8) * 0.7853982f, dx = std::sin(a), dz = std::cos(a);
+            const auto from = nav_->locate(player[0] - dx * d, player[1], player[2] - dz * d, 1.f, 2.5f);
+            const auto to = nav_->locate(player[0] + dx * d, player[1], player[2] + dz * d, 1.f, 2.5f);
+            if (!from || !to || !nav_->raycast(*from, *to)) continue;
+            std::size_t k = test_ped_ ? *test_ped_ : 0;
+            if (!test_ped_) while (k < peds_.size() && peds_[k].active) ++k;
+            if (k == peds_.size()) k = 0;
+            auto& p = peds_[k];
+            p.actor.world = yaw_matrix(std::atan2(dx, dz), from->position[0], from->position[1], from->position[2]);
+            if (!p.active) dress(p.look, true);
+            p.active = true;
+            start_walk(p, 0.f);
+            p.timer = 1e9f;
+            p.path = {to->position};
+            p.corner = 0;
+            p.target = to->position;
+            p.resume = false;
+            p.give_way_cooldown = 0.f;
+            test_ped_ = k;
+            std::cout << "LIVING_WORLD_DIAG walking test pedestrian " << p.recipe << " from " << from->position[0] << ',' << from->position[2] << " to "
+                      << to->position[0] << ',' << to->position[2] << " through the skater at " << player[0] << ',' << player[2] << '\n';
+            return;
+        }
+    }
+    bool freeze_moment() {
+        const auto& f = diag_.freeze;
+        const auto at = [](const Pedestrian& a, float fraction) { return a.clip && a.time >= fraction * ClipBank::duration(*a.clip); };
+        if (f.starts_with("ped_"))
+            for (std::size_t k = 0; k < peds_.size(); ++k) {
+                const auto& p = peds_[k];
+                if (!p.active || (test_ped_ && k != *test_ped_)) continue;
+                if ((f == "ped_avoid" && p.mode == Mode::avoid && at(p.actor, 0.4f)) || (f == "ped_fall" && p.mode == Mode::fall && at(p.actor, 0.6f)) ||
+                    (f == "ped_down" && p.mode == Mode::down && p.timer < policy_.recovery_time - 0.3f) ||
+                    (f == "ped_getup" && p.mode == Mode::getup && at(p.actor, 0.5f))) return true;
+            }
+        if (f.starts_with("ai_"))
+            for (std::size_t k = 0; k < ais_.size(); ++k) {
+                const auto& a = ais_[k];
+                if (!a.active) continue;
+                const bool flip = !a.trick.starts_with("OLLIE") && !a.trick.starts_with("NOLLIE");
+                if ((f == "ai_air" && a.move == Move::air && a.airborne && at(a.actor, 0.35f)) || (f == "ai_push" && a.move == Move::push && at(a.actor, 0.4f)) ||
+                    (f == "ai_flip" && flip && a.move == Move::air && a.airborne && at(a.actor, 0.3f)) ||
+                    (f == "ai_grab" && a.move == Move::grab && a.actor.time > 0.3f)) { focus_ai_ = k; return true; }
+            }
+        if (f == "car_stop")
+            for (const auto& c : cars_) if (c.active && c.braking_for_skater && c.speed < 0.5f) return true;
+        return false;
+    }
+    // Camera eye and target for `follow` (nullopt: leave the camera alone).
+    std::optional<std::array<float, 6>> follow_view() const {
+        const auto view = [](const Mat4& w, float side, float back, float up, float look_up, float look_ahead) {
+            return std::array<float, 6>{w[12] + w[0] * side - w[8] * back, w[13] + up, w[14] + w[2] * side - w[10] * back,
+                                        w[12] + w[8] * look_ahead, w[13] + look_up, w[14] + w[10] * look_ahead};
+        };
+        if (diag_.follow == "drive" && drive_) { // a gameplay-like camera behind the stand-in the population follows
+            const auto& p = *drive_;
+            const float speed = std::hypot(drive_velocity_[0], drive_velocity_[2]);
+            const float fx = speed > 0.f ? drive_velocity_[0] / speed : 0.f, fz = speed > 0.f ? drive_velocity_[2] / speed : 1.f;
+            return std::array<float, 6>{p[0] - fx * 5.f, p[1] + 2.2f, p[2] - fz * 5.f, p[0] + fx * 3.f, p[1] + 1.f, p[2] + fz * 3.f};
+        }
+        if (diag_.follow == "ai") {
+            const AiSlot* a = focus_ai_ && ais_[*focus_ai_].active ? &ais_[*focus_ai_] : nullptr;
+            for (const auto& s : ais_) if (!a && s.active && s.move != Move::ride) a = &s;
+            for (const auto& s : ais_) if (!a && s.active) a = &s;
+            if (a) return view(a->actor.world, 3.f, 1.f, 1.1f, 0.8f, 0.f);
+        } else if (diag_.follow == "ped") {
+            const PedSlot* p = test_ped_ && peds_[*test_ped_].active ? &peds_[*test_ped_] : nullptr;
+            for (const auto& s : peds_) if (!p && s.active) p = &s;
+            if (p) return view(p->actor.world, 3.f, -2.f, 1.3f, 0.8f, 0.f);
+        } else if (diag_.follow == "car") {
+            const CarSlot* c = nullptr;
+            for (const auto& s : cars_) if (!c && s.active && s.braking_for_skater) c = &s;
+            for (const auto& s : cars_) if (!c && s.active) c = &s;
+            if (c) return view(c->vehicle.world, 7.f, -2.f, 2.5f, 0.8f, 5.f);
+        }
+        return std::nullopt;
+    }
+    Diagnostics diag_ = Diagnostics::from_environment();
+    bool frozen_ = false;
+    std::optional<std::size_t> test_ped_, focus_ai_;
+    std::optional<std::array<float, 3>> stand_in_start_;
+    float stand_in_travel_ = 0.f;
+
+    Policy policy_;
+    RayProbe ray_;
+    const NavMesh* nav_ = nullptr;
+    std::size_t nav_paths_ = 0, nav_failures_ = 0, nav_off_mesh_ = 0; // diagnostics
+    std::size_t give_ways_ = 0, turn_asides_ = 0, separations_ = 0, overlap_updates_ = 0; // diagnostics: pedestrian-pedestrian situations
+    std::array<std::size_t, 3> separations_by_state_{}; // pairs pushed apart: both walking, one standing, both standing
+    static float cross(float ux, float uz, float vx, float vz) { return ux * vz - uz * vx; } // > 0: v is left of u (x / z)
+    const Census* census_ = nullptr;
+    const Roads* roads_ = nullptr;
+    std::vector<PedSlot> peds_;
+    std::vector<CarSlot> cars_;
+    std::vector<AiSlot> ais_;
+    const ClipBank* ped_bank_ = nullptr;
+    std::array<int, 6> collision_bones_{-1, -1, -1, -1, -1, -1}; // Hips, Neck, RightArm, RightForeArm, LeftArm, LeftForeArm
+    bool physics_contacts_ = false;
+    std::size_t contacts_ = 0;
+    const ClipBank* skater_bank_ = nullptr;
+    const AiPaths* lines_ = nullptr;
+    std::vector<std::string> flips_, nollie_flips_;
+    std::string ollie_, nollie_;
+    std::array<float, 3> centre_{};         // the pedestrian census centre (shifted ahead with speed)
+    std::array<float, 3> vehicle_centre_{}; // the vehicle census centre (shift 0: the skater)
+    mutable std::optional<std::array<float, 3>> eye_; // the camera the population was last posed for (the AI origin)
+    std::optional<std::array<float, 3>> drive_; // diagnostics drive=1: the stand-in the population follows
+    std::array<float, 3> drive_velocity_{};
+    float speed_kmh_ = 0.f;
+    std::uint64_t frame_ = 0;
+    std::uint64_t toward_next_ = 0; // ped_toward: the next send, its heading, the closest approach so far
+    unsigned toward_turn_ = 0;
+    float toward_min_ = 1e9f;
+    float ai_clock_ = 1.f;
+    bool filled_ = false;
+    std::size_t avoids_ = 0, knockdowns_ = 0, skater_stops_ = 0, ai_pushes_ = 0, ai_pops_ = 0, ai_joins_ = 0;
+    std::size_t road_changes_ = 0; // diagnostics events=1: vehicles moving onto another road or passage
+    std::mt19937 rng_{0x5EED5u}; // fixed seed: runs repeat (the TU3 living-world random stream is not recovered)
+};
+
+} // namespace skate3::viewer::living_world

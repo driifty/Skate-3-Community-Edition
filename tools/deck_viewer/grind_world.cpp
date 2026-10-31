@@ -499,11 +499,17 @@ StaticProvider StaticProvider::from_map(const std::vector<assets::SkateRail>& ra
     if (extension->schema != 1 || wmet != 1) fail("Expected exactly one WMET schema 1 extension");
     const Json manifest =
         JsonParser(std::string_view(reinterpret_cast<const char*>(extension->payload.data()), extension->payload.size())).parse();
-    const auto* mode = manifest["grind_coordinate_policy"]["mode"].as_str();
-    if (!mode || *mode != "world_space") fail("Static grind provider requires verified world_space spline payloads");
     const auto* records = manifest["grind_splines"].as_array();
     if (!records) fail("WMET grind_splines array missing");
-    if (records->size() != rails.size()) fail("WMET/package rail count mismatch");
+    // The map's own rails have WMET records; HOST skate.Park objects merged at load (assets::merge_skate_object) append theirs,
+    // already placed in world space and named "object:<instance>/...", after them.
+    const std::size_t stock = records->size();
+    const auto* mode = manifest["grind_coordinate_policy"]["mode"].as_str();
+    if (stock && (!mode || *mode != "world_space")) fail("Static grind provider requires verified world_space spline payloads");
+    if (stock > rails.size()) fail("WMET/package rail count mismatch");
+    for (std::size_t rail = stock; rail < rails.size(); ++rail)
+        if (!rails[rail].name.starts_with("object:") || rails[rail].name.find('/') == std::string::npos)
+            fail("WMET/package rail count mismatch");
     const auto bytes = build_spline_blob(rails);
     StaticProvider provider;
     decode_spline_blob(bytes, provider.primitives_, provider.metadata_);
@@ -518,26 +524,31 @@ StaticProvider StaticProvider::from_map(const std::vector<assets::SkateRail>& ra
     spatial_bounds.reserve(provider.primitives_.size());
     std::size_t ordinal = 0;
     for (std::size_t rail = 0; rail < rails.size(); ++rail) {
-        const Json& record = (*records)[rail];
         const auto& package_rail = rails[rail];
         if (package_rail.native.empty()) fail("Stock rail " + package_rail.name + " lacks native cubic payload");
-        Source source{json_string(record, "stream_file"), json_string(record, "asset_id"), json_number(record, "section_index"),
-                      json_number(record, "section_offset")};
-        const std::uint64_t source_rail = json_number(record, "rail_index");
-        const std::string expected_name =
-            source.asset_id + "_" + std::to_string(source.section_index) + "_" + std::to_string(source_rail);
-        if (package_rail.name != expected_name) fail("Stock rail provenance/name mismatch: " + package_rail.name);
         const std::size_t header = 16 + rail * 32;
         const std::size_t first = word(header + 20);
         const std::size_t last = word(header + 24);
         const std::size_t count = (last - first) / 144 + 1;
-        const std::uint64_t spline_id = (std::uint64_t(word(header)) << 32) | word(header + 4);
-        const std::uint64_t type_signature = (std::uint64_t(word(header + 8)) << 32) | word(header + 12);
-        const auto closed = record["closed"].as_bool();
-        if (parse_id(record, "spline_id") != spline_id || json_number(record, "segment_count") != count ||
-            parse_id(record, "type_signature") != type_signature || json_number(record, "flags") != word(header + 16) ||
-            json_number(record, "trailing_word") != word(header + 28) || !closed || *closed != package_rail.closed)
-            fail("Stock rail native identity/count mismatch: " + package_rail.name);
+        Source source;
+        if (rail >= stock) { // a placed object: one source (search group) per object instance
+            source = Source{"object", package_rail.name.substr(0, package_rail.name.find('/')), 0, 0};
+        } else {
+            const Json& record = (*records)[rail];
+            source = Source{json_string(record, "stream_file"), json_string(record, "asset_id"), json_number(record, "section_index"),
+                            json_number(record, "section_offset")};
+            const std::uint64_t source_rail = json_number(record, "rail_index");
+            const std::string expected_name =
+                source.asset_id + "_" + std::to_string(source.section_index) + "_" + std::to_string(source_rail);
+            if (package_rail.name != expected_name) fail("Stock rail provenance/name mismatch: " + package_rail.name);
+            const std::uint64_t spline_id = (std::uint64_t(word(header)) << 32) | word(header + 4);
+            const std::uint64_t type_signature = (std::uint64_t(word(header + 8)) << 32) | word(header + 12);
+            const auto closed = record["closed"].as_bool();
+            if (parse_id(record, "spline_id") != spline_id || json_number(record, "segment_count") != count ||
+                parse_id(record, "type_signature") != type_signature || json_number(record, "flags") != word(header + 16) ||
+                json_number(record, "trailing_word") != word(header + 28) || !closed || *closed != package_rail.closed)
+                fail("Stock rail native identity/count mismatch: " + package_rail.name);
+        }
         std::size_t asset = grouped.size();
         for (std::size_t g = 0; g < grouped.size(); ++g)
             if (grouped[g].first == source) { asset = g; break; }

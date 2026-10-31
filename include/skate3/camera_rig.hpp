@@ -55,6 +55,23 @@ struct CameraSubject {
     CamVec root_x{1, 0, 0}, root_y{0, 1, 0}, root_z{0, 0, 1};
     bool offboard_air = false, onboard_air = false, running_out = false, handplant = false, hippy_jump = false, hippy_hurdle = false,
          moving_object = false, dropping_in = false;
+    // ==== camera ==== the look stick, Subject+576 (setter vtable +120, getter +472): 82DF69C0 publishes PhysOutSkeleton
+    // +552 / +556 (= Processed2704 / 2708, this tick's OB_LookAtX / Y attributes; 82DB75CC..75EC), X negated by the
+    // front-end option byte 193 and Y by 192 (camera globals +24 / +25, 82DF76DC..7734). The compass orbit (heading 6),
+    // the FreeCamManager pitch and blend types 17 / 18 / 19 read it. Zero = the stick centred (or not published).
+    std::array<float, 2> look{};
+    // ==== bails ==== cameragraph_low.xml "WipeOut" (checked before OffBoard / OnBoard): IsWipingOut reads `wiping_out`;
+    // IsBrokenBoneSlowMo reads `broken_bone_slowmo`; IsWipeoutBodyTweak compares `wipeout_body_tweak` (the wipeout
+    // control profile: 0 free fall, 1 cannon ball, 2 judo kick, 3 swan dive, 4 torpedo). research/BAILS.md "Camera".
+    // wipeout_branch: the host publishes these (false: the graph skips WipeOut, as before).
+    bool wipeout_branch = false;
+    bool broken_bone_slowmo = false;
+    unsigned wipeout_body_tweak = 0;
+    // ==== bails ==== Subject+685 (PhysOut Air+452: the Wipeout300 Fill sets it while its retained-velocity flag is on,
+    // 82D3F008) and Subject+560 (Collision+64 = the wipeout's predicted impact position): the follow compass (heading 7,
+    // 82DF4608) then aims at the look target; 452 also gates 82DFE5CC and the reference-height smoothing 82E040C4.
+    bool fixed_in_air = false;
+    CamVec compass_look_target{};
 };
 
 struct CameraView { CamVec position{}; float yaw = 0.f, pitch = 0.f, roll = 0.f, fov_y = 1.f; }; // pitch + looks up, radians
@@ -109,6 +126,9 @@ struct CameraSettings {
     float shake_data_fps = 0, shake_translation_multiplier = 0, shake_rotation_multiplier = 0, shake_dutch_multiplier = 0;
     float drop_min_test = 0, drop_total_time = 0, drop_max_test = 0, drop_max_depth = 0;
     float compass_response = 0, compass_lineup_time = 0, compass_lineup_speed = 0, compass_min_speed = 0, compass_max_speed = 0, compass_max_size = 0, compass_smoothing = 0;
+    // camera/freecam FreeCamElevationOffset / FreeCamElevationSpeed / FreeCamHeadingOffset / FreeCamHeadingSpeed
+    // (GameCameraParameters 936 / 944 / 948 / 956, ReadAttribs 8252F6E4..F728; camera_compass.hpp update_free_cam).
+    float free_cam_elevation_offset = 0, free_cam_elevation_speed = 0, free_cam_heading_offset = 0, free_cam_heading_speed = 0;
 };
 struct CameraProfile {
     std::unordered_map<std::string, ShotDefinition> shots;

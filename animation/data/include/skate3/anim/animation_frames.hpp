@@ -23,6 +23,11 @@ namespace skate3::anim {
 
 struct AnimationBanks;
 
+// How a clip's parts cover the hierarchy: full = every hierarchy part (the stock skater banks; anything else is
+// an error); prefix = the clip's parts map positionally onto the first hierarchy parts and the remaining bones stay
+// unanimated (living-world banks such as PedestrianSkeletonPres: 6 of 10 parts, no fingers / face / twist).
+enum class PartCoverage { full, prefix };
+
 struct ClipFrames {
     std::string name;
     std::uint64_t source_offset{};
@@ -34,6 +39,8 @@ struct ClipFrames {
     std::vector<std::uint32_t> channel_weights;
     // frames[frame][bone], bank hierarchy order.
     std::vector<std::vector<SqtWords>> frames;
+    // PartCoverage::prefix only: per bone, whether the clip animates it (empty = every bone).
+    std::vector<bool> animated;
     std::size_t frame_count() const { return frames.size(); }
 };
 
@@ -62,6 +69,11 @@ struct LazyRecord {
 class AnimationFrames {
 public:
     static AnimationFrames from_banks(const AnimationBanks& banks);
+    static AnimationFrames from_banks(const AnimationBanks& banks, PartCoverage coverage) {
+        auto out = from_banks(banks);
+        out.coverage_ = coverage;
+        return out;
+    }
 
     // Lookups are ASCII case-insensitive. Missing names and decode failures
     // throw std::runtime_error (a failed decode is cached and rethrown).
@@ -85,6 +97,7 @@ public:
     bool has_trajectory{};
 
 private:
+    PartCoverage coverage_ = PartCoverage::full;
     std::vector<std::shared_ptr<const abin::Bank>> banks_;
     std::map<std::string, std::unique_ptr<detail::LazyRecord<ClipFrames>>, std::less<>> clips_;
     std::map<std::pair<std::size_t, std::uint64_t>, std::unique_ptr<detail::LazyRecord<ReferencePose>>> poses_;

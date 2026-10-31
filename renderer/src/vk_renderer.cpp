@@ -12,6 +12,7 @@
 #include <fstream>
 #include <chrono>
 #include <optional>
+#include <map>
 #include <stdexcept>
 
 namespace skate3::render {
@@ -88,7 +89,7 @@ constexpr VkFormat depth_format = VK_FORMAT_D32_SFLOAT;
 constexpr std::uint32_t shadow_tile = 512, shadow_atlas_width = 3 * shadow_tile;
 constexpr VkFormat shadow_blur_format = VK_FORMAT_R16G16_UNORM;
 constexpr VkFormat shadow_raw_format = VK_FORMAT_R8G8B8A8_UNORM;
-constexpr VkDeviceSize shadow_uniform_stride = 512;
+constexpr VkDeviceSize shadow_uniform_stride = 8192;
 
 // map.frag ShadowFrame (std140).
 struct ShadowUniform {
@@ -100,6 +101,8 @@ struct ShadowUniform {
     std::uint32_t flags[4];
     float view_light[4];
     float water_pca[7][4],water_time[4];
+    float actor_look[3 * max_actor_looks][4]; // FrameParams::actor_looks, identity looks past its end
+    float cas_graphic[10][4]; // FrameParams::cas_graphics: per zone (a, b, c, live) and (d, e, f, 0)
 };
 static_assert(sizeof(ShadowUniform) <= shadow_uniform_stride);
 
@@ -222,7 +225,13 @@ struct VulkanRenderer::Impl {
         VkImage image = VK_NULL_HANDLE;
         VkDeviceMemory memory = VK_NULL_HANDLE;
         VkImageView view = VK_NULL_HANDLE;
+        std::shared_ptr<const assets::SkateTexture> original_pixels;
+        std::uint64_t allocation_bytes=0;
     };
+    using TextureCacheKey=std::tuple<std::string,std::uint32_t,std::uint32_t>;
+    std::multimap<TextureCacheKey,Texture> retained_textures;
+    std::uint64_t retained_texture_bytes=0;
+    std::uint64_t retained_texture_limit=1536ull<<20;
     std::vector<Texture> textures; // [0] = 1x1 white
     std::vector<Texture> cube_textures; // [0] = 1x1 white cube, then VisualMapData::environment_textures
     std::vector<std::pair<std::uint32_t,std::uint32_t>> ui_sizes;
@@ -247,6 +256,19 @@ struct VulkanRenderer::Impl {
     VkDescriptorSet map_set = VK_NULL_HANDLE;
     VkPipelineLayout map_layout = VK_NULL_HANDLE;
     VkPipelineCache map_pipeline_cache=VK_NULL_HANDLE;
+    std::size_t map_texture_capacity=0,map_cube_capacity=0;
+    struct RetainedMapPipelines {
+        VkPipeline opaque{},blend{},hair_back{},hair_front{};
+        VkPipelineLayout layout{};
+        VkDescriptorSetLayout descriptors{};
+    };
+    std::map<std::pair<std::size_t,std::size_t>,RetainedMapPipelines> retained_map_pipelines;
+    void destroy_retained_map_pipelines(RetainedMapPipelines& p){
+        for(auto pipeline:{p.opaque,p.blend,p.hair_back,p.hair_front})if(pipeline)vkDestroyPipeline(device,pipeline,nullptr);
+        if(p.layout)vkDestroyPipelineLayout(device,p.layout,nullptr);
+        if(p.descriptors)vkDestroyDescriptorSetLayout(device,p.descriptors,nullptr);
+        p={};
+    }
     VkPipeline map_opaque_pipeline = VK_NULL_HANDLE, map_blend_pipeline = VK_NULL_HANDLE;
     VkPipeline hair_back_faces = VK_NULL_HANDLE, hair_front_faces = VK_NULL_HANDLE;
     VkDescriptorSetLayout ui_set_layout = VK_NULL_HANDLE;
@@ -339,6 +361,9 @@ struct VulkanRenderer::Impl {
         }
         if (!physical) throw std::runtime_error("Vulkan: no Vulkan 1.3 device with graphics+present support");
         vkGetPhysicalDeviceMemoryProperties(physical, &memory_properties);
+        VkDeviceSize local_heap=0;
+        for(std::uint32_t i=0;i<memory_properties.memoryHeapCount;++i)if(memory_properties.memoryHeaps[i].flags&VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)local_heap=std::max(local_heap,memory_properties.memoryHeaps[i].size);
+        if(local_heap)retained_texture_limit=std::min<std::uint64_t>(retained_texture_limit,local_heap/4);
 
         const float priority = 1.f;
         VkDeviceQueueCreateInfo q{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
@@ -1064,6 +1089,17 @@ struct VulkanRenderer::Impl {
         std::memcpy(u.view_light,p.view_light.data(),sizeof u.view_light);
         std::memcpy(u.water_pca,p.water_pca.data(),sizeof u.water_pca);
         std::memcpy(u.water_time,p.water_time.data(),sizeof u.water_time);
+        for (std::size_t s = 0; s < max_actor_looks; ++s) {
+            if (s < p.actor_looks.size()) std::memcpy(u.actor_look[3 * s], p.actor_looks[s].data(), sizeof(float) * 12);
+            else { u.actor_look[3 * s][0] = 1.f; u.actor_look[3 * s + 1][2] = 1.f; u.actor_look[3 * s + 2][0] = 1.f; }
+        }
+        for (std::size_t z = 0; z < p.cas_graphics.size(); ++z) {
+            const auto& g = p.cas_graphics[z];
+            u.cas_graphic[2 * z][0] = g.map[0]; u.cas_graphic[2 * z][1] = g.map[1]; u.cas_graphic[2 * z][2] = g.map[2];
+            u.cas_graphic[2 * z][3] = g.live ? 1.f : 0.f;
+            u.cas_graphic[2 * z + 1][0] = g.map[3]; u.cas_graphic[2 * z + 1][1] = g.map[4]; u.cas_graphic[2 * z + 1][2] = g.map[5];
+            u.cas_graphic[2 * z + 1][3] = 0.f;
+        }
         std::memcpy(static_cast<std::uint8_t*>(shadow_uniform_mapped) + frame * shadow_uniform_stride, &u, sizeof u);
     }
 
@@ -1359,14 +1395,22 @@ struct VulkanRenderer::Impl {
         std::uint64_t h=14695981039346656037ull;
         for(unsigned char b:data){h^=b;h*=1099511628211ull;}return h;
     }
+    static constexpr std::uint64_t map_cache_limit=512ull*1024*1024;
+    std::filesystem::path map_cache_path() const {
+        // Keep obsolete shader builds out of the current cache. A valid Vulkan
+        // UUID alone does not stop unused older shader variants filling it.
+        const auto hash_words=[](std::span<const std::uint32_t> words){return cache_hash(std::span<const char>(reinterpret_cast<const char*>(words.data()),words.size()*sizeof(std::uint32_t)));};
+        VkPhysicalDeviceProperties props{};vkGetPhysicalDeviceProperties(physical,&props);
+        return std::filesystem::path("private")/("vulkan-map-"+std::to_string(hash_words(map_vert_spv))+"-"+std::to_string(hash_words(map_frag_spv))+"-"+std::to_string(props.vendorID)+"-"+std::to_string(props.deviceID)+"-"+std::to_string(props.driverVersion)+".cache");
+    }
     void load_map_pipeline_cache() {
         if(map_pipeline_cache)return;
         std::vector<char> data;
         constexpr std::uint64_t magic=0x3148434143333353ull;
         try {
-            std::ifstream file("private/vulkan-pipeline.cache",std::ios::binary|std::ios::ate);
+            std::ifstream file(map_cache_path(),std::ios::binary|std::ios::ate);
             const auto size=file?static_cast<std::streamoff>(file.tellg()):0;
-            if(size>=static_cast<std::streamoff>(24+sizeof(VkPipelineCacheHeaderVersionOne))&&size<64*1024*1024) {
+            if(size>=static_cast<std::streamoff>(24+sizeof(VkPipelineCacheHeaderVersionOne))&&static_cast<std::uint64_t>(size-24)<=map_cache_limit) {
                 std::array<std::uint64_t,3> envelope{};file.seekg(0);
                 file.read(reinterpret_cast<char*>(envelope.data()),24);
                 if(envelope[0]==magic&&envelope[1]==static_cast<std::uint64_t>(size-24)) {
@@ -1390,37 +1434,51 @@ struct VulkanRenderer::Impl {
         if(!map_pipeline_cache)return;
         try {
             std::size_t size=0;
-            if(vkGetPipelineCacheData(device,map_pipeline_cache,&size,nullptr)!=VK_SUCCESS||size>64*1024*1024)return;
+            if(vkGetPipelineCacheData(device,map_pipeline_cache,&size,nullptr)!=VK_SUCCESS)return;
+            if(size>map_cache_limit){std::cout<<"LOADING pipeline_cache not saved: bytes="<<size<<" limit="<<map_cache_limit<<'\n';return;}
             std::vector<char> data(size);
             if(vkGetPipelineCacheData(device,map_pipeline_cache,&size,data.data())!=VK_SUCCESS)return;
             data.resize(size);
             const std::array<std::uint64_t,3> envelope{0x3148434143333353ull,size,cache_hash(data)};
             if(!std::filesystem::is_directory("private"))return;
-            const auto temp=std::filesystem::path("private")/("vulkan-pipeline-"+std::to_string(GetCurrentProcessId())+".tmp");
+            const auto destination=map_cache_path();
+            auto temp=destination;temp+="."+std::to_string(GetCurrentProcessId())+".tmp";
             {std::ofstream file(temp,std::ios::binary|std::ios::trunc);file.write(reinterpret_cast<const char*>(envelope.data()),24);file.write(data.data(),static_cast<std::streamsize>(size));file.close();if(!file)return;}
-            if(!MoveFileExW(temp.c_str(),L"private/vulkan-pipeline.cache",MOVEFILE_REPLACE_EXISTING)) {std::error_code ec;std::filesystem::remove(temp,ec);}
+            if(!MoveFileExW(temp.c_str(),destination.c_str(),MOVEFILE_REPLACE_EXISTING)) {std::error_code ec;std::filesystem::remove(temp,ec);}
+            else std::cout<<"LOADING pipeline_cache saved bytes="<<size<<'\n';
         }catch(...){ /* Optional optimization; no gameplay dependency. */ }
     }
 
-    void destroy_visual_map(const std::function<void()>& progress={}) {
+    void destroy_visual_map(const std::function<void()>& progress={},bool keep_pipelines=false,bool cache_textures=false) {
+        if(!keep_pipelines){
         if (map_opaque_pipeline) vkDestroyPipeline(device, map_opaque_pipeline, nullptr);
         if (map_blend_pipeline) vkDestroyPipeline(device, map_blend_pipeline, nullptr);
         if (hair_back_faces) vkDestroyPipeline(device, hair_back_faces, nullptr);
         if (hair_front_faces) vkDestroyPipeline(device, hair_front_faces, nullptr);
         if (map_layout) vkDestroyPipelineLayout(device, map_layout, nullptr);
-        if (map_pool) vkDestroyDescriptorPool(device, map_pool, nullptr);
         if (map_set_layout) vkDestroyDescriptorSetLayout(device, map_set_layout, nullptr);
         map_opaque_pipeline = map_blend_pipeline = VK_NULL_HANDLE;
         hair_back_faces=hair_front_faces=VK_NULL_HANDLE;
         map_layout = VK_NULL_HANDLE;
-        map_pool = VK_NULL_HANDLE;
         map_set_layout = VK_NULL_HANDLE;
+        map_texture_capacity=map_cube_capacity=0;
+        }
+        if (map_pool) vkDestroyDescriptorPool(device, map_pool, nullptr);
+        map_pool = VK_NULL_HANDLE;
         map_set = VK_NULL_HANDLE;
         // Map descriptors/pipelines are detached above; the loader draws only its
         // separate UI atlas. Yield while retiring thousands of old allocations.
         auto last=std::chrono::steady_clock::now();
         for (Texture& t : textures) {
-            destroy_image(t.image,t.memory,t.view);
+            if(cache_textures&&t.original_pixels&&t.allocation_bytes<=retained_texture_limit){
+                while(!retained_textures.empty()&&retained_texture_bytes+t.allocation_bytes>retained_texture_limit){
+                    auto old=retained_textures.begin();retained_texture_bytes-=old->second.allocation_bytes;
+                    destroy_image(old->second.image,old->second.memory,old->second.view);retained_textures.erase(old);
+                }
+                const auto& pixels=*t.original_pixels;
+                retained_texture_bytes+=t.allocation_bytes;
+                retained_textures.emplace(TextureCacheKey{pixels.name,pixels.width,pixels.height},std::move(t));t={};
+            }else destroy_image(t.image,t.memory,t.view);
             if(progress&&std::chrono::steady_clock::now()-last>=std::chrono::milliseconds(8)) {
                 progress();last=std::chrono::steady_clock::now();
             }
@@ -1460,6 +1518,9 @@ struct VulkanRenderer::Impl {
         struct Pending { std::uint32_t slot, width, height, levels; VkDeviceSize offset; };
         const VkDeviceSize batch_limit = progress ? 16ull << 20 : 256ull << 20;
         std::uint64_t gpu_bytes = 0;
+        std::size_t reused_images=0;
+        auto cache_progress=std::chrono::steady_clock::now();
+        const bool cacheable=!cube&&!ui&&!custom_target;
         std::array<std::uint8_t, 24> white;
         white.fill(255);
         auto& target = custom_target ? *custom_target : cube ? cube_textures : (ui ? ui_textures : textures);
@@ -1476,6 +1537,21 @@ struct VulkanRenderer::Impl {
             const std::size_t first = next;
             for (; next < total; ++next) {
                 const bool is_white = next == 0 || texture(next - 1).width == 0;
+                if(cacheable&&!is_white){
+                    const auto& src=texture(next-1);
+                    const auto range=retained_textures.equal_range(TextureCacheKey{src.name,src.width,src.height});
+                    auto found=range.first;
+                    for(;found!=range.second;++found)if(found->second.original_pixels->rgba==src.rgba)break;
+                    if(found!=range.second){
+                        retained_texture_bytes-=found->second.allocation_bytes;
+                        gpu_bytes+=found->second.allocation_bytes;
+                        target[next]=std::move(found->second);retained_textures.erase(found);++reused_images;
+                        if(progress&&next%32==0&&std::chrono::steady_clock::now()-cache_progress>=std::chrono::milliseconds(8)){
+                            progress();cache_progress=std::chrono::steady_clock::now();
+                        }
+                        continue;
+                    }
+                }
                 const std::uint32_t w = is_white ? 1 : texture(next - 1).width, h = is_white ? 1 : texture(next - 1).height / layers;
                 const VkDeviceSize size = VkDeviceSize{w} * h * layers * 4;
                 if (!batch.empty() && bytes + size > batch_limit) break;
@@ -1483,6 +1559,7 @@ struct VulkanRenderer::Impl {
                 bytes += (size + 15) & ~VkDeviceSize{15};
             }
             (void)first;
+            if(batch.empty())continue;
             Buffer staging = make_buffer(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                                          VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
             void* mapped = nullptr;
@@ -1514,12 +1591,14 @@ struct VulkanRenderer::Impl {
                 check(vkAllocateMemory(device, &alloc, nullptr, &t.memory), "vkAllocateMemory(texture)");
                 check(vkBindImageMemory(device, t.image, t.memory, 0), "vkBindImageMemory(texture)");
                 gpu_bytes += req.size;
+                t.allocation_bytes=req.size;
                 VkImageViewCreateInfo v{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
                 v.image = t.image;
                 v.viewType = cube ? VK_IMAGE_VIEW_TYPE_CUBE : VK_IMAGE_VIEW_TYPE_2D;
                 v.format = d.format;
                 v.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, p.levels, 0, layers};
                 check(vkCreateImageView(device, &v, nullptr, &t.view), "vkCreateImageView(texture)");
+                if(cacheable&&!is_white)t.original_pixels=std::make_shared<const assets::SkateTexture>(texture(p.slot-1));
             }
             vkUnmapMemory(device, staging.memory);
 
@@ -1570,6 +1649,7 @@ struct VulkanRenderer::Impl {
             destroy(staging);
             if(progress)progress();
         }
+        if(cacheable)std::cout<<"LOADING texture_cache reused="<<reused_images<<" total="<<source_count<<" retained_mb="<<(retained_texture_bytes>>20)<<'\n';
         return gpu_bytes;
     }
 
@@ -1587,20 +1667,51 @@ struct VulkanRenderer::Impl {
             if(presentation)std::cout<<"LOADING gpu phase="<<phase<<" elapsed_ms="<<std::chrono::duration<double,std::milli>(now-began).count()<<'\n';
             if(progress)progress();phase=next;began=std::chrono::steady_clock::now();
         };
-        vkDeviceWaitIdle(device);
-        destroy_visual_map(progress);
-        stage("textures");
-        const std::size_t slots = source.size() + 1;
+        const std::size_t actual_slots = source.size() + 1;
         const std::size_t cube_slots = data.environment_textures.size() + 1;
+        // Stable small-scene descriptor layout: different pro texture counts
+        // must not force the driver to compile the same giant shader again.
+        // Fill unused descriptors with white; retain live compatible pipelines.
+        // District character replacements need stable layouts too: previously
+        // each different pro texture count could trigger another full shader
+        // compile. Bound a power-of-two capacity by the actual device limits.
+        std::size_t capacity=128;
+        while(capacity<actual_slots)capacity*=2;
+        const bool supported_capacity=capacity+cube_slots<=limits.maxPerStageDescriptorSampledImages&&capacity+cube_slots<=limits.maxDescriptorSetSampledImages;
+        const std::size_t slots=supported_capacity?capacity:actual_slots;
+        vkDeviceWaitIdle(device);
+        // Career districts and the CAS room need different descriptor layouts.
+        // Retain both sets of driver-compiled pipelines across round trips.
+        if(map_layout&&(map_texture_capacity!=slots||map_cube_capacity!=cube_slots)){
+            const auto key=std::pair{map_texture_capacity,map_cube_capacity};
+            auto& saved=retained_map_pipelines[key];destroy_retained_map_pipelines(saved);
+            saved={map_opaque_pipeline,map_blend_pipeline,hair_back_faces,hair_front_faces,map_layout,map_set_layout};
+            map_opaque_pipeline=map_blend_pipeline=hair_back_faces=hair_front_faces=VK_NULL_HANDLE;
+            map_layout=VK_NULL_HANDLE;map_set_layout=VK_NULL_HANDLE;
+            map_texture_capacity=map_cube_capacity=0;
+        }
+        if(!map_layout){
+            const auto cached=retained_map_pipelines.find({slots,cube_slots});
+            if(cached!=retained_map_pipelines.end()){
+                const auto p=cached->second;
+                map_opaque_pipeline=p.opaque;map_blend_pipeline=p.blend;hair_back_faces=p.hair_back;hair_front_faces=p.hair_front;
+                map_layout=p.layout;map_set_layout=p.descriptors;map_texture_capacity=slots;map_cube_capacity=cube_slots;
+                retained_map_pipelines.erase(cached);
+            }
+        }
+        while(retained_map_pipelines.size()>8){auto first=retained_map_pipelines.begin();destroy_retained_map_pipelines(first->second);retained_map_pipelines.erase(first);}
+        const bool reuse_pipelines=map_layout&&map_opaque_pipeline&&map_blend_pipeline&&hair_back_faces&&hair_front_faces&&map_texture_capacity==slots&&map_cube_capacity==cube_slots;
+        destroy_visual_map(progress,reuse_pipelines,true);
+        stage("textures");
         if (slots + cube_slots > limits.maxPerStageDescriptorSampledImages || samplers.size() > limits.maxPerStageDescriptorSamplers ||
             slots + cube_slots > limits.maxDescriptorSetSampledImages || samplers.size() > limits.maxDescriptorSetSamplers)
             throw std::runtime_error("Vulkan: too many map textures for one descriptor array on this device");
         for (const VisualMaterial& m : data.materials)
-            if (m.albedo >= slots || m.lightmap >= slots || m.decal >= slots || m.normal >= slots || m.specular >= slots ||
-                m.environment >= cube_slots || m.reserved[0]>=slots || m.reserved[1]>=slots)
+            if (m.albedo >= actual_slots || m.lightmap >= actual_slots || m.decal >= actual_slots || m.normal >= actual_slots || m.specular >= actual_slots ||
+                m.environment >= cube_slots || m.reserved[0]>=actual_slots || m.reserved[1]>=actual_slots)
                 throw std::runtime_error("Vulkan: material references a missing texture");
         for (const std::uint32_t id : data.environment_textures) {
-            if (!id || id >= slots || !source[id - 1].width || source[id - 1].height != source[id - 1].width * 6)
+            if (!id || id >= actual_slots || !source[id - 1].width || source[id - 1].height != source[id - 1].width * 6)
                 throw std::runtime_error("Vulkan: environment texture is not a complete six-face cube");
         }
 
@@ -1687,7 +1798,7 @@ struct VulkanRenderer::Impl {
         VkDescriptorSetLayoutCreateInfo sl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
         sl.bindingCount = static_cast<std::uint32_t>(std::size(bindings));
         sl.pBindings = bindings;
-        check(vkCreateDescriptorSetLayout(device, &sl, nullptr, &map_set_layout), "vkCreateDescriptorSetLayout(map)");
+        if(!reuse_pipelines)check(vkCreateDescriptorSetLayout(device, &sl, nullptr, &map_set_layout), "vkCreateDescriptorSetLayout(map)");
         const VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, static_cast<std::uint32_t>(slots + cube_slots + 3)},
                                               {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1},
                                               {VK_DESCRIPTOR_TYPE_SAMPLER, static_cast<std::uint32_t>(samplers.size() + 3)},
@@ -1704,7 +1815,7 @@ struct VulkanRenderer::Impl {
         check(vkAllocateDescriptorSets(device, &ai, &map_set), "vkAllocateDescriptorSets(map)");
         std::vector<VkDescriptorImageInfo> image_infos(slots);
         for (std::size_t i = 0; i < slots; ++i)
-            image_infos[i] = {VK_NULL_HANDLE, textures[i].view ? textures[i].view : textures[0].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+            image_infos[i] = {VK_NULL_HANDLE, i<textures.size()&&textures[i].view ? textures[i].view : textures[0].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         std::array<VkDescriptorImageInfo, std::tuple_size_v<decltype(samplers)>> sampler_infos{};
         for (std::size_t i = 0; i < samplers.size(); ++i) sampler_infos[i].sampler = samplers[i];
         std::vector<VkDescriptorImageInfo> cube_infos(cube_slots);
@@ -1729,7 +1840,11 @@ struct VulkanRenderer::Impl {
         l.pSetLayouts = &map_set_layout;
         l.pushConstantRangeCount = 1;
         l.pPushConstantRanges = &range;
-        check(vkCreatePipelineLayout(device, &l, nullptr, &map_layout), "vkCreatePipelineLayout(map)");
+        if(!reuse_pipelines)check(vkCreatePipelineLayout(device, &l, nullptr, &map_layout), "vkCreatePipelineLayout(map)");
+        if(reuse_pipelines){
+            std::cout<<"LOADING pipelines reused capacity="<<slots<<" cubes="<<cube_slots<<'\n';
+            stage("complete");return stats;
+        }
         const VkVertexInputBindingDescription mb{0, sizeof(assets::SkateVertex), VK_VERTEX_INPUT_RATE_VERTEX};
         const VkVertexInputAttributeDescription ma[] = {
             {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(assets::SkateVertex, position)},
@@ -1764,6 +1879,7 @@ struct VulkanRenderer::Impl {
             ready=pending.get();
         }else ready=compile();
         map_opaque_pipeline=ready[0];map_blend_pipeline=ready[1];hair_back_faces=ready[2];hair_front_faces=ready[3];
+        map_texture_capacity=slots;map_cube_capacity=cube_slots;
         stage("complete");
         return stats;
     }
@@ -2329,6 +2445,10 @@ struct VulkanRenderer::Impl {
             vkDeviceWaitIdle(device);
             destroy_ui();
             destroy_visual_map();
+            for(auto& [key,texture]:retained_textures)destroy_image(texture.image,texture.memory,texture.view);
+            retained_textures.clear();retained_texture_bytes=0;
+            for(auto& [key,pipelines]:retained_map_pipelines)destroy_retained_map_pipelines(pipelines);
+            retained_map_pipelines.clear();
             if(map_pipeline_cache)vkDestroyPipelineCache(device,map_pipeline_cache,nullptr);
             for (std::uint32_t i = 0; i < frames_in_flight; ++i) {
                 if (debug_mapped[i]) vkUnmapMemory(device, debug_lines[i].memory);

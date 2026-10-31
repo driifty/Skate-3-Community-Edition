@@ -164,4 +164,11 @@ struct SkateLoadOptions {
 SkateMap parse_skate_map(std::span<const std::uint8_t> bytes, const SkateLoadOptions& = {});
 SkateMap load_skate_map(const std::filesystem::path&, const SkateLoadOptions& = {});
 
+// HOST (skate.Park editor): appends a render-only object map (tools/park/convert_park_objects.py) to `map`, rotated by `yaw`
+// radians about +Y and moved to `position`: its textures, materials, vertices, indices and collision triangles, with the
+// one-based texture / material ids shifted, and its native grind rails (renamed "object:<instance>/<name>"). Returns the object's
+// collision triangles in world space.
+std::vector<SkateCollision> merge_skate_object(SkateMap& map, const SkateMap& object, std::array<float, 3> position, float yaw,
+                                               std::string_view instance = {});
+
 } // namespace skate3::assets

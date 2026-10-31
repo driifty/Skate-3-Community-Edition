@@ -41,6 +41,10 @@ inline constexpr std::uint32_t dynamic_lit = 1u << 3;   // HOST: skater/board su
 inline constexpr std::uint32_t hair_passes = 1u << 4;   // strand alpha blend, never a fixed alpha cutoff
 inline constexpr std::uint32_t native_world = 1u << 6; // original world PS input bank
 inline constexpr std::uint32_t native_frame = 1u << 5; // full-float authored T/B packed in S3SKTR05/06 vertex
+// Living world actors (map.frag): the material takes the i_colorize_red / i_colorize_blue mask of livingworld_stamp /
+// vehicle _defaultPS; bits 16..23 hold its look slot (FrameParams::actor_looks, 1-based; 0 none).
+inline constexpr std::uint32_t colorize = 1u << 9;
+inline constexpr std::uint32_t actor_slot_shift = 16;
 } // namespace visual_material_flags
 
 struct VisualMapData {

@@ -152,12 +152,16 @@ std::size_t saturating_size(float count) {
 // Every part is checked (codec frame/channel counts, coverage) before any frame
 // storage is allocated; the reference interleaves checks with decoding, so only
 // the reported error can differ, and only for data that is malformed twice.
+// coverage prefix (living-world banks, e.g. PedestrianSkeletonPres): the parts decode positionally onto the
+// first hierarchy parts and the remaining bones are left unanimated (`animated` false, zero words); the
+// pedestrian clips carry 6 of the hierarchy's 10 parts (no fingers / face / twist). full: every part, as before.
 Frames decode_parts(const abin::Bank& bank, const std::vector<abin::PartEntry>& parts, std::size_t count,
-                    abin::Codec codec) {
+                    abin::Codec codec, PartCoverage coverage = PartCoverage::full, std::vector<bool>* animated = nullptr) {
     const abin::Hierarchy* hierarchy = bank.hierarchy();
     if (!hierarchy) fail("Missing stock hierarchy");
     const std::size_t bones = hierarchy->bone_count;
-    if (parts.size() != hierarchy->parts.size()) fail("Animation part count differs from hierarchy");
+    if (coverage == PartCoverage::full ? parts.size() != hierarchy->parts.size() : parts.size() > hierarchy->parts.size())
+        fail("Animation part count differs from hierarchy");
     struct Pending {
         std::optional<VbrDecoder> vbr;
         std::optional<RawDecoder> raw;
@@ -191,18 +195,25 @@ Frames decode_parts(const abin::Bank& bank, const std::vector<abin::PartEntry>& 
         item.end = end;
         pending.push_back(std::move(item));
     }
-    for (const bool b : assigned)
-        if (!b) fail("Incomplete animation hierarchy channels");
+    if (coverage == PartCoverage::full)
+        for (const bool b : assigned)
+            if (!b) fail("Incomplete animation hierarchy channels");
+    if (animated) *animated = assigned;
     Frames frames(count, std::vector<SqtWords>(bones, SqtWords{}));
     for (Pending& p : pending)
         for (std::size_t index = 0; index < count; ++index)
             if (p.vbr) p.vbr->decode_frame(index, std::span<SqtWords>(frames[index]).subspan(p.start, p.end - p.start));
             else p.raw->decode_frame(index, std::span<SqtWords>(frames[index]).subspan(p.start, p.end - p.start));
-    for (const auto& frame : frames) validate_samples(frame, bones);
+    for (const auto& frame : frames) {
+        if (coverage == PartCoverage::full) { validate_samples(frame, bones); continue; }
+        std::vector<SqtWords> covered;
+        for (std::size_t b = 0; b < bones; ++b) if (assigned[b]) covered.push_back(frame[b]);
+        validate_samples(covered, covered.size());
+    }
     return frames;
 }
 
-ClipFrames decode_clip(const abin::Bank& bank, std::size_t offset) {
+ClipFrames decode_clip(const abin::Bank& bank, std::size_t offset, PartCoverage coverage = PartCoverage::full) {
     const abin::Record* record = bank.record_at(offset);
     if (!record) fail("Missing clip source record");
     const auto* clip = std::get_if<abin::Clip>(&record->data);
@@ -213,7 +224,8 @@ ClipFrames decode_clip(const abin::Bank& bank, std::size_t offset) {
     if (!std::isfinite(count) || count < 1.f || count != std::trunc(count)) fail(name + ": invalid frame count");
     ClipFrames out;
     try {
-        out.frames = decode_parts(bank, clip->parts, saturating_size(count), record->header.codec());
+        out.frames = decode_parts(bank, clip->parts, saturating_size(count), record->header.codec(), coverage,
+                                  coverage == PartCoverage::full ? nullptr : &out.animated);
     } catch (const std::exception& e) {
         fail(name + ": " + e.what());
     }
@@ -320,7 +332,7 @@ const ClipFrames& AnimationFrames::clip(std::string_view name) const {
     const auto it = clips_.find(abin::to_ascii_upper(name));
     if (it == clips_.end()) fail("Missing stock animation clip " + std::string(name));
     detail::LazyRecord<ClipFrames>& entry = *it->second;
-    return resolve(entry, [&] { return decode_clip(*banks_[entry.bank], entry.offset); });
+    return resolve(entry, [&] { return decode_clip(*banks_[entry.bank], entry.offset, coverage_); });
 }
 
 const ReferencePose& AnimationFrames::reference_pose(std::uint64_t source_offset) const {

@@ -315,6 +315,34 @@ void AptScript::install_builtins() {
         if (auto* c = clip_of(self)) player_.remove(*c);
         return AptValue{};
     });
+    define(clip_proto_, "removeTextField", [this, clip_of](const AptValue& self, std::span<const AptValue>) {
+        if (auto* c = clip_of(self)) player_.remove(*c);
+        return AptValue{};
+    });
+    // createEmptyMovieClip(name, depth): an empty sprite child (gesture_item rebuilds its symbol holder with it).
+    define(clip_proto_, "createEmptyMovieClip", [this, clip_of, arg](const AptValue& self, std::span<const AptValue> a) {
+        auto* c = clip_of(self);
+        if (!c) return AptValue{};
+        auto character = std::make_shared<AptCharacter>();
+        character->kind = AptCharacter::Kind::sprite;
+        auto* made = player_.create_runtime(*c, arg(a, 0).to_string(), static_cast<std::int32_t>(arg(a, 1).to_number()), std::move(character), 0.f, 0.f);
+        return made ? AptValue::of(object_for(*made)) : AptValue{};
+    });
+    // createTextField(name, depth, x, y, width, height): a dynamic text field (the credits roll builds its lines with it).
+    define(clip_proto_, "createTextField", [this, clip_of, arg](const AptValue& self, std::span<const AptValue> a) {
+        auto* c = clip_of(self);
+        if (!c) return AptValue{};
+        auto character = std::make_shared<AptCharacter>();
+        character->kind = AptCharacter::Kind::text;
+        const float w = static_cast<float>(arg(a, 4).to_number()), h = static_cast<float>(arg(a, 5).to_number());
+        character->text.bounds = {0.f, 0.f, std::isnan(w) ? 0.f : w, std::isnan(h) ? 0.f : h};
+        character->text.height = 18.f;
+        character->text.colour = 0xFFFFFFFFu;
+        const float x = static_cast<float>(arg(a, 2).to_number()), y = static_cast<float>(arg(a, 3).to_number());
+        auto* made = player_.create_runtime(*c, arg(a, 0).to_string(), static_cast<std::int32_t>(arg(a, 1).to_number()), std::move(character),
+                                            std::isnan(x) ? 0.f : x, std::isnan(y) ? 0.f : y);
+        return made ? AptValue::of(object_for(*made)) : AptValue{};
+    });
     auto text_format = [clip_of, arg](const AptValue& self, std::span<const AptValue> a) {
         auto* c = clip_of(self);
         const auto format = a.size() == 1 ? arg(a, 0) : arg(a, a.size() - 1);
@@ -871,6 +899,7 @@ AptValue AptScript::execute(const AptMovieContext& movie, std::size_t start, std
         case 24: f.push(AptValue::of(std::trunc(f.pop().to_number()))); break;
         case 28: { const auto name = f.pop().to_string(); f.push(lookup(name, f)); break; }
         case 29: { const auto value = f.pop(); assign(f.pop().to_string(), value, f); break; }
+        case 114: assign(f.pop().to_string(), AptValue::of(0.0), f); break; // PushZeroSetVar: name = 0 (musicplayertest's loop counters)
         case 32: { f.pop(); warn("SetTarget2 is not supported (" + movie.asset->source + ")"); break; }
         case 33: { const auto b = f.pop().to_string(); const auto a = f.pop().to_string(); f.push(AptValue::of(a + b)); break; }
         case 34: case 35: { // GetProperty / SetProperty by index

@@ -1,0 +1,322 @@
+# Pause crossbar submenus (offline rows)
+
+Date: 2026-10-30. Scope (user goal): every pause-menu submenu that does not need networking, except Free Play and the
+Challenge Map (already ported). Sources: the TU3 image (`private/menu/tu3-mapped.bin`, base 0x82000000) read with
+`research/private/tu3/feature_dis.py`, the retail movies' ActionScript (disassembled from `work/retail-ui/authored`), and the
+attribute DB (`private/mission-data/mission-data.sqlite`). Labels below: **V** verified in TU3 code / data / bytecode,
+**I** inferred, **HOST** a port stand-in.
+
+Code: `assets/include/skate3/assets/retail_screen.hpp` (shared screen host), `assets/include/skate3/assets/pause_submenus.hpp`
+and `assets/src/pause_submenus.cpp` (the screens), `assets/src/crossbar_menu.cpp` (sub-options), `assets/src/challenge_map.cpp`
+(`PauseFrontEnd` routing), `viewer/examples/pause_menu_host.hpp` (wiring), `tools/deck_viewer/main.cpp` (feeds, reloads, test
+flags), data export `tools/menus/export_menu_data.py` -> `private/menu/*.txt` (git-ignored, game-derived).
+
+## Shared host: RetailScreen
+
+Each row runs its retail movie in `AptPlayer` the way screenmanager.apt does: frame 0 `screen = new X(this)`, `RegisterScreen`
+-> `ScreenManager.OnLoaded`, the `intro` label, `IntroComplete`, `SetState(n)` from the native state, `UpdateInput(aptKey, 0)`,
+the `outro` label, `OutroComplete` (V, screenmanager.apt). A subclass answers `_global.<Object>.<Method>` (`native()`); anything
+unanswered is listed by `--menu-screen ROW` as "missing native calls". Hooks: `on_prepare` (load data before the movie is built),
+`on_open` (the SetState sequence the FE state sends), `on_input`, `queue_state` (SetScreenState from inside a native call, run
+after the ActionScript returns). Base natives: ScreenManager, `Game.ImageRenderer_*`, `FELanguage.GetLanguage` /
+`GetLocalizedFormatString` (0x825AA8B8: localize the key, substitute `{n}`), `HUDComponents.PlayerStance_IsRegular`,
+`ScreenManager.EnableDimmer` (not defined in TU3 either: no-op, V).
+
+Fixes to the shared Apt runtime found by these movies:
+- Opcode 114 `PushZeroSetVar` (pops a name, sets it to 0) was missing: musicplayertest's playlist loop aborted (V, bytecode).
+- Script-created clips (`attachMovie`, `createEmptyMovieClip`, `createTextField`) now sort above every timeline clip, as Flash
+  keeps timeline depths at -16384 + d (the trick guide's gesture arrow was hidden under the stick backer). Crossbar, challenge
+  map, Free Play options and Game Settings captures are byte-identical before/after; the Call Skater panel differs by 296 edge
+  pixels of its tiled fill.
+- A text field with `autoSize` keeps its anchor when `setTextFormat` resizes it (the credits re-use fields with new sizes).
+- `PushByte` is signed: gesture_item's `_xscale = 156` is -100 (a mirror).
+
+## Rows
+
+| Crossbar row | Movie | FE state | Port class | Real behaviour | HOST / not ported |
+|---|---|---|---|---|---|
+| Learn > Trick Guide | tricks/trickguide | 14 | TrickGuideScreen | 8 categories / sub-categories / 217 tricks with titles, descriptions, gesture + button rows (scoring_trickcategory / tricksubcategory / scoring_trick, gFETrickGuideGestures 0x830273C8, buttons 0x83027350) | 3D NIS demo not ported |
+| Options > Extras | main/extras | 18 | ExtrasScreen | 7 options; cheat code entry (PC keyboard; codes from 0x83025F00, popup texts EN); Videos list | promo codes are online (Flow 134..136); videos need a VP6 player; licences text screen; cheat effects not applied |
+| Extras > Credits | extras/credits | 25 | CreditsScreen | rolls the retail data/credits/credits.txt (FECredits natives) | - |
+| SinglePlayer > Profile: Career | profile/offline_skateProfile | 61 | ProfileScreen | progression (6 milestone rows + 15 challenge groups with real totals, 159 overall), 47 stats, 35 personal bests, tabs | no career save: values 0; milestone lock rule INFERRED; group icons (LoadAssetByName names) not resolved; gamer card / achievements are Xbox LIVE |
+| Options > Music Player | musicplayer/musicplayertest | 26 | MusicPlayerScreen | 45 songs (aud_playlists ipod_playlist), volume, Interactive / Playlist, edit mode, on/off (never empty), play marker | song names live in audio\music\ipod.mpf (not decoded): "Track N / Unknown Artist"; no audio playback |
+| Options > Game Settings | options/options | 45 | OptionsScreen | TU3 tables (36 rows 0x83026EC8, 13 screens 0x83026FE8, titles 0x83026E90), every value row, Play Mode, Video Calibration | settings persist for the session (carried across reloads), not to disk; popups (auto sign-in warning) not shown |
+| Game Settings > Video Calibration | options/videocal | 51 | VideoCalibrationScreen | three pages stepped by A / B | the final Yes/No popup: A finishes as Yes |
+| Learn > On Screen Help | (crossbar sub-options) + hud2/trickanalyser, hud2/manualmeter | 56 / HUD 42, 43 | crossbar sub-options, TrickAnalyzerHud, ManualMeterHud | toggles (+0x9F / +0xA1, mutually exclusive), the whole pause stack closes (0x8261EC50), HUD overlays driven per tick | trick-analyzer stick trail (native render 0x82669A08) not drawn; manual-meter skater flags INFERRED |
+| SinglePlayer > Call Skater | cas/spawnskater (mode 100) | 62 | SkateWithScreen | (earlier work: research/LIVING_WORLD.md) | - |
+| Create > skate.Park | (crossbar sub-options) + skatepark/parksetup | 58 | sub-options; parksetup movie | New Park / My Parks / Community / Tutorial (Tutorial only in Career, 0x8261DB48) | see "Not ported" |
+| Create > Replay Editor | replay2/replay_editor2 | 12 | ReplayEditorScreen + host recorder | records the presentation at 30 fps (5400 frames, DataSysMan 82726170), timeline, play / pause (RB), scrub (LT / RT), start / end (D-pad), Pro Edit Menu (cameras, Speed, Shake), Follow / Tripod / Game cameras | living-world actors not recorded; markers / clips, free and advanced cameras, shake jitter, photos and export not ported; speed steps HOST |
+| SinglePlayer > Party Play | partyplay/partyplay (DLC data) | 31 | PartyPlayScreen | player count, each player's pro, event (Spot Battle / S.K.A.T.E. / Hall of Meat / 1-Up), location; see "Party Play" | the rounds (GM_PartyPlay challenges, partyplay_start) |
+| SinglePlayer > Edit Skaters | TeamSkater_Selection/team_management (+ import_skater) | 63 (+ 46 keyboard, 68 import) | TeamManagementScreen, ImportSkaterScreen | the team cards (player + 4 locked), team name (X), logo grid (Y), Edit Skater (Create-A-Skater) / Change Name / Import Skater; see "Edit Skaters" | the PC keyboard stands in for the Xbox keyboard; no card portraits; Import lists nothing (no other profiles' saves) |
+
+### Game Settings (V unless marked)
+
+- Entry screen 0 (in game, B from a sub-screen returns to screen 1, identical rows). Selecting: Difficulty -> 2, Audio -> 3,
+  Video -> 4 (career) or 6 (free skate; crossbar mode FreePlay*), Control -> 9, Online -> 10, «Feed -> 11 (row enabled only
+  online), Video Calibration pushes state 51 (Options 0x8260D290).
+- `GameSettings_GetNumOptions` stops before the SFX pack row (one `aud_sound_sets` collection -> SfxPackCount 1).
+- Left / right (ReceiveInput 0x8260C258): sliders +-0.1 clamped, < 0.05 -> 0; toggles; Play Mode cycles 0 Easy, 1 Normal,
+  2 Hardcore both ways; then SetScreenState(50). The Play Mode row swallows A / up / down.
+- Values: GameSettings (pause_submenus.hpp), offsets of the ProfileBackEnd settings block (+0x80..+0xC8, defaults 0x824FFAB0).
+- Applied in the port: **Play Mode** = `--physics-mode` (the district reloads in place, at the skater's position, once the pause
+  menu closes, because physics_mode is read at load; TU3 re-applies the player's attributes at once, 0x8260DE60); **HUD** hides
+  the trick display and the On Screen Help overlays in free skate (StartInGame 0x825D99C8 applies it only there); **music
+  volume / mode** are shared with the Music Player. Stored only (their consumers are not ported or not traced): SFX / dialog
+  volume, camera angle, offboard axes, subtitles, minimap, cameraman, vibration, auto sign-in, Hall of Meat mode, «Feed flags.
+- The Play Mode shown at start is the physics in use (`--physics-mode`, default easy), not TU3's factory Normal.
+
+### On Screen Help and the crossbar sub-options (V)
+
+- Tables found by content: labels 0x83027958 and helper texts 0x83027A00 (6 pointers per kind, kinds 0..6), through the pointers
+  to `ID_CROSSBAR_NEW_PARK` / `ID_CROSSBAR_MY_PARKS_HELPER_TEXT`.
+- A on a row with `sub_option_kind >= 0` -> level 2, sub 0, `InitialiseSubOption` (0x8261DA58). Up / down wrap (StartHub
+  ReceiveInput 0x8261B560), B returns to level 1, A -> OnMenuSelect 0x8261E4A0 by kind.
+- core_menu's `mSubColumn` is a menu_picker: the port attaches its `ITEMLABEL` / `HEADER` / `CHECKITEM` clips as `Item` /
+  `Header` / `Check` + i (depths 3i..3i+2, y = 30 i, SetItemOffset 30, 5 = GetMaxSubOptions 6 - NULL_ITEM) and drives each
+  item's `mText` (the native HighlightText), as menu_picker's CreateItemMovieClips / UpdateText / SetTextState do.
+- Kind 4: sub 0 toggles +0x9F (Trick Analyzer) and clears +0xA1, sub 1 the reverse; labels swap to `_OFF` when set
+  (GetSubOptionName 0x8261DE88); then PopToState(0).
+- Kind 0 (skate.Park): sub 0 New Park pushes state 58 (ParkSetup), sub 1 My Parks a browser (state 59, mode 15), sub 2
+  Community (online), sub 3 Tutorial starts the `tut_park_01` challenge at `dist_startpark_tutorialsignup`; Tutorial is counted
+  only when the game-mode word 0x830B7AE8 is 1 (INFERRED: Career).
+- HUD overlays (HUDManager2::Update 0x82C0F870): shown when the flag is set (and the HUD setting allows), OnShow / OnHide states
+  1/2 (analyzer) and 7/6 (meter). Manual Meter: producer 0x8255E080 once per game tick, balance = -right stick Y of the tick's
+  pad, states 0..3 with the 0.2 s rule, Tick 0x8266A310 -> SetState 1..5 and `_global.MeterForManualing.Update(int(b*100))`.
+  "In a manual" = the ground tick's Balance attribute; "on the ground" = a ground tick ran (INFERRED flags). Trick Analyzer:
+  when the trick display publishes a trick, its first input (`private/menu/analyzer.txt`, scoring_trick TrickButtonInputs[0],
+  58/59 -> none) names the gesture; SetState(3) shows it. The native stick trail is not drawn (its placeholder rectangle in
+  `mTrickAnalyzer`, the `trickanalyzer` custom control, is hidden).
+- Stance: gesture_item mirrors the art (`_xscale` -100) when `PlayerStance_IsRegular()` / the data's isRegular is true; the
+  kickflip art points to the goofy heelside ("flick on an angle towards your heelside"), so a regular player (the port's
+  default; `--camera-goofy` = goofy) answers true. The trick guide and the analyzer now agree (kickflip: down, then up-left).
+
+### Replay Editor (V for the movie and natives, HOST for the recorder)
+
+- The movie starts itself: `kScrubMode` -> the `instant` label -> `InstantDone` -> (not instant mode) `UpdateReplayEditorReady`,
+  `SetState(kMainEditMode)`, `RefreshCursor`. Natives (FEReplayMenu, 825AD800): playhead / cursor / heads / frame count on the
+  30 fps time base, encoded length (`ID_REPLAY_EDITOR_LENGTH`, valid when <= 60 s), edit / camera indices, speed, shake.
+- Input (edit timeline 0x82612C28 on the port's FE codes): RB play / pause (SetState 18 / 19), A the effects menu (4), B
+  finished; effects: up / down rows (5), left / right Speed or Shake (6), A a camera edit mode (1 Follow, 2 Tripod, 10 Game),
+  then A commits it for the take and returns to the timeline (9). The playhead moves with SetState(999).
+- Host (pause_menu_host.hpp): while the game runs it records the published body snapshot, the skater's joint matrices and the
+  gameplay camera every 1/30 s (deque of 5400); with the editor open it publishes the frame at the playhead instead, the
+  camera being the recorded one (Game), an orbit around the deck (Follow, right stick) or a fixed point looking at it (Tripod);
+  the pause blur is off. LT / RT scrub at 2x.
+
+### skate.Park: New Park / ParkSetup (V unless marked)
+
+- New Park (sub-option 0, 0x8261E738) pushes FE state 58 (vtable 0x82301BD0). OnEnter 0x825D1BF8 opens screen 105, takes every
+  `world` collection (class key 0xBC69C54E6E102D88) whose parent is `default_skateparks` (0x299283C42DCF99EA) and whose
+  Hash_0C54AD24155E3220 is set as a lot, and each lot's `world` children with Hash_FC96AC5110FA08F6 set as its templates; both
+  sorted by Hash_E69A80EE0520102D (comparator 0x825D1AD0). Lots: Start Park, Team HQ (industrial), Downtown, Mega Park; templates
+  `_empty` / `_full`. Export: `private/menu/parks.txt`.
+- Natives: ParkSetup_GetSelectedName(0 / 1) = the lot / template title (Hash_095E1D9778F0C6F4, 0x825C5808),
+  ParkSetup_GetSelectedThumbnail = `fe\source\images\skatepark\` + Hash_6327D79EE89200D8 of the template, GetSelectedBar = +92,
+  IsSelectedParkUnlocked = the world's `Unlock` (type 9) through the unlock manager (0x825D2B18; HOST: all open, no career save).
+- Input 0x825D28C0: up / down the row, left / right the lot or template (a lot change resets the template; clamping INFERRED),
+  A (unlocked) 0x825D2588: discard-changes popup when a park is dirty, then 0x825D26C8 travels to the template's world (message
+  118, or 0x82512878 when Hash_517A53DE751324B9 is set); B pops. Port: the host travels to `<WorldStream minus DIST_>.skate`
+  (StartPark, IndustrialSkatePark, DownTownSkatePark, MegaPark) with an empty mission bundle; on a park map the crossbar uses
+  the CareerPark / FreePlayPark mode (Save Park, skate.Park, Replay Editor, Rate / Flag Park).
+- Not ported: the full templates' `.park` object lists; My Parks needs saved parks (CommonBrowser state 59); Tutorial is a
+  challenge.
+
+### skate.Park: My Parks and Tutorial (V unless marked)
+
+- My Parks (sub 1) pushes FE state 59 (CommonBrowser, vtable 0x82304260, ctor 0x82620BE0) on screen 1 `browser/browser`. Natives
+  (`_global.CommonBrowser`, 30, registered at 0x825B75C0: GetTitle 825B7A30, GetNumItems 825B7A70, GetMediaThumbData 825B7AF0,
+  OnMediaThumbSelected 825B8268 ...) answer from the state's content provider (+5352). Mode names = table 0x8302792C (value =
+  index): 0 WaitForData, 4 LocalSkateParkDataReady, 9 UpdateSelectedMediaThumb. GetCurrentContentType 2 = the movie's 'park'
+  layout (Current Owner / Original Author / Park Name / Downloads labels). GetMediaThumbData fields the movie reads: [2] memcard
+  thumbnail id (LoadMemcardTexture(10, id)), [5] owner, [6] rating, [8] downloads, [9] location, [10] tags, [12] team, [13] date
+  (gmtime, month / day / year outside Europe), [16] online flag, [17] stars, [18] park name, [19] author, [20] DLC.
+- ReceiveInput 0x82621778: B pops; down / up move 4, right / left 1 (0x82621B50 stops at the last item, 0x82621D10 does not go
+  below 0), a new window of 8 refills (mode 4) else mode 9; A is the movie's UpdateInput (AptNext) -> OnMediaThumbSelected.
+- Port (MyParksScreen): items = the parks (parks.txt lots) whose `private/parks/<park>.layout` has objects, named by the lot's
+  title, dated by the file; A travels there like New Park (the layout merges at load). HOST: no saved screenshots (blank
+  thumbnails), no delete / upload / bookmark, owner / author / team empty; the title is ID_CROSSBAR_MY_PARKS (INFERRED: the
+  provider's vt+24 is not traced).
+- Tutorial (sub 3, 0x8261E68C, Career only): hashes `dist_startpark_tutorialsignup`, asks the locator
+  `tut_park_01_challengelocator_01` (the tut_skpk_01 "Fun-in-a-box" sign-up in DIST_StartPark), teleports there (Simulation +264
+  vt+68) and closes the menu (0x8261AFA0). Port: StartPark reloads with `--spawn` at that locator (parks.txt `tutorial` record
+  from locators.json). The sign-up itself is the challenge, which StartPark does not host in the port (no mission bundle there).
+
+### skate.Park editor (object dropper, FE state 53)
+
+- Objects: game `content/parkassets.big` holds 661 park models (static rails / street / vert / plaza / hubbas / premade / mega /
+  misc / ots / downtown / foliage / branded, dynamic dmo_*) plus their textures. `tools/park/convert_park_objects.py` (old
+  recomp pipeline: mdl_parser, the material / texture binding of prepare_hawaiian_dream, map_writer) writes one render-only
+  `private/parks/objects/<asset>.skate` per model (652; the 9 teleport / spawner entries are not models) and `index.txt`
+  (asset, category folder, bounds). HOST: their collision is the visible triangles (render-only maps).
+- Grind rails (V): 591 of the models carry tSplineData (RX2 section 0x00EB0004, the native cubic segments GrindData::Add
+  82C1EEF0 reads), 3146 rails in all, in the object's local space; the converter keeps them (the old project's
+  retail_grind_splines.py). `assets::merge_skate_object` places each segment with the object (A / B / C rotated, D rotated and
+  moved, the bounds at words 20 / 24 rebuilt around the rotated box) and names the rail `object:<n>:<asset>/...`; the grind
+  provider (`grind_world.cpp` from_map) takes those after the map's WMET-recorded rails, one search group per placed object.
+  Verified: grind_ledge.txt's inputs in IndustrialSkatePark with a placed rail along the skater's line -> KnownAir 201 ->
+  GrindFiftyFifty 401 on the rail.
+- Catalogue: super categories = `fe_park_categories` with Hash_24F106C93466A143 (terrain1 Terrain, terrain2 Other, dmo1 Props),
+  sub categories their children, both by Hash_EBF090FD5D04A1C6; items = the parkassets recipes (`<comp n=Category><mod n=name>`,
+  LOD 0 arena id = the model, IsHidden skipped) -> `private/menu/park_catalog.txt`. Names: `ID_SKATEPARK_CATEGORY_<label>`,
+  objects `ID_SKATEPARK_OBJECT_<name>` when the table has it, else the recipe name (HOST).
+- Movie: objectdropper/objectdropper with the 30 `FEObjectDropperScreenMode_*` globals (table 0x8302C440; INFERRED value =
+  index) and the SkatePark natives (ObjectDropperScreen). Opened with LB + B in a park (the quick menu's "Edit Park") or
+  `--menu-screen ObjectDropper`.
+- Editor camera: TU3 0x8288C310 flies the camera with the sticks (input programs via cInputExec; modes +5992: 1 free, 2 object
+  rotate with the D-pad in 1 degree steps, 3 accelerating), speeds from the `objectdropper` collections (free_cam: move 0.3,
+  turn 0.3, vertical 0.1 per update, scaled by an 8-point height curve; editor_camera objectdropper 40). 825C9818 is the
+  button dispatch. HOST (the camera rig is not ported): the cursor starts `distance` ahead of the skater; the left stick moves
+  it over the ground relative to the camera (8 m/s), the right stick turns the camera (2 rad/s), the camera stays 7 m behind
+  and 5 m above it (the movie's reticle sits on it); the ground height is a ray down the collision. Free cam: A / X the
+  catalogue, Y deletes the placed object nearest the cursor, B leaves; catalogue: LB / RB tabs, up / down, A into a category /
+  take the object, B back; holding: left / right turn 45 degrees, up / down nudge 0.5 m along the view, A places, X / B another
+  object, Y drop. Test hook: `--menu-input` `lstick=x/y`, `rstick=x/y` (held until changed). The held object shows as its yellow bounds (debug lines). Placing / deleting edits
+  `private/parks/<map>.layout` ("asset x y z yaw"); leaving the editor with changes reloads the park in place and the viewer
+  merges every layout object into the map (`assets::merge_skate_object`, `DebugViewerOptions::map_objects`: drawn with the
+  map and solid in its collision).
+
+### Create-A-Skater (Edit Skaters > Edit Skater, FE state 15)
+
+- Data: game `content/createacharacter.big` (19 slots, 481 models, the `cas_db` recipe) read by the old recomp project's
+  customiser: `tools/cas/cas_setup.py` runs customisation_catalog.prepare (catalogue + native CAC settings from db.big) and
+  customisation_worker.menu_index (the menu tree: Body mods / Merchandise / Edit style / truck and wheel sliders, 2438 pages),
+  flattened to `private/menu/cas_menu.txt`, and writes the default skater's profile `private/cas/profile.txt`.
+- Screen: CreateSkaterScreen on cas/createskater in layout 0 (the list): `Game.CAC_*` natives answered from the tree
+  (title, items, the worn part's `owned` icon, descriptions for unavailable pages), A enters a page / picks a part, left /
+  right steps a slider, B backs up; leaving with changes saves the profile.
+- Applying: once the pause menu closes, main.cpp runs `tools/cas/cas_build.py` (old project's venv: customisation_worker.build
+  assembles character.glb from the picks, this repo's glb_to_skater.py makes `private/cas/custom.s3skater`, ~3 s) and reloads
+  with `--character` it (the tools are found by walking up from the working folder, so the playtest folder inside the
+  development checkout rebuilds too). Verified, also from build-dist/Skate3Native-playtest: a cap picked under Merchandise >
+  Hats appears on the rebuilt skater. HOST: no live preview,
+  no thumbnails (`no_image`), no wallet / receipt (everything owned), the worker's unavailable pages (gender, tattoos, presets,
+  gestures, stance, style) stay notes; the build needs the old project's venv on this machine.
+
+### Party Play (SinglePlayer > Party Play, FE state 31) (V unless marked)
+
+- The movies and strings are DLC content (user, 2026-10-30): TU3 registers the screens (registry 0x8302F1A8: PartyPlay = 67,
+  partyplay/partyplay.swf; PartyPlayPress_Start = 68, partyplay/partyplay_start.swf) and the natives, the DLC
+  (`data/fe/source/screens/partyplay/`, `data/fe/languages/english/LANGUAGE_English_play_skate3ng-dlc_play.BIN` with its own
+  histogram) has the art and text. `tools/menus/prepare_party_play.py` copies them into work/retail-ui; the deck viewer looks keys
+  up in the base strings, then the DLC's (`AptLocalization::set_fallback`).
+- Row: the crossbar's PartyPlay row (action 47 in the jump table at 0x8261BD24) pushes state 31 at 0x8261C57C when backend
+  +124 -> +16 is 0. State 31 = vtable 0x82303710 (StateManagerFrontEnd::Initialize 0x825E8C40 stores it at +124).
+- OnEnter 0x8260EAB8: saves the game mode (+128), 2 players (+100), editing player 0 (+120), every player's skater index 0
+  (+64..+76), page 0 (+96), PartyPlayBackEnd event (+12) and location (+20) 0, the location list (0x82518E50), opens screen 67.
+  Page setups 0x8260EB78: 0 -> SetState 1, 1 -> 3, 2 -> 6, 3 -> 8 (after 0x82518E50), 4 = start.
+- ReceiveInput 0x8260F0B8: page 0 left / right the count 2..4 (SetState 2), A page 1 (3), B restores the mode and pops; page 1 up /
+  down the player (wraps, 5), left / right that player's skater (0x8260FBC8 / 0x8260FAB0 wrap and skip unusable ones, 4), A page 2
+  (6), B page 0 (1); page 2 left / right the event 0..3 (wraps, 7), A page 3 (list rebuilt, 8), B page 1 (3, 3); page 3 left /
+  right the location (wraps, 9), A start, B page 2 (6). The movie's own UpdateInput is empty.
+- Natives (PartyPlayCmdTranslator 0x825BA9A8): GetPlayerCount +100, GetPlayerIndex +120, GetPlayerName(i) / GetActivePlayerName
+  (0x8260FCE0: the marquee's name id, "#" without a list), GetPartyPlayChallenge = event, GetPartyPlayLocation =
+  PartyPlayBackEnd::GetPartyPlayName (the challenge's Title, "#Invalid Title"); GetRoundText / GetPlayerReadyText read state 32
+  (+64 round, +60 player) for partyplay_start. GetPartyPlayLargeImage (SetState 10) is not registered and never sent.
+- Skaters: the marquee list 0x830C1220 = every leaf `characters_marquee` (0x82C2BCB8); usable = Hash_95E4332C22316FF9 (layout +8,
+  0x8260FA08) and Hash_9A19F602E62EC9E0 (+9, 0x82461550), plus a profile unlock when Hash_46437782A3CDBAEA is set (none of the 33
+  usable ones). INFERRED: list order = the database order.
+- Locations: ChallengeAIManager's per-type lists (0x82565B28): event 0 Spot Battle = challenge type 53, 1 S.K.A.T.E. = 4, 2 Hall
+  of Meat = 33, 3 1-Up = 32; 0x82565CF8 adds every challenge of those types except ots_ind_01_ol, key C9AC65847AD93360 and
+  1up_bbpk_01 (the Black Box 1-Up joins the list once the Black Box is unlocked). INFERRED: placed challenges only (the templates
+  s_k_a_t_e / 1ups / ... have no world), database order. 32 Spot Battles, 10 S.K.A.T.E., 16 Hall of Meat, 14 1-Up.
+- Start (0x8260EB78 page 4 -> 0x8260F838): input stops, the screen fades, the game mode becomes GM_PartyPlay, the challenge key /
+  world file come from the chosen challenge, the AI skaters go and the players' marquee characters load (vt[4] 0x8260ED48).
+  HOST: the port has no party-play round runtime; the district (the converted map next to the current one) reloads at the
+  challenge's start locator (the one the Challenge Map's mission bundle uses), as `--mission-inspect fe:party_play` so the
+  career's locks do not apply. The chosen pros are not applied to the players.
+
+### Edit Skaters: team name, logo, Change Name, Import Skater (V unless marked)
+
+- The team screen is FE state 63 (vtable 0x82305898; OnEnter 0x82651900 opens screen 108; ReceiveInput 0x82651EE0; OnMenuSelect
+  0x82651C70). B in the logo grid returns to the cards (SetState 10, 11); Y (cards) shows the logos (mode 1, SetState 20); X
+  (cards) 0x82652118 pushes the keyboard state 46 titled ID_TEAM_MANAGEMENT_ENTER_NEW_TEAM_NAME with the current name.
+- Edit Skater menu: 0 Create-A-Skater (state 15); 1 Change Name = the keyboard titled ID_TEAM_MANAGEMENT_ENTER_NEW_TEAMMATE_NAME
+  for the selected teammate (index 0 = the profile name +40); 2 Import Skater pushes state 68 for that slot.
+- Logos: GetNumTeamLogos 825C3BA0, GetLogoAssetID 825C3BC0 (out of range: the current logo), SelectLogo 825C3C48 -> 0x826524B8
+  (the team takes it, SetState 21, the grid stays until B). The list (0x82640BB8) = every leaf `challenge_team_logos` whose
+  Hash_261A8CE4321B29A6 (user-generated) is off; asset id Hash_C25F26D48CEABD7C. Art: fedynamic.big
+  `data/fe/cas/logos/logo_object_team_[brand_]logo_<name>_mat.rx2` (INFERRED by name; 49 logos; the current / online entries and
+  regular / goofy have none). Export: `private/menu/teamlogos.txt` + `teamlogos/`; the host binds them as `teamlogo:<asset>`
+  and answers the movie's ImageRenderer_LoadAsset.
+- Import Skater: state 68 (vtable 0x82305678, OnEnter 0x82653460 opens screen 114, ReceiveInput 0x82654270 pops on B);
+  ImportSkaters.GetSkaters (825C3E20) = [count, names, isHeader] over the skaters other profiles have saved (each source's name
+  as a header). The port has no other saves: the list is empty. It is drawn in place of the team screen and B returns there.
+- HOST: the Xbox keyboard is the PC keyboard: the name is typed in place (letters, Shift for capitals, digits, space, Backspace,
+  Enter accepts, Esc / pad B cancels, 16 characters as the game's name buffers); team name / logo / player name are saved in
+  `private/cas/team.txt` (no career save). Card portraits (rendered skater photos) are still blank.
+
+### Data files (`tools/menus/export_menu_data.py`)
+
+trickguide.txt, analyzer.txt, progression.txt (career / challenges / milestone / group rows with totals), music.txt,
+profile.txt (stat and best title ids from the TU3 image), credits.txt (from miscload.big), partyplay.txt (skaters and
+locations with their start locators). The settings and sub-option tables are
+read from the TU3 image at run time (CrossbarTables).
+
+## Sweep: every row of every TU3 crossbar mode (2026-10-30)
+
+Rows from the TU3 tables (`--menu-trace` prints `CROSSBAR_MODE <mode> | <tab> | <rows>` for all 11 modes: Career, CareerPark,
+FreePlay, FreePlayPark, FreeSkateRestricted, #Party Play, SKATE_CHALLENGE, TEAM_VS_TEAM_LOBBY, RANKED_LOBBY ...); row types =
+the 49-entry table at 0x83027558 (row action jump table 0x8261BD24). Each row once:
+
+| Row (tab) | Offline? | Port |
+|---|---|---|
+| ChallengeMap (SinglePlayer) | yes | excluded by the task (already implemented) |
+| MyCareerTeam (SinglePlayer) | yes | done: team name, logos, Edit Skater (Create-A-Skater), Change Name, Import Skater |
+| SkateProfileOffline (SinglePlayer) | yes | done |
+| SkateWith / Call Skater (SinglePlayer) | yes | done (research/LIVING_WORLD.md) |
+| SoloFreeskate, SoloFreeskateOptions, ResumeCareer (SinglePlayer) | yes | Free Play: excluded by the task (already implemented) |
+| PartyPlay (SinglePlayer, Career) | yes | done: the four setup pages; A takes you to the challenge's spot |
+| RestartChallenge, ExitPartyPlay (#Party Play mode) | yes | only exist inside party rounds (GM_PartyPlay challenges): challenge runtime |
+| SkateFeed (SinglePlayer) | no | 0x8261C644 gates on the online check 0x825DF898 (popup 82) and opens the `skatefeed` web content |
+| OnlineChallengeMap, OnlineTeam (kind 5), SkateProfileOnline, Contacts (kind 1), XBLPartyInvite (kind 6), Leaderboards (Multiplayer) | no | online |
+| ReplayEditor (Create) | yes | done |
+| SkateReel (Create, kind 3) | My Replays / My Photos yes, Community no | done: the local browsers (empty: the port saves no replays or photos) |
+| EnterSkatePark (Create, kind 0) | New Park / My Parks / Tutorial yes, Community no | done |
+| SavePark (Create, park modes) | yes | done: name the park, saved for My Parks |
+| RatePark, FlagSkatePark, Project10 (Create) | no | rate / flag community parks; EA Project Ten online pass |
+| TrickGuide, OnScreenHelp (Learn) | yes | done |
+| GameSettings (+ Video Calibration), MusicPlayer, Extras (+ Credits, cheat codes) (Options; also SKATE_CHALLENGE mode) | yes | done |
+| SignIn (Options) | no | online |
+| PlayerList, QuitSession (lobby modes) | no | online lobbies |
+
+Rows in the type table but in no retail mode list: LoadParkFromFile, SaveParkToFile, ImportParkFromMaya, ExportParkToMaya and
+MapTutorial (untranslated `##` debug rows), ExitDemo / ReferDemoToFriend (demo build), UploadPark, ViewInvites,
+OnlineStartChallenge, SwitchTeam, HostOptions, TeamRanked_Cancel_Matchmaking, ReturnToLobby, SelectActivity (online), and
+ChallengeObjectives / QuitChallenge (added while a challenge runs: challenge runtime).
+
+Still missing inside the done rows (not menus): saved park / replay / photo screenshots, the party rounds and the park
+tutorial's challenge.
+
+Team card portrait: TU3 shows each teammate's profile photo (`FrontEndState_TeamManagement_Profile_%d.Texture`, registered by
+0x82640EB0 from the teammate record +284). HOST stand-in: the host reserves a 128 x 256 UI slot (`portrait:player`); 1.5 s after
+a map loads (menu closed), main.cpp draws one frame from a camera 2.6 m from the skater's chest side (regular: the board's
+(fz, -fx) side) with no UI, captures it (DebugViewer::request_capture), crops the skater and writes the slot
+(DebugViewer::update_ui_texture); GetTeamData gives the player card the asset id `portrait`. That one frame shows a camera cut
+right after a load. Verified hidden: the card shows the skater from the front, head to board.
+
+### Save Park and skate.Reel (V unless marked)
+
+- Save Park (row 18, 0x8261C238) posts flow message 120; its flow 0x8270A278 pushes the keyboard state 46 titled
+  ID_SKATEPARK_NAME_PARK (alphanumeric, the park's current name), then saves (0x8270A398). Port: TextEntryPopup on
+  popup/sk8popup (Popup.GetDescription / GetNumOptions / GetOption / IsPopupCancelable) shows "Name your park: <name>_" for the
+  PC keyboard (HOST: TU3 shows the console's keyboard); A writes `private/parks/<park>.name` (and an empty layout if none), My
+  Parks lists it under that name. The movie hides its clip until the popup manager's ScreenManager.ShowScreen (screenmanager.apt
+  0x678); the port shows it on open.
+- skate.Reel kind 3: 0 My Replays (CommonBrowser content 1, LocalVideoDataReady), 1 My Photos (content 0, LocalPhotoDataReady),
+  2 / 3 community (online). The retail browser shows its own "There is no content." for the empty lists.
+
+## Not ported (each is its own subsystem)
+
+- **skate.Park**: Community is online; the Tutorial's sign-up challenge; park thumbnails; the full templates' object lists, undo,
+  object budget and the editor's camera rig are not ported.
+- **Replay Editor extras**: clip markers, free / advanced cameras, camera shake, photos, export (render to web).
+- **Party Play rounds**: the hot-seat rounds are GM_PartyPlay challenges (turns, scoring, partyplay_start's round / ready
+  prompts); they need the challenge runtime.
+- Online rows (Multiplayer tab, «Feed, Sign In, skate.Reel community, Online Team, Contacts) are out of scope.
+
+## Test flags (deck viewer)
+
+`--menu-screen ROW` opens a row's screen at start and prints its missing natives / events at exit; `--menu-input
+"frame:action,..."` (up down left right select back option legend tab_next tab_previous pause type=TEXT enter_code); `--menu-trace`
+adds the movies' trace() output and the live instance tree (with shape texture ids); `--on-screen-help analyzer|meter` presets the
+On Screen Help flags. Always run hidden (`--hidden`).

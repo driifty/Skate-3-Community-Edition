@@ -105,8 +105,23 @@ public:
     // (contact_feedback board_reports.rs / skeleton_feedback.rs collect). Row words 31 / 43
     // hold the reaction ids: board parts 0..6, hook 7, skater actor_base + part,
     // targets target_base + i, the static world world_id.
-    struct SolvedContacts{std::vector<std::array<std::uint32_t,64>> rows;std::size_t actor_base{},target_base{},world_id{};};
+    // ==== living world ==== the external capsules follow the world: external_base + i, their bodies and groups.
+    struct SolvedContacts{std::vector<std::array<std::uint32_t,64>> rows;std::size_t actor_base{},target_base{},world_id{};
+        std::size_t external_base{};std::vector<BodyWords> external_bodies;std::vector<std::uint32_t> external_groups;};
     const SolvedContacts& solved_contacts()const{return solved_;}
+    // ==== living world ==== Moving capsules the board and the skater collide with: the living-world pedestrians'
+    // skater collision bodies (TU3 cLWPedestrianCollision::InitCollisionBodies 82E268C8: one capsule assembly per
+    // pedestrian in collision group 11, which the native table pairs with the board groups 4 / 7 and the skater
+    // groups 5..7). Each takes part in the solve as a dynamic body of its own mass, so it gives way a little.
+    // HOST: TU3 drives each part's velocity to its animation target every frame (82E0DE60) and integrates it; here
+    // the owner places them once per frame, they move on at their velocity between ticks, the solve's push on them
+    // is dropped, their contact material is the world's and the pairs are culled by boxes (no native broadphase).
+    struct ExternalCapsule{Vec3 a{},b{};float radius{},mass{};Vec3 velocity{};std::uint32_t group{11};};
+    void set_external_capsules(const std::vector<ExternalCapsule>&);
+    std::size_t external_count()const{return external_.size();}
+    // Per capsule, since the last set_external_capsules: a contact row with a board volume / a skater part was built.
+    struct ExternalTouch{bool board{},skater{};};
+    const std::vector<ExternalTouch>& external_touches()const{return external_touches_;}
 
     // --- Hook drive (82C0D330) and ollie pop (82D93618/82C04168) ---
     // Present on full boards when the private hook/jump transcriptions exist.
@@ -198,6 +213,8 @@ public:
     void set_hand_drives(const std::array<std::optional<HandDrive>,2>& drives){hand_drives_=drives;}
     // ==== end offboard ====
 private:
+    struct ExternalBody{BodyWords body{};InertiaWords inertia{};std::uint32_t half{},radius{},group{};}; // ==== living world ====
+    std::vector<ExternalBody> external_;std::vector<ExternalTouch> external_touches_; // ==== living world ====
     std::array<std::optional<HandDrive>,2> hand_drives_{}; // ==== offboard ====
     bool volume_override_{},volume_deck_{true},volume_trucks_{true},volume_wheels_{true};std::vector<bool> volume_deck_children_; // ==== offboard ====
     bool child_enabled(std::size_t child)const;       // ==== offboard ====

@@ -592,7 +592,13 @@ inline void observe_contacts(Owner& o, const research::SkaterAssembly& actor, co
         if (id < bodies.size()) return &bodies[id];
         if (id >= solved.actor_base && id < solved.actor_base + 26) return &actor.state.parts[id - solved.actor_base].body;
         if (id >= solved.target_base && id < solved.target_base + 4) return &actor.drives.targets[id - solved.target_base].body;
+        if (id >= solved.external_base && id < solved.external_base + solved.external_bodies.size()) return &solved.external_bodies[id - solved.external_base]; // ==== living world ====
         return nullptr;
+    };
+    // ==== living world ==== a living-world capsule (DeckLab external body, e.g. a pedestrian's group 11 body)
+    const auto external = [&](std::uint32_t id) -> std::optional<std::size_t> {
+        if (id >= solved.external_base && id < solved.external_base + solved.external_bodies.size()) return id - solved.external_base;
+        return std::nullopt;
     };
     const auto lanes = [](const std::array<std::uint32_t, 64>& w, std::size_t k) {
         return V{rf::bits(w[k]), rf::bits(w[k + 1]), rf::bits(w[k + 2]), rf::bits(w[k + 3])};
@@ -642,10 +648,12 @@ inline void observe_contacts(Owner& o, const research::SkaterAssembly& actor, co
             const auto& part = actor.state.parts[id - solved.actor_base];
             return fb::ContactBody{part.body[35], rf::bits(part.inertia[4]), body_v4(part.body, 8)};
         }
+        if (const auto k = external(id)) { const auto& b = solved.external_bodies[*k]; return fb::ContactBody{b[35], rf::bits(b[31]), body_v4(b, 8)}; } // ==== living world ====
         return fb::ContactBody{1u, 0.f, {}}; // the static world
     };
     for (const auto& spy : spies) {
-        if (spy.body_a != solved.world_id && spy.body_b != solved.world_id) continue; // own board / self contacts are not observed
+        // own board / self contacts are not observed; the world and the living-world capsules are
+        if (spy.body_a != solved.world_id && spy.body_b != solved.world_id && !external(spy.body_a) && !external(spy.body_b)) continue;
         for (const bool side_a : {true, false}) {
             const std::uint32_t own = side_a ? spy.body_a : spy.body_b;
             if (own < solved.actor_base || own >= solved.actor_base + 24) continue;
@@ -655,7 +663,8 @@ inline void observe_contacts(Owner& o, const research::SkaterAssembly& actor, co
             const float sign = side_a ? 1.f : -1.f;
             for (std::size_t i = 0; i < 4; ++i) r.normal[i] = spy.normal[i] * sign;
             r.tag = side_a ? spy.tag & 0xFFFFu : spy.tag >> 16;
-            r.other_group = 0; // the static world
+            const auto other = external(side_a ? spy.body_b : spy.body_a); // ==== living world ====
+            r.other_group = other ? solved.external_groups[*other] : 0u; // the static world (group 0) or the capsule's group
             r.body_a = contact_body(spy.body_a);
             r.body_b = contact_body(spy.body_b);
             r.side_a = side_a;

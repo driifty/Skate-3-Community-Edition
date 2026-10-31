@@ -110,8 +110,14 @@ private:
 // (FE state 17) pushed over it when its row is chosen (sub_826004A8 case 1 -> sub_825FF7B0(17, push)).
 class FreeSkateOptionsScreen;
 class SpawnSkaterScreen;
+class FeScreen; // retail_screen.hpp
 class PauseFrontEnd {
 public:
+    // A screen pushed over the crossbar when the row `row` (CrossbarItem::name) is selected; back pops it.
+    void add_screen(std::string row, FeScreen* screen) { screens_[std::move(row)] = screen; }
+    // The row's screen shown directly (diagnostics / captures: --menu-screen ROW).
+    bool open_screen(std::string_view row);
+    const FeScreen* current_screen() const { return state_ == State::screen ? current_ : nullptr; }
     // The Free Play skater picker (cas/spawnskater.apt, eScreenMode_Freeskate) shown between the Free Play row and the options screen.
     // INFERRED order: the user reports the picker sits between the pause menu and the traffic / pedestrian screen.
     void set_spawn_skater(SpawnSkaterScreen* screen) { picker_ = screen; }
@@ -131,15 +137,21 @@ public:
     bool active() const;               // any pause screen open (the game is paused)
     bool in_challenge_map() const { return state_ == State::challenge_map; }
     const FeBlur& blur() const { return crossbar_.blur(); }
+    bool take_resume_career_request(){const bool value=resume_career_;resume_career_=false;return value;}
     std::vector<std::string> events;   // FE state transitions, for diagnostics
+    // A on a sub-option row (StartHub OnMenuSelect 0x8261E4A0, by the item's sub_option_kind); true closes the pause stack
+    // (PopToState(0)), as On Screen Help does.
+    std::function<bool(const CrossbarItem&, int sub_option)> sub_option_selected;
 
 private:
-    enum class State { closed, crossbar, challenge_map, spawn_skater, free_skate_options };
+    enum class State { closed, crossbar, challenge_map, spawn_skater, free_skate_options, screen };
+    std::map<std::string, FeScreen*, std::less<>> screens_;
+    FeScreen* current_ = nullptr;
     CrossbarScreen& crossbar_;
     ChallengeMapScreen* map_;
     FreeSkateOptionsScreen* options_ = nullptr;
     SpawnSkaterScreen* picker_ = nullptr;
-    bool options_from_picker_ = false;
+    bool options_from_picker_ = false, resume_career_ = false;
     State state_ = State::closed;
 };
 

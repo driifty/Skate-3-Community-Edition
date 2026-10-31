@@ -304,6 +304,12 @@ CameraProfile CameraProfile::read(const std::filesystem::path& path) {
     s.compass_lineup_time = comp.f("TimeBeforeAutoLineup"); s.compass_lineup_speed = comp.f("AutoLineupSpeed"); s.compass_min_speed = comp.f("MinDeadzoneSpeed");
     s.compass_max_speed = comp.f("MaxDeadzoneSpeed"); s.compass_max_size = comp.f("MaxDeadzoneSize"); s.compass_smoothing = comp.f("DeadzoneSizeSmoothing");
     const Col& pos = need("camera_positioner/default"); s.min_distance = pos.f("MinDistance"); s.min_distance_wipeout = pos.f("MinDistanceDuringWipeout");
+    { // ==== camera ==== the FreeCamManager settings: CameraAttribManager+1296 is the camera "freecam" collection (Init 8252E884..E8AC,
+      // key 42C5FF847BC2C700), read by ReadAttribs 8252F6E4..F728 into GameCameraParameters 936 / 944 / 948 / 956.
+        const Col& fc = need("camera/freecam");
+        s.free_cam_elevation_offset = fc.f("FreeCamElevationOffset"); s.free_cam_elevation_speed = fc.f("FreeCamElevationSpeed");
+        s.free_cam_heading_offset = fc.f("FreeCamHeadingOffset"); s.free_cam_heading_speed = fc.f("FreeCamHeadingSpeed");
+    }
     return p;
 }
 
@@ -327,6 +333,8 @@ struct Subj { // Rust ManagerSubject + Subject
     float floor_height = 0.f;
     V gravity{0, -9.8f, 0};
     unsigned stance_560 = 0, stance_592 = 0;
+    std::array<float, 2> look{}; // ==== camera ==== Subject+576, the published look stick (CameraSubject::look)
+    V compass_look_target{};     // ==== bails ==== Subject+560, the follow compass's target while air_flag_452
     bool is_ground_camera(unsigned height_mode) const { return height_mode == 2 || (!flag_556 && !trajectory_valid && trajectory_duration <= 0.4f); }
     static int sign(float v) { return v >= 0.f ? (v > 0.f ? 1 : 0) : -1; }
     float steering_for_turn(bool mirrored) const {
@@ -733,7 +741,14 @@ struct Env { // BlendEnvironment
         case 15: return m.frontside_angle;
         case 16: return s.valid_trajectory_duration();
         case 20: return m.direction_incline * kRad;
-        case 17: case 18: case 19: case 21: case 22: case 23: return 0.f;
+        // ==== camera ==== GetBlendRawValue 82E07708: 17 / 18 = the subject's look stick X / Y (vtable +472, 82E07AC8 / AF0),
+        // 19 = CameraMan::GetLookStickHeading 82E00F78 (-heading of the normalized (X, 0, Y)). No retail camera_shots
+        // entry uses 17..19 (blend types present: 0, 1, 5..9, 13, 16, 20..23). The port's direction_to_angles returns 0
+        // for a centred stick; TU3 normalizes without a guard there (NaN).
+        case 17: return s.look[0];
+        case 18: return s.look[1];
+        case 19: return -direction_to_angles({s.look[0], 0.f, s.look[1]}).heading;
+        case 21: case 22: case 23: return 0.f;
         default: return 0.5f;
         }
     }
@@ -798,6 +813,8 @@ struct CameraRig::Impl {
         float deadzone_position[2]{}, deadzone_velocity[2]{};
     } compass;
     camera_native::Compass native_compass; // ==== camera ==== the orbit / follow / camera headings (camera_compass.hpp)
+    camera_native::FreeCam free_cam;       // ==== camera ==== FreeCamManager (CameraMan+588): the look stick's pitch offset
+    std::array<float, 2> last_look{};      // the latest published look stick (describe)
     // graph
     std::string active_state;
     CameraCollisionFn collision;
@@ -1039,7 +1056,7 @@ struct CameraRig::Impl {
         if (reset) rig.heading_target = reference;
         else { const float from = rig.avoidance_heading; rig.heading_target = wrap(std::fma(wrap(reference - from), 1.f - rig.heading_weight, from)); }
         rig.set_elevation(elevation, !reset);
-        rig.elevation_offset = drop_elevation;
+        rig.elevation_offset = drop_elevation + free_cam.pitch_4; // ==== camera ==== Rig+360 = f24 + f22 (82DFF73C): drop elevation + FreeCam pitch
         rig.additional_elevation = collision_elevation;
         rig.flags_517 = (rig.flags_517 & ~0x20u) | ((shot.compass_north != 5 ? 1u : 0u) << 5);
         state.blur = reset ? 0.f : (transitioning ? shot.transition_blur : shot.blur);
@@ -1364,12 +1381,14 @@ struct CameraRig::Impl {
         s.clamp_height = in.clamp_height; s.floor_height = in.floor_height; s.gravity = in.gravity;
         s.pumping_acceleration = in.pumping_acceleration;
         s.in_ground_physics = in.in_ground_physics; s.grinding = false; s.trajectory_valid = in.trajectory_valid; s.wiping_out = in.wiping_out;
-        s.physically_pushing = in.pushing; s.at_pushable_speed = in.pushable_speed; s.off_board = in.off_board; s.air_flag_452 = false;
+        s.physically_pushing = in.pushing; s.at_pushable_speed = in.pushable_speed; s.off_board = in.off_board; s.air_flag_452 = in.fixed_in_air;
+        s.compass_look_target = in.compass_look_target; // ==== bails ==== Subject+560
         s.board_offset_direction = in.up; s.ground_normal = in.ground_normal;
         s.launch_position = in.launch_position; s.launch_normal = in.launch_normal; s.landing_position = in.landing_position; s.landing_normal = in.landing_normal; s.apex_position = in.apex_position;
         s.direction_424 = {0, 0, 0};
         s.steering = in.steering; s.trajectory_time = in.trajectory_time; s.trajectory_duration = in.trajectory_duration; s.apex_time = in.apex_time;
         s.flag_556 = false; s.stance_560 = 0; s.stance_592 = in.goofy ? 1u : 0u;
+        s.look = in.look; // ==== camera ==== Subject+576 (82DF7734), read by the compass input +208 (82DF7CE0) and CameraMan
         // Anchors (82DF69C0): fixed 1/60 step velocities
         {
             const V board = add(in.deck_position, scale(in.up, 0.3f));
@@ -1436,15 +1455,17 @@ struct CameraRig::Impl {
             c.headings[3] = heading(s.transform.c[2]);
             { // ==== camera ==== compass.rs update_orbit (82DF4100, heading 6), update_follow (7) and the camera heading (8),
               // exact (camera_compass.hpp). Selected compass: the current shot's (5 before the first shot), the previous
-              // frame's camera position; no look stick (look 0) and no fixed-in-air subject (452 = 0) in the viewer.
+              // frame's camera position; the subject's look stick (compass input +208); the fixed-in-air flag (452) and its
+              // look target (Subject+560) come from the wipeout's retained-velocity phase (==== bails ====).
                 namespace cn = camera_native;
                 const cn::V4 position{s.transform.c[3][0], s.transform.c[3][1], s.transform.c[3][2], 0.f};
                 const cn::V4 forward{s.transform.c[2][0], s.transform.c[2][1], s.transform.c[2][2], 0.f};
                 const cn::V4 camera{frame.position[0], frame.position[1], frame.position[2], 0.f};
                 const cn::V4 velocity{c.velocity[0], c.velocity[1], c.velocity[2], 0.f};
                 const std::uint32_t selected = current.def.name.empty() ? 5u : current.def.shot.compass_north;
-                cn::update_orbit(native_compass, dt, position, camera, 0.f, selected);
-                cn::update_follow(native_compass, position, camera, selected, s.air_flag_452, cn::V4{}, velocity);
+                cn::update_orbit(native_compass, dt, position, camera, s.look[0], selected);
+                const cn::V4 look_target{s.compass_look_target[0], s.compass_look_target[1], s.compass_look_target[2], 0.f};
+                cn::update_follow(native_compass, position, camera, selected, s.air_flag_452, look_target, velocity);
                 native_compass.headings[8] = cn::camera_heading_8(position, forward, camera);
                 for (const int i : {6, 7, 8}) c.headings[i] = native_compass.headings[i];
             }
@@ -1462,9 +1483,20 @@ struct CameraRig::Impl {
         const bool on_ground = rig.height_mode == 0, grinding = rig.height_mode == 2, was_grinding = rig.previous_height_mode == 2;
         const bool reentry = (state.flags & 0x10) != 0;
         const float launch_incline = state.launch_incline * kRad;
+        // ==== bails ==== cameragraph_low.xml "WipeOut", the first state of the Low graph (ahead of OffBoard / OnBoard):
+        // IsWipingOut, then SlowMo (IsBrokenBoneSlowMo), the four IsWipeoutBodyTweak states, else Freefall.
+        if (host.graph_branches && host.wipeout_branch && s.wiping_out) {
+            if (host.broken_bone_slowmo) return {"WipeOut.SlowMo", "wipeout_slowmo", 0.f, 1.f};
+            switch (host.wipeout_body_tweak) {
+            case 1: return {"WipeOut.CannonBall", "wipeout_cannonball", -1.f, -1.f};
+            case 2: return {"WipeOut.JudoKick", "wipeout_judokick", -1.f, -1.f};
+            case 3: return {"WipeOut.SwanDive", "wipeout_swandive", -1.f, -1.f};
+            case 4: return {"WipeOut.Torpedo", "wipeout_torpedo", -1.f, -1.f};
+            default: return {"WipeOut.Freefall", "wipeout", .1f, -1.f};
+            }
+        }
         // ==== camera ==== cameragraph_low.xml "OffBoard" (IsOffboard = off-board subject or running out), transcribed
-        // from the stock graph like the OnBoard states below. Its "WipeOut" sibling ahead of it is not transcribed here
-        // (the viewer publishes no WipingOut subject flag), so it falls through as before.
+        // from the stock graph like the OnBoard states below.
         if (host.graph_branches && (s.off_board || host.running_out)) {
             if (host.dropping_in) return {"OffBoard.DroppingIn", "drop_in", -1.f, .3f};
             if (host.offboard_air || host.onboard_air) {
@@ -1508,6 +1540,7 @@ struct CameraRig::Impl {
 
     void update(const CameraSubject& host, float dt) {
         Subj s = publish(host);
+        last_look = s.look;
         // prepare
         update_timing(s);
         update_air(s);
@@ -1532,6 +1565,12 @@ struct CameraRig::Impl {
         }
         const bool look_enabled = (reset ? first_leaf().use_free_stick : current.def.shot.use_free_stick);
         rig.flags_517 = (rig.flags_517 & ~0x10u) | ((look_enabled ? 0u : 1u) << 4);
+        { // ==== camera ==== FreeCamManager::Update 82E084A0 (82DFED4C..ED88): the look stick with OptionUseFreeCamStick, else zero,
+          // so a released stick or a shot without the option eases the pitch back to 0 (FreeCamElevationSpeed 2 per second).
+            const std::array<float, 2> look = look_enabled ? s.look : std::array<float, 2>{};
+            camera_native::update_free_cam(free_cam, {S.free_cam_elevation_offset, S.free_cam_elevation_speed, S.free_cam_heading_offset, S.free_cam_heading_speed},
+                                           look[0], look[1]);
+        }
         if (reset) {
             make_instant(); rig.velocity = {0, 0, 0}; rig.acceleration = {0, 0, 0}; state.slowmo_frames = 0; shake[0] = ShakeEffect{}; shake[1] = ShakeEffect{};
             heading_multiplier = state.heading_mirror.position; orientation.framing_mirror = state.framing_mirror.position;
@@ -1599,11 +1638,13 @@ void CameraRig::update(const CameraSubject& subject, float dt) {
     basis_ = {m.frame.basis.c[0], m.frame.basis.c[1], m.frame.basis.c[2]}; fov_degrees_ = m.frame.fov_degrees;
 }
 std::string CameraRig::describe() const {
-    char b[420];
+    char b[560];
     const Impl& m = *impl_;
-    std::snprintf(b, sizeof b, "CAMERA %s state=%s dist=%.3f elev=%.1f head=%.1f pos=(%.3f %.3f %.3f) yaw=%.2f pitch=%.2f roll=%.2f fov=%.1f anchor=(%.2f %.2f %.2f) refh=%.2f ctime=%.2f apex=%.3f ratio=%.3f land=%.3f launch_inc=%.1f mode=%u",
+    std::snprintf(b, sizeof b, "CAMERA %s state=%s dist=%.3f elev=%.1f head=%.1f pos=(%.3f %.3f %.3f) yaw=%.2f pitch=%.2f roll=%.2f fov=%.1f anchor=(%.2f %.2f %.2f) refh=%.2f ctime=%.2f apex=%.3f ratio=%.3f land=%.3f launch_inc=%.1f mode=%u"
+                  " look=(%.3f %.3f) orbit_delta=%.5f heading6=%.2f freecam_pitch=%.3f elev_offset=%.3f",
                   m.current.def.name.c_str(), state_name_.c_str(), m.rig.positioner.distance, m.rig.elevation.position * kRad, m.rig.heading.position * kRad, view_.position[0], view_.position[1], view_.position[2],
-                  view_.yaw * kRad, view_.pitch * kRad, view_.roll * kRad, m.frame.fov_degrees, m.rig.anchor_t.position[0], m.rig.anchor_t.position[1], m.rig.anchor_t.position[2], m.rig.reference_height, m.state.centred_time, m.state.apex_height, m.state.apex_height_ratio, m.state.landing_height_delta, m.state.launch_incline * kRad, m.rig.height_mode);
+                  view_.yaw * kRad, view_.pitch * kRad, view_.roll * kRad, m.frame.fov_degrees, m.rig.anchor_t.position[0], m.rig.anchor_t.position[1], m.rig.anchor_t.position[2], m.rig.reference_height, m.state.centred_time, m.state.apex_height, m.state.apex_height_ratio, m.state.landing_height_delta, m.state.launch_incline * kRad, m.rig.height_mode,
+                  m.last_look[0], m.last_look[1], m.native_compass.orbit_delta, m.native_compass.headings[6] * kRad, m.free_cam.pitch_4 * kRad, m.rig.elevation_offset * kRad);
     return b;
 }
 } // namespace skate3::research

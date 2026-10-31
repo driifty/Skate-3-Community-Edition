@@ -52,10 +52,12 @@ SkaterModel load_skater_model(const std::filesystem::path& path) {
     const std::string_view version(magic, sizeof magic);
     // V6 is the retail RX2 skin (joint palette, inverse binds, finger bones); V7 is
     // the V3 rigid board with V5's authored full-float T/B vertex layout.
+    const bool weighted_board = version == "S3SKTR09";
+    const bool native_rigid = weighted_board || version == "S3SKTR10";
     const bool retail_skin = version == "S3SKTR06";
-    const bool rig = version == "S3SKTR03" || version == "S3SKTR07";
-    const bool native_frames = version == "S3SKTR05" || retail_skin || version == "S3SKTR07";
-    const bool skinned = version == "S3SKTR04" || version == "S3SKTR05" || retail_skin;
+    const bool rig = native_rigid || version == "S3SKTR03" || version == "S3SKTR07";
+    const bool native_frames = native_rigid || version == "S3SKTR05" || retail_skin || version == "S3SKTR07";
+    const bool skinned = weighted_board || version == "S3SKTR04" || version == "S3SKTR05" || retail_skin;
     const bool rigid = rig || version == "S3SKTR02";
     if (!rigid && !skinned && version != "S3SKTR01") throw std::runtime_error("skater bundle: bad magic/version");
     const auto vertex_count = r.scalar<std::uint32_t>();
@@ -117,6 +119,7 @@ SkaterModel load_skater_model(const std::filesystem::path& path) {
     if (skinned) {
         auto& skin = out.skin.emplace();
         const auto joint_count = r.scalar<std::uint32_t>();
+        if(weighted_board && joint_count!=7u)throw std::runtime_error("skater bundle: weighted board needs seven joints");
         if (!joint_count || joint_count > 256u) throw std::runtime_error("skater bundle: invalid joint count");
         for (std::uint32_t j = 0; j < joint_count; ++j) {
             skin.joint_names.push_back(r.string());

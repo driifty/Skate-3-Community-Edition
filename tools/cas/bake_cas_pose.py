@@ -7,6 +7,7 @@ Bones the clip does not drive take the OnBoard.abin reference pose. The trajecto
 Output (private/cas/cas_stand.sqt): a 'parents' line, then one line per bone 'index  delta: tx ty tz qx qy qz qw sx sy sz  bind: tx ty tz qx qy qz qw sx sy sz' (quaternion xyzw).
 """
 import argparse, sys
+from abin_decode import configure, require_modern_cas
 from pathlib import Path
 
 def main():
@@ -23,12 +24,14 @@ def main():
     a = ap.parse_args()
     sys.path.insert(0, str(a.setup_source)); sys.path.insert(0, str(a.setup_source / 'tools/vendor/skate3_anim'))
     import abin_importer as ab
+    configure(ab)
     from tools.owned_game.big import BigArchive
     big = BigArchive(a.game_root / 'data/big/miscload.big')
     entry = next(e for e in big.entries if e.path.endswith(f'data/anim/{a.clip_file}.abin'))
     data = big.read(entry)
     abin = ab.AbinFile(data)
     clip = next(c for c in abin.clips if c.header.name.upper() == a.clip.upper())
+    require_modern_cas(abin, clip)
     frame = ab.decode_clip_frame(data, clip, {}, a.frame, abin.hierarchy)
     # The clip stores per-bone DELTAS (near-identity rotations, zero translations) over the rig's bind pose (the file's CAC_MALE / CAC_FEMALE
     # pose block, raw 'RD' codec, identical to OnBoard.abin's reference pose). The host adds them with the game's ACS AddSQT (anim::add).

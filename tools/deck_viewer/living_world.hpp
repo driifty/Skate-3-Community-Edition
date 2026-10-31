@@ -1,0 +1,702 @@
+#pragma once
+// ==== living world ==== Pedestrians, AI skaters and vehicles drawn as viewer extra actors
+// (research/LIVING_WORLD.md; viewer ViewerOptions::extra_actor_models / set_extra_actor_poses).
+//
+// This file holds the animation side: a presentation bank (PedestrianSkeletonPres.abin: the
+// pedestrian hierarchy, its RIG / SK83 T-poses and the 462 clips) sampled the way the stock pose
+// evaluator samples clips (select_frames 82D20788 with blended keys, VBR block-boundary keys
+// 82D1DE08, the channel weight in translation lane 3), composed with the detached trajectory root
+// (828D3800 + 828D3B58), root motion through FetchSys' trajectory delta 82D178D8, and the binding of
+// a skinned bundle's joints (RX2 names, inverse binds) to the bank's bones.
+#include "skate3/anim/abin.hpp"
+#include "skate3/anim/animation_banks.hpp"
+#include "skate3/anim/animation_frames.hpp"
+#include "skate3/anim/pose_math.hpp"
+#include "skate3/anim/sqt.hpp"
+#include "skate3/render/camera.hpp"
+
+#include <algorithm>
+#include <bit>
+#include <cctype>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <array>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+namespace skate3::viewer::living_world {
+using render::Mat4;
+
+// anim::Matrix rows (X, Y, Z, translation) -> the viewer's column-major Mat4 (same as main.cpp mat_of).
+inline Mat4 to_mat4(const anim::Matrix& g) {
+    Mat4 m{};
+    for (unsigned c = 0; c < 4; ++c)
+        for (unsigned r = 0; r < 3; ++r) m[c * 4 + r] = g[c][r];
+    m[15] = 1.f;
+    return m;
+}
+// General 3x3 (T-poses carry scale) plus translation, as main.cpp inverse_affine.
+inline Mat4 inverse_affine(const Mat4& m) {
+    const float a = m[0], b = m[4], c = m[8], d = m[1], e = m[5], f = m[9], g = m[2], h = m[6], k = m[10];
+    const float A = e * k - f * h, B = -(d * k - f * g), C = d * h - e * g, det = a * A + b * B + c * C;
+    if (!(std::abs(det) > 1e-12f)) throw std::runtime_error("living world: singular bind matrix");
+    const float r = 1.f / det;
+    Mat4 o{};
+    o[0] = A * r; o[4] = -(b * k - c * h) * r; o[8] = (b * f - c * e) * r;
+    o[1] = B * r; o[5] = (a * k - c * g) * r;  o[9] = -(a * f - c * d) * r;
+    o[2] = C * r; o[6] = -(a * h - b * g) * r; o[10] = (a * e - b * d) * r;
+    for (unsigned i = 0; i < 3; ++i) o[12 + i] = -(o[i] * m[12] + o[4 + i] * m[13] + o[8 + i] * m[14]);
+    o[15] = 1.f;
+    return o;
+}
+inline std::string lower(std::string_view s) {
+    std::string out(s);
+    for (auto& ch : out) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    return out;
+}
+
+// One presentation bank. Clip names are looked up case-insensitively (AnimationFrames).
+class ClipBank {
+public:
+    // `rest_pose`: the bank Pose record that fills the bones a clip does not animate (the pedestrian clips carry
+    // 6 of the hierarchy's 10 parts: no fingers / face / twist; anim::PartCoverage::prefix).
+    ClipBank(const std::filesystem::path& path, std::string_view rest_pose) {
+        auto bank = std::make_shared<anim::abin::Bank>(anim::abin::Bank::load(path));
+        banks_ = std::make_unique<anim::AnimationBanks>(anim::AnimationBanks{{bank}, {path.filename().string()}});
+        frames_ = std::make_unique<anim::AnimationFrames>(anim::AnimationFrames::from_banks(*banks_, anim::PartCoverage::prefix));
+        rest_ = named_pose(rest_pose);
+    }
+    const std::vector<anim::Sqt>& rest_locals() const { return rest_; }
+    const std::vector<std::string>& bone_names() const { return frames_->bone_names; }
+    const std::vector<std::int32_t>& parents() const { return frames_->parents; }
+    bool has_trajectory() const { return frames_->has_trajectory; }
+    std::vector<std::string_view> clip_names() const { return frames_->clip_names(); }
+    bool has_clip(std::string_view name) const {
+        const auto names = frames_->clip_names();
+        const auto key = lower(name);
+        return std::any_of(names.begin(), names.end(), [&](std::string_view n) { return lower(n) == key; });
+    }
+    const anim::ClipFrames& clip(std::string_view name) const { return frames_->clip(name); }
+    // A bank Pose record (e.g. the hierarchy's bind pose PEDESTRIAN_RIG_TPOSE, the vehicles' per-model rig poses).
+    std::vector<anim::Sqt> named_pose(std::string_view name) const {
+        const auto& pose = frames_->named_pose(name);
+        std::vector<anim::Sqt> out(pose.samples.size());
+        for (std::size_t b = 0; b < out.size(); ++b) out[b] = anim::sqt_from_words(pose.samples[b]);
+        return out;
+    }
+    const std::vector<std::int32_t>& mirrors() const { return frames_->mirror_indices; }
+    // The trajectory's sideways axis, found from a walk clip's root motion (forward is the other horizontal axis). It
+    // picks the ACS Mirror trajectory mode (828CDAF8): 1 reflects the trajectory and its children across the trajectory's
+    // YZ plane (sideways X), 2 reflects every bone across its local XY plane (sideways Z).
+    void detect_lateral(std::string_view walk_clip) {
+        const auto& c = clip(walk_clip);
+        const auto r = root_motion(c, 0.f, duration(c), false);
+        lateral_x_ = std::abs(r.translation[2]) > std::abs(r.translation[0]);
+    }
+    bool lateral_x() const { return lateral_x_; }
+    static float fps(const anim::ClipFrames& c) { return std::bit_cast<float>(c.fps_bits); }
+    static float duration(const anim::ClipFrames& c) {
+        return c.frames.size() > 1 ? static_cast<float>(c.frames.size() - 1) / fps(c) : 0.f;
+    }
+    // Local SQTs at `seconds` into the clip (the caller wraps looping clips); `mirrored` swaps left and right.
+    std::vector<anim::Sqt> sample(const anim::ClipFrames& c, float seconds, bool mirrored = false) const {
+        if (c.frames.empty()) throw std::runtime_error("living world: clip without frames " + c.name);
+        const auto selection = anim::select_frames(std::max(0.f, seconds), fps(c), c.frames.size(), true, 0.f);
+        const std::size_t bones = c.frames[0].size();
+        std::vector<anim::Sqt> pose(bones);
+        for (std::size_t b = 0; b < bones; ++b) {
+            if (!c.animated.empty() && !c.animated[b]) { pose[b] = b < rest_.size() ? rest_[b] : anim::Sqt{}; continue; }
+            const auto first = anim::sqt_from_words(c.frames[selection.first][b]);
+            const auto second = anim::sqt_from_words(c.frames[selection.second][b]);
+            pose[b] = anim::sample_key_vbr(first, second, selection);
+            if (b < c.channel_weights.size()) pose[b].translation[3] = std::bit_cast<float>(c.channel_weights[b]);
+            // The clips are deltas over the bind pose: the evaluator's Add command with the bind pose
+            // (AddBindPose 82B98118; PoseEvaluator Kind::Add flag set: add(motion, bind, true)).
+            if (b < rest_.size()) pose[b] = anim::add(pose[b], rest_[b], true);
+        }
+        if (mirrored) anim::mirror(pose, parents(), mirrors(), lateral_x_ ? 1u : 2u);
+        return pose;
+    }
+    // Root motion from `from` to `to` seconds (FetchSys trajectory delta 82D178D8): the trajectory's change
+    // expressed in the `from` trajectory frame; a wrap past the end of a looping clip adds the clip's
+    // authored loop transform (BatchFetch 82D20A40 selects it when looped).
+    anim::Sqt root_motion(const anim::ClipFrames& c, float from, float to, bool wrapped, bool mirrored = false) const {
+        if (!has_trajectory() || c.frames.empty()) return {};
+        const auto at = [&](float t) {
+            const auto selection = anim::select_frames(std::max(0.f, t), fps(c), c.frames.size(), true, 0.f);
+            return anim::sample_key_vbr(anim::sqt_from_words(c.frames[selection.first][0]),
+                                        anim::sqt_from_words(c.frames[selection.second][0]), selection);
+        };
+        anim::LoopTransform loop;
+        for (unsigned k = 0; k < 4; ++k) loop.rotation[k] = std::bit_cast<float>(c.loop_rotation_bits[k]);
+        for (unsigned k = 0; k < 3; ++k) loop.translation[k] = std::bit_cast<float>(c.loop_translation_bits[k]);
+        auto delta = anim::trajectory_delta(at(to), at(from), wrapped ? &loop : nullptr);
+        if (mirrored) { // reflected across the trajectory's forward / up plane
+            const unsigned side = lateral_x_ ? 0u : 2u;
+            delta.translation[side] = -delta.translation[side];
+            for (unsigned k = 0; k < 3; ++k) if (k != side) delta.rotation[k] = -delta.rotation[k];
+        }
+        return delta;
+    }
+    // Model-space matrices with the trajectory (bone 0 when the hierarchy has one) detached: the body
+    // bones stay relative to the trajectory, which the caller places in the world (root motion).
+    std::vector<Mat4> globals(const std::vector<anim::Sqt>& locals) const {
+        std::vector<anim::Matrix> m(locals.size());
+        for (std::size_t b = 0; b < locals.size(); ++b) m[b] = anim::sqt_to_matrix(locals[b]);
+        if (has_trajectory() && !m.empty()) m[0] = anim::sqt_to_matrix(anim::Sqt{});
+        anim::compose_hierarchy_in_place(parents(), -1, m);
+        std::vector<Mat4> out(m.size());
+        for (std::size_t b = 0; b < m.size(); ++b) out[b] = to_mat4(m[b]);
+        return out;
+    }
+
+private:
+    std::unique_ptr<anim::AnimationBanks> banks_;
+    std::unique_ptr<anim::AnimationFrames> frames_;
+    std::vector<anim::Sqt> rest_;
+    bool lateral_x_ = true;
+};
+
+// A skinned bundle bound to a bank: each joint drives from the bank bone of the same name; joints
+// without one ride rigidly on their nearest bound skin ancestor (as the player's face rig does).
+// The bundle's inverse binds are in its model space; `alignment` carries the bank's rest pose
+// (the given T-pose clip) into that space, fitted on one reference joint and checked on the rest.
+struct Binding {
+    std::vector<int> bone;            // per joint: bank bone, -1 none
+    std::vector<int> rigid_ancestor;  // per unbound joint: bound skin ancestor, -1 none
+    std::vector<Mat4> inverse_bind;   // per joint (bundle)
+    Mat4 alignment{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    float alignment_error = 0.f;      // largest element difference over the bound joints
+    std::size_t bound = 0;
+    std::string rest;                 // the T-pose clip the alignment was fitted on
+
+    static Binding make(const ClipBank& bank, const std::vector<std::string>& joint_names, const std::vector<std::int32_t>& joint_parents,
+                        const std::vector<Mat4>& inverse_bind, std::string_view rest_clip, std::string_view reference_joint) {
+        Binding b;
+        b.inverse_bind = inverse_bind;
+        b.bone.assign(joint_names.size(), -1);
+        const auto& names = bank.bone_names();
+        for (std::size_t j = 0; j < joint_names.size(); ++j) {
+            const auto key = lower(joint_names[j]);
+            for (std::size_t k = 0; k < names.size(); ++k)
+                if (lower(names[k]) == key) { b.bone[j] = static_cast<int>(k); ++b.bound; break; }
+        }
+        b.rigid_ancestor.assign(joint_names.size(), -1);
+        for (std::size_t j = 0; j < joint_names.size() && joint_parents.size() == joint_names.size(); ++j) {
+            if (b.bone[j] >= 0) continue;
+            std::int32_t p = joint_parents[j];
+            for (std::size_t hop = 0; p >= 0 && hop < joint_names.size() && b.bone[static_cast<std::size_t>(p)] < 0; ++hop)
+                p = joint_parents[static_cast<std::size_t>(p)];
+            if (p >= 0 && b.bone[static_cast<std::size_t>(p)] >= 0) b.rigid_ancestor[j] = p;
+        }
+        if (inverse_bind.size() != joint_names.size()) return b; // no binds: identity alignment, palette unusable
+        // `rest_clip` may list several rest poses separated by '|': the first that decodes on this hierarchy, as
+        // a bank Pose record of that name, else as the first frame of a clip of that name.
+        std::vector<Mat4> rest;
+        std::string errors;
+        for (std::size_t start = 0; start <= rest_clip.size() && rest.empty();) {
+            const auto bar = rest_clip.find('|', start);
+            const auto name = rest_clip.substr(start, bar == std::string_view::npos ? std::string_view::npos : bar - start);
+            try { rest = bank.globals(bank.named_pose(name)); b.rest = "pose " + std::string(name); }
+            catch (const std::exception& e) {
+                errors += "pose " + std::string(name) + ": " + e.what() + "; ";
+                try { rest = bank.globals(bank.sample(bank.clip(name), 0.f)); b.rest = "clip " + std::string(name); }
+                catch (const std::exception& e2) { errors += "clip " + std::string(name) + ": " + e2.what() + "; "; }
+            }
+            if (bar == std::string_view::npos) break;
+            start = bar + 1;
+        }
+        if (rest.empty()) throw std::runtime_error("living world: no rest pose decodes (" + errors + ")");
+        std::size_t reference = joint_names.size();
+        for (std::size_t j = 0; j < joint_names.size(); ++j)
+            if (lower(joint_names[j]) == lower(reference_joint) && b.bone[j] >= 0) reference = j;
+        if (reference == joint_names.size()) throw std::runtime_error("living world: reference joint not bound");
+        const Mat4 bind = inverse_affine(inverse_bind[reference]);
+        b.alignment = render::multiply(bind, inverse_affine(rest[static_cast<std::size_t>(b.bone[reference])]));
+        for (std::size_t j = 0; j < joint_names.size(); ++j) {
+            if (b.bone[j] < 0) continue;
+            const auto predicted = render::multiply(b.alignment, rest[static_cast<std::size_t>(b.bone[j])]);
+            const auto actual = inverse_affine(inverse_bind[j]);
+            for (unsigned k = 0; k < 16; ++k) b.alignment_error = std::max(b.alignment_error, std::abs(predicted[k] - actual[k]));
+        }
+        return b;
+    }
+    // Skin palette: world placement x alignment x the bone's model-space matrix x the joint's inverse bind.
+    std::vector<Mat4> palette(const Mat4& world, const std::vector<Mat4>& globals) const {
+        std::vector<Mat4> joints(bone.size());
+        const Mat4 base = render::multiply(world, alignment);
+        for (std::size_t j = 0; j < bone.size(); ++j)
+            if (bone[j] >= 0 && static_cast<std::size_t>(bone[j]) < globals.size())
+                joints[j] = render::multiply(base, render::multiply(globals[static_cast<std::size_t>(bone[j])], inverse_bind[j]));
+        for (std::size_t j = 0; j < bone.size(); ++j)
+            if (bone[j] < 0) joints[j] = rigid_ancestor[j] >= 0 ? joints[static_cast<std::size_t>(rigid_ancestor[j])] : base;
+        return joints;
+    }
+};
+
+// One pedestrian: a viewer extra actor playing a bank clip, moved by the clip's root motion.
+struct Pedestrian {
+    std::size_t instance = 0;     // viewer extra actor index
+    Binding binding;
+    Mat4 world{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}; // trajectory placement (y up)
+    const anim::ClipFrames* clip = nullptr;
+    float time = 0.f;
+    bool loop = true, mirrored = false;
+    std::vector<anim::Sqt> from; // the pose a clip change blends out of (HOST: TU3 blends in its motion graph)
+    float blend = 1.f, blend_rate = 0.f;
+
+    // Start a clip; a looping clip wraps, a one-shot holds its last frame (finished()). `blend_seconds` crossfades from
+    // the current pose.
+    void play(const ClipBank& bank, std::string_view name, float start = 0.f, bool looping = true, bool mirror = false, float blend_seconds = 0.f) {
+        if (clip && blend_seconds > 0.f) { from = locals(bank); blend = 0.f; blend_rate = 1.f / blend_seconds; }
+        else blend = 1.f;
+        clip = &bank.clip(name);
+        time = start;
+        loop = looping;
+        mirrored = mirror;
+    }
+    bool finished() const { return clip && !loop && time >= ClipBank::duration(*clip); }
+    // Advance the clip by dt and carry the trajectory by its root motion (looping clips wrap).
+    void advance(const ClipBank& bank, float dt) {
+        if (!clip) return;
+        blend = std::min(1.f, blend + dt * blend_rate);
+        const float length = ClipBank::duration(*clip);
+        float to = time + dt;
+        bool wrapped = false;
+        if (length > 0.f && to > length) {
+            if (loop && clip->frames.size() > 1) { to = std::fmod(to, length); wrapped = true; }
+            else to = length;
+        }
+        const anim::Sqt delta = bank.root_motion(*clip, time, to, wrapped, mirrored);
+        world = render::multiply(world, to_mat4(anim::sqt_to_matrix(delta)));
+        time = to;
+    }
+    std::vector<anim::Sqt> locals(const ClipBank& bank) const {
+        auto pose = bank.sample(*clip, time, mirrored);
+        if (blend < 1.f && from.size() == pose.size()) {
+            const float w = blend * blend * (3.f - 2.f * blend);
+            for (std::size_t b = 0; b < pose.size(); ++b) pose[b] = anim::blend_sample(from[b], pose[b], w);
+        }
+        return pose;
+    }
+    std::vector<Mat4> palette(const ClipBank& bank) const {
+        if (!clip) return {};
+        return binding.palette(world, bank.globals(locals(bank)));
+    }
+    // An attached rigid prop (an AI skater's board): every body of the prop rides on one bank bone
+    // (SKATEBOARD_ROOT), placed like the body (world x alignment x the bone's model-space matrix).
+    struct Attachment { std::size_t instance = 0, slots = 0; int bone = -1; };
+    std::optional<Attachment> attachment;
+    std::vector<Mat4> attachment_palette(const ClipBank& bank) const {
+        if (!clip || !attachment || attachment->bone < 0) return {};
+        return attachment_palette(bank.globals(locals(bank)));
+    }
+    std::vector<Mat4> attachment_palette(const std::vector<Mat4>& globals) const {
+        if (!clip || !attachment || attachment->bone < 0) return {};
+        const Mat4 pose = render::multiply(render::multiply(world, binding.alignment), globals.at(static_cast<std::size_t>(attachment->bone)));
+        return std::vector<Mat4>(attachment->slots, pose);
+    }
+    // The body and the attachment palettes from one pose sample.
+    std::pair<std::vector<Mat4>, std::vector<Mat4>> palettes(const ClipBank& bank) const {
+        if (!clip) return {};
+        const auto globals = bank.globals(locals(bank));
+        return {binding.palette(world, globals), attachment_palette(globals)};
+    }
+};
+inline int bone_index(const ClipBank& bank, std::string_view name) {
+    const auto key = lower(name);
+    for (std::size_t b = 0; b < bank.bone_names().size(); ++b)
+        if (lower(bank.bone_names()[b]) == key) return static_cast<int>(b);
+    return -1;
+}
+
+// AI skater lines: the district's recorded skater paths (record type 0x00EB0014, research/LIVING_WORLD.md "Data";
+// packed by tools/livingworld/pack_aipaths.py). Nodes at 60 fps: position, velocity (m / frame), board and skater
+// orientation (+Z forward, +Y up), frames since the previous node, events / flags / trick index.
+struct AiPathNode {
+    std::array<float, 3> position{}, velocity{};
+    std::array<float, 4> board{}, skater{};
+    std::uint16_t frames = 0;
+    std::uint8_t event = 0, flags = 0;
+    std::int16_t trick = -1;
+    std::uint16_t width = 0;
+    std::uint8_t trick_class = 0, trick_variant = 0; // S3AIPTH2: scorable trick class; bit7 nollie, grab kind (pack_aipaths.py)
+};
+struct AiPath {
+    std::vector<AiPathNode> nodes;
+    std::vector<float> time; // seconds at each node from the path start
+    std::array<float, 3> aabb_min{}, aabb_max{};
+    float seconds() const { return time.empty() ? 0.f : time.back(); }
+};
+struct AiPaths {
+    std::vector<AiPath> paths;
+    static AiPaths load(const std::filesystem::path& file) {
+        std::ifstream in(file, std::ios::binary);
+        if (!in) throw std::runtime_error("living world: cannot open " + file.string());
+        const auto u32 = [&] { std::uint32_t v{}; in.read(reinterpret_cast<char*>(&v), 4); return v; };
+        const auto f32 = [&] { float v{}; in.read(reinterpret_cast<char*>(&v), 4); return v; };
+        char magic[8]{};
+        in.read(magic, 8);
+        const std::string_view tag(magic, 8);
+        if (tag != "S3AIPTH1" && tag != "S3AIPTH2") throw std::runtime_error("living world: bad AI path file " + file.string());
+        const bool v2 = tag == "S3AIPTH2";
+        AiPaths out;
+        out.paths.resize(u32());
+        for (auto& p : out.paths) {
+            p.nodes.resize(u32());
+            for (auto& v : p.aabb_min) v = f32();
+            for (auto& v : p.aabb_max) v = f32();
+            float t = 0.f;
+            for (auto& n : p.nodes) {
+                for (auto& v : n.position) v = f32();
+                for (auto& v : n.velocity) v = f32();
+                for (auto& v : n.board) v = f32();
+                for (auto& v : n.skater) v = f32();
+                in.read(reinterpret_cast<char*>(&n.frames), 2);
+                in.read(reinterpret_cast<char*>(&n.event), 1);
+                in.read(reinterpret_cast<char*>(&n.flags), 1);
+                in.read(reinterpret_cast<char*>(&n.trick), 2);
+                in.read(reinterpret_cast<char*>(&n.width), 2);
+                if (v2) { in.read(reinterpret_cast<char*>(&n.trick_class), 1); in.read(reinterpret_cast<char*>(&n.trick_variant), 1); }
+                t += static_cast<float>(n.frames) / 60.f;
+                p.time.push_back(t);
+            }
+            if (!in) throw std::runtime_error("living world: truncated AI path file " + file.string());
+        }
+        return out;
+    }
+};
+// The node at or before `seconds`.
+inline std::size_t node_at(const AiPath& path, float seconds) {
+    std::size_t i = 0;
+    while (i + 1 < path.nodes.size() && path.time[i + 1] <= seconds) ++i;
+    return i;
+}
+// Path playback: position and the board / skater orientation between the two nodes around `seconds`.
+struct AiPathSample { std::array<float, 3> position{}; std::array<float, 4> board{0, 0, 0, 1}, skater{0, 0, 0, 1}; std::uint8_t flags = 0; };
+inline AiPathSample sample_path(const AiPath& path, float seconds) {
+    AiPathSample s;
+    if (path.nodes.empty()) return s;
+    const std::size_t i = node_at(path, seconds);
+    const auto& a = path.nodes[i];
+    const auto& b = path.nodes[std::min(i + 1, path.nodes.size() - 1)];
+    const float span = i + 1 < path.nodes.size() ? path.time[i + 1] - path.time[i] : 0.f;
+    const float w = span > 0.f ? std::clamp((seconds - path.time[i]) / span, 0.f, 1.f) : 0.f;
+    for (unsigned k = 0; k < 3; ++k) s.position[k] = a.position[k] + (b.position[k] - a.position[k]) * w;
+    const auto nlerp = [w](const std::array<float, 4>& p, const std::array<float, 4>& q) {
+        const float sign = p[0] * q[0] + p[1] * q[1] + p[2] * q[2] + p[3] * q[3] < 0.f ? -1.f : 1.f;
+        std::array<float, 4> r{};
+        float len = 0.f;
+        for (unsigned k = 0; k < 4; ++k) { r[k] = p[k] + (sign * q[k] - p[k]) * w; len += r[k] * r[k]; }
+        len = len > 0.f ? 1.f / std::sqrt(len) : 0.f;
+        for (auto& v : r) v *= len;
+        return r;
+    };
+    s.board = nlerp(a.board, b.board);
+    s.skater = nlerp(a.skater, b.skater);
+    s.flags = a.flags;
+    return s;
+}
+// World matrix of a quaternion (x, y, z, w) at a position.
+inline Mat4 pose_matrix(const std::array<float, 4>& q, const std::array<float, 3>& t) {
+    anim::Sqt s;
+    s.rotation = q;
+    s.translation = {t[0], t[1], t[2], 1.f};
+    return to_mat4(anim::sqt_to_matrix(s));
+}
+
+// The district census (world-painter layers livingworld_npc_census / livingworld_vehicle_census resolved through
+// tLWCensusEntry -> group -> categories -> entities -> recipes; research/LIVING_WORLD.md "Data"; packed by
+// tools/livingworld/pack_population.py). GetPointCensusInfo 826B8A28: the key under a point gives the count.
+struct CensusKey {
+    bool vehicle = false;
+    std::string name;
+    int count = 0;
+    std::vector<std::array<float, 4>> rects; // min x, min z, max x, max z
+    struct Category { float probability = 0.f; std::vector<std::string> recipes; };
+    std::vector<Category> categories;
+    bool contains(float x, float z) const {
+        for (const auto& r : rects) if (x >= r[0] && x < r[2] && z >= r[1] && z < r[3]) return true;
+        return false;
+    }
+};
+// A model's presentation fields (livingworld_models, research/LIVING_WORLD.md "Colours and fade"; S3CENSUS2 `model` lines).
+struct ModelLook {
+    int category = 0; // eLivingWorldModelCategory (0 pedestrians, 3 vehicles)
+    // tLWOpacityDistance {FullyOpaqueDistance, FullyTransparentDistance, Speed} at low and high speed.
+    std::array<float, 3> opacity_low{}, opacity_high{};
+    // i_colorize_red / i_colorize_blue candidates (Num_Colors1 / Num_Colors2).
+    std::vector<std::array<float, 3>> red, blue;
+    // The skater collision capsules {radius, length, mass} of the main body and of each arm (tLWCollisionCapsuleParams,
+    // LWPedestrianModel::Create 82E26430; S3CENSUS3 `collision` lines, all zero without one).
+    std::array<float, 3> collision_main{}, collision_arm{};
+    // cLivingWorldPresEntity::Update 827C1188: the low-speed distances, or (when the high record's speed is above the low
+    // one's) EvaluateOpacityDistance 827C1870's lerp by speed; opaque inside the opaque distance, transparent past the
+    // transparent one, linear between (opaque when the transparent distance is not beyond the opaque one).
+    float opacity(float distance, float speed_kmh) const {
+        std::array<float, 2> d{opacity_low[0], opacity_low[1]};
+        if (opacity_low[2] < opacity_high[2]) {
+            const float t = std::clamp((speed_kmh - opacity_low[2]) / (opacity_high[2] - opacity_low[2]), 0.f, 1.f);
+            for (unsigned k = 0; k < 2; ++k) d[k] = opacity_low[k] + (opacity_high[k] - opacity_low[k]) * t;
+        }
+        if (distance <= d[0] || d[1] - d[0] <= 0.f) return 1.f;
+        return 1.f - std::clamp((distance - d[0]) / (d[1] - d[0]), 0.f, 1.f);
+    }
+};
+struct Census {
+    std::vector<CensusKey> keys;
+    std::unordered_map<std::string, ModelLook> looks; // by recipe (S3CENSUS2 / 3; empty for S3CENSUS1 files)
+    const ModelLook* look(const std::string& recipe) const {
+        const auto it = looks.find(recipe);
+        return it == looks.end() ? nullptr : &it->second;
+    }
+    static Census load(const std::filesystem::path& file) {
+        std::ifstream in(file);
+        std::string word;
+        if (!(in >> word) || (word != "S3CENSUS1" && word != "S3CENSUS2" && word != "S3CENSUS3")) throw std::runtime_error("living world: bad census file " + file.string());
+        Census out;
+        while (in >> word) {
+            if (word == "collision") {
+                std::string recipe;
+                std::array<float, 3> main{}, arm{};
+                in >> recipe >> main[0] >> main[1] >> main[2] >> arm[0] >> arm[1] >> arm[2];
+                const auto it = out.looks.find(recipe);
+                if (!in || it == out.looks.end()) throw std::runtime_error("living world: bad collision line in census file " + file.string());
+                it->second.collision_main = main;
+                it->second.collision_arm = arm;
+                continue;
+            }
+            if (word == "model") {
+                std::string recipe;
+                ModelLook look;
+                in >> recipe >> look.category;
+                for (auto* o : {&look.opacity_low, &look.opacity_high}) in >> (*o)[0] >> (*o)[1] >> (*o)[2];
+                for (auto* list : {&look.red, &look.blue}) {
+                    std::size_t n = 0;
+                    in >> n;
+                    list->resize(n);
+                    for (auto& c : *list) in >> c[0] >> c[1] >> c[2];
+                }
+                if (!in) throw std::runtime_error("living world: truncated census file " + file.string());
+                out.looks[recipe] = std::move(look);
+                continue;
+            }
+            if (word != "key") throw std::runtime_error("living world: census syntax near " + word);
+            CensusKey k;
+            std::string kind;
+            std::size_t rects = 0, categories = 0;
+            in >> kind >> k.name >> k.count >> rects >> categories;
+            k.vehicle = kind == "vehicle";
+            for (std::size_t r = 0; r < rects; ++r) { std::array<float, 4> box{}; in >> word >> box[0] >> box[1] >> box[2] >> box[3]; k.rects.push_back(box); }
+            for (std::size_t c = 0; c < categories; ++c) {
+                CensusKey::Category cat;
+                std::size_t n = 0;
+                in >> word >> cat.probability >> n;
+                cat.recipes.resize(n);
+                for (auto& r : cat.recipes) in >> r;
+                k.categories.push_back(std::move(cat));
+            }
+            if (!in) throw std::runtime_error("living world: truncated census file " + file.string());
+            out.keys.push_back(std::move(k));
+        }
+        return out;
+    }
+    const CensusKey* at(bool vehicle, float x, float z) const {
+        for (const auto& k : keys) if (k.vehicle == vehicle && k.contains(x, z)) return &k;
+        return nullptr; // "default": no census, count 0
+    }
+    std::vector<std::string> recipes(bool vehicle) const { // every recipe of that layer, once
+        std::vector<std::string> out;
+        for (const auto& k : keys)
+            if (k.vehicle == vehicle)
+                for (const auto& c : k.categories)
+                    for (const auto& r : c.recipes) if (std::find(out.begin(), out.end(), r) == out.end()) out.push_back(r);
+        return out;
+    }
+};
+
+// The RAIN road network (pegasus::tRAINData 0x00EB0013; research/LIVING_WORLD.md "Data"): roads made of cubic Hermite
+// segments with 16-step cumulative arc-length tables, connected through their pins to roads or intersections.
+struct RoadSegment {
+    std::array<float, 3> p0{}, p1{}, t0{}, t1{};
+    float length = 0.f;
+    std::array<float, 16> arc{};
+    // Hermite parameter at `distance` along the segment (the arc table at uniform parameter steps).
+    float parameter(float distance) const {
+        if (distance <= 0.f) return 0.f;
+        for (std::size_t i = 0; i + 1 < arc.size(); ++i)
+            if (distance <= arc[i + 1]) {
+                const float span = arc[i + 1] - arc[i];
+                return (static_cast<float>(i) + (span > 0.f ? (distance - arc[i]) / span : 0.f)) / static_cast<float>(arc.size() - 1);
+            }
+        return 1.f;
+    }
+    std::array<float, 3> point(float s) const {
+        const float s2 = s * s, s3 = s2 * s;
+        const float h00 = 2 * s3 - 3 * s2 + 1, h10 = s3 - 2 * s2 + s, h01 = -2 * s3 + 3 * s2, h11 = s3 - s2;
+        return {h00 * p0[0] + h10 * t0[0] + h01 * p1[0] + h11 * t1[0], h00 * p0[1] + h10 * t0[1] + h01 * p1[1] + h11 * t1[1],
+                h00 * p0[2] + h10 * t0[2] + h01 * p1[2] + h11 * t1[2]};
+    }
+    std::array<float, 3> tangent(float s) const {
+        const float s2 = s * s;
+        const float d00 = 6 * s2 - 6 * s, d10 = 3 * s2 - 4 * s + 1, d01 = -6 * s2 + 6 * s, d11 = 3 * s2 - 2 * s;
+        return {d00 * p0[0] + d10 * t0[0] + d01 * p1[0] + d11 * t1[0], d00 * p0[1] + d10 * t0[1] + d01 * p1[1] + d11 * t1[1],
+                d00 * p0[2] + d10 * t0[2] + d01 * p1[2] + d11 * t1[2]};
+    }
+};
+struct Road {
+    std::string id, pin_a, pin_b; // pin neighbours: a road or intersection id ("0000000000000000" none)
+    float speed_limit = 0.f, lane_width = 0.f, length = 0.f;
+    int lanes = 0;
+    std::vector<RoadSegment> segments;
+    // An intersection passage (S3RAIN2 `passage`, tRAINPassage): one curve from the end of road `pin_a` to the start of
+    // road `out`, at the intersection's speed limit; `intersection` is its id. Not a spawn road.
+    std::optional<std::size_t> out;
+    std::string intersection;
+    // Centre-line point and unit tangent (along pin a -> pin b) at `distance` from pin a.
+    std::pair<std::array<float, 3>, std::array<float, 3>> at(float distance) const {
+        float d = std::clamp(distance, 0.f, length);
+        for (const auto& s : segments) {
+            if (d <= s.length || &s == &segments.back()) {
+                const float p = s.parameter(d);
+                auto t = s.tangent(p);
+                const float n = std::sqrt(t[0] * t[0] + t[1] * t[1] + t[2] * t[2]);
+                if (n > 0.f) for (auto& v : t) v /= n;
+                return {s.point(p), t};
+            }
+            d -= s.length;
+        }
+        return {};
+    }
+};
+struct Roads {
+    std::vector<Road> roads;
+    static Roads load(const std::filesystem::path& file) {
+        std::ifstream in(file);
+        std::string word;
+        std::size_t count = 0;
+        if (!(in >> word >> count) || (word != "S3RAIN1" && word != "S3RAIN2")) throw std::runtime_error("living world: bad road file " + file.string());
+        Roads out;
+        out.roads.resize(count);
+        const auto read_segment = [&](RoadSegment& s) {
+            for (auto* v : {&s.p0, &s.p1, &s.t0, &s.t1}) in >> (*v)[0] >> (*v)[1] >> (*v)[2];
+            in >> s.length;
+            for (auto& a : s.arc) in >> a;
+        };
+        for (auto& r : out.roads) {
+            std::size_t segments = 0;
+            in >> word >> r.id >> r.pin_a >> r.pin_b >> r.speed_limit >> r.lanes >> r.lane_width >> segments;
+            r.segments.resize(segments);
+            for (auto& s : r.segments) {
+                in >> word;
+                read_segment(s);
+                r.length += s.length;
+            }
+            if (!in) throw std::runtime_error("living world: truncated road file " + file.string());
+        }
+        const auto index = [&](const std::string& id) -> std::optional<std::size_t> {
+            for (std::size_t i = 0; i < count; ++i) if (out.roads[i].id == id) return i;
+            return std::nullopt;
+        };
+        while (in >> word) {
+            if (word != "passage") throw std::runtime_error("living world: road file syntax near " + word);
+            Road p;
+            std::string to;
+            p.segments.resize(1);
+            in >> p.intersection >> p.pin_a >> to >> p.speed_limit;
+            read_segment(p.segments[0]);
+            if (!in) throw std::runtime_error("living world: truncated road file " + file.string());
+            p.length = p.segments[0].length;
+            p.lanes = 1;
+            p.out = index(to);
+            p.id = "passage:" + p.intersection + ":" + p.pin_a;
+            p.pin_b = to;
+            if (p.out && index(p.pin_a)) out.roads.push_back(std::move(p));
+        }
+        return out;
+    }
+    // Where a vehicle leaving `road` through its pin a (`end_b` false) or pin b goes next: (road index, enters at
+    // pin b) for every road joined there directly or through the same intersection.
+    std::vector<std::pair<std::size_t, bool>> exits(std::size_t road, bool end_b) const {
+        std::vector<std::pair<std::size_t, bool>> out;
+        if (roads[road].out) { // a passage continues onto its out road at that road's start
+            if (end_b) out.push_back({*roads[road].out, false});
+            return out;
+        }
+        const auto& via = end_b ? roads[road].pin_b : roads[road].pin_a;
+        if (via.empty() || via == "0000000000000000") return out;
+        // Into an intersection: its passages from this road (Vehicle::UpdateOnIntersectionTargetTransform drives them).
+        for (std::size_t i = 0; i < roads.size(); ++i)
+            if (roads[i].out && roads[i].intersection == via && roads[i].pin_a == roads[road].id) out.push_back({i, false});
+        if (!out.empty()) return out;
+        // A road directly: enter at its pin that points back. Only an intersection id joins every road pinned to it (a road
+        // id there also matches the roads that start at the far end of that road: until 2026-10-31 vehicles took those and
+        // jumped up to 127 m).
+        for (std::size_t i = 0; i < roads.size(); ++i) {
+            const auto& r = roads[i];
+            if (r.id != via) continue;
+            if (r.pin_a == roads[road].id) out.push_back({i, false});
+            else if (r.pin_b == roads[road].id) out.push_back({i, true});
+            return out;
+        }
+        for (std::size_t i = 0; i < roads.size(); ++i) { // through an intersection without passage data
+            if (i == road || roads[i].out) continue;
+            if (roads[i].pin_a == via) out.push_back({i, false});
+            if (roads[i].pin_b == via) out.push_back({i, true});
+        }
+        return out;
+    }
+};
+
+// One vehicle: a viewer extra actor with the VehiclesDB rig (tools/livingworld/convert_vehicles.py: Vehicle_Root,
+// four or six *_wheel joints at the wheel centres, Chassis; +Z front, +X left, +Y up, tyres at y = 0). The body
+// rides on `world`; each wheel turns about its axle (joint x) by the distance travelled over its radius (the
+// bind centre height). Motion source (lanes, speeds) is the caller's.
+struct Vehicle {
+    std::size_t instance = 0;
+    std::vector<Mat4> inverse_bind;
+    std::vector<bool> wheel;
+    std::vector<float> radius;
+    Mat4 world{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    float speed = 0.f, travelled = 0.f;
+    float length = 4.5f; // body length: the wheelbase plus a HOST 0.9 m overhang each end (TU3 reads the vehicle box)
+
+    void bind(const std::vector<std::string>& names, std::vector<Mat4> inverse) {
+        inverse_bind = std::move(inverse);
+        wheel.assign(names.size(), false);
+        radius.assign(names.size(), 0.f);
+        float front = -1e9f, back = 1e9f;
+        for (std::size_t j = 0; j < names.size() && j < inverse_bind.size(); ++j) {
+            if (lower(names[j]).find("_wheel") == std::string::npos) continue;
+            wheel[j] = true;
+            const auto centre = inverse_affine(inverse_bind[j]);
+            radius[j] = centre[13];
+            front = std::max(front, centre[14]);
+            back = std::min(back, centre[14]);
+        }
+        if (front > back) length = front - back + 1.8f;
+    }
+    void advance(float dt) {
+        const float step = speed * dt;
+        for (unsigned k = 0; k < 3; ++k) world[12 + k] += world[8 + k] * step; // along the vehicle's +Z
+        travelled += step;
+    }
+    std::vector<Mat4> palette() const {
+        std::vector<Mat4> joints(inverse_bind.size(), world);
+        for (std::size_t j = 0; j < joints.size(); ++j) {
+            if (!wheel[j] || radius[j] <= 0.f) continue;
+            const float a = travelled / radius[j], c = std::cos(a), s = std::sin(a);
+            const Mat4 spin{1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 0, 0, 0, 1}; // about the axle (x), forward roll
+            joints[j] = render::multiply(world, render::multiply(inverse_affine(inverse_bind[j]), render::multiply(spin, inverse_bind[j])));
+        }
+        return joints;
+    }
+};
+
+} // namespace skate3::viewer::living_world

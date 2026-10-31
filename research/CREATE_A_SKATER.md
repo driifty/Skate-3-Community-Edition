@@ -1,0 +1,266 @@
+# Create-A-Skater (Edit Skaters > Edit Skater), TU3 FrontEndState_CaC
+
+Date: 2026-10-31. Goal (user): implement all of Edit Skater 1:1. Labels: **V** verified in TU3 code / data, **I** inferred,
+**HOST** a port stand-in. Image: `private/menu/tu3-mapped.bin` (base 0x82000000). Decompiles: a copy of the partial-symbol DB
+(`research/private/tu3/symbols/sk83_tu3-cas.i64`, scripts `cas_dump.py` / `cas_dump2.py`, output `cas*/`); the supplied
+struct/enum types are from another build and misname fields, so `this` is retyped to `char *` (`cas_dump2.py`) and offsets are
+mapped by hand (below). Working notes / generated tables: `research/private/cas/` (ctor stores, option table, decompile
+extracts). Data export: `tools/cas/cas_export.py` -> `private/menu/cas/`.
+
+## Front-end state (V)
+
+- `Sk8::FE::FrontEndState_CaC`: vtable 0x82303940 (OnEnter 0x825FB0F8, OnUpdate 0x825FBAE8, OnLeave 0x825FB1D0, ReceiveInput
+  0x825FC7E8, OnMenuSelect 0x825FE3C0, OnMenuHilight 0x825FEDB8), ctor 0x825F4B98 (builds the option table), SetScreenState
+  0x82600AF8, PushScreenState 0x82600780, PopToScreenState 0x82600820, PopScreenState 0x826008C0, back 0x825FC768 (stack of
+  one -> Finish 0x82603290, else pop), CAC_OnThumbnailSelect 0x825FD9F0.
+- Natives: GameCmdTranslator::Initialize 0x825A3070 registers the `CAC_*` set (handler names there are shifted by one; the
+  addresses that answer each name are in research/private/cas). GetNumItems 0x825A7308, GetTitleText 0x825A7190 (menu 10 ->
+  the option's title, menu 30 on a deck -> ID_CUSTOM_EDITDECK, else the menu record's title), GetFilterText "#",
+  GetInfoPanelType 0x825A74F0 (banner state 1 "petes", 2 "blurb", Merchandise: thumbnails -> part status / remove "blurb",
+  else "noblurb"), IsPartNew 0x825A7600 (NewFilter), GetBannerType 0x825A7988 (0 slappys, 1 petes, else none),
+  ButtonHelpTextA 0x825A7A08 (record c: 0 "#", 1 ID_COMMON_SELECT except the main menu's truck / wheel rows, 2
+  ID_COMMON_ACCEPT), ButtonHelpTextB 0x825A7B28 (record d: 0 "#", 1 ID_CAC_EXIT, 2 ID_COMMON_BACK, 3
+  ID_CAC_CHANGE_GRAPHIC), GetReceiptBalance "", GetColours 0x825A77D8 (3 floats per colour, the cac_colour swatch).
+- Option table (this+64, 48 bytes each: title, description, sub-menu, filter object, item type, morph key, camera key, body
+  key): 115 options; menu records 0x8302FA10 + 48 m (name, title, movie layout = SetState value, banner, A-text c, B-type d,
+  current index +24, window +28, options vector +32), 37 menus, static option lists at 0x83026778 (12 ints per menu, -1
+  terminated). Both tables are compiled into `assets/src/create_skater.cpp` (generated from the image).
+- Menus: 0 Shops, 1 Merchandise, 2 Accessories (Glasses, Wrist, Necklaces, Rings), 3 Skateboards (Decks, Trucks, Wheels),
+  4/5 upper / lower tattoo regions, 6 tattoo categories (dynamic 21+i), 7/8 tattoo adjust, 9 Piercings (not reachable in
+  retail), 10 part thumbnails, 11 tattoo thumbnails, 12 graphic categories, 13/14 brand / team graphics, 15 Edit Skater
+  (Body Mods, Merchandise, Edit Style, Trucks, Wheels), 16 Edit Style (4 gestures, Stance, Style, Posture), 17 Body Mods
+  (Gender, Skin, Hair, Body Shape, Facial Presets, Face Modification, Facial Hair (male only), Upper / Lower Body Tattoo),
+  18 Skin, 19 Body Shape, 20 Hair, 21 Facial Hair, 22 Face Modification (Eyes, Brow, Nose, Jaw, Mouth, Chin), 23..28 their
+  sliders, 29 Facial Presets, 30 Edit Clothing (Color / Style / graphic rows, dynamic), 31 Filters, 32 Brand filters,
+  33 shirt graphic location, 34..36 shirt / board / hat graphic adjust. Movie layouts: 0 list, 1 thumbs, 2 style, 3 morph,
+  4 scale, 5 tattoo, 6 thumbscustom; movie SetState 50 UpdateItemValue, 52 UpdateWallet, 53 UpdateThumbnailIcon.
+- Value rows (ReceiveInput, left / right): trucks / wheels +-0.1 clamped 0..1 (labels < 0.35 loose / soft, <= 0.75 medium,
+  else tight / hard; integer value round(v*10)); gestures cycle the unlocked list (37 gestures, table this+6192: name key +
+  animation key); posture / style 0..3 wrap; stance toggles; hair / facial hair / brow style cycle the filtered part list
+  (bald = remove for males); presets cycle cac_presets of the gender; wear style cycles alternates; colour rows step the zone's
+  colours clamped (not wrapped). Morph rows (OnUpdate): held stick X / D-pad past cac_fe_morph_settings threshold 0.1 move the
+  normalized value by 0.01 per frame, clamp 0..1, ApplyMorph; Body Shape Size drives fat above 0.5 and thin below
+  (0x825FB5B8). LT / RT turn the skater (sub_82536818). Part thumbnails preview the highlighted part after 500 ms.
+- Labels: HALifyString = upper case, spaces to underscores: ID_CAC_HAIRSTYLE_<HairStyle>, ID_CAC_FACIAL_HAIR_<style>,
+  ID_CAC_EYEBROW_<style>, ID_CAC_SKINTONE_<SkinNormal>, ID_CAC_WEAR_STYLE_OPTION_<n>; gender row ID_CAC_CHOOSE_GENDER_MALE /
+  FEMALE.
+
+## Part database (V)
+
+- TU3 CACPart (CACPart::SetUp 0x82DDE1B8, raw record from 0): u64 model +0, u64 material +8, u32 cost +16, five float4
+  (StampBorderConstraint, StampUVConstraintQ1..Q4) +20..+99, u8 ComponentType +100 then nine u8 flags (case-insensitive
+  alphabetical: IsColourizable, IsDefault, IsDefaultWearStyle, IsLayeredType, IsLogoable, IsNecklaceRemoved, IsSkinned,
+  IsTattooViewingChoice, IsUsedInGame; 0xFF missing), 44 u16 string ids (alphabetical, AlternateMaterialName ..
+  WearStyle; 0xFFFF missing). CACPart pointer offsets: +32 slot, +36..+68 flags, +72 + 4 k string field k. Checked against
+  GetThumbnailPath (Gender +124, MaterialVariantName +176, ModelName +180), the hair lookup (HairStyle +140) and skin tone
+  (SkinNormal +208).
+- Source: the authored part database content/createacharacter.big recipe/createacharacter/cas_db_*.xml (comp -> mod -> lod 0
+  matvar = 4595 parts; model `ud` + material `ud` fields). The shipped .recipe there is the character-recipe format, not the
+  runtime part file. Part order = file order (I: TU3's list order is sorted anyway, SortPartList 0x826035F0).
+- Thumbnails: `fe\cas\<gender>\<slot>\<ModelName>_<MaterialVariantName>` lower case (feet use the skater's gender), from
+  big/fedynamic.big (2099 RX2, uniform size); `fe\cas\general\remove` for the remove entry; tattoos `fe\cas\tattoo\`, logos
+  `fe/cas/logos/logo_object_<name>`.
+
+## Filters (V, vtables 0x82304308..0x82304710)
+
+GetParts (CASSimManager 0x825368A8): parts of every slot the filter affects (AffectsSlot = slot test), skip DLC parts not
+owned, Accept, skip IsUsedInGame, then PruneWearStyles. UpdatePartsList (0x82603480) ANDs the option filter, the gender filter
+(Male Parts = not female, Female Parts = not male), Special Filter (hide cac_throwback_pack_inventory /
+cac_dlc_first_gear_pack_inventory unless unlocked), Hidden When Locked (cac_hidden_unlocks: cac_promo_drpepper1,
+cac_promo_ps3_invite) and the Filters menu choice. Slot filters accept IsUsedInGame unset; TShirts = TopType tshirt /
+ls_tshirt; Button Shirts / Hoodies / Jackets / Sweaters = TopType buttonshirt / hoody / jacket / sweater; Socks = SockStyle !=
+tiny; Hair Style = HairModelType full; Eyebrow / Facial Hair Style = heads matching the current head's Gender, SkinTone,
+HairlineShadowColour / Style and FacialHairStyle (brow) or EyebrowStyle (facial hair), males never style7; piercings by
+Location; New / Owned / Locked / DLC / brand (ManufacturerID == sponsor) as named.
+
+## Cameras, bodies, colours, morphs, presets (V data, cac_* collections)
+
+- cac_camera (47): position, look-at point (both get the set offset 0x830B7D10 = (0, 200, 0), static init 0x82F728B0,
+  in CasCamera::SetTargetState 0x82531868; the cac_body position gets it too), a third value, FOV, shadow settings; the option table's camera key selects one
+  (hat, chest, legs, feet, face, wrist_left, skateboard, skatetruck, skatewheel, body, head, eyes, brow, nose, jaw, mouth,
+  chin, tattoo regions, custom shirt locations; default / standing elsewhere). cac_body (69): the pose (CAS_Stand, ...),
+  position -1, 0, -7.05 and turn (Hash_4591287983616615; standing / front 260, left_arm 181.9, ...) of the skater in the set.
+  Port: the deck viewer turns the skater by (turn - 260) degrees for the current body key on top of LT / RT (the sign
+  checked by the left-arm tattoo screen showing that arm; HOST: no blend between bodies).
+- cac_colour (56, family = parent default_<zone>): swatch RGBA, base RGB, highlight RGB, value string (e.g. skin light /
+  dark), sort order. cac_colour_zone (11): COLOURIZED_SLOT and default colour.
+- cac_morph_params (20): zone, target order, target name (fat, thin, local_*), range 0..0.5 default 0.25. 
+- cac_presets: per gender ID_CAC_PRESET_NN, eye / skin colour refs and normalized morph values. The Facial Presets row
+  (ReceiveInput, R) uses the leaf presets (GetCollections): the number Hash_0DF636FBCE4D41B0 moves by +-1 clamped to 0..the
+  gender's highest (no wrap); 0 (custom) calls RestoreToLastUndoPoint (parts and colours; morphs stay); otherwise
+  sub_82604208 applies Hash_9FC1E6E6BACC7ECB morphs except global_fat / global_thin, then SetColourForZone for every
+  Hash_08C2C7A755AF4140 (cac_colour_zone, cac_colour) pair (eye colour swaps the eye part, skin re-tones).
+
+## Colours (V)
+
+- COLOURIZED_SLOT 0..12 (13 slots): 0 hat, 1 hair, 2 skin (head), 3 skin2 (arms), 4 skin3 (legs), 5 skin4 (bare torso), 6 eye,
+  7 eyebrow, 8 facial hair, 9 top, 10 sock, 11 skateboard, 12 bottom. GetColourZoneForComponent 0x82541310 maps 3..5 to the
+  skin zone 2; cac_colour_zone gives each zone its default colour (Hash_74DF44D2C52AFC68, e.g. red_clothing) and colour family
+  (Hash_9EE25A772ECA5BD4). GetColourForZone 0x825388B8: the record's colour, else the zone default.
+- SetColourForZone 0x82538060: eye (6) swaps the eye part (CACPartDB::GetAlternateEyeColourPartID 0x82DDC078: the first Organ
+  part of the current Gender whose EyeColour string = the colour's value string); skateboard (11) installs
+  GetAlternateBoardColourPartID 0x82DDC160 (the first SkateBoard part with IsLogoable set, IsUsedInGame clear and DeckColour =
+  the value string; kInvalidPartID when none); every other zone calls Customizations::SetColourization(base, highlight, part).
+  Hair (1) also sets key 8 (facial hair) with no part.
+- The parts a colour tints (the record's apply-to parts the recipe's rgb blocks carry): CASAssembler::CorrectColours 0x8253FFA8
+  and CorrectHair 0x82540538 (SetCustomColourApplyToPartID 0x82DDFBB0): 1 the hair part; 2 / 3 / 4 the head / arms / legs
+  unconditionally; 5 the outer torso if IsSkinned (+60), else the inner torso if IsSkinned; 9 the outer torso if IsColourizable
+  (+36) and not IsSkinned; 10 socks, 12 pants, 0 hat if IsColourizable. (CASPlayerInitializer::GetPartIDForColourSlot 0x8253D110,
+  used when a player loads, also requires IsColourizable on hair / head / arms / legs - which only 4 female hair parts have; the
+  default recipe's blocks match CorrectColours, so the port uses that.) Data check: the default skater's recipe blocks 1/2/3 =
+  hair / head / arms with medium_brown_hair / skin_light_2 base and highlight.
+- Render: i_modulateColor1 = cac_colour base (Hash_97462E6ABC78A423), i_modulateColor2 = highlight (Hash_BC3B0D9B2DB64358)
+  (I: same-name binding as Skate 2; the default recipe's base / highlight equal the instance_modulate_colors the default banks
+  carry). Parts without a colour take white.
+- Port: CasSession::set_colour (SetColourForZone part swaps), colour_target / zone_colour (CorrectColours), profile `tint
+  <slot> base highlight` lines; tools/cas/cas_build.py writes them into each part's native profile and the GLB base factor.
+
+## Native shading for every part (HOST pipeline, V against the shipped banks)
+
+Each CAS model's RX2 names its shader (`character.<variant>`); VLT `material_character <variant>` gives the effect and m_params
+(as tools/export_character_inputs.py does for the default skater). 12 effects occur over the CAS models: cac_cloth, cac_face,
+cac_hair, cacstamp_shift, cacstamp_skin, defaultcharacter (the default skater's) plus cac_alpha, cac_cloth_ropa, cacstamp_cloth,
+cac_hair_ropa, character_skin, cacstamp_cloth_ropa (livingworld_stamp on one model is left out). tools/generate_character_shader.py
+`--extra-programs ... --programs-meta private/character-native-programs.json` translates all 12 (the 6 existing programs are
+byte-identical, the default sidecar regenerates byte-identical); cas_build.py `part_profiles` makes a bank per selected part with
+generate_character_shader.make_bank and the part's decoded textures. Rebuilding the default skater's 10 parts this way reproduces
+private/character-native.s3matx bit for bit (banks and textures).
+
+## Stamps: tattoos, brand / team graphics (V unless marked; full spec with addresses in the side-session notes `cas-stamps-spec.md`)
+
+- Data: stamps are the Misc-slot parts (440: 170 tattoos with TattooCategory 1..3, the rest logo_object graphics).
+  sub_8253E4D8(brand, team, tattoo, category) walks GetParts(10) by MaterialVariantName: RemovePlaceholderStamps 0x8253EC90
+  drops "logoEmpty"; "logo_" only in brand lists, "team_logo_" only in team lists; tattoo lists keep TattooCategory = the
+  category's number (Hash_C283F7484D8204B6), or no category when the category's Hash_4E26F3294AAED961 is set (category1);
+  other lists drop "tattoo_"; "team_brand_logo_" never. Brand list sorted by MaterialVariantName (comparator 0x82535188);
+  tattoo list gets the remove placeholder first. Thumbnails "fe/cas/logos/logo_object_%s" (0x8223AE60); descriptions: tattoo
+  -> ID_CAC_PART_<MODEL>_<VARIANT> (sub_8253DEA0), brand / team -> ID_CUSTOM_LOGO for every entry (0x825FF160 quirk).
+- Record (Customizations +23780): one stamp per KEY (0 hat, 1 shirt, 2 board, 3 upper tattoo, 4 lower tattoo; path =
+  MaterialVariantName, the Misc material id, the target part), and per ZONE SLOT (0 shirt, 1 upper, 2 lower, 3 board, 4 hat)
+  a location (-1 none) and a placement {Rotate, Scale, TranslateX, TranslateY}; isTopless while no outer torso is worn.
+  Correct's tail 0x8253F9D0 drops keys 0..2 whose part is missing or not IsLogoable. Default placements per region
+  [male, female] at 0x830442B8, location -> region tables 0x83044438.., cameras / bodies per location 0x83044528.. /
+  0x830445C8.. (all in assets/src/create_skater.cpp).
+- Flows: Body Mods > Upper / Lower Body Tattoo (menus 4 / 5) -> region (a placed tattoo asks ID_CAC_*_TATTOO_CHANGE_
+  CONFIRMATION) -> sets zone, location, sentinel {0, 1, -1, -1}, camera / body, takes the shirt off (saving its graphic) or
+  swaps the pants for the white retro shorts (the Tattoo Pants filters match no part, so the fallback ids) -> categories (6)
+  -> tattoos (11): placeholder removes, else ApplyStamp -> table default -> adjust 7 / 8. Edit Clothing (30) on an
+  IsLogoable part: 100 (shirt) -> location (33, table default) -> 12, or 103 -> 12; 101 / 102 -> brand / team (13 / 14) ->
+  ApplyStamp -> adjust 34 / 35 / 36 (board / hat take location 0 and the default there); 104 removes. Adjust screens: A
+  keeps (Merchandise; tattoos: Body Mods with shirt / pants back), B back to the list, key 4 (Y, the movie's "Reset") table
+  default, key 5 (X) shirt / pants toggle (the spec's X / Y labels were swapped; the host maps Y -> 4, X -> 5); per frame LB - RB rotate x0.01, L-stick Y scale x-0.1 (max 15), R-stick translate x-0.005 / x0.005, then the fit
+  test (the stamp's StampBorderConstraint corners, through the inverse of the transform below, inside the part's
+  StampUVConstraintQn rectangle) with the translation pushed back (+0.001) and Scale grown x1.001 until it fits (I: the
+  push-back's sign bookkeeping).
+- Render: CharacterEntity::CreateCopyFromComponents 0x82C25AE0 gives the stamped part the stamp material's "decal" texture
+  (i_decal); the cacstamp vertex programs compute the decal coordinate from the second UV set with i_customGraphic (c190 /
+  c191, a 2 x 3 affine). SkaterPresEntity 0x82784B88 stores each zone's placement and builds it with 0x82C2E3A8, run
+  concretely (research/private/tu3/vmx_run.py, with the rw swizzle table its static initializer 0x82F83480 fills):
+  U = s (cos r u - sin r v) + 0.5, V = 2 s (sin r u + cos r v) + 0.5 with u = x + tx - 0.5, v = y + ty - 0.5 (matches the
+  game function to 1e-6 over varied inputs). Port: as TU3, the part's i_decal is the stamp sheet itself and the decal
+  coordinate is i_customGraphic x the second UV. The cacstamp pixel programs sample i_decal at interpolant o0.zw (all four
+  translated programs), so map.frag puts the mapped coordinate there for a stamped part (bank word 12 = zone slot + 1),
+  clamped half a texel inside the sheet. The map comes from the frame (FrameParams::cas_graphics, which the set fills from
+  the record every frame, so the adjust screens move / scale / rotate it live with no rebuild) or, outside the set, from the
+  bank (words 20..25, the placement it was built with; tools/cas/cas_build.py custom_graphic). Choosing another stamp still
+  rebuilds (a new texture), as TU3 loads its sheet.
+- Gameplay D-pad gestures (side-session notes `cas-gameplay-gestures.md`): the record's four ids {Up, Down, Left, Right}
+  (+8220..+8232) reach CharacterGesture::Update 0x82BAA320 through ISkaterAnim +56; the port already has the node
+  (animation/host/src/motion/gesture.cpp, B_GSTR_<NAME>_<BOTH|RIGHT|LEFT>_<INTO|CYC|OUT> from OnBoard.abin) and the D-pad intents,
+  and now feeds the selections from the record (GraphSkater::set_gesture_selections) with force_brake_bypass true
+  (sub_82594AA8: no FE state 55 / 27 in play). The Down slot scatters pedestrians for 180 s in TU3 (Living World, not ported).
+- Shaders: cacstamp_skin multiplies the skin by lerp(1, decal.rgb, decal.a) (the tattoo sheets are opaque, ink on white);
+  cacstamp_cloth / cacstamp_shift blend lerp(base, decal.rgb, decal.a) (logo sheets have transparent edges); so the bake
+  repeats the sheet's edge texels outside the stamp (I: a clamped sampler), which is neutral for both. The held deck is
+  the viewer's articulated retail board (private/retail-board/board.s3skater) dressed with the build's Retail_SkateBoard
+  bank; tools/retail_board_export.py now also exports the deck's second UV so its graphic lands (both deck models share the
+  primary UV layout; only skateboard_stampable has the stamp chart).
+
+## Gestures, posture, gender in the set (V / I)
+
+- PlayGestureAnimation 0x82604AD0 runs from OnMenuHilight on the four gesture rows and when a row's gesture changes. The clips
+  are data/anim/cac_<gender>_<gesture>.abin in miscload.big (CAC hierarchy, 131 bones; bones 0..65 have CAS_STAND's parents);
+  the shipped axe files have no clip (nothing plays). Three of the port's table clip names were wrong (getouttheway,
+  getoutahere, thumbsdown). Port: tools/cas/bake_gestures.py bakes them to CASC clips; the deck viewer plays one once over the
+  CAS_Stand loop, then the loop resumes (HOST: switched, not blended). The gesture clips animate SKATEBOARD_ROOT but park it
+  at a fixed (0.651, -1.0, 0) in the CAC frame in every frame (the cac_viewer banks' parked board track), a metre under the
+  floor, so the held deck leaves view while a gesture plays and returns with the loop (the port follows the authored track;
+  I: TU3 shows the same).
+- The set's waiting loop is cac_edit_<gender> CAS_STAND (Character::CASAnimationManager::LoadBaseAnims 82532E58 requests
+  cac_edit_male / cac_edit_female), not cac_viewer_*: its right hand grips the held board and SKATEBOARD_ROOT is authored in
+  the grip, so the deck is root x SKATEBOARD_ROOT global x inverse(board root bind) with no hand offset (Drifty's
+  research/CREATE_A_CHARACTER_POSES_AND_FINGER_ANIMATION.md, merged from origin/main 0b5e024). The port bakes both with
+  tools/cas/bake_cas_clip.py --bank-path <game>/data/anim/cac_edit_<gender>.abin (CASC v2, 66 bones); the earlier
+  cac_viewer clip left the hand open beside a hand-tuned deck. Gestures (the same 66 CAC bones) and the posture poses
+  layer over it; the cac_body turn and LT / RT turn the presentation root and the held deck together.
+- Camera FOV: the cac_camera FOV is not a tan-lens angle. The native projection (827FFDD0..D8, 82802BDC..C84) scales y by
+  1 / (fov radians x 2 / pi), so the host lens is 2 atan(fov / 90) (35 -> 42.5 deg); the per-menu shots used the raw value
+  before and framed too tight (the "face-high" close-ups).
+- Twist / helper joints: the CAS clips animate bones 0..65 only; the sleeves and shoulders of the clothing skin to the
+  presentation helper joints (LeftArmTwist, RightArmTwist, ...), which TU3 derives every frame from their drivers (82474A80,
+  the same pass the gameplay skater uses). The viewer runs that pass on the CAS pose too (drivers' local rotations from the
+  CAS globals); copying the arm matrix rigidly instead made a pose-dependent flap on the Customizable Tee's sleeve.
+- Posture: sub_82539688 maps record posture (+8216) 1 / 2 / 3 / other to cac_posture posture_stiff / posture_slouch / posture_buff
+  / posture_normal and posts it to the CAS skater (message 32 with the body key). cac_posture names CAS_Stand_Stiff / _Slouch /
+  _Buff: whole 501-frame waiting loops in the same cac_edit_<gender> bank (CAS_STAND_STIFF / _SLOUCH / _BUFF), each with its
+  own held-board grip. Port: the set swaps the loop live (tools/cas/bake_cas_clip.py --clip CAS_STAND_<V> ->
+  private/cas/cas_edit_<gender>_<stiff|slouch|buff>.clip). The earlier port layered the gesture files' POSTURE_*_POSE over
+  CAS_STAND, which pulled the hand off the board (the user saw it with Hunched); those poses now apply over a gesture only (I).
+- Camera: a new state's cac_camera cuts (the user: retail snaps between menus; the earlier 5% per frame blend was a guess).
+- Female records show cac_viewer_female's CAS_STAND (pose + loop baked like the male's). The female heads carry a second
+  material loop with one fixed material ("lambert1") and global_ethnicity_* morph targets: TU3 names neither a material for that
+  loop nor any ethnicity morph (no such string in the image), so cas_build.py passes the fixed material and leaves those morphs
+  at 0.
+
+## Brand filters (menu 32) (V)
+
+The FE ctor fills +6128 with AttribSysUtils::GetCollections(sponsor) 0x828DA0D8: the LEAF sponsor collections (a set difference
+of keys minus parent keys), sorted by 64-bit collection key (96 brands; default / misc / truck / shoe / wheel / board drop out).
+GetNumItems 0x825A7308 (menu 32: that list), GetItemText 0x825FF018 (menu 32: the sponsor's halId), OnMenuSelect 0x825FE4EC (the
+brand filter object +5260 takes the sponsor key and the part-string index of its name, becomes the Filters choice, then
+PopToScreenState(10)); the filter accepts parts whose ManufacturerID equals that name. GetSponsorLogoFileName 0x825FFA38
+(menu 10, not the remove entry): the part's ManufacturerID ("no_brand" when empty) -> sub_82604070, the first brand of that
+list whose name field equals it (case-sensitive) -> its logo path field (Hash_FF4850A86FD9E4C9,
+"fe\source\images\sponsor_logos\<x>"), else "no_image". The host loads those RX2s (work/retail-ui/authored/source/images/
+sponsor_logos, all 96 present) into two pooled UI slots. (I) Menus 31 / 32 are not reachable in
+retail: no option has sub-menu 31, ReceiveInput has no key for it, and GetFilterText answers "#" (the filter tab stays hidden).
+
+## The record in gameplay (V; trace in the side-session notes `cas-equipment-feed.md`)
+
+- Records: 5 at 0x8309A800 + 23904 x slot; the CAS edits one in place (sub_825FAFF0 -> CASSimManager::Startup 0x82535D10);
+  CACBackEnd::LoadData / SaveData 0x82519878 / 0x825199B8 persist them raw. A fresh record: CACRecord reset sub_82DDE700
+  (stance 0, style 3, posture 0, male 1), then sub_82519538 / InitializePlayer 0x8253D470 set truck = wheel = 0.7.
+- Character::PlayerLoaderImpl::ApplyPlayerAttributes 0x827D8450 is the only reader; it runs at game start, after
+  Create-A-Skater exits (OnSimCharacterLoaded 0x827D8338) and on a difficulty change (sub_8260DE60). It copies into the
+  player's Sk8::BE::PlayersBackEnd entry (global 0x83067068, 7 x 168 bytes from +16; the human player is index 0, I):
+  truck (+8196) and wheel (+8200) unchanged to entry +144 / +148, stance as a regular flag (+8208 == 1) to +104, style raw
+  to +108, male to +105, hat to +152.
+- Physics: sub_82593640 (0x82593988 / 94) copies the entry's truck / wheel into AnimOut +10788 / +10792 and
+  PhysicalPlayerHiLOD::ProcessAnimOut 0x82DB5BE0 into ProcessedPhysIn +2760 (truck tightness: SpeedWobble / steering tilt)
+  / +2764 (wheel hardness: slide friction, straighten); an Actor with an AI controller (type != 4) uses 0.7 (0x821161AC).
+  No clamp or remap on the way (the 0..1 clamp is the FE edit).
+- Animation: Sk8::GetCACSettings 0x82590B50 (from Actor::Actor / Actor::Reload) -> SkaterAnim::Initialize 0x82B97E38:
+  NaturalStance = (regular flag == 0), so record 1 = regular; for a custom skater style 0 = no style call, 1 Loose,
+  2 Gonzo, 3 and above Aggressive (a pro takes its own name). Posture 1 / 2 / 3 -> 0 / 1 / 2 goes to SkaterAnim +15000
+  (Initialize, and the live path sub_82B987A0 via the subobject at +14960, +40). Its consumer sub_82B984C8 (a virtual,
+  vtable entry 0x8231E120) emits SetSQTById(min(+14992 + posture, +14996)) + AddSQT only while the byte at +15004 is set,
+  and that byte is written only by the constructor 82B973C8 (0) and sub_82B984C8 itself (0): a scan of every D-form store
+  at 14992..15004, of addi forming those addresses and of 64-bit stores finds no other writer, so the posture pose never
+  applies in gameplay (V by scan; posture shows only on the CAS skater, message 32). The four gestures go to SkaterAnim
+  +15228..+15240 (subobject +268..+280); their readers are a x33 field hash (82B98AA0) and a block copy (82BA9E20).
+- Stance of a fresh record: the reset sub_82DDE700 stores 0 and nothing else writes record +8208 except the Edit Style
+  toggle (ReceiveInput 0x825FD1C0..E8) and Unpack; GetStringValue 0x82600118 labels 0 ID_CAC_STANCE_GOOFY (0x822025A4) and
+  1 ID_CAC_STANCE_REGULAR: a new TU3 record is goofy until edited.
+- Port: main.cpp samples the session's record at spawn (each map load, so after Create-A-Skater and a reload): truck ->
+  GraphSkater::set_truck_tightness (Processed2760), wheel -> Processed2764, and for a custom skater (not a pro from the
+  picker) stance and style -> GraphSkater::set_customisation. HOST: only once a record has been saved (private/cas/
+  record.txt); the port has no new-career flow, so without one the default skater keeps the old defaults. Record defaults
+  follow a fresh TU3 record (goofy, style 3, truck = wheel = 0.7). Posture needs nothing in gameplay (above). Not ported:
+  the live "Default" style call.
+
+## Port
+
+`assets/include/skate3/assets/create_skater.hpp`, `assets/src/create_skater.cpp`: PartDb, AttribDb, Record, CasSession and
+CreateSkaterScreen (the FE state). HOST policies: every progression unlock is unlocked (no career save), so promo / special
+packs stay hidden and the rest is available; the skater is rebuilt by tools/cas/cas_build.py and the CAS set reloads
+(no in-place part swap in the renderer yet).

@@ -147,6 +147,9 @@ struct PhysicalPublication {
     // 78 = IsRunout 82DB9188. Wipeout300 Fill 82D3EEE8 (state 300 only; otherwise the resets):
     // Skeleton599 / 548 / 496 / 500, Animation144 (82DE3F38 stores FLT_MAX) / 148, State82.
     bool state_59{}, state_63{}, state_65{}, state_78{};
+    // ==== bails ==== State+83: written 1 by the Wipeout300 Fill (82D3EF84) and by the FootPlant Fill when its 626 || 627
+    // (82D7112C); reset 0. With State75 clear it makes PlayerUI remap the left stick camera-relative (82898BC8..BE0).
+    bool state_83{};
     bool wipeout_over_599{};
     float wipeout_collision_time_144{std::numeric_limits<float>::max()};
     float wipeout_no_support_time_548{};
@@ -478,6 +481,10 @@ public:
     // ==== respawn ==== the actor's checkpoint stance: 82592B68 (the physical leading foot, fakie
     // inverted) for the history and its reply, and 82592C08 / 82B97350 (save 15200, consumed by the
     // teleport graph's ResetToGivenStance) for the selected checkpoint's stance.
+    void set_natural_stance(bool regular); // Character customisation, independent of checkpoint foot.
+    void set_customisation(bool regular, int style); // Create-A-Skater record stance (+8208) and style (+8212)
+    void set_truck_tightness(float tightness);      // Processed2760: the record's truck tightness (+8196)
+    void set_gesture_selections(const std::array<std::uint32_t, 4>& up_down_left_right); // the record's D-pad gestures (+8220..+8232)
     std::uint32_t checkpoint_stance() const;
     void request_checkpoint_stance(std::uint32_t foot);
     // ==== end respawn ====
