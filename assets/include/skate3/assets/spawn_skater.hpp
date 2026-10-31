@@ -8,11 +8,11 @@
 namespace skate3::assets {
 // What the native SkaterSpawner service (_global.SkaterSpawner) hands source/screens/cas/spawnskater: GetScreenMode and
 // GetSkatersData [count, names, isHeader, isSpawned] plus GetLastMenuHighlightIndex. HOST: the rows come from
-// private/menu/skater-roster.json (tools/skater_roster.py: every named person recipe of marquee.big); the native selection and
-// order (pro_skaters records) are not recovered.
+// private/menu/freeplay-roster.txt (export_freeplay_roster.py: original native new-profile seeds + valid S3 recipes).
+// Later genuine save/reward unlocks are admitted explicitly; content inspection is an opt-in host flag.
 struct SpawnSkaterModel {
     static constexpr int kModeSkateWith = 100, kModeFreeskate = 200, kModeDemoPublic = 300; // spawnskater.eScreenMode_*
-    struct Row { std::string recipe; std::u16string name; bool header = false, spawned = false; };
+    struct Row { std::string recipe; std::u16string name; bool header = false, spawned = false; bool enabled = true; bool regular_stance = true; };
     int mode = kModeFreeskate;
     std::vector<Row> rows;
     int highlight = 0;

@@ -16,7 +16,14 @@ FreeSkateOptionsScreen::FreeSkateOptionsScreen(std::shared_ptr<const AptMovieCon
     player_->flush_actions();
 }
 FreeSkateOptionsScreen::~FreeSkateOptionsScreen() = default;
+int FreeSkateOptionsScreen::displayed_bars(float density) {
+    const float scaled = density * 10.f;
+    const float rounded = static_cast<float>(static_cast<double>(scaled) + 0.1);
+    return rounded < 1.f ? 0 : static_cast<int>(rounded);
+}
 void FreeSkateOptionsScreen::open() {
+    draft_ = model_;
+    draft_.selection = model_.selection = kTraffic; // Native OnEnter 8260A470.
     open_ = true; closing_ = false; intro_complete_ = false; outro_done_ = false;
     player_->call_method(screen_, "OnLoaded", {});
     player_->root().goto_label("intro", true);
@@ -36,17 +43,25 @@ void FreeSkateOptionsScreen::set_state(int state) {
 bool FreeSkateOptionsScreen::input(FeInput in) {
     if (!ready()) return false;
     switch (in) {
-    case FeInput::back: close(); return true;
+    case FeInput::back:
+        if (draft_.traffic < 0.09f) draft_.traffic = 0.f;
+        if (draft_.pedestrians < 0.09f) draft_.pedestrians = 0.f;
+        model_ = draft_; // ReceiveInput back commits globals only here.
+        close(); return true;
     case FeInput::up: case FeInput::down: {
-        model_.selection = (model_.selection + (in == FeInput::down ? 1 : 2)) % 3;
+        draft_.selection = model_.selection = (draft_.selection + (in == FeInput::down ? 1 : 2)) % 3;
         set_state(kUpdateSelection);
         return false;
     }
     case FeInput::left: case FeInput::right: {
-        const int step = in == FeInput::right ? 1 : -1;
-        if (model_.selection == kTraffic) { model_.traffic = std::clamp(model_.traffic + step, 0, 10); set_state(kTraffic); }
-        else if (model_.selection == kPedestrian) { model_.pedestrians = std::clamp(model_.pedestrians + step, 0, 10); set_state(kPedestrian); }
-        else { model_.ai_skaters = step > 0; set_state(kAiSkaters); }
+        const auto change = [&](float value) {
+            // Single-precision add/sub first, then native asymmetric bounds.
+            value = in == FeInput::right ? value + 0.1f : value - 0.1f;
+            return in == FeInput::right ? std::min(value, 1.f) : value < 0.09f ? 0.f : value;
+        };
+        if (draft_.selection == kTraffic) { draft_.traffic = change(draft_.traffic); set_state(kTraffic); }
+        else if (draft_.selection == kPedestrian) { draft_.pedestrians = change(draft_.pedestrians); set_state(kPedestrian); }
+        else { draft_.ai_skaters = !draft_.ai_skaters; set_state(kAiSkaters); } // Both native horizontal cases share 8260A5CC.
         return false;
     }
     default: return false;
@@ -78,10 +93,10 @@ AptValue FreeSkateOptionsScreen::invoke(const AptValue& object, std::string_view
         if (method == "OutroComplete") { outro_done_ = true; return {}; }
     }
     if (object.text == "_global.FreeSkateOption") {
-        if (method == "GetTrafficSetting") return AptValue::of(model_.traffic);
-        if (method == "GetPedestrianSetting") return AptValue::of(model_.pedestrians);
-        if (method == "GetAISkatersSetting") return AptValue::of(model_.ai_skaters);
-        if (method == "GetSelection") return AptValue::of(model_.selection);
+        if (method == "GetTrafficSetting") return AptValue::of(displayed_bars(draft_.traffic));
+        if (method == "GetPedestrianSetting") return AptValue::of(displayed_bars(draft_.pedestrians));
+        if (method == "GetAISkatersSetting") return AptValue::of(draft_.ai_skaters);
+        if (method == "GetSelection") return AptValue::of(draft_.selection);
     }
     if (object.text == "_global.Audio") return {}; // FE sound playback is not routed here
     if (object.text == "_global.LetterBox") return {};

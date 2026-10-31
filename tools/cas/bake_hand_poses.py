@@ -6,6 +6,7 @@ ring (InHand + 3), pinky (InHand + 3), the CAC finger bone order 32..48 left / 4
 File format (private/cas/<side>_hand_poses.sqt): lines 'frame N' then 17 lines 'bone tx ty tz qx qy qz qw sx sy sz' (delta over RIG_TPOSE).
 """
 import argparse, sys
+from abin_decode import configure
 from pathlib import Path
 
 def main():
@@ -17,6 +18,7 @@ def main():
     a = ap.parse_args()
     sys.path.insert(0, str(a.setup_source)); sys.path.insert(0, str(a.setup_source / 'tools/vendor/skate3_anim'))
     import abin_importer as ab
+    configure(ab)
     from tools.owned_game.big import BigArchive
     big = BigArchive(a.game_root / 'data/big/miscload.big')
     entry = next(e for e in big.entries if e.path.endswith(f'data/anim/Skater{a.side}Hand.abin'))

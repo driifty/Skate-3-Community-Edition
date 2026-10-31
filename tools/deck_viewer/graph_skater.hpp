@@ -478,6 +478,7 @@ public:
     // ==== respawn ==== the actor's checkpoint stance: 82592B68 (the physical leading foot, fakie
     // inverted) for the history and its reply, and 82592C08 / 82B97350 (save 15200, consumed by the
     // teleport graph's ResetToGivenStance) for the selected checkpoint's stance.
+    void set_natural_stance(bool regular); // Character customisation, independent of checkpoint foot.
     std::uint32_t checkpoint_stance() const;
     void request_checkpoint_stance(std::uint32_t foot);
     // ==== end respawn ====

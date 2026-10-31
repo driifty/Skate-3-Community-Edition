@@ -22,18 +22,21 @@ class MissionHost {
     std::vector<missions::PredicateResult> results_;
     std::string error_,last_log_;
     WORD previous_buttons_{};
+    bool freeplay_{};
 public:
-    MissionHost(const std::filesystem::path& bundle,std::string_view id,std::string district="DIST_University",bool content_browser=false):catalog_(missions::Catalog::read(bundle)),career_(catalog_),content_browser_(content_browser),active_district_(std::move(district)),entries_(catalog_,active_district_){
+    MissionHost(const std::filesystem::path& bundle,std::string_view id,std::string district="DIST_University",bool content_browser=false,bool freeplay=false):catalog_(missions::Catalog::read(bundle)),career_(catalog_),content_browser_(content_browser),active_district_(std::move(district)),entries_(catalog_,active_district_),freeplay_(freeplay){
         if(!content_browser_&&catalog_.career_start.empty())throw std::runtime_error("Career startup data missing; regenerate the mission bundle");
         entries_.set_admission([this](std::string_view mission){return content_browser_||career_.available(mission);});
         initial_=catalog_.find(id);
         if(id.empty()||id.starts_with("fe:")||(!content_browser_&&!career_.available(id)))for(const auto& m:catalog_.missions)if((content_browser_||career_.available(m.id))&&m.district==active_district_&&m.start&&!m.owned_objectives.empty()){initial_=&m;break;}
         // A map location (fe:) opens its district even when no mission there is unlocked yet: any mission of the district only serves as the placeholder definition.
-        if(!initial_&&id.starts_with("fe:"))for(const auto& m:catalog_.missions)if(m.district==active_district_&&m.start){initial_=&m;break;}
-        if(!initial_&&id.starts_with("fe:")&&!catalog_.missions.empty())initial_=&catalog_.missions.front();
+        if(!initial_&&(id.empty()||id.starts_with("fe:")))for(const auto& m:catalog_.missions)if(m.district==active_district_&&m.start){initial_=&m;break;}
+        if(!initial_&&(id.empty()||id.starts_with("fe:"))&&!catalog_.missions.empty())initial_=&catalog_.missions.front();
         if(!initial_)throw std::runtime_error("Mission not in bundle district: "+std::string(id));
         std::cout<<"MISSION_ENTRY district="<<active_district_<<" initial="<<initial_->id<<"; original signup HUD/poster; native progression admission and mission completion pending\n";
     }
+    missions::CareerProgression::Snapshot career_snapshot() const { return career_.snapshot(); }
+    void restore_career(const missions::CareerProgression::Snapshot& state) { career_.restore(state); }
     const std::string& active_district()const{return active_district_;}
     std::string destination_district(std::string_view id)const{
         for(const auto& location:catalog_.locations)if(location.id==id)return catalog_.district;
@@ -80,20 +83,28 @@ public:
             std::stable_sort(district.children.begin(),district.children.end(),[](const auto& a,const auto& b){return a.text<b.text;});
             if(!district.children.empty())model.listings[2].items.push_back(std::move(district));
         }
-        model.items=model.listings[0].items;model.selected=0;
+        // Original map_listing progression_active/completed predicates reject
+        // NoProfileFreeSkate and ProfileFreeSkate. Completed also needs genuine
+        // completed challenges. Content inspection deliberately shows all data.
+        if(!content_browser_){
+            if(freeplay_){model.super_categories.erase(model.super_categories.begin(),model.super_categories.begin()+2);model.listings.erase(model.listings.begin(),model.listings.begin()+2);}
+            else if(std::none_of(catalog_.missions.begin(),catalog_.missions.end(),[&](const auto& m){return career_.completed(m.id);})){model.super_categories.erase(model.super_categories.begin()+1);model.listings.erase(model.listings.begin()+1);}
+        }
+        model.items=model.listings[0].items;model.selected=0;model.sub_listing=false;model.teleport_request.clear();model.signup_request=false;model.stuff_title.clear();
     }
 
     missions::Point teleport_to(std::string_view id){
         for(const auto& location:catalog_.locations)if(location.id==id){runtime_.reset();entries_.leave();reset();const auto& s=location.transform;std::cout<<"MISSION_MAP location "<<location.id<<" locator="<<location.locator<<'\n';return {s[12],s[13],s[14]};}
         for(const auto& d:catalog_.map_districts)if(iequals(d.world,active_district_))for(const auto& location:d.locations)if(location.id==id){runtime_.reset();entries_.leave();reset();const auto& s=location.transform;std::cout<<"MISSION_MAP location "<<location.id<<" locator="<<location.locator<<" district="<<d.world<<'\n';return {s[12],s[13],s[14]};}
-        const auto* m=catalog_.find(id);if(!m||!m->start||m->district!=active_district_||(!content_browser_&&!career_.available(id)))throw std::runtime_error("Invalid or locked map mission entry");
+        const auto* m=catalog_.find(id);if(freeplay_||!m||!m->start||m->district!=active_district_||(!content_browser_&&!career_.available(id)))throw std::runtime_error("Invalid or locked map mission entry");
         runtime_.reset();entries_.leave();initial_=m;reset();const auto& s=*m->start;
         std::cout<<"MISSION_MAP teleport "<<m->id<<" (HOST locator reset; native travel pending)\n";return {s[12],s[13],s[14]};
     }
-    void map_signup(std::string_view id){if(!entries_.open(id))throw std::runtime_error("Map challenge has no source-backed signup");std::cout<<"MISSION_ENTRY map confirmation "<<id<<'\n';}
+    void map_signup(std::string_view id){if(freeplay_||!entries_.open(id))throw std::runtime_error("Map challenge has no source-backed signup in this mode");std::cout<<"MISSION_ENTRY map confirmation "<<id<<'\n';}
     bool modal()const{return entries_.state()==missions::EntryController::State::confirmation;}
     void reset(){if(runtime_)runtime_->reset();results_.clear();error_.clear();last_tick_=(std::numeric_limits<std::uint64_t>::max)();}
     bool input(WORD buttons,bool key_up,bool key_accept,bool key_decline,bool paused,std::string_view scripted={}){
+        if(freeplay_)return false;
         const auto pressed=[&](WORD bit){return (buttons&bit)&&!(previous_buttons_&bit);};
         const bool open=key_up||pressed(XINPUT_GAMEPAD_DPAD_UP)||scripted=="up";
         const bool accept=key_accept||pressed(XINPUT_GAMEPAD_A)||scripted=="accept";
@@ -108,18 +119,20 @@ public:
         return false;
     }
     void fill(assets::MissionEntryModel& model)const{
-        model={};if(runtime_)return;
+        model={};if(freeplay_||runtime_)return;
         const auto* selected=entries_.selected();if(!selected)return;
         model.view=modal()?assets::MissionEntryModel::View::confirmation:assets::MissionEntryModel::View::nearby;
         model.title=selected->title;model.description=selected->description;model.family=selected->family;model.can_accept=!selected->objectives.empty();
         for(auto index:selected->owned_objectives)if(index<selected->objectives.size()&&!selected->objectives[index].label_hint.empty())model.objectives.push_back(selected->objectives[index].label_hint);
     }
     void step(missions::Point point,std::uint64_t tick){
+        if(freeplay_)return;
         if(tick==last_tick_)return;last_tick_=tick;entries_.update(point);
         if(runtime_){missions::Frame frame;frame.position=point;try{results_=runtime_->update(frame);error_.clear();}catch(const std::exception& e){error_=e.what();}}
         const auto next=status();if(next!=last_log_){std::cout<<next<<'\n';last_log_=next;}
     }
     std::string status()const{
+        if(freeplay_)return "Free Play";
         if(modal())return definition().title+" | A accept | B decline";
         if(!runtime_)return entries_.selected()?definition().title+" | D-pad Up / F3 sign up":"University mission entries | skate to a start location";
         if(definition().family=="own_the_spots")return "OWN THE SPOT: "+definition().title+" | own "+std::to_string(definition().spot?int(definition().spot->own):0)+" / kill "+std::to_string(definition().spot?int(definition().spot->kill):0)+" | live scoring/admission pending";

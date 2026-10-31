@@ -94,10 +94,15 @@ struct DebugViewerOptions {
     std::optional<std::uint64_t> frames;
     std::optional<std::filesystem::path> screenshot;
     bool resize_test = false;
+    bool defer_character_presentation = false; // keep prior pixels until host publishes initial character pose
+    bool pick_test = false; // deterministic 3x3 click grid through the normal inspection handler
 };
 
 class DebugViewer {
 public:
+    // Keep the retained picker window responsive during asset replacement,
+    // without submitting a loading overlay or touching GPU resources.
+    static bool pump_shared_window(const std::shared_ptr<void>&);
     explicit DebugViewer(const DebugViewerOptions&);
     ~DebugViewer();
     DebugViewer(const DebugViewer&) = delete;
@@ -143,6 +148,10 @@ public:
     void set_character_joint_poses(std::vector<render::Mat4>);
     // HOST visual fallback (deck viewer --host-hands): the old relaxed finger curl.
     void set_character_hand_curl(float radians);
+    // Presentation bounds only (e.g. placing the CAS preview on its set floor).
+    std::optional<float> character_pose_min_y(const std::vector<render::Mat4>&) const;
+    std::optional<float> board_pose_min_y(const render::TransformSnapshot&) const;
+    std::optional<render::Mat4> board_root_bind() const;
     std::optional<std::uint32_t> followed() const;
     const render::FreeFlyCamera& camera() const;
     void set_camera(const render::FreeFlyCamera&);
@@ -169,6 +178,8 @@ public:
     void set_screen_blur(const render::ScreenBlur&); // FE background blur under the UI
 
     // Last left-click collision hit (inspection raycast, one-sidedness ignored).
+    void set_preview_visible(bool);
+    bool character_pose_ready() const;
     std::optional<RayHit> last_pick() const;
 
     // Capture the next frame's internal render image to a PNG.

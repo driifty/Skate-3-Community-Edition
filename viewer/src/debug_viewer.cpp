@@ -8,6 +8,8 @@
 #include "skate3/render/visual_map.hpp"
 #include "retail_shadows.hpp"
 #include "retail_world.hpp"
+#include "character_scene_lighting.hpp"
+#include "skate3/viewer/scene_sun.hpp"
 #include "skate3/assets/game_data.hpp"
 #include "win32_window.hpp"
 #include <chrono>
@@ -71,7 +73,7 @@ Mat4 skater_view_projection(const Mat4& view_projection, const BodyTransform& bo
 
 struct DebugViewer::Impl {
     DebugViewerOptions options;
-    std::unique_ptr<CollisionWorld> world;
+    std::shared_ptr<CollisionWorld> world;
     std::vector<assets::SkateRail> map_rails;               // .skate rails (grind splines)
     std::vector<assets::SkateExtension> map_grind_extensions; // WMET source identities
     Bounds bounds;
@@ -96,6 +98,7 @@ struct DebugViewer::Impl {
     DebugDraw bodies_draw; // rebuilt every frame from the latest snapshot
     bool has_map = false;
     bool has_skater = false;
+    bool preview_visible=true;
     bool body_debug_visible = true;
     bool has_board = false;
     float base_speed = 10.f;
@@ -187,7 +190,7 @@ struct DebugViewer::Impl {
         if (!options.loading_tick) return work();
         const auto began=std::chrono::steady_clock::now();
         auto result = std::async(std::launch::async, std::forward<F>(work));
-        while (result.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready) options.loading_tick();
+        while (result.wait_for(std::chrono::milliseconds(2)) != std::future_status::ready) options.loading_tick();
         auto value=result.get();
         std::cout<<"LOADING cpu line="<<site.line()<<" elapsed_ms="<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-began).count()<<'\n';
         return value;
@@ -204,7 +207,30 @@ struct DebugViewer::Impl {
             Triangle floor; floor.points = {Vec3{-1.f, 0.f, -1.f}, Vec3{1.f, 0.f, -1.f}, Vec3{0.f, 0.f, 1.f}};
             asset.triangles.push_back(floor);
         } else if (options.map.extension() == ".skate") {
-            skate = offload([&] { assets::SkateLoadOptions load; load.render_only_collision = options.map.stem() == "CreateSkater"; return assets::load_skate_map(options.map, load); });
+            skate = offload([&] {
+                assets::SkateLoadOptions load;load.render_only_collision=options.map.stem()=="CreateSkater";
+                if(load.render_only_collision)return assets::load_skate_map(options.map,load);
+                // Bound the CPU cache to one original district. Copies are working
+                // data because lighting/upload moves its textures/materials later.
+                static std::shared_ptr<const assets::SkateMap> retained;
+                static std::filesystem::path path;
+                static std::filesystem::file_time_type stamp;
+                static std::uintmax_t size=0;
+                const auto next_path=std::filesystem::absolute(options.map).lexically_normal();
+                const auto next_stamp=std::filesystem::last_write_time(options.map);
+                const auto next_size=std::filesystem::file_size(options.map);
+                MEMORYSTATUSEX memory{};memory.dwLength=sizeof(memory);
+                if(GlobalMemoryStatusEx(&memory)&&memory.ullAvailPageFile<next_size*3ull+(512ull<<20)){
+                    retained.reset();
+                    std::cout<<"LOADING decoded cache bypassed: low commit headroom\n";
+                    return assets::load_skate_map(options.map,load);
+                }
+                if(!retained||path!=next_path||stamp!=next_stamp||size!=next_size){
+                    retained=std::make_shared<const assets::SkateMap>(assets::load_skate_map(options.map,load));
+                    path=next_path;stamp=next_stamp;size=next_size;
+                }else std::cout<<"LOADING reused decoded district package\n";
+                return *retained;
+            });
             const auto rwcm = std::find_if(skate->extensions.begin(), skate->extensions.end(), [](const auto& e) {
                 return std::string_view(e.tag.data(), 4) == "RWCM" && e.schema == 1;
             });
@@ -251,15 +277,20 @@ struct DebugViewer::Impl {
                         throw std::invalid_argument("Posed board requires explicit constructor truck frames");
             }
             has_board = true;
+            board_vertex_count=skater->vertices.size();
             std::vector<assets::MaterialMap> maps;
             if (options.material_maps) {
-                maps = assets::load_material_maps(*options.material_maps);
+                maps = offload([&]{return assets::load_material_maps(*options.material_maps);});
             }
-            if(options.native_material_maps){auto native=assets::load_material_maps(*options.native_material_maps);maps.insert(maps.end(),native.begin(),native.end());}
-            if(!maps.empty())assets::attach_material_maps(*skater,maps);
+            if(options.native_material_maps){auto native=offload([&]{return assets::load_material_maps(*options.native_material_maps);});maps.insert(maps.end(),std::make_move_iterator(native.begin()),std::make_move_iterator(native.end()));}
+            offload([&]{
+                if(options.game_big_dir&&options.shadow_location=="cas")apply_character_scene_lighting(maps,*options.game_big_dir,"cas",scene_sun_yaw_degrees);
+                if(!maps.empty())assets::attach_material_maps(*skater,maps);
+                return true;
+            });
             if (options.skinned_character_model) {
                 character = offload([&]{return assets::load_skater_model(*options.skinned_character_model);});
-                if (!maps.empty()) assets::attach_material_maps(*character, maps);
+                if (!maps.empty()) offload([&]{assets::attach_material_maps(*character,maps);return true;});
                 if (!character->skin) throw std::invalid_argument("Skinned character needs an S3SKTR04 bundle");
                 for (const auto& m : character->materials)
                     if (m.name.starts_with("Retail_Skate")) throw std::invalid_argument("Skinned character contains board geometry");
@@ -293,7 +324,25 @@ struct DebugViewer::Impl {
                 return material.name.starts_with("Retail_Skate");
             });
         }
-        world = offload([&] { return std::make_unique<CollisionWorld>(std::move(asset)); });
+        // The district collision tree is immutable during gameplay. Keep one
+        // original tree across CAS visits instead of rebuilding >1M triangles.
+        static std::shared_ptr<CollisionWorld> retained_district_collision;
+        static std::filesystem::path retained_collision_path;
+        static std::filesystem::file_time_type retained_collision_stamp;
+        static std::uintmax_t retained_collision_size=0;
+        static bool retained_collision_surfaceless=false;
+        const bool district=!options.placeholder_world&&options.map.extension()==".skate"&&options.map.stem()!="CreateSkater";
+        const auto collision_path=district?std::filesystem::absolute(options.map).lexically_normal():std::filesystem::path{};
+        const auto stamp=district?std::filesystem::last_write_time(options.map):std::filesystem::file_time_type{};
+        const auto size=district?std::filesystem::file_size(options.map):0;
+        if(district&&retained_district_collision&&retained_collision_path==collision_path&&retained_collision_stamp==stamp&&retained_collision_size==size&&retained_collision_surfaceless==options.include_surfaceless){
+            world=retained_district_collision;
+            offload([&]{asset={};return true;});
+            std::cout<<"LOADING reused district collision tree\n";
+        }else{
+            world=offload([&]{return std::make_shared<CollisionWorld>(std::move(asset));});
+            if(district){retained_district_collision=world;retained_collision_path=collision_path;retained_collision_stamp=stamp;retained_collision_size=size;retained_collision_surfaceless=options.include_surfaceless;}
+        }
         const CollisionAsset& a = world->asset();
         CollisionMeshData mesh = offload([&] { return build_collision_mesh(a.triangles); });
         if(!options.placeholder_world && !options.game_big_dir && std::filesystem::is_regular_file("private/game-data/big/db.big"))options.game_big_dir="private/game-data/big";
@@ -412,9 +461,17 @@ struct DebugViewer::Impl {
         params.exposure = options.exposure;
         if(options.game_big_dir&&has_map){
             const auto db=offload([&]{return assets::load_attrib_database(*options.game_big_dir/"db.big");});
-            const auto* c=db.find_collection("rendering","auto_exposure");
+            const auto* location=db.find_collection("render_locations",options.shadow_location);
+            const auto selected=[&](std::string_view group,std::uint64_t field,std::string_view fallback){
+                if(location)if(const auto ref=db.resolve_field(*location,field);ref&&ref->value&&ref->value->raw.size()>=8){
+                    std::uint64_t key=0;for(unsigned i=0;i<8;++i)key=(key<<8)|ref->value->raw[i];
+                    if(const auto* value=db.find_collection(assets::attrib_hash64(group),key))return value;
+                }
+                return db.find_collection(group,fallback);
+            };
+            const auto* c=selected("rendering",0xC345507C4B9B6F62ull,"auto_exposure");
             if(c){const auto f=db.resolve_field(*c,0xA3BC00DBC916B065ull);if(f&&f->value)if(options.reference_world_exposure)params.world_exposure=f->value->as_float();}
-            const auto* bloom=db.find_collection("post_fx","bloom");
+            const auto* bloom=selected("post_fx",0xFCA631C5B7DE4BE2ull,"bloom");
             if(bloom){const auto value=[&](std::uint64_t key){const auto f=db.resolve_field(*bloom,key);if(!f||!f->value)throw std::runtime_error("missing bloom field");return f->value->as_float();};
                 params.bloom={options.bloom,true,false,value(0x1C226B5FDD1A430Dull),value(0x9EF7C9EADE67E97Cull),value(0xF3DCD6B381BCE484ull),value(0x88EBAC70289B826Dull)};
             }
@@ -565,7 +622,12 @@ struct DebugViewer::Impl {
     }
 
     void handle_pick(const Extent& internal) {
-        const auto click = window->consume_click();
+        auto click = window->consume_click();
+        if(options.pick_test&&presented>=20&&presented<110&&(presented-20)%10==0){
+            const auto cell=(presented-20)/10;
+            click=Click{static_cast<int>((2*(cell%3)+1)*window->width()/6),static_cast<int>((2*(cell/3)+1)*window->height()/6)};
+            std::cout<<"PICK_TEST cell="<<cell<<" click="<<click->x<<','<<click->y<<'\n';
+        }
         if (!click || !internal.width || !internal.height) return;
         const auto px = output_to_internal(static_cast<float>(click->x), static_cast<float>(click->y),
                                            renderer->presented_rect(), internal);
@@ -580,7 +642,7 @@ struct DebugViewer::Impl {
             std::printf("PICK tri=%u point=%.4f,%.4f,%.4f dist=%.3f surface=%u%s group=%u mesh=%u(%s) "
                         "cluster=%u unit=%u one_sided=%d edges=%s%02x,%02x,%02x\n",
                         pick->triangle, pick->point.x, pick->point.y, pick->point.z, pick->distance, t.surface,
-                        t.has_surface ? "" : "(none)", t.group, t.mesh, a.mesh_names.at(t.mesh).c_str(), t.cluster, t.unit,
+                        t.has_surface ? "" : "(none)", t.group, t.mesh, collision_mesh_label(a,t.mesh), t.cluster, t.unit,
                         t.one_sided ? 1 : 0, t.has_edges ? "" : "(none)", t.edges[0], t.edges[1], t.edges[2]);
         } else {
             params.picked_triangle = no_pick;
@@ -607,6 +669,9 @@ struct DebugViewer::Impl {
     bool frame() {
         if (!open) return false;
         if (!window->pump()) return finish();
+        // Hidden verification should not run an uncapped GPU workload while
+        // the user is using the desktop. Interactive presentation is unchanged.
+        if(options.hidden)std::this_thread::sleep_until(last+std::chrono::milliseconds(33));
         const auto now = std::chrono::steady_clock::now();
         const float dt = std::min(std::chrono::duration<float>(now - last).count(), 0.1f);
         last = now;
@@ -713,6 +778,8 @@ struct DebugViewer::Impl {
         const bool last_frame = options.frames && presented + 1 >= *options.frames;
         if (last_frame && options.screenshot) pending_screenshot = options.screenshot;
         Capture capture;
+        if(!preview_visible){params.show_board=false;params.show_skater=false;params.shadows.enabled=false;params.deck_occlusion.enabled=false;}
+        if(options.defer_character_presentation&&character&&character_poses.empty())return true;
         if (renderer->draw_frame(params, pending_screenshot ? &capture : nullptr)) {
             ++presented;
             ++fps_frames;
@@ -771,6 +838,9 @@ DebugViewer::~DebugViewer() {
 }
 bool DebugViewer::frame() { return impl_->frame(); }
 std::shared_ptr<void> DebugViewer::share_window() const { return impl_->window; }
+bool DebugViewer::pump_shared_window(const std::shared_ptr<void>& window) {
+    return window && std::static_pointer_cast<Win32Window>(window)->pump();
+}
 std::shared_ptr<void> DebugViewer::share_renderer() const { return impl_->renderer; }
 DebugDraw& DebugViewer::draw() { return impl_->debug; }
 
@@ -809,6 +879,33 @@ std::vector<Mat4> DebugViewer::character_joint_inverse_bind() const {
 }
 void DebugViewer::set_character_joint_poses(std::vector<Mat4> poses) { impl_->character_poses = std::move(poses); }
 void DebugViewer::set_character_hand_curl(float radians) { impl_->character_hand_curl = radians; }
+std::optional<float> DebugViewer::character_pose_min_y(const std::vector<Mat4>& poses) const {
+    if(!impl_->character||poses.size()!=impl_->character->skin->joint_names.size())return {};
+    const auto vertices=skin_character_vertices(*impl_->character,poses);
+    std::optional<float> minimum;
+    for(const auto& vertex:vertices)if(!minimum||vertex.position[1]<*minimum)minimum=vertex.position[1];
+    return minimum;
+}
+std::optional<float> DebugViewer::board_pose_min_y(const TransformSnapshot& snapshot) const {
+    if(!impl_->rigid_board)return {};
+    std::array<Mat4,7> poses;
+    const Mat4 identity{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
+    for(std::size_t i=0;i<7;++i){
+        const auto id=impl_->options.board_part_body_ids[i];
+        const auto part=std::find_if(snapshot.bodies.begin(),snapshot.bodies.end(),[&](const auto& b){return b.stable_id==id;});
+        if(part==snapshot.bodies.end())return {};
+        poses[i]=skater_view_projection(identity,*part,snapshot.conventions.quaternion_order,1.f);
+    }
+    if(impl_->rigid_board->board_rig)poses=board_skin_poses(*impl_->rigid_board->board_rig,poses,impl_->options.board_truck_frames,impl_->options.board_truck_rest_height,impl_->board_steering,0.f,0.f);
+    else for(std::size_t i=0;i<7;++i)poses[i]=multiply(poses[i],impl_->options.board_inverse_rest[i]);
+    const auto vertices=skin_rigid_vertices(*impl_->rigid_board,poses);std::optional<float> minimum;
+    for(const auto& vertex:vertices)if(!minimum||vertex.position[1]<*minimum)minimum=vertex.position[1];
+    return minimum;
+}
+std::optional<Mat4> DebugViewer::board_root_bind() const {
+    if(!impl_->rigid_board||!impl_->rigid_board->board_rig)return {};
+    return impl_->rigid_board->board_rig->bind[6];
+}
 std::optional<std::uint32_t> DebugViewer::followed() const { return impl_->follow_id; }
 const FreeFlyCamera& DebugViewer::camera() const { return impl_->camera; }
 void DebugViewer::set_camera(const FreeFlyCamera& c) { impl_->camera = c; }
@@ -821,6 +918,8 @@ void DebugViewer::set_status(std::string s) { impl_->status = std::move(s); }
 void DebugViewer::upload_ui_textures(std::span<const assets::SkateTexture> textures) { impl_->renderer->upload_ui_textures(textures); }
 void DebugViewer::set_screen_blur(const render::ScreenBlur& blur) { impl_->screen_blur = blur; }
 void DebugViewer::set_ui_frame(std::vector<UiVertex> vertices, std::vector<UiBatch> batches) { impl_->ui_vertices = std::move(vertices); impl_->ui_batches = std::move(batches); }
+void DebugViewer::set_preview_visible(bool value){impl_->preview_visible=value;}
+bool DebugViewer::character_pose_ready() const {return !impl_->character || impl_->character_poses.size()==impl_->character->skin->joint_names.size();}
 std::optional<RayHit> DebugViewer::last_pick() const { return impl_->pick; }
 void DebugViewer::request_screenshot(std::filesystem::path p) { impl_->pending_screenshot = std::move(p); }
 void DebugViewer::request_close() { impl_->window->close(); }

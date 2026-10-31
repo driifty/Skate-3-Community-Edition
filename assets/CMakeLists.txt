@@ -9,7 +9,10 @@ add_library(skate3_assets STATIC
   src/mission_entry.cpp
   src/loading_screen.cpp
   src/trick_display.cpp
+  src/welcome_setup.cpp
   src/freeskate_options.cpp
+  src/native_unlock_save.cpp
+  src/native_challenge_status_save.cpp
   src/spawn_skater.cpp
   src/rx2_ui_textures.cpp
   src/zlib_inflate.cpp

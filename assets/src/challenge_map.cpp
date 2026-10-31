@@ -418,23 +418,20 @@ void PauseFrontEnd::input(FeInput input) {
         switch (input) {
         case FeInput::select: {
             const auto* item = crossbar_.selected_item();
-            if (!item || !crossbar_.ready()) return;
+            if (!item || !crossbar_.ready() || !crossbar_.selected_item_enabled()) return;
             crossbar_.play_native_sound(sound_hash(sound_crossbar_select));
-            if (item->name == "ChallengeMap" && map_) { // sub_826004A8 case 1: push FE state 17
+            if (item->name == "ChallengeMap" && map_) { // Host route: original ChallengeMap screen; native dispatch address unresolved.
                 crossbar_.leave(sound_hash(sound_crossbar_leave)); // OnLeave sub_825FF880
                 map_->open();                                     // OnEnter sub_82628B28
                 state_ = State::challenge_map;
                 events.push_back("FE push challenge map");
-            } else if (item->name == "SoloFreeskate" && (picker_ || options_)) { // Career Free Play: the skater picker (X = Settings, A = Go Skate!)
+            } else if ((item->name == "SoloFreeskate" || item->name == "SoloFreeskateOptions") && (picker_ || options_)) { // Career Free Play: the skater picker (X = Settings, A = Go Skate!)
                 crossbar_.leave(sound_hash(sound_crossbar_leave));
                 if (picker_) { picker_->open(); state_ = State::spawn_skater; events.push_back("FE push spawn skater"); }
                 else { options_->open(); state_ = State::free_skate_options; events.push_back("FE push free skate options"); }
-            } else if (item->name == "SoloFreeskateOptions" && options_) { // Free Play mode row
-                crossbar_.leave(sound_hash(sound_crossbar_leave));
-                options_from_picker_ = false;
-                options_->open();
-                state_ = State::free_skate_options;
-                events.push_back("FE push free skate options");
+            } else if(item->name=="ResumeCareer"){
+                resume_career_=true;crossbar_.close();state_=State::closed;
+                events.push_back("FE resume career requested");
             } else {
                 events.push_back("crossbar select " + item->name + " (state not ported)");
             }

@@ -35,6 +35,10 @@ CollisionMeshData build_collision_mesh(std::span<const Triangle> triangles) {
     return out;
 }
 
+const char* collision_mesh_label(const CollisionAsset& asset, std::uint32_t mesh) noexcept {
+    return mesh < asset.mesh_names.size() ? asset.mesh_names[mesh].c_str() : "unnamed";
+}
+
 Vec3 corner_order_normal(const Triangle& t) {
     return cross(t.points[1] - t.points[0], t.points[2] - t.points[0]);
 }

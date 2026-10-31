@@ -117,6 +117,7 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
 }
 
 std::vector<assets::SkateVertex> skin_rigid_vertices(const assets::SkaterModel& model, std::span<const Mat4> poses) {
+    if(model.board_rig && model.skin)return skin_character_vertices(model,poses);
     if (model.rigid_bodies.size() != model.vertices.size())
         throw std::invalid_argument("Rigid vertex ownership count differs from geometry");
     auto result = model.vertices;

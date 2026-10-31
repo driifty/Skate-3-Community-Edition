@@ -6,6 +6,18 @@ using namespace skate3;
 void require(bool value,const char* message){if(!value)throw std::runtime_error(message);}
 int main(){try{
  const auto path=std::filesystem::path(SKATE3_MISSION_BUNDLE);const auto catalog=missions::Catalog::read(path);
+ {
+  viewer::host::MissionHost career_host(path,"","DIST_University");assets::ChallengeMapModel career_map;career_host.populate_map(career_map);
+  require(career_map.super_categories.size()==2&&career_map.super_categories[0]==u"ID_MAP_FILTER_CHALLENGE_ACTIVE"&&career_map.super_categories[1]==u"ID_MAP_FILTER_LOCATION","New career must hide Completed until a genuine completion");
+  viewer::host::MissionHost freeplay(path,"","DIST_University",false,true);assets::ChallengeMapModel travel;freeplay.populate_map(travel);
+  require(travel.super_categories==std::vector<std::u16string>{u"ID_MAP_FILTER_LOCATION"}&&travel.listings.size()==1,"FreePlay must hide career-only listing tabs");
+  require(travel.items.size()==7,"FreePlay must retain authored location districts");
+  assets::MissionEntryModel prompt;freeplay.step({295.f,74.f,-434.f},1);freeplay.fill(prompt);
+  require(prompt.view==assets::MissionEntryModel::View::hidden,"FreePlay leaked career signup HUD");
+  require(!freeplay.input(XINPUT_GAMEPAD_DPAD_UP,true,true,false,false),"FreePlay consumed career signup input");
+  bool denied=false;try{freeplay.map_signup("ftl_univ_02");}catch(const std::exception&){denied=true;}require(denied,"FreePlay admitted a career challenge");
+  const auto& destination=catalog.locations.front();require(freeplay.teleport_to(destination.id)==missions::Point{destination.transform[12],destination.transform[13],destination.transform[14]},"FreePlay location travel regressed");
+ }
  viewer::host::MissionHost host(path,"film_univ_05","DIST_University",true);assets::ChallengeMapModel model;host.populate_map(model);
  require(model.listings.size()==3,"Missing map categories");require(model.listings[0].items[0].children.size()==16,"Missing city career spots");require(model.listings[2].items.size()==7&&model.listings[2].items[0].text==u"Downtown District","Locations districts not in retail listing order (Downtown first, seven groups packed)");require(model.listings[2].items[2].text==u"University District","Missing district submenu");require(model.listings[2].items[2].children.size()==10,"Missing authored University map teleports");for(const auto& [index,count]:std::vector<std::pair<int,std::size_t>>{{0,14},{1,12},{3,1},{4,8},{5,2},{6,1}})require(model.listings[2].items[static_cast<std::size_t>(index)].children.size()==count,"Packed district location count differs from the retail tab (14/12/10/1/8/2/1)");
  std::set<std::u16string> titles;
@@ -21,7 +33,20 @@ int main(){try{
  require(!career.complete("photo_univ_08"),"Locked challenge accepted completion");
  require(career.complete("ftl_univ_02")&&career.available("photo_univ_08")&&!career.available("film_univ_05"),"PCU completion activated wrong next mission");
  require(!career.complete("ftl_univ_02"),"Completion action fired twice");
+ missions::CareerProgression restored(catalog);restored.restore(career.snapshot());
+ require(restored.completed("ftl_univ_02")&&restored.available("photo_univ_08"),"Session restoration lost career progress");
+ require(!restored.complete("ftl_univ_02"),"Restored session fired completion twice");
+ require(restored.complete("photo_univ_08")&&restored.available("film_univ_05"),"Restored action state lost progression chain");
+
  require(career.complete("photo_univ_08")&&career.available("film_univ_05"),"Photo completion did not activate opening film");
+ // Entering an empty/locked district is legal world travel, not mission admission.
+ for(const auto& district:catalog.map_districts){
+  viewer::host::MissionHost sandbox(path,"",district.world,false,true);
+  assets::ChallengeMapModel sandbox_map;sandbox.populate_map(sandbox_map);
+  require(sandbox_map.super_categories.size()==1,"Free Play district acquired career tabs");
+  viewer::host::MissionHost resumed(path,"",district.world);
+  require(!resumed.modal(),"Resumed district implicitly signed up a mission");
+ }
  viewer::host::MissionHost new_career(path,"film_univ_05");assets::ChallengeMapModel opening;new_career.populate_map(opening);
  std::set<std::string> opening_ids;
  for(const auto& category:opening.listings[0].items)for(const auto& row:category.children)opening_ids.insert(row.mission_id);

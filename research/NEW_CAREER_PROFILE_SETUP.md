@@ -1,0 +1,40 @@
+# Retail new-career and player profile setup
+
+Active request (2026-10-31): after retail intro/press-start, create a named skater and team, select original team logo, camera height and difficulty; retain name, board sales and career progress across restarts. Original retail flow and assets are authoritative. Work is not complete; do not claim live startup/profile persistence until verified.
+
+## Current state
+
+Latest main 6c61aa3 plus locally restored Free Play work is preserved. User cleared prior NPC goal. No commit/push. User test process must remain untouched. Existing startup_preview is presentation-only: accepts press-start, then explicitly waits for profile/storage admission. Deck viewer currently enters gameplay directly. Unlock and challenge-status native component codecs exist, but are not a complete new profile or integrated career save.
+
+## Recovered retail evidence
+
+- Original authored movies: bootflow/welcomescreen, TeamSkater_Selection/team_management (State_NewCareerLogos), team_management_boot (first team member customize/presets/play), cas/createskater. Use original APT/CONST/GEO and imported controls; do not hand draw replacement wizard.
+- welcomescreen constructor offers three skill answers in original order: ID_WELCOME_SKILL_TOO_HARD, ID_WELCOME_SKILL_LOVE_IT, ID_WELCOME_SKILL_CHALLENGE_ME. State0 shows difficulty menu; state1/2 show the low/high camera layouts; state3 is the asynchronous completion/wait phase; state10 shows the new-team text. Layout and animation come from original script.
+- Registered TeamManagement translator: constructor registration825A28FC..825A2914, vtable82301958. Its function registration825C3498 binds GetTeamData825C36B0, GetSelectedTeammateData825C38F0, GetEditSkaterOptions825C39E8, GetNumTeamLogos825C3BA0, GetLogoAssetID825C3BC0, SelectLogo825C3C48, GetNewTeamState825C3D08. Partial-symbol class names are sometimes misleading; these bindings establish ownership.
+- GetNewTeamState825C3D08 returns0 while byte83083549 is clear and10 when set. Do not mistake this for full new-career completion/save flag.
+- Welcome difficulty handler82609D38 admits selection0..2 only in state0, stores exact selection at profile backend+B4, emits configuration message, changes state to1 and starts two async producers.
+- Camera handler82609BA0: states1/2, FE input2 confirms. Stores profile+BC=0 for state1,1 for state2. Both confirmations enqueue cleanup for producers0 and1 then enter state3. FE inputs14/15 (left/right, NOT up/down12/13) toggle states1<->2. Other input consumed without making up Back behavior.
+- Welcome completion826099C0: only state3 and flag unset; waits until both producers+4C/+50 are null, then sets83083549 and pops state. Keep this async boundary when replacing platform-owned work.
+- ProfileBackEnd::SetProfileName82500BC8 copies into backend+28 with loop counter31, sets profile flags+6C bit2 and calls backend dirty path824FF158. Exact truncation/terminator behavior, accepted keyboard input and UI limits need additional tracing; do not equate byte capacity with Unicode-character limit.
+- Game.GetProfileName825A5528 reads profile-name-present flag and backend+28. The first team member boot screen uses this callback. Current host hardcoded Legend must be replaced only when profile delivery is implemented.
+- GetNumTeamLogos reads original recipe vector+5E4/+5E8, stride8 (64-bit IDs). GetLogoAssetID returns decimal-string IDs, including fallback+5F8 for invalid index. SelectLogo825C3C48 delegates to826524B8, which gets original logo ID then applies to progression/team service827CAF48 in new-career state2. Logo identity must not be replaced by an arbitrary ordinal.
+
+## Private audit artifacts
+
+private/profile-setup/screen-matches.json, symbol-candidates.json, welcomescreen.json, team_management.json, team_management_boot.json and welcome-readable.txt contain decoded owned actions. Native listings saved as private/finger-research/<VA>.txt using existing read-only native_probe.py. Original data and disassembly remain ignored. Source and TIL annotations are not proof of image build identity: base-XEX/TU3 signature mismatch warning remains unresolved.
+
+## Remaining implementation and verification
+
+Trace caller/flow ordering into profile keyboard, team-name callback, initial logo enumeration, first-team-member/CAS and intro movies; recover native profile save fields/defaults and progression delivery. Add authored welcome controller and native-backed setup state; integrate explicit local platform text-entry adapter. Persist full supported host career transaction atomically with versioning while clearly distinguishing it from retail SKATER.P/container compatibility. Connect actual board-sales/progression mutations, names in all frontend consumers, selected camera/difficulty into runtime. Preserve unknown native save fields and refuse corrupt replacement. Verify fresh startup, cancel/back, empty/long/non-ASCII input, chosen settings, completed challenge and board sales, restart/load, corrupt save, mode/district travel. Hide finite automation and keep existing user game untouched.
+
+## Welcome controller checkpoint
+
+Implemented assets/welcome_setup.hpp/.cpp, with an explicitly requested setup_resources option in PauseMenuHost so gameplay/picker reloads pay no new setup asset cost. Controller runs original script and layout, reads the real mContainer.mContent.mMenu value, commits0..2 difficulty, switches camera via native horizontal14/15, and requires explicit release of both preview producers before completing. Back never invents a reverse flow. Completion is only the welcome phase, not a finished profile. Test covers source movie selection, camera toggles, duplicate/one-producer completion rejection and original state10. Initial compile needed challenge_map.hpp for FeInput; first runtime lookup incorrectly expected the AS2 screen wrapper to own a clip, corrected to root timeline. Diagnostic caught incorrect initial14/15 vertical assumption, corrected against actual FE enum and native input listing before verification. Current handoff must record final tests.
+
+### Verified source menu details
+
+Original difficulty menu constructor calls SetValue(1,1): the middle answer is initially highlighted. The APT key table contains AptUp14/AptDown15, whereas FeInput up12/down13 are a different domain; these cannot be conflated. Welcome host explicitly binds the original extracted APT codes. Native camera FE14/15 are left/right, not vertical navigation. Initial test falsely expected first row, corrected using both authored SetValue and observed original GetValue. Final welcome-verified-build.log and welcome-verified-test.log PASS; original movie executes with no missing native callbacks and no interpreter warnings. Native preview jobs still need actual startup producers; test release is an explicit fixture, not gameplay integration. The installed playable executable is unchanged by this CPU test build.
+
+Additional name trace: new-profile keyboard callback82710760 rejects empty/all-space input and bytes other than space or native isalnum; success calls Reset825009F0 then SetProfileName82500BC8. Host Unicode policy and system keyboard limit remain open: do not blindly apply an ASCII-only replacement to the platform locale-dependent isalnum behavior. Team-management rename callback826522A0 dispatches profile slot0 through SetProfileName and other teammate slots through a17-byte snprintf destination. This is not proven to be the company/team-name keyboard. Do not conflate teammate/profile/company names. Profile Save82500428 delegates SaveSettings825004B0, SaveProfileData825007E8, SaveMusicPlayer82500908 then another nested component; profile settings and identity are separate from progression/save manager. Full profile serialization remains unfinished.
+
+Reproduce owned APT audit: python -B tools/profile_setup/inspect_retail_setup.py --reference "G:/Skate 3 recomp/skate 3 recomp". It preserves imported movie layout, source SHA256 and action stream offsets, and fails on undecoded compound instructions rather than claiming complete parsing.

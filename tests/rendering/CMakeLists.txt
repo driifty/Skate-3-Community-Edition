@@ -1,18 +1,19 @@
 # Headless renderer/asset tests: no GPU, window or Vulkan device required.
 add_executable(skate3_rendering_tests rendering_tests.cpp)
 target_link_libraries(skate3_rendering_tests PRIVATE skate3_render_scene)
-target_compile_definitions(skate3_rendering_tests PRIVATE
+target_compile_definitions(skate3_rendering_tests PRIVATE SKATE3_FREEPLAY_PRIVATE="${SKATE3_REPO_ROOT}/private"
   SKATE3_TEST_DATA="${SKATE3_REPO_ROOT}/tests/data/vertex-modes.rwcmset"
   SKATE3_PRIVATE_UNIVERSITY="${SKATE3_REPO_ROOT}/private/University.s3collision")
 add_test(NAME rendering_scene COMMAND skate3_rendering_tests)
 
-add_executable(skate3_asset_tests inflate_tests.cpp skate_map_tests.cpp big_tests.cpp vlt_tests.cpp
+add_executable(skate3_asset_tests native_unlock_save_tests.cpp inflate_tests.cpp skate_map_tests.cpp big_tests.cpp vlt_tests.cpp
   xenos_shader_tests.cpp rx2_tests.cpp crossbar_tests.cpp world_frame_tests.cpp asset_tests_main.cpp)
 # Optional: path to the user's own extracted disc data folder (the one containing big/ and content/).
 # Tests that need original game files are skipped when this is empty or missing.
 set(SKATE3_GAME_DATA_DIR "" CACHE PATH "Local Skate 3 data folder for optional asset tests")
 target_link_libraries(skate3_asset_tests PRIVATE skate3_assets)
 target_compile_definitions(skate3_asset_tests PRIVATE
+  SKATE3_PRIVATE_NATIVE_UNLOCK_REFERENCE="${SKATE3_REPO_ROOT}/private/finger-research/skate2-sdk-unlocks-reference.chunk"
   SKATE3_PRIVATE_UNIVERSITY_SKATE="${SKATE3_REPO_ROOT}/private/University.skate"
   SKATE3_GAME_DATA_DIR="${SKATE3_GAME_DATA_DIR}"
   # Optional pause-menu inputs: the ignored extracted front end and the user's TU3 memory image.
@@ -46,4 +47,10 @@ if(WIN32 AND EXISTS "${SKATE3_REPO_ROOT}/work/retail-ui/authored/source/screens/
   add_executable(skate3_freeskate_options_ui_tests freeskate_options_tests.cpp)
   target_link_libraries(skate3_freeskate_options_ui_tests PRIVATE skate3_assets skate3_debug_viewer)
   add_test(NAME freeskate_options_authored_ui COMMAND skate3_freeskate_options_ui_tests)
+endif()
+
+if(WIN32 AND EXISTS "${SKATE3_REPO_ROOT}/work/retail-ui/authored/source/screens/bootflow/welcomescreen.apt")
+  add_executable(skate3_welcome_setup_tests welcome_setup_tests.cpp)
+  target_link_libraries(skate3_welcome_setup_tests PRIVATE skate3_assets skate3_debug_viewer)
+  add_test(NAME welcome_setup_authored_ui COMMAND skate3_welcome_setup_tests)
 endif()

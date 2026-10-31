@@ -1,3 +1,12 @@
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 // SPDX-License-Identifier: GPL-3.0-only
 // Port of skate-3-rust-engine crates/skate-data/src/skate_map.rs (GPL-3.0).
 // See skate_map.hpp for provenance and what the format does/doesn't preserve.
@@ -433,6 +442,25 @@ SkateMap parse_skate_map(std::span<const std::uint8_t> data, const SkateLoadOpti
 }
 
 SkateMap load_skate_map(const std::filesystem::path& path, const SkateLoadOptions& options) {
+#if defined(_WIN32)
+    // File-backed read-only pages do not require a second private allocation of
+    // the entire district while textures and geometry are decoded. The parser
+    // owns every returned value; no spans escape this mapping's lifetime.
+    struct Mapping {
+        HANDLE file=INVALID_HANDLE_VALUE, mapping=nullptr;
+        const void* view=nullptr;
+        ~Mapping(){if(view)UnmapViewOfFile(view);if(mapping)CloseHandle(mapping);if(file!=INVALID_HANDLE_VALUE)CloseHandle(file);}
+    } mapped;
+    mapped.file=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if(mapped.file==INVALID_HANDLE_VALUE)throw std::runtime_error("SKATE: cannot open "+path.string());
+    LARGE_INTEGER length{};
+    if(!GetFileSizeEx(mapped.file,&length)||length.QuadPart<=0)throw std::runtime_error("SKATE: invalid file size for "+path.string());
+    mapped.mapping=CreateFileMappingW(mapped.file,nullptr,PAGE_READONLY,0,0,nullptr);
+    if(!mapped.mapping)throw std::runtime_error("SKATE: cannot map "+path.string());
+    mapped.view=MapViewOfFile(mapped.mapping,FILE_MAP_READ,0,0,0);
+    if(!mapped.view)throw std::runtime_error("SKATE: cannot view "+path.string());
+    const auto bytes=std::span<const std::uint8_t>(static_cast<const std::uint8_t*>(mapped.view),static_cast<std::size_t>(length.QuadPart));
+#else
     std::ifstream file(path, std::ios::binary | std::ios::ate);
     if (!file) throw std::runtime_error("SKATE: cannot open " + path.string());
     const auto size = static_cast<std::size_t>(file.tellg());
@@ -440,6 +468,7 @@ SkateMap load_skate_map(const std::filesystem::path& path, const SkateLoadOption
     file.seekg(0);
     file.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(size));
     if (!file) throw std::runtime_error("SKATE: read failed for " + path.string());
+#endif
     try {
         return parse_skate_map(bytes, options);
     } catch (const std::exception& e) {

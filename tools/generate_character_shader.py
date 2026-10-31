@@ -105,7 +105,7 @@ def adapt(name, meta, source):
         if c['name'] == 'g_vViewPos':
             setup.append(f'    c[{c["packed"]}].xyz=pc.camera_position.xyz;')
         if c['name'] == 'g_charattributes[2]':
-            setup.append(f'    c[{c["packed"]}].z*=uintBitsToFloat(pc.extra.y); // explicit viewer exposure multiplier')
+            setup.append(f'    c[{c["packed"]}].z=uintBitsToFloat(pc.extra.z)*uintBitsToFloat(pc.extra.y); // 827F0E30..48: same frame exposure as g_envattributes[2].x')
     for tf, role in sorted(bindings.items()):
         if role == 'shadowAtlasDepth':
             image = 'shadow_atlas_depth'
@@ -148,6 +148,9 @@ def make_bank(material, data, meta, program_id):
         if c['set'] != 2:
             continue
         name, index, count = c['name'], c['index'], c['count']
+        # Optional scene binding metadata; register+1 reserves zero for absent.
+        if name == 'g_vLightDir': words[16] = index + 1
+        if name == 'i_shmult': words[17], words[18] = index + 1, count
         if name == 'm_params':
             rows = material['m_params'][:count]
         elif name == 'g_charattributes':
@@ -179,7 +182,12 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('bundle',type=Path);p.add_argument('inputs',type=Path)
     p.add_argument('include',type=Path);p.add_argument('sidecar',type=Path)
-    a=p.parse_args();data=json.loads(a.inputs.read_text());programs=sorted({m['effect']+'_defaultPS' for m in data['materials']})
+    p.add_argument('--program-inputs',type=Path,action='append',default=[],help='Additional material inputs whose programs must remain in the shared include')
+    a=p.parse_args();data=json.loads(a.inputs.read_text())
+    if a.sidecar.with_suffix('.json').resolve() in {path.resolve() for path in [a.inputs]+a.program_inputs}:
+        raise ValueError('Sidecar report would overwrite material inputs; use a distinct *.inputs.json filename')
+    program_materials=data['materials']+ [m for path in a.program_inputs for m in json.loads(path.read_text())['materials']]
+    programs=sorted({m['effect']+'_defaultPS' for m in program_materials})
     if a.sidecar.exists():raise ValueError('Refusing existing sidecar')
     if a.include.resolve().parent.parts[-2:] != ('src','generated') or a.include.suffix != '.glsl':
         raise ValueError('Game shader code must stay in src/generated/*.glsl')
@@ -209,7 +217,13 @@ def main():
                 path=Path(source['decoded_png'].replace('\\\\','\\'))
                 if hash_file(path).lower()!=source['sha256'].lower():raise ValueError('Texture hash changed')
                 entries.append((name,kind,Image.open(path).convert('RGBA')))
-        for kind in (9,10):entries.append((name,kind,Image.new('RGBA',(1,1),(0,0,0,0))))
+        for role,kind in [('decal',9),('decal2',10)]:
+            source=material['decoded_textures_rgba'].get(role)
+            if source:
+                path=Path(source['decoded_png'])
+                if hash_file(path).lower()!=source['sha256'].lower():raise ValueError('Texture hash changed')
+                entries.append((name,kind,Image.open(path).convert('RGBA')))
+            else:entries.append((name,kind,Image.new('RGBA',(1,1),(0,0,0,0))))
     a.sidecar.parent.mkdir(parents=True,exist_ok=True)
     a.include.write_text('// PRIVATE GENERATED GAME SHADER EQUATIONS. NEVER COMMIT.\n'+ '\n'.join(sorted(intrinsics))+ '\n'+'\n'.join(code)+'\n'+'\n'.join(dispatch)+'\n')
     with a.sidecar.open('wb') as out:

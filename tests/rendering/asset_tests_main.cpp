@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <exception>
 
+unsigned run_native_unlock_save_tests();
 unsigned run_inflate_tests();
 unsigned run_skate_map_tests();
 unsigned run_big_tests();
@@ -15,6 +16,7 @@ unsigned run_world_frame_tests();
 int main() {
     try {
         unsigned checks = run_inflate_tests();
+        checks += run_native_unlock_save_tests();
         checks += run_skate_map_tests();
         checks += run_big_tests();
         checks += run_vlt_tests();

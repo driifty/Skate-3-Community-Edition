@@ -8,10 +8,10 @@
 namespace skate3::assets {
 // What the native FreeSkateOption service (_global.FreeSkateOption) holds for source/screens/main/freeskate_options.
 // The movie asks for the three settings and the selected row; the native side owns their values and changes them from
-// the pad. HOST: the defaults below and the 0..10 range of the sliders are inferred from the movie (SetNumBars 10) -
-// the native setter and the saved defaults are not traced.
+// the pad. Native 8260A4E8 changes normalized values by float0.1, clamps to 0..1;
+// the original getters convert those values into ten displayed bars. Fresh defaults: native common-backend initializer824FAB90; profile overrides pending.
 struct FreeSkateOptionsModel {
-    int traffic = 5, pedestrians = 5; // slider values, 0..10 (movie: SetNumBars(10))
+    float traffic = 1.f, pedestrians = 1.f; // 824FAC00/+08: both fresh densities use original1.0 constant.
     bool ai_skaters = true;           // GetAISkatersSetting == true shows ID_COMMON_ON
     int selection = 0;                // 0 traffic, 1 pedestrians, 2 AI skaters (kState_* in the movie)
 };
@@ -30,6 +30,8 @@ public:
     bool input(FeInput);
     void update(double seconds);
     void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const;
+    const FreeSkateOptionsModel& editing() const { return draft_; }
+    static int displayed_bars(float density); // Native translator 825AD680 / 825AD6F8.
     AptPlayer* player() const { return player_.get(); }
     const std::set<std::string>& missing() const { return missing_; }
     AptValue global(std::string_view) override;
@@ -41,6 +43,7 @@ private:
     void set_state(int state);
     std::shared_ptr<const AptMovieContext> movie_;
     FreeSkateOptionsModel& model_;
+    FreeSkateOptionsModel draft_;
     std::unique_ptr<AptPlayer> player_;
     AptValue screen_;
     double clock_{};

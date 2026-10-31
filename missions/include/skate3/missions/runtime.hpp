@@ -60,6 +60,10 @@ public:
 class CareerProgression {
 public:
     explicit CareerProgression(const Catalog&);
+    // Value-only session state: never retain pointers into a previous district's catalog.
+    struct Snapshot { std::set<std::string> available,completed,actions,fired; };
+    Snapshot snapshot() const { return {available_,completed_,actions_,fired_}; }
+    void restore(const Snapshot& state) { available_=state.available; completed_=state.completed; actions_=state.actions; fired_=state.fired; }
     bool available(std::string_view) const;
     bool completed(std::string_view) const;
     bool complete(std::string_view);

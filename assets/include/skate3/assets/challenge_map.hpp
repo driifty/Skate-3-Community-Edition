@@ -131,6 +131,7 @@ public:
     bool active() const;               // any pause screen open (the game is paused)
     bool in_challenge_map() const { return state_ == State::challenge_map; }
     const FeBlur& blur() const { return crossbar_.blur(); }
+    bool take_resume_career_request(){const bool value=resume_career_;resume_career_=false;return value;}
     std::vector<std::string> events;   // FE state transitions, for diagnostics
 
 private:
@@ -139,7 +140,7 @@ private:
     ChallengeMapScreen* map_;
     FreeSkateOptionsScreen* options_ = nullptr;
     SpawnSkaterScreen* picker_ = nullptr;
-    bool options_from_picker_ = false;
+    bool options_from_picker_ = false, resume_career_ = false;
     State state_ = State::closed;
 };
 

@@ -5,6 +5,7 @@
 #include "skate3/assets/challenge_map.hpp"
 #include "skate3/assets/apt_script.hpp"
 #include <functional>
+#include <cstdlib>
 #include "skate3/assets/rx2_ui_textures.hpp"
 #include "skate3/assets/rx2_world.hpp"
 #include <algorithm>
@@ -110,6 +111,27 @@ void test_retail_flow() {
         require(row_three, "icon block row 3 is not the empty padding half");
     }
     const auto tables = CrossbarTables::extract(read(image), 0x82000000u);
+    // Optional reproducible audit of every executable-defined mode/row. Keep
+    // original labels and addresses in private output, never a checked-in dump.
+    std::string requested_audit;
+#if defined(_MSC_VER)
+    char* audit_env=nullptr;std::size_t audit_size=0;
+    if(_dupenv_s(&audit_env,&audit_size,"SKATE3_MENU_AUDIT_OUT")==0&&audit_env)requested_audit=audit_env;
+    std::free(audit_env);
+#else
+    if(const auto* value=std::getenv("SKATE3_MENU_AUDIT_OUT"))requested_audit=value;
+#endif
+    if(!requested_audit.empty()){
+        const auto target=std::filesystem::absolute(requested_audit);bool private_output=false;
+        for(const auto& part:target)if(part=="private")private_output=true;
+        require(private_output,"native menu audit must remain private");std::filesystem::create_directories(target.parent_path());
+        std::ofstream audit(target);require(bool(audit),"native menu audit output writable");
+        audit<<"mode\tcategory\trow\titem\tsub_option_kind\tmode_vtable\n";
+        for(const auto& mode:tables.modes)for(const auto& tab:mode.tabs)for(std::size_t row=0;row<tab.items.size();++row){
+            const auto* item=tables.item(tab.items[row]);require(item!=nullptr,"all mode rows resolve original items");
+            audit<<mode.key<<'\t'<<tab.category<<'\t'<<row<<'\t'<<item->name<<'\t'<<item->sub_option_kind<<'\t'<<mode.vtable<<'\n';
+        }
+    }
     const auto* career = tables.mode("Career");
     require(career && career->tabs.size() == 5, "TU3 Career mode has five tabs");
     require(career->tabs[0].items == std::vector<std::string>{"ChallengeMap", "MyCareerTeam", "SkateProfileOffline", "SkateWith",
@@ -126,6 +148,22 @@ void test_retail_flow() {
     std::map<std::string, std::shared_ptr<AptMovieContext>> cache;
     const auto core = movie(authored, "source/screens/main/core_menu", textures, fonts, loc.get(), cache);
     const auto dimmer = movie(authored, "source/screens/main/dimmer", textures, fonts, loc.get(), cache);
+    // A greyed park row must not dispatch or play a successful select cue.
+    CrossbarMenuModel park_model(tables,loc.get(),"FreePlayPark");
+    bool found_disabled=false;
+    for(int tab=0;tab<park_model.num_menus()&&!found_disabled;++tab){
+        for(int row=0;row<park_model.num_options(park_model.current_menu_index());++row){
+            if(!park_model.item_enabled(park_model.current_option_index(),park_model.current_menu_index())){found_disabled=true;break;}
+            park_model.move_option(1);
+        }
+        if(!found_disabled)park_model.move_menu(1);
+    }
+    require(found_disabled,"original park menu exposes a disabled row");
+    CrossbarScreen park_screen({core,nullptr},park_model);PauseFrontEnd park_fe(park_screen,nullptr);
+    park_fe.toggle();park_fe.update(2.0);require(park_screen.ready()&&!park_screen.selected_item_enabled(),"disabled park selection stays disabled after authored initialization");
+    (void)park_screen.take_sounds();const auto events_before=park_fe.events;
+    park_fe.input(FeInput::select);
+    require(park_fe.events==events_before&&park_screen.take_sounds().empty(),"disabled selection does not dispatch or emit successful select cue");
     CrossbarMenuModel model(tables, loc.get(), "Career");
     model.progression.values = {6, 7, 0, 0, -5220};
     CrossbarScreen screen({core, dimmer}, model);

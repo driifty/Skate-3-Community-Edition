@@ -169,6 +169,7 @@ public:
     // 82592C08 / 82B97350: save 15200; ResetToGivenStance consumes it later.
     void request_checkpoint_stance(std::uint32_t foot);
     // Initialize 82B97E38: natural basis and the CAC style (GetCACSettings 82590D20).
+    void set_natural_stance(std::uint32_t natural);
     void set_customisation(std::uint32_t natural, std::uint32_t style);
     std::pair<bool, bool> stance() const { return {state.fakie(), state.mirrored()}; }
     // Actor 8259147C: the stored rig_Tpose initialization pose.

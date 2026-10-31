@@ -396,7 +396,12 @@ float AptInstance::text_height() const {
     // APT textHeight tests the unlocalised string before FE strips '#'
     // (82E56B98,82CA15A4). Its blank literal still takes one font line.
     const auto* f=font();if(!f||(text_.empty()&&!literal_blank_line_))return 0;
-    return static_cast<float>(text_lines().size())*f->metrics.line_height*text_scale(true);
+    // RECOVERED 82CA1A60..7C calls cFont vtable+0x44 (828063C0):
+    // Ascent at +0x164, scaled by the font Y matrix. ReadHeader82807920
+    // loads Ascent there; LineHeight is +0x168 and is a different metric.
+    // The constructor stores this one-line ascent at output+0x68 even for
+    // wrapped strings. button_menu.SetInfo uses it to centre labels.
+    return f->metrics.ascent*text_scale(true);
 }
 unsigned AptInstance::text_max_scroll() const {
     const auto* f=font();const auto* c=character();if(!f||!c||(auto_size_!="none"))return 1;

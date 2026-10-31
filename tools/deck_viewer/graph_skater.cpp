@@ -427,6 +427,7 @@ void GraphSkater::set_grind_trick_reckoning(const std::array<std::array<float, 4
     impl_->grind_trick_rotation = trajectory_rotation;
 }
 // ==== respawn ==== skater_animation.rs checkpoint_stance / request_checkpoint_stance.
+void GraphSkater::set_natural_stance(bool regular) { impl_->skater->set_natural_stance(regular ? 0u : 1u); }
 std::uint32_t GraphSkater::checkpoint_stance() const { return impl_->skater->checkpoint_stance(); }
 void GraphSkater::request_checkpoint_stance(std::uint32_t foot) { impl_->skater->request_checkpoint_stance(foot); }
 // ==== end respawn ====

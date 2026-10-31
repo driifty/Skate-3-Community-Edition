@@ -11,6 +11,7 @@
 #include "skate3/assets/loading_screen.hpp"
 #include "skate3/assets/trick_display.hpp"
 #include "skate3/assets/freeskate_options.hpp"
+#include "skate3/assets/welcome_setup.hpp"
 #include "skate3/assets/spawn_skater.hpp"
 #include "skate3/assets/rx2_ui_textures.hpp"
 #include "skate3/assets/rx2_world.hpp"
@@ -23,12 +24,14 @@
 #include <thread>
 #include <filesystem>
 #include <fstream>
+#include "skate3/assets/native_unlock_save.hpp"
 #include <functional>
 #include <iostream>
 #include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -57,7 +60,32 @@ struct PauseMenuOptions {
     std::string crossbar_mode="Career";
     assets::CrossbarProgression career_progress;
     bool mission_entries=false;
+    bool setup_resources=false; // Explicit startup/setup host only; no gameplay reload overhead.
+    bool all_skaters=false; // Explicit content inspection only; never normal new-profile admission.
+    std::vector<std::string> unlocked_skater_recipes; // Profile producer supplies genuine later unlocks; empty starts from native seeds.
 };
+
+// Gates come from native Observatory reward references, never NPC spawn lists.
+inline std::vector<std::string> completion_character_unlocks(const std::filesystem::path& path,const std::set<std::string>& completed){
+    std::ifstream input(path);std::set<std::string> earned;
+    for(std::string line;std::getline(input,line);){
+        if(!line.empty()&&line.back()=='\r')line.pop_back();
+        const auto split=line.find('|');
+        if(split==std::string::npos||split==0||split+1==line.size())throw std::runtime_error("Invalid original character reward gate");
+        if(completed.contains(line.substr(0,split)))earned.insert(line.substr(split+1));
+    }
+    return {earned.begin(),earned.end()};
+}
+
+inline std::vector<std::string> saved_character_unlocks(const assets::NativeUnlockChunk& chunk,const std::filesystem::path& roster){
+    std::ifstream input(roster);std::set<std::string> names;
+    for(std::string line;std::getline(input,line);){
+        std::istringstream row(line);std::string group,recipe;
+        if(!std::getline(row,group,'|')||!std::getline(row,recipe,'|'))continue;
+        if(chunk.contains(1,assets::native_unlock_name_hash(recipe)))names.insert(recipe);
+    }
+    return {names.begin(),names.end()};
+}
 
 class PauseMenuHost {
 public:
@@ -74,6 +102,8 @@ public:
         return host;
     }
 
+    assets::WelcomeSetupScreen* welcome_setup_screen() const {return welcome_setup.get();}
+    assets::WelcomeSetupModel& welcome_setup_model() {return welcome_model;}
     void upload(DebugViewer& viewer) const { viewer.upload_ui_textures(pause_textures); }
     bool same_ui_textures(const PauseMenuHost& other) const {
         if(pause_textures.size()!=other.pause_textures.size())return false;
@@ -85,8 +115,19 @@ public:
     assets::TrickDisplayScreen* trick_display_screen()const{return trick_display.get();}
     assets::FreeSkateOptionsScreen* freeskate_options_screen()const{return freeskate_options.get();}
     assets::FreeSkateOptionsModel& freeskate_options_model(){return freeskate_model;}
+    bool can_reuse_for(const PauseMenuOptions& o)const{return (!o.mission_entries||bool(entry_screen))&&roster_unlocks_==o.unlocked_skater_recipes&&roster_all_==o.all_skaters;}
+    void prepare_mode(std::string_view mode){
+        if(pause_fe->active())pause_fe->toggle();
+        if(crossbar_model->mode().key!=mode){
+            const auto progress=crossbar_model->progression;const auto facts=crossbar_model->facts;
+            *crossbar_model=assets::CrossbarMenuModel(*crossbar_tables,pause_localization.get(),std::string(mode));
+            crossbar_model->progression=progress;crossbar_model->facts=facts;
+        }
+        loading_outro=false;previous_buttons=0;
+    }
     assets::SpawnSkaterScreen* spawn_skater_screen()const{return spawn_skater.get();}
     assets::SpawnSkaterModel& spawn_skater_model(){return spawn_model;}
+    bool take_resume_career_request(){return pause_fe->take_resume_career_request();}
     bool in_spawn_skater()const{return pause_fe->in_spawn_skater();}
     void open_spawn_picker(){pause_fe->open_spawn_picker();}
     void toggle() { pause_fe->toggle(); }
@@ -135,7 +176,10 @@ public:
         if(trick_display&&!pause_fe->active()&&!loading_outro){trick_display->update(dt);trick_display->render(pause_vertices,pause_batches);}
         if(entry_screen){entry_screen->update(dt);if(!pause_fe->active())entry_screen->render(pause_vertices,pause_batches);}
         pause_fe->render(pause_vertices,pause_batches);
-        if(loading_outro&&loading_screen){loading_screen->update(dt);loading_screen->render(pause_vertices,pause_batches);if(loading_screen->outro_complete())loading_outro=false;}
+        if(loading_outro&&loading_screen){
+            if(compact_loading_){if(viewer.character_pose_ready())loading_outro=false;else{loading_screen->update(dt);loading_screen->render_black_transition(pause_vertices,pause_batches);}}
+            else{loading_screen->update(dt);loading_screen->render(pause_vertices,pause_batches);if(loading_screen->outro_complete())loading_outro=false;}
+        }
         viewer.set_ui_frame(pause_vertices,pause_batches);
         const auto& fe_blur=pause_fe->blur();
         render::ScreenBlur screen_blur;
@@ -154,6 +198,7 @@ public:
         }
     }
     // ---- Original loading screen (screens/main/tiploader + the autosave wheel) ----
+    void compact_loading(bool value){compact_loading_=value;}
     bool has_loading_screen() const { return static_cast<bool>(loading_screen); }
     void begin_loading() { if(loading_screen) { loading_screen->restart(); loading_clock = std::chrono::steady_clock::now();loading_frames=0;loading_max_gap=0; } }
     // One animated loading frame on `viewer` (a placeholder viewer that owns the window). Returns false once the window was closed.
@@ -166,7 +211,7 @@ public:
         loading_clock=now;
         loading_screen->update(dt);
         pause_vertices.clear(); pause_batches.clear();
-        loading_screen->render(pause_vertices,pause_batches);
+        if(compact_loading_)loading_screen->render_black_transition(pause_vertices,pause_batches);else loading_screen->render(pause_vertices,pause_batches);
         viewer.set_ui_frame(pause_vertices,pause_batches);
         viewer.set_screen_blur(render::ScreenBlur{});
         const bool open=viewer.frame();
@@ -174,8 +219,8 @@ public:
         return open;
     }
     // Fade the loading screen out over the world that just finished loading (its own outro timeline).
-    void begin_loading_outro() { if(loading_screen) { loading_screen->begin_outro(); loading_outro=true; } }
-    void adopt_loading(PauseMenuHost& other) { loading_screen=std::move(other.loading_screen);loading_clock=other.loading_clock;loading_frames=other.loading_frames;loading_max_gap=other.loading_max_gap; }
+    void begin_loading_outro() { if(compact_loading_){loading_outro=true;return;} if(loading_screen) { loading_screen->begin_outro(); loading_outro=true; } }
+    void adopt_loading(PauseMenuHost& other) { compact_loading_=other.compact_loading_;loading_screen=std::move(other.loading_screen);loading_clock=other.loading_clock;loading_frames=other.loading_frames;loading_max_gap=other.loading_max_gap; }
     void report_loading() const { std::cout<<"LOADING presentation frames="<<loading_frames<<" max_gap_ms="<<loading_max_gap*1000.0<<'\n'; }
     // Legacy blocking presentation (kept for reference): plays the intro for at least `minimum_frames` presented frames.
     bool show_loading(DebugViewer& viewer, unsigned minimum_frames = 72) {
@@ -185,7 +230,7 @@ public:
         for(unsigned n=0;n<300&&(n<minimum_frames||!loading_screen->intro_complete());++n) {
             loading_screen->update(1.0/60.0);
             pause_vertices.clear(); pause_batches.clear();
-            loading_screen->render(pause_vertices,pause_batches);
+            if(compact_loading_)loading_screen->render_black_transition(pause_vertices,pause_batches);else loading_screen->render(pause_vertices,pause_batches);
             viewer.set_ui_frame(pause_vertices,pause_batches);
             viewer.set_screen_blur(no_blur);
             if(!viewer.frame()) return false;
@@ -200,6 +245,10 @@ public:
     }
 
 private:
+    std::vector<std::string> roster_unlocks_;
+    bool roster_all_=false;
+    assets::WelcomeSetupModel welcome_model;
+    std::unique_ptr<assets::WelcomeSetupScreen> welcome_setup;
     PauseMenuHost()=default;
 
     static std::vector<std::uint8_t> read(const std::filesystem::path& path) {
@@ -209,6 +258,7 @@ private:
     }
 
     void build(PauseMenuOptions& o) {
+        roster_unlocks_=o.unlocked_skater_recipes;roster_all_=o.all_skaters;
         const auto retail_root=resolve_demo_asset("work/retail-ui");
         const auto authored_root=resolve_demo_asset("work/retail-ui/authored");
         const auto global_path=retail_root/"english-global.bin";
@@ -342,6 +392,7 @@ private:
             entry_screen=std::make_unique<assets::MissionEntryScreen>(overlay,poster,entry_model,[this](std::string_view name)->const assets::AptTextureBinding*{const auto i=fe_images.find(name);return i==fe_images.end()?nullptr:&i->second;});
         }
         if(const auto hud=load_movie("source/screens/hud2/trickdisplay2"))trick_display=std::make_unique<assets::TrickDisplayScreen>(hud);
+        if(o.setup_resources){if(const auto welcome=load_movie("source/screens/bootflow/welcomescreen"))welcome_setup=std::make_unique<assets::WelcomeSetupScreen>(welcome,welcome_model);}
         if(const auto fso=load_movie("source/screens/main/freeskate_options"))freeskate_options=std::make_unique<assets::FreeSkateOptionsScreen>(fso,freeskate_model);
         if(const auto loading_context=load_movie("source/screens/main/tiploader")){loading_screen=std::make_unique<assets::LoadingScreen>(loading_context,load_movie("source/controls/autosave"));
             // HOST placeholder: the retail screen shows five lifetime stats of the player's profile (names/format from a retail capture); there is no profile here, so a new career's zeros are shown.
@@ -349,25 +400,38 @@ private:
             loading_screen->restart();}
         pause_fe=std::make_unique<assets::PauseFrontEnd>(*crossbar,challenge_map.get());
         const auto fe_lookup=[this](std::string_view name)->const assets::AptTextureBinding*{const auto i=fe_images.find(name);return i==fe_images.end()?nullptr:&i->second;};
+        if(welcome_setup){welcome_setup->textures=fe_lookup;
+            welcome_setup->key_up=static_cast<int>(crossbar_tables->apt_keys.at("AptUp"));
+            welcome_setup->key_down=static_cast<int>(crossbar_tables->apt_keys.at("AptDown"));
+        }
         if(freeskate_options)freeskate_options->textures=fe_lookup;
         pause_fe->set_free_skate_options(freeskate_options.get());
         // Free Play skater picker (cas/spawnskater). HOST rows: private/menu/skater-roster.txt (tools/skater_roster.py).
         if(const auto picker=load_movie("source/screens/cas/spawnskater")){
-            std::ifstream roster(resolve_demo_asset("private/menu/skater-roster.txt"));
+            std::ifstream roster(resolve_demo_asset("private/menu/freeplay-roster.txt"));
             const auto text16=[](std::string_view s){std::u16string out;for(char c:s)out.push_back(static_cast<char16_t>(static_cast<unsigned char>(c)));return out;};
             // Retail capture: header 'You' / the player's skater 'The Legend' / header 'Pro Skaters:' / the pros alphabetically.
             // HOST: the strings are literal (their FE label ids are not recovered).
             spawn_model.rows.push_back({"",text16("You"),true,false});
             spawn_model.rows.push_back({"player",text16("The Legend"),false,false});
-            spawn_model.rows.push_back({"",text16("Pro Skaters:"),true,false});
+            std::vector<assets::SpawnSkaterModel::Row> pros,others;
             for(std::string line;std::getline(roster,line);){
-                const auto bar=line.find('|');if(bar==std::string::npos)continue;
-                assets::SpawnSkaterModel::Row row;row.recipe=line.substr(0,bar);
-                for(char c:line.substr(bar+1))if(c!='')row.name.push_back(static_cast<char16_t>(static_cast<unsigned char>(c)));
-                spawn_model.rows.push_back(std::move(row));
+                if(!line.empty()&&line.back()=='\r')line.pop_back();
+                std::vector<std::string> fields;std::istringstream stream(line);for(std::string field;std::getline(stream,field,'|');)fields.push_back(std::move(field));
+                if(fields.size()!=6)throw std::runtime_error("Invalid original FreePlay roster; regenerate tools/cas/export_freeplay_roster.py");
+                const bool unlocked=fields[3]=="1"||o.all_skaters||std::find(o.unlocked_skater_recipes.begin(),o.unlocked_skater_recipes.end(),fields[1])!=o.unlocked_skater_recipes.end();
+                if(!unlocked)continue;
+                assets::SpawnSkaterModel::Row row;row.recipe=fields[1];row.regular_stance=fields[4]=="1";
+                row.name=pause_localization->find(fields[2]).value_or(text16(fields[1]));
+                const auto native=resolve_demo_asset(std::filesystem::path("private/npcs/pros_f")/(row.recipe+".s3skater"));
+                row.enabled=std::filesystem::exists(native); // Missing local conversion must never select a different/broken character.
+                if(fields[0]=="pro")pros.push_back(std::move(row));else if(fields[0]=="other")others.push_back(std::move(row));
             }
+            const auto append_group=[&](auto& rows,std::u16string title){if(rows.empty())return;std::sort(rows.begin(),rows.end(),[](const auto& a,const auto& b){return a.name<b.name;});spawn_model.rows.push_back({"",std::move(title),true,false});for(auto& row:rows)spawn_model.rows.push_back(std::move(row));};
+            append_group(pros,u"Pro Skaters:");append_group(others,u"Other Skaters:");
+            if(!roster.is_open())std::cerr<<"FREEPLAY_ROSTER original inputs missing; only player available (export_freeplay_roster.py)\n";
             spawn_model.highlight=1; // 'The Legend'
-            if(spawn_model.rows.size()>3){
+            if(spawn_model.rows.size()>1){
                 spawn_skater=std::make_unique<assets::SpawnSkaterScreen>(picker,spawn_model);
                 spawn_skater->textures=fe_lookup;
                 if(const auto up=crossbar_tables->apt_keys.find("AptUp");up!=crossbar_tables->apt_keys.end())spawn_skater->key_up=up->second;
@@ -403,7 +467,7 @@ private:
     assets::SpawnSkaterModel spawn_model;
     std::unique_ptr<assets::SpawnSkaterScreen> spawn_skater;
     std::chrono::steady_clock::time_point loading_clock=std::chrono::steady_clock::now();
-    bool loading_outro=false;
+    bool loading_outro=false,compact_loading_=false;
     unsigned loading_frames=0;double loading_max_gap=0;
     WORD previous_buttons=0;
     std::size_t logged_events=0, logged_map_events=0, logged_fe_events=0;

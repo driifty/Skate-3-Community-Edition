@@ -1,3 +1,7 @@
+> 2026-10-29 follow-up: original freeskate camera eye/target and native linear projection conversion recovered; original board T/B restored (fixes dark underside without changing shadows); native APT ascent textHeight fixes shared footer label/icon alignment. See [CAS guide](CREATE_A_CHARACTER_POSES_AND_FINGER_ANIMATION.md) and [menu button layout](MENU_BUTTON_LAYOUT.md). Upstream riding-camera update merged locally as2392c21; no upload. Full Release build and104/104 registered tests pass.
+
+> 2026-10-29 current implementation: see [Create-a-Character poses and finger animation](CREATE_A_CHARACTER_POSES_AND_FINGER_ANIMATION.md) and the top of HANDOFF.md. Correct cac_edit bank, authored board track/standing placement, original room decal UVs, CAS lighting/shared exposure and calibrated camera are now implemented; full Release build and104/104 tests pass. Older viewer-bank/fixed-pose/fingerless-default descriptions below are historical. Native camera/adaptive exposure and all pro materials remain gaps.
+
 # Free Play systems: how each piece works (catalogue)
 
 Standing user instruction (2026-10-28): everything we work on must be parsed and catalogued, with how it works, in the handoff
@@ -74,6 +78,10 @@ y = 200. Packed by `tools/cas/pack_createskater.py` into `private/cas/CreateSkat
   (`skater_male01`, `tourist_female01`, `jock01`, `bum03`, `male_ambassador_big`, `female_granny_1`) hashed with the vault hash64.
 * NOT DONE: entity records (not in the shipped db.big), pedestrian conversion, the pedestrian motion-graph runtime, spawner,
   vehicles.
+
+## Hand research correction (2026-10-29)
+
+Read [FINGERS_AND_HAND_POSES.md](FINGERS_AND_HAND_POSES.md) before using the historical hand notes below. Gameplay selectors have now been found inside ABIN clips; modern CAS uses direct finger tracks. The reference packed RAW quaternion decoder is wrong for hand POSES and old hand-library bakes must be regenerated. Modern uncompressed CAS finger tracks are unaffected by that specific defect. Legacy sk83_marquee_viewer part routing is unresolved, so its existing single-pose bakes are not authoritative. There are 34 finger joints, with names/order checked against the existing game-name dictionary. Board attachment remains a separate unresolved transform. The report provides native addresses, formats, measured bind errors, an implementation plan and local evidence paths.
 
 ## 7. Hands and fingers (how they work)
 

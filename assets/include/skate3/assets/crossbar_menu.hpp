@@ -145,6 +145,7 @@ public:
     AptPlayer* player() const { return screen_.get(); }
     bool ready() const; // InitialiseMenu done and not closing: input is accepted
     const CrossbarItem* selected_item() const { return model_.current_item(); }
+    bool selected_item_enabled() const { return model_.item_enabled(model_.current_option_index(),model_.current_menu_index()); }
     // Native crossbar input: menu (left/right) and option (up/down) changes.
     void navigate_menu(int delta);
     void navigate_option(int delta);
