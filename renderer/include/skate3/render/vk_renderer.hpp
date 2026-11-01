@@ -117,7 +117,17 @@ struct VisualMapStats {
 struct Capture {
     std::uint32_t width{}, height{};
     std::vector<std::uint8_t> rgba;
+    // In: read back the presented window image (swapchain size, after the upscale and the
+    // bars) instead of the internal one. Needs transfer-source swapchain support.
+    bool window = false;
 };
+
+// Presentation only: how the internal image is enlarged into a larger window.
+// nearest shows the raw internal pixels (debugging); linear is a bilinear blit, like the
+// console's video-output scaler; bicubic is a Catmull-Rom pass (shaders/present.frag)
+// clamped to the source neighbourhood. Reducing (supersampled fixed mode) is always
+// linear, and equal sizes are a plain copy.
+enum class UpscaleFilter : std::uint8_t { nearest, linear, bicubic };
 
 class VulkanRenderer {
 public:
@@ -128,9 +138,7 @@ public:
         // Scene MSAA sample count (1 = off). Clamped down to what the device supports;
         // the FE blur and UI run single-sampled on the resolved image.
         std::uint32_t msaa_samples = 1;
-        // Presentation only: enlarge the internal image with a linear filter, like
-        // the console's video-output scaler, instead of showing raw internal pixels.
-        bool smooth_upscale = false;
+        UpscaleFilter upscale = UpscaleFilter::bicubic; // presentation only
     };
     VulkanRenderer(NativeWindow, std::uint32_t width, std::uint32_t height, Options);
     ~VulkanRenderer();
@@ -159,6 +167,8 @@ public:
     void resize(std::uint32_t width, std::uint32_t height);
     // Takes effect on the next frame; render targets are rebuilt as needed.
     void set_resolution(const RenderResolution&);
+    void set_upscale(UpscaleFilter); // next frame
+    UpscaleFilter upscale() const;
     // Returns false when nothing was presented (zero-size or out-of-date
     // swapchain). With `capture`, the INTERNAL render image (unscaled, before
     // presentation) is read back as RGBA8.

@@ -156,7 +156,7 @@ AptValue RetailScreen::global(std::string_view name) {
         if (name == object) return AptValue::path("_global." + std::string(name));
     for (const auto& object : natives_)
         if (name == object) return AptValue::path("_global." + object);
-    if (name == "Screen_EdgeOffset") return AptValue::of(0);
+    if (name == "Screen_EdgeOffset") return AptValue::of(apt_screen_edge_offset());
     // main.apt's globals (0xD34..0xD6D): Platform_XBOX360 0, Platform_PS3 1, PlatformCurrent = Platform_XBOX360,
     // Screen_Width 1280, Screen_Height 720, LeaderboardHUD_Height 0, DPO_Height 0, PS3_UseCircleEnter false.
     if (name == "Platform_XBOX360" || name == "PlatformCurrent" || name == "LeaderboardHUD_Height" || name == "DPO_Height") return AptValue::of(0);

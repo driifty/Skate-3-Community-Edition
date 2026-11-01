@@ -5,6 +5,7 @@
 #include <array>
 #include <bit>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <future>
 #include <iostream>
@@ -50,6 +51,9 @@ const std::uint32_t bloom_frag_spv[] =
     ;
 const std::uint32_t blur_frag_spv[] =
 #include "blur.frag.spv.inc"
+    ;
+const std::uint32_t present_frag_spv[] =
+#include "present.frag.spv.inc"
     ;
 const std::uint32_t shadow_caster_vert_spv[] =
 #include "shadow_caster.vert.spv.inc"
@@ -180,6 +184,20 @@ struct VulkanRenderer::Impl {
     std::array<VkDescriptorSet, 2> blur_sets{};
     VkPipelineLayout blur_layout = VK_NULL_HANDLE;
     VkPipeline blur_pipeline = VK_NULL_HANDLE;
+    // Bicubic presentation upscale (Options::upscale): colour_image sampled into the swapchain
+    // image through blur_set_layout / blur_layout. The pipeline follows the swapchain format.
+    std::vector<VkImageView> image_views; // swapchain colour-attachment views, when supported
+    bool swapchain_readable = false;      // transfer-source swapchain: Capture::window
+    VkDescriptorSet present_set = VK_NULL_HANDLE; // from blur_pool
+    VkPipeline present_pipeline = VK_NULL_HANDLE;
+    VkFormat present_format = VK_FORMAT_UNDEFINED;
+    const char* present_path = "copy"; // last presentation: copy, reduce, nearest, linear or bicubic
+    // SKATE3_GPU_TIMING diagnostic: per frame slot, timestamps at the frame start, the
+    // presentation start and the end; averages go to stdout every 120 frames.
+    VkQueryPool timing_pool = VK_NULL_HANDLE;
+    std::array<bool, frames_in_flight> timing_written{};
+    double timing_frame_ms = 0.0, timing_present_ms = 0.0;
+    std::uint32_t timing_frames = 0;
     std::array<VkImage,4> bloom_images{};
     std::array<VkDeviceMemory,4> bloom_memory{};
     std::array<VkImageView,4> bloom_views{};
@@ -248,6 +266,7 @@ struct VulkanRenderer::Impl {
     std::uint32_t map_total_opaque_indices = 0;
     std::uint32_t actor_opaque_first = 0, actor_opaque_indices = 0;
     std::uint32_t actor_blend_first = 0, actor_blend_indices = 0;
+    std::uint32_t actor_opaque_casters = 0, actor_blend_casters = 0; // VisualMapData caster counts (no hat)
     std::uint32_t actor_hair_first = 0, actor_hair_indices = 0;
     std::uint32_t board_opaque_first = 0, board_opaque_indices = 0;
     std::uint32_t board_blend_first = 0, board_blend_indices = 0;
@@ -500,6 +519,8 @@ struct VulkanRenderer::Impl {
     void destroy_swapchain_resources() {
         for (VkSemaphore s : render_finished) vkDestroySemaphore(device, s, nullptr);
         render_finished.clear();
+        for (VkImageView v : image_views) vkDestroyImageView(device, v, nullptr);
+        image_views.clear();
         images.clear();
     }
 
@@ -566,10 +587,11 @@ struct VulkanRenderer::Impl {
             make_image(want, render_format,
                        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
                        VK_IMAGE_ASPECT_COLOR_BIT, blur_images[i], blur_memory[i], blur_views[i]);
-        for (std::size_t i = 0; i < blur_sets.size(); ++i) {
-            const VkDescriptorImageInfo image{blur_sampler, blur_views[i], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        for (std::size_t i = 0; i <= blur_sets.size(); ++i) { // [2]: the presentation upscale reads colour_image
+            const bool present = i == blur_sets.size();
+            const VkDescriptorImageInfo image{blur_sampler, present ? colour_view : blur_views[i], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
             VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-            write.dstSet = blur_sets[i];
+            write.dstSet = present ? present_set : blur_sets[i];
             write.descriptorCount = 1;
             write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
             write.pImageInfo = &image;
@@ -633,10 +655,11 @@ struct VulkanRenderer::Impl {
         info.imageExtent = e;
         info.imageArrayLayers = 1;
         info.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-        // We present by blit, but installed overlays may render into acquired
-        // images. Advertise colour-attachment usage when the surface supports
-        // it; otherwise their render passes violate the image usage contract.
-        info.imageUsage |= caps.supportedUsageFlags & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        // We present by blit or by the bicubic upscale pass (a colour attachment);
+        // installed overlays may also render into acquired images. Transfer source
+        // only serves Capture::window.
+        info.imageUsage |= caps.supportedUsageFlags & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+        swapchain_readable = (info.imageUsage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0;
         info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
         info.preTransform = caps.currentTransform;
         info.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
@@ -651,6 +674,8 @@ struct VulkanRenderer::Impl {
         vkGetSwapchainImagesKHR(device, swapchain, &n, nullptr);
         images.resize(n);
         vkGetSwapchainImagesKHR(device, swapchain, &n, images.data());
+        if (info.imageUsage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)
+            for (VkImage image : images) image_views.push_back(make_view(image, colour_format, VK_IMAGE_ASPECT_COLOR_BIT));
         VkSemaphoreCreateInfo s{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
         for (std::size_t i = 0; i < images.size(); ++i) {
             VkSemaphore done;
@@ -789,6 +814,34 @@ struct VulkanRenderer::Impl {
         create_blur_pipeline();
         create_bloom_pipeline();
         create_shadow_resources();
+        char* timing = nullptr;
+        std::size_t timing_length = 0;
+        if (_dupenv_s(&timing, &timing_length, "SKATE3_GPU_TIMING") == 0 && timing && *timing && *timing != '0') {
+            if (limits.timestampComputeAndGraphics) {
+                VkQueryPoolCreateInfo q{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+                q.queryType = VK_QUERY_TYPE_TIMESTAMP;
+                q.queryCount = frames_in_flight * 3;
+                check(vkCreateQueryPool(device, &q, nullptr, &timing_pool), "vkCreateQueryPool(GPU timing)");
+            } else std::cout << "GPU_TIMING unavailable: no graphics-queue timestamps\n";
+        }
+        std::free(timing);
+    }
+
+    // SKATE3_GPU_TIMING: the frame slot's previous timestamps (its fence has signalled).
+    void read_timing() {
+        if (!timing_pool || !timing_written[frame]) return;
+        std::array<std::uint64_t, 3> t{};
+        if (vkGetQueryPoolResults(device, timing_pool, frame * 3, 3, sizeof t, t.data(), sizeof(std::uint64_t),
+                                  VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) return;
+        const double ms = static_cast<double>(limits.timestampPeriod) * 1e-6;
+        timing_frame_ms += static_cast<double>(t[2] - t[0]) * ms;
+        timing_present_ms += static_cast<double>(t[2] - t[1]) * ms;
+        if (++timing_frames < 120) return;
+        std::cout << "GPU_TIMING frame_ms " << timing_frame_ms / timing_frames << " present_ms " << timing_present_ms / timing_frames
+                  << " present " << present_path << ' ' << render_size.width << 'x' << render_size.height << " -> " << extent.width << 'x'
+                  << extent.height << '\n';
+        timing_frame_ms = timing_present_ms = 0.0;
+        timing_frames = 0;
     }
 
     // ---- Skate 3 dynamic shadows (research/SHADOWS.md) ----
@@ -1267,18 +1320,21 @@ struct VulkanRenderer::Impl {
         set_info.bindingCount = 1;
         set_info.pBindings = &binding;
         check(vkCreateDescriptorSetLayout(device, &set_info, nullptr, &blur_set_layout), "vkCreateDescriptorSetLayout(FE blur)");
-        const VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2};
+        const VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 3};
         VkDescriptorPoolCreateInfo pool_info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-        pool_info.maxSets = 2;
+        pool_info.maxSets = 3;
         pool_info.poolSizeCount = 1;
         pool_info.pPoolSizes = &size;
         check(vkCreateDescriptorPool(device, &pool_info, nullptr, &blur_pool), "vkCreateDescriptorPool(FE blur)");
-        const std::array<VkDescriptorSetLayout, 2> layouts{blur_set_layout, blur_set_layout};
+        const std::array<VkDescriptorSetLayout, 3> layouts{blur_set_layout, blur_set_layout, blur_set_layout};
         VkDescriptorSetAllocateInfo allocate{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
         allocate.descriptorPool = blur_pool;
-        allocate.descriptorSetCount = 2;
+        allocate.descriptorSetCount = 3;
         allocate.pSetLayouts = layouts.data();
-        check(vkAllocateDescriptorSets(device, &allocate, blur_sets.data()), "vkAllocateDescriptorSets(FE blur)");
+        std::array<VkDescriptorSet, 3> sets{};
+        check(vkAllocateDescriptorSets(device, &allocate, sets.data()), "vkAllocateDescriptorSets(FE blur)");
+        blur_sets = {sets[0], sets[1]};
+        present_set = sets[2]; // the presentation upscale shares the layout
         const VkPushConstantRange range{VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(float) * 8};
         VkPipelineLayoutCreateInfo layout_info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
         layout_info.setLayoutCount = 1;
@@ -1286,16 +1342,22 @@ struct VulkanRenderer::Impl {
         layout_info.pushConstantRangeCount = 1;
         layout_info.pPushConstantRanges = &range;
         check(vkCreatePipelineLayout(device, &layout_info, nullptr, &blur_layout), "vkCreatePipelineLayout(FE blur)");
+        blur_pipeline = make_fullscreen_pipeline(blur_frag_spv, render_format, "FE blur");
+    }
 
+    // Full-screen triangle (blur.vert) running `fs` into one `format` attachment with
+    // blur_layout and no blending: the FE blur passes and the presentation upscale.
+    VkPipeline make_fullscreen_pipeline(std::span<const std::uint32_t> fs, VkFormat format, const char* what) {
+        const std::string name = std::string("(") + what + ')';
         auto module = [&](std::span<const std::uint32_t> code) {
             VkShaderModuleCreateInfo m{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
             m.codeSize = code.size_bytes();
             m.pCode = code.data();
             VkShaderModule out;
-            check(vkCreateShaderModule(device, &m, nullptr, &out), "vkCreateShaderModule(FE blur)");
+            check(vkCreateShaderModule(device, &m, nullptr, &out), ("vkCreateShaderModule" + name).c_str());
             return out;
         };
-        const VkShaderModule v = module(blur_vert_spv), f = module(blur_frag_spv);
+        const VkShaderModule v = module(blur_vert_spv), f = module(fs);
         VkPipelineShaderStageCreateInfo stages[2]{};
         for (auto& stage : stages) { stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO; stage.pName = "main"; }
         stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
@@ -1324,7 +1386,6 @@ struct VulkanRenderer::Impl {
         dyn.pDynamicStates = dynamic;
         VkPipelineRenderingCreateInfo rendering{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
         rendering.colorAttachmentCount = 1;
-        const VkFormat format = render_format;
         rendering.pColorAttachmentFormats = &format;
         VkGraphicsPipelineCreateInfo info{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
         info.pNext = &rendering;
@@ -1338,10 +1399,12 @@ struct VulkanRenderer::Impl {
         info.pColorBlendState = &colour;
         info.pDynamicState = &dyn;
         info.layout = blur_layout;
-        const VkResult r = vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, nullptr, &blur_pipeline);
+        VkPipeline pipeline = VK_NULL_HANDLE;
+        const VkResult r = vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline);
         vkDestroyShaderModule(device, v, nullptr);
         vkDestroyShaderModule(device, f, nullptr);
-        check(r, "vkCreateGraphicsPipelines(FE blur)");
+        check(r, ("vkCreateGraphicsPipelines" + name).c_str());
+        return pipeline;
     }
 
     // One retail blur pass: `source` (shader-read) into `target` (colour attachment).
@@ -1499,6 +1562,7 @@ struct VulkanRenderer::Impl {
         destroy(map_materials);
         map_opaque_indices = map_blend_indices = map_total_opaque_indices = 0;
         actor_opaque_first = actor_opaque_indices = actor_blend_first = actor_blend_indices = 0;
+        actor_opaque_casters = actor_blend_casters = 0;
         board_opaque_first = board_opaque_indices = board_blend_first = board_blend_indices = 0;
     }
 
@@ -1743,12 +1807,14 @@ struct VulkanRenderer::Impl {
         map_blend_indices = data.map_blend_count;
         actor_opaque_first = data.actor_opaque_first;
         actor_opaque_indices = data.actor_opaque_count;
+        actor_opaque_casters = data.actor_opaque_caster_count;
         board_opaque_first = data.board_opaque_first;
         model_vertex_first = data.model_vertex_first;
         model_vertex_count = data.model_vertex_count;
         board_opaque_indices = data.board_opaque_count;
         actor_blend_first = data.actor_blend_first;
         actor_blend_indices = data.actor_blend_count;
+        actor_blend_casters = data.actor_blend_caster_count;
         actor_hair_first=data.actor_hair_first;
         actor_hair_indices=data.actor_hair_count;
         board_blend_first = data.board_blend_first;
@@ -2015,7 +2081,9 @@ struct VulkanRenderer::Impl {
 
         ensure_render_targets();
         const VkExtent2D internal{render_size.width, render_size.height};
-        const VkDeviceSize capture_bytes = VkDeviceSize{internal.width} * internal.height * 4;
+        const bool capture_window = capture && capture->window && swapchain_readable;
+        const VkExtent2D captured = capture_window ? extent : internal;
+        const VkDeviceSize capture_bytes = VkDeviceSize{captured.width} * captured.height * 4;
         if (capture && readback.size != capture_bytes) {
             destroy(readback);
             readback = make_buffer(capture_bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
@@ -2085,10 +2153,17 @@ struct VulkanRenderer::Impl {
         VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         check(vkBeginCommandBuffer(cb, &begin), "vkBeginCommandBuffer");
+        read_timing();
+        if (timing_pool) {
+            vkCmdResetQueryPool(cb, timing_pool, frame * 3, 3);
+            vkCmdWriteTimestamp2(cb, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, timing_pool, frame * 3);
+            timing_written[frame] = true;
+        }
 
         // ---- Skate 3 shadow passes (always recorded so the atlases hold valid layouts) ----
-        // HOST: only the dynamic world-space board/actor stream casts; the game's
-        // hat exclusion needs no filter here (no hat material in the current recipe).
+        // HOST: only the dynamic world-space board/actor stream casts. The hat casts none (it sits after the caster
+        // counts of the actor ranges, VisualMapData::actor_*_caster_count): TU3 keeps the Create-A-Skater hat out of its
+        // shadow passes.
         const bool casters = p.shadows.enabled && dynamic_board && map_set;
         FrameParams caster_frame;
         const FrameParams& shadow_frame = casters ? p : caster_frame;
@@ -2099,17 +2174,17 @@ struct VulkanRenderer::Impl {
             if (board_opaque_indices) vkCmdDrawIndexed(c, board_opaque_indices, 1, board_opaque_first, board_base, 0);
             if (board_blend_indices) vkCmdDrawIndexed(c, board_blend_indices, 1, board_blend_first, board_base, 0);
             if (p.board_stream_includes_actor) {
-                if (actor_opaque_indices) vkCmdDrawIndexed(c, actor_opaque_indices, 1, actor_opaque_first, board_base, 0);
-                if (actor_blend_indices) vkCmdDrawIndexed(c, actor_blend_indices, 1, actor_blend_first, board_base, 0);
+                if (actor_opaque_casters) vkCmdDrawIndexed(c, actor_opaque_casters, 1, actor_opaque_first, board_base, 0);
+                if (actor_blend_casters) vkCmdDrawIndexed(c, actor_blend_casters, 1, actor_blend_first, board_base, 0);
                 if (actor_hair_indices) vkCmdDrawIndexed(c, actor_hair_indices, 1, actor_hair_first, board_base, 0);
             }
         });
 
         // ---- Scene: every pass renders at the internal resolution ----
         // Internal targets are shared by frames in flight: order after the previous
-        // frame's present blit / capture copy and depth tests.
+        // frame's present blit or upscale pass / capture copy and depth tests.
         image_barrier(cb, colour_image, VK_IMAGE_ASPECT_COLOR_BIT,
-                      VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, 0, VK_IMAGE_LAYOUT_UNDEFINED,
+                      VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0, VK_IMAGE_LAYOUT_UNDEFINED,
                       VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
                       VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
         if (msaa_image)
@@ -2171,7 +2246,8 @@ struct VulkanRenderer::Impl {
         if ((p.show_map || p.show_skater || p.show_board) && map_set && map_vertices.count) {
             PushConstants map_push = push;
             map_push.mode[0] = static_cast<std::uint32_t>(p.map_view);
-            map_push.extra[0] = internal.width; // reference cube mip bias log2(width / 640)
+            // reference cube mip bias log2(width / 640), from the width of the 16:9 frame at this height (internal.width at 16:9)
+            map_push.extra[0] = (internal.height * 16u + 4u) / 9u;
             map_push.extra[1] = std::bit_cast<std::uint32_t>(p.exposure);
             map_push.extra[2] = std::bit_cast<std::uint32_t>(p.world_exposure);
             map_push.extra[3] = p.glass_response ? 1u : 0u;
@@ -2306,7 +2382,9 @@ struct VulkanRenderer::Impl {
                           VK_IMAGE_LAYOUT_UNDEFINED, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                           VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
             constexpr float tap = 0.0003125f; // blur_h/vBlurPS literal step per radius unit
-            blur_pass(cb, blur_sets[0], blur_views[1], internal, p.screen_blur.radius[0] * tap, 0.f, p.screen_blur.tint);
+            // The literal is a UV step of the 16:9 frame: the horizontal one keeps the 720-line scale off 16:9 (x1 at 16:9).
+            const float blur_u = frame_x_scale({internal.width, internal.height});
+            blur_pass(cb, blur_sets[0], blur_views[1], internal, p.screen_blur.radius[0] * tap * blur_u, 0.f, p.screen_blur.tint);
             image_barrier(cb, blur_images[1], VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                           VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                           VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
@@ -2354,8 +2432,9 @@ struct VulkanRenderer::Impl {
                       VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
                       VK_ACCESS_2_TRANSFER_READ_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
 
-        // Capture is the internal image itself: unscaled, independent of the window.
-        if (capture) {
+        // Capture is the internal image itself (unscaled, independent of the window)
+        // unless Capture::window asks for the presented image below.
+        if (capture && !capture_window) {
             VkBufferImageCopy region{};
             region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
             region.imageExtent = {internal.width, internal.height, 1};
@@ -2363,43 +2442,99 @@ struct VulkanRenderer::Impl {
         }
 
         // ---- Presentation only: fit the internal image into the window ----
-        // Identity copy when sizes match (match_output). Otherwise scaled for
-        // display: nearest when enlarging (shows the true internal pixels) unless
-        // smooth_upscale is set, linear when reducing (supersampled fixed mode).
-        image_barrier(cb, images[index], VK_IMAGE_ASPECT_COLOR_BIT,
-                      VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, 0, VK_IMAGE_LAYOUT_UNDEFINED,
-                      VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                      VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        // Identity copy when sizes match (match_output), linear when reducing
+        // (supersampled fixed mode). Enlarging follows options.upscale: nearest (the
+        // true internal pixels), a linear blit, or the bicubic pass (present.frag).
+        if (timing_pool) vkCmdWriteTimestamp2(cb, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, timing_pool, frame * 3 + 1);
         const Rect fit = fit_preserving_aspect(render_size, {extent.width, extent.height});
-        if (fit.width != extent.width || fit.height != extent.height) {
-            const VkClearColorValue bars{{0.f, 0.f, 0.f, 1.f}};
-            const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-            vkCmdClearColorImage(cb, images[index], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &bars, 1, &range);
-            VkMemoryBarrier2 clear_then_blit{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
-            clear_then_blit.srcStageMask = clear_then_blit.dstStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
-            clear_then_blit.srcAccessMask = clear_then_blit.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-            VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
-            dep.memoryBarrierCount = 1;
-            dep.pMemoryBarriers = &clear_then_blit;
-            vkCmdPipelineBarrier2(cb, &dep);
+        const bool bars = fit.width != extent.width || fit.height != extent.height;
+        const bool enlarge = fit.width > internal.width || fit.height > internal.height;
+        const bool bicubic = enlarge && options.upscale == UpscaleFilter::bicubic && !image_views.empty();
+        present_path = bicubic ? "bicubic" : enlarge ? (options.upscale == UpscaleFilter::nearest ? "nearest" : "linear")
+                     : fit.width < internal.width ? "reduce" : "copy";
+        // The swapchain image's first access, which waits for image_available.
+        const VkPipelineStageFlags2 present_stage = bicubic ? VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT : VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+        VkAccessFlags2 present_access = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        VkImageLayout present_layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        if (bicubic) {
+            if (present_format != colour_format) {
+                if (present_pipeline) { vkDeviceWaitIdle(device); vkDestroyPipeline(device, present_pipeline, nullptr); }
+                present_pipeline = make_fullscreen_pipeline(present_frag_spv, colour_format, "present upscale");
+                present_format = colour_format;
+            }
+            present_access = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+            present_layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            image_barrier(cb, colour_image, VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                          VK_ACCESS_2_TRANSFER_READ_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                          VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            image_barrier(cb, images[index], VK_IMAGE_ASPECT_COLOR_BIT, present_stage, 0, VK_IMAGE_LAYOUT_UNDEFINED,
+                          present_stage, present_access, present_layout);
+            VkRenderingAttachmentInfo target{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+            target.imageView = image_views[index];
+            target.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            target.loadOp = bars ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+            target.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            target.clearValue.color = {{0.f, 0.f, 0.f, 1.f}};
+            VkRenderingInfo upscale{VK_STRUCTURE_TYPE_RENDERING_INFO};
+            upscale.renderArea = {{0, 0}, extent};
+            upscale.layerCount = 1;
+            upscale.colorAttachmentCount = 1;
+            upscale.pColorAttachments = &target;
+            vkCmdBeginRendering(cb, &upscale);
+            const VkViewport window_viewport{static_cast<float>(fit.x), static_cast<float>(fit.y), static_cast<float>(fit.width),
+                                             static_cast<float>(fit.height), 0.f, 1.f};
+            const VkRect2D window_scissor{{fit.x, fit.y}, {fit.width, fit.height}};
+            vkCmdSetViewport(cb, 0, 1, &window_viewport);
+            vkCmdSetScissor(cb, 0, 1, &window_scissor);
+            vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, present_pipeline);
+            vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, blur_layout, 0, 1, &present_set, 0, nullptr);
+            vkCmdDraw(cb, 3, 1, 0, 0);
+            vkCmdEndRendering(cb);
+        } else {
+            image_barrier(cb, images[index], VK_IMAGE_ASPECT_COLOR_BIT, present_stage, 0, VK_IMAGE_LAYOUT_UNDEFINED,
+                          present_stage, present_access, present_layout);
+            if (bars) {
+                const VkClearColorValue black{{0.f, 0.f, 0.f, 1.f}};
+                const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+                vkCmdClearColorImage(cb, images[index], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
+                VkMemoryBarrier2 clear_then_blit{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+                clear_then_blit.srcStageMask = clear_then_blit.dstStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+                clear_then_blit.srcAccessMask = clear_then_blit.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+                VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+                dep.memoryBarrierCount = 1;
+                dep.pMemoryBarriers = &clear_then_blit;
+                vkCmdPipelineBarrier2(cb, &dep);
+            }
+            VkImageBlit blit{};
+            blit.srcSubresource = blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            blit.srcOffsets[1] = {static_cast<std::int32_t>(internal.width), static_cast<std::int32_t>(internal.height), 1};
+            blit.dstOffsets[0] = {fit.x, fit.y, 0};
+            blit.dstOffsets[1] = {fit.x + static_cast<std::int32_t>(fit.width), fit.y + static_cast<std::int32_t>(fit.height), 1};
+            const VkFilter filter = enlarge ? (options.upscale == UpscaleFilter::nearest ? VK_FILTER_NEAREST : VK_FILTER_LINEAR)
+                                            : (fit.width < internal.width ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
+            vkCmdBlitImage(cb, colour_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, images[index],
+                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, filter);
         }
-        VkImageBlit blit{};
-        blit.srcSubresource = blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        blit.srcOffsets[1] = {static_cast<std::int32_t>(internal.width), static_cast<std::int32_t>(internal.height), 1};
-        blit.dstOffsets[0] = {fit.x, fit.y, 0};
-        blit.dstOffsets[1] = {fit.x + static_cast<std::int32_t>(fit.width), fit.y + static_cast<std::int32_t>(fit.height), 1};
-        const VkFilter filter = fit.width >= internal.width && !options.smooth_upscale ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
-        vkCmdBlitImage(cb, colour_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, images[index],
-                       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, filter);
-        image_barrier(cb, images[index], VK_IMAGE_ASPECT_COLOR_BIT,
-                      VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                      VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_NONE, 0,
-                      VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+        if (capture_window) {
+            image_barrier(cb, images[index], VK_IMAGE_ASPECT_COLOR_BIT, present_stage, present_access, present_layout,
+                          VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            VkBufferImageCopy region{};
+            region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            region.imageExtent = {extent.width, extent.height, 1};
+            vkCmdCopyImageToBuffer(cb, images[index], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback.buffer, 1, &region);
+            image_barrier(cb, images[index], VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, 0,
+                          VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_2_NONE, 0, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+        } else {
+            image_barrier(cb, images[index], VK_IMAGE_ASPECT_COLOR_BIT, present_stage, present_access, present_layout,
+                          VK_PIPELINE_STAGE_2_NONE, 0, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+        }
+        if (timing_pool) vkCmdWriteTimestamp2(cb, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, timing_pool, frame * 3 + 2);
         check(vkEndCommandBuffer(cb), "vkEndCommandBuffer");
 
         VkSemaphoreSubmitInfo wait{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
         wait.semaphore = image_available[frame];
-        wait.stageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT; // first swapchain access is the clear/blit
+        wait.stageMask = present_stage; // first swapchain access is the clear/blit or the upscale pass
         VkSemaphoreSubmitInfo signal{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
         signal.semaphore = render_finished[index];
         signal.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
@@ -2430,12 +2565,17 @@ struct VulkanRenderer::Impl {
             check(vkWaitForFences(device, 1, &in_flight[submitted_frame], VK_TRUE, UINT64_MAX), "vkWaitForFences(capture)");
             void* mapped = nullptr;
             check(vkMapMemory(device, readback.memory, 0, capture_bytes, 0, &mapped), "vkMapMemory(readback)");
-            capture->width = internal.width;
-            capture->height = internal.height;
+            capture->width = captured.width;
+            capture->height = captured.height;
             capture->rgba.resize(static_cast<std::size_t>(capture_bytes));
             std::memcpy(capture->rgba.data(), mapped, capture->rgba.size());
             vkUnmapMemory(device, readback.memory);
-            for (std::size_t i = 3; i < capture->rgba.size(); i += 4) capture->rgba[i] = 255; // render_format is RGBA
+            // render_format is RGBA; the swapchain may be BGRA.
+            const bool bgra = capture_window && (colour_format == VK_FORMAT_B8G8R8A8_UNORM || colour_format == VK_FORMAT_B8G8R8A8_SRGB);
+            for (std::size_t i = 0; i < capture->rgba.size(); i += 4) {
+                if (bgra) std::swap(capture->rgba[i], capture->rgba[i + 2]);
+                capture->rgba[i + 3] = 255;
+            }
         }
         return presented == VK_SUCCESS || presented == VK_SUBOPTIMAL_KHR;
     }
@@ -2465,6 +2605,8 @@ struct VulkanRenderer::Impl {
             if(bloom_pool)vkDestroyDescriptorPool(device,bloom_pool,nullptr);
             if(bloom_set_layout)vkDestroyDescriptorSetLayout(device,bloom_set_layout,nullptr);
             if (blur_pipeline) vkDestroyPipeline(device, blur_pipeline, nullptr);
+            if (present_pipeline) vkDestroyPipeline(device, present_pipeline, nullptr);
+            if (timing_pool) vkDestroyQueryPool(device, timing_pool, nullptr);
             if (blur_layout) vkDestroyPipelineLayout(device, blur_layout, nullptr);
             if (blur_pool) vkDestroyDescriptorPool(device, blur_pool, nullptr);
             if (blur_set_layout) vkDestroyDescriptorSetLayout(device, blur_set_layout, nullptr);
@@ -2529,6 +2671,8 @@ const std::string& VulkanRenderer::device_name() const { return impl_->device_na
 std::uint32_t VulkanRenderer::width() const { return impl_->extent.width; }
 std::uint32_t VulkanRenderer::height() const { return impl_->extent.height; }
 void VulkanRenderer::set_resolution(const RenderResolution& r) { impl_->options.resolution = r; }
+void VulkanRenderer::set_upscale(UpscaleFilter f) { impl_->options.upscale = f; }
+UpscaleFilter VulkanRenderer::upscale() const { return impl_->options.upscale; }
 const RenderResolution& VulkanRenderer::resolution() const { return impl_->options.resolution; }
 Extent VulkanRenderer::render_extent() const {
     if (impl_->render_size.width) return impl_->render_size;

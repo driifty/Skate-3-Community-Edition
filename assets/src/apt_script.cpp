@@ -355,6 +355,10 @@ void AptScript::install_builtins() {
         if (auto s = p.find("size"); s != p.end() && !s->second.is_undefined()) size = static_cast<float>(s->second.to_number());
         if (auto k = p.find("color"); k != p.end() && !k->second.is_undefined()) colour = static_cast<std::uint32_t>(k->second.to_number());
         c->set_text_format(family, size, colour);
+        if (auto al = p.find("align"); al != p.end() && !al->second.is_undefined()) {
+            const auto v = al->second.to_string();
+            c->set_text_alignment(v == "right" ? 1u : v == "center" ? 2u : v == "justify" ? 3u : 0u);
+        }
         return AptValue{};
     };
     define(clip_proto_, "setTextFormat", text_format);
@@ -483,6 +487,7 @@ AptValue AptScript::clip_property(AptInstance& i, const std::string& name, bool&
             if (name == "textWidth") return AptValue::of(static_cast<double>(i.text_width()));
             if (name == "textHeight") return AptValue::of(static_cast<double>(i.text_height()));
             if (name == "autoSize") return AptValue::of(std::string(i.auto_size()));
+            if (name == "wordWrap") return AptValue::of(i.word_wrap());
             if (name == "maxscroll") return AptValue::of(static_cast<double>(i.text_max_scroll()));
             if (name == "scroll") return AptValue::of(static_cast<double>(i.text_scroll()));
         }
@@ -525,6 +530,7 @@ bool AptScript::set_clip_property(AptInstance& i, const std::string& name, const
         }
         if (name == "textColor") { i.set_text_colour(static_cast<std::uint32_t>(value.to_number())); return true; }
         if (name == "scroll") { const auto n=value.to_number();if(std::isfinite(n))i.set_text_scroll(static_cast<unsigned>(std::clamp(n,1.0,static_cast<double>(i.text_max_scroll()))));return true; }
+        if (name == "wordWrap") { i.set_word_wrap(value.to_boolean()); return true; }
         if (name == "autoSize") {
             i.set_auto_size(value.kind==AptValue::Kind::boolean?(value.boolean?"left":"none"):value.to_string());
             return true;

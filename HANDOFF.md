@@ -1,9 +1,150 @@
 # Shared Codex / Claude handoff
 
 Format version: 1
-Updated: 2026-10-31
-Updated by: Claude (2026-10-28 off-board physics; Codex loading / HUD and career/map checkpoints preserved below)
-Checkpoint: latest main + Free Play merge tested; retail new-career setup implementation active, welcome controller verified; full startup/profile saving incomplete
+Updated: 2026-11-01
+Updated by: Claude (save files; earlier Claude / Codex checkpoints preserved below)
+Checkpoint: every Skate 3 save file reverse engineered and documented; the port reads and writes the real SKATER.P (skater, settings, team, unlocks), every other component typed with a documented hook; nothing committed
+
+## Widescreen / any-aspect fix (Claude, 2026-11-01; uncommitted, commit only when the user asks)
+
+User: "adds like a widescreen fix ... when its not a 16/9 res it doesnt squish UI items". Before: parity rendered 1280x720
+pillarboxed; native mode filled the window but every APT movie was stretched to the image (the squish).
+- TU3 evidence (RECOVERED, partial-symbol DB copy; raw dumps in ignored research/private/tu3/symbols/widescreen/):
+  - Camera FOV `sqrt(deg^2/(aspect+1))` is in Iris::CameraMan 82DFEE80; aspect (+0x378) is a hard 16/9 written only by
+    CameraMan::Reset 82DFDFA0. Projection SetPerspectiveMatrixRadians 82802B98: vertical FOV, x scale fixed 16/9. The step
+    from CameraMan +0x34C into CameraFrame +0xC0 was not traced.
+  - XBox2GraphicsMan::Init 8280A200: fIsWideScreen selects 1280x720, else 960x720 (TU3's only other mode). In 4:3:
+    - the Apt camera (AptRenderingIntegration 825D3D00) shows stage x 160..1120 at the same scale;
+    - main.apt gets SetScreenEdgeOffset("136") (825D95E0), which 48 movies add to / subtract from their edge clips;
+    - the post pass crops the scene to the centre (u*0.75+0.125, 827F0EF0);
+    - 16:9 video is letterboxed to 960x540 (8263C498).
+  - No safe-area code, Stage.align or scaleMode. main.apt k_SafeFrameLeft 96 / Top 54 (7.5%).
+- Now (default `--aspect fill`):
+  - Render size (render_resolution.hpp `RenderResolution::Aspect`): 720 lines at the window's aspect, even width
+    (2560x1080 -> 1706x720, 3440x1440 -> 1720x720, 1920x1200 -> 1152x720, 1024x768 -> 960x720); within 2 px of 16:9 stays
+    exactly 1280x720. Presentation fills the window (bars under one source pixel are not drawn). `--aspect pillarbox` =
+    old behaviour.
+  - 3D: no projection change. Vertical FOV + the image's aspect is Hor+, and narrower than 16:9 crops the sides, as TU3 4:3.
+  - UI (apt_renderer `set_apt_screen`, set by DebugViewer each frame and by main.cpp before the first menu host is built):
+    each stage keeps the 720-line scale, centred (`render::frame_x_scale`). Untextured full-stage shapes (dimmers) are widened.
+    The emitter now draws the root's matrix once a script moves it (HUD movies shift mScreen = their root).
+  - Screen_EdgeOffset (was a hard 0 in every host): `apt_hud_edge_offset` = TU3's rule extended,
+    (1280 - V)/2 - (96 - 0.075 V) for V = 720*aspect.
+    - 0 at 16:9 and 136 at 4:3 (both RECOVERED); -181 on 21:9 (INFERRED).
+    - Gameplay HUD hosts use it (trick display, phone list, mission overlay), so those items reach the screen edges.
+    - Menus use `apt_screen_edge_offset` = max(0, that): TU3's value below 16:9 and a centred 16:9 layout on wider screens.
+      Reason: createskater moves mRotateSkater by -2*offset (its parent is not moved), so a negative offset puts it off-screen.
+  - FE blur horizontal UV step and the world cube mip-bias width keep the 720-line scale (unchanged at 16:9).
+  - The startup preview's 16:9 FMV is fitted (`render::reference_frame`).
+- VERIFIED (build-widescreen Release, skate3_deck_viewer + skate3_rendering_tests):
+  - 1047 rendering checks pass (render size, frame scale, fit snap, edge offsets 0 / 136 / -181).
+  - 16:9 against the pre-change exe (build-widescreen/baseline, built from the same tree just before) is byte-identical:
+    pause menu at 1280x720 and 1920x1080 windows, team screen, Edit Skater, and 182/190 frames of a --record kickflip run.
+    The other 8 are loading-screen animation, which also differs between two runs of the baseline.
+  - 37 scripts (--hidden, University.s3collision), baseline vs new: identical apart from presented= counts and CAMERA_CHECK,
+    which also drift between two baseline runs.
+  - Hidden screenshots at 2560x1080, 3440x1440, 1920x1200 and 1024x768 (HUD trick display, pause, Edit Skater; team at 21:9)
+    were inspected. The 21:9 HUD sits at the left edge; Edit Skater at 4:3 matches TU3's own script (panel in by 136, rotate
+    hint in by 272).
+- OPEN:
+  - Resizing mid-session re-lays-out the stage scale at once, but movies keep the edge offset they were built with until the
+    next load.
+  - No borderless-fullscreen toggle exists (a maximised window works).
+  - The 32:9 HUD margin (7.5% of the width) is an extrapolation.
+  - Textured full-stage backdrops stay 16:9 on wider screens.
+- PACKAGED (user: "Package it", 2026-11-01 19:53):
+  - build-dist/Skate3Native-playtest/_internal/skate3_deck_viewer.exe = the build-widescreen 19:45 exe (whole working tree
+    as of ~19:43, same CMake options as build-upscale). It includes the upscale and CAS work that was in the tree then.
+  - tools/deck_viewer/main.cpp changed again at 19:46 (another session); that edit is NOT in this exe.
+  - _internal/README.txt has a screen-shape paragraph (`run.bat --aspect pillarbox`).
+  - Zip rebuilt with tools/make_playtest_zip.py: 4478 files, 1015 MB.
+  - The previous 18:27 exe and 18:41 zip are in this session's scratchpad (playtest-backup/).
+  - Smoke test: zip extracted to C:\s3pt (outside M:), game_data\installations junctioned to the recomp data,
+    run.bat --hidden at 2560x1080 with the pause menu open. Game data found, the 21:9 pause menu laid out right, clean
+    shutdown, 0 validation messages. The junction was then removed and the folder moved to the scratchpad.
+
+## Smooth 720p upscale (Claude, 2026-11-01; uncommitted, commit only when the user asks)
+
+User: the 720p render looks pixely in a bigger or fullscreen window; smooth it. Cause: presentation blitted the 1280x720
+internal image into the window with NEAREST whenever the window was larger, which gave uneven 1.25x / 1.5x pixel doubling at the
+default 1600x900 window and on the user's 2560x1440 monitor. `Options::smooth_upscale` existed but nothing set it. MSAA was not the issue.
+- Now (presentation only, renders still 1280x720, captures unchanged): `VulkanRenderer::Options::upscale` /
+  `set_upscale` (`UpscaleFilter` nearest | linear | bicubic, default bicubic). The bicubic path is a Catmull-Rom pass
+  `renderer/shaders/present.frag`: nine bilinear taps, clamped to the 2x2 source neighbourhood (no halos), drawn into the
+  swapchain image (colour-attachment views, the black bars are a load-op clear). It shares `blur_set_layout` / `blur_layout` (a third
+  set from blur_pool); `make_fullscreen_pipeline` is now shared with the FE blur. The pipeline follows the swapchain format and
+  falls back to a linear blit when the surface has no colour-attachment usage. Shrinking (fixed mode) stays linear and equal sizes stay a copy.
+- Deck viewer: `--upscale nearest|linear|bicubic` (nearest = the old look and the true internal pixels), `--window-size W,H`,
+  `--screenshot-window` (saves the presented window image via `Capture::window`, a transfer-source swapchain and BGRA swizzle);
+  `SKATE3_GPU_TIMING=1` prints GPU frame / present ms every 120 frames. Documented in tools/deck_viewer/README.md (Controls).
+  startup_preview.cpp dropped its `smooth_upscale=true` (the default now applies).
+- VERIFIED in a separate build dir `build-upscale` (Release, deck viewer + startup viewer clean; the other sessions' build dirs untouched,
+  so their exes still have the old blit until they rebuild): hidden University runs at 2560x1440, 1920x1080, 1600x900, letterboxed
+  1920x1200 (bars correct) and 1280x720 (copy path). I checked the crops myself: bicubic is crisper than linear with no stair-steps.
+  GPU present cost at 2560x1440 is 0.073 ms (bicubic) vs 0.020 ms (blit), and 0.055 vs 0.013 ms at 1080p, on a 2.0-2.5 ms frame
+  (RTX 4070 Ti SUPER). --validation shows 0 messages. Sync validation shows the same single PRESENT_AFTER_WRITE "vkCmdEndRenderPass"
+  hazard in both nearest and bicubic. The renderer has no render passes, so it is probably an installed overlay layer. It is pre-existing and not investigated.
+  Images: side-session-notes folder `upscale/`.
+- PACKAGED (user: "Package it", 2026-11-01 18:41): build-dist/Skate3Native-playtest/_internal/skate3_deck_viewer.exe = the
+  build-upscale 18:27 exe (whole working tree as of ~18:20, same CMake options as build-cas); zip rebuilt with
+  tools/make_playtest_zip.py (4478 files, 1015 MB). Previous 18:06 exe + 18:07 zip are backed up in this session's scratchpad
+  (playtest-backup/). Smoke test: zip extracted to C:\s3pt (short path, outside M:), game_data\installations junctioned to the
+  recomp data, launch.bat --hidden at 2560x1440: game data found, bicubic upscale shown, clean shutdown, 0 validation messages.
+  The junction link was then removed and the test folder moved to the scratchpad.
+
+## Save files (Claude, 2026-11-01; uncommitted, commit only when the user asks)
+
+User goal (/goal): reverse engineer exactly how all the save files work; make skaters and everything save; for systems the port
+lacks, document the format and add empty functions that take the parsed data, documented for the next person.
+- Overview + code map + how to continue: `research/SAVE_FORMAT.md`. Specs: `SAVE_PROFILE_AND_CONTAINER.md`,
+  `SAVE_SKATER_TEAM_GRAPHICS.md`, `SAVE_CAREER.md`, `SAVE_PHOTOS_REPLAYS_PARKS.md` (RMCDEL answered there), `SAVE_RECIPE_REGEN.md`.
+- Code (assets/): `memcard_save` (container, both CRCs: wrapper words without the zero remap, payload word 0 with it),
+  `stfs_package`, `profile_save` (skeleton in registry order; `ensure_component` inserts in loader order; the game's loader is
+  lock step), `save_components` (21-leaf table + typed codecs for every profile / stats / world / challenge / career leaf, Lua
+  SharedVars reader), `save_cac` (5 skater records, lossless) + `cac::record_from_save` / `record_to_save` in create_skater,
+  `content_save` (parks / replays / photos read only), `save_hooks` (one documented `on_*` per component, `collect_settings`,
+  `read_team` / `collect_team`).
+- Wired: Edit Skater reads CAC slot 0 of SKATER.P and Finish writes it (`CasSession::profile`, `save_record`; record.txt stays a
+  mirror); at launch `main.cpp launch_player_skater` plays the saved skater (reuses private/cas/custom.s3skater when
+  private/cas/profile.txt matches the record, else builds it; `--character` / `--default-skater` opt out, `--hidden` runs keep
+  the default skater unless `--saved-skater`); settings applied from
+  the save and written when the pause menu closes after a change (difficulty = the physics mode in use); team name / logo / player
+  name through TeamData / ProfileData (`TeamManagementScreen::profile`); `apply_content_saves` lists parks / replays / photos.
+  NOTE for the new-career/profile setup task below: the profile name, team name and logo now live in SKATER.P
+  (`save_hooks::read_team` / `collect_team`, `SaveSettings::difficulty` / `camera_height`); write them there.
+- VERIFIED: ctest memcard_save_tests over the user's 345 sample profiles + content folders (byte-exact container and every codec,
+  1705 skaters mapped and back unchanged, CasSession Finish round trips, 16 parks / 6 replays / 3 photos); hidden run with a copy
+  of the user's avcid Xbox save: every SAVE_HOOK fires, the skater from the save is built and rendered in gameplay
+  (scratchpad xbox_skater.png), the save is not rewritten when nothing changed. Side effect: that run wrote avcid's build to
+  the dev tree's private/cas/custom.s3skater / custom.native.s3matx / custom.materials.s3matx (the earlier contents are gone;
+  the dev tree has no record.txt, so gameplay still uses the default skater and the next Edit Skater Finish overwrites them);
+  private/cas/profile.txt (the default-skater seed) was restored from a backup.
+- Recipe: Finish rebuilds the CAC recipe (what the game renders) from the parts (`save_cac_recipe.hpp`, ported from the
+  SAVE_RECIPE_REGEN.md prototype; 732/732 PS3 sample recipes byte-identical in C++); `CasSession::recipe_db` comes from the live
+  skater's cas_db (main.cpp). DLC parts (not in the base createacharacter.big) keep the old recipe.
+- Save icon (user request): every profile write shows the game's orange lightning-bolt save icon for >= 2 s (`save_indicator.hpp`,
+  the autosave control's save tag; PauseMenuHost::update_save_indicator / render_save_indicator, carried across reloads in
+  adopt_loading). Matched to the user's RexGlue capture: centred (autosave root timeline label "central"; SetSavingVisible alone
+  plays "corner") and the blue loading wheel hidden while it is up. Playtest zip rebuilt with it (18:07).
+- In-app check (hidden, copy of avcid): Team screen -> Edit Skater -> Back Alley Pete's -> Skin -> right, A, B, B, Yes
+  (`--menu-input "150:select|100:select,140:down,160:select,200:right,400:select,450:back,490:back,550:select|"`): SKATER.P written
+  with the recipe rebuilt, only slot 0 of the CAC leaf changed (recipe, colour ids, Customizations), the other 20 leaves identical,
+  the Python prototype regenerates the written recipes identically, SAVE_ICON shown on the exit. (Colour screens take A, not B.)
+- Career: the port's missions::CareerProgression (available / completed / pending / fired) now loads from and saves to SKATER.P
+  (viewer/examples/career_save.hpp; main.cpp loads it at profile open and writes on change). Verified: avcid's career loads
+  (229 completed, 46 available) and is not rewritten; a fresh profile gets the starting career and reloads it; ctest
+  career_save_tests (completion -> tier 0, DLC ids kept).
+- STARTUP (for whoever builds the first-run flow, NEW_CAREER_PROFILE_SETUP.md / welcome_setup.hpp): use
+  `save_hooks::read_startup_profile` / `write_startup_profile` (assets/save_hooks.hpp) for new-profile flag, difficulty, camera
+  height, player name, team name and logo, then `PauseMenuHost::profile_save().write()`. Difficulty: main.cpp writes the running
+  physics mode on every settings change, so switch the physics mode too.
+- PLAYTEST rebuilt 2026-11-01 (build-dist/Skate3Native-playtest.zip, 1015 MB): new exe; _internal/private/mission-data now
+  ships missions.csv + progression.json (career names); launch.bat passes --profile-dir "%ROOT%\game_data\profile" (the save
+  survives replacing the build); HOW_TO_ADD_GAME_DATA.txt explains the save; make_playtest_zip.py also leaves out
+  private/cas/team.txt and _internal/private/profile. Smoke-tested from the package folder: avcid's skater + career load, a
+  fresh profile folder is created with the save icon. Previous playtest exe kept in the session scratchpad.
+- OPEN: stats / rewards / Lua flags / team photos / world objects / content saves are read and kept, hooks empty by design (no port
+  system).
 
 ## Active task: retail new-career/profile setup (2026-10-31)
 
@@ -16,6 +157,147 @@ User stopped NPC goal and requested latest main, then restored Free Play while k
 IMPORTANT format collision resolved: keep main S3SKTR06 retail character skin and S3SKTR07 rigid native-frame board; local weighted pro boards now S3SKTR09, local native-frame rigid boards S3SKTR10. Private local board payloads retagged only, original bytes backed up as .before-freeplay-merge. Exporters updated. Main's newer skin/hand and nearest-ancestor pose changes must remain. Fresh dependencies and game Release builds PASS (freeplay-main-merge-build-retry.log / freeplay-main-merge-game-build.log). First build failed from stray scene_actor include; removed without restoring NPC code. Focused CTest6/6 PASS (rendering_scene, asset_loading, mission_map_catalog, freeskate_options_authored_ui, cas_animation_playback, cas_animation_owned_edit_idle). Hidden90-frame player and Terry picker renders PASS, zero validation messages; original pro personal board selected, skin colour correct in inspected screenshot, shoe/board minima above floor. Latest main physics/retail hands/helpers and map teleport reset preserved; standalone native profile components restored, full career save remains incomplete. No full parity claim. User subsequently cleared NPC goal.
 
 ## Edit Skater (Create-A-Skater) 1:1 checkpoint (Claude, 2026-10-31; uncommitted working-tree changes, commit only when the user asks)
+
+2026-11-01, round 2: the skater is assembled in C++ and swapped in place. Nothing is committed.
+The user reported, with video 10-45-49:
+- the UI flash was still there;
+- hovering a part did not preview it;
+- selecting a part reloaded and froze the whole skater.
+They asked for real TU3 behaviour and for reading Skate 3's model data directly, with no glTF.
+
+- ROOT CAUSES: every change ran the old Python worker (glTF, then glb_to_skater, about 2 s) and then reloaded the set with a
+  new menu host. That reload was the freeze and it made the previews late and out of order. `open_cas` toggled the crossbar on
+  and then `open_screen` made it play its leave over the createskater intro: the "test menu" flash (frames 2074..2084 of the
+  video).
+- NOW:
+  - `assets/cas_parts.hpp` reads the cas_db XML, part RX2s and texture RX2s straight from `data/content/createacharacter.big`:
+    - `cas_db.cpp` is the lead's;
+    - `cas_part_geometry.cpp` was written by an agent and checked against old-pipeline references: max position error
+      1.2e-7, composing a skater takes about 0.2 ms;
+    - `cas_part_material.cpp` is the materials agent's.
+  - `tools/deck_viewer/cas_live_skater.hpp` caches parts, textures and banks and assembles on a worker thread.
+  - `DebugViewer::replace_character` / `set_character_positions` swap the skater in place, or move the morphs live.
+  - `PauseFrontEnd::open_screen_alone` opens Edit Skater with no crossbar.
+  - TU3 rules (side-session notes cas-part-swap.md):
+    - a commit locks input until the swap shows (`CasSession::swap_revision` / `shown_revision`; HOST 10 s safety release);
+    - a preview fire is dropped while a swap is pending;
+    - Finish pops back to the pause menu's Edit Skaters (`MapTravelRequest::open_screen`).
+  - The Python build remains the fallback.
+- VERIFIED (hidden runs, build-cas):
+  - hover previews are built in C++ (cold 40..50 ms, warm about 16 ms) and swapped in place; two quick moves give one preview
+    (TU3 timer);
+  - A on a part commits it and goes to Edit Clothing;
+  - a held Body Shape stick visibly fattens the body live;
+  - Gender A -> Yes reloads the set with a female skater built in C++ (hand on board, menus resumed);
+  - Finish writes custom.s3skater from the C++ assembly (same size as the Python one) and lands on the pause menu's Edit
+    Skaters screen.
+  - The materials agent's banks and textures are bit-exact with the old pipeline (6 profiles plus the default skater); the
+    geometry agent's output is within 1.2e-7 (13 skaters).
+  - At runtime it reads only raw game data: createacharacter.big, db.big, shaders_final.big. Plus
+    private/character-native-programs.json as a list of translated programs (copied into the playtest _internal/private).
+  - Colour steps reassemble in place in about 8 ms each.
+  - The saved .native.s3matx also banks the board slots (the board draws with them in gameplay); .materials.s3matx is written
+    empty (kinds 1..3 only feed the approximate path).
+  - ctest 132 / 134 (cas_geometry_tests and cas_material_tests pass; the same 2 anim failures).
+  - The playtest _internal has the new exe and private/character-native-programs.json. It finds createacharacter.big in the
+    parent "skate 3 data/game/data". A smoke run (Team Management -> Edit Skater -> hover -> Finish -> gameplay) was clean,
+    and the playtest's own record / custom files were restored afterwards.
+- NOT VERIFIED: stamps in the live set; the team-management portrait after Finish was blank at frame 400.
+- Round 3 (user video 11-53-55 + an RPCS3 neck shot):
+  - Thumbnails were blank on every visit after the first. image_renderer Init renames `this.mRenderComponent` to its image
+    index each time; the port lost the clip after the first rename. AptInstance::child now falls back to the clip's placement
+    name (`placed_name_`, I from retail behaviour). The reloads used to hide this.
+  - Hard, jagged neck shadow. The CAS cameras' shadow collections are now used (cas-set-rendering.md, R): load_retail_shadow_data
+    reads the csm_cas_* / csm_freeskate collections for location "cas":
+    - a fixed depth range shifted -200 for the packed set;
+    - per-shot cascade size and centre mask;
+    - g_CSMSelfBiasNIS as the self bias (HOST: the port runs *_defaultPS, retail *_nisPS).
+    main.cpp sets the active cac_camera's collection (Hash_241CC15BA939C1BA) through DebugViewer::set_shadow_collection.
+  - Checked: the body camera's neck is evenly lit; the head camera keeps a soft jaw shade plus a soft nose shadow (no retail
+    close-up to compare against).
+  - PACKAGE (user: "Works, make package"; they chose to bundle createacharacter.big): build-dist/Skate3Native-playtest.zip, 1014 MB,
+    built by tools/make_playtest_zip.py. It ships:
+    - _internal/private/game-data/{big/shaders_final.big, content/createacharacter.big} beside the db.big / miscboot.big copies;
+    - the default skater's profile (profile.before-cas.txt as private/cas/profile.txt).
+    It leaves out this machine's skater (record / profile / custom.* / preview), the .before-cas backups and the vulkan-*.cache
+    files. main.cpp finds createacharacter.big beside --game-data, in ../game_data[/content], or up the tree. Windows'
+    260-character path limit: the files read sit up to about 170 characters below the folder, so launch.bat warns when the
+    folder path is over 60 characters and HOW_TO_ADD_GAME_DATA.txt says to use a short folder (from a 161-character folder the
+    thumbnails and the anim graphs failed to load). Verified from a short folder outside M:, with game_data junctioned to the
+    recomp data: default skater built from the bundled big, correct pose, every thumbnail, wall shadow.
+    private/parks (401 MB zipped) is in the package from earlier work.
+  - Follow-up (the user saw no shadows at all): the centre mask is per world axis and the set is turned 90 degrees, so CAS x / z
+    are swapped in retail_shadows.cpp. Unswapped, cascade 0 sat 11 m behind the camera. Wall and floor shadows are back,
+    matching the user's rexglue shot.
+  - ctest 132 / 134; the playtest exe was refreshed and a smoke run was clean.
+- NEXT: on the user's OK, build a new game data set / package for their friends (the user's request). It must tell them to
+  supply createacharacter.big (raw game data/content); the exe finds it next to --game-data's parent or in a parent folder's
+  "skate 3 data/game/data".
+
+2026-11-01 playtest bug pass. The user compared retail and port side by side with the same inputs. Fixes are in the working
+tree and not committed. Evidence: research/CREATE_A_SKATER.md "Input timing, navigation, the exit popup" and side-session
+notes cas-input-timing.md.
+1. Edit Style row arrows were missing. APT resolves instance names without case: the movie places `mArrowRight` and its script
+   drives `mArrowright`. Fix: AptInstance::child falls back to a case-insensitive match (assets/src/apt_renderer.cpp).
+2. Set backdrop decals and the dark ledge. The stale private/cas/CreateSkater.skate had decal_uv == uv. It was repacked
+   (backup CreateSkater.before-decals.skate, CreateSkater.source.json).
+3. Hard band across the face from the hat. Retail_Hat triangles now go after the actor's shadow casters and cast none
+   (visual_map actor_*_caster_count, vk_renderer record_shadow_passes). Not ported: TU3's per-camera csm_cas_* shadow settings.
+4. A "test menu" flashed on clicks. Drifty's host reuse had left Team Management open under CAS. Fix: main.cpp never reuses the
+   host for a CAS scene swap or entry. cas_banks_current() falls back to the stock model when custom.native.s3matx has stale
+   banks (word16 == 0); this replaces the "lacks scene bindings" crash.
+5. Exit popup:
+   - It is not cancellable: "A Select" only, and B does nothing (ConfirmPopup::cancelable).
+   - The body text wraps onto two lines at 500 px, as retail does. APT changes behind this:
+     - script `wordWrap` is an instance flag (AptInstance::word_wrap); apt_script ignored it before;
+     - TextFormat `align` is honoured;
+     - a wrapped autoSize field keeps its width (textWidth = widest line);
+     - maxscroll counts lines against the created height, so sk8popup's `maxscroll * 24` spaces two lines.
+     Only sk8popup and credits use TextFormat align; the credits roll renders pixel-identical before and after.
+   - The intro (the dim ramp) runs to IntroComplete within the first update, so the popup appears whole, fully dimmed, on the
+     frame retail does. Retail darkens to about 7 against our 14; the dim level was not traced.
+6. Left-stick navigation everywhere: PauseMenuHost::fe_directions applies TU3's pad-record repeat (press, +24, then every 12
+   polls, 3-poll lockout) to the D-pad and the dead-zoned left stick, polled at 60 Hz. D-pad holds now repeat too.
+7. Analog speed was too fast. CAS OnUpdate runs once per 60 Hz tick (main.cpp cas_tick accumulator), the turn uses cac_body
+   0.1 rad per tick, and the sticks use TU3's radial dead zone (PauseMenuHost::fe_stick). The `--menu-input lstick=x/y` hook
+   now also drives FE navigation and the CAS sticks. The part preview fires on tick 32.
+Verified in hidden runs:
+- a 1 s stick-down hold moves 4 rows (press, +24, +12, +12);
+- a 50-tick hold moves Body Shape Size from 0.5 to 1.0;
+- popup layout and B behaviour as above.
+Build: build-cas, 130 / 132 ctest; the same 2 anim failures (item 6 of the START HERE list below). The local playtest
+(_internal) has the new exe (10:38) and the repacked CreateSkater.skate; a smoke run via MyCareerTeam into the exit popup is
+clean. The user's own private/cas record and custom skater files were left as they were. Not verified by script: LT / RT turn
+speed (no trigger test hook).
+
+START HERE (saved 2026-10-31 night; user: "finish up where your at and safe it so we can start up tommorow"; the
+"implement all of edit skater 1-1" goal was cleared by the user):
+- STATE: all code is on origin playtest/edit-skater-2026-10-31 (aff10aa, a snapshot of this whole working tree incl. the
+  other sessions' work; parents 0128f17 + Drifty's 0b5e024). Local main is still 0128f17 with everything uncommitted; the
+  only change since the push is this HANDOFF. Build: build-cas Release (cmake / ctest from VS BuildTools, MSBuild from
+  PowerShell); 130 / 132 ctest, the 2 failures from other sessions' commits (below). Local playtest
+  build-dist/Skate3Native-playtest runs the latest exe (swapped 21:51).
+- USER TESTED in the playtest: hand on board OK; reported Hunched pulling the hand off (fixed: posture = loop swap) and the
+  camera easing between tabs (fixed: cut). Await their next report on the new exe.
+- NEXT, in order:
+  1. CAS gesture preview: TU3 full-body replacement or masked over CAS_STAND? The gesture clips park SKATEBOARD_ROOT 1 m under
+     the floor, so the port hides the held deck during a preview. Trace the CASAnimationManager update (LoadBaseAnims
+     0x82532E58; gesture load path PlayGestureAnimation 0x82604AD0 -> sub_8253AD38 -> ProcessRequestedGesture 0x82532F60 ->
+     0x82533278 (name) -> LoadGesture 0x82533380) for how the clip is combined (mask / part set / weights, blend times) and how
+     the CAS board is attached. A Sonnet trace was started and stopped unfinished (no notes written).
+  2. Live "Default" style: after Create-A-Skater exits TU3 runs ApplyPlayerAttributes -> sub_825947C0 -> sub_82B987A0 on the
+     existing Actor, which passes the literal "Default" for style 0; the port reloads the map and spawns (Initialize path: no
+     style call). Check what "Default" selects in the stock data vs the constructor default; add a name setter if it differs.
+  3. Runtime part assembly in C++ (TU3 swaps parts in place): today each change rebuilds through tools/cas/cas_build.py and
+     the old recomp project's package-venv, so rebuilds only work on this machine (public-build blocker). Its own task.
+  4. Pedestrian scatter for the D-pad Down gesture (side-session notes cas-gameplay-gestures.md section 5: published down
+     flag -> 180 s Living World timer -> ShouldScatter -> Scatter AI state): Living World session's code.
+  5. New-record stance: TU3 resets to 0 (goofy) and nothing else writes it; the port's CAS now shows Goofy for a new skater.
+     Trace the new-career flow if the user expects Regular.
+  6. Tell the owners: anim_input_rust_parity fails from a2afa82 "Nate pop"; anim_graph_parity_replay from 0128f17 "Speed
+     glitch" (worktree builds of each commit).
+- Notes for the above: research/CREATE_A_SKATER.md; side-session notes cas-equipment-feed.md, cas-gameplay-gestures.md,
+  cas-stamps-spec.md, cas-assembler-spec.md.
 
 User goal: "implement all of edit skater 1-1". Evidence: research/CREATE_A_SKATER.md (+ private notes research/private/cas/,
 the assembler spec in the side-session notes folder `cas-assembler-spec.md`). Replaces the old homemade CAS tree (CasModel,
@@ -101,6 +383,10 @@ cas_menu.txt) with a port of TU3's FrontEndState_CaC (FE state 15).
   new exe + private/menu/cas, cas_edit clips, upgraded banks, uv2 / native-frame boards, starter NPCs, roster, unlock gates;
   launch.bat passes --game-data private\game-data\big; .before-cas backups kept. Rebuilds there use the repo's tools and the
   recomp package-venv (works on this machine, not in a zip for others).
+- PUSHED 2026-10-31 (user: "Yes, push it"): snapshot commit aff10aa = this working tree (Edit Skater + the merged Free Play
+  update + the other sessions' uncommitted work) as origin playtest/edit-skater-2026-10-31, parents 0128f17 and 0b5e024 (so
+  Drifty's update is a recorded merge there). Built off a temporary index: local main, the index and the working tree were
+  not touched (main is still 0128f17, uncommitted). Build logs at the root and __pycache__ left out.
 - OPEN: push-back sign bookkeeping of 0x82C2E698 INFERRED; the pedestrian scatter for the Down gesture (Living World); the human player's backend index taken as 0 (I); unlock policy HOST; menus 31 / 32
   (filters) unreachable in retail but ported; no retail CAS screenshots on this machine to compare framing against (the
   shots follow cac_camera through the recovered projection).
@@ -2036,6 +2322,119 @@ SCRIPT_DONE phase) identical in 34 of 37: surface_water's water-wipeout teleport
 1 tick earlier (702 -> 701), and wallride no longer bails at 688 (item 44's side effect): its 673 re-take-off is now 200 -> 201 ->
 lands 694 and the script ends riding (RidingIdle.Bumped). Not packaged by this session (another session repackaged the playtest
 exe at 15:48, after these changes were in the tree; the user reported "it works").
+2026-11-01 OPEN, SPREAD EAGLE VARIANT (user: "all of the speedglitches work par the one that spread eagle ... tighter timing"):
+Spread Eagle = hold the right stick down in the off-board air (OffboardBodyTweakBlend, channel AirBodyTweak). TU3 attempts
+(sprint: A + RB, X + RB jump, RS down ~+11..+30, Y at +33, D-pad with Y): 131529 rows 6418 / 6645 / 6867 -> 31.5 / 33.1 / 34.3
+m/s, 182128 eight more (16-31). Replay of 6645 (scratchpad speed/se_6563.txt; --spawn 297.074,73.088,-471.477 --spawn-yaw
+-157.53 --marker-preset 315.36,74.5,-410.27,-164.02; TU3 base row 6563): same states / ticks to the hand-back (501 at k 82, 200
+at k 129), retrieval identical, but hand-back 13.5 m/s (TU3 33.1) and riding 8.5 (34.4). Y shifted -3..+3 ticks: 6-12 m/s
+(never TU3's), so not a knife edge. RULED OUT: the body tweak itself (research subagent, scratchpad
+speed/bodytweak_findings.md: Begin 82BBACC0 / Update 82BBACE0 / End 82BBB418, gates, filter, channel settings and
+EndChannelPrematurely 82D1D720 all match the port; NaN-only differences); zeroing the right stick barely changes the port's hold.
+FOUND SO FAR: the walk matches TU3 within 0.03-0.09 m to the sprint release (A up at k 72, RB held); the port's skater then
+surges (animation-COM horizontal 11.4-12.1 m/s vs TU3 COM 9.7-9.8 for ~6 ticks, +0.2 m), the air drifts to 0.38 m off, and
+during the hold the board sits ~0.2 m further along -z relative to the COM, so the hand-back placement jump is 0.22 m (TU3
+0.53 m). The non-spread sprint attempt 7081 (RS up) also runs low in the port (hand-back 17.7 vs 22.0, riding 14.8 vs 21.2),
+so the sprint family as a whole is weak; the standing / backwards family matches. NEXT: the off-board sprint -> run (A released,
+RB held) -> jump-from-run locomotion against TU3 (Biped controller clip speeds / cadence / the FromRun launch), compared on the
+PHYSICAL COM (TU3 recordings from 2026-10-31 14:34 on carry pcom / root / board_8384; the port's POS trace prints the root-placed
+animation COM, not the physical one). The 182128 replay (attempt 39100) diverges on the walk (the port jumps 20 ticks early and
+bails), so use 131529 or new runs from the same marker.
+2026-11-01 later (same side session, user: "Do this task here"). New diagnostics (kept, behind existing flags): --pos-trace now
+also prints the PHYSICAL COM and its velocity (the publication Processed592 / 608 maps to); --animated-board-trace prints
+COM_PLACEMENT (the PhysicsAir COM-path board target Z / yaw / position, the trajectory point and the root yaw). Findings, 6645
+replay (port POS log tick = k - 14; the port's deck column runs one tick ahead of TU3's): (1) the physical skater matches TU3
+(walk, jump launch 7.95 / 4.11 vs 7.89 / 3.95 m/s, air) apart from a constant ~0.37 m offset picked up at k 43-46 (a 3-tick
+stall) and k 70-80 (TU3 accelerates at k 69-72, the port surges later and harder, to 12.2 m/s at k 77); (2) the hand-back target
+heading matches (port 41.9 / -162.1 / -171.0 deg vs TU3 Processed+0x20 target Z 39.8 / -164.0 / -175.7 for F8 / 6645 / 7081)
+and so does the target relative to the COM-path point; (3) the hold starts identical (board - physical COM within 0.04 m on
+k 120-123) but from k 124 the port's held board drifts up to 0.21 m less far along +z relative to the body (k 126-127) — only with
+the spread eagle (7081's hold matches within 0.05-0.08 m); (4) on the hand-back tick the released board (group 7) flying from the
+hand to under the feet collides with skater bodies 23-25 (parts 16-18, one leg) and loses half its velocity (24.6 -> 13.0 m/s;
+7081 22 -> 17.7); the F8 backwards hand-back has no skater contact (48 m/s kept). TU3 also releases the board and the native
+table lets group 7 hit the legs (row 7 0x279f1), and TU3 disables leg collision in the air only in KnownAir 82D35D60..35E10
+(parts 15-17 / 19-21, count 2, already ported) besides plants / Boneless / grinds / 502 Update 82D44A10; SetUpNormalCollision
+82BE70D8 enables parts whose counters (Skeleton+8132+4i) are 0. So TU3's legs are simply not in the board's path: the root cause
+is the spread-eagle hold drift (the hand pose during the BSGrab mount while the AirBodyTweak channel fades). The body tweak
+code is TU3-exact (subagent, scratchpad speed/bodytweak_findings.md); unverified leads there: ChannelBlend::Eval 82B965D8
+requires the base Eval result before pushing the channel blend (the port pushes on the channel's own result), and the frozen
+channel's clip attributes overriding the mount's for 0.3 s. Y-timing sweep -3..+3: port 6-12 m/s. NEXT: compare the hand /
+arm pose during k 121-128 — needs TU3 part positions (e.g. a TU3Trace watch on the held hand part or the hand-drive target) or a
+full read of 82B965D8 and the attribute merge; separately the k 70-80 sprint-release surge in the Biped controller.
+2026-11-01 evening (same side session; two new TU3 runs of the 6645 replay as F8 from standing at the user's marker, 313.11 /
+74.0 / -410.15: recordings tu3-20261101-181313 (starts 1847 / 2197 / 2554 / 3162 / 3510 / 3857) and -184704 (1450 / 2105 / 2554);
+port: se_6563.txt with --marker-preset 313.11,74.54,-410.14,-161.1, other args as above; port script tick = POS tick + 14 =
+update-time tick (ANIMATED_BOARD / COM_PLACEMENT / AIR_BOARD / ANIM) + 15). (1) TU3 IS NOT DETERMINISTIC HERE: identical F8
+input gives group A (22.6 at the hand-back, the board then hits the skater and rides at 9.2) or group B (30.0 kept); physical
+skater / board identical to 5 mm until the Y press, only the animation differs (sprint release k 64-80, skel_board_zy), and the
+group follows what ran before the attempt (after the user's manual 27.9 m/s attempt every replay was B). The port's animation
+timing matches TU3 tick for tick (Run_Flat 57, Sprint 73, air / mount clip changes); its pose values sit between A and B.
+(2) CORRECTIONS: TU3 com_x/y/z (Processed592) of row t+1 = end of tick t (as comcmp.py) - pairing it with row t fakes a
+one-tick COM lead; TU3 pcom (Skeleton16144) is a different point ~0.08 m below Processed592 in every state; the port's
+"physical COM" is the Processed592 publication. With the right pairing the port's root - COM matches TU3 B within ~1 cm through
+the run, air and mount, and the hand-back target matches (board - COM in the skater frame 0.37 vs 0.38 forward). (3) THE GAP IS
+THE HELD BOARD DURING THE MOUNT (script 122-128, BR_AIR_INTO_MOUNT_BSGRAB, hook target = root x the animated board part, no
+fast-blend error, board trails the hook target by 0.25-0.7 m in both): new TU3Trace watches target_px/py/pz (Processed+48..56,
+the animated board target position) show TU3's TARGET swinging further back / right and dipping more (skater frame, run
+184704 vs port: t124 forward -0.31 vs -0.17, right -0.38 vs -0.49; target Z.y -0.56 vs -0.46, yaw +5 deg), so TU3's board is
+0.02 m behind the COM on the last 501 tick (port 0.19 m ahead) and the hand-back jump is 0.39 m (30 m/s) vs 0.17 m (17.2 m/s,
+then 22 riding). Y-timing sweep at this spot: shift 0 = 22 riding, -3..-1 / +1..+3 = 2-9 riding (TU3 manual attempts 15-47).
+(4) THE PORT'S AirBodyTweak CHANNEL (SKATE3_CHANNEL_TRACE): the jump starts the tweak centred (OB_DoAirBodyTweak = RB held,
+intentions.cpp held(28)||held(30)); RB is released at script 91 and the stick only reads at 92, so the one inactive tick
+EndChannelPrematurely's the into channel (0.3 s, hold); the stick-down cannot revive it (StartTransition refuses a blending-out
+channel), it expires ~108, then the cycle (NB_CYC) is created at 0.5 s blend-in, frozen at time 0.065 by the release at 114
+and fades (weight 0.43 / 0.39 / 0.28 / 0.17 at 122 / 124 / 126 / 128, min(fade-in, fade-out)). TU3's TimeLeftInChannel 82D1D5F8
+returns 0.0 for a missing channel like the port, and ChannelBlend::Eval 82B965D8 = base Eval, channel Eval (enabled && weight >
+0), push 828CC210 only when both produced a pose - same as the port bar the base check. Experiments: stick from 91 (no gap) ->
+full-weight channel, pull-in ends 1 m lower than TU3 (so TU3 also drops the into channel); no cycle re-creation
+(SKATE3_TWEAK_NO_RECREATE) -> mount target 0.4-0.5 m higher than TU3 (so TU3 has a cycle contribution of that size); no stick
+(se_nors.txt) likewise. So the mechanism is present in both; the port's mount board bone dips less than either TU3 group
+(Z.y t124 -0.46 vs A -0.52 / B -0.56). NEXT: the frozen NB_CYC pose (blend-space axes bodytweakx/y at the freeze, clip time,
+the cycle's creation tick) and the mount clip's board bone under a fading channel - a TU3Trace watch on the AirBodyTweak
+channel (ChannelAnimatable = context +28, channel map +24, 82D1D5F8 walks it) would settle the creation tick / weight / time.
+TU3 body positions: the 160-byte array at physical skeleton +28 -> +0 is NOT positions (constants); watches removed.
+TEMPORARY (env-gated, remove when done): animation/playback/src/playback.cpp SKATE3_CHANNEL_TRACE (MotionChannels::advance),
+animation/host/src/motion/offboard.cpp SKATE3_TWEAK_NO_RECREATE. Kept diagnostics behind existing flags (tools/deck_viewer/
+main.cpp): --pos-trace prints the root position / yaw; --animated-board-trace prints AIR_BOARD (BipedAir hook target /
+effective / Z) and COM_PLACEMENT's root position and board part. Scratchpad (session 1c81fb59) speed/: se_runs.py,
+se_diverge.py, se_rel.py, se_root.py, se_target.py, sweep_y.sh, n_*.log.
+2026-11-01 later still: GESTURES. User video (retail vs port, standing D-pad gestures): the port's arms "flail". TU3Trace now
+logs the 24 physical parts the game renders (render pose job 82DB95E8 param+640 <- 82DB6AB4..6AC0 = Player vtable slot 31
+82DB1670 (Skeleton, Player+1884) +8016, 64 B per part, position row +48 -> watches partNN_x/y/z = Skeleton +8064 +64*i; part 0
+board, 1 head, 2 neck, 3-6 / 7-10 arms (3 / 7 hands), 11-14 spine, 15-18 / 19-22 legs, 23 pelvis). Gesture session recording
+tu3-20261101-192030 (rows 1132.. replayed tick for tick by the port: ges_1132.txt, --spawn 308.685,73.247,-438.955 --spawn-yaw
+-64.35; port POS tick = row - 1131; SKATE3_PARTS_TRACE prints the port's physical record / live parts). CAUSE: the port had no
+Create-A-Skater record, so CharacterGesture used GestureSet::Reset's {0,1,2,3} (AIRGUITAR / AIRPLANE / BOXING / BRUCE_LEE);
+the user's TU3 skater (record +8220..+8232) is {18,7,12,10} = up HIGHPUMP, down DUNNO, left FONZ_EH, right BICEPFLEX. With
+those (TEMPORARY env SKATE3_GESTURES=18,7,12,10 in tools/deck_viewer/main.cpp) the hands track TU3 (hand height mean |d| 0.08
+m, best at 0 / +1 tick; peaks 1.04 both); left: TU3 sometimes changes pose within one tick where the port blends 0.2 s
+(e.g. t643, t677). CharacterGesture Update 82BAA320 checked instruction by instruction against gesture.cpp (subagent): start /
+fallback / stage machine identical. SPREAD EAGLE with the gestures: the mount target now matches TU3 within 1-5 cm (t122-128)
+and the hand-back target too (0.405 vs 0.394 forward), but the held board turns forward earlier (t128 +0.136 vs TU3 -0.019,
+hook + hand drives 300 / 18000 both present) and the hand-back step hits something (needed 23.3 m/s, got 14.3; again at t133;
+rides at 8.2). NEXT: a TU3 F8 run with the part watches (hands / legs during the mount and the hand-back) - the mod in both
+folders has them; then the held-board dynamics and the leg contact.
+TU3 F8 run with parts: tu3-20261101-193629 (attempts 1408 / 1646 / ... from riding, marker (315.419, 74.245, -413.343)
+yaw -160.27; port: --spawn 291.687,73.088,-472.599 --spawn-yaw -157.44 --marker-preset 315.419,74.545,-413.343,-160.27,
+SKATE3_GESTURES=18,7,12,10; compare speed/se_parts.py, TU3 parts same row). Hands match TU3 within 2-7 cm to t125; from t126
+the port's hand 7 swings forward (0.38-0.44 m ahead of the COM vs TU3 0.07-0.15) and drags the board. Port cause: DUNNO (D-pad
+down at t121) starts on BOTH hands with OffBoard311 = 0, the catch's HoldSkateboard sets Controller448 = 1 that tick, so on
+t+1 select_hands 82BAB258 returns 2 (off-board rule: filtered 6/7 && !*(P+32)+321 -> *(P+72)+311 ? LEFT : BOTH) and the
+hand mismatch ends the gesture; D-pad left at t126 then starts FONZ_EH on LEFT. TU3's arms look as if DUNNO stays on both hands
+(hand 7 held back). Subagent (listing): select_hands reads the LIVE PhysOut P = *(Player+1800) blocks (311 at *(P+72)+311,
+FillPhysOut 82D76D20 via Update5_ProcessOutput 82DB6EC0; the gate byte 321 is *(P+32)+321 = Processed2480 bit 12
+HippyJumping, NOT OffBoard321), filtered state *(*(P+64)), busy hands MG iface +3160 / +3164; frame order SimUpdate1
+82859E70: 82763E00 x2, UpdateAnimation1 (gesture), UpdateAnimation2, physics 82763EE0 x2, UpdateAnimation3. TU3's trace has
+2480 bit 15 (311) set from row 122 and bit 12 clear, so by the listing TU3 should flip too - unresolved. Experiments: no
+D-pad in the mount -> far worse (hand 3 stays 0.4 m high); D-pad one tick later -> worse. Mod now also logs gesture_id /
+gesture_on / gesture_down (MG iface +3300 / +3304 / +3305, 8258FB30) and busy_hand0/1 - NOT RUN.
+STOPPED 2026-11-01 (user: dropping this; a friend's Skate 3 physics work will be integrated instead, it reportedly gets the
+spread eagle right and fixes other bugs). All TEMPORARY env hooks from this item were removed (playback.cpp
+SKATE3_CHANNEL_TRACE, offboard.cpp SKATE3_TWEAK_NO_RECREATE, gesture.cpp GESTURE_HANDS, main.cpp SKATE3_GESTURES /
+SKATE3_PARTS_TRACE); kept: --pos-trace root, --animated-board-trace AIR_BOARD and COM_PLACEMENT root / board part, the
+TU3Trace watches (target_p*, part00..23, gesture_*, busy_hand*). Player-facing finding worth keeping: the port's D-pad
+gestures only match TU3 with the skater's own gesture set (Create-A-Skater gesture slots); without a saved record the port
+uses {0,1,2,3} and the arms "flail". TU3Trace's replay.txt is still the spread-eagle attempt.
 (42) 2026-10-30 OFF-BOARD RIGHT-STICK CAMERA (Claude side session, uncommitted; user "when off board make it so i can move my camera like
 i can in retail ... use game references ... no mistakes"). From the TU3 listing + IDA copy research/private/tu3/symbols/sk83_tu3-camera.i64
 + retail data only (no Rust for anything new); full chain with addresses in research/CAMERA.md "Look stick", viewer README Off-board
@@ -2219,3 +2618,13 @@ ped_ahead=4;no_avoid=1;events=1: 4.7 m/s board hit -> she falls, skater slowed t
 skater plays RidingIdle.Bumped (under 8.5, no bail); rolling into her lying on the ground tips the board (wipeout 16). ped_toward=6:
 walkers pass a stopped skater at 1.5..1.9 m, no bail. Frames: scratchpad lw/shots/hit2-keep. NOT played by a person; NOT packaged
 (the user was running the playtest); no AI skater / vehicle collision yet (vehicles: group 8 -> wipeout reason 7, not in the solve).
+(49, packaged 2026-11-01; user "pack it into the playtest now ... note weve changed some stuff for the create a character") The
+13:11 playtest exe (build-cas, md5 71ccf560, the CAS bug pass) already contained item 49's code but the playtest still had the
+S3CENSUS2 census, so its pedestrians had no capsules AND the 0.6 m fallback knockdown was off. Fixed: react() keeps the 0.6 m test for
+a pedestrian whose model has no capsules. Rebuilt in build-cas (same configuration as the playtest exe: SKATE3_GAME_DATA_DIR set),
+current tree with the CAS changes: build-dist/Skate3Native-playtest/_internal/skate3_deck_viewer.exe = build-cas Release 13:46
+(md5 e0ae7d11); _internal/private/livingworld/University.s3census = the S3CENSUS3 file (29 collision lines); README.txt living-world
+bullet (solid pedestrians, bump / bail, cars and AI skaters still pass through). Previous exe / README / census in this session's
+scratchpad lw/playtest-backup-4. Verified from _internal with the launcher arguments + --living-world, hidden: the push_straight
+--record test with ped_ahead=4;no_avoid=1 (board contact at 4.7 m/s, knockdown by capsule contact, skater rode on) and a plain
+3000-frame run, both clean shutdowns. No zip rebuilt; nothing committed.

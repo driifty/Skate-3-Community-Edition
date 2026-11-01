@@ -2678,6 +2678,28 @@ presets On Screen Help. Menu data comes from `python tools/menus/export_menu_dat
 - `--validation` enables Vulkan layer checks.
 - `--msaa N` sets scene anti-aliasing samples (default 4, clamped to the GPU); `--no-aa` turns it off.
   The pause-menu blur and UI draw single-sampled after the resolve, so they are unchanged.
+- `--upscale nearest|linear|bicubic` picks how the 1280x720 image is enlarged into a bigger
+  window (presentation only; the game still renders at 720p). Default `bicubic`: a Catmull-Rom
+  pass (`renderer/shaders/present.frag`, nine bilinear taps) clamped to the four nearest source
+  pixels, so edges stay sharp without halos. `linear` is a plain bilinear blit (softer).
+  `nearest` is the old look: it shows the true internal pixels, uneven at 1.25x / 1.5x, and is
+  for debugging. Shrinking (a supersampled `fixed` render) is always linear, and a window
+  that matches the render size is a plain copy. Captures (`--screenshot`, P) are still the
+  internal 1280x720 image unless `--screenshot-window` is given, which saves the presented
+  window image after the upscale.
+- `--window-size W,H` sets the initial window client size (default 1600,900).
+  `SKATE3_GPU_TIMING=1` prints the averaged GPU frame time and the time of the presentation
+  step every 120 frames (`GPU_TIMING frame_ms .. present_ms .. present bicubic 1280x720 -> WxH`).
+- Any window aspect fills the window (widescreen fix, `renderer/include/skate3/render/render_resolution.hpp`):
+  the game keeps 720 lines and takes the window's aspect (2560x1080 -> 1706x720, 3440x1440 -> 1720x720,
+  1920x1200 -> 1152x720, 1024x768 -> 960x720); a 16:9 window still renders exactly 1280x720. This extends TU3's
+  own 4:3 mode (960x720): the 3D keeps its vertical FOV (Hor+; 4:3 / 16:10 crop the sides as TU3 does) and the
+  UI keeps its 720-line scale, centred, so nothing is stretched. Edge-anchored UI moves by the game's own
+  `Screen_EdgeOffset` (`assets::apt_hud_edge_offset` / `apt_screen_edge_offset`): the gameplay HUD (trick
+  display, phone list, action overlay) reaches the screen edges on wider screens; menus keep the 16:9 layout
+  centred there; below 16:9 both use TU3's value (136 at 4:3). The HUD takes the offset when it is built, so
+  after resizing the window it moves on the next map load. `--aspect pillarbox` restores the old 16:9 image
+  with bars (`--aspect fill` is the default).
 - `--advance-ticks N` performs N fixed ticks before presentation, then uses a
   static close inspection camera. It does not change the physics timestep.
 - `--frames N --screenshot private/board.png` automates presentation/capture.

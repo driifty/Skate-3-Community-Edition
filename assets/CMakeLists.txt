@@ -15,6 +15,18 @@ add_library(skate3_assets STATIC
   src/retail_screen.cpp
   src/pause_submenus.cpp
   src/create_skater.cpp
+  src/cas_db.cpp
+  src/cas_part_geometry.cpp
+  src/cas_part_material.cpp
+  src/memcard_save.cpp
+  src/stfs_package.cpp
+  src/profile_save.cpp
+  src/save_components.cpp
+  src/save_cac.cpp
+  src/save_cac_recipe.cpp
+  src/save_indicator.cpp
+  src/content_save.cpp
+  src/save_hooks.cpp
   src/native_unlock_save.cpp
   src/native_challenge_status_save.cpp
   src/spawn_skater.cpp
@@ -75,4 +87,51 @@ add_executable(skate3_world_frames tools/world_frames.cpp)
 target_link_libraries(skate3_world_frames PRIVATE skate3_assets)
 if(MSVC)
   target_compile_options(skate3_world_frames PRIVATE /W4 /WX /permissive-)
+endif()
+
+# ==== Create-A-Skater ==== parts read from createacharacter.big (cas_parts.hpp): geometry / morphs and materials / banks,
+# checked against the old Python pipeline's outputs when the owned game data and those outputs are present.
+set(_cas_game_data "${SKATE3_GAME_DATA_DIR}")
+if(NOT _cas_game_data AND EXISTS "${CMAKE_SOURCE_DIR}/../skate 3 data/game/data/content/createacharacter.big")
+  get_filename_component(_cas_game_data "${CMAKE_SOURCE_DIR}/../skate 3 data/game/data" ABSOLUTE)
+endif()
+foreach(cas_test cas_geometry_tests cas_material_tests)
+  add_executable(skate3_${cas_test} tests/${cas_test}.cpp)
+  target_link_libraries(skate3_${cas_test} PRIVATE skate3_assets)
+  if(MSVC)
+    target_compile_options(skate3_${cas_test} PRIVATE /W4 /WX /permissive-)
+  endif()
+  if(_cas_game_data)
+    add_test(NAME ${cas_test} COMMAND skate3_${cas_test} "${_cas_game_data}" "${CMAKE_SOURCE_DIR}")
+  endif()
+endforeach()
+
+# ==== saves ==== SKATER.P round trips over the user's real saves (skipped when the folders are absent).
+add_executable(skate3_memcard_save_tests tests/memcard_save_tests.cpp)
+target_link_libraries(skate3_memcard_save_tests PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_memcard_save_tests PRIVATE /W4 /WX /permissive-)
+endif()
+set(_save_samples "${CMAKE_SOURCE_DIR}/../../logos/THE NEW WEBSITE/saves" "${CMAKE_SOURCE_DIR}/../../xbox modding" "${CMAKE_SOURCE_DIR}/../../ps3 modding")
+set(_save_sample_args)
+foreach(_dir IN LISTS _save_samples)
+  if(EXISTS "${_dir}")
+    get_filename_component(_abs "${_dir}" ABSOLUTE)
+    list(APPEND _save_sample_args "${_abs}")
+  endif()
+endforeach()
+# the recipe rebuild check: the cumulative DLC cas_db (every part the samples use) when present, else the base game's
+set(_cas_db_dlc "${CMAKE_SOURCE_DIR}/../skate 3 map file/work/skate3_dlc_backlotparkdlc/raw/data/content/recipe/createacharacter/cas_db_xfd1ca62f_015.xml")
+set(_cas_db_base "${CMAKE_SOURCE_DIR}/private/customisation/source/data/content/recipe/createacharacter/cas_db_xfd1ca62f_000.xml")
+if(EXISTS "${_cas_db_dlc}")
+  get_filename_component(_cas_db "${_cas_db_dlc}" ABSOLUTE)
+  list(PREPEND _save_sample_args --cas-db "${_cas_db}")
+elseif(EXISTS "${_cas_db_base}")
+  list(PREPEND _save_sample_args --cas-db "${_cas_db_base}")
+endif()
+if(EXISTS "${CMAKE_SOURCE_DIR}/private/menu/cas/parts.txt")
+  list(PREPEND _save_sample_args --cas "${CMAKE_SOURCE_DIR}/private/menu/cas") # the Record mapping check (tools/cas/cas_export.py)
+endif()
+if(_save_sample_args)
+  add_test(NAME memcard_save_tests COMMAND skate3_memcard_save_tests ${_save_sample_args})
 endif()

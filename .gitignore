@@ -16,3 +16,5 @@
 *.s3build
 # Transcriptions generated from the private TU3 listings (tools/listing_transcriber); never commit.
 /src/generated/
+__pycache__/
+/build-*.log

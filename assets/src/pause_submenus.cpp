@@ -2,7 +2,10 @@
 // Native sides of the pause crossbar's offline submenus (evidence: research/PAUSE_SUBMENUS.md).
 #include "skate3/assets/pause_submenus.hpp"
 #include "skate3/assets/apt_script.hpp"
+#include "skate3/assets/attrib_vlt.hpp"
+#include "skate3/assets/save_hooks.hpp"
 #include <algorithm>
+#include <iostream>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -738,12 +741,32 @@ void TeamManagementScreen::on_prepare() {
         else if (r[0] == "logo") logo_asset_ = r[1];
         else if (r[0] == "player") player_name = r[1];
     }
+    if (profile) try { // ==== saves ==== the career save's team (Progression::TeamData) and profile name win
+        if (const auto team = save_hooks::read_team(*profile)) {
+            team_name_ = team->team_name;
+            if (!team->player_name.empty()) player_name = team->player_name;
+            for (const auto& logo : logos_)
+                if (attrib_hash64(logo.name) == team->logo) logo_asset_ = logo.asset;
+        }
+    } catch (const std::exception& e) {
+        events.push_back(std::string("TeamManagement: the profile's team is not used: ") + e.what());
+    }
 }
 void TeamManagementScreen::save() const {
     std::error_code ec;
     std::filesystem::create_directories(save_path.parent_path(), ec);
     std::ofstream out(save_path, std::ios::trunc);
     out << "name\t" << team_name_ << "\nlogo\t" << logo_asset_ << "\nplayer\t" << player_name << '\n';
+    if (!profile) return;
+    try {
+        save_hooks::TeamProfile team{team_name_, player_name, 0};
+        for (const auto& logo : logos_)
+            if (logo.asset == logo_asset_) team.logo = attrib_hash64(logo.name);
+        save_hooks::collect_team(team, *profile);
+        profile->write();
+    } catch (const std::exception& e) {
+        std::cout << "TeamManagement: not written to the profile save: " << e.what() << '\n';
+    }
 }
 void TeamManagementScreen::on_open() { // OnEnter 0x82651900: mode 0, ShowTeammates, then UpdateTeammateInfo
     selected_ = mode_ = 0;

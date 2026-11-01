@@ -2,6 +2,7 @@
 
 #include "skate3/assets/apt.hpp"
 #include "skate3/assets/apt_localization.hpp"
+#include "skate3/render/render_resolution.hpp"
 #include "skate3/render/ui.hpp"
 #include <array>
 #include <algorithm>
@@ -25,6 +26,28 @@ struct AptFontBinding { AptBitmapFont metrics; AptTextureBinding atlas; std::opt
 // Private markers are layout-only; the ActionScript text remains untouched.
 struct AptButtonText { std::u16string text; std::map<char16_t, std::string> images; };
 AptButtonText format_apt_button_text(std::u16string_view);
+
+// Widescreen fix (render/render_resolution.hpp): the image every AptPlayer lays its stage out on, set by the host
+// every frame from the internal render extent. TU3 only has 16:9 and a 4:3 mode; in 4:3 its Apt camera keeps the
+// stage's 720-line scale and centres it (stage x 160..1120 shown, AptRenderingIntegration 825D3D00) and the engine
+// calls main.apt SetScreenEdgeOffset("136") (825D95E0), which the movies add to / subtract from their edge-anchored
+// clips (HUD mScreen._x, panel.apt's left / right placement). Any aspect does the same here: render() keeps the
+// stage at the image's full height, centred (render::frame_x_scale), and hosts answer _global.Screen_EdgeOffset
+// with apt_screen_edge_offset() (menus) or apt_hud_edge_offset() (gameplay HUD). Full-stage untextured shapes
+// (dimmers) are widened to the whole image on wider screens. At 16:9 (the default) all of it is exactly the
+// original: identical positions, offset 0.
+void set_apt_screen(render::Extent internal);
+// Screen_EdgeOffset in stage units, extended to any aspect. RECOVERED for 16:9 (0) and 4:3 (136 = 160 - (96 - 72):
+// the 160 crop less the change of main.apt's k_SafeFrameLeft 96, 7.5% of 1280, to 7.5% of the 960 shown). INFERRED:
+// the same rule for any shown width V = 720 * aspect, (1280 - V) / 2 - (96 - 0.075 V), whole units as the engine
+// passes them (16:10: 54; 21:9 1706 wide: -181, negative = towards the screen edges). For the gameplay HUD movies
+// (trickdisplay2, hudphonelist, actionoverlay2: plain +/- offset on their edge clips), so wider screens put them at
+// the screen edges. Movies read the value when they build their layout.
+double apt_hud_edge_offset();
+// The menus' / front end's value: TU3's own (positive below 16:9, 0 at 16:9) and 0 on wider screens, which keep the
+// 16:9 layout centred. Some FE scripts only work with the offsets TU3 used: createskater moves mRotateSkater by
+// -2 * offset (its parent is not moved), which a negative offset pushes off the right edge.
+double apt_screen_edge_offset();
 
 struct AptMovieContext;
 struct AptImportedCharacter {
@@ -170,6 +193,12 @@ public:
     std::string_view auto_size()const{return auto_size_;}
     void set_auto_size_left(bool v) { set_auto_size(v?"left":"none"); }
     bool auto_size_left() const { return auto_size_=="left"; }
+    // TextField.wordWrap: the authored flag until a script sets it (popup/sk8popup turns it on for its createTextField body).
+    bool word_wrap() const;
+    void set_word_wrap(bool v) { word_wrap_ = v; }
+    // TextFormat.align (0 left, 1 right, 2 center, 3 justify, as the authored field's alignment) once setTextFormat gives one.
+    std::uint32_t text_alignment() const;
+    void set_text_alignment(std::uint32_t a) { text_alignment_ = a; }
     float text_width() const; // laid-out width of the current text, without gutters
     float text_height() const; // TextField.textHeight
     std::vector<std::u16string> text_lines() const; // shared measured/rendered wrapping
@@ -204,6 +233,7 @@ private:
     std::uint64_t born_tick_{};
     AptInstance* parent_{};
     std::string name_;
+    std::string placed_name_; // the name its placement / createEmptyMovieClip gave it; a script's _name leaves it (child)
     std::int32_t depth_{}, clip_depth_{};
     AptMatrix matrix_;
     AptColourTransform colour_;
@@ -219,6 +249,8 @@ private:
     std::optional<std::string> font_family_;
     std::optional<float> font_size_;
     std::string auto_size_="none";
+    std::optional<bool> word_wrap_;
+    std::optional<std::uint32_t> text_alignment_;
     void resize_text_anchor(float previous_width);
 };
 

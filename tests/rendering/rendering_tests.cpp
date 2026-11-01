@@ -1,6 +1,7 @@
 // Headless renderer tests: camera math, collision vertex packing, gizmos, PNG.
 // No GPU, window or Vulkan device is used.
 #include "skate3/collision.hpp"
+#include "skate3/assets/apt_renderer.hpp"
 #include "skate3/render/camera.hpp"
 #include "skate3/render/collision_mesh.hpp"
 #include "skate3/render/gizmos.hpp"
@@ -439,10 +440,51 @@ void test_render_resolution() {
     using Mode = RenderResolution::Mode;
     RenderResolution parity{};
     require(parity.mode == Mode::parity_720p, "Default resolution policy is parity 720p");
-    for (Extent out : {Extent{640, 360}, Extent{1600, 900}, Extent{3840, 2160}, Extent{1280, 1024}}) {
+    require(parity.aspect == RenderResolution::Aspect::follow_output, "Default aspect follows the output (widescreen fix)");
+    for (Extent out : {Extent{640, 360}, Extent{1600, 900}, Extent{3840, 2160}, Extent{1366, 768}, Extent{1281, 720}}) {
         const Extent e = internal_extent(parity, out);
-        require(e.width == 1280 && e.height == 720, "Parity renders at 1280x720 regardless of window");
+        require(e.width == 1280 && e.height == 720, "Parity renders exactly 1280x720 for a 16:9 window");
     }
+    // Widescreen fix: 720 lines at the window's aspect, even width.
+    const std::pair<Extent, std::uint32_t> follows[] = {{{2560, 1080}, 1706}, {{3440, 1440}, 1720}, {{5120, 1440}, 2560},
+                                                        {{1920, 1200}, 1152}, {{1024, 768}, 960}, {{1280, 1024}, 900}};
+    for (const auto& [out, width] : follows) {
+        const Extent e = internal_extent(parity, out);
+        require(e.width == width && e.height == 720, "Parity follows a non-16:9 window's aspect at 720 lines");
+        const Rect shown = fit_preserving_aspect(e, out);
+        require(shown.x == 0 && shown.y == 0 && shown.width == out.width && shown.height == out.height,
+                "The aspect-following image fills the window (no bars)");
+    }
+    const RenderResolution boxed{Mode::parity_720p, {1280, 720}, RenderResolution::Aspect::pillarbox};
+    for (Extent out : {Extent{2560, 1080}, Extent{1024, 768}, Extent{1600, 900}}) {
+        const Extent e = internal_extent(boxed, out);
+        require(e.width == 1280 && e.height == 720, "--aspect pillarbox keeps 1280x720 at every window");
+    }
+    const RenderResolution native_boxed{Mode::match_output, {}, RenderResolution::Aspect::pillarbox};
+    require(internal_extent(native_boxed, {2560, 1080}).width == 1920 && internal_extent(native_boxed, {2560, 1080}).height == 1080,
+            "Native + pillarbox renders the largest 16:9 image inside the window");
+
+    // The 16:9 frame at the image's height (TU3's 4:3 mode shows stage x 160..1120 of 1280).
+    require(frame_x_scale({1280, 720}) == 1.f && frame_x_scale({1920, 1080}) == 1.f, "16:9 frame scale is exactly 1");
+    require(near(frame_x_scale({1706, 720}) * 1706.f, 1280.f, 1e-3f), "Wide image: the 1280 stage spans 1280 of 1706 pixels");
+    require(near(frame_x_scale({960, 720}), 1280.f / 960.f, 1e-6f), "4:3: the stage is cropped to its centre 960");
+    const ReferenceFrame same = reference_frame({1280, 720}), wide = reference_frame({1706, 720}), narrow = reference_frame({960, 720});
+    require(same.x_scale == 1.f && same.y_scale == 1.f, "16:9 video fills a 16:9 image");
+    require(near(wide.x_scale * 1706.f, 1280.f, 1e-3f) && wide.y_scale == 1.f, "16:9 video is pillarboxed on a wide image");
+    require(narrow.x_scale == 1.f && near(narrow.y_scale * 720.f, 540.f, 1e-3f), "16:9 video is letterboxed to 960x540 in 4:3 (TU3)");
+
+    // main.apt Screen_EdgeOffset (assets::apt_screen_edge_offset): TU3 passes 0 at 16:9 and 136 in its 960x720 mode.
+    assets::set_apt_screen({1280, 720});
+    require(assets::apt_screen_edge_offset() == 0.0, "Edge offset 0 at 16:9");
+    assets::set_apt_screen({960, 720});
+    require(assets::apt_screen_edge_offset() == 136.0, "Edge offset 136 in TU3's 4:3 mode");
+    require(assets::apt_hud_edge_offset() == 136.0, "HUD edge offset is TU3's below 16:9 too");
+    assets::set_apt_screen({1706, 720});
+    require(assets::apt_hud_edge_offset() == -181.0, "HUD edge offset reaches past the stage on 21:9");
+    require(assets::apt_screen_edge_offset() == 0.0, "Menus keep the 16:9 layout on 21:9");
+    assets::set_apt_screen({1920, 1080});
+    require(assets::apt_screen_edge_offset() == 0.0, "Edge offset 0 at any 16:9 size");
+    assets::set_apt_screen(parity_extent);
     const RenderResolution native{Mode::match_output, {}};
     for (Extent out : {Extent{1920, 1080}, Extent{2560, 1440}, Extent{3840, 2160}, Extent{1280, 1024}}) {
         const Extent e = internal_extent(native, out);
@@ -461,6 +503,8 @@ void test_render_resolution() {
     require(r.x == 0 && r.width == 1280 && r.height == 720 && r.y == 152, "Letterbox for taller output");
     r = fit_preserving_aspect({1280, 720}, {2000, 720});
     require(r.y == 0 && r.height == 720 && r.width == 1280 && r.x == 360, "Pillarbox for wider output");
+    r = fit_preserving_aspect({1280, 720}, {1366, 768});
+    require(r.x == 0 && r.y == 0 && r.width == 1366 && r.height == 768, "A bar under one source pixel is not drawn");
 
     const Rect p{0, 152, 1280, 720};
     require(!output_to_internal(10.f, 100.f, p, {1280, 720}), "Click on letterbox bar maps to nothing");

@@ -4,6 +4,7 @@
 // cas/createskater movie, with the part database, record, filters and menu tables it uses. Evidence and addresses:
 // research/CREATE_A_SKATER.md. Data: tools/cas/cas_export.py -> private/menu/cas/ (parts.txt, attrib.txt, thumbs/).
 #include "skate3/assets/retail_screen.hpp"
+#include "skate3/assets/save_cac.hpp"
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -77,6 +78,8 @@ public:
     std::string field(const Collection&, std::string_view name) const;
 private:
     std::vector<Collection> all_;
+    std::unordered_map<std::string, std::size_t> by_name_; // "cls\nname" -> first such collection
+    std::unordered_map<std::string, std::size_t> by_key_;  // "cls\n<key in decimal>" -> first such collection
 };
 
 // One colour of a cac_colour family (the swatch the movie draws and the base / highlight the character shader takes).
@@ -98,7 +101,11 @@ struct Record {
     // tattoo; max 5), and the tattoo block per ZONE SLOT (0 shirt, 1 upper tattoo, 2 lower tattoo, 3 board, 4 hat): location
     // (-1 none; shirt / upper 0 front, 1 back, 2 left arm, 3 right arm; lower 0 left leg, 1 right leg; board / hat 0) and
     // placement {Rotate (rad), Scale, TranslateX, TranslateY}; isTopless (+112) while no outer torso is worn.
-    struct Stamp { int key = -1; std::string path, material; }; // path = the Misc part's MaterialVariantName, material its id
+    struct Stamp { // path = the Misc part's MaterialVariantName, material its id
+        int key = -1;
+        std::string path, material;
+        bool operator==(const Stamp&) const = default;
+    };
     std::vector<Stamp> stamps;
     std::array<int, 5> locations{-1, -1, -1, -1, -1};
     std::array<std::array<float, 4>, 5> placements{};  // not reset by Customizations::Initialize (U initial contents)
@@ -111,9 +118,23 @@ struct Record {
     void save(const std::filesystem::path&, const PartDb&) const;
 };
 
+// ==== saves ==== One CACRecord of the profile save (save_cac.hpp) as the editor's Record and back
+// (research/SAVE_SKATER_TEAM_GRAPHICS.md section 3). record_from_save leaves out what a Record cannot hold: parts missing from the
+// part database (DLC / promo ids), online-graphic stamps (their path is a URL), colour ids missing from attrib; zones 19 and 20
+// of `defaults`' morphs (not saved) stay. record_to_save writes only the fields that differ from record_from_save(save), so
+// everything else (those ids, the recipe, thumbnail, closet, the rendered colours of unchanged slots, stale bytes) stays as read
+// and an unedited record writes back byte for byte. A newly worn part joins the slot's owned list (the port owns every part).
+// Returns true when something the recipe is built from changed (parts, colours, morphs, stamps, placements, gender): the stored
+// recipe (what the game renders) is then rebuilt with build_cac_recipe (save_cac_recipe.hpp; CasSession::save_record does it).
+Record record_from_save(const CacRecordData&, const PartDb&, const AttribDb&, const Record& defaults = {});
+bool record_to_save(const Record&, CacRecordData&, const PartDb&, const AttribDb&);
+
 } // namespace skate3::assets::cac
 
 namespace skate3::assets {
+
+class ProfileSave;
+struct CasDb;
 
 // Everything the Edit Skater screen and the viewer share across the CAS set's reloads (process lifetime).
 struct CasSession {
@@ -127,10 +148,25 @@ struct CasSession {
     float rotation = 0.f;                   // skater turn (LT / RT, sub_82536818)
     int gesture_request = -1;               // PlayGestureAnimation (gesture table index)
     std::uint64_t revision = 0;             // bumped whenever the built skater would differ
+    // FrontEndState_CaC+6144 (the pending swap op, set by WearPart / RemovePart / SetColourForZone ..., cleared by FECASCallback
+    // 0x825FAAF0 once the new skater is displayed): until then ReceiveInput takes every key, OnUpdate skips the turn / morph /
+    // adjust rows and a preview fire is dropped. The host reports the revision on screen.
+    std::uint64_t swap_revision = 0, shown_revision = 0;
+    bool swapping() const { return swap_revision > shown_revision; }
     std::vector<const cac::Collection*> brands; // FrontEndState_CaC+6128: the leaf sponsor collections by key (ctor GetCollections)
     bool loaded = false, dirty = false, active = false;
     std::filesystem::path data_dir = "private/menu/cas", record_path = "private/cas/record.txt";
-    bool ensure_loaded();                   // parts + attrib + record (the record from private/cas/profile.txt once)
+    // ==== saves ==== The profile save the player's skater lives in (CAC slot 0, research/SAVE_SKATER_TEAM_GRAPHICS.md), set by
+    // the host before the first ensure_loaded. Without one (or without a skater in it) the record comes from record_path, else
+    // from private/cas/profile.txt once (the default skater); record_path is still written on Finish as a readable mirror.
+    ProfileSave* profile = nullptr;
+    // The part database (cas_db) the host's live skater reads: with it, Finish also rebuilds the record's recipe (what the game
+    // renders, save_cac_recipe.hpp) whenever the look changed; without it the old recipe stays.
+    std::shared_ptr<const CasDb> recipe_db;
+    bool from_save = false;                 // the record was read from the profile's CAC slot 0
+    bool ensure_loaded();                   // parts + attrib + record (above)
+    bool saved() const;                     // the player has saved a skater (profile slot 0 or record_path)
+    void save_record();                     // Finish: record_path, then the profile's slot 0 (SKATER.P written)
     cac::Record built(bool going_into_game = false) const; // record + preview, corrected (CASAssembler::Correct 0x8253F648)
     std::string colour_value(int colour_slot) const;       // the record colour's value string (CASColourHelper::GetCASColourName)
     std::string profile_text(bool going_into_game = false) const; // tools/cas/cas_build.py input for built()
@@ -174,12 +210,15 @@ public:
     std::string description;               // ID_ key
     std::vector<std::string> options;      // ID_ keys
     std::function<void(int)> chosen;       // the option, -1 when cancelled with B
+    // sPopupInfo::mIsCancellable (ctor 0x82D0B0B0 default 0; IsPopupCancelable 0x825AA1C8): false shows only "A Select" and B does nothing
+    bool cancelable = false;
+    void update(double seconds) override;
 protected:
     void on_open() override;
     bool on_input(FeInput) override;
     std::optional<AptValue> native(std::string_view object, std::string_view method, std::span<const AptValue> args) override;
 private:
-    bool armed_ = false;
+    bool armed_ = false, shown_ = false;
 };
 
 class CreateSkaterScreen final : public RetailScreen {
@@ -235,7 +274,7 @@ private:
     void remove(int slot, bool discard); // CASSimManager::RemovePart
     void apply_morph(int zone, float normalized);
     float morph_value(int zone) const; // normalized 0..1
-    void changed(bool appearance = true);
+    void changed(bool appearance = true, bool swap = true); // swap: a part / colour commit (CasSession::swap_revision); morphs are live
     std::vector<int> wear_alternates(int part) const; // GetWearStyleAlternates
     std::vector<int> stamp_parts(bool brand, bool team, bool tattoo, const cac::Collection* category) const; // sub_8253E4D8
     std::vector<const cac::Collection*> presets() const; // the leaf cac_presets

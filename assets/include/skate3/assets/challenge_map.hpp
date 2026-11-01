@@ -117,6 +117,8 @@ public:
     void add_screen(std::string row, FeScreen* screen) { screens_[std::move(row)] = screen; }
     // The row's screen shown directly (diagnostics / captures: --menu-screen ROW).
     bool open_screen(std::string_view row);
+    // The row's screen as its own FE state, with no crossbar under it (Edit Skater: FrontEndState_CaC, not a pause screen).
+    bool open_screen_alone(std::string_view row);
     const FeScreen* current_screen() const { return state_ == State::screen ? current_ : nullptr; }
     // The Free Play skater picker (cas/spawnskater.apt, eScreenMode_Freeskate) shown between the Free Play row and the options screen.
     // INFERRED order: the user reports the picker sits between the pause menu and the traffic / pedestrian screen.

@@ -222,6 +222,7 @@ AptValue ChallengeMapScreen::global(std::string_view name) {
         if (const auto key = tables_->apt_keys.find(name); key != tables_->apt_keys.end()) return AptValue::of(static_cast<double>(key->second));
     // INFERRED: the FE_SOUND_* globals name the cue that Audio.PlaySound receives.
     if (name.starts_with("FE_SOUND_")) return AptValue::of(std::string(name));
+    if (name == "Screen_EdgeOffset") return AptValue::of(apt_screen_edge_offset()); // widescreen: main.apt's value for this screen
     return {};
 }
 
@@ -388,6 +389,16 @@ bool PauseFrontEnd::open_screen(std::string_view row) {
     current_->open();
     state_ = State::screen;
     events.push_back("FE push " + std::string(row));
+    return true;
+}
+
+bool PauseFrontEnd::open_screen_alone(std::string_view row) {
+    const auto found = screens_.find(row);
+    if (found == screens_.end() || !found->second) return false;
+    current_ = found->second;
+    current_->open();
+    state_ = State::screen;
+    events.push_back("FE push " + std::string(row) + " (no crossbar)");
     return true;
 }
 

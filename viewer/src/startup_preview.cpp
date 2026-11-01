@@ -157,7 +157,7 @@ int main(int argc,char** argv){try{
     auto set_state=[&](int value){const std::array<assets::AptValue,1> args{assets::AptValue::of(value)};screen_call("SetState",args);std::cout<<"SCREEN SetState("<<value<<")\n";};
     auto open=[&](std::shared_ptr<assets::AptMovieContext> asset,const char* name){host.intro_complete=host.outro_complete=false;player=std::make_unique<assets::AptPlayer>(asset,&host);player->root().goto_label("intro",true);player->flush_actions();std::cout<<"BOOT_STAGE "<<name<<'\n';};
     open(context,preview.empty()?"ESRB":preview.c_str());if(!preview.empty())set_state(state);
-    viewer::Win32Window window(L"Skate 3 - original boot sequence",1280,720);render::VulkanRenderer::Options options;options.validation=validation;options.smooth_upscale=true;
+    viewer::Win32Window window(L"Skate 3 - original boot sequence",1280,720);render::VulkanRenderer::Options options;options.validation=validation;
     render::VulkanRenderer renderer(window.native(),window.width(),window.height(),options);renderer.upload_ui_textures(library.textures);
     render::FrameParams params;params.show_collision=params.show_gizmos=params.show_map=params.show_skater=false;params.clear_colour={0,0,0};
     enum class Stage{legal,movie,press,accepted,preview};Stage stage=preview.empty()?Stage::legal:Stage::preview;
@@ -196,9 +196,11 @@ int main(int argc,char** argv){try{
         if(!freeze)advance(fixed?16.:elapsed);
         for(const auto& sound:host.sounds)play_fe(sound);host.sounds.clear();
         vertices.clear();batches.clear();
+        assets::set_apt_screen(renderer.render_extent()); // widescreen: UI and the 16:9 movie keep their proportions
         if(stage==Stage::movie){
             const std::array<std::array<float,4>,6> quad{{{-1,-1,0,0},{1,-1,1,0},{1,1,1,1},{-1,-1,0,0},{1,1,1,1},{-1,1,0,1}}};
-            for(const auto& q:quad){render::UiVertex v;v.position[0]=q[0];v.position[1]=q[1];v.uv[0]=q[2];v.uv[1]=q[3];std::fill(std::begin(v.colour),std::end(v.colour),1.f);v.texture=movie_slot;vertices.push_back(v);}batches.push_back({0,6,false});
+            const auto frame=render::reference_frame(renderer.render_extent());
+            for(const auto& q:quad){render::UiVertex v;v.position[0]=q[0]*frame.x_scale;v.position[1]=q[1]*frame.y_scale;v.uv[0]=q[2];v.uv[1]=q[3];std::fill(std::begin(v.colour),std::end(v.colour),1.f);v.texture=movie_slot;vertices.push_back(v);}batches.push_back({0,6,false});
         }else player->render(vertices,batches);
         params.ui={vertices,batches};const bool capture=!screenshot.empty()&&presented+1==frames;render::Capture image;
         if(renderer.draw_frame(params,capture?&image:nullptr)){++presented;if(capture){render::write_png_rgba(screenshot,image.rgba,image.width,image.height);std::cout<<"SCREENSHOT "<<screenshot.string()<<" vertices="<<vertices.size()<<'\n';}}

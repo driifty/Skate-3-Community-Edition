@@ -14,6 +14,9 @@
 #include "skate3/assets/phone_list.hpp"
 #include "skate3/assets/pause_submenus.hpp"
 #include "skate3/assets/create_skater.hpp"
+#include "skate3/assets/profile_save.hpp"
+#include "skate3/assets/save_hooks.hpp"
+#include "skate3/assets/save_indicator.hpp"
 #include "skate3/assets/retail_screen.hpp"
 #include "skate3/assets/welcome_setup.hpp"
 #include "skate3/assets/spawn_skater.hpp"
@@ -157,13 +160,25 @@ public:
     // inputs, the session (process lifetime, so it survives the set's reloads) says what to build and show, and take_cas_exit
     // reports the confirmed Finish (the record is saved).
     static assets::CasSession& cas_session(){static assets::CasSession s;return s;}
+    // ==== saves ==== the player's profile, one real SKATER.P (assets/profile_save.hpp); main.cpp opens it once (--profile-dir)
+    static assets::ProfileSave& profile_save(){static assets::ProfileSave s;return s;}
     bool take_cas_enter(){return std::exchange(cas_enter_request_,false);}
     bool take_cas_exit(){return std::exchange(cas_exit_request_,false);}
-    bool open_cas(bool resume){if(!create_skater_)return false;create_skater_->resume=resume;if(!pause_fe->active())pause_fe->toggle();return pause_fe->open_screen("CreateSkater");}
+    // Edit Skater runs as its own FE state (FrontEndState_CaC): no crossbar opens or plays its leave under it (that showed through
+    // the createskater intro whenever the set loaded)
+    bool open_cas(bool resume){if(!create_skater_)return false;create_skater_->resume=resume;return pause_fe->open_screen_alone("CreateSkater");}
     bool cas_open()const{return create_skater_&&create_skater_->is_open();}
     assets::CreateSkaterScreen* create_skater(){return create_skater_.get();}
     void cas_analog(float left_x,float dpad_x,float left_trigger,float right_trigger,float left_y=0.f,float right_x=0.f,float right_y=0.f,float shoulders=0.f){
         if(cas_open())create_skater_->analog(left_x,dpad_x,left_trigger,right_trigger,left_y,right_x,right_y,shoulders);}
+    // cXenonPadDevice::MapStateToButtons 0x8296D5F8: a stick's radial dead zone (0.25, the rest rescaled to 0..1), as every
+    // FE stick read sees it.
+    static std::array<float,2> fe_stick(SHORT x,SHORT y){
+        const float fx=static_cast<float>(x)/32768.f,fy=static_cast<float>(y)/32768.f,m=std::sqrt(fx*fx+fy*fy);
+        const float s=m<.001f?0.f:std::clamp((m-.25f)*1.4285715f,0.f,1.f)/m;
+        return {fx*s,fy*s};
+    }
+    void set_left_stick(SHORT x,SHORT y){left_stick_=fe_stick(x,y);}
     bool open_object_dropper(){return object_dropper_&&pause_fe->open_screen("ObjectDropper");}
     bool object_dropper_open()const{return object_dropper_&&object_dropper_->is_open();}
     assets::ParkEditModel& park_edit(){return park_edit_;}
@@ -280,17 +295,15 @@ public:
     bool in_free_skate_options()const{return pause_fe->in_free_skate_options();}
     bool freeskate_open() const { return freeskate_options&&freeskate_options->is_open()&&!pause_fe->active(); }
 
-    // One frame: Start opens/leaves the pause menu; A, B, Y, X, the shoulders and the D-pad
+    // One frame: Start opens/leaves the pause menu; A, B, Y, X, the shoulders and the D-pad / left stick
     // are the FE input events the crossbar and challenge map states handle.
     void frame(DebugViewer& viewer, WORD buttons, double dt) {
         using assets::FeInput;
         const auto pressed=[&](WORD b){return (buttons&b)!=0&&(previous_buttons&b)==0;};
+        const auto directions=fe_directions(buttons,dt);
         if (freeskate_options&&freeskate_options->is_open()&&!pause_fe->active()) { // opened without the pause menu (--freeskate-options): the pad drives only this screen
             if (pressed(XINPUT_GAMEPAD_B)) freeskate_options->input(FeInput::back);
-            if (pressed(XINPUT_GAMEPAD_DPAD_UP)) freeskate_options->input(FeInput::up);
-            if (pressed(XINPUT_GAMEPAD_DPAD_DOWN)) freeskate_options->input(FeInput::down);
-            if (pressed(XINPUT_GAMEPAD_DPAD_LEFT)) freeskate_options->input(FeInput::left);
-            if (pressed(XINPUT_GAMEPAD_DPAD_RIGHT)) freeskate_options->input(FeInput::right);
+            for (const auto d : directions) freeskate_options->input(d);
             previous_buttons=buttons;
         } else
         if (pressed(XINPUT_GAMEPAD_START)&&entry_model.view!=assets::MissionEntryModel::View::confirmation&&!cas_open()) pause_fe->toggle(); // Edit Skater: Start is not a pause
@@ -301,10 +314,7 @@ public:
             if (pressed(XINPUT_GAMEPAD_X)) pause_fe->input(FeInput::option);
             if (pressed(XINPUT_GAMEPAD_RIGHT_SHOULDER)) pause_fe->input(FeInput::tab_next);
             if (pressed(XINPUT_GAMEPAD_LEFT_SHOULDER)) pause_fe->input(FeInput::tab_previous);
-            if (pressed(XINPUT_GAMEPAD_DPAD_UP)) pause_fe->input(FeInput::up);
-            if (pressed(XINPUT_GAMEPAD_DPAD_DOWN)) pause_fe->input(FeInput::down);
-            if (pressed(XINPUT_GAMEPAD_DPAD_LEFT)) pause_fe->input(FeInput::left);
-            if (pressed(XINPUT_GAMEPAD_DPAD_RIGHT)) pause_fe->input(FeInput::right);
+            for (const auto d : directions) pause_fe->input(d);
         }
         previous_buttons=buttons;
         crossbar_model->facts.trick_analyzer=settings_.trick_analyzer; // On Screen Help labels (Enable / Disable)
@@ -326,10 +336,12 @@ public:
         if(phone_list){if(pause_fe->active())phone_list->close();else if(!loading_outro){phone_list->update(dt);phone_list->render(pause_vertices,pause_batches);}}
         if(entry_screen){entry_screen->update(dt);if(!pause_fe->active())entry_screen->render(pause_vertices,pause_batches);}
         pause_fe->render(pause_vertices,pause_batches);
+        update_save_indicator(dt);
         if(loading_outro&&loading_screen){
             if(compact_loading_){if(viewer.character_pose_ready())loading_outro=false;else{loading_screen->update(dt);loading_screen->render_black_transition(pause_vertices,pause_batches);}}
             else{loading_screen->update(dt);loading_screen->render(pause_vertices,pause_batches);if(loading_screen->outro_complete())loading_outro=false;}
         }
+        render_save_indicator();
         viewer.set_ui_frame(pause_vertices,pause_batches);
         const auto& fe_blur=pause_fe->blur();
         render::ScreenBlur screen_blur;
@@ -368,7 +380,9 @@ public:
         loading_clock=now;
         loading_screen->update(dt);
         pause_vertices.clear(); pause_batches.clear();
+        update_save_indicator(dt);
         if(compact_loading_)loading_screen->render_black_transition(pause_vertices,pause_batches);else loading_screen->render(pause_vertices,pause_batches);
+        render_save_indicator();
         viewer.set_ui_frame(pause_vertices,pause_batches);
         viewer.set_screen_blur(render::ScreenBlur{});
         const bool open=viewer.frame();
@@ -377,7 +391,8 @@ public:
     }
     // Fade the loading screen out over the world that just finished loading (its own outro timeline).
     void begin_loading_outro() { if(compact_loading_){loading_outro=true;return;} if(loading_screen) { loading_screen->begin_outro(); loading_outro=true; } }
-    void adopt_loading(PauseMenuHost& other) { compact_loading_=other.compact_loading_;loading_screen=std::move(other.loading_screen);loading_clock=other.loading_clock;loading_frames=other.loading_frames;loading_max_gap=other.loading_max_gap; }
+    void adopt_loading(PauseMenuHost& other) { compact_loading_=other.compact_loading_;loading_screen=std::move(other.loading_screen);loading_clock=other.loading_clock;loading_frames=other.loading_frames;loading_max_gap=other.loading_max_gap;
+        if(other.save_indicator_){save_indicator_=std::move(other.save_indicator_);seen_writes_=other.seen_writes_;} } // the save icon keeps its time across the reload
     void report_loading() const { std::cout<<"LOADING presentation frames="<<loading_frames<<" max_gap_ms="<<loading_max_gap*1000.0<<'\n'; }
     // Legacy blocking presentation (kept for reference): plays the intro for at least `minimum_frames` presented frames.
     bool show_loading(DebugViewer& viewer, unsigned minimum_frames = 72) {
@@ -756,6 +771,8 @@ private:
         }
         if(o.setup_resources){if(const auto welcome=load_movie("source/screens/bootflow/welcomescreen"))welcome_setup=std::make_unique<assets::WelcomeSetupScreen>(welcome,welcome_model);}
         if(const auto fso=load_movie("source/screens/main/freeskate_options"))freeskate_options=std::make_unique<assets::FreeSkateOptionsScreen>(fso,freeskate_model);
+        if(const auto autosave=load_movie("source/controls/autosave"))try{save_indicator_=std::make_unique<assets::SaveIndicator>(autosave);} // ==== saves ==== the save icon
+            catch(const std::exception& error){std::cerr<<"SAVE_ICON "<<error.what()<<'\n';}
         if(const auto loading_context=load_movie("source/screens/main/tiploader")){loading_screen=std::make_unique<assets::LoadingScreen>(loading_context,load_movie("source/controls/autosave"));
             // HOST placeholder: the retail screen shows five lifetime stats of the player's profile (names/format from a retail capture); there is no profile here, so a new career's zeros are shown.
             loading_screen->set_stats({{"Groin Hits","0"},{"Total Invert Time","00:00.00 s"},{"Distance Travelled","0.0 ft"},{"Total Bail Distance","0.0 ft"},{"Total Spread Eagle Time","00:00.00 s"}});
@@ -783,6 +800,7 @@ private:
         // Edit Skaters: the team save, the logo art (Game.ImageRenderer_Load "teamlogo:<asset id>") and Import Skater (state 68).
         if(team_){
             team_->save_path=resolve_demo_asset("private/cas")/"team.txt";
+            team_->profile=&profile_save(); // ==== saves ==== team name / logo / player name in SKATER.P (TeamData, ProfileData)
             // The player card's portrait: a reserved slot the host fills from a captured frame (main.cpp "team portrait").
             portrait_slot_=static_cast<std::uint32_t>(pause_textures.size());
             fe_images["portrait:player"]={*portrait_slot_,kPortraitWidth,kPortraitHeight};
@@ -904,6 +922,16 @@ private:
     std::unique_ptr<assets::PauseFrontEnd> pause_fe;
     std::unique_ptr<assets::MissionEntryScreen> entry_screen;
     std::unique_ptr<assets::LoadingScreen> loading_screen;
+    // ==== saves ==== the game's save icon (autosave control's save tag), shown for each profile write (ProfileSave::write_count)
+    std::unique_ptr<assets::SaveIndicator> save_indicator_;
+    std::uint64_t seen_writes_=assets::ProfileSave::write_count();
+    void update_save_indicator(double dt){ // before the loading screen draws: the console hides the loading wheel under the save icon
+        if(!save_indicator_)return;
+        if(const auto writes=assets::ProfileSave::write_count();writes!=seen_writes_){seen_writes_=writes;save_indicator_->show();std::cout<<"SAVE_ICON shown\n";}
+        save_indicator_->update(dt);
+        if(loading_screen)loading_screen->set_wheel_visible(!save_indicator_->visible());
+    }
+    void render_save_indicator(){if(save_indicator_)save_indicator_->render(pause_vertices,pause_batches);} // on top of everything
     std::unique_ptr<assets::TrickDisplayScreen> trick_display;
     assets::FreeSkateOptionsModel freeskate_model;
     std::unique_ptr<assets::FreeSkateOptionsScreen> freeskate_options;
@@ -1016,6 +1044,43 @@ private:
     unsigned loading_frames=0;double loading_max_gap=0;
     WORD previous_buttons=0;
     std::size_t logged_events=0, logged_map_events=0, logged_fe_events=0;
+    // cInputPad::Update 0x82966F30: one record per pad input, polled once per 60 Hz tick. held = value > 0.5, and a change
+    // locks the record for 3 polls; repeat pulses on the press poll, 24 polls later (0.4 s), then every 12 (0.2 s).
+    struct FeRepeat{
+        bool held=false;int counter=0,debounce=3;
+        bool poll(bool now){
+            if(debounce<3)++debounce;
+            else if(now!=held){held=now;debounce=0;}
+            if(!held){counter=0;return false;}
+            if(counter==0){counter=24;return true;}
+            if(--counter==0){counter=12;return true;}
+            return false;
+        }
+    };
+    std::array<FeRepeat,4> dpad_repeat_{},stick_repeat_{};
+    std::array<float,2> left_stick_{};
+    double fe_tick_=0.0;
+    WORD fe_latched_=0;
+    // input.cfg: AptUp / Down / Left / Right = LStick?.repeat || DPad?.repeat, each record with its own counter; the FE poll
+    // 0x825DFDC8 delivers one key per tick that either pulses.
+    std::vector<assets::FeInput> fe_directions(WORD buttons,double dt){
+        static constexpr WORD pad[4]{XINPUT_GAMEPAD_DPAD_UP,XINPUT_GAMEPAD_DPAD_DOWN,XINPUT_GAMEPAD_DPAD_LEFT,XINPUT_GAMEPAD_DPAD_RIGHT};
+        static constexpr assets::FeInput key[4]{assets::FeInput::up,assets::FeInput::down,assets::FeInput::left,assets::FeInput::right};
+        fe_latched_|=static_cast<WORD>(buttons&~previous_buttons); // HOST: a tap shorter than a tick still reaches the next poll
+        // HOST: the park editor's place mode moves its cursor with the left stick (main.cpp), so the stick does not also step its screen
+        const bool stick=!(object_dropper_open()&&park_edit_.mode!=assets::ParkEditModel::Mode::catalog);
+        const float value[4]{left_stick_[1],-left_stick_[1],-left_stick_[0],left_stick_[0]};
+        std::vector<assets::FeInput> out;
+        for(fe_tick_+=dt;fe_tick_>=1.0/60.0;fe_tick_-=1.0/60.0){
+            for(std::size_t d=0;d<4;++d){
+                const bool a=dpad_repeat_[d].poll(((buttons|fe_latched_)&pad[d])!=0);
+                const bool b=stick_repeat_[d].poll(stick&&value[d]>.5f);
+                if(a||b)out.push_back(key[d]);
+            }
+            fe_latched_=0;
+        }
+        return out;
+    }
 };
 
 } // namespace skate3::viewer::host

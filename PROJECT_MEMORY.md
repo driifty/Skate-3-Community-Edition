@@ -35,6 +35,16 @@ Workspace parent: `M:\Skate 3 Modding and saves\Native build`.
 The actual Skate 2 tree was copied into its named folder during the 2026-10-25
 review; an earlier observation of a stale C++ copy no longer applies.
 
+## Save files (2026-11-01)
+
+- The port's profile is a real Skate 3 `SKATER.P` (`assets/profile_save.hpp`), the same payload on Xbox (MC02-wrapped,
+  inside a console-signed STFS `ALIAS_SKATER` package) and PS3 (bare). Overview, code map and how to add a system:
+  `research/SAVE_FORMAT.md`. Every component has a lossless typed codec and a documented `on_*` hook (`save_hooks.hpp`).
+- The game's loader matches the top-level groups in registry order, lock step: never drop or reorder a group.
+- Sample saves (read only, the user's): `M:\Skate 3 Modding and saves\logos\THE NEW WEBSITE\saves` (PS3 profiles),
+  `...\xbox modding` (Xbox packages, `SPARK_SKATER`), `...\ps3 modding` (PS3 savedata incl. REPLY / CFOTO); ctest
+  `memcard_save_tests` runs over them. Test with copies only.
+
 ## Skate 2 reference: what to remember
 
 See `research/SKATE2_REFERENCE.md` for the inspected source map and limitations.

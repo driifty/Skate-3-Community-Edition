@@ -157,6 +157,15 @@ add_test(NAME board_animation_vs_rust COMMAND skate3_board_animation_tests "${_b
 if(TARGET skate3_missions)
   target_link_libraries(skate3_deck_viewer PRIVATE skate3_missions)
   target_compile_definitions(skate3_deck_viewer PRIVATE SKATE3_HAS_MISSIONS=1)
+  # ==== saves ==== the port's career <-> SKATER.P (viewer/examples/career_save.hpp)
+  add_executable(skate3_career_save_tests career_save_tests.cpp)
+  target_link_libraries(skate3_career_save_tests PRIVATE skate3_missions skate3_assets)
+  target_include_directories(skate3_career_save_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../viewer/examples)
+  if(MSVC)
+    target_compile_options(skate3_career_save_tests PRIVATE /W4 /WX /permissive-)
+  endif()
+  get_filename_component(_career_avcid "${CMAKE_SOURCE_DIR}/../../xbox modding/black box/saves/character saves/avcid/SKATER.P" ABSOLUTE)
+  add_test(NAME career_save_tests COMMAND skate3_career_save_tests "${CMAKE_SOURCE_DIR}/private/mission-data" "${_career_avcid}")
 endif()
 # PhysicsGround ordinary riding port (ground_riding.hpp: manual controller 82C047F0, heading,
 # speed wobble, ground force, speed model, slide friction, pumping, straighten, anti flip,

@@ -89,18 +89,23 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
             out.vertices.push_back(vertex);
         }
         out.actor_opaque_first = static_cast<std::uint32_t>(out.opaque_indices.size());
-        std::vector<std::uint32_t> board_opaque, board_blend;
+        std::vector<std::uint32_t> board_opaque, board_blend, hat_opaque, hat_blend;
         for (std::size_t t = 0; t + 2 < skater->indices.size(); t += 3) {
             const auto i0 = skater->indices[t], i1 = skater->indices[t + 1], i2 = skater->indices[t + 2];
             const auto source_material = skater->vertices[i0].material;
             const auto material = source_material + material_base;
             const bool is_board = source_material > 0 &&
                 skater->materials[source_material - 1].name.starts_with("Retail_Skate");
+            const bool is_hat = source_material > 0 && skater->materials[source_material - 1].name == "Retail_Hat";
             auto& target = (out.materials[material].flags & visual_material_flags::hair_passes) ? out.hair_indices : out.materials[material].alpha_mode == 2
-                ? (is_board ? board_blend : out.blend_indices)
-                : (is_board ? board_opaque : out.opaque_indices);
+                ? (is_board ? board_blend : is_hat ? hat_blend : out.blend_indices)
+                : (is_board ? board_opaque : is_hat ? hat_opaque : out.opaque_indices);
             target.insert(target.end(), {vertex_base + i0, vertex_base + i1, vertex_base + i2});
         }
+        out.actor_opaque_caster_count = static_cast<std::uint32_t>(out.opaque_indices.size()) - out.actor_opaque_first;
+        out.opaque_indices.insert(out.opaque_indices.end(), hat_opaque.begin(), hat_opaque.end());
+        out.actor_blend_caster_count = static_cast<std::uint32_t>(out.blend_indices.size()) - out.map_blend_count;
+        out.blend_indices.insert(out.blend_indices.end(), hat_blend.begin(), hat_blend.end());
         out.actor_opaque_count = static_cast<std::uint32_t>(out.opaque_indices.size()) - out.actor_opaque_first;
         out.board_opaque_first = static_cast<std::uint32_t>(out.opaque_indices.size());
         out.opaque_indices.insert(out.opaque_indices.end(), board_opaque.begin(), board_opaque.end());

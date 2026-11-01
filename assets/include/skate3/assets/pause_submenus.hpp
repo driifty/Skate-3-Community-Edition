@@ -7,6 +7,8 @@
 
 namespace skate3::assets {
 
+class ProfileSave;
+
 // The profile's game settings block (TU3 ProfileBackEnd, dword_8306707C + 0x80; defaults sub_824FFAB0; saved as chunk
 // "ProfileBackEnd::Settings" v13). Game Settings, the Music Player and On Screen Help edit it; the host applies it.
 struct GameSettings {
@@ -27,6 +29,7 @@ struct GameSettings {
     bool grind_transparency = false;         // +0xC3
     std::array<bool, 5> skatefeed{true, true, true, true, true}; // +0xC4..+0xC8 boot flow, chyron, incoming, outgoing, status
     int music_mode = 1;          // settings+212: 1 Interactive, 2 Playlist (Music Player)
+    bool operator==(const GameSettings&) const = default;
 };
 
 // Learn > Trick Guide: tricks/trickguide.swf, FrontEndState_TrickGuide (FE state 14). Three levels (categories,
@@ -219,8 +222,11 @@ public:
     bool input(FeInput) override;
     void update(double seconds) override;
     void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const override;
-    std::string player_name = "The Legend"; // HOST: the profile name (+40) is not available; the skater picker's player row text (the movie adds '#')
+    std::string player_name = "The Legend"; // the profile name (ProfileData +40); the skater picker's player row text (the movie adds '#')
     std::filesystem::path save_path = "private/cas/team.txt";
+    // ==== saves ==== The profile save: when set, the team name / logo come from its Progression::TeamData and the player name
+    // from its ProfileData (save_hooks::read_team), and every change is written back there too (save_path stays a mirror).
+    ProfileSave* profile = nullptr;
     // The player card's portrait: TU3 renders each teammate's profile photo (FrontEndState_TeamManagement_Profile_%d.Texture,
     // 0x82640EB0); HOST: an image the host captures (empty: no portrait).
     std::string portrait_image;

@@ -3,6 +3,7 @@
 #include "skate3/render/shadows.hpp"
 #include "skate3/render/vk_renderer.hpp"
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -12,7 +13,9 @@
 namespace skate3::viewer {
 
 struct RetailShadowData {
-    render::CascadeShadowSettings cascades;  // rendering/cascade_shadowmap
+    render::CascadeShadowSettings cascades;  // in use: rendering/cascade_shadowmap, or a CAS camera's collection (named)
+    render::CascadeShadowSettings base;      // rendering/cascade_shadowmap
+    std::map<std::string, render::CascadeShadowSettings, std::less<>> named; // location "cas": the cac_cameras' csm_* collections
     Vec3 sun{};                              // render_locations/<location>.sun_position
     std::array<float, 4> deck_params{};      // rendering/deck_ao (f_DeckAO_Params)
     std::array<float, 4> deck_colour{};      // f_DeckAO_Colour (827F1710 b <= 0 branch: zero)

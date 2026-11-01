@@ -39,8 +39,9 @@ extracts). Data export: `tools/cas/cas_export.py` -> `private/menu/cas/`.
   animation key); posture / style 0..3 wrap; stance toggles; hair / facial hair / brow style cycle the filtered part list
   (bald = remove for males); presets cycle cac_presets of the gender; wear style cycles alternates; colour rows step the zone's
   colours clamped (not wrapped). Morph rows (OnUpdate): held stick X / D-pad past cac_fe_morph_settings threshold 0.1 move the
-  normalized value by 0.01 per frame, clamp 0..1, ApplyMorph; Body Shape Size drives fat above 0.5 and thin below
-  (0x825FB5B8). LT / RT turn the skater (sub_82536818). Part thumbnails preview the highlighted part after 500 ms.
+  normalized value by 0.01 per 60 Hz tick, clamp 0..1, ApplyMorph; Body Shape Size drives fat above 0.5 and thin below
+  (0x825FB5B8). LT / RT turn the skater (sub_82536818). Part thumbnails preview the highlighted part on the 32nd tick
+  (the dT 16 sum passes 500). Timing: "Input timing" below.
 - Labels: HALifyString = upper case, spaces to underscores: ID_CAC_HAIRSTYLE_<HairStyle>, ID_CAC_FACIAL_HAIR_<style>,
   ID_CAC_EYEBROW_<style>, ID_CAC_SKINTONE_<SkinNormal>, ID_CAC_WEAR_STYLE_OPTION_<n>; gender row ID_CAC_CHOOSE_GENDER_MALE /
   FEMALE.
@@ -258,9 +259,75 @@ retail: no option has sub-menu 31, ReceiveInput has no key for it, and GetFilter
   follow a fresh TU3 record (goofy, style 3, truck = wheel = 0.7). Posture needs nothing in gameplay (above). Not ported:
   the live "Default" style call.
 
+## Input timing, navigation, the exit popup (V; full trace in the side-session notes `cas-input-timing.md`)
+
+- Tick: GameModule::Update 0x826D78B0 calls `FrontEndManager::Update(1666)` once per 60 Hz game tick, and
+  StateManagerFrontEndBase::Update 0x82D0A158 calls every state's OnUpdate with the constant dT 16. Nothing in CaC's OnUpdate
+  scales by time, so every held-input effect is a constant step per tick. Port: main.cpp runs `cas_analog` from a 1/60 s
+  accumulator, and the `stick=` test hook counts ticks.
+- Turn: LT / RT (byte / 255, no dead zone, used when >= 0.02) post cMsgPresCASCharacterRotate 0x9870ECF8. Its handler 0x8253B618
+  adds `value * rate`, where the rate is cac_body `Hash_165367CDE7FF6727` (0.1 rad for every body). At full trigger that is
+  6 rad/s. The port previously applied 0.05 per rendered frame.
+- Adjust screens (menus 7 / 8 / 34..36): LB - RB times 0.01, L-stick Y times -0.1, R-stick X times -0.005, R-stick Y times
+  0.005, once per tick, each gated on |v| > 0.01.
+- Sticks: cXenonPadDevice::MapStateToButtons 0x8296D5F8 applies a radial dead zone,
+  `s = m < 0.001 ? 0 : clamp((m - 0.25) * 1.4285715, 0, 1) / m`, to both sticks before any FE read. The port's version is
+  PauseMenuHost::fe_stick.
+- Navigation: input.cfg defines `AptUp = LStickU.repeat || DPadU.repeat` (likewise Down / Left / Right), each with its own pad
+  record. cInputPad::Update 0x82966F30, once per tick, works as follows:
+  - held is value > 0.5;
+  - a change locks the record for 3 polls;
+  - repeat pulses on the press poll, 24 polls later, then every 12.
+  A / B / X / Y / shoulders / Start are pressed edges only. Port: PauseMenuHost::fe_directions, for every FE screen. HOST:
+  the park editor's place mode keeps the stick for its cursor.
+- Exit popup (Finish 0x82603290): an sPopupInfo with the constructor defaults (0x82D0B0B0), so mStyle 0 = popup/sk8popup.swf and
+  mIsCancellable = 0. sk8popup's Refresh then adds no B Cancel button, only "A Select", and B does nothing. The port's
+  ConfirmPopup::cancelable defaults to false. The body field is `wordWrap + multiline + autoSize 'center'` at width 500, so the
+  sentence wraps onto two lines. The field is `createTextField('body', 1, 390, 100, 500, 1)`, and the movie spaces its picker
+  by `maxscroll * bodyLineHeight`, so maxscroll counts wrapped lines against that 1 px height (retail's spacing fits two
+  lines). Port (apt_script / apt_renderer):
+  - script `wordWrap` and TextFormat `align` are instance state;
+  - a wrapped autoSize field keeps its width;
+  - maxscroll counts the wrapped lines.
+  The movie's own dim ramps over 23 frames (intro). The user's side-by-side capture shows retail fully dimmed (141 -> 7) on the
+  frame the port's ramp began. The port therefore runs the intro to IntroComplete within the popup's first update. I: the
+  retail mechanism was not traced. Retail's final dim (about 7) is darker than the movie's 0xE5 alpha gives (about 14).
+- APT instance names resolve without case: controls/highlight_category places `mArrowRight` and its script drives
+  `mArrowright`. AptInstance::child falls back to a case-insensitive match, which brings back the Edit Style row arrows.
+- A clip a script renamed is still found by its placement name (I, from retail). controls/image_renderer's Init sets
+  `this.mRenderComponent._name` to its reserved image index each time it is initialised; Create-A-Skater's thumbnails run
+  Destroy (DeleteThumbBrowser) and Init again on every visit. AptInstance keeps `placed_name_` as the last lookup fallback.
+- Shadows in the set: each cac_camera's rendering collection (`Hash_241CC15BA939C1BA`: csm_cas_body by default, csm_cas_head /
+  face / hat / ...). Details are in the side-session notes cas-set-rendering.md. The port loads them for location "cas"
+  (retail_shadows.cpp) and switches on the camera (DebugViewer::set_shadow_collection).
+
+## The skater from its parts (in place; 2026-11-01)
+
+TU3 builds the CAS character from components (CharacterEntity::CreateCopyFromComponents 0x82C25AE0) and swaps parts on it
+in place; the port did a Python rebuild (old project worker -> glTF -> tools/glb_to_skater.py, about 2 s) and then reloaded
+the whole set with a new menu host. That reload was the freeze, it delayed and reordered the hover previews, and its
+`open_cas` (crossbar toggled on, then `open_screen` making it play its leave) was the "test menu" flash.
+
+The port now works as follows:
+- **Reading the parts:** `assets/cas_parts.hpp` reads the part data straight from the game's
+  `data/content/createacharacter.big`:
+  - the cas_db recipe XML (`cas_db.cpp`: `<comp>/<mod>/<lod idx=0 arenaid>/<matinst>/<matvar>`, `<mat type>/<sp chn>`);
+  - each part model's RX2 (`cas_part_geometry.cpp`: skin, bones, dense morph targets);
+  - each material's texture RX2s, plus the per-part native bank (`cas_part_material.cpp`).
+- **Assembling:** `tools/deck_viewer/cas_live_skater.hpp` caches parts, textures and banks for the process and assembles on
+  a worker thread.
+- **Showing:** `DebugViewer::replace_character` swaps the skater in the running scene (`DebugViewerOptions::live_character`):
+  - It re-uploads the set, board and skater with the pipelines reused.
+  - The new skin is renumbered onto the live joint table by name.
+  - Joints the host has not posed ride on their parent.
+- **Morphs:** a morph-only change sets the new positions at once (`set_character_positions`).
+- **Gender switch:** this still reloads the set, because the set's animation and posture loops are per gender.
+- **Opening:** `open_cas` opens Edit Skater with no crossbar (`PauseFrontEnd::open_screen_alone`).
+- **Finish:** writes the player's skater from the same assembly (`save_skater_model` / `save_material_maps`).
+- **Fallback:** the Python build stays as the fallback when createacharacter.big or the bank inputs are missing.
+
 ## Port
 
 `assets/include/skate3/assets/create_skater.hpp`, `assets/src/create_skater.cpp`: PartDb, AttribDb, Record, CasSession and
-CreateSkaterScreen (the FE state). HOST policies: every progression unlock is unlocked (no career save), so promo / special
-packs stay hidden and the rest is available; the skater is rebuilt by tools/cas/cas_build.py and the CAS set reloads
-(no in-place part swap in the renderer yet).
+CreateSkaterScreen (the FE state). HOST policy: every progression unlock is unlocked (there is no career save), so promo /
+special packs stay hidden and the rest is available. The skater is assembled in place ("The skater from its parts" above).

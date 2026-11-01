@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+// ==== saves ==== Photos, replays and skate.Parks: the content saves that sit next to SKATER.P, read only
+// (research/SAVE_PHOTOS_REPLAYS_PARKS.md has every layout, with TU3 addresses and sample values).
+//
+// One container per type (Xbox: an STFS package PHOTO_SKATER / CFOTO_SKATER / REPLY_SKATER / SPARK_SKATER, every file inside
+// MC02-wrapped like SKATER.P; PS3: a folder BLUS30464-<NAME> with the bare payloads; the port reads a plain folder of either):
+//   INDEX     [CRC][u32 id x 112] the item ids, ascending, zero padded (CFOTO: [CRC][0xABCD0002][ids])
+//   DDATA     [CRC] + the fixed-size metadata records, one per id in INDEX order (the rest is heap garbage)
+//   <id>.H    [CRC][0][16][2][0][JPEG 160 x 90 ...][JPEG size as the last word]  (id in upper-case hex)
+//   <id>.B    [CRC][body]: the park / replay / photo itself
+//   RMCDEL    32 bytes, u32 at +0 = deleted .H/.B pairs whose STFS space the next save reuses (never read on load: ignored)
+// Every payload's first word is ea_memcard_payload_crc(payload) (a replay body: + 5000).
+// What the port does with them is in save_hooks.hpp (apply_content_saves): nothing yet; parks / photos / replays stay in the
+// port's own formats until those systems read these.
+#include "skate3/assets/stfs_package.hpp"
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace skate3::assets {
+
+enum class ContentKind : std::uint8_t { photo = 1, career_photo = 2, replay = 3, park = 4 }; // eBeMemcardSave
+std::string_view content_container_name(ContentKind); // "PHOTO_SKATER", "CFOTO_SKATER", "REPLY_SKATER", "SPARK_SKATER"
+std::optional<ContentKind> content_kind_of(std::string_view name); // a container / folder name that contains one of those
+inline std::size_t content_max_items(ContentKind k) { return k == ContentKind::replay ? 60 : 100; } // AssignNextSaveIndexName
+// A file as the game reads it: the payload (CRC word + data), an Xbox MC02 wrapper checked and removed. Throws on a bad wrapper.
+std::vector<std::uint8_t> content_payload(std::vector<std::uint8_t> file);
+bool content_crc_ok(std::span<const std::uint8_t> payload, std::uint32_t extra = 0); // IsCrcPass 0x82BF8330
+
+class ContentContainer {
+public:
+    // A folder (PS3 save folder or a port folder of the files) or an Xbox STFS package file. Throws when INDEX is unreadable.
+    static ContentContainer open(const std::filesystem::path&, ContentKind);
+    ContentKind kind = ContentKind::park;
+    bool xbox = false;                        // read from MC02-wrapped files (Xbox); a PS3 folder has bare payloads
+    std::vector<std::uint32_t> ids;           // INDEX, in file order
+    std::vector<std::uint8_t> ddata;          // the DDATA payload (empty for a type saved without one)
+    std::size_t record_size() const;          // DDATA record stride: park 224, replay 24, photo 32, career photo 288 (PS3 320)
+    std::span<const std::uint8_t> record(std::size_t index) const; // the index-th DDATA record (empty when out of range)
+    std::vector<std::uint8_t> read(std::uint32_t id, char letter) const; // 'H' / 'B' payload of an item ({} when missing)
+private:
+    std::filesystem::path path_;
+    std::optional<StfsPackage> package_;
+    std::vector<std::uint8_t> file(const std::string& name) const;
+};
+// The 160 x 90 JPEG of an item's .H payload ({} when the size word is out of range).
+std::vector<std::uint8_t> content_thumbnail(std::span<const std::uint8_t> header_payload);
+
+// ---- skate.Parks (SPARK) ----
+struct SavedParkInfo {                         // DDATA record, 224 bytes (populate 0x825208D0, load 0x825207D0)
+    std::uint64_t online_id = ~0ull, owner_id = 0, source_online_id = ~0ull, editor_id = 0;
+    std::uint64_t block_hash = 0;              // FNV-1/64 of the park data block (park_block_hash)
+    std::uint32_t file_id = ~0u;
+    std::uint64_t template_id = ~0ull;         // the park template / world it was built on
+    bool downloaded = false, needs_dlc = false; // community park; uses Skate Create DLC pieces ("CCF0007")
+    std::string name, author, tags;            // 16-byte name, 16-byte author gamertag, "#Funny, Other"
+};
+SavedParkInfo read_saved_park_info(std::span<const std::uint8_t> record224);
+struct SavedPark {                             // .B body (builder 0x82520058; block writer sub_825129D0, reader sub_82514318)
+    struct Piece { std::array<float, 3> position{}; std::array<float, 4> rotation{}; std::uint64_t asset = 0; std::array<float, 3> tint{}; };
+    struct Object { std::array<float, 3> position{}; std::array<float, 4> rotation{}; std::uint64_t asset = 0; std::uint32_t enabled = 1; };
+    bool legacy = false;                       // no 0xABCD0001 magic: the whole body is the block, no screenshot
+    std::vector<std::uint8_t> block;           // the park data block as saved (its FNV-1/64 is SavedParkInfo::block_hash)
+    std::uint32_t version = 0;                 // 12
+    std::uint64_t template_id = ~0ull;
+    std::vector<Piece> terrain;                // block A "Skate.Park Terrain Save Data": 48-byte pieces (asset: saved id, arena_from_saved)
+    std::vector<Object> objects;               // block B: dynamic objects (DMOs), 40 bytes each
+    std::vector<std::uint64_t> terrain_models, object_models; // blocks C, D
+    std::array<float, 16> start_matrix{};      // Simulation workspace [24..27] (I: where the editor / skater starts)
+    std::vector<std::uint32_t> unlock_hashes;  // FNV-1/32 of the skatepark_unlock_* tags the pieces need
+    std::vector<std::string> dlc_codes;        // "CCF0007"
+    std::vector<std::uint8_t> teleporters;     // block E, 524 bytes (4 x 130-byte records, fields NF)
+    std::vector<std::uint8_t> screenshot;      // 1152 x 640 JPEG
+};
+SavedPark parse_saved_park(std::span<const std::uint8_t> body_payload); // throws when the block does not parse to its length
+std::uint64_t park_block_hash(std::span<const std::uint8_t> block);     // sub_82514D58: FNV-1/64 (multiply, then xor)
+// Terrain piece ids are the repo's park-catalogue arena ids (private/menu/park_catalog.txt) with bit 0x4'0000'0000 cleared.
+inline std::uint64_t arena_from_saved(std::uint64_t id) { return (id >> 32) == 0x2C701703u ? id | 0x400000000ull : id; }
+inline std::uint64_t saved_from_arena(std::uint64_t id) { return (id >> 32) == 0x2C701707u ? id & ~0x400000000ull : id; }
+
+// ---- replays (REPLY) ----
+struct ReplayInfo { std::uint32_t file_id = 0, length_seconds = 0; std::uint64_t location = ~0ull; }; // DDATA record, 24 bytes
+ReplayInfo read_replay_info(std::span<const std::uint8_t> record24);
+struct ReplayHeader {                          // the .B preamble (SerializeReplayDataToDataBuffer 0x8251B290), packed big-endian
+    std::vector<std::uint8_t> park_block;      // the park the replay was filmed in (empty: not in a skate.Park)
+    std::array<float, 3> position{};
+    std::uint64_t world_hint = 0, world_id = 0; // world id: + 1,000,000 for RPLY2, + 99,999 for RPLY1
+    float trim_start = 0.f, trim_end = 1.f;
+    std::vector<std::uint8_t> hull_states, recipes; // the challenge hull restore buffer; the skaters' character recipes
+    std::string version;                       // "RPLY2" (made with Skate Create DLC) / "RPLY1"
+    std::size_t stream_at = 0;                 // payload offset of the DataMan frame stream (TU3's tracker dump; NF records)
+};
+ReplayHeader parse_replay_header(std::span<const std::uint8_t> body_payload); // throws when the preamble does not parse
+
+// ---- photos (PHOTO / CFOTO) ----
+struct PhotoBody { std::vector<std::uint8_t> jpeg, dxt_header, dxt; }; // CFOTO adds a 16-byte texture header + DXT1 512 x 256 mips
+PhotoBody parse_photo_body(ContentKind, std::span<const std::uint8_t> body_payload);
+
+} // namespace skate3::assets

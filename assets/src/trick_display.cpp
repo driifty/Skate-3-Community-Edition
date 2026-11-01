@@ -44,7 +44,7 @@ void TrickDisplayScreen::update(double seconds){
 void TrickDisplayScreen::render(std::vector<render::UiVertex>& v,std::vector<render::UiBatch>& b)const{if(input_.available)player_->render(v,b);}
 AptValue TrickDisplayScreen::global(std::string_view name){
     for(const char* object:{"ScreenManager","TrickDisplay","Tricks","HUDComponents","FELanguage"})if(name==object)return AptValue::path("_global."+std::string(name));
-    if(name=="Screen_EdgeOffset")return AptValue::of(0);return {};
+    if(name=="Screen_EdgeOffset")return AptValue::of(apt_hud_edge_offset());return {};
 }
 AptValue TrickDisplayScreen::invoke(const AptValue& object,std::string_view method,std::span<const AptValue> args){
     if(object.text=="_global.ScreenManager"&&method=="OnLoaded"){if(args.size()>1)screen_=args[1];return {};}

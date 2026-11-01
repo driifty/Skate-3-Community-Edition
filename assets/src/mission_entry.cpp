@@ -32,7 +32,7 @@ struct MissionEntryScreen::Movie : AptHost {
     }
     AptValue global(std::string_view name)override{
         for(const char* object:{"ScreenManager","Game","SignUpPoster","HUDComponents","Mission","Audio","FELanguage","StartHub","TeammateSelect"})if(name==object)return AptValue::path("_global."+std::string(name));
-        if(name=="Screen_EdgeOffset")return AptValue::of(0);
+        if(name=="Screen_EdgeOffset")return AptValue::of(is_overlay?apt_hud_edge_offset():apt_screen_edge_offset()); // the HUD overlay reaches the screen edges
         return {};
     }
     const AptTextureBinding* image_texture(std::string_view name)const override{return textures?textures(name):nullptr;}

@@ -47,7 +47,7 @@ void PhoneListScreen::render(std::vector<render::UiVertex>& v, std::vector<rende
 AptValue PhoneListScreen::global(std::string_view name) {
     for (const char* object : {"ScreenManager", "HUDComponents", "Game", "SkatePark", "FELanguage"})
         if (name == object) return AptValue::path("_global." + std::string(name));
-    if (name == "Screen_EdgeOffset") return AptValue::of(0);
+    if (name == "Screen_EdgeOffset") return AptValue::of(apt_hud_edge_offset());
     return {};
 }
 AptValue PhoneListScreen::invoke(const AptValue& object, std::string_view method, std::span<const AptValue> args) {

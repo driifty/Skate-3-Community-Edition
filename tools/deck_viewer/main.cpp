@@ -46,6 +46,7 @@
 #include "living_world.hpp" // ==== living world ====
 #include "living_world_system.hpp"
 #include "session_marker.hpp" // ==== session marker ====
+#include "cas_live_skater.hpp" // ==== Create-A-Skater ====
 #include "skate3/anim/animation_banks.hpp"
 #include "skate3/anim/animation_frames.hpp"
 #include "skate3/anim/pose_math.hpp"
@@ -54,6 +55,12 @@
 #include "../../viewer/examples/pause_menu_host.hpp"
 #if defined(SKATE3_HAS_MISSIONS)
 #include "../../viewer/examples/mission_host.hpp"
+#include "../../viewer/examples/career_save.hpp"
+// ==== saves ==== the challenge / progression-action names the career save maps its ids to (loaded once)
+static const skate3::viewer::host::CareerNames& career_names(){
+    static const auto names=skate3::viewer::host::load_career_names(skate3::viewer::host::resolve_demo_asset("private/mission-data"));
+    return names;
+}
 #endif
 #include "skate3/gesture.hpp"
 #include "skate3/ollie_graph.hpp"
@@ -187,7 +194,7 @@ struct FreePlaySession { bool active=false; assets::FreeSkateOptionsModel settin
 #endif
 };
 struct MapTravelRequest { std::string id,district; std::filesystem::path map; bool signup=false; std::filesystem::path character; /* non-empty: reload this map with that skinned character (Free Play skater picker) */
-                        bool resume_career=false, scene=false, leave_scene=false, open_crossbar=false, scene_swap=false; int scene_row=1; /* scene: show the picker in the character-creator set; leave_scene: return to the saved map */  double scene_seconds=0.;
+                        std::string open_screen; /* with open_crossbar: that row's screen opened over it */ bool resume_career=false, scene=false, leave_scene=false, open_crossbar=false, scene_swap=false; int scene_row=1; /* scene: show the picker in the character-creator set; leave_scene: return to the saved map */  double scene_seconds=0.;
                         std::chrono::steady_clock::time_point requested_at=std::chrono::steady_clock::now();
                         bool cas=false; /* ==== Create-A-Skater ==== the set shows Edit Skater instead of the picker (scene_swap: resume it with a rebuilt skater) */
                         bool skate_with=false; std::string skate_with_list; std::string spawn_at; /* Call Skater: reload this map with these called pros (comma list), at x,y,z */
@@ -219,6 +226,51 @@ static std::array<float,6> cas_custom_graphic(const std::array<float,4>& p){
     const float c=std::cos(p[0]),n=std::sin(p[0]),s=p[1],u0=p[2]-.5f,v0=p[3]-.5f;
     return {s*c,-s*n,s*(c*u0-n*v0)+.5f,2.f*s*n,2.f*s*c,2.f*s*(n*u0+c*v0)+.5f};
 }
+// ==== Create-A-Skater ==== the parts assembled in C++ from the game data (cas_live_skater.hpp), one instance for the process (its
+// caches), opened once on first use: the bank inputs (big/db.big, big/shaders_final.big) from --game-data's folder, else a raw
+// "skate 3 data/game/data" up the tree; createacharacter.big beside them (content/), in the playtest's game_data (content/ or
+// loose), else up the tree.
+static viewer::host::CasLiveSkater& cas_live_skater(){static viewer::host::CasLiveSkater s;return s;}
+static bool open_cas_live(const std::optional<std::filesystem::path>& game_big_dir){
+    auto& cas_live=cas_live_skater();
+    static bool tried=false;
+    if(tried)return cas_live.ready();
+    tried=true;
+    std::error_code ec;
+    const auto up=[&](const std::filesystem::path& relative){
+        for(auto dir=std::filesystem::absolute(".",ec);;dir=dir.parent_path()){
+            if(std::filesystem::exists(dir/relative,ec))return dir/relative;
+            if(dir==dir.parent_path())return std::filesystem::path{};
+        }
+    };
+    std::filesystem::path data=game_big_dir?game_big_dir->parent_path():std::filesystem::path{};
+    if(data.empty()||!std::filesystem::exists(data/"big/db.big",ec)||!std::filesystem::exists(data/"big/shaders_final.big",ec)){
+        const auto raw=up("skate 3 data/game/data/big/shaders_final.big");data=raw.empty()?std::filesystem::path{}:raw.parent_path().parent_path();}
+    std::filesystem::path cac;
+    for(const auto& c:{data.empty()?std::filesystem::path{}:data/"content/createacharacter.big",std::filesystem::path("../game_data/content/createacharacter.big"),
+                       std::filesystem::path("../game_data/createacharacter.big"),up("skate 3 data/game/data/content/createacharacter.big")})
+        if(!c.empty()&&std::filesystem::exists(c,ec)){cac=c;break;}
+    if(data.empty())std::cout<<"CAS_PARTS no db.big + shaders_final.big (the game's data/big folder)\n";
+    else if(cac.empty())std::cout<<"CAS_PARTS no createacharacter.big (copy it from the game's data/content folder into game_data/content)\n";
+    else cas_live.open(cac,data,"private");
+    return cas_live.ready();
+}
+// ==== Create-A-Skater ==== a saved build whose native banks predate the scene bindings (word 16, tools/cas/upgrade_scene_bindings.py)
+// is refused by the set's lighting (apply_character_scene_lighting): such a build is not shown, the set rebuilds the record anyway
+static bool cas_banks_current(std::filesystem::path skater){
+    skater.replace_extension(".native.s3matx");
+    std::ifstream in(skater,std::ios::binary);
+    if(!in)return true; // no banks of its own: the shared (upgraded) banks are used
+    char magic[8]{};std::uint32_t count=0;
+    if(!in.read(magic,8)||std::string_view(magic,8)!="S3MATX01"||!in.read(reinterpret_cast<char*>(&count),4))return false;
+    for(std::uint32_t e=0;e<count;++e){
+        std::uint16_t name=0;std::uint32_t head[4]{};
+        if(!in.read(reinterpret_cast<char*>(&name),2)||!in.seekg(name,std::ios::cur)||!in.read(reinterpret_cast<char*>(head),sizeof head))return false;
+        if(head[0]==4){std::uint32_t words[17]{};if(head[3]<sizeof words||!in.read(reinterpret_cast<char*>(words),sizeof words)||words[16]==0)return false;in.seekg(head[3]-sizeof words,std::ios::cur);}
+        else in.seekg(head[3],std::ios::cur);
+    }
+    return static_cast<bool>(in);
+}
 int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTravelRequest>& next_map,const std::optional<MapTravelRequest>& arrival,std::shared_ptr<void>& carried_window,std::shared_ptr<void>& carried_renderer,std::unique_ptr<viewer::host::PauseMenuHost>& carried_loader) {
     const auto run_load_began=std::chrono::steady_clock::now();
 #if !defined(SKATE3_HAS_MISSIONS)
@@ -227,7 +279,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
     viewer::scene_sun_yaw_degrees=0.f; // room rotation must not leak into the district on return
     try {
         if (argc < 3) {
-            std::cerr << "Usage: skate3_deck_viewer PROFILE.s3deck MAP(.skate|.s3collision) [--physical-skater] [--no-vsync] [--msaa 1|2|4|8] [--no-aa] [--no-menu] [--menu-open 0|1] [--frames N] [--screenshot PNG]\n"
+            std::cerr << "Usage: skate3_deck_viewer PROFILE.s3deck MAP(.skate|.s3collision) [--physical-skater] [--no-vsync] [--msaa 1|2|4|8] [--no-aa] [--upscale nearest|linear|bicubic] [--window-size W,H] [--no-menu] [--menu-open 0|1] [--frames N] [--screenshot PNG]\n"
                          "       [--anim-assets DIR] [--anim-db DB.BIG] [--static-skater] [--anim-trace] [--script-input FILE] [--script-ticks N]\n"
                          "       [--host-wallride] [--wallride-trace]\n";
             return 2;
@@ -363,9 +415,17 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // Rendering only: physics stays on the profile's fixed timestep (accumulator below).
             if(arg=="--validation"){options.validation=true;continue;}
             if(arg=="--hidden"){options.hidden=true;continue;} // never show the window (scripted runs / screenshots / --record)
+            if(arg=="--aspect"){ // widescreen fix (render_resolution.hpp): fill = the image takes the window's aspect (default), pillarbox = 16:9 with bars
+                const std::string v=i+1<argc?argv[++i]:"";
+                if(v=="fill")options.resolution.aspect=render::RenderResolution::Aspect::follow_output;
+                else if(v=="pillarbox")options.resolution.aspect=render::RenderResolution::Aspect::pillarbox;
+                else throw std::invalid_argument("--aspect must be fill or pillarbox");
+                continue;
+            }
             if(arg=="--print-fps"){options.print_fps=true;continue;} // diagnostic: half-second fps + camera to stdout
             if(arg=="--physical-skater"){physical_skater=true;continue;}
             if(arg=="--character"&&i+1<argc){character_model=argv[++i];continue;}
+            if(arg=="--default-skater"||arg=="--saved-skater")continue; // ==== saves ==== the launch skater choice (main launch_player_skater)
             if(arg=="--no-character"){draw_character=false;continue;}
             if(arg=="--actor-test"&&i+1<argc){actor_test_copies=static_cast<unsigned>(std::stoul(argv[++i]));continue;}
             if(arg=="--living-world"){lw_enabled=true;continue;}
@@ -452,6 +512,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--camera-invert-y"){camera_invert_y=true;continue;} // ==== camera ==== the game's camera invert Y option (off by default)
             if (arg == "--no-vsync") { options.vsync = false; continue; }
             if (arg == "--no-aa") { options.msaa_samples = 1; continue; }
+            if (arg == "--screenshot-window") { options.screenshot_window = true; continue; } // --screenshot saves the window image (after the upscale)
             if (arg == "--no-board-model") { load_retail_board = false; continue; }
             if (arg == "--wire-volumes") { wire_volumes = true; continue; }
             if (arg == "--no-board-shadow") { options.board_shadow = false; continue; }
@@ -511,6 +572,19 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             else if(arg=="--inspection-scale") {inspection_scale=std::stof(argv[++i]);if(!std::isfinite(inspection_scale)||inspection_scale<=0.f)throw std::invalid_argument("inspection scale must be finite and positive");}
             else if (arg == "--frames") options.frames = std::stoull(argv[++i]);
             else if (arg == "--msaa") options.msaa_samples = static_cast<std::uint32_t>(std::stoul(argv[++i]));
+            else if (arg == "--upscale") { // presentation only: the 1280x720 image in a larger window
+                const std::string v = argv[++i];
+                options.upscale = v == "nearest" ? UpscaleFilter::nearest : v == "linear" ? UpscaleFilter::linear
+                                : v == "bicubic" ? UpscaleFilter::bicubic : throw std::invalid_argument("--upscale must be nearest, linear or bicubic");
+            }
+            else if (arg == "--window-size") { // initial window client size W,H (or WxH); default 1600,900
+                const std::string v = argv[++i];
+                const std::size_t split = v.find_first_of(",x");
+                if (split == std::string::npos) throw std::invalid_argument("--window-size expects W,H");
+                options.width = std::stoi(v.substr(0, split));
+                options.height = std::stoi(v.substr(split + 1));
+                if (options.width <= 0 || options.height <= 0) throw std::invalid_argument("--window-size must be positive");
+            }
             else if (arg == "--screenshot") options.screenshot = argv[++i];
             else throw std::invalid_argument("unknown option " + arg);
         }
@@ -675,11 +749,30 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #endif
         menu_options.mission_entries=mission_entries_enabled;
 #if defined(SKATE3_HAS_MISSIONS)
+        // ==== saves ==== the unlocks live in the profile's SKATER.P (UnlockablesBackEnd 0xDC90B828); a standalone
+        // UnlockablesBackEnd.chunk from before is read once and moved into it
         const auto unlock_component=viewer::host::resolve_demo_asset(native_profile_dir/"UnlockablesBackEnd.chunk");
+        auto& profile_save=viewer::host::PauseMenuHost::profile_save();
         if(!session.unlock_component_loaded){
             session.unlock_component_loaded=true;
-            if(std::filesystem::exists(unlock_component))try{session.saved_unlocks=assets::read_native_unlock_chunk(unlock_component);std::cout<<"UNLOCK_SAVE loaded active="<<session.saved_unlocks.active_count<<'\n';}
-            catch(const std::exception& error){session.unlock_component_writable=false;std::cerr<<error.what()<<"; original component preserved, writes disabled\n";}
+            if(profile_save.path().empty())profile_save.open(viewer::host::resolve_demo_asset(native_profile_dir)); // main may have opened it
+            auto& cas=viewer::host::PauseMenuHost::cas_session(); // the player's skater lives in it too (CAC slot 0)
+            if(!cas.profile){cas.profile=&profile_save;cas.data_dir=viewer::host::resolve_demo_asset("private/menu/cas");cas.record_path=viewer::host::resolve_demo_asset("private/cas")/"record.txt";}
+            assets::save_hooks::set_save_hook_log(true);
+            assets::save_hooks::apply_profile_save(profile_save,{&menu_options.settings}); // every component's hook (assets/save_hooks.hpp)
+            assets::save_hooks::apply_content_saves(viewer::host::resolve_demo_asset(native_profile_dir)); // parks / replays / photos beside it
+            // the career the save holds (challenge status + progression actions) becomes the port's (viewer/examples/career_save.hpp)
+            if(career_names().empty())std::cout<<"CAREER_SAVE no private/mission-data/missions.csv: the career is not loaded from SKATER.P\n";
+            else if(!session.career_progress)try{
+                if((session.career_progress=viewer::host::career_from_save(profile_save,career_names())))
+                    std::cout<<"CAREER_SAVE loaded "<<session.career_progress->completed.size()<<" completed, "<<session.career_progress->available.size()<<" available challenges from SKATER.P\n";
+            }catch(const std::exception& error){std::cerr<<"CAREER_SAVE not loaded: "<<error.what()<<'\n';}
+            try{
+                if(const auto saved=profile_save.unlocks()){session.saved_unlocks=*saved;std::cout<<"UNLOCK_SAVE loaded from SKATER.P active="<<session.saved_unlocks.active_count<<'\n';}
+                else if(std::filesystem::exists(unlock_component)){
+                    session.saved_unlocks=assets::read_native_unlock_chunk(unlock_component);session.unlock_component_dirty=true;
+                    std::cout<<"UNLOCK_SAVE moved "<<unlock_component.string()<<" into SKATER.P active="<<session.saved_unlocks.active_count<<'\n';}
+            }catch(const std::exception& error){session.unlock_component_writable=false;std::cerr<<error.what()<<"; original component preserved, writes disabled\n";}
         }
         bool new_unlock=false;
         if(session.career_progress){
@@ -687,7 +780,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             for(const auto& recipe:earned)new_unlock=session.saved_unlocks.unlock(1,assets::native_unlock_name_hash(recipe))||new_unlock;
         }
         session.unlock_component_dirty=session.unlock_component_dirty||new_unlock;
-        if(session.unlock_component_dirty&&session.unlock_component_writable)try{assets::write_native_unlock_chunk(unlock_component,session.saved_unlocks);session.unlock_component_dirty=false;}
+        if(session.unlock_component_dirty&&session.unlock_component_writable)try{profile_save.set_unlocks(session.saved_unlocks);profile_save.write();session.unlock_component_dirty=false;}
         catch(const std::exception& error){std::cerr<<error.what()<<"; runtime unlocks retained\n";}
         menu_options.unlocked_skater_recipes=viewer::host::saved_character_unlocks(session.saved_unlocks,viewer::host::resolve_demo_asset("private/menu/freeplay-roster.txt"));
 #endif
@@ -708,6 +801,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(in_park&&!park_mode)mode+="Park";else if(!in_park&&park_mode)mode.resize(mode.size()-4);
             menu_options.map_stem=in_park?options.map.stem().string():std::string(); // Save Park's park
         }
+        // Widescreen fix: the HUD / menu movies read Screen_EdgeOffset when they are built (below, before the viewer exists), so the
+        // first scene lays the UI out for the window's aspect now; a travel keeps the size the last viewer drew at (set_apt_screen).
+        if(!carried_window&&!carried_renderer)
+            assets::set_apt_screen(render::internal_extent(options.resolution,{static_cast<std::uint32_t>(options.width),static_cast<std::uint32_t>(options.height)}));
         std::unique_ptr<viewer::DebugViewer> preloader;
         viewer::host::PauseMenuHost* loading_host=previous_menu.get();
         const auto start_preloader=[&]{
@@ -718,6 +815,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             viewer::DebugViewerOptions placeholder;placeholder.width=options.width;placeholder.height=options.height;placeholder.vsync=options.vsync;
             placeholder.hidden=options.hidden; // --hidden runs travel without ever showing (or focusing) a window
             placeholder.resolution=options.resolution;placeholder.validation=options.validation;placeholder.msaa_samples=options.msaa_samples;placeholder.print_controls=false;placeholder.title=options.title;
+            placeholder.upscale=options.upscale;
             placeholder.placeholder_world=true;placeholder.hidden=options.hidden;placeholder.reuse_window=std::move(carried_window);
             const bool retained=static_cast<bool>(carried_renderer);placeholder.reuse_renderer=std::move(carried_renderer);
             preloader=std::make_unique<viewer::DebugViewer>(placeholder);
@@ -730,7 +828,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 menu=std::move(previous_menu);reused_picker_menu=true;loading_host=menu.get();
                 reused_menu_resources=true;
                 std::cout<<"SKATER_PICKER reuse menu; no loading overlay\n";
-            } else if(previous_menu&&arrival&&!(arrival->scene_swap&&arrival->cas)&&(arrival->scene||arrival->leave_scene||arrival->resume_career)&&previous_menu->can_reuse_for(menu_options)){
+            } else if(previous_menu&&arrival&&!arrival->cas&&(arrival->scene||arrival->leave_scene||arrival->resume_career)&&previous_menu->can_reuse_for(menu_options)){
+                // ==== Create-A-Skater ==== not for the set: a reused host keeps Edit Skaters (team management) open under Edit Skater,
+                // and the front end draws every open screen, so it showed through the createskater movie's transitions
                 start_preloader();
                 menu=std::move(previous_menu);loading_host=menu.get();reused_menu_resources=true;
                 menu->prepare_mode(menu_options.crossbar_mode);
@@ -750,6 +850,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(!menu) std::cout<<"Pause menu disabled: work/retail-ui not found\n";
             else if(open_menu&&menu_enabled) menu->toggle();
             if(menu)menu->set_called_skaters(lw_skate_with); // ==== Call Skater ==== spawned rows
+            if(menu&&arrival&&!arrival->open_screen.empty()&&!menu->open_screen(arrival->open_screen))std::cout<<"MENU no screen for row "<<arrival->open_screen<<'\n'; // ==== Create-A-Skater ==== back to Edit Skaters
             if(menu&&!open_menu_screen.empty()&&!menu->open_screen(open_menu_screen))std::cout<<"MENU no screen for row "<<open_menu_screen<<'\n';
             if(open_freeskate_options&&menu&&menu->freeskate_options_screen())menu->freeskate_options_screen()->open();
             if(menu)menu->freeskate_options_model()=session.settings;
@@ -786,6 +887,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             };
         }
         options.defer_character_presentation=scene_picker||session.active||(arrival&&(arrival->leave_scene||arrival->resume_career));
+        options.live_character=cas_scene; // ==== Create-A-Skater ==== the skater is swapped in place (DebugViewer::replace_character)
         viewer::DebugViewer viewer(options);
         if(menu){
             const bool same=preloader&&loading_host&&menu->same_ui_textures(*loading_host);
@@ -959,7 +1061,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // new-career flow yet) and the default skater keeps the old defaults (regular, no style call, 0.7 / 0.7).
         std::optional<std::array<float,2>> cas_equipment;
         if(!scene_picker){auto& cas=viewer::host::PauseMenuHost::cas_session();
-            if(std::filesystem::exists(viewer::host::resolve_demo_asset("private/cas/record.txt"))&&cas.ensure_loaded()){
+            if(cas.saved()&&cas.ensure_loaded()){ // a skater saved in SKATER.P or private/cas/record.txt
                 cas_equipment={cas.record.truck,cas.record.wheel};
                 const bool custom=!(session.active&&session.regular_stance);
                 if(graph){graph->set_truck_tightness(cas.record.truck);
@@ -1002,7 +1104,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // ==== Create-A-Skater ==== PlayGestureAnimation 0x82604AD0: a gesture clip (tools/cas/bake_gestures.py, same CASC layout) plays
         // once over the waiting loop, then the loop resumes (HOST: switched, not blended)
         struct{std::vector<anim::Sqt> bind,frames;std::uint32_t bones=0,count=0;float fps=30.f;double start=0.;bool playing=false;} cas_gesture; // start: scene_seconds
-        struct{float left_y=0.f,right_x=0.f,right_y=0.f,shoulders=0.f;int frames=0;} cas_test_stick; // --menu-input "stick=ly;rx;ry;lb-rb;frames"
+        struct{float left_y=0.f,right_x=0.f,right_y=0.f,shoulders=0.f;int frames=0;} cas_test_stick; // --menu-input "stick=ly;rx;ry;lb-rb;ticks"
+        double cas_tick=0.0; // OnUpdate's 60 Hz FE tick (FrontEndManager::Update(1666) -> OnUpdate(dT 16) once per game tick)
+        std::uint64_t cas_shadow_camera=~0ull; // the cac_camera whose shadow collection this scene's viewer has
         // Posture (sub_82539688: record posture 1 stiff / 2 slouch / 3 buff -> cac_posture): the gesture files' POSTURE_*_POSE, additive
         // over the loop (tools/cas/bake_gestures.py posture_<gender>.casp; I: layered last, as ACS AddSQT)
         std::vector<anim::Sqt> cas_posture;
@@ -3694,6 +3798,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         const auto& com_trajectory=physics_air.centre_of_mass_trajectory();
                         roots.update_known_air(out.reckoning_system,com_trajectory.position,{f(out.com[0]),f(out.com[1]),f(out.com[2]),0.f},false,1u,false);
                         const auto target=blend_board(roots.known_air_board_target(frame_of(drive_part_0)),true);
+                        if(animated_board_trace)std::cout<<"COM_PLACEMENT tick "<<lab.ticks()<<" target Z "<<target[2][0]<<','<<target[2][1]<<','<<target[2][2]
+                                                       <<" yaw "<<std::atan2(target[2][0],target[2][2])*57.29578f<<" pos "<<target[3][0]<<','<<target[3][1]<<','<<target[3][2]
+                                                       <<" | trajectory "<<com_trajectory.position[0]<<','<<com_trajectory.position[1]<<','<<com_trajectory.position[2]
+                                                       <<" | root Z yaw "<<std::atan2(roots.animation_to_world[2][0],roots.animation_to_world[2][2])*57.29578f
+                                                       <<" pos "<<roots.animation_to_world[3][0]<<','<<roots.animation_to_world[3][1]<<','<<roots.animation_to_world[3][2]
+                                                       <<" | board part "<<f(drive_part_0[12])<<','<<f(drive_part_0[13])<<','<<f(drive_part_0[14])<<'\n';
                         ik_physical_board=target;
                         BoardPose board{};
                         for(unsigned c=0;c<4;++c)for(unsigned k=0;k<4;++k)board[c][k]=std::bit_cast<std::uint32_t>(target[c][k]);
@@ -3762,6 +3872,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const bool landing=state==PS::LandingOnDeck;
                     const auto apply=[&](const rf::Frame& target){ // skeleton_air apply_board (fast blend), as the Biped update
                         const auto effective=blend_board(target,true);ik_physical_board=effective;
+                        if(animated_board_trace)std::cout<<"AIR_BOARD tick "<<lab.ticks()<<" target "<<target[3][0]<<','<<target[3][1]<<','<<target[3][2]
+                                                       <<" effective "<<effective[3][0]<<','<<effective[3][1]<<','<<effective[3][2]
+                                                       <<" Z "<<effective[2][0]<<','<<effective[2][1]<<','<<effective[2][2]<<'\n';
                         BoardPose board{};for(unsigned col=0;col<4;++col)for(unsigned k=0;k<4;++k)board[col][k]=std::bit_cast<std::uint32_t>(effective[col][k]);
                         lab.set_hook_target(animation_board_quaternion(board,reference_joint_build_candidate()),board);return effective;};
                     const rf::Frame hippy_old_root=roots.animation_to_world; // ==== hippy ====
@@ -4081,7 +4194,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 const rf::V4 rel{com[0]-f(d[4]),com[1]-f(d[5]),com[2]-f(d[6]),0.f};
                 std::cout<<" | animation COM "<<com[0]<<','<<com[1]<<','<<com[2]<<" in deck frame "
                          <<rf::dot3(rel,rf::V4{f(d[16]),f(d[17]),f(d[18]),0.f})<<','<<rf::dot3(rel,rf::V4{f(d[20]),f(d[21]),f(d[22]),0.f})<<','
-                         <<rf::dot3(rel,rf::V4{f(d[24]),f(d[25]),f(d[26]),0.f})<<'\n';}
+                         <<rf::dot3(rel,rf::V4{f(d[24]),f(d[25]),f(d[26]),0.f})
+                         <<" | root "<<roots.animation_to_world[3][0]<<','<<roots.animation_to_world[3][1]<<','<<roots.animation_to_world[3][2]
+                         <<" yaw "<<std::atan2(roots.animation_to_world[2][0],roots.animation_to_world[2][2])*57.29578f;
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+                if(const auto* actor=lab.skater()){const auto& c=actor->com; // the physical COM publication (Processed592 / 608)
+                    std::cout<<" | physical COM "<<f(c.centre_of_mass[0])<<','<<f(c.centre_of_mass[1])<<','<<f(c.centre_of_mass[2])
+                             <<" v "<<f(c.velocity[0])<<','<<f(c.velocity[1])<<','<<f(c.velocity[2]);}
+#endif
+                std::cout<<'\n';}
             if(anim_trace){
                 std::cout<<"TRACE tick "<<lab.ticks()<<" "<<phase_name(air)<<" deck_xz "<<f(deck_now[4])<<','<<f(deck_now[6])<<" deck_y "<<f(deck_now[5])<<" vy "<<f(deck_now[9])<<" speed "<<std::hypot(f(deck_now[8]),f(deck_now[10]))
                          <<" up_y "<<f(deck_now[21])<<" fwd "<<f(deck_now[24])<<','<<f(deck_now[26])
@@ -5181,20 +5302,28 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(pad_state.Gamepad.bRightTrigger>XINPUT_GAMEPAD_TRIGGER_THRESHOLD)menu_buttons|=XINPUT_GAMEPAD_RIGHT_SHOULDER;
                 }
                 const bool was_open=menu->active();
+                const auto& menu_pad=pad_state.Gamepad;
+                SHORT menu_lx=menu_pad.sThumbLX,menu_ly=menu_pad.sThumbLY;
+                if(menu_test_sticks[0][0]!=0.f||menu_test_sticks[0][1]!=0.f){ // --menu-input lstick=x/y
+                    menu_lx=static_cast<SHORT>(std::clamp(menu_test_sticks[0][0],-1.f,1.f)*32767.f);
+                    menu_ly=static_cast<SHORT>(std::clamp(menu_test_sticks[0][1],-1.f,1.f)*32767.f);
+                }
+                menu->set_left_stick(menu_lx,menu_ly); // AptUp / Down / Left / Right also take the left stick
                 if(menu->cas_open()){ // ==== Create-A-Skater ==== OnUpdate: held left stick / D-pad on morph rows, LT / RT turn the skater
                     const float dpad=(menu_buttons&XINPUT_GAMEPAD_DPAD_RIGHT)?1.f:(menu_buttons&XINPUT_GAMEPAD_DPAD_LEFT)?-1.f:0.f;
-                    // the stamp adjust screens also read L-stick Y, the right stick and LB - RB (HOST: XInput's standard dead zones)
-                    const auto stick=[](SHORT v,SHORT dead){return std::abs(static_cast<int>(v))<dead?0.f:static_cast<float>(v)/32767.f;};
-                    const WORD held=pad_state.Gamepad.wButtons;
-                    menu->cas_analog(static_cast<float>(pad_state.Gamepad.sThumbLX)/32767.f,dpad,pad_state.Gamepad.bLeftTrigger/255.f,pad_state.Gamepad.bRightTrigger/255.f,
-                                     stick(pad_state.Gamepad.sThumbLY,XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE),stick(pad_state.Gamepad.sThumbRX,XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE),
-                                     stick(pad_state.Gamepad.sThumbRY,XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE),
-                                     ((held&XINPUT_GAMEPAD_LEFT_SHOULDER)?1.f:0.f)-((held&XINPUT_GAMEPAD_RIGHT_SHOULDER)?1.f:0.f));
-                    if(cas_test_stick.frames>0){ // scripted "stick=" hold
-                        --cas_test_stick.frames;
-                        menu->cas_analog(0.f,0.f,0.f,0.f,cas_test_stick.left_y,cas_test_stick.right_x,cas_test_stick.right_y,cas_test_stick.shoulders);
+                    // the stamp adjust screens also read L-stick Y, the right stick and LB - RB; triggers are byte / 255 with no dead zone
+                    const auto left=menu->fe_stick(menu_lx,menu_ly),right=menu->fe_stick(menu_pad.sThumbRX,menu_pad.sThumbRY);
+                    const WORD held=menu_pad.wButtons;
+                    const float shoulders=((held&XINPUT_GAMEPAD_LEFT_SHOULDER)?1.f:0.f)-((held&XINPUT_GAMEPAD_RIGHT_SHOULDER)?1.f:0.f);
+                    // once per 60 Hz tick, each a constant step (no dT anywhere in OnUpdate)
+                    for(cas_tick+=options.screenshot?1.0/60.0:frame_seconds;cas_tick>=1.0/60.0;cas_tick-=1.0/60.0){
+                        menu->cas_analog(left[0],dpad,menu_pad.bLeftTrigger/255.f,menu_pad.bRightTrigger/255.f,left[1],right[0],right[1],shoulders);
+                        if(cas_test_stick.frames>0){ // scripted "stick=" hold
+                            --cas_test_stick.frames;
+                            menu->cas_analog(0.f,0.f,0.f,0.f,cas_test_stick.left_y,cas_test_stick.right_x,cas_test_stick.right_y,cas_test_stick.shoulders);
+                        }
                     }
-                }
+                }else cas_tick=0.0;
                 menu->frame(viewer,menu_buttons,options.screenshot?1.0/60.0:frame_seconds);
                 session.settings=menu->freeskate_options_model();
                 if(menu->take_resume_career_request()){
@@ -5246,7 +5375,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // whenever it changes (HOST: tools/cas/cas_build.py, the old project's CAC assembly; TU3 swaps the parts in place), the set
                 // reloading with it while Edit Skater resumes its menus. Finish (confirmed) builds the record's skater for the saved map.
                 static std::uint64_t cas_shown_revision=0;
-                static struct{std::future<int> job;std::uint64_t revision=0,seen=0;std::filesystem::path output;std::chrono::steady_clock::time_point changed{};}cas_build;
+                // A finished build, read on the build's thread: the skater and its own material maps (<stem>.materials / .native.s3matx).
+                struct CasBuilt{int rc=-1;std::optional<assets::SkaterModel> model;std::vector<assets::MaterialMap> maps;};
+                static struct{std::future<CasBuilt> job;std::uint64_t revision=0,seen=0;std::filesystem::path output;std::chrono::steady_clock::time_point changed{};}cas_build;
                 const auto cas_command=[](const std::filesystem::path& profile,const std::filesystem::path& out)->std::string{
                     // the tools live in the development checkout: look here and in each parent folder (the playtest folder sits inside it)
                     const auto find_up=[](const std::filesystem::path& relative){
@@ -5264,12 +5395,17 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     return "\"\""+python.string()+"\" -B \""+script.string()+"\" \""+std::filesystem::absolute(profile).string()+"\" \""+std::filesystem::absolute(out).string()+"\"\"";
                 };
                 static const std::filesystem::path cas_set="private/cas/CreateSkater.skate",cas_custom="private/cas/custom.s3skater";
+                // The parts assembled in C++ from the game data (cas_live_skater.hpp; caches live for the process); the old Python
+                // build stays as the fallback when createacharacter.big or the bank inputs are missing.
+                auto& cas_live=cas_live_skater();static bool cas_live_initial=true;
+                if(cas_scene||menu->cas_open())open_cas_live(options.game_big_dir);
+                if(cas_live.ready())viewer::host::PauseMenuHost::cas_session().recipe_db=cas_live.db(); // ==== saves ==== Finish rebuilds the recipe
                 if(menu->take_cas_enter()){
                     if(!std::filesystem::exists(cas_set))std::cout<<"CAS no character-creator set "<<cas_set.string()<<" (tools/cas/pack_createskater.py)\n";
                     else{
                         auto& cas=viewer::host::PauseMenuHost::cas_session();cas.ensure_loaded();
-                        const std::filesystem::path shown=std::filesystem::exists(cas_custom)?std::filesystem::absolute(cas_custom):character_model;
-                        cas_shown_revision=cas.revision;
+                        const std::filesystem::path shown=std::filesystem::exists(cas_custom)&&cas_banks_current(cas_custom)?std::filesystem::absolute(cas_custom):character_model;
+                        cas_shown_revision=cas.revision;cas.shown_revision=cas.revision;cas_live_initial=true;
                         carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();
                         MapTravelRequest to{};to.map=cas_set;to.scene=true;to.cas=true;to.character=shown;
                         next_map=to;carried_loader=std::move(menu);
@@ -5288,23 +5424,72 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             std::cout<<"CAS gesture "<<clip<<(cas_gesture.playing?"":" (no clip)")<<'\n';
                         }
                     }
+                    if(cas_live.ready()&&cas.loaded&&cas.active){
+                        // TU3 swaps the changed parts on the CAS character at once and moves its morph weights per tick (ApplyMorph):
+                        // a morph-only change sets the live positions, anything else rebuilds the parts in place (worker thread)
+                        static bool cas_live_male=true;
+                        if(cas_live_initial||cas.revision!=cas_shown_revision){
+                            auto request=viewer::host::CasLiveSkater::parse(cas.profile_text());
+                            if(!cas_live_initial&&request.male!=cas_live_male&&menu->cas_open()){
+                                // the other gender: the set's animation (cac_edit_<gender>) and posture loops are per gender, so the set
+                                // reloads with the new skater (Edit Skater resumes its menus over it)
+                                std::filesystem::create_directories("private/cas/preview");
+                                const auto out=std::filesystem::absolute("private/cas/preview/live.s3skater");
+                                if(cas_live.save(request,out)){
+                                    cas_shown_revision=cas.revision;cas.shown_revision=cas.revision;cas_live_male=request.male;
+                                    carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();
+                                    MapTravelRequest swap{};swap.scene=true;swap.scene_swap=true;swap.cas=true;swap.character=out;
+                                    next_map=swap;carried_loader=std::move(menu);
+                                    std::cout<<"CAS showing revision "<<cas.revision<<" (gender: the set reloads)\n";break;
+                                }
+                            }
+                            cas_live_male=request.male;request.revision=cas.revision;
+                            std::optional<std::vector<std::array<float,3>>> positions;
+                            if(!cas_live_initial)positions=cas_live.morphed(request);
+                            if(positions&&viewer.set_character_positions(*positions))cas.shown_revision=std::max(cas.shown_revision,cas.revision);
+                            else cas_live.submit(std::move(request));
+                            cas_live_initial=false;cas_shown_revision=cas.revision;
+                        }
+                        if(auto built=cas_live.take()){
+                            const auto revision=built->revision;
+                            if(menu->cas_open()&&viewer.replace_character(std::move(built->model),std::move(built->maps)))std::cout<<"CAS showing revision "<<revision<<" in place\n";
+                            else std::cout<<"CAS could not swap the skater in place\n";
+                            cas.shown_revision=std::max(cas.shown_revision,revision); // FECASCallback: Edit Skater takes input again
+                        }
+                    }
+                    { // HOST safety: a swap that never shows (a failed build) must not keep Edit Skater's input locked
+                        static std::uint64_t waited_for=0;static std::chrono::steady_clock::time_point since{};
+                        if(!cas.swapping())waited_for=0;
+                        else if(waited_for!=cas.swap_revision){waited_for=cas.swap_revision;since=cas_now;}
+                        else if(cas_now-since>std::chrono::seconds(10)){std::cout<<"CAS swap "<<cas.swap_revision<<" never showed; input released\n";cas.shown_revision=cas.swap_revision;}
+                    }
                     if(cas.revision!=cas_build.seen){cas_build.seen=cas.revision;cas_build.changed=cas_now;}
                     if(!cas_build.job.valid()&&cas.loaded&&cas.active&&cas.revision!=cas_shown_revision&&cas_now-cas_build.changed>std::chrono::milliseconds(250)){
                         std::filesystem::create_directories("private/cas/preview");
                         const auto stem=(std::filesystem::path("private/cas/preview")/("rev"+std::to_string(cas.revision))).string();
                         {std::ofstream profile_file(stem+".txt");profile_file<<cas.profile_text();}
                         const auto command=cas_command(stem+".txt",stem+".s3skater");
-                        if(command.empty()){std::cout<<"CAS build needs the old recomp project's package-venv and tools/cas/cas_build.py\n";cas_shown_revision=cas.revision;}
+                        if(command.empty()){std::cout<<"CAS build needs the old recomp project's package-venv and tools/cas/cas_build.py\n";cas_shown_revision=cas.revision;cas.shown_revision=cas.revision;}
                         else{
                             cas_build.revision=cas.revision;cas_build.output=std::filesystem::absolute(stem+".s3skater");
-                            cas_build.job=std::async(std::launch::async,[command]{return std::system(command.c_str());});
+                            cas_build.job=std::async(std::launch::async,[command,output=cas_build.output]{
+                                CasBuilt built;built.rc=std::system(command.c_str());
+                                if(built.rc==0&&std::filesystem::exists(output))try{
+                                    built.model=assets::load_skater_model(output);
+                                    const auto base=(output.parent_path()/output.stem()).string();
+                                    for(const char* suffix:{".materials.s3matx",".native.s3matx"})if(std::filesystem::exists(base+suffix)){
+                                        auto maps=assets::load_material_maps(base+suffix);built.maps.insert(built.maps.end(),std::make_move_iterator(maps.begin()),std::make_move_iterator(maps.end()));}
+                                }catch(const std::exception& e){std::cout<<"CAS build unreadable: "<<e.what()<<'\n';built.model.reset();}
+                                return built;});
                             std::cout<<"CAS building revision "<<cas.revision<<'\n';
                         }
                     }
                     if(cas_build.job.valid()&&cas_build.job.wait_for(std::chrono::seconds(0))==std::future_status::ready){
-                        const int rc=cas_build.job.get();cas_shown_revision=cas_build.revision;
-                        if(rc!=0||!std::filesystem::exists(cas_build.output))std::cout<<"CAS build failed (exit "<<rc<<")\n";
-                        else if(cas.active&&menu->cas_open()){
+                        auto built=cas_build.job.get();cas_shown_revision=cas_build.revision;cas.shown_revision=std::max(cas.shown_revision,cas_build.revision);
+                        if(built.rc!=0||!built.model)std::cout<<"CAS build failed (exit "<<built.rc<<")\n";
+                        else if(cas.active&&menu->cas_open()&&viewer.replace_character(std::move(*built.model),std::move(built.maps))) // in place, as TU3
+                            std::cout<<"CAS showing revision "<<cas_build.revision<<" in place\n";
+                        else if(cas.active&&menu->cas_open()){ // without a live character the set reloads with it
                             carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();
                             MapTravelRequest swap{};swap.scene=true;swap.scene_swap=true;swap.cas=true;swap.character=cas_build.output;
                             next_map=swap;carried_loader=std::move(menu);
@@ -5314,16 +5499,42 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(menu->take_cas_exit()){ // Finish confirmed: the record's skater (no preview) becomes the player's
                         if(cas_build.job.valid())cas_build.job.get();
                         {std::ofstream profile_file("private/cas/profile.txt");profile_file<<cas.profile_text(true);} // in-game twins (Correct goingIntoGame)
-                        const auto command=cas_command("private/cas/profile.txt",cas_custom);
                         std::cout<<"CAS building the player's skater ...\n"<<std::flush;
-                        const int rc=command.empty()?-1:std::system(command.c_str());
+                        int rc=-1;
+                        if(cas_live.ready()&&cas_live.save(viewer::host::CasLiveSkater::parse(cas.profile_text(true)),cas_custom))rc=0;
+                        else{const auto command=cas_command("private/cas/profile.txt",cas_custom);rc=command.empty()?-1:std::system(command.c_str());}
                         if(rc!=0)std::cout<<"CAS final build failed (exit "<<rc<<")\n";
                         carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();
-                        MapTravelRequest leave{};leave.leave_scene=true;leave.open_crossbar=true;if(rc==0)leave.character=std::filesystem::absolute(cas_custom);
+                        // PopState to the state that pushed Edit Skater (the pause menu's Edit Skaters, team management), not gameplay
+                        MapTravelRequest leave{};leave.leave_scene=true;leave.open_crossbar=true;leave.open_screen="MyCareerTeam";if(rc==0)leave.character=std::filesystem::absolute(cas_custom);
                         next_map=leave;carried_loader=std::move(menu);
                         std::cout<<"CAS leaving the character-creator set\n";break;
                     }
                 }
+                { // ==== saves ==== the settings block (Game Settings, On Screen Help, Music Player, the physics mode in use) into the
+                  // profile's SKATER.P once the pause menu is closed after a change (assets/save_hooks.hpp collect_settings)
+                    static std::optional<assets::GameSettings> collected;
+                    if(!menu->active()&&(!collected||!(*collected==menu->game_settings()))){
+                        collected=menu->game_settings();
+                        auto& settings_save=viewer::host::PauseMenuHost::profile_save();
+                        if(!settings_save.path().empty())try{assets::save_hooks::collect_settings(*collected,settings_save);settings_save.write();}
+                        catch(const std::exception& error){std::cerr<<"PROFILE_SAVE settings not written: "<<error.what()<<'\n';}
+                    }
+                }
+#if defined(SKATE3_HAS_MISSIONS)
+                if(mission_host&&!career_names().empty()){ // ==== saves ==== the port's career progress into SKATER.P whenever it changes (career_save.hpp)
+                    static std::optional<missions::CareerProgression::Snapshot> career_written;
+                    const auto career_now=mission_host->career_snapshot();
+                    const auto same=[](const auto& a,const auto& b){return a.available==b.available&&a.completed==b.completed&&a.actions==b.actions&&a.fired==b.fired;};
+                    auto& career_profile=viewer::host::PauseMenuHost::profile_save();
+                    if(!career_profile.path().empty()&&(!career_written||!same(*career_written,career_now))){
+                        career_written=career_now;
+                        try{if(viewer::host::career_to_save(career_now,career_profile,career_names())){career_profile.write();
+                                std::cout<<"CAREER_SAVE written ("<<career_now.completed.size()<<" completed challenges)\n";}}
+                        catch(const std::exception& error){std::cerr<<"CAREER_SAVE not written: "<<error.what()<<'\n';}
+                    }
+                }
+#endif
                 if(menu->park_edit_finished()){ // ==== skate.Park editor ==== closed with changes: reload the park in place with its layout
                     std::string joined;for(const auto& r:lw_skate_with)joined+=(joined.empty()?"":",")+r;
                     const auto& d=lab.body();std::ostringstream at;at<<f(d[4])<<','<<f(d[5])<<','<<f(d[6]);
@@ -5584,6 +5795,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // 1 / (fov radians * 2 / pi): the host lens with the same scale is 2 atan(fov / 90)
                     const float native_fov=fov.empty()?35.f:std::stof(fov);
                     want={p[2]+7.f,p[1],-(p[0]+3.5f),t[2]+7.f,t[1],-(t[0]+3.5f),2.f*std::atan(native_fov/90.f)*180.f/3.14159265f};
+                }
+                if(cas.loaded&&cas_shadow_camera!=cas.camera_key){ // its shadows: Hash_241CC15BA939C1BA "rendering:<key>:<name>", through the parents
+                    cas_shadow_camera=cas.camera_key;std::string name="cascade_shadowmap";
+                    if(const auto* c=cas.attrib.by_key("cac_camera",cas.camera_key)){
+                        const auto ref=cas.attrib.field(*c,"Hash_241CC15BA939C1BA");
+                        if(const auto at=ref.rfind(':');at!=std::string::npos)name=ref.substr(at+1);
+                    }
+                    viewer.set_shadow_collection(name);
                 }
                 {static std::uint64_t logged=0;static int frames_since=0;if(logged!=cas.camera_key){logged=cas.camera_key;frames_since=0;}if(++frames_since==240)std::cout<<"CAS_CAMERA key "<<std::hex<<cas.camera_key<<std::dec<<" eye "<<shot[0]<<','<<shot[1]<<','<<shot[2]<<" target "<<shot[3]<<','<<shot[4]<<','<<shot[5]<<" deck "<<f(lab.body()[4])<<','<<f(lab.body()[5])<<','<<f(lab.body()[6])<<std::endl;}
                 shot=want;
@@ -5970,9 +6189,48 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
     }
 }
 
+// ==== saves ==== the player's saved skater at launch: Create-A-Skater slot 0 of the profile's SKATER.P, else
+// private/cas/record.txt (assets::CasSession::ensure_loaded). Its last build (private/cas/custom.s3skater; private/cas/profile.txt
+// holds the profile text it was built from, as the Create-A-Skater exit writes it) is reused when it was made from the same record,
+// else the skater is built now. main passes it on as --character. Nothing changes without a saved skater, with --character /
+// --default-skater given, or in a --hidden (scripted) run unless it also passes --saved-skater.
+static std::optional<std::filesystem::path> launch_player_skater(const std::vector<std::string>& arguments){
+    std::filesystem::path profile_dir="private/profile";std::optional<std::filesystem::path> game_big_dir;bool hidden=false,saved=false;
+    for(std::size_t i=1;i<arguments.size();++i){
+        if(arguments[i]=="--character"||arguments[i]=="--default-skater")return std::nullopt;
+        hidden=hidden||arguments[i]=="--hidden";saved=saved||arguments[i]=="--saved-skater";
+        if(arguments[i]=="--profile-dir"&&i+1<arguments.size())profile_dir=arguments[i+1];
+        if(arguments[i]=="--game-data"&&i+1<arguments.size())game_big_dir=arguments[i+1];
+    }
+    if(hidden&&!saved)return std::nullopt; // scripted diagnostics keep the default skater
+    if(!game_big_dir&&std::filesystem::exists("../skate 3 data/game/data/big/db.big"))game_big_dir="../skate 3 data/game/data/big";
+    if(!game_big_dir&&std::filesystem::exists("../data/big/db.big"))game_big_dir="../data/big";
+    auto& profile=viewer::host::PauseMenuHost::profile_save();
+    if(profile.path().empty())profile.open(viewer::host::resolve_demo_asset(profile_dir));
+    auto& cas=viewer::host::PauseMenuHost::cas_session();
+    cas.profile=&profile;
+    cas.data_dir=viewer::host::resolve_demo_asset("private/menu/cas");cas.record_path=viewer::host::resolve_demo_asset("private/cas")/"record.txt";
+    if(!cas.saved()||!cas.ensure_loaded())return std::nullopt;
+    const std::filesystem::path custom="private/cas/custom.s3skater",built_from="private/cas/profile.txt";
+    const auto want=cas.profile_text(true);
+    std::ostringstream have;{std::ifstream in(built_from);have<<in.rdbuf();}
+    std::error_code ec;
+    if(have.str()==want&&std::filesystem::exists(custom,ec)&&cas_banks_current(custom)){
+        std::cout<<"CAS_SAVE playing the saved skater ("<<custom.string()<<")\n";return std::filesystem::absolute(custom);}
+    std::cout<<"CAS_SAVE building the saved skater ...\n"<<std::flush;
+    if(!open_cas_live(game_big_dir))return std::nullopt;
+    std::filesystem::create_directories(custom.parent_path(),ec);
+    if(!cas_live_skater().save(viewer::host::CasLiveSkater::parse(want),custom)){std::cout<<"CAS_SAVE build failed: the default skater plays\n";return std::nullopt;}
+    {std::ofstream out(built_from);out<<want;}
+    std::cout<<"CAS_SAVE playing the saved skater ("<<custom.string()<<")\n";
+    return std::filesystem::absolute(custom);
+}
+
 int main(int argc,char** argv){
     FreePlaySession session;
     std::vector<std::string> arguments(argv,argv+argc);std::optional<MapTravelRequest> arrival;std::vector<std::string> saved_arguments;std::shared_ptr<void> carried_window,carried_renderer;std::unique_ptr<viewer::host::PauseMenuHost> carried_loader;
+    if(arguments.size()>=3)try{if(const auto skater=launch_player_skater(arguments))arguments.insert(arguments.end(),{"--character",skater->string()});}
+    catch(const std::exception& e){std::cerr<<"CAS_SAVE the saved skater is not used: "<<e.what()<<'\n';}
     for(;;){std::vector<char*> raw;for(auto& arg:arguments)raw.push_back(arg.data());std::optional<MapTravelRequest> next;
         const int result=run_viewer(static_cast<int>(raw.size()),raw.data(),session,next,arrival,carried_window,carried_renderer,carried_loader);
         if(result||!next)return result;

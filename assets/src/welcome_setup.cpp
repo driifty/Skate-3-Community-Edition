@@ -58,7 +58,7 @@ void WelcomeSetupScreen::render(std::vector<render::UiVertex>& v,std::vector<ren
 AptValue WelcomeSetupScreen::global(std::string_view name){
     if(name=="AptUp")return AptValue::of(key_up);
     if(name=="AptDown")return AptValue::of(key_down);
-    if(name=="Screen_EdgeOffset")return AptValue::of(0);
+    if(name=="Screen_EdgeOffset")return AptValue::of(apt_screen_edge_offset());
     for(const char* object:{"ScreenManager","TeamManagement","Audio","FELanguage","Game"})if(name==object)return AptValue::path("_global."+std::string(name));
     if(name.starts_with("FE_SOUND_"))return AptValue::of(std::string(name));
     return {};

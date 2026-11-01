@@ -83,7 +83,7 @@ void FreeSkateOptionsScreen::render(std::vector<render::UiVertex>& v, std::vecto
 AptValue FreeSkateOptionsScreen::global(std::string_view name) {
     for (const char* object : {"ScreenManager", "FreeSkateOption", "Audio", "LetterBox", "FELanguage"})
         if (name == object) return AptValue::path("_global." + std::string(name));
-    if (name == "Screen_EdgeOffset") return AptValue::of(0);
+    if (name == "Screen_EdgeOffset") return AptValue::of(apt_screen_edge_offset());
     return {};
 }
 AptValue FreeSkateOptionsScreen::invoke(const AptValue& object, std::string_view method, std::span<const AptValue> args) {

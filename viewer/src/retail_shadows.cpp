@@ -8,6 +8,7 @@
 #include "skate3/assets/rx2_ui_textures.hpp"
 #include <bit>
 #include <stdexcept>
+#include <utility>
 
 namespace skate3::viewer {
 namespace {
@@ -25,14 +26,12 @@ const assets::AttribValue& field(const assets::AttribDatabase& db, const assets:
 
 } // namespace
 
-RetailShadowData load_retail_shadow_data(const std::filesystem::path& big_dir, std::string_view location) {
-    RetailShadowData out;
-    const auto db = assets::load_attrib_database(big_dir / "db.big");
-    // 827FFFB0 reads class "rendering"; gameplay selects cascade_shadowmap (82531A38).
-    const auto* csm = db.find_collection("rendering", "cascade_shadowmap");
-    if (!csm) throw std::runtime_error("shadow data: rendering/cascade_shadowmap missing");
+namespace {
+// One "rendering" collection's cascade settings, its fields resolved through the parents (csm_cas_* -> csm_cas -> cascade_shadowmap).
+render::CascadeShadowSettings cascade_settings(const assets::AttribDatabase& db, const assets::AttribCollection& c) {
+    const auto* csm = &c;
     const auto number = [&](std::uint64_t key) { return be_float(field(db, *csm, key).raw, 0); };
-    auto& s = out.cascades;
+    render::CascadeShadowSettings s;
     s.half_extent = {number(0x3DA30A653B340F2Eull), number(0x43068E047BC3FEDFull), number(0x519DAFE05B687030ull)};
     s.depth_margin = number(0xAED1DC9295489604ull);          // layout +100 -> S+80
     s.fixed_depth_range = field(db, *csm, 0xFAABDFDD8BC4A547ull).raw.front() != 0;
@@ -45,6 +44,39 @@ RetailShadowData load_retail_shadow_data(const std::filesystem::path& big_dir, s
     s.blur_bias = {number(0xDFF18F9762A56E8Dull), 0.f, 0.f, 0.f}; // only .x is written (827FFFB0)
     const auto& self = field(db, *csm, 0x025E617C7D1937D0ull).raw;
     s.self_bias = {be_float(self, 0), be_float(self, 4), be_float(self, 8), number(0x02064C6BA5928870ull)};
+    return s;
+}
+} // namespace
+
+RetailShadowData load_retail_shadow_data(const std::filesystem::path& big_dir, std::string_view location) {
+    RetailShadowData out;
+    const auto db = assets::load_attrib_database(big_dir / "db.big");
+    // 827FFFB0 reads class "rendering"; gameplay selects cascade_shadowmap (82531A38).
+    const auto* csm = db.find_collection("rendering", "cascade_shadowmap");
+    if (!csm) throw std::runtime_error("shadow data: rendering/cascade_shadowmap missing");
+    out.cascades = out.base = cascade_settings(db, *csm);
+    if (location == "cas") {
+        // Create-A-Skater: each cac_camera names its own collection (Hash_241CC15BA939C1BA, CasCamera::SetTargetState 0x82531868 ->
+        // the render manager's override, used by 827FFFB0). csm_cas sets a fixed depth range (199.9 .. 202, the retail set stands at
+        // y = 200; this set was packed at y = 0) and each shot its cascade size / centre mask / NIS self bias.
+        for (const std::string_view name : {"csm_cas_body", "csm_cas_hat", "csm_cas_head", "csm_cas_face", "csm_cas_rings", "csm_cas_feet",
+                                            "csm_cas_board", "csm_cas_legs", "csm_cas_chest", "csm_cas_necklace", "csm_cas_upper",
+                                            "csm_cas_lower", "csm_freeskate"}) {
+            const auto* c = db.find_collection("rendering", name);
+            if (!c) continue;
+            auto s = cascade_settings(db, *c);
+            if (s.fixed_depth_range) { s.fixed_near -= 200.f; s.fixed_far -= 200.f; }
+            // The centre mask scales the camera's forward per world axis (827FC4D0); the set is turned 90 degrees here (a CAS point p
+            // shows at (p.z + 7, p.y, -(p.x + 3.5)), main.cpp), so CAS x / z are this set's z / x: unswapped, the body shot's
+            // (2.5, -50, -10) put cascade 0 eleven metres behind the camera and nothing near the skater cast or received
+            std::swap(s.centre_mask.x, s.centre_mask.z);
+            // HOST: retail CAS characters run the *_nisPS programs, which read g_CSMSelfBiasNIS (the reference project's live capture,
+            // side-session notes cas-set-rendering.md); the port's *_defaultPS translations read the self bias, so it takes the NIS one
+            if (const auto nis = db.resolve_field(*c, 0xBA7033925341206Full); nis && nis->value && nis->value->raw.size() >= 12)
+                for (std::size_t k = 0; k < 3; ++k) s.self_bias[k] = be_float(nis->value->raw, 4 * k);
+            out.named.emplace(std::string(name), s);
+        }
+    }
 
     const auto* where = db.find_collection("render_locations", location);
     if (!where) throw std::runtime_error("shadow data: render_locations/" + std::string(location) + " missing");

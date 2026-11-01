@@ -3,6 +3,8 @@
 // Every rule names its TU3 function; research/CREATE_A_SKATER.md has the evidence. HOST stand-ins are marked.
 #include "skate3/assets/create_skater.hpp"
 #include "skate3/assets/apt_script.hpp"
+#include "skate3/assets/profile_save.hpp"
+#include "skate3/assets/save_cac_recipe.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -123,15 +125,21 @@ bool AttribDb::load(const std::filesystem::path& file) {
         }
         all_.push_back(std::move(r));
     }
+    by_name_.clear();
+    by_key_.clear();
+    for (std::size_t i = 0; i < all_.size(); ++i) {
+        by_name_.emplace(all_[i].cls + '\n' + all_[i].name, i);
+        by_key_.emplace(all_[i].cls + '\n' + std::to_string(hex64(all_[i].key)), i);
+    }
     return !all_.empty();
 }
 const Collection* AttribDb::find(std::string_view cls, std::string_view name) const {
-    for (const auto& c : all_) if (c.cls == cls && c.name == name) return &c;
-    return nullptr;
+    const auto at = by_name_.find(std::string(cls) + '\n' + std::string(name));
+    return at == by_name_.end() ? nullptr : &all_[at->second];
 }
 const Collection* AttribDb::by_key(std::string_view cls, std::uint64_t key) const {
-    for (const auto& c : all_) if (c.cls == cls && hex64(c.key) == key) return &c;
-    return nullptr;
+    const auto at = by_key_.find(std::string(cls) + '\n' + std::to_string(key));
+    return at == by_key_.end() ? nullptr : &all_[at->second];
 }
 std::vector<const Collection*> AttribDb::of_class(std::string_view cls) const {
     std::vector<const Collection*> out;
@@ -712,6 +720,181 @@ const std::array<CasSession::Gesture, 37>& CasSession::gestures() {
     return table;
 }
 
+// ==== saves ==== cac::Record <-> CACRecord (create_skater.hpp; research/SAVE_SKATER_TEAM_GRAPHICS.md section 3)
+namespace {
+std::string hex16(std::uint64_t v) { char b[20]; std::snprintf(b, sizeof b, "%016llx", static_cast<unsigned long long>(v)); return b; }
+CacPartId part_id(const PartDb& db, int index) {
+    if (index < 0) return {};
+    const auto& p = db.parts[static_cast<std::size_t>(index)];
+    return {hex64(p.model), hex64(p.material)};
+}
+// The part each colour slot tints (CASAssembler::CorrectColours 0x8253FFA8; CREATE_A_SKATER.md): -1 = none or not traced (the
+// loaded part id stays). Slots 7, 8 and 11 never carry one in the samples.
+constexpr std::array<int, 13> kColourPart{hat, hair, rostral, arm, leg, outer_torso, -1, -1, -1, outer_torso, sock, -1, pants};
+// The part a stamp key is printed on (0 hat, 1 shirt, 2 board, 3 upper tattoo, 4 lower tattoo).
+constexpr std::array<int, 5> kStampPart{hat, outer_torso, skate_board, arm, leg};
+} // namespace
+
+cac::Record cac::record_from_save(const CacRecordData& d, const PartDb& db, const AttribDb& attrib, const Record& defaults) {
+    Record r = defaults;
+    r.male = d.male;
+    r.body = d.body().empty() ? "average" : d.body();
+    r.installed.fill(-1);
+    for (int s = 0; s < slot_count; ++s)
+        if (const auto& id = d.installed[static_cast<std::size_t>(s)]; id.valid())
+            if (const auto* p = db.find(hex16(id.model), hex16(id.material)); p && p->slot == s) r.installed[static_cast<std::size_t>(s)] = p->index;
+    r.truck = d.truck;
+    r.wheel = d.wheel;
+    r.stance = static_cast<int>(d.stance);
+    r.style = static_cast<int>(d.style);
+    r.posture = static_cast<int>(d.posture);
+    for (std::size_t k = 0; k < 4; ++k) r.gestures[k] = static_cast<int>(d.gestures[k]);
+    for (std::size_t z = 0; z < std::min<std::size_t>(19, d.custom.morphs.size()); ++z) r.morphs[z] = d.custom.morphs[z];
+    for (std::size_t s = 0; s < 13; ++s) {
+        const auto* c = d.colour_ids[s] == ~std::uint64_t(0) ? nullptr : attrib.by_key("cac_colour", d.colour_ids[s]);
+        r.colours[s] = c ? c->name : std::string();
+    }
+    r.stamps.clear();
+    for (const auto& st : d.custom.stamps)
+        if (!st.user_gen && st.key <= 4) r.set_stamp(st.key, st.path, hex16(st.stamp_material));
+    for (std::size_t z = 0; z < 5; ++z) r.locations[z] = d.custom.locations[z] == 0xFFFFFFFFu ? -1 : static_cast<int>(d.custom.locations[z]);
+    r.placements = d.custom.placements;
+    r.topless = d.custom.topless;
+    return r;
+}
+
+bool cac::record_to_save(const Record& r, CacRecordData& d, const PartDb& db, const AttribDb& attrib) {
+    const Record before = record_from_save(d, db, attrib, r);
+    bool look = false;
+    if (r.male != before.male) { d.male = d.custom.male = r.male; look = true; }
+    if (r.body != before.body) { d.set_body(r.body); look = true; }
+    std::array<bool, slot_count> part_changed{};
+    for (std::size_t s = 0; s < slot_count; ++s) {
+        if (r.installed[s] == before.installed[s]) continue;
+        part_changed[s] = look = true;
+        d.installed[s] = part_id(db, r.installed[s]);
+        auto& owned = d.owned[s];
+        if (d.installed[s].valid() && std::find(owned.begin(), owned.end(), d.installed[s]) == owned.end()) {
+            std::size_t total = 0;
+            for (const auto& list : d.owned) total += list.size();
+            if (total < 6000) {
+                owned.push_back(d.installed[s]);
+                if (d.owned_pad.size() >= 16) d.owned_pad.resize(d.owned_pad.size() - 16); // one filler entry fewer
+            }
+        }
+    }
+    if (r.truck != before.truck) d.truck = r.truck;
+    if (r.wheel != before.wheel) d.wheel = r.wheel;
+    if (r.stance != before.stance) d.stance = static_cast<std::uint32_t>(r.stance);
+    if (r.style != before.style) d.style = static_cast<std::uint32_t>(r.style);
+    if (r.posture != before.posture) d.posture = static_cast<std::uint32_t>(r.posture);
+    for (std::size_t k = 0; k < 4; ++k)
+        if (r.gestures[k] != before.gestures[k]) d.gestures[k] = static_cast<std::uint32_t>(r.gestures[k]);
+    if (d.custom.morphs.size() < 19) d.custom.morphs.resize(19, 0.f);
+    for (std::size_t z = 0; z < 19; ++z)
+        if (r.morphs[z] != before.morphs[z]) { d.custom.morphs[z] = r.morphs[z]; look = true; }
+    // colours: the palette id (record) and the rendered values (Customizations) of every changed slot; eyebrow and facial hair
+    // follow the hair colour while they showed it (SetColourForZone keeps them equal in 612 of 732 samples)
+    const auto entry = [&](std::uint32_t slot) -> CacCustomizations::Colour& {
+        for (auto& e : d.custom.colours) if (e.slot == slot) return e;
+        auto& e = d.custom.colours.emplace_back();
+        e.slot = slot;
+        return e;
+    };
+    const auto swatch = [&](CacCustomizations::Colour& e, const Collection& c) {
+        const auto b = field_vec(attrib, c, kColourBase), h = field_vec(attrib, c, kColourHighlight);
+        e.base = {b[0], b[1], b[2]};
+        e.highlight = {h[0], h[1], h[2]};
+    };
+    for (std::uint32_t s = 0; s < 13; ++s) {
+        const auto* c = r.colours[s].empty() ? nullptr : attrib.find("cac_colour", r.colours[s]);
+        const bool colour_changed = r.colours[s] != before.colours[s];
+        const int tinted = kColourPart[s];
+        if (colour_changed) {
+            look = true;
+            d.colour_ids[s] = c ? hex64(c->key) : ~std::uint64_t(0);
+            const auto old = entry(s); // a copy: entry() may grow the list
+            if (c) swatch(entry(s), *c);
+            if (s == 1 && c)
+                for (const std::uint32_t follower : {7u, 8u})
+                    if (r.colours[follower] == before.colours[follower]) {
+                        auto& f = entry(follower);
+                        if (f.base == old.base && f.highlight == old.highlight) swatch(f, *c);
+                    }
+        }
+        if (tinted >= 0 && (colour_changed || part_changed[static_cast<std::size_t>(tinted)]))
+            entry(s).part = part_id(db, r.installed[static_cast<std::size_t>(tinted)]);
+    }
+    // stamps: per key, a changed or removed built-in graphic; online graphics are not in the Record and stay
+    for (int k = 0; k < 5; ++k) {
+        const auto* now = r.stamp(k);
+        const auto* was = before.stamp(k);
+        if ((now == nullptr) == (was == nullptr) && (!now || *now == *was)) continue;
+        look = true;
+        auto& list = d.custom.stamps;
+        const auto built_in = [&](const CacCustomizations::Stamp& s) { return s.key == k && !s.user_gen; };
+        if (!now) { std::erase_if(list, built_in); continue; }
+        auto at = std::find_if(list.begin(), list.end(), [&](const CacCustomizations::Stamp& s) { return s.key == k; });
+        if (at == list.end()) {
+            if (list.size() >= d.custom.stamp_max) continue;
+            at = list.insert(list.end(), CacCustomizations::Stamp{});
+        }
+        at->path = now->path;
+        at->stamp_material = hex64(now->material);
+        at->user_gen = 0;
+        at->key = static_cast<std::uint8_t>(k);
+        at->part = part_id(db, r.installed[static_cast<std::size_t>(kStampPart[static_cast<std::size_t>(k)])]);
+    }
+    for (std::size_t z = 0; z < 5; ++z)
+        if (r.locations[z] != before.locations[z]) { d.custom.locations[z] = r.locations[z] < 0 ? 0xFFFFFFFFu : static_cast<std::uint32_t>(r.locations[z]); look = true; }
+    for (std::size_t z = 0; z < 5; ++z)
+        if (r.placements[z] != before.placements[z]) { d.custom.placements[z] = r.placements[z]; look = true; }
+    if (r.topless != before.topless) { d.custom.topless = r.topless; look = true; }
+    return look;
+}
+
+bool CasSession::saved() const {
+    std::error_code ec;
+    if (from_save || std::filesystem::exists(record_path, ec)) return true;
+    if (!profile) return false;
+    try {
+        const auto cac = profile->skaters();
+        return cac && cac->records[0] && cac->records[0]->unparsed.empty();
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
+void CasSession::save_record() {
+    record.save(record_path, parts);
+    if (!profile) return;
+    try {
+        auto cac = profile->skaters().value_or(CacBackEndData{});
+        auto& slot = cac.records[0];
+        if (!slot || !slot->unparsed.empty()) slot = CacRecordData::fresh(record.male);
+        const auto old_parts = slot->installed;
+        const bool look = record_to_save(record, *slot, parts, attrib);
+        std::string recipe = "unchanged";
+        if (look || slot->recipe.empty()) { // the game renders the recipe: rebuild it from the parts (save_cac_recipe.hpp)
+            if (!recipe_db) recipe = "not rebuilt (no part database loaded): the game shows the old look until its own Edit Skater runs";
+            else {
+                auto hints = cac_recipe_hints(slot->recipe, *recipe_db);
+                for (int s = 0; s < slot_count; ++s) // per-LOD shapes only carry over for unchanged parts
+                    if (!(old_parts[static_cast<std::size_t>(s)] == slot->installed[static_cast<std::size_t>(s)])) hints.per_lod.erase(slot_name(s));
+                if (!(old_parts[hat] == slot->installed[hat]) || !(old_parts[outer_torso] == slot->installed[outer_torso])) hints.per_lod.erase("Hair");
+                if (auto rebuilt = build_cac_recipe(*slot, *recipe_db, hints)) { slot->recipe = std::move(*rebuilt); recipe = "rebuilt"; }
+                else recipe = "kept: a part is not in the cas_db (DLC), the game shows the old look until its own Edit Skater runs";
+            }
+        }
+        profile->set_skaters(cac);
+        profile->write();
+        from_save = true;
+        std::cout << "CAS_SAVE slot 0 written to " << profile->path().string() << " (recipe " << recipe << ")\n";
+    } catch (const std::exception& e) {
+        std::cout << "CAS_SAVE not written to the profile save: " << e.what() << '\n';
+    }
+}
+
 bool CasSession::ensure_loaded() {
     if (loaded) return true;
     if (!parts.load(data_dir / "parts.txt") || !attrib.load(data_dir / "attrib.txt")) return false;
@@ -722,20 +905,32 @@ bool CasSession::ensure_loaded() {
     for (const auto* s : sponsors)
         if (std::none_of(sponsors.begin(), sponsors.end(), [&](const Collection* c) { return c->parent == s->name; })) brands.push_back(s);
     std::sort(brands.begin(), brands.end(), [](const Collection* a, const Collection* b) { return std::stoull(a->key, nullptr, 16) < std::stoull(b->key, nullptr, 16); });
-    if (!record.load(record_path, parts)) { // first run: the profile tools/cas/cas_setup.py wrote (the default skater)
-        std::ifstream profile(record_path.parent_path() / "profile.txt");
-        for (std::string line; std::getline(profile, line);) {
+    Record defaults;
+    for (const auto* m : attrib.of_class("cac_morph_params")) { // CASMorphParams::GetDefaultSetting: the authored default
+        const auto zone = attrib.field(*m, kMorphZone);
+        if (!m->parent.empty() && !zone.empty()) {
+            const auto z = static_cast<std::size_t>(std::atoi(zone.c_str()));
+            if (z < defaults.morphs.size()) defaults.morphs[z] = field_float(attrib, *m, kMorphDefault);
+        }
+    }
+    bool have = false; // ==== saves ==== the profile's skater first (CAC slot 0 of SKATER.P)
+    if (profile) try {
+        if (const auto cac = profile->skaters(); cac && cac->records[0] && cac->records[0]->unparsed.empty()) {
+            record = record_from_save(*cac->records[0], parts, attrib, defaults);
+            have = from_save = true;
+            std::cout << "CAS_SAVE skater read from " << profile->path().string() << " (CAC slot 0)\n";
+        }
+    } catch (const std::exception& e) {
+        std::cout << "CAS_SAVE the profile's skater is not used: " << e.what() << '\n';
+    }
+    if (!have && !record.load(record_path, parts)) { // first run: the profile tools/cas/cas_setup.py wrote (the default skater)
+        record = defaults;
+        std::ifstream profile_txt(record_path.parent_path() / "profile.txt");
+        for (std::string line; std::getline(profile_txt, line);) {
             std::istringstream in(line);
             std::string tag, slot, model, material;
             if (in >> tag >> slot >> model >> material && tag == "select")
                 if (const auto* p = parts.find(model, material)) record.installed[static_cast<std::size_t>(p->slot)] = p->index;
-        }
-        for (const auto* m : attrib.of_class("cac_morph_params")) { // CASMorphParams::GetDefaultSetting: the authored default
-            const auto zone = attrib.field(*m, kMorphZone);
-            if (!m->parent.empty() && !zone.empty()) {
-                const auto z = static_cast<std::size_t>(std::atoi(zone.c_str()));
-                if (z < record.morphs.size()) record.morphs[z] = field_float(attrib, *m, kMorphDefault);
-            }
         }
         if (record.installed[rostral] >= 0) record.male = parts.gender(parts.parts[static_cast<std::size_t>(record.installed[rostral])]) != PartDb::female;
     }
@@ -866,12 +1061,28 @@ void CasSession::set_colour(int colour_slot, const std::string& name) {
 // ======================================================================== popups
 ConfirmPopup::ConfirmPopup(std::shared_ptr<const AptMovieContext> movie) : RetailScreen(std::move(movie), "CasPopup", {"Popup"}) {}
 void ConfirmPopup::on_open() {
-    armed_ = false;
+    armed_ = shown_ = false;
     queue_state(0);
-    if (auto* p = player()) p->root().set_visible(true); // the popup manager's ScreenManager.ShowScreen (see TextEntryPopup)
+}
+// The movie hides its clip and plays its dim ramp (intro, frames 1..23) before ScreenManager.IntroComplete. Retail shows the popup
+// (dim and box) whole on the frame the ramp would start (user's side-by-side capture: one frame 141 -> 7), so the intro runs to
+// IntroComplete within that first update (I: the Apt catch-up that does this in retail was not traced).
+void ConfirmPopup::update(double seconds) {
+    if (!shown_) {
+        if (auto* p = player()) {
+            for (int n = 0; n < 64 && !ready(); ++n) p->advance();
+            flush_states();
+            p->root().set_visible(true);
+        }
+        shown_ = true;
+    }
+    RetailScreen::update(seconds);
 }
 bool ConfirmPopup::on_input(FeInput in) {
-    if (in == FeInput::back) { auto c = chosen; if (c) c(-1); return true; }
+    if (in == FeInput::back) {
+        if (!cancelable) return false;
+        auto c = chosen; if (c) c(-1); return true;
+    }
     if (in == FeInput::select) armed_ = true; // the picker also reports OnMenuSelect while it is built: only A picks
     update_input(key_of(in));
     return false;
@@ -892,7 +1103,7 @@ std::optional<AptValue> ConfirmPopup::native(std::string_view object, std::strin
         const int i = args.empty() ? 0 : static_cast<int>(args[0].to_number());
         return AptValue::of(i >= 0 && static_cast<std::size_t>(i) < options.size() ? options[static_cast<std::size_t>(i)] : std::string("#"));
     }
-    if (method == "IsPopupCancelable") return AptValue::of(true);
+    if (method == "IsPopupCancelable") return AptValue::of(cancelable);
     return std::nullopt;
 }
 
@@ -938,14 +1149,17 @@ void CreateSkaterScreen::pop_to(int menu) {
 void CreateSkaterScreen::pop() {
     const int from = top();
     if (stack_.size() > 1) stack_.pop_back();
-    if (from == m_part_thumbs) { s_.preview = -1; s_.camera_key = kStanding; changed(); } // ClearPreview, the default camera
+    if (from == m_part_thumbs) { s_.preview = -1; s_.camera_key = kStanding; changed(true, false); } // ClearPreview, the default camera
     if (from == m_style) s_.record.gestures = gesture_slots_;
     if (from != m_shirt_adjust && from != m_board_adjust && from != m_hat_adjust && from != m_tattoo_upper_adjust && from != m_tattoo_lower_adjust &&
         from != m_brand_graphics && from != m_team_graphics && from != m_tattoo_thumbs)
         s_.body_key = kStanding;
     set_screen_state(top());
 }
-void CreateSkaterScreen::changed(bool appearance) { if (appearance) ++s_.revision; s_.dirty = true; } // revision: the built skater differs
+void CreateSkaterScreen::changed(bool appearance, bool swap) { // revision: the built skater differs
+    if (appearance) { ++s_.revision; if (swap) s_.swap_revision = s_.revision; }
+    s_.dirty = true;
+}
 
 bool CreateSkaterScreen::filter_slot(int f, int slot) const {
     switch (f) {
@@ -1376,7 +1590,7 @@ void CreateSkaterScreen::apply_morph(int zone, float normalized) { // CASSimMana
         if (m->parent.empty() || std::atoi(s_.attrib.field(*m, kMorphZone).c_str()) != zone) continue;
         const float lo = field_float(s_.attrib, *m, kMorphMin), hi = field_float(s_.attrib, *m, kMorphMax, 1.f);
         s_.record.morphs[static_cast<std::size_t>(zone)] = lo + std::clamp(normalized, 0.f, 1.f) * (hi - lo);
-        changed();
+        changed(true, false); // the pres side moves the live blend weights (0xDD61B118), no reassembly
         return;
     }
 }
@@ -1620,7 +1834,7 @@ void CreateSkaterScreen::select(int index) { // OnMenuSelect 0x825FE3C0
         return;
     }
     if (o == 96) { s_.record.installed = s_.undo.installed; s_.record.colours = s_.undo.colours; s_.preview = -1; changed(); set_screen_state(menu); return; } // RestoreToLastUndoPoint
-    if (o == 97) { s_.record.morphs = s_.morph_undo; changed(); set_screen_state(menu); return; } // RestoreMorphsToLastUndoPoint
+    if (o == 97) { s_.record.morphs = s_.morph_undo; changed(true, false); set_screen_state(menu); return; } // RestoreMorphsToLastUndoPoint
     if (o == 104) { // remove graphic: the location cleared, the sentinel placement, RemoveStamp, then back to Merchandise
         const int key = current_part_ >= 0 ? stamp_key_of_slot(s_.parts.parts[static_cast<std::size_t>(current_part_)].slot) : -1;
         if (key >= 0 && key <= 2) {
@@ -1835,7 +2049,7 @@ void CreateSkaterScreen::back() { // 0x825FC768
 void CreateSkaterScreen::finish() { // Finish 0x82603290: ID_CAC_EXIT_CAC_CONFIRMATION, then save and leave
     show_popup(Popup{"ID_COMMON_WARNING_TITLE", "ID_CAC_EXIT_CAC_CONFIRMATION", {"ID_COMMON_YES", "ID_COMMON_NO"}, [this](int choice) {
         if (choice != 0) return;
-        s_.record.save(s_.record_path, s_.parts);
+        s_.save_record();
         s_.preview = -1;
         s_.active = false;
         if (finished) finished();
@@ -1860,6 +2074,7 @@ void CreateSkaterScreen::show_popup(Popup p) { // StateManagerFrontEndBase::Open
 }
 
 bool CreateSkaterScreen::on_input(FeInput in) { // ReceiveInput 0x825FC7E8
+    if (s_.swapping()) return false; // FE+6144: a swap is pending, every key is taken
     if (popup) {
         if (popup_screen && popup_screen->is_open()) { if (popup_screen->input(in)) popup_screen->close(); }
         else if (in == FeInput::select) popup_choice(0);
@@ -1895,10 +2110,14 @@ bool CreateSkaterScreen::on_input(FeInput in) { // ReceiveInput 0x825FC7E8
     return false;
 }
 void CreateSkaterScreen::analog(float left_x, float dpad_x, float left_trigger, float right_trigger, float left_y, float right_x,
-                                float right_y, float shoulders) { // OnUpdate 0x825FBAE8
-    if (!ready() || popup) return;
-    if (left_trigger >= .02f) s_.rotation += left_trigger * 0.05f;  // sub_82536818(0, lt) (I: rate)
-    if (right_trigger >= .02f) s_.rotation -= right_trigger * 0.05f;
+                                float right_y, float shoulders) { // OnUpdate 0x825FBAE8, once per 60 Hz FE tick (dT 16, no time scaling)
+    if (!ready() || popup || s_.swapping()) return;
+    // sub_82536818(0, +-trigger) -> handler 0x8253B618: turn += body rate * value, the rate being the cac_body field read by
+    // SetBodyState 0x82532800 (0.1 rad for every body)
+    const auto* body = s_.attrib.by_key("cac_body", s_.body_key);
+    const float rate = body ? field_float(s_.attrib, *body, "Hash_165367CDE7FF6727", .1f) : .1f;
+    if (left_trigger >= .02f) s_.rotation += left_trigger * rate;
+    if (right_trigger >= .02f) s_.rotation -= right_trigger * rate;
     const int menu = top();
     if (const int zone = adjust_zone(menu); zone >= 0) { // the adjust screens, per frame without dT: LB - RB rotate, L-stick Y
         if (std::abs(shoulders) > .01f) adjust_stamp(zone, 0, shoulders * .01f);   // scale, R-stick translate (sub_82536C40)
@@ -1935,8 +2154,10 @@ void CreateSkaterScreen::update(double seconds) {
     if (popup_screen && popup_screen->is_open()) popup_screen->update(seconds);
     if (preview_pending_ && top() == m_part_thumbs) { // OnUpdate: preview the highlighted part after 500 ms
         preview_timer_ += seconds;
-        if (preview_timer_ > .5) {
-            preview_pending_ = false;
+        // the 32nd 60 Hz tick (the dT 16 sum first passes 500, cmpwi 500 at 0x825FBDD8); one shot, and dropped while a swap is
+        // pending (CASSimManager::PreviewItem)
+        if (preview_timer_ > 31.5 / 60.0) preview_pending_ = false;
+        if (preview_timer_ > 31.5 / 60.0 && !s_.swapping()) {
             const int p = current_part_;
             // PreviewPart 0x825FEEA0: nothing to preview when the part is (a wear style of) what is worn
             int worn = -1;

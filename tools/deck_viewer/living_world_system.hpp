@@ -459,7 +459,8 @@ public:
         ++contacts_;
         knock_down(p, facing(p.actor.world), p.actor.world[12] - player[0], p.actor.world[14] - player[2]);
     }
-    // With the capsules in the solve the knockdown comes from their contacts (touched()), not the HOST contact radius.
+    // With the capsules in the solve the knockdown comes from their contacts (touched()), not the HOST contact radius (which
+    // still applies to a pedestrian whose model has no capsules, e.g. an S3CENSUS2 file).
     void set_physics_contacts(bool on) { physics_contacts_ = on; }
     std::size_t contacts() const { return contacts_; }
     // The collision ray the pedestrians test their way with (they collide with the world in TU3).
@@ -816,7 +817,9 @@ private:
         const float speed2 = velocity[0] * velocity[0] + velocity[2] * velocity[2], d2 = dx * dx + dz * dz;
         if (d2 > policy_.avoid_consider * policy_.avoid_consider || speed2 < policy_.avoid_min_speed * policy_.avoid_min_speed) return;
         const auto f = facing(p.actor.world);
-        if (!physics_contacts_ && d2 < policy_.contact_radius * policy_.contact_radius) { knock_down(p, f, dx, dz); return; }
+        // the capsule contacts knock it down when it has capsules in the solve (an S3CENSUS3 collision line), else the radius
+        const bool capsules = physics_contacts_ && p.look.model && p.look.model->collision_main[0] > 0.f && p.look.model->collision_arm[0] > 0.f;
+        if (!capsules && d2 < policy_.contact_radius * policy_.contact_radius) { knock_down(p, f, dx, dz); return; }
         if (p.mode == Mode::avoid || diag_.no_avoid) return;
         // The closest point on the skater's velocity ray: 0 < t < prediction time and inside the outer radius.
         const float t = (dx * velocity[0] + dz * velocity[2]) / speed2;

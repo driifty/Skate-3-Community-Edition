@@ -58,6 +58,9 @@ struct VisualMapData {
     std::uint32_t map_opaque_count{}, map_blend_count{};
     std::uint32_t actor_opaque_first{}, actor_opaque_count{};
     std::uint32_t actor_blend_first{}, actor_blend_count{};
+    // The leading part of each actor range that casts dynamic shadows: the hat (Retail_Hat) is drawn last and casts none, as TU3
+    // never submits the Create-A-Skater hat to its shadow passes (a casting brim paints a hard band across the face).
+    std::uint32_t actor_opaque_caster_count{}, actor_blend_caster_count{};
     std::uint32_t actor_hair_first{}, actor_hair_count{};
     std::uint32_t board_opaque_first{}, board_opaque_count{};
     std::uint32_t board_blend_first{}, board_blend_count{};

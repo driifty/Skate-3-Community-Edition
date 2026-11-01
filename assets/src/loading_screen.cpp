@@ -36,7 +36,7 @@ void LoadingScreen::restart() {
 AptValue LoadingScreen::global(std::string_view name) {
     for (const char* object : {"ScreenManager", "TipsLoader", "Game", "Audio", "FELanguage"})
         if (name == object) return AptValue::path("_global." + std::string(name));
-    if (name == "Screen_EdgeOffset") return AptValue::of(0);
+    if (name == "Screen_EdgeOffset") return AptValue::of(apt_screen_edge_offset());
     return {};
 }
 
@@ -88,14 +88,14 @@ void LoadingScreen::begin_outro() {
 
 void LoadingScreen::render(std::vector<render::UiVertex>& vertices, std::vector<render::UiBatch>& batches) const {
     player_->render(vertices, batches);
-    if (wheel_player_) wheel_player_->render(vertices, batches);
+    if (wheel_player_ && wheel_visible_) wheel_player_->render(vertices, batches);
 }
 void LoadingScreen::render_black_transition(std::vector<render::UiVertex>& vertices,std::vector<render::UiBatch>& batches) const {
     batches.push_back({static_cast<std::uint32_t>(vertices.size()),6,false});
     for(const auto xy:std::array<std::array<float,2>,6>{{{-1,-1},{1,-1},{1,1},{-1,-1},{1,1},{-1,1}}}){
         render::UiVertex v;v.position[0]=xy[0];v.position[1]=xy[1];v.colour[0]=v.colour[1]=v.colour[2]=0;v.texture=0xffffffffu;vertices.push_back(v);
     }
-    if(wheel_player_)wheel_player_->render(vertices,batches);
+    if(wheel_player_&&wheel_visible_)wheel_player_->render(vertices,batches);
 }
 std::vector<std::string> LoadingScreen::warnings() const {
     auto out = player_->warnings();

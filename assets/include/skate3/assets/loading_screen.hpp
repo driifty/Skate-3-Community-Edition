@@ -28,6 +28,8 @@ public:
     // CloseScreen: SetState(kState_Outro = 2), then the movie's outro timeline; outro_complete() once ScreenManager.OutroComplete fired.
     void begin_outro();
     bool outro_complete() const { return outro_done_; }
+    // The loading wheel off while the save icon is up (the console shows the centred save icon alone, then the wheel again).
+    void set_wheel_visible(bool v) { wheel_visible_ = v; }
     std::vector<std::string> warnings() const;
     std::vector<std::string> missing() const { return {missing_.begin(), missing_.end()}; }
 
@@ -38,6 +40,7 @@ public:
 private:
     std::shared_ptr<const AptMovieContext> context_;
     std::shared_ptr<const AptMovieContext> wheel_context_;
+    bool wheel_visible_ = true;
     std::unique_ptr<AptPlayer> player_, wheel_player_;
     AptValue screen_;
     bool ready_ = false, populated_ = false, outro_done_ = false;

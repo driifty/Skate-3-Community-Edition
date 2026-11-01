@@ -2,6 +2,7 @@
 #include "skate3/assets/apt_script.hpp"
 #include <algorithm>
 #include <bit>
+#include <cctype>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -187,6 +188,21 @@ const AptCharacter* AptInstance::character() const {
 AptInstance* AptInstance::child(std::string_view name) const {
     for (const auto& [d, c] : children_)
         if (c->name_ == name) return c.get();
+    // APT resolves instance names without case, as the Flash 6 player it derives from: controls/highlight_category places
+    // 'mArrowRight' and its script moves / hides 'mArrowright' (retail does both)
+    const auto same = [](std::string_view a, std::string_view b) {
+        if (a.size() != b.size()) return false;
+        for (std::size_t i = 0; i < a.size(); ++i)
+            if (std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i]))) return false;
+        return true;
+    };
+    for (const auto& [d, c] : children_)
+        if (same(c->name_, name)) return c.get();
+    // A child a script renamed is still found by the name it was placed with (I, from retail behaviour): image_renderer's Init
+    // renames `this.mRenderComponent` to its reserved image index every time it is initialised, so on a second
+    // initialisation (Create-A-Skater's thumbnails after DeleteThumbBrowser) the rename must still reach that clip
+    for (const auto& [d, c] : children_)
+        if (same(c->placed_name_, name)) return c.get();
     return nullptr;
 }
 
@@ -278,7 +294,7 @@ AptInstance::Bounds AptInstance::local_bounds() const {
     } else if (c->kind == AptCharacter::Kind::text) {
         const auto& r = c->text.bounds;
         b.add(r.left, r.top);
-        b.add((auto_size_!="none") ? r.left + text_width() + 2.f * text_gutter : r.right, r.bottom);
+        b.add((auto_size_!="none"&&!word_wrap()) ? r.left + text_width() + 2.f * text_gutter : r.right, r.bottom);
     } else {
         for (const auto& [d, child] : children_) {
             const auto cb = child->local_bounds();
@@ -309,6 +325,17 @@ void AptInstance::set_width(float w) {
     set_xscale(w / (b.x1 - b.x0) * 100.f);
 }
 
+bool AptInstance::word_wrap() const {
+    if (word_wrap_) return *word_wrap_;
+    const auto* c = character();
+    return c && c->kind == AptCharacter::Kind::text && c->text.word_wrap;
+}
+std::uint32_t AptInstance::text_alignment() const {
+    if (text_alignment_) return *text_alignment_;
+    const auto* c = character();
+    return c && c->kind == AptCharacter::Kind::text ? c->text.alignment : 0u;
+}
+
 bool AptInstance::is_text() const {
     const auto* c = character();
     return c && c->kind == AptCharacter::Kind::text;
@@ -325,7 +352,7 @@ void AptInstance::set_text(std::u16string value) {
 }
 void AptInstance::resize_text_anchor(float previous_width) {
     const float factor=auto_size_=="center"?.5f:auto_size_=="right"?1.f:0.f;
-    if(factor==0.f)return;
+    if(factor==0.f||word_wrap())return; // a wrapping field keeps its width (only its height follows the text)
     const float shift=(previous_width-text_width()-2.f*text_gutter)*factor;
     matrix_.tx+=matrix_.a*shift;matrix_.ty+=matrix_.b*shift;script_matrix_=true;
 }
@@ -379,7 +406,9 @@ std::vector<std::u16string> AptInstance::text_lines() const {
         cr=false;lines.back().push_back(ch);
     }
     const float scale=text_scale(),width=c->text.bounds.right-c->text.bounds.left-2.f*text_gutter;
-    if(!c->text.word_wrap||(auto_size_!="none")||width<=0)return lines;
+    // autoSize keeps a word-wrapped field's width (the text wraps, the height grows), as Flash does: popup/sk8popup's 500 px body
+    // wraps the long Create-A-Skater confirmations onto two lines in retail
+    if(!word_wrap()||width<=0)return lines;
     const auto advance=[&](std::u16string_view line){float w=0;for(char16_t ch:line){
         if(formatted.images.contains(ch))w+=48.f*scale-2.f;
         else if(const auto* g=f->metrics.mapped_glyph(static_cast<std::uint16_t>(ch)))w+=glyph_advance(f->metrics,*g)*scale;
@@ -407,7 +436,9 @@ float AptInstance::text_height() const {
     return f->metrics.ascent*text_scale(true);
 }
 unsigned AptInstance::text_max_scroll() const {
-    const auto* f=font();const auto* c=character();if(!f||!c||(auto_size_!="none"))return 1;
+    // A wrapped autoSize field still counts its lines against the height it was made with: sk8popup sizes its body as
+    // maxscroll * bodyLineHeight from a createTextField of height 1 (retail spaces a two-line confirmation for two lines).
+    const auto* f=font();const auto* c=character();if(!f||!c||(auto_size_!="none"&&!word_wrap()))return 1;
     const float line=f->metrics.line_height*text_scale(true);if(line<=0)return 1;
     const auto visible=static_cast<unsigned>(std::max(1.f,std::floor((c->text.bounds.bottom-c->text.bounds.top-2.f*text_gutter)/line)));
     const auto count=static_cast<unsigned>(text_lines().size());return count>visible?count-visible+1:1;
@@ -420,6 +451,17 @@ float AptInstance::text_width() const {
     const float scale = text_scale();
     float widest = 0.f, line = 0.f;
     const auto formatted = format_apt_button_text(text_);
+    if (word_wrap()) { // a wrapping field reports its widest wrapped line (Flash textWidth)
+        for (const auto& l : text_lines()) {
+            float w = 0.f;
+            for (char16_t ch : l) {
+                if (formatted.images.contains(ch)) w += 48.f * scale - 2.f;
+                else if (const auto* g = f->metrics.mapped_glyph(static_cast<std::uint16_t>(ch))) w += glyph_advance(f->metrics, *g) * scale;
+            }
+            widest = std::max(widest, w);
+        }
+        return widest;
+    }
     for (char16_t ch : formatted.text) {
         if (formatted.images.contains(ch)) { line += 48.f * scale - 2.f; continue; }
         if (ch == u'\r' || ch == u'\n') { widest = std::max(widest, line); line = 0.f; continue; }
@@ -498,7 +540,7 @@ AptInstance* AptPlayer::create_runtime(AptInstance& parent, std::string name, st
     inst->placed_id_ = 0xFFFFFFFFu;
     inst->synthetic_ = std::move(character);
     inst->parent_ = &parent;
-    inst->name_ = name;
+    inst->name_ = inst->placed_name_ = name;
     inst->depth_ = depth;
     inst->matrix_.tx = x;
     inst->matrix_.ty = y;
@@ -546,7 +588,7 @@ std::unique_ptr<AptInstance> AptPlayer::create(AptInstance* parent, const AptMov
     inst->character_id_ = id;
     inst->placed_id_ = p.character_id;
     inst->parent_ = parent;
-    inst->name_ = p.name.value_or(std::string());
+    inst->name_ = inst->placed_name_ = p.name.value_or(std::string());
     inst->depth_ = p.depth;
     inst->clip_depth_ = p.clip_depth;
     inst->matrix_ = p.matrix;
@@ -603,7 +645,7 @@ void AptPlayer::apply_frame(AptInstance& inst, std::uint32_t frame) {
         if ((p.flags & 4u) && !child.script_matrix_) child.matrix_ = p.matrix;
         if ((p.flags & 8u) && !child.script_colour_) child.colour_ = AptColourTransform::from_words(p.colour_scale, p.colour_bias);
         if (p.flags & 16u) child.ratio_ = p.ratio;
-        if ((p.flags & 32u) && p.name) child.name_ = *p.name;
+        if ((p.flags & 32u) && p.name) child.name_ = child.placed_name_ = *p.name;
         if (p.flags & 64u) child.clip_depth_ = p.clip_depth;
     }
 }
@@ -632,7 +674,7 @@ void AptPlayer::rebuild_to(AptInstance& inst, std::uint32_t target) {
         if (!child.script_matrix_) child.matrix_ = p.matrix;
         if (!child.script_colour_) child.colour_ = (p.flags & 8u) || p.colour_scale ? AptColourTransform::from_words(p.colour_scale, p.colour_bias) : AptColourTransform{};
         child.ratio_ = p.ratio;
-        if (p.name) child.name_ = *p.name;
+        if (p.name) child.name_ = child.placed_name_ = *p.name;
         child.clip_depth_ = p.clip_depth;
     }
     inst.frame_ = target;
@@ -687,6 +729,18 @@ void AptPlayer::run_action(AptInstance& self, std::uint32_t offset) { script_->r
 
 // ------------------------------------------------------------------ rendering
 
+namespace {
+render::Extent apt_screen_extent = render::parity_extent; // set_apt_screen
+}
+void set_apt_screen(render::Extent internal) { if (internal.width && internal.height) apt_screen_extent = internal; }
+double apt_hud_edge_offset() {
+    const auto& e = apt_screen_extent;
+    if (std::uint64_t{e.width} * 9 == std::uint64_t{e.height} * 16) return 0.0;
+    const double shown = 720.0 * e.width / e.height; // stage units across the image at the 720-line scale
+    return std::round((1280.0 - shown) / 2.0 - (96.0 - 0.075 * shown));
+}
+double apt_screen_edge_offset() { return std::max(0.0, apt_hud_edge_offset()); }
+
 void AptPlayer::render(std::vector<render::UiVertex>& vertices, std::vector<render::UiBatch>& batches) const {
     emit(*root_, AptMatrix{}, AptColourTransform{}, vertices, batches);
 }
@@ -695,15 +749,21 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
                      std::vector<render::UiVertex>& vertices, std::vector<render::UiBatch>& batches) const {
     if (!inst.visible_ || inst.clip_depth_ > 0) return;
     const bool is_root = &inst == root_.get();
-    const AptMatrix m = is_root ? parent_matrix : concatenate(parent_matrix, inst.matrix_);
+    // The root has no placement; it moves only once a script sets it (HUD movies shift mScreen, their root, by
+    // _global.Screen_EdgeOffset: 0 at 16:9, so 16:9 is unchanged).
+    const AptMatrix m = is_root && !inst.script_matrix_ ? parent_matrix : concatenate(parent_matrix, inst.matrix_);
     const AptColourTransform colour = is_root ? parent_colour : parent_colour.then(inst.colour_);
     if (colour.mul[3] <= 0.f && colour.add[3] <= 0.f) return;
     const float stage_w = static_cast<float>(std::max(1u, movie_->asset->width));
     const float stage_h = static_cast<float>(std::max(1u, movie_->asset->height));
+    // Widescreen fix (set_apt_screen): off 16:9 the stage keeps its 720-line scale, centred, as in TU3's 4:3 mode.
+    const float x_scale = render::frame_x_scale(apt_screen_extent);
+    bool reframe = x_scale != 1.f;
     auto clip = [&](float x, float y, render::UiVertex& v) {
         const float sx = m.a * x + m.c * y + m.tx, sy = m.b * x + m.d * y + m.ty;
         v.position[0] = 2.f * sx / stage_w - 1.f;
         v.position[1] = 2.f * sy / stage_h - 1.f;
+        if (reframe) v.position[0] *= x_scale;
     };
     auto shade = [&](const float rgba[4], render::UiVertex& v) {
         for (std::size_t k = 0; k < 4; ++k) v.colour[k] = std::clamp(rgba[k] * colour.mul[k] + colour.add[k], 0.f, 1.f);
@@ -713,6 +773,20 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
     if (c->kind == AptCharacter::Kind::shape || c->kind == AptCharacter::Kind::bitmap) {
         const auto* shape = inst.movie_->geometry ? inst.movie_->geometry->shape(static_cast<std::int32_t>(inst.character_id_)) : nullptr;
         if (!shape) return;
+        if (x_scale < 1.f) { // wider than 16:9: an untextured shape covering the whole stage (a dimmer) is widened to the whole image
+            float x0 = stage_w, x1 = 0.f, y0 = stage_h, y1 = 0.f;
+            bool solid = true;
+            for (const auto& e : shape->elements) {
+                if (e.kind == AptGeometryElement::Kind::line || e.positions.empty()) continue;
+                solid = solid && e.kind == AptGeometryElement::Kind::solid;
+                for (const auto& pt : e.positions) {
+                    const float sx = m.a * pt.x + m.c * pt.y + m.tx, sy = m.b * pt.x + m.d * pt.y + m.ty;
+                    x0 = std::min(x0, sx); x1 = std::max(x1, sx); y0 = std::min(y0, sy); y1 = std::max(y1, sy);
+                }
+            }
+            if (solid && x0 <= .5f && x1 >= stage_w - .5f && y0 <= .5f && y1 >= stage_h - .5f)
+                reframe = false; // stretched as on the original 16:9 frame: a flat fill does not distort
+        }
         for (const auto& e : shape->elements) {
             if (e.kind == AptGeometryElement::Kind::line || e.positions.empty()) continue;
             const bool textured = e.kind != AptGeometryElement::Kind::solid;
@@ -774,13 +848,13 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
             }
             return w;
         };
-        const float field_width = (inst.auto_size_!="none") ? advance_of(formatted.text) : wrap_width;
+        const float field_width = (inst.auto_size_!="none" && !inst.word_wrap()) ? advance_of(formatted.text) : wrap_width;
         const auto first_line=static_cast<std::size_t>(inst.text_scroll()-1);
         for (std::size_t li = first_line; li < lines.size(); ++li) {
             const float extent = advance_of(lines[li]);
             float pen = left;
-            if (field.alignment == 1) pen += field_width - extent;
-            else if (field.alignment == 2) pen += (field_width - extent) * .5f;
+            if (inst.text_alignment() == 1) pen += field_width - extent;
+            else if (inst.text_alignment() == 2) pen += (field_width - extent) * .5f;
             const float baseline = field.bounds.top + text_gutter + offset_y + (font->metrics.ascent + static_cast<float>(li-first_line) * font->metrics.line_height) * scale_y;
             for (char16_t ch : lines[li]) {
                 if (const auto icon = formatted.images.find(ch); icon != formatted.images.end()) {
@@ -812,7 +886,7 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
                 float v0 = g->v / ah, v1 = (g->v + g->height) / ah;
                 // Multiline TextField bounds are the text viewport, including
                 // after AS2 changes scroll. Clip glyph UVs with the geometry.
-                if(field.word_wrap&&!(inst.auto_size_!="none")){
+                if(inst.word_wrap()&&!(inst.auto_size_!="none")){
                     const float top=field.bounds.top,bottom=field.bounds.bottom;
                     if(y1<=top||y0>=bottom){pen+=glyph_advance(font->metrics,*g)*scale;continue;}
                     const float old_y0=y0,old_y1=y1,old_v0=v0,old_v1=v1;

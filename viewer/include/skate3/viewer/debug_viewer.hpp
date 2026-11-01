@@ -1,5 +1,6 @@
 #pragma once
 #include "skate3/collision.hpp"
+#include "skate3/assets/skater_model.hpp"
 #include "skate3/render/debug_draw.hpp"
 #include "skate3/render/snapshot.hpp"
 #include "skate3/render/vk_renderer.hpp"
@@ -76,6 +77,7 @@ struct DebugViewerOptions {
     int width = 1600, height = 900;
     render::RenderResolution resolution{};
     std::uint32_t msaa_samples = 1; // scene MSAA (1 = off), clamped to the device
+    render::UpscaleFilter upscale = render::UpscaleFilter::bicubic; // internal image -> larger window
     render::ColourMode colour = render::ColourMode::shaded;
     render::WireMode wire = render::WireMode::off;
     render::MapView map_view = render::MapView::lit;
@@ -102,8 +104,11 @@ struct DebugViewerOptions {
     // Automation (tests/CI): exit after N presented frames, capture the last one.
     std::optional<std::uint64_t> frames;
     std::optional<std::filesystem::path> screenshot;
+    bool screenshot_window = false; // the screenshot is the presented window image (after the upscale), not the internal one
     bool resize_test = false;
     bool defer_character_presentation = false; // keep prior pixels until host publishes initial character pose
+    // Create-A-Skater: keep the set and the board in memory so replace_character can swap the skater in place.
+    bool live_character = false;
     bool pick_test = false; // deterministic 3x3 click grid through the normal inspection handler
 };
 
@@ -169,6 +174,16 @@ public:
     void set_extra_actor_look(std::size_t instance, const std::array<float, 3>& red, const std::array<float, 3>& blue, float opacity);
     // Create-A-Skater: the live i_customGraphic map per stamp zone (FrameParams::cas_graphics), held until changed.
     void set_cas_graphics(const std::array<render::FrameParams::CasGraphic, 5>&);
+    // Create-A-Skater (DebugViewerOptions::live_character): the skinned character replaced in the running scene, as TU3 swaps
+    // the CAS character's parts in place (no scene reload). `maps` are the character's own material maps (Retail_<slot>);
+    // the set's scene lighting is applied to them here. Its joint table must start with the current one (new joints
+    // appended); false (and nothing changed) otherwise.
+    bool replace_character(assets::SkaterModel character, std::vector<assets::MaterialMap> maps);
+    // The same character with new bind-space positions (morph weights changed): one per vertex, in the loaded order.
+    bool set_character_positions(std::span<const std::array<float, 3>> positions);
+    // Create-A-Skater: the dynamic shadows take the active cac_camera's rendering collection (csm_cas_*, csm_freeskate);
+    // an unknown name restores rendering/cascade_shadowmap.
+    void set_shadow_collection(std::string_view name);
     // HOST visual fallback (deck viewer --host-hands): the old relaxed finger curl.
     void set_character_hand_curl(float radians);
     // Presentation bounds only (e.g. placing the CAS preview on its set floor).
