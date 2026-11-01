@@ -544,7 +544,14 @@ struct DebugViewer::Impl {
         append_bounds(lines, mesh.bounds);
 
         if (options.reuse_window) { window = std::static_pointer_cast<Win32Window>(options.reuse_window); window->set_title(widen(options.title)); }
-        else window = std::make_shared<Win32Window>(widen(options.title), options.width, options.height, !options.hidden);
+        else window = std::make_shared<Win32Window>(widen(options.title), options.width, options.height, !options.hidden, reinterpret_cast<void*>(options.embed_parent_window));
+        if(options.embed_parent_window){
+            const auto parent=reinterpret_cast<HWND>(options.embed_parent_window);
+            const auto child=static_cast<HWND>(window->native().hwnd);
+            const auto style=GetWindowLongPtrW(child,GWL_STYLE);
+            if(!IsWindow(parent)||!IsWindow(child)||GetParent(child)!=parent||GetAncestor(child,GA_ROOT)!=parent||!(style&WS_CHILD))
+                throw std::runtime_error("Reused viewer window is not embedded in the requested parent");
+        }
         if(options.reuse_renderer){renderer=std::static_pointer_cast<VulkanRenderer>(options.reuse_renderer);std::cout<<"LOADING renderer retained\n";}
         else renderer = std::make_shared<VulkanRenderer>(window->native(), window->width(), window->height(),
                                                     VulkanRenderer::Options{options.validation, options.vsync, options.resolution,

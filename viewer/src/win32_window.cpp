@@ -1,6 +1,7 @@
 #include "win32_window.hpp"
 #include <windows.h>
 #include <windowsx.h>
+#include <algorithm>
 #include <stdexcept>
 
 namespace skate3::viewer {
@@ -18,7 +19,7 @@ LRESULT CALLBACK window_procedure(HWND hwnd, UINT message, WPARAM wparam, LPARAM
 }
 } // namespace
 
-Win32Window::Win32Window(const std::wstring& title, int client_width, int client_height, bool visible) {
+Win32Window::Win32Window(const std::wstring& title, int client_width, int client_height, bool visible, void* parent_window) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     HINSTANCE instance = GetModuleHandleW(nullptr);
     hinstance_ = instance;
@@ -29,11 +30,23 @@ Win32Window::Win32Window(const std::wstring& title, int client_width, int client
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     wc.lpszClassName = class_name;
     RegisterClassExW(&wc); // a repeat registration fails harmlessly
+    HWND parent = static_cast<HWND>(parent_window);
+    parent_window_ = parent;
+    const DWORD style = parent ? (WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN | (visible ? WS_VISIBLE : 0)) : WS_OVERLAPPEDWINDOW;
     RECT rect{0, 0, client_width, client_height};
-    AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
-    HWND hwnd = CreateWindowExW(0, class_name, title.c_str(), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
-                                rect.right - rect.left, rect.bottom - rect.top, nullptr, nullptr, instance, this);
+    if (parent) { RECT parent_client{}; GetClientRect(parent, &parent_client); rect.right=parent_client.right; rect.bottom=parent_client.bottom; }
+    else AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
+    HWND hwnd = CreateWindowExW(0, class_name, title.c_str(), style, parent ? 0 : CW_USEDEFAULT, parent ? 0 : CW_USEDEFAULT,
+                                rect.right - rect.left, rect.bottom - rect.top, parent, nullptr, instance, this);
     if (!hwnd) throw std::runtime_error("CreateWindowExW failed");
+    if (parent) {
+        const auto actual_style=GetWindowLongPtrW(hwnd,GWL_STYLE);
+        if (!IsWindow(parent) || GetParent(hwnd)!=parent || GetAncestor(hwnd,GA_ROOT)!=parent || !(actual_style&WS_CHILD)) {
+            SetWindowLongPtrW(hwnd,GWLP_USERDATA,0);
+            DestroyWindow(hwnd);
+            throw std::runtime_error("Embedded viewer window did not attach to the startup window");
+        }
+    }
     hwnd_ = hwnd;
     RECT client;
     GetClientRect(hwnd, &client);
@@ -42,6 +55,8 @@ Win32Window::Win32Window(const std::wstring& title, int client_width, int client
     if (visible) {
         ShowWindow(hwnd, SW_SHOWNORMAL);
         UpdateWindow(hwnd);
+        if (!parent) SetForegroundWindow(hwnd);
+        SetFocus(hwnd);
     }
 }
 
@@ -59,9 +74,26 @@ bool Win32Window::pump() {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
+    if (!open_) return false;
+    if (parent_window_) {
+        const auto parent=static_cast<HWND>(parent_window_);
+        const auto child=static_cast<HWND>(hwnd_);
+        if (!IsWindow(parent) || !IsWindow(child)) {
+            open_=false;
+            return false;
+        }
+        RECT parent_client{},own_client{};
+        if (GetClientRect(parent,&parent_client) && GetClientRect(child,&own_client)) {
+            const int parent_width=parent_client.right-parent_client.left;
+            const int parent_height=parent_client.bottom-parent_client.top;
+            if (parent_width>0 && parent_height>0 &&
+                (own_client.right-own_client.left!=parent_width || own_client.bottom-own_client.top!=parent_height)) {
+                SetWindowPos(child,nullptr,0,0,parent_width,parent_height,SWP_NOZORDER|SWP_NOACTIVATE);
+            }
+        }
+    }
     return open_;
 }
-
 render::NativeWindow Win32Window::native() const { return {hinstance_, hwnd_}; }
 
 bool Win32Window::consume_resized() {
@@ -89,6 +121,35 @@ std::optional<Click> Win32Window::consume_click() {
     return c;
 }
 
+std::wstring Win32Window::consume_text() {
+    std::wstring text;
+    text.swap(text_input_);
+    return text;
+}
+
+void Win32Window::begin_text_entry(std::wstring_view initial, std::size_t max_characters,
+                                   std::wstring_view) {
+    end_text_entry();
+    text_entry_limit_ = max_characters;
+    text_entry_buffer_.assign(initial.substr(0, max_characters));
+    text_entry_active_ = true;
+    SetFocus(static_cast<HWND>(hwnd_));
+}
+
+std::wstring Win32Window::text_entry_value() const {
+    return text_entry_active_ ? text_entry_buffer_ : std::wstring{};
+}
+
+void Win32Window::end_text_entry() {
+    text_entry_active_ = false;
+    text_entry_limit_ = 0;
+    text_entry_buffer_.clear();
+    if (hwnd_) SetFocus(static_cast<HWND>(hwnd_));
+}
+
+void Win32Window::layout_text_entry() {
+}
+
 void Win32Window::set_title(const std::wstring& title) { SetWindowTextW(static_cast<HWND>(hwnd_), title.c_str()); }
 void Win32Window::set_client_size(int width, int height) {
     RECT rect{0, 0, width, height};
@@ -112,9 +173,11 @@ long long Win32Window::handle(void* window, unsigned message, unsigned long long
         width_ = LOWORD(lparam);
         height_ = HIWORD(lparam);
         resized_ = true;
+        layout_text_entry();
         return 0;
     case WM_KILLFOCUS:
         down_.fill(false);
+        text_input_.clear();
         right_button_ = false;
         ReleaseCapture();
         return 0;
@@ -130,6 +193,30 @@ long long Win32Window::handle(void* window, unsigned message, unsigned long long
     case WM_SYSKEYUP:
         if (wparam < 256) down_[wparam] = false;
         if (message == WM_SYSKEYUP) break;
+        return 0;
+    case WM_CHAR:
+        if (text_entry_active_) {
+            if (wparam == VK_BACK) { if (!text_entry_buffer_.empty()) text_entry_buffer_.pop_back(); return 0; }
+            if (wparam >= 0x20 && wparam != 0x7f && text_entry_buffer_.size() < text_entry_limit_) {
+                text_entry_buffer_.push_back(static_cast<wchar_t>(wparam));
+                return 0;
+            }
+            return 0;
+        }
+        if (wparam >= 0x20 && wparam != 0x7f && text_input_.size() < 1024)
+            text_input_.push_back(static_cast<wchar_t>(wparam));
+        return 0;
+    case WM_UNICHAR:
+        if (wparam == UNICODE_NOCHAR) return TRUE;
+        if (wparam >= 0x20 && wparam <= 0x10ffff && wparam != 0x7f && text_input_.size() < 1023) {
+            if (wparam <= 0xffff) {
+                text_input_.push_back(static_cast<wchar_t>(wparam));
+            } else {
+                const auto codepoint = static_cast<unsigned>(wparam) - 0x10000u;
+                text_input_.push_back(static_cast<wchar_t>(0xd800u + (codepoint >> 10)));
+                text_input_.push_back(static_cast<wchar_t>(0xdc00u + (codepoint & 0x3ffu)));
+            }
+        }
         return 0;
     case WM_RBUTTONDOWN:
         right_button_ = true;
