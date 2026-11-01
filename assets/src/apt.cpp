@@ -193,11 +193,13 @@ AptAsset parse_apt(std::span<const std::uint8_t> bytes, std::span<const std::uin
 constexpr std::string_view magic6 = "Apt Data:1:6:4\x1a\0";
     constexpr std::string_view magic7 = "Apt Data:1:7:4\x1a\0";
     constexpr std::string_view magic8 = "Apt Data:1:8:4\x1a\0";
+    constexpr std::string_view magic9 = "Apt Data:1:9:4\x1a\0";
     constexpr std::string_view const_magic = "Apt constant file\x1a\0\0";
     const bool known_magic = bytes.size() >= 16 && (
         std::memcmp(bytes.data(), magic6.data(), 16) == 0 ||
         std::memcmp(bytes.data(), magic7.data(), 16) == 0 ||
-        std::memcmp(bytes.data(), magic8.data(), 16) == 0);
+        std::memcmp(bytes.data(), magic8.data(), 16) == 0 ||
+        std::memcmp(bytes.data(), magic9.data(), 16) == 0);
     if (!known_magic) fail("unsupported APT header");
     if (constants.size() < 20 || std::memcmp(constants.data(), const_magic.data(), 20) != 0) fail("invalid CONST header");
     const auto root = cr.offset(20);

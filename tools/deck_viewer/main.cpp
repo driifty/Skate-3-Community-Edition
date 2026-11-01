@@ -51,6 +51,7 @@
 #include "../../viewer/examples/pause_menu_host.hpp"
 #if defined(SKATE3_HAS_MISSIONS)
 #include "../../viewer/examples/mission_host.hpp"
+#include "skate3/missions/career_progress_save.hpp"
 #endif
 #include "skate3/gesture.hpp"
 #include "skate3/ollie_graph.hpp"
@@ -178,6 +179,8 @@ struct FreePlaySession { bool active=false; assets::FreeSkateOptionsModel settin
     std::optional<std::array<std::array<float,4>,4>> career_transform,picker_transform;
 #if defined(SKATE3_HAS_MISSIONS)
     std::optional<missions::CareerProgression::Snapshot> career_progress;
+    std::filesystem::path career_progress_save_path;
+    bool career_progress_loaded=false,career_progress_writable=true;
     assets::NativeUnlockChunk saved_unlocks;
     bool unlock_component_loaded=false,unlock_component_writable=true,unlock_component_dirty=false;
 #endif
@@ -280,7 +283,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::optional<std::filesystem::path> record_dir; // --record DIR: play the script live, one tick and one PNG per frame
         std::filesystem::path camera_profile_path="private/camera.s3cam";bool retail_camera=true,camera_goofy=false,camera_shake=true;std::uint64_t camera_trace_every=0;
         bool menu_enabled=true,open_menu=false,open_freeskate_options=false,scene_picker=false;int scene_row=1;viewer::host::PauseMenuOptions menu_options;
-        std::string mission_inspect,mission_entry_inputs;std::filesystem::path mission_bundle="private/missions/University.s3mission",native_profile_dir="private/profile";
+        std::string mission_inspect,mission_entry_inputs;std::filesystem::path mission_bundle="private/missions/University.s3mission",native_profile_dir="private/profile",career_progress_path="private/career-progress.s3host";
         for (int i = 3; i < argc; ++i) {
             const std::string arg = argv[i];
             // Rendering only: physics stays on the profile's fixed timestep (accumulator below).
@@ -379,6 +382,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             else if(arg=="--mission-inspect") mission_inspect=argv[++i];
             else if(arg=="--mission-bundle") mission_bundle=argv[++i];
             else if(arg=="--profile-dir") native_profile_dir=argv[++i];
+            else if(arg=="--career-progress-save") career_progress_path=argv[++i];
+            else if(arg=="--embed-parent-window") options.embed_parent_window=static_cast<std::uintptr_t>(std::stoull(argv[++i]));
             else if(arg=="--mission-entry-input") mission_entry_inputs=argv[++i];
             else if(arg=="--physics-mode"){const std::string m=argv[++i];physics_mode=m=="easy"?0u:m=="normal"?1u:m=="hardcore"?2u:99u;
                 if(physics_mode==99u)throw std::invalid_argument("--physics-mode must be easy, normal or hardcore");}
@@ -481,6 +486,20 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #endif
         menu_options.mission_entries=mission_entries_enabled;
 #if defined(SKATE3_HAS_MISSIONS)
+        session.career_progress_save_path=career_progress_path;
+        if(!session.career_progress_loaded){
+            session.career_progress_loaded=true;
+            try{
+                session.career_progress=missions::load_career_progress_sidecar(career_progress_path);
+                if(session.career_progress)std::cout<<"CAREER_PROGRESS_SAVE loaded available="<<session.career_progress->available.size()
+                    <<" completed="<<session.career_progress->completed.size()<<" actions="<<session.career_progress->actions.size()
+                    <<" fired="<<session.career_progress->fired.size()<<" path="<<career_progress_path.string()<<'\n';
+                else std::cout<<"CAREER_PROGRESS_SAVE missing; catalog startup defaults retained path="<<career_progress_path.string()<<'\n';
+            }catch(const std::exception& error){
+                session.career_progress_writable=false;
+                std::cerr<<error.what()<<"; original file preserved, career writes disabled\n";
+            }
+        }
         const auto unlock_component=viewer::host::resolve_demo_asset(native_profile_dir/"UnlockablesBackEnd.chunk");
         if(!session.unlock_component_loaded){
             session.unlock_component_loaded=true;
@@ -509,7 +528,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 
             viewer::DebugViewerOptions placeholder;placeholder.width=options.width;placeholder.height=options.height;placeholder.vsync=options.vsync;
             placeholder.resolution=options.resolution;placeholder.validation=options.validation;placeholder.msaa_samples=options.msaa_samples;placeholder.print_controls=false;placeholder.title=options.title;
-            placeholder.placeholder_world=true;placeholder.hidden=options.hidden;placeholder.reuse_window=std::move(carried_window);
+            placeholder.placeholder_world=true;placeholder.hidden=options.hidden;placeholder.embed_parent_window=options.embed_parent_window;placeholder.reuse_window=std::move(carried_window);
             const bool retained=static_cast<bool>(carried_renderer);placeholder.reuse_renderer=std::move(carried_renderer);
             preloader=std::make_unique<viewer::DebugViewer>(placeholder);
             if(!retained)loading_host->upload(*preloader);loading_host->begin_loading();
@@ -552,8 +571,18 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         struct CareerCheckpoint {
             std::unique_ptr<viewer::host::MissionHost>& host;
             std::optional<missions::CareerProgression::Snapshot>& saved;
-            ~CareerCheckpoint(){if(host)saved=host->career_snapshot();}
-        } career_checkpoint{mission_host,session.career_progress};
+            std::filesystem::path& path;
+            bool& writable;
+            void save_on_clean_exit(){
+                if(!host||!writable)return;
+                saved=host->career_snapshot();
+                try{
+                    missions::save_career_progress_sidecar(path,*saved);
+                    std::cout<<"CAREER_PROGRESS_SAVE saved available="<<saved->available.size()<<" completed="<<saved->completed.size()
+                        <<" actions="<<saved->actions.size()<<" fired="<<saved->fired.size()<<" path="<<path.string()<<'\n';
+                }catch(const std::exception& error){std::cerr<<error.what()<<"; runtime snapshot retained, previous file preserved\n";}
+            }
+        } career_checkpoint{mission_host,session.career_progress,session.career_progress_save_path,session.career_progress_writable};
 #else
         if(!mission_inspect.empty())throw std::runtime_error("--mission-inspect needs SKATE3_BUILD_MISSIONS=ON");
 #endif
@@ -4937,7 +4966,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #if defined(SKATE3_HAS_SKATER_DRIVES)
         if(foot_ik)std::cout<<"FOOT_IK summary: post-physics IK wrote "<<foot_ik_post_writes<<" physical parts over "<<foot_ik_post_ticks<<" ticks\n";
 #endif
-        return viewer.validation_messages() == 0 ? 0 : 5;
+        const int exit_code=viewer.validation_messages()==0?0:5;
+#if defined(SKATE3_HAS_MISSIONS)
+        if(exit_code==0)career_checkpoint.save_on_clean_exit();
+#endif
+        return exit_code;
     } catch (const std::exception& e) {
         std::cerr << "ERROR: " << e.what() << '\n';
         return 1;

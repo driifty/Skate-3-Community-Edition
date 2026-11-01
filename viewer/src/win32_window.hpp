@@ -1,12 +1,13 @@
 #pragma once
 #include "skate3/render/vk_renderer.hpp"
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 
-// Minimal Win32 window + raw input state for the diagnostic viewer.
-// Input here drives the debug camera only; it is not game/player input.
+// Minimal Win32 event capture for viewer hosts. Character input is queued as UTF-16.
 namespace skate3::viewer {
 
 struct Click { int x{}, y{}; };
@@ -14,7 +15,7 @@ struct Click { int x{}, y{}; };
 class Win32Window {
 public:
     // visible = false creates the window without showing it (no taskbar entry, no focus change).
-    Win32Window(const std::wstring& title, int client_width, int client_height, bool visible = true);
+    Win32Window(const std::wstring& title, int client_width, int client_height, bool visible = true, void* parent_window = nullptr);
     ~Win32Window();
     Win32Window(const Win32Window&) = delete;
     Win32Window& operator=(const Win32Window&) = delete;
@@ -29,6 +30,11 @@ public:
 
     bool key_down(int virtual_key) const;
     bool key_pressed(int virtual_key) const; // went down since the previous pump()
+    std::wstring consume_text(); // queued WM_CHAR/WM_UNICHAR input since the previous consume
+    void begin_text_entry(std::wstring_view initial, std::size_t max_characters,
+                          std::wstring_view label = L"ENTER NAME");
+    std::wstring text_entry_value() const;
+    void end_text_entry();
     bool look_active() const { return right_button_; }
     std::pair<float, float> consume_mouse_delta();
     float consume_wheel();
@@ -44,11 +50,17 @@ public:
     long long handle(void* hwnd, unsigned message, unsigned long long wparam, long long lparam);
 
 private:
+    void layout_text_entry();
     void* hinstance_{};
     void* hwnd_{};
+    void* parent_window_{};
+    std::wstring text_entry_buffer_;
+    std::size_t text_entry_limit_{};
+    bool text_entry_active_ = false;
     std::uint32_t width_{}, height_{};
     bool open_ = true, resized_ = false, minimized_ = false, right_button_ = false;
     std::array<bool, 256> down_{}, pressed_{};
+    std::wstring text_input_;
     int last_x_{}, last_y_{};
     float dx_{}, dy_{}, wheel_{};
     std::optional<Click> click_;

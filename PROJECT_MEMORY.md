@@ -13,6 +13,11 @@ Last reviewed: 2026-10-27.
   cross-check: IDA has displayed extended-register and operand-order errors.
 - The user wants one shared handoff usable by both Codex and Claude, maintained
   as work progresses. It must include failures and uncertainties, not just wins.
+- For the startup sequence, the user wants close retail experience parity rather
+  than byte-for-byte matching. Their friend will supply the skater editor; keep
+  the surrounding team/profile flow on PC keyboard input. Default viewer gain is
+  2%; honor headless testing when requested and never touch RPCS3. Do not use a
+  Sol 6.1 agent unless delegation is truly necessary.
 - User prefers Luna for straightforward delegated work, with harder physics,
   native analysis and architecture handled by the primary agent.
 - On 2026-10-25 the user requested consolidation to `main`. All four old remote

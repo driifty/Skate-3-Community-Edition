@@ -51,27 +51,21 @@ The original screenshot now shows the Start icon rather than literal markup.
 
 ## Host adapters and remaining gaps
 
-This is the recovered **boot presentation through Start**, not a complete Xbox
-startup runtime. Profile, storage/memcard, first-run welcome/Coach Frank,
-network-invite admission, optional GVR flow and idle attract video are not yet
-connected. It stops after the authored Start fade-out; it does not pretend to
-enter gameplay. Boot-module resource readiness is satisfied by loading the
-required files synchronously; its original asynchronous module is not emulated.
-Native screen-transition scheduling may still differ at state boundaries.
+The startup viewer now continues beyond Start. On a profile without saved settings, it plays the original press-start APT, schedules its authored root `outro` after the child spotlight fade, waits for `ScreenManager.OutroComplete`, then opens the original Welcome Setup APT. Confirmed welcome settings lead to the original `intro_movie`, then Coach Frank and the existing team-name, logo, first-team and profile-name adapters. The WelcomeFlow order is still a close-parity host approximation; the native fresh-profile/memcard order is not fully established.
 
-Video decoding is FFmpeg through a hidden pipe, preserving every original frame
-and the file rate. One UI texture is updated in-place, with barriers/mips,
-rather than recreating the UI descriptors per frame. Decode failures are explicit;
-FFmpeg diagnostics go to TEMP/skate3-startup-ffmpeg-<pid>.log.
+The difficulty-description text field disables the authored `autoSize=center` behavior that was escaping its word-wrapped box. Coach Frank’s body prompt uses the same correction and remains centered within the cyan panel. Both pages now forward keyboard arrows/Enter and edge-triggered controller D-pad/A into their authored menus, with a 120 ms input throttle. The Welcome difficulty page was captured after this fix; a headless screenshot of settled Coach Frank confirms the prompt wraps to two lines. A headless interaction diagnostic moved the Coach Frank highlight to No, read selection value 1, sent Select, started the root outro label, and observed the authored `ScreenManager.OutroComplete`; the full hidden path then reached team-name entry. Real controller hardware was not tested. The Yes/tutorial branch remains to be traced; continue checking each page’s text and input against retail.
 
-English GSTR/SDEN EA-XA audio is decoded with the MIT Skate2 reference algorithm
-(not modified) adapted to C++; its original6 channels/48kHz are submitted through
-Windows waveOut with the recovered asset gain. Audio drives the movie clock;
-a completed audio buffer allows the host clock to reach the final video end.
-This platform mixer/output adapter and decoder waveform have not been compared
-to Xbox hardware. Native FE title/menu sound callbacks are logged, not played.
-Existing APT font fallback, masks and stage-scaling limitations remain.
+Cutscenes now use the original `screens/main/fmv_popup` APT overlay. At each `fe_movie` interrupt threshold it shows the authored bottom-right **A Skip / B Cancel** prompt. Controller A, Enter or Start skips; B or Backspace dismisses the hint while the movie keeps playing. Hidden captures verified the prompt at the `ea_intro` 5000 ms threshold and simulated A-skip transitions for `ea_intro`, `intro_movie`, and `coach_frank_intro`; the last reached the friend-owned editor handoff. A hidden Coach Frank No-to-team-name flow also completed with zero Vulkan validation messages. Real controller input still needs a separate check. Diagnostics used `--mute`; normal gain remains 2%.
 
+The standalone viewer defaults to 2% audio gain (`--volume 0.02`). `VIEW_STARTUP.cmd` passes the decoded FE audio folder and host save paths under `%USERPROFILE%\Documents\Codex\private`; custom arguments appended to the command override those defaults. Diagnostics used `--hidden --mute`, so no visible game window was opened.
+
+The PC name fields enforce 1..16 ASCII characters and native nonblank/name validation; host sidecars preserve team identity, profile data and settings components, but are not a full retail profile/container or memcard flow. Two logo thumbnails (`goofy`, `regular`) are unavailable in the supplied archives. The viewer stops at the friend-owned editor handoff; the FE `0x0B` transition hook's final destination and initial gameplay are unresolved. The two Welcome preview producers are unattached and released by the host.
+
+Boot resources load synchronously rather than through the native asynchronous boot module. Native network-invite admission, optional GVR and idle attract video remain unimplemented. Native screen-transition scheduling is approximated at some boundaries.
+
+Video decoding is FFmpeg through a hidden pipe, preserving every original frame and file rate. One UI texture is updated in-place with barriers/mips. Decode failures are explicit; FFmpeg diagnostics go to TEMP/skate3-startup-ffmpeg-<pid>.log.
+
+English GSTR/SDEN EA-XA movie audio uses the adapted MIT Skate2 reference decoder and Windows waveOut; it has not been compared to Xbox hardware. Original FE one-shots and press-start ambience are decoded from the user's owned game data with `tools/prepare_startup_audio.py` and played when `--fe-audio` points to the decoded sample folder. The current live run loaded original sample 318 for `titlescreen_start` and ambience bed 23. Existing APT font fallback, masks and stage-scaling limitations remain.
 ## Press-start title sound
 
 Press-start's authored script calls `Audio.PlaySound(FE_SOUND_SKATE3_TITLE)` when it
@@ -177,7 +171,7 @@ VIEW_STARTUP.cmd --mute --fixed-step --frames 1000 --test-start-ms 2000 --valida
 VIEW_STARTUP.cmd --seconds 16 --test-start-ms 2000 --validation
 ```
 
-`--movie pressstart|esrb|welcomescreen|coachfrank` retains individual authored
+`--movie pressstart|esrb|welcomescreen|coachfrank|skate101` retains individual authored
 screen diagnostics. `--state`, `--ticks`, `--freeze`, `--edge-offset` are explicit
 inspection controls. `--fixed-step` requires `--mute`; `--test-start-ms` generates
 a diagnostic Start gesture, not a normal-game auto-continue policy.

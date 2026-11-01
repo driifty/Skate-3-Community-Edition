@@ -2,6 +2,7 @@
 #include "skate3/assets/welcome_setup.hpp"
 #include "skate3/assets/apt_script.hpp"
 #include <cmath>
+#include <iostream>
 #include <stdexcept>
 namespace skate3::assets {
 WelcomeSetupScreen::WelcomeSetupScreen(std::shared_ptr<const AptMovieContext> movie,WelcomeSetupModel& model):movie_(std::move(movie)),model_(model){
@@ -13,7 +14,14 @@ WelcomeSetupScreen::WelcomeSetupScreen(std::shared_ptr<const AptMovieContext> mo
 }
 void WelcomeSetupScreen::present_state(int state){
     const AptValue args[]={AptValue::of(state)};
-    player_->call_method(screen_,"SetState",args);player_->flush_actions();
+    player_->call_method(screen_,"SetState",args);player_->flush_actions();fit_description();
+}
+void WelcomeSetupScreen::fit_description(){
+    // The original APT marks this word-wrapped blurb autoSize=center. The host renderer expands
+    // it past its authored viewport; restore the original box origin and wrap within its bounds.
+    auto* field=player_->root().find("mContainer.mContent.mBlurb.blurbText");
+    if(!field||!field->is_text())throw std::runtime_error("Original welcome description field missing");
+    field->set_auto_size("none");field->set_x(-28.f);
 }
 void WelcomeSetupScreen::open(){
     open_=true;intro_complete_=false;clock_=0;released_={};
@@ -26,7 +34,7 @@ bool WelcomeSetupScreen::input(FeInput input){
     if(state_==0){
         if(input==FeInput::up||input==FeInput::down){
             const AptValue args[]={AptValue::of(input==FeInput::up?key_up:key_down),AptValue::of(0)};
-            player_->call_method(screen_,"UpdateInput",args);player_->flush_actions();return true;
+            player_->call_method(screen_,"UpdateInput",args);player_->flush_actions();fit_description();return true;
         }
         if(input==FeInput::select){
             auto* menu=player_->root().find("mContainer.mContent.mMenu");
@@ -63,13 +71,38 @@ AptValue WelcomeSetupScreen::global(std::string_view name){
     if(name.starts_with("FE_SOUND_"))return AptValue::of(std::string(name));
     return {};
 }
+const AptTextureBinding* WelcomeSetupScreen::image_texture(std::string_view name) const {
+    const auto found=image_slots_.find(name);
+    if(found!=image_slots_.end())return found->second;
+    const auto* direct=textures?textures(name):nullptr;
+    if(direct)return direct;
+    if(texture_requests_.insert(std::string(name)).second)std::cout<<"WELCOME_IMAGE_CLIP_UNBOUND name="<<name<<"\n";
+    return nullptr;
+}
 AptValue WelcomeSetupScreen::invoke(const AptValue& object,std::string_view method,std::span<const AptValue> args){
+    auto arg=[&](std::size_t index){return index<args.size()?args[index]:AptValue{};};
     if(object.text=="_global.ScreenManager"){
         if(method=="OnLoaded"){if(args.size()>1)screen_=args[1];return {};}
         if(method=="IntroComplete"){intro_complete_=true;return {};}
         if(method=="OutroComplete")return {};
     }
     if(object.text=="_global.TeamManagement"&&method=="GetNewTeamState")return AptValue::of(model_.welcome_complete?10:0);
+    if(object.text=="_global.Game"){
+        if(method=="ImageRenderer_ReserveNextFreeIndex")return AptValue::of(static_cast<double>(next_image_index_++));
+        if(method=="ImageRenderer_Load"||method=="ImageRenderer_LoadAssetByName"||method=="ImageRenderer_LoadAsset"){
+            const auto asset=arg(0).to_string();
+            const auto index=AptScript::number_to_string(arg(1).to_number());
+            const auto* texture=asset.empty()||!textures?nullptr:textures(asset);
+            if(texture){image_slots_[index]=texture;std::cout<<"WELCOME_IMAGE_BOUND slot="<<index<<" asset="<<asset<<"\n";}
+            else {missing_.insert("image asset "+asset);std::cout<<"WELCOME_IMAGE_UNAVAILABLE slot="<<index<<" asset="<<asset<<"\n";}
+            return {};
+        }
+        if(method=="ImageRenderer_Unload"||method=="ImageRenderer_FreeImageIndex"){
+            image_slots_.erase(AptScript::number_to_string(arg(0).to_number()));return {};
+        }
+        if(method=="ImageRenderer_LockAspectRatio"||method=="OnMenuHilight")return {};
+        if(method=="OnMenuGetItemEnabled")return AptValue::of(true);
+    }
     if(object.text=="_global.Audio")return {}; // Audio delivery belongs to startup host.
     if(object.text=="_global.FELanguage"&&method=="GetLanguage")return AptValue::of("english");
     if(object.text=="_global.Game"&&method=="OnMenuGetItemEnabled")return AptValue::of(true); // All three authored welcome answers are enabled.

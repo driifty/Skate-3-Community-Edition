@@ -48,7 +48,7 @@ if(BUILD_TESTING)
   add_subdirectory("${SKATE3_REPO_ROOT}/tests/rendering" "${CMAKE_CURRENT_BINARY_DIR}/tests_rendering")
 endif()
 
-# Original startup APT inspection; no invented boot-state progression.
+# Original startup and new-career presentation host; stop at the friend-owned editor/gameplay handoff.
 add_executable(skate3_startup_viewer src/startup_preview.cpp)
 target_include_directories(skate3_startup_viewer PRIVATE src)
 target_link_libraries(skate3_startup_viewer PRIVATE skate3_debug_viewer Xinput winmm)

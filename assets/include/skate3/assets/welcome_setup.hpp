@@ -2,6 +2,7 @@
 #pragma once
 #include "skate3/assets/challenge_map.hpp"
 #include <array>
+#include <map>
 #include <memory>
 #include <set>
 namespace skate3::assets {
@@ -24,10 +25,11 @@ public:
     AptValue global(std::string_view) override;
     AptValue invoke(const AptValue&,std::string_view,std::span<const AptValue>) override;
     std::function<const AptTextureBinding*(std::string_view)> textures;
-    const AptTextureBinding* image_texture(std::string_view name) const override {return textures?textures(name):nullptr;}
+    const AptTextureBinding* image_texture(std::string_view name) const override;
     int key_up=12,key_down=13;
 private:
     void present_state(int);
+    void fit_description();
     std::shared_ptr<const AptMovieContext> movie_;
     WelcomeSetupModel& model_;
     std::unique_ptr<AptPlayer> player_;
@@ -36,6 +38,9 @@ private:
     double clock_=0;
     bool open_=false,intro_complete_=false;
     std::array<bool,2> released_{};
+    std::size_t next_image_index_=0;
+    std::map<std::string,const AptTextureBinding*,std::less<>> image_slots_;
     std::set<std::string> missing_;
+    mutable std::set<std::string> texture_requests_;
 };
 }
