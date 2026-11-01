@@ -886,6 +886,44 @@ inline SettingsPost load_post_settings(const anim::StockCollections& d) {
             d.real("animation", "default", "FeetRelativeHeightOnDeck")};
 }
 
+// ==== hippy ==== SkeletonIK::FillPhysOut_FeetDeckInteraction 82BF22A0 (skate-core
+// physics/foot_physical_output.rs FootPhysicalState::update), the PhysOut skeleton bytes +600 / +601
+// that ProcessInput 82DB4D00..4D34 copies to Processed2480 bit 10 / bit 9 (read only by
+// CalcSuggestedState's PhysicsGround -> LandingOnDeck branch 82D8B214..B238). Called every tick by
+// Skeleton::FillPhysOut 82BE2140 after the post-physics IK. Each physical toe part (record part 15 / 19
+// translation, 82BF2350 / 2364: physical record +2560 / +2816) in the physical record's board frame
+// (part 0, record +1552: the transposed rotation and the -P.z, -P.y, -P.x translation, 82BF2318..23C8,
+// 241C) is strictly inside the box (IK+3168 = DeckWidth / 2, 82165A10 = 0, IK+3176 = DeckFrontEndSize +
+// DeckMidLength / 2; 82BED4F8..5A4) plus FootOnDeckPadding (settings layout 64; 82BF239C vaddfp);
+// compares 82BF2484..2500 (fcmpu / bge: strict, NaN outside). The other outputs of 82BF22A0 (the local /
+// world toe velocities, PhysOut skeleton 192..240, previous toes IK+3136 / 3152) feed audio only and are
+// not ported. Returns {part 15 (+600, bit 10), part 19 (+601, bit 9)}.
+inline std::array<bool, 2> feet_in_deck_box(const Settings& s, const std::array<Frame, 24>& record) {
+    const Frame& board = record[0];
+    Frame inverse{};
+    for (std::size_t axis = 0; axis < 3; ++axis)
+        for (std::size_t lane = 0; lane < 3; ++lane) inverse[axis][lane] = board[lane][axis];
+    for (std::size_t lane = 0; lane < 4; ++lane) {
+        const float z = -board[3][2] * inverse[2][lane];
+        const float yz = std::fma(-board[3][1], inverse[1][lane], z);
+        inverse[3][lane] = std::fma(-board[3][0], inverse[0][lane], yz);
+    }
+    const V4 bounds{s.deck_half_width + s.foot_on_deck_padding[0], 0.f + s.foot_on_deck_padding[1],
+                    s.deck_total_half_length + s.foot_on_deck_padding[2], 0.f + s.foot_on_deck_padding[3]};
+    std::array<bool, 2> within{};
+    for (std::size_t foot = 0; foot < 2; ++foot) {
+        const V4& toe = record[foot == 0 ? 15 : 19][3];
+        V4 p{};
+        for (std::size_t lane = 0; lane < 4; ++lane) {
+            const float x = std::fma(inverse[0][lane], toe[0], inverse[3][lane]);
+            const float xy = std::fma(inverse[1][lane], toe[1], x);
+            p[lane] = std::fma(inverse[2][lane], toe[2], xy);
+        }
+        within[foot] = std::fabs(p[0]) < bounds[0] && std::fabs(p[1]) < bounds[1] && std::fabs(p[2]) < bounds[2];
+    }
+    return within;
+}
+
 // ======================================================================= state.rs
 struct UpdateInput {
     std::uint32_t flags_2468{}, flags_2472{}, flags_2480{};
