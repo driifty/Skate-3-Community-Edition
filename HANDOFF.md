@@ -3,7 +3,35 @@
 Format version: 1
 Updated: 2026-11-01
 Updated by: Claude (save files; earlier Claude / Codex checkpoints preserved below)
-Checkpoint: every Skate 3 save file reverse engineered and documented; the port reads and writes the real SKATER.P (skater, settings, team, unlocks), every other component typed with a documented hook; nothing committed
+Checkpoint: every Skate 3 save file reverse engineered and documented; the port reads and writes the real SKATER.P (skater, settings, team, unlocks), every other component typed with a documented hook; committed and pushed in the 2026-11-01 branch merge below
+
+## Branch merge and cleanup (Claude, 2026-11-01; pushed)
+
+User: "pull down all branches merge all and push ... so we only have 1 branch", then clean the builds (keep only build-dist)
+and private/. GIT: origin has one branch, `main` (857e3c3). Merged into it: the working tree's uncommitted 2026-11-01 work
+(d97c9d4, on top of the Edit Skater snapshot aff10aa), driifty's origin/main ff877fb (new-career first-boot flow, career-progress
+sidecar), playtest/current-build-2026-10-28 (recorded with `-s ours`: an earlier state of driifty's menus / missions / district
+travel that main carries in later form; its other changes were line endings only), hippy-tu3 (the WIP feet-in-deck-box port
+82BF22A0; --host-feet-deck turns it off). Deleted afterwards: origin playtest/current-build-2026-10-28, playtest/edit-skater-2026-10-31,
+playtest/pause-menu-plus-main and local hippy-tu3. Local safety refs (not pushed): refs/backup/worktree-2026-11-01 (the working
+tree before the merge) and refs/backup/main-before-merge-2026-11-01.
+CAREER SAVES after the merge: the SKATER.P career wins; driifty's private/career-progress.s3host sidecar is the fallback (857e3c3).
+Note: any viewer run writes that sidecar when it is missing.
+CHECKS: full build of every target clean (build-marker, Release); 37 scripts --hidden with the merged exe vs the same exe with
+--host-feet-deck: 35 identical, hippy_jump ends at 4.33 vs 4.21 m/s (same states / launches / landings), air_body_spin differed only
+in the sidecar log line; all 74 exit 0, 0 graph diagnostics.
+CLEANUP (moved, not deleted, to the Claude scratchpad `C:\Users\manni\AppData\Local\Temp\claude\M--Skate-3-Modding-and-saves-Native-build\f3541cb2-70ce-4cdc-a764-a9de815986c2\scratchpad\cleanup-2026-11-01\`):
+builds/ = every build-* folder except build-dist (the next build needs a fresh cmake configure; build-dist is untouched) + the
+root build-cas-*.log files. private/ (6.3 GB -> 1.7 GB) = sharing/ (old team-setup zips), npcs/pros/ (superseded by pros_f),
+npcs/pros_f/{work,library} and livingworld/aiskaters/{work,library} (converter caches), customisation/ (old Python CAS cache),
+vbr-all-banks/, videos/, cas/preview/, shader-setup/, tools/ (vgmstream), gesture-test-assets/ (its 28 junctions removed first
+with cmd /c rmdir; the recomp install is untouched), board-reference-2026-10-25/, dated backups (CreateSkater.before-decals,
+retail-board before-* , retail-sky University-repro) and the 302 loose top-level files no code, script, test or playtest uses
+(screenshots, experiment .bin corpora, logs, one-off scripts, dated model variants). Kept: everything the viewer, tests, tools
+or playtest read, profile/, cas profile/team/custom, mission-data, hud-data, livingworld inputs, cas/test-reference, stock,
+startup-audio, third-party/lua, the vulkan caches and the two user-supplied rpcs3-* images. Two hidden script runs from the
+repo after the cleanup play identically to before it. Regenerating npcs work/library or customisation needs the old recomp
+pipeline (package-venv python + setup-source).
 
 ## Widescreen / any-aspect fix (Claude, 2026-11-01; uncommitted, commit only when the user asks)
 
