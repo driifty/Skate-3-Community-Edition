@@ -44,6 +44,21 @@ private/stock/data/joystick, where the graph skater reads them. The viewer uses
 private/stock/data when the installed recomp assets are absent. Without
 anim/state it still runs but shows the static skater pose.
 
+Since 1 November the export also carries the data for the features added since
+(tools/private_build_bundle.py FEATURE_FILES / FEATURE_GLOBS / FEATURE_TREES):
+Free Play menus (private/menu), missions and their career names
+(private/missions, mission-data/{missions.csv, progression.json,
+challenge-rewards.json, character-unlocks.tsv}), Edit Skater clips and scene
+(private/cas), the pro skaters (npcs/pros_f), park objects (parks/objects), the
+living world (livingworld/{peds, vehicles, aiskaters} and the packed University
+aipath / census / navmesh / rain), HUD trick names (hud-data/tricks.csv),
+startup audio, the board's native frames and character-native-programs.json.
+Each is optional on export. Saves, the source machine's own skater and team,
+park layouts, previews and converter caches are never included. A checkout that
+imported an older bundle needs `--replace`: the character shader
+(src/generated/character_native.glsl), character-native.s3matx,
+skater-skinned.s3skater and retail-board/board.s3skater have changed since.
+
 Existing archive outputs are refused. This is a private local package; it is not
 uploaded by the script and does not contain compiler binaries or build outputs.
 Original game data/generated game code stay ignored, rather than forcing them

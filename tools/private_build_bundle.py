@@ -18,6 +18,20 @@ RUNTIME = ['deck.s3deck', 'board.s3deck', 'board-jump.s3deck', 'board-v4.s3deck'
     'ollie.s3pose', 'ollie.s3clips', 'skater-skinned.s3skater',
     'skater-materials.s3matx', 'character-native.s3matx',
     'retail-board/board.s3skater', 'retail-sky/University.s3skater']
+# Optional data for the features added since the first bundles (Free Play menus and missions, Edit Skater,
+# pro skaters, parks, the living world, HUD trick names, startup audio): what the viewer loads at run time.
+# Personal saves (profile/, cas profile / team / record / custom.*, parks/*.layout), previews, caches and the
+# converters' work folders stay out.
+FEATURE_FILES = ['character-native-programs.json', 'hud-data/tricks.csv',
+    'retail-board/board-nativeframes.s3skater', 'retail-board/board-nativeframes.json',
+    'mission-data/missions.csv', 'mission-data/progression.json', 'mission-data/challenge-rewards.json',
+    'mission-data/character-unlocks.tsv', 'cas/CreateSkater.skate', 'cas/CreateSkater.source.json',
+    'livingworld/University.s3aipath', 'livingworld/University.s3census', 'livingworld/University.s3navmesh',
+    'livingworld/University.s3rain']
+FEATURE_GLOBS = ['cas/*.clip', 'cas/*.clip.json', 'cas/*.sqt']
+FEATURE_TREES = ['menu', 'missions', 'startup-audio', 'npcs/pros_f', 'parks/objects',
+    'livingworld/peds', 'livingworld/vehicles', 'livingworld/aiskaters']
+FEATURE_SKIP = {'menu/tu3-mapped.bin'}  # comes from --exe-image
 
 def digest(stream):
     h = hashlib.sha256()
@@ -71,6 +85,17 @@ def export(args):
     # Retail Low camera: profile from db.big, its field-name list, stock shake samples.
     for name in ['camera.s3cam', 'camera-names.txt', 'stock/data/camera/1.shk', 'stock/data/camera/2.shk']:
         if (root/'private'/name).is_file(): add(root/'private'/name, 'private/'+name)
+    private = root/'private'
+    features = [private/name for name in FEATURE_FILES]
+    for pattern in FEATURE_GLOBS: features += sorted(private.glob(pattern))
+    for name in FEATURE_TREES:
+        if (private/name).is_dir(): features += sorted(f for f in (private/name).rglob('*') if f.is_file())
+        else: print(f'WARNING: no private/{name}; that feature will be missing from the bundle')
+    for f in features:
+        name = f.relative_to(private).as_posix()
+        if name in FEATURE_SKIP: continue
+        if f.is_file(): add(f, 'private/'+name)
+        elif name in FEATURE_FILES: print(f'WARNING: no private/{name}')
     tree(root/'work/retail-ui', 'work/retail-ui')
     if 'private/joystick/skater.pat' not in sources: raise ValueError('Joystick source lacks skater.pat')
     if 'work/retail-ui/core_menu.apt' not in sources: raise ValueError('Menu source lacks core_menu.apt')
