@@ -782,11 +782,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             assets::save_hooks::set_save_hook_log(true);
             assets::save_hooks::apply_profile_save(profile_save,{&menu_options.settings}); // every component's hook (assets/save_hooks.hpp)
             assets::save_hooks::apply_content_saves(viewer::host::resolve_demo_asset(native_profile_dir)); // parks / replays / photos beside it
-            // the career the save holds (challenge status + progression actions) becomes the port's (viewer/examples/career_save.hpp)
+            // the career the save holds (challenge status + progression actions) becomes the port's (viewer/examples/career_save.hpp);
+            // it wins over the career-progress sidecar above, which stays the fallback for a SKATER.P without a career
             if(career_names().empty())std::cout<<"CAREER_SAVE no private/mission-data/missions.csv: the career is not loaded from SKATER.P\n";
-            else if(!session.career_progress)try{
-                if((session.career_progress=viewer::host::career_from_save(profile_save,career_names())))
+            else try{
+                if(auto saved=viewer::host::career_from_save(profile_save,career_names())){
+                    session.career_progress=std::move(saved);
                     std::cout<<"CAREER_SAVE loaded "<<session.career_progress->completed.size()<<" completed, "<<session.career_progress->available.size()<<" available challenges from SKATER.P\n";
+                }
             }catch(const std::exception& error){std::cerr<<"CAREER_SAVE not loaded: "<<error.what()<<'\n';}
             try{
                 if(const auto saved=profile_save.unlocks()){session.saved_unlocks=*saved;std::cout<<"UNLOCK_SAVE loaded from SKATER.P active="<<session.saved_unlocks.active_count<<'\n';}
