@@ -282,6 +282,10 @@ struct DebugViewer::Impl {
         if (options.game_big_dir && options.shadow_location == "cas") apply_character_scene_lighting(maps, *options.game_big_dir, "cas", scene_sun_yaw_degrees);
         if (!maps.empty()) assets::attach_material_maps(next, maps);
         auto merged = *live_board;
+        // The build's Retail_SkateBoard / Truck / Wheel banks (the deck, trucks and wheels picked, CorrectSkateboard's editor
+        // twin) go on the board too: attaching them to the skater alone kept the board as loaded.
+        if (!maps.empty()) try { assets::attach_material_maps(merged, maps); }
+        catch (const std::exception& e) { std::cout << "CAS board banks not attached (board kept): " << e.what() << '\n'; merged = *live_board; }
         merge_character(merged, next);
         auto data = build_visual_map(*live_map, &merged);
         keep_foliage_cutoffs(data, *live_map);

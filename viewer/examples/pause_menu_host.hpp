@@ -554,6 +554,17 @@ private:
                 fe_images[key]={static_cast<std::uint32_t>(pause_textures.size()),rx2.textures.front().width,rx2.textures.front().height};
                 pause_textures.push_back(std::move(decoded.front()));
             }
+            // Challenge map icons (fe_map_icons: "teleport" -> images/icons/mini_teleport.rx2), looked up as "map_icon:<name>".
+            for(const char* icon:{"teleport"}) {
+                const auto rx2_path=authored_root/"source/images/icons"/(std::string("mini_")+icon+".rx2");
+                if(!std::filesystem::exists(rx2_path)) { std::cerr << "Missing map icon " << rx2_path << "\n"; continue; }
+                const auto rx2_bytes=read(rx2_path);
+                const auto rx2=assets::parse_rx2(rx2_bytes,rx2_path.string());
+                auto decoded=assets::decode_rx2_ui_textures(rx2_bytes,rx2_path.string());
+                if(decoded.empty()||rx2.textures.empty()) continue;
+                fe_images[std::string("map_icon:")+icon]={static_cast<std::uint32_t>(pause_textures.size()),rx2.textures.front().width,rx2.textures.front().height};
+                pause_textures.push_back(std::move(decoded.front()));
+            }
             // Controller glyphs for CustomButton components ("button_%s.Texture").
             if(const auto buttons_path=retail_root/"buttons.rx2";std::filesystem::exists(buttons_path)) {
                 const auto rx2_bytes=read(buttons_path);

@@ -28,6 +28,10 @@ struct ChallengeMapModel {
         std::string mission_id; // local source-backed mission provider; no career save gating
         std::u16string description;
         std::vector<std::u16string> objectives;
+        // The row's map icon (sub_8264A2A0 AddIcon): its locator through the row world's tMapInfo / Vector2 (sub_8268DB68),
+        // as a stage offset from the MapRenderComponent clip; map_icon: fe_map_icons name ("teleport"), empty = cursor only.
+        std::optional<std::array<float, 2>> map_offset;
+        std::string map_icon;
 
     };
     struct Listing { std::vector<Item> items; int selected=0; };
@@ -82,10 +86,16 @@ public:
     AptValue global(std::string_view name) override;
     AptValue invoke(const AptValue& object, std::string_view method, std::span<const AptValue> args) override;
     const AptTextureBinding* image_texture(std::string_view name) const override;
+    std::vector<MapIcon> map_icons(float anchor_x, float anchor_y) const override;
     void trace(std::string_view) override;
 
 private:
     void set_screen_state(int state);
+    // RefreshMapIcons 0x82649CD8: the cursor at the highlighted row's icon (state +242 / +256 / +260), from the map
+    // component's stage origin (known once it has rendered; anchor_moved_ re-fires UpdateCursor then).
+    void refresh_map_cursor();
+    mutable std::optional<std::array<float, 2>> map_anchor_;
+    mutable bool anchor_moved_ = false;
     AptValue fe_challenge_map(std::string_view method, std::span<const AptValue> args);
     AptValue game(std::string_view method, std::span<const AptValue> args);
 

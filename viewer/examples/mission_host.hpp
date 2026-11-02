@@ -9,6 +9,11 @@
 #include <limits>
 #include <memory>
 #include <algorithm>
+#include <array>
+#include <cctype>
+#include <fstream>
+#include <map>
+#include <optional>
 namespace skate3::viewer::host {
 class MissionHost {
     missions::Catalog catalog_;
@@ -23,9 +28,37 @@ class MissionHost {
     std::string error_,last_log_;
     WORD previous_buttons_{};
     bool freeplay_{};
+    // The challenge map's world -> map transform (sub_8268DB68): world tMapInfo {A, B, C, D, E, F} (field 20BBC594CD2FAEF8)
+    // and Vector2 (B88A4034D63E905E), keyed by lower-case world name. private/mission-data/world-mapinfo.tsv, read from
+    // the attrib world collections (inherited fields resolved).
+    std::map<std::string,std::array<float,8>> map_info_;
+    void read_map_info(const std::filesystem::path& file){
+        std::ifstream in(file);std::string line;
+        while(std::getline(in,line)){
+            std::vector<std::string> f;std::size_t at=0;
+            for(std::size_t tab;(tab=line.find('\t',at))!=std::string::npos;at=tab+1)f.push_back(line.substr(at,tab-at));
+            f.push_back(line.substr(at));
+            if(f.size()<11||f[0]=="world")continue;
+            std::array<float,8> v{};
+            try{for(std::size_t k=0;k<8;++k)v[k]=std::stof(f[3+k]);}catch(const std::exception&){continue;}
+            map_info_[lower_ascii(f[0])]=v;
+        }
+    }
+    static std::string lower_ascii(std::string v){for(auto& c:v)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));return v;}
+    // pos = (x, z) + Vector2; out = (E / (A - B) * (pos.x - centre.x) * 0.99, F / (C - D) * (pos.y - centre.y) * 0.95)
+    // (0.99 @820ED5E8, 0.95 @82072818), no clamp; added to the map component clip's stage origin.
+    std::optional<std::array<float,2>> map_offset(const std::string& world,float x,float z)const{
+        const auto it=map_info_.find(lower_ascii(world));
+        if(it==map_info_.end())return std::nullopt;
+        const auto& [a,b,c,d,e,f,ox,oy]=it->second;
+        const float w=a-b,h=c-d;
+        if(w==0.f||h==0.f)return std::nullopt;
+        return std::array<float,2>{e/w*(x+ox-(b+w*.5f))*.99f,f/h*(z+oy-(d+h*.5f))*.95f};
+    }
 public:
     MissionHost(const std::filesystem::path& bundle,std::string_view id,std::string district="DIST_University",bool content_browser=false,bool freeplay=false):catalog_(missions::Catalog::read(bundle)),career_(catalog_),content_browser_(content_browser),active_district_(std::move(district)),entries_(catalog_,active_district_),freeplay_(freeplay){
         if(!content_browser_&&catalog_.career_start.empty())throw std::runtime_error("Career startup data missing; regenerate the mission bundle");
+        read_map_info(bundle.parent_path().parent_path()/"mission-data"/"world-mapinfo.tsv");
         entries_.set_admission([this](std::string_view mission){return content_browser_||career_.available(mission);});
         initial_=catalog_.find(id);
         if(id.empty()||id.starts_with("fe:")||(!content_browser_&&!career_.available(id)))for(const auto& m:catalog_.missions)if((content_browser_||career_.available(m.id))&&m.district==active_district_&&m.start&&!m.owned_objectives.empty()){initial_=&m;break;}
@@ -72,6 +105,7 @@ public:
                 assets::ChallengeMapModel::Item row;row.mission_id=m.id;row.text=text(m.title);row.description=text(m.description);row.helper=category.helper;
                 row.can_travel=m.district==active_district_||!district_map(m.district).empty();row.can_sign_up=row.can_travel&&(!m.owned_objectives.empty()||(m.family=="tutorial"&&!m.objectives.empty()));
                 for(auto index:m.owned_objectives)if(index<m.objectives.size()&&!m.objectives[index].label_hint.empty())row.objectives.push_back(text(m.objectives[index].label_hint));
+                if(m.start)row.map_offset=map_offset(m.district,(*m.start)[12],(*m.start)[14]); // the cursor; its ChallengeIcon is not ported
                 category.children.push_back(std::move(row));
             }
             if(!category.children.empty())model.listings[0].items.push_back(std::move(category));
@@ -79,7 +113,9 @@ public:
         const auto lower=[](std::string v){for(auto& c:v)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));return v;};
         for(const auto& d:catalog_.map_districts){ // retail listing order; destinations in another district need cross-district travel (not wired for locations yet)
             assets::ChallengeMapModel::Item district;district.text=text(d.title);district.helper=text(d.helper);
-            for(const auto& location:d.locations){assets::ChallengeMapModel::Item row;row.mission_id=location.id;row.text=text(location.title);row.description=text(location.description);row.helper=row.description;row.can_travel=iequals(d.world,active_district_)||!district_map(d.world).empty();district.children.push_back(std::move(row));}
+            for(const auto& location:d.locations){assets::ChallengeMapModel::Item row;row.mission_id=location.id;row.text=text(location.title);row.description=text(location.description);row.helper=row.description;row.can_travel=iequals(d.world,active_district_)||!district_map(d.world).empty();
+                row.map_offset=map_offset(d.world,location.transform[12],location.transform[14]);row.map_icon="teleport"; // fe_locations.Icon default
+                district.children.push_back(std::move(row));}
             std::stable_sort(district.children.begin(),district.children.end(),[](const auto& a,const auto& b){return a.text<b.text;});
             if(!district.children.empty())model.listings[2].items.push_back(std::move(district));
         }

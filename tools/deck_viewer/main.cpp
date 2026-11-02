@@ -1881,6 +1881,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // (the game's first graph tick reads the constructed zeros).
         gs::PhysicalPublication publication;
         bool grind_riding_fakie=false,grind_prepare_jump_439=false; // completed packet byte 10372 / Air 439 for the grind conditions
+        // ==== camera ==== the subject's stance mirroring (82DF69C0): Subject+669 the animation's mirrored stance (packet 10370, set for a
+        // regular rider and toggled by switch), Subject+661 IsRidingFakie (packet 10372). Without a graph: --camera-goofy is the natural stance.
+        bool camera_mirrored=!camera_goofy,camera_fakie=false;
         std::uint32_t flags_2468=0,flags_2472=0,flags_2476=0,flags_2480=0,flags_2484=0,flags_2488=0;
         rf::V4 processed_736{}; // Skeleton16272 while SkeletonCollision+4077, else the Reset 82BF9EF0 zero (82BFA1A0)
         std::uint64_t collision_response_calls=0,collision_response_applied=0,air_jump_velocity_ticks=0,air_com_placements=0;
@@ -3000,6 +3003,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // Processed192 (GetEffectiveAnimToWorldTransform 82BE3650) negated X / Z from the mirrored flag itself: a 180 degree
             // root turn on every mirrored (switch) dismount. HOST --host-mirror-2476: not published (the previous behaviour).
             if(!host_mirror_2476&&out.ground.mirrored_2476_bit2)flags_2476|=4u;
+            camera_mirrored=out.ground.mirrored_2476_bit2;camera_fakie=out.riding_fakie; // ==== camera ==== Subject+669 / +661
             flags_2480=out.attribute_flags_2480;           // FootJump
             // ==== hippy ==== ProcessInput 82DB4D00..4D34: the completed PhysOut skeleton +600 / +601 (82BF22A0, feet in the
             // deck box) -> bits 10 / 9; CalcSuggestedState 82D8B214..B238 enters LandingOnDeck on HippyJumping only once a foot
@@ -4051,6 +4055,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 publication.state_83=!host_state83&&plants->footplant_out.state_83; // ==== bails ==== FootPlant Fill 82D7112C
             }
             publication.manual_opposition_168=ground_settings&&state==PS::PhysicsGround&&ground_state.manual_opposition_2733; // Ground Fill 82D3A388
+            // Ground Fill 82D3A50C..548: byte 58 = AutoPushEnabled && Processed2652 < physics_push +0 (Easy's stick-forward push)
+            publication.auto_push_58=ground_settings&&state==PS::PhysicsGround&&ground_settings->auto_push_enabled&&
+                                     std::get<1>(motion_speeds(out))<ground_settings->auto_push_speed;
             if(riding){ // ==== wallride ==== Ground Fill 82D3A388 Ground316 (wall-ride exit, flag 2720) and the common
                 // ProcessOutput 82DB7044 Air 444 (the trajectory selection's wall ride); HOST false with --host-wallride.
                 publication.ground_wall_ride_exit_316=ground_settings&&state==PS::PhysicsGround&&ground_state.flag_2720;
@@ -4911,7 +4918,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             s.damped_com=s.com;s.head={s.hips[0]+reck_up[0]*.6f,s.hips[1]+reck_up[1]*.6f,s.hips[2]+reck_up[2]*.6f};s.left_foot=s.right_foot=s.deck_position;
             const float along=s.velocity[0]*s.deck_z[0]+s.velocity[1]*s.deck_z[1]+s.velocity[2]*s.deck_z[2];
             const bool grounded=air==Air::ground;
-            s.goofy=camera_goofy;s.preparing_to_jump=graph_anticipation&&grounded;s.pushing=(graph_pushing||push>.1f)&&grounded;s.pushable_speed=std::fabs(along)<6.f;
+            s.mirrored_stance=camera_mirrored;s.riding_fakie=camera_fakie;s.preparing_to_jump=graph_anticipation&&grounded;s.pushing=(graph_pushing||push>.1f)&&grounded;s.pushable_speed=std::fabs(along)<6.f;
             s.in_ground_physics=air!=Air::air;s.steering={steer,steer,steer,0.f};
             s.trajectory_valid=air==Air::air;
             if(s.trajectory_valid){ // flat-floor ballistic prediction from the takeoff point (HOST; the game publishes the KnownAir trajectory)

@@ -952,6 +952,30 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
                     vertices.push_back(v);
                 }
             }
+            if (kind == "MapRenderComponent" && host_) { // the icon group at the clip's stage origin, unscaled (8268D960)
+                const float white[4] = {1.f, 1.f, 1.f, 1.f};
+                const auto stage = [&](float sx, float sy, render::UiVertex& v) {
+                    v.position[0] = 2.f * sx / stage_w - 1.f;
+                    v.position[1] = 2.f * sy / stage_h - 1.f;
+                    if (reframe) v.position[0] *= x_scale;
+                };
+                for (const auto& icon : host_->map_icons(m.tx, m.ty)) {
+                    if (!icon.texture) continue;
+                    const float h = icon.size * .5f, x0 = icon.x - h, y0 = icon.y - h, x1 = icon.x + h, y1 = icon.y + h;
+                    const std::array<std::array<float, 4>, 6> quad{{{x0, y0, 0.f, 0.f}, {x1, y0, 1.f, 0.f}, {x1, y1, 1.f, 1.f},
+                                                                    {x0, y0, 0.f, 0.f}, {x1, y1, 1.f, 1.f}, {x0, y1, 0.f, 1.f}}};
+                    batches.push_back({static_cast<std::uint32_t>(vertices.size()), 6, false});
+                    for (const auto& q : quad) {
+                        render::UiVertex v;
+                        stage(q[0], q[1], v);
+                        v.uv[0] = q[2];
+                        v.uv[1] = q[3];
+                        shade(white, v);
+                        v.texture = icon.texture->slot;
+                        vertices.push_back(v);
+                    }
+                }
+            }
             if (kind.ends_with("Component") || kind == "CustomButton") return;
         }
     }

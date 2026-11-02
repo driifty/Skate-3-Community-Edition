@@ -106,6 +106,7 @@ bool ChallengeMapScreen::input(FeInput input) {
         set_screen_state(update_current_super_tab);
         set_screen_state(update_district_title);
         set_screen_state(model_.sub_listing ? show_stuff_title : hide_stuff_title);
+        refresh_map_cursor();
         set_screen_state(update_cursor);
     };
     switch (input) {
@@ -183,6 +184,7 @@ void ChallengeMapScreen::update(double seconds) {
         }
         if (clock_ > frame * 16) clock_ = 0.0;
     }
+    if (screen_ && anchor_moved_ && ready()) { anchor_moved_ = false; refresh_map_cursor(); set_screen_state(update_cursor); }
     if(screen_&&details_){
         for(const char* path:{"mcChallengeInfo.mBoards","mcChallengeInfo.mOnlineBonus"})if(auto* c=screen_->root().find(path))c->set_visible(false);
         for(const char* group:{"mOwnedObjectives","mKilledObjectives"})for(const char* part:{"mBoardtext","mBoardIcon","titleText"})
@@ -202,6 +204,31 @@ void ChallengeMapScreen::update(double seconds) {
 void ChallengeMapScreen::render(std::vector<render::UiVertex>& vertices, std::vector<render::UiBatch>& batches) const {
     // Providers initialize before intro starts; authored alpha keyframes remain visible.
     if (screen_ && provider_ready_) screen_->render(vertices, batches);
+}
+
+void ChallengeMapScreen::refresh_map_cursor() {
+    const auto* row = model_.selected >= 0 && static_cast<std::size_t>(model_.selected) < model_.items.size()
+                          ? &model_.items[static_cast<std::size_t>(model_.selected)] : nullptr;
+    model_.cursor_visible = row && row->map_offset && map_anchor_;
+    if (model_.cursor_visible)
+        for (int k = 0; k < 2; ++k) model_.cursor[k] = (*map_anchor_)[static_cast<std::size_t>(k)] + (*row->map_offset)[static_cast<std::size_t>(k)];
+}
+
+// sub_8264A2A0 per row of the current listing (AddIcon 0x8268D408), the highlighted row's icon added last (on top).
+std::vector<AptHost::MapIcon> ChallengeMapScreen::map_icons(float anchor_x, float anchor_y) const {
+    if (!map_anchor_ || (*map_anchor_)[0] != anchor_x || (*map_anchor_)[1] != anchor_y) {
+        map_anchor_ = std::array<float, 2>{anchor_x, anchor_y};
+        anchor_moved_ = true;
+    }
+    std::vector<MapIcon> out;
+    const auto add = [&](const ChallengeMapModel::Item& row) {
+        if (!row.map_offset || row.map_icon.empty() || !textures_) return;
+        out.push_back({textures_("map_icon:" + row.map_icon), anchor_x + (*row.map_offset)[0], anchor_y + (*row.map_offset)[1], 32.f});
+    };
+    for (std::size_t i = 0; i < model_.items.size(); ++i)
+        if (static_cast<int>(i) != model_.selected) add(model_.items[i]);
+    if (model_.selected >= 0 && static_cast<std::size_t>(model_.selected) < model_.items.size()) add(model_.items[static_cast<std::size_t>(model_.selected)]);
+    return out;
 }
 
 std::vector<std::string> ChallengeMapScreen::take_sounds() { return std::exchange(sounds_, {}); }
@@ -358,6 +385,7 @@ AptValue ChallengeMapScreen::game(std::string_view method, std::span<const AptVa
     if(method=="OnMenuHilight"){
         const auto index=static_cast<int>(arg(1).to_number());
         if(!details_&&index>=0&&static_cast<std::size_t>(index)<model_.items.size())model_.selected=index;
+        refresh_map_cursor();set_screen_state(update_cursor); // 826477D8 -> RefreshMapIcons 82649CD8 -> SetScreenState(110)
         return {};
     }
     if (method == "OnMenuGetItemEnabled") return AptValue::of(true);

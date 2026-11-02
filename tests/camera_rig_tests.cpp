@@ -139,7 +139,7 @@ int main(int argc, char** argv) {
                 s.launch_position = v3(t, 46); s.launch_normal = v3(t, 49); s.landing_position = v3(t, 52); s.landing_normal = v3(t, 55); s.apex_position = v3(t, 58); s.trajectory_heading = v3(t, 61);
                 s.trajectory_time = t[64]; s.trajectory_duration = t[65]; s.apex_time = t[66];
                 s.in_ground_physics = t[67] != 0.f; s.wiping_out = t[68] != 0.f; s.pushing = t[69] != 0.f; s.pushable_speed = t[70] != 0.f; s.off_board = t[71] != 0.f; s.reset = t[72] != 0.f || i == 0;
-                s.pumping_acceleration = t[73]; s.steering = {t[74], t[75], t[76], t[77]}; s.goofy = t[78] != 0.f; s.preparing_to_jump = t[79] != 0.f; s.manual = t[80] != 0.f;
+                s.pumping_acceleration = t[73]; s.steering = {t[74], t[75], t[76], t[77]}; s.mirrored_stance = t[78] != 0.f; s.preparing_to_jump = t[79] != 0.f; s.manual = t[80] != 0.f;
                 diff_rig.update(s, 1.f / 60.f);
                 max_avoid = std::max(max_avoid, static_cast<double>(diff_rig.avoidance_weight()));
                 max_impulse = std::max(max_impulse, static_cast<double>(diff_rig.shake_impulse()));

@@ -25,7 +25,7 @@ RUNTIME = ['deck.s3deck', 'board.s3deck', 'board-jump.s3deck', 'board-v4.s3deck'
 FEATURE_FILES = ['character-native-programs.json', 'hud-data/tricks.csv',
     'retail-board/board-nativeframes.s3skater', 'retail-board/board-nativeframes.json',
     'mission-data/missions.csv', 'mission-data/progression.json', 'mission-data/challenge-rewards.json',
-    'mission-data/character-unlocks.tsv', 'cas/CreateSkater.skate', 'cas/CreateSkater.source.json',
+    'mission-data/character-unlocks.tsv', 'mission-data/world-mapinfo.tsv', 'cas/CreateSkater.skate', 'cas/CreateSkater.source.json',
     'livingworld/University.s3aipath', 'livingworld/University.s3census', 'livingworld/University.s3navmesh',
     'livingworld/University.s3rain']
 FEATURE_GLOBS = ['cas/*.clip', 'cas/*.clip.json', 'cas/*.sqt']

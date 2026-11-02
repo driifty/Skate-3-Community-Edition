@@ -127,6 +127,10 @@ public:
     // Texture shown by an image_renderer component whose render clip is named `name`
     // (Game.ImageRenderer_Load binds an image to the clip's reserved index).
     virtual const AptTextureBinding* image_texture(std::string_view /*name*/) const { return nullptr; }
+    // MapRenderComponent (the challenge map's native icon group, CustomControlRender 0x825D4828 -> 0x8268D960): textured
+    // squares centred on stage positions, drawn in order. (anchor_x, anchor_y) is the component clip's stage translation.
+    struct MapIcon { const AptTextureBinding* texture = nullptr; float x = 0.f, y = 0.f, size = 32.f; };
+    virtual std::vector<MapIcon> map_icons(float /*anchor_x*/, float /*anchor_y*/) const { return {}; }
     // Trace output from the movies.
     virtual void trace(std::string_view) {}
 };

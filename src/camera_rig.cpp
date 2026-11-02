@@ -1387,7 +1387,7 @@ struct CameraRig::Impl {
         s.launch_position = in.launch_position; s.launch_normal = in.launch_normal; s.landing_position = in.landing_position; s.landing_normal = in.landing_normal; s.apex_position = in.apex_position;
         s.direction_424 = {0, 0, 0};
         s.steering = in.steering; s.trajectory_time = in.trajectory_time; s.trajectory_duration = in.trajectory_duration; s.apex_time = in.apex_time;
-        s.flag_556 = false; s.stance_560 = 0; s.stance_592 = in.goofy ? 1u : 0u;
+        s.flag_556 = false; s.stance_560 = in.riding_fakie ? 1u : 0u; s.stance_592 = in.mirrored_stance ? 1u : 0u; // 82DF6D10 / 82DF6EA4
         s.look = in.look; // ==== camera ==== Subject+576 (82DF7734), read by the compass input +208 (82DF7CE0) and CameraMan
         // Anchors (82DF69C0): fixed 1/60 step velocities
         {

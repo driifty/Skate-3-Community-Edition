@@ -5,6 +5,32 @@ Updated: 2026-11-01
 Updated by: Claude (save files; earlier Claude / Codex checkpoints preserved below)
 Checkpoint: every Skate 3 save file reverse engineered and documented; the port reads and writes the real SKATER.P (skater, settings, team, unlocks), every other component typed with a documented hook; committed and pushed in the 2026-11-01 branch merge below
 
+## Six minor bugs (Claude, 2026-11-02; uncommitted; playtest + zip rebuilt)
+
+Research by Sonnet subagents in IDA copies (dumps in research/private/tu3/symbols/{cas-board,switchcam,mapicon,autopush}/).
+- EDIT SKATER BOARD: replace_character (viewer/src/debug_viewer.cpp) now attaches the build's Retail_SkateBoard / Truck /
+  Wheel banks to the board copy (they went to the skater only, so the board kept its load-time banks). The clean / worn
+  twins were already right (CorrectSkateboard 0x82540E20: GetDisplayOnlyPart / GetInGamePart; trucks have one version).
+  Not checked in a scripted run (scripting Edit Skater from a cold start was not worked out); a failed attach keeps the board.
+- FACE PRESETS wrap both ways (ReceiveInput 0x825FD3BC..5E0). NOSE: a mesh target takes the weight of its blend channel
+  (cac_morph_params +4 Hash_0D38: CASMorphParams::Init 0x8253CA60, Morph_VMX 0x82794218); sliders keep the zone (+8).
+  Only nose length / height differ (crossed), so profile_text emits morphs.<target> = record[channel].
+- SWITCH CAMERA: CameraMan::PreUpdate 82DFEC10 mirrored = Subject+669 (SkaterAnim bit 30 = packet.mirrored) !=
+  Subject+661 (IsRidingFakie); the rig already had the trackers, main.cpp fed a constant. CameraSubject now has
+  mirrored_stance / riding_fakie; --camera-goofy is the no-graph fallback (natural stance).
+- EASY AUTO PUSH: Ground Fill 82D3A50C..548 byte 58 = physics_mode AutoPushEnabled (Easy 1) && Processed2652 < physics_push
+  +0 (8 m/s) -> PhysicalPublication::auto_push_58 -> PushPreferences (the intentions.cpp trigger: stick > 0.8 within 0.6 rad
+  of forward, foot from the mirrored stance). Hidden test: holding the stick forward pushes to ~8.5 m/s and repeats.
+- MAP ICONS: the challenge map has no player icon; it draws each row's icon at its locator (sub_8264A2A0) and the cursor ring
+  at the highlighted row (RefreshMapIcons 82649CD8, SetState 110). World -> map: sub_8268DB68 with the world's tMapInfo and
+  Vector2 (private/mission-data/world-mapinfo.tsv, now in the team pack list). MapRenderComponent hook in apt_renderer.cpp,
+  ChallengeMapScreen::map_icons / refresh_map_cursor, MissionHost::map_offset. Challenge rows get the cursor only.
+- CHECKS: 37 scripts vs the previous exe under the same profile: 36 identical; offboard_air_mount pushes after landing
+  (auto push, stick held). ctest: anim_graph_parity_replay (wipeout brace, animation-only) and anim_input_rust_parity fail
+  without touching their code (pre-existing); the anim_input_research_gesture tests need build-vulkan-debug (moved out).
+- SIDE EFFECT: a first Edit Skater test without --profile-dir rewrote the dev private/profile/SKATER.P and private/cas/record.txt
+  from the save (no prior copy kept); later runs used scratch copies.
+
 ## Branch merge and cleanup (Claude, 2026-11-01; pushed)
 
 User: "pull down all branches merge all and push ... so we only have 1 branch", then clean the builds (keep only build-dist)

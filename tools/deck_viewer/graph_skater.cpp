@@ -988,7 +988,8 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     context.state_502 = false; // REF PlayerControls: bumper arbitration states never set
     context.state_104 = false;
     context.actor_flags = 0;   // REF PlayerControls actor_flags (free skate)
-    context.preferences = {};  // REF PushPreferences::default
+    // PhysOut+52 byte 58 (Ground Fill auto push) and PhysOut_Animation+156 (AnimOut 0x2882, the mirrored stance: right foot)
+    context.preferences = {publication && publication->auto_push_58, mirrored};
     // REF ConditionerCapabilityContext (no FE, HoM or challenge): 0x1C0.
     context.physical_capabilities_204 = 0x1C0u;
     // REF PhysOut Air 452: the ProcessOutput reset (82DB6EE8 -> 82DE53F0) clears it

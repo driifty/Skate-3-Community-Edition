@@ -417,7 +417,8 @@ std::array<float, 4> field_vec(const AttribDb& db, const Collection& c, std::str
 }
 // cac_morph_params fields (zone, target order, target, range) by their hashes.
 constexpr std::string_view kMorphZone = "Hash_3D15CA957C745188", kMorphTarget = "Hash_AAC0F30B119BD14F", kMorphMin = "Hash_0279ED3135F03661",
-                           kMorphMax = "Hash_7680C10C0F43EB3E", kMorphDefault = "Hash_49E3727FEB2F6475";
+                           kMorphMax = "Hash_7680C10C0F43EB3E", kMorphDefault = "Hash_49E3727FEB2F6475",
+                           kMorphChannel = "Hash_0D381DFA82C751E1"; // +4: the blend channel (weight index) of the target
 // cac_colour fields: swatch RGBA, base RGB, highlight RGB, value string, sort order.
 constexpr std::string_view kColourSwatch = "Hash_7827ED970A88B70C", kColourBase = "Hash_97462E6ABC78A423", kColourHighlight = "Hash_BC3B0D9B2DB64358",
                            kColourValue = "Hash_AB0E65FA2F485ED8", kColourOrder = "Hash_9C2DC17266699DD9";
@@ -981,10 +982,12 @@ std::string CasSession::profile_text(bool going_into_game) const {
     for (int s = 0; s < slot_count; ++s)
         if (const int i = r.installed[static_cast<std::size_t>(s)]; i >= 0)
             out << "select\t" << slot_name(s) << '\t' << parts.parts[static_cast<std::size_t>(i)].model << '\t' << parts.parts[static_cast<std::size_t>(i)].material << '\n';
-    for (const auto* m : attrib.of_class("cac_morph_params")) {
-        const auto zone = attrib.field(*m, kMorphZone), target = attrib.field(*m, kMorphTarget);
-        if (m->parent.empty() || zone.empty() || target.empty()) continue;
-        const auto z = static_cast<std::size_t>(std::atoi(zone.c_str()));
+    for (const auto* m : attrib.of_class("cac_morph_params")) { // a mesh target takes the weight of its blend channel
+        // (cac_morph_params +4, Hash_0D38: CASMorphParams::Init 0x8253CA60 / GetTargetOrder 0x8253CF50, Morph_VMX 0x82794218
+        // weight[channel]); the sliders write their zone (+8). Equal for every morph but nose length / height (crossed).
+        const auto channel = attrib.field(*m, kMorphChannel), target = attrib.field(*m, kMorphTarget);
+        if (m->parent.empty() || channel.empty() || target.empty()) continue;
+        const auto z = static_cast<std::size_t>(std::atoi(channel.c_str()));
         if (z < r.morphs.size()) out << "scalar\tmorphs." << target << '\t' << r.morphs[z] << '\n';
     }
     out << "scalar\ttruck\t" << r.truck << "\nscalar\twheel\t" << r.wheel << "\nposture\t" << r.posture << '\n';
@@ -1711,10 +1714,11 @@ void CreateSkaterScreen::step_value(int o, int dir) { // ReceiveInput 0x825FC7E8
     case 63: cycle_list(false, -1); break;                 // skin tone (SetSkinNormal)
     case 65: cycle_list(true, hair); break;                // hair style (bald removes the hair)
     case 67: case 80: cycle_list(false, -1); break;        // facial hair / brow style: another head
-    case 95: { // facial presets (ReceiveInput): preset numbers 0..the gender's highest, clamped; 0 (custom) restores the undo point
+    case 95: { // facial presets (ReceiveInput 0x825FD3BC..5E0): preset numbers 0..the gender's highest, wrapping both ways
+        // (left from 0 -> the highest, mr r29,r28 at 0x825FD478; right from the highest -> 0); 0 (custom) restores the undo point
         int highest = 0;
         for (const auto* p : presets()) if (preset_male(*p) == r.male) highest = std::max(highest, preset_number(*p));
-        const int next = std::clamp(preset_ + dir, 0, highest);
+        const int next = preset_ + dir < 0 ? highest : preset_ + dir > highest ? 0 : preset_ + dir;
         preset_ = next;
         if (next == 0) { // RestoreToLastUndoPoint (parts and colours; the morphs stay)
             r.installed = s_.undo.installed;

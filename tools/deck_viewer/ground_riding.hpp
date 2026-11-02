@@ -859,6 +859,8 @@ struct Settings {
     float deck_angular_drag{}, powerslide_exit{}, unintentional_pump_scalar{};
     std::array<float, 2> pushable_speed_terms{};
     float force_point_y_offset{}; // physicsdeck DeckForceYOffset (BoardStepSettings)
+    bool auto_push_enabled{};     // physics_mode AutoPushEnabled (layout +109): Easy 1, the other modes 0
+    float auto_push_speed{};      // physics_push layout +0 (Hash_501D5581043D7D3C, 8 m/s): the Fill's Processed2652 bound
     static Settings load(const anim::StockCollections& d, const char* mode, const char* surface) {
         const auto f = [&](const char* c, const char* n) { return d.real(c, "default", n); };
         const auto m = [&](const char* n) { return d.real("physics_mode", mode, n); };
@@ -943,6 +945,8 @@ struct Settings {
         s.unintentional_pump_scalar = m("UnintentionalPumpScalar");
         s.pushable_speed_terms = {f("physics_push", "MaxPushableSpeed_CameraDelta"), f("physics_push", "MaxPushableSpeed")};
         s.force_point_y_offset = f("physicsdeck", "DeckForceYOffset");
+        s.auto_push_enabled = d.boolean("physics_mode", mode, "AutoPushEnabled");
+        s.auto_push_speed = f("physics_push", "Hash_501D5581043D7D3C");
         return s;
     }
 };

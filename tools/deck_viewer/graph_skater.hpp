@@ -129,6 +129,9 @@ struct PhysicalPublication {
     // PhysicsGround Fill 82D3A388 pointer+56 byte 168 (Animation168): the manual
     // controller's opposing-motion-without-correction byte (manual_exit). Reset false.
     bool manual_opposition_168{};
+    // PhysicsGround Fill 82D3A388 (82D3A50C..548) pointer+52 byte 58: physics_mode AutoPushEnabled (layout +109) and
+    // Processed2652 below physics_push +0 (8 m/s). Read by ActionGraphInputListener::Fill 825999F0. Reset false.
+    bool auto_push_58{};
     // Grinds PhysOut (reset 82DE3518 + grind Fill 82D40EA0 + chromosome
     // 82DEE508, grind_state.hpp) and the grind selector flags of the completed tick.
     std::uint32_t grind_family_136{0xFFFFFFFFu};      // Grinds 136 (u32::MAX = reset)

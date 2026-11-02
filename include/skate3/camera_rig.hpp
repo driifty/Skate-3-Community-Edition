@@ -39,7 +39,10 @@ struct CameraSubject {
     float pumping_acceleration = 0.f;
     // Animation / input.
     std::array<float, 4> steering{};                           // conditioned turn[4], conditioned turn[3], input turn, input kickturn
-    bool goofy = false, preparing_to_jump = false, manual = false;
+    // Stance mirroring (CameraMan::PreUpdate 82DFEC10: mirrored = Subject+669 != Subject+661): the skater animation's mirrored
+    // stance (SkaterAnim bit 30, 82B97140; set for a regular rider, toggled by switch) and IsRidingFakie (PhysOut+56 byte 155).
+    bool mirrored_stance = false, riding_fakie = false;
+    bool preparing_to_jump = false, manual = false;
     float time_since_input = 0.f;
     // Camera positioner floor clamp (player state flag 81 / surface height) and the gravity the avoidance trajectories fall with.
     bool clamp_height = false;
