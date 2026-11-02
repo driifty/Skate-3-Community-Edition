@@ -29,7 +29,8 @@ image and the required db.big/miscboot.big. Runtime discovery now supports
 private/game-data/big, private/joystick and private/menu/tu3-mapped.bin locally;
 no M: drive, sibling Rust install or TEMP shader cache is needed to play.
 
-On the source machine, create a new private bundle with:
+On the source machine, `MAKE_PACK.cmd` (repository root) makes the bundle for the current
+commit as private/sharing/skate3-build-inputs-<commit>.zip. It runs:
 
 ```powershell
 python -B tools/private_build_bundle.py export --zip private/sharing/skate3-build-inputs.zip --map "OWNED/maps/University.skate" --game-data "OWNED/game/data" --joystick "INSTALLED/assets/private/stock/data/joystick" --exe-image "TU3/tu3-mapped.bin"
