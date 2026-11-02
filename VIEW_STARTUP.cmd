@@ -1,8 +1,9 @@
 @echo off
 setlocal
 pushd "%~dp0"
-set "STARTUP_EXE=build-vulkan-debug\viewer\Release\skate3_startup_viewer_namefix8.exe"
+set "STARTUP_EXE=build-vulkan-debug\viewer\Release\skate3_startup_viewer.exe"
 set "STARTUP_PRIVATE=%USERPROFILE%\Documents\Codex\private"
+if not exist "%STARTUP_PRIVATE%\startup-audio" set "STARTUP_PRIVATE=%~dp0private"
 set "STARTUP_AUDIO=%STARTUP_PRIVATE%\startup-audio\sk8_menu"
 set "STARTUP_CAREER=%STARTUP_PRIVATE%\startup-career-progress.s3host"
 set "STARTUP_FFMPEG=C:\Program Files\Topaz Labs LLC\Topaz Video"

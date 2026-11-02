@@ -57,7 +57,7 @@ BVH/raycast code is a diagnostic query, not a retail contact algorithm.
 
 ## Native-body probes
 
-`TEST_PHYSICS.cmd` runs isolated-probe, rotation/inertia and complete-body
+The physics tests (`BUILD_VIEWER.cmd` runs them with the rest of ctest) cover isolated-probe, rotation/inertia and complete-body
 candidate checks, plus packed contact iteration. Body/contact reactions connect,
 with native-style row construction/effective mass, but contact generation,
 the full constraint pipeline and skater controller are
