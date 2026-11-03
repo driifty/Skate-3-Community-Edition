@@ -866,7 +866,9 @@ struct DebugViewer::Impl {
         if (!window->pump()) return finish();
         // Hidden verification should not run an uncapped GPU workload while
         // the user is using the desktop. Interactive presentation is unchanged.
-        if(options.hidden)std::this_thread::sleep_until(last+std::chrono::milliseconds(33));
+        // SKATE3_HIDDEN_UNCAPPED=1 lifts the cap for frame-rate measurements.
+        static const bool hidden_uncapped = [] { char* v = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&v, &n, "SKATE3_HIDDEN_UNCAPPED") == 0 && v && *v && *v != '0'; std::free(v); return on; }();
+        if(options.hidden&&!hidden_uncapped)std::this_thread::sleep_until(last+std::chrono::milliseconds(33));
         const auto now = std::chrono::steady_clock::now();
         const float dt = std::min(std::chrono::duration<float>(now - last).count(), 0.1f);
         last = now;

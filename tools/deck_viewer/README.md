@@ -2674,7 +2674,17 @@ presets On Screen Help. Menu data comes from `python tools/menus/export_menu_dat
 - Cyan volumes: wheels; blue: trucks; orange: deck. Yellow contact A->B and
   green normals come from the last solved tick. Default per-body axis markers
   are suppressed so the actual volumes remain visible.
-- `--no-vsync` uncaps rendering; simulation remains on the profile timestep.
+- Rendering is uncapped by default (IMMEDIATE present mode, MAILBOX where IMMEDIATE is missing); `--vsync` caps it at the display
+  refresh (FIFO). `--no-vsync` is accepted and changes nothing. Simulation remains on the profile timestep either way. Hidden runs
+  stay capped near 30 fps (DebugViewer::frame) unless `SKATE3_HIDDEN_UNCAPPED=1`; `SKATE3_GPU_TIMING=1` also prints a
+  `FRAME_TIMING` line (frame interval / fps, time blocked in the fence, acquire and present, host time, present mode, images).
+  Uncapped modes ask for minImageCount + 2 swapchain images (one more than FIFO): with + 1 the compositor held the free
+  image and each frame's GPU work stalled on image_available. At native resolution IMMEDIATE ran ~4% ahead of MAILBOX and 6 images
+  matched 4 (visible A/B, 2026-11-03). Diagnostics: `SKATE3_PRESENT_MODE=fifo|fifo_relaxed|mailbox|immediate`,
+  `SKATE3_SWAPCHAIN_IMAGES=N`. A never-shown (`--hidden`) window throttles MAILBOX / IMMEDIATE presents to about half the refresh,
+  so measure frame rates in a visible window: `LAUNCH_FPS.cmd` (repo root; scripts/Launch-Fps.ps1) runs the newest build
+  uncapped with timing on, on a copy of the save, logs to private/fps-logs and prints scripts/Summarize-FrameTiming.ps1
+  when the game closes (`-Log a.log, b.log` compares runs).
 - `--validation` enables Vulkan layer checks.
 - `--msaa N` sets scene anti-aliasing samples (default 4, clamped to the GPU); `--no-aa` turns it off.
   The pause-menu blur and UI draw single-sampled after the resolve, so they are unchanged.

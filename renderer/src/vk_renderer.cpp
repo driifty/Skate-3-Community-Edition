@@ -198,6 +198,12 @@ struct VulkanRenderer::Impl {
     std::array<bool, frames_in_flight> timing_written{};
     double timing_frame_ms = 0.0, timing_present_ms = 0.0;
     std::uint32_t timing_frames = 0;
+    // The same print's CPU side: the time between draw calls and the time draw blocks in the
+    // frame fence, the image acquire and the present call (the rest of the interval is host work).
+    VkPresentModeKHR present_mode = VK_PRESENT_MODE_FIFO_KHR;
+    std::chrono::steady_clock::time_point timing_last_draw{};
+    double timing_interval_ms = 0.0, timing_fence_ms = 0.0, timing_acquire_ms = 0.0, timing_queue_present_ms = 0.0, timing_draw_ms = 0.0;
+    std::uint32_t timing_intervals = 0;
     std::array<VkImage,4> bloom_images{};
     std::array<VkDeviceMemory,4> bloom_memory{};
     std::array<VkImageView,4> bloom_views{};
@@ -637,19 +643,45 @@ struct VulkanRenderer::Impl {
             throw std::runtime_error("Vulkan: swapchain cannot be a blit destination; presentation unavailable");
 
         VkPresentModeKHR mode = VK_PRESENT_MODE_FIFO_KHR;
+        vkGetPhysicalDeviceSurfacePresentModesKHR(physical, surface, &n, nullptr);
+        std::vector<VkPresentModeKHR> modes(n);
+        vkGetPhysicalDeviceSurfacePresentModesKHR(physical, surface, &n, modes.data());
+        // Uncapped: IMMEDIATE, else MAILBOX. In a visible 2560x1377 window (RTX 4070 Ti SUPER, 2026-11-03) IMMEDIATE ran
+        // 346 fps against MAILBOX's 332 at native resolution; windowed presentation goes through the compositor either way.
         if (!options.vsync) {
-            vkGetPhysicalDeviceSurfacePresentModesKHR(physical, surface, &n, nullptr);
-            std::vector<VkPresentModeKHR> modes(n);
-            vkGetPhysicalDeviceSurfacePresentModesKHR(physical, surface, &n, modes.data());
             for (VkPresentModeKHR m : modes)
-                if (m == VK_PRESENT_MODE_MAILBOX_KHR || (m == VK_PRESENT_MODE_IMMEDIATE_KHR && mode == VK_PRESENT_MODE_FIFO_KHR))
+                if (m == VK_PRESENT_MODE_IMMEDIATE_KHR || (m == VK_PRESENT_MODE_MAILBOX_KHR && mode == VK_PRESENT_MODE_FIFO_KHR))
                     mode = m;
         }
+        // SKATE3_PRESENT_MODE=fifo|fifo_relaxed|mailbox|immediate: diagnostic override when the surface supports it.
+        char* forced = nullptr;
+        std::size_t forced_length = 0;
+        if (_dupenv_s(&forced, &forced_length, "SKATE3_PRESENT_MODE") == 0 && forced && *forced) {
+            const std::string name = forced;
+            const VkPresentModeKHR want = name == "immediate" ? VK_PRESENT_MODE_IMMEDIATE_KHR : name == "mailbox" ? VK_PRESENT_MODE_MAILBOX_KHR
+                                        : name == "fifo_relaxed" ? VK_PRESENT_MODE_FIFO_RELAXED_KHR : VK_PRESENT_MODE_FIFO_KHR;
+            const bool supported = std::find(modes.begin(), modes.end(), want) != modes.end();
+            if (supported) mode = want;
+            std::cout << "PRESENT_MODE override " << name << (supported ? " applied" : " unsupported") << " (surface modes";
+            for (VkPresentModeKHR m : modes) std::cout << ' ' << static_cast<int>(m);
+            std::cout << ")\n";
+        }
+        std::free(forced);
 
         // The swapchain is presentation only: nothing renders into it directly.
         VkSwapchainCreateInfoKHR info{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
         info.surface = surface;
-        info.minImageCount = caps.maxImageCount ? std::min(caps.minImageCount + 1, caps.maxImageCount) : caps.minImageCount + 1;
+        // Uncapped modes get one more image: the compositor holds the shown (and the queued) image, and every frame's GPU work
+        // waits for a free one (image_available gates the whole command buffer), so with minImageCount + 1 the GPU stalled.
+        // SKATE3_SWAPCHAIN_IMAGES=N overrides the request (diagnostic).
+        std::uint32_t image_request = caps.minImageCount + (mode == VK_PRESENT_MODE_FIFO_KHR || mode == VK_PRESENT_MODE_FIFO_RELAXED_KHR ? 1u : 2u);
+        char* images_env = nullptr;
+        std::size_t images_env_length = 0;
+        if (_dupenv_s(&images_env, &images_env_length, "SKATE3_SWAPCHAIN_IMAGES") == 0 && images_env && *images_env)
+            image_request = static_cast<std::uint32_t>(std::max(1, std::atoi(images_env)));
+        std::free(images_env);
+        image_request = std::max(image_request, caps.minImageCount);
+        info.minImageCount = caps.maxImageCount ? std::min(image_request, caps.maxImageCount) : image_request;
         info.imageFormat = chosen.format;
         info.imageColorSpace = chosen.colorSpace;
         info.imageExtent = e;
@@ -663,7 +695,7 @@ struct VulkanRenderer::Impl {
         info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
         info.preTransform = caps.currentTransform;
         info.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
-        info.presentMode = mode;
+        info.presentMode = present_mode = mode;
         info.clipped = VK_TRUE;
         VkSwapchainKHR old = swapchain;
         info.oldSwapchain = old;
@@ -842,6 +874,16 @@ struct VulkanRenderer::Impl {
                   << extent.height << '\n';
         timing_frame_ms = timing_present_ms = 0.0;
         timing_frames = 0;
+        if (!timing_intervals) return;
+        const double n = timing_intervals;
+        const char* mode = present_mode == VK_PRESENT_MODE_MAILBOX_KHR ? "mailbox" : present_mode == VK_PRESENT_MODE_IMMEDIATE_KHR ? "immediate"
+                         : present_mode == VK_PRESENT_MODE_FIFO_RELAXED_KHR ? "fifo_relaxed" : "fifo";
+        std::cout << "FRAME_TIMING interval_ms " << timing_interval_ms / n << " (" << 1000.0 * n / timing_interval_ms << " fps) draw_ms "
+                  << timing_draw_ms / n << " fence_ms " << timing_fence_ms / n << " acquire_ms " << timing_acquire_ms / n
+                  << " queue_present_ms " << timing_queue_present_ms / n << " host_ms " << (timing_interval_ms - timing_draw_ms) / n
+                  << " mode " << mode << " images " << images.size() << '\n';
+        timing_interval_ms = timing_fence_ms = timing_acquire_ms = timing_queue_present_ms = timing_draw_ms = 0.0;
+        timing_intervals = 0;
     }
 
     // ---- Skate 3 dynamic shadows (research/SHADOWS.md) ----
@@ -2069,9 +2111,21 @@ struct VulkanRenderer::Impl {
     bool draw(const FrameParams& p, Capture* capture) {
         if (swapchain_dirty && !recreate_swapchain()) return false;
         if (!swapchain) return false;
+        using timing_clock = std::chrono::steady_clock;
+        const auto draw_began = timing_pool ? timing_clock::now() : timing_clock::time_point{};
+        const auto timing_since = [](timing_clock::time_point from) { return std::chrono::duration<double, std::milli>(timing_clock::now() - from).count(); };
+        if (timing_pool && timing_last_draw != timing_clock::time_point{}) {
+            timing_interval_ms += std::chrono::duration<double, std::milli>(draw_began - timing_last_draw).count();
+            ++timing_intervals;
+        }
         check(vkWaitForFences(device, 1, &in_flight[frame], VK_TRUE, UINT64_MAX), "vkWaitForFences");
+        const auto fenced = timing_pool ? timing_clock::now() : timing_clock::time_point{};
         std::uint32_t index = 0;
         VkResult acquired = vkAcquireNextImageKHR(device, swapchain, UINT64_MAX, image_available[frame], VK_NULL_HANDLE, &index);
+        if (timing_pool && timing_intervals) {
+            timing_fence_ms += std::chrono::duration<double, std::milli>(fenced - draw_began).count();
+            timing_acquire_ms += timing_since(fenced);
+        }
         if (acquired == VK_ERROR_OUT_OF_DATE_KHR) {
             recreate_swapchain();
             return false;
@@ -2555,7 +2609,15 @@ struct VulkanRenderer::Impl {
         present.swapchainCount = 1;
         present.pSwapchains = &swapchain;
         present.pImageIndices = &index;
+        const auto presenting = timing_pool ? timing_clock::now() : timing_clock::time_point{};
         const VkResult presented = vkQueuePresentKHR(queue, &present);
+        if (timing_pool) {
+            if (timing_intervals) {
+                timing_queue_present_ms += timing_since(presenting);
+                timing_draw_ms += timing_since(draw_began);
+            }
+            timing_last_draw = draw_began;
+        }
         const std::uint32_t submitted_frame = frame;
         frame = (frame + 1) % frames_in_flight;
         if (presented == VK_ERROR_OUT_OF_DATE_KHR || presented == VK_SUBOPTIMAL_KHR) swapchain_dirty = true;

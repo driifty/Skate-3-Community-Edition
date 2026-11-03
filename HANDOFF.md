@@ -5,6 +5,59 @@ Updated: 2026-11-01
 Updated by: Claude (save files; earlier Claude / Codex checkpoints preserved below)
 Checkpoint: every Skate 3 save file reverse engineered and documented; the port reads and writes the real SKATER.P (skater, settings, team, unlocks), every other component typed with a documented hook; committed and pushed in the 2026-11-01 branch merge below
 
+## Uncapped frame rate (Claude, 2026-11-03; pushed at the user's request)
+
+User: "why the game seems to cap its own fps ... only at like 2% on the cpu and 26% gpu" (RTX 4070 Ti SUPER, 2560x1440 at 239 Hz, i7-14700K
+28 threads, High performance plan).
+CAUSE (code + the user's live playtest process, read only): the deck viewer defaulted to vsync (DebugViewerOptions::vsync = true,
+debug_viewer.hpp:75); only `--no-vsync` (main.cpp arg parse) picked MAILBOX / IMMEDIATE (vk_renderer.cpp create_swapchain). The dev launcher
+passes `--no-vsync` (Run-Viewer.ps1 "Uncapped render rate in every mode"), the playtest launch.bat does not, so the playtest presented FIFO at
+the 239 Hz refresh. Live playtest (build-dist exe, F2 native 2560x1377, paused): title 194-210 fps, process CPU 0.55 cores = 1.95%, main thread
+354 ms/s busy (~1.7 ms CPU per frame, idle the rest of the time waiting on vsync), GPU 3D engine 26-27% (perf counter). No sleep, limiter or per-frame
+WaitIdle in the gameplay loop; the 60 Hz physics accumulator only decides ticks per frame. Second cost: main.cpp polled XInputGetState on all four
+slots every frame. An empty slot costs ~0.2 ms here (scratch bench, both xinput9_1_0 and xinput1_4: 0.54-0.60 ms per frame with one pad,
+0.52 ms of it kernel CPU, spikes to 4 ms), about a third of the frame's CPU once uncapped.
+FIX: tools/deck_viewer/main.cpp: `options.vsync = false` by default (uncapped; IMMEDIATE since the native A/B below), `--vsync` opts into FIFO, `--no-vsync` still accepted (no-op); empty
+XInput slots are re-polled once a second (connected slots every frame, a new pad connects within 1 s). Diagnostics: SKATE3_GPU_TIMING=1 also prints
+`FRAME_TIMING` (interval / fps, fence, acquire, present, host ms, present mode; vk_renderer.cpp); SKATE3_HIDDEN_UNCAPPED=1 lifts the hidden-run
+33 ms frame cap (debug_viewer.cpp frame()) for measurements. README line updated. Build: build-fps (own dir, SKATE3_* options copied from
+build-vulkan-debug), Release, target skate3_deck_viewer, clean.
+MEASURED (hidden, University spawn, --window-size 2560,1440, 720p bicubic, --no-controller, SKATE3_HIDDEN_UNCAPPED=1; CPU = process share of
+28 threads, GPU = 3D engine perf counter): FIFO 205-226 fps, CPU 5.6-6.4%, GPU 23%, ~1 ms per frame in the frame fence; FIFO_RELAXED the same;
+MAILBOX 114-118 fps and IMMEDIATE 115-120 fps, CPU 1.5-1.7%, GPU 14%: vkQueuePresentKHR blocks ~5 ms per frame in both. Host work ~2.0-2.9 ms per
+frame in every mode (the CPU ceiling is ~350-450 fps). So in a never-shown window the uncapped modes present at half the 239 Hz refresh, most likely
+Windows throttling presents to an invisible window (FIFO is vblank-paced anyway); whether a visible window behaves the same is NOT verified.
+37 scripts (exe before the change vs after, same args, fresh scratch profile + career copy per run): all exit 0, 37 SCRIPT_DONE, 0 graph
+diagnostics; after dropping timing lines (LOADING / GPU_TIMING / FRAME_TIMING / *_ms) the only difference is CAMERA_CHECK in 36 (wall-clock
+presentation phase, as in earlier checks), wallride identical: physics unchanged. Note: SKATE3_GPU_TIMING was set for both sets (prints only).
+VISIBLE (the user's own runs via LAUNCH_FPS.cmd, maximised 2560x1377, controller on, MAILBOX; logs private/fps-logs/2026-11-03_*.log):
+the hidden-window throttle does not apply (present call ~0.2 ms). 3 images: 356-369 fps average, median 384; F2 native 290-370 fps with the
+GPU 3D engine at only 44-53% while the CPU waited 0.4-1.9 ms per frame in the frame fence. Cause: image_available gates the whole command buffer
+(present_stage = COLOR_ATTACHMENT_OUTPUT for bicubic, ALL_TRANSFER for the native copy, both used by the scene), so a frame's scene waits for a free
+swapchain image while the compositor holds the others. Fix: uncapped modes request minImageCount + 2 images (4 here; FIFO keeps + 1;
+SKATE3_SWAPCHAIN_IMAGES=N overrides). 4 images: 720p fence wait 0.37 -> 0.03 ms, 436-467 fps; whole run 362 fps average, median 393; native
+283-414 fps, GPU 3D 27-56%, CPU 2.3-2.9% (0.63-0.82 cores), fence still 0.3-1.3 ms at native (stall not fully gone).
+LIMIT NOW: one main thread does host work (~1.3-1.8 ms: physics ticks, animation, skinning, UI) + command recording (~0.65 ms) per frame; the GPU's
+real work is ~1-1.5 ms at native. Task Manager's CPU % averages 28 logical processors (one busy thread = 3.6%), hence the low figure. Using more of the
+GPU needs less main-thread time per frame or work split across threads (render thread / parallel skinning and animation).
+TOOLS: LAUNCH_FPS.cmd + scripts/Launch-Fps.ps1 (newest of build-fps / build-vulkan-debug, uncapped, SKATE3_GPU_TIMING, fresh copy of the save under
+private/fps-test, log to private/fps-logs) and scripts/Summarize-FrameTiming.ps1 (fps, waits, GPU span, limit; `-Log a.log, b.log` compares).
+NATIVE A/B (visible, same spawn, --no-controller, F2 native, 20000 frames each, SKATE3_PRESENT_MODE / SKATE3_SWAPCHAIN_IMAGES): MAILBOX 4 images
+332 fps (fence 0.87 ms, GPU 3D 49%), MAILBOX 6 334 (0.86, 48%), IMMEDIATE 4 346 (0.84, 48%), IMMEDIATE 6 333 (0.74, 45%): image count beyond 4 and
+the present mode do not remove the remaining native stall. User: keep IMMEDIATE, leave the rest ("well optimize the game to run cross threaded
+later"). So the uncapped default is now IMMEDIATE, else MAILBOX (vk_renderer.cpp create_swapchain); hidden check: default prints `mode immediate
+images 4`, `--vsync` prints `mode fifo images 3`. Cross-threading the frame is the side session "Cut and spread the deck viewer's per-frame CPU
+work" (local_2d0db008, build dir build-mt); paused by the user, notes in its side-session folder (main-thread-threading/HANDOVER.md).
+PLAYTEST: another session put build-vulkan-debug's 20:11 exe (uncapped MAILBOX, XInput fix) into build-dist at 20:34 and rebuilt the zip at 20:40;
+the build-fps 21:08 exe (same tree + IMMEDIATE + 4 images) replaces it (exe + the zip's exe entry via 7-Zip) once the open playtest closes; the
+previous exe is kept in the session scratchpad (playtest-exe-before-fps).
+TODO (user, 2026-11-03): add backface culling. Every world pipeline draws with VK_CULL_MODE_NONE (vk_renderer.cpp make_pipeline default; map
+opaque / blend pipelines in the map pipeline set; the shadow pass "cull mode is not recovered"); only the hair passes cull (front, then back).
+Recover TU3's per-material / technique cull state first (two-sided materials such as foliage, fences and decals must stay unculled) and keep the
+winding note in make_pipeline (Y-flipped projection, CCW = front). Separate from frustum culling: the whole district is still drawn every frame.
+NOT DONE: the 37-script check predates the image-count and IMMEDIATE changes (both presentation only); no ctest run in build-fps; the 3-vs-4 image
+gain is from uncontrolled runs (different scenes).
+
 ## Six minor bugs (Claude, 2026-11-02; uncommitted; playtest + zip rebuilt)
 
 Research by Sonnet subagents in IDA copies (dumps in research/private/tu3/symbols/{cas-board,switchcam,mapicon,autopush}/).

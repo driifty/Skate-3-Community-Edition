@@ -282,13 +282,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
     viewer::scene_sun_yaw_degrees=0.f; // room rotation must not leak into the district on return
     try {
         if (argc < 3) {
-            std::cerr << "Usage: skate3_deck_viewer PROFILE.s3deck MAP(.skate|.s3collision) [--physical-skater] [--no-vsync] [--msaa 1|2|4|8] [--no-aa] [--upscale nearest|linear|bicubic] [--window-size W,H] [--no-menu] [--menu-open 0|1] [--frames N] [--screenshot PNG]\n"
+            std::cerr << "Usage: skate3_deck_viewer PROFILE.s3deck MAP(.skate|.s3collision) [--physical-skater] [--vsync] [--msaa 1|2|4|8] [--no-aa] [--upscale nearest|linear|bicubic] [--window-size W,H] [--no-menu] [--menu-open 0|1] [--frames N] [--screenshot PNG]\n"
                          "       [--anim-assets DIR] [--anim-db DB.BIG] [--static-skater] [--anim-trace] [--script-input FILE] [--script-ticks N]\n"
                          "       [--host-wallride] [--wallride-trace]\n";
             return 2;
         }
         const auto profile = read_deck_profile(argv[1]);
         viewer::DebugViewerOptions options;
+        options.vsync = false; // uncapped frame rate (IMMEDIATE, else MAILBOX); --vsync caps it at the display refresh (FIFO)
         options.msaa_samples = 4; // light scene anti-aliasing; --no-aa or --msaa 1 turns it off
         options.map = argv[2];
         // Sun, fog, colour grade and lighting come from the district's render_locations collection (university, downtown, industrial, skateschool);
@@ -515,7 +516,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--host-board-camera"){host_board_camera=true;continue;} // ==== camera ==== diagnostic: the old board-tied riding subject
             if(arg=="--camera-invert-x"){camera_invert_x=true;continue;} // ==== camera ==== the game's camera invert X option (off by default)
             if(arg=="--camera-invert-y"){camera_invert_y=true;continue;} // ==== camera ==== the game's camera invert Y option (off by default)
-            if (arg == "--no-vsync") { options.vsync = false; continue; }
+            if (arg == "--no-vsync") { options.vsync = false; continue; } // the default; kept for existing launchers
+            if (arg == "--vsync") { options.vsync = true; continue; }
             if (arg == "--no-aa") { options.msaa_samples = 1; continue; }
             if (arg == "--screenshot-window") { options.screenshot_window = true; continue; } // --screenshot saves the window image (after the upscale)
             if (arg == "--no-board-model") { load_retail_board = false; continue; }
@@ -5201,6 +5203,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::cout<<"POSE_PRESENTATION "<<(interpolate_poses?"interpolated (physics unchanged)":"raw fixed ticks")<<'\n';
         viewer::host::RawPad previous_pad{};
         int controller_slot=-1;
+        // XInputGetState on an empty slot costs ~0.2 ms of CPU each (measured, 2026-11-03): an empty slot is polled again a second
+        // later, not every frame (Microsoft's XInput guidance), so a new controller still connects within a second.
+        std::array<std::chrono::steady_clock::time_point,XUSER_MAX_COUNT> empty_slot_retry{};
         double accumulator = session.active?lab.timestep():0.0; // publish a gameplay pose before revealing a newly entered Free Play session
         const double step = lab.timestep();
         auto previous = std::chrono::steady_clock::now();
@@ -5229,8 +5234,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             int found_slot=-1;
             gs::Pads frame_pads{};
             if(controller_enabled)for(DWORD slot=0;slot<XUSER_MAX_COUNT;++slot){
+                if(now<empty_slot_retry[slot])continue;
                 XINPUT_STATE slot_state{};
-                if(XInputGetState(slot,&slot_state)!=ERROR_SUCCESS)continue;
+                if(XInputGetState(slot,&slot_state)!=ERROR_SUCCESS){empty_slot_retry[slot]=now+std::chrono::seconds(1);continue;}
                 XINPUT_CAPABILITIES caps{};const bool subtype_7=XInputGetCapabilities(slot,0,&caps)==ERROR_SUCCESS&&caps.SubType==7;
                 const auto& g=slot_state.Gamepad;
                 frame_pads[slot]=gs::PadState{g.wButtons,g.bLeftTrigger,g.bRightTrigger,g.sThumbLX,g.sThumbLY,g.sThumbRX,g.sThumbRY,subtype_7};
