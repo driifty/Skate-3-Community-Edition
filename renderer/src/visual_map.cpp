@@ -18,6 +18,7 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
         const auto& m = map.materials[i];
         VisualMaterial& v = out.materials[i + 1];
         v = {m.textures[0], m.textures[1], m.alpha_mode, m.alpha_cutoff};
+        if (m.host_dynamic_lit) v.flags |= visual_material_flags::dynamic_lit;
         if (!m.retail) continue;
         const auto texture = [&](std::string_view role) {
             const auto* b = m.retail->binding(role);

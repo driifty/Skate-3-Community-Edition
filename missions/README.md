@@ -66,9 +66,11 @@ Synthetic traces validate the evaluator and must never be called native captures
 
 ## Runtime boundary
 
-`Catalog` loads a bounded S3MIS007 bundle (also reads legacy S3MIS001–006) generated from the existing private
+`Catalog` loads a bounded S3MIS015 bundle (also reads legacy S3MIS001–014) generated from the existing private
 catalog. Each mission retains authored strings, start matrix, volumes, objective
-source and initial Owned group references. Templates/debug/online/freeskate
+source and initial Owned group references. S3MIS015 carries the separate retail
+player and FTL leader spawn matrices from locator slots 0 and 1, in addition to
+the `FTLEndVolume` GUID, endpoint spline/transform and sign-up cameras. Templates/debug/online/freeskate
 locations remain explicit data; record count is not a playable mission count.
 
 `ObjectiveRuntime` compiles and executes original source in isolated Lua5.1 states

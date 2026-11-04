@@ -2,6 +2,7 @@
 #include "win32_window.hpp"
 #include "startup_movie.hpp"
 #include "startup_fe_sound.hpp"
+#include "mixmap_runtime.hpp"
 #include "skate3/assets/game_data.hpp"
 #include "skate3/assets/big_archive.hpp"
 #include "skate3/assets/attrib_vlt.hpp"
@@ -353,11 +354,22 @@ int main(int argc,char** argv){try{
     std::uint32_t camera_low_slot=0,camera_high_slot=0;
     assets::AptTextureBinding camera_low_texture{},camera_high_texture{};
     auto db=assets::load_attrib_database(data/"big/db.big");
+    float fe_mixmap_gain=14568.f/32767.f;
+    const auto mixmap_path=data/"audio/MixMapSK8.mxb";
+    if(std::filesystem::is_regular_file(mixmap_path)){
+        try{
+            auto mixmap=viewer::audio::MixMapRuntime::from_bytes(read(mixmap_path));
+            for(std::size_t input=1;input<=4;++input)mixmap.set_input(viewer::audio::mixmap_keys::master,input,32767);
+            for(int frame=0;frame<5;++frame)mixmap.tick(1.f/60.f);
+            fe_mixmap_gain=static_cast<float>(mixmap.level(viewer::audio::mixmap_keys::master,0))/32767.f;
+            std::cout<<"FE_MIXMAP ready file="<<mixmap_path.string()<<" master="<<mixmap.level(viewer::audio::mixmap_keys::master,0)<<'\n';
+        }catch(const std::exception& e){std::cerr<<"FE_MIXMAP unavailable: "<<e.what()<<" (using recovered free-skate master default)\n";}
+    }else std::cout<<"FE_MIXMAP unavailable: "<<mixmap_path.string()<<" (using recovered free-skate master default)\n";
     std::unique_ptr<viewer::FrontendSound> fe_sound;
     if(std::filesystem::is_directory(fe_audio))fe_sound=std::make_unique<viewer::FrontendSound>(data/"audio/audiofiles.big",fe_audio);
     else std::cout<<"FE_SOUND_UNAVAILABLE decoded sk8_menu samples missing at "<<fe_audio.string()<<" (tools/prepare_startup_audio.py); front-end sounds stay silent\n";
     // sub_824955B8: an `fe` record's +8 sk8_menu sound (>=1 plays) at its +4 level (>0 plays).
-    // Master volume word: free-skate MixMap output 0 (14568/32767), INFERRED for the FE state.
+    // Master volume word: free-skate MixMap output 0 (loaded from the retail graph when available).
     auto play_record=[&](const std::string& record){
         const auto* c=db.find_collection("fe",record);
         if(!c){std::cout<<"FE_SOUND_NO_RECORD "<<record<<'\n';return;}
@@ -366,7 +378,7 @@ int main(int argc,char** argv){try{
         const auto sound=id->value->as_int32();const float gain=level->value->as_float();
         if(sound<1||gain<=0.f){std::cout<<"FE_SOUND_SILENT "<<record<<'\n';return;}
         if(!fe_sound)return;
-        const auto seconds=fe_sound->render(static_cast<std::uint32_t>(sound),gain*(14568.f/32767.f)*master_volume);
+        const auto seconds=fe_sound->render(static_cast<std::uint32_t>(sound),gain*fe_mixmap_gain*master_volume);
         int peak=0;for(auto s:fe_sound->pcm())peak=std::max(peak,std::abs(int(s)));
         std::cout<<"FE_SOUND "<<record<<" sk8_menu="<<sound<<" level="<<gain<<" seconds="<<seconds<<" peak="<<peak<<'\n';
         if(!fe_wav.empty()){auto file=fe_wav;file.replace_filename(fe_wav.stem().string()+"_"+record+fe_wav.extension().string());std::ofstream w(file,std::ios::binary);const auto& p=fe_sound->pcm();const std::uint32_t bytes=static_cast<std::uint32_t>(p.size()*2);

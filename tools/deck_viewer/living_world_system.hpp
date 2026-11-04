@@ -30,6 +30,7 @@
 // fit (TU3: 3 rays; here: the road curve's height).
 #include "living_world.hpp"
 #include "living_world_nav.hpp"
+#include "presentation_helpers.hpp"
 
 #include <cstdint>
 #include <cstdlib>
@@ -183,7 +184,7 @@ class System {
 public:
     System(Policy policy, const Census* census, const Roads* roads, const std::filesystem::path& pedestrian_dir,
            const std::filesystem::path& vehicle_dir, const std::vector<std::filesystem::path>& ai_skaters, const std::filesystem::path& board,
-           const std::vector<std::filesystem::path>& called = {})
+           const std::vector<std::filesystem::path>& called = {}, const std::filesystem::path& leader = {})
         : policy_(policy), census_(census), roads_(roads) {
         if (census_) {
             for (const auto& recipe : census_->recipes(false)) {
@@ -202,6 +203,99 @@ public:
         // (AISkaterManager::UpdateAmbientSkatersSpawning 8245C548) accepts a slot recipe even with the Free Play AI option off.
         if (std::filesystem::exists(board))
             for (std::size_t k = 0; k < called.size() && k < 3; ++k) { AiSlot slot{called[k], board}; slot.reserved = true; ais_.push_back(std::move(slot)); }
+        // ==== missions ==== the follow-the-leader host character: a reserved slot that only start_leader places.
+        if (std::filesystem::exists(board) && !leader.empty()) { AiSlot slot{leader, board}; slot.reserved = slot.leader = true; ais_.push_back(std::move(slot)); }
+    }
+    // ==== missions ==== follow the leader. The leader rides `route` (challenge AI lines, challenge_ai_lines.hpp) link by
+    // link from the head; at the last link's end it holds. False without a leader slot or skater bank.
+    bool start_leader(std::vector<const AiPath*> route, std::optional<std::array<float,16>> authored_spawn = std::nullopt) {
+        AiSlot* a = leader_slot();
+        if (!a || !skater_bank_ || route.empty()) return false;
+        leader_route_ = std::move(route);
+        place_leader(*a, 0);
+        if (authored_spawn) {
+            // SpawnAIAtLocation / RepositionAI places Reda at StartLocation position slot 1 for the retail countdown.
+            // StartPath then hands that actor to the recorded line; the host eases that transition through the same
+            // join path used when AI lines connect, instead of snapping to node 0 on the first unpinned update.
+            // The authored matrix and countdown are RECOVERED; this 0.5 s presentation blend is INFERRED.
+            a->actor.world = *authored_spawn;
+            a->join_p = {(*authored_spawn)[12], (*authored_spawn)[13], (*authored_spawn)[14]};
+            a->join_q = helpers::rotation_of(*authored_spawn);
+            a->join_time = 0.f;
+            const auto& m = *authored_spawn;
+            const auto s0 = sample_path(*a->line, 0.f);
+            const Mat4 sk = pose_matrix(s0.skater, s0.position), bd = pose_matrix(s0.board, s0.position);
+            std::cout << "MISSION_LEADER spawn axes: slot X " << m[0] << ',' << m[2] << " Z " << m[8] << ',' << m[10]
+                      << " | route skater Z " << sk[8] << ',' << sk[10] << " board Z " << bd[8] << ',' << bd[10]
+                      << " flags " << int(a->line->nodes.front().flags) << std::endl;
+        }
+        return true;
+    }
+    // ResetAILinesOnBail / ResetAILinesOnPlayerUseSessionMarker (challenge_local_data): the leader goes back to the start
+    // of the line it is on (PROVISIONAL: which point TU3 resets the line to is not recovered).
+    void reset_leader() { if (AiSlot* a = leader_slot(); a && a->active) place_leader(*a, leader_link_); }
+    // Follow rubber banding (PathController UpdateRubberBanding 0x824bfa00 / CalculateRubberBandingForFollow 0x824bf6f8 /
+    // AdjustDesiredSpeed 0x824bfb80; the Skate 2 rewrite's path_controller.rs, INFERRED for Skate 3): s = 0 inside `min`,
+    // (d - min) / (max - min) up to 1 at `max`, negative when the follower is behind the leader's push direction, and the
+    // wipeout floor while the follower wipes out; the leader's speed is desired * (1 + scale * s). The values are
+    // RECOVERED from the user's db.big (ai_skater / default: 0.125, 5 m, 15 m, -1). HOST: the line plays back that much
+    // faster or slower (the leader is not a physical skater here).
+    struct RubberBand { float scale = 0.f, min = 0.f, max = 0.f, wipeout = 0.f; };
+    void set_leader_rubber_band(RubberBand band) { leader_band_ = band; }
+    void set_leader_follower(const std::array<float, 3>& follower, bool wiping_out) { leader_follower_ = follower; leader_follower_wiping_ = wiping_out; }
+    float leader_rate() const { return leader_rate_; }
+    // The scorable names of the leader's line tricks (challenge_ai_lines.hpp load_scorables), so it pops the recorded
+    // trick instead of the ambient random swap.
+    void set_leader_trick_names(std::unordered_map<int, std::string> names) {
+        leader_trick_names_ = std::move(names);
+#pragma warning(suppress : 4996)
+        if (skater_bank_ && std::getenv("SKATE3_LIST_FLIP_CLIPS")) // HOST diagnostic: the bank's flip clip names
+            for (const auto n : skater_bank_->clip_names()) {
+                std::string u(n); for (auto& c : u) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+                if (u.find("FLIP") != std::string::npos || u.find("SHUV") != std::string::npos || u.rfind("OLLIE", 0) == 0) std::cout << "BANK_CLIP " << n << '\n';
+            }
+    }
+    std::size_t leader_exact_pops() const { return leader_exact_pops_; }
+    template <class Viewer>
+    void configure_leader_helpers(Viewer& viewer, const std::vector<anim::Sqt>& bind,
+                                  const std::array<std::size_t, helpers::SlotCount>& slots,
+                                  const std::array<std::string, helpers::SlotCount>& parent_names,
+                                  const helpers::TwistRatios& ratios) {
+        AiSlot* a = leader_slot();
+        if (!a || !skater_bank_) return;
+        LeaderHelperRig rig; rig.bind = bind; rig.slots = slots; rig.ratios = ratios;
+        rig.driver_bone.fill(-1); rig.parent_bone.fill(-1); rig.skin_joint.fill(-1);
+        const auto joint_names = viewer.extra_actor_joint_names(a->actor.instance);
+        for (std::size_t k = 0; k < helpers::SlotCount; ++k) {
+            rig.driver_bone[k] = bone_index(*skater_bank_, helpers::kSlotNames[k]);
+            rig.parent_bone[k] = parent_names[k].empty() ? -1 : bone_index(*skater_bank_, parent_names[k]);
+            for (std::size_t j = 0; j < joint_names.size(); ++j)
+                if (lower(joint_names[j]) == lower(helpers::kSlotNames[k])) { rig.skin_joint[k] = static_cast<int>(j); break; }
+        }
+        std::size_t mapped = 0;
+        for (const int j : rig.skin_joint) mapped += j >= 0 ? 1u : 0u;
+        leader_helpers_ = std::move(rig);
+        std::cout << "MISSION_LEADER presentation helpers " << mapped << "/" << helpers::SlotCount
+                  << " skin joints; TU3 twist/helper pass 82474A80 enabled\n";
+    }
+    void stop_leader() { if (AiSlot* a = leader_slot()) { a->active = false; a->gone = "challenge over"; } leader_route_.clear(); }
+    std::optional<std::array<float, 3>> leader_position() const {
+        for (const auto& a : ais_) if (a.leader && a.active) return std::array<float, 3>{a.actor.world[12], a.actor.world[13], a.actor.world[14]};
+        return std::nullopt;
+    }
+    bool leader_finished() const { for (const auto& a : ais_) if (a.leader && a.active) return a.at_end; return false; }
+    void pin_leader() { if (AiSlot* a = leader_slot(); a && a->active) a->pinned = true; }
+    void unpin_leader() { if (AiSlot* a = leader_slot(); a && a->active) a->pinned = false; }
+    std::size_t leader_link() const { return leader_link_; }
+    // Distance from `p` to the nearest active AI skater (the leader included), nullopt with none out.
+    std::optional<float> nearest_ai_distance(const std::array<float, 3>& p) const {
+        std::optional<float> best;
+        for (const auto& a : ais_) {
+            if (!a.active) continue;
+            const float dx = a.actor.world[12] - p[0], dy = a.actor.world[13] - p[1], dz = a.actor.world[14] - p[2], d = std::sqrt(dx * dx + dy * dy + dz * dz);
+            if (!best || d < *best) best = d;
+        }
+        return best;
     }
     // Extra actor bundles in instance order (append to ViewerOptions::extra_actor_models; remember the first index).
     std::vector<std::filesystem::path> models() const {
@@ -210,6 +304,27 @@ public:
         for (const auto& c : cars_) out.push_back(c.model);
         for (const auto& a : ais_) { out.push_back(a.model); out.push_back(a.board); }
         return out;
+    }
+    // ==== scoring ==== Groups with an active entity under the deck this tick: bit 0 pedestrians, 1 vehicles, 2 AI skaters
+    // (the Score2 over-context groups, research/SCORING_SPEC_SCORE2.md 3.11). PROVISIONAL shapes: TU3 tests the vehicle's
+    // damped-COM local box and pedestrian capsules (S2 rewrite); here a pedestrian / skater is a 0.6 m radius column up to
+    // 3 m above its feet and a vehicle its body length x 2.2 m footprint up to 4 m above its origin.
+    std::uint8_t entities_under(const std::array<float, 3>& deck) const {
+        std::uint8_t mask = 0;
+        const auto column = [&](const Mat4& w) {
+            const float dx = deck[0] - w[12], dz = deck[2] - w[14], dy = deck[1] - w[13];
+            return dx * dx + dz * dz < 0.36f && dy > 0.f && dy < 3.f;
+        };
+        for (const auto& p : peds_) if (p.active && column(p.actor.world)) mask |= 1u;
+        for (const auto& a : ais_) if (a.active && column(a.actor.world)) mask |= 4u;
+        for (const auto& c : cars_) {
+            if (!c.active) continue;
+            const auto& w = c.vehicle.world;
+            const float dx = deck[0] - w[12], dy = deck[1] - w[13], dz = deck[2] - w[14];
+            const float side = dx * w[0] + dy * w[1] + dz * w[2], along = dx * w[8] + dy * w[9] + dz * w[10];
+            if (std::abs(side) < 1.1f && std::abs(along) < c.vehicle.length * 0.5f && dy > 0.f && dy < 4.f) mask |= 2u;
+        }
+        return mask;
     }
     template <class Viewer>
     void bind(Viewer& viewer, std::size_t first, const ClipBank* pedestrian_bank, const ClipBank* skater_bank, const AiPaths* lines) {
@@ -237,7 +352,7 @@ public:
             const auto board = i++;
             if (skater_bank_) {
                 a.actor.binding = Binding::make(*skater_bank_, viewer.extra_actor_joint_names(a.actor.instance), viewer.extra_actor_joint_parents(a.actor.instance),
-                                                viewer.extra_actor_inverse_bind(a.actor.instance), "RIG_TPOSE", "Hips");
+                                                viewer.extra_actor_inverse_bind(a.actor.instance), "RIG_TPOSE", "Hips", a.leader);
                 a.actor.attachment = Pedestrian::Attachment{board, viewer.extra_actor_joint_names(board).size(), bone_index(*skater_bank_, "SKATEBOARD_ROOT")};
             }
         }
@@ -385,6 +500,8 @@ public:
         }
         for (const auto& a : ais_) {
             auto [body, board] = a.active ? a.actor.palettes(*skater_bank_) : std::pair<std::vector<Mat4>, std::vector<Mat4>>{};
+            if (a.active && a.leader) apply_leader_helpers(a, body);
+            if (a.active && a.leader && !board.empty()) leader_board(a, board);
             note("ai_skater", a.model.stem().string(), a.shown, a.active ? std::max(a.fade, 1e-3f) : 0.f, a.actor.world, a.active, a.gone);
             viewer.set_extra_actor_poses(a.actor.instance, std::move(body));
             if (a.actor.attachment) viewer.set_extra_actor_poses(a.actor.attachment->instance, std::move(board));
@@ -533,7 +650,7 @@ private:
         float distance = 0.f, speed = 0.f, accel = 0.f, default_accel = 3.f;
         bool braking_for_skater = false;
     };
-    enum class Move { ride, push_into, push, push_out, pop, air, grab };
+    enum class Move { ride, push_into, push, push_out, pop, air, trick_into, trick_cycle, trick_out, grind, slide, revert };
     struct AiSlot {
         std::filesystem::path model, board;
         Pedestrian actor;
@@ -541,10 +658,15 @@ private:
         float seconds = 0.f;
         bool active = false, airborne = false;
         std::size_t node = 0;
+        std::optional<std::array<float, 4>> air_board_q; // leader: the line's recorded board orientation while airborne
+        mutable std::optional<Mat4> board_rest;
+        bool regular_stance = true;                 // leader: board pose relative to the body root while riding
         Move move = Move::ride;
-        std::string trick, push_set; // the pop's clip base (e.g. KICKFLIP_IN_LOW), the push clip set
+        std::string trick, trick_cycle, trick_out, push_set; // current line action's source clips; push set for line locomotion
         bool reserved = false;       // a called skater (Call Skater), not an ambient one
         bool at_end = false;         // at its line's last node with no line to join yet
+        bool leader = false;         // the follow-the-leader host (start_leader), never an ambient spawn
+        bool pinned = false;         // AI.PinAI after entering the authored FTL end volume
         // Actor opacity +0x74C: 0 from the Actor constructor 82590DC0, +dT a frame to 1 (UpdateSkaterOpacity 82594488).
         float fade = 1.f;
         std::string gone;
@@ -554,6 +676,36 @@ private:
         std::array<float, 3> join_p{};
         float join_time = -1.f;      // < 0: not blending
     };
+    struct LeaderHelperRig {
+        std::vector<anim::Sqt> bind;
+        std::array<std::size_t, helpers::SlotCount> slots{};
+        std::array<int, helpers::SlotCount> driver_bone{}, parent_bone{}, skin_joint{};
+        helpers::TwistRatios ratios{};
+    };
+    void apply_leader_helpers(const AiSlot& a, std::vector<Mat4>& body) const {
+        if (!leader_helpers_ || !skater_bank_ || !a.actor.clip || a.actor.binding.inverse_bind.size() != body.size()) return;
+        const auto locals = a.actor.locals(*skater_bank_);
+        const auto globals = skater_bank_->globals(locals);
+        auto pose = leader_helpers_->bind;
+        using S = helpers::Slot;
+        for (const auto d : {S::LeftArm, S::LeftShoulder, S::LeftForeArm, S::LeftUpLeg,
+                             S::RightArm, S::RightShoulder, S::RightForeArm, S::RightUpLeg}) {
+            const int b = leader_helpers_->driver_bone[d];
+            if (b < 0 || static_cast<std::size_t>(b) >= locals.size()) return;
+            pose[leader_helpers_->slots[d]].rotation = locals[static_cast<std::size_t>(b)].rotation;
+        }
+        helpers::update(leader_helpers_->bind, pose, leader_helpers_->slots, leader_helpers_->ratios);
+        const Mat4 base = render::multiply(a.actor.world, a.actor.binding.alignment);
+        for (const auto d : {S::LeftArmTwist, S::LeftShoulderHlp, S::LeftForeArmTwist, S::LeftForeArmTwist1, S::LeftUpLegTwist, S::LeftUpLegHlp,
+                             S::RightArmTwist, S::RightShoulderHlp, S::RightForeArmTwist, S::RightForeArmTwist1, S::RightUpLegTwist, S::RightUpLegHlp}) {
+            const int j = leader_helpers_->skin_joint[d], parent = leader_helpers_->parent_bone[d];
+            if (j < 0 || parent < 0 || static_cast<std::size_t>(j) >= body.size() || static_cast<std::size_t>(parent) >= globals.size()) continue;
+            const Mat4 helper_global = render::multiply(globals[static_cast<std::size_t>(parent)],
+                                                        to_mat4(anim::sqt_to_matrix(pose[leader_helpers_->slots[d]])));
+            body[static_cast<std::size_t>(j)] = render::multiply(base,
+                render::multiply(helper_global, a.actor.binding.inverse_bind[static_cast<std::size_t>(j)]));
+        }
+    }
     template <class T> static std::size_t count_active(const std::vector<T>& v) {
         std::size_t n = 0;
         for (const auto& s : v) n += s.active ? 1 : 0;
@@ -1060,27 +1212,113 @@ private:
     void ai_trick(AiSlot& a, std::size_t k) {
         const auto& n = a.line->nodes[k];
         const bool nollie = (n.trick_variant & 0x80) != 0;
+        if (a.leader && n.trick_class != 1 && n.trick_class != 2) {
+            const auto nm = leader_trick_names_.find(n.trick);
+            std::cout << "MISSION_LEADER trick class " << int(n.trick_class) << " variant " << int(n.trick_variant) << ' '
+                      << (nm != leader_trick_names_.end() ? nm->second : std::to_string(n.trick)) << " at frame " << frame_ << '\n';
+        }
         if (n.trick_class == 1 || n.trick_class == 2) {
             // The pop. Ambient TrickSwapMode RandomSwap (WeightGroup::GetRandomTrick 8245FE58): flips are redrawn at random
             // (HOST: uniformly; the ai_skater_profiles weights are not read); ollies keep the ollie / nollie.
             const auto& flips = nollie ? nollie_flips_ : flips_;
             std::string base = n.trick_class == 2 && !flips.empty() ? flips[std::uniform_int_distribution<std::size_t>(0, flips.size() - 1)(rng_)]
                                                                      : nollie && !nollie_.empty() ? nollie_ : ollie_;
+            // The challenge leader keeps the recorded trick (INFERRED: challenge lines are authored routines, not ambient
+            // RandomSwap). Clip base from the scorable name (INFERRED from the bank's naming): n_ -> N_, underscores
+            // dropped, upper case, then the bank's _IN / _D variants.
+            if (a.leader) if (const auto i = leader_trick_names_.find(n.trick); i != leader_trick_names_.end()) {
+                std::string name = i->second, prefix;
+                if (name.rfind("n_", 0) == 0 && name != "n_ollie") { prefix = "N_"; name = name.substr(2); }
+                std::string up;
+                for (char c : name) if (c != '_') up.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
+                const auto has_pop = [&](const std::string& b) {
+                    for (const char* part : {"_LOW_G", "_LOW_A", "_HIGH_G", "_HIGH_A"}) if (!skater_bank_->has_clip(b + part)) return false;
+                    return true;
+                };
+                for (const char* suffix : {"", "_IN", "_D"})
+                    if (has_pop(prefix + up + suffix)) { base = prefix + up + suffix; ++leader_exact_pops_; break; }
+            }
             if (base.empty()) return;
             a.trick = base + (air_after(*a.line, k) > policy_.high_air ? "_HIGH" : "_LOW");
             a.actor.play(*skater_bank_, a.trick + "_G", 0.f, false, false, policy_.ai_blend);
             a.move = Move::pop;
             ++ai_pops_;
-            if (!diag_.freeze.empty()) std::cout << "LIVING_WORLD_DIAG AI pop " << a.trick << " (line trick class " << int(n.trick_class) << ")\n";
-        } else if (n.trick_class == 4 && (n.flags & 4)) { // a grab in the air
-            static constexpr std::array<const char*, 7> grabs{"GR_GRAB_N_BS_0_CYC", "GR_GRAB_N_FS_0_CYC", "GR_MUTEGRAB_N_0_CYC", "GR_NOSEGRAB_N_BS_0_CYC",
-                                                              "GR_TAILGRAB_N_BS_0_CYC", "GR_STALEGRAB_N_0_CYC", "GR_SEATBELTGRAB_N_0_CYC"};
+            if (!diag_.freeze.empty() || a.leader) std::cout << (a.leader ? "MISSION_LEADER pop " : "LIVING_WORLD_DIAG AI pop ") << a.trick << " at frame " << frame_ << " (line trick class " << int(n.trick_class) << ", air " << air_after(*a.line, k) << " s)\n";
+        } else if (n.trick_class == 4) {
+            // RECOVERED TU3 scorable intents: class-4 entries in db.big scoring_trick. The clip names below are
+            // the leaf clips referenced by the retail OnBoard phase-blend trees (HOST evaluates the tree's
+            // neutral upright branch; exact graph posture/tweak evaluation remains open).
+            static constexpr std::array<std::array<const char*, 3>, 7> air_grabs{{
+                {{"GR_GRAB_N_BS_0_INTO", "GR_GRAB_N_BS_0_CYC", "GR_GRAB_N_BS_0_OUT"}},
+                {{"GR_GRAB_N_FS_0_INTO", "GR_GRAB_N_FS_0_CYC", "GR_GRAB_N_FS_0_OUT"}},
+                {{"GR_MUTEGRAB_N_0_INTO", "GR_MUTEGRAB_N_0_CYC", "GR_MUTEGRAB_N_0_OUT"}},
+                {{"GR_NOSEGRAB_N_BS_0_INTO", "GR_NOSEGRAB_N_BS_0_CYC", "GR_NOSEGRAB_N_BS_0_OUT"}},
+                {{"GR_TAILGRAB_N_BS_0_INTO", "GR_TAILGRAB_N_BS_0_CYC", "GR_TAILGRAB_N_BS_0_OUT"}},
+                {{"GR_STALEGRAB_N_0_INTO", "GR_STALEGRAB_N_0_CYC", "GR_STALEGRAB_N_0_OUT"}},
+                {{"GR_SEATBELTGRAB_N_0_INTO", "GR_SEATBELTGRAB_N_0_CYC", "GR_SEATBELTGRAB_N_0_OUT"}}
+            }};
+            const bool ground_grab = (n.trick_variant & 0x7F) == 127;
             const auto kind = static_cast<std::size_t>(n.trick_variant & 0x7F);
-            if (kind < grabs.size() && skater_bank_->has_clip(grabs[kind])) {
-                a.actor.play(*skater_bank_, grabs[kind], 0.f, true, false, policy_.ai_blend);
-                a.move = Move::grab;
+            const std::array<const char*, 3> ground{"GR_GROUND_N_BS_0_INTO", "GR_GROUND_N_BS_0_CYC", "GR_GROUND_N_BS_0_OUT"};
+            const auto& clips = ground_grab ? ground : (kind < air_grabs.size() ? air_grabs[kind] : ground);
+            if ((ground_grab || kind < air_grabs.size()) && skater_bank_->has_clip(clips[0]) &&
+                skater_bank_->has_clip(clips[1]) && skater_bank_->has_clip(clips[2])) {
+                a.actor.play(*skater_bank_, clips[0], 0.f, false, false, policy_.ai_blend);
+                a.trick_cycle = clips[1];
+                a.trick_out = clips[2];
+                a.move = Move::trick_into;
+            }
+        } else if (a.leader && n.trick_class == 5) {
+            // RECOVERED class-5 names from the TU3 scorable table; these are clip leaves of retail grind trees.
+            // The bridge replays the name on the kinematic route; grind-contact graph selection is not ported.
+            const auto found = leader_trick_names_.find(n.trick);
+            if (found == leader_trick_names_.end()) return;
+            const auto& name = found->second;
+            const char* clip = name == "bs_50_50" ? "G_5050_FS_HI_0_CYC" :
+                               name == "bs_nosegrind" ? "G_NGRIND_BS_HI_0_CYC" :
+                               name == "bs_5_o" ? "G_50_BS_HI_0_CYC" :
+                               name == "fs_crook" ? "G_CROOKS_FS_HI_0_CYC" : nullptr;
+            if (clip && skater_bank_->has_clip(clip)) { a.actor.play(*skater_bank_, clip, 0.f, true, false, policy_.ai_blend); a.move = Move::grind; }
+        } else if (a.leader && n.trick_class == 9) {
+            // FS powerslide: use the neutral low-speed leaf of SL_FS; retail's Decel/twist/out selection is not evaluated.
+            if (skater_bank_->has_clip("R_SLIDE_FS_LSP_INTO") && skater_bank_->has_clip("R_SLIDE_FS_LSP_CYC") &&
+                skater_bank_->has_clip("R_SLIDE_FS_LSP_OUT_000")) {
+                a.actor.play(*skater_bank_, "R_SLIDE_FS_LSP_INTO", 0.f, false, false, policy_.ai_blend);
+                a.trick_cycle = "R_SLIDE_FS_LSP_CYC"; a.trick_out = "R_SLIDE_FS_LSP_OUT_000"; a.move = Move::trick_into;
+            }
+        } else if (a.leader && n.trick_class == 11 && n.trick == 4) {
+            // RECOVERED FS revert upright DISTTOCOG leaf (B_FS_REVERT); crouch-height graph selection is not ported.
+            if (skater_bank_->has_clip("R_TURN_180SLIDE_FS_N_0_N")) {
+                a.actor.play(*skater_bank_, "R_TURN_180SLIDE_FS_N_0_N", 0.f, false, false, policy_.ai_blend);
+                a.move = Move::revert;
             }
         }
+    }
+    static Mat4 rotation_only(Mat4 m) { m[12] = m[13] = m[14] = 0.f; return m; }
+    static Mat4 transposed_rotation(const Mat4& m) {
+        Mat4 t = m;
+        for (int r = 0; r < 3; ++r) for (int c = 0; c < 3; ++c) t[c * 4 + r] = m[r * 4 + c];
+        t[12] = t[13] = t[14] = 0.f; t[3] = t[7] = t[11] = 0.f; t[15] = 1.f;
+        return t;
+    }
+    static void leader_board(const AiSlot& a, std::vector<Mat4>& board) {
+        if (!a.board_rest && a.move == Move::ride && a.regular_stance && a.air_board_q) {
+            // The clip board's rotation in the recorded board frame, taken once while riding regular (INFERRED rest).
+            const Mat4 board_frame = rotation_only(pose_matrix(*a.air_board_q, {0.f, 0.f, 0.f}));
+            a.board_rest = render::multiply(transposed_rotation(board_frame), rotation_only(board[0]));
+        }
+        if (!a.air_board_q || !a.board_rest) return;
+        Mat4 pose = render::multiply(rotation_only(pose_matrix(*a.air_board_q, {0.f, 0.f, 0.f})), *a.board_rest);
+        pose[12] = board[0][12]; pose[13] = board[0][13]; pose[14] = board[0][14];
+        for (auto& m : board) m = pose;
+    }
+    void ai_end_trick(AiSlot& a, std::size_t) {
+        if (a.move == Move::trick_into || a.move == Move::trick_cycle) {
+            if (!a.trick_out.empty() && skater_bank_->has_clip(a.trick_out)) {
+                a.actor.play(*skater_bank_, a.trick_out, 0.f, false, false, policy_.ai_blend);
+                a.move = Move::trick_out;
+            }
+        } else if (a.move == Move::grind || a.move == Move::slide) ride(a, policy_.ai_blend);
     }
     // Clips from the line: the pop's ground half then air half, held to the landing; a grab cycle in the air; pushing
     // strokes when the line speeds up (PathController::Update 8246FA30's push rule), else riding.
@@ -1088,11 +1326,37 @@ private:
         const auto& nodes = a.line->nodes;
         switch (a.move) {
         case Move::pop:
-            if (a.actor.finished()) { a.actor.play(*skater_bank_, a.trick + "_A", 0.f, false); a.move = Move::air; }
+            if (a.actor.finished()) {
+                a.actor.play(*skater_bank_, a.trick + "_A", 0.f, false); a.move = Move::air;
+                // INFERRED: fit the air half to the line's remaining air so the catch lands on the landing node.
+                // Played at 1x, a long air clip was cut mid-flip at touchdown and the ride blend read as a dark catch.
+                if (a.leader) {
+                    const auto& ns = a.line->nodes;
+                    std::size_t j = a.node;
+                    while (j + 1 < ns.size() && !(ns[j].flags & 4) && a.line->time[j] - a.seconds < 1.f) ++j;
+                    while (j + 1 < ns.size() && (ns[j].flags & 4)) ++j;
+                    const float left = a.line->time[j] - a.seconds;
+                    const float length = ClipBank::duration(*a.actor.clip);
+                    if (left > 0.05f && length > 0.f) a.actor.rate = std::clamp(length / left, 0.5f, 3.f);
+                }
+            }
+            return;
+        case Move::trick_into:
+            if (a.actor.finished() && !a.trick_cycle.empty()) { a.actor.play(*skater_bank_, a.trick_cycle, 0.f, true); a.move = Move::trick_cycle; }
+            return;
+        case Move::trick_cycle:
+            return;
+        case Move::trick_out:
+            if (a.actor.finished()) { a.trick_cycle.clear(); a.trick_out.clear(); if (air) a.move = Move::air; else ride(a, policy_.ai_blend); }
+            return;
+        case Move::grind:
+        case Move::slide:
+            return;
+        case Move::revert:
+            if (a.actor.finished()) ride(a, policy_.ai_blend);
             return;
         case Move::air:
-        case Move::grab:
-            if (!air && (a.airborne || (a.move == Move::air && a.actor.finished()))) ride(a, policy_.ai_blend); // landed
+            if (!air && (a.airborne || a.actor.finished())) ride(a, policy_.ai_blend); // landed
             return;
         default: break;
         }
@@ -1172,27 +1436,71 @@ private:
         ++ai_joins_;
         return true;
     }
+    AiSlot* leader_slot() { for (auto& a : ais_) if (a.leader) return &a; return nullptr; }
+    void place_leader(AiSlot& a, std::size_t link) {
+        leader_link_ = link;
+        a.line = leader_route_.at(link);
+        a.seconds = 0.f;
+        a.node = 0;
+        a.airborne = a.at_end = false;
+        a.pinned = false;
+        a.join_time = -1.f;
+        if (!a.active) a.fade = 0.f; // a new Actor (SkaterManager::SpawnAi 82598600)
+        ride(a, 0.f);
+        const auto sample = sample_path(*a.line, 0.f);
+        a.actor.world = pose_matrix(sample.board, sample.position);
+        a.active = true;
+    }
+    // The leader's next link (the route stands in for FindNewPath on the challenge lines), eased like a join.
+    bool next_leader_link(AiSlot& a) {
+        if (leader_link_ + 1 >= leader_route_.size()) return false;
+        const auto last = sample_path(*a.line, a.line->seconds());
+        a.join_q = a.airborne ? last.skater : last.board;
+        a.join_p = last.position;
+        a.join_time = 0.f;
+        a.seconds -= a.line->seconds();
+        a.line = leader_route_[++leader_link_];
+        a.node = 0;
+        a.at_end = false;
+        return true;
+    }
     void update_ai(float dt, const std::array<float, 3>& origin, const std::array<float, 3>& player, const Settings& settings) {
         const bool usable = skater_bank_ && lines_;
-        const auto allowed = [&](const AiSlot& a) { return usable && (a.reserved || settings.ai_skaters); };
+        const auto allowed = [&](const AiSlot& a) { return a.leader ? skater_bank_ != nullptr : usable && (a.reserved || settings.ai_skaters); };
         for (std::size_t k = 0; k < ais_.size(); ++k) {
             auto& a = ais_[k];
             if (!a.active) continue;
             const float dx = a.actor.world[12] - origin[0], dy = a.actor.world[13] - origin[1], dz = a.actor.world[14] - origin[2];
-            if (!allowed(a) || dx * dx + dy * dy + dz * dz > policy_.ai_unspawn * policy_.ai_unspawn) { // 3D (8245D520)
+            if (!allowed(a) || (!a.leader && dx * dx + dy * dy + dz * dz > policy_.ai_unspawn * policy_.ai_unspawn)) { // 3D (8245D520)
                 a.active = false;
                 a.gone = allowed(a) ? "unspawn 120 m" : "not allowed";
                 continue;
             }
-            a.seconds += dt;
             a.fade = std::min(1.f, a.fade + dt);
-            if (a.seconds >= a.line->seconds() && !join_line(a)) { // TU3 keeps searching every update at the last node
+            if (a.leader && a.pinned) continue; // objectives_shared pins path motion, but presentation opacity still advances
+            if (a.leader) {
+                float s = 0.f;
+                if (leader_follower_ && leader_band_.max > leader_band_.min) {
+                    const auto& n = a.line->nodes[std::min(a.node, a.line->nodes.size() - 1)];
+                    const float ox = (*leader_follower_)[0] - a.actor.world[12], oy = (*leader_follower_)[1] - a.actor.world[13], oz = (*leader_follower_)[2] - a.actor.world[14];
+                    const float d = std::sqrt(ox * ox + oy * oy + oz * oz);
+                    if (d > leader_band_.min) s = d >= leader_band_.max ? 1.f : (d - leader_band_.min) / (leader_band_.max - leader_band_.min);
+                    if (n.velocity[0] * ox + n.velocity[1] * oy + n.velocity[2] * oz < 0.f) s = -s; // behind the push direction
+                    if (leader_follower_wiping_ && s - leader_band_.wipeout >= 0.f) s = leader_band_.wipeout;
+                }
+                leader_rate_ = 1.f + leader_band_.scale * s;
+                a.seconds += dt * leader_rate_;
+            } else a.seconds += dt;
+            if (a.seconds >= a.line->seconds() && !(a.leader ? next_leader_link(a) : join_line(a))) { // TU3 keeps searching every update at the last node
                 if (!a.at_end) { a.at_end = true; ride(a, policy_.ai_blend); }
                 a.seconds = a.line->seconds(); // HOST: holds the last node (TU3's physical skater rolls on)
             }
             if (a.join_time >= 0.f) a.join_time += dt;
             const auto i = node_at(*a.line, a.seconds);
-            for (std::size_t n = a.node + 1; n <= i; ++n) if (a.line->nodes[n].event == 1) ai_trick(a, n);
+            for (std::size_t n = a.node + 1; n <= i; ++n) {
+                if (a.line->nodes[n].event == 1) ai_trick(a, n);
+                else if (a.line->nodes[n].event == 2 && a.leader) ai_end_trick(a, n);
+            }
             a.node = i;
             const bool air = (a.line->nodes[i].flags & 4) != 0;
             ai_locomotion(a, i, air);
@@ -1201,7 +1509,16 @@ private:
             // On the ground the body rides the board frame (slopes, banks); in the air the skater frame (level, along the
             // travel), so the clip's board flips without turning the body.
             const auto sample = sample_path(*a.line, a.seconds);
-            auto q = air ? sample.skater : sample.board;
+            // Node::GetMatrix (TU3 82453AD0 / 82453C58) uses the skater quaternion for bit-3 off-board samples.
+            // The effective board basis negates X and Z on switch/fakie bit 0 (82453A58).
+            // INFERRED (Claude 2026-11-03): airborne samples (bit 2) also use the skater quaternion. The recorded board
+            // quaternion carries the flip/shuvit spin, and the pop clips already animate the board, so rooting the body
+            // in the board frame folded Reda over mid-kickflip (work/ftl-claude-verify-20261103/leadercam/dense).
+            // The leader is always rooted in the recorded skater frame and its board follows the recorded board
+            // quaternion (leader_board): slides, grinds and flips turn the board under a body that faces the travel.
+            const bool skater_frame = a.leader || (sample.flags & 8) || (sample.flags & 4);
+            auto q = skater_frame ? sample.skater : sample.board;
+            if (!skater_frame && (sample.flags & 1)) q = {-q[2], q[3], q[0], -q[1]};
             auto p = sample.position;
             if (a.join_time >= 0.f) { // easing from the previous line's last pose
                 const float w = std::clamp(a.join_time / policy_.ai_join_blend, 0.f, 1.f);
@@ -1213,6 +1530,11 @@ private:
                 for (unsigned c = 0; c < 3; ++c) p[c] = a.join_p[c] + (p[c] - a.join_p[c]) * w;
             }
             a.actor.world = pose_matrix(q, p);
+            // Leader air board (INFERRED): the recorded board quaternion carries the real flip spin; the pop clip's
+            // board bone does not complete the catch (it reads as a dark catch), so the board follows the line in the air.
+            a.air_board_q.reset();
+            a.regular_stance = (sample.flags & 1) == 0;
+            if (a.leader && (sample.flags & 8) == 0) a.air_board_q = sample.board;
         }
         ai_clock_ += dt;
         if (ai_clock_ < policy_.ai_spawn_period) return; // spawning once a second
@@ -1220,7 +1542,7 @@ private:
         for (int pass = 0; pass < 2; ++pass) // called skaters first
         for (std::size_t k = 0; k < ais_.size(); ++k) {
             auto& a = ais_[k];
-            if (a.active || !allowed(a) || a.reserved != (pass == 0)) continue;
+            if (a.active || a.leader || !allowed(a) || a.reserved != (pass == 0)) continue;
             std::vector<const AiPath*> candidates; // lines starting on the 60..90 m ring, not in use
             for (const auto& path : lines_->paths) {
                 if (path.nodes.size() < 2) continue;
@@ -1342,7 +1664,7 @@ private:
                 const bool flip = !a.trick.starts_with("OLLIE") && !a.trick.starts_with("NOLLIE");
                 if ((f == "ai_air" && a.move == Move::air && a.airborne && at(a.actor, 0.35f)) || (f == "ai_push" && a.move == Move::push && at(a.actor, 0.4f)) ||
                     (f == "ai_flip" && flip && a.move == Move::air && a.airborne && at(a.actor, 0.3f)) ||
-                    (f == "ai_grab" && a.move == Move::grab && a.actor.time > 0.3f)) { focus_ai_ = k; return true; }
+                    (f == "ai_grab" && a.move == Move::trick_cycle && a.actor.time > 0.3f)) { focus_ai_ = k; return true; }
             }
         if (f == "car_stop")
             for (const auto& c : cars_) if (c.active && c.braking_for_skater && c.speed < 0.5f) return true;
@@ -1401,6 +1723,15 @@ private:
     std::size_t contacts_ = 0;
     const ClipBank* skater_bank_ = nullptr;
     const AiPaths* lines_ = nullptr;
+    std::vector<const AiPath*> leader_route_; // ==== missions ==== the leader's challenge line chain and its current link
+    std::size_t leader_link_ = 0;
+    std::unordered_map<int, std::string> leader_trick_names_;
+    std::size_t leader_exact_pops_ = 0;
+    std::optional<LeaderHelperRig> leader_helpers_;
+    RubberBand leader_band_{};
+    std::optional<std::array<float, 3>> leader_follower_;
+    bool leader_follower_wiping_ = false;
+    float leader_rate_ = 1.f;
     std::vector<std::string> flips_, nollie_flips_;
     std::string ollie_, nollie_;
     std::array<float, 3> centre_{};         // the pedestrian census centre (shifted ahead with speed)

@@ -378,6 +378,12 @@ struct ParkEditModel {
     std::string held;                  // asset being placed ("" = none)
     int placed = 0, deleted = 0;       // what the host did this session (the park reloads when either is non-zero)
     bool place_request = false, delete_request = false;
+    // Object dropper outside a park (the open world): the movie's world-spawner mode (SkatePark.IsWorldSpawner true,
+    // AreWeInSkatePark false), props only. Placed objects are live session props (host), not a park layout.
+    bool world_spawner = false;
+    // Move an existing prop: the host sets pick_available while the cursor is on one; A then asks it to pick that prop up
+    // (pick_request) and the screen goes straight to manipulate, where A places it again.
+    bool pick_available = false, pick_request = false;
     const Item* current_item() const;
 };
 class ObjectDropperScreen final : public RetailScreen {

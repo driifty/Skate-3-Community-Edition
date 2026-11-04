@@ -196,6 +196,9 @@ class Catalog:
             result['u32_words'] = list(struct.unpack('>' + 'I' * (len(b) // 4), b))
         if len(b) % 8 == 0:
             result['u64_words'] = [hx(struct.unpack_from('>Q', b, i)[0]) for i in range(0, len(b), 8)]
+        if t == 'Sk8::Challenge::tVisualEditorData' and len(b) == 80 and result['u32_words'][0] == 0:
+            # TU3 AddVisualIndicator 82D4F7C4 passes +0x18 as the location record.
+            result['locator'] = self.string(heap, result['u32_words'][6])
         return result
 
     def finalize(self):
@@ -326,6 +329,8 @@ class Catalog:
         arenas = importlib.import_module('arenas')
         volumes = importlib.import_module('tools.asset_pipeline.map_volumes')
         self.triggers, self.locators = [], []
+        mission_locators = []
+        mission_splines = []
         counts = collections.Counter()
         self.arena_inventory = []
         archives = [self.root / 'content/missions.big'] + sorted((self.root / 'content').glob('world*.big'))
@@ -341,6 +346,17 @@ class Catalog:
                     for volume in mission_volumes(data, volumes, self.shape_warnings):
                         volume.update(archive=archive.relative_to(self.root).as_posix(), group=group, stream=stream, arena=hx(asset_id))
                         self.triggers.append(volume)
+                    if archive.name == 'missions.big' and '00EB0009' in kinds:  # every challenge's StartLocation / spawn slots (not only FTL)
+                        try:
+                            for locator in location_records(data):
+                                locator.update(archive=archive.relative_to(self.root).as_posix(), group=group,
+                                               stream=stream, arena=hx(asset_id))
+                                mission_locators.append(locator)
+                            for spline in spline_records(data):
+                                spline.update(group=group,stream=stream,arena=hx(asset_id))
+                                mission_splines.append(spline)
+                        except ValueError as exc:
+                            self.errors.append({'stage': 'mission_locators', 'source': group, 'error': str(exc)})
             except Exception as exc:
                 self.errors.append({'stage': 'spatial', 'source': str(archive), 'error': str(exc)})
         for file in sorted((self.root / 'content/global_locators').rglob('*.rx2')):
@@ -353,6 +369,8 @@ class Catalog:
                 self.errors.append({'stage': 'locators', 'source': str(file), 'error': str(exc)})
         dump(self.output / 'triggers.json', self.triggers)
         dump(self.output / 'locators.json', self.locators)
+        dump(self.output / 'mission-locators.json', mission_locators)
+        dump(self.output / 'mission-splines.json', mission_splines)
         dump(self.output / 'simulation-arenas.json', self.arena_inventory)
         print(f'Simulation arenas={len(self.arena_inventory)}; trigger volumes={len(self.triggers)}; location records={len(self.locators)}', flush=True)
 
@@ -524,6 +542,25 @@ def read_localization(category, histogram):
     return result
 
 
+def spline_records(data):
+    """EB0021 spline records in an RW4 arena: [{'guid','flags','segments':[[a],[b],[c],[d]]...}] (same layout as the
+    visual_indicators_sk82 arrow; the viewer's indicator_spline.hpp). Challenge arenas hold the grind highlights that
+    objective VisualIndicators kind 1 reference (e.g. film_univ_05 2C701707002600AB)."""
+    word=lambda o:struct.unpack_from('>I',data,o)[0]
+    out=[];directory=word(0x30);records=word(0x20)
+    for i in range(records):
+        r=directory+i*24
+        if word(r+20)!=0x00EB0021:continue
+        base=word(r);size=word(r+8);headers=word(base+8);count=word(base)
+        for j in range(count):
+            h=base+headers+j*64
+            guid=(word(h+8)<<32)|word(h+12);flags=word(h+48);segments=min(word(h+52),64);payload=word(h+56)
+            if payload+segments*64>size:raise ValueError('spline coefficient table out of range')
+            segs=[[list(struct.unpack_from('>4f',data,base+payload+k*64+c*16)) for c in range(4)] for k in range(segments)]
+            out.append({'guid':f'{guid:016X}','flags':flags,'segments':segs})
+    return out
+
+
 def location_records(data):
     if data[:7] != b'\x89RW4xb2':
         raise ValueError('Locator file is not an Xbox RW4 arena')
@@ -545,7 +582,18 @@ def location_records(data):
             p = base + pointer
             terminator = data.index(0, p, base + size)
             mat = list(struct.unpack_from('>16f', data, at))
-            yield {'locator': data[p:terminator].decode('utf-8'), 'matrix': [mat[k:k + 4] for k in range(0, 16, 4)], 'position': mat[12:15], 'source_offset': at}
+            slot_count, slot_pointer = struct.unpack_from('>2I', data, at + 0x60)
+            if slot_count > 64:
+                raise ValueError('Locator spawn slot count exceeds the retail limit')
+            spawn_matrices = []
+            if slot_count:
+                if slot_pointer + slot_count * 112 > size:
+                    raise ValueError('Locator spawn slots outside arena')
+                for slot in range(slot_count):
+                    values = list(struct.unpack_from('>16f', data, base + slot_pointer + slot * 112))
+                    spawn_matrices.append([values[k:k + 4] for k in range(0, 16, 4)])
+            yield {'locator': data[p:terminator].decode('utf-8'), 'matrix': [mat[k:k + 4] for k in range(0, 16, 4)],
+                   'spawn_matrices': spawn_matrices, 'position': mat[12:15], 'source_offset': at}
 
 
 def text_hash(text):
@@ -663,6 +711,13 @@ def derive(c):
         world_fields = resolved(world_row['id'])[1] if world_row else {}
         world_stream = world_fields.get('WorldStream', ({'value': ''}, ''))[0]['value']
         loc_matches = locators.get(locator_name, [])
+        if not world_stream:
+            # Some retail World collections retain this field only as a hash.
+            # A unique district on the mission's retail locator match provides
+            # the same provenance without guessing from the collection name.
+            matched_districts = {x['district'] for x in loc_matches if x.get('district')}
+            if len(matched_districts) == 1:
+                world_stream = next(iter(matched_districts))
         if world_stream:
             scoped = [x for x in loc_matches if x['district'].casefold() == world_stream.casefold()]
             if scoped:

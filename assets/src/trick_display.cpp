@@ -33,9 +33,14 @@ void TrickDisplayScreen::publish(TrickDisplayInput next,TrickDisplayEvents event
     if(!previous.available||previous.stance!=input_.stance)call("UpdateStance");
     if(events.new_trick)call("RefreshTrickName");else if(events.modified_trick)call("CurrentTrickModified");
     if(events.close_tricks)call("CloseTrickDisplay");
+    if(events.context_changed)call("ContextTrickDone"); // big-trick / entity popups (TrickDisplay_GetAllTrickData)
     // Original SetState event 11. Do not re-seek the timer at every render tick:
     // its gotoAndPlay must advance between changes of the integer timer sample.
     if(!previous.available||std::trunc(previous.line_time)!=std::trunc(input_.line_time)||previous.line_score!=input_.line_score)call("UpdateLineDisplay");
+}
+std::string TrickDisplayScreen::localize(std::string_view key)const{
+    if(movie_&&movie_->localization)if(auto s=movie_->localization->find(key)){std::string out;for(char16_t c:*s)out.push_back(c<128?static_cast<char>(c):'?');return out;}
+    return std::string(key);
 }
 void TrickDisplayScreen::update(double seconds){
     const auto step=std::max(1u,player_->milliseconds_per_frame())/1000.;clock_+=std::max(0.,seconds);

@@ -1,0 +1,242 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Original hud2/hudcentral APT script API (see hud_central.hpp). No host-drawn art: the movie draws everything.
+#include "skate3/assets/hud_central.hpp"
+#include "skate3/assets/apt_script.hpp"
+#include <iostream>
+#include <iomanip>
+#include <sstream>
+#include <stdexcept>
+namespace skate3::assets {
+HudCentralScreen::HudCentralScreen(std::shared_ptr<const AptMovieContext> movie) : movie_(std::move(movie)) {
+    if (!movie_) throw std::runtime_error("Original hudcentral movie missing");
+    player_ = std::make_unique<AptPlayer>(movie_, this);
+    player_->flush_actions();
+    if (screen_.is_undefined()) screen_ = player_->variable(player_->root(), "screen");
+    if (screen_.is_undefined()) throw std::runtime_error("Original hudcentral controller missing");
+}
+HudCentralScreen::~HudCentralScreen() = default;
+void HudCentralScreen::state(int n) {
+    const AptValue args[] = {AptValue::of(n)};
+    player_->call_method(screen_, "SetState", args);
+    player_->flush_actions();
+}
+void HudCentralScreen::show(HudCentralMessage message, bool celebratory) {
+    message_ = std::move(message);
+    state(1); // Show(true)
+    state(celebratory ? 17 : 4);
+    showing_ = true;
+}
+void HudCentralScreen::hide() {
+    if (!showing_) return;
+    state(5);
+    showing_ = false;
+}
+void HudCentralScreen::update(double seconds) {
+    const auto step = std::max(1u, player_->milliseconds_per_frame()) / 1000.;
+    clock_ += std::max(0., seconds);
+    for (int n = 0; clock_ >= step && n < 16; ++n) { clock_ -= step; player_->advance(); }
+}
+void HudCentralScreen::render(std::vector<render::UiVertex>& v, std::vector<render::UiBatch>& b) const { player_->render(v, b); }
+AptValue HudCentralScreen::global(std::string_view name) {
+    for (const char* object : {"ScreenManager", "HUDComponents", "Audio", "Mission", "FELanguage"}) if (name == object) return AptValue::path("_global." + std::string(name));
+    if (name == "Screen_EdgeOffset") return AptValue::of(apt_hud_edge_offset());
+    if (name.starts_with("FE_SOUND_")) return AptValue::of(std::string(name)); // the cue name, as challenge_map.cpp (INFERRED)
+    return {};
+}
+// ScreenManager colour constants, RECOVERED from screenmanager.apt's init (PushInt before each SetMember).
+AptValue HudCentralScreen::get(const AptValue& object, std::string_view member) {
+    if (object.text == "_global.ScreenManager") {
+        if (member == "mColour_OffWhite") return AptValue::of(0xFFFEEC);
+        if (member == "mColour_Red") return AptValue::of(0x97230B);
+        if (member == "mColour_White") return AptValue::of(0xFFFFFF);
+    }
+    return AptHost::get(object, member);
+}
+AptValue HudCentralScreen::invoke(const AptValue& object, std::string_view method, std::span<const AptValue> args) {
+    if (object.text == "_global.ScreenManager" && method == "OnLoaded") { if (args.size() > 1) screen_ = args[1]; return {}; }
+    if (object.text == "_global.FELanguage" && method == "GetLanguage") return AptValue::of("english");
+    if (object.text == "_global.HUDComponents") {
+        if (method == "Central_GetMessageData" || method == "Central_GetModifiedMessageData")
+            return AptValue::of(AptScript::make_array({AptValue::of(message_.text), AptValue::of(message_.colour)}));
+        if (method == "Central_GetAudioHook") { // the movie's own constant, so the comparison in ShowMessage matches
+            const auto cls = player_->global_member("hudcentral");
+            if (cls.object) if (const auto i = cls.object->props.find(message_.audio_hook); i != cls.object->props.end()) return i->second;
+            return {};
+        }
+    }
+    if (object.text == "_global.Audio" && method == "PlaySound") { if (!args.empty()) sounds.push_back(args[0].to_string()); return {}; }
+    missing_.insert(object.text + "." + std::string(method));
+    return {};
+}
+
+HudObjectiveScreen::HudObjectiveScreen(std::shared_ptr<const AptMovieContext> movie) : movie_(std::move(movie)) {
+    if (!movie_) throw std::runtime_error("Original hudobjective2 movie missing");
+    player_ = std::make_unique<AptPlayer>(movie_, this);
+    player_->flush_actions();
+    if (screen_.is_undefined()) screen_ = player_->variable(player_->root(), "screen");
+    if (screen_.is_undefined()) throw std::runtime_error("Original hudobjective2 controller missing");
+}
+HudObjectiveScreen::~HudObjectiveScreen() = default;
+void HudObjectiveScreen::state(int n) {
+    const AptValue args[] = {AptValue::of(n)};
+    player_->call_method(screen_, "SetState", args);
+    player_->flush_actions();
+}
+void HudObjectiveScreen::set_model(HudObjectiveModel model) {
+    const bool changed = model.visible != model_.visible || model.activity_title != model_.activity_title ||
+        model.activity_type != model_.activity_type || model.objectives != model_.objectives ||
+        model.completed != model_.completed || model.checkbox_rows != model_.checkbox_rows;
+    model_ = std::move(model);
+    if (!changed) return;
+    if (!model_.visible) {
+        if (initialized_) state(2); // movie-owned outro
+        initialized_ = false;
+    } else {
+        if (!initialized_) state(1); // retail introCycle: the screen manager sends this on entry.
+        state(100); // original movie: Show + SetupObjectives
+        if (!model_.objectives.empty()) state(4); // original movie: populate objective row zero
+        initialized_ = true;
+    }
+}
+void HudObjectiveScreen::update(double seconds) {
+    const auto step = std::max(1u, player_->milliseconds_per_frame()) / 1000.;
+    clock_ += std::max(0., seconds);
+    for (int n = 0; clock_ >= step && n < 16; ++n) { clock_ -= step; player_->advance(); }
+}
+void HudObjectiveScreen::render(std::vector<render::UiVertex>& v, std::vector<render::UiBatch>& b) const {
+    if (initialized_) player_->render(v,b);
+}
+AptValue HudObjectiveScreen::global(std::string_view name) {
+    for (const char* object : {"ScreenManager", "HUDComponents", "FELanguage", "Mission", "Audio"})
+        if (name == object) return AptValue::path("_global." + std::string(name));
+    if (name == "Screen_EdgeOffset") return AptValue::of(apt_hud_edge_offset());
+    if (name.starts_with("FE_SOUND_")) return AptValue::of(std::string(name));
+    return {};
+}
+AptValue HudObjectiveScreen::get(const AptValue& object, std::string_view member) {
+    if (object.text == "_global.ScreenManager") {
+        if (member == "mColour_OffWhite") return AptValue::of(0xFFFEEC);
+        if (member == "mColour_Red") return AptValue::of(0x97230B);
+        if (member == "mColour_White") return AptValue::of(0xFFFFFF);
+    }
+    return AptHost::get(object, member);
+}
+AptValue HudObjectiveScreen::invoke(const AptValue& object, std::string_view method, std::span<const AptValue> args) {
+    const auto arg = [&](std::size_t i) -> AptValue { return i < args.size() ? args[i] : AptValue{}; };
+    if (object.text == "_global.ScreenManager" && method == "OnLoaded") { if (args.size() > 1) screen_ = args[1]; return {}; }
+    if (object.text == "_global.FELanguage") {
+        if (method == "GetLanguage") return AptValue::of("english");
+        if (method == "GetLocalizedFormatStringCustom" && !args.empty())
+            return AptValue::of(args.size()>1 && args[0].to_string()==" " ? args[1].to_string() : args[0].to_string());
+    }
+    if (object.text == "_global.Mission" && method == "IsInSkateParkTutorial") return AptValue::of(false);
+    if (object.text == "_global.Audio" && method == "PlaySound") return {};
+    if (object.text == "_global.HUDComponents") {
+        if (method == "Objective_GetMaxNumObjectives") return AptValue::of(4);
+        if (method == "Objective_GetNumObjectives") return AptValue::of(static_cast<double>(model_.objectives.size()));
+        if (method == "Objective_GetActivityTitle") return AptValue::of(model_.activity_title);
+        if (method == "Objective_GetActivityNameVisibility") return AptValue::of(!model_.activity_title.empty());
+        if (method == "Objective_GetActivityType") return AptValue::of(model_.activity_type);
+        if (method == "Objective_GetActivityTypeVisibility") return AptValue::of(false);
+        const auto index = static_cast<int>(arg(0).to_number());
+        if (method == "Objective_GetObjectiveState") {
+            const auto hud = player_->global_member("hudobjective2");
+            if (hud.object) {
+                const auto key = index >= 0 && static_cast<std::size_t>(index) < model_.completed.size() && model_.completed[static_cast<std::size_t>(index)]
+                    ? "kObjective_SUCCESS" : "kObjective_ACTIVE";
+                if (const auto it = hud.object->props.find(key); it != hud.object->props.end()) return it->second;
+            }
+            return AptValue::of(3); // RECOVERED hudobjective2 action constants: kObjective_ACTIVE = 3.
+        }
+        if (method == "Objective_GetObjectiveTitle")
+            return AptValue::of(index >= 0 && static_cast<std::size_t>(index) < model_.objectives.size()
+                ? model_.objectives[static_cast<std::size_t>(index)] : std::string{});
+        if (method == "Objective_GetObjectiveValue") return AptValue::of("");
+        // The retail movie selects its checkbox timeline for a truthy type.
+        if (method == "Objective_GetObjectiveType")
+            return AptValue::of(index >= 0 && static_cast<std::size_t>(index) < model_.checkbox_rows.size() &&
+                                model_.checkbox_rows[static_cast<std::size_t>(index)]);
+    }
+    missing_.insert(object.text + "." + std::string(method));
+    return {};
+}
+
+HudDistanceScreen::HudDistanceScreen(std::shared_ptr<const AptMovieContext> movie) : movie_(std::move(movie)) {
+    if (!movie_) throw std::runtime_error("Original huddistance movie missing");
+    player_ = std::make_unique<AptPlayer>(movie_, this);
+    player_->flush_actions();
+    if (screen_.is_undefined()) screen_ = player_->variable(player_->root(), "screen");
+    if (screen_.is_undefined()) throw std::runtime_error("Original huddistance controller missing");
+}
+HudDistanceScreen::~HudDistanceScreen() = default;
+void HudDistanceScreen::state(int n) {
+    const AptValue args[] = {AptValue::of(n)};
+    player_->call_method(screen_, "SetState", args);
+    player_->flush_actions();
+}
+void HudDistanceScreen::set_model(HudDistanceModel model) {
+    const bool was_visible = model_.visible;
+    model_ = std::move(model);
+    const bool visible = model_.visible && model_.meters.has_value();
+    if (!visible) {
+        if (initialized_) state(2);
+        initialized_ = false;
+        return;
+    }
+    const float feet = *model_.meters * 3.0f; // INFERRED from retail 100 m -> 300.0 ft objective display.
+    std::ostringstream formatted;
+    formatted << std::fixed << std::setprecision(1) << feet << " ft";
+    const auto next_text = formatted.str();
+    // TU3 8266481C–82664840 compares the single-precision ratio against
+    // 0x3F19999A at 821EE79C. The host requires a valid positive authored limit.
+    constexpr float red_distance_ratio = 0.6f;
+    const bool next_red = model_.max_meters && *model_.max_meters > 0.f &&
+                          *model_.meters / *model_.max_meters > red_distance_ratio;
+    if (!initialized_) {
+        text_ = next_text;
+        red_ = next_red;
+        state(1); // original movie's hudintro.
+        state(3); // DistanceMeter_GetData refreshes text and colour immediately on show.
+        initialized_ = true;
+        return;
+    }
+    // PROVISIONAL refresh rate: retail pushes the distance from a native update timer
+    // (FollowTheLeader.StartDistanceUpdates / FollowTheLeaderDistanceUpdateTimer) whose interval is not recovered.
+    // Refreshing on every 0.1 ft change ran far faster than retail (user playtest 2026-11-03).
+    constexpr double refresh_seconds = 0.5;
+    if (was_visible && since_refresh_ >= refresh_seconds && (text_ != next_text || red_ != next_red)) {
+        since_refresh_ = 0.;
+        text_ = next_text;
+        red_ = next_red;
+        state(3); // original movie's UpdateTimerHUD.
+    }
+}
+void HudDistanceScreen::update(double seconds) {
+    const auto step = std::max(1u, player_->milliseconds_per_frame()) / 1000.;
+    clock_ += std::max(0., seconds);
+    since_refresh_ += std::max(0., seconds);
+    for (int n = 0; clock_ >= step && n < 16; ++n) { clock_ -= step; player_->advance(); }
+}
+void HudDistanceScreen::render(std::vector<render::UiVertex>& v, std::vector<render::UiBatch>& b) const {
+    if (initialized_) player_->render(v, b);
+}
+AptValue HudDistanceScreen::global(std::string_view name) {
+    for (const char* object : {"ScreenManager", "HUDComponents"})
+        if (name == object) return AptValue::path("_global." + std::string(name));
+    if (name == "Screen_EdgeOffset") return AptValue::of(apt_hud_edge_offset());
+    return {};
+}
+AptValue HudDistanceScreen::get(const AptValue& object, std::string_view member) {
+    if (object.text == "_global.ScreenManager") {
+        if (member == "mColour_Red") return AptValue::of(0x97230B);
+        if (member == "mColour_White") return AptValue::of(0xFFFFFF);
+    }
+    return AptHost::get(object, member);
+}
+AptValue HudDistanceScreen::invoke(const AptValue& object, std::string_view method, std::span<const AptValue>) {
+    if (object.text == "_global.ScreenManager" && method == "OnLoaded") return {};
+    if (object.text == "_global.HUDComponents" && method == "DistanceMeter_GetData")
+        return AptValue::of(AptScript::make_array({AptValue::of(text_), AptValue::of(red_ ? 0 : 1)}));
+    return {};
+}
+}

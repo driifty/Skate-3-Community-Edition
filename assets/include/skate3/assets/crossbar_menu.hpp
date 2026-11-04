@@ -107,7 +107,7 @@ public:
     std::u16string sub_option_name(int index) const;
     void open_sub_options() { level_ = 2; sub_option_ = 0; }  // 0x8261DA58
     void close_sub_options() { level_ = 1; }
-    void move_sub_option(int delta);                           // StartHub ReceiveInput level 2: up/down wrap
+    bool move_sub_option(int delta);                            // StartHub ReceiveInput level 2: up/down wrap
 
     CrossbarProgression progression;
     CrossbarFacts facts;

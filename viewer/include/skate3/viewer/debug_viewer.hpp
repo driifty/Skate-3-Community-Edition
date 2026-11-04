@@ -1,6 +1,7 @@
 #pragma once
 #include "skate3/collision.hpp"
 #include "skate3/assets/skater_model.hpp"
+#include "skate3/assets/object_dropper.hpp"
 #include "skate3/render/debug_draw.hpp"
 #include "skate3/render/snapshot.hpp"
 #include "skate3/render/vk_renderer.hpp"
@@ -33,8 +34,20 @@ struct DebugViewerOptions {
     // .skate (visual map + embedded original collision) or .s3collision (collision only).
     std::filesystem::path map = "private/University.s3collision";
     // HOST (skate.Park editor): render-only object maps merged into a .skate map at load (geometry and collision).
-    struct MapObject { std::filesystem::path path; std::array<float, 3> position{}; float yaw{}; };
+    // Object dropper (research/OBJECT_DROPPER.md): `retail` is an object read directly from the user's parkassets.big, drawn
+    // from its RX2 render mesh and solid through its own retail ClusteredMesh collision; `path` is then unused. With
+    // `spawn_relative`, `position` is {right, up, forward} metres from the spawn (`anchor` when set, else the map spawn facing
+    // +Z) and `yaw` is added to the anchor yaw; the object is dropped onto the collision below that point (HOST placement).
+    struct MapObject {
+        std::filesystem::path path; std::array<float, 3> position{}; float yaw{};
+        std::shared_ptr<const assets::DropperObject> retail;
+        bool spawn_relative{};
+        std::optional<std::array<float, 3>> anchor; float anchor_yaw{};
+    };
     std::vector<MapObject> map_objects;
+    // Object dropper palette: every object the live dropper may place. Their materials / textures join the visual map at load
+    // (after the native world step) so live props can use them; dropper_material_base(name) gives each one's first material id.
+    std::vector<std::shared_ptr<const assets::DropperObject>> dropper_palette;
     std::optional<std::filesystem::path> skater_model;
     // Board-only S3SKTR03 rig (v2 legacy direct bindings also readable).
     // Cannot be combined with the legacy static CAS model.
@@ -62,6 +75,7 @@ struct DebugViewerOptions {
     bool dynamic_shadows = true;
     std::optional<std::filesystem::path> game_big_dir;
     bool bloom=true,colour_grade=true,reference_world_exposure=true,shipped_cube_candidate=false;
+    bool auto_world_exposure=false; // --auto-exposure: EXPERIMENTAL HOST metering driven by the retail auto_exposure tuning (default: the authored maximum)
     bool native_world=true; // original supported world PS programs
     bool reference_foliage=true; // Skate 2 coverage state, S3 raster state pending
     std::string shadow_location = "university"; // render_locations collection for the sun
@@ -197,6 +211,10 @@ public:
 
     // Original collision (read-only) for host-side debug queries.
     const CollisionWorld& collision() const;
+    // ==== object dropper ==== live props (research/OBJECT_DROPPER.md): replace all dynamic geometry / collision at once.
+    void set_dynamic_props(std::span<const assets::SkateVertex> vertices, std::span<const std::uint32_t> indices);
+    void set_dynamic_collision(std::vector<Triangle> triangles);
+    std::optional<std::uint32_t> dropper_material_base(const std::string& object_name) const;
     // Grind splines of a .skate map (its rails and WMET extensions, the inputs
     // of a static grind provider); empty for .s3collision maps.
     const std::vector<assets::SkateRail>& map_rails() const;
@@ -214,6 +232,7 @@ public:
     // Frontend integration: decoded original RX2 textures and authored APT batches.
     void upload_ui_textures(std::span<const assets::SkateTexture>);
     void set_ui_frame(std::vector<render::UiVertex>, std::vector<render::UiBatch>);
+    void set_world_ribbons(std::vector<render::RibbonVertex>, std::vector<render::RibbonBatch>); // visual-indicator ribbons (world space)
     void set_screen_blur(const render::ScreenBlur&); // FE background blur under the UI
 
     // Last left-click collision hit (inspection raycast, one-sidedness ignored).

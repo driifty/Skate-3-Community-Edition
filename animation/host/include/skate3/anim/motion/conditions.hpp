@@ -80,6 +80,11 @@ struct IsBipedGroundThin {};
 struct IsHoldingSkateboard {};
 struct IsStandingOnMovingObject {};
 struct DebugAnimationsMode {}; // retail debug gate: resolved false
+// AngleAdjustByAnimationEndLessThan.Activation (Skate 2 82C9DB98, INFERRED for TU3): the wrapped angle the MovingObject
+// behaviour still has to blend (coefficients blend_target_angle - last_full_angle) per remaining frame of the base
+// animation, below MaxDeltaAngle degrees. PROVISIONAL: MovingObject.Update is not ported, so the coefficients keep their
+// constructed values (both 0) and the remaining-frame count is not read (1).
+struct AngleAdjustByAnimationEndLessThan { float max_delta_degrees{}; };
 } // namespace cond
 
 using MotionCondition =
@@ -91,7 +96,7 @@ using MotionCondition =
                  cond::MongoPushFootTooFar, cond::LastState, stock::GameplayCondition, riding::MotionRidingCondition,
                  cond::TimeToLand, cond::ObTimeToLand, cond::ObTrajTime, offboard::LocoState, offboard::GroundSlopeType,
                  cond::IsBipedGroundThin, cond::IsHoldingSkateboard, cond::IsStandingOnMovingObject,
-                 cond::DebugAnimationsMode, stock::Condition>;
+                 cond::DebugAnimationsMode, stock::Condition, cond::AngleAdjustByAnimationEndLessThan>;
 
 // MotionCondition::parse. Empty = unregistered (the factory makes it Unsupported).
 std::optional<MotionCondition> parse_condition(const graph::Attributes& a);

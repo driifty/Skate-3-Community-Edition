@@ -37,6 +37,11 @@ public:
         evaluator_->world = world_;
     }
     const gr::StaticProvider& provider() const { return provider_; }
+    // ==== object dropper ==== live props add / remove grind rails: the provider is rebuilt in place (the evaluator keeps
+    // pointing at provider_). HOST: call only while no grind is active.
+    void rebuild_provider(const std::vector<assets::SkateRail>& rails, const std::vector<assets::SkateExtension>& extensions) {
+        provider_ = gr::StaticProvider::from_map(rails, extensions);
+    }
     // The selector's GrindEvaluator: the static provider and world; update_context
     // before each selector update (GrindContext::from_processed).
     tr::GrindEvaluator evaluator() const {

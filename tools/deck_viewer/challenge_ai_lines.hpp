@@ -1,0 +1,164 @@
+#pragma once
+// ==== missions ==== a challenge's recorded AI lines, read straight from the user's retail data (no prepared file).
+//
+// RECOVERED (TU3; research/FTL_LEADER.md): challenge AI lines are `content\aipaths\AIPATH_Challenge_<challenge>.rx2`
+// (824597B8 loads them as AIPathID class 1 "challenge" paths into Sk8::AIPath::PathManager). The retail files sit in
+// data/big/miscload.big as data/content/aipaths/AIPATH_Challenge_ch_<mission id>.rx2. Each is an RW4 arena (big endian:
+// record count at 0x20, directory offset at 0x30, 24-byte entries (offset, ?, size, ?, ?, type id)) holding one
+// pegasus::tAIPathData record (type 0x00EB0014), the same layout as the district Sim streams (the full format is in the
+// tools/livingworld/aipath_data.py docstring: 96-byte paths, 44-byte nodes, 40-byte ext nodes, relative pointers).
+//
+// INFERRED (data shape, ftl_univ_02 / ftl_univ_01 / ftl_indu_*): a challenge's paths carry no branch tables; each path
+// starts within centimetres of another's last node, so they form one chain. The route is that chain from its head (the
+// path no other path feeds); PathController::FindNewPath 8246C7F8 at a line's end picks the line with a node near the
+// skater, which on this data is the next link. The trick class of the nodes (TU3 scorable table) is not read here, so a
+// leader's tricks are not animated (PROVISIONAL; the ambient lines get it from tools/livingworld/pack_aipaths.py).
+#include "living_world.hpp"
+#include "skate3/assets/big_archive.hpp"
+
+#include <cstring>
+#include <fstream>
+#include <iterator>
+#include <optional>
+#include <unordered_map>
+
+namespace skate3::viewer::living_world {
+
+struct ChallengeLines {
+    std::string entry;                 // the archive entry
+    AiPaths lines;                     // every path of the record, in record order
+    std::vector<std::uint16_t> serials; // AIPathID serial (bytes 14..15) of each path
+    std::vector<std::size_t> route;    // the chain, head first (indices into lines.paths)
+};
+
+namespace challenge_lines_detail {
+inline std::uint32_t be32(const std::vector<std::uint8_t>& b, std::size_t at) {
+    if (at + 4 > b.size()) throw std::runtime_error("challenge AI lines: read outside the arena");
+    return (std::uint32_t{b[at]} << 24) | (std::uint32_t{b[at + 1]} << 16) | (std::uint32_t{b[at + 2]} << 8) | b[at + 3];
+}
+inline float bef(const std::vector<std::uint8_t>& b, std::size_t at) { return std::bit_cast<float>(be32(b, at)); }
+// CompressedQuaternion (TU3 82459BF0): q_i = byte_i / 127.5 - 1, normalised; (x, y, z, w).
+inline std::array<float, 4> quat(const std::vector<std::uint8_t>& b, std::size_t at) {
+    std::array<float, 4> q{};
+    float n = 0.f;
+    for (unsigned k = 0; k < 4; ++k) { q[k] = static_cast<float>(b.at(at + k)) * (1.f / 127.5f) - 1.f; n += q[k] * q[k]; }
+    n = n > 0.f ? 1.f / std::sqrt(n) : 1.f;
+    for (auto& v : q) v *= n;
+    return q;
+}
+} // namespace challenge_lines_detail
+
+// nullopt when the archive has no AI lines for this challenge (most challenge types have none).
+inline std::optional<ChallengeLines> load_challenge_lines(const std::filesystem::path& big_dir, std::string_view challenge) {
+    using namespace challenge_lines_detail;
+    const assets::BigArchive archive(big_dir / "miscload.big");
+    ChallengeLines out;
+    out.entry = "data/content/aipaths/AIPATH_Challenge_ch_" + std::string(challenge) + ".rx2";
+    const auto* entry = archive.find(out.entry);
+    if (!entry) return std::nullopt;
+    const auto arena = archive.read(*entry);
+    const std::uint32_t count = be32(arena, 0x20), directory = be32(arena, 0x30);
+    std::size_t record = 0, record_size = 0;
+    for (std::uint32_t i = 0; i < count; ++i)
+        if (be32(arena, directory + 24 * i + 20) == 0x00EB0014u) { record = be32(arena, directory + 24 * i); record_size = be32(arena, directory + 24 * i + 8); break; }
+    if (!record_size || record + record_size > arena.size()) throw std::runtime_error("challenge AI lines: no tAIPathData record in " + out.entry);
+    const std::uint32_t path_count = be32(arena, record), paths = static_cast<std::uint32_t>(record) + be32(arena, record + 4);
+    out.lines.paths.resize(path_count);
+    for (std::uint32_t pi = 0; pi < path_count; ++pi) {
+        const std::size_t pb = paths + 96u * pi;
+        auto& p = out.lines.paths[pi];
+        for (unsigned k = 0; k < 3; ++k) { p.aabb_min[k] = bef(arena, pb + 4 * k); p.aabb_max[k] = bef(arena, pb + 16 + 4 * k); }
+        out.serials.push_back(static_cast<std::uint16_t>((arena.at(pb + 32 + 14) << 8) | arena.at(pb + 32 + 15)));
+        const std::size_t nodes = pb + be32(arena, pb + 0x30);
+        const std::uint32_t node_count = be32(arena, pb + 0x34);
+        float t = 0.f;
+        for (std::uint32_t ni = 0; ni < node_count; ++ni) {
+            const std::size_t nb = nodes + 44u * ni;
+            AiPathNode n;
+            for (unsigned k = 0; k < 3; ++k) { n.position[k] = bef(arena, nb + 4 * k); n.velocity[k] = bef(arena, nb + 12 + 4 * k); }
+            n.board = quat(arena, nb + 24);
+            n.skater = quat(arena, nb + 28);
+            const std::uint32_t ext = be32(arena, nb + 32);
+            n.frames = arena.at(nb + 36);
+            n.width = arena.at(nb + 37);
+            n.event = arena.at(nb + 39);
+            n.flags = arena.at(nb + 40);
+            if (ext) n.trick = static_cast<std::int16_t>((arena.at(nb + ext + 36) << 8) | arena.at(nb + ext + 37));
+            t += static_cast<float>(n.frames) / 60.f;
+            p.nodes.push_back(n);
+            p.time.push_back(t);
+        }
+    }
+    // The chain: a link's first node lies on another path's last node (2 m: the data's joins are under 0.7 m).
+    const auto joined = [&](std::size_t from, std::size_t to) {
+        const auto& a = out.lines.paths[from].nodes.back().position;
+        const auto& b = out.lines.paths[to].nodes.front().position;
+        const float dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
+        return dx * dx + dy * dy + dz * dz < 4.f;
+    };
+    std::optional<std::size_t> head;
+    for (std::size_t i = 0; i < path_count && !head; ++i) {
+        if (out.lines.paths[i].nodes.size() < 2) continue;
+        bool fed = false;
+        for (std::size_t j = 0; j < path_count; ++j) fed = fed || (j != i && !out.lines.paths[j].nodes.empty() && joined(j, i));
+        if (!fed) head = i;
+    }
+    if (!head) return out; // a loop or no usable path: no route
+    std::vector<bool> used(path_count, false);
+    for (std::optional<std::size_t> at = head; at;) {
+        out.route.push_back(*at);
+        used[*at] = true;
+        std::optional<std::size_t> next;
+        for (std::size_t j = 0; j < path_count && !next; ++j) if (!used[j] && out.lines.paths[j].nodes.size() >= 2 && joined(*at, j)) next = j;
+        at = next;
+    }
+    return out;
+}
+
+// The TU3 scorable table (332 x 24 bytes at 0x820862A8: u32 id, +12 category, +16 class, +20 name pointer), RECOVERED
+// (tools/livingworld/aipath_data.py load_scorables), read from the user's TU3 image (private/menu/tu3-mapped.bin,
+// tools/prepare_tu3.py). Empty when the image is missing or does not hold the table.
+struct Scorable { std::uint32_t category = 0, cls = 0; std::string name; };
+inline std::unordered_map<int, Scorable> load_scorables(const std::filesystem::path& image) {
+    std::unordered_map<int, Scorable> out;
+    std::ifstream in(image, std::ios::binary);
+    if (!in) return out;
+    const std::vector<std::uint8_t> d((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    constexpr std::uint32_t base = 0x82000000u, table = 0x820862A8u;
+    const auto u32 = [&](std::uint32_t a) -> std::optional<std::uint32_t> {
+        if (a < base || a - base + 4 > d.size()) return std::nullopt;
+        const auto i = a - base;
+        return (std::uint32_t{d[i]} << 24) | (std::uint32_t{d[i + 1]} << 16) | (std::uint32_t{d[i + 2]} << 8) | d[i + 3];
+    };
+    for (std::uint32_t k = 0; k < 332; ++k) {
+        const std::uint32_t e = table + 24 * k;
+        const auto id = u32(e), category = u32(e + 12), cls = u32(e + 16), name = u32(e + 20);
+        if (!id || *id != k || !category || !cls || !name) return {}; // not this image's layout
+        Scorable s{*category, *cls, {}};
+        for (std::uint32_t a = *name; a >= base && a - base < d.size() && d[a - base]; ++a) s.name.push_back(static_cast<char>(d[a - base]));
+        out[static_cast<int>(k)] = std::move(s);
+    }
+    return out;
+}
+// Each node's trick class / variant from its scorable (the rules of tools/livingworld/pack_aipaths.py trick_bytes).
+inline std::size_t apply_scorables(ChallengeLines& lines, const std::unordered_map<int, Scorable>& scorables) {
+    std::size_t resolved = 0;
+    for (auto& p : lines.lines.paths)
+        for (auto& n : p.nodes) {
+            if (n.trick < 0) continue;
+            const auto i = scorables.find(n.trick);
+            if (i == scorables.end()) continue;
+            const auto& name = i->second.name;
+            n.trick_class = static_cast<std::uint8_t>(i->second.cls & 0xFF);
+            n.trick_variant = name == "nollie" || name.rfind("n_", 0) == 0 ? 0x80 : 0;
+            if (n.trick_class == 4) {
+                static constexpr std::pair<const char*, int> kinds[]{{"gnd_", 127}, {"seatbelt", 6}, {"stale", 5}, {"tail", 4}, {"nose", 3}, {"mute", 2}, {"fs", 1}, {"bs", 0}};
+                for (const auto& [prefix, kind] : kinds)
+                    if (name.rfind(prefix, 0) == 0 || name.find(prefix) != std::string::npos) { n.trick_variant |= static_cast<std::uint8_t>(kind); break; }
+            }
+            ++resolved;
+        }
+    return resolved;
+}
+
+} // namespace skate3::viewer::living_world

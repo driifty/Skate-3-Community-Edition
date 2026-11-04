@@ -57,6 +57,12 @@ std::vector<std::uint32_t> CollisionWorld::query_bounds(Vec3 low, Vec3 high) con
         if(!n.count){stack.push_back(n.right);stack.push_back(n.left);}
         else for(unsigned i=0;i<n.count;++i)result.push_back(order_[n.first+i]);
     }
+    for(std::size_t i=static_count_;i<asset_.triangles.size();++i){ // dynamic (object dropper) triangles: linear AABB test
+        const auto& p=asset_.triangles[i].points;
+        const Vec3 mn=minimum(minimum(p[0],p[1]),p[2]),mx=maximum(maximum(p[0],p[1]),p[2]);
+        if(mn.x>high.x||mn.y>high.y||mn.z>high.z||low.x>mx.x||low.y>mx.y||low.z>mx.z)continue;
+        result.push_back(static_cast<std::uint32_t>(i));
+    }
     std::sort(result.begin(),result.end());return result;
 }
 CollisionWorld::CollisionWorld(CollisionAsset asset) : asset_(std::move(asset)) {
@@ -65,6 +71,13 @@ CollisionWorld::CollisionWorld(CollisionAsset asset) : asset_(std::move(asset)) 
         if (!finite(point)) throw std::runtime_error("Nonfinite collision world");
     order_.resize(asset_.triangles.size()); std::iota(order_.begin(),order_.end(),0u);
     if (!order_.empty()) build(0,static_cast<std::uint32_t>(order_.size()));
+    static_count_ = asset_.triangles.size();
+}
+void CollisionWorld::set_dynamic(std::vector<Triangle> triangles) {
+    for (const auto& t : triangles) for (const auto point : t.points)
+        if (!finite(point)) throw std::runtime_error("Nonfinite dynamic collision triangle");
+    asset_.triangles.resize(static_count_);
+    asset_.triangles.insert(asset_.triangles.end(), triangles.begin(), triangles.end());
 }
 std::uint32_t CollisionWorld::build(std::uint32_t begin, std::uint32_t end) {
     const float infinity = std::numeric_limits<float>::infinity();
@@ -92,8 +105,8 @@ std::uint32_t CollisionWorld::build(std::uint32_t begin, std::uint32_t end) {
 std::optional<RayHit> CollisionWorld::debug_raycast(Vec3 origin, Vec3 direction, float max_distance, bool respect_one_sided) const {
     if (!finite(origin) || !finite(direction) || !std::isfinite(max_distance) || max_distance < 0 || std::abs(dot(direction,direction)-1.f) > 1e-4f)
         throw std::runtime_error("Debug ray requires finite origin, unit direction, and nonnegative range");
-    if (nodes_.empty()) return {};
-    std::vector<std::uint32_t> stack{0}; std::optional<RayHit> best;
+    std::vector<std::uint32_t> stack; std::optional<RayHit> best;
+    if (!nodes_.empty()) stack.push_back(0);
     float limit = max_distance;
     while (!stack.empty()) {
         const auto index = stack.back(); stack.pop_back(); const auto& node = nodes_[index];
@@ -106,6 +119,11 @@ std::optional<RayHit> CollisionWorld::debug_raycast(Vec3 origin, Vec3 direction,
                 best = hit; limit = hit->distance;
             }
         }
+    }
+    for (std::size_t i = static_count_; i < asset_.triangles.size(); ++i) { // dynamic (object dropper) triangles
+        const auto tri = static_cast<std::uint32_t>(i);
+        auto hit = triangle_hit(asset_.triangles[tri],tri,origin,direction,limit,respect_one_sided);
+        if (hit && (!best || hit->distance < best->distance)) { best = hit; limit = hit->distance; }
     }
     return best;
 }

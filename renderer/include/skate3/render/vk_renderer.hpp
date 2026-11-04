@@ -105,6 +105,8 @@ struct FrameParams {
     BloomParams bloom;
     ScreenBlur screen_blur; // applied after the scene, before `ui`
     UiFrame ui; // original APT frontend geometry, composited after the 3D scene
+    std::span<const RibbonVertex> ribbons; // visual-indicator ribbons (world space), needs upload_ui_textures
+    std::span<const RibbonBatch> ribbon_batches;
 };
 
 struct VisualMapStats {
@@ -147,6 +149,9 @@ public:
 
     void upload_collision(std::span<const CollisionVertex>, const std::function<void()>& progress = {});
     void upload_lines(std::span<const LineVertex>);
+    // Object dropper: extra opaque world geometry drawn with the map pipeline after the map (same SkateVertex layout; material ids
+    // index the current visual map's materials). Replaced whole on each call; cleared with the visual map. Not a shadow caster.
+    void upload_dynamic_props(std::span<const assets::SkateVertex>, std::span<const std::uint32_t> indices);
     // Uploads visual map geometry, materials and RGBA8 mip-0 textures; mips are
     // generated on the GPU with a box filter (approximation: original mips are
     // not in the .skate intermediate). Texture ids are one-based; slot 0 = white.

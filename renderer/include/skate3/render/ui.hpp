@@ -21,6 +21,21 @@ struct UiBatch {
     bool wrapped{}; // APT GEO wrapped versus clamped sampler
 };
 
+// World-space textured triangles for the visual-indicator ribbons (follow trail), drawn in the scene pass after the
+// world: depth-tested, no depth write. Texture ids index the same table as UiVertex (upload_ui_textures).
+struct RibbonVertex {
+    float position[3]{};
+    float uv[2]{};
+    float colour[4]{1.f, 1.f, 1.f, 1.f};
+    std::uint32_t texture{};
+};
+struct RibbonBatch {
+    std::uint32_t first_vertex{};
+    std::uint32_t vertex_count{}; // triangle list
+    bool additive{};              // ONE / ONE (else SRC_ALPHA / ONE_MINUS_SRC_ALPHA)
+    bool wrapped{true};           // repeat sampler (u runs along the trail)
+};
+
 struct UiFrame {
     std::span<const UiVertex> vertices;
     std::span<const UiBatch> batches;

@@ -1,0 +1,972 @@
+#pragma once
+
+#include "collision_audio_assets.hpp"
+#include "grain_audio_output.hpp"
+#include "aems_eq_bus.hpp"
+#include "startup_fe_sound.hpp"
+#include "contacts_audio_stream.hpp"
+#include "shared_eq_bus0.hpp"
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <iostream>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <mutex>
+#include <thread>
+#include <vector>
+
+namespace skate3::viewer::audio {
+
+// Retail board-contact audio: takeoff pop/ollie, landing impact, per-wheel touchdown cues, and
+// the optional board / ground pair on a surface whose AudioSurface record carries the landing flag.
+// Deck impacts, body regions, rail taps and the full ten-slot lifetime remain future.
+class CollisionAudioOutput {
+    CollisionAudioTuning tuning_;
+    std::array<std::unique_ptr<skate3::viewer::FrontendSound>, 3> banks_{};
+    std::unique_ptr<skate3::viewer::FrontendSound> foley_bank_;
+    std::filesystem::path decoded_root_;
+    std::uint64_t landing_edges_{}, landing_impacts_{}, landing_posts_{}, touchdown_posts_{}, takeoff_posts_{}, ollie_posts_{}, push_plant_posts_{}, voices_started_{}, nonzero_voices_{};
+    float peak_sample_{};
+    float user_gain_{1.f};
+    float deck_cooldown_{};
+    bool was_air_{}, was_grinding_{}, was_push_contact_{};
+    bool grind_contact_active_{};
+    std::int32_t grind_contact_surface_{-1}, grind_contact_family_{-1};
+    std::array<bool, 2> was_foot_down_{};
+    bool was_on_foot_{}, was_offboard_air_{}, offboard_jump_active_{}, was_falling_{}, offboard_jump_held_{};
+    float flight_time_{};
+    std::uint32_t frames_since_landing_{};
+    std::uint32_t last_ground_surface_tag_{};
+    std::array<bool, 4> previous_wheel_contact_{}, landed_wheel_{}, counted_wheel_{};
+    std::array<std::uint32_t, 4> wheel_air_frames_{};
+    std::array<float, 4> wheel_air_factor_{};
+    bool memory_136_{};
+    std::array<bool, 2> tap_prev_{};
+    std::array<float, 2> tap_out_time_{};
+    std::uint32_t tap_count_{};
+    std::uint64_t foot_tap_posts_{};
+    using SplicePlayback = skate3::viewer::FrontendSound::SplicePlayback;
+    std::array<std::unique_ptr<SplicePlayback>, 3> foot_tap_voices_{};
+    std::array<bool, 3> foot_tap_voice_active_{};
+    mutable std::mutex foot_tap_mutex_;
+    std::array<float, 2> scuff_remaining_{};
+    std::uint64_t foot_scuff_posts_{};
+    // IsDark (Processed2484 0x00200000) this frame and the Contacts +484 latch
+    // (CheckForFootScrapes 824B9948): set while dark, cleared with one scrape.
+    bool dark_{}, dark_latch_{};
+    float rail_land_buffer_{};
+    std::uint64_t rail_land_posts_{};
+    std::uint64_t dark_land_posts_{}, dark_scrape_posts_{};
+    // Contacts taps/scuffs resolve eEQChain bus 1 (create = local player).
+    skate3::viewer::AemsEqBus eq_bus1_{skate3::viewer::make_eq_bus1()};
+    std::unique_ptr<WinMmContactsBlockOutput> contacts_output_;
+    std::shared_ptr<SharedEqBus0> eq_bus0_;
+
+    void render_contacts_block(std::array<float, 256 * 6>& block) {
+        std::lock_guard lock(foot_tap_mutex_);
+        for (auto& voice : foot_tap_voices_) {
+            if (!voice) continue;
+            voice->render_block(block.data(), 256);
+            if (!voice->alive()) voice.reset();
+        }
+        eq_bus1_.process_streaming(block.data(), block.size());
+    }
+
+    void post_player_foley(std::uint32_t id, const char* event, float base_gain,
+                           const BoardRollingAudio::CollisionMixOutput& output) {
+        if (!foley_bank_) return;
+        const float gain = std::clamp(base_gain, 0.f, 1.f) * user_gain_ * static_cast<float>(output.level) / 32767.f;
+        foley_bank_->render(id, gain, static_cast<float>(output.pitch) / 4096.f, output.pan_degrees);
+        const auto& pcm = foley_bank_->pcm();
+        std::size_t nonzero = 0;
+        std::int16_t peak = 0;
+        for (const auto sample : pcm) {
+            nonzero += sample != 0 ? 1u : 0u;
+            peak = std::max<std::int16_t>(peak, static_cast<std::int16_t>(std::abs(static_cast<int>(sample))));
+        }
+        foley_bank_->play();
+        std::cout << "PLAYER_FOLEY " << event << " sample=" << id << " gain=" << gain
+                  << " nonzero=" << nonzero << " peak=" << peak << '\n';
+    }
+
+    void play_grind_contact(bool on, std::int32_t surface_id, std::int32_t layer,
+                            float speed_mps, const RailGrindMixUpdate& mix, float master_gain) {
+        if (surface_id < 0 || surface_id >= static_cast<std::int32_t>(tuning_.grind_surfaces.size()) || layer < 0 || layer > 3)
+            return;
+        const auto& surface = tuning_.grind_surfaces[static_cast<std::size_t>(surface_id)];
+        const std::size_t event = on ? 0u : 1u, bank = surface.metal ? 1u : 0u;
+        const auto id = surface.contact_ids[event][bank][static_cast<std::size_t>(layer)];
+        if (id < 0 || !banks_[bank]) return;
+        const float speed_value = std::clamp(((std::max(0.f, speed_mps) - 0.5f) /
+                                              std::max(tuning_.grind_speed_divisor, 0.001f)) * 3.6f, 0.f, 1.f);
+        const auto lerp = [speed_value](const std::array<float, 2>& endpoints) {
+            return std::fma(speed_value, endpoints[0] - endpoints[1], endpoints[1]);
+        };
+        const auto& levels = on ? surface.on_level : surface.off_level;
+        const auto& pitches = on ? surface.on_pitch : surface.off_pitch;
+        const auto& gains = on ? surface.on_gain : surface.off_gain;
+        const float level = lerp(levels) * gains[static_cast<std::size_t>(layer)];
+        const float pitch = lerp(pitches) * (static_cast<float>(mix.pitch) / 4096.f);
+        const float owner_level = static_cast<float>(std::clamp(mix.level, 0, 32767)) / 32767.f;
+        const float gain = std::clamp(master_gain, 0.f, 1.f) * user_gain_ * level * owner_level;
+        const float pan = static_cast<float>(mix.raw) * (360.f / 65535.f);
+        banks_[bank]->render(static_cast<std::uint32_t>(id), gain, pitch, pan);
+        // RECOVERED PlayGrindContact: resolve the authored route with local
+        // create=true. Only the verified bus-0 route is shared here.
+        if(tuning_.grind_contact_eq==0 && eq_bus0_)
+            eq_bus0_->queue_one_shot(banks_[bank]->float_pcm(),"grind_contact");
+        else banks_[bank]->play();
+        std::cout << "GRIND_CONTACT " << (on ? "on" : "off") << " bank=" << (surface.metal ? "Skate_Metal" : "Skate_Collisions")
+                  << " id=" << id << " surface=" << surface_id << " family_layer=" << layer
+                  << " gain=" << gain << " pitch=" << pitch << " env=" << mix.level5
+                  << " eq_bus=" << tuning_.grind_contact_eq << " shared_eq0=" << (tuning_.grind_contact_eq==0)
+                  << " (environment send not implemented)\n";
+    }
+
+    static constexpr std::array<std::array<std::uint32_t, 13>, 4> kTouchIds{{
+        {{1051,1052,1053,1054,1055,1056,1057,1058,1059,1060,1061,1127,1050}},
+        {{1073,1074,1075,1076,1077,1078,1079,1080,1081,1082,1128,1129,1130}},
+        {{1062,1063,1064,1065,1066,1067,1068,1069,1070,1071,1131,1132,1072}},
+        {{1084,1085,1086,1087,1088,1089,1090,1091,1092,1093,1133,1134,1094}}
+    }};
+    static constexpr std::array<std::uint32_t, 3> kPopIds{1097,1098,1099};
+    static constexpr std::array<std::uint32_t, 3> kPopIdsHollow{1103,1104,1105};
+    static constexpr std::array<std::uint32_t, 5> kPushPlantIds{84,88,92,80,76};
+    static constexpr std::array<float, 3> kPopGain{0.5f,0.75f,1.f};
+    static constexpr std::array<float, 3> kPopGainHollow{0.58f,0.76f,0.99f};
+    static constexpr std::array<std::array<float, 15>, 4> kTouchGain{{
+        {{0.84f,1.0f,0.89f,1.0f,0.78f,0.76f,1.0f,0.7f,0.79f,0.82f,0.88f,0.76f,0.26f,0.38f,0.47f}},
+        {{1.0f,1.0f,0.72f,0.77f,0.98f,0.8f,0.9f,0.98f,0.73f,1.0f,0.88f,0.83f,0.88f,0.55f,0.4f}},
+        {{0.65f,1.0f,0.94f,0.59f,1.0f,0.84f,0.81f,0.97f,0.73f,0.64f,0.68f,0.63f,0.42f,0.42f,0.01f}},
+        {{0.73f,0.99f,0.56f,0.79f,0.99f,0.59f,0.74f,0.91f,0.55f,0.58f,0.61f,0.59f,0.4f,0.4f,0.4f}}
+    }};
+
+    void apply_eq_bus1(skate3::viewer::FrontendSound& bank) {
+        std::lock_guard lock(foot_tap_mutex_);
+        eq_bus1_.reroll();
+        bank.filter_last([&](std::vector<float>& pcm) { eq_bus1_.process(pcm); });
+        const auto& eq = eq_bus1_.eq();
+        std::cout << "EQ_BUS1 p1=" << eq[0].freq << '/' << eq[0].gain << '/' << eq[0].q
+                  << " p2=" << eq[1].freq << '/' << eq[1].gain << '/' << eq[1].q << '\n';
+    }
+
+    static constexpr float kInv32767 = std::bit_cast<float>(0x38000100u);
+    static constexpr float kInv4096 = std::bit_cast<float>(0x39800000u);
+
+    double render_contacts_voice(std::uint32_t id, const BoardRollingAudio::CollisionMixOutput& output,
+                                 float gain, const char* label, bool eq_bus1 = false) {
+        if (!banks_[0]) return 0.0;
+        const float pitch = static_cast<float>(output.pitch) * kInv4096;
+        const double duration = banks_[0]->render(id, gain * user_gain_, pitch, output.pan_degrees);
+        if (std::string_view(label) == "foot_board_tap") {
+            std::cout << "SPLC_MEMBERS " << label << '/' << id << " samples=";
+            for (const auto sample : banks_[0]->last_selected_samples()) std::cout << sample << ',';
+            std::cout << '\n';
+        }
+        if (eq_bus1) apply_eq_bus1(*banks_[0]);
+        const auto& pcm = banks_[0]->pcm();
+        std::size_t nonzero = 0;
+        std::int16_t peak = 0;
+        for (const auto sample : pcm) {
+            nonzero += sample != 0 ? 1u : 0u;
+            peak = std::max<std::int16_t>(peak, static_cast<std::int16_t>(std::abs(static_cast<int>(sample))));
+        }
+        const auto capture_label = std::string(label) + "/" + std::to_string(id);
+        // RECOVERED TakeOffGround 824B9CC8: board pop resolves shared EQ0.
+        // Do not infer the other helper callers' routes from this one event.
+        if(std::string_view(label)=="pop" && eq_bus0_)
+            eq_bus0_->queue_one_shot(banks_[0]->float_pcm(),capture_label);
+        else banks_[0]->play(capture_label.c_str());
+        ++voices_started_;
+        nonzero_voices_ += nonzero > 0 ? 1u : 0u;
+        peak_sample_ = std::max(peak_sample_, static_cast<float>(peak) / 32768.f);
+        if (std::string_view(label) == "pop") ++takeoff_posts_;
+        if (std::string_view(label) == "ollie") ++ollie_posts_;
+        std::cout << "COLLISION_AUDIO " << label << " sample=" << id << " level=" << output.level
+                  << " gain=" << gain << " pitch=" << pitch << " pan=" << output.pan_degrees
+                  << " nonzero=" << nonzero << " peak=" << peak << '\n';
+        return duration;
+    }
+
+    void post_takeoff(float jump_velocity, std::uint32_t wheel_surface_tag, bool soft_wheels,
+                      std::string_view scorable_name,
+                      BoardRollingAudio& mixmap) {
+        if (!banks_[0]) return;
+        const bool hollow = mixmap.hollow_surface(wheel_surface_tag);
+        // Retail Contacts +468 is not the raw launch speed: the player-state
+        // bridge normalizes |Air+112| to [0,1] before the 0.25/0.42 split.
+        const float contact_jump_velocity = jump_velocity > 2.65f
+            ? 1.f : std::max(0.f, jump_velocity) * std::bit_cast<float>(0x3EC13521u);
+        auto selector = contact_jump_velocity > 0.42f ? 2u : contact_jump_velocity > 0.25f ? 1u : 0u;
+        const auto audio_trick_id = tuning_.audio_trick_id(scorable_name);
+        if (audio_trick_id == 33 || audio_trick_id == 34) selector = 0;
+        const auto pop_output = mixmap.contacts_current_mix_output(2);
+        const float pop_tuning = (hollow ? kPopGainHollow : kPopGain)[selector];
+        const float pop_gain = std::trunc(static_cast<float>(pop_output.level)*pop_tuning) * kInv32767 * mixmap.master_gain();
+        const auto pop_id = (hollow ? kPopIdsHollow : kPopIds)[selector];
+        render_contacts_voice(pop_id, pop_output, pop_gain, "pop");
+
+        // The retail takeoff roll is a separate layer, not a substitute for pop.
+        if(audio_trick_id!=-1){
+            const auto roll_output=mixmap.contacts_current_mix_output(7);
+            render_contacts_voice(1111,roll_output,static_cast<float>(roll_output.level)*kInv32767*mixmap.master_gain(),"takeoff_roll");
+        }
+
+        const auto ollie_output = mixmap.contacts_current_mix_output(12);
+        const float ollie_gain = static_cast<float>(ollie_output.level) * kInv32767 * mixmap.master_gain();
+        render_contacts_voice(1096, ollie_output, ollie_gain, "ollie");
+        std::cout << "COLLISION_AUDIO takeoff jump_velocity=" << jump_velocity
+                  << " contacts_jump_velocity=" << contact_jump_velocity << " selector=" << selector
+                  << " hollow=" << hollow << " soft_wheels=" << soft_wheels
+                  << " scorable=" << scorable_name << " audio_trick_id=" << audio_trick_id
+                  << " pop_gain_source=Contacts2"
+                  << " ollie_gain_source=Contacts12" << '\n';
+    }
+
+    void post_push_plant(std::uint32_t wheel_surface_tag, BoardRollingAudio& mixmap) {
+        if (!foley_bank_) return;
+        const auto kind = static_cast<std::size_t>(std::clamp(mixmap.contact_material_kind(wheel_surface_tag), 0, 4));
+        const auto output = mixmap.contacts_current_mix_output(6);
+        const float owner_gain = static_cast<float>(output.level) * kInv32767;
+        const float gain = owner_gain * mixmap.master_gain();
+        const float pitch = static_cast<float>(output.pitch) * kInv4096;
+        const auto id = kPushPlantIds[kind];
+        foley_bank_->render(id, gain * user_gain_, pitch, output.pan_degrees);
+        const auto& pcm = foley_bank_->pcm();
+        std::size_t nonzero = 0;
+        std::int16_t peak = 0;
+        for (const auto sample : pcm) {
+            nonzero += sample != 0 ? 1u : 0u;
+            peak = std::max<std::int16_t>(peak, static_cast<std::int16_t>(std::abs(static_cast<int>(sample))));
+        }
+        foley_bank_->play();
+        ++push_plant_posts_;
+        ++voices_started_;
+        nonzero_voices_ += nonzero > 0 ? 1u : 0u;
+        peak_sample_ = std::max(peak_sample_, static_cast<float>(peak) / 32768.f);
+        std::cout << "COLLISION_AUDIO push_plant sample=" << id << " material_kind=" << kind
+                  << " surface_tag=" << (wheel_surface_tag & 0x7fu) << " level=" << output.level
+                  << " gain_source=Contacts6"
+                  << " gain=" << gain << " pitch=" << pitch << " pan=" << output.pan_degrees
+                  << " nonzero=" << nonzero << " peak=" << peak << '\n';
+    }
+
+    static std::size_t level_output(std::int32_t material, const CollisionAudioTuning& tuning) {
+        const auto category = material >= 143 ? 8 : (tuning.material(material) ? tuning.material(material)->category : 0);
+        switch (category) {
+        case 0: return 13;
+        case 1: return 14;
+        case 2: return 15;
+        case 3: return 16;
+        case 4: return 17;
+        case 5: return 18;
+        case 6: return 12;
+        case 7: return 19;
+        case 9: return 21;
+        default: return 20;
+        }
+    }
+    static std::size_t pitch_output(std::int32_t material, const CollisionAudioTuning& tuning) {
+        const auto* m = tuning.material(material);
+        return material < 143 && m && m->category == 9 ? 22 : 1;
+    }
+
+    bool play_touchdown_voice(std::size_t kind, std::size_t variant, std::size_t tier,
+                              const BoardRollingAudio::CollisionMixOutput& output,
+                              BoardRollingAudio& mixmap) {
+        if (!banks_[0]) return false;
+        const auto index = std::min(3 * kind + variant, std::size_t{12});
+        const auto used_tier = kind <= 2 && variant >= 2 ? std::size_t{0} : std::min(tier, std::size_t{3});
+        const auto id = kTouchIds[used_tier][index];
+        const auto gain_index = std::min(3 * kind + variant, std::size_t{14});
+        const auto gain_tier = std::min(tier, std::size_t{3});
+        // Preserve Contacts3 gating for every touchdown layer.
+        const float owner_gain = static_cast<float>(output.level) * kInv32767;
+        const float gain = owner_gain * kTouchGain[gain_tier][gain_index] * mixmap.master_gain();
+        const float pitch = static_cast<float>(output.pitch) * kInv4096;
+        banks_[0]->render(id, gain * user_gain_, pitch, output.pan_degrees);
+        const auto& pcm = banks_[0]->pcm();
+        std::size_t nonzero = 0;
+        std::int16_t peak = 0;
+        for (const auto sample : pcm) {
+            nonzero += sample != 0 ? 1u : 0u;
+            peak = std::max<std::int16_t>(peak, static_cast<std::int16_t>(std::abs(static_cast<int>(sample))));
+        }
+        // RECOVERED PlayWheelHit 824B8D48: local create on shared EQ bus 0.
+        if(eq_bus0_)eq_bus0_->queue_one_shot(banks_[0]->float_pcm(),"wheel_touchdown");
+        else banks_[0]->play();
+        ++voices_started_;
+        nonzero_voices_ += nonzero > 0 ? 1u : 0u;
+        peak_sample_ = std::max(peak_sample_, static_cast<float>(peak) / 32768.f);
+        std::cout << "COLLISION_AUDIO touchdown kind=" << kind << " variant=" << variant << " tier=" << tier
+                  << " sample=" << id << " mix=" << output.level
+                  << " gain_source=Contacts3"
+                  << " gain=" << gain << " pitch=" << pitch << " nonzero=" << nonzero << " peak=" << peak << '\n';
+        return true;
+    }
+
+    void post_touchdown(std::size_t kind, std::size_t variant, bool second_ok,
+                        const BoardRollingAudio::CollisionMixOutput& output,
+                        std::size_t tier, BoardRollingAudio& mixmap) {
+        bool second = false;
+        if (variant > 1) {
+            variant = 1;
+            second = !second_ok || !memory_136_;
+        }
+        if (second) play_touchdown_voice(kind, 2, tier, output, mixmap);
+        play_touchdown_voice(kind, variant, tier, output, mixmap);
+        ++touchdown_posts_;
+    }
+
+    void update_touchdowns(const std::array<bool, 4>& wheel_contact, bool airborne,
+                           float air_seconds, bool soft_wheels,
+                           const std::array<float, 3>& position,
+                           const BoardAudioSpatialFrame& spatial, float dt,
+                           BoardRollingAudio& mixmap) {
+        const float factor = airborne ? std::clamp(air_seconds * 0.5f, 0.f, 1.f) : 0.f;
+        std::array<std::uint32_t, 4> buckets{};
+        for (std::size_t wheel = 0; wheel < 4; ++wheel) {
+            if (factor > 0.f || wheel_contact[wheel]) {
+                const auto previous = wheel_air_factor_[wheel];
+                buckets[wheel] = previous >= tuning_.wheel_bucket_high ? 2u
+                               : previous >= tuning_.wheel_bucket_low ? 1u : 0u;
+                wheel_air_factor_[wheel] = factor;
+            }
+            if (!previous_wheel_contact_[wheel] && wheel_air_frames_[wheel] > 5) landed_wheel_[wheel] = false;
+            if (wheel_contact[wheel] && !previous_wheel_contact_[wheel] && wheel_air_frames_[wheel] > 5)
+                landed_wheel_[wheel] = true;
+            previous_wheel_contact_[wheel] = wheel_contact[wheel];
+            wheel_air_frames_[wheel] = wheel_contact[wheel] ? 0u : wheel_air_frames_[wheel] + 1u;
+        }
+
+        auto landed = landed_wheel_;
+        std::size_t count = 0;
+        std::uint32_t landing_class = 0;
+        for (std::size_t wheel = 0; wheel < 4; ++wheel) {
+            if (landed[wheel]) {
+                if (!counted_wheel_[wheel]) {
+                    ++count;
+                    landing_class = std::max(landing_class, buckets[wheel]);
+                } else {
+                    landed[wheel] = false;
+                }
+            } else {
+                counted_wheel_[wheel] = false;
+            }
+        }
+        if (count == 0) return;
+
+        const auto mix_class = landing_class == 2 ? 32767 : landing_class == 1 ? 16000 : 0;
+        const auto output = mixmap.touchdown_contact_mix_output(mix_class, position, spatial, dt);
+        const std::size_t tier = soft_wheels ? 1u : 0u; // Hollow-wheel tier is not exposed by this host yet.
+        const auto latch_new = [&] {
+            for (std::size_t wheel = 0; wheel < 4; ++wheel)
+                if (landed[wheel]) counted_wheel_[wheel] = true;
+        };
+        switch (count) {
+        case 4:
+            post_touchdown(0, landing_class, false, output, tier, mixmap);
+            counted_wheel_.fill(true);
+            memory_136_ = false;
+            break;
+        case 2: {
+            const auto down = static_cast<std::size_t>(std::count(counted_wheel_.begin(), counted_wheel_.end(), true));
+            if (down == 0) {
+                memory_136_ = landing_class == 2;
+                post_touchdown(1, landing_class, false, output, tier, mixmap);
+                latch_new();
+            } else if (down == 2) {
+                post_touchdown(2, landing_class, true, output, tier, mixmap);
+                latch_new();
+                memory_136_ = false;
+            } else {
+                post_touchdown(0, landing_class, true, output, tier, mixmap);
+                counted_wheel_.fill(true);
+                memory_136_ = false;
+            }
+            break;
+        }
+        case 3:
+            post_touchdown(0, landing_class, true, output, tier, mixmap);
+            counted_wheel_.fill(true);
+            memory_136_ = false;
+            break;
+        default: {
+            const auto down = static_cast<std::size_t>(std::count(counted_wheel_.begin(), counted_wheel_.end(), true));
+            if (down == 3) counted_wheel_.fill(true);
+            else if (down == 2) {
+                post_touchdown(2, landing_class, true, output, tier, mixmap);
+                counted_wheel_.fill(true);
+                memory_136_ = false;
+            } else if (down == 1) {
+                const bool memory = memory_136_;
+                post_touchdown(3, landing_class, memory, output, tier, mixmap);
+                memory_136_ = landing_class == 2;
+                latch_new();
+            } else {
+                memory_136_ = landing_class == 2;
+                post_touchdown(3, landing_class, false, output, tier, mixmap);
+                latch_new();
+            }
+            break;
+        }
+        }
+    }
+
+    bool play_message(const std::array<std::int32_t, 2>& materials,
+                      const std::array<std::int32_t, 2>& tiers,
+                      const std::array<std::int32_t, 2>& levels,
+                      const std::array<float, 3>& position,
+                      const BoardAudioSpatialFrame& spatial,
+                      float dt, BoardRollingAudio& mixmap) {
+        std::array<std::optional<std::array<std::int32_t, 4>>, 2> samples{
+            tuning_.sample(materials[0], materials[1], tiers[0], true),
+            tuning_.sample(materials[1], materials[0], tiers[1], true)};
+        if (!samples[0] && !samples[1]) return false;
+
+        std::int32_t max_tier = 0;
+        if (tiers[0] == 3) max_tier = tiers[1];
+        else if (tiers[1] != 3) max_tier = std::max(tiers[0], tiers[1]);
+        const std::array<std::size_t, 2> levels_out{
+            level_output(materials[0], tuning_), level_output(materials[1], tuning_)};
+        const std::array<std::size_t, 2> pitches_out{
+            pitch_output(materials[0], tuning_), pitch_output(materials[1], tuning_)};
+        const auto outputs = mixmap.collision_mix_output(max_tier, levels_out, pitches_out, position, spatial, dt);
+        bool started = false;
+        for (std::size_t i = 0; i < 2; ++i) {
+            if (!samples[i] || samples[i]->at(1) < 0) continue;
+            const auto kind = samples[i]->at(0);
+            if (kind < 0 || static_cast<std::size_t>(kind) >= banks_.size() || !banks_[kind]) continue;
+            const auto mix_level = outputs[i].level;
+            const auto first = static_cast<std::int32_t>((static_cast<float>(levels[i]) * kInv32767) * static_cast<float>(mix_level));
+            const auto gain_word = static_cast<std::int32_t>(static_cast<float>(first) * (static_cast<float>(samples[i]->at(2)) * kInv32767));
+            const auto pitch_word = static_cast<std::int32_t>(static_cast<float>(outputs[i].pitch) * (static_cast<float>(samples[i]->at(3)) * kInv4096));
+            const float gain = static_cast<float>(gain_word) * kInv32767 * mixmap.master_gain();
+            const float pitch = static_cast<float>(pitch_word) * kInv4096;
+            const auto id = static_cast<std::uint32_t>(samples[i]->at(1));
+            banks_[kind]->render(id, gain * user_gain_, pitch, outputs[i].pan_degrees);
+            const auto& pcm = banks_[kind]->pcm();
+            std::size_t nonzero = 0;
+            std::int16_t peak = 0;
+            for (const auto sample : pcm) {
+                nonzero += sample != 0 ? 1u : 0u;
+                peak = std::max<std::int16_t>(peak, static_cast<std::int16_t>(std::abs(static_cast<int>(sample))));
+            }
+            banks_[kind]->play();
+            ++voices_started_;
+            nonzero_voices_ += nonzero > 0 ? 1u : 0u;
+            peak_sample_ = std::max(peak_sample_, static_cast<float>(peak) / 32768.f);
+            std::cout << "COLLISION_AUDIO voice bank=" << kind << " sample=" << id << " tier=" << tiers[i]
+                      << " level=" << levels[i] << " mix=" << mix_level << " gain=" << gain
+                      << " pitch=" << pitch << " nonzero=" << nonzero << " peak=" << peak << '\n';
+            started = true;
+        }
+        return started;
+    }
+
+    bool play_landing_impact(float air_seconds, std::uint32_t surface_tag,
+                             const std::array<float, 3>& position,
+                             const BoardAudioSpatialFrame& spatial, float dt,
+                             BoardRollingAudio& mixmap) {
+        if (!banks_[0]) return false;
+        const auto tag = surface_tag & 0x7fu;
+        const auto material_id = tag == 0 ? 143 : static_cast<std::int32_t>(tag) - 1;
+        const auto* material = tuning_.material(material_id);
+        const float bucket_factor = std::clamp(air_seconds * 0.5f, 0.f, 1.f);
+        const std::int32_t bucket = bucket_factor >= tuning_.wheel_bucket_high ? 2
+                                  : bucket_factor >= tuning_.wheel_bucket_low ? 1 : 0;
+        const std::int32_t bucket_class = bucket == 2 ? 32767 : bucket == 1 ? 16000 : 0;
+        const auto output = mixmap.landing_contact_mix_output(bucket_class,
+            material && material->landing, position, spatial, dt);
+        // Contacts13 gates this layer. Zero must stay silent: replacing it with
+        // unity stacks a full-level impact on the per-wheel touchdown layers.
+        const float owner_gain = static_cast<float>(output.level) * kInv32767;
+        const float gain = owner_gain * mixmap.master_gain();
+        const float pitch = static_cast<float>(output.pitch) * kInv4096;
+        banks_[0]->render(1095, gain * user_gain_, pitch, output.pan_degrees);
+        const auto& pcm = banks_[0]->pcm();
+        std::size_t nonzero = 0;
+        std::int16_t peak = 0;
+        for (const auto sample : pcm) {
+            nonzero += sample != 0 ? 1u : 0u;
+            peak = std::max<std::int16_t>(peak, static_cast<std::int16_t>(std::abs(static_cast<int>(sample))));
+        }
+        banks_[0]->play();
+        ++landing_impacts_;
+        ++voices_started_;
+        nonzero_voices_ += nonzero > 0 ? 1u : 0u;
+        peak_sample_ = std::max(peak_sample_, static_cast<float>(peak) / 32768.f);
+        std::cout << "COLLISION_AUDIO landing_impact sample=1095 surface=" << material_id
+                  << " bucket=" << bucket << " level=" << output.level
+                  << " gain_source=Contacts13 gain=" << gain
+                  << " pitch=" << pitch << " pan=" << output.pan_degrees
+                  << " nonzero=" << nonzero << " peak=" << peak << '\n';
+        return true;
+    }
+
+public:
+    void set_dark(bool dark) {
+        if (dark != dark_) std::cout << "CONTACTS_DARK " << (dark ? "on" : "off") << " latch=" << dark_latch_ << '\n';
+        dark_ = dark;
+    }
+    std::uint64_t dark_land_posts() const { return dark_land_posts_; }
+    std::uint64_t rail_land_posts() const { return rail_land_posts_; }
+    std::uint64_t dark_scrape_posts() const { return dark_scrape_posts_; }
+    static int pcm_peak(const skate3::viewer::FrontendSound& bank) {
+        int peak = 0;
+        for (const auto v : bank.pcm()) peak = std::max(peak, std::abs(static_cast<int>(v)));
+        return peak;
+    }
+
+    void set_user_gain(float gain) {
+        user_gain_ = std::clamp(std::isfinite(gain) ? gain : 0.f, 0.f, 1.f);
+    }
+
+    // Call once at the start of the game audio frame, before all source posts.
+    void begin_audio_frame(float dt) {if(eq_bus0_)eq_bus0_->advance_game_frame(dt);}
+
+    CollisionAudioOutput(const std::filesystem::path& db_big,
+                         const std::filesystem::path& audiofiles_big,
+                         const std::filesystem::path& decoded_root)
+        : tuning_(load_collision_audio_tuning(db_big)), decoded_root_(decoded_root) {
+        eq_bus0_=SharedEqBus0::acquire(db_big);
+        constexpr std::array<const char*, 3> names{"Skate_Collisions", "Skate_Metal", "HOM_Set_1"};
+        for (std::size_t i = 0; i < names.size(); ++i) {
+            const auto samples = decoded_root_ / names[i];
+            if (!std::filesystem::is_directory(samples)) continue;
+            banks_[i] = std::make_unique<skate3::viewer::FrontendSound>(audiofiles_big, samples,
+                std::string("data/audio/") + names[i] + ".bnk");
+        }
+        const auto foley_samples = decoded_root_.parent_path() / "sk8_foley";
+        if (std::filesystem::is_directory(foley_samples))
+            foley_bank_ = std::make_unique<skate3::viewer::FrontendSound>(
+                audiofiles_big, foley_samples, "data/audio/sk8_foley.bnk");
+        if (banks_[0])
+            contacts_output_ = std::make_unique<WinMmContactsBlockOutput>(
+                [this](auto& block) { render_contacts_block(block); });
+    }
+
+    void reset() {
+        was_air_ = false;
+        was_grinding_ = false;
+        grind_contact_active_ = false;
+        grind_contact_surface_ = grind_contact_family_ = -1;
+        was_push_contact_ = false;
+        flight_time_ = 0.f;
+        frames_since_landing_ = 0;
+        last_ground_surface_tag_ = 0;
+        previous_wheel_contact_.fill(false);
+        landed_wheel_.fill(false);
+        counted_wheel_.fill(false);
+        wheel_air_frames_.fill(0);
+        wheel_air_factor_.fill(0.f);
+        memory_136_ = false;
+        tap_prev_.fill(false);
+        tap_out_time_.fill(0.f);
+        tap_count_ = 0;
+        {
+            std::lock_guard lock(foot_tap_mutex_);
+            for (auto& voice : foot_tap_voices_) voice.reset();
+            foot_tap_voice_active_.fill(false);
+        }
+        scuff_remaining_.fill(0.f);
+        deck_cooldown_ = 0.f;
+        was_foot_down_.fill(false);
+        was_on_foot_ = was_offboard_air_ = offboard_jump_active_ = was_falling_ = offboard_jump_held_ = false;
+    }
+
+    // Reference Player::Footsteps poster (sub_824E9FD8): walk IDs 62/63/64
+    // fire on each rising foot-down edge, selected by COM speed (2.5 / 7.5 m/s).
+    // Off-feet takeoff/apex use the retail sk8_foley IDs 65/66.
+    void update_offboard_foley(bool on_foot_ground, const std::array<bool, 2>& foot_down,
+                               float com_speed, bool offboard_air, float com_vertical_speed, BoardRollingAudio& mixmap) {
+        if (!foley_bank_) return;
+        if (on_foot_ground) {
+            const auto step = com_speed > 7.5f ? 64u : com_speed > 2.5f ? 63u : 62u;
+            for (std::size_t foot = 0; foot < 2; ++foot)
+                if (foot_down[foot] && !was_foot_down_[foot])
+                    post_player_foley(step, foot == 0 ? "walk_A" : "walk_B", mixmap.master_gain(), mixmap.offboard_mix_output(3));
+        }
+        // BipedAir is a separate physical state, so retain the ground/on-foot
+        // fact across the transition instead of requiring both flags at once.
+        const bool jump_edge = offboard_air && was_on_foot_ && !was_offboard_air_;
+        if (jump_edge) {
+            post_player_foley(65, "jump", mixmap.master_gain(), mixmap.offboard_mix_output(9));
+            offboard_jump_active_ = true;
+            offboard_jump_held_ = true;
+        }
+        const bool falling = com_vertical_speed <= 0.f;
+        if (offboard_jump_active_ && offboard_air && falling && !was_falling_) {
+            post_player_foley(66, "jump_apex", mixmap.master_gain(), mixmap.offboard_mix_output(10));
+            offboard_jump_active_ = false;
+        }
+        if (!offboard_air) offboard_jump_active_ = false;
+        was_falling_ = falling;
+        was_foot_down_ = on_foot_ground ? foot_down : std::array<bool, 2>{};
+        was_on_foot_ = on_foot_ground || offboard_air;
+        was_offboard_air_ = offboard_air;
+    }
+
+    void update_grind_contacts(bool grinding, std::int32_t surface, std::int32_t audio_material, std::int32_t family,
+                               float speed_mps, const RailGrindMixUpdate& mix, float master_gain,
+                               const std::array<float, 3>& position, const BoardAudioSpatialFrame& spatial,
+                               float dt, BoardRollingAudio& mixmap) {
+        const auto layer = family == 1 || family == 2 || family == 4 ? 0 : family == 5 ? 3 : 2;
+        if (rail_land_buffer_ > 0.f) rail_land_buffer_ -= std::isfinite(dt) && dt > 0.f ? dt : 1.f / 60.f;
+        if (grinding && !grind_contact_active_) land_rail(audio_material, family, speed_mps, position, spatial, dt, mixmap);
+        if (surface < 0) grinding = false; // Untagged grind material: no Class_grind on/off layers
+        if (grinding && !grind_contact_active_) {
+            grind_contact_surface_ = surface; grind_contact_family_ = family;
+            play_grind_contact(true, surface, layer, speed_mps, mix, master_gain);
+            if (family == 0) play_grind_contact(true, surface, 1, speed_mps, mix, master_gain);
+        } else if (!grinding && grind_contact_active_) {
+            const auto old_layer = grind_contact_family_ == 1 || grind_contact_family_ == 2 || grind_contact_family_ == 4
+                ? 0 : grind_contact_family_ == 5 ? 3 : 2;
+            play_grind_contact(false, grind_contact_surface_, old_layer, speed_mps, mix, master_gain);
+            if (grind_contact_family_ == 0) play_grind_contact(false, grind_contact_surface_, 1, speed_mps, mix, master_gain);
+            grind_contact_surface_ = grind_contact_family_ = -1;
+        }
+        grind_contact_active_ = grinding;
+    }
+
+    // SFXObj_Contacts::LandRail 824BB0E0 (CheckForJumpsAndLands, grind entry), RECOVERED: with the
+    // 0.5 s land buffer clear, the board (95) on boardslide / tipslide / darkslide or the truck (96)
+    // otherwise against the grind's audio material (143 -> Metal_Solid_Round_1, 10) through the
+    // collision manager: L1 over [0, split], or L3 over [split, high] above the Class_grind split.
+    // INFERRED: PlayerPhysics mWheelSlide is taken as the port's normalised grind speed.
+    void land_rail(std::int32_t audio_material, std::int32_t family, float speed_mps,
+                   const std::array<float, 3>& position, const BoardAudioSpatialFrame& spatial,
+                   float dt, BoardRollingAudio& mixmap) {
+        if (rail_land_buffer_ > 0.f) return;
+        const std::int32_t rail = audio_material == 143 || audio_material < 0 ? 10 : audio_material;
+        const std::int32_t board = family == 1 || family == 2 || family == 5 ? 95 : 96;
+        const float slide = std::clamp(((std::max(speed_mps, 0.f) - 0.5f) / std::max(tuning_.grind_speed_divisor, 0.001f)) * 3.6f, 0.f, 1.f);
+        const bool l3 = slide > tuning_.grind_split;
+        const std::int32_t tier = l3 ? 1 : 0;
+        const float low = l3 ? tuning_.grind_split : 0.f, high = l3 ? tuning_.grind_high : tuning_.grind_split;
+        const std::array<std::int32_t, 2> materials{board, rail};
+        const std::array<std::int32_t, 2> tiers{tier, tuning_.material(rail) ? tier : 3};
+        const std::array<std::int32_t, 2> levels{tuning_.contact_level(board, rail, tier, low, high, slide),
+                                                 tuning_.material(rail) ? tuning_.contact_level(rail, board, tier, low, high, slide) : 0};
+        const bool started = play_message(materials, tiers, levels, position, spatial, dt, mixmap);
+        rail_land_buffer_ = 0.5f;
+        ++rail_land_posts_;
+        std::cout << "COLLISION_AUDIO land_rail board=" << board << " rail=" << rail << " family=" << family
+                  << " slide=" << slide << " tier=" << tier << " levels=" << levels[0] << ',' << levels[1]
+                  << " started=" << started << '\n';
+    }
+
+    // Retail `land_pair` poster (sub_824BA630): board material against the first newly
+    // landed wheel's surface material, gated by its landing flag and scaled by latched air time.
+    bool post_landing(std::uint32_t surface_tag, float air_seconds,
+                      const std::array<float, 3>& position,
+                      const BoardAudioSpatialFrame& spatial, float dt,
+                      BoardRollingAudio& mixmap) {
+        const auto tag = surface_tag & 0x7fu;
+        const std::int32_t surface = tag == 0 ? 143 : static_cast<std::int32_t>(tag) - 1;
+        const auto* surface_material = tuning_.material(surface);
+        if (!surface_material || !surface_material->landing || !(tuning_.landing_air > 0.f)) {
+            std::cout << "COLLISION_AUDIO landing_skip surface=" << surface << " valid=" << (surface_material != nullptr)
+                      << " flag=" << (surface_material ? surface_material->landing : false)
+                      << " air_tuning=" << tuning_.landing_air << '\n';
+            return false;
+        }
+        const float air = std::clamp(air_seconds / tuning_.landing_air, 0.f, 1.f);
+        const bool high = air >= tuning_.landing_split;
+        const std::int32_t tier = high ? 1 : 0;
+        const float low = high ? tuning_.landing_split : 0.f;
+        const float upper = high ? tuning_.landing_high : tuning_.landing_split;
+        const std::int32_t board = tuning_.landing_board;
+        const auto level_a = tuning_.contact_level(surface, board, tier, low, upper, air);
+        const auto level_b = tuning_.contact_level(board, surface, tier, low, upper, air);
+        if (level_a == 0 || level_b == 0) {
+            std::cout << "COLLISION_AUDIO landing_skip_levels surface=" << surface << " board=" << board
+                      << " tier=" << tier << " value=" << air << " levels=" << level_a << ',' << level_b << '\n';
+            return false;
+        }
+        const std::array<std::int32_t, 2> levels{
+            static_cast<std::int32_t>(static_cast<float>(level_a) * tuning_.landing_scale_a),
+            static_cast<std::int32_t>(static_cast<float>(level_b) * tuning_.landing_scale_b)};
+        ++landing_posts_;
+        const bool started = play_message({board, surface}, {tier, tier}, levels, position, spatial, dt, mixmap);
+        std::cout << "COLLISION_AUDIO landing surface=" << surface << " tag=" << tag << " air=" << air_seconds
+                  << " normalized=" << air << " tier=" << tier << " level=" << levels[0] << ',' << levels[1]
+                  << " started=" << started << '\n';
+        return started;
+    }
+
+    // Retail Contacts::deck (+668): deck material against the touched world
+    // material, selected from the four-frame deck-acceleration ring.
+    void update_deck(float impact, std::uint32_t deck_surface_tag, bool on_foot, bool bailing,
+                     const std::array<float, 3>& position, const BoardAudioSpatialFrame& spatial,
+                     float dt, BoardRollingAudio& mixmap) {
+        if (impact > 0.f && !(deck_cooldown_ > 0.f)) {
+            const std::int32_t board = on_foot || bailing ? 113 : 95;
+            const auto tag = deck_surface_tag & 0x7fu;
+            const std::int32_t surface = tag == 0 ? 143 : static_cast<std::int32_t>(tag) - 1;
+            const auto a = tuning_.impact_band(board, impact);
+            const auto b = tuning_.impact_band(surface, impact);
+            if (!(a.tier == 3 && b.tier == 3)) {
+                const auto level = [&](std::int32_t material, std::int32_t other, const CollisionImpactBand& band) {
+                    return tuning_.contact_level(material, other, band.tier, band.low, band.high, impact);
+                };
+                const std::array<std::int32_t, 2> materials{board, surface};
+                const std::array<std::int32_t, 2> tiers{a.tier, b.tier};
+                const std::array<std::int32_t, 2> levels{level(board, surface, a), level(surface, board, b)};
+                const bool started = play_message(materials, tiers, levels, position, spatial, dt, mixmap);
+                const auto second_tier = [](std::int32_t tier) { return tier == 2 ? 1 : 3; };
+                const std::array<std::int32_t, 2> second_tiers{second_tier(a.tier), second_tier(b.tier)};
+                if (!(second_tiers[0] == 3 && second_tiers[1] == 3)) {
+                    const auto scale_level = [&](std::int32_t material, std::int32_t value) {
+                        const auto* row = tuning_.material(material);
+                        return row ? static_cast<std::int32_t>(row->scale * static_cast<float>(value)) : 0;
+                    };
+                    const std::array<std::int32_t, 2> second_levels{
+                        scale_level(board, levels[0]), scale_level(surface, levels[1])};
+                    play_message(materials, second_tiers, second_levels, position, spatial, dt, mixmap);
+                }
+                deck_cooldown_ = 6.f;
+                std::cout << "COLLISION_AUDIO deck_impact surface=" << surface << " impact=" << impact
+                          << " tiers=" << a.tier << ',' << b.tier << " levels=" << levels[0] << ',' << levels[1]
+                          << " started=" << started << '\n';
+            }
+        }
+        if (deck_cooldown_ > 0.f) deck_cooldown_ -= 1.f;
+    }
+
+    void update_landing(const std::array<bool, 4>& wheel_contact,
+                        const std::array<std::uint32_t, 4>& surface_tags,
+                        bool airborne, bool grinding, bool trick_active, bool push_contact,
+                        std::string_view scorable_name, float jump_velocity,
+                        bool soft_wheels, float dt,
+                        const std::array<float, 3>& position,
+                        const BoardAudioSpatialFrame& spatial,
+                        BoardRollingAudio& mixmap) {
+        const float frame_dt = std::isfinite(dt) && dt > 0.f ? dt : 1.f / 60.f;
+        const bool entering_air = !was_air_ && airborne;
+        const bool landed = was_air_ && !airborne;
+        if (!airborne) {
+            for (std::size_t wheel = 0; wheel < wheel_contact.size(); ++wheel) {
+                if (wheel_contact[wheel] && surface_tags[wheel] != 0) {
+                    last_ground_surface_tag_ = surface_tags[wheel];
+                    break;
+                }
+            }
+        }
+        if (push_contact && !was_push_contact_) {
+            const auto surface_tag = surface_tags[0] != 0 ? surface_tags[0] : last_ground_surface_tag_;
+            post_push_plant(surface_tag, mixmap);
+        }
+        was_push_contact_ = push_contact;
+        if (entering_air) {
+            flight_time_ = 0.f;
+            if (trick_active && !was_grinding_ && frames_since_landing_ >= 2) {
+                const float speed = std::isfinite(jump_velocity) && jump_velocity > 0.f
+                    ? jump_velocity : std::abs(spatial.com_velocity[1]);
+                const auto surface_tag = surface_tags[0] != 0 ? surface_tags[0] : last_ground_surface_tag_;
+                post_takeoff(speed, surface_tag, soft_wheels, scorable_name, mixmap);
+            }
+        }
+        const float landing_air_seconds = flight_time_;
+        if (airborne) flight_time_ += frame_dt;
+        update_touchdowns(wheel_contact, airborne, flight_time_, soft_wheels, position, spatial, frame_dt, mixmap);
+        if (landed) {
+            // The host adapter already has the retail air/ground state transition
+            // and solved wheel contacts. Use the first contacted tagged wheel here;
+            // wheel-contact edges can be lost when the solver reports contact on
+            // the transition tick, so requiring a prior per-wheel edge drops valid
+            // landings.
+            ++landing_edges_;
+            std::uint32_t landing_tag = 0;
+            std::array<std::int32_t, 4> tags{};
+            for (std::size_t wheel = 0; wheel < wheel_contact.size(); ++wheel) {
+                tags[wheel] = static_cast<std::int32_t>(surface_tags[wheel] & 0x7fu);
+                if (!wheel_contact[wheel] || tags[wheel] == 0) continue;
+                landing_tag = surface_tags[wheel];
+                break;
+            }
+            // LandGround 824BAC18: IsDark (or hand plant) starts the dark-landing
+            // sound (held at +0x1F0, Contacts level 3 / pitch 1, eEQ field
+            // 8B0E030799CBDD00 = bus 1). Wheel occlusion (sub_82494D78) is not
+            // modelled: PROVISIONAL unoccluded ids.
+            if (dark_ && banks_[0]) {
+                const auto id = landing_air_seconds < tuning_.dark_land_air ? tuning_.dark_land_id : tuning_.dark_land_long_id;
+                if (id >= 0) {
+                    const auto output = mixmap.contacts_current_mix_output(3);
+                    render_contacts_voice(static_cast<std::uint32_t>(id), output,
+                                          static_cast<float>(output.level) * kInv32767 * mixmap.master_gain(), "dark_land", true);
+                    ++dark_land_posts_;
+                }
+            }
+            const bool impact_started = play_landing_impact(landing_air_seconds, landing_tag, position, spatial, frame_dt, mixmap);
+            const bool pair_posted = landing_tag != 0 && post_landing(landing_tag, landing_air_seconds, position, spatial, frame_dt, mixmap);
+            std::cout << "COLLISION_AUDIO landing_edge air=" << flight_time_ << " contacts="
+                      << wheel_contact[0] << wheel_contact[1] << wheel_contact[2] << wheel_contact[3]
+                      << " tags=" << tags[0] << ',' << tags[1] << ',' << tags[2] << ',' << tags[3]
+                      << " impact=" << impact_started << " pair=" << pair_posted << '\n';
+            flight_time_ = 0.f;
+            frames_since_landing_ = 0;
+        }
+        if (!airborne && !grinding && !landed) frames_since_landing_ = std::min(frames_since_landing_ + 1u, 2u);
+        was_air_ = airborne;
+        was_grinding_ = grinding;
+    }
+
+    // Contacts sub_824B95A0/9508/9268: a toe re-entering the deck box after
+    // more than 25 ms outside starts the corresponding Skate_Collisions tap.
+    void update_foot_taps(const std::array<bool, 2>& feet_in_deck_box,
+                          const std::array<float, 2>& foot_speed_y,
+                          bool on_foot, float dt, BoardRollingAudio& mixmap) {
+        const auto now = on_foot ? std::array<bool, 2>{false, false} : feet_in_deck_box;
+        const float frame_dt = std::isfinite(dt) && dt > 0.f ? dt : 1.f / 60.f;
+        const auto output = mixmap.contacts_current_mix_output(8);
+        const skate3::viewer::FrontendSound::SpliceParams owner_params{
+            static_cast<float>(output.level) * kInv32767 * mixmap.master_gain() * user_gain_,
+            static_cast<float>(output.pitch) * kInv4096,
+            output.pan_degrees,
+            static_cast<float>(output.environment_send) * kInv32767};
+        {
+            std::lock_guard lock(foot_tap_mutex_);
+            for (std::size_t mode = 0; mode < foot_tap_voices_.size(); ++mode) {
+                auto& voice = foot_tap_voices_[mode];
+                if (!voice) { foot_tap_voice_active_[mode] = false; continue; }
+                voice->update(owner_params, frame_dt);
+                foot_tap_voice_active_[mode] = voice->alive();
+                if (!foot_tap_voice_active_[mode]) voice.reset();
+            }
+        }
+        for (std::size_t i = 0; i < 2; ++i)
+            if (!now[i]) tap_out_time_[i] += frame_dt;
+        const bool rise1 = now[1] && !tap_prev_[1];
+        const bool rise0 = now[0] && !tap_prev_[0];
+        const auto tap = [&](std::size_t mode, float speed, float outside) {
+            const auto count = tap_count_;
+            const std::size_t kind = count == 0 ? 2u : count == 1 ? 0u : 1u;
+            if (count == 2) tap_count_ = 0;
+            if (!(outside > 0.025f) || speed < 0.f || !banks_[0]) return;
+            const std::size_t variant = speed >= 5.f ? 2u : speed >= 2.f ? 1u : 0u;
+            constexpr std::array<std::array<std::uint32_t, 3>, 3> ids{{
+                {{1112, 1113, 1114}}, {{1115, 1116, 1117}}, {{1118, 1119, 1120}}}};
+            const float gain = static_cast<float>(output.level) * kInv32767 * mixmap.master_gain();
+            // PlayFootCatch 824B9268 passes the +484 dark latch to sub_824C0B90: soft set.
+            const auto id = dark_latch_ ? static_cast<std::uint32_t>(tuning_.tap_ids_soft[kind][variant]) : ids[kind][variant];
+            // Retail selects the variant and advances its counter before checking
+            // the per-mode Splice slot. Busy contacts still consume this return.
+            if (foot_tap_voice_active_[mode]) {
+                std::cout << "FOOT_BOARD_TAP busy mode=" << mode << " sample=" << id << '\n';
+                return;
+            }
+            {
+                std::lock_guard lock(foot_tap_mutex_);
+                eq_bus1_.reroll();
+                auto voice = banks_[0]->start_playback(id, {0.f, owner_params.pitch, owner_params.azimuth,
+                                                             owner_params.environment_send});
+                // Retail CheckForFootCatches starts the Splice before ProcessUpdate
+                // updates the catch slots in the same frame. Apply that first owner
+                // update now; otherwise the short onset click is rendered at zero
+                // gain while delayed friction layers begin after the gain rises.
+                voice.update(owner_params, frame_dt);
+                const auto selected = voice.selected_samples();
+                std::cout << "SPLC_MEMBERS foot_board_tap/" << id << " samples=";
+                for (const auto sample : selected) std::cout << sample << ',';
+                std::cout << '\n';
+                foot_tap_voice_active_[mode] = voice.alive();
+                foot_tap_voices_[mode] = std::make_unique<SplicePlayback>(std::move(voice));
+            }
+            ++voices_started_;
+            nonzero_voices_++;
+            ++foot_tap_posts_;
+            std::cout << "FOOT_BOARD_TAP mode=" << mode << " kind=" << kind << " dark=" << dark_latch_
+                      << " outside=" << outside << " speed_y=" << speed << " gain=" << gain
+                      << " environment_send=" << owner_params.environment_send << '\n';
+        };
+        if (rise1) {
+            if (rise0) {
+                tap_count_ = 0;
+                tap(2, std::max(foot_speed_y[0], foot_speed_y[1]),
+                    std::max(tap_out_time_[0], tap_out_time_[1]));
+                tap_out_time_.fill(0.f);
+            } else {
+                ++tap_count_;
+                tap(0, foot_speed_y[1], tap_out_time_[1]);
+                tap_out_time_[1] = 0.f;
+            }
+        } else if (rise0) {
+            ++tap_count_;
+            tap(1, foot_speed_y[0], tap_out_time_[0]);
+            tap_out_time_[0] = 0.f;
+        }
+        tap_prev_ = now;
+    }
+
+    // Contacts sub_824B9948/97A8: planted feet moving across the deck play
+    // the sk8_foley scuff members while more than one wheel is grounded.
+    void update_foot_scuffs(const std::array<bool, 2>& feet_in_deck_box,
+                            const std::array<float, 2>& foot_speed_xz,
+                            std::uint32_t wheel_count, bool on_foot, float dt,
+                            BoardRollingAudio& mixmap) {
+        const float frame_dt = std::isfinite(dt) && dt > 0.f ? dt : 1.f / 60.f;
+        for (std::size_t i = 0; i < 2; ++i) {
+            scuff_remaining_[i] = std::max(0.f, scuff_remaining_[i] - frame_dt);
+            if (on_foot || wheel_count <= 1 || !feet_in_deck_box[i] ||
+                foot_speed_xz[i] <= 0.35f || scuff_remaining_[i] > 0.f || !foley_bank_) continue;
+            const auto output = mixmap.contacts_current_mix_output(9);
+            const float gain = static_cast<float>(output.level) * kInv32767 * mixmap.master_gain() * user_gain_;
+            const std::uint32_t id = dark_latch_
+                ? static_cast<std::uint32_t>(tuning_.scuff_ids_soft[i == 0 ? 1 : 0]) : i == 0 ? 94u : 95u;
+            scuff_remaining_[i] = static_cast<float>(foley_bank_->render(
+                id, gain, static_cast<float>(output.pitch) * kInv4096, output.pan_degrees));
+            apply_eq_bus1(*foley_bank_);
+            foley_bank_->play();
+            ++foot_scuff_posts_;
+            std::cout << "FOOT_BOARD_SCUFF foot=" << i << " sample=" << id
+                      << " speed_xz=" << foot_speed_xz[i] << " level=" << output.level
+                      << " gain=" << gain << " duration=" << scuff_remaining_[i] << '\n';
+        }
+        // CheckForFootScrapes tail: IsDark sets the latch; the first frame after it
+        // clears plays scrape 0 (retail index 0 = this port's foot-1 slot) with the
+        // latch still set (soft id), ungated by wheels or speed, then clears it.
+        if (dark_) {
+            dark_latch_ = true;
+        } else if (dark_latch_) {
+            if (!(scuff_remaining_[1] > 0.f) && foley_bank_) {
+                const auto output = mixmap.contacts_current_mix_output(9);
+                const float gain = static_cast<float>(output.level) * kInv32767 * mixmap.master_gain() * user_gain_;
+                const auto id = static_cast<std::uint32_t>(tuning_.scuff_ids_soft[0]);
+                scuff_remaining_[1] = static_cast<float>(foley_bank_->render(
+                    id, gain, static_cast<float>(output.pitch) * kInv4096, output.pan_degrees));
+                apply_eq_bus1(*foley_bank_);
+                foley_bank_->play();
+                ++foot_scuff_posts_;
+                ++dark_scrape_posts_;
+                std::cout << "DARK_END_SCRAPE sample=" << id << " level=" << output.level << " gain=" << gain
+                          << " duration=" << scuff_remaining_[1] << " nonzero_peak=" << pcm_peak(*foley_bank_) << '\n';
+            }
+            dark_latch_ = false;
+        }
+    }
+
+    std::uint64_t landing_edges() const { return landing_edges_; }
+    bool offboard_jump_held() const { return offboard_jump_held_; }
+    std::uint64_t landing_impacts() const { return landing_impacts_; }
+    std::uint64_t landing_posts() const { return landing_posts_; }
+    std::uint64_t touchdown_posts() const { return touchdown_posts_; }
+    std::uint64_t takeoff_posts() const { return takeoff_posts_; }
+    std::uint64_t ollie_posts() const { return ollie_posts_; }
+    std::uint64_t push_plant_posts() const { return push_plant_posts_; }
+    std::uint64_t foot_tap_posts() const { return foot_tap_posts_; }
+    std::uint64_t foot_scuff_posts() const { return foot_scuff_posts_; }
+    std::uint64_t voices_started() const { return voices_started_; }
+    std::uint64_t nonzero_voices() const { return nonzero_voices_; }
+    float peak_sample() const { return peak_sample_; }
+    const CollisionAudioTuning& tuning() const { return tuning_; }
+};
+
+} // namespace skate3::viewer::audio

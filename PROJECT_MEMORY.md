@@ -5,6 +5,11 @@ Last reviewed: 2026-10-27.
 
 ## Target and approach
 
+- **Hard requirement (user, 2026-11-03): everything must be designed so the whole
+  game can be built from a user-supplied Skate 3 ISO or `default.xex` (plus the TU3
+  update).** No feature may rely on files that cannot be regenerated from those.
+  Rule, checklist and status: `AGENTS.md` "BUILD FROM THE USER'S OWN GAME",
+  `tools/installer_manifest.json`, `research/RETAIL_BUILD_PIPELINE_AUDIT.md`.
 - Native **C++**, retail **Skate 3 Xbox 360 TU3, Easy**. Physics/feel comes first.
   The long-term goal is 1:1 behavior; it has not been hardware verified.
 - Use existing implementations and original Xbox evidence before approximating.
@@ -253,3 +258,5 @@ crossbar handler lead is withdrawn by new boundary/symbol evidence. The user's
 physics cleanup remains in force; symbol availability is not authorization to
 restore archived physics implementations. All original/derived payloads stay
 ignored and local; no commits/uploads without explicit instruction.
+
+- 2026-11-02: user said the Rust skate-audio build is "way off" and must not be used as an audio reference. Use the retail binary (IDA on a scratch copy of the TU3 i64), retail data files and retail captures instead.

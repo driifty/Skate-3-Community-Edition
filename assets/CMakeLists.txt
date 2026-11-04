@@ -1,5 +1,6 @@
 # Visual asset loading (renderer-owned). No dependency on skate3_core or Vulkan.
 add_library(skate3_assets STATIC
+  src/scoring_vault.cpp
   src/apt.cpp
   src/apt_localization.cpp
   src/apt_renderer.cpp
@@ -9,6 +10,9 @@ add_library(skate3_assets STATIC
   src/mission_entry.cpp
   src/loading_screen.cpp
   src/trick_display.cpp
+  src/hud_central.cpp
+  src/end_challenge.cpp
+  src/hud_timer.cpp
   src/welcome_setup.cpp
   src/freeskate_options.cpp
   src/phone_list.cpp
@@ -35,6 +39,7 @@ add_library(skate3_assets STATIC
   src/rx2_ui_textures.cpp
   src/zlib_inflate.cpp
   src/skate_map.cpp
+  src/object_dropper.cpp
   src/skater_model.cpp
   src/big_archive.cpp
   src/attrib_vlt.cpp
@@ -83,6 +88,22 @@ add_executable(skate3_big_extract tools/big_extract.cpp)
 target_link_libraries(skate3_big_extract PRIVATE skate3_assets)
 if(MSVC)
   target_compile_options(skate3_big_extract PRIVATE /W4 /WX /permissive-)
+endif()
+
+# Read-only search of decoded BIG entries for a string (research diagnostic).
+add_executable(skate3_big_grep tools/big_grep.cpp)
+target_link_libraries(skate3_big_grep PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_big_grep PRIVATE /W4 /WX /permissive-)
+endif()
+
+add_executable(skate3_attrib_class_layout tools/attrib_class_layout.cpp)
+target_link_libraries(skate3_attrib_class_layout PRIVATE skate3_assets)
+
+add_executable(skate3_rx2_texture_dump tools/rx2_texture_dump.cpp)
+target_link_libraries(skate3_rx2_texture_dump PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_rx2_texture_dump PRIVATE /W4 /WX /permissive-)
 endif()
 
 add_executable(skate3_world_frames tools/world_frames.cpp)

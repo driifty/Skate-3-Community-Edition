@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include "skate3/assets/retail_screen.hpp"
+#include <optional>
+#include <vector>
+
+namespace skate3::assets {
+// The single-player end-of-challenge screen: hudComponents/endchallenge_small (FrontEndState_EndChallengeOptions,
+// OnEnter 825F0CE8). research/FTL_MISSIONS_GUIDE.md section 4.
+// RECOVERED: the challenge stategraph sets the option slots (FrontEnd.SetEndChallengeOption); the movie reads them
+// through Mission.GetNumEndMissionOptions (825BC6A0: up to 4, until Unknown = 12) and GetEndMissionOptionText
+// (825BC700: resolver 825ECF80, then the 128-byte ID table at 0x8221EB28); option 0 is the A button, 1 B, 2 X
+// (AddItem order in SetupOptions). Mission.Results_GetKilledIt picks the "killed" / "owned" panel.
+enum class EndMissionOption : int {
+    Continue = 0, Retry = 1, Rematch = 2, ViewPhotos = 3, ViewReplay = 4, SaveReplay = 5, OnlineScores = 6,
+    ViewDemoPhotos = 7, Quit = 8, HighlightReel = 9, ContinueRetry = 10, RetryQuit = 11, Unknown = 12, Next = 13,
+    Previous = 14, ShowGamerCard = 15, ExitPartyPlay = 16, AdjustSettings = 17, MoreActivities = 18, ChangeDifficulty = 19
+};
+// 825ECF80: Continue_Retry -> Continue when won, else Retry; Retry_Quit -> Retry when won, else Quit.
+EndMissionOption resolve_end_mission_option(EndMissionOption, bool won);
+// The text table at 0x8221EB28 (indices 0..19).
+const char* end_mission_option_text(EndMissionOption);
+
+class EndChallengeScreen final : public RetailScreen {
+public:
+    explicit EndChallengeScreen(std::shared_ptr<const AptMovieContext>);
+    // The stategraph's option slots (unresolved, as SetEndChallengeOption stored them), the win flag and Killed It.
+    void setup(std::vector<EndMissionOption> slots, bool won, bool killed_it);
+    // The option the player chose (resolved), once; the screen asks to close after a choice.
+    std::optional<EndMissionOption> take_choice() { auto c = choice_; choice_.reset(); return c; }
+    std::vector<std::string> sounds; // Audio.PlaySound cue names (FE_SOUND_RESULTS_SCREEN), drained by the host
+protected:
+    bool on_input(FeInput) override;
+    std::optional<AptValue> native(std::string_view object, std::string_view method, std::span<const AptValue> args) override;
+private:
+    std::vector<EndMissionOption> slots_;
+    bool won_ = true, killed_it_ = false;
+    std::optional<EndMissionOption> choice_;
+};
+}

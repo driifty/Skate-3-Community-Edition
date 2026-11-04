@@ -54,3 +54,51 @@ if(WIN32 AND EXISTS "${SKATE3_REPO_ROOT}/work/retail-ui/authored/source/screens/
   target_link_libraries(skate3_welcome_setup_tests PRIVATE skate3_assets skate3_debug_viewer)
   add_test(NAME welcome_setup_authored_ui COMMAND skate3_welcome_setup_tests)
 endif()
+
+add_executable(skate3_aems_iir2_tests aems_iir2_tests.cpp)
+target_compile_features(skate3_aems_iir2_tests PRIVATE cxx_std_20)
+if(MSVC)
+  target_compile_options(skate3_aems_iir2_tests PRIVATE /fp:strict)
+endif()
+add_test(NAME aems_iir2_runtime COMMAND skate3_aems_iir2_tests)
+
+add_executable(skate3_aems_voice_tests aems_voice_tests.cpp)
+target_compile_features(skate3_aems_voice_tests PRIVATE cxx_std_20)
+target_compile_definitions(skate3_aems_voice_tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_link_libraries(skate3_aems_voice_tests PRIVATE skate3_assets winmm)
+add_test(NAME aems_voice_runtime COMMAND skate3_aems_voice_tests)
+
+# Explicit owned-data probe: arguments are audiofiles.big and decoded flip WAV directory.
+add_executable(skate3_aems_bank_probe aems_bank_probe.cpp)
+target_compile_features(skate3_aems_bank_probe PRIVATE cxx_std_20)
+target_compile_definitions(skate3_aems_bank_probe PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_link_libraries(skate3_aems_bank_probe PRIVATE skate3_assets winmm)
+
+# Explicit owned-data probe for the Foley_Cloth trick-end class and PCM route.
+add_executable(skate3_aems_cloth_bank_probe aems_cloth_bank_probe.cpp)
+target_compile_features(skate3_aems_cloth_bank_probe PRIVATE cxx_std_20)
+target_compile_definitions(skate3_aems_cloth_bank_probe PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_link_libraries(skate3_aems_cloth_bank_probe PRIVATE skate3_assets winmm)
+
+# Explicit owned-data probe for the full playercharacter_footstep AEMS class.
+add_executable(skate3_aems_footstep_bank_probe aems_footstep_bank_probe.cpp)
+target_compile_features(skate3_aems_footstep_bank_probe PRIVATE cxx_std_20)
+target_compile_definitions(skate3_aems_footstep_bank_probe PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_link_libraries(skate3_aems_footstep_bank_probe PRIVATE skate3_assets winmm)
+
+add_executable(skate3_world_ambience_tests world_ambience_tests.cpp)
+target_compile_features(skate3_world_ambience_tests PRIVATE cxx_std_20)
+if(MSVC)
+  target_compile_options(skate3_world_ambience_tests PRIVATE /fp:strict)
+endif()
+add_test(NAME world_ambience_state COMMAND skate3_world_ambience_tests)
+
+add_executable(skate3_audio_region_tests audio_region_tests.cpp)
+target_compile_features(skate3_audio_region_tests PRIVATE cxx_std_20)
+target_link_libraries(skate3_audio_region_tests PRIVATE skate3_assets)
+add_test(NAME audio_region_lookup COMMAND skate3_audio_region_tests)
+
+add_executable(skate3_ambience_pcm_tests ambience_pcm_tests.cpp)
+target_compile_features(skate3_ambience_pcm_tests PRIVATE cxx_std_20)
+target_link_libraries(skate3_ambience_pcm_tests PRIVATE skate3_assets)
+add_test(NAME ambience_pcm_runtime COMMAND skate3_ambience_pcm_tests)

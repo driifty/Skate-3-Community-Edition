@@ -10,6 +10,9 @@
 #include "skate3/assets/mission_entry.hpp"
 #include "skate3/assets/loading_screen.hpp"
 #include "skate3/assets/trick_display.hpp"
+#include "skate3/assets/hud_central.hpp"
+#include "skate3/assets/end_challenge.hpp"
+#include "skate3/assets/hud_timer.hpp"
 #include "skate3/assets/freeskate_options.hpp"
 #include "skate3/assets/phone_list.hpp"
 #include "skate3/assets/pause_submenus.hpp"
@@ -23,6 +26,8 @@
 #include "skate3/assets/rx2_ui_textures.hpp"
 #include "skate3/assets/rx2_world.hpp"
 #include "skate3/assets/game_data.hpp"
+#include "skate3/assets/object_dropper.hpp"
+#include "../src/startup_fe_sound.hpp"
 #include <windows.h>
 #include <Xinput.h>
 #include <algorithm>
@@ -30,10 +35,13 @@
 #include <chrono>
 #include <cmath>
 #include <deque>
+#include <cctype>
+#include <cstdlib>
 #include <thread>
 #include <filesystem>
 #include <fstream>
 #include "skate3/assets/native_unlock_save.hpp"
+#include "../src/mixmap_runtime.hpp"
 #include <functional>
 #include <iostream>
 #include <iterator>
@@ -76,6 +84,10 @@ struct PauseMenuOptions {
     bool setup_resources=false; // Explicit startup/setup host only; no gameplay reload overhead.
     bool all_skaters=false; // Explicit content inspection only; never normal new-profile admission.
     std::vector<std::string> unlocked_skater_recipes; // Profile producer supplies genuine later unlocks; empty starts from native seeds.
+    std::optional<std::filesystem::path> game_big_dir;
+    std::filesystem::path decoded_fe_audio;
+    float audio_volume=1.f;
+    bool mute_audio=false;
 };
 
 // Gates come from native Observatory reward references, never NPC spawn lists.
@@ -118,6 +130,14 @@ public:
     assets::WelcomeSetupScreen* welcome_setup_screen() const {return welcome_setup.get();}
     assets::WelcomeSetupModel& welcome_setup_model() {return welcome_model;}
     void upload(DebugViewer& viewer) const { viewer.upload_ui_textures(pause_textures); }
+    std::size_t texture_count() const { return pause_textures.size(); }
+    // A texture for world passes that share the APT table (visual-indicator ribbons); by name, added once. If this
+    // extends an already-uploaded table, the caller must upload the changed table before drawing it.
+    std::uint32_t add_texture(assets::SkateTexture texture) {
+        for (std::size_t i = 0; i < pause_textures.size(); ++i) if (pause_textures[i].name == texture.name) return static_cast<std::uint32_t>(i);
+        pause_textures.push_back(std::move(texture));
+        return static_cast<std::uint32_t>(pause_textures.size() - 1);
+    }
     bool same_ui_textures(const PauseMenuHost& other) const {
         if(pause_textures.size()!=other.pause_textures.size())return false;
         for(std::size_t i=0;i<pause_textures.size();++i){const auto& a=pause_textures[i];const auto& b=other.pause_textures[i];
@@ -126,6 +146,25 @@ public:
         return true;
     }
     assets::TrickDisplayScreen* trick_display_screen()const{return trick_display.get();}
+    assets::HudCentralScreen* hud_central_screen()const{return hud_central.get();}
+    // ==== missions ==== the end-of-challenge screen (hudComponents/endchallenge_small).
+    // A loss opens hudComponents/challengefailed_small instead (FrontEndState_EndChallengeOptions screens 42 / 45; same
+    // Mission natives, ID_CHALLENGE_FAILED_COMMENT0..4).
+    bool open_end_challenge(std::vector<assets::EndMissionOption> slots,bool won,bool killed_it){
+        auto* screen=won?end_challenge_.get():end_failed_.get();if(!screen)return false;
+        screen->setup(std::move(slots),won,killed_it);screen->open();return true;}
+    assets::EndChallengeScreen* open_end_screen()const{
+        if(end_challenge_&&end_challenge_->is_open())return end_challenge_.get();
+        if(end_failed_&&end_failed_->is_open())return end_failed_.get();return nullptr;}
+    bool end_challenge_active()const{return open_end_screen()!=nullptr;}
+    assets::HudTimerScreen* hud_timer_screen()const{return hud_timer_.get();}
+    // A pad input for the open end screen; the resolved choice once it is made (the screen then closes).
+    std::optional<assets::EndMissionOption> end_challenge_input(assets::FeInput input){
+        auto* screen=open_end_screen();if(!screen)return std::nullopt;
+        if(screen->input(input)){screen->close();return screen->take_choice();}
+        return std::nullopt;}
+    assets::HudObjectiveScreen* hud_objective_screen()const{return hud_objective.get();}
+    assets::HudDistanceScreen* hud_distance_screen()const{return hud_distance.get();}
     assets::FreeSkateOptionsScreen* freeskate_options_screen()const{return freeskate_options.get();}
     assets::FreeSkateOptionsModel& freeskate_options_model(){return freeskate_model;}
     // ==== session marker ==== the LB quick menu (hud2/hudphonelist) and its model; the host opens / closes it.
@@ -182,6 +221,44 @@ public:
     bool open_object_dropper(){return object_dropper_&&pause_fe->open_screen("ObjectDropper");}
     bool object_dropper_open()const{return object_dropper_&&object_dropper_->is_open();}
     assets::ParkEditModel& park_edit(){return park_edit_;}
+    // ==== object dropper ==== (research/OBJECT_DROPPER.md) the open-world catalogue straight from retail data when no exported
+    // park_catalog.txt filled it: super / sub categories = db.big fe_park_categories (super flag Hash_24F106C93466A143, label
+    // Hash_551FA5F0841F22A9, icon, sort Hash_EBF090FD5D04A1C6, as tools/menus/export_menu_data.py reads them), items = the
+    // parkassets.big dynamic recipe's <comp n=sub><mod>, asset "dmo:<mod name>". Only supers with items are kept (open world: the
+    // DMO family). Returns the item count.
+    std::size_t set_dropper_catalog(const std::vector<assets::DropperCatalogItem>& items){
+        if(!park_edit_.supers.empty()||!sound_db)return 0;
+        struct Row{std::string name,label,icon;std::uint64_t key{},parent{};bool super{};int sort{};};
+        std::vector<Row> rows;
+        const auto cls=assets::attrib_hash64("fe_park_categories");
+        const auto text=[&](const assets::AttribCollection& c,std::uint64_t f){const auto r=sound_db->resolve_field(c,f);return r&&r->value?r->value->text():std::string();};
+        for(const auto& c:sound_db->collections()){
+            if(c.class_key!=cls)continue;
+            Row r;r.key=c.key;r.parent=c.parent;r.name=sound_db->name(c.key);
+            r.label=text(c,0x551FA5F0841F22A9ull);r.icon=text(c,assets::attrib_hash64("icon"));
+            if(const auto f=sound_db->resolve_field(c,0x24F106C93466A143ull);f&&f->value)for(const auto b:f->value->raw)r.super|=b!=0;
+            if(const auto f=sound_db->resolve_field(c,0xEBF090FD5D04A1C6ull);f&&f->value&&f->value->raw.size()>=4)r.sort=f->value->as_int32();
+            rows.push_back(std::move(r));
+        }
+        std::stable_sort(rows.begin(),rows.end(),[](const Row& a,const Row& b){return a.sort<b.sort;});
+        std::size_t total=0;
+        for(const auto& sr:rows){
+            if(!sr.super)continue;
+            assets::ParkEditModel::Super super{sr.name,sr.label,sr.icon,{}};
+            for(const auto& cr:rows){
+                if(cr.parent!=sr.key)continue;
+                assets::ParkEditModel::Sub sub{cr.name,cr.label,cr.icon,{}};
+                for(const auto& item:items){std::string comp=item.category;for(auto& ch:comp)ch=static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                    if(comp==cr.name&&item.unlock.empty())sub.items.push_back({item.name,"dmo:"+item.name});}
+                total+=sub.items.size();
+                if(!sub.items.empty())super.subs.push_back(std::move(sub));
+            }
+            for(const auto& sub:super.subs){std::cout<<"DROPPER menu sub "<<sub.name<<" '"<<sub.label<<"' "<<sub.items.size()<<" items:";for(const auto& it:sub.items)std::cout<<' '<<it.name;std::cout<<std::endl;}
+            if(!super.subs.empty())park_edit_.supers.push_back(std::move(super));
+        }
+        std::cout<<"DROPPER menu catalogue: "<<park_edit_.supers.size()<<" super categories, "<<total<<" items (fe_park_categories "<<rows.size()<<" rows)\n";
+        return total;
+    }
     bool park_edit_finished(){
         const bool open=object_dropper_open(),closed=dropper_was_open_&&!open;dropper_was_open_=open;
         if(!closed||(!park_edit_.placed&&!park_edit_.deleted))return false;
@@ -321,10 +398,35 @@ public:
         crossbar_model->facts.manual_meter=settings_.manual_meter;
         if(options_)options_->free_play=crossbar_model->mode().key.starts_with("FreePlay");
         pause_fe->update(dt);
+        auto dispatch_sound=[&](const std::string& cue){
+            if(!frontend_sound||!sound_db||mute_audio||!cue.starts_with("FE_SOUND_"))return;
+            auto record=cue.substr(9);std::transform(record.begin(),record.end(),record.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
+            const auto* c=sound_db->find_collection("fe",record);if(!c){std::cout<<"FE_SOUND_NO_RECORD "<<record<<'\n';return;}
+            const auto id=sound_db->resolve_field(*c,0x8FCC7EF9B9208858ull),level=sound_db->resolve_field(*c,0x875BA75341DC8391ull);
+            if(!id||!id->value||!level||!level->value){std::cerr<<"FE_SOUND_INVALID_RECORD "<<record<<'\n';return;}
+            const auto sample=id->value->as_int32();const float gain=level->value->as_float();if(sample<1||gain<=0.f)return;
+            const float master_gain=mixmap_audio?static_cast<float>(mixmap_audio->level(viewer::audio::mixmap_keys::master,0))/32767.f:14568.f/32767.f;
+            frontend_sound->render(static_cast<std::uint32_t>(sample),gain*master_gain*audio_volume*settings_.sfx_volume);
+            const auto& pcm=frontend_sound->pcm();
+            std::size_t nonzero=0;std::int32_t peak=0;
+            for(const auto value:pcm){const auto magnitude=std::abs(static_cast<std::int32_t>(value));nonzero+=magnitude!=0;peak=std::max(peak,magnitude);}
+            frontend_sound->play();
+            std::cout<<"FE_SOUND_PLAY "<<record<<" sample="<<sample<<" frames="<<pcm.size()/6
+                     <<" nonzero_samples="<<nonzero<<" peak="<<peak<<'\n';
+        };
+        for(const auto& cue:crossbar->take_sounds())dispatch_sound(cue);
+        if(challenge_map)for(const auto& cue:challenge_map->take_sounds())dispatch_sound(cue);
+        if(hud_central){for(const auto& cue:hud_central->sounds)dispatch_sound(cue);hud_central->sounds.clear();}
+        for(auto* screen:{end_challenge_.get(),end_failed_.get()})if(screen){for(const auto& cue:screen->sounds)dispatch_sound(cue);screen->sounds.clear();}
         pause_vertices.clear(); pause_batches.clear();
         // Game Settings > HUD (+0xA4): free skate hides the trick display (StartInGame 0x825D99C8 / 0x825DA2A0); other modes always show it.
         const bool hud=settings_.hud||!crossbar_model->mode().key.starts_with("FreePlay");
         if(trick_display&&hud&&!pause_fe->active()&&!loading_outro){trick_display->update(dt);trick_display->render(pause_vertices,pause_batches);}
+        if(hud_central&&!pause_fe->active()&&!loading_outro){hud_central->update(dt);hud_central->render(pause_vertices,pause_batches);} // central challenge messages
+        if(hud_objective&&!pause_fe->active()&&!loading_outro){hud_objective->update(dt);hud_objective->render(pause_vertices,pause_batches);} // original bottom-right challenge objective card
+        if(hud_distance&&!pause_fe->active()&&!loading_outro){hud_distance->update(dt);hud_distance->render(pause_vertices,pause_batches);} // original distance meter movie
+        if(hud_timer_&&!pause_fe->active()&&!loading_outro){hud_timer_->update(dt);hud_timer_->render(pause_vertices,pause_batches);} // original challenge timer movie
+        for(auto* screen:{end_challenge_.get(),end_failed_.get()})if(screen&&screen->is_open()){screen->update(dt);if(!pause_fe->active()&&!loading_outro)screen->render(pause_vertices,pause_batches);} // end-of-challenge result
         // On Screen Help (HUDManager2::Update 0x82C0F870: visible &= IsEnabled, OnShow / OnHide on change).
         for(auto* overlay:std::initializer_list<assets::RetailScreen*>{manual_meter_.get(),trick_analyzer_.get()}){
             if(!overlay)continue;
@@ -431,6 +533,21 @@ private:
 
     void build(PauseMenuOptions& o) {
         roster_unlocks_=o.unlocked_skater_recipes;roster_all_=o.all_skaters;
+        audio_volume=std::clamp(o.audio_volume,0.f,1.f);mute_audio=o.mute_audio;
+        auto db_path=o.game_big_dir?*o.game_big_dir/"db.big":resolve_demo_asset("private/game-data/big/db.big");
+        if(std::filesystem::is_regular_file(db_path)){try{sound_db=std::make_unique<assets::AttribDatabase>(assets::load_attrib_database(db_path));}catch(const std::exception& e){std::cerr<<"FE_AUDIO database unavailable: "<<e.what()<<'\n';}}
+        auto audio_big=o.game_big_dir?o.game_big_dir->parent_path()/"audio/audiofiles.big":resolve_demo_asset("../data/audio/audiofiles.big");
+        if(o.decoded_fe_audio.empty()){std::array<wchar_t,32768> profile{};const DWORD n=GetEnvironmentVariableW(L"USERPROFILE",profile.data(),static_cast<DWORD>(profile.size()));if(n&&n<profile.size())o.decoded_fe_audio=std::filesystem::path(std::wstring(profile.data(),n))/L"Documents/Codex/private/startup-audio/sk8_menu";}
+        if(sound_db&&std::filesystem::is_regular_file(audio_big)&&std::filesystem::is_directory(o.decoded_fe_audio)){try{frontend_sound=std::make_unique<viewer::FrontendSound>(audio_big,o.decoded_fe_audio);std::cout<<"FE_AUDIO ready bank="<<audio_big.string()<<" samples="<<o.decoded_fe_audio.string()<<" volume="<<audio_volume<<'\n';}catch(const std::exception& e){std::cerr<<"FE_AUDIO unavailable: "<<e.what()<<'\n';}}else std::cout<<"FE_AUDIO unavailable: need db.big, audiofiles.big, and decoded sk8_menu WAVs"<<'\n';
+        const auto mixmap_path=o.game_big_dir?o.game_big_dir->parent_path()/"audio/MixMapSK8.mxb":resolve_demo_asset("../data/audio/MixMapSK8.mxb");
+        if(std::filesystem::is_regular_file(mixmap_path)){
+            try{
+                mixmap_audio=std::make_unique<viewer::audio::MixMapRuntime>(viewer::audio::MixMapFile::parse(read(mixmap_path)));
+                for(std::size_t input=1;input<=4;++input)mixmap_audio->set_input(viewer::audio::mixmap_keys::master,input,32767);
+                for(int frame=0;frame<5;++frame)mixmap_audio->tick(1.f/60.f);
+                std::cout<<"FE_MIXMAP ready file="<<mixmap_path.string()<<" master="<<mixmap_audio->level(viewer::audio::mixmap_keys::master,0)<<'\n';
+            }catch(const std::exception& e){std::cerr<<"FE_MIXMAP unavailable: "<<e.what()<<'\n';mixmap_audio.reset();}
+        }else std::cout<<"FE_MIXMAP unavailable: retail MixMapSK8.mxb not found; using recovered free-skate master default\n";
         const auto retail_root=resolve_demo_asset("work/retail-ui");
         const auto authored_root=resolve_demo_asset("work/retail-ui/authored");
         const auto global_path=retail_root/"english-global.bin";
@@ -586,6 +703,13 @@ private:
             entry_screen=std::make_unique<assets::MissionEntryScreen>(overlay,poster,entry_model,[this](std::string_view name)->const assets::AptTextureBinding*{const auto i=fe_images.find(name);return i==fe_images.end()?nullptr:&i->second;});
         }
         if(const auto hud=load_movie("source/screens/hud2/trickdisplay2"))trick_display=std::make_unique<assets::TrickDisplayScreen>(hud);
+        if(const auto central=load_movie("source/screens/hud2/hudcentral"))try{hud_central=std::make_unique<assets::HudCentralScreen>(central);}catch(const std::exception& e){std::cout<<"HUD_CENTRAL unavailable: "<<e.what()<<"\n";}
+        if(const auto objective=load_movie("source/screens/hud2/hudobjective2")){
+            try{hud_objective=std::make_unique<assets::HudObjectiveScreen>(objective);}catch(const std::exception& e){std::cout<<"HUD_OBJECTIVE unavailable: "<<e.what()<<"\n";}
+        }else std::cout<<"HUD_OBJECTIVE source movie missing\n";
+        if(const auto distance=load_movie("source/screens/hud2/huddistance")){
+            try{hud_distance=std::make_unique<assets::HudDistanceScreen>(distance);}catch(const std::exception& e){std::cout<<"HUD_DISTANCE unavailable: "<<e.what()<<"\n";}
+        }else std::cout<<"HUD_DISTANCE source movie missing\n";
         // Controller glyphs for CustomButton components ("button_%s.Texture"), when the challenge map did not load them.
         if(const auto buttons_path=retail_root/"buttons.rx2";std::filesystem::exists(buttons_path)&&fe_images.find("button_DPad_Up_hud.Texture")==fe_images.end()) {
             const auto rx2_bytes=read(buttons_path);
@@ -623,6 +747,16 @@ private:
                 configure_screen(*screen);
                 submenus_.push_back(std::move(screen));
             }catch(const std::exception& e){std::cerr<<"FE screen "<<row<<" unavailable: "<<e.what()<<'\n';}
+        }
+        if(const auto timer=load_movie("source/screens/hud2/hudtimer"))try{hud_timer_=std::make_unique<assets::HudTimerScreen>(timer);} // ==== missions ====
+            catch(const std::exception& e){std::cerr<<"HUD Timer unavailable: "<<e.what()<<'\n';}
+        if(const auto context=load_movie("source/screens/hudComponents/challengefailed_small")){
+            try{end_failed_=std::make_unique<assets::EndChallengeScreen>(context);configure_screen(*end_failed_);}
+            catch(const std::exception& e){std::cerr<<"HUD ChallengeFailed unavailable: "<<e.what()<<'\n';}
+        }
+        if(const auto context=load_movie("source/screens/hudComponents/endchallenge_small")){ // ==== missions ==== end-of-challenge result
+            try{end_challenge_=std::make_unique<assets::EndChallengeScreen>(context);configure_screen(*end_challenge_);}
+            catch(const std::exception& e){std::cerr<<"HUD EndChallenge unavailable: "<<e.what()<<'\n';}
         }
         // Learn > On Screen Help overlays (HUD screens 43 / 42), open for the whole session and shown by the settings flags.
         if(const auto context=load_movie("source/screens/hud2/manualmeter")){
@@ -944,6 +1078,9 @@ private:
     }
     void render_save_indicator(){if(save_indicator_)save_indicator_->render(pause_vertices,pause_batches);} // on top of everything
     std::unique_ptr<assets::TrickDisplayScreen> trick_display;
+    std::unique_ptr<assets::HudCentralScreen> hud_central;
+    std::unique_ptr<assets::HudObjectiveScreen> hud_objective;
+    std::unique_ptr<assets::HudDistanceScreen> hud_distance;
     assets::FreeSkateOptionsModel freeskate_model;
     std::unique_ptr<assets::FreeSkateOptionsScreen> freeskate_options;
     std::vector<std::unique_ptr<assets::RetailScreen>> submenus_;
@@ -1029,6 +1166,8 @@ private:
     std::optional<ParkRequest> park_request_;
     std::optional<assets::PartyPlayScreen::Location> party_play_request_;
     std::unique_ptr<assets::ManualMeterHud> manual_meter_;
+    std::unique_ptr<assets::EndChallengeScreen> end_challenge_,end_failed_; // ==== missions ==== won / lost
+    std::unique_ptr<assets::HudTimerScreen> hud_timer_;
     std::unique_ptr<assets::TrickAnalyzerHud> trick_analyzer_;
     std::map<std::string,int,std::less<>> analyzer_inputs_; // scoring_trick -> first input (private/menu/analyzer.txt)
     assets::OptionsScreen* options_=nullptr;
@@ -1054,6 +1193,11 @@ private:
     bool loading_outro=false,compact_loading_=false;
     unsigned loading_frames=0;double loading_max_gap=0;
     WORD previous_buttons=0;
+    std::unique_ptr<assets::AttribDatabase> sound_db;
+    std::unique_ptr<viewer::FrontendSound> frontend_sound;
+    std::unique_ptr<viewer::audio::MixMapRuntime> mixmap_audio;
+    float audio_volume=1.f;
+    bool mute_audio=false;
     std::size_t logged_events=0, logged_map_events=0, logged_fe_events=0;
     // cInputPad::Update 0x82966F30: one record per pad input, polled once per 60 Hz tick. held = value > 0.5, and a change
     // locks the record for 3 polls; repeat pulses on the press poll, 24 polls later (0.4 s), then every 12 (0.2 s).

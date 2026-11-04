@@ -67,6 +67,7 @@ struct SkateMaterial {
     std::vector<std::uint8_t> retail_definition; // raw v12+ retail block, empty if absent
     std::optional<RetailMaterial> retail;        // decoded form of retail_definition
     std::uint32_t native_world_params{}; // HOST bank attachment; not a wire field
+    bool host_dynamic_lit = false;       // HOST, not a wire field: draw with the sun + ambient path (object dropper props have no lightmap)
 };
 
 struct SkateTexture {

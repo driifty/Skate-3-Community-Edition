@@ -23,7 +23,9 @@ import wave
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-EXTRACT = ROOT / 'build-vulkan-debug/viewer/assets/Release/skate3_big_extract.exe'
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from retail_paths import big_extract  # noqa: E402
+EXTRACT = big_extract()
 
 
 def snr_at(data, offset):

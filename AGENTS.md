@@ -23,6 +23,21 @@ and `HANDOFF.md` before substantive work. Claude reads the same files through
 
 ## Project rules
 
+- **BUILD FROM THE USER'S OWN GAME (user requirement, 2026-11-03; applies to all work).**
+  The finished rewrite must be buildable from nothing but a user-supplied Skate 3
+  ISO or `default.xex` (plus the TU3 title-update package). Design every feature,
+  asset, tuning value and tool around that:
+  - Read data from the retail files (directly at runtime, or through an installer
+    step in `tools/prepare_game.py`); never depend on hand-made, copied or
+    Rust-pipeline-converted files without a retail-based generator.
+  - Prefer values read from retail data (`db.big`, archives, the TU3 image) over
+    constants typed into code. Anything that cannot yet come from retail files must
+    be labelled PROVISIONAL and listed in `tools/installer_manifest.json`.
+  - Every new runtime input gets an entry in `tools/installer_manifest.json` with its
+    producer and status, and a check that regenerating it from retail files works.
+  - IDA, Rust references and captures are research aids only; nothing the build
+    needs may require them. Never ship or commit retail assets.
+  See `research/RETAIL_BUILD_PIPELINE_AUDIT.md` for the current state.
 - Target: native C++ Skate 3 Xbox 360 TU3, Easy; prioritize physics and feel.
   Consult existing implementations before inventing replacements. Keep the C++
   runtime; references do not change the implementation language or target game.
