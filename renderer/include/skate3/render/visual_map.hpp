@@ -6,6 +6,7 @@
 #include <array>
 #include <cstdint>
 #include <span>
+#include <string_view>
 #include <vector>
 
 // CPU-side preparation of visual map geometry for the GPU. Positions, UVs and
@@ -44,6 +45,9 @@ inline constexpr std::uint32_t native_frame = 1u << 5; // full-float authored T/
 // Living world actors (map.frag): the material takes the i_colorize_red / i_colorize_blue mask of livingworld_stamp /
 // vehicle _defaultPS; bits 16..23 hold its look slot (FrameParams::actor_looks, 1-based; 0 none).
 inline constexpr std::uint32_t colorize = 1u << 9;
+// TU3 draws the material's effect with back faces culled (RECOVERED, research/CULLING.md: Xenos cullmode raw 5 in its default
+// technique = VK_CULL_MODE_BACK_BIT here). Opaque ranges are drawn in cull runs; the sorted blend draw drops those back faces in map.frag.
+inline constexpr std::uint32_t culls_back = 1u << 10;
 inline constexpr std::uint32_t actor_slot_shift = 16;
 } // namespace visual_material_flags
 
@@ -68,6 +72,14 @@ struct VisualMapData {
 };
 
 VisualMapData build_visual_map(const assets::SkateMap&, const assets::SkaterModel* = nullptr);
+// RECOVERED (research/CULLING.md): whether TU3 culls back faces for this Attribulator material ("environment.default"), i.e. whether
+// its effect's default technique, pass 0 uses the cull-CW rasterizer state. False for the two-sided effects (tree, treeanimate,
+// vertexanimate, trafficlight, park / dynamic-object alpha test, glare, godray) and for names with no recovered effect (model_default).
+bool retail_material_culls_back(std::string_view attribulator_material);
+// One draw of an opaque index range: [first, first + count) of the uploaded index buffer, all with the same culls_back flag.
+struct CullRun { std::uint32_t first{}, count{}; bool cull_back{}; };
+// Splits opaque_indices[first, first + count) into runs where the triangles' culls_back flag changes; draw order is unchanged.
+std::vector<CullRun> cull_runs(const VisualMapData&, std::uint32_t first, std::uint32_t count);
 // Presentation-only rigid skinning. Transforms map board-root bind space into
 // world space. Normals follow rotations; original UVs/topology/materials survive.
 std::vector<assets::SkateVertex> skin_rigid_vertices(const assets::SkaterModel&, std::span<const Mat4>);

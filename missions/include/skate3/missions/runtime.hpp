@@ -32,6 +32,10 @@ struct Mission {
     std::vector<Volume> volumes;
     std::vector<Objective> objectives;
     std::vector<std::uint32_t> owned_objectives;
+    // v9: a `teleports` challenge (ChallengeType 45) moves the skater to TeleportExitLocation: a world (collection name, e.g.
+    // dist_megapark_full, and its WorldStream) and a locator of that world; entered through the TeleporterTrigger volume.
+    struct TeleportExit { std::string world, stream, locator; std::array<float,16> transform{}; std::uint64_t volume{}; };
+    std::optional<TeleportExit> teleport;
 };
 struct MapFilter { std::string id,label,helper,source; };
 struct MapLocation { std::string id,title,description,locator; std::array<float,16> transform{}; };

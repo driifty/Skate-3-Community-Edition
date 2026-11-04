@@ -67,7 +67,7 @@ void main() {
     }
     if((materials[3u*in_material+1u].w&128u)!=0u){
         uint profile=materials[3u*in_material+2u].w;
-        uint index=(in_material-1u)*64u+20u;
+        uint index=(in_material-1u)*96u+20u; // retail_world.cpp words_per_material
         float anchor=uintBitsToFloat(packUnorm4x8(texelFetch(sampler2D(textures[nonuniformEXT(profile)],samplers[0]),ivec2(index%256u,index/256u),0)));
         gl_Position=pc.view_projection*vec4(in_position+vec3(pc.camera_position.x,anchor,pc.camera_position.z),1);
         gl_Position.z=0.0000001*gl_Position.w; // reference reverse-Z far placement

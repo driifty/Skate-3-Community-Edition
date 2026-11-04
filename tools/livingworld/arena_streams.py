@@ -42,13 +42,20 @@ def setup_imports(setup_source):
             sys.path.insert(0, str(p))
 
 
-def load_sim_assets(setup_source, big_path, with_pres=False):
-    """{asset_id: (cell_file_name, arena_bytes)} for every Sim asset of a district big (first copy wins)."""
+def load_sim_assets(setup_source, big_path, with_pres=False, stream=None):
+    """{asset_id: (cell_file_name, arena_bytes)} for every Sim asset of a district big (first copy wins).
+
+    `stream` (e.g. "DIST_AGPark") limits the read to that world's folder `data/content/world/stream/<stream>/`: a DLC package
+    big holds mission streams with the same cell names (cSim_Global.xsf) and, in the San Van Party / Skate.Create packs, two worlds
+    whose cell names collide. Without it the big must hold one world (the base `worldDIST_<District>.big`)."""
     setup_imports(setup_source)
     from skate3_streams import read_atoc, read_sfil
     from tools.owned_game.big import BigArchive
     big = BigArchive(Path(big_path))
-    index = next(e for e in big.entries if e.path.endswith('_Sim.xst'))
+    folder = f'data/content/world/stream/{stream}/'.lower() if stream else None
+    def in_world(entry):
+        return folder is None or (entry.path.lower().startswith(folder) and '/' not in entry.path[len(folder):])
+    index = next(e for e in big.entries if e.path.endswith('_Sim.xst') and in_world(e))
     assets = {}
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
@@ -57,7 +64,7 @@ def load_sim_assets(setup_source, big_path, with_pres=False):
         by_id = {r.asset_id: r for r in records}
         for entry in big.entries:
             name = Path(entry.path).name
-            if not (name.startswith('cSim_') and name.endswith('.xsf')):
+            if not (name.startswith('cSim_') and name.endswith('.xsf')) or not in_world(entry):
                 continue
             (tmp / name).write_bytes(big.read(entry))
             for asset in read_sfil(tmp / name, records, require_all_records=False, record_index=by_id):

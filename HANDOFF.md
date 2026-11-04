@@ -1,9 +1,62 @@
 # Shared Codex / Claude handoff
 
 Format version: 1
-Updated: 2026-11-01
-Updated by: Claude (save files; earlier Claude / Codex checkpoints preserved below)
-Checkpoint: every Skate 3 save file reverse engineered and documented; the port reads and writes the real SKATER.P (skater, settings, team, unlocks), every other component typed with a documented hook; committed and pushed in the 2026-11-01 branch merge below
+Updated: 2026-11-03
+Updated by: Claude (all worlds + DLC; earlier Claude / Codex checkpoints preserved below)
+Checkpoint: every Skate 3 world incl. the 7 DLC worlds loads and is reachable as in TU3 (Locations, skate.Park, walk-in teleports, challenges); all DLC content catalogued; Edit Skater loads DLC parts and the promo-code items; uncommitted
+
+## Marker return / respawn: flashes and the bugged-out skater (Claude, 2026-11-04; uncommitted, commit only when the user asks)
+
+User: "look into spawning in and going back to the marker cause atm its really buggy it like flashes shit on the screen and then
+sometimes when teleporting will explode/bug the character out". Research (two Sonnet agents, IDA copies sk83_tu3-respawnfx.i64 /
+sk83_tu3-tpreset.i64, dumps research/private/tu3/symbols/respawnfx/ and tpreset/; reports respawn-fx-camera.md and
+teleport-tick-reset.md in the side-session notes folder of local_381e03af). Durable write-up: research/SESSION_MARKER.md.
+WHAT WAS WRONG (all on the shared teleport route: marker return, bail respawn, Challenge Map Locations, district-travel arrival):
+1. Static flicker (HOST bug): the frame loop passed 0 to set_teleport_progress on every frame that ran no physics tick, so at
+   uncapped frame rates (most frames run no tick) the blur stand-in flickered on / off while LB + D-pad up was held.
+2. Camera sweep (HOST bug): a camera reset updated camera_current but kept camera_previous, so the frames between the teleport
+   tick and the next interpolated the camera from the old spot to the new one through the world.
+3. One tick of T-pose (port deviation): TU3's TeleportPlayerNow 82DB8998 runs Skeleton::ProcessData on THIS tick's AnimOut and
+   UpdateGroundSkateboard 82BDF7C0 with Skeleton+16508 set, so GeneralUpdate 82BDCA38 calls ResetSkeleton 82BE2798 inside the
+   teleport input (UpdateHookPositions 82BE1618 returns false while +16508 is set; the graph ran earlier in SimUpdate1 82859E70).
+   The port waited for the next tick's graph pose and drew SkaterAssembly::reset's default (arms-out) pose at the new spot for a
+   tick, then the presentation interpolated from that pose into the riding pose (the "explode"). RECOVERED, 82DB8D38..8D6C.
+4. IsSafeToUseSessionMarker 828977A8 was ported as "not 702" only. TU3 also refuses while State69 (a committed reset) and while
+   State59 with PhysOut Skeleton+604 (the Wipeout300 Fill's copy, 82D3EFBC, of wipeoutState+569 = the automatic reset armed by
+   ShouldTeleport 82D3E980). RECOVERED.
+5. The static stand-in kept half the scene at full strength; TU3 mixes scene and noise by (1 - t, t) (PostFX::SetNoiseParameters
+   827EDE58, no smoothing, off on the first tick without a post), so the cut is fully hidden at 1.0. RECOVERED (noise shader
+   itself not recovered: postfx_basictex_fisheye_noisePS.fpo INFERRED).
+FIX (tools/deck_viewer/main.cpp unless noted): marker_progress persists across tick-less frames; a camera reset sets
+camera_previous = camera_current; reset_skater_to_animation (the old deferred block as a lambda) runs in the 702 teleport branch
+on this tick's graph output before place_skater (the deferred path stays only for the paused return at startup); marker_step's
+safe = !702 && !State69 && !(State59 && Skeleton604) (new wipeout_reset_armed_604 from the 300 Fill); viewer/examples/
+pause_menu_host.hpp tint = sqrt(1 - t) (both blur passes multiply by it: scene weight 1 - t). Docs: research/SESSION_MARKER.md,
+tools/deck_viewer/session_marker.hpp header, tools/deck_viewer/README.md "Session marker".
+NOT CHANGED (follow-ups): the port's teleport input still returns before the physics (TU3 runs that tick's physics in state 100);
+the initial spawn is a different TU3 path (cMsgSpawnPlayer -> PlayerUI::ReceiveSpawnMsg 82899670 -> OnCommand case 3 ->
+AdjustSpawnPosition 82598428 -> SpawnPlayer 82598748, board root at the ground hit + 0.15 m, state 100, Skeleton::Reload ->
+ResetSkeleton; no 702, no +0.1 m, no drop) while the port drops the board from 1 m above the map spawn with the skater in the
+bind pose (all 37 scripts start from that drop); the static has no noise pass.
+CHECKS: build-vulkan-debug, Release, target skate3_deck_viewer, clean, 0 warnings (the tree includes the other sessions' uncommitted
+work). Hidden runs on scratch save copies; "before" = the playtest exe (build-dist, md5 64ce221f, = build-fps 18:25), "after" =
+this build. University scripted marker returns (session scratchpad scripts/m*.txt): riding, at an ollie take-off, mid-air
+(KnownAir), off board to an off-board mark, riding to an off-board mark, four returns in a row: the skater stays stable (hips
+under 4 m/s and within 0.9 m of the deck in the 90 ticks after each). IndustrialSkatePark ride_ollie_kickflip (300 at tick 436):
+a return 0.37 s into the bail is allowed and clean in both; a return 4.7 s in (auto reset armed) teleported mid-bail before, and
+after it is refused, the auto respawn runs (734) and the return follows on the first safe tick. --record: the marker return
+shows no default-pose frame, the scene is fully covered over the cut and the first clear frame has the skater riding at the
+mark; the bail respawn cuts from the ragdoll to the posed skater. Live frame loop (SKATE3_HIDDEN_UNCAPPED=1, about 115 fps
+hidden, --camera-trace 1): before, 1 presented frame 3 m along the 11 m camera jump; after, none. 37 scripts (--advance-ticks
+60), before vs after: all exit 0, 0 graph diagnostics, 36 identical after dropping timing / save lines; surface_water differs
+only after its water respawn (the same-tick reset), with the same state sequence and ending. Observation: the stock
+wipeout_bad_landing no longer bails on the current tree (200 201 100, no ollie), in the playtest exe too.
+NOT RUN: ctest; a visible run with a controller; a TU3 capture of the static. Nothing committed.
+PLAYTEST (user: "Package playtest", and to ship the back-face culling with it, 2026-11-04): build-dist _internal exe = this build
+(md5 5789efe0..., 21:29; it also carries the uncommitted back-face culling, which has no runtime switch and whose shaders are
+compiled in); the previous exe (md5 64ce221f, the 18:25 DLC-fix build) is in this session's scratchpad playtest-before-marker\.
+The zip's exe entry replaced with 7-Zip `u` (one entry, md5 checked). Hidden smoke test from build-dist with its own data on scratch
+save copies: exit 0, a marker return with the same-tick reset, SHUTDOWN clean, 0 validation messages.
 
 ## Uncapped frame rate (Claude, 2026-11-03; pushed at the user's request)
 
@@ -49,14 +102,223 @@ later"). So the uncapped default is now IMMEDIATE, else MAILBOX (vk_renderer.cpp
 images 4`, `--vsync` prints `mode fifo images 3`. Cross-threading the frame is the side session "Cut and spread the deck viewer's per-frame CPU
 work" (local_2d0db008, build dir build-mt); paused by the user, notes in its side-session folder (main-thread-threading/HANDOVER.md).
 PLAYTEST: another session put build-vulkan-debug's 20:11 exe (uncapped MAILBOX, XInput fix) into build-dist at 20:34 and rebuilt the zip at 20:40;
-the build-fps 21:08 exe (same tree + IMMEDIATE + 4 images) replaces it (exe + the zip's exe entry via 7-Zip) once the open playtest closes; the
-previous exe is kept in the session scratchpad (playtest-exe-before-fps).
-TODO (user, 2026-11-03): add backface culling. Every world pipeline draws with VK_CULL_MODE_NONE (vk_renderer.cpp make_pipeline default; map
-opaque / blend pipelines in the map pipeline set; the shadow pass "cull mode is not recovered"); only the hair passes cull (front, then back).
-Recover TU3's per-material / technique cull state first (two-sided materials such as foliage, fences and decals must stay unculled) and keep the
-winding note in make_pipeline (Y-flipped projection, CCW = front). Separate from frustum culling: the whole district is still drawn every frame.
+the build-fps 21:08 exe (same tree + IMMEDIATE + 4 images) replaced it at 21:34 (exe + the zip's exe entry via 7-Zip `u`; zip 4717 entries,
+2.42 GB); hidden smoke test from build-dist with its own data on scratch save copies: exit 0, mode immediate images 4, SHUTDOWN clean, 0 graph
+diagnostics, 0 validation messages. The previous exe is kept in the session scratchpad (playtest-exe-before-fps).
+DONE 2026-11-04 (was the user's backface-culling TODO): see "Back-face culling (Claude, 2026-11-04)" below. Frustum culling is still not done:
+the whole district is still drawn every frame.
 NOT DONE: the 37-script check predates the image-count and IMMEDIATE changes (both presentation only); no ctest run in build-fps; the 3-vs-4 image
 gain is from uncontrolled runs (different scenes).
+
+## Back-face culling (Claude, 2026-11-04; side session of the uncapped-fps work; uncommitted, commit only when the user asks)
+
+User TODO (2026-11-03): add back-face culling as in TU3, nothing visibly disappearing. Evidence in research/CULLING.md (IDA copy
+research/private/tu3/symbols/sk83_tu3-cull.i64, dumps and parser in .../symbols/cull/).
+- RECOVERED: TU3's cull mode is per effect / technique / pass, never per material. Each effect's generated SetTechnique (87 of them,
+  82CAA0F8..82CF4F58; technique key = FNV-1 of the name) points pass+96 at one of five RasterizerStates built in 82CF5A10. The pass apply
+  82CA5C60 sets it (Device::SetState 82A7BB98 writes the Xenos PA_SU_SC_MODE_CNTL cull bits). The scene loop 827FAF50 and the CSM caster loop
+  827FC8E8 have no override. `default` technique: every environment / decal / glass / water / terrain / sky / incandescent effect culls (raw 5),
+  and so do all character effects. tree, treeanimate, vertexanimate, trafficlight, park alpha test and dynamic-object alpha test draw
+  two-sided. **environmentsimple.alphatest (fences, grilles, some DLC leaf cards) culls in TU3.** Hair passes: raw 6, 5, 5. `shadow`
+  technique: raw 6. Attribulator material -> effect -> cull: research/private/tu3/symbols/cull/material_cull.tsv.
+- INFERRED mapping, confirmed on data: raw 5 = VK_CULL_MODE_BACK_BIT, raw 6 = FRONT, under make_pipeline's CCW front face and Y-flipped
+  projection. Scratch check over 7 maps: 99.6-100% of the newly culled triangles wind CCW around their normals. The shadow atlas keeps TU3's
+  orientation (shadows.hpp negates clip y), so the shadow technique is FRONT.
+- CODE:
+  - renderer/include/skate3/render/visual_map.hpp: `visual_material_flags::culls_back` (bit 10), `retail_material_culls_back`, `CullRun`,
+    `cull_runs`.
+  - renderer/src/visual_map.cpp: the flag comes from the Attribulator name for map materials, and from "Retail_<slot>" non-hair names
+    for the skater / board. Living-world bundles stay unculled (recipe type -> collection not recovered). The map's opaque triangles are
+    grouped culled-first, then two-sided, each in source order (2 draws).
+  - renderer/src/vk_renderer.cpp:
+    - The opaque map pipeline uses VK_DYNAMIC_STATE_CULL_MODE, and the map, actor and board opaque ranges draw as cull runs.
+    - The shadow caster pipeline uses FRONT (it was NONE).
+    - The hair passes are unchanged; TU3's third hair pass is not drawn.
+  - renderer/shaders/map.frag: the sorted blend draw stays unculled, and back faces of culls_back materials are discarded (the same image).
+    This replaces the glass-only rule keyed on the Rust-inferred render flag 4.
+  - Test test_tu3_cull_state in tests/rendering/rendering_tests.cpp.
+  - Docs: ATTRIBULATOR_MATERIALS.md cull row, COORDINATES.md winding row, GLASS.md, PROJECT_MEMORY.md.
+- BUILD: own dir build-cull (build-vulkan-debug's SKATE3_* options, Vulkan SDK 1.4.363.0, VS 17 2022 x64), Release, skate3_deck_viewer +
+  skate3_rendering_tests: clean, no warnings; skate3_rendering_tests PASS 1056. Not run: full ctest. Compared exes: before 19:34 (tree as
+  found), after 20:16 (= this change). Another session's later tools/deck_viewer/main.cpp / session_marker edits (20:50+) are in neither.
+- SCREENSHOTS (hidden, --no-controller, scratch profile/career copies; `--advance-ticks 180 --start-paused --standard-camera --frames 150`,
+  which is bit-exact run to run; 150 frames, since 5 still shows the loading screen):
+  - Views: University, DownTown, MegaPark (Stadium), Industrial, SanitariumDLC, DLC_DW_MegaCompund, each from the spawn and with
+    --spawn-yaw 180.
+  - Before vs after differs in 0-0.18% of pixels.
+  - Changes: single-pixel silhouette edges, a few small one-sided pieces seen from behind (an Industrial roof overhang, a speck in a
+    DW pool), and in SanitariumDLC ~1,250 px of `environmentsimple.alphatest` leaf cards on the 0xD422B0ED19E28129 trees, seen from
+    behind.
+  - Those cards have no reversed twin triangles in any map, while other materials keep theirs, so TU3's data is single-sided there and
+    TU3 hides them from behind too. This is the one visible disappearance.
+  - Skater, board and their shadows are pixel-identical in every view, so the shadow FRONT cull changed nothing visible here.
+  - Images: private/culling-2026-11-04/ (before/, after/, diff-strips/, crops/).
+- GPU TIME (hidden, 720p internal in a 2560x1440 window, paused view, SKATE3_GPU_TIMING=1, SKATE3_SWAPCHAIN_IMAGES=8, before/after interleaved;
+  GPU_TIMING frame_ms median, ms):
+
+  | World | Before | After |
+  |---|---|---|
+  | University | 4.71 / 4.51 | 3.16 / 3.16 |
+  | DownTown | 4.65 / 4.58 / 4.79 | 3.76 / 2.95 / 2.92 |
+  | SanitariumDLC | 4.22 / 3.45 | 1.82 / 2.40 |
+  | MegaPark | 2.40 / 0.66 | 0.50 / 0.42 |
+
+  Caveats:
+  - Without SKATE3_SWAPCHAIN_IMAGES=8, hidden frame_ms includes the wait for a swapchain image.
+  - GPU clocks drift between hidden runs (MegaPark before: 2.40 vs 0.66 ms), so only adjacent A/B pairs compare. Absolute numbers are
+    not visible-window costs.
+  - An earlier per-material-run version (1,701 draws in University) cost ~0.05-0.1 ms of CPU recording; grouping the map removed that.
+    CPU draw-minus-waits in University is now 0.88 / 0.81 ms after vs 0.89 / 0.83 before.
+  - The user's visible check is LAUNCH_FPS.cmd (not run here).
+- REGRESSION: 37 scripts (tools/deck_viewer/scripts, hidden, --no-controller, University, fresh scratch profile + career copy per run). Before exe vs
+  after exe: all exit 0, 37/37 SCRIPT_DONE, 0 validation messages. All 37 are identical after dropping timing lines and CAMERA_CHECK and
+  masking SHUTDOWN's wall-clock `presented=` count. Physics unchanged.
+- DECISION (user, 2026-11-04: "Keep TU3 culling"): environmentsimple.alphatest stays culled as in TU3, so its single-sided cards (some
+  SanitariumDLC leaves, fences, grilles) are not drawn from behind. Do not add a host two-sided exception.
+- FIXES THE COINCIDENT TWIN BUG (dlc-lightmap-half.md in local_58122b89's notes; detector research/private/tu3/symbols/dlclm/twins.py):
+  - The bug: closed slabs and cards carry a second, opposite-facing copy of the same triangles with its own dark lightmap bake. With
+    culling off, reverse-Z GREATER_OR_EQUAL let the later copy win the coplanar tie. TU3's environment and tree depth states (8307DDA0,
+    8307DDA8) are D3DCMP_LESSEQUAL, which is the same tie rule, so culling is what hides the underside (RECOVERED, 82CF5A10).
+  - Hawaiian Dream plaza (`--world dlc_dw_megacompound --spawn 66.5,6,44 --spawn-ground --spawn-yaw 0`, materials 604 decal_tileable and
+    625 environment.default, both culled): the big black area around the mosaic disc is now lit sandstone with soft planter shadows,
+    like the RPCS3 reference (f3853dc8 session images\3.webp).
+  - MegaPark: the hanging jersey banners (materials 82 / 33 / 22, environment.default) showed their dark backs and now show the lit
+    "00" / "40" / "13" fronts.
+  - AGPark's dark twins (materials 332 / 326) are tree.default, which TU3 draws two-sided, so culling rightly leaves them. Which copy wins
+    there depends on TU3's sort-key draw order, which the port does not reproduce: open.
+  - DownTownSkateParkNightDLC (168, glass) and Zen (1): my framings changed only 1-2 px, so I can't confirm or rule out a fix there.
+  - Images: private/culling-2026-11-04/twins/ (before/, after/, strips/); script spots.ps1 in the session scratchpad.
+- OPEN:
+  - AGPark's tree.default twins (see above).
+  - The living-world bundles' cull states.
+  - model_default (no collection; unculled).
+  - TU3's third hair pass.
+  - Frustum culling.
+  - The playtest in build-dist has this since 2026-11-04 21:29: it shipped with the marker / respawn fixes at the user's request
+    (see "Marker return / respawn" above).
+
+## DLC world bugs (user report 2026-11-03, worked 2026-11-04; Claude; uncommitted, commit only when the user asks)
+
+User's list (2026-11-03): night sky missing, park assets clip (note only: the full park editor is planned), water, a big shadow on Danny Way's
+Hawaiian Dream, foliage missing lighting, "the text literally saying teleport isnt there sometimes" (Maloof NYC 2010 immune). Research by four
+Sonnet agents (reports in the side-session notes folder of local_58122b89: dlc-sky.md, dlc-foliage-water.md, dlc-hawaiian-shadow.md,
+dlc-teleports.md; IDA copies sk83_tu3-dlc{sky,mat,shadow,tele}.i64, dumps research/private/tu3/symbols/dlc{sky,mat,shadow,tele}/). Build: build-fps.
+- NIGHT SKY (fixed, data): the three missing render locations are missing in retail too (TU3 falls back to `default`, as the port does); the
+  night is the world record's own sky model (After Dark DIST_skyboxnightdlc, Downtown Night DIST_skyboxnightcreate; Back Lot the day DIST_skybox).
+  New private/retail-sky/{SanitariumDLC,DownTownSkateParkNightDLC,BackLotParkDLC}.s3skater from new tools/prepare_dlc_skies.py (the batch
+  sky export with TU3's fallback) + tools/prepare_retail_sky.py. research/WORLDS.md section 1. Not fixed: the skater is lit as by day there
+  (TU3 lights dynamic objects from baked world probes, INFERRED; the port reads no `*.irradiance`).
+- FOLIAGE (fixed, code): g_ViewDotLight had y / z swapped (port (x, 0.4, 0.02), TU3 writer 828012D0 stores (x, 0.02, 0.4, 0) at +0xF0,
+  828018B8..C8 RECOVERED); tree_defaultPS floors lightmap^2 at c0.y, so trees in baked shade were flat (After Dark's whole canopy). Only the two
+  tree programs read it; every world's trees in shade get darker, lit ones unchanged. viewer/src/retail_world.{hpp,cpp} (view_y / view_z),
+  debug_viewer.cpp, docs/rendering/SKY_POSTFX.md.
+- WATER (fixed, code + generated): `water.alpha` / `flowingalpha` (effects wateralpha / flowingwateralpha) had no native program -> flat
+  diagnostic fill (Hawaiian Dream pools, DownTown's 35). Added both programs (tools/generate_world_shader.py; src/generated/world_native.*
+  regenerated from the park bundle + the two verified programs: 0 lines removed, 20 exact roundtrips; old pair in the session scratchpad
+  generated-backup\), selected like water (retail_world.cpp), alpha_mode 2 (blend, INFERRED). DW 925 -> 939 native materials, DownTown
+  13058 -> 13093. Pools now animated but dark (dark pool interior); not checked against a TU3 capture. docs/rendering/WORLD_MATERIALS.md.
+- TELEPORT TEXT (fixed, code): the Locations details pane's "Teleport" option needs `can_travel`; WorldDirectory searched only the current map's
+  folder + private/maps, so from inside a DLC world every base-world row had none (Maloof NYC's row is a DLC map: always found). main.cpp now
+  keeps every map folder the run loaded from (FreePlaySession::map_dirs) and the installed maps beside --anim-assets. Hidden test (Zen, the
+  user's playtest save copy, Locations > Downtown > Aletown): before no "Teleport", after "Teleport" + A Select.
+- DLC CHALLENGES ON A SAVE (fixed, code; found with the above): restoring a saved career replaced the career start, so DLC challenges (Danny Way's
+  4 walk-in teleports included) never appeared with the user's save. MissionHost::restore_career re-applies the DLC part (TU3 re-activates unfired
+  persistent actions at load, 827CEA60; INFERRED mapping): user save 7 -> 17 available (log CAREER_DLC_START); the 5 dwgh ones belong to the
+  unloadable Greatest Hits world. Side effect: that career change writes the profile once (save icon), as any career change does.
+- HAWAIIAN DREAM SHADOW (FIXED by back-face culling, "Back-face culling" section above, session local_2d120a6c, build-cull; verified
+  2026-11-04 on its before/after strip private/culling-2026-11-04/twins/strips/DW-plaza-wide-0_0.png: the black area is lit sandstone; also
+  fixes MegaPark's banners; AGPark's twins are tree.default, two-sided in TU3, still open; not in the playtest yet): the user's RPCS3 shot shows the plaza floor around the mosaic disc lit; the port draws it black. Material 604
+  (`decalenvironment_tileable`) holds 84 downward-facing triangles exactly coincident with 84 of its upward ones: the slab's underside, with
+  its own legitimately dark lightmap chart (the right half of the lens island on page 0x351b97b1a26729a3). They come later in the index buffer,
+  so with VK_CULL_MODE_NONE and reverse-Z GREATER_OR_EQUAL the underside wins the coplanar tie (RECOVERED from the data; the texture, its decode
+  and the material binding are correct). Winding agrees with the vertex normals on all 390 triangles. The same coincident pairs show in AGPark
+  (~480 m2), DownTownSkateParkNightDLC, MegaPark, Zen (detector research/private/tu3/symbols/dlclm/twins.py; report dlc-lightmap-half.md in the
+  local_58122b89 notes folder). Repro: `--world dlc_dw_megacompound --spawn 66.5,6,44 --spawn-ground --spawn-yaw 0`.
+- New diagnostic: `--map-view lit|albedo|lightmap|material|decal` (deck viewer README).
+- CHECKS (build-fps Release, target skate3_deck_viewer, clean; hidden runs, scratch save copies): all 7 DLC worlds load and shut down clean
+  (before / after screenshots in the session scratchpad shots-before\, shots-sky\, trees\, dwdisc\, dwpool\, downtown\); 37 scripts, last
+  night's playtest exe (21:08) vs this build: all exit 0, 37 SCRIPT_DONE, 0 graph diagnostics; after dropping timing / save lines 35 differ
+  only in CAMERA_CHECK and 2 are identical: physics unchanged. Not run: ctest; a visible check.
+- PLAYTEST (updated at the user's request): build-dist _internal exe = this build (18:25, hash 824661B8D69C; the previous 21:08 exe is in
+  the session scratchpad playtest-before-dlcfix\) + the three night skies in _internal/private/retail-sky; the zip's exe entry replaced and
+  the three skies added with 7-Zip `u` (4717 -> 4720 entries). Hidden smoke tests from build-dist with its own data on scratch copies of
+  game_data/profile: University start and After Dark exit 0, clean shutdown, CAREER_DLC_START 10, night sky on.
+
+## All Skate 3 worlds + DLC, DLC content, Edit Skater DLC (Claude, 2026-11-03; uncommitted, commit only when the user asks)
+
+User (2026-11-02): "add all of the skate 3 maps now so we can go anywhere in the game include dlc too"; then "make all dlc content at least
+decoded and make edit skater stuff get loaded", and the Dr Pepper can / two glasses ("winwakers") / robot glasses "should always be loaded
+and not require a code". Durable spec: research/WORLDS.md (worlds + travel), research/DLC_CONTENT.md (every DLC file), research/PARK_TEMPLATES.md
+(.park layouts), research/CREATE_A_SKATER.md (CAS DLC + code-gated items). Agent reports with decompiles / tables: side-session notes folder
+`C:\Users\manni\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_381e03af-10c3-4dc7-b4ea-e5e64eddfb39\`
+(maps-world-inventory.md, maps-pipeline.md, maps-tu3-travel.md incl. "Follow-ups 2026-11-03", dlc-frames.md, dlc-content.md,
+dlc-cas-inventory.md, cas-dlc.md, park-templates.md). IDA copies kept: research/private/tu3/symbols/sk83_tu3-worlds.i64, sk83_tu3-casdlc.i64.
+
+WORLDS (17; RECOVERED from the `world` collections of db.big + each DLC pack's db): base University, DownTown, Industrial, SkateSchool,
+MaloofMoneyCup, BlackBoxPark, StartPark, MegaPark, DownTownSkatePark, IndustrialSkatePark; DLC MaloofMoneyCupDLC, AGPark, Zen, SanitariumDLC,
+BackLotParkDLC, DownTownSkateParkNightDLC, DLC_DW_MegaCompund. Base maps = the recomp install's maps/; DLC maps = private/maps/<World>.skate
+(reference converter convert_map, read only, each DLC .big hard-linked as world<Stream>.big; script in the session scratchpad
+dlcconv/convert_dlc_maps.py; see WORLDS.md section 3). Unloadable: dist_dannywaydlc, dist_test_dmo, dlc_rob_fantasy_plaza (no stream).
+TRAVEL (RECOVERED in TU3, maps-tu3-travel.md; port in tools/deck_viewer/main.cpp "==== worlds ====", viewer/examples/mission_host.hpp,
+viewer/examples/world_directory.hpp):
+- Challenge Map > Locations: 11 groups in retail order (Downtown, Industrial, University, skate.School, skate.Park, Maloof, Black Box, Maloof NYC,
+  Danny Way, Sanatorium, Art Gallery); skate.Park = the retail filter IsSkatePark && AllowInSkateParksTab (8 rows incl. Zen / Back Lot / DT Night
+  Full) at each park's start locator; a park entered as a variant (park:<world>, --world) loads its .park template layout. Cross-world rows
+  reload the destination; on arrival (and for same-world rows) the session marker's Actor::Teleport route runs: AdjustSpawnPosition ray,
+  profile stance, Teleporting 702 with onboard 0 -> the skater arrives standing off the board, facing the locator (TU3 FillPhysOut State8 500).
+- Walk-in teleports (`teleports` challenges, 20 incl. Danny Way's 4): the TeleporterTrigger volume shows the original sign-up HUD, D-pad Up
+  travels to TeleportExitLocation (cross-world reload grounded at the exit locator, on board; same world in place). The Lua yes/no popup is
+  not ported (D-pad Up travels at once). Career-gated as in TU3 (a fresh career has only the skate.School ones).
+- Challenge rows in any world ("Go there" travels); the bundle has every world's challenges incl. 95 DLC ones (535 total, 25 Own the Spots).
+- Render location from the world (missing collection -> default, as TU3 sub_827950A8); park crossbar mode from IsSkatePark; a park loaded
+  without a destination starts on the ground at its start locator, a DLC world at its own Locations entry.
+DATA (all ignored private/; regeneration in tools/mission_data/README.md "Every world and the DLC packs"):
+- private/missions/University.s3mission = `prepare_district.py --all-worlds` (S3MIS009: + teleport exits; DLC rows, DLC starting graphs
+  (INFERRED: entered on mount), ChallengeType 9 = Own the Spot) and private/missions/worlds.tsv (the world table). Old S3MIS008 copy in the
+  session scratchpad old-bundle/.
+- private/mission-data/dlc/<package>/ (tools/mission_data/export_dlc.py + tools/dlc/export_dlc_missions.py); private/dlc/ (tools/dlc/catalog_dlc.py:
+  4939 DLC files catalogued, 3752 decoded, STFS = Xenia byte-identical).
+- Skies private/retail-sky/ for 14 worlds (base from the install's native-skies, 4 DLC from `skate 3 map file/work/authored_skies`); frames
+  private/<World>.s3frames for all 17 (skate3_world_frames, DLC through the new WorldArchive(WorldStreamLocation) / --archive --stream);
+  living world: DownTown + Industrial complete, AI skater lines for AGPark / DLC_DW_MegaCompund / MaloofMoneyCupDLC / SanitariumDLC
+  (arena_streams.load_sim_assets(stream=), aipath_data.py --archive --stream; base output byte-identical). No other world has living-world data.
+- private/parks/templates/*.layout from tools/park/export_park_templates.py (research/PARK_TEMPLATES.md).
+EDIT SKATER (agent; cas-dlc.md): TU3 loads the newest cas_db*.recipe across base + DLC bigs (sub_8257F9B8; packs ship cumulative _010/_012/
+_015) and hides parts whose DlcID has no installed db (GetParts 0x825368A8). The port does the same (assets/src/cas_sources.cpp; DLC packs
+from game_data/dlc, the Xenia folder, --dlc-dir or SKATE3_DLC_DIR): DLC parts list, preview, rebuild the recipe and load from a save.
+PORT POLICY (assets/include/skate3/assets/cas_unlock_policy.hpp): the four CAS `code_unlocks` count as granted: Dr Pepper Cans hat + Dr Pepper
+tees (cac_promo_drpepper1), Window Shades (= "winwakers", glasses_kanye) + Robot shades + 12 EA fitted caps + Kensington socks + Planet Earth
+deck (cac_promo_ps3_invite), the Emerica / etnies promo shoes. Not retail behaviour (retail needs the online code flows).
+CHECKS (build-vulkan-debug, Release, full build of every target, 2026-11-03):
+- ctest 137/139 (full suite, -j 6): only the pre-existing anim_input_rust_parity / anim_graph_parity_replay fail. mission_map_catalog now
+  takes its group / spot counts from the catalog (11 Locations groups, 24 spots, DLC openings allowed beside ftl_univ_02 + tut_sksc_01).
+- Hidden runs (scratch save copies, --career-progress-save scratch): every world loaded directly with ride_ollie_kickflip.txt: 17/17 load with
+  their world record, frames sidecar and (14) sky; all ride / ollie / land (IndustrialSkatePark's script ends in a wipeout into an obstacle
+  from its start spot). Locations travel University -> Downtown, Industrial, skate.School, Maloof, Black Box, Maloof NYC, DW, Sanatorium, Art
+  Gallery, Back Lot / DT Night / Stadium (skate.Park), screenshots inspected; walk-in teleport University -> Stadium (copy of the user's avcid
+  save, 229 completed) loads dist_megapark_full with its 450-object template and the "Leave Stadium skate.Park" sign-up; skate.School
+  "Back to the top" in place.
+- 37 scripts (--hidden, install University.skate): baseline exe (2026-11-02 20:30) + old S3MIS008 bundle vs this build + the all-worlds
+  bundle: 37/37 identical apart from new log lines (CAS_SOURCES / CAS_PARTS / NATIVE_PARK / the mission status text), 0 graph diagnostics.
+  Final combined exe (with the park shading and the fps-cap session's uncapped default): 36/37 identical, ride_ollie_kickflip's SCRIPT_DONE
+  identical and only its FOOT_IK footer counts one more presented tick (535 vs 534: the uncapped last frame).
+SKATE.PARK PIECES (agents; park-templates.md, park-tint.md, research/PARK_TEMPLATES.md): .park = the SPARK park block (sub_82512C00);
+pieces carry a quaternion (park_piece_rotation) and an RGB tint (i_tint_colour, tag 1 = white); they run environmentpark{decal,diffuse,
+alphatest}_defaultPS with TheProjectedLightMapManager's per-park lightmap (sub_8280FDC0) and the CSM term; ported in retail_world.cpp /
+map.frag / generate_world_shader.py (bank 64 -> 96 words; University unchanged). Merged objects no longer invalidate the .s3frames sidecar
+(SkateMap::unmerged_geometry). merge_skate_object drops zero-area triangles (Zen Full crashed). 143 DLC park objects converted
+(convert_park_objects.py --archive). Not ported: the black-tint palette substitution, DMO / water park pieces, the `_night` material swap.
+PLAYTEST (2026-11-03): build-dist/Skate3Native-playtest rebuilt (exe = build-vulkan-debug 20:34; _internal/private: maps/ (7 DLC), retail-sky/,
+*.s3frames, livingworld DownTown/Industrial/DLC aipaths, missions v9 + worlds.tsv, parks/templates + objects, game-data/dlc (the 9 DLC packs,
+for Edit Skater; cas_sources.cpp also looks there)); README / HOW_TO_ADD_GAME_DATA updated (testers now need every maps/*.skate of their
+recomp install). Zip via tools/make_playtest_zip.py: about 2.4 GB. Smoke test from C:\s3pt (outside M:, game_data\installations
+junctioned to the recomp data): DLC packs found, 501 DLC parts, Locations -> Maloof NYC with the off-board arrival, 0 validation messages;
+the junction was removed and the folder moved to the scratchpad. The previous playtest exe is in the scratchpad playtest-backup/. The
+dev copy's game_data now also holds the other 9 base maps (copied from the recomp install, not zipped).
+GAPS: three DLC render locations (sanitarium, backlotpark, downtownpark_night) are defined in no database -> default lighting (TU3 does the
+same per sub_827950A8, but those parks were evidently meant to look different); no authored sky for SanitariumDLC / BackLotParkDLC /
+DownTownSkateParkNightDLC; DLC world map icons; the teleport yes/no popup and the teleport HUD's own text (the signup HUD says "Sign up");
+DLC CAS unlock gates other than the policy (the port's Locked filter shows everything); a public build still needs the derived maps.
 
 ## Six minor bugs (Claude, 2026-11-02; uncommitted; playtest + zip rebuilt)
 

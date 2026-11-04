@@ -56,15 +56,37 @@ The sound is 0xB91C828F when placed and 0xB602918C when refused (`GlobalFEPlaySo
    - sends `Flow::StateMessage_TeleportToPosition(transform, footForward, isOnBoard, isSessionMarkerTeleport = true,
      largeLoadRadius = false)`;
    - plays sound 0xD28F7F21.
-5. Every tick in this branch it posts `cMsgTeleport` (kind 0xFAF37902) with `clamp(timer / required, 0, 1)`. The
-   visual director (`VDManager`) handles it: this is the TV static that grows while the button is held. After the
-   teleport it posts 1.0 for 3 more ticks.
+5. Every tick in this branch it posts `cMsgTeleportEffectAmount` (kind 0xFAF37902; the Lua binding names it at 823C2EC0;
+   `cMsgTeleport` is a different message, 0x8FCDC5E2, the 96-byte teleport command) with `clamp(timer / required, 0, 1)`.
+   The visual director (`VDManager`) handles it: this is the TV static that grows while the button is held. On the
+   teleport tick the counter (this+208) is set to 3 and the block at the end of the function posts 1.0 and decrements it
+   in the same tick, so 1.0 goes out on the teleport tick and the 2 ticks after it. Nothing ever posts 0.
+
+**The static (RECOVERED, 2026-11-04; report `respawn-fx-camera.md` in the side-session notes, IDA copy
+`sk83_tu3-respawnfx.i64`).** Handler 827A9C60 (registered in 827A96F8, shared with cMsgOutOfBoundaryAmount 0xA5BE2E3B)
+stores the float at impl+48; `VDWriter::WriteData` 827AAF10 writes it as slot 1 and resets it to -1 every tick;
+`VDReader::ReadData` 827AB790 rewrites a present flag (+0x94) every read and copies the value (+0x98) without smoothing.
+The flag selects a full-screen noise pass (mode 0x11E | 0x80, sub_827F4D28 / sub_827EE180, pixel shader 0x404923F8,
+probably `postfx_basictex_fisheye_noisePS.fpo`, INFERRED); `PostFX::SetNoiseParameters` 827EDE58 re-rolls the grain every
+frame (two scroll phases +0.045 / +0.06 per call) and mixes scene and noise by (1 - t, t), t = min(amount, 1) (PostFX+0x460);
+the amount is 0 while PauseMan bit 0 is set. So at 1.0 the scene is fully replaced by static, and the effect is off on the
+first tick without a post (no fade). The wipeout respawn posts no static (UpdateSessionMarker is the only poster) and no
+fade; the marker path posts no fade either (DoTeleport 82706F50 takes the loading-screen path only when the destination is
+not within 30 m of streamed geometry, 50 m with largeLoadRadius, or in another world).
 
 `IsSafeToUseSessionMarker` returns:
 
 ```
 !state[69] && (!state[59] || !(actor+20)[604]) && physics state != 702 (Teleporting)
 ```
+
+(RECOVERED, same report.) `actor+44` slot 20 returns the PhysOut; +28 is PhysOut_State, +20 PhysOut_Skeleton.
+- State+59 = Processed2468 bit 18 (82DB7504): wiping out, the whole 300 family (the camera's IsWipingOut).
+- State+69 = the committed reset: the Wipeout300 Fill 82D3F05C (the ManageRecovery 82D3EAE0 counter 2 -> 1 -> 0 after
+  ShouldTeleport) or Update5 82DB7128 (Processed2468 bit 26, origin not traced).
+- Skeleton+604 = the Wipeout300 Fill's copy (82D3EFBC) of wipeoutState+569, which ShouldTeleport 82D3E980 sets when the
+  automatic reset is armed (with the TeleportAutoResetFadeOutTime timer). A bail that is still flailing or sliding may
+  return to the marker; once it has settled into its automatic respawn, or a reset has been committed, it may not.
 
 `cTeleportManager::TeleportLocalPlayerToLastSessionMarker` 82864510 sends the same Flow message from the active game
 module's marker.
@@ -142,6 +164,23 @@ Rows:
   TU3Trace, tu3-20261031-131529 row 4452): 702 x1 -> 100 x2 -> 500. The cooldown only runs down in the on-board ground /
   air checks, so it stays at 0.3667 s off board: the "spawn immunity" a backwards speed-glitch mount needs. Without the
   respawn owner the old HOST return (the T reset at the marked transform) runs.
+- The teleport tick (RECOVERED 2026-11-04, report `teleport-tick-reset.md` in the side-session notes, IDA copy
+  `sk83_tu3-tpreset.i64`): the animation graph runs before the physics stages (SimUpdate1 82859E70: UpdateAnimation1..3, then
+  the stage runner 8275EB10), and `Update1_ProcessInput` 82DB4048 calls `TeleportPlayerNow` through sub_82DB88C8 (82DB42DC).
+  TeleportPlayerNow runs Skateboard::TeleportReset 82C05F50 (all board part rates zeroed, 82C0D680), ResetSystems 82DB92D0,
+  then `Skeleton::ProcessData` 82BD8918 on this tick's AnimOut, sets Skeleton+16508 and calls UpdateGroundSkateboard 82BDF7C0,
+  whose GeneralUpdate 82BDCA38 takes the ResetSkeleton 82BE2798 branch (UpdateHookPositions 82BE1618 returns false while
+  +16508 is set): the 24 parts at this tick's graph pose (Motion.Teleport) on the new board, rates and torque zeroed, then
+  SkeletonState::Reset 82BEBBB0. ProcessInput then carries on and the rest of the tick runs in state 100. The port resets
+  the skater in the teleport tick the same way (`reset_skater_to_animation`); before 2026-11-04 it waited for the next tick's
+  graph pose and drew one tick of SkaterAssembly::reset's default (T-like) pose at the new spot. Still HOST: the port's
+  teleport input returns before the physics (TU3 runs that tick's physics in state 100).
+- The camera cut: TeleportPlayerNow raises this+1296 bit 29 (82DB8C3C) -> Processed2472 bit 10 in the same ProcessInput ->
+  State+62 (Update5) -> Subject+657 (82DFD538), a one-tick pulse; the port's `camera_force_reset`. HOST presentation: frames
+  between ticks interpolate the camera, so a reset now also sets the previous camera to the reset one (no sweep from the old
+  spot to the new one).
+- The static stand-in keeps the last tick's value on frames that run no tick (it used to drop to 0 on those frames, which
+  flickered it at uncapped frame rates) and weights the scene 1 - t like TU3's mix.
 - Scripted replays (`--script-input`) drive the marker from the script's LB / D-pad; `--marker-preset X,Y,Z,YAW` places an
   off-board mark at startup (HOST test placement for replays of recorded marker returns).
 - `assets/phone_list.{hpp,cpp}` runs the original `hudphonelist` movie, loaded by `viewer/examples/pause_menu_host.hpp`.
@@ -152,11 +191,13 @@ Rows:
   `MARKER tick N teleport`.
 
 HOST (not ported yet):
-- **Checks:** `VerifyPosition` / `VerifyChallengeOkToSet` always pass, and the safe check is only "not Teleporting".
+- **Checks:** `VerifyPosition` / `VerifyChallengeOkToSet` always pass. The safe check is the full 828977A8 rule (not 702,
+  no State69, not State59 with Skeleton+604) since 2026-11-04.
 - **Return:** the on-board mark uses the deck body as the stand-in for `GetEffectiveDeckTransform` 82592A00 (a PhysOut
   matrix; only its heading survives the ground snap and the flat placement); the use distance compares mark positions
   (TU3 reads PhysOutSkeleton+416, producer not found); no `cMsgUseMarker`, living-world `ClearPoint` or Flow streaming.
 - **Sounds:** no FE sounds.
-- **Static effect:** the TV static is a screen blur growing with the hold progress (`PauseMenuHost::set_teleport_progress`).
+- **Static effect:** the TV static is a screen blur growing with the hold progress, the scene weighted 1 - t
+  (`PauseMenuHost::set_teleport_progress`); no noise pass (the noise shader is not recovered).
 - **Quick menu buttons:** the menu's own B / Y / D-pad left / right actions do nothing.
 - **When the menu may open:** `sub_82668BD8` is not traced; here the menu is allowed whenever the pause menu is closed.

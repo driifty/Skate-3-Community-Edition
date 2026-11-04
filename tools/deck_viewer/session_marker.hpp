@@ -10,8 +10,9 @@
 // 3 ticks after the teleport; the teleport is Flow::StateMessage_TeleportToPosition(transform, footForward, isOnBoard,
 // isSessionMarkerTeleport). Sounds: placed 0xB91C828F, refused 0xB602918C, teleport 0xD28F7F21 (GlobalFEPlaySound).
 // HOST: VerifyPosition / VerifyChallengeOkToSet (no-skate zones outside Free Skate, challenge attributes) always pass;
-// IsSafeToUseSessionMarker 828977A8 checks only the Teleporting state (702); no FE sounds. main.cpp's marker_step stores
-// 82591E30 / the stance / isOnBoard and returns through Actor::Teleport -> Teleporting 702 (research/SESSION_MARKER.md).
+// no FE sounds. main.cpp's marker_step evaluates IsSafeToUseSessionMarker 828977A8 (not 702, no State69, not State59 with
+// the bail's auto reset armed), stores 82591E30 / the stance / isOnBoard and returns through Actor::Teleport -> Teleporting
+// 702 (research/SESSION_MARKER.md). The progress is cMsgTeleportEffectAmount (the name of kind 0xFAF37902).
 #include <algorithm>
 #include <array>
 #include <cmath>

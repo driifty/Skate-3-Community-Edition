@@ -10,6 +10,11 @@
 #include <optional>
 #include <unordered_map>
 
+namespace skate3::assets {
+struct CasDb;
+struct CasSources;
+}
+
 namespace skate3::assets::cac {
 
 // Sk8::CAC::PARTSLOT (CACPartDB::mPartSlotNames 0x82FCA0A0).
@@ -49,6 +54,13 @@ struct Part {
 class PartDb {
 public:
     bool load(const std::filesystem::path& parts_txt);
+    // ==== DLC ==== the same rows straight from a parsed cas_db (tools/cas/cas_export.py's export order and fields: comp -> mod ->
+    // LOD 0 matvar; the model's cas ud overlaid by the material's non-empty ones), e.g. the newest DLC database (cas_sources.hpp).
+    // mounted: the cas_db versions present (0 base, 10, 12, 15 ...), loaded: the one this database is (GetParts' DlcID check).
+    bool load(const CasDb& db, std::vector<int> mounted = {0}, int loaded = 0);
+    // CASSimManager::GetParts 0x825368A8 / sub_825806C8: a part with a DlcID is listed only when a cas_db of that version is
+    // mounted and it is not above the loaded one (DlcID 1 and 4 parts of the DLC databases never are: no pack ships them).
+    bool dlc_owned(const Part&) const;
     std::vector<Part> parts;
     std::array<std::vector<int>, slot_count> by_slot;
     const std::string& string(std::uint16_t id) const; // GetString ("" for missing)
@@ -61,9 +73,14 @@ public:
     std::vector<int> wear_style_parts(const Part&) const; // GetAllPartsInWearStyleGroup
     bool empty() const { return parts.empty(); }
 private:
+    void clear();
+    void add(Part p);
+    std::uint16_t intern(const std::string& v);
     std::vector<std::string> strings_;
     std::unordered_map<std::string, std::uint16_t> ids_;
     std::unordered_map<std::string, int> by_id_;
+    std::vector<int> mounted_{0};
+    int loaded_ = 0;
 };
 
 // The cac_* / sponsor attribute collections (private/menu/cas/attrib.txt; fields by their exported names / hashes).
@@ -163,6 +180,14 @@ struct CasSession {
     // The part database (cas_db) the host's live skater reads: with it, Finish also rebuilds the record's recipe (what the game
     // renders, save_cac_recipe.hpp) whenever the look changed; without it the old recipe stays.
     std::shared_ptr<const CasDb> recipe_db;
+    // ==== DLC ==== the game's part data with the DLC packs (cas_sources.hpp): when set (or open_sources gives it at the first
+    // ensure_loaded) the part database is the cas_db TU3 picks (the newest DLC one) instead of private/menu/cas/parts.txt, and
+    // recipe_db defaults to it.
+    std::shared_ptr<const CasSources> sources;
+    std::function<std::shared_ptr<const CasSources>()> open_sources;
+    // UnlockablesBackEndCore::IsUnlocked 0x82503AE0 for Edit Skater's unlock filters: the PORT POLICY code-gated unlocks
+    // (cas_unlock_policy.hpp), the DLC's .unlock grants, then the profile's granted unlocks (SKATER.P 0xDC90B828).
+    bool unlocked(std::uint32_t category, std::string_view name) const;
     bool from_save = false;                 // the record was read from the profile's CAC slot 0
     bool ensure_loaded();                   // parts + attrib + record (above)
     bool saved() const;                     // the player has saved a skater (profile slot 0 or record_path)

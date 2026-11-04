@@ -459,18 +459,19 @@ def main():
     ap.add_argument('--tu3-image', type=Path, default=Path(__file__).resolve().parents[2] / 'research/private/tu3/tu3-mapped.bin',
                     help='mapped TU3 image (base 0x82000000) used only to name trick_type indices; skipped if missing')
     ap.add_argument('--no-nodes', action='store_true', help='omit node/ext arrays (headers, counts, links and stats only)')
+    ap.add_argument('--archive', type=Path, help='a DLC package big holding the world (with --stream), instead of content/worldDIST_<district>.big')
+    ap.add_argument('--stream', help='the world folder in --archive, e.g. DIST_AGPark (data/content/world/stream/<stream>/)')
     a = ap.parse_args()
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import arena_streams as A
-    big = None
+    big = a.archive
     for rel in (f'content/worldDIST_{a.district}.big', f'data/content/worldDIST_{a.district}.big',
                 f'game/data/content/worldDIST_{a.district}.big'):
-        if (a.game_root / rel).is_file():
+        if big is None and (a.game_root / rel).is_file():
             big = a.game_root / rel
-            break
-    if big is None:
+    if big is None or not big.is_file():
         sys.exit(f'worldDIST_{a.district}.big not found under {a.game_root}')
-    assets = A.load_sim_assets(a.setup_source, big)
+    assets = A.load_sim_assets(a.setup_source, big, stream=a.stream)
 
     records, all_ids = [], {}
     n_issue = 0

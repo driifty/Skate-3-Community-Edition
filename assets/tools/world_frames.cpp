@@ -19,10 +19,20 @@ static float half(std::span<const std::uint8_t> b,std::size_t p){unsigned h=std:
 static Key key(const float* p,const float* uv,const float* lm){return {std::llround(p[0]*1000),std::llround(p[1]*1000),std::llround(p[2]*1000),std::llround(uv[0]*10000),std::llround(uv[1]*10000),std::llround(std::abs(lm[0])*10000),std::llround(std::abs(lm[1])*10000)};}
 static void put(std::ostream& out,std::uint32_t v){for(unsigned i=0;i<4;++i)out.put(static_cast<char>(v>>(8*i)));}
 int main(int argc,char** argv){try{
- if(argc!=4)throw std::runtime_error("Usage: skate3_world_frames OWNED_DATA MAP.skate private/University.s3frames");
- const std::filesystem::path output=argv[3];bool priv=false;for(const auto& p:output)if(p=="private")priv=true;
+ // Base worlds: OWNED_DATA/content/worldDIST_<map name>.big. DLC worlds: --archive names the DLC .big and
+ // --stream its world stream directory (data/content/world/stream/<Stream>, or just <Stream>).
+ std::vector<std::string> args;std::string archive,stream;
+ for(int i=1;i<argc;++i){const std::string a=argv[i];
+  if(a=="--archive"&&i+1<argc)archive=argv[++i];else if(a=="--stream"&&i+1<argc)stream=argv[++i];else args.push_back(a);}
+ if(archive.empty()!=stream.empty()||args.size()!=(archive.empty()?3u:2u))
+  throw std::runtime_error("Usage: skate3_world_frames OWNED_DATA MAP.skate private/University.s3frames\n"
+                           "       skate3_world_frames --archive DLC.big --stream DIST_AGPark MAP.skate private/AGPark.s3frames");
+ const std::string map_path=args[args.size()-2];
+ const std::filesystem::path output=args.back();bool priv=false;for(const auto& p:output)if(p=="private")priv=true;
  if(!priv||std::filesystem::exists(output))throw std::runtime_error("New output must be under private/");
- SkateLoadOptions options;options.decode_textures=false;auto map=load_skate_map(argv[2],options);
+ SkateLoadOptions options;options.decode_textures=false;auto map=load_skate_map(map_path,options);
+ // The viewer reads private/<map name>.s3frames (viewer/src/retail_world.cpp).
+ if(output.stem().string()!=map.name)std::cerr<<"warning: map name is "<<map.name<<"; the viewer will look for private/"<<map.name<<".s3frames\n";
  std::map<std::uint64_t,std::map<unsigned,unsigned>> targets;
  for(unsigned i=0;i<map.materials.size();++i){const auto& m=map.materials[i];if(!m.retail)continue;
  if(!m.retail->shader.starts_with("environmentsimple.")&&m.retail->shader!="water.flowing")continue;
@@ -30,10 +40,16 @@ int main(int argc,char** argv){try{
  targets[std::stoull(m.name.substr(2,16),nullptr,16)][static_cast<unsigned>(std::stoul(m.name.substr(19)))]=i+1;
  }
  std::map<unsigned,std::vector<unsigned>> vertex_ids;for(unsigned i=0;i<map.geometry.vertices.size();++i)vertex_ids[map.geometry.vertices[i].material].push_back(i);
- struct Patch{unsigned id;Frame frame;};std::vector<Patch> patches;std::size_t matched_meshes=0,unmatched=0,ambiguous=0;
- WorldArchive world(argv[1],map.name);
+ struct Patch{unsigned id;Frame frame;};std::vector<Patch> patches;std::size_t matched_meshes=0,unmatched=0,ambiguous=0,found_sources=0,target_count=0;
+ for(const auto& [asset,meshes]:targets)target_count+=meshes.size();
+ std::unique_ptr<WorldArchive> world_ptr=archive.empty()?std::make_unique<WorldArchive>(args[0],map.name):std::make_unique<WorldArchive>(WorldStreamLocation{archive,stream});
+ WorldArchive& world=*world_ptr;
+ if(!archive.empty()){std::cout<<"WORLD_FRAMES source="<<world.big_path().string()<<" stream="<<world.stream_directory()<<" cells="<<world.cells("Pres").size()<<'\n';
+  std::string bare=world.district();for(const char* p:{"DIST_","Dist_"})if(bare.starts_with(p)){bare=bare.substr(5);break;}
+  if(bare!=map.name)std::cerr<<"warning: stream "<<world.district()<<" does not name map "<<map.name<<"\n";}
  world.for_each_asset("Pres",4,[&](const StreamAsset& source){auto target=targets.find(source.asset_id);if(target==targets.end())return;
   const auto arena=parse_rx2(source.data);const auto data=std::span<const std::uint8_t>(source.data);
+  found_sources+=target->second.size();
   for(const auto& [mi,material]:target->second){if(mi>=arena.meshes.size())throw std::runtime_error("Source mesh index mismatch");const auto& mesh=arena.meshes[mi];
    const auto& decl=arena.declarations.at(mesh.declaration_index);const XenosVertexElement *pos=nullptr,*uv=nullptr,*lm=nullptr,*tan=nullptr;
    for(const auto& e:decl.elements){if(e.usage==0&&e.gpu_format()==57)pos=&e;if(e.usage==5&&e.usage_index==0&&(e.gpu_format()==31||e.gpu_format()==32))uv=&e;if(e.usage==5&&e.gpu_format()==26)lm=&e;if(e.usage==6&&e.gpu_format()==16)tan=&e;}
@@ -54,6 +70,8 @@ int main(int argc,char** argv){try{
    ++matched_meshes;
   }
  });
+ if(!archive.empty())std::cout<<"WORLD_FRAMES target_materials="<<target_count<<" with_source_mesh="<<found_sources<<'\n';
+ if(found_sources!=target_count)std::cerr<<"warning: "<<target_count-found_sources<<" target materials have no source model asset in the stream\n";
  std::ofstream out(output,std::ios::binary);out.write("S3FRAME2",8);put(out,static_cast<std::uint32_t>(map.geometry.vertices.size()));put(out,static_cast<std::uint32_t>(patches.size()));const auto fingerprint=world_frame_fingerprint(map);put(out,static_cast<std::uint32_t>(fingerprint));put(out,static_cast<std::uint32_t>(fingerprint>>32));
  for(const auto& p:patches){put(out,p.id);for(float x:p.frame.n)put(out,std::bit_cast<std::uint32_t>(x));for(float x:p.frame.b)out.put(static_cast<char>(static_cast<std::int8_t>(std::lround(std::clamp(x,-1.f,1.f)*127.f))));out.put(static_cast<char>(p.frame.hand>0?127:-127));}
  if(!out)throw std::runtime_error("Output write failed");std::cout<<"WORLD_FRAMES patched="<<patches.size()<<" source_meshes="<<matched_meshes<<" unmatched="<<unmatched<<" ambiguous="<<ambiguous<<'\n';

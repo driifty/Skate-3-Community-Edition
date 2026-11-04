@@ -279,25 +279,30 @@ void print_shader_mapping(const std::filesystem::path& data, const std::string& 
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc < 3) {
+    // DLC worlds: --archive DLC.big --stream DIR instead of <data dir> <District> (see WorldStreamLocation).
+    const bool scoped = argc >= 2 && std::string(argv[1]) == "--archive";
+    if (argc < 3 || (scoped && (argc < 5 || std::string(argv[3]) != "--stream"))) {
         std::puts("Usage: skate3_rx2_inspect <data dir> <District> [--cell NAME] [--decls] [--params] "
-                  "[--shader VSNAME --material ATTRIB]");
+                  "[--shader VSNAME --material ATTRIB]\n"
+                  "       skate3_rx2_inspect --archive DLC.big --stream DIST_AGPark [--cell NAME] [--decls] [--params]");
         return 2;
     }
     try {
-        const std::filesystem::path data = argv[1];
+        const std::filesystem::path data = scoped ? std::filesystem::path() : std::filesystem::path(argv[1]);
         std::string cell, shader, material;
         bool decls = false, params = false;
-        for (int i = 3; i < argc; ++i) {
+        for (int i = scoped ? 5 : 3; i < argc; ++i) {
             const std::string a = argv[i];
             if (a == "--cell" && i + 1 < argc) cell = argv[++i];
             else if (a == "--decls") decls = true;
             else if (a == "--params") params = true;
-            else if (a == "--shader" && i + 1 < argc) shader = argv[++i];
+            else if (a == "--shader" && i + 1 < argc && !scoped) shader = argv[++i];
             else if (a == "--material" && i + 1 < argc) material = argv[++i];
             else { std::fprintf(stderr, "unknown option %s\n", a.c_str()); return 2; }
         }
-        WorldArchive w(data, argv[2]);
+        std::unique_ptr<WorldArchive> world = scoped ? std::make_unique<WorldArchive>(WorldStreamLocation{argv[2], argv[4]})
+                                                     : std::make_unique<WorldArchive>(data, argv[2]);
+        WorldArchive& w = *world;
         std::printf("%s (%s)\n", w.district().c_str(), w.big_path().string().c_str());
         for (const char* s : {"Pres", "Sim", "Tex"}) {
             const auto& t = w.table(s);

@@ -68,6 +68,7 @@ const uint VIEW_LIT = 0u, VIEW_ALBEDO = 1u, VIEW_LIGHTMAP = 2u, VIEW_MATERIAL = 
 const uint FLAG_DECAL_CLAMP = 1u, FLAG_TWO_SIDED = 4u, FLAG_DYNAMIC_LIT = 8u;
 const uint FLAG_HAIR_PASSES = 16u;
 const uint FLAG_COLORIZE = 512u; // visual_material_flags::colorize; bits 16..23 the actor look slot
+const uint FLAG_CULL_BACK = 1024u; // visual_material_flags::culls_back (TU3 effect rasterizer state, research/CULLING.md)
 
 uint hash(uint x) {
     x ^= x >> 16; x *= 0x7feb352du;
@@ -103,7 +104,7 @@ vec4 s3_native_constant(uint id,int guest){return strip4(id,32+4*guest);}
 #define s3_world_atlas_lod(image,p,lod) textureLod(image,(p).xy,lod)
 #define s3_world_cube_grad(image,p,dx,dy) textureGrad(image,p,dx,dy)
 #define s3_world_cube_lod(image,p,lod) textureLod(image,p,lod)
-uint s3_world_word(uint profile,uint material,int word){uint index=(material-1u)*64u+uint(word);return packUnorm4x8(texelFetch(sampler2D(textures[nonuniformEXT(profile)],samplers[0]),ivec2(index%256u,index/256u),0));}
+uint s3_world_word(uint profile,uint material,int word){uint index=(material-1u)*96u+uint(word);return packUnorm4x8(texelFetch(sampler2D(textures[nonuniformEXT(profile)],samplers[0]),ivec2(index%256u,index/256u),0));}
 vec4 s3_world_four(uint profile,uint material,int word){return uintBitsToFloat(uvec4(s3_world_word(profile,material,word),s3_world_word(profile,material,word+1),s3_world_word(profile,material,word+2),s3_world_word(profile,material,word+3)));}
 #include "world_native.glsl"
 #endif
@@ -195,8 +196,9 @@ void main() {
     // Defer alpha rejection until native texture gradients have been evaluated.
     // Terminating lanes here makes subsequent native derivatives undefined.
     bool glass = pc.extra.w != 0u && (m3.x == 13u || m3.x == 16u);
-    // Culling is off in the pipeline; one-sided glass drops back faces here.
-    if (glass && (m2.w & FLAG_TWO_SIDED) == 0u && !gl_FrontFacing) discard;
+    // Back faces of materials TU3 culls (glass included). The opaque pipeline culls them in the rasterizer; the sorted blend draw is
+    // unculled and drops them here, the same image. One primitive covers a whole quad, so this never splits a derivative quad.
+    if ((m2.w & FLAG_CULL_BACK) != 0u && !gl_FrontFacing) discard;
 
     float exposure = uintBitsToFloat(pc.extra.y);
     if (m.y == 0u) lightmap = vec3(1.0 / max(exposure, 1e-3)); // no lightmap: show albedo as-is
@@ -233,6 +235,26 @@ void main() {
         if((m2.w&128u)!=0u)inputs[1]=vec4(world_position,0);
         if((m2.w&256u)!=0u){inputs[1]=vec4(0,0,0,1);inputs[2]=inputs[0];} // treeanimate o2 at explicit frozen animation time0
         if(s3_world_word(m3.w,material,25)==1u){inputs[1]=vec4(world_position,1);inputs[2]=vec4(0,0,0,1);} // simple/alphatest/water VS: o1=position, o2=fog
+        const uint park_vs=s3_world_word(m3.w,material,25);
+        if(park_vs>=2u){
+            // skate.Park pieces: environmentpark{decal (2), diffuse (3), alphatest (4)}_defaultVS interpolators, RECOVERED from the
+            // translated VS listings: decal o0 (uv, projected uv) o1 N o2 T o3 (B, i_detailNormalUVScale) o4 (position, i_embeddedDecal)
+            // o5 decal uv o6 fog o7 i_tint_colour; diffuse o0 (uv, projected uv) o1 N o2 T o3 B o4 (position, 1) o5 fog o6 i_tint_colour;
+            // alphatest o0 uv o1 N o2 T o3 B o4 (position, 1) o5 fog o6 (0, i_detailNormalUVScale, 0, 0) o7 i_tint_colour (its PS
+            // projects the lightmap itself). The projected uv is the VS's dp4 of g_skateparkProjectedTransform (bank 64..71) with
+            // (position, 1): affine, so evaluated here per fragment. Fog off (0, 0, 0, 1) as for the world programs. HOST: N/T/B are
+            // the converted object's frame (map.vert bridge), not the VS's part-matrix rotation of the original streams.
+            const vec4 P=vec4(world_position,1);
+            const vec2 projected=vec2(dot(s3_world_four(m3.w,material,64),P),dot(s3_world_four(m3.w,material,68),P));
+            const vec4 tint=s3_world_four(m3.w,material,84);
+            const float detail=uintBitsToFloat(s3_world_word(m3.w,material,21));
+            inputs[0]=vec4(uv.x,1.0-uv.y,park_vs==4u?vec2(0):projected);
+            inputs[1]=vec4(native_n,0);inputs[2]=vec4(native_t,0);inputs[3]=vec4(native_b,park_vs==2u?detail:0.0);
+            inputs[4]=vec4(world_position,park_vs==2u?uintBitsToFloat(s3_world_word(m3.w,material,23)):1.0);
+            if(park_vs==2u){inputs[5]=vec4(decal_uv.x,1.0-decal_uv.y,0,0);inputs[6]=vec4(0,0,0,1);inputs[7]=tint;}
+            else if(park_vs==3u){inputs[5]=vec4(0,0,0,1);inputs[6]=tint;}
+            else{inputs[5]=vec4(0,0,0,1);inputs[6]=vec4(0,detail,0,0);inputs[7]=tint;}
+        }
         vec4 result=s3_native_world(m3.w,material,inputs);lit=result.rgb;native_alpha=result.a;character=true;
     }else
 #endif

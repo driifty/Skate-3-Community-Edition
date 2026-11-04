@@ -354,6 +354,11 @@ rotation), `u64 modelAssetId`, `f32 r,g,b` (paint tint). Park 1 record 0: positi
 Block B record, 40 bytes (writer `sub_82884F18`): `f32 x,y,z`, `f32 x,y,z,w` quaternion, `u64 assetId`, `u32 1` (enabled); park 10: 47 objects, all
 `0x2C7017030003040E` (`bc_DMO_Ind_container2`), e.g. (160.73, 0, -51.88), quaternion (0, 0.247, 0, 0.969).
 
+Corrections (2026-11-03, `research/PARK_TEMPLATES.md`, R): the piece id -> model is the park recipe's `<mod id>` -> LOD 0 `arenaid`; the
+bit-0x4_0000_0000 rule above holds for the base 0x2C701703 pieces only (e.g. 0x0001DC3403E38703 -> 0x00021C6A03E38707, DLC
+0x2C701703004208BB -> 0x2C701707004208CF). Block E holds 4 teleporters of 98 bytes (2 x (4 rows of 12 bytes, u8 flag); `Read` 828E1AF0),
+not 130; the 524-byte buffer has 128 unused trailing bytes. The world `.park` templates use this same block in versions 2..12.
+
 **DDATA record, 224 bytes** (R offsets; fields verified on the 16 records; semantics of the ids I):
 
 | Offset | Type | Meaning | Examples |

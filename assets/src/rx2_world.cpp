@@ -609,6 +609,15 @@ std::string stream_of_cell(std::string_view cell) {
     if (cell.size() < 2 || cell[0] != 'c' || us == std::string_view::npos) throw std::runtime_error("World: bad cell name " + std::string(cell));
     return std::string(cell.substr(1, us - 1));
 }
+bool equal_ci(std::string_view a, std::string_view b) {
+    return a.size() == b.size() && ends_with_ci(a, b);
+}
+// True when `path` is a file directly inside `dir` (case-insensitive; both use '/').
+bool directly_in_ci(std::string_view path, std::string_view dir) {
+    if (path.size() <= dir.size() + 1 || path[dir.size()] != '/') return false;
+    if (path.find('/', dir.size() + 1) != std::string_view::npos) return false;
+    return equal_ci(path.substr(0, dir.size()), dir);
+}
 } // namespace
 
 WorldArchive::WorldArchive(const std::filesystem::path& data_dir, std::string_view district) {
@@ -616,15 +625,42 @@ WorldArchive::WorldArchive(const std::filesystem::path& data_dir, std::string_vi
     std::filesystem::path p = data_dir / "content" / ("world" + district_ + ".big");
     big_ = std::make_unique<BigArchive>(p);
 }
+
+WorldArchive::WorldArchive(const WorldStreamLocation& location) {
+    std::string dir = location.directory;
+    std::replace(dir.begin(), dir.end(), '\\', '/');
+    while (!dir.empty() && dir.back() == '/') dir.pop_back();
+    while (!dir.empty() && dir.front() == '/') dir.erase(dir.begin());
+    if (dir.empty()) throw std::runtime_error("World: empty stream directory");
+    if (dir.find('/') == std::string::npos) dir = "data/content/world/stream/" + dir;
+    big_ = std::make_unique<BigArchive>(location.archive);
+    // Take the directory's spelling from the archive so district() matches the .xst file names.
+    for (const auto& e : big_->entries()) {
+        const auto slash = e.path.find_last_of('/');
+        if (slash != std::string::npos && equal_ci(std::string_view(e.path).substr(0, slash), dir)) {
+            stream_dir_ = e.path.substr(0, slash);
+            break;
+        }
+    }
+    if (stream_dir_.empty())
+        throw std::runtime_error("World: " + location.archive.string() + " has no stream directory " + dir);
+    district_ = stream_dir_.substr(stream_dir_.find_last_of('/') + 1);
+}
 WorldArchive::~WorldArchive() = default;
 
 const std::filesystem::path& WorldArchive::big_path() const { return big_->path(); }
+
+std::string WorldArchive::entry_key(std::string_view file_name) const {
+    // A key containing '/' never falls back to BigArchive::find's bare-name match (big_archive.cpp).
+    return stream_dir_.empty() ? std::string(file_name) : stream_dir_ + "/" + std::string(file_name);
+}
 
 std::vector<std::string> WorldArchive::cells(std::string_view stream) const {
     const std::string prefix = "c" + std::string(stream) + "_";
     std::vector<std::string> out;
     for (const auto& e : big_->entries()) {
         if (!ends_with_ci(e.path, ".xsf")) continue;
+        if (!stream_dir_.empty() && !directly_in_ci(e.path, stream_dir_)) continue;
         std::string s = stem_of(e.path);
         if (s.starts_with(prefix)) out.push_back(std::move(s));
     }
@@ -635,7 +671,7 @@ std::vector<std::string> WorldArchive::cells(std::string_view stream) const {
 const AtocTable& WorldArchive::table(std::string_view stream) {
     if (auto it = tables_.find(stream); it != tables_.end()) return it->second;
     AtocTable t;
-    if (const BigEntry* e = big_->find(district_ + "_" + std::string(stream) + ".xst")) t = parse_atoc(big_->read(*e));
+    if (const BigEntry* e = big_->find(entry_key(district_ + "_" + std::string(stream) + ".xst"))) t = parse_atoc(big_->read(*e));
     return tables_.emplace(std::string(stream), std::move(t)).first->second;
 }
 
@@ -649,7 +685,7 @@ const std::unordered_map<std::uint64_t, std::size_t>& WorldArchive::index_for(st
 
 std::vector<StreamAsset> WorldArchive::load_cell(std::string_view cell) {
     const std::string stream = stream_of_cell(cell);
-    const BigEntry* be = big_->find(std::string(cell) + ".xsf");
+    const BigEntry* be = big_->find(entry_key(std::string(cell) + ".xsf"));
     if (!be) throw std::runtime_error("World: no cell " + std::string(cell));
     const auto bytes = big_->read(*be);
     const SfilCell c = parse_sfil(bytes);
@@ -680,7 +716,9 @@ DistrictLoadStats WorldArchive::for_each_asset(std::string_view stream, std::uin
     struct Seen { std::uint64_t hash; std::optional<std::uint64_t> first_data_hash; };
     std::unordered_map<std::uint64_t, Seen> seen;
     for (const std::string& cell : cells(stream)) {
-        const BigEntry* be = big_->find(cell + ".xsf");
+        const BigEntry* be = big_->find(entry_key(cell + ".xsf"));
+        // nullptr when a bare cell name is ambiguous (legacy mode on a multi-stream archive).
+        if (!be) throw std::runtime_error("World: no unique cell " + cell + " in " + big_->path().string());
         const auto bytes = big_->read(*be);
         const SfilCell c = parse_sfil(bytes);
         if (c.table_id != t.table_id) throw std::runtime_error("World: cell " + cell + " belongs to another table");

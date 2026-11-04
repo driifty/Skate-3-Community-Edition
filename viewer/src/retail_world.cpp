@@ -5,7 +5,10 @@
 #include "skate3/assets/big_archive.hpp"
 #include "skate3/assets/attrib_vlt.hpp"
 #include "skate3/assets/world_frames.hpp"
+#include "skate3/assets/cas_parts.hpp"
+#include "skate3/assets/cas_sources.hpp"
 #include <algorithm>
+#include <cctype>
 #include <bit>
 #include <cmath>
 #include <iostream>
@@ -23,6 +26,51 @@ float be_float(std::span<const std::uint8_t> s,std::size_t i){
 }
 const assets::AttribValue& field(const assets::AttribDatabase& db,const assets::AttribCollection& c,std::string_view key){
     const auto f=db.resolve_field(c,key);if(!f||!f->value)throw std::runtime_error("world: missing attribute "+std::string(key));return *f->value;
+}
+std::string lower(std::string s){for(auto& c:s)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));return s;}
+
+// ==== skate.Park pieces ==== the world's projected lightmap (research/PARK_TEMPLATES.md 5, docs/rendering/WORLD_MATERIALS.md).
+// RECOVERED (TU3): world load state 1 (828A21A0) calls TheProjectedLightMapManager (828110D0) -> sub_8280FDC0(world key): the world
+// collection (class BC69C54E6E102D88) field AA9212BDE5A603B4 names the texture "data\content/textures/<name>.rx2" ("<name>.Texture"),
+// fields A3845713F3CC3AE8, 3B8116674904A528, 81A067E9478EC244, 1101273D0D2882B5 are a2, a3, a4, a5 of sub_828101C0, which writes the two
+// rows of g_skateparkProjectedTransform (graphics + 279840) from g_vLightDir (graphics + 0x44340):
+//   row0 = (0, (1/l.y) (l.z / |a5 - a4|), 1 / (a5 - a4), -(a4 / (a5 - a4)))
+//   row1 = (1 / (a3 - a2), (1/l.y) (l.x (-1 / |a3 - a2|)), 0, -(a2 / (a3 - a2)))
+// (constants 0.0 at 82165A10, 1.0 at 8231A844, -1.0 at 8216DEE0; 1/l.y is vrefp + two Newton steps there, a division here: HOST float).
+// The park VS publish (dot(row0, p), dot(row1, p)) and the PS sample skateparkProjectedLightmap there. The fields are authored on
+// dist_megapark / dist_startpark / dist_downtownpark / dist_industrialpark (db.big) and the DLC parks' vaults; every world variant
+// of one stream inherits the same values (checked on the exported data), so the port keys them by the map's stream.
+struct ParkLightmap{std::string name;std::array<float,4> bounds{};}; // bounds = a2, a3, a4, a5
+// The first collection in the chain (child first) that holds the field; a missing parent ends the walk (a DLC world's
+// default_skateparks parent lives in db.big, not in the pack's vault).
+const assets::AttribValue* chain_field(const assets::AttribDatabase& db,const assets::AttribCollection* c,std::uint64_t key){
+    for(int depth=0;c&&depth<64;++depth){
+        if(const auto* v=c->own(key))return v;
+        if(!c->parent)break;
+        c=db.find_collection(c->class_key,c->parent);
+    }
+    return nullptr;
+}
+std::optional<ParkLightmap> park_lightmap_in(const assets::AttribDatabase& db,std::string_view map_name){
+    constexpr std::uint64_t world_class=0xBC69C54E6E102D88ull,stream_field=0x2A655E8A29C1F642ull,texture_field=0xAA9212BDE5A603B4ull;
+    constexpr std::uint64_t bound_fields[4]{0xA3845713F3CC3AE8ull,0x3B8116674904A528ull,0x81A067E9478EC244ull,0x1101273D0D2882B5ull};
+    const auto want="dist_"+lower(std::string(map_name));
+    std::optional<ParkLightmap> found;
+    for(const auto& c:db.collections()){
+        if(c.class_key!=world_class)continue;
+        const auto* stream=chain_field(db,&c,stream_field);
+        if(!stream||!stream->is_text()||lower(stream->text())!=want)continue;
+        const auto* texture=chain_field(db,&c,texture_field);
+        if(!texture||!texture->is_text()||texture->text().empty())continue;
+        ParkLightmap p;p.name=texture->text();
+        bool complete=true;
+        for(unsigned k=0;k<4;++k){const auto* b=chain_field(db,&c,bound_fields[k]);if(!b){complete=false;break;}p.bounds[k]=b->as_float();}
+        if(!complete)continue;
+        if(!found)found=p;
+        else if(found->name!=p.name||found->bounds!=p.bounds)
+            std::cout<<"NATIVE_PARK projected lightmap differs between world variants of "<<want<<" ("<<found->name<<" / "<<p.name<<"); the first is used\n";
+    }
+    return found;
 }
 }
 // Volume addressing ported from Skate2 render_postfx_math::cube_texel_index.
@@ -57,7 +105,23 @@ assets::SkateTexture load_retail_colour_lut(const std::filesystem::path& big,std
 }
 RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std::filesystem::path& big,std::string_view location){
     const auto frames=std::filesystem::path("private")/(map.name+".s3frames");
-    if(std::filesystem::is_regular_file(frames))std::cout<<"NATIVE_WORLD_FRAMES vertices="<<assets::load_world_frames(map,frames)<<" [source RX2 frames; quantized B bridge]\n";
+    if(std::filesystem::is_regular_file(frames)){
+        // The sidecar's count and fingerprint are the original district's: HOST skate.Park objects merged after it are set aside
+        // while it is applied (before this, any merged piece made the whole world fall back to the diagnostic path).
+        std::vector<assets::SkateVertex> merged_vertices;std::vector<std::uint32_t> merged_indices;
+        if(map.unmerged_geometry){
+            const auto [vertices,indices]=*map.unmerged_geometry;
+            if(vertices>map.geometry.vertices.size()||indices>map.geometry.indices.size())throw std::runtime_error("world: merged geometry bookkeeping");
+            merged_vertices.assign(map.geometry.vertices.begin()+std::ptrdiff_t(vertices),map.geometry.vertices.end());map.geometry.vertices.resize(vertices);
+            merged_indices.assign(map.geometry.indices.begin()+std::ptrdiff_t(indices),map.geometry.indices.end());map.geometry.indices.resize(indices);
+        }
+        const auto restore=[&]{map.geometry.vertices.insert(map.geometry.vertices.end(),merged_vertices.begin(),merged_vertices.end());
+                               map.geometry.indices.insert(map.geometry.indices.end(),merged_indices.begin(),merged_indices.end());};
+        std::size_t applied=0;
+        try{applied=assets::load_world_frames(map,frames);}catch(...){restore();throw;}
+        restore();
+        std::cout<<"NATIVE_WORLD_FRAMES vertices="<<applied<<" [source RX2 frames; quantized B bridge]\n";
+    }
     const auto db=assets::load_attrib_database(big/"db.big");
     const auto* env=db.find_collection("material_envattributes","default");
     const auto* loc=db.find_collection("render_locations",location);
@@ -80,7 +144,7 @@ RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std:
     const auto* rendering=db.find_collection("rendering","default");if(!rendering)throw std::runtime_error("tree light: missing rendering/default");
     const auto raw=[&](std::uint64_t key){const auto f=db.resolve_field(*rendering,key);if(!f||!f->value)throw std::runtime_error("tree light: missing source field");return f->value->raw;};
     for(unsigned i=0;i<4;++i){lighting.direction[i]=be_float(raw(0xD900AEF7EA4D75A2ull),i*4);lighting.response[i]=be_float(raw(0x222CBA2D46EA6839ull),i*4);}
-    lighting.minimum=be_float(raw(0x0279CCE002B46BC4ull),0);lighting.backlit=be_float(raw(0x9CDB53D164E5DA30ull),0);
+    lighting.view_y=be_float(raw(0x9CDB53D164E5DA30ull),0);lighting.view_z=be_float(raw(0x0279CCE002B46BC4ull),0); // y 9CDB (0.02), z 0279 (0.4): 828018B8..C8
     const auto globals=field(db,*env,"g_envattributes").vector4_array();
     const auto sky_path=std::filesystem::path("private/retail-sky")/(map.name+".s3skater");
     if(std::filesystem::is_regular_file(sky_path)){
@@ -106,10 +170,12 @@ RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std:
     if(!(len>0))throw std::runtime_error("world: invalid authored sun");for(unsigned i=0;i<3;++i)sun[i]/=len;
     const std::set<std::string> supported{"defaultenvironment_defaultPS","baseenvironment_defaultPS",
       "decalenvironment_defaultPS","decalenvironment_tileable_defaultPS","decalenvironment_simple_defaultPS",
-      "decalenvironment_simple_tileable_defaultPS","alphatestdefaultenvironment_defaultPS","baseenvironmentreflective_defaultPS","baseenvironmentreflective_simple_defaultPS","sky_defaultPS","tree_defaultPS","treeanimate_defaultPS","water_defaultPS","flowingwater_defaultPS","environmentdiffuse_defaultPS"};
+      "decalenvironment_simple_tileable_defaultPS","alphatestdefaultenvironment_defaultPS","baseenvironmentreflective_defaultPS","baseenvironmentreflective_simple_defaultPS","sky_defaultPS","tree_defaultPS","treeanimate_defaultPS","water_defaultPS","flowingwater_defaultPS","wateralpha_defaultPS","flowingwateralpha_defaultPS","environmentdiffuse_defaultPS",
+      "environmentparkdecal_defaultPS","environmentparkdiffuse_defaultPS","environmentparkalphatest_defaultPS"};
     std::map<std::string,std::optional<assets::AttribMaterial>> resolved;
     const auto bank_id=static_cast<std::uint32_t>(map.textures.size()+1);
-    constexpr std::uint32_t width=256,words_per_material=64;
+    // 96 words: 0..63 as before, 64..95 the skate.Park programs' inputs (written for those materials only).
+    constexpr std::uint32_t width=256,words_per_material=96;
     const auto total=map.materials.size()*words_per_material;
     assets::SkateTexture bank;bank.name="__native_world_inputs";bank.width=width;
     bank.height=static_cast<std::uint32_t>((total+width-1)/width);bank.rgba.resize(std::size_t(width)*bank.height*4);
@@ -121,15 +187,120 @@ RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std:
     auto four=[&](std::size_t row,unsigned index,const auto& values){for(unsigned i=0;i<4;++i)number(row,index+i,values[i]);};
     std::vector<std::size_t> selected;
     constexpr const char* roles[]{"diffuse","lightmap","normal","specular","decal","detail","macrooverlay","noise","normal2"};
+    // ==== skate.Park pieces ==== (environmentpark{decal,diffuse,alphatest}_defaultPS). Their inputs are loaded on the first such
+    // material, so a world without park pieces (University) is untouched. The projected lightmap texture follows the bank.
+    std::optional<assets::SkateTexture> park_texture;
+    std::array<float,4> park_row0{},park_row1{},park_exp_bias{};
+    int park_state=0; // 0 not tried, 1 ready, -1 unavailable (the pieces keep the diagnostic path)
+    std::size_t park_materials=0,park_black=0;
+    // g_DynamicShadowColour / g_ExponentialShadowColour (S+256 / S+272 of the shadow settings block): RECOVERED, 827FFFB0
+    // 82800D60..82800DB4 stores the vector at 8232FA70 = (0.2, 0.2, 0.2, 1) into both (and S+288) when S+0 != 1, i.e. outside
+    // the park editor (csm_park_edit sets S+0; research/SHADOWS.md 2).
+    constexpr std::array<float,4> park_shadow_colour{0.2f,0.2f,0.2f,1.f};
+    const auto park_ready=[&]{
+        if(park_state)return park_state>0;
+        park_state=-1;
+        try{
+            const auto dlc=assets::find_dlc_bigs();
+            auto plm=park_lightmap_in(db,map.name);
+            if(!plm){ // a DLC park: its world collections are in the pack's own vaults (collections only, base schema)
+                const assets::BigArchive base(big/"db.big");
+                const auto* sv=base.find("data/db/skaterschema.vlt");const auto* sb=base.find("data/db/skaterschema.bin");
+                if(!sv||!sb)throw std::runtime_error("db.big has no skaterschema");
+                const auto schema_vlt=base.read(*sv),schema_bin=base.read(*sb);
+                for(const auto& path:dlc){
+                    if(plm)break;
+                    std::optional<assets::BigArchive> pack;
+                    try{pack.emplace(path);}catch(const std::exception& e){std::cout<<"NATIVE_PARK skipped "<<path.filename().string()<<": "<<e.what()<<'\n';continue;}
+                    for(const auto& e:pack->entries()){
+                        if(!e.path.starts_with("data/db/")||!e.path.ends_with(".vlt")||e.path.find("skaterschema")!=std::string::npos)continue;
+                        const auto* bin=pack->find(e.path.substr(0,e.path.size()-4)+".bin");if(!bin)continue;
+                        try{
+                            const auto vault=assets::AttribDatabase::load(schema_vlt,schema_bin,pack->read(e),pack->read(*bin));
+                            if((plm=park_lightmap_in(vault,map.name)))break;
+                        }catch(const std::exception& x){std::cout<<"NATIVE_PARK skipped "<<path.filename().string()<<' '<<e.path<<": "<<x.what()<<'\n';}
+                    }
+                }
+            }
+            if(!plm){std::cout<<"NATIVE_PARK "<<map.name<<" has no projected lightmap (not a park world); park pieces keep the diagnostic path\n";return false;}
+            // TU3 loads the asset through every mounted archive (base boot data, then the DLC packs: dlcbig:).
+            const auto path="data/content/textures/"+plm->name+".rx2";
+            std::vector<std::filesystem::path> archives{big/"miscboot.big"};archives.insert(archives.end(),dlc.begin(),dlc.end());
+            std::vector<std::uint8_t> rx2;std::filesystem::path from;
+            for(const auto& a:archives){
+                try{const assets::BigArchive b(a);if(const auto* e=b.find(path)){rx2=b.read(*e);from=a;break;}}catch(const std::exception&){}
+            }
+            if(rx2.empty()){std::cout<<"NATIVE_PARK "<<path<<" is in no archive; park pieces keep the diagnostic path\n";return false;}
+            auto t=assets::decode_cas_texture(rx2,plm->name+".Texture");
+            // Stored like the package's textures (rows flipped): the translated fetch flips V back (s3_world_grad).
+            const std::size_t pitch=std::size_t(t.width)*4;
+            for(std::uint32_t y=0;y<t.height/2;++y)std::swap_ranges(t.rgba.begin()+std::ptrdiff_t(y*pitch),t.rgba.begin()+std::ptrdiff_t((y+1)*pitch),t.rgba.begin()+std::ptrdiff_t((t.height-1-y)*pitch));
+            const float a2=plm->bounds[0],a3=plm->bounds[1],a4=plm->bounds[2],a5=plm->bounds[3];
+            const float dx=a3-a2,dz=a5-a4;
+            if(!(dx!=0.f)||!(dz!=0.f)||!(sun[1]!=0.f))throw std::runtime_error("degenerate projected lightmap transform");
+            const float ry=1.f/sun[1]; // g_vLightDir.y: the same normalized authored sun as bank words 8..11 (INFERRED bridge)
+            park_row0={0.f,ry*(sun[2]*(1.f/std::fabs(dz))),1.f/dz,-(a4/dz)};
+            park_row1={1.f/dx,ry*(sun[0]*(-1.f/std::fabs(dx))),0.f,-(a2/dx)};
+            // g_CSMExpBias (S+224): x, y, z from rendering fields 391A7E928342838E, 355F099BB1E17D37, 9F411DAF1C905D9A of the active
+            // shadow collection (827FFFB0 82800994..82800AE4); gameplay uses cascade_shadowmap, which authors none of them, so Attrib's
+            // null default (0.0 at 830D0850) is read. RECOVERED. With z = 0 the exponential term is exp(0) = 1.
+            if(const auto* csm=db.find_collection("rendering","cascade_shadowmap")){
+                constexpr std::uint64_t keys[3]{0x391A7E928342838Eull,0x355F099BB1E17D37ull,0x9F411DAF1C905D9Aull};
+                for(unsigned k=0;k<3;++k)if(const auto f=db.resolve_field(*csm,keys[k]);f&&f->value)park_exp_bias[k]=f->value->as_float();
+            }else throw std::runtime_error("rendering/cascade_shadowmap missing");
+            std::cout<<"NATIVE_PARK projected lightmap "<<plm->name<<' '<<t.width<<'x'<<t.height<<" from "<<from.filename().string()<<" x "<<a2<<".."<<a3
+                     <<" z "<<a4<<".."<<a5<<" exp_bias "<<park_exp_bias[0]<<','<<park_exp_bias[1]<<','<<park_exp_bias[2]
+                     <<" [RECOVERED TheProjectedLightMapManager 8280FDC0 / 828101C0]\n";
+            park_texture=std::move(t);park_state=1;
+            return true;
+        }catch(const std::exception& e){std::cout<<"NATIVE_PARK unavailable: "<<e.what()<<'\n';return false;}
+    };
     for(std::size_t i=0;i<map.materials.size();++i){
         auto& m=map.materials[i];if(!m.retail)continue;const auto& r=*m.retail;
         if(!resolved.contains(r.shader))resolved[r.shader]=assets::resolve_material(db,r.shader);
         const auto& material=resolved.at(r.shader);if(!material||!material->effect)continue;
         const auto program=*material->effect+"_defaultPS";if(!supported.contains(program))continue;
-        if(material->m_params.empty()||(material->m_params.size()!=1&&program!="sky_defaultPS"&&program!="treeanimate_defaultPS"&&program!="water_defaultPS"&&program!="flowingwater_defaultPS"))throw std::runtime_error("world: unsupported m_params count for "+r.shader);
+        const bool park=program.starts_with("environmentpark");
+        // material_water default / flowing / alpha / flowingalpha (effects water, flowingwater, wateralpha, flowingwateralpha): the
+        // alpha programs are the same ALU, textures and VS with a blended alpha out (max(r1.z, m_params[3].w)).
+        const bool still_water=program=="water_defaultPS"||program=="wateralpha_defaultPS";
+        const bool water=still_water||program=="flowingwater_defaultPS"||program=="flowingwateralpha_defaultPS";
+        if(material->m_params.empty()||(material->m_params.size()!=1&&!park&&program!="sky_defaultPS"&&program!="treeanimate_defaultPS"&&!water))throw std::runtime_error("world: unsupported m_params count for "+r.shader);
+        if(park){
+            // The bindings each program samples (translated metadata): diffuse, normal, specular; + decal, detail (decal); + detail
+            // (alphatest). The VS take i_detailNormalUVScale (decal, alphatest) and i_tint_colour; alphatest reads m_params[1].
+            const bool decal=program=="environmentparkdecal_defaultPS",alphatest=program=="environmentparkalphatest_defaultPS";
+            bool inputs_complete=true;
+            const auto bound=[&](const char* role){const auto* b=r.binding(role);if(!b||!b->texture)inputs_complete=false;};
+            bound("diffuse");bound("normal");bound("specular");
+            if(decal){bound("decal");bound("detail");}
+            if(alphatest)bound("detail");
+            const auto* detail_scale=r.parameter("detailNormalUVScale");
+            if((decal||alphatest)&&(!detail_scale||detail_scale->values.empty()))inputs_complete=false;
+            if(alphatest&&material->m_params.size()<2)inputs_complete=false;
+            if(!inputs_complete||!park_ready())continue; // explicit unsupported input set; retains the diagnostic path
+            four(i,0,material->m_params[0]);four(i,4,globals[2]);four(i,8,sun);
+            four(i,12,std::array<float,4>{0,0,1,0});four(i,16,std::array<float,4>{0,0,0,0});
+            for(unsigned k=0;k<9;++k){const auto* b=r.binding(roles[k]);word(i,32+k,b?b->texture:0);}
+            word(i,41,bank_id+1); // skateparkProjectedLightmap: pushed right after the bank
+            word(i,42,0);         // shadowAtlasExponential: not rendered by the port (slot 0 = white); inert, see g_CSMExpBias
+            if(detail_scale&&!detail_scale->values.empty())number(i,21,std::stof(detail_scale->values.front()));
+            number(i,23,r.parameter("embeddedDecal")?1.f:0.f); // decal VS o4.w (the PS's CSM dp4 w), as for the world decal VS
+            if(material->m_params.size()>1)four(i,48,material->m_params[1]);
+            four(i,64,park_row0);four(i,68,park_row1);four(i,72,park_exp_bias);
+            four(i,76,park_shadow_colour);four(i,80,park_shadow_colour);
+            // i_tint_colour (VS c15 / c13 / c12 -> o7 / o6 / o7, multiplied into the squared diffuse): RECOVERED, the piece's block A
+            // tint with w = 1 (sub_82868318), copied unchanged to the presentation entity (+560, sub_82869560) and set per mesh
+            // by sub_82868EB8. No tint (a user layout, tag 1): xcore::tRGBA::kWhite (1, 1, 1, 1), the reader's tag < 2 value.
+            const auto tint=m.park_tint.value_or(std::array<float,3>{1.f,1.f,1.f});
+            if(tint[0]==0.f&&tint[1]==0.f&&tint[2]==0.f)++park_black;
+            four(i,84,std::array<float,4>{tint[0],tint[1],tint[2],1.f});
+            word(i,25,decal?2u:alphatest?4u:3u); // map.frag: the park VS interpolator layout
+            word(i,24,program_id(program));word(i,31,0x53335732u);selected.push_back(i);++park_materials;
+            continue;
+        }
         const bool simple=program=="alphatestdefaultenvironment_defaultPS"||program=="environmentdiffuse_defaultPS";
-        const bool water=program=="water_defaultPS"||program=="flowingwater_defaultPS";
-        if(program=="water_defaultPS"&&!lighting.has_water)continue;
+        if(still_water&&!lighting.has_water)continue;
         const bool sky=program=="sky_defaultPS";const bool tree=program=="tree_defaultPS"||program=="treeanimate_defaultPS";
         bool complete=true;for(unsigned k=0;k<(sky?0u:(tree||simple)?2u:4u);++k)if(!r.binding(roles[k])||!r.binding(roles[k])->texture)complete=false;
         if(program=="treeanimate_defaultPS"&&(!r.binding("noise")||!r.binding("noise")->texture))complete=false;
@@ -140,7 +311,7 @@ RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std:
         }
         if(!complete)continue; // explicit unsupported input set; retains the diagnostic path
         if(water&&material->m_params.size()!=4)throw std::runtime_error("world: water needs four original parameter rows");
-        if(program=="water_defaultPS"&&(!r.binding("normal2")||!r.binding("normal2")->texture))continue;
+        if(still_water&&(!r.binding("normal2")||!r.binding("normal2")->texture))continue;
         if(water)for(unsigned row=1;row<4;++row)four(i,44+row*4,material->m_params[row]);
         four(i,0,material->m_params[0]);four(i,4,globals[2]);four(i,8,sun);
         // Fog is disabled explicitly until the original world frame producer is wired.
@@ -153,11 +324,22 @@ RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std:
         number(i,23,r.parameter("embeddedDecal")?1.f:0.f);
         if(sky){number(i,20,std::stof(r.parameter("skyAnchor")->values.front()));}
         if(!complete)continue;
-        word(i,25,(simple||program=="water_defaultPS")?1u:0u);
+        word(i,25,(simple||still_water)?1u:0u);
+        // The alpha water programs blend over what is below (the pool floor); the converted map stores them opaque (alpha_mode 0).
+        // Blend factors SRC_ALPHA / ONE_MINUS_SRC_ALPHA and the sorted blend pass are INFERRED.
+        if(program=="wateralpha_defaultPS"||program=="flowingwateralpha_defaultPS")m.alpha_mode=2;
         word(i,24,program_id(program));word(i,31,0x53335732u);selected.push_back(i);
     }
     if(selected.empty())throw std::runtime_error("world: no supported original pixel programs");
     map.textures.push_back(std::move(bank));for(auto i:selected)map.materials[i].native_world_params=bank_id;
+    if(park_materials){
+        map.textures.push_back(std::move(*park_texture)); // id bank_id + 1 (bank word 41)
+        std::cout<<"NATIVE_PARK materials="<<park_materials<<" projected_lightmap="<<bank_id+1<<" [tint, projected lightmap, CSM; world (exponential) shadow inert]\n";
+        // RECOVERED (sub_828662B8 82866514..8286664C): TU3 replaces a black tint (the vector at 830BD5C0, (0, 0, 0, 1)), and the tint of
+        // terrain_no_tint_models (drpepperballoncan 2C701703000305E7), with skatepark_presentation/tint[index]; the index source
+        // (sub_8287E588's record +4) is not decoded, so such a piece is drawn with the tint it carries. No template has one.
+        if(park_black)std::cout<<"NATIVE_PARK "<<park_black<<" black-tinted piece materials: TU3's palette substitution is not ported\n";
+    }
     std::cout<<"NATIVE_WORLD materials="<<selected.size()<<" input_bank="<<bank_id<<" exposure="<<globals[2][0]<<" [authored inputs; runtime exposure/probes unverified]\n";
     return lighting;
 }

@@ -2,6 +2,7 @@
 // ==== saves ==== memcard_save round trips over real SKATER.P files (args: folders searched recursively). Every file must decode,
 // encode back to its exact bytes, and survive a field edit (encode, decode, compare). Folders that do not exist are skipped.
 // Xbox STFS packages (ALIAS_SKATER) are unwrapped first; other Skate 3 Xbox packages (SPARK_SKATER, RMCDEL) list their files.
+#include "skate3/assets/cas_sources.hpp"
 #include "skate3/assets/content_save.hpp"
 #include "skate3/assets/create_skater.hpp"
 #include "skate3/assets/memcard_save.hpp"
@@ -92,23 +93,30 @@ void check_recipe(const CacRecordData& d) {
 }
 
 // The editor's Record: an unedited round trip writes the record back byte for byte; an edit lands where it should.
-void check_record_mapping(const CacRecordData& d) {
-    if (!g_parts_db || !d.unparsed.empty()) return;
-    const auto r = cac::record_from_save(d, *g_parts_db, *g_attrib);
+// ==== DLC ==== also with the part database built from the --cas-db (the DLC cas_db: saved skaters wearing DLC items map too).
+const cac::PartDb* g_dlc_parts_db = nullptr;
+std::size_t g_dlc_mapped = 0, g_dlc_parts_found = 0;
+void check_record_mapping_with(const CacRecordData& d, const cac::PartDb& db, std::size_t& mapped, std::size_t* parts, std::size_t& found) {
+    const auto r = cac::record_from_save(d, db, *g_attrib);
     for (std::size_t s = 0; s < r.installed.size(); ++s)
-        if (d.installed[s].valid()) { ++g_parts; g_parts_found += r.installed[s] >= 0 ? 1 : 0; }
+        if (d.installed[s].valid()) { if (parts) ++*parts; found += r.installed[s] >= 0 ? 1 : 0; }
     auto copy = d;
-    if (cac::record_to_save(r, copy, *g_parts_db, *g_attrib)) throw std::runtime_error("record mapping: an unedited record reports a new look");
+    if (cac::record_to_save(r, copy, db, *g_attrib)) throw std::runtime_error("record mapping: an unedited record reports a new look");
     if (encode_cac_record(copy) != encode_cac_record(d)) throw std::runtime_error("record mapping: an unedited record does not write back unchanged");
     auto edited = r;
     edited.truck = 0.25f;
     edited.morphs[3] += 0.01f;
     edited.colours[11] = edited.colours[1]; // the board takes the hair colour (any palette entry)
-    if (!cac::record_to_save(edited, copy, *g_parts_db, *g_attrib)) throw std::runtime_error("record mapping: a morph edit is not a new look");
-    const auto back = cac::record_from_save(copy, *g_parts_db, *g_attrib);
+    if (!cac::record_to_save(edited, copy, db, *g_attrib)) throw std::runtime_error("record mapping: a morph edit is not a new look");
+    const auto back = cac::record_from_save(copy, db, *g_attrib);
     if (back.truck != 0.25f || back.morphs[3] != edited.morphs[3] || back.colours[11] != edited.colours[11])
         throw std::runtime_error("record mapping: an edit did not land");
-    ++g_mapped;
+    ++mapped;
+}
+void check_record_mapping(const CacRecordData& d) {
+    if (!g_parts_db || !d.unparsed.empty()) return;
+    check_record_mapping_with(d, *g_parts_db, g_mapped, &g_parts, g_parts_found);
+    if (g_dlc_parts_db) check_record_mapping_with(d, *g_dlc_parts_db, g_dlc_mapped, nullptr, g_dlc_parts_found);
 }
 void check_typed_components(MemcardSave& save) {
     check_codec(save, kSaveSettingsTag, "settings", decode_save_settings, encode_save_settings);
@@ -277,7 +285,15 @@ void check_content(const std::filesystem::path& path, ContentKind kind) {
 }
 
 // Edit Skater's load / Finish through a profile folder (CasSession): from a real save, and from no save at all.
-void check_cas_session(const std::filesystem::path& cas_dir, const std::vector<std::uint8_t>* real_save) {
+// dlc: the session's part database comes from the --cas-db as CasSession::sources (the viewer's DLC path) instead of parts.txt.
+void check_cas_session(const std::filesystem::path& cas_dir, const std::vector<std::uint8_t>* real_save, bool dlc = false) {
+    std::shared_ptr<CasSources> sources;
+    if (dlc) {
+        sources = std::make_shared<CasSources>();
+        sources->db = std::shared_ptr<const CasDb>(g_recipe_db, [](const CasDb*) {});
+        sources->recipes.push_back({"cas_db", 0, 0, 0});
+        sources->chosen = 0;
+    }
     const auto dir = std::filesystem::temp_directory_path() / "skate3_cas_session_test";
     std::filesystem::remove_all(dir);
     std::filesystem::create_directories(dir);
@@ -291,7 +307,9 @@ void check_cas_session(const std::filesystem::path& cas_dir, const std::vector<s
         s.record_path = dir / "record.txt";
         s.profile = &profile;
         if (g_recipe_db) s.recipe_db = std::shared_ptr<const CasDb>(g_recipe_db, [](const CasDb*) {}); // Finish rebuilds the recipe
+        s.sources = sources;
         if (!s.ensure_loaded()) throw std::runtime_error("cas session: no part database");
+        if (dlc && s.parts.parts.size() != g_dlc_parts_db->parts.size()) throw std::runtime_error("cas session: the part database is not the --cas-db's");
         if (real_save && !s.from_save) throw std::runtime_error("cas session: the save's skater was not read");
         s.record.truck = 0.375f;
         s.record.morphs[2] = 0.125f;
@@ -308,6 +326,7 @@ void check_cas_session(const std::filesystem::path& cas_dir, const std::vector<s
     s2.data_dir = cas_dir;
     s2.record_path = dir / "missing.txt"; // the record must come from SKATER.P
     s2.profile = &again;
+    s2.sources = sources;
     if (!s2.ensure_loaded() || !s2.from_save) throw std::runtime_error("cas session: the written skater was not read back");
     const auto& r = s2.record;
     if (r.truck != edited.truck || r.morphs[2] != edited.morphs[2] || r.style != edited.style || r.installed != edited.installed ||
@@ -355,6 +374,8 @@ static int run(int argc, char** argv) {
             else std::printf("skip the recipe rebuild (no %s)\n", argv[a + 1]);
             argv[a][0] = argv[a + 1][0] = '\0';
         }
+    cac::PartDb dlc_parts; // ==== DLC ==== the Record mapping again over the --cas-db's own part rows (cas_sources.hpp)
+    if (g_parts_db && g_recipe_db && dlc_parts.load(*g_recipe_db)) g_dlc_parts_db = &dlc_parts;
     std::vector<std::uint8_t> first_save; // the first real save found, for the CasSession check
     for (int a = 1; a < argc; ++a) {
         if (!argv[a][0]) continue;
@@ -456,6 +477,10 @@ static int run(int argc, char** argv) {
         catch (const std::exception& e) { ++failures; std::printf("FAIL cas session (no save): %s\n", e.what()); }
         if (!first_save.empty()) try { check_cas_session(cas_dir, &first_save); std::printf("cas session: a real save's skater edited, saved and read back: ok\n"); }
         catch (const std::exception& e) { ++failures; std::printf("FAIL cas session (real save): %s\n", e.what()); }
+        if (g_dlc_parts_db && !first_save.empty()) try {
+            check_cas_session(cas_dir, &first_save, true);
+            std::printf("cas session with the --cas-db as its part database (the DLC path): a real save's skater edited, saved and read back: ok\n");
+        } catch (const std::exception& e) { ++failures; std::printf("FAIL cas session (DLC part database): %s\n", e.what()); }
     }
     std::printf("memcard_save: %zu SKATER.P files (%zu Xbox packages), %zu skater records (%zu kept raw), %zu variant leaves, %zu failures\n",
                 files, packages, g_skaters, g_raw_skaters, g_variants, failures);
@@ -467,6 +492,9 @@ static int run(int argc, char** argv) {
     if (g_parts_db)
         std::printf("record mapping: %zu records mapped and written back unchanged; %zu of %zu installed parts in the part database\n",
                     g_mapped, g_parts_found, g_parts);
+    if (g_dlc_parts_db)
+        std::printf("record mapping with the --cas-db part rows (%zu parts): %zu records mapped and written back unchanged; %zu of %zu installed parts found\n",
+                    g_dlc_parts_db->parts.size(), g_dlc_mapped, g_dlc_parts_found, g_parts);
     return failures ? 1 : 0;
 }
 

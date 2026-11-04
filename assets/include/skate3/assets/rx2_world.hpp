@@ -294,17 +294,36 @@ struct DistrictLoadStats {
     std::uint64_t decoded_bytes{};
 };
 
+// One world's stream directory inside an arbitrary EB BIG archive. Needed for the DLC packages
+// (play_00000000.big, creator_00000000.big, ...): besides the world stream they hold mission streams
+// with the same bare cell names (data/content/missions/<id>/cSim_Global.xsf ...), and the San Van
+// Party / Skate.Create archives hold two worlds whose cell names collide (RECOVERED by listing them).
+struct WorldStreamLocation {
+    std::filesystem::path archive; // any EB BIG v3 file
+    // "data/content/world/stream/DIST_AGPark" ('\\' accepted, case-insensitive), or only the stream
+    // name ("DIST_AGPark", "Dist_Zen", "DLC_DW_MegaCompund"), which means data/content/world/stream/<name>.
+    std::string directory;
+};
+
 class WorldArchive {
 public:
     // `data_dir` is the folder containing content/ (and big/); `district` is "University" or
-    // "DIST_University". Opens <data_dir>/content/worldDIST_<Name>.big (index only).
+    // "DIST_University". Opens <data_dir>/content/worldDIST_<Name>.big (index only). Legacy mode:
+    // every cell in the archive belongs to the world and entries are found by bare file name, which
+    // holds for the base game's single-world worldDIST_*.big archives.
     WorldArchive(const std::filesystem::path& data_dir, std::string_view district);
+    // Scoped mode: only the .xsf cells directly inside `location.directory` belong to the world, and
+    // cells and the <stream dir name>_<stream>.xst tables are found by full archive path. district()
+    // is the directory name as stored in the archive. Throws if the archive has no such directory.
+    explicit WorldArchive(const WorldStreamLocation& location);
     ~WorldArchive();
     WorldArchive(const WorldArchive&) = delete;
     WorldArchive& operator=(const WorldArchive&) = delete;
 
     const std::string& district() const { return district_; } // "DIST_University"
     const std::filesystem::path& big_path() const;
+    // Archive directory of the world stream in scoped mode ("data/content/world/stream/DIST_AGPark"); "" in legacy mode.
+    const std::string& stream_directory() const { return stream_dir_; }
     // Cell file stems of a stream ("Pres", "Sim", "Tex"), sorted, e.g. "cPres_-350_-1050_high".
     std::vector<std::string> cells(std::string_view stream) const;
     // The stream's ATOC (<district>_<stream>.xst); empty table if the archive has none. Cached.
@@ -319,7 +338,10 @@ public:
 
 private:
     std::string district_;
+    std::string stream_dir_; // "" = legacy mode
     std::unique_ptr<BigArchive> big_;
+    // Lookup key of a stream-directory file: the full archive path in scoped mode, else the bare name.
+    std::string entry_key(std::string_view file_name) const;
     std::map<std::string, AtocTable, std::less<>> tables_;
     std::map<std::string, std::unordered_map<std::uint64_t, std::size_t>, std::less<>> table_index_;
     const std::unordered_map<std::uint64_t, std::size_t>& index_for(std::string_view stream);

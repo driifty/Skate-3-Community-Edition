@@ -28,8 +28,12 @@ FEATURE_FILES = ['character-native-programs.json', 'hud-data/tricks.csv',
     'mission-data/character-unlocks.tsv', 'mission-data/world-mapinfo.tsv', 'cas/CreateSkater.skate', 'cas/CreateSkater.source.json',
     'livingworld/University.s3aipath', 'livingworld/University.s3census', 'livingworld/University.s3navmesh',
     'livingworld/University.s3rain']
-FEATURE_GLOBS = ['cas/*.clip', 'cas/*.clip.json', 'cas/*.sqt']
-FEATURE_TREES = ['menu', 'missions', 'startup-audio', 'npcs/pros_f', 'parks/objects',
+FEATURE_GLOBS = ['cas/*.clip', 'cas/*.clip.json', 'cas/*.sqt',
+    # every world (2026-11-03): the DLC worlds' converted maps (private/maps; base maps come from the recomp install), each world's
+    # sky and frames sidecar, and the living world of each district that has one (missions/worlds.tsv rides in the missions tree).
+    'maps/*.skate', 'retail-sky/*.s3skater', '*.s3frames',
+    'livingworld/*.s3aipath', 'livingworld/*.s3census', 'livingworld/*.s3navmesh', 'livingworld/*.s3rain']
+FEATURE_TREES = ['menu', 'missions', 'startup-audio', 'npcs/pros_f', 'parks/objects', 'parks/templates',
     'livingworld/peds', 'livingworld/vehicles', 'livingworld/aiskaters']
 FEATURE_SKIP = {'menu/tu3-mapped.bin'}  # comes from --exe-image
 

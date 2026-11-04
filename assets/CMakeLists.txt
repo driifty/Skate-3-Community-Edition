@@ -16,6 +16,7 @@ add_library(skate3_assets STATIC
   src/pause_submenus.cpp
   src/create_skater.cpp
   src/cas_db.cpp
+  src/cas_sources.cpp
   src/cas_part_geometry.cpp
   src/cas_part_material.cpp
   src/memcard_save.cpp
@@ -107,6 +108,21 @@ foreach(cas_test cas_geometry_tests cas_material_tests)
     add_test(NAME ${cas_test} COMMAND skate3_${cas_test} "${_cas_game_data}" "${CMAKE_SOURCE_DIR}")
   endif()
 endforeach()
+# ==== Create-A-Skater / DLC ==== the DLC packs' part data (cas_sources.hpp) and the code-gated unlock policy; the packs as Xenia
+# installs them (SKATE3_DLC_DIR, else the user's Xenia extraction beside the workspace)
+set(SKATE3_DLC_DIR "" CACHE PATH "Folder of the Skate 3 DLC packs' .big files (Xenia content layout) for the CAS DLC test")
+set(_cas_dlc_dir "${SKATE3_DLC_DIR}")
+if(NOT _cas_dlc_dir AND EXISTS "${CMAKE_SOURCE_DIR}/../../xbox modding/Skate_3_DLC_(Xenia)/0000000000000000/454108E6/00000002")
+  get_filename_component(_cas_dlc_dir "${CMAKE_SOURCE_DIR}/../../xbox modding/Skate_3_DLC_(Xenia)/0000000000000000/454108E6/00000002" ABSOLUTE)
+endif()
+add_executable(skate3_cas_dlc_tests tests/cas_dlc_tests.cpp)
+target_link_libraries(skate3_cas_dlc_tests PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_cas_dlc_tests PRIVATE /W4 /WX /permissive-)
+endif()
+if(_cas_game_data AND _cas_dlc_dir)
+  add_test(NAME cas_dlc_tests COMMAND skate3_cas_dlc_tests "${_cas_game_data}" "${_cas_dlc_dir}" "${CMAKE_SOURCE_DIR}")
+endif()
 
 # ==== saves ==== SKATER.P round trips over the user's real saves (skipped when the folders are absent).
 add_executable(skate3_memcard_save_tests tests/memcard_save_tests.cpp)

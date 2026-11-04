@@ -3,12 +3,45 @@
 #include "skate3/render/visual_map.hpp"
 #include <algorithm>
 #include <cctype>
+#include <iterator>
 #include <numeric>
 #include <stdexcept>
 #include <cmath>
 #include <cstring>
 
 namespace skate3::render {
+
+bool retail_material_culls_back(std::string_view name) {
+    // RECOVERED (research/CULLING.md): the Attribulator collections whose `effect` (VLT data, parents resolved) selects, in its generated
+    // SetTechnique for technique "default", pass 0, the rasterizer state 830782E0 (Xenos cullmode 5, culls CW). Every other material
+    // draws two-sided in TU3 (tree / treeanimate / vertexanimate / trafficlight_* / environmentparkalphatest / alphatestdynamicobject /
+    // glare / godray use 830782DC, cullmode 4) or has no recovered effect (model_default), and stays unculled.
+    static constexpr std::string_view culled[] = {
+        "advertisement.default", "basic.default", "building.ceilinglocal", "building.default", "building.interiorcube",
+        "defaultenvironment.default", "defaultenvironment.transparent", "dynamicobject.default",
+        "environment.decal", "environment.decal2", "environment.decal_simple", "environment.decal_tileable",
+        "environment.decal_tileable_simple", "environment.default", "environment.reflective", "environment.reflective_simple",
+        "environment.reflective_trans", "environment.transparent", "environmentpark.decal", "environmentpark.diffuse",
+        "environmentsimple.alphatest", "environmentsimple.background", "environmentsimple.default", "environmentsimple.diffuse",
+        "godray.spotlight", "incandescent.backlit", "incandescent.backlituvscroll", "incandescent.default",
+        "incandescent.transparent", "incandescent.videoscreen", "ocean.default", "ocean.reflection", "proxyworld.default",
+        "terrain.decal", "terrain.default", "vehicle.default", "vehicle.light", "vehicle.lod01",
+        "water.alpha", "water.default", "water.flowing", "water.flowingalpha", "water.skatepark", "water.skatepark_alpha"};
+    if (name.starts_with("sky.")) return true; // every material_sky collection uses the sky effect (culls CW)
+    return std::find(std::begin(culled), std::end(culled), name) != std::end(culled);
+}
+
+std::vector<CullRun> cull_runs(const VisualMapData& data, std::uint32_t first, std::uint32_t count) {
+    if (std::size_t{first} + count > data.opaque_indices.size() || count % 3) throw std::invalid_argument("Cull runs outside the opaque indices");
+    std::vector<CullRun> runs;
+    for (std::uint32_t t = first; t < first + count; t += 3) {
+        const auto material = data.vertices.at(data.opaque_indices[t]).material;
+        const bool cull = material < data.materials.size() && (data.materials[material].flags & visual_material_flags::culls_back);
+        if (runs.empty() || runs.back().cull_back != cull) runs.push_back({t, 0, cull});
+        runs.back().count += 3;
+    }
+    return runs;
+}
 
 VisualMapData build_visual_map(const assets::SkateMap& map, const assets::SkaterModel* skater) {
     VisualMapData out;
@@ -30,6 +63,7 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
             v.flags |= visual_material_flags::decal_clamp;
         if (m.retail->shader.starts_with("environment.decal")) v.flags |= visual_material_flags::decal_shader;
         if (m.retail->render_flags & 4u) v.flags |= visual_material_flags::two_sided;
+        if (retail_material_culls_back(m.retail->shader)) v.flags |= visual_material_flags::culls_back;
         v.family = m.retail->family;
         // REFERENCE state: Skate 2 simple_materials.wgsl foliage_colour; S3 native state pending.
         if(v.family==9u||v.family==10u||m.retail->shader=="environmentsimple.alphatest")v.alpha_cutoff=30.f/255.f;
@@ -49,12 +83,18 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
         }
     }
     const auto& indices = map.geometry.indices;
+    // Opaque map triangles TU3 culls come first, then the two-sided ones, each in source order, so the map's opaque range is two cull
+    // runs instead of one per material change (University: 1701). Opaque visibility is decided by the depth test; the source order is
+    // the converted file's mesh order, not TU3's sort-key order, so nothing original is lost.
+    std::vector<std::uint32_t> two_sided_opaque;
     for (std::size_t t = 0; t + 2 < indices.size(); t += 3) {
         // The reader guarantees all three corners share one material.
-        const auto material = map.geometry.vertices[indices[t]].material;
-        auto& target = out.materials[material].alpha_mode == 2 ? out.blend_indices : out.opaque_indices;
+        const auto& material = out.materials[map.geometry.vertices[indices[t]].material];
+        auto& target = material.alpha_mode == 2 ? out.blend_indices
+                     : (material.flags & visual_material_flags::culls_back) ? out.opaque_indices : two_sided_opaque;
         target.insert(target.end(), {indices[t], indices[t + 1], indices[t + 2]});
     }
+    out.opaque_indices.insert(out.opaque_indices.end(), two_sided_opaque.begin(), two_sided_opaque.end());
     out.map_opaque_count = static_cast<std::uint32_t>(out.opaque_indices.size());
     out.map_blend_count = static_cast<std::uint32_t>(out.blend_indices.size());
     for (const auto& v : map.geometry.vertices) out.bounds.include({v.position[0], v.position[1], v.position[2]});
@@ -80,6 +120,13 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
                 material.flags |= visual_material_flags::hair_passes;
                 material.alpha_mode = 2;
             }
+            // RECOVERED (research/CULLING.md): every Create-A-Skater / board effect (the character.* collections: cac_*, cacstamp_*,
+            // character_skin, defaultcharacter*) culls back faces in its default technique. Hair keeps its own two-pass route and
+            // any other hair stays two-sided (the hair effects' pass 0 culls front faces). Bundles not named after the retail CAS slots
+            // ("Retail_<slot>": living-world pedestrians and vehicles) stay unculled: their recipe material -> collection mapping is
+            // not recovered (the pedestrians' livingworld_stamp effect is unculled in TU3).
+            if (!source.hair_passes && source.name.starts_with("Retail_") && source.name.find("Hair") == std::string::npos)
+                material.flags |= visual_material_flags::culls_back;
             out.materials[material_base + static_cast<std::uint32_t>(i) + 1] = material;
         }
         out.vertices.reserve(out.vertices.size() + skater->vertices.size());

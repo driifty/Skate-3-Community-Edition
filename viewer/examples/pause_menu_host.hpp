@@ -14,6 +14,7 @@
 #include "skate3/assets/phone_list.hpp"
 #include "skate3/assets/pause_submenus.hpp"
 #include "skate3/assets/create_skater.hpp"
+#include "skate3/assets/cas_sources.hpp"
 #include "skate3/assets/profile_save.hpp"
 #include "skate3/assets/save_hooks.hpp"
 #include "skate3/assets/save_indicator.hpp"
@@ -131,8 +132,10 @@ public:
     // ==== session marker ==== the LB quick menu (hud2/hudphonelist) and its model; the host opens / closes it.
     assets::PhoneListScreen* phone_list_screen()const{return phone_list.get();}
     assets::PhoneListModel& phone_list_model(){return phone_list_model_;}
-    // HOST stand-in for TU3's teleport static (VisualDirector on cMsgTeleport, the hold progress 0..1; not ported): a
-    // screen blur growing with the progress while the pause menu is closed.
+    // HOST stand-in for TU3's teleport static. TU3: cMsgTeleportEffectAmount 0xFAF37902 (the hold progress 0..1, then 1.0 for
+    // 3 ticks) -> VDManager handler 827A9C60 -> VDReader slot 1 (no smoothing) -> PostFX::SetNoiseParameters 827EDE58 mixes the
+    // scene and a per-frame noise pass by (1 - t, t); off on the first tick without a post (research/SESSION_MARKER.md). Here:
+    // a screen blur growing with t with the scene weighted 1 - t (no noise pass), while the pause menu is closed.
     void set_teleport_progress(float progress){teleport_progress=progress;}
     // ==== pause submenus ==== the crossbar rows' screens (retail movies run by RetailScreen subclasses).
     bool open_screen(std::string_view row){return pause_fe->open_screen(row);}
@@ -159,7 +162,9 @@ public:
     // window to the character-creator set (take_cas_enter); there open_cas runs the screen, cas_analog feeds OnUpdate's held
     // inputs, the session (process lifetime, so it survives the set's reloads) says what to build and show, and take_cas_exit
     // reports the confirmed Finish (the record is saved).
-    static assets::CasSession& cas_session(){static assets::CasSession s;return s;}
+    // ==== DLC ==== its part database is the game's own with the installed DLC packs (assets::cas_sources(), opened at the first
+    // ensure_loaded; main.cpp's --dlc-dir / SKATE3_DLC_DIR / the folders cas_sources.hpp lists); parts.txt only without one.
+    static assets::CasSession& cas_session(){static assets::CasSession s=[]{assets::CasSession c;c.open_sources=[]{return assets::cas_sources();};return c;}();return s;}
     // ==== saves ==== the player's profile, one real SKATER.P (assets/profile_save.hpp); main.cpp opens it once (--profile-dir)
     static assets::ProfileSave& profile_save(){static assets::ProfileSave s;return s;}
     bool take_cas_enter(){return std::exchange(cas_enter_request_,false);}
@@ -353,8 +358,10 @@ public:
         for(auto& [slot,texture]:cas_thumb_uploads_)viewer.update_ui_texture(slot,texture);
         cas_thumb_uploads_.clear();
         if(!pause_fe->active()&&teleport_progress>0.f){ // HOST teleport static stand-in (see set_teleport_progress)
+            // The scene keeps TU3's weight 1 - t (both blur passes multiply by the tint, so tint = sqrt(1 - t)): at 1.0, the
+            // teleport tick and the two after it, the cut is fully hidden as under TU3's full-strength static.
             screen_blur.enabled=true;screen_blur.radius[0]=screen_blur.radius[1]=12.f*teleport_progress;
-            for(int c=0;c<3;++c)screen_blur.tint[c]=1.f-0.5f*teleport_progress;
+            for(int c=0;c<3;++c)screen_blur.tint[c]=std::sqrt(std::max(0.f,1.f-teleport_progress));
         }
         viewer.set_screen_blur(screen_blur);
         const auto& events=crossbar->events();
@@ -438,8 +445,23 @@ private:
         if(std::filesystem::exists(global_path)&&std::filesystem::exists(histogram_path))
             pause_localization=std::make_shared<assets::AptLocalization>(assets::AptLocalization::parse(read(global_path),read(histogram_path)));
         // The DLC's strings (Party Play), copied by tools/menus/prepare_party_play.py: searched after the base game's.
+        std::vector<std::shared_ptr<assets::AptLocalization>> dlc_strings;
         if(const auto dlc=retail_root/"english-dlc_play.bin",dlc_histogram=retail_root/"english-dlc_play-histogram.bin";pause_localization&&std::filesystem::exists(dlc)&&std::filesystem::exists(dlc_histogram))
-            pause_localization->set_fallback(std::make_shared<assets::AptLocalization>(assets::AptLocalization::parse(read(dlc),read(dlc_histogram))));
+            dlc_strings.push_back(std::make_shared<assets::AptLocalization>(assets::AptLocalization::parse(read(dlc),read(dlc_histogram))));
+        // ==== DLC ==== every installed pack's English strings (TU3 loads dlcbig:data\fe\languages\<lang>\*.BIN, sub_826DAB98), e.g.
+        // the DLC clothing names Edit Skater shows (ID_CAC_PART_...): LANGUAGE_English_<x>_skate3ng-dlc_<x>.BIN + its HISTOGRAM
+        if(pause_localization)for(const auto& big:assets::find_dlc_bigs())try{
+            const assets::BigArchive pack(big);
+            const assets::BigEntry* category=nullptr;const assets::BigEntry* histogram=nullptr;
+            for(const auto& e:pack.entries()){
+                std::string p=e.path;for(auto& c:p)c=c=='\\'?'/':static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                if(!p.starts_with("data/fe/languages/english/")||!p.ends_with(".bin"))continue;
+                (p.find("_histogram_")!=std::string::npos?histogram:category)=&e;
+            }
+            if(category&&histogram)dlc_strings.push_back(std::make_shared<assets::AptLocalization>(assets::AptLocalization::parse(pack.read(*category),pack.read(*histogram))));
+        }catch(const std::exception& e){std::cerr<<"DLC strings of "<<big.string()<<" unavailable: "<<e.what()<<'\n';}
+        for(std::size_t k=dlc_strings.size();k-->1;)dlc_strings[k-1]->set_fallback(dlc_strings[k]);
+        if(pause_localization&&!dlc_strings.empty())pause_localization->set_fallback(dlc_strings.front());
         // data/fe/fonts/*.bmpFont, bound by their Family field.
         for(const char* font_stem:{"futuraheavy","futurashadow","futuraoverprint","futuraglow"}) {
             const auto metrics_path=retail_root/(std::string(font_stem)+".bmpFont");
@@ -980,18 +1002,29 @@ private:
         }
         if(slots[pick].width==0)return nullptr;
         std::vector<std::uint8_t> bytes;
-        try{bytes=read(dir/(key+".rx2"));}catch(const std::exception&){return nullptr;}
+        if(!cas_image_bytes(dir,key,bytes))return nullptr;
         auto decoded=assets::decode_rx2_ui_textures(bytes,key);
         if(decoded.empty()||decoded.front().width!=slots[pick].width||decoded.front().height!=slots[pick].height)return nullptr;
         names[pick]=key;used[pick]=++cas_thumb_clock_;
         cas_thumb_uploads_.emplace_back(slots[pick].slot,std::move(decoded.front()));
         return &slots[pick];
     }
+    // ==== DLC ==== an image of the pool's folder; a part thumbnail the base game lacks comes from the DLC packs' data/fe/cas
+    // (TU3 loads "fe\cas\..." through every mounted device, the DLC bigs included)
+    bool cas_image_bytes(const std::filesystem::path& dir,const std::string& key,std::vector<std::uint8_t>& bytes){
+        try{bytes=read(dir/(key+".rx2"));return true;}catch(const std::exception&){}
+        if(dir!=cas_thumb_dir_)return false;
+        const auto& sources=cas_session().sources;
+        if(!sources)return false;
+        try{if(auto dlc=sources->read_dlc("data/fe/cas/"+key+".rx2")){bytes=std::move(*dlc);return true;}}catch(const std::exception&){}
+        return false;
+    }
     const assets::AptTextureBinding* cas_thumbnail(std::string_view name){return cas_pooled_image(cas_thumb_dir_,cas_thumb_bindings_,cas_thumb_names_,cas_thumb_used_,name);}
     template<std::size_t N> void cas_repool(const std::filesystem::path& dir,const std::array<assets::AptTextureBinding,N>& slots,std::array<std::string,N>& names){
         for(std::size_t k=0;k<N;++k){
             if(names[k].empty())continue;
-            try{auto decoded=assets::decode_rx2_ui_textures(read(dir/(names[k]+".rx2")),names[k]);
+            std::vector<std::uint8_t> bytes;
+            if(cas_image_bytes(dir,names[k],bytes))try{auto decoded=assets::decode_rx2_ui_textures(bytes,names[k]);
                 if(!decoded.empty()&&decoded.front().width==slots[k].width&&decoded.front().height==slots[k].height){cas_thumb_uploads_.emplace_back(slots[k].slot,std::move(decoded.front()));continue;}}
             catch(const std::exception&){}
             names[k].clear();

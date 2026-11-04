@@ -11,8 +11,15 @@ from generate_character_shader import extract_body
 PROGRAMS = ['defaultenvironment_defaultPS', 'baseenvironment_defaultPS',
             'decalenvironment_defaultPS', 'decalenvironment_tileable_defaultPS',
             'decalenvironment_simple_defaultPS', 'decalenvironment_simple_tileable_defaultPS',
-            'alphatestdefaultenvironment_defaultPS','baseenvironmentreflective_defaultPS','baseenvironmentreflective_simple_defaultPS','sky_defaultPS','tree_defaultPS','treeanimate_defaultPS','water_defaultPS','flowingwater_defaultPS','environmentdiffuse_defaultPS']
-ROLES = ['i_diffuse','i_lightmap','i_normal','i_specular','i_decal','i_detail','i_macrooverlay','i_noise','i_normal2']
+            'alphatestdefaultenvironment_defaultPS','baseenvironmentreflective_defaultPS','baseenvironmentreflective_simple_defaultPS','sky_defaultPS','tree_defaultPS','treeanimate_defaultPS','water_defaultPS','flowingwater_defaultPS','environmentdiffuse_defaultPS',
+            # skate.Park pieces (material_environmentpark decal / diffuse / alphatest effects), docs/rendering/WORLD_MATERIALS.md
+            'environmentparkdecal_defaultPS','environmentparkdiffuse_defaultPS','environmentparkalphatest_defaultPS',
+            # material_water/alpha and flowingalpha (effects wateralpha / flowingwateralpha): the water programs with a blended alpha out
+            'wateralpha_defaultPS','flowingwateralpha_defaultPS']
+# Bank words 32 + index. The last two are only bound by the park programs: the world's projected lightmap (TU3
+# TheProjectedLightMapManager) and the exponential shadow atlas, which the port does not render (word 0 = the white slot).
+ROLES = ['i_diffuse','i_lightmap','i_normal','i_specular','i_decal','i_detail','i_macrooverlay','i_noise','i_normal2',
+         'skateparkProjectedLightmap','shadowAtlasExponential']
 
 def program_id(name):
     value=2166136261
@@ -50,6 +57,10 @@ def adapt(name,meta,source):
         if role=='i_environment': return 'environment_maps[nonuniformEXT(materials[3u*material+2u].y)]'
         return f'textures[nonuniformEXT(s3_world_word(profile,material,{32+ROLES.index(role)}))]'
     def sampler(role):
+        if name.startswith('environmentpark'):
+            # INFERRED: the projected lightmap (one 512 x 512 texture over the park) takes the lightmap sampler (clamp, bilinear,
+            # mip 0); the fetch constant's state is runtime data. The exponential atlas binding is inert (see dynamic below).
+            if role in ('skateparkProjectedLightmap','shadowAtlasExponential'): return 'samplers[1]'
         return 'samplers[3]' if role=='i_decal' and 'tileable' not in name else 'samplers[1]' if name=='sky_defaultPS' and role=='i_specular' else 'samplers[2]' if role=='i_environment' else 'shadow_border_sampler' if role=='shadowAtlasBlurred' else 'samplers[1]' if role=='i_lightmap' else 'samplers[0]'
     for token in dict.fromkeys(re.findall(r'\bxe_texture\d+_\w+',body)):
         tf=int(re.match(r'xe_texture(\d+)_',token)[1]);aliases.append(f'#define {token} {image(bindings[tf])}')
@@ -62,6 +73,13 @@ def adapt(name,meta,source):
       'g_envattributes[2]':'s3_world_four(profile,material,4)',
       'g_fAnimationTime':'s3_frame.water_time','g_fPcaMean':'s3_frame.water_pca[0]',
       **{f'm_params[{i}]':f's3_world_four(profile,material,{0 if i==0 else 44+4*i})' for i in range(4)},
+      # Park programs (bank words 64..83, viewer/src/retail_world.cpp). The exponential (world) shadow rows: HOST zeros, the
+      # pass is not ported; RECOVERED that the term is 1 in gameplay whatever they hold, because g_CSMExpBias.z is 0 there
+      # (rendering/cascade_shadowmap has no ExpBias fields; 827FFFB0 82800994..82800AE4 falls back to Attrib's null 0.0).
+      'g_skateparkProjectedTransform[0]':'s3_world_four(profile,material,64)','g_skateparkProjectedTransform[1]':'s3_world_four(profile,material,68)',
+      'g_CSMExpBias':'s3_world_four(profile,material,72)','g_DynamicShadowColour':'s3_world_four(profile,material,76)',
+      'g_ExponentialShadowColour':'s3_world_four(profile,material,80)',
+      **{n:'vec4(0)' for n in ('CSM_Mat_Row0_Exp[0]','CSM_Mat_Row0_Exp[1]','CSM_Mat_Row1_Exp','CSM_Mat_Row2_Exp')},
       **{f'g_fPcaWeights{ch}_{i}':f's3_frame.water_pca[{1+2*j+i}]' for j,ch in enumerate('RGB') for i in range(2)}}
     count=max(x['packed'] for x in meta['float_constants'])+1
     setup=[f'vec4 s3_world_{name}(uint profile,uint material,vec4 inputs[16]) {{',f'vec4 c[{count}];vec4 native_out;',

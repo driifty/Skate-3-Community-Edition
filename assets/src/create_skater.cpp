@@ -3,6 +3,10 @@
 // Every rule names its TU3 function; research/CREATE_A_SKATER.md has the evidence. HOST stand-ins are marked.
 #include "skate3/assets/create_skater.hpp"
 #include "skate3/assets/apt_script.hpp"
+#include "skate3/assets/cas_parts.hpp"
+#include "skate3/assets/cas_sources.hpp"
+#include "skate3/assets/cas_unlock_policy.hpp"
+#include "skate3/assets/native_unlock_save.hpp"
 #include "skate3/assets/profile_save.hpp"
 #include "skate3/assets/save_cac_recipe.hpp"
 #include <algorithm>
@@ -70,19 +74,110 @@ std::vector<int> PartDb::wear_style_parts(const Part& p) const { // GetAllPartsI
     }
     return out;
 }
+void PartDb::clear() {
+    parts.clear();
+    for (auto& s : by_slot) s.clear();
+    strings_.clear();
+    ids_.clear();
+    by_id_.clear();
+    mounted_ = {0};
+    loaded_ = 0;
+}
+std::uint16_t PartDb::intern(const std::string& v) {
+    if (v == "-" || v.empty()) return missing16;
+    const auto [it, added] = ids_.try_emplace(v, static_cast<std::uint16_t>(strings_.size()));
+    if (added) strings_.push_back(v);
+    return it->second;
+}
+void PartDb::add(Part p) {
+    p.index = static_cast<int>(parts.size());
+    by_slot[static_cast<std::size_t>(p.slot)].push_back(p.index);
+    by_id_[p.model + ':' + p.material] = p.index;
+    parts.push_back(std::move(p));
+}
+bool PartDb::dlc_owned(const Part& p) const {
+    const auto& id = text(p, dlc_id);
+    if (id.empty()) return true;
+    const int version = std::atoi(id.c_str()); // GetParts: ConvertAToI(DlcID) -> sub_825806C8
+    return version <= loaded_ && std::find(mounted_.begin(), mounted_.end(), version) != mounted_.end();
+}
+namespace {
+// tools/cas/cas_export.py's column names (FLAGS, STRINGS, FLOAT4): the cas_db ud names of Part's flags / fields / stamps
+constexpr std::array<const char*, flag_count> kFlagNames{
+    "IsColourizable", "IsDefault", "IsDefaultWearStyle", "IsLayeredType", "IsLogoable", "IsNecklaceRemoved", "IsSkinned",
+    "IsTattooViewingChoice", "IsUsedInGame"};
+constexpr std::array<const char*, field_count> kFieldNames{
+    "AlternateMaterialName", "ArmModelRequired", "ArmModelType", "CostCategory", "CostumeID", "DeckColour", "DescriptionID",
+    "DlcID", "EyebrowColour", "EyebrowStyle", "EyeColour", "FacialHairColour", "FacialHairStyle", "Gender", "HairlineShadowColour",
+    "HairlineShadowStyle", "HairModelType", "HairStyle", "HatOrientation", "HatType", "InnerCutType", "InnerCutTypeRequired",
+    "LegModelRequired", "LegModelType", "Location", "ManufacturerID", "MaterialVariantName", "ModelName", "OuterTorsoMaterial",
+    "OuterTorsoModel", "RequiresHairlineShadowStyle", "RequiresHairModelType", "RequiresRemovalOfComponents",
+    "RequiresSockStyle", "SkinNormal", "SkinTone", "SockStyle", "SponsorUnlock", "StyleSubcategory", "SupportsWristItem",
+    "TattooCategory", "TopType", "Unlock", "WearStyle"};
+constexpr std::array<const char*, 5> kStampNames{"StampBorderConstraint", "StampUVConstraintQ1", "StampUVConstraintQ2",
+                                                 "StampUVConstraintQ3", "StampUVConstraintQ4"};
+void read_float4(const std::string& v, std::array<float, 4>& s) {
+    if (v == "-" || v.empty()) return;
+    std::istringstream fs(v);
+    char comma;
+    fs >> s[0] >> comma >> s[1] >> comma >> s[2] >> comma >> s[3];
+}
+std::string hex16_id(std::uint64_t v) {
+    char out[17];
+    std::snprintf(out, sizeof out, "%016llx", static_cast<unsigned long long>(v));
+    return out;
+}
+} // namespace
+bool PartDb::load(const CasDb& db, std::vector<int> mounted, int loaded) {
+    clear();
+    mounted_ = std::move(mounted);
+    loaded_ = loaded;
+    for (const auto asset : db.model_order) {
+        const auto& m = db.models.at(asset);
+        const int slot = static_cast<int>(std::find(kSlotNames.begin(), kSlotNames.end(), m.slot) - kSlotNames.begin());
+        if (slot >= slot_count) continue;
+        const auto lod0 = std::find_if(m.lods.begin(), m.lods.end(), [](const CasDbModel::Lod& l) { return l.index == 0; });
+        if (lod0 == m.lods.end()) continue;
+        for (const auto& inst : lod0->instances)
+            for (const auto& [material, variant] : inst) {
+                std::unordered_map<std::string, std::string> f = m.attributes; // the model's ud, the material's non-empty ones over it
+                if (const auto mat = db.materials.find(material); mat != db.materials.end())
+                    for (const auto& [k, v] : mat->second.attributes)
+                        if (!v.empty()) f[k] = v;
+                if (f["ModelName"].empty()) f["ModelName"] = m.name;
+                f["MaterialVariantName"] = variant;
+                const auto value = [&](const char* k) {
+                    const auto at = f.find(k);
+                    std::string v = at == f.end() ? std::string() : at->second;
+                    for (auto& c : v) if (c == '\t' || c == '\n') c = ' '; // cas_export.py cell()
+                    return v;
+                };
+                Part p;
+                p.slot = slot;
+                p.model = hex16_id(asset);
+                p.material = hex16_id(material);
+                const auto cost = value("Cost");
+                p.cost = cost.empty() ? 0xFFFFFFFFu : static_cast<std::uint32_t>(std::strtoul(cost.c_str(), nullptr, 10));
+                for (int k = 0; k < flag_count; ++k) p.flags[static_cast<std::size_t>(k)] = flag_value(value(kFlagNames[static_cast<std::size_t>(k)]));
+                for (int k = 0; k < field_count; ++k) p.fields[static_cast<std::size_t>(k)] = intern(value(kFieldNames[static_cast<std::size_t>(k)]));
+                for (std::size_t k = 0; k < p.stamp.size(); ++k) read_float4(value(kStampNames[k]), p.stamp[k]);
+                // GetThumbnailPath: feet use the skater's gender ('*'), gendered parts their own
+                const auto gender = value("Gender");
+                std::string thumb = (m.slot == "Feet" ? std::string("*/") : gender == "male" || gender == "female" ? gender + "/" : std::string()) +
+                                    m.slot + "/" + m.name + "_" + variant;
+                for (auto& c : thumb) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                p.thumbnail = thumb;
+                add(std::move(p));
+            }
+    }
+    return !parts.empty();
+}
 bool PartDb::load(const std::filesystem::path& file) {
     std::ifstream in(file);
     if (!in) return false;
-    parts.clear();
-    for (auto& s : by_slot) s.clear();
+    clear();
     std::string line;
     std::getline(in, line); // header
-    const auto intern = [this](const std::string& v) -> std::uint16_t {
-        if (v == "-" || v.empty()) return missing16;
-        const auto [it, added] = ids_.try_emplace(v, static_cast<std::uint16_t>(strings_.size()));
-        if (added) strings_.push_back(v);
-        return it->second;
-    };
     while (std::getline(in, line)) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
         const auto c = split(line, '\t');
@@ -96,15 +191,9 @@ bool PartDb::load(const std::filesystem::path& file) {
         std::size_t k = 4;
         for (auto& f : p.flags) f = flag_value(c[k++]);
         for (auto& f : p.fields) f = intern(c[k++]);
-        for (auto& s : p.stamp) {
-            const auto v = c[k++];
-            if (v != "-") { std::istringstream fs(v); char comma; fs >> s[0] >> comma >> s[1] >> comma >> s[2] >> comma >> s[3]; }
-        }
+        for (auto& s : p.stamp) read_float4(c[k++], s);
         p.thumbnail = c[k];
-        p.index = static_cast<int>(parts.size());
-        by_slot[static_cast<std::size_t>(p.slot)].push_back(p.index);
-        by_id_[p.model + ':' + p.material] = p.index;
-        parts.push_back(std::move(p));
+        add(std::move(p));
     }
     return !parts.empty();
 }
@@ -395,9 +484,29 @@ enum MenuId : int {
 constexpr std::uint64_t kStanding = 0xAD454A0ECD0E2EDFull; // cac_camera / cac_body "standing"
 constexpr int kRemove = -2;                                 // the remove entry of a part list (FrontEndState_CaC+6788)
 
-// The special packs and promos UpdatePartsList hides unless unlocked (Special Filter 0x8302676C, cac_hidden_unlocks).
-bool hidden_unlock(std::string_view u) {
-    return u == "cac_throwback_pack_inventory" || u == "cac_dlc_first_gear_pack_inventory" || u == "cac_promo_drpepper1" || u == "cac_promo_ps3_invite";
+// The unlocks UpdatePartsList hides until granted, built per list as the filters' Init does (only names the part database holds:
+// CACDBStringContainer::GetIndex != 0xFFFF): Special Filter 0x825F33A0 over the names at 0x8302676C (cac_throwback_pack_inventory,
+// cac_dlc_first_gear_pack_inventory; hidden unless granted as CLOTHING_SPONSOR or CLOTHING_UNLOCK) and Hidden When Locked
+// 0x825F35A8 over cac_hidden_unlocks "default" (its CLOTHING_UNLOCK list Hash_398276A6376495EE, empty in the data, and its
+// CLOTHING_SPONSOR list Hash_055CE908E1279D2D: cac_promo_drpepper1, cac_promo_ps3_invite; hidden unless granted in that
+// category). CasSession::unlocked grants the PORT POLICY code-gated ones (cas_unlock_policy.hpp), so only the first two stay hidden.
+std::vector<std::uint16_t> hidden_unlocks(const CasSession& s) {
+    std::vector<std::uint16_t> out;
+    const auto hide = [&](const std::string& name, bool granted) {
+        const auto id = s.parts.index(name);
+        if (id != cac::missing16 && !granted) out.push_back(id);
+    };
+    for (const std::string name : {"cac_throwback_pack_inventory", "cac_dlc_first_gear_pack_inventory"})
+        hide(name, s.unlocked(unlock_clothing_sponsor, name) || s.unlocked(unlock_clothing, name));
+    if (const auto* c = s.attrib.find("cac_hidden_unlocks", "default"))
+        for (const auto& [field, category] : {std::pair{"Hash_398276A6376495EE", unlock_clothing}, std::pair{"Hash_055CE908E1279D2D", unlock_clothing_sponsor}}) {
+            std::istringstream refs(s.attrib.field(*c, field));
+            for (std::string ref; std::getline(refs, ref, '|');) { // class:key:name
+                const auto name = ref.substr(ref.rfind(':') + 1);
+                if (!name.empty()) hide(name, s.unlocked(category, name));
+            }
+        }
+    return out;
 }
 std::string halify(std::string s) { // HALUtils::HALifyString
     for (auto& c : s) c = c == ' ' ? '_' : static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
@@ -896,9 +1005,31 @@ void CasSession::save_record() {
     }
 }
 
+bool CasSession::unlocked(std::uint32_t category, std::string_view name) const {
+    if (category == unlock_clothing_sponsor && cac::port_code_gated_unlock(name)) return true; // PORT POLICY (cas_unlock_policy.hpp)
+    const auto hash = native_unlock_name_hash(name);
+    if (sources && sources->dlc_granted(category, hash)) return true; // a DLC's data/unlocks/*.unlock (LoadUnlocksFromFiles)
+    if (profile) try {
+        if (const auto granted = profile->unlocks()) return granted->contains(category, hash);
+    } catch (const std::exception&) {}
+    return false;
+}
+
 bool CasSession::ensure_loaded() {
     if (loaded) return true;
-    if (!parts.load(data_dir / "parts.txt") || !attrib.load(data_dir / "attrib.txt")) return false;
+    if (!sources && open_sources) sources = open_sources();
+    bool from_db = false; // ==== DLC ==== the cas_db TU3 picks (base + DLC packs), else the exported base list
+    if (sources && sources->db) {
+        std::vector<int> mounted;
+        for (const auto& r : sources->recipes) mounted.push_back(r.version);
+        from_db = parts.load(*sources->db, std::move(mounted), sources->version());
+        if (!recipe_db) recipe_db = sources->db;
+        std::size_t dlc = 0, listed = 0;
+        for (const auto& p : parts.parts) if (!parts.text(p, dlc_id).empty()) { ++dlc; listed += parts.dlc_owned(p) ? 1 : 0; }
+        std::cout << "CAS_PARTS part database " << sources->recipes[static_cast<std::size_t>(sources->chosen)].name << ": " << parts.parts.size()
+                  << " parts, " << dlc << " DLC parts (" << listed << " of installed packs)\n";
+    }
+    if ((!from_db && !parts.load(data_dir / "parts.txt")) || !attrib.load(data_dir / "attrib.txt")) return false;
     // FrontEndState_CaC ctor: AttribSysUtils::GetCollections(sponsor) 0x828DA0D8 keeps the leaf collections (none names them as
     // parent), ordered by collection key: the Brands filter list
     const auto sponsors = attrib.of_class("sponsor");
@@ -1226,14 +1357,17 @@ bool CreateSkaterScreen::accept(int f, const Part& p) const {
 void CreateSkaterScreen::update_parts_list() { // UpdatePartsList 0x82603480 -> CASSimManager::GetParts 0x825368A8
     parts_.clear();
     const auto& db = s_.parts;
+    const auto hidden = hidden_unlocks(s_);
+    const auto is_hidden = [&](std::uint16_t id) { return id != missing16 && std::find(hidden.begin(), hidden.end(), id) != hidden.end(); };
     for (int slot = 0; slot < slot_count; ++slot) {
         if (!filter_slot(part_filter_, slot)) continue;
         for (const int i : db.by_slot[static_cast<std::size_t>(slot)]) {
             const auto& p = db.parts[static_cast<std::size_t>(i)];
+            if (!db.dlc_owned(p)) continue; // GetParts: a DLC part of a pack that is not installed
             if (p.flag(is_used_in_game) || !accept(part_filter_, p)) continue;
             const auto g = db.gender(p);
             if (s_.record.male ? g == PartDb::female : g == PartDb::male) continue;
-            if (hidden_unlock(db.text(p, unlock)) || hidden_unlock(db.text(p, sponsor_unlock))) continue;
+            if (is_hidden(p.fields[unlock]) || is_hidden(p.fields[sponsor_unlock])) continue;
             if (extra_filter_ != f_all && !accept(extra_filter_, p)) continue;
             parts_.push_back(i);
         }
@@ -1298,7 +1432,7 @@ std::vector<int> CreateSkaterScreen::wear_alternates(int part) const { // CASSim
     const auto key = is_hat && p.fields[style_subcategory] == missing16 ? p.fields[material_variant_name] : p.fields[style_subcategory];
     for (const int i : db.by_slot[static_cast<std::size_t>(p.slot)]) { // WearStyleFilter (vtable 0x822FE954) through GetParts
         const auto& c = db.parts[static_cast<std::size_t>(i)];
-        if (i == part || c.flag(is_used_in_game) || c.fields[gender] != p.fields[gender]) continue;
+        if (i == part || !db.dlc_owned(c) || c.flag(is_used_in_game) || c.fields[gender] != p.fields[gender]) continue;
         const bool match = is_hat ? (c.fields[style_subcategory] != missing16 ? c.fields[style_subcategory] == key : c.fields[material_variant_name] == key)
                                   : c.fields[style_subcategory] == key;
         if (match) out.push_back(i);
@@ -1404,6 +1538,21 @@ void CreateSkaterScreen::set_screen_state(int menu) { // SetScreenState 0x82600A
                                   slot == sock || slot == belt; // CASAssembler::IsNullablePartSlot 0x82541008 (I until the spec)
             if (at != parts_.end()) { parts_.erase(at); parts_.insert(parts_.begin(), worn); } // the worn part first
             if (nullable) parts_.insert(parts_.begin(), kRemove);
+        }
+        { // ==== DLC ==== what the list holds (scripted checks): DLC parts and the PORT POLICY code-gated ones, by list position
+            std::ostringstream dlc, code;
+            std::size_t n_dlc = 0, n_code = 0;
+            for (std::size_t k = 0; k < parts_.size(); ++k) {
+                if (parts_[k] < 0) continue;
+                const auto& p = s_.parts.parts[static_cast<std::size_t>(parts_[k])];
+                if (!s_.parts.text(p, dlc_id).empty()) { if (n_dlc++ < 12) dlc << ' ' << k; }
+                if (port_code_gated_unlock(s_.parts.text(p, sponsor_unlock))) {
+                    ++n_code;
+                    code << ' ' << k << '=' << s_.parts.text(p, model_name) << '/' << s_.parts.text(p, material_variant_name);
+                }
+            }
+            std::cout << "CAS_LIST " << (thumbs_title_ ? thumbs_title_ : "") << ": " << parts_.size() << " entries; " << n_dlc << " DLC (at" << dlc.str()
+                      << (n_dlc > 12 ? " ..." : "") << "); " << n_code << " PORT POLICY code-gated (at" << code.str() << ")\n";
         }
         preview_pending_ = false;
         preview_timer_ = 0.0;

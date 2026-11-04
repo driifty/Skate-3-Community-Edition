@@ -11,7 +11,8 @@ int main(){try{
   require(career_map.super_categories.size()==2&&career_map.super_categories[0]==u"ID_MAP_FILTER_CHALLENGE_ACTIVE"&&career_map.super_categories[1]==u"ID_MAP_FILTER_LOCATION","New career must hide Completed until a genuine completion");
   viewer::host::MissionHost freeplay(path,"","DIST_University",false,true);assets::ChallengeMapModel travel;freeplay.populate_map(travel);
   require(travel.super_categories==std::vector<std::u16string>{u"ID_MAP_FILTER_LOCATION"}&&travel.listings.size()==1,"FreePlay must hide career-only listing tabs");
-  require(travel.items.size()==7,"FreePlay must retain authored location districts");
+  // Every packed Locations group: the 7 base listings, plus each DLC pack's (prepare_district.py with private/mission-data/dlc).
+  require(travel.items.size()==catalog.map_districts.size()&&catalog.map_districts.size()>=7,"FreePlay must retain authored location districts");
   assets::MissionEntryModel prompt;freeplay.step({295.f,74.f,-434.f},1);freeplay.fill(prompt);
   require(prompt.view==assets::MissionEntryModel::View::hidden,"FreePlay leaked career signup HUD");
   require(!freeplay.input(XINPUT_GAMEPAD_DPAD_UP,true,true,false,false),"FreePlay consumed career signup input");
@@ -19,7 +20,9 @@ int main(){try{
   const auto& destination=catalog.locations.front();require(freeplay.teleport_to(destination.id)==missions::Point{destination.transform[12],destination.transform[13],destination.transform[14]},"FreePlay location travel regressed");
  }
  viewer::host::MissionHost host(path,"film_univ_05","DIST_University",true);assets::ChallengeMapModel model;host.populate_map(model);
- require(model.listings.size()==3,"Missing map categories");require(model.listings[0].items[0].children.size()==16,"Missing city career spots");require(model.listings[2].items.size()==7&&model.listings[2].items[0].text==u"Downtown District","Locations districts not in retail listing order (Downtown first, seven groups packed)");require(model.listings[2].items[2].text==u"University District","Missing district submenu");require(model.listings[2].items[2].children.size()==10,"Missing authored University map teleports");for(const auto& [index,count]:std::vector<std::pair<int,std::size_t>>{{0,14},{1,12},{3,1},{4,8},{5,2},{6,1}})require(model.listings[2].items[static_cast<std::size_t>(index)].children.size()==count,"Packed district location count differs from the retail tab (14/12/10/1/8/2/1)");
+ require(model.listings.size()==3,"Missing map categories");// Own the Spot (original filter: ChallengeType OwnTheSpot = 9): every packed spot with a start and a title (16 base, plus DLC spots).
+ const auto spots=static_cast<std::size_t>(std::count_if(catalog.missions.begin(),catalog.missions.end(),[](const auto& m){return m.challenge_type==9u&&m.start&&!m.title.empty()&&m.id!="ots_ind_01";}));
+ require(spots>=16&&model.listings[0].items[0].children.size()==spots,"Missing city career spots");require(model.listings[2].items.size()==catalog.map_districts.size()&&model.listings[2].items[0].text==u"Downtown District","Locations districts not in retail listing order (Downtown first, every group packed)");require(model.listings[2].items[2].text==u"University District","Missing district submenu");require(model.listings[2].items[2].children.size()==10,"Missing authored University map teleports");for(const auto& [index,count]:std::vector<std::pair<int,std::size_t>>{{0,14},{1,12},{3,1},{4,8},{5,2},{6,1}})require(model.listings[2].items[static_cast<std::size_t>(index)].children.size()==count,"Packed district location count differs from the retail tab (14/12/10/1/8/2/1)");
  std::set<std::u16string> titles;
  for(const auto& row:model.listings[0].items[0].children){require(titles.insert(row.text).second,"Duplicate spot destination");const auto* m=catalog.find(row.mission_id);require(m&&m->start,"Unresolved spot destination");require(row.can_sign_up==(row.can_travel&&!m->owned_objectives.empty()),"Invented signup support");viewer::host::MissionHost district_host(path,row.mission_id,m->district,true);const auto point=district_host.teleport_to(row.mission_id);require(point[0]==(*m->start)[12]&&point[1]==(*m->start)[13]&&point[2]==(*m->start)[14],"Wrong spot locator");
   if(row.can_sign_up){district_host.map_signup(row.mission_id);require(district_host.modal()&&district_host.definition().id==row.mission_id,"Map signup opened wrong mission");district_host.input(0,false,true,false,false);require(!district_host.modal()&&district_host.definition().id==row.mission_id,"Map acceptance lost mission");}
@@ -50,7 +53,12 @@ int main(){try{
  viewer::host::MissionHost new_career(path,"film_univ_05");assets::ChallengeMapModel opening;new_career.populate_map(opening);
  std::set<std::string> opening_ids;
  for(const auto& category:opening.listings[0].items)for(const auto& row:category.children)opening_ids.insert(row.mission_id);
- require(opening_ids==std::set<std::string>{"ftl_univ_02","tut_sksc_01"},"New career still exposes the content browser");
+ // The base career opens with ftl_univ_02 and tut_sksc_01; the DLC packs' starting graphs add their own worlds' openings.
+ const std::set<std::string> base_worlds{"DIST_University","DIST_DownTown","DIST_Industrial","DIST_SkateSchool","DIST_MaloofMoneyCup","DIST_BlackBoxPark",
+     "DIST_StartPark","DIST_MegaPark","DIST_DownTownSkatePark","DIST_IndustrialSkatePark"};
+ std::set<std::string> base_opening;
+ for(const auto& id:opening_ids){const auto* m=catalog.find(id);require(m!=nullptr,"Unknown opening challenge");if(base_worlds.contains(m->district))base_opening.insert(id);}
+ require(base_opening==std::set<std::string>{"ftl_univ_02","tut_sksc_01"},"New career still exposes the content browser");
  require(new_career.definition().id=="ftl_univ_02","Locked inspection mission bypassed career spawn");
  bool rejected=false;try{new_career.map_signup("film_univ_05");}catch(const std::runtime_error&){rejected=true;}
  require(rejected,"Locked mission bypassed signup admission");
@@ -67,5 +75,5 @@ int main(){try{
   }
  }
  for(const auto& location:catalog.locations){const auto point=host.teleport_to(location.id);require(point==missions::Point{location.transform[12],location.transform[13],location.transform[14]},"Wrong FE teleport locator");require(!host.modal(),"Teleport opened a challenge signup");}
- std::cout<<"PASS: 16 city career spots, 10 University FE locations, original destinations and supported map signup/accept\n";return 0;
+ std::cout<<"PASS: "<<spots<<" career spots, 10 University FE locations, original destinations and supported map signup/accept\n";return 0;
 }catch(const std::exception& e){std::cerr<<"FAIL: "<<e.what()<<'\n';return 1;}}

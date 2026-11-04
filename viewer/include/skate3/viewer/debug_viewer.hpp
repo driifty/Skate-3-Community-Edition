@@ -33,7 +33,10 @@ struct DebugViewerOptions {
     // .skate (visual map + embedded original collision) or .s3collision (collision only).
     std::filesystem::path map = "private/University.s3collision";
     // HOST (skate.Park editor): render-only object maps merged into a .skate map at load (geometry and collision).
-    struct MapObject { std::filesystem::path path; std::array<float, 3> position{}; float yaw{}; };
+    // `rotation` (rows: the object's local axes in world space) when the layout gives one (skate.Park templates tilt pieces), else `yaw`.
+    // `tint`: a template piece's stored paint tint (r, g, b), the park programs' i_tint_colour (assets::merge_skate_object).
+    struct MapObject { std::filesystem::path path; std::array<float, 3> position{}; float yaw{}; std::optional<std::array<std::array<float, 3>, 3>> rotation;
+                       std::optional<std::array<float, 3>> tint; };
     std::vector<MapObject> map_objects;
     std::optional<std::filesystem::path> skater_model;
     // Board-only S3SKTR03 rig (v2 legacy direct bindings also readable).

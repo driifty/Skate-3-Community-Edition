@@ -276,6 +276,8 @@ struct VulkanRenderer::Impl {
     std::uint32_t actor_hair_first = 0, actor_hair_indices = 0;
     std::uint32_t board_opaque_first = 0, board_opaque_indices = 0;
     std::uint32_t board_blend_first = 0, board_blend_indices = 0;
+    // The opaque ranges above split where TU3's cull state changes (cull_runs; research/CULLING.md), drawn in order.
+    std::vector<CullRun> map_opaque_runs, actor_opaque_runs, board_opaque_runs;
     VkDescriptorSetLayout map_set_layout = VK_NULL_HANDLE;
     VkDescriptorPool map_pool = VK_NULL_HANDLE;
     VkDescriptorSet map_set = VK_NULL_HANDLE;
@@ -744,7 +746,7 @@ struct VulkanRenderer::Impl {
                              VkPrimitiveTopology topology, bool depth_write, bool dynamic_depth_test,
                              VkPipelineLayout pipeline_layout = VK_NULL_HANDLE, bool alpha_blend = false,
                              bool scene = true, VkCullModeFlags cull = VK_CULL_MODE_NONE,
-                             bool hair_blend = false, VkPipelineCache cache=VK_NULL_HANDLE) {
+                             bool hair_blend = false, VkPipelineCache cache=VK_NULL_HANDLE, bool dynamic_cull = false) {
         VkShaderModule v = module(vs), f = module(fs);
         VkPipelineShaderStageCreateInfo stages[2]{};
         stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, v, "main", nullptr};
@@ -761,9 +763,10 @@ struct VulkanRenderer::Impl {
         viewport.scissorCount = 1;
         VkPipelineRasterizationStateCreateInfo raster{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
         raster.polygonMode = VK_POLYGON_MODE_FILL;
-        raster.cullMode = cull; // generic/collision paths remain uncull(ed)
+        raster.cullMode = cull; // generic/collision paths remain uncull(ed); dynamic_cull: set per draw (vkCmdSetCullMode)
         // With the projection's Y flip, VK_FRONT_FACE_COUNTER_CLOCKWISE classifies
         // triangles whose authored corners are CCW in right-handed view space as front.
+        // TU3's Xenos cullmode 5 (removes window-space CW triangles) is VK_CULL_MODE_BACK_BIT here, 6 is FRONT (research/CULLING.md).
         raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
         raster.lineWidth = 1.f;
         // Scene pipelines draw into the multisampled pass; the UI draws after the
@@ -794,6 +797,7 @@ struct VulkanRenderer::Impl {
         colour.pAttachments = &blend;
         std::vector<VkDynamicState> dynamic{VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
         if (dynamic_depth_test) dynamic.push_back(VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE);
+        if (dynamic_cull) dynamic.push_back(VK_DYNAMIC_STATE_CULL_MODE); // core in Vulkan 1.3
         VkPipelineDynamicStateCreateInfo dyn{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
         dyn.dynamicStateCount = static_cast<std::uint32_t>(dynamic.size());
         dyn.pDynamicStates = dynamic.data();
@@ -1070,7 +1074,11 @@ struct VulkanRenderer::Impl {
         viewport.viewportCount = viewport.scissorCount = 1;
         VkPipelineRasterizationStateCreateInfo raster{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
         raster.polygonMode = VK_POLYGON_MODE_FILL;
-        raster.cullMode = VK_CULL_MODE_NONE; // HOST: the shadow technique's cull mode is not recovered
+        // RECOVERED (research/CULLING.md): the CSM caster loop 827FC8E8 draws every caster with technique "shadow", whose pass uses
+        // Xenos cullmode 6 (culls CCW) in every character / hair / board / living-world effect. The caster matrices negate clip y so
+        // the atlas has TU3's orientation (shadows.hpp), so that is FRONT culling with the default CCW front face: back faces cast.
+        raster.cullMode = VK_CULL_MODE_FRONT_BIT;
+        raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
         raster.lineWidth = 1.f;
         VkPipelineMultisampleStateCreateInfo msaa{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
         msaa.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
@@ -1606,6 +1614,7 @@ struct VulkanRenderer::Impl {
         actor_opaque_first = actor_opaque_indices = actor_blend_first = actor_blend_indices = 0;
         actor_opaque_casters = actor_blend_casters = 0;
         board_opaque_first = board_opaque_indices = board_blend_first = board_blend_indices = 0;
+        map_opaque_runs.clear(); actor_opaque_runs.clear(); board_opaque_runs.clear();
     }
 
     static std::uint32_t mip_count(std::uint32_t w, std::uint32_t h) {
@@ -1861,6 +1870,9 @@ struct VulkanRenderer::Impl {
         actor_hair_indices=data.actor_hair_count;
         board_blend_first = data.board_blend_first;
         board_blend_indices = data.board_blend_count;
+        map_opaque_runs = cull_runs(data, 0, data.map_opaque_count);
+        actor_opaque_runs = cull_runs(data, data.actor_opaque_first, data.actor_opaque_count);
+        board_opaque_runs = cull_runs(data, data.board_opaque_first, data.board_opaque_count);
         upload(map_materials, data.materials.data(), data.materials.size() * sizeof(VisualMaterial),
                static_cast<std::uint32_t>(data.materials.size()), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,progress);
 
@@ -1963,8 +1975,10 @@ struct VulkanRenderer::Impl {
             {5, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(assets::SkateVertex, normal)},
             {6, 0, VK_FORMAT_R8G8B8A8_SNORM, offsetof(assets::SkateVertex, tangent_frame)},
             {12,0,VK_FORMAT_R32_SFLOAT,offsetof(assets::SkateVertex,tangent_frame)}};
-        // Culling stays off: original per-material cull modes are not recovered.
-        // One-sided glass discards back faces in map.frag from the retail flag.
+        // Culling follows TU3's per-effect rasterizer state (research/CULLING.md). The opaque pipeline takes the cull mode per draw
+        // (cull runs of VisualMaterial culls_back); the sorted blend draw stays unculled and map.frag drops the back faces of culled
+        // materials, which gives the same image. Hair: TU3 pass 0 culls CCW (FRONT here), pass 1 culls CW (BACK); its pass 2 (same
+        // cull as pass 1, own depth/blend states) is not drawn.
         // Pipeline compilation can take seconds in the driver. A dedicated pipeline
         // cache used only by this worker and unpublished output handles are independent of queue
         // submission/presentation, which remain on the constructing thread.
@@ -1973,7 +1987,7 @@ struct VulkanRenderer::Impl {
             load_map_pipeline_cache();
             std::array<VkPipeline,4> result{};
             try{
-                result[0]=make_pipeline(map_vert_spv,map_frag_spv,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,true,false,map_layout,false,true,VK_CULL_MODE_NONE,false,map_pipeline_cache);
+                result[0]=make_pipeline(map_vert_spv,map_frag_spv,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,true,false,map_layout,false,true,VK_CULL_MODE_NONE,false,map_pipeline_cache,true);
                 result[1]=make_pipeline(map_vert_spv,map_frag_spv,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,false,false,map_layout,true,true,VK_CULL_MODE_NONE,false,map_pipeline_cache);
                 result[2]=make_pipeline(map_vert_spv,map_frag_spv,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,false,false,map_layout,true,true,VK_CULL_MODE_FRONT_BIT,true,map_pipeline_cache);
                 result[3]=make_pipeline(map_vert_spv,map_frag_spv,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,false,false,map_layout,true,true,VK_CULL_MODE_BACK_BIT,true,map_pipeline_cache);
@@ -2309,10 +2323,17 @@ struct VulkanRenderer::Impl {
             vkCmdBindIndexBuffer(cb, map_indices.buffer, 0, VK_INDEX_TYPE_UINT32);
             const std::uint32_t frame_offset = static_cast<std::uint32_t>(frame * shadow_uniform_stride);
             vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, map_layout, 0, 1, &map_set, 1, &frame_offset);
+            // Opaque ranges, after binding map_opaque_pipeline (dynamic cull mode): each run with TU3's cull state, in index order.
+            const auto draw_opaque = [&](const std::vector<CullRun>& runs, std::int32_t vertex_offset) {
+                for (const CullRun& run : runs) {
+                    vkCmdSetCullMode(cb, run.cull_back ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE);
+                    vkCmdDrawIndexed(cb, run.count, 1, run.first, vertex_offset, 0);
+                }
+            };
             if (p.show_map) {
                 vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, map_opaque_pipeline);
                 vkCmdPushConstants(cb, map_layout, stages, 0, sizeof map_push, &map_push);
-                if (map_opaque_indices) vkCmdDrawIndexed(cb, map_opaque_indices, 1, 0, 0, 0);
+                if (map_opaque_indices) draw_opaque(map_opaque_runs, 0);
                 // Camera-dependent stable far-to-near blended triangles (presentation approximation).
                 if (map_blend_indices) {
                     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, map_blend_pipeline);
@@ -2325,8 +2346,7 @@ struct VulkanRenderer::Impl {
                 std::memcpy(map_push.view_projection, p.skater_view_projection.data(), sizeof map_push.view_projection);
                 vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, map_opaque_pipeline);
                 vkCmdPushConstants(cb, map_layout, stages, 0, sizeof map_push, &map_push);
-                if (actor_opaque_indices)
-                    vkCmdDrawIndexed(cb, actor_opaque_indices, 1, actor_opaque_first, 0, 0);
+                if (actor_opaque_indices) draw_opaque(actor_opaque_runs, 0);
                 if (actor_blend_indices) {
                     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, map_blend_pipeline);
                     vkCmdDrawIndexed(cb, actor_blend_indices, 1, actor_blend_first, 0, 0);
@@ -2343,8 +2363,7 @@ struct VulkanRenderer::Impl {
                 std::memcpy(map_push.view_projection, p.board_view_projection.data(), sizeof map_push.view_projection);
                 vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, map_opaque_pipeline);
                 vkCmdPushConstants(cb, map_layout, stages, 0, sizeof map_push, &map_push);
-                if (board_opaque_indices)
-                    vkCmdDrawIndexed(cb, board_opaque_indices, 1, board_opaque_first, board_base, 0);
+                if (board_opaque_indices) draw_opaque(board_opaque_runs, board_base);
                 if (board_blend_indices) {
                     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, map_blend_pipeline);
                     vkCmdPushConstants(cb, map_layout, stages, 0, sizeof map_push, &map_push);
@@ -2353,7 +2372,7 @@ struct VulkanRenderer::Impl {
                 if (p.board_stream_includes_actor && !p.board_vertices.empty()) {
                     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, map_opaque_pipeline);
                     vkCmdPushConstants(cb, map_layout, stages, 0, sizeof map_push, &map_push);
-                    if (actor_opaque_indices) vkCmdDrawIndexed(cb, actor_opaque_indices, 1, actor_opaque_first, board_base, 0);
+                    if (actor_opaque_indices) draw_opaque(actor_opaque_runs, board_base);
                     if (actor_blend_indices) {
                         vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, map_blend_pipeline);
                         vkCmdDrawIndexed(cb, actor_blend_indices, 1, actor_blend_first, board_base, 0);

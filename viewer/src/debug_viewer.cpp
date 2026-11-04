@@ -371,7 +371,8 @@ struct DebugViewer::Impl {
                     assets::SkateLoadOptions load; load.render_only_collision = true;
                     const auto part = offload([&] { return assets::load_skate_map(object.path, load); });
                     const auto instance = std::to_string(n) + ":" + object.path.stem().string();
-                    for (const auto& c : assets::merge_skate_object(*skate, part, object.position, object.yaw, instance)) {
+                    for (const auto& c : object.rotation ? assets::merge_skate_object(*skate, part, object.position, *object.rotation, instance, object.tint)
+                                                         : assets::merge_skate_object(*skate, part, object.position, object.yaw, instance, object.tint)) {
                         Triangle t;
                         for (std::size_t k = 0; k < 3; ++k) t.points[k] = Vec3{c.points[k][0], c.points[k][1], c.points[k][2]};
                         asset.triangles.push_back(t);
@@ -913,7 +914,7 @@ struct DebugViewer::Impl {
         if(world_lighting){const auto& l=*world_lighting;
             if(l.has_water)params.water_pca=l.water_frames[water_frame%30];const auto v=camera.forward();
             const float d=std::fma(l.direction[2],v.z,std::fma(l.direction[1],v.y,l.direction[0]*v.x));
-            params.view_light={std::fma(d,l.response[1],l.response[0]),l.minimum,l.backlit,0};
+            params.view_light={std::fma(d,l.response[1],l.response[0]),l.view_y,l.view_z,0}; // RECOVERED order, 828012D0 (was y/z swapped)
         }
         params.show_skater = has_skater;
         if (has_skater) {

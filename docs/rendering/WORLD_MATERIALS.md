@@ -42,14 +42,18 @@ wired. Character inputs and pixel equations are unchanged.
 
 ## Layout and coordinates
 
-One 256-wide RGBA8 texture preserves float/u32 bits (packUnorm4x8), 48 words per
-original map material. `SkateMaterial.native_world_params` is a HOST attachment,
+One 256-wide RGBA8 texture preserves float/u32 bits (packUnorm4x8), 96 words per
+original map material (64 before 2026-11-03). `SkateMaterial.native_world_params` is a HOST attachment,
 not a file format change. `VisualMaterial` flag64 selects world PS; reserved[1]
 holds the bank ID. Character bank rebasing remains separate.
 
 Words0..3 m_params,4..7 envattributes2,8..11 sun;12..19 reserved fog inputs;
 20 macroUVscale,21 detailUVscale,22 macroOpacity,23 embeddedDecal;
-24 FNV1a32 program ID,31 schema marker;32..38 the seven 2D texture IDs above.
+24 FNV1a32 program ID,25 VS interpolator layout,31 schema marker;32..40 the 2D texture IDs
+(diffuse, lightmap, normal, specular, decal, detail, macrooverlay, noise, normal2);
+48..59 m_params[1..3]. Park programs only: 41 projected lightmap texture, 42 exponential
+atlas (0 = white), 64..71 g_skateparkProjectedTransform, 72 g_CSMExpBias,
+76 g_DynamicShadowColour, 80 g_ExponentialShadowColour, 84 i_tint_colour.
 World and actor namespaces are tested together; a world bank is never read as
 a character parameter strip by the vertex shader.
 
@@ -133,3 +137,49 @@ SKY_POSTFX.md supersedes the earlier9-program/6108-material checkpoint: now12
 programs and7289/8547 materials including original sky and native foliage PS.
 Frame output now has recovered1.41 final multiplier, reference exposure baseline
 and data-driven bloom. Frozen wind and grading/exposure limitations remain.
+
+## skate.Park pieces (2026-11-03)
+
+Placed park pieces (park template block A, `assets::merge_skate_object`) now run
+the translated `environmentparkdecal_defaultPS`, `environmentparkdiffuse_defaultPS`
+and `environmentparkalphatest_defaultPS` (effects of `material_environmentpark`
+decal / diffuse / alphatest, 962 of the 1,090 parkassets materials). Evidence with
+addresses: side-session notes `park-tint.md`; format: research/PARK_TEMPLATES.md.
+
+RECOVERED inputs: `i_tint_colour` = the piece's stored r, g, b with w 1 (terrain
+reader 82868318; copied unchanged to the presentation entity +560 by 82869560;
+set per mesh by 82868EB8), multiplied into the squared diffuse/decal mix; tag-1
+files and user layouts without a tint use `xcore::tRGBA::kWhite`. The pieces have
+no lightmap: their light is `skateparkProjectedLightmap`, one texture per park
+world (world fields AA9212BDE5A603B4 name, A3845713F3CC3AE8 / 3B8116674904A528 /
+81A067E9478EC244 / 1101273D0D2882B5 bounds; TheProjectedLightMapManager 8280FDC0,
+transform 828101C0 from g_vLightDir), min'd with the CSM term lerped from
+g_DynamicShadowColour (0.2, 0.2, 0.2, 1 at 8232FA70 outside the park editor).
+The exponential (world) shadow term is exp(0) = 1 in gameplay because
+cascade_shadowmap authors no g_CSMExpBias (Attrib default 0), so its unported
+inputs are bound to zeros / the white slot. Fog stays explicitly off.
+
+HOST: the projected UV is the VS's affine dot evaluated per fragment; N/T/B come
+from the converted object's frame (tools/park/convert_park_objects.py now writes
+the NORMAL / TANGENT / BINORMAL streams and the decal UV pair). Not ported:
+`dynamicobject*` (DMOs, shadowWorld), `environmentparkwater`, TU3's black-tint /
+terrain_no_tint_models palette substitution (index source not decoded), the
+`*_skatepark` techniques of world materials. A world with no projected lightmap
+(University) keeps park pieces on the diagnostic path.
+
+Also fixed: a merged park object made `load_world_frames` reject the district's
+.s3frames sidecar (vertex count / fingerprint), which disabled every native world
+program in that world (the bloom-flooded Stadium Full). The merged tail is set
+aside while the sidecar is applied (`SkateMap::unmerged_geometry`).
+
+## Alpha water (2026-11-04)
+
+`material_water/alpha` and `flowingalpha` (db.big effects `wateralpha` / `flowingwateralpha`) ran no native
+program, so their meshes kept the diagnostic path: Danny Way's Hawaiian Dream pools (14 materials, a flat navy
+fill) and DownTown's alpha water (24 + 11). `wateralpha_defaultPS` / `flowingwateralpha_defaultPS` are the water
+programs with a blended alpha out (`max(r1.z, m_params[3].w)`, m_params[3].w = 0.5); same ALU, textures and VS.
+Now generated (tools/generate_world_shader.py; the 18 existing bodies byte-identical, 20 exact roundtrips) and
+selected like `water` / `flowingwater` (bank word 25 = 1 for the still pair). The converted map stores them
+opaque, so the host sets `alpha_mode = 2` for the native ones: the sorted blend pass, SRC_ALPHA /
+ONE_MINUS_SRC_ALPHA, INFERRED. The pools now show the animated surface over their dark interior
+(`pool_D_interiorDarker`); how dark TU3 draws them is not checked against a capture.

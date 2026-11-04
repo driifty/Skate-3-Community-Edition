@@ -53,7 +53,7 @@ The yellow arrow in the spawn gizmo uses this convention.
 | Projection | `perspective_reverse_z`: infinite far plane, depth = near / −z_view, so 1 at the near plane and → 0 at infinity. Depth test `GREATER_OR_EQUAL`, clear 0. |
 | Clip | Vulkan: +Y down, depth 0..1. The Y flip exists **only** in the projection matrix (`P[1][1] = −f`). |
 | Matrices | Column-major `float[16]`, element (row r, col c) at `[c*4 + r]`, column vectors, `clip = P · V · p`. Same as GLSL's default. |
-| Winding | With the Y flip, `VK_FRONT_FACE_COUNTER_CLOCKWISE` classifies corners that are CCW in right-handed view space as front. Culling is **off**; sidedness is only visualised. |
+| Winding | With the Y flip, `VK_FRONT_FACE_COUNTER_CLOCKWISE` classifies corners that are CCW in right-handed view space as front. Culling follows TU3's per-effect state (research/CULLING.md, 2026-11-04): Xenos cullmode 5 = `VK_CULL_MODE_BACK_BIT`, 6 = `VK_CULL_MODE_FRONT_BIT`. |
 | Picking | `pixel_ray` uses the same yaw/pitch/FOV as the view. `CollisionWorld::debug_raycast(..., respect_one_sided = false)` is an inspection query, not a contact algorithm. |
 
 Camera state is floats in authored units. It's presentation only: never player

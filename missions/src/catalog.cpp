@@ -27,7 +27,7 @@ public:
     float number(){const auto v=std::bit_cast<float>(u32());if(!std::isfinite(v))throw std::runtime_error("Nonfinite mission coordinate");return v;}
     std::uint32_t count(){const auto n=u32();if(n>100000)throw std::runtime_error("Mission count limit exceeded");return n;}
     std::string text(){const auto n=u32();if(n>16*1024*1024)throw std::runtime_error("Mission string limit exceeded");need(n);std::string s(reinterpret_cast<const char*>(bytes_.data()+at_),n);at_+=n;return s;}
-    unsigned magic(){need(8);unsigned version=0;if(!std::memcmp(bytes_.data(),"S3MIS001",8))version=1;else if(!std::memcmp(bytes_.data(),"S3MIS002",8))version=2;else if(!std::memcmp(bytes_.data(),"S3MIS003",8))version=3;else if(!std::memcmp(bytes_.data(),"S3MIS004",8))version=4;else if(!std::memcmp(bytes_.data(),"S3MIS005",8))version=5;else if(!std::memcmp(bytes_.data(),"S3MIS006",8))version=6;else if(!std::memcmp(bytes_.data(),"S3MIS007",8))version=7;else if(!std::memcmp(bytes_.data(),"S3MIS008",8))version=8;else throw std::runtime_error("Unsupported mission bundle");at_=8;return version;}
+    unsigned magic(){need(8);unsigned version=0;if(!std::memcmp(bytes_.data(),"S3MIS001",8))version=1;else if(!std::memcmp(bytes_.data(),"S3MIS002",8))version=2;else if(!std::memcmp(bytes_.data(),"S3MIS003",8))version=3;else if(!std::memcmp(bytes_.data(),"S3MIS004",8))version=4;else if(!std::memcmp(bytes_.data(),"S3MIS005",8))version=5;else if(!std::memcmp(bytes_.data(),"S3MIS006",8))version=6;else if(!std::memcmp(bytes_.data(),"S3MIS007",8))version=7;else if(!std::memcmp(bytes_.data(),"S3MIS008",8))version=8;else if(!std::memcmp(bytes_.data(),"S3MIS009",8))version=9;else throw std::runtime_error("Unsupported mission bundle");at_=8;return version;}
     bool done()const{return at_==bytes_.size();}
 };
 std::array<double,3> cross(const Point& a,const Point& b){return {double(a[1])*b[2]-double(a[2])*b[1],double(a[2])*b[0]-double(a[0])*b[2],double(a[0])*b[1]-double(a[1])*b[0]};}
@@ -61,6 +61,10 @@ Catalog Catalog::read(const std::filesystem::path& path){
         const auto objectives=r.count();
         for(std::uint32_t j=0;j<objectives;++j){Objective o;o.id=r.text();o.name=r.text();o.label_hint=r.text();o.source=r.text();o.source_record=r.text();m.objectives.push_back(std::move(o));}
         const auto owned=r.count();for(std::uint32_t j=0;j<owned;++j){const auto index=r.u32();if(index>=m.objectives.size())throw std::runtime_error("Owned objective index out of range");m.owned_objectives.push_back(index);}
+        if(version>=9){const auto has_exit=r.u32();if(has_exit>1)throw std::runtime_error("Invalid teleport flag");
+            if(has_exit){Mission::TeleportExit t;t.world=r.text();t.stream=r.text();t.locator=r.text();for(auto& v:t.transform)v=r.number();t.volume=r.u64();
+                if(t.world.empty()||t.stream.empty()||std::none_of(m.volumes.begin(),m.volumes.end(),[&](const Volume& v){return v.id==t.volume;}))throw std::runtime_error("Teleport exit without world or trigger volume: "+m.id);
+                m.teleport=std::move(t);}}
         c.missions.push_back(std::move(m));
     }
     if(version>=4){const auto nlocations=r.count();std::unordered_set<std::string> location_ids;

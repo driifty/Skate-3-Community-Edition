@@ -61,14 +61,24 @@ extracts). Data export: `tools/cas/cas_export.py` -> `private/menu/cas/`.
 - Thumbnails: `fe\cas\<gender>\<slot>\<ModelName>_<MaterialVariantName>` lower case (feet use the skater's gender), from
   big/fedynamic.big (2099 RX2, uniform size); `fe\cas\general\remove` for the remove entry; tattoos `fe\cas\tattoo\`, logos
   `fe/cas/logos/logo_object_<name>`.
+- DLC (2026-11-03, R; `assets/cas_sources.hpp`, side-session notes `cas-dlc.md`): the DLC packs ship cumulative copies of the
+  database (`cas_db_xfd1ca62f_010` Danny Way, `_012` After Dark, `_015` Skate.Create; 5096 parts, a strict superset of `_000`) plus
+  their part RX2s, textures, `data/fe/cas` thumbnails and English strings. TU3 globs `cas_db*.recipe` over every device and loads
+  the newest (sub_8257F9B8); GetParts hides a part whose DlcID names a version no mounted file has (sub_825806C8: DlcID 1 and 4,
+  72 parts, are never shown). The viewer builds PartDb from that XML at runtime (equal to parts.txt row for row for `_000`), reads
+  parts / textures / thumbnails from base + DLC bigs and chains the packs' strings after the base localization.
+- PORT POLICY (not retail): the promotion-code items (Dr Pepper Cans hat and tees, Window Shades / Robot glasses, EA caps,
+  Kensington socks, Planet Earth deck, the Emerica / etnies promo shoes) are always unlocked: `assets/cas_unlock_policy.hpp`.
 
 ## Filters (V, vtables 0x82304308..0x82304710)
 
 GetParts (CASSimManager 0x825368A8): parts of every slot the filter affects (AffectsSlot = slot test), skip DLC parts not
 owned, Accept, skip IsUsedInGame, then PruneWearStyles. UpdatePartsList (0x82603480) ANDs the option filter, the gender filter
-(Male Parts = not female, Female Parts = not male), Special Filter (hide cac_throwback_pack_inventory /
-cac_dlc_first_gear_pack_inventory unless unlocked), Hidden When Locked (cac_hidden_unlocks: cac_promo_drpepper1,
-cac_promo_ps3_invite) and the Filters menu choice. Slot filters accept IsUsedInGame unset; TShirts = TopType tshirt /
+(Male Parts = not female, Female Parts = not male), Special Filter (0x825F33A0: hide cac_throwback_pack_inventory /
+cac_dlc_first_gear_pack_inventory unless granted as CLOTHING_SPONSOR or CLOTHING_UNLOCK), Hidden When Locked (0x825F35A8,
+cac_hidden_unlocks: CLOTHING_SPONSOR cac_promo_drpepper1, cac_promo_ps3_invite; the port grants these two by PORT POLICY) and
+the Filters menu choice. Unlock = UnlockablesBackEndCore::IsUnlocked 0x82503AE0 (category, FNV-1 of the name; the save's
+grants or a DLC .unlock file's). Slot filters accept IsUsedInGame unset; TShirts = TopType tshirt /
 ls_tshirt; Button Shirts / Hoodies / Jackets / Sweaters = TopType buttonshirt / hoody / jacket / sweater; Socks = SockStyle !=
 tiny; Hair Style = HairModelType full; Eyebrow / Facial Hair Style = heads matching the current head's Gender, SkinTone,
 HairlineShadowColour / Style and FacialHairStyle (brow) or EyebrowStyle (facial hair), males never style7; piercings by

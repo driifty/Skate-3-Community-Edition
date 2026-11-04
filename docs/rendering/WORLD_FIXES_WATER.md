@@ -62,6 +62,16 @@ Regenerate once into a new private filename:
 build-vulkan-debug/viewer/assets/Release/skate3_world_frames.exe "OWNED/game/data" "MAP/University.skate" private/University.s3frames
 ```
 
+DLC worlds live in shared DLC archives next to mission streams with the same bare
+cell names (and two worlds per archive in play_/creator_00000000.big), so name the
+archive and the world stream directory; WorldArchive then reads only that directory
+(WorldStreamLocation in rx2_world.hpp). The output name must be the .skate's internal
+map name, which the viewer uses (viewer/src/retail_world.cpp):
+
+```powershell
+skate3_world_frames.exe --archive "<DLC>/20CA648716CBD7F24D85E9314A3532F9CC158D4F45/play_00000000.big" --stream DIST_AGPark private/maps/AGPark.skate private/AGPark.s3frames
+```
+
 ## Original water programs
 
 The adapter now runs water_defaultPS and flowingwater_defaultPS, not a new

@@ -18,6 +18,7 @@
 #include <cmath>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <stdexcept>
 #include <thread>
 
@@ -476,11 +477,13 @@ SkateMap load_skate_map(const std::filesystem::path& path, const SkateLoadOption
     }
 }
 
-std::vector<SkateCollision> merge_skate_object(SkateMap& map, const SkateMap& object, std::array<float, 3> position, float yaw,
-                                               std::string_view instance) {
-    const float c = std::cos(yaw), s = std::sin(yaw);
-    const auto rotate = [&](const float* v) { return std::array<float, 3>{c * v[0] + s * v[2], v[1], -s * v[0] + c * v[2]}; };
+namespace {
+// The shared body of both merge_skate_object overloads; `rotate` maps a local direction to world space.
+template <class Rotate>
+std::vector<SkateCollision> merge_placed(SkateMap& map, const SkateMap& object, std::array<float, 3> position, const Rotate& rotate,
+                                         std::string_view instance, const std::optional<std::array<float, 3>>& tint) {
     const auto place = [&](const float* v) { auto r = rotate(v); for (int k = 0; k < 3; ++k) r[static_cast<std::size_t>(k)] += position[static_cast<std::size_t>(k)]; return r; };
+    if (!map.unmerged_geometry) map.unmerged_geometry = std::array<std::size_t, 2>{map.geometry.vertices.size(), map.geometry.indices.size()};
     const auto texture_base = static_cast<std::uint32_t>(map.textures.size());
     const auto material_base = static_cast<std::uint32_t>(map.materials.size());
     const auto vertex_base = static_cast<std::uint32_t>(map.geometry.vertices.size());
@@ -488,6 +491,7 @@ std::vector<SkateCollision> merge_skate_object(SkateMap& map, const SkateMap& ob
     for (auto material : object.materials) {
         for (auto& t : material.textures) if (t) t += texture_base;
         if (material.retail) for (auto& b : material.retail->bindings) if (b.texture) b.texture += texture_base;
+        if (tint) material.park_tint = tint;
         map.materials.push_back(std::move(material));
     }
     for (auto v : object.geometry.vertices) {
@@ -499,15 +503,33 @@ std::vector<SkateCollision> merge_skate_object(SkateMap& map, const SkateMap& ob
     }
     for (const auto i : object.geometry.indices) map.geometry.indices.push_back(i + vertex_base);
     std::vector<SkateCollision> world;
+    // The stand-in collision is the object's visible triangles; one with no area once placed (a repeated point, collinear points,
+    // or points that round together at the placed coordinates) is left out: the deck viewer's WorldTriangle::from_vertices rejects
+    // it and the whole map load fails (seen with exact 90-degree park-template rotations). Drawing keeps it (it covers nothing).
+    const auto has_area = [](const SkateCollision& t) {
+        const auto& p = t.points;
+        for (const auto& v : p)
+            for (const float c : v)
+                if (!std::isfinite(c)) return false;
+        const auto sub = [&](std::size_t a, std::size_t b) { return std::array<float, 3>{p[a][0] - p[b][0], p[a][1] - p[b][1], p[a][2] - p[b][2]}; };
+        const auto u = sub(1, 0), v = sub(2, 0), w = sub(1, 2);
+        for (const auto& e : {u, v, w})
+            if (!(e[0] * e[0] + e[1] * e[1] + e[2] * e[2] >= std::numeric_limits<float>::min())) return false;
+        // the same fused products as the viewer's cross4 (tools/deck_viewer/offboard_contacts.cpp), so the two agree on zero
+        const float cx = std::fma(-u[2], v[1], u[1] * v[2]), cy = std::fma(-u[0], v[2], u[2] * v[0]), cz = std::fma(-u[1], v[0], u[0] * v[1]);
+        return cx != 0.f || cy != 0.f || cz != 0.f;
+    };
     for (auto t : object.geometry.collision) {
         for (auto& p : t.points) p = place(p.data());
+        if (!has_area(t)) continue;
         if (t.material) t.material += material_base;
         world.push_back(t);
         map.geometry.collision.push_back(t);
     }
     // Native rails (representation 1): 28 header bytes, then 120-byte segments of 30 little-endian floats. Position(t) =
     // D + C*t + B*t^2 + A*t^3 with A / B / C at words 0 / 4 / 8 (directions: rotated) and D at 12 (a point: placed); words 20 and
-    // 24 are the segment's bounds (min / max), rebuilt around the rotated box.
+    // 24 are the segment's bounds (min / max), rebuilt around the rotated box (its 8 corners; under a yaw the y range is the
+    // stored one moved by position y).
     for (const auto& source : object.rails) {
         if (source.native.size() < 28 || (source.native.size() - 28) % 120 != 0) continue;
         SkateRail rail = source;
@@ -527,19 +549,44 @@ std::vector<SkateCollision> merge_skate_object(SkateMap& map, const SkateMap& ob
             const auto low = get(segment, 20), high = get(segment, 24);
             std::array<float, 3> lo{INFINITY, INFINITY, INFINITY}, hi{-INFINITY, -INFINITY, -INFINITY};
             for (const float x : {low[0], high[0]})
-                for (const float z : {low[2], high[2]}) {
-                    const float corner[3]{x, low[1], z};
-                    const auto p = place(corner);
-                    for (std::size_t k = 0; k < 3; k += 2) { lo[k] = std::min(lo[k], p[k]); hi[k] = std::max(hi[k], p[k]); }
-                }
-            lo[1] = low[1] + position[1];
-            hi[1] = high[1] + position[1];
+                for (const float y : {low[1], high[1]})
+                    for (const float z : {low[2], high[2]}) {
+                        const float corner[3]{x, y, z};
+                        const auto p = place(corner);
+                        for (std::size_t k = 0; k < 3; ++k) { lo[k] = std::min(lo[k], p[k]); hi[k] = std::max(hi[k], p[k]); }
+                    }
             set(segment, 20, lo);
             set(segment, 24, hi);
         }
         map.rails.push_back(std::move(rail));
     }
     return world;
+}
+} // namespace
+
+std::vector<SkateCollision> merge_skate_object(SkateMap& map, const SkateMap& object, std::array<float, 3> position, float yaw,
+                                               std::string_view instance, std::optional<std::array<float, 3>> tint) {
+    const float c = std::cos(yaw), s = std::sin(yaw);
+    const auto rotate = [&](const float* v) { return std::array<float, 3>{c * v[0] + s * v[2], v[1], -s * v[0] + c * v[2]}; };
+    return merge_placed(map, object, position, rotate, instance, tint);
+}
+
+std::vector<SkateCollision> merge_skate_object(SkateMap& map, const SkateMap& object, std::array<float, 3> position,
+                                               const std::array<std::array<float, 3>, 3>& rotation, std::string_view instance,
+                                               std::optional<std::array<float, 3>> tint) {
+    const auto rotate = [&](const float* v) {
+        std::array<float, 3> r{};
+        for (std::size_t k = 0; k < 3; ++k) r[k] = v[0] * rotation[0][k] + v[1] * rotation[1][k] + v[2] * rotation[2][k];
+        return r;
+    };
+    return merge_placed(map, object, position, rotate, instance, tint);
+}
+
+std::array<std::array<float, 3>, 3> park_piece_rotation(std::array<float, 4> q) {
+    const float x = q[0], y = q[1], z = q[2], w = q[3];
+    return {{{1.f - 2.f * (y * y + z * z), 2.f * (x * y + w * z), 2.f * (x * z - w * y)},
+             {2.f * (x * y - w * z), 1.f - 2.f * (x * x + z * z), 2.f * (y * z + w * x)},
+             {2.f * (x * z + w * y), 2.f * (y * z - w * x), 1.f - 2.f * (x * x + y * y)}}};
 }
 
 } // namespace skate3::assets

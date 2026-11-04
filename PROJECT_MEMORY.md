@@ -206,6 +206,12 @@ See `research/SKATE2_REFERENCE.md` for the inspected source map and limitations.
   cc_financial.rgb absent; cc_petes.rgb stays opt-in --shipped-colour-cube.
   Bloom runs before UI/FE blur, with original threshold/intensity inputs.
 
+- Back-face culling (2026-11-04): TU3's cull state is per effect / technique / pass, never per material (research/CULLING.md).
+  World effects cull back faces (Xenos cullmode 5 = VK BACK here) except tree / treeanimate / vertexanimate / trafficlight /
+  park alpha test; `environmentsimple.alphatest` DOES cull, and the user chose to keep that (no host two-sided exception,
+  2026-11-04). Shadow technique = FRONT. Hidden-run GPU_TIMING needs
+  SKATE3_SWAPCHAIN_IMAGES=8 (else frame_ms includes the swapchain-image wait) and A/B interleaving (GPU clocks drift).
+
 ## Skater hands (2026-10-28)
 
 Fingers are TU3's blend-pose path, not a HOST curl: body clips carry LEFTHAND /
@@ -253,3 +259,14 @@ crossbar handler lead is withdrawn by new boundary/symbol evidence. The user's
 physics cleanup remains in force; symbol availability is not authorization to
 restore archived physics implementations. All original/derived payloads stay
 ignored and local; no commits/uploads without explicit instruction.
+
+## Worlds and DLC (2026-11-03)
+
+- 17 loadable worlds (10 base + 7 DLC), all reachable as TU3 travels: research/WORLDS.md. The world table is data
+  (`world` collections of db.big + each DLC pack's db -> private/missions/worlds.tsv); never hard-code district lists.
+  Base maps come from the recomp install's maps/, DLC maps from private/maps/ (reference converter, read only).
+- DLC packs: Xenia-extracted `.big`s at `M:\Skate 3 Modding and saves\xbox modding\Skate_3_DLC_(Xenia)\0000000000000000\454108E6\00000002\<hash>\`
+  (STFS originals in `skate 3 data\dlc`, byte-identical). Catalogue: research/DLC_CONTENT.md; exporters tools/dlc/ and
+  tools/mission_data/export_dlc.py. Edit Skater reads them at run time (assets/src/cas_sources.cpp, cumulative cas_db _015).
+- Promo-code CAS items are always unlocked as a PORT POLICY (assets/include/skate3/assets/cas_unlock_policy.hpp), at the user's request
+  (the codes are no longer sold). Not retail behaviour.

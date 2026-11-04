@@ -6,6 +6,7 @@
 // gives new positions at once (DebugViewer::set_character_positions). Replaces tools/cas/cas_build.py for the set.
 #include "skate3/assets/big_archive.hpp"
 #include "skate3/assets/cas_parts.hpp"
+#include "skate3/assets/cas_sources.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -68,27 +69,24 @@ public:
 
     // createacharacter: the game's data/content/createacharacter.big; game_data: a data folder holding big/db.big and
     // big/shaders_final.big (the bank inputs); repo_private: the checkout's private/.
+    // ==== DLC ==== the parts come from the process-wide assets::cas_sources() (that big plus the installed DLC packs, the
+    // newest cas_db TU3 picks: cas_sources.hpp), the same database Edit Skater's part list is built from.
     bool open(const std::filesystem::path& createacharacter, const std::filesystem::path& game_data, const std::filesystem::path& repo_private) {
+        assets::set_cas_createacharacter(createacharacter);
+        return open(assets::cas_sources(), game_data, repo_private);
+    }
+    bool open(std::shared_ptr<const assets::CasSources> sources, const std::filesystem::path& game_data, const std::filesystem::path& repo_private) {
         try {
-            archive_ = std::make_shared<assets::BigArchive>(createacharacter);
-            const auto* xml = [&]() -> const assets::BigEntry* {
-                for (const auto& e : archive_->entries()) {
-                    std::string p = e.path;
-                    for (auto& c : p) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c == '\\' ? '/' : c)));
-                    if (p.find("recipe/createacharacter/cas_db_") != std::string::npos && p.ends_with(".xml")) return &e;
-                }
-                return nullptr;
-            }();
-            if (!xml) throw std::runtime_error("no cas_db recipe in createacharacter.big");
-            const auto bytes = archive_->read(*xml);
-            db_ = std::make_shared<assets::CasDb>(assets::parse_cas_db(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size())));
+            if (!sources || !sources->db) throw std::runtime_error("no cas_db recipe (createacharacter.big not found or unreadable)");
+            sources_ = std::move(sources);
+            db_ = sources_->db;
             banks_ = assets::load_cas_bank_context(game_data, repo_private);
             std::cout << "CAS_PARTS " << db_->models.size() << " models, " << db_->materials.size() << " materials from "
-                      << archive_->path().string() << '\n';
+                      << sources_->archives.front()->path().string() << " + " << sources_->archives.size() - 1 << " DLC packs\n";
             return true;
         } catch (const std::exception& e) {
             std::cout << "CAS_PARTS unavailable: " << e.what() << '\n';
-            archive_.reset(); db_.reset(); banks_.reset();
+            sources_.reset(); db_.reset(); banks_.reset();
             return false;
         }
     }
@@ -141,9 +139,9 @@ private:
     void start(Request r) { job_ = std::async(std::launch::async, [this, r = std::move(r)] { return build(r, &r); }); }
 
     std::vector<std::uint8_t> read(const std::string& path) {
-        const auto* e = archive_->find(path);
-        if (!e) throw std::runtime_error("createacharacter.big has no " + path);
-        return archive_->read(*e);
+        auto bytes = sources_->read(path); // the base big first, then the DLC packs (dlcbig:)
+        if (!bytes) throw std::runtime_error("neither createacharacter.big nor a DLC pack has " + path);
+        return std::move(*bytes);
     }
     Geometry geometry(const Request::Part& p) {
         {
@@ -239,8 +237,8 @@ private:
         return out;
     }
 
-    std::shared_ptr<assets::BigArchive> archive_;
-    std::shared_ptr<assets::CasDb> db_;
+    std::shared_ptr<const assets::CasSources> sources_;
+    std::shared_ptr<const assets::CasDb> db_;
     assets::CasBankContextPtr banks_;
     std::mutex cache_mutex_;
     std::map<std::uint64_t, Geometry> geometry_;

@@ -60,8 +60,10 @@ bindings, the shader name and the cube texels are original.
 
   The constants are the reference's, not tuned here. Exact legacy
   `environment.transparent` definitions with family 0 map to family 16.
-- **Two-sided flag:** pipelines still cull nothing. One-sided family 13/16
-  glass discards back faces in the shader, following render flag 4.
+- **Two-sided flag:** superseded 2026-11-04 by TU3's recovered cull state
+  (research/CULLING.md): glass effects (`transparent*`) cull back faces, and
+  the unculled sorted blend draw discards back faces of every culled material
+  in the shader (`culls_back`), no longer by render flag 4.
 - **Sorting:** the map's blended triangles are stably sorted far-to-near by
   the clip-space w of their centres every frame. Opaque depth is retained;
   transparent draws do not write depth. Each frame in flight has its own

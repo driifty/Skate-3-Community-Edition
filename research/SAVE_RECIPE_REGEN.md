@@ -59,6 +59,9 @@ The recipe's ids come from `data/content/recipe/createacharacter/cas_db_xfd1ca62
   `_010.xml` < `_012.xml` < `_015.xml` (cumulative DLC copies, found under `skate 3 map file/work/skate3_dlc_*/raw/data/content/recipe/createacharacter/`
   and `ps3 modding/maptools/edat shi/edat_ripper/edat/...`). With the base file alone 716 of 732 PS3 records regenerate; the other 16 wear
   DLC hair / glasses / hat ids that only the 015 file knows. With `_015` all 732 do. Base parts resolve identically in both.
+  The viewer now loads it from the DLC packs themselves (2026-11-03, `assets/cas_sources.hpp`): TU3 globs `cas_db*.recipe` over the
+  base data and every DLC big and loads the highest version (sub_8257F9B8), so with the Skate.Create pack installed Edit Skater's
+  part list, the live skater and Finish's recipe rebuild all use `_015` (side-session notes `cas-dlc.md`).
 * `cas.*` attributes sit on the `<mod>` (Gender, HairStyle, HairModelType, Requires*, SupportsWristItem, ...) and on the `<mat>`
   (AlternateMaterialName, IsUsedInGame, SockStyle, ...). `private/menu/cas/parts.txt` carries the same columns, so the rule inputs of
   sections 3 and 4 are available there too; only `<lod id/arenaid>`, the `<matinst>` variant lists and the `<sp>` texture lists need the XML.

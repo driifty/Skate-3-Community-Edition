@@ -2452,7 +2452,11 @@ The game's marker, using the same buttons as TU3 (input.cfg):
   nothing happens within 0.5 m. One return per hold.
 - **Keyboard:** Q is LB; with Q held, Down places and Up returns.
 
-The return is the T reset with the board put back at the marked deck transform, using the wipeout respawn's `drop_at`.
+The return is the game's teleport (Actor::Teleport -> Teleporting 702 -> TeleportPlayerNow), the same route as the bail
+respawn and the Challenge Map Locations teleports: the skater arrives on the board (or standing, for a mark placed on foot)
+in the animation pose on the teleport tick, and the camera cuts. As in TU3, no return while teleporting, once a bail's
+reset is committed, or once a bail has settled into its automatic respawn (a bail still tumbling may return). While the
+buttons are held the screen blurs and darkens with the hold (a stand-in for TU3's static), fully dark over the cut.
 While LB is held, D-pad up belongs to the quick menu, not a nearby sign-up.
 
 `--marker-test A,B` places at tick A and holds the return from tick B for 2 s, logging `MARKER frame N placed` /
@@ -2686,6 +2690,8 @@ presets On Screen Help. Menu data comes from `python tools/menus/export_menu_dat
   uncapped with timing on, on a copy of the save, logs to private/fps-logs and prints scripts/Summarize-FrameTiming.ps1
   when the game closes (`-Log a.log, b.log` compares runs).
 - `--validation` enables Vulkan layer checks.
+- `--map-view lit|albedo|lightmap|material|decal` starts in a debug map view (V cycles them in a window); for hidden diagnostic
+  screenshots. The material view colours `hash(id * 0x9e3779b9)` (map.frag), so a pixel decodes back to the map's material id.
 - `--msaa N` sets scene anti-aliasing samples (default 4, clamped to the GPU); `--no-aa` turns it off.
   The pause-menu blur and UI draw single-sampled after the resolve, so they are unchanged.
 - `--upscale nearest|linear|bicubic` picks how the 1280x720 image is enlarged into a bigger

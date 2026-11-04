@@ -8,12 +8,20 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <map>
 #include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
+#ifdef _WIN32
+#include <process.h>
+#define SKATE3_RX2_GETPID _getpid
+#else
+#include <unistd.h>
+#define SKATE3_RX2_GETPID getpid
+#endif
 
 using namespace skate3::assets;
 
@@ -307,6 +315,104 @@ void rx2_synthetic_tests() {
     rejects([&] { (void)parse_rx2(baddecl.b); }, "declaration longer than its record rejected");
 }
 
+// ---------------------------------------------------------------- WorldArchive stream scoping (DLC layout)
+
+// Minimal EB BIG v3 writer (layout as big_archive.cpp reads it) with 64-byte name/directory records.
+struct BigItem { std::string dir, name; Bytes data; };
+Bytes make_big(const std::vector<BigItem>& items) {
+    const std::uint32_t count = static_cast<std::uint32_t>(items.size()), shift = 4, rec = 64;
+    std::vector<std::string> dirs;
+    std::vector<std::uint32_t> dir_index;
+    for (const BigItem& it : items) {
+        std::size_t k = 0;
+        while (k < dirs.size() && dirs[k] != it.dir) ++k;
+        if (k == dirs.size()) dirs.push_back(it.dir);
+        dir_index.push_back(static_cast<std::uint32_t>(k));
+    }
+    auto a16 = [](std::uint32_t v) { return (v + 15) / 16 * 16; };
+    const std::uint32_t comp_start = 48 + a16(count * 16), index_size = comp_start + a16(count);
+    const std::uint32_t names_size = a16(count * rec) + static_cast<std::uint32_t>(dirs.size()) * rec;
+    Buf b;
+    b.u16(0, 0x4542); b.u16(2, 3); b.u32(4, count); b.u8(10, shift);
+    b.u32(12, index_size); b.u32(16, names_size); b.u8(20, rec); b.u8(21, rec);
+    std::uint32_t pos = a16(index_size + names_size);
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const auto size = static_cast<std::uint32_t>(items[i].data.size());
+        b.u32(48 + 16 * i, pos >> shift); b.u32(52 + 16 * i, size); b.u32(56 + 16 * i, size);
+        b.u8(comp_start + i, 0);
+        b.u16(index_size + rec * i, dir_index[i]);
+        b.str(index_size + rec * i + 2, items[i].name);
+        b.bytes(pos, items[i].data);
+        pos = a16(pos + size);
+    }
+    for (std::size_t k = 0; k < dirs.size(); ++k) b.str(index_size + a16(count * rec) + rec * k, dirs[k]);
+    return b.b;
+}
+Bytes one_asset_atoc(std::uint32_t table_id, std::uint64_t id) {
+    Buf t;
+    t.str(0, "ATOC"); t.u32(4, 3); t.u32(12, table_id); t.u32(16, 1);
+    t.u64(24, id); t.u32(24 + 12, 10); t.u32(24 + 36, kAtocTexture);
+    t.fit(24 + 64);
+    return t.b;
+}
+Bytes one_asset_cell(std::uint32_t table_id, std::uint64_t id, const std::string& payload10) {
+    Buf c;
+    c.str(0, "SFIL"); c.u32(4, 3); c.u32(12, table_id); c.u32(16, 128);
+    c.u64(128, id); c.u32(136, 10); c.u32(140, 128); c.u32(144, 256);
+    c.bytes(256, Bytes(payload10.begin(), payload10.end()));
+    c.fit(384);
+    return c.b;
+}
+
+void world_scope_tests() {
+    const std::string stream = "data/content/world/stream/";
+    // Two worlds with colliding cell names plus two mission streams with the same bare cSim name, as in
+    // the DLC play_00000000.big / creator_00000000.big archives.
+    const std::vector<BigItem> items{
+        {"data/content/missions/m1", "cSim_Global.xsf", one_asset_cell(0x77, 0x7777, "missionone")},
+        {stream + "DIST_A", "DIST_A_Pres.xst", one_asset_atoc(0xA, 0x1111)},
+        {stream + "DIST_A", "cPres_0_0_high.xsf", one_asset_cell(0xA, 0x1111, "AAAAAAAAAA")},
+        {stream + "Dist_B", "Dist_B_Pres.xst", one_asset_atoc(0xB, 0x2222)},
+        {stream + "Dist_B", "cPres_0_0_high.xsf", one_asset_cell(0xB, 0x2222, "BBBBBBBBBB")},
+        {stream + "Dist_B/nested", "cPres_9_9_high.xsf", one_asset_cell(0xB, 0x2222, "nestednest")},
+        {"data/content/missions/m2", "cSim_Global.xsf", one_asset_cell(0x78, 0x7878, "missiontwo")},
+    };
+    const auto root = std::filesystem::temp_directory_path() / ("skate3_rx2_world_test_" + std::to_string(SKATE3_RX2_GETPID()));
+    std::filesystem::create_directories(root / "content");
+    const auto archive = root / "content" / "worldDIST_A.big";
+    {
+        const Bytes big = make_big(items);
+        std::ofstream out(archive, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(big.data()), static_cast<std::streamsize>(big.size()));
+    }
+    struct Cleanup { std::filesystem::path p; ~Cleanup() { std::error_code ec; std::filesystem::remove_all(p, ec); } } cleanup{root};
+    auto text = [](const std::vector<std::uint8_t>& d) { return std::string(d.begin(), d.end()); };
+
+    WorldArchive a(WorldStreamLocation{archive, "DIST_A"});
+    require(a.district() == "DIST_A" && a.stream_directory() == stream + "DIST_A", "scoped world: stream name expands to the stream directory");
+    require(a.cells("Pres") == std::vector<std::string>{"cPres_0_0_high"} && a.cells("Sim").empty(), "scoped world: only its own cells");
+    require(a.table("Pres").table_id == 0xA && a.table("Pres").records.size() == 1, "scoped world: its own .xst by full path");
+    const auto cell_a = a.load_cell("cPres_0_0_high");
+    require(cell_a.size() == 1 && text(cell_a[0].data) == "AAAAAAAAAA", "scoped world: colliding cell name resolved by full path");
+    std::vector<std::uint64_t> visited;
+    const auto st = a.for_each_asset("Pres", 0, [&](const StreamAsset& s) { visited.push_back(s.asset_id); });
+    require(st.cells == 1 && visited == std::vector<std::uint64_t>{0x1111}, "scoped world: for_each_asset stays in the stream");
+
+    WorldArchive b(WorldStreamLocation{archive, "DATA\\content\\world\\stream\\dist_b\\"});
+    require(b.district() == "Dist_B", "scoped world: district takes the archive's spelling");
+    require(b.cells("Pres") == std::vector<std::string>{"cPres_0_0_high"}, "scoped world: nested directories excluded");
+    const auto cell_b = b.load_cell("cPres_0_0_high");
+    require(cell_b.size() == 1 && text(cell_b[0].data) == "BBBBBBBBBB", "scoped world: second world's cell");
+    rejects([&] { WorldArchive c(WorldStreamLocation{archive, "DIST_C"}); }, "scoped world: missing stream directory rejected");
+
+    // Legacy mode keeps its archive-wide view; an ambiguous bare cell name is now an error, not a crash.
+    WorldArchive legacy(root, "A");
+    require(legacy.stream_directory().empty() && legacy.cells("Pres").size() == 3 && legacy.cells("Sim").size() == 2,
+            "legacy world: every cell in the archive");
+    require(legacy.table("Pres").table_id == 0xA, "legacy world: unique .xst by bare name");
+    rejects([&] { (void)legacy.for_each_asset("Sim", 0, [](const StreamAsset&) {}); }, "legacy world: ambiguous cell name throws");
+}
+
 // ---------------------------------------------------------------- real data (optional)
 
 void real_data_tests() {
@@ -360,6 +466,7 @@ unsigned run_rx2_tests() {
     checks = 0;
     stream_tests();
     rx2_synthetic_tests();
+    world_scope_tests();
     real_data_tests();
     return checks;
 }

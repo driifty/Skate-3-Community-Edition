@@ -3,6 +3,7 @@
 #include "skate3/assets/skate_map.hpp"
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -148,6 +149,81 @@ void synthetic() {
     rejects([&] { parse_skate_map(bad_zlib); }, "Corrupt zlib texture rejected");
 }
 
+// merge_skate_object: the yaw overload and the rotation-rows overload agree bit for bit on a yaw, and the TU3 park-piece
+// quaternion (sub_82868318) rolls a piece: q = (0.5, 0.5, 0.5, 0.5) maps local +X to world +Y.
+void merge_objects() {
+    SkateMap object;
+    object.materials.resize(1);
+    SkateVertex v{};
+    v.position[0] = 1.f; v.position[1] = 2.f; v.position[2] = 3.f;
+    v.normal[0] = 1.f;
+    v.material = 1;
+    object.geometry.vertices = {v, v, v};
+    object.geometry.indices = {0, 1, 2};
+    SkateCollision c{};
+    c.points = {{{1.f, 0.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 0.f, 1.f}}};
+    c.material = 1;
+    object.geometry.collision = {c};
+    SkateRail rail;
+    rail.name = "r";
+    rail.native.assign(28 + 120, 0);
+    const auto put = [&](std::size_t word, std::array<float, 3> value) { std::memcpy(rail.native.data() + 28 + word * 4, value.data(), 12); };
+    put(0, {1.f, 0.f, 0.f});      // A (direction)
+    put(12, {1.f, 2.f, 3.f});     // D (point)
+    put(20, {-1.f, -0.5f, -2.f}); // bounds min
+    put(24, {1.f, 0.5f, 2.f});    // bounds max
+    object.rails = {rail};
+
+    const float yaw = 0.7f, cy = std::cos(yaw), sy = std::sin(yaw);
+    SkateMap by_yaw, by_rows;
+    const auto wy = merge_skate_object(by_yaw, object, {10.f, 20.f, 30.f}, yaw, "a");
+    const auto wr = merge_skate_object(by_rows, object, {10.f, 20.f, 30.f}, {{{cy, 0.f, -sy}, {0.f, 1.f, 0.f}, {sy, 0.f, cy}}}, "a");
+    require(wy.size() == 1 && wr.size() == 1 && wy[0].points == wr[0].points, "Merge: yaw and rows overloads place collision alike");
+    require(std::memcmp(by_yaw.geometry.vertices.data(), by_rows.geometry.vertices.data(), 3 * sizeof(SkateVertex)) == 0, "Merge: vertices alike");
+    require(by_yaw.rails.size() == 1 && by_yaw.rails[0].native == by_rows.rails[0].native, "Merge: rails alike");
+    float lo_y = 0.f, hi_y = 0.f;
+    std::memcpy(&lo_y, by_yaw.rails[0].native.data() + 28 + 21 * 4, 4);
+    std::memcpy(&hi_y, by_yaw.rails[0].native.data() + 28 + 25 * 4, 4);
+    require(lo_y == 19.5f && hi_y == 20.5f, "Merge: yaw keeps the rail's y bounds, moved by position y");
+
+    const auto rows = park_piece_rotation({0.5f, 0.5f, 0.5f, 0.5f});
+    require(rows[0] == std::array<float, 3>{0.f, 1.f, 0.f} && rows[1] == std::array<float, 3>{0.f, 0.f, 1.f} &&
+            rows[2] == std::array<float, 3>{1.f, 0.f, 0.f}, "Park quaternion rows (TU3 sub_82868318)");
+    const auto pure = park_piece_rotation({0.f, std::sin(yaw / 2.f), 0.f, std::cos(yaw / 2.f)});
+    require(std::fabs(pure[0][0] - cy) < 1e-6f && std::fabs(pure[0][2] + sy) < 1e-6f && std::fabs(pure[2][0] - sy) < 1e-6f,
+            "Park quaternion about +Y is the yaw merge_skate_object applies");
+    SkateMap rolled;
+    merge_skate_object(rolled, object, {0.f, 0.f, 0.f}, rows, "b");
+    const auto& p = rolled.geometry.vertices[0].position;
+    require(p[0] == 3.f && p[1] == 1.f && p[2] == 2.f, "Rolled vertex: x row0 + y row1 + z row2");
+    require(rolled.geometry.vertices[0].normal[1] == 1.f, "Rolled normal");
+    float lo[3], hi[3];
+    std::memcpy(lo, rolled.rails[0].native.data() + 28 + 20 * 4, 12);
+    std::memcpy(hi, rolled.rails[0].native.data() + 28 + 24 * 4, 12);
+    require(lo[0] == -2.f && hi[0] == 2.f && lo[1] == -1.f && hi[1] == 1.f && lo[2] == -0.5f && hi[2] == 0.5f, "Rolled rail bounds");
+
+    // Zero-area stand-in collision (a repeated point; collinear points an exact 90-degree roll keeps collinear) is left out.
+    SkateMap flat = object;
+    SkateCollision repeated = c, collinear = c;
+    repeated.points[2] = repeated.points[0];
+    collinear.points = {{{0.f, 0.f, 0.f}, {1.f, 0.f, 0.f}, {2.f, 0.f, 0.f}}};
+    flat.geometry.collision = {repeated, c, collinear};
+    SkateMap kept;
+    const auto placed = merge_skate_object(kept, flat, {5.f, 0.f, 0.f}, rows, "c");
+    require(placed.size() == 1 && kept.geometry.collision.size() == 1 && kept.geometry.vertices.size() == 3, "Zero-area collision dropped, drawing kept");
+
+    // The paint tint goes onto this instance's material copies only (i_tint_colour per placed piece); no tint leaves none.
+    SkateMap tinted;
+    merge_skate_object(tinted, object, {0.f, 0.f, 0.f}, rows, "t0", std::array<float, 3>{0.215686202f, 0.247058794f, 0.145098001f});
+    merge_skate_object(tinted, object, {0.f, 0.f, 0.f}, 0.f, "t1", std::array<float, 3>{1.f, 0.945098042f, 0.647058845f});
+    merge_skate_object(tinted, object, {0.f, 0.f, 0.f}, 0.f, "t2");
+    require(tinted.materials.size() == 3 && tinted.materials[0].park_tint == std::array<float, 3>{0.215686202f, 0.247058794f, 0.145098001f} &&
+            tinted.materials[1].park_tint == std::array<float, 3>{1.f, 0.945098042f, 0.647058845f} && !tinted.materials[2].park_tint,
+            "Merge: per-instance paint tint");
+    require(tinted.geometry.vertices[3].material == 2 && tinted.geometry.vertices[6].material == 3, "Merge: each instance draws its own material copy");
+    require(!rolled.materials[0].park_tint, "Merge: no tint by default");
+}
+
 void university() {
     const std::filesystem::path path = SKATE3_PRIVATE_UNIVERSITY_SKATE;
     if (!std::filesystem::exists(path)) {
@@ -174,6 +250,7 @@ void university() {
 
 unsigned run_skate_map_tests() {
     synthetic();
+    merge_objects();
     university();
     return checks;
 }

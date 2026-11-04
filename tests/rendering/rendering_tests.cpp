@@ -930,6 +930,55 @@ void test_hair_pass_routing() {
     require(prepared.materials[3].alpha_mode==2&&(prepared.materials[3].flags&visual_material_flags::hair_passes),"Native hair output keeps continuous alpha rather than fixed cutoff");
     require(prepared.hair_indices[0]-prepared.model_vertex_first==3,"Dynamic actor hair rebases into the shared model stream");
 }
+void test_tu3_cull_state() {
+    // research/CULLING.md: TU3 culls back faces per effect; foliage / traffic lights / park alpha test stay two-sided.
+    require(retail_material_culls_back("environment.default") && retail_material_culls_back("environmentsimple.alphatest") &&
+            retail_material_culls_back("environment.transparent") && retail_material_culls_back("sky.default"),
+            "Environment, alpha-tested environment, glass and sky effects cull back faces");
+    require(!retail_material_culls_back("tree.default") && !retail_material_culls_back("animated.tree") &&
+            !retail_material_culls_back("trafficlight.one") && !retail_material_culls_back("environmentpark.alphatest") &&
+            !retail_material_culls_back("model_default") && !retail_material_culls_back(""),
+            "Two-sided effects and unresolved materials stay unculled");
+    assets::SkateMap map;
+    map.materials.resize(3);
+    map.materials[0].retail.emplace().shader = "environment.default";
+    map.materials[1].retail.emplace().shader = "tree.default";
+    map.materials[2].retail.emplace().shader = "environment.decal";
+    for (std::uint32_t m : {1u, 1u, 2u, 3u, 1u})
+        for (unsigned v = 0; v < 3; ++v) {
+            assets::SkateVertex vertex{};
+            vertex.material = m;
+            map.geometry.indices.push_back(static_cast<std::uint32_t>(map.geometry.vertices.size()));
+            map.geometry.vertices.push_back(vertex);
+        }
+    assets::SkaterModel model;
+    model.materials.push_back({"Retail_OuterTorso", 0, 0, .5f});
+    model.materials.push_back({"Retail_Hair", 0, 1, .5f});
+    model.materials.push_back({"Rostral:pedestrian_high_stamp", 0, 0, .5f});
+    model.materials.push_back({"Retail_SkateBoard", 0, 0, .5f});
+    model.vertices.resize(12);
+    model.indices = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
+    for (unsigned i = 0; i < 12; ++i) model.vertices[i].material = i / 3 + 1;
+    const auto data = build_visual_map(map, &model);
+    const auto culls = [&](std::size_t m) { return (data.materials[m].flags & visual_material_flags::culls_back) != 0; };
+    require(culls(1) && !culls(2) && culls(3), "Map materials take TU3's cull state");
+    require(culls(4) && !culls(5) && !culls(6) && culls(7), "CAS and board materials cull; hair and living-world bundles do not");
+    require(std::vector<std::uint32_t>(data.opaque_indices.begin(), data.opaque_indices.begin() + data.map_opaque_count) ==
+                std::vector<std::uint32_t>{0, 1, 2, 3, 4, 5, 9, 10, 11, 12, 13, 14, 6, 7, 8},
+            "Map opaque triangles: culled first, then two-sided, each in source order");
+    const auto runs = cull_runs(data, 0, data.map_opaque_count);
+    require(runs.size() == 2 && runs[0].first == 0 && runs[0].count == 12 && runs[0].cull_back && runs[1].first == 12 &&
+            runs[1].count == 3 && !runs[1].cull_back, "The map's opaque range is two cull runs");
+    std::vector<std::uint32_t> mixed{data.opaque_indices.begin() + data.actor_opaque_first,
+                                     data.opaque_indices.begin() + data.actor_opaque_first + data.actor_opaque_count};
+    require(mixed.size() == 9, "Actor range holds the torso, hair and pedestrian triangles in source order");
+    const auto actor = cull_runs(data, data.actor_opaque_first, data.actor_opaque_count);
+    require(actor.size() == 2 && actor[0].first == data.actor_opaque_first && actor[0].cull_back && !actor[1].cull_back,
+            "Actor runs start at the actor range");
+    bool threw = false;
+    try { cull_runs(data, 0, static_cast<std::uint32_t>(data.opaque_indices.size()) + 3); } catch (const std::invalid_argument&) { threw = true; }
+    require(threw, "Cull runs reject a range outside the opaque indices");
+}
 void test_board_pad_input() {
     using namespace skate3::viewer::host;
     constexpr std::int16_t dz=7849; // XInput SDK left-stick deadzone fixture
@@ -1053,6 +1102,7 @@ int main() {
         test_merged_freeplay_board_formats();
         test_authored_board_frame();
         test_hair_pass_routing();
+        test_tu3_cull_state();
         test_board_pad_input();
         test_cascade_shadows();
         std::cout << "PASS " << checks << " rendering checks";

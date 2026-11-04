@@ -67,6 +67,9 @@ struct SkateMaterial {
     std::vector<std::uint8_t> retail_definition; // raw v12+ retail block, empty if absent
     std::optional<RetailMaterial> retail;        // decoded form of retail_definition
     std::uint32_t native_world_params{}; // HOST bank attachment; not a wire field
+    // HOST (skate.Park piece instance, merge_skate_object): the piece's stored paint tint (park block A r, g, b), TU3's
+    // i_tint_colour of the environmentpark programs. Not a wire field; nullopt for everything else.
+    std::optional<std::array<float, 3>> park_tint;
 };
 
 struct SkateTexture {
@@ -150,6 +153,9 @@ struct SkateMap {
     std::vector<SkateLight> lights;
     std::vector<SkateRoute> routes;
     std::vector<SkateExtension> extensions;
+    // HOST (not a wire field): the map's own vertex and index counts before the first merge_skate_object appended an object
+    // after them. Sidecars made for the original district (the .s3frames fingerprint) cover only that leading part.
+    std::optional<std::array<std::size_t, 2>> unmerged_geometry;
 };
 
 struct SkateLoadOptions {
@@ -167,8 +173,19 @@ SkateMap load_skate_map(const std::filesystem::path&, const SkateLoadOptions& = 
 // HOST (skate.Park editor): appends a render-only object map (tools/park/convert_park_objects.py) to `map`, rotated by `yaw`
 // radians about +Y and moved to `position`: its textures, materials, vertices, indices and collision triangles, with the
 // one-based texture / material ids shifted, and its native grind rails (renamed "object:<instance>/<name>"). Returns the object's
-// collision triangles in world space.
+// collision triangles in world space. `tint` (a park template piece's stored r, g, b) is set as park_tint on this instance's copies
+// of the object's materials (each instance has its own), for the park programs' i_tint_colour (viewer/src/retail_world.cpp).
 std::vector<SkateCollision> merge_skate_object(SkateMap& map, const SkateMap& object, std::array<float, 3> position, float yaw,
-                                               std::string_view instance = {});
+                                               std::string_view instance = {}, std::optional<std::array<float, 3>> tint = std::nullopt);
+// The same with a full rotation (skate.Park templates tilt and roll pieces): `rotation` holds three rows, the object's local
+// +X, +Y and +Z axes in world space (RenderWare Matrix44Affine order), so a local point v goes to v.x row0 + v.y row1 + v.z row2
+// + position. The yaw overload is this one with rows (cos, 0, -sin), (0, 1, 0), (sin, 0, cos).
+std::vector<SkateCollision> merge_skate_object(SkateMap& map, const SkateMap& object, std::array<float, 3> position,
+                                               const std::array<std::array<float, 3>, 3>& rotation, std::string_view instance = {},
+                                               std::optional<std::array<float, 3>> tint = std::nullopt);
+// The rows TU3 builds from a park piece's stored unit quaternion (x, y, z, w) (terrain reader sub_82868318, RECOVERED from its
+// VMX128 code; research/PARK_TEMPLATES.md): row0 = (1-2(y2+z2), 2(xy+wz), 2(xz-wy)), row1 = (2(xy-wz), 1-2(x2+z2), 2(yz+wx)),
+// row2 = (2(xz+wy), 2(yz-wx), 1-2(x2+y2)).
+std::array<std::array<float, 3>, 3> park_piece_rotation(std::array<float, 4> quaternion);
 
 } // namespace skate3::assets

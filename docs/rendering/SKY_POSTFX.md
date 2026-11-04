@@ -73,10 +73,14 @@ substituted for the missing legacy filename. Do not call saturation matched.
 ## Foliage inputs
 
 Original tree_defaultPS and treeanimate_defaultPS now execute. Authored
-rendering/default direction(0.5,0,-.879,0), response(.5,.2,0,0), minimum.4 and
-backlit.02 come from D900AEF7EA4D75A2,222CBA2D46EA6839,0279CCE002B46BC4,
-9CDB53D164E5DA30. g_ViewDotLight producer follows the existing Skate2 formula
-with those actual S3 values (upload mapping/camera-axis convention INFERRED).
+rendering/default direction(0.5,0,-.879,0), response(.5,.2,0,0) and the two
+scalars 0.02 / 0.4 come from D900AEF7EA4D75A2,222CBA2D46EA6839,9CDB53D164E5DA30,
+0279CCE002B46BC4. g_ViewDotLight = (response.x + response.y * dot(camera axis,
+direction), field 9CDB (0.02), field 0279 (0.4), 0): RECOVERED from the TU3
+writer 828012D0 (828018B8..C8, stored at +0xF0; w is v126 = 0 from 8280150C).
+Until 2026-11-04 the port sent y / z swapped (the Skate2 order), so the tree PS's
+max(lightmap^2, c0.y) floor was 0.4 instead of 0.02: trees in baked shade came
+out flat (After Dark's whole canopy). Camera-axis sign INFERRED.
 This replaces the generic foliage lighting that washed out at higher exposure.
 Animated noise is sampled at base UV, the original o2 at explicit frozen time0;
 wind/vertex displacement remains unimplemented. Raster cutoff30/255 remains

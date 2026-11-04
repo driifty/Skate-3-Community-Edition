@@ -34,3 +34,21 @@ and a private TSV output path; link it with the existing `skate3_assets`
 Release library. The 2026-10-27 audit build and results are under
 `private/mission-data/audit-project`, `audit-build`, and
 `native-reader-validation.json`. See research/MISSIONS.md for coverage.
+
+## Every world and the DLC packs (2026-11-03)
+
+The deck viewer's mission bundle covers every world (research/WORLDS.md). After the base export above:
+
+```powershell
+# each DLC pack's own databases, English strings and locators -> private/mission-data/dlc/<package>/
+python -B tools/mission_data/export_dlc.py --data "OWNED/game/data" --dlc "XENIA/content/0000000000000000/454108E6/00000002" --reference-root "RUST_REFERENCE" --out private/mission-data/dlc
+# the DLC challenges in the base export's format (missions.json, details, logic, triggers) into the same folders
+python -B tools/dlc/export_dlc_missions.py
+# every world's challenges, the 11 Locations groups, the teleport exits and private/missions/worlds.tsv
+python -B tools/mission_data/prepare_district.py --all-worlds
+```
+
+Run the first two with the package-venv python. `--all-worlds` packs S3MIS009: the challenges of every world stream (base
+and DLC, minus the 22 Danny Way's Greatest Hits rows whose world ships in no archive), the Locations groups in retail order with the
+DLC listings, the skate.Park group by the retail filter (IsSkatePark && AllowInSkateParksTab) at each park's start locator, and each
+`teleports` challenge's exit (TeleportExitLocation). Without it the old single-district selection is kept.
