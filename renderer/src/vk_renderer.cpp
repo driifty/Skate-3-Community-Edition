@@ -194,6 +194,8 @@ struct VulkanRenderer::Impl {
     // image through blur_set_layout / blur_layout. The pipeline follows the swapchain format.
     std::vector<VkImageView> image_views; // swapchain colour-attachment views, when supported
     bool swapchain_readable = false;      // transfer-source swapchain: Capture::window
+    bool surface_capabilities2 = false;   // VK_KHR_get_surface_capabilities2 enabled (instance)
+    bool full_screen_exclusive = false;   // VK_EXT_full_screen_exclusive enabled: swapchains say DISALLOWED
     VkDescriptorSet present_set = VK_NULL_HANDLE; // from blur_pool
     VkPipeline present_pipeline = VK_NULL_HANDLE;
     VkFormat present_format = VK_FORMAT_UNDEFINED;
@@ -320,6 +322,16 @@ struct VulkanRenderer::Impl {
 
     void create_instance() {
         std::vector<const char*> extensions{VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME};
+        { // VK_EXT_full_screen_exclusive (device) needs it: the borderless window must not be promoted to exclusive fullscreen
+            std::uint32_t n = 0;
+            vkEnumerateInstanceExtensionProperties(nullptr, &n, nullptr);
+            std::vector<VkExtensionProperties> available(n);
+            vkEnumerateInstanceExtensionProperties(nullptr, &n, available.data());
+            surface_capabilities2 = std::any_of(available.begin(), available.end(), [](const VkExtensionProperties& e) {
+                return std::strcmp(e.extensionName, VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME) == 0;
+            });
+            if (surface_capabilities2) extensions.push_back(VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME);
+        }
         std::vector<const char*> layers;
         if (options.validation) {
             std::uint32_t n = 0;
@@ -433,15 +445,26 @@ struct VulkanRenderer::Impl {
         const VkSampleCountFlags supported_samples = limits.framebufferColorSampleCounts & limits.framebufferDepthSampleCounts;
         for (std::uint32_t c = std::bit_floor(std::clamp(options.msaa_samples, 1u, 64u)); c > 1; c >>= 1)
             if (supported_samples & c) { samples = static_cast<VkSampleCountFlagBits>(c); break; }
-        const char* device_extensions[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+        std::vector<const char*> device_extensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+        if (surface_capabilities2) {
+            std::uint32_t n = 0;
+            vkEnumerateDeviceExtensionProperties(physical, nullptr, &n, nullptr);
+            std::vector<VkExtensionProperties> available(n);
+            vkEnumerateDeviceExtensionProperties(physical, nullptr, &n, available.data());
+            full_screen_exclusive = std::any_of(available.begin(), available.end(), [](const VkExtensionProperties& e) {
+                return std::strcmp(e.extensionName, VK_EXT_FULL_SCREEN_EXCLUSIVE_EXTENSION_NAME) == 0;
+            });
+            if (full_screen_exclusive) device_extensions.push_back(VK_EXT_FULL_SCREEN_EXCLUSIVE_EXTENSION_NAME);
+        }
         VkDeviceCreateInfo info{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
         info.pNext = &enabled;
         info.queueCreateInfoCount = 1;
         info.pQueueCreateInfos = &q;
-        info.enabledExtensionCount = 1;
-        info.ppEnabledExtensionNames = device_extensions;
+        info.enabledExtensionCount = static_cast<std::uint32_t>(device_extensions.size());
+        info.ppEnabledExtensionNames = device_extensions.data();
         check(vkCreateDevice(physical, &info, nullptr, &device), "vkCreateDevice");
         vkGetDeviceQueue(device, queue_family, 0, &queue);
+        std::cout << "FULLSCREEN_EXCLUSIVE " << (full_screen_exclusive ? "disallowed" : "not controllable (no VK_EXT_full_screen_exclusive)") << '\n';
     }
 
     std::uint32_t memory_type(std::uint32_t bits, VkMemoryPropertyFlags wanted) const {
@@ -683,6 +706,10 @@ struct VulkanRenderer::Impl {
         // The swapchain is presentation only: nothing renders into it directly.
         VkSwapchainCreateInfoKHR info{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
         info.surface = surface;
+        // A borderless window covering its monitor (Alt+Enter) stays a window: the driver may not switch to exclusive fullscreen.
+        VkSurfaceFullScreenExclusiveInfoEXT no_exclusive{VK_STRUCTURE_TYPE_SURFACE_FULL_SCREEN_EXCLUSIVE_INFO_EXT};
+        no_exclusive.fullScreenExclusive = VK_FULL_SCREEN_EXCLUSIVE_DISALLOWED_EXT;
+        if (full_screen_exclusive) info.pNext = &no_exclusive;
         // Uncapped modes get one more image: the compositor holds the shown (and the queued) image, and every frame's GPU work
         // waits for a free one (image_available gates the whole command buffer), so with minImageCount + 1 the GPU stalled.
         // SKATE3_SWAPCHAIN_IMAGES=N overrides the request (diagnostic).
