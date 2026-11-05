@@ -19,8 +19,8 @@ int main(int argc, char** argv) {
         frame.soft_wheels = true;
         skate3::viewer::audio::SkidMixUpdate mix;
         mix.level4 = 24576;
-        mix.level11 = 25000;
-        mix.level12 = 0;
+        mix.filter11 = 25000;
+        mix.filter12 = 0;
         mix.level13 = mix.level20 = 22000;
         mix.raw = 32767;
         mix.pitch = 4096;

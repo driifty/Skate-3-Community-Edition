@@ -412,13 +412,13 @@ public:
     // Natives answered from the scoring telemetry (names and semantics: S2 objective_natives.rs; INFERRED for Skate 3).
     void fill_natives(const GameplayTelemetry& t,missions::Frame& frame){
         for(const auto& name:t.completed_tricks){if(completed_names_.size()==32)completed_names_.pop_front();completed_names_.push_back(name);}
-        if(t.grind_finished_length){acc_.last_grind=*t.grind_finished_length;acc_.max_grind_seq=std::max(acc_.max_grind_seq,acc_.last_grind);acc_.total_grind_seq+=acc_.last_grind;acc_.total_grind+=acc_.last_grind;}
+        if(t.grind_finished_length){acc_.last_grind=*t.grind_finished_length;acc_.max_grind_seq=(std::max)(acc_.max_grind_seq,acc_.last_grind);acc_.total_grind_seq+=acc_.last_grind;acc_.total_grind+=acc_.last_grind;}
         if(t.sequence_points){acc_.last_sequence_points=*t.sequence_points;acc_.accumulated_points+=*t.sequence_points;}
         if(t.air_finished){acc_.air_spin=t.air_spin_degrees;acc_.air_height=t.air_height;acc_.air_flips=t.air_body_flips;}
         const auto value=[&](const char* key,double v){frame.values[key]=v;};
         const auto flag=[&](const char* key,bool v){frame.values[key]=v?1.0:0.0;frame.booleans.insert(key);};
         flag("Grind.IsGrinding",t.grinding);
-        value("Grind.GetLastGrindLength",acc_.last_grind);value("Grind.GetMaxGrindLengthInSequence",std::max(acc_.max_grind_seq,t.grind_length));
+        value("Grind.GetLastGrindLength",acc_.last_grind);value("Grind.GetMaxGrindLengthInSequence",(std::max)(acc_.max_grind_seq,t.grind_length));
         value("Grind.GetTotalGrindLengthInSequence",acc_.total_grind_seq+t.grind_length);value("Grind.GetTotalGrindLength",acc_.total_grind+t.grind_length);
         flag("ObjectiveAir.AirCompleted",t.air_finished);value("ObjectiveAir.GetDegreesOfSpin",acc_.air_spin);
         value("ObjectiveAir.GetCurrentDegreesOfSpin",t.current_spin_degrees);value("ObjectiveAir.GetNumBodyFlips",acc_.air_flips);value("ObjectiveAir.GetAirHeight",acc_.air_height);
