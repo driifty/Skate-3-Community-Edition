@@ -206,6 +206,21 @@ P4 trajectory latency "big air at speed gave a small jump"). Comparisons: `resea
 | G5 | 701 anti-flip torque (82C075B8) and steering | G_grinds.md | open (the kernel exists; needs the angular displacement path on the grind board) |
 | K5' | per-part world culling is TU3 (docs: assembly then part culling 8277AF90 / 8277A6C0, GroundPipeline 8277BC58 excludes groups 7 and 16), so our run-mount bail with it means our skater keeps the biped part groups (legs 17 / torso 18) into the post-mount KnownAir longer than TU3; the fix is the skeleton collision request switching at the mount (82D911A8), then per-part culling back | 03-states-and-subsystems.md | open |
 
+Grind round 2 (user video 2026-11-05 17-56-49: ollies onto the University stair handrail, BS Overcrook / BS Lip end in bails):
+- G3 / G5 ported: the 82D944E8 collision response now runs first in the grind substate chain (an applied response queues force
+  15, becomes the prediction velocity and pre-empts the pop / contact chain) and in 701 after the -40 up force; 701 now applies the
+  riding anti-flip (82D94190 through 82C075B8) before it (the Skate 2 port's substate.rs collision_force / nonspecific.rs).
+- Reproduction: `research/skate3_phys/rail_stairs_ollie180.txt` with `--spawn 301.5,73.1,-428.1 --spawn-yaw -65` (the stair
+  handrail, owner 1594, 270.29,73.09,-413.52 -> 281.48,75.15,-418.74 plus three tiny top segments) lands a FiveO on the rail's top
+  end and loses it after 3 ticks (403 -> 701 -> 403 -> 701 -> 200). `--grind-manager-trace` (new diagnostic) shows the cause: the
+  entry (Processed1516 bit 30) sets the board velocity along the tiny top segment, which rises 4.5 cm toward the travel direction
+  (vy +0.65), the contact hands over correctly (281.575->281.662, then 281.482->281.575, then the long rail), but the board keeps
+  rising (+0.25) while the rail falls ~1.3 m/s along the travel, so on the third tick the deck is 4 cm above the rail and the
+  investigation drops it (valid 0). Open: what keeps the board on a descending rail in TU3 (entry velocity from the first
+  segment vs the contact forces Update_Contact 0x82D41D70 / ReorientSkateboard 0x82D40890, G6's tick-late reckoning).
+- Other ollie timings into the same rail hit the rail end with the body (request 0, regions force 5-6.6: a genuine crash, the
+  deck comes up from below the rail top).
+
 Manuals (M_manuals.md): the manual kernel and its inputs equal the Skate 2 port line for line; no defect found that explains
 "forward manuals broken" other than P9 (no posture). Untested paths: a full-pull ManualBrake manual and a board-flipped manual
 (no script does either; `research/skate3_phys/manual_*.txt` add tail / nose at 60 % and full pull).

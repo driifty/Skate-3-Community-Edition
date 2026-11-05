@@ -419,6 +419,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // BoardGround 82C07D20 (the reference's routing; TU3 skips them at 82C07F38..7F4C, Body+32 = the same entity).
         bool host_board_own_contacts=false;
         float grind_edges_radius=0.f; // --grind-edges R: list the grind primitives within R m (xz) of the spawn at startup
+        bool grind_manager_trace=false; // ==== skate3-phys ==== --grind-manager-trace: the manager's per-tick investigation fields
         bool hippy_trace=false; // ==== hippy ==== --hippy-trace: per-tick deck / root / COM / hips / feet heights (world and deck-local)
         bool host_feet_deck=false; // ==== hippy ==== --host-feet-deck: Processed2480 bits 10 / 9 (feet in the deck box, 82BF22A0) stay 0
         bool host_surfaces=false,surfaces_trace=false; // ==== surfaces ==== --host-surfaces: physics_surfaces smooth, no surface vote / special-surface publication
@@ -528,6 +529,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--host-air-collision-request"){host_air_collision_request=true;continue;} // ==== offboard ==== diagnostic: no PhysicsAir / KnownAir Enter skeleton request
             if(arg=="--host-board-own-contacts"){host_board_own_contacts=true;continue;} // diagnostic: rider contacts count as board ground contacts
             if(arg=="--grind-edges"&&i+1<argc){grind_edges_radius=std::stof(argv[++i]);continue;} // diagnostic: grind primitives near the spawn
+            if(arg=="--grind-manager-trace"){grind_manager_trace=true;continue;} // diagnostic: GRIND_MANAGER lines
             if(arg=="--hippy-trace"){hippy_trace=true;continue;} // ==== hippy ==== per-tick deck / root / COM / feet heights
             if(arg=="--host-feet-deck"){host_feet_deck=true;continue;} // ==== hippy ==== diagnostic: no feet-in-deck-box publication
             if(arg=="--host-surfaces"){host_surfaces=true;continue;} // ==== surfaces ==== diagnostic: the old HOST smooth surface
@@ -3419,6 +3421,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     std::cout<<"GRIND tick "<<lab.ticks()<<": engagement wipeout request "<<reason<<" (HOST: no wipeout owner)\n";
                 }
                 flags_2476=gp.flags_2476;
+                if(grind_manager_trace&&(gp.grind.family_1248!=0u||gp.grind.flags_1516!=0u||rf::state_category(state)==400u||state==PS::Nonspecific)){const auto& g=gp.grind; // ==== skate3-phys ====
+                    std::cout<<"GRIND_MANAGER tick "<<lab.ticks()<<" state "<<rf::state_value(state)<<" family "<<g.family_1248<<" entry "<<g.entry_kind_1252<<" valid "<<g.valid_1488
+                             <<" flags1516 "<<std::hex<<g.flags_1516<<std::dec<<" kind "<<g.geometry_kind_1464<<" owner "<<(g.owner_1296?static_cast<long long>(*g.owner_1296):-1LL)
+                             <<" point "<<g.point_1120[0]<<','<<g.point_1120[1]<<','<<g.point_1120[2]<<" prim "<<g.primitive_start_1264[0]<<','<<g.primitive_start_1264[1]<<','<<g.primitive_start_1264[2]
+                             <<" -> "<<g.primitive_end_1280[0]<<','<<g.primitive_end_1280[1]<<','<<g.primitive_end_1280[2]<<" deck "<<gc.board[3][0]<<','<<gc.board[3][1]<<','<<gc.board[3][2]
+                             <<" v "<<gp.velocity_400[0]<<','<<gp.velocity_400[1]<<','<<gp.velocity_400[2]<<" wheels "<<wheel_count<<'\n';}
                 // Selector GrindContext (board position, Processed592) for this tick's updates.
                 grind->update_context(gc.board[3],skater_com(out)[0],grind_lock_distance);
             }
@@ -3778,7 +3786,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 gi.stability_nudge_2800=out.grind_stability_nudge_2800;
                 if(const auto parts=board_part_contacts())for(unsigned i=0;i<4;++i)gi.wheel_contacts[i]=(*parts)[i]; // Collision 3296..3299
                 else for(const auto& c:lab.last_contacts())if(c.body_a<4)gi.wheel_contacts[c.body_a]=true;
+                // ==== skate3-phys ==== the grind states' collision response and 701 anti-flip on this tick's values
+                grind_board.collision_response=[&]()->std::optional<rf::V4>{
+                    const auto r=skater_collision_response(out,"Grind");if(!(r&&r->applied))return std::nullopt;
+                    lab.queue_force({15u,{r->force[0],r->force[1],r->force[2]},{r->point[0],r->point[1],r->point[2]}});return r->target_velocity;};
+                grind_board.apply_anti_flip=[&]{if(!ground_settings)return;const auto t=ground_toolkit((flags_2468&0x0010'0000u)!=0u);
+                    const rf::V4 up{out.reckoning_up[0],out.reckoning_up[1],out.reckoning_up[2],0.f};
+                    const auto flip=gr::anti_flip(ground_settings->anti_flip_,{flags_2468,out.ground.balance_2720,t.deck_z,t.deck_x,up});
+                    lab.apply_angular_displacement({flip[0],flip[1],flip[2]});};
                 const auto result=grind->update(gi,flags_2476,grind_board);
+                grind_board.collision_response=nullptr;grind_board.apply_anti_flip=nullptr;
                 if(result.prediction_velocity){ // 82D40CFC / 82D40D0C: predicted board position = position + v dt
                     const auto& v=*result.prediction_velocity;
                     roots.supplied_prediction=std::array<float,4>{std::fma(v[0],dt,f(d[4])),std::fma(v[1],dt,f(d[5])),std::fma(v[2],dt,f(d[6])),0.f};

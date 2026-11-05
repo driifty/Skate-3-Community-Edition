@@ -443,9 +443,11 @@ GrindTickResult GrindRuntime::advance(const GrindTickInput& in, const ManagerObs
         } else {
             result.animated_skeleton_target = (p.flags_2472 & 0x00400000u) != 0; // && is_skateboard_animated (caller)
             result.ground_skeleton = true;                                        // target, steering 0, 82C04368
-            // HOST: anti_flip (82C075B8 angular displacement) is not ported.
+            // ==== skate3-phys ==== 82D42F50 order (the Skate 2 port's Skate 3 nonspecific.rs): anti-flip torque
+            // (82C075B8), the -40 up force, then the 82D944E8 collision response with its outputs discarded.
+            if (board.apply_anti_flip) board.apply_anti_flip();
             board.apply_world_force(scale(p.up_544, -40.f), frame[3]);
-            // HOST: the 82D944E8 collision response is not run (no collision displacement owner).
+            if (board.collision_response) (void)board.collision_response();
         }
         // 82F825D0/F0: sign from Processed2484 bit 21.
         const float sign = (p.flags_2484 & 0x00200000u) ? -1.f : 1.f;
@@ -491,8 +493,11 @@ void GrindRuntime::substate_execute(const GrindTickInput& in, const ManagerObser
     const PhysicalState state = states_[index];
     bool jumped_now = false;
     std::optional<V> prediction_velocity;
-    // HOST: collision_force (82D944E8 force 15) is not run: no collision displacement (Processed736) owner.
-    if (p.flags_2468 & 0x00400000u) {
+    // ==== skate3-phys ==== 82D40BC8: collision_force first (force 15 queued by the caller); when it applies, its
+    // target velocity is the prediction and the pop / entry velocity / contact chain does not run this tick.
+    if (const auto collision = board.collision_response ? board.collision_response() : std::optional<V>{}) {
+        prediction_velocity = *collision;
+    } else if (p.flags_2468 & 0x00400000u) {
         const float vertical = settings_.vertical_jump(family, in.state_variant_2528, in.jump_strength);
         const float side = side_jump(family, p.grind.geometry_kind_1464);
         const forces::LaunchInput li{p.velocity_400, in.deck[3], p.grind.point_1120, in.stability_nudge_2800, side, vertical};

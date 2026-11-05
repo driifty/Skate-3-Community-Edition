@@ -1,0 +1,5 @@
+# rail approach, long push, ollie at 180
+0 hold A 180
+155 right 0 -1 25
+180 flick Ollie
+440 end
