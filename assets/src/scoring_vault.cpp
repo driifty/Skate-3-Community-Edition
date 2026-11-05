@@ -2,6 +2,7 @@
 
 #include "skate3/assets/game_data.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <stdexcept>
@@ -42,11 +43,27 @@ std::string field_name(const AttribDatabase& db, std::uint64_t key) {
     return t;
 }
 
+// The class's in-layout fields at their layout offsets (inheritance resolved), as the game's layout pointer sees them.
+std::vector<std::uint8_t> layout_image(const AttribDatabase& db, const AttribClass& c, const AttribCollection& col) {
+    std::vector<std::uint8_t> image(c.layout, 0);
+    for (const auto& f : c.fields) {
+        if (!f.in_layout() || f.is_array()) continue;
+        const auto r = db.resolve_field(col, f.key);
+        if (!r || !r->value || r->value->array) continue;
+        const auto& raw = r->value->raw;
+        const std::size_t n = std::min<std::size_t>(raw.size(), f.size);
+        if (static_cast<std::size_t>(f.offset) + n > image.size()) continue;
+        std::memcpy(image.data() + f.offset, raw.data(), n);
+    }
+    return image;
+}
+
 ScoringVaultClass read_class(const AttribDatabase& db, std::string_view cls) {
     ScoringVaultClass out;
     const auto* c = db.find_class(attrib_hash64(cls));
     const auto* col = db.find_collection(cls, "default");
     if (!c || !col) throw std::runtime_error("scoring vault: missing " + std::string(cls) + ".default");
+    out.layout = layout_image(db, *c, *col);
     for (const auto& f : c->fields) {
         const auto r = db.resolve_field(*col, f.key);
         if (!r || !r->value || r->value->array) continue;
@@ -74,6 +91,7 @@ ScoringVault read_scoring_vault(const AttribDatabase& db) {
     v.general = read_class(db, "scoring2_general");
     v.states = read_class(db, "scoring2_states");
     const auto trick_class = attrib_hash64("scoring_trick");
+    const auto* trick_cls = db.find_class(trick_class);
     auto i32 = [&](const AttribCollection& col, const char* f, int def) {
         const auto r = db.resolve_field(col, attrib_hash64(f));
         return r && r->value ? r->value->as_int32() : def;
@@ -91,6 +109,7 @@ ScoringVault read_scoring_vault(const AttribDatabase& db) {
         t.difficulty = i32(col, "TrickDifficulty", 0);
         if (const auto r = db.resolve_field(col, attrib_hash64("MinTrickTime")); r && r->value) t.min_trick_time = r->value->as_float();
         if (const auto r = db.resolve_field(col, attrib_hash64("TrickName_HAL")); r && r->value && r->value->is_text()) t.name_key = r->value->text();
+        if (trick_cls) t.layout = layout_image(db, *trick_cls, col);
         v.tricks.push_back(std::move(t));
     }
     const auto group_class = attrib_hash64("challenge_trick_group");

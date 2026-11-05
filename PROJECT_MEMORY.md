@@ -276,4 +276,9 @@ ignored and local; no commits/uploads without explicit instruction.
 - Promo-code CAS items are always unlocked as a PORT POLICY (assets/include/skate3/assets/cas_unlock_policy.hpp), at the user's request
   (the codes are no longer sold). Not retail behaviour.
 
+- 2026-11-05 (branch `skate3-scoring`): trick scoring must match TU3 1:1 (competition use). The engine is a port of TU3's
+  ScoreModule (0x82DA14A0..0x82DB0E00); tunables are read from the vault layout images at TU3's own offsets, base scores
+  per lower-cased scoring_trick collection name, and the scorable table (0x820862A8) from the user's TU3 image
+  (`private/menu/tu3-mapped.bin`). Keep TU3's float order (fused ops, fsel, truncation). Rules, evidence and open
+  inputs: `research/SCORING_1TO1.md`.
 - 2026-11-02: user said the Rust skate-audio build is "way off" and must not be used as an audio reference. Use the retail binary (IDA on a scratch copy of the TU3 i64), retail data files and retail captures instead.

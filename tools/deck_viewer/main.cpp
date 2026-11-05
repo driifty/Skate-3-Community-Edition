@@ -1501,9 +1501,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         gs::TrickFeed trick_feed;assets::TrickDisplayInput hud_input;
         if(std::filesystem::exists("private/hud-data/tricks.csv")&&trick_feed.load("private/hud-data/tricks.csv"))std::cout<<"TRICK_DISPLAY fed by the graph skater's ScoringTrick names (provisional sequence/timer/multiplier; see tools/deck_viewer/trick_feed.hpp)\n";
         bool score_localize_bound=false;std::int32_t score_wheel_count=4;
-        gs::ScoreFeed score_feed; // retail Score2 port (research/SCORING_INTEGRATION.md); replaces trick_feed's provisional scoring
+        gs::ScoreFeed score_feed; // TU3 ScoreModule port (research/SCORING_1TO1.md); replaces trick_feed's provisional scoring
         if(options.game_big_dir&&std::filesystem::exists(*options.game_big_dir/"db.big")){
-            try{score_feed.load(*options.game_big_dir/"db.big",trick_feed.loaded()?&trick_feed:nullptr);if(!score_trace.empty())score_feed.set_trace(score_trace);std::cout<<"SCORING retail Score2 tuning and tricks from "<<(*options.game_big_dir/"db.big").string()<<"\n";}
+            try{if(score_feed.load(*options.game_big_dir/"db.big","private/menu/tu3-mapped.bin",trick_feed.loaded()?&trick_feed:nullptr)){
+                    if(!score_trace.empty())score_feed.set_trace(score_trace);
+                    std::cout<<"SCORING TU3 ScoreModule port: tuning and tricks from "<<(*options.game_big_dir/"db.big").string()<<", scorable table from private/menu/tu3-mapped.bin\n";}
+                else std::cout<<"SCORING unavailable: "<<score_feed.why()<<"\n";}
             catch(const std::exception& e){std::cout<<"SCORING unavailable: "<<e.what()<<"\n";}
         }
         if(graph_enabled){
@@ -4721,14 +4724,26 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     frame.deck_velocity={f(lab.body()[8]),f(lab.body()[9]),f(lab.body()[10])};
                     frame.deck_yaw_radians=deck_yaw();
                     frame.wheels_in_contact=score_wheel_count;
-                    frame.side_speed=frame.deck_velocity[0]*f(lab.body()[16])+frame.deck_velocity[1]*f(lab.body()[17])+frame.deck_velocity[2]*f(lab.body()[18]); // deck right axis
-                    // Ground below the deck (HOST debug ray; TU3's AirGroundData query 82df44d8 is not ported): physics
-                    // surface type (Triangle::surface >> 7 & 31) and height above it, for the gap trackers.
-                    if(const auto below=viewer.collision().debug_raycast({frame.deck_position[0],frame.deck_position[1]+0.1f,frame.deck_position[2]},{0.f,-1.f,0.f},40.f,false)){
-                        const auto& tris=viewer.collision().asset().triangles;
-                        if(below->triangle<tris.size())frame.surface_below=static_cast<int>((tris[below->triangle].surface>>7)&31u);
-                        frame.height_above_ground=std::max(0.f,frame.deck_position[1]-below->point.y);
-                    }else frame.height_above_ground=40.f;
+                    frame.deck_right={f(lab.body()[16]),f(lab.body()[17]),f(lab.body()[18])};   // deck body rows X / Y / Z
+                    frame.deck_up={f(lab.body()[20]),f(lab.body()[21]),f(lab.body()[22])};
+                    frame.deck_forward={f(lab.body()[24]),f(lab.body()[25]),f(lab.body()[26])};
+                    frame.grind_scorable=publication.grind_scorable_152;                 // Grinds 152
+                    frame.requests_runout=publication.state_78;                          // State 78
+                    frame.retrieving_board=publication.offboard.retrieving_board_323;     // OffBoard 323
+                    // PhysOut_Ground below-deck / below-hips line tests (HOST: the viewer's collision ray straight down from
+                    // the deck and from the physical skater's hips part 23, or 0.9 m above the deck without a skater).
+                    const auto& tris=viewer.collision().asset().triangles;
+                    const auto probe=[&](const std::array<float,3>& start,bool& valid,std::array<float,3>& hit,std::uint32_t* surface){
+                        if(const auto below=viewer.collision().debug_raycast({start[0],start[1],start[2]},{0.f,-1.f,0.f},40.f,false)){
+                            valid=true;hit={below->point.x,below->point.y,below->point.z};
+                            if(surface&&below->triangle<tris.size())*surface=tris[below->triangle].surface;
+                        }
+                    };
+                    frame.deck_start=frame.deck_position;
+                    probe(frame.deck_start,frame.deck_valid,frame.deck_hit,nullptr);
+                    if(const auto* actor=lab.skater()){const auto& hp=actor->record.pose[23];frame.hips_start={f(hp[12]),f(hp[13]),f(hp[14])};}
+                    else frame.hips_start={frame.deck_position[0],frame.deck_position[1]+0.9f,frame.deck_position[2]};
+                    probe(frame.hips_start,frame.hips_valid,frame.hips_hit,&frame.hips_surface);
                     if(lw_system)frame.entities_under=lw_system->entities_under(frame.deck_position); // ==== living world ====
                     if(!score_localize_bound){score_localize_bound=true;auto* screen=menu->trick_display_screen();score_feed.set_localize([screen](std::string_view key){return screen->localize(key);});}
                     assets::TrickDisplayEvents events{};
@@ -7767,10 +7782,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         if(squeaks_audio)
             std::cout<<"AEMS_SQUEAKS summary: posts="<<squeaks_audio->posts()<<" releases="<<squeaks_audio->releases()
                      <<" pcm_active="<<squeaks_audio->pcm_active()<<" device_failed="<<squeaks_audio->output_failed()<<'\n';
+        // The wheel-skid guard lost its scope in a merge (29d6cc5): the summary dereferenced a null wheel_skid_audio
+        // whenever that bank is unavailable (an exit-time access violation).
+        if(board_slide_audio)std::cout<<"AEMS_BOARD_SLIDE summary: posts="<<board_slide_audio->posts()<<" releases="<<board_slide_audio->releases()
+                 <<" pcm_active="<<board_slide_audio->pcm_active()<<" peak="<<board_slide_audio->peak()<<" device_failed="<<board_slide_audio->output_failed()<<'\n';
+        if(collision_audio)std::cout<<"CONTACTS_DARK summary: dark_land_posts="<<collision_audio->dark_land_posts()<<" land_rail_posts="<<collision_audio->rail_land_posts()<<" dark_end_scrapes="<<collision_audio->dark_scrape_posts()<<'\n';
         if(wheel_skid_audio)
-            if(board_slide_audio)std::cout<<"AEMS_BOARD_SLIDE summary: posts="<<board_slide_audio->posts()<<" releases="<<board_slide_audio->releases()
-                     <<" pcm_active="<<board_slide_audio->pcm_active()<<" peak="<<board_slide_audio->peak()<<" device_failed="<<board_slide_audio->output_failed()<<'\n';
-            if(collision_audio)std::cout<<"CONTACTS_DARK summary: dark_land_posts="<<collision_audio->dark_land_posts()<<" land_rail_posts="<<collision_audio->rail_land_posts()<<" dark_end_scrapes="<<collision_audio->dark_scrape_posts()<<'\n';
             std::cout<<"AEMS_WHEEL_SKID summary: posts="<<wheel_skid_audio->posts()<<" releases="<<wheel_skid_audio->releases()
                      <<" pcm_active="<<wheel_skid_audio->pcm_active()<<" device_failed="<<wheel_skid_audio->output_failed()<<'\n';
         const int exit_code=viewer.validation_messages()==0?0:5;

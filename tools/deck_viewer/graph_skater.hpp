@@ -296,6 +296,14 @@ struct TickOutput {
     std::optional<anim::AttributeName> score_trick, score_grab, score_handplant;
     std::string score_trick_name; // decoded scorable name for the retail audio-trick lookup
     std::uint32_t score_flags{};
+    // ==== scoring ==== inputs of the TU3 ScoreModule port (score_feed.hpp): decoded grab / handplant names, this tick's
+    // CalcLandingQuality 82DE61D0 result (the animation +167 / +96 / +84 / +92 fields CheckForAirSequenceReward 82DA3310
+    // reads) and the skeleton COM velocity (Reckoning16; HOST deck velocity without a physical skater).
+    std::string score_grab_name, score_handplant_name;
+    bool landing_analyzed{};
+    std::uint32_t landing_type{};
+    float landing_side_speed{}, landing_spin{};
+    std::array<float, 3> com_velocity{};
     std::optional<float> audible_footstep_strength;
     float deck_impact{}; // Contacts +668: max of the last four deck contact acceleration samples
     std::uint32_t deck_audio_surface{};

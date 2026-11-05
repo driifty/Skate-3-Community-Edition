@@ -1,154 +1,223 @@
 #pragma once
-// Skate "Score2" trick scoring engine (gameplay -> rules -> combo state -> events).
+// Skate 3 TU3 trick scoring (Sk8::Score::ScoreModule, 0x82DA14A0..0x82DB0E00 in the TU3 image).
 //
-// Evidence: research/SCORING_SPEC_SCORE2.md. The structure is ported from the Skate 1 source
-// (score2/*) and the Skate 2 retail-parity rewrite; nothing here is yet verified against the Skate 3
-// XEX. Every tunable lives in ScoringTuning and must come from the Skate 3 vault
-// (research/SCORING_RETAIL_DATA_S3.md). ScoringTuning::provisional_for_tests() is NOT retail data.
+// Evidence and per-rule status: research/SCORING_1TO1.md (every rule with its TU3 address and a RECOVERED /
+// INFERRED / HOST label). The structure follows TU3's ScoreModule (collectors, ScoreHolder, Sequence, LineTimer and
+// MomentumMeter); the Skate 2 Rust port's Skate 3 scoring path and driifty's Score2 port (29d6cc5) were the leads.
+// Arithmetic keeps TU3's float operation order: fused multiply-adds (fmadds / fnmsubs) are std::fma, single
+// operations are IEEE binary32, int conversions truncate toward zero (fctiwz / fctidz).
 //
-// The module is deterministic and advances only in whole simulation ticks (60 Hz, kUpdateDelta).
-// It never sees render time and has no dependency on HUD or renderer code.
+// Every tunable comes from the retail vault (scoring2_general / scoring2_states layouts, read at the same layout
+// offsets TU3 uses), the scoring_trick collections, and TU3's static scorable table (gScorableInfo 0x820862A8, read
+// from the user's TU3 image). Nothing here is hard-coded tuning except recovered code literals.
+//
+// The module is deterministic and advances only in whole 60 Hz simulation ticks.
 #include <array>
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 namespace skate3::scoring {
 
-inline constexpr float kUpdateHz = 60.f;
-inline constexpr float kUpdateDelta = 1.f / 60.f; // bits 0x3c888889 in the retail image
-inline constexpr int kMaxScorableIds = 512;
+inline constexpr float kUpdateHz = 60.f;               // flt_8303745C (RECOVERED 0x42700000)
+inline constexpr float kUpdateDelta = 1.f / 60.f;      // kfUpdateDelta, bits 0x3C888889
+inline constexpr int kScorableCount = 332;              // EScorableID range 0..0x14B (gScorableInfo entries)
 
 using ScorableId = std::int16_t;
 inline constexpr ScorableId kInvalidId = -1;
+inline bool scorable_in_range(int id) { return id > -1 && id < kScorableCount; }
 
-enum class Category : std::int8_t { invalid = -1, ground, grinds, grabs, flips, air, metric, handplant };
-// Skate 3 ETrickType (values INFERRED from the scoring_trick *_class collections; differs from Skate 1).
+// EScorableIDCategory (gScorableInfo +0xC). Values RECOVERED from the table (5 = metric, 3 = flip...).
+enum class Category : std::int8_t { invalid = -1, ground = 0, grinds = 1, grabs = 2, flips = 3, air = 4, metric = 5, handplant = 6 };
+// ETrickType (gScorableInfo +0x10 / scoring_trick TrickType). Values RECOVERED from the table.
 enum class TrickType : std::uint8_t {
     none = 0, air = 1, flip = 2, fingerflip = 3, grab = 4, grind = 5, handplant = 6, nocomply = 7, manual = 8, slide = 9,
     hippyjump = 10, revert = 11, boneless = 12, footplant = 13
 };
+inline constexpr int kTrickTypeCount = 14;
 
-// Well-known ids. Metric ids follow the Skate 2 numbering (INFERRED for Skate 3).
+// Well-known scorable ids (gScorableInfo names, RECOVERED).
 namespace id {
-inline constexpr ScorableId manual_nose = 2, manual_tail = 3, revert_fs = 4, revert_bs = 5;
-inline constexpr ScorableId powerslide_fs = 0, powerslide_bs = 1;
+inline constexpr ScorableId powerslide_fs = 0, powerslide_bs = 1, manual_nose = 2, manual_tail = 3, revert_fs = 4, revert_bs = 5;
+inline constexpr ScorableId gnd_bsgrab = 67, gnd_dblgrab = 68, gnd_fsgrab = 69;
 inline constexpr ScorableId air_horizontal_distance = 129, air_height_to_peak = 130, air_total_height_gain = 131,
-                            air_player_spin = 132, air_player_flip = 133, gap_or_context = 237, handplant_height = 253; // 129-133 are unused by S3 tricks
+                            air_player_spin = 132, air_player_flip = 133;
+inline constexpr ScorableId hippyjump = 234, air_metric = 237, generic_metric = 253;
+inline constexpr ScorableId coffin = 60; // the only grab the ground collector scores (GroundCollector::UpdateGrabs)
 } // namespace id
 
-// One entry of vault class scoring_trick.
-struct TrickSettings {
-    ScorableId id = kInvalidId;
+struct Vec3 { float x = 0, y = 0, z = 0; };
+// A rotation basis as TU3's Matrix44Affine rows: right (X), up (Y), forward (Z).
+struct Basis { Vec3 right{1, 0, 0}, up{0, 1, 0}, forward{0, 0, 1}; };
+
+// One gScorableInfo entry (TU3 0x820862A8 + 24 * id): {id, link0, link1, category, trick type, name}.
+struct ScorableInfo {
+    ScorableId id = kInvalidId, link0 = kInvalidId, link1 = kInvalidId;
     Category category = Category::invalid;
     TrickType type = TrickType::none;
-    int base_score = 0;
-    float min_trick_time = 0.f; // seconds
     std::string name;
     bool valid() const { return id != kInvalidId; }
 };
-
-// Piecewise-linear 8-point graph (PointNegGraphData8). Behaviour outside the x range is UNKNOWN
-// in the evidence; this port clamps to the end values.
-struct PointGraph {
-    std::array<float, 8> x{}, y{};
-    int count = 0; // number of used points
-    float evaluate(float v) const;
-    static PointGraph constant(float value);
-    static PointGraph linear(float x0, float y0, float x1, float y1);
+class ScorableCatalog {
+public:
+    void set(const ScorableInfo& info);
+    // Out-of-range or unset ids return nullptr (TU3 range check 0 <= id < 0x14C).
+    const ScorableInfo* info(int id) const;
+    // AnimNameToScorableID 82DA5AC8: the published animation name -> scorable id (exact name of the table entry).
+    ScorableId find(std::string_view anim_name) const;
+    bool loaded() const { return count_ == kScorableCount; }
+    int count() const { return count_; }
+private:
+    std::array<ScorableInfo, kScorableCount> table_{};
+    std::map<std::string, ScorableId, std::less<>> by_name_;
+    int count_ = 0;
 };
 
-// scoring2_general + scoring2_states (field names as in the generated attribute classes).
-struct ScoringTuning {
-    // scoring2_general
-    PointGraph DuplicateTrickPenalty = PointGraph::constant(1.f);
-    PointGraph PointRateScalarVsBaseScore = PointGraph::constant(1.f);
-    float MomentumMeterFirstMultiplier = 1.f, MomentumMeterSecondMultiplier = 1.f, MomentumMeterThirdMultiplier = 1.f;
-    float MomentumMeterFirstMultiplierPointThreshold = 1e9f, MomentumMeterSecondMultiplierPointThreshold = 1e9f,
-          MomentumMeterThirdMultiplierPointThreshold = 1e9f;
-    float MomentumMeterMinSequenceScore = 0.f, MomentumMeterMaxPoints = 1.f, MomentumMeterPointsPerSecond = 1.f;
-    float LineTimerPointsPerSecond = 1.f, LineTimerMaxPoints = 1.f;
-    float TapTrickPointScalar = 1.f, WipeoutSequencePenalty = 1.f, ManualMinSpeed = 0.f;
-    float MinSideSpeedForSketchyLanding = 0.f, TweakThreshold = 0.f;
-    // scoring2_states
-    PointGraph ManualTimeScore{}, ManualDistScore{}, PowerslideTimeScore{}, PoweslideDistScore{}, GrindTimeScore{},
-        GrindLengthScore{}, AirHorizontalTravelScore{}, AirGrabTimeScore{}, AirPlayerSpinScore{},
-        AirHeightToPeakScore{}, AirTotalHeightGainScore{};
-    float AirFromManualBonusScale = 1.f, AirFromGrindBonusScale = 1.f, AirFromStationaryBonusScale = 1.f,
-          AirFromSwitchBonusScale = 1.f, AirFromFakieBonusScale = 1.f;
-    float AirToSwitchedBonusScale = 1.f, AirToFakieBonusScale = 1.f, AirToGrindBonusScale = 1.f,
-          AirToManualBonusScale = 1.f, AirToSketchyLandingPointScale = 1.f;
-    float AirPointsPerFlip = 0.f, AirThresholdFor180Spins = 0.f, AirLaunchMinGroundSpeedForNonStationary = 0.f,
-          AdditionalMinTrickTimeForTappedGrabTransitions = 0.f;
-    float AirLineCountdown = 1.f, AirMomentumCountdown = 1.f, GrindLineCountdown = 1.f, GrindMomentumCountdown = 1.f,
-          GroundTrickLineCountdown = 1.f, GroundTrickMomentumCountdown = 1.f;
-    float MaxSecondsGroundSequenceMaintainsLine = 0.f, RevertPoints = 0.f;
-    // Handplant collector (S2 roles of Hash_9C9EFF9DB25BF70A, Hash_004A238881254FB5, Hash_AD14550EFF3920DE, Hash_04A1775CB52A8E4D).
-    PointGraph HandplantTimeScore{}, HandplantHeightScore{};
-    float HandplantLineCountdown = 1.f, HandplantMomentumCountdown = 1.f;
-    // Gap trackers and over-entity bonus (Skate 2 roles of these vault hashes; INFERRED for Skate 3).
-    float GapSmallDropHeight = 1e9f, GapLargeDropHeight = 1e9f;                 // Hash_0BA6F149F1462EB0 / Hash_44746535286E1613
-    PointGraph GapGrassScore{}, GapStairsScore{}, GapSmallDropScore{}, GapLargeDropScore{};
-    // Index: 0 pedestrians, 1 vehicles, 2 skaters, 3 world objects (DMOs).
-    std::array<float, 4> OverEntityBonusScale{1.f, 1.f, 1.f, 1.f};
-    std::array<float, 4> OverEntityPoints{0.f, 0.f, 0.f, 0.f};
-    bool score_over_skaters = false;
-    // Skate 2 behaviour: a bail loses every unbanked point of the current air (Skate 1: pending flips only).
-    bool wipeout_loses_all_air = true;
-    // Fill from vault classes (names as in ScoringVaultClass); unknown names are reported in `missing`.
-    struct Fields { std::map<std::string, float> scalars; std::map<std::string, PointGraph> graphs; };
-    static ScoringTuning from_vault(const Fields& general, const Fields& states, std::vector<std::string>* missing = nullptr);
-    // Debug aid: neutral all-1x tuning is the default; this builds a recognisable test set.
-    static ScoringTuning provisional_for_tests();
+// TrickScoringSettings (TU3 82DA2340 Set / 82DA25B8 LookupTrick): one per scoring_trick collection, keyed by the
+// lower-cased collection name. Variants that share a ScorableID keep their own values.
+struct TrickSettings {
+    std::string name;            // lower-cased collection name (the lookup key)
+    ScorableId id = kInvalidId;  // layout +0x88 ScorableID
+    int base_score = 0;          // layout +0xA0 BaseScore
+    float min_trick_time = 0.f;  // layout +0x8C MinTrickTime (seconds)
+    TrickType type = TrickType::none; // layout +0x70 TrickType
+    ScorableId fakie_variant = kInvalidId; // layout +0x98
+    int difficulty = 0;          // layout +0x74
+    bool grind_grab = false;     // layout byte +0x94 (GrindCollector::Update2 82DA9D68 id swap)
+    std::string label;           // TrickName_HAL localisation key (HUD only)
 };
-
 class TrickDatabase {
 public:
     void add(TrickSettings t);
-    // `from` becomes `to` without points for the old trick (e.g. kickflip -> kickflip-to-grab).
-    void add_conversion(ScorableId from, ScorableId to) { conversions_[{from, to}] = true; }
-    const TrickSettings* find(ScorableId id) const;
-    bool converts(ScorableId from, ScorableId to) const { return conversions_.count({from, to}) != 0; }
-    Category category(ScorableId id) const;
+    // LookupTrick: case-insensitive collection name.
+    const TrickSettings* find(std::string_view collection_name) const;
+    std::size_t size() const { return tricks_.size(); }
 private:
-    std::map<ScorableId, TrickSettings> tricks_;
-    std::map<std::pair<ScorableId, ScorableId>, bool> conversions_;
+    std::map<std::string, TrickSettings, std::less<>> tricks_;
 };
 
-// handplant: the Skate 2 Handplant collector (S2 handplant.rs; INFERRED for Skate 3, whose vault has its graphs).
-enum class CollectorState : std::uint8_t { ground, air, grind, other, wipeout, handplant };
+// PointNegGraphData8 evaluated by Sk8::PointGraphEval::Evaluate 82481E10 with numPoints 8 (all eight points are used).
+struct PointGraph {
+    std::array<float, 8> x{}, y{};
+    float evaluate(float v) const;
+    static PointGraph constant(float value);
+    static PointGraph linear(float x0, float y0, float x1, float y1); // remaining points repeat the last one
+};
 
-// Everything the scoring module needs from gameplay for ONE simulation tick.
+// scoring2_general / scoring2_states values at their layout offsets (research/SCORING_1TO1.md "Vault layout").
+struct ScoringTuning {
+    // scoring2_general
+    PointGraph PointRateScalarVsBaseScore = PointGraph::constant(1.f);   // +180
+    PointGraph DuplicateTrickPenalty = PointGraph::constant(1.f);        // +260
+    float WipeoutSequencePenalty = 0.f;                                  // +340
+    float TweakThreshold = 0.f;                                          // +344
+    float TapTrickPointScalar = 1.f;                                     // +348
+    float MomentumMeterThirdMultiplierPointThreshold = 1e9f;             // +352
+    float MomentumMeterThirdMultiplier = 1.f;                            // +356
+    float MomentumMeterSecondMultiplierPointThreshold = 1e9f;            // +360
+    float MomentumMeterSecondMultiplier = 1.f;                           // +364
+    float MomentumMeterPointsPerSecond = 1.f;                            // +368
+    float MomentumMeterMinSequenceScore = 0.f;                           // +372
+    float MomentumMeterMaxPoints = 1.f;                                  // +376
+    float MomentumMeterFirstMultiplierPointThreshold = 1e9f;             // +380
+    float MomentumMeterFirstMultiplier = 1.f;                            // +384
+    float MinSideSpeedForSketchyLanding = 0.f;                           // +416
+    std::uint32_t GestureFrames = 0;                                     // +432 (Hash_D588009EC03AA21A)
+    float ManualMinSpeed = 0.f;                                          // +472 (not read by TU3 scoring)
+    float LineTimerPointsPerSecond = 1.f;                                // +476
+    float LineTimerMaxPoints = 1.f;                                      // +480
+    // scoring2_states
+    PointGraph PoweslideDistScore{}, PowerslideTimeScore{}, ManualTimeScore{}, ManualDistScore{};   // +0 +80 +160 +240
+    PointGraph HandplantTimeScore{}, HandplantHeightScore{};             // +320, +400 (Hash_004A238881254FB5)
+    PointGraph GroundGrabTimeScore{}, GroundGrabDistScore{};             // +480, +560
+    PointGraph GrindTimeScore{}, GrindLengthScore{};                     // +640, +720
+    PointGraph AirTotalHeightGain{}, AirPlayerSpin{}, AirHorizontalTravel{}, AirHeightToPeak{}, AirGrabTimeScore{}; // +800..+1120
+    PointGraph GapLargeDropScore{}, GapStairsScore{}, GapSmallDropScore{}, GapGrassScore{};          // +1200 +1280 +1360 +1440
+    float RevertPoints = 0.f;                                            // +1520 (not read by TU3 scoring)
+    float OffboardMomentumCountdown = 1.f, OffboardLineCountdown = 1.f;   // +1524, +1528
+    float MaxSecondsGroundSequenceMaintainsLine = 0.f;                   // +1532
+    float HippyFlipBonusScale = 1.f;                                     // +1536
+    float HandplantMomentumCountdown = 1.f, HandplantLineCountdown = 1.f; // +1540, +1544
+    float GroundTrickMomentumCountdown = 1.f, GroundTrickLineCountdown = 1.f; // +1548, +1552
+    float GrindMomentumCountdown = 1.f, GrindLineCountdown = 1.f;         // +1556, +1560
+    float AirToSwitchedBonusScale = 1.f, AirToSketchyLandingPointScale = 1.f, AirToManualBonusScale = 1.f,
+          AirToGrindBonusScale = 1.f, AirToFakieBonusScale = 1.f, AirToCleanLandingPointScale = 1.f; // +1564..+1584
+    float AirThresholdFor180Spins = 0.f;                                 // +1596
+    float AirPointsPerFlip = 0.f;                                        // +1600
+    // Over-entity (context) rewards, index 0 pedestrians, 1 vehicles, 2 skaters, 3 world objects.
+    std::array<float, 4> OverEntityBonusScale{1.f, 1.f, 1.f, 1.f};      // +1620, +1604, +1612, +1628
+    std::array<float, 4> OverEntityPoints{0.f, 0.f, 0.f, 0.f};          // +1624, +1608, +1616, +1632
+    float AirMomentumCountdown = 1.f, AirLineCountdown = 1.f;             // +1636, +1640
+    float AirLaunchMinGroundSpeedForNonStationary = 0.f;                 // +1644
+    float GapLargeDropHeight = 1e9f, GapSmallDropHeight = 1e9f;           // +1660, +1664
+    float AirFromSwitchBonusScale = 1.f, AirFromStationaryBonusScale = 1.f, AirFromManualBonusScale = 1.f,
+          AirFromGrindBonusScale = 1.f, AirFromFakieBonusScale = 1.f;   // +1668..+1684
+    float AdditionalMinTrickTimeForTappedGrabTransitions = 0.f;          // +1688
+
+    // Reads both layout images (big-endian, as assets::ScoringVaultClass::layout). Returns false when a layout is
+    // smaller than TU3's (484 / 1692 bytes).
+    static bool from_layout(std::span<const std::uint8_t> general, std::span<const std::uint8_t> states, ScoringTuning& out);
+    // Rule tests only: recognisable values, NOT retail data.
+    static ScoringTuning provisional_for_tests();
+};
+
+// Collector kinds (ScoreModule::CalculateScoreCollectorType 82DA3DD8).
+enum class CollectorState : std::int8_t { invalid = -1, ground = 0, air = 1, grind = 2, wipeout = 3, teleport = 4, offboard = 5, handplant = 6 };
+// FILTERED_PHYSICS_STATE (PhysOut_Filtered, SmoothFilteredPhysicsState) as the scoring module sees it.
+enum class FilteredState : std::uint8_t { ground, air, grind, wipeout, teleport, offboard, offboard_air, other };
+
+// One ground probe (PhysOut_Ground below-hips / below-deck line tests): start position, hit position, surface id.
+struct GroundProbe { bool valid = false; Vec3 start{}, hit{}; std::uint32_t surface = 0; };
+
+// Everything the module reads from PhysOut / the conditioner's external input for ONE simulation tick.
 struct FrameInput {
-    CollectorState state = CollectorState::ground;
-    // control flags (external input word)
-    bool reset = false, manuals_are_connectors = true, multiplier_active = true, reset_sequence = false;
-    // animation analysis
-    ScorableId trick_id = kInvalidId; // air flip/grab or ground trick scorable being performed
-    ScorableId grind_id = kInvalidId;
-    bool anim_is_trick = false, riding_switch = false, riding_fakie = false;
-    bool nose_manual = false, tail_manual = false;
-    std::int8_t powerslide = 0;      // 0 none, 1 frontside, 2 backside
-    bool revert_started = false, revert_backside = false, reverting = false;
+    // PhysOutConditionerExternalInput (challenge-controlled; defaults = no active challenge)
+    bool reset = false;                    // reset bit 0x2000000 -> ScoreModule::Reset
+    bool multiplier_active = true;
+    bool reset_sequence = false;
+    // ExternalInput +0xAE4 bit 30, from the per-player row byte +116 (Lua ChallengeManager.SetManualsAreConnectors,
+    // cSequenceConnectorManager spot volumes). The players' reset sets it TRUE (Skate 2 PlayersData.Reset 0x82561E68 via
+    // the Skate 2 port; the TU3 reset writer is not located: INFERRED), so outside a challenge manuals connect combos.
+    bool manuals_are_connectors = true;
+    bool score_over_skaters = false;
+    std::array<bool, kTrickTypeCount> trick_type_enabled{true, true, true, true, true, true, true, true, true, true, true, true, true, true};
+    // physics state
+    FilteredState filtered = FilteredState::ground;
+    std::uint32_t physical_state = 100;    // PHYSICS_STATE_* (600 handplant, 503 landing on deck)
+    bool requested_teleport = false, requested_runout = false, running_out = false, retrieving_board = false;
+    bool grind_scoring_blocked = false;    // PhysOut_Grinds+0x146 (tipslide)
     int wheels_in_contact = 4;
-    float pumping_accel = 0.f;
-    // kinematics (world units / metres, degrees)
-    float deck_x = 0, deck_y = 0, deck_z = 0;
-    float deck_speed = 0.f;           // used for manual eligibility
-    float takeoff_tangential_speed = 0.f; // damped COM velocity minus its up component, sampled at takeoff
-    float player_spin_delta_deg = 0.f, board_spin_delta_deg = 0.f; // signed rotation this tick
-    int body_flip = 0;                // +/-1 while inverted during a grab (INFERRED), else 0
-    float takeoff_nx = 0.f, takeoff_ny = 1.f, takeoff_nz = 0.f; // ground/grind up at takeoff (TotalHeightGain axis)
-    bool landing_sketchy = false;     // evaluated by the adapter on the analysis tick after landing
-    float side_speed = 0.f;
-    // Context (adapter-detected): terrain under the deck while airborne and entities passed over.
-    bool over_grass = false, over_stairs = false, took_off_from_grass = false;
-    float height_above_ground = 0.f;      // deck height above the ground below (for drop gaps)
-    std::uint8_t entities_under = 0;       // bit g set: an entity of group g is under the deck this tick
-    std::uint8_t entities_at_takeoff = 0, entities_at_landing = 0; // contexts subtracted (S2 rule)
+    // PhysOut_Trick current animation (AnimOutTrickData): name, scoring bits, tweak
+    std::string anim_name;
+    std::uint32_t anim_bits = 0;
+    float tweak_x = 0.f, tweak_y = 0.f;
+    bool switched = false, fakie = false;  // animation +0x9D riding switch, +0x9B riding fakie
+    // grind / state
+    ScorableId grind_id = kInvalidId;      // filtered grind scorable
+    bool reverting = false;                // PhysOut_State +0x46 (read by UpdateRevert and UpdateManual)
+    // kinematics (world, metres)
+    Vec3 deck_position{};
+    Vec3 board_velocity_direction{0, 0, 1}; // SkateboardReckoning +160
+    Vec3 damped_com{}, damped_com_velocity{}, system_up{0, 1, 0};
+    Basis player{}, board{};               // skeleton root and deck transforms
+    Vec3 ground_normal{0, 1, 0}, grind_normal{0, 1, 0};
+    bool on_ground_category = true, on_grind_category = false; // PhysicsCategory ground / grind (takeoff normal)
+    float pumping_acceleration = 0.f, deck_up_y = 1.f;
+    bool air_locked = false;               // PhysOut_Air +452 (locked air trajectory)
+    bool flipping = false, front_flipping = false;
+    GroundProbe below_hips{}, below_deck{};
+    int landing_half_turns = 0;            // PhysOut_Ground +0x138
+    // CalcLandingQuality 82DE61D0 (PhysOut animation +167 / +96 / +84 / +92)
+    bool landing_analyzed = false;
+    std::uint32_t landing_result = 2;      // 0 clean, 1 sketchy candidate, 2/3 other
+    float landing_side_speed = 0.f, landing_anim_scalar = 0.f;
+    // Context entities under the skater this tick (HOST: bit g set = an entity of group g; 0 ped, 1 vehicle, 2 skater, 3 DMO)
+    std::uint8_t entities_under = 0;
 };
 
 enum class EventType : std::uint8_t {
@@ -163,76 +232,73 @@ struct ScoreEvent {
     float value = 0.f;    // points / banked amount / multiplier depending on type
     float value2 = 0.f;
     bool tap = false;
+    std::string name;     // collection name of the trick (trick events)
 };
 
-// Finished-activity metrics (PhysOut AirPeriodData / finished lengths) for the HUD big-trick thresholds.
 enum class MetricKind : std::uint8_t { air, manual, grind, powerslide, sequence, handplant };
 struct FinishedMetrics {
     float air_horizontal = 0, air_height = 0, air_total_height_gain = 0, air_time = 0, grab_time = 0;
     std::array<float, 4> gaps{}; // grass, stairs, small drop, large drop: accumulated distance
     float manual_length = 0, grind_length = 0, powerslide_length = 0, handplant_height = 0;
     int sequence_size = 0;       // tricks minus taps in the finished sequence
+    int air_spin_180 = 0, air_body_flips = 0;
 };
 
+// Scoring2 outputs (ScoreHolder::FillPhysOut 82DA6630 / ScoreModule::FillPhysOut 82DA4238).
 struct ScoreState {
     float session_score = 0, line_score = 0, sequence_score = 0, trick_score = 0;
-    float hud_sequence_score = 0;         // SequenceScore + TrickScore (pre-multiplier)
-    float pre_multiplied_hud_score = 0;   // multiplier * hud_sequence_score
+    float hud_sequence_score = 0;         // (int)sequence + (int)trick, as TU3's integer HUD sum
+    float pre_multiplied_hud_score = 0;
+    int session_points = 0, line_points_int = 0, sequence_points = 0, trick_points = 0, hud_points = 0, finished_sequence_points = 0;
     float multiplier = 1.f;
-    float momentum_points = 0, line_points = 0, line_seconds = 0;
-    bool in_sequence = false;
+    float momentum_points = 0, line_points = 0, line_seconds = 0, momentum_seconds = 0;
+    bool in_sequence = false, running_out = false;
     int trick_count = 0, tapped_trick_count = 0;
-    CollectorState collector = CollectorState::ground;
+    CollectorState collector = CollectorState::teleport;
     ScorableId current_trick = kInvalidId;
     bool current_trick_announced = false;
     int spin_180_count = 0;
-    // Live tracker values (PhysOut mManualLength / mCurrentGrindLength; seconds in state).
     bool manualing = false, nose_manual = false, grinding = false;
     float manual_length = 0, manual_time = 0, grind_length = 0, air_spin_degrees = 0;
+    bool landing_clean = false, landing_sketchy = false; // ScoreHolder +0x1C4E / +0x1C4D of the last rewarded air
     FinishedMetrics finished;
-};
-
-// Converts variable render time into whole 60 Hz simulation ticks, so scoring never depends on FPS.
-class FixedStepper {
-public:
-    // Returns the number of sim ticks to run for this render frame (bounded to avoid spiral of death).
-    int advance(double render_seconds, int max_ticks = 8) {
-        elapsed_ += render_seconds;
-        const auto target = static_cast<std::int64_t>(elapsed_ * kUpdateHz + 1e-6);
-        int n = static_cast<int>(target - done_);
-        if (n > max_ticks) { done_ = target - 0; n = max_ticks; } else done_ = target;
-        return n < 0 ? 0 : n;
-    }
-    std::int64_t ticks() const { return done_; }
-private:
-    double elapsed_ = 0; std::int64_t done_ = 0;
 };
 
 class ScoreModule {
 public:
-    ScoreModule(const TrickDatabase& db, const ScoringTuning& tuning);
+    ScoreModule(const ScorableCatalog& catalog, const TrickDatabase& db, const ScoringTuning& tuning);
     void reset();
     // Advance exactly one 60 Hz simulation tick. Events are valid until the next step().
     void step(const FrameInput& in);
     const std::vector<ScoreEvent>& events() const { return events_; }
     const ScoreState& state() const { return state_; }
     std::int32_t tick() const { return tick_; }
-    // Recent finished scorables of the current / last combo (ring of 4, most recent last).
-    const std::vector<TrickSettings>& recent_tricks() const { return recent_; }
 
     ~ScoreModule();
     ScoreModule(const ScoreModule&) = delete;
     ScoreModule& operator=(const ScoreModule&) = delete;
 
 private:
-    struct Impl;
-    const TrickDatabase& db_;
-    const ScoringTuning& t_;
+    friend struct ModuleImpl;
     std::vector<ScoreEvent> events_;
     ScoreState state_;
-    std::vector<TrickSettings> recent_;
     std::int32_t tick_ = 0;
-    std::unique_ptr<Impl> impl_;
+    std::unique_ptr<struct ModuleImpl> impl_;
+};
+
+// Converts variable render time into whole 60 Hz simulation ticks, so scoring never depends on FPS.
+class FixedStepper {
+public:
+    int advance(double render_seconds, int max_ticks = 8) {
+        elapsed_ += render_seconds;
+        const auto target = static_cast<std::int64_t>(elapsed_ * kUpdateHz + 1e-6);
+        int n = static_cast<int>(target - done_);
+        if (n > max_ticks) { done_ = target; n = max_ticks; } else done_ = target;
+        return n < 0 ? 0 : n;
+    }
+    std::int64_t ticks() const { return done_; }
+private:
+    double elapsed_ = 0; std::int64_t done_ = 0;
 };
 
 } // namespace skate3::scoring

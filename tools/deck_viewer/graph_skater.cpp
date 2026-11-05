@@ -1344,6 +1344,14 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     if (m.score_packet.grab) out.score_grab = m.score_packet.grab->first;
     if (m.score_packet.handplant) out.score_handplant = m.score_packet.handplant->first;
     out.score_flags = m.score_packet.flags;
+    // ==== scoring ==== (score_feed.hpp)
+    if (out.score_grab) out.score_grab_name = attribute_text(*out.score_grab);
+    if (out.score_handplant) out.score_handplant_name = attribute_text(*out.score_handplant);
+    out.landing_analyzed = landing.landing_data_167;
+    out.landing_type = landing.landing_type_96;
+    out.landing_side_speed = landing.sideways_speed_84;
+    out.landing_spin = landing.spin_92;
+    out.com_velocity = {com_velocity[0], com_velocity[1], com_velocity[2]};
     out.deck_impact = *std::max_element(I.deck_impact_ring.begin(), I.deck_impact_ring.end());
     out.deck_audio_surface = I.board_ground && !I.board_ground->unridden ? I.board_ground->deck_audio_surface : 0u;
     for (const auto& a : skater.attributes.entries()) {
