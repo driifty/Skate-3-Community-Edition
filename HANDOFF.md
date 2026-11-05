@@ -1,9 +1,27 @@
 # Shared Codex / Claude handoff
 
 Format version: 1
-Updated: 2026-11-03
-Updated by: Claude (all worlds + DLC; earlier Claude / Codex checkpoints preserved below)
+Updated: 2026-11-05
+Updated by: Claude (branch skate3-phys: Skate 2 port's Skate 3 physics fixes; earlier Claude / Codex checkpoints preserved below)
 Checkpoint: every Skate 3 world incl. the 7 DLC worlds loads and is reachable as in TU3 (Locations, skate.Park, walk-in teleports, challenges); all DLC content catalogued; Edit Skater loads DLC parts and the promo-code items; uncommitted
+
+## Skate 3 physics from the Skate 2 port (Claude, 2026-11-05; branch `skate3-phys`, worktree `..\skate3-phys`, based on c7cec44)
+
+User: the Skate 2 port (0.3.0) has the complete Skate 3 physics, animation and trick scores; assume ours is wrong; check its TU3
+addresses; also "offboard to onboard ... is very very buggy". Full write-up: research/SKATE3_PHYS_REPORT.md (every subsystem
+checked, what changed and why, what was kept and why, trick-scoring comparison vs driifty's 29d6cc5, regression attribution,
+clips); appendix reports research/skate3_phys/*.md. KEY FACT: S2's Skate 3 physics IS the SK8-ENGINE skate-3-rust-engine (our
+`skate 3 recomp`, 2e16697, the revision our reference ports came from) plus the friend's fixes, so the work was the S2-vs-R delta
+plus our own integration. PORTED (TU3-checked in my IDA copy sk83_tu3-s3phys.i64 unless noted): riding listener NoInput /
+ExitGrind / AutoPump intents (825999F0), PlayerInputData Pack/Unpack pad round trip (828E1F98 / 828E2260; replaces the
+gesture-only 1/127 FIX 3), foot-IK toe-normal support test (82BEFC80), one-tick trajectory predictor latency (82D68800),
+per-body world group culling (8277BD40), shove channel attributes (INFERRED), off-board marker / location return standing start
+(S2 host fix; main bailed 500 -> 300 on the 3rd tick). KEPT OURS: landing quality reset every tick (82DE53F0 resets
+PhysOut_Animation in Update5_ProcessOutput), the animation transition pool. Trick scoring: compare-only (parent's instruction),
+driifty's retail scoring untouched. OPEN: run-mount coverage (TU3 rows tu3-20261101-193629 440..540), landing-tick reckoning
+order (N8), respawn occupants / stance (N1 / N2), Processed880 plane override (N3), OB_* attribute kinds (N4). Build
+`skate 3 cpp\build-skate3-phys` (Release, all targets), `run.bat` there. Not merged into main; main's 29d6cc5 merge had not
+landed when this branch was built.
 
 ## Marker return / respawn: flashes and the bugged-out skater (Claude, 2026-11-04; uncommitted, commit only when the user asks)
 

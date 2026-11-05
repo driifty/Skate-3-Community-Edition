@@ -1488,6 +1488,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // behaviour (mapped parts straight to the drives, no post-physics pass).
         namespace fik=skate3::viewer::reference::foot_ik;
         std::optional<fik::FootIk> foot_ik;
+        std::array<float,4> toe_contact_normal_1152{0.f,1.f,0.f,0.f}; // ==== skate3-phys ==== IK DataIn toe normal (kept through 702)
 #if defined(SKATE3_HAS_SKATER_DRIVES)
         if(graph&&lab.skater()&&!host_foot_ik){
             try{
@@ -1800,12 +1801,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool offboard_restore_roots=false;               // the roots before this tick's ProcessInput update (a Biped tick does not update them)
         rf::SkeletonRootFrames offboard_roots_before;
         // the live owners the off-board calls share
+        // ==== skate3-phys ==== the marker / location return's board target (teleport_state.rs manual_on_board): set with the
+        // reply, kept through 702 and the reset ticks, cleared once the target family is published (finish_manual_reset).
+        std::optional<bool> manual_on_board;
         const auto offboard_context=[&](const std::array<PoseWords,24>* parts)->obo::Context{
             obo::Context c;c.lab=&lab;
 #if defined(SKATE3_HAS_SKATER_DRIVES)
             c.actor=lab.skater();
 #endif
-            c.foot_ik=foot_ik?&*foot_ik:nullptr;c.roots=&roots;c.wipeout=wipeout?&*wipeout:nullptr;c.p=offboard_p;c.parts=parts;return c;};
+            c.foot_ik=foot_ik?&*foot_ik:nullptr;c.roots=&roots;c.wipeout=wipeout?&*wipeout:nullptr;c.p=offboard_p;c.parts=parts;
+            c.manual_offboard_return=manual_on_board&&!*manual_on_board;return c;};
         // ==== end offboard ====
         // ==== respawn (respawn.hpp; README "Wipeouts") ====
         // The TU3 checkpoint history (skate-core player/respawn.rs, skate-game physics/respawn.rs): every
@@ -2438,6 +2443,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     lab.set_linear_drag(0.f);
                     const auto info=wr::wall_jump_launch(launch_info(out,velocity),v);
                     auto input=selector_input(out);input.board_vertical_velocity=v[1];
+                    trajectory->begin_tick(lab.ticks()); // ==== skate3-phys ==== one-tick predictor latency (82D68800)
                     trajectory->launch(info,input,*trajectory_world);
                     trajectory->update(input,*trajectory_world);
                     ++wall_jumps;
@@ -2744,6 +2750,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             info.start_velocity=velocity;info.start_position_override=position;info.board_position_override=board_position;
             info.use_position_override=true;info.player_jumped=true;
             const auto in=selector_input(out);
+            trajectory->begin_tick(lab.ticks()); // ==== skate3-phys ==== one-tick predictor latency (82D68800)
             trajectory->launch(info,in,*trajectory_world);
             trajectory->update(in,*trajectory_world);
         };
@@ -3164,6 +3171,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(wipeout){flags_2468|=out.wipeout_flags_2468;flags_2472|=out.wipeout_flags_2472;flags_2484|=out.wipeout_flags_2484; // ==== wipeout attributes ====
                 if(wipeout_teleport_pending)flags_2472|=0x0004'0000u; // the completed State69 (publication.rs replace_byte 2472 byte 18)
                 if(teleport_reply_pending){flags_2468|=2u;teleport_reply_pending=false;} // the checkpoint reply (825926F8 -> 2468 bit 1)
+                // ==== skate3-phys ==== finish_manual_reset on the completed tick's state: drop the target once that family is live
+                if(manual_on_board&&state!=PS::Teleporting&&((rf::state_value(state)/100u==5u)!=*manual_on_board))manual_on_board.reset();
                 if(respawn&&respawn->reply){ // ==== respawn ==== the reply's ExternalReset -> Processed1536 / byte 1600 (on board)
                     respawn->matrix_1536=respawn->reply->transform;respawn->byte_1600=respawn->reply->offboard?0u:1u;respawn->reply.reset();}
                 if(respawn)respawn->processed_2496=teleport_output_ready?teleport_702.next_state().value_or(0u):0u; // ==== respawn ==== runtime.rs 2496 = State8
@@ -3412,6 +3421,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             pin.capture_jump_reference_442=launched_442;pin.jump_reference_128=launch_velocity_128;
             pin.reset_state_frames_316=publication.ground_wall_ride_exit_316; // ==== wallride ==== Ground316 of the completed tick
             const auto trajectory_input=selector_input(out);
+            trajectory->begin_tick(lab.ticks()); // ==== skate3-phys ==== the previous tick's batch is ready now
             rf::run_post_input(post,pin,[&]{auto in=trajectory_input;in.flags_2476=flags_2476;return trajectory->update(in,*trajectory_world);});
             flags_2468=pin.flags_2468;flags_2472=pin.flags_2472;flags_2480=pin.flags_2480;flags_2484=pin.flags_2484;
             if(grind)flags_2468|=grind->processed.flags_2468&0x0004'0000u; // engagement wipeout bit 18 (post_input.rs)
@@ -3902,6 +3912,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         info.start_velocity={f(jump[0]),f(jump[1]),f(jump[2]),0.f};
                         info.player_jumped=true;
                         const auto launch_input=selector_input(out);
+                        trajectory->begin_tick(lab.ticks()); // ==== skate3-phys ==== one-tick predictor latency (82D68800)
                         trajectory->launch(info,launch_input,*trajectory_world);
                         trajectory->update(launch_input,*trajectory_world);
                         // Fill 82D34150: Air 442 / 128 = the selector's retained launch velocity (Launch 82D678DC).
@@ -3998,6 +4009,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #if defined(SKATE3_HAS_SKATER_DRIVES)
             case PS::BipedGround: case PS::OffBoardPushing: // ==== offboard ==== biped_ground.rs update (offboard_owner.hpp)
                 if(offboard&&lab.skater()){
+                    // ==== skate3-phys ==== offboard/skeleton_ground.rs: the off-board return's standing physical pose reset
+                    if(offboard->reset_pose_pending){offboard->reset_pose_pending=false;
+                        offboard_p.skeleton_motion_velocity={}; // animated_skeleton.motion.velocity_world = 0
+                        reset_skater_to_animation(out,"the standing biped pose (off-board marker return)");}
                     auto c=offboard_context(&out.parts);
                     const auto old_root=roots.animation_to_world;
                     const auto u=obo::update_ground(*offboard,c,flags_2468,[&](const rf::Frame& target){ // skeleton_air apply_board (fast blend)
@@ -4205,6 +4220,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     std::cout<<"GRAPH_SKATER air "<<lab.ticks()-launch_tick<<" ticks, deck rise "<<air_max_y-launch_y<<" m\n";land("landed");}
             }
             gs::TickOutput out;
+            if(graph)graph->set_manual_board_target(manual_on_board); // ==== skate3-phys ==== graph family
             const auto phase=air==Air::ground?(state==PS::SlideGround?gs::PhysicalPhase::slide:state==PS::RevertGround?gs::PhysicalPhase::revert // ==== slide/revert ====
                                                                  :gs::PhysicalPhase::ground):air==Air::takeoff?gs::PhysicalPhase::takeoff
                             :air==Air::grind?gs::PhysicalPhase::grind:air==Air::wipeout?gs::PhysicalPhase::wipeout
@@ -4407,6 +4423,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     in.physical_board=ik_physical_board;
                     const auto hips_part=skater_part_transform(lab.skater()->state.parts[23].local_mass_frame,lab.skater()->state.parts[23].body,ops);
                     in.hips_world_position={f(hips_part[12]),f(hips_part[13]),f(hips_part[14]),f(hips_part[15])};
+                    // ==== skate3-phys ==== DataIn mMostVerticalToeContactNormal = SkeletonCollision+1152 (the highest-Y
+                    // contact normal of parts 15 / 19), copied by UpdateIKData; GeneralUpdate 82BDCAF8 skips UpdateIKData in
+                    // 702, so Teleporting keeps the previous tick's value. Initial (0, 1, 0, 0) (collision_feedback).
+                    if(wipeout&&!(game_owner&&state==PS::Teleporting))toe_contact_normal_1152=wipeout->feedback.foot_normal;
+                    in.toe_contact_normal=toe_contact_normal_1152;
                     in.current_contacts=foot_lines_processed;
                     auto targets=foot_ik->animation_targets(globals); // CalculateTargetTransforms 82BF1990
                     if(board_offset_applied)for(auto& t:targets)t=rf::compose_affine(*board_offset_applied,t); // AddOffsetTransform 82BF1C68
@@ -5200,6 +5221,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 graph->request_checkpoint_stance(marker_return->stance);
                 respawn->reply=rsp::Candidate{t,marker_return->stance,!marker_return->on_board,0.f};
                 teleport_reply_pending=true;
+                manual_on_board=marker_return->on_board; // ==== skate3-phys ==== request_manual
                 std::cout<<"MARKER tick "<<lab.ticks()<<" teleport to "<<t[3][0]<<','<<t[3][1]<<','<<t[3][2]<<(marker_return->on_board?" on board":" off board")
                          <<" stance "<<marker_return->stance<<" (Actor::Teleport -> Teleporting 702)\n";
                 return {r,false};
@@ -5226,6 +5248,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(trajectory_world)if(const auto hit=trajectory_world->thin_line_hit(start,end))t[3]={hit->position[0],hit->position[1]+0.15f,hit->position[2],t[3][3]};
             const auto stance=graph->checkpoint_stance();graph->request_checkpoint_stance(stance);
             respawn->reply=rsp::Candidate{t,stance,true,0.f};teleport_reply_pending=true;
+            manual_on_board=false; // ==== skate3-phys ==== request_manual (an off-board arrival)
             std::cout<<"WORLD location teleport to "<<t[3][0]<<','<<t[3][1]<<','<<t[3][2]<<" off board stance "<<stance<<" (Actor::Teleport -> Teleporting 702 -> 500)\n";
             return true;
         };
@@ -5240,6 +5263,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // HOST automation: scripted controller ticks before presentation.
         std::uint64_t scripted=0;
         std::optional<viewer::host::ScriptInput> record_script;std::uint64_t record_ticks=0,record_tick=0,record_tail=0;
+        WORD record_marker_buttons=0; // ==== skate3-phys ==== the recorded tick's scripted LB / D-pad for the session marker
         std::optional<viewer::host::ScriptInput> f8_script;std::uint64_t f8_tick=0;std::optional<std::uint64_t> f8_test_quit; // --f8-replay
         if(script_path){
             if(!graph)throw std::runtime_error("--script-input needs the graph skater (stock banks, graphs and db.big)");
@@ -5937,6 +5961,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // --record: exactly one scripted tick per frame, drawn at alpha 1, one PNG each.
                 if (record_tick < record_ticks) {
                     const auto rs=record_script->pad(record_tick);
+                    record_marker_buttons=rs.buttons;
                     tick_pads={};tick_pads[0]=gs::PadState{rs.buttons,rs.left_trigger,rs.right_trigger,rs.left_x,rs.left_y,rs.right_x,rs.right_y,false};tick_device=0;
                     const viewer::host::RawPad raw{rs.left_x,(rs.buttons&(XINPUT_GAMEPAD_A|XINPUT_GAMEPAD_X))!=0,(rs.buttons&XINPUT_GAMEPAD_B)!=0,false,false,false,false,rs.left_y,rs.right_x,rs.right_y};
                     const auto script_pad=viewer::host::decode(raw,{},XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
@@ -5974,7 +5999,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // SessionMarkerUse; PlayerUI::UpdateSessionMarker 82898FC8 each 60 Hz tick); holding LB opens the original quick
             // menu (hud2/hudphonelist). Keyboard: Q is LB; with Q held, Down places and Up returns.
             {
-                const WORD marker_buttons=found_slot>=0?pad_state.Gamepad.wButtons:0;
+                // ==== skate3-phys ==== --record replays a script's Go To Marker / place like the scripted runner does
+                const WORD marker_buttons=static_cast<WORD>((record_script?std::exchange(record_marker_buttons,WORD{0}):WORD{0})|(found_slot>=0?pad_state.Gamepad.wButtons:0));
                 const bool key_lb=!menu_open&&viewer.key_down('Q');
                 const auto tick_now=marker_test_clock;marker_test_clock+=static_cast<std::uint64_t>(steps);
                 const bool test_place=marker_test&&tick_now>=marker_test->first&&tick_now<marker_test->first+30;

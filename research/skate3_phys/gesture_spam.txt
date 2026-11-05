@@ -1,0 +1,24 @@
+# Gesture spam (HOST automation, script_input.hpp): ten flick-it tricks back to back, standing still on the board
+# after --advance-ticks 60. Each trick: a short 6-tick crouch, then the stock skater.pat trace; 50 ticks apart, so every
+# flick comes right as (or just before) the previous trick lands.
+0    right 0 -1 6
+6    flick Kickflip
+50   right 0 -1 6
+56   flick Heelflip
+100  right 0 -1 6
+106  flick 360Flip
+150  right 0 -1 6
+156  flick Hardflip
+200  right 0 -1 6
+206  flick VarialKickflip
+250  right 0 -1 6
+256  flick PopShuvit
+300  right 0 -1 6
+306  flick FSPopShuvit
+350  right 0 -1 6
+356  flick Kickflip
+400  right 0 -1 6
+406  flick Heelflip
+450  right 0 -1 6
+456  flick 360Flip
+560  end

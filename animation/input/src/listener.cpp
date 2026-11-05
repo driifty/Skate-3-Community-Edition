@@ -34,6 +34,9 @@ TickIntents InputListener::tick(ActionMap& map, const ListenerContext& context) 
     if (context.offboard_observation)
         for (const auto& i : produce_offboard_analog(controller_, *context.offboard_observation)) publish(i);
     for (const auto& i : produce_offboard_discrete(controller_, context.actor_flags, context.air_reckoning_active)) publish(i);
+    // ==== skate3-phys ==== NoInput after every producer (Skate 2 port's Skate 3 animation_phase.rs; TU3 8259ADC8).
+    const bool pushing = out.action_intents.contains("NewPush") || out.action_intents.contains("Pushing");
+    if (no_input(controller_, pushing, context.air_reckoning_active)) publish({"NoInput", 1.0f});
     return out;
 }
 
@@ -43,7 +46,9 @@ std::optional<GameplayActions> PadInput::tick(const std::array<std::optional<Xbo
     const std::size_t next = active_ ^ 1u;
     for (std::size_t slot = 0; slot < device_slots; ++slot) {
         if (states[slot]) {
-            const auto values = convert_xbox(*states[slot], subtype_7[slot] ? 1 : 0);
+            // ==== skate3-phys ==== gameplay reads the line after PlayerInputData Pack / Unpack (82898920 -> 82695438).
+            const auto converted = convert_xbox(*states[slot], subtype_7[slot] ? 1 : 0);
+            const auto values = round_trip_ ? player_input_round_trip(converted) : converted;
             cache_[next][slot] = HistoryRecord(values);
         } else {
             cache_[next][slot].clear_count();

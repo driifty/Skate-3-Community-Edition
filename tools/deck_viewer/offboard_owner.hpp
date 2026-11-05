@@ -403,6 +403,9 @@ inline research::ContactMaterialWords words_of(const Material& m) {
 }
 
 struct Owner {
+    // ==== skate3-phys ==== BipedGround Enter after an off-board marker return: reset the physical skater to the standing
+    // drive pose before the first Biped update (the Skate 2 port's Skate 3 offboard_reset_pose_pending).
+    bool reset_pose_pending{};
     ob::settings::Settings settings;
     ob::ground_lifecycle::CollisionSettings collision_settings{};
     // ---- skate-game biped_ground::Owner
@@ -505,6 +508,9 @@ struct Context {
     wipeout_owner::Owner* wipeout{}; // shared requests / controller / feedback / board ground (nullptr: --host-wipeout)
     Processed p;
     const std::array<research::PoseWords, 24>* parts{}; // this tick's mapped animation parts (animation record pose)
+    // ==== skate3-phys ==== a marker / location return OFF the board is still on its reset ticks (the Skate 2 port's
+    // Skate 3 teleport_state.rs manual_on_board == Some(false), kept until a 5xx state is published).
+    bool manual_offboard_return{};
 };
 inline rf::wipeout::SkeletonController& controller_of(Owner& o, Context& c) { return c.wipeout ? c.wipeout->controller : o.own_controller; }
 inline bool& partial_ragdoll_of(Owner& o, Context& c) { return c.wipeout ? c.wipeout->partial_ragdoll : o.own_partial_ragdoll; }
@@ -619,6 +625,17 @@ inline void enter_ground(Owner& o, Context& c) {
     in.previous_state_2504 = p.state_2504;
     in.previous_frame_up_208 = p.effective_192[1];
     in.body_position_15872 = o.com_lift.com_frame[3]; // 82BDE398..3E0: COM frame 15824 + 48
+    // ==== skate3-phys ==== (Skate 2 port's Skate 3 biped_ground.rs enter; a PC host fix there, no TU3 address): an
+    // off-board marker / location return reaches this Enter through the PhysicsGround reset ticks, whose reckoning
+    // velocity (Processed608) and crouched board pose are not the skater's; entered with them the biped set off and
+    // bailed on its 3rd tick (pose error, request 18). TU3's 500 entry sees a settled ~0 Processed608 (recording
+    // tu3-20261031-143423 rows 1124..1126). Start such a return standing: no entry velocity, the COM seeded from the
+    // standing pose (this tick's hips drive frame), and the physical pose reset before the first update.
+    if (c.manual_offboard_return && c.parts) {
+        in.processed_velocity_608 = {};
+        in.body_position_15872 = rf::compose_affine(p.effective_192, frame_of((*c.parts)[23]))[3];
+        o.reset_pose_pending = true;
+    }
     const auto placement = o.ground.enter(in);
     o.controller.place({placement.frame, placement.planar_velocity, placement.body_position, p.state_2508, p.state_2504, p.effective_192});
     ob::ground_feet::enter_feet(o.feet, c.foot_ik->state, p.state_2504, p.state_2508); // 82D30B44

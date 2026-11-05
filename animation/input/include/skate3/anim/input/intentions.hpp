@@ -33,6 +33,10 @@ struct PushPreferences {
 std::vector<Intent> produce_riding(const DerivedControllerInput& controller, std::uint32_t actor_flags,
                                    PushPreferences preferences);
 
+// TU3 Fill 8259A6C0..A75C (NoInput, emitted 8259ADC8): true when nothing is held / deflected. `pushing` is any final
+// NewPush or Pushing intent; `air_reckoning_active` is PhysOut bundle+8 byte452.
+bool no_input(const DerivedControllerInput& controller, bool pushing, bool air_reckoning_active);
+
 // steering_intentions.rs: local Turn/HardTurn/HardTurnCrouch dataflow of
 // 825999F0. Absence is retained: native never emits a zero Turn.
 struct SteeringIntentions {

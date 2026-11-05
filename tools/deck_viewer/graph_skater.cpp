@@ -272,6 +272,7 @@ struct GraphSkater::Impl {
     ref::PushLimits push_limits;
     V4 previous_lateral_tilt{}; // AnimationFeedback 82DEFB6C..FB7C
     std::optional<ref::Frame> skeleton_root; // previous physics tick's animation_to_world (set_skeleton_root)
+    std::optional<bool> manual_on_board;     // ==== skate3-phys ==== set_manual_board_target
     // ProcessAnimAttributes scalar/flag subset of the previous animation tick.
     struct Processed {
         float turn{}, balance{}, hard_turn{};
@@ -481,6 +482,7 @@ void GraphSkater::set_skeleton_root(const std::array<std::array<float, 4>, 4>& a
     impl_->skeleton_root = animation_to_world;
 }
 void GraphSkater::set_foot_ik(std::optional<FootIkObservation> observation) { impl_->foot_ik = observation; }
+void GraphSkater::set_manual_board_target(std::optional<bool> on_board) { impl_->manual_on_board = on_board; }
 // ==== wallride ====
 void GraphSkater::set_board_ground(std::optional<BoardGroundObservation> observation) { impl_->board_ground = observation; }
 void GraphSkater::set_camera_basis(std::optional<std::array<std::array<float, 3>, 3>> basis) { impl_->camera_basis = basis; }
@@ -593,6 +595,8 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     // state_selector.hpp); HOST without one (--host-air-owner: 100 / 200).
     const std::uint32_t state_16 = publication ? publication->state_16 : phase == PhysicalPhase::air ? 200u : 100u;
     const std::uint32_t category_12 = state_16 / 100u * 100u;
+    // ==== skate3-phys ==== State75 (82DB7678 / 7694 category == 500), or the manual return's target on its reset ticks
+    const bool graph_offboard = I.manual_on_board ? !*I.manual_on_board : category_12 == 500u;
     {
         FilteredState::Grind published_grind; // Runtime::filtered_output of the Grinds block (400..405 only)
         if (publication && state_16 >= 400u && state_16 <= 405u) {
@@ -1010,7 +1014,7 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     // ==== bails ==== 82898B80..8BE0: with State75 clear the remap runs on State+83 instead (the Wipeout300 Fill,
     // 82D3EF84, and the FootPlant Fill's 626 || 627, 82D7112C), so the bail's WipeoutControlX / Y (Processed2824 /
     // 2828, read as world X / Z by 82D3C3F8 / 82D3CB50 / 82D3DD40 / 82D3E678) are camera-relative too.
-    const bool remap = category_12 == 500u ? !offboard.flag_304 && state_16 != 503u : publication && publication->state_83;
+    const bool remap = graph_offboard ? !offboard.flag_304 && state_16 != 503u : publication && publication->state_83;
     std::optional<std::array<float, 2>> offboard_axes;
     if (remap && I.camera_basis)
         offboard_axes = input::offboard_camera_axes({actions.value(64), actions.value(65)}, *I.camera_basis);
@@ -1136,7 +1140,7 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     m.bump_acceleration = ground_acceleration; // REF PhysOutAnimation 112 (82DF0508)
     m.gesture_physical = motion::native::GesturePhysical{
         offboard.owner && (I.previous_offboard_2480 & 0x1000u) != 0u, // REF 82DB74D8 Processed2480 bit 12 (HippyJumping; HOST false with --host-offboard) ==== offboard ====
-        category_12 == 500u,                         // REF category_12 == 500 ==== offboard ====
+        graph_offboard,                              // REF category_12 == 500 (skate3-phys: or the manual target) ==== offboard ====
         I.gesture_selections,                        // REF AnimationProfile gesture selections (the record's)
         false,                                       // REF suppress_up: a HUD claiming D-pad Up (sub_82B988B8; none shown)
         true};                                       // REF force_brake_bypass: !FE state 55 / 27 on the stack (sub_82594AA8), true in play
@@ -1191,7 +1195,7 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     physical.physical_stance = {skater.packet.regular_stance, skater.packet.riding_switch};
     physical.foot_frame = motion::push::PushFootFrame{left_foot, right_foot, deck_position, deck_y, deck_z, flipped};
     physical.board_present = offboard.flag_311;          // REF OffBoard 311 ==== offboard ====
-    physical.physical_28_byte75 = category_12 == 500u;   // REF category_12 == 500
+    physical.physical_28_byte75 = graph_offboard;        // REF category_12 == 500 (skate3-phys: or the manual target)
     physical.time_since_teleport = m.riding.time_since_teleport;
 
     // ------------------------------------------------ advance

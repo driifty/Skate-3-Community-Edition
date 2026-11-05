@@ -1,0 +1,185 @@
+# Skate 3 physics from the Skate 2 port (branch `skate3-phys`, 2026-11-05)
+
+User request: "the skate 2 port has now got a complete implementation of the skate 3 physics animation and trick scores
+assume our implementation is incorrect ... the docs for the skate 3 physics should also include ida offsets too so check
+against them if not sure", plus mid-task: "the like offboard to onboard needs changing too, ours is very very buggy".
+
+Branch `skate3-phys` (worktree `..\skate3-phys`, based on main c7cec44). Build: `skate 3 cpp\build-skate3-phys` (fresh cmake
+dir, Release), launcher `skate 3 cpp\build-skate3-phys\run.bat`. Labels: RECOVERED (read in TU3 code with my own IDA copy
+`research/private/tu3/symbols/sk83_tu3-s3phys.i64` or the ReXGlue listing), INFERRED, HOST (port glue, no TU3 counterpart).
+TU3 identity warning unchanged: the base-XEX/TU3 identity/signature question in HANDOFF still stands.
+
+## 1. What the Skate 2 port's Skate 3 physics is
+
+- Skate 2 Rust port 0.3.0 (`skate 2 rust rewrite`, commit 54a89fa). Its Skate 3 physics is
+  `crates/skate2-core/src/physics/modes/skate3/` (physics 38k lines, graph_host 14k) on top of the vendored engine
+  `vendor/skate3-engine/crates/{skate-core,skate-data,skate-dynamics}`.
+- `SOURCE-SNAPSHOT.json` / `SOURCE_PORT.json` / `UPSTREAM-SYNC.json`: both are captures of the SK8-ENGINE
+  `skate-3-rust-engine` (base 60efdef, synced to upstream 2e16697) with local changes. That upstream is exactly our read-only
+  `skate 3 recomp` checkout (HEAD 2e16697), which is what our C++ reference ports (`skate3::viewer::reference::*`,
+  `*_vs_rust.cpp`, `research/private/*-ref-stage`, built 2026-10-27/28) were taken from.
+- So "S2's Skate 3 physics" = R (upstream) + the friend's fixes. The work split in two:
+  1. the friend's fixes = the S2-vs-R delta (format-insensitive statement diff, `research/skate3_phys/treediff2.py`;
+     file lists `research/skate3_phys/files_*.txt`): skate-game physics 173 files / ~2.8k statements, skate-core 194 files
+     (~2.3k, of which menus/camera ~430), graph_host 34 files (~330), skate-dynamics 5 files (format only);
+  2. places where our own C++ integration departs from that code (the mount wiring, section 5).
+- The TU3 addresses are in the S2 source comments (its `docs/evidence/*.md` are Skate 2 sk82 evidence, not TU3).
+- License: S2 0.3.0 and the Skate 3 Rust Engine are GPL-3.0-only. Our repository has no license file and already ports that
+  engine (bit-exact reference ports). The new ports below are more of the same; attribution is in
+  `docs/licenses/SKATE3_RUST_ENGINE_ATTRIBUTION.md`. Licensing the repository is the user's decision.
+
+Per-subsystem evidence (subagent reports, read-only research, written against the base c7cec44; where they say "not ported"
+the status column below is current): `research/skate3_phys/A_onboard.md` (on-board game physics), `B_offboard.md`
+(off-board), `C_core.md` (engine core + dynamics), `D_anim_scoring.md` (animation graph, gestures, scoring), `E_mount.md`
+(off-board -> on-board wiring).
+
+## 2. What changed (all in this branch)
+
+| id | subsystem | change | TU3 evidence | label | files |
+|----|-----------|--------|--------------|-------|-------|
+| P1 | input (riding listener) | emit `NoInput` (after every producer), `ExitGrind` (raw rising edge of push L/R or brake, no actor gate) and `AutoPumpAngle` / `AutoPumpMag` (left stick, unless the automatic push owns it) | Fill 825999F0 decompiled: ExitGrindIntent / AutoPumpAngle+Mag / NoInputIntent emitted under exactly those conditions (8259A214..A2C8, 8259A510..A53C, 8259A6C0..A75C, emitted 8259AAA4 / AD94 / ADC8) | RECOVERED | `animation/input/src/intentions.cpp`, `listener.cpp`, `intentions.hpp` |
+| P2 | input (pad) | the whole pad line goes through PlayerInputData Pack/Unpack: buttons 0/1, triggers trunc(x*255)/255, sticks trunc((pos-neg)*127)*(1/127); the gesture-only 1/127 workaround (HANDOFF 44 FIX 3, "code site not found") is replaced by it | Pack 828E1F98 / Unpack 828E2260 decompiled (127.0 / 255.0 multiplies, int truncation, Unpack 0.007874016 / 0.003921569); the earlier gesture_rx/ry measurements are this round trip | RECOVERED | `animation/input/src/controller.cpp` (`player_input_round_trip`), `listener.cpp` (`PadInput::tick`), `gesture.cpp` |
+| P3 | foot IK | support failure tests the most vertical toe contact normal Y > 0.7 (SkeletonCollision+1152, kept through 702), not the hips' world Y (a height in metres, so it was always "failed": TellAnimDontPushOrBrake / SkateboardDontPush whenever that branch ran) | 82BEFC80: `vspltw` lane 1 of `mDataIn.mMostVerticalToeContactNormal`, `vcmpgtfp` vs 0.7 | RECOVERED | `tools/deck_viewer/foot_ik.hpp`, `main.cpp` |
+| P4 | air trajectory | a predictor batch completes on a later tick than its launch (`begin_tick`; the Rust-reference test path keeps same-call completion) | TrajectorySelector::Update 82D68800 waits on `mPhysicsPredictorQuery` `mIsReady` / `mFutureResult` | RECOVERED (structure) | `air_trajectory.hpp/.cpp`, `main.cpp` (4 call sites) |
+| P5 | skater world contacts | each skater body is culled against the world with its own collision group (`pair_group`), not the assembly group: biped legs (17) / torso (18) never touch the world | 8277BD40..BD7C: bit test of body+212's group vs the world group in the 21-row table | RECOVERED | `src/deck_lab.cpp` |
+| P6 | shove | the shove channel uses its attributes (`use_attributes = !anticipation`) so the clip's Shoving (Processed2484 bit 19) reaches physics | S2 infers it from 82BBCDF0's stack; not re-checked | INFERRED | `animation/host/src/motion/hand.cpp` |
+| P7 | off-board marker / location return | S2's manual target: kept through 702 and the reset ticks, cleared once the target family is published; while set it is the graph's off-board byte (State75: graph, gestures, stick remap); at BipedGround Enter after an off-board return: Processed608 = 0, the COM seeded from the standing hips drive frame, the animated velocity zeroed and the physical skater reset to the standing pose before the first Biped update | S2's own PC host fix (no TU3 address). TU3 recording tu3-20261031-143423 rows 1123..1126: 702, 100 x2, 500 with a settled ~0 Processed608 and no wipeout | HOST (TU3-consistent) | `main.cpp`, `offboard_owner.hpp`, `graph_skater.cpp/.hpp` |
+| P8 | tests | input unit tests expect the raw-edge ExitGrind; `anim_input_rust_parity` runs with the round trip off and filters the four TU3-only intents (the reference has neither); `foot_ik_vs_rust` feeds the reference's operand | - | - | `animation/input/tests/*`, `foot_ik_vs_rust.cpp` |
+
+## 3. Disagreements settled against S2 (ours kept)
+
+| id | S2 change | why ours stays | evidence |
+|----|-----------|----------------|----------|
+| K1 | landing quality (CalcLandingQuality 82DE61D0 output) retained between landings, reset only on teleport | its only writes are `PhysOut_Animation` +80..+96 / +163 (Sketchyness*), and `Update5_ProcessOutput` 82DB6EC0 calls the PhysOut default reset 82DE53F0 unconditionally every tick, which memcpy's the 176-byte `PhysOut_Animation` block (PhysOut+56) from defaults. R (reset every tick) = TU3 | RECOVERED (struct layouts from the IDA copy) |
+| K2 | grab interactable accepts a ray hit at fraction 0 | S2's own comment calls it a "PC prop-menu repair"; R / ours / TU3 require fraction != 0 | S2 source |
+| K3 | no animation transition-node pool (4 nodes / 3 blends) | ours has it from TU3 (HANDOFF 44 FIX 1, 82D181D0 / 82D186F8) and it is what makes the TU3 nate pop reproduce | HANDOFF 44 |
+| K4 | puddle drag / grip / wipeout 12, shove probe, world proxies, streamed-world plumbing, prepared triangles | Skate 2 host features (weather, props, world streaming) | S2 source |
+
+## 4. Checked, not ported (reason)
+
+| id | item | reason / what would settle it |
+|----|------|-------------------------------|
+| N1 | S2 respawn `occupants()` = TestForLWRespawnContraints 82BFB928 (pedestrian / vehicle radii Hash_E64C980EE2114070 / Hash_59E1F2B3CDC4E658) | needs the living world's actor positions plumbed into `respawn.hpp` (`occupants` still returns true); worth doing with the living-world work |
+| N2 | S2 respawn stance restore (`restore_foot_forward`, flip of an on-board checkpoint when mirrored, biped `flip_heading`) | no TU3 address on the change and no recording of a stance-mismatched bail; check a TU3 bail in switch with a regular-stance checkpoint first |
+| N3 | collision-plane override from Processed880 / 896 under Processed2480 bit 0 (S2) / bit 1 (R), off-board | our animation side does not produce AnimOut 10880 / Processed880 yet (always 0), so either bit would put the plane at the origin; port with the 880 producer |
+| N4 | OB_* attribute kinds: ours dispatches only kind 0 (`graph_skater.cpp` attribute block), S2's process_attributes dispatches every kind != 3 | R's attribute dispatcher is structured differently; needs a TU3 check of the attribute dispatch before changing a pipeline every graph flag goes through |
+| N5 | board-vs-own-skater contact filter location (S2 `owned_attached`, 82768418, vs ours inside BoardGround 82C07F30..7F4C) and BoardGround `update_with_groups` (collision_flags bits 27..30) | different mechanism, same effect for normal riding; S2's host never calls `update_with_groups` |
+| N6 | OffBoardPushing 502 / MovingObject / object intentions (8259C4B0) / skitching 104 kernel | prop pushing and skitching are not in this build (teammate 29d6cc5 has its own pushing port) |
+| N7 | PhysicsAir Update `UpdateAirCollision` 82D91660 re-requests | HANDOFF 45 notes them as minor; unchanged |
+| N8 | landing-tick root / reckoning order (E2: the ground reckoning should run after the selection, 82D8C8F0, so a landing tick can re-derive the root) | HANDOFF 44 "OPEN (landing half)"; a structural move of the reckoning in main.cpp, not attempted here |
+
+Subsystems where S2 = R = ours (nothing to do; detail in the appendix reports): contact solver, contacts, joints/drives,
+skeleton_body construction/runtime/drive dynamics/collision feedback, grind contact/forces, wipeout_state, crouching,
+playback / phase_blend / channel playback, filtered state, board possession / retrieval / hold / LetGo / hand-back,
+ground sync, grab scene, biped air / air launch / landing state, surface frame, slide, movement, footplant (refactored,
+behaviour-identical), ground jump (S2 dropped the hippy branch; ours is the listing transcription without it), WipeoutControlX
+sign and State83 camera remap (already as S2), skate-dynamics (format only), gesture recogniser (identical; S2 has no 1/127
+step of its own because P2 covers it).
+
+## 5. Off-board -> on-board (user: "very very buggy")
+
+Findings (`research/skate3_phys/E_mount.md`):
+- The Enter / Exit / SetPhysicsState / selection wiring of the standing mount, air mount, landing on the deck and the hand-back
+  is a faithful port; the standing-mount state sequence equals TU3 tick for tick (TU3 143423 rows 349..362 vs
+  offboard_drop_pickup 419..432, including the 100 / 103 flapping, which TU3 does too).
+- Proven bug, fixed (P7): an off-board marker / location return went 702 -> 100 -> 500 -> 300 on its 3rd tick (pose error,
+  request 18). The same route is used by the bail respawn off board, Challenge Map locations and district arrival.
+- Coverage gap: every mount script mounts at rest (<= 1.9 m/s). 11 of the 20 `500 -> 200` mounts in the TU3 recordings are
+  RUN mounts (COM 6.7..9.8 m/s, board pulled in at 9..22 m/s). That path has no script and no comparison yet; TU3 reference
+  rows: tu3-20261101-193629 440..540 (`research/skate3_phys/E_mount.md` section 2). Next step: a run-mount script compared
+  against those rows.
+- Open (N8): landing ticks keep the previous state's reckoning for the root.
+
+## 6. Trick scoring (compare-only, at the parent session's request)
+
+Driifty's retail scoring (origin/main 29d6cc5, `src/scoring.cpp`, `tools/deck_viewer/score_feed.hpp`, `scoring_retail.hpp`) is
+his fresh work and is NOT changed here; this branch is based on c7cec44 (before that merge), whose `trick_feed.hpp` banks base
+points only. S2 scores Skate 3 with the Skate 2 ScoreModule plus ~20 `skate3_enabled()` branches citing TU3. Where S2 differs
+from 29d6cc5 (detail and file:line in `research/skate3_phys/D_anim_scoring.md` section S):
+
+| id | topic | S2 | 29d6cc5 | TU3 that settles it |
+|----|-------|----|---------|---------------------|
+| S1 | collector selection for flatground tricks | animation-category override (class 0 -> Ground, 3 -> Air, state 600 -> Special); R has the same, so TU3-backed | not ported | S2 / R module_selection; changelog "Fixed scoring parity mistakes with flatground tricks" |
+| S2 | trick conversions (darkcatch etc.) | LINKS table registered; gate on `LINKS.0` (R gates on `.1`) | conversions never registered | the stride-24 table 820862A8: which int the air collector tests |
+| S3 | landing reward | clean factor (vault 0x5a2d..., 1.1) and sketchy from CalcLandingQuality's result | clean factor missing; sketchy by graph-state string | CheckForAirSequenceReward 82DEA800, reward 82DA32F0..3304 |
+| S4 | manuals | no speed gate; id from flag bit 27; distance along the board velocity with a 0.005 m step threshold; tracker score only | speed gate, other id rule, plain distance, base banked | UpdateManual 82DAA8E0, 82DB0588 |
+| S5 | powerslide / revert | powerslide banks max(base, tracker); revert banks its scorable once, no RevertPoints | sum; +RevertPoints | UpdateRevert 82DAAC10 |
+| S6 | spin scoring | rotation tracker (rotation.rs, identical in R) | yaw-delta stand-in | UpdateSpinMetric 82DA8BE0, RotationTracker 82DAC880 / 82DAC9D0 / 82DACB20 |
+| S7 | score hold while the air trajectory is locked | ScoreHolder+0x1C5D from PhysOut_Air+452 | none | ScoreModule::Update 82DA3520, 82DA8E90 / 82DA8FD8 |
+| S8 | hippy jump / off-board collector, hippy flip | ported (0.2 start scalar unless > 4 m/s) | hippy states mapped to air | 82DABE98, 82DAC068 |
+| S9 | Hall of Meat | WipeoutScorer | none | 82DAE4F0, 82DAEBC0 / 82DAECB8, 82DAD640 |
+| S10..S13 | repeat scalar timing, line end conditions, trick-name composition, data adapter | see appendix | partial / base names | display 825E51A0 / 825C2700 / 82DA4EE8, RefreshTrickDisplay 82619580 |
+
+## 7. Regression (37 scripts, hidden, --advance-ticks 60 where the script asks, fresh save copy per run)
+
+Baseline = this branch before any change (= main c7cec44), built in build-skate3-phys and frozen. Comparators: line-level
+(log lines up to SCRIPT_DONE, presentation lines dropped) and outcome-level (state transitions, sequences, landings, wipeouts,
+grinds, SCRIPT_DONE phase / launches / landings / diagnostics / final graph state). Attribution: per-port A/B runs of the
+differing scripts with a TEMPORARY env switch that reverted one port at a time (removed before the commit; the final exe has
+no switch).
+
+- All 37 runs exit 0 with 0 graph diagnostics, in every build.
+- Line level: 37 of 37 logs differ numerically from main. Expected: P2 quantises every stick / trigger value of every script
+  (e.g. 0.8 -> 101/127), so all trajectories move in the low decimals from the first stick input.
+- Outcome level: 29 of 37 identical to main. Stage 1 (P1..P6) and stage 2 (+ P7) give the same outcomes on all 37 (P7 only
+  acts on marker / location returns, which no script uses).
+- The 8 that differ, and the port that causes each (reverting it alone restores main's outcome):
+
+| script | what changes | cause |
+|--------|--------------|-------|
+| ride_ollie_kickflip | main recognised the kickflip flick at 361 but had slipped into RidingIdle.Bumped at 325 and never reached the anticipation, so no kickflip; now the anticipation runs at 330 and the kickflip lands (+100, TRICK kickflip): the script's intended line | P2 pad round trip |
+| boneless | the grind after the boneless enters as 401 FiftyFifty at 337 instead of 403 FiveO at 336 (and the script ends grinding) | P1 intents (NoInput coasting friction in the hands-off stretch) |
+| grind_ledge | an extra ollie at 377 (3 take-offs instead of 2); neither build grinds the ledge | P1 intents |
+| handplant | the grind (401 -> 403 FiveO) lasts to 476 and leaves through 701 -> 200 -> 201 -> 100 (a second landing at 507) instead of leaving 403 at 363 (701 -> 100 at 369) | P1 intents (ExitGrind / NoInput) |
+| wallride | the wall-ride take-off 2 ticks earlier (521 vs 523), then a later ollie and a re-take-off (4 landings instead of 2) | P1 intents (reverting P4 gives a third result) |
+| footplant | final idle state Riding...Idle instead of Bumped | P1 intents |
+| surface_grass | final idle state Bumped instead of Riding...Idle | P1 intents together with P4 (reverting either restores main) |
+| surface_water | the water-wipeout teleport one tick earlier (274 vs 275), same sequence | low-decimal shift; not attributed further |
+
+P3 (foot IK), P5 (world culling) and P6 (shove) change no outcome in the 37 scripts (they act on the biped / support / shove
+paths the scripts reach only briefly).
+
+CTest (build-skate3-phys, Release, all 131): 130 pass. `anim_graph_parity_replay` fails with 215 / 217 scenarios identical
+(goofy_holddark_Kickflip_8 and _14 differ on their last tick, out.cmd 29 vs 25); main's own build-vulkan-debug exe (2026-11-03)
+gives the identical 2 mismatches on the same recordings, so it predates this branch. `anim_input_rust_parity` passes with the
+TU3-only additions filtered (P8).
+
+Pre-existing build break fixed on the branch: `viewer/examples/pause_menu_host.hpp` (from c7cec44) used `std::max` where four UI
+test targets include windows.h without NOMINMAX; `(std::max)` makes the full build clean. Main needs the same one-token fix.
+
+## 8. Clips
+
+`skate 3 cpp\build-skate3-phys\clips\` (60 fps, hidden `--record` runs on fresh save copies, Easy, University). For each clip:
+`*_skate3phys.mp4` (this branch), `*_main.mp4` (main c7cec44 with the same input) and `*_side_by_side.mp4` (main left, branch
+right). Inputs: `research/skate3_phys/gesture_spam*.txt`, the TU3Trace recordings named below.
+
+| clip | input | main | skate3-phys |
+|------|-------|------|-------------|
+| 1 gesture spam, back to back | ten flick-it tricks 62 ticks apart from standing (`gesture_spam62.txt`) | Kickflip, 360 Flip, Varial Kickflip, FS Pop Shuvit, Heelflip; every other flick (8 ticks after a landing) ignored; no bail | identical trick list and timing |
+| 1b gesture spam, tight | ten flicks 50 ticks apart (`gesture_spam.txt`): each next flick lands mid-air | Kickflip, Late Heelflip, bail at 124; after the respawn Kickflip, Late Heelflip, a second bail | the same first half; no second bail |
+| 2 speed glitch (spread eagle) | TU3Trace `replay.txt` (TU3 tu3-20261031-131529 rows 6563..6776; TU3's own F8 runs in tu3-20261101-181313 / -184704) from riding at 297.07, 73.09, -471.48 (yaw -157.5), off-board marker 313.11, 74.54, -410.14: Go To Marker, sprint, X jump, RS down, Y | marker return, 501 at k 82 and the hand-back 501 -> 200 at k 129 as TU3; hand-back 22.8 m/s, rides at ~21.5 | the same ticks; hand-back 22.6 m/s (TU3 group A: 22.58..22.61 on all three of its 181313 runs), rides at ~19 (TU3 A: the board then hits the skater and rides at 9.2; TU3 B keeps 30) |
+| 3 nate pop | the playtest's F8 example (`natepop-example.txt` = TU3 tu3-20261030-203226 rows 1736..2329) from the settled default spawn | 103 at 571 -> 200 PhysicsAir 575 -> 201 576 -> lands 631 (55 air ticks), 14 tricks | 103 571 -> 200 575 -> 201 576 -> lands 632 (56 air ticks, TU3 60), the same 14 tricks |
+
+The backwards cannonball (TU3 tu3-20261031-143423: four F8 replays, hand-back 47.2 m/s, Go To Marker -> 702 -> 100 x2 -> 500 ->
+501 x47 -> 200): cut with `cut_replay.py tu3-20261031-143423 1109 1500` (`--spawn 314.852,73.085,-412.468 --spawn-yaw 30.12
+--marker-preset 315.292,74.545,-411.456,-152.72`). Main bails on the 3rd tick after the off-board marker return (500 -> 300,
+pose error request 18). The branch stands (P7): 702, 100 x2, then 500 for 228 ticks like TU3, and the walk matches TU3 within
+~0.1 m (COM at the jump 315.80, -416.11 vs TU3 315.88, -416.13). The board's knock at the 500 entry matches TU3 within a few cm
+for ~70 ticks; after it lands, the walking skater kicks it harder than in TU3 (2 m/s vs ~0.8 at k ~88) and it rolls on at 0.23 m/s
+to ~2 m from the jump spot (TU3: ~3.3 m), so the port's jump is predicted onto the board (Motion.Mount.Air.IntoLandingOnBoard,
+503) instead of the in-air retrieval: no speed glitch on this line yet. The same happens with every other port of this branch
+turned off, so it is not caused by them. Next: the board-vs-legs contact during the first walking steps after the return.
+
+Harness fix (HOST, main.cpp): `--record` fed the script's pad to the physics but not to the session marker (only the live
+controller reached marker_step), so a recorded replay could not Go To Marker; the recorded tick's scripted buttons now reach it,
+like the scripted (non-record) runner. The "main" speed clip was recorded with c7cec44 + only this hunk (scratch worktree).
+
+## 9. Reproduce
+
+- Build: `cmake -S ..\skate3-phys -B build-skate3-phys -G "Visual Studio 17 2022" -A x64 -DSKATE3_BUILD_VIEWER=ON
+  -DSKATE3_BUILD_FEATURE_VIEWER=ON -DSKATE3_BUILD_DECK_VIEWER=ON -DSKATE3_BUILD_MISSIONS=ON` (+ the Lua / joystick / stock asset /
+  Vulkan paths as in build-cartwheel), `cmake --build build-skate3-phys --config Release --target skate3_deck_viewer`.
+- Play: `build-skate3-phys\run.bat` (University, Easy, copy of the save in `build-skate3-phys\test-profile`, F8 = the nate pop
+  example).
+- Replays: `research/skate3_phys/cut_replay.py STEM FIRST LAST OUT` cuts a TU3Trace recording into a port script and prints the
+  spawn / marker arguments.

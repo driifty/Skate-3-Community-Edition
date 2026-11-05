@@ -297,6 +297,12 @@ public:
     AirTrajectoryRuntime(SelectorSettings settings, GrindEvaluator grind);
     bool launch(const LaunchInfo& info, const SelectorInput& input, const TrajectoryWorld& world);
     bool update(const SelectorInput& input, const TrajectoryWorld& world);
+    // ==== skate3-phys ==== the physics tick about to run (Skate 2 port's Skate 3 air_trajectory/mod.rs begin_tick).
+    // TU3's predictor queries resolve in the world step after their launch (TrajectorySelector::Update 82D68800 tests
+    // mPhysicsPredictorQuery mIsReady / mFutureResult), so a batch completes on a later tick, never the one that
+    // submitted it. Callers stamp the tick before launch / update; a runtime that is never stamped (the Rust-reference
+    // trace replay, air_trajectory_tests) keeps the reference's same-call completion.
+    void begin_tick(std::uint64_t tick) { tick_ = tick; ticked_ = true; }
     TrajectorySelector& selector() { return selector_; }
     const TrajectorySelector& selector() const { return selector_; }
     const SelectorSettings& settings() const { return settings_; }
@@ -318,6 +324,8 @@ private:
     GrindEvaluator grind_;
     std::optional<std::vector<QueryResult>> pending_results_;
     std::uint32_t submissions_{};
+    std::uint64_t tick_{}, submitted_tick_{}; // ==== skate3-phys ==== begin_tick / submit
+    bool ticked_{};
     SubmitObserver observer_;
 };
 

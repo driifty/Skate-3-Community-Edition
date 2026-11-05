@@ -361,7 +361,7 @@ public:
             // The scene keeps TU3's weight 1 - t (both blur passes multiply by the tint, so tint = sqrt(1 - t)): at 1.0, the
             // teleport tick and the two after it, the cut is fully hidden as under TU3's full-strength static.
             screen_blur.enabled=true;screen_blur.radius[0]=screen_blur.radius[1]=12.f*teleport_progress;
-            for(int c=0;c<3;++c)screen_blur.tint[c]=std::sqrt(std::max(0.f,1.f-teleport_progress));
+            for(int c=0;c<3;++c)screen_blur.tint[c]=std::sqrt((std::max)(0.f,1.f-teleport_progress)); // (std::max): windows.h max macro in the UI tests
         }
         viewer.set_screen_blur(screen_blur);
         const auto& events=crossbar->events();

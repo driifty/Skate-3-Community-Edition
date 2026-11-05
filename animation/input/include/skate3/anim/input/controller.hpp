@@ -26,6 +26,13 @@ struct XboxState {
 // only when capability SubType == 7; its meaning is not inferred here.
 std::array<float, 24> convert_xbox(const XboxState& state, std::uint8_t device_byte_13);
 
+// ==== skate3-phys ==== TU3 Sk8::PlayerInputData::Pack 828E1F98 then Unpack 828E2260 (RECOVERED from the listing; the
+// Skate 2 port's Skate 3 player_input_data.rs round_trip): the local player's cache line reaches gameplay through this
+// byte stream (PlayerUI::Update 82898920 packs, GameInputSK8::OnCommand 82695438 unpacks), so every consumer reads
+// buttons as 0 / 1, triggers in 1/255 steps and each stick axis (positive - negative) in 1/127 steps, both truncated
+// toward zero.
+std::array<float, 24> player_input_round_trip(const std::array<float, 24>& buttons);
+
 // ---- pad.rs: native pad publication 82966F30 -------------------------------
 // Retained records use their big-endian words: [value bits, edge/held flags,
 // repeat counter, settle counter].

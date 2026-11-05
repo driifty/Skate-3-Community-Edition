@@ -1221,7 +1221,8 @@ bool AirTrajectoryRuntime::launch(const LaunchInfo& info, const SelectorInput& i
     return launched;
 }
 bool AirTrajectoryRuntime::update(const SelectorInput& input, const TrajectoryWorld& world) {
-    if (!pending_results_) return selector_.update_without_completion();
+    // ==== skate3-phys ==== a batch submitted this tick is not ready until the next world step (82D68800 mIsReady).
+    if (!pending_results_ || (ticked_ && submitted_tick_ == tick_)) return selector_.update_without_completion();
     const std::vector<QueryResult> results = std::move(*pending_results_);
     pending_results_.reset();
     const bool valid = selector_.complete_batch(results, input, settings_, grind_,
@@ -1235,6 +1236,7 @@ void AirTrajectoryRuntime::submit(const TrajectoryWorld& world) {
     for (const QueryRequest& request : selector_.requests()) results.push_back(world.query(request));
     if (observer_) observer_(selector_, results);
     pending_results_ = std::move(results);
+    submitted_tick_ = tick_;
     ++submissions_;
 }
 

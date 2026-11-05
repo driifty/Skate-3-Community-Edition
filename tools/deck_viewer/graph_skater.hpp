@@ -457,6 +457,10 @@ public:
     // fakie board axis and the off-board analog input; before the first root
     // they fall back to the effective deck (HOST).
     void set_skeleton_root(const std::array<std::array<float, 4>, 4>& animation_to_world);
+    // ==== skate3-phys ==== a marker / location return's board target while its reset ticks run (the Skate 2 port's
+    // Skate 3 animation_phase.rs / controls.rs graph_offboard): the off-board byte State75 the graph, the gestures and
+    // the stick remap read comes from it instead of the published category. nullopt: the published category.
+    void set_manual_board_target(std::optional<bool> on_board);
     // Foot IK observations for the next tick (nullopt, --host-foot-ik: the old
     // HOST values, support false and the record's toe-part translations).
     void set_foot_ik(std::optional<FootIkObservation> observation);

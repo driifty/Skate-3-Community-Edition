@@ -73,8 +73,12 @@ public:
     std::optional<GameplayActions> tick(const std::array<std::optional<XboxState>, device_slots>& states,
                                         const std::array<bool, device_slots>& subtype_7, std::size_t device);
     const std::array<Pad, device_slots>& pads() const { return pads_; }
+    // ==== skate3-phys ==== PlayerInputData Pack / Unpack (player_input_round_trip) is on by default; the Rust-reference
+    // parity harness turns it off (the reference has no round trip).
+    void set_player_input_round_trip(bool on) { round_trip_ = on; }
 
 private:
+    bool round_trip_ = true;
     std::array<std::array<HistoryRecord, device_slots>, 2> cache_{};
     std::size_t active_{};
     PadHistory history_;

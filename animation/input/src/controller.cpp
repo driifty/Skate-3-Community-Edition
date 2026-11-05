@@ -29,6 +29,23 @@ std::array<float, 4> condition(std::array<std::int16_t, 2> stick) {
 }
 } // namespace
 
+std::array<float, 24> player_input_round_trip(const std::array<float, 24>& buttons) {
+    constexpr float one_127th = bits(0x3C010204u), one_255th = bits(0x3B808081u); // Unpack 0.007874016 / 0.003921569
+    std::array<float, 24> out{};
+    for (std::size_t slot = 0; slot < 16; ++slot)
+        if (slot != 10 && slot != 11) out[slot] = buttons[slot] > 0.0f ? 1.0f : 0.0f;
+    for (const std::size_t slot : {10u, 11u}) {
+        const auto packed = static_cast<std::uint8_t>(static_cast<std::int64_t>(buttons[slot] * 255.0f));
+        out[slot] = static_cast<float>(packed) * one_255th;
+    }
+    for (const auto& [positive, negative] : {std::pair<std::size_t, std::size_t>{16, 17}, {18, 19}, {20, 21}, {22, 23}}) {
+        const auto packed = static_cast<std::int8_t>(static_cast<std::int32_t>((buttons[positive] - buttons[negative]) * 127.0f));
+        out[positive] = packed > 0 ? static_cast<float>(packed) * one_127th : 0.0f;
+        out[negative] = packed < 0 ? static_cast<float>(packed) * -one_127th : 0.0f;
+    }
+    return out;
+}
+
 std::array<float, 24> convert_xbox(const XboxState& state, std::uint8_t device_byte_13) {
     std::array<float, 24> result{};
     for (unsigned bit = 0; bit < 10; ++bit) result[bit] = (state.buttons & (1u << bit)) != 0 ? 1.0f : 0.0f;
