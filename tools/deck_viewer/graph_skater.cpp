@@ -274,6 +274,7 @@ struct GraphSkater::Impl {
     ref::PushLimits push_limits;
     V4 previous_lateral_tilt{}; // AnimationFeedback 82DEFB6C..FB7C
     std::optional<ref::Frame> skeleton_root; // previous physics tick's animation_to_world (set_skeleton_root)
+    std::optional<bool> manual_on_board;     // ==== skate3-phys ==== set_manual_board_target
     // ProcessAnimAttributes scalar/flag subset of the previous animation tick.
     struct Processed {
         float turn{}, balance{}, hard_turn{};
@@ -443,6 +444,7 @@ void GraphSkater::set_customisation(bool regular, int style) {
     if (style <= 0) impl_->skater->set_natural_stance(regular ? 0u : 1u);
     else impl_->skater->set_customisation(regular ? 0u : 1u, static_cast<std::uint32_t>(std::min(style, 3)));
 }
+void GraphSkater::set_posture(int posture) { impl_->skater->set_posture(static_cast<std::uint32_t>(posture < 0 ? 0 : posture)); }
 void GraphSkater::set_truck_tightness(float tightness) { impl_->truck_tightness_2760 = tightness; }
 void GraphSkater::set_gesture_selections(const std::array<std::uint32_t, 4>& up_down_left_right) { impl_->gesture_selections = up_down_left_right; }
 std::uint32_t GraphSkater::checkpoint_stance() const { return impl_->skater ? impl_->skater->checkpoint_stance() : 0u; } // a stopped graph has no skater
@@ -483,6 +485,7 @@ void GraphSkater::set_skeleton_root(const std::array<std::array<float, 4>, 4>& a
     impl_->skeleton_root = animation_to_world;
 }
 void GraphSkater::set_foot_ik(std::optional<FootIkObservation> observation) { impl_->foot_ik = observation; }
+void GraphSkater::set_manual_board_target(std::optional<bool> on_board) { impl_->manual_on_board = on_board; }
 // ==== wallride ====
 void GraphSkater::set_board_ground(std::optional<BoardGroundObservation> observation) { impl_->board_ground = observation; }
 void GraphSkater::set_camera_basis(std::optional<std::array<std::array<float, 3>, 3>> basis) { impl_->camera_basis = basis; }
@@ -497,6 +500,51 @@ std::optional<std::vector<std::array<float, 2>>> GraphSkater::pattern(const std:
             return out;
         }
     return std::nullopt;
+}
+
+// ==== skate3-phys ==== REF UpdateGrindStates 82D8E3E0 (skate-core grind_forces/reckoning.rs) on the ground
+// reckoning's filters and frames: the graph tick (deferred call) or apply_grind_reckoning (in the grind Update, G6).
+void GraphSkater::run_grind_reckoning(Impl& I, const GrindReckoningCall* grind) {
+    auto& reckoning = *I.reckoning;
+    const V4 old_up = ref::lanes3(reckoning.up);
+    reckoning.dynamic_up = reckoning.up;
+    reckoning.up_velocity = {};
+    I.frames.target_lean_angle = 0.f;
+    I.air_state.secondary_lean_angle = 0.f;
+    reckoning.ground_blend = 0.f;
+    const V4 ground = reckoning.ground_filter.update(I.orientation_settings.ground_normal_smoothing, grind->normal);
+    reckoning.ground_normal = ref::lanes3(ground);
+    I.frames.heading = grind->heading;
+    V4 candidate{};
+    for (std::size_t i = 0; i < 4; ++i) candidate[i] = std::fma(old_up[i], grind->smoothing, grind->normal[i] * (1.f - grind->smoothing));
+    // NormalizeSafe with 830BD350 (1e-6): short candidates retain the preceding up.
+    V4 up_vector = old_up;
+    if (ref::length(candidate) > std::bit_cast<float>(0x358637BDu)) {
+        const float inverse = ref::inverse_length_squared(dot3(candidate, candidate), 2);
+        for (std::size_t i = 0; i < 4; ++i) up_vector[i] = candidate[i] * inverse;
+    }
+    reckoning.up = ref::lanes3(up_vector);
+    reckoning.target = reckoning.up;
+    (void)reckoning.slow_filter.filter(up_vector);
+    (void)reckoning.fast_filter.filter(up_vector);
+    reckoning.slow_filter.publish_current(up_vector);
+    reckoning.fast_filter.publish_current(up_vector);
+    I.frames.calculate_transform(up_vector, ground);
+    I.frames.calculate_tilt(grind->reverse_stance, I.tilt_vs_rotation, I.tilt_vs_slope);
+    // The grind caller passes updateBodySpin = false: the ground branch with 0.
+    ref::body_spin_update_ground(I.body_spin, 0.f);
+}
+
+GrindReckoningFrames GraphSkater::apply_grind_reckoning(const GrindReckoningCall& call) { // ==== skate3-phys ==== G6
+    auto& I = *impl_;
+    run_grind_reckoning(I, &call);
+    GrindReckoningFrames out;
+    const auto& r = *I.reckoning;
+    out.system = I.frames.system;
+    out.ground = I.frames.ground;
+    out.up = {r.up[0], r.up[1], r.up[2]};
+    out.ground_normal = {r.ground_normal[0], r.ground_normal[1], r.ground_normal[2]};
+    return out;
 }
 
 TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, const Pads& pads, std::size_t device,
@@ -608,6 +656,8 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     // state_selector.hpp); HOST without one (--host-air-owner: 100 / 200).
     const std::uint32_t state_16 = publication ? publication->state_16 : phase == PhysicalPhase::air ? 200u : 100u;
     const std::uint32_t category_12 = state_16 / 100u * 100u;
+    // ==== skate3-phys ==== State75 (82DB7678 / 7694 category == 500), or the manual return's target on its reset ticks
+    const bool graph_offboard = I.manual_on_board ? !*I.manual_on_board : category_12 == 500u;
     {
         FilteredState::Grind published_grind; // Runtime::filtered_output of the Grinds block (400..405 only)
         if (publication && state_16 >= 400u && state_16 <= 405u) {
@@ -723,37 +773,10 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     }
     if (known_air && known_air->clear_spin) I.air_state.reset_spin(); // Exit 82D35920
     if (grinding_phase) {
-        // ---- REF UpdateGrindStates 82D8E3E0 (skate-core grind_forces/reckoning.rs),
-        // called by the grind Update 82D3F4E8 / Nonspecific 82D42DF0 of the completed
-        // physics tick with its support normal, deck heading and smoothing.
+        // ---- REF UpdateGrindStates 82D8E3E0, called by the grind Update 82D3F4E8 / Nonspecific 82D42DF0 with its support
+        // normal, deck heading and smoothing; ==== skate3-phys ==== normally already run inside that Update (G6).
         if (!grind) throw std::runtime_error("The grind phase requires the grind states' reckoning call");
-        const V4 old_up = ref::lanes3(reckoning.up);
-        reckoning.dynamic_up = reckoning.up;
-        reckoning.up_velocity = {};
-        I.frames.target_lean_angle = 0.f;
-        I.air_state.secondary_lean_angle = 0.f;
-        reckoning.ground_blend = 0.f;
-        const V4 ground = reckoning.ground_filter.update(I.orientation_settings.ground_normal_smoothing, grind->normal);
-        reckoning.ground_normal = ref::lanes3(ground);
-        I.frames.heading = grind->heading;
-        V4 candidate{};
-        for (std::size_t i = 0; i < 4; ++i) candidate[i] = std::fma(old_up[i], grind->smoothing, grind->normal[i] * (1.f - grind->smoothing));
-        // NormalizeSafe with 830BD350 (1e-6): short candidates retain the preceding up.
-        V4 up_vector = old_up;
-        if (ref::length(candidate) > std::bit_cast<float>(0x358637BDu)) {
-            const float inverse = ref::inverse_length_squared(dot3(candidate, candidate), 2);
-            for (std::size_t i = 0; i < 4; ++i) up_vector[i] = candidate[i] * inverse;
-        }
-        reckoning.up = ref::lanes3(up_vector);
-        reckoning.target = reckoning.up;
-        (void)reckoning.slow_filter.filter(up_vector);
-        (void)reckoning.fast_filter.filter(up_vector);
-        reckoning.slow_filter.publish_current(up_vector);
-        reckoning.fast_filter.publish_current(up_vector);
-        I.frames.calculate_transform(up_vector, ground);
-        I.frames.calculate_tilt(grind->reverse_stance, I.tilt_vs_rotation, I.tilt_vs_slope);
-        // The grind caller passes updateBodySpin = false: the ground branch with 0.
-        ref::body_spin_update_ground(I.body_spin, 0.f);
+        if (!grind->applied) run_grind_reckoning(I, grind);
     } else if (ground_reckoning || grind_trick_phase) { // ==== slide/revert: Slide / Revert run 82D8C8F0 too (riding_outputs.rs update_slide_reckoning) ====
         const V4 previous_right = I.frames.system[0];
         if (phase == PhysicalPhase::ground || slide_phase || revert_phase) I.frames.heading = deck_z; // the animated takeoff retains its heading
@@ -1025,7 +1048,7 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     // ==== bails ==== 82898B80..8BE0: with State75 clear the remap runs on State+83 instead (the Wipeout300 Fill,
     // 82D3EF84, and the FootPlant Fill's 626 || 627, 82D7112C), so the bail's WipeoutControlX / Y (Processed2824 /
     // 2828, read as world X / Z by 82D3C3F8 / 82D3CB50 / 82D3DD40 / 82D3E678) are camera-relative too.
-    const bool remap = category_12 == 500u ? !offboard.flag_304 && state_16 != 503u : publication && publication->state_83;
+    const bool remap = graph_offboard ? !offboard.flag_304 && state_16 != 503u : publication && publication->state_83;
     std::optional<std::array<float, 2>> offboard_axes;
     if (remap && I.camera_basis)
         offboard_axes = input::offboard_camera_axes({actions.value(64), actions.value(65)}, *I.camera_basis);
@@ -1151,7 +1174,7 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     m.bump_acceleration = ground_acceleration; // REF PhysOutAnimation 112 (82DF0508)
     m.gesture_physical = motion::native::GesturePhysical{
         offboard.owner && (I.previous_offboard_2480 & 0x1000u) != 0u, // REF 82DB74D8 Processed2480 bit 12 (HippyJumping; HOST false with --host-offboard) ==== offboard ====
-        category_12 == 500u,                         // REF category_12 == 500 ==== offboard ====
+        graph_offboard,                              // REF category_12 == 500 (skate3-phys: or the manual target) ==== offboard ====
         I.gesture_selections,                        // REF AnimationProfile gesture selections (the record's)
         false,                                       // REF suppress_up: a HUD claiming D-pad Up (sub_82B988B8; none shown)
         true};                                       // REF force_brake_bypass: !FE state 55 / 27 on the stack (sub_82594AA8), true in play
@@ -1206,7 +1229,7 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     physical.physical_stance = {skater.packet.regular_stance, skater.packet.riding_switch};
     physical.foot_frame = motion::push::PushFootFrame{left_foot, right_foot, deck_position, deck_y, deck_z, flipped};
     physical.board_present = offboard.flag_311;          // REF OffBoard 311 ==== offboard ====
-    physical.physical_28_byte75 = category_12 == 500u;   // REF category_12 == 500
+    physical.physical_28_byte75 = graph_offboard;        // REF category_12 == 500 (skate3-phys: or the manual target)
     physical.time_since_teleport = m.riding.time_since_teleport;
 
     // ------------------------------------------------ advance

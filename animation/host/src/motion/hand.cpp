@@ -73,7 +73,10 @@ void start_channel(MotionAnimation& animation, const std::string& channel, const
     settings.hold_during_blend_in = false;
     settings.blend_out = seconds;
     settings.hold_during_blend_out = false;
-    settings.use_attributes = false;
+    // ==== skate3-phys ==== (Skate 2 port's Skate 3 motion_shove.rs, INFERRED there from 82BBCDF0's stack): the shove
+    // clip's "Shoving" attribute (Processed2484 bit 19, the strike window ProcessOutput 82DB7E38 requires) reaches
+    // physics only through the channel's attributes, so the shove uses them; the anticipation does not.
+    settings.use_attributes = !anticipation;
     // Vtable16 is TransitionTo 82D1D090. Stack booleans at 87/95/103 are 1:
     // allow resurrection, create missing and use channel weights.
     TransitionSettings transition;

@@ -339,15 +339,19 @@ void riding() {
         check(has(produce_riding(snapshot(0, button, 0.5f), 0, {}), "NewPush"), "NewPush on rise");
         const auto held = names(produce_riding(snapshot(button, button, 0.5f), 0, {}));
         check(held == std::vector<std::string_view>{"RightPush", "Pushing"}, "held push");
-        check(produce_riding(snapshot(0, button, 0.0f), 1u << 11, {}).empty(), "push inhibited");
+        // ==== skate3-phys ==== the raw rising edge still publishes ExitGrind (8259A214..A2C8: no actor gate).
+        const std::vector<std::string_view> exit_only{"ExitGrind"};
+        check(names(produce_riding(snapshot(0, button, 0.0f), 1u << 11, {})) == exit_only, "push inhibited");
     }
     {   // dual_push_gate_requires_both_feet_and_brake_uses_actor_mode
-        check(!produce_riding(snapshot(0, 1u << 21, 0.0f), 1u << 6, {}).empty(), "single foot passes dual gate");
-        check(produce_riding(snapshot(0, (1u << 21) | (1u << 23), 0.0f), 1u << 6, {}).empty(), "dual push gated");
+        const std::vector<std::string_view> exit_only{"ExitGrind"};
+        check(has(produce_riding(snapshot(0, 1u << 21, 0.0f), 1u << 6, {}), "RightPush"), "single foot passes dual gate");
+        check(names(produce_riding(snapshot(0, (1u << 21) | (1u << 23), 0.0f), 1u << 6, {})) == exit_only, "dual push gated");
         const auto brake = snapshot(0, 1u << 20, 0.0f);
         const auto out = produce_riding(brake, 0, {});
         check(!out.empty() && out[0].name == "Brake", "Brake");
-        check(produce_riding(brake, 1u << 7, {}).empty(), "Brake actor gate");
+        check(names(produce_riding(brake, 1u << 7, {})) == exit_only, "Brake actor gate");
+        check(!has(produce_riding(snapshot(1u << 20, 1u << 20, 0.0f), 0, {}), "ExitGrind"), "ExitGrind only on the rise");
     }
     {   // powerslide_queries_are_separate_from_signed_continuous_values
         const auto intents = [](float x, float y, std::uint32_t flags) {

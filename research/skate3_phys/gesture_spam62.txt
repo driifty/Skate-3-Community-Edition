@@ -1,0 +1,23 @@
+# Gesture spam, back to back: ten flick-it tricks 62 ticks apart (each flick ~6 ticks after the previous landing), standing
+# on the board after --advance-ticks 60. Each: a 6-tick crouch, then the stock skater.pat trace.
+0    right 0 -1 6
+6    flick Kickflip
+62   right 0 -1 6
+68   flick Heelflip
+124  right 0 -1 6
+130  flick 360Flip
+186  right 0 -1 6
+192  flick Hardflip
+248  right 0 -1 6
+254  flick VarialKickflip
+310  right 0 -1 6
+316  flick PopShuvit
+372  right 0 -1 6
+378  flick FSPopShuvit
+434  right 0 -1 6
+440  flick Kickflip
+496  right 0 -1 6
+502  flick Heelflip
+558  right 0 -1 6
+564  flick 360Flip
+680 end

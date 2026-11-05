@@ -157,6 +157,7 @@ int vs_rust(const std::filesystem::path& trace) {
             input.animation = &animation;
             input.original_animation = &original;
             input.hips_world_position = u.v();
+            input.toe_contact_normal = input.hips_world_position; // the Rust reference's operand (see foot_ik.hpp 82BEFC80)
             input.contact_bone = static_cast<std::int32_t>(u.u());
             input.foot_bones = {static_cast<std::int64_t>(u.u()), static_cast<std::int64_t>(u.u())};
             for (auto& c : input.current_contacts) {

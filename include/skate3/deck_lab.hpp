@@ -44,6 +44,8 @@ public:
     explicit DeckLab(DeckProfile);
     void reset(Vec3 position,Vec3 velocity={},Vec3 angular_velocity={});
     void tick(const CollisionWorld&);
+    bool debug_actor_world_contacts=false; // ==== skate3-phys ==== diagnostic: ACTOR_WORLD lines (the part's GP when it touches the world)
+    bool host_volume_box=false; // ==== skate3-phys ==== diagnostic: the old HOST per-volume query box instead of 82777E70
 #if defined(SKATE3_HAS_SKATER_DRIVES)
     void attach_skater(SkaterAssembly);
     SkaterAssembly* skater(){return skater_?&*skater_:nullptr;}

@@ -454,6 +454,9 @@ std::vector<std::string> trace(const fs::path& root, const std::string& scenario
         const auto& scenario = scenarios[index];
         InputListener listener(GestureInput(files, {retail_recognizer_maximum_misses, retail_recognizer_maximum_misses}));
         PadInput pad;
+        // ==== skate3-phys ==== the Rust reference has neither the PlayerInputData round trip nor the TU3 Fill's
+        // NoInput / ExitGrind / AutoPumpAngle / AutoPumpMag intents (825999F0); compare everything else word for word.
+        pad.set_player_input_round_trip(false);
         struct Lifecycle {
             bool active{};
             unsigned age{};
@@ -479,7 +482,11 @@ std::vector<std::string> trace(const fs::path& root, const std::string& scenario
             out.push_back(line);
             line = "P";
             bool trick = false, hold = false;
+            const auto tu3_only = [](std::string_view n) {
+                return n == "NoInput" || n == "ExitGrind" || n == "AutoPumpAngle" || n == "AutoPumpMag";
+            };
             for (const auto& p : tick.published) {
+                if (tu3_only(p.name)) continue;
                 line += " " + p.name + "=" + hex(p.value);
                 trick = trick || p.name == "Trick";
                 hold = hold || p.name == "HoldPattern";
@@ -487,7 +494,11 @@ std::vector<std::string> trace(const fs::path& root, const std::string& scenario
             stats.trick_ticks += trick;
             stats.hold_ticks += hold;
             out.push_back(line);
-            out.push_back(map_line("M", tick.action_intents));
+            {
+                IntentMap filtered = tick.action_intents;
+                for (const auto n : {"NoInput", "ExitGrind", "AutoPumpAngle", "AutoPumpMag"}) filtered.remove(n);
+                out.push_back(map_line("M", filtered));
+            }
             line = "S";
             for (std::size_t g = 0; g < 7; ++g) {
                 const auto group = parse_gesture_group(group_names[g]);

@@ -491,6 +491,8 @@ struct ContactInput {
     std::int64_t contact_bone{};               // Processed2560 (GetBone -1 never equals a toe)
     std::array<std::int64_t, 2> foot_bones{};
     V4 hips_world_position{};
+    // ==== skate3-phys ==== SkeletonIK DataIn mMostVerticalToeContactNormal (UpdateIKData from SkeletonCollision+1152)
+    V4 toe_contact_normal{0.f, 1.f, 0.f, 0.f};
     Frame inverse_board = kIdentity, board = kIdentity;
     // Actual cached line tests Processed960 / 1008; they replace the retained
     // query only AFTER the previous query is consumed.
@@ -566,7 +568,10 @@ struct ContactState {
                         contact.desired_offset = limit_offset(contact.desired_offset);
                         approach_offset(contact);
                         add_offset(frame, input.board, contact.offset);
-                        failed = requires_support || input.hips_world_position[1] > bits(0x3F333333u);
+                        // ==== skate3-phys ==== 82BEFC80 (RECOVERED): vspltw lane 1 of DataIn mMostVerticalToeContactNormal,
+                        // vcmpgtfp against 0.7 -> TellAnimDontPushOrBrake / SkateboardDontPush (the Skate 2 port's Skate 3
+                        // contact.rs). The Rust reference compared the hips' world Y, which is a height in metres.
+                        failed = requires_support || input.toe_contact_normal[1] > bits(0x3F333333u);
                     }
                     break;
                 }
@@ -934,6 +939,7 @@ struct UpdateInput {
     const std::array<Frame, 24>* original_animation{}; // ProcessData14160: selected globals before volume composition
     std::array<Frame, 4> targets{};                    // board-parented targets after their type-5 volume composition
     V4 hips_world_position{};
+    V4 toe_contact_normal{0.f, 1.f, 0.f, 0.f};          // ==== skate3-phys ==== DataIn most vertical toe normal
     std::int64_t contact_bone{};
     std::array<std::int64_t, 2> foot_bones{};
     std::array<std::optional<V4>, 2> current_contacts{};
@@ -974,6 +980,7 @@ struct FootIkState {
         contact.contact_bone = input.contact_bone;
         contact.foot_bones = input.foot_bones;
         contact.hips_world_position = input.hips_world_position;
+        contact.toe_contact_normal = input.toe_contact_normal;
         contact.inverse_board = input.inverse_contact_board;
         contact.board = input.contact_board;
         contact.current_contacts = input.current_contacts;
@@ -1281,6 +1288,7 @@ struct FootIk {
         std::int64_t contact_bone{};
         Frame physical_board = kIdentity; // Skeleton12496 from the current board-update branch
         V4 hips_world_position{};         // body skeleton hips (DataIn416)
+        V4 toe_contact_normal{0.f, 1.f, 0.f, 0.f}; // ==== skate3-phys ==== SkeletonCollision+1152 (kept through 702)
         std::array<std::optional<V4>, 2> current_contacts{}; // processed foot queries 960 / 1008
     };
 
@@ -1320,6 +1328,7 @@ struct FootIk {
         in.original_animation = &originals;
         in.targets = targets;
         in.hips_world_position = input.hips_world_position;
+        in.toe_contact_normal = input.toe_contact_normal;
         in.contact_bone = input.contact_bone;
         in.foot_bones = {static_cast<std::int64_t>(bone_indices[15]), static_cast<std::int64_t>(bone_indices[19])};
         in.current_contacts = input.current_contacts;

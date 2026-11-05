@@ -357,18 +357,14 @@ std::vector<GestureEvent> GestureInput::publish(std::array<std::array<float, 2>,
                                                 std::vector<PublishedIntent>& published) {
     // Native manager negates mapped Y; component deadzone 0.1 from 820641A8
     // (82F75F60), separate from cInputMap's own deadzones.
-    // MEASURED, code site not found: the sample TU3 hands the per-stick manager 826962D8 is the mapped value in
-    // 1/127 steps truncated toward zero (recomp trace watch gesture_rx / ry, recordings tu3-20261031-101555 /
-    // 101712: every right-stick sample of the replayed line, e.g. 0.3187 -> 40/127, -0.3433 -> -43/127, 1.0 ->
-    // 126/127 for 0.99997). 8296D5F8 (the radial dead zone), the pad records 82966F30, the history 8296D0D0 /
-    // 82699230 and the ring push 82699738 all keep plain floats, so the step sits between the pad and 82696030.
+    // ==== skate3-phys ==== the 1/127 steps measured here (recomp trace watch gesture_rx / ry, recordings
+    // tu3-20261031-101555 / 101712: 0.3187 -> 40/127, -0.3433 -> -43/127, 0.99997 -> 126/127) are the whole pad line's
+    // PlayerInputData Pack 828E1F98 / Unpack 828E2260 round trip, now applied once in PadInput::tick
+    // (player_input_round_trip). The axes arrive already stepped; stepping them again here could drop a step.
     std::array<std::array<float, 2>, 2> samples{};
     for (std::size_t s = 0; s < 2; ++s) {
         const std::array<float, 2> raw{axes[s][0], -axes[s][1]};
-        for (std::size_t c = 0; c < 2; ++c) {
-            const float stepped = std::trunc(raw[c] * 127.0f) / 127.0f;
-            samples[s][c] = std::fabs(stepped) < bits(0x3dcccccd) ? 0.0f : stepped;
-        }
+        for (std::size_t c = 0; c < 2; ++c) samples[s][c] = std::fabs(raw[c]) < bits(0x3dcccccd) ? 0.0f : raw[c];
     }
     std::vector<GestureEvent> events;
     bool held = false;

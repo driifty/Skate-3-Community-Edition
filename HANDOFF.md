@@ -339,9 +339,45 @@ Latest audio follow-up (2026-11-02): A fresh instrumented Release build and hidd
 
 
 Format version: 1
-Updated: 2026-11-03
-Updated by: Claude (all worlds + DLC; earlier Claude / Codex checkpoints preserved below)
+Updated: 2026-11-05
+Updated by: Claude (branch skate3-phys: Skate 2 port's Skate 3 physics fixes; earlier Claude / Codex checkpoints preserved below)
 Checkpoint: every Skate 3 world incl. the 7 DLC worlds loads and is reachable as in TU3 (Locations, skate.Park, walk-in teleports, challenges); all DLC content catalogued; Edit Skater loads DLC parts and the promo-code items; uncommitted
+
+## Skate 3 physics from the Skate 2 port (Claude, 2026-11-05; branch `skate3-phys`, worktree `..\skate3-phys`, based on c7cec44)
+
+User: the Skate 2 port (0.3.0) has the complete Skate 3 physics, animation and trick scores; assume ours is wrong; check its TU3
+addresses; also "offboard to onboard ... is very very buggy". Full write-up: research/SKATE3_PHYS_REPORT.md (every subsystem
+checked, what changed and why, what was kept and why, trick-scoring comparison vs driifty's 29d6cc5, regression attribution,
+clips); appendix reports research/skate3_phys/*.md. KEY FACT: S2's Skate 3 physics IS the SK8-ENGINE skate-3-rust-engine (our
+`skate 3 recomp`, 2e16697, the revision our reference ports came from) plus the friend's fixes, so the work was the S2-vs-R delta
+plus our own integration. PORTED (TU3-checked in my IDA copy sk83_tu3-s3phys.i64 unless noted): riding listener NoInput /
+ExitGrind / AutoPump intents (825999F0), PlayerInputData Pack/Unpack pad round trip (828E1F98 / 828E2260; replaces the
+gesture-only 1/127 FIX 3), foot-IK toe-normal support test (82BEFC80), one-tick trajectory predictor latency (82D68800),
+shove channel attributes (INFERRED), off-board marker / location return standing start (S2 host fix; main bailed 500 -> 300 on
+the 3rd tick). KEPT OURS: landing quality reset every tick (82DE53F0 resets PhysOut_Animation in Update5_ProcessOutput), the
+animation transition pool, the assembly-group world cull (S2's per-part cull made the TU3 run-mount replay bail). RUN MOUNTS:
+two TU3 run-mounts after an off-board Go To Marker (tu3-20261031-182128 rows 8434.. / 2300..) now follow TU3's state sequence
+within a tick (research/SKATE3_PHYS_REPORT.md section 5; main cannot run them, it bails at the marker return). Trick scoring:
+compare-only (parent's instruction), driifty's retail scoring untouched. OPEN: landing-tick reckoning order (N8), respawn
+occupants / stance (N1 / N2), Processed880 plane override (N3), OB_* attribute kinds (N4), whether TU3 resets per-part
+collision groups at a mount (K5). Build
+`skate 3 cpp\build-skate3-phys` (Release, all targets), `run.bat` there. Not merged into main; main's 29d6cc5 merge had not
+landed when this branch was built.
+UPDATE (later 2026-11-05, user: "when i get to the end of the rail it always stops me"): G7 FIXED. The per-volume world query
+box is now TU3 82777E70 (shape + radius swept over the 1/60 step, x1.05; the Skate 2 port's vendor volume_query_bounds; listing
+checked) for the board volumes and the skater parts, replacing the HOST box (radius + 0.5 m) whose speculative contacts (points
+inside the volume, from triangles up to ~0.6 m away, e.g. a 3 cm piece of a handrail's down-bend) braked every grind 0.3 m before
+a handrail's end. Scripted check research/skate3_phys/rail1923_side178.txt (+ spin variants in the report): the old box stalls
+or throws the rider off at the end, the new one rides off at ~10 m/s. 37 scripts: 26 same, the rest fewer phantom bumps / a ledge
+5-0 that no longer stalls, plus scripted-ollie timing shifts; run mounts and the spread-eagle hand-back unchanged; the nate pop
+2 ticks shorter (55, TU3 60): open. New diagnostics: --contact-trace, --grind-manager-trace contact lists, --dump-tris,
+--host-volume-box. THEN (user: slides buggy, truck grinds fine) G6 FIXED: the grind reckoning ran a tick late, so a slide
+entered with the board across the travel had the air heading on its first tick, the animated board target sat ~90 degrees off
+the deck and MaxAngularDeckError (request 3) bailed it; now GrindBoard::apply_reckoning runs it inside the grind Update (first
+in 400..405, last in 701, the Skate 2 port's grind/advance.rs); --host-grind-reckoning restores the lag. The user's recording
+test-University-20261105-194225: the 1-tick tipslide / boardslide bails now grind 40 / 46 ticks. OPEN: G8 an off-centre 5-0
+catches handrail support posts. Scoring 1:1 was split to its own session (branch
+skate3-scoring from 29d6cc5, worktree ..\skate3-scoring).
 
 ## Marker return / respawn: flashes and the bugged-out skater (Claude, 2026-11-04; uncommitted, commit only when the user asks)
 

@@ -217,6 +217,14 @@ struct GrindReckoningCall {
     float smoothing{};
     bool reverse_stance{};
     bool reset_spin{};
+    // ==== skate3-phys ==== already run by apply_grind_reckoning inside the state update (G6): the graph tick
+    // keeps the spin reset but does not repeat the reckoning.
+    bool applied{};
+};
+// ==== skate3-phys ==== the reckoning frames after an in-update grind reckoning (the TickOutput fields it changes).
+struct GrindReckoningFrames {
+    std::array<std::array<float, 4>, 4> system{}, ground{};
+    std::array<float, 3> up{}, ground_normal{};
 };
 
 // The KnownAir state's Reckoning calls of the completed physics tick, made by
@@ -468,6 +476,10 @@ public:
     // fakie board axis and the off-board analog input; before the first root
     // they fall back to the effective deck (HOST).
     void set_skeleton_root(const std::array<std::array<float, 4>, 4>& animation_to_world);
+    // ==== skate3-phys ==== a marker / location return's board target while its reset ticks run (the Skate 2 port's
+    // Skate 3 animation_phase.rs / controls.rs graph_offboard): the off-board byte State75 the graph, the gestures and
+    // the stick remap read comes from it instead of the published category. nullopt: the published category.
+    void set_manual_board_target(std::optional<bool> on_board);
     // Foot IK observations for the next tick (nullopt, --host-foot-ik: the old
     // HOST values, support false and the record's toe-part translations).
     void set_foot_ik(std::optional<FootIkObservation> observation);
@@ -497,6 +509,11 @@ public:
     // teleport graph's ResetToGivenStance) for the selected checkpoint's stance.
     void set_natural_stance(bool regular); // Character customisation, independent of checkpoint foot.
     void set_customisation(bool regular, int style); // Create-A-Skater record stance (+8208) and style (+8212)
+    void set_posture(int posture); // ==== skate3-phys ==== the record's riding posture (1 stiff, 2 slouch / hunched, 3 buff)
+    // ==== skate3-phys ==== G6: UpdateGrindStates 82D8E3E0 run now, inside the grind Update (the Skate 2 port's Skate 3
+    // grind/advance.rs reckon(): first for 400..405, last for 701), so the same tick's substate and ground skeleton
+    // update (82BDF530) read this tick's reckoning, as in TU3; returns the frames for the caller's TickOutput copy.
+    GrindReckoningFrames apply_grind_reckoning(const GrindReckoningCall& call);
     void set_truck_tightness(float tightness);      // Processed2760: the record's truck tightness (+8196)
     void set_gesture_selections(const std::array<std::uint32_t, 4>& up_down_left_right); // the record's D-pad gestures (+8220..+8232)
     std::uint32_t checkpoint_stance() const;
@@ -505,6 +522,7 @@ public:
 
 private:
     struct Impl;
+    static void run_grind_reckoning(Impl& I, const GrindReckoningCall* grind); // ==== skate3-phys ==== G6
     explicit GraphSkater(std::unique_ptr<Impl>);
     std::unique_ptr<Impl> impl_;
 };

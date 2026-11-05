@@ -169,6 +169,7 @@ private:
 
 // ---- the physical states ----
 // Board operations of the live lab (HOST adapters of the native board calls).
+struct GrindReckoning;
 struct GrindBoard {
     std::function<void(const V& force, const V& point)> apply_world_force; // AddWorldForce 82C03F98 (deck)
     std::function<void(const Frame4& frame)> set_hook_transform;           // hook target
@@ -179,6 +180,15 @@ struct GrindBoard {
     std::function<void(std::size_t wheel, float)> set_wheel_angular_drag;
     std::function<void(bool disabled)> set_feet_collision_disabled;        // parts 19, 15, 20, 16 (82D91330)
     std::function<void(std::size_t reason)> request_wipeout;              // wipeout manager Request
+    // ==== skate3-phys ==== (the Skate 2 port's Skate 3 grind/substate.rs collision_force, nonspecific.rs)
+    // 82D944E8 with physics_collision: when it applies, the caller queues force 15 and this returns the response's
+    // target velocity (prediction only); nullopt otherwise. Empty: not run (the old behaviour).
+    std::function<std::optional<V>()> collision_response;
+    // 82D94190 anti-flip (riding AntiFlipTorqueX / Z, balance, deck Z / X, Processed544) through 82C075B8.
+    std::function<void()> apply_anti_flip;
+    // ==== skate3-phys ==== G6: run UpdateGrindStates 82D8E3E0 now (first in 400..405, last in 701, as the Skate 2 port's
+    // grind/advance.rs). Empty: deferred to the next graph tick (the old behaviour, --host-grind-reckoning).
+    std::function<void(const GrindReckoning&)> apply_reckoning;
 };
 struct GrindTickInput {
     Frame4 deck{};            // BoardToolkit deck (Processed64..127)
@@ -203,6 +213,7 @@ struct GrindTickResult {
     bool ground_skeleton{};               // 82BDF530 + 82C04368
     bool animated_skeleton_target{};      // Nonspecific: animated (else ground) target when 2472 bit 22
     std::optional<V> launched_velocity;   // Nonspecific pop: 82D42E8C reapplies it after the skeleton update
+    bool reckoning_applied{};             // ==== skate3-phys ==== G6: GrindBoard::apply_reckoning ran it
 };
 
 class GrindRuntime {

@@ -41,9 +41,19 @@ std::vector<Intent> produce_riding(const DerivedControllerInput& controller, std
         right = left_push = new_right = new_left = false;
     }
     std::vector<Intent> output;
-    output.reserve(17);
+    output.reserve(20);
     const auto emit = [&](std::string_view name, float value) { output.push_back({name, value}); };
     if ((current & (1u << 20)) != 0 && (actor_flags & (1u << 7)) == 0) emit("Brake", 1.0f);
+    // ==== skate3-phys ==== (Skate 2 port's Skate 3 riding_intentions.rs; TU3 Fill 825999F0 checked)
+    // 8259A214..A2C8, emitted at 8259AAA4: a new press of either push button or the brake.
+    const auto rising = [&](unsigned bit) { return (current & (1u << bit)) != 0 && (previous & (1u << bit)) == 0; };
+    if (rising(23) || rising(21) || rising(20)) emit("ExitGrind", 1.0f);
+    // 8259A510..A53C, emitted at 8259AD94: the left stick's angle from forward and its magnitude drive the stick
+    // pump, unless the automatic push owns the stick.
+    if (!(preferences.automatic_push_enabled && allowed) && (left[0] != 0.0f || left[1] != 0.0f)) {
+        emit("AutoPumpAngle", from_forward);
+        emit("AutoPumpMag", length);
+    }
     if (new_right || new_left) emit("NewPush", 1.0f);
     if (right) {
         emit("RightPush", 1.0f);
@@ -94,6 +104,20 @@ std::vector<Intent> produce_riding(const DerivedControllerInput& controller, std
     // 8259A54C/554 current raw flags bit 28; 8259AF68..7C GrabWorld while held.
     if ((current & (1u << 28)) != 0) emit("GrabWorld", 1.0f);
     return output;
+}
+
+// ==== skate3-phys ==== TU3 Fill 8259A6C0..A75C, emitted at 8259ADC8 as `NoInput` 1.0 (Skate 2 port's Skate 3
+// riding_intentions.rs no_input): no stick, push, trigger, brake (bit 20), right bumper (bit 28) or board toggle (bit 22
+// without bit 29, off a locked air trajectory). `pushing` = any final NewPush / Pushing after the automatic push and the
+// simultaneous-push suppression. The graph attaches it as the `NoInput` attribute (Processed2472 bit 23), which runs the
+// coasting friction's no-input timer (physics_friction NoInputTime / FrictionVsSpeed_NoInput).
+bool no_input(const DerivedControllerInput& controller, bool pushing, bool air_reckoning_active) {
+    const auto& words = controller.words();
+    const auto held = [&](unsigned bit) { return (words[13] & (1u << bit)) != 0; };
+    const bool toggle = !air_reckoning_active && !held(29) && held(22);
+    return !(axis(controller, 7) != 0.0f || axis(controller, 8) != 0.0f || axis(controller, 9) != 0.0f ||
+             axis(controller, 10) != 0.0f || held(20) || pushing || axis(controller, 11) == 1.0f ||
+             axis(controller, 12) == 1.0f || axis(controller, 11) > 0.0f || axis(controller, 12) > 0.0f || held(28) || toggle);
 }
 
 // ---- steering_intentions.rs -------------------------------------------------
