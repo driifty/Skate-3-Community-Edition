@@ -186,6 +186,30 @@ Harness fix (HOST, main.cpp): `--record` fed the script's pad to the physics but
 controller reached marker_step), so a recorded replay could not Go To Marker; the recorded tick's scripted buttons now reach it,
 like the scripted (non-record) runner. The "main" speed clip was recorded with c7cec44 + only this hunk (scratch worktree).
 
+## 8b. Follow-up round: grinds, manuals, posture (user: "put all the rust in", "grinds ... extremely buggy", "forwards man
+are still broken", "i cant change my posture to hunched"; the Skate 2 port's new docs/skate-3-physics pulled, 07a42a8)
+
+The Skate 2 port now ships `docs/skate-3-physics/` (written for porting it to another host): `02-tick-pipeline.md` (the TU3
+tick order), `03-states-and-subsystems.md`, `05-what-we-fixed.md`, `06-porting-guide.md`, `08-open-items.md`,
+`91-address-index.md`. Several of its fixes are the ones ported above (P2 pad round trip, P3 toe normal "mongo pushes weak",
+P4 trajectory latency "big air at speed gave a small jump"). Comparisons: `research/skate3_phys/G_grinds.md`,
+`M_manuals.md`.
+
+| id | change | evidence | status |
+|----|--------|----------|--------|
+| P9 | riding posture: the record's posture (Edit Skater: 1 stiff, 2 slouch / hunched, 3 buff) now reaches the riding animation's posture profile (`SkaterAnimation::set_posture`, set at spawn and re-synced every tick so an Edit Skater change applies); the profile was never set, so riding never applied any posture pose | the Skate 2 port's skater_animation.rs `set_style_preferences` -> `posture.set_profile` (GetCACSettings 82590B50); the posture latch 82678990 / 82B984C8 was already ported | done |
+| G1 | Processed2468 bit 9 (Grinds 318 "on front") and bit 8 (322) published from the completed tick's grind output; without bit 9 a nose tipslide / backslash dropped its nose contact the tick after entry (grind contact families, 402 / 404) | the Skate 2 port's input_phase/publication.rs 245-246 | done |
+| - | `--marker-preset X,Y,Z,YAW,1` places an on-board mark (HOST harness, for replays of on-board returns) | - | done |
+| G2 | the ground's grind-proximity edge (hang-ups 82D39510, halfpipe wheel catch 82D39868): hang geometry not ported, inputs stubbed | G_grinds.md | open |
+| G3 | the 82D944E8 collision response inside grind substates (before the pop) and 701 | G_grinds.md | open |
+| G4 | boardslide / darkslide rail-bail impulse (Wipeout16, 2472 bit 11, Processed816) | G_grinds.md | open |
+| G5 | 701 anti-flip torque (82C075B8) and steering | G_grinds.md | open (the kernel exists; needs the angular displacement path on the grind board) |
+| K5' | per-part world culling is TU3 (docs: assembly then part culling 8277AF90 / 8277A6C0, GroundPipeline 8277BC58 excludes groups 7 and 16), so our run-mount bail with it means our skater keeps the biped part groups (legs 17 / torso 18) into the post-mount KnownAir longer than TU3; the fix is the skeleton collision request switching at the mount (82D911A8), then per-part culling back | 03-states-and-subsystems.md | open |
+
+Manuals (M_manuals.md): the manual kernel and its inputs equal the Skate 2 port line for line; no defect found that explains
+"forward manuals broken" other than P9 (no posture). Untested paths: a full-pull ManualBrake manual and a board-flipped manual
+(no script does either; `research/skate3_phys/manual_*.txt` add tail / nose at 60 % and full pull).
+
 ## 9. Reproduce
 
 - Build: `cmake -S ..\skate3-phys -B build-skate3-phys -G "Visual Studio 17 2022" -A x64 -DSKATE3_BUILD_VIEWER=ON

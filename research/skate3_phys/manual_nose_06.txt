@@ -1,0 +1,4 @@
+# nose manual, stick up 0.6
+0    hold A 90
+120  right 0 0.6 150
+330  end

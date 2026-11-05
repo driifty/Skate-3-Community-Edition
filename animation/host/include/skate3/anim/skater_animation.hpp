@@ -171,6 +171,10 @@ public:
     // Initialize 82B97E38: natural basis and the CAC style (GetCACSettings 82590D20).
     void set_natural_stance(std::uint32_t natural);
     void set_customisation(std::uint32_t natural, std::uint32_t style);
+    // ==== skate3-phys ==== GetCACSettings 82590B50 profile posture (1 stiff, 2 slouch, 3 buff; 0 none): the posture pose
+    // the Play Begin latch adds to eligible motion trees (82678990 / 82B984C8; the Skate 2 port's Skate 3
+    // skater_animation.rs set_style_preferences -> posture.set_profile). The upstream reference never set it.
+    void set_posture(std::uint32_t posture) { motion.animation.posture.profile = posture <= 3u ? posture : 0u; }
     std::pair<bool, bool> stance() const { return {state.fakie(), state.mirrored()}; }
     // Actor 8259147C: the stored rig_Tpose initialization pose.
     std::vector<NativeMatrix> evaluate_initial_pose();

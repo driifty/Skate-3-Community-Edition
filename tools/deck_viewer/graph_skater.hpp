@@ -490,6 +490,7 @@ public:
     // teleport graph's ResetToGivenStance) for the selected checkpoint's stance.
     void set_natural_stance(bool regular); // Character customisation, independent of checkpoint foot.
     void set_customisation(bool regular, int style); // Create-A-Skater record stance (+8208) and style (+8212)
+    void set_posture(int posture); // ==== skate3-phys ==== the record's riding posture (1 stiff, 2 slouch / hunched, 3 buff)
     void set_truck_tightness(float tightness);      // Processed2760: the record's truck tightness (+8196)
     void set_gesture_selections(const std::array<std::uint32_t, 4>& up_down_left_right); // the record's D-pad gestures (+8220..+8232)
     std::uint32_t checkpoint_stance() const;

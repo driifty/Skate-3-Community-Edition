@@ -442,6 +442,7 @@ void GraphSkater::set_customisation(bool regular, int style) {
     if (style <= 0) impl_->skater->set_natural_stance(regular ? 0u : 1u);
     else impl_->skater->set_customisation(regular ? 0u : 1u, static_cast<std::uint32_t>(std::min(style, 3)));
 }
+void GraphSkater::set_posture(int posture) { impl_->skater->set_posture(static_cast<std::uint32_t>(posture < 0 ? 0 : posture)); }
 void GraphSkater::set_truck_tightness(float tightness) { impl_->truck_tightness_2760 = tightness; }
 void GraphSkater::set_gesture_selections(const std::array<std::uint32_t, 4>& up_down_left_right) { impl_->gesture_selections = up_down_left_right; }
 std::uint32_t GraphSkater::checkpoint_stance() const { return impl_->skater->checkpoint_stance(); }

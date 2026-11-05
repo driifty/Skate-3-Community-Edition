@@ -401,7 +401,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool host_slide_revert=false; // ==== slide/revert ==== --host-slide-revert: no SlideGround 101 / RevertGround 102 owner (Processed2732 / 2744 = 0)
         bool animated_board_trace=false; // --animated-board-trace: per tick, the selector's animated-board input (Skeleton12656 Z.y, mode 16420)
         std::optional<Vec3> spawn_override; // ==== plants ==== --spawn X,Y,Z (HOST test placement)
-        std::optional<std::array<float,4>> marker_preset; // --marker-preset X,Y,Z,YAW: an off-board session marker at startup (HOST test placement; replays of recorded Go To Marker returns)
+        std::optional<std::array<float,4>> marker_preset; // --marker-preset X,Y,Z,YAW[,ONBOARD]: a session marker at startup (HOST test placement; replays of recorded Go To Marker returns)
+        bool marker_preset_on_board=false; // ==== skate3-phys ==== --marker-preset ...,1: an on-board mark (replays of on-board returns)
         bool explicit_render_location=false; // ==== worlds ==== --render-location given: keep it over the world's own
         std::optional<std::array<float,16>> arrival_teleport; // ==== worlds ==== a Challenge Map destination in this world, teleported to once loaded
         std::string world_override; // ==== worlds ==== --world NAME: the world (park variant) this map is entered as, e.g. dist_megapark_full
@@ -518,7 +519,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--wallride-trace"){wallride_trace=true;continue;} // ==== wallride ==== per-tick wall probe / response trace
             if(arg=="--host-slide-revert"){host_slide_revert=true;continue;} // ==== slide/revert ==== diagnostic: the old HOST neutral 2732 / 2744
             if(arg=="--spawn-yaw"&&i+1<argc){spawn_yaw=std::stof(argv[++i]);continue;}
-            if(arg=="--marker-preset"&&i+1<argc){std::string t=argv[++i];std::replace(t.begin(),t.end(),',',' ');std::istringstream in(t);std::array<float,4> v{};if(!(in>>v[0]>>v[1]>>v[2]>>v[3]))throw std::runtime_error("--marker-preset expects X,Y,Z,YAW");marker_preset=v;continue;}
+            if(arg=="--marker-preset"&&i+1<argc){std::string t=argv[++i];std::replace(t.begin(),t.end(),',',' ');std::istringstream in(t);std::array<float,4> v{};if(!(in>>v[0]>>v[1]>>v[2]>>v[3]))throw std::runtime_error("--marker-preset expects X,Y,Z,YAW[,ONBOARD]");marker_preset=v;int on=0;if(in>>on)marker_preset_on_board=on!=0;continue;}
             if(arg=="--spawn"&&i+1<argc){std::string t=argv[++i];std::replace(t.begin(),t.end(),',',' ');std::istringstream in(t);Vec3 v{};if(!(in>>v.x>>v.y>>v.z))throw std::runtime_error("--spawn expects X,Y,Z");spawn_override=v;continue;} // ==== plants ==== HOST test placement (the deck drops 1 m above it)
             if(arg=="--plants-trace"){plants_trace=true;continue;} // ==== plants ==== per-tick footplant / handplant trace
             if(arg=="--host-plants"){host_plants=true;continue;} // ==== plants ==== diagnostic: no plant owner (the old HOST behaviour)
@@ -1186,12 +1187,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // HOST: only once the player has saved a record (Create-A-Skater Finish); without one the port has no profile (no
         // new-career flow yet) and the default skater keeps the old defaults (regular, no style call, 0.7 / 0.7).
         std::optional<std::array<float,2>> cas_equipment;
+        bool cas_custom_skater=false;int cas_applied_posture=-1; // ==== skate3-phys ==== the riding posture follows the record
         if(!scene_picker){auto& cas=viewer::host::PauseMenuHost::cas_session();
             if(cas.saved()&&cas.ensure_loaded()){ // a skater saved in SKATER.P or private/cas/record.txt
                 cas_equipment={cas.record.truck,cas.record.wheel};
                 const bool custom=!(session.active&&session.regular_stance);
                 if(graph){graph->set_truck_tightness(cas.record.truck);
                     if(custom){graph->set_customisation(cas.record.stance==1,cas.record.style);
+                        graph->set_posture(cas.record.posture);cas_custom_skater=true;cas_applied_posture=cas.record.posture; // ==== skate3-phys ====
                         std::array<std::uint32_t,4> gestures{};for(std::size_t k=0;k<4;++k)gestures[k]=static_cast<std::uint32_t>(std::clamp(cas.record.gestures[k],0,36));
                         graph->set_gesture_selections(gestures);}} // a pro keeps GestureSet::Reset's {0, 1, 2, 3}
                 std::cout<<"CAS_RECORD player equipment: truck tightness "<<cas.record.truck<<", wheel hardness "<<cas.record.wheel
@@ -3112,7 +3115,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                       // Collision 3477 -> bit 14 (ProcessInput 82DB4C74..4C80): any board part in contact, FillPhysOut 82C03438..3468 =
                       // wheel count > 0 || 3472 || 3475. PhysicsAir Update reads it (82D348F8..3490C: off the COM trajectory once the
                       // board touches, so a mount hand-back keeps the deck's velocity) and Enter after a grind / 701. RECOVERED.
-                      |(!host_any_contact&&(wheel_count>0||truck_contact||deck_contact)?0x4000u:0u); // --host-any-contact: never set (the previous behaviour)
+                      |(!host_any_contact&&(wheel_count>0||truck_contact||deck_contact)?0x4000u:0u) // --host-any-contact: never set (the previous behaviour)
+                      // ==== skate3-phys ==== the completed tick's PhysOut Grinds bytes (the Skate 2 port's Skate 3
+                      // input_phase/publication.rs): 318 -> bit 9 (Tipslide / FiveO / Backslash "on front", read by the grind
+                      // contact families 402 / 404 to keep the nose or the tail contact), 322 -> bit 8 (select_grind's air variant).
+                      // Without bit 9 a nose tipslide / backslash dropped its nose contact on the tick after entry.
+                      |(grind&&grind->output().flag_318?0x200u:0u)|(grind&&grind->output().flag_322?0x100u:0u);
             flags_2472=out.attribute_flags_2472;           // DangerZone / LateTrick / NoDangerZone / ChristAir
             // 82DB40B8..40D4 (right after the reset 82BF9EF0): Processed2472 bit 14 <- Player1296 bit 27, the DangerZone bit
             // (2472 bit 15) that PostInput's latches 82DB5CF8 copied on the preceding tick. Its one reader is KnownAir's landing
@@ -4221,6 +4229,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             }
             gs::TickOutput out;
             if(graph)graph->set_manual_board_target(manual_on_board); // ==== skate3-phys ==== graph family
+            if(graph&&cas_custom_skater){ // ==== skate3-phys ==== a posture changed in Edit Skater applies to the next Play Begin
+                const int p=viewer::host::PauseMenuHost::cas_session().record.posture;
+                if(p!=cas_applied_posture){graph->set_posture(p);cas_applied_posture=p;std::cout<<"CAS_RECORD posture "<<p<<" (1 stiff, 2 slouch, 3 buff)\n";}}
             const auto phase=air==Air::ground?(state==PS::SlideGround?gs::PhysicalPhase::slide:state==PS::RevertGround?gs::PhysicalPhase::revert // ==== slide/revert ====
                                                                  :gs::PhysicalPhase::ground):air==Air::takeoff?gs::PhysicalPhase::takeoff
                             :air==Air::grind?gs::PhysicalPhase::grind:air==Air::wipeout?gs::PhysicalPhase::wipeout
@@ -5257,8 +5268,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             const auto& p=*marker_preset;const float a=p[3]*0.017453292519943295f,sn=std::sin(a),cs=std::cos(a);
             viewer::marker::Mark m=rf::kIdentity;m[0]={cs,0.f,-sn,0.f};m[2]={sn,0.f,cs,0.f};m[3]={p[0],p[1],p[2],1.f}; // Ri, Up, At, translation
             (void)session_marker.tick(true,false,m,true);
-            marker_return=MarkerReturn{m,graph?graph->checkpoint_stance():0u,false};
-            std::cout<<"MARKER preset off board at "<<p[0]<<','<<p[1]<<','<<p[2]<<" heading "<<p[3]<<" deg stance "<<marker_return->stance<<'\n';
+            marker_return=MarkerReturn{m,graph?graph->checkpoint_stance():0u,marker_preset_on_board};
+            std::cout<<"MARKER preset "<<(marker_preset_on_board?"on":"off")<<" board at "<<p[0]<<','<<p[1]<<','<<p[2]<<" heading "<<p[3]<<" deg stance "<<marker_return->stance<<'\n';
         }
         // HOST automation: scripted controller ticks before presentation.
         std::uint64_t scripted=0;
