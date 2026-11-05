@@ -1,25 +1,23 @@
 #pragma once
-// Builds the scoring module's tuning and trick database from the retail gameplay vault (db.big).
+// Builds the scoring module's inputs from the user's own game files:
+//  - tuning: scoring2_general / scoring2_states layout images from the gameplay vault (db.big), read at TU3's offsets;
+//  - trick database: every scoring_trick collection, keyed by its lower-cased name (TrickScoringSettings 82DA2340);
+//  - scorable catalog: TU3's static gScorableInfo table (0x820862A8, 332 x 24 bytes) from the user's TU3 image
+//    (private/menu/tu3-mapped.bin, written by tools/prepare_tu3.py).
 // Joins skate3_assets (vault reader) and skate3_core (scoring engine), which do not depend on each other.
 #include "skate3/assets/scoring_vault.hpp"
 #include "skate3/scoring.hpp"
 
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
 
 namespace skate3::viewer {
-
-inline scoring::ScoringTuning::Fields to_fields(const assets::ScoringVaultClass& c) {
-    scoring::ScoringTuning::Fields f;
-    f.scalars = c.scalars;
-    for (const auto& [name, g] : c.graphs) {
-        scoring::PointGraph p; p.count = 8; p.x = g.x; p.y = g.y; f.graphs[name] = p;
-    }
-    return f;
-}
 
 // Tricks.DidSpecificTrickGroup membership (challenge_trick_group): a trick collection belongs to a group when it,
 // or one of its scoring_trick ancestors, is a member of that group or of any descendant group. The descendant rule
@@ -62,39 +60,84 @@ private:
     std::size_t group_count_ = 0;
 };
 
+// gScorableInfo (RECOVERED layout: u32 id, i32 link0 (convert-from), i32 link1, u32 category, u32 trick type,
+// char* name). Returns an empty catalog when the image is missing or does not hold the table at that address.
+inline scoring::ScorableCatalog load_scorable_catalog(const std::filesystem::path& tu3_image) {
+    scoring::ScorableCatalog out;
+    std::ifstream in(tu3_image, std::ios::binary);
+    if (!in) return out;
+    const std::vector<std::uint8_t> d((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    constexpr std::uint32_t base = 0x82000000u, table = 0x820862A8u;
+    const auto u32 = [&](std::uint32_t a) -> std::optional<std::uint32_t> {
+        if (a < base || a - base + 4 > d.size()) return std::nullopt;
+        const auto i = a - base;
+        return (std::uint32_t{d[i]} << 24) | (std::uint32_t{d[i + 1]} << 16) | (std::uint32_t{d[i + 2]} << 8) | d[i + 3];
+    };
+    scoring::ScorableCatalog built;
+    for (std::uint32_t k = 0; k < static_cast<std::uint32_t>(scoring::kScorableCount); ++k) {
+        const std::uint32_t e = table + 24 * k;
+        const auto id = u32(e), l0 = u32(e + 4), l1 = u32(e + 8), category = u32(e + 12), type = u32(e + 16), name = u32(e + 20);
+        if (!id || *id != k || !l0 || !l1 || !category || !type || !name || *category > 6u || *type > 13u) return out;
+        scoring::ScorableInfo s;
+        s.id = static_cast<scoring::ScorableId>(k);
+        s.link0 = static_cast<scoring::ScorableId>(static_cast<std::int32_t>(*l0));
+        s.link1 = static_cast<scoring::ScorableId>(static_cast<std::int32_t>(*l1));
+        s.category = static_cast<scoring::Category>(*category);
+        s.type = static_cast<scoring::TrickType>(*type);
+        for (std::uint32_t a = *name; a >= base && a - base < d.size() && d[a - base]; ++a) s.name.push_back(static_cast<char>(d[a - base]));
+        built.set(s);
+    }
+    return built;
+}
+
 struct RetailScoring {
     scoring::ScoringTuning tuning;
     scoring::TrickDatabase tricks;
-    std::vector<std::string> missing_fields;
+    scoring::ScorableCatalog catalog;
+    bool tuning_ok = false;
     std::size_t trick_count = 0;
     TrickGroups trick_groups;
     std::vector<assets::ScoringVaultClass::Threshold> thresholds; // big-trick thresholds by EScoreThresholdType
+    bool ready() const { return tuning_ok && catalog.loaded() && trick_count > 0; }
 };
+
+inline std::uint32_t layout_u32(const std::vector<std::uint8_t>& l, std::size_t o) {
+    return o + 4 <= l.size() ? (std::uint32_t{l[o]} << 24) | (std::uint32_t{l[o + 1]} << 16) | (std::uint32_t{l[o + 2]} << 8) | l[o + 3] : 0u;
+}
 
 inline void fill_retail_scoring(const assets::ScoringVault& v, RetailScoring& out) {
     out.thresholds = v.general.thresholds;
     out.trick_groups.build(v);
-    out.tuning = scoring::ScoringTuning::from_vault(to_fields(v.general), to_fields(v.states), &out.missing_fields);
+    out.tuning_ok = scoring::ScoringTuning::from_layout(v.general.layout, v.states.layout, out.tuning);
     for (const auto& t : v.tricks) {
+        // TrickScoringSettings::Set 82DA2340 layout reads.
         scoring::TrickSettings s;
-        s.id = static_cast<scoring::ScorableId>(t.scorable_id);
-        s.category = static_cast<scoring::Category>(t.scorable_type);
-        s.type = static_cast<scoring::TrickType>(t.trick_type);
-        s.base_score = t.base_score;
-        s.min_trick_time = t.min_trick_time;
-        s.name = t.name_key.empty() ? t.collection : t.name_key;
-        // Several collections share an id (variants); the first one read wins.
-        if (!out.tricks.find(s.id)) { out.tricks.add(std::move(s)); ++out.trick_count; }
+        s.name = t.collection;
+        if (t.layout.size() >= 192) {
+            const auto& l = t.layout;
+            s.id = static_cast<scoring::ScorableId>(static_cast<std::int32_t>(layout_u32(l, 0x88)));
+            s.base_score = static_cast<std::int32_t>(layout_u32(l, 0xA0));
+            s.type = static_cast<scoring::TrickType>(layout_u32(l, 0x70) % static_cast<std::uint32_t>(scoring::kTrickTypeCount));
+            s.fakie_variant = static_cast<scoring::ScorableId>(static_cast<std::int32_t>(layout_u32(l, 0x98)));
+            s.difficulty = static_cast<std::int32_t>(layout_u32(l, 0x74));
+            s.min_trick_time = std::bit_cast<float>(layout_u32(l, 0x8C));
+            s.grind_grab = l[0x94] != 0;
+        } else {
+            s.id = static_cast<scoring::ScorableId>(t.scorable_id);
+            s.base_score = t.base_score;
+            s.type = static_cast<scoring::TrickType>(t.trick_type);
+            s.min_trick_time = t.min_trick_time;
+            s.difficulty = t.difficulty;
+        }
+        s.label = t.name_key;
+        out.tricks.add(std::move(s));
+        ++out.trick_count;
     }
-    // Air metric scorables and the gap/context reward are not trick collections (ids unused by S3 tricks).
-    for (scoring::ScorableId m : {scoring::id::air_horizontal_distance, scoring::id::air_height_to_peak, scoring::id::air_total_height_gain,
-                                  scoring::id::air_player_spin, scoring::id::air_player_flip, scoring::id::gap_or_context,
-                                  scoring::id::handplant_height})
-        out.tricks.add({m, scoring::Category::metric, scoring::TrickType::none, 0, 0.f, "metric"});
 }
 
-inline void load_retail_scoring(const std::filesystem::path& db_big, RetailScoring& out) {
+inline void load_retail_scoring(const std::filesystem::path& db_big, const std::filesystem::path& tu3_image, RetailScoring& out) {
     fill_retail_scoring(assets::load_scoring_vault(db_big), out);
+    out.catalog = load_scorable_catalog(tu3_image);
 }
 
 } // namespace skate3::viewer

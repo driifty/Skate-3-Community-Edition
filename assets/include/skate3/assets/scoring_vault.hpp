@@ -19,6 +19,9 @@ struct VaultGraph { std::array<float, 8> x{}, y{}; }; // PointNegGraphData8 poin
 struct ScoringVaultClass {
     std::map<std::string, float> scalars; // Float / Int32 / UInt32 fields as float
     std::map<std::string, VaultGraph> graphs;
+    // The class's in-layout fields placed at their layout offsets (big-endian, as the vault stores them), so the
+    // scoring port can read every value at the same `layoutPtr + offset` TU3's code uses (research/SCORING_1TO1.md).
+    std::vector<std::uint8_t> layout;
     // Sk8::Score::ScoreThresholdDataSet (scoring2_general): 15 x {u32 EScoreThresholdType, f32 big, f32 huge}.
     struct Threshold { int type = 0; float big = 0, huge = 0; };
     std::vector<Threshold> thresholds;
@@ -28,6 +31,7 @@ struct ScoringVaultTrick {
     std::string collection, parent, name_key; // name_key: TrickName_HAL localisation key; parent: inheritance parent collection
     int base_score = 0, trick_type = 0, scorable_type = -1, scorable_id = -1, difficulty = 0;
     float min_trick_time = 0.f;
+    std::vector<std::uint8_t> layout; // scoring_trick layout (192 bytes, big-endian; TrickScoringSettings::Set 82DA2340 reads it)
 };
 
 struct ScoringVault {

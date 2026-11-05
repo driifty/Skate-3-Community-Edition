@@ -91,7 +91,7 @@
           "status": "scripted",
           "producer": "tools/prepare_tu3.py -> skate3_xex_dump (ReXGlue SDK v0.10.0 win-amd64, sha256 ad4485da853fbe932e9f5dbb643f9b5fe85dc73775ebbad4df6879fe6df0c11b, in private/tools/rexglue-sdk; build: cmake -S . -B work/rex-dump-build -DSKATE3_BUILD_REX_DUMP=ON -Drexglue_DIR=<sdk>/win-amd64/lib/cmake/rexglue, target skate3_xex_dump)",
           "verification": "body SHA-256 from 0x82001000 matches the recorded image; the first page holds loader header fields that differ between ReXGlue builds (34 bytes)",
-          "used_by": "tools/deck_viewer/challenge_ai_lines.hpp load_scorables: the FTL leader's recorded trick class / name (scorable table 0x820862A8) at mission accept"
+          "used_by": "tools/deck_viewer/challenge_ai_lines.hpp load_scorables: the FTL leader's recorded trick class / name (scorable table 0x820862A8) at mission accept; tools/deck_viewer/scoring_retail.hpp load_scorable_catalog: the TU3 ScoreModule port's gScorableInfo (ids, convert links, categories, trick types, names; research/SCORING_1TO1.md); scoring is off when the image is missing"
         },
         {
           "path": "src/generated/*.inc (9 transcribed TU3 functions)",
@@ -226,7 +226,7 @@
         {
           "path": "data/big/db.big classes scoring2_general, scoring2_states, scoring_trick, challenge_trick_group",
           "status": "retail-direct",
-          "used_by": "assets/src/scoring_vault.cpp at startup: Score2 tuning, trick database, big-trick thresholds, mission objective trick groups (tools/deck_viewer/score_feed.hpp, research/SCORING_INTEGRATION.md)"
+          "used_by": "assets/src/scoring_vault.cpp at startup: the scoring2_general / scoring2_states / scoring_trick layout images read at TU3's layout offsets (ScoringTuning::from_layout, TrickDatabase), big-trick thresholds, mission objective trick groups (tools/deck_viewer/score_feed.hpp, research/SCORING_1TO1.md)"
         },
         {
           "path": "private/mission-data/mission-splines.json",

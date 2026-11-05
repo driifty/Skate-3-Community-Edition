@@ -375,13 +375,15 @@ if(MSVC)
   target_compile_options(skate3_deck_viewer PRIVATE /bigobj)
 endif()
 
-# Retail Score2 scoring (research/SCORING_INTEGRATION.md): rules/determinism tests, and retail-vault scenarios when db.big is present.
+# TU3 ScoreModule port (research/SCORING_1TO1.md): rule tests on synthetic data, and TU3-derived scenarios on the user's own
+# db.big + TU3 image (tools/prepare_tu3.py) when both are present.
 add_executable(skate3_scoring_tests ../../tests/scoring_tests.cpp)
 target_link_libraries(skate3_scoring_tests PRIVATE skate3_core)
 add_test(NAME scoring_rules COMMAND skate3_scoring_tests)
 add_executable(skate3_scoring_retail_tests ../../tests/scoring_retail_tests.cpp)
 target_link_libraries(skate3_scoring_retail_tests PRIVATE skate3_core skate3_assets)
-set(_scoring_db "${CMAKE_CURRENT_SOURCE_DIR}/../../../data/big/db.big")
-if(EXISTS "${_scoring_db}")
-  add_test(NAME scoring_retail_vault COMMAND skate3_scoring_retail_tests "${_scoring_db}")
+set(SKATE3_SCORING_DB "${CMAKE_SOURCE_DIR}/../skate 3 data/game/data/big/db.big" CACHE FILEPATH "Retail db.big for the scoring vault tests")
+set(SKATE3_SCORING_TU3_IMAGE "${CMAKE_SOURCE_DIR}/private/menu/tu3-mapped.bin" CACHE FILEPATH "TU3 image (tools/prepare_tu3.py) for the scoring tests")
+if(EXISTS "${SKATE3_SCORING_DB}" AND EXISTS "${SKATE3_SCORING_TU3_IMAGE}")
+  add_test(NAME scoring_retail_vault COMMAND skate3_scoring_retail_tests "${SKATE3_SCORING_DB}" "${SKATE3_SCORING_TU3_IMAGE}")
 endif()

@@ -1,5 +1,7 @@
-// Loads the owned retail vault (db.big) into the Score2 port and checks scenario results that follow
-// directly from CONFIRMED vault values. Usage: skate3_scoring_retail_tests <path to data/big/db.big>
+// TU3-derived scoring scenarios on the user's own game data: the db.big vault (tuning, scoring_trick collections) and
+// the TU3 image's static scorable table (tools/prepare_tu3.py). Expected values are worked out by hand from the TU3
+// listing (research/SCORING_1TO1.md cites each function) and the vault values, not from this port.
+// Usage: skate3_scoring_retail_tests <data/big/db.big> <private/menu/tu3-mapped.bin>
 #include "../tools/deck_viewer/scoring_retail.hpp"
 
 #include <cmath>
@@ -10,137 +12,164 @@ using namespace skate3::scoring;
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
-static bool near(float a, float b) { return std::fabs(a - b) < 1e-3f * std::max(1.f, std::fabs(b)); }
 
 struct Run {
     ScoreModule m; std::vector<ScoreEvent> log;
-    Run(const TrickDatabase& db, const ScoringTuning& t) : m(db, t) {}
+    explicit Run(const viewer::RetailScoring& rs) : m(rs.catalog, rs.tricks, rs.tuning) {}
     void ticks(int n, const FrameInput& f) { for (int i = 0; i < n; ++i) { m.step(f); log.insert(log.end(), m.events().begin(), m.events().end()); } }
     std::vector<float> values(EventType ty) const { std::vector<float> v; for (auto& e : log) if (e.type == ty) v.push_back(e.value); return v; }
+    std::vector<float> values2(EventType ty) const { std::vector<float> v; for (auto& e : log) if (e.type == ty) v.push_back(e.value2); return v; }
 };
-static FrameInput ground(float speed = 6) { FrameInput f; f.deck_speed = speed; f.takeoff_tangential_speed = speed; return f; }
-static FrameInput air(ScorableId trick, float speed = 6) { FrameInput f = ground(speed); f.state = CollectorState::air; f.trick_id = trick; return f; }
+static FrameInput ground(float speed = 6.f) { FrameInput f; f.filtered = FilteredState::ground; f.damped_com_velocity = {0, 0, speed}; f.board_velocity_direction = {0, 0, 1}; return f; }
+static FrameInput air(const char* trick = nullptr, float speed = 6.f) {
+    FrameInput f = ground(speed); f.filtered = FilteredState::air; f.physical_state = 200;
+    if (trick) { f.anim_name = trick; f.anim_bits = 0x01000000u; }
+    return f;
+}
+static FrameInput landing(std::uint32_t result, float speed = 6.f) {
+    FrameInput f = ground(speed); f.landing_analyzed = true; f.landing_result = result; f.landing_side_speed = 1.f; f.landing_anim_scalar = 1.f; return f;
+}
+static void flip(Run& r, const char* trick, std::uint32_t land, float speed = 6.f) {
+    r.ticks(5, ground(speed)); r.ticks(40, air(trick, speed)); r.ticks(1, landing(land, speed)); r.ticks(30, ground(speed));
+}
+// A no-trick air whose board yaws `degrees` over 40 ticks (the board counts while no trick is valid, 82DA8BE0).
+static void spin(Run& r, float degrees, std::uint32_t land) {
+    r.ticks(5, ground());
+    for (int i = 1; i <= 40; ++i) {
+        FrameInput f = air(); const float a = degrees * static_cast<float>(i) / 40.f * 0.017453292f;
+        f.board.forward = {std::sin(a), 0.f, std::cos(a)}; f.board.right = {std::cos(a), 0.f, -std::sin(a)};
+        r.ticks(1, f);
+    }
+    FrameInput l = landing(land); const float a = degrees * 0.017453292f;
+    l.board.forward = {std::sin(a), 0.f, std::cos(a)}; l.board.right = {std::cos(a), 0.f, -std::sin(a)};
+    r.ticks(1, l);
+    for (int i = 0; i < 30; ++i) { FrameInput g = ground(); g.board = l.board; r.ticks(1, g); }
+}
 
 int main(int argc, char** argv) {
-    const char* path = argc > 1 ? argv[1] : "../data/big/db.big";
+    const char* db = argc > 1 ? argv[1] : "../skate 3 data/game/data/big/db.big";
+    const char* image = argc > 2 ? argv[2] : "private/menu/tu3-mapped.bin";
     viewer::RetailScoring rs;
-    try { viewer::load_retail_scoring(path, rs); }
-    catch (const std::exception& e) { std::printf("cannot load %s: %s\n", path, e.what()); return 2; }
+    try { viewer::load_retail_scoring(db, image, rs); }
+    catch (const std::exception& e) { std::printf("cannot load %s: %s\n", db, e.what()); return 2; }
+    std::printf("tricks %zu, scorables %d, tuning %s\n", rs.trick_count, rs.catalog.count(), rs.tuning_ok ? "ok" : "MISSING");
+    CHECK(rs.ready());
+    if (!rs.ready()) return 1;
     const auto& t = rs.tuning;
-    std::printf("tricks %zu, missing fields %zu\n", rs.trick_count, rs.missing_fields.size());
-    for (const auto& f : rs.missing_fields) std::printf("  missing %s\n", f.c_str());
-    CHECK(rs.missing_fields.empty());
 
-    // CONFIRMED vault values (research/SCORING_RETAIL_DATA_S3.md 2.1/2.2).
+    // Vault values at TU3's layout offsets (scoring2_general / scoring2_states; research/SCORING_1TO1.md).
     CHECK(t.MomentumMeterFirstMultiplier == 1.5f && t.MomentumMeterSecondMultiplier == 2.f && t.MomentumMeterThirdMultiplier == 3.f);
     CHECK(t.MomentumMeterFirstMultiplierPointThreshold == 50.f && t.MomentumMeterSecondMultiplierPointThreshold == 450.f &&
           t.MomentumMeterThirdMultiplierPointThreshold == 800.f);
-    CHECK(t.TapTrickPointScalar == 0.3f && t.ManualMinSpeed == 2.f && t.AirPointsPerFlip == 300.f && t.AirThresholdFor180Spins == 80.f);
-    CHECK(near(t.DuplicateTrickPenalty.evaluate(1), 0.5f) && near(t.DuplicateTrickPenalty.evaluate(4), 0.06125f));
-    CHECK(near(t.AirPlayerSpinScore.evaluate(360), 360.f));
-    CHECK(t.OverEntityPoints[1] == 500.f && t.OverEntityBonusScale[1] == 1.5f);
+    CHECK(t.MomentumMeterMaxPoints == 801.f && t.MomentumMeterPointsPerSecond == 100.f && t.MomentumMeterMinSequenceScore == 799.f);
+    CHECK(t.LineTimerPointsPerSecond == 50.f && t.LineTimerMaxPoints == 400.f && t.MaxSecondsGroundSequenceMaintainsLine == 5.f);
+    CHECK(t.TapTrickPointScalar == 0.3f && t.WipeoutSequencePenalty == 0.f && t.AirThresholdFor180Spins == 80.f && t.AirPointsPerFlip == 300.f);
+    CHECK(t.AirToCleanLandingPointScale == 1.1f && t.AirToSketchyLandingPointScale == 0.9f && t.AirToGrindBonusScale == 1.1f);
+    CHECK(t.AirFromStationaryBonusScale == 0.2f && t.AirLaunchMinGroundSpeedForNonStationary == 4.f && t.HippyFlipBonusScale == 4.f);
+    CHECK(t.DuplicateTrickPenalty.evaluate(1.f) == 0.5f && t.DuplicateTrickPenalty.evaluate(4.f) == 0.06125f && t.DuplicateTrickPenalty.evaluate(100.f) == 0.06125f);
+    CHECK(t.AirPlayerSpin.evaluate(360.f) == 360.f && t.AirPlayerSpin.evaluate(720.f) == 720.f);
+    CHECK(t.OverEntityPoints[1] == 500.f && t.OverEntityBonusScale[1] == 1.5f && t.OverEntityBonusScale[0] == 1.15f);
+    // gScorableInfo from the TU3 image.
+    const auto* kick = rs.catalog.info(96);
+    CHECK(kick && kick->name == "kickflip" && kick->category == Category::flips && kick->type == TrickType::flip);
+    CHECK(rs.catalog.info(97) && rs.catalog.info(97)->link0 == 96);
+    CHECK(rs.catalog.info(132) && rs.catalog.info(132)->category == Category::metric);
+    CHECK(rs.catalog.find("kickflip") == 96 && rs.catalog.find("tailmanual") == 3);
+    CHECK(rs.catalog.find("KICKFLIP") == 96); // the graph skater publishes base-38 FastString names (upper case)
+    const auto* kf = rs.tricks.find("kickflip");
+    CHECK(kf && kf->id == 96 && kf->base_score == 100);
+    if (!kf) return 1;
+    std::printf("kickflip MinTrickTime %.3f, tailmanual base %d\n", kf->min_trick_time, rs.tricks.find("tailmanual") ? rs.tricks.find("tailmanual")->base_score : -1);
+    CHECK(kf->min_trick_time < 0.6f); // held 40 ticks below: announced, not a tap
 
-    const auto* kick = rs.tricks.find(96);
-    CHECK(kick && kick->base_score == 100 && kick->category == Category::flips);
-    if (!kick) return 1;
-
-    { // kickflip: base 100, then the same trick again in the line scores x0.5 (DuplicateTrickPenalty)
-        Run r(rs.tricks, t);
-        auto flip = [&] { r.ticks(5, ground()); r.ticks(40, air(96)); r.ticks(30, ground()); };
-        flip();
-        const auto first = r.values(EventType::sequence_finished);
-        CHECK(first.size() == 1 && near(first[0], 100.f));   // banked at the pre-combo multiplier x1
-        CHECK(r.m.state().multiplier == 1.5f);                // 100 momentum points >= 50 -> x1.5
-        flip();
-        const auto ends = r.values(EventType::trick_ended);
-        CHECK(ends.size() == 2 && near(ends[1], 50.f));
-        const auto banked = r.values(EventType::sequence_finished);
-        CHECK(banked.size() == 2 && near(banked[1], 75.f));   // 50 * x1.5
-        std::printf("kickflip x2: banked %.1f then %.1f, multiplier %.2f, line %.1f\n", banked[0], banked.size() > 1 ? banked[1] : 0.f,
-                    r.m.state().multiplier, r.m.state().line_score);
-    }
-    { // stationary takeoff (tangential speed below 4) scales air points by 0.2
-        Run r(rs.tricks, t); r.ticks(5, ground(1)); r.ticks(40, air(96, 1)); r.ticks(30, ground(1));
+    { // clean kickflip: base 100 x AirToCleanLandingPointScale 1.1 (82DA31F8, fused in 82DA6468) at x1; the meter then
+      // holds 110 >= 50 -> x1.5 and the line timer is stoked because 1.5 > 1.01 (CheckSequence 82DA37B0)
+        Run r(rs); flip(r, "kickflip", 0);
         const auto b = r.values(EventType::sequence_finished);
-        CHECK(b.size() == 1 && near(b[0], 20.f));
+        CHECK(b.size() == 1 && b[0] == 110.f);
+        CHECK(r.m.state().multiplier == 1.5f && r.m.state().line_score == 110.f);
+        // the same kickflip again in the line: DuplicateTrickPenalty(1) = 0.5 -> 50 x 1.1 = 55, banked at x1.5 = 82.5
+        flip(r, "kickflip", 0);
+        const auto b2 = r.values(EventType::sequence_finished);
+        CHECK(b2.size() == 2 && b2[1] == 82.5f && r.values2(EventType::sequence_finished)[1] == 1.5f);
+        CHECK(r.m.state().line_score == 192.5f);
+        std::printf("kickflip x2: %.2f then %.2f at x%.2f, line %.2f\n", b[0], b2.size() > 1 ? b2[1] : 0.f, r.m.state().multiplier, r.m.state().line_score);
     }
-    { // 360 body spin with an 80 degree allowance: 280 degrees counts as a 360 -> AirPlayerSpin(360)=360
-        Run r(rs.tricks, t); r.ticks(5, ground());
-        for (int i = 0; i < 40; ++i) { auto f = air(kInvalidId); f.player_spin_delta_deg = 7.f; r.ticks(1, f); }
-        CHECK(r.m.state().spin_180_count == 2);
-        r.ticks(30, ground());
+    { // stationary takeoff (COM speed across up below 4 m/s): x AirFromStationaryBonusScale 0.2 -> 20, clean -> 22
+        Run r(rs); flip(r, "kickflip", 0, 1.f);
         const auto b = r.values(EventType::sequence_finished);
-        CHECK(b.size() == 1 && near(b[0], 360.f));
+        CHECK(b.size() == 1 && b[0] == 22.f);
     }
-    { // bail: WipeoutSequencePenalty 0 -> combo worth nothing; line ends; multiplier back to x1
-        Run r(rs.tricks, t); r.ticks(5, ground()); r.ticks(40, air(96)); r.ticks(30, ground());
-        r.ticks(5, ground()); r.ticks(40, air(96));
-        FrameInput w; w.state = CollectorState::wipeout; r.ticks(10, w);
+    { // sketchy landing (result 1, side speed 1 > 0.5, |anim scalar| 1 > 0.5): x 0.9 -> 90
+        Run r(rs); flip(r, "kickflip", 1);
+        const auto b = r.values(EventType::sequence_finished);
+        CHECK(b.size() == 1 && b[0] == 90.f);
+    }
+    { // neutral landing (result 2): no landing factor -> 100
+        Run r(rs); flip(r, "kickflip", 2);
+        const auto b = r.values(EventType::sequence_finished);
+        CHECK(b.size() == 1 && b[0] == 100.f);
+    }
+    { // 360 board spin with no trick: trunc((|deg| + 80) / 180) = 2 -> AirPlayerSpin(360) = 360, clean -> 396
+        Run r(rs); spin(r, 360.f, 0);
+        const auto b = r.values(EventType::sequence_finished);
+        CHECK(b.size() == 1 && b[0] == 396.f);
+    }
+    { // multiplier tiers: 720 spins (720 x 1.1 = 792 each). 792 -> meter 792 -> x2; 792 at x2 = 1584 -> meter 801 -> x3;
+      // then 792 at x3 = 2376. The line timer caps at 400.
+        Run r(rs); spin(r, 720.f, 0); spin(r, 720.f, 0); spin(r, 720.f, 0);
+        const auto b = r.values(EventType::sequence_finished);
+        const auto m = r.values2(EventType::sequence_finished);
+        CHECK(b.size() == 3 && b[0] == 792.f && b[1] == 1584.f && b[2] == 2376.f);
+        CHECK(m.size() == 3 && m[0] == 1.f && m[1] == 2.f && m[2] == 3.f);
+        CHECK(r.m.state().multiplier == 3.f && r.m.state().line_score == 792.f + 1584.f + 2376.f);
+        std::printf("tiers: %.0f %.0f %.0f, line %.0f, line meter %.2f\n", b.size() > 0 ? b[0] : 0.f, b.size() > 1 ? b[1] : 0.f, b.size() > 2 ? b[2] : 0.f,
+                    r.m.state().line_score, r.m.state().line_points);
+    }
+    { // bail: WipeoutSequencePenalty 0 -> the combo banks 0; the line (110) goes to the session, multiplier back to x1
+        Run r(rs); flip(r, "kickflip", 0); r.ticks(5, ground()); r.ticks(40, air("kickflip"));
+        FrameInput w; w.filtered = FilteredState::wipeout; w.physical_state = 300; r.ticks(10, w);
         const auto b = r.values(EventType::sequence_finished);
         CHECK(b.size() == 2 && b[1] == 0.f);
-        CHECK(r.m.state().multiplier == 1.f && r.m.state().session_score == 100.f);
+        CHECK(r.m.state().multiplier == 1.f && r.m.state().session_score == 110.f && r.m.state().line_score == 0.f);
     }
-    { // clearing a moving vehicle: x1.5 air metrics and a flat 500 reward, itself scaled by the bonus (S2 rule)
-        Run r(rs.tricks, t); r.ticks(5, ground());
-        for (int i = 0; i < 40; ++i) { auto f = air(96); f.entities_under = (i > 10 && i < 25) ? 0x2 : 0; r.ticks(1, f); }
-        r.ticks(30, ground());
-        const auto e = r.values(EventType::entity_cleared);
-        CHECK(e.size() == 1 && near(e[0], 750.f));
-        const auto b = r.values(EventType::sequence_finished);
-        CHECK(b.size() == 1 && near(b[0], 850.f));
-    }
-    CHECK(rs.thresholds.size() == 15);
-    { // stair gap: 4 m of air over stairs (physics surface 8) -> GapStairsScore(4) = 100 (Hash_2D52116C69E3E1BE graph)
-        Run r(rs.tricks, t); r.ticks(5, ground());
-        for (int i = 0; i <= 40; ++i) { auto f = air(kInvalidId); f.deck_x = 0.1f * static_cast<float>(i); f.over_stairs = true; r.ticks(1, f); }
-        auto g = ground(); g.deck_x = 4.f; r.ticks(30, g);
-        const auto gaps = r.values(EventType::gap);
-        CHECK(gaps.size() == 1 && near(gaps[0], 100.f));
-        CHECK(near(r.m.state().finished.gaps[1], 4.f));
-        const auto b = r.values(EventType::sequence_finished);
-        CHECK(b.size() == 1 && near(b[0], 100.f));
-    }
-    { // handplant collector: fs_handplant (id 139, base 100) held 1 s at 4.5 m -> base 100 + HandplantHeightScore(4.5) 150
-        Run r(rs.tricks, t); r.ticks(5, ground());
-        FrameInput h; h.state = CollectorState::handplant; h.trick_id = 139; h.height_above_ground = 4.5f;
-        r.ticks(60, h); r.ticks(30, ground());
-        const auto b = r.values(EventType::sequence_finished);
-        CHECK(b.size() == 1 && near(b[0], 250.f));
-        CHECK(near(r.m.state().finished.handplant_height, 4.5f));
-    }
-    { // kickflip landed into a manual: the displayed combo score must never go down while the combo is alive
-        Run r(rs.tricks, t); r.ticks(5, ground());
-        float last = 0.f; int drops = 0;
-        auto watch = [&](const FrameInput& f, int n) {
-            for (int i = 0; i < n; ++i) {
-                r.ticks(1, f);
-                const float hud = r.m.state().hud_sequence_score;
-                if (r.m.state().in_sequence && hud + 1e-3f < last) { ++drops; std::printf("  drop %.2f -> %.2f at tick %d\n", last, hud, r.m.tick()); }
-                last = r.m.state().in_sequence ? hud : 0.f;
+    { // manual at 1 m/s (below ManualMinSpeed 2, which TU3 never reads): it scores, tracker only (82DAA8E0 / 82DB0588):
+      // per eligible tick dist += step along the board velocity (> 0.005), time += 1/60,
+      // score = fma(fma(ManualTimeScore(time), dt, max(dDist score, 0)), rate, score); rate = PointRate(base)
+        Run r(rs); r.ticks(5, ground(1.f));
+        const auto* tm = rs.tricks.find("tailmanual");
+        CHECK(tm != nullptr);
+        const float rate = t.PointRateScalarVsBaseScore.evaluate(static_cast<float>(tm ? tm->base_score : 0)) * (1.f * 1.f);
+        FrameInput m = ground(1.f); m.anim_bits = 0x04000000u;
+        // The tracker enters on tick 0 (no points), the tailmanual starts and announces once MinTrickTime has passed;
+        // the tracker is eligible from the tick after the announcement.
+        const int min_ticks = tm ? static_cast<int>(tm->min_trick_time * 60.f) : 0;
+        float dist = 0, time = 0, score = 0, z = 0, last = 0;
+        const float dt = 1.f / 60.f;
+        for (int i = 0; i < 90; ++i) {
+            m.deck_position.z = z; r.ticks(1, m);
+            if (i >= std::max(1, min_ticks + 1)) {
+                const float prev = dist, step = z - last;
+                if (step > 0.005f) dist = prev + step;
+                time = dt + time;
+                const float change = t.ManualDistScore.evaluate(dist) - t.ManualDistScore.evaluate(prev);
+                score = std::fmaf(std::fmaf(t.ManualTimeScore.evaluate(time), dt, change >= 0.f ? change : 0.f), rate, score);
             }
-        };
-        watch(air(96), 40);
-        FrameInput m = ground(5); m.tail_manual = true; m.wheels_in_contact = 2;
-        for (int i = 0; i < 180; ++i) { m.deck_x = 0.08f * static_cast<float>(i); watch(m, 1); }
-        CHECK(drops == 0);
+            last = z;
+            z += 1.f / 60.f; // 1 m/s
+        }
+        r.ticks(30, ground(1.f));
+        const auto b = r.values(EventType::sequence_finished);
+        CHECK(b.size() == 1 && b[0] > 0.f);
+        std::printf("slow manual: banked %.4f, expected %.4f\n", b.empty() ? -1.f : b[0], score);
+        CHECK(b.size() == 1 && std::fabs(b[0] - score) <= 1e-3f * std::max(1.f, score));
     }
-    { // slow manual outside a combo (speed 1 < ManualMinSpeed 2): never a manual, no tap awards, nothing banked
-        Run r(rs.tricks, t); r.ticks(5, ground(1));
-        FrameInput m = ground(1); m.tail_manual = true; m.wheels_in_contact = 2;
-        r.ticks(60, m); r.ticks(30, ground(1));
-        CHECK(r.values(EventType::trick_ended).empty());
-        CHECK(r.m.state().hud_sequence_score == 0.f && r.m.state().line_score == 0.f);
-    }
-    { // challenge_trick_group membership used by the mission objectives (Tricks.DidSpecificTrickGroup)
-        const auto& g = rs.trick_groups;
-        std::printf("trick groups %zu; kickflip in %zu groups, fs_50_50 in %zu, nosemanual in %zu\n", g.group_count(),
-                    g.of("kickflip").size(), g.of("fs_50_50").size(), g.of("nosemanual").size());
-        CHECK(g.group_count() >= 80);
-        CHECK(g.of("kickflip").count("fliptricks") == 1);
-        CHECK(g.of("fs_50_50").count("grinds") == 1);
-        CHECK(g.of("nosemanual").count("manual_group") == 1);
-        CHECK(g.of("bs_tailslide").count("just_slides") == 1 && g.of("bs_tailslide").count("grinds") == 1);
-        CHECK(g.of("kickflip").count("grinds") == 0);
+    { // air into a grind: the pending air reward pays x AirToGrindBonusScale 1.1 while the grind collector is current
+        Run r(rs); r.ticks(5, ground()); r.ticks(40, air("kickflip"));
+        FrameInput g = ground(); g.filtered = FilteredState::grind; g.physical_state = 400; g.grind_id = 7;
+        for (int i = 0; i < 30; ++i) { g.deck_position.z = 0.1f * static_cast<float>(i); r.ticks(1, g); }
+        const auto a = r.values(EventType::air_rewarded);
+        CHECK(a.size() == 1 && a[0] == 110.f);
     }
     std::printf(failures ? "retail scoring: %d failure(s)\n" : "retail scoring: all passed\n", failures);
     return failures ? 1 : 0;

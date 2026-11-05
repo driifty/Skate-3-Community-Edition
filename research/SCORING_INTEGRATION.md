@@ -1,5 +1,9 @@
 # Retail scoring (Score2) in the deck viewer
 
+**2026-11-05 (branch `skate3-scoring`):** the engine below was replaced by the TU3 ScoreModule port; rules, evidence
+and the current inputs are in `research/SCORING_1TO1.md`. The file roles in this note still apply; the engine
+description, the adapter's state mapping and the "not ported" list here describe driifty's 29d6cc5 version.
+
 **Updated:** 2026-11-02. Nothing is committed.
 
 The scoring was first built in `skate3-cpp-renderer` and then ported here. That repo's `docs/SCORING_HANDOFF.md` has the development history. This repo uses the scoring HUD it already had (`assets/trick_display.*`), which runs the original `trickdisplay2` scripts. The native HUD port from the renderer repo was not brought over.
