@@ -10,6 +10,7 @@
 // 256-sample audio frames; output through Windows waveOut 5.1.
 #pragma once
 #include "skate3/assets/big_archive.hpp"
+#include "audio_capture.hpp"
 #include <windows.h>
 #include <mmreg.h>
 #include <mmsystem.h>
@@ -22,8 +23,10 @@
 #include <filesystem>
 #include <fstream>
 #include <list>
+#include <memory>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace skate3::viewer {
@@ -34,11 +37,14 @@ class FrontendSound {
     struct Record { float gain{}, pitch_base{}, pitch_rand{}; std::vector<Group> groups; };
     struct Container { std::uint8_t mode{}; std::uint32_t state{}; std::vector<std::uint16_t> ids; };
     struct Pcm { std::uint32_t rate{}; std::vector<float> mono; };
-    std::vector<Record> records_; std::vector<Container> containers_; std::vector<Pcm> samples_;
+    std::vector<Record> records_; std::vector<Container> containers_;
+    std::shared_ptr<std::vector<Pcm>> samples_=std::make_shared<std::vector<Pcm>>();
     std::uint32_t rng_=1;
     // One output per started one-shot so sounds overlap (retail's front-end object has 10 slots).
     struct Output { HWAVEOUT out=nullptr; WAVEHDR header{}; std::vector<std::int16_t> pcm; };
     std::list<Output> playing_; std::vector<std::int16_t> pcm_;
+    std::vector<float> float_pcm_;
+    std::vector<std::uint16_t> last_selected_samples_;
     static void close(Output& o){if(!o.out)return;waveOutReset(o.out);if(o.header.dwFlags&WHDR_PREPARED)waveOutUnprepareHeader(o.out,&o.header,sizeof(o.header));waveOutClose(o.out);o.out=nullptr;}
 
     static std::uint32_t u32(const std::vector<std::uint8_t>& d,std::size_t o){if(o+4>d.size())throw std::runtime_error("SPLC: truncated");return (std::uint32_t(d[o])<<24)|(std::uint32_t(d[o+1])<<16)|(std::uint32_t(d[o+2])<<8)|d[o+3];}
@@ -83,7 +89,7 @@ class FrontendSound {
         g[ia]+=a;g[ib]+=b;double norm=0;for(double v:g)norm+=v*v;norm=std::sqrt(norm);if(norm>0)for(double& v:g)v/=norm;return g;
     }
     static Pcm load_wav(const std::filesystem::path& path){
-        std::ifstream f(path,std::ios::binary);if(!f)throw std::runtime_error("Missing decoded front-end sample "+path.string()+" (run tools/prepare_startup_audio.py)");
+        std::ifstream f(path,std::ios::binary);if(!f)throw std::runtime_error("Missing decoded Splice sample "+path.string());
         std::vector<std::uint8_t> b((std::istreambuf_iterator<char>(f)),{});auto le=[&](std::size_t o){return std::uint32_t(b.at(o))|(std::uint32_t(b.at(o+1))<<8)|(std::uint32_t(b.at(o+2))<<16)|(std::uint32_t(b.at(o+3))<<24);};
         if(b.size()<12||std::memcmp(b.data(),"RIFF",4)||std::memcmp(b.data()+8,"WAVE",4))throw std::runtime_error("Invalid decoded sample "+path.string());
         Pcm pcm;std::uint32_t channels=0,bits=0;
@@ -95,12 +101,99 @@ class FrontendSound {
         if(!pcm.rate||pcm.mono.empty())throw std::runtime_error("Empty decoded sample "+path.string());return pcm;
     }
 public:
+    struct SpliceParams {
+        float gain{}, pitch{1.f}, azimuth{};
+        float environment_send{};
+    };
+
+    // A selected Splice instance. Bank selection/randomisation happens once in
+    // start_playback(); samples stay shared even if the FrontendSound is destroyed.
+    // update() advances the owner's control clock; render_block() only advances
+    // sample positions and adds FL FR FC LFE BL BR float PCM to the destination.
+    // The caller serializes update/render access and supplies zeroed mix buffers.
+    class SplicePlayback {
+        friend class FrontendSound;
+        struct Voice {
+            Member m;
+            float pitch{}, spread{1.f}, delay{-1.f}, elapsed{}, last{};
+            bool playing{}, done{};
+            double position{};
+            std::uint32_t step{};
+        };
+        std::shared_ptr<const std::vector<Pcm>> samples_;
+        std::vector<Voice> voices_;
+        std::vector<std::uint16_t> selected_samples_;
+        SpliceParams params_;
+        float record_gain_{1.f}, record_pitch_{1.f};
+
+        SplicePlayback(std::shared_ptr<const std::vector<Pcm>> samples, SpliceParams params)
+            : samples_(std::move(samples)), params_(params) {}
+        static std::uint32_t step(float ratio) {
+            const double value=std::round(double(ratio)*65536.);
+            return std::isfinite(value) && value>0.
+                ? static_cast<std::uint32_t>(std::min(value,262144.)) : 0u;
+        }
+        void begin(Voice& v,float rate) {
+            v.playing=true;v.elapsed=v.m.start;
+            const auto sample_rate=(*samples_)[v.m.sample].rate;
+            v.position=v.m.start!=0.f?std::floor(double(v.m.pitch/v.m.rate2)*v.m.start*sample_rate)*65536.:0.;
+            v.step=step(float(float(sample_rate)/48000.f)*rate);
+        }
+    public:
+        SplicePlayback(SplicePlayback&&)=default;
+        SplicePlayback& operator=(SplicePlayback&&)=default;
+        SplicePlayback(const SplicePlayback&)=delete;
+        SplicePlayback& operator=(const SplicePlayback&)=delete;
+        bool alive() const {
+            return std::any_of(voices_.begin(),voices_.end(),[](const Voice& v){return !v.done;});
+        }
+        const std::vector<std::uint16_t>& selected_samples() const {return selected_samples_;}
+        void update(SpliceParams params,float dt) {
+            params_=params;
+            const float delta=std::isfinite(dt)&&dt>0.f?dt:0.f;
+            const float rate=record_pitch_*params_.pitch;
+            for(auto& v:voices_){
+                if(v.done)continue;
+                if(!v.playing){
+                    if(v.delay>0.f){v.delay-=delta;if(v.delay>0.f)continue;}
+                    begin(v,v.pitch*rate);
+                }else{
+                    v.elapsed=std::fma(v.last,delta,v.elapsed);v.last=rate;
+                    const float limit=std::fma(v.m.pitch/v.pitch,v.m.length,std::bit_cast<float>(0x3E23D70Au));
+                    if(limit<v.elapsed){v.done=true;continue;}
+                    v.step=step(float(float((*samples_)[v.m.sample].rate)/48000.f)*(v.pitch*rate));
+                }
+            }
+        }
+        void render_block(float* mix,std::size_t frames) {
+            if(!mix||!samples_)return;
+            constexpr float W=std::bit_cast<float>(0x377FFC9Cu);
+            constexpr std::array<int,5> to{0,2,1,4,5};
+            const float gain=params_.gain*record_gain_;
+            for(auto& v:voices_){
+                if(v.done||!v.playing)continue;
+                const auto& pcm=(*samples_)[v.m.sample];
+                const float g=fade(v.m,v.elapsed,(v.m.gain*v.spread)*gain);
+                const auto speakers=pan((v.m.pan==-127.f?0.:double(v.m.pan))+double(params_.azimuth));
+                for(std::size_t i=0;i<frames;++i){
+                    const auto at=static_cast<std::size_t>(v.position/65536.);
+                    if(at+1>=pcm.mono.size()){v.done=true;break;}
+                    const float frac=static_cast<float>(std::fmod(v.position,65536.));
+                    const float s=std::fma(pcm.mono[at+1]-pcm.mono[at],frac*W,pcm.mono[at])*g;
+                    for(int c=0;c<5;++c)mix[i*6+to[c]]+=static_cast<float>(speakers[c])*s;
+                    v.position+=v.step;
+                }
+            }
+        }
+    };
+
     // bank: data/audio/sk8_menu.bnk from the owned audiofiles.big; decoded: the folder
     // tools/prepare_startup_audio.py wrote (sample n = <n>.wav).
-    FrontendSound(const std::filesystem::path& audiofiles,const std::filesystem::path& decoded){
-        skate3::assets::BigArchive big(audiofiles);const auto* entry=big.find("data/audio/sk8_menu.bnk");
-        if(!entry)throw std::runtime_error("Original sk8_menu.bnk is missing from audiofiles.big");const auto d=big.read(*entry);
-        if(d.size()<60||std::memcmp(d.data(),"SPLC",4))throw std::runtime_error("sk8_menu.bnk is not an SPLC bank");
+    FrontendSound(const std::filesystem::path& audiofiles,const std::filesystem::path& decoded,
+                  std::string_view bank_member="data/audio/sk8_menu.bnk"){
+        skate3::assets::BigArchive big(audiofiles);const auto* entry=big.find(bank_member);
+        if(!entry)throw std::runtime_error("Original Splice bank is missing from audiofiles.big: "+std::string(bank_member));const auto d=big.read(*entry);
+        if(d.size()<60||std::memcmp(d.data(),"SPLC",4))throw std::runtime_error(std::string(bank_member)+" is not an SPLC bank");
         const auto table=60+u32(d,8),records=u32(d,12),containers=u32(d,16),samples=u32(d,24);
         if(u32(d,20))throw std::runtime_error("SPLC bank with extras");
         const std::size_t container_base=60+36*std::size_t(records);
@@ -116,57 +209,59 @@ public:
                 rec.groups.push_back(std::move(group));}
             records_.push_back(std::move(rec));}
         if(cursor!=table)throw std::runtime_error("SPLC patch tree does not end at the sample table");
-        for(std::uint32_t n=0;n<samples;++n)samples_.push_back(load_wav(decoded/(std::to_string(n)+".wav")));
+        for(std::uint32_t n=0;n<samples;++n)samples_->push_back(load_wav(decoded/(std::to_string(n)+".wav")));
     }
     FrontendSound(const FrontendSound&)=delete;FrontendSound& operator=(const FrontendSound&)=delete;
     ~FrontendSound(){stop();}
     void stop(){for(auto& o:playing_)close(o);playing_.clear();}
+    const std::vector<std::uint16_t>& last_selected_samples() const { return last_selected_samples_; }
 
-    // Renders Splice sound `id` with the front-end block [level*volume, 1, 0, dt, 1, 1] into
-    // interleaved 5.1 PCM16 (FL FR FC LFE BL BR). Returns the rendered seconds.
-    double render(std::uint32_t id,float block_gain){
-        constexpr std::size_t kBlock=256;constexpr float kDt=float(kBlock)/48000.f;
-        if(records_.empty())return 0;std::size_t record;
+    // Selection is performed on the owner thread, preserving the bank's shuffle
+    // and random stream. Subsequent owner updates never select new samples.
+    SplicePlayback start_playback(std::uint32_t id,SpliceParams initial) {
+        SplicePlayback playback(samples_,initial);
+        last_selected_samples_.clear();
+        if(records_.empty())return playback;
+        std::size_t record;
         if(id<records_.size())record=id;
         else if(id<records_.size()+containers_.size()){auto& c=containers_[id-records_.size()];const auto k=pick(static_cast<std::uint8_t>(c.ids.size()),c.mode,c.state);record=std::min<std::size_t>(c.ids.at(k),records_.size()-1);}
         else record=records_.size()-1;
-        struct Voice{Member m;float pitch,spread,delay,elapsed,last;bool playing=false,done=false;double position=0;std::uint32_t step=0;};
-        std::vector<Voice> voices;auto& rec=records_[record];
+        auto& rec=records_[record];
         for(auto& group:rec.groups){const auto k=pick(static_cast<std::uint8_t>(group.members.size()),group.mode,group.state);const auto& m=group.members[std::min<std::size_t>(k,group.members.size()-1)];
-            if(unit()>m.probability)continue;voices.push_back({m,0,1,-1,0,0});}
-        const float factor=std::fma(unit(),rec.pitch_rand,rec.pitch_base);
-        for(auto& v:voices){const auto& m=v.m;const float x=std::fma(unit(),2.f,-1.f);
+            if(unit()>m.probability)continue;
+            playback.selected_samples_.push_back(m.sample);playback.voices_.push_back({m});}
+        playback.record_gain_=rec.gain;
+        playback.record_pitch_=std::fma(unit(),rec.pitch_rand,rec.pitch_base);
+        for(auto& v:playback.voices_){const auto& m=v.m;const float x=std::fma(unit(),2.f,-1.f);
             v.spread=x>0.f?(m.spread==0.f?4.f:std::fma(1.f/(1.f-(1.f-m.spread))-1.f,x,1.f)):-((x*-1.f)*(1.f-m.spread)-1.f);
             v.pitch=std::fma(unit(),m.pitch_rand,m.pitch);v.last=v.pitch;v.delay=m.delay;if(m.delay_rand!=0.f)v.delay=std::fma(unit(),m.delay_rand,v.delay);}
         // Voices with no delay begin with the owner's start block (no record gain / factor yet).
-        auto begin=[&](Voice& v,float rate){v.playing=true;v.elapsed=v.m.start;v.position=v.m.start!=0.f?std::floor(double(v.m.pitch/v.m.rate2)*v.m.start*samples_[v.m.sample].rate)*65536.:0.;
-            const double ratio=double(float(float(samples_[v.m.sample].rate)/48000.f)*rate);v.step=static_cast<std::uint32_t>(std::min(std::round(ratio*65536.),262144.));};
-        for(auto& v:voices)if(v.delay==0.f)begin(v,v.pitch);
-        const float gain=block_gain*rec.gain,rate=factor;const float W=std::bit_cast<float>(0x377FFC9Cu);
+        for(auto& v:playback.voices_)if(v.delay==0.f)playback.begin(v,v.pitch*initial.pitch);
+        last_selected_samples_=playback.selected_samples_;
+        return playback;
+    }
+
+    // Fixed-control convenience renderer for existing one-shot callers. Uses the
+    // same persistent engine and 256-frame update order as the former renderer.
+    double render(std::uint32_t id,float block_gain,float pitch_scale=1.f,float pan_offset=0.f){
+        constexpr std::size_t kBlock=256;constexpr float kDt=float(kBlock)/48000.f;
+        const SpliceParams params{block_gain,pitch_scale,pan_offset,0.f};
+        auto playback=start_playback(id,params);
         std::vector<float> mix;
-        for(std::size_t frame=0;frame<48000u*30u/kBlock;++frame){
-            bool alive=false;std::vector<float> block(kBlock*6,0.f);
-            for(auto& v:voices){if(v.done)continue;alive=true;
-                if(!v.playing){if(v.delay>0.f){v.delay-=kDt;if(v.delay>0.f)continue;}begin(v,v.pitch*rate);}
-                else{v.elapsed=std::fma(v.last,kDt,v.elapsed);v.last=rate;
-                    const float limit=std::fma(v.m.pitch/v.pitch,v.m.length,std::bit_cast<float>(0x3E23D70Au));
-                    if(limit<v.elapsed){v.done=true;continue;}}
-                const auto& pcm=samples_[v.m.sample];const float g=fade(v.m,v.elapsed,(v.m.gain*v.spread)*gain);
-                const auto speakers=pan(v.m.pan==-127.f?0.:double(v.m.pan));
-                const std::array<int,5> to{0,2,1,4,5};// L C R Ls Rs -> FL FC FR BL BR
-                for(std::size_t i=0;i<kBlock;++i){const auto at=static_cast<std::size_t>(v.position/65536.);if(at+1>=pcm.mono.size()){v.done=true;break;}
-                    const float frac=static_cast<float>(std::fmod(v.position,65536.));const float s=std::fma(pcm.mono[at+1]-pcm.mono[at],frac*W,pcm.mono[at])*g;
-                    for(int c=0;c<5;++c)block[i*6+to[c]]+=static_cast<float>(speakers[c])*s;v.position+=v.step;}
-            }
-            if(!alive)break;mix.insert(mix.end(),block.begin(),block.end());
+        for(std::size_t frame=0;playback.alive()&&frame<48000u*30u/kBlock;++frame){
+            std::array<float,kBlock*6> block{};
+            playback.update(params,kDt);
+            playback.render_block(block.data(),kBlock);
+            mix.insert(mix.end(),block.begin(),block.end());
         }
         pcm_.resize(mix.size());for(std::size_t i=0;i<mix.size();++i)pcm_[i]=static_cast<std::int16_t>(std::lround(std::clamp(mix[i],-1.f,32767.f/32768.f)*32768.f));
-        return double(mix.size())/6./48000.;
+        float_pcm_=std::move(mix); return double(float_pcm_.size())/6./48000.;
     }
     // Plays the last render; finished outputs are released here.
-    void play(){
+    void play(const char* capture_label = "splice_one_shots"){
         for(auto it=playing_.begin();it!=playing_.end();)if(it->header.dwFlags&WHDR_DONE){close(*it);it=playing_.erase(it);}else ++it;
         if(pcm_.empty())return;
+        skate3::viewer::audio::AudioCapture::get().one_shot(pcm_.data(),pcm_.size()/6,6,capture_label);
         auto& o=playing_.emplace_back();o.pcm=pcm_;
         WAVEFORMATEXTENSIBLE format{};format.Format.wFormatTag=WAVE_FORMAT_EXTENSIBLE;format.Format.nChannels=6;format.Format.nSamplesPerSec=48000;format.Format.wBitsPerSample=16;
         format.Format.nBlockAlign=12;format.Format.nAvgBytesPerSec=48000*12;format.Format.cbSize=22;format.Samples.wValidBitsPerSample=16;format.dwChannelMask=0x3f;
@@ -177,6 +272,10 @@ public:
         if(waveOutWrite(o.out,&o.header,sizeof(o.header))!=MMSYSERR_NOERROR)throw std::runtime_error("Cannot play front-end audio");
     }
     const std::vector<std::int16_t>& pcm()const{return pcm_;}
+    const std::vector<float>& float_pcm()const{return float_pcm_;}
+    // Applies a bus effect to the last render before play().
+    template<class F>void filter_last(F&& f){f(float_pcm_);pcm_.resize(float_pcm_.size());
+        for(std::size_t i=0;i<float_pcm_.size();++i)pcm_[i]=static_cast<std::int16_t>(std::lround(std::clamp(float_pcm_[i],-1.f,32767.f/32768.f)*32768.f));}
 };
 
 // The press-start ambience bed. RECOVERED: backend -> audio-mode table 83026088 (29 x 24 bytes,

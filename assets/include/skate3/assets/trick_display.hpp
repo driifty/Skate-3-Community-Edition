@@ -17,7 +17,7 @@ struct TrickDisplayInput {
     std::array<AptValue,5> metrics{};
     std::vector<AptValue> context_tricks;
 };
-struct TrickDisplayEvents { bool new_trick{},modified_trick{},close_tricks{}; };
+struct TrickDisplayEvents { bool new_trick{},modified_trick{},close_tricks{},context_changed{}; }; // context_changed: TrickDisplay.ContextTrickDone
 class TrickDisplayScreen final:public AptHost {
 public:
     explicit TrickDisplayScreen(std::shared_ptr<const AptMovieContext>);
@@ -26,6 +26,7 @@ public:
     void update(double seconds);
     void render(std::vector<render::UiVertex>&,std::vector<render::UiBatch>&)const;
     AptPlayer* player()const{return player_.get();}
+    std::string localize(std::string_view key)const; // the movie's localisation table (ASCII), the key itself when absent
     const std::set<std::string>& missing()const{return missing_;}
     AptValue global(std::string_view)override;
     AptValue invoke(const AptValue&,std::string_view,std::span<const AptValue>)override;

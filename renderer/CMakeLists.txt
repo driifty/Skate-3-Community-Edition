@@ -23,6 +23,7 @@ set(SKATE3_SHADER_SOURCES
   shaders/map.vert shaders/map.frag
   shaders/shadow_caster.vert shaders/shadow_quad.vert shaders/shadow_alias.frag shaders/shadow_post.frag
   shaders/ui.vert shaders/ui.frag
+  shaders/ribbon.vert shaders/ribbon.frag
   shaders/blur.vert shaders/blur.frag shaders/bloom.frag shaders/present.frag)
 set(SKATE3_SHADER_OUT "${CMAKE_CURRENT_BINARY_DIR}/shaders")
 set(SKATE3_SHADER_HEADERS)

@@ -556,6 +556,9 @@ struct BoardGround {
     std::array<bool, 4> valid_wheel_normals{};
     std::uint8_t part_contact_count{}, wheel_contact_count{};
     std::array<float, 4> wheel_angular_drag{};
+    // Audio tags from solved wheel contacts (the same packed surface word used
+    // by the wheel-line queries, but sourced from the actual physics reports).
+    std::array<std::uint32_t, 4> wheel_audio_surfaces{};
     std::array<std::uint32_t, 3> part_audio_surfaces{};
     // HOST switch (--host-board-own-contacts): the rider's own skeleton contacts count as board part contacts
     // (the reference's board_reports.rs routing, before the 82C07F38..7F4C entity test was ported).
@@ -578,6 +581,7 @@ struct BoardGround {
         collision_flags &= 0x01FF'FFFFu;
         overall_normal = up;
         valid_wheel_normals.fill(true);
+        wheel_audio_surfaces = {};
         part_audio_surfaces = {};
         float highest_y = -2.f;
         std::optional<std::size_t> highest_part;
@@ -604,7 +608,8 @@ struct BoardGround {
             if (report.own_entity && !host_own_entity_contacts) continue;
             const std::uint32_t surface = (static_cast<std::uint32_t>(report.other_surface) >> 7) & 31u;
             if (surface == 12) { collision_flags |= 1u << 25; surface_twelve_height = report.position[1]; }
-            if (i >= 4) { surfaces[i] = surface; part_audio_surfaces[i - 4] = report.other_surface & 0x7Fu; }
+            if (i < 4) wheel_audio_surfaces[i] = report.other_surface & 0x7Fu;
+            else { surfaces[i] = surface; part_audio_surfaces[i - 4] = report.other_surface & 0x7Fu; }
             auto& contact = parts[i];
             if (!contact.in_contact || report.normal[1] > contact.normal[1]) {
                 contact.normal = report.normal;

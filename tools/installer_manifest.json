@@ -1,0 +1,288 @@
+{
+  "purpose": "Every input the C++ runtime loads, what produces it, what that needs, and whether it can already be built from the user's retail files. Basis for one 'Select ISO / default.xex' installer. See research/RETAIL_BUILD_PIPELINE_AUDIT.md.",
+  "status_values": {
+    "retail-direct": "read straight from the retail game folder at runtime; nothing to prepare",
+    "scripted": "a script in this repo builds it from retail files; can join the installer as-is",
+    "scripted-external": "a script exists but needs an input that is not a retail game file",
+    "provisional": "runtime input is currently required by a playtest but has no in-repo retail-only producer; it is not installer-ready",
+    "manual": "produced by a one-off or sibling-repo step; needs a generator before the installer can own it",
+    "missing": "no producer found in this repo"
+  },
+  "selection": {
+    "game": "Xbox 360 Skate 3 ISO (extract with a pinned extract-xiso) or default.xex inside the extracted game folder",
+    "title_update": "TU3 update package (the runtime target is TU3; not on the disc). Needs its own hash check.",
+    "edition_check": "SHA-256 of default.xex, as the sibling installer does",
+    "implemented_by": "tools/prepare_game.py (ISO via pinned extract-xiso; --game uses the folder unmodified) and tools/prepare_tu3.py (identity checks; independent STFS reader extracts default.xexp)"
+  },
+  "groups": {
+    "audio": {
+      "entry": "python -B tools/prepare_audio.py <default.xex|game folder|data> [--private DIR]",
+      "tools": [
+        "vgmstream-cli (third party; pin and download like the sibling installer's extract-xiso)",
+        "skate3_big_extract (built from assets/; found by tools/retail_paths.py or SKATE3_BIG_EXTRACT)"
+      ],
+      "inputs": [
+        {
+          "path": "data/audio/audiofiles.big",
+          "status": "retail-direct",
+          "used_by": "Splice .bnk banks and AEMS .abk patch trees"
+        },
+        {
+          "path": "data/audio/MixMapSK8.mxb",
+          "status": "retail-direct",
+          "used_by": "MixMap runtime"
+        },
+        {
+          "path": "data/big/db.big",
+          "status": "retail-direct",
+          "used_by": "all audio tuning (collision materials, grind rows, foot catches, board slide, AudioSurfaceMap)"
+        },
+        {
+          "path": "private/game-audio/grains",
+          "status": "scripted",
+          "producer": "tools/prepare_game_audio.py"
+        },
+        {
+          "path": "private/game-audio/collision-banks",
+          "status": "scripted",
+          "producer": "tools/prepare_collision_audio.py"
+        },
+        {
+          "path": "private/game-audio/sk8_foley",
+          "status": "scripted",
+          "producer": "tools/prepare_player_foley_audio.py"
+        },
+        {
+          "path": "private/game-audio/{flip-tricks,cloth-tricks,grinds,foot-drag,squeaks,wheel-skid,footsteps,board-scrapes}",
+          "status": "scripted",
+          "producer": "tools/prepare_player_trick_audio.py <bank>"
+        },
+        {
+          "path": "private/game-audio/board-rolling",
+          "status": "scripted",
+          "producer": "tools/prepare_board_rolling_aems.py"
+        },
+        {
+          "path": "private/game-audio/ambience",
+          "status": "scripted",
+          "producer": "tools/prepare_ambience_audio.py (requires the pinned vgmstream r2117 zip beside the exe)"
+        },
+        {
+          "path": "private/startup-audio",
+          "status": "scripted",
+          "producer": "tools/prepare_startup_audio.py"
+        },
+        {
+          "path": "private/game-audio/regions",
+          "status": "scripted-external",
+          "producer": "tools/prepare_audio_regions.py",
+          "needs": "region JSON from the living-world extraction"
+        }
+      ],
+      "not_from_retail_data": [
+        "kRollingCalibration in viewer/src/grain_audio_output.hpp (PROVISIONAL clip calibration)",
+        "eEQChain bus-1 ranges compiled in viewer/src/aems_eq_bus.hpp (db.big record DA24A51DDC51EDF3 holds them)"
+      ]
+    },
+    "executable_image": {
+      "inputs": [
+        {
+          "path": "private/menu/tu3-mapped.bin",
+          "status": "scripted",
+          "producer": "tools/prepare_tu3.py -> skate3_xex_dump (ReXGlue SDK v0.10.0 win-amd64, sha256 ad4485da853fbe932e9f5dbb643f9b5fe85dc73775ebbad4df6879fe6df0c11b, in private/tools/rexglue-sdk; build: cmake -S . -B work/rex-dump-build -DSKATE3_BUILD_REX_DUMP=ON -Drexglue_DIR=<sdk>/win-amd64/lib/cmake/rexglue, target skate3_xex_dump)",
+          "verification": "body SHA-256 from 0x82001000 matches the recorded image; the first page holds loader header fields that differ between ReXGlue builds (34 bytes)",
+          "used_by": "tools/deck_viewer/challenge_ai_lines.hpp load_scorables: the FTL leader's recorded trick class / name (scorable table 0x820862A8) at mission accept"
+        },
+        {
+          "path": "src/generated/*.inc (9 transcribed TU3 functions)",
+          "status": "scripted",
+          "producer": "tools/prepare_generated_code.py: tu3-image.json from the image's PE header, function extents from .pdata (leaf helpers: next .pdata start or direct bl target), listings with skate3_ppc_listing (tools/ppc_listing, ReXGlue fork disasm source commit 7eb0faf), then tools/listing_transcriber/transcribe.py per config",
+          "verification": "all 9 regenerate byte-identical to the existing src/generated, from both the existing image and a fresh SDK dump"
+        }
+      ]
+    },
+    "world_and_player": {
+      "inputs": [
+        {
+          "path": "private/University.skate (render package)",
+          "status": "scripted-external",
+          "producer": "sibling build_map.py inside Blender (bpy) with third-party importer add-ons",
+          "note": "largest remaining port: replace with a native loader of the retail world data"
+        },
+        {
+          "path": "private/University.s3collision",
+          "status": "scripted-external",
+          "producer": "tools/export_collision (Rust): wraps the retail RWCM collision archive + spawn from the .skate package",
+          "note": "can be taken straight from the retail world archive; small port"
+        },
+        {
+          "path": "private/University.s3frames",
+          "status": "manual",
+          "note": "source RX2 frames (retail); producer to locate"
+        },
+        {
+          "path": "private/board-v4.s3deck",
+          "status": "scripted",
+          "producer": "tools/prepare_physics_profiles.py -> skate3_board_profile DB.big deck.s3deck (byte-identical)",
+          "needs": "private/deck.s3deck S3DECK01 seed: its generator is not in any local tree (missing)"
+        },
+        {
+          "path": "private/deck.s3deck (S3DECK01 seed)",
+          "status": "missing",
+          "note": "deck aggregate/inertia; only readers exist (src/deck_lab.cpp, board_profile.cpp)"
+        },
+        {
+          "path": "private/skater-drives.s3skel (+ phys_tpose.txt)",
+          "status": "scripted",
+          "producer": "tools/prepare_physics_profiles.py: PHYS_TPOSE from retail miscload.big data/anim/OnBoard.abin, then skate3_skater_profile (byte-identical)"
+        },
+        {
+          "path": "private/skater-rig.s3rig, skater-parents.s3parents",
+          "status": "scripted",
+          "producer": "tools/prepare_animation_assets.py -> skate3_skater_rig_export (C++ port, tools/anim_export)",
+          "verification": "byte-identical"
+        },
+        {
+          "path": "private/ollie.s3pose, ollie.s3clips",
+          "status": "scripted",
+          "producer": "tools/prepare_animation_assets.py -> skate3_ollie_pose_export / skate3_ollie_clip_export (C++ ports)",
+          "verification": "byte-identical (8 pose clips, 4 clip roots)"
+        },
+        {
+          "path": "private/skater-skinned.s3skater, skater-materials.s3matx, character-native.s3matx",
+          "status": "manual",
+          "producer": "tools/glb_to_skater.py, tools/cas/*"
+        },
+        {
+          "path": "private/retail-board/board.s3skater",
+          "status": "manual",
+          "producer": "tools/retail_board_export.py, tools/board_native_frames.py"
+        },
+        {
+          "path": "private/retail-sky/University.s3skater",
+          "status": "scripted",
+          "producer": "tools/prepare_retail_sky.py"
+        },
+        {
+          "path": "retail water",
+          "status": "scripted",
+          "producer": "tools/prepare_retail_water.py"
+        },
+        {
+          "path": "src/generated/{character,world,shadow}_native.glsl",
+          "status": "manual",
+          "producer": "tools/generate_*_shader.py"
+        },
+        {
+          "path": "src/generated/*.glsl (native shaders)",
+          "status": "manual",
+          "producer": "tools/generate_*_shader.py (not part of the code step)"
+        }
+      ]
+    },
+    "front_end_and_modes": {
+      "inputs": [
+        {
+          "path": "work/retail-ui/*",
+          "status": "scripted",
+          "producer": "tools/prepare_pause_menu.py",
+          "used_by": "also the challenge HUD movies: hud2/hudcentral, hud2/huddistance, hud2/hudobjective2 and hudComponents/endchallenge_small (end-of-challenge result, assets/src/end_challenge.cpp)"
+        },
+        {
+          "path": "private/menu/*",
+          "status": "manual",
+          "producer": "tools/menus, tools/cas/export_freeplay_roster.py"
+        },
+        {
+          "path": "private/mission-data/*",
+          "status": "scripted",
+          "producer": "tools/mission_data/export.py"
+        },
+        {
+          "path": "private/hud-data/tricks.csv",
+          "status": "scripted",
+          "producer": "tools/hud_data/export.py"
+        },
+        {
+          "path": "private/livingworld/*",
+          "status": "manual",
+          "producer": "tools/livingworld/*"
+        },
+        {
+          "path": "private/parks/*, private/npcs/*",
+          "status": "manual",
+          "producer": "tools/park, tools/convert_pros.py"
+        },
+        {
+          "path": "data/content/parkassets.big (recipe/dynamic/dynamic_db_*.xml, dynamic/model/dynamic/dmo_*/*.rx2, dynamic/texture/*.rx2)",
+          "status": "retail-direct",
+          "used_by": "assets/src/object_dropper.cpp via skate3_deck_viewer --drop-object / --dropper-list: object dropper catalog (119 DMO objects), render mesh, DXT1 diffuse and RenderWare ClusteredMesh collision (research/OBJECT_DROPPER.md). Check: --dropper-list prints 'DROPPER catalog 119 objects'. Placement pivot/ground snap is PROVISIONAL HOST logic, not data."
+        },
+        {
+          "path": "data/big/db.big classes physics_state_offboard_pushing/default, physics_state_offboard/default (0x25236F554677F74F); data/content/parkassets.big DMO tGrab sections (RX2 0x00EB001F)",
+          "status": "retail-direct",
+          "used_by": "tools/deck_viewer/offboard_pushing.hpp (Tuning::load) and main.cpp pushing_tick: retail object moving, PhysState_OffBoard_Pushing 502 / MoveObject 82D45318 (limits, PID gains, mass/tensor/rotation/idle/movement curves) plus the grab splines of live props (research/OBJECT_DROPPER.md 'seventh pass'). PROVISIONAL host parts, not data: the DMO body mass (render bounds x 20 kg/m^3), the input cvars (Skate 2 initial values), the stick -> MoveObjectZ/Rot mapping, the reduced skeleton follow and the reach test. Check: a muted run with --dropper-live-test RailLongFlatLow,3,90 --script-input work/push-verify/push.txt prints 'PUSHING owner: physics_state_offboard_pushing/default (forward 3, backward 2, sideways 2.5 m/s, force 20, torque 6)' and 'PUSHING exit ... moved 1.94998 m'."
+        },
+        {
+          "path": "data/big/db.big classes scoring2_general, scoring2_states, scoring_trick, challenge_trick_group",
+          "status": "retail-direct",
+          "used_by": "assets/src/scoring_vault.cpp at startup: Score2 tuning, trick database, big-trick thresholds, mission objective trick groups (tools/deck_viewer/score_feed.hpp, research/SCORING_INTEGRATION.md)"
+        },
+        {
+          "path": "private/mission-data/mission-splines.json",
+          "status": "scripted",
+          "producer": "tools/mission_data/export.py spline_records(): EB0021 spline records in every owned content/missions.big challenge arena",
+          "used_by": "tools/mission_data/prepare_district.py packs objective VisualIndicators kind 1 (grind-ledge highlights) into S3MIS016",
+          "check": "film_univ_05 exports 2C701707002600AB, flags 2, 1 segment from (83.527,64.546,-192.613) to (83.527,64.546,-217.542); bundle arena_spline_indicators 66"
+        },
+        {
+          "path": "private/mission-data/mission-locators.json",
+          "status": "scripted",
+          "producer": "tools/mission_data/export.py reads EB0009 records in every owned content/missions.big challenge arena (all challenge StartLocation slots, 2026-11-03)",
+          "used_by": "tools/mission_data/prepare_district.py, which packs authored StartLocation and separate player/Reda spawn slots by mission group and locator name",
+          "check": "Regenerate from owned content/missions.big; ftl_univ_02 exports slot 0 player (312.697113,74.117058,-441.032776) and slot 1 Reda (310.058167,74.117058,-439.290405), 9.487 ft apart"
+        },
+        {
+          "path": "private/missions/<District>.s3mission",
+          "status": "scripted",
+          "producer": "tools/mission_data/prepare_district.py (from the private/mission-data export of the retail challenge vaults)",
+          "used_by": "missions/src/catalog.cpp via viewer/examples/mission_host.hpp; S3MIS015 carries retail FTLEndVolume GUIDs, endpoint spline/transform, authored player and leader starts, and sign-up cameras",
+          "check": "Regenerate with prepare_district.py; verify mission_local_starts, ftl_leader_starts, ftl_end_volumes, and mission_endpoints counts; confirm PCU Tour spawns player and Reda at distinct locator slots and carries FTLMaxFollowDistance=100.0 from retail challenge_local_data. Host loss at >100.0 m remains PROVISIONAL."
+        },
+        {
+          "path": "data/big/miscload.big entries data/content/aipaths/AIPATH_Challenge_ch_<mission id>.rx2",
+          "status": "retail-direct",
+          "used_by": "tools/deck_viewer/challenge_ai_lines.hpp on mission accept: the follow-the-leader leader's recorded AI lines (tAIPathData 0x00EB0014), chained into the route. research/FTL_LEADER.md",
+          "check": "MISSION_LEADER <id> spawned ... route serials ... in the deck viewer log after accepting ftl_univ_02 (--game-data <game>/data/big)"
+        },
+        {
+          "path": "data/big/miscload.big entry data/content/world/models/visual_indicators_sk82.rx2",
+          "status": "retail-direct",
+          "producer": "owned miscload.big, decoded through BigArchive",
+          "used_by": "tools/deck_viewer/indicator_spline.hpp and the FTL world endpoint ribbon draw",
+          "check": "MISSION_ENDPOINT placed 47 segments at the authored PCU Tour location on acceptance; PROVISIONAL camera-facing strip width, sampling style, and visibility lifetime"
+        },
+        {
+          "path": "data/big/miscboot.big entry data/content/textures/vitextures.rx2",
+          "status": "retail-direct",
+          "producer": "retail miscboot.big archive, read and decoded at runtime",
+          "used_by": "tools/deck_viewer/main.cpp: follow-trail visual_indicator_blue.Texture and visual_indicator_bg_blue.Texture; renderer APT texture table",
+          "check": "MISSION_TRAIL textures ... from miscboot.big vitextures.rx2 and MISSION_TRAIL texture table extended ... in the deck viewer log; no retail texture is copied or shipped"
+        },
+        {
+          "path": "private/npcs/leaders/giovanni_reda.s3skater",
+          "status": "provisional",
+          "producer": "tools/cas/convert_fingers.py --setup-source <old recomp> --game-root <game> --only giovanni_reda --out private/npcs/leaders (finger rig like private/npcs/pros_f; the older private/npcs/reda.s3skater crashes the viewer when bound as an AI skater)",
+          "used_by": "the follow-the-leader host character of ftl_univ_* (HostCharacter 104, character spawn giovanni_reda). PROVISIONAL: current converter requires the sibling recomp tree and is not an in-repo ISO/default.xex-only producer; do not ship this generated model. Other FTL leader models are not produced."
+        }
+      ]
+    }
+  },
+  "next": [
+    "Map package: port University.s3collision (RWCM straight from the retail world archive) and locate the .s3frames producer; then replace the Blender-built .skate render package with a native loader.",
+    "Recover or rewrite the S3DECK01 deck seed generator (deck aggregate and inertia).",
+    "Automate tool setup: pinned ReXGlue SDK, disassembler source, vgmstream, and the CMake builds of the helper tools (physics tools, anim exporters, ppc_listing, xex_dump).",
+    "Add staged output and receipts, then one 'Select ISO / default.xex' UI."
+  ],
+  "entry": "python -B tools/prepare_game.py (--iso SKATE3.iso | --game default.xex|FOLDER) --title-update TU_PACKAGE [--steps tu3 code physics animation audio]"
+}

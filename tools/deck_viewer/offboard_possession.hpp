@@ -59,6 +59,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstdio>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -2072,7 +2073,7 @@ inline ground_sync::BoardLimits limits(float margin, float a, float b) {
     const float radians = from_bits(0x3c8efa35u);
     return ground_sync::BoardLimits{margin, a * radians, b * radians};
 }
-inline void sync(ground_entry::State& state, grab_runtime::Owner& owner, const ground_sync::BoardSettings& settings, const Input& p) {
+inline void sync(ground_entry::State& state, grab_runtime::Owner& owner, const ground_sync::BoardSettings& settings, const Input& p, bool debug = false) {
     if ((p.flags_2484 & 0x20000000u) != 0 || (p.flags_2480 & 0x40000u) != 0 || p.timer_2852 > 0.f) return;
     if ((p.flags_2476 & 0x400000u) == 0) {
         owner.invalidate();
@@ -2089,6 +2090,15 @@ inline void sync(ground_entry::State& state, grab_runtime::Owner& owner, const g
             for (std::size_t i = 0; i < 4; ++i) extent[i] = settings.extent_0[i] * from_bits(0x3f733333u);
             const ground_sync::Bounds inner = ground_sync::board_bounds(p.frame, settings.offset_32, extent);
             state.flags_144_to_150[0] = grab_scene::qualify(*candidate, p.bone, inner, limits(settings.margin_444, settings.angle_452, settings.angle_436));
+            if (debug) { // HOST diagnostic (SKATE3_PUSH_TRACE): the qualification inputs
+                const auto e = candidate->endpoints();
+                const auto a = candidate->vector(96);
+                const auto local = grab_scene::qualify_math::inverse_point(inner.frame, grab_scene::closest_point(p.bone, e));
+                std::printf("GRAB_QUALIFY %d | ends %.3f,%.3f,%.3f -> %.3f,%.3f,%.3f approach %.3f,%.3f,%.3f | bone %.3f,%.3f,%.3f | box at %.3f,%.3f,%.3f fwd %.3f,%.3f,%.3f ext %.3f,%.3f,%.3f | local %.3f,%.3f,%.3f | limits %.3f %.3f %.3f\n",
+                            int(state.flags_144_to_150[0]), e[0][0], e[0][1], e[0][2], e[1][0], e[1][1], e[1][2], a[0], a[1], a[2], p.bone[0], p.bone[1], p.bone[2],
+                            inner.frame[3][0], inner.frame[3][1], inner.frame[3][2], inner.frame[2][0], inner.frame[2][1], inner.frame[2][2], inner.extents[0], inner.extents[1],
+                            inner.extents[2], local[0], local[1], local[2], settings.margin_444, settings.angle_452, settings.angle_436);
+            }
             if (state.flags_144_to_150[0]) {
                 const grab_scene::Descriptor key = candidate->descriptor();
                 state.counter_152 = key.kind;

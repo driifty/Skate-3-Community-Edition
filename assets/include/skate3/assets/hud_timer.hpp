@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include "skate3/assets/apt_renderer.hpp"
+#include <optional>
+#include <set>
+
+namespace skate3::assets {
+// The original hud2/hudtimer movie (the challenge countdown / count-up timer, Sk8::HUD::TimerHUD).
+// RECOVERED (movie bytecode, private/hud-data/actions/*_hudtimer.txt): SetState 1 Show(true) (hudintro), 2 Show(false)
+// (hudoutro), 3 UpdateTimerHUD (HUDComponents.Timer_GetData(): [0] the time text, [1] == 0 -> red text), 4 flash + big,
+// 5 normal. RECOVERED (TimerHUD::UpdateTime 82663940): under 10.0 s (0x821963E4) the red flag is set and state 4 is
+// sent on every whole-second change; going back above sends state 5.
+class HudTimerScreen final : public AptHost {
+public:
+    explicit HudTimerScreen(std::shared_ptr<const AptMovieContext>);
+    ~HudTimerScreen() override;
+    // Seconds left (or elapsed); nullopt hides the timer.
+    void set_time(std::optional<float> seconds);
+    void update(double seconds);
+    void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const;
+    const std::set<std::string>& missing() const { return missing_; }
+    std::string describe() const; // diagnostics: root visibility / frame / child count, missing natives
+    AptValue global(std::string_view) override;
+    AptValue get(const AptValue&, std::string_view) override;
+    AptValue invoke(const AptValue&, std::string_view, std::span<const AptValue>) override;
+private:
+    void state(int);
+    std::shared_ptr<const AptMovieContext> movie_;
+    std::unique_ptr<AptPlayer> player_;
+    AptValue screen_;
+    std::optional<float> time_;
+    float last_ = -1.f;
+    bool shown_{};
+    double clock_{};
+    std::set<std::string> missing_;
+};
+// GetTimeFromFloat 82663BC0 splits the time into hours / minutes / seconds / fraction (clamped at 0). INFERRED text
+// layout "M:SS.hh" from the formatter template at 0x82FDE25E (separators ':' ':' '.').
+std::string timer_hud_text(float seconds);
+}

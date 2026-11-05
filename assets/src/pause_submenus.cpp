@@ -1211,6 +1211,7 @@ bool ObjectDropperScreen::on_input(FeInput in) {
     switch (m.mode) {
     case Mode::free_cam: // the HUD's hints: X / A new object (the catalogue), Y deletes the object nearest the cursor, B leaves
         if (in == FeInput::back) return true;
+        if (in == FeInput::select && m.pick_available) { m.pick_request = true; m.mode = Mode::manipulate; queue_state(dropper_manipulate); return false; }
         if (in == FeInput::select || in == FeInput::option) { m.mode = Mode::catalog; m.selecting_sub = true; queue_state(dropper_catalog); }
         if (in == FeInput::legend) m.delete_request = true;
         return false;
@@ -1257,7 +1258,11 @@ std::optional<AptValue> ObjectDropperScreen::native(std::string_view object, std
         method == "IsDuplicateModeEnabled" || method == "IsFineTuneModeEnabled" || method == "IsItemSelected" || method == "IsAnyItemHighlightedSelected" ||
         method == "GetCurrentSnapState" || method == "GetCurrentCollisionState" || method == "GetCurrentInvertXAxisState" || method == "GetCurrentInvertYAxisState" ||
         method == "IsCollisionUnlocked" || method == "AreWeInSkatePark")
-        return AptValue::of(method == "AreWeInSkatePark" || method == "GetCurrentCollisionState");
+    {
+        if (method == "IsWorldSpawner") return AptValue::of(m.world_spawner);
+        if (method == "AreWeInSkatePark") return AptValue::of(!m.world_spawner);
+        return AptValue::of(method == "GetCurrentCollisionState");
+    }
     if (method == "IsUIEnabled" || method == "IsCursorVisible" || method == "IsObjectDropperEnabled") return AptValue::of(true);
     if (method == "GetSuperCategories" || method == "GetTopLevelIconTabs") {
         std::vector<AptValue> out;
@@ -1296,7 +1301,7 @@ std::optional<AptValue> ObjectDropperScreen::native(std::string_view object, std
     if (method == "GetSize") return AptValue::of(1);
     if (method == "GetStyle") return AptValue::of("invalid");
     if (method == "GetColour") return array({AptValue::of(1.0), AptValue::of(1.0), AptValue::of(1.0)});
-    if (method == "IsCurrentItemTerrain") return AptValue::of(super && super->name != "dmo1");
+    if (method == "IsCurrentItemTerrain") return AptValue::of(!m.world_spawner && super && super->name != "dmo1");
     if (method == "GetCurrentCursorSpeed") return AptValue::of(5);
     if (method == "ItemSelectionReady") return AptValue{};
     if (method.starts_with("QuickMenu_")) return AptValue::of(false);

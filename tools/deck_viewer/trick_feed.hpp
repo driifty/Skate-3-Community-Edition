@@ -53,6 +53,7 @@ public:
         return !records_.empty();
     }
     bool loaded() const { return !records_.empty(); }
+    const TrickRecord* find(const anim::AttributeName& encoded) const { const auto it = records_.find(encoded); return it == records_.end() ? nullptr : &it->second; }
     const TrickRecord* current() const { return current_; } // the trick on display (its identifier is the scoring_trick name)
     const std::string& last_log() const { return log_; }
 

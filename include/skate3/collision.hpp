@@ -51,12 +51,18 @@ public:
     std::optional<RayHit> debug_raycast(Vec3 origin, Vec3 direction, float max_distance, bool respect_one_sided = true) const;
     // Host broadphase only. Inclusive candidates in original triangle order.
     std::vector<std::uint32_t> query_bounds(Vec3 minimum, Vec3 maximum) const;
+    // Object dropper (HOST): replaces the dynamic triangles appended after the static ones (indices static_count()..). They are
+    // tested linearly by query_bounds / debug_raycast (no BVH rebuild), so keep them few. Copies taken from asset() earlier
+    // (off-board BoardWorld, respawn) do not see them.
+    void set_dynamic(std::vector<Triangle> triangles);
+    std::size_t static_count() const { return static_count_; }
 private:
     struct Bounds { Vec3 minimum, maximum; };
     struct Node { Bounds bounds; std::uint32_t first{}, count{}, left{}, right{}; };
     CollisionAsset asset_;
     std::vector<std::uint32_t> order_;
     std::vector<Node> nodes_;
+    std::size_t static_count_{};
     std::uint32_t build(std::uint32_t begin, std::uint32_t end);
 };
 } // namespace skate3

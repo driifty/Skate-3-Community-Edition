@@ -170,6 +170,8 @@ private:
 struct Binding {
     std::vector<int> bone;            // per joint: bank bone, -1 none
     std::vector<int> rigid_ancestor;  // per unbound joint: bound skin ancestor, -1 none
+    std::vector<bool> face_follow_head; // validated Reda face joints without matching OnBoard bones
+    int face_head_joint = -1;
     std::vector<Mat4> inverse_bind;   // per joint (bundle)
     Mat4 alignment{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     float alignment_error = 0.f;      // largest element difference over the bound joints
@@ -177,7 +179,8 @@ struct Binding {
     std::string rest;                 // the T-pose clip the alignment was fitted on
 
     static Binding make(const ClipBank& bank, const std::vector<std::string>& joint_names, const std::vector<std::int32_t>& joint_parents,
-                        const std::vector<Mat4>& inverse_bind, std::string_view rest_clip, std::string_view reference_joint) {
+                        const std::vector<Mat4>& inverse_bind, std::string_view rest_clip, std::string_view reference_joint,
+                        bool attach_unbound_face_to_head = false) {
         Binding b;
         b.inverse_bind = inverse_bind;
         b.bone.assign(joint_names.size(), -1);
@@ -194,6 +197,45 @@ struct Binding {
             for (std::size_t hop = 0; p >= 0 && hop < joint_names.size() && b.bone[static_cast<std::size_t>(p)] < 0; ++hop)
                 p = joint_parents[static_cast<std::size_t>(p)];
             if (p >= 0 && b.bone[static_cast<std::size_t>(p)] >= 0) b.rigid_ancestor[j] = p;
+        }
+        // Reda's retail S3SKTR06 has an independently rooted face rig: Head is animated by OnBoard bone 8,
+        // while its facial joints have no matching OnBoard bones and therefore otherwise stay at `base`.
+        // Bind those unanimated face joints rigidly to the animated Head palette. This is a presentation fix,
+        // not recovered FACE-stream pose evaluation; keep it opt-in for the validated Reda leader only.
+        if (attach_unbound_face_to_head && joint_parents.size() == joint_names.size()) {
+            std::size_t head = joint_names.size();
+            for (std::size_t j = 0; j < joint_names.size(); ++j)
+                if (lower(joint_names[j]) == "head" && b.bone[j] >= 0) { head = j; break; }
+            if (head < joint_names.size()) {
+                const auto is_face_joint = [](std::string_view raw) {
+                    const auto n = lower(raw);
+                    for (const auto token : {"face", "jaw", "chin", "tongue", "lip", "mouth", "cheek", "eye", "brow", "nose", "teeth"})
+                        if (n.find(token) != std::string::npos) return true;
+                    return false;
+                };
+                std::vector<bool> face(joint_names.size());
+                for (std::size_t j = 0; j < joint_names.size(); ++j) face[j] = is_face_joint(joint_names[j]);
+                // Include descendants of facial roots even when their names are generic (e.g. an offset bone).
+                for (std::size_t pass = 0; pass < joint_names.size(); ++pass) {
+                    bool changed = false;
+                    for (std::size_t j = 0; j < joint_names.size(); ++j) {
+                        const auto p = joint_parents[j];
+                        if (!face[j] && p >= 0 && static_cast<std::size_t>(p) < face.size() && face[static_cast<std::size_t>(p)]) {
+                            face[j] = true;
+                            changed = true;
+                        }
+                    }
+                    if (!changed) break;
+                }
+                for (std::size_t j = 0; j < joint_names.size(); ++j)
+                    if (face[j] && b.bone[j] < 0) {
+                        if (b.face_follow_head.empty()) b.face_follow_head.assign(joint_names.size(), false);
+                        b.face_follow_head[j] = true;
+                    }
+                if (!b.face_follow_head.empty()) {
+                    b.face_head_joint = static_cast<int>(head);
+                }
+            }
         }
         if (inverse_bind.size() != joint_names.size()) return b; // no binds: identity alignment, palette unusable
         // `rest_clip` may list several rest poses separated by '|': the first that decodes on this hierarchy, as
@@ -235,7 +277,11 @@ struct Binding {
             if (bone[j] >= 0 && static_cast<std::size_t>(bone[j]) < globals.size())
                 joints[j] = render::multiply(base, render::multiply(globals[static_cast<std::size_t>(bone[j])], inverse_bind[j]));
         for (std::size_t j = 0; j < bone.size(); ++j)
-            if (bone[j] < 0) joints[j] = rigid_ancestor[j] >= 0 ? joints[static_cast<std::size_t>(rigid_ancestor[j])] : base;
+            if (bone[j] < 0) {
+                if (j < face_follow_head.size() && face_follow_head[j] && face_head_joint >= 0)
+                    joints[j] = joints[static_cast<std::size_t>(face_head_joint)];
+                else joints[j] = rigid_ancestor[j] >= 0 ? joints[static_cast<std::size_t>(rigid_ancestor[j])] : base;
+            }
         return joints;
     }
 };
@@ -250,6 +296,7 @@ struct Pedestrian {
     bool loop = true, mirrored = false;
     std::vector<anim::Sqt> from; // the pose a clip change blends out of (HOST: TU3 blends in its motion graph)
     float blend = 1.f, blend_rate = 0.f;
+    float rate = 1.f; // clip playback rate (HOST: AI air clips are fitted to the line's air time)
 
     // Start a clip; a looping clip wraps, a one-shot holds its last frame (finished()). `blend_seconds` crossfades from
     // the current pose.
@@ -257,6 +304,7 @@ struct Pedestrian {
         if (clip && blend_seconds > 0.f) { from = locals(bank); blend = 0.f; blend_rate = 1.f / blend_seconds; }
         else blend = 1.f;
         clip = &bank.clip(name);
+        rate = 1.f;
         time = start;
         loop = looping;
         mirrored = mirror;
@@ -267,7 +315,7 @@ struct Pedestrian {
         if (!clip) return;
         blend = std::min(1.f, blend + dt * blend_rate);
         const float length = ClipBank::duration(*clip);
-        float to = time + dt;
+        float to = time + dt * rate;
         bool wrapped = false;
         if (length > 0.f && to > length) {
             if (loop && clip->frames.size() > 1) { to = std::fmod(to, length); wrapped = true; }

@@ -202,6 +202,16 @@ void test_retail_flow() {
     }
     screen.navigate_option(1);
     require(model.current_option_index() == 1, "D-pad down selects the next row");
+    require(screen.take_sounds() == std::vector<std::string>{"FE_SOUND_CORE_NAV_DOWN"},
+            "successful option navigation emits the retail down cue");
+    screen.navigate_menu(1);
+    require(model.current_menu_index() == 1, "D-pad right selects the next section");
+    require(screen.take_sounds() == std::vector<std::string>{"FE_SOUND_CORE_NAV_DOWN"},
+            "right section navigation emits the directional down cue");
+    screen.navigate_menu(-1);
+    require(model.current_menu_index() == 0, "D-pad left selects the previous section");
+    require(screen.take_sounds() == std::vector<std::string>{"FE_SOUND_CORE_NAV_UP"},
+            "left section navigation emits the directional up cue");
     screen.close();
     screen.update(1.0);
     require(!screen.is_open() && has("Game.OnScreenOutroComplete"), "CloseScreen -> outro -> OutroComplete -> DestroyScreen");

@@ -516,10 +516,13 @@ std::u16string CrossbarMenuModel::sub_option_name(int index) const { // GetSubOp
     if (kind == 4 && index == 1 && facts.manual_meter) return localize("ID_CROSSBAR_MANUAL_METER_OFF");
     return localize(tables_->sub_option_labels[static_cast<std::size_t>(kind)][static_cast<std::size_t>(index)]);
 }
-void CrossbarMenuModel::move_sub_option(int delta) { // StartHub ReceiveInput 0x8261B560, level 2: up/down wrap
+bool CrossbarMenuModel::move_sub_option(int delta) { // StartHub ReceiveInput 0x8261B560, level 2: up/down wrap
     const int n = num_sub_options();
-    if (n <= 0) return;
-    sub_option_ = ((sub_option_ + delta) % n + n) % n;
+    if (n <= 1 || !delta) return false;
+    const int next = ((sub_option_ + delta) % n + n) % n;
+    if (next == sub_option_) return false;
+    sub_option_ = next;
+    return true;
 }
 std::u16string CrossbarMenuModel::mode_title() const { return localize(mode_->title); }
 
@@ -1009,12 +1012,24 @@ void CrossbarScreen::set_screen_state(int state) {
 
 void CrossbarScreen::navigate_menu(int delta) {
     if (!core_ || !core_->initialised || closing_) return;
-    if (model_.move_menu(delta)) set_screen_state(refresh_menu);
+    if (model_.move_menu(delta)) {
+        // The owned core_menu does not route an Audio.PlaySound on tab changes.
+        // Keep section switching audible in the native path using the verified
+        // directional navigation records, and only play when the section changes.
+        play_native_sound(delta < 0 ? "FE_SOUND_CORE_NAV_UP" : "FE_SOUND_CORE_NAV_DOWN");
+        set_screen_state(refresh_menu);
+    }
 }
 
 void CrossbarScreen::navigate_option(int delta) {
     if (!core_ || !core_->initialised || closing_) return;
-    if (model_.move_option(delta)) set_screen_state(refresh_option);
+    if (model_.move_option(delta)) {
+        // core_menu's menu_picker.NextValue / PrevValue play these exact retail FE
+        // records only when the selected value changes. This native input path
+        // replaces the APT picker call, so publish its sound through the same queue.
+        play_native_sound(delta < 0 ? "FE_SOUND_CORE_NAV_UP" : "FE_SOUND_CORE_NAV_DOWN");
+        set_screen_state(refresh_option);
+    }
 }
 
 void CrossbarScreen::open_sub_options() { // 0x8261DA58: level 2, sub-option 0, SetScreenState(InitialiseSubOption)
@@ -1025,7 +1040,10 @@ void CrossbarScreen::open_sub_options() { // 0x8261DA58: level 2, sub-option 0, 
 
 void CrossbarScreen::navigate_sub_option(int delta) {
     if (!core_ || !core_->initialised || closing_ || model_.menu_level() != 2) return;
-    model_.move_sub_option(delta);
+    if (!model_.move_sub_option(delta)) return;
+    // The sub-column uses the same retail Menu_Picker_Component as the main
+    // option list; native input must publish its value-change sound as well.
+    play_native_sound(delta < 0 ? "FE_SOUND_CORE_NAV_UP" : "FE_SOUND_CORE_NAV_DOWN");
     core_->move_sub_option();
     if (screen_) screen_->flush_actions();
 }

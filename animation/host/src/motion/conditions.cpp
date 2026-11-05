@@ -158,6 +158,8 @@ std::optional<MotionCondition> parse_condition(const graph::Attributes& a) {
     if (name == "IsHoldingSkateboard") return MotionCondition{cond::IsHoldingSkateboard{}};
     if (name == "IsStandingOnMovingObject") return MotionCondition{cond::IsStandingOnMovingObject{}};
     if (name == "IsInDebugAnimationsMode") return MotionCondition{cond::DebugAnimationsMode{}};
+    if (name == "AngleAdjustByAnimationEndLessThan")
+        return MotionCondition{cond::AngleAdjustByAnimationEndLessThan{float_attribute_bits(a, "MaxDeltaAngle", 0)}};
     if (stock::recognizes_condition(name)) return MotionCondition{stock::parse_condition(a)};
     if (auto shared = shared::parse(a)) return MotionCondition{cond::Shared{std::move(*shared)}};
     return std::nullopt;
@@ -216,6 +218,11 @@ bool evaluate(const MotionCondition& condition, MotionHost& host, const Frame& f
                 return host.toggle_board_physical && host.toggle_board_physical->holding_board;
             } else if constexpr (std::is_same_v<T, cond::IsStandingOnMovingObject>) {
                 return require(host.gameplay_conditions, "IsStandingOnMovingObject requires the physical state publication").moving_object;
+            } else if constexpr (std::is_same_v<T, cond::AngleAdjustByAnimationEndLessThan>) {
+                const float blend_target_angle = 0.f, last_full_angle = 0.f, frames = 1.f; // PROVISIONAL (see the header)
+                const float turns = (blend_target_angle - last_full_angle) * 0.159154937f;   // 0x3E22F983
+                const float wrapped = (turns - std::round(turns)) * 6.28318548f;
+                return (1.f / frames) * std::fabs(wrapped) < c.max_delta_degrees * 0.0174532924f; // 0x3C8EFA35
             } else if constexpr (std::is_same_v<T, stock::Condition>) {
                 return stock::evaluate(c, host);
             } else if constexpr (std::is_same_v<T, cond::PushOff>) {
@@ -317,7 +324,7 @@ const char* condition_name(const MotionCondition& condition) {
         "RidingGoofy",    "RidingSwitch",   "MongoPushFootTooFar", "LastState",             "Gameplay",
         "Riding",         "TimeToLand",     "ObTimeToLand",       "ObTrajTime",             "LocoState",
         "GroundSlopeType", "IsBipedGroundThin", "IsHoldingSkateboard", "IsStandingOnMovingObject",
-        "DebugAnimationsMode", "StockGameplay"};
+        "DebugAnimationsMode", "StockGameplay", "AngleAdjustByAnimationEndLessThan"};
     static_assert(std::size(names) == std::variant_size_v<MotionCondition>);
     return names[condition.index()];
 }

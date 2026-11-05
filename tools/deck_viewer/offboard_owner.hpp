@@ -877,14 +877,17 @@ inline void finish_ground(Owner& o, Context& c, const Frame& animation_frame) {
     ob::grab::Input gi;
     gi.frame = p.effective_192;
     gi.position = p.position_592;
-    gi.bone = rf::compose_affine(c.roots->animation_to_world, frame_of(c.actor->record.pose[23]))[3]; // HOST: physical record hips
+    // grab.rs bone: compose_affine(animation_to_world, record.pose[23])[3] with the ANIMATION record (local parts). The physical
+    // record pose is already world space, so composing it again put the bone ~2x away and no grab spline could qualify.
+    gi.bone = c.parts ? rf::compose_affine(c.roots->animation_to_world, frame_of((*c.parts)[23]))[3] : frame_of(c.actor->record.pose[23])[3];
     gi.flags_2476 = p.flags_2476;
     gi.flags_2480 = p.flags_2480;
     gi.flags_2484 = p.flags_2484;
     gi.elapsed = p.state_timer_2664;
     gi.timer_2852 = p.secondary_ground_timer_2852;
     gi.context = query_context(p);
-    ob::grab::sync(o.ground, o.grab, o.settings.board, gi);
+    static const bool grab_debug = [] { char* v = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&v, &n, "SKATE3_PUSH_TRACE") == 0 && v != nullptr; std::free(v); return on; }(); // HOST diagnostic
+    ob::grab::sync(o.ground, o.grab, o.settings.board, gi, grab_debug);
     const auto& result = *o.result;
     ob::contact_toolkit::Input ti{o.ground.frame_80[3], result.surface_frame[2], result.surface_frame[1], result.surface_frame[0],
                                   result.velocity, animation_frame[1], animation_frame[0]};

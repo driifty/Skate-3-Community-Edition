@@ -2,6 +2,7 @@
 #include "skate3/missions/entry.hpp"
 #include "skate3/assets/mission_entry.hpp"
 #include "skate3/assets/challenge_map.hpp"
+#include "skate3/assets/hud_central.hpp"
 #include "skate3/viewer/debug_viewer.hpp"
 #include "world_directory.hpp"
 #include <windows.h>
@@ -17,7 +18,23 @@
 #include <fstream>
 #include <map>
 #include <optional>
+#include <deque>
+#include <set>
+#include <sstream>
+#include <iomanip>
+#include <cmath>
 namespace skate3::viewer::host {
+// Gameplay facts for the objective natives, produced by the scoring module (deck viewer score_feed.hpp).
+struct GameplayTelemetry {
+    std::uint64_t tick = 0;      // producer tick; a tick is consumed once
+    bool in_sequence = false, sequence_completed = false, wiping_out = false, went_off_board = false;
+    std::vector<std::set<std::string>> completed_trick_groups; // groups of each trick completed this tick
+    std::vector<std::string> completed_tricks;                 // their scoring_trick collection names
+    bool off_board = false, on_ground = false, grinding = false, manualing = false, nose_manual = false;
+    float manual_length = 0, manual_time = 0, grind_length = 0, current_spin_degrees = 0;
+    std::optional<float> grind_finished_length, sequence_points;
+    bool air_finished = false; float air_spin_degrees = 0, air_height = 0; int air_body_flips = 0;
+};
 class MissionHost {
     missions::Catalog catalog_;
     missions::CareerProgression career_;
@@ -30,6 +47,19 @@ class MissionHost {
     std::vector<missions::PredicateResult> results_;
     std::string error_,last_log_;
     WORD previous_buttons_{};
+    std::string requested_id_;
+    bool wiping_=false;float out_of_range_seconds_=0.f;
+    // cChallengeObjective::mCompletedTricks: the last 32 tricks completed while the objective is active (S2
+    // objectives.rs TrickCompleteMsg; INFERRED for Skate 3), held here as their trick-group sets.
+    std::deque<std::set<std::string>> completed_groups_;
+    std::set<std::string> latched_;   // owned objectives whose predicate has returned true
+    // cChallengeObjective accumulators (S2 objectives.rs; reset with the objective): trick history, grind lengths,
+    // sequence points, the last finished air. INFERRED for Skate 3.
+    std::deque<std::string> completed_names_;
+    struct Accumulators { float last_grind=0,max_grind_seq=0,total_grind_seq=0,total_grind=0,last_sequence_points=0,accumulated_points=0;
+                          float air_spin=0,air_height=0; int air_flips=0; } acc_{};
+    std::uint64_t telemetry_tick_=(std::numeric_limits<std::uint64_t>::max)();
+    std::string completed_title_;
     bool freeplay_{};
     const WorldDirectory* worlds_{}; // ==== worlds ==== every world's map (set by the host; null keeps the University / city-maps lookup)
     // ==== worlds ==== walk-in travel: the `teleports` challenge (ChallengeType 45, Lua stategraph `teleport`) whose TeleporterTrigger
@@ -88,11 +118,35 @@ private:
         for(const auto& a:catalog_.completion_actions)if(a.id==op.target)return dlc_mission(a.mission);
         return false;
     }
+    // ==== missions ==== follow the leader (deck viewer, challenge_ai_lines.hpp): Leader.GetDistanceToSkater /
+    // GetDistanceToNearestAISkater inputs and a session-marker use, held until the next objective tick consumes them.
+    std::optional<float> leader_distance_,nearest_ai_distance_;
+    bool marker_used_{};
+    std::uint64_t accepts_{},completions_{};
+    std::string last_completed_id_;
+    // ==== missions ==== objectives_shared volume handler h_7D651E5976F7947C (RECOVERED): when the leader enters
+    // FTLEndVolume the AI is pinned, the DistanceMeter hidden and FollowTheLeaderRemainingTimer =
+    // ChallengeTimer.AddHUDCountdownTimer(10.0) starts with the TimerHUD; its expiry is the challenge timer end, evaluated
+    // by h_F391D911B79101B2 as eChallengeFlow.Lose -> CentralMessageHALIDChallengeFailed -> the end screen.
+    std::optional<float> follow_remaining_;
+    bool leader_end_volume_reached_{};
+    std::uint64_t failures_{};
+    std::string last_failed_id_,failed_message_;
+    static std::string format_objective(std::string value,std::optional<float> distance_meters){
+        constexpr std::string_view token="{0:distance.1}";
+        if(distance_meters){
+            std::ostringstream formatted;formatted<<std::fixed<<std::setprecision(1)<<(*distance_meters*3.f);
+            const auto replacement=formatted.str()+" ft";
+            for(std::size_t at=0;(at=value.find(token,at))!=std::string::npos;at+=replacement.size())value.replace(at,token.size(),replacement);
+        }
+        return value;
+    }
 public:
     MissionHost(const std::filesystem::path& bundle,std::string_view id,std::string district="DIST_University",bool content_browser=false,bool freeplay=false):catalog_(missions::Catalog::read(bundle)),career_(catalog_),content_browser_(content_browser),active_district_(std::move(district)),entries_(catalog_,active_district_),freeplay_(freeplay){
         if(!content_browser_&&catalog_.career_start.empty())throw std::runtime_error("Career startup data missing; regenerate the mission bundle");
         read_map_info(bundle.parent_path().parent_path()/"mission-data"/"world-mapinfo.tsv");
         entries_.set_admission([this](std::string_view mission){return content_browser_||career_.available(mission);});
+        requested_id_=std::string(id);
         initial_=catalog_.find(id);
         if(id.empty()||location_id(id)||(!content_browser_&&!career_.available(id)))for(const auto& m:catalog_.missions)if((content_browser_||career_.available(m.id))&&m.district==active_district_&&m.start&&!m.owned_objectives.empty()){initial_=&m;break;}
         // A map location (fe:) opens its district even when no mission there is unlocked yet: any mission of the district only serves as the placeholder definition.
@@ -116,6 +170,9 @@ public:
         }
         if(challenges||actions)std::cout<<"CAREER_DLC_START re-applied challenges="<<challenges<<" actions="<<actions<<" (unfired DLC starting actions, TU3 827CEA60)\n";
         career_.restore(merged);
+        // --mission-inspect of a challenge the restored save has unlocked: open it (it was locked before the restore).
+        if(const auto* wanted=catalog_.find(requested_id_);wanted&&wanted!=initial_&&!runtime_&&career_.available(wanted->id)&&wanted->start){
+            initial_=wanted;std::cout<<"MISSION_ENTRY initial="<<initial_->id<<" (unlocked by the restored career)"<<std::endl;}
     }
     const std::string& active_district()const{return active_district_;}
     std::string destination_district(std::string_view id)const{
@@ -136,7 +193,66 @@ public:
         if(!std::filesystem::exists(root/(name+".json")))return {};
         return root/"maps"/(name+".skate");
     }
+    // The running challenge (after accept, until completion / leaving), and how many accepts there have been.
+    const missions::Mission* active_mission()const{return runtime_?&runtime_->mission():nullptr;}
+    std::uint64_t accepts()const{return accepts_;}
+    // The follow countdown (seconds left) while it runs; leader_arrived() starts it once per attempt.
+    std::optional<float> follow_remaining()const{return follow_remaining_;}
+    bool leader_reached_end_volume()const{return leader_end_volume_reached_;}
+    bool follow_active()const{return runtime_!=nullptr;}
+    // An objective of the running challenge already latched complete (its spline indicator stops glowing).
+    bool objective_latched(std::size_t index)const{if(!runtime_)return true;const auto& o=runtime_->mission().objectives;return index>=o.size()||latched_.contains(o[index].name);} // a challenge is running (its endpoint indicator is up)
+    bool leader_inside_end_volume(const missions::Point& position)const{
+        const auto* mission=active_mission();if(!mission||!mission->follow_end_volume_id)return false;
+        for(const auto& volume:mission->volumes)if(volume.id==*mission->follow_end_volume_id)return volume.contains(position);
+        return false;
+    }
+    void leader_arrived(){
+        if(!runtime_||!runtime_->mission().follow_max_distance_meters||follow_remaining_)return;
+        leader_end_volume_reached_=true;
+        follow_remaining_=10.f; // AddHUDCountdownTimer(10.0) in h_7D651E5976F7947C
+        std::cout<<"MISSION_FOLLOW leader in FTLEndVolume: distance meter hidden, 10 s remaining timer started"<<'\n';}
+    std::uint64_t failures()const{return failures_;} // challenge failed count (the failed central message edge)
+    const std::string& last_failed_id()const{return last_failed_id_;}
+    const std::string& failed_message()const{return failed_message_;}
+    std::uint64_t completions()const{return completions_;} // MISSION_COMPLETE count (the central message edge)
+    std::string central_complete_message()const{return runtime_?runtime_->mission().central_complete:std::string{};}
+    std::optional<int> follow_indicator()const{return runtime_?runtime_->follow_indicator():std::nullopt;}
+    void set_leader_telemetry(std::optional<float> leader,std::optional<float> nearest_ai){leader_distance_=leader;nearest_ai_distance_=nearest_ai;}
+    void note_session_marker_used(){marker_used_=true;}
     const missions::Mission& definition()const{return runtime_?runtime_->mission():entries_.selected()?*entries_.selected():*initial_;}
+    // The authored challenge start is recovered from the retail mission bundle's locator transform.
+    std::optional<std::array<float,16>> active_spawn_transform()const{
+        if(!runtime_)return std::nullopt;
+        const auto& mission=runtime_->mission();
+        // The retail StartLocation's player slot 0 (objectives_shared spawn: AI.RepositionAI(LocalPlayerID, StartLocation)),
+        // exported for every challenge from missions.big. The sign-up locator is only a fallback.
+        return mission.challenge_start ? mission.challenge_start : mission.start;
+    }
+    std::optional<std::array<float,16>> active_leader_spawn_transform()const{
+        if(!runtime_)return std::nullopt;
+        return runtime_->mission().leader_start;
+    }
+    std::string active_description()const{return runtime_?runtime_->mission().description:std::string{};}
+    assets::HudObjectiveModel objective_hud_model()const{
+        assets::HudObjectiveModel model;
+        const auto* mission=active_mission();if(!mission)return model;
+        model.visible=true;model.activity_title=mission->title;
+        for(auto index:mission->owned_objectives)if(index<mission->objectives.size()){
+            model.objectives.push_back(format_objective(mission->objectives[index].label_hint,mission->follow_max_distance_meters));
+            model.completed.push_back(latched_.contains(mission->objectives[index].name));
+            model.checkbox_rows.push_back(mission->follow_max_distance_meters.has_value());
+        }
+        return model;
+    }
+    assets::HudDistanceModel distance_hud_model()const{
+        assets::HudDistanceModel model;
+        const auto* mission=active_mission();
+        if(mission&&mission->follow_max_distance_meters&&leader_distance_&&*leader_distance_>=0.f&&!follow_remaining_){ // hidden once the leader is in FTLEndVolume
+            model.visible=true;model.meters=leader_distance_;model.max_meters=mission->follow_max_distance_meters;
+        }
+        return model;
+    }
     void populate_map(assets::ChallengeMapModel& model)const{
         const auto text=[](const std::string& value){
             const int n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,value.data(),static_cast<int>(value.size()),nullptr,0);
@@ -147,6 +263,7 @@ public:
         model.items.clear();model.super_categories={u"ID_MAP_FILTER_CHALLENGE_ACTIVE",u"ID_MAP_FILTER_CHALLENGE_COMPLETED",u"ID_MAP_FILTER_LOCATION"};model.listings.assign(3,{});model.super_category=0;
         for(const auto& filter:catalog_.map_filters){
             assets::ChallengeMapModel::Item category;category.text=text(filter.label);category.helper=text(filter.helper);
+            assets::ChallengeMapModel::Item done_category=category; // map_listing completed predicate: the career's completed challenges
             for(const auto& m:catalog_.missions){
                 if(!content_browser_&&!career_.available(m.id))continue;
                 if(!m.start||m.title.empty()||m.id=="ots_ind_01")continue;
@@ -157,9 +274,10 @@ public:
                 row.can_travel=m.district==active_district_||!district_map(m.district).empty();row.can_sign_up=row.can_travel&&(!m.owned_objectives.empty()||(m.family=="tutorial"&&!m.objectives.empty()));
                 for(auto index:m.owned_objectives)if(index<m.objectives.size()&&!m.objectives[index].label_hint.empty())row.objectives.push_back(text(m.objectives[index].label_hint));
                 if(m.start)row.map_offset=map_offset(m.district,(*m.start)[12],(*m.start)[14]); // the cursor; its ChallengeIcon is not ported
-                category.children.push_back(std::move(row));
+                (!content_browser_&&career_.completed(m.id)?done_category:category).children.push_back(std::move(row));
             }
             if(!category.children.empty())model.listings[0].items.push_back(std::move(category));
+            if(!done_category.children.empty())model.listings[1].items.push_back(std::move(done_category));
         }
         const auto lower=[](std::string v){for(auto& c:v)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));return v;};
         for(const auto& d:catalog_.map_districts){ // retail listing order; destinations in another district need cross-district travel (not wired for locations yet)
@@ -190,19 +308,40 @@ public:
         runtime_.reset();entries_.leave();initial_=m;reset();const auto& s=*m->start;teleport_matrix_=s; // "Go there": the challenge's start (MapStartLocation / Location)
         std::cout<<"MISSION_MAP teleport "<<m->id<<" (HOST locator reset; native travel pending)\n";return {s[12],s[13],s[14]};
     }
+    // ==== missions ==== FrontEndState_EndChallengeOptions OptionSelect 825F13F8 Retry: run the challenge again from its
+    // authored start (the accept edge in the viewer re-places the player and the leader). The career keeps its progress.
+    bool restart(std::string_view id){
+        const auto* m=catalog_.find(id);if(freeplay_||!m)return false;
+        entries_.leave();initial_=m;reset();
+        runtime_=std::make_unique<missions::ObjectiveRuntime>(*m);++accepts_;completed_title_.clear();follow_remaining_.reset();leader_end_volume_reached_=false;
+        last_tick_=(std::numeric_limits<std::uint64_t>::max)();
+        std::cout<<"MISSION_ENTRY retry "<<m->id<<'\n';return true;}
+    const std::string& last_completed_id()const{return last_completed_id_;}
+    // ==== missions ==== SignUp.SetAutoSignUp (completion scripts, RECOVERED): the challenge whose sign-up opens after the
+    // end screen's Continue. Taken once; the viewer moves the player to its sign-up and opens the poster (user retail
+    // captures 2026-11-03: Get Your Trick On after PCU Tour, This Is How We Do It after Get Your Trick On).
+    std::optional<std::string> take_auto_signup(){
+        auto id=career_.take_auto_signup();if(!id||freeplay_)return std::nullopt;
+        const auto* m=catalog_.find(*id);if(!m||m->district!=active_district_||!m->start)return std::nullopt;
+        return id;}
     void map_signup(std::string_view id){if(freeplay_||!entries_.open(id))throw std::runtime_error("Map challenge has no source-backed signup in this mode");std::cout<<"MISSION_ENTRY map confirmation "<<id<<'\n';}
     bool modal()const{return entries_.state()==missions::EntryController::State::confirmation;}
-    void reset(){if(runtime_)runtime_->reset();results_.clear();error_.clear();last_tick_=(std::numeric_limits<std::uint64_t>::max)();}
-    bool input(WORD buttons,bool key_up,bool key_accept,bool key_decline,bool paused,std::string_view scripted={}){
+    void reset(){if(runtime_)runtime_->reset();results_.clear();error_.clear();last_tick_=(std::numeric_limits<std::uint64_t>::max)();completed_groups_.clear();latched_.clear();completed_names_.clear();acc_={};follow_remaining_.reset();leader_end_volume_reached_=false;}
+    bool input(WORD buttons,bool key_up,bool key_accept,bool key_decline,bool paused,std::string_view scripted={},bool suppress_actions=false){
         if(freeplay_)return false;
         const auto pressed=[&](WORD bit){return (buttons&bit)&&!(previous_buttons_&bit);};
         const bool open=key_up||pressed(XINPUT_GAMEPAD_DPAD_UP)||scripted=="up";
         const bool accept=key_accept||pressed(XINPUT_GAMEPAD_A)||scripted=="accept";
         const bool decline=key_decline||pressed(XINPUT_GAMEPAD_B)||scripted=="decline";
-        previous_buttons_=buttons;if(paused)return false;
+        previous_buttons_=buttons;
+        // Continue can open the next auto-sign-up poster while A is still held.
+        // Synchronize the edge latch but consume this transition tick so the
+        // held button cannot accept the newly opened poster on the next tick.
+        if(suppress_actions)return true;
+        if(paused)return false;
         if(modal()){
             if(decline){std::cout<<"MISSION_ENTRY decline "<<definition().id<<'\n';entries_.decline();}
-            else if(accept){runtime_=std::make_unique<missions::ObjectiveRuntime>(*entries_.selected());entries_.accept();results_.clear();last_tick_=(std::numeric_limits<std::uint64_t>::max)();std::cout<<"MISSION_ENTRY accept "<<definition().id<<" (objective probe; native mission admission pending)\n";}
+            else if(accept){runtime_=std::make_unique<missions::ObjectiveRuntime>(*entries_.selected());entries_.accept();++accepts_;follow_remaining_.reset();leader_end_volume_reached_=false;results_.clear();completed_groups_.clear();latched_.clear();completed_title_.clear();completed_names_.clear();acc_={};last_tick_=(std::numeric_limits<std::uint64_t>::max)();std::cout<<"MISSION_ENTRY accept "<<definition().id<<" (objective probe; native mission admission pending)\n";}
             return true;
         }
         if(open&&teleport_nearby_){teleport_request_=teleport_nearby_->id;std::cout<<"TELEPORT sign-up "<<teleport_request_<<" -> "<<teleport_nearby_->teleport->world<<" "<<teleport_nearby_->teleport->locator<<" (the yes/no popup is not ported)\n";return true;}
@@ -221,9 +360,9 @@ public:
         if(!selected)return;
         model.view=modal()?assets::MissionEntryModel::View::confirmation:assets::MissionEntryModel::View::nearby;
         model.title=selected->title;model.description=selected->description;model.family=selected->family;model.can_accept=!selected->objectives.empty();
-        for(auto index:selected->owned_objectives)if(index<selected->objectives.size()&&!selected->objectives[index].label_hint.empty())model.objectives.push_back(selected->objectives[index].label_hint);
+        for(auto index:selected->owned_objectives)if(index<selected->objectives.size()&&!selected->objectives[index].label_hint.empty())model.objectives.push_back(format_objective(selected->objectives[index].label_hint,selected->follow_max_distance_meters));
     }
-    void step(missions::Point point,std::uint64_t tick){
+    void step(missions::Point point,std::uint64_t tick,const GameplayTelemetry* telemetry=nullptr){
         if(freeplay_)return;
         if(tick==last_tick_)return;last_tick_=tick;entries_.update(point);
         const auto* was=teleport_nearby_;teleport_nearby_=nullptr;
@@ -232,17 +371,102 @@ public:
             for(const auto& v:m.volumes)if(v.id==m.teleport->volume&&v.supported&&v.contains(point))teleport_nearby_=&m;
         }
         if(teleport_nearby_!=was&&teleport_nearby_)std::cout<<"TELEPORT nearby "<<teleport_nearby_->id<<" ("<<teleport_nearby_->title<<")\n";
-        if(runtime_){missions::Frame frame;frame.position=point;try{results_=runtime_->update(frame);error_.clear();}catch(const std::exception& e){error_=e.what();}}
+        if(runtime_){
+            missions::Frame frame;frame.position=point;
+            frame.distance_to_leader=leader_distance_;frame.distance_to_nearest_ai_skater=nearest_ai_distance_;
+            frame.used_session_marker=std::exchange(marker_used_,false);
+            if(telemetry&&telemetry->tick!=telemetry_tick_){ // fresh scoring tick: every ObjectiveLocomotion/Wipeout/Tricks input is real
+                telemetry_tick_=telemetry->tick;
+                frame.in_sequence=telemetry->in_sequence;frame.sequence_completed=telemetry->sequence_completed;
+                frame.wiping_out=telemetry->wiping_out;frame.went_off_board=telemetry->went_off_board;
+                std::set<std::string> this_frame;
+                for(const auto& groups:telemetry->completed_trick_groups){
+                    this_frame.insert(groups.begin(),groups.end());
+                    if(completed_groups_.size()==32)completed_groups_.pop_front();
+                    completed_groups_.push_back(groups);
+                }
+                std::set<std::string> current;for(const auto& g:completed_groups_)current.insert(g.begin(),g.end());
+                frame.trick_groups=std::move(current);frame.trick_groups_this_frame=std::move(this_frame);
+                fill_natives(*telemetry,frame);
+            }
+            try{results_=runtime_->update(frame);error_.clear();}catch(const std::exception& e){error_=e.what();}
+            check_completion();
+            if(runtime_&&follow_remaining_){ // one 60 Hz objective tick of the remaining timer
+                *follow_remaining_-=1.f/60.f;
+                if(*follow_remaining_<=0.f){
+                    fail_follow("FollowTheLeaderRemainingTimer expired: eChallengeFlow.Lose");}
+            }
+            // Out of range (PROVISIONAL, user playtest 2026-11-03: retail fails a follower beyond FTLMaxFollowDistance).
+            // No native loss path is recovered yet. A bail must not fail on its own (user report), so the check pauses
+            // while the player wipes out and recovers, and needs 1 s continuously out of range.
+            if(telemetry)wiping_=telemetry->wiping_out;
+            if(wiping_)out_of_range_seconds_=0.f;
+            else if(runtime_&&!follow_remaining_&&!leader_end_volume_reached_&&runtime_->mission().follow_max_distance_meters&&
+                    leader_distance_&&*leader_distance_>*runtime_->mission().follow_max_distance_meters){
+                out_of_range_seconds_+=1.f/60.f;
+                if(out_of_range_seconds_>=1.f){out_of_range_seconds_=0.f;fail_follow("PROVISIONAL leader beyond FTLMaxFollowDistance for 1 s (not wiping out)");}
+            }else out_of_range_seconds_=0.f;
+        }
         const auto next=status();if(next!=last_log_){std::cout<<next<<'\n';last_log_=next;}
+    }
+    // Natives answered from the scoring telemetry (names and semantics: S2 objective_natives.rs; INFERRED for Skate 3).
+    void fill_natives(const GameplayTelemetry& t,missions::Frame& frame){
+        for(const auto& name:t.completed_tricks){if(completed_names_.size()==32)completed_names_.pop_front();completed_names_.push_back(name);}
+        if(t.grind_finished_length){acc_.last_grind=*t.grind_finished_length;acc_.max_grind_seq=std::max(acc_.max_grind_seq,acc_.last_grind);acc_.total_grind_seq+=acc_.last_grind;acc_.total_grind+=acc_.last_grind;}
+        if(t.sequence_points){acc_.last_sequence_points=*t.sequence_points;acc_.accumulated_points+=*t.sequence_points;}
+        if(t.air_finished){acc_.air_spin=t.air_spin_degrees;acc_.air_height=t.air_height;acc_.air_flips=t.air_body_flips;}
+        const auto value=[&](const char* key,double v){frame.values[key]=v;};
+        const auto flag=[&](const char* key,bool v){frame.values[key]=v?1.0:0.0;frame.booleans.insert(key);};
+        flag("Grind.IsGrinding",t.grinding);
+        value("Grind.GetLastGrindLength",acc_.last_grind);value("Grind.GetMaxGrindLengthInSequence",std::max(acc_.max_grind_seq,t.grind_length));
+        value("Grind.GetTotalGrindLengthInSequence",acc_.total_grind_seq+t.grind_length);value("Grind.GetTotalGrindLength",acc_.total_grind+t.grind_length);
+        flag("ObjectiveAir.AirCompleted",t.air_finished);value("ObjectiveAir.GetDegreesOfSpin",acc_.air_spin);
+        value("ObjectiveAir.GetCurrentDegreesOfSpin",t.current_spin_degrees);value("ObjectiveAir.GetNumBodyFlips",acc_.air_flips);value("ObjectiveAir.GetAirHeight",acc_.air_height);
+        value("ObjectivePoints.GetSequencePoints",acc_.last_sequence_points);value("ObjectivePoints.GetFinishedSequenceScore",t.sequence_points.value_or(0.f));
+        value("ObjectivePoints.GetAccumulatedPoints",acc_.accumulated_points);
+        value("ObjectiveInfo.GetTotalNumCompletedObjectives",static_cast<double>(latched_.size()));
+        value("ObjectiveInfo.NumUniqueTrickDone",static_cast<double>(std::set<std::string>(completed_names_.begin(),completed_names_.end()).size()));
+        flag("ObjectiveGameInfo.IsOnlineGame",false);value("ObjectiveGameInfo.GetNumSkaters",1.0);
+        flag("Manual.IsManualing",t.manualing);flag("Manual.IsNoseManualing",t.manualing&&t.nose_manual);flag("Manual.IsTailManualing",t.manualing&&!t.nose_manual);
+        value("Manual.ManualDistance",t.manual_length);value("Manual.ManualTime",t.manual_time);
+        value("Manual.NoseManualTime",t.nose_manual?t.manual_time:0.f);value("Manual.TailManualTime",t.nose_manual?0.f:t.manual_time);
+        flag("ObjectiveLocomotion.IsOffBoard",t.off_board);flag("ObjectiveLocomotion.IsOnBoard",!t.off_board);flag("ObjectiveLocomotion.IsOnGround",t.on_ground);
+        frame.memberships["Tricks.DidSpecificTrick"]=std::set<std::string>(completed_names_.begin(),completed_names_.end());
+        frame.memberships["Tricks.DidSpecificTrickThisFrame"]=std::set<std::string>(t.completed_tricks.begin(),t.completed_tricks.end());
+    }
+    // Objective completion: an owned objective whose original predicate returns true is complete (latched, as a
+    // cChallengeObjective leaves Active); the challenge completes when every owned objective is complete and its
+    // points requirement is met (PointRequirement 0 for these). INFERRED from the S2 objective-group flow; the S3
+    // challenge state graph / message handlers that also run on completion are not ported.
+    void fail_follow(std::string_view reason){
+        if(!runtime_)return;
+        const auto& m=runtime_->mission();last_failed_id_=m.id;failed_message_=m.central_failed;++failures_;
+        std::cout<<"MISSION_FAILED "<<m.id<<" ("<<reason<<")"<<'\n';
+        runtime_.reset();entries_.leave();results_.clear();completed_groups_.clear();latched_.clear();follow_remaining_.reset();}
+    void check_completion(){
+        const auto& m=runtime_->mission();
+        for(const auto& r:results_)if(r.error.empty()&&r.value.value_or(false))
+            for(auto index:m.owned_objectives)if(index<m.objectives.size()&&m.objectives[index].name==r.objective&&latched_.insert(r.objective).second)
+                std::cout<<"MISSION_OBJECTIVE complete "<<m.id<<" "<<r.objective<<" ("<<latched_.size()<<"/"<<m.owned_objectives.size()<<")\n";
+        if(m.owned_objectives.empty()||latched_.size()<m.owned_objectives.size())return;
+        const std::string id=m.id,title=m.title;
+        const bool advanced=career_.complete(id);
+        std::cout<<"MISSION_COMPLETE "<<id<<(advanced?" (career progression applied)":" (no career change: already completed or not admissible)")<<'\n';
+        completed_title_=title;last_completed_id_=id;++completions_;follow_remaining_.reset();runtime_.reset();entries_.leave();results_.clear();completed_groups_.clear();latched_.clear();
     }
     std::string status()const{
         if(freeplay_)return "Free Play";
         if(modal())return definition().title+" | A accept | B decline";
         if(!runtime_&&teleport_nearby_&&!entries_.selected())return teleport_nearby_->title+" | D-pad Up / F3 travel";
+        if(!runtime_&&!completed_title_.empty()&&!entries_.selected())return "COMPLETED: "+completed_title_;
         if(!runtime_)return entries_.selected()?definition().title+" | D-pad Up / F3 sign up":"Mission entries | skate to a start location";
         if(definition().family=="own_the_spots")return "OWN THE SPOT: "+definition().title+" | own "+std::to_string(definition().spot?int(definition().spot->own):0)+" / kill "+std::to_string(definition().spot?int(definition().spot->kill):0)+" | live scoring/admission pending";
-        std::size_t blocked=0;for(const auto& r:results_)blocked+=!r.error.empty();
-        return "MISSION: "+definition().title+" | awaiting gameplay APIs "+std::to_string(blocked)+(error_.empty()?"":" | "+error_);
+        // Only owned objectives decide this challenge; bundled objectives of other missions (e.g. a shared Industrial
+        // follow objective) may fail their own district checks without blocking it.
+        const auto owned=[&](const std::string& name){const auto& m=definition();for(auto i:m.owned_objectives)if(i<m.objectives.size()&&m.objectives[i].name==name)return true;return false;};
+        std::size_t blocked=0;std::string first;for(const auto& r:results_)if(!r.error.empty()&&owned(r.objective)){++blocked;if(first.empty())first=r.objective+": "+r.error;}
+        return "MISSION: "+definition().title+" | objectives "+std::to_string(latched_.size())+"/"+std::to_string(definition().owned_objectives.size())
+            +(blocked?" | missing gameplay APIs "+std::to_string(blocked)+" ("+first+")":"")+(error_.empty()?"":" | "+error_);
     }
     void draw(render::DebugDraw&)const{} // Original world-ribbon renderer not ported; no substitute marker art.
 };

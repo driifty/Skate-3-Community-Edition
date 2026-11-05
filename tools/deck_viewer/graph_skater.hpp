@@ -175,6 +175,8 @@ struct PhysicalPublication {
     std::uint32_t handplant_flags_324{};
     float handplant_time_320{};
     bool footplant_448{};
+    bool footplant_left_449{}, footplant_right_450{}; // FootPlant Fill: planted toe 15 / 19
+    std::uint32_t footplant_surface_224{};
     float footplant_duration_212{}, footplant_contact_time_208{};
     // ==== end plants ====
     OffboardPublication offboard; // ==== offboard ==== (all zero without the off-board owner: the reset)
@@ -198,6 +200,9 @@ struct PhysicalPublication {
 struct BoardGroundObservation {
     std::array<float, 4> wheel_normal{0.f, 1.f, 0.f, 0.f};
     std::array<float, 4> overall_normal{0.f, 1.f, 0.f, 0.f};
+    std::array<float, 4> deck_contact_normal{0.f, 1.f, 0.f, 0.f};
+    std::uint32_t deck_audio_surface{};
+    bool unridden{};
     // Per-part in_contact (wheels 0..3, trucks 4 / 5, deck 6) as FillPhysOut 82C02A80 publishes them:
     // Collision 3296..3299 / 3472 / 3475 / 3477. nullopt (--host-board-contacts): the lab contact list.
     std::optional<std::array<bool, 7>> part_contact;
@@ -281,7 +286,11 @@ struct TickOutput {
     // Published ScoringTrick / grab / handplant names of this tick (motion.score_packet; encoded names, match with anim::encode_name),
     // flag bit 24 = a ScoringTrick node ran. The trick display consumes these; no points are decided here.
     std::optional<anim::AttributeName> score_trick, score_grab, score_handplant;
+    std::string score_trick_name; // decoded scorable name for the retail audio-trick lookup
     std::uint32_t score_flags{};
+    std::optional<float> audible_footstep_strength;
+    float deck_impact{}; // Contacts +668: max of the last four deck contact acceleration samples
+    std::uint32_t deck_audio_surface{};
     // Grind attribute subset (scalar_attributes.rs / extended_attributes.rs,
     // kind-0 attributes): 2476 ExitGrind 0x20000000, GrabWorld 0x00400000,
     // Entering/In/LeavingCoffin 0x40000000; 2484 IsDark 0x00200000, GrindTrick
@@ -314,6 +323,7 @@ struct TickOutput {
     // ==== end plants ====
     OffboardAttributes offboard; // ==== offboard ====
     bool riding_fakie{}; // the completed packet's byte 10372 (grind chromosome fakie 155)
+    bool riding_switch{}; // ==== scoring ==== the completed packet's riding_switch (PhysicalStance second word)
     // Processed2640: -BodySpin attribute of this tick (KnownAir body spin input).
     float body_spin_2640{};
     std::array<float, 4> reckoning_heading{}; // ReckoningFrames heading (Reckoning1200)
@@ -350,6 +360,7 @@ struct TickOutput {
     bool push_contact{};
     // REF truck targets for this tick's physics (SkateboardBody 7680/7684, radians).
     std::array<float, 2> truck_targets{};
+    float truck_tilt{}; // SkateboardBody filtered steering tilt, radians (AudioState +264).
     // This tick's evaluated animation locals (SQTtoLocal 828CE348 per hierarchy bone,
     // axes X, Y, Z then translation): the base of the render pose (render_pose.rs).
     std::vector<std::array<std::array<float, 4>, 4>> pose_locals;

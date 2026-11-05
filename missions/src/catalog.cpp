@@ -27,7 +27,7 @@ public:
     float number(){const auto v=std::bit_cast<float>(u32());if(!std::isfinite(v))throw std::runtime_error("Nonfinite mission coordinate");return v;}
     std::uint32_t count(){const auto n=u32();if(n>100000)throw std::runtime_error("Mission count limit exceeded");return n;}
     std::string text(){const auto n=u32();if(n>16*1024*1024)throw std::runtime_error("Mission string limit exceeded");need(n);std::string s(reinterpret_cast<const char*>(bytes_.data()+at_),n);at_+=n;return s;}
-    unsigned magic(){need(8);unsigned version=0;if(!std::memcmp(bytes_.data(),"S3MIS001",8))version=1;else if(!std::memcmp(bytes_.data(),"S3MIS002",8))version=2;else if(!std::memcmp(bytes_.data(),"S3MIS003",8))version=3;else if(!std::memcmp(bytes_.data(),"S3MIS004",8))version=4;else if(!std::memcmp(bytes_.data(),"S3MIS005",8))version=5;else if(!std::memcmp(bytes_.data(),"S3MIS006",8))version=6;else if(!std::memcmp(bytes_.data(),"S3MIS007",8))version=7;else if(!std::memcmp(bytes_.data(),"S3MIS008",8))version=8;else if(!std::memcmp(bytes_.data(),"S3MIS009",8))version=9;else throw std::runtime_error("Unsupported mission bundle");at_=8;return version;}
+    unsigned magic(){need(8);unsigned version=0;if(!std::memcmp(bytes_.data(),"S3MIS001",8))version=1;else if(!std::memcmp(bytes_.data(),"S3MIS002",8))version=2;else if(!std::memcmp(bytes_.data(),"S3MIS003",8))version=3;else if(!std::memcmp(bytes_.data(),"S3MIS004",8))version=4;else if(!std::memcmp(bytes_.data(),"S3MIS005",8))version=5;else if(!std::memcmp(bytes_.data(),"S3MIS006",8))version=6;else if(!std::memcmp(bytes_.data(),"S3MIS007",8))version=7;else if(!std::memcmp(bytes_.data(),"S3MIS008",8))version=8;else if(!std::memcmp(bytes_.data(),"S3MIS009",8))version=9;else if(!std::memcmp(bytes_.data(),"S3MIS010",8))version=10;else if(!std::memcmp(bytes_.data(),"S3MIS011",8))version=11;else if(!std::memcmp(bytes_.data(),"S3MIS012",8))version=12;else if(!std::memcmp(bytes_.data(),"S3MIS013",8))version=13;else if(!std::memcmp(bytes_.data(),"S3MIS014",8))version=14;else if(!std::memcmp(bytes_.data(),"S3MIS015",8))version=15;else if(!std::memcmp(bytes_.data(),"S3MIS016",8))version=16;else if(!std::memcmp(bytes_.data(),"S3MIS017",8))version=17;else throw std::runtime_error("Unsupported mission bundle");at_=8;return version;}
     bool done()const{return at_==bytes_.size();}
 };
 std::array<double,3> cross(const Point& a,const Point& b){return {double(a[1])*b[2]-double(a[2])*b[1],double(a[2])*b[0]-double(a[0])*b[2],double(a[0])*b[1]-double(a[1])*b[0]};}
@@ -45,6 +45,45 @@ Catalog Catalog::read(const std::filesystem::path& path){
     Reader r(path);const auto version=r.magic();Catalog c;c.district=r.text();const auto n=r.count();std::unordered_set<std::string> ids;
     for(std::uint32_t i=0;i<n;++i){
         Mission m;m.id=r.text();m.title=r.text();m.description=r.text();m.family=r.text();m.district=r.text();
+        if(version>=9){const auto distance=r.number();if(distance>0.f)m.follow_max_distance_meters=distance;}
+        if(version>=10){
+            const auto read_optional=[&]()->std::optional<float>{const auto value=r.number();return value>=0.f?std::optional<float>(value):std::nullopt;};
+            m.countdown_delay_seconds=read_optional();m.team_introduction_delay_seconds=read_optional();
+            m.out_of_bounds_seconds=read_optional();m.replay_wait_seconds=read_optional();
+            const auto read_bool=[&](){const auto value=r.u32();if(value>1)throw std::runtime_error("Invalid FTL local-data boolean");return value!=0;};
+            m.spawn_offboard=read_bool();m.reset_ai_lines_on_bail=read_bool();m.reset_ai_lines_on_session_marker=read_bool();m.reset_objectives_on_session_marker=read_bool();
+            m.central_complete=r.text();m.central_failed=r.text();m.central_return_to_area=r.text();m.central_team_indication=r.text();
+            m.audio_player_restart=r.text();m.audio_player_failed=r.text();m.audio_player_quit=r.text();m.audio_player_succeed=r.text();m.audio_player_won=r.text();
+        }
+        if(version>=11){
+            const auto present=r.u32();
+            if(present>1)throw std::runtime_error("Invalid mission-local start flag");
+            if(present){
+                std::array<float,16> transform{};
+                for(auto& value:transform)value=r.number();
+                m.challenge_start=transform;
+            }
+        }
+        if(version>=12){
+            const auto present=r.u32();
+            if(present>1)throw std::runtime_error("Invalid endpoint indicator flag");
+            if(present){
+                Mission::EndpointIndicator endpoint{};
+                endpoint.spline_guid=r.u64();
+                if(!endpoint.spline_guid)throw std::runtime_error("Invalid endpoint spline GUID");
+                for(auto& value:endpoint.transform)value=r.number();
+                m.endpoint_indicator=endpoint;
+            }
+        }
+        if(version>=13){
+            const auto present=r.u32();
+            if(present>1)throw std::runtime_error("Invalid signup camera flag");
+            if(present){Mission::SignupCamera camera{};for(auto& v:camera.location)v=r.number();for(auto& v:camera.direction)v=r.number();camera.fov_degrees=r.number();
+                if(!(camera.fov_degrees>0.f&&camera.fov_degrees<180.f))throw std::runtime_error("Invalid signup camera FOV");m.signup_camera=camera;}
+        }
+        if(version>=14){const auto present=r.u32();if(present>1)throw std::runtime_error("Invalid FTL end-volume flag");if(present){const auto id=r.u64();if(!id)throw std::runtime_error("Invalid FTL end-volume GUID");m.follow_end_volume_id=id;}}
+        if(version>=15){const auto present=r.u32();if(present>1)throw std::runtime_error("Invalid Reda spawn-slot flag");if(present){std::array<float,16> transform{};for(auto& value:transform)value=r.number();m.leader_start=transform;}}
+        if(version>=16){const auto indicators=r.count();for(std::uint32_t k=0;k<indicators;++k){Mission::SplineIndicator v;v.objective=r.u32();v.source=r.u32();if(v.source>1)throw std::runtime_error("Invalid spline indicator source");v.spline_guid=r.u64();if(!v.spline_guid)throw std::runtime_error("Invalid spline indicator GUID");for(auto& value:v.transform)value=r.number();const auto segments=r.u32();if(segments>64)throw std::runtime_error("Invalid spline indicator segments");v.segments.resize(segments);for(auto& seg:v.segments)for(auto& coefficient:seg)for(auto& value:coefficient)value=r.number();m.spline_indicators.push_back(v);}}
         if(version>=6){m.challenge_type=r.u32();const auto tags=r.count();for(std::uint32_t tag=0;tag<tags;++tag)m.map_tags.push_back(r.text());}
         if(version>=2){m.signup_half_extent=r.number();if(m.signup_half_extent<=0)throw std::runtime_error("Invalid signup extent");}
         if(version>=3){const auto spot=r.u32();if(spot>1)throw std::runtime_error("Invalid spot flag");if(spot){Mission::SpotRequirements values{r.number(),r.number()};if(values.own<0||values.kill<0)throw std::runtime_error("Invalid spot requirements");m.spot=values;}}
@@ -61,7 +100,7 @@ Catalog Catalog::read(const std::filesystem::path& path){
         const auto objectives=r.count();
         for(std::uint32_t j=0;j<objectives;++j){Objective o;o.id=r.text();o.name=r.text();o.label_hint=r.text();o.source=r.text();o.source_record=r.text();m.objectives.push_back(std::move(o));}
         const auto owned=r.count();for(std::uint32_t j=0;j<owned;++j){const auto index=r.u32();if(index>=m.objectives.size())throw std::runtime_error("Owned objective index out of range");m.owned_objectives.push_back(index);}
-        if(version>=9){const auto has_exit=r.u32();if(has_exit>1)throw std::runtime_error("Invalid teleport flag");
+        if(version>=17){const auto has_exit=r.u32();if(has_exit>1)throw std::runtime_error("Invalid teleport flag");
             if(has_exit){Mission::TeleportExit t;t.world=r.text();t.stream=r.text();t.locator=r.text();for(auto& v:t.transform)v=r.number();t.volume=r.u64();
                 if(t.world.empty()||t.stream.empty()||std::none_of(m.volumes.begin(),m.volumes.end(),[&](const Volume& v){return v.id==t.volume;}))throw std::runtime_error("Teleport exit without world or trigger volume: "+m.id);
                 m.teleport=std::move(t);}}
@@ -73,7 +112,7 @@ Catalog Catalog::read(const std::filesystem::path& path){
     if(version>=7){
         c.location_category_title=r.text();
         if(version>=8){const auto nd=r.count();for(std::uint32_t i=0;i<nd;++i){MapDistrict d;d.world=r.text();d.title=r.text();d.helper=r.text();const auto nl=r.count();for(std::uint32_t j=0;j<nl;++j){MapLocation location;location.id=r.text();location.title=r.text();location.description=r.text();location.locator=r.text();for(auto& v:location.transform)v=r.number();d.locations.push_back(std::move(location));}c.map_districts.push_back(std::move(d));}}
-        const auto operations=[&](){std::vector<ProgressionOperation> result;const auto count=r.count();for(std::uint32_t i=0;i<count;++i){ProgressionOperation op;op.method=r.text();op.target=r.text();if(op.method!="ChallengeStatus.ActivateChallenge"&&op.method!="ChallengeStatus.DeactivateChallenge"&&op.method!="Actions.ActivateAction")throw std::runtime_error("Unknown career operation");result.push_back(std::move(op));}return result;};
+        const auto operations=[&](){std::vector<ProgressionOperation> result;const auto count=r.count();for(std::uint32_t i=0;i<count;++i){ProgressionOperation op;op.method=r.text();op.target=r.text();if(op.method!="SignUp.SetAutoSignUp"&&op.method!="ChallengeStatus.ActivateChallenge"&&op.method!="ChallengeStatus.DeactivateChallenge"&&op.method!="Actions.ActivateAction")throw std::runtime_error("Unknown career operation");result.push_back(std::move(op));}return result;};
         c.career_start=operations();const auto actions=r.count();std::unordered_set<std::string> action_ids;
         for(std::uint32_t i=0;i<actions;++i){CompletionAction action;action.id=r.text();action.mission=r.text();action.source=r.text();action.operations=operations();if(!action_ids.insert(action.id).second)throw std::runtime_error("Duplicate career action");c.completion_actions.push_back(std::move(action));}
     }

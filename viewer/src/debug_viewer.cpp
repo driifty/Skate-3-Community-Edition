@@ -23,6 +23,7 @@
 #include <thread>
 #include <chrono>
 #include <cmath>
+#include <map>
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
@@ -82,6 +83,7 @@ Mat4 skater_view_projection(const Mat4& view_projection, const BodyTransform& bo
 struct DebugViewer::Impl {
     DebugViewerOptions options;
     std::shared_ptr<CollisionWorld> world;
+    std::map<std::string, std::uint32_t> dropper_material_bases; // object dropper palette: name -> material count before it
     std::vector<assets::SkateRail> map_rails;               // .skate rails (grind splines)
     std::vector<assets::SkateExtension> map_grind_extensions; // WMET source identities
     Bounds bounds;
@@ -130,9 +132,46 @@ struct DebugViewer::Impl {
     int screenshot_index = 0, resize_step = 0;
     std::optional<std::filesystem::path> pending_screenshot;
     std::function<void(const Capture&)> pending_capture; // request_capture (host portrait pass)
+    // World auto exposure (research/AUTO_EXPOSURE.md). Tuning RECOVERED from db.big rendering/auto_exposure (min 0.75, max 2.5,
+    // target luminance 0.25, damping 0.5); the metering is HOST: every 15th frame a readback of the internal image, each
+    // channel inverted through the map shader's tone_out, log-averaged, divided by the exposure it was drawn with.
+    struct AutoExposure {
+        bool enabled = false, metering = false;
+        float min = .75f, max = 2.5f, target = .25f, damping = .5f, goal = 0.f, last_scene = 0.f;
+        std::uint64_t next_sample = 0;
+    } auto_exposure;
+    static float tone_out_scalar(float xe) { // renderer/shaders/map.frag tone_out, one channel
+        const float t1 = std::clamp(1.f - xe, 0.f, 1.f);
+        const float tm = std::max(xe * .25f + .75f, 1.f) - t1 * t1;
+        return std::clamp(std::sqrt(std::max(tm * .5f, 0.f)) * 1.41f, 0.f, 1.f);
+    }
+    void meter_exposure(const Capture& c, float drawn_with) {
+        static const std::array<float, 256> inverse = [] { // display byte -> tone_out input (bisection; tone_out is monotonic)
+            std::array<float, 256> t{};
+            for (int b = 0; b < 256; ++b) {
+                float lo = 0.f, hi = 4.f; const float want = b / 255.f;
+                for (int k = 0; k < 40; ++k) { const float mid = .5f * (lo + hi); (tone_out_scalar(mid) < want ? lo : hi) = mid; }
+                t[static_cast<std::size_t>(b)] = .5f * (lo + hi);
+            }
+            return t;
+        }();
+        if (!c.width || !c.height || c.rgba.size() < std::size_t(c.width) * c.height * 4 || drawn_with <= 0.f) return;
+        double log_sum = 0.0; std::size_t n = 0;
+        for (std::uint32_t y = 4; y < c.height; y += 8) for (std::uint32_t x = 4; x < c.width; x += 8) {
+            const auto* px = c.rgba.data() + (std::size_t(y) * c.width + x) * 4;
+            const float lum = .2126f * inverse[px[0]] + .7152f * inverse[px[1]] + .0722f * inverse[px[2]];
+            log_sum += std::log(lum + 1e-3f); ++n;
+        }
+        if (!n) return;
+        const float scene = static_cast<float>(std::exp(log_sum / static_cast<double>(n))) / drawn_with;
+        auto_exposure.last_scene = scene;
+        auto_exposure.goal = std::clamp(auto_exposure.target / std::max(scene, 1e-4f), auto_exposure.min, auto_exposure.max);
+    }
     std::string status, snapshot_error;
     std::vector<UiVertex> ui_vertices;
     std::vector<UiBatch> ui_batches;
+    std::vector<RibbonVertex> ribbon_vertices;
+    std::vector<RibbonBatch> ribbon_batches;
     render::ScreenBlur screen_blur;
     std::optional<TransformSnapshot> snapshot;
     std::unordered_map<std::uint32_t, BodyShape> shapes;
@@ -320,6 +359,10 @@ struct DebugViewer::Impl {
         DecodeOptions decode;
         decode.include_surfaceless_meshes = options.include_surfaceless;
         std::optional<assets::SkateMap> skate;
+        // ==== object dropper ==== retail objects' render meshes join the map only after the native world step: its frames sidecar
+        // is fingerprinted over the original vertices, and merging first made it fail (no native world shading or retail sky).
+        std::vector<std::function<void()>> deferred_object_renders;
+        std::vector<Triangle> load_dynamic_triangles; // retail objects' collision: applied as dynamic triangles (survives the cached world)
         CollisionAsset asset;
         if (options.placeholder_world) {
             asset.name = "loading";
@@ -367,6 +410,63 @@ struct DebugViewer::Impl {
                 if (std::string_view(e.tag.data(), 4) == "WMET") map_grind_extensions.push_back(e);
             for (std::size_t n = 0; n < options.map_objects.size(); ++n) { // HOST skate.Park objects: drawn with the map, solid in its collision, grindable
                 const auto& object = options.map_objects[n];
+                if (object.retail) { // ==== object dropper ==== retail parkassets.big object (research/OBJECT_DROPPER.md)
+                    try {
+                        std::array<float, 3> position = object.position;
+                        float yaw = object.yaw;
+                        if (object.spawn_relative) { // HOST placement: offset in the spawn frame, then dropped onto the collision below
+                            const auto anchor = object.anchor ? *object.anchor : skate->spawn;
+                            const float ay = object.anchor_yaw, c = std::cos(ay), s = std::sin(ay);
+                            position = {anchor[0] + c * object.position[0] + s * object.position[2], anchor[1] + object.position[1],
+                                        anchor[2] - s * object.position[0] + c * object.position[2]};
+                            yaw += ay;
+                            { // HOST: centre the object's render footprint (XZ AABB) on the drop point; retail pivots are unrecovered
+                                const auto& lo = object.retail->bounds_min; const auto& hi = object.retail->bounds_max;
+                                const float cx = .5f * (lo[0] + hi[0]), cz = .5f * (lo[2] + hi[2]), yc = std::cos(yaw), ys = std::sin(yaw);
+                                position[0] -= yc * cx + ys * cz; position[2] -= -ys * cx + yc * cz;
+                            }
+                            // Downward ray (Moller-Trumbore) from 3 m above against every triangle: the highest surface below.
+                            const Vec3 o{position[0], position[1] + 3.f, position[2]};
+                            float best = 8.f; bool hit = false;
+                            for (const auto& t : asset.triangles) {
+                                const auto& a = t.points[0]; const auto& b = t.points[1]; const auto& q = t.points[2];
+                                const float e1x = b.x - a.x, e1y = b.y - a.y, e1z = b.z - a.z, e2x = q.x - a.x, e2y = q.y - a.y, e2z = q.z - a.z;
+                                const float px = -e2z, pz = e2x; // d = (0,-1,0): p = d x e2 = (-e2z, 0, e2x)
+                                const float det = e1x * px + e1z * pz;
+                                if (std::fabs(det) < 1e-9f) continue;
+                                const float inv = 1.f / det, tx = o.x - a.x, ty = o.y - a.y, tz = o.z - a.z;
+                                const float u = (tx * px + tz * pz) * inv; if (u < 0.f || u > 1.f) continue;
+                                const float qx = ty * e1z - tz * e1y, qy = tz * e1x - tx * e1z, qz = tx * e1y - ty * e1x;
+                                const float v = (-qy) * inv; if (v < 0.f || u + v > 1.f) continue;
+                                const float d = (e2x * qx + e2y * qy + e2z * qz) * inv;
+                                if (d > 0.f && d < best) { best = d; hit = true; }
+                            }
+                            if (hit) position[1] = o.y - best;
+                            std::cout << "DROPPER ground " << (hit ? "hit" : "miss (kept spawn height)") << " y=" << position[1] << '\n';
+                        } else { // absolute (LB + B menu layout): the stored point is the footprint centre, as the cursor showed it
+                            const auto& lo = object.retail->bounds_min; const auto& hi = object.retail->bounds_max;
+                            const float cx = .5f * (lo[0] + hi[0]), cz = .5f * (lo[2] + hi[2]), yc = std::cos(yaw), ys = std::sin(yaw);
+                            position[0] -= yc * cx + ys * cz; position[2] -= -ys * cx + yc * cz;
+                        }
+                        const auto instance = std::to_string(n) + ":" + object.retail->name;
+                        deferred_object_renders.push_back([&skate, retail = object.retail, position, yaw, instance] {
+                            assets::merge_skate_object(*skate, retail->render, position, yaw, instance); }); // render only (no collision)
+                        std::size_t added = 0;
+                        if (!object.retail->clustered_mesh.empty()) {
+                            DecodeOptions keep; keep.include_surfaceless_meshes = true;
+                            const auto local = decode_rwcmset(assets::wrap_clustered_mesh_as_rwcmset(object.retail->clustered_mesh, object.retail->name), keep);
+                            const float c = std::cos(yaw), s = std::sin(yaw); // merge_skate_object's rotation about +Y
+                            for (auto t : local.triangles) {
+                                for (auto& p : t.points) p = Vec3{c * p.x + s * p.z + position[0], p.y + position[1], -s * p.x + c * p.z + position[2]};
+                                load_dynamic_triangles.push_back(t); ++added;
+                            }
+                        }
+                        std::cout << "DROPPER placed " << object.retail->name << " at " << position[0] << ',' << position[1] << ',' << position[2]
+                                  << " yaw " << yaw << ": render tris " << object.retail->render.geometry.indices.size() / 3
+                                  << ", retail collision tris " << added << '\n';
+                    } catch (const std::exception& e) { std::cout << "DROPPER skipped " << object.retail->name << ": " << e.what() << '\n'; }
+                    continue;
+                }
                 try {
                     assets::SkateLoadOptions load; load.render_only_collision = true;
                     const auto part = offload([&] { return assets::load_skate_map(object.path, load); });
@@ -518,6 +618,7 @@ struct DebugViewer::Impl {
             world=offload([&]{return std::make_shared<CollisionWorld>(std::move(asset));});
             if(district){retained_district_collision=world;retained_collision_path=collision_path;retained_collision_stamp=stamp;retained_collision_size=size;retained_collision_surfaceless=options.include_surfaceless;}
         }
+        world->set_dynamic(std::move(load_dynamic_triangles)); // ==== object dropper ==== also clears a cached world's previous props
         const CollisionAsset& a = world->asset();
         CollisionMeshData mesh = offload([&] { return build_collision_mesh(a.triangles); });
         if(!options.placeholder_world && !options.game_big_dir && std::filesystem::is_regular_file("private/game-data/big/db.big"))options.game_big_dir="private/game-data/big";
@@ -528,6 +629,15 @@ struct DebugViewer::Impl {
             catch(const std::exception& e){std::cout<<"NATIVE_WORLD unavailable: "<<e.what()<<'\n';}
         }
         #endif
+        for (auto& merge : deferred_object_renders) merge(); // ==== object dropper ==== after the native world frames (see above)
+        deferred_object_renders.clear();
+        if (skate) for (const auto& object : options.dropper_palette) { // the live dropper's materials / textures (no geometry)
+            if (!object || dropper_material_bases.count(object->name)) continue;
+            assets::SkateMap shell; shell.textures = object->render.textures; shell.materials = object->render.materials;
+            dropper_material_bases[object->name] = static_cast<std::uint32_t>(skate->materials.size());
+            assets::merge_skate_object(*skate, shell, {0.f, 0.f, 0.f}, 0.f, object->name);
+        }
+        if (!options.dropper_palette.empty()) std::cout << "DROPPER palette " << dropper_material_bases.size() << " objects registered with the visual map\n";
         // Visual map data is pure CPU too; build it before the renderer exists so the loading screen keeps animating through it.
         std::optional<VisualMapData> prepared_visual;
         assets::SkateMap empty_visual_map;
@@ -667,6 +777,15 @@ struct DebugViewer::Impl {
             };
             const auto* c=selected("rendering",0xC345507C4B9B6F62ull,"auto_exposure");
             if(c){const auto f=db.resolve_field(*c,0xA3BC00DBC916B065ull);if(f&&f->value)if(options.reference_world_exposure)params.world_exposure=f->value->as_float();}
+            if(c&&options.reference_world_exposure&&options.auto_world_exposure){ // ==== auto exposure ==== the retail tuning drives the world exposure
+                const auto read=[&](std::string_view n,float& out){if(const auto f=db.resolve_field(*c,n);f&&f->value&&f->value->raw.size()==4)out=f->value->as_float();};
+                read("auto_exposure_min",auto_exposure.min);read("auto_exposure_max",auto_exposure.max);
+                read("auto_exposure_target_luminance",auto_exposure.target);read("auto_exposure_damping",auto_exposure.damping);
+                auto_exposure.enabled=auto_exposure.min>0.f&&auto_exposure.max>=auto_exposure.min&&auto_exposure.target>0.f;
+                if(auto_exposure.enabled){params.world_exposure=std::clamp(1.f,auto_exposure.min,auto_exposure.max);auto_exposure.goal=params.world_exposure;}
+                std::cout<<"AUTO_EXPOSURE "<<(auto_exposure.enabled?"on":"off")<<": min "<<auto_exposure.min<<" max "<<auto_exposure.max<<" target "<<auto_exposure.target
+                         <<" damping "<<auto_exposure.damping<<" [retail tuning; HOST metering]\n";
+            }
             const auto* bloom=selected("post_fx",0xFCA631C5B7DE4BE2ull,"bloom");
             if(bloom){const auto value=[&](std::uint64_t key){const auto f=db.resolve_field(*bloom,key);if(!f||!f->value)throw std::runtime_error("missing bloom field");return f->value->as_float();};
                 params.bloom={options.bloom,true,false,value(0x1C226B5FDD1A430Dull),value(0x9EF7C9EADE67E97Cull),value(0xF3DCD6B381BCE484ull),value(0x88EBAC70289B826Dull)};
@@ -903,6 +1022,8 @@ struct DebugViewer::Impl {
         on_top.insert(on_top.end(), bodies_draw.on_top().begin(), bodies_draw.on_top().end());
         params.debug_tested = tested;
         params.ui = {ui_vertices, ui_batches};
+        params.ribbons = ribbon_vertices;
+        params.ribbon_batches = ribbon_batches;
         params.screen_blur = screen_blur;
         params.debug_on_top = on_top;
         params.view_projection = camera.view_projection(static_cast<float>(internal.width) / static_cast<float>(internal.height));
@@ -1025,6 +1146,17 @@ struct DebugViewer::Impl {
             }
         }
 
+        if (auto_exposure.enabled) { // ==== auto exposure ==== ease toward the metered goal (damping as a time constant, INFERRED)
+            params.world_exposure += (auto_exposure.goal - params.world_exposure) * (1.f - std::exp(-dt / std::max(auto_exposure.damping, .01f)));
+            if (!pending_capture && presented >= auto_exposure.next_sample) {
+                auto_exposure.next_sample = presented + 15;
+                const float drawn = params.world_exposure;
+                pending_capture = [this, drawn](const Capture& c) { meter_exposure(c, drawn); };
+                auto_exposure.metering = true;
+            }
+            static const bool trace = [] { char* v = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&v, &n, "SKATE3_EXPOSURE_TRACE") == 0 && v; std::free(v); return on; }();
+            if (trace && presented % 30 == 0) std::cout << "AUTO_EXPOSURE frame " << presented << " exposure " << params.world_exposure << " goal " << auto_exposure.goal << " scene " << auto_exposure.last_scene << "\n";
+        }
         const bool last_frame = options.frames && presented + 1 >= *options.frames;
         if (last_frame && options.screenshot) pending_screenshot = options.screenshot;
         Capture capture;
@@ -1224,6 +1356,12 @@ std::optional<std::uint32_t> DebugViewer::followed() const { return impl_->follo
 const FreeFlyCamera& DebugViewer::camera() const { return impl_->camera; }
 void DebugViewer::set_camera(const FreeFlyCamera& c) { impl_->camera = c; }
 const CollisionWorld& DebugViewer::collision() const { return *impl_->world; }
+void DebugViewer::set_dynamic_props(std::span<const assets::SkateVertex> v, std::span<const std::uint32_t> i) { impl_->renderer->upload_dynamic_props(v, i); }
+void DebugViewer::set_dynamic_collision(std::vector<Triangle> t) { impl_->world->set_dynamic(std::move(t)); }
+std::optional<std::uint32_t> DebugViewer::dropper_material_base(const std::string& name) const {
+    const auto it = impl_->dropper_material_bases.find(name);
+    return it == impl_->dropper_material_bases.end() ? std::nullopt : std::optional<std::uint32_t>(it->second);
+}
 const std::vector<assets::SkateRail>& DebugViewer::map_rails() const { return impl_->map_rails; }
 const std::vector<assets::SkateExtension>& DebugViewer::map_grind_extensions() const { return impl_->map_grind_extensions; }
 bool DebugViewer::key_pressed(int vk) const { return impl_->window->key_pressed(vk); }
@@ -1231,6 +1369,7 @@ bool DebugViewer::key_down(int vk) const { return impl_->window->key_down(vk); }
 void DebugViewer::set_status(std::string s) { impl_->status = std::move(s); }
 void DebugViewer::upload_ui_textures(std::span<const assets::SkateTexture> textures) { impl_->renderer->upload_ui_textures(textures); }
 void DebugViewer::set_screen_blur(const render::ScreenBlur& blur) { impl_->screen_blur = blur; }
+void DebugViewer::set_world_ribbons(std::vector<RibbonVertex> vertices, std::vector<RibbonBatch> batches) { impl_->ribbon_vertices = std::move(vertices); impl_->ribbon_batches = std::move(batches); }
 void DebugViewer::set_ui_frame(std::vector<UiVertex> vertices, std::vector<UiBatch> batches) { impl_->ui_vertices = std::move(vertices); impl_->ui_batches = std::move(batches); }
 void DebugViewer::set_preview_visible(bool value){impl_->preview_visible=value;}
 bool DebugViewer::character_pose_ready() const {return !impl_->character || impl_->character_poses.size()==impl_->character->skin->joint_names.size();}

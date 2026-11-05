@@ -70,6 +70,7 @@ struct SkateMaterial {
     // HOST (skate.Park piece instance, merge_skate_object): the piece's stored paint tint (park block A r, g, b), TU3's
     // i_tint_colour of the environmentpark programs. Not a wire field; nullopt for everything else.
     std::optional<std::array<float, 3>> park_tint;
+    bool host_dynamic_lit = false;       // HOST, not a wire field: draw with the sun + ambient path (object dropper props have no lightmap)
 };
 
 struct SkateTexture {

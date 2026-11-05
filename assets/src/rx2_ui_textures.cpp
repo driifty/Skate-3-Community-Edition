@@ -94,4 +94,35 @@ std::optional<SkateTexture> decode_rx2_rgb565_texture(std::span<const std::uint8
     }
     return std::nullopt;
 }
+std::optional<SkateTexture> decode_rx2_texture(std::span<const std::uint8_t> bytes,std::string_view name) {
+    const auto arena=parse_rx2(bytes,std::string(name));
+    for(const auto& src:arena.textures) {
+        if(src.name!=name) continue;
+        if(src.format==4) return decode_rx2_rgb565_texture(bytes,name);
+        if(src.format==20) {
+            for(auto& t:decode_rx2_ui_textures(bytes,std::string(name))) if(t.name==name) return std::move(t);
+            return std::nullopt;
+        }
+        if(src.format!=6) throw std::runtime_error("RX2: unsupported texture format "+std::to_string(src.format)+": "+src.name);
+        if(!src.width||!src.height||src.width>8192||src.height>8192) throw std::runtime_error("RX2: invalid dimensions: "+src.name);
+        const std::uint32_t pitch=std::max(src.width,((src.fetch[0]>>22)&0x1ffu)*32u);
+        if(src.data_offset>bytes.size() || src.data_size>bytes.size()-static_cast<std::size_t>(src.data_offset)) throw std::runtime_error("RX2: texture payload outside RX2: "+src.name);
+        const auto payload=bytes.subspan(static_cast<std::size_t>(src.data_offset),src.data_size);
+        SkateTexture t; t.name=src.name; t.width=src.width; t.height=src.height;
+        t.rgba.resize(std::size_t(t.width)*t.height*4);
+        for(std::uint32_t y=0;y<t.height;y++) for(std::uint32_t x=0;x<t.width;x++) {
+            const auto off=src.tiled?tiled_offset(x,y,src.width,4):(std::size_t(y)*pitch+x)*4;
+            if(off+4>payload.size()) throw std::runtime_error("RX2: top mip truncated: "+src.name);
+            std::uint8_t b[4]{payload[off],payload[off+1],payload[off+2],payload[off+3]};
+            if(src.endian==1){std::swap(b[0],b[1]);std::swap(b[2],b[3]);}
+            else if(src.endian==3){std::swap(b[0],b[2]);std::swap(b[1],b[3]);}
+            else if(src.endian==0) std::reverse(b,b+4); // the word is little-endian after no swap: make it big-endian ARGB
+            // b now holds the 32-bit word big-endian: A R G B
+            auto* d=t.rgba.data()+(std::size_t(y)*t.width+x)*4;
+            d[0]=b[1]; d[1]=b[2]; d[2]=b[3]; d[3]=b[0];
+        }
+        return t;
+    }
+    return std::nullopt;
+}
 } // namespace skate3::assets

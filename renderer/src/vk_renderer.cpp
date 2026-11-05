@@ -52,6 +52,12 @@ const std::uint32_t bloom_frag_spv[] =
 const std::uint32_t blur_frag_spv[] =
 #include "blur.frag.spv.inc"
     ;
+const std::uint32_t ribbon_vert_spv[] =
+#include "ribbon.vert.spv.inc"
+    ;
+const std::uint32_t ribbon_frag_spv[] =
+#include "ribbon.frag.spv.inc"
+    ;
 const std::uint32_t present_frag_spv[] =
 #include "present.frag.spv.inc"
     ;
@@ -268,6 +274,7 @@ struct VulkanRenderer::Impl {
     std::vector<BlendTriangle> blend_triangles;           // map blend triangles, sorted per frame
     std::array<Buffer, frames_in_flight> sorted_blend{};  // host-coherent, rewritten after its fence
     Buffer map_vertices, map_indices, map_materials;
+    Buffer prop_vertices, prop_indices; // object dropper props (upload_dynamic_props)
     std::uint32_t map_opaque_indices = 0, map_blend_indices = 0;
     std::uint32_t map_total_opaque_indices = 0;
     std::uint32_t actor_opaque_first = 0, actor_opaque_indices = 0;
@@ -304,6 +311,9 @@ struct VulkanRenderer::Impl {
     VkPipelineLayout ui_layout = VK_NULL_HANDLE;
     VkPipeline ui_pipeline = VK_NULL_HANDLE;
     std::array<Buffer, frames_in_flight> ui_vertices{};
+    VkPipelineLayout ribbon_layout = VK_NULL_HANDLE; // visual-indicator ribbons (set 0 = the APT texture table)
+    VkPipeline ribbon_blend = VK_NULL_HANDLE, ribbon_add = VK_NULL_HANDLE;
+    std::array<Buffer, frames_in_flight> ribbon_vertices{};
 
     Impl(NativeWindow w, std::uint32_t width, std::uint32_t height, Options o)
         : options(o), window(w), requested_width(width), requested_height(height) {}
@@ -746,7 +756,8 @@ struct VulkanRenderer::Impl {
                              VkPrimitiveTopology topology, bool depth_write, bool dynamic_depth_test,
                              VkPipelineLayout pipeline_layout = VK_NULL_HANDLE, bool alpha_blend = false,
                              bool scene = true, VkCullModeFlags cull = VK_CULL_MODE_NONE,
-                             bool hair_blend = false, VkPipelineCache cache=VK_NULL_HANDLE, bool dynamic_cull = false) {
+                             bool hair_blend = false, VkPipelineCache cache=VK_NULL_HANDLE, bool dynamic_cull = false,
+                             bool additive = false) {
         VkShaderModule v = module(vs), f = module(fs);
         VkPipelineShaderStageCreateInfo stages[2]{};
         stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, v, "main", nullptr};
@@ -787,6 +798,13 @@ struct VulkanRenderer::Impl {
             blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
             blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
             blend.alphaBlendOp = VK_BLEND_OP_ADD;
+        }
+        if (additive) {
+            blend.blendEnable = VK_TRUE;
+            blend.srcColorBlendFactor = blend.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+            blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+            blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+            blend.colorBlendOp = blend.alphaBlendOp = VK_BLEND_OP_ADD;
         }
         if(hair_blend) {
             blend.srcAlphaBlendFactor=VK_BLEND_FACTOR_SRC_ALPHA;
@@ -1485,6 +1503,9 @@ struct VulkanRenderer::Impl {
 
 
     void destroy_ui() {
+        for (VkPipeline* p : {&ribbon_blend, &ribbon_add}) { if (*p) vkDestroyPipeline(device, *p, nullptr); *p = VK_NULL_HANDLE; }
+        if (ribbon_layout) vkDestroyPipelineLayout(device, ribbon_layout, nullptr);
+        ribbon_layout = VK_NULL_HANDLE;
         if (ui_pipeline) vkDestroyPipeline(device, ui_pipeline, nullptr);
         if (ui_layout) vkDestroyPipelineLayout(device, ui_layout, nullptr);
         if (ui_pool) vkDestroyDescriptorPool(device, ui_pool, nullptr);
@@ -1606,6 +1627,7 @@ struct VulkanRenderer::Impl {
         blend_triangles.clear();
         for (Buffer& b : sorted_blend) destroy(b);
         destroy(map_vertices);
+        destroy(prop_vertices); destroy(prop_indices);
         for (auto& b : board_vertices) destroy(b);
         model_vertex_first = model_vertex_count = 0;
         destroy(map_indices);
@@ -2102,6 +2124,20 @@ struct VulkanRenderer::Impl {
             {3, 0, VK_FORMAT_R32_UINT, offsetof(UiVertex, texture)}};
         ui_pipeline = make_pipeline(ui_vert_spv, ui_frag_spv, binding, attributes, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
                                     false, true, ui_layout, true, false);
+        // Ribbons: scene pass (multisampled, depth attachment), depth test without depth write, both sides.
+        VkPushConstantRange ribbon_range{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 80};
+        layout_info.pPushConstantRanges = &ribbon_range;
+        check(vkCreatePipelineLayout(device, &layout_info, nullptr, &ribbon_layout), "vkCreatePipelineLayout(ribbons)");
+        const VkVertexInputBindingDescription ribbon_binding{0, sizeof(RibbonVertex), VK_VERTEX_INPUT_RATE_VERTEX};
+        const VkVertexInputAttributeDescription ribbon_attributes[] = {
+            {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(RibbonVertex, position)},
+            {1, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(RibbonVertex, uv)},
+            {2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(RibbonVertex, colour)},
+            {3, 0, VK_FORMAT_R32_UINT, offsetof(RibbonVertex, texture)}};
+        ribbon_blend = make_pipeline(ribbon_vert_spv, ribbon_frag_spv, ribbon_binding, ribbon_attributes, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+                                     false, false, ribbon_layout, true, true);
+        ribbon_add = make_pipeline(ribbon_vert_spv, ribbon_frag_spv, ribbon_binding, ribbon_attributes, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+                                   false, false, ribbon_layout, false, true, VK_CULL_MODE_NONE, false, VK_NULL_HANDLE, false, true);
     }
     static void image_barrier(VkCommandBuffer cb, VkImage image, VkImageAspectFlags aspect,
                               VkPipelineStageFlags2 src_stage, VkAccessFlags2 src_access, VkImageLayout old_layout,
@@ -2246,6 +2282,11 @@ struct VulkanRenderer::Impl {
                 if (actor_blend_casters) vkCmdDrawIndexed(c, actor_blend_casters, 1, actor_blend_first, board_base, 0);
                 if (actor_hair_indices) vkCmdDrawIndexed(c, actor_hair_indices, 1, actor_hair_first, board_base, 0);
             }
+            if (prop_indices.count && prop_vertices.count) { // object dropper props cast too (they are dynamic world geometry)
+                vkCmdBindVertexBuffers(c, 0, 1, &prop_vertices.buffer, &origin);
+                vkCmdBindIndexBuffer(c, prop_indices.buffer, 0, VK_INDEX_TYPE_UINT32);
+                vkCmdDrawIndexed(c, prop_indices.count, 1, 0, 0, 0);
+            }
         });
 
         // ---- Scene: every pass renders at the internal resolution ----
@@ -2334,6 +2375,13 @@ struct VulkanRenderer::Impl {
                 vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, map_opaque_pipeline);
                 vkCmdPushConstants(cb, map_layout, stages, 0, sizeof map_push, &map_push);
                 if (map_opaque_indices) draw_opaque(map_opaque_runs, 0);
+                if (prop_indices.count && prop_vertices.count) { // object dropper props, then the map buffers again
+                    vkCmdBindVertexBuffers(cb, 0, 1, &prop_vertices.buffer, &zero);
+                    vkCmdBindIndexBuffer(cb, prop_indices.buffer, 0, VK_INDEX_TYPE_UINT32);
+                    vkCmdDrawIndexed(cb, prop_indices.count, 1, 0, 0, 0);
+                    vkCmdBindVertexBuffers(cb, 0, 1, &map_vertices.buffer, &zero);
+                    vkCmdBindIndexBuffer(cb, map_indices.buffer, 0, VK_INDEX_TYPE_UINT32);
+                }
                 // Camera-dependent stable far-to-near blended triangles (presentation approximation).
                 if (map_blend_indices) {
                     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, map_blend_pipeline);
@@ -2429,6 +2477,32 @@ struct VulkanRenderer::Impl {
             vkCmdBindVertexBuffers(cb, 0, 1, &debug_lines[frame].buffer, &zero);
             vkCmdDraw(cb, static_cast<std::uint32_t>(p.debug_on_top.size()), 1,
                       static_cast<std::uint32_t>(p.debug_tested.size()), 0);
+        }
+        if (!p.ribbons.empty() && ribbon_blend && ribbon_add && ui_set) { // visual-indicator ribbons after the world
+            Buffer& rb = ribbon_vertices[frame];
+            const VkDeviceSize need = p.ribbons.size_bytes();
+            if (rb.size < need) {
+                destroy(rb);
+                rb = make_buffer(std::max<VkDeviceSize>(need * 2, 64 * 1024), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+            }
+            void* mapped = nullptr;
+            check(vkMapMemory(device, rb.memory, 0, need, 0, &mapped), "vkMapMemory(ribbons)");
+            std::memcpy(mapped, p.ribbons.data(), static_cast<std::size_t>(need));
+            vkUnmapMemory(device, rb.memory);
+            const std::size_t texture_count = ui_textures.size() - 1;
+            vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, ribbon_layout, 0, 1, &ui_set, 0, nullptr);
+            vkCmdBindVertexBuffers(cb, 0, 1, &rb.buffer, &zero);
+            for (const RibbonBatch& batch : p.ribbon_batches) {
+                if (batch.first_vertex + batch.vertex_count > p.ribbons.size()) continue;
+                if (batch.vertex_count && p.ribbons[batch.first_vertex].texture >= texture_count) continue;
+                vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, batch.additive ? ribbon_add : ribbon_blend);
+                struct { float view_projection[16]; std::uint32_t sampler_id, pad[3]; } rp{};
+                std::memcpy(rp.view_projection, push.view_projection, sizeof rp.view_projection);
+                rp.sampler_id = batch.wrapped ? 1u : 0u;
+                vkCmdPushConstants(cb, ribbon_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof rp, &rp);
+                vkCmdDraw(cb, batch.vertex_count, 1, batch.first_vertex, 0);
+            }
         }
         vkCmdEndRendering(cb); // scene (resolved into colour_image when multisampled)
         if((p.bloom.enabled||p.bloom.native_output)&&p.map_view==MapView::lit)record_bloom(cb,p);
@@ -2674,11 +2748,13 @@ struct VulkanRenderer::Impl {
             for (std::uint32_t i = 0; i < frames_in_flight; ++i) {
                 if (debug_mapped[i]) vkUnmapMemory(device, debug_lines[i].memory);
                 destroy(ui_vertices[i]);
+                destroy(ribbon_vertices[i]);
                 destroy(debug_lines[i]);
                 destroy(board_vertices[i]);
             }
             destroy(collision);
             destroy(lines);
+            destroy(prop_vertices); destroy(prop_indices);
             destroy(readback);
             if (collision_pipeline) vkDestroyPipeline(device, collision_pipeline, nullptr);
             if(bloom_pipeline)vkDestroyPipeline(device,bloom_pipeline,nullptr);
@@ -2729,6 +2805,10 @@ VulkanRenderer::~VulkanRenderer() = default;
 
 void VulkanRenderer::upload_collision(std::span<const CollisionVertex> v, const std::function<void()>& progress) {
     impl_->upload(impl_->collision, v.data(), v.size_bytes(), static_cast<std::uint32_t>(v.size()),VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,progress);
+}
+void VulkanRenderer::upload_dynamic_props(std::span<const assets::SkateVertex> v, std::span<const std::uint32_t> i) {
+    impl_->upload(impl_->prop_vertices, v.data(), v.size_bytes(), static_cast<std::uint32_t>(v.size()));
+    impl_->upload(impl_->prop_indices, i.data(), i.size_bytes(), static_cast<std::uint32_t>(i.size()), VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
 }
 void VulkanRenderer::upload_lines(std::span<const LineVertex> v) {
     impl_->upload(impl_->lines, v.data(), v.size_bytes(), static_cast<std::uint32_t>(v.size()));

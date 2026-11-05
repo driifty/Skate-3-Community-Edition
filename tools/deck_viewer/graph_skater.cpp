@@ -261,6 +261,8 @@ struct GraphSkater::Impl {
     ref::DynamicNormalSettings dynamic_normal_settings;
     ref::BoardDynamicNormal dynamic_normal;
     std::array<V4, 7> previous_velocities{}; // CollisionInfo 82C082B8 history
+    std::array<float, 4> deck_impact_ring{};
+    std::size_t deck_impact_at{};
     float previous_ground_speed{};            // Processed2656
     ref::BumpSettings bump_settings;
     input::turn_conditioner::Settings turn_settings;
@@ -443,8 +445,8 @@ void GraphSkater::set_customisation(bool regular, int style) {
 }
 void GraphSkater::set_truck_tightness(float tightness) { impl_->truck_tightness_2760 = tightness; }
 void GraphSkater::set_gesture_selections(const std::array<std::uint32_t, 4>& up_down_left_right) { impl_->gesture_selections = up_down_left_right; }
-std::uint32_t GraphSkater::checkpoint_stance() const { return impl_->skater->checkpoint_stance(); }
-void GraphSkater::request_checkpoint_stance(std::uint32_t foot) { impl_->skater->request_checkpoint_stance(foot); }
+std::uint32_t GraphSkater::checkpoint_stance() const { return impl_->skater ? impl_->skater->checkpoint_stance() : 0u; } // a stopped graph has no skater
+void GraphSkater::request_checkpoint_stance(std::uint32_t foot) { if (impl_->skater) impl_->skater->request_checkpoint_stance(foot); }
 // ==== end respawn ====
 
 const StockCollections& GraphSkater::collections() const { return *impl_->collections; }
@@ -575,6 +577,19 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
             I.previous_velocities[i] = v;
         }
     }
+    // Contacts +668 is the clamped deck acceleration projected onto its
+    // contact normal, with a four-frame max. Keep the source ring semantics.
+    const bool deck_contact = lab.full_board() && I.board_ground && !I.board_ground->unridden && I.board_ground->part_contact
+        && (*I.board_ground->part_contact)[6];
+    float deck_impact_sample = 0.f;
+    if (deck_contact) {
+        const auto& normal = I.board_ground->deck_contact_normal;
+        const float projected = std::abs(accelerations[6][0] * normal[0] +
+                                         accelerations[6][1] * normal[1] +
+                                         accelerations[6][2] * normal[2]);
+        deck_impact_sample = std::clamp(projected * std::bit_cast<float>(0x3AA3D70Au), 0.f, 1.f);
+    }
+    I.deck_impact_ring[I.deck_impact_at++ % I.deck_impact_ring.size()] = deck_impact_sample;
     const V4 deck_acceleration = accelerations[lab.full_board() ? 6 : 0];
     // Processed2468 bit20 is the previous tick's AnimOut stance byte (board flipped).
     const bool flipped = skater.packet.board_flipped;
@@ -1302,13 +1317,18 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
                                kGrindNudge = named("PhysGrindStabilityNudge"), kGrindUpDown = named("PhysGrindUpDown"),
                                kGrindGrabMin = named("PhysGrindGrabMinHeight");
     out.score_trick = m.score_packet.trick_names.first;
+    if (out.score_trick) out.score_trick_name = attribute_text(*out.score_trick);
     if (m.score_packet.grab) out.score_grab = m.score_packet.grab->first;
     if (m.score_packet.handplant) out.score_handplant = m.score_packet.handplant->first;
     out.score_flags = m.score_packet.flags;
+    out.deck_impact = *std::max_element(I.deck_impact_ring.begin(), I.deck_impact_ring.end());
+    out.deck_audio_surface = I.board_ground && !I.board_ground->unridden ? I.board_ground->deck_audio_surface : 0u;
     for (const auto& a : skater.attributes.entries()) {
         // ==== plants: process_attributes.rs sends every non-contact attribute (kind != 3) to the
         // extended_attributes.rs dispatch; the stock plant flags are not all kind 0 ====
         if (a.kind != 3) {
+            if(a.name==named("AudibleFootStepStrength")&&a.payload[0])
+                out.audible_footstep_strength=std::bit_cast<float>(*a.payload[0]);
             if (a.name == kAnimSkateboard) out.plant_flags_2480 |= 0x4000u;
             else if (a.name == kOneFootAir) out.plant_flags_2480 |= 0x0400'0000u;
             else if (a.name == kFootPlanting) out.plant_flags_2480 |= 0x0080'0000u;
@@ -1516,6 +1536,7 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     out.steering_balance = I.processed.balance;
     out.balance_2720 = I.processed.balance; // Processed2720 (grind manager)
     out.riding_fakie = skater.packet.riding_fakie;
+    out.riding_switch = skater.packet.riding_switch; // ==== scoring ==== stance for the Score2 takeoff/landing scales and the HUD
     out.push_contact = I.processed.push_contact;
     // REF truck steering for this tick's physics (steering.hpp). PhysicsGround runs
     // SteeringTilt 82D92440 on the animation's Turn / HardTurn / Balance with the
@@ -1576,6 +1597,7 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
             I.truck_steering.update(0.f, I.steering_settings.tilt_blending, truck_flags_2468, truck_flags_2472);
         }
         out.truck_targets = I.truck_steering.targets;
+        out.truck_tilt = I.truck_steering.deck_tilt;
     }
     std::vector<research::AnimationAttribute> attributes;
     for (const auto& a : skater.attributes.entries()) {

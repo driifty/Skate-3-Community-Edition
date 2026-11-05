@@ -29,7 +29,7 @@ std::string sound_hash(std::uint32_t hash) {
 
 // Native FE sound cues (sub_825C7300(hash)) the states play; names are not recovered.
 constexpr std::uint32_t sound_back = 1288222744u, sound_legend = 2098979331u, sound_tab = 952178913u;
-constexpr std::uint32_t sound_crossbar_select = 0xEA160671u /* -367625615 */, sound_crossbar_leave = 0x83ADA44Bu /* -2085775541 */;
+constexpr std::uint32_t sound_crossbar_leave = 0x83ADA44Bu /* -2085775541 */;
 constexpr std::uint32_t sound_crossbar_back = 0x4CC8B818u; // StartHub level 2 B (0x8261B560)
 
 // challengemap.apt SetState codes; names from the kChallengeMap_* table (disc 0x82FCA1C0).
@@ -500,7 +500,10 @@ void PauseFrontEnd::input(FeInput input) {
         case FeInput::select: {
             const auto* item = crossbar_.selected_item();
             if (!item || !crossbar_.ready() || !crossbar_.selected_item_enabled()) return;
-            crossbar_.play_native_sound(sound_hash(sound_crossbar_select));
+            // core_menu's menu_picker.OnMenuSelect plays this exact FE record
+            // when mEnableSelectSound is set (true by default). Route through
+            // the named cue path so the pause-menu audio host can resolve it.
+            crossbar_.play_native_sound("FE_SOUND_CORE_A_BUTTON");
             if (item->name == "ChallengeMap" && map_) { // Host route: original ChallengeMap screen; native dispatch address unresolved.
                 crossbar_.leave(sound_hash(sound_crossbar_leave)); // OnLeave sub_825FF880
                 map_->open();                                     // OnEnter sub_82628B28

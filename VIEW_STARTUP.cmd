@@ -14,7 +14,7 @@ if not exist "%STARTUP_EXE%" (
   popd
   exit /b 1
 )
-"%STARTUP_EXE%" --volume 0.02 --fe-audio "%STARTUP_AUDIO%" --profile-save "%STARTUP_PRIVATE%\startup-profile-data.chunk" --settings-save "%STARTUP_PRIVATE%\startup-profile-settings.chunk" --team-save "%STARTUP_PRIVATE%\startup-team-identity.chunk" --career-progress-save "%STARTUP_CAREER%" %*
+"%STARTUP_EXE%" --volume 1.0 --fe-audio "%STARTUP_AUDIO%" --profile-save "%STARTUP_PRIVATE%\startup-profile-data.chunk" --settings-save "%STARTUP_PRIVATE%\startup-profile-settings.chunk" --team-save "%STARTUP_PRIVATE%\startup-team-identity.chunk" --career-progress-save "%STARTUP_CAREER%" %*
 set "STARTUP_EXIT=%ERRORLEVEL%"
 if not "%STARTUP_EXIT%"=="0" pause
 popd
