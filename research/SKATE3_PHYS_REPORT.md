@@ -41,7 +41,7 @@ the status column below is current): `research/skate3_phys/A_onboard.md` (on-boa
 | P2 | input (pad) | the whole pad line goes through PlayerInputData Pack/Unpack: buttons 0/1, triggers trunc(x*255)/255, sticks trunc((pos-neg)*127)*(1/127); the gesture-only 1/127 workaround (HANDOFF 44 FIX 3, "code site not found") is replaced by it | Pack 828E1F98 / Unpack 828E2260 decompiled (127.0 / 255.0 multiplies, int truncation, Unpack 0.007874016 / 0.003921569); the earlier gesture_rx/ry measurements are this round trip | RECOVERED | `animation/input/src/controller.cpp` (`player_input_round_trip`), `listener.cpp` (`PadInput::tick`), `gesture.cpp` |
 | P3 | foot IK | support failure tests the most vertical toe contact normal Y > 0.7 (SkeletonCollision+1152, kept through 702), not the hips' world Y (a height in metres, so it was always "failed": TellAnimDontPushOrBrake / SkateboardDontPush whenever that branch ran) | 82BEFC80: `vspltw` lane 1 of `mDataIn.mMostVerticalToeContactNormal`, `vcmpgtfp` vs 0.7 | RECOVERED | `tools/deck_viewer/foot_ik.hpp`, `main.cpp` |
 | P4 | air trajectory | a predictor batch completes on a later tick than its launch (`begin_tick`; the Rust-reference test path keeps same-call completion) | TrajectorySelector::Update 82D68800 waits on `mPhysicsPredictorQuery` `mIsReady` / `mFutureResult` | RECOVERED (structure) | `air_trajectory.hpp/.cpp`, `main.cpp` (4 call sites) |
-| P5 | skater world contacts | each skater body is culled against the world with its own collision group (`pair_group`), not the assembly group: biped legs (17) / torso (18) never touch the world | 8277BD40..BD7C: bit test of body+212's group vs the world group in the 21-row table | RECOVERED | `src/deck_lab.cpp` |
+| P5 | skater world contacts | REVERTED (see K5): ported first (each skater body culled against the world with its own group), then reverted after the TU3 run-mount replays | - | - | `src/deck_lab.cpp` (comment only) |
 | P6 | shove | the shove channel uses its attributes (`use_attributes = !anticipation`) so the clip's Shoving (Processed2484 bit 19) reaches physics | S2 infers it from 82BBCDF0's stack; not re-checked | INFERRED | `animation/host/src/motion/hand.cpp` |
 | P7 | off-board marker / location return | S2's manual target: kept through 702 and the reset ticks, cleared once the target family is published; while set it is the graph's off-board byte (State75: graph, gestures, stick remap); at BipedGround Enter after an off-board return: Processed608 = 0, the COM seeded from the standing hips drive frame, the animated velocity zeroed and the physical skater reset to the standing pose before the first Biped update | S2's own PC host fix (no TU3 address). TU3 recording tu3-20261031-143423 rows 1123..1126: 702, 100 x2, 500 with a settled ~0 Processed608 and no wipeout | HOST (TU3-consistent) | `main.cpp`, `offboard_owner.hpp`, `graph_skater.cpp/.hpp` |
 | P8 | tests | input unit tests expect the raw-edge ExitGrind; `anim_input_rust_parity` runs with the round trip off and filters the four TU3-only intents (the reference has neither); `foot_ik_vs_rust` feeds the reference's operand | - | - | `animation/input/tests/*`, `foot_ik_vs_rust.cpp` |
@@ -54,6 +54,7 @@ the status column below is current): `research/skate3_phys/A_onboard.md` (on-boa
 | K2 | grab interactable accepts a ray hit at fraction 0 | S2's own comment calls it a "PC prop-menu repair"; R / ours / TU3 require fraction != 0 | S2 source |
 | K3 | no animation transition-node pool (4 nodes / 3 blends) | ours has it from TU3 (HANDOFF 44 FIX 1, 82D181D0 / 82D186F8) and it is what makes the TU3 nate pop reproduce | HANDOFF 44 |
 | K4 | puddle drag / grip / wipeout 12, shove probe, world proxies, streamed-world plumbing, prepared triangles | Skate 2 host features (weather, props, world streaming) | S2 source |
+| K5 | per-part world culling (skeleton_colliders.rs retain_world_volumes: each part's group vs the world, citing 8277BD40..BD7C) | the listing does test a group at +212 of each entry of a per-volume list, but with the per-part groups our controller has after a mount (legs 17 / torso 18 through the post-mount KnownAir) the TU3 run-mount replay tu3-20261031-182128 row 8639 bails on its landing (201 -> 300, request 2: the board hangs ~0.45 m up instead of dropping to the ground); with the assembly group (ours) it follows TU3 tick for tick (section 5). Open: whether TU3 resets the per-part groups at the mount, in which case S2's cull plus that reset would both be right | TU3 recordings |
 
 ## 4. Checked, not ported (reason)
 
@@ -85,9 +86,19 @@ Findings (`research/skate3_phys/E_mount.md`):
 - Proven bug, fixed (P7): an off-board marker / location return went 702 -> 100 -> 500 -> 300 on its 3rd tick (pose error,
   request 18). The same route is used by the bail respawn off board, Challenge Map locations and district arrival.
 - Coverage gap: every mount script mounts at rest (<= 1.9 m/s). 11 of the 20 `500 -> 200` mounts in the TU3 recordings are
-  RUN mounts (COM 6.7..9.8 m/s, board pulled in at 9..22 m/s). That path has no script and no comparison yet; TU3 reference
-  rows: tu3-20261101-193629 440..540 (`research/skate3_phys/E_mount.md` section 2). Next step: a run-mount script compared
-  against those rows.
+  RUN mounts (COM 6.7..9.8 m/s, board pulled in at 9..22 m/s).
+- RUN MOUNTS vs TU3 (follow-up, user: "Yes, do run-mounts"). The two TU3 run-mounts that start from an off-board Go To Marker
+  (so the port can reproduce the start) were cut with `cut_replay.py` (`research/skate3_phys/runmount_182128_8434.txt` and `_2300.txt`; the cut
+  must include the whole LB + D-pad-up hold: the marker needs 0.2 s, 13 ticks, under 100 m, as in TU3):
+  - tu3-20261031-182128 rows 8434..8720 (`--spawn 331.040,70.842,-385.950 --spawn-yaw 142.00 --marker-preset
+    306.8,74.55,-435.662,23.92`): Go To Marker, 185 ticks of running (A), Y retrieves the board, mount at COM 9.6 m/s.
+    TU3: 500 x185, 200, 201 x22, 100 x24, 103 x6, 201 x17, 501. Port: 500 x186, 200, 201 x23, 100 x23, 103 x6, 201 x17, 501.
+    Speeds: mount 8.7 / landing 10.1 / riding 9.7 m/s (TU3 10.8 on its 200 tick, 8.6 mid-air, 9.3 at the landing, 9.6).
+  - tu3-20261031-182128 rows 2300..2990 (`--spawn 184.593,67.684,-380.492 --spawn-yaw -55.48`, same marker): 599 ticks off
+    board. TU3: 500 x599, 200, 201 x23, 100 x29, 103 x6, 201. Port: 500 x600, 200, 201 x23, 100 x29, 103 x6, 201.
+  - Both only with P5 reverted (K5); with it the first one bailed on its landing. Main cannot run either line: it bails on
+    the 3rd tick after the off-board Go To Marker (P7), so the visible "very buggy" in these lines was that return.
+  - Clip: `build-skate3-phys\clips\4_run_mount_*.mp4` (the first line; main shows the bail at the marker).
 - Open (N8): landing ticks keep the previous state's reckoning for the root.
 
 ## 6. Trick scoring (compare-only, at the parent session's request)
@@ -159,6 +170,7 @@ right). Inputs: `research/skate3_phys/gesture_spam*.txt`, the TU3Trace recording
 | 1b gesture spam, tight | ten flicks 50 ticks apart (`gesture_spam.txt`): each next flick lands mid-air | Kickflip, Late Heelflip, bail at 124; after the respawn Kickflip, Late Heelflip, a second bail | the same first half; no second bail |
 | 2 speed glitch (spread eagle) | TU3Trace `replay.txt` (TU3 tu3-20261031-131529 rows 6563..6776; TU3's own F8 runs in tu3-20261101-181313 / -184704) from riding at 297.07, 73.09, -471.48 (yaw -157.5), off-board marker 313.11, 74.54, -410.14: Go To Marker, sprint, X jump, RS down, Y | marker return, 501 at k 82 and the hand-back 501 -> 200 at k 129 as TU3; hand-back 22.8 m/s, rides at ~21.5 | the same ticks; hand-back 22.6 m/s (TU3 group A: 22.58..22.61 on all three of its 181313 runs), rides at ~19 (TU3 A: the board then hits the skater and rides at 9.2; TU3 B keeps 30) |
 | 3 nate pop | the playtest's F8 example (`natepop-example.txt` = TU3 tu3-20261030-203226 rows 1736..2329) from the settled default spawn | 103 at 571 -> 200 PhysicsAir 575 -> 201 576 -> lands 631 (55 air ticks), 14 tricks | 103 571 -> 200 575 -> 201 576 -> lands 632 (56 air ticks, TU3 60), the same 14 tricks |
+| 4 run mount | TU3 tu3-20261031-182128 rows 8434..8720 (`runmount_182128_8434.txt`, args in section 5): Go To Marker off board, run, Y, mount at ~9 m/s | bails on the 3rd tick after the off-board return (500 -> 300), respawns, rides, dismounts and mounts elsewhere | TU3's line within a tick: 500 x186, 200, 201 x23, lands and rides at 9.7 m/s, 103 x6, ollie, 501 |
 
 The backwards cannonball (TU3 tu3-20261031-143423: four F8 replays, hand-back 47.2 m/s, Go To Marker -> 702 -> 100 x2 -> 500 ->
 501 x47 -> 200): cut with `cut_replay.py tu3-20261031-143423 1109 1500` (`--spawn 314.852,73.085,-412.468 --spawn-yaw 30.12

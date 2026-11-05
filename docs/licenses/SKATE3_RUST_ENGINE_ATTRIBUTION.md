@@ -7,8 +7,8 @@ skate6743 and contributors), read locally as `..\skate 2 rust rewrite` (commit 5
 
 The branch `skate3-phys` (research/SKATE3_PHYS_REPORT.md) ported these items from the Skate 2 port's Skate 3 code, each checked
 against the TU3 code where an address was available: the riding listener's NoInput / ExitGrind / AutoPump intents, the
-PlayerInputData pad round trip, the foot-IK toe-normal support test, the one-tick trajectory predictor latency, per-body world
-group culling, the shove channel attributes and the off-board marker-return standing start.
+PlayerInputData pad round trip, the foot-IK toe-normal support test, the one-tick trajectory predictor latency, the shove channel
+attributes and the off-board marker-return standing start.
 
 This repository carries no license file of its own; choosing one that is compatible with these sources is the owner's decision.
 No game code, data or assets from either project are included.

@@ -15,11 +15,14 @@ clips); appendix reports research/skate3_phys/*.md. KEY FACT: S2's Skate 3 physi
 plus our own integration. PORTED (TU3-checked in my IDA copy sk83_tu3-s3phys.i64 unless noted): riding listener NoInput /
 ExitGrind / AutoPump intents (825999F0), PlayerInputData Pack/Unpack pad round trip (828E1F98 / 828E2260; replaces the
 gesture-only 1/127 FIX 3), foot-IK toe-normal support test (82BEFC80), one-tick trajectory predictor latency (82D68800),
-per-body world group culling (8277BD40), shove channel attributes (INFERRED), off-board marker / location return standing start
-(S2 host fix; main bailed 500 -> 300 on the 3rd tick). KEPT OURS: landing quality reset every tick (82DE53F0 resets
-PhysOut_Animation in Update5_ProcessOutput), the animation transition pool. Trick scoring: compare-only (parent's instruction),
-driifty's retail scoring untouched. OPEN: run-mount coverage (TU3 rows tu3-20261101-193629 440..540), landing-tick reckoning
-order (N8), respawn occupants / stance (N1 / N2), Processed880 plane override (N3), OB_* attribute kinds (N4). Build
+shove channel attributes (INFERRED), off-board marker / location return standing start (S2 host fix; main bailed 500 -> 300 on
+the 3rd tick). KEPT OURS: landing quality reset every tick (82DE53F0 resets PhysOut_Animation in Update5_ProcessOutput), the
+animation transition pool, the assembly-group world cull (S2's per-part cull made the TU3 run-mount replay bail). RUN MOUNTS:
+two TU3 run-mounts after an off-board Go To Marker (tu3-20261031-182128 rows 8434.. / 2300..) now follow TU3's state sequence
+within a tick (research/SKATE3_PHYS_REPORT.md section 5; main cannot run them, it bails at the marker return). Trick scoring:
+compare-only (parent's instruction), driifty's retail scoring untouched. OPEN: landing-tick reckoning order (N8), respawn
+occupants / stance (N1 / N2), Processed880 plane override (N3), OB_* attribute kinds (N4), whether TU3 resets per-part
+collision groups at a mount (K5). Build
 `skate 3 cpp\build-skate3-phys` (Release, all targets), `run.bat` there. Not merged into main; main's 29d6cc5 merge had not
 landed when this branch was built.
 
