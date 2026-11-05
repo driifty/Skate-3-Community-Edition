@@ -1,4 +1,27 @@
-Latest checkpoint (2026-11-05, branch `skate3-scoring`, worktree `..\skate3-scoring`, Claude side session): trick scoring is
+Latest checkpoint (2026-11-05, Claude, user: "pack it all put in the playtest merge and push everything to main ... including
+the trick shi"): main = c7cec44 (all worlds + DLC, marker / respawn, back-face culling) + origin/main 29d6cc5 (driifty: retail
+scoring base, mission telemetry, audio, HUD, tooling) + `skate3-phys` (Skate 2 port physics: grinds, slides, manuals,
+off-board, run mounts; research/SKATE3_PHYS_REPORT.md) + `skate3-scoring` (TU3 ScoreModule 1:1; research/SCORING_1TO1.md),
+merged in worktree `..\skate3-integrate` (branch integrate-comp) and fast-forwarded into main, pushed. The shared checkout had
+an unfinished merge of 29d6cc5 since 2026-11-04 21:44 (two files resolved, seven not); it was redone in the worktree with
+those two resolutions and the stale one aborted. Merge notes: every conflict was a both-sides addition (merge commit
+f8e5001 lists them); make_pipeline has dynamic_cull AND additive (the additive ribbon passes dynamic_cull=false); mission
+bundles are S3MIS017 (main's teleport block moved from v9 to v17 behind driifty's v9..v16), so
+`private/missions/University.s3mission` was regenerated with the merged `prepare_district.py --all-worlds` (535 missions as
+before; 270 informational warnings = v16 spline indicators missing outside University; the S3MIS009 originals are in the
+session scratchpad missions-before-merge). Build `skate 3 cpp\build-integrate` (Release, all targets, clean after
+791c956: windows.h max in MissionHost, the skid probe's filter11 / filter12). CTest 134 / 137: anim_graph_parity_replay (old),
+anim_motion_host_scaffold (fails on skate3-scoring's build too: comes with 29d6cc5 / scoring), animation_pose_stock (flaky
+under -j 4, passes alone). Checks on the merged exe: the scripted handrail lines and the user's slide recording equal
+skate3-phys tick for tick; missions load (CAREER_DLC_START re-applied); scoring banks combos with multipliers. PLAYTEST:
+build-dist `_internal\skate3_deck_viewer.exe` = this build (md5 55ef66b4..., was 5789efe0 = the 2026-11-04 build, kept in
+the session scratchpad playtest-before-merge with the old missions), `_internal\private\missions` = the S3MIS017 bundle;
+zip rebuilt with tools/make_playtest_zip.py; hidden smoke test from build-dist with its own data: exit 0, scoring, missions,
+SHUTDOWN clean. NOT PACKED: driifty's audio (FE / board / AEMS / collision / ambience) needs the game's audiofiles.big
+(absent from this machine's raw data) and prepared private/game-audio banks (tools/prepare_*audio*.py); the object dropper
+needs content/parkassets.big. Both report "unavailable" and the game runs without them.
+
+Previous checkpoint (2026-11-05, branch `skate3-scoring`, worktree `..\skate3-scoring`, Claude side session): trick scoring is
 now a port of TU3's ScoreModule (0x82DA14A0..0x82DB0E00), replacing the Score2 engine of 29d6cc5 (driifty's HUD feed,
 telemetry, popups and trick groups kept). Every rule, its TU3 address, RECOVERED / INFERRED / HOST label and what changed:
 `research/SCORING_1TO1.md`. Tuning is read at TU3's vault layout offsets, base scores per scoring_trick collection name,
