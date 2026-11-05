@@ -447,10 +447,10 @@ struct VulkanRenderer::Impl {
             if (supported_samples & c) { samples = static_cast<VkSampleCountFlagBits>(c); break; }
         std::vector<const char*> device_extensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
         if (surface_capabilities2) {
-            std::uint32_t n = 0;
-            vkEnumerateDeviceExtensionProperties(physical, nullptr, &n, nullptr);
-            std::vector<VkExtensionProperties> available(n);
-            vkEnumerateDeviceExtensionProperties(physical, nullptr, &n, available.data());
+            std::uint32_t extension_count = 0;
+            vkEnumerateDeviceExtensionProperties(physical, nullptr, &extension_count, nullptr);
+            std::vector<VkExtensionProperties> available(extension_count);
+            vkEnumerateDeviceExtensionProperties(physical, nullptr, &extension_count, available.data());
             full_screen_exclusive = std::any_of(available.begin(), available.end(), [](const VkExtensionProperties& e) {
                 return std::strcmp(e.extensionName, VK_EXT_FULL_SCREEN_EXCLUSIVE_EXTENSION_NAME) == 0;
             });
