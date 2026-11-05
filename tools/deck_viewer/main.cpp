@@ -3387,7 +3387,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // ---- Grinds: GrindManager PreUpdate 82D8A828 (ProcessInput's prepare_grind):
             // the Processed fields of this tick and the fresh board / animation values.
             const auto grind_materials=[&](gro::gr::MaterialMode mode){ // 82D89DC0 / 82C090C0
-                if(mode!=gro::gr::MaterialMode::Unchanged)lab.set_grind_materials(mode==gro::gr::MaterialMode::Grind);};
+                // ==== skate3-phys ==== the Skate 2 port's Skate 3 grind_materials.rs: each material apply (Standard or Grind) also
+                // puts the board back in collision group 4 (not a full SetStandard 82C03AF8).
+                if(mode!=gro::gr::MaterialMode::Unchanged){lab.set_grind_materials(mode==gro::gr::MaterialMode::Grind);lab.set_collision_group(4);}};
             if(grind){
                 auto& gp=grind->processed;
                 gp.state_2504=gp.state_2508=rf::state_value(state); // captured state
