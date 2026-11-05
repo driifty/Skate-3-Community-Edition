@@ -25,6 +25,16 @@ occupants / stance (N1 / N2), Processed880 plane override (N3), OB_* attribute k
 collision groups at a mount (K5). Build
 `skate 3 cpp\build-skate3-phys` (Release, all targets), `run.bat` there. Not merged into main; main's 29d6cc5 merge had not
 landed when this branch was built.
+UPDATE (later 2026-11-05, user: "when i get to the end of the rail it always stops me"): G7 FIXED. The per-volume world query
+box is now TU3 82777E70 (shape + radius swept over the 1/60 step, x1.05; the Skate 2 port's vendor volume_query_bounds; listing
+checked) for the board volumes and the skater parts, replacing the HOST box (radius + 0.5 m) whose speculative contacts (points
+inside the volume, from triangles up to ~0.6 m away, e.g. a 3 cm piece of a handrail's down-bend) braked every grind 0.3 m before
+a handrail's end. Scripted check research/skate3_phys/rail1923_side178.txt (+ spin variants in the report): the old box stalls
+or throws the rider off at the end, the new one rides off at ~10 m/s. 37 scripts: 26 same, the rest fewer phantom bumps / a ledge
+5-0 that no longer stalls, plus scripted-ollie timing shifts; run mounts and the spread-eagle hand-back unchanged; the nate pop
+2 ticks shorter (55, TU3 60): open. New diagnostics: --contact-trace, --grind-manager-trace contact lists, --dump-tris,
+--host-volume-box. OPEN: G8 an off-centre 5-0 catches handrail support posts. Scoring 1:1 was split to its own session (branch
+skate3-scoring from 29d6cc5, worktree ..\skate3-scoring).
 
 ## Marker return / respawn: flashes and the bugged-out skater (Claude, 2026-11-04; uncommitted, commit only when the user asks)
 

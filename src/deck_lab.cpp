@@ -2,7 +2,11 @@
 #include "skate3/body_update.hpp"
 #include "skate3/joint_builder.hpp"
 #include "feature_vmx.hpp"
+#include <algorithm>
+#include <array>
+#include <bit>
 #include <fstream>
+#include <cstdio>
 #include <cmath>
 #include <limits>
 namespace skate3::research {
@@ -12,6 +16,32 @@ V load(const auto& a,std::size_t n){return {a[n],a[n+1],a[n+2],a[n+3]};}
 void store(auto& a,std::size_t n,V v){std::copy(v.begin(),v.end(),a.begin()+n);}
 Vec3 xyz(V v){return {f(v[0]),f(v[1]),f(v[2])};}
 V vec(Vec3 v,float w=0){return {u(v.x),u(v.y),u(v.z),u(w)};}
+// ==== skate3-phys ==== 82777E70 (the Skate 2 port's vendor board_world/broadphase.rs volume_query_bounds, RECOVERED
+// there; constants checked here against the TU3 listing: the 1/60 at data 820849C8, the centre/half rescale at the
+// end): the box every world triangle's unpadded vertex box is tested against before the pair query (8277BC58
+// BE94..BF38). The primitive's bounds (shape plus its radius / fatness only: no +112 padding, no separation term),
+// padded by the largest extent difference times min(|angular step|, 1), unioned with itself moved by the linear step,
+// then scaled 1.05 (data 821659FC) about its centre. Body +32 / +48 / +144 / +160 = words 8 / 12 / 36 / 40.
+// Replaces the HOST box (shape bounds +- (radius + MaximumSeparatingDistance 0.5 m)), which let triangles up to
+// ~0.6 m away into the pair query: its speculative contacts (points inside the volume, a few cm "deep") are what
+// stopped the board at the bent end of the University handrails (research/SKATE3_PHYS_REPORT.md G7).
+WorldQueryBox swept_volume_box(const GpInstance& gp,const BodyWords& body,QueryOps q){
+    const float dt=std::bit_cast<float>(0x3C888889u),fat=f(gp.fatness());
+    std::array<float,3> lo{},hi{};
+    for(unsigned k=0;k<3;++k){V axis{};axis[k]=u(1.f);const auto b=project_gp(gp,axis,true,q);lo[k]=f(b.min[0])-fat;hi[k]=f(b.max[0])+fat;}
+    const float ex=hi[0]-lo[0],ey=hi[1]-lo[1],ez=hi[2]-lo[2];
+    const float extent_pad=std::max(std::max(std::fabs(ex-ey),std::fabs(ey-ez)),std::fabs(ez-ex));
+    const auto step=[&](std::size_t rate,std::size_t acceleration){ // rate*dt + clamp(dot(rate*dt, accel*dt^2), 0, 1)*accel*dt^2
+        float dot=0.f;for(unsigned k=0;k<3;++k)dot+=f(body[rate+k])*dt*(f(body[acceleration+k])*dt*dt);
+        const float factor=std::min(std::max(dot,0.f),1.f);std::array<float,3> s{};
+        for(unsigned k=0;k<3;++k)s[k]=std::fma(f(body[rate+k]),dt,f(body[acceleration+k])*factor*dt*dt);return s;};
+    const auto angular=step(12,40),linear=step(8,36);
+    const float pad=extent_pad*std::min(std::sqrt(angular[0]*angular[0]+angular[1]*angular[1]+angular[2]*angular[2]),1.f);
+    WorldQueryBox box;
+    for(unsigned k=0;k<3;++k){float mn=lo[k]-pad,mx=hi[k]+pad;mn=std::min(mn,mn+linear[k]);mx=std::max(mx,mx+linear[k]);
+        const float c=(mx+mn)*.5f,h=(mx-c)*1.05f;box.minimum[k]=u(c-h);box.maximum[k]=u(c+h);}
+    return box;
+}
 }
 DeckProfile read_deck_profile(const std::filesystem::path& path){
     std::ifstream in(path,std::ios::binary);char magic[8];in.read(magic,8);
@@ -181,6 +211,9 @@ void DeckLab::hook_disable_linear(){if(!hook_)throw std::logic_error("No hook dr
 void DeckLab::tick(const CollisionWorld& world){
     apply_deck_forces(); // board_step.rs apply_deck_forces: before contact generation copies the accumulators
     const auto q=reference_query_candidate();const Ops o{q.feature};const auto gps=volumes();
+    const auto host_box=[&](const GpInstance& gp){WorldQueryBox box; // diagnostic --host-volume-box: the old HOST box, shape +- (radius + MaximumSeparatingDistance)
+        for(unsigned k=0;k<3;++k){V axis{};axis[k]=one;const auto bounds=project_gp(gp,axis,true,q);const auto margin=o.add(gp.fatness(),profile_.maximum_separation);
+            box.minimum[k]=o.sub(bounds.min[0],margin);box.maximum[k]=o.add(bounds.max[0],margin);}return box;};
     const auto bindings=volume_bodies();
     if(bindings.size()!=gps.size())throw std::logic_error("Volume/body binding mismatch");
     std::size_t volume_index=0;
@@ -188,8 +221,7 @@ void DeckLab::tick(const CollisionWorld& world){
     for(const auto& gp:gps){WorldMovingVolume v;v.gp=gp;v.native_type=static_cast<std::uint32_t>(gp.type());v.group=board_group_;v.eligible=1;v.body=bindings.at(volume_index++);v.material=v.body==deck_index_?profile_.material:board_->parts[v.body].material;v.padding=profile_.padding;
         if(grind_materials_)v.material=ContactMaterialWords{0,0,0}; // 82C090C0 grind triplet: zero friction / restitution
         if(board_material_override_)v.material=*board_material_override_; // wipeout Enter 82D3B5E8: SkateboardFriction / Restitution
-        for(unsigned k=0;k<3;++k){V axis{};axis[k]=one;const auto bounds=project_gp(gp,axis,true,q);const auto margin=o.add(gp.fatness(),profile_.maximum_separation);
-            v.query_box.minimum[k]=o.sub(bounds.min[0],margin);v.query_box.maximum[k]=o.add(bounds.max[0],margin);}
+        v.query_box=host_volume_box?host_box(gp):swept_volume_box(gp,bodies_[v.body],q); // ==== skate3-phys ==== 82777E70 (was the HOST radius + 0.5 m box)
         const auto a=xyz(v.query_box.minimum),b=xyz(v.query_box.maximum);low={std::min(low.x,a.x),std::min(low.y,a.y),std::min(low.z,a.z)};high={std::max(high.x,b.x),std::max(high.y,b.y),std::max(high.z,b.z)};moving.push_back(v);
     }
     // ==== offboard: every board volume may be disabled (possession hide / retrieval): no board world query ====
@@ -240,9 +272,19 @@ void DeckLab::tick(const CollisionWorld& world){
         // (research/SKATE3_PHYS_REPORT.md P5). Open: whether TU3 resets the per-part groups at the mount.
         for(unsigned i=0;i<26;++i){if(!skater_->collision_enabled(i)||!native_collision_groups_allow(skater_->assembly_group,0))continue;
             WorldMovingVolume v;v.gp=actor_gps[i];v.body=actor_base+i;v.native_type=static_cast<std::uint32_t>(v.gp.type());v.eligible=1;v.group=0;v.padding=profile_.padding;v.material=skater_->material(i);
-            for(unsigned k=0;k<3;++k){V axis{};axis[k]=one;const auto bounds=project_gp(v.gp,axis,true,q);const auto margin=o.add(v.gp.fatness(),profile_.maximum_separation);v.query_box.minimum[k]=o.sub(bounds.min[0],margin);v.query_box.maximum[k]=o.add(bounds.max[0],margin);}
+            v.query_box=host_volume_box?host_box(v.gp):swept_volume_box(v.gp,skater_->state.parts[i].body,q); // ==== skate3-phys ==== 82777E70 (was the HOST radius + 0.5 m box)
             std::vector<WorldTriangleInput> actor_triangles;for(const auto index:world.query_bounds(xyz(v.query_box.minimum),xyz(v.query_box.maximum))){const auto& t=world.asset().triangles[index];actor_triangles.push_back({triangle_gp_instance(build_world_gp_triangle(t,profile_.normal_threshold,q.feature),index),t.surface});}
             const auto result=dispatch_world_triangles_candidate(actor_triangles,std::span(&v,1),inputs,actor_settings,actor_buffer,sink,q);if(result.buffer_exhausted)throw std::runtime_error("Skater world contact buffer exhausted");
+            if(debug_actor_world_contacts&&result.published>0){const auto& w=v.gp.words; // ==== skate3-phys ==== diagnostic
+                std::printf("ACTOR_WORLD tick %llu part %u type %u center %.4f %.4f %.4f axis %.4f %.4f %.4f half %.4f radius %.4f published %llu\n",static_cast<unsigned long long>(ticks_),i,w[36],
+                    f(w[0]),f(w[1]),f(w[2]),f(w[16]),f(w[17]),f(w[18]),f(w[28]),f(w[32]),static_cast<unsigned long long>(result.published));
+                const auto& bw=inputs.at(v.body).words;
+                std::printf("ACTOR_WORLD settings padding %.9g max_sep %.9g bend %.9g epsilon %.9g normal_threshold %.9g velocity %.9g %.9g %.9g\n",f(v.padding),f(actor_settings.maximum_separating_distance),
+                    f(actor_settings.fixup.edge_cos_bend_normal_threshold),f(actor_settings.fixup.convexity_epsilon),f(actor_settings.normal_threshold),f(bw[8]),f(bw[9]),f(bw[10]));
+                for(const auto& tri:actor_triangles){TempContactBuffer tmp;tmp.capacity=std::numeric_limits<std::uint32_t>::max();tmp.distance_squared_threshold=u(-1.f);tmp.allow_flush=1;tmp.deferred_reduction=1;
+                    const ContactSink print=[&](std::span<const UncompiledContact> records){for(const auto& c:records){const auto a=xyz(load(c.words,0)),b=xyz(load(c.words,4)),n=xyz(load(c.words,8));
+                        std::printf("ACTOR_TRI part %u tri %u a %.4f %.4f %.4f w %.4f %.4f %.4f n %.4f %.4f %.4f\n",i,tri.gp.words[33],a.x,a.y,a.z,b.x,b.y,b.z,n.x,n.y,n.z);}};
+                    (void)dispatch_world_triangles_candidate(std::span(&tri,1),std::span(&v,1),inputs,actor_settings,tmp,print,q);tmp.flush(print,q.feature);}}
         }
         actor_buffer.flush(sink,q.feature);
         const auto pair=[&](const GpInstance& a,const GpInstance& b,std::size_t ia,std::size_t ib,ContactMaterialWords ma,ContactMaterialWords mb){

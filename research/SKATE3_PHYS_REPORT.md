@@ -204,6 +204,8 @@ P4 trajectory latency "big air at speed gave a small jump"). Comparisons: `resea
 | G3 | the 82D944E8 collision response inside grind substates (before the pop) and 701 | G_grinds.md | open |
 | G4 | boardslide / darkslide rail-bail impulse (Wipeout16, 2472 bit 11, Processed816) | G_grinds.md | open |
 | G5 | 701 anti-flip torque (82C075B8) and steering | G_grinds.md | open (the kernel exists; needs the angular displacement path on the grind board) |
+| G7 | per-volume world query box = TU3 82777E70 (shape + radius swept over the 1/60 step, x1.05), not the HOST radius + 0.5 m: removes the speculative contacts that stopped every grind at the end of a handrail (below) | the Skate 2 port's vendor board_world/broadphase.rs volume_query_bounds; TU3 listing 82777E70 | done |
+| G8 | an off-centre 5-0 catches the handrail support posts | below | open |
 | K5' | per-part world culling is TU3 (docs: assembly then part culling 8277AF90 / 8277A6C0, GroundPipeline 8277BC58 excludes groups 7 and 16), so our run-mount bail with it means our skater keeps the biped part groups (legs 17 / torso 18) into the post-mount KnownAir longer than TU3; the fix is the skeleton collision request switching at the mount (82D911A8), then per-part culling back | 03-states-and-subsystems.md | open |
 
 Grind round 2 (user video 2026-11-05 17-56-49: ollies onto the University stair handrail, BS Overcrook / BS Lip end in bails):
@@ -221,6 +223,48 @@ Grind round 2 (user video 2026-11-05 17-56-49: ollies onto the University stair 
 - Other ollie timings into the same rail hit the rail end with the body (request 0, regions force 5-6.6: a genuine crash, the
   deck comes up from below the rail top).
 
+Grind round 3 (user: "when i get to the end of the rail it always stops me"; session recording
+`build-skate3-phys\recordings\test-University-20261105-183127.*`, the University stair handrail owner 1923, 329.5,70.90,-330.43 ->
+329.5,68.94,-318.64, then short segments bending down to the ground):
+- G7 (fixed): the per-volume world query box. Every grind on that rail lost 7..9 m/s in 3..4 ticks at z ~ -318.9 (0.3..0.4 m
+  before the bend) while still in the grind state, then bailed or dropped off (tipslide 9.4 -> 2.5 m/s; 50-50 10.4 -> 5.7 ->
+  500 -> 300). `--grind-manager-trace` now lists every contact with its world point and solver impulse: the brake was a 9.7
+  impulse on skater part 21 (a lower leg) plus smaller ones on the front wheel / truck, all from contacts whose two points lie
+  INSIDE the volume, 0.1..0.25 m from any real surface (e.g. the shin 4.5 cm clear of the rail; the triangle that produced it,
+  780478, is a 3 cm piece of the down-bend's underside 0.43 m away). The same capsule / triangle through the Skate 2 port's
+  engine (`primitive_triangle_world_contacts`, scratch crate) gives the identical contact, so the pair query is not the bug:
+  the triangle should never have reached it. TU3 tests each world triangle's vertex box against the volume's box from
+  82777E70 (primitive bounds = shape + radius only, padded by the extent difference x min(|angular step|, 1), swept by the
+  1/60 linear step, scaled 1.05; the Skate 2 port's vendor `volume_query_bounds`; the listing here shows the 820849C8 1/60 and
+  the centre / half rescale and no separation term). Ours used a HOST box, shape +- (radius + MaximumSeparatingDistance 0.5 m),
+  so triangles up to ~0.6 m away produced speculative contacts. Ported for the board volumes and the skater parts
+  (`DeckLab` `swept_volume_box`; `--host-volume-box` restores the old box for A/B).
+  - A/B, `research/skate3_phys/rail1923_side178.txt` (`--spawn 331.2,70.0,-352 --spawn-yaw -3.7`, push, ollie onto the rail
+    from the side): old box: 5-0 x15, 50-50 x60, 9.5 -> 7.8 -> 0.3 m/s at z -318.74, then off the board (500). New box: 5-0
+    x15, 50-50 x59, 5-0 x3, 701 x3 round the bend, off the end into the air at 9.7..10.3 m/s.
+  - Spin landings on the same line (`rail1923_side178` plus `181 left +-1 0 N`; old box -> new box): boardslide L12 stalls at
+    the end 0.16 m/s and bails -> 71 ticks, off the end at 9.9 m/s; boardslide R12 crawls off at 2.2 m/s -> 72 ticks, off at
+    9.8; 5-0 R22 thrown off the board at the end -> 78 ticks, off at 9.7. L22 (a 5-0 riding 9 cm to the +x side of the rail)
+    loses the board mid-rail with both boxes: wheel 1 strikes a real support post's top corner (329.537,70.164,-326.429, 4.7 cm
+    under the rail top), G8 below.
+  - The user's own input no longer replays the same line (open loop: the off-board walk and the run mount before the rail
+    also changed, riding 9.36 instead of 8.69 m/s after the mount), so the fix is checked with the scripted lines above.
+    Cutting one attempt from the session (each starts at the same Go To Marker) does not reproduce it exactly either, even
+    with the old box: some state survives the marker return (diverges after the run mount, ~k 160).
+  - 37 scripts vs the previous branch build: 26 same outcomes. boneless: the 50-50 that stalled on the ledge (0.29 m/s, script
+    ends still grinding) is now a 5-0 that rides 16 ticks and leaves at 4 m/s; wallride and ride_ollie_kickflip lose their
+    phantom bumps (old: extra 100 -> 200 hops, "Bumped" at the end); pop_strength / push_ollie_kickflip_tre180 now land the
+    crouched ollie that failed before, grind_ledge loses its first one (its planter ledge grind did not happen with either);
+    carve_after_Ollie / PopShuvit take off 103 -> 200 -> 201 (1 / 8 ticks PhysicsAir; TU3 recordings do this on 26 of 320
+    takeoffs); footplant / handplant / kickflip_camera are tick shifts.
+  - TU3-anchored replays: both run mounts unchanged (8434: TU3's sequence within a tick as before; 2300: 201 x24 / 100 x28
+    with either box, one tick off TU3, from an earlier change); the spread-eagle hand-back unchanged (17.2 m/s at the 200
+    tick with either box); the nate pop 2 ticks shorter (57 -> 55 air ticks, take-off 4.31 -> 4.06 m/s; TU3 60), the one TU3
+    number that moved away: open.
+- G8 (open): an off-centre 5-0 catches the support posts under the University handrails (the posts stop 4.7 cm below the rail
+  top, the hanging wheels reach them when the deck rides ~9 cm to one side). Whether TU3's FiveO Align / Pin keeps the truck
+  more centred is not checked.
+
 Manuals (M_manuals.md): the manual kernel and its inputs equal the Skate 2 port line for line; no defect found that explains
 "forward manuals broken" other than P9 (no posture). Untested paths: a full-pull ManualBrake manual and a board-flipped manual
 (no script does either; `research/skate3_phys/manual_*.txt` add tail / nose at 60 % and full pull).
@@ -234,3 +278,7 @@ Manuals (M_manuals.md): the manual kernel and its inputs equal the Skate 2 port 
   example).
 - Replays: `research/skate3_phys/cut_replay.py STEM FIRST LAST OUT` cuts a TU3Trace recording into a port script and prints the
   spawn / marker arguments.
+- Diagnostics added in this branch: `--grind-manager-trace` (GRIND_MANAGER per tick: family / entry / primitive / deck /
+  velocity, then every contact `cBODY/OTHER imp IMPULSE at A w WORLD n NORMAL`; also ACTOR_WORLD / ACTOR_TRI lines naming the
+  skater part's capsule and the triangle behind each of its world contacts), `--dump-tris X,Y,Z,R` (the collision triangles
+  near a point: index, mesh, surface, edges, normal, vertices), `--host-volume-box` (the old HOST query box, for A/B).

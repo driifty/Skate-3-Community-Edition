@@ -420,6 +420,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool host_board_own_contacts=false;
         float grind_edges_radius=0.f; // --grind-edges R: list the grind primitives within R m (xz) of the spawn at startup
         bool grind_manager_trace=false; // ==== skate3-phys ==== --grind-manager-trace: the manager's per-tick investigation fields
+        bool host_volume_box=false; // ==== skate3-phys ==== --host-volume-box
+        bool contact_trace=false; // ==== skate3-phys ==== --contact-trace: CONTACTS per tick (every contact, its solver impulse)
+        std::optional<std::array<float,4>> dump_tris; // ==== skate3-phys ==== --dump-tris X,Y,Z,R: the collision triangles within R of the point
         bool hippy_trace=false; // ==== hippy ==== --hippy-trace: per-tick deck / root / COM / hips / feet heights (world and deck-local)
         bool host_feet_deck=false; // ==== hippy ==== --host-feet-deck: Processed2480 bits 10 / 9 (feet in the deck box, 82BF22A0) stay 0
         bool host_surfaces=false,surfaces_trace=false; // ==== surfaces ==== --host-surfaces: physics_surfaces smooth, no surface vote / special-surface publication
@@ -503,6 +506,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--grind-trick-trace"){grind_trick_trace=true;continue;} // ==== grind trick ==== per-update 202 trace
             if(arg=="--host-mirror-2476"){host_mirror_2476=true;continue;} // diagnostic: no Processed2476 bit 2 (82DB452C, the mirrored stance) in the flag word
             if(arg=="--host-danger-latch"){host_danger_latch=true;continue;} // diagnostic: no Processed2472 bit 14 (82DB40CC, the preceding tick's DangerZone)
+            if(arg=="--contact-trace"){contact_trace=true;continue;} // ==== skate3-phys ==== diagnostic: CONTACTS lines every tick
+            if(arg=="--host-volume-box"){host_volume_box=true;continue;} // ==== skate3-phys ==== diagnostic: the old HOST per-volume world query box (radius + 0.5 m)
             if(arg=="--host-any-contact"){host_any_contact=true;continue;} // diagnostic: no Processed2468 bit 14 (Collision 3477, 82DB4C74; the previous behaviour)
             if(arg=="--host-prestate"){host_prestate=true;continue;} // diagnostic: finish_known_air's board carries into the next root update (no PreState 82DB6050)
             if(arg=="--host-mount-heading"){host_mount_heading=true;continue;} // diagnostic: no PhysicsAir Enter heading re-initialisation (82D34560); the 501 exit root update before UpdateKnownAir
@@ -530,6 +535,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--host-board-own-contacts"){host_board_own_contacts=true;continue;} // diagnostic: rider contacts count as board ground contacts
             if(arg=="--grind-edges"&&i+1<argc){grind_edges_radius=std::stof(argv[++i]);continue;} // diagnostic: grind primitives near the spawn
             if(arg=="--grind-manager-trace"){grind_manager_trace=true;continue;} // diagnostic: GRIND_MANAGER lines
+            if(arg=="--dump-tris"&&i+1<argc){std::string t=argv[++i];std::replace(t.begin(),t.end(),',',' ');std::istringstream in(t);std::array<float,4> v{};if(!(in>>v[0]>>v[1]>>v[2]>>v[3]))throw std::runtime_error("--dump-tris expects X,Y,Z,R");dump_tris=v;continue;} // diagnostic
             if(arg=="--hippy-trace"){hippy_trace=true;continue;} // ==== hippy ==== per-tick deck / root / COM / feet heights
             if(arg=="--host-feet-deck"){host_feet_deck=true;continue;} // ==== hippy ==== diagnostic: no feet-in-deck-box publication
             if(arg=="--host-surfaces"){host_surfaces=true;continue;} // ==== surfaces ==== diagnostic: the old HOST smooth surface
@@ -1016,6 +1022,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         if(options.loading_tick)options.loading_tick();
         bool menu_overlays_hidden=false;
         const CollisionWorld& world = viewer.collision();
+        if(dump_tris){const auto& d=*dump_tris;const Vec3 lo{d[0]-d[3],d[1]-d[3],d[2]-d[3]},hi{d[0]+d[3],d[1]+d[3],d[2]+d[3]}; // ==== skate3-phys ==== --dump-tris
+            for(const auto index:world.query_bounds(lo,hi)){const auto& t=world.asset().triangles[index];
+                const Vec3 a=t.points[0],b=t.points[1],c=t.points[2];const Vec3 u{b.x-a.x,b.y-a.y,b.z-a.z},v{c.x-a.x,c.y-a.y,c.z-a.z};
+                Vec3 n{u.y*v.z-u.z*v.y,u.z*v.x-u.x*v.z,u.x*v.y-u.y*v.x};const float l=std::sqrt(n.x*n.x+n.y*n.y+n.z*n.z);if(l>0.f){n.x/=l;n.y/=l;n.z/=l;}
+                std::printf("TRI %u mesh %u %s surface 0x%x group %u one_sided %d edges %u %u %u has_edges %d n %.3f %.3f %.3f | %.3f %.3f %.3f | %.3f %.3f %.3f | %.3f %.3f %.3f\n",index,t.mesh,
+                    t.mesh<world.asset().mesh_names.size()?world.asset().mesh_names[t.mesh].c_str():"?",t.surface,t.group,int(t.one_sided),unsigned(t.edges[0]),unsigned(t.edges[1]),unsigned(t.edges[2]),int(t.has_edges),n.x,n.y,n.z,a.x,a.y,a.z,b.x,b.y,b.z,c.x,c.y,c.z);}}
         if(!spawn_override&&script_path) // ==== plants ==== the script's `0 spawn X Y Z` (HOST test placement)
             if(const auto v=viewer::host::ScriptInput::read_spawn(*script_path))spawn_override=Vec3{(*v)[0],(*v)[1],(*v)[2]};
         Vec3 spawn = spawn_override?*spawn_override:world.asset().spawn; // ==== plants ==== --spawn: HOST test placement
@@ -1101,6 +1113,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         }
 #endif
         DeckLab lab(profile);
+        lab.debug_actor_world_contacts=grind_manager_trace; // ==== skate3-phys ====
+        lab.host_volume_box=host_volume_box;
         std::vector<unsigned> character_part;std::vector<Mat4> character_inverse_bind;std::array<Mat4,24> character_bind_inverse{};
         bool reset_since_snapshot=true;
         const auto drop = [&] { lab.reset({spawn.x, spawn.y + 1.f, spawn.z});reset_since_snapshot=true;
@@ -3428,7 +3442,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                              <<" flags1516 "<<std::hex<<g.flags_1516<<std::dec<<" kind "<<g.geometry_kind_1464<<" owner "<<(g.owner_1296?static_cast<long long>(*g.owner_1296):-1LL)
                              <<" point "<<g.point_1120[0]<<','<<g.point_1120[1]<<','<<g.point_1120[2]<<" prim "<<g.primitive_start_1264[0]<<','<<g.primitive_start_1264[1]<<','<<g.primitive_start_1264[2]
                              <<" -> "<<g.primitive_end_1280[0]<<','<<g.primitive_end_1280[1]<<','<<g.primitive_end_1280[2]<<" deck "<<gc.board[3][0]<<','<<gc.board[3][1]<<','<<gc.board[3][2]
-                             <<" v "<<gp.velocity_400[0]<<','<<gp.velocity_400[1]<<','<<gp.velocity_400[2]<<" wheels "<<wheel_count<<'\n';}
+                             <<" v "<<gp.velocity_400[0]<<','<<gp.velocity_400[1]<<','<<gp.velocity_400[2]<<" wheels "<<wheel_count;
+                    std::size_t ci=0;
+                    for(const auto& c:lab.last_contacts())std::cout<<" | c"<<c.body_a<<'/'<<c.body_b<<" imp "<<(ci<lab.solved_contacts().rows.size()?std::bit_cast<float>(lab.solved_contacts().rows[ci++][20]):-1.f)<<" at "<<c.a.x<<','<<c.a.y<<','<<c.a.z<<" w "<<c.b.x<<','<<c.b.y<<','<<c.b.z<<" n "<<c.normal.x<<','<<c.normal.y<<','<<c.normal.z;
+                    std::cout<<'\n';}
+                if(contact_trace){std::cout<<"CONTACTS tick "<<lab.ticks()<<" state "<<rf::state_value(state)<<" deck "<<gc.board[3][0]<<','<<gc.board[3][1]<<','<<gc.board[3][2] // ==== skate3-phys ====
+                    <<" v "<<gp.velocity_400[0]<<','<<gp.velocity_400[1]<<','<<gp.velocity_400[2];std::size_t ci=0;
+                    for(const auto& c:lab.last_contacts())std::cout<<" | c"<<c.body_a<<'/'<<c.body_b<<" imp "<<(ci<lab.solved_contacts().rows.size()?std::bit_cast<float>(lab.solved_contacts().rows[ci++][20]):-1.f)
+                        <<" at "<<c.a.x<<','<<c.a.y<<','<<c.a.z<<" w "<<c.b.x<<','<<c.b.y<<','<<c.b.z<<" n "<<c.normal.x<<','<<c.normal.y<<','<<c.normal.z;
+                    std::cout<<'\n';}
                 // Selector GrindContext (board position, Processed592) for this tick's updates.
                 grind->update_context(gc.board[3],skater_com(out)[0],grind_lock_distance);
             }

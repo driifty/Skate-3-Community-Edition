@@ -1,0 +1,5 @@
+# University stair handrail 1923 (329.5,70.90,-330.43 -> 329.5,68.94,-318.64): angled approach from +x, push, ollie at 178. Run: --physics-mode easy --advance-ticks 60 --spawn 331.2,70.0,-352 --spawn-yaw -3.7 (research/SKATE3_PHYS_REPORT.md G7)
+0 hold A 150
+153 right 0 -1 25
+178 flick Ollie
+420 end
