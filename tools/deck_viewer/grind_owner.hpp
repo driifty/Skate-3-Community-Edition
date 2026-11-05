@@ -84,7 +84,7 @@ public:
         auto result = runtime_.advance(in, *observation_, manager_.jumper, flags_2476, board);
         if (result.reckoning) {
             call_ = graph_skater::GrindReckoningCall{result.reckoning->normal, result.reckoning->heading, result.reckoning->smoothing,
-                                                     result.reckoning->reverse_stance, reset_spin_};
+                                                     result.reckoning->reverse_stance, reset_spin_, result.reckoning_applied};
             reset_spin_ = false;
         }
         return result;

@@ -452,6 +452,7 @@ GrindTickResult GrindRuntime::advance(const GrindTickInput& in, const ManagerObs
         // 82F825D0/F0: sign from Processed2484 bit 21.
         const float sign = (p.flags_2484 & 0x00200000u) ? -1.f : 1.f;
         result.reckoning = GrindReckoning{scale(frame[1], sign), frame[2], 0.98f, (p.flags_2468 & 0x00100000u) != 0};
+        if (board.apply_reckoning) { board.apply_reckoning(*result.reckoning); result.reckoning_applied = true; } // ==== skate3-phys ==== G6: 701 reckons last
         return result;
     }
     if (!active_) fail("Grind Update requires active family");
@@ -468,6 +469,8 @@ GrindTickResult GrindRuntime::advance(const GrindTickInput& in, const ManagerObs
     const V normal = tipped ? frame[1] : manager.geometry.target_up_1168;
     const float smoothing = !tipped && manager.surface.reckon_blend_selector_1500 > 0.f ? 0.9f : 0.7f;
     result.reckoning = GrindReckoning{normal, frame[2], smoothing, (p.flags_2468 & 0x00100000u) != 0};
+    // ==== skate3-phys ==== G6: 82D3F4E8 reckons first, before the substate (the Skate 2 port's grind/advance.rs).
+    if (board.apply_reckoning) { board.apply_reckoning(*result.reckoning); result.reckoning_applied = true; }
     // Common UserTriggeredExit 82D40D90 is Processed2476 bit 29; slides apply it only to ledges.
     const bool user_exit = (p.flags_2476 & 0x20000000u) != 0 && (!slide_family(family) || manager.geometry.kind_1464 == 2);
     const bool should_exit =

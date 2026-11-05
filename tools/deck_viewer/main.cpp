@@ -422,6 +422,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool grind_manager_trace=false; // ==== skate3-phys ==== --grind-manager-trace: the manager's per-tick investigation fields
         bool host_volume_box=false; // ==== skate3-phys ==== --host-volume-box
         bool contact_trace=false; // ==== skate3-phys ==== --contact-trace: CONTACTS per tick (every contact, its solver impulse)
+        bool host_grind_reckoning=false; // ==== skate3-phys ==== --host-grind-reckoning: the grind reckoning in the next graph tick (old G6 lag)
         std::optional<std::array<float,4>> dump_tris; // ==== skate3-phys ==== --dump-tris X,Y,Z,R: the collision triangles within R of the point
         bool hippy_trace=false; // ==== hippy ==== --hippy-trace: per-tick deck / root / COM / hips / feet heights (world and deck-local)
         bool host_feet_deck=false; // ==== hippy ==== --host-feet-deck: Processed2480 bits 10 / 9 (feet in the deck box, 82BF22A0) stay 0
@@ -506,6 +507,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--grind-trick-trace"){grind_trick_trace=true;continue;} // ==== grind trick ==== per-update 202 trace
             if(arg=="--host-mirror-2476"){host_mirror_2476=true;continue;} // diagnostic: no Processed2476 bit 2 (82DB452C, the mirrored stance) in the flag word
             if(arg=="--host-danger-latch"){host_danger_latch=true;continue;} // diagnostic: no Processed2472 bit 14 (82DB40CC, the preceding tick's DangerZone)
+            if(arg=="--host-grind-reckoning"){host_grind_reckoning=true;continue;} // ==== skate3-phys ==== diagnostic: the old one-tick-late grind reckoning
             if(arg=="--contact-trace"){contact_trace=true;continue;} // ==== skate3-phys ==== diagnostic: CONTACTS lines every tick
             if(arg=="--host-volume-box"){host_volume_box=true;continue;} // ==== skate3-phys ==== diagnostic: the old HOST per-volume world query box (radius + 0.5 m)
             if(arg=="--host-any-contact"){host_any_contact=true;continue;} // diagnostic: no Processed2468 bit 14 (Collision 3477, 82DB4C74; the previous behaviour)
@@ -3818,8 +3820,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const rf::V4 up{out.reckoning_up[0],out.reckoning_up[1],out.reckoning_up[2],0.f};
                     const auto flip=gr::anti_flip(ground_settings->anti_flip_,{flags_2468,out.ground.balance_2720,t.deck_z,t.deck_x,up});
                     lab.apply_angular_displacement({flip[0],flip[1],flip[2]});};
+                // ==== skate3-phys ==== G6: UpdateGrindStates inside the Update, so this tick's ground skeleton update and substate
+                // read this tick's reckoning (TU3 / the Skate 2 port). Without it a slide entered with the board across the
+                // travel kept the air heading for a tick: the animated board target sat ~90 degrees off the deck and
+                // MaxAngularDeckError (request 3) bailed every board / nose / tail slide on its first tick.
+                if(!host_grind_reckoning)grind_board.apply_reckoning=[&](const gro::gr::GrindReckoning& r){
+                    const auto fr=graph->apply_grind_reckoning({r.normal,r.heading,r.smoothing,r.reverse_stance,false,true});
+                    auto& o=const_cast<gs::TickOutput&>(out); // the caller's mutable graph output (game_owner_tick(out, ...))
+                    o.reckoning_system=fr.system;o.reckoning_ground=fr.ground;o.reckoning_up=fr.up;o.reckoning_ground_normal=fr.ground_normal;};
                 const auto result=grind->update(gi,flags_2476,grind_board);
-                grind_board.collision_response=nullptr;grind_board.apply_anti_flip=nullptr;
+                grind_board.collision_response=nullptr;grind_board.apply_anti_flip=nullptr;grind_board.apply_reckoning=nullptr;
                 if(result.prediction_velocity){ // 82D40CFC / 82D40D0C: predicted board position = position + v dt
                     const auto& v=*result.prediction_velocity;
                     roots.supplied_prediction=std::array<float,4>{std::fma(v[0],dt,f(d[4])),std::fma(v[1],dt,f(d[5])),std::fma(v[2],dt,f(d[6])),0.f};

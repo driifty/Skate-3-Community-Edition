@@ -169,6 +169,7 @@ private:
 
 // ---- the physical states ----
 // Board operations of the live lab (HOST adapters of the native board calls).
+struct GrindReckoning;
 struct GrindBoard {
     std::function<void(const V& force, const V& point)> apply_world_force; // AddWorldForce 82C03F98 (deck)
     std::function<void(const Frame4& frame)> set_hook_transform;           // hook target
@@ -185,6 +186,9 @@ struct GrindBoard {
     std::function<std::optional<V>()> collision_response;
     // 82D94190 anti-flip (riding AntiFlipTorqueX / Z, balance, deck Z / X, Processed544) through 82C075B8.
     std::function<void()> apply_anti_flip;
+    // ==== skate3-phys ==== G6: run UpdateGrindStates 82D8E3E0 now (first in 400..405, last in 701, as the Skate 2 port's
+    // grind/advance.rs). Empty: deferred to the next graph tick (the old behaviour, --host-grind-reckoning).
+    std::function<void(const GrindReckoning&)> apply_reckoning;
 };
 struct GrindTickInput {
     Frame4 deck{};            // BoardToolkit deck (Processed64..127)
@@ -209,6 +213,7 @@ struct GrindTickResult {
     bool ground_skeleton{};               // 82BDF530 + 82C04368
     bool animated_skeleton_target{};      // Nonspecific: animated (else ground) target when 2472 bit 22
     std::optional<V> launched_velocity;   // Nonspecific pop: 82D42E8C reapplies it after the skeleton update
+    bool reckoning_applied{};             // ==== skate3-phys ==== G6: GrindBoard::apply_reckoning ran it
 };
 
 class GrindRuntime {

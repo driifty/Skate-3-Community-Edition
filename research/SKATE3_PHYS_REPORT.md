@@ -205,6 +205,7 @@ P4 trajectory latency "big air at speed gave a small jump"). Comparisons: `resea
 | G4 | boardslide / darkslide rail-bail impulse (Wipeout16, 2472 bit 11, Processed816) | G_grinds.md | open |
 | G5 | 701 anti-flip torque (82C075B8) and steering | G_grinds.md | open (the kernel exists; needs the angular displacement path on the grind board) |
 | G7 | per-volume world query box = TU3 82777E70 (shape + radius swept over the 1/60 step, x1.05), not the HOST radius + 0.5 m: removes the speculative contacts that stopped every grind at the end of a handrail (below) | the Skate 2 port's vendor board_world/broadphase.rs volume_query_bounds; TU3 listing 82777E70 | done |
+| G6 | grind reckoning (82D8E3E0) on the same tick: first in 400..405, last in 701; the one-tick lag bailed every slide entered with the board across the travel (MaxAngularDeckError) | the Skate 2 port's grind/advance.rs reckon() | done |
 | G8 | an off-centre 5-0 catches the handrail support posts | below | open |
 | K5' | per-part world culling is TU3 (docs: assembly then part culling 8277AF90 / 8277A6C0, GroundPipeline 8277BC58 excludes groups 7 and 16), so our run-mount bail with it means our skater keeps the biped part groups (legs 17 / torso 18) into the post-mount KnownAir longer than TU3; the fix is the skeleton collision request switching at the mount (82D911A8), then per-part culling back | 03-states-and-subsystems.md | open |
 
@@ -261,6 +262,26 @@ Grind round 3 (user: "when i get to the end of the rail it always stops me"; ses
     with either box, one tick off TU3, from an earlier change); the spread-eagle hand-back unchanged (17.2 m/s at the 200
     tick with either box); the nate pop 2 ticks shorter (57 -> 55 air ticks, take-off 4.31 -> 4.06 m/s; TU3 60), the one TU3
     number that moved away: open.
+Grind round 4 (user: "we no longer stop however its bugging when doing anything thats not on the trucks ... 5050
+nosgrind and salads and the rest work basically fine"; recording `test-University-20261105-194225.*`, replayed exactly with
+the same exe):
+- G6 (fixed): the grind reckoning (UpdateGrindStates 82D8E3E0) ran one tick late. Every landing into a slide with the board
+  across the travel (tipslide / boardslide; ticks 1098 and 1316 of the recording, and 2400) bailed on its first grind tick
+  with wipeout request 3 (MaxAngularDeckError 1.1 rad, the grind post check 82D43098 -> 82D909B0): the deck error jumped from
+  0.06 to 1.68 rad while the physical deck did not move (yaw 104 -> 105 degrees). The ground skeleton update (82BDF530)
+  re-derives the root heading from the animation board each tick and maps it onto the reckoning heading; on the entry tick
+  that heading was still the air reckoning (along the travel), not the grind's (the deck's forward), so the animated board
+  target sat ~90 degrees off the deck. Truck grinds have the deck along the travel, so they never showed it. The Skate 2
+  port's grind/advance.rs reckons first in 400..405 (before the substate) and last in 701; ported: `GrindBoard::
+  apply_reckoning` runs `GraphSkater::apply_grind_reckoning` inside the grind Update and refreshes this tick's reckoning
+  frames; the next graph tick keeps the spin reset and skips the repeat (`--host-grind-reckoning` restores the old lag).
+  - The recording, old -> new: tipslide at 1098 1 tick + bail -> 40 ticks and off the end of the lower rail; boardslide at
+    1316 1 tick + bail -> 46 ticks (until the recorded Go To Marker press); 5-0 / 50-50, nosegrinds, the 55-tick tailslide
+    unchanged. The scripted rail lines (side178, spin L12 / R12 / R22 / L22) are unchanged; 37 scripts: same outcomes 37 of
+    37 against the G7 build; CTest 130 / 131 (anim_graph_parity_replay, failing on main too).
+  - The "bs_blunt" at 1725 still becomes a 5-0 after 2 ticks (402 -> 701 -> 403): the board landed along the rail (yaw 2..11
+    degrees, nose up 27 degrees), which the engagement re-selects as a FiveO; a bluntslide needs the board across the rail.
+    Not checked against a TU3 recording.
 - G8 (open): an off-centre 5-0 catches the support posts under the University handrails (the posts stop 4.7 cm below the rail
   top, the hanging wheels reach them when the deck rides ~9 cm to one side). Whether TU3's FiveO Align / Pin keeps the truck
   more centred is not checked.

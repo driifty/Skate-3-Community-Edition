@@ -33,7 +33,12 @@ a handrail's end. Scripted check research/skate3_phys/rail1923_side178.txt (+ sp
 or throws the rider off at the end, the new one rides off at ~10 m/s. 37 scripts: 26 same, the rest fewer phantom bumps / a ledge
 5-0 that no longer stalls, plus scripted-ollie timing shifts; run mounts and the spread-eagle hand-back unchanged; the nate pop
 2 ticks shorter (55, TU3 60): open. New diagnostics: --contact-trace, --grind-manager-trace contact lists, --dump-tris,
---host-volume-box. OPEN: G8 an off-centre 5-0 catches handrail support posts. Scoring 1:1 was split to its own session (branch
+--host-volume-box. THEN (user: slides buggy, truck grinds fine) G6 FIXED: the grind reckoning ran a tick late, so a slide
+entered with the board across the travel had the air heading on its first tick, the animated board target sat ~90 degrees off
+the deck and MaxAngularDeckError (request 3) bailed it; now GrindBoard::apply_reckoning runs it inside the grind Update (first
+in 400..405, last in 701, the Skate 2 port's grind/advance.rs); --host-grind-reckoning restores the lag. The user's recording
+test-University-20261105-194225: the 1-tick tipslide / boardslide bails now grind 40 / 46 ticks. OPEN: G8 an off-centre 5-0
+catches handrail support posts. Scoring 1:1 was split to its own session (branch
 skate3-scoring from 29d6cc5, worktree ..\skate3-scoring).
 
 ## Marker return / respawn: flashes and the bugged-out skater (Claude, 2026-11-04; uncommitted, commit only when the user asks)
