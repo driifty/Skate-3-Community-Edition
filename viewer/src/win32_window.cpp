@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <windowsx.h>
 #include <algorithm>
+#include <cstring>
 #include <stdexcept>
 
 namespace skate3::viewer {
@@ -160,6 +161,29 @@ void Win32Window::set_client_size(int width, int height) {
 void Win32Window::minimize() { ShowWindow(static_cast<HWND>(hwnd_), SW_MINIMIZE); }
 void Win32Window::restore() { ShowWindow(static_cast<HWND>(hwnd_), SW_RESTORE); }
 void Win32Window::close() { PostMessageW(static_cast<HWND>(hwnd_), WM_CLOSE, 0, 0); }
+void Win32Window::toggle_borderless() {
+    static_assert(sizeof(WINDOWPLACEMENT) <= sizeof(saved_placement_));
+    if (parent_window_) return; // an embedded child follows its host window
+    const auto hwnd = static_cast<HWND>(hwnd_);
+    const LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+    if (!borderless_) {
+        WINDOWPLACEMENT placement{sizeof(placement)};
+        MONITORINFO monitor{sizeof(monitor)};
+        if (!GetWindowPlacement(hwnd, &placement) || !GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor)) return;
+        std::memcpy(saved_placement_.data(), &placement, sizeof(placement));
+        SetWindowLongPtrW(hwnd, GWL_STYLE, (style & ~static_cast<LONG_PTR>(WS_OVERLAPPEDWINDOW)) | WS_POPUP);
+        const RECT& r = monitor.rcMonitor;
+        SetWindowPos(hwnd, HWND_TOP, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+        borderless_ = true;
+    } else {
+        SetWindowLongPtrW(hwnd, GWL_STYLE, (style & ~static_cast<LONG_PTR>(WS_POPUP)) | WS_OVERLAPPEDWINDOW);
+        WINDOWPLACEMENT placement{};
+        std::memcpy(&placement, saved_placement_.data(), sizeof(placement));
+        SetWindowPlacement(hwnd, &placement);
+        SetWindowPos(hwnd, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+        borderless_ = false;
+    }
+}
 
 long long Win32Window::handle(void* window, unsigned message, unsigned long long wparam, long long lparam) {
     // hwnd_ is not yet set for messages sent during CreateWindowExW.
@@ -183,12 +207,19 @@ long long Win32Window::handle(void* window, unsigned message, unsigned long long
         return 0;
     case WM_KEYDOWN:
     case WM_SYSKEYDOWN:
+        if (message == WM_SYSKEYDOWN && wparam == VK_RETURN && (lparam & (1ll << 29))) { // Alt+Enter (not seen as Enter)
+            if (!(lparam & (1ll << 30))) toggle_borderless(); // first press, not auto-repeat
+            return 0;
+        }
         if (wparam < 256) {
             if (!down_[wparam]) pressed_[wparam] = true;
             down_[wparam] = true;
         }
         if (message == WM_SYSKEYDOWN) break; // keep Alt+F4 working
         return 0;
+    case WM_SYSCHAR:
+        if (wparam == VK_RETURN) return 0; // Alt+Enter: no menu beep
+        break;
     case WM_KEYUP:
     case WM_SYSKEYUP:
         if (wparam < 256) down_[wparam] = false;

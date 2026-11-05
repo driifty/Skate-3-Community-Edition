@@ -45,6 +45,9 @@ public:
     void minimize();
     void restore();
     void close();
+    // Alt+Enter: a borderless window covering its monitor, and back to the saved window (not for embedded child windows).
+    void toggle_borderless();
+    bool borderless() const { return borderless_; }
 
     // Called by the window procedure (WPARAM/LPARAM/LRESULT on x64).
     long long handle(void* hwnd, unsigned message, unsigned long long wparam, long long lparam);
@@ -58,7 +61,8 @@ private:
     std::size_t text_entry_limit_{};
     bool text_entry_active_ = false;
     std::uint32_t width_{}, height_{};
-    bool open_ = true, resized_ = false, minimized_ = false, right_button_ = false;
+    bool open_ = true, resized_ = false, minimized_ = false, right_button_ = false, borderless_ = false;
+    std::array<std::uint8_t, 64> saved_placement_{}; // WINDOWPLACEMENT before going borderless
     std::array<bool, 256> down_{}, pressed_{};
     std::wstring text_input_;
     int last_x_{}, last_y_{};
