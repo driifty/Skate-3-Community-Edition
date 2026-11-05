@@ -75,7 +75,7 @@ public:
     // --score-trace: one TSV row per scoring tick (diagnostics).
     void set_trace(const std::filesystem::path& p) {
         trace_ = std::make_unique<std::ofstream>(p);
-        *trace_ << "tick\tphys\tfiltered\tcollector\tanim\tbits\tgrind\tseq\ttrick\thud\tmult\tline\tline_pts\tmomentum\tsession\tevents\tanim_state\n";
+        *trace_ << "tick\tphys\tfiltered\tcollector\tanim\tbits\tgrind\tseq\ttrick\thud\tmult\tline\tline_pts\tmomentum\tsession\tlanding\tland_side\tland_spin\thud_land\tevents\tanim_state\n";
     }
     bool loaded() const { return module_ != nullptr; }
     const scoring::ScoreModule& module() const { return *module_; }
@@ -185,17 +185,21 @@ public:
         for (const auto& e : module_->events()) if (e.type == scoring::EventType::bailed) bailed = true;
         for (const auto& e : module_->events()) {
             using scoring::EventType;
+            // TU3 TricksBackEnd +152 sketchy / +153 clean (GetGeneralInfo 825C2D90 [2]/[3]): sub_82773C00 copies
+            // AirFinished landing flags when the air finished with just_landed; PhysOutModule_Hud::Update 82775328
+            // clears both only when a trick begins. Banking or bailing the combo leaves them up (RECOVERED).
             if (e.type == EventType::trick_begun || (e.type == EventType::trick_ended && e.tap)) {
                 events.new_trick = true; set_name(e.name);
+                if (e.type == EventType::trick_begun) { clean_ = false; sketchy_ = false; }
             } else if (e.type == EventType::trick_converted) { events.modified_trick = true; set_name(e.name); }
-            else if (e.type == EventType::air_rewarded) { sketchy_ = s.landing_sketchy; clean_ = s.landing_clean; } // UpdateTrickScoring [2]/[3]
+            else if (e.type == EventType::air_rewarded && e.tap) { sketchy_ = s.landing_sketchy; clean_ = s.landing_clean; }
             else if (e.type == EventType::sequence_finished || e.type == EventType::bailed) {
-                clean_ = false; sketchy_ = false;
                 if (e.type == EventType::sequence_finished)
                     append_log("SCORE combo banked " + std::to_string(static_cast<int>(e.value)) + " at x" + std::to_string(e.value2).substr(0, 4) +
                                (e.tap ? " (bailed)" : "") + " | line " + std::to_string(s.line_points_int));
             } else if (e.type == EventType::multiplier_changed) append_log("SCORE multiplier x" + std::to_string(e.value).substr(0, 4));
-            else if (e.type == EventType::line_finished) append_log("SCORE line finished " + std::to_string(static_cast<int>(e.value)) +
+            // CheckLine 82DA3B38 ends the line on every tick of a wipeout / runout / board retrieval; log only real lines.
+            else if (e.type == EventType::line_finished && e.value > 0.f) append_log("SCORE line finished " + std::to_string(static_cast<int>(e.value)) +
                                                                    " | session " + std::to_string(s.session_points));
             else if (e.type == EventType::entity_cleared && !bailed) {
                 static constexpr const char* groups[4] = {"ID_CONTEXTENTITYGROUP_PEDESTRIAN", "ID_CONTEXTENTITYGROUP_VEHICLE",
@@ -248,7 +252,9 @@ public:
             *trace_ << module_->tick() << '\t' << f.physical_state << '\t' << static_cast<int>(in.filtered) << '\t' << static_cast<int>(s.collector) << '\t'
                     << (in.anim_name.empty() ? "-" : in.anim_name) << '\t' << bits << '\t' << in.grind_id << '\t'
                     << s.sequence_score << '\t' << s.trick_score << '\t' << s.hud_points << '\t' << s.multiplier << '\t' << s.line_score << '\t'
-                    << s.line_points << '\t' << s.momentum_points << '\t' << s.session_score << '\t' << ev << '\t' << out.state << '\n';
+                    << s.line_points << '\t' << s.momentum_points << '\t' << s.session_score << '\t'
+                    << (in.landing_analyzed ? std::to_string(in.landing_result) : std::string("-")) << '\t' << in.landing_side_speed << '\t'
+                    << in.landing_anim_scalar << '\t' << (clean_ ? "clean" : sketchy_ ? "sketchy" : "-") << '\t' << ev << '\t' << out.state << '\n';
         }
         input = std::move(next);
         return changed;

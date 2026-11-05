@@ -177,7 +177,7 @@ raw = ((pending + air) + seq) -> scale < 1 ? raw x scale : raw -> meters -> EndS
 | grind scorable | Filtered +0x30 | publication Grinds 152 | REF |
 | reverting | State +0x46 | physics state 102 RevertGround | INFERRED |
 | runout request, retrieving board | State +0x4E, OffBoard +0x143 | publication State 78, OffBoard 323 | REF |
-| landing analysis | animation +167 / +96 / +84 / +92 | CalcLandingQuality port of this tick (reset each tick) | REF (see open items) |
+| landing analysis | animation +167 / +96 / +84 / +92 | CalcLandingQuality port of this tick (reset each tick: TU3 ProcessOutput 82DE53F0 memcpy-resets every PhysOut component before the conditioners run, so "just analysed" lives one tick) | REF |
 | deck position, board velocity direction | SkateboardReckoning +0x90 / +0xA0 | deck body position, normalised deck velocity | HOST |
 | damped COM velocity, system up | SystemReckoning +0x00 / +0x60 | skeleton COM velocity, reckoning up | HOST / REF |
 | skeleton-root matrix | Skeleton +0x170 | the system reckoning frame | HOST |
@@ -189,7 +189,33 @@ raw = ((pending + air) + seq) -> scale < 1 ? raw x scale : raw -> meters -> EndS
 | below-hips / below-deck probes | Ground +0x90..+0x140 | collision ray straight down from the hips part 23 (or 0.9 m above the deck) and the deck; raw triangle surface word | HOST |
 | landing half turns | Ground +0x138 | not published (hippy-jump spin points stay 0) | MISSING |
 | context entities | GlobalMetrics context groups (unique ids, hips/deck over-under tests) | living-world group bits under the deck | HOST |
-| external input | ExternalInput +0x74.. / +0xAE4 | no challenge: all trick types enabled, multiplier active, manuals not connectors, skaters not scored | INFERRED defaults |
+| external input | ExternalInput +0x74.. / +0xAE4 | no challenge: all trick types enabled, multiplier active, manuals ARE connectors, skaters not scored | INFERRED defaults |
+
+manuals_are_connectors (ExternalInput +0xAE4 bit 30) comes from the per-player row byte +116 (`dword_83067068 + 168 *
+player + 116`), written by Lua `ChallengeManager.SetManualsAreConnectors` (828443F8) and the sequence-connector spot
+volumes (AdjustManualConnector 8256CB60). The Skate 2 port's PlayersData.Reset (Skate 2 0x82561E68) sets it TRUE; the TU3
+reset writer was not found by a byte scan for `li rS,1 / stb rS,0x74`, so the default is INFERRED from Skate 2. It decides
+whether a manual keeps a combo alive: false ends the combo 8 ground frames after an air landing (IsActivitySequenceWorthy
+82DAB2A8) and gives the manual no points while that combo is open (UpdateManual 82DAA8E0). Until 2026-11-05 the port
+defaulted it to false, which is the "scoring drops when I manual" report.
+
+### HUD clean / sketchy (TricksBackEnd, RECOVERED)
+
+GetGeneralInfo 825C2D90 returns [2] = TricksBackEnd +152 (sketchy) and [3] = +153 (clean). sub_82773C00 copies the finished
+air's landing flags (Scoring2 +9853 / +9854) into them when the air finished (+14642) with just_landed (+9852);
+PhysOutModule_Hud::Update 82775328 clears both only when a trick begins (TricksBegun count > 0). Banking or bailing the
+combo does not clear them. The viewer HUD used to clear them on the same tick the combo banked, so CLEAN never stayed up;
+it now follows the TU3 rule (score_feed.hpp; the module's air_rewarded event carries just_landed in `tap`).
+
+## Skate 2 Rust port comparison (2026-11-05)
+
+The user reported that the Skate 2 port's Skate 3 scoring is very close to retail. Compared rule by rule:
+- Adopted: manuals-as-connectors defaults to TRUE (its PlayersData.Reset); see the external input note above.
+- Already the same here: the requested-teleport flag (State +0x45), the runout request (State +0x4E), the trick name and
+  grab bit 25 / handplant bit 24 adapter mapping, the collector hand-over, the multiplier tiers and the 2-tick air reward.
+- Not adopted, TU3 differs: it latches the landing analysis until the next landing (TU3 ProcessOutput 82DE53F0 resets it
+  every tick); its `manual_holds_line` option is a PC-side policy with no TU3 counterpart (TU3 holds the line on the
+  ground only through MaxSecondsGroundSequenceMaintainsLine and the 300-frame counter).
 
 ## Changes outside the scoring files
 
@@ -213,8 +239,6 @@ raw = ((pending + air) + seq) -> scale < 1 ? raw x scale : raw -> meters -> EndS
 - VMX estimate policy (vrsqrtefp / vmsum3fp): the repo's ReXGlue candidate, not console-verified.
 - Ground / offboard decrement fractions when not scoring (the vtable slots' second branch was cut in the dump): 1.0 and
   +1528 / +1524, as the Skate 2 port; unverified in TU3 asm.
-- Landing analysis lifetime: the viewer resets CalcLandingQuality's output every tick (as the Skate 3 recomp did); TU3
-  may keep it until the next landing (Skate 2 port). It only matters when an air ends without a new landing analysis.
 - Context entities use group presence, not TU3's per-entity unique-id sets; static objects and the DMO ring are absent.
 - Inputs labelled HOST above come from the physics port (owned by the skate3-phys branch). Points equal TU3's when those
   inputs equal TU3's; a physics difference (e.g. a different air time or spin) changes the score through them.
@@ -231,7 +255,9 @@ raw = ((pending + air) + seq) -> scale < 1 ? raw x scale : raw -> meters -> EndS
   at their offsets, gScorableInfo, and hand-derived TU3 results: clean kickflip 110; the same kickflip again 50 x 1.1 = 55
   banked at x1.5 = 82.5 (line 192.5); stationary takeoff 22; sketchy 90; neutral 100; 360 board spin 396; three 720 spins
   792 at x1, 1584 at x2, 2376 at x3 (line 4752, line meter capped at 400); bail banks 0 and the line (110) goes to the
-  session; a 1 m/s manual scores 26.1942 by the 82DB0588 formula; an air into a grind pays x1.1.
+  session; a 1 m/s manual scores 26.1942 by the 82DB0588 formula; an air into a grind pays x1.1; a clean kickflip landed
+  into a tailmanual stays one combo (142.17 = 110 air + 32.17 manual) with manuals as connectors, and banks 110 alone
+  without them.
 - Scripted viewer runs: see the "Viewer runs" section below.
 
 ## Viewer runs (2026-11-05)

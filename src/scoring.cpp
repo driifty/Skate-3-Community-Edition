@@ -423,8 +423,10 @@ struct ModuleImpl {
         const float before = seq;
         seq = fma(sum, scalar, seq);
         if (!just_landed && !wiped_out && !ran_out && !went_offboard) { just_landed = true; sketchy = false; clean = false; landed_ok = true; }
-        m.state_.landing_clean = clean; m.state_.landing_sketchy = sketchy;
-        emit(EventType::air_rewarded, kInvalidId, seq - before, scalar);
+        // The HUD backend copies these only when the finished air has just_landed (sub_82773C00): a wipeout or runout
+        // during the reward delay leaves the previous flags. tap carries just_landed for the HUD.
+        if (just_landed) { m.state_.landing_clean = clean; m.state_.landing_sketchy = sketchy; }
+        emit(EventType::air_rewarded, kInvalidId, seq - before, scalar, just_landed);
         reward_pending = false; reward_frames = 0; air = 0.f; pending = 0.f;
     }
     // Wipeout (CheckSequence 82DA3840..38A0) / ScoreHolder::OffboardRunout 82DA6408: a pending air reward is lost.

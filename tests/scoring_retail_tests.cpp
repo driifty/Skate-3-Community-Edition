@@ -171,6 +171,31 @@ int main(int argc, char** argv) {
         const auto a = r.values(EventType::air_rewarded);
         CHECK(a.size() == 1 && a[0] == 110.f);
     }
+    { // clean kickflip landed straight into a tailmanual (2 wheels down), then rolled out.
+      // ExternalInput +0xAE4 bit 30 manuals_are_connectors (default true outside challenges): IsActivitySequenceWorthy
+      // 82DAB2A8 keeps the combo on the manual, one sequence banks the air x AirToManualBonusScale x clean plus the manual.
+      // With the bit clear (SetManualsAreConnectors(false) challenges) the combo ends 8 ground frames after landing and
+      // UpdateManual 82DAA8E0 gives the manual no points while that combo is open.
+        auto run = [&](Run& r, bool connectors) {
+            r.ticks(5, ground()); r.ticks(40, air("kickflip"));
+            FrameInput m = ground(); m.anim_bits = 0x04000000u; m.wheels_in_contact = 2; m.manuals_are_connectors = connectors;
+            m.landing_analyzed = true; m.landing_result = 0; m.landing_side_speed = 1.f; m.landing_anim_scalar = 1.f;
+            float z = 0.f;
+            for (int i = 0; i < 90; ++i) { m.deck_position.z = z; z += 0.1f; r.ticks(1, m); m.landing_analyzed = false; }
+            FrameInput g = ground(); g.manuals_are_connectors = connectors; r.ticks(30, g);
+        };
+        Run on(rs), off(rs);
+        run(on, true); run(off, false);
+        const auto b = on.values(EventType::sequence_finished), a = on.values(EventType::air_rewarded);
+        const float air_pts = 100.f * (t.AirToManualBonusScale * 1.1f);
+        CHECK(a.size() == 1 && a[0] == air_pts);
+        CHECK(b.size() == 1 && b[0] > air_pts);
+        CHECK(on.m.state().landing_clean && !on.m.state().landing_sketchy);
+        const auto bo = off.values(EventType::sequence_finished);
+        CHECK(!bo.empty() && bo[0] == air_pts);
+        std::printf("kickflip to manual: connectors on banks %.2f in %zu combo(s); off banks %.2f first (air %.2f, manual scale %.2f)\n",
+                    b.empty() ? -1.f : b[0], b.size(), bo.empty() ? -1.f : bo[0], air_pts, t.AirToManualBonusScale);
+    }
     std::printf(failures ? "retail scoring: %d failure(s)\n" : "retail scoring: all passed\n", failures);
     return failures ? 1 : 0;
 }

@@ -180,7 +180,10 @@ struct FrameInput {
     bool reset = false;                    // reset bit 0x2000000 -> ScoreModule::Reset
     bool multiplier_active = true;
     bool reset_sequence = false;
-    bool manuals_are_connectors = false;   // Lua ChallengeManager.SetManualsAreConnectors (zero outside challenges)
+    // ExternalInput +0xAE4 bit 30, from the per-player row byte +116 (Lua ChallengeManager.SetManualsAreConnectors,
+    // cSequenceConnectorManager spot volumes). The players' reset sets it TRUE (Skate 2 PlayersData.Reset 0x82561E68 via
+    // the Skate 2 port; the TU3 reset writer is not located: INFERRED), so outside a challenge manuals connect combos.
+    bool manuals_are_connectors = true;
     bool score_over_skaters = false;
     std::array<bool, kTrickTypeCount> trick_type_enabled{true, true, true, true, true, true, true, true, true, true, true, true, true, true};
     // physics state
