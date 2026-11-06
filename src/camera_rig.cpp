@@ -1529,6 +1529,16 @@ struct CameraRig::Impl {
             if (state.frontside_angle < 0.f) return {"HandPlant.Frontside", "handplant_fs", -1.f, .5f};
             return {"HandPlant.Backside", "handplant_bs", -1.f, .5f};
         }
+        // ==== skate3-offboard ==== OnBoard "HighBoneless" (SkaterIsPerformingBoneless and LaunchInclineAngle > 40),
+        // "FootPlant_From_Low_ollie" (SkaterIsPerformingFootPlant and IsPreviousShot low_ollie / footplant), "FootPlant" and
+        // "Boneless", in the stock graph's order after HandPlant. Before them the camera stayed in the board chase, so a no
+        // comply (the push trick: the planted foot steps off, the board pops) framed the board and lost the skater.
+        if (host.graph_branches && host.boneless && launch_incline > 40.f) return {"HighBoneless", "highboneless", 0.f, -1.f};
+        if (host.graph_branches && host.footplant) {
+            if (current.def.name == "low_ollie" || current.def.name == "footplant") return {"FootPlant_From_Low_ollie", "footplant", 1.f, -1.f};
+            return {"FootPlant", "highfootplant", 1.f, -1.f};
+        }
+        if (host.graph_branches && host.boneless) return {"Boneless", "boneless", 1.f, -1.f};
         if (host.manual && launch_incline < 45.f) return {"Ground.Manual", "bl_manual", 2.f, -1.f};
         if (host.preparing_to_jump && launch_incline < 30.f) return {"Ground.OllieAnticipation", "bl_chase", -1.f, -1.f};
         const float speed = dot(rig.velocity, s.transform.c[2]);
