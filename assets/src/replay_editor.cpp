@@ -1,0 +1,1335 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// TU3 Replay Editor: ICELITE take, editor cameras, FrontEndState_Replay2 + ReplayEditorBackEnd. research/REPLAY_EDITOR.md.
+#include "skate3/assets/replay_editor.hpp"
+
+#include "skate3/assets/big_archive.hpp"
+#include "skate3/assets/create_skater.hpp" // ConfirmPopup
+#include "skate3/render/render_resolution.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+
+namespace skate3::assets {
+namespace replay {
+
+float length(V3 v) { return std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z); }
+
+namespace {
+constexpr double kParamScale = 65535.0; // u16 interval ends (0.000015259022 = 1 / 65535)
+std::uint16_t quantize(double p) { return static_cast<std::uint16_t>(std::clamp(std::lround(p * kParamScale), 0l, 65535l)); }
+
+// ICELITETake::SetParameter 0x82C89A50: v = ((a t + b) t + c) t + d, a = -(2dv - (s0 + s1)), b = -(2 s0 - (3 dv - s1)), c = s0, d = v0.
+float hermite(float v0, float v1, float s0, float s1, float t) {
+    const float dv = v1 - v0;
+    const float a = -(2.f * dv - (s0 + s1)), b = -(2.f * s0 - (3.f * dv - s1));
+    return ((a * t + b) * t + s0) * t + v0;
+}
+// GetSlope 0x82C89828: a key shared with the neighbouring interval takes the non-uniform Catmull-Rom slope
+// dvn * wNb + dv * wOwn (wOwn = sN / (sN + sI), wNb = sI / sN * (1 - wOwn)); a hard cut or a take end the chord dv.
+// Scaled by the key's TANGENT_EYE / TANGENT_LOOK (default 1.0; the editor never writes it); CUBIC_EYE / CUBIC_LOOK
+// (84 / 85, per interval, default 1) are never cleared by the editor, so the curve is always cubic.
+float slope(float dv, std::optional<float> neighbour_dv, double own_size, double neighbour_size) {
+    if (!neighbour_dv || own_size <= 0.0 || neighbour_size <= 0.0) return dv;
+    const double own = neighbour_size / (neighbour_size + own_size);
+    const double nb = own_size / neighbour_size * (1.0 - own);
+    return static_cast<float>(*neighbour_dv * nb + dv * own);
+}
+float round_half_up(float v) { return std::floor(v + 0.5f); }
+
+// Per-element access for the Hermite evaluation.
+template <class K> constexpr int element_count();
+template <> constexpr int element_count<CameraKey>() { return 8; }
+template <> constexpr int element_count<TimeKey>() { return 1; }
+template <> constexpr int element_count<ShakeKey>() { return 3; }
+float& element(CameraKey& k, int e) {
+    switch (e) {
+    case 0: return k.eye.x; case 1: return k.eye.y; case 2: return k.eye.z;
+    case 3: return k.look.x; case 4: return k.look.y; case 5: return k.look.z;
+    case 6: return k.dutch; default: return k.lens;
+    }
+}
+float& element(TimeKey& k, int) { return k.scale; }
+float& element(ShakeKey& k, int e) { return e == 0 ? k.type : e == 1 ? k.amplitude : k.frequency; }
+template <class K> float element_value(const K& k, int e) { return element(const_cast<K&>(k), e); }
+// TIME_SCALE (25) has no CUBIC flag: linear between keys. SHAKE_TYPE (102) is an integer key element.
+template <class K> bool linear_element(int) { return false; }
+template <> bool linear_element<TimeKey>(int) { return true; }
+template <class K> bool integer_element(int) { return false; }
+template <> bool integer_element<TimeKey>(int) { return true; }
+template <> bool integer_element<ShakeKey>(int e) { return e == 0; }
+} // namespace
+
+template <class K, class S>
+int Channel<K, S>::at(double param) const {
+    for (int i = 0; i + 1 < count(); ++i)
+        if (param < end(i)) return i;
+    return count() - 1;
+}
+template <class K, class S>
+bool Channel<K, S>::hard_cut_after(int i) const {
+    if (i < 0 || i + 1 >= count()) return true;
+    return intervals[static_cast<std::size_t>(i)].key1 != intervals[static_cast<std::size_t>(i + 1)].key0;
+}
+template <class K, class S>
+K Channel<K, S>::value_in(int i, double param) const {
+    i = std::clamp(i, 0, count() - 1);
+    const auto& in = intervals[static_cast<std::size_t>(i)];
+    const double s = start(i), e = end(i), size = e - s;
+    const float t = size > 0.0 ? static_cast<float>(std::clamp((param - s) / size, 0.0, 1.0)) : 0.f;
+    const K& k0 = keys[static_cast<std::size_t>(in.key0)];
+    const K& k1 = keys[static_cast<std::size_t>(in.key1)];
+    K out = k0;
+    const bool shared_before = i > 0 && !hard_cut_after(i - 1), shared_after = i + 1 < count() && !hard_cut_after(i);
+    for (int el = 0; el < element_count<K>(); ++el) {
+        const float v0 = element_value(k0, el), v1 = element_value(k1, el), dv = v1 - v0;
+        float v;
+        if (linear_element<K>(el)) v = v0 + dv * t;
+        else {
+            std::optional<float> before, after;
+            double before_size = 0.0, after_size = 0.0;
+            if (shared_before) {
+                const auto& p = intervals[static_cast<std::size_t>(i - 1)];
+                before = element_value(k0, el) - element_value(keys[static_cast<std::size_t>(p.key0)], el);
+                before_size = start(i) - start(i - 1);
+            }
+            if (shared_after) {
+                const auto& n = intervals[static_cast<std::size_t>(i + 1)];
+                after = element_value(keys[static_cast<std::size_t>(n.key1)], el) - element_value(k1, el);
+                after_size = end(i + 1) - end(i);
+            }
+            v = hermite(v0, v1, slope(dv, before, size, before_size), slope(dv, after, size, after_size), t);
+        }
+        element(out, el) = integer_element<K>(el) ? round_half_up(v) : v;
+    }
+    return out;
+}
+template <class K, class S>
+bool Channel<K, S>::insert(double param, bool hard, double frame_delta) {
+    // ICELITETake::Insert 0x82C892D8: refused within one 30 fps frame of any boundary, 0 and 1 included.
+    for (int b = 0; b <= count(); ++b) {
+        const double at_b = b == 0 ? 0.0 : b == count() ? 1.0 : end(b - 1);
+        if (std::abs(param - at_b) <= frame_delta) return false;
+    }
+    const int i = at(param);
+    const K v = value(param);
+    auto& in = intervals[static_cast<std::size_t>(i)];
+    Interval right = in;
+    const int left_end = static_cast<int>(keys.size());
+    keys.push_back(v);
+    int right_start = left_end;
+    if (hard) { right_start = static_cast<int>(keys.size()); keys.push_back(v); } // a hard cut: two keys (ChangeSize +2 keys, +1 interval)
+    right.key0 = right_start;
+    in.end = quantize(param);
+    in.key1 = left_end;
+    intervals.insert(intervals.begin() + i + 1, right);
+    return true;
+}
+template <class K, class S>
+void Channel<K, S>::harden(int i) {
+    if (i < 0 || i >= count()) return;
+    auto& in = intervals[static_cast<std::size_t>(i)];
+    if (i > 0 && intervals[static_cast<std::size_t>(i - 1)].key1 == in.key0) { keys.push_back(keys[static_cast<std::size_t>(in.key0)]); in.key0 = static_cast<int>(keys.size()) - 1; }
+    if (i + 1 < count() && intervals[static_cast<std::size_t>(i + 1)].key0 == in.key1) { keys.push_back(keys[static_cast<std::size_t>(in.key1)]); in.key1 = static_cast<int>(keys.size()) - 1; }
+}
+template <class K, class S>
+void Channel<K, S>::remove_boundary(int i) {
+    if (i < 0 || i + 1 >= count()) return;
+    auto& in = intervals[static_cast<std::size_t>(i)];
+    const auto& next = intervals[static_cast<std::size_t>(i + 1)];
+    in.end = next.end;
+    in.key1 = next.key1;
+    intervals.erase(intervals.begin() + i + 1);
+}
+template <class K, class S>
+void Channel<K, S>::reset(const K& k) {
+    keys = {k, k};
+    intervals = {Interval{}};
+}
+template struct Channel<CameraKey, CameraSelectors>;
+template struct Channel<TimeKey, NoSelectors>;
+template struct Channel<ShakeKey, NoSelectors>;
+
+CameraType camera_type(const CameraSelectors& s) { // GetCamera 0x82508CE8
+    if (s.eye_space == 0) return s.look_avatar == 4 ? CameraType::follow : CameraType::game;
+    if (s.eye_space != 1) return CameraType::tripod;
+    return s.look_space == 1 ? CameraType::free : CameraType::tripod;
+}
+
+namespace {
+// GetAvatarPosition 0x82681870 for an AVATAR_* value v (v == 0: the camera anchor; v >= 1: scene avatar v - 1 = 0 CenterOfBoard,
+// 1 ReplayCamera, 2 ReplayLookat, 3 FocusPlayer). Orientation: identity for 1 and 2 (GetAvatarOrientation 0x826813C0);
+// INFERRED identity for the skater avatars too (the editor zeroes LOOK_X / LOOK_Y, only LOOK_Z = the height offset is used).
+V3 avatar_position(int v, const Avatars& a) {
+    switch (v) {
+    case 2: return a.replay_camera;
+    case 3: return a.replay_lookat;
+    default: return a.hips; // 0 / 1 / 4: the skater (INFERRED: anchor and CenterOfBoard taken at the hips)
+    }
+}
+V3 to_world(int space, int avatar, V3 v, const Avatars& a) { return space == 1 ? v : avatar_position(avatar, a) + v; } // 0 player, 1 world (TransformToWorld 0x82C8C470)
+V3 to_space(int space, int avatar, V3 w, const Avatars& a) { return space == 1 ? w : w - avatar_position(avatar, a); }
+} // namespace
+
+CameraPose evaluate_camera(const Take& take, double param, const Avatars& a, int interval) {
+    const int i = interval >= 0 && interval < take.camera.count() ? interval : take.camera.at(param);
+    const auto& sel = take.camera.intervals[static_cast<std::size_t>(i)].selectors;
+    const CameraKey k = take.camera.value_in(i, param);
+    CameraPose pose;
+    pose.eye = to_world(sel.eye_space, sel.eye_avatar, k.eye, a);
+    pose.look = to_world(sel.look_space, sel.look_avatar, k.look, a);
+    pose.dutch = k.dutch;
+    pose.lens = std::clamp(k.lens, 10.f, 500.f); // element 9 limits (ICELITEUserChannelLens::UpdateFrameEnd 0x82684C68)
+    pose.avoid_static = sel.avoid_static != 0;
+    return pose;
+}
+float lens_fov_degrees(float lens) { return 2.f * std::atan(15.960001f / lens) * 57.29578f; }
+
+std::vector<ShakeTake> load_shake_takes(const std::filesystem::path& scene_big) {
+    // ICELite.bin (little endian): u32 0x80000000, u32 size, then context sets {u32 key, u32 size, entries}; context 1000
+    // ("Shake") has key 0x80000002 and one group per shake type {u32 1, u32 entry size, u32 scene hash, u32 1, take}.
+    // ICELITETakeData (PlatEndianSwap 0x82C87B90, ComputeActualSize 0x82C87E80, SetDataPointers 0x82C88508): a 0x9C
+    // header (f32 Length at +12, 34 x {u16 intervals, u16 keys} at +20), u16 key indexes (max(n - 2, 0) per channel),
+    // u16 parameters (max(n - 1, 0)), then 4-aligned bit-packed element blocks. The shake channel 33 holds elements
+    // 78..83 (QUAT_X/Y/Z, POS_X/Y/Z), 16-bit codes of floats in [-1, 1], default 0 (ICEElementDesc::Init 0x82C8E860,
+    // GetRawInt 0x82C8E950 MSB first, GetValue 0x82C8EA70). Key i is frame i (UpdateShake plays 30 per second).
+    std::vector<ShakeTake> takes;
+    std::vector<std::uint8_t> d;
+    try {
+        const BigArchive big(scene_big);
+        const BigEntry* e = big.find("data/scene/ICELite.bin");
+        if (!e) return takes;
+        d = big.read(*e);
+    } catch (const std::exception&) { return takes; }
+    const auto u32 = [&](std::size_t o) -> std::uint32_t {
+        return o + 4 <= d.size() ? static_cast<std::uint32_t>(d[o] | d[o + 1] << 8 | d[o + 2] << 16 | static_cast<std::uint32_t>(d[o + 3]) << 24) : 0u;
+    };
+    const auto u16 = [&](std::size_t o) -> unsigned { return o + 2 <= d.size() ? static_cast<unsigned>(d[o] | d[o + 1] << 8) : 0u; };
+    // ICEElementDesc::Init dataType 3, min -1 default 0 max 1, 16 bits (float32 maths): slots above / below the default.
+    const float maxcode = 65535.f, v10 = (1.f * maxcode) / 2.f;
+    float v11 = static_cast<float>(static_cast<int>(v10));
+    if (v11 > v10) v11 -= 1.f;
+    if (v10 - v11 >= 0.5f) v11 += 1.f;
+    const float slots_hi = v11, slots_lo = maxcode - slots_hi;
+    const auto decode = [&](unsigned raw) {
+        const float x = static_cast<float>(raw) - slots_lo;
+        if (x < 0.f && slots_lo > 0.f) return x / slots_lo;
+        if (x > 0.f && slots_hi > 0.f) return x / slots_hi;
+        return 0.f;
+    };
+    constexpr int kChannels = 34, kShakeChannel = 33, kElements = 6, kBits = 16;
+    std::size_t pos = 8;
+    while (pos + 8 <= d.size()) {
+        const std::uint32_t key = u32(pos), size = u32(pos + 4);
+        std::size_t p = pos + 8;
+        const std::size_t end = std::min<std::size_t>(d.size(), pos + 8 + size);
+        if (key == 0x80000002u) {
+            while (p + 16 <= end) {
+                const std::uint32_t esz = u32(p + 4);
+                const std::size_t off = p + 16, entry_end = p + 8 + esz;
+                ShakeTake take;
+                std::array<unsigned, kChannels> ni{}, nk{};
+                for (int c = 0; c < kChannels; ++c) { ni[static_cast<std::size_t>(c)] = u16(off + 20 + 4 * c); nk[static_cast<std::size_t>(c)] = u16(off + 22 + 4 * c); }
+                const unsigned keys = nk[kShakeChannel];
+                if (keys > 0) {
+                    std::size_t key_idx = 0, params = 0;
+                    for (int c = 0; c < kChannels; ++c) {
+                        const unsigned n = ni[static_cast<std::size_t>(c)];
+                        key_idx += n > 2 ? n - 2 : 0;
+                        params += n > 1 ? n - 1 : 0;
+                    }
+                    const std::size_t p_par = (off + 0x9C + 2 * key_idx + 1) & ~std::size_t{1};
+                    const std::size_t p_el = (p_par + 2 * params + 3) & ~std::size_t{3};
+                    const std::size_t block = ((static_cast<std::size_t>(kBits) * keys + 31) >> 3) & ~std::size_t{3};
+                    if (p_el + kElements * block <= std::min(entry_end, d.size())) {
+                        take.frames.resize(keys);
+                        for (int el = 0; el < kElements; ++el)
+                            for (unsigned i = 0; i < keys; ++i) {
+                                const std::size_t base = p_el + static_cast<std::size_t>(el) * block, bit0 = static_cast<std::size_t>(kBits) * i;
+                                unsigned raw = 0;
+                                for (std::size_t b = bit0; b < bit0 + kBits; ++b) raw = raw << 1 | ((d[base + (b >> 3)] >> (7 - (b & 7))) & 1u);
+                                take.frames[i][static_cast<std::size_t>(el)] = decode(raw);
+                            }
+                    }
+                }
+                takes.push_back(std::move(take)); // group k = shake type k (RegisterShakeData 0x82C8A658); type 0 has no recording
+                p += esz + 8;
+            }
+        }
+        pos = pos + 8 + size;
+    }
+    return takes;
+}
+
+} // namespace replay
+
+using namespace replay;
+
+namespace {
+// Movie states (replay_editor2 class constants).
+enum MovieState {
+    kScrubMode = 0, kFollowEditMode = 1, kTripodEditMode = 2, kEffectsMode = 4, kRefreshEffectsMenu = 5, kUpdateEffectValues = 6,
+    kFreeCameraMode = 7, kMainEditMode = 9, kDefaultCameraMode = 10, kUpdateZoom = 11, kAdvancedFollowEditMode = 12,
+    kAdvancedTripodEditMode = 13, kAdvancedFreeCameraEditMode = 14, kStartPlaybackReplay = 18, kStopPlaybackReplay = 19,
+    kShowToggle = 21, kHideToggle = 22, kMovePlayHead = 999, kMoveStartMarker = 1000, kMoveEndMarker = 1001, kShowEditor = 1002,
+    kHideEditor = 1003, kShowCursor = 1004, kHideCursor = 1005, kOverClipMarker = 1006, kOverClip = 1007, kHideClipKey = 1008,
+    kOverKeyMarker = 1009
+};
+// ReplayEditorMode (SetCurrentEditorMode 0x82508930).
+enum Mode {
+    kNone = 0, kPlay = 1, kMoveStartEnd = 2, kInstantReplay = 5, kEditTimeline = 6, kEditOrbitCam = 7, kEditTripodCam = 8,
+    kEditGameCam = 9, kEditFreeCam = 10, kEditSimpleEffects = 11, kEditSloMo = 12, kFrameStep = 13
+};
+constexpr double kTick = 1.0 / 60.0;       // FrontEndManager::Update(1666) once per GameModule::Update (60 Hz, OnUpdate dT = 16)
+constexpr double kRenderRate = 30.0;       // INFERRED: UpdateCameras runs once per rendered frame (TU3 renders at 30 fps)
+constexpr double kMarkerEdge = 0.0089, kMarkerEdgeHigh = 0.9911; // 0x3C1374BC / 0x3F7DB8BB
+constexpr float kDegToBubble = 182.04445f; // 65536 / 360 (0x43360B61)
+constexpr float kTiltLimit = 15473.f;      // +-85 degrees
+// Internal edit index -> effects row id (table 0x8302CCE0): 0 Follow, 1 Tripod, 2 Free, 3 Game, 4..6 advanced, 7 Speed, 8 Shake.
+constexpr std::array<int, 9> kRowOfIndex{0, 1, 3, 2, 4, 5, 6, 7, 8};
+// The FE keycodes (Apt key table 0x83027BF0) as the movie names them.
+constexpr std::array<const char*, 56> kKeyNames{
+    "AptStart", "AptSelect", "AptNext", "AptPrevious", "AptOption", "AptMisc", "AptRShift1", "AptRShift2", "AptRShift3", "AptLShift1",
+    "AptLShift2", "AptLShift3", "AptUp", "AptDown", "AptLeft", "AptRight", "AptDUp", "AptDDown", "AptDLeft", "AptDRight",
+    "AptRStickUp", "AptRStickDown", "AptRStickLeft", "AptRStickRight", "AptLStickUp", "AptLStickDown", "AptLStickLeft", "AptLStickRight",
+    "AptUpReleased", "AptDownReleased", "AptLeftReleased", "AptRightReleased", "AptDUpReleased", "AptDDownReleased", "AptDLeftReleased",
+    "AptDRightReleased", "AptLStickUpReleased", "AptLStickDownReleased", "AptLStickLeftReleased", "AptLStickRightReleased",
+    "AptRStickUpReleased", "AptRStickDownReleased", "AptRStickLeftReleased", "AptRStickRightReleased", "AptStartReleased",
+    "AptSelectReleased", "AptNextReleased", "AptPreviousReleased", "AptOptionReleased", "AptMiscReleased", "AptRShift1Released",
+    "AptRShift2Released", "AptRShift3Released", "AptLShift1Released", "AptLShift2Released", "AptLShift3Released"};
+// Physical button records (input.cfg Button0..23).
+enum Button { DUp, DDown, DLeft, DRight, Start, Back, LStick, RStick, LB, RB, LT, RT, A, B, X, Y, LSR, LSL, LSU, LSD, RSR, RSL, RSU, RSD, kButtons };
+float smooth_scrub(float v, float target) { // 82610F18 cases 2 / 5 / 6
+    v += (target - v) * 0.25f;
+    v = std::clamp(v, -0.005f, 0.005f);
+    if (std::abs(target) < 1e-5f && std::abs(v) <= 1e-4f) v = 0.f;
+    return v;
+}
+// cXenonPadDevice::MapStateToButtons 0x8296D5F8: radial dead zone 0.25, rescale 1.4285715.
+std::array<float, 2> stick(std::int16_t sx, std::int16_t sy) {
+    const float x = sx * 3.0517578e-5f, y = sy * 3.0517578e-5f, m = std::sqrt(x * x + y * y);
+    const float s = m < 0.001f ? 0.f : std::clamp((m - 0.25f) * 1.4285715f, 0.f, 1.f) / m;
+    return {x * s, y * s};
+}
+} // namespace
+
+ReplayEditorScreen::ReplayEditorScreen(std::shared_ptr<const AptMovieContext> movie, ReplayModel& model)
+    : RetailScreen(std::move(movie), "ReplayEditor", {"FEReplayMenu"}), model_(model) {}
+
+Avatars ReplayEditorScreen::avatars_now() const { return model_.avatars ? model_.avatars(take_.param) : Avatars{}; }
+
+void ReplayEditorScreen::on_open() {
+    // OnEnter 0x826102A8 + ReplayEditorBackEnd Enter 0x82508078 + OnLoaded 0x82610458 (fresh instant replay).
+    take_ = Take{};
+    take_.length = model_.seconds;
+    CameraKey game{};
+    take_.camera.reset(game); // the game camera (SetupGameCam selectors, eye / look offsets 0)
+    take_.time.reset(TimeKey{});
+    take_.shake.reset(ShakeKey{});
+    instant_ = true;
+    ready_ = input_active_ = pending_orbit_edit_ = orbit_active_ = exiting_ = false;
+    ui_visible_ = true;
+    trigger_v_ = start_v_ = end_v_ = free_height_ = 0.f;
+    cursor_v_ = 0.0;
+    cam_a_ = cam_b_ = cam_c_ = cam_height_ = free_d_ = free_e_ = free_f_ = free_g_ = zoom_delta_ = 0.f;
+    edit_index_ = 0;
+    speed_ = 100;
+    shake_ = 0;
+    marker_ = 0;
+    show_markers_ = camera_edit_active_ = false;
+    edit_key_ = edit_interval_ = -1;
+    setup_inserted_ = false;
+    advanced_ = shift_ = false;
+    tick_clock_ = 0.0;
+    previous_ = {};
+    held_.fill(false);
+    debounce_.fill(3);
+    repeat_counter_.fill(0);
+    mode_ = kNone;
+    set_mode(kInstantReplay);
+    last_cursor_ = -1.0;
+    last_start_frame_ = last_end_frame_ = -1;
+    if (take_.length <= 0.0) { events.push_back("ReplayEditor: nothing recorded yet (skate first)"); }
+    else { // OnLoaded, ST+161 == 0: param 0.98, SetupOrbitCam(false, false), EndSetup, JumpToNextKey, RefreshCursor
+        take_.param = 0.98;
+        if (setup_camera(CameraType::follow, false, false)) end_setup();
+        jump_key(1);
+    }
+    ready_ = true;
+    input_active_ = true; // OnLoaded: ST+177 = 1, ST+156 = 1
+    refresh_cursor();
+}
+
+void ReplayEditorScreen::movie_state(int state) { if (ready()) set_state(state); else queue_state(state); }
+
+// ---------------------------------------------------------------- backend
+void ReplayEditorScreen::set_mode(int m) { // SetCurrentEditorMode 0x82508930
+    const int old = mode_;
+    if (old == kMoveStartEnd) {} // posts ReturnToDefault (0x455ED8BA) to the time controller
+    if (old == kInstantReplay) show_markers_ = true;
+    if ((old >= kEditOrbitCam && old <= kEditFreeCam) || old == kEditSloMo) {
+        end_setup();
+        if (old != kEditSloMo) apply_simple_effects();
+    }
+    last_mode_ = old;
+    mode_ = m;
+    if (m == kPlay) { // a play from the end head rewinds to the start head (SetupScrub)
+        const auto frame = [&](double p) { return static_cast<int>(p * take_.length * 30.0 + 0.0005); };
+        if (frame(take_.param) >= frame(take_.end_head)) take_.param = take_.start_head;
+    } else if (m == kInstantReplay) {
+        show_markers_ = false;
+    } else if (m == kEditSimpleEffects) {
+        read_effects();
+        edit_index_ = 0;
+    }
+}
+void ReplayEditorScreen::move_cursor(double delta) { // ICELITEController::MoveCursor 0x82C7EF90
+    double p = take_.param + delta;
+    if (p < take_.start_head) p = take_.start_head;
+    else if (p > take_.end_head) p = take_.end_head;
+    take_.param = std::clamp(p, 0.0, 1.0);
+}
+int ReplayEditorScreen::marker_at_cursor() const { // sub_825084C8: an interval start within +-0.0089 of the playhead
+    const auto& c = take_.camera;
+    for (int i = 1; i < c.count(); ++i) {
+        const double s = c.start(i);
+        if (take_.param >= std::max(s - kMarkerEdge, kMarkerEdge) && take_.param <= std::min(s + kMarkerEdge, kMarkerEdgeHigh)) return i;
+    }
+    return -1;
+}
+int ReplayEditorScreen::over_marker() const { // IsOverMarker 0x82508D88
+    if (take_.camera.count() <= 1) return 0;
+    const int i = marker_at_cursor();
+    if (i < 0) return 0;
+    return take_.camera.hard_cut_after(i - 1) ? 1 : 2;
+}
+bool ReplayEditorScreen::marker_limit() const { // 0x82613500: 100 keys on the channel or 100 clips
+    return take_.camera.keys.size() >= 100 || take_.camera.count() >= 100;
+}
+void ReplayEditorScreen::jump_key(int direction) { // ICELITEAuthor::JumpToNextKey / JumpToPreviousKey (INFERRED: the neighbouring boundary)
+    const auto& c = take_.camera;
+    constexpr double eps = 1e-6;
+    double target = direction > 0 ? take_.end_head : take_.start_head;
+    for (int i = 1; i < c.count(); ++i) {
+        const double s = c.start(i);
+        if (direction > 0 && s > take_.param + eps && s < target) target = s;
+        if (direction < 0 && s < take_.param - eps && s > target) target = s;
+    }
+    take_.param = std::clamp(target, take_.start_head, take_.end_head);
+    marker_ = 3; // Reset
+}
+void ReplayEditorScreen::insert_clip_marker() { // ICELITEController::InsertKeys 0x82C7F610: a hard cut on channels 0, 5, 4 (and 1)
+    const double frame = take_.length > 0.0 ? 1.0 / (take_.length * 30.0) : 1.0;
+    if (!take_.camera.insert(take_.param, true, frame)) return;
+    take_.time.insert(take_.param, true, frame);
+    take_.shake.insert(take_.param, true, frame);
+    move_cursor(0.0001);
+}
+void ReplayEditorScreen::delete_marker() { // 0x825086F0 -> ICELITEController::DeleteMarker 0x82C7FD60
+    const int i = marker_at_cursor();
+    if (i < 1) return;
+    auto& c = take_.camera;
+    const double at = c.start(i);
+    const bool clip = c.hard_cut_after(i - 1);
+    c.remove_boundary(i - 1);
+    if (!clip) return; // a key: RemoveCurrentKey (soft)
+    // a clip marker: ClearSoftMarkers both sides, the merged clip becomes the game camera (SetupGameCam + EndSetup), then
+    // SetCameraZoom(24), speed 100, shake off. INFERRED: the matching cut in the speed / shake channels goes with it.
+    const int merged = c.at(at - 1e-6);
+    double lo = c.start(merged), hi = c.end(merged);
+    for (int k = c.count() - 2; k >= 0; --k)
+        if (!c.hard_cut_after(k) && c.end(k) > lo && c.end(k) < hi) c.remove_boundary(k);
+    const int m = c.at(lo + 1e-7);
+    auto& in = c.intervals[static_cast<std::size_t>(m)];
+    in.selectors = CameraSelectors{};
+    c.keys[static_cast<std::size_t>(in.key0)] = CameraKey{};
+    c.keys[static_cast<std::size_t>(in.key1)] = CameraKey{};
+    const auto merge_at = [&](auto& channel, const auto& fresh) {
+        for (int k = 0; k + 1 < channel.count(); ++k)
+            if (std::abs(channel.end(k) - at) < 2.0 / 65535.0) { channel.remove_boundary(k); break; }
+        const auto& in2 = channel.intervals[static_cast<std::size_t>(channel.at(lo + 1e-7))];
+        channel.keys[static_cast<std::size_t>(in2.key0)] = fresh;
+        channel.keys[static_cast<std::size_t>(in2.key1)] = fresh;
+    };
+    merge_at(take_.time, TimeKey{});
+    merge_at(take_.shake, ShakeKey{});
+}
+
+// ---------------------------------------------------------------- ICELITEController camera editing
+const CameraSelectors& ReplayEditorScreen::edit_selectors() const {
+    const auto& c = take_.camera;
+    const int i = edit_interval_ >= 0 && edit_interval_ < c.count() ? edit_interval_ : c.at(take_.param);
+    return c.intervals[static_cast<std::size_t>(i)].selectors;
+}
+CameraKey ReplayEditorScreen::edit_key_value() const {
+    const auto& c = take_.camera;
+    if (edit_key_ >= 0 && edit_key_ < static_cast<int>(c.keys.size())) return c.keys[static_cast<std::size_t>(edit_key_)];
+    const int i = edit_interval_ >= 0 && edit_interval_ < c.count() ? edit_interval_ : c.at(take_.param);
+    return c.keys[static_cast<std::size_t>(c.intervals[static_cast<std::size_t>(i)].key0)];
+}
+template <class F>
+void ReplayEditorScreen::edit_camera_keys(F&& f) { // state 15: the current key; state 16: both keys of the interval
+    auto& c = take_.camera;
+    if (edit_key_ >= 0 && edit_key_ < static_cast<int>(c.keys.size())) { f(c.keys[static_cast<std::size_t>(edit_key_)]); return; }
+    const int i = edit_interval_ >= 0 && edit_interval_ < c.count() ? edit_interval_ : c.at(take_.param);
+    const auto& in = c.intervals[static_cast<std::size_t>(i)];
+    f(c.keys[static_cast<std::size_t>(in.key0)]);
+    if (in.key1 != in.key0) f(c.keys[static_cast<std::size_t>(in.key1)]);
+}
+void ReplayEditorScreen::to_bubble() { // 0x82C82A50
+    const auto av = avatars_now();
+    const auto& s = edit_selectors();
+    const auto k = edit_key_value();
+    const V3 d = to_world(s.eye_space, s.eye_avatar, k.eye, av) - to_world(s.look_space, s.look_avatar, k.look, av);
+    constexpr float turn = 65536.f / 6.2831853f;
+    bubble_spin_ = std::atan2(d.y, d.x) * turn;
+    if (bubble_spin_ < 0.f) bubble_spin_ += 65536.f;
+    bubble_tilt_ = std::clamp(std::atan2(d.z, std::hypot(d.x, d.y)) * turn, -kTiltLimit, kTiltLimit);
+    bubble_size_ = std::max(length(d), 0.5f);
+}
+void ReplayEditorScreen::from_bubble() { // 0x82C82E40
+    const auto av = avatars_now();
+    const auto s = edit_selectors();
+    const auto k = edit_key_value();
+    constexpr float rad = 6.2831853f / 65536.f;
+    const float sp = bubble_spin_ * rad, ti = bubble_tilt_ * rad;
+    const V3 off = V3{std::cos(ti) * std::cos(sp), std::cos(ti) * std::sin(sp), std::sin(ti)} * bubble_size_;
+    if (shift_) { // orbit / tripod: the eye moves about the look point
+        const V3 eye = to_space(s.eye_space, s.eye_avatar, to_world(s.look_space, s.look_avatar, k.look, av) + off, av);
+        edit_camera_keys([&](CameraKey& key) { key.eye = eye; });
+    } else { // free: the look point moves about the eye
+        const V3 look = to_space(s.look_space, s.look_avatar, to_world(s.eye_space, s.eye_avatar, k.eye, av) - off, av);
+        edit_camera_keys([&](CameraKey& key) { key.look = look; });
+    }
+}
+void ReplayEditorScreen::change_key(int index, float delta) { // ChangeKeyElementValue 0x82C826D0
+    if (index == 0 || index == 1) {
+        float d = delta * kDegToBubble;
+        if (!shift_) d = -d;
+        if (index == 0) bubble_spin_ = std::fmod(bubble_spin_ + d + 65536.f, 65536.f);
+        else bubble_tilt_ = std::clamp(bubble_tilt_ + d, -kTiltLimit, kTiltLimit);
+        from_bubble();
+    } else if (index == -1) {
+        bubble_size_ = std::clamp(bubble_size_ + delta, 0.5f, 1000.f);
+        from_bubble();
+    } else if (index == 2) edit_camera_keys([&](CameraKey& k) { k.eye.z += delta; });
+    else if (index == 5) edit_camera_keys([&](CameraKey& k) { k.look.z += delta; });
+}
+void ReplayEditorScreen::strafe(float a, float b) { // ChangeKeyElementValue 3 / 4: lateral a, forward b in the bubble's yaw frame
+    const float sp = bubble_spin_ * (6.2831853f / 65536.f), s = std::sin(sp), c = std::cos(sp);
+    const float x = -(c * b + s * a), y = c * a - s * b; // world orientation of the space: identity (world space)
+    if (shift_) edit_camera_keys([&](CameraKey& k) { k.look.x += x; k.look.y += y; });
+    else edit_camera_keys([&](CameraKey& k) { k.eye.x += x; k.eye.y += y; });
+    from_bubble();
+}
+void ReplayEditorScreen::tripod_position(float a, float b, float c) { // UpdateTripodCamPosition 0x82C80A78
+    const float z = edit_key_value().look.z;
+    if (c != 0.f) change_key(-1, c);
+    if (a != 0.f) change_key(0, a);
+    if (b != 0.f) change_key(1, b);
+    edit_camera_keys([&](CameraKey& k) { k.look = {0.f, 0.f, z}; });
+}
+void ReplayEditorScreen::tripod_height(float d) { // UpdateTripodCamHeight 0x82C80EA0: the look point on the skater, +-1 m in all
+    float off = height_offset_ + d;
+    bool apply = true;
+    if (off >= 1.f) { off = 1.f; apply = false; }
+    if (off <= -1.f) { off = -1.f; apply = false; }
+    height_offset_ = off;
+    if (apply && d != 0.f) { change_key(5, d); to_bubble(); }
+}
+void ReplayEditorScreen::free_height(float d) { // 0x82C80DE0: eye and look rise together, +-10 m in all
+    const float off = height_offset_ + d;
+    if (off > 10.f || off < -10.f) return;
+    height_offset_ = off;
+    if (d != 0.f) { change_key(2, d); change_key(5, d); }
+}
+void ReplayEditorScreen::zoom(float delta) { // UpdateCameraZoom 0x82C80B48: LENS_LENGTH 24..75 mm (CLIPPING_NEAR 0.1)
+    edit_camera_keys([&](CameraKey& k) { k.lens = std::clamp(k.lens + delta, 24.f, 75.f); });
+}
+bool ReplayEditorScreen::any_soft_markers_in_clip() const { // 0x82508828: a shared-key boundary inside the clip at the cursor
+    const auto& c = take_.camera;
+    const int i = c.at(take_.param);
+    return (i > 0 && !c.hard_cut_after(i - 1)) || (i + 1 < c.count() && !c.hard_cut_after(i));
+}
+void ReplayEditorScreen::clear_soft_markers() { // ClearSoftMarkers: the clip at the cursor becomes one interval
+    auto& c = take_.camera;
+    const int i = c.at(take_.param);
+    int lo = i, hi = i;
+    while (lo > 0 && !c.hard_cut_after(lo - 1)) --lo;
+    while (hi + 1 < c.count() && !c.hard_cut_after(hi)) ++hi;
+    for (int k = hi - 1; k >= lo; --k) c.remove_boundary(k);
+}
+void ReplayEditorScreen::reset_to_game_cam() { // 0x82C7FE88: LENS_LENGTH 24, CLIPPING_NEAR 0.1, TIME_SCALE 100
+    edit_camera_keys([](CameraKey& k) { k.lens = 24.f; });
+    const auto& t = take_.time.intervals[static_cast<std::size_t>(take_.time.at(take_.param))];
+    take_.time.keys[static_cast<std::size_t>(t.key0)].scale = take_.time.keys[static_cast<std::size_t>(t.key1)].scale = 100.f;
+}
+bool ReplayEditorScreen::setup_camera(CameraType type, bool advanced, bool edit) { // ICELITEController::Setup*Cam
+    auto& c = take_.camera;
+    if (c.count() == 0 || take_.length <= 0.0) return false;
+    int i = c.at(take_.param); // GetCurrentInterval (captured before the insert)
+    advanced_ = advanced;
+    shift_ = type == CameraType::follow || type == CameraType::tripod;
+    height_offset_ = 0.f;
+    if (edit) { // state 15: re-enter the key under the cursor
+        const int b = marker_at_cursor();
+        if (b > 0) { i = b - 1; edit_key_ = c.intervals[static_cast<std::size_t>(i)].key1; }
+        else edit_key_ = c.intervals[static_cast<std::size_t>(i)].key0;
+        edit_interval_ = i;
+        setup_param_ = take_.param;
+        setup_inserted_ = advanced; // EndSetup's advanced branch also runs after a key edit
+        if (type != CameraType::game) to_bubble();
+        return true;
+    }
+    const double frame = 1.0 / (take_.length * 30.0);
+    // ICELITETake::Insert 0x82C892D8 / ChangeSize: index i stays the LEFT part [a, p], the new interval i + 1 is [p, b]; the
+    // cursor stays at p on the left part's end (IsEditorOn keeps the old interval). State 16 writes the END key of the left
+    // part: the new soft key (advanced) or the temporary hard cut's left key, which EndSetup spreads over the clip.
+    if (!c.insert(take_.param, !advanced, frame)) { advanced_ = shift_ = false; return false; }
+    if (!advanced) c.harden(i);
+    edit_key_ = c.intervals[static_cast<std::size_t>(i)].key1;
+    edit_interval_ = i;
+    setup_param_ = take_.param;
+    setup_inserted_ = true;
+    // Selectors (82C7FFB8 / 82C80298 / 82C80540 / 82C807F0); SwitchEyeSpace / SwitchLookSpace keep the world position.
+    const auto av = avatars_now();
+    auto& sel = c.intervals[static_cast<std::size_t>(i)].selectors;
+    const auto switch_eye = [&](int space, int avatar) {
+        if (sel.eye_space == space && (space == 1 || sel.eye_avatar == avatar)) return false;
+        const CameraSelectors old = sel;
+        edit_camera_keys([&](CameraKey& k) { k.eye = to_space(space, avatar, to_world(old.eye_space, old.eye_avatar, k.eye, av), av); });
+        sel.eye_space = space;
+        sel.eye_avatar = avatar;
+        return true;
+    };
+    const auto switch_look = [&](int space, int avatar) {
+        if (sel.look_space == space && (space == 1 || sel.look_avatar == avatar)) return false;
+        const CameraSelectors old = sel;
+        edit_camera_keys([&](CameraKey& k) { k.look = to_space(space, avatar, to_world(old.look_space, old.look_avatar, k.look, av), av); });
+        sel.look_space = space;
+        sel.look_avatar = avatar;
+        return true;
+    };
+    switch (type) {
+    case CameraType::follow:
+        switch_eye(0, 2);
+        if (sel.look_space != 0) { switch_look(0, 2); edit_camera_keys([](CameraKey& k) { k.look = {}; }); }
+        sel.look_avatar = 4;
+        sel.orbit_avatar = 2;
+        sel.avoid_static = 1;
+        break;
+    case CameraType::tripod: {
+        switch_eye(1, sel.eye_avatar);
+        sel.avoid_static = 1;
+        if (sel.look_space != 0) { switch_look(0, sel.eye_avatar); edit_camera_keys([](CameraKey& k) { k.look = {}; }); }
+        sel.look_avatar = 4;
+        break;
+    }
+    case CameraType::free: {
+        const bool e = switch_eye(1, sel.eye_avatar), l = switch_look(1, sel.look_avatar);
+        if (e || l) sel.eye_avatar = sel.look_avatar = sel.orbit_avatar = 0;
+        sel.avoid_static = 1;
+        break;
+    }
+    case CameraType::game:
+        sel.eye_space = 0;
+        sel.eye_avatar = 2;
+        sel.look_space = 0;
+        sel.look_avatar = 3;
+        sel.orbit_avatar = 2;
+        sel.avoid_static = 0;
+        edit_camera_keys([](CameraKey& k) { k.eye = {}; k.look = {}; });
+        break;
+    }
+    if (type != CameraType::game) to_bubble();
+    return true;
+}
+void ReplayEditorScreen::end_setup() { // ICELITEController::EndSetup 0x82C7F0A8
+    auto& c = take_.camera;
+    if (setup_inserted_ && edit_interval_ >= 0 && edit_interval_ < c.count() && edit_key_ >= 0) {
+        const CameraKey e = c.keys[static_cast<std::size_t>(edit_key_)];
+        const int i = edit_interval_;
+        if (!advanced_) { // 82C7F0D4..: start key := E, the right part's keys := E, Delete(right); the cursor stays at p
+            auto& left = c.intervals[static_cast<std::size_t>(i)];
+            c.keys[static_cast<std::size_t>(left.key0)] = e;
+            if (i + 1 < c.count()) {
+                const auto right = c.intervals[static_cast<std::size_t>(i + 1)];
+                c.keys[static_cast<std::size_t>(right.key0)] = e;
+                c.keys[static_cast<std::size_t>(right.key1)] = e;
+                const bool right_end_hard = c.hard_cut_after(i + 1);
+                if (right_end_hard) { left.end = right.end; left.key1 = right.key1; } // one interval [a, b] with the new camera
+                c.intervals.erase(c.intervals.begin() + i + 1); // a soft right end: the next interval now starts at p (the cut survives)
+            }
+            take_.param = setup_param_;
+        } else { // 82C7F1B8..: cursor p + 0.0001; a hard clip end takes E (the pose holds to the clip's end)
+            take_.param = setup_param_;
+            move_cursor(0.0001);
+            const int r = c.at(take_.param);
+            if (c.hard_cut_after(r)) c.keys[static_cast<std::size_t>(c.intervals[static_cast<std::size_t>(r)].key1)] = e;
+        }
+    }
+    setup_inserted_ = false;
+    edit_key_ = edit_interval_ = -1;
+    advanced_ = shift_ = false;
+}
+void ReplayEditorScreen::update_cameras(double f) { // ReplayEditorBackEnd::UpdateCameras 0x82509558 (f = render frames elapsed)
+    const auto s = static_cast<float>(f);
+    switch (mode_) {
+    case kInstantReplay:
+        if (!orbit_active_) break;
+        [[fallthrough]];
+    case kEditOrbitCam:
+    case kEditTripodCam:
+        tripod_position(cam_a_ * s, cam_b_ * s, cam_c_ * s);
+        tripod_height(cam_height_ * s);
+        break;
+    case kEditGameCam: tripod_height(cam_height_ * s); break;
+    case kEditFreeCam:
+        if (free_f_ != 0.f) change_key(0, free_f_ * s);
+        if (free_g_ != 0.f) change_key(1, free_g_ * s);
+        if (free_d_ != 0.f || free_e_ != 0.f) strafe(free_d_ * s, free_e_ * s);
+        free_height(cam_height_ * s);
+        break;
+    default: break;
+    }
+}
+CameraPose ReplayEditorScreen::camera_pose(const Avatars& av) const {
+    // While a Setup is open the cursor sits on the end of the edited (left) interval, which stays current (IsEditorOn 0x82C8CFE0).
+    return evaluate_camera(take_, take_.param, av, edit_interval_);
+}
+V3 ReplayEditorScreen::resolve_collision(const CameraPose& pose, const Avatars& av) {
+    // User_ICELITEWorldManager::ResolveAgainstStaticObjects 0x82683680: only cameras with AVOID_STATIC while a camera edit is on.
+    if (!camera_edit_active_ || !pose.avoid_static) return pose.eye;
+    V3 eye = pose.eye;
+    bool changed = false;
+    const V3 d = eye - av.hips;
+    const float dist = length(d);
+    if (dist > 40.f) { eye = av.hips + d * (40.f / dist); changed = true; } // kICELITEMaxCameraDistance 40.0 (0x821EB794)
+    std::optional<float> hit;
+    if (model_.sweep) { // HandleCollision 0x82682D80: line of sight hips -> camera, a fat line of radius 0.1 * 1.3
+        constexpr float kRadius = 0.13f;
+        if ((hit = model_.sweep(av.hips, eye, kRadius))) {
+            // The sphere's centre stops one radius short of the surface (HOST while the sweep is a thin ray: back off along it),
+            // so the 0.1 m near plane never cuts the wall.
+            const float len = length(eye - av.hips);
+            const float keep = std::max(*hit * len - kRadius, 0.f);
+            eye = av.hips + (eye - av.hips) * (len > 1e-6f ? keep / len : 0.f);
+            changed = true;
+        }
+    }
+    static const bool debug = [] { // test hook: one line per collision-checked frame
+        char* v = nullptr;
+        std::size_t n = 0;
+        const bool on = _dupenv_s(&v, &n, "SKATE3_REPLAY_DEBUG") == 0 && v;
+        std::free(v);
+        return on;
+    }();
+    if (debug)
+        std::printf("REPLAY_COLLIDE mode %d eye %.3f,%.3f,%.3f look %.3f,%.3f,%.3f hips %.3f,%.3f,%.3f hit %.3f out %.3f,%.3f,%.3f\n", mode_,
+                    pose.eye.x, pose.eye.y, pose.eye.z, pose.look.x, pose.look.y, pose.look.z, av.hips.x, av.hips.y, av.hips.z, hit ? *hit : -1.f,
+                    eye.x, eye.y, eye.z);
+    if (!changed) return eye;
+    // HandlePostCollisionOrbitCam 0x82683450 / the free camera: the keys follow the corrected eye (the camera holds at the wall).
+    const bool editing = mode_ >= kEditOrbitCam && mode_ <= kEditFreeCam;
+    if (editing) {
+        const auto& s = edit_selectors();
+        const V3 local = to_space(s.eye_space, s.eye_avatar, eye, av);
+        if (camera_type(s) == CameraType::free) {
+            const V3 look = to_space(s.look_space, s.look_avatar, eye + (pose.look - pose.eye), av);
+            edit_camera_keys([&](CameraKey& k) { k.eye = local; k.look = look; });
+        } else edit_camera_keys([&](CameraKey& k) { k.eye = local; });
+        to_bubble();
+    }
+    return eye;
+}
+
+// ---------------------------------------------------------------- effects (stock: Speed and Shake)
+void ReplayEditorScreen::read_effects() { // 0x825079A0
+    speed_ = static_cast<int>(take_.time.value(take_.param).scale);
+    const auto sh = take_.shake.value(take_.param);
+    const int type = static_cast<int>(sh.type);
+    shake_ = type == 3 ? (sh.amplitude < 1.f ? 1 : 2) : type == 4 ? 3 : 0; // GetShakeTypeFromClip 0x8250A828
+}
+void ReplayEditorScreen::apply_simple_effects() { // 0x82507438 stock branch: only when the cursor is not on a marker
+    if (over_marker() != 0) return;
+    {
+        const auto& in = take_.time.intervals[static_cast<std::size_t>(take_.time.at(take_.param))];
+        take_.time.keys[static_cast<std::size_t>(in.key0)].scale = take_.time.keys[static_cast<std::size_t>(in.key1)].scale = static_cast<float>(speed_);
+    }
+    if (shake_ <= 3) { // 0x8250A6E8: Off (0, 0, 0), Low (Jog 3, 0.35, 0.35), Medium (3, 1, 1), High (RunFast 4, 1, 1)
+        static constexpr std::array<ShakeKey, 4> kShakes{ShakeKey{0.f, 0.f, 0.f}, ShakeKey{3.f, 0.35f, 0.35f}, ShakeKey{3.f, 1.f, 1.f}, ShakeKey{4.f, 1.f, 1.f}};
+        const auto& in = take_.shake.intervals[static_cast<std::size_t>(take_.shake.at(take_.param))];
+        take_.shake.keys[static_cast<std::size_t>(in.key0)] = take_.shake.keys[static_cast<std::size_t>(in.key1)] = kShakes[static_cast<std::size_t>(shake_)];
+    }
+}
+int ReplayEditorScreen::footage_seconds() const { // CalculateFootageLengthInSeconds 0x8250B590
+    const auto& t = take_.time;
+    int total = 0;
+    for (int i = 0; i < t.count(); ++i) {
+        const double lo = std::max(t.start(i), take_.start_head), hi = std::min(t.end(i), take_.end_head);
+        if (hi <= lo) continue;
+        const float speed = t.value_in(i, 0.5 * (lo + hi)).scale * 0.01f;
+        total += static_cast<int>((hi - lo) * take_.length * 30.0 / std::max(speed, 0.01f));
+    }
+    return static_cast<int>(total * (1.0 / 30.0) + 0.5);
+}
+int ReplayEditorScreen::camera_edit_index() const { // GetCameraEditIndex 0x8250A8E8
+    const auto type = camera_type(take_.camera.intervals[static_cast<std::size_t>(take_.camera.at(take_.param))].selectors);
+    const bool advanced = any_soft_markers_in_clip();
+    switch (type) {
+    case CameraType::follow: return advanced ? 4 : 0;
+    case CameraType::tripod: return advanced ? 5 : 1;
+    case CameraType::free: return advanced ? 6 : 3;
+    default: return 2;
+    }
+}
+int ReplayEditorScreen::selected_row() const { return kRowOfIndex[static_cast<std::size_t>(std::clamp(edit_index_, 0, 8))]; }
+
+// ---------------------------------------------------------------- FrontEndState_Replay2
+void ReplayEditorScreen::refresh_cursor() { // 0x826144C0
+    movie_state(kMovePlayHead);
+    if (instant_ || mode_ == kInstantReplay) return;
+    const int previous = marker_;
+    if (take_.param > kMarkerEdge && take_.param < kMarkerEdgeHigh) {
+        if (mode_ != kPlay) {
+            const int m = over_marker();
+            marker_ = m;
+            if (m != previous) movie_state(m == 0 ? kOverClip : m == 2 ? kOverKeyMarker : kOverClipMarker);
+        } else {
+            marker_ = 0;
+            if (previous != 0) movie_state(kHideClipKey);
+        }
+    } else {
+        marker_ = 4;
+        if (previous != 4) movie_state(kHideClipKey);
+    }
+}
+void ReplayEditorScreen::return_to_timeline() { // 0x82615648 (INFERRED: the mode the take was played from, playback stopped)
+    if (mode_ == kPlay) movie_state(kStopPlaybackReplay);
+    set_mode(instant_ ? kInstantReplay : kEditTimeline);
+    refresh_cursor();
+}
+void ReplayEditorScreen::show_hide_ui(bool shown) { ui_visible_ = shown; movie_state(shown ? kShowEditor : kHideEditor); } // 0x82615560
+void ReplayEditorScreen::show_cursor(bool shown) { movie_state(shown ? kShowCursor : kHideCursor); }                      // 0x826155E8
+void ReplayEditorScreen::open_popup(std::vector<std::string> options, std::string description, std::function<void(int)> chosen, bool cancelable) {
+    trigger_v_ = start_v_ = end_v_ = 0.f; // a popup zeroes every velocity (OnUpdate 82610F18)
+    cursor_v_ = 0.0;
+    cam_a_ = cam_b_ = cam_c_ = cam_height_ = free_d_ = free_e_ = free_f_ = free_g_ = zoom_delta_ = 0.f;
+    if (!popup_screen) { if (chosen) chosen(static_cast<int>(options.size()) - 1); return; } // no popup movie: the last option (Yes)
+    popup_screen->description = std::move(description);
+    popup_screen->options = std::move(options);
+    popup_screen->cancelable = cancelable;
+    popup_screen->chosen = std::move(chosen);
+    popup_screen->open();
+}
+void ReplayEditorScreen::show_marker_limit() { // 0x82613598
+    open_popup({"ID_COMMON_OK"}, "ID_REPLAY_EDITOR_NO_MORE_MARKERS", nullptr, false);
+}
+void ReplayEditorScreen::open_help() { // 0x82613ED8: FE state 13 (replay_help)
+    trigger_v_ = 0.f;
+    cursor_v_ = 0.0;
+    if (help_screen) help_screen->open();
+}
+void ReplayEditorScreen::enable_camera(CameraType type, bool advanced, bool overwrite, bool edit) {
+    camera_edit_active_ = true; // byte_83037414
+    const auto zero = [&] { cam_a_ = cam_b_ = cam_c_ = cam_height_ = free_d_ = free_e_ = free_f_ = free_g_ = zoom_delta_ = 0.f; free_height_ = 0.f; };
+    if (overwrite && !edit) { // ClearSoftMarkers; a plain clip of the type; ResetToGameCam (lens 24, speed 100); EndSetup merges the cut
+        clear_soft_markers();
+        zero();
+        if (setup_camera(type, false, false)) { reset_to_game_cam(); end_setup(); }
+    }
+    zero();
+    if (!setup_camera(type, advanced, edit)) return;
+    switch (type) {
+    case CameraType::follow: set_mode(kEditOrbitCam); movie_state(advanced ? kAdvancedFollowEditMode : kFollowEditMode); break;
+    case CameraType::tripod: set_mode(kEditTripodCam); movie_state(advanced ? kAdvancedTripodEditMode : kTripodEditMode); break;
+    case CameraType::free: set_mode(kEditFreeCam); movie_state(advanced ? kAdvancedFreeCameraEditMode : kFreeCameraMode); break;
+    case CameraType::game: set_mode(kEditGameCam); movie_state(kDefaultCameraMode); break;
+    }
+    movie_state(kUpdateZoom);
+}
+void ReplayEditorScreen::set_new_camera(bool overwrite) { // 0x82614330
+    switch (selected_row()) {
+    case 0: enable_camera(CameraType::follow, false, overwrite, false); break;
+    case 1: enable_camera(CameraType::tripod, false, overwrite, false); break;
+    case 2: enable_camera(CameraType::free, false, overwrite, false); break;
+    case 3: enable_camera(CameraType::game, false, overwrite, false); break;
+    case 4: enable_camera(CameraType::follow, true, overwrite, false); break;
+    case 5: enable_camera(CameraType::tripod, true, overwrite, false); break;
+    case 6: enable_camera(CameraType::free, true, overwrite, false); break;
+    default: break;
+    }
+    refresh_cursor();
+}
+void ReplayEditorScreen::check_camera_overwrite() { // 0x82614148
+    const int sel = selected_row();
+    const auto cam = camera_type(take_.camera.intervals[static_cast<std::size_t>(take_.camera.at(take_.param))].selectors);
+    bool overwrite = false, same = true;
+    if (sel <= 3) overwrite = static_cast<int>(cam) != sel || any_soft_markers_in_clip();
+    else if (sel <= 6) {
+        const auto want = sel == 4 ? CameraType::follow : sel == 5 ? CameraType::tripod : CameraType::free;
+        if (cam != want) { same = false; overwrite = true; }
+    }
+    if (marker_limit() && !same) { show_marker_limit(); return; }
+    if (overwrite && (take_.camera.count() != 1 || cam != CameraType::game)) {
+        open_popup({"ID_COMMON_NO", "ID_COMMON_YES"}, "ID_REPLAY_EDITOR_REPLACE_CAMERA_DESC", [this](int option) { // OverwriteCameraCallback 0x826142F8
+            if (option == 1) set_new_camera(true);
+            refresh_cursor();
+        }, false);
+        return;
+    }
+    set_new_camera(overwrite);
+    refresh_cursor();
+}
+
+void ReplayEditorScreen::key(int k) { // ReceiveInput 0x826127B8
+    if (!input_active_ || !ready_ || exiting_) return;
+    if (k >= 0 && k < static_cast<int>(kKeyNames.size())) if (const auto code = keys(kKeyNames[static_cast<std::size_t>(k)])) update_input(code); // also to the movie (SetScreenInput)
+    switch (mode_) {
+    case kPlay:
+        if (k < 3 || k > 11) return;
+        if (k == 3) { return_to_timeline(); show_hide_ui(true); timeline_key(k); return; }
+        if (k == 4 || k == 5 || k == 8 || k == 9) return;
+        if (k == 6) { return_to_timeline(); return; }                     // RB: pause
+        if (k == 7 || k == 10) { return_to_timeline(); timeline_key(k); return; }
+        show_hide_ui(!ui_visible_); refresh_cursor(); return;             // L3 (and the rest of 3..11): show / hide
+    case kMoveStartEnd:
+        if (k == 53) { set_mode(kEditTimeline); movie_state(kShowToggle); show_cursor(true); } // LB released
+        return;
+    case kInstantReplay: case kEditTimeline: timeline_key(k); return;
+    case kEditOrbitCam: case kEditTripodCam: case kEditGameCam: case kEditFreeCam: case kEditSloMo:
+        if (k == 0 && mode_ != kEditSloMo) { open_help(); return; }
+        if (k == 2) { // A: commit the camera for the clip
+            if (mode_ != kEditTimeline) { set_mode(kEditTimeline); movie_state(kShowToggle); }
+            camera_edit_active_ = false;
+            movie_state(kMainEditMode);
+            refresh_cursor();
+        }
+        return;
+    case kEditSimpleEffects: effects_key(k); return;
+    case kFrameStep:
+        if (k == 5) return_to_timeline();
+        else if (k == 7) cursor_v_ = 1.0;
+        else if (k == 10) cursor_v_ = -1.0;
+        return;
+    default: return;
+    }
+}
+void ReplayEditorScreen::timeline_key(int k) { // ProcessEditTimeLineInput 0x82612C28 (instant replay: 0x82613988)
+    if (pending_orbit_edit_ && k != 46) return;
+    if (k == 11) { show_hide_ui(!ui_visible_); return; }
+    const auto quit = [this] { // 0x82614E58 -> 0x82614F38 with nothing to offer (no saved profile / Live: CanSaveMedia false): the quit popup
+        open_popup({"ID_COMMON_NO", "ID_COMMON_YES"}, "ID_REPLAY_EDITOR_QUIT", [this](int option) {
+            if (option != 1) return;
+            exiting_ = true; // Flow message 145
+            if (model_.exit_editor) model_.exit_editor();
+        }, true);
+    };
+    if (!ui_visible_) {
+        if (k == 6) { set_mode(kPlay); movie_state(kStartPlaybackReplay); }
+        else if (k == 5 || k == 3) { movie_state(kStopPlaybackReplay); show_hide_ui(true); quit(); }
+        return;
+    }
+    switch (k) {
+    case 0: open_help(); return;
+    case 3: quit(); return;
+    case 5: return; // X: TakePhoto 0x826147C8 needs a signed-in saved profile (CanSaveMedia false here)
+    case 6: if (mode_ != kPlay) set_mode(kPlay); movie_state(kStartPlaybackReplay); return; // RB: play
+    default: break;
+    }
+    if (mode_ == kInstantReplay) { // INFERRED (0x82613988): A leaves the instant replay for the edit timeline
+        if (k == 2) {
+            instant_ = false;
+            set_mode(kEditTimeline);
+            movie_state(kMainEditMode);
+            marker_ = -1;
+            refresh_cursor();
+        }
+        return;
+    }
+    switch (k) {
+    case 2: { // A
+        if (over_marker() == 2) { // on a key: jump onto it, edit it when A is released
+            const int b = marker_at_cursor();
+            if (b > 0) take_.param = take_.camera.start(b);
+            marker_ = 3;
+            refresh_cursor();
+            pending_orbit_edit_ = true;
+            return;
+        }
+        if (marker_at_cursor() != -1 || take_.param <= kMarkerEdge || take_.param >= kMarkerEdgeHigh) return; // buzz
+        set_mode(kEditSimpleEffects);
+        movie_state(kHideToggle); // 0x82614DC8
+        movie_state(kEffectsMode);
+        return;
+    }
+    case 9: show_cursor(false); set_mode(kMoveStartEnd); return; // LB: move the start / end heads
+    case 32: if (over_marker() != 0) { // D-pad up released: delete the clip / key marker
+            const bool clip = over_marker() == 1;
+            open_popup({"ID_COMMON_NO", "ID_COMMON_YES"}, clip ? "ID_REPLAY_EDITOR_DELETE_CLIP_DESC" : "ID_REPLAY_EDITOR_DELETE_KEY_DESC",
+                       [this](int option) { if (option == 1) { delete_marker(); refresh_cursor(); } }, false);
+        }
+        return;
+    case 33: // D-pad down released: a clip marker
+        if (marker_at_cursor() != -1 || take_.param <= kMarkerEdge || take_.param >= kMarkerEdgeHigh) return;
+        if (marker_limit()) { show_marker_limit(); return; }
+        if (any_soft_markers_in_clip()) {
+            open_popup({"ID_COMMON_NO", "ID_COMMON_YES"}, "ID_REPLAY_EDITOR_POPUP_CLIPMARKER",
+                       [this](int option) { if (option == 1) insert_clip_marker(); refresh_cursor(); }, false); // InsertClipNearSoftKeysCallback
+            return;
+        }
+        insert_clip_marker();
+        refresh_cursor();
+        return;
+    case 34: jump_key(-1); refresh_cursor(); return; // D-pad left released
+    case 35: jump_key(1); refresh_cursor(); return;  // D-pad right released
+    case 46: // A released: edit the key the A press jumped to
+        if (!pending_orbit_edit_) return;
+        pending_orbit_edit_ = false;
+        switch (camera_type(take_.camera.intervals[static_cast<std::size_t>(take_.camera.at(take_.param))].selectors)) {
+        case CameraType::follow: enable_camera(CameraType::follow, true, false, true); break;
+        case CameraType::tripod: enable_camera(CameraType::tripod, true, false, true); break;
+        case CameraType::free: enable_camera(CameraType::free, true, false, true); break;
+        case CameraType::game: break;
+        }
+        return;
+    default: return;
+    }
+}
+void ReplayEditorScreen::effects_key(int k) { // 0x82612038 (stock)
+    switch (k) {
+    case 0: open_help(); return;
+    case 2: if (selected_row() != 7 && selected_row() != 8) check_camera_overwrite(); return;
+    case 3:
+        apply_simple_effects();
+        if (mode_ != kEditTimeline) { movie_state(kShowToggle); set_mode(kEditTimeline); camera_edit_active_ = false; }
+        movie_state(kMainEditMode);
+        refresh_cursor();
+        return;
+    case 12: edit_index_ = (edit_index_ + 8) % 9; movie_state(kRefreshEffectsMenu); return; // 0x8250AA78
+    case 13: edit_index_ = (edit_index_ + 1) % 9; movie_state(kRefreshEffectsMenu); return; // 0x8250A9C8
+    case 14: case 15: { // 0x8250ADF8 / 0x8250AB28: Speed -+10 (10..100), Shake cycles Off / Low / Medium / High
+        const int d = k == 15 ? 1 : -1;
+        if (selected_row() == 7) speed_ = std::clamp(speed_ + 10 * d, 10, 100);
+        else if (selected_row() == 8) shake_ = (shake_ + d + 4) % 4;
+        else return;
+        movie_state(kUpdateEffectValues);
+        return;
+    }
+    default: return;
+    }
+}
+
+void ReplayEditorScreen::pad(const ReplayPad& p, double seconds) {
+    if (!is_open()) return;
+    const bool popup_open = popup_screen && popup_screen->is_open();
+    const bool help_open = help_screen && help_screen->is_open();
+    if (popup_open || help_open) { // the popup / help state has the pad (FE keys 2 A, 3 B, 12 / 13 up / down)
+        FeScreen* top = popup_open ? static_cast<FeScreen*>(popup_screen) : static_cast<FeScreen*>(help_screen);
+        const auto edge = [&](std::uint16_t bit) { return (p.buttons & bit) && !(previous_.buttons & bit); };
+        if (edge(0x1000)) top->input(FeInput::select);
+        if (edge(0x2000) && top->input(FeInput::back)) top->close();
+        if (edge(0x0001)) top->input(FeInput::up);
+        if (edge(0x0002)) top->input(FeInput::down);
+        if (edge(0x0004)) top->input(FeInput::left);
+        if (edge(0x0008)) top->input(FeInput::right);
+        previous_ = p;
+        tick_clock_ = 0.0;
+        return;
+    }
+    // Fixed 60 Hz FE / BE ticks (digital keys, OnUpdate's per-tick analogue state).
+    tick_clock_ += seconds;
+    for (int n = 0; tick_clock_ >= kTick && n < 8; ++n) { tick_clock_ -= kTick; tick(p); }
+    if (tick_clock_ > kTick) tick_clock_ = 0.0;
+    previous_ = p;
+    if (!input_active_ || !ready_ || exiting_ || take_.length <= 0.0) return;
+    // Continuous application of the per-tick (60 Hz) and per-render-frame (30 Hz) steps, so the take moves at display rate.
+    const double ticks = seconds / kTick, frames = seconds * kRenderRate;
+    if ((mode_ == kInstantReplay || mode_ == kEditTimeline) && cursor_v_ != 0.0) { move_cursor(cursor_v_ * ticks); refresh_cursor(); }
+    if (mode_ == kMoveStartEnd) {
+        if (start_v_ != 0.f) { // MoveStartHeadFrame 0x82509D68: start <= end - 0.1, the playhead follows
+            take_.start_head = std::clamp(std::min(take_.start_head + start_v_ * ticks, take_.end_head - 0.1), 0.0, 1.0);
+            take_.param = take_.start_head;
+            movie_state(kMoveStartMarker);
+        } else if (end_v_ != 0.f) { // MoveEndHeadFrame 0x82509E78: end >= start + 0.1
+            take_.end_head = std::clamp(std::max(take_.end_head + end_v_ * ticks, take_.start_head + 0.1), 0.0, 1.0);
+            take_.param = take_.end_head;
+            movie_state(kMoveEndMarker);
+        }
+        refresh_cursor();
+    }
+    if (zoom_delta_ != 0.f && mode_ >= kEditOrbitCam && mode_ <= kEditFreeCam) { zoom(static_cast<float>(zoom_delta_ * ticks)); movie_state(kUpdateZoom); }
+    update_cameras(frames);
+    if (mode_ == kPlay) { // ICELITEAuthor::AdvanceAnimation 0x82C85950: param += mSimTime / Length * dT, mSimTime = clamp(TIME_SCALE * 0.01, 0.01, 1)
+        const float sim = std::clamp(take_.time.value(take_.param).scale * 0.01f, 0.01f, 1.f);
+        take_.param = std::min(take_.param + sim / take_.length * seconds, take_.end_head);
+        refresh_cursor();
+        const auto frame = [&](double q) { return static_cast<int>(q * take_.length * 30.0 + 0.0005); };
+        if (frame(take_.param) >= frame(take_.end_head)) { camera_edit_active_ = false; return_to_timeline(); } // OnUpdate mode 1
+    }
+}
+
+void ReplayEditorScreen::tick(const ReplayPad& p) {
+    // cInputPad::Update 0x82966F30 per button record + the Apt key commands (FrontEndManager poll 0x825DFDC8).
+    const auto l = stick(p.lx, p.ly), r = stick(p.rx, p.ry);
+    std::array<float, kButtons> v{};
+    const auto bit = [&](std::uint16_t b) { return (p.buttons & b) ? 1.f : 0.f; };
+    v[DUp] = bit(0x0001); v[DDown] = bit(0x0002); v[DLeft] = bit(0x0004); v[DRight] = bit(0x0008);
+    v[Start] = bit(0x0010); v[Back] = bit(0x0020); v[LStick] = bit(0x0040); v[RStick] = bit(0x0080);
+    v[LB] = bit(0x0100); v[RB] = bit(0x0200); v[A] = bit(0x1000); v[B] = bit(0x2000); v[X] = bit(0x4000); v[Y] = bit(0x8000);
+    v[LT] = p.left_trigger / 255.f; v[RT] = p.right_trigger / 255.f;
+    v[LSR] = std::max(0.f, l[0]); v[LSL] = std::max(0.f, -l[0]); v[LSU] = std::max(0.f, l[1]); v[LSD] = std::max(0.f, -l[1]);
+    v[RSR] = std::max(0.f, r[0]); v[RSL] = std::max(0.f, -r[0]); v[RSU] = std::max(0.f, r[1]); v[RSD] = std::max(0.f, -r[1]);
+    std::array<bool, kButtons> pressed{}, released{}, repeat{};
+    for (int b = 0; b < kButtons; ++b) {
+        const auto i = static_cast<std::size_t>(b);
+        const bool now = v[i] > 0.5f;
+        if (debounce_[i] < 3) ++debounce_[i];
+        else if (now != held_[i]) { held_[i] = now; pressed[i] = now; released[i] = !now; debounce_[i] = 0; }
+        if (held_[i]) {
+            if (repeat_counter_[i] == 0) { repeat[i] = true; repeat_counter_[i] = 24; }
+            else if (--repeat_counter_[i] == 0) { repeat[i] = true; repeat_counter_[i] = 12; }
+        } else repeat_counter_[i] = 0;
+    }
+    std::array<bool, 56> fire{};
+    const std::array<int, 12> press_of{Start, Back, A, B, Y, X, RB, RT, RStick, LB, LT, LStick};
+    for (std::size_t k = 0; k < 12; ++k) fire[k] = pressed[static_cast<std::size_t>(press_of[k])];
+    const std::array<int, 4> dpad{DUp, DDown, DLeft, DRight}, ls{LSU, LSD, LSL, LSR}, rs{RSU, RSD, RSL, RSR};
+    for (std::size_t d = 0; d < 4; ++d) {
+        const auto dp = static_cast<std::size_t>(dpad[d]), lsd = static_cast<std::size_t>(ls[d]), rsd = static_cast<std::size_t>(rs[d]);
+        fire[12 + d] = repeat[lsd] || repeat[dp];
+        fire[16 + d] = repeat[dp];
+        fire[20 + d] = repeat[rsd];
+        fire[24 + d] = repeat[lsd];
+        fire[28 + d] = released[lsd] || released[dp];
+        fire[32 + d] = released[dp];
+        fire[36 + d] = released[lsd];
+        fire[40 + d] = released[rsd];
+    }
+    for (std::size_t k = 0; k < 12; ++k) fire[44 + k] = released[static_cast<std::size_t>(press_of[k])];
+    for (int k = 0; k < 56; ++k) if (fire[static_cast<std::size_t>(k)]) key(k);
+
+    // OnUpdate 0x82610F18 (the analogue part).
+    if (!input_active_ || !ready_ || exiting_ || pending_orbit_edit_) return;
+    if ((popup_screen && popup_screen->is_open()) || (help_screen && help_screen->is_open())) return;
+    const bool dpu = v[DUp] > 0.5f, dpd = v[DDown] > 0.5f, dpl = v[DLeft] > 0.5f, dpr = v[DRight] > 0.5f; // cInput::GetState 74..77
+    const auto clamp = [](float x, float lim) { return std::clamp(x, -lim, lim); };
+    switch (mode_) {
+    case kPlay: camera_edit_active_ = false; refresh_cursor(); break;
+    case kMoveStartEnd:
+        start_v_ = smooth_scrub(start_v_, l[0] * 0.005f);
+        end_v_ = start_v_ != 0.f ? 0.f : smooth_scrub(end_v_, r[0] * 0.005f);
+        break;
+    case kInstantReplay:
+    case kEditTimeline: {
+        camera_edit_active_ = mode_ == kInstantReplay;
+        trigger_v_ = smooth_scrub(trigger_v_, (v[RT] - v[LT]) * 0.005f);
+        cursor_v_ = trigger_v_;
+        if (mode_ == kInstantReplay) { // the one-shot follow camera of the instant replay (sticks while not scrubbing)
+            const bool input = l[1] != 0.f || r[0] != 0.f || r[1] != 0.f || dpu || dpd || dpl || dpr;
+            const bool in_range = take_.param > kMarkerEdge && take_.param < kMarkerEdgeHigh;
+            if (trigger_v_ == 0.f && in_range && input && !orbit_active_) {
+                orbit_active_ = true;
+                cam_a_ = cam_b_ = cam_c_ = cam_height_ = 0.f;
+                if (!setup_camera(CameraType::follow, false, false)) orbit_active_ = false;
+            } else if (trigger_v_ != 0.f && orbit_active_) { orbit_active_ = false; end_setup(); }
+            if (orbit_active_) {
+                cam_a_ = clamp(r[0] * 2.5f, 3.f); cam_b_ = clamp(r[1] * 2.5f, 3.f); cam_c_ = -clamp(l[1], 0.2f);
+                cam_height_ = dpu ? 0.01f : dpd ? -0.01f : 0.f;
+            }
+        }
+        refresh_cursor();
+        break;
+    }
+    case kEditOrbitCam:
+    case kEditTripodCam: { // 82610C08 / inline: degrees per render frame, metres per frame
+        const bool gate = mode_ == kEditTripodCam || (take_.param > kMarkerEdge && take_.param < kMarkerEdgeHigh);
+        cam_a_ = gate ? clamp(r[0] * 2.5f, 3.f) : 0.f;
+        cam_b_ = gate ? clamp(r[1] * 2.5f, 3.f) : 0.f;
+        cam_c_ = gate ? -clamp(l[1], 0.2f) : 0.f;
+        cam_height_ = dpu ? 0.01f : dpd ? -0.01f : 0.f;
+        zoom_delta_ = dpr ? 0.5f : dpl ? -0.5f : 0.f;
+        break;
+    }
+    case kEditGameCam: zoom_delta_ = dpr ? 0.5f : dpl ? -0.5f : 0.f; cam_height_ = 0.f; break;
+    case kEditFreeCam: {
+        free_g_ = clamp(r[1] * 2.5f, 0.8f) * 2.f;
+        free_f_ = clamp(r[0] * 2.5f, 0.8f) * 2.f;
+        free_e_ = clamp(l[1], 0.2f);
+        free_d_ = clamp(l[0], 0.2f);
+        zoom_delta_ = dpr ? 0.5f : dpl ? -0.5f : 0.f;
+        free_height_ = clamp(free_height_ + (dpu ? 0.015f : dpd ? -0.015f : 0.f), 0.2f);
+        cam_height_ = free_height_;
+        free_height_ *= 0.6f;
+        break;
+    }
+    case kEditSloMo: { // SimUpdate 825071B8 case 12: TIME_SCALE +-1 % per tick, 3..100
+        const int d = l[1] >= 0.2f ? 1 : l[1] <= -0.2f ? -1 : 0;
+        const auto& in = take_.time.intervals[static_cast<std::size_t>(take_.time.at(take_.param))];
+        const float now = take_.time.keys[static_cast<std::size_t>(in.key0)].scale + static_cast<float>(d);
+        if (now > 2.f && now <= 100.f) take_.time.keys[static_cast<std::size_t>(in.key0)].scale = take_.time.keys[static_cast<std::size_t>(in.key1)].scale = now;
+        break;
+    }
+    case kFrameStep: { // GetFrameDelta 0x82C7EF20: half a 30 fps frame per step
+        if (cursor_v_ != 0.0) { move_cursor((cursor_v_ < 0.0 ? -0.5 : 0.5) / (take_.length * 30.0)); cursor_v_ = 0.0; refresh_cursor(); }
+        break;
+    }
+    default: break;
+    }
+}
+
+void ReplayEditorScreen::update(double seconds) {
+    RetailScreen::update(seconds);
+    if (popup_screen && popup_screen->is_open()) popup_screen->update(seconds);
+    if (help_screen && help_screen->is_open()) help_screen->update(seconds);
+    // the head positions shown by the movie (kMoveStartMarker / kMoveEndMarker follow MoveStart/EndHeadFrame)
+    const auto frame = [&](double q) { return static_cast<int>(q * take_.length * 30.0 + 0.0005); };
+    if (frame(take_.start_head) != last_start_frame_) { last_start_frame_ = frame(take_.start_head); movie_state(kMoveStartMarker); }
+    if (frame(take_.end_head) != last_end_frame_) { last_end_frame_ = frame(take_.end_head); movie_state(kMoveEndMarker); }
+}
+
+void ReplayEditorScreen::render(std::vector<render::UiVertex>& v, std::vector<render::UiBatch>& b) const {
+    RetailScreen::render(v, b);
+    // DrawHardCuts 0x82508E08 / DrawMarkers 0x82509298: clip bands and marker quads over the timeline (817 px wide at mCustomRender).
+    // Drawn by the custom control "CustomTimeline" (mCustomRender, AptRenderingIntegration::CustomControlRender 0x825D4828 ->
+    // 0x82509B80) when the take is live and BE+0x23C (UI shown) is set; the markers also need BE+0x23D (show markers).
+    auto* p = player();
+    if (p && ui_visible_ && take_.length > 0.0) {
+        AptInstance* custom = p->root().find("mCustomRender");
+        if (custom && custom->visible()) {
+            AptMatrix m{};
+            float alpha = 1.f; // ColourScale: only its alpha is used (EnableTimeline sets mCustomRender._alpha 0 in the effects menu)
+            for (const AptInstance* i = custom; i && i != &p->root(); i = i->parent()) { // world = parent ... * local
+                const auto& l = i->matrix();
+                m = AptMatrix{l.a * m.a + l.c * m.b, l.b * m.a + l.d * m.b, l.a * m.c + l.c * m.d, l.b * m.c + l.d * m.d,
+                              l.a * m.tx + l.c * m.ty + l.tx, l.b * m.tx + l.d * m.ty + l.ty};
+                alpha *= i->colour().mul[3];
+            }
+            const float sw = static_cast<float>(std::max(1u, p->movie().asset->width)), sh = static_cast<float>(std::max(1u, p->movie().asset->height));
+            const float x_scale = render::frame_x_scale(apt_screen());
+            const auto put = [&](float x, float y, float u, float w, const std::array<float, 4>& c, std::uint32_t tex) {
+                render::UiVertex vert;
+                const float sx = m.a * x + m.c * y + m.tx, sy = m.b * x + m.d * y + m.ty;
+                vert.position[0] = (2.f * sx / sw - 1.f) * x_scale;
+                vert.position[1] = 2.f * sy / sh - 1.f;
+                vert.uv[0] = u; vert.uv[1] = w;
+                for (int k = 0; k < 4; ++k) vert.colour[k] = c[static_cast<std::size_t>(k)];
+                vert.texture = tex;
+                v.push_back(vert);
+            };
+            const auto quad = [&](float x0, float y0, float x1, float y1, const std::array<float, 4>& c, std::uint32_t tex) {
+                const auto first = static_cast<std::uint32_t>(v.size());
+                put(x0, y0, 0, 0, c, tex); put(x1, y0, 1, 0, c, tex); put(x1, y1, 1, 1, c, tex);
+                put(x0, y0, 0, 0, c, tex); put(x1, y1, 1, 1, c, tex); put(x0, y1, 0, 1, c, tex);
+                b.push_back({first, 6, false});
+            };
+            const auto& c = take_.camera;
+            const int current = c.at(take_.param);
+            {
+                constexpr std::uint32_t untextured = 0xFFFFFFFFu; // the Apt renderer's solid fill (apt_renderer.cpp)
+                for (int i = 0; i < c.count(); ++i) { // clip bands (camera tab colours, dim / lit for the current clip)
+                    const double lo = std::max(c.start(i), take_.start_head), hi = std::min(c.end(i), take_.end_head);
+                    if (hi <= lo) continue;
+                    const bool lit = i == current;
+                    std::array<float, 4> col{};
+                    switch (camera_type(c.intervals[static_cast<std::size_t>(i)].selectors)) {
+                    case CameraType::follow: col = lit ? std::array<float, 4>{0.74f, 0.74f, 0.19f, 0.85f} : std::array<float, 4>{0.41f, 0.41f, 0.19f, 0.65f}; break;
+                    case CameraType::tripod: col = lit ? std::array<float, 4>{0.29f, 0.54f, 0.65f, 0.85f} : std::array<float, 4>{0.12f, 0.28f, 0.36f, 0.65f}; break;
+                    case CameraType::free: col = lit ? std::array<float, 4>{0.52f, 0.72f, 0.36f, 0.85f} : std::array<float, 4>{0.27f, 0.40f, 0.15f, 0.65f}; break;
+                    case CameraType::game: col = lit ? std::array<float, 4>{0.53f, 0.53f, 0.53f, 0.85f} : std::array<float, 4>{0.30f, 0.30f, 0.35f, 0.65f}; break;
+                    }
+                    col[3] *= alpha;
+                    if (col[3] > 0.f) quad(static_cast<float>(lo * 817.0), 3.f, static_cast<float>(hi * 817.0), 30.f, col, untextured);
+                }
+            }
+            if (marker_textures && show_markers_ && alpha > 0.f) { // the control's ColourScale alpha covers the markers too (hidden in the effects menu)
+                const int over = marker_at_cursor();
+                const bool editing = mode_ >= kEditOrbitCam && mode_ <= kEditFreeCam;
+                for (int i = 1; i < c.count(); ++i) {
+                    if (editing && i == over) continue; // the marker being edited is not drawn
+                    const bool clip = c.hard_cut_after(i - 1), glow = i == over;
+                    const auto* t = marker_textures(clip ? (glow ? "replay:marker_glow" : "replay:marker_default") : (glow ? "replay:key_glow" : "replay:key_default"));
+                    if (!t) continue;
+                    const float x = static_cast<float>(c.start(i) * 817.0) - 0.5f;
+                    quad(x - 6.5f, 0.f, x + 6.5f, 51.f, {1.f, 1.f, 1.f, alpha}, t->slot);
+                }
+            }
+        }
+    }
+    if (help_screen && help_screen->is_open()) help_screen->render(v, b);
+    if (popup_screen && popup_screen->is_open()) popup_screen->render(v, b);
+}
+
+std::optional<AptValue> ReplayEditorScreen::native(std::string_view object, std::string_view method, std::span<const AptValue> args) {
+    if (object == "Game" && method == "IsDemo") return AptValue::of(false);
+    if (object != "FEReplayMenu") return std::nullopt;
+    const double len = take_.length;
+    const auto frames = [&](double p) { return static_cast<int>(len * p * 30.0 + 0.0005); }; // 30 fps editor frames
+    if (method == "GetCursorPosition") return AptValue::of(frames(take_.param));
+    if (method == "GetPlayheadPosition") return AptValue::of(take_.param);
+    if (method == "GetFrameCount") return AptValue::of(frames(1.0));
+    if (method == "GetStartHeadPosition") return AptValue::of(frames(take_.start_head));
+    if (method == "GetEndHeadPosition") return AptValue::of(frames(take_.end_head));
+    if (method == "GetEditIndex") return AptValue::of(edit_index_);
+    if (method == "GetSimpleSpeedSetting") return AptValue::of(speed_);
+    if (method == "IsFilmDLCInstalled") return AptValue::of(false); // the "filmpack" unlockable (GetMaxPhotos 0x8250B340)
+    if (method == "GetWaterMarkStatus") return AptValue::of(2);     // Enter 0x82508078: logo_watermark_pro
+    if (method == "GetShakeCamType") return AptValue::of(shake_);
+    if (method == "GetCameraZoomString") { // FormatString("ID_REPLAYEDITOR_ZOOM", element value) (825ADE90)
+        const float lens = edit_key_value().lens;
+        char buf[16];
+        std::snprintf(buf, sizeof buf, lens == std::floor(lens) ? "%.0f" : "%.1f", lens);
+        const std::string s = buf;
+        const std::u16string values[] = {std::u16string(s.begin(), s.end())};
+        return text(u"#" + format_custom(localize ? localize("ID_REPLAYEDITOR_ZOOM") : std::u16string(u"{0}"), values));
+    }
+    if (method == "CanDisplayShowHide") return AptValue::of(mode_ == kPlay || mode_ == kInstantReplay || mode_ == kEditTimeline);
+    if (method == "GetCurrentCameraEditIndex") return AptValue::of(camera_edit_index());
+    if (method == "GetEncodedLength") {
+        const auto seconds = std::to_string(footage_seconds());
+        const std::u16string values[] = {std::u16string(seconds.begin(), seconds.end())};
+        return text(u"#" + format_custom(localize ? localize("ID_REPLAY_EDITOR_LENGTH") : std::u16string(u"{0}"), values));
+    }
+    if (method == "IsEncodedLengthValid") return AptValue::of(footage_seconds() <= 60);
+    if (method == "IsInstantReplayMode") return AptValue::of(instant_);
+    if (method == "UpdateReplayEditorReady") { ready_ = true; return AptValue{}; }
+    if (method == "Ready") { if (ready_) input_active_ = true; return AptValue{}; }
+    if (method == "RefreshCursor") { refresh_cursor(); return AptValue{}; }
+    if (method == "CanSaveMedia") return AptValue::of(false); // HOST: no signed-in saved profile for photos / saved replays / upload
+    if (method == "GetHelpMode") return AptValue::of(help_mode_value());
+    if (method == "GetMode") return AptValue::of(0);
+    if (method == "GetModeText") return text(localize ? localize("ID_REPLAYEDITOR_CHANNEL_CAMERA") : u"#");
+    if (method == "IsOverMarker") return AptValue::of(over_marker() != 0);
+    if (method == "AnySoftMarkersInClip") return AptValue::of(any_soft_markers_in_clip());
+    (void)args;
+    return std::nullopt;
+}
+
+int ReplayEditorScreen::help_mode_value() const { // 0x82613FE8 -> replay_help kInstantReplayMode 0 .. kAdvancedFreeCameraEditMode 9
+    const int sel = selected_row();
+    switch (mode_) {
+    case kEditTimeline: return 1;
+    case kEditOrbitCam: return sel == 4 ? 7 : 3;
+    case kEditTripodCam: return sel == 5 ? 8 : 5;
+    case kEditGameCam: return 4;
+    case kEditFreeCam: return sel == 6 ? 9 : 6;
+    case kEditSimpleEffects: return 2;
+    default: return 0;
+    }
+}
+
+// ---------------------------------------------------------------- replay_help (FE state 13)
+ReplayHelpScreen::ReplayHelpScreen(std::shared_ptr<const AptMovieContext> movie) : RetailScreen(std::move(movie), "ReplayHelp", {"FEReplayMenu"}) {}
+bool ReplayHelpScreen::on_input(FeInput in) {
+    if (in == FeInput::back) return true; // B: back to the editor
+    update_input(key_of(in));             // A: NextHelpPage (the movie)
+    return false;
+}
+std::optional<AptValue> ReplayHelpScreen::native(std::string_view object, std::string_view method, std::span<const AptValue>) {
+    if (object == "FEReplayMenu" && method == "GetHelpMode") return AptValue::of(help_mode ? help_mode() : 0);
+    return std::nullopt;
+}
+
+} // namespace skate3::assets

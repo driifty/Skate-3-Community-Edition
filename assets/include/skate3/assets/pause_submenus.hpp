@@ -178,32 +178,7 @@ private:
     int step_ = 0; // +60
 };
 
-// Create > Replay Editor: replay2/replay_editor2 (FE state 12 Replay2; replay_editor3 is not in the game data). The host records
-// the presentation and shows frame `cursor`; this screen is the timeline / effects / camera UI (FEReplayMenu natives 825AD800).
-struct ReplayModel {
-    int frames = 0;               // recorded frames (the editor's 30 fps time base)
-    double cursor = 0.0;          // playhead frame
-    int start = 0, end = 0;       // start / end heads (frames)
-    bool playing = false;
-    int mode = 6;                 // ReplayEditorMode: 1 Play, 6 EditTimeline, 7 EditOrbitCam, 8 EditTripodCam, 9 EditGameCam, 11 EditSimpleEffects
-    int camera = 3;               // eReplayCameraType of the take: 0 Follow, 1 Tripod, 2 Free, 3 Game
-    int edit_row = 0;             // GetEditIndex: the effects row (kEdit* 0 Follow, 1 Tripod, 2 Game, 7 Speed)
-    int speed = 100, shake = 0;   // GetSimpleSpeedSetting (HOST percent steps) / GetShakeCamType 0..3
-    float scrub = 0.f;            // host analog scrub (-1 rewind .. 1 forward: L / R trigger)
-};
-class ReplayEditorScreen final : public RetailScreen {
-public:
-    ReplayEditorScreen(std::shared_ptr<const AptMovieContext>, ReplayModel&);
-    void update(double seconds) override;
-protected:
-    void on_open() override;
-    bool on_input(FeInput) override;
-    std::optional<AptValue> native(std::string_view object, std::string_view method, std::span<const AptValue> args) override;
-private:
-    void move_playhead();
-    ReplayModel& model_;
-    double last_cursor_ = -1.0;
-};
+// Create > Replay Editor: replay_editor.hpp (ReplayEditorScreen, FE state 12).
 
 // SinglePlayer > Edit Skaters: TeamSkater_Selection/team_management (TeamManagement natives 825C3498). The roster, team name
 // and logos are career-save data; without a save the team is the player alone with the empty team name.

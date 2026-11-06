@@ -1,3 +1,22 @@
+Latest checkpoint (2026-11-06, Claude side session, branch `replay-editor` off main 44d7a60, worktree `..\skate3-replay`,
+build `skate3-replay\build-replay`, launcher `build-replay\run.bat`): Create > Replay Editor ported from TU3 (ICELITE take
+editor, FE state 12 `replay2/replay_editor2`, the 35 FEReplayMenu natives, help `replay_help`, popups). Evidence, addresses
+and R / I / H / M labels: `research/REPLAY_EDITOR.md`. Code: `assets/{include/skate3/assets,src}/replay_editor.*` (take
+model with Hermite / Catmull-Rom keys, hard cuts, Setup / EndSetup, follow / tripod / free / game + advanced cameras, lens,
+shake, speed, timeline overlay with the retail marker icons), `viewer/examples/replay_host.hpp` (5400-sample recorder stamped
+with presentation time, TU3 nlerp / slerp blend, ICE camera -> FreeFlyCamera), wiring in `viewer/examples/pause_menu_host.hpp`
+and `tools/deck_viewer/main.cpp` (`--replay-trace`, menu-input `replay` and `rpad=` test hooks). The old placeholder in
+pause_submenus.* is gone. Verified by hidden runs (University, Easy, scripted ride via `--f8-replay`): play at a constant
+parameter rate with the frame time, no frame over 50 ms, every timeline control, effects menu, Speed 50 % on one clip,
+tripod orbit and free move, help, quit popup back to the game; screens from the retail movies (REPLAY_EDITOR.md section 6).
+BLOCKED: an orphaned `CL.exe` (PID 29068, started 11:15 by this session's first build, parent Tracker 45372) still holds
+`tools/deck_viewer/main.cpp` and `viewer/examples/pause_menu_host.hpp` open, so neither can be written; not killed (the user
+asked to be asked first). Once it is gone: (1) host `sweep` -> `research::fat_line_query(world, from, to, 0.13)` (TU3's fat
+line; the ray is a stand-in); (2) shake from `replay::load_shake_takes(game_big_dir / "scene.big")` instead of
+`private/replay/shake.txt` (manifest entry marked PROVISIONAL); (3) the richer trace / screenshot hook and `--replay-test`
+drafted in the session scratchpad (edit_main3.py). Also open: help text shows TU3's `^` line breaks literally; living world,
+particles and audio are not recorded. Committed on `replay-editor` only; not pushed or merged.
+
 Latest checkpoint (2026-11-05, Claude, user: "pack it all put in the playtest merge and push everything to main ... including
 the trick shi"): main = c7cec44 (all worlds + DLC, marker / respawn, back-face culling) + origin/main 29d6cc5 (driifty: retail
 scoring base, mission telemetry, audio, HUD, tooling) + `skate3-phys` (Skate 2 port physics: grinds, slides, manuals,

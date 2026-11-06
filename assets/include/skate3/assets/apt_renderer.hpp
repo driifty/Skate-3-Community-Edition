@@ -37,6 +37,7 @@ AptButtonText format_apt_button_text(std::u16string_view);
 // (dimmers) are widened to the whole image on wider screens. At 16:9 (the default) all of it is exactly the
 // original: identical positions, offset 0.
 void set_apt_screen(render::Extent internal);
+render::Extent apt_screen(); // the current extent (custom-control drawing maps stage x the same way)
 // Screen_EdgeOffset in stage units, extended to any aspect. RECOVERED for 16:9 (0) and 4:3 (136 = 160 - (96 - 72):
 // the 160 crop less the change of main.apt's k_SafeFrameLeft 96, 7.5% of 1280, to 7.5% of the 960 shown). INFERRED:
 // the same rule for any shown width V = 720 * aspect, (1280 - V) / 2 - (96 - 0.075 V), whole units as the engine

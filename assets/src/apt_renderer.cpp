@@ -733,6 +733,7 @@ namespace {
 render::Extent apt_screen_extent = render::parity_extent; // set_apt_screen
 }
 void set_apt_screen(render::Extent internal) { if (internal.width && internal.height) apt_screen_extent = internal; }
+render::Extent apt_screen() { return apt_screen_extent; }
 double apt_hud_edge_offset() {
     const auto& e = apt_screen_extent;
     if (std::uint64_t{e.width} * 9 == std::uint64_t{e.height} * 16) return 0.0;

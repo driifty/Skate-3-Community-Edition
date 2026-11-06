@@ -538,7 +538,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::optional<std::filesystem::path> record_dir; // --record DIR: play the script live, one tick and one PNG per frame
         std::filesystem::path score_trace; // ==== scoring ==== --score-trace FILE
         std::filesystem::path camera_profile_path="private/camera.s3cam";bool retail_camera=true,camera_goofy=false,camera_shake=true;std::uint64_t camera_trace_every=0;
-        bool menu_enabled=true,open_menu=false,open_freeskate_options=false,scene_picker=false;int scene_row=1;bool cas_scene=false,cas_resume=false;viewer::host::PauseMenuOptions menu_options;std::string open_menu_screen,menu_inputs;
+        bool menu_enabled=true,open_menu=false,open_freeskate_options=false,scene_picker=false;int scene_row=1;bool cas_scene=false,cas_resume=false;viewer::host::PauseMenuOptions menu_options;std::string open_menu_screen,menu_inputs;bool replay_trace=false;XINPUT_GAMEPAD replay_test_pad{};int replay_test_frames=0;
         std::array<std::array<float,2>,2> menu_test_sticks{}; // --menu-input lstick= / rstick= (the park editor's cursor and camera)
         std::filesystem::path mission_leader_model="private/npcs/leaders/giovanni_reda.s3skater";std::vector<std::pair<std::uint64_t,std::filesystem::path>> mission_shots;std::optional<std::filesystem::path> mission_complete_shot;std::optional<float> mission_follow_diag; // --mission-follow-diag LAG: every 2 s put the player LAG seconds behind the FTL leader on its line (HOST test stand-in for a human follower)
         std::string mission_inspect,mission_entry_inputs;std::filesystem::path mission_bundle="private/missions/University.s3mission",native_profile_dir="private/profile",career_progress_path="private/career-progress.s3host";
@@ -717,6 +717,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             else if(arg=="--menu-screen") open_menu_screen=argv[++i]; // ==== pause submenus ==== open this crossbar row's screen at start (captures)
             else if(arg=="--on-screen-help"){const std::string v=argv[++i];menu_options.settings.trick_analyzer=v=="analyzer";menu_options.settings.manual_meter=v=="meter";} // ==== pause submenus ==== preset Learn > On Screen Help (analyzer|meter|off)
             else if(arg=="--menu-trace") menu_options.trace_screens=true; // ==== pause submenus ==== log the submenu movies' trace() output
+            else if(arg=="--replay-trace") replay_trace=true; // ==== replay editor ==== one REPLAY_FRAME line per presented editor frame (frame-time captures)
             else if(arg=="--menu-input") menu_inputs=argv[++i]; // ==== pause submenus ==== "frame:action,..." FE inputs for captures (up down left right select back option legend tab_next tab_previous pause type=TEXT enter_code)
             else if(arg=="--scene-row") scene_row=std::stoi(argv[++i]); // the picker row whose skater this scene viewer shows
             else if(arg=="--cas") cas_scene=true; // ==== Create-A-Skater ==== (with --scene-picker) the set runs Edit Skater (FE state 15)
@@ -6652,6 +6653,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             {"option",assets::FeInput::option},{"legend",assets::FeInput::legend},{"tab_next",assets::FeInput::tab_next},{"tab_previous",assets::FeInput::tab_previous}};
                         if(const auto in=fe.find(action);in!=fe.end())menu->input(in->second);
                         else if(action=="pause")menu->toggle();
+                        else if(action=="replay"){if(!menu->active())menu->toggle();menu->open_screen("ReplayEditor");} // ==== replay editor ==== Create > Replay Editor (StartHub option 0)
+                        else if(action.starts_with("rpad=")){ // ==== replay editor ==== held editor pad: buttons hex; LT; RT; LX; LY; RX; RY; frames
+                            std::istringstream values(action.substr(5));std::string v;std::vector<std::string> f;while(std::getline(values,v,';'))f.push_back(v);
+                            if(f.size()>=8){replay_test_pad.wButtons=static_cast<WORD>(std::stoul(f[0],nullptr,16));replay_test_pad.bLeftTrigger=static_cast<BYTE>(std::stoi(f[1]));
+                                replay_test_pad.bRightTrigger=static_cast<BYTE>(std::stoi(f[2]));replay_test_pad.sThumbLX=static_cast<SHORT>(std::stoi(f[3]));replay_test_pad.sThumbLY=static_cast<SHORT>(std::stoi(f[4]));
+                                replay_test_pad.sThumbRX=static_cast<SHORT>(std::stoi(f[5]));replay_test_pad.sThumbRY=static_cast<SHORT>(std::stoi(f[6]));replay_test_frames=std::stoi(f[7]);}
+                        }
                         else if(action.starts_with("stick=")){ // ==== Create-A-Skater ==== held stick / shoulder values for N frames (adjust screens)
                             std::istringstream values(action.substr(6));std::string v;float f[5]{};int k=0;
                             while(k<5&&std::getline(values,v,';'))f[k++]=std::stof(v);
@@ -7264,6 +7272,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
             }
             const auto& body = lab.body();
+            const bool replay_cut=reset_since_snapshot; // ==== replay editor ==== a reset is a cut in the recording
             if(reset_since_snapshot)capture_previous();
             const float alpha=held||!interpolate_poses?1.f:static_cast<float>(std::clamp(accumulator/step,0.0,1.0));
             const auto deck_index=lab.full_board()?6u:0u;const auto& previous_deck=previous_board[deck_index];
@@ -7560,7 +7569,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
                 for(unsigned k=0;k<actor_test_copies&&k<viewer.extra_actor_count();++k){ // --actor-test: the same pose, 1.5 m apart along world x
                     auto copy=joints;for(auto& m:copy)m[12]+=1.5f*static_cast<float>(k+1);viewer.set_extra_actor_poses(k,std::move(copy));}
-                if(menu)menu->replay_capture(snapshot,joints,frame_camera,options.screenshot?1.0/60.0:frame_seconds); // ==== replay editor ====
+                if(menu)menu->replay_capture((static_cast<double>(lab.ticks())-1.0+alpha)*step,replay_cut,snapshot,joints,frame_camera,{part_world[23][12],part_world[23][13],part_world[23][14]}); // ==== replay editor ==== presentation time, hips (part 23)
                 viewer.set_character_joint_poses(std::move(joints));
             }
             if(lab.skater()&&(character_part.empty()||wire_volumes)){const auto actor_volumes=lab.skater()->volumes();for(unsigned i=1;i<26;++i){if(i>=24&&!wire_volumes)continue;const auto& current=lab.skater()->state.parts[i].body;const auto pose=viewer::host::interpolate_body(previous_actor[i],current,alpha,100+i);draw_volume(draw,actor_volumes[i],i<24?debug_colour::cyan:debug_colour::yellow,current,pose);}}
@@ -7691,11 +7700,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         std::ofstream out(layout_path);for(const auto& l:lines)out<<l<<'\n';++pe.deleted;}
                 }
             }
-            if(menu&&menu->replay_active()){ // ==== replay editor ==== the recorded frame at the playhead replaces this frame's presentation
-                const auto& g=pad_state.Gamepad;
-                menu->replay_input(found_slot>=0?g.bLeftTrigger/255.f:0.f,found_slot>=0?g.bRightTrigger/255.f:0.f,found_slot>=0?g.sThumbRX/32767.f:0.f,found_slot>=0?g.sThumbRY/32767.f:0.f,options.screenshot?1.0/60.0:frame_seconds);
-                menu->replay_present(viewer);
-            }
+            if(menu&&menu->replay_active()){ // ==== replay editor ==== the editor's pad, then the take at the playhead replaces this frame's presentation
+                menu->replay_trace_=replay_trace;
+                const bool test=replay_test_frames>0;if(test)--replay_test_frames;
+                menu->replay_frame(viewer,test?replay_test_pad:pad_state.Gamepad,test||found_slot>=0,options.screenshot?1.0/60.0:frame_seconds);
+            }else replay_test_frames=0;
             { // ==== team portrait ==== TU3's team cards show each teammate's profile photo (FrontEndState_TeamManagement_Profile_%d
               // .Texture, 0x82640EB0). HOST: once per load, 1.5 s in (the skater has landed from the spawn), one frame is drawn from
               // a camera on the skater's chest side without UI and captured; its crop around the skater fills the card's slot.
