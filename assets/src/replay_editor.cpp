@@ -1333,10 +1333,17 @@ int ReplayEditorScreen::help_mode_value() const { // 0x82613FE8 -> replay_help k
 }
 
 // ---------------------------------------------------------------- replay_help (FE state 13)
-ReplayHelpScreen::ReplayHelpScreen(std::shared_ptr<const AptMovieContext> movie) : RetailScreen(std::move(movie), "ReplayHelp", {"FEReplayMenu"}) {}
+// replay_help's constructor reads mMode = FEReplayMenu.GetHelpMode() once, and its Destroy deletes the class: the movie
+// is loaded per open (ScreenManager OpenScreen / DestroyScreen), so each open shows the current mode's pages.
+ReplayHelpScreen::ReplayHelpScreen(std::shared_ptr<const AptMovieContext> movie) : RetailScreen(std::move(movie), "ReplayHelp", {"FEReplayMenu"}) {
+    rebuild_each_open_ = true;
+}
 bool ReplayHelpScreen::on_input(FeInput in) {
     if (in == FeInput::back) return true; // B: back to the editor
-    update_input(key_of(in));             // A: NextHelpPage (the movie)
+    // A: the movie has no UpdateInput (ScreenManager.UpdateInput would find nothing); its only way to NextHelpPage is
+    // SetState(0) (replay_help.apt 0x19B4), so the native state sends SetScreenState(0). INFERRED: state 13's ReceiveInput
+    // itself was not traced.
+    if (in == FeInput::select) set_state(0);
     return false;
 }
 std::optional<AptValue> ReplayHelpScreen::native(std::string_view object, std::string_view method, std::span<const AptValue>) {

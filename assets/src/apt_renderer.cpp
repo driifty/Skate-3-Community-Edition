@@ -330,6 +330,11 @@ bool AptInstance::word_wrap() const {
     const auto* c = character();
     return c && c->kind == AptCharacter::Kind::text && c->text.word_wrap;
 }
+bool AptInstance::multiline() const {
+    if (multiline_) return *multiline_;
+    const auto* c = character();
+    return c && c->kind == AptCharacter::Kind::text && c->text.multiline;
+}
 std::uint32_t AptInstance::text_alignment() const {
     if (text_alignment_) return *text_alignment_;
     const auto* c = character();
@@ -400,7 +405,12 @@ std::vector<std::u16string> AptInstance::text_lines() const {
     const auto formatted=format_apt_button_text(text_);
     std::vector<std::u16string> lines(1);
     bool cr=false;
+    // TU3's FE text builder 0x82CA14D0 (compare at 82CA1BB8) runs its line loop only when bMultiline (+0x1C) is set, and there
+    // '^' is a forced break: the '^' is overwritten with the line's terminator, so it is not drawn. It never reads bWordWrap
+    // (+0x20). A single-line field keeps '^' as a glyph.
+    const bool caret_breaks=multiline();
     for(char16_t ch:formatted.text){
+        if(ch==u'^'&&caret_breaks){lines.emplace_back();cr=false;continue;}
         if(ch==u'\n'&&cr){cr=false;continue;}
         if(ch==u'\n'||ch==u'\r'){lines.emplace_back();cr=ch==u'\r';continue;}
         cr=false;lines.back().push_back(ch);

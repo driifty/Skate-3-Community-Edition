@@ -201,6 +201,10 @@ public:
     // TextField.wordWrap: the authored flag until a script sets it (popup/sk8popup turns it on for its createTextField body).
     bool word_wrap() const;
     void set_word_wrap(bool v) { word_wrap_ = v; }
+    // TextField.multiline: the authored flag until a script sets it (AptCIH::EnsureStringAllocated 82E59760 passes it as
+    // AptAllocateStringParameters.bMultiline, flag bit 0; wordWrap is bit 1).
+    bool multiline() const;
+    void set_multiline(bool v) { multiline_ = v; }
     // TextFormat.align (0 left, 1 right, 2 center, 3 justify, as the authored field's alignment) once setTextFormat gives one.
     std::uint32_t text_alignment() const;
     void set_text_alignment(std::uint32_t a) { text_alignment_ = a; }
@@ -255,6 +259,7 @@ private:
     std::optional<float> font_size_;
     std::string auto_size_="none";
     std::optional<bool> word_wrap_;
+    std::optional<bool> multiline_;
     std::optional<std::uint32_t> text_alignment_;
     void resize_text_anchor(float previous_width);
 };

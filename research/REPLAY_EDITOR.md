@@ -132,6 +132,17 @@ Selectors per interval (86 SPACE_EYE, 87 SPACE_LOOK, 88 / 89 / 90 AVATAR_EYE / L
   the CCF0007 colour channels; Replay Mode (green screen); the online instant replay; living-world / particle / audio replay.
 - INFERRED: the 30 Hz camera-update rate; the take length; instant-replay A -> edit timeline; avatar orientations for the hips;
   the collision slide and when the collision manager resets.
-- Open: not exercised by the runs: advanced (soft key) cameras, key re-edit, frame step, the marker-limit popup. Localised
-  help text shows TU3's `^` line breaks literally (no Apt-side conversion found in the port yet). The scripted ride does not
-  repeat exactly between real-time runs, so captures of one place cannot be repeated on demand.
+- Help text (2026-11-06 follow-up). R: Apt's `AptCIH::EnsureStringAllocated` 0x82E59760 fills `AptAllocateStringParameters`
+  (bMultiline +0x1C = flag bit 0, bWordWrap +0x20 = bit 1) for `gAptFuncs.pfnAllocateString` = 0x825D6B68 (set in
+  `AptIntegration::SetupCustomCallbacks` 0x825D3840) -> the FE text builder 0x82CA14D0. That builder runs its line loop only
+  when bMultiline is set (it never reads bWordWrap), and there `^` (compare at 0x82CA1BB8) is a forced break whose character
+  is overwritten by the line terminator. The port's `AptInstance::text_lines` now splits multiline fields at `^` (`^^` gives
+  the blank paragraph lines), and scripts can read / set `multiline`. R (movie): `replay_help`'s constructor reads
+  `mMode = GetHelpMode()` once and its only page step is `SetState(0)` -> `NextHelpPage` (no `UpdateInput`; ScreenManager's
+  UpdateInput only forwards to the class), so the port's help screen loads the movie per open (`rebuild_each_open_`) and A
+  sends SetState(0); INFERRED: state 13's ReceiveInput itself was not traced. Verified by a hidden run: Instant Replay help
+  pages 1 / 2, Main Timeline help after a later open (was stuck on the first open's mode), pages 1 / 2 / back to 1.
+- Open: not exercised by the runs: advanced (soft key) cameras, key re-edit, frame step, the marker-limit popup. TU3's
+  builder also wraps on width only in multiline fields while the port wraps on wordWrap (left as is; not a Replay Editor
+  change). The scripted ride does not repeat exactly between real-time runs, so captures of one place cannot be repeated on
+  demand.

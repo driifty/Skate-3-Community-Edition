@@ -488,6 +488,7 @@ AptValue AptScript::clip_property(AptInstance& i, const std::string& name, bool&
             if (name == "textHeight") return AptValue::of(static_cast<double>(i.text_height()));
             if (name == "autoSize") return AptValue::of(std::string(i.auto_size()));
             if (name == "wordWrap") return AptValue::of(i.word_wrap());
+            if (name == "multiline") return AptValue::of(i.multiline());
             if (name == "maxscroll") return AptValue::of(static_cast<double>(i.text_max_scroll()));
             if (name == "scroll") return AptValue::of(static_cast<double>(i.text_scroll()));
         }
@@ -531,6 +532,7 @@ bool AptScript::set_clip_property(AptInstance& i, const std::string& name, const
         if (name == "textColor") { i.set_text_colour(static_cast<std::uint32_t>(value.to_number())); return true; }
         if (name == "scroll") { const auto n=value.to_number();if(std::isfinite(n))i.set_text_scroll(static_cast<unsigned>(std::clamp(n,1.0,static_cast<double>(i.text_max_scroll()))));return true; }
         if (name == "wordWrap") { i.set_word_wrap(value.to_boolean()); return true; }
+        if (name == "multiline") { i.set_multiline(value.to_boolean()); return true; }
         if (name == "autoSize") {
             i.set_auto_size(value.kind==AptValue::Kind::boolean?(value.boolean?"left":"none"):value.to_string());
             return true;

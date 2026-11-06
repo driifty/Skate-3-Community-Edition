@@ -294,3 +294,6 @@ ignored and local; no commits/uploads without explicit instruction.
   menu-input actions (`replay`, `rpad=HEX;LT;RT;LX;LY;RX;RY;FRAMES`, `quit`) timed from the end of the F8 ride;
   `--replay-trace` prints one REPLAY_FRAME line per editor frame, `SKATE3_REPLAY_SHOTS=DIR|N,...` saves screenshots at
   editor frames and `SKATE3_REPLAY_DEBUG=1` prints the camera collision per frame.
+- FE text: in a multiline Apt text field `^` is a forced line break (TU3 FE text builder 0x82CA14D0, gated on
+  AptAllocateStringParameters.bMultiline, not bWordWrap); `AptInstance::text_lines` follows it. A `RetailScreen` whose movie
+  reads native state only in its constructor can set `rebuild_each_open_` to load the movie per open, as ScreenManager does.

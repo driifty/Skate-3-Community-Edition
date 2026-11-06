@@ -16,8 +16,12 @@ shake takes are read from the game's `big/scene.big` (`replay::load_shake_takes`
 cross-check), so `private/replay/shake.txt` is no longer needed (manifest: scene.big retail-direct); the trace prints the
 camera it sets (plus mode, clip camera, speed, shake, heads, popup / help, hips, shake angle) and `SKATE3_REPLAY_SHOTS=DIR|N,..`
 saves screenshots at editor frames; `--replay-test "N,F:action,..."` runs menu inputs timed from the end of the F8 ride
-(+ `quit`). Open: help text shows TU3's `^` line breaks literally; advanced (keyed) cameras, key re-edit and frame step not
-run; living world, particles and audio are not recorded. Committed on `replay-editor` only; not pushed or merged.
+(+ `quit`). Second follow-up (user: "Yes, fix it"): TU3's FE text builder 0x82CA14D0 breaks lines at `^` in multiline fields
+(bMultiline, traced through AptCIH::EnsureStringAllocated 0x82E59760); `AptInstance::text_lines` does the same now. The help
+screen also loads its movie per open (its constructor reads GetHelpMode once) and A sends SetState(0) -> NextHelpPage, so
+the title follows the mode and the pages turn (hidden run verified). Open: advanced (keyed) cameras, key re-edit and frame
+step not run; living world, particles and audio are not recorded; TU3 wraps on width only in multiline fields while the port
+wraps on wordWrap. Committed on `replay-editor` only; not pushed or merged.
 
 Latest checkpoint (2026-11-05, Claude, user: "pack it all put in the playtest merge and push everything to main ... including
 the trick shi"): main = c7cec44 (all worlds + DLC, marker / respawn, back-face culling) + origin/main 29d6cc5 (driifty: retail
