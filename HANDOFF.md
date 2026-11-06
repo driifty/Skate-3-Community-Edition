@@ -9,13 +9,15 @@ and `tools/deck_viewer/main.cpp` (`--replay-trace`, menu-input `replay` and `rpa
 pause_submenus.* is gone. Verified by hidden runs (University, Easy, scripted ride via `--f8-replay`): play at a constant
 parameter rate with the frame time, no frame over 50 ms, every timeline control, effects menu, Speed 50 % on one clip,
 tripod orbit and free move, help, quit popup back to the game; screens from the retail movies (REPLAY_EDITOR.md section 6).
-BLOCKED: an orphaned `CL.exe` (PID 29068, started 11:15 by this session's first build, parent Tracker 45372) still holds
-`tools/deck_viewer/main.cpp` and `viewer/examples/pause_menu_host.hpp` open, so neither can be written; not killed (the user
-asked to be asked first). Once it is gone: (1) host `sweep` -> `research::fat_line_query(world, from, to, 0.13)` (TU3's fat
-line; the ray is a stand-in); (2) shake from `replay::load_shake_takes(game_big_dir / "scene.big")` instead of
-`private/replay/shake.txt` (manifest entry marked PROVISIONAL); (3) the richer trace / screenshot hook and `--replay-test`
-drafted in the session scratchpad (edit_main3.py). Also open: help text shows TU3's `^` line breaks literally; living world,
-particles and audio are not recorded. Committed on `replay-editor` only; not pushed or merged.
+Follow-up the same day (user: "Yes, kill it"): the orphaned CL.exe from this session's first build (PID 29068) that held
+main.cpp and pause_menu_host.hpp was stopped. Then: the camera collision is TU3's HandleCollision (two fat-line tests through
+`research::fat_line_query`: move test + first-frame line of sight, hold / slide; free camera held 0.13 m above the ground);
+shake takes are read from the game's `big/scene.big` (`replay::load_shake_takes`, 13 takes / 1634 frames, equal to the Python
+cross-check), so `private/replay/shake.txt` is no longer needed (manifest: scene.big retail-direct); the trace prints the
+camera it sets (plus mode, clip camera, speed, shake, heads, popup / help, hips, shake angle) and `SKATE3_REPLAY_SHOTS=DIR|N,..`
+saves screenshots at editor frames; `--replay-test "N,F:action,..."` runs menu inputs timed from the end of the F8 ride
+(+ `quit`). Open: help text shows TU3's `^` line breaks literally; advanced (keyed) cameras, key re-edit and frame step not
+run; living world, particles and audio are not recorded. Committed on `replay-editor` only; not pushed or merged.
 
 Latest checkpoint (2026-11-05, Claude, user: "pack it all put in the playtest merge and push everything to main ... including
 the trick shi"): main = c7cec44 (all worlds + DLC, marker / respawn, back-face culling) + origin/main 29d6cc5 (driifty: retail

@@ -30,6 +30,7 @@
 #include "skate3/assets/object_dropper.hpp"
 #include "skate3/assets/replay_editor.hpp"
 #include "replay_host.hpp"
+#include "skate3/camera_sweep.hpp"
 #include "../src/startup_fe_sound.hpp"
 #include <windows.h>
 #include <Xinput.h>
@@ -305,11 +306,32 @@ public:
         const auto av=replay_rec_.avatars(s);
         const auto pose=replay_screen_->camera_pose(av);
         const auto eye=replay_screen_->resolve_collision(pose,av);
-        viewer.set_gameplay_camera(replay_camera(pose,eye,take,replay_screen_->shake_takes));
-        if(replay_trace_){const auto& c=viewer.camera();std::cout<<"REPLAY_FRAME param "<<take.param<<" mode "<<replay_screen_->mode()<<" clips "<<take.camera.count()
-            <<" eye "<<c.position.x<<','<<c.position.y<<','<<c.position.z<<" fov "<<c.fov_y<<" dt "<<seconds<<'\n';}
+        const auto c=replay_camera(pose,eye,take,replay_screen_->shake_takes);
+        viewer.set_gameplay_camera(c);
+        ++replay_frames_;
+        if(replay_trace_){
+            std::cout<<"REPLAY_FRAME "<<replay_frames_<<" dt "<<seconds<<" param "<<take.param<<" t "<<(s.time-replay_rec_.first())<<" mode "<<replay_screen_->mode()
+                <<" clips "<<take.camera.count()<<" cam "<<static_cast<int>(assets::replay::camera_type(take.camera.intervals[static_cast<std::size_t>(take.camera.at(take.param))].selectors))
+                <<" scale "<<take.time.value(take.param).scale<<" shake "<<take.shake.value(take.param).type<<" heads "<<take.start_head<<','<<take.end_head
+                <<" popup "<<(replay_popup_&&replay_popup_->is_open())<<" help "<<(replay_help_&&replay_help_->is_open())<<" edit "<<replay_screen_->camera_edit_active()
+                <<" eye "<<c.position.x<<','<<c.position.y<<','<<c.position.z<<" yaw "<<c.yaw<<" pitch "<<c.pitch<<" roll "<<c.roll<<" fov "<<c.fov_y
+                <<" hips "<<s.hips.x<<','<<s.hips.y<<','<<s.hips.z;
+            const auto still=replay_camera(pose,eye,take,{}); // the same frame without the clip's shake
+            const Vec3 fa=c.forward(),fb=still.forward();
+            std::cout<<" shake_deg "<<std::acos(std::clamp(fa.x*fb.x+fa.y*fb.y+fa.z*fb.z,-1.f,1.f))*57.29578f
+                <<" shake_m "<<std::sqrt((c.position.x-still.position.x)*(c.position.x-still.position.x)+(c.position.y-still.position.y)*(c.position.y-still.position.y)
+                                         +(c.position.z-still.position.z)*(c.position.z-still.position.z))<<'\n';}
+        // Test hook (scripted runs): SKATE3_REPLAY_SHOTS="DIR|N,N,..." saves a screenshot at those editor frames (counted from 1 per run).
+        if(replay_frames_==1){replay_shots_.clear();char* e=nullptr;std::size_t n=0;
+            if(_dupenv_s(&e,&n,"SKATE3_REPLAY_SHOTS")==0&&e){const std::string v=e;const auto bar=v.find('|');
+                if(bar!=std::string::npos){replay_shot_dir_=v.substr(0,bar);std::istringstream in(v.substr(bar+1));std::string f;while(std::getline(in,f,','))if(!f.empty())replay_shots_.push_back(std::stoull(f));}}
+            std::free(e);}
+        if(std::find(replay_shots_.begin(),replay_shots_.end(),replay_frames_)!=replay_shots_.end()){
+            char name[48];std::snprintf(name,sizeof name,"replay_%05llu.png",static_cast<unsigned long long>(replay_frames_));
+            viewer.request_screenshot(std::filesystem::path(replay_shot_dir_)/name);std::cout<<"REPLAY_SHOT "<<name<<'\n';}
     }
     bool replay_trace_=false; // --replay-trace: one line per presented editor frame
+    std::uint64_t replay_frames_=0;std::vector<std::uint64_t> replay_shots_;std::string replay_shot_dir_;
 
     // ==== pause submenus ==== On Screen Help feeds: the Manual Meter per game frame (balance = -right stick Y), the Trick
     // Analyzer when the trick display publishes a trick (its VLT identifier = the scoring_trick name).
@@ -781,15 +803,17 @@ private:
             if(const auto popup=load_movie("source/screens/popup/sk8popup"))try{
                 replay_popup_=std::make_unique<assets::ConfirmPopup>(popup);configure_screen(*replay_popup_);replay_screen_->popup_screen=replay_popup_.get();
             }catch(const std::exception& e){std::cerr<<"Replay popup unavailable: "<<e.what()<<'\n';}
-            replay_screen_->shake_takes=load_replay_shakes(resolve_demo_asset("private/replay/shake.txt"));
-            if(replay_screen_->shake_takes.empty())std::cerr<<"Replay Editor: no camera shake takes (run tools/replay/export_shake.py -> private/replay/shake.txt)\n";
+            if(o.game_big_dir)replay_screen_->shake_takes=assets::replay::load_shake_takes(*o.game_big_dir/"scene.big"); // ICELite.bin context 1000
+            {std::size_t takes=0,frames=0;for(const auto& s:replay_screen_->shake_takes)if(!s.frames.empty()){++takes;frames+=s.frames.size();}
+             if(takes==0)std::cerr<<"Replay Editor: no camera shake takes (needs --game-data: big/scene.big data/scene/ICELite.bin)\n";
+             else std::cout<<"REPLAY shake takes "<<takes<<" ("<<frames<<" frames) from scene.big\n";}
             replay_model_.avatars=[this](double param){return replay_rec_.avatars(replay_rec_.sample(replay_rec_.first()+param*replay_rec_.seconds()));};
-            replay_model_.sweep=[this](assets::replay::V3 from,assets::replay::V3 to,float)->std::optional<float>{ // line of sight hips -> camera
+            replay_model_.sweep=[this](assets::replay::V3 from,assets::replay::V3 to,float radius)->std::optional<assets::ReplaySweepHit>{
+                // HandleCollision 0x82682D80 line tests: the TU3 camera fat-line query (swept sphere vs the world triangles).
                 if(!replay_viewer_)return std::nullopt;
-                const Vec3 a=replay_math::skate(from),b=replay_math::skate(to),d{b.x-a.x,b.y-a.y,b.z-a.z};
-                const float len=std::sqrt(d.x*d.x+d.y*d.y+d.z*d.z);if(len<1e-4f)return std::nullopt;
-                const auto hit=replay_viewer_->collision().debug_raycast(a,{d.x/len,d.y/len,d.z/len},len);
-                if(!hit)return std::nullopt;return hit->distance/len;};
+                const auto hit=research::fat_line_query(replay_viewer_->collision(),replay_math::skate(from),replay_math::skate(to),radius);
+                if(!hit)return std::nullopt;
+                return assets::ReplaySweepHit{hit->fraction,replay_math::ice(hit->normal)};};
             replay_model_.exit_editor=[this]{replay_exit_=true;};
         }
         if(const auto timer=load_movie("source/screens/hud2/hudtimer"))try{hud_timer_=std::make_unique<assets::HudTimerScreen>(timer);} // ==== missions ====

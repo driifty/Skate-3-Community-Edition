@@ -2,7 +2,8 @@
 
 Port: `assets/{include/skate3/assets/replay_editor.hpp,src/replay_editor.cpp}` (edit model, cameras, FE state, natives),
 `viewer/examples/replay_host.hpp` (recording + display-rate presentation), `viewer/examples/pause_menu_host.hpp`
-(wiring), `tools/deck_viewer/main.cpp` (capture / frame calls, test hooks), `tools/replay/export_shake.py` (shake data).
+(wiring), `tools/deck_viewer/main.cpp` (capture / frame calls, test hooks). Shake data is read from the game's `big/scene.big`
+at run time; `tools/replay/export_shake.py` is the Python cross-check of that reader (it imports the Rust tree's BIG reader).
 
 Evidence: headless IDA on copies of `sk83_tu3.i64` (`research/private/tu3/symbols/sk83_tu3-replay-*.i64`, dumps
 `symbols/replay-{fe,time,backend*,camera,shake*,timeline,setup}/`). Detailed agent reports (addresses, decompile excerpts) are in
@@ -78,12 +79,17 @@ Selectors per interval (86 SPACE_EYE, 87 SPACE_LOOK, 88 / 89 / 90 AVATAR_EYE / L
   Overwrite rules `CheckCameraOverwrite` 0x82614148 (`ID_REPLAY_EDITOR_REPLACE_CAMERA_DESC` popup, `ClearSoftMarkers` + reset).
 - Shake (channel 4; `UpdateShake` 0x82C8AF50): Off / Low = Jog (type 3) 0.35 / 0.35 / Medium = Jog 1 / 1 / High = RunFast (4) 1 / 1
   (0x8250A6E8). Recorded takes from `scene.big` `data/scene/ICELite.bin` context 1000 "Shake": frame = floor(t x freq x 30) mod N,
-  lerp, scaled by amplitude x sin(fov / 2) / sin(30 deg), applied in camera axes. Exported by `tools/replay/export_shake.py`
-  -> `private/replay/shake.txt` (I: file group k = shake type k; matched by names / magnitudes only).
-- Collision (User_ICELITEWorldManager, only while a camera edit is on and AVOID_STATIC): 40 m from the hips
-  (kICELITEMaxCameraDistance 0x821EB794) and a line test hips -> camera (radius 0.13); the keys follow the corrected eye
-  (HandlePostCollisionOrbitCam 0x82683450). H the port uses `CollisionWorld::debug_raycast` (a ray, not the swept sphere) and the
-  hit point minus 1 %.
+  lerp, scaled by amplitude x sin(fov / 2) / sin(30 deg), applied in camera axes. Read at run time from the game's
+  `big/scene.big` by `replay::load_shake_takes` (13 takes, 1634 frames: the same as the Python cross-check
+  `tools/replay/export_shake.py`) (I: group k = shake type k; matched by names / magnitudes only).
+- Collision (User_ICELITEWorldManager `ResolveAgainstStaticObjects` 0x82683680, only while byte_83037414 is set and AVOID_STATIC):
+  40 m from the hips (kICELITEMaxCameraDistance 0x821EB794), then `HandleCollision` 0x82682D80: nothing when the camera did not
+  move (|move|^2 <= FLT_EPSILON); two fat-line tests of thickness 0.1 x 1.3 = 0.13: (a) the previous post-collision position ->
+  the destination, (b) hips -> destination. First frame after Reset 0x82682A40 with (b) hit: hips + (dest - hips) x max(t - 0.01,
+  0); later frames with (a) hit: hold the previous position, try the slide (I: the move minus its component along the hit normal;
+  the TU3 code is VMX-heavy), use it if clear. The keys follow the corrected eye (HandlePostCollisionOrbitCam 0x82683450; the
+  free camera moves eye and look). Port: both tests are `research::fat_line_query` (TU3's camera fat-line query, camera_sweep.hpp).
+  I: Reset when the collision is not in use (edit timeline, play) and when the editor opens.
 
 ## 5. Effects and timeline (R)
 - Effects menu (A off a marker; rows: internal 0 Follow, 1 Tripod, 2 Game, 3 Free, 4..6 advanced, 7 Speed, 8 Shake; table
@@ -110,17 +116,22 @@ Selectors per interval (86 SPACE_EYE, 87 SPACE_LOOK, 88 / 89 / 90 AVATAR_EYE / L
     on one clip halves that clip only, help, quit popup Yes -> the pause stack closes and play resumes (SHUTDOWN clean).
   - Screens drawn from the retail movies: instant replay, edit timeline with the clip bands / marker / cursor overlay, Pro Edit
     Menu, Tripod / Free camera edit bars with "Zoom 24 mm", Help - Main Timeline.
-- Fixed after the runs: the markers now take the custom control's alpha (they showed over the Pro Edit Menu, verified gone);
-  the collision backs the eye off by the sweep radius (with a thin ray the eye stopped ~1 cm from walls and the 0.1 m near
-  plane cut them: one tripod / free capture beside the University rock wall showed the world inside out). Rechecked tripod
-  (orbit radius constant 2.67 m about the hips) and free (0.1 m per 1/60 s = 0.2 m per 30 Hz update) on the plaza; the
-  wall case itself was not reproduced (the scripted ride does not repeat exactly between real-time runs).
+- Fixed after the first runs: the markers take the custom control's alpha (they showed over the Pro Edit Menu, verified
+  gone); the collision is now TU3's (two fat-line tests via `research::fat_line_query`, section 4) instead of a thin ray that
+  left the eye ~1 cm from walls (one capture beside the University rock wall showed the world inside out through the 0.1 m
+  near plane). Rechecked: tripod orbit radius constant (2.67 m about the hips), free camera 0.1 m per 1/60 s (= 0.2 m per
+  30 Hz update), free camera lowered into the ground held at 0.13 m above the hit surface (eye 74.136 m, 36 hit frames).
+  Pressed against sloped rock at a downward angle the frustum corners (~0.17 m) can still reach past the 0.13 m sphere, as
+  TU3's own 1.3 x near-plane margin allows.
+- End-to-end run with `--replay-test` (inputs timed from the end of the ride): Pro Edit Menu, Shake Medium (Jog take, type 3)
+  on the new clip and its playback, Free Camera via the replace popup, commit, quit popup Yes -> the editor closes;
+  `REPLAY shake takes 13 (1634 frames) from scene.big` (equal to the Python cross-check). The trace's shake angle (the frame's
+  camera against the same frame without shake): 0 on unshaken clips, median 1.84 deg / max 2.97 deg and 2.5 / 3.5 cm while
+  the Medium clip plays (the Jog take peaks at 3.9 deg / 3 cm before the sin(fov / 2) / sin 30 scale).
 - HOST / not ported: photos, saved replays, upload / render-to-web (CanSaveMedia false: the menu falls back to TU3's quit popup);
   the CCF0007 colour channels; Replay Mode (green screen); the online instant replay; living-world / particle / audio replay.
-- INFERRED: the 30 Hz camera-update rate; the take length; instant-replay A -> edit timeline; avatar orientations for the hips.
-- Open: the collision is a thin ray (`debug_raycast`); TU3's fat line is ported as `research::fat_line_query` (camera_sweep.hpp)
-  and should replace it in the host's `sweep`. Shake data still comes from `private/replay/shake.txt` (export_shake.py imports
-  the Rust tree's BIG reader); `replay::load_shake_takes(scene.big)` (compiled, not yet called) reads it straight from the
-  game and should replace the file. Both need `pause_menu_host.hpp`, which could not be written this session (see HANDOFF).
-  Not exercised by the runs: advanced (soft key) cameras, the shake effect on screen, key re-edit, frame step, the
-  marker-limit popup. Localised help text shows TU3's `^` line breaks literally (no Apt-side conversion found in the port yet).
+- INFERRED: the 30 Hz camera-update rate; the take length; instant-replay A -> edit timeline; avatar orientations for the hips;
+  the collision slide and when the collision manager resets.
+- Open: not exercised by the runs: advanced (soft key) cameras, key re-edit, frame step, the marker-limit popup. Localised
+  help text shows TU3's `^` line breaks literally (no Apt-side conversion found in the port yet). The scripted ride does not
+  repeat exactly between real-time runs, so captures of one place cannot be repeated on demand.

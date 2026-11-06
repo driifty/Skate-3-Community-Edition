@@ -342,6 +342,8 @@ void ReplayEditorScreen::on_open() {
     edit_key_ = edit_interval_ = -1;
     setup_inserted_ = false;
     advanced_ = shift_ = false;
+    collide_first_ = true;
+    collide_prev_ = {};
     tick_clock_ = 0.0;
     previous_ = {};
     held_.fill(false);
@@ -700,25 +702,35 @@ CameraPose ReplayEditorScreen::camera_pose(const Avatars& av) const {
     return evaluate_camera(take_, take_.param, av, edit_interval_);
 }
 V3 ReplayEditorScreen::resolve_collision(const CameraPose& pose, const Avatars& av) {
-    // User_ICELITEWorldManager::ResolveAgainstStaticObjects 0x82683680: only cameras with AVOID_STATIC while a camera edit is on.
-    if (!camera_edit_active_ || !pose.avoid_static) return pose.eye;
+    // User_ICELITEWorldManager::ResolveAgainstStaticObjects 0x82683680: only cameras with AVOID_STATIC while byte_83037414 is set
+    // (a camera mode / the instant replay). Otherwise the manager starts over (Reset 0x82682A40; INFERRED: when it is not used).
+    if (!camera_edit_active_ || !pose.avoid_static) { collide_first_ = true; collide_prev_ = {}; return pose.eye; }
     V3 eye = pose.eye;
     bool changed = false;
     const V3 d = eye - av.hips;
     const float dist = length(d);
     if (dist > 40.f) { eye = av.hips + d * (40.f / dist); changed = true; } // kICELITEMaxCameraDistance 40.0 (0x821EB794)
-    std::optional<float> hit;
-    if (model_.sweep) { // HandleCollision 0x82682D80: line of sight hips -> camera, a fat line of radius 0.1 * 1.3
-        constexpr float kRadius = 0.13f;
-        if ((hit = model_.sweep(av.hips, eye, kRadius))) {
-            // The sphere's centre stops one radius short of the surface (HOST while the sweep is a thin ray: back off along it),
-            // so the 0.1 m near plane never cuts the wall.
-            const float len = length(eye - av.hips);
-            const float keep = std::max(*hit * len - kRadius, 0.f);
-            eye = av.hips + (eye - av.hips) * (len > 1e-6f ? keep / len : 0.f);
+    // HandleCollision 0x82682D80: nothing to do when the camera did not move (|move|^2 <= FLT_EPSILON). Two fat-line tests of
+    // thickness near plane 0.1 x 1.3: (a) the previous post-collision position -> the destination, (b) hips -> destination
+    // (line of sight). First frame + LOS hit: hips + (dest - hips) x max(t - 0.01, 0). Later frames + (a) hit: hold the previous
+    // position and try the move without its component along the hit normal (INFERRED reading of the slide), used if clear.
+    std::optional<ReplaySweepHit> los, step;
+    const V3 move = eye - collide_prev_;
+    const auto dot = [](V3 a, V3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; };
+    if (model_.sweep && dot(move, move) > 1.1920929e-07f) {
+        constexpr float kFat = 0.1f * 1.3f;
+        los = model_.sweep(av.hips, eye, kFat);
+        if (collide_first_) {
+            if (los) { eye = av.hips + (eye - av.hips) * std::max(los->fraction - 0.01f, 0.f); changed = true; }
+        } else if ((step = model_.sweep(collide_prev_, eye, kFat))) {
+            const V3 slide = collide_prev_ + (move - step->normal * dot(move, step->normal));
+            eye = model_.sweep(collide_prev_, slide, kFat) ? collide_prev_ : slide;
             changed = true;
         }
+        collide_first_ = false;
     }
+    collide_prev_ = eye;
+    const float hit = step ? step->fraction : los ? los->fraction : -1.f;
     static const bool debug = [] { // test hook: one line per collision-checked frame
         char* v = nullptr;
         std::size_t n = 0;
@@ -727,8 +739,8 @@ V3 ReplayEditorScreen::resolve_collision(const CameraPose& pose, const Avatars& 
         return on;
     }();
     if (debug)
-        std::printf("REPLAY_COLLIDE mode %d eye %.3f,%.3f,%.3f look %.3f,%.3f,%.3f hips %.3f,%.3f,%.3f hit %.3f out %.3f,%.3f,%.3f\n", mode_,
-                    pose.eye.x, pose.eye.y, pose.eye.z, pose.look.x, pose.look.y, pose.look.z, av.hips.x, av.hips.y, av.hips.z, hit ? *hit : -1.f,
+        std::printf("REPLAY_COLLIDE mode %d first %d eye %.3f,%.3f,%.3f look %.3f,%.3f,%.3f hips %.3f,%.3f,%.3f hit %.3f out %.3f,%.3f,%.3f\n", mode_, static_cast<int>(collide_first_),
+                    pose.eye.x, pose.eye.y, pose.eye.z, pose.look.x, pose.look.y, pose.look.z, av.hips.x, av.hips.y, av.hips.z, hit,
                     eye.x, eye.y, eye.z);
     if (!changed) return eye;
     // HandlePostCollisionOrbitCam 0x82683450 / the free camera: the keys follow the corrected eye (the camera holds at the wall).

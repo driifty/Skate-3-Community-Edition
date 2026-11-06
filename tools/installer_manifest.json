@@ -209,11 +209,9 @@
           "producer": "tools/livingworld/*"
         },
         {
-          "path": "private/replay/shake.txt",
-          "status": "scripted-external",
-          "producer": "tools/replay/export_shake.py <scene.big>",
-          "needs": "the Rust tree's tools/owned_game/big.py (BIG reader)",
-          "note": "PROVISIONAL: Replay Editor camera shake takes (data/scene/ICELite.bin). replay::load_shake_takes (assets/src/replay_editor.cpp) reads them straight from data/big/scene.big; once pause_menu_host.hpp calls it with the game's big folder this file goes away"
+          "path": "data/big/scene.big",
+          "status": "retail-direct",
+          "used_by": "Replay Editor camera shake takes: data/scene/ICELite.bin context 1000, read by replay::load_shake_takes (assets/src/replay_editor.cpp); tools/replay/export_shake.py is a research cross-check only"
         },
         {
           "path": "private/parks/*, private/npcs/*",

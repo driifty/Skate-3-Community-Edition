@@ -16,9 +16,7 @@
 #include <array>
 #include <cmath>
 #include <deque>
-#include <fstream>
 #include <optional>
-#include <sstream>
 #include <string>
 #include <vector>
 
@@ -217,31 +215,6 @@ inline render::FreeFlyCamera replay_camera(const replay::CameraPose& pose, repla
     cam.fov_y = fov_deg * 0.017453292f;
     cam.near_plane = 0.1f; // CLIPPING_NEAR 0.1 (UpdateCameraZoom 0x82C80B48)
     return cam;
-}
-
-// private/replay/shake.txt (tools/replay/export_shake.py from scene.big's ICELite.bin): the shake takes by SHAKE_TYPE.
-inline std::vector<replay::ShakeTake> load_replay_shakes(const std::filesystem::path& path) {
-    std::vector<replay::ShakeTake> takes;
-    std::ifstream in(path);
-    if (!in) return takes;
-    replay::ShakeTake* current = nullptr;
-    for (std::string line; std::getline(in, line);) {
-        if (line.empty() || line[0] == '#') continue;
-        std::istringstream l(line);
-        if (line.rfind("take", 0) == 0) {
-            std::string word, name;
-            int index = 0;
-            l >> word >> index >> name;
-            if (index < 0 || index > 64) { current = nullptr; continue; }
-            if (takes.size() <= static_cast<std::size_t>(index)) takes.resize(static_cast<std::size_t>(index) + 1);
-            current = &takes[static_cast<std::size_t>(index)];
-            continue;
-        }
-        if (!current) continue;
-        std::array<float, 6> f{};
-        if (l >> f[0] >> f[1] >> f[2] >> f[3] >> f[4] >> f[5]) current->frames.push_back(f);
-    }
-    return takes;
 }
 
 } // namespace skate3::viewer::host

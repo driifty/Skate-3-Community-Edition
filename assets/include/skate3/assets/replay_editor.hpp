@@ -113,11 +113,16 @@ std::vector<ShakeTake> load_shake_takes(const std::filesystem::path& scene_big);
 } // namespace replay
 
 // Host <-> editor wiring.
+struct ReplaySweepHit {
+    float fraction = 0.f; // 0..1 along from -> to (the sphere centre's first contact)
+    replay::V3 normal{};  // ICE axes
+};
 struct ReplayModel {
     double seconds = 0.0;                                     // recorded footage (take length)
     std::function<replay::Avatars(double param)> avatars;     // the recording at a take parameter
-    // World collision for the editing cameras (User_ICELITEWorldManager): hit fraction of a sphere sweep from -> to.
-    std::function<std::optional<float>(replay::V3 from, replay::V3 to, float radius)> sweep;
+    // World collision for the editing cameras (User_ICELITEWorldManager, Presentation::AddLineTest): a fat line (swept sphere)
+    // from -> to in ICE axes.
+    std::function<std::optional<ReplaySweepHit>(replay::V3 from, replay::V3 to, float radius)> sweep;
     std::function<void()> exit_editor;                        // Flow message 145: leave the editor and resume the game
 };
 
@@ -215,6 +220,8 @@ private:
     int edit_key_ = -1;                        // the key the edit moves (state 16: the left part's END key; state 15: the key at the cursor)
     double setup_param_ = 0.0;                 // the cursor of the Setup (EndSetup re-seats it)
     bool setup_inserted_ = false;              // EndSetup has a Setup to finish
+    replay::V3 collide_prev_{};                // User_ICELITEWorldManager: the previous post-collision camera position
+    bool collide_first_ = true;                // mIsInFirstFrame (Reset 0x82682A40)
     void clear_soft_markers();                 // ICELITEController::ClearSoftMarkers
     void reset_to_game_cam();                  // ResetToGameCam 0x82C7FE88
     void enable_camera(replay::CameraType, bool advanced, bool overwrite, bool edit); // EnableOrbitCamera 0x82614658 / 0x82614A18 / 0x82614B70 / 0x82614C78

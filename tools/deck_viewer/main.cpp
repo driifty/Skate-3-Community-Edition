@@ -474,7 +474,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // TU3Trace replay.txt) from the current tick, one script tick per simulated tick, in place of the controller;
         // F8 again restarts it, T / Back cancels it. --f8-test-at FRAME presses F8 at that presented frame and quits
         // 120 ticks after the replay ends (hidden automated runs).
-        std::optional<std::filesystem::path> f8_replay;std::optional<std::uint64_t> f8_test_at;
+        std::optional<std::filesystem::path> f8_replay;std::optional<std::uint64_t> f8_test_at;std::string replay_test;std::optional<std::uint64_t> replay_test_start;bool replay_test_quit=false;
         bool graph_enabled=true, anim_trace=false, skater_on_deck=false, host_steering=false, host_air_owner=false, host_skinning=false, host_hands=false, hands_trace=false, host_helpers=false;
         bool host_foot_ik=false,foot_ik_trace=false; // --host-foot-ik: mapped parts straight to the drives, no post-physics IK
         bool host_wipeout=false,wipeout_trace=false; // ==== wipeout ==== --host-wipeout: the old HOST stand-ins (requests only logged / never made)
@@ -698,6 +698,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             else if(arg=="--pad-record") pad_record=argv[++i];
             else if(arg=="--f8-replay") f8_replay=argv[++i];
             else if(arg=="--f8-test-at") f8_test_at=std::stoull(argv[++i]);
+            else if(arg=="--replay-test") replay_test=argv[++i]; // ==== replay editor ==== "N,F:action,..." N ticks after the F8 replay ends, each action F presented frames after the last (menu-input actions + quit)
             else if(arg=="--animated-board-trace") animated_board_trace=true;
             else if(arg=="--camera-profile") camera_profile_path=argv[++i];
             else if(arg=="--mission-inspect") mission_inspect=argv[++i];
@@ -6653,6 +6654,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             {"option",assets::FeInput::option},{"legend",assets::FeInput::legend},{"tab_next",assets::FeInput::tab_next},{"tab_previous",assets::FeInput::tab_previous}};
                         if(const auto in=fe.find(action);in!=fe.end())menu->input(in->second);
                         else if(action=="pause")menu->toggle();
+                        else if(action=="quit")replay_test_quit=true; // ==== replay editor ==== --replay-test end
                         else if(action=="replay"){if(!menu->active())menu->toggle();menu->open_screen("ReplayEditor");} // ==== replay editor ==== Create > Replay Editor (StartHub option 0)
                         else if(action.starts_with("rpad=")){ // ==== replay editor ==== held editor pad: buttons hex; LT; RT; LX; LY; RX; RY; frames
                             std::istringstream values(action.substr(5));std::string v;std::vector<std::string> f;while(std::getline(values,v,';'))f.push_back(v);
@@ -7143,7 +7145,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             f8_script.reset();
                             std::cout<<"F8_REPLAY tick "<<lab.ticks()<<": done\n";
                             if(pad_recorder.script.is_open())pad_recorder.script<<"# tick "<<pad_recorder.count<<": F8 replay done\n";
-                            if(f8_test_at)f8_test_quit=lab.ticks()+120;
+                            if(!replay_test.empty())replay_test_start=lab.ticks()+std::stoull(replay_test.substr(0,replay_test.find(',')));
+                            else if(f8_test_at)f8_test_quit=lab.ticks()+120;
                         }
                     } else {
                         tick_pads=live_pads;tick_device=live_device;
@@ -7153,6 +7156,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
             }
             if(f8_test_quit&&lab.ticks()>=*f8_test_quit)break; // --f8-test-at
+            if(replay_test_start&&lab.ticks()>=*replay_test_start){ // ==== replay editor ==== --replay-test: the relative actions become absolute menu inputs
+                replay_test_start.reset();
+                std::istringstream entries(replay_test.substr(replay_test.find(',')+1));std::string entry;auto at=viewer.presented_frames();
+                while(std::getline(entries,entry,',')){const auto c=entry.find(':');if(c==std::string::npos)continue;at+=std::stoull(entry.substr(0,c));
+                    menu_inputs+=(menu_inputs.empty()?"":",")+std::to_string(at)+':'+entry.substr(c+1);}
+                std::cout<<"REPLAY_TEST tick "<<lab.ticks()<<": inputs from frame "<<viewer.presented_frames()<<'\n';
+            }
+            if(replay_test_quit)break;
 
             // ==== session marker ==== LB + D-pad down places, LB + D-pad up held returns (input.cfg SessionMarkerSet /
             // SessionMarkerUse; PlayerUI::UpdateSessionMarker 82898FC8 each 60 Hz tick); holding LB opens the original quick
