@@ -549,6 +549,64 @@ void reaches(const std::vector<std::pair<std::uint32_t, float>>& overrides, std:
     const auto got = added(overrides);
     for (const auto n : expected) check(got.contains(n), what);
 }
+// ---- TU3 8259C4B0 object-move intents (no Rust reference producer; values follow the listing) ----
+void object_move() {
+    ObjectMoveCurves curves;
+    for (std::size_t i = 0; i < 16; ++i) curves.rotate.x[i] = curves.rotate.y[i] = static_cast<float>(i) / 15.0f; // identity
+    for (std::size_t i = 0; i < 8; ++i) {
+        curves.x.x[i] = curves.z.x[i] = static_cast<float>(i) / 7.0f;
+        curves.x.y[i] = 0.5f;
+        curves.z.y[i] = 0.8f;
+    }
+    const auto run = [&](float lx, float ly, float rx) {
+        Words w{};
+        w[7] = word(lx);
+        w[8] = word(ly);
+        w[9] = word(rx);
+        return produce_object_move(derived(w), curves);
+    };
+    const auto near = [](float a, float b) { return std::fabs(a - b) < 1e-5f; };
+    {
+        const auto o = run(0.0f, 0.0f, 0.5f);
+        check(o[0] == Intent{"OB_ObjectMvZ", 0.0f} && o[1] == Intent{"OB_ObjectMvX", 0.0f} && o[2] == Intent{"OB_ObjectMvRot", 0.5f},
+              "object move: centred left stick gives Z = X = 0, Rot = right X");
+        check(run(0.0f, 0.0f, -3.0f)[2].value == -1.0f && run(0.0f, 0.0f, 3.0f)[2].value == 1.0f, "object move: Rot clamps to [-1, 1]");
+    }
+    {   // forward (ly > 0): angle pi, curve input 1, rotation sign +
+        const auto o = run(0.0f, 1.0f, 0.0f);
+        check(near(o[0].value, 0.8f) && o[1].value == 0.0f && near(o[2].value, 1.0f), "object move: forward");
+    }
+    {   // right: angle pi/2, input 0.5
+        const auto o = run(1.0f, 0.0f, 0.0f);
+        check(o[0].value == 0.0f && near(o[1].value, 0.5f) && near(o[2].value, 0.5f), "object move: right");
+    }
+    {   // left: angle -pi/2 wraps to -pi/2, negative rotation
+        const auto o = run(-1.0f, 0.0f, 0.0f);
+        check(o[0].value == 0.0f && near(o[1].value, -0.5f) && near(o[2].value, -0.5f), "object move: left");
+    }
+    {   // back: angle 0, input 0
+        const auto o = run(0.0f, -1.0f, 0.25f);
+        check(near(o[0].value, -0.8f) && o[1].value == 0.0f && near(o[2].value, 0.25f), "object move: back adds right X");
+    }
+    {   // half stick: rotation scales by the magnitude
+        const auto o = run(0.5f, 0.0f, 0.0f);
+        check(near(o[1].value, 0.25f) && near(o[2].value, 0.25f), "object move: magnitude scales rotation");
+    }
+    {   // Fill order: after 8259C260's publications, before the toggle / sprint ones; absent without curves
+        Words w{};
+        w[13] = 1u << 22;
+        const auto with = produce_offboard_discrete(derived(w), 0, false, &curves);
+        const auto at = [&](std::string_view n) {
+            return static_cast<std::size_t>(std::find_if(with.begin(), with.end(), [&](const Intent& i) { return i.name == n; }) - with.begin());
+        };
+        check(at("OB_AirBodyTweakY") < at("OB_ObjectMvZ") && at("OB_ObjectMvZ") + 1 == at("OB_ObjectMvX") &&
+                  at("OB_ObjectMvX") + 1 == at("OB_ObjectMvRot") && at("OB_ObjectMvRot") < at("ToggleOffBoardState") &&
+                  at("ToggleOffBoardState") < with.size(),
+              "object move: Fill order");
+        check(!has(produce_offboard_discrete(derived(w), 0, false), "OB_ObjectMvZ"), "object move: absent without curves");
+    }
+}
+
 void gameplay_map() {
     // table_is_the_retail_registration_order
     const std::array<std::string_view, 24> slots{"DPadU", "DPadD", "DPadL", "DPadR", "Start", "Back", "LStick", "RStick",
@@ -814,6 +872,7 @@ int main() {
     riding();
     grind();
     offboard();
+    object_move();
     gameplay_map();
     manual();
     tailwalk();

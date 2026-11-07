@@ -31,7 +31,12 @@ layout(location = 3) out vec2 decal_uv;
 layout(location = 4) out vec3 world_position;
 layout(location = 5) out vec3 world_normal;
 layout(location = 6) out vec4 world_tangent;
+// HOST: the split world variant (SKATE3_MAP_SPLIT without SKATE3_NATIVE_CHARACTER, the world map pipelines) has no character fog: only
+// the character programs read it, and the world variant of map.frag has no input for it (docs/rendering/WORLD_MATERIALS.md).
+#if !defined(SKATE3_MAP_SPLIT) || defined(SKATE3_NATIVE_CHARACTER)
+#define SKATE3_MAP_FOG 1
 layout(location = 7) out vec4 native_fog;
+#endif
 layout(location = 8) out vec3 native_n;
 layout(location = 9) out vec3 native_t;
 layout(location = 10) out vec3 native_b;
@@ -72,7 +77,9 @@ void main() {
         gl_Position=pc.view_projection*vec4(in_position+vec3(pc.camera_position.x,anchor,pc.camera_position.z),1);
         gl_Position.z=0.0000001*gl_Position.w; // reference reverse-Z far placement
     }
+#ifdef SKATE3_MAP_FOG
     native_fog=vec4(0,0,0,1);
+#endif
 #ifdef SKATE3_NATIVE_CHARACTER
     uint profile=materials[3u*in_material+2u].w;
     if(profile!=0u&&(materials[3u*in_material+1u].w&8u)!=0u){vec4 ramp=native_strip4(profile,1056),colour=native_strip4(profile,1060);

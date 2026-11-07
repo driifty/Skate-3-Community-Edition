@@ -4,7 +4,8 @@
 // capability report and cross-checks its Unsupported set against an
 // independent table of every name the reference factory recognizes
 // (skate-game graph_host motion_nodes.rs / motion_conditions.rs /
-// motion_hooks.rs and the family parsers they call). Then runs one graph
+// motion_hooks.rs and the family parsers they call, plus the names the C++
+// ports from TU3 beyond that reference, each marked). Then runs one graph
 // tick with no physical producer published and requires the explicit tick
 // diagnostics (absent producers / not-yet-ported families), never silence.
 // Usage: skate3_anim_motion_host_scaffold ASSET_ROOT
@@ -68,6 +69,10 @@ const std::set<std::string, std::less<>> recognized_conditions{
     "IsProSkater", "BreakOutOfPush", "ShouldLeaveSlide", "IsRidingGoofy", "IsRidingSwitch", "MongoPushFootToFar",
     "LastState", "TimeToLand", "OBTimeToLand", "OBTrajTime", "LocoState", "GroundSlopeType", "IsBipedGroundThin",
     "IsHoldingSkateboard", "IsStandingOnMovingObject", "IsInDebugAnimationsMode",
+    // Beyond the Skate 3 Rust reference (it has no MovingObject family): TU3's MotionFactory registers it
+    // (factory 0x82BC6398 reads MaxDeltaAngle, Activation 0x82BA7598); the Skate 2 port's skate3 graph_host
+    // motion_conditions.rs recognizes it too. The C++ parses it since the 2026-11-04 object-pushing work.
+    "AngleAdjustByAnimationEndLessThan",
     // motion_gameplay_conditions.rs recognizes
     "IsRetrievingSkateboard", "IsDroppingSkateboard", "IsInBipedAir", "IsHippyHurdling", "PhysicsWantsRunout",
     "IsPhysicsWiping", "IsBodyFlipping", "PhysicsWantsWipeOut", "IsBumped", "CanEnterSlide", "IsGrabbingObject", "IsDark",

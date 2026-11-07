@@ -49,7 +49,7 @@ holds the bank ID. Character bank rebasing remains separate.
 
 Words0..3 m_params,4..7 envattributes2,8..11 sun;12..19 reserved fog inputs;
 20 macroUVscale,21 detailUVscale,22 macroOpacity,23 embeddedDecal;
-24 FNV1a32 program ID,25 VS interpolator layout,31 schema marker;32..40 the 2D texture IDs
+24 FNV1a32 program ID,25 VS interpolator layout,26 DMO marker (1),27 a DMO's `skatepark` program ID (24 = its `default`),31 schema marker;32..40 the 2D texture IDs
 (diffuse, lightmap, normal, specular, decal, detail, macrooverlay, noise, normal2);
 48..59 m_params[1..3]. Park programs only: 41 projected lightmap texture, 42 exponential
 atlas (0 = white), 64..71 g_skateparkProjectedTransform, 72 g_CSMExpBias,
@@ -123,8 +123,10 @@ and material default-technique selection is not a live Xbox frame capture.
 ## Remaining limits
 
 Full raw RX2 vertex/mip path, sampler fetch/sign/swizzle/exponent state,
-cube orientation/mip parity, live exposure/probes/fog, static world shadows,
+cube orientation/mip parity, live exposure/probes/fog,
 foliage lighting/wind/state, water/sky and unsupported effects remain open.
+(Static world shadows: no environment program reads `shadowWorld`, the world has
+its lightmap; the map is for characters / DMOs / living world, research/SHADOWS.md 8.)
 The renderer is visibly darker with authored defaults than the old approximation;
 do not raise an invented global constant to hide the missing frame exposure.
 Current captures do not reproduce the exact RPCS3 camera or PS3 target pipeline.
@@ -158,13 +160,36 @@ g_DynamicShadowColour (0.2, 0.2, 0.2, 1 at 8232FA70 outside the park editor).
 The exponential (world) shadow term is exp(0) = 1 in gameplay because
 cascade_shadowmap authors no g_CSMExpBias (Attrib default 0), so its unported
 inputs are bound to zeros / the white slot. Fog stays explicitly off.
+Correction (2026-11-07, research/SHADOWS.md 2 / 8, RECOVERED): outside Create-A-Skater
+827FFFB0 selects `rendering/csm_park_edit` (S+0 = 1) in EVERY park world, riding
+included, not only in the editor; csm_park_edit authors g_CSMExpBias (0.008, 0.008, 88),
+so the exponential term is not 1 there. Open: the port still binds cascade_shadowmap.
+(Round 12 binds csm_park_edit and renders the far set; research/SHADOWS.md 9.)
+
+Round 13 (2026-11-07, research/SHADOWS.md 10, RECOVERED): the static world switches technique too. WorldPresEntity /
+WorldPresEntityOptimesh / LooseWorldPresEntity::Update 0x82791CC0 selects `skatepark` (0x935F85F9) while RenderMan+0x34786 (the
+world's IsSkatePark), `default` otherwise. `tools/generate_world_shader.py` now also emits the `*_skateparkPS` of defaultenvironment,
+baseenvironment, decalenvironment (+ _tileable, _simple, _simple_tileable), alphatestdefaultenvironment, baseenvironmentreflective
+(+ _simple) and environmentdiffuse: the `default` program plus the park far set (shadowAtlasExponential through sampler 8307E028,
+CSM_Mat_Row*_Exp, g_CSMExpBias, g_ExponentialShadowColour) and g_DynamicShadowColour (light^2 = min(4-tap lightmap^2,
+lerp(g_ExponentialShadowColour, 1, exp), lerp(g_DynamicShadowColour, 1, near CSM))). Bank word 26 = 2 marks a static world material,
+word 27 its `skatepark` program (0 for the sky, trees and water: their effects have none and keep the `default` pass); map.frag uses
+word 27 while the frame's park_flags.x is set. In a park world the pieces' and DMOs' soft shadows now fall on the ground.
 
 HOST: the projected UV is the VS's affine dot evaluated per fragment; N/T/B come
 from the converted object's frame (tools/park/convert_park_objects.py now writes
-the NORMAL / TANGENT / BINORMAL streams and the decal UV pair). Not ported:
-`dynamicobject*` (DMOs, shadowWorld), `environmentparkwater`, TU3's black-tint /
-terrain_no_tint_models palette substitution (index source not decoded), the
-`*_skatepark` techniques of world materials. A world with no projected lightmap
+the NORMAL / TANGENT / BINORMAL streams and the decal UV pair). DMOs (2026-11-07, research/park_editor/remaining.md
+6.2.3): `dynamicobject*_skateparkPS` in a park world (RenderMan+0x34786 = the world's IsSkatePark, riding and editing) and
+`dynamicobject*_defaultPS` elsewhere are generated (bank word 24 `default`, 27 `skatepark`; shadowAtlasDepth = the CSM depth
+atlas, shadowWorld = the static world-shadow map and its rows since 2026-11-07, research/SHADOWS.md 8); the open world's live props are drawn from the park
+model library's retail models. Round 12 (2026-11-07, remaining.md 6.2.5, RECOVERED): in a world without a projected lightmap
+TheProjectedLightMapManager keeps its default (8280FD18): `missingtexture.Texture` (miscboot.big globaltextures.rx2, 256 x 256 DXT1,
+XBox2GraphicsMan+0x12160) with the transform for the bounds (10000, 100000, 10000, 100000), now bank word 41 / 64..71 of every DMO
+material there (the skatepark-based `highlight` / 0x14D5E4F4 programs read the card's grey edge, (134, 134, 134), as the light cap);
+`dynamicobject_ghostPS` (technique 5, `i_params` = the per-prop opacity from the vertex) draws open-world DMOs fading between 75 and
+90 m (livingworld_models/dynamicobjects) in two passes after the world. Not ported: `environmentparkwater`, TU3's black-tint /
+terrain_no_tint_models palette substitution (index source not decoded) (the
+`*_skatepark` techniques of world materials: ported in round 13, below). A world with no projected lightmap
 (University) keeps park pieces on the diagnostic path.
 
 Also fixed: a merged park object made `load_world_frames` reject the district's
@@ -183,3 +208,51 @@ selected like `water` / `flowingwater` (bank word 25 = 1 for the still pair). Th
 opaque, so the host sets `alpha_mode = 2` for the native ones: the sorted blend pass, SRC_ALPHA /
 ONE_MINUS_SRC_ALPHA, INFERRED. The pools now show the animated surface over their dark interior
 (`pool_D_interiorDarker`); how dark TU3 draws them is not checked against a capture.
+
+## Map shader variants (2026-11-07)
+
+HOST build / pipeline change: no program body, generated file, pipeline state or draw changed. `map.frag` was one
+SPIR-V module (6.0 MB) with every translated world program (`world_native.glsl`, 73k lines) and every character
+program (`character_native.glsl`, 40k lines), and every map pipeline compiled all of it. After round 13's 20
+`*_skateparkPS` programs a cold load (no `private/vulkan-map-*.cache`) spent 261 s (Starter Full) / 265 s (University)
+in `LOADING gpu phase=pipelines`: the driver's compile time grows much faster than the module.
+
+- `renderer/CMakeLists.txt` builds `map_world.frag` (`SKATE3_MAP_SPLIT` + `SKATE3_NATIVE_WORLD`: world programs only,
+  2.7 MB) and `map_character.frag` (`SKATE3_MAP_SPLIT` + `SKATE3_NATIVE_CHARACTER`: character programs only, 3.3 MB),
+  plus `map_world.vert` = `map.vert` without the character fog output (location 7: only character programs read it
+  and the world variant has no input for it). The character pipelines keep `map.vert` (byte-identical SPIR-V).
+- Routing (`vk_renderer.cpp`): the world pipelines (`map_opaque` / `map_blend`, park `foreground` pass 0, the DMO
+  ghost passes) draw the map and prop buffers; the character pipelines (`char_opaque` / `char_blend`, the two hair
+  passes) draw the actor and board ranges. `build_visual_map` guarantees the split: a map or dropper material only
+  gets a native bank together with the `native_world` flag; the appended skater-model materials (skater, board,
+  living-world actors) never have it. `upload_visual_map` logs `LOADING map shader variants: ... needing the other
+  variant N` (0 in Starter Full and University).
+- Same code path per material: the DMO props carry `dynamic_lit` with their world bank, so the joined shader's
+  `native_character` was true for them (it skips the cutoff discard after the world program); the split world variant
+  computes the same flag but has no character branch. Only theoretical difference: a DMO whose state-0 program word is
+  0 used to run the character dispatcher on its world bank (the default case, magenta); the world variant takes the
+  HOST stand-in instead, as the map.frag comment intends. No such material in the tested worlds (`NATIVE_DMO`: 0
+  skatepark-only, 0 unsupported).
+- Cache key: `vulkan-map-<map.vert hash>-<hash of the three variant modules>-<device>.cache`; 13.5 MB per descriptor
+  capacity (was 18.9 MB).
+- The pipelines compile on parallel workers (hardware threads / 2, at most 11; `SKATE3_MAP_PIPELINE_WORKERS=N`
+  overrides, HOST). The NVIDIA driver compiles a module once per state class (opaque, blend, ghost RGB-mask blend,
+  depth only) and shares it between concurrent pipelines of the same class (the hair passes reuse the blend compile,
+  `foreground` the opaque one).
+
+Measured on the RTX 4070 Ti SUPER (driver 2559295488), no concurrent builds; cold = modules new to the app cache
+and to the driver's own cache (salted copies; deleting only the app cache gives the same cold time, so the driver's
+disk cache does not help):
+
+| `LOADING gpu phase=pipelines` | Starter Full | University |
+| --- | --- | --- |
+| before: one module, sequential | 260.9 s | 265.3 s |
+| variants, 1 worker | 82.3 s | 82.6 s |
+| variants, parallel (11 workers) | 20.4 s (20.2, 20.4) | 20.4 s (20.3, 20.4) |
+| warm (app cache) | 1.5 s before, 0.9 s after | 1.5 s before, 1.0 s after |
+
+The remaining 20 s is the character variant's opaque / blend compiles (18 s each, overlapped); the world variant's
+take 14.5 s each. Peak private memory of a cold load: Starter Full 3.3 GB before, 4.4 GB parallel (2.6 GB with one
+worker); University 6.6 GB before, 7.9 GB parallel (6.0 GB with one worker). Pixel comparisons (Starter Full and
+University `--record` rides, the object dropper in both worlds): identical outside the run-to-run noise of the
+wall-clock HUD ring and the loading-screen fade.

@@ -4,11 +4,15 @@
 #pragma once
 #include "skate3/assets/attrib_vlt.hpp"
 #include <filesystem>
+#include <vector>
 
 namespace skate3::assets {
 
 // Loads data/db/skaterschema.{vlt,bin} + skatercollections.{vlt,bin} from db.big,
 // seeding names from skaterschema_summaryreport.txt when present.
 AttribDatabase load_attrib_database(const std::filesystem::path& db_big);
+// The same, then every data/db/**/*.vlt (+ .bin) collection vault of the DLC packs (their own skaterschema excluded), in the given
+// order: the database TU3 runs with those packs installed (DLC park lots, park categories, worlds). Unreadable packs are skipped.
+AttribDatabase load_attrib_database_with_dlc(const std::filesystem::path& db_big, const std::vector<std::filesystem::path>& dlc_bigs);
 
 } // namespace skate3::assets

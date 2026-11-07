@@ -28,6 +28,8 @@
 //       viewer.publish(make_snapshot());                               // copies
 //       viewer.draw().arrow(contact, contact + normal, debug_colour::yellow);
 //   }
+namespace skate3::assets { class ParkModelLibrary; }
+
 namespace skate3::viewer {
 
 struct DebugViewerOptions {
@@ -47,8 +49,33 @@ struct DebugViewerOptions {
         std::shared_ptr<const assets::DropperObject> retail;
         bool spawn_relative{};
         std::optional<std::array<float, 3>> anchor; float anchor_yaw{};
+        // A terrain piece whose collision joins TU3's fused park mesh (skate3/park_collision.hpp). false: it keeps its own mesh
+        // (IgnoreFuser pieces such as bushes, and dynamic objects, which TU3 does not fuse).
+        bool park_fuse = true;
+        // false: not merged into the map's static geometry (a live skate.Park piece the host draws through the dynamic props from
+        // the park palette); its collision and grind rails are still added.
+        bool static_render = true;
+        // false: no collision from the viewer (the host fuses and uploads the live park's collision itself).
+        bool collide = true;
     };
+    // skate.Park worlds: every model the editor can place (the recipes' converted models), registered with the visual map BEFORE the
+    // native world step (materials and textures, textures shared by content, no geometry), so live pieces drawn through the dynamic
+    // props get the native park programs. Their park tint is the sentinel (-1, -1, -1): map.frag then takes the piece's own tint
+    // from the vertex (native_uv2 = (r8 + 256 g8, b8), see park_tint_uv).
+    struct ParkPaletteModel { std::uint64_t arena = 0; std::filesystem::path path; };
+    std::vector<ParkPaletteModel> park_palette;
     std::vector<MapObject> map_objects;
+    // The archives holding the park models' retail RX2 files (content/parkassets.big, then the DLC packs). A map object whose
+    // path stem is a model id (`0x<arena id>`) collides through that model's own RenderWare ClusteredMesh(es) (RX2 0x00080006,
+    // edge codes and sidedness as authored), placed with the object's rotation and position, instead of its visible
+    // triangles; the visible triangles stay the HOST fallback when no archive holds the model.
+    std::vector<std::filesystem::path> park_model_archives;
+    // ==== skate.Park ==== the park models read from the game data (assets/park_models.hpp: parkassets.big + the DLC packs). A palette
+    // entry / map object whose model id it holds (the palette arena, or a path stem `0x<arena id>`) is loaded from it; the path's
+    // converted .skate (tools/park/convert_park_objects.py) is only the HOST fallback for a model it does not hold.
+    std::shared_ptr<const assets::ParkModelLibrary> park_models;
+    // Comparison path: every piece keeps its own ClusteredMesh instead of TU3's fused park mesh (--park-unfused-collision).
+    bool park_unfused_collision = false;
     // Object dropper palette: every object the live dropper may place. Their materials / textures join the visual map at load
     // (after the native world step) so live props can use them; dropper_material_base(name) gives each one's first material id.
     std::vector<std::shared_ptr<const assets::DropperObject>> dropper_palette;
@@ -173,6 +200,10 @@ public:
     void set_follow_speed(float world_units_per_second);
     // Host-owned gameplay camera (the retail camera rig runs in the host): replaces the built-in low-follow approximation.
     void set_gameplay_camera(const render::FreeFlyCamera&);
+    // The camera one camera tick earlier at this frame's interpolation phase (the park post effects' motion blur, TU3
+    // GetMatrixPrevious 827E1E30: research/park_editor/remaining.md 6.2.5). Call after set_gameplay_camera, which clears it; frames
+    // without one fall back to the previous drawn frame (HOST).
+    void set_gameplay_camera_previous(const render::FreeFlyCamera&);
     void set_board_steering(std::array<float,2> radians); // presentation copy of host drive inputs
     // Deck wobble sample (skeleton_output/wobble.rs): rolls the drawn deck about its
     // forward axis, moves it along the rolled up axis, and feeds board.rs truck tilt.
@@ -218,9 +249,25 @@ public:
     // Original collision (read-only) for host-side debug queries.
     const CollisionWorld& collision() const;
     // ==== object dropper ==== live props (research/OBJECT_DROPPER.md): replace all dynamic geometry / collision at once.
-    void set_dynamic_props(std::span<const assets::SkateVertex> vertices, std::span<const std::uint32_t> indices);
-    void set_dynamic_collision(std::vector<Triangle> triangles);
+    void set_dynamic_props(std::span<const assets::SkateVertex> vertices, std::span<const std::uint32_t> indices, std::size_t caster_indices = ~std::size_t{0});
+    // skate.Park item-state technique ranges (render::DynamicPropRanges) of the NEXT set_dynamic_props call only (the live park's
+    // geometry writer sets them while appending; an upload without them draws every prop with the default technique).
+    void set_dynamic_prop_ranges(const render::DynamicPropRanges&);
+    // skate.Park editor item states: the `highlight` i_params[1] and the stencil edge pass (FrameParams::ParkItems), kept until changed.
+    void set_park_items(const render::FrameParams::ParkItems&);
+    // RenderMan+0x34786 = the current world's IsSkatePark (0C54AD24155E3220): 828A2D28 broadcasts it on the world load (message
+    // 0x4B6965CE), 8279EBA0 stores it (and Presentation+0x2E658 = its negation, the DMO distance fade). FrameParams::ParkItems::skatepark
+    // follows it every frame (the DMOs' `skatepark` / `default` technique, research/park_editor/remaining.md 6.2.3).
+    void set_world_skatepark(bool);
+    // `bodies`: CollisionWorld::set_dynamic's rigid-body ranges (the placed DMO props), moved in place by move_dynamic_collision.
+    void set_dynamic_collision(std::vector<Triangle> triangles, std::vector<std::pair<std::uint32_t, std::uint32_t>> bodies = {});
+    bool move_dynamic_collision(std::uint32_t first, std::span<const Triangle> triangles); // CollisionWorld::move_dynamic
     std::optional<std::uint32_t> dropper_material_base(const std::string& object_name) const;
+    // skate.Park palette (DebugViewerOptions::park_palette): a model's geometry (model space, its own material ids) and the visual
+    // map material id its first material got (a vertex's material = base + its own material id). nullptr / nullopt when absent.
+    const assets::SkateMap* park_model(std::uint64_t arena) const;
+    std::optional<std::uint32_t> park_material_base(std::uint64_t arena) const;
+    static std::array<float, 2> park_tint_uv(std::array<float, 3> tint); // the vertex tint encoding map.frag decodes
     // Grind splines of a .skate map (its rails and WMET extensions, the inputs
     // of a static grind provider); empty for .s3collision maps.
     const std::vector<assets::SkateRail>& map_rails() const;
@@ -239,6 +286,12 @@ public:
     void upload_ui_textures(std::span<const assets::SkateTexture>);
     void set_ui_frame(std::vector<render::UiVertex>, std::vector<render::UiBatch>);
     void set_world_ribbons(std::vector<render::RibbonVertex>, std::vector<render::RibbonBatch>); // visual-indicator ribbons (world space)
+    // The skate.Park axis gizmo (FrameParams::park_gizmo: end of the scene pass, depth tested and written), kept until changed.
+    void set_park_gizmo(std::vector<render::RibbonVertex>);
+    // The constant blocks of the RibbonBatch::spline_block ribbons (FrameParams::ribbon_splines), kept until changed.
+    void set_ribbon_splines(std::vector<render::SplineBlock>);
+    // The skate.Park ribbon labels (FrameParams::park_labels: after the gizmo, depth tested and written), kept until changed.
+    void set_park_labels(std::vector<render::LabelVertex>);
     void set_screen_blur(const render::ScreenBlur&); // FE background blur under the UI
 
     // Last left-click collision hit (inspection raycast, one-sidedness ignored).

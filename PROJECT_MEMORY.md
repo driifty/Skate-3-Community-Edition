@@ -259,7 +259,12 @@ XEX; mapped code/data aboveoffset1000 match our earlier image exactly.
 Names/types are supplied annotations, not automatically compiler-verified truth.
 Some data labels conflict with original bytes and some enum definitions omit
 retail additions. Verify field-name hashes, native function boundaries, callback
-registration and actual values before transferring behavior. The old826004A8
+registration and actual values before transferring behavior. Float literal
+names are a known trap (2026-11-07): 43 of the 254 `__real@XXXXXXXX` names do
+not hold the value they spell (0x82257308 `__real@40a14518` is 4.0, not 5.04;
+0x8206D108 `__real@4e6e6b28` is FLT_MAX, not 1e9; 0x820B4124 is 12.0, not 11.0),
+and Hex-Rays prints the name. Read every constant from `private/menu/tu3-mapped.bin`
+(base 0x82000000); the stale list is research/private/tu3/symbols/stale_real_names.txt (checker check_real_names.py). The old826004A8
 crossbar handler lead is withdrawn by new boundary/symbol evidence. The user's
 physics cleanup remains in force; symbol availability is not authorization to
 restore archived physics implementations. All original/derived payloads stay

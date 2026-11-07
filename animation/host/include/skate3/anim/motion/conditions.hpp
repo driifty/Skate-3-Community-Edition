@@ -80,10 +80,9 @@ struct IsBipedGroundThin {};
 struct IsHoldingSkateboard {};
 struct IsStandingOnMovingObject {};
 struct DebugAnimationsMode {}; // retail debug gate: resolved false
-// AngleAdjustByAnimationEndLessThan.Activation (Skate 2 82C9DB98, INFERRED for TU3): the wrapped angle the MovingObject
-// behaviour still has to blend (coefficients blend_target_angle - last_full_angle) per remaining frame of the base
-// animation, below MaxDeltaAngle degrees. PROVISIONAL: MovingObject.Update is not ported, so the coefficients keep their
-// constructed values (both 0) and the remaining-frame count is not read (1).
+// AngleAdjustByAnimationEndLessThan (TU3 factory 82BC6398, Activation 82BA7598, RECOVERED): the wrapped angle the
+// MovingObject behaviour still has to blend (SkaterAnim's blend_target_angle - last_full_angle) per remaining frame of
+// the current animation, below MaxDeltaAngle degrees (default 2). moving_object.hpp has the math.
 struct AngleAdjustByAnimationEndLessThan { float max_delta_degrees{}; };
 } // namespace cond
 

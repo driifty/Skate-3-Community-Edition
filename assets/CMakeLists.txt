@@ -41,6 +41,14 @@ add_library(skate3_assets STATIC
   src/zlib_inflate.cpp
   src/skate_map.cpp
   src/object_dropper.cpp
+  src/park.cpp
+  src/park_budget.cpp
+  src/park_world_data.cpp
+  src/park_validity.cpp
+  src/park_models.cpp
+  src/park_godhand.cpp
+  src/park_snap.cpp
+  src/jpeg.cpp
   src/skater_model.cpp
   src/big_archive.cpp
   src/attrib_vlt.cpp
@@ -174,3 +182,117 @@ endif()
 if(_save_sample_args)
   add_test(NAME memcard_save_tests COMMAND skate3_memcard_save_tests ${_save_sample_args})
 endif()
+
+# ==== saves ==== the baseline JPEG codec (jpeg.hpp): synthetic round trips always; then the save samples' thumbnails and park
+# screenshots (the same folder list; it skips the --cas-db / --cas options and the real-save part when no folder is present).
+add_executable(skate3_jpeg_tests tests/jpeg_tests.cpp)
+target_link_libraries(skate3_jpeg_tests PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_jpeg_tests PRIVATE /W4 /WX /permissive-)
+endif()
+add_test(NAME jpeg_tests COMMAND skate3_jpeg_tests ${_save_sample_args})
+
+# ==== skate.Park editor ==== the GodHand (park_godhand.hpp, TU3 0x8288BAF0): behaviour tests always; the tuning load from the
+# user's db.big (SKATE3_GAME_DATA_DIR, else the data folder beside the workspace) when present.
+add_executable(skate3_park_godhand_tests tests/park_godhand_tests.cpp)
+target_link_libraries(skate3_park_godhand_tests PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_park_godhand_tests PRIVATE /W4 /WX /permissive-)
+endif()
+set(_godhand_db "")
+if(_cas_game_data AND EXISTS "${_cas_game_data}/big/db.big")
+  set(_godhand_db "${_cas_game_data}/big/db.big")
+elseif(EXISTS "${CMAKE_SOURCE_DIR}/../skate 3 data/game/data/big/db.big")
+  get_filename_component(_godhand_db "${CMAKE_SOURCE_DIR}/../skate 3 data/game/data/big/db.big" ABSOLUTE)
+endif()
+add_test(NAME park_godhand_tests COMMAND skate3_park_godhand_tests ${_godhand_db})
+
+# ==== skate.Park editor ==== snapping (park_snap.hpp, TU3 SnappingBatch 0x8286F2E0): synthetic matcher tests always; the pieces'
+# snap points from content/parkassets.big (SKATE3_GAME_DATA_DIR, else the data folder beside the workspace) when present.
+add_executable(skate3_park_snap_tests tests/park_snap_tests.cpp)
+target_link_libraries(skate3_park_snap_tests PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_park_snap_tests PRIVATE /W4 /WX /permissive-)
+endif()
+set(_park_snap_data "")
+if(_cas_game_data AND EXISTS "${_cas_game_data}/content/parkassets.big")
+  set(_park_snap_data "${_cas_game_data}")
+elseif(EXISTS "${CMAKE_SOURCE_DIR}/../skate 3 data/game/data/content/parkassets.big")
+  get_filename_component(_park_snap_data "${CMAKE_SOURCE_DIR}/../skate 3 data/game/data" ABSOLUTE)
+endif()
+add_test(NAME park_snap_tests COMMAND skate3_park_snap_tests ${_park_snap_data})
+
+# ==== skate.Park ==== park piece / object models read straight from the game data (park_models.hpp), compared with the converted
+# maps they replace (private/parks/objects, tools/park/convert_park_objects.py) when both are present; the DLC packs as for
+# cas_dlc_tests (else assets::find_dlc_bigs()).
+add_executable(skate3_park_models_tests tests/park_models_tests.cpp)
+target_link_libraries(skate3_park_models_tests PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_park_models_tests PRIVATE /W4 /WX /permissive-)
+endif()
+if(_cas_game_data AND EXISTS "${_cas_game_data}/content/parkassets.big" AND EXISTS "${CMAKE_SOURCE_DIR}/private/parks/objects/index.txt")
+  set(_park_models_args "${_cas_game_data}" "${CMAKE_SOURCE_DIR}/private/parks/objects")
+  if(_cas_dlc_dir)
+    list(APPEND _park_models_args "${_cas_dlc_dir}")
+  endif()
+  add_test(NAME park_models_tests COMMAND skate3_park_models_tests ${_park_models_args})
+endif()
+
+# ==== skate.Park editor ==== placement validity (park_validity.hpp, TU3 provider tests 0x8287CF00 / 0x82883180 / 0x82879838):
+# synthetic geometry always; real pieces from parkassets.big (decoded with skate3_core's decode_rwcmset) when the data is present.
+if(TARGET skate3_core)
+  add_executable(skate3_park_validity_tests tests/park_validity_tests.cpp)
+  target_link_libraries(skate3_park_validity_tests PRIVATE skate3_assets skate3_core)
+  if(MSVC)
+    target_compile_options(skate3_park_validity_tests PRIVATE /W4 /WX /permissive-)
+  endif()
+  set(_park_validity_data "")
+  if(_cas_game_data AND EXISTS "${_cas_game_data}/content/parkassets.big")
+    set(_park_validity_data "${_cas_game_data}")
+  elseif(EXISTS "${CMAKE_SOURCE_DIR}/../skate 3 data/game/data/content/parkassets.big")
+    get_filename_component(_park_validity_data "${CMAKE_SOURCE_DIR}/../skate 3 data/game/data" ABSOLUTE)
+  endif()
+  add_test(NAME park_validity_tests COMMAND skate3_park_validity_tests ${_park_validity_data})
+endif()
+
+# ==== skate.Park editor ==== park volumes + Save Park screenshot viewports read from the game data at run time (park_world_data.hpp,
+# TU3 0x825C79E0 / 0x82885B30 / 0x82516598): synthetic hash / XML / camera-choice tests always; the four base parks from db.big +
+# content/missions.big (SKATE3_GAME_DATA_DIR, else the data folder beside the workspace) and the DLC parks (the packs as for
+# cas_dlc_tests, else assets::find_dlc_bigs()) when present, cross-checked with private/mission-data when that export exists.
+add_executable(skate3_park_world_data_tests tests/park_world_data_tests.cpp)
+target_link_libraries(skate3_park_world_data_tests PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_park_world_data_tests PRIVATE /W4 /WX /permissive-)
+endif()
+set(_park_world_data "-")
+if(_cas_game_data AND EXISTS "${_cas_game_data}/content/missions.big")
+  set(_park_world_data "${_cas_game_data}")
+elseif(EXISTS "${CMAKE_SOURCE_DIR}/../skate 3 data/game/data/content/missions.big")
+  get_filename_component(_park_world_data "${CMAKE_SOURCE_DIR}/../skate 3 data/game/data" ABSOLUTE)
+endif()
+set(_park_world_args "${_park_world_data}" "${CMAKE_SOURCE_DIR}")
+if(_cas_dlc_dir)
+  list(APPEND _park_world_args "${_cas_dlc_dir}")
+endif()
+add_test(NAME park_world_data_tests COMMAND skate3_park_world_data_tests ${_park_world_args})
+
+# ==== skate.Park editor ==== the Feng Shui budget (park_budget.hpp, TU3 0x8288F1B8 / 0x8288EF58): synthetic word / bar / CanPlace
+# tests always; the recipe .toc cost tables and recipe asset lists from content/parkassets.big + the DLC packs and the per-world
+# memory limits from db.big (+ the packs' vaults) when the game data is present (SKATE3_GAME_DATA_DIR, else the data folder beside
+# the workspace; the packs as for cas_dlc_tests, else assets::find_dlc_bigs()).
+add_executable(skate3_park_budget_tests tests/park_budget_tests.cpp)
+target_link_libraries(skate3_park_budget_tests PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_park_budget_tests PRIVATE /W4 /WX /permissive-)
+endif()
+set(_park_budget_data "-")
+if(_cas_game_data AND EXISTS "${_cas_game_data}/content/parkassets.big")
+  set(_park_budget_data "${_cas_game_data}")
+elseif(EXISTS "${CMAKE_SOURCE_DIR}/../skate 3 data/game/data/content/parkassets.big")
+  get_filename_component(_park_budget_data "${CMAKE_SOURCE_DIR}/../skate 3 data/game/data" ABSOLUTE)
+endif()
+set(_park_budget_args "${_park_budget_data}")
+if(_cas_dlc_dir)
+  list(APPEND _park_budget_args "${_cas_dlc_dir}")
+endif()
+add_test(NAME park_budget_tests COMMAND skate3_park_budget_tests ${_park_budget_args})

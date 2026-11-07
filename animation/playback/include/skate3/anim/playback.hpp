@@ -158,6 +158,15 @@ public:
 using TreeFactory = std::function<PlaybackTree(const std::string& name,
                                                std::span<const std::pair<AttributeName, AttributeName>> construction)>;
 
+// How Play manages the main tree's transition nodes. Tu3Pool is the game (RECOVERED, a2afa82): the animation
+// service's node pool (init 82D181D0, sized by SkaterAnim 82B97F50 to 4 nodes, 3 of them blends); Play 82D186F8
+// collapses the oldest blend when a blend finds all 3 blend nodes alive, then the oldest node when 3 nodes are
+// alive, and transitionUnder (82D188AC / 82D18954) nests under the NEWEST node's target. Unbounded is the Rust
+// reference's play() (skate-game graph_host/motion_animation.rs): no pool, transitionUnder nests under the root
+// transition's target. The graph-level parity recordings were made with the reference, so its replay
+// (anim_graph_parity_replay) selects Unbounded; everything else keeps the game's pool.
+enum class TransitionNodes { Tu3Pool, Unbounded };
+
 // The persistent main-tree owner (MotionAnimation). Channels are a later port.
 class MotionAnimation {
 public:
@@ -171,6 +180,8 @@ public:
     // Test observer: sees every Play request first, before validation (the
     // graph-level parity replay compares them with the reference's recording).
     std::function<void(const PlaybackRequest&)> play_observer;
+    // Transition-node management of play() (TransitionNodes); not touched by reset_from_stock.
+    TransitionNodes transition_nodes = TransitionNodes::Tu3Pool;
     bool new_channel(const std::string& name, const std::string& animation, const ChannelSettings&);
     bool transition_channel(const std::string& name, const std::string& animation, const ChannelSettings&,
                             const TransitionSettings&, bool resurrect, bool create_missing);

@@ -155,11 +155,15 @@ void ProfileSave::set_skaters(const CacBackEndData& d) {
 
 namespace {
 std::atomic<std::uint64_t> g_writes{0};
+std::function<void(ProfileSave&)>& before_write_hook() { static std::function<void(ProfileSave&)> hook; return hook; }
 } // namespace
 std::uint64_t ProfileSave::write_count() { return g_writes.load(); }
+void ProfileSave::set_before_write(std::function<void(ProfileSave&)> hook) { before_write_hook() = std::move(hook); }
 
 bool ProfileSave::write() {
-    if (!dirty_ || path_.empty()) return false;
+    if (path_.empty()) return false;
+    if (const auto& hook = before_write_hook()) hook(*this); // the savables' SaveData (TU3 825244D0)
+    if (!dirty_) return false;
     auto target = path_;
     if (write_aside_) target += ".port-new";
     write_memcard_save(target, save_);

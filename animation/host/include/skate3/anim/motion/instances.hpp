@@ -24,7 +24,7 @@ using Instance =
                  riding::pumping::State, riding::FakieHead, native::LandingData, sliding::State,
                  instance::SlideDeceleration, riding::kickturn::State, air::SpinState, air::AirLegState,
                  gesture::CharacterGesture, hand::ShoveState, riding::manual::State, air::HippyJumpState,
-                 air::FingerFlipState, air::AirDismountState, instance::JumpInto>;
+                 air::FingerFlipState, air::AirDismountState, instance::JumpInto, moving_object::Coefficients>;
 
 // Instance::new: the reference's per-operation allocation.
 Instance make_instance(const MotionOperation& operation);

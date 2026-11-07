@@ -71,6 +71,9 @@ struct OffboardPublication {
     // (dismount request: the teleport's next state 500, Processed2496), 86 (BipedGround Fill), 87
     // (Processed2484 bit 10 IsStumbling).
     bool state_77{}, state_86{}, state_87{};
+    // ==== moving object ==== OffBoard +0 / +4 / +8 / +C / +1C, PhysState_OffBoard_Pushing FillPhysOut 82D46FD0: the anim object
+    // movement Z / X and force Z / X along the hands frame, and the animation crouch (0 in every other state: the reset).
+    float anim_obj_mov_z_0{}, anim_obj_mov_x_4{}, anim_obj_force_z_8{}, anim_obj_force_x_12{}, anim_crouch_28{};
     // Biped contact correction (OffBoard 288 iff OffBoard 333): the listener's analog off-board input.
     std::optional<std::array<float, 4>> biped_correction;
     // Skeleton12624 drive frame 0 X of the completed tick (AddRunoutAttribs 82BBA620).
@@ -113,6 +116,9 @@ struct OffboardAttributes {
     std::uint32_t packet_flags_10932{};
     std::int32_t air_dismount_revert_frames_10800{}; // AnimOut 10800: the AirDismounting revert frame count (bit 28 of 10932)
     float physical_body_spin_2812{}; // PhysBodySpin of this tick (82BDB970)
+    // ==== moving object ==== OB_ObjectMvZ / X / Rot handlers 82BDBBC4 / 82BDBBE8 / 82BDBC0C (stored unnegated); MoveObject
+    // 82D45318 reads them at 82D4546C / 82D45470 / 82D454DC as MoveObjectZ / X / Rot.
+    float object_move_z_2784{}, object_move_x_2788{}, object_move_rotation_2792{};
 };
 // ==== end offboard ====
 

@@ -7,6 +7,7 @@
 #include <bit>
 #include <fstream>
 #include <cstdio>
+#include <cstdlib>
 #include <cmath>
 #include <limits>
 namespace skate3::research {
@@ -225,7 +226,8 @@ void DeckLab::tick(const CollisionWorld& world){
         const auto a=xyz(v.query_box.minimum),b=xyz(v.query_box.maximum);low={std::min(low.x,a.x),std::min(low.y,a.y),std::min(low.z,a.z)};high={std::max(high.x,b.x),std::max(high.y,b.y),std::max(high.z,b.z)};moving.push_back(v);
     }
     // ==== offboard: every board volume may be disabled (possession hide / retrieval): no board world query ====
-    std::vector<WorldTriangleInput> triangles;if(!moving.empty())for(const auto index:world.query_bounds(low,high)){const auto& t=world.asset().triangles[index];triangles.push_back({triangle_gp_instance(build_world_gp_triangle(t,profile_.normal_threshold,q.feature),index),t.surface});}
+    std::vector<WorldTriangleInput> triangles;if(!moving.empty())for(const auto index:world.query_bounds(low,high)){if(pool_&&pool_->owns_triangle(index))continue; // ==== DMO physics ==== a pool body's triangles (SkaterDmo pipeline)
+        const auto& t=world.asset().triangles[index];triangles.push_back({triangle_gp_instance(build_world_gp_triangle(t,profile_.normal_threshold,q.feature),index),t.surface});}
     std::vector<ContactBodyInput> inputs;for(std::size_t i=0;i<body_count_;++i)inputs.push_back({bodies_[i],static_cast<std::uint32_t>(i)});
     const auto actor_base=body_count_+(hook_?1:0);
     std::size_t target_base=actor_base,world_index=actor_base;
@@ -249,7 +251,20 @@ void DeckLab::tick(const CollisionWorld& world){
     const auto boxes_meet=[](const std::pair<Vec3,Vec3>& a,Vec3 low,Vec3 high){return a.first.x<=high.x&&low.x<=a.second.x&&a.first.y<=high.y&&low.y<=a.second.y&&a.first.z<=high.z&&low.z<=a.second.z;};
     WorldDispatchSettings settings;settings.world_body.contact_id=world_reaction;settings.world_body.words[7]=world_reaction;settings.world_body.words[35]=1;settings.world_material=profile_.world_material;settings.maximum_separating_distance=profile_.maximum_separation;settings.normal_threshold=profile_.normal_threshold;
     settings.fixup={profile_.bend,profile_.epsilon,false,profile_.face_tolerance,profile_.edgeless_tolerance};
+    // ==== DMO physics ==== SkaterGround (InitWorld 82764FE8, Params at 827654A8..827654B4: assembliesPerJob 2, allowMultipleContactWrites
+    // (Params +4 -> pipeline +0x390 -> job +0x2C -> TempContactBuffer +0x328C, Run 82777390 / worker 8277C68C) 1, applyObjectFixes 0; the
+    // 0.0 stored at 82765540 is the SkaterSkater AssemblyAssembly pipeline's additionalPadding, not this flag) is ONE TempContactBuffer
+    // per job of 2 assemblies (8277C5D8 sets it up once per job; the per-assembly flush needs job +0x28 > 0, the ground pipelines' -1.0):
+    // the board's and the skater's rows share it, 50 rows a batch, a full batch flushed with the deferred reduction (82779D60 ->
+    // 82779E40 -> 82779EB0), the rest at the end of the job. R. The board and the skater are that one job, board first (R, entry_exit.md
+    // 5.17): AssemblyPool::Insert 82DC2078 appends (Remove 82DC2160 moves the last one into the gap), Island::AddSkaterBody 82768728
+    // inserts into the SkaterPool (vt+0xC), and PhysicalPlayerHiLOD's ctor 82DB18A0 builds the Skateboard (82C00ED0 -> SkateboardBody
+    // ctor 82C06298: AddSkaterBody(board, 4, bending 1) at 82C06850) before Skeleton::Init (82BD7D98 -> SkeletonBody 82BE4290 -> 82BE4900:
+    // AddSkaterBody(skeleton, 4, 0) at 82BE50A8); the worker 8277C5D8 walks a job's SerialisedAssemblies (6032 bytes) upwards. Only a
+    // rebuilt board body (Skateboard::Reload 82C01C80 -> 82C01E68: deleted and built again; I: reached from ReloadSkateboard, IPhysical
+    // +0x88, 82DB9038) would put the board after the skeleton; that caller is NOT FOUND and the port never rebuilds the board's body.
     TempContactBuffer buffer;buffer.capacity=std::numeric_limits<std::uint32_t>::max();buffer.distance_squared_threshold=u(-1.f);buffer.allow_flush=1;buffer.deferred_reduction=1;
+    std::uint64_t board_raw_rows=0,skater_raw_rows=0; // ==== DMO physics ==== SKATE3_GROUND_ROWS diagnostic: rows into the job's buffer before the reduction
     std::vector<ContactConstraint> constraints;last_contacts_.clear();
     const ContactSink sink=[&](std::span<const UncompiledContact> records){for(const auto& c:records){last_contacts_.push_back({xyz(load(c.words,0)),xyz(load(c.words,4)),xyz(load(c.words,8)),c.words[3],c.words[7]});ContactConstraint out;out.reaction_a=c.words[27];out.reaction_b=c.words[31];if(!build_contact_candidate(c,profile_.simulation[40],out.words,reference_contact_build_candidate()))throw std::runtime_error("Contact builder rejected deck contact");constraints.push_back(out);}};
     // Ground worker 8277C5D8 walks the 6032-byte body records before dispatching
@@ -257,14 +272,21 @@ void DeckLab::tick(const CollisionWorld& world){
     // triangle-major, then original child order within that body.
     for(std::size_t i=0;i<body_count_;++i){std::vector<WorldMovingVolume> body_volumes;
         for(const auto& volume:moving)if(volume.body==i)body_volumes.push_back(volume);
-        const auto dispatch=dispatch_world_triangles_candidate(triangles,body_volumes,inputs,settings,buffer,sink,q);
+        const auto dispatch=dispatch_world_triangles_candidate(triangles,body_volumes,inputs,settings,buffer,sink,q);board_raw_rows+=dispatch.published;
         if(dispatch.buffer_exhausted)throw std::runtime_error("Board contact buffer exhausted");}
-    buffer.flush(sink,q.feature);
+    std::size_t ground_end=0;bool ground_flushed=false; // ==== DMO physics ==== the end of the SkaterGround pipeline's rows (the SkaterDmo rows follow them)
+    const auto flush_ground=[&]{ // the end of the SkaterGround job: its last batch (8277C5D8's final flush)
+        buffer.flush(sink,q.feature);ground_end=constraints.size();ground_flushed=true;
+        static const bool trace=[]{char* e=nullptr;std::size_t len=0;const bool on=_dupenv_s(&e,&len,"SKATE3_GROUND_ROWS")==0&&e!=nullptr;std::free(e);return on;}();static std::uint64_t most=0,most_tick=0,over=0;
+        const auto total=board_raw_rows+skater_raw_rows;const bool new_most=total>most;if(new_most){most=total;most_tick=ticks_;}if(total>50)++over;
+        if(trace&&(total>50||new_most||ticks_%600==0))std::printf("SKATER_GROUND tick %llu: board %llu + skater %llu = %llu rows into the job's buffer%s (max %llu at tick %llu, %llu ticks over 50)\n",
+            static_cast<unsigned long long>(ticks_),static_cast<unsigned long long>(board_raw_rows),static_cast<unsigned long long>(skater_raw_rows),static_cast<unsigned long long>(total),
+            total>50?": flushed mid-job (50-row batches)":"",static_cast<unsigned long long>(most),static_cast<unsigned long long>(most_tick),static_cast<unsigned long long>(over));};
 #if defined(SKATE3_HAS_SKATER_DRIVES)
     if(skater_){
         const auto actor_gps=skater_->volumes();
         auto actor_settings=settings;actor_settings.fixup.edge_cos_bend_normal_threshold=u(-1.f); //82BE5094
-        TempContactBuffer actor_buffer;actor_buffer.capacity=std::numeric_limits<std::uint32_t>::max();actor_buffer.distance_squared_threshold=u(-1.f);actor_buffer.allow_flush=1;actor_buffer.deferred_reduction=1;
+        auto& actor_buffer=buffer; // ==== DMO physics ==== the same job's buffer as the board's (SkaterGround assembliesPerJob 2, above)
         // ==== skate3-phys ==== NOT the Skate 2 port's per-part cull (skeleton_colliders.rs retain_world_volumes: each part's
         // group vs the world, citing 8277BD40..BD7C, where the walk tests the group at +212 of each volume-list entry): with it
         // the TU3 run-mount replay (tu3-20261031-182128 row 8639) bails on its landing (the legs keep the biped group 17
@@ -273,8 +295,9 @@ void DeckLab::tick(const CollisionWorld& world){
         for(unsigned i=0;i<26;++i){if(!skater_->collision_enabled(i)||!native_collision_groups_allow(skater_->assembly_group,0))continue;
             WorldMovingVolume v;v.gp=actor_gps[i];v.body=actor_base+i;v.native_type=static_cast<std::uint32_t>(v.gp.type());v.eligible=1;v.group=0;v.padding=profile_.padding;v.material=skater_->material(i);
             v.query_box=host_volume_box?host_box(v.gp):swept_volume_box(v.gp,skater_->state.parts[i].body,q); // ==== skate3-phys ==== 82777E70 (was the HOST radius + 0.5 m box)
-            std::vector<WorldTriangleInput> actor_triangles;for(const auto index:world.query_bounds(xyz(v.query_box.minimum),xyz(v.query_box.maximum))){const auto& t=world.asset().triangles[index];actor_triangles.push_back({triangle_gp_instance(build_world_gp_triangle(t,profile_.normal_threshold,q.feature),index),t.surface});}
-            const auto result=dispatch_world_triangles_candidate(actor_triangles,std::span(&v,1),inputs,actor_settings,actor_buffer,sink,q);if(result.buffer_exhausted)throw std::runtime_error("Skater world contact buffer exhausted");
+            std::vector<WorldTriangleInput> actor_triangles;for(const auto index:world.query_bounds(xyz(v.query_box.minimum),xyz(v.query_box.maximum))){if(pool_&&pool_->owns_triangle(index))continue; // ==== DMO physics ====
+                const auto& t=world.asset().triangles[index];actor_triangles.push_back({triangle_gp_instance(build_world_gp_triangle(t,profile_.normal_threshold,q.feature),index),t.surface});}
+            const auto result=dispatch_world_triangles_candidate(actor_triangles,std::span(&v,1),inputs,actor_settings,actor_buffer,sink,q);skater_raw_rows+=result.published;if(result.buffer_exhausted)throw std::runtime_error("Skater world contact buffer exhausted");
             if(debug_actor_world_contacts&&result.published>0){const auto& w=v.gp.words; // ==== skate3-phys ==== diagnostic
                 std::printf("ACTOR_WORLD tick %llu part %u type %u center %.4f %.4f %.4f axis %.4f %.4f %.4f half %.4f radius %.4f published %llu\n",static_cast<unsigned long long>(ticks_),i,w[36],
                     f(w[0]),f(w[1]),f(w[2]),f(w[16]),f(w[17]),f(w[18]),f(w[28]),f(w[32]),static_cast<unsigned long long>(result.published));
@@ -286,7 +309,7 @@ void DeckLab::tick(const CollisionWorld& world){
                         std::printf("ACTOR_TRI part %u tri %u a %.4f %.4f %.4f w %.4f %.4f %.4f n %.4f %.4f %.4f\n",i,tri.gp.words[33],a.x,a.y,a.z,b.x,b.y,b.z,n.x,n.y,n.z);}};
                     (void)dispatch_world_triangles_candidate(std::span(&tri,1),std::span(&v,1),inputs,actor_settings,tmp,print,q);tmp.flush(print,q.feature);}}
         }
-        actor_buffer.flush(sink,q.feature);
+        flush_ground(); // ==== DMO physics ==== the job's last batch (board and skater rows)
         const auto pair=[&](const GpInstance& a,const GpInstance& b,std::size_t ia,std::size_t ib,ContactMaterialWords ma,ContactMaterialWords mb){
             PairQueryRecord record;GpFeatureScratch scratch;const auto limit=o.add(o.add(profile_.padding,profile_.padding),0);
             const auto result=primitive_pair_query_candidate(a,b,limit,settings.fixup,profile_.normal_threshold,record,q,&scratch);
@@ -314,6 +337,54 @@ void DeckLab::tick(const CollisionWorld& world){
         }
     }
 #endif
+    if(!ground_flushed)flush_ground(); // ==== DMO physics ==== no skater: the board alone ends the job
+    // ==== DMO physics ==== the body pool's contacts (viewer/examples/dmo_physics.hpp): its bodies against the world, each other and the
+    // SkaterPool's live volumes (reaction ids after the external capsules), compiled here. Islands (82DC3820 / 82AE5358 / 82AE30F0, see
+    // deck_lab.hpp BodyPool): a pool body reached from the lab through a SkaterDmo row (or DMO-DMO rows to one) is solved in the lab's
+    // loop, its rows in the pipelines' kick order (I); the other pool rows are solved on their own after it, with their own reactions.
+    const std::size_t pool_base=external_base+external_.size(),pool_size=pool_?pool_->size():0;pool_rejected_=0;
+    std::vector<ContactConstraint> separate;std::vector<ContactDebug> separate_debug;std::vector<bool> pool_in_lab(pool_size,false);
+    if(pool_size){
+        std::vector<WorldMovingVolume> skater_volumes;std::uint32_t skater_group=0;
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+        if(skater_){skater_group=skater_->assembly_group;const auto actor_gps=skater_->volumes();
+            for(unsigned i=0;i<26;++i){if(!skater_->collision_enabled(i))continue;WorldMovingVolume v;v.gp=actor_gps[i];v.body=actor_base+i;v.native_type=static_cast<std::uint32_t>(v.gp.type());v.eligible=1;
+                v.group=skater_->pair_group(i);v.padding=profile_.padding;v.material=skater_->material(i);
+                v.query_box=host_volume_box?host_box(v.gp):swept_volume_box(v.gp,skater_->state.parts[i].body,q);skater_volumes.push_back(v);}}
+#endif
+        const PoolTick pool_tick{world,inputs,moving,skater_volumes,board_group_,skater_group,static_cast<std::uint32_t>(pool_base),static_cast<std::uint32_t>(world_index),q,profile_};
+        const auto rows=pool_->contacts(pool_tick);
+        const auto compile=[&](const std::vector<UncompiledContact>& in,std::vector<ContactConstraint>& out,std::vector<ContactDebug>& debug){
+            for(const auto& c:in){ContactConstraint k;k.reaction_a=c.words[27];k.reaction_b=c.words[31];
+                if(!build_contact_candidate(c,profile_.simulation[40],k.words,reference_contact_build_candidate())){++pool_rejected_;continue;}
+                debug.push_back({xyz(load(c.words,0)),xyz(load(c.words,4)),xyz(load(c.words,8)),c.words[3],c.words[7]});out.push_back(k);}};
+        std::vector<ContactConstraint> dmo,skater_dmo;std::vector<ContactDebug> dmo_debug,skater_debug;
+        compile(rows.pool,dmo,dmo_debug);compile(rows.skater,skater_dmo,skater_debug);
+        // The islands of the pool bodies: DMO-DMO rows join two pool bodies, a row with a lab body puts the body's island in the lab's.
+        std::vector<std::size_t> parent(pool_size);for(std::size_t i=0;i<pool_size;++i)parent[i]=i;
+        const auto root=[&](std::size_t i){while(parent[i]!=i){parent[i]=parent[parent[i]];i=parent[i];}return i;};
+        const auto in_pool=[&](std::size_t id){return id>=pool_base&&id<pool_base+pool_size;};
+        const auto is_lab=[&](std::size_t id){return id<pool_base&&id!=world_index;}; // the static world joins no island
+        std::vector<bool> lab_root(pool_size,false);
+        for(const auto* list:{&dmo,&skater_dmo})for(const auto& k:*list){
+            const std::size_t a=k.reaction_a,b=k.reaction_b;
+            if(in_pool(a)&&in_pool(b)){const auto ra=root(a-pool_base),rb=root(b-pool_base);if(ra!=rb){parent[ra]=rb;lab_root[rb]=lab_root[rb]||lab_root[ra];}}
+            else if(in_pool(a)&&is_lab(b))lab_root[root(a-pool_base)]=true;
+            else if(in_pool(b)&&is_lab(a))lab_root[root(b-pool_base)]=true;}
+        for(std::size_t i=0;i<pool_size;++i)pool_in_lab[i]=lab_root[root(i)];
+        std::vector<ContactConstraint> front;std::vector<ContactDebug> front_debug;
+        for(std::size_t r=0;r<dmo.size();++r){const std::size_t a=dmo[r].reaction_a,b=dmo[r].reaction_b;
+            const bool lab_island=(in_pool(a)&&pool_in_lab[a-pool_base])||(in_pool(b)&&pool_in_lab[b-pool_base]);
+            (lab_island?front:separate).push_back(dmo[r]);(lab_island?front_debug:separate_debug).push_back(dmo_debug[r]);}
+        if(!front.empty()||!skater_dmo.empty()){ // the lab's island: pool rows, the lab's ground rows, the SkaterDmo rows, the lab's other rows
+            std::vector<ContactConstraint> ordered(front);std::vector<ContactDebug> ordered_debug(front_debug);
+            ordered.insert(ordered.end(),constraints.begin(),constraints.begin()+static_cast<std::ptrdiff_t>(ground_end));
+            ordered_debug.insert(ordered_debug.end(),last_contacts_.begin(),last_contacts_.begin()+static_cast<std::ptrdiff_t>(ground_end));
+            ordered.insert(ordered.end(),skater_dmo.begin(),skater_dmo.end());ordered_debug.insert(ordered_debug.end(),skater_debug.begin(),skater_debug.end());
+            ordered.insert(ordered.end(),constraints.begin()+static_cast<std::ptrdiff_t>(ground_end),constraints.end());
+            ordered_debug.insert(ordered_debug.end(),last_contacts_.begin()+static_cast<std::ptrdiff_t>(ground_end),last_contacts_.end());
+            constraints=std::move(ordered);last_contacts_=std::move(ordered_debug);}
+    }
     std::vector<JointConstraint> joints;std::vector<DriveConstraint> drives;
     if(board_){
 #if defined(SKATE3_HAS_JOINT_BUILDER) && defined(SKATE3_HAS_DRIVE_BUILDER)
@@ -348,20 +419,31 @@ void DeckLab::tick(const CollisionWorld& world){
 #endif
     }
 #endif
-    std::vector<ReactionWords> reactions(world_index+1+external_.size());last_solve_={constraints.size(),joints.size(),drives.size(),reactions.size()};
+    std::vector<ReactionWords> reactions(world_index+1+external_.size()+pool_size);last_solve_={constraints.size(),joints.size(),drives.size(),reactions.size()};
     for(const auto& c:constraints)for(const auto [own,other]:{std::pair{c.reaction_a,c.reaction_b},std::pair{c.reaction_b,c.reaction_a}}) // ==== living world ====
         if(own>=external_base&&own<external_base+external_.size()){auto& t=external_touches_.at(own-external_base);if(other<body_count_)t.board=true;else if(other>=actor_base&&other<actor_base+26)t.skater=true;}
     for(unsigned j=0;j<profile_.iterations;++j){solve_contact_pass(constraints,reactions,reference_contact_candidate());solve_joint_pass(joints,reactions,reference_joint_candidate());solve_drive_pass(drives,reactions,reference_joint_candidate());}
+    if(!separate.empty()){ // ==== DMO physics ==== the pool's other islands: the same m_MaxIteration (82763E00), their own reactions
+        std::vector<ReactionWords> own(reactions.size());
+        for(unsigned j=0;j<profile_.iterations;++j)solve_contact_pass(separate,own,reference_contact_candidate());
+        for(std::size_t i=0;i<pool_size;++i)if(!pool_in_lab[i])reactions[pool_base+i]=own[pool_base+i];
+        last_solve_.contacts+=separate.size();constraints.insert(constraints.end(),separate.begin(),separate.end());
+        last_contacts_.insert(last_contacts_.end(),separate_debug.begin(),separate_debug.end());}
     solved_.rows.clear();for(const auto& c:constraints)solved_.rows.push_back(c.words);
     solved_.actor_base=actor_base;solved_.target_base=target_base;solved_.world_id=world_index;
     solved_.external_base=external_base;solved_.external_bodies.clear();solved_.external_groups.clear(); // ==== living world ====
     for(auto& e:external_){solved_.external_bodies.push_back(e.body);solved_.external_groups.push_back(e.group);
         for(unsigned k=0;k<3;++k)e.body[4+k]=u(f(e.body[4+k])+f(e.body[8+k])*f(profile_.simulation[40]));} // HOST: on at its velocity until the owner places it again
+    solved_.pool_base=pool_base;solved_.pool_bodies.clear();solved_.pool_groups.clear(); // ==== DMO physics ====
+    if(pool_size){solved_.pool_bodies=pool_->body_words();solved_.pool_groups=pool_->groups();}
     for(std::size_t i=0;i<body_count_;++i){auto& body=bodies_[i];dynamic_update_candidate(body,reactions[i],profile_.simulation,inertias_[i],reference_body_candidate());
         for(unsigned j=0;j<44;++j)if(j!=7&&j!=19&&j!=23&&j!=27&&j!=31&&j!=35&&j!=43&&!std::isfinite(f(body[j])))throw std::runtime_error("Nonfinite board body state");}
 #if defined(SKATE3_HAS_SKATER_DRIVES)
     if(skater_)for(unsigned i=0;i<26;++i){auto& part=skater_->state.parts[i];dynamic_update_candidate(part.body,reactions[actor_base+i],profile_.simulation,part.inertia,reference_body_candidate());
         for(unsigned k=0;k<44;++k)if(k!=7&&k!=19&&k!=23&&k!=27&&k!=31&&k!=35&&k!=43&&!std::isfinite(f(part.body[k])))throw std::runtime_error("Nonfinite shared skater body state");}
+#endif
+    if(pool_size)pool_->integrate(std::span(reactions).subspan(pool_base,pool_size)); // ==== DMO physics ==== DynamicUpdate + FreezeIfNecessary of the pool
+#if defined(SKATE3_HAS_SKATER_DRIVES)
     // Step 7 (82BD9EA8, 82BD9FB0): deck part via 82585CB0. The deck's local
     // mass frame is identity (82C09290 resets it), INFERRED as in Rust.
     if(skater_){constexpr PoseWords identity{one,0,0,0,0,one,0,0,0,0,one,0,0,0,0,0};

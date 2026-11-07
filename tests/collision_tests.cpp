@@ -62,6 +62,26 @@ int main() {
             const auto ray = indexed.debug_raycast({-1,static_cast<float>(i)+0.5f,-1},{0,-1,0},1);
             require(ray && ray->triangle == static_cast<std::uint32_t>(i) && ray->distance == 0.5f,"BVH layered nearest query");
         }
+        // Dynamic body ranges (DMO props): out of the dynamic tree, found by every query, moved in place.
+        CollisionAsset floor; floor.triangles = {ground(0)};
+        CollisionWorld moving(std::move(floor));
+        moving.set_dynamic({ground(5),ground(3),ground(4)},{{1u,2u}});
+        const auto top = moving.debug_raycast({-1,10,-1},{0,-1,0},20);
+        require(top && top->triangle == 1 && top->distance == 5,"Dynamic tree before a body");
+        const auto mid = moving.debug_raycast({-1,3.5f,-1},{0,-1,0},20);
+        require(mid && mid->triangle == 2 && mid->distance == 0.5f,"Body range ray");
+        Triangle lifted = ground(8);
+        require(moving.move_dynamic(2,std::span(&lifted,1)),"Body moved in place");
+        const auto after = moving.debug_raycast({-1,10,-1},{0,-1,0},20);
+        require(after && after->triangle == 2 && after->distance == 2,"Ray sees the body's new pose");
+        require(!moving.debug_raycast({-1,3.5f,-1},{0,-1,0},0.75f),"The old pose is gone");
+        const auto boxed = moving.query_bounds({-1,7.5f,-1},{1,8.5f,1});
+        require(boxed.size() == 1 && boxed[0] == 2,"Bounds query finds the moved body");
+        const auto swept = moving.sphere_cast({-1,10,-1},{0,-1,0},20,0.1f), ground_only = moving.sphere_cast({-1,10,-1},{0,-1,0},20,0.1f,false);
+        require(swept && std::abs(*swept - 1.9f) < 1e-4f,"Sphere cast sees the body (DMOPool)");
+        require(ground_only && std::abs(*ground_only - 4.9f) < 1e-4f,"GroundPool-only sphere cast skips the body");
+        require(!moving.move_dynamic(1,std::span(&lifted,1)) && !moving.move_dynamic(2,{}),"Only whole body ranges move");
+        rejects([&]{ moving.set_dynamic({ground(1)},{{0u,2u}}); },"Body ranges stay inside the dynamic triangles");
         std::cout << "PASS " << checks << " collision contract checks\n";
         return 0;
     } catch (const std::exception& e) { std::cerr << "FAIL: " << e.what() << '\n'; return 1; }

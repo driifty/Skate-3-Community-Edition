@@ -231,12 +231,18 @@ std::vector<feedback::BoardContactReport> board_contact_reports(const research::
         const research::BodyWords* b = body_of(id);
         return b ? V{bits((*b)[o]), bits((*b)[o + 1]), bits((*b)[o + 2]), 0.f} : V{};
     };
+    // ==== DMO physics ==== a pool body (a DMO) counts as the world: 82C07D20 takes a contact with any other assembly (groups 12 / 13 / 14
+    // add collision flags 0x10000000 / 0x20000000: BoardContactReport::other_group, BoardGround::update)
+    const auto pool = [&](std::uint32_t id) { return id >= solved.pool_base && id - solved.pool_base < solved.pool_bodies.size(); };
+    // ==== living world ==== a pedestrian's skater capsule (the DeckLab's external capsules, group 11) is another entity's assembly as
+    // well: 82C07D20 sets 0x8000000 for it and handles the record as a ground contact (82C080A8..82C080D4).
+    const auto external = [&](std::uint32_t id) { return id >= solved.external_base && id - solved.external_base < solved.external_bodies.size(); };
     for (auto w : solved.rows) {
         w[11] |= 8u;
         if ((w[11] & 8u) == 0u || !(bits(w[20]) > 0.f)) continue;
         const std::uint32_t a = w[31], b = w[43];
         const bool a_board = a < 7, b_board = b < 7;
-        const bool a_world = a == solved.world_id, b_world = b == solved.world_id;
+        const bool a_world = a == solved.world_id || pool(a) || external(a), b_world = b == solved.world_id || pool(b) || external(b);
         const bool a_attached = a >= solved.actor_base && a < solved.world_id, b_attached = b >= solved.actor_base && b < solved.world_id;
         std::size_t part{};
         bool is_a{};
@@ -256,6 +262,11 @@ std::vector<feedback::BoardContactReport> board_contact_reports(const research::
         r.relative_linear_velocity = {own[0] - other[0], own[1] - other[1], own[2] - other[2], 0.f};
         r.other_surface = static_cast<std::uint16_t>(is_a ? w[55] : w[55] >> 16);
         r.own_entity = is_a ? b_attached : a_attached; // the attached bodies are the rider's skeleton (82C07F38..7F4C)
+        if (const std::uint32_t other_body = is_a ? b : a; pool(other_body) && other_body - solved.pool_base < solved.pool_groups.size())
+            r.other_group = solved.pool_groups[other_body - solved.pool_base]; // ==== DMO physics ==== a DMO's group (12 / 14): 82C07D20's collision flags
+        else if (external(other_body) && other_body - solved.external_base < solved.external_groups.size())
+            r.other_group = solved.external_groups[other_body - solved.external_base]; // ==== living world ==== 11
+        r.other_linear_velocity = other; // ==== DMO physics ==== 82D9C818 (the group-12 case)
         reports.push_back(r);
     }
     return reports;
@@ -281,9 +292,12 @@ struct RidingOutputs {
         return retained_normal_192;
     }
     // UpdatePostPhysics 82C07D20 + 82C082B8 + 82C08634 (riding_outputs.rs finish_post_physics).
+    // alignment_active / alignment_flag_1044: the board's +0x20C0 bit 0x40 and +0x414 (BoardGround::update, the group-12 case).
     void finish_post_physics(const std::vector<feedback::BoardContactReport>& reports, const V& reckoning_up_1152,
-                             const std::array<V, 7>& velocities, bool board_wiping_out) {
-        ground.update(reports, wheel_lines, reckoning_up_1152, maximum_ground_angle_degrees, board_wiping_out);
+                             const std::array<V, 7>& velocities, bool board_wiping_out, bool alignment_active = false,
+                             bool alignment_flag_1044 = false) {
+        ground.update(reports, wheel_lines, reckoning_up_1152, maximum_ground_angle_degrees, board_wiping_out, alignment_active,
+                      alignment_flag_1044);
         ground.sample_velocities(velocities);
     }
     // Board 82C0D680: CollisionInfo and both probe records reset; 7692 (viewer-owned) and the

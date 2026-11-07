@@ -68,6 +68,15 @@ class MissionHost {
     const missions::Mission* teleport_nearby_{};
     std::string teleport_request_;
     std::optional<std::array<float,16>> teleport_matrix_; // the last map destination's locator (a location, a challenge start)
+public:
+    // ==== skate.Park ==== the park's teleporters (block E slots, 8286D6E8): a `teleports` interaction per slot, labelled
+    // ID_COMMON_TELEPORT, whose entry volume skpk_teleporter_entry_vol_%u is a 2 x 2 x 2 half-extent box at the start matrix and
+    // whose exit is the end matrix (remaining.md 7.3; the HUD wording INFERRED from the shared `teleports` machinery).
+    struct ParkTeleport{std::array<float,16> start{},end{};};
+    void set_park_teleports(std::vector<ParkTeleport> t){park_teleports_=std::move(t);park_teleport_nearby_.reset();}
+    bool take_park_teleport(){return std::exchange(park_teleport_taken_,false);}
+private:
+    std::vector<ParkTeleport> park_teleports_;std::optional<std::size_t> park_teleport_nearby_;bool park_teleport_taken_=false;
     // A map location: an fe_locations row ("fe:") or a skate.Park world row ("park:<world>").
     static bool location_id(std::string_view id){return id.starts_with("fe:")||id.starts_with("park:");}
     // The world (WorldStream) a Locations row goes to: its district's, or for a skate.Park row the park world's stream.
@@ -344,6 +353,7 @@ public:
             else if(accept){runtime_=std::make_unique<missions::ObjectiveRuntime>(*entries_.selected());entries_.accept();++accepts_;follow_remaining_.reset();leader_end_volume_reached_=false;results_.clear();completed_groups_.clear();latched_.clear();completed_title_.clear();completed_names_.clear();acc_={};last_tick_=(std::numeric_limits<std::uint64_t>::max)();std::cout<<"MISSION_ENTRY accept "<<definition().id<<" (objective probe; native mission admission pending)\n";}
             return true;
         }
+        if(open&&park_teleport_nearby_){teleport_matrix_=park_teleports_[*park_teleport_nearby_].end;park_teleport_taken_=true;std::cout<<"TELEPORT park slot "<<*park_teleport_nearby_<<'\n';return true;}
         if(open&&teleport_nearby_){teleport_request_=teleport_nearby_->id;std::cout<<"TELEPORT sign-up "<<teleport_request_<<" -> "<<teleport_nearby_->teleport->world<<" "<<teleport_nearby_->teleport->locator<<" (the yes/no popup is not ported)\n";return true;}
         if(open&&entries_.open()){std::cout<<"MISSION_ENTRY confirmation "<<definition().id<<'\n';return true;}
         return false;
@@ -354,8 +364,10 @@ public:
     // The locator of the last teleport_to (once): a Challenge Map destination travels as TeleportLocalToWorldLocation(onboard 0).
     std::optional<std::array<float,16>> take_teleport_matrix(){return std::exchange(teleport_matrix_,std::nullopt);}
     void fill(assets::MissionEntryModel& model)const{
-        model={};if(freeplay_||runtime_)return;
+        model={};if(freeplay_)return;
         const auto* selected=entries_.selected();
+        if(!selected&&park_teleport_nearby_){model.view=assets::MissionEntryModel::View::nearby;model.title="ID_COMMON_TELEPORT";return;}
+        if(runtime_)return;
         if(!selected&&teleport_nearby_){model.view=assets::MissionEntryModel::View::nearby;model.title=teleport_nearby_->title;model.family=teleport_nearby_->family;return;} // the SignUpHUD's teleport prompt
         if(!selected)return;
         model.view=modal()?assets::MissionEntryModel::View::confirmation:assets::MissionEntryModel::View::nearby;
@@ -371,6 +383,12 @@ public:
             for(const auto& v:m.volumes)if(v.id==m.teleport->volume&&v.supported&&v.contains(point))teleport_nearby_=&m;
         }
         if(teleport_nearby_!=was&&teleport_nearby_)std::cout<<"TELEPORT nearby "<<teleport_nearby_->id<<" ("<<teleport_nearby_->title<<")\n";
+        const auto park_was=park_teleport_nearby_;park_teleport_nearby_.reset();
+        if(!modal())for(std::size_t i=0;i<park_teleports_.size()&&!park_teleport_nearby_;++i){ // inside the oriented 2 x 2 x 2 box (free skate too)
+            const auto& s=park_teleports_[i].start;const float d[3]{point[0]-s[12],point[1]-s[13],point[2]-s[14]};bool inside=true;
+            for(int a=0;a<3;++a)inside=inside&&std::fabs(d[0]*s[4*a]+d[1]*s[4*a+1]+d[2]*s[4*a+2])<=2.f;
+            if(inside)park_teleport_nearby_=i;}
+        if(park_teleport_nearby_&&park_teleport_nearby_!=park_was)std::cout<<"TELEPORT park nearby slot "<<*park_teleport_nearby_<<'\n';
         if(runtime_){
             missions::Frame frame;frame.position=point;
             frame.distance_to_leader=leader_distance_;frame.distance_to_nearest_ai_skater=nearest_ai_distance_;

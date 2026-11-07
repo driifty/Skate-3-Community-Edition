@@ -39,22 +39,6 @@ float manual_update(riding::manual::State& state, std::optional<float> manual, c
     state.velocity = core_state.velocity;
     return value;
 }
-std::string normalize_path(std::string_view path) {
-    std::string normalized(path);
-    for (char& c : normalized)
-        if (c == '/') c = '\\';
-    return normalized;
-}
-std::uint32_t djb2(std::string_view value) {
-    std::uint32_t hash = 5381u;
-    for (const char c : value) hash = hash * 33u + static_cast<unsigned char>(c);
-    return hash;
-}
-std::string authored_path(const graph::Attributes& a) {
-    if (const auto path = a.text("path")) return std::string(*path);
-    if (const auto object = a.text("object")) return std::string(*object);
-    return text_attribute(a, "nameToFind", "");
-}
 std::string debug_option(std::optional<std::string_view> value) {
     return value ? "Some(\"" + std::string(*value) + "\")" : std::string("None");
 }
@@ -66,27 +50,6 @@ GrabType parse_grab_type(std::string_view value) {
     if (value == "Nose") return GrabType::Nose;
     if (value == "Tail") return GrabType::Tail;
     throw std::runtime_error("SetGrabType has unknown grab type \"" + std::string(value) + "\"");
-}
-
-std::uint32_t MovingObjectRegistry::register_path(std::string_view path) {
-    // InitMovingObjects::Begin normalizes the authored path, then DJB2 (5381, *33).
-    auto normalized = normalize_path(path);
-    const auto hash = djb2(normalized);
-    objects_.insert_or_assign(hash, std::move(normalized));
-    return hash;
-}
-
-void MovingObjectRegistry::begin(std::string_view path) {
-    const auto hash = djb2(normalize_path(path));
-    if (!objects_.contains(hash)) throw std::runtime_error("MovingObject resource is not registered: " + std::string(path));
-    active_ = hash;
-}
-
-bool MovingObjectRegistry::update(std::string_view path) {
-    const auto hash = djb2(normalize_path(path));
-    if (!objects_.contains(hash))
-        throw std::runtime_error("MovingObject update references unknown resource: " + std::string(path));
-    return active_ == hash;
 }
 
 bool recognizes(std::string_view name) {
@@ -117,8 +80,8 @@ Operation parse(const graph::Attributes& a) {
     Operation op;
     if (name == "MatchAirTime") op.kind = Kind::MatchAirTime;
     else if (name == "UpdateStandingOnCar") op.kind = Kind::UpdateStandingOnCar;
-    else if (name == "InitMovingObjects") { op.kind = Kind::InitMovingObjects; op.path = authored_path(a); }
-    else if (name == "MovingObject") { op.kind = Kind::MovingObject; op.path = authored_path(a); }
+    else if (name == "InitMovingObjects") op.kind = Kind::InitMovingObjects;
+    else if (name == "MovingObject") { op.kind = Kind::MovingObject; op.moving_object = moving_object::parse_behaviour(a); }
     else if (name == "SetGrabType") { op.kind = Kind::SetGrabType; op.grab = text_attribute(a, "grab", ""); }
     else if (name == "JumpInto") {
         op.kind = Kind::JumpInto;
@@ -217,14 +180,17 @@ void execute(MotionHost& host, BehaviorId behavior, const Operation& op, const F
         return;
     }
     case Kind::InitMovingObjects:
-        if (phase == begin_phase) host.moving_objects.register_path(op.path);
+        // InitMovingObjects::Begin 82BB63D8 resets SkaterAnim's MovingObjectsCoefficients; Update and End are empty.
+        if (phase == begin_phase) host.moving_object_coefficients.reset();
         return;
-    case Kind::MovingObject:
-        if (phase == begin_phase) host.moving_objects.begin(op.path);
-        else if (phase == update_phase) {
-            if (!host.moving_objects.update(op.path)) throw std::runtime_error("MovingObject is not active: " + op.path);
-        } else host.moving_objects.end();
+    case Kind::MovingObject: {
+        // MovingObject Begin 82BB6860 / Update 82BB6A20 (moving_object.hpp); End is empty.
+        auto* state = std::get_if<moving_object::Coefficients>(&slot);
+        if (!state) throw std::runtime_error("MovingObject operation/instance mismatch");
+        if (phase == begin_phase) moving_object::begin(host, *state, op.moving_object);
+        else if (phase == update_phase) moving_object::update(host, *state, op.moving_object);
         return;
+    }
     case Kind::LandOnBoard:
         // 82BB95D8 -> FlipBoardBackwards 82B97150. End/Update are empty.
         if (phase == begin_phase &&
@@ -458,6 +424,11 @@ GameplayCondition parse_gameplay(const graph::Attributes& a) {
         else if (anim == "into") c.phase = 1;
         else if (anim == "out") c.phase = 0;
         else throw std::runtime_error("Unauthored handplant animation phase " + debug_option(anim));
+    } else if (c.kind == Kind::IsMovingObject) {
+        // 82BC4D60: both read with default 0 (82165A10), times 0x3C8EFA35 (8206D110), stored at +28 / +32.
+        constexpr float degrees_to_radians = std::bit_cast<float>(0x3C8EFA35u);
+        c.angle_start = float_attribute_bits(a, "anglestart", 0) * degrees_to_radians;
+        c.angle_end = float_attribute_bits(a, "angleend", 0) * degrees_to_radians;
     } else if (c.kind == Kind::HandPlanting) {
         // 82BA54A0 compares these authored strings in this order.
         const auto state = a.text("state").value_or("");
@@ -484,7 +455,9 @@ std::optional<bool> evaluate_physical(const GameplayCondition& condition, const 
     case Kind::Bumped: return p.bumped;                    // 82BA7310
     case Kind::GrabbingObject: return p.grabbing_object;   // 82BA5700: Offboard 304
     case Kind::Skitching: return p.state == 104;           // 82BBBC88: State 16
-    case Kind::IsMovingObject: return p.moving_object;
+    case Kind::IsMovingObject: // 82BA6038 (TU3; the Skate 3 Rust reference answers state 502 here)
+        return moving_object::in_sector(p.moving_object_record.movement_x, p.moving_object_record.movement_z,
+                                        condition.angle_start, condition.angle_end);
     case Kind::EnteringSkitch: // 82BBBDE0: Ground 276, Globals 400 / layout 96
         return !(p.time_to_skitch < 0.f) && p.time_to_skitch <= p.skitch_transition_time;
     case Kind::HandPlanting: { // 82BA55A8: Air 324, State 16

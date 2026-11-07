@@ -48,6 +48,8 @@ Instance make_instance(const MotionOperation& operation) {
                 case stock::Operation::Kind::FingerFlipOut: return air::FingerFlipState{};
                 case stock::Operation::Kind::JumpInto: return instance::JumpInto{true};
                 case stock::Operation::Kind::AirDismounting: return air::AirDismountState{};
+                // MovingObject ctor 82BB64B8: the instance's own copy of the coefficients block (zeroed at +48..+84).
+                case stock::Operation::Kind::MovingObject: return moving_object::Coefficients{};
                 default: return instance::Stateless{};
                 }
             } else return instance::Stateless{}; // ResetAnimation and every other node

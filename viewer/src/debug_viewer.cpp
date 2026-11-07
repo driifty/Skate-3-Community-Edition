@@ -3,6 +3,7 @@
 #include "skate3/assets/skate_map.hpp"
 #include "skate3/assets/skater_model.hpp"
 #include "skate3/render/collision_mesh.hpp"
+#include "skate3/park_collision.hpp"
 #include "skate3/render/gizmos.hpp"
 #include "skate3/render/png_writer.hpp"
 #include "skate3/render/shadows.hpp"
@@ -12,11 +13,14 @@
 #include "character_scene_lighting.hpp"
 #include "skate3/viewer/scene_sun.hpp"
 #include "skate3/assets/game_data.hpp"
+#include "skate3/assets/park_models.hpp"
 #include "win32_window.hpp"
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <windows.h>
 #include <algorithm>
+#include <bit>
 #include <execution>
 #include <future>
 #include <source_location>
@@ -24,7 +28,9 @@
 #include <chrono>
 #include <cmath>
 #include <map>
+#include <numeric>
 #include <cstdio>
+#include <cstring>
 #include <cstdlib>
 #include <iostream>
 #include <stdexcept>
@@ -35,6 +41,22 @@ namespace skate3::viewer {
 using namespace skate3::render;
 
 namespace {
+// ==== skate.Park ==== a park model: from the game data (DebugViewerOptions::park_models) when it holds the model (arena 0 = the id
+// the path's stem names, "0x<arena id>"), else the converted .skate at `path` (HOST fallback). decode_textures false: a model only
+// its rails / collision are taken from (a live park piece the host draws from the palette).
+assets::SkateMap load_park_object_model(const DebugViewerOptions& options, const std::filesystem::path& path, std::uint64_t arena,
+                                        bool decode_textures) {
+    if (!arena) {
+        const auto stem = path.stem().string();
+        if (stem.size() == 18 && stem.compare(0, 2, "0x") == 0) try { arena = std::stoull(stem.substr(2), nullptr, 16); } catch (const std::exception&) {}
+    }
+    if (arena && options.park_models && options.park_models->has_model(arena)) {
+        assets::ParkModelOptions load; load.decode_textures = decode_textures; load.render_only_collision = true;
+        return options.park_models->load(arena, load).map;
+    }
+    assets::SkateLoadOptions load; load.render_only_collision = true; load.decode_textures = decode_textures;
+    return assets::load_skate_map(path, load);
+}
 // Pose slots of a rigid bundle (living world extra actor): one per owning body.
 std::size_t rigid_body_count(const assets::SkaterModel& model) {
     std::size_t count = 0;
@@ -84,6 +106,8 @@ struct DebugViewer::Impl {
     DebugViewerOptions options;
     std::shared_ptr<CollisionWorld> world;
     std::map<std::string, std::uint32_t> dropper_material_bases; // object dropper palette: name -> material count before it
+    std::map<std::uint64_t, std::uint32_t> park_material_bases;   // skate.Park palette: model -> material count before it
+    std::map<std::uint64_t, assets::SkateMap> park_models;        // skate.Park palette geometry (textures moved into the map)
     std::vector<assets::SkateRail> map_rails;               // .skate rails (grind splines)
     std::vector<assets::SkateExtension> map_grind_extensions; // WMET source identities
     Bounds bounds;
@@ -109,6 +133,9 @@ struct DebugViewer::Impl {
     // `skater` (first, count, colourised) until build_visual_map has assigned their GPU materials.
     std::vector<std::array<float, 12>> actor_looks;
     std::array<render::FrameParams::CasGraphic, 5> cas_graphics{}; // set_cas_graphics (Create-A-Skater live stamp placement)
+    render::DynamicPropRanges pending_prop_ranges;  // set_dynamic_prop_ranges, consumed by the next set_dynamic_props
+    render::FrameParams::ParkItems park_items;      // set_park_items (skate.Park editor item states)
+    bool world_skatepark = false;                   // set_world_skatepark: RenderMan+0x34786 (the world's IsSkatePark, 8279EBA0)
     struct ActorBundleMaterials { std::uint32_t first = 0, slot = 0; std::vector<bool> colorize; };
     std::vector<ActorBundleMaterials> actor_bundle_materials;
     std::size_t player_vertex_end = 0; // posed_board: [0, board_vertex_count) board, then the character up to here, then the extra actors
@@ -174,6 +201,9 @@ struct DebugViewer::Impl {
     std::vector<UiBatch> ui_batches;
     std::vector<RibbonVertex> ribbon_vertices;
     std::vector<RibbonBatch> ribbon_batches;
+    std::vector<RibbonVertex> park_gizmo; // set_park_gizmo (the skate.Park axis gizmo pass)
+    std::vector<SplineBlock> ribbon_splines; // set_ribbon_splines (spline_defaultVS constants)
+    std::vector<LabelVertex> park_labels;    // set_park_labels (the skate.Park ribbon labels)
     render::ScreenBlur screen_blur;
     std::optional<TransformSnapshot> snapshot;
     std::unordered_map<std::uint32_t, BodyShape> shapes;
@@ -186,6 +216,16 @@ struct DebugViewer::Impl {
     float follow_speed = 0.f;
     std::optional<RayHit> pick;
     bool open = true;
+
+    // 827FFFB0 82800014..82800098 (research/SHADOWS.md 9): S+0 = the world's IsSkatePark (RenderMan+0x34786) unless the
+    // RenderMan+0x20 override is set, which only the Create-A-Skater camera / the trick guide write (the port's "cas" location).
+    // HOST A / B switch: SKATE3_PARK_CSM_OFF=1 keeps the open-world set (S+0 = 0) in park worlds too.
+    bool park_shadow_world() const {
+        static const bool off = [] { char* v = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&v, &n, "SKATE3_PARK_CSM_OFF") == 0 && v && *v == '1'; std::free(v); return on; }();
+        return world_skatepark && options.shadow_location != "cas" && !off;
+    }
+    float character_top = -INFINITY; // highest posed board / character / actor vertex (the park far set's 827FC4D0 scan)
+    std::optional<FreeFlyCamera> gameplay_camera_previous; // set_gameplay_camera_previous: the motion blur's previous camera
 
     // Per-frame inputs of the retail shadows (research/SHADOWS.md). `board_world`
     // maps board-root bind space to world (the posed deck part).
@@ -201,10 +241,16 @@ struct DebugViewer::Impl {
                 casters.minimum = {std::min(casters.minimum.x, v[0]), std::min(casters.minimum.y, v[1]), std::min(casters.minimum.z, v[2])};
                 casters.maximum = {std::max(casters.maximum.x, v[0]), std::max(casters.maximum.y, v[1]), std::max(casters.maximum.z, v[2])};
             }
-            const auto& settings = retail_shadows->cascades;
+            // 827FFFB0: a park world (S+0 = 1, outside Create-A-Skater) reads rendering/csm_park_edit, whose near-set fields are
+            // cascade_shadowmap's (inherited); research/SHADOWS.md 9.
+            const auto& settings = park_shadow_world() ? retail_shadows->park_cascades : retail_shadows->cascades;
             const auto fit = fit_cascade_shadows(settings, retail_shadows->sun, gameplay_camera.forward(), gameplay_camera.position, casters);
             params.shadows = {true, fit.caster_view_projection, fit.row0, fit.row1, fit.row2,
                               settings.self_bias, settings.blur_bias, fit.weights_5, fit.weights_3};
+            // 827FC4D0's far-set scan: the highest AABB top of every renderable shadow-view entity; the host's share is the posed
+            // board / character / living-world actor stream (hidden actor slots sit at y = -1e4).
+            character_top = -INFINITY;
+            for (const auto& v : posed_board) character_top = std::max(character_top, v.position[1]);
         }
         if (options.board_shadow) {
             // f_Deck_Matrix maps the game's camera space to board space (camWorld x
@@ -410,6 +456,34 @@ struct DebugViewer::Impl {
             else asset = offload([&] { return decode_rwcmset(rwcm->payload, decode); });
             for (const auto& e : skate->extensions)
                 if (std::string_view(e.tag.data(), 4) == "WMET") map_grind_extensions.push_back(e);
+            std::size_t park_pieces_retail = 0, park_pieces_visible = 0, park_pieces_fused = 0;
+            std::vector<std::unique_ptr<assets::BigArchive>> park_archives; // opened on the first piece (index only)
+            struct ParkModelCollision { std::vector<std::vector<std::uint8_t>> meshes; std::vector<Triangle> local; };
+            std::map<std::string, ParkModelCollision> park_collision_cache; // model id -> its ClusteredMesh objects, decoded (local space)
+            std::vector<ParkFusePiece> park_fuse_inputs;                     // TU3's fused park mesh (skate3/park_collision.hpp)
+            const auto park_model_collision = [&](const std::string& stem) -> const ParkModelCollision& {
+                if (const auto found = park_collision_cache.find(stem); found != park_collision_cache.end()) return found->second;
+                auto& entry = park_collision_cache[stem];
+                auto& out = entry.local;
+                std::uint64_t id = 0;
+                if (stem.size() != 18 || stem.compare(0, 2, "0x") != 0) return entry;
+                try { id = std::stoull(stem.substr(2), nullptr, 16); } catch (const std::exception&) { return entry; }
+                if (park_archives.empty())
+                    for (const auto& path : options.park_model_archives)
+                        try { park_archives.push_back(std::make_unique<assets::BigArchive>(path)); }
+                        catch (const std::exception& e) { std::cout << "PARK_COLLISION archive skipped " << path.string() << ": " << e.what() << '\n'; }
+                std::vector<const assets::BigArchive*> archives;
+                for (const auto& a : park_archives) archives.push_back(a.get());
+                try {
+                    DecodeOptions keep; keep.include_surfaceless_meshes = true;
+                    entry.meshes = assets::load_park_model_collision(archives, id);
+                    for (const auto& mesh : entry.meshes) {
+                        const auto local = decode_rwcmset(assets::wrap_clustered_mesh_as_rwcmset(mesh, stem), keep);
+                        out.insert(out.end(), local.triangles.begin(), local.triangles.end());
+                    }
+                } catch (const std::exception& e) { std::cout << "PARK_COLLISION " << stem << " unreadable: " << e.what() << '\n'; out.clear(); entry.meshes.clear(); }
+                return entry;
+            };
             for (std::size_t n = 0; n < options.map_objects.size(); ++n) { // HOST skate.Park objects: drawn with the map, solid in its collision, grindable
                 const auto& object = options.map_objects[n];
                 if (object.retail) { // ==== object dropper ==== retail parkassets.big object (research/OBJECT_DROPPER.md)
@@ -470,19 +544,57 @@ struct DebugViewer::Impl {
                     continue;
                 }
                 try {
-                    assets::SkateLoadOptions load; load.render_only_collision = true;
-                    const auto part = offload([&] { return assets::load_skate_map(object.path, load); });
+                    const auto part = offload([&] { return load_park_object_model(options, object.path, 0, object.static_render); });
                     const auto instance = std::to_string(n) + ":" + object.path.stem().string();
-                    for (const auto& c : object.rotation ? assets::merge_skate_object(*skate, part, object.position, *object.rotation, instance, object.tint)
-                                                         : assets::merge_skate_object(*skate, part, object.position, object.yaw, instance, object.tint)) {
-                        Triangle t;
-                        for (std::size_t k = 0; k < 3; ++k) t.points[k] = Vec3{c.points[k][0], c.points[k][1], c.points[k][2]};
-                        asset.triangles.push_back(t);
+                    assets::SkateMap rails_only; // a live park piece: drawn by the host (dynamic props), only its rails join the map
+                    auto& target = object.static_render ? *skate : rails_only;
+                    const auto visible = object.rotation ? assets::merge_skate_object(target, part, object.position, *object.rotation, instance, object.tint)
+                                                         : assets::merge_skate_object(target, part, object.position, object.yaw, instance, object.tint);
+                    if (!object.static_render) for (auto& rail : rails_only.rails) skate->rails.push_back(std::move(rail));
+                    // The model's own collision (its RX2 ClusteredMesh objects, edge codes and sidedness as authored), placed like
+                    // the drawn mesh: local point v -> v.x row0 + v.y row1 + v.z row2 + position (the yaw form is the same rotation).
+                    if (!object.collide) continue; // the host's live park collision
+                    const auto& retail = park_model_collision(object.path.stem().string());
+                    const auto& retail_collision = retail.local;
+                    std::array<std::array<float, 3>, 3> rows;
+                    if (object.rotation) rows = *object.rotation;
+                    else { const float c = std::cos(object.yaw), s = std::sin(object.yaw); rows = {{{c, 0.f, -s}, {0.f, 1.f, 0.f}, {s, 0.f, c}}}; }
+                    if (!retail.meshes.empty() && object.park_fuse && !options.park_unfused_collision) { // the fused park mesh, built after the loop
+                        for (const auto& mesh : retail.meshes) park_fuse_inputs.push_back({mesh, {rows[0], rows[1], rows[2], object.position}});
+                        ++park_pieces_fused;
+                    } else if (!retail_collision.empty()) {
+                        for (auto t : retail_collision) {
+                            for (auto& p : t.points) {
+                                const Vec3 v = p;
+                                p = Vec3{v.x * rows[0][0] + v.y * rows[1][0] + v.z * rows[2][0] + object.position[0],
+                                         v.x * rows[0][1] + v.y * rows[1][1] + v.z * rows[2][1] + object.position[1],
+                                         v.x * rows[0][2] + v.y * rows[1][2] + v.z * rows[2][2] + object.position[2]};
+                            }
+                            load_dynamic_triangles.push_back(t); // dynamic: the cached district tree never holds park pieces
+                        }
+                        ++park_pieces_retail;
+                    } else {
+                        for (const auto& c : visible) { // HOST fallback: the visible triangles (no edge codes, two-sided)
+                            Triangle t;
+                            for (std::size_t k = 0; k < 3; ++k) t.points[k] = Vec3{c.points[k][0], c.points[k][1], c.points[k][2]};
+                            load_dynamic_triangles.push_back(t);
+                        }
+                        ++park_pieces_visible;
                     }
                 } catch (const std::exception& e) { std::cout << "MAP_OBJECT skipped " << object.path.string() << ": " << e.what() << '\n'; }
             }
             map_rails = skate->rails; // the map's own rails, then the placed objects' (named "object:<n>:<asset>/...")
-            if (!options.map_objects.empty()) std::cout << "MAP_OBJECTS " << options.map_objects.size() << " merged\n";
+            if (!park_fuse_inputs.empty()) { // SkateParkView 0x827765C0: one welded mesh for every fused piece (TU3 weld tolerance 0.02)
+                ParkFuseStats fuse_stats;
+                const auto fused = offload([&] { return fuse_park_collision(park_fuse_inputs, 0.02f, &fuse_stats); });
+                load_dynamic_triangles.insert(load_dynamic_triangles.end(), fused.begin(), fused.end()); // dynamic tree (rebuilt per load and edit)
+                std::cout << "PARK_COLLISION fused " << park_pieces_fused << " pieces: " << fuse_stats.vertices << " vertices (" << fuse_stats.welded
+                          << " welded), " << fuse_stats.triangles << " triangles (" << fuse_stats.degenerate << " degenerate, " << fuse_stats.coincident
+                          << " coincident faces removed), edges " << fuse_stats.matched_edges << " matched / " << fuse_stats.unmatched_edges << " open\n";
+            }
+            if (!options.map_objects.empty())
+                std::cout << "MAP_OBJECTS " << options.map_objects.size() << " merged; collision: " << park_pieces_fused << " fused, " << park_pieces_retail
+                          << " own retail ClusteredMesh, " << park_pieces_visible << " visible triangles (HOST, model not in the park archives)\n";
             asset.name = skate->name;
             asset.spawn = {skate->spawn[0], skate->spawn[1], skate->spawn[2]};
             asset.heading = skate->heading;
@@ -625,6 +737,59 @@ struct DebugViewer::Impl {
         CollisionMeshData mesh = offload([&] { return build_collision_mesh(a.triangles); });
         if(!options.placeholder_world && !options.game_big_dir && std::filesystem::is_regular_file("private/game-data/big/db.big"))options.game_big_dir="private/game-data/big";
         if(!options.placeholder_world && !options.game_big_dir && std::filesystem::is_regular_file("../skate 3 data/game/data/big/db.big")) options.game_big_dir="../skate 3 data/game/data/big";
+        if (skate && !options.park_palette.empty()) { // ==== skate.Park ==== the editor's models: materials + textures before the native step
+            const auto palette_start = std::chrono::steady_clock::now();
+            std::vector<std::optional<assets::SkateMap>> loaded(options.park_palette.size());
+            std::vector<std::string> failures(options.park_palette.size());
+            std::vector<std::size_t> order(options.park_palette.size());
+            std::iota(order.begin(), order.end(), std::size_t{0});
+            offload([&] {
+                std::for_each(std::execution::par, order.begin(), order.end(), [&](std::size_t i) {
+                    try { loaded[i] = load_park_object_model(options, options.park_palette[i].path, options.park_palette[i].arena, true); }
+                    catch (const std::exception& e) { failures[i] = e.what(); }
+                });
+                return true;
+            });
+            std::size_t from_game = 0; // loaded through the game data (the rest: the converted .skate HOST fallback)
+            for (std::size_t i = 0; i < loaded.size(); ++i)
+                from_game += loaded[i] && options.park_models && options.park_models->has_model(options.park_palette[i].arena);
+            for (std::size_t i = 0; i < failures.size(); ++i)
+                if (!failures[i].empty()) std::cout << "PARK palette model 0x" << std::hex << options.park_palette[i].arena << std::dec << " unreadable: " << failures[i] << '\n';
+            std::unordered_map<std::uint64_t, std::uint32_t> by_content; // texture content -> one-based map texture id (shared copies)
+            const auto content = [](const assets::SkateTexture& t) { // 8 bytes at a time (identity of the pixels, not a TU3 value)
+                std::uint64_t h = 0xCBF29CE484222325ull ^ (std::uint64_t(t.width) << 32 | t.height) ^ (std::uint64_t(t.rgba.size()) << 7);
+                std::size_t k = 0;
+                for (; k + 8 <= t.rgba.size(); k += 8) { std::uint64_t w; std::memcpy(&w, t.rgba.data() + k, 8); h = (h ^ w) * 0x100000001B3ull; h ^= h >> 29; }
+                for (; k < t.rgba.size(); ++k) h = (h ^ t.rgba[k]) * 0x100000001B3ull;
+                return h;
+            };
+            std::size_t shared = 0;
+            for (std::size_t i = 0; i < loaded.size(); ++i) {
+                if (!loaded[i] || park_material_bases.count(options.park_palette[i].arena)) continue;
+                auto& model = *loaded[i];
+                std::vector<std::uint32_t> remap(model.textures.size() + 1, 0);
+                for (std::size_t t = 0; t < model.textures.size(); ++t) {
+                    const auto key = content(model.textures[t]);
+                    if (const auto found = by_content.find(key); found != by_content.end()) { remap[t + 1] = found->second; ++shared; continue; }
+                    skate->textures.push_back(std::move(model.textures[t]));
+                    remap[t + 1] = static_cast<std::uint32_t>(skate->textures.size());
+                    by_content.emplace(key, remap[t + 1]);
+                }
+                park_material_bases[options.park_palette[i].arena] = static_cast<std::uint32_t>(skate->materials.size());
+                for (auto material : model.materials) {
+                    for (auto& t : material.textures) if (t && t < remap.size()) t = remap[t];
+                    if (material.retail) for (auto& b : material.retail->bindings) if (b.texture && b.texture < remap.size()) b.texture = remap[b.texture];
+                    material.park_tint = std::array<float, 3>{-1.f, -1.f, -1.f}; // the sentinel: the piece's tint comes from the vertex
+                    skate->materials.push_back(std::move(material));
+                }
+                model.textures.clear();
+                park_models.emplace(options.park_palette[i].arena, std::move(model));
+            }
+            if (options.park_models) options.park_models->clear_texture_cache(); // the palette holds its copies
+            std::cout << "PARK palette " << park_models.size() << " models registered with the visual map (" << from_game << " read from the game data, "
+                      << shared << " textures shared) in "
+                      << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - palette_start).count() << " ms\n";
+        }
         #if SKATE3_HAS_NATIVE_WORLD
         if(skate && options.game_big_dir && options.native_world){
             try{world_lighting=offload([&]{return load_retail_world_materials(*skate,*options.game_big_dir,options.shadow_location);});}
@@ -679,7 +844,8 @@ struct DebugViewer::Impl {
         offload([&]{mesh={};return true;});
         if (options.game_big_dir) {
             try {
-                retail_shadows = offload([&]{return load_retail_shadow_data(*options.game_big_dir, options.shadow_location);});
+                retail_shadows = offload([&]{return load_retail_shadow_data(*options.game_big_dir, options.shadow_location,
+                                                                            skate ? std::string_view(skate->name) : std::string_view{});});
                 renderer->set_board_occlusion_texture(*retail_shadows->board_occlusion);
                 const auto& c = retail_shadows->cascades;
                 std::cout << "RETAIL_SHADOWS cascade_shadowmap half_extents=" << c.half_extent[0] << ',' << c.half_extent[1] << ','
@@ -688,6 +854,13 @@ struct DebugViewer::Impl {
                           << retail_shadows->sun.z << " deck_ao=" << retail_shadows->deck_params[0] << ',' << retail_shadows->deck_params[1]
                           << ',' << retail_shadows->deck_params[2] << " board_occlusion=" << retail_shadows->board_occlusion->width << 'x'
                           << retail_shadows->board_occlusion->height << '\n';
+                const auto& k = retail_shadows->park;
+                std::cout << "RETAIL_SHADOWS csm_park_edit far half_extents=" << k.half_extent[0] << ',' << k.half_extent[1] << " sigma="
+                          << k.blur_sigma_5 << ',' << k.blur_sigma_3 << " exp_bias=" << k.exp_bias[0] << ',' << k.exp_bias[1] << ','
+                          << k.exp_bias[2] << " world=" << (retail_shadows->park_world.empty() ? "(none: S+0 != 1 values)" : retail_shadows->park_world)
+                          << " heights=" << k.near_height << ',' << k.min_far_height << " dynamic=" << k.dynamic_colour[0] << ','
+                          << k.dynamic_colour[1] << ',' << k.dynamic_colour[2] << " exponential=" << k.exponential_colour[0] << ','
+                          << k.exponential_colour[1] << ',' << k.exponential_colour[2] << '\n';
             } catch (const std::exception& e) {
                 std::cout << "RETAIL_SHADOWS off: " << e.what() << '\n';
             }
@@ -792,6 +965,7 @@ struct DebugViewer::Impl {
             if(bloom){const auto value=[&](std::uint64_t key){const auto f=db.resolve_field(*bloom,key);if(!f||!f->value)throw std::runtime_error("missing bloom field");return f->value->as_float();};
                 params.bloom={options.bloom,true,false,value(0x1C226B5FDD1A430Dull),value(0x9EF7C9EADE67E97Cull),value(0xF3DCD6B381BCE484ull),value(0x88EBAC70289B826Dull)};
             }
+            load_park_postfx(db,bloom);
             try{if(options.colour_grade){renderer->set_colour_lut_texture(load_retail_colour_lut(*options.game_big_dir,options.shadow_location,options.shipped_cube_candidate));params.bloom.colour_grade=true;}}catch(const std::exception& e){std::cout<<"COLOUR_GRADE off: "<<e.what()<<'\n';}
             std::cout<<"WORLD_EXPOSURE "<<params.world_exposure<<" [fixed authored maximum; reference baseline, not adaptive Xbox verification]\n";
         }
@@ -799,6 +973,85 @@ struct DebugViewer::Impl {
         if (has_map) params.clear_colour = {0.45f, 0.6f, 0.78f}; // flat placeholder, not the original sky
         if(options.placeholder_world){params.show_map=false;params.show_collision=false;params.show_skater=false;params.show_board=false;params.show_gizmos=false;params.clear_colour={0.f,0.f,0.f};}
         last = fps_start = std::chrono::steady_clock::now();
+    }
+
+    // Post-effect set 286 (park worlds, FrameParams::park_postfx; research/park_editor/remaining.md 6.2.4): the frame-independent
+    // constants of postfx_visualfxPS and postfx_uberPS on TU3's default path (SetParameters 827F3D20 without ICE / NIS: byte +0x370
+    // of Presentation+0x7A90 clear; VisualFX_Animation 827F5450's default store at 0x827F6850; SetUberParams 827F2828), RECOVERED:
+    // f_MotionBlur_Intensity = postfx/main BF9461E3A8A4C420 (827F40D4); f_maxCoC = (postfx/main `maxCoC` 368B9887963ED632, 0, 0, 0)
+    // (PostFX+0x1F8 at 827F418C, copied to +0x200 by 827F2688); the focal constants = 827F1158(-1000, -500, DOF_planes[2],
+    // DOF_planes[3]) (827F493C; DOF_planes = postfx/main F53954F62983A1C0): near (1 / (F2 - F1), F2), far (-1 / (F4 - F3), F3), z / w
+    // lanes 0 (w NOT FOUND, unread); the six FxMatrix rows = ApplyFX_NEW 827F13D8 of post_fx/colour_matrix's near / far fields
+    // (contrast c, midpoint m, saturation s, add b, modulate k: row i = k_i c Sat_i, w = k_i sum_j Sat_ij (b_j + m (1 - c)), Sat with
+    // luma 0.3 / 0.6 / 0.1); f_NISLerp_Mult / Add = (-1 / d, 1 / d) / (f / d, -n / d), d = f - n over its distance_near / far
+    // (827F4940); f_bloomColor = (1 + the bloom collection's B967801EE8EFFEB8, 0) (827EF1F0; w = 0 with the ICE default block's
+    // +0x338 = 0); f_StencilLerpMod.x = 1 (827F3D84); uber: f_Hom_Params (1, 0, 0, 0) and f_Hom_Vig_Params (1, 1, 1, 1) (827F54D0 /
+    // 54D8), f_ScanlineOffset 0 (827F3D54), f_bTint (0, 1, 0, 0) (0x10 cleared at 827F4FFC; y = PostFX+0xD66 = 1), f_OverlayAdd 0
+    // (827F5490), f_FinalMult (1, 1, 1, 0) (827F3D5C). Missing data keeps the fast uber.
+    template <class Db, class Collection>
+    void load_park_postfx(const Db& db, const Collection* bloom) {
+        auto& pp = params.park_postfx;
+        pp = {};
+        char fast_uber[4]{};
+        if (GetEnvironmentVariableA("SKATE3_FAST_UBER", fast_uber, sizeof fast_uber) && fast_uber[0] && fast_uber[0] != '0') { // HOST A / B: set 21 everywhere
+            std::cout << "PARK_POSTFX off: SKATE3_FAST_UBER (comparison)\n";
+            return;
+        }
+        const auto* main = db.find_collection("postfx", "main");
+        const auto* matrix = db.find_collection("post_fx", "colour_matrix");
+        if (!main || !matrix || !bloom) { std::cout << "PARK_POSTFX off: postfx/main, post_fx/colour_matrix or the bloom collection missing\n"; return; }
+        const auto read = [&](const auto* c, std::uint64_t key, std::size_t n) {
+            std::array<float, 4> out{};
+            const auto f = db.resolve_field(*c, key);
+            if (!f || !f->value || f->value->raw.size() < 4 * n) throw std::runtime_error("missing post-fx field");
+            const auto& raw = f->value->raw;
+            for (std::size_t i = 0; i < n; ++i)
+                out[i] = std::bit_cast<float>(std::uint32_t(raw[4 * i]) << 24 | std::uint32_t(raw[4 * i + 1]) << 16 |
+                                              std::uint32_t(raw[4 * i + 2]) << 8 | std::uint32_t(raw[4 * i + 3]));
+            return out;
+        };
+        try {
+            auto& v = pp.visualfx;
+            const auto apply_fx = [](float c, float m, float s, std::array<float, 4> b, std::array<float, 4> k, std::array<float, 4>* rows) {
+                const float sat[3][3] = {{0.3f + 0.7f * s, 0.6f * (1.f - s), 0.1f * (1.f - s)},
+                                         {0.3f * (1.f - s), 0.6f + 0.4f * s, 0.1f * (1.f - s)},
+                                         {0.3f * (1.f - s), 0.6f * (1.f - s), 0.1f + 0.9f * s}};
+                for (int i = 0; i < 3; ++i) {
+                    float w = 0.f;
+                    for (int j = 0; j < 3; ++j) { rows[i][j] = k[i] * c * sat[i][j]; w += sat[i][j] * (b[j] + m * (1.f - c)); }
+                    rows[i][3] = k[i] * w;
+                }
+            };
+            const auto bc = read(bloom, 0xB967801EE8EFFEB8ull, 3);
+            v[0] = {1.f + bc[0], 1.f + bc[1], 1.f + bc[2], 0.f};
+            const auto planes = read(main, 0xF53954F62983A1C0ull, 4);
+            const float f1 = -1000.f, f2 = -500.f, f3 = planes[2], f4 = planes[3];
+            v[1] = {1.f / (f2 - f1), f2, 0.f, 0.f};
+            v[2] = {-1.f / (f4 - f3), f3, 0.f, 0.f};
+            v[5] = {read(main, 0xBF9461E3A8A4C420ull, 1)[0], 0.f, 0.f, 0.f};
+            apply_fx(read(matrix, 0x297A6D21445AE451ull, 1)[0], read(matrix, 0xF50A2257B30758CAull, 1)[0], read(matrix, 0xEB1A6826B18E44A3ull, 1)[0],
+                     read(matrix, 0x04394C39632A1F2Dull, 3), read(matrix, 0x5F75DF46F653CE96ull, 3), &v[7]);
+            std::array<float, 4> far_rows[3];
+            apply_fx(read(matrix, 0xF7B10B6E4ABB612Cull, 1)[0], read(matrix, 0xAB5872D5385F99B2ull, 1)[0], read(matrix, 0xAB72F15930ED87F1ull, 1)[0],
+                     read(matrix, 0x81713A2D07544613ull, 3), read(matrix, 0x671BA9AB8E163C3Bull, 3), far_rows);
+            v[10] = far_rows[0]; v[11] = far_rows[1]; v[12] = far_rows[2];
+            const float dn = read(matrix, 0xE6820C3B7F79CC08ull, 1)[0], df = read(matrix, 0x3D5A3F5FC9F0FDA3ull, 1)[0], d = df - dn;
+            v[13] = {-1.f / d, 1.f / d, 0.f, 0.f};
+            v[14] = {df / d, -dn / d, 0.f, 0.f};
+            v[15] = {read(main, 0x368B9887963ED632ull, 1)[0], 0.f, 0.f, 0.f};
+            v[16] = {1.f, 0.f, 0.f, 0.f};
+            pp.uber = {{{1.f, 0.f, 0.f, 0.f}, {1.f, 1.f, 1.f, 1.f}, {0.f, 0.f, 0.f, 0.f}, {0.f, 1.f, 0.f, 0.f}, {0.f, 0.f, 0.f, 0.f}, {1.f, 1.f, 1.f, 0.f}}};
+        } catch (const std::exception& e) {
+            pp = {};
+            std::cout << "PARK_POSTFX off: " << e.what() << '\n';
+            return;
+        }
+        pp.loaded = true;
+        const auto& v = pp.visualfx;
+        std::cout << "PARK_POSTFX set 286 constants: motion blur intensity " << v[5][0] << ", maxCoC " << v[15][0] << ", focal near ("
+                  << v[1][0] << ", " << v[1][1] << ") far (" << v[2][0] << ", " << v[2][1] << "), bloomColor (" << v[0][0] << ", " << v[0][1]
+                  << ", " << v[0][2] << ", " << v[0][3] << "), NISLerp (" << v[13][0] << ", " << v[13][1] << ") + (" << v[14][0] << ", "
+                  << v[14][1] << "), FxMatrix R_A (" << v[7][0] << ", " << v[7][1] << ", " << v[7][2] << ", " << v[7][3] << ") [retail]\n";
     }
 
     void handle_viewer_keys() {
@@ -925,6 +1178,9 @@ struct DebugViewer::Impl {
         const float wheel = w.consume_wheel();
         // Follow stays armed while the body is absent (e.g. before the first snapshot);
         // the camera is free until it appears.
+        // A host-owned gameplay camera (set_gameplay_camera) is the view whether or not the skater's body exists: the park editor's
+        // GodHand camera (GodHand+5728) runs with the skater's body gone, and the view used to stay at the entry frame there.
+        if (low_camera && host_gameplay_camera) { camera = gameplay_camera; return; }
         const BodyTransform* target = low_camera ? body(options.skater_body_id) : (follow_id ? body(*follow_id) : nullptr);
         if (target) {
             if (low_camera) { camera=gameplay_camera; return; }
@@ -1061,14 +1317,52 @@ struct DebugViewer::Impl {
         params.ui = {ui_vertices, ui_batches};
         params.ribbons = ribbon_vertices;
         params.ribbon_batches = ribbon_batches;
+        params.park_gizmo = park_gizmo;
+        params.ribbon_splines = ribbon_splines;
+        params.park_labels = park_labels;
         params.screen_blur = screen_blur;
         params.debug_on_top = on_top;
         params.view_projection = camera.view_projection(static_cast<float>(internal.width) / static_cast<float>(internal.height));
         params.camera_position = camera.position;
+        // SetParameters_MotionBlur's previous camera (research/park_editor/remaining.md 6.2.5): the host's camera one tick earlier, when
+        // this frame draws the host's gameplay camera; otherwise the renderer keeps the previous drawn frame (HOST).
+        params.has_motion_previous = false;
+        // HOST A / B switch: SKATE3_MOTION_FRAME_PREVIOUS=1 keeps the previous drawn frame (the round-11 behaviour).
+        static const bool frame_previous = [] { char* v = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&v, &n, "SKATE3_MOTION_FRAME_PREVIOUS") == 0 && v && *v == '1'; std::free(v); return on; }();
+        if (!frame_previous && gameplay_camera_previous && low_camera && camera.position.x == gameplay_camera.position.x &&
+            camera.position.y == gameplay_camera.position.y && camera.position.z == gameplay_camera.position.z &&
+            camera.yaw == gameplay_camera.yaw && camera.pitch == gameplay_camera.pitch && camera.roll == gameplay_camera.roll) {
+            // 827F3418: Z = E2 Pj^-1 C P^-1 Pj E1 has one projection Pj (ViewCamera.mP, this frame's) around the two camera-to-world
+            // matrices, so the previous view takes this frame's projection.
+            FreeFlyCamera previous = *gameplay_camera_previous;
+            previous.fov_y = camera.fov_y;
+            previous.near_plane = camera.near_plane;
+            params.has_motion_previous = true;
+            params.motion_previous_view_projection =
+                previous.view_projection(static_cast<float>(internal.width) / static_cast<float>(internal.height));
+        }
+        { // HOST diagnostic: SKATE3_MOTION_TRACE=<n> logs every n-th frame's camera motion against the blur's previous camera and
+          // against the previous drawn frame (the round-11 source).
+            static const int every = [] { char* v = nullptr; std::size_t n = 0; int k = 0; if (_dupenv_s(&v, &n, "SKATE3_MOTION_TRACE") == 0 && v) k = std::atoi(v); std::free(v); return k; }();
+            static FreeFlyCamera drawn_previous = camera;
+            if (every > 0 && presented % static_cast<std::uint64_t>(every) == 0) {
+                const auto d = [](const FreeFlyCamera& a, const FreeFlyCamera& b) {
+                    return std::array<float, 2>{length(a.position - b.position), std::abs(std::remainder(a.yaw - b.yaw, 6.28318531f))};
+                };
+                const auto f = d(camera, drawn_previous);
+                std::cout << "MOTION frame " << presented << " dt " << dt << " tick_previous "
+                          << (params.has_motion_previous ? "yes" : "no");
+                if (gameplay_camera_previous) { const auto t = d(camera, *gameplay_camera_previous); std::cout << " dpos " << t[0] << " dyaw " << t[1]; }
+                std::cout << " | drawn_previous dpos " << f[0] << " dyaw " << f[1] << '\n';
+            }
+            drawn_previous = camera;
+        }
         water_time+=dt;water_frame_time+=dt;
         if(water_frame_time>1.f/30.f){water_frame_time-=1.f/30.f;++water_frame;}
         params.water_time={water_time,water_time,water_time,water_time};
         params.cas_graphics=cas_graphics;
+        params.park_items=park_items;
+        params.park_items.skatepark=world_skatepark; // RenderMan+0x34786: only 8279EBA0 writes it, from the world load (not the editor)
         if(world_lighting){const auto& l=*world_lighting;
             if(l.has_water)params.water_pca=l.water_frames[water_frame%30];const auto v=camera.forward();
             const float d=std::fma(l.direction[2],v.z,std::fma(l.direction[1],v.y,l.direction[0]*v.x));
@@ -1198,6 +1492,38 @@ struct DebugViewer::Impl {
         if (last_frame && options.screenshot) pending_screenshot = options.screenshot;
         Capture capture;
         capture.window = options.screenshot_window && pending_screenshot && !pending_capture; // the portrait pass needs the internal image
+        // Static world-shadow map (research/SHADOWS.md 8): 827F82F8 runs its block while 827FFFB0 left S+0 = 0, which outside
+        // Create-A-Skater (RenderMan+0x20 null) means the world is not a skate.Park (S+0 = RenderMan+0x34786); the casters are drawn
+        // while the location's use_world_onto_object_shadow is set (and RenderMan+0x34784 is clear: never set in the port). HOST: the
+        // K key / --no-dynamic-shadows also turns it off. Same camera as the cascades.
+        params.world_shadow = {};
+        if (retail_shadows && options.dynamic_shadows) {
+            params.world_shadow.pass = !world_skatepark;
+            params.world_shadow.draw = retail_shadows->world_onto_object_shadow;
+            params.world_shadow.settings = retail_shadows->world;
+            params.world_shadow.sun = retail_shadows->sun;
+            params.world_shadow.camera_row2 = gameplay_camera.forward();
+            params.world_shadow.camera_position = gameplay_camera.position;
+        }
+        // Park-world set (research/SHADOWS.md 9): with S+0 = 1 the receivers read csm_park_edit's g_CSMExpBias and the world's shadow
+        // colours, the near cascades take the characters only and 827F82F8 draws the far exponential set first. HOST: the K key /
+        // --no-dynamic-shadows also turns the far set off (the receivers keep the S-block constants). Same camera as the cascades.
+        params.park_shadow = {};
+        if (retail_shadows) {
+            params.park_shadow.park = park_shadow_world();
+            params.park_shadow.draw = params.park_shadow.park && options.dynamic_shadows;
+            params.park_shadow.settings = retail_shadows->park;
+            params.park_shadow.centre_mask = retail_shadows->park_cascades.centre_mask;
+            params.park_shadow.sun = retail_shadows->sun;
+            params.park_shadow.camera_row2 = gameplay_camera.forward();
+            params.park_shadow.camera_position = gameplay_camera.position;
+            params.park_shadow.character_top = rigid_board ? character_top : -INFINITY;
+        }
+        // The characters' `skatepark` programs (research/SHADOWS.md 10): the world's projected lightmap and transform.
+        if (world_lighting) {
+            params.park_shadow.projected_texture = world_lighting->projected_texture;
+            params.park_shadow.projected_rows = world_lighting->projected_rows;
+        }
         if(!preview_visible){params.show_board=false;params.show_skater=false;params.shadows.enabled=false;params.deck_occlusion.enabled=false;}
         if(options.defer_character_presentation&&character&&character_poses.empty())return true;
         if (renderer->draw_frame(params, pending_screenshot || pending_capture ? &capture : nullptr)) {
@@ -1297,7 +1623,10 @@ void DebugViewer::follow(std::optional<std::uint32_t> id) {
     if (!id) impl_->low_camera = false;
     if (id) impl_->last_follow_id = id;
 }
-void DebugViewer::set_gameplay_camera(const render::FreeFlyCamera& camera) { impl_->gameplay_camera = camera; impl_->host_gameplay_camera = true; }
+void DebugViewer::set_gameplay_camera(const render::FreeFlyCamera& camera) {
+    impl_->gameplay_camera = camera; impl_->host_gameplay_camera = true; impl_->gameplay_camera_previous.reset();
+}
+void DebugViewer::set_gameplay_camera_previous(const render::FreeFlyCamera& camera) { impl_->gameplay_camera_previous = camera; }
 void DebugViewer::set_follow_speed(float speed) { impl_->follow_speed = std::max(0.f, speed); }
 void DebugViewer::set_board_steering(std::array<float,2> radians) { impl_->board_steering=radians; }
 void DebugViewer::set_board_wobble(float tilt,float squish) { impl_->board_wobble_tilt=tilt;impl_->board_wobble_squish=squish; }
@@ -1393,8 +1722,26 @@ std::optional<std::uint32_t> DebugViewer::followed() const { return impl_->follo
 const FreeFlyCamera& DebugViewer::camera() const { return impl_->camera; }
 void DebugViewer::set_camera(const FreeFlyCamera& c) { impl_->camera = c; }
 const CollisionWorld& DebugViewer::collision() const { return *impl_->world; }
-void DebugViewer::set_dynamic_props(std::span<const assets::SkateVertex> v, std::span<const std::uint32_t> i) { impl_->renderer->upload_dynamic_props(v, i); }
-void DebugViewer::set_dynamic_collision(std::vector<Triangle> t) { impl_->world->set_dynamic(std::move(t)); }
+void DebugViewer::set_dynamic_props(std::span<const assets::SkateVertex> v, std::span<const std::uint32_t> i, std::size_t casters) {
+    impl_->renderer->upload_dynamic_props(v, i, casters, std::exchange(impl_->pending_prop_ranges, render::DynamicPropRanges{}));
+}
+void DebugViewer::set_dynamic_prop_ranges(const render::DynamicPropRanges& r) { impl_->pending_prop_ranges = r; }
+void DebugViewer::set_park_items(const render::FrameParams::ParkItems& items) { impl_->park_items = items; }
+void DebugViewer::set_world_skatepark(bool skatepark) { impl_->world_skatepark = skatepark; }
+void DebugViewer::set_dynamic_collision(std::vector<Triangle> t, std::vector<std::pair<std::uint32_t, std::uint32_t>> bodies) { impl_->world->set_dynamic(std::move(t), std::move(bodies)); }
+bool DebugViewer::move_dynamic_collision(std::uint32_t first, std::span<const Triangle> t) { return impl_->world->move_dynamic(first, t); }
+const assets::SkateMap* DebugViewer::park_model(std::uint64_t arena) const {
+    const auto it = impl_->park_models.find(arena);
+    return it == impl_->park_models.end() ? nullptr : &it->second;
+}
+std::optional<std::uint32_t> DebugViewer::park_material_base(std::uint64_t arena) const {
+    const auto it = impl_->park_material_bases.find(arena);
+    return it == impl_->park_material_bases.end() ? std::nullopt : std::optional<std::uint32_t>(it->second);
+}
+std::array<float, 2> DebugViewer::park_tint_uv(std::array<float, 3> tint) {
+    const auto byte = [](float v) { return std::round(std::clamp(v, 0.f, 1.f) * 255.f); };
+    return {byte(tint[0]) + 256.f * byte(tint[1]), byte(tint[2])};
+}
 std::optional<std::uint32_t> DebugViewer::dropper_material_base(const std::string& name) const {
     const auto it = impl_->dropper_material_bases.find(name);
     return it == impl_->dropper_material_bases.end() ? std::nullopt : std::optional<std::uint32_t>(it->second);
@@ -1407,6 +1754,9 @@ void DebugViewer::set_status(std::string s) { impl_->status = std::move(s); }
 void DebugViewer::upload_ui_textures(std::span<const assets::SkateTexture> textures) { impl_->renderer->upload_ui_textures(textures); }
 void DebugViewer::set_screen_blur(const render::ScreenBlur& blur) { impl_->screen_blur = blur; }
 void DebugViewer::set_world_ribbons(std::vector<RibbonVertex> vertices, std::vector<RibbonBatch> batches) { impl_->ribbon_vertices = std::move(vertices); impl_->ribbon_batches = std::move(batches); }
+void DebugViewer::set_park_gizmo(std::vector<RibbonVertex> vertices) { impl_->park_gizmo = std::move(vertices); }
+void DebugViewer::set_ribbon_splines(std::vector<SplineBlock> blocks) { impl_->ribbon_splines = std::move(blocks); }
+void DebugViewer::set_park_labels(std::vector<LabelVertex> vertices) { impl_->park_labels = std::move(vertices); }
 void DebugViewer::set_ui_frame(std::vector<UiVertex> vertices, std::vector<UiBatch> batches) { impl_->ui_vertices = std::move(vertices); impl_->ui_batches = std::move(batches); }
 void DebugViewer::set_preview_visible(bool value){impl_->preview_visible=value;}
 bool DebugViewer::character_pose_ready() const {return !impl_->character || impl_->character_poses.size()==impl_->character->skin->joint_names.size();}

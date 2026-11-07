@@ -69,6 +69,10 @@ struct VisualMapData {
     std::uint32_t board_opaque_first{}, board_opaque_count{};
     std::uint32_t board_blend_first{}, board_blend_count{};
     std::uint32_t model_vertex_first{}, model_vertex_count{};
+    // Map vertices at or after this index belong to skate.Park objects merged after the district (assets::SkateMap::
+    // unmerged_geometry; HOST bookkeeping). In TU3 they are TerrianPresEntity / DMO entities (type 0x42) of the shadow view
+    // (research/SHADOWS.md 9). UINT32_MAX: none.
+    std::uint32_t park_vertex_first = 0xFFFFFFFFu;
 };
 
 VisualMapData build_visual_map(const assets::SkateMap&, const assets::SkaterModel* = nullptr);

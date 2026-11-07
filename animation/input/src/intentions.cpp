@@ -299,8 +299,37 @@ std::vector<Intent> produce_wipeout(const DerivedControllerInput& controller, st
 }
 
 // ---- offboard_intentions.rs -------------------------------------------------
+std::array<Intent, 3> produce_object_move(const DerivedControllerInput& controller, const ObjectMoveCurves& curves) {
+    const float lx = axis(controller, 7);
+    const float ly = axis(controller, 8);
+    const float rx = axis(controller, 9);
+    // Fill 82599C4C..82599DB8: the active byte (either axis nonzero, unordered counts as nonzero) and the magnitude
+    // fma(ly, ly, lx * lx) with two rsqrt refinements; Fill passes both (84(r1), f21) to 8259C4B0.
+    const bool active = lx != 0.0f || ly != 0.0f;
+    float z = 0.0f, x = 0.0f, rotate = 0.0f; // 82165A10
+    if (active) {
+        const float magnitude_left = magnitude(std::fma(ly, ly, lx * lx));
+        // 8259C504..8259C60C: atan(lx / -ly) with the quadrant / vertical selections (the shared left-stick angle).
+        const float angle = left_stick_angle(lx, ly);
+        // 8259C618..8259C644: turns * 0x3E22F983 (82139A60), the fraction above floor, minus 1 above 0.5, * 2 pi (82139A50).
+        const float turns = angle * bits(0x3e22f983);
+        const float fraction = turns - std::floor(turns);
+        const float wrapped = (fraction - (fraction > 0.5f ? 1.0f : 0.0f)) * bits(0x40c90fdb);
+        const float sign = wrapped >= 0.0f ? 1.0f : -1.0f; // fsel f29: 8231A844 / 8216DEE0
+        const float input = std::fabs(wrapped) * bits(0x3ea2f983); // 1 / pi (822F8610)
+        rotate = (curves.rotate.evaluate(input) * sign) * magnitude_left; // 8259C694..8259C6B4
+        x = curves.x.evaluate(input) * lx;                                 // 8259C6EC..8259C70C
+        z = curves.z.evaluate(input) * ly;                                 // 8259C74C..8259C764
+    }
+    // 8259C768..8259C7B4: Rot = clamp(right X + rotate, -1, 1) with the native fsel pair.
+    const float sum = rx + rotate;
+    const float lower = -1.0f - sum >= 0.0f ? -1.0f : sum;
+    const float rotation = 1.0f - lower >= 0.0f ? lower : 1.0f;
+    return {Intent{"OB_ObjectMvZ", z}, Intent{"OB_ObjectMvX", x}, Intent{"OB_ObjectMvRot", rotation}};
+}
+
 std::vector<Intent> produce_offboard_discrete(const DerivedControllerInput& controller, std::uint32_t actor_flags,
-                                              bool air_reckoning_active) {
+                                              bool air_reckoning_active, const ObjectMoveCurves* object_move) {
     const auto& words = controller.words();
     const std::uint32_t previous = words[6];
     const std::uint32_t current = words[13];
@@ -324,6 +353,9 @@ std::vector<Intent> produce_offboard_discrete(const DerivedControllerInput& cont
     if (held(28) || held(30)) emit("OB_DoAirBodyTweak", 1.0f);
     emit("OB_AirBodyTweakX", right_x);
     emit("OB_AirBodyTweakY", right_y);
+    // 8259AAA0: 8259C4B0 runs right after 8259C260 returns.
+    if (object_move)
+        for (const Intent& i : produce_object_move(controller, *object_move)) output.push_back(i);
     // 8259A604..A6C0 computes both; 8259AF80 gates only NewToggle by actor bit 10.
     if (!air_reckoning_active && !held(29) && held(22)) {
         // Native bge does not take the branch for unordered timer values.

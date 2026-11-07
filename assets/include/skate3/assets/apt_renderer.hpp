@@ -131,6 +131,9 @@ public:
     // squares centred on stage positions, drawn in order. (anchor_x, anchor_y) is the component clip's stage translation.
     struct MapIcon { const AptTextureBinding* texture = nullptr; float x = 0.f, y = 0.f, size = 32.f; };
     virtual std::vector<MapIcon> map_icons(float /*anchor_x*/, float /*anchor_y*/) const { return {}; }
+    // skate.Park's Feng Shui bars: the custom controls "FungShui" (terrain) / "FungShuiDynamic" (smackables) of objectdropper.apt,
+    // drawn natively by 0x825119C8 (via CustomControlRender 0x825D4828) from (fill, extension); nullopt = not drawn.
+    virtual std::optional<std::array<float, 2>> feng_shui_bar(bool /*dynamic*/) const { return std::nullopt; }
     // Trace output from the movies.
     virtual void trace(std::string_view) {}
 };

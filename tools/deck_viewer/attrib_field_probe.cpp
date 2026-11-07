@@ -23,9 +23,11 @@ int main(int argc, char** argv) {
         std::snprintf(file, sizeof file, "0x%016llx.rx2", static_cast<unsigned long long>(item->arena_id));
         const auto bytes = archive.read(*archive.find(file));
         const auto arena = skate3::assets::parse_rx2(bytes, item->name);
+        // Optional 5th argument: one more RX2 type (hex) to dump in full, e.g. 00EB001B (the pegasus instance record).
+        const std::uint32_t extra = argc > 4 ? static_cast<std::uint32_t>(std::strtoul(argv[4], nullptr, 16)) : 0u;
         for (const auto& d : arena.dictionary) {
             std::printf("type %08X ptr %llu size %u\n", d.type_id, static_cast<unsigned long long>(d.ptr), static_cast<unsigned>(d.size));
-            if ((d.type_id >> 16) != 0x0008u) continue;
+            if ((d.type_id >> 16) != 0x0008u && d.type_id != extra) continue;
             for (std::size_t i = 0; i < d.size && i < 512; i += 16) {
                 std::printf("   +%03zx:", i);
                 for (std::size_t k = i; k < i + 16 && k < d.size; k += 4) {

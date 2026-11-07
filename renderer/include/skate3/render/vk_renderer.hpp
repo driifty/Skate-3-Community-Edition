@@ -3,6 +3,7 @@
 #include "skate3/render/collision_mesh.hpp"
 #include "skate3/render/gizmos.hpp"
 #include "skate3/render/render_resolution.hpp"
+#include "skate3/render/shadows.hpp"
 #include "skate3/render/visual_map.hpp"
 #include "skate3/render/ui.hpp"
 #include <array>
@@ -31,12 +32,29 @@ enum class MapView : std::uint32_t { lit, albedo, lightmap, material, decal };
 inline constexpr std::uint32_t no_pick = 0xffffffffu;
 inline constexpr std::size_t max_actor_looks = 128; // FrameParams::actor_looks (map.frag ShadowFrame actor_look)
 
+// skate.Park editor item-state techniques of the dynamic props (0x82869008 / 0x827C1188 -> 0x827A5A78, research/park_editor/remaining.md
+// 6.2): index ranges after the default ones, each up to the next: [highlight_first, outline_first) `highlight` (no culling),
+// [outline_first, foreground_first) 0x14D5E4F4 `selectededges` (no culling, stencil 128), [foreground_first, foreground_stencil_first)
+// `foreground` and [foreground_stencil_first, end) 0x1202B885 (= `foreground` + stencil 128): pass 0 depth ALWAYS + write, pass 1 the
+// usual depth test, drawn after the world. The stencil-128 ranges mark the silhouette read by the edge pass and the masked FE blur.
+// [ghost_first, highlight_first) `ghost` 0xEFCD14BE (an open-world DMO fading with distance, 0x827C1188; research/park_editor/
+// remaining.md 6.2.5): pass 0 depth only (8307DDA0 / 8307DE88), pass 1 SrcAlpha / InvSrcAlpha over the scene with the usual depth
+// test and write (8307DDD0 / 8307DE9C), drawn after the world (multi-pass keys, 0x827FAF50). The default range ends at ghost_first.
+// Past the end = empty.
+struct DynamicPropRanges {
+    std::uint32_t highlight_first = ~0u, outline_first = ~0u, foreground_first = ~0u, foreground_stencil_first = ~0u;
+    std::uint32_t ghost_first = ~0u;
+};
+
 // Full-screen FE blur applied to the 3D scene before the UI (retail render manager
 // blur: radius in i_BlurRadius units, tint multiplied in by each of the two passes).
+// masked (RenderMan+0xDDE, PostFX 0x827F7270 +0xCDE): `hBlurMasked` (blur_hBlurMaskedPS: the stencil-128 pixels keep the unblurred,
+// untinted source) and `vBlurMasked` (blur_vBlurMaskedPS: a copy), i.e. one tinted horizontal pass outside the marked items.
 struct ScreenBlur {
     bool enabled = false;
     float radius[2]{};
     float tint[4]{1.f, 1.f, 1.f, 1.f};
+    bool masked = false;
 };
 
 struct ShadowParams {
@@ -53,8 +71,50 @@ struct DeckOcclusionParams {
     std::array<std::array<float, 4>, 3> rows{};
     std::array<float, 4> params{}, colour{};           // f_DeckAO_Params / f_DeckAO_Colour
 };
+// Static world-shadow map, shadowWorld (research/SHADOWS.md 8): fitted and culled by the renderer over the uploaded map
+// (fit_world_shadow, WorldShadowView 827FCC60) and drawn in the shadow pass after the cascades (827F82F8 827F92CC..827F9470).
+// pass: 827F82F8 runs the block only while 827FFFB0 left S+0 = 0 (RenderMan+0x20 override null: S+0 = the world's
+// IsSkatePark, so a park world skips it). draw: render_locations use_world_onto_object_shadow (RenderMan+0xA0 layout +1) and
+// RenderMan+0x34784 clear. Either off: the map stays cleared (depth 1.0) and the rows zero, so every shadowWorld tap is lit.
+struct WorldShadowParams {
+    bool pass = false, draw = false;
+    WorldShadowSettings settings;
+    Vec3 sun{}, camera_row2{}, camera_position{}; // as for the cascades (827FFFB0 S+16..S+48, S+336 / S+352)
+};
+// Park-world shadow set (research/SHADOWS.md 9). park: 827FFFB0's S+0 = 1 (the world's IsSkatePark outside Create-A-Skater):
+// csm_park_edit + the world collection's values reach the receivers (g_CSMExpBias, the three shadow colours) and the near cascades
+// 0 / 1 draw only the character-type casters (827FC4D0: entity type & 0x2F80), cascade 2 none. draw: the far exponential set is
+// rendered (fitted by the renderer over its park caster blocks + the dropper props, fit_park_shadows) into shadowAtlasExponential.
+// Off (an open world): g_CSMExpBias 0 (cascade_shadowmap authors none), the colours (0.2, 0.2, 0.2, 1) (827FFFB0's S+0 != 1 store),
+// the exponential atlas cleared and its rows zero.
+struct ParkShadowParams {
+    bool park = false, draw = false;
+    ParkShadowSettings settings;
+    Vec3 centre_mask{1.f, 1.f, 1.f};                  // S+64 (the near set's field, 827FBDC8)
+    Vec3 sun{}, camera_row2{}, camera_position{};     // as for the cascades
+    float character_top = -INFINITY;                  // the highest point of the host's character casters (827FC4D0's scan)
+    // The characters' `skatepark` programs (research/SHADOWS.md 10): the world's projected lightmap (TheProjectedLightMapManager,
+    // its map texture id; 0 = none) and g_skateparkProjectedTransform[0..1] (828101C0). Read while park_items.skatepark is set.
+    std::uint32_t projected_texture = 0;
+    std::array<std::array<float, 4>, 2> projected_rows{};
+};
 
 struct BloomParams {bool enabled=false;bool native_output=false;bool colour_grade=false;float threshold{},saturation{},medium{},fine{};};
+
+// TU3 post-effect set 286 (research/park_editor/remaining.md 6.2.4): PostFX 0x827F4D28 picks it while RenderMan+0x34786
+// (park_items.skatepark, the world's IsSkatePark) is set and then clears its 0x10 bit at 0x827F4FFC: bloom (4), effect 0x100
+// (`postfx_visualfxPS` into the offscreen target), effect 8 (`motion_blur_dof_downsample`, `tap9dofMotionBlur`, 0x699192F3: the
+// half-size DOF target), the edge pass (0x200) on the offscreen target and the full uber (`postfx_uberPS`) instead of the fast uber.
+// The frame-independent constants (from db.big and TU3's code, filled by the host); the renderer adds the per-frame camera terms
+// (f_DOFCameraInfoX / Y, the blur matrices XXX / YYY / ZZZ / WWW from this and the previous frame's view_projection) and the 9-tap
+// weights (InitWeights_DirBlur9Quadratic 0x827EB278 over its DOF target). loaded = false keeps the fast uber.
+struct ParkPostFxParams {
+    bool loaded = false;
+    std::array<std::array<float, 4>, 17> visualfx{}; // postfx_visualfxPS c0..c16 (c3 / c4 / c6: per frame, ignored here)
+    std::array<std::array<float, 4>, 6> uber{};      // postfx_uberPS c0..c5
+    float near_plane = 0.1f;   // the depth encoding's near plane (SetParameters: 0.1 without a manual / ICE camera, RECOVERED)
+    float far_plane = 10000.f; // HOST: TU3's far plane (camera layout +0x74) NOT FOUND; only the depth encoding uses it
+};
 
 struct FrameParams {
     Mat4 view_projection{};
@@ -82,6 +142,8 @@ struct FrameParams {
     // shadows.hpp). Casters are the dynamic board stream (board + actor ranges).
     // Disabled: the atlas stays cleared, so every receiver is lit.
     ShadowParams shadows;
+    WorldShadowParams world_shadow;
+    ParkShadowParams park_shadow;
     std::array<std::array<float,4>,7> water_pca{};
     std::array<float,4> water_time{};
     std::array<float,4> view_light{}; // original g_ViewDotLight input
@@ -94,6 +156,19 @@ struct FrameParams {
     // A zone with live = false draws with the placement its bank was built with.
     struct CasGraphic { std::array<float, 6> map{}; bool live = false; };
     std::array<CasGraphic, 5> cas_graphics{};
+    // skate.Park editor item states (0x82869008, research/park_editor/remaining.md 6.2): `highlight` is i_params[1] of the
+    // `highlight` technique (selection[1], added to the program's output for props marked technique 1); the stencil edge pass
+    // (postfx_edgedetectstencilPS, PostFX 0x827F7928, on while GodHand cursor+12 is set) draws around the props in the
+    // DynamicPropRanges outline range in `outline_colour` (RenderMan+0xE00) with an edge offset of `edge_pixels` 720-line pixels.
+    // skatepark: RenderMan+0x34786 = the world's IsSkatePark (8279EBA0, DebugViewer::set_world_skatepark): DMOs use `skatepark`
+    // (dynamicobject*_skateparkPS) and its item techniques; clear, `default` (dynamicobject*_defaultPS).
+    // blur: the editor's FE blur (FE manager +461 requested by 0x8288DB00 = GodHand +6048, masked by 0x8288DF10 from mailbox +300),
+    // used instead of FrameParams::screen_blur while enabled.
+    struct ParkItems {
+        std::array<float, 4> highlight{}; bool outline = false; std::array<float, 4> outline_colour{}; float edge_pixels = 0.f;
+        bool skatepark = false; ScreenBlur blur;
+    };
+    ParkItems park_items;
     // postfx_deck_AO, the retail board shadow, applied to world (non-character) pixels.
     DeckOcclusionParams deck_occlusion;
     MapView map_view = MapView::lit;
@@ -103,10 +178,31 @@ struct FrameParams {
     // Per-frame debug geometry (e.g. DebugDraw::tested()/on_top()); copied during draw_frame.
     std::span<const LineVertex> debug_tested, debug_on_top;
     BloomParams bloom;
+    // Used while park_items.skatepark is set, bloom runs (enabled or native_output) and map_view is lit; otherwise the fast uber.
+    ParkPostFxParams park_postfx;
+    // SetParameters_MotionBlur 0x827F3418's previous camera (research/park_editor/remaining.md 6.2.5, R): GetMatrixPrevious 827E1E30
+    // returns the interpolated CameraFrame's mMatrixPrevious, i.e. the camera one camera-sim tick earlier at this frame's
+    // interpolation phase (DoSimRestore 827A0080 lerps mMatrix and mMatrixPrevious with the same t, 828E1588), and the current matrix
+    // itself with PostFX effect 0x400 or the ghost camera. The host's view_projection of that camera; equal to view_projection on a
+    // cut. has_motion_previous false: the previous drawn frame's view_projection (HOST fallback for hosts without a camera sim).
+    bool has_motion_previous = false;
+    Mat4 motion_previous_view_projection{};
     ScreenBlur screen_blur; // applied after the scene, before `ui`
     UiFrame ui; // original APT frontend geometry, composited after the 3D scene
     std::span<const RibbonVertex> ribbons; // visual-indicator ribbons (world space), needs upload_ui_textures
     std::span<const RibbonBatch> ribbon_batches;
+    // The skate.Park axis gizmo (TU3 render thread 0x8277F838, called by RenderMan 0x827FF7D0 after SceneRenderView::Render, i.e. in
+    // the scene render target that "PostFX::End" 827EDDB8 begins, before the post effects 827F53B0; research/park_editor/remaining.md
+    // 6.4): Sk8::Render::SimpleDraw::Draw_QuadList as a world-space triangle list (two triangles per quad, the white UI texture id
+    // 0xFFFFFFFF), drawn at the end of the scene pass, with depth state 0x83067B48 (z test LESSEQUAL = reverse-Z GREATER_OR_EQUAL,
+    // z write), the FE alpha blend 0x83068094 and no culling (simpledraw's 830782DC). Needs upload_ui_textures.
+    std::span<const RibbonVertex> park_gizmo;
+    // The constant blocks of the RibbonBatch::spline_block batches (spline_defaultVS run on the GPU, ribbon_spline.vert).
+    std::span<const SplineBlock> ribbon_splines;
+    // The skate.Park ribbon labels (0x82869488, after the gizmo in 0x8277F838: the scene target, before the post effects): glyph quads as
+    // triangle lists, font technique 0x77D60133 (depth 8307DDA8 LESSEQUAL + z write, blend 8307DEBC SRC_ALPHA / INV_SRC_ALPHA, raster
+    // 830782E4 none, font_FontVS / font_FontPS). Needs upload_ui_textures.
+    std::span<const LabelVertex> park_labels;
 };
 
 struct VisualMapStats {
@@ -151,7 +247,9 @@ public:
     void upload_lines(std::span<const LineVertex>);
     // Object dropper: extra opaque world geometry drawn with the map pipeline after the map (same SkateVertex layout; material ids
     // index the current visual map's materials). Replaced whole on each call; cleared with the visual map. Not a shadow caster.
-    void upload_dynamic_props(std::span<const assets::SkateVertex>, std::span<const std::uint32_t> indices);
+    // caster_indices: how many of the first indices also cast into the dynamic shadow maps (default: all).
+    void upload_dynamic_props(std::span<const assets::SkateVertex>, std::span<const std::uint32_t> indices, std::size_t caster_indices = ~std::size_t{0},
+                              DynamicPropRanges ranges = {});
     // Uploads visual map geometry, materials and RGBA8 mip-0 textures; mips are
     // generated on the GPU with a box filter (approximation: original mips are
     // not in the .skate intermediate). Texture ids are one-based; slot 0 = white.

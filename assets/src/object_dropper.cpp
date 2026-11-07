@@ -8,6 +8,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <limits>
 #include <map>
 #include <stdexcept>
@@ -170,9 +171,58 @@ std::vector<DropperCatalogItem> parse_dropper_catalog(std::string_view recipe_xm
             if (const auto it = diffuse_by_material.find(item->material_id); it != diffuse_by_material.end()) item->diffuse_id = it->second;
         } else if (item && t.name == "cap.Unlock" && t.attributes.count("value")) item->unlock = t.attributes.at("value");
         else if (item && t.name == "cap.FPSCost" && t.attributes.count("value")) item->fps_cost = t.attributes.at("value");
+        else if (item && t.name.starts_with("cap.") && t.attributes.count("value")) {
+            const auto& v = t.attributes.at("value");
+            const std::uint8_t flag = lower(v) == "true" ? 1 : 0;
+            if (t.name == "cap.AdvanceSnap") item->advance_snap = flag;
+            else if (t.name == "cap.AllowCollision") item->allow_collision = flag;
+            else if (t.name == "cap.IgnoreFuser") item->ignore_fuser = flag;
+            else if (t.name == "cap.IsColorizable") item->colorizable = flag;
+            else if (t.name == "cap.IsHidden") item->hidden = flag;
+            else if (t.name == "cap.IsLogoable") item->logoable = flag;
+            else if (t.name == "cap.DescriptionID") item->description_id = v;
+            else if (t.name == "cap.DlcID") item->dlc_id = v;
+        }
     }
     std::erase_if(items, [](const auto& i) { return i.arena_id == 0; });
     return items;
+}
+
+int DropperCatalogItem::fps_cost_value() const {
+    if (fps_cost.empty()) return -1;
+    try { return std::stoi(fps_cost); } catch (const std::exception&) { return -1; }
+}
+
+std::vector<DropperCatalogItem> parse_park_recipe(std::string_view xml, bool terrain) {
+    auto items = parse_dropper_catalog(xml);
+    for (auto& i : items) i.terrain = terrain;
+    return items;
+}
+
+std::vector<DropperCatalogItem> load_park_recipes(std::span<const BigArchive* const> archives) {
+    // Newest numbered copy of each recipe: ".../static_db_xbfdba595_015.xml" -> 15.
+    struct Best { const BigArchive* archive = nullptr; const BigEntry* entry = nullptr; int number = -1; };
+    Best kinds[2];
+    for (const auto* a : archives) {
+        if (!a) continue;
+        for (const auto& e : a->entries()) {
+            const auto p = lower(e.path);
+            const int kind = p.find("recipe/static/") != std::string::npos ? 0 : p.find("recipe/dynamic/") != std::string::npos ? 1 : -1;
+            if (kind < 0 || !p.ends_with(".xml") || p.size() < 8) continue;
+            int number = 0;
+            try { number = std::stoi(p.substr(p.size() - 7, 3)); } catch (const std::exception&) { number = 0; }
+            if (number > kinds[kind].number) kinds[kind] = {a, &e, number};
+        }
+    }
+    if (!kinds[0].entry) throw std::runtime_error("skate.Park: no recipe/static/*.xml in the park archives");
+    std::vector<DropperCatalogItem> all;
+    for (int kind = 0; kind < 2; ++kind) {
+        if (!kinds[kind].entry) continue;
+        const auto bytes = kinds[kind].archive->read(*kinds[kind].entry);
+        auto items = parse_park_recipe(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), kind == 0);
+        all.insert(all.end(), std::make_move_iterator(items.begin()), std::make_move_iterator(items.end()));
+    }
+    return all;
 }
 
 std::vector<DropperCatalogItem> load_dropper_catalog(const BigArchive& parkassets) {
@@ -202,6 +252,25 @@ static std::string id_file(std::uint64_t id) {
     return text;
 }
 
+std::vector<std::vector<std::uint8_t>> load_park_model_collision(std::span<const BigArchive* const> archives, std::uint64_t arena_id) {
+    const auto file = id_file(arena_id);
+    for (const auto* archive : archives) {
+        if (!archive) continue;
+        const auto* entry = archive->find(file);
+        if (!entry) continue;
+        const auto bytes = archive->read(*entry);
+        const auto arena = parse_rx2(bytes, file);
+        std::vector<std::vector<std::uint8_t>> meshes;
+        for (const auto& d : arena.dictionary)
+            if (d.type_id == 0x00080006u) {
+                if (std::size_t(d.ptr) + d.size > bytes.size()) throw std::runtime_error("park model " + file + ": collision past arena");
+                meshes.emplace_back(bytes.begin() + d.ptr, bytes.begin() + d.ptr + d.size);
+            }
+        return meshes;
+    }
+    return {};
+}
+
 DropperObject load_dropper_object(const BigArchive& parkassets, const DropperCatalogItem& item) {
     DropperObject object;
     object.name = item.name;
@@ -219,6 +288,119 @@ DropperObject load_dropper_object(const BigArchive& parkassets, const DropperCat
             break;
         }
     if (object.clustered_mesh.empty()) object.notes.push_back("no 0x00080006 collision object");
+    try { // ==== DMO physics ==== the world-collision part's volume tree (DropperObject::HullVolume)
+        using Frame = std::array<std::array<float, 3>, 4>;
+        const auto fl = [&](std::size_t at) { return std::bit_cast<float>(be32(bytes, at)); };
+        const auto compose = [](const Frame& parent, const Frame& local) { // local rows / centre expressed in the parent's space
+            Frame out{};
+            for (int r = 0; r < 4; ++r)
+                for (int k = 0; k < 3; ++k) {
+                    float v = r == 3 ? parent[3][static_cast<std::size_t>(k)] : 0.f;
+                    for (int j = 0; j < 3; ++j) v += local[static_cast<std::size_t>(r)][static_cast<std::size_t>(j)] * parent[static_cast<std::size_t>(j)][static_cast<std::size_t>(k)];
+                    out[static_cast<std::size_t>(r)][static_cast<std::size_t>(k)] = v;
+                }
+            return out;
+        };
+        const Frame identity{{{1.f, 0.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 0.f, 1.f}, {0.f, 0.f, 0.f}}};
+        std::function<void(std::size_t, const Frame&, bool, int)> walk = [&](std::size_t at, const Frame& parent, bool enabled, int depth) {
+            if (depth > 6 || at + 0x60 > bytes.size()) throw std::runtime_error("volume tree");
+            Frame local{};
+            for (int r = 0; r < 4; ++r) for (int k = 0; k < 3; ++k) local[static_cast<std::size_t>(r)][static_cast<std::size_t>(k)] = fl(at + 16 * std::size_t(r) + 4 * std::size_t(k));
+            const auto frame = compose(parent, local);
+            const std::uint32_t type = be32(bytes, at + 0x40);
+            const bool on = enabled && (be32(bytes, at + 0x5C) & 1u) != 0;
+            if (type == 6u) { // aggregate: +0x44 = the dictionary index of its SimpleMappedArray / ClusteredMesh
+                const std::uint32_t index = be32(bytes, at + 0x44);
+                if (index >= arena.dictionary.size()) throw std::runtime_error("aggregate index");
+                const auto& a = arena.dictionary[index];
+                if (a.type_id == 0x00080002u) {
+                    const std::uint32_t count = be32(bytes, std::size_t(a.ptr) + 0x28), first = be32(bytes, std::size_t(a.ptr) + 0x30);
+                    for (std::uint32_t i = 0; i < count; ++i) walk(std::size_t(a.ptr) + first + 0x60 * std::size_t(i), frame, on, depth + 1);
+                } else if (a.type_id == 0x00080006u) { // getBBox with the volume's transform -> an axis-aligned box in the parent's space
+                    std::array<float, 3> lo{fl(a.ptr + 0), fl(a.ptr + 4), fl(a.ptr + 8)}, hi{fl(a.ptr + 16), fl(a.ptr + 20), fl(a.ptr + 24)};
+                    std::array<float, 3> plo{1e30f, 1e30f, 1e30f}, phi{-1e30f, -1e30f, -1e30f};
+                    for (int c = 0; c < 8; ++c) {
+                        const float p[3]{(c & 1) ? hi[0] : lo[0], (c & 2) ? hi[1] : lo[1], (c & 4) ? hi[2] : lo[2]};
+                        for (int k = 0; k < 3; ++k) {
+                            const float w = local[3][static_cast<std::size_t>(k)] + p[0] * local[0][static_cast<std::size_t>(k)] + p[1] * local[1][static_cast<std::size_t>(k)] +
+                                            p[2] * local[2][static_cast<std::size_t>(k)];
+                            plo[static_cast<std::size_t>(k)] = std::min(plo[static_cast<std::size_t>(k)], w);
+                            phi[static_cast<std::size_t>(k)] = std::max(phi[static_cast<std::size_t>(k)], w);
+                        }
+                    }
+                    Frame box = identity;
+                    for (int k = 0; k < 3; ++k) box[3][static_cast<std::size_t>(k)] = .5f * (plo[static_cast<std::size_t>(k)] + phi[static_cast<std::size_t>(k)]);
+                    DropperObject::HullVolume v;
+                    v.type = 4u;
+                    v.frame = compose(parent, box);
+                    for (int k = 0; k < 3; ++k) v.half[static_cast<std::size_t>(k)] = (phi[static_cast<std::size_t>(k)] - plo[static_cast<std::size_t>(k)]) * .5f; // k5 0.5 (0x8209975C)
+                    v.enabled = on;
+                    v.mesh = true;
+                    object.hull.push_back(v);
+                } else throw std::runtime_error("aggregate type");
+                return;
+            }
+            if (type != 1u && type != 2u && type != 4u) throw std::runtime_error("volume type " + std::to_string(type));
+            DropperObject::HullVolume v;
+            v.type = type;
+            v.frame = frame;
+            v.half = {fl(at + 0x44), fl(at + 0x48), fl(at + 0x4C)};
+            v.radius = fl(at + 0x50);
+            v.enabled = on;
+            object.hull.push_back(v);
+        };
+        for (const auto& d : arena.dictionary) {
+            if (d.type_id != 0x00080001u) continue;
+            const std::uint32_t type = be32(bytes, std::size_t(d.ptr) + 0x40);
+            const std::uint32_t index = type == 6u ? be32(bytes, std::size_t(d.ptr) + 0x44) : 0xFFFFFFFFu;
+            const bool pair = index < arena.dictionary.size() && arena.dictionary[index].type_id == 0x00080002u &&
+                              be32(bytes, std::size_t(arena.dictionary[index].ptr) + 0x28) == 2u;
+            const auto before = object.hull.size();
+            walk(d.ptr, identity, true, 0);
+            if (!pair) { // 82C4DA40 wrap: {the root volume, flags & ~1} + a box of its bounds (BoxVolume::Initialize, half = size * 0.5)
+                object.hull_wrapped = true;
+                std::array<float, 3> lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
+                for (std::size_t i = before; i < object.hull.size(); ++i) {
+                    auto& v = object.hull[i];
+                    v.enabled = false;
+                    for (int c = 0; c < 8; ++c)
+                        for (int k = 0; k < 3; ++k) {
+                            const float e = (c >> 0 & 1 ? v.half[0] : -v.half[0]) * v.frame[0][static_cast<std::size_t>(k)] +
+                                            (c >> 1 & 1 ? v.half[1] : -v.half[1]) * v.frame[1][static_cast<std::size_t>(k)] +
+                                            (c >> 2 & 1 ? v.half[2] : -v.half[2]) * v.frame[2][static_cast<std::size_t>(k)] + v.frame[3][static_cast<std::size_t>(k)];
+                            lo[static_cast<std::size_t>(k)] = std::min(lo[static_cast<std::size_t>(k)], e);
+                            hi[static_cast<std::size_t>(k)] = std::max(hi[static_cast<std::size_t>(k)], e);
+                        }
+                }
+                if (lo[0] <= hi[0]) {
+                    DropperObject::HullVolume b;
+                    b.type = 4u;
+                    b.frame = identity;
+                    for (int k = 0; k < 3; ++k) { b.frame[3][static_cast<std::size_t>(k)] = .5f * (lo[static_cast<std::size_t>(k)] + hi[static_cast<std::size_t>(k)]);
+                                                  b.half[static_cast<std::size_t>(k)] = .5f * (hi[static_cast<std::size_t>(k)] - lo[static_cast<std::size_t>(k)]); }
+                    b.enabled = true;
+                    object.hull.push_back(b);
+                }
+            }
+            break; // tCModelData: the parkassets DMOs have one collision mesh (one part)
+        }
+        if (object.hull.empty()) object.notes.push_back("no 0x00080001 world collision volume");
+    } catch (const std::exception& e) { object.hull.clear(); object.notes.push_back(std::string("world collision volumes not decoded: ") + e.what()); }
+    { // ==== DMO physics ==== the Instance_DMO record whose model id (+0x68) is this model: its characteristics keys (+0x70 / +0x78)
+        const auto be64 = [&](std::size_t at) { return (std::uint64_t(be32(bytes, at)) << 32) | be32(bytes, at + 4); };
+        for (std::size_t at = 0; at + 0x20 + 160 <= bytes.size() && !object.characteristics_key; at += 4) {
+            if (be32(bytes, at) != 0x06D051D1u || be32(bytes, at + 12) != 0x20u) continue;
+            const std::uint32_t count = be32(bytes, at + 4);
+            for (std::uint32_t r = 0; r < count && at + 0x20 + 160 * (std::size_t(r) + 1) <= bytes.size(); ++r) {
+                const std::size_t rec = at + 0x20 + 160 * std::size_t(r);
+                if (be64(rec + 0x68) != item.arena_id) continue;
+                object.characteristics_class = be64(rec + 0x70);
+                object.characteristics_key = be64(rec + 0x78);
+                break;
+            }
+        }
+        if (!object.characteristics_key) object.notes.push_back("no Instance_DMO record for the model (characteristics: default)");
+    }
     for (const auto& d : arena.dictionary) { // pegasus tGrab (0x00EB001F): the off-board grab splines
         if (d.type_id != 0x00EB001Fu) continue;
         try {

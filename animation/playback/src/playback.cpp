@@ -220,12 +220,13 @@ bool MotionAnimation::play(const PlaybackRequest& request) {
     current_.reset();
     // 82D186F8's no-current branch calls Play with start 0.
     if (request.start_time > 0.f && (request.transition.kind == 1 || prior)) tree.set_time(request.start_time);
+    const bool pool = transition_nodes == TransitionNodes::Tu3Pool;
     std::vector<PlaybackTransition*> nodes;
-    if (prior) {
+    if (prior) collect_transitions(*prior, nodes);
+    if (prior && pool) {
         // 82D18780..87CC, before the new node is allocated: a blend (82D18AB8 / 82D18AF8, kinds 2 / 3) with all
         // 3 blend nodes alive collapses the oldest blend; then 3 alive nodes of any kind (capacity 4 - 1)
-        // collapse the oldest node. The collapsed transition jumps to its target.
-        collect_transitions(*prior, nodes);
+        // collapse the oldest node. The collapsed transition jumps to its target. (Unbounded: no pool.)
         std::size_t blends = 0;
         for (const auto* t : nodes) blends += t->settings.kind != 4 ? 1u : 0u;
         if (request.transition.kind != 4 && blends == 3) {
@@ -244,15 +245,24 @@ bool MotionAnimation::play(const PlaybackRequest& request) {
         node.serial = ++next_serial_;
         return PlaybackTree{std::move(node)};
     };
+    // transitionUnder: a running transition's target becomes the source of the new node. TU3 (82D188AC /
+    // 82D18954) takes the NEWEST node; the Rust reference (Unbounded) the root transition. `nodes` is non-empty
+    // exactly when the root is a transition.
+    PlaybackTransition* under = nullptr;
+    if (request.transition.under != 0 && !nodes.empty()) {
+        if (pool) {
+            under = nodes.front();
+            for (auto* t : nodes)
+                if (t->serial > under->serial) under = t;
+        } else {
+            under = std::get_if<PlaybackTransition>(&prior->node);
+        }
+    }
     if (!prior) {
         current_ = std::move(tree);
-    } else if (request.transition.under != 0 && !nodes.empty()) {
-        // transitionUnder (82D188AC / 82D18954): the NEWEST node's target becomes the source of the new one.
-        auto* newest = nodes.front();
-        for (auto* t : nodes)
-            if (t->serial > newest->serial) newest = t;
-        PlaybackTree old_to = std::move(*newest->to);
-        *newest->to = make_node(std::move(old_to), std::move(tree));
+    } else if (under) {
+        PlaybackTree old_to = std::move(*under->to);
+        *under->to = make_node(std::move(old_to), std::move(tree));
         current_ = std::move(prior);
     } else {
         current_ = make_node(std::move(*prior), std::move(tree));

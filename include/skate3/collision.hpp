@@ -6,6 +6,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace skate3 {
@@ -49,20 +50,35 @@ public:
     explicit CollisionWorld(CollisionAsset asset);
     const CollisionAsset& asset() const { return asset_; }
     std::optional<RayHit> debug_raycast(Vec3 origin, Vec3 direction, float max_distance, bool respect_one_sided = true) const;
+    // A sphere of `radius` swept from `origin` along unit `direction` up to `max_distance`: the first distance at which it touches a
+    // triangle (face, edge or corner; both sides), or nullopt. Used by the park editor camera (TU3 sweeps 0.4 m, 0x82886500).
+    // `include_bodies` false leaves the set_dynamic body ranges (the DMOPool) out: a GroundPool-only line batch (82764AB0 flag 1).
+    std::optional<float> sphere_cast(Vec3 origin, Vec3 direction, float max_distance, float radius, bool include_bodies = true) const;
     // Host broadphase only. Inclusive candidates in original triangle order.
     std::vector<std::uint32_t> query_bounds(Vec3 minimum, Vec3 maximum) const;
-    // Object dropper (HOST): replaces the dynamic triangles appended after the static ones (indices static_count()..). They are
-    // tested linearly by query_bounds / debug_raycast (no BVH rebuild), so keep them few. Copies taken from asset() earlier
-    // (off-board BoardWorld, respawn) do not see them.
-    void set_dynamic(std::vector<Triangle> triangles);
+    // Object dropper / skate.Park (HOST): replaces the dynamic triangles appended after the static ones (indices static_count()..).
+    // They get their own bounding-volume tree (rebuilt on every call), so a whole fused park fits. Copies taken from asset()
+    // earlier (off-board BoardWorld, respawn) do not see them. `bodies` = [begin, end) ranges of `triangles` (indices into it,
+    // disjoint) that belong to rigid bodies (the placed DMO props): they stay out of the tree, each with its own box, so that
+    // move_dynamic() can put one at its current pose every step without a rebuild (TU3's line batches see the DMOPool where each
+    // body is, Island::AcquireLineBatch 82764AB0 flag 2: research/park_editor/entry_exit.md 5.14). Every query tests them too.
+    void set_dynamic(std::vector<Triangle> triangles, std::vector<std::pair<std::uint32_t, std::uint32_t>> bodies = {});
+    // Replaces the triangles of the body range that starts at index `first` (static_count() + its begin) with `triangles` (the same
+    // count, in the same order) and refits that body's box. False, and nothing changed, when no body range starts there or the
+    // count differs.
+    bool move_dynamic(std::uint32_t first, std::span<const Triangle> triangles);
     std::size_t static_count() const { return static_count_; }
 private:
     struct Bounds { Vec3 minimum, maximum; };
     struct Node { Bounds bounds; std::uint32_t first{}, count{}, left{}, right{}; };
+    struct Tree { std::vector<std::uint32_t> order; std::vector<Node> nodes; };
+    struct Body { std::uint32_t first{}, end{}; Bounds bounds; }; // a set_dynamic body range (absolute indices) and its box
     CollisionAsset asset_;
-    std::vector<std::uint32_t> order_;
-    std::vector<Node> nodes_;
+    Tree static_tree_, dynamic_tree_;
+    std::vector<Body> bodies_;
     std::size_t static_count_{};
-    std::uint32_t build(std::uint32_t begin, std::uint32_t end);
+    Bounds bounds_of(std::uint32_t first, std::uint32_t end) const;
+    std::uint32_t build(Tree&, std::uint32_t begin, std::uint32_t end);
+    void query(const Tree&, Vec3 low, Vec3 high, std::vector<std::uint32_t>& out) const;
 };
 } // namespace skate3

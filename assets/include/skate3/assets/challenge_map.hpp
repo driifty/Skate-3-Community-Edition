@@ -52,7 +52,10 @@ struct ChallengeMapModel {
 };
 
 // FE input events the front-end states receive (crossbar sub_825FFDE0, challenge map sub_82629CD8).
-enum class FeInput { select = 2, back = 3, legend = 4, option = 5, tab_next = 7, tab_previous = 10, up = 12, down = 13, left = 14, right = 15 };
+enum class FeInput { select = 2, back = 3, legend = 4, option = 5, tab_next = 7, tab_previous = 10, up = 12, down = 13, left = 14, right = 15,
+    // The rest of TU3's FE key codes (the Apt* actions of input.cfg in file order), used by the skate.Park editor (FE state 53):
+    start = 0, quick_menu = 1, rb = 6, rt = 7, rclick = 8, lb = 9, lt = 10, lclick = 11,
+    a_released = 46, b_released = 47, y_released = 48, x_released = 49, rb_released = 50, rt_released = 51, lb_released = 53, lt_released = 54 };
 
 // ---------------------------------------------------------------- challenge map screen
 // FrontEndState_ChallengeMap plus native ports of screenmanager.apt for the ChallengeMap

@@ -20,11 +20,15 @@ target_link_libraries(skate3_render_scene PUBLIC skate3_core skate3_assets)
 set(SKATE3_SHADER_SOURCES
   shaders/collision.vert shaders/collision.frag
   shaders/lines.vert shaders/lines.frag
-  shaders/map.vert shaders/map.frag
+  shaders/map.vert
   shaders/shadow_caster.vert shaders/shadow_quad.vert shaders/shadow_alias.frag shaders/shadow_post.frag
   shaders/ui.vert shaders/ui.frag
-  shaders/ribbon.vert shaders/ribbon.frag
-  shaders/blur.vert shaders/blur.frag shaders/bloom.frag shaders/present.frag)
+  shaders/ribbon.vert shaders/ribbon.frag shaders/ribbon_spline.frag shaders/ribbon_mark.frag shaders/ribbon_spline.vert
+  shaders/font_label.vert shaders/font_label.frag
+  shaders/blur.vert shaders/blur.frag shaders/bloom.frag shaders/present.frag
+  shaders/park_mask.frag shaders/park_edge.frag shaders/blur_masked.frag
+  shaders/park_postfx.frag shaders/park_char_mark.frag
+  shaders/shadow_caster_alpha.vert shaders/shadow_caster_alpha.frag)
 set(SKATE3_SHADER_OUT "${CMAKE_CURRENT_BINARY_DIR}/shaders")
 set(SKATE3_SHADER_HEADERS)
 set(SKATE3_NATIVE_CHARACTER_INC "${CMAKE_CURRENT_SOURCE_DIR}/../src/generated/character_native.glsl")
@@ -60,6 +64,38 @@ foreach(shader IN LISTS SKATE3_SHADER_SOURCES)
             "${CMAKE_CURRENT_SOURCE_DIR}/${shader}" -o "${out}"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${shader}" ${SKATE3_NATIVE_CHARACTER_DEPENDENCY}
     COMMENT "glslc ${name}"
+    VERBATIM)
+  list(APPEND SKATE3_SHADER_HEADERS "${out}")
+endforeach()
+# Map shader variants (docs/rendering/WORLD_MATERIALS.md "Map shader variants"): map.frag is built twice, `world` with only the
+# translated world programs (the district, merged skate.Park objects, dropper props) and `character` with only the character programs
+# (skater, board, living-world actors, hair); map_world.vert is map.vert without the character fog output for the world pipelines.
+# Each map pipeline compiles the variant its draws need: one shader with both program sets made a cold driver compile take minutes.
+set(SKATE3_MAP_world_FLAGS -DSKATE3_MAP_SPLIT=1)
+set(SKATE3_MAP_world_DEPENDENCY)
+if(EXISTS "${SKATE3_NATIVE_WORLD_INC}")
+  list(APPEND SKATE3_MAP_world_FLAGS -DSKATE3_NATIVE_WORLD=1 -I "${CMAKE_CURRENT_SOURCE_DIR}/../src/generated")
+  list(APPEND SKATE3_MAP_world_DEPENDENCY "${SKATE3_NATIVE_WORLD_INC}")
+endif()
+set(SKATE3_MAP_character_FLAGS -DSKATE3_MAP_SPLIT=1)
+set(SKATE3_MAP_character_DEPENDENCY)
+if(EXISTS "${SKATE3_NATIVE_CHARACTER_INC}")
+  list(APPEND SKATE3_MAP_character_FLAGS -DSKATE3_NATIVE_CHARACTER=1 -I "${CMAKE_CURRENT_SOURCE_DIR}/../src/generated")
+  list(APPEND SKATE3_MAP_character_DEPENDENCY "${SKATE3_NATIVE_CHARACTER_INC}")
+endif()
+foreach(variant_shader IN ITEMS world:map.frag character:map.frag world:map.vert)
+  string(REPLACE ":" ";" variant_shader "${variant_shader}")
+  list(GET variant_shader 0 variant)
+  list(GET variant_shader 1 shader)
+  string(REPLACE "map." "map_${variant}." name "${shader}")
+  set(out "${SKATE3_SHADER_OUT}/${name}.spv.inc")
+  add_custom_command(
+    OUTPUT "${out}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${SKATE3_SHADER_OUT}"
+    COMMAND Vulkan::glslc --target-env=vulkan1.3 -O -Werror -mfmt=c ${SKATE3_MAP_${variant}_FLAGS}
+            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${shader}" -o "${out}"
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${shader}" ${SKATE3_MAP_${variant}_DEPENDENCY}
+    COMMENT "glslc ${shader} (${variant} variant)"
     VERBATIM)
   list(APPEND SKATE3_SHADER_HEADERS "${out}")
 endforeach()

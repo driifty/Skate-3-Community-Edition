@@ -13,8 +13,10 @@
 // mode, MG flags and the Play requests issued during the tick.
 //
 // Reference mode: KeySampling::Decoded (the reference's plain sample_key),
-// graph::ControllerSemantics::Reference and CommandEncoding::Immediate (the
-// reference evaluates float times and weights). Actor-level `ev mg_intent_inject`
+// graph::ControllerSemantics::Reference, CommandEncoding::Immediate (the
+// reference evaluates float times and weights) and TransitionNodes::Unbounded
+// (the reference's play() has no TU3 transition-node pool, so a fourth blend
+// does not collapse the oldest one). Actor-level `ev mg_intent_inject`
 // events go through MotionHost::after_action_graph_handover (the reference's
 // injection point). One deviation is accepted, and only on the tick where the
 // reference reports the stock-absent B_NOCOMPLY_L_G (see
@@ -27,7 +29,8 @@
 //   --keep-going  continue a scenario after its first mismatch (reports up to 20)
 //   --tu3         robustness run of the game configuration instead of parity:
 //                 KeySampling::VbrBlockBoundary + ControllerSemantics::Tu3Generated
-//                 + CommandEncoding::Deferred (all deliberately differ from the
+//                 + CommandEncoding::Deferred + TransitionNodes::Tu3Pool
+//                 (all deliberately differ from the
 //                 reference). Every recorded
 //                 tick must advance without a graph diagnostic (unless the
 //                 reference also failed) and keep a finite pose; ticks whose
@@ -898,6 +901,8 @@ Result replay(const std::filesystem::path& file, const Shared& shared, bool keep
                       tu3 ? KeySampling::VbrBlockBoundary : KeySampling::Decoded,
                       tu3 ? graph::ControllerSemantics::Tu3Generated : graph::ControllerSemantics::Reference,
                       tu3 ? CommandEncoding::Deferred : CommandEncoding::Immediate);
+    // The reference play() has no transition-node pool (TransitionNodes, playback.hpp).
+    s.motion.animation.transition_nodes = tu3 ? TransitionNodes::Tu3Pool : TransitionNodes::Unbounded;
     s.evaluate_initial_pose();
     if (hex32(s.state.flags) != init["flags"] || std::to_string(s.state.publication.natural_stance) != init["natural_stance"] ||
         std::to_string(s.state.publication.relative_stance) != init["relative_stance"] || hexf(s.state.phase) != init["phase"] ||
@@ -1150,7 +1155,7 @@ int main(int argc, char** argv) {
         const double seconds =
             std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
         if (tu3) {
-            std::printf("TU3 configuration (VBR sampling, Tu3Generated semantics, deferred command encoding):%zu of %zu scenarios ran every tick without "
+            std::printf("TU3 configuration (VBR sampling, Tu3Generated semantics, deferred command encoding, transition-node pool):%zu of %zu scenarios ran every tick without "
                         "diagnostics; %llu of %llu ticks equal the reference outputs (%.1f s)\n",
                         identical, files.size(), static_cast<unsigned long long>(identical_ticks),
                         static_cast<unsigned long long>(ticks), seconds);

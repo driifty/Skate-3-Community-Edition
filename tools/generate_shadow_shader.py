@@ -3,7 +3,10 @@
 """Adapt the translated TU3 shadow blur/convert pixel programs (never rewrite ALU).
 Input: the private shader_math bundle. Output: ignored src/generated/shadow_native.glsl.
 Programs: shadow_hblur_5PS, shadow_vblur_5PS, shadow_hblur_3PS, shadow_vblur_3PS,
-shadow_convert_format (research/SHADOWS.md section 4). As for the character
+shadow_convert_format (research/SHADOWS.md section 4), and the park far set's
+log-space blurs shadow_hblur_exp_5PS, shadow_vblur_exp_5PS, shadow_hblur_exp_3PS,
+shadow_vblur_exp_3PS (section 9; techniques 0xF279726B / 0x72BD0AB1 / 0x44A821D9 /
+0xEB398EE3 of the shadow effect, PS 83084BE4..83084BF0). As for the character
 programs, only resource names change; the equation body round-trips exactly.
 """
 import argparse
@@ -14,7 +17,8 @@ import re
 
 from generate_character_shader import extract_body
 
-PROGRAMS = ['shadow_hblur_5PS', 'shadow_vblur_5PS', 'shadow_hblur_3PS', 'shadow_vblur_3PS', 'shadow_convert_format']
+PROGRAMS = ['shadow_hblur_5PS', 'shadow_vblur_5PS', 'shadow_hblur_3PS', 'shadow_vblur_3PS', 'shadow_convert_format',
+            'shadow_hblur_exp_5PS', 'shadow_vblur_exp_5PS', 'shadow_hblur_exp_3PS', 'shadow_vblur_exp_3PS']
 SOURCES = {'f_hBlurSampler', 'f_vBlurSampler'}
 
 
@@ -50,7 +54,7 @@ def adapt(name, meta, source):
         aliases.append(f'#define {token} shadow_point')
     count = max(c['packed'] for c in meta['float_constants']) + 1
     function = 's3_shadow_' + name
-    setup = [f'vec4 {function}(vec4 inputs[16], vec4 blur_weights) {{', '    vec4 native_out;',
+    setup = [f'vec4 {function}(vec4 inputs[16], vec4 blur_weights, vec4 exp_bias) {{', '    vec4 native_out;',
              f'    vec4 c[{count}];', '    uvec4 fetch[48]; uvec4 signs[2];',
              '    for(int i=0;i<48;++i)fetch[i]=uvec4(0); signs[0]=signs[1]=uvec4(0);']
     for c in meta['float_constants']:
@@ -58,6 +62,8 @@ def adapt(name, meta, source):
             expression = 'uintBitsToFloat(uvec4(' + ','.join('0x' + w + 'u' for w in c['literal_words']) + '))'
         elif c['name'] == 'i_blurWeights':
             expression = 'blur_weights'
+        elif c['name'] == 'g_CSMExpBias':  # S+224 (827FFFB0; csm_park_edit), the device parameter 0xD44C91A4 (827FDAE8)
+            expression = 'exp_bias'
         else:
             raise ValueError(f'{name}: unbound constant {c["name"]}')
         setup.append(f'    c[{c["packed"]}]={expression};')

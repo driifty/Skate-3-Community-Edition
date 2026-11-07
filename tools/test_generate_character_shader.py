@@ -23,6 +23,30 @@ class CharacterAdapterTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             adapt('synthetic', meta, source.replace('int(16u)', 'int(17u)'))
 
+    def test_skatepark_program_reads_the_default_bank(self):
+        # A `skatepark` program (research/SHADOWS.md 10): shared inputs come from the `default` program's registers by name, the
+        # park inputs from the frame, and the projected lightmap's fetch takes the V-flip bridge (roundtrip still exact).
+        source = '''void main()
+{
+    precise vec4 r = xe_uniform_float_constants.float_constants[0] + xe_uniform_float_constants.float_constants[1];
+    r += textureLod(sampler2DArray(xe_texture1_2d_u, xe_sampler1_fff), vec3(r.xy, 0.0), 0.0);
+    xe_out_fragment_data_0 = r;
+    uint test = bitfieldExtract(xe_uniform_system_constants.flags, int(16u), int(3u));
+}
+'''
+        meta = {'textures': [{'fetch': 1, 'name': 'skateparkProjectedLightmap'}],
+                'float_constants': [{'packed': 0, 'guest': 9, 'name': 'm_params[0]'},
+                                    {'packed': 1, 'guest': 0, 'name': 'g_skateparkProjectedTransform[0]'}]}
+        bank = {'float_constants': [{'packed': 0, 'guest': 5, 'name': 'm_params[0]'}]}
+        _, body, proof = adapt('synthetic_skateparkPS', meta, source, bank_meta=bank)
+        self.assertTrue(proof['equation_roundtrip_exact'])
+        self.assertIn('c[0]=s3_native_constant(profile, 5);', body)
+        self.assertIn('c[1]=s3_frame.park_projected[0];', body)
+        self.assertIn('s3_projected_lod(sampler2D(xe_texture1_2d_u,', body)
+        self.assertIn('#define xe_sampler1_fff samplers[1]', body)
+        with self.assertRaisesRegex(ValueError, 'no register'):
+            adapt('synthetic_skateparkPS', meta, source, bank_meta={'float_constants': []})
+
     def test_banks_preserve_inputs_and_require_maps(self):
         data = {'g_charattributes_default': {'rows': []}, 'default_sh': {'rows': []},
                 'authored_sun': {'normalized_direction': [0,1,0], 'native_sky_environment':

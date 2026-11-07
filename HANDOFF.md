@@ -1,6 +1,12 @@
 Latest checkpoint for branch `pulldowns` (2026-11-07, Claude side session, worktree `..\skate3-pulldowns`, off main 44d7a60;
 user: "investigate why pulling down when doing tricks like or 'popping' doesnt gain speed it should", reference = the Skate 2
-port's Skate 3 physics). DONE, committed on `pulldowns`, not merged or pushed. Full evidence: research/PULLDOWNS.md.
+port's Skate 3 physics). DONE; user "just merge it": main fast-forwarded to `pulldowns` 92614f2 (2026-11-07 18:4x, not pushed),
+the shared checkout's uncommitted park work kept on top (6 overlapping files 3-way merged; build-parked viewer + mission test
+build and pass). Playtest refreshed in place, no zip (user: "no need to zip were just testing atm"):
+build-dist\Skate3Native-playtest\_internal\skate3_deck_viewer.exe = build-pulldowns 92614f2 (md5 2609E47357E1; the 11-05
+exe + launch.bat are in the session scratchpad playtest-exe-11-05), launch.bat adds --max-frame-rate 300, README notes F3
+and pull-down pops; hidden smoke test from the playtest folder: exit 0, pop push 5.38 m/s, SHUTDOWN clean.
+Full evidence: research/PULLDOWNS.md.
 - Cause: TU3's pop (Toolkit_CalcGroundJump 82D93618) pushes the board by the jump controls Processed2628 / 2632:
   side x -(c0 x JumpAdjustXFactor 0.2 x pop speed) + forward x (c1 x JumpAdjustZFactor 0.18 x pop speed). The pull-down's
   PrepareJump (82BDB764..B7D8) caches the LEFT stick (cInputMap 64 / 65) in Skeleton16488 / 16492; the ProcessAnimAttributes
@@ -34,6 +40,541 @@ port's Skate 3 physics). DONE, committed on `pulldowns`, not merged or pushed. F
   D-pad up, mission_host input key_up) is gone; D-pad up / scripted "up" still open it. run.bat passes 300.
   Hidden, SKATE3_HIDDEN_UNCAPPED=1: uncapped ~520-550 fps, cap 60 -> 60, 90 -> 90, 300 -> 300 (FRAME_TIMING intervals
   3.33-3.36 ms); F3 posted to the hidden window: 300 -> ~550 -> 300. Default 0 = no cap, so scripted runs are unaffected.
+
+Latest checkpoint (2026-11-07 afternoon, same Claude side session, user: "Port TU3's board drop when grabbing an object next?" ->
+"Yes, do it here"; build-parked Release, nothing committed). DONE. Grabbing an object now drops the board as in TU3
+(research/OBJECT_DROPPER.md "Pushing::Enter's board drop"):
+- TU3 PhysState_OffBoard_Pushing::Enter 82D442D0 inlines a switch on the SkateboardController's 448 (82D44300..82D44364, RECOVERED):
+  0 / 1 / 5 -> word444 = 0, LetGoOfSkateboard 82D75440, 448 = 2; 4 (returning) -> word444 = 0, the hide 82D755E0, 448 = 3;
+  2 / 3 unchanged. Nothing else in the class touches the controller, so the board stays free after the release until a
+  retrieve (LT) or a mount (Y) brings it back.
+- Code: `offboard_possession.hpp` `pushing_board::enter` (the switch, over the existing let_go / hide); `offboard_owner.hpp`
+  `enter_pushing`; `main.cpp` calls it in the 502 Enter and logs `PUSHING tick N: board drop, controller 448 a -> b`.
+- Verified: full build exit 0, no warnings; `ctest -C Release -j 4` 160 / 160 (offboard_pushing_units now 93 checks: 15 new
+  for the drop's states, effect order, hand release and the hide).
+  Hidden runs:
+  - push5 / push6 (notes folder): 448 1 -> 2 at the grab (tick 85, board group 4 -> 7), the board lands on its wheels and rolls
+    away slowly (free-board physics), the push itself is unchanged (rail 5.01135 m / -3.35381 deg, the same as the no-drop run);
+    after the release the walk is NB_WALK_FWD_CYC (no board).
+  - push6: walk back, Y -> 448 2 -> 4 -> 1 in 6 ticks -> BR_WALK_FWD_INTO_MOUNT at 747 -> riding 3.27 m/s after A. Repeated run
+    identical (1597 trace lines).
+  - push3 (pull back, release): rail 5.01427 m, clean release.
+  - All: 0 graph diagnostics, 0 wipeouts, SHUTDOWN clean, `private/parks/University.layout` restored.
+  - push5 mounts facing the rail it just pushed: the board lands on the rail and the idle skater enters a boardslide after the
+    script ends (tick 871). That is the script, not the drop.
+- Still PROVISIONAL: the held-board branch of the skeleton update (2480 bit 15), the Ground Enter the viewer runs on entering 502,
+  the host continue test; not ported: the re-grab, the grab hand IK, the extra Fill fields.
+- Label fix: vtable 82327364 slot 5 (82D449B8) only clears skeleton flags; the Exit that sends the Freeze message is 82D47108
+  (slot 11), as main.cpp already names it.
+- This session's files (all uncommitted): `tools/deck_viewer/offboard_possession.hpp`, `offboard_owner.hpp`, `main.cpp`,
+  `offboard_pushing_tests.cpp`, HANDOFF.md, research/OBJECT_DROPPER.md, plus the files listed in the
+  checkpoint below.
+
+Latest checkpoint (2026-11-06 / 07, same Claude side session, user: "Port the pushing skeleton update (82BDF268) next?" -> "Yes, do it
+here", then 2026-11-07 "get going again"; build-parked Release, nothing committed). DONE. In 502 the skater is now moved by TU3's
+own skeleton update instead of the Biped walking controller (research/OBJECT_DROPPER.md "the pushing skeleton update"):
+- New `tools/deck_viewer/offboard_pushing_skeleton.hpp`, transcribed from TU3:
+  - Skeleton::UpdateOffBoardPushing 82BDF268: places the COM frame at the hold point clamped to 0.3 m of the moved COM
+    (82BD41B0 / 82BDE310 = `ComLift::update`), sets 2468 bit 19 and the board target root x record board (Processed0), and has an
+    unresolved PROVISIONAL target for the held-board branch.
+  - UpdateRootTransformsOffBoard 82BE1058, called only from there: world-up correction 82BE0CC0, root x (trajectory x yaw),
+    825C5710, and the HookToHips correction (Skeleton16272 > 0.01 m, push fraction 0.2); then world-to-animation.
+- `offboard_pushing::State` additions:
+  - Update's hold point (+416, 82D4508C..82D45180; seeded at Enter from Skeleton15872);
+  - CalculateCollisionResponse (82D44D3C..: offset x 0.95 + Skeleton16304 x 0.5, active above 0.005 m);
+  - ConsiderEmergencyExit (|Processed736| > 0.2 m latches the exit).
+- main.cpp:
+  - The 502 case no longer runs the Ground / Biped controller. It runs the FeetIK update (82D77330), Pushing's grab work (the new
+    `pushing_state_update`, moved out of the after-tick hook: Enter, continue decision before the grab branch, spline / IK /
+    CSP / MoveObject / hold point / body), then the TU3 skeleton update and GeneralUpdate's drives / targets / root derivative.
+  - `pushing_tick` (after the fixed tick) keeps the qualification record, Exit and the Pushing Fill.
+  - The 502 publication (offboard_owner.hpp publish) no longer runs the Ground Fill; only the FeetIK bytes 306 / 307 (82D785F8).
+  - The continue reach test uses the current hands' grip.
+- Verified: full build exit 0, no warnings; `ctest -C Release -j 4` 160 / 160; offboard_pushing_units 78 checks (new: hold point,
+  clamp, COM placement, root motion / turn / hook correction / world-up correction, collision response, emergency exit).
+  Hidden push runs (push3.txt): 502 at tick 85 or 88, the root follows the rail ~0.73 m behind, the root height settles on the
+  ground through CSP's -height term (74.71 -> 74.00), hands midpoint on the grip, rail moved 5.0 m, graph diagnostics 0, SHUTDOWN clean.
+- The 2026-11-06 "release wipeout" was NOT a code regression (resolved 2026-11-07):
+  - Cause: test-run pollution. Every hidden run saves its pushed rail into the scratch profile's SKATER.P (the open-world props), so
+    later runs restored 7 props, among them old rails lying where the pushed rail ends up.
+  - The skater's physical following-COM body (record part 25) got stuck against one of them from ~tick 505. Skeleton16304 =
+    part 25 - the COM target (skeleton_feedback.hpp PoseErrors extra[1]) grew to ~1.2 m. At release the Ground contact correction
+    pushed the skater out at 0.1 m / tick and launched it.
+  - The run script now copies the user's private/profile/SKATER.P fresh into the scratch profile before every run (read-only).
+  - With that: push3.txt twice and push4.txt release cleanly (502 -> 500, no air, no wipeout), 16304 stays ~0, runs are
+    deterministic, graph diagnostics 0.
+  - Board drop not needed for this; it was ported afterwards (checkpoint above).
+  - Real-play note: pushing a prop into another prop can block the skater's physical body the same way. TU3's own answers are the
+    ported CalculateCollisionResponse / emergency exit.
+- Verified 2026-11-07: full build exit 0, no warnings; `ctest -C Release -j 4` 160 / 160; final push run clean.
+- Run recipe: the side-session notes `moving-object-port.md` (command), `pushing-skeleton.md` (this work, diagnostics) and
+  `run-push.ps1` (copy of the run script). The scripts push3.txt / push4.txt are in the notes folder. The run script restores
+  `private/parks/University.layout` from a backup: take a fresh backup first. `--offboard-trace` gives per-tick 502 roots.
+- This session's files (all uncommitted):
+    - `tools/deck_viewer/offboard_pushing.hpp`, `offboard_pushing_skeleton.hpp` (new), `offboard_pushing_tests.cpp` (new);
+    - `main.cpp` (502 case, `pushing_state_update`, `pushing_tick`), `graph_skater.{hpp,cpp}`, `offboard_owner.hpp` (502 publish),
+      `CMakeLists.txt` (the two pushing tests);
+    - `animation/input/{include/skate3/anim/input/intentions.hpp, listener.hpp, src/intentions.cpp, src/listener.cpp,
+      tests/input_unit_tests.cpp}`;
+    - HANDOFF.md, research/OBJECT_DROPPER.md.
+    - Other modified files in the tree belong to other sessions.
+
+Latest checkpoint for the PARK EDITOR (2026-11-07 night, Claude park editor session, ROUND 14; build-parked Release, nothing
+committed). Combined tree verified (scratch r16/): BUILD_EXIT 0, ctest 160 / 160, (a) / (b) identical, place 258, Save 'R16Test' -> load
+259 + teleporter + 1 IgnoreFuser, validation 0 in every run, layouts byte-identical; the bush ride is fine (bush_re1) but see the OPEN
+device loss below.
+- Cold compile fixed (agent, docs/rendering/WORLD_MATERIALS.md "map shader variants", HOST): map.frag is built as `map_world.frag`
+  (world programs only) and `map_character.frag` (character programs only) plus `map_world.vert`; world / DMO / ghost / foreground
+  pipelines use the world variant, actor / board / hair the character one (`LOADING map shader variants: ... needing the other variant 0`).
+  Pipelines compile on parallel workers (hardware threads / 2, max 11; `SKATE3_MAP_PIPELINE_WORKERS=N` overrides). Cache key = map.vert
+  hash + the three variant modules. Cold `LOADING gpu phase=pipelines`: 261 s -> 20.4 s (Starter Full), 265 s -> 20.4 s (University);
+  warm 0.9-1.0 s. Peak memory of a cold University load 7.9 GB parallel (6.0 GB with one worker). Pixels identical within noise.
+- Ribbon labels + TU3's spline vertex program (agent, remaining.md 6.3.2, R except the listed HOST / I): 0x82869488 -> 0x82805B68 ->
+  0x82805938 traced: white futuraheavy (the FE's own bmpFont / atlas, base scale 0.028 from db.big fe_fonts), "ID_SKATEPARK_OBJECT_<token>"
+  text, 2..70 m with alpha ramps 2..4 m / 60..70 m, size 24 -> 12, raised 0.123 NDC, depth tested + written, off while the catalogue is
+  open (T+0x3BA4). The ribbons now run `spline_defaultVS` (renderer/shaders/ribbon_spline.vert) on TU3's InitFromSplineHeader /
+  Spline::Update stream, re-centred by mBC (a teleporter arch sits 1.48 m lower than round 13's CPU strips). Gizmo bar length 4.0.
+  HOST / I left: the ribbons' fade uses the port's near plane + infinite far (TU3's far plane NOT FOUND); font sampler (APT clamp, I);
+  held markers' label order (I); the i_cp random offset and single-strip variant (unused by park indicators).
+- WARNING (applies to every earlier IDA note): several `__real_XXXXXXXX` names in the TU3 IDA DB are stale symbols imported from another
+  build (`__real_41300000` holds 12.0, `__real_40a14518` holds 4.0, the old 5.04 gizmo / near-ramp value was the name, not the data).
+  Read constants from the bytes (`private/menu/tu3-mapped.bin`, base 0x82000000).
+- ROUND 15 sweep done (agent + lead check; report `park-editor-round15-real-sweep-report.md` in the side-session notes folder): 43 of
+  the 254 `__real@` names in research/private/tu3/symbols/names.tsv do not match their bytes (list + checker:
+  research/private/tu3/symbols/stale_real_names.txt, check_real_names.py). Every code / doc citation of those addresses already used the data. One code use of a name value, fixed:
+  viewer/examples/dmo_physics.hpp DMO max velocity / omega 1e9 -> FLT_MAX (82AE03D0 lfs 0x8206D108; no behaviour change below 1e9 m/s:
+  the kernel compares v^2 > cap^2 = +inf). Docs fixed: remaining.md 3 (0x82887B78 best = FLT_MAX), entry_exit.md (the same DMO caps),
+  LIVING_WORLD.md (Actor +0x750 = FLT_MAX). Checked fine: offboard_controller's 0x3DAAAAAB (82D32D38 loads the genuine 1/12 at
+  0x822F8BE8). The rotated motion-blur constants of 827F3418 (0x822F9254..64) only feed PostFX +0x4C0 / +0x4D0, and 827F3D20's 4.0 block
+  feeds +0x330..+0x350: none of those fields is bound to a program constant by 827EC1C8 or 827EAE88 (I: no reader found).
+- OPEN: intermittent `ERROR: Vulkan: vkQueueSubmit2 failed (VkResult -4)` (device lost), new with round 14: r16/bush.log and
+  bush_re2.log (bush_re1 fine) and once in agent A's regression (b). Always at the gameplay session's third submit (`SHUTDOWN clean
+  presented=2`) right after the long headless scripted ride in the loading session. Ribbons are active while riding (`PARK_EDITOR
+  terrain_vi: 10 markers, 9 ribbon splines`). Not yet bisected (parallel compile vs spline storage buffer / labels).
+  Evidence: each loss has an `nvlddmkm` System event 153 (a GPU reset: hang or illegal access) at the same second (15:57:06,
+  16:12:08, 16:17:15), ~28 s into the run; none in the 7 days before round 14. The location ribbons / labels are editor-only
+  (cleared on leave), so they are not drawn in those rides; the translated Xenos programs have no data-dependent loops. Next:
+  A / B with `SKATE3_MAP_PIPELINE_WORKERS=1`, or VK_NV_device_diagnostic_checkpoints around the passes (each repro resets the
+  GPU: the user's screen blanks, so run it only when the user is not playing). The diagnostic is in: `SKATE3_GPU_CHECKPOINTS=1`
+  enables VK_NV_device_diagnostic_checkpoints (renderer/src/vk_renderer.cpp `report_checkpoints`, 21 pass markers in draw()); a
+  loss prints `GPU_CHECKPOINT stage ... frame ... pass ...` lines. Repro loop: scratch dl/hunt.sh (bush ride, stops at the first loss).
+  Evening reruns (19:27-19:50, the user's game running on the GPU at the same time): 0 losses in 24 rides: 8 current build with
+  checkpoints, 8 without, 8 of the exact r16 exe that lost the device twice. So not reproducible under GPU contention. The 15:57 loss
+  ran beside agent B's viewer (label14/cat3.log), which exited 0: the reset was confined to our context (a fault in our frames, not a
+  whole-GPU TDR). Both r16 losses were rides started right after another ride ended. Queued: 12 checkpoint rides once the GPU is
+  idle (scratch dl/hunt_when_free.sh, TAG idle).
+- The test video (scratch video/) was stopped by the user after the ride clip; the editor clip was not recorded.
+
+Previous checkpoint for the PARK EDITOR (2026-11-07 evening, Claude park editor session, ROUND 13 = the last round before the user's
+own testing; build-parked Release, nothing committed). Combined tree verified (scratch r15/): BUILD_EXIT 0, ctest 160 / 160, (a) / (b)
+identical, bush rides through, place 258, Save 'R15Test' -> load 259 + teleporter + 1 IgnoreFuser, validation 0 in every run, layouts
+byte-identical.
+- Static receivers (agent, SHADOWS.md 10, remaining.md 6.2.7, R): the static world's Update 82791CC0 (WorldPresEntity / Optimesh /
+  LooseWorldPresEntity vt+0x10) and the characters' 827823D8 pick `skatepark` while IsSkatePark (82792900 is SkyPresEntity's). Generated
+  10 environment + 10 character `*_skateparkPS`: in park worlds the ground receives the pieces' / DMOs' soft far-set shadows. Alpha-tested
+  casters use their `shadow` PS (alpha < 0.12 killed; only DownTownSkatePark full has them). The held item has no near shadow (type 0x42,
+  R). The GodHand previous camera resets on editor entry (8288DF10 / 82530C68).
+- Ribbon spline techniques (agent, remaining.md 6.3.1, R): 0x827AEF08 compares the technique keys (maskstencil -> default/darken
+  _maskstencil; foreground_noblur -> 0xA885326F / 0x9802B3D5 + RenderMan+0xE00 outline colour; other -> maskstencil while the catalogue
+  mode, else default / darken); the VI render 0x827AFC80 draws pass 0 only, all darken then all default, after the scene view; spline
+  programs, stencil 128, clip fade, three crossed strips, origin = the model's bbox centre, 22-ribbon cap; the port's blue debug box
+  around marker pieces is removed. Open: labels (no 3D text path), CPU strips (HOST).
+- Lead fix: viewer/src/debug_viewer.cpp update_camera: a host-owned gameplay camera is the view even without the skater's body. Before,
+  the park editor's view stayed at the entry frame while the GodHand camera moved (trace r15/cam.log vs cam2.log; validation 0, (a) same).
+- (Fixed in round 14: 20 s.) PROBLEM for testing: the cold map-pipeline compile is now 261 s for University's slot set (was 31-51 s before round 13): the uber
+  map.frag includes 114k generated lines and every map pipeline (opaque / blend / hair / mark / ghost) compiles all of them; the 20 new
+  `*_skateparkPS` grew it. Cached per private/vulkan-map-<shader hash>... (warm afterwards: ~1.4 s). Fix idea: character programs in
+  their own fragment shader / pipelines (world variant without them).
+
+Previous checkpoint for the PARK EDITOR (2026-11-07 midday, ROUND 11; build-parked Release, nothing committed). Combined tree verified in build-parked: ALL_BUILD exit 0, ctest 160 / 160, regressions (a) 332 / (b) 120 lines
+identical, bush rides through, editor smokes (53 place: 258 pieces; 53 / 55 catalogue screenshots), Save Park 'R13Test' -> My Parks
+load (259 pieces, teleporter slot, 1 IgnoreFuser piece TerrainPool-only), validation 0 in every run, private/parks layouts byte-identical
+(scratch r13/; note: `--screenshot` ends a run at its capture, so the load run must not take one).
+- Post-effect set 286 (agent, remaining.md 6.2.4, docs/rendering/SKY_POSTFX.md, R): 0x827F4D28 picks 286 while RenderMan+0x34786 and
+  clears 0x10 -> 0x10E in every park world (riding + editor): bloom, effect 0x100 `postfx_visualfxPS`, effect 8 (downsample,
+  `tap9dofMotionBlur`, 0x699192F3), the edge pass on the offscreen target, the full `postfx_uberPS` (renderer/shaders/park_postfx.frag;
+  characters marked stencil 255 by park_char_mark.frag, 8307DDAC). Defaults while riding: motion blur intensity 100, f_maxCoC 0 (camera
+  motion blur, no CoC DOF), colour cube never applied (f_bTint.x = 0 in every set). `SKATE3_FAST_UBER=1` forces the fast uber (A/B).
+  HOST: blur per drawn frame (TU3 30 Hz), no camera-cut reset, the port's bloom chain feeds f_bloom_texture.
+- Static world-shadow map (agent, SHADOWS.md 8, R): WorldShadowView (RenderMan+0x19940; fit 827FCC60 half extent 28.8 centred on the
+  camera, cull 827FCD28, matrix 827FB608, casters 827FD170 depth-only with cullmode 5) into the 512 x 512 D24S8 shadowWorld, drawn only
+  while S+0 = 0 -> open worlds only (every park world skips it). Readers: characters, DMO default / ghost (no static-world program).
+  Corrected: 82531A38 is CasCamera::AssumeControl; outside CAS S+0 = IsSkatePark, so park worlds use `rendering/csm_park_edit` (not
+  ported yet). HOST: casters are <= 256-triangle blocks (the flattened map has no entity / island AABBs).
+- ROUND 12 (afternoon; combined tree incl. the anim session's grab board-drop re-verified in build-parked, scratch r14/: BUILD_EXIT 0,
+  ctest 160 / 160, (a) / (b) identical, bush rides through, place 258, Save 'R14Test' -> load 259 pieces + teleporter + 1 IgnoreFuser,
+  validation 0 in every run, layouts byte-identical):
+  - Park-world CSM (agent, SHADOWS.md 9, remaining.md 6.2.6, R): `rendering/csm_park_edit` (far half extents 18 / 50, sigmas 0.9 / 0.4,
+    g_CSMExpBias (0.008, 0.008, 88)) + the world collection's heights / shadow colours (StartPark 0 / 10, blue shadow colours); two far
+    cascades blurred into the 1024 x 512 exponential atlas (827FBDC8 / 827FC4D0 / 827F82F8 iteration 0); in parks the near cascades get
+    characters only (type & 0x2F80), pieces + DMOs cast into the far set. Visible: pieces shadow each other, sun-away faces take the
+    world's shadow colour. Samplers (R): shadowAtlasDepth / shadowWorld BORDER white, so DMOs beyond the maps are lit (fixed: an open-world
+    DMO at ~84 m was drawn dark). Motion blur previous camera = the camera sim's previous tick lerped with the frame (827E1E30 / 828E1588),
+    reset on effect 0x400 / the ghost camera (827F3418). A/B: SKATE3_PARK_CSM_OFF, SKATE3_MOTION_FRAME_PREVIOUS.
+  - Open-world DMO distance fade (agent, remaining.md 6.2.5, R): 0x827C1188 in open worlds only; livingworld_models/dynamicobjects
+    {opaque 75 m, transparent 90 m}; `ghost` 0xEFCD14BE two-pass (depth pre-pass, then blended `dynamicobject_ghostPS`) ahead of the item
+    states. Open-world projected lightmap = TU3's default `missingtexture.Texture` (miscboot.big; grey edge texel caps highlight's light
+    at 0.525), not the earlier white HOST slot. A/B: SKATE3_DMO_FADE=0.
+  - Open after round 12: whether TU3's static environment switches to `*_skateparkPS` in park worlds (82792900's owner class not found;
+    if yes, the park ground receives the pieces' shadows); the held preview's ground shadow (TU3's near rule drops it); alpha-tested
+    casters drawn solid; mMatrixPrevious's writer; the GodHand camera's previous (HOST: drawn frame); spline maskstencil variants.
+
+Previous checkpoint for the PARK EDITOR (2026-11-07, Claude park editor session, ROUNDS 9-10 of the same goal; build-parked Release,
+nothing committed). Combined tree verified in build-parked: ALL_BUILD exit 0, ctest 160 / 160, regressions (a) 332 / (b) 120 lines
+identical, bush test rides through, editor smokes (53 place, 53 / 55 catalogue screenshots), Save Park 'R12Test' -> My Parks load (259
+pieces, 3 objects, teleporter slot, bush TerrainPool-only), validation 0 everywhere, private/parks layouts byte-identical (scratch r12/).
+- Catalogue text (lead, R, fe.md): GetSubCategories 825B4988 returns Snprintf("%s (%d)", localised category, unlocked count) ("Premade
+  Terrain (14)"); item keys by 82881750 (terrain: name[3 .. next '_')) / 82881860 (DMO: after the last '_') -> ID_SKATEPARK_OBJECT_*
+  ("Fun Box A", "Construction Barrier"). Before: raw keys / "#model_name" on screen.
+- Spawner parity + gizmo (agent, round 9): state 55 bars on G+5965, state 55 masked blur, gizmo in 53 and 55 (round 10 moved it back
+  into the scene pass: TU3's "PostFX::End" 0x827EDDB8 actually BEGINS the scene target; gizmo / VI ribbons are drawn before the post
+  effects, R).
+- Rendering (agent, round 10, remaining.md 6.2.3): one SceneRenderView, multi-pass techniques' pass 0 after the single-pass keys (the
+  foreground order, R); RenderMan+0x34786 = IsSkatePark of the loaded world (0x8279EBA0 via message 0x4B6965CE from 0x828A2D28), so park
+  worlds use `skatepark` programs when riding too; DMOs everywhere now use `dynamicobject_defaultPS` / alphatest default (generated;
+  shadowWorld bound to a white HOST stand-in: the port has no static world-shadow pass); open-world props drawn from the retail models.
+- DMO / store (agent, round 10, entry_exit.md 5.17): OnlineBackEnd+708 is online-only (offline unload always despawns spawns); locator
+  flag 4 on delete keeps the persistence record with the last transform (the object returns at the next load: ported); 82C07D20 group 11
+  / group-12 0x4000000 flags ported (unit-checked; pedestrian capsules reach the board's reports); the camera's flag 4 is the
+  VehiclePool (pedestrians are never in a line batch); SkaterPool board-first R; offline store: always (6, 156) -> popup 0x83 in 2 s, R.
+- NEXT at the time (done in round 11 above): set 286 and the static world-shadow map. Still open: spline maskstencil variants, the
+  open-world DMO distance fade (`ghost`), the open-world projected lightmap for `highlight`.
+
+Previous checkpoint (2026-11-06, Claude park editor session, ROUND 8 of the user goal "implement all of skate 3 park editor ... proper
+ida reference ... park collision ... maps save and load ... skate 3s existing UI ... logic flows found in IDA"; build-parked Release,
+nothing committed). The open list of research/PARK_EDITOR.md was worked through (lead + three agents; details per item in
+research/park_editor/entry_exit.md 5.15 / 5.16, remaining.md 1.7 / 6.2.2, godhand.md 5.1; IDA copies sk83_tu3-pe-{ui8,states8,phys8}.i64):
+- Pools (lead, 5.15, R from InitWorld 82764FE8): SkaterGround / DmoGround #1 / PedestrianGround get the GroundPool collection only;
+  IgnoreFuser pieces (he_Bush / hc_Hedge / hd_Shrub) live in the TerrainPool alone, so the skater rides THROUGH them in TU3. The port
+  had them solid: now out of the collision world (props still meet them via dmo_physics::terrain_pool; flag-8 lines via
+  park_session::terrain_only_raycast). The GodHand camera 82886500 (flags 1) ignores props: CollisionWorld::sphere_cast(...,
+  include_bodies=false) in the park and in state 55.
+- Editor UI (agent, R): catalogue sort 8287FD60 sorts categories by EBF090FD5D04A1C6 (same order as before); the "bar4C sound" is the
+  LIVE achievement park_beautification (logged only, no LIVE); camera height ceiling from world field DDCCAD53668817DD (StartPark 35,
+  Downtown 25, Industrial 29, MegaPark 45); the axis gizmo is retail (0x8277F838: rotate tori / stepped-move tubes, ported into the
+  ribbon pass); G+5965 = the Feng Shui candidates switch; the spawner's fixed eye = flow 122's ring start spot P1+0xBF0; the
+  newly-unlocked clear now runs at the world unload; Cm+192's filler 825CD8D0 has no caller (empty in TU3 too).
+- Item states (agent): the masked FE blur reads 0x1202B885's stencil (catalogue open: world blurred, preview sharp; blur_masked.frag
+  from blur_hBlurMaskedPS); DMOs drawn with their native skatepark / highlight / selectededges / foreground programs (141 materials);
+  0x14D5E4F4 = `selectededges` (I); `ghost` is never selected in a TU3 editor flow (not ported, R).
+- DMO physics (agent, 5.16): the skater's 50-row buffer FLUSHES (827654A8..B4 allowMultipleContactWrites 1; the earlier "0.0" was the
+  next pipeline's): board + skater share one buffer per job now (no trace change); the gameplay camera's batch is flags 7 (sees DMOs,
+  already so); catalogue-spawned DMOs get the null asset id and are NEVER saved by TU3 (82C52718 / 82C50950): the port now drops them
+  at a restart (USER-VISIBLE CHANGE: open-world props added from the catalogue no longer persist; picked-up world objects keep their
+  SKATER.P record); world unload keeps the persistence table (828A2A08 -> 82883D48); DMO ground material {0, 0, 1.0}; 82C07D20 flags.
+- Verified on the combined tree (build-parked): ALL_BUILD exit 0, no warnings; ctest 160 / 160; regressions (a) 332 and (b) 120 lines
+  identical; bush on the Starter Full ride: rides through (was: stopped at tick 220); Save Park 'R10Test' (259 pieces, 3 objects,
+  teleporter pair, a bush) -> My Parks load: 259 pieces, 3 objects, teleporter slot set, bush TerrainPool-only; editor place smoke
+  (catalogue -> place: 258 pieces); validation 0, SHUTDOWN clean; scratch profile profile_r10; private/parks layouts byte-identical.
+- STILL OPEN (PARK_EDITOR.md "Open / not done"): online-only (branding 2..6, the store's logged-in half, LIVE achievement grant); the
+  name of 0x1202B885 and the world-vs-entity draw order; the DOF chain fed by selectededges' alpha; state 55's editor blur and gizmo;
+  82C07D20's group-12 0x4000000 / groups 4 / 11; dword_83067080+708; locator flag 4; Presentation+0x2E658's writer. Not run in the
+  real game (user declined the recomp): the locked-item soft lock, the 26 four-triangle seam pairings.
+- Last agent of the day (R; IDA copy sk83_tu3-pe-ui9.i64, docs PARK_EDITOR.md / remaining.md 1.7, 6.2.2, 6.4 / godhand.md /
+  entry_exit.md 5.10): state 55's bars use the G+5965 candidate list (825C7480 writes it, 0x8288F048 reads it); state 55's catalogue gets
+  the masked blur (825C7480 -> 0x8288DB00(1)); the gizmo (0x8277F838, gated by mailbox +40, both states) is a dedicated pass after the
+  post effects with LESSEQUAL + z write (vk_renderer `gizmo_pipeline`, `depth_resolve_image` under MSAA). Agent's checks in build-parkvalid:
+  no warnings, ctest 160 / 160, both regressions identical, validation 0 (also with the layer on, MSAA and --no-aa), screenshots in the
+  scratchpad ui9/. NOT YET re-verified in build-parked on the combined tree (another session edited main.cpp / offboard_pushing at the
+  same time): first thing tomorrow = rebuild build-parked, ctest, the two regressions, a state-53 and a state-55 editor smoke.
+  Still open from it: RenderMan+0x34786's writer (I), open-world DMOs on the diagnostic shading (HOST), SimpleDraw's rasterizer state,
+  the VI ribbons drawn after PostFX::End in TU3 (0x82799418; the port draws them in the scene pass).
+
+Previous checkpoint (2026-11-06, same Claude side session, user: "Port pushing's skeleton position and stick node"; build-parked
+Release, nothing committed). DONE. Object pushing's remaining PROVISIONAL physics inputs are TU3 ports (research/OBJECT_DROPPER.md
+"Update (2026-11-06): pushing's skeleton position, hands and stick are TU3 ports"; listing compares in the side-session notes
+pushing-skeleton-tu3-compare.md / pushing-cvars-tu3.md):
+- Stick (RECOVERED): there is no anim_moveobjects node (that hash is the MovingObject behaviour's class). TU3's input listener helper
+  8259C4B0 (Fill 825999F0 at 8259AAA0) maps the sticks through three inputlistener/default curves to OB_ObjectMvZ / X / Rot; the
+  graphs carry them (CreateMGIntentFromAGIntent -> AttachIntent) to ProcessAnimAttributes 82BDBBC4.. -> Processed 2784 / 2788 / 2792,
+  which MoveObject reads. Port: `animation/input` produce_object_move (opt-in `ListenerContext::object_move`, emitted inside
+  produce_offboard_discrete in Fill order; the Rust reference has none), graph_skater loads the curves and maps the attributes
+  (`OffboardAttributes::object_move_*`), main.cpp feeds MoveObject from them instead of the raw stick. Retail's rotation curve is all
+  zero: only right stick X turns a pushed object.
+- Cvars (RECOVERED): TU3 has none for this group; the release build folded them into .rdata literals, all equal to the Skate 2 values
+  (some pre-squared). `offboard_pushing::Cvars` cites each literal and reader; HandsLevelToBeginIKBlend 0.1 is INFERRED.
+- `offboard_pushing::State`: ComputeTargetHandIK 82D45D30, UpdateTargetHandIKBlend 82D463D8 (82E0A570 = foot_ik::interpolate_affine),
+  StartTargetHandIKBlend 82D46218 (TU3 clears the flag under one frame), the full CalculateSkeletonPosition 82D46610 (raw-hand
+  midpoint to the grip, crouch integrator, initial-grab blend from effective * (0, 1.2, 0.7216 + 0.125), hand IK targets, alignment
+  angle, movement / max-speed clamp, -height, min-delta blend; TU3 adds no collision offset there), the hand IK blend step, FillPhysOut
+  from the BLENDED hands; MoveObject reads the current hands' axes and the blended grip. All pushing curves use TU3's PointGraph
+  evaluator 82481E10. The pushing hook runs Update's TU3 order with the graph's raw parts (hips 23, hands 3 / 7) composed with the
+  skeleton root, Processed 192 / 2664 and the OffBoard FeetIK +296.
+- PROVISIONAL (still host): the skeleton update applies CSP's X / Z delta and the alignment turn to the Biped controller's frames (no
+  Y term, no +416 hold-point clamp); collision response / emergency exit, the re-grab of another spline, the grab hand IK and
+  FillPhysOut's extra fields are not ported.
+- MoveObject re-transcribed from TU3 82D45318 (user: "Yes, do it here"; OBJECT_DROPPER.md "MoveObject re-transcribed from TU3").
+  The first pass had the Skate 2 port's structure. TU3 instead:
+  - multiplies the speed limits (not the output force) by the mass curve's force scale (+1152);
+  - has no correction torque, no idle-force fade and no torque scale (+1156 and +1172 are never read; keys 0xD982.. / 0x4563..
+    dropped from `Tuning`);
+  - jerk-limits the applied force itself (4 N per tick, +672);
+  - fuses the yaw PID's I / D terms in the other order;
+  - doubles the target velocity when the grab record's word 272 is set (DMO splines pass 0: 82589130 at 8258946C);
+  - raises the velocity along half the collision offset when that response is active (ported; never active in the viewer).
+  The vector PID 82D4E118 matches the C++. All pushing angle wraps now use TU3's floor form.
+- Verified (after the MoveObject pass): full build-parked Release build exit 0, no warnings; `ctest -C Release -j 4` 160 / 160 (the 158
+  plus the two new pushing tests); input unit tests 795 checks (new object_move()); new ctest offboard_pushing_units (63 checks,
+  incl. MoveObject: force-scaled limits, 4 N jerk ramp, no fade, unscaled torque, the word-272 doubling, the collision response,
+  the tolerance latch) and
+  offboard_pushing_stock (5, db.big keys and the zero rotation curve). Hidden push run (side-session note pushing-skeleton.md,
+  push3.txt): 500 -> 502 at tick 87; MVOBJ_HANDS_ON -> HANDS_ON_CYC -> PUSH_CYCA / CYCB; crouch 0.24 -> 0 (reach blend) -> 1 by
+  0.5 s (at full crouch the hands are still ~0.1 m above this 0.5 m rail, so it saturates; they came down ~0.35 m); hands midpoint on
+  the grip within 0.5 s; align -5 degrees at the grab, then ~0.3; MoveObjectRot 0.78 from right stick 0.8. With the TU3 MoveObject
+  (run 3): the force ramps 4 N per tick (-4 N on the grab tick), torque +-6 unscaled, the rail moved 5.01 m and turned -3.4 degrees
+  (-1.7 with the Skate 2 MoveObject); let go 621; graph diagnostics 0; SHUTDOWN clean. `private/parks/University.layout` restored byte-identical; profile / career sidecar went
+  to a scratch copy.
+
+Previous checkpoint (2026-11-06, Claude park editor session, user goal: "implement all of skate 3 park editor ... proper ida reference ...
+test park collision ... maps save and load ... skate 3s existing UI ... logic flows found in IDA"; build-parked Release, nothing
+committed). The awake-prop HOST rest notice of the checkpoint below is GONE (agent; research/park_editor/entry_exit.md 5.14, IDA copy
+sk83_tu3-pe-dmo4.i64, dumps research/private/tu3/symbols/pe-dmo4/run1..12):
+- Line queries (R): Island::AcquireLineBatch 82764AB0 tests the DMOPool (flag 2) at each body's CURRENT pose, falling, awake or frozen
+  (respawn AdjustSpawnPosition 82598428, NIS 828600C0, grab splines 82D744F8: flags 7; dropper pick 82882BC8: flags 3; via wrapper
+  8275E3A8). Port: CollisionWorld::set_dynamic(tris, bodies) keeps each prop's triangles as a range outside the tree, move_dynamic moves
+  it in place every step it moved (collision_contracts checks); main.cpp place_triangles keeps open-world props and park objects (their
+  ParkState rows + the park collision) at the current pose. OPEN (small): TU3's GodHand camera 82886500 sweeps only flag 1 (GroundPool);
+  the port's editor camera still sees props.
+- Saves (R): DynamicObjectsBackEnd::SaveData 82510698 runs in every profile save (InitAutosave 0x478AA499 -> 825DE0B8, posted by
+  TriggerAutoSave 82855B18 / its Lua binding / skater + career screens; leaving Options 8260D158). Leaving the spawner (825C5EA0) does not
+  save; on world unload no save request was found. UpdateTransforms 82C49958 -> UpdateObjectPersistentData 82C50950 refresh each
+  object's transform (I: every frame), so an awake prop is saved where it is. Port: ProfileSave::set_before_write writes the SKATER.P
+  records at every profile save (no longer on each place / delete; the HOST private/parks/<map>.layout still is); test hook
+  `--autosave-at FRAME` stands in for InitAutosave. Park props: Save Park from block B (unchanged).
+- HOST: the off-board / respawn world copies are refreshed when a body freezes and leave awake props out (`resting_asset`, ~0.4 s per
+  refresh on University).
+- Verified: ALL_BUILD exit 0 (no warnings), ctest 158 / 158; 5-pad ride identical to pads_fused.log (332
+  lines) and Starter Full ride identical to full_final2.log (120 lines), both exit 0 (scratchpad r8_*.log). Agent's hidden University runs (scratchpad dmo4_*.log):
+  the kicker stays awake, a line query hits its own triangle at its current pose (`DMO_LINE`), `--autosave-at 700` saved it awake and
+  the next run restored exactly that transform; private/parks/University.layout byte-identical to before.
+- User decisions (2026-11-06): no recomp run for the locked-item YES soft lock or the 26 four-triangle seam pairings (the IDA trace and
+  the recovered piece order are accepted); MaxDeltaAngle left as it is (already TU3's 2.0 from the MovingObject side session below; not
+  touched here).
+
+Previous checkpoint (2026-11-06, Claude agent of the park editor session, task: finish the DMO physics without PROVISIONAL rules;
+build-parked Release, nothing committed). DONE (research/park_editor/entry_exit.md 5.14, IDA copy sk83_tu3-pe-dmo3.i64, dumps pe-dmo3/):
+- TU3 solves with m_MaxIteration 50 every frame (Step_UpdatePrePhysics1 82763E00, mode 3; Params' 25 is overwritten) per island
+  (82DC3820 / 82AE5358 / 82AE30F0). deck_lab.cpp: pool rows of props the skater does not touch are solved in their own loop after the
+  lab's (the skater's solve unchanged); a touched prop joins the lab's loop in the kick order (I). BodyPool::contacts returns
+  PoolContacts{pool, skater}. dmo_physics: 50 iterations, Contact::IsValid complete (GetOrthogonalError 8277B4D0), DmoGround #2 over the
+  World's TerrainPool (8275D4B0, the live park's pieces' own meshes, unreduced: 82763EE0 r8 = 0; host provider in main.cpp
+  `dmo_physics::terrain_pool`), rest guard removed (a HOST rest notice keeps the save / line-query solidity; the body stays active).
+- The kicker's resting jitter on University is TU3's own 50-row TempContactBuffer reduction (82779D60 / 82779EB0 / 827798F8) on the
+  static ground: identical code, so TU3 keeps that hull awake too; on park pieces it sleeps by TU3's counter.
+- Verified: 5-pad ride (332 common lines) and Starter Full ride (120 lines) identical; ctest 158 / 158 (a 158th test was added by another
+  session). In the live Starter Full park a dropped kicker / barrier sleep by TU3's counter (t 87 / t 133), and ridden into (lip first,
+  back first, barrier) they wake and sleep again 8-18 steps later; on University the kicker and a dropped barrier stay awake (host notice).
+  Test drops write private/parks/StartPark.layout: the scratch runner park3_run.sh restores it (empty).
+
+Previous checkpoint (2026-11-06, same Claude side session, user: "Port TU3 MovingObject and the MaxDeltaAngle default"; build-parked
+Release, nothing committed). DONE. Object pushing's MVOBJ states now run TU3's MovingObject family instead of stubs:
+- New `animation/host/{include/skate3/anim/motion/moving_object.hpp, src/motion/moving_object.cpp}` (RECOVERED from the TU3 listings
+  named there; the Skate 2 port's skate3 motion_moving_object.rs was the read-only cross-check and matches, incl. a full listing compare
+  of Update 82BB6A20): InitMovingObjects::Begin 82BB63D8 resets SkaterAnim's 0x28-byte MovingObjectsCoefficients
+  (`MotionHost::moving_object_coefficients`, SkaterAnim +15280, ISkaterAnim vtable 8231E170 vt+88 / vt+92); MovingObject (ctor 82BB64B8:
+  direction / BlendOutOverNextCycle; Begin 82BB6860 copies the block, shifts the direction history, SetMirrorNextAnim vt+40 = 82B98788
+  -> flags bits 22 / 21 when the side is not FootForward vt+32 = 82B97388; Update: strength / crouch / speed clamps, push <-> pull flip,
+  transition directions spread the turn to 0 / pi over the frames left (+ the next cycle), other directions turn at 2 degrees per tick
+  towards atan2(-x, z), ClampAngle 82BB79D8 arcs, attributes angle / strength / crouch / Crouch / Speed, publish vt+92). The
+  reference's path registry for these nodes (`stock::MovingObjectRegistry`) is gone: TU3 has no path attribute there.
+  The strength curve is class 0x97B0272A2A7E54F8 / "default" / field 0xC3A15E5DE438066F, checked to be the layout +0xA0 field Update reads
+  (`MotionSettings::moving_object`, loaded last in load_motion_settings).
+- AngleAdjustByAnimationEndLessThan: MaxDeltaAngle default 2.0 (factory 82BC6398), evaluates the published block and the current tree's
+  length - time (vt+20 / vt+24: INFERRED from the riding.cpp GetLength note). IsMovingObject: TU3's sector test (factory 82BC4D60
+  anglestart / angleend degrees -> radians; Activation 82BA6038: |movement| > 0.1 and atan2(-x, z) in the arc) replaces the Skate 3 Rust
+  reference's "state == 502" (the reference never reaches MovingObjectNew; parity replays unchanged).
+- Input record: `stock::GameplayConditions::moving_object_record` = PhysOut OffBoard +0 / +4 / +8 / +C / +1C (Pushing FillPhysOut
+  82D46FD0). Deck viewer: `graph_skater.hpp OffboardPublication::anim_obj_*` filled by the pushing hook (main.cpp) from
+  `offboard_pushing::State::anim_object_record()`; the approximate skeleton speed follows CalculateSkeletonPosition (INFERRED, Skate 2
+  structure) with PROVISIONAL cvars (ApproxSpeedBlend 0.15, NoSpeedTimeout 0.1 s, Skate 2 initial values), crouch PROVISIONAL 0.5 (its
+  terms are not ported) and the current hands frame for the blended one. FIXED host bug: `update_spline` re-swapped the freshly rebuilt
+  spline every tick, toggling the grip offset (hands jumped along the rail on alternate ticks; visible as movement X +-1.55 by tick
+  parity); it now re-applies the retained reversal. Diagnostic: `PUSHING tree tick N: <tree> | record ...` on each tree change.
+- Verified: full build-parked Release build exit 0, no warnings; `ctest -C Release -j 4` 158 / 158 (new anim_motion_family_moving_object:
+  math, parsing on the stock graph = 32 AngleAdjust at 2.0 / 26 IsMovingObject / 58 MovingObject, the layout +0xA0 check, Begin mirror
+  bits and Update on a stock PUSHLEFT node); graph parity 217 / 217. Hidden push run (University from the recomp installation,
+  `--dropper-live-test RailLongFlatLow,3,90`, script in the side-session notes `moving-object-port.md`): 500 -> 502 at tick 88,
+  MVOBJ_HANDS_ON -> MVOBJ_HANDS_ON_CYC while still -> MVOBJ_PUSH_CYCA / CYCB while pushing, rail moved 4.57 m, let go at 581,
+  graph diagnostics 0, SHUTDOWN clean, validation 0.
+- Side effect to know: the first run (without --career-progress-save) re-saved `private/career-progress.s3host` (17 available, 0 completed;
+  looks like a load / save round trip, no backup to prove it); the live-test placement rewrites `private/parks/University.layout`
+  (restored byte-identical from a backup). Scripted push runs should pass `--profile-dir` and `--career-progress-save` to a scratch folder.
+- OPEN: pull / transition directions and the AngleAdjust sub-states were not observed in a live run (they need movement reversing
+  against the hands, which the PROVISIONAL body rarely produces); CalculateSkeletonPosition's crouch terms, the blended hands and the
+  anim_moveobjects graph node (stick mapping) are still PROVISIONAL (research/OBJECT_DROPPER.md).
+
+Previous checkpoint (2026-11-06, Claude side session started by the park editor session, task: fix the two long-failing anim tests;
+build-parked Release, nothing committed). Both pass now; causes (details + TU3 listing: side-session notes `anim-test-fixes.md`):
+- anim_motion_host_scaffold: the 2026-11-04 object-pushing work added `AngleAdjustByAnimationEndLessThan` to the MotionCondition
+  factory (conditions.cpp), but the scaffold's independent name table lists only what the Skate 3 Rust reference recognizes (it has no
+  MovingObject family), so its 32 authored instances failed "factory/unsupported table agree". Fix: the table lists it as a TU3 port
+  beyond the reference (factory 0x82BC6398, Activation 0x82BA7598). (The MaxDeltaAngle 2.0 default found here is fixed in the
+  latest checkpoint, together with the MovingObject port.)
+- anim_graph_parity_replay (215 -> 217 / 217, 55014 / 55014 ticks): a2afa82 "Nate pop" ported TU3's transition-node pool (82D181D0,
+  4 nodes / 3 blends; Play 82D186F8 collapses the oldest blend when a blend finds 3 alive) and transitionUnder under the newest node.
+  The recordings come from the Rust reference, whose play() has neither, so goofy_holddark_Kickflip_14 / _8 differed on one tick
+  (153: the finished DCATCH_OUT2 -> IDLE blend collapsed at the brace Play instead of being pruned a tick later). The earlier bisect
+  ("fails from 0128f17") was wrong: 0128f17 changes nothing the replay links. Fix: playback `TransitionNodes { Tu3Pool, Unbounded }`
+  (MotionAnimation::transition_nodes, default Tu3Pool = the game, unchanged); the replay's reference mode selects Unbounded like its
+  other reference switches; --tu3 keeps the pool (out.cmd differs from the reference on exactly those 2 ticks there).
+- Files: animation/playback/{include/skate3/anim/playback.hpp,src/playback.cpp}, animation/host/tests/{graph_parity_replay.cpp,
+  motion_host_scaffold.cpp}. Fresh full build of build-parked (Release, exit 0), then
+  `ctest -C Release -j 4` in build-parked: 157 / 157 passed (was 155 / 157).
+
+Previous checkpoint (2026-11-06, Claude side session, ROUND 2 DONE (see below), user goal: "implement all of skate 3 park editor ... proper ida
+reference ... test park collision as the current park collision gets stuck on seams ... make sure maps save and load ... use skate 3s
+existing UI ... do not stray from the logic flows found in IDA"). Build dir `build-parked` (Release, own; deck viewer + memcard tests).
+TU3 research (IDA copies sk83_tu3-parked / pe-*.i64, dumps research/private/tu3/symbols/{parked,pe-fe,pe-cursor,pe-ops,pe-save,pe-bake}/)
+is written up in the side-session notes folder `park-editor-{cursor,ops,save,fe}.md`, `park-collision-bake.md` (to be folded into
+research/PARK_EDITOR.md). Findings so far:
+- SEAMS (root cause, RECOVERED): the port merged park pieces as their VISIBLE triangles (no edge codes, two-sided). TU3 instead fuses
+  every committed terrain piece's own RX2 ClusteredMesh (+ piece matrix) into ONE runtime ClusteredMesh (SkateParkView 0x827765C0 ->
+  0x828728B8 -> rw ClusteredMeshBuilder 0x82AC0380 / build 0x82876188, weld 0.02; pieces with IgnoreFuser keep out), so piece seams
+  become matched flat edges. Using each piece's own mesh alone (done: viewer/src/debug_viewer.cpp park_model_collision,
+  assets::load_park_model_collision) still stops riders: the next pad's boundary edge byte 0x62 (convex) gives the front wheels a
+  56-degree ghost contact (tick 158, noisy 5-pad test). NEXT: port the builder (spec park-collision-bake.md) and fuse at load / edit.
+  Test hooks: `--park-layout FILE` (instead of private/parks/<map>.layout), `--host-park-collision` (old visible-triangle path);
+  test layouts / ride scripts in the session scratchpad (pads_*.layout, pads_ride.txt, seam_run.sh).
+- SAVES: assets/content_save writers added (build_park_block / build_park_body / build_content_header / build_saved_park_info /
+  content_file / ContentFolder); the user's 16 Xbox SPARK parks rebuild byte-identically outside the heap tails (memcard_save_tests).
+  NEXT: SPARK_SKATER folder in the profile dir replaces private/parks/<map>.layout for Save Park / My Parks / load.
+- Editor sim (GodHand 0x8288BAF0, cursor/camera/modes/rotation/picking/validity/commit) and the object operations (terrain manager
+  0x828662B8, Feng Shui 0x8288EF58 / 0x8288F1B8, variants, palette, dirty flag P+661) are specified; FE state 53 / quick menu spec
+  pending. Nothing committed.
+UPDATE (same session, later): DONE and verified hidden (build-parked Release):
+- src/park_collision.cpp fuse_park_collision (port of the builder: transform, weld 0.02 lowest-index, degenerate + coincident opposite
+  faces between pieces removed, edge matching by welded ids / best m, edge bytes 0x82AC2438, vertex disable 0x82875200); the viewer fuses
+  every terrain piece (IgnoreFuser pieces and DMOs keep their own mesh; --park-unfused-collision compares). 5-pad noisy test: speed
+  constant over every seam (was -1/3 per seam). Starter Full: 256 pieces -> 57002 triangles, 170524 matched edges. OPEN: the ground-plane /
+  underside stages (0x82874248 / 0x82873EA0) are not ported (constants asked of the bake agent): a ramp's bottom edge at y=0 can still
+  give a runout (Starter Full long ride, tick 204).
+- assets/park.hpp (ParkState, park_rows / park_quaternion, version-aware parse_park_block v2..12), object_dropper load_park_recipes (all
+  CAPPartDB columns, newest cumulative recipe across parkassets.big + DLC), viewer/examples/park_session.hpp (current park, templates read
+  from big/miscload.big at run time instead of private/parks/templates, SPARK_SKATER in the profile dir, staged My Parks load),
+  assets ChoicePopup (popup/sk8popup), Save Park flow (keyboard -> duplicate ALREADY_EXISTS / OVERWRITE popups -> MAX_SLOTS -> capture
+  -> JPEG -> write), My Parks from the container (LOAD_PARK_CONFIRM, delete with PROMPT_DELETE / DELETE_DATA_FINISHED). Verified: save
+  writes retail-size files that pass memcard_save_tests' container checks; My Parks loads it back onto DIST_StartPark.
+- assets/jpeg.{hpp,cpp} (agent; baseline codec, decodes all retail thumbnails / screenshots), assets/park_godhand.{hpp,cpp} (agent; GodHand
+  port with tests; snap matcher PROVISIONAL).
+- LIVE PARK (park worlds): every recipe model is registered as a park palette before the native world step (materials + shared
+  textures, park tint sentinel -1; map.frag takes the piece tint from native_uv2 = DebugViewer::park_tint_uv); pieces are drawn through the
+  dynamic props (park_session::append_geometry, not shadow casters: upload_dynamic_props caster count) and collide through the host fuse
+  (park_session::rebuild_collision, dynamic tree, also fixes the cached district tree keeping stale piece collision across reloads).
+  Load +2 s (palette 1.9 s). Ground / underside fuse stages ported (bake agent's 5.6b constants 0.05 / 0.01 / 0.1 / 0.005).
+- EDITOR (park worlds): viewer/examples/park_editor_host.hpp (GodHand + provider callbacks over ParkState: pick = ray vs piece bounds HOST,
+  pick-up hides the original, commit / release / remove, Feng Shui counts 200000 tris / 748 pieces / 47-48 DMOs, undo snapshots 6), FE
+  state 53 TU3 handlers in pause_submenus.cpp dropper_tu3_input (free cam / catalog / manipulate / group, SetMode 825CC4F8, natives from the
+  live state), raw TU3 key codes incl. releases from pause_menu_host (FeInput extended), per-frame OnUpdate timers + GodHand tick + camera +
+  ghosts in main.cpp. Verified hidden: X catalog -> A -> A spawn -> stick -> A place: 257 pieces, fuse rebuilt live, retail HUD shown.
+- QUICK MENU (state 54): ObjectQuickMenuScreen on objectdropper/objectquickmenu (Back button): options (snap / invert / speed / collision
+  -> GodHand), colour (64-colour palette grid, live preview, apply / back / apply-all), branding (off / local), copy / paste, undo /
+  redo (6 snapshots). Verified hidden: place -> Y delete -> Back -> Undo restores the piece (256 -> 257 -> 256 -> 257, fuse rebuilt each time).
+- Regression: University ride_ollie_kickflip identical to build-integrate (68 POS samples, state sequences). memcard_save_tests pass.
+- Docs: research/PARK_EDITOR.md (index, labels, open items) + research/park_editor/*.md (the five TU3 specs); installer_manifest entries.
+- (Was OPEN here: snap matcher + piece snap points, terrain socket validity, style / size variants, Feng Shui bar values, editor cursor
+  model, park volumes, authored screenshot camera, teleporters. ALL PORTED in rounds 3-7: see research/PARK_EDITOR.md's port table
+  rows snapping / TestPlacement / variants / Feng Shui / item states / editor entry / teleporters / park screenshot. The current open
+  list is PARK_EDITOR.md "Open / not done" only.) Nothing committed (build-parked only).
+ROUND 2 (user: "implement everything ... read from game files is a priority"): in flight = agents for game-data park models
+(assets/park_models.*, build-parkmodels), snapping (assets/park_snap.*, build-parksnap), placement validity (assets/park_validity.*,
+build-parkvalid), research remaining.md / entry_exit.md. Done here: catalogue from db.big fe_park_categories + newest recipes
+(set_park_catalog, no park_catalog.txt), ParkSetup lots / templates from the world collections (records hook, no parks.txt),
+AttribDatabase::add_collections + load_attrib_database_with_dlc (DLC vaults: Downtown Night lot), park_session::database, catalogue
+natives (GetSize / GetStyle / GetUnlockString / GetColour / sub-category description), CollisionWorld::sphere_cast for the editor camera.
+ROUND 2 DONE (same session, later; build-parked Release, nothing committed). All in research/PARK_EDITOR.md (port table + open items)
+and research/park_editor/{snapping,validity,remaining,entry_exit}.md; installer_manifest entry added (TOC, missions.big volumes /
+viewports, vault classes). Integrated + verified hidden (StartPark Full, scratch profile):
+- Models from game data: assets/park_models (ParkModelLibrary), DebugViewerOptions::park_models (park_session::model_library);
+  palette "795 read from the game data", 0.6 s; converted .skate only a fallback. The 9 type-1 arenas are the spawner / teleporter markers.
+- Picking = 0.35 m / 200 m sphere cast vs each placed item's own mesh (park_session::local_collision). Groups: explicit membership,
+  +-70 m, 50 cap, GROUPSELECTFULL popup (GodHand::group_add_hover returns 0..3).
+- Snapping (assets/park_snap) as GodHand snap: hidden run snapped set 1 then set 0 and placed (258 pieces). Validity
+  (assets/park_validity) in can_place: overlap refused with reason. Feng Shui (assets/park_budget): bars drawn as the
+  FungShui / FungShuiDynamic custom controls (apt_renderer + AptHost::feng_shui_bar), warning native, CanPlace replaces within_budget.
+- Variants: visual types from the vault, catalogue filter (style 0 / size 1, 478 of 804 shown), X = RefreshSize, quick menu Style
+  (verified: held ae_funboxD_university -> ae_funboxD_Industrial).
+- Entry: start spot ring (godhand_camera_start), park volumes (park_world_data, StartPark 1), start marker piece at the park start,
+  options | 0xC0, skater hidden; exit: marker -> start matrix, removed, 8286E308 view test -> session marker + location teleport
+  (verified: respawned under the editor view). Teleporters: block E rebuilt from marker pairs on commit; in game the SignUp HUD
+  nearby prompt (mission_host park teleports; NOT exercised: no converted Zen map). Save Park shot from 0x82516598 (picked
+  Start viewport 01, thumbnail shows the park corner view); My Parks thumbnails from each .H.
+- FIXED my own bug from round 1: AttribDatabase::parse_collection_vault read the base vault's export list, so DLC vaults never
+  merged (now 8880 collections with 9 packs).
+- Tests (ctest -R park|memcard|jpeg|collision_contracts|asset_loading|career_save): 12 / 12 pass (new: park_snap_tests,
+  park_models_tests, park_validity_tests, park_world_data_tests, park_budget_tests). ALL_BUILD: only the four UI test targets fail,
+  NOT from this work: viewer/src/startup_fe_sound.hpp + mixmap_*.hpp (another session, 11-05 21:12) use std::min/max under windows.h
+  without NOMINMAX in tests/rendering/CMakeLists.txt.
+- OPEN: FE state 55 open-world spawner (recovered, not ported), ribbon renderer for item states (outlines instead), TU3's
+  post-editor respawn caller (NOT FOUND), branding 2..6 (online). Agents' build dirs: build-parkmodels / -parksnap / -parkvalid /
+  -parkworld / -parkbudget (can be deleted).
+ROUND 3 (same session; build-parked, nothing committed):
+- FE state 55 open-world spawner ported (agent): viewer/examples/world_spawner_host.hpp, pause_submenus.cpp spawner_tu3_input /
+  set_spawner_mode 825C7480, flow 122 gate, leash 9 / 7 m, Reset All Objects (ID_DMO_RESET_CONFIRMATION), DynamicObjectsBackEnd v4
+  records in SKATER.P; verified hidden in University (place, reload restores, reset clears). Notes: research/park_editor/entry_exit.md 5.10.
+- Respawn after the editor RECOVERED (entry_exit.md 3.6): E.OnLeave 825C8278 posts cMsgSpawnPlayerAtPosition 0x04AE9407 at E+624 ->
+  AdjustSpawnPosition -> a new skater on board, FootForward 0; ported (main.cpp leave block, through the respawn reply).
+- Ribbons: the markers draw their retail ribbon splines (miscload visual_indicators_sk82.rx2, EB0021 flag 2) with
+  visual_indicator_blue/green/red; held ghosts tinted selection[0] / [3]; the board is hidden with the skater while editing.
+- Size class fixed (third name token); size cycle verified 1 -> 2 -> 3 -> 1 on street items. Teleporters verified end to end
+  (`--park-test-piece` test hook, SignUp HUD "Teleport", D-pad Up -> arrives at the end marker). ShowSelection / HideSelection on
+  highlight changes; GetCurrentItemSizeInfo formats ID_SKATEPARK_ITEM_SIZE.
+- UI test build fixed: tests/rendering/CMakeLists.txt gives the four UI tests NOMINMAX / WIN32_LEAN_AND_MEAN + Xinput winmm (they
+  include pause_menu_host.hpp); all four pass. ctest park|memcard|jpeg|collision_contracts|asset_loading|career_save|authored_ui 16 / 16.
+- Research flag `skate3_deck_viewer --find-guid <big dir> <GUID>` scans the boot / load / park / missions / DLC archives for a GUID.
+- Catalogue preview (825D15C8 / 82888FE8 / 828877A0), L-click reset (82888DA8: rotation to the G.Enter frame) and the locked-item
+  popups 0xC0..0xC2 ported for states 53 and 55 (agent; research/park_editor/remaining.md 1.4 Port note). The free-cam legend's '#'
+  rows: authored '#' text is now blank like set_text (apt_renderer.cpp, FE literal rule); the legend shows TU3's prompts.
+- Park travel (My Parks / ParkSetup) keeps the default mission bundle (main.cpp park arrival) so the park world has its mission host:
+  a saved park's teleporters register after the load (verified: 'FinalTest' item 3, prompt at the spawn).
+ROUND 4 (same session; build-parked, nothing committed):
+- Item-state rendering RECOVERED + ported (agent; remaining.md 6.2.1): techniques are FNV-1 names (default / highlight /
+  foreground / ghost + 0x14D5E4F4 / 0x1202B885); held valid / invalid = stencil-128 silhouette + postfx_edgedetectstencilPS edge
+  in selection[0] / [3] (verified blue and red on screen); hover / group = `highlight` (+selection[1]); preview = `foreground`
+  passes. renderer: park_mask.frag / park_edge.frag, map.frag highlight + foreground; tools/generate_world_shader.py regenerated
+  src/generated/world_native.glsl (the 20 old programs byte-identical). Not ported: `ghost` (fade, not an editor state).
+- Catalogue filter 82880708 / 8287FEE8 (DLC-owned rows via dlc_mapping, TOC costs, Dr Pepper only for console region 0xFF:
+  HOST = the Windows region, `--game-region` overrides), items sorted by model name; newly-unlocked marks = SKATER.P mIsNew
+  (GetItemsNewlyUnlocked + the tab icon), cleared by 82511688 when a park world unloads (verified live with the new
+  `--grant-unlock 7 NAME` test hook: "1 newly-unlocked marks cleared"; unit test in memcard_save_tests).
+- State 55 DMOs: yaw + pitch (options 0x48), committed at the held matrix then a straight fall until their collision touches
+  (TU3 lets the DMO body fall: the port has no DMO physics, PROVISIONAL). Controls verified with `--menu-input pad=lt+a/N` in
+  both editors (RT rotate, RB stepped move, D-pad elevate / zoom, LT+A place-and-clone (now copies the placed item), LB duplicate).
+- Seams: four more layouts (mixed small / large pads with +-2 mm noise, an 82-degree crossing, the Starter Full floor row): constant
+  speed and height over every seam (research/PARK_EDITOR.md). ctest: 154 / 157 (anim_graph_parity_replay, anim_motion_host_scaffold
+  known; cas_animation_playback flaky under -j 4, passes alone).
+- OPEN / HOST: YES on the locked-item popups (TU3's store flow; no store here), the open-world LW ModelMan check, DMO physics.
+ROUND 5 (same session; build-parked, nothing committed):
+- Locked-item YES (agent; remaining.md 1.6, finished later the same day): TU3 sends flow 95 (CCF0003 ed_prg / od_dlc) -> 82700940 ->
+  StateOnlineSignIn: popup 0x26 "Connecting to EA Nation..." (B Cancel -> 0x2A); offline the Blaze connect gives up after 2000 ms ->
+  (6, 156) -> popup 0x83 ID_ONLINE_INVALID_GAMERTAG (not 0x55: that is the unreached 30 s timeout's); OK -> no FE pop, so the editor stays
+  with E+52 = 1 / E+708 = 0 and no input (825EC0E8), ported as such (no PROVISIONAL resume). Test hook `--park-test-unmounted-dlc-rows`.
+- DMO rigid bodies (agent; entry_exit.md 5.12): viewer/examples/dmo_physics.hpp (RX2 0x80001 hull boxes, mass / material from the
+  characteristics, gravity -9.8, 25 iterations, MinEnergy 1e-5 freeze, reset below y -50, DeckLab kernels); placed props fall,
+  topple and freeze; the frozen transform is what SKATER.P / the park block keep. Open-world LW ModelMan filter (world D076621A896E5BFA
+  -> dmo_banks -> Instance_DMO ids): University lists 86 DMOs. PROVISIONAL: rest guard, hull-box contacts only, no skater coupling.
+- Seam audit `skate3_deck_viewer --seam-audit <big dir> [unfused]` over all 18 templates: steep coplanar seams (the 0x62 bug)
+  3242 -> 0 in Starter Full (34128 -> residual ramp-lip / rail-post / T-junction cases in the big templates); see PARK_EDITOR.md.
+- ctest 155 / 157: anim_graph_parity_replay, anim_motion_host_scaffold (`AngleAdjustByAnimationEndLessThan` factory table, animation
+  code from 2026-11-05, not this work; both fixed later on 2026-11-06, see the latest checkpoint). 5-pad seam ride identical after every round. Agents' build dirs
+  build-parkmodels / -parksnap / -parkvalid / -parkworld / -parkbudget can be deleted.
+ROUND 6 (same session; build-parked, nothing committed):
+- Props and the skater in ONE simulation (agent; entry_exit.md 5.13, RECOVERED: Island::InitWorld 82764FE8 SkaterPool + DMOPool,
+  21x21 group table, prop hull boxes vs world / props, skater + board volumes vs the prop's mesh triangles, wake on any contact row
+  via mThawList -> Part::Activate, FreezeIfNecessary keeps frozen props in the pool). deck_lab gained a BodyPool hook (no effect
+  without props). PROVISIONAL: contact order in the shared solve, its 50 iterations (TU3 25), the 1 s rest guard
+  (SKATE3_DMO_REST_GUARD=0 turns it off). Hidden runs: the skater bounces off and pushes a barrier; a kicker DMO launches the board.
+- Locked-item YES offline (agent; remaining.md 1.6): popup 0x26 "Connecting to EA Nation" (B -> 0x2A), the Blaze connect fails after
+  2000 ms -> 0x83 "You need to be signed into Xbox LIVE...", and then the editor keeps NO input (E+52 stays 1: R, a retail soft lock;
+  ported as is). NO keeps input.
+- Seam audit classification: 288 of the 314 steep residual seams are T-junctions / gaps (TU3's id matcher cannot pair them, R); 26
+  four-triangle edges depend on the matcher's scan order (piece load order vs TU3's terrain-manager hash order, I).
+- The animation tests were fixed by the side session "Fix the two failing animation parity tests" (its own HANDOFF entry).
+  ctest 157 / 157; 5-pad and Starter Full rides identical to the verified fix after every round.
+ROUND 7 (same session): the terrain manager's piece order RECOVERED (collision_bake.md 2.4: EASTL fixed_hash_map keyed by serial,
+  709 buckets, head insertion, walk bucket 0..708) and ported (ParkState::view_order / to_saved / the bake / --seam-audit; unit test
+  park_terrain_order). Every shipped template has <= 708 pieces, so its order is the file order: the 26 four-triangle seam edges are
+  TU3's own pairing (audit byte-identical). Prop solve per island with 50 iterations offline (82763E00) and the TerrainPool ground
+  pipeline ported; the rest guard is gone (see the top checkpoint). Final: ALL_BUILD clean, ctest 158 / 158, both rides identical.
 
 Previous checkpoint (2026-11-05, Claude, user: "pack it all put in the playtest merge and push everything to main ... including
 the trick shi"): main = c7cec44 (all worlds + DLC, marker / respawn, back-face culling) + origin/main 29d6cc5 (driifty: retail

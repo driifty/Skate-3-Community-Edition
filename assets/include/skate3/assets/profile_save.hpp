@@ -10,6 +10,7 @@
 #include "skate3/assets/native_unlock_save.hpp"
 #include "skate3/assets/save_cac.hpp"
 #include <filesystem>
+#include <functional>
 #include <optional>
 
 namespace skate3::assets {
@@ -58,8 +59,13 @@ public:
 
     void mark_dirty() { dirty_ = true; }
     bool dirty() const { return dirty_; }
-    // Writes SKATER.P (Xbox layout: the MC02 wrapper, like the game's own Xbox saves) atomically, if anything changed.
+    // Writes SKATER.P (Xbox layout: the MC02 wrapper, like the game's own Xbox saves) atomically, if anything changed. The
+    // before-write hook runs first (it may change components and mark the save dirty).
     bool write();
+    // TU3 runs every savable's SaveData in each profile save (SaveLoadManager::SaveCommands 825244D0, the profile case): e.g.
+    // DynamicObjectsBackEnd::SaveData 82510698 writes the live persistence table of the open world's props at that moment. The
+    // host sets one hook that fills the components it keeps live (any ProfileSave; nullptr: none).
+    static void set_before_write(std::function<void(ProfileSave&)> hook);
     // Profile writes so far in this process (any ProfileSave): the host shows the game's save icon when it changes
     // (assets/save_indicator.hpp).
     static std::uint64_t write_count();

@@ -70,6 +70,30 @@ Native selection, upload channel/tiling parity and real tint enable remain
 unverified. The optional candidate visibly warms the scene and is not silently
 substituted for the missing legacy filename. Do not call saturation matched.
 
+RECOVERED (2026-11-07, research/park_editor/remaining.md 6.2.4): PostFX 0x827F4D28
+clears the effect set's 0x10 bit unconditionally (0x827F4FFC), so SetUberParams
+writes f_bTint.x = 0 in every set: TU3 never applies the colour cube in either
+uber. The port's `--colour-grade` / `--shipped-colour-cube` stay HOST options.
+
+## Park worlds: post-effect set 286
+
+RECOVERED: while RenderMan+0x34786 (the world's IsSkatePark) TU3 runs set 286
+(0x10E after the 0x10 clear) instead of the fast uber: bloom, effect 0x100
+`postfx_visualfxPS` (scene x 1.41412354 + bloom into the 1152 x 640 offscreen
+target, alpha = the camera motion-blur weight), effect 8 (downsample, a 9-tap
+blur along the motion, a vertical 9-tap pass into the 576 x 320 DOF target),
+the edge pass on the offscreen target, then the full `postfx_uberPS`
+(lerp(offscreen, DOF, DOF.a); HOM, vignette, overlay, tint inactive with the
+default constants). renderer/shaders/park_postfx.frag transcribes the five
+programs from the translated listings; the constants come from db.big
+(postfx/main, post_fx/colour_matrix, the bloom collection) and TU3's code
+(viewer/src/debug_viewer.cpp load_park_postfx); the blur matrices and 9-tap
+weights are built per frame by the renderer. f_maxCoC is 0 in postfx/main, so
+the CoC depth of field is off: what shows is camera motion blur of the world
+(characters, stencil 255, and marked park items stay sharp). HOST: the depth /
+stencil adapters, the port's bloom graph as f_bloom_texture, output alpha 1.
+`SKATE3_FAST_UBER=1` keeps set 21 everywhere (A / B comparison).
+
 ## Foliage inputs
 
 Original tree_defaultPS and treeanimate_defaultPS now execute. Authored

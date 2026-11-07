@@ -109,7 +109,35 @@ public:
     // targets target_base + i, the static world world_id.
     // ==== living world ==== the external capsules follow the world: external_base + i, their bodies and groups.
     struct SolvedContacts{std::vector<std::array<std::uint32_t,64>> rows;std::size_t actor_base{},target_base{},world_id{};
-        std::size_t external_base{};std::vector<BodyWords> external_bodies;std::vector<std::uint32_t> external_groups;};
+        std::size_t external_base{};std::vector<BodyWords> external_bodies;std::vector<std::uint32_t> external_groups;
+        std::size_t pool_base{};std::vector<BodyWords> pool_bodies;std::vector<std::uint32_t> pool_groups;}; // ==== DMO physics ==== the body pool (ids pool_base..), words before integration
+    // ==== DMO physics ==== (viewer/examples/dmo_physics.hpp; research/park_editor/entry_exit.md 5.12) the rigid bodies of another pool
+    // stepped in THIS simulation. TU3 runs one rw::physics simulation for the SkaterPool (skater and board assemblies) and the DMOPool
+    // (Island::InitWorld 82764FE8: SkaterDmoCollisionPipeline -> SkaterDMOCollisionJob 8277DBD0, DmoDmo / DmoGround pipelines), thaws the
+    // assemblies the pipelines touched before the solve (82763B08 -> rw::physics::Part::Activate 82ADF7B8) and freezes after it
+    // (FreezeIfNecessary 82DC3130). tick() leaves the pool's own triangles out of the lab's world queries (owns_triangle), asks the pool
+    // for its contacts after the lab's own (reaction ids pool_base.. after the external capsules) and lets it integrate after the lab's
+    // bodies. A null or empty pool changes nothing.
+    // The solve (RECOVERED, entry_exit.md 5.14): TU3 solves the simulation per island (PartitionAssembliesInIslands 82DC3820 /
+    // CreateSimulationIslandTables 82AE5358 / HorusPipelineIslandUsingIndirectJacobians 82AE30F0), every island with the one m_MaxIteration
+    // (Step_UpdatePrePhysics1 82763E00: 50 in the offline mode 3 = the lab's profile iterations). A pool body joins the lab's island only
+    // through a SkaterDmo row (or a DMO-DMO row to such a body); the other pool rows are solved on their own after the lab's loop, so the
+    // lab's solve is unchanged by them. In the lab's island the rows follow the pipelines' kick order (I: 82763EE0 DmoGround / DmoDmo
+    // before 827641A0 SkaterGround, SkaterDmo, SkaterSkater; mode 3 appends every job's rows to SimulationManager::mContactCache through
+    // its atomic counter): the pool rows, the lab's ground rows, the SkaterDmo rows, the rest of the lab's rows.
+    struct PoolTick{const CollisionWorld& world;std::span<const ContactBodyInput> inputs;  // the lab's bodies by reaction id (0..world id)
+        std::span<const WorldMovingVolume> board,skater;                                 // the SkaterPool's live volumes (bodies = reaction ids)
+        std::uint32_t board_group{},skater_group{},base{},world_id{};QueryOps q;const DeckProfile& profile;};
+    struct PoolContacts{std::vector<UncompiledContact> pool,skater;}; // the DMO pipelines' rows (ground, DMO-DMO); the SkaterDmo rows
+    class BodyPool{public:virtual ~BodyPool()=default;
+        virtual std::size_t size()const=0;                                     // bodies: reaction ids base .. base + size - 1
+        virtual bool owns_triangle(std::uint32_t index)const=0;                // a collision-world triangle that belongs to a pool body
+        virtual PoolContacts contacts(const PoolTick&)=0;                      // after the lab's contacts (and the thaw)
+        virtual void integrate(std::span<ReactionWords> reactions)=0;          // after the lab's integration
+        virtual std::vector<BodyWords> body_words()const=0;
+        virtual std::vector<std::uint32_t> groups()const=0;};
+    void set_body_pool(BodyPool* pool){pool_=pool;}
+    std::size_t pool_rejected()const{return pool_rejected_;} // pool rows the contact builder rejected on the last tick
     const SolvedContacts& solved_contacts()const{return solved_;}
     // ==== living world ==== Moving capsules the board and the skater collide with: the living-world pedestrians'
     // skater collision bodies (TU3 cLWPedestrianCollision::InitCollisionBodies 82E268C8: one capsule assembly per
@@ -217,6 +245,7 @@ public:
 private:
     struct ExternalBody{BodyWords body{};InertiaWords inertia{};std::uint32_t half{},radius{},group{};}; // ==== living world ====
     std::vector<ExternalBody> external_;std::vector<ExternalTouch> external_touches_; // ==== living world ====
+    BodyPool* pool_{};std::size_t pool_rejected_{}; // ==== DMO physics ====
     std::array<std::optional<HandDrive>,2> hand_drives_{}; // ==== offboard ====
     bool volume_override_{},volume_deck_{true},volume_trucks_{true},volume_wheels_{true};std::vector<bool> volume_deck_children_; // ==== offboard ====
     bool child_enabled(std::size_t child)const;       // ==== offboard ====

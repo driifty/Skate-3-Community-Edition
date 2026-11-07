@@ -196,13 +196,13 @@ SavedPark parse_saved_park(std::span<const std::uint8_t> p) { // body loader 0x8
     for (auto& v : park.start_matrix) v = s.f32();
     park.unlock_hashes.resize(s.u32());
     for (auto& h : park.unlock_hashes) h = s.u32();
-    s.u32(); // NF
+    park.world_unlock = s.u32();
     park.dlc_codes.resize(s.u32());
     for (auto& code : park.dlc_codes) { const auto chars = s.sized(); code.assign(chars.begin(), chars.end()); }
-    s.u32();    // NF
-    s.take(256); // a per-category table (NF)
-    s.u64();    // NF
-    s.u32();    // NF
+    park.graphic_source = s.u32();
+    { const auto name = s.take(256); std::copy(name.begin(), name.end(), park.graphic_name.begin()); }
+    park.graphic_id = s.u64();
+    park.graphic_state = s.u32();
     park.teleporters = s.sized();
     if (s.at != block.size()) throw std::runtime_error("park: the block does not end where its fields do");
     return park;
@@ -254,6 +254,218 @@ PhotoBody parse_photo_body(ContentKind kind, std::span<const std::uint8_t> p) { 
         b.dxt = s.take(dxt);
     }
     return b;
+}
+
+// ================================================================ writing
+namespace {
+struct Out { // Sk8::ByteStream writer: packed big-endian
+    std::vector<std::uint8_t> b;
+    void u8(std::uint8_t v) { b.push_back(v); }
+    void u32(std::uint32_t v) { for (int s = 24; s >= 0; s -= 8) b.push_back(static_cast<std::uint8_t>(v >> s)); }
+    void u64(std::uint64_t v) { u32(static_cast<std::uint32_t>(v >> 32)); u32(static_cast<std::uint32_t>(v)); }
+    void f32(float v) { u32(std::bit_cast<std::uint32_t>(v)); }
+    void bytes(std::span<const std::uint8_t> v) { b.insert(b.end(), v.begin(), v.end()); }
+    void zeros(std::size_t n) { b.insert(b.end(), n, std::uint8_t{0}); }
+};
+void put32(std::vector<std::uint8_t>& b, std::size_t at, std::uint32_t v) {
+    for (int k = 0; k < 4; ++k) b[at + static_cast<std::size_t>(k)] = static_cast<std::uint8_t>(v >> (24 - 8 * k));
+}
+void write_file(const std::filesystem::path& path, std::span<const std::uint8_t> bytes) {
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    if (!out) throw std::runtime_error("content save: cannot write " + path.string());
+    out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    if (!out) throw std::runtime_error("content save: write failed " + path.string());
+}
+std::string item_name(std::uint32_t id, char letter) { char n[16]; std::snprintf(n, sizeof n, "%X.%c", id, letter); return n; }
+} // namespace
+
+std::uint32_t park_unlock_hash(std::string_view tag) {
+    std::uint32_t h = 0x811C9DC5u;
+    for (const char c : tag) h = (h * 0x01000193u) ^ static_cast<std::uint8_t>(c);
+    return h;
+}
+
+std::vector<std::uint8_t> build_park_block(const SavedPark& p) { // sub_825129D0
+    // Blocks C / D: the distinct model ids of A / B (writers sub_82867DD8 / sub_82885410). C: 82867B80 walks the same terrain hash as
+    // the block A writer and appends each id not yet listed (RECOVERED; it compares low words and lists a held ghost's real id, which A
+    // writes as kInvalidAssetID); D: first appearance INFERRED.
+    std::vector<std::uint64_t> c, d;
+    for (const auto& t : p.terrain) if (std::find(c.begin(), c.end(), t.asset) == c.end()) c.push_back(t.asset);
+    for (const auto& o : p.objects) if (std::find(d.begin(), d.end(), o.asset) == d.end()) d.push_back(o.asset);
+    const std::size_t size_a = 64 * p.terrain.size() + 8, size_b = 48 * p.objects.size() + 8, size_c = 8 * c.size() + 4, size_d = 8 * d.size() + 4;
+    Out o;
+    o.u32(12);
+    o.u32(static_cast<std::uint32_t>(size_a)); o.u32(static_cast<std::uint32_t>(size_b));
+    o.u32(static_cast<std::uint32_t>(size_c)); o.u32(static_cast<std::uint32_t>(size_d));
+    o.u64(p.template_id);
+    std::size_t start = o.b.size();
+    o.u32(2); o.u32(static_cast<std::uint32_t>(p.terrain.size())); // sub_828676F0 / sub_82867F48: 48-byte records
+    for (const auto& t : p.terrain) {
+        for (const float v : t.position) o.f32(v);
+        for (const float v : t.rotation) o.f32(v);
+        o.u64(t.asset);
+        for (const float v : t.tint) o.f32(v);
+    }
+    o.zeros(start + size_a - o.b.size());
+    start = o.b.size();
+    o.u32(1); o.u32(static_cast<std::uint32_t>(p.objects.size())); // sub_82884F18: 40-byte records
+    for (const auto& ob : p.objects) {
+        for (const float v : ob.position) o.f32(v);
+        for (const float v : ob.rotation) o.f32(v);
+        o.u64(ob.asset);
+        o.u32(ob.enabled);
+    }
+    o.zeros(start + size_b - o.b.size());
+    for (const auto* list : {&c, &d}) {
+        o.u32(static_cast<std::uint32_t>(list->size()));
+        for (const auto id : *list) o.u64(id);
+    }
+    for (const float v : p.start_matrix) o.f32(v);
+    o.u32(static_cast<std::uint32_t>(p.unlock_hashes.size()));
+    for (const auto h : p.unlock_hashes) o.u32(h);
+    o.u32(p.world_unlock);
+    o.u32(static_cast<std::uint32_t>(p.dlc_codes.size()));
+    for (const auto& code : p.dlc_codes) { o.u32(static_cast<std::uint32_t>(code.size())); for (const char ch : code) o.u8(static_cast<std::uint8_t>(ch)); }
+    o.u32(p.graphic_source);
+    o.bytes(p.graphic_name);
+    o.u64(p.graphic_id);
+    o.u32(p.graphic_state);
+    std::vector<std::uint8_t> e = p.teleporters;
+    if (e.empty()) { e.assign(524, 0); put32(e, 0, 4); } // u32 4 teleporters, all unset (sub_825121E8 allocates 524 bytes)
+    o.u32(static_cast<std::uint32_t>(e.size()));
+    o.bytes(e);
+    return std::move(o.b);
+}
+
+std::vector<std::uint8_t> build_park_body(const SavedPark& p) { // 0x82520058
+    const auto block = build_park_block(p);
+    if (12 + block.size() + p.screenshot.size() > 0x40000) throw std::runtime_error("park: block and screenshot exceed the 0x40000-byte body");
+    Out o;
+    o.u32(0); // CRC word (content_file seals it)
+    o.u32(0xABCD0001u);
+    o.u32(static_cast<std::uint32_t>(block.size()));
+    o.bytes(block);
+    o.u32(static_cast<std::uint32_t>(p.screenshot.size()));
+    o.bytes(p.screenshot);
+    o.zeros(0x40004 - o.b.size());
+    return std::move(o.b);
+}
+
+std::vector<std::uint8_t> build_content_header(std::span<const std::uint8_t> jpeg) { // PopulateHeaderGameData 0x825202D8
+    if (jpeg.size() > 15360) throw std::runtime_error("content save: thumbnail JPEG larger than 15360 bytes");
+    std::vector<std::uint8_t> h(15384, 0);
+    put32(h, 8, 16);
+    put32(h, 12, 2);
+    std::copy(jpeg.begin(), jpeg.end(), h.begin() + 20);
+    put32(h, 15380, static_cast<std::uint32_t>(jpeg.size()));
+    return h;
+}
+
+std::vector<std::uint8_t> build_saved_park_info(const SavedParkInfo& i) { // DDATA populate 0x825208D0
+    std::vector<std::uint8_t> r(224, 0);
+    const auto put64 = [&](std::size_t at, std::uint64_t v) { put32(r, at, static_cast<std::uint32_t>(v >> 32)); put32(r, at + 4, static_cast<std::uint32_t>(v)); };
+    put64(0x00, i.online_id);
+    put64(0x08, i.owner_id);
+    put64(0x10, i.source_online_id);
+    put64(0x18, i.editor_id);
+    put64(0x20, i.block_hash);
+    put32(r, 0x28, i.file_id);
+    put64(0x30, i.template_id);
+    r[0x38] = i.downloaded ? 1 : 0;
+    r[0x39] = i.needs_dlc ? 1 : 0;
+    const auto text_at = [&](std::size_t at, const std::string& s, std::size_t max) {
+        for (std::size_t k = 0; k < s.size() && k + 1 < max; ++k) r[at + k] = static_cast<std::uint8_t>(s[k]);
+    };
+    text_at(0x3A, i.name, 16);
+    text_at(0x4A, i.author, 16);
+    text_at(0x5A, i.tags, 0xDA - 0x5A);
+    return r;
+}
+
+std::vector<std::uint8_t> content_file(std::vector<std::uint8_t> payload, bool xbox) { // Sk8::GetCRC, then SaveFile's MC02 header
+    if (payload.size() < 4) throw std::runtime_error("content save: payload without a CRC word");
+    put32(payload, 0, ea_memcard_payload_crc(payload));
+    if (!xbox) return payload;
+    std::vector<std::uint8_t> file(0x1C, 0);
+    std::memcpy(file.data(), "MC02", 4);
+    put32(file, 4, static_cast<std::uint32_t>(payload.size() + 0x1C));
+    put32(file, 12, static_cast<std::uint32_t>(payload.size()));
+    put32(file, 0x14, ea_memcard_crc(payload));
+    put32(file, 0x18, ea_memcard_crc(std::span<const std::uint8_t>(file).first(0x18)));
+    file.insert(file.end(), payload.begin(), payload.end());
+    return file;
+}
+
+ContentFolder ContentFolder::open_or_create(const std::filesystem::path& folder, ContentKind kind) {
+    ContentFolder f;
+    f.path_ = folder;
+    f.kind_ = kind;
+    std::error_code ec;
+    if (std::filesystem::exists(folder / "INDEX", ec)) {
+        const auto c = ContentContainer::open(folder, kind);
+        f.ids_ = c.ids;
+        for (std::size_t k = 0; k < c.ids.size(); ++k) { const auto r = c.record(k); f.records_.emplace_back(r.begin(), r.end()); }
+    }
+    return f;
+}
+std::size_t ContentFolder::record_size() const {
+    switch (kind_) {
+    case ContentKind::park: return 224;
+    case ContentKind::replay: return 24;
+    case ContentKind::photo: return 32;
+    case ContentKind::career_photo: return 288;
+    }
+    return 0;
+}
+std::span<const std::uint8_t> ContentFolder::record(std::uint32_t id) const {
+    const auto it = std::find(ids_.begin(), ids_.end(), id);
+    return it == ids_.end() ? std::span<const std::uint8_t>{} : std::span<const std::uint8_t>(records_[static_cast<std::size_t>(it - ids_.begin())]);
+}
+std::vector<std::uint8_t> ContentFolder::read(std::uint32_t id, char letter) const {
+    std::ifstream in(path_ / item_name(id, letter), std::ios::binary);
+    if (!in) return {};
+    return content_payload({std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()});
+}
+std::uint32_t ContentFolder::next_id() const { // AssignNextSaveIndexName: the last id + 1
+    if (ids_.size() >= content_max_items(kind_)) return 0;
+    return ids_.empty() ? 1u : ids_.back() + 1u;
+}
+void ContentFolder::write_index_and_ddata() const {
+    std::vector<std::uint8_t> index(452, 0);
+    for (std::size_t k = 0; k < ids_.size() && k < 112; ++k) put32(index, 4 + 4 * k, ids_[k]);
+    std::vector<std::uint8_t> ddata(30724, 0);
+    for (std::size_t k = 0; k < records_.size(); ++k) {
+        const std::size_t at = 4 + k * record_size();
+        if (at + record_size() > ddata.size()) throw std::runtime_error("content save: DDATA full");
+        std::copy(records_[k].begin(), records_[k].end(), ddata.begin() + static_cast<std::ptrdiff_t>(at));
+    }
+    write_file(path_ / "INDEX", content_file(std::move(index)));
+    write_file(path_ / "DDATA", content_file(std::move(ddata)));
+}
+void ContentFolder::put(std::uint32_t id, std::span<const std::uint8_t> record, std::span<const std::uint8_t> header,
+                        std::span<const std::uint8_t> body) {
+    if (record.size() != record_size()) throw std::runtime_error("content save: DDATA record of the wrong size");
+    std::filesystem::create_directories(path_);
+    write_file(path_ / item_name(id, 'H'), content_file({header.begin(), header.end()}));
+    write_file(path_ / item_name(id, 'B'), content_file({body.begin(), body.end()}));
+    const auto it = std::find(ids_.begin(), ids_.end(), id);
+    if (it != ids_.end()) records_[static_cast<std::size_t>(it - ids_.begin())].assign(record.begin(), record.end());
+    else {
+        const auto at = std::lower_bound(ids_.begin(), ids_.end(), id) - ids_.begin();
+        ids_.insert(ids_.begin() + at, id);
+        records_.insert(records_.begin() + at, std::vector<std::uint8_t>(record.begin(), record.end()));
+    }
+    write_index_and_ddata();
+}
+void ContentFolder::remove(std::uint32_t id) {
+    const auto it = std::find(ids_.begin(), ids_.end(), id);
+    if (it == ids_.end()) return;
+    records_.erase(records_.begin() + (it - ids_.begin()));
+    ids_.erase(it);
+    std::error_code ec;
+    std::filesystem::remove(path_ / item_name(id, 'H'), ec);
+    std::filesystem::remove(path_ / item_name(id, 'B'), ec);
+    write_index_and_ddata();
 }
 
 } // namespace skate3::assets

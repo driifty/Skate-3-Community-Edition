@@ -1,5 +1,6 @@
 ﻿#include "retail_shadows.hpp"
 #include "skate3/viewer/scene_sun.hpp"
+#include <cctype>
 #include <cmath>
 #include <iostream>
 #include "skate3/assets/attrib_vlt.hpp"
@@ -48,13 +49,71 @@ render::CascadeShadowSettings cascade_settings(const assets::AttribDatabase& db,
 }
 } // namespace
 
-RetailShadowData load_retail_shadow_data(const std::filesystem::path& big_dir, std::string_view location) {
+RetailShadowData load_retail_shadow_data(const std::filesystem::path& big_dir, std::string_view location, std::string_view map_stream) {
     RetailShadowData out;
     const auto db = assets::load_attrib_database(big_dir / "db.big");
-    // 827FFFB0 reads class "rendering"; gameplay selects cascade_shadowmap (82531A38).
+    // 827FFFB0 reads class "rendering"; outside Create-A-Skater (RenderMan+0x20 null) it selects cascade_shadowmap (key
+    // 0xB9A92367E7AC68B9) in an open world and csm_park_edit (0x403A4474313B9A01) while the world's IsSkatePark is set (S+0 = 1).
     const auto* csm = db.find_collection("rendering", "cascade_shadowmap");
     if (!csm) throw std::runtime_error("shadow data: rendering/cascade_shadowmap missing");
     out.cascades = out.base = cascade_settings(db, *csm);
+    {
+        const auto* park = db.find_collection("rendering", "csm_park_edit");
+        if (!park) throw std::runtime_error("shadow data: rendering/csm_park_edit missing");
+        out.park_cascades = cascade_settings(db, *park); // the near set: every field inherited from cascade_shadowmap (RECOVERED data)
+        const auto number = [&](std::uint64_t key) { return be_float(field(db, *park, key).raw, 0); };
+        // 827FFFB0 828008BC..82800A9C: S+196 / S+200 (far half extents), S+204 / S+208 (far blur sigmas), S+224 = g_CSMExpBias x / y / z
+        // (w 0). Field keys: the 64-bit attribute hashes whose low words 827FFFB0 passes to Collection::GetData.
+        out.park.half_extent = {number(0xFF7F52CA13CD5102ull), number(0xE9B2CEF1205B99B8ull)};
+        out.park.blur_sigma_5 = number(0xABB3EEA57D1BF3EBull);
+        out.park.blur_sigma_3 = number(0x951EC55AB0D289ECull);
+        out.park.exp_bias = {number(0x391A7E928342838Eull), number(0x355F099BB1E17D37ull), number(0x9F411DAF1C905D9Aull), 0.f};
+    }
+    if (!map_stream.empty()) {
+        // 827FFFB0 82800AE8..82800D5C (S+0 == 1 and sGameInfo.worldFile set): sub_82453620 = FindCollection(world class
+        // 0xBC69C54E6E102D88, the current world's key); S+240 = 249F91DD6BAA9EEA, S+244 = 737993802836B365, S+256 / S+272 / S+288 =
+        // 281597C51E312AFC / C26D37D18EF0D13E / 0BE437DB23DB8B29 (vectors). HOST: the port knows the converted map's stream, not the
+        // world variant, so it takes the first world collection whose (inherited) stream field 2A655E8A29C1F642 is "DIST_<map>": in
+        // db.big the fields are authored only on default_skateparks (299283C42DCF99EA) and the four stream parents (MegaPark,
+        // StartPark, DownTownSkatePark, IndustrialSkatePark), so every variant of one stream resolves the same values (RECOVERED data).
+        const auto lower = [](std::string s) { for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c))); return s; };
+        const auto want = "dist_" + lower(std::string(map_stream));
+        constexpr std::uint64_t world_class = 0xBC69C54E6E102D88ull, stream_field = 0x2A655E8A29C1F642ull;
+        for (const auto& c : db.collections()) {
+            if (c.class_key != world_class) continue;
+            const auto stream = db.resolve_field(c, stream_field);
+            if (!stream || !stream->value || !stream->value->is_text() || lower(stream->value->text()) != want) continue;
+            const auto f = [&](std::uint64_t key) -> const assets::AttribValue* {
+                const auto r = db.resolve_field(c, key);
+                return r && r->value ? r->value : nullptr;
+            };
+            const auto* near_h = f(0x249F91DD6BAA9EEAull);
+            const auto* far_h = f(0x737993802836B365ull);
+            const auto* dyn = f(0x281597C51E312AFCull);
+            const auto* expc = f(0xC26D37D18EF0D13Eull);
+            const auto* self = f(0x0BE437DB23DB8B29ull);
+            if (!near_h || !far_h || !dyn || !expc || !self) continue;
+            // Missing fields read Attrib's null 0.0 in TU3; every park world here authors all five (checked above).
+            out.park.near_height = be_float(near_h->raw, 0);
+            out.park.min_far_height = be_float(far_h->raw, 0);
+            const auto vec = [&](const assets::AttribValue& v) {
+                return std::array<float, 4>{be_float(v.raw, 0), be_float(v.raw, 4), be_float(v.raw, 8), be_float(v.raw, 12)};
+            };
+            out.park.dynamic_colour = vec(*dyn);
+            out.park.exponential_colour = vec(*expc);
+            out.park.self_colour = vec(*self);
+            out.park_world = stream->value->text();
+            break;
+        }
+    }
+    {
+        // 827FFFB0 82800740..82800854: S+176 = 0x0FB8D6F785615EBE (vector3), S+192 = 0x7CF59B3581056A13, read by WorldShadowView's
+        // fit 827FCC60. In an open world the collection is cascade_shadowmap (a park world selects csm_park_edit, but its S+0 = 1
+        // skips the world-shadow pass, so its 50 m extent is never drawn).
+        const auto& mask = field(db, *csm, 0x0FB8D6F785615EBEull).raw;
+        out.world.centre_mask = {be_float(mask, 0), be_float(mask, 4), be_float(mask, 8)};
+        out.world.half_extent = be_float(field(db, *csm, 0x7CF59B3581056A13ull).raw, 0);
+    }
     if (location == "cas") {
         // Create-A-Skater: each cac_camera names its own collection (Hash_241CC15BA939C1BA, CasCamera::SetTargetState 0x82531868 ->
         // the render manager's override, used by 827FFFB0). csm_cas sets a fixed depth range (199.9 .. 202, the retail set stands at
@@ -83,6 +142,11 @@ RetailShadowData load_retail_shadow_data(const std::filesystem::path& big_dir, s
     const auto sun = db.resolve_field(*where, std::string_view("sun_position"));
     if (!sun || !sun->value) throw std::runtime_error("shadow data: sun_position missing");
     out.sun = {be_float(sun->value->raw, 0), be_float(sun->value->raw, 4), be_float(sun->value->raw, 8)};
+    // render_locations use_world_onto_object_shadow (attrib_hash64 of the name; every gameplay location and park sets it,
+    // cas / cas_photo / trick_guide clear it). INFERRED: 827F82F8's RenderMan+0xA0 render_locations layout byte +1 is this bool
+    // (TU3's layout holds two bools, use_world_sh_probes then this one; the partial-symbol type lists two more from another build).
+    if (const auto f = db.resolve_field(*where, 0xAA2F34032ACF5BFFull); f && f->value && !f->value->raw.empty())
+        out.world_onto_object_shadow = f->value->raw.front() != 0;
     if (viewer::scene_sun_yaw_degrees != 0.f) { // character-creator set is turned (see scene_sun.hpp)
         const float yaw = viewer::scene_sun_yaw_degrees * 3.14159265358979f / 180.f, c = std::cos(yaw), si = std::sin(yaw);
         const float px = out.sun.x, pz = out.sun.z;

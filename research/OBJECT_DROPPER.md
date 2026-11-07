@@ -306,9 +306,247 @@ qualification inputs: endpoints, approach, bone, box, local point).
 
 ### Next
 
-1. Port the MovingObject motion behaviour (82CA3A30 Update / 82CB3B40 Begin, coefficients, `anim_obj_mov_*` / force / crouch
-   PhysOut fields from Pushing's Fill). This makes the angle condition and the push blend real.
-2. Transcribe ComputeTargetHandIK, the hand IK blend and the full CalculateSkeletonPosition from the TU3 listing.
+1. ~~Port the MovingObject motion behaviour (82CA3A30 Update / 82CB3B40 Begin, coefficients, `anim_obj_mov_*` / force / crouch
+   PhysOut fields from Pushing's Fill). This makes the angle condition and the push blend real.~~ Done 2026-11-06 (TU3 addresses
+   82BB6A20 / 82BB6860; see the update below).
+2. ~~Transcribe ComputeTargetHandIK, the hand IK blend and the full CalculateSkeletonPosition from the TU3 listing.~~ Done
+   2026-11-06 (see "pushing's skeleton position, hands and stick" below).
 3. Find the DMO body's real mass / inertia (the rw::physics assembly built at DMO spawn: trace `LWDynamicObjectMan` creation).
-4. Read the TU3 cvar initializers for kMOVOBJ_ForceSmoothing / kPushFromTurnScalar / kMaxJerkPerFrame.
+4. ~~Read the TU3 cvar initializers for kMOVOBJ_ForceSmoothing / kPushFromTurnScalar / kMaxJerkPerFrame.~~ Done 2026-11-06: TU3
+   has no such cvars (folded literals, below).
 5. Body-vs-world collision for the pushed prop (it currently slides through static geometry).
+
+## Update (2026-11-06): the HOST open-world spawner is replaced by TU3's FE state 55
+
+The LB + B open-world dropper (the passes above: free cursor, 45-degree turns, cyan pick box, Back = immediate reset) is gone from
+`tools/deck_viewer/main.cpp`. The open world now runs the recovered FE state 55 (research/park_editor/entry_exit.md 5, port notes 5.10):
+flow 122, the GodHand with the leash, the TU3 inputs / natives, CanPlace, the Reset All Objects popup, and the props in SKATER.P
+(DynamicObjectsBackEnd::Data v4; `private/parks/<map>.layout` stays as the HOST copy). The live props (`dropper_live`), their collision,
+rails, grab splines and RB pushing are unchanged.
+
+## Update (2026-11-06): the MovingObject motion family is ported (the MVOBJ push cycles run as in TU3)
+
+Code: `animation/host/include/skate3/anim/motion/moving_object.hpp`, `animation/host/src/motion/moving_object.cpp`; wiring in
+`stock_gameplay`, `conditions`, `instances`, `settings`, `motion_host.hpp`; test `animation/host/tests/motion_family_moving_object.cpp`.
+
+- **RECOVERED (TU3 listings, feature_dis.py):** InitMovingObjects::Begin 82BB63D8 (reset of SkaterAnim's MovingObjectsCoefficients at
+  +15280, flags byte keeps bits 0..6); MovingObject ctor 82BB64B8 (`direction` strings PUSHLEFT .. PULLToPUSHRIGHT = 1..12, "still" or
+  anything else 0; `BlendOutOverNextCycle`), Begin 82BB6860, Update 82BB6A20, ClampAngle 82BB79D8; AngleAdjustByAnimationEndLessThan
+  factory 82BC6398 (MaxDeltaAngle default 2.0) and Activation 82BA7598; IsMovingObject factory 82BC4D60 (anglestart / angleend in degrees
+  x 0x3C8EFA35, default 0) and Activation 82BA6038 (|movement| > 0.1, atan2(-x, z) in the inclusive, possibly wrapping arc). ISkaterAnim
+  vtable 8231E170: vt+32 FootForward 82B97388 (natural / relative stance both 0 or both 1), vt+40 SetMirrorNextAnim 82B98788 (flags
+  bits 22 / 21, consumed by the next Play's add_bind_pose), vt+88 / vt+92 get / set the block (82DFD7F0 / 82B971D8). Update's constants
+  (2 degrees per tick, strength 0.01, speed / crouch 0.03, raw speed max 2.5, 60 fps) and its five attribute writes were compared
+  instruction by instruction with the Skate 2 port's Skate 3 mode (motion_moving_object.rs): no difference. The strength curve is class
+  0x97B0272A2A7E54F8 / "default" / 0xC3A15E5DE438066F, the layout +0xA0 PointNegGraphData8 the ctor's attrib instance points Update at.
+- **Changed from the Skate 3 Rust reference:** its InitMovingObjects / MovingObject path registry is removed (TU3 reads no path there),
+  and its IsMovingObject = "state == 502" is replaced by the TU3 sector test. The reference never enters MovingObjectNew, so the graph
+  parity replays are unchanged (217 / 217).
+- **Input record** (`stock::GameplayConditions::moving_object_record`): PhysOut OffBoard +0 / +4 / +8 / +C / +1C from Pushing's
+  FillPhysOut 82D46FD0: the approximate skeleton speed and the smoothed force dotted with the hands' Z and -X axes, then the crouch.
+  The viewer publishes it from `offboard_pushing::State::anim_object_record()`; zero in every other state (the OffBoard reset).
+  INFERRED: the approximate-speed structure of CalculateSkeletonPosition (Skate 2 82D93690). PROVISIONAL: kMOVOBJ_ApproxSpeedBlend 0.15
+  and kMOVOBJ_NoSpeedTimeout 0.1 s (Skate 2 initial values), the crouch (Reset's 0.5; its terms are not ported) and the current hands
+  frame standing in for the blended one.
+- **Host bug fixed:** `offboard_pushing::State::update_spline` gets a freshly rebuilt spline every tick, so its reach-side reversal
+  ran every tick and toggled the grip offset: the hands jumped along the spline on alternate ticks (MoveObject's lever arm and the
+  skater follow saw it too). It now re-applies the retained reversal first, as TU3's stored spline does.
+
+Verification (hidden, build-parked Release, University from the recomp installation, `--dropper-live-test RailLongFlatLow,3,90`,
+`--profile-dir` / `--career-progress-save` in a scratch folder): 500 -> 502 at tick 88; `MVOBJ_HANDS_ON` -> `MVOBJ_HANDS_ON_CYC` (not
+moving: IsMovingObject false -> MVOBJ_Still) -> `MVOBJ_PUSH_CYCA` / `CYCB` while pushing (heading about 0 degrees); the rail moved
+4.57 m; let go at 581; graph diagnostics 0; SHUTDOWN clean. Not observed live: the pull and transition directions (the
+PROVISIONAL body rarely moves against the hands) and which AngleAdjust sub-state (Immediate / DelayedCycle) runs.
+
+Next for this family: ~~CalculateSkeletonPosition's crouch terms (anim_crouch), the blended hands, and the anim_moveobjects graph node
+that should produce MoveObjectZ / X / Rot from the stick~~ done the same day (next section; the stick mapping turned out to be the
+input listener's, not an anim_moveobjects node).
+
+## Update (2026-11-06): pushing's skeleton position, hands and stick are TU3 ports
+
+Code: `tools/deck_viewer/offboard_pushing.hpp` (State), the pushing hook `pushing_tick` in `tools/deck_viewer/main.cpp`,
+`animation/input` (`produce_object_move`), `tools/deck_viewer/graph_skater.{hpp,cpp}` (curves, OB_ObjectMv attributes). Tests: new
+`tools/deck_viewer/offboard_pushing_tests.cpp` (ctest `offboard_pushing_units`, `offboard_pushing_stock`) and `object_move()` in
+`animation/input/tests/input_unit_tests.cpp`. Two Sonnet subagents read the listings (reports kept in the session scratchpad);
+the key points were re-checked by hand.
+
+### MoveObjectZ / X / Rot come from the input listener (RECOVERED)
+
+- There is no anim_moveobjects stick node. `anim_moveobjects` (class hash 0x97B0272A2A7E54F8) is the MovingObject behaviour's
+  attribute class, already ported. The stick mapping is the ActionGraph input listener's helper **8259C4B0**, called by Fill
+  825999F0 at 8259AAA0 right after 8259C260 with (left active byte, &{lx, ly, rx}, |left| = magnitude(fma(ly, ly, lx * lx))).
+  It takes the left-stick angle (atan(lx / -ly), the shared quadrant code), wraps it to [-pi, pi] (x 0x3E22F983, floor, minus 1
+  above 0.5, x 2 pi), uses |angle| / pi (0x3EA2F983) as the input of three inputlistener/default curves (keys 0x9ADFC2E222938C1E
+  16 points, 0x1A1A7AC37A72DF87 8, 0x05BA8B52C23B3481 8; the Skate 2 port's OBJECT_ROTATE / X / Z), and publishes, always:
+  OB_ObjectMvZ = curveZ * ly, OB_ObjectMvX = curveX * lx, OB_ObjectMvRot = clamp(right X + curveRot * sign * |left|, -1, 1).
+- The graphs carry them: ActionGraph OffBoard `CreateMGIntentFromAGIntent` -> MotionGraph `MovingObjectNew` `AttachIntent` ->
+  ProcessAnimAttributes handlers 82BDBBC4 / 82BDBBE8 / 82BDBC0C (unnegated) -> Processed 2784 / 2788 / 2792, which MoveObject
+  reads at 82D4546C / 82D45470 / 82D454DC.
+- Retail data: the rotation curve's y values are all 0, so **only right stick X turns a pushed object**; the X curve is 1
+  everywhere (X = left X), and the Z curve is 1 near straight forward / back, dipping to about 0.54 on the diagonals.
+- The Skate 3 Rust reference has no such producer, so `ListenerContext::object_move` is opt-in: the viewer passes the curves;
+  the reference-parity contexts leave it empty.
+
+### The pushing cvars are TU3 literals (RECOVERED)
+
+TU3 has no cvar strings, storage or initializers for Physics_States_OffBoard_Pushing: the release build folded them into .rdata
+literals, three of them pre-squared. Every value equals the Skate 2 port's initial value: ApproxSpeedBlend 0.15 (820994B4),
+NoSpeedTimeout 0.1 / Crouch_Scalar 0.1 / worldPositionMinBlend 0.1 / ForceSmoothing 0.1 (820641A8), Crouch_Scalar_Initial 0.5
+(8209975C), HandsZOffset 0.125 (820998F0), MaxHeightAboveGround +-0.025 (822F919C / 8208E9D8), worldPositionMinDelta 0.01 as 1e-4
+squared (8209BE90), PushFromTurn -0.25 (8208ED00), MaxJerk 4 (82257308), CollisionBlendOut / In 0.95 / 0.5, MinHookToHips 0.005 as
+2.5e-5 (822F8BE0), MinHookToHipsForExit 0.2 as 0.04 (822F92D4), OBP_MaxTimePartialRagdoll 0.4, PushingMaxArmLengthForIK 0.65.
+HandsLevelToBeginIKBlend 0.1 is INFERRED (the 82D46B90..C80 compare not confirmed on its own). No bool is read: the emergency exit
+and repush limit always run, the debug draw and kStayInState do not exist. Hand-checked: 82D45A54 `lfs 0x82257308` = 4.0,
+82D46C9C `lfs 0x820641A8` = 0.1.
+
+### CalculateSkeletonPosition, ComputeTargetHandIK and the hand blend (RECOVERED structure)
+
+- **CalculateSkeletonPosition 82D46610** matches the Skate 2 port's 82D93690 instruction for instruction except that TU3 never adds
+  the collision offset here (82D46EA0..82D46EEC: clamp, store +288, add (0, -height, 0), the 1e-4 minimum test x 0.1; hand-checked).
+  Inputs: Processed+192 (effective matrix), Processed+2664 (state timer), OffBoard FeetIK +296 (the viewer's
+  `feet.scalars_288_to_296[2]`). Keys in order: 96EC.. (twice), 702F.., 1348.., in the initial-grab branch 1348.. then 702F..,
+  023D.. (alignment), 4E91.. (movement), 4243.. (max speed 8). It moves the raw-hand midpoint to the grip (not the hips 0.7 m out),
+  integrates the crouch by -0.1 x (grip y - hands mid y) clamped to [0, 1] (Reset 0.5), blends from the authored reach point
+  effective * (0, 1.2, 0.7216 + 0.125) while state timer <= 1.0 s (the later curve end), marks the hand IK targets valid when the
+  position blend has fallen below 0.9, and turns by wrap(plane angle(effective X, spline direction)) x the alignment curve
+  (0.18 -> 1 over 0.5 s).
+- **ComputeTargetHandIK 82D45D30**, **UpdateTargetHandIKBlend 82D463D8** (affine blend 82E0A570 = the viewer's
+  `foot_ik::interpolate_affine`) and **ComputePushNormal 82D448D8**: same as the Skate 2 port. **StartTargetHandIKBlend 82D46218**
+  differs: under one frame it also clears the blend flag (82D463B0..82D463C8); TU3 reads the speed once from the OffBoard block +448
+  (key not resolved). UpdateTargetHandIKBlend has no negative-coefficient assertion; its end test is signed (coefficient < adjust *
+  0.001), so with a negative adjust the flag stays set at coefficient 0 (= the current hands).
+- **FillPhysOut 82D46FD0** reads the BLENDED hands (+208) for OffBoard +0..+C and the crouch accumulator (+1136) for +1C; MoveObject
+  reads the blended translation (+100) and the CURRENT hands' axes. Not ported: its extra OffBoard +0x10 (|turn x 60|, +1192), +0x14
+  (+1196), byte +332 (flag bit 0 of +1200), +24 (object mass) and Ground+296 (repush delay).
+- **Update 82D44A10** order: emergency exit, partial ragdoll timer, FeetIK, grab box, holding (Processed 2476 & 0x00400000),
+  still-grabbable, collision response, then UpdateSpline / ComputeTargetHandIK / UpdateTargetHandIKBlend, CSP, MoveObject, the hand IK
+  blend (+-0.2, [0, 1]), SetGrabHandTargets (left +560, right +576, max arm 0.65), Skeleton::UpdateOffBoardPushing 82BDF268 with the
+  delta, the turn and a smoothed hold point (+416: hips + push normal x 0.65 at effective y + 0.72, stepped towards by approximate
+  speed / 60; the skeleton clamps its position to within a distance of it), the grab notifications (unconditional in TU3), then time
+  on the spline += 1/60.
+
+### Labels in the port
+
+- RECOVERED: the stick chain and curves, the literals above, the Update order, the CSP / hand IK / blend structure, the inputs'
+  Processed offsets, the PointGraph evaluator (all pushing curves now use the TU3 82481E10 evaluator, not the host one).
+- PROVISIONAL (viewer): the skeleton update is still the Biped controller: CSP's X / Z delta and the alignment turn (about +Y) are
+  applied to its frame_0 / published 64 / Ground 80 frames; the Y term and the +416 hold-point clamp are not applied. The collision
+  response and emergency exit (no HookToHips source), the re-grab of another spline (so StartTargetHandIKBlend is never reached), the
+  grab hand IK that consumes the hand targets, and FillPhysOut's extra fields are not ported. The raw parts are the graph's animation
+  record of the tick composed with the current skeleton root.
+
+### MoveObject re-transcribed from TU3 (same day)
+
+`offboard_pushing::State::move_object` is now a transcription of TU3 82D45318 (645 instructions, read by hand; every step cites
+its addresses in the code). The first pass had followed the Skate 2 port's 82D923D0 structure, which TU3 does not share:
+
+- **Speed limits, not force, are mass-scaled.** The forward / backward / sideways limits are multiplied by +1152, which UpdateSpline
+  82D445A4 sets from the mass curve 0x57D3.. (the "force mass scale"). The port multiplied the output force by it instead.
+- **No correction torque, no idle fade, no torque scale.** TU3 never loads 0xD982.. (correction strength) or 0x4563.. (idle-force
+  curve) anywhere in 82D43000..82D48000. The small-turn branch only re-latches the target normal when |wrap(angle(current, target))|
+  > the tolerance (82D456D0). The time without a force request (+1172) is counted but never read. The torque scale (+1156,
+  UpdateSpline 82D4460C) is written and never read. Those two keys are dropped from `Tuning`.
+- **The jerk limit acts on the force.** It is the change from the last applied force (+672), clamped to 4 N per tick (82BD3D90 with
+  82257308). The port went through an acceleration with mass and scale conversions. The smoothing is 0.1 / 0.9 literals (+640). The
+  vector PID's output (+1024) is set to the applied force. The vector PID 82D4E118 itself matches the C++ `VectorPid` exactly
+  (integral blend, then P + I, then D, output accumulates).
+- **Yaw PID rounding.** The error is rotation speed - (turn x 59.999996) with the product rounded first. The I and D terms fuse as
+  fma(I, integral, D x derivative). There is no idle blend on the output. The torque is (0, output, 0) clamped again to the maximum
+  torque and sent unscaled with the force and its point (deferred ApplyForce through [this+68]+12816, vtable +36).
+- **Smaller points.** fma(rotation from push, Z, Rot) is fused. `ble` sends Z <= 0 to the backward limit, and an unordered Z goes
+  to the forward one. An unordered rotation speed takes the small-turn path (bge). The angle wrap is TU3's floor form (fraction
+  above floor, minus 1 above 0.5; +pi stays +pi). CSP's alignment uses the same wrap.
+- **Record word 272** (GrabSpline::Init's last argument, 82586110). When nonzero it doubles the target velocity, sets +1200 bit 0
+  and stores |velocity| at +1196. FillPhysOut publishes that flag as OffBoard byte 332 and the speed as +0x14, and +1192 =
+  |turn rate| as +0x10. The DMO provider 82589130 passes 0 (`li r10,0` at 8258946C), so dropped props never take it. It may come from
+  the LivingWorld provider 82C4BE80 (not checked).
+- **Collision response.** Under +1200 bit 4 the velocity along half the skeleton collision offset (+656) is raised to at least that
+  half-offset's length, then flattened (82D458F4..82D459D0). It is ported, but the viewer never activates it (no HookToHips source).
+- Record fields MoveObject reads (retained spline at +720): +128 the object velocity (+848), +160 the body position (+880).
+  Processed+496 is the ground position for the force point's height.
+
+Effect in the viewer (92 kg PROVISIONAL rail, force scale 0.997, torque scale 0.468): the target speeds are practically
+unchanged. The torque is no longer scaled down by 0.468, so the rail turns about twice as hard. The force now ramps by 4 N per tick:
+the old acceleration limit of 4 m/s^2 per tick on 92 kg allowed 368 N per tick, so it never bit. Releasing the stick brakes with the
+full PID force instead of a faded one.
+
+### Verification (2026-11-06)
+
+`ctest -C Release -j 4` (build-parked): see HANDOFF.md. Hidden push run (the recipe of `moving-object-port.md` in the side-session
+notes, script `push3.txt`: walk, forward, forward + right stick both ways, sideways, back): 500 -> 502 at tick 87; MVOBJ_HANDS_ON ->
+HANDS_ON_CYC -> PUSH_CYCA / CYCB; crouch 0.24 at the grab, 0 during the reach blend, then rising to 1 by 0.5 s and staying there
+(at full crouch the animated hands are still about 0.1 m above this 0.5 m rail, so the integrator saturates; the hands came down
+about 0.35 m as it rose); hands midpoint converged onto the grip in X / Z within 0.5 s; alignment angle -5 degrees at the grab,
+then about 0.3 degrees; the raw-hips reach base within about 1 cm of the old Biped stand-in in X / Z; MoveObjectRot 0.78 from right
+stick 0.8 (torque +-2.81); rail moved 4.99 m; let go at 621; graph diagnostics 0; SHUTDOWN clean.
+
+## Update (2026-11-06): the pushing skeleton update (Skeleton::UpdateOffBoardPushing 82BDF268) replaces the Biped stand-in
+
+Code: new `tools/deck_viewer/offboard_pushing_skeleton.hpp`; `offboard_pushing.hpp` (hold point, collision response, emergency exit);
+main.cpp's OffBoardPushing case and `pushing_state_update`; `offboard_owner.hpp publish` (502 Fill). Tests in `offboard_pushing_tests.cpp`.
+
+- **RECOVERED (TU3 listings, read by hand):**
+  - **Update's hold point +416** (82D4508C..82D45180):
+    - target = the current grip (+192) + 0.65 (820BB0EC) x the target push normal, at effective root y + 0.72 (8220E144);
+    - hold += 82BD41B0(target - hold, approximate speed / 60, 0.1);
+    - Enter (82D442F4) seeds it from Skeleton15872.
+  - **82BD41B0** (no .pdata) is clamp_point(point r4, origin r5, maximum f1). **82BDEE08** (no .pdata) is the skate root 15760 =
+    root 11920 x record board 6480.
+  - **82BDF268:**
+    - COM placement = clamp_point(hold, Skeleton15872 + motion, 0.3 [820D06C0]) through 82BDE310 with lift 0 (ComLift::update) on
+      the OLD root;
+    - trajectory = identity rotation + world-to-animation rotation x motion;
+    - 82BE1058 with the turn, a zero correction and a zero COM blend;
+    - Processed2468 |= 0x80000; Processed0..48 = root x drive frame 0;
+    - Processed2480 bit 15: the held-board blend 82C041C0 from skeleton 11696 vt+116 (frame not resolved: PROVISIONAL target);
+    - GeneralUpdate 82BDCA38; the next trajectory = identity.
+    - Called at 82D451A0 while grabbing and at 82D45260 with zero motion / turn otherwise.
+  - **82BE1058** (UpdateRootTransformsOffBoard; only caller 82BDF3B8; the Skate 2 port's 82B4492C):
+    1. 82BE0CC0 on the root: Y off world up -> 10 % 82E0A570 blend towards upright, two VECFLOAT_SMALL tests.
+    2. root x (trajectory x yaw {(c,0,-s),(0,1,0),(s,0,c)}, permute 822FB890), then 825C5710.
+    3. The HookToHips correction: Skeleton16272 longer than 0.01 (820D0330) raises the root's move along it to cover 0.2
+       (820D0334) of the rest.
+    4. The COM-velocity step (zero for pushing).
+    5. The trajectory / root poses reset; + (0, -0, 0) (822F88B4); world-to-animation = rigid inverse.
+  - **CalculateCollisionResponse** (inlined, 82D44D3C..82D44DF0): offset +656 = offset x 0.95 + Skeleton16304 x 0.5; active (+1200
+    bit 4) above 0.005 m. **ConsiderEmergencyExit** (82D44A28..): |Processed736| > 0.2 m latches the exit.
+  - **The Pushing Fill** has no Ground Fill. Its FeetIK publication 82D785F8 (82D470EC) writes the feet bytes 306 / 307. **Pushing's
+    Update** calls the FeetIK update 82D77330 (82D44AF4) and no UpdateGrindStates / Biped reckoning (82D8E3E0).
+- **Viewer structure.** The 502 case runs the FeetIK update, the grab work (`pushing_state_update`: Enter, the continue decision,
+  UpdateSpline .. MoveObject, the hold point, the DMO body), the TU3 skeleton update and GeneralUpdate. The Biped controller is not
+  stepped in 502, as in TU3; the Ground Enter re-places it from the skeleton on the way back to 500.
+- **PROVISIONAL / not ported:** the held-board branch's target, the Ground Enter the viewer still runs on entering 502, and the
+  host continue test. (The board drop of Pushing::Enter is ported since 2026-11-07, below.)
+- **Release wipeout of 2026-11-06: resolved 2026-11-07, test pollution, not this change.**
+  - Each hidden run saved its pushed rail into the scratch profile's SKATER.P, so later runs had old rails where the pushed rail
+    ends up.
+  - The skater's following-COM body (part 25) stuck against one. Skeleton16304 = part 25 - the COM target grew to ~1.2 m, and the
+    first Ground tick after release turned it into a launch.
+  - With the user's profile copied fresh before every run, releases are clean and runs deterministic. 16304 stays ~0.
+  - The board drop of Pushing::Enter was not needed for this; it was ported separately (next section).
+
+## Update (2026-11-07): Pushing::Enter's board drop
+
+- **RECOVERED (TU3 listing 82D44300..82D44364, inlined in Enter 82D442D0).** After Reset, the hold point and the FeetIK enter
+  82D770D8, before the skeleton request 4, Enter switches on the SkateboardController's 448 (the state links it at +76, ctor
+  82D43C50; `mtctr` / `bdzf` chain):
+  - 0 / 1 / 5 (stopped / held / carried): word444 = 0, LetGoOfSkateboard 82D75440, 448 = 2;
+  - 4 (returning): word444 = 0, 82D755E0, 448 = 3. 82D755E0 is the existing port's `State::hide`, checked against the listing:
+    volumes off (82C06E58), the linear drive zeroed (+960 = 0 / 0 / 0, type 2), Board+8384 bit 6 cleared, the hand drive off,
+    then 82D74D30's retrieval reset;
+  - 2 / 3 (free / hiding) and anything above 5: nothing (word444 kept).
+- Nothing else in the Pushing class (82D43B90..82D47278) reads +76. The Exit 82D47108 sends the Freeze message; vtable 82327364
+  slot 5 (82D449B8) only clears skeleton flags. So after the release the board stays free in 500 until UpdateState 82D75F00
+  retrieves it (OB_RetrieveBoard, or a mount through 2480 bit 19) or hides it (beyond MaxDistance, or board state 6). The
+  Skate 2 port's pushing Enter makes the same RequestDropBoard call.
+- **Port:** `tools/deck_viewer/offboard_possession.hpp` `pushing_board::enter` (the switch over the ported let_go / hide), called
+  through `offboard_owner.hpp` `enter_pushing` from main.cpp's 502 Enter (log `PUSHING tick N: board drop, controller 448 a -> b`).
+  Units in `offboard_pushing_tests.cpp` (`board_drop`: each state, the effect order, the hand release, the hide's retrieval reset,
+  the untouched states).
+- **Hidden runs** (muted, `--hidden`, scratch profile copied fresh each run):
+  - At the grab (tick 85) 448 goes 1 -> 2 and the board group 4 -> 7 (released). The board lands on its wheels and rolls slowly
+    away under the existing free-board physics.
+  - The push is unchanged: the rail moves 5.01135 m / -3.35381 deg, the same as the no-drop run.
+  - After the release the walk cycle is NB_WALK_FWD_CYC (no board) instead of BR_WALK_FWD_CYC.
+  - Walking back and pressing Y retrieves the board (2 -> 4 -> 1 in 6 ticks), then BR_WALK_FWD_INTO_MOUNT and riding away
+    (3.27 m/s after A). Deterministic, 0 graph diagnostics, no wipeout.

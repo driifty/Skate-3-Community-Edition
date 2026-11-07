@@ -76,7 +76,9 @@ void on_stats(const SaveStats&);
 // DynamicObjectsBackEnd::Data (0x42159EA4 v4; Load 0x82510520): up to 512 moved / knocked world objects (locator id, model id,
 // current and initial transform; read_dynamic_locator). TU3 calls LWDynamicObjectLocatorMan::AddLocatorToPersistence per
 // record, then RecreateStreamedLocators, so objects stay where the player left them. The port's living world has no locator
-// persistence yet: empty.
+// persistence yet, so this hook only logs; the open-world spawner's props (FE state 55) are the records whose model is a skate.Park
+// DMO: viewer/examples/world_spawner_host.hpp reads them per map at load and rewrites them on every change (the other records are
+// written back as read).
 void on_dynamic_objects(const SaveDynamicObjects&);
 
 // ------------------------------------------------------------------ challenge system (group 0x34DD3DFD, same doc section 6)

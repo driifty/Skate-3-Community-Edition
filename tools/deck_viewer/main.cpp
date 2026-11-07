@@ -42,6 +42,8 @@
 #include "plants.hpp" // ==== plants ====
 #include "offboard_owner.hpp" // ==== offboard ====
 #include "offboard_pushing.hpp" // ==== retail object moving ====
+#include "offboard_pushing_skeleton.hpp" // ==== retail object moving ==== Skeleton::UpdateOffBoardPushing 82BDF268
+#include <functional>
 #include "surfaces.hpp" // ==== surfaces ====
 #include "respawn.hpp" // ==== respawn ====
 #include "presentation_helpers.hpp" // ==== helpers ====
@@ -85,6 +87,11 @@ static const skate3::viewer::host::CareerNames& career_names(){
 #include "skate3/animation_pose.hpp"
 #include "skate3/camera_rig.hpp"
 #include "skate3/camera_sweep.hpp"
+#include "../../viewer/examples/park_session.hpp" // ==== skate.Park ====
+#include "../../viewer/examples/park_editor_host.hpp" // ==== skate.Park editor ==== the GodHand over the live park
+#include "../../viewer/examples/world_spawner_host.hpp" // ==== world spawner ==== FE state 55, the open-world object spawner
+#include "../../viewer/examples/dmo_physics.hpp" // ==== DMO physics ==== the placed props' rigid bodies (fall, settle, topple, freeze)
+#include "skate3/assets/jpeg.hpp"
 #include <optional>
 #include <utility>
 #include <fstream>
@@ -260,63 +267,246 @@ static viewer::host::CasLiveSkater& cas_live_skater(){static viewer::host::CasLi
 // ==== object dropper ==== live props (research/OBJECT_DROPPER.md). The open-world dropper places objects straight into the running
 // game: drawn through the renderer's dynamic prop buffer and solid through the collision world's dynamic triangles (HOST: no reload).
 namespace dropper_live {
-struct Drop { std::string name; std::array<float,3> at{}; float yaw{}; }; // at = footprint centre on the ground
+struct Drop { std::string name; std::array<float,3> at{}; float yaw{}; // at = footprint centre on the ground
+    std::optional<std::array<std::array<float,3>,3>> rot;               // ==== world spawner ==== a tilted prop's rows (local x, y, z in world space)
+    std::uint64_t body=0;                                               // ==== DMO physics ==== != 0: in the DMO pool (dmo_physics key); its triangles follow the body
+    std::uint64_t locator=0;                                            // ==== world spawner ==== the world object's locator id (0: TU3's null id, a spawned prop; world_spawner::Prop)
+    std::array<std::array<float,3>,3> rows()const{if(rot)return *rot;const float c=std::cos(yaw),s=std::sin(yaw);return {{{c,0.f,-s},{0.f,1.f,0.f},{s,0.f,c}}};}
+};
 inline std::map<std::string,std::shared_ptr<const skate3::assets::DropperObject>> objects; // catalogue name -> retail object
+inline std::map<std::string,std::uint64_t> arenas;               // catalogue name -> its model's arena id (the park palette's key)
 inline std::map<std::string,std::vector<Drop>> drops;            // map stem -> this session's live props (kept over in-place reloads)
 inline std::map<std::string,std::vector<skate3::Triangle>> local_collision; // decoded retail ClusteredMesh per object (local space)
 inline std::vector<skate3::Triangle> load_dynamic;                 // the viewer's load-time dynamic triangles (layout / --drop-object)
 inline std::set<std::string> loaded_stems;  // maps whose saved props were read into `drops` this process
 inline bool dirty=false;
 inline bool reset_happened=false;
+inline std::vector<skate3::assets::ParkPiece> park_ghosts; // ==== skate.Park ==== pieces held in the editor (drawn, not solid)
+inline int preview_technique=0; // ==== world spawner ==== the held DMO's park_session::ItemTechnique (0x827C1188) for rebuild's preview
 inline std::optional<std::size_t> dragging;  // the prop the skater carries with RB (drawn, not solid)           // Reset All Props ran this frame (the editor's preview refreshes)                    // collision changed: the off-board / respawn worlds and the grind provider need rebuilding
 // Saved props: private/parks/<map>.layout lines "dmo:<name> x y z yaw" (HOST save, not the retail content save); other lines
-// (park editor objects) are kept as they are.
+// (park editor objects) are kept as they are. Written when props are placed, removed, released or frozen somewhere else. The retail
+// save (SKATER.P DynamicObjectsBackEnd::Data) is written in every profile save (ProfileSave::set_before_write, world spawner setup).
 inline std::filesystem::path layout_path(const std::string& stem){return skate3::viewer::host::resolve_demo_asset("private/parks/"+stem+".layout");}
 inline void save(const std::string& stem){
+    if(world_spawner::map_bounds.count(stem))return; // ==== world spawner ==== an open world: its spawned DMOs are not saved (the null locator id, entry_exit.md 5.16); SKATER.P keeps the world objects
     const auto path=layout_path(stem);std::vector<std::string> keep;
     {std::ifstream in(path);for(std::string line;std::getline(in,line);)if(!line.starts_with("dmo:")&&!line.empty())keep.push_back(line);}
     const auto it=drops.find(stem);
     if(keep.empty()&&(it==drops.end()||it->second.empty())){std::error_code ec;std::filesystem::remove(path,ec);return;}
     std::filesystem::create_directories(path.parent_path());
     std::ofstream out(path,std::ios::trunc);for(const auto& l:keep)out<<l<<'\n';
-    if(it!=drops.end())for(const auto& d:it->second)out<<"dmo:"<<d.name<<' '<<d.at[0]<<' '<<d.at[1]<<' '<<d.at[2]<<' '<<d.yaw<<'\n';
+    if(it!=drops.end())for(const auto& d:it->second){out<<"dmo:"<<d.name<<' '<<d.at[0]<<' '<<d.at[1]<<' '<<d.at[2]<<' '<<d.yaw;
+        if(d.rot){const auto q=world_spawner::quaternion_of(*d.rot);out<<' '<<q[0]<<' '<<q[1]<<' '<<q[2]<<' '<<q[3];} // a tilted prop: its quaternion (park_piece_rotation)
+        out<<'\n';}
 }
 inline std::array<float,3> origin_for(const skate3::assets::DropperObject& o,const std::array<float,3>& centre,float yaw){
     const float cx=.5f*(o.bounds_min[0]+o.bounds_max[0]),cz=.5f*(o.bounds_min[2]+o.bounds_max[2]),c=std::cos(yaw),s=std::sin(yaw);
     return {centre[0]-(c*cx+s*cz),centre[1],centre[2]-(-s*cx+c*cz)};
 }
-// Uploads every live prop (plus an optional preview of the held object) and the live collision. Returns the prop count drawn.
+inline std::array<float,3> origin_for(const skate3::assets::DropperObject& o,const Drop& d){ // the same with the drop's rows (world_spawner::rows_of)
+    if(!d.rot)return origin_for(o,d.at,d.yaw);
+    const float cx=.5f*(o.bounds_min[0]+o.bounds_max[0]),cz=.5f*(o.bounds_min[2]+o.bounds_max[2]);const auto& r=*d.rot;
+    return {d.at[0]-(cx*r[0][0]+cz*r[2][0]),d.at[1]-(cx*r[0][1]+cz*r[2][1]),d.at[2]-(cx*r[0][2]+cz*r[2][2])};
+}
+// ==== DMO physics ==== where each live prop's triangles sit in the dynamic collision (rebuild), the live park's offset, and the pool
+// members' ranges in the collision world (dmo_physics::owned: the lab's and the pool's world queries leave them out).
+inline std::vector<std::pair<std::uint32_t,std::uint32_t>> drop_ranges;
+inline std::size_t park_offset=0;
+inline void refresh_owned(skate3::viewer::DebugViewer& viewer,const std::string& map);
+// A prop's retail ClusteredMesh (decoded once per object, model space) at the drop's rows, appended to `out`.
+inline void prop_triangles(const skate3::assets::DropperObject& o,const Drop& d,std::vector<skate3::Triangle>& out){
+    auto& local=local_collision[o.name];
+    if(local.empty()&&!o.clustered_mesh.empty()){skate3::DecodeOptions keep;keep.include_surfaceless_meshes=true;
+        local=skate3::decode_rwcmset(skate3::assets::wrap_clustered_mesh_as_rwcmset(o.clustered_mesh,o.name),keep).triangles;}
+    const auto at=origin_for(o,d);const auto r=d.rows(); // local v -> v.x r0 + v.y r1 + v.z r2 + origin
+    for(auto t:local){for(auto& p:t.points){const float x=p.x,y=p.y,z=p.z;
+        p=skate3::Vec3{x*r[0][0]+y*r[1][0]+z*r[2][0]+at[0],x*r[0][1]+y*r[1][1]+z*r[2][1]+at[1],x*r[0][2]+y*r[1][2]+z*r[2][2]+at[2]};}out.push_back(t);}
+}
+// ==== DMO ghost ==== the open-world DMO distance fade, cLivingWorldPresEntity::Update 0x827C1188 (research/park_editor/remaining.md
+// 6.2.5; IDA copy sk83_tu3-pe-ghost12.i64, dumps research/private/tu3/symbols/pe-ghost12/). RECOVERED unless marked:
+//  * the gate: only while Presentation+0x2E658 (8279EBA0: = !IsSkatePark) is set, i.e. in open worlds; else +0x244 = 0, opacity 1;
+//  * the distances: the presentation's livingworld_models collection (+0x1F0, ctor 827C0FD0). A catalogue DMO is spawned by 82883828
+//    with entity key Attrib::hash64("dynamicobjects"); CensusMan::SpawnDynamicObject 826B8830 reads livingworld_entities/<key>.Model
+//    (RefSpec 7DFFA6187E2DE132) into the creation info's mModelKey, the DynamicObject ctor 82C51E28 keeps it in its core data +0x100,
+//    LivingWorldPresentation::DoSimSubmit 827BF090 copies it to the replay record +0x30 (827C005C), CreatePresDynamicObject 827BC4C8
+//    passes that to cPresDynamicObject 827C3C48 -> 827C0FD0. Fields: tLWOpacityDistance {FullyOpaqueDistance, FullyTransparentDistance,
+//    Speed}, low-speed 73B6874C7B46C7C6 and high-speed 9FCFDBEA56BA4733; a missing field reads Attrib's null (0, 0, 0) at 830D0850;
+//  * the distance: |camera presentation position (GetMatrix row 3) - GetBoundsCenter (vt+0x38 = +0x110: the local-to-world matrix
+//    times m_localBC = the LOD-0 parts' model bounding-box centre, 827A6360 / 827A68B0)|; opacity 1 inside the opaque distance (the
+//    forced fade +0x264 / +0x268 is written only by cPresPedestrian 827C2448), 1 - clamp((d - near) / (far - near)) beyond (1 when
+//    far <= near), then min with the spawn opacity +0x240 (1.0 from the ctor; only pedestrians start lower: 827BBCE4 / 827C2C2C);
+//  * opacity < 1 sets +0x244: technique `ghost` 0xEFCD14BE ahead of the item states, +0x210.x = the opacity (i_params.x).
+// HOST: the camera is the last presented frame's render camera (the viewer's camera at the host step); the bounding-box centre is the
+// render-vertex AABB's (DropperObject bounds, I: the model's stored box); the opacity rides in the vertex as a byte (map.frag).
+struct DmoFade { std::array<float,3> low{},high{}; bool tried=false,ready=false; };
+inline DmoFade fade;
+inline bool fade_gate=false;                             // Presentation+0x2E658 = !IsSkatePark of this world (set with set_world_skatepark)
+inline std::optional<std::array<float,3>> fade_eye;      // the camera presentation's position (HOST: last presented frame)
+inline std::optional<Drop> last_preview;                 // the preview the last rebuild drew (fade_tick redraws it)
+inline std::vector<std::uint16_t> fade_drawn;            // per prop, then the preview: the opacity byte drawn, 0x100 = not `ghost`
+inline void load_fade(const skate3::assets::AttribDatabase* db){
+    if(fade.tried||!db)return;
+    fade.tried=true;
+    const auto* entity=db->find_collection("livingworld_entities","dynamicobjects");
+    if(!entity){std::cout<<"DMO_FADE livingworld_entities/dynamicobjects missing from db.big: no distance fade\n";return;}
+    const auto ref=db->resolve_field(*entity,0x7DFFA6187E2DE132ull); // Model
+    if(!ref||!ref->value){std::cout<<"DMO_FADE livingworld_entities/dynamicobjects has no Model: no distance fade\n";return;}
+    const auto spec=ref->value->refspec();
+    const auto* model=db->find_collection(spec.class_key,spec.key);
+    const auto record=[&](std::uint64_t key){ // Attrib::Collection::GetData, else the null default flt_830D0850 = (0, 0, 0)
+        std::array<float,3> v{};
+        if(model)if(const auto f=db->resolve_field(*model,key);f&&f->value&&f->value->raw.size()>=12)
+            for(std::size_t k=0;k<3;++k){const auto* b=f->value->raw.data()+4*k;
+                v[k]=std::bit_cast<float>(std::uint32_t(b[0])<<24|std::uint32_t(b[1])<<16|std::uint32_t(b[2])<<8|std::uint32_t(b[3]));}
+        return v;};
+    fade.low=record(0x73B6874C7B46C7C6ull);fade.high=record(0x9FCFDBEA56BA4733ull);fade.ready=true;
+    std::cout<<"DMO_FADE livingworld_entities/dynamicobjects -> livingworld_models "<<db->name(spec.key)<<(model?"":" (missing: null records)")
+             <<": low-speed {opaque "<<fade.low[0]<<" m, transparent "<<fade.low[1]<<" m, speed "<<fade.low[2]<<"}, high-speed {"<<fade.high[0]<<", "<<fade.high[1]
+             <<", "<<fade.high[2]<<"} [RECOVERED 0x827C1188; open worlds only (Presentation+0x2E658)]\n";
+}
+// The distances (0x827C1188: the low-speed record unless its speed is below the high one's, then EvaluateOpacityDistance 827C1870's lerp
+// t = clamp(max(0, speed - low.speed) / (high.speed - low.speed), 0, 1)) and the opacity at `distance`.
+inline float fade_opacity(float distance){
+    std::array<float,3> d=fade.low;
+    if(fade.low[2]<fade.high[2]){
+        // HOST: the speed is |Presentation+0x2E5F0 + 16 k| x 3.6 (km/h) with k from the entity id's top byte (+0x238); that vector's
+        // writer is NOT FOUND, so 0 km/h. Not reached with the retail data (every livingworld_models record has speed 0).
+        static bool said=false;if(!said){said=true;std::cout<<"DMO_FADE EvaluateOpacityDistance reached: its speed source is not ported (0 km/h)\n";}
+        const float speed=0.f,t=std::clamp(std::max(0.f,speed-fade.low[2])/(fade.high[2]-fade.low[2]),0.f,1.f);
+        for(std::size_t k=0;k<3;++k)d[k]=fade.low[k]+(fade.high[k]-fade.low[k])*t;
+    }
+    float opacity=1.f;
+    if(distance>d[0]&&d[1]-d[0]>0.f)opacity=1.f-std::clamp((distance-d[0])/(d[1]-d[0]),0.f,1.f);
+    return std::min(opacity,1.f); // the spawn opacity +0x240 is 1 for a DMO
+}
+// GetBoundsCenter of a live prop and its distance to the camera (nullopt without a camera or a model).
+inline std::optional<float> fade_distance(const Drop& d){
+    if(!fade_eye)return std::nullopt;
+    const auto it=objects.find(d.name);if(it==objects.end())return std::nullopt;
+    const auto& o=*it->second;const auto at=origin_for(o,d);const auto r=d.rows();
+    const float c[3]{.5f*(o.bounds_min[0]+o.bounds_max[0]),.5f*(o.bounds_min[1]+o.bounds_max[1]),.5f*(o.bounds_min[2]+o.bounds_max[2])};
+    float sq=0.f;
+    for(int k=0;k<3;++k){const float w=at[k]+c[0]*r[0][k]+c[1]*r[1][k]+c[2]*r[2][k];sq+=((*fade_eye)[k]-w)*((*fade_eye)[k]-w);}
+    return std::sqrt(sq);
+}
+// The opacity byte a prop is drawn with: 0x100 = not `ghost` (opacity 1, outside an open world, or no camera yet).
+inline std::uint16_t fade_byte(const Drop& d){
+    if(!fade_gate||!fade.ready)return 0x100;
+    const auto distance=fade_distance(d);if(!distance)return 0x100;
+    const float opacity=fade_opacity(*distance);
+    return opacity<1.f?static_cast<std::uint16_t>(std::lround(std::clamp(opacity,0.f,1.f)*255.f)):std::uint16_t{0x100};
+}
+// Uploads every live prop (plus an optional preview of the held object) and the live collision. Returns the prop count drawn. Every
+// placed prop is solid but the carried one (TU3's line batches see each DMO where it is, falling or not: 82764AB0 flag 2); each prop's
+// triangles (and each live park object's) are a body range of the collision world, moved in place while its body moves (physics_tick).
 inline std::size_t rebuild(skate3::viewer::DebugViewer& viewer,const std::string& map,const Drop* preview,bool collision){
     std::vector<skate3::assets::SkateVertex> vertices;std::vector<std::uint32_t> indices;std::vector<skate3::Triangle> tris=load_dynamic;
+    if(collision)park_offset=tris.size(); // ==== DMO physics ====
+    if(park_session::live&&collision)tris.insert(tris.end(),park_session::collision.begin(),park_session::collision.end()); // ==== skate.Park ==== fused park
     std::size_t drawn=0;
-    const auto add=[&](const Drop& d,bool solid){
+    if(collision)drop_ranges.assign(drops[map].size(),{0u,0u}); // ==== DMO physics ====
+    const auto add=[&](const Drop& d,bool solid,std::size_t k,bool draw=true,bool collide=true){ // ==== DMO ghost ==== draw / collide split
         const auto it=objects.find(d.name);if(it==objects.end())return;const auto& o=*it->second;
-        const auto base=viewer.dropper_material_base(o.name);if(!base)return;
-        const auto at=origin_for(o,d.at,d.yaw);const float c=std::cos(d.yaw),s=std::sin(d.yaw);
+        // The DMO's retail model and materials when the park palette holds it (open worlds register the catalogue's models before the
+        // native world step, below; park worlds every recipe model): its materials run the DMO programs (dynamicobject*_defaultPS /
+        // _skateparkPS by RenderMan+0x34786, research/park_editor/remaining.md 6.2.3). Else the dropper's render-only copy (HOST: one
+        // material, flat normals; the diagnostic path).
+        const auto arena=arenas.find(o.name);
+        const auto* model=arena!=arenas.end()?viewer.park_model(arena->second):nullptr;
+        const auto model_base=model?viewer.park_material_base(arena->second):std::nullopt;
+        const auto base=model_base?model_base:viewer.dropper_material_base(o.name);if(!base)return;
+        if(draw){
+        const auto at=origin_for(o,d);const auto r=d.rows(); // local v -> v.x r0 + v.y r1 + v.z r2 + origin (the yaw form when upright)
+        const auto turn=[&r](float x,float y,float z){return std::array<float,3>{x*r[0][0]+y*r[1][0]+z*r[2][0],x*r[0][1]+y*r[1][1]+z*r[2][1],x*r[0][2]+y*r[1][2]+z*r[2][2]};};
         const auto first=static_cast<std::uint32_t>(vertices.size());
-        for(auto v:o.render.geometry.vertices){
-            const float x=v.position[0],z=v.position[2],nx=v.normal[0],nz=v.normal[2];
-            v.position[0]=c*x+s*z+at[0];v.position[1]+=at[1];v.position[2]=-s*x+c*z+at[2];
-            v.normal[0]=c*nx+s*nz;v.normal[2]=-s*nx+c*nz;
+        const auto& geometry=model_base?model->geometry:o.render.geometry;
+        const auto tint_uv=skate3::viewer::DebugViewer::park_tint_uv({1.f,1.f,1.f}); // no i_tint_colour on DMOs (as park_session's objects)
+        for(auto v:geometry.vertices){
+            const auto p=turn(v.position[0],v.position[1],v.position[2]),n=turn(v.normal[0],v.normal[1],v.normal[2]);
+            v.position[0]=p[0]+at[0];v.position[1]=p[1]+at[1];v.position[2]=p[2]+at[2];
+            v.normal[0]=n[0];v.normal[1]=n[1];v.normal[2]=n[2];
             if(v.material)v.material+=*base;
+            if(model_base){v.lightmap_uv[0]=tint_uv[0];v.lightmap_uv[1]=tint_uv[1];}
             vertices.push_back(v);
         }
-        for(const auto i:o.render.geometry.indices)indices.push_back(first+i);
+        for(const auto i:geometry.indices)indices.push_back(first+i);
         ++drawn;
-        if(!solid||!collision||o.clustered_mesh.empty())return;
-        auto& local=local_collision[o.name];
-        if(local.empty()){skate3::DecodeOptions keep;keep.include_surfaceless_meshes=true;
-            local=skate3::decode_rwcmset(skate3::assets::wrap_clustered_mesh_as_rwcmset(o.clustered_mesh,o.name),keep).triangles;}
-        for(auto t:local){for(auto& p:t.points)p=skate3::Vec3{c*p.x+s*p.z+at[0],p.y+at[1],-s*p.x+c*p.z+at[2]};tris.push_back(t);}
+        }
+        if(!collide||!solid||!collision||o.clustered_mesh.empty())return;
+        const auto first_triangle=static_cast<std::uint32_t>(tris.size());
+        prop_triangles(o,d,tris);
+        if(k<drop_ranges.size())drop_ranges[k]={first_triangle,static_cast<std::uint32_t>(tris.size())}; // ==== DMO physics ====
     };
-    if(const auto it=drops.find(map);it!=drops.end())for(std::size_t k=0;k<it->second.size();++k)add(it->second[k],!(dragging&&*dragging==k));
-    if(preview)add(*preview,false);
-    viewer.set_dynamic_props(vertices,indices);
+    // ==== DMO ghost ==== each prop's opacity (0x827C1188): the opaque ones drawn first (the default range, in prop order), the fading
+    // ones after them in the `ghost` range (render::DynamicPropRanges::ghost_first; technique 5 and the opacity byte in the vertex,
+    // lightmap_uv.y = byte + 256 x 5, map.frag). Collision stays in prop order whatever the fade (drawn or not, every prop collides).
+    const auto list=drops.find(map);
+    std::vector<std::uint16_t> fades;if(list!=drops.end())for(const auto& d:list->second)fades.push_back(fade_byte(d));
+    const std::uint16_t preview_fade=preview?fade_byte(*preview):std::uint16_t{0x100};
+    const auto mark_ghost=[&](std::size_t first_vertex,std::uint16_t byte){
+        for(auto k=first_vertex;k<vertices.size();++k)vertices[k].lightmap_uv[1]=static_cast<float>(byte)+256.f*5.f;};
+    if(list!=drops.end())for(std::size_t k=0;k<list->second.size();++k)add(list->second[k],!(dragging&&*dragging==k),k,fades[k]==0x100,true);
+    // `ghost` comes ahead of the item state in 0x827C1188 (only an open world fades, where the held prop is in state 1 / 3 / 4 / 5)
+    const int preview_tech=preview?(preview_fade!=0x100?5:preview_technique):0;
+    if(preview&&preview_tech==0)add(*preview,false,static_cast<std::size_t>(-1));
+    const auto ghost_first=static_cast<std::uint32_t>(indices.size());
+    if(list!=drops.end())for(std::size_t k=0;k<list->second.size();++k)if(fades[k]!=0x100){
+        const auto first_vertex=vertices.size();add(list->second[k],!(dragging&&*dragging==k),k,true,false);mark_ghost(first_vertex,fades[k]);}
+    if(preview&&preview_tech==5){const auto first_vertex=vertices.size();add(*preview,false,static_cast<std::size_t>(-1));mark_ghost(first_vertex,preview_fade);}
+    skate3::render::DynamicPropRanges ranges;bool ranged=false;
+    if(indices.size()>ghost_first){ranges.ghost_first=ghost_first;ranged=true;}
+    if(preview&&preview_tech>=1&&preview_tech<=4){
+        const auto first_vertex=vertices.size();const auto first_index=static_cast<std::uint32_t>(indices.size());
+        add(*preview,false,static_cast<std::size_t>(-1));
+        // ==== world spawner ==== the held DMO's item state (cLivingWorldPresEntity::Update 0x827C1188 -> 0x827A5A78, remaining.md 6.2.2):
+        // its technique's range of the dynamic props (render::DynamicPropRanges; it is the last item uploaded) and the technique in the
+        // vertex (lightmap_uv.y + 256 technique, map.frag park_technique), as park_session::append_geometry does for the park's items.
+        if(!park_session::live&&indices.size()>first_index){
+            for(auto k=first_vertex;k<vertices.size();++k)vertices[k].lightmap_uv[1]+=256.f*static_cast<float>(preview_tech);
+            const auto end=static_cast<std::uint32_t>(indices.size());
+            ranges.highlight_first=first_index; // [first, end) in the range of the technique: every earlier range empty
+            ranges.outline_first=preview_tech>=2?first_index:end;
+            ranges.foreground_first=preview_tech>=3?first_index:end;
+            ranges.foreground_stencil_first=preview_tech>=4?first_index:end;
+            ranged=true;
+        }
+    }
+    if(ranged)viewer.set_dynamic_prop_ranges(ranges);
+    { // ==== DMO ghost ==== what was drawn (fade_tick compares), and the props whose opacity changed by a step of 32 or crossed 1
+        static std::vector<std::uint16_t> logged;
+        if(list!=drops.end()){logged.resize(list->second.size(),0x100);
+            for(std::size_t k=0;k<list->second.size();++k){const auto b=fades[k];const auto was=logged[k];
+                if((b==0x100)!=(was==0x100)||(b!=0x100&&(b/32)!=(was/32))){logged[k]=b;
+                    const auto distance=fade_distance(list->second[k]);
+                    std::cout<<"DMO_FADE "<<list->second[k].name<<" #"<<k<<" camera distance "<<(distance?*distance:-1.f)<<" m: "
+                             <<(b==0x100?"opaque (`default`)":"`ghost` opacity "+std::to_string(b/255.f))<<" [0x827C1188]\n";}}}
+        fade_drawn=fades;fade_drawn.push_back(preview_fade);
+        if(preview)last_preview=*preview;else last_preview.reset();
+    }
+    const std::size_t casters=indices.size(); // the props cast; the live park's pieces (static world before) do not
+    if(park_session::live)park_session::append_geometry(viewer,vertices,indices,park_ghosts); // ==== skate.Park ==== the live park's pieces
+    viewer.set_dynamic_props(vertices,indices,casters);
     if(collision)std::cout<<"DROPPER props upload: "<<drawn<<" objects, "<<vertices.size()<<" vertices"<<(vertices.empty()?"":", first material ")<<(vertices.empty()?0u:vertices.front().material)
              <<" at "<<(vertices.empty()?0.f:vertices.front().position[0])<<','<<(vertices.empty()?0.f:vertices.front().position[1])<<','<<(vertices.empty()?0.f:vertices.front().position[2])
              <<(collision?", collision "+std::to_string(tris.size())+" dynamic triangles":"")<<std::endl;
-    if(collision){viewer.set_dynamic_collision(std::move(tris));dirty=true;}
+    if(collision){ // ==== DMO physics ==== the props' and the live park objects' ranges: moved in place as their bodies move
+        std::vector<std::pair<std::uint32_t,std::uint32_t>> bodies;
+        for(const auto& r:drop_ranges)if(r.second>r.first)bodies.push_back(r);
+        if(park_session::live)for(const auto& [serial,r]:park_session::object_ranges)if(r.second>r.first)
+            bodies.push_back({static_cast<std::uint32_t>(park_offset+r.first),static_cast<std::uint32_t>(park_offset+r.second)});
+        viewer.set_dynamic_collision(std::move(tris),std::move(bodies));dirty=true;refresh_owned(viewer,map);}
     return drawn;
+}
+// ==== DMO ghost ==== 0x827C1188 runs every presentation update: each presented frame, the props (and the held preview) are redrawn when
+// an opacity byte or `ghost` membership differs from what was drawn (only while the fade gate is open: an open world).
+inline void fade_tick(skate3::viewer::DebugViewer& viewer,const std::string& map,const skate3::Vec3& eye){
+    fade_eye=std::array<float,3>{eye.x,eye.y,eye.z};
+    if(!fade_gate||!fade.ready)return;
+    std::vector<std::uint16_t> now;
+    if(const auto it=drops.find(map);it!=drops.end())for(const auto& d:it->second)now.push_back(fade_byte(d));
+    now.push_back(last_preview?fade_byte(*last_preview):std::uint16_t{0x100});
+    if(now!=fade_drawn){const auto preview=last_preview;rebuild(viewer,map,preview?&*preview:nullptr,false);}
 }
 // The live props' grind rails in world space (named "object:live<k>:<name>/<rail>", as the grind provider expects for objects).
 inline std::vector<skate3::assets::SkateRail> rails(const std::string& map){
@@ -325,9 +515,168 @@ inline std::vector<skate3::assets::SkateRail> rails(const std::string& map){
     for(std::size_t k=0;k<it->second.size();++k){const auto& d=it->second[k];
         const auto o=objects.find(d.name);if(o==objects.end()||o->second->rails.empty())continue;
         skate3::assets::SkateMap part,sink;part.rails=o->second->rails;
-        skate3::assets::merge_skate_object(sink,part,origin_for(*o->second,d.at,d.yaw),d.yaw,"live"+std::to_string(k)+":"+d.name);
+        skate3::assets::merge_skate_object(sink,part,origin_for(*o->second,d),d.rows(),"live"+std::to_string(k)+":"+d.name);
         out.insert(out.end(),sink.rails.begin(),sink.rails.end());}
     return out;
+}
+// ==== DMO physics ==== (viewer/examples/dmo_physics.hpp; research/park_editor/entry_exit.md 5.12 - 5.14) a committed prop is a rigid
+// body at the held matrix: it falls, settles, can topple and freezes (FreezeIfNecessary 82DC3130), and stays in the pool frozen; restored
+// and released props join it frozen. The pool is the DeckLab's BodyPool (one simulation with the skater: the board and the skater hit
+// and push the props' meshes, a hit or another prop thaws a frozen one); without a lab tick it steps alone. Every prop's triangles are in
+// the collision world where its body is now, awake or frozen (TU3: the DMOPool line batches, Island::AcquireLineBatch 82764AB0 flag 2),
+// moved in place after each step that moved it, and left out of the contact queries. The props are saved where they are at the save:
+// SKATER.P DynamicObjectsBackEnd::Data in every profile save (82510698), a skate.Park object's block-B rows by Save Park (its ParkState
+// rows follow the body). HOST: the world copies (off-board / respawn BoardWorld, grind rails, grab splines) and the HOST layout are
+// synced when a body freezes > 5 mm from where they had it; the copies leave out props whose bodies are awake (resting_asset).
+inline const skate3::assets::AttribDatabase* physics_db=nullptr;
+inline std::map<std::string,std::optional<dmo_physics::Shape>> shapes; // catalogue name -> its body (nullopt: no hull boxes)
+inline std::uint64_t next_body=1;
+inline constexpr std::uint64_t park_body=1ull<<63;                     // a skate.Park object's body key: park_body | serial
+inline std::set<std::uint32_t> park_falling;                           // park object serials that are falling
+inline double physics_clock=0.0;
+inline const dmo_physics::Shape* shape(const std::string& name){
+    auto it=shapes.find(name);
+    if(it==shapes.end()){std::optional<dmo_physics::Shape> s;
+        if(const auto o=objects.find(name);o!=objects.end())s=dmo_physics::make_shape(*o->second,physics_db);
+        if(!s)std::cout<<"DMO_PHYSICS no body for "<<name<<" (no hull boxes): PROVISIONAL straight fall\n";
+        it=shapes.emplace(name,std::move(s)).first;}
+    return it->second?&*it->second:nullptr;
+}
+inline std::uint64_t new_body(const std::string& name){return dmo_physics::settings.ready&&shape(name)?next_body++:0;}
+inline void follow(Drop& d,const skate3::assets::ParkRows& rows){const auto p=world_spawner::prop_of(d.name,rows);d.at=p.at;d.yaw=p.yaw;d.rot=p.rot;}
+inline std::map<std::uint64_t,skate3::assets::ParkRows> synced_rows; // pool key -> its rows at the last world-copy sync (HOST)
+inline std::map<std::uint64_t,std::uint64_t> placed_moves;          // pool key -> the body's `moves` its line-query triangles are at
+// A pool body's triangles where it is now (TU3: the DMOPool line batches see each DMO where it is, 82764AB0 flag 2): replaced in place
+// in the collision world (CollisionWorld::move_dynamic); a skate.Park object's are written into the live park's collision too (a later
+// upload keeps them). False when the body has no triangle range in the last upload.
+inline bool place_triangles(skate3::viewer::DebugViewer& viewer,const std::string& map,const dmo_physics::Body& b){
+    const auto base=static_cast<std::uint32_t>(viewer.collision().static_count());
+    std::vector<skate3::Triangle> tris;
+    if(b.key&park_body){
+        const auto serial=static_cast<std::uint32_t>(b.key&0xFFFFFFFFu);
+        const auto* o=park_session::live?park_session::park.object(serial):nullptr;const auto r=park_session::object_ranges.find(serial);
+        if(!o||r==park_session::object_ranges.end()||r->second.second>park_session::collision.size())return false;
+        const auto* local=park_session::local_collision(park_session::arena_of(o->id));if(!local)return false;
+        const auto& w=o->rows; // park_session::rebuild_collision's own_mesh form
+        for(auto t:local->asset().triangles){for(auto& p:t.points){const auto v=p;
+            p={v.x*w[0][0]+v.y*w[1][0]+v.z*w[2][0]+w[3][0],v.x*w[0][1]+v.y*w[1][1]+v.z*w[2][1]+w[3][1],v.x*w[0][2]+v.y*w[1][2]+v.z*w[2][2]+w[3][2]};}tris.push_back(t);}
+        if(tris.size()!=r->second.second-r->second.first)return false;
+        std::copy(tris.begin(),tris.end(),park_session::collision.begin()+static_cast<std::ptrdiff_t>(r->second.first));
+        return viewer.move_dynamic_collision(base+static_cast<std::uint32_t>(park_offset+r->second.first),tris);
+    }
+    const auto it=drops.find(map);if(it==drops.end())return false;
+    for(std::size_t k=0;k<it->second.size()&&k<drop_ranges.size();++k){const auto& d=it->second[k];if(d.body!=b.key)continue;
+        const auto o=objects.find(d.name);if(o==objects.end())return false;
+        prop_triangles(*o->second,d,tris);
+        return viewer.move_dynamic_collision(base+drop_ranges[k].first,tris);}
+    return false;
+}
+// The collision the host's world copies take (the off-board / respawn BoardWorld, main loop on `dirty`): the collision world without the
+// props whose bodies are awake (falling, pushed, rocking) or not in the pool yet (HOST: a copy is ~0.4 s, so it is synced when a body
+// freezes; the line-query world itself has every prop where it is now). nullopt: no awake prop, the world's own asset is the copy.
+inline std::optional<skate3::CollisionAsset> resting_asset(const skate3::CollisionWorld& world,const std::string& map){
+    std::vector<std::pair<std::uint32_t,std::uint32_t>> awake;
+    const auto base=static_cast<std::uint32_t>(world.static_count());
+    const auto moving=[](std::uint64_t key){const auto* b=dmo_physics::find(key);return !b||!dmo_physics::frozen(*b);};
+    if(const auto it=drops.find(map);it!=drops.end())for(std::size_t k=0;k<it->second.size()&&k<drop_ranges.size();++k)
+        if(it->second[k].body&&moving(it->second[k].body)&&drop_ranges[k].second>drop_ranges[k].first)awake.push_back({base+drop_ranges[k].first,base+drop_ranges[k].second});
+    if(park_session::live)for(const auto& [serial,r]:park_session::object_ranges){const auto key=park_body|serial;const auto* b=dmo_physics::find(key);
+        if((park_falling.count(serial)||(b&&!dmo_physics::frozen(*b)))&&r.second>r.first)
+            awake.push_back({base+static_cast<std::uint32_t>(park_offset+r.first),base+static_cast<std::uint32_t>(park_offset+r.second)});}
+    if(awake.empty())return std::nullopt;
+    std::sort(awake.begin(),awake.end());
+    const auto& in=world.asset();
+    skate3::CollisionAsset out;out.name=in.name;out.spawn=in.spawn;out.heading=in.heading;out.mesh_names=in.mesh_names;out.filtered_meshes=in.filtered_meshes;
+    out.triangles.reserve(in.triangles.size());
+    std::uint32_t at=0;
+    for(const auto& [first,end]:awake){if(first>at)out.triangles.insert(out.triangles.end(),in.triangles.begin()+at,in.triangles.begin()+first);at=std::max(at,end);}
+    if(at<in.triangles.size())out.triangles.insert(out.triangles.end(),in.triangles.begin()+at,in.triangles.end());
+    return out;
+}
+inline void refresh_owned(skate3::viewer::DebugViewer& viewer,const std::string& map){
+    auto& owned=dmo_physics::owned;owned.clear();
+    const auto base=static_cast<std::uint32_t>(viewer.collision().static_count());
+    if(const auto it=drops.find(map);it!=drops.end())for(std::size_t k=0;k<it->second.size()&&k<drop_ranges.size();++k){const auto& d=it->second[k];
+        if(d.body&&drop_ranges[k].second>drop_ranges[k].first)owned.push_back({base+drop_ranges[k].first,base+drop_ranges[k].second});} // a body key: in the pool (a new one from the next tick)
+    if(park_session::live)for(const auto& b:dmo_physics::bodies)if(b.key&park_body){
+        const auto r=park_session::object_ranges.find(static_cast<std::uint32_t>(b.key&0xFFFFFFFFu));
+        if(r!=park_session::object_ranges.end()&&r->second.second>r->second.first)
+            owned.push_back({base+static_cast<std::uint32_t>(park_offset+r->second.first),base+static_cast<std::uint32_t>(park_offset+r->second.second)});}
+    std::sort(owned.begin(),owned.end());
+}
+// Pool membership, the due 1/60 s steps when the lab did not step the pool (at most 4 a frame), then the frozen / reset bodies, the
+// moving props following their bodies, and every moved body's line-query triangles where it is now.
+inline void physics_tick(skate3::viewer::DebugViewer& viewer,const std::string& map,double dt){
+    auto& live=drops[map];
+    bool membership=false;
+    for(std::size_t k=0;k<live.size();++k){auto& d=live[k];
+        if(dragging&&*dragging==k){if(d.body){dmo_physics::remove(d.body);synced_rows.erase(d.body);placed_moves.erase(d.body);d.body=0;membership=true;}continue;} // carried / pushed: out of the pool until let go
+        if(d.body&&!dmo_physics::find(d.body)){ // a falling prop without a body (a release, a reload): it goes on from where it is
+            const world_spawner::Prop p{d.name,d.at,d.yaw,d.rot,d.body};
+            if(const auto* s=shape(d.name)){dmo_physics::add(d.body,d.name,world_spawner::rows_of(p),*s);membership=true;}else d.body=0;}
+        else if(!d.body&&dmo_physics::settings.ready&&shape(d.name)){ // a restored or released prop: frozen in the pool where it is
+            const world_spawner::Prop p{d.name,d.at,d.yaw,d.rot,0};const auto rows=world_spawner::rows_of(p);
+            d.body=next_body++;dmo_physics::add(d.body,d.name,rows,*shape(d.name),true);synced_rows[d.body]=rows;membership=true;}
+    }
+    const auto park_owner=[](std::uint64_t key)->skate3::assets::ParkObject*{
+        const auto serial=static_cast<std::uint32_t>(key&0xFFFFFFFFu);
+        if(!park_session::live||(park_session::is_hidden&&park_session::is_hidden(serial)))return nullptr;
+        return park_session::park.object(serial);};
+    if(park_session::live&&dmo_physics::settings.ready)for(const auto& o:park_session::park.objects){ // the park's objects join the pool frozen
+        const auto key=park_body|o.serial;
+        if(dmo_physics::find(key)||(park_session::is_hidden&&park_session::is_hidden(o.serial)))continue;
+        const auto* r=park_session::recipe(o.id);const auto* s=r?shape(r->name):nullptr;if(!s)continue;
+        const bool falling=park_falling.count(o.serial)>0;dmo_physics::add(key,r->name,o.rows,*s,!falling);if(!falling)synced_rows[key]=o.rows;membership=true;}
+    const auto before=dmo_physics::bodies.size();
+    std::erase_if(dmo_physics::bodies,[&](const dmo_physics::Body& b){ // owners gone (deleted, picked up, another map)
+        const bool gone=b.key&park_body?park_owner(b.key)==nullptr:std::none_of(live.begin(),live.end(),[&](const Drop& d){return d.body==b.key;});
+        if(gone){synced_rows.erase(b.key);placed_moves.erase(b.key);if(b.key&park_body)park_falling.erase(static_cast<std::uint32_t>(b.key&0xFFFFFFFFu));}
+        return gone;});
+    if(membership||dmo_physics::bodies.size()!=before)refresh_owned(viewer,map);
+    if(!dmo_physics::active()){physics_clock=0.0;dmo_physics::lab_steps=0;dmo_physics::events.clear();return;}
+    if(std::exchange(dmo_physics::lab_steps,0))physics_clock=0.0; // the lab stepped the pool with the skater (one simulation)
+    else{ // no lab tick this frame: the pool steps alone
+        physics_clock+=dt;
+        for(int steps=0;physics_clock>=1.0/60.0&&steps<4;++steps){physics_clock-=1.0/60.0;dmo_physics::step(viewer.collision());}
+        if(physics_clock>=1.0/60.0)physics_clock=0.0; // a long frame: the backlog is dropped (HOST)
+    }
+    bool sync=false,layout=false,park_changed=false,moved_any=false;
+    const auto moved=[](std::uint64_t key,const skate3::assets::ParkRows& rows){
+        const auto it=synced_rows.find(key);if(it==synced_rows.end())return true;float d=0.f;
+        for(std::size_t r=0;r<4;++r)for(std::size_t k=0;k<3;++k)d=std::max(d,std::fabs(it->second[r][k]-rows[r][k]));return d>.005f;};
+    for(const auto& e:std::exchange(dmo_physics::events,{})){ // frozen (FreezeIfNecessary) or reset bodies
+        const bool shifted=moved(e.key,e.rows);moved_any=true;
+        if(shifted){sync=true;synced_rows[e.key]=e.rows;}
+        if(e.key&park_body){const auto serial=static_cast<std::uint32_t>(e.key&0xFFFFFFFFu);
+            if(auto* o=park_session::park.object(serial))o->rows=e.rows;
+            if(park_falling.erase(serial)>0||shifted){park_changed=true;sync=true;}continue;}
+        for(auto& d:live)if(d.body==e.key){follow(d,e.rows);layout=layout||shifted;}
+    }
+    for(const auto& b:dmo_physics::bodies){ // the moving props follow their bodies (a park object's ParkState rows: Save Park writes them)
+        if(dmo_physics::frozen(b))continue;moved_any=true;
+        const auto rows=dmo_physics::rows_of(b);
+        if(b.key&park_body){if(auto* o=park_owner(b.key))o->rows=rows;continue;}
+        for(auto& d:live)if(d.body==b.key)follow(d,rows);
+    }
+    static const long line_trace=[]{char* e=nullptr;std::size_t len=0;long v=0;if(_dupenv_s(&e,&len,"SKATE3_DMO_LINE")==0&&e!=nullptr)v=std::atol(e);std::free(e);return v;}(); // diagnostic
+    for(const auto& b:dmo_physics::bodies){ // the line-query triangles where each moved body is now
+        auto& placed=placed_moves[b.key];if(placed==b.moves)continue;
+        const bool ok=place_triangles(viewer,map,b);placed=b.moves;
+        if(line_trace>0&&(b.moves%static_cast<std::uint64_t>(line_trace)==0||dmo_physics::frozen(b))){ // SKATE3_DMO_LINE=N: a host line query down onto the prop
+            const auto rows=dmo_physics::rows_of(b);
+            const skate3::Vec3 from{dmo_physics::fw(b.body[4]),dmo_physics::fw(b.body[5])+3.f,dmo_physics::fw(b.body[6])}; // 3 m above the centre of mass
+            const auto hit=viewer.collision().debug_raycast(from,{0.f,-1.f,0.f},10.f,false);
+            const bool prop=hit&&dmo_physics::owns(hit->triangle);
+            std::cout<<"DMO_LINE "<<b.name<<" move "<<b.moves<<(dmo_physics::frozen(b)?" (frozen)":" (awake)")<<(ok?"":" (triangles not placed)")<<": a line down from "<<from.x<<','<<from.y<<','<<from.z
+                     <<(hit?" hits triangle "+std::to_string(hit->triangle)+(prop?" (a pool prop's)":" (not a prop's)")+" at y "+std::to_string(hit->point.y):std::string(" hits nothing"))
+                     <<"; body origin "<<rows[3][0]<<','<<rows[3][1]<<','<<rows[3][2]<<'\n';}
+    }
+    if(!moved_any)return;
+    if(park_changed)park_session::park.dirty=true;
+    rebuild(viewer,map,nullptr,false); // the props drawn where their bodies are
+    if(sync)dirty=true;                // the world copies (off-board / respawn / grind rails / grab splines) where they froze
+    if(layout)save(map);               // the HOST layout copy
+    world_spawner::shown_preview.reset(); // the upload dropped the spawner's held preview: drawn again on its next tick
 }
 }
 
@@ -400,6 +749,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // its rows come from TU3's terrain reader (park_piece_rotation, research/PARK_TEMPLATES.md), the tint is its i_tint_colour.
         const auto read_park_layout=[&](const std::filesystem::path& file){
             std::ifstream layout(file);std::size_t n=0;
+            if(park_session::archives.empty())park_session::set_archives(options.game_big_dir); // the models come from the game data
             for(std::string line;std::getline(layout,line);){
                 std::istringstream in(line);std::string asset;viewer::DebugViewerOptions::MapObject object;
                 if(!(in>>asset>>object.position[0]>>object.position[1]>>object.position[2]>>object.yaw))continue;
@@ -408,11 +758,17 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(std::array<float,3> t{};in>>t[0]>>t[1]>>t[2])object.tint=t; // block A tint (sub_82868318; tag 1 files store kWhite)
                 }
                 object.path=viewer::host::resolve_demo_asset("private/parks/objects/"+asset+".skate");
-                if(std::filesystem::exists(object.path)){options.map_objects.push_back(std::move(object));++n;}
+                std::uint64_t arena=0;if(asset.size()==18&&asset.starts_with("0x"))try{arena=std::stoull(asset.substr(2),nullptr,16);}catch(const std::exception&){}
+                if(park_session::has_model(arena)||std::filesystem::exists(object.path)){options.map_objects.push_back(std::move(object));++n;}
             }
             return n;
         };
-        read_park_layout(viewer::host::resolve_demo_asset("private/parks/"+options.map.stem().string()+".layout"));
+        bool park_layout_override=false;
+        { // --park-layout FILE (HOST test hook): read this layout instead of the park (park_session.hpp) / the old private/parks/<map>.layout
+            std::filesystem::path layout=viewer::host::resolve_demo_asset("private/parks/"+options.map.stem().string()+".layout");
+            for(int a=3;a+1<argc;++a)if(std::string_view(argv[a])=="--park-layout"){layout=argv[a+1];park_layout_override=true;}
+            read_park_layout(layout);
+        }
         options.board_body_id=profile.board?7u:1u;
         // This host publishes board parts only. Body2 is a wheel, not a
         // skater; bind Low follow to the deck's +Z riding direction.
@@ -501,12 +857,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool explicit_render_location=false; // ==== worlds ==== --render-location given: keep it over the world's own
         std::optional<std::array<float,16>> arrival_teleport; // ==== worlds ==== a Challenge Map destination in this world, teleported to once loaded
         std::string world_override; // ==== worlds ==== --world NAME: the world (park variant) this map is entered as, e.g. dist_megapark_full
+        bool host_park_collision=false; // ==== skate.Park ==== --host-park-collision: placed pieces use their visible triangles (old HOST path)
         bool spawn_ground=false; // ==== worlds ==== --spawn-ground: put --spawn on the ground below it (a walk-in teleport's exit locator)
         std::optional<float> spawn_yaw; // --spawn-yaw DEG: the spawn deck's heading, atan2(forward.x, forward.z) as the trace yaw_deg (HOST test placement; default +Z)
         std::vector<std::string> drop_objects; // ==== object dropper ==== --drop-object NAME[,FORWARD[,RIGHT[,YAW_DEG]]] (research/OBJECT_DROPPER.md)
         std::optional<std::uint64_t> dropper_open_at;
         std::string dropper_live_test;
         std::optional<std::uint64_t> dropper_reset_at;
+        std::optional<std::uint64_t> autosave_at; // --autosave-at FRAME: a profile save then (HOST test hook for TU3's cMsgInitAutosave 0x478AA499)
         std::optional<std::pair<std::uint64_t,std::uint64_t>> drag_test;
         bool host_prop_drag=false; // --host-prop-drag: the old HOST RB carry (NOT retail: TU3 moves DMOs off-board via OffBoard_Pushing::MoveObject 82D45318) // --dropper-drag-test FROM,TO: HOST stand-in for holding RB on those frames // --dropper-reset-at FRAME: HOST test stand-in for the Back button (Reset All Props) // --dropper-live-test NAME: HOST test, at frame 60 a live drop 4 m ahead through the menu's live path // --dropper-open-at FRAME: HOST test stand-in for LB + B on that presented frame
         bool dropper_list=false; // --dropper-list: print the retail catalog (parkassets.big dynamic recipe) and continue
@@ -541,6 +899,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::filesystem::path camera_profile_path="private/camera.s3cam";bool retail_camera=true,camera_goofy=false,camera_shake=true;std::uint64_t camera_trace_every=0;
         bool menu_enabled=true,open_menu=false,open_freeskate_options=false,scene_picker=false;int scene_row=1;bool cas_scene=false,cas_resume=false;viewer::host::PauseMenuOptions menu_options;std::string open_menu_screen,menu_inputs;
         std::array<std::array<float,2>,2> menu_test_sticks{}; // --menu-input lstick= / rstick= (the park editor's cursor and camera)
+        // --menu-input "F:pad=lt+a/N": buttons / triggers held for N frames (default 1), OR-ed into the pad the FE (menu_buttons +
+        // pad_triggers: TU3's key codes, presses and releases) and the GodHand (park_editor::read_input: D-pad elevate / zoom, LT the
+        // advanced modifier) read; names a b x y lb rb lt rt up down left right back start lclick rclick, "pad=none" releases
+        struct{WORD buttons=0;BYTE lt=0,rt=0;int frames=0;} menu_test_pad;
         std::filesystem::path mission_leader_model="private/npcs/leaders/giovanni_reda.s3skater";std::vector<std::pair<std::uint64_t,std::filesystem::path>> mission_shots;std::optional<std::filesystem::path> mission_complete_shot;std::optional<float> mission_follow_diag; // --mission-follow-diag LAG: every 2 s put the player LAG seconds behind the FTL leader on its line (HOST test stand-in for a human follower)
         std::string mission_inspect,mission_entry_inputs;std::filesystem::path mission_bundle="private/missions/University.s3mission",native_profile_dir="private/profile",career_progress_path="private/career-progress.s3host";
         for (int i = 3; i < argc; ++i) {
@@ -639,6 +1001,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--dropper-open-at"&&i+1<argc){dropper_open_at=std::stoull(argv[++i]);continue;}
             if(arg=="--dropper-live-test"&&i+1<argc){dropper_live_test=argv[++i];continue;}
             if(arg=="--dropper-reset-at"&&i+1<argc){dropper_reset_at=std::stoull(argv[++i]);continue;}
+            if(arg=="--autosave-at"&&i+1<argc){autosave_at=std::stoull(argv[++i]);continue;}
+            if(arg=="--game-region"&&i+1<argc){park_editor::game_region_override=static_cast<std::uint32_t>(std::stoul(argv[++i],nullptr,0));continue;} // ==== skate.Park ==== XGetGameRegion stand-in (Dr Pepper rows: 0xFF only)
             if(arg=="--host-prop-drag"){host_prop_drag=true;continue;}
             if(arg=="--dropper-drag-test"&&i+1<argc){const std::string v=argv[++i];const auto c=v.find(',');drag_test=std::pair{std::stoull(v.substr(0,c)),std::stoull(v.substr(c+1))};continue;}
             if(arg=="--spawn-yaw"&&i+1<argc){spawn_yaw=std::stof(argv[++i]);continue;}
@@ -652,6 +1016,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--host-board-own-contacts"){host_board_own_contacts=true;continue;} // diagnostic: rider contacts count as board ground contacts
             if(arg=="--grind-edges"&&i+1<argc){grind_edges_radius=std::stof(argv[++i]);continue;} // diagnostic: grind primitives near the spawn
             if(arg=="--grind-manager-trace"){grind_manager_trace=true;continue;} // diagnostic: GRIND_MANAGER lines
+            if(arg=="--park-layout"&&i+1<argc){++i;continue;} // read before the map loads (the player's park layout stand-in)
+            if(arg=="--park-test-piece"&&i+4<argc){i+=4;continue;} // read with the park world (HOST test hook)
+            if(arg=="--grant-unlock"&&i+2<argc){i+=2;continue;} // read with the session unlocks (HOST test hook)
+            if(arg=="--park-test-unmounted-dlc-rows"){park_editor::test_unmounted_dlc_rows=true;continue;} // HOST test hook: list rows of unmounted packs (the 0xC0 item)
+            if(arg=="--host-park-collision"){host_park_collision=true;continue;} // skate.Park pieces collide through their visible triangles
+            if(arg=="--park-unfused-collision"){options.park_unfused_collision=true;continue;} // pieces keep their own meshes (no TU3 fuse)
             if(arg=="--dump-tris"&&i+1<argc){std::string t=argv[++i];std::replace(t.begin(),t.end(),',',' ');std::istringstream in(t);std::array<float,4> v{};if(!(in>>v[0]>>v[1]>>v[2]>>v[3]))throw std::runtime_error("--dump-tris expects X,Y,Z,R");dump_tris=v;continue;} // diagnostic
             if(arg=="--hippy-trace"){hippy_trace=true;continue;} // ==== hippy ==== per-tick deck / root / COM / feet heights
             if(arg=="--host-feet-deck"){host_feet_deck=true;continue;} // ==== hippy ==== diagnostic: no feet-in-deck-box publication
@@ -784,16 +1154,68 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(viewer::host::WorldDirectory::same(viewer::host::WorldDirectory::map_stem(w->stream),options.map.stem().string()))return w;
             return worlds.find(options.map.stem().string());
         }();
-        if(here_world&&here_world!=worlds.find(options.map.stem().string())&&!here_world->park.empty()){
-            // A park variant entered by name shows its authored layout (its .park file, tools/park/export_park_templates.py ->
-            // private/parks/templates/<stem>.layout) instead of the player's own park.
-            auto stem=here_world->park;std::replace(stem.begin(),stem.end(),'\\','/');
-            const auto base=std::string("private/parks/templates/")+std::filesystem::path(stem).stem().string();
-            const auto layout=viewer::host::resolve_demo_asset(base+".layout"),objects=viewer::host::resolve_demo_asset(base+".objects.layout");
-            if(std::filesystem::exists(layout)){options.map_objects.clear(); // terrain pieces (block A), then the dynamic objects (block B)
-                const auto pieces=read_park_layout(layout);const auto dmos=std::filesystem::exists(objects)?read_park_layout(objects):std::size_t{0};
-                std::cout<<"WORLD park template "<<here_world->park<<": "<<pieces<<" pieces, "<<dmos<<" objects\n";}
-            else std::cout<<"WORLD park template "<<here_world->park<<" not exported ("<<layout.string()<<")\n";
+        park_session::spark_dir=native_profile_dir/"SPARK_SKATER";
+        park_session::world_lookup=[worlds](std::uint64_t id)->std::pair<std::string,std::string>{
+            const auto name=park_session::world_of_template(worlds,id);
+            const auto* w=name.empty()?nullptr:worlds.find(name);
+            return w?std::pair<std::string,std::string>{w->stream,w->title}:std::pair<std::string,std::string>{};};
+        park_session::live=false;
+        if(here_world&&here_world->skate_park&&!park_layout_override){
+            // ==== skate.Park ==== the park backend (park_session.hpp): a My Parks park staged for this world, else the current park when
+            // it belongs to this world (an in-place reload after editing), else the world's own .park read from the game data. The
+            // pieces are drawn from their converted models and collide through their retail ClusteredMesh (debug_viewer.cpp).
+            park_session::set_archives(options.game_big_dir);park_session::load_recipes();
+            if(park_session::staged){
+                park_session::park=assets::ParkState::from_saved(*park_session::staged);
+                if(park_session::staged_record)park_session::park.record=*park_session::staged_record;
+                park_session::park.dirty=false;park_session::park_world=here_world->world;
+                std::cout<<"PARK loaded saved park '"<<park_session::park.record.name<<"' ("<<park_session::park.pieces.size()<<" pieces, "<<park_session::park.objects.size()<<" objects)\n";
+                park_session::staged.reset();park_session::staged_record.reset();
+            }else if(park_session::park_world!=here_world->world){
+                park_session::park={};
+                if(const auto t=park_session::load_template(options.game_big_dir,here_world->park))park_session::park=assets::ParkState::from_saved(*t);
+                else if(here_world==worlds.find(options.map.stem().string())&&!options.map_objects.empty()){ // the port's old HOST layout (private/parks/<map>.layout): imported once
+                    for(const auto& o:options.map_objects){const auto id=std::stoull(o.path.stem().string().substr(2),nullptr,16);
+                        const auto rows=o.rotation?assets::ParkRows{{(*o.rotation)[0],(*o.rotation)[1],(*o.rotation)[2],o.position}}:assets::park_rows_yaw(o.position,o.yaw);
+                        std::uint64_t recipe_id=0;for(const auto& r:park_session::recipes)if(r.arena_id==id){recipe_id=r.id;break;}
+                        if(recipe_id)park_session::park.add_piece(recipe_id,rows,o.tint.value_or(std::array<float,3>{1,1,1}));}
+                    std::cout<<"PARK imported the old private/parks layout: "<<park_session::park.pieces.size()<<" pieces\n";}
+                park_session::park.record={};park_session::park.dirty=false;park_session::park_world=here_world->world;
+                if(options.game_big_dir)try{park_session::park.template_id=park_session::world_park_id(assets::load_attrib_database(*options.game_big_dir/"db.big"),here_world->world);}catch(const std::exception&){}
+            }
+            // --park-test-piece NAME X Y Z (HOST test hook, repeatable): commit a recipe piece into the live park at load (identity rotation,
+            // the recipe's default tint), then the provider's teleporter pass (0x8287B918) as a commit would run it.
+            for(int a=3;a+4<argc;++a)if(std::string_view(argv[a])=="--park-test-piece"){
+                const std::string want=argv[a+1];
+                const assets::DropperCatalogItem* r=nullptr;for(const auto& c:park_session::recipes)if(c.name==want){r=&c;break;}
+                if(!r){std::cout<<"PARK test piece "<<want<<": no such recipe\n";continue;}
+                const assets::ParkRows rows{1,0,0,0,1,0,0,0,1,std::stof(argv[a+2]),std::stof(argv[a+3]),std::stof(argv[a+4])};
+                park_session::park.add_piece(r->id,rows,{1.f,1.f,1.f});
+                std::cout<<"PARK test piece "<<want<<" at "<<rows[3][0]<<','<<rows[3][1]<<','<<rows[3][2]<<'\n';
+                if(park_editor::terrain_vi.empty())if(const auto* db=park_session::database(options.game_big_dir))park_editor::load_terrain_vi(*db);
+                park_editor::rebuild_teleporters();
+            }
+            options.map_objects.clear();std::size_t missing=0;
+            // The live park: pieces drawn through the dynamic props from the park palette (every recipe model, registered before the
+            // native world step) and collision fused by the host (park_session::rebuild_collision), so the editor changes them in place.
+            park_session::live=true;options.park_palette.clear();
+            {std::set<std::uint64_t> seen;
+             for(const auto& r:park_session::recipes){if(!r.arena_id||!seen.insert(r.arena_id).second)continue;
+                 const auto path=viewer::host::resolve_demo_asset("private/parks/objects/"+park_session::hex_id(r.arena_id)+".skate");
+                 if(park_session::has_model(r.arena_id)||std::filesystem::exists(path))options.park_palette.push_back({r.arena_id,path});}}
+            const auto add=[&](std::uint64_t id,const assets::ParkRows& rows,const std::optional<std::array<float,3>>& tint){
+                const auto arena=park_session::arena_of(id);
+                viewer::DebugViewerOptions::MapObject object;object.static_render=false;object.collide=false; // drawn / collided by the live park
+                // SkateParkView fuses the committed terrain pieces except IgnoreFuser ones (flag 2, 0x828662B8); DMOs collide on their own.
+                const auto* r=park_session::recipe(id);object.park_fuse=r&&r->terrain&&r->ignore_fuser!=1;
+                object.path=viewer::host::resolve_demo_asset("private/parks/objects/"+park_session::hex_id(arena?arena:id)+".skate");
+                object.position=rows[3];object.rotation=std::array<std::array<float,3>,3>{rows[0],rows[1],rows[2]};object.tint=tint;
+                if(arena&&(park_session::has_model(arena)||std::filesystem::exists(object.path)))options.map_objects.push_back(std::move(object));else ++missing;
+            };
+            for(const auto& p:park_session::park.pieces)add(p.id,p.rows,p.tint);
+            for(const auto& o:park_session::park.objects)add(o.id,o.rows,std::nullopt);
+            std::cout<<"WORLD park "<<here_world->world<<": "<<park_session::park.pieces.size()<<" pieces, "<<park_session::park.objects.size()<<" objects"
+                     <<(missing?", "+std::to_string(missing)+" without a model in the game data":std::string())<<'\n';
         }
         if(here_world&&!explicit_render_location&&options.shadow_location!="cas"&&!here_world->render_location.empty()){
             // The world's render_locations collection (world field 7E23D10785C43717: sun, fog, colour cube, exposure, bloom, sky anchor),
@@ -948,7 +1370,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 options.native_material_maps=pro_materials;
                 std::cout<<"NATIVE_CHARACTER recipe profile "<<pro_materials.string()<<'\n';
             }
-            std::cout<<"NATIVE_CHARACTER original pixel equations; original diffuse + recipe base/highlight RGB, authored default SH, full-opacity instance; TU3 CSM shadows (static world-shadow map not implemented); S3 color/vertex/SH/frame producers pending\n";
+            std::cout<<"NATIVE_CHARACTER original pixel equations; original diffuse + recipe base/highlight RGB, authored default SH, full-opacity instance; TU3 CSM shadows + static world-shadow map (shadowWorld); S3 color/vertex/SH/frame producers pending\n";
 #else
             std::cout<<"NATIVE_CHARACTER unavailable in this binary; regenerate src/generated/character_native.glsl and reconfigure CMake. Using approximate character shading.\n";
 #endif
@@ -1015,11 +1437,32 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             const auto earned=viewer::host::completion_character_unlocks(viewer::host::resolve_demo_asset("private/mission-data/character-unlocks.tsv"),session.career_progress->completed);
             for(const auto& recipe:earned)new_unlock=session.saved_unlocks.unlock(1,assets::native_unlock_name_hash(recipe))||new_unlock;
         }
+        { // --grant-unlock CATEGORY NAME (HOST test hook): a profile grant (Unlock 82503C30, mIsNew = 1) into the session's unlocks, once
+            static bool granted=false;
+            for(int a=3;a+2<argc&&!granted;++a)if(std::string_view(argv[a])=="--grant-unlock"){
+                const auto category=static_cast<std::uint32_t>(std::stoul(argv[a+1]));
+                if(session.saved_unlocks.unlock(category,assets::native_unlock_name_hash(argv[a+2]))){new_unlock=true;
+                    std::cout<<"UNLOCK_SAVE granted "<<argv[a+2]<<" (category "<<category<<", new "<<session.saved_unlocks.is_new(category,assets::native_unlock_name_hash(argv[a+2]))<<")\n";}
+                granted=true;
+            }
+        }
+        // ==== skate.Park editor ==== the newly-unlocked clear of 828A2A08 -> 82511688 runs where this world is unloaded (the map
+        // travel at the end of the frame loop); its cleared bytes reach SKATER.P with this load's profile write (unlock_component_dirty).
         session.unlock_component_dirty=session.unlock_component_dirty||new_unlock;
         if(session.unlock_component_dirty&&session.unlock_component_writable)try{profile_save.set_unlocks(session.saved_unlocks);profile_save.write();session.unlock_component_dirty=false;}
         catch(const std::exception& error){std::cerr<<error.what()<<"; runtime unlocks retained\n";}
         menu_options.unlocked_skater_recipes=viewer::host::saved_character_unlocks(session.saved_unlocks,viewer::host::resolve_demo_asset("private/menu/freeplay-roster.txt"));
 #endif
+        // ==== skate.Park editor ==== the catalogue's UnlockablesBackEndCore::IsUnlocked 0x82503AE0 (fromDLC 1): the profile's granted
+        // set (SKATER.P 0xDC90B828, this run's chunk), then the DLC packs' data/unlocks/*.unlock grants (park_editor_host.hpp)
+        park_editor::unlock_query=[&session](std::uint32_t category,std::string_view name){
+            const auto id=assets::native_unlock_name_hash(name);
+            if(session.saved_unlocks.contains(category,id))return true;
+            const auto sources=assets::cas_sources();
+            return sources&&sources->dlc_granted(category,id);};
+        // 82503B60: the profile record's mIsNew (a DLC grant's record is never new: Unlock 82503C30 writes 0 for the DLC set)
+        park_editor::unlock_new_query=[&session](std::uint32_t category,std::string_view name){
+            return session.saved_unlocks.is_new(category,assets::native_unlock_name_hash(name));};
         // Loading presentation. A placeholder viewer owns the window and animates the original loading screen (screens/main/tiploader) while this
         // district loads: on a reload the previous district's menu keeps the loading screen alive; on first launch the freshly loaded menu does.
         std::unique_ptr<viewer::host::PauseMenuHost> previous_menu=std::move(carried_loader);
@@ -1097,6 +1540,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::unique_ptr<viewer::host::MissionHost> mission_host;
         if(mission_entries_enabled)mission_host=std::make_unique<viewer::host::MissionHost>(viewer::host::resolve_demo_asset(mission_bundle),mission_inspect,worlds.district_of(options.map),false,session.active);
         if(mission_host)mission_host->set_worlds(&worlds); // ==== worlds ====
+        if(mission_host&&park_session::live){ // ==== skate.Park ==== the loaded park's teleporters (block E, 8286D410 -> 8286D6E8)
+            std::vector<viewer::host::MissionHost::ParkTeleport> t;
+            for(const auto& s:park_session::teleport_slots())if(s.start_set&&s.end_set)t.push_back({s.start,s.end});
+            for(const auto& slot:t)std::cout<<"PARK teleporter start "<<slot.start[12]<<','<<slot.start[13]<<','<<slot.start[14]<<" -> end "<<slot.end[12]<<','<<slot.end[13]<<','<<slot.end[14]<<'\n';
+            if(!t.empty())std::cout<<"PARK teleporters: "<<t.size()<<" slot(s) set\n";
+            mission_host->set_park_teleports(std::move(t));
+        }
         if(mission_host&&session.career_progress)mission_host->restore_career(*session.career_progress);
         // ==== missions ==== follow the leader: the accepted challenge's retail AI lines, the leader's recent positions (the
         // --mission-follow-diag trail), the bail edge and the follow-indicator request last reported.
@@ -1129,6 +1579,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #else
         if(!mission_inspect.empty())throw std::runtime_error("--mission-inspect needs SKATE3_BUILD_MISSIONS=ON");
 #endif
+        std::array<ftl_ribbon::Style,3> park_ribbon_styles{};bool park_ribbons_ready=false;      // ==== skate.Park ==== editor ribbons
 #if defined(SKATE3_HAS_MISSIONS)
         if(mission_host&&menu)mission_host->populate_map(menu->mission_map_model());
 #endif
@@ -1149,6 +1600,21 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         options.defer_character_presentation=scene_picker||session.active||(arrival&&(arrival->leave_scene||arrival->resume_career));
         static std::vector<skate3::assets::DropperCatalogItem> dropper_catalog_store; // ==== object dropper ==== LB + B menu catalogue
         static std::map<std::string,std::array<float,6>> dropper_bounds;               // "dmo:<name>" -> local AABB (cursor preview)
+        { // ==== skate.Park ==== placed pieces collide through their models' own ClusteredMesh: parkassets.big, then the DLC packs
+            options.park_model_archives.clear();
+            const auto parkassets=(options.game_big_dir?options.game_big_dir->parent_path():std::filesystem::path("../data"))/"content/parkassets.big";
+            if(host_park_collision)std::cout<<"PARK_COLLISION --host-park-collision: pieces collide through their visible triangles (HOST comparison path)\n";
+            else{
+                if(std::filesystem::exists(parkassets))options.park_model_archives.push_back(parkassets);
+                try{for(const auto& big:assets::find_dlc_bigs())options.park_model_archives.push_back(big);}catch(const std::exception&){}
+            }
+            if(!options.map_objects.empty()||!options.park_palette.empty()){ // the models themselves: read from the game data
+                if(park_session::archives.empty())park_session::set_archives(options.game_big_dir);
+                options.park_models=park_session::model_library();
+            }
+            if(!options.map_objects.empty()&&options.park_model_archives.empty())
+                std::cout<<"PARK_COLLISION no park archives (content/parkassets.big next to --game-data): pieces collide through their visible triangles (HOST)\n";
+        }
         { // ==== object dropper ==== retail objects read directly from the user's parkassets.big
             options.map_objects.erase(std::remove_if(options.map_objects.begin(),options.map_objects.end(),[](const auto& o){return static_cast<bool>(o.retail);}),options.map_objects.end());
             try{
@@ -1169,6 +1635,19 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         dropper_live::objects[item.name]=o;options.dropper_palette.push_back(o);}
                     catch(const std::exception& e){std::cout<<"DROPPER skip "<<item.name<<": "<<e.what()<<'\n';}
                 }
+                // The DMOs' retail models (parkassets.big, the park model library) in the park palette, registered before the native world
+                // step so their materials (dynamicobject / alphatestdynamicobject) run the DMO programs: a park world's palette already
+                // holds every recipe model; an open world adds the catalogue's (dropper_live::rebuild draws a live prop from it).
+                for(const auto& item:catalog)if(item.arena_id)dropper_live::arenas[item.name]=item.arena_id;
+                if(!park_session::live){ // (an earlier set_archives may have run before --game-data was known: parkassets.big missing)
+                    if(park_session::archives.empty()||std::find(park_session::archives.begin(),park_session::archives.end(),parkassets)==park_session::archives.end())
+                        park_session::set_archives(options.game_big_dir);
+                    std::set<std::uint64_t> seen;
+                    for(const auto& item:catalog)if(item.arena_id&&seen.insert(item.arena_id).second&&park_session::has_model(item.arena_id))
+                        options.park_palette.push_back({item.arena_id,viewer::host::resolve_demo_asset("private/parks/objects/"+park_session::hex_id(item.arena_id)+".skate")});
+                    if(!options.park_palette.empty())options.park_models=park_session::model_library();
+                    std::cout<<"DROPPER palette: "<<options.park_palette.size()<<" DMO models from the park model library (open world)\n";
+                }
                 { // objects placed with the LB + B menu: private/parks/<map>.layout lines "dmo:<name> x y z yaw" (HOST save), restored live
                     std::ifstream layout(viewer::host::resolve_demo_asset("private/parks/"+options.map.stem().string()+".layout"));
                     for(std::string line;std::getline(layout,line);){
@@ -1178,7 +1657,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(!item){std::cout<<"DROPPER layout: unknown "<<asset<<'\n';continue;}
                         const auto stem=options.map.stem().string();
                         if(dropper_live::loaded_stems.count(stem))continue; // already live this session (kept over reloads)
-                        dropper_live::drops[stem].push_back({item->name,placed.position,placed.yaw});
+                        if(here_world&&!here_world->skate_park)continue; // ==== world spawner ==== an open world's spawned DMOs are not saved (null locator id, entry_exit.md 5.16): no HOST restore
+                        dropper_live::Drop d{item->name,placed.position,placed.yaw,std::nullopt};
+                        if(std::array<float,4> q{};in>>q[0]>>q[1]>>q[2]>>q[3])d.rot=assets::park_piece_rotation(q); // a tilted prop (world spawner)
+                        dropper_live::drops[stem].push_back(std::move(d));
                     }
                     dropper_live::loaded_stems.insert(options.map.stem().string());
                 }
@@ -1198,10 +1680,172 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         }
         options.live_character=cas_scene; // ==== Create-A-Skater ==== the skater is swapped in place (DebugViewer::replace_character)
         viewer::DebugViewer viewer(options);
+        { // RenderMan+0x34786 = this world's IsSkatePark (828A2D28 -> message 0x4B6965CE -> 8279EBA0 on the world load): the DMOs'
+          // `skatepark` / `default` technique (0x827C1188), riding or editing; the same IsSkatePark test as the crossbar's park modes
+            static const std::array<std::string_view,4> parks{"StartPark","IndustrialSkatePark","DownTownSkatePark","MegaPark"};
+            const bool skate_park_world=here_world?here_world->skate_park:std::find(parks.begin(),parks.end(),options.map.stem().string())!=parks.end();
+            viewer.set_world_skatepark(skate_park_world);
+            dropper_live::fade_gate=!skate_park_world; // ==== DMO ghost ==== Presentation+0x2E658 (8279EBA0, the same message): the distance fade
+            {char* off=nullptr;std::size_t len=0; // HOST A / B switch: SKATE3_DMO_FADE=0 closes the fade gate
+                if(_dupenv_s(&off,&len,"SKATE3_DMO_FADE")==0&&off!=nullptr&&std::string_view(off)=="0"){dropper_live::fade_gate=false;std::cout<<"DMO_FADE off (SKATE3_DMO_FADE=0)\n";}
+                std::free(off);}
+            dropper_live::fade_eye.reset();dropper_live::fade_drawn.clear();
+        }
         { // ==== object dropper ==== this map's live props survive an in-place reload (the renderer / collision start empty)
             const auto& tri=viewer.collision().asset().triangles;const auto first=viewer.collision().static_count();
             dropper_live::load_dynamic.assign(tri.begin()+static_cast<std::ptrdiff_t>(first),tri.end());
+            if(park_session::live)park_session::rebuild_collision(); // ==== skate.Park ==== the live park's fused collision
+            park_editor::hand.reset();park_editor::hidden.clear();park_editor::fresh.clear(); // a new viewer: the GodHand's world callbacks rebind
+            { // ==== DMO physics ==== the deck profile's simulation block (TU3 steps DMOs in the skater's rw::physics simulation) + db.big
+                dropper_live::physics_db=park_session::database(options.game_big_dir);
+                if(!dmo_physics::settings.ready)dmo_physics::configure(profile,dropper_live::physics_db);
+                dropper_live::load_fade(dropper_live::physics_db); // ==== DMO ghost ==== livingworld_models/dynamicobjects' distances
+                // the World's TerrainPool (DmoGround #2, dmo_physics.hpp): the live park's committed pieces' own meshes at their rows in the
+                // SkateParkView order (park view_order, as the fuse walks it), held pieces left out; a piece whose box misses is skipped (HOST)
+                dmo_physics::terrain_pool=[](const skate3::research::WorldQueryBox& box,std::vector<skate3::Triangle>& out){
+                    if(!park_session::live)return;
+                    const auto f=[](std::uint32_t w){return std::bit_cast<float>(w);};
+                    const auto misses=[&](const float lo[3],const float hi[3]){for(int k=0;k<3;++k)if(lo[k]>f(box.maximum[k])||f(box.minimum[k])>hi[k])return true;return false;};
+                    for(const auto index:park_session::park.view_order()){const auto& p=park_session::park.pieces[index];
+                        if(park_session::is_hidden&&park_session::is_hidden(p.serial))continue;
+                        const auto arena=park_session::arena_of(p.id);const auto* local=park_session::local_collision(arena);if(!local)continue;
+                        const auto& r=p.rows;
+                        const auto place=[&r](skate3::Vec3 v){return skate3::Vec3{v.x*r[0][0]+v.y*r[1][0]+v.z*r[2][0]+r[3][0],v.x*r[0][1]+v.y*r[1][1]+v.z*r[2][1]+r[3][1],v.x*r[0][2]+v.y*r[1][2]+v.z*r[2][2]+r[3][2]};};
+                        static std::map<std::uint64_t,std::array<skate3::Vec3,2>> bounds; // the model's own collision box, model space
+                        auto it=bounds.find(arena);
+                        if(it==bounds.end()){std::array<skate3::Vec3,2> b{skate3::Vec3{1e30f,1e30f,1e30f},skate3::Vec3{-1e30f,-1e30f,-1e30f}};
+                            for(const auto& t:local->asset().triangles)for(const auto& v:t.points){b[0]={std::min(b[0].x,v.x),std::min(b[0].y,v.y),std::min(b[0].z,v.z)};b[1]={std::max(b[1].x,v.x),std::max(b[1].y,v.y),std::max(b[1].z,v.z)};}
+                            it=bounds.emplace(arena,b).first;}
+                        float plo[3]{1e30f,1e30f,1e30f},phi[3]{-1e30f,-1e30f,-1e30f};
+                        for(int c=0;c<8;++c){const auto& b=it->second;const auto w=place({(c&1)?b[1].x:b[0].x,(c&2)?b[1].y:b[0].y,(c&4)?b[1].z:b[0].z});const float x[3]{w.x,w.y,w.z};
+                            for(int k=0;k<3;++k){plo[k]=std::min(plo[k],x[k]);phi[k]=std::max(phi[k],x[k]);}}
+                        if(misses(plo,phi))continue;
+                        for(auto t:local->asset().triangles){float lo[3]{1e30f,1e30f,1e30f},hi[3]{-1e30f,-1e30f,-1e30f};
+                            for(auto& v:t.points){v=place(v);const float c[3]{v.x,v.y,v.z};for(int k=0;k<3;++k){lo[k]=std::min(lo[k],c[k]);hi[k]=std::max(hi[k],c[k]);}}
+                            if(!misses(lo,hi))out.push_back(t);}}};
+                park_editor::dmo_committed=[](std::uint32_t serial){ // a skate.Park DMO committed at the held matrix falls as well
+                    const auto* o=park_session::park.object(serial);const auto* r=o?park_session::recipe(o->id):nullptr;
+                    const auto* s=r?dropper_live::shape(r->name):nullptr;
+                    if(!s||!dmo_physics::settings.ready)return;
+                    dropper_live::park_falling.insert(serial);dmo_physics::add(dropper_live::park_body|serial,r->name,o->rows,*s);};
+            }
+            { // ==== world spawner ==== FE state 55's props are the live props; the open world's are kept in SKATER.P (world_spawner_host.hpp)
+                const auto stem=options.map.stem().string();
+                const auto to_props=[stem]{std::vector<world_spawner::Prop> out;for(const auto& d:dropper_live::drops[stem])out.push_back({d.name,d.at,d.yaw,d.rot,d.body,d.locator});return out;};
+                // The previous open world was unloaded (828A2A08 -> 82883D48(DmoSimManager, 0, 1, 1), entry_exit.md 5.16): its spawned DMOs (the
+                // null locator id) are despawned; the persistence table is not touched, so its moved world objects (props with a locator) come
+                // back where they are at that world's next load (826C1618 -> 82C4F9D8). R; I: a port map travel = a world unload.
+                // 828A2A08 runs the despawn after the skate.Park branch (82511688) in EVERY world, unless OnlineBackEnd+708 is set (only by
+                // the online DMO sync 8258A4A8 / online freeskate 826F5048; world_spawner::online_keep_dmo_spawns, false offline); the world
+                // load 826D9AC0 clears it again. A world object deleted in the spawner keeps its record (828839A0 / 82C50748 leave the table),
+                // so that world's next load recreates its locator from it (82C4F9D8): the port puts it back into the map's live list.
+                const bool keep_spawns=std::exchange(world_spawner::online_keep_dmo_spawns,false);
+                for(auto& [s,live]:dropper_live::drops)if(s!=stem&&world_spawner::map_bounds.count(s)){
+                    const auto n=keep_spawns?0:std::erase_if(live,[](const dropper_live::Drop& d){return d.locator==0;});
+                    std::size_t back=0;
+                    for(auto it=world_spawner::removed_world_objects.begin();it!=world_spawner::removed_world_objects.end();){
+                        if(it->second.stem!=s){++it;continue;}
+                        const auto& p=it->second.last_alive;live.push_back({p.name,p.at,p.yaw,p.rot,0,p.locator});++back;
+                        std::cout<<"WORLD_SPAWNER world "<<s<<": deleted world object "<<p.name<<" locator "<<std::hex<<p.locator<<std::dec<<" comes back at its record ("<<p.at[0]<<','<<p.at[1]<<','<<p.at[2]<<") at the next load (826C1618 -> 82C4F9D8)\n";
+                        it=world_spawner::removed_world_objects.erase(it);}
+                    if(n||back||keep_spawns)std::cout<<"WORLD_SPAWNER world "<<s<<" unloaded (828A2A08: OnlineBackEnd+708 = "<<(keep_spawns?1:0)<<(keep_spawns?", 82883D48 skipped":" -> 82883D48(DmoSimManager, 0, 1, 1)")<<"): "<<n<<" spawned props despawned, "<<live.size()<<" world objects kept ("<<back<<" deleted ones restored from their records)\n";}
+                world_spawner::live_stem=stem;
+                world_spawner::hand.reset();
+                world_spawner::hooks.live=to_props;
+                world_spawner::hooks.set_live=[&viewer,stem](std::vector<world_spawner::Prop> props,bool save){
+                    auto& live=dropper_live::drops[stem];live.clear();for(const auto& p:props)live.push_back({p.name,p.at,p.yaw,p.rot,p.body,p.locator});
+                    dropper_live::rebuild(viewer,stem,nullptr,true);if(save)dropper_live::save(stem);};
+                world_spawner::hooks.fall=[](const std::string& name){return dropper_live::new_body(name);}; // ==== DMO physics ====
+                world_spawner::hooks.preview=[&viewer,stem](const std::optional<world_spawner::Prop>& p,int technique){
+                    dropper_live::preview_technique=p?technique:0; // the held DMO's item-state technique (0x827C1188)
+                    if(!p){dropper_live::rebuild(viewer,stem,nullptr,false);return;}
+                    const dropper_live::Drop d{p->name,p->at,p->yaw,p->rot};dropper_live::rebuild(viewer,stem,&d,false);};
+                world_spawner::hooks.object=[](const std::string& name)->const assets::DropperObject*{
+                    const auto it=dropper_live::objects.find(name);return it==dropper_live::objects.end()?nullptr:it->second.get();};
+                // DynamicObjectsBackEnd::SaveData 82510698 in every profile save (SaveLoadManager::SaveCommands 825244D0: the InitAutosave
+                // message 825DE0B8 (challenge TriggerAutoSave 82855B18, Edit Skater / career / team screens), the Options screen 8260D158, ...;
+                // not on leaving the spawner, 825C5EA0): every open-world map's props of this process where they are now (the persistence
+                // table follows each object every frame, 82C49958 -> 82C50950). The port's profile saves: the settings, Edit Skater, team,
+                // career and unlock writes, and --autosave-at (the InitAutosave stand-in).
+                assets::ProfileSave::set_before_write([](assets::ProfileSave& save){
+                    for(const auto& [s,live]:dropper_live::drops){if(!world_spawner::map_bounds.count(s))continue; // open-world maps loaded this process
+                        std::vector<world_spawner::Prop> props;for(const auto& d:live)props.push_back({d.name,d.at,d.yaw,d.rot,d.body,d.locator});world_spawner::persist(save,s,props);}});
+                if(!(here_world&&here_world->skate_park))
+                    if(auto saved=world_spawner::restore(stem,viewer.collision(),dropper_catalog_store)){ // DynamicObjectsBackEnd::Data wins over the layout
+                        auto& live=dropper_live::drops[stem];live.clear();for(const auto& p:*saved)live.push_back({p.name,p.at,p.yaw,p.rot,0,p.locator});}
+            }
             if(const auto n=dropper_live::rebuild(viewer,options.map.stem().string(),nullptr,true))std::cout<<"DROPPER live props restored: "<<n<<'\n';
+        }
+        if(menu){ // ==== skate.Park ==== the park flows' host hooks (park_session.hpp; pause_menu_host.hpp save_park_checked / My Parks)
+            menu->in_park_world=here_world&&here_world->skate_park;
+            menu->park_db=park_session::database(options.game_big_dir); // ==== skate.Park ==== db.big + DLC vaults
+            menu->park_edit().world_spawner=false; // ==== world spawner ==== (set below for the open world's FE state 55)
+            if(park_session::live){ // ==== skate.Park editor ==== FE state 53 over the GodHand (park_editor_host.hpp)
+                park_editor::ensure(viewer,options.game_big_dir);
+                menu->catalogue_row_hidden=[](const assets::DropperCatalogItem& i){return park_editor::catalogue_row_hidden(i,0);}; // 828803D8, Cm+140 = 0 (IsSkatePark world)
+                menu->set_park_catalog(park_session::recipes); // the catalogue from db.big + the recipes (no exported park_catalog.txt)
+                const auto stem=options.map.stem().string();
+                park_editor::rebuild=[&viewer,stem](bool collision){dropper_live::rebuild(viewer,stem,nullptr,collision);};
+                auto* host=menu.get();
+                // TU3 popups over FE state 53 (E+52 = 1 until the callback). HOST, as world_spawner::popup: the port's FE stack shows one
+                // screen, so the popup replaces the objectdropper movie, which reopens after the choice and resumes E+68 (popup_resume).
+                const park_editor::PopupHook editor_popup=[host](std::string text,std::vector<std::string> options,std::string title,std::function<void(int)> chosen,assets::PopupWait wait){
+                    if(!host->has_park_popup()){std::cout<<"PARK_EDITOR popup "<<text<<" unavailable (no popup movie)\n";host->park_edit().fe_paused=false;return;} // HOST: nothing shown holds E+52
+                    host->park_edit().popup_resume=true;
+                    host->show_park_popup(std::move(text),std::move(options),0,[host,chosen=std::move(chosen)](int i){if(chosen)chosen(i);host->open_object_dropper();},std::move(title),std::move(wait));};
+                if(park_editor::hand)menu->park_edit().sim=park_editor::make_sim(viewer,
+                    [editor_popup]{editor_popup("ID_SKATEPARK_TOO_MANY_OBJECTS",{"ID_COMMON_OK"},"ID_SKATEPARK_OBJECTLIMIT_WARNING",{},{});}, // 825C8E20
+                    [host]{host->open_quick_menu();},       // 825C9F88: the quick menu (state 54)
+                    [](bool to_pause){std::cout<<"PARK_EDITOR leave"<<(to_pause?" to the pause menu":"")<<'\n';},
+                    editor_popup,                           // the locked-item popups 0xC0..0xC2 and the store flow's 0x26 / 0x83 / 0x2A
+                    &menu->park_edit());                    // their callbacks' E+52 / E+708 (remaining.md 1.6)
+                else menu->park_edit().sim.reset();
+                { // diagnostics: the catalogue's lock state per cap.Unlock tag (82882060; 82881F40 / 82881D90 / 82881E68 for the locked ones)
+                    std::map<std::string,int> locked;std::size_t items=0,locked_items=0,newly_items=0;
+                    for(const auto& sp:menu->park_edit().catalog)for(const auto& sb:sp.subs)for(const auto& it:sb.items){
+                        ++items;const auto u=park_editor::unlock_state(it.unlock);newly_items+=u.newly?1:0;
+                        if(!u.unlocked){++locked_items;++locked[it.unlock+(u.drpepper?" (promo)":u.withheld?" (withheld)":u.dlc?" (dlc offer)":" (progression)")];}}
+                    std::cout<<"PARK_EDITOR catalogue unlocks: "<<newly_items<<" newly unlocked (82882140), "<<locked_items<<" of "<<items<<" items locked";
+                    for(const auto& [tag,n]:locked)std::cout<<", "<<tag<<' '<<n;
+                    std::cout<<"; listed now:";
+                    const auto& shown=menu->park_edit().supers;
+                    for(std::size_t a=0;a<shown.size();++a)for(std::size_t b=0;b<shown[a].subs.size();++b)for(std::size_t c=0;c<shown[a].subs[b].items.size();++c)
+                        if(!park_editor::unlock_state(shown[a].subs[b].items[c].unlock).unlocked)std::cout<<' '<<shown[a].subs[b].items[c].name<<'@'<<a<<'/'<<b<<'/'<<c;
+                    std::cout<<'\n';
+                }
+            } else if(!(here_world&&here_world->skate_park)&&world_spawner::ensure(viewer,options.game_big_dir,dropper_catalog_store,here_world?here_world->world:std::string())){
+                // ==== world spawner ==== FE state 55 over the GodHand (world_spawner_host.hpp): the open world's catalogue (DMOs only;
+                // replaces what a screen opened at load read from an exported park_catalog.txt)
+                auto& pe=menu->park_edit();pe.supers.clear();pe.super_index=pe.sub_index=pe.item_index=0;
+                menu->catalogue_row_hidden=[](const assets::DropperCatalogItem& i){return park_editor::catalogue_row_hidden(i,1);}; // 828803D8, Cm+140 = 1 (open world)
+                menu->set_dropper_catalog(dropper_catalog_store,true); // with the unlock-tagged props (GetItemsUnlocked, 0xC0..0xC2)
+                menu->park_edit().world_spawner=true;
+                menu->park_edit().sim=world_spawner::make_sim(*menu);
+            } else menu->park_edit().sim.reset();
+            menu->park_world_lookup=[worlds](std::uint64_t id)->std::pair<std::string,std::string>{
+                const auto name=park_session::world_of_template(worlds,id);
+                const auto* w=name.empty()?nullptr:worlds.find(name);
+                return w?std::pair<std::string,std::string>{w->stream,w->title}:std::pair<std::string,std::string>{};};
+            // The shot is drawn from the world's screenshot camera (0x82516598 over the viewports of attribute 30439C2C1F87F32F,
+            // park_editor::screenshot_camera), scaled to the retail 1152 x 640 / 160 x 90 and encoded with TU3's quality steps.
+            menu->park_capture=[&viewer,&options](std::function<void(std::vector<std::uint8_t>,std::vector<std::uint8_t>)> done){
+                park_editor::load_world_data(park_session::database(options.game_big_dir),options.game_big_dir);
+                if(const auto rows=park_editor::screenshot_camera(viewer)){
+                    auto view=viewer.camera();view.position={(*rows)[3][0],(*rows)[3][1],(*rows)[3][2]};
+                    view.look_at({(*rows)[3][0]+(*rows)[2][0],(*rows)[3][1]+(*rows)[2][1],(*rows)[3][2]+(*rows)[2][2]});view.roll=0.f;
+                    park_editor::screenshot_view=view;
+                    std::cout<<"PARK screenshot camera at "<<(*rows)[3][0]<<','<<(*rows)[3][1]<<','<<(*rows)[3][2]<<'\n';
+                }
+                viewer.request_capture([done](const render::Capture& c){
+                    park_editor::screenshot_view.reset();
+                    std::vector<std::uint8_t> shot,thumb;
+                    try{
+                        assets::JpegImage image{c.width,c.height,c.rgba};
+                        shot=assets::encode_jpeg_under(assets::resize_bilinear(image,1152,640),assets::kJpegScreenshotLimit);
+                        thumb=assets::encode_jpeg_under(assets::resize_bilinear(image,160,90),assets::kJpegThumbnailLimit);
+                    }catch(const std::exception& e){std::cout<<"PARK screenshot failed: "<<e.what()<<'\n';}
+                    done(std::move(shot),std::move(thumb));});
+            };
         }
         if(menu){
             const bool same=preloader&&loading_host&&menu->same_ui_textures(*loading_host);
@@ -1229,6 +1873,32 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
             }
 #endif
+            // ==== skate.Park ==== the editor ribbons' ribbon_spline_colour textures (0x82866AD8: blue 54603FFC31D8DBF3 normal, green
+            // 58778BCA1505DE75 hovered, red 5D7D090ED988F3D3 invalid): VIPresentation 0x827AEF08 takes the front texture from the
+            // collection's layout text 8E38A3CD0186F8DA (GetFrontTextureAsset 827ACFE8) and the back from FF4DCA217E05B9BC
+            // (GetBackTextureAsset 827ACF38), registered assets of miscboot.big content/textures/vitextures.rx2 (retail-direct). TU3's
+            // fallbacks when a name has no asset: VIPresentation+28 visual_indicator_orange / +32 visual_indicator_background.
+            if(park_session::live&&options.game_big_dir)try{
+                const assets::BigArchive boot(*options.game_big_dir/"miscboot.big");
+                if(const auto* e=boot.find("data/content/textures/vitextures.rx2")){const auto bytes=boot.read(*e);
+                    static constexpr std::array<std::uint64_t,3> colour_keys{0x54603FFC31D8DBF3ull,0x58778BCA1505DE75ull,0x5D7D090ED988F3D3ull};
+                    const auto* db=park_session::database(options.game_big_dir);
+                    const auto text=[&](std::uint64_t key,std::uint64_t field)->std::string{
+                        if(!db)return {};
+                        const auto* c=db->find_collection(0xF0DB8767D611AF94ull,key);if(!c)return {};
+                        const auto f=db->resolve_field(*c,field);return f&&f->value&&f->value->is_text()?f->value->text():std::string{};};
+                    for(std::size_t k=0;k<3;++k){
+                        std::string front=text(colour_keys[k],0x8E38A3CD0186F8DAull),back=text(colour_keys[k],0xFF4DCA217E05B9BCull);
+                        auto colour=front.empty()?std::nullopt:assets::decode_rx2_texture(bytes,front);
+                        auto background=back.empty()?std::nullopt:assets::decode_rx2_texture(bytes,back);
+                        if(!colour){front="visual_indicator_orange.Texture";colour=assets::decode_rx2_texture(bytes,front);}
+                        if(!background){back="visual_indicator_background.Texture";background=assets::decode_rx2_texture(bytes,back);}
+                        if(colour&&background){park_ribbon_styles[k].colour_texture=menu->add_texture(std::move(*colour));
+                            park_ribbon_styles[k].background_texture=menu->add_texture(std::move(*background));park_ribbons_ready=true;}
+                        std::cout<<"PARK ribbons: ribbon_spline_colour "<<park_session::hex_id(colour_keys[k])<<" front "<<front<<", back "<<back<<'\n';
+                    }
+                    std::cout<<"PARK ribbons: textures from miscboot.big vitextures.rx2"<<(park_ribbons_ready?"":" (missing)")<<'\n';}
+            }catch(const std::exception& e){std::cout<<"PARK ribbons unavailable: "<<e.what()<<'\n';}
             const bool ui_texture_table_changed=menu->texture_count()!=ui_texture_count_before_trail;
             if(ui_texture_table_changed)std::cout<<"MISSION_TRAIL texture table extended from "<<ui_texture_count_before_trail<<" to "<<menu->texture_count()<<"; reuploading APT descriptors"<<'\n';
             if(ui_texture_table_changed||(!same&&!reused_menu_resources))menu->upload(viewer);
@@ -1461,6 +2131,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         }
 #endif
         DeckLab lab(profile);
+        lab.set_body_pool(&dmo_physics::lab_pool); // ==== DMO physics ==== the props' rigid bodies in the skater's simulation (dmo_physics.hpp)
         lab.debug_actor_world_contacts=grind_manager_trace; // ==== skate3-phys ====
         lab.host_volume_box=host_volume_box;
         std::vector<unsigned> character_part;std::vector<Mat4> character_inverse_bind;std::array<Mat4,24> character_bind_inverse{};
@@ -2176,6 +2847,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             for(std::size_t i=0;i<n;++i){std::snprintf(b,sizeof b," %08X",std::bit_cast<std::uint32_t>(v[i]));s+=b;}return s;};
         // ==== end hippy ====
         obo::Processed offboard_p;                       // the Processed view of this tick (filled at ProcessInput)
+        // ==== retail object moving ==== the graph's animation record of this tick's Ground / Pushing update (the raw parts
+        // PhysState_OffBoard_Pushing reads through GetAnimPartTransformWorldRaw: hips 23, hands 3 / 7)
+        std::array<PoseWords,24> pushing_parts{};bool pushing_parts_valid=false;
+        // Pushing::Update's grab work (assigned with pushing_tick below) and the motion / hold point / turn it leaves for this tick's
+        // Skeleton::UpdateOffBoardPushing (82BDF268 r5 / r7 / f1).
+        std::function<void()> pushing_state_update;
+        struct PushingSkeletonInput{std::array<float,4> motion{},hold{};float turn{};};
+        std::optional<PushingSkeletonInput> pushing_skeleton_input;
         std::optional<gs::BipedReckoningCall> biped_call; // the Biped skeleton's reckoning call for the next graph tick
         std::array<obo::LineTest,3> offboard_lines{};    // the skeleton line tests published before the solve (next tick's Processed)
         bool offboard_restore_roots=false;               // the roots before this tick's ProcessInput update (a Biped tick does not update them)
@@ -3276,8 +3955,17 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #if defined(SKATE3_HAS_SKATER_DRIVES)
             case PS::BipedGround: case PS::OffBoardPushing: // ==== offboard ==== Enter 82D30808 (biped_ground.rs enter)
                 if(offboard&&lab.skater()&&out){auto c=offboard_context(&out->parts);obo::enter_ground(*offboard,c);
+                    // ==== retail object moving ==== Pushing::Enter 82D44300..44364: the board drop (held -> let go, 448 = 2;
+                    // returning -> hidden, 448 = 3). The skeleton request 4 it precedes selects only the collision policy.
+                    const auto held_448=offboard->fields.state_448;
+                    if(requested==PS::OffBoardPushing){obo::enter_pushing(*offboard,c);
+                        std::cout<<"PUSHING tick "<<lab.ticks()<<": board drop, controller 448 "<<held_448<<" -> "<<offboard->fields.state_448
+                                 <<" (word444 "<<offboard->fields.word_444<<") deck "<<f(lab.body()[4])<<','<<f(lab.body()[5])<<','<<f(lab.body()[6])<<'\n';}
                     std::cout<<"OFFBOARD tick "<<lab.ticks()<<": enter "<<rf::state_value(requested)<<" from "<<rf::state_value(old)<<" | controller 448 "<<offboard->fields.state_448
                              <<" system "<<offboard->fields.system_on_452<<" | Biped frame "<<offboard->ground.frame_80[3][0]<<','<<offboard->ground.frame_80[3][1]<<','<<offboard->ground.frame_80[3][2]
+                             <<" | COM 15872 "<<offboard->com_lift.com_frame[3][0]<<','<<offboard->com_lift.com_frame[3][1]<<','<<offboard->com_lift.com_frame[3][2]
+                             <<" v608 "<<offboard_p.velocity_608[0]<<','<<offboard_p.velocity_608[1]<<','<<offboard_p.velocity_608[2]
+                             <<" 2484&4000 "<<((offboard_p.flags_2484&0x4000u)!=0u)<<" angle "<<offboard_p.attributes.biped_start_angle_2936<<" duration "<<offboard_p.attributes.animation_time_2896
                              <<" | skeleton group "<<lab.skater()->assembly_group<<", board group "<<lab.collision_group()<<'\n';}
                 break;
             case PS::BipedAir: // ==== offboard ==== Enter 82D2E5C0 (biped_air.rs enter)
@@ -4444,7 +5132,58 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             case PS::SlideGround:if(slide_revert)slide_update(out);break;   // ==== slide/revert ==== Update 82D3A890 (board 82D3A900)
             case PS::RevertGround:if(slide_revert)revert_update(out);break; // ==== slide/revert ==== Update 82D43518
 #if defined(SKATE3_HAS_SKATER_DRIVES)
-            case PS::BipedGround: case PS::OffBoardPushing: // ==== offboard ==== biped_ground.rs update (offboard_owner.hpp)
+            case PS::OffBoardPushing: // ==== retail object moving ==== PhysState_OffBoard_Pushing::Update 82D44A10 (offboard_pushing.hpp,
+                // offboard_pushing_skeleton.hpp). TU3 runs no Biped / Ground controller here: the FeetIK update, the grab work, then
+                // Skeleton::UpdateOffBoardPushing 82BDF268 with GeneralUpdate. The Biped controller keeps its last Ground state (as
+                // TU3's shared controller does) until the Ground Enter re-places it from the skeleton on the way back to 500.
+                if(offboard&&lab.skater()){
+                    if(offboard->reset_pose_pending){offboard->reset_pose_pending=false;
+                        offboard_p.skeleton_motion_velocity={};
+                        reset_skater_to_animation(out,"the standing biped pose (off-board marker return)");}
+                    auto c=offboard_context(&out.parts);
+                    pushing_parts=out.parts;pushing_parts_valid=true;
+                    // 82D44AF4: the Ground FeetIK update 82D77330 (the same call the Biped update makes)
+                    obo::ob::ground_feet::update(offboard->feet,obo::ob::ground_feet::feet_input(obo::feet_sources(c)),c.foot_ik->state);
+                    pushing_skeleton_input.reset();
+                    if(pushing_state_update)pushing_state_update();
+                    // Skeleton::UpdateOffBoardPushing 82BDF268. Without a grab (or a prop) there is no motion or turn.
+                    namespace ops=offboard_pushing_skeleton;
+                    const auto& com=offboard->com_lift.com_frame[3];
+                    const PushingSkeletonInput in=pushing_skeleton_input.value_or(PushingSkeletonInput{{},{com[0],com[1],com[2],0.f},0.f});
+                    const rf::V4 motion{in.motion[0],in.motion[1],in.motion[2],0.f},hold{in.hold[0],in.hold[1],in.hold[2],0.f};
+                    const auto old_root=roots.animation_to_world;
+                    // 82BDEE08 (the skate root, rebuilt by biped_targets from old_root), 82BD41B0 + 82BDE310 on the OLD root
+                    const rf::V4 place=ops::com_placement(rf::V4{com[0],com[1],com[2],com[3]},motion,hold);
+                    offboard->com_lift.update(old_root,{place[0],place[1],place[2],com[3]},0.f);
+                    // 82BE1058: the motion as the trajectory, the turn, the skeleton collision impulse (Skeleton16272) as HookToHips
+                    const rf::V4 hook=wipeout?rf::V4{wipeout->collision_pose_error[0],wipeout->collision_pose_error[1],wipeout->collision_pose_error[2],0.f}:rf::V4{};
+                    const auto root_trace=ops::update_root(roots,ops::pushing_trajectory(roots.world_to_animation,motion),in.turn,hook);
+                    // 82BDF3C0..82BDF474: Processed2468 bit 19 and the board target root x drive frame 0 (the mapped record board)
+                    flags_2468|=0x80000u;
+                    offboard->animation_target=rf::compose_affine(roots.animation_to_world,wpo::frame_of(out.parts[0]));
+                    if((offboard_p.flags_2480&0x8000u)!=0u){ // 82BDF478..4D0: the held-board animation 82C041C0 (PROVISIONAL target: the
+                        // board target above stands in for skeleton 11696 vt+116's frame, not resolved)
+                        const auto effective=blend_board(offboard->animation_target,true);ik_physical_board=effective;
+                        BoardPose board{};for(unsigned col=0;col<4;++col)for(unsigned k=0;k<4;++k)board[col][k]=std::bit_cast<std::uint32_t>(effective[col][k]);
+                        lab.set_hook_target(animation_board_quaternion(board,reference_joint_build_candidate()),board);}
+                    obo::root_derivative(*offboard,roots.animation_to_world,offboard_p.timestep_2604); // GeneralUpdate's root derivative
+                    // GeneralUpdate 82BDCA38: IK (the FeetIK targets set above), the drives, the four targets.
+                    const auto drive_words=foot_ik_drive_words();
+                    const std::array<PoseWords,24> drives=drive_words?*drive_words:out.parts;
+                    auto& actor=*lab.skater();
+                    const bool partial=wipeout?wipeout->partial_ragdoll:offboard->own_partial_ragdoll;
+                    const std::uint32_t weight=wipeout?std::bit_cast<std::uint32_t>(wipeout->feedback.drive_weight):0x3f800000u;
+                    actor.update_animation(drives,partial,weight);
+                    actor.set_targets(obo::biped_targets(*offboard,roots.animation_to_world,old_root,wpo::frame_of(out.parts[23]),wpo::frame_of(out.parts[0])));
+                    for(unsigned i=0;i<24;++i)offboard->drive_frames[i]=wpo::frame_of(drives[i]);
+                    if(wipeout)wipeout_drive_frames=offboard->drive_frames;
+                    offboard->next_trajectory=obo::ob::IDENTITY; // 82BDF4DC..82BDF510
+                    if(graph)graph->set_skeleton_root(roots.animation_to_world);
+                    if(offboard_trace)std::cout<<"OFFBOARD tick "<<lab.ticks()<<" state 502 root "<<roots.animation_to_world[3][0]<<','<<roots.animation_to_world[3][1]<<','<<roots.animation_to_world[3][2]
+                                               <<" motion "<<motion[0]<<','<<motion[1]<<','<<motion[2]<<" turn "<<in.turn<<(root_trace.hook_corrected?" HOOK":"")<<" | "<<out.state<<'\n';
+                }
+                break;
+            case PS::BipedGround: // ==== offboard ==== biped_ground.rs update (offboard_owner.hpp)
                 if(offboard&&lab.skater()){
                     // ==== skate3-phys ==== offboard/skeleton_ground.rs: the off-board return's standing physical pose reset
                     if(offboard->reset_pose_pending){offboard->reset_pose_pending=false;
@@ -4656,6 +5395,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::uint32_t audio_deck_surface{};
         std::string audio_scorable_name;
         std::int32_t audio_trick_id_latched=-1,audio_trick_id_2_latched=-1;
+        std::string graph_tree_name; // HOST diagnostic: the MotionGraph's current tree after the last graph tick (PUSHING log)
         const auto graph_tick=[&]{
             audio_launch_velocity=0.f;
             if(air!=Air::ground&&lab.skater())hips_max_turn=std::max(hips_max_turn,turn(hips_takeoff,hips_basis()));
@@ -4709,7 +5449,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 out=graph->tick(lab,phase,tick_pads,tick_device,suggested,game_owner?&publication:nullptr,
                                 game_owner&&known_air_call_pending?&known_air_call:nullptr,grind_call?&*grind_call:nullptr,
                                 biped_call?&*biped_call:nullptr); // ==== offboard ====
-                audio_deck_impact=out.deck_impact;
+                audio_deck_impact=out.deck_impact;graph_tree_name=out.tree;
                 audio_is_dark=(out.attribute_flags_2484&0x0020'0000u)!=0u;
                 audio_deck_surface=out.deck_audio_surface;
                 audio_steering_turn=out.ground.turn_2676;
@@ -5173,6 +5913,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(lp&&lab.ticks()%120==0)std::cout<<"MISSION_LEADER tick "<<lab.ticks()<<" at "<<(*lp)[0]<<','<<(*lp)[1]<<','<<(*lp)[2]<<" link "<<lw_system->leader_link()<<(lw_system->leader_finished()?" (route end)":"")<<" distance to skater "<<*to_leader<<" rate "<<lw_system->leader_rate()<<" exact pops "<<lw_system->leader_exact_pops()<<'\n';
                     if(const auto fi=mission_host->follow_indicator();fi!=leader_indicator){leader_indicator=fi;std::cout<<"MISSION_LEADER follow indicator "<<(fi?"requested "+std::to_string(*fi):std::string("removed"))<<" (ribbon_indicator follow / ribbon_spline followarrow; renderer not ported)"<<'\n';}
                 }
+                { // ==== skate.Park ==== the park's teleporters (block E -> 8286D6E8) whenever the park's slots change (load, edit, reload)
+                    static std::vector<std::uint8_t> registered_block_e;static bool registered_any=false;
+                    if(park_session::live&&(!registered_any||park_session::park.teleporters!=registered_block_e)){
+                        registered_block_e=park_session::park.teleporters;registered_any=true;
+                        std::vector<viewer::host::MissionHost::ParkTeleport> t;
+                        for(const auto& s:park_session::teleport_slots())if(s.start_set&&s.end_set)t.push_back({s.start,s.end});
+                        std::cout<<"PARK teleporters: "<<t.size()<<" slot(s) set\n";
+                        mission_host->set_park_teleports(std::move(t));
+                    }
+                }
                 mission_host->step({f(b[4]),f(b[5]),f(b[6])},lab.ticks(),score_feed.loaded()?&telemetry:nullptr);}
 #endif
             // ==== wallride ==== finish_skater: Skateboard UpdatePostPhysics 82C02158 prepares the wall line for the next
@@ -5193,11 +5943,18 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(id>=solved.target_base&&id<solved.target_base+4)return &actor->drives.targets[id-solved.target_base].body;
                     }
 #endif
+                    if(id>=solved.pool_base&&id-solved.pool_base<solved.pool_bodies.size())return &solved.pool_bodies[id-solved.pool_base]; // ==== DMO physics ====
+                    if(id>=solved.external_base&&id-solved.external_base<solved.external_bodies.size())return &solved.external_bodies[id-solved.external_base]; // ==== living world ==== a pedestrian capsule (82C07D20 group 11)
                     return nullptr;}; // the static world (and the bodiless hook target)
                 const auto reports=wr::board_contact_reports(solved,body_of);
                 std::array<rf::V4,7> velocities{};
                 for(std::size_t i=0;i<7&&i<bodies.size();++i)velocities[i]={f(bodies[i][8]),f(bodies[i][9]),f(bodies[i][10]),0.f};
-                riding->finish_post_physics(reports,wallride_in.up_544 /* Reckoning1152 */,velocities,wipeout&&wipeout->board_wiping_out);
+                // ==== DMO physics ==== the board's +0x20C0 bit 0x40 / +0x414 (the possession alignment and its flag_1044) for 82C07D20's group-12 case
+                const bool aligned=offboard&&offboard->live.alignment_active,aligned_1044=offboard&&offboard->live.alignment.flag_1044;
+                riding->finish_post_physics(reports,wallride_in.up_544 /* Reckoning1152 */,velocities,wipeout&&wipeout->board_wiping_out,aligned,aligned_1044);
+                { static std::uint32_t dmo_flags=0; // ==== DMO physics ==== 82C07D20's other-entity group flags (entry_exit.md 5.16 / 5.17), logged when they change
+                    const auto now=riding->ground.collision_flags&0x3C00'0000u;
+                    if(now!=dmo_flags){std::cout<<"BOARD_GROUND tick "<<lab.ticks()<<": DMO collision flags 0x"<<std::hex<<now<<std::dec<<" (0x10000000 group 12, 0x4000000 group 12 into the held board, 0x20000000 group 13 / 14, 0x8000000 group 11 pedestrian; 82C07D20)\n";dmo_flags=now;}}
                 if(lab.full_board())for(std::size_t i=0;i<4;++i)lab.set_angular_drag(i,riding->ground.wheel_angular_drag[i]);
                 gs::BoardGroundObservation observation{riding->ground.wheel_normal,riding->ground.overall_normal};
                 if(const auto parts=board_part_contacts())observation.part_contact=*parts; // Collision 3296..3299 / 3472 / 3475
@@ -5258,7 +6015,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     ci.offboard=rf::state_category(state)==500u&&state!=PS::BipedAir&&state!=PS::LandingOnDeck;
                     ci.entering_offboard=state==PS::BipedAir||state==PS::LandingOnDeck;}
                 ci.com_velocity=wipeout_com_velocity_before;ci.animation_to_world=roots.animation_to_world;ci.drive_frames=wipeout_drive_frames;
+                if(offboard){ci.board_alignment_active=offboard->live.alignment_active;ci.board_alignment_flag_1044=offboard->live.alignment.flag_1044;} // ==== DMO physics ==== 82C07D20 group 12
                 wpo::observe_contacts(o,actor,wipeout_p,ci);
+                { static std::uint32_t other_flags=0; // ==== DMO physics ==== 82C07D20's other-entity group flags of the wipeout / off-board BoardGround
+                    const auto now=o.board_ground.collision_flags&0x3C00'0000u;
+                    if(now!=other_flags){std::cout<<"BOARD_GROUND tick "<<lab.ticks()<<": other-entity flags 0x"<<std::hex<<now<<std::dec<<" (wipeout / off-board board; 0x10000000 group 12, 0x4000000 group 12 into the held board, 0x20000000 group 13 / 14, 0x8000000 group 11; 82C07D20)\n";other_flags=now;}}
                 if(state==PS::WipeoutGround)wpo::post_physics(o,actor);
                 const auto ops=reference_skater_spawn_candidate();
                 wpo::ObservationInputs oi;
@@ -5818,7 +6579,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             catch(const std::exception& e){std::cout<<"PUSHING owner off: "<<e.what()<<'\n';}}
         struct PushLive{std::size_t drop{};std::size_t grab{};offboard_pushing::Body body;bool active{};std::array<float,3> start{};float start_yaw{};};
         PushLive push_live;std::uint64_t pushing_entries=0,pushing_ticks=0;
-        const auto pushing_tick=[&]{
+        std::array<std::uint32_t,2> pushing_qualified_desc{}; // the qualified descriptor (Ground 152 / 156) of the last BipedGround tick
+        // ==== retail object moving ==== PhysState_OffBoard_Pushing::Update 82D44A10's grab work, run by the 502 state update (the
+        // OffBoardPushing case) between the FeetIK update and Skeleton::UpdateOffBoardPushing: Enter on the first tick, the continue
+        // decision, UpdateSpline, ComputeTargetHandIK, UpdateTargetHandIKBlend, CalculateSkeletonPosition, MoveObject, the hand IK
+        // blend, the hold point, the DMO body; it leaves the skeleton update's motion / turn / hold point in pushing_skeleton_input.
+        pushing_state_update=[&]{
             if(!pushing||!offboard)return;
             namespace op=offboard_pushing;
             const auto stem=options.map.stem().string();auto& live=dropper_live::drops[stem];
@@ -5832,23 +6598,19 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 const auto world=[&](const std::array<float,4>& p){return op::V{c*p[0]+sn*p[2]+org[0],p[1]+org[1],-sn*p[0]+c*p[2]+org[2],0.f};};
                 op::Spline s;const auto& pts=o.grabs[g].points;s.p1=world(pts.front());s.p2=world(pts.back());
                 for(std::size_t i=0;i+1<pts.size();++i){const auto dd=op::sub(world(pts[i+1]),world(pts[i]));s.length+=std::sqrt(op::dot(dd,dd));}
+                for(const auto& pt:pts)s.points.push_back(world(pt));
                 return s;};
-            const auto& hip=offboard->ground.frame_80[3];const op::V hips{hip[0],hip[1],hip[2],0.f}; // PROVISIONAL: the Biped frame for PART_HIPS (23)
-            const bool in_state=state==PS::OffBoardPushing;
-            static const bool push_trace=GetEnvironmentVariableA("SKATE3_PUSH_TRACE",nullptr,0)>0; // HOST diagnostic: the Ground grab qualification chain
-            if(push_trace&&state==PS::BipedGround&&lab.ticks()%5u==0u&&lab.ticks()>=200u){
-                const auto& g=offboard->grab;std::cout<<"PUSH_TRACE tick "<<lab.ticks()<<" 2476 "<<std::hex<<flags_2476<<" 2480 "<<flags_2480<<" 2484 "<<flags_2484<<std::dec
-                    <<" | validated "<<g.validated.size()<<" pending "<<g.pending.size()<<" flags12836 "<<unsigned(g.flags_12836)<<" qualified "<<offboard->ground.flags_144_to_150[0]
-                    <<" desc "<<offboard->ground.counter_152<<'/'<<offboard->ground.counter_156<<" | skater "<<hip[0]<<','<<hip[1]<<','<<hip[2];
-                if(const auto best=g.best(hips))std::cout<<" | best "<<best->endpoints()[0][0]<<','<<best->endpoints()[0][1]<<','<<best->endpoints()[0][2]<<" -> "<<best->endpoints()[1][0]<<','<<best->endpoints()[1][1]<<','<<best->endpoints()[1][2];
-                std::cout<<'\n';}
-            // The qualified descriptor (Ground 152 / 156) of the last BipedGround tick: the shared Ground Enter run for 502 clears it.
-            static std::array<std::uint32_t,2> qualified_desc{};
-            if(state==PS::BipedGround&&offboard->ground.flags_144_to_150[0])qualified_desc={offboard->ground.counter_152,offboard->ground.counter_156};
-            if(in_state&&!push_live.active){ // Enter 82D442D0: the qualified descriptor -> the prop and its nearest tGrab
-                const std::uint32_t id=qualified_desc[1];
-                if(qualified_desc[0]!=2u||id<0x10001u||id-0x10001u>=live.size()){
-                    static std::uint64_t warned=0;if(warned++<3)std::cout<<"PUSHING enter: descriptor "<<qualified_desc[0]<<'/'<<id<<" is not a live prop\n";return;}
+            // The raw animation parts in world space (GetAnimPartTransformWorldRaw: this tick's record x the skeleton root before its
+            // update), the effective animation matrix (Processed 192), the state timer (Processed 2664) and the OffBoard FeetIK
+            // height (+296): CalculateSkeletonPosition's inputs.
+            const auto raw_world=[&](std::size_t part){const auto f=rf::compose_affine(roots.animation_to_world,wpo::frame_of(pushing_parts[part]));
+                return op::V{f[3][0],f[3][1],f[3][2],0.f};};
+            op::M effective{};for(std::size_t c=0;c<4;++c)for(std::size_t k=0;k<4;++k)effective[c][k]=offboard_p.effective_192[c][k];
+            const op::V hips=raw_world(23); // PART_HIPS: the reach base
+            if(!push_live.active){ // Enter 82D442D0: the qualified descriptor -> the prop and its nearest tGrab
+                const std::uint32_t id=pushing_qualified_desc[1];
+                if(pushing_qualified_desc[0]!=2u||id<0x10001u||id-0x10001u>=live.size()){
+                    static std::uint64_t warned=0;if(warned++<3)std::cout<<"PUSHING enter: descriptor "<<pushing_qualified_desc[0]<<'/'<<id<<" is not a live prop\n";return;}
                 const std::size_t k=id-0x10001u;const auto it=dropper_live::objects.find(live[k].name);
                 if(it==dropper_live::objects.end()||it->second->grabs.empty())return;
                 const auto& o=*it->second;std::size_t best=0;float best_d=1e30f;
@@ -5858,57 +6620,108 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 push_live.body=op::Body::from_bounds(o.bounds_min,o.bounds_max);
                 push_live.body.position={live[k].at[0],live[k].at[1],live[k].at[2],0.f};push_live.body.yaw=live[k].yaw;
                 auto s=spline_of(live[k],o,best);s.body_position=push_live.body.position;
-                pushing->enter(s,hips,push_live.body.mass,push_live.body.inertia_y);++pushing_entries;
+                const auto& com=offboard->com_lift.com_frame[3]; // Skeleton15872 (82D442F4 seeds the hold point from it)
+                pushing->enter(s,hips,push_live.body.mass,push_live.body.inertia_y,raw_world(3),raw_world(7),effective[0],op::V{com[0],com[1],com[2],0.f});
+                ++pushing_entries;
                 dropper_live::dragging=k;dropper_live::rebuild(viewer,stem,nullptr,true); // grab collisions off (DisableGrabCollisions) while held
                 std::cout<<"PUSHING enter tick "<<lab.ticks()<<": "<<live[k].name<<" grab "<<best<<" mass "<<push_live.body.mass<<" kg (PROVISIONAL), tensor Y "<<push_live.body.inertia_y
                          <<" | force scale "<<pushing->force_mass_scale<<" torque scale "<<pushing->torque_scale<<" max rot "<<pushing->max_rot_speed<<std::endl;
             }
-            if(!push_live.active)return;
             if(push_live.drop>=live.size()){push_live.active=false;return;}
             auto& d=live[push_live.drop];const auto it=dropper_live::objects.find(d.name);if(it==dropper_live::objects.end()){push_live.active=false;return;}
-            if(!in_state){ // Exit 82D47108: Freeze the object, collisions back on, saved
-                push_live.body.freeze();push_live.active=false;dropper_live::dragging.reset();dropper_live::rebuild(viewer,stem,nullptr,true);dropper_live::save(stem);
-                std::cout<<"PUSHING exit tick "<<lab.ticks()<<" (state "<<rf::state_value(state)<<"): "<<d.name<<" moved "<<std::hypot(d.at[0]-push_live.start[0],d.at[2]-push_live.start[2])
-                         <<" m, turned "<<(d.yaw-push_live.start_yaw)*57.29578f<<" deg, at "<<d.at[0]<<','<<d.at[1]<<','<<d.at[2]<<'\n';
-                return;
-            }
-            // MoveObject inputs. PROVISIONAL Controls: the anim_moveobjects graph outputs are not transcribed; the stick maps directly.
-            const auto& pad=tick_pads[tick_device<tick_pads.size()?tick_device:0];
-            const auto axis=[](std::int16_t v){const float a=std::max(-1.f,v/32767.f);return std::fabs(a)<.24f?0.f:a;};
-            const op::Controls controls{pad?axis(pad->left_y):0.f,0.f,pad?-axis(pad->left_x):0.f};
+            // The skeleton update always runs; without the grab it gets no motion, no turn and the retained hold point (82D45218).
+            const auto hold_only=[&]{pushing_skeleton_input=PushingSkeletonInput{{},pushing->hold_point,0.f};};
+            // Update's continue decision (82D44DF4), before the grab work: holding (PROVISIONAL: GrabWorld = RB, standing in for
+            // Processed2476 bit 22 with TU3's ragdoll / emergency-exit terms) and the retained grip in reach (PROVISIONAL for
+            // IsSplineGrabbable on the retained spline's grip: the current hands' origin within 2.5 m of the raw hips, flat).
+            // Pushing's Fill publishes grab_object as OffBoard 304.
+            // ConsiderEmergencyExit (Processed736 = Skeleton16272 while the skeleton collision has an impulse) and
+            // CalculateCollisionResponse (Skeleton16304, the skeleton collision's second normal error) run first in TU3's Update.
+            pushing->consider_emergency_exit(op::V{processed_736[0],processed_736[1],processed_736[2],0.f});
+            if(wipeout){const auto& e=wipeout->collision_extra_errors[1];pushing->calculate_collision_response(op::V{e[0],e[1],e[2],0.f});}
+            {const op::V reach=op::sub(pushing->current_hands[3],hips);const bool holding=(flags_2476&0x0040'0000u)!=0u;
+             const bool in_reach=reach[0]*reach[0]+reach[2]*reach[2]<6.25f;pushing->grab_object=holding&&in_reach&&!pushing->emergency_exit;
+             if(!pushing->grab_object){std::cout<<"PUSHING let go tick "<<lab.ticks()<<": "<<(pushing->emergency_exit?"emergency exit":holding?"out of reach":"GrabWorld released")<<" | com v "
+                                                <<offboard_p.velocity_608[0]<<','<<offboard_p.velocity_608[1]<<','<<offboard_p.velocity_608[2]<<'\n';hold_only();return;}}
+            // MoveObject inputs (RECOVERED chain): the listener's OB_ObjectMvZ / X / Rot (TU3 8259C4B0) -> ActionGraph OffBoard
+            // CreateMGIntentFromAGIntent -> MotionGraph MovingObjectNew AttachIntent -> ProcessAnimAttributes -> Processed
+            // 2784 / 2788 / 2792, read by MoveObject 82D45318.
+            const op::Controls controls{offboard_p.attributes.object_move_z_2784,offboard_p.attributes.object_move_x_2788,
+                                        offboard_p.attributes.object_move_rotation_2792};
+            // Update 82D44A10's grab branch, TU3 order: UpdateSpline, ComputeTargetHandIK, UpdateTargetHandIKBlend, then
+            // CalculateSkeletonPosition, MoveObject, the hand IK blend value, the hold point; the skeleton update follows in the case.
             auto s=spline_of(d,*it->second,push_live.grab);
             pushing->update_spline(s,hips,false,push_live.body.mass,push_live.body.inertia_y);
+            pushing->compute_target_hand_ik(s,raw_world(3),raw_world(7),effective[0]);
+            pushing->update_target_hand_ik_blend();
             s.body_position=push_live.body.position;s.velocity=push_live.body.point_velocity(pushing->hands_position);
-            const float ground_y=hip[1]; // PROVISIONAL: processed ground position (all states) Y ~ the Biped frame height (height scale is 0)
+            const float feet_height=offboard->feet.scalars_288_to_296[2];
+            pushing->calculate_skeleton_position(effective,offboard_p.state_timer_2664,feet_height);
+            const float ground_y=effective[3][1]; // PROVISIONAL: Processed+496 (the processed ground position) ~ the effective root height (height scale is 0)
             const auto force=pushing->move_object(s,controls,ground_y);
+            const float ik_blend=pushing->step_hand_ik_blend(); // SetGrabHandTargets' weight (the grab hand IK is not ported)
+            pushing->update_hold_point(effective[3][1]);
+            pushing_skeleton_input=PushingSkeletonInput{pushing->world_position_delta,pushing->hold_point,pushing->align_angle};
             push_live.body.apply(force,1.f/60.f);
             push_live.body.position[1]=ground_under(push_live.body.position[0],push_live.body.position[1],push_live.body.position[2]);
             d.at={push_live.body.position[0],push_live.body.position[1],push_live.body.position[2]};d.yaw=push_live.body.yaw;
             ++pushing_ticks;
-            { // the skater follows the grip (offboard_pushing::skeleton_delta, PROVISIONAL CalculateSkeletonPosition): the Biped
-              // controller's integrated frame (GroundMotionState frame_0, published 64) and the Ground frame 80 move together.
-                const op::V step=op::skeleton_delta(*pushing,hips);
-                auto& m=offboard->controller.state.motion;
-                for(std::size_t k=0;k<3;++k){m.frame_0[3][k]+=step[k];m.published_frame_64[3][k]+=step[k];offboard->ground.frame_80[3][k]+=step[k];}
-            }
             // The grab registry follows the body (GetDynamicObjectGrabSpline reads the moved assembly), so the Ground grab
             // qualification keeps tracking the moved prop.
             for(auto& ob:offboard->grab_registry.objects.objects)if(ob.id==0x10001u+push_live.drop){
                 const auto org=dropper_live::origin_for(*it->second,d.at,d.yaw);const float c=std::cos(d.yaw),sn=std::sin(d.yaw);
                 ob.frame={obo::ob::Vector{c,0.f,-sn,0.f},obo::ob::Vector{0.f,1.f,0.f,0.f},obo::ob::Vector{sn,0.f,c,0.f},obo::ob::Vector{org[0],org[1],org[2],1.f}};
                 ob.object_vector_128={d.at[0],d.at[1],d.at[2],1.f};}
-            // Update 82D44A10's continue decision: holding (PROVISIONAL: GrabWorld = RB, standing in for processed 8CC bit 24 /
-            // kStayInState) and the spline still in reach (PROVISIONAL for IsSplineGrabbable: the grip within 1.2 m of the hips, flat).
-            // Pushing's Fill publishes grab_object as OffBoard 304 -> 2476 bit 21, which keeps the selector in 502.
-            {const op::V reach=op::sub(pushing->hands_position,hips);const bool holding=(flags_2476&0x0040'0000u)!=0u;
-             const bool in_reach=reach[0]*reach[0]+reach[2]*reach[2]<6.25f;pushing->grab_object=holding&&in_reach; // 2.5 m: the Ground box reaches ~1.9 m ahead
-             offboard->ground.flags_144_to_150[0]=pushing->grab_object;
-             publication.offboard.flag_304=pushing->grab_object; // this tick's packet (its Fill ran before this hook)
-             if(pushing->grab_object){offboard->ground.counter_152=2u;offboard->ground.counter_156=0x10001u+static_cast<std::uint32_t>(push_live.drop);}
-             else std::cout<<"PUSHING let go tick "<<lab.ticks()<<": "<<(holding?"out of reach":"GrabWorld released")<<'\n';}
-            if(pushing_ticks%30u==1u)std::cout<<"PUSHING tick "<<lab.ticks()<<": stick z "<<controls.move_z<<" rot "<<controls.move_rot<<" | force "<<force.force[0]<<','<<force.force[2]
+            if(pushing_ticks%30u==1u||pushing_ticks<=4u){const op::V mid=op::scale(op::add(pushing->hand_l_raw,pushing->hand_r_raw),.5f);const op::V gap=op::sub(pushing->hands_position,mid);
+                const auto& com=offboard->com_lift.com_frame[3];
+                std::cout<<"PUSHING csp tick "<<lab.ticks()<<": timer "<<offboard_p.state_timer_2664<<" crouch "<<pushing->anim_crouch<<" align "<<pushing->align_angle*57.29578f
+                         <<" deg delta "<<pushing->world_position_delta[0]<<','<<pushing->world_position_delta[1]<<','<<pushing->world_position_delta[2]<<" feet "<<feet_height
+                         <<" | grip - hands mid "<<gap[0]<<','<<gap[1]<<','<<gap[2]<<" | ik "<<(pushing->hand_ik_targets_valid?"valid ":"- ")<<ik_blend
+                         <<" | hold - com "<<pushing->hold_point[0]-com[0]<<','<<pushing->hold_point[1]-com[1]<<','<<pushing->hold_point[2]-com[2]
+                         <<" | root "<<roots.animation_to_world[3][0]<<','<<roots.animation_to_world[3][1]<<','<<roots.animation_to_world[3][2]
+                         <<" | com v "<<offboard_p.velocity_608[0]<<','<<offboard_p.velocity_608[1]<<','<<offboard_p.velocity_608[2];
+                if(wipeout){const auto& e=wipeout->collision_extra_errors;std::cout<<" | collision 16288 "<<e[0][0]<<','<<e[0][1]<<','<<e[0][2]<<" 16304 "<<e[1][0]<<','<<e[1][1]<<','<<e[1][2]
+                    <<" 16272 "<<wipeout->collision_pose_error[0]<<','<<wipeout->collision_pose_error[1]<<','<<wipeout->collision_pose_error[2]<<" impulse "<<wipeout->feedback.flags.has_impulse
+                    <<" partial "<<wipeout->partial_ragdoll;}
+                std::cout<<'\n';}
+            if(pushing_ticks%30u==1u)std::cout<<"PUSHING tick "<<lab.ticks()<<": stick z "<<controls.move_z<<" x "<<controls.move_x<<" rot "<<controls.move_rot<<" | force "<<force.force[0]<<','<<force.force[2]
                      <<" torque "<<force.torque[1]<<" | body v "<<push_live.body.velocity[0]<<','<<push_live.body.velocity[2]<<" yaw rate "<<push_live.body.yaw_rate
-                     <<" | prop "<<d.at[0]<<','<<d.at[2]<<" skater "<<hip[0]<<','<<hip[2]<<std::endl;
+                     <<" | prop "<<d.at[0]<<','<<d.at[2]<<" skater "<<hips[0]<<','<<hips[2]<<std::endl;
+        };
+        // After the fixed tick: the Ground qualification record, Exit, and this tick's Pushing Fill (OffBoard 304 / +0..+1C).
+        const auto pushing_tick=[&]{
+            if(!pushing||!offboard)return;
+            namespace op=offboard_pushing;
+            const auto stem=options.map.stem().string();auto& live=dropper_live::drops[stem];
+            const auto& hip=offboard->ground.frame_80[3];const op::V hips{hip[0],hip[1],hip[2],0.f}; // the Biped frame (the Ground qualification's skater)
+            static const bool push_trace=GetEnvironmentVariableA("SKATE3_PUSH_TRACE",nullptr,0)>0; // HOST diagnostic: the Ground grab qualification chain
+            if(push_trace&&state==PS::BipedGround&&lab.ticks()%5u==0u&&lab.ticks()>=200u){
+                const auto& g=offboard->grab;std::cout<<"PUSH_TRACE tick "<<lab.ticks()<<" 2476 "<<std::hex<<flags_2476<<" 2480 "<<flags_2480<<" 2484 "<<flags_2484<<std::dec
+                    <<" | validated "<<g.validated.size()<<" pending "<<g.pending.size()<<" flags12836 "<<unsigned(g.flags_12836)<<" qualified "<<offboard->ground.flags_144_to_150[0]
+                    <<" desc "<<offboard->ground.counter_152<<'/'<<offboard->ground.counter_156<<" | skater "<<hip[0]<<','<<hip[1]<<','<<hip[2];
+                if(const auto best=g.best(hips))std::cout<<" | best "<<best->endpoints()[0][0]<<','<<best->endpoints()[0][1]<<','<<best->endpoints()[0][2]<<" -> "<<best->endpoints()[1][0]<<','<<best->endpoints()[1][1]<<','<<best->endpoints()[1][2];
+                std::cout<<'\n';}
+            // The qualified descriptor of the last BipedGround tick (502's Enter reads it; the shared Ground Enter clears 152 / 156).
+            if(state==PS::BipedGround&&offboard->ground.flags_144_to_150[0])pushing_qualified_desc={offboard->ground.counter_152,offboard->ground.counter_156};
+            if(!push_live.active)return;
+            if(push_live.drop>=live.size()){push_live.active=false;return;}
+            auto& d=live[push_live.drop];const auto it=dropper_live::objects.find(d.name);if(it==dropper_live::objects.end()){push_live.active=false;return;}
+            if(state!=PS::OffBoardPushing){ // Exit 82D47108: Freeze the object, collisions back on, saved
+                push_live.body.freeze();push_live.active=false;dropper_live::dragging.reset();dropper_live::rebuild(viewer,stem,nullptr,true);dropper_live::save(stem);
+                std::cout<<"PUSHING exit tick "<<lab.ticks()<<" (state "<<rf::state_value(state)<<"): "<<d.name<<" moved "<<std::hypot(d.at[0]-push_live.start[0],d.at[2]-push_live.start[2])
+                         <<" m, turned "<<(d.yaw-push_live.start_yaw)*57.29578f<<" deg, at "<<d.at[0]<<','<<d.at[1]<<','<<d.at[2]<<'\n';
+                return;
+            }
+            // Pushing's FillPhysOut (82D46FD0), written into this tick's packet (the Ground Fill ran before this hook): grab_object as
+            // OffBoard 304 -> 2476 bit 21, which keeps the selector in 502, and OffBoard +0..+1C for MovingObject / IsMovingObject.
+            offboard->ground.flags_144_to_150[0]=pushing->grab_object;
+            publication.offboard.flag_304=pushing->grab_object;
+            {const auto r=pushing->anim_object_record();auto& o=publication.offboard;
+             o.anim_obj_mov_z_0=r[0];o.anim_obj_mov_x_4=r[1];o.anim_obj_force_z_8=r[2];o.anim_obj_force_x_12=r[3];o.anim_crouch_28=r[4];
+             static std::string last_tree;if(graph_tree_name!=last_tree){last_tree=graph_tree_name; // the MVOBJ selection (IsMovingObject arcs)
+                 std::cout<<"PUSHING tree tick "<<lab.ticks()<<": "<<graph_tree_name<<" | record mov z "<<r[0]<<" x "<<r[1]<<" force z "<<r[2]<<" x "<<r[3]
+                          <<" heading "<<std::atan2(-r[1],r[0])*57.29578f<<" deg crouch "<<r[4]<<'\n';}}
+            if(pushing->grab_object){offboard->ground.counter_152=2u;offboard->ground.counter_156=0x10001u+static_cast<std::uint32_t>(push_live.drop);}
             dropper_live::rebuild(viewer,stem,nullptr,false);
         };
         const auto control_tick = [&](float push,float steer,bool brake=false) {
@@ -5937,8 +6750,22 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // HOST inputs: deck position/velocity from the lab, the player frame above as the subject frame, the graph's
         // ground reckoning up (deck up without the graph), flat-floor ballistic prediction, steer as animation lean.
         std::optional<CameraRig> camera_rig;CameraView camera_previous,camera_current;bool camera_started=false;std::uint64_t camera_ticks=0;bool camera_was_air=false;
+        // The tick before camera_previous: the motion blur's previous camera is (camera_previous2 -> camera_previous) at the frame's
+        // alpha, as TU3's interpolated CameraFrame carries mMatrixPrevious lerped with the same t (827A0080 / 828E1588,
+        // research/park_editor/remaining.md 6.2.5).
+        CameraView camera_previous2;
         if(retail_camera&&std::filesystem::exists(camera_profile_path)){
             camera_rig.emplace(CameraProfile::read(camera_profile_path));
+            // ==== DMO physics ==== TU3's camera queries (entry_exit.md 5.16, R): GameCameraManager::CreateCameraManInstances 82DF6590 gives
+            // the CameraCollisionQueryServer (vtable 0x823295E8: the positioner's fat lines, 82DF30C0 / 82DF31C0 / 82DF3290) the batch
+            // Island::AcquireLineBatch(6, flags 7) (82DF6670), and the DropPredictor ctor 82DF81B0 its own (10, 7) (82DF8390): 1 the GroundPool
+            // (the world and the fused park), 2 the DMOPool (Island+0x5580: every DMO where its body is, awake or frozen), 4 (mode 3 only) the
+            // VehiclePool (Island+0x5584 + 0x420, a DynamicPool like the DMOPool: 82764B30; InitWorld stores "VehiclePool" there at 82765298,
+            // AddVehicleBody 82768878 adds to it); not 8 (the TerrainPool). The pedestrians' bodies (group 9 world capsule, group 11 skater
+            // capsules) go to the PedestrianPool (cLivingWorldCollisionBody::AddToWorld 82E0E5D8 -> AddPedestrianBody 82768918, Island+0x5588,
+            // a plain AssemblyPool), which no line batch reads: the camera never sees a pedestrian (entry_exit.md 5.17, R). The collision
+            // world here holds 1 and 2 (the props' body ranges, 5.14), so it is kept whole; 4 has no port geometry (the living world's
+            // vehicles have no collision body in the port).
             camera_rig->set_collision([&world](const CamVec& a,const CamVec& b,float radius)->std::optional<CameraHit>{ // TU3 fat-line sweep (swept sphere vs triangles)
                 const auto hit=fat_line_query(world,Vec3{a[0],a[1],a[2]},Vec3{b[0],b[1],b[2]},radius);
                 if(!hit)return std::nullopt;
@@ -6092,12 +6919,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             }
             camera_was_air=host_trajectory;
             ++camera_ticks;
-            camera_previous=camera_current;camera_rig->update(s,static_cast<float>(lab.timestep()));camera_current=camera_rig->view();
+            camera_previous2=camera_previous;camera_previous=camera_current;camera_rig->update(s,static_cast<float>(lab.timestep()));camera_current=camera_rig->view();
             if(graph)graph->set_camera_basis(camera_rig->basis()); // the completed presentation frame for PlayerUI's off-board stick remap 82898D20
-            if(!camera_started){camera_previous=camera_current;camera_started=true;}
+            if(!camera_started){camera_previous=camera_current;camera_previous2=camera_current;camera_started=true;}
             // HOST presentation: a reset is a cut. Frames between ticks interpolate camera_previous -> camera_current, which across a
             // teleport swept the camera through the world from the old spot to the new one for one tick (stray frames on screen).
-            if(s.reset)camera_previous=camera_current;
+            // The cut also clears the motion blur's previous camera (I: TU3's hard-cut frame snaps the interpolation, 827A0080 +0xD4;
+            // its mMatrixPrevious writer was not traced).
+            if(s.reset){camera_previous=camera_current;camera_previous2=camera_current;}
             if(camera_trace_every&&camera_ticks%camera_trace_every==0){char dbg[200];float clearance=-99.f;{const auto& v=camera_rig->view();const auto g=world.debug_raycast(Vec3{v.position[0],v.position[1]+1.f,v.position[2]},Vec3{0.f,-1.f,0.f},50.f,false);if(g)clearance=v.position[1]-(v.position[1]+1.f-g->distance);}
                 std::snprintf(dbg,sizeof dbg," DECK %.5f %.5f %.5f fwd_heading %.4f speed %.4f up_y %.5f steer %.3f push %.3f clear %.3f",s.deck_position[0],s.deck_position[1],s.deck_position[2],std::atan2(s.deck_z[0],s.deck_z[2])*57.29578f,std::hypot(s.velocity[0],s.velocity[2]),s.deck_y[1],steer,push,clearance);std::cout<<"tick "<<lab.ticks()<<' '<<camera_rig->describe()<<dbg;{const auto bodies=lab.bodies();std::cout<<" BODIES";for(std::size_t n=0;n<bodies.size()&&n<8;++n)std::cout<<' '<<f(bodies[n][4])<<','<<f(bodies[n][5])<<','<<f(bodies[n][6]);if(lab.skater()){const auto& h=lab.skater()->state.parts[23].body;std::cout<<" HIPS "<<f(h[4])<<','<<f(h[5])<<','<<f(h[6]);}}std::cout<<std::endl;}
         };
@@ -6223,7 +7052,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         const auto dropper_live_test_place=[&]{ // --dropper-live-test NAME[,DIST[,YAW]] (frame 60, or before a --script-input run)
  // --dropper-live-test: the same live path as A in the editor
                         std::string spec=dropper_live_test;std::replace(spec.begin(),spec.end(),',',' ');std::istringstream sin_(spec);
-                        std::string tname;float tdist=4.f,tyaw=0.f;sin_>>tname;sin_>>tdist;sin_>>tyaw; // NAME[,DIST[,YAW_DEG]]
+                        std::string tname;float tdist=4.f,tyaw=0.f,tdrop=0.f;sin_>>tname;sin_>>tdist;sin_>>tyaw;sin_>>tdrop; // NAME[,DIST[,YAW_DEG[,DROP_M]]]
                         const auto* item=skate3::assets::find_dropper_item(dropper_catalog_store,tname);
                         static bool live_test_done=false; // once per process (the first session may be a picker / loading pass)
                         if(item&&!live_test_done){live_test_done=true;
@@ -6234,7 +7063,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                          <<" x "<<o->second->bounds_max[2]-o->second->bounds_min[2]<<" m (local x y z), "<<o->second->rails.size()<<" rails\n";
                             if(const auto hit=viewer.collision().debug_raycast({at.x,at.y+20.f,at.z},{0.f,-1.f,0.f},40.f))at.y=hit->point.y;
                             const auto stem=options.map.stem().string();
-                            dropper_live::drops[stem].push_back({item->name,{at.x,at.y,at.z},heading+tyaw*3.14159265f/180.f});dropper_live::save(stem);
+                            dropper_live::drops[stem].push_back({item->name,{at.x,at.y,at.z},heading+tyaw*3.14159265f/180.f});
+                            if(tdrop>0.f){auto& d=dropper_live::drops[stem].back();d.at[1]+=tdrop;d.body=dropper_live::new_body(item->name);} // ==== DMO physics ==== DROP_M: committed DROP_M m up, it falls (a pool body)
+                            dropper_live::save(stem);
                             std::cout<<"DROPPER live test placed "<<item->name<<" at "<<at.x<<','<<at.y<<','<<at.z<<'\n';
                             dropper_live::rebuild(viewer,stem,nullptr,true);}
                         else std::cout<<"DROPPER live test: unknown "<<dropper_live_test<<'\n';
@@ -6252,12 +7083,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 std::cout<<"RECORD "<<count<<" ticks, one PNG per tick (60 fps) into "<<record_dir->string()<<'\n';
             } else {
             const auto start_tick=lab.ticks();
+            dropper_live::physics_tick(viewer,options.map.stem().string(),0.0); // ==== DMO physics ==== the props join the pool before the first tick
             for(std::uint64_t t=0;t<count;++t){
                 const auto s=script.pad(t);
                 tick_pads={};tick_pads[0]=gs::PadState{s.buttons,s.left_trigger,s.right_trigger,s.left_x,s.left_y,s.right_x,s.right_y,false};tick_device=0;
                 const viewer::host::RawPad raw{s.left_x,(s.buttons&(XINPUT_GAMEPAD_A|XINPUT_GAMEPAD_X))!=0,(s.buttons&XINPUT_GAMEPAD_B)!=0,false,false,false,false,s.left_y,s.right_x,s.right_y};
                 const auto pad=viewer::host::decode(raw,{},XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
                 control_tick(graph?0.f:pad.push,pad.steer,pad.brake);camera_tick(graph?0.f:pad.push,pad.steer);++scripted;
+                dropper_live::physics_tick(viewer,options.map.stem().string(),1.0/60.0); // ==== DMO physics ==== the pool's events (the lab stepped it) between the script's ticks
                 { // ==== session marker ==== the scripted pad's LB + D-pad (a recorded Go To Marker / place replays)
                     const bool lb=(s.buttons&XINPUT_GAMEPAD_LEFT_SHOULDER)!=0,down=(s.buttons&XINPUT_GAMEPAD_DPAD_DOWN)!=0,up=(s.buttons&XINPUT_GAMEPAD_DPAD_UP)!=0;
                     (void)marker_step(lb&&down&&!marker_script_down_held,lb&&up);marker_script_down_held=down;
@@ -6459,6 +7292,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // "phonelist"), so D-pad up there is Go To Marker, not the sign-up's.
                 const WORD signup_buttons=(pad_state.Gamepad.wButtons&XINPUT_GAMEPAD_LEFT_SHOULDER)!=0?static_cast<WORD>(pad_state.Gamepad.wButtons&~XINPUT_GAMEPAD_DPAD_UP):pad_state.Gamepad.wButtons;
                 mission_consumed=mission_host->input(signup_buttons,!end_screen_input_consumed&&viewer.key_pressed(VK_RETURN),!end_screen_input_consumed&&viewer.key_pressed(VK_BACK),menu&&menu->active(),end_screen_input_consumed?std::string_view{}:std::string_view(action),end_screen_input_consumed);
+                if(mission_host->take_park_teleport())if(const auto m=mission_host->take_teleport_matrix();!m||!location_teleport(*m))std::cout<<"TELEPORT park: no game owner systems\n";
                 if(mission_host->accepts()!=mission_spawn_accepts){mission_spawn_accepts=mission_host->accepts(); // every accept, including an end-screen Retry
                     // ==== missions ==== accepting a challenge places the player at its retail-authored start locator.
                     // Prefer the mission-local start over the signup transform. The host deck spawn lift is +1 m.
@@ -6657,6 +7491,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(viewer.key_pressed(VK_ESCAPE))team->cancel();
                     }else if(!park_naming&&viewer.key_down(VK_BACK))menu_buttons|=XINPUT_GAMEPAD_B;
                 }
+                if(menu_test_pad.frames>0&&--menu_test_pad.frames==0)std::cout<<"MENU_INPUT "<<viewer.presented_frames()<<" pad released\n";
                 if(!menu_inputs.empty()){ // ==== pause submenus ==== --menu-input test script ("|" ends this scene's part: a CAS reload runs the rest)
                     std::istringstream commands(menu_inputs.substr(0,menu_inputs.find('|')));std::string token;
                     while(std::getline(commands,token,',')){
@@ -6665,7 +7500,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         const auto action=token.substr(colon+1);
                         static const std::map<std::string,assets::FeInput,std::less<>> fe{{"up",assets::FeInput::up},{"down",assets::FeInput::down},
                             {"left",assets::FeInput::left},{"right",assets::FeInput::right},{"select",assets::FeInput::select},{"back",assets::FeInput::back},
-                            {"option",assets::FeInput::option},{"legend",assets::FeInput::legend},{"tab_next",assets::FeInput::tab_next},{"tab_previous",assets::FeInput::tab_previous}};
+                            {"option",assets::FeInput::option},{"legend",assets::FeInput::legend},{"tab_next",assets::FeInput::tab_next},{"tab_previous",assets::FeInput::tab_previous},
+                            {"quick_menu",assets::FeInput::quick_menu},{"rb",assets::FeInput::rb},{"lb",assets::FeInput::lb},{"rb_released",assets::FeInput::rb_released},{"lb_released",assets::FeInput::lb_released},{"a_released",assets::FeInput::a_released},{"y_released",assets::FeInput::y_released},{"start",assets::FeInput::start},
+                            {"lclick",assets::FeInput::lclick},{"rt",assets::FeInput::rt},{"rt_released",assets::FeInput::rt_released}}; // the park editor's TU3 codes
                         if(const auto in=fe.find(action);in!=fe.end())menu->input(in->second);
                         else if(action=="pause")menu->toggle();
                         else if(action.starts_with("stick=")){ // ==== Create-A-Skater ==== held stick / shoulder values for N frames (adjust screens)
@@ -6685,6 +7522,18 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         else if(action.starts_with("lstick=")||action.starts_with("rstick=")){ // the park editor's sticks, held until changed ("lstick=0/1")
                             auto& stick=action[0]=='l'?menu_test_sticks[0]:menu_test_sticks[1];
                             sscanf_s(action.c_str()+7,"%f/%f",&stick[0],&stick[1]);
+                        }
+                        else if(action.starts_with("pad=")){ // the editors' held buttons / triggers (FE key codes + the GodHand's held actions)
+                            static const std::map<std::string,WORD,std::less<>> bits{{"a",XINPUT_GAMEPAD_A},{"b",XINPUT_GAMEPAD_B},{"x",XINPUT_GAMEPAD_X},{"y",XINPUT_GAMEPAD_Y},
+                                {"lb",XINPUT_GAMEPAD_LEFT_SHOULDER},{"rb",XINPUT_GAMEPAD_RIGHT_SHOULDER},{"up",XINPUT_GAMEPAD_DPAD_UP},{"down",XINPUT_GAMEPAD_DPAD_DOWN},
+                                {"left",XINPUT_GAMEPAD_DPAD_LEFT},{"right",XINPUT_GAMEPAD_DPAD_RIGHT},{"back",XINPUT_GAMEPAD_BACK},{"start",XINPUT_GAMEPAD_START},
+                                {"lclick",XINPUT_GAMEPAD_LEFT_THUMB},{"rclick",XINPUT_GAMEPAD_RIGHT_THUMB}};
+                            const auto spec=action.substr(4);const auto slash=spec.find('/');
+                            menu_test_pad={};menu_test_pad.frames=slash==std::string::npos?1:std::max(1,std::stoi(spec.substr(slash+1)));
+                            std::istringstream names(spec.substr(0,slash));
+                            for(std::string n;std::getline(names,n,'+');){
+                                if(n=="lt")menu_test_pad.lt=255;else if(n=="rt")menu_test_pad.rt=255;else if(n=="none")menu_test_pad.frames=0;
+                                else if(const auto b=bits.find(n);b!=bits.end())menu_test_pad.buttons|=b->second;else std::cout<<"MENU_INPUT unknown pad name "<<n<<'\n';}
                         }
                         std::cout<<"MENU_INPUT "<<viewer.presented_frames()<<' '<<action<<'\n';
                     }
@@ -6719,6 +7568,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         }
                     }
                 }else cas_tick=0.0;
+                if(found_slot>=0)menu->pad_triggers={pad_state.Gamepad.bLeftTrigger,pad_state.Gamepad.bRightTrigger};
+                else menu->pad_triggers={0,0};
+                if(menu_test_pad.frames>0){ // --menu-input pad=: the scripted buttons / triggers join the pad's
+                    menu_buttons|=menu_test_pad.buttons;
+                    menu->pad_triggers={std::max(menu->pad_triggers[0],menu_test_pad.lt),std::max(menu->pad_triggers[1],menu_test_pad.rt)};}
+                menu->park_edit().trace_keys=!menu_inputs.empty(); // the editors' key-code trace for the controls tests
                 menu->frame(viewer,menu_buttons,options.screenshot?1.0/60.0:frame_seconds);
                 // Sound Settings can be adjusted while the pause menu has stopped
                 // physics. Apply the live SFX slider every UI frame to every active
@@ -7060,7 +7915,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #if defined(SKATE3_HAS_MISSIONS)
                 menu_open=menu_open||mission_consumed||(mission_host&&mission_host->modal());
 #endif
-                if(menu_open)raw_pad={};
+                if(menu_open||world_spawner::pinned())raw_pad={}; // ==== world spawner ==== flow 122's cMsgPinPlayer(1): no player input
                 // Hide debug overlays under the menu; restore the viewer's own defaults when it closes.
                 if(menu->active()!=menu_overlays_hidden) {
                     menu_overlays_hidden=menu->active();
@@ -7068,11 +7923,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     viewer.set_gizmos_visible(menu_overlays_hidden?false:options.show_reference_gizmos);
                 }
                 // ==== skate.Park editor ==== the held object's preview is debug lines: gizmos on while it is open
-                if(menu_overlays_hidden)viewer.set_gizmos_visible(menu->object_dropper_open());
+                if(menu_overlays_hidden)viewer.set_gizmos_visible(menu->object_dropper_open()&&!(menu->park_edit().sim&&!menu->park_edit().world_spawner)); // the TU3 park editor draws no host gizmos
             }
             // The graphs see every connected slot; Start belongs to the menu and an
             // open menu leaves the skater's pad neutral (connected, nothing held).
-            for(auto& p:frame_pads)if(p){p->buttons&=static_cast<std::uint16_t>(~XINPUT_GAMEPAD_START);if(menu_open)*p=gs::PadState{0,0,0,0,0,0,0,p->subtype_7};}
+            for(auto& p:frame_pads)if(p){p->buttons&=static_cast<std::uint16_t>(~XINPUT_GAMEPAD_START);if(menu_open||world_spawner::pinned())*p=gs::PadState{0,0,0,0,0,0,0,p->subtype_7};}
             tick_pads=frame_pads;tick_device=found_slot>=0?static_cast<std::size_t>(found_slot):0u;
             const auto pad=viewer::host::decode(raw_pad,previous_pad,XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
             previous_pad=raw_pad;
@@ -7185,7 +8040,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     { // ==== object dropper ==== Reset All Props (ID_PHONELIST_RESET_ALL_OBJECTS: the LB quick menu's and the dropper HUD's
                       // Back-button row): Back while LB is held or the dropper is open; Delete on the keyboard.
                         static bool reset_held=false;
-                        const bool back=(found_slot>=0&&(pad_state.Gamepad.wButtons&XINPUT_GAMEPAD_BACK)!=0)&&(lb||(menu&&menu->object_dropper_open()));
+                        const bool back=(found_slot>=0&&(pad_state.Gamepad.wButtons&XINPUT_GAMEPAD_BACK)!=0)&&(lb||(menu&&menu->object_dropper_open()&&!menu->park_edit().sim)); // FE 53 / 55: Back is theirs (55: 825C6548)
                         const bool reset=back||viewer.key_down(VK_DELETE)||(dropper_reset_at&&viewer.presented_frames()==*dropper_reset_at);
                         const auto stem=options.map.stem().string();auto& live=dropper_live::drops[stem];
                         if(reset&&!reset_held&&!live.empty()){std::cout<<"DROPPER reset all props ("<<live.size()<<")\n";live.clear();dropper_live::save(stem);
@@ -7236,10 +8091,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(dropper_live::dirty){ // ==== object dropper ==== props changed: rebuild the worlds that copied the collision at load
                         dropper_live::dirty=false;
                         const auto began=std::chrono::steady_clock::now();
-                        try{
-                            if(offboard){offboard->world=std::make_unique<obo::ob::board_world::BoardWorld>(obo::ob::board_world::retail_collision_world(world.asset()));
+                        try{ // ==== DMO physics ==== without the props whose bodies are awake (dropper_live::resting_asset, HOST)
+                            const auto resting=dropper_live::resting_asset(world,options.map.stem().string());const auto& copied=resting?*resting:world.asset();
+                            if(offboard){offboard->world=std::make_unique<obo::ob::board_world::BoardWorld>(obo::ob::board_world::retail_collision_world(copied));
                                 if(respawn)respawn->world=offboard->world.get();}
-                            else if(respawn&&respawn->own_world){respawn->own_world=std::make_unique<obo::ob::board_world::BoardWorld>(obo::ob::board_world::retail_collision_world(world.asset()));respawn->world=respawn->own_world.get();}
+                            else if(respawn&&respawn->own_world){respawn->own_world=std::make_unique<obo::ob::board_world::BoardWorld>(obo::ob::board_world::retail_collision_world(copied));respawn->world=respawn->own_world.get();}
                         }catch(const std::exception& e){std::cout<<"DROPPER board world not rebuilt: "<<e.what()<<'\n';}
                         std::size_t grab_objects=0,grab_splines=0;
                         rebuild_grab_registry(grab_objects,grab_splines);
@@ -7257,7 +8113,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     }
                     static bool test_opened=false; // one-shot: a park reload restarts the frame count
                     const bool test_open=!test_opened&&dropper_open_at&&viewer.presented_frames()==*dropper_open_at;test_opened|=test_open;
-                    if(((lb&&b&&!dropper_b_held)||test_open)&&menu){menu->set_dropper_catalog(dropper_catalog_store);
+                    if(((lb&&b&&!dropper_b_held)||test_open)&&menu&&menu->park_edit().world_spawner&&menu->park_edit().sim)
+                        world_spawner::request_entry(); // ==== world spawner ==== the phone's edit entry outside a park: flow message 122 (8270A5F0)
+                    else if(((lb&&b&&!dropper_b_held)||test_open)&&menu){menu->set_dropper_catalog(dropper_catalog_store);
                         menu->park_edit().world_spawner=!menu_options.crossbar_mode.ends_with("Park"); // open world: the movie's world-spawner mode
                         std::cout<<(menu->open_object_dropper()?"DROPPER menu opened (LB + B)":"DROPPER menu unavailable")<<'\n';}
                     dropper_b_held=b;
@@ -7290,6 +8148,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 const float dyaw=std::remainder(camera_current.yaw-camera_previous.yaw,6.28318531f);
                 cam.yaw=camera_previous.yaw+dyaw*alpha;cam.pitch=lerp3(camera_previous.pitch,camera_current.pitch);cam.fov_y=lerp3(camera_previous.fov_y,camera_current.fov_y);cam.roll=lerp3(camera_previous.roll,camera_current.roll);
                 viewer.set_gameplay_camera(cam);frame_camera=cam;
+                { // the motion blur's previous camera: one camera tick earlier at the same alpha (SetParameters_MotionBlur 0x827F3418)
+                    FreeFlyCamera pc;const auto lerp_p=[&](float a,float b){return std::lerp(a,b,alpha);};
+                    pc.position={lerp_p(camera_previous2.position[0],camera_previous.position[0]),lerp_p(camera_previous2.position[1],camera_previous.position[1]),
+                                 lerp_p(camera_previous2.position[2],camera_previous.position[2])};
+                    pc.yaw=camera_previous2.yaw+std::remainder(camera_previous.yaw-camera_previous2.yaw,6.28318531f)*alpha;
+                    pc.pitch=lerp_p(camera_previous2.pitch,camera_previous.pitch);pc.roll=lerp_p(camera_previous2.roll,camera_previous.roll);
+                    // held (pause / menus): previous = current, as 827F3418 does with PostFX effect 0x400 (RenderMan+0x34785, the FE
+                    // back-end state 8279EB80; I that the pause menu sets it)
+                    pc.fov_y=cam.fov_y;viewer.set_gameplay_camera_previous(held?cam:pc);
+                }
 #if defined(SKATE3_HAS_MISSIONS)
                 // ==== missions ==== the challenge's authored sign-up camera while the sign-up poster is open (challenge global
                 // data SignupCameraLocation / Direction / FOV, S3MIS013). INFERRED: the FOV is vertical degrees and the camera is
@@ -7394,7 +8262,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
             }
 #endif
-            if(!viewer.publish(snapshot))throw std::runtime_error(viewer.last_snapshot_error());
+            if(park_editor::hand&&park_editor::hand->active()){ // ==== skate.Park editor ==== the player is unspawned (cMsgUnspawnPlayer): no board either
+                auto unspawned=snapshot;unspawned.bodies.clear();
+                if(!viewer.publish(unspawned))throw std::runtime_error(viewer.last_snapshot_error());
+            }else if(!viewer.publish(snapshot))throw std::runtime_error(viewer.last_snapshot_error());
             reset_since_snapshot=false;
 
             auto& draw = viewer.draw();
@@ -7577,7 +8448,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 for(unsigned k=0;k<actor_test_copies&&k<viewer.extra_actor_count();++k){ // --actor-test: the same pose, 1.5 m apart along world x
                     auto copy=joints;for(auto& m:copy)m[12]+=1.5f*static_cast<float>(k+1);viewer.set_extra_actor_poses(k,std::move(copy));}
                 if(menu)menu->replay_capture(snapshot,joints,frame_camera,options.screenshot?1.0/60.0:frame_seconds); // ==== replay editor ====
-                viewer.set_character_joint_poses(std::move(joints));
+                if(park_editor::hand&&park_editor::hand->active())viewer.set_character_joint_poses({}); // the editor: the skater is unspawned
+                else viewer.set_character_joint_poses(std::move(joints));
             }
             if(lab.skater()&&(character_part.empty()||wire_volumes)){const auto actor_volumes=lab.skater()->volumes();for(unsigned i=1;i<26;++i){if(i>=24&&!wire_volumes)continue;const auto& current=lab.skater()->state.parts[i].body;const auto pose=viewer::host::interpolate_body(previous_actor[i],current,alpha,100+i);draw_volume(draw,actor_volumes[i],i<24?debug_colour::cyan:debug_colour::yellow,current,pose);}}
 #endif
@@ -7587,125 +8459,380 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 draw.arrow(c.b, c.b + c.normal * 0.1f, debug_colour::green, DebugDepth::on_top);
             }
 
-            if(menu&&menu->object_dropper_open()){ // ==== skate.Park editor ==== the live cursor and the editor camera that follows it
-                auto& pe=menu->park_edit();
-                static std::map<std::string,std::array<float,6>> bounds;
-                if(bounds.empty()){std::ifstream index(viewer::host::resolve_demo_asset("private/parks/objects/index.txt"));
-                    for(std::string line;std::getline(index,line);){std::istringstream in(line);std::string asset,category;std::array<float,6> b{};
-                        if(in>>asset>>category>>b[0]>>b[1]>>b[2]>>b[3]>>b[4]>>b[5])bounds[asset]=b;}}
-                if(!pe.cursor){ // opening: the cursor starts `distance` ahead of the skater, the camera behind it
+            { // ==== skate.Park editor ==== TU3: the GodHand tick (0x8288BAF0) and FE state 53's OnUpdate (825C84A8) while the editor is open
+                static bool editing=false;static bool editing_highlight_init=false; // the first ShowSelection / HideSelection after entering
+                const bool open=menu&&menu->object_dropper_open()&&menu->park_edit().sim&&!menu->park_edit().world_spawner&&park_editor::hand;
+                if(open&&!editing){ // OnEnter 825C79E0 (entry_exit.md 2): the start spot ring (82515A38, object_dropper, lenient), the skater
+                    // unspawned (cMsgUnspawnPlayer: not drawn while editing), the start marker piece at the park start matrix, the options
+                    // | 0xC0 (snap + collision on), then G.Enter 0x8288B708 (pos = skater + (0, 1, 0), start spot, park volumes).
                     const auto& d=lab.body();
-                    const float heading=std::atan2(f(d[24]),f(d[26]));
-                    pe.cursor=std::array<float,3>{f(d[4])+std::sin(heading)*pe.distance,f(d[5]),f(d[6])+std::cos(heading)*pe.distance};
-                    pe.camera_yaw=heading;pe.distance_seen=pe.distance;
+                    const assets::GodHandVec3 pos{f(d[4]),f(d[5]),f(d[6])},facing{f(d[24]),f(d[25]),f(d[26])};
+                    assets::GodHandEnterParams enter;enter.start={pos[0],pos[1]+1.f,pos[2]};
+                    if(const auto* db=park_session::database(options.game_big_dir))
+                        enter.saved_eye=park_editor::start_spot(viewer.collision(),park_editor::start_ring(*db,0xF1A085A8C2D3F551ull),pos,facing,false);
+                    park_editor::load_world_data(park_session::database(options.game_big_dir),options.game_big_dir);
+                    enter.volumes=park_editor::volumes;
+                    enter.camera_ceiling=true;enter.camera_ceiling_y=park_editor::camera_ceiling; // a6 = 1, f1 = world DDCCAD53668817DD (G+5866 / G+5860)
+                    editing_highlight_init=false;park_editor::place_spawner();park_session::rebuild_collision();if(park_editor::rebuild)park_editor::rebuild(true);
+                    park_editor::load_budget(park_session::database(options.game_big_dir)); // the world's memory limits
+                    menu->park_edit().options|=0xC0;
+                    park_editor::hand->set_options(menu->park_edit().options,menu->park_edit().cursor_speed);
+                    park_editor::hand->enter(enter);
+                    std::cout<<"PARK_EDITOR enter at "<<enter.start[0]<<','<<enter.start[1]<<','<<enter.start[2]<<", start spot "<<enter.saved_eye[0]<<','
+                             <<enter.saved_eye[1]<<','<<enter.saved_eye[2]<<", "<<enter.volumes.size()<<" park volumes\n";
                 }
-                // TU3's editor camera (0x8288C310) flies with the sticks: objectdropper free_cam move 0.3 / turn 0.3 / vertical 0.1 per
-                // update, scaled by its height curve. HOST: the left stick moves the cursor over the ground relative to the camera
-                // (8 m/s), the right stick turns the camera (2 rad/s), and the camera stays behind and above the cursor.
-                const auto& g=pad_state.Gamepad;
-                const auto axis=[](SHORT v){const float a=static_cast<float>(v)/32767.f;return std::fabs(a)<0.24f?0.f:std::clamp(a,-1.f,1.f);};
-                float lx=found_slot>=0?axis(g.sThumbLX):0.f,ly=found_slot>=0?axis(g.sThumbLY):0.f,rx=found_slot>=0?axis(g.sThumbRX):0.f;
-                if(menu_test_sticks[0][0]!=0.f||menu_test_sticks[0][1]!=0.f){lx=menu_test_sticks[0][0];ly=menu_test_sticks[0][1];}
-                if(menu_test_sticks[1][0]!=0.f)rx=menu_test_sticks[1][0];
-                const float dt=static_cast<float>(options.screenshot?1.0/60.0:frame_seconds);
-                if(pe.mode==assets::ParkEditModel::Mode::catalog)lx=ly=rx=0.f; // the sticks browse the catalogue there
-                pe.camera_yaw-=rx*2.f*dt;
-                const Vec3 ahead{std::sin(pe.camera_yaw),0.f,std::cos(pe.camera_yaw)},side{-std::cos(pe.camera_yaw),0.f,std::sin(pe.camera_yaw)};
-                auto& at=*pe.cursor;
-                const float nudge=pe.distance-pe.distance_seen;pe.distance_seen=pe.distance; // up / down while holding: 0.5 m along the view
-                for(int k=0;k<3;k+=2)at[static_cast<std::size_t>(k)]+=(k==0?ahead.x:ahead.z)*(ly*8.f*dt+nudge)+(k==0?side.x:side.z)*lx*8.f*dt;
-                Vec3 cursor{at[0],at[1],at[2]};
-                if(const auto hit=viewer.collision().debug_raycast({cursor.x,cursor.y+20.f,cursor.z},{0.f,-1.f,0.f},40.f))cursor.y=hit->point.y;
-                at[1]=cursor.y;
-                {
-                    auto cam=viewer.camera();
-                    cam.position={cursor.x-ahead.x*7.f,cursor.y+5.f,cursor.z-ahead.z*7.f};
-                    cam.look_at(cursor);
-                    viewer.set_gameplay_camera(cam);
-                    auto& dd=viewer.draw(); // the cursor: a cross on the ground
-                    dd.line({cursor.x-0.5f,cursor.y+0.02f,cursor.z},{cursor.x+0.5f,cursor.y+0.02f,cursor.z},debug_colour::yellow,DebugDepth::on_top);
-                    dd.line({cursor.x,cursor.y+0.02f,cursor.z-0.5f},{cursor.x,cursor.y+0.02f,cursor.z+0.5f},debug_colour::yellow,DebugDepth::on_top);
-                    dd.line({cursor.x,cursor.y,cursor.z},{cursor.x,cursor.y+1.f,cursor.z},debug_colour::yellow,DebugDepth::on_top);
+                if(!open&&editing&&park_editor::hand){ // 825CB440: start matrix from the marker, the session marker, G.Leave, flow 119
+                    const auto marker=park_editor::leave_editor(viewer);
+                    park_editor::hand->leave();dropper_live::park_ghosts.clear();
+                    park_session::item_techniques.clear();park_session::ghost_technique=park_session::ItemTechnique::normal;
+                    viewer.set_park_items({}); // 0x8288DF10: leaving the editor clears RenderMan+0xDDF (no edge pass)
+                    park_session::rebuild_collision();if(park_editor::rebuild)park_editor::rebuild(true);
+                    viewer.set_world_ribbons({},{}); // the editor's ribbons go with it
+                    viewer.set_ribbon_splines({});
+                    viewer.set_park_gizmo({});       // and the axis gizmo (0x8277F838's gate, mailbox +40, ends with G.Leave)
+                    viewer.set_park_labels({});      // and the ribbon labels (0x82869488, drawn inside the same gate)
+                    viewer::marker::Mark m=rf::kIdentity;for(unsigned c=0;c<4;++c)m[c]={marker[4*c],marker[4*c+1],marker[4*c+2],c==3?1.f:0.f};
+                    (void)session_marker.tick(true,false,m,true); // cMsgSetSessionMarker (force: VerifyPosition skipped)
+                    // E.OnLeave 825C8278 (entry_exit.md 3.6, RECOVERED): cMsgSpawnPlayerAtPosition 0x04AE9407 with E+624 -> PlayerUI 82899730 ->
+                    // SkaterManager::OnCommand 82597A70 case 3: AdjustSpawnPosition 82598428 (0.75 m up, 500 m down, hit + 0.15 m), SpawnPlayer
+                    // 82598748: a new skater ON BOARD, state 100, FootForward 0 (the Actor ctor clears +0x754). HOST: through the respawn reply.
+                    if(respawn&&wipeout&&graph&&lab.skater()){
+                        viewer::marker::Mark t=m;
+                        const rf::V4 start{t[3][0],t[3][1]+0.75f,t[3][2],0.f},end{start[0],start[1]-500.f,start[2],0.f};
+                        if(trajectory_world)if(const auto hit=trajectory_world->thin_line_hit(start,end))t[3]={hit->position[0],hit->position[1]+0.15f,hit->position[2],t[3][3]};
+                        graph->request_checkpoint_stance(0);
+                        respawn->reply=rsp::Candidate{t,0u,false,0.f};teleport_reply_pending=true;manual_on_board=true;
+                        std::cout<<"PARK_EDITOR spawn on board at "<<t[3][0]<<','<<t[3][1]<<','<<t[3][2]<<" (cMsgSpawnPlayerAtPosition, FootForward 0)\n";
+                    }else std::cout<<"PARK_EDITOR respawn: no game owner systems\n";
+#if defined(SKATE3_HAS_MISSIONS)
+                    if(mission_host){std::vector<viewer::host::MissionHost::ParkTeleport> t;for(const auto& s:park_session::teleport_slots())if(s.start_set&&s.end_set)t.push_back({s.start,s.end});mission_host->set_park_teleports(std::move(t));}
+#endif
+                    std::cout<<"PARK_EDITOR left ("<<park_session::park.pieces.size()<<" pieces, dirty "<<park_session::park.dirty<<"), park start "
+                             <<park_session::park.start_matrix[12]<<','<<park_session::park.start_matrix[13]<<','<<park_session::park.start_matrix[14]
+                             <<", skater to "<<marker[12]<<','<<marker[13]<<','<<marker[14]<<'\n';
                 }
-                const float yaw=pe.camera_yaw+pe.yaw,c=std::cos(yaw),s=std::sin(yaw);
-                const auto place=[&](float x,float y,float z){return Vec3{cursor.x+c*x+s*z,cursor.y+y,cursor.z-s*x+c*z};};
-                const std::array<float,6>* held_bounds=nullptr;
-                if(const auto it=bounds.find(pe.held);it!=bounds.end())held_bounds=&it->second;
-                else if(const auto it2=dropper_bounds.find(pe.held);it2!=dropper_bounds.end())held_bounds=&it2->second;
-                if(held_bounds){ // preview: the held object's bounds (the park reloads with the model)
-                    const auto& v=*held_bounds;std::array<Vec3,8> k;
-                    for(int i=0;i<8;++i)k[static_cast<std::size_t>(i)]=place(i&1?v[3]:v[0],i&2?v[4]:v[1],i&4?v[5]:v[2]);
-                    static constexpr int edges[12][2]{{0,1},{2,3},{4,5},{6,7},{0,2},{1,3},{4,6},{5,7},{0,4},{1,5},{2,6},{3,7}};
-                    auto& dd=viewer.draw();for(const auto& e:edges)dd.line(k[static_cast<std::size_t>(e[0])],k[static_cast<std::size_t>(e[1])],debug_colour::yellow,DebugDepth::on_top);
-                }
-                const auto layout_path=viewer::host::resolve_demo_asset("private/parks/"+options.map.stem().string()+".layout");
-                if(pe.world_spawner){ // ==== object dropper ==== open world: live props, no layout and no reload
-                    const auto stem=options.map.stem().string();auto& live=dropper_live::drops[stem];
-                    static std::string shown_held;static std::array<float,4> shown_at{1e9f,0.f,0.f,0.f};
-                    bool holding=pe.held.starts_with("dmo:");
-                    bool changed=false;
-                    static std::optional<dropper_live::Drop> picked; // a placed prop picked up to move (restored if not placed again)
-                    { // the prop under the cursor (within 1.5 m of its footprint centre): highlighted, A picks it up
-                        std::size_t nearest=live.size();float best=2.25f;
-                        if(!holding)for(std::size_t k=0;k<live.size();++k){const float dx=live[k].at[0]-cursor.x,dz=live[k].at[2]-cursor.z;if(dx*dx+dz*dz<best){best=dx*dx+dz*dz;nearest=k;}}
-                        pe.pick_available=nearest<live.size();
-                        if(std::exchange(pe.pick_request,false)&&nearest<live.size()){
-                            const auto d=live[nearest];live.erase(live.begin()+static_cast<std::ptrdiff_t>(nearest));
-                            picked=d;pe.held="dmo:"+d.name;pe.yaw=d.yaw-pe.camera_yaw;pe.cursor=d.at;holding=true;changed=true;
-                            std::cout<<"DROPPER picked up "<<d.name<<" to move\n";
-                        } else if(nearest<live.size()){ // highlight box
-                            const auto& d=live[nearest];
-                            if(const auto o=dropper_live::objects.find(d.name);o!=dropper_live::objects.end()){
-                                const auto& ob=*o->second;const auto org=dropper_live::origin_for(ob,d.at,d.yaw);const float hcos=std::cos(d.yaw),sn=std::sin(d.yaw);
-                                const auto pt=[&](int i){const float x=i&1?ob.bounds_max[0]:ob.bounds_min[0],y=i&2?ob.bounds_max[1]:ob.bounds_min[1],z=i&4?ob.bounds_max[2]:ob.bounds_min[2];
-                                    return Vec3{hcos*x+sn*z+org[0],y+org[1],-sn*x+hcos*z+org[2]};};
-                                static constexpr int e[12][2]{{0,1},{2,3},{4,5},{6,7},{0,2},{1,3},{4,6},{5,7},{0,4},{1,5},{2,6},{3,7}};
-                                auto& dd=viewer.draw();for(const auto& k:e)dd.line(pt(k[0]),pt(k[1]),debug_colour::cyan,DebugDepth::on_top);
-                            }
+                editing=open;
+                if(open){
+                    auto& pe=menu->park_edit();
+                    const double dt=options.screenshot?1.0/60.0:frame_seconds;
+                    XINPUT_GAMEPAD editor_pad{};if(found_slot>=0)editor_pad=pad_state.Gamepad;
+                    if(menu_test_sticks[0][0]!=0.f||menu_test_sticks[0][1]!=0.f){editor_pad.sThumbLX=static_cast<SHORT>(menu_test_sticks[0][0]*32767.f);editor_pad.sThumbLY=static_cast<SHORT>(menu_test_sticks[0][1]*32767.f);}
+                    if(menu_test_sticks[1][0]!=0.f)editor_pad.sThumbRX=static_cast<SHORT>(menu_test_sticks[1][0]*32767.f);
+                    if(menu_test_pad.frames>0){editor_pad.wButtons|=menu_test_pad.buttons;editor_pad.bLeftTrigger=std::max(editor_pad.bLeftTrigger,menu_test_pad.lt);
+                        editor_pad.bRightTrigger=std::max(editor_pad.bRightTrigger,menu_test_pad.rt);}
+                    auto input=park_editor::read_input(editor_pad,dt);
+                    if(pe.fe_mode==2)input={}; // the catalogue: the sticks browse its lists
+                    park_editor::hand->tick(input);
+                    if(!menu_inputs.empty())park_editor::trace_controls("PARK_EDITOR",*park_editor::hand); // the controls tests' evidence
+                    if(park_editor::hand->active())pe.preview_tick(); // 825C84A8 / 825CE320 (G+6014): 825D15C8 creates the catalogue preview
+                    if(static int preview_log=0;park_editor::hand->preview_shown()&&park_editor::hand->holding()&&++preview_log%60==1){ // diagnostics: the 0x828877A0 pose
+                        const auto f=park_editor::hand->held_frame();const auto& e=park_editor::hand->camera().eye;
+                        const float dx=f[3][0]-e[0],dy=f[3][1]-e[1],dz=f[3][2]-e[2];
+                        std::cout<<"PARK_EDITOR preview pose: angle "<<park_editor::hand->preview_angle()<<", x axis "<<f[0][0]<<','<<f[0][1]<<','<<f[0][2]
+                                 <<", at "<<f[3][0]<<','<<f[3][1]<<','<<f[3][2]<<" ("<<std::sqrt(dx*dx+dy*dy+dz*dz)<<" m from the eye), state "<<park_editor::hand->held_state()<<'\n';}
+                    // OnUpdate 825C84A8: A held 200 ms in free cam -> group select; Y held repeats the delete (60 ticks, halving); group A / Y
+                    if(pe.fe_mode==1&&pe.a_armed){pe.a_held_ms+=static_cast<float>(dt*1000.0);if(pe.a_held_ms>200.f){pe.a_armed=false;pe.a_held_ms=0.f;pe.set_fe_mode(4);}}
+                    if(pe.fe_mode==1&&pe.y_deleting&&park_editor::hand->hover()){
+                        if(++pe.y_ticks>=pe.y_repeat_ticks){pe.y_ticks=0;pe.y_repeat_ticks=std::max(1,pe.y_repeat_ticks/2);
+                            if(park_editor::hand->delete_hover()){pe.dirty=true;if(pe.send_state)pe.send_state(19);}}
+                    }
+                    { // OnUpdate 825C84A8: the highlighted id (E+720) / kind (E+728) -> SetState(17 ShowSelection / 16 HideSelection) on change
+                        static std::optional<std::uint64_t> shown_highlight;static bool highlight_sent=false;
+                        if(!editing_highlight_init){highlight_sent=false;editing_highlight_init=true;}
+                        const auto& hv=park_editor::hand->hover();
+                        const std::optional<std::uint64_t> highlighted=hv?std::optional<std::uint64_t>(hv->handle):std::nullopt;
+                        if((!highlight_sent||highlighted!=shown_highlight)&&pe.fe_mode!=2&&pe.fe_mode!=6&&pe.send_state){
+                            pe.send_state(highlighted?17:16);shown_highlight=highlighted;highlight_sent=true;}
+                    }
+                    if(pe.fe_mode==4&&pe.group_hold&&pe.sim->group_edit&&pe.sim->group_edit(pe.group_hold==1)==assets::kGodHandGroupFull){ // 825C8F10
+                        pe.group_hold=0;menu->show_park_popup("ID_SKATEPARK_GROUPSELECTFULL",{"ID_COMMON_OK"},0,{},"ID_SKATEPARK_OBJECTLIMIT_WARNING");}
+                    pe.lockout_ms=std::max(0.f,pe.lockout_ms-static_cast<float>(dt*1000.0));
+                    if(pe.dirty){park_session::park.dirty=true;pe.dirty=false;}
+                    { // 0x8288F1B8: the Feng Shui bars and warning for the movie (candidates 0x8288F048: G+5965 -> the catalogue's Cm+32 item);
+                      // 825C84A8's tail: bar4C > 0.9 on the player's own park -> 8274A590 = GrantAchievement(park_beautification), not a sound
+                        const auto& budget=park_editor::tick_budget(pe.stream_asset);
+                        pe.terrain_bar=budget.terrain_bar();pe.smackable_bar=budget.smackable_bar();pe.feng_shui_warning=budget.warning;
+                        park_editor::achievement_tick(budget.bar_4c);
+                    }
+                    // the held items drawn at their displayed transforms (ghosts: 0x828662B8 ghost = 1, no collision)
+                    std::vector<assets::ParkPiece> ghosts;
+                    for(const auto& item:park_editor::hand->held_items()){
+                        assets::ParkPiece g;g.rows=item.rows;
+                        if(const auto fr=park_editor::fresh.find(item.handle);fr!=park_editor::fresh.end()){g.id=fr->second.recipe;g.tint=fr->second.tint;}
+                        else if(const auto* p=park_session::park.piece(static_cast<std::uint32_t>(item.handle))){g.id=p->id;g.tint=p->tint;}
+                        else if(const auto* o=park_session::park.object(static_cast<std::uint32_t>(item.handle)))g.id=o->id;
+                        if(g.id)ghosts.push_back(g);
+                    }
+                    // 0x82869008 item-state techniques (research/park_editor/remaining.md 6.2, RECOVERED): the held items by the held state
+                    // (1 highlight, 2 / 5 outlined, 3 / 4 foreground), the hovered piece (0x82887B78: vt+76(cursor+12 != 0)) and the group
+                    // members (0x82887D50: vt+76(cursor+12 != 0)) in `highlight` while cursor+12 is set.
+                    std::map<std::uint32_t,park_session::ItemTechnique> techniques;
+                    if(park_editor::hand->validity_colouring())
+                        for(const auto& m:park_editor::hand->group_selection())techniques[static_cast<std::uint32_t>(m.handle)]=park_session::ItemTechnique::highlight;
+                    if(const auto& hv=park_editor::hand->hover())
+                        if(const auto t=park_session::technique_of_state(park_editor::hand->hover_state());t!=park_session::ItemTechnique::normal)
+                            techniques[static_cast<std::uint32_t>(hv->handle)]=t;
+                    const auto held_technique=park_session::technique_of_state(park_editor::hand->held_state());
+                    const bool techniques_changed=techniques!=park_session::item_techniques||held_technique!=park_session::ghost_technique;
+                    park_session::item_techniques=std::move(techniques);park_session::ghost_technique=held_technique;
+                    const bool ghosts_changed=ghosts.size()!=dropper_live::park_ghosts.size()||!std::equal(ghosts.begin(),ghosts.end(),dropper_live::park_ghosts.begin(),
+                        [](const assets::ParkPiece& a,const assets::ParkPiece& b){return a.id==b.id&&a.rows==b.rows&&a.tint==b.tint;});
+                    if(ghosts_changed||techniques_changed){dropper_live::park_ghosts=std::move(ghosts);if(park_editor::rebuild)park_editor::rebuild(false);}
+                    // The marker pieces' location ribbons (0x82866AD8, RECOVERED, research/park_editor/remaining.md 6.3): every terrain piece
+                    // with a terrain_vi record (piece+0xF0 != -1), keyed by its state byte piece+0xE4 (vt+76: the hovered piece 0x82887B78
+                    // and the group members 0x82887D50 get cursor+12 != 0, the held items their held state 1..5, the rest 0), in the
+                    // location-id order of cVisualIndicatorGroup's map (piece+0x94, TU3's terrain serial = ParkPiece::key; the held
+                    // ghosts take the newest serials, so they come last; INFERRED: GetVisibleIndicators and the VD reader keep that order).
+                    struct MarkerRibbon{std::uint64_t recipe;assets::ParkRows rows;std::uint64_t order;int state;};
+                    std::vector<MarkerRibbon> marker_ribbons;
+                    {
+                        std::set<std::uint64_t> group;
+                        if(park_editor::hand->validity_colouring())for(const auto& m:park_editor::hand->group_selection())group.insert(m.handle);
+                        const auto& hv=park_editor::hand->hover();
+                        for(const auto& p:park_session::park.pieces){
+                            if(park_editor::hidden.count(p.serial)||!park_editor::marker_of(p.id))continue;
+                            int st=0;
+                            if(hv&&hv->handle==p.serial)st=park_editor::hand->hover_state();
+                            if(group.count(p.serial))st=1;
+                            marker_ribbons.push_back({p.id,p.rows,p.key,st});
                         }
+                        std::stable_sort(marker_ribbons.begin(),marker_ribbons.end(),[](const MarkerRibbon& a,const MarkerRibbon& b){return a.order<b.order;});
+                        for(const auto& item:park_editor::hand->held_items())
+                            if(const auto rec=park_editor::recipe_of(item.handle);park_editor::marker_of(rec))
+                                marker_ribbons.push_back({rec,item.rows,std::numeric_limits<std::uint64_t>::max(),park_editor::hand->held_state()});
                     }
-                    if(std::exchange(pe.place_request,false)&&holding){
-                        live.push_back({pe.held.substr(4),{cursor.x,cursor.y,cursor.z},yaw});
-                        std::cout<<"DROPPER live placed "<<pe.held.substr(4)<<" at "<<cursor.x<<','<<cursor.y<<','<<cursor.z<<" yaw "<<yaw<<" ("<<live.size()<<" live)\n";
-                        pe.held.clear();holding=false;changed=true;picked.reset();dropper_live::save(stem);
+                    { // the techniques' constants: `highlight` i_params[1] = selection[1] (xyz only); the outline colour register
+                      // RenderMan+0xE00 (selection[0] for state 2, selection[3] for state 5, kept otherwise); the edge pass RenderMan+0xDDF =
+                      // cursor+12 (0x8288DBC8); the edge offset from post_fx/edgedetect (no value read: no outline)
+                        static std::array<float,4> outline_register=park_editor::selection_colours[0];
+                        if(const int st=park_editor::hand->held_state();st==2)outline_register=park_editor::selection_colours[0];
+                        else if(st==5)outline_register=park_editor::selection_colours[3];
+                        // 0x827AEF08: each `foreground_noblur` location ribbon (states 2 / 4 / 5) writes RenderMan+0xE00 too, selection[3]
+                        // for the red colour key and selection[0] otherwise (INFERRED: VIPresentation::Update after the items' 0x82869008)
+                        for(const auto& m:marker_ribbons)if(m.state==2||m.state==4||m.state==5)
+                            outline_register=park_editor::selection_colours[park_editor::ribbon_colour(m.state)==park_editor::RibbonColour::red?3:0];
+                        FrameParams::ParkItems items;
+                        const auto& h=park_editor::selection_colours[1];items.highlight={h[0],h[1],h[2],0.f};
+                        items.outline=park_editor::hand->validity_colouring()&&park_editor::edge_width.has_value();
+                        items.outline_colour=outline_register;items.edge_pixels=park_editor::edge_width.value_or(0.f);
+                        items.skatepark=true; // RenderMan+0x34786: set in a park world (DebugViewer::set_world_skatepark, 8279EBA0)
+                        // The FE blur (FE manager 825D8E68, its +461 request written by 0x8288DB00 = GodHand +6048 with the reset on a
+                        // rising edge: per 30 Hz FE update radius +0.8 to 8, tint -15 to 90 / 85 / 81), masked by 0x8288DF10 (mailbox
+                        // +300 = +6048 -> RenderMan+0xDDE: hBlurMasked keeps the stencil-128 state-4 item sharp). HOST: the port keeps
+                        // it apart from the pause FE's blur, which the dropper hides. One ramp with state 55 (park_editor::fe_blur_tick).
+                        items.blur=park_editor::fe_blur_tick(park_editor::hand->preview(),dt);
+                        viewer.set_park_items(items);
                     }
-                    if(std::exchange(pe.delete_request,false)){ // Y: the live prop nearest the cursor (within 3 m)
-                        std::size_t nearest=live.size();float best=9.f;
-                        for(std::size_t k=0;k<live.size();++k){const float dx=live[k].at[0]-cursor.x,dz=live[k].at[2]-cursor.z;if(dx*dx+dz*dz<best){best=dx*dx+dz*dz;nearest=k;}}
-                        if(nearest<live.size()){std::cout<<"DROPPER live deleted "<<live[nearest].name<<'\n';live.erase(live.begin()+static_cast<std::ptrdiff_t>(nearest));changed=true;dropper_live::save(stem);}
-                    }
-                    if(std::exchange(dropper_live::reset_happened,false))changed=true; // Reset All Props (handled with LB + B, below)
-                    if(picked&&!pe.held.starts_with("dmo:")){live.push_back(*picked);picked.reset();changed=true; // backed out: put it back
-                        std::cout<<"DROPPER move cancelled: prop restored\n";}
-                    const std::array<float,4> shown_now{cursor.x,cursor.y,cursor.z,yaw};
-                    const bool moved=std::fabs(shown_now[0]-shown_at[0])+std::fabs(shown_now[1]-shown_at[1])+std::fabs(shown_now[2]-shown_at[2])+std::fabs(shown_now[3]-shown_at[3])>.01f;
-                    if(changed||pe.held!=shown_held||(holding&&moved)){ // preview: the held retail object itself at the cursor
-                        dropper_live::Drop preview{holding?pe.held.substr(4):std::string(),{cursor.x,cursor.y,cursor.z},yaw};
-                        dropper_live::rebuild(viewer,stem,holding?&preview:nullptr,changed);
-                        shown_held=pe.held;shown_at=shown_now;
-                        if(changed&&!live.empty()){ // verification: downward rays over the newest prop's footprint hit its retail collision
-                            const auto& d=live.back();float top=-1e9f;int hits=0;
-                            for(int gx=-2;gx<=2;++gx)for(int gz=-2;gz<=2;++gz){
-                                const float px=d.at[0]+gx*.35f,pz=d.at[2]+gz*.35f;
-                                if(const auto h=viewer.collision().debug_raycast({px,d.at[1]+10.f,pz},{0.f,-1.f,0.f},20.f)){top=std::max(top,h->point.y);if(h->triangle>=viewer.collision().static_count())++hits;}
+                    // the editor camera (GodHand+5728: eye, looking along z)
+                    const auto& cam=park_editor::hand->camera();
+                    {auto view=viewer.camera();view.position={cam.eye[0],cam.eye[1],cam.eye[2]};
+                     view.look_at({cam.eye[0]+cam.z_axis[0],cam.eye[1]+cam.z_axis[1],cam.eye[2]+cam.z_axis[2]});viewer.set_gameplay_camera(view);}
+                    // TU3 has no 3D cursor (the reticle is the movie's mCursor clip, remaining.md 6.1). The item states are shown by
+                    // their ribbons (0x82866AD8, below) and the model techniques (0x82869008, above). The marker pieces (start marker,
+                    // teleporters: no render mesh) show only their location ribbon (TU3 draws no box around them: the former blue HOST debug
+                    // box is gone).
+                    // The hovered piece and the group members are drawn with the `highlight` technique and the held items with theirs
+                    // (the techniques above); the group-select hover (cursor+8) gets no state in TU3 (0x82887B78 calls vt+76 only for
+                    // cursor+4), so nothing marks it but the reticle.
+
+                    // 0x82866AD8: the marker pieces' ribbons (terrain_vi ribbon -> ribbon_spline GUID; AddLocationIndicator at the piece
+                    // matrix), ribbon_spline_colour by the piece state: blue (0 / 2..4), green (1, highlighted), red (5, invalid).
+                    if(park_ribbons_ready&&options.game_big_dir){
+                        // The Spline each location ribbon draws (Spline::InitFromSplineHeader 0x827B0490 from the EB0021 header of its GUID:
+                        // viewer::find_indicator_spline_tu3; the park ribbons are in miscload.big visual_indicators_sk82.rx2, flagged 2).
+                        static std::map<std::uint64_t,std::optional<viewer::IndicatorSplineTu3>> marker_splines;
+                        const auto spline_of=[&](std::uint64_t guid)->const std::optional<viewer::IndicatorSplineTu3>&{
+                            auto it=marker_splines.find(guid);
+                            if(it!=marker_splines.end())return it->second;
+                            std::optional<viewer::IndicatorSplineTu3> found;std::string where;
+                            try{
+                                const assets::BigArchive load(*options.game_big_dir/"miscload.big");
+                                if(const auto* e=load.find("data/content/world/models/visual_indicators_sk82.rx2"))
+                                    if((found=viewer::find_indicator_spline_tu3(load.read(*e),guid,true)))where="miscload.big visual_indicators_sk82.rx2";
+                            }catch(const std::exception&){}
+                            if(!found)for(const auto* a:park_session::archive_list())if(const auto* e=a->find(park_session::hex_id(guid)+".rx2")){
+                                try{found=viewer::find_indicator_spline_tu3(a->read(*e),guid,true);}catch(const std::exception&){} if(found){where=e->path;break;}}
+                            if(!found){ // every *indicator*.rx2 of the boot / load archives and the park packs
+                                std::vector<std::unique_ptr<assets::BigArchive>> extra;
+                                for(const char* n:{"miscload.big","miscboot.big"})try{extra.push_back(std::make_unique<assets::BigArchive>(*options.game_big_dir/n));}catch(const std::exception&){}
+                                std::vector<const assets::BigArchive*> all;for(const auto& a:extra)all.push_back(a.get());
+                                for(const auto* a:park_session::archive_list())all.push_back(a);
+                                for(const auto* a:all){for(const auto& e:a->entries()){
+                                    std::string lower=e.path;for(auto& ch:lower)ch=static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                                    const auto id_hex=park_session::hex_id(guid).substr(10); // the low 8 hex digits
+                                    if(lower.find("indicator")==std::string::npos&&lower.find(id_hex)==std::string::npos)continue;
+                                    try{found=viewer::find_indicator_spline_tu3(a->read(e),guid,true);}catch(const std::exception&){}
+                                    if(found){where=a->path().filename().string()+" "+e.path;break;}}
+                                    if(found)break;}
                             }
-                            std::cout<<"DROPPER collision probe "<<d.name<<": "<<hits<<"/25 rays hit live-prop triangles, highest surface "<<(top-d.at[1])<<" m above the drop point\n";
+                            if(found)std::cout<<"PARK ribbon spline "<<park_session::hex_id(guid)<<": "<<found->segments<<" segments, "<<found->control_points.size()
+                                              <<" control points, "<<found->vertices.size()<<" strip vertices, centre "<<found->centre[0]<<','<<found->centre[1]<<','
+                                              <<found->centre[2]<<" ("<<where<<")\n";
+                            else std::cout<<"PARK ribbon spline "<<park_session::hex_id(guid)<<": not found\n";
+                            return marker_splines.emplace(guid,std::move(found)).first->second;
+                        };
+                        // VIPresentation 0x827AEF08 (each location ribbon: its spline, the indicator matrix, the front / back textures of its
+                        // ribbon_spline_colour, the technique pair of its ribbon_spline_technique key: park_editor::ribbon_depth_stencil),
+                        // SplineIndicator::Update 0x827B1B70 (visualindicators: i_intensity, i_clipvalues, the half-width, i_cp = the Spline's
+                        // control points + a random offset whose variance lerps +48 -> +52 over +84 .. +88 m: 0 for the park indicators
+                        // (smallarrow +48 = +52 = 0), so i_cp = the control points, the first 71 and the copy 71 up), then the VI render
+                        // 0x827AFC80: every indicator's back texture with the darken-family technique (+0x1C7C), then every indicator's front
+                        // texture with the default family (+0x1C78), pass 0 only; SplineIndicator::Render 0x827B2200: per chunk (+0x1C74 =
+                        // visualindicators +98 = 1) the Spline's stream as one triangle strip with i_spline_pos_offset +64, then with the cross
+                        // flag (+0x1C73) again with +96 and +128: (0, 0, -+w), (0, -+w, 0), (-+w, 0, 0) in the indicator's frame. The vertex
+                        // program is TU3's spline_defaultVS (renderer/shaders/ribbon_spline.vert, RibbonBatch::spline_block; RECOVERED,
+                        // remaining.md 6.3.2); HOST there: its clip-space z for the fade (the port's projection, see the shader).
+                        std::vector<render::RibbonVertex> ribbon;std::vector<render::RibbonBatch> ribbon_batches;
+                        std::vector<render::RibbonVertex> front_vertices;std::vector<render::RibbonBatch> front_batches;
+                        std::vector<render::SplineBlock> spline_blocks;
+                        const auto& ribbon_cam=park_editor::hand->camera();
+                        const bool ui_mode=park_editor::hand->preview(); // Presentation+0x7FFC = render mailbox +300 = GodHand+6048 (8288DB00)
+                        constexpr float park_visible_scale=10.f;          // 0x827B1B70: visualindicators +28 x 10 while RenderMan+0x34786
+                        std::size_t location_ribbons=0;
+                        static std::string ribbon_log;
+                        std::string log_now,log_line; // the states (printed on a change) / with the origins
+                        for(const auto& m:marker_ribbons){
+                            if(location_ribbons==22)break; // VDWriter::AddLocationRibbon 827A9E18: eastl::fixed_vector<VDWriter_LocationRibbon, 22>
+                            const auto* vi=park_editor::marker_of(m.recipe);
+                            if(!vi||!vi->spline||!vi->ribbon.valid)continue;
+                            const auto& spline=spline_of(vi->spline);
+                            if(!spline||spline->control_points.empty()||spline->vertices.empty())continue;
+                            const auto& st=vi->ribbon;
+                            if(!st.cross)continue; // INFERRED: every park indicator has the cross (smallarrow); the single strip's second-half
+                                                   // offset (0x827B1B70: + unk_8232F770 x the width) is not ported
+                            // the indicator matrix (0x82866AD8): the piece rows, the origin at the rows applied to piece+0xB0 (the model's
+                            // bounds centre, 0x82865108 / park_model_centre)
+                            const auto& r=m.rows;
+                            assets::ParkVec3 centre{};
+                            if(const auto* rec=park_session::recipe(m.recipe))if(const auto* vm=park_session::validity_model(rec->arena_id))centre=assets::park_model_centre(*vm);
+                            std::array<float,3> origin{};
+                            for(std::size_t k=0;k<3;++k)origin[k]=r[3][k]+centre[0]*r[0][k]+centre[1]*r[1][k]+centre[2]*r[2][k];
+                            const float visible=st.graph[3]*park_visible_scale;
+                            {const float dx=origin[0]-ribbon_cam.eye[0],dy=origin[1]-ribbon_cam.eye[1],dz=origin[2]-ribbon_cam.eye[2];
+                             if(std::sqrt(dx*dx+dy*dy+dz*dz)>visible)continue;} // 0x827B1B70: farther than the visible distance: not drawn
+                            ++location_ribbons;
+                            // HOST diagnostic: SKATE3_RIBBON_FADE=0 draws every ribbon unfaded (A / B of the clip fade)
+                            static const bool no_fade=[]{char* v=nullptr;std::size_t n=0;const bool off=_dupenv_s(&v,&n,"SKATE3_RIBBON_FADE")==0&&v&&*v=='0';std::free(v);return off;}();
+                            render::SplineBlock block;
+                            for(std::size_t k=0;k<3;++k){ // i_matWorld (SetLocalToWorldMatrix 0x827B14E0: the transposed matrix, +0x1C30)
+                                block.mat_world[k][0]=r[0][k];block.mat_world[k][1]=r[1][k];block.mat_world[k][2]=r[2][k];block.mat_world[k][3]=origin[k];}
+                            block.intensity[0]=st.intensity[0];block.intensity[1]=st.intensity[1];  // i_intensity (vi +68, +92)
+                            const std::array<float,4> clip=no_fade?std::array<float,4>{-1e30f,1.f,1e30f,1.f}
+                                                                  :std::array<float,4>{st.graph[0],st.graph[1]-st.graph[0],st.graph[2],visible-st.graph[2]}; // i_clipvalues
+                            for(std::size_t k=0;k<4;++k)block.clip_values[k]=clip[k];
+                            const float w=st.half_width;
+                            const float offsets[6][3]{{0.f,0.f,-w},{0.f,0.f,w},{0.f,-w,0.f},{0.f,w,0.f},{-w,0.f,0.f},{w,0.f,0.f}}; // +64 .. +144
+                            for(std::size_t k=0;k<6;++k)for(std::size_t a=0;a<3;++a)block.pos_offset[k][a]=offsets[k][a];
+                            for(std::size_t i=0;i<spline->control_points.size()&&i<71;++i)
+                                for(std::size_t a=0;a<4;++a)block.cp[i][a]=block.cp[71+i][a]=spline->control_points[i][a];
+                            const auto block_index=static_cast<std::uint32_t>(spline_blocks.size());
+                            spline_blocks.push_back(block);
+                            const auto colour=park_editor::ribbon_colour(m.state);
+                            const auto& style=park_ribbon_styles[static_cast<std::size_t>(colour)];
+                            const auto depth_stencil=park_editor::ribbon_depth_stencil(m.state,ui_mode);
+                            // Spline::Update 0x827B0BA8: the stream for visualindicators +96 samples per segment (10 for smallarrow: the
+                            // stream InitFromSplineHeader made); +98 chunks, each drawn with its own i_cp (identical here: no random offset)
+                            const auto rebuilt=viewer::indicator_spline_tu3_stream(*spline,st.samples);
+                            const auto& vertices=rebuilt?*rebuilt:spline->vertices;
+                            static bool jitter_logged=false;
+                            if((st.jitter[0]!=0.f||st.jitter[1]!=0.f)&&!jitter_logged){jitter_logged=true;
+                                std::cout<<"PARK ribbon i_cp random offset "<<st.jitter[0]<<" / "<<st.jitter[1]<<" not ported (cParticleRandomManager)\n";}
+                            const auto stream=[&](std::uint32_t texture,std::vector<render::RibbonVertex>& out,std::vector<render::RibbonBatch>& batches,
+                                                  render::RibbonProgram program){
+                                render::RibbonBatch batch;batch.first_vertex=static_cast<std::uint32_t>(out.size());
+                                for(const auto& v:vertices){render::RibbonVertex x;x.position[0]=v[0];x.position[1]=v[1];x.position[2]=v[2];x.texture=texture;out.push_back(x);}
+                                batch.vertex_count=static_cast<std::uint32_t>(out.size())-batch.first_vertex;
+                                batch.program=program;batch.depth_stencil=depth_stencil;batch.spline_block=block_index;
+                                for(int chunk=0;chunk<st.chunks;++chunk)
+                                    for(std::uint32_t s=0;s<3;++s){batch.strip=s;batches.push_back(batch);} // +64, then +96, +128 (the cross)
+                            };
+                            stream(style.background_texture,ribbon,ribbon_batches,render::RibbonProgram::spline_darken);
+                            stream(style.colour_texture,front_vertices,front_batches,render::RibbonProgram::spline_default);
+                            static constexpr const char* ds_names[3]{"default / darken","default_maskstencil / darken_maskstencil","0xA885326F / 0x9802B3D5"};
+                            char at[64];std::snprintf(at,sizeof at," at %.2f,%.2f,%.2f",origin[0],origin[1],origin[2]);
+                            const std::string entry=" ["+park_session::hex_id(m.recipe)+" state "+std::to_string(m.state)+": "+(colour==park_editor::RibbonColour::green?"green":colour==park_editor::RibbonColour::red?"red":"blue")+
+                                     ", "+ds_names[static_cast<int>(depth_stencil)];
+                            log_now+=entry+"]";log_line+=entry+at+"]";
                         }
+                        // 0x827AFC80's second loop: the front (default-family) passes after every back (darken-family) pass
+                        const auto front_base=static_cast<std::uint32_t>(ribbon.size());
+                        ribbon.insert(ribbon.end(),front_vertices.begin(),front_vertices.end());
+                        for(auto b:front_batches){b.first_vertex+=front_base;ribbon_batches.push_back(b);}
+                        if(log_now!=ribbon_log){ribbon_log=log_now;std::cout<<"PARK location ribbons ("<<location_ribbons<<"):"<<(log_line.empty()?std::string(" none"):log_line)<<'\n';}
+                        viewer.set_ribbon_splines(std::move(spline_blocks));
+                        viewer.set_world_ribbons(std::move(ribbon),std::move(ribbon_batches));
+                    }
+                    // 0x8277F838 (RenderMan 0x827FF7D0, after SceneRenderView::Render, in the scene target before the post effects): the
+                    // rotate tori / move bars at the end of the scene pass, z test + z write (remaining.md 6.4)
+                    viewer.set_park_gizmo(park_editor::gizmo(*park_editor::hand));
+                    // 0x82866AD8 / 0x82869488: the marker pieces' labels while T+0x3BA4 (park_editor::ribbon_labels: off in the catalogue),
+                    // walked in the terrain hash order (TM+0x18: key % 709 ascending, newest first; the held markers' newest serials:
+                    // INFERRED last), at most 32; each at its ribbon origin + (0, piece+0xA0.y * 0.5, 0) (world up), the localised
+                    // "ID_SKATEPARK_OBJECT_<token>" (FormatString, 64 bytes) in futuraheavy (fe_fonts FileName futuraheavy, AptName
+                    // "Futura Std Medium"), drawn after the gizmo (remaining.md 6.3.2).
+                    {
+                        std::vector<render::LabelVertex> labels;
+                        const auto* font=menu?menu->fe_font("Futura Std Medium"):nullptr;
+                        if(park_editor::ribbon_labels&&font&&park_editor::label_font_scale){
+                            auto order=marker_ribbons;
+                            std::stable_sort(order.begin(),order.end(),[](const MarkerRibbon& a,const MarkerRibbon& b){
+                                const bool ha=a.order==std::numeric_limits<std::uint64_t>::max(),hb=b.order==std::numeric_limits<std::uint64_t>::max();
+                                if(ha!=hb)return hb;
+                                if(ha)return false;
+                                const auto ba=a.order%assets::kParkTerrainBuckets,bb=b.order%assets::kParkTerrainBuckets;
+                                return ba!=bb?ba<bb:a.order>b.order;});
+                            const auto& eye=park_editor::hand->camera().eye;
+                            std::size_t count=0;
+                            static std::string label_log;std::string log_now;
+                            for(const auto& m:order){
+                                if(count==32)break;
+                                const auto* rec=park_session::recipe(m.recipe);
+                                if(!rec)continue;
+                                const auto* vm=park_session::validity_model(rec->arena_id);
+                                assets::ParkVec3 centre{},extent{};
+                                if(vm){centre=assets::park_model_centre(*vm);for(std::size_t a=0;a<3;++a)extent[a]=vm->bounds_max[a]-vm->bounds_min[a];}
+                                const auto& r=m.rows;
+                                std::array<float,3> at{};
+                                for(std::size_t k=0;k<3;++k)at[k]=r[3][k]+centre[0]*r[0][k]+centre[1]*r[1][k]+centre[2]*r[2][k];
+                                at[1]+=extent[1]*0.5f;
+                                const auto key=park_editor::ribbon_label_key(rec->name);
+                                const auto text16=menu->localize(key).value_or(u" "); // mDefaultStringFormat " " when missing
+                                std::string text;
+                                for(const char16_t c:text16){if(text.size()==64)break;text.push_back(c<0x80?static_cast<char>(c):static_cast<char>(0x80));}
+                                park_editor::append_label(labels,*font,*park_editor::label_font_scale,at,eye,text);
+                                ++count;
+                                log_now+=" ["+key+" \""+text+"\"]";
+                            }
+                            if(log_now!=label_log){label_log=log_now;std::cout<<"PARK ribbon labels ("<<count<<"):"<<log_now<<'\n';}
+                        }
+                        static bool labels_were_on=true;
+                        if(park_editor::ribbon_labels!=labels_were_on){labels_were_on=park_editor::ribbon_labels;
+                            std::cout<<"PARK ribbon labels "<<(labels_were_on?"on":"off")<<" (T+0x3BA4)\n";}
+                        viewer.set_park_labels(std::move(labels));
                     }
                 }
-                else if(std::exchange(pe.place_request,false)&&!pe.held.empty()){
-                    std::filesystem::create_directories(layout_path.parent_path());
-                    std::ofstream(layout_path,std::ios::app)<<pe.held<<' '<<cursor.x<<' '<<cursor.y<<' '<<cursor.z<<' '<<yaw<<'\n';
-                    std::cout<<"PARK_EDIT placed "<<pe.held<<" at "<<cursor.x<<','<<cursor.y<<','<<cursor.z<<" yaw "<<yaw<<'\n';
-                    pe.held.clear();++pe.placed;
-                }
-                if(!pe.world_spawner&&std::exchange(pe.delete_request,false)){ // HOST: X removes the placed object nearest the cursor (within 3 m)
-                    std::vector<std::string> lines;std::size_t nearest=std::string::npos;float best=9.f;
-                    {std::ifstream in(layout_path);for(std::string line;std::getline(in,line);){std::istringstream l(line);std::string a;float x,y,z;
-                        if(l>>a>>x>>y>>z){const float dd2=(x-cursor.x)*(x-cursor.x)+(z-cursor.z)*(z-cursor.z);if(dd2<best){best=dd2;nearest=lines.size();}}lines.push_back(line);}}
-                    if(nearest!=std::string::npos){std::cout<<"PARK_EDIT deleted "<<lines[nearest]<<'\n';lines.erase(lines.begin()+static_cast<std::ptrdiff_t>(nearest));
-                        std::ofstream out(layout_path);for(const auto& l:lines)out<<l<<'\n';++pe.deleted;}
-                }
+            }
+            if(park_editor::screenshot_view)viewer.set_gameplay_camera(*park_editor::screenshot_view); // ==== skate.Park ==== Save Park's shot (0x82516598)
+            dropper_live::physics_tick(viewer,options.map.stem().string(),options.screenshot?1.0/60.0:frame_seconds); // ==== DMO physics ====
+            dropper_live::fade_tick(viewer,options.map.stem().string(),viewer.camera().position); // ==== DMO ghost ==== (0x827C1188)
+            if(autosave_at&&viewer.presented_frames()==*autosave_at){ // ==== saves ==== --autosave-at: TU3's InitAutosave (ReceiveInitAutosaveMsg
+                // 825DE0B8 -> SaveLoadManager::SaveCommands, the profile case): a whole-profile save, every savable's SaveData (HOST trigger)
+                auto& autosave=viewer::host::PauseMenuHost::profile_save();
+                std::cout<<"AUTOSAVE frame "<<*autosave_at<<" (test hook: cMsgInitAutosave 0x478AA499 -> a profile save)\n";
+                if(!autosave.path().empty())try{autosave.mark_dirty();autosave.write();}catch(const std::exception& e){std::cout<<"AUTOSAVE not written: "<<e.what()<<'\n';}
+            }
+            if(menu&&menu->park_edit().world_spawner&&menu->park_edit().sim){ // ==== world spawner ==== FE state 55 (world_spawner_host.hpp):
+                // flow message 122, OnEnter / OnLeave, the GodHand with the leash over the open world's props (replaces the HOST spawner)
+                const auto& d=lab.body();
+                XINPUT_GAMEPAD spawner_pad{};if(found_slot>=0)spawner_pad=pad_state.Gamepad;
+                if(menu_test_sticks[0][0]!=0.f||menu_test_sticks[0][1]!=0.f){spawner_pad.sThumbLX=static_cast<SHORT>(std::clamp(menu_test_sticks[0][0],-1.f,1.f)*32767.f);
+                    spawner_pad.sThumbLY=static_cast<SHORT>(std::clamp(menu_test_sticks[0][1],-1.f,1.f)*32767.f);}
+                if(menu_test_sticks[1][0]!=0.f)spawner_pad.sThumbRX=static_cast<SHORT>(std::clamp(menu_test_sticks[1][0],-1.f,1.f)*32767.f);
+                if(menu_test_pad.frames>0){spawner_pad.wButtons|=menu_test_pad.buttons;spawner_pad.bLeftTrigger=std::max(spawner_pad.bLeftTrigger,menu_test_pad.lt);
+                    spawner_pad.bRightTrigger=std::max(spawner_pad.bRightTrigger,menu_test_pad.rt);}
+                world_spawner::trace=!menu_inputs.empty(); // the controls tests' evidence (park_editor::trace_controls)
+                world_spawner::tick(viewer,*menu,{{f(d[4]),f(d[5]),f(d[6])},{f(d[24]),f(d[25]),f(d[26])},{f(d[8]),f(d[9]),f(d[10])},spawner_pad,
+                                                  options.screenshot?1.0/60.0:frame_seconds});
             }
             if(menu&&menu->replay_active()){ // ==== replay editor ==== the recorded frame at the playhead replaces this frame's presentation
                 const auto& g=pad_state.Gamepad;
@@ -7754,6 +8881,20 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             viewer.set_status(menu&&menu->active()?std::string(menu->status()):std::string(status));
 #endif
         }
+#if defined(SKATE3_HAS_MISSIONS)
+        { // ==== skate.Park editor ==== 828A2A08 (the world-unload handler; the unloaded world's IsSkatePark 0C54AD24155E3220 set) ->
+          // 82511688 (RECOVERED): every SKATEPARK_SET (7) unlock record of the profile set gets mIsNew = 0 (GetItemsNewlyUnlocked / the
+          // "new" tab icon). The port's unload is the map travel that ends this frame loop for another world (another map, or a
+          // walk-in teleport into another world). Not unloads (the same world reloads in the port only, HOST): Play Mode, Call
+          // Skater, the Create-A-Skater set and its return. The bytes reach SKATER.P with the next profile write (TU3: the next profile
+          // save): the next world load's write (unlock_component_dirty).
+            const bool other_world=next_map&&!next_map->scene&&!next_map->scene_swap&&!next_map->leave_scene&&!next_map->skate_with&&next_map->physics_mode.empty()
+                &&(next_map->teleport?(!here_world||next_map->world!=here_world->world):(!next_map->map.empty()&&next_map->map.stem()!=options.map.stem()));
+            if(other_world&&here_world&&here_world->skate_park)
+                if(const auto n=session.saved_unlocks.clear_new(assets::unlock_skatepark_set)){session.unlock_component_dirty=true;
+                    std::cout<<"UNLOCK_SAVE skate park world "<<here_world->world<<" unloaded: "<<n<<" newly-unlocked marks cleared (828A2A08 -> 82511688)\n";}
+        }
+#endif
         if(options.frames&&options.low_camera){const auto& b=lab.body();const auto delta=viewer.camera().position-Vec3{f(b[4]),f(b[5]),f(b[6])};
             const auto forward=normalize(Vec3{f(b[24]),0,f(b[26])});const auto side=Vec3{forward.z,0,-forward.x};
             std::cout<<"CAMERA_CHECK forward_offset="<<dot(delta,forward)<<" side_offset="<<dot(delta,side)<<" (negative forward = behind deck)\n";}
@@ -7857,6 +8998,168 @@ static std::optional<std::filesystem::path> launch_player_skater(const std::vect
 }
 
 int main(int argc,char** argv){
+    // --find-guid BIG_DIR GUID (research tool): every entry of the game's boot / load / park / missions archives and the DLC packs
+    // whose bytes hold the 64-bit big-endian GUID, then exit (used to locate the skate.Park marker ribbon splines).
+    if(argc==3&&std::string_view(argv[1])=="--list-park-recipes"){ // research: every park recipe (name, category, arena, model bounds)
+        park_session::set_archives(std::filesystem::path(argv[2]));park_session::load_recipes();
+        for(const auto& r:park_session::recipes){
+            std::cout<<r.name<<' '<<r.category<<' '<<park_session::hex_id(r.arena_id)<<(r.terrain?" terrain":" dmo");
+            if(const auto* m=park_session::validity_model(r.arena_id))std::cout<<" bounds "<<m->bounds_min[0]<<','<<m->bounds_min[1]<<','<<m->bounds_min[2]<<" .. "
+                <<m->bounds_max[0]<<','<<m->bounds_max[1]<<','<<m->bounds_max[2];
+            std::cout<<'\n';}
+        return 0;
+    }
+    // --seam-audit BIG_DIR (research / regression): every skate.Park template (data/skatepark/*.park in miscload.big and the DLC
+    // packs) fused like the live park (park_session::rebuild_collision: IgnoreFuser pieces left out), then every edge shared by two
+    // coplanar upward triangles (a flat seam a wheel rolls over) must be matched and not convex (edge byte bits 0x80 / 0x20 clear).
+    if((argc==3||argc==4)&&std::string_view(argv[1])=="--seam-audit"){ // a 4th argument "unfused": each piece's own mesh (the pre-fix port)
+        const bool unfused=argc==4&&std::string_view(argv[3])=="unfused";
+        const std::filesystem::path big=argv[2];
+        park_session::set_archives(big);park_session::load_recipes();
+        std::vector<std::unique_ptr<assets::BigArchive>> sources;
+        try{sources.push_back(std::make_unique<assets::BigArchive>(big/"miscload.big"));}catch(const std::exception&){}
+        for(const auto& p:park_session::archives)try{sources.push_back(std::make_unique<assets::BigArchive>(p));}catch(const std::exception&){}
+        std::size_t total_flat=0,total_bad=0,templates=0;
+        std::set<std::string> seen;
+        for(const auto& src:sources)for(const auto& e:src->entries()){
+            std::string lower=e.path;for(auto& ch:lower)ch=static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            if(!lower.ends_with(".park")||!seen.insert(lower).second)continue;
+            assets::SavedPark saved;
+            try{saved=assets::parse_park_block(src->read(e));}catch(const std::exception& ex){std::cout<<"SEAM_AUDIT "<<e.path<<": unreadable ("<<ex.what()<<")\n";continue;}
+            const auto park=assets::ParkState::from_saved(saved);
+            std::vector<skate3::ParkFusePiece> fuse;
+            for(const auto index:park.view_order()){const auto& p=park.pieces[index]; // the bake's input order (the view after the load: hash order)
+                const auto* r=park_session::recipe(p.id);if(!r||r->ignore_fuser==1)continue;
+                for(const auto& mesh:park_session::meshes_of(r->arena_id))fuse.push_back({mesh,p.rows});}
+            skate3::ParkFuseStats stats;
+            std::vector<skate3::Triangle> tris;
+            if(!unfused)tris=skate3::fuse_park_collision(fuse,0.02f,&stats);
+            else for(const auto& piece:fuse){ // the authored ClusteredMesh, placed (its own edge bytes)
+                skate3::DecodeOptions keep;keep.include_surfaceless_meshes=true;
+                const std::vector<std::uint8_t> mesh_bytes(piece.clustered_mesh.begin(),piece.clustered_mesh.end());
+                for(auto t:skate3::decode_rwcmset(assets::wrap_clustered_mesh_as_rwcmset(mesh_bytes,"piece"),keep).triangles){
+                    const auto& r=piece.rows;
+                    for(auto& p:t.points){const auto v=p;p={v.x*r[0][0]+v.y*r[1][0]+v.z*r[2][0]+r[3][0],v.x*r[0][1]+v.y*r[1][1]+v.z*r[2][1]+r[3][1],v.x*r[0][2]+v.y*r[1][2]+v.z*r[2][2]+r[3][2]};}
+                    tris.push_back(t);}
+                stats.triangles=tris.size();
+            }
+            // edges keyed by their two end points (quantised to 0.1 mm), both orders
+            const auto q=[](const skate3::Vec3& v){return std::array<long long,3>{std::llround(v.x*1e4),std::llround(v.y*1e4),std::llround(v.z*1e4)};};
+            std::map<std::pair<std::array<long long,3>,std::array<long long,3>>,std::vector<std::pair<std::size_t,int>>> edges;
+            std::vector<skate3::Vec3> normals(tris.size());
+            for(std::size_t i=0;i<tris.size();++i){const auto& p=tris[i].points;
+                const skate3::Vec3 a{p[1].x-p[0].x,p[1].y-p[0].y,p[1].z-p[0].z},b{p[2].x-p[0].x,p[2].y-p[0].y,p[2].z-p[0].z};
+                skate3::Vec3 n{a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};const float l=std::sqrt(n.x*n.x+n.y*n.y+n.z*n.z);
+                normals[i]=l>0?skate3::Vec3{n.x/l,n.y/l,n.z/l}:skate3::Vec3{};
+                for(int k=0;k<3;++k){auto u=q(p[static_cast<std::size_t>(k)]),v=q(p[static_cast<std::size_t>((k+1)%3)]);if(v<u)std::swap(u,v);edges[{u,v}].push_back({i,k});}}
+            std::size_t flat=0,bad=0,steep_weldable=0,steep_tjunction=0,steep_flipped=0;std::array<std::size_t,32> open_codes{};std::vector<std::string> examples,matchable_examples;
+            for(const auto& [key,uses]:edges){
+                if(uses.size()!=2)continue;
+                const auto [i,ki]=uses[0];const auto [j,kj]=uses[1];
+                const auto& ni=normals[i];const auto& nj=normals[j];
+                if(ni.y<0.7f||nj.y<0.7f||ni.x*nj.x+ni.y*nj.y+ni.z*nj.z<0.9999f)continue;
+                const auto& pi=tris[i].points[0];const auto& pj=tris[j].points[0];
+                if(std::fabs((pj.x-pi.x)*ni.x+(pj.y-pi.y)*ni.y+(pj.z-pi.z)*ni.z)>1e-3f)continue; // coplanar
+                ++flat;
+                const auto ei=tris[i].edges[static_cast<std::size_t>(ki)],ej=tris[j].edges[static_cast<std::size_t>(kj)];
+                // a ghost edge: unmatched (0x80), or convex (0x20) with an encoded angle pi * 2^(-code/2) above 1 degree (code < 15);
+                // the convex bit alone with code 15..26 (< 1 degree) is TU3's own m < 1 rule on float noise and deflects nothing
+                const auto ghost=[](std::uint8_t b){return (b&0x80)!=0||((b&0x20)!=0&&(b&0x1F)<15);};
+                if(ghost(ei)||ghost(ej)){++bad;if(examples.size()<3){char b[160];std::snprintf(b,sizeof b,"(%.2f,%.2f,%.2f) bytes 0x%02X/0x%02X",
+                    key.first[0]*1e-4,key.first[1]*1e-4,key.first[2]*1e-4,static_cast<unsigned>(ei),static_cast<unsigned>(ej));examples.push_back(b);}}
+            }
+            { // open (unshared) edges of top faces with another coplanar top face 1 cm across them: an unwelded interior seam, where a
+              // piece's own boundary byte (0x62 convex, the pre-fix port) gives the wheels a ghost contact
+                skate3::CollisionAsset asset;asset.triangles=tris;
+                const skate3::CollisionWorld lookup(std::move(asset));
+                for(const auto& [key,uses]:edges)for(const auto& self:uses){
+                    const auto i=self.first;const auto k=self.second;const auto& n=normals[i];
+                    if(n.y<0.7f)continue;
+                    bool partner=false; // a coplanar top face already shares this edge (a welded flat seam, audited above)
+                    for(const auto& other:uses)if(other.first!=i){const auto& m=normals[other.first];if(m.x*n.x+m.y*n.y+m.z*n.z>=0.9999f)partner=true;}
+                    if(partner)continue;
+                    const auto& p=tris[i].points;const auto& a=p[static_cast<std::size_t>(k)];const auto& b=p[static_cast<std::size_t>((k+1)%3)];
+                    const auto& c=p[static_cast<std::size_t>((k+2)%3)];
+                    const skate3::Vec3 mid{(a.x+b.x)*.5f,(a.y+b.y)*.5f,(a.z+b.z)*.5f},ed{b.x-a.x,b.y-a.y,b.z-a.z};
+                    skate3::Vec3 out{ed.y*n.z-ed.z*n.y,ed.z*n.x-ed.x*n.z,ed.x*n.y-ed.y*n.x};
+                    const float ol=std::sqrt(out.x*out.x+out.y*out.y+out.z*out.z);if(ol<=0)continue;
+                    out={out.x/ol,out.y/ol,out.z/ol};
+                    if((c.x-mid.x)*out.x+(c.y-mid.y)*out.y+(c.z-mid.z)*out.z>0)out={-out.x,-out.y,-out.z}; // away from the own face
+                    const skate3::Vec3 probe{mid.x+out.x*0.01f,mid.y+out.y*0.01f,mid.z+out.z*0.01f};
+                    bool across=false;
+                    for(const auto j:lookup.query_bounds({probe.x-0.03f,probe.y-0.03f,probe.z-0.03f},{probe.x+0.03f,probe.y+0.03f,probe.z+0.03f})){
+                        if(j==i)continue;const auto& m=normals[j];
+                        if(m.x*n.x+m.y*n.y+m.z*n.z<0.999f)continue;
+                        const auto& q0=tris[j].points[0];const auto& q1=tris[j].points[1];const auto& q2=tris[j].points[2];
+                        if(std::fabs((probe.x-q0.x)*m.x+(probe.y-q0.y)*m.y+(probe.z-q0.z)*m.z)>0.02f)continue;
+                        const auto side=[&](const skate3::Vec3& u,const skate3::Vec3& v){const skate3::Vec3 x{v.x-u.x,v.y-u.y,v.z-u.z},y{probe.x-u.x,probe.y-u.y,probe.z-u.z};
+                            return (x.y*y.z-x.z*y.y)*m.x+(x.z*y.x-x.x*y.z)*m.y+(x.x*y.y-x.y*y.x)*m.z;};
+                        const float s0=side(q0,q1),s1=side(q1,q2),s2=side(q2,q0);
+                        if((s0>=0&&s1>=0&&s2>=0)||(s0<=0&&s1<=0&&s2<=0)){across=true;break;}
+                    }
+                    if(!across)continue;
+                    ++flat;
+                    const auto byte=tris[i].edges[static_cast<std::size_t>(k)];
+                    if((byte&0x20)&&(byte&0x1F)<=2){ // a steep open seam: could TU3's matcher (welded vertex ids) have paired it?
+                        const auto weldable=[&](const skate3::Vec3& v){ // a vertex of a coplanar top face (not this one) within the 0.02 weld
+                            for(const auto t:lookup.query_bounds({v.x-0.02f,v.y-0.02f,v.z-0.02f},{v.x+0.02f,v.y+0.02f,v.z+0.02f})){
+                                if(t==i)continue;const auto& m=normals[t];
+                                if(m.x*n.x+m.y*n.y+m.z*n.z<0.999f)continue;
+                                for(const auto& w:tris[t].points)if((w.x-v.x)*(w.x-v.x)+(w.y-v.y)*(w.y-v.y)+(w.z-v.z)*(w.z-v.z)<=0.02f*0.02f)return true;}
+                            return false;};
+                        // TU3's matcher pairs an edge with the REVERSED edge (b -> a) of another face after the 0.02 weld: look for that
+                        // edge on a coplanar top face (both end points within 0.02); the same direction = a flipped face (no match either)
+                        int pair=0; // 0 none (T-junction / gap), 1 reversed (matchable: a port miss), 2 same direction only (flipped face)
+                        const auto close_to=[](const skate3::Vec3& u,const skate3::Vec3& v){return (u.x-v.x)*(u.x-v.x)+(u.y-v.y)*(u.y-v.y)+(u.z-v.z)*(u.z-v.z)<=0.02f*0.02f;};
+                        if(weldable(a)&&weldable(b))
+                            for(const auto t:lookup.query_bounds({std::min(a.x,b.x)-0.02f,std::min(a.y,b.y)-0.02f,std::min(a.z,b.z)-0.02f},{std::max(a.x,b.x)+0.02f,std::max(a.y,b.y)+0.02f,std::max(a.z,b.z)+0.02f})){
+                                if(t==i)continue;const auto& m=normals[t];if(m.x*n.x+m.y*n.y+m.z*n.z<0.999f)continue;
+                                for(int kk=0;kk<3;++kk){const auto& u=tris[t].points[static_cast<std::size_t>(kk)];const auto& v=tris[t].points[static_cast<std::size_t>((kk+1)%3)];
+                                    if(close_to(u,b)&&close_to(v,a))pair=1;else if(pair==0&&close_to(u,a)&&close_to(v,b))pair=2;}
+                            }
+                        if(pair==1){++steep_weldable;
+                            if(matchable_examples.size()<3){ // where it is and how far its end points are from the partner's (the weld is 0.02)
+                                float da=1e9f,db=1e9f;
+                                for(const auto t:lookup.query_bounds({std::min(a.x,b.x)-0.02f,std::min(a.y,b.y)-0.02f,std::min(a.z,b.z)-0.02f},{std::max(a.x,b.x)+0.02f,std::max(a.y,b.y)+0.02f,std::max(a.z,b.z)+0.02f}))
+                                    if(t!=i)for(const auto& w:tris[t].points){da=std::min(da,std::sqrt((w.x-a.x)*(w.x-a.x)+(w.y-a.y)*(w.y-a.y)+(w.z-a.z)*(w.z-a.z)));
+                                        db=std::min(db,std::sqrt((w.x-b.x)*(w.x-b.x)+(w.y-b.y)*(w.y-b.y)+(w.z-b.z)*(w.z-b.z)));}
+                                char t[160];std::snprintf(t,sizeof t,"matchable (%.3f,%.3f,%.3f)-(%.3f,%.3f,%.3f) byte 0x%02X end gaps %.4f / %.4f",a.x,a.y,a.z,b.x,b.y,b.z,
+                                    static_cast<unsigned>(byte),da,db);
+                                std::string detail=t;
+                                for(const auto& other:uses){ // every triangle on this edge: normal, its byte, direction (+ same as a->b)
+                                    const auto& o=tris[other.first];const auto& u=o.points[static_cast<std::size_t>(other.second)];
+                                    char d[120];std::snprintf(d,sizeof d," [tri %zu n %.3f,%.3f,%.3f byte 0x%02X %s]",other.first,normals[other.first].x,normals[other.first].y,
+                                        normals[other.first].z,static_cast<unsigned>(o.edges[static_cast<std::size_t>(other.second)]),
+                                        (std::fabs(u.x-a.x)+std::fabs(u.y-a.y)+std::fabs(u.z-a.z))<1e-3f?"+":"-");
+                                    detail+=d;}
+                                matchable_examples.push_back(detail);}}
+                        else if(pair==2)++steep_flipped;else ++steep_tjunction;
+                    }
+                    if(byte&0x20)++open_codes[byte&0x1F];if((byte&0x20)&&(byte&0x1F)<15){++bad;if(examples.size()<4&&(byte&0x1F)<=2){char t[120];std::snprintf(t,sizeof t,"open seam (%.2f,%.2f,%.2f) byte 0x%02X",mid.x,mid.y,mid.z,static_cast<unsigned>(byte));examples.push_back(t);}}
+                }
+            }
+            ++templates;total_flat+=flat;total_bad+=bad;
+            std::cout<<"SEAM_AUDIT "<<src->path().filename().string()<<' '<<e.path<<": "<<park.pieces.size()<<" pieces, "<<stats.triangles<<" triangles, "
+                     <<stats.welded<<" welded, "<<flat<<" flat shared edges, "<<bad<<" ghost edges (unmatched or convex > 1 deg)";
+            {std::cout<<" | steep open seams: "<<steep_tjunction<<" T-junction / gap (no welded vertex pair: unmatchable by 0x82AC0380), "<<steep_flipped<<" flipped neighbour (same direction: unmatchable), "<<steep_weldable<<" matchable (reversed edge within the weld)";std::cout<<" | open convex seams by code (angle pi*2^(-code/2)):";for(std::size_t c=0;c<15;++c)if(open_codes[c])std::cout<<" "<<c<<"x"<<open_codes[c];}
+            for(const auto& x:matchable_examples)std::cout<<" | "<<x;
+            for(const auto& x:examples)std::cout<<" | "<<x;
+            std::cout<<'\n';
+        }
+        std::cout<<"SEAM_AUDIT total: "<<templates<<" templates, "<<total_flat<<" flat shared edges, "<<total_bad<<" ghost edges\n";
+        return total_bad?2:0;
+    }
+    if(argc==4&&std::string_view(argv[1])=="--find-guid"){
+        const std::filesystem::path big=argv[2];const auto guid=std::stoull(argv[3],nullptr,16);
+        std::array<std::uint8_t,8> needle{};for(int b=0;b<8;++b)needle[static_cast<std::size_t>(b)]=static_cast<std::uint8_t>(guid>>(56-8*b));
+        std::vector<std::filesystem::path> files{big/"miscboot.big",big/"miscload.big",big.parent_path()/"content/parkassets.big",big.parent_path()/"content/missions.big"};
+        try{for(const auto& d:assets::find_dlc_bigs())files.push_back(d);}catch(const std::exception&){}
+        for(const auto& f:files)try{const assets::BigArchive a(f);
+            for(const auto& e:a.entries()){std::vector<std::uint8_t> bytes;try{bytes=a.read(e);}catch(const std::exception&){continue;}
+                if(std::search(bytes.begin(),bytes.end(),needle.begin(),needle.end())!=bytes.end())std::cout<<"FOUND "<<f.filename().string()<<' '<<e.path<<'\n';}
+            std::cout<<"scanned "<<f.filename().string()<<" ("<<a.entries().size()<<" entries)"<<std::endl;}catch(const std::exception& ex){std::cout<<"skip "<<f.string()<<": "<<ex.what()<<'\n';}
+        return 0;
+    }
     FreePlaySession session;
     std::vector<std::string> arguments(argv,argv+argc);std::optional<MapTravelRequest> arrival;std::vector<std::string> saved_arguments;std::shared_ptr<void> carried_window,carried_renderer;std::unique_ptr<viewer::host::PauseMenuHost> carried_loader;
     if(arguments.size()>=3)try{if(const auto skater=launch_player_skater(arguments))arguments.insert(arguments.end(),{"--character",skater->string()});}
@@ -7870,7 +9173,7 @@ int main(int argc,char** argv){
                 ||arguments[i]=="--mission-inspect"||arguments[i]=="--mission-entry-input"||arguments[i]=="--mission-bundle"||arguments[i]=="--lw-skate-with"){
                 const auto last=std::min(i+2,arguments.size());arguments.erase(arguments.begin()+i,arguments.begin()+last);}else ++i;}
             arguments[2]=arrival->map.string();
-            arguments.insert(arguments.end(),{"--mission-bundle","private/none.s3mission","--menu-open","0"});
+            arguments.insert(arguments.end(),{"--menu-open","0"}); // the default bundle: the park world keeps its mission host (SignUp HUD: park teleporters)
             if(!arrival->spawn_at.empty())arguments.insert(arguments.end(),{"--spawn",arrival->spawn_at}); // skate.Park > Tutorial: the sign-up spot
             arrival.reset();continue;
         }

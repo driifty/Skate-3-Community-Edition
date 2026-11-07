@@ -575,6 +575,9 @@ struct ContactInputs {
     std::array<Frame, 24> drive_frames{}; // Skeleton12624 used by this tick's drives
     // ==== offboard: skeleton_feedback.rs publish: category 500 outside 501 / 503, and 501 / 503 ====
     bool offboard{}, entering_offboard{};
+    // ==== DMO physics ==== the board's +0x20C0 bit 0x40 (the possession alignment is on) and +0x414 (its flag_1044) for 82C07D20's
+    // group-12 case (BoardGround::update; the off-board owner's LiveState)
+    bool board_alignment_active{}, board_alignment_flag_1044{};
 };
 inline V body_v4(const research::BodyWords& b, std::size_t o) { return {rf::bits(b[o]), rf::bits(b[o + 1]), rf::bits(b[o + 2]), 0.f}; }
 inline void observe_contacts(Owner& o, const research::SkaterAssembly& actor, const Processed& p, const ContactInputs& in) {
@@ -593,7 +596,13 @@ inline void observe_contacts(Owner& o, const research::SkaterAssembly& actor, co
         if (id >= solved.actor_base && id < solved.actor_base + 26) return &actor.state.parts[id - solved.actor_base].body;
         if (id >= solved.target_base && id < solved.target_base + 4) return &actor.drives.targets[id - solved.target_base].body;
         if (id >= solved.external_base && id < solved.external_base + solved.external_bodies.size()) return &solved.external_bodies[id - solved.external_base]; // ==== living world ====
+        if (id >= solved.pool_base && id - solved.pool_base < solved.pool_bodies.size()) return &solved.pool_bodies[id - solved.pool_base]; // ==== DMO physics ====
         return nullptr;
+    };
+    // ==== DMO physics ==== a body of the DeckLab's pool (a DMO: groups 12 / 14)
+    const auto pool = [&](std::uint32_t id) -> std::optional<std::size_t> {
+        if (id >= solved.pool_base && id - solved.pool_base < solved.pool_bodies.size()) return id - solved.pool_base;
+        return std::nullopt;
     };
     // ==== living world ==== a living-world capsule (DeckLab external body, e.g. a pedestrian's group 11 body)
     const auto external = [&](std::uint32_t id) -> std::optional<std::size_t> {
@@ -609,7 +618,10 @@ inline void observe_contacts(Owner& o, const research::SkaterAssembly& actor, co
         if ((w[11] & 8u) == 0u || !(rf::bits(w[20]) > 0.f)) continue;
         const std::uint32_t a = w[31], b = w[43];
         const bool a_board = a < 7, b_board = b < 7;
-        const bool a_world = a == solved.world_id, b_world = b == solved.world_id;
+        // ==== DMO physics ==== a DMO and (==== living world ====) a pedestrian's skater capsule are other entities' assemblies: 82C07D20
+        // sets a flag by their group and handles the record as a ground contact (82C07F50..82C080D4)
+        const bool a_world = a == solved.world_id || pool(a).has_value() || external(a).has_value(),
+                   b_world = b == solved.world_id || pool(b).has_value() || external(b).has_value();
         const bool a_attached = a >= solved.actor_base && a < solved.world_id, b_attached = b >= solved.actor_base && b < solved.world_id;
         std::size_t part{};
         bool is_a{};
@@ -631,9 +643,14 @@ inline void observe_contacts(Owner& o, const research::SkaterAssembly& actor, co
         r.relative_linear_velocity = {own[0] - other[0], own[1] - other[1], own[2] - other[2], 0.f};
         r.other_surface = static_cast<std::uint16_t>(is_a ? w[55] : w[55] >> 16);
         r.own_entity = is_a ? b_attached : a_attached; // the attached bodies are the rider's skeleton (82C07F38..7F4C)
+        if (const auto dmo = pool(is_a ? b : a); dmo && *dmo < solved.pool_groups.size()) r.other_group = solved.pool_groups[*dmo]; // ==== DMO physics ==== 12 / 14: 82C07D20's flags
+        else if (const auto capsule = external(is_a ? b : a); capsule && *capsule < solved.external_groups.size())
+            r.other_group = solved.external_groups[*capsule]; // ==== living world ==== 11 -> 0x8000000
+        r.other_linear_velocity = other; // ==== DMO physics ==== 82D9C818 (the group-12 case)
         board_reports.push_back(r);
     }
-    o.board_ground.update(board_reports, o.wheel_lines, in.reckoning_up, o.s.maximum_ground_angle_degrees, o.board_wiping_out);
+    o.board_ground.update(board_reports, o.wheel_lines, in.reckoning_up, o.s.maximum_ground_angle_degrees, o.board_wiping_out,
+                          in.board_alignment_active, in.board_alignment_flag_1044);
     std::array<V, 7> velocities{};
     for (std::size_t i = 0; i < 7 && i < bodies.size(); ++i) velocities[i] = body_v4(bodies[i], 8);
     o.board_ground.sample_velocities(velocities);
@@ -649,11 +666,12 @@ inline void observe_contacts(Owner& o, const research::SkaterAssembly& actor, co
             return fb::ContactBody{part.body[35], rf::bits(part.inertia[4]), body_v4(part.body, 8)};
         }
         if (const auto k = external(id)) { const auto& b = solved.external_bodies[*k]; return fb::ContactBody{b[35], rf::bits(b[31]), body_v4(b, 8)}; } // ==== living world ====
+        if (const auto k = pool(id)) { const auto& b = solved.pool_bodies[*k]; return fb::ContactBody{b[35], rf::bits(b[31]), body_v4(b, 8)}; } // ==== DMO physics ====
         return fb::ContactBody{1u, 0.f, {}}; // the static world
     };
     for (const auto& spy : spies) {
-        // own board / self contacts are not observed; the world and the living-world capsules are
-        if (spy.body_a != solved.world_id && spy.body_b != solved.world_id && !external(spy.body_a) && !external(spy.body_b)) continue;
+        // own board / self contacts are not observed; the world, the living-world capsules and the DMOs are
+        if (spy.body_a != solved.world_id && spy.body_b != solved.world_id && !external(spy.body_a) && !external(spy.body_b) && !pool(spy.body_a) && !pool(spy.body_b)) continue;
         for (const bool side_a : {true, false}) {
             const std::uint32_t own = side_a ? spy.body_a : spy.body_b;
             if (own < solved.actor_base || own >= solved.actor_base + 24) continue;
@@ -665,6 +683,7 @@ inline void observe_contacts(Owner& o, const research::SkaterAssembly& actor, co
             r.tag = side_a ? spy.tag & 0xFFFFu : spy.tag >> 16;
             const auto other = external(side_a ? spy.body_b : spy.body_a); // ==== living world ====
             r.other_group = other ? solved.external_groups[*other] : 0u; // the static world (group 0) or the capsule's group
+            if (const auto dmo = pool(side_a ? spy.body_b : spy.body_a)) r.other_group = solved.pool_groups[*dmo]; // ==== DMO physics ==== 12 / 14
             r.body_a = contact_body(spy.body_a);
             r.body_b = contact_body(spy.body_b);
             r.side_a = side_a;

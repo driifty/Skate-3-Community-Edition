@@ -88,6 +88,17 @@ std::uint32_t native_unlock_name_hash(std::string_view name){
     for(unsigned char c:name){hash*=0x01000193u;hash^=c;}
     return hash;
 }
+bool NativeUnlockChunk::is_new(std::uint32_t category,std::uint32_t name_hash) const {
+    if(active_count>capacity)throw std::runtime_error("Native unlock chunk: count exceeds native capacity");
+    for(std::size_t i=0;i<active_count;++i)if(records[i].category==category&&records[i].name_hash==name_hash)return records[i].flag!=0;
+    return false;
+}
+std::size_t NativeUnlockChunk::clear_new(std::uint32_t category){
+    if(active_count>capacity)throw std::runtime_error("Native unlock chunk: count exceeds native capacity");
+    std::size_t changed=0;
+    for(std::size_t i=0;i<active_count;++i)if(records[i].category==category&&records[i].flag!=0){records[i].flag=0;++changed;}
+    return changed;
+}
 bool NativeUnlockChunk::unlock(std::uint32_t category,std::uint32_t name_hash){
     if(category>=13||contains(category,name_hash))return false;
     if(active_count==capacity)throw std::runtime_error("Native unlock chunk: native capacity exhausted");

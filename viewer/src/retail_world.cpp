@@ -7,7 +7,10 @@
 #include "skate3/assets/world_frames.hpp"
 #include "skate3/assets/cas_parts.hpp"
 #include "skate3/assets/cas_sources.hpp"
+#include "skate3/assets/park_models.hpp"
 #include <algorithm>
+#include <cstdlib>
+#include <string_view>
 #include <cctype>
 #include <bit>
 #include <cmath>
@@ -193,6 +196,19 @@ RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std:
     std::array<float,4> park_row0{},park_row1{},park_exp_bias{};
     int park_state=0; // 0 not tried, 1 ready, -1 unavailable (the pieces keep the diagnostic path)
     std::size_t park_materials=0,park_black=0;
+    std::size_t dmo_default=0,dmo_park_only=0,dmo_unsupported=0; // DMO materials: with the `default` program, `skatepark` only, neither
+    std::size_t world_skatepark=0; // static world materials whose effect has a `skatepark` program (0x82791CC0, round 13)
+    // ==== DMOs ==== TheProjectedLightMapManager (singleton 828110D0, research/park_editor/remaining.md 6.2.3) in a world without a
+    // projected lightmap: its default 8280FD18 (the render init 827FDAE8, a skate.Park world's unload 828A2A08 and the asset
+    // callbacks 82810080 / 82810158; RECOVERED) binds the registered asset XBox2GraphicsMan+0x12160 = RwHash64String of the string the
+    // boot 826D35F8 hands to its ctor 82811B88, "missingtexture.Texture" (miscboot.big globaltextures.rx2, the 256 x 256 DXT1
+    // "MISSING TEXTURE" card loaded at boot by 828023B0), and 828101C0's transform for the bounds (10000, 100000, 10000, 100000).
+    // A skate.Park world loads its own (828A21A0 stage 1 -> 8280FDC0). The skatepark-based DMO programs (`highlight`, 0x14D5E4F4)
+    // read it in an open world (state 55's held props). Loaded on the first DMO material of a world without a park lightmap.
+    std::optional<assets::SkateTexture> default_projected;
+    std::array<float,4> default_row0{},default_row1{};
+    int default_state=0; // 0 not tried, 1 ready, -1 unavailable (word 41 stays the white slot)
+    std::size_t dmo_default_projected=0;
     // g_DynamicShadowColour / g_ExponentialShadowColour (S+256 / S+272 of the shadow settings block): RECOVERED, 827FFFB0
     // 82800D60..82800DB4 stores the vector at 8232FA70 = (0.2, 0.2, 0.2, 1) into both (and S+288) when S+0 != 1, i.e. outside
     // the park editor (csm_park_edit sets S+0; research/SHADOWS.md 2).
@@ -255,10 +271,96 @@ RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std:
             return true;
         }catch(const std::exception& e){std::cout<<"NATIVE_PARK unavailable: "<<e.what()<<'\n';return false;}
     };
+    const auto default_ready=[&]{ // ==== DMOs ==== the default projected lightmap (8280FD18), see default_projected above
+        if(default_state)return default_state>0;
+        default_state=-1;
+        { // HOST A / B switch (with main.cpp's fade): SKATE3_DMO_FADE=0 keeps the white slot
+            char* off=nullptr;std::size_t len=0;
+            const bool disabled=_dupenv_s(&off,&len,"SKATE3_DMO_FADE")==0&&off!=nullptr&&std::string_view(off)=="0";std::free(off);
+            if(disabled){std::cout<<"NATIVE_DMO default projected lightmap off (SKATE3_DMO_FADE=0: the white slot)\n";return false;}
+        }
+        try{
+            const assets::BigArchive boot(big/"miscboot.big");
+            const auto* entry=boot.find("data/content/textures/globaltextures.rx2");
+            if(!entry)throw std::runtime_error("globaltextures.rx2 missing from miscboot.big");
+            const auto rx2=boot.read(*entry);
+            std::string error;
+            auto t=assets::decode_named_rx2_texture(rx2,"missingtexture.Texture",nullptr,&error);
+            if(!t)throw std::runtime_error("missingtexture.Texture: "+error);
+            t->name="missingtexture.Texture";
+            // Stored like the package's textures (rows flipped): the translated fetch flips V back (s3_world_grad), as the park lightmap.
+            const std::size_t pitch=std::size_t(t->width)*4;
+            for(std::uint32_t y=0;y<t->height/2;++y)std::swap_ranges(t->rgba.begin()+std::ptrdiff_t(y*pitch),t->rgba.begin()+std::ptrdiff_t((y+1)*pitch),t->rgba.begin()+std::ptrdiff_t((t->height-1-y)*pitch));
+            // 828101C0 with 8280FD18's bounds a2 = 10000 (G1_SAMPLERATES), a3 = 100000 (0x47C35000), a4 = 10000, a5 = 100000 (RECOVERED);
+            // the same rows as the park's (park_ready above).
+            constexpr float a2=10000.f,a3=100000.f,a4=10000.f,a5=100000.f;
+            const float dx=a3-a2,dz=a5-a4;
+            if(!(sun[1]!=0.f))throw std::runtime_error("degenerate projected lightmap transform");
+            const float ry=1.f/sun[1];
+            default_row0={0.f,ry*(sun[2]*(1.f/std::fabs(dz))),1.f/dz,-(a4/dz)};
+            default_row1={1.f/dx,ry*(sun[0]*(-1.f/std::fabs(dx))),0.f,-(a2/dx)};
+            std::cout<<"NATIVE_DMO default projected lightmap "<<t->name<<' '<<t->width<<'x'<<t->height<<" from miscboot.big globaltextures.rx2, bounds x "
+                     <<a2<<".."<<a3<<" z "<<a4<<".."<<a5<<" [RECOVERED TheProjectedLightMapManager default 8280FD18; XBox2GraphicsMan+0x12160 82811B88]\n";
+            default_projected=std::move(*t);default_state=1;
+            return true;
+        }catch(const std::exception& e){std::cout<<"NATIVE_DMO default projected lightmap unavailable (white slot): "<<e.what()<<'\n';return false;}
+    };
     for(std::size_t i=0;i<map.materials.size();++i){
         auto& m=map.materials[i];if(!m.retail)continue;const auto& r=*m.retail;
         if(!resolved.contains(r.shader))resolved[r.shader]=assets::resolve_material(db,r.shader);
         const auto& material=resolved.at(r.shader);if(!material||!material->effect)continue;
+        if(*material->effect=="dynamicobject"||*material->effect=="alphatestdynamicobject"){
+            // ==== DMOs ==== (material_dynamicobject default / alphatest: skate.Park objects of the dynamic categories and the open
+            // world's dynamic objects). cLivingWorldPresEntity::Update 0x827C1188 picks the state-0 technique by RenderMan+0x34786, which
+            // only 8279EBA0 writes: the world-load message 0x4B6965CE that 828A2D28 broadcasts with the world's IsSkatePark
+            // (0C54AD24155E3220), so it is set for the whole stay in a park world (riding and the editor) and clear elsewhere (RECOVERED,
+            // research/park_editor/remaining.md 6.2.3). Set: `skatepark` = dynamicobject*_skateparkPS (CSM, projected lightmap, the
+            // exponential shadow; m_params, g_envattributes[2], g_vLightDir; i_detail / i_diffuse / i_specular / i_normal), the park
+            // programs' inputs. Clear: `default` = dynamicobject*_defaultPS (CSM from the depth atlas with g_CSMSelfBias, shadowWorld
+            // = the renderer's static world-shadow map and rows (research/SHADOWS.md 8), m_params[0..1]). Both from the RECOVERED
+            // SetTechnique tables (cull/techs.json), the same VS
+            // (dynamicobject_defaultVS = the park alphatest VS without i_tint_colour: map.frag layout 4, o6.y = i_detailNormalUVScale).
+            // Words: 24 = the `default` program, 27 = the `skatepark` program (0 without the park inputs: a world without a projected
+            // lightmap), 26 = 1 marks a DMO (map.frag picks 24 / 27 by the frame's park_flags.x = RenderMan+0x34786).
+            const bool alphatest=*material->effect=="alphatestdynamicobject";
+            bool inputs_complete=!material->m_params.empty();
+            for(const char* role:{"diffuse","normal","specular","detail"}){const auto* b=r.binding(role);if(!b||!b->texture)inputs_complete=false;}
+            const auto* detail_scale=r.parameter("detailNormalUVScale");
+            if(!detail_scale||detail_scale->values.empty())inputs_complete=false;
+            if(!inputs_complete){++dmo_unsupported;continue;} // explicit unsupported input set; retains the diagnostic path
+            // `default` reads m_params[0] and m_params[1] (c14 / c15) in both effects; `skatepark` m_params (dynamicobject) or
+            // m_params[0..1] (alphatest). A material that authors fewer rows keeps the diagnostic path for that program.
+            const bool default_ok=material->m_params.size()>=2u;
+            const bool park_ok=material->m_params.size()>=(alphatest?2u:1u)&&park_ready();
+            if(!default_ok&&!park_ok){++dmo_unsupported;continue;}
+            four(i,0,material->m_params[0]);four(i,4,globals[2]);four(i,8,sun);
+            four(i,12,std::array<float,4>{0,0,1,0});four(i,16,std::array<float,4>{0,0,0,0});
+            for(unsigned k=0;k<9;++k){const auto* b=r.binding(roles[k]);word(i,32+k,b?b->texture:0);}
+            number(i,21,std::stof(detail_scale->values.front()));
+            if(material->m_params.size()>=2u)four(i,48,material->m_params[1]);
+            four(i,84,std::array<float,4>{1.f,1.f,1.f,1.f}); // no i_tint_colour (o7 not read)
+            // g_DynamicShadowColour / g_ExponentialShadowColour (S+256 / S+272, every frame outside the park editor's set) and
+            // g_CSMExpBias (S+224, Attrib's null 0.0 without a park world's collection) are frame values, so the `highlight` /
+            // 0x14D5E4F4 programs (skatepark-based) read them in an open world too. Their projected lightmap there: the manager's
+            // default (8280FD18, RECOVERED): missingtexture.Texture with the bounds (10000, 100000, 10000, 100000), which put every
+            // open-world position outside the card (u, v ~ -0.11): the edge texel (134, 134, 134) whether the sampler clamps
+            // (samplers[1], I) or wraps (u, v ~ 0.89: the same grey). Same texture slot (bank_id + 1): a world has one or the other.
+            four(i,72,park_exp_bias);four(i,76,park_shadow_colour);four(i,80,park_shadow_colour);
+            if(park_ok){
+                word(i,41,bank_id+1);word(i,42,0); // the projected lightmap; the exponential atlas inert (see the park pieces)
+                four(i,64,park_row0);four(i,68,park_row1);
+                ++park_materials;
+            }else if(!park_ready()&&default_ready()){
+                word(i,41,bank_id+1);word(i,42,0); // the default projected lightmap (8280FD18)
+                four(i,64,default_row0);four(i,68,default_row1);
+                ++dmo_default_projected;
+            }
+            word(i,25,4u);word(i,26,1u);
+            word(i,24,default_ok?program_id(*material->effect+"_defaultPS"):0u);
+            word(i,27,park_ok?program_id(*material->effect+"_skateparkPS"):0u);
+            word(i,31,0x53335732u);selected.push_back(i);++(default_ok?dmo_default:dmo_park_only);
+            continue;
+        }
         const auto program=*material->effect+"_defaultPS";if(!supported.contains(program))continue;
         const bool park=program.starts_with("environmentpark");
         // material_water default / flowing / alpha / flowingalpha (effects water, flowingwater, wateralpha, flowingwateralpha): the
@@ -329,18 +431,46 @@ RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std:
         // Blend factors SRC_ALPHA / ONE_MINUS_SRC_ALPHA and the sorted blend pass are INFERRED.
         if(program=="wateralpha_defaultPS"||program=="flowingwateralpha_defaultPS")m.alpha_mode=2;
         word(i,24,program_id(program));word(i,31,0x53335732u);selected.push_back(i);
+        // ==== Static world `skatepark` technique ==== (research/SHADOWS.md 10, round 13, RECOVERED): WorldPresEntity /
+        // WorldPresEntityOptimesh / LooseWorldPresEntity::Update 0x82791CC0 (vtable +0x10, run per visible entity by SceneRenderView
+        // 0x827FA7F0) sets `skatepark` 0x935F85F9 while RenderMan+0x34786 (the world's IsSkatePark) is set, else `default`. Word 26 = 2
+        // marks a static world material, word 27 its effect's `skatepark` program (tools/generate_world_shader.py SKATEPARK_ENVIRONMENT;
+        // cull/techs.json), 0 for an effect without one (sky, trees, water: SetPass keeps the `default` pass, INFERRED). map.frag picks
+        // word 27 while the frame's park_flags.x is set. The programs' extra inputs are frame values (the far set), no bank words.
+        {
+            static const std::set<std::string> skatepark_effects{"defaultenvironment","baseenvironment","decalenvironment",
+              "decalenvironment_tileable","decalenvironment_simple","decalenvironment_simple_tileable","alphatestdefaultenvironment",
+              "baseenvironmentreflective","baseenvironmentreflective_simple","environmentdiffuse"};
+            word(i,26,2u);
+            word(i,27,skatepark_effects.contains(*material->effect)?program_id(*material->effect+"_skateparkPS"):0u);
+            if(skatepark_effects.contains(*material->effect))++world_skatepark;
+        }
     }
     if(selected.empty())throw std::runtime_error("world: no supported original pixel programs");
     map.textures.push_back(std::move(bank));for(auto i:selected)map.materials[i].native_world_params=bank_id;
-    if(park_materials){
+    // The characters' `skatepark` programs read the park world's projected lightmap too (research/SHADOWS.md 10): a park world
+    // without park / DMO materials loads it here (the base db.big lookup first, so an open world never scans the DLC vaults for it).
+    const bool park_lightmap=park_materials>0||(park_state==0?(park_lightmap_in(db,map.name).has_value()&&park_ready()):park_state>0);
+    if(park_lightmap){
         map.textures.push_back(std::move(*park_texture)); // id bank_id + 1 (bank word 41)
+        lighting.projected_texture=static_cast<std::uint32_t>(bank_id+1);lighting.projected_rows={park_row0,park_row1};
+        std::cout<<"NATIVE_PARK projected lightmap for characters: texture "<<bank_id+1<<" [TheProjectedLightMapManager 8280FDC0; skatepark programs]\n";
+    }
+    if(park_materials){
         std::cout<<"NATIVE_PARK materials="<<park_materials<<" projected_lightmap="<<bank_id+1<<" [tint, projected lightmap, CSM; world (exponential) shadow inert]\n";
         // RECOVERED (sub_828662B8 82866514..8286664C): TU3 replaces a black tint (the vector at 830BD5C0, (0, 0, 0, 1)), and the tint of
         // terrain_no_tint_models (drpepperballoncan 2C701703000305E7), with skatepark_presentation/tint[index]; the index source
         // (sub_8287E588's record +4) is not decoded, so such a piece is drawn with the tint it carries. No template has one.
         if(park_black)std::cout<<"NATIVE_PARK "<<park_black<<" black-tinted piece materials: TU3's palette substitution is not ported\n";
+    }else if(dmo_default_projected){ // ==== DMOs ==== the default projected lightmap (8280FD18) in a world without a park lightmap
+        map.textures.push_back(std::move(*default_projected)); // id bank_id + 1 (bank word 41)
+        std::cout<<"NATIVE_DMO materials="<<dmo_default_projected<<" read the default projected lightmap (missingtexture.Texture) as texture "<<bank_id+1<<'\n';
     }
+    if(dmo_default||dmo_park_only||dmo_unsupported)
+        std::cout<<"NATIVE_DMO materials: "<<dmo_default<<" with `default` (dynamicobject*_defaultPS), "<<dmo_park_only<<" `skatepark` only (one m_params row), "
+                 <<dmo_unsupported<<" unsupported [state-0 technique by RenderMan+0x34786 = the world's IsSkatePark; shadowWorld = the static world-shadow map]\n";
     std::cout<<"NATIVE_WORLD materials="<<selected.size()<<" input_bank="<<bank_id<<" exposure="<<globals[2][0]<<" [authored inputs; runtime exposure/probes unverified]\n";
+    std::cout<<"NATIVE_WORLD skatepark: "<<world_skatepark<<" static world materials with a `skatepark` program [WorldPresEntity::Update 0x82791CC0: used while the world is a skate.Park]\n";
     return lighting;
 }
 }

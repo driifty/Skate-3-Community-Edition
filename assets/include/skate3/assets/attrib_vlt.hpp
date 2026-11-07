@@ -25,6 +25,7 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <deque>
 #include <optional>
 #include <span>
 #include <string>
@@ -187,10 +188,15 @@ public:
     std::string name(std::uint64_t key) const { return names_.name(key); }
     const VltVault& schema_vault() const { return schema_; }
     const VltVault& collections_vault() const { return collections_vault_; }
+    // Another collections vault over the same schema (a DLC pack's data/db/*.vlt + .bin): its collections are added, a key that
+    // already exists is overridden, collections of classes the schema does not know are skipped.
+    void add_collections(std::span<const std::uint8_t> vlt, std::span<const std::uint8_t> bin);
 
 private:
     AttribDatabase() = default;
     VltVault schema_, collections_vault_;
+    std::deque<VltVault> extra_vaults_; // add_collections (stable addresses: values point into them)
+    void parse_collection_vault(const VltVault&, bool lenient);
     std::vector<AttribClass> classes_;
     std::vector<AttribCollection> collections_;
     std::unordered_map<std::uint64_t, std::size_t> class_index_;

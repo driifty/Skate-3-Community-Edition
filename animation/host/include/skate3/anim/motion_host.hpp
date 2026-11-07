@@ -54,6 +54,7 @@ struct MotionSettings {
     std::optional<riding::manual::Settings> manual;
     std::optional<air::HippyJumpSettings> hippy_jump;
     std::optional<air::FingerFlipSettings> finger_flip;
+    std::optional<moving_object::Settings> moving_object; // TU3 (beyond the reference): the MovingObject strength curve
 };
 
 // MotionHost::from_graph's settings loads, in the reference's evaluation order
@@ -158,7 +159,8 @@ public:
     std::optional<std::uint32_t> ground_slope_type;
     std::optional<bool> biped_ground_thin;
     float animation_phase{};
-    stock::MovingObjectRegistry moving_objects;
+    // SkaterAnim::MovingObjectsCoefficients (+15280; ISkaterAnim vt+88 / vt+92), shared by the MovingObject nodes.
+    moving_object::Coefficients moving_object_coefficients;
     std::optional<push::PushState> push_state;
     bool applying_body_tilt{};
     std::optional<riding::crouching::Physical> crouching_physical;

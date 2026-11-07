@@ -1060,6 +1060,88 @@ void test_cascade_shadows() {
     require(fixed.depth_near == 199.9f && fixed.depth_far == 202.5f, "fixed shadow depth range override");
 }
 
+// TU3 static world-shadow map (research/SHADOWS.md 8): WorldShadowView 827FCC60 fit / cull / depth range, the caster blocks,
+// the receiver rows and the Vulkan caster transform.
+void test_world_shadow() {
+    const Vec3 sun{-0.95f, 1.15f, 0.5f};
+    const Vec3 camera{10.f, 4.f, -20.f}, forward = normalize(Vec3{0.3f, -0.2f, 0.93f});
+    const WorldShadowSettings settings; // cascade_shadowmap: half extent 28.8, centre mask 0
+    // Three triangles near the camera (heights 0 .. 12) and one 400 m away (height 50): two blocks of one triangle each, the far
+    // triangle a third, the sky-like fourth filtered out.
+    const std::vector<float> positions{0.f, 0.f, -20.f,  20.f, 0.f, -20.f,  10.f, 0.f, -10.f,
+                                       9.f, 0.f, -21.f,  11.f, 12.f, -21.f, 10.f, 6.f, -19.f,
+                                       400.f, 50.f, 0.f, 401.f, 50.f, 0.f,  400.f, 50.f, 1.f,
+                                       5.f, 90.f, -20.f, 6.f, 90.f, -20.f,  5.f, 90.f, -19.f};
+    const std::vector<std::uint32_t> indices{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
+    const auto blocks = world_shadow_blocks(positions, 3, indices, 0, 12, 1, [](std::uint32_t t) { return t != 9; });
+    require(blocks.size() == 3 && blocks[0].first == 0 && blocks[1].first == 3 && blocks[2].first == 6 && blocks[2].count == 3,
+            "world-shadow blocks split per triangle budget and skip non-casters");
+    require(blocks[1].minimum.y == 0.f && blocks[1].maximum.y == 12.f && blocks[1].maximum.x == 11.f, "world-shadow block AABB");
+    require(world_shadow_blocks(positions, 3, indices, 0, 12, 256, [](std::uint32_t) { return true; }).size() == 1,
+            "world-shadow blocks merge consecutive casters");
+    const auto frame = fit_world_shadow(settings, sun, forward, camera, blocks);
+    require(frame.visible.size() == 2 && frame.visible[0] == 0 && frame.visible[1] == 1, "world-shadow cull keeps the casters in the box");
+    // 827FCD28: height range 0 .. 12 padded by 15 % of 12.
+    require(std::abs(frame.depth_near + 1.8f) < 1e-5f && std::abs(frame.depth_far - 13.8f) < 1e-5f, "world-shadow depth range +- 15 %");
+    const auto row = [](const std::array<float, 4>& r, Vec3 p) { return r[0] * p.x + r[1] * p.y + r[2] * p.z + r[3]; };
+    // Centre mask 0: the box is centred on the camera (within one 1/256 snap), half extent 28.8 m.
+    require(std::abs(row(frame.rows[0], camera)) <= 1.f / 256.f + 1e-5f && std::abs(row(frame.rows[1], camera)) <= 1.f / 256.f + 1e-5f,
+            "world-shadow box centred on the camera");
+    const auto basis = shadow_light_basis(sun);
+    require(std::abs(row(frame.rows[0], camera + basis[0] * 28.8f) - row(frame.rows[0], camera) - 1.f) < 1e-4f,
+            "world-shadow x scale is 1 / 28.8");
+    require(std::abs(row(frame.rows[2], Vec3{3.f, 13.8f, 7.f})) < 1e-5f && std::abs(row(frame.rows[2], Vec3{-9.f, -1.8f, 2.f}) - 1.f) < 1e-5f,
+            "world-shadow depth row is the height ramp (far height -> 0, near -> 1)");
+    const Vec3 p{12.f, 3.f, -18.f};
+    const auto vk = transform(frame.caster_view_projection, {p.x, p.y, p.z, 1.f});
+    require(std::abs(vk[0] - row(frame.rows[0], p)) < 1e-5f && std::abs(vk[1] + row(frame.rows[1], p)) < 1e-5f &&
+            std::abs(vk[2] - row(frame.rows[2], p)) < 1e-5f && std::abs(vk[3] - 1.f) < 1e-6f,
+            "world-shadow Vulkan caster transform negates clip y only");
+    // No caster in the box: 827FB608's depth column is zero (receivers compare depth 0: lit); x / y rows still fitted.
+    const auto empty = fit_world_shadow(settings, sun, forward, Vec3{-500.f, 4.f, -500.f}, blocks);
+    require(empty.visible.empty() && empty.rows[2] == std::array<float, 4>{} && std::abs(empty.rows[0][0]) > 0.f,
+            "world-shadow without casters: zero depth row");
+}
+
+// TU3 park-world far set (research/SHADOWS.md 9): 827FBDC8 / 827FC4D0 with S+0 = 1, csm_park_edit + the StartPark world values.
+void test_park_shadows() {
+    const Vec3 sun{-0.95f, 1.15f, 0.5f};
+    const Vec3 camera{-110.f, 4.f, 25.f}, forward = normalize(Vec3{0.3f, -0.2f, 0.93f}), mask{1.f, 1.f, 1.f};
+    ParkShadowSettings park; // csm_park_edit: far halves 18 / 50, sigmas 0.9 / 0.4
+    park.near_height = 0.f; park.min_far_height = 10.f; // world C44D63A62881E444 (stream DIST_StartPark)
+    const auto row = [](const std::array<float, 4>& r, Vec3 p) { return r[0] * p.x + r[1] * p.y + r[2] * p.z + r[3]; };
+    // far = max(S+244, 1.05 x the highest top), near = S+240
+    const auto low = fit_park_shadows(park, mask, sun, forward, camera, 3.f);
+    require(low.depth_near == 0.f && low.depth_far == 10.f, "park far set: far height floor S+244");
+    const auto high = fit_park_shadows(park, mask, sun, forward, camera, 20.f);
+    require(high.depth_far == static_cast<float>(20.0f * 1.05), "park far set: far = 1.05 x the highest caster top");
+    require(fit_park_shadows(park, mask, sun, forward, camera, -5.f).depth_far == 10.f, "park far set: scan starts at FLT_MIN");
+    const auto basis = shadow_light_basis(sun);
+    for (std::size_t i = 0; i < 2; ++i) {
+        const auto& m = high.game_cascade[i];
+        const float s = park.half_extent[i];
+        const Vec3 centre = camera + forward * s;
+        const auto clip = [&](Vec3 p) { std::array<float, 4> r{}; for (int c = 0; c < 4; ++c) r[static_cast<std::size_t>(c)] = p.x * m[c] + p.y * m[4 + c] + p.z * m[8 + c] + m[12 + c]; return r; };
+        require(std::abs(clip(centre)[0]) < 1.f / 256.f + 1e-4f && std::abs(clip(centre)[1]) < 1.f / 256.f + 1e-4f, "park far cascade centred (S+64 mask)");
+        require(std::abs(clip(centre + basis[0] * s)[0] - clip(centre)[0] - 1.f) < 1e-4f, "park far cascade x scale 1 / S+196, S+200");
+        require(std::abs(clip(Vec3{0, high.depth_far, 0})[2]) < 1e-5f && std::abs(clip(Vec3{0, 0.f, 0})[2] - 1.f) < 1e-5f, "park far height ramp");
+        const Vec3 p{-104.f, 2.f, 31.f};
+        const auto vk = transform(high.caster_view_projection[i], {p.x, p.y, p.z, 1.f});
+        require(std::abs(vk[0] - clip(p)[0]) < 1e-5f && std::abs(vk[1] + clip(p)[1]) < 1e-5f, "park far Vulkan caster transform");
+        if (i) {
+            const auto& packed = high.row0[1];
+            require(std::abs(row(high.row0[0], p) * packed[0] + packed[2] - clip(p)[0]) < 1e-4f &&
+                    std::abs(row(high.row1, p) * packed[1] + packed[3] - clip(p)[1]) < 1e-4f, "park far packed sub box");
+        } else {
+            require(std::abs(row(high.row0[0], p) - clip(p)[0]) < 1e-6f && std::abs(row(high.row2, p) - clip(p)[2]) < 1e-6f, "park far rows");
+        }
+    }
+    const auto w5 = shadow_blur_weights(0.9f, 5), w3 = shadow_blur_weights(0.4f, 3);
+    require(high.weights_5 == w5 && high.weights_3 == w3, "park far blur weights from S+204 / S+208");
+    require((park_near_type_mask & 0x122u) && (park_near_type_mask & 0x222u) && (park_near_type_mask & 0x422u) && !(park_near_type_mask & 0x42u) &&
+            !(park_near_type_mask & 0x1u), "park near lists: character types only (DMOs / terrain pieces 0x42 go to the far set)");
+}
+
 void test_merged_freeplay_board_formats(){
 #ifdef SKATE3_FREEPLAY_PRIVATE
     const auto root=std::filesystem::path(SKATE3_FREEPLAY_PRIVATE);
@@ -1105,6 +1187,8 @@ int main() {
         test_tu3_cull_state();
         test_board_pad_input();
         test_cascade_shadows();
+        test_world_shadow();
+        test_park_shadows();
         std::cout << "PASS " << checks << " rendering checks";
         if (skipped) std::cout << " (" << skipped << " optional group skipped)";
         std::cout << '\n';

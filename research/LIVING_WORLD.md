@@ -1064,7 +1064,7 @@ vehicles; before 2026-10-31 they started at a HOST 5, half the population).
   2.0 m), median heading change 4°. Without one the skater holds the last node riding and searches again every update
   (TU3's skater rolls on). Before this the skater vanished at the end of its line.
 - AI skater fade-in (2026-10-31): the `Sk8::Actor` constructor 82590DC0 sets the opacity timer +0x74C to 0 (and the
-  fade-out timer +0x750 to 1e9); `Actor::UpdateSkaterOpacity` 82594488 (from UpdatePhase1) passes clamp(+0x74C) and adds
+  fade-out timer +0x750 to FLT_MAX: 0x8206D108; the IDA name `__real_4e6e6b28` = 1e9 is a stale symbol); `Actor::UpdateSkaterOpacity` 82594488 (from UpdatePhase1) passes clamp(+0x74C) and adds
   dT each frame, so a spawned A.I. skater (a new Actor, SkaterManager::SpawnAi) fades in over one second;
   `PathController::UpdateWipingOut` 8246EA90 zeroes +0x750 for the wipeout fade-out (not ported, the port has no AI
   bails). The port fades the body in over 1 s from spawn; the board stays opaque (HOST: one board bundle, so one look,

@@ -98,6 +98,7 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
     out.opaque_indices.insert(out.opaque_indices.end(), two_sided_opaque.begin(), two_sided_opaque.end());
     out.map_opaque_count = static_cast<std::uint32_t>(out.opaque_indices.size());
     out.map_blend_count = static_cast<std::uint32_t>(out.blend_indices.size());
+    if (map.unmerged_geometry) out.park_vertex_first = static_cast<std::uint32_t>((*map.unmerged_geometry)[0]);
     for (const auto& v : map.geometry.vertices) out.bounds.include({v.position[0], v.position[1], v.position[2]});
     if (skater) {
         const std::uint32_t vertex_base = static_cast<std::uint32_t>(out.vertices.size());

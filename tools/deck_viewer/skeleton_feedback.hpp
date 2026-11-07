@@ -541,6 +541,13 @@ struct BoardContactReport {
     // The other body is a Sk8::Physics::Body of the same entity as the board (Body+32, written by the
     // SkateboardBody / SkeletonBody constructors 82C067F4 / 82BE4620): the rider's own skeleton.
     bool own_entity{};
+    // ==== DMO physics ==== the other body's group when it is another entity's assembly (82C07F50: *(*(other +24) +24)), 0 for the
+    // static world: a DMO 12 / 14 (cLivingWorldCollisionBody::Create 82E0E338 / 82E0E3E8), a pedestrian's skater capsule 11
+    // (cLWPedestrianCollision::InitCollisionBodies 82E268C8).
+    std::uint32_t other_group{};
+    // ==== DMO physics ==== the other body's linear velocity (82D9C818: *(*(other +24) +8) +76 -> +32; zero for a static body), read
+    // by the group-12 case at 82C0806C.
+    V other_linear_velocity{};
 };
 struct PartGroundContact {
     bool in_contact{};
@@ -567,9 +574,11 @@ struct BoardGround {
     // PostPhysics 82C082B8..8444: only the previous velocities (the accelerations are not read here).
     void sample_velocities(const std::array<V, 7>& velocities) { previous_velocities = velocities; }
 
-    // 82C07D20 over the static world and attached-body reports, in report order.
+    // 82C07D20 over the static world and attached-body reports, in report order. alignment_active / alignment_flag_1044: the board's
+    // +0x20C0 bit 0x40 (the possession alignment is on: the same bit 82C08370 tests before the alignment release) and +0x414 (the
+    // Alignment's flag_1044, the word after factor_1040 +0x410), read by the group-12 case.
     void update(const std::vector<BoardContactReport>& reports, const WheelLineState& lines, const V& reckoning_up,
-                float maximum_ground_angle_degrees, bool board_wiping_out) {
+                float maximum_ground_angle_degrees, bool board_wiping_out, bool alignment_active = false, bool alignment_flag_1044 = false) {
         const V up{0.f, 1.f, 0.f, 0.f};
         const auto dot = [](const V& a, const V& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
         const auto scale = [](const V& v, float s) { return V{v[0] * s, v[1] * s, v[2] * s, 0.f}; };
@@ -606,6 +615,24 @@ struct BoardGround {
             // no part contact (844 + part, 82C0819C), no normal / point. The deck projection range and the closing
             // velocity above are taken before the test. host_own_entity_contacts: the previous (reference) behaviour.
             if (report.own_entity && !host_own_entity_contacts) continue;
+            // ==== DMO physics ==== 82C07F50..82C080D0: another entity's body sets a collision flag by its group, then the record is
+            // handled as a ground contact (below, 82C080D4). 12 -> 0x10000000, plus 0x4000000 (82C08048..82C080A0) when the alignment is
+            // on with its flag_1044 and 82D9C818's velocity of the other body . -(the record normal) > 1.0 (f29 = 0x8231A844; the
+            // listing's vmsum3fp128 v37, v38, v39 = the velocity . -normal, IDA prints v70 for v38); 13 / 14 -> 0x20000000 and
+            // contactNormalValid[part] = 0 (the port keeps the four wheels' flags); 11 (a pedestrian's skater capsule, the DeckLab's
+            // external capsules) -> 0x8000000. RECOVERED. Not ported: 4 (another board: 0x40000000 when the deck's y . normal > 0.92,
+            // f27 = 0x820C6CF8): the port has no second skater's board.
+            switch (report.other_group) {
+            case 12:
+                collision_flags |= 0x1000'0000u;
+                if (alignment_active && alignment_flag_1044 && dot(report.other_linear_velocity, scale(report.normal, -1.f)) > 1.f)
+                    collision_flags |= 0x0400'0000u;
+                break;
+            case 13:
+            case 14: collision_flags |= 0x2000'0000u; if (i < 4) valid_wheel_normals[i] = false; break;
+            case 11: collision_flags |= 0x0800'0000u; break;
+            default: break;
+            }
             const std::uint32_t surface = (static_cast<std::uint32_t>(report.other_surface) >> 7) & 31u;
             if (surface == 12) { collision_flags |= 1u << 25; surface_twelve_height = report.position[1]; }
             if (i < 4) wheel_audio_surfaces[i] = report.other_surface & 0x7Fu;

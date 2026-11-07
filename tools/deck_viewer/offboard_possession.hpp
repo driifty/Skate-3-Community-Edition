@@ -1238,6 +1238,34 @@ bool update_possession(std::uint32_t processed_flags_2484, player_lifecycle::Ska
 }
 } // namespace ground_board
 
+// ================================================================ PhysState_OffBoard_Pushing::Enter's board drop
+// TU3 82D44300..82D44364, inlined in Enter 82D442D0 (RECOVERED from the listing; neither Rust reference ports 502's Enter: the
+// Skate 2 port's pushing Enter makes the same RequestDropBoard call). On the SkateboardController the state links at +76
+// (ctor 82D43C50), a mtctr / bdzf switch on 448:
+//   0 / 1 / 5 (stopped / held / carried): word444 = 0, LetGoOfSkateboard 82D75440, then 448 = 2;
+//   4 (returning): word444 = 0, 82D755E0 (= State::hide: volumes off, linear drive off, alignment cleared, the hand drive
+//                  off, retrieval reset to the board frame, angular-only), then 448 = 3;
+//   2 / 3 (free / hiding) and anything above 5: nothing, word444 kept.
+// `observe` returns the Observation (evaluated only when an action runs). Returns true when an action ran: the caller then
+// publishes the volumes, as for ground_board.
+namespace pushing_board {
+template <class ObserveFn, class E>
+bool enter(player_lifecycle::SkateboardControllerFields& fields, board_manager::Owner& owner, ObserveFn&& observe, E& effects) {
+    const std::uint32_t state = fields.state_448;
+    if (state == 2 || state == 3 || state > 5) return false;
+    const board_possession::lifecycle::Observation observation = observe();
+    fields.word_444 = 0;
+    if (state == 4) {
+        owner.state.hide(observation, effects);
+        fields.state_448 = 3;
+    } else {
+        owner.let_go(fields, observation, effects);
+        fields.state_448 = 2;
+    }
+    return true;
+}
+} // namespace pushing_board
+
 // ================================================================ grab_scene.rs (skate-core)
 // Original S3 grab-scene records and execution, separate from pending queries. Ground owns request
 // readiness, validation, selection and binding.

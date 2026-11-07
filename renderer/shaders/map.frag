@@ -10,6 +10,9 @@
 // retail reference (docs/rendering/GLASS.md). Supported native world programs
 // instead execute the original translated normal/detail/specular/reflection ALU.
 // Full vertex/runtime input, sampler, target and fog parity remain incomplete.
+// Built as two SPIR-V variants (renderer/CMakeLists.txt, SKATE3_MAP_SPLIT): world (SKATE3_NATIVE_WORLD only: the district, merged
+// skate.Park objects, dropper props) and character (SKATE3_NATIVE_CHARACTER only: skater, board, living-world actors, hair). Each
+// map pipeline compiles the variant its draws need (docs/rendering/WORLD_MATERIALS.md "Map shader variants").
 layout(set = 0, binding = 0) uniform texture2D textures[];
 // Three uvec4 per material: [albedo, lightmap, alpha mode, cutoff bits],
 // [decal, normal, specular, flags], [family, environment cube, reserved, reserved].
@@ -20,8 +23,8 @@ layout(set = 0, binding = 3) uniform textureCube environment_maps[]; // [0] = wh
 // Skate 3 dynamic shadows and deck occlusion (research/SHADOWS.md).
 layout(set = 0, binding = 4) uniform texture2D shadow_atlas_depth;   // shadowAtlasDepth: 1536x512 D24 cascade atlas
 layout(set = 0, binding = 5) uniform texture2D shadow_atlas_blurred; // shadowAtlasBlurred: k_16_16 (depth, coverage)
-layout(set = 0, binding = 6) uniform sampler shadow_point_sampler;   // point, clamp (INFERRED; D3D default filter)
-layout(set = 0, binding = 7) uniform sampler shadow_border_sampler;  // linear, transparent-black border (INFERRED)
+layout(set = 0, binding = 6) uniform sampler shadow_point_sampler;   // TU3 8307E02C: point, BORDER, white border (RECOVERED)
+layout(set = 0, binding = 7) uniform sampler shadow_border_sampler;  // TU3 8307E024: linear, BORDER, black border (RECOVERED; alpha I)
 layout(set = 0, binding = 8) uniform texture2D board_occlusion;      // globaltextures.rx2 board_occlusion.Texture
 layout(set = 0, binding = 9) uniform sampler board_sampler;          // bilinear clamp (INFERRED)
 layout(set = 0, binding = 10, std140) uniform ShadowFrame {
@@ -41,7 +44,34 @@ layout(set = 0, binding = 10, std140) uniform ShadowFrame {
     vec4 actor_look[3 * 128];
     // Create-A-Skater live stamp placement (FrameParams::cas_graphics): per zone (a, b, c, live), (d, e, f, 0).
     vec4 cas_graphic[10];
+    // skate.Park item state 1 (`highlight` technique 0xBD398D6F): i_params[1] = skatepark_presentation selection[1] rgb, 0x82869008.
+    vec4 park_highlight;
+    // x: RenderMan+0x34786 (the world's IsSkatePark, 8279EBA0): DMOs (bank word 26 = 1) use `skatepark` (word 27) and its item
+    // techniques; clear, `default` (dynamicobject*_defaultPS, word 24).
+    uvec4 park_flags;
+    // WorldShadow_MatRow[0..2] (research/SHADOWS.md 8): clip x, clip y and height-ramp depth rows of the static world-shadow map
+    // (the WorldShadowView matrix, 827F82F8); zero while its pass is off.
+    vec4 world_row[3];
+    // Park-world set (research/SHADOWS.md 9): CSM_Mat_Row0_Exp[0..1], CSM_Mat_Row1_Exp, CSM_Mat_Row2_Exp (the far set's rows, zero
+    // while it is off), g_CSMExpBias (S+224), g_DynamicShadowColour / g_ExponentialShadowColour / g_SelfShadowColour (S+256..S+288).
+    vec4 exp_row0[2];
+    vec4 exp_row1;
+    vec4 exp_row2;
+    vec4 exp_bias;
+    vec4 dynamic_shadow_colour;
+    vec4 exp_shadow_colour;
+    vec4 self_shadow_colour;
+    // The characters' `skatepark` programs (research/SHADOWS.md 10): g_skateparkProjectedTransform[0..1] of the world's projected
+    // lightmap (TheProjectedLightMapManager 828101C0), its texture id in park_flags.y (0 = none: the white slot).
+    vec4 park_projected[2];
 } s3_frame;
+// shadowWorld 0x8AB5C317: the shadow manager's +36, the 512 x 512 D24 static world-shadow map (read as depth, point sampled).
+layout(set = 0, binding = 11) uniform texture2D shadow_world_depth;
+// shadowAtlasExponential: the shadow manager's +128 (827F7F90), the park far set's 1024 x 512 G16R16 log-space blurred depth.
+layout(set = 0, binding = 12) uniform texture2D shadow_atlas_exp;
+// Its sampler state 8307E028 (82CF5A10: linear, D3DTADDRESS_BORDER, white border; research/SHADOWS.md 9). Binding 6 is the depth
+// receivers' 8307E02C (point, BORDER, white border) since round 12.
+layout(set = 0, binding = 13) uniform sampler shadow_exp_sampler;
 
 layout(push_constant) uniform Push {
     mat4 view_projection;
@@ -57,7 +87,9 @@ layout(location = 3) in vec2 decal_uv;
 layout(location = 4) in vec3 world_position;
 layout(location = 5) in vec3 world_normal;
 layout(location = 6) in vec4 world_tangent;
-layout(location = 7) in vec4 native_fog;
+#if !defined(SKATE3_MAP_SPLIT) || defined(SKATE3_NATIVE_CHARACTER)
+layout(location = 7) in vec4 native_fog; // the character programs' fog (map.vert); not in the split world variant
+#endif
 layout(location = 8) in vec3 native_n;
 layout(location = 9) in vec3 native_t;
 layout(location = 10) in vec3 native_b;
@@ -94,6 +126,10 @@ vec4 s3_native_constant(uint id,int guest){return strip4(id,32+4*guest);}
 #define SPIRV_CROSS_FLATTEN
 #define SPIRV_CROSS_UNROLL
 #ifdef SKATE3_NATIVE_CHARACTER
+// The world's projected lightmap is stored with its rows flipped like the package textures (viewer/src/retail_world.cpp): the
+// characters' `skatepark` programs fetch it through this V flip (the world programs' s3_world_grad / _lod bridge).
+#define s3_projected_grad(image,p,dx,dy) textureGrad(image,vec2((p).x,1.0-(p).y),vec2((dx).x,-(dx).y),vec2((dy).x,-(dy).y))
+#define s3_projected_lod(image,p,lod) textureLod(image,vec2((p).x,1.0-(p).y),lod)
 #include "character_native.glsl"
 #endif
 #endif
@@ -106,6 +142,9 @@ vec4 s3_native_constant(uint id,int guest){return strip4(id,32+4*guest);}
 #define s3_world_cube_lod(image,p,lod) textureLod(image,p,lod)
 uint s3_world_word(uint profile,uint material,int word){uint index=(material-1u)*96u+uint(word);return packUnorm4x8(texelFetch(sampler2D(textures[nonuniformEXT(profile)],samplers[0]),ivec2(index%256u,index/256u),0));}
 vec4 s3_world_four(uint profile,uint material,int word){return uintBitsToFloat(uvec4(s3_world_word(profile,material,word),s3_world_word(profile,material,word+1),s3_world_word(profile,material,word+2),s3_world_word(profile,material,word+3)));}
+// i_params of dynamicobject_ghostPS: the DMO presentation entity's +0x210 vector, (1, 0, 0, 0) from the ctor 827C0FD0 with x = the
+// opacity 0x827C1188 writes (research/park_editor/remaining.md 6.2.5); set in main() from the vertex before the program runs.
+vec4 s3_dmo_params=vec4(1.0,0.0,0.0,0.0);
 #include "world_native.glsl"
 #endif
 // World receiver: the shadow term of defaultenvironment_defaultPS, ucode 10..22
@@ -152,12 +191,42 @@ void main() {
     uvec4 m = materials[3u * material];
     uvec4 m2 = materials[3u * material + 1u];
     uvec4 m3 = materials[3u * material + 2u];
+    // HOST: a live skate.Park prop carries its item-state technique in the vertex (native_uv2.y = b8 + 256 technique,
+    // park_session::append_geometry; 0 default, 1 highlight, 2 0x14D5E4F4 selectededges, 3 foreground, 4 0x1202B885). Lightmap and
+    // character UVs stay far below 256, so every other vertex reads 0.
+    const uint park_technique = native_uv2.y > 255.5 ? uint(floor((native_uv2.y + 0.5) / 256.0)) : 0u;
+    // 5 = `ghost` (0xEFCD14BE), an open-world DMO fading with distance (0x827C1188; research/park_editor/remaining.md 6.2.5): HOST, its
+    // opacity (+0x210.x, i_params.x of dynamicobject_ghostPS) rides in the b8 byte (main.cpp dropper_live, 1/255 steps; the target's
+    // alpha precision). Drawn by the renderer's ghost passes (depth only, then SrcAlpha / InvSrcAlpha over the scene).
+    const bool dmo_ghost = park_technique == 5u;
+    const float dmo_opacity = dmo_ghost ? mod(floor(native_uv2.y + 0.5), 256.0) / 255.0 : 1.0;
+#ifdef SKATE3_NATIVE_WORLD
+    s3_dmo_params = vec4(dmo_opacity, 0.0, 0.0, 0.0);
+#endif
+    bool dmo_ghost_program = false; // the material's effect has `ghost` (dynamicobject); alphatestdynamicobject keeps its technique
     bool native_character=false;
     bool native_world=false;
 #ifdef SKATE3_NATIVE_WORLD
     native_world=(m2.w&64u)!=0u&&m3.w!=0u;
+    // A DMO (dynamicobject / alphatestdynamicobject, bank word 26 = 1): its state-0 technique by RenderMan+0x34786 (0x827C1188; the
+    // world's IsSkatePark, 8279EBA0): set `skatepark` (word 27), clear `default` (word 24). A program the material lacks inputs for
+    // (word 0) keeps the diagnostic path.
+    uint dmo_program=0u;
+    if(native_world&&s3_world_word(m3.w,material,26)==1u){
+        dmo_program=s3_world_word(m3.w,material,s3_frame.park_flags.x!=0u?27:24);
+        if(dmo_program==0u)native_world=false;
+    }
+    // A static world material (word 26 = 2): WorldPresEntity::Update 0x82791CC0 sets `skatepark` while RenderMan+0x34786 is set
+    // (research/SHADOWS.md 10, RECOVERED): its effect's `skatepark` program (word 27; 0 = the effect has none, the `default` pass
+    // stays, INFERRED), which adds the park far set (shadowAtlasExponential) and g_DynamicShadowColour to the `default` program.
+    else if(native_world&&s3_frame.park_flags.x!=0u&&s3_world_word(m3.w,material,26)==2u)
+        dmo_program=s3_world_word(m3.w,material,27);
 #endif
-#ifdef SKATE3_NATIVE_CHARACTER
+    bool park_highlight_in_program=false; // the DMO `highlight` programs add i_params[1] themselves
+#if defined(SKATE3_NATIVE_CHARACTER) || (defined(SKATE3_MAP_SPLIT) && defined(SKATE3_NATIVE_WORLD))
+    // HOST (docs/rendering/WORLD_MATERIALS.md "Map shader variants"): the split world variant keeps this flag for the gates below
+    // (the DMO props carry dynamic_lit with their world bank); its draws (map, props) never reach the character branch, which only
+    // the character variant (skater, board, actors) compiles.
     native_character=(m2.w & FLAG_DYNAMIC_LIT)!=0u&&m3.w!=0u;
 #endif
     // Sample before any discard so implicit derivatives stay in uniform control flow.
@@ -241,12 +310,16 @@ void main() {
             // translated VS listings: decal o0 (uv, projected uv) o1 N o2 T o3 (B, i_detailNormalUVScale) o4 (position, i_embeddedDecal)
             // o5 decal uv o6 fog o7 i_tint_colour; diffuse o0 (uv, projected uv) o1 N o2 T o3 B o4 (position, 1) o5 fog o6 i_tint_colour;
             // alphatest o0 uv o1 N o2 T o3 B o4 (position, 1) o5 fog o6 (0, i_detailNormalUVScale, 0, 0) o7 i_tint_colour (its PS
-            // projects the lightmap itself). The projected uv is the VS's dp4 of g_skateparkProjectedTransform (bank 64..71) with
+            // projects the lightmap itself); the DMOs' dynamicobject_defaultVS is the alphatest one without o7 (layout 4, the DMO
+            // programs do not read o7). The projected uv is the VS's dp4 of g_skateparkProjectedTransform (bank 64..71) with
             // (position, 1): affine, so evaluated here per fragment. Fog off (0, 0, 0, 1) as for the world programs. HOST: N/T/B are
             // the converted object's frame (map.vert bridge), not the VS's part-matrix rotation of the original streams.
             const vec4 P=vec4(world_position,1);
             const vec2 projected=vec2(dot(s3_world_four(m3.w,material,64),P),dot(s3_world_four(m3.w,material,68),P));
-            const vec4 tint=s3_world_four(m3.w,material,84);
+            vec4 tint=s3_world_four(m3.w,material,84);
+            // HOST: a live skate.Park piece (park palette material, tint sentinel -1) carries its block A tint in the vertex
+            // (native_uv2 = (r8 + 256 g8, b8); DebugViewer::park_tint_uv). The value is the same i_tint_colour (r, g, b, 1).
+            if(tint.x<0.0){const float rg=floor(native_uv2.x+0.5);tint=vec4(mod(rg,256.0)/255.0,floor(rg/256.0)/255.0,mod(floor(native_uv2.y+0.5),256.0)/255.0,1.0);}
             const float detail=uintBitsToFloat(s3_world_word(m3.w,material,21));
             inputs[0]=vec4(uv.x,1.0-uv.y,park_vs==4u?vec2(0):projected);
             inputs[1]=vec4(native_n,0);inputs[2]=vec4(native_t,0);inputs[3]=vec4(native_b,park_vs==2u?detail:0.0);
@@ -255,7 +328,14 @@ void main() {
             else if(park_vs==3u){inputs[5]=vec4(0,0,0,1);inputs[6]=tint;}
             else{inputs[5]=vec4(0,0,0,1);inputs[6]=vec4(0,detail,0,0);inputs[7]=tint;}
         }
-        vec4 result=s3_native_world(m3.w,material,inputs);lit=result.rgb;native_alpha=result.a;character=true;
+        // skate.Park item techniques (0x82869008 / 0x827C1188): the program the effect's SetTechnique binds for the item's
+        // technique (RECOVERED bindings, loader 82CF89C0): the park effects' environmentpark*_foregroundPS for 3 / 4 (no CSM, no
+        // projected lightmap); the DMO effects' *_highlightPS (1, i_params[1] added in the program) and *_foregroundPS (3 / 4).
+        const uint material_program=dmo_program!=0u?dmo_program:s3_world_word(m3.w,material,24);
+        const uint program=park_technique!=0u?s3_world_technique_program(material_program,park_technique):material_program;
+        park_highlight_in_program=park_technique==1u&&program!=material_program;
+        dmo_ghost_program=dmo_ghost&&program!=material_program; // dynamicobject_ghostPS (5 -> 83084A30); alphatest: none (I: keeps `default`)
+        vec4 result=s3_native_world_program(program,m3.w,material,inputs);lit=result.rgb;native_alpha=result.a;character=true;
     }else
 #endif
 #ifdef SKATE3_NATIVE_CHARACTER
@@ -279,7 +359,10 @@ void main() {
             const vec2 edge=0.5/vec2(textureSize(sampler2D(textures[nonuniformEXT(s3_native_texture(m3.w,4))],samplers[0]),0));
             inputs[0].zw=clamp(mapped,edge,1.0-edge);
         }
-        vec4 result=s3_native_character(m3.w,inputs);
+        // SkaterPresEntity / CACPresEntity::Update 0x827823D8: `skatepark` while RenderMan+0x34786 (the world's IsSkatePark, the
+        // frame's park_flags.x), else `default` (research/SHADOWS.md 10, RECOVERED); an effect without one keeps its program.
+        vec4 result=s3_frame.park_flags.x!=0u?s3_native_character_program(s3_native_character_skatepark(s3_native_word(m3.w,7)),m3.w,inputs)
+                                             :s3_native_character(m3.w,inputs);
         lit=result.rgb;native_alpha=result.a;character=true;
         // Hair's alpha is continuous strand coverage, composited by its two
         // opposite-cull passes. The GLB's inferred MASK cutoff must not clip it.
@@ -359,6 +442,14 @@ void main() {
         if (opacity <= (float(bayer[q.y * 4u + q.x]) + 0.5) / 16.0) discard;
     }
     float alpha = (native_character || native_world) ? native_alpha : m.z == 2u ? albedo.a : 1.0;
+    if (dmo_ghost) {
+        // `ghost` pass 1 blend 8307DE9C: SrcAlpha / InvSrcAlpha on RGB with alpha test GREATEREQUAL 1 (of 255); pass 0 (8307DE88) writes
+        // depth only, untested (renderer: pc.mode.w = 1 in pass 1). HOST: the discard stands for the fixed alpha test. dynamicobject_ghostPS
+        // outputs the opacity as alpha (R); a material whose effect has no `ghost` (alphatestdynamicobject, I: keeps its state-0
+        // technique) stays opaque after its own cutoff above; the diagnostic path (no native program) takes the opacity (HOST).
+        alpha = dmo_ghost_program ? native_alpha : native_world ? 1.0 : dmo_opacity;
+        if (pc.mode.w == 1u && alpha < 1.0 / 255.0) discard;
+    }
     if (glass) {
         // Partial family 13/16 response from the existing retail reference:
         // alpha-scaled lightmapped diffuse in squared space, alpha-squared output.
@@ -387,6 +478,9 @@ void main() {
         // so the input scale is approximate; characters already feed it directly.
         colour = (character || glass || (m2.w & FLAG_DYNAMIC_LIT) != 0u) ? lit : tone_out(lit * lit * uintBitsToFloat(pc.extra.z));
     }
+    // skate.Park item state 1 (`highlight` 0xBD398D6F, environmentpark*_highlightPS): the default program's output plus
+    // i_params[1] (`add oC0, r0, c20` after the sqrt), RECOVERED; the w lane (+528.w, never written by 0x82869008) is not added.
+    if (park_technique == 1u && !park_highlight_in_program && pc.mode.x == VIEW_LIT) colour += s3_frame.park_highlight.rgb;
     if (world_receiver && (m2.w&128u)==0u && s3_frame.flags.y != 0u && pc.mode.x == VIEW_LIT) colour *= s3_deck_occlusion(world_position);
     out_colour = vec4(min(colour, vec3(1.0)), alpha);
 }

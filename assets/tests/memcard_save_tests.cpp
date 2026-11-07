@@ -6,6 +6,7 @@
 #include "skate3/assets/content_save.hpp"
 #include "skate3/assets/create_skater.hpp"
 #include "skate3/assets/memcard_save.hpp"
+#include "skate3/assets/park.hpp"
 #include "skate3/assets/native_challenge_status_save.hpp"
 #include "skate3/assets/native_unlock_save.hpp"
 #include "skate3/assets/profile_save.hpp"
@@ -15,6 +16,8 @@
 #include "skate3/assets/save_components.hpp"
 #include "skate3/assets/save_hooks.hpp"
 #include "skate3/assets/stfs_package.hpp"
+#include <cmath>
+#include <cstring>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -253,6 +256,7 @@ void check_skeleton() {
 // A content container (parks, replays, photos): every payload's CRC, the park bodies parse to their block hash, the replay
 // preambles reach their version string, the photo bodies hold JPEGs.
 std::size_t g_parks = 0, g_replays = 0, g_photos = 0;
+std::size_t g_park_max_pieces = 0, g_park_reordered = 0, g_park_ghosts = 0; // the load -> save order (park_terrain_hash_order)
 void check_content(const std::filesystem::path& path, ContentKind kind) {
     const auto c = ContentContainer::open(path, kind);
     if (c.ids.empty()) return;
@@ -268,6 +272,42 @@ void check_content(const std::filesystem::path& path, ContentKind kind) {
             const auto park = parse_saved_park(b);
             const auto info = read_saved_park_info(c.record(i));
             if (info.file_id != id || park_block_hash(park.block) != info.block_hash) throw std::runtime_error("park " + std::to_string(id) + ": DDATA does not match the body");
+            // The writer (sub_825129D0 layout) gives back the saved block, apart from the unused tails of blocks A and B (heap
+            // bytes in TU3, zero here); blocks C / D (rebuilt from the pieces) must come out in the saved order.
+            const auto rebuilt = build_park_block(park);
+            if (rebuilt.size() != park.block.size()) throw std::runtime_error("park " + std::to_string(id) + ": rebuilt block size differs");
+            const auto be = [&](std::size_t at) { return std::uint32_t(park.block[at]) << 24 | std::uint32_t(park.block[at + 1]) << 16 | std::uint32_t(park.block[at + 2]) << 8 | park.block[at + 3]; };
+            const std::size_t a_at = 28, a_used = 8 + 48 * park.terrain.size(), b_at = a_at + be(4), b_used = 8 + 40 * park.objects.size();
+            for (std::size_t k = 0; k < rebuilt.size(); ++k) {
+                const bool tail = (k >= a_at + a_used && k < b_at) || (k >= b_at + b_used && k < b_at + be(8));
+                if (!tail && rebuilt[k] != park.block[k])
+                    throw std::runtime_error("park " + std::to_string(id) + ": rebuilt block differs at byte " + std::to_string(k));
+            }
+            if (parse_saved_park(build_park_body(park)).block != rebuilt) throw std::runtime_error("park " + std::to_string(id) + ": body round trip");
+            // The version-aware block reader agrees with the save reader, and the editor's park state gives the pieces back.
+            const auto again = parse_park_block(park.block);
+            if (again.terrain.size() != park.terrain.size() || again.objects.size() != park.objects.size() || again.teleporters != park.teleporters ||
+                std::memcmp(again.start_matrix.data(), park.start_matrix.data(), sizeof park.start_matrix) != 0 || again.unlock_hashes != park.unlock_hashes || again.dlc_codes != park.dlc_codes)
+                throw std::runtime_error("park " + std::to_string(id) + ": parse_park_block differs from parse_saved_park");
+            // Loaded with keys 1..N in record order, saved in TU3's terrain hash order (82867F48): the stored order when N < 709.
+            const auto state = ParkState::from_saved(park);
+            const auto back = state.to_saved({});
+            std::vector<std::size_t> live;
+            for (std::size_t k = 0; k < park.terrain.size(); ++k) if (static_cast<std::uint32_t>(park.terrain[k].asset) != 0) live.push_back(k);
+            const auto order = park_terrain_hash_order(state.pieces);
+            if (back.terrain.size() != live.size()) throw std::runtime_error("park " + std::to_string(id) + ": park state piece count differs");
+            g_park_max_pieces = std::max(g_park_max_pieces, live.size());
+            g_park_ghosts += park.terrain.size() - live.size();
+            for (std::size_t j = 0; j < order.size(); ++j) {
+                if (order[j] != j) ++g_park_reordered;
+                const auto& t = park.terrain[live[order[j]]];
+                const auto& b2 = back.terrain[j];
+                if (b2.asset != t.asset || b2.position != t.position || b2.tint != t.tint)
+                    throw std::runtime_error("park " + std::to_string(id) + ": park state piece differs");
+                float same = 0.f, flip = 0.f;
+                for (std::size_t q = 0; q < 4; ++q) { same = std::max(same, std::fabs(b2.rotation[q] - t.rotation[q])); flip = std::max(flip, std::fabs(b2.rotation[q] + t.rotation[q])); }
+                if (std::min(same, flip) > 2e-4f) throw std::runtime_error("park " + std::to_string(id) + ": quaternion round trip " + std::to_string(std::min(same, flip)));
+            }
             ++g_parks;
         } else if (kind == ContentKind::replay) {
             const auto header = parse_replay_header(b);
@@ -486,6 +526,9 @@ static int run(int argc, char** argv) {
                 files, packages, g_skaters, g_raw_skaters, g_variants, failures);
     std::printf("shared vars: %zu progression flags read (CompletedBasicSchool in %zu saves)\n", g_shared_flags, g_school);
     std::printf("content saves: %zu parks, %zu replays, %zu photos checked\n", g_parks, g_replays, g_photos);
+    if (g_parks)
+        std::printf("park order: load (keys 1..N) -> save (terrain hash walk) checked; largest park %zu pieces, %zu pieces moved by the walk, %zu ghost records\n",
+                    g_park_max_pieces, g_park_reordered, g_park_ghosts);
     if (g_recipe_db)
         std::printf("recipe rebuild: %zu of %zu recipes byte-identical (PS3 profiles %zu of %zu), %zu with parts missing from the cas_db\n",
                     g_recipes_same, g_recipes, g_recipes_clean_same, g_recipes_clean, g_recipes_unresolved);
@@ -498,9 +541,89 @@ static int run(int argc, char** argv) {
     return failures ? 1 : 0;
 }
 
+// skate.Park "new" marks: a profile grant sets mIsNew (82503C30), 82511688 clears it for SKATEPARK_SET (7) records only, and the
+// byte survives the chunk codec (SaveData 82505150 / LoadData 82505000).
+static int unlock_new_marks() {
+    NativeUnlockChunk u;
+    const auto park = native_unlock_name_hash("skatepark_unlock_startpark"), other = native_unlock_name_hash("some_board");
+    u.unlock(7, park);
+    u.unlock(1, other);
+    if (!u.is_new(7, park) || !u.is_new(1, other)) { std::printf("FAIL unlock new marks: a profile grant is not new\n"); return 1; }
+    const auto back = decode_native_unlock_chunk(encode_native_unlock_chunk(u));
+    if (!back.is_new(7, park)) { std::printf("FAIL unlock new marks: the byte did not survive the codec\n"); return 1; }
+    if (u.clear_new(7) != 1 || u.is_new(7, park) || !u.is_new(1, other)) { std::printf("FAIL unlock new marks: clear_new(7)\n"); return 1; }
+    std::printf("unlock new marks: ok\n");
+    return 0;
+}
+
+// ==== skate.Park piece order ==== TU3's terrain hash (fixed_hash_map, 709 buckets, key = the serial, new nodes at the bucket head;
+// research/park_editor/collision_bake.md 2.4): the walk that the collision rebuild 828671C0 and the block A writer 82867F48 use, and
+// SkateParkView's list (the rebuilt hash order, then later Adds).
+static int park_terrain_order() {
+    const auto fail = [](const char* what) { std::printf("FAIL park terrain order: %s\n", what); return 1; };
+    const auto park_of = [](std::size_t n) {
+        SavedPark p;
+        for (std::size_t i = 0; i < n; ++i) {
+            SavedPark::Piece t;
+            t.position = {static_cast<float>(i), 0.f, 0.f};
+            t.rotation = {0.f, 0.f, 0.f, 1.f};
+            t.asset = 0x2C70170300030000ull + i + 1; // any id with a non-zero low word
+            p.terrain.push_back(t);
+        }
+        return p;
+    };
+    const auto ids = [](const ParkState& s, const std::vector<std::size_t>& order) {
+        std::vector<std::uint64_t> out;
+        for (const auto i : order) out.push_back(s.pieces[i].id);
+        return out;
+    };
+    const auto saved_ids = [](const SavedPark& p) { std::vector<std::uint64_t> out; for (const auto& t : p.terrain) out.push_back(t.asset); return out; };
+    { // up to 708 pieces: keys 1..N sit one per bucket, so the walk is the load order
+        const auto p = park_of(708);
+        const auto s = ParkState::from_saved(p);
+        if (ids(s, s.view_order()) != saved_ids(p) || saved_ids(s.to_saved({})) != saved_ids(p)) return fail("708 pieces are not kept in their order");
+    }
+    { // 720 pieces: keys 709..720 fall into buckets 0..11 in front of keys 1..11
+        const auto p = park_of(720);
+        const auto s = ParkState::from_saved(p);
+        std::vector<std::uint64_t> want;
+        const auto id_of_key = [&](std::uint32_t key) { return p.terrain[key - 1].asset; };
+        want.push_back(id_of_key(709));
+        for (std::uint32_t b = 1; b <= 11; ++b) { want.push_back(id_of_key(709 + b)); want.push_back(id_of_key(b)); }
+        for (std::uint32_t k = 12; k <= 708; ++k) want.push_back(id_of_key(k));
+        if (ids(s, park_terrain_hash_order(s.pieces)) != want) return fail("720 pieces: hash walk");
+        if (ids(s, s.view_order()) != want) return fail("720 pieces: the view after the load is not the hash walk");
+        if (saved_ids(s.to_saved({})) != want) return fail("720 pieces: the saved order is not the hash walk");
+    }
+    { // edits: Adds go to the end of the view, a removal rebuilds it in hash order, a re-placed piece gets a new key
+        auto s = ParkState::from_saved(park_of(5));                     // A..E keys 1..5
+        const auto a = s.pieces[0].serial, c = s.pieces[2].serial;
+        s.add_piece(0x2C70170300030100ull, {}, {1.f, 1.f, 1.f});       // F key 6
+        for (int i = 0; i < 703; ++i) s.take_terrain_key();            // ghosts: keys 7..709
+        s.add_piece(0x2C70170300030101ull, {}, {1.f, 1.f, 1.f});       // G key 710: bucket 1, ahead of A
+        const auto at = [&](std::uint32_t serial) { for (std::size_t i = 0; i < s.pieces.size(); ++i) if (s.pieces[i].serial == serial) return i; return s.pieces.size(); };
+        const std::vector<std::size_t> appended{0, 1, 2, 3, 4, 5, 6}, walk{6, 0, 1, 2, 3, 4, 5};
+        if (s.view_order() != appended) return fail("Adds are not appended to the view");
+        if (park_terrain_hash_order(s.pieces) != walk) return fail("key 710 does not lead bucket 1");
+        if (saved_ids(s.to_saved({})) != ids(s, walk)) return fail("the save does not walk the hash");
+        s.rebuild_view();
+        if (s.view_order() != walk) return fail("the rebuilt view is not the hash walk");
+        s.recommit(a);                                                  // A key 711: bucket 2 (ahead of B), appended to the view
+        if (s.pieces[at(a)].key != 711) return fail("a re-placed piece keeps its key");
+        if (s.view_order() != std::vector<std::size_t>{6, 1, 2, 3, 4, 5, 0}) return fail("a re-placed piece is not appended");
+        if (park_terrain_hash_order(s.pieces) != std::vector<std::size_t>{6, 0, 1, 2, 3, 4, 5}) return fail("key 711 does not lead bucket 2");
+        s.remove(c);                                                    // 0x82866838 -> 828671C0
+        if (s.view_order() != park_terrain_hash_order(s.pieces)) return fail("a removal does not rebuild the view");
+    }
+    std::printf("park terrain order: ok\n");
+    return 0;
+}
+
 int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0); // a crash keeps every line printed before it
     try {
+        if (unlock_new_marks()) return 1;
+        if (park_terrain_order()) return 1;
         return run(argc, argv);
     } catch (const std::exception& e) {
         std::printf("FAIL uncaught: %s\n", e.what());

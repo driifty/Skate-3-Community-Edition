@@ -1,18 +1,22 @@
-"""Zip build-dist/Skate3Native-playtest (game_data / run.bat / run_with_living_world.bat / _internal layout) into
-build-dist/Skate3Native-playtest.zip for testers. Left out: the game data (only game_data/HOW_TO_ADD_GAME_DATA.txt
-goes in), this machine's Vulkan pipeline cache and the local recordings. Usage: python make_playtest_zip.py"""
+"""Zip a playtest folder (game_data / run.bat / run_with_living_world.bat / _internal layout) for testers.
+Usage: python make_playtest_zip.py [PLAYTEST_DIR [ZIP_PATH]]
+Defaults: build-dist/Skate3Native-playtest -> build-dist/Skate3Native-playtest.zip.
+The game data goes in (game_data/installations/<id>: every map file, assets, maps.json, settings) so testers only unzip
+and run; left out: the testers' saves (game_data/profile), this machine's save and Vulkan pipeline caches, its own
+Create-A-Skater skater and the local recordings."""
+import sys
 import zipfile
 from pathlib import Path
 
 repo = Path(r'M:\Skate 3 Modding and saves\Native build\skate 3 cpp')
-dist = repo / 'build-dist/Skate3Native-playtest'
-zip_path = repo / 'build-dist/Skate3Native-playtest.zip'
+dist = Path(sys.argv[1]) if len(sys.argv) > 1 else repo / 'build-dist/Skate3Native-playtest'
+zip_path = Path(sys.argv[2]) if len(sys.argv) > 2 else dist.with_suffix('.zip')
 
 
 def wanted(rel: Path) -> bool:
     parts = rel.parts
     if parts[0] == 'game_data':
-        return rel.as_posix() == 'game_data/HOW_TO_ADD_GAME_DATA.txt'
+        return rel.as_posix() == 'game_data/HOW_TO_ADD_GAME_DATA.txt' or parts[:2] == ('game_data', 'installations')
     if parts[:2] == ('_internal', 'recordings'):
         return False
     if parts[:2] == ('_internal', 'private') and len(parts) == 3 and rel.name.startswith('vulkan-') and rel.suffix == '.cache':
@@ -32,6 +36,9 @@ def wanted(rel: Path) -> bool:
 # skater's profile (kept as profile.before-cas.txt when this machine's skater was first edited), not this machine's skater.
 DEFAULT_PROFILE = ('_internal/private/cas/profile.before-cas.txt', '_internal/private/cas/profile.txt')
 
+installations = list((dist / 'game_data/installations').glob('*/maps/University.skate'))
+if not installations:
+    raise SystemExit(f'no game_data/installations/<id>/maps/University.skate under {dist}: the testers would have no game data')
 
 count = size = 0
 with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as z:

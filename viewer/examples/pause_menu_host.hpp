@@ -14,6 +14,8 @@
 #include "skate3/assets/end_challenge.hpp"
 #include "skate3/assets/hud_timer.hpp"
 #include "skate3/assets/freeskate_options.hpp"
+#include "park_session.hpp" // ==== skate.Park ==== the park backend (SPARK_SKATER saves)
+#include "skate3/assets/jpeg.hpp"
 #include "skate3/assets/phone_list.hpp"
 #include "skate3/assets/pause_submenus.hpp"
 #include "skate3/assets/create_skater.hpp"
@@ -132,6 +134,11 @@ public:
     assets::WelcomeSetupModel& welcome_setup_model() {return welcome_model;}
     void upload(DebugViewer& viewer) const { viewer.upload_ui_textures(pause_textures); }
     std::size_t texture_count() const { return pause_textures.size(); }
+    // ==== skate.Park ==== the ribbon labels' font (cFont, 0x82809168 by fe_fonts FileName) and text (LocalizerManager::FormatString):
+    // the FE font loaded below by its family / AptName (bmpFont metrics, atlas slot in this table, fe_fonts layout), and a label's
+    // localised string (nullopt when the key is missing).
+    const assets::AptFontBinding* fe_font(std::string_view name) const { const auto it=pause_fonts.find(std::string(name)); return it==pause_fonts.end()?nullptr:&it->second; }
+    std::optional<std::u16string> localize(std::string_view key) const { return pause_localization?pause_localization->find(key):std::nullopt; }
     // A texture for world passes that share the APT table (visual-indicator ribbons); by name, added once. If this
     // extends an already-uploaded table, the caller must upload the changed table before drawing it.
     std::uint32_t add_texture(assets::SkateTexture texture) {
@@ -178,6 +185,60 @@ public:
     void set_teleport_progress(float progress){teleport_progress=progress;}
     // ==== pause submenus ==== the crossbar rows' screens (retail movies run by RetailScreen subclasses).
     bool open_screen(std::string_view row){return pause_fe->open_screen(row);}
+    bool open_quick_menu(){return quick_menu_&&pause_fe->open_screen("ObjectQuickMenu");} // 825C9F88 (push state 54)
+    // ==== skate.Park ==== set by the host each world load / once
+    bool in_park_world=false;                                                                  // sub_82511168(world)
+    const assets::AttribDatabase* park_db=nullptr;                                             // db.big + the DLC vaults (park_session::database)
+    std::array<BYTE,2> pad_triggers{};                                                         // left / right trigger (0..255), set before frame()
+    std::function<std::pair<std::string,std::string>(std::uint64_t)> park_world_lookup;       // template id -> (world stream, title id)
+    // Save Park's images: capture a frame and hand back (screenshot JPEG <= 153600 B, 160 x 90 thumbnail JPEG <= 15360 B).
+    std::function<void(std::function<void(std::vector<std::uint8_t>,std::vector<std::uint8_t>)>)> park_capture;
+    // A TU3 popup (title, description, options) on popup/sk8popup; chosen(index) runs after it closes. A popup queued from another
+    // popup's choice (the park editor's store flow: 0xC0 YES -> 0x26 -> 0x83 / 0x2A, remaining.md 1.6) holds open_object_dropper back
+    // until it closes. wait: B cancels a cancellable popup (cancelled() after it closes); elapsed() runs once after after_ms of frames
+    // while it is the shown screen (the owner's update closing it, e.g. 826EEF80 replacing 0x26 by the sign-in's error popup).
+    bool has_park_popup()const{return park_popup_!=nullptr;} // ==== world spawner ==== (without it show_park_popup answers the default at once)
+    void show_park_popup(std::string description,std::vector<std::string> options,int default_option,std::function<void(int)> chosen,
+                         std::string title="ID_COMMON_WARNING_TITLE",assets::PopupWait wait={}){
+        ++park_popups_queued_;
+        deferred_.push_back([this,description=std::move(description),options=std::move(options),default_option,chosen=std::move(chosen),title=std::move(title),wait=std::move(wait)]{
+            --park_popups_queued_;
+            if(!park_popup_){if(chosen)chosen(default_option);return;}
+            park_popup_->title_id=title;park_popup_->description_id=description;park_popup_->options=options;park_popup_->default_option=default_option;
+            park_popup_->cancelable=wait.cancelable;
+            park_popup_->chosen=[this,chosen](int i){park_popup_elapsed_=nullptr;if(chosen)deferred_.push_back([chosen,i]{chosen(i);});};
+            park_popup_->cancelled=[this,cancelled=wait.cancelled]{park_popup_elapsed_=nullptr;if(cancelled)deferred_.push_back(cancelled);};
+            park_popup_wait_ms_=wait.after_ms;park_popup_elapsed_=wait.elapsed;
+            pause_fe->open_screen("ParkPopup");
+            std::cout<<"PARK_POPUP "<<description<<(wait.cancelable?" (B cancels)":"")<<'\n';
+        });
+    }
+    // 0x8270A398 event 0: the duplicate-name check, then sub_82511FC0 (new file or overwrite) with TU3's popups.
+    void save_park_checked(){
+        const auto write=[this](std::optional<std::uint32_t> overwrite,std::vector<std::uint8_t> screenshot,std::vector<std::uint8_t> thumbnail){
+            std::string error;
+            const auto result=park_session::save(overwrite,std::move(screenshot),std::move(thumbnail),&error);
+            if(result==park_session::SaveResult::full) // RequestSave(4) with 100 parks: [Skate.Reel browser, continue without saving]
+                show_park_popup("ID_MEMCARD_MAX_SLOTS_REACHED_SKATEPARK",{"ID_SKATE_REEL_BROWSER","ID_COMMON_CONTINUE_NO_SAVE"},0,[this](int i){
+                    if(i==0&&my_parks_){my_parks_->set_content(assets::CommonBrowserScreen::Content::parks);pause_fe->open_screen("CommonBrowser");}});
+            else if(result==park_session::SaveResult::failed) // Sk8IFEMemcard::OnSaveFailed
+                show_park_popup("ID_SAVE_FAILED_OPTIONS_DESC",{"ID_COMMON_CONTINUE_NO_SAVE"},0,{});
+        };
+        const auto save=[this,write](std::optional<std::uint32_t> overwrite){ // the save flow 0x827165C8: capture (state 1..2), then write
+            if(!park_capture){write(overwrite,{},{});return;}
+            park_capture([this,write,overwrite](std::vector<std::uint8_t> screenshot,std::vector<std::uint8_t> thumbnail){
+                deferred_.push_back([write,overwrite,screenshot=std::move(screenshot),thumbnail=std::move(thumbnail)]()mutable{write(overwrite,std::move(screenshot),std::move(thumbnail));});});
+        };
+        const int idx=park_session::find_local_by_name(park_session::park.record.name);
+        if(idx<0){save(std::nullopt);return;}
+        const auto list=park_session::list_saved();
+        const auto id=list[static_cast<std::size_t>(idx)].id;
+        show_park_popup("ID_SKATEPARK_ALREADY_EXISTS",{"ID_COMMON_YES","ID_COMMON_NO"},0,[this,save,id](int i){ // callback 0x82709F60
+            if(i!=0){pause_fe->open_screen("SavePark");return;}                                         // NO: the keyboard again
+            show_park_popup("ID_MEMCARD_PROMPT_OVERWRITE_SKATEPARK",{"ID_COMMON_NO","ID_COMMON_YES"},0,[save,id](int j){ // OverwriteConfirmation 0x825237B8
+                if(j==1)save(id);});
+        });
+    }
     std::string crossbar_mode()const{return crossbar_model->mode().key;} // carried to the next district's menu
     // ==== Call Skater ==== the called pros (recipes) shown as spawned; the host reads skate_with_model().chosen / dismissed.
     assets::SpawnSkaterModel& skate_with_model(){return called_model_;}
@@ -223,7 +284,9 @@ public:
         return {fx*s,fy*s};
     }
     void set_left_stick(SHORT x,SHORT y){left_stick_=fe_stick(x,y);}
-    bool open_object_dropper(){return object_dropper_&&pause_fe->open_screen("ObjectDropper");}
+    bool open_object_dropper(){
+        if(object_dropper_&&park_popups_queued_>0){std::cout<<"FE ObjectDropper held: a queued popup opens first\n";return true;} // reopened after its choice
+        return object_dropper_&&pause_fe->open_screen("ObjectDropper");}
     bool object_dropper_open()const{return object_dropper_&&object_dropper_->is_open();}
     assets::ParkEditModel& park_edit(){return park_edit_;}
     // ==== object dropper ==== (research/OBJECT_DROPPER.md) the open-world catalogue straight from retail data when no exported
@@ -231,15 +294,92 @@ public:
     // Hash_551FA5F0841F22A9, icon, sort Hash_EBF090FD5D04A1C6, as tools/menus/export_menu_data.py reads them), items = the
     // parkassets.big dynamic recipe's <comp n=sub><mod>, asset "dmo:<mod name>". Only supers with items are kept (open world: the
     // DMO family). Returns the item count.
-    std::size_t set_dropper_catalog(const std::vector<assets::DropperCatalogItem>& items){
+    // ==== skate.Park editor ==== the park worlds' catalogue at run time (replaces private/menu/park_catalog.txt): the same
+    // fe_park_categories tree, items = every visible <mod> of the newest static and dynamic recipes (recipe order, <comp n> = sub,
+    // IsHidden skipped), asset = the model's arena id ("0x..."), as the exporter wrote it. Returns the item count.
+    // ==== skate.Park editor ==== the catalogue build's row filter (82880708 / 828803D8: park_editor::catalogue_row_hidden; "" = listed),
+    // set by the host before set_park_catalog / set_dropper_catalog. Unset = every row.
+    std::function<std::string(const assets::DropperCatalogItem&)> catalogue_row_hidden;
+    // 828803D8 ends each component with eastl::sort(82894A70) by 8287FAA0 = StringNoCaseCompare(row ModelName (slot 11), ..) < 0, so a
+    // sub-category lists its items by model name, case-insensitive (RECOVERED). The categories sort by EBF090FD5D04A1C6 (8287FD60,
+    // signed a < b) and a component reaches the sub-category whose E110094B3121CE36 text equals its name, case-insensitive (828800C8).
+    // 8287FD60 (RECOVERED, remaining.md 1.5): eastl::quick_sort's comparator over fe_park_categories collection keys, run twice in each
+    // build 82880708: the supers (24F106C93466A143 set, in AttribSysUtils::GetCollections order) at 0x82880A60, then per super its
+    // children (parent key low word == the super's) at 0x82880BA0; the key's Int32 (0 when absent) compared signed. quick_sort is not
+    // stable, but every sibling list of the user's data has distinct keys (10 / 20 / 30; 100 .. 700), so this stable sort gives TU3's order.
+    static void sort_catalogue_items(std::vector<assets::ParkEditModel::Item>& items){
+        const auto lower=[](unsigned char c){return static_cast<unsigned char>(std::tolower(c));};
+        std::stable_sort(items.begin(),items.end(),[&](const auto& a,const auto& b){
+            return std::lexicographical_compare(a.name.begin(),a.name.end(),b.name.begin(),b.name.end(),[&](char x,char y){return lower(static_cast<unsigned char>(x))<lower(static_cast<unsigned char>(y));});});
+    }
+    std::size_t set_park_catalog(const std::vector<assets::DropperCatalogItem>& recipes){
+        if(catalog_is_park_&&!park_edit_.supers.empty())return 0;
+        park_edit_.supers.clear();park_edit_.catalog.clear();park_edit_.super_index=park_edit_.sub_index=park_edit_.item_index=0;catalog_is_park_=true;
+        const auto* db_=park_db?park_db:sound_db.get();
+        if(!db_)return 0;
+        struct Row{std::string name,label,icon,component;std::uint64_t key{},parent{};bool super{};int sort{};};
+        std::vector<Row> rows;
+        const auto cls=assets::attrib_hash64("fe_park_categories");
+        const auto text=[&](const assets::AttribCollection& c,std::uint64_t f){const auto r=db_->resolve_field(c,f);return r&&r->value?r->value->text():std::string();};
+        const auto lowered=[](std::string s){for(auto& ch:s)ch=static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));return s;};
+        std::map<std::string,std::size_t> hidden_why;std::size_t hidden=0;
+        for(const auto& c:db_->collections()){
+            if(c.class_key!=cls)continue;
+            Row r;r.key=c.key;r.parent=c.parent;r.name=db_->name(c.key);r.component=lowered(text(c,0xE110094B3121CE36ull));
+            r.label=text(c,0x551FA5F0841F22A9ull);r.icon=text(c,assets::attrib_hash64("icon"));
+            if(const auto f=db_->resolve_field(c,0x24F106C93466A143ull);f&&f->value)for(const auto b:f->value->raw)r.super|=b!=0;
+            if(const auto f=db_->resolve_field(c,0xEBF090FD5D04A1C6ull);f&&f->value&&f->value->raw.size()>=4)r.sort=f->value->as_int32();
+            rows.push_back(std::move(r));
+        }
+        std::stable_sort(rows.begin(),rows.end(),[](const Row& a,const Row& b){return a.sort<b.sort;});
+        std::size_t total=0;
+        for(const auto& sr:rows){
+            if(!sr.super)continue;
+            assets::ParkEditModel::Super super{sr.name,sr.label,sr.icon,{}};
+            for(const auto& cr:rows){
+                if(cr.parent!=sr.key)continue;
+                assets::ParkEditModel::Sub sub{cr.name,cr.label,cr.icon,{}};
+                for(const auto& item:recipes){
+                    if(cr.component.empty()||lowered(item.category)!=cr.component||!item.arena_id)continue;
+                    if(lowered(item.category)=="spawner")continue; // 82880708: the "Spawner" group is never listed (its first row -> Cm+208)
+                    if(catalogue_row_hidden)if(const auto why=catalogue_row_hidden(item);!why.empty()){++hidden;++hidden_why[why.substr(0,why.find(" ("))];continue;}
+                    if(item.hidden==1)++hidden_why["IsHidden set, listed (828803D8 does not read it)"]; // the port used to skip these
+                    char asset[24];std::snprintf(asset,sizeof asset,"0x%016llx",static_cast<unsigned long long>(item.arena_id));
+                    sub.items.push_back({item.name,asset,item.unlock});
+                }
+                sort_catalogue_items(sub.items);
+                total+=sub.items.size();
+                if(!sub.items.empty())super.subs.push_back(std::move(sub));
+            }
+            if(!super.subs.empty())park_edit_.catalog.push_back(std::move(super));
+        }
+        // the catalogue manager's filters (ctor 0x8287FB38: the first visual type, size 1), then the filtered lists the movie reads
+        park_edit_.visual_types=park_session::visual_types(*db_);park_edit_.style_index=0;park_edit_.size_filter=1;park_edit_.refilter();
+        std::size_t shown=0;for(const auto& s:park_edit_.supers)for(const auto& b:s.subs)shown+=b.items.size();
+        {std::cout<<"PARK_EDITOR catalogue map:";for(std::size_t i=0;i<park_edit_.supers.size();++i){std::cout<<" ["<<i<<' '<<park_edit_.supers[i].name<<':';
+            for(std::size_t j=0;j<park_edit_.supers[i].subs.size();++j)std::cout<<' '<<j<<'='<<park_edit_.supers[i].subs[j].name<<'('<<park_edit_.supers[i].subs[j].items.size()<<')';std::cout<<']';}
+         std::cout<<'\n';}
+        std::cout<<"PARK_EDITOR catalogue: "<<park_edit_.supers.size()<<" super categories, "<<total<<" items from db.big fe_park_categories + the recipes, "<<shown
+                 <<" shown ("<<park_edit_.visual_types.size()<<" visual types, style "<<(park_edit_.visual_types.empty()?std::string("-"):park_edit_.visual_types.front().style)<<", size 1); "
+                 <<hidden<<" rows hidden by 828803D8";
+        for(const auto& [why,n]:hidden_why)std::cout<<", "<<why<<' '<<n;
+        std::cout<<'\n';
+        return total;
+    }
+    // with_locked (FE state 55 over the GodHand): the items with a cap.Unlock tag are listed too, with it (GetItemsUnlocked / the
+    // locked-item popups answer from the unlocks); the HOST spawner keeps leaving them out.
+    std::size_t set_dropper_catalog(const std::vector<assets::DropperCatalogItem>& items,bool with_locked=false){
+        if(catalog_is_park_){park_edit_.supers.clear();catalog_is_park_=false;}
         if(!park_edit_.supers.empty()||!sound_db)return 0;
-        struct Row{std::string name,label,icon;std::uint64_t key{},parent{};bool super{};int sort{};};
+        struct Row{std::string name,label,icon,component;std::uint64_t key{},parent{};bool super{};int sort{};};
         std::vector<Row> rows;
         const auto cls=assets::attrib_hash64("fe_park_categories");
         const auto text=[&](const assets::AttribCollection& c,std::uint64_t f){const auto r=sound_db->resolve_field(c,f);return r&&r->value?r->value->text():std::string();};
+        const auto lowered=[](std::string s){for(auto& ch:s)ch=static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));return s;};
+        std::map<std::string,std::size_t> hidden_why;std::size_t hidden=0;
         for(const auto& c:sound_db->collections()){
             if(c.class_key!=cls)continue;
-            Row r;r.key=c.key;r.parent=c.parent;r.name=sound_db->name(c.key);
+            Row r;r.key=c.key;r.parent=c.parent;r.name=sound_db->name(c.key);r.component=lowered(text(c,0xE110094B3121CE36ull)); // 828800C8
             r.label=text(c,0x551FA5F0841F22A9ull);r.icon=text(c,assets::attrib_hash64("icon"));
             if(const auto f=sound_db->resolve_field(c,0x24F106C93466A143ull);f&&f->value)for(const auto b:f->value->raw)r.super|=b!=0;
             if(const auto f=sound_db->resolve_field(c,0xEBF090FD5D04A1C6ull);f&&f->value&&f->value->raw.size()>=4)r.sort=f->value->as_int32();
@@ -253,15 +393,21 @@ public:
             for(const auto& cr:rows){
                 if(cr.parent!=sr.key)continue;
                 assets::ParkEditModel::Sub sub{cr.name,cr.label,cr.icon,{}};
-                for(const auto& item:items){std::string comp=item.category;for(auto& ch:comp)ch=static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-                    if(comp==cr.name&&item.unlock.empty())sub.items.push_back({item.name,"dmo:"+item.name});}
+                for(const auto& item:items){
+                    if(cr.component.empty()||lowered(item.category)!=cr.component||!(with_locked||item.unlock.empty()))continue;
+                    if(catalogue_row_hidden)if(const auto why=catalogue_row_hidden(item);!why.empty()){++hidden;++hidden_why[why.substr(0,why.find(" ("))];continue;}
+                    sub.items.push_back({item.name,"dmo:"+item.name,item.unlock});}
+                sort_catalogue_items(sub.items); // 82894A70 / 8287FAA0
                 total+=sub.items.size();
                 if(!sub.items.empty())super.subs.push_back(std::move(sub));
             }
             for(const auto& sub:super.subs){std::cout<<"DROPPER menu sub "<<sub.name<<" '"<<sub.label<<"' "<<sub.items.size()<<" items:";for(const auto& it:sub.items)std::cout<<' '<<it.name;std::cout<<std::endl;}
             if(!super.subs.empty())park_edit_.supers.push_back(std::move(super));
         }
-        std::cout<<"DROPPER menu catalogue: "<<park_edit_.supers.size()<<" super categories, "<<total<<" items (fe_park_categories "<<rows.size()<<" rows)\n";
+        std::cout<<"DROPPER menu catalogue: "<<park_edit_.supers.size()<<" super categories, "<<total<<" items (fe_park_categories "<<rows.size()<<" rows), "
+                 <<hidden<<" rows hidden by 828803D8";
+        for(const auto& [why,n]:hidden_why)std::cout<<", "<<why<<' '<<n;
+        std::cout<<'\n';
         return total;
     }
     bool park_edit_finished(){
@@ -381,15 +527,39 @@ public:
     // are the FE input events the crossbar and challenge map states handle.
     void frame(DebugViewer& viewer, WORD buttons, double dt) {
         using assets::FeInput;
+        if(!deferred_.empty()){auto run=std::move(deferred_);deferred_.clear();for(auto& f:run)f();}
+        if(park_popup_elapsed_&&park_popup_&&pause_fe->current_screen()==park_popup_.get()){ // PopupWait::elapsed (the owner closes it)
+            park_popup_wait_ms_-=dt*1000.0;
+            if(park_popup_wait_ms_<=0.0){auto f=std::move(park_popup_elapsed_);park_popup_elapsed_=nullptr;f();}
+        }
         const auto pressed=[&](WORD b){return (buttons&b)!=0&&(previous_buttons&b)==0;};
         const auto directions=fe_directions(buttons,dt);
+        const bool tu3_editor=object_dropper_&&park_edit_.sim&&pause_fe->current_screen()==object_dropper_.get(); // FE state 53 or 55 (world spawner)
         if (freeskate_options&&freeskate_options->is_open()&&!pause_fe->active()) { // opened without the pause menu (--freeskate-options): the pad drives only this screen
             if (pressed(XINPUT_GAMEPAD_B)) freeskate_options->input(FeInput::back);
             for (const auto d : directions) freeskate_options->input(d);
             previous_buttons=buttons;
         } else
+        if (tu3_editor) { // ==== skate.Park editor ==== FE state 53's ReceiveInput gets TU3's key codes, presses and releases
+            using K=FeInput;
+            const auto released=[&](WORD b){return (buttons&b)==0&&(previous_buttons&b)!=0;};
+            const auto trigger=[](BYTE v){return v>30;};
+            const std::pair<WORD,std::pair<K,std::optional<K>>> map[]={
+                {XINPUT_GAMEPAD_START,{K::start,std::nullopt}},{XINPUT_GAMEPAD_BACK,{K::quick_menu,std::nullopt}},
+                {XINPUT_GAMEPAD_A,{K::select,K::a_released}},{XINPUT_GAMEPAD_B,{K::back,K::b_released}},{XINPUT_GAMEPAD_Y,{K::legend,K::y_released}},
+                {XINPUT_GAMEPAD_X,{K::option,K::x_released}},{XINPUT_GAMEPAD_RIGHT_SHOULDER,{K::rb,K::rb_released}},
+                {XINPUT_GAMEPAD_LEFT_SHOULDER,{K::lb,K::lb_released}},{XINPUT_GAMEPAD_LEFT_THUMB,{K::lclick,std::nullopt}},
+                {XINPUT_GAMEPAD_RIGHT_THUMB,{K::rclick,std::nullopt}}};
+            for(const auto& [bit,keys]:map){if(pressed(bit))pause_fe->input(keys.first);if(keys.second&&released(bit))pause_fe->input(*keys.second);}
+            const bool lt=trigger(pad_triggers[0]),rt=trigger(pad_triggers[1]);
+            if(lt&&!lt_down)pause_fe->input(K::lt);if(!lt&&lt_down)pause_fe->input(K::lt_released);
+            if(rt&&!rt_down)pause_fe->input(K::rt);if(!rt&&rt_down)pause_fe->input(K::rt_released);
+            lt_down=lt;rt_down=rt;park_edit_.lt_held=lt;
+            if(park_edit_.fe_mode==2)for(const auto d:directions)pause_fe->input(d); // the catalogue lists (the sticks drive the cursor elsewhere)
+            previous_buttons=buttons;
+        } else
         if (pressed(XINPUT_GAMEPAD_START)&&entry_model.view!=assets::MissionEntryModel::View::confirmation&&!cas_open()) pause_fe->toggle(); // Edit Skater: Start is not a pause
-        if (pause_fe->active()) {
+        if (!tu3_editor&&pause_fe->active()) {
             if (pressed(XINPUT_GAMEPAD_A)) pause_fe->input(FeInput::select);
             if (pressed(XINPUT_GAMEPAD_B)) pause_fe->input(FeInput::back);
             if (pressed(XINPUT_GAMEPAD_Y)) pause_fe->input(FeInput::legend);
@@ -798,6 +968,33 @@ private:
         if(const auto context=load_movie("source/screens/skatepark/parksetup")){
             try{
                 park_setup_=std::make_unique<assets::ParkSetupScreen>(context);configure_screen(*park_setup_);
+                // ==== skate.Park ==== OnEnter 0x825D1BF8 from the game's db.big: lots = `world` children of default_skateparks with
+                // Hash_0C54AD24155E3220 set, templates = each lot's children with Hash_FC96AC5110FA08F6 set, both by Hash_E69A80EE0520102D.
+                park_setup_->records=[this]{
+                    std::vector<std::vector<std::string>> out;
+                    const auto* db_=park_db?park_db:sound_db.get();
+                    if(!db_)return out;
+                    const auto cls=assets::attrib_hash64("world");
+                    const auto text=[&](const assets::AttribCollection& c,std::uint64_t f){const auto r=db_->resolve_field(c,f);return r&&r->value?r->value->text():std::string();};
+                    const auto flag=[&](const assets::AttribCollection& c,std::uint64_t f){const auto r=db_->resolve_field(c,f);bool on=false;if(r&&r->value)for(const auto b:r->value->raw)on|=b!=0;return on;};
+                    const auto children=[&](std::uint64_t parent,std::uint64_t f){
+                        std::vector<std::pair<int,const assets::AttribCollection*>> v;
+                        for(const auto& c:db_->collections())
+                            if(c.class_key==cls&&c.parent==parent&&flag(c,f)){
+                                int sort=0;if(const auto r=db_->resolve_field(c,0xE69A80EE0520102Dull);r&&r->value&&r->value->raw.size()>=4)sort=r->value->as_int32();
+                                v.emplace_back(sort,&c);}
+                        std::stable_sort(v.begin(),v.end(),[](const auto& a,const auto& b){return a.first<b.first;});
+                        return v;};
+                    const auto stream=[&](const assets::AttribCollection& c){const auto r=db_->resolve_field(c,"WorldStream");return r&&r->value?r->value->text():std::string();};
+                    for(const auto& [ls,lot]:children(assets::attrib_hash64("default_skateparks"),0x0C54AD24155E3220ull)){
+                        const auto lot_name=db_->name(lot->key);
+                        out.push_back({"lot",lot_name,text(*lot,0x095E1D9778F0C6F4ull),stream(*lot)});
+                        for(const auto& [ts,t]:children(lot->key,0xFC96AC5110FA08F6ull))
+                            out.push_back({"template",lot_name,db_->name(t->key),text(*t,0x095E1D9778F0C6F4ull),text(*t,0x6327D79EE89200D8ull),text(*t,0x79B248E8469DC5DAull)});
+                    }
+                    std::cout<<"PARK_SETUP lots and templates from db.big: "<<out.size()<<" records\n";
+                    return out;
+                };
                 park_setup_->start_park=[this](const assets::ParkSetupScreen::Lot& lot,const assets::ParkSetupScreen::Template& t){
                     park_request_=ParkRequest{lot.world_stream,t.name,t.park_file};
                     std::cout<<"PARK_SETUP start "<<lot.name<<" / "<<t.name<<" (world "<<lot.world_stream<<", "<<t.park_file<<")\n";
@@ -820,34 +1017,79 @@ private:
             try{
                 my_parks_=std::make_unique<assets::CommonBrowserScreen>(context);configure_screen(*my_parks_);
                 my_parks_->parks_dir=resolve_demo_asset("private/parks");
+                // ==== skate.Park ==== the saved parks of the profile's SPARK_SKATER container (park_session.hpp)
+                // Thumbnails (Game.ImageRenderer_MemcardLoad, the item's .H JPEG): decoded into reserved 160 x 90 UI slots on demand.
+                for(std::size_t k=0;k<park_thumb_bindings_.size();++k){
+                    park_thumb_bindings_[k]={static_cast<std::uint32_t>(pause_textures.size()),160,90};
+                    assets::SkateTexture blank;blank.name="park_thumb_"+std::to_string(k);blank.width=160;blank.height=90;blank.rgba.assign(160u*90u*4u,0);
+                    pause_textures.push_back(std::move(blank));
+                }
+                park_thumb_ids_.fill(~0u);
+                my_parks_->memcard_texture=[this](std::uint32_t id)->std::string{
+                    const auto name="memcard:park:"+std::to_string(id);
+                    for(std::size_t k=0;k<park_thumb_ids_.size();++k)if(park_thumb_ids_[k]==id){fe_images[name]=park_thumb_bindings_[k];return name;}
+                    const auto jpeg=park_session::thumbnail(id);
+                    if(jpeg.empty())return {};
+                    try{
+                        auto image=assets::decode_jpeg(jpeg);
+                        if(image.width!=160||image.height!=90)image=assets::resize_bilinear(image,160,90);
+                        const auto k=park_thumb_next_++%park_thumb_ids_.size();
+                        if(park_thumb_ids_[k]!=~0u)fe_images.erase("memcard:park:"+std::to_string(park_thumb_ids_[k]));
+                        park_thumb_ids_[k]=id;
+                        assets::SkateTexture t;t.name="park_thumb_"+std::to_string(k);t.width=160;t.height=90;t.rgba=std::move(image.rgba);
+                        cas_thumb_uploads_.emplace_back(park_thumb_bindings_[k].slot,std::move(t));
+                        fe_images[name]=park_thumb_bindings_[k];
+                        std::cout<<"MY_PARKS thumbnail item "<<id<<" -> slot "<<park_thumb_bindings_[k].slot<<'\n';
+                        return name;
+                    }catch(const std::exception& e){std::cout<<"MY_PARKS thumbnail item "<<id<<" unreadable: "<<e.what()<<'\n';return {};}
+                };
+                my_parks_->list_parks=[this]{
+                    for(std::size_t k=0;k<park_thumb_ids_.size();++k)if(park_thumb_ids_[k]!=~0u){fe_images.erase("memcard:park:"+std::to_string(park_thumb_ids_[k]));park_thumb_ids_[k]=~0u;} // re-read (a save may reuse an id)
+                    std::vector<assets::CommonBrowserScreen::Park> out;
+                    for(const auto& e:park_session::list_saved()){
+                        assets::CommonBrowserScreen::Park p;p.id=e.id;p.name=e.info.name;p.author=e.info.author;
+                        const auto& lookup=park_world_lookup?park_world_lookup:park_session::world_lookup;
+                        if(lookup){const auto [stream,title]=lookup(e.info.template_id);p.world_stream=stream;p.title=title;}
+                        std::cout<<"MY_PARKS item "<<e.id<<" '"<<e.info.name<<"' template "<<std::hex<<e.info.template_id<<std::dec<<" -> world stream '"<<p.world_stream
+                                 <<"'"<<(lookup?"":" (no lookup yet)")<<'\n';
+                        const auto written=std::chrono::clock_cast<std::chrono::system_clock>(e.written);
+                        const std::chrono::year_month_day day{std::chrono::floor<std::chrono::days>(written)};
+                        char date[32];std::snprintf(date,sizeof date,"%u/%u/%d",static_cast<unsigned>(day.month()),static_cast<unsigned>(day.day()),static_cast<int>(day.year()));
+                        p.date=date;out.push_back(std::move(p));}
+                    return out;
+                };
                 my_parks_->load_park=[this](const assets::CommonBrowserScreen::Park& park){
-                    park_request_=ParkRequest{park.world_stream,"",""};
-                    std::cout<<"MY_PARKS load "<<park.lot<<" (world "<<park.world_stream<<")\n";
+                    const auto go=[this,park]{ // 0x8262BD38: message 117 (load the body, travel to its world), PopToState(0)
+                        if(park.world_stream.empty()||!park_session::stage_load(park.id)){std::cout<<"MY_PARKS cannot load item "<<park.id<<'\n';return;}
+                        park_request_=ParkRequest{park.world_stream,"",""};
+                        std::cout<<"MY_PARKS load '"<<park.name<<"' (item "<<park.id<<", world "<<park.world_stream<<")\n";
+                    };
+                    // 0x8262A570: inside a skate.Park world the game asks first (no dirty check on this path)
+                    if(in_park_world)show_park_popup("ID_SKATEPARK_LOAD_PARK_CONFIRM",{"ID_COMMON_YES","ID_COMMON_NO"},0,[go](int i){if(i==0)go();},"");
+                    else go();
+                };
+                my_parks_->delete_park=[this](const assets::CommonBrowserScreen::Park& park){ // ID_MEMCARD_PROMPT_DELETE_SKATEPARK [NO, YES]
+                    show_park_popup("ID_MEMCARD_PROMPT_DELETE_SKATEPARK",{"ID_COMMON_NO","ID_COMMON_YES"},0,[this,id=park.id](int i){
+                        if(i!=1)return;
+                        park_session::remove_saved(id);std::cout<<"MY_PARKS deleted item "<<id<<'\n';
+                        show_park_popup("ID_COMMON_DELETE_DATA_FINISHED",{"ID_COMMON_OK"},0,[this](int){if(my_parks_&&my_parks_->is_open())my_parks_->refresh();},"");
+                    });
                 };
             }catch(const std::exception& e){std::cerr<<"FE screen CommonBrowser unavailable: "<<e.what()<<'\n';}
         }
         // Create > Save Park (park modes; flow 0x8270A278): name the park with the keyboard (ID_SKATEPARK_NAME_PARK, its current
         // name), then save. The port's park save: the name in private/parks/<park>.name beside the layout My Parks lists.
-        if(const auto context=load_movie("source/screens/popup/sk8popup");context&&!o.map_stem.empty()){
-            try{
+        if(const auto context=load_movie("source/screens/popup/sk8popup")){
+            try{park_popup_=std::make_unique<assets::ChoicePopup>(context);configure_screen(*park_popup_);} // ==== world spawner ==== the option
+            catch(const std::exception& e){std::cerr<<"FE screen Popup unavailable: "<<e.what()<<'\n';}       // popups in the open world too (825C6548)
+            if(!o.map_stem.empty())try{
                 save_park_=std::make_unique<assets::TextEntryPopup>(context);configure_screen(*save_park_);
                 save_park_->title_id="ID_SKATEPARK_NAME_PARK";
-                const auto parks_dir=resolve_demo_asset("private/parks");
-                std::string lot_title;
-                {std::ifstream parks(resolve_demo_asset("private/menu/parks.txt"));
-                    for(std::string line;std::getline(parks,line);){std::istringstream in(line);std::string tag,name,title,world;
-                        if(std::getline(in,tag,'\t')&&tag=="lot"&&std::getline(in,name,'\t')&&std::getline(in,title,'\t')&&std::getline(in,world)&&world=="DIST_"+o.map_stem)lot_title=title;}}
-                save_park_->initial_text=[this,parks_dir,lot_title,stem=o.map_stem]{
-                    std::string name;
-                    if(std::ifstream saved(parks_dir/(stem+".name"));saved)std::getline(saved>>std::ws,name);
-                    if(name.empty()&&!lot_title.empty()&&pause_localization)if(const auto t=pause_localization->find(lot_title))for(char16_t ch:*t)name.push_back(ch<128?static_cast<char>(ch):'?');
-                    return name;
-                };
-                save_park_->accepted=[parks_dir,stem=o.map_stem](const std::string& name){
-                    std::error_code ec;std::filesystem::create_directories(parks_dir,ec);
-                    std::ofstream(parks_dir/(stem+".name"),std::ios::trunc)<<name<<'\n';
-                    if(!std::filesystem::exists(parks_dir/(stem+".layout")))std::ofstream(parks_dir/(stem+".layout"));
-                    std::cout<<"SAVE_PARK "<<stem<<" as '"<<name<<"'\n";
+                // 0x8270A278: the keyboard shows the CURRENT park's name (P+592 +0x3A; empty for a new or template park), 16 characters.
+                save_park_->initial_text=[]{return park_session::park.record.name;};
+                save_park_->accepted=[this](const std::string& name){ // message 124 (an empty entry keeps the old name), then 0x8270A398
+                    if(!name.empty())park_session::park.record.name=name.substr(0,16);
+                    deferred_.push_back([this]{save_park_checked();});
                 };
             }catch(const std::exception& e){std::cerr<<"FE screen Popup unavailable: "<<e.what()<<'\n';}
         }
@@ -922,6 +1164,11 @@ private:
             try{object_dropper_=std::make_unique<assets::ObjectDropperScreen>(context,park_edit_);configure_screen(*object_dropper_);}
             catch(const std::exception& e){std::cerr<<"FE screen ObjectDropper unavailable: "<<e.what()<<'\n';}
         }
+        if(const auto context=load_movie("source/screens/objectdropper/objectquickmenu")){ // ==== skate.Park editor ==== the quick menu (state 54)
+            try{quick_menu_=std::make_unique<assets::ObjectQuickMenuScreen>(context,park_edit_);configure_screen(*quick_menu_);
+                quick_menu_->closed=[this]{park_edit_.set_fe_mode(park_edit_.resume_mode);};}
+            catch(const std::exception& e){std::cerr<<"FE screen ObjectQuickMenu unavailable: "<<e.what()<<'\n';}
+        }
         // Game Settings > Video Calibration (FE state 51, options/videocal.swf), pushed by the Options screen.
         if(const auto context=load_movie("source/screens/options/videocal");context&&options_){
             try{calibration_=std::make_unique<assets::VideoCalibrationScreen>(context);configure_screen(*calibration_);options_->set_video_calibration(calibration_.get());}
@@ -959,6 +1206,8 @@ private:
         if(party_play_)pause_fe->add_screen("PartyPlay",party_play_.get()); // the crossbar row (0x8261C57C pushes state 31)
         if(my_parks_)pause_fe->add_screen("CommonBrowser",my_parks_.get()); // skate.Park > My Parks, skate.Reel > My Replays / My Photos (state 59)
         if(save_park_)pause_fe->add_screen("SavePark",save_park_.get());   // Create > Save Park (park modes)
+        if(park_popup_)pause_fe->add_screen("ParkPopup",park_popup_.get()); // the park flows' option popups
+        if(quick_menu_)pause_fe->add_screen("ObjectQuickMenu",quick_menu_.get()); // the park editor's quick menu (state 54)
         if(object_dropper_)pause_fe->add_screen("ObjectDropper",object_dropper_.get());
         if(create_skater_){
             pause_fe->add_screen("CreateSkater",create_skater_.get());
@@ -1111,7 +1360,18 @@ private:
     std::unique_ptr<assets::ParkSetupScreen> park_setup_;
     std::unique_ptr<assets::PartyPlayScreen> party_play_;
     std::unique_ptr<assets::CommonBrowserScreen> my_parks_;
+    std::array<assets::AptTextureBinding,8> park_thumb_bindings_{}; // My Parks thumbnails (memcard_texture)
+    std::array<std::uint32_t,8> park_thumb_ids_{};
+    std::size_t park_thumb_next_=0;
     std::unique_ptr<assets::TextEntryPopup> save_park_;
+    std::unique_ptr<assets::ChoicePopup> park_popup_;     // ==== skate.Park ==== the TU3 option popups of the park flows
+    std::unique_ptr<assets::ObjectQuickMenuScreen> quick_menu_; // ==== skate.Park editor ==== FE state 54 (objectdropper/objectquickmenu)
+    bool catalog_is_park_=false;                          // the dropper catalogue holds the park worlds' (terrain + DMO) items
+    bool lt_down=false,rt_down=false;                     // the triggers as the editor last saw them (LT 10 / 54, RT 7 / 51)
+    std::vector<std::function<void()>> deferred_;         // run at the next frame (a popup chained from another popup's choice)
+    int park_popups_queued_=0;                            // show_park_popup calls whose popup has not opened yet (open_object_dropper waits)
+    double park_popup_wait_ms_=-1.0;                      // PopupWait::after_ms left while the popup is shown
+    std::function<void()> park_popup_elapsed_;            // PopupWait::elapsed (cleared when the popup is chosen / cancelled)
     std::unique_ptr<assets::ImportSkaterScreen> import_skater_;
     std::optional<std::uint32_t> portrait_slot_;
     std::unique_ptr<assets::ObjectDropperScreen> object_dropper_;

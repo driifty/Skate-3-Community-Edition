@@ -371,6 +371,34 @@ void toolkit_filtered_normal() {
     check(blended[1] > 0.99f && blended[0] > 0.f && blended[0] < 0.12f, "a far normal is blended 0.9 / 0.1 and renormalised");
 }
 
+// 82C07F50..82C080D0 (research/park_editor/entry_exit.md 5.17): another entity's group sets a board collision flag; group 12's
+// 0x4000000 needs the alignment (board +0x20C0 bit 0x40), its flag_1044 (+0x414) and 82D9C818's velocity . -normal > 1.0.
+void board_ground_other_entity_flags() {
+    namespace fb = rf::feedback;
+    const fb::WheelLineState lines{};
+    const V up{0.f, 1.f, 0.f, 0.f};
+    const auto report = [](std::uint32_t group, V velocity) {
+        fb::BoardContactReport r;
+        r.part = 6;
+        r.normal = {1.f, 0.f, 0.f, 0.f};
+        r.other_group = group;
+        r.other_linear_velocity = velocity;
+        return r;
+    };
+    const auto flags = [&](const fb::BoardContactReport& r, bool aligned, bool flag_1044) {
+        fb::BoardGround g;
+        g.update({r}, lines, up, 60.f, false, aligned, flag_1044);
+        return g.collision_flags & 0x7C00'0000u;
+    };
+    check(flags(report(11, {}), false, false) == 0x0800'0000u, "group 11 (a pedestrian capsule) sets 0x8000000");
+    check(flags(report(12, {-2.f, 0.f, 0.f, 0.f}), true, true) == 0x1400'0000u, "group 12 with the alignment, flag_1044 and v . -n 2 sets 0x4000000");
+    check(flags(report(12, {-2.f, 0.f, 0.f, 0.f}), true, false) == 0x1000'0000u, "group 12 without flag_1044: 0x10000000 only");
+    check(flags(report(12, {-2.f, 0.f, 0.f, 0.f}), false, true) == 0x1000'0000u, "group 12 without the alignment: 0x10000000 only");
+    check(flags(report(12, {-1.f, 0.f, 0.f, 0.f}), true, true) == 0x1000'0000u, "group 12 at v . -n = 1.0 (not above): 0x10000000 only");
+    check(flags(report(14, {}), true, true) == 0x2000'0000u, "group 14 sets 0x20000000");
+    check(flags(report(4, {}), true, true) == 0u, "group 4 (another board) is not ported");
+}
+
 int stock(const std::filesystem::path& db) {
     if (!std::filesystem::exists(db)) {
         std::printf("SKIP: db.big absent\n");
@@ -400,6 +428,7 @@ int main(int argc, char** argv) {
         contact_force_and_auto_jump();
         wall_jump_packet();
         toolkit_filtered_normal();
+        board_ground_other_entity_flags();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "ERROR: %s\n", e.what());
         return 1;

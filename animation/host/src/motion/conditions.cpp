@@ -159,7 +159,8 @@ std::optional<MotionCondition> parse_condition(const graph::Attributes& a) {
     if (name == "IsStandingOnMovingObject") return MotionCondition{cond::IsStandingOnMovingObject{}};
     if (name == "IsInDebugAnimationsMode") return MotionCondition{cond::DebugAnimationsMode{}};
     if (name == "AngleAdjustByAnimationEndLessThan")
-        return MotionCondition{cond::AngleAdjustByAnimationEndLessThan{float_attribute_bits(a, "MaxDeltaAngle", 0)}};
+        // TU3 factory 82BC6398: MaxDeltaAngle (8231D4A4) defaults to 2.0 (82060C50 = 0x40000000); no authored node sets it.
+        return MotionCondition{cond::AngleAdjustByAnimationEndLessThan{float_attribute_bits(a, "MaxDeltaAngle", 0x40000000u)}};
     if (stock::recognizes_condition(name)) return MotionCondition{stock::parse_condition(a)};
     if (auto shared = shared::parse(a)) return MotionCondition{cond::Shared{std::move(*shared)}};
     return std::nullopt;
@@ -219,10 +220,10 @@ bool evaluate(const MotionCondition& condition, MotionHost& host, const Frame& f
             } else if constexpr (std::is_same_v<T, cond::IsStandingOnMovingObject>) {
                 return require(host.gameplay_conditions, "IsStandingOnMovingObject requires the physical state publication").moving_object;
             } else if constexpr (std::is_same_v<T, cond::AngleAdjustByAnimationEndLessThan>) {
-                const float blend_target_angle = 0.f, last_full_angle = 0.f, frames = 1.f; // PROVISIONAL (see the header)
-                const float turns = (blend_target_angle - last_full_angle) * 0.159154937f;   // 0x3E22F983
-                const float wrapped = (turns - std::round(turns)) * 6.28318548f;
-                return (1.f / frames) * std::fabs(wrapped) < c.max_delta_degrees * 0.0174532924f; // 0x3C8EFA35
+                // 82BA7598: the published SkaterAnim block (vt+88) and the current tree's length (vt+20) - time (vt+24).
+                const float remaining = host.animation.current_length() - host.animation.current_time();
+                return moving_object::angle_adjust_by_animation_end_less_than(host.moving_object_coefficients, remaining,
+                                                                              c.max_delta_degrees);
             } else if constexpr (std::is_same_v<T, stock::Condition>) {
                 return stock::evaluate(c, host);
             } else if constexpr (std::is_same_v<T, cond::PushOff>) {

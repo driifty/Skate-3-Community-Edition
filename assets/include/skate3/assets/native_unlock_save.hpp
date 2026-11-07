@@ -22,6 +22,12 @@ struct NativeUnlockChunk {
     std::array<NativeUnlockRecord,capacity> records{};
     bool contains(std::uint32_t category,std::uint32_t name_hash) const;
     bool unlock(std::uint32_t category,std::uint32_t name_hash);
+    // The per-record byte is UnlockableItem::mIsNew (TU3 82503B60 reads it, LoadData 82505000 restores it, SaveData 82505150
+    // writes it; Unlock 82503C30 sets 1 for a profile grant, 0 for a DLC grant). is_new = the profile record's byte (false when absent).
+    bool is_new(std::uint32_t category,std::uint32_t name_hash) const;
+    // 82511688 (park backend reset, run by the world-unload handler 828A2A08 when the unloaded world is a skate park): every
+    // profile record of `category` gets mIsNew = 0. Returns the records changed.
+    std::size_t clear_new(std::uint32_t category);
 };
 std::uint32_t native_unlock_name_hash(std::string_view);
 // Raw SKATER.P payload support preserves all unknown components. Xbox platform

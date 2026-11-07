@@ -33,7 +33,9 @@ TickIntents InputListener::tick(ActionMap& map, const ListenerContext& context) 
     for (const auto& i : produce_grind(controller_)) publish(i);
     if (context.offboard_observation)
         for (const auto& i : produce_offboard_analog(controller_, *context.offboard_observation)) publish(i);
-    for (const auto& i : produce_offboard_discrete(controller_, context.actor_flags, context.air_reckoning_active)) publish(i);
+    for (const auto& i : produce_offboard_discrete(controller_, context.actor_flags, context.air_reckoning_active,
+                                                   context.object_move ? &*context.object_move : nullptr))
+        publish(i);
     // ==== skate3-phys ==== NoInput after every producer (Skate 2 port's Skate 3 animation_phase.rs; TU3 8259ADC8).
     const bool pushing = out.action_intents.contains("NewPush") || out.action_intents.contains("Pushing");
     if (no_input(controller_, pushing, context.air_reckoning_active)) publish({"NoInput", 1.0f});

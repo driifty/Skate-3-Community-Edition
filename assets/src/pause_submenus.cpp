@@ -889,14 +889,15 @@ std::optional<AptValue> ImportSkaterScreen::native(std::string_view object, std:
 // ================================================================ skate.Park: ParkSetup
 ParkSetupScreen::ParkSetupScreen(std::shared_ptr<const AptMovieContext> movie) : RetailScreen(std::move(movie), "ParkSetup", {"SkatePark"}) {}
 void ParkSetupScreen::on_prepare() {
-    if (!lots_.empty()) return;
-    for (const auto& r : read_records(data_dir / "parks.txt")) {
+    if (!lots_.empty() && !records) return;
+    lots_.clear(); // the host's records are read again (the DLC packs' lots join once their vaults are loaded)
+    for (const auto& r : records ? records() : read_records(data_dir / "parks.txt")) {
         if (r[0] == "lot" && r.size() >= 4) lots_.push_back({r[1], r[2], r[3], {}});
         else if (r[0] == "template" && r.size() >= 6 && !lots_.empty()) lots_.back().templates.push_back({r[2], r[3], r[4], r[5]});
     }
     if (lots_.empty()) events.push_back("ParkSetup: no private/menu/parks.txt (run tools/menus/export_menu_data.py)");
 }
-void ParkSetupScreen::on_open() { bar_ = lot_ = template_ = 0; queue_state(0); } // OnEnter 0x825D1BF8: indices 0, then the refresh
+void ParkSetupScreen::on_open() { if (records) on_prepare(); bar_ = lot_ = template_ = 0; queue_state(0); } // OnEnter 0x825D1BF8: indices 0, then the refresh
 bool ParkSetupScreen::on_input(FeInput in) { // ReceiveInput 0x825D28C0 (the movie has no UpdateInput)
     const int lots = static_cast<int>(lots_.size());
     const int templates = lots ? static_cast<int>(lots_[static_cast<std::size_t>(lot_)].templates.size()) : 0;
@@ -1032,6 +1033,7 @@ int CommonBrowserScreen::data_ready_mode() const { return content_ == Content::p
 void CommonBrowserScreen::on_prepare() { // the saved parks, read again on every open (the editor and Save Park write them)
     parks_.clear();
     if (content_ != Content::parks) return; // HOST: the port saves no replays or photos
+    if (list_parks) { parks_ = list_parks(); return; }
     for (const auto& r : read_records(data_dir / "parks.txt")) {
         if (r[0] != "lot" || r.size() < 4) continue;
         const auto stem = r[3].starts_with("DIST_") ? r[3].substr(5) : r[3];
@@ -1050,7 +1052,14 @@ void CommonBrowserScreen::on_prepare() { // the saved parks, read again on every
         parks_.push_back({r[1], r[2], r[3], date, name});
     }
 }
+void CommonBrowserScreen::refresh() {
+    on_prepare();
+    index_ = std::clamp(index_, 0, std::max(0, static_cast<int>(parks_.size()) - 1));
+    window_ = index_ / 8 * 8;
+    queue_state(data_ready_mode());
+}
 void CommonBrowserScreen::on_open() { // OnEnter 0x826211F8: selection 0, then the local provider's data arrives
+    if (list_parks) on_prepare(); // the container's records as they are now (Save Park / delete change them)
     index_ = window_ = 0;
     queue_state(browser_wait_for_data);
     queue_state(data_ready_mode());
@@ -1076,7 +1085,13 @@ bool CommonBrowserScreen::on_input(FeInput in) { // ReceiveInput 0x82621778
     return false;
 }
 std::optional<AptValue> CommonBrowserScreen::native(std::string_view object, std::string_view method, std::span<const AptValue> args) {
-    if (object == "Game" && method == "ImageRenderer_MemcardLoad") return AptValue{}; // HOST: no saved screenshots
+    if (object == "Game" && method == "ImageRenderer_MemcardLoad") { // image_renderer.LoadMemcardTexture(10, id): the item's .H thumbnail
+        const auto id = static_cast<std::uint32_t>(arg_number(args, args.size() >= 3 ? args.size() - 2 : 1));
+        const auto index = args.empty() ? AptValue{} : args.back();
+        if (memcard_texture) if (const auto name = memcard_texture(id); !name.empty())
+            return invoke(AptValue::of("Game"), "ImageRenderer_Load", std::array{AptValue::of(name), index});
+        return AptValue{};
+    }
     if (object != "CommonBrowser") return std::nullopt;
     const int count = static_cast<int>(parks_.size());
     if (method == "GetTitle") // INFERRED: the provider's title (vt+24) is not traced; the crossbar label of the entry
@@ -1091,10 +1106,10 @@ std::optional<AptValue> CommonBrowserScreen::native(std::string_view object, std
         if (i < 0 || i >= count) return AptValue{};
         const auto& park = parks_[static_cast<std::size_t>(i)];
         const std::string name = !park.name.empty() ? park.name : localize ? utf8(localize(park.title)) : park.title;
-        return array({AptValue::of(name), AptValue::of("0.00"), AptValue::of("0"), AptValue::of(0), AptValue::of(false), AptValue::of(""),
+        return array({AptValue::of(name), AptValue::of("0.00"), AptValue::of(static_cast<int>(park.id)), AptValue::of(0), AptValue::of(false), AptValue::of(""),
                       AptValue::of(0), AptValue::of(""), AptValue::of(0), AptValue::of(park.title), AptValue::of("ID_TAG_NONE"), AptValue::of(""),
                       AptValue::of(""), AptValue::of(park.date), AptValue::of(0), AptValue::of(0), AptValue::of(false), AptValue::of(0.0),
-                      AptValue::of(name), AptValue::of(""), AptValue::of(false)});
+                      AptValue::of(name), AptValue::of(park.author), AptValue::of(false)});
     }
     if (method == "OnMediaThumbSelected") { // TU3 loads the park (asking first when the current one has unsaved changes)
         const int i = static_cast<int>(arg_number(args, 0));
@@ -1105,11 +1120,17 @@ std::optional<AptValue> CommonBrowserScreen::native(std::string_view object, std
     if (method == "GetTopLevelTabNames" || method == "GetBottomLevelTabNames" || method == "GetBottomLevelTabIconNames") return array({});
     if (method == "GetSpaceAvailableText") return AptValue::of("");
     if (method == "ShowSelectButton") return AptValue::of(count > 0);
-    if (method == "ShouldShowSpaceAvailableText" || method == "ShowDeleteButton" || method == "ShowDeleteBookmarkButton" || method == "ShowBookmarkButton" ||
+    if (method == "ShowDeleteButton") return AptValue::of(count > 0 && static_cast<bool>(delete_park)); // local parks can be deleted
+    if (method == "OnMediaThumbDelete") {
+        const int i = static_cast<int>(arg_number(args, 0));
+        if (i >= 0 && i < count && delete_park) delete_park(parks_[static_cast<std::size_t>(i)]);
+        return AptValue{};
+    }
+    if (method == "ShouldShowSpaceAvailableText" || method == "ShowDeleteBookmarkButton" || method == "ShowBookmarkButton" ||
         method == "ShowUploadButton" || method == "ShowFeatureButton" || method == "ShowPlayerFeatureButton" || method == "IsOnline" ||
         method == "GetIsFromWebKit" || method == "GetHasOnlineContentError")
         return AptValue::of(false); // HOST: no delete (the layout files are the port's saves), nothing online
-    if (method == "SignInToOnline" || method == "OnMediaThumbDelete" || method == "OnMediaThumbUpload" || method == "OnMediaThumbBookmark" ||
+    if (method == "SignInToOnline" || method == "OnMediaThumbUpload" || method == "OnMediaThumbBookmark" ||
         method == "OnMediaThumbFeature")
         return AptValue{};
     return std::nullopt;
@@ -1137,7 +1158,7 @@ void TextEntryPopup::erase() {
 }
 bool TextEntryPopup::on_input(FeInput in) {
     if (in == FeInput::select) { // the keyboard's accept (an empty name keeps the old one)
-        if (accepted && !text_.empty()) accepted(text_);
+        if (accepted) accepted(text_); // message 124: the host keeps the old name for an empty entry, then saves
         return true;
     }
     return in == FeInput::back; // cancel
@@ -1151,6 +1172,34 @@ std::optional<AptValue> TextEntryPopup::native(std::string_view object, std::str
     if (method == "GetNumOptions") return AptValue::of(1); // one option: the A button reads Continue
     if (method == "GetOption") return AptValue::of("ID_COMMON_CONTINUE");
     if (method == "IsPopupCancelable") return AptValue::of(true);
+    return std::nullopt;
+}
+
+// ================================================================ Option popups (popup/sk8popup)
+ChoicePopup::ChoicePopup(std::shared_ptr<const AptMovieContext> movie) : RetailScreen(std::move(movie), "Popup", {"Popup"}) {}
+void ChoicePopup::on_open() {
+    index_ = std::clamp(default_option, 0, std::max(0, static_cast<int>(options.size()) - 1));
+    queue_state(0);
+    if (auto* p = player()) p->root().set_visible(true); // ScreenManager.ShowScreen(id, 'true'), as TextEntryPopup
+}
+bool ChoicePopup::on_input(FeInput in) {
+    const int n = static_cast<int>(options.size());
+    if (in == FeInput::up && index_ > 0) --index_;
+    else if (in == FeInput::down && index_ + 1 < n) ++index_;
+    else if (in == FeInput::select && n > 0) { if (chosen) chosen(index_); return true; }
+    else if (in == FeInput::back && cancelable) { if (cancelled) cancelled(); return true; }
+    return false;
+}
+std::optional<AptValue> ChoicePopup::native(std::string_view object, std::string_view method, std::span<const AptValue> args) {
+    if (object != "Popup") return std::nullopt;
+    if (method == "GetDescription") return AptValue::of(description_id);
+    if (method == "GetTitle") return AptValue::of(title_id);
+    if (method == "GetNumOptions") return AptValue::of(static_cast<int>(options.size()));
+    if (method == "GetOption") {
+        const auto i = static_cast<std::size_t>(std::max(0.0, arg_number(args, 0)));
+        return AptValue::of(i < options.size() ? options[i] : std::string("#"));
+    }
+    if (method == "IsPopupCancelable") return AptValue::of(cancelable);
     return std::nullopt;
 }
 
@@ -1172,6 +1221,161 @@ const ParkEditModel::Item* ParkEditModel::current_item() const {
     const auto& items = subs[static_cast<std::size_t>(sub_index)].items;
     return item_index >= 0 && static_cast<std::size_t>(item_index) < items.size() ? &items[static_cast<std::size_t>(item_index)] : nullptr;
 }
+// ---- the catalogue preview (research/park_editor/remaining.md 1.4 Port, RECOVERED) ----
+// 825D1480 RefreshItem (after an item move, entering the items, a size / style change, SetMode 2 with E+719 / S+89 == 0): when the
+// (super, sub) has items: an item other than cat+100 drops the held one (8288D330); cat+96 = the item, cat+104 = terrain, the model
+// queued for streaming (Cm+32 / +44, max 2, Cm+40 = 1), cat+108 = 1.
+void ParkEditModel::refresh_item() {
+    const auto* item = current_item();
+    if (!item || !sim) return;
+    if (item->asset != preview_asset && sim->cancel) sim->cancel();
+    preview_asset = item->asset;
+    stream_asset = item->asset; // Cm+32 (read by 0x8288F048 while G+5965)
+    preview_pending = true;
+}
+// 825D10A8 (leaving the catalogue, not to the quick menu / a popup): unless cat+16 (A kept it) 8288D330 and cat+96..108 = 0.
+void ParkEditModel::leave_catalogue() {
+    if (preview_kept) return;
+    if (sim && sim->cancel) sim->cancel();
+    preview_asset.clear();
+    preview_pending = false;
+}
+// OnUpdate 825C84A8 (state 53, E+68 == 2) / 825C6058 (state 55, S+60 == 2), both while G+6014: 825D15C8 creates the requested
+// preview once 8287F178 reports the model set streamed (HOST: the port's model library loads synchronously, so the next update):
+// 82882060 of the current (super, sub, item) -> G+6049, the held item via the Sim hook; cat+108 = 0. State 53 then sends RefreshInfo
+// (27) once E+700 is set and nothing is pending (E+700 = 0). The quick menu's OnUpdate 825CE320 runs 825D15C8 too while G+6048
+// (opened from the catalogue: E+68 = 6, E+528 = 2), e.g. after its style change re-requested the item (825CCA18).
+void ParkEditModel::preview_tick() {
+    if (!sim || !(fe_mode == 2 || (!world_spawner && fe_mode == 6 && resume_mode == 2))) return;
+    if (preview_pending) {
+        const auto* item = current_item();
+        const bool unlocked = item ? unlock_state(*item).unlocked : true;
+        if (sim->preview && !preview_asset.empty()) sim->preview(preview_asset, unlocked);
+        preview_pending = false;
+    }
+    if (!world_spawner && fe_mode == 2 && info_pending && !preview_pending) {
+        info_pending = false;
+        if (send_state) send_state(27);
+    }
+}
+// 82881C00 (manipulate X with exactly one held record, before 8288D398): the catalogue's size filter Cm+256 = the model's size class
+// (when non-zero), its visual type Cm+248 = the model's style (when not -1), rebuilt (8287FE88 + 82880708) when either changed;
+// then every (super, sub) is searched for the model (first item index in a sub; the LAST (super, sub) holding it wins); found ->
+// E+104 / +112 / +120 (E+128 = the style index, 825D0EF8 recount). INFERRED: matched by recipe name (TU3 compares the model id's
+// low word, record +68).
+bool ParkEditModel::find_in_catalogue(std::string_view name) {
+    const int size = size_of(name), style = style_of(name);
+    if (size != 0) size_filter = size;
+    if (style != -1) style_index = style;
+    if (size != 0 || style != -1) refilter();
+    bool found = false;
+    for (std::size_t s = 0; s < supers.size(); ++s)
+        for (std::size_t b = 0; b < supers[s].subs.size(); ++b) {
+            const auto& items = supers[s].subs[b].items;
+            for (std::size_t i = 0; i < items.size(); ++i)
+                if (items[i].name == name) {
+                    super_index = static_cast<int>(s); sub_index = static_cast<int>(b); item_index = static_cast<int>(i);
+                    found = true;
+                    break;
+                }
+        }
+    return found;
+}
+ParkEditModel::UnlockState ParkEditModel::unlock_state(const Item& item) const {
+    if (item.unlock.empty() || !sim || !sim->unlock_state) return {}; // no tag: unlocked, no lock reason (82882060 / 82881F40 / ...)
+    return sim->unlock_state(item.unlock);
+}
+// Popup templates (FrontEndManager::OpenPopup 825DECD8, 14-dword records at 0x83028050 + id * 0x38, RECOVERED in the IDA copy
+// sk83_tu3-pe-preview.i64): +4 title, +8 text, +0x10 option count, +0x18.. options; +0 style, +0xC cancellable and +0x14 default 0.
+// The EA Nation rows (sk83_tu3-pe-store.i64, research/private/tu3/symbols/pe-store/pop1/popups.txt): 0x26 is cancellable (B) with no
+// option (825DEDD8 adds the 30 s timeout 826EF690); the others are style 0, not cancellable, default 0.
+const ParkEditModel::PopupTemplate* ParkEditModel::popup_template(int id) {
+    struct Row { int id; PopupTemplate t; };
+    static constexpr std::array<Row, 14> kRows{{
+        {0x26, {"ID_EANATION", "ID_ONLINE_SIGNING_IN", {"", ""}, 0}},
+        {0x2A, {"ID_EANATION", "ID_ONLINE_SIGNIN_CANCELLED", {"ID_COMMON_OK", ""}, 1}},
+        {0x4A, {"ID_EANATION", "ID_ONLINE_DISCONNECT_FROM_EA_SERVER", {"ID_COMMON_OK", ""}, 1}},
+        {0x50, {"ID_EANATION", "ID_ONLINE_DISCONNECT_NO_NETWORK_CABLE", {"ID_COMMON_OK", ""}, 1}},
+        {0x55, {"ID_EANATION", "ID_ONLINE_DISCONNECT_FROM_XBL_SP", {"ID_COMMON_OK", ""}, 1}},
+        {0x7E, {"ID_EANATION", "ID_ONLINE_SIGNIN_FAILED_EA_SERVER", {"ID_COMMON_OK", ""}, 1}},
+        {0x83, {"ID_EANATION", "ID_ONLINE_INVALID_GAMERTAG", {"ID_COMMON_OK", ""}, 1}},
+        {0xBC, {"ID_ERROR_SKATE_PARK", "ID_SKATEPARK_PROGRESSION_LOCKED", {"ID_COMMON_YES", "ID_COMMON_NO"}, 2}},
+        {0xBD, {"ID_ERROR_SKATE_PARK", "ID_SKATEPARK_BUYTHEDLC", {"ID_COMMON_YES", "ID_COMMON_NO"}, 2}},
+        {0xBE, {"ID_ERROR_SKATE_PARK", "ID_SKATEPARK_DRPEPPERLOCK", {"ID_COMMON_OK", ""}, 1}},
+        {0xBF, {"ID_ERROR_SKATE_PARK", "ID_SKATEPARK_DLCPROGRESSIONLOCK", {"ID_COMMON_OK", ""}, 1}},
+        {0xC0, {"ID_ERROR_SKATE_PARK", "ID_SKATEPARK_ASSET_PROGRESSION_LOCKED", {"ID_COMMON_YES", "ID_COMMON_NO"}, 2}},
+        {0xC1, {"ID_ERROR_SKATE_PARK", "ID_SKATEPARK_ASSET_DLC_LOCKED", {"ID_COMMON_YES", "ID_COMMON_NO"}, 2}},
+        {0xC2, {"ID_ERROR_SKATE_PARK", "ID_SKATEPARK_DRPEPPERLOCKEDASSET", {"ID_COMMON_OK", ""}, 1}}}};
+    for (const auto& r : kRows) if (r.id == id) return &r.t;
+    return nullptr;
+}
+// YES on 0xC0 / 0xC1 (825CAB28 / 825CAA38, state 55: 825C6378 / 825C6280) sends flow message 95; 82700940 runs the purchase only when
+// the Plasma (EA Nation) state is 11, else StateOnlineSignIn::DoSignIn(1): popup 0x26 and the connect (event 11 -> HandleConnect
+// 8272D378 -> the Plasma connect -> Blaze ConnectionManager 82A0B140: state 6, NetConnConnect 82A1BCF0). Without a network address
+// (no gateway / DNS: NetConnUpdateIspStatus 82A1AAE8 never reports '+isp') the connection's idle 82A0B7B8 leaves state 6 for 3 with
+// 0x40060000 after 2000 ms (silent: its own timer; not silent: NetConn state 2's 2000 ms wait -> '-svc'), the dispatcher 829967B8
+// passes (old 6, new 3) to the Sk8 listener 82739288 -> Sk8AppMan::ThrowError(6, 156, 0x40060000); the sign-in's update 826EEF80
+// closes 0x26 and opens 82505868(BE, 6, 156, ..) (82505E54: IsCurrentUserSignedIn(toLive) ? (link ? 0x7E : 0x50) : 0x83).
+int ParkEditModel::store_flow_offline_popup(bool signed_in_to_live, bool ethernet_link) {
+    if (!signed_in_to_live) return 0x83; // ID_ONLINE_INVALID_GAMERTAG ("You need to be signed into Xbox LIVE ...")
+    return ethernet_link ? 0x7E : 0x50;  // ID_ONLINE_SIGNIN_FAILED_EA_SERVER / ID_ONLINE_DISCONNECT_NO_NETWORK_CABLE
+}
+// 826EF690 (0x26 still shown after 30000 ms, Plasma not logged in): signed in to LIVE with a link ? (3, 52) : (6, 100, -1). This is
+// 82505868's answer to (6, 100) (case 'd', 82743FC0 == 0): LIVE ? (link ? 0x4A : 0x50) : 0x55.
+int ParkEditModel::store_flow_timeout_popup(bool signed_in_to_live, bool ethernet_link) {
+    if (!signed_in_to_live) return 0x55; // ID_ONLINE_DISCONNECT_FROM_XBL_SP
+    return ethernet_link ? 0x4A : 0x50;  // ID_ONLINE_DISCONNECT_FROM_EA_SERVER / ID_ONLINE_DISCONNECT_NO_NETWORK_CABLE
+}
+void ParkEditModel::locked_popup_choice(int id, int option) {
+    if (option == 0 && (id == 0xC0 || id == 0xC1)) input_on = false; // 825CAB58 / 825CAA60 (S+90: 825C63A8 / 825C62AC); E+52 kept
+    else fe_paused = false;                                            // 825CABEC / 825CAB14 / 825CAC0C: E+52 (S+52) = 0
+}
+std::optional<std::array<float, 2>> ObjectDropperScreen::feng_shui_bar(bool dynamic) const {
+    if (!model_.sim) return std::nullopt; // FE states 53 and 55 (the spawner's movie draws the props bar only)
+    return dynamic ? model_.smackable_bar : model_.terrain_bar;
+}
+int ParkEditModel::size_of(std::string_view name) { // the THIRD token ("ba_bigstairs_lrg_Downtown" -> "lrg")
+    if (name.size() < 4 || name[2] != '_') return 0;
+    const auto second = name.find('_', 3);
+    if (second == std::string_view::npos) return 0;
+    const auto third = name.find('_', second + 1);
+    std::string t(name.substr(second + 1, third == std::string_view::npos ? std::string_view::npos : third - second - 1));
+    for (auto& c : t) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return t == "sm" || t == "sml" ? 1 : t == "md" || t == "med" ? 2 : t == "lg" || t == "lrg" ? 3 : 0;
+}
+int ParkEditModel::style_of(std::string_view name) const {
+    const auto at = name.rfind('_');
+    if (at == std::string_view::npos) return -1;
+    std::string suffix(name.substr(at + 1));
+    for (auto& c : suffix) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    for (std::size_t i = 0; i < visual_types.size(); ++i) {
+        std::string s = visual_types[i].style;
+        for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (s == suffix) return static_cast<int>(i);
+    }
+    return -1;
+}
+void ParkEditModel::refilter() {
+    supers.clear();
+    const int style = visual_types.empty() ? -1 : style_index;
+    for (const auto& sp : catalog) {
+        Super out{sp.name, sp.label, sp.icon, {}};
+        for (const auto& sb : sp.subs) {
+            Sub kept{sb.name, sb.label, sb.icon, {}};
+            for (const auto& it : sb.items) {
+                const int s = style_of(it.name), z = size_of(it.name);
+                if ((style == -1 || s == -1 || s == style) && (size_filter == 0 || z == 0 || z == size_filter)) kept.items.push_back(it);
+            }
+            if (!kept.items.empty()) out.subs.push_back(std::move(kept));
+        }
+        if (!out.subs.empty()) supers.push_back(std::move(out));
+    }
+    const auto clamp = [](int v, std::size_t n) { return n ? std::clamp(v, 0, static_cast<int>(n) - 1) : 0; };
+    super_index = clamp(super_index, supers.size());
+    const auto* subs = supers.empty() ? nullptr : &supers[static_cast<std::size_t>(super_index)].subs;
+    sub_index = clamp(sub_index, subs ? subs->size() : 0);
+    item_index = clamp(item_index, subs && !subs->empty() ? (*subs)[static_cast<std::size_t>(sub_index)].items.size() : 0);
+}
 ObjectDropperScreen::ObjectDropperScreen(std::shared_ptr<const AptMovieContext> movie, ParkEditModel& model)
     : RetailScreen(std::move(movie), "ObjectDropper", {"SkatePark"}), model_(model) {}
 AptValue ObjectDropperScreen::global(std::string_view name) {
@@ -1186,7 +1390,7 @@ AptValue ObjectDropperScreen::global(std::string_view name) {
     return RetailScreen::global(name);
 }
 void ObjectDropperScreen::on_prepare() {
-    if (!model_.supers.empty()) return;
+    if (!model_.supers.empty() || model_.sim) return; // park worlds: the host builds the catalogue from the game data
     for (const auto& r : read_records(data_dir / "park_catalog.txt")) {
         if (r[0] == "super" && r.size() >= 4) model_.supers.push_back({r[1], r[2], r[3], {}});
         else if (r[0] == "sub" && r.size() >= 5 && !model_.supers.empty()) model_.supers.back().subs.push_back({r[2], r[3], r[4], {}});
@@ -1196,14 +1400,414 @@ void ObjectDropperScreen::on_prepare() {
     if (model_.supers.empty()) events.push_back("ObjectDropper: no private/menu/park_catalog.txt (run tools/park/convert_park_objects.py, then tools/menus/export_menu_data.py)");
 }
 void ObjectDropperScreen::on_open() {
+    model_.send_state = [this](int state) { queue_state(state); };
+    if (model_.sim && model_.world_spawner) { // FE state 55: OnEnter 825C5AF8 -> 825C5B78, screen loaded 825C6168, then SetMode(1) (825C6018)
+        if (std::exchange(model_.spawner_resume, false)) { // HOST: back from a popup (no overlay popups in the port): S+60 resumes
+            const int mode = model_.fe_mode;
+            model_.fe_mode = 0;
+            model_.set_spawner_mode(mode >= 1 && mode <= 3 ? mode : 1);
+            return;
+        }
+        model_.fe_paused = false; model_.input_on = true; // UpdateOnEnter 82D09998: S+52 = 0; OnEnter 825C5AF8: S+90 = 1
+        model_.fe_mode = 0; model_.duplicate = false; model_.hint = 0; model_.control = 2;   // S+88 = 0, S+76 = 0, S+68 = 2 (825C5B78)
+        model_.preview_asset.clear(); model_.preview_pending = model_.preview_kept = false;
+        model_.selecting_sub = false; // S+89: not reset by 825C5B78 (ctor NF); the screen opens on GotoItems (INFERRED: the items list)
+        queue_state(29);              // 825C6168: S+52 = 0, S+90 = 1, SetState(29 GotoItems)
+        model_.set_spawner_mode(1);
+        return;
+    }
+    if (model_.sim && !model_.world_spawner) { // OnEnter 825C79E0, then SetMode(1)
+        if (std::exchange(model_.popup_resume, false)) { // HOST: back from a popup (its callback E+52 = 0): the movie was rebuilt, E+68 resumes
+            const int mode = model_.fe_mode;
+            model_.fe_mode = 0; model_.control = 2;
+            model_.set_fe_mode(mode >= 1 && mode <= 3 ? mode : 1);
+            if (model_.fe_mode == 2 && !model_.selecting_sub) queue_state(29); // the items list again (GotoItems)
+            return;
+        }
+        model_.fe_paused = false; model_.input_on = true; // UpdateOnEnter 82D09998: E+52 = 0; OnEnter 825C79E0: E+708 = 1 (825C7A24)
+        model_.preview_asset.clear(); model_.preview_pending = model_.preview_kept = model_.info_pending = false; // G.Leave dropped it
+        model_.fe_mode = 0; model_.control = 2; model_.hint = 0; model_.duplicate = model_.fine_tune = model_.a_armed = false;
+        model_.picked_from_park = model_.y_deleting = false; model_.group_hold = 0; model_.lockout_ms = 0.f;
+        model_.set_fe_mode(1);
+        return;
+    }
     model_.mode = ParkEditModel::Mode::free_cam;
     model_.held.clear();
     model_.cursor.reset();
     queue_state(dropper_free_cam);
 }
+// ---- the TU3 editor (park worlds), research notes park-editor-fe.md 1.2 / 2.1-2.4 ----
+namespace {
+constexpr std::uint64_t snd(std::uint32_t high) { return std::uint64_t(high) << 32; } // GlobalFEPlaySound key: hash << 32
+}
+void ParkEditModel::set_fe_mode(int next) { // SetMode 825CC4F8
+    if (next == fe_mode || !sim) return;
+    const int old = fe_mode;
+    lockout_ms = 0.f;
+    if (old == 2 && next != 5 && next != 6) { // leaving the catalog: 8288DBC8(1, 0), 8288DB00(0), G+5965 = G+5864 = 0, 825D10A8, B 300 ms
+        if (sim->set_validity) sim->set_validity(true, false);
+        if (sim->set_preview) sim->set_preview(false);
+        if (sim->set_catalogue_budget) sim->set_catalogue_budget(false); // G+5965 = 0
+        if (sim->set_fixed_camera) sim->set_fixed_camera(false);
+        leave_catalogue();
+        lockout_ms = 300.f;
+    }
+    if (old == 3) { if (next != 5 && next != 6) picked_from_park = false; control = 2; if (sim->set_tuning) sim->set_tuning(0); }
+    if (old == 4) { if (sim->set_tuning) sim->set_tuning(0); if (next != 6 && sim->end_group) sim->end_group(); group_hold = 0; }
+    if (old == 1 && sim->set_tuning) sim->set_tuning(0);
+    if (old == 5 || old == 6) lockout_ms = 300.f;
+    if (next == 5 || next == 6) resume_mode = old;
+    fe_mode = next;
+    const auto send = [&](int s) { if (send_state) send_state(s); };
+    switch (next) {
+    case 1: a_held_ms = 0.f; a_armed = false; send(0); if (sim->set_mode) sim->set_mode(1); if (sim->set_tuning) sim->set_tuning(1); break;
+    case 2: // E+700 = 1; G.SetMode(0); 8288DBC8(0, 0); 8288DB00(1); G+5965 = 1, G+5840 = G+5844 = 0, G+5864 = 1; 825D0EF8; cat+16 = 0;
+            // sound; E+719 (kept from before: TU3 does not reset it here) ? 8288D330 + cat+96..108 = 0 : 825D1480; SetState(1)
+        info_pending = true;
+        if (sim->set_mode) sim->set_mode(0);
+        if (sim->set_validity) sim->set_validity(false, false);
+        if (sim->set_preview) sim->set_preview(true);
+        if (sim->set_catalogue_budget) sim->set_catalogue_budget(true); // G+5965 = 1
+        if (sim->set_fixed_camera) sim->set_fixed_camera(true);
+        preview_kept = false;
+        if (sim->sound) sim->sound(snd(0x06D5C284));
+        if (selecting_sub) { if (sim->cancel) sim->cancel(); preview_asset.clear(); preview_pending = false; }
+        else refresh_item();
+        send(1);
+        break;
+    case 3: hint = 0; send(2); if (sim->set_mode) sim->set_mode(1); if (sim->set_tuning) sim->set_tuning(2); break;
+    case 4: if (sim->set_mode) sim->set_mode(1); if (sim->set_tuning) sim->set_tuning(1);
+            send(15); if (sim->sound) sim->sound(snd(0x946E6B4A)); if (sim->begin_group) sim->begin_group(); group_hold = 1; break;
+    case 5: case 6: if (duplicate) { duplicate = false; send(22); } if (sim->set_mode) sim->set_mode(0); break;
+    default: if (sim->set_mode) sim->set_mode(0); break;
+    }
+}
+static bool dropper_tu3_input(ParkEditModel& m, int key, const std::function<void(int)>& send) {
+    auto& s = *m.sim;
+    const auto sound = [&](std::uint32_t h) { if (s.sound) s.sound(snd(h)); };
+    const auto call = [](const std::function<bool()>& f) { return f && f(); };
+    const int supers = static_cast<int>(m.supers.size());
+    const int subs = supers ? static_cast<int>(m.supers[static_cast<std::size_t>(m.super_index)].subs.size()) : 0;
+    const int items = subs ? static_cast<int>(m.supers[static_cast<std::size_t>(m.super_index)].subs[static_cast<std::size_t>(m.sub_index)].items.size()) : 0;
+    const auto wrap = [](int v, int n) { return n > 0 ? ((v % n) + n) % n : 0; };
+    switch (m.fe_mode) {
+    case 1: // free cam 825CBB18
+        switch (key) {
+        case 9: if (call(s.has_hover)) { sound(0x1DAA5144); m.duplicate = true; send(22); } break;
+        case 53: if (m.duplicate) { m.duplicate = false; send(22); } break;
+        case 0: sound(0x1A5383D3); if (s.leave) s.leave(true); m.set_fe_mode(0); return true;   // 825CB440 to the pause menu
+        case 3: if (m.lockout_ms > 0.f) break; if (s.leave) s.leave(false); m.set_fe_mode(0); return true; // 825CB440 (flow 119)
+        case 1: if (s.open_quick_menu) { sound(0x31D866E5); s.open_quick_menu(); } break;
+        case 5: if (!call(s.holding) || !m.lt_held) m.set_fe_mode(2); break;
+        case 4:
+            if (call(s.has_hover)) {
+                if (!m.y_deleting) { if (s.snapshot) s.snapshot(); m.y_deleting = true; m.y_repeat_ticks = 60; m.y_ticks = 0; }
+                if (call(s.delete_hover)) { m.dirty = true; send(19); sound(0xB388FC9B); send(18); }
+            }
+            break;
+        case 2: if (call(s.has_hover)) m.a_armed = true; break;
+        case 48: m.y_deleting = false; send(0); break;
+        case 46:
+            if (!m.a_armed) break;
+            m.a_armed = false; m.a_held_ms = 0.f;
+            if (m.lt_held) { // clone what is highlighted (FreeCam_Clone)
+                if (call(s.clone_hover)) { sound(0x608EAD63); m.set_fe_mode(3); }
+                else if (s.object_limit_popup) s.object_limit_popup();
+            } else if (call(s.has_hover)) { // FreeCam_PickUp
+                if (s.snapshot) s.snapshot();
+                if (call(s.pick_up)) { m.picked_from_park = true; sound(0xBF67C43D); m.set_fe_mode(3); }
+            }
+            break;
+        }
+        return false;
+    case 2: // catalog 825CAC18
+        switch (key) {
+        case 3:
+            sound(0x9886E6FF);
+            if (m.selecting_sub) m.set_fe_mode(1);
+            else { // 8288D330 (the preview dropped), cat+96 = (1, 0), cat+104 = cat+108 = 0, E+719 = 1, GotoSubCategories
+                if (s.cancel) s.cancel();
+                m.preview_asset.clear(); m.preview_pending = false;
+                m.selecting_sub = true; send(28);
+            }
+            break;
+        case 1: // the quick menu from the items list when the current item is unlocked (82882060)
+            if (const auto* item = m.current_item(); !m.selecting_sub && item && m.unlock_state(*item).unlocked && s.open_quick_menu) s.open_quick_menu();
+            break;
+        case 2:
+            if (m.selecting_sub) { if (items) { sound(0xEA167A71); m.selecting_sub = false; m.item_index = 0; m.refresh_item(); send(29); } }
+            else if (const auto* item = m.current_item(); item && !m.preview_pending) { // E+188 == 0
+                const auto lock = m.unlock_state(*item);
+                if (lock.unlocked) { // 8288EE08 (CanPlace of cat+100), then the held preview is the manipulated item (cat+16 = 1)
+                    if (s.preview_budget && !s.preview_budget(item->asset)) { if (s.object_limit_popup) s.object_limit_popup(); break; } // 825C8E20
+                    m.dirty = true; m.preview_kept = true; sound(0xAAC64840);
+                    m.set_fe_mode(3);
+                    if (s.auto_zoom) s.auto_zoom(); // 8288D488
+                    std::cout << "PARK_EDITOR catalogue A: " << item->name << " held from the preview\n";
+                } else if (lock.drpepper) { if (s.locked_popup) { m.fe_paused = true; s.locked_popup(0xC2); } } // 82881F40: E+52 = 1 (825CAE8C), ID_SKATEPARK_DRPEPPERLOCKEDASSET
+                else if (lock.withheld) { sound(0x2F2CAED4); std::cout << "PARK_EDITOR locked item " << item->name << ": withheld (sound 0x2F2CAED4, no popup)\n"; } // 82881D90
+                else if (s.locked_popup) { m.fe_paused = true; s.locked_popup(lock.dlc ? 0xC1 : 0xC0); } // 82881E68: DLC offer, else progression (E+52 = 1, 825CAF18)
+            }
+            break;
+        case 5: // X: RefreshSize 825D1948, only when the selected item has a size class
+            if (const auto* it = m.current_item(); it && !m.selecting_sub && ParkEditModel::size_of(it->name) == 0)
+                std::cout << "PARK_EDITOR catalogue size unchanged: " << it->name << " has no size class\n";
+            if (const auto* it = m.current_item(); it && !m.selecting_sub && ParkEditModel::size_of(it->name) != 0) {
+                m.info_pending = true; // E+700
+                if (m.size_filter >= 1 && m.size_filter <= 3) m.size_filter = m.size_filter % 3 + 1;
+                m.refilter();
+                std::size_t shown = 0;
+                for (const auto& sp : m.supers) for (const auto& sb : sp.subs) shown += sb.items.size();
+                std::cout << "PARK_EDITOR catalogue size " << m.size_filter << ": " << shown << " items\n";
+                m.refresh_item(); // 825D1948 and 825CCA18 both end in 825D1480
+                sound(0x19562DCD);
+                send(24);
+            }
+            break;
+        case 7: case 10: // 825D11C0 / 825D1108; from the items list E+719 = 1 and the preview dropped (8288D330)
+            if (supers > 1) {
+                m.info_pending = true;
+                m.super_index = wrap(m.super_index + (key == 7 ? 1 : -1), supers);
+                m.sub_index = m.item_index = 0;
+                if (!m.selecting_sub) { if (s.cancel) s.cancel(); m.preview_asset.clear(); m.preview_pending = false; }
+                m.selecting_sub = true;
+                send(key == 7 ? 4 : 5);
+            }
+            break;
+        case 12: // 825D1280 (sub) / 825D13A8 (item -> 825D1480)
+            m.info_pending = true;
+            if (m.selecting_sub) { m.sub_index = wrap(m.sub_index - 1, subs); m.item_index = 0; send(7); }
+            else { m.item_index = wrap(m.item_index - 1, items); m.refresh_item(); sound(0x19562DCD); send(9); }
+            break;
+        case 13: // 825D1310 (sub) / 825D1410 (item -> 825D1480)
+            m.info_pending = true;
+            if (m.selecting_sub) { m.sub_index = wrap(m.sub_index + 1, subs); m.item_index = 0; send(6); }
+            else if (items > 1) { m.item_index = wrap(m.item_index + 1, items); m.refresh_item(); sound(0x19562DCD); send(8); }
+            break;
+        }
+        return false;
+    case 3: // manipulate 825CA178 (+ 825CA030)
+        switch (key) {
+        case 9: if (call(s.holding)) { sound(0x1DAA5144); m.duplicate = true; send(22); } else m.duplicate = false; break;
+        case 53: m.duplicate = false; send(22); break;
+        case 10: sound(0x9AFAF6AB); m.fine_tune = true; send(23); break;
+        case 54: m.fine_tune = false; send(23); break;
+        case 6: // RB: lock axis (stepped move)
+            if (m.hint == 0) { m.hint = 1; sound(0x9AFAF6AB); send(25); }
+            if (m.control == 2) { sound(0x37220C22); send(13); if (s.set_mode) s.set_mode(3); m.control = 1; }
+            break;
+        case 7: // RT: rotate
+            if (m.hint == 0) { m.hint = 2; send(26); }
+            if (m.control == 2) { sound(0xD170DA55); send(14); if (s.set_mode) s.set_mode(2); m.control = 0; }
+            break;
+        case 50: if (m.hint == 1) m.hint = 0; if (m.control == 1) { send(2); if (s.set_mode) s.set_mode(1); m.control = 2; } break;
+        case 51: if (m.hint == 2) m.hint = 0; if (m.control == 0) { send(2); if (s.set_mode) s.set_mode(1); m.control = 2; } break;
+        case 3:
+            if (m.lockout_ms > 0.f) break;
+            sound(0x9886E6FF);
+            if (s.cancel) s.cancel();
+            if (m.picked_from_park) { m.picked_from_park = false; if (s.restore_snapshot) s.restore_snapshot(); }
+            m.set_fe_mode(1); send(19);
+            break;
+        case 4: if (call(s.delete_held)) { m.dirty = true; sound(0xB388FC9B); m.set_fe_mode(1); send(18); } break;
+        case 5: // put it away, back to the catalogue: one held record first sets the catalogue to it (82881C00), then 8288D398
+            if (m.hint == 0 && call(s.holding)) {
+                if (s.held_name)
+                    if (const auto name = s.held_name(); !name.empty()) {
+                        const bool found = m.find_in_catalogue(name);
+                        std::cout << "PARK_EDITOR catalogue follows " << name << ": size " << m.size_filter << ", style " << m.style_index
+                                  << (found ? ", found at " + std::to_string(m.super_index) + "/" + std::to_string(m.sub_index) + "/" + std::to_string(m.item_index) : std::string(", not listed")) << '\n';
+                    }
+                if (call(s.delete_held)) m.set_fe_mode(2);
+            }
+            break;
+        case 2:
+            if (call(s.place)) {
+                sound(0x409E5DDA); m.dirty = true;
+                if (m.lt_held && call(s.clone_hover)) {} // place and clone: stay holding the clones (PROVISIONAL list)
+                else m.set_fe_mode(1);
+                send(19);
+            } else { sound(0x9A81F2E6); send(19); }
+            break;
+        case 11: // P1+661 = 1, 82888DA8 when an item is held, sound 0x773962FD
+            m.dirty = true;
+            if (call(s.holding) && s.reset_held) s.reset_held();
+            sound(0x773962FD);
+            break;
+        case 1: if (s.open_quick_menu) s.open_quick_menu(); break;
+        }
+        return false;
+    case 4: // group select 825C9818
+        switch (key) {
+        case 3: if (m.lockout_ms <= 0.f) { sound(0x9886E6FF); m.set_fe_mode(1); } break;
+        case 4: sound(0xC23E714F); m.group_hold = 2; break;
+        case 2: sound(0xEA167A71); m.group_hold = 1; break;
+        case 46: case 48: m.group_hold = 0; break;
+        case 5:
+            if (m.lt_held) { if (call(s.clone_hover)) { m.dirty = true; m.set_fe_mode(3); } else if (s.object_limit_popup) s.object_limit_popup(); }
+            else { if (s.snapshot) s.snapshot(); if (call(s.group_pick_up)) { sound(0xBF67C43D); m.picked_from_park = true; m.set_fe_mode(3); } }
+            break;
+        case 1: if (s.open_quick_menu) s.open_quick_menu(); break;
+        }
+        return false;
+    }
+    return false;
+}
+
+// ---- FE state 55: the open-world spawner (vtable 0x82301A58), research/park_editor/entry_exit.md 5.5 / 5.6 (RECOVERED) ----
+void ParkEditModel::set_spawner_mode(int next) { // SetMode 825C7480: S+60 is written before the entry actions; the same mode does nothing
+    if (next == fe_mode || !sim) return;
+    const int old = fe_mode;
+    fe_mode = next;
+    const auto send = [&](int s) { if (send_state) send_state(s); };
+    const auto g_mode = [&](int g) { if (sim->set_mode) sim->set_mode(g); };
+    const auto tuning = [&](int k) { if (sim->set_tuning) sim->set_tuning(k); };
+    const auto validity = [&](bool colouring, bool check_always) { if (sim->set_validity) sim->set_validity(colouring, check_always); };
+    switch (old) { // leaving
+    case 1: validity(true, false); tuning(0); break;                                                // 8288DBC8(1, 0), default tuning
+    case 2: // + 8288DB00(0), G+5965 = 0 (stb at 0x825C7530), 825D10A8
+        validity(true, false); if (sim->set_preview) sim->set_preview(false); if (sim->set_catalogue_budget) sim->set_catalogue_budget(false); leave_catalogue(); break;
+    case 3: hint = 0; validity(true, false); tuning(0); control = 2; break;                         // S+76 = 0, S+68 = 2
+    }
+    switch (next) {
+    case 0: g_mode(0); break;
+    case 1: send(0); g_mode(1); validity(false, false); tuning(0); break;                            // FreeCam
+    case 2: // Catalog: 825D0EF8 (recount), cat+16 = 0; S+89 set -> the preview dropped (8288D330), else 825D1480 (the items)
+        preview_kept = false;
+        if (selecting_sub) { if (sim->cancel) sim->cancel(); preview_asset.clear(); preview_pending = false; }
+        else refresh_item();
+        if (sim->sound) sim->sound(snd(0x06D5C284));
+        g_mode(0); validity(false, false); if (sim->set_preview) sim->set_preview(true);
+        if (sim->set_catalogue_budget) sim->set_catalogue_budget(true); // G+5965 = 1 (stb at 0x825C76AC)
+        send(1);
+        break;
+    case 3: send(2); validity(false, true); g_mode(1); tuning(2); break;                             // Manipulate, manipulate tuning
+    }
+}
+// ReceiveInput 825C61F8 -> 825C70E0 (free cam) / 825C6C68 (catalogue) / 825C66D8 (manipulate). Returns true to close the screen.
+static bool spawner_tu3_input(ParkEditModel& m, int key, const std::function<void(int)>& send) {
+    auto& s = *m.sim;
+    const auto sound = [&](std::uint32_t h) { if (s.sound) s.sound(snd(h)); };
+    const auto call = [](const std::function<bool()>& f) { return f && f(); };
+    const int supers = static_cast<int>(m.supers.size());
+    const int subs = supers ? static_cast<int>(m.supers[static_cast<std::size_t>(m.super_index)].subs.size()) : 0;
+    const int items = subs ? static_cast<int>(m.supers[static_cast<std::size_t>(m.super_index)].subs[static_cast<std::size_t>(m.sub_index)].items.size()) : 0;
+    const auto wrap = [](int v, int n) { return n > 0 ? ((v % n) + n) % n : 0; };
+    const auto popup = [&] { sound(0x9A81F2E6); if (s.object_limit_popup) s.object_limit_popup(); }; // 825C6458
+    switch (m.fe_mode) {
+    case 1: // 825C70E0
+        switch (key) {
+        case 9: if (call(s.has_hover)) { sound(0x1DAA5144); m.duplicate = true; send(22); } break;   // S+88 (RefreshDuplicate)
+        case 53: m.duplicate = false; send(22); break;
+        case 0: m.set_spawner_mode(0); if (s.leave) s.leave(true); return true;                       // 82D0AFA0(56): the pause menu (HOST: 55 closes)
+        case 3: sound(0x90D2BCB8); m.set_spawner_mode(0); if (s.leave) s.leave(false); break;         // LoadScreen(6, 825C5B50 PopState)
+        case 5: m.set_spawner_mode(2); break;
+        case 2:
+            if (m.lt_held) { // S+72: a copy of the hovered prop (825C9780(.., 1, 0) -> 8288EF58 -> 8288D1F0(G, L, 1))
+                if (!call(s.has_hover)) break;
+                if (call(s.clone_hover)) m.set_spawner_mode(3);
+                else popup();
+            } else if (call(s.pick_up)) { sound(0xBF67C43D); m.set_spawner_mode(3); }              // 8288D418
+            break;
+        case 4: if (call(s.has_hover)) { if (call(s.delete_hover)) { send(19); sound(0xB388FC9B); } send(18); } break; // 8288D798
+        case 1: if (m.hint == 0 && !m.duplicate && s.reset_all_popup) s.reset_all_popup(); break;   // 825C6548 Reset All Objects
+        }
+        return false;
+    case 2: // 825C6C68 (E's catalogue rules with S+89; no X size cycling, no Back)
+        switch (key) {
+        case 3:
+            sound(0x9886E6FF);
+            if (m.selecting_sub) m.set_spawner_mode(1);
+            else { // 8288D330, cat+96 = (1, 0), cat+104 = cat+108 = 0, S+89 = 1, GotoSubCategories
+                if (s.cancel) s.cancel();
+                m.preview_asset.clear(); m.preview_pending = false;
+                m.selecting_sub = true; send(28);
+            }
+            break;
+        case 2:
+            if (m.selecting_sub) { if (items) { sound(0xEA167A71); m.selecting_sub = false; m.item_index = 0; m.refresh_item(); send(29); } }
+            else if (const auto* item = m.current_item(); item && !m.preview_pending) { // cat+108 == 0
+                const auto lock = m.unlock_state(*item);
+                if (lock.unlocked) { // 8288EE08 (CanPlace of cat+100), then the preview is the held item (cat+16 = 1)
+                    if (s.preview_budget && !s.preview_budget(item->asset)) { popup(); break; } // 825C6458
+                    m.preview_kept = true; sound(0xAAC64840); m.set_spawner_mode(3);
+                    std::cout << "WORLD_SPAWNER catalogue A: " << item->name << " held from the preview\n";
+                } else if (lock.dlc) { if (s.locked_popup) { m.fe_paused = true; s.locked_popup(0xC1); } }   // 82881E68 first in state 55 (S+52 = 1, 825C6DD0 / 825C6E1C; callback 825C6278 "od_dlc")
+                else if (s.locked_popup) { m.fe_paused = true; s.locked_popup(lock.drpepper ? 0xC2 : 0xC0); } // 82881F40, else 0xC0 (825C6378 "CCF0003" / "od_prg")
+            }
+            break;
+        case 7: case 10: // next / previous super category (cat+20 > 1): 825D11C0 / 825D1108, into the sub-category list
+            if (supers > 1) {
+                sound(0xA7189991);
+                m.super_index = wrap(m.super_index + (key == 7 ? 1 : -1), supers);
+                m.sub_index = m.item_index = 0;
+                if (!m.selecting_sub) { if (s.cancel) s.cancel(); m.preview_asset.clear(); m.preview_pending = false; m.selecting_sub = true; }
+                send(key == 7 ? 4 : 5);
+            }
+            break;
+        case 12:
+            if (m.selecting_sub) { m.sub_index = wrap(m.sub_index - 1, subs); m.item_index = 0; send(7); }
+            else { m.item_index = wrap(m.item_index - 1, items); m.refresh_item(); sound(0x19562DCD); send(9); }
+            break;
+        case 13:
+            if (m.selecting_sub) { m.sub_index = wrap(m.sub_index + 1, subs); m.item_index = 0; send(6); }
+            else if (items > 1) { m.item_index = wrap(m.item_index + 1, items); m.refresh_item(); sound(0x19562DCD); send(8); }
+            break;
+        }
+        return false;
+    case 3: // 825C66D8 (no RB lock axis, no snap, no fine tune)
+        switch (key) {
+        case 9: if (call(s.has_hover)) { sound(0x1DAA5144); m.duplicate = true; send(22); } break;
+        case 53: m.duplicate = false; send(22); break;
+        case 7:
+            if (m.hint == 0) { m.hint = 2; send(26); }                                                  // ShowRotate
+            if (m.control == 2) { sound(0xD170DA55); send(14); if (s.set_mode) s.set_mode(2); m.control = 0; } // RotateObject
+            break;
+        case 51:
+            if (m.hint == 2) { m.hint = 0; send(2); }
+            if (m.control == 0) { send(2); if (s.set_mode) s.set_mode(1); m.control = 2; }
+            break;
+        case 3: sound(0xB388FC9B); if (s.cancel) s.cancel(); m.set_spawner_mode(1); send(19); break; // 8288D330
+        case 4: if (call(s.delete_held)) { sound(0xB388FC9B); m.set_spawner_mode(1); send(18); } break; // 8288D398
+        case 5: if (m.control == 2 && call(s.delete_held)) m.set_spawner_mode(2); break;               // put it away, the catalogue
+        case 2: // place: 8288EF58(H) then 8288D280; LT: the copies (825C9780(.., 1, 0)) are held again
+            if (!call(s.held_within_budget)) { popup(); break; }
+            if (call(s.place)) {
+                sound(0x409E5DDA);
+                if (!(m.lt_held && call(s.clone_hover))) m.set_spawner_mode(1);
+            } else sound(0x9A81F2E6);
+            send(19);
+            break;
+        case 11: sound(0x773962FD); if (call(s.holding) && s.reset_held) s.reset_held(); break;       // 82888DA8 when held
+        case 1: if (m.hint == 0 && s.reset_all_popup) s.reset_all_popup(); break;                     // 825C6548
+        }
+        return false;
+    }
+    return false;
+}
+
 bool ObjectDropperScreen::on_input(FeInput in) {
     using Mode = ParkEditModel::Mode;
     auto& m = model_;
+    if (m.sim && (m.fe_paused || !m.input_on)) { // 825EC0E8: no ReceiveInput / SetScreenInput while +52; 825C8D38 / 825C61F8: none without E+708 / S+90
+        std::cout << (m.world_spawner ? "WORLD_SPAWNER" : "PARK_EDITOR") << " key " << static_cast<int>(in) << " dropped: "
+                  << (m.fe_paused ? (m.world_spawner ? "S+52 = 1 (825EC0E8 skips the state and its movie)" : "E+52 = 1 (825EC0E8 skips the state and its movie)")
+                                  : (m.world_spawner ? "S+90 = 0 (ReceiveInput 825C61F8)" : "E+708 = 0 (ReceiveInput 825C8D38)"))
+                  << '\n';
+        return false;
+    }
+    if (m.sim && m.trace_keys) { // the controls tests: the key, then the FE fields and the states it sent
+        std::vector<int> sent;
+        const bool r = m.world_spawner ? spawner_tu3_input(m, static_cast<int>(in), [this, &sent](int s) { sent.push_back(s); queue_state(s); })
+                                       : dropper_tu3_input(m, static_cast<int>(in), [this, &sent](int s) { sent.push_back(s); queue_state(s); });
+        std::cout << (m.world_spawner ? "WORLD_SPAWNER" : "PARK_EDITOR") << " key " << static_cast<int>(in) << ": mode " << m.fe_mode << ", control " << m.control
+                  << ", hint " << m.hint << ", duplicate " << m.duplicate << ", fine tune " << m.fine_tune << ", LT " << m.lt_held << ", states";
+        for (const int s : sent) std::cout << ' ' << s;
+        std::cout << '\n';
+        return r;
+    }
+    if (m.sim && m.world_spawner) return spawner_tu3_input(m, static_cast<int>(in), [this](int s) { queue_state(s); }); // FE state 55
+    if (m.sim && !m.world_spawner) return dropper_tu3_input(m, static_cast<int>(in), [this](int s) { queue_state(s); });
     const int supers = static_cast<int>(m.supers.size());
     const int subs = supers ? static_cast<int>(m.supers[static_cast<std::size_t>(m.super_index)].subs.size()) : 0;
     const int items = subs ? static_cast<int>(m.supers[static_cast<std::size_t>(m.super_index)].subs[static_cast<std::size_t>(m.sub_index)].items.size()) : 0;
@@ -1250,9 +1854,19 @@ std::optional<AptValue> ObjectDropperScreen::native(std::string_view object, std
     const auto* sub = super && m.sub_index >= 0 && static_cast<std::size_t>(m.sub_index) < super->subs.size() ? &super->subs[static_cast<std::size_t>(m.sub_index)] : nullptr;
     const auto* item = m.current_item();
     const auto category_id = [](const std::string& label) { return "ID_SKATEPARK_CATEGORY_" + upper(label); };
-    const auto item_name = [&](const std::string& name) { // "ID_SKATEPARK_OBJECT_" + name when the table has it, else the recipe name (HOST)
-        const auto id = "ID_SKATEPARK_OBJECT_" + upper(name);
-        return localize && localize(id) != std::u16string(id.begin(), id.end()) ? id : "#" + name;
+    // The item's string key (RECOVERED, GetItems 825B4E70 / GetCurrentItemName 825B5520): 825CCB38(E) (the CURRENT item is terrain,
+    // as IsCurrentItemTerrain) picks 82881750 for every row, else 82881860. Both: an empty name -> "ID_STRING_MISSING"; the model name's
+    // first '_' not at index 2 -> "#" + name (a literal); else "ID_SKATEPARK_OBJECT_" + upper(token): terrain 82881750 = the text from
+    // index 3 to the next '_' (find 82891C88 from 3; to the end without one), DMO 82881860 = the text after the LAST '_' (find_last_of
+    // 82891D30). E.g. ab_DMO_GLBL_ConstructionBarrier -> ID_SKATEPARK_OBJECT_CONSTRUCTIONBARRIER. The movie localises the key.
+    const bool terrain_rows = !m.world_spawner && super && super->name != "dmo1"; // 825CCB38, as IsCurrentItemTerrain below
+    const auto item_name = [&](const std::string& name) -> std::string {
+        if (name.empty()) return "ID_STRING_MISSING";
+        if (name.find('_') != 2) return "#" + name;
+        std::string token;
+        if (terrain_rows) { const auto end = name.find('_', 3); token = name.substr(3, end == std::string::npos ? std::string::npos : end - 3); }
+        else token = name.substr(name.find_last_of('_') + 1);
+        return upper("ID_SKATEPARK_OBJECT_" + token);
     };
     if (method == "IsWorldSpawner" || method == "IsSpawnerPresent" || method == "IsFengShuiShowingWarning" || method == "IsDuplicateModeAllowed" ||
         method == "IsDuplicateModeEnabled" || method == "IsFineTuneModeEnabled" || method == "IsItemSelected" || method == "IsAnyItemHighlightedSelected" ||
@@ -1261,8 +1875,24 @@ std::optional<AptValue> ObjectDropperScreen::native(std::string_view object, std
     {
         if (method == "IsWorldSpawner") return AptValue::of(m.world_spawner);
         if (method == "AreWeInSkatePark") return AptValue::of(!m.world_spawner);
-        return AptValue::of(method == "GetCurrentCollisionState");
+        if (m.sim) { // 825B3CE0 handlers over E / G (park-editor-fe.md section 3); IsStateInStack(55) = world_spawner (entry_exit.md 5.6)
+            const auto call = [](const std::function<bool()>& f) { return f && f(); };
+            if (method == "IsDuplicateModeEnabled") return AptValue::of(m.duplicate);              // E+716 / S+88
+            if (method == "IsFineTuneModeEnabled") return AptValue::of(!m.world_spawner && m.fine_tune); // E+717; false in state 55
+            if (method == "IsItemSelected") return AptValue::of(call(m.sim->holding));             // G.held
+            if (method == "IsAnyItemHighlightedSelected") return AptValue::of(call(m.sim->holding) || call(m.sim->has_hover));
+            if (method == "IsDuplicateModeAllowed") return AptValue::of(m.world_spawner || call(m.sim->holding) || call(m.sim->has_hover)); // true in 55
+            if (method == "GetCurrentSnapState") return AptValue::of((m.options & 0x80) != 0);     // G+6060 bit 7
+            if (method == "GetCurrentCollisionState") return AptValue::of((m.options & 0x40) != 0); // bit 6
+            if (method == "GetCurrentInvertXAxisState") return AptValue::of((m.options & 0x20) != 0);
+            if (method == "GetCurrentInvertYAxisState") return AptValue::of((m.options & 0x10) != 0);
+            if (method == "IsCollisionUnlocked") return AptValue::of(true);                         // 825B6290: always true
+            if (method == "IsSpawnerPresent") return AptValue::of(call(m.sim->spawner_selected));
+            if (method == "IsFengShuiShowingWarning") return AptValue::of(m.feng_shui_warning);              // G+0x174C
+        }
+        return AptValue::of(method == "GetCurrentCollisionState" || method == "IsCollisionUnlocked");
     }
+    if (method == "IsCursorVisible" && m.sim && m.sim->cursor_visible) return AptValue::of(m.sim->cursor_visible()); // G mailbox +112 (53 / 55)
     if (method == "IsUIEnabled" || method == "IsCursorVisible" || method == "IsObjectDropperEnabled") return AptValue::of(true);
     if (method == "GetSuperCategories" || method == "GetTopLevelIconTabs") {
         std::vector<AptValue> out;
@@ -1270,9 +1900,29 @@ std::optional<AptValue> ObjectDropperScreen::native(std::string_view object, std
         return array(std::move(out));
     }
     if (method == "GetCurrentSuperCategoryIndex") return AptValue::of(m.super_index);
+    // 825CCAB0: the unlocked items of a sub-category (82882060 per item)
+    const auto unlocked_in = [&](const ParkEditModel::Sub& s) {
+        int n = 0;
+        for (const auto& it : s.items) n += m.unlock_state(it).unlocked ? 1 : 0;
+        return n;
+    };
     if (method == "GetSubCategories" || method == "GetBottomLevelIconTabs") {
+        // GetBottomLevelIconTabs 825B59C8 (RECOVERED): "new" when any item of the sub-category is newly unlocked (82882140), else its
+        // icon (82881A98) when any item is unlocked (82882060), else "locked"
+        const auto newly_in = [&](const ParkEditModel::Sub& s) {
+            for (const auto& it : s.items) if (m.unlock_state(it).newly) return true;
+            return false;
+        };
+        // GetSubCategories 825B4988 (RECOVERED): Snprintf("%s (%d)", Localizer FormatString(upper("ID_SKATEPARK_CATEGORY_" + name)),
+        // the sub-category's unlocked item count 825CCAB0): already localised text, e.g. "Premade (14)".
+        const auto sub_text = [&](const ParkEditModel::Sub& s) {
+            const auto key = category_id(s.label);
+            return (localize ? utf8(localize(key)) : key) + " (" + std::to_string(unlocked_in(s)) + ")";
+        };
         std::vector<AptValue> out;
-        if (super) for (const auto& s : super->subs) out.push_back(AptValue::of(method == "GetBottomLevelIconTabs" ? s.icon : category_id(s.label)));
+        if (super) for (const auto& s : super->subs)
+            out.push_back(AptValue::of(method == "GetBottomLevelIconTabs" ? (newly_in(s) ? std::string("new") : unlocked_in(s) ? s.icon : std::string("locked"))
+                                                                          : sub_text(s)));
         return array(std::move(out));
     }
     if (method == "GetNumSubCategories") return AptValue::of(super ? static_cast<int>(super->subs.size()) : 0);
@@ -1281,30 +1931,249 @@ std::optional<AptValue> ObjectDropperScreen::native(std::string_view object, std
         const auto i = static_cast<std::size_t>(std::max(0.0, arg_number(args, 0)));
         return AptValue::of(super && i < super->subs.size() ? category_id(super->subs[i].label) : std::string("#"));
     }
-    if (method == "GetSubCategoryDescription") return AptValue::of("#");
+    if (method == "GetSubCategoryDescription") { // 825B4D10: upper("ID_SKATEPARK_CATEGORY_" + name + "_DESCRIPTION")
+        const auto i = static_cast<std::size_t>(std::max(0.0, arg_number(args, 0)));
+        return AptValue::of(super && i < super->subs.size() ? upper("ID_SKATEPARK_CATEGORY_" + super->subs[i].label + "_DESCRIPTION") : std::string("#"));
+    }
     if (method == "GetTotalItemsUnlockedForSubCategory") {
         const auto i = static_cast<std::size_t>(std::max(0.0, arg_number(args, 0)));
-        return AptValue::of(super && i < super->subs.size() ? static_cast<int>(super->subs[i].items.size()) : 0);
+        return AptValue::of(super && i < super->subs.size() ? unlocked_in(super->subs[i]) : 0); // 825B4E20 -> 825CCAB0
     }
     if (method == "IsSelectingSubCategory") return AptValue::of(m.selecting_sub);
     if (method == "GetItems" || method == "GetItemsUnlocked" || method == "GetItemsNewlyUnlocked") {
+        // GetItemsUnlocked 825B5180: 82882060 per item (the profile's / the DLC packs' unlocks, Sim::unlock_state; open without it);
+        // GetItemsNewlyUnlocked 825B5320 (RECOVERED): 82882140 per item = a cap.Unlock tag whose unlock record (category 7) has mIsNew
+        // set (UnlockablesBackEndCore 82503B60; the byte SKATER.P stores per record); cleared by 82511688 when a park world unloads
         std::vector<AptValue> out;
         if (sub) for (const auto& i : sub->items) {
             if (method == "GetItems") out.push_back(AptValue::of(item_name(i.name)));
-            else out.push_back(AptValue::of(method == "GetItemsUnlocked")); // every object open (no career save)
+            else if (method == "GetItemsUnlocked") out.push_back(AptValue::of(m.unlock_state(i).unlocked));
+            else out.push_back(AptValue::of(m.unlock_state(i).newly));
         }
         return array(std::move(out));
     }
     if (method == "GetCurrentItemIndex") return AptValue::of(m.item_index);
     if (method == "GetCurrentItemName") return AptValue::of(item ? item_name(item->name) : std::string("#"));
-    if (method == "GetCurrentItemSizeInfo" || method == "GetUnlockString") return AptValue::of("#");
-    if (method == "GetSize") return AptValue::of(1);
-    if (method == "GetStyle") return AptValue::of("invalid");
-    if (method == "GetColour") return array({AptValue::of(1.0), AptValue::of(1.0), AptValue::of(1.0)});
+    if (method == "GetUnlockString") return AptValue::of(item && !item->unlock.empty() ? upper("ID_" + item->unlock) : std::string("ID_STRING_MISSING")); // 825B5FA8
+    if (method == "GetCurrentItemSizeInfo") { // 825B64E0: format(localise("ID_SKATEPARK_ITEM_SIZE"), held extents x, y, z (0 when nothing held))
+        std::array<float, 3> e{};
+        if (m.sim && m.sim->held_size) e = m.sim->held_size();
+        std::u16string text = localize ? localize("ID_SKATEPARK_ITEM_SIZE") : std::u16string();
+        std::string out;
+        for (const char16_t c : text) out += static_cast<char>(c < 0x80 ? c : '?');
+        for (std::size_t k = 0; k < 3; ++k) { // {k:distance.1}: metres as feet with one decimal (the port's distance format, mission_host.hpp)
+            const std::string token = "{" + std::to_string(k) + ":distance.1}";
+            char value[32];
+            std::snprintf(value, sizeof value, "%.1f ft", static_cast<double>(e[k]) * 3.0);
+            if (const auto at = out.find(token); at != std::string::npos) out.replace(at, token.size(), value);
+        }
+        static std::string last;
+        if (out != last) { last = out; std::cout << "PARK_EDITOR size info '" << out << "' (" << text.size() << " chars localized)\n"; }
+        return AptValue::of(out.empty() ? std::string("#") : "#" + out);
+    }
+    // GetSize 825B60C8 / 8287EBA8: the model name's third token when the first '_' is at index 2: sm/sml 1, md/med 2, lg/lrg 3, else 0
+    const auto token3 = [&]() -> std::string {
+        if (!item || item->name.size() < 4 || item->name[2] != '_') return {};
+        std::vector<std::string> parts; std::string cur;
+        for (const char c : item->name) { if (c == '_') { parts.push_back(cur); cur.clear(); } else cur += static_cast<char>(std::tolower(static_cast<unsigned char>(c))); }
+        parts.push_back(cur);
+        return parts.size() > 2 ? parts[2] : std::string();
+    };
+    if (method == "GetSize") { (void)token3; return AptValue::of(item ? ParkEditModel::size_of(item->name) : 0); }
+    if (method == "GetStyle") { // 825B6170: the style of the model name's suffix (industrial / uni / downtown; INFERRED: by name, TU3 compares an FNV hash)
+        std::string n = item ? item->name : std::string();
+        for (auto& c : n) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return AptValue::of(n.ends_with("_industrial") ? "industrial" : n.ends_with("_university") || n.ends_with("_uni") ? "uni" : n.ends_with("_downtown") ? "downtown" : "invalid");
+    }
+    if (method == "GetColour") { // 825B62B8: the selected piece's palette colour as 0..255 ints
+        std::array<float, 3> c{1.f, 1.f, 1.f};
+        if (m.sim && m.sim->selection_tint) if (const auto t = m.sim->selection_tint()) c = *t;
+        return array({AptValue::of(static_cast<int>(c[0] * 255.f)), AptValue::of(static_cast<int>(c[1] * 255.f)), AptValue::of(static_cast<int>(c[2] * 255.f))});
+    }
     if (method == "IsCurrentItemTerrain") return AptValue::of(!m.world_spawner && super && super->name != "dmo1");
-    if (method == "GetCurrentCursorSpeed") return AptValue::of(5);
+    if (method == "GetCurrentCursorSpeed") return AptValue::of(std::clamp(static_cast<int>((m.cursor_speed - 0.4999f) * 10.f), 0, 10)); // 825B5730
     if (method == "ItemSelectionReady") return AptValue{};
     if (method.starts_with("QuickMenu_")) return AptValue::of(false);
+    return std::nullopt;
+}
+
+// ================================================================ skate.Park editor quick menu (state 54)
+ObjectQuickMenuScreen::ObjectQuickMenuScreen(std::shared_ptr<const AptMovieContext> movie, ParkEditModel& model)
+    : RetailScreen(std::move(movie), "ObjectQuickMenu", {"SkatePark", "Game"}), model_(model) {}
+AptValue ObjectQuickMenuScreen::global(std::string_view name) {
+    static constexpr std::array<std::string_view, 26> kModes{"EnableColor", "EnableBranding", "EnableStyle", "EnableOptions", "EnableCopy", "EnablePaste",
+        "EnableUndo", "EnableRedo", "ActivateOptionsMenu", "ActivateQuickMenu", "ActivateColorMenu", "ActivateStyleMenu", "ActivateBrandingMenu",
+        "RefreshSnap", "RefreshCollision", "RefreshInvertYAxis", "RefreshInvertXAxis", "RefreshCursorSpeed", "EnableSnap", "EnableCollision",
+        "EnableInvertYAxis", "EnableInvertXAxis", "EnableCursor", "RefreshCursor", "RefreshColourMenuButtonCallouts", "RefreshPropertiesMenuButtonCallouts"};
+    constexpr std::string_view prefix = "FEObjectQuickMenuScreenMode_";
+    if (name.starts_with(prefix))
+        for (std::size_t i = 0; i < kModes.size(); ++i) if (name.substr(prefix.size()) == kModes[i]) return AptValue::of(static_cast<int>(i));
+    return RetailScreen::global(name);
+}
+bool ObjectQuickMenuScreen::row_enabled(int i) const { // 825D02C0 (the editor's filter mask E+540 is clear in a park)
+    if (!model_.sim) return false;
+    const auto& s = *model_.sim;
+    const auto call = [](const std::function<bool()>& f) { return f && f(); };
+    switch (i) {
+    case 0: return s.selection_tint && s.selection_tint().has_value(); // a tintable piece selected (825D0D18)
+    case 1: return true;
+    case 2: return model_.resume_mode == 2 ? call(s.style_allowed) : !model_.visual_types.empty(); // G+0x17A0 ? 825D0BA8 : mask clear
+    case 3: return true;
+    case 4: return !call(s.holding) && call(s.has_selection);
+    case 5: return !call(s.holding) && call(s.has_clipboard);
+    case 6: return !call(s.holding) && call(s.can_undo);
+    case 7: return !call(s.holding) && call(s.can_redo);
+    default: return true;
+    }
+}
+void ObjectQuickMenuScreen::send_row() { queue_state(row_); }                    // EnableX = the row index
+void ObjectQuickMenuScreen::send_option() { static constexpr int k[5]{18, 20, 21, 22, 19}; queue_state(k[std::clamp(option_, 0, 4)]); }
+void ObjectQuickMenuScreen::on_open() { // OnEnter 825CDF30: the editor goes to mode 6, the main menu, row 0
+    sub_ = 0; row_ = 0; option_ = 0;
+    model_.set_fe_mode(6);
+    colour_ = 0;
+    if (model_.sim && model_.sim->selection_tint)
+        if (const auto t = model_.sim->selection_tint())
+            for (std::size_t i = 0; i < model_.sim->palette.size(); ++i) {
+                const auto& c = model_.sim->palette[i];
+                if (std::fabs(c[0] - (*t)[0]) < 0.002f && std::fabs(c[1] - (*t)[1]) < 0.002f && std::fabs(c[2] - (*t)[2]) < 0.002f) { colour_ = static_cast<int>(i); break; }
+            }
+    while (row_ < 8 && !row_enabled(row_)) ++row_;
+    if (row_ >= 8) row_ = 3; // options are always available
+    queue_state(9);  // ActivateQuickMenu
+    send_row();
+}
+bool ObjectQuickMenuScreen::on_input(FeInput in) { // ReceiveInput 825CFEE8
+    if (!model_.sim) return in == FeInput::back;
+    auto& s = *model_.sim;
+    const auto sound = [&](std::uint32_t h) { if (s.sound) s.sound(std::uint64_t(h) << 32); };
+    const auto close = [&] { if (closed) closed(); return true; }; // PopState; the editor's SetMode(E+528)
+    const int key = static_cast<int>(in);
+    const int n = static_cast<int>(s.palette.size());
+    switch (sub_) {
+    case 0: // main 825CF360
+        if (key == 12 || key == 13) {
+            const int step = key == 12 ? -1 : 1;
+            for (int tries = 0; tries < 8; ++tries) { row_ = ((row_ + step) % 8 + 8) % 8; if (row_enabled(row_)) break; }
+            sound(key == 12 ? 0xFE21DBE9 : 0x64259AC2); send_row();
+        } else if (key == 3) { sound(0x4CC8B818); return close(); }
+        else if (key == 2 && row_enabled(row_)) {
+            switch (row_) {
+            case 0: sound(0xEA167A71); if (!(s.holding && s.holding()) && s.snapshot) s.snapshot();
+                    sub_ = 2; colour_saved_ = colour_; tint_saved_ = s.selection_tint ? s.selection_tint() : std::nullopt; queue_state(10); queue_state(23); break;
+            case 1: if (s.snapshot) s.snapshot(); sub_ = 3; brand_saved_ = brand_ = s.brand ? s.brand() : 0; queue_state(12); break;
+            case 2: // the style menu: Q+136 = the selection's visual type (the catalogue's when opened from it), Q+140 = saved
+                    sound(0xEA167A71);
+                    if (!(s.holding && s.holding()) && s.snapshot && model_.resume_mode != 2) s.snapshot();
+                    style_ = model_.resume_mode == 2 ? model_.style_index : std::max(0, s.selection_style ? s.selection_style() : 0);
+                    style_saved_ = style_; sub_ = 4; queue_state(11); break;
+            case 3: sub_ = 1; queue_state(8); send_option(); break;
+            case 4: if (s.copy) s.copy(); return close();
+            case 5: if (s.paste && s.paste()) return close();
+                    if (s.object_limit_popup) s.object_limit_popup(); return close();
+            case 6: sound(0xEA167A71); if (s.cancel) s.cancel(); if (s.undo) s.undo(); return close();
+            case 7: sound(0xEA167A71); if (s.cancel) s.cancel(); if (s.redo) s.redo(); return close();
+            }
+        }
+        return false;
+    case 1: { // options 825CE7E0: 0 snap, 1 invert Y, 2 invert X, 3 cursor speed, 4 collision
+        if (key == 12 || key == 13) { option_ = ((option_ + (key == 12 ? -1 : 1)) % 5 + 5) % 5; sound(key == 12 ? 0xFE21DBE9 : 0x64259AC2); send_option(); }
+        else if (key == 3) { sound(0x4CC8B818); sub_ = 0; queue_state(9); send_row(); }
+        else if (key == 14 || key == 15) {
+            sound(0xB4997B49);
+            static constexpr std::uint8_t bit[5]{0x80, 0x10, 0x20, 0, 0x40};
+            static constexpr int refresh[5]{13, 15, 16, 17, 14};
+            if (option_ == 3) model_.cursor_speed = std::clamp(model_.cursor_speed + (key == 14 ? -0.1f : 0.1f), 0.5f, 1.5f);
+            else model_.options ^= bit[option_];
+            if (s.set_options) s.set_options(model_.options, model_.cursor_speed);
+            queue_state(refresh[option_]);
+        }
+        return false;
+    }
+    case 2: { // colour 825CEAF8: an 8-wide grid of the palette, previewed live on the selection
+        const auto preview = [&](bool all) {
+            if (n && s.apply_tint) { const auto& c = s.palette[static_cast<std::size_t>(colour_)]; s.apply_tint({c[0], c[1], c[2]}, all); }
+            queue_state(23);
+        };
+        if (key == 2) { sound(0xEA167A71); preview(false); sub_ = 0; queue_state(9); send_row(); }
+        else if (key == 3) { // back: the colour before
+            sound(0x4CC8B818); colour_ = colour_saved_;
+            if (tint_saved_ && s.apply_tint) s.apply_tint(*tint_saved_, false);
+            sub_ = 0; queue_state(9); send_row();
+        } else if (key == 5) { sound(0x55E36C95); preview(true); }
+        else if (n && (key == 12 || key == 13) && n > 8) { colour_ = ((colour_ + (key == 12 ? -8 : 8)) % n + n) % n; sound(key == 12 ? 0xFE21DBE9 : 0x64259AC2); preview(false); }
+        else if (n && (key == 14 || key == 15)) { colour_ = ((colour_ + (key == 14 ? -1 : 1)) % n + n) % n; sound(key == 14 ? 0xB4997B49 : 0x1C45EA28); preview(false); }
+        return false;
+    }
+    case 3: // branding: rows 0 off, 1 local (2..6 need the online service)
+        if (key == 12 || key == 13) { brand_ = std::clamp(brand_ + (key == 12 ? -1 : 1), 0, 1); }
+        else if (key == 2) { sound(0xEA167A71); if (s.set_brand) s.set_brand(brand_); sub_ = 0; queue_state(9); }
+        else if (key == 3) { brand_ = brand_saved_; if (s.set_brand) s.set_brand(brand_); sound(0x4CC8B818); sub_ = 0; queue_state(9); send_row(); }
+        return false;
+    case 4: { // style 825D0120: highlight previews on the selection (825D0A98(Q, 0)); A applies (825D0B20: from the catalogue the
+        // catalogue's type 825CCA18, else 828772A8 on the selection); B restores Q+140; X applies to every held / grouped piece
+        const int n_types = static_cast<int>(model_.visual_types.size());
+        const bool catalogue = model_.resume_mode == 2;
+        const auto apply = [&](int type, bool all) {
+            if (catalogue) { model_.style_index = type; model_.refilter(); model_.refresh_item(); return; } // 825CCA18 -> 825D1480
+            if (s.apply_style) s.apply_style(type, all);
+        };
+        if (n_types && (key == 12 || key == 13)) {
+            style_ = ((style_ + (key == 12 ? -1 : 1)) % n_types + n_types) % n_types;
+            sound(key == 12 ? 0xFE21DBE9 : 0x64259AC2);
+            if (!catalogue) apply(style_, false);
+        } else if (key == 2) {
+            if (catalogue || (s.style_allowed && s.style_allowed())) { sound(0xEA167A71); apply(style_, false); }
+            sub_ = 0; queue_state(9); send_row();
+        } else if (key == 3) {
+            sound(0x4CC8B818);
+            if (style_ != style_saved_ && !catalogue) apply(style_saved_, false);
+            style_ = style_saved_;
+            sub_ = 0; queue_state(9); send_row();
+        } else if (key == 5 && !catalogue) { apply(style_, true); return true; }
+        return false;
+    }
+    default: sub_ = 0; return false;
+    }
+}
+std::optional<AptValue> ObjectQuickMenuScreen::native(std::string_view object, std::string_view method, std::span<const AptValue> args) {
+    const auto i = static_cast<int>(std::max(0.0, arg_number(args, 0)));
+    if (object == "Game") {
+        if (!model_.sim) return std::nullopt;
+        if (method == "ColourPicker_GetColourIndex") return AptValue::of(colour_);
+        if (method == "ColourPicker_GetNumColours") return AptValue::of(std::min(64, static_cast<int>(model_.sim->palette.size())));
+        if (method == "ColourPicker_GetColours") {
+            std::vector<AptValue> out;
+            for (const auto& c : model_.sim->palette) for (int k = 0; k < 3; ++k) out.push_back(AptValue::of(static_cast<int>(255.f * c[static_cast<std::size_t>(k)])));
+            return array(std::move(out));
+        }
+        return std::nullopt;
+    }
+    if (object != "SkatePark") return std::nullopt;
+    if (method == "QuickMenu_IsQuickMenuItemEnabled") return AptValue::of(row_enabled(i));
+    if (method == "QuickMenu_IsOptionItemEnabled") return AptValue::of(true);
+    if (method == "GetCurrentSnapState") return AptValue::of((model_.options & 0x80) != 0);
+    if (method == "GetCurrentCollisionState") return AptValue::of((model_.options & 0x40) != 0);
+    if (method == "GetCurrentInvertXAxisState") return AptValue::of((model_.options & 0x20) != 0);
+    if (method == "GetCurrentInvertYAxisState") return AptValue::of((model_.options & 0x10) != 0);
+    if (method == "GetCurrentCursorSpeed") return AptValue::of(std::clamp(static_cast<int>((model_.cursor_speed - 0.4999f) * 10.f), 0, 10));
+    if (method == "IsCollisionUnlocked") return AptValue::of(true);
+    if (method == "GetNumBrands") return AptValue::of(7);                       // 825B5D40
+    if (method == "GetCurrentBrand") return AptValue::of(brand_);
+    if (method == "GetBrandName") {                                              // 825B5BE8
+        static constexpr std::array<std::string_view, 7> kBrands{"ID_SKATEPARK_BRAND_OFF", "ID_SKATEPARK_BRAND_LOCAL", "ID_SKATEPARK_BRAND_ONLINE",
+            "ID_SKATEPARK_BRAND_USERCREATED1", "ID_SKATEPARK_BRAND_USERCREATED2", "ID_SKATEPARK_BRAND_USERCREATED3", "ID_SKATEPARK_BRAND_USERCREATED4"};
+        return AptValue::of(i < 7 ? std::string(kBrands[static_cast<std::size_t>(i)]) : std::string("#N/A"));
+    }
+    if (method == "GetNumVisualTypes") return AptValue::of(static_cast<int>(model_.visual_types.size())); // 825B5D78 / 0x82877828
+    if (method == "GetCurrentVisualTypeIndex") return AptValue::of(style_);                                // Q+136
+    if (method == "GetVisualTypeName")                                                                     // 825B5DD8 / 0x82877998
+        return AptValue::of(i < static_cast<int>(model_.visual_types.size()) ? model_.visual_types[static_cast<std::size_t>(i)].label : std::string("ID_STRING_MISSING"));
+    if (method == "IsColorChangeApplyAllowed") return AptValue::of(row_enabled(0));
+    if (method == "IsColorChangeApplyAllAllowed" || method == "IsColorChangeBackAllowed" || method == "IsPropertiesMenuAcceptButtonAllowed" ||
+        method == "IsPropertiesMenuBackButtonAllowed")
+        return AptValue::of(true);
+    if (method == "IsStyleChangeAllowed") return AptValue::of(model_.resume_mode == 2 || (model_.sim->style_allowed && model_.sim->style_allowed())); // 825D0BA8
     return std::nullopt;
 }
 

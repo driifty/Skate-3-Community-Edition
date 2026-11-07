@@ -187,6 +187,14 @@ endif()
 # checks; the stock settings from db.big (data-gated); and the private Rust
 # differential trace (research/private/foot-ik-ref-stage: FootIkState::update,
 # two-bone solves, interpolation / inverse; skips with exit 0 when absent).
+# ==== retail object moving ==== TU3 PhysState_OffBoard_Pushing units (offboard_pushing.hpp: ComputeTargetHandIK 82D45D30, the hand
+# blend 82D46218 / 82D463D8, CalculateSkeletonPosition 82D46610); --stock checks the TU3 keys in db.big (skips without it).
+add_executable(skate3_offboard_pushing_tests offboard_pushing_tests.cpp)
+target_link_libraries(skate3_offboard_pushing_tests PRIVATE skate3_anim_host skate3_core)
+add_test(NAME offboard_pushing_units COMMAND skate3_offboard_pushing_tests)
+if(EXISTS "${_air_reckoning_db}")
+  add_test(NAME offboard_pushing_stock COMMAND skate3_offboard_pushing_tests --stock "${_air_reckoning_db}")
+endif()
 add_executable(skate3_foot_ik_tests foot_ik_tests.cpp foot_ik_vs_rust.cpp)
 target_link_libraries(skate3_foot_ik_tests PRIVATE skate3_anim_host skate3_core)
 add_test(NAME foot_ik_rust_tests COMMAND skate3_foot_ik_tests)

@@ -7,6 +7,7 @@
 #include "skate3/anim/animation_metadata.hpp"
 #include "skate3/anim/graph_intents.hpp"
 #include "skate3/anim/motion/common.hpp"
+#include "skate3/anim/motion/moving_object.hpp"
 #include <map>
 
 namespace skate3::anim::motion {
@@ -18,20 +19,6 @@ namespace skate3::anim::motion::stock {
 // "FS"/"BS"/"Nose"/"Tail"; throws "SetGrabType has unknown grab type ...".
 GrabType parse_grab_type(std::string_view value);
 
-// InitMovingObjects/MovingObject resources: '/' -> '\\', DJB2 (5381, *33).
-class MovingObjectRegistry {
-public:
-    std::uint32_t register_path(std::string_view path);
-    void begin(std::string_view path); // throws "MovingObject resource is not registered: <path>"
-    bool update(std::string_view path); // throws "MovingObject update references unknown resource: <path>"
-    void end() { active_.reset(); }
-    bool active() const { return active_.has_value(); }
-
-private:
-    std::map<std::uint32_t, std::string> objects_;
-    std::optional<std::uint32_t> active_;
-};
-
 struct Operation {
     enum class Kind : std::uint8_t {
         MatchAirTime, UpdateStandingOnCar, InitMovingObjects, MovingObject, SetGrabType, JumpInto,
@@ -40,7 +27,9 @@ struct Operation {
         HippyJumpAntic, LandOnBoard,
     };
     Kind kind{};
-    std::string path;    // InitMovingObjects / MovingObject: path | object | nameToFind
+    // MovingObject: direction / BlendOutOverNextCycle (TU3 ctor 82BB64B8). InitMovingObjects has no attributes. The
+    // Skate 3 Rust reference's path | object | nameToFind registry is not in TU3 (82BB63D8 only resets the block).
+    moving_object::Behaviour moving_object{};
     std::string grab;    // SetGrabType: grab, default ""
     AttributeName attribute{}; // JumpInto (attribute | attr, default "JumpInto"); SetManualAngle literal manual_angle
     // ScoringGrabs
@@ -127,6 +116,8 @@ struct GameplayConditions {
     bool trucks_or_deck_contact{};
     bool moving_object{};
     bool tricks_blocked_on_stairs{};
+    // PhysOut OffBoard +0x48 (Pushing FillPhysOut 82D46FD0): read by MovingObject Update and IsMovingObject.
+    moving_object::Physical moving_object_record{};
 };
 
 struct GameplayCondition {
@@ -141,6 +132,8 @@ struct GameplayCondition {
     std::uint8_t state{};     // HandPlanting: air 0, ground 1
     std::uint8_t direction{}; // HandPlanting: FS 1, BS 0, else 2
     std::size_t phase{};      // PlayHandplant: out 0, into 1, antic 2
+    // IsMovingObject (TU3 factory 82BC4D60): anglestart / angleend degrees (default 0) x 0x3C8EFA35, radians.
+    float angle_start{}, angle_end{};
     bool operator==(const GameplayCondition&) const = default;
 };
 bool recognizes_gameplay(std::string_view name);

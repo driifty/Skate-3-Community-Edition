@@ -349,8 +349,13 @@ AttribDatabase AttribDatabase::load(std::span<const std::uint8_t> schema_vlt, st
         db.classes_.push_back(std::move(c));
     }
 
-    const std::span<const std::uint8_t> cv = db.collections_vault_.vlt, cb = db.collections_vault_.bin;
-    for (const auto& e : db.collections_vault_.exports) {
+    db.parse_collection_vault(db.collections_vault_, false);
+    return db;
+}
+
+void AttribDatabase::parse_collection_vault(const VltVault& vault, bool lenient) {
+    const std::span<const std::uint8_t> cv = vault.vlt, cb = vault.bin;
+    for (const auto& e : vault.exports) {
         if (e.type != vlt::kExportCollection) continue;
         if (e.size < 48) fail("collection export too small");
         const std::size_t at = e.offset;
@@ -367,9 +372,9 @@ AttribDatabase AttribDatabase::load(std::span<const std::uint8_t> schema_vlt, st
         if (e.size < 48 + std::size_t{types_len} * 8 + std::size_t{count} * 16)
             fail("collection export size " + std::to_string(e.size) + " too small for its entries");
         for (std::size_t i = 0; i < types_len; ++i) c.types.push_back(be64(cv, at + 48 + i * 8));
-        const auto cls_it = db.class_index_.find(c.class_key);
-        if (cls_it == db.class_index_.end()) fail("collection of unknown class " + attrib_hex_name(c.class_key));
-        const AttribClass& cls = db.classes_[cls_it->second];
+        const auto cls_it = class_index_.find(c.class_key);
+        if (cls_it == class_index_.end()) { if (lenient) continue; fail("collection of unknown class " + attrib_hex_name(c.class_key)); }
+        const AttribClass& cls = classes_[cls_it->second];
 
         const auto make_value = [&](const AttribFieldDef& f, std::span<const std::uint8_t> data, std::size_t pos,
                                     AttribValueSource source) {
@@ -383,7 +388,7 @@ AttribDatabase AttribDatabase::load(std::span<const std::uint8_t> schema_vlt, st
             if (f.type == kTypeText && !f.is_array()) {
                 v.raw = take(data, pos, 4);
                 const auto s = v.heap_string(be32(v.raw, 0));
-                db.names_.add(s);
+                names_.add(s);
             } else {
                 v.raw = take(data, pos, source == AttribValueSource::Inline ? 4 : f.size);
                 if (f.is_array()) v.array = read_array(data, pos, f.size, f.align_log2);
@@ -408,10 +413,15 @@ AttribDatabase AttribDatabase::load(std::span<const std::uint8_t> schema_vlt, st
             v.entry_flags = cv[pos + 15];
             c.values.push_back(std::move(v));
         }
-        db.collection_index_[{c.class_key, c.key}] = db.collections_.size();
-        db.collections_.push_back(std::move(c));
+        collection_index_[{c.class_key, c.key}] = collections_.size(); // a later vault (a DLC pack) overrides the same key
+        collections_.push_back(std::move(c));
     }
-    return db;
+}
+
+void AttribDatabase::add_collections(std::span<const std::uint8_t> vlt, std::span<const std::uint8_t> bin) {
+    extra_vaults_.push_back(load_vault(vlt, bin));
+    names_.add_strings_from(extra_vaults_.back().bin);
+    parse_collection_vault(extra_vaults_.back(), true);
 }
 
 const AttribClass* AttribDatabase::find_class(std::uint64_t key) const {

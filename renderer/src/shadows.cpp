@@ -94,6 +94,71 @@ GameMat4 cascade_matrix(const std::array<Vec3, 3>& basis, Vec3 centre, float hal
 // Column-vector rows of a game matrix: r-th output = dot(p, column r).
 std::array<float, 4> column(const GameMat4& m, int c) { return {m[c], m[4 + c], m[8 + c], m[12 + c]}; }
 
+// Game row-vector matrix -> Vulkan column-major clip transform with clip y negated (shadows.hpp, as the CSM tiles).
+Mat4 vulkan_caster(const GameMat4& m) {
+    Mat4 vp{};
+    for (int c = 0; c < 4; ++c) {
+        vp[static_cast<std::size_t>(c * 4 + 0)] = m[c * 4 + 0];
+        vp[static_cast<std::size_t>(c * 4 + 1)] = -m[c * 4 + 1];
+        vp[static_cast<std::size_t>(c * 4 + 2)] = m[c * 4 + 2];
+        vp[static_cast<std::size_t>(c * 4 + 3)] = m[c * 4 + 3];
+    }
+    return vp;
+}
+
+// 827FB200's combined output for half extent s: the light view (82530A70 inverse of the light world rows X, Y, Z, centre)
+// times the ortho rows (1/s, 0, 0, 0), (0, 1/s, 0, 0), (0, 0, 0.001, 0), (0, 0, 0, 1) (research/SHADOWS.md 3), translation
+// x / y snapped to 1/256. The world-shadow cull frustum is built from this matrix (827FCC60 -> ComputeFrustum).
+GameMat4 light_cull_matrix(const std::array<Vec3, 3>& basis, Vec3 centre, float half_extent) {
+    const Vec3 x = basis[0], y = basis[1], z = basis[2];
+    const GameMat4 light{x.x, x.y, x.z, 0.f, y.x, y.y, y.z, 0.f, z.x, z.y, z.z, 0.f, centre.x, centre.y, centre.z, 1.f};
+    const GameMat4 view = inverse_game(light);
+    const float s = 1.f / half_extent;
+    const GameMat4 projection{s, 0, 0, 0, 0, s, 0, 0, 0, 0, 0.001f, 0, 0, 0, 0, 1.f};
+    GameMat4 m = multiply_game(view, projection);
+    m[12] = snap_texel(m[12]);
+    m[13] = snap_texel(m[13]);
+    return m;
+}
+
+// Sk8::Render::Frustum::ComputeFrustum 82809600 (RECOVERED): planes col3 + col0, col3 - col0, col3 - col1, col3 + col1,
+// col3 + col2, col3 - col2 of the row-vector matrix (z in [-w, w]), then NormalizePlane (no effect on the side test).
+std::array<std::array<float, 4>, 6> frustum_planes(const GameMat4& m) {
+    const auto c0 = column(m, 0), c1 = column(m, 1), c2 = column(m, 2), c3 = column(m, 3);
+    std::array<std::array<float, 4>, 6> planes{};
+    for (std::size_t k = 0; k < 4; ++k) {
+        planes[0][k] = c3[k] + c0[k];
+        planes[1][k] = c3[k] - c0[k];
+        planes[2][k] = c3[k] - c1[k];
+        planes[3][k] = c3[k] + c1[k];
+        planes[4][k] = c3[k] + c2[k];
+        planes[5][k] = c3[k] - c2[k];
+    }
+    return planes;
+}
+
+// 827F82F8 827F94AC..827F9880: cascade i's (scale.x, scale.y, offset.x, offset.y) relative to cascade 0, from the transposed rows
+// 0..2 (+ (0, 0, 0, 1)) of each: C_i x inverse(C_0). The far set (the same code after the near rows, 827F9880..) packs its cascade 1
+// against its cascade 0 the same way.
+GameMat4 transposed_rows(const GameMat4& m) {
+    const auto a = column(m, 0), b = column(m, 1), c = column(m, 2);
+    return GameMat4{a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3], c[0], c[1], c[2], c[3], 0, 0, 0, 1.f};
+}
+std::array<float, 4> packed_sub_box(const GameMat4& cascade0, const GameMat4& cascade_i) {
+    const GameMat4 rel = multiply_game(transposed_rows(cascade_i), inverse_game(transposed_rows(cascade0)));
+    return {rel[0], rel[5], rel[3], rel[7]};
+}
+
+// INFERRED: the island / entity cull (DoFrustumCulling inside VectorizedCullingJob 82817138) keeps an AABB unless it lies
+// wholly outside one plane; tested here with the box's corner furthest along the plane normal.
+bool aabb_in_frustum(const std::array<std::array<float, 4>, 6>& planes, Vec3 lo, Vec3 hi) {
+    for (const auto& p : planes) {
+        const float x = p[0] >= 0.f ? hi.x : lo.x, y = p[1] >= 0.f ? hi.y : lo.y, z = p[2] >= 0.f ? hi.z : lo.z;
+        if (p[0] * x + p[1] * y + p[2] * z + p[3] < 0.f) return false;
+    }
+    return true;
+}
+
 } // namespace
 
 std::array<Vec3, 3> shadow_light_basis(Vec3 sun) {
@@ -147,15 +212,7 @@ CascadeShadowFrame fit_cascade_shadows(const CascadeShadowSettings& settings, Ve
     out.row0[0] = column(c0, 0);
     out.row1 = column(c0, 1);
     out.row2 = column(c0, 2);
-    const auto as_rows = [](const GameMat4& m) {
-        const auto a = column(m, 0), b = column(m, 1), c = column(m, 2);
-        return GameMat4{a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3], c[0], c[1], c[2], c[3], 0, 0, 0, 1.f};
-    };
-    const GameMat4 inv0 = inverse_game(as_rows(c0));
-    for (int i = 1; i < 3; ++i) {
-        const GameMat4 rel = multiply_game(as_rows(out.game_cascade[static_cast<std::size_t>(i)]), inv0);
-        out.row0[static_cast<std::size_t>(i)] = {rel[0], rel[5], rel[3], rel[7]};
-    }
+    for (int i = 1; i < 3; ++i) out.row0[static_cast<std::size_t>(i)] = packed_sub_box(c0, out.game_cascade[static_cast<std::size_t>(i)]);
     for (int i = 0; i < 3; ++i) {
         const auto& m = out.game_cascade[static_cast<std::size_t>(i)];
         Mat4& vp = out.caster_view_projection[static_cast<std::size_t>(i)];
@@ -166,6 +223,76 @@ CascadeShadowFrame fit_cascade_shadows(const CascadeShadowSettings& settings, Ve
             vp[static_cast<std::size_t>(c * 4 + 3)] = m[c * 4 + 3];
         }
     }
+    out.weights_5 = shadow_blur_weights(settings.blur_sigma_5, 5);
+    out.weights_3 = shadow_blur_weights(settings.blur_sigma_3, 3);
+    return out;
+}
+
+WorldShadowFrame fit_world_shadow(const WorldShadowSettings& settings, Vec3 sun, Vec3 camera_row2, Vec3 camera_position,
+                                  std::span<const WorldShadowBlock> blocks) {
+    WorldShadowFrame out;
+    // 827FCC60 -> 827FB200: the same basis and centre rule as a cascade (S+16/32/48), half extent S+192, centre mask S+176.
+    const auto basis = shadow_light_basis(sun);
+    const float s = settings.half_extent;
+    const Vec3 centre{std::fma(camera_row2.x * s, settings.centre_mask.x, camera_position.x),
+                      std::fma(camera_row2.y * s, settings.centre_mask.y, camera_position.y),
+                      std::fma(camera_row2.z * s, settings.centre_mask.z, camera_position.z)};
+    out.light = light_cull_matrix(basis, centre, s);
+    // 827FCD28: every caster whose AABB passes the cull is drawn and widens the height range (min of min.y starting at
+    // FLT_MAX, max of max.y starting at FLT_MIN 1.1754944e-38).
+    const auto planes = frustum_planes(out.light);
+    float lowest = 3.4028235e38f, highest = 1.1754944e-38f;
+    for (std::size_t i = 0; i < blocks.size(); ++i) {
+        const auto& b = blocks[i];
+        if (!aabb_in_frustum(planes, b.minimum, b.maximum)) continue;
+        out.visible.push_back(static_cast<std::uint32_t>(i));
+        if (b.minimum.y < lowest) lowest = b.minimum.y;
+        if (b.maximum.y > highest) highest = b.maximum.y;
+    }
+    // 827FD0AC..827FD0C8: pad = (max - min) * 0.15 (the constant at kGrindCommonExitSpeed's address); near = min - pad,
+    // far = pad + max, stored at WorldShadowView +0x4EC0 / +0x4EC4 and passed to 827FB608 as (near, far).
+    const float pad = (highest - lowest) * 0.15f;
+    out.depth_near = lowest - pad;
+    out.depth_far = pad + highest;
+    if (!out.visible.empty() && highest > lowest) {
+        out.game = cascade_matrix(basis, centre, s, out.depth_near, out.depth_far);
+    } else {
+        // No caster: 1 / (far - near) = 1 / -inf = -0 zeroes 827FB608's depth column (see shadows.hpp). HOST: a single flat
+        // height (far == near, 1 / 0 in TU3) takes the same zero row instead of infinities.
+        out.game = cascade_matrix(basis, centre, s, 0.f, 1.f);
+        out.game[2] = out.game[6] = out.game[10] = out.game[14] = 0.f;
+    }
+    // 827F82F8 827F941C..827F9464: the transposed rows 0..2 of the matrix go to the shadow manager's +24 array.
+    for (int k = 0; k < 3; ++k) out.rows[static_cast<std::size_t>(k)] = column(out.game, k);
+    out.caster_view_projection = vulkan_caster(out.game);
+    return out;
+}
+
+ParkShadowFrame fit_park_shadows(const ParkShadowSettings& settings, Vec3 centre_mask, Vec3 sun, Vec3 camera_row2,
+                                 Vec3 camera_position, float highest_top) {
+    ParkShadowFrame out;
+    const auto basis = shadow_light_basis(sun);
+    // 827FC4D0 827FC800..827FC8B4: far = 1.05 x the highest AABB top (stored at fitter +0x4EE0), then fsel(S+244 - far, S+244, far)
+    // = max(S+244, far); near = S+240 (f1 = S+0xF0). The scan starts at FLT_MIN (0x00800000 at 0x821BA88C).
+    const float top = std::max(highest_top, 1.1754944e-38f);
+    const float far_candidate = static_cast<float>(static_cast<double>(top) * 1.05);
+    out.depth_near = settings.near_height;
+    out.depth_far = settings.min_far_height - far_candidate >= 0.f ? settings.min_far_height : far_candidate;
+    for (int i = 0; i < 2; ++i) {
+        // 827FBDC8 827FBFD8..827FC0BC: 827FB200 with the centre mask S+64, the light basis and half extent S+196 / S+200, then 827FB608.
+        const float s = settings.half_extent[static_cast<std::size_t>(i)];
+        const Vec3 centre{std::fma(camera_row2.x * s, centre_mask.x, camera_position.x),
+                          std::fma(camera_row2.y * s, centre_mask.y, camera_position.y),
+                          std::fma(camera_row2.z * s, centre_mask.z, camera_position.z)};
+        out.game_cascade[static_cast<std::size_t>(i)] = cascade_matrix(basis, centre, s, out.depth_near, out.depth_far);
+        out.caster_view_projection[static_cast<std::size_t>(i)] = vulkan_caster(out.game_cascade[static_cast<std::size_t>(i)]);
+    }
+    const auto& c0 = out.game_cascade[0];
+    out.row0[0] = column(c0, 0);
+    out.row0[1] = packed_sub_box(c0, out.game_cascade[1]);
+    out.row1 = column(c0, 1);
+    out.row2 = column(c0, 2);
+    // 827F82F8 iteration 0 (v262 = 1): the Gaussian of S+204 at x = 0, 1, 2 (cascade 0, 5 taps) and of S+208 at x = 0, 1 (cascade 1).
     out.weights_5 = shadow_blur_weights(settings.blur_sigma_5, 5);
     out.weights_3 = shadow_blur_weights(settings.blur_sigma_3, 3);
     return out;

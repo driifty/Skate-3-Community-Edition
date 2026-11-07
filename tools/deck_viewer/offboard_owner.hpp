@@ -582,6 +582,21 @@ inline void set_physics_state(Owner& o, Context& c, rf::PhysicalStateId requeste
     if (o.fields.state_448 != 1 && before == 1) ++o.let_gos;
 }
 
+// PhysState_OffBoard_Pushing::Enter's board drop (82D44300..82D44364, offboard_possession.hpp pushing_board::enter): a held
+// board is let go (448 = 2) where the hand had it and lies free while the skater pushes; a returning one is hidden (448 = 3).
+// TU3 runs it after Reset, the hold point and the FeetIK enter 82D770D8, before the skeleton request 4. Nothing else in the
+// Pushing class (82D43B90..82D47278) touches the controller (its +76 link is read only at 82D44300; the Exit 82D47108 sends
+// the Freeze message, vtable slot 5 82D449B8 clears skeleton flags), so the board stays free in 500 until UpdateState
+// 82D75F00 retrieves it (OB_RetrieveBoard, a mount) or hides it.
+inline void enter_pushing(Owner& o, Context& c) {
+    LabBoard board{*c.lab};
+    auto e = effects(o, c, board);
+    const auto before = o.fields.state_448;
+    if (ob::pushing_board::enter(o.fields, o.possession, [&] { return ob::board_manager::runtime::observe(observe_input(o, c)); }, e))
+        publish_board(o, *c.lab);
+    if (o.fields.state_448 != 1 && before == 1) ++o.let_gos;
+}
+
 // The possession hand drives for this tick's solve (solve.rs append_drives).
 inline void publish_hand_drives(Owner& o, Context& c) {
     const auto& actor = *c.actor;
@@ -1172,7 +1187,14 @@ inline graph_skater::OffboardPublication publish(Owner& o, Context& c, rf::Physi
     out.vector_64 = biped.frame_output.velocity;
     out.cadence_phase_80 = biped.cadence.phase.phase;
     out.locomotion_state_84 = biped.cadence.locomotion_index;
-    if (state == rf::PhysicalStateId::BipedGround || state == rf::PhysicalStateId::OffBoardPushing) {
+    if (state == rf::PhysicalStateId::OffBoardPushing) {
+        // ==== retail object moving ==== PhysState_OffBoard_Pushing's Fill 82D46FD0 runs no Ground Fill (its own OffBoard +0..+1C /
+        // 304 come from main.cpp's pushing hook); its FeetIK publication 82D785F8 (called at 82D470EC) writes the feet bytes.
+        ob::OffBoardFields feet{};
+        ob::air_feet::publish(o.feet, feet);
+        out.flags_306_307 = {feet.flags_306_307[0] != 0, feet.flags_306_307[1] != 0};
+    }
+    if (state == rf::PhysicalStateId::BipedGround) {
         if (!o.result) throw std::runtime_error("Ground Fill requires completed Ground motion");
         if (!o.geometry_adjustment) throw std::runtime_error("Ground Fill requires this tick's real geometry consumption");
         const auto& motion = *o.result;

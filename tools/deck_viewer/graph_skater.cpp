@@ -195,6 +195,8 @@ struct Profile {
     float skitch_transition_time{};       // anim_skitching/default LongSkitchIntoReachTime
     std::array<float, 3> handplant_thresholds{}; // anim_handplant/default out, into, antic
     float magnitude_threshold{};          // inputlistener/default StickMagnitudeMinToCountHeld
+    // ==== moving object ==== inputlistener/default object-pushing curves read by TU3 8259C4B0 (OB_ObjectMvZ / X / Rot)
+    input::ObjectMoveCurves object_move{};
 };
 
 } // namespace
@@ -385,6 +387,19 @@ std::unique_ptr<GraphSkater> GraphSkater::load(const Paths& paths, const researc
                                               collections.real("anim_handplant", "default", "Hash_512342FB1D4A7D57"),
                                               collections.real("anim_handplant", "default", "Hash_673F3B1BD056C39E")};
         impl->profile.magnitude_threshold = collections.real("inputlistener", "default", "StickMagnitudeMinToCountHeld");
+        // ==== moving object ==== 8259C4B0's curves (PointGraph 16 / 8 / 8: 4 header words, x, y). A missing key keeps TU3's
+        // zeroed default instance (830D0850): every curve evaluates to 0.
+        {
+            const auto curve = [&]<std::size_t N>(input::PointGraph<N>& out, const char* key) {
+                try {
+                    const auto w = collections.words<4 + 2 * N>("inputlistener", "default", key);
+                    for (std::size_t i = 0; i < N; ++i) { out.x[i] = std::bit_cast<float>(w[4 + i]); out.y[i] = std::bit_cast<float>(w[4 + N + i]); }
+                } catch (const std::exception&) { out = {}; }
+            };
+            curve(impl->profile.object_move.rotate, "0x9ADFC2E222938C1E");
+            curve(impl->profile.object_move.x, "0x1A1A7AC37A72DF87");
+            curve(impl->profile.object_move.z, "0x05BA8B52C23B3481");
+        }
         impl->adjust_on_prepare = collections.boolean("physics_jump", "default", "AdjustOnPrepare"); // ==== pulldowns ==== 82BDC5B0 byte 452
         // Same slot-292 (INFERRED anim_motion/jumping) and physics_mode +76
         // inputs the old ollie path used, from the S3DECK03/04 profile (the
@@ -1046,6 +1061,7 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     context.gesture_difficulty = static_cast<std::uint32_t>(I.physics_mode); // REF AnimationProfile physics_mode index
     context.physical_state = state_16;
     context.reverse_wipeout_control_x = false; // TU3 native (the reference's PC bail convention is off)
+    context.object_move = I.profile.object_move; // ==== moving object ==== TU3 8259C4B0 (the Rust reference has no producer)
     // PlayerUI 82898D20 off-board remap (skate-game physics/controls.rs update_for_physics): with the
     // completed tick in category 500, not grabbing an object (OffBoard 304) and not LandingOnDeck 503, the
     // left stick (actions 64 / 65) becomes the camera-relative world X / Z the off-board intents publish as
@@ -1172,6 +1188,8 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     gameplay.wheel_contact = wheel_contact;           // REF any Collision 3296..3299 (lab wheel contacts)
     gameplay.tricks_blocked_on_stairs = false;        // REF constant
     gameplay.moving_object = state_16 == 502;         // REF
+    gameplay.moving_object_record = {offboard.anim_obj_mov_z_0, offboard.anim_obj_mov_x_4, offboard.anim_obj_force_z_8,
+                                     offboard.anim_obj_force_x_12, offboard.anim_crouch_28}; // TU3 OffBoard +0..+1C
     m.gameplay_conditions = gameplay;
     skater.action.gameplay_conditions = m.gameplay_conditions;
     // REF 82DB70A0..70FC: Reckoning752 ground frame (Z at 32) and system up.
@@ -1323,7 +1341,7 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     // ==== end plants ====
     // ==== offboard attribute subset (scalar_attributes.rs / extended_attributes.rs dispatch, kind 0) ====
     struct OffboardName { AttributeName name; int id; };
-    static const std::array<OffboardName, 59> kOffboard{{
+    static const std::array<OffboardName, 62> kOffboard{{
         {named("OB_Traj"), 0}, {named("OB_Air"), 1}, {named("OB_Jump"), 2}, {named("OB_StandingJump"), 3},
         {named("OB_HoldBoard"), 4}, {named("OB_ReleaseBoard"), 5}, {named("OB_ThrowBoard"), 6}, {named("OB_RetrieveBoard"), 7},
         {named("OB_RetrievingBoard"), 8}, {named("OB_DroppingBoard"), 9}, {named("OB_Sprint"), 10}, {named("BipedBoardOnGround"), 11},
@@ -1338,7 +1356,8 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
         {named("OB_LookAtY"), 43}, {named("OB_JumpX"), 44}, {named("OB_JumpZ"), 45}, {named("TurnScale"), 46}, {named("MagScale"), 47},
         {named("AnimEndCOMX"), 48}, {named("AnimEndCOMY"), 49}, {named("AnimEndCOMZ"), 50}, {named("AnimTransX"), 51},
         {named("AnimTransY"), 52}, {named("AnimTransZ"), 53}, {named("AnimTime"), 54}, {named("AnimPhysBlendSec"), 55},
-        {named("CadenceEndPercent"), 56}, {named("IsAnimInterpToEdge"), 57}, {named("IsStumbling"), 58}}};
+        {named("CadenceEndPercent"), 56}, {named("IsAnimInterpToEdge"), 57}, {named("IsStumbling"), 58},
+        {named("OB_ObjectMvZ"), 59}, {named("OB_ObjectMvX"), 60}, {named("OB_ObjectMvRot"), 61}}};
     // ==== end offboard ====
     static const AttributeName kExitGrind = named("ExitGrind"), kIsDark = named("IsDark"),
                                kGrindTrick = named("GrindTrick"), kGrindTranslation = named("PhysGrindTranslation"),
@@ -1465,6 +1484,9 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
                 case 56: ob.cadence_end_percent_2900 = value; break;
                 case 57: ob.flags_2488 |= 1u << 27; break;  // IsAnimInterpToEdge
                 case 58: ob.flags_2484 |= 1u << 10; break;  // IsStumbling (State87)
+                case 59: ob.object_move_z_2784 = value; break;         // ==== moving object ==== 82BDBBC4
+                case 60: ob.object_move_x_2788 = value; break;         // 82BDBBE8
+                case 61: ob.object_move_rotation_2792 = value; break;  // 82BDBC0C
                 default: break;
                 }
             }

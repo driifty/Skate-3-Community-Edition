@@ -19,6 +19,7 @@ MotionSettings load_motion_settings(const StockCollections& data, const Animatio
     settings.manual = riding::load_manual_settings(data);
     settings.hippy_jump = air::load_hippy_jump_settings(data);
     settings.finger_flip = air::load_finger_flip_settings(data);
+    settings.moving_object = moving_object::load_settings(data); // TU3 beyond the reference, so loaded last
     return settings;
 }
 

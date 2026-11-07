@@ -74,12 +74,56 @@ struct SavedPark {                             // .B body (builder 0x82520058; b
     std::vector<std::uint64_t> terrain_models, object_models; // blocks C, D
     std::array<float, 16> start_matrix{};      // Simulation workspace [24..27] (I: where the editor / skater starts)
     std::vector<std::uint32_t> unlock_hashes;  // FNV-1/32 of the skatepark_unlock_* tags the pieces need
+    std::uint32_t world_unlock = 0;            // park + 140 (version >= 7; the world collection's Unlock word)
     std::vector<std::string> dlc_codes;        // "CCF0007"
-    std::vector<std::uint8_t> teleporters;     // block E, 524 bytes (4 x 130-byte records, fields NF)
+    // The custom-graphic fields (research/PARK_TEMPLATES.md 3: park + 160 / + 164 / + 424 / + 432), kept verbatim.
+    std::uint32_t graphic_source = 0;
+    std::array<std::uint8_t, 256> graphic_name{};
+    std::uint64_t graphic_id = ~0ull;
+    std::uint32_t graphic_state = 2;
+    std::vector<std::uint8_t> teleporters;     // block E, 524 bytes (u32 4, then 4 teleporters of 98 bytes, 128 unused bytes)
     std::vector<std::uint8_t> screenshot;      // 1152 x 640 JPEG
 };
 SavedPark parse_saved_park(std::span<const std::uint8_t> body_payload); // throws when the block does not parse to its length
 std::uint64_t park_block_hash(std::span<const std::uint8_t> block);     // sub_82514D58: FNV-1/64 (multiply, then xor)
+std::uint32_t park_unlock_hash(std::string_view tag);                    // FNV-1/32 (multiply, then xor) of a cap.Unlock tag
+
+// ---- writing (the port saves parks in the same container; SaveMultiFileTask::SaveFile 0x82EBE348) ----
+// The park data block as the writer sub_825129D0 lays it out (always version 12): sub-block sizes as allocated (64 n + 8,
+// 48 n + 8, 8 n + 4, 8 n + 4; the unused tail is zero here, heap bytes in TU3), the template id, blocks A..D, the start matrix,
+// unlocks, world unlock, DLC codes, the graphic fields and block E (524 bytes). Blocks C / D are rebuilt from the pieces.
+std::vector<std::uint8_t> build_park_block(const SavedPark&);
+// The .B payload (body builder 0x82520058): CRC word, 0xABCD0001, u32 n1, the block, u32 n2, the screenshot JPEG, zero padded to
+// 0x40004 bytes. Throws when 12 + n1 + n2 exceeds 0x40000 (the ByteStream overflow TU3 reports as a failed save).
+std::vector<std::uint8_t> build_park_body(const SavedPark&);
+std::vector<std::uint8_t> build_content_header(std::span<const std::uint8_t> thumbnail_jpeg); // .H: 15384 bytes (JPEG <= 15360)
+std::vector<std::uint8_t> build_saved_park_info(const SavedParkInfo&);                         // one 224-byte DDATA record
+// Seals a payload's CRC word (ea_memcard_payload_crc) and, for Xbox files, adds the 0x1C-byte MC02 wrapper.
+std::vector<std::uint8_t> content_file(std::vector<std::uint8_t> payload, bool xbox = true);
+
+// A content container folder the port writes (the same files as the Xbox STFS package, MC02-wrapped): INDEX (452 bytes),
+// DDATA (30724 bytes: the records of the ids in INDEX order, then zero), <id>.H, <id>.B.
+class ContentFolder {
+public:
+    static ContentFolder open_or_create(const std::filesystem::path& folder, ContentKind); // empty when the folder has no INDEX
+    const std::filesystem::path& path() const { return path_; }
+    ContentKind kind() const { return kind_; }
+    const std::vector<std::uint32_t>& ids() const { return ids_; }
+    std::span<const std::uint8_t> record(std::uint32_t id) const;           // its DDATA record ({} when the id is unknown)
+    std::vector<std::uint8_t> read(std::uint32_t id, char letter) const;    // a payload ({} when missing)
+    std::uint32_t next_id() const;                                          // last id + 1 (1 when empty); 0 when full (100 / 60)
+    // Adds or replaces item `id`: writes <id>.H and <id>.B, then INDEX and DDATA ("IDHB", as a save does).
+    void put(std::uint32_t id, std::span<const std::uint8_t> record, std::span<const std::uint8_t> header_payload,
+             std::span<const std::uint8_t> body_payload);
+    void remove(std::uint32_t id);                                          // RequestDelete: drops <id>.H / .B, rewrites INDEX, DDATA
+private:
+    std::filesystem::path path_;
+    ContentKind kind_ = ContentKind::park;
+    std::vector<std::uint32_t> ids_;
+    std::vector<std::vector<std::uint8_t>> records_;
+    void write_index_and_ddata() const;
+    std::size_t record_size() const;
+};
 // Terrain piece ids are the repo's park-catalogue arena ids (private/menu/park_catalog.txt) with bit 0x4'0000'0000 cleared.
 inline std::uint64_t arena_from_saved(std::uint64_t id) { return (id >> 32) == 0x2C701703u ? id | 0x400000000ull : id; }
 inline std::uint64_t saved_from_arena(std::uint64_t id) { return (id >> 32) == 0x2C701707u ? id & ~0x400000000ull : id; }

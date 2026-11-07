@@ -599,8 +599,9 @@ std::unique_ptr<AptInstance> AptPlayer::create(AptInstance* parent, const AptMov
         const auto& initial = c->text.initial_text;
         if (initial.starts_with("ID_") && m->localization) {
             if (auto localized = m->localization->find(initial)) inst->text_ = std::move(*localized);
-        } else {
-            inst->text_ = widen(initial);
+        } else { // the same FE rule as set_text: a leading '#' marks a literal and is not displayed (an authored "#" placeholder is blank)
+            inst->literal_blank_line_ = initial == "#";
+            inst->text_ = widen(!initial.empty() && initial.front() == '#' ? initial.substr(1) : initial);
         }
     }
     if (p.clip_depth > 0) warn("clip-depth masks are not implemented (" + m->asset->source + ")");
@@ -975,6 +976,34 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
                         vertices.push_back(v);
                     }
                 }
+            }
+            if ((kind == "FungShui" || kind == "FungShuiDynamic") && host_) { // 0x825119C8 RECOVERED (remaining.md 2.1)
+                if (const auto bar = host_->feng_shui_bar(kind == "FungShuiDynamic")) {
+                    auto b = inst.local_bounds();
+                    if (!b.empty) {
+                        const float w = b.x1 - b.x0;
+                        // fill (0, 1, 1) terrain / (0, 1, 0) smackables, lanes 0..2 -> (1, 1, 0) at >= 0.75, (1, 0, 0) at >= 0.9; the extension
+                        // is the same colour at alpha 0.4 from A*w to (A+B)*w; no clamping (lane order RGBA INFERRED)
+                        float fill[4] = {0.f, 1.f, kind == "FungShui" ? 1.f : 0.f, 1.f};
+                        float extension[4] = {fill[0], fill[1], fill[2], 0.4f};
+                        if ((*bar)[0] >= 0.9f) { fill[0] = 1.f; fill[1] = 0.f; fill[2] = 0.f; }
+                        else if ((*bar)[0] >= 0.75f) { fill[0] = 1.f; fill[1] = 1.f; fill[2] = 0.f; }
+                        const auto quad = [&](float x0, float x1, const float rgba[4]) {
+                            const std::array<std::array<float, 2>, 6> q{{{x0, b.y0}, {x1, b.y0}, {x1, b.y1}, {x0, b.y0}, {x1, b.y1}, {x0, b.y1}}};
+                            batches.push_back({static_cast<std::uint32_t>(vertices.size()), 6, false});
+                            for (const auto& p : q) {
+                                render::UiVertex v;
+                                clip(p[0], p[1], v);
+                                shade(rgba, v);
+                                v.texture = std::numeric_limits<std::uint32_t>::max();
+                                vertices.push_back(v);
+                            }
+                        };
+                        if ((*bar)[0] > 0.f) quad(b.x0, b.x0 + (*bar)[0] * w, fill);
+                        if ((*bar)[1] > 0.f) quad(b.x0 + (*bar)[0] * w, b.x0 + ((*bar)[0] + (*bar)[1]) * w, extension);
+                    }
+                }
+                return;
             }
             if (kind.ends_with("Component") || kind == "CustomButton") return;
         }
