@@ -270,6 +270,10 @@ struct GraphSkater::Impl {
     ref::PumpingSettings pumping_settings;
     ref::PumpingMode pumping_mode;
     ref::PumpingState pumping;
+    // ==== pulldowns ==== the PrepareJump control cache Skeleton16488 / 16492 (zeroed once by the skeleton constructor,
+    // 82BD7A54..7A98; never reset afterwards) and physics_jump AdjustOnPrepare (the global 208 layout byte 452).
+    std::array<float, 2> prepared_jump_controls{};
+    bool adjust_on_prepare = true;
     ref::CentreOfMassFilter com_filter;
     ref::PushLimits push_limits;
     V4 previous_lateral_tilt{}; // AnimationFeedback 82DEFB6C..FB7C
@@ -381,6 +385,7 @@ std::unique_ptr<GraphSkater> GraphSkater::load(const Paths& paths, const researc
                                               collections.real("anim_handplant", "default", "Hash_512342FB1D4A7D57"),
                                               collections.real("anim_handplant", "default", "Hash_673F3B1BD056C39E")};
         impl->profile.magnitude_threshold = collections.real("inputlistener", "default", "StickMagnitudeMinToCountHeld");
+        impl->adjust_on_prepare = collections.boolean("physics_jump", "default", "AdjustOnPrepare"); // ==== pulldowns ==== 82BDC5B0 byte 452
         // Same slot-292 (INFERRED anim_motion/jumping) and physics_mode +76
         // inputs the old ollie path used, from the S3DECK03/04 profile (the
         // viewer only launches when the profile carries them).
@@ -1650,6 +1655,21 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     // the last TrickHeight; HOST: not applied with --host-offboard, as the other HippyJumping consumers) ====
     const bool hippy_jumping = offboard.owner && (out.offboard.flags_2480 & 0x1000u) != 0u;
     out.jump = research::process_jump_attributes(attributes, I.height_override, I.jump_settings, hippy_jumping);
+    { // ==== pulldowns ==== Processed2628 / 2632, the jump controls Toolkit_CalcGroundJump 82D93618 turns into the
+      // pop's forward / sideways push (skate-core attribute_finalization.rs PrepareJump / finish, S2 0.3.0 = R).
+      // PrepareJump 82BDB764..B7D8: Skeleton16488 / 16492 <- cInputMap 64 / 65 (82590358 / 825903C8, left stick X / Y),
+      // each through the fsel clamp to [-1, 1]. Suffix 82BDC5B0..C620: AdjustOnPrepare (stock true) publishes that cache,
+      // otherwise cInputMap 64 / 68 (8255E010, right stick Y) of this tick. All RECOVERED in the TU3 listing.
+      const auto clamp_control = [](float v) { const float lower = -1.f - v >= 0.f ? -1.f : v; return 1.f - lower >= 0.f ? lower : 1.f; };
+      if (out.jump.prepare_jump) I.prepared_jump_controls = {clamp_control(actions.value(64)), clamp_control(actions.value(65))};
+      if (I.adjust_on_prepare) {
+          out.jump.jump_control_x = I.prepared_jump_controls[0];
+          out.jump.jump_control_z = I.prepared_jump_controls[1];
+      } else {
+          out.jump.jump_control_x = clamp_control(actions.value(64));
+          out.jump.jump_control_z = clamp_control(actions.value(68));
+      }
+    }
     for (const auto& g : intents.gestures) {
         char text[96];
         std::snprintf(text, sizeof text, "%s stick%u strength %.2f", g.name.c_str(), g.stick, g.strength);

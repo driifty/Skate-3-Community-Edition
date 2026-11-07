@@ -47,6 +47,13 @@ struct JumpAttributes {
     bool jump{};                  // +2468 bit 0x00400000
     bool prepare_jump{};          // +2468 bit 0x00200000
     float jump_strength{};        // +2624
+    // ==== pulldowns ==== +2628 / +2632 jump controls (the ProcessAnimAttributes 82BDA0D0 suffix, 82BDC5B0..C620):
+    // physics_jump AdjustOnPrepare -> the PrepareJump cache Skeleton16488 / 16492 (cInputMap 64 / 65 when
+    // PrepareJump ran, 82BDB7A4..B7D8), otherwise cInputMap 64 / 68 of this tick; each clamped to [-1, 1].
+    // Toolkit_CalcGroundJump 82D93618 adds side x -(c0 * JumpAdjustXFactor * pop) + forward x (c1 *
+    // JumpAdjustZFactor * pop). Filled by the graph skater (finalize_jump / process_jump_attributes leave 0).
+    float jump_control_x{};       // +2628
+    float jump_control_z{};       // +2632
 };
 // Attributes of the current tick (already evaluated from the playing clips),
 // plus the cached JumpHeightOverride from the Height op. hippy_jumping: this

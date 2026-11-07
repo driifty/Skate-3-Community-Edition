@@ -1,0 +1,7 @@
+# pulldowns A/B: push, ollie with no held pull-down (the flick itself still dips the stick)
+# Run: --script-input THIS --advance-ticks 60 --pos-trace 1 (hidden, Easy, University). The spawn line moves the start 3 m
+# west of the map spawn, clear of the two open-world props the save restores ahead of it.
+0    spawn 291.6 74.1171 -432.601
+0    hold A 60
+95   flick Ollie
+260  end

@@ -1,4 +1,30 @@
-Latest checkpoint (2026-11-05, Claude, user: "pack it all put in the playtest merge and push everything to main ... including
+Latest checkpoint for branch `pulldowns` (2026-11-07, Claude side session, worktree `..\skate3-pulldowns`, off main 44d7a60;
+user: "investigate why pulling down when doing tricks like or 'popping' doesnt gain speed it should", reference = the Skate 2
+port's Skate 3 physics). DONE, committed on `pulldowns`, not merged or pushed. Full evidence: research/PULLDOWNS.md.
+- Cause: TU3's pop (Toolkit_CalcGroundJump 82D93618) pushes the board by the jump controls Processed2628 / 2632:
+  side x -(c0 x JumpAdjustXFactor 0.2 x pop speed) + forward x (c1 x JumpAdjustZFactor 0.18 x pop speed). The pull-down's
+  PrepareJump (82BDB764..B7D8) caches the LEFT stick (cInputMap 64 / 65) in Skeleton16488 / 16492; the ProcessAnimAttributes
+  suffix (82BDC5B0..C620) publishes that cache (physics_jump AdjustOnPrepare, stock true) or cInputMap 64 / 68. RECOVERED in
+  the TU3 listing; S2 0.3.0 implements it (attribute_finalization.rs). Our port never wrote 2628 / 2632, so pops had no push.
+- Fix: `include/skate3/ollie_graph.hpp` (JumpAttributes jump_control_x / z), `tools/deck_viewer/graph_skater.cpp` (cache +
+  suffix, AdjustOnPrepare from physics_jump), `tools/deck_viewer/main.cpp` (both 82D93618 call sites write 2628 / 2632).
+- Not the cause (S2 = R = ours, checked): pumping 82D8F228 / F470, CalcPumpForce 82D933D0, crouching / auto pump, Crouch
+  intent, prepared jump velocity 704, com_to_deck. Transition pumping already matches TU3 (bowl replay of
+  tu3-20261031-182128 rows 35880..: bottom speed 10.96 vs TU3 10.99 m/s). Easy's UnintentionalPumpScalar is 1.0.
+- Numbers (flat, Easy, 4.83 m/s, pull-down + Ollie, speed after landing): left stick neutral 4.743 before and after; left
+  stick forward 4.743 -> 5.351 (+0.608 = 0.18 x 3.38 m/s pop). Scripts: research/pulldowns/.
+- Regression: 37 scripts, all exit 0; 36 line-identical; push_ollie_kickflip_tre180 numerically different from tick 374 with
+  the same outcome (its 360 flip setup holds the left stick right, which now pushes the pop sideways as in TU3).
+- Build `skate 3 cpp\build-pulldowns` (fresh cmake, Release; src/generated copied from skate3-integrate, private / work /
+  research/private junctions to the main checkout). Viewer builds clean. ALL_BUILD: 4 authored UI test targets fail on main's
+  `windows.h` max macro (startup_fe_sound.hpp, mixmap_format.hpp, mixmap_tables.hpp; not touched here). CTest 135 / 141:
+  those 4 not run, anim_graph_parity_replay and anim_motion_host_scaffold failing as on main.
+- Test: `skate 3 cpp\build-pulldowns\run.bat` (University, Easy, fresh save copy): hold the left stick forward, pull the right
+  stick down and pop.
+- Open: the S2 port was not run (no headless runner; building it writes into the read-only reference). The pumping deck angle
+  is still HOST 0 (S2 measures deck vs animated board target; compression feedback only). The UI build break above.
+
+Previous checkpoint (2026-11-05, Claude, user: "pack it all put in the playtest merge and push everything to main ... including
 the trick shi"): main = c7cec44 (all worlds + DLC, marker / respawn, back-face culling) + origin/main 29d6cc5 (driifty: retail
 scoring base, mission telemetry, audio, HUD, tooling) + `skate3-phys` (Skate 2 port physics: grinds, slides, manuals,
 off-board, run mounts; research/SKATE3_PHYS_REPORT.md) + `skate3-scoring` (TU3 ScoreModule 1:1; research/SCORING_1TO1.md),

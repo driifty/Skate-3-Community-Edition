@@ -4315,6 +4315,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #endif
                     put(592,f(com592[0]),f(com592[1]),f(com592[2]));put(704,prepared_jump[0],prepared_jump[1],prepared_jump[2]); // REF prepared jump velocity
                     in.processed[2468/4]=0x00400000u|(out.jump.prepare_jump?0x00200000u:0u);in.processed[2624/4]=std::bit_cast<std::uint32_t>(out.jump.jump_strength);
+                    in.processed[2628/4]=std::bit_cast<std::uint32_t>(out.jump.jump_control_x);in.processed[2632/4]=std::bit_cast<std::uint32_t>(out.jump.jump_control_z); // ==== pulldowns ==== jump controls (82BDC5B0..C620)
                     in.processed[2648/4]=deck[37];in.processed[2656/4]=std::bit_cast<std::uint32_t>(surface_speed_2656(out));
                     // 82D93618 also reads Processed2484 bit 0x800 (TrickFromManual: physics_mode +64 instead of +68 as the
                     // minimum target height; Easy 1.53 vs 1.71 m) and Processed2488 bit 0x10000000 (the forward x 2.3 branch).
@@ -5000,6 +5001,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #endif
                 put(592,f(com592[0]),f(com592[1]),f(com592[2]));put(704,prepared_jump[0],prepared_jump[1],prepared_jump[2]); // REF prepared jump velocity
                 in.processed[2468/4]=0x00400000u|(out.jump.prepare_jump?0x00200000u:0u);in.processed[2624/4]=std::bit_cast<std::uint32_t>(out.jump.jump_strength);
+                in.processed[2628/4]=std::bit_cast<std::uint32_t>(out.jump.jump_control_x);in.processed[2632/4]=std::bit_cast<std::uint32_t>(out.jump.jump_control_z); // ==== pulldowns ==== jump controls (82BDC5B0..C620)
                 in.processed[2648/4]=deck[37];in.processed[2656/4]=std::bit_cast<std::uint32_t>(surface_speed_2656(out));
                 const auto jump=lab.launch_jump(in);
                 if(ground_jump_active(jump)){audio_launch_velocity=std::abs(f(jump[1]));lab.enter_air();air=Air::air;launch_tick=lab.ticks();++launches;launch_y=air_max_y=f(deck[5]);
