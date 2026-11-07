@@ -461,6 +461,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::optional<std::filesystem::path> anim_db;
         bool action_trace=false; // --action-trace: print the ActionGraph state path when it changes
         unsigned pos_trace=0; // --pos-trace N: print the deck position, velocity and forward every N ticks
+        bool ground_trace=false; // --ground-trace: the per-tick GROUND line while Balance / Spin is held in live play (always on in --script-input runs)
         // --pad-record BASE: every physics tick of live play, as BASE-<map>-<time>.script.txt (the raw pad per tick, replayable with
         // --script-input) and BASE-<map>-<time>.trace.tsv (pad, states, trick, deck position / velocity / angles per tick).
         // Ticks count up across resets and respawns (lab.ticks() restarts at both); each restart is a comment in the script.
@@ -593,6 +594,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--anim-trace"){anim_trace=true;continue;}
             if(arg=="--action-trace"){action_trace=true;continue;}
             if(arg=="--pos-trace"&&i+1<argc){pos_trace=static_cast<unsigned>(std::stoul(argv[++i]));continue;}
+            if(arg=="--ground-trace"){ground_trace=true;continue;}
             if(arg=="--skater-on-deck"){skater_on_deck=true;continue;} // diagnostic: the old placement on the physical deck in the air
             if(arg=="--host-steering"){host_steering=true;continue;} // diagnostic: the old raw-stick truck steering
             if(arg=="--host-skinning"){host_skinning=true;continue;} // diagnostic: the old rigid skinning to the 24 physical parts
@@ -2881,7 +2883,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(ground_state.manual_opposition_2733)++episode.opposition_ticks;
                 const auto state_name_now=out.state.substr(out.state.rfind('.')==std::string::npos?0:out.state.rfind('.')+1);
                 if(episode.states.size()<400&&episode.states.find(state_name_now)==std::string::npos)episode.states+=(episode.states.empty()?"":",")+state_name_now;
-                std::cout<<"GROUND tick "<<lab.ticks()<<" balance "<<g.balance_2720<<" spin "<<g.spin_2672<<" | deckZ.y "<<t.deck_z[1]
+                // One ~400-character line per tick through an unbuffered console stalled live manuals / pivots, so live play
+                // prints only the GROUND_EPISODE summary below unless --ground-trace is given.
+                if(script_path||ground_trace)std::cout<<"GROUND tick "<<lab.ticks()<<" balance "<<g.balance_2720<<" spin "<<g.spin_2672<<" | deckZ.y "<<t.deck_z[1]
                          <<" pitch "<<std::asin(std::clamp(t.deck_z[1],-1.f,1.f))*57.29578f<<" deg yaw "<<yaw*57.29578f<<" speed "<<speed_2652
                          <<" | manual target "<<manual_state.target_angle<<" measured "<<manual_state.measured_angle<<" correction "<<manual_state.angular_correction
                          <<" opp168 "<<ground_state.manual_opposition_2733<<" | heading torque y "<<last_ground.heading_torque[1]

@@ -23,6 +23,11 @@ port's Skate 3 physics). DONE, committed on `pulldowns`, not merged or pushed. F
   stick down and pop.
 - Open: the S2 port was not run (no headless runner; building it writes into the read-only reference). The pumping deck angle
   is still HOST 0 (S2 measures deck vs animated board target; compression feedback only). The UI build break above.
+- Follow-up (user: "remove some of the console outputs ... really bad lag spikes when nose manualling"): the per-tick
+  `GROUND tick` line (main.cpp ground_update, ~400 chars every tick while Balance / Spin is held) now prints only in
+  --script-input runs or with the new `--ground-trace`; live play keeps the one-line GROUND_EPISODE summary. The user's
+  session replayed through the live path (--f8-replay, hidden): 1744 -> 1342 console lines (402 GROUND lines gone),
+  identical state / trick / landing lines; scripted manual_roll.txt logs unchanged.
 
 Previous checkpoint (2026-11-05, Claude, user: "pack it all put in the playtest merge and push everything to main ... including
 the trick shi"): main = c7cec44 (all worlds + DLC, marker / respawn, back-face culling) + origin/main 29d6cc5 (driifty: retail

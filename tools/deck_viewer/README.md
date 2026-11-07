@@ -553,7 +553,8 @@ full queue) are covered. `ground_riding_stock_settings` loads every binding
 from the stock db.big (physics_mode easy, physics_surfaces smooth).
 
 Observed (University, `--advance-ticks 60`; `GROUND` lines while Balance /
-Spin are held, `GROUND_EPISODE` summaries, `GROUND summary` after
+Spin are held (scripted runs, or `--ground-trace` in live play),
+`GROUND_EPISODE` summaries, `GROUND summary` after
 `SCRIPT_DONE`):
 
 - `scripts/manual_roll.txt` (push, right stick 60 % back): the MotionGraph
@@ -2624,7 +2625,10 @@ presets On Screen Help. Menu data comes from `python tools/menus/export_menu_dat
   prints every grind primitive within R m of the spawn (`GRIND_EDGE owner start
   end length`); `--action-trace` prints the ActionGraph state path whenever it
   changes; `--pos-trace N` prints the deck position, velocity and forward axis
-  and the physics state every N ticks. The `GRAPH_SKATER pop` line also gives
+  and the physics state every N ticks; `--ground-trace` prints the per-tick
+  `GROUND` line in live play too (scripted runs always print it; live play
+  otherwise prints only the `GROUND_EPISODE` summary, since a console line per
+  tick caused frame spikes during manuals). The `GRAPH_SKATER pop` line also gives
   the animation COM and deck heights at the pop (see research/OLLIE_PATH.md
   "Height check").
 - `--host-wallride` (diagnostic): no wall ride feed, the previous behaviour
