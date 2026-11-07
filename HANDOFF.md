@@ -22,6 +22,14 @@ screen also loads its movie per open (its constructor reads GetHelpMode once) an
 the title follows the mode and the pages turn (hidden run verified). Open: advanced (keyed) cameras, key re-edit and frame
 step not run; living world, particles and audio are not recorded; TU3 wraps on width only in multiline fields while the port
 wraps on wordWrap. Committed on `replay-editor` only; not pushed or merged.
+Playtest (2026-11-07, user: "Replay Editor only"): main was NOT merged (the main checkout holds 124 uncommitted files of
+other sessions, 9 overlapping this branch). `build-replay\Skate3Native-playtest` = the 05-11 playtest's _internal + this
+branch's exe (main 44d7a60 + Replay Editor) + `scene.big` in `_internal\private\game-data\big` + the full recomp
+installation in game_data (all 30 map files, maps.json, settings, assets) + the DLC maps' .irradiance / .triggers / .json;
+README / HOW_TO say the data is included. Zip `build-replay\07-11-2026--13-01.zip` (6.6 GB, 22784 files) by
+`tools/make_playtest_zip.py PLAYTEST_DIR ZIP_PATH`, which now bundles game_data\installations (not game_data\profile).
+Verified unzipped at C:\S3PT, hidden, launch.bat's arguments: shake takes from the bundled scene.big, help pages, Shake
+Medium (max 3.6 deg), quit popup -> FE pop all, SHUTDOWN clean, 0 validation messages.
 
 Latest checkpoint (2026-11-05, Claude, user: "pack it all put in the playtest merge and push everything to main ... including
 the trick shi"): main = c7cec44 (all worlds + DLC, marker / respawn, back-face culling) + origin/main 29d6cc5 (driifty: retail
