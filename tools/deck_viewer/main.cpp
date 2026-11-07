@@ -4039,6 +4039,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // the landing tick keeps the old order until the KnownAir root / landing path is checked.
                 else if(!(offboard&&(is_offboard(left)||is_offboard(state)))&&roots_ground&&!ground_skeleton_state(state)){
                     roots=roots_before_update;update_roots(out,false);}
+                // The landing half: TU3's selected ground state runs 82BDF530 on the landing tick, which sets Skeleton+16417 and
+                // re-derives the heading in 82BE0318 from the board heading alone (no reckoning, skeleton_root.hpp
+                // rederive_heading). This tick's root keeps the old order (the port's reckoning is still the air one here, see
+                // OPEN above), but the stored heading becomes TU3's, so a take-off or air state selected on the next tick (which
+                // keeps the previous heading) does not inherit the air heading. Without it, a pop on the first ground tick after
+                // a body spin aimed the 103 target at the spun air heading and the board whipped ~180 deg (user video 2026-11-07,
+                // nollie laser flip out of a nose-manual landing).
+                else if(!(offboard&&(is_offboard(left)||is_offboard(state)))&&!roots_ground&&ground_skeleton_state(state))
+                    roots.rederive_heading(frame_of(host_root_board?out.parts[0]:drive_part_0));
             }
             // ==== offboard: a Biped tick runs no root update (undo this tick's ProcessInput update when 500 was
             // entered); PreState 82DB60EC consumes the grab manager's preceding validation / queries ====
