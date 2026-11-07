@@ -117,16 +117,7 @@ struct SkeletonRootFrames {
             for (std::size_t i = 0; i < 4; ++i) predicted_board_position[i] = std::fma(velocity[i], time_step, deck[3][i]);
         }
         if (initialize_heading) {
-            // 8296EC98: angle in [0, 2pi] from +Z, one refinement, not atan2.
-            const V4 at{animation_board[2][0], 0.f, animation_board[2][2], 0.f};
-            float angle = angle_between(at, V4{0.f, 0.f, 1.f, 0.f});
-            const float squared = dot3(at, at);
-            if (squared > bits(0x38D1B717u)) {
-                const float x = at[0] * inverse_length_squared(squared, 1);
-                if (0.f > -x) angle = bits(0x40C90FDBu) - angle; // dot(cross(at, forward), up) == -x
-            }
-            const auto [sin, cos] = sin_cos(angle);
-            heading_alignment = {{{cos, 0.f, -sin, 0.f}, {0.f, 1.f, 0.f, 0.f}, {sin, 0.f, cos, 0.f}, {0.f, 0.f, 0.f, 0.f}}};
+            rederive_heading(animation_board);
             initialize_heading = false;
         }
         Frame remove_board_translation = kIdentity;
@@ -136,6 +127,21 @@ struct SkeletonRootFrames {
         world_translation[3] = predicted_board_position;
         animation_to_world = orthonormalize(compose_affine(world_translation, animation_to_board));
         world_to_animation = inverse_rigid(animation_to_world);
+    }
+    // UpdateRootTransforms 82BE0318, its branch on the re-derivation byte Skeleton+16417 (RECOVERED, TU3 decompile): the
+    // heading alignment from the board heading Skeleton11760 alone (Y zeroed, AngleBetweenVectors against +Z wound about
+    // +Y, XMVectorSinCos). It reads no reckoning.
+    void rederive_heading(const Frame& animation_board) {
+        // 8296EC98: angle in [0, 2pi] from +Z, one refinement, not atan2.
+        const V4 at{animation_board[2][0], 0.f, animation_board[2][2], 0.f};
+        float angle = angle_between(at, V4{0.f, 0.f, 1.f, 0.f});
+        const float squared = dot3(at, at);
+        if (squared > bits(0x38D1B717u)) {
+            const float x = at[0] * inverse_length_squared(squared, 1);
+            if (0.f > -x) angle = bits(0x40C90FDBu) - angle; // dot(cross(at, forward), up) == -x
+        }
+        const auto [sin, cos] = sin_cos(angle);
+        heading_alignment = {{{cos, 0.f, -sin, 0.f}, {0.f, 1.f, 0.f, 0.f}, {sin, 0.f, cos, 0.f}, {0.f, 0.f, 0.f, 0.f}}};
     }
     // 82BDDA5C..DBBC: the animated air board target (the hook target).
     Frame animated_board_target(const Frame& mapped_board) const {

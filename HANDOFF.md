@@ -3047,6 +3047,11 @@ continuous: -161 in the air, -164 re-derived on the next ground tick); re-derivi
 ground reckoning in PhysicsGround Update (+8, 82D4E250 / GroundOrientation 82D8C8F0) before the +12 skeleton update. So landings keep
 the old order (re-derive the tick after) until the reckoning moves after the selection too; the kept air root on a landing tick is
 within a few degrees of the re-derived one (wallride 659 -> 660: kept 0.88 deg vs re-derived 3.01 deg; a flat ollie 643: 0.6 deg).
+UPDATE 2026-11-07 (branch comp-trick-bug): the stored HEADING half is now TU3's. Not after a body spin: a ~250 deg spin landed into
+NoseManual and popped N_Laserflip on the next tick, which kept the spun air heading (103 target ~130 deg off the deck, deck yaw 77
+deg in one tick). 82BE0318's re-derivation reads only Skeleton11760 (RECOVERED, decompiled on sk83_tu3-comptrick.i64), so the landing
+tick now re-derives heading_alignment (SkeletonRootFrames::rederive_heading) after the selection while its root keeps the old order.
+research/TRICK_PARITY.md "Pop on the first ground tick after a spun landing"; repro trick_matrix/pop_after_spin_cases.txt.
 REGRESSION FIX 1 + 2 (scratchpad ob/root1 vs ob/perf_off): 11 identical; 26 differ numerically from their first take-off (speed in
 the 4th decimal at the first 103 tick); OUTCOMES (tricks / state sequences / landings / bails / grinds) identical in 33 of 37:
 boneless grind entry points move ~1 mm; kickflip_camera / ride_ollie_kickflip end in RidingIdle.Bumped vs Riding...Idle.Default

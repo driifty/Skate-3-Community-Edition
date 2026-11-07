@@ -62,6 +62,15 @@ coping).
 
 ## Port bugs fixed during the audit (TU3 listing)
 
+- Pop on the first ground tick after a spun landing (2026-11-07, user video + pad recording; `pop_after_spin_cases.txt`).
+  A ~250 deg body spin landed into NoseManual and N_Laserflip popped on the next tick: the board whipped round ~180 deg
+  (deck yaw 77 deg in one tick). Take-offs keep the previous tick's heading (the nate-pop fix), but the port's landing tick
+  kept the AIR heading, because it does not re-derive there (its reckoning is still the air one on that tick; HANDOFF "OPEN
+  (landing half)"). RECOVERED: TU3's selected ground state runs 82BDF530 on the landing tick, which sets Skeleton+16417;
+  82BE0318 then derives the heading from the board heading Skeleton11760 alone (AngleBetweenVectors to +Z about +Y,
+  XMVectorSinCos), no reckoning. FIX (`main.cpp` after set_state, `skeleton_root.hpp` rederive_heading): on a landing tick the
+  stored heading becomes TU3's re-derived one while the tick's root keeps the old order. Result: the 103 target sits 22 deg
+  off the deck at the pop (the animation's own change since the landing) instead of ~130, deck at most ~26 deg/tick.
 - Air mount hand-back (2026-10-29; README "Off-board" -> "Air mount hand-back"). (1) BoardGround 82C07D20 skips a
   board contact whose other body has the board's entity (Body+32, 82C07F38..7F4C). The viewer counted the rider's
   feet on the released board (group 7) as Collision 3472 / 3475, so KnownAir landed 0.05 s after every air mount
