@@ -119,8 +119,25 @@ own skeleton update instead of the Biped walking controller (research/OBJECT_DRO
     - HANDOFF.md, research/OBJECT_DROPPER.md.
     - Other modified files in the tree belong to other sessions.
 
-Latest checkpoint for the PARK EDITOR (2026-11-07 night, Claude park editor session, ROUND 14; build-parked Release, nothing
-committed). Combined tree verified (scratch r16/): BUILD_EXIT 0, ctest 160 / 160, (a) / (b) identical, place 258, Save 'R16Test' -> load
+PARK EDITOR PUSHED + PLAYTEST BUILD 218158 (2026-11-07 ~20:30, Claude park editor session, user: "push all the stuff weve worked
+on and update the playtest"): the user merged comp-trick-bug (b9e202a, the trick pop fix); the whole verified tree committed as
+077cf08 and main pushed (origin/main 44d7a60..077cf08). Verified first: ALL_BUILD 0, ctest 160 / 160, seam regressions (a) / (b)
+identical, placement 258. Playtest (build-dist\Skate3Native-playtest, zip build-dist\Skate3Native-playtest-218158.zip):
+- BUILD ID 218158 (random, the user quotes it with bug reports). `_internal\launch.bat` prints only "Skate 3 Native playtest -
+  build 218158" (window title too); the game's output goes to `_internal\last_run.log` (first line = build + game data path),
+  errors print the log path. Previous launch.bat / exe (md5 2609e47357e1) / README in the session scratchpad playtest-before-218158.
+- exe = build-parked 077cf08 (md5 e98c5546fa3a). README: build id, data included, the park editor (LB + B in a skate.Park,
+  Start > Create > Save Park, Start > skate.Park > My Parks); HOW_TO_ADD_GAME_DATA says the data is included.
+- Data added for the park editor: private\game-data\big\miscload.big (park templates), content\parkassets.big (pieces),
+  worlddmo.big, missions.big + worldDIST_{StartPark,MegaPark,DownTownSkatePark,IndustrialSkatePark,SkateSchool,MaloofMoneyCup,
+  BlackBoxPark}.big (park volumes / screenshot viewports); the DLC maps' .irradiance / .triggers / .json; the full installation
+  (18042 files, 4.7 GB; it had 2088). tools/make_playtest_zip.py taken from replay-editor 72084ab (bundles installations).
+- Smoke from outside the dev tree (junction C:\S3PT -> the playtest; the harness would not remove it afterwards): run.bat console
+  = the build line only, exit 0; Starter Full editor: 1 park volume, 4 viewports, placed (258); Save 'PT218158' -> My Parks load
+  259 + teleporter + 1 IgnoreFuser (scratch profile); the playtest's own game_data\profile\SKATER.P restored after the run.bat test.
+
+Latest checkpoint for the PARK EDITOR (2026-11-07 night, Claude park editor session, ROUND 14; build-parked Release; committed
+in 077cf08). Combined tree verified (scratch r16/): BUILD_EXIT 0, ctest 160 / 160, (a) / (b) identical, place 258, Save 'R16Test' -> load
 259 + teleporter + 1 IgnoreFuser, validation 0 in every run, layouts byte-identical; the bush ride is fine (bush_re1) but see the OPEN
 device loss below.
 - Cold compile fixed (agent, docs/rendering/WORLD_MATERIALS.md "map shader variants", HOST): map.frag is built as `map_world.frag`
