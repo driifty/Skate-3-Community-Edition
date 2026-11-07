@@ -56,7 +56,7 @@ void print_controls() {
         "  C collision on/off | G gizmos on/off | X gizmos x-ray | J board shadow (deck AO) | K dynamic shadows | R spawn view | B overview\n"
         "  F follow first/last published body on/off\n"
         "  L cycle camera: low -> standard follow -> free -> low\n"
-        "  F2 render resolution: parity 1280x720 <-> native window size\n"
+        "  F2 render resolution: parity 1280x720 <-> native window size | F4 frame-rate cap (--max-frame-rate) on/off\n"
         "  M visual map on/off | V map view lit/albedo/lightmap/material/decal | [ ] basic exposure\n"
         "  P screenshot (internal render image, unscaled) | F1 help | Esc quit\n";
 }
@@ -128,6 +128,8 @@ struct DebugViewer::Impl {
     float base_speed = 10.f;
     std::uint64_t presented = 0, fps_frames = 0;
     std::chrono::steady_clock::time_point last, fps_start;
+    std::chrono::steady_clock::time_point pace_deadline{}; // --max-frame-rate: the earliest start of the next frame
+    bool frame_cap_on = true; // F4
     double fps = 0.0;
     int screenshot_index = 0, resize_step = 0;
     std::optional<std::filesystem::path> pending_screenshot;
@@ -803,6 +805,13 @@ struct DebugViewer::Impl {
         Win32Window& w = *window;
         if (w.key_pressed(VK_ESCAPE)) w.close();
         if (w.key_pressed(VK_F1)) print_controls();
+        if (w.key_pressed(VK_F4)) { // Alt+F4 arrives as WM_SYSKEYDOWN, which key_pressed never sees
+            if (options.max_frame_rate > 0.f) {
+                frame_cap_on = !frame_cap_on;
+                pace_deadline = {};
+                std::cout << "FRAME_CAP " << (frame_cap_on ? "on " : "off (uncapped)") << (frame_cap_on ? std::to_string(static_cast<int>(options.max_frame_rate)) + " fps" : "") << '\n';
+            } else std::cout << "FRAME_CAP none set (start with --max-frame-rate N)\n";
+        }
         for (int k = 0; k < 6; ++k)
             if (w.key_pressed('1' + k)) params.colour = static_cast<ColourMode>(k);
         if (w.key_pressed('Z')) params.wire = static_cast<WireMode>((static_cast<int>(params.wire) + 1) % 3);
@@ -981,6 +990,33 @@ struct DebugViewer::Impl {
         }
     }
 
+    // --max-frame-rate: hold frame starts 1 / N s apart. Sleep / sleep_until round up to the 15.6 ms system tick, so a
+    // high-resolution waitable timer sleeps to 1 ms before the deadline and the rest spins. A frame that ran more than one
+    // period late restarts the schedule instead of bursting frames to catch up.
+    void pace_frame() {
+        using clock = std::chrono::steady_clock;
+        const auto period = std::chrono::duration_cast<clock::duration>(std::chrono::duration<double>(1.0 / options.max_frame_rate));
+        const auto now = clock::now();
+        if (pace_deadline == clock::time_point{} || now > pace_deadline + period) pace_deadline = now;
+        else if (now < pace_deadline) {
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
+#endif
+            static const HANDLE timer = [] {
+                HANDLE h = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+                return h ? h : CreateWaitableTimerExW(nullptr, nullptr, 0, TIMER_ALL_ACCESS); // before Windows 10 1803: coarse
+            }();
+            const auto coarse = pace_deadline - std::chrono::milliseconds(1);
+            if (timer && now < coarse) {
+                LARGE_INTEGER due{};
+                due.QuadPart = -static_cast<LONGLONG>(std::chrono::duration_cast<std::chrono::nanoseconds>(coarse - now).count() / 100);
+                if (SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE)) WaitForSingleObject(timer, INFINITE);
+            }
+            while (clock::now() < pace_deadline) YieldProcessor();
+        }
+        pace_deadline += period;
+    }
+
     bool frame() {
         if (!open) return false;
         if (!window->pump()) return finish();
@@ -989,6 +1025,7 @@ struct DebugViewer::Impl {
         // SKATE3_HIDDEN_UNCAPPED=1 lifts the cap for frame-rate measurements.
         static const bool hidden_uncapped = [] { char* v = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&v, &n, "SKATE3_HIDDEN_UNCAPPED") == 0 && v && *v && *v != '0'; std::free(v); return on; }();
         if(options.hidden&&!hidden_uncapped)std::this_thread::sleep_until(last+std::chrono::milliseconds(33));
+        else if(frame_cap_on&&options.max_frame_rate>0.f)pace_frame();
         const auto now = std::chrono::steady_clock::now();
         const float dt = std::min(std::chrono::duration<float>(now - last).count(), 0.1f);
         last = now;

@@ -28,6 +28,11 @@ port's Skate 3 physics). DONE, committed on `pulldowns`, not merged or pushed. F
   --script-input runs or with the new `--ground-trace`; live play keeps the one-line GROUND_EPISODE summary. The user's
   session replayed through the live path (--f8-replay, hidden): 1744 -> 1342 console lines (402 GROUND lines gone),
   identical state / trick / landing lines; scripted manual_roll.txt logs unchanged.
+- Follow-up (user: "add a -max-frame-rate argument and set it to 300 in ours, then have like F3 toggle the cap"):
+  `--max-frame-rate N` / `-max-frame-rate N` (DebugViewerOptions::max_frame_rate, DebugViewer::pace_frame: high-res waitable
+  timer + 1 ms spin), toggled with F4 because F3 is the keyboard mission sign-up (mission_host input key_up). run.bat passes 300.
+  Hidden, SKATE3_HIDDEN_UNCAPPED=1: uncapped ~520-550 fps, cap 60 -> 60, 90 -> 90, 300 -> 300 (FRAME_TIMING intervals
+  3.33-3.36 ms); F4 posted to the hidden window: 300 -> ~550 -> 300. Default 0 = no cap, so scripted runs are unaffected.
 
 Previous checkpoint (2026-11-05, Claude, user: "pack it all put in the playtest merge and push everything to main ... including
 the trick shi"): main = c7cec44 (all worlds + DLC, marker / respawn, back-face culling) + origin/main 29d6cc5 (driifty: retail

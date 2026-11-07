@@ -379,7 +379,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
     viewer::scene_sun_yaw_degrees=0.f; // room rotation must not leak into the district on return
     try {
         if (argc < 3) {
-            std::cerr << "Usage: skate3_deck_viewer PROFILE.s3deck MAP(.skate|.s3collision) [--physical-skater] [--vsync] [--msaa 1|2|4|8] [--no-aa] [--upscale nearest|linear|bicubic] [--window-size W,H] [--no-menu] [--menu-open 0|1] [--frames N] [--screenshot PNG]\n"
+            std::cerr << "Usage: skate3_deck_viewer PROFILE.s3deck MAP(.skate|.s3collision) [--physical-skater] [--vsync] [--max-frame-rate FPS] [--msaa 1|2|4|8] [--no-aa] [--upscale nearest|linear|bicubic] [--window-size W,H] [--no-menu] [--menu-open 0|1] [--frames N] [--screenshot PNG]\n"
                          "       [--anim-assets DIR] [--anim-db DB.BIG] [--static-skater] [--anim-trace] [--script-input FILE] [--script-ticks N]\n"
                          "       [--host-wallride] [--wallride-trace]\n";
             return 2;
@@ -666,6 +666,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--camera-invert-y"){camera_invert_y=true;continue;} // ==== camera ==== the game's camera invert Y option (off by default)
             if (arg == "--no-vsync") { options.vsync = false; continue; } // the default; kept for existing launchers
             if (arg == "--vsync") { options.vsync = true; continue; }
+            if ((arg == "--max-frame-rate" || arg == "-max-frame-rate") && i + 1 < argc) { options.max_frame_rate = std::max(0.f, std::stof(argv[++i])); continue; } // 0 = uncapped; F4 toggles it in play
             if (arg == "--no-aa") { options.msaa_samples = 1; continue; }
             if (arg == "--screenshot-window") { options.screenshot_window = true; continue; } // --screenshot saves the window image (after the upscale)
             if (arg == "--no-board-model") { load_retail_board = false; continue; }
