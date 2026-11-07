@@ -38,7 +38,7 @@ The mission-enabled deck viewer loads the local mission bundle automatically whe
 
 `--mission-inspect ID --mission-bundle PATH` additionally spawns at that original locator translation plus the existing diagnostic drop height.
 Nearby source-backed entries use original signup extents and the original
-`actionoverlay2` HUD. D-pad Up/F3 opens the original `challenge_signup` poster;
+`actionoverlay2` HUD. D-pad Up opens the original `challenge_signup` poster;
 A/Enter accepts and B/Backspace declines. The poster uses original animations,
 fonts, button glyphs and objective rows with exported title/description text.
 Optional reward/stat/team services remain disabled; sample reward art is hidden.

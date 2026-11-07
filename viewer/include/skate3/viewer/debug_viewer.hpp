@@ -88,7 +88,7 @@ struct DebugViewerOptions {
     float skater_scale = 1.f;
     bool include_surfaceless = false;
     bool validation = false, vsync = true;
-    // --max-frame-rate N: frame() holds each frame to at least 1 / N s (0 = uncapped); F4 turns the cap off and on.
+    // --max-frame-rate N: frame() holds each frame to at least 1 / N s (0 = uncapped); F3 turns the cap off and on.
     float max_frame_rate = 0.f;
     // Create the window without ever showing it (scripted runs, screenshots and
     // --record frames render the same; nothing pops up or takes focus).
@@ -227,8 +227,8 @@ public:
     const std::vector<assets::SkateExtension>& map_grind_extensions() const;
 
     // Host input. Viewer-reserved keys: WASD QE Shift Ctrl, 1-6, Z C G X R B O M V I P L,
-    // [ ] J K F1 F2 F, Esc, mouse. Free for the host: Space, N, T, Y, U, H, 7-9, 0,
-    // F3-F12, arrows, Enter, Tab, and letters not listed above.
+    // [ ] J K F1 F2 F3 F, Esc, mouse. Free for the host: Space, N, T, Y, U, H, 7-9, 0,
+    // F4-F12, arrows, Enter, Tab, and letters not listed above.
     bool key_pressed(int virtual_key) const; // went down this frame
     bool key_down(int virtual_key) const;
 

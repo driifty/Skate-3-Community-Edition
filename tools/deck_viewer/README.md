@@ -2685,7 +2685,7 @@ presets On Screen Help. Menu data comes from `python tools/menus/export_menu_dat
 - Rendering is uncapped by default (IMMEDIATE present mode, MAILBOX where IMMEDIATE is missing); `--vsync` caps it at the display
   refresh (FIFO). `--no-vsync` is accepted and changes nothing. `--max-frame-rate N` (also `-max-frame-rate`) holds frame starts
   1 / N s apart (high-resolution waitable timer to 1 ms before the deadline, then a spin; a frame more than one period late restarts
-  the schedule) and F4 turns that cap off and on in play (`FRAME_CAP` line). Simulation remains on the profile timestep either way. Hidden runs
+  the schedule) and F3 turns that cap off and on in play (`FRAME_CAP` line). Simulation remains on the profile timestep either way. Hidden runs
   stay capped near 30 fps (DebugViewer::frame) unless `SKATE3_HIDDEN_UNCAPPED=1`; `SKATE3_GPU_TIMING=1` also prints a
   `FRAME_TIMING` line (frame interval / fps, time blocked in the fence, acquire and present, host time, present mode, images).
   Uncapped modes ask for minImageCount + 2 swapchain images (one more than FIFO): with + 1 the compositor held the free

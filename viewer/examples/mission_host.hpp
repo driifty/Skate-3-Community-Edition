@@ -327,10 +327,10 @@ public:
     void map_signup(std::string_view id){if(freeplay_||!entries_.open(id))throw std::runtime_error("Map challenge has no source-backed signup in this mode");std::cout<<"MISSION_ENTRY map confirmation "<<id<<'\n';}
     bool modal()const{return entries_.state()==missions::EntryController::State::confirmation;}
     void reset(){if(runtime_)runtime_->reset();results_.clear();error_.clear();last_tick_=(std::numeric_limits<std::uint64_t>::max)();completed_groups_.clear();latched_.clear();completed_names_.clear();acc_={};follow_remaining_.reset();leader_end_volume_reached_=false;}
-    bool input(WORD buttons,bool key_up,bool key_accept,bool key_decline,bool paused,std::string_view scripted={},bool suppress_actions=false){
+    bool input(WORD buttons,bool key_accept,bool key_decline,bool paused,std::string_view scripted={},bool suppress_actions=false){
         if(freeplay_)return false;
         const auto pressed=[&](WORD bit){return (buttons&bit)&&!(previous_buttons_&bit);};
-        const bool open=key_up||pressed(XINPUT_GAMEPAD_DPAD_UP)||scripted=="up";
+        const bool open=pressed(XINPUT_GAMEPAD_DPAD_UP)||scripted=="up"; // D-pad up only (F3 is the viewer's frame-rate cap toggle)
         const bool accept=key_accept||pressed(XINPUT_GAMEPAD_A)||scripted=="accept";
         const bool decline=key_decline||pressed(XINPUT_GAMEPAD_B)||scripted=="decline";
         previous_buttons_=buttons;
@@ -457,9 +457,9 @@ public:
     std::string status()const{
         if(freeplay_)return "Free Play";
         if(modal())return definition().title+" | A accept | B decline";
-        if(!runtime_&&teleport_nearby_&&!entries_.selected())return teleport_nearby_->title+" | D-pad Up / F3 travel";
+        if(!runtime_&&teleport_nearby_&&!entries_.selected())return teleport_nearby_->title+" | D-pad Up travel";
         if(!runtime_&&!completed_title_.empty()&&!entries_.selected())return "COMPLETED: "+completed_title_;
-        if(!runtime_)return entries_.selected()?definition().title+" | D-pad Up / F3 sign up":"Mission entries | skate to a start location";
+        if(!runtime_)return entries_.selected()?definition().title+" | D-pad Up sign up":"Mission entries | skate to a start location";
         if(definition().family=="own_the_spots")return "OWN THE SPOT: "+definition().title+" | own "+std::to_string(definition().spot?int(definition().spot->own):0)+" / kill "+std::to_string(definition().spot?int(definition().spot->kill):0)+" | live scoring/admission pending";
         // Only owned objectives decide this challenge; bundled objectives of other missions (e.g. a shared Industrial
         // follow objective) may fail their own district checks without blocking it.

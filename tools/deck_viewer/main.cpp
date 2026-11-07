@@ -6449,7 +6449,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // ==== session marker ==== while LB holds the quick menu open it has the FE focus (sub_82668A40 sets the focus to
                 // "phonelist"), so D-pad up there is Go To Marker, not the sign-up's.
                 const WORD signup_buttons=(pad_state.Gamepad.wButtons&XINPUT_GAMEPAD_LEFT_SHOULDER)!=0?static_cast<WORD>(pad_state.Gamepad.wButtons&~XINPUT_GAMEPAD_DPAD_UP):pad_state.Gamepad.wButtons;
-                mission_consumed=mission_host->input(signup_buttons,!end_screen_input_consumed&&viewer.key_pressed(VK_F3),!end_screen_input_consumed&&viewer.key_pressed(VK_RETURN),!end_screen_input_consumed&&viewer.key_pressed(VK_BACK),menu&&menu->active(),end_screen_input_consumed?std::string_view{}:std::string_view(action),end_screen_input_consumed);
+                mission_consumed=mission_host->input(signup_buttons,!end_screen_input_consumed&&viewer.key_pressed(VK_RETURN),!end_screen_input_consumed&&viewer.key_pressed(VK_BACK),menu&&menu->active(),end_screen_input_consumed?std::string_view{}:std::string_view(action),end_screen_input_consumed);
                 if(mission_host->accepts()!=mission_spawn_accepts){mission_spawn_accepts=mission_host->accepts(); // every accept, including an end-screen Retry
                     // ==== missions ==== accepting a challenge places the player at its retail-authored start locator.
                     // Prefer the mission-local start over the signup transform. The host deck spawn lift is +1 m.

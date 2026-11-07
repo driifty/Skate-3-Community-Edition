@@ -5,7 +5,7 @@ Checkpoint: 27 October 2026. Local implementation; no publishing authorized.
 ## What runs
 
 `EntryController` discovers source-backed initial Owned objective entries near
-original locators. D-pad Up/F3 opens the game-authored signup poster; A/Enter
+original locators. D-pad Up opens the game-authored signup poster; A/Enter
 accepts into the objective probe; B/Backspace declines. Selection is held during
 confirmation. Reopening restarts the original intro; leaving plays its outro.
 Confirmation holds simulation as a HOST policy. Camera/physics algorithms were

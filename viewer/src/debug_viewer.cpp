@@ -56,7 +56,7 @@ void print_controls() {
         "  C collision on/off | G gizmos on/off | X gizmos x-ray | J board shadow (deck AO) | K dynamic shadows | R spawn view | B overview\n"
         "  F follow first/last published body on/off\n"
         "  L cycle camera: low -> standard follow -> free -> low\n"
-        "  F2 render resolution: parity 1280x720 <-> native window size | F4 frame-rate cap (--max-frame-rate) on/off\n"
+        "  F2 render resolution: parity 1280x720 <-> native window size | F3 frame-rate cap (--max-frame-rate) on/off\n"
         "  M visual map on/off | V map view lit/albedo/lightmap/material/decal | [ ] basic exposure\n"
         "  P screenshot (internal render image, unscaled) | F1 help | Esc quit\n";
 }
@@ -129,7 +129,7 @@ struct DebugViewer::Impl {
     std::uint64_t presented = 0, fps_frames = 0;
     std::chrono::steady_clock::time_point last, fps_start;
     std::chrono::steady_clock::time_point pace_deadline{}; // --max-frame-rate: the earliest start of the next frame
-    bool frame_cap_on = true; // F4
+    bool frame_cap_on = true; // F3
     double fps = 0.0;
     int screenshot_index = 0, resize_step = 0;
     std::optional<std::filesystem::path> pending_screenshot;
@@ -805,7 +805,7 @@ struct DebugViewer::Impl {
         Win32Window& w = *window;
         if (w.key_pressed(VK_ESCAPE)) w.close();
         if (w.key_pressed(VK_F1)) print_controls();
-        if (w.key_pressed(VK_F4)) { // Alt+F4 arrives as WM_SYSKEYDOWN, which key_pressed never sees
+        if (w.key_pressed(VK_F3)) {
             if (options.max_frame_rate > 0.f) {
                 frame_cap_on = !frame_cap_on;
                 pace_deadline = {};

@@ -15,7 +15,7 @@ int main(){try{
   require(travel.items.size()==catalog.map_districts.size()&&catalog.map_districts.size()>=7,"FreePlay must retain authored location districts");
   assets::MissionEntryModel prompt;freeplay.step({295.f,74.f,-434.f},1);freeplay.fill(prompt);
   require(prompt.view==assets::MissionEntryModel::View::hidden,"FreePlay leaked career signup HUD");
-  require(!freeplay.input(XINPUT_GAMEPAD_DPAD_UP,true,true,false,false),"FreePlay consumed career signup input");
+  require(!freeplay.input(XINPUT_GAMEPAD_DPAD_UP,true,false,false),"FreePlay consumed career signup input");
   bool denied=false;try{freeplay.map_signup("ftl_univ_02");}catch(const std::exception&){denied=true;}require(denied,"FreePlay admitted a career challenge");
   const auto& destination=catalog.locations.front();require(freeplay.teleport_to(destination.id)==missions::Point{destination.transform[12],destination.transform[13],destination.transform[14]},"FreePlay location travel regressed");
  }
@@ -25,7 +25,7 @@ int main(){try{
  require(spots>=16&&model.listings[0].items[0].children.size()==spots,"Missing city career spots");require(model.listings[2].items.size()==catalog.map_districts.size()&&model.listings[2].items[0].text==u"Downtown District","Locations districts not in retail listing order (Downtown first, every group packed)");require(model.listings[2].items[2].text==u"University District","Missing district submenu");require(model.listings[2].items[2].children.size()==10,"Missing authored University map teleports");for(const auto& [index,count]:std::vector<std::pair<int,std::size_t>>{{0,14},{1,12},{3,1},{4,8},{5,2},{6,1}})require(model.listings[2].items[static_cast<std::size_t>(index)].children.size()==count,"Packed district location count differs from the retail tab (14/12/10/1/8/2/1)");
  std::set<std::u16string> titles;
  for(const auto& row:model.listings[0].items[0].children){require(titles.insert(row.text).second,"Duplicate spot destination");const auto* m=catalog.find(row.mission_id);require(m&&m->start,"Unresolved spot destination");require(row.can_sign_up==(row.can_travel&&!m->owned_objectives.empty()),"Invented signup support");viewer::host::MissionHost district_host(path,row.mission_id,m->district,true);const auto point=district_host.teleport_to(row.mission_id);require(point[0]==(*m->start)[12]&&point[1]==(*m->start)[13]&&point[2]==(*m->start)[14],"Wrong spot locator");
-  if(row.can_sign_up){district_host.map_signup(row.mission_id);require(district_host.modal()&&district_host.definition().id==row.mission_id,"Map signup opened wrong mission");district_host.input(0,false,true,false,false);require(!district_host.modal()&&district_host.definition().id==row.mission_id,"Map acceptance lost mission");}
+  if(row.can_sign_up){district_host.map_signup(row.mission_id);require(district_host.modal()&&district_host.definition().id==row.mission_id,"Map signup opened wrong mission");district_host.input(0,true,false,false);require(!district_host.modal()&&district_host.definition().id==row.mission_id,"Map acceptance lost mission");}
  }
  const auto& locations=model.listings[2].items[2].children;
  require(locations.size()==catalog.locations.size(),"Map location dropped");

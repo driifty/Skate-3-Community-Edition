@@ -57,8 +57,8 @@ is an inspection query, not the retail contact solver.
 | Map views (lit/albedo/lightmap/material/decal), collision colour modes, wireframe | viewer keys (F1 lists them) |
 
 Viewer-reserved keys: WASD QE Shift Ctrl, 1–6, Z C G X R B O M V I P F,
-`[` `]`, F1 F2, Esc, and the mouse. Free for your test: Space, N, T Y U H J K L,
-7–0, F3–F12, the arrows, Enter and Tab.
+`[` `]`, F1 F2 F3, Esc, and the mouse. Free for your test: Space, N, T Y U H J K L,
+7–0, F4–F12, the arrows, Enter and Tab.
 
 ## The snapshot contract
 
