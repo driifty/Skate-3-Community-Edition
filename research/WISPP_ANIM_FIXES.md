@@ -95,13 +95,84 @@ on the push ticks; after, it stays flat on four wheels.
 
 ### Open (not resolved here)
 
-- CYC1 contact phase: our first contact tick samples at 0.528 frames and steps ~0.947 frames / tick; the staged Rust
-  reference recordings (`research/private/anim-graph-parity/recordings/*`, e.g. goofy_360Flip, NOT TU3 captures) start
-  at 0.656 and step 0.981 at low speed, falling to 0.942 by 3.3 m/s, and Wispp's TU3 targets are ~5-10% higher than ours
-  on contact ticks 1-5. Likely the push playback-rate coefficients (SetPushCoefs / ComputeTargetCoefsFromSpeedAndStrength,
-  `animation/host/src/motion/push.cpp`) or the push strength input; the recordings' input differs from a held A, so they
-  do not settle it. Needs a TU3 trace with per-tick clip times for a held push from rest.
 - INFERRED: the ApplyForces field key DE53599E9C53FA4A = DeckForceYOffset (from the Rust docs; not re-hashed).
+- The CYC1 contact phase / rate question that was listed here is resolved below: the port matches TU3, the measurement
+  above pushed before the skater's crouch had recovered from the spawn landing.
+
+## CYC1 contact phase and rate (branch `push-phase`, resolved: the port matches TU3)
+
+Question (from the measurements above): our first CYC1 contact tick sampled R_PUSHLSP_HSTR_MONGO_0_CYC1 at 0.528 frames
+and stepped ~0.947 frames / tick, and our push targets on contact ticks 1-5 were 5-10% below Wispp's TU3 numbers.
+
+**Answer: the push path is correct. The difference came from the test setup.** The deck viewer drops the skater at the
+spawn: it lands at tick 24 and the MotionGraph stays in Land.Normal.Straight (BLEND_LAND) until tick 73 when left alone.
+With `--advance-ticks 60` the push starts at tick 60, inside that landing, so the push's Crouching starts from the landing
+pose's crouch (below). Held A from a settled stance (`--advance-ticks 600`, same binary, no code change) gives TU3's
+numbers to the last printed digit:
+
+| contact tick | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | stroke 1 / 2 end |
+|---|---|---|---|---|---|---|---|---|---|
+| TU3 (Wispp, mongo held from rest) | 0.056 | 0.389 | 1.084 | 2.117 | 3.202 | 3.488 | 2.758 | 7.300 | 4.87 / 8.455 |
+| port, settled (`--advance-ticks 600`) | 0.0558 | 0.3893 | 1.0841 | 2.1173 | 3.2017 | 3.4884 | 2.7575 | 7.2996 | 4.894 / 8.456 |
+| port, push started inside the spawn landing (`--advance-ticks 60`) | 0.0407 | 0.3707 | 1.0581 | 1.9377 | 2.8894 | 3.3888 | 3.0306 | 7.8020 | 4.766 / 8.449 |
+
+Settled, CYC1 starts at 0.586 frames and steps 0.983 frames / tick (8 frames in 0.1357 s blended length). The traced
+CYC1 positions are after the deferred command packing (1/1023.5 s steps), so a per-tick step read from them is quantized
+(the earlier "0.947" is such a reading; the 60-tick run's true rate rises from 0.932 to 0.950 over the contact).
+
+### Mechanism (RECOVERED from the stock trees and the TU3 listing)
+
+- Every push tree blends a standing and a crouched clip on DISTTOCOG (scratch dump of the stock bank metadata, not
+  committed): `B_MONGO_PUSH_CYC1` = PhaseBlend VEL_E -> PhaseBlend HSTR_VEL_B / LSTR_VEL_B -> PhaseBlend ANGLE ->
+  PhaseBlend DISTTOCOG over `R_CRPUSHLSP_HSTR_MONGO_0_CYC1` (13 frames, 0.2 s, DISTTOCOG attribute 0.572022) and
+  `R_PUSHLSP_HSTR_MONGO_0_CYC1` (9 frames, 0.1333 s, 0.964177), all 60 fps. `B_MONGO_PUSH_INTO` has the same layout
+  (LSP_HSTR INTO 33 frames for both the crouched and the standing clip).
+- A PhaseBlend plays its children phase-locked over the weighted length (Andale PhaseBlend 82D24C40..82D25808;
+  `playback_tree.cpp` `PhaseBlend::update_length` / `advance`). So the DISTTOCOG weight sets the CYC1 playback rate: a
+  standing clip at weight w toward the crouched one advances 8 / (60 (0.1333 + 0.0667 w)) frames per tick.
+- DISTTOCOG comes from the MotionGraph Crouching behaviour. Begin 82BB8818 sets the fraction from the animation height
+  (82BB8914..8940: 1 - unit((Physical72 - min 1852) / (crouching_max_height(Physical164) - min))); Update 82BB7DA0 clamps
+  fraction + delta (82BB85E4..8600), applies the deck-angle floor (settings 1776 x Physical532, 82BB8624..863C) and
+  publishes min + (maxh(speed) - min) x unit(1 - settings 1856 x fraction) through vcall +80 (82BB8660..86D0).
+  anim_motion/crouching: crouching_min_height 0.59, crouch_max_ratio 1, crouching_max_height 0.95 up to 11 m/s. A fully
+  standing skater publishes 0.95, which is below the standing clip's 0.964, so even TU3 blends 3.6% of the crouched clip
+  (0.983 frames / tick, the staged Rust recordings' 0.981 at low speed).
+- Crouching runs in OnGround.RidingIdle and Begins whenever that state is entered, from the animation height at that
+  moment. `SKATE3_TRACE_CROUCH=1`, hold A, same binary:
+  - `--advance-ticks 60`: the push enters RidingIdle at tick 60 straight from the landing, Begin reads Physical72 0.799
+    (fraction 0.420). The update lowers it by at most crouch_max_delta_delta 0.02 a tick: fraction 0.400 at tick 60,
+    0.215 at 75, 0.119 at the first contact tick 91 (DISTTOCOG 0.9073, 14.5% crouched clip, 0.932 frames / tick), 0.088
+    at the last (0.9184), 0.040 at 120, 0.003 at 200.
+  - `--advance-ticks 600`: RidingIdle is entered at tick 73 when the landing ends, Begin reads 0.909 (fraction 0.110);
+    0.019 at tick 120, 0.0009 at 200, 2e-5 at 300, 0 from about tick 400. The push at 600 runs at DISTTOCOG 0.950000.
+- The push behaviours (`push.cpp`: InitPush 82BAD5B8, ComputeFirstPushStrength 82BAD6E8 / 82BAD7A8,
+  ComputeTargetCoefsFromSpeedAndStrength 82BAD260, SetPushCoefs 82BACEF0 / 82BACF50, PushCycle 82BADCD0 / 82BADE38) only
+  choose the speed / strength children and the INTO length. Their output, with the settled crouch, reproduces all eight
+  TU3 contact targets, which depend on both the CYC1 start phase and its rate (the 8th is the VBR block-pair spike), so
+  they were not changed and not re-read line by line here.
+- Crouching update cross-check (listing read of 82BB7DA0..82BB86CC against `core/crouching.cpp` `State::update`, a
+  Sonnet subagent, nothing run): every term matches, including the restoring curve at 1 - fraction (7EA0..7ED0), the
+  damped absorbed velocity and sign flip (7F30..7F74), the ground / board combine (7F78..7FF8), the pump branch and idle
+  literal 820849C8 (8498..852C), the pump_maxspeed clamp (852C..8560) and the delta_fraction clamp (8564..85DC). Literals
+  read from the image: 1.0 8231A844, -1.0 8216DEE0, 0.0 82165A10, deadband 0.005 82099920, idle test 0.5 8209975C,
+  manual floor 0.4 82181B90. Only differences: a NaN-only auto-pump reset branch (8240 `ble`), and the intent-map keys
+  (angle, magnitude, crouch, hard turn, manual) are matched by order, not by name. So the recovery after a landing is
+  TU3's for the same physical inputs (Physical 84 / 164 / 516 / 520 / 528 / 532, still HOST-produced by the port).
+
+### Consequences
+
+- No code change to the push or animation path. Added the `SKATE3_TRACE_CROUCH` diagnostic (riding.cpp
+  `execute_crouching`, stdout only, no effect on the result).
+- Measure pushes from rest after a settle (`--advance-ticks 400` or more; 600 used here), not 60 ticks after the spawn.
+- The regression scripts start at tick 0 or 60, inside the spawn landing, so their first push runs with a part-crouched
+  skater (Crouching begun from the landing pose). With the Crouching update matching TU3, that is what TU3 would do for a
+  push during a landing, but it is not a "push from rest". Re-timing them to a longer settle would change every script and
+  is a separate task. Open: whether TU3's landing lasts as long (Land.Normal.Straight 24..73 here) was not checked.
+- Regression (37 scripts, hidden, Easy, University, `--advance-ticks 60` where the script asks; one viewer at a time):
+  build-pushphase (this branch) vs build-wisppanim (a65463b): all exit 0, `graph_diagnostics=0`, 37 / 37 identical over
+  every tick-bearing line, SCRIPT_DONE and the summaries after it. Excluded from the comparison: the wall-clock lines
+  (`... ms`) and `CAMERA_CHECK`, which is printed after the presented frames and follows real frame time (it differs
+  between any two runs). Expected: the only code change is the env-gated trace.
 
 ### Regression (37 scripts in `tools/deck_viewer/scripts`, hidden, Easy, University, `--advance-ticks 60` where asked)
 

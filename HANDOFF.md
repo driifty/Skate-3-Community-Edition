@@ -1,3 +1,19 @@
+MONGO PUSH CYC1 PHASE / RATE (2026-11-08, Claude side session, branch `push-phase` off `wispp-anim-fixes` a65463b, worktree
+`..\skate3-pushphase`, build dir `skate 3 cpp\build-pushphase` (fresh cmake, Release, viewer target); NOT pushed or merged; task from
+the wispp-anim session: "Check whether the C++ port's push contact clip phase and playback rate match TU3, and fix them if not").
+Full write-up: research/WISPP_ANIM_FIXES.md, "CYC1 contact phase and rate".
+- Result: the push path matches TU3, so there is no fix. Held A from a settled stance (`--advance-ticks 600`) gives TU3's eight contact
+  targets to the printed digit: 0.0558 0.3893 1.0841 2.1173 3.2017 3.4884 2.7575 7.2996 (Wispp's TU3 numbers: 0.056 0.389 1.084 2.117
+  3.202 3.488 2.758 7.300). Strokes end at 4.894 / 8.456 m/s (TU3 4.87 / 8.455).
+- Cause of the earlier gap: `--advance-ticks 60` pushes inside the spawn landing (Land.Normal.Straight, ticks 24..73). Crouching
+  Begin (82BB8818) then starts the push's crouch from the landing pose (fraction 0.42), giving DISTTOCOG 0.907 at the first contact.
+  Every push tree PhaseBlends a standing and a crouched clip on DISTTOCOG (CYC1: 9 vs 13 frames), and a PhaseBlend plays over the
+  weighted length, so the contact clip ran about 5% slow. Settled, Crouching Update (82BB7DA0, tail 82BB85E0..86CC) publishes 0.95.
+  A Sonnet listing read of 82BB7DA0..86CC found the C++ Crouching update matching term for term.
+- Added: the `SKATE3_TRACE_CROUCH=1` diagnostic (riding.cpp execute_crouching; stdout only) and a README note.
+- Regression: 37 scripts on build-pushphase vs build-wisppanim, all exit 0, 0 graph diagnostics, 37 / 37 identical (wall-clock
+  lines and the post-run CAMERA_CHECK excluded). Not done: re-timing the scripts to a settled start (every script would change).
+
 WISPP ANIMATION FIXES / MONGO PUSH (2026-11-08, Claude side session, branch `wispp-anim-fixes`, worktree `..\skate3-wisppanim`
 off main 73e3cff, build dir `build-wisppanim` with run.bat; NOT pushed or merged; user: "we need to repull rust build and look at the
 animation fixes that wispp has added to the skate 3 physics specifically around animations, the bug was originally discovered
@@ -15,8 +31,7 @@ because mongo pushing wasnt "looking" right compared to everything else"). Full 
   37 / 37 scripts) and `SKATE3_TRACE_CLIP=<name part>` (per-tick sampled clip positions and frame pairs).
 - Regression 37 scripts: all exit 0, 0 graph diagnostics; 27 same outcome, 10 outcome changes, all path / timing (more speed kept
   -> the University-route bump B_BUMP lands on different scripted ticks); details in the research file.
-- Open: CYC1 contact phase (ours 0.528 + 0.947 frame / tick; staged Rust reference recordings 0.656 + 0.981; Wispp's TU3 push targets
-  5-10% above ours on contact ticks 1-5) needs a TU3 trace with clip times; the 10 fixed-tick scripts could be re-timed.
+- CYC1 contact phase: RESOLVED on branch `push-phase` (entry above): the port matches TU3; the 10 fixed-tick scripts could be re-timed.
 
 PLAYTEST BUILD 681880 (2026-11-08, Claude side session playtest-binds; user: "Yes, use 3.33%"): the online-speed session found
 the real mechanism (research/ONLINE_SPEED.md, f98a4d2: TU3 OnlineNetwork::UpdateInputRate 82746FC0 sets the game timer to 62 Hz

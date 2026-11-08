@@ -8,6 +8,8 @@
 #include "skate3/anim/motion_host.hpp"
 #include "skate3/anim/stock_collections.hpp"
 #include <bit>
+#include <cstdio>
+#include <cstdlib>
 
 namespace skate3::anim::motion::riding {
 
@@ -289,6 +291,27 @@ void execute_crouching(MotionHost& host, const AttributeName& name, std::optiona
         const auto& physical = require(host.crouching_physical, "Crouching requires actual physical outputs");
         const auto result = current.update(physical, intents, frame.dt,
                                            require(host.settings.crouching, "Crouching requires anim_motion/crouching settings"));
+        // Diagnostic (no effect on the result): SKATE3_TRACE_CROUCH=1 prints the Crouching update's
+        // published height (DISTTOCOG), its state and the physical inputs every tick (stdout).
+        static const bool trace = [] {
+#ifdef _MSC_VER
+            char* value = nullptr;
+            std::size_t size = 0;
+            const bool set = _dupenv_s(&value, &size, "SKATE3_TRACE_CROUCH") == 0 && value != nullptr;
+            std::free(value);
+            return set;
+#else
+            return std::getenv("SKATE3_TRACE_CROUCH") != nullptr;
+#endif
+        }();
+        if (trace)
+            std::fprintf(stdout,
+                         "CROUCH height %.6f fraction %.6f delta %.6f absorbed_v %.6f filtered %.6f auto %u/%.4f | body84 %.5f "
+                         "body164 %.5f body188 %.5f force516 %.5f ground520 %.5f min528 %.5f deck532 %.5f height72 %.5f\n",
+                         result.height, current.fraction, current.delta_fraction, current.absorbed_velocity,
+                         current.filtered_input, current.auto_state, current.auto_fraction, physical.body_84,
+                         physical.body_164, physical.body_188, physical.force_516, physical.ground_force_520,
+                         physical.minimum_crouch_528, physical.deck_angle_532, physical.animation_height_72);
         if (result.new_auto_pump) host.animation.emit_packet(encode_name("NewAutoPump"), 1.0f);
         if (result.player_controlled_pump) host.animation.emit_packet(encode_name("PlayerControlledPump"), 1.0f);
         set_parameter(host.animation, name, result.height);

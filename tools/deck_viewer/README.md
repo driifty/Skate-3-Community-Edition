@@ -2653,6 +2653,13 @@ presets On Screen Help. Menu data comes from `python tools/menus/export_menu_dat
   `SKATE3_TRACE_CLIP=<name part>` (environment) prints a `CLIP` line for every sampled
   clip whose name contains it: sampled time and previous time after the deferred
   encoding, frame position, frame pairs (`vbr` = across an 8-frame block).
+  `SKATE3_TRACE_CROUCH=1` (environment) prints a `CROUCH` line for every Crouching
+  update (TU3 82BB7DA0): the published height (the DISTTOCOG parameter the push,
+  riding and landing trees blend on), the crouch fraction and its physical inputs.
+  Pushes from rest want a settled skater (`--advance-ticks 400` or more): the spawn
+  drop's landing lasts until tick 73, and a push started inside it begins Crouching
+  from the landing pose (fraction 0.42), which blends in the slower crouched push
+  clips (research/WISPP_ANIM_FIXES.md, "CYC1 contact phase and rate").
 - `--host-wallride` (diagnostic): no wall ride feed, the previous behaviour
   (empty wall-contact record, the HOST mean lab wheel / overall contact
   normals, Processed576 = world up, Ground316 / Air 444 false, no BoardGround
