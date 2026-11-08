@@ -298,3 +298,21 @@ Text field `autoSize='left'` on score/line fields means `_width` after `set_text
 - No scripted use of `outro` (root f22) / `moveup` / `hold` / `cleared` labels: UNKNOWN (host or hudbase).
 - Meaning of stance flags A/B/C, exact `GetGeneralInfo[0]` and `[5]` source quantities, `GetAllTrickData` text content: UNKNOWN (need the PPC translators at 0x825C2700..0x825C2BA0 to confirm).
 - Unused/dead in this movie: `kBIGTRICK_*`, `mLineTimerMaxPoints` read, `IsFrench`, `mScoreModeAnimState`, `mLastSwitchState`, `mLastFakieState`, `mcLine.*` writes, `GetLineScore` result, `mcTrickAnim3`.
+
+## 7. Landing-grade colours (CLEAN / SKETCHY) and the APT colour bias (2026-11-08, branch trick-cleans)
+- Timeline tints (RECOVERED from trickdisplay2.apt placements): mcScore (char 17) `mCleanColor` scale 00000000 bias 00009FC7
+  (cyan), `mCleanPale` scale 007F7F7F bias 00009FC7, `mCleanText` scale 00FFFFFF; mSketchy (char 16) d1/d3/d5 bias 00C71313
+  (red) with scale FF000000 / FF535353 / FFA8A8A8 from its `sketchy` frame f10; mcScore `sketchy` f50..f79 tweens mScoreText
+  from scale FF000000 bias 00FEC7B3 (pale salmon) to scale FFFFFFFF bias 0 (white).
+- RECOVERED: TU3 decodes the bias bytes UNSIGNED. sub_825D4138 (the APT render-info hook that writes
+  Sk8::FE::AptRenderingIntegration::ColourScale 830B8610 and ColourTranslate 830B8630) reads the scale word (+4) and the
+  translate word (+0xC) with srwi 24 / lbz / lbz / clrlwi 24 (all zero-extending, no extsb), converts each with fcfid and
+  multiplies by flt_82140F5C = 0.0039215689 (1/255); both words map ARGB -> RGBA the same way. AptDisplayList::placeObjectNCXForm
+  82E7AE98 wraps both words in the same AptColorHelper class, and AptColorHelperTemplate<255>::SetValuef 82E874D0 clamps writes
+  to 0..255, so a negative bias cannot exist.
+- The port decoded the bias as int8 (apt_renderer.cpp signed_channel), so every byte >= 0x80 became negative: CLEAN cyan and
+  SKETCHY red rendered black / dark teal and the sketchy score flash went black then dark blue (user clip "broken text.mp4",
+  6.6-6.7 s: "170 SKETCHY" black, then blue). Fixed in AptColourTransform::from_words. Other movies with bias bytes >= 0x80
+  (same fix applies): hudcentral (143 placements), hudobjective2 (40, FEFEFE white flash), centralhud (29), unlock (10, 8A8A8A),
+  leaderboardhud (5), homscoring (4), manualmeter (3, 4193BF), controls/panel (1, BFB59D); every one is a plausible colour only
+  when read unsigned.

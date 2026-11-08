@@ -53,6 +53,10 @@ void test_colour_and_format() {
     require(near(c.mul[3], 25.f / 255.f, 1e-6f) && c.mul[0] == 1.f, "ARGB placement scale: alpha in the top byte");
     const auto inner = AptColourTransform::from_words(0x80ffffffu, 0);
     require(near(c.then(inner).mul[3], (25.f / 255.f) * (128.f / 255.f), 1e-6f), "nested colour transforms multiply");
+    // TU3 sub_825D4138: bias bytes are unsigned /255 (trickdisplay2 SKETCHY red 00C71313 must not go negative).
+    const auto red = AptColourTransform::from_words(0xff000000u, 0x00c71313u);
+    require(near(red.add[0], 199.f / 255.f, 1e-6f) && near(red.add[1], 19.f / 255.f, 1e-6f) && red.add[3] == 0.f,
+            "ARGB placement bias: unsigned bytes");
     require(format_number(-5220) == u"-5,220" && format_number(1234567) == u"1,234,567" && format_number(7) == u"7",
             "GetLocalizedFormatNumberString grouping");
     const std::u16string args[2] = {u"4", u"7"};

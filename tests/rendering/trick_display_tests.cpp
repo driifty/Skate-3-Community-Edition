@@ -23,6 +23,12 @@ int main(){try{
     check(contains(u"1,234"),"Original score text not populated/formatted");
     check(contains(u"12,345"),"Original line score text not populated/formatted");
     hud->render(vertices,batches);check(!vertices.empty()&&!batches.empty(),"Original HUD geometry empty");
+    // A sketchy landing plays mcScore 'sketchy' and mSketchy 'sketchy': the SKETCHY label is tinted by the placement
+    // bias 00C71313 (red), not drawn black (TU3 sub_825D4138 decodes bias bytes unsigned).
+    input.clean=false;input.sketchy=true;hud->publish(input);for(int i=0;i<12;++i)hud->update(.016);
+    vertices.clear();batches.clear();hud->render(vertices,batches);
+    const auto red=std::count_if(vertices.begin(),vertices.end(),[](const render::UiVertex& v){return v.colour[3]>.2f&&v.colour[0]>.7f&&v.colour[1]<.15f&&v.colour[2]<.15f;});
+    check(red>0,"SKETCHY label not tinted red by its placement bias");
     input.available=false;hud->publish(input);vertices.clear();batches.clear();hud->render(vertices,batches);check(vertices.empty(),"Unavailable HUD leaked stale score");
     std::cout<<"PASS original trick display host\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
