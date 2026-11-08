@@ -76,6 +76,9 @@ struct DebugViewerOptions {
     std::shared_ptr<const assets::ParkModelLibrary> park_models;
     // Comparison path: every piece keeps its own ClusteredMesh instead of TU3's fused park mesh (--park-unfused-collision).
     bool park_unfused_collision = false;
+    // ==== park grinds ==== diagnostic (--host-park-grinds): the live park's rails copied into the map's rails at load, as before
+    // the placed-spline providers (a later editor commit does not reach them).
+    bool park_rails_in_map = false;
     // Object dropper palette: every object the live dropper may place. Their materials / textures join the visual map at load
     // (after the native world step) so live props can use them; dropper_material_base(name) gives each one's first material id.
     std::vector<std::shared_ptr<const assets::DropperObject>> dropper_palette;

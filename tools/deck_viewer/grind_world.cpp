@@ -577,6 +577,7 @@ StaticProvider StaticProvider::from_map(const std::vector<assets::SkateRail>& ra
         a.tree.emplace(bounds, std::move(local));
         provider.assets_.push_back(std::move(a));
     }
+    provider.static_count_ = provider.primitives_.size();
     return provider;
 }
 
@@ -603,6 +604,7 @@ StaticProvider StaticProvider::authored(const std::vector<assets::SkateRail>& ra
         a.tree.emplace(bounds, authored_bounds);
         provider.assets_.push_back(std::move(a));
     }
+    provider.static_count_ = provider.primitives_.size();
     return provider;
 }
 
@@ -620,7 +622,145 @@ std::vector<std::size_t> StaticProvider::query(const std::array<float, 3>& min, 
         for (const std::size_t local : asset.tree->query(query, 40 - result.size())) result.push_back(asset.indices[local]);
         if (result.size() == 40) break;
     }
+    // ==== park grinds ==== 82C1EAD8 then calls the living-world provider (dword_8308469C vt+4) and the terrain manager
+    // (dword_830846A0 vt+4) with the same box; each adds while the result holds fewer than 0x28 and stops when it is full.
+    // (1) LWDynamicObjectMan vt+4 82C4C4E0 (vtable 0x82323318; shared with LWVehicleMan): per entity, skip it when its matrix
+    // translation is >= 15 m from the box centre (82C4C5D0..5F4: msum3 of (r3 - (min + max) * 0.5) >= 225.0f at 0x822F8F68),
+    // else every segment of its grind splines whose AABB through the matrix overlaps the box.
+    if (result.size() < 40 && !objects_.empty()) {
+        std::array<float, 3> centre{};
+        for (int i = 0; i < 3; ++i) centre[i] = (min[i] + max[i]) * 0.5f;
+        for (const auto& o : objects_) {
+            float d[3];
+            for (int i = 0; i < 3; ++i) d[i] = o.source.rows[3][static_cast<std::size_t>(i)] - centre[static_cast<std::size_t>(i)];
+            if ((d[0] * d[0] + d[1] * d[1]) + d[2] * d[2] >= fb(0x43610000u)) continue;
+            for (std::size_t k = 0; k < o.count; ++k)
+                if (o.segment_bounds[k].overlaps(query)) {
+                    result.push_back(o.first + k);
+                    if (result.size() == 40) return result;
+                }
+        }
+    }
+    // (2) the terrain manager vt+4 82868860 (vtable 0x82315440): the pieces of its octree (TM+0x3B64) that the box meets, not
+    // ghosts (piece +0xC0), whose model AABB (modelData +0x40) through the piece matrix overlaps the box -> 82C1F098 with the
+    // model's tSplineData (modelData +0x88) and that matrix.
+    if (result.size() < 40)
+        for (const auto& p : pieces_) {
+            if (!p.bounds.overlaps(query)) continue;
+            for (std::size_t k = 0; k < p.count; ++k)
+                if (p.segment_bounds[k].overlaps(query)) {
+                    result.push_back(p.first + k);
+                    if (result.size() == 40) return result;
+                }
+        }
     return result;
+}
+
+// ==== park grinds ====
+namespace {
+using Rows = std::array<std::array<float, 4>, 4>;
+// x r0 + y r1 + z r2 + r3 as the vmaddfp chains of 82C1F098 / 82C4C4E0 order it: ((r0 x + r3) + r1 y) + r2 z, each step fused.
+G4 placed_point(const Rows& r, const G4& p) {
+    G4 out{};
+    for (std::size_t j = 0; j < 4; ++j) out[j] = std::fma(r[2][j], p[2], std::fma(r[1][j], p[1], std::fma(r[0][j], p[0], r[3][j])));
+    return out;
+}
+// AABBoxTemplate::Transform 8258C1E0: centre c = (min + max) * 0.5 through the rows ((r0 cx + r3) + r1 cy) + r2 cz; extent
+// e = (max - min) * 0.5 through the absolute rows (|r0| ex + |r1| ey) + |r2| ez (|r1| ey first); result [c - e, c + e].
+OctBounds placed_bounds(const Rows& r, const std::array<float, 3>& lo, const std::array<float, 3>& hi) {
+    float c[3], e[3];
+    for (std::size_t i = 0; i < 3; ++i) { c[i] = (hi[i] + lo[i]) * 0.5f; e[i] = (hi[i] - lo[i]) * 0.5f; }
+    OctBounds b;
+    for (std::size_t j = 0; j < 3; ++j) {
+        const float centre = std::fma(r[2][j], c[2], std::fma(r[1][j], c[1], std::fma(r[0][j], c[0], r[3][j])));
+        const float extent = std::fma(std::fabs(r[2][j]), e[2], std::fma(std::fabs(r[0][j]), e[0], std::fabs(r[1][j]) * e[1]));
+        b.min[j] = centre - extent;
+        b.max[j] = centre + extent;
+    }
+    return b;
+}
+float native_float(const std::vector<std::uint8_t>& raw, std::size_t at) {
+    std::uint32_t w = 0;
+    for (std::size_t k = 0; k < 4; ++k) w |= std::uint32_t(raw[at + k]) << (8 * k); // .skate / park model rails are little endian
+    return fb(w);
+}
+} // namespace
+
+void StaticProvider::place(Placed& p) {
+    const Rows& rows = p.source.rows;
+    p.bounds = placed_bounds(rows, p.source.bounds_min, p.source.bounds_max);
+    std::size_t at = p.first;
+    for (const auto& rail : *p.source.rails) {
+        const std::size_t segments = (rail.native.size() - 28) / 120;
+        for (std::size_t s = 0; s < segments; ++s, ++at) {
+            const std::size_t base = 28 + s * 120;
+            std::array<G4, 4> c{}; // A, B, C, D (segment +0 / +0x10 / +0x20 / +0x30)
+            for (std::size_t v = 0; v < 4; ++v)
+                for (std::size_t j = 0; j < 4; ++j) c[v][j] = native_float(rail.native, base + v * 16 + j * 4);
+            G4 end{};
+            for (std::size_t j = 0; j < 4; ++j) end[j] = (c[0][j] + c[1][j]) + (c[2][j] + c[3][j]);
+            std::array<float, 3> lo{}, hi{};
+            for (std::size_t i = 0; i < 3; ++i) { lo[i] = native_float(rail.native, base + 80 + i * 4); hi[i] = native_float(rail.native, base + 96 + i * 4); }
+            p.segment_bounds[at - p.first] = placed_bounds(rows, lo, hi);
+            Primitive& prim = primitives_[at];
+            prim.start = placed_point(rows, c[3]);
+            prim.end = placed_point(rows, end);
+            // 82C1F098 (82C1F25C..F284): |end - start| in x and z (y and w zeroed) none > 2^-16 (0x820C1E98) -> bit 31. 82C4C4E0 writes
+            // bit 31 from an unwritten stack word (r27 = var_14C): PROVISIONAL clear.
+            const float tolerance = fb(0x37800000u);
+            const bool vertical = p.vertical_flag && !(std::fabs(prim.end[0] - prim.start[0]) > tolerance) &&
+                                  !(std::fabs(prim.end[2] - prim.start[2]) > tolerance);
+            metadata_[at].flags = vertical ? 0x80000000u : 0u;
+        }
+    }
+}
+
+void StaticProvider::set_placed(std::vector<PlacedSplines> objects, std::vector<PlacedSplines> pieces) {
+    primitives_.resize(static_count_);
+    metadata_.resize(static_count_);
+    objects_.clear();
+    pieces_.clear();
+    const auto add = [&](std::vector<Placed>& out, PlacedSplines source, bool piece) {
+        if (!source.rails) return;
+        Placed p;
+        p.vertical_flag = piece;
+        p.first = primitives_.size();
+        for (std::size_t r = 0; r < source.rails->size(); ++r) {
+            const auto& rail = (*source.rails)[r];
+            if (rail.native.size() < 28 || (rail.native.size() - 28) % 120 != 0) fail("Placed grind rail " + rail.name + " is not a native rail");
+            const std::pair<std::uint64_t, std::size_t> key{source.model, r};
+            std::uint64_t owner = 0;
+            for (const auto& [k, v] : placed_owners_) if (k == key) { owner = v; break; }
+            if (!owner) { owner = 0x100000000ull + placed_owners_.size(); placed_owners_.push_back({key, owner}); } // HOST: TU3's header pointer
+            const std::size_t segments = (rail.native.size() - 28) / 120;
+            const auto word = [&](std::size_t at) {
+                std::uint32_t w = 0;
+                for (std::size_t k = 0; k < 4; ++k) w |= std::uint32_t(rail.native[at + k]) << (8 * k);
+                return w;
+            };
+            for (std::size_t s = 0; s < segments; ++s) {
+                primitives_.push_back(Primitive{{}, {}, owner});
+                PrimitiveMetadata m;
+                // the header's u64 words as the static blob reads them (low / high stored little endian)
+                m.spline_guids = {(std::uint64_t(word(4)) << 32) | word(0), (std::uint64_t(word(12)) << 32) | word(8)};
+                m.segment_index = static_cast<std::uint32_t>(s);
+                metadata_.push_back(m);
+            }
+        }
+        p.count = primitives_.size() - p.first;
+        p.segment_bounds.resize(p.count);
+        p.source = std::move(source);
+        place(p);
+        out.push_back(std::move(p));
+    };
+    for (auto& o : objects) add(objects_, std::move(o), false);
+    for (auto& p : pieces) add(pieces_, std::move(p), true);
+}
+
+void StaticProvider::move_object(std::size_t object, const std::array<std::array<float, 4>, 4>& rows) {
+    if (object >= objects_.size()) return;
+    objects_[object].source.rows = rows;
+    place(objects_[object]);
 }
 
 } // namespace skate3::viewer::reference::grind

@@ -1,3 +1,27 @@
+PARK GRINDS (2026-11-08, Claude side session, branch `park-grinds`, worktree `..\skate3-parkgrinds` off main ff00cc1, build dir
+`skate3-parkgrinds\build-parkgrinds` with run.bat (Starter Full, Easy); NOT merged, NOT pushed; user: "grinds on park objects dont
+work"). Full write-up: research/PARK_GRINDS.md.
+- Cause: the grind provider was built from a load-time snapshot of the map rails that included the live park's pieces / objects
+  (debug_viewer.cpp), and editor commits rebuilt it from that snapshot: pieces placed in the editor had no grind edges, moved /
+  deleted ones kept theirs at the old spot, park DMOs kept their load-time edges. TU3 (RECOVERED) has no copy: GrindData::BoxTest
+  82C1EAD8 queries the static records, then dword_8308469C vt+4 = LWDynamicObjectMan 82C4C4E0 (vtable 0x82323318; entities within
+  15 m, their LWGrindableObject splines at the entity matrix) and dword_830846A0 vt+4 = the skate.Park terrain manager 82868860
+  (vtable 0x82315440; committed non-ghost pieces of TM+0x3B64 whose model AABB meets the box -> 82C1F098 with the model's
+  tSplineData and the piece matrix, near-vertical bit), at most 40 results.
+- Fix: grind_world StaticProvider::set_placed / move_object (both providers, TU3 order, gate, cap, segment math), ViewerGrind
+  set_placed / sync_objects (objects re-read each tick), main.cpp placed_objects (open-world props + park DMOs) / placed_pieces
+  (committed pieces), synced at load and on every dropper_live::dirty; the live park's rails no longer join the map's rails.
+  Diagnostic `--host-park-grinds` = the old behaviour; test hook `--park-commit-test NAME,X,Y,Z,YAW,AT` = an editor commit
+  (park_editor::commit_test_item). PROVISIONAL: 82C4C4E0's vertical bit (uninitialised stack in TU3) written 0.
+- Verified (hidden, Easy, dist_startpark_full, commit at script tick 100 beside the riding line): ca_LedgePlanter (terrain) before
+  no edges (3513 primitives), wipeout into the ledge; after +40 primitives, `GRIND tick 314: enter GrindFiftyFifty` -> 5-0 -> rides
+  on. bf_DMO_Glbl_RailLongFlatLow (park DMO) before no grind; after `GRIND tick 319: enter GrindFiftyFifty` (thin rail) -> 5-0,
+  edges follow the body. Logs private/park-grinds/, scripts research/park_grinds/. ctest 160 / 160 (build-parkgrinds Release, all
+  modules ON); skate3_grind_tests gained data-free placed-provider checks. 37-script harness: HARNESS_RESULT.
+- Notes: the editor catalogue cannot be driven by --menu-input in a hidden run (no item preview), hence the commit hook.
+  grind_ledge.txt / grind_rolloff.txt no longer grind on University on main either (timed for Normal-mode pops); the Easy grind
+  case is trick_matrix/ledge1504_cases.txt x_n_70_0. The user's OBS clips 12-22-49 / 12-40-55 show another game.
+
 WISPP ANIMATION FIXES / MONGO PUSH (2026-11-08, Claude side session, branch `wispp-anim-fixes`, worktree `..\skate3-wisppanim`
 off main 73e3cff, build dir `build-wisppanim` with run.bat; merged into main 2026-11-08 (user: "Yes, merge"; main.cpp flag line and HANDOFF conflicts resolved by keeping both sides), NOT pushed; follow-up session push-contact-phase works in the same worktree; user: "we need to repull rust build and look at the
 animation fixes that wispp has added to the skate 3 physics specifically around animations, the bug was originally discovered
