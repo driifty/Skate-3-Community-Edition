@@ -316,7 +316,11 @@ std::array<float, 2> stick(std::int16_t sx, std::int16_t sy) {
 } // namespace
 
 ReplayEditorScreen::ReplayEditorScreen(std::shared_ptr<const AptMovieContext> movie, ReplayModel& model)
-    : RetailScreen(std::move(movie), "ReplayEditor", {"FEReplayMenu"}), model_(model) {}
+    : RetailScreen(std::move(movie), "ReplayEditor", {"FEReplayMenu"}), model_(model) {
+    // FE state 12 loads replay2/replay_editor2 on entry and the movie's Destroy deletes its class on exit: each open starts
+    // from the authored layout (the In / Out heads at the two ends of the timeline), not where the last session left them.
+    rebuild_each_open_ = true;
+}
 
 Avatars ReplayEditorScreen::avatars_now() const { return model_.avatars ? model_.avatars(take_.param) : Avatars{}; }
 
@@ -352,7 +356,6 @@ void ReplayEditorScreen::on_open() {
     mode_ = kNone;
     set_mode(kInstantReplay);
     last_cursor_ = -1.0;
-    last_start_frame_ = last_end_frame_ = -1;
     if (take_.length <= 0.0) { events.push_back("ReplayEditor: nothing recorded yet (skate first)"); }
     else { // OnLoaded, ST+161 == 0: param 0.98, SetupOrbitCam(false, false), EndSetup, JumpToNextKey, RefreshCursor
         take_.param = 0.98;
@@ -1196,10 +1199,9 @@ void ReplayEditorScreen::update(double seconds) {
     RetailScreen::update(seconds);
     if (popup_screen && popup_screen->is_open()) popup_screen->update(seconds);
     if (help_screen && help_screen->is_open()) help_screen->update(seconds);
-    // the head positions shown by the movie (kMoveStartMarker / kMoveEndMarker follow MoveStart/EndHeadFrame)
-    const auto frame = [&](double q) { return static_cast<int>(q * take_.length * 30.0 + 0.0005); };
-    if (frame(take_.start_head) != last_start_frame_) { last_start_frame_ = frame(take_.start_head); movie_state(kMoveStartMarker); }
-    if (frame(take_.end_head) != last_end_frame_) { last_end_frame_ = frame(take_.end_head); movie_state(kMoveEndMarker); }
+    // No head-position states here: the movie places mReplayIn / mReplayOut at GetCursorOffset() = GetPlayheadPosition() x 817
+    // (it ignores its argument), so kMoveStartMarker / kMoveEndMarker are only right while the playhead sits on the head.
+    // TU3 sends them only straight after MoveStart/EndHeadFrame (OnUpdate 0x82610F18: states 1000 / 1001), as pad() does.
 }
 
 void ReplayEditorScreen::render(std::vector<render::UiVertex>& v, std::vector<render::UiBatch>& b) const {

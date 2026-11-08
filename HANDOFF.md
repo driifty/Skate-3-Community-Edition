@@ -836,6 +836,9 @@ README / HOW_TO say the data is included. Zip `build-replay\07-11-2026--13-01.zi
 `tools/make_playtest_zip.py PLAYTEST_DIR ZIP_PATH`, which now bundles game_data\installations (not game_data\profile).
 Verified unzipped at C:\S3PT, hidden, launch.bat's arguments: shake takes from the bundled scene.big, help pages, Shake
 Medium (max 3.6 deg), quit popup -> FE pop all, SHUTDOWN clean, 0 validation messages.
+Heads fix (2026-11-08, user: clip heads "always together instead of each end of the bar"): the port sent kMoveStartMarker /
+kMoveEndMarker on open, and the movie places both at the playhead; now only while a head moves (as TU3 OnUpdate 0x82610F18),
+and the editor movie is loaded per open. Verified by hidden runs (research/REPLAY_EDITOR.md). The 07-11 zip predates it.
 
 Previous checkpoint (2026-11-05, Claude, user: "pack it all put in the playtest merge and push everything to main ... including
 the trick shi"): main = c7cec44 (all worlds + DLC, marker / respawn, back-face culling) + origin/main 29d6cc5 (driifty: retail
