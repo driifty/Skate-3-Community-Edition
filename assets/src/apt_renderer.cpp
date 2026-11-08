@@ -49,9 +49,6 @@ std::u16string widen(std::string_view s) {
 }
 
 float channel(std::uint32_t word, unsigned shift) { return static_cast<float>((word >> shift) & 255u) / 255.f; }
-float signed_channel(std::uint32_t word, unsigned shift) {
-    return static_cast<float>(static_cast<std::int8_t>(static_cast<std::uint8_t>((word >> shift) & 255u))) / 255.f;
-}
 
 // Flash text fields inset their text by a 2 px gutter on each side.
 constexpr float text_gutter = 2.f;
@@ -97,7 +94,12 @@ std::string_view AptMovieContext::export_name(std::uint32_t character_id) const 
 AptColourTransform AptColourTransform::from_words(std::uint32_t scale, std::uint32_t bias) {
     AptColourTransform c;
     c.mul = {channel(scale, 16), channel(scale, 8), channel(scale, 0), channel(scale, 24)};
-    c.add = {signed_channel(bias, 16), signed_channel(bias, 8), signed_channel(bias, 0), signed_channel(bias, 24)};
+    // RECOVERED: TU3 sub_825D4138 (the APT render-info hook that fills AptRenderingIntegration::ColourScale 830B8610
+    // and ColourTranslate 830B8630) reads both words with srwi/lbz/clrlwi (zero-extended, no extsb) and scales each
+    // byte by flt_82140F5C = 1/255, so the bias bytes are unsigned 0..255 like the scale (AptColorHelperTemplate<255>
+    // 82E874D0 clamps writes to 0..255 too). Decoding them signed turned trickdisplay2's CLEAN cyan 00009FC7, SKETCHY
+    // red 00C71313 and the score flash 00FEC7B3 black.
+    c.add = {channel(bias, 16), channel(bias, 8), channel(bias, 0), channel(bias, 24)};
     return c;
 }
 
