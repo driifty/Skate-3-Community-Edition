@@ -1,3 +1,27 @@
+TRICK HUD CLEAN / SKETCHY COLOURS (2026-11-08, Claude side session, branch `trick-cleans`, worktree `..\skate3-trickcleans` off
+main ff00cc1, build dir `build-trickcleans` with run.bat; NOT merged, NOT pushed; user: "tricks cleans show up weirdly" + clip
+`M:\videos\Videos\skate 3 cpp build\broken text.mp4`, "see its black here it shouldnt do that"). Evidence: research/TRICKDISPLAY2_HUD.md 7.
+- Symptom (clip 6.6-6.7 s): after a sketchy landing the score "170" and "SKETCHY" drew black, then dark blue; CLEAN drew black too.
+- Cause: AptColourTransform::from_words decoded the placement colour BIAS bytes as int8, so bytes >= 0x80 went negative
+  (trickdisplay2 CLEAN cyan 00009FC7, SKETCHY red 00C71313, score flash 00FEC7B3). RECOVERED: TU3 sub_825D4138 (writes
+  AptRenderingIntegration::ColourScale 830B8610 / ColourTranslate 830B8630) zero-extends both words' bytes (srwi/lbz/clrlwi, no extsb)
+  and scales by flt_82140F5C = 1/255; AptColorHelperTemplate<255>::SetValuef 82E874D0 clamps to 0..255. Fix: bias read like the
+  scale (assets/src/apt_renderer.cpp). Same fix reaches 8 more HUD movies with such bytes (hudcentral, hudobjective2, centralhud,
+  unlock, leaderboardhud, homscoring, manualmeter, controls/panel). No scripted ActionScript Color path exists in the port.
+- Verified: ctest 160 / 160 (new checks in crossbar_tests and trick_display_authored_ui: SKETCHY renders red). Hidden University
+  Easy `--record` of a kickflip landed into a manual (scratch script), pre-fix exe vs fixed exe: identical scoring; CLEAN maroon/black
+  before, cyan after: private/trick-cleans/clean_before_after.png, clean_manual_sequence.png. No stock script shows SKETCHY on screen
+  (spin180_22's sketchy landing banks the combo at once), so the sketchy colour is covered by the test only.
+- Regression 37 scripts (hidden, Easy, University, `--frames 5`, score traces) pre-fix vs fix: all scripted outcomes and score traces
+  identical; 4 logs differ only in the real-time post-script frames (one tick more / less in FOOT_IK summary; traces are prefixes of
+  each other). Exit 1 seen twice from an intermittent VK_ERROR_DEVICE_LOST after SCRIPT_DONE (pre-fix wipeout_bad_landing in the
+  harness, fixed push_ollie_kickflip_tre180 in an earlier run that then passed): nvlddmkm event 153 at 17:20 while the user was
+  playing It Takes Two; the game was unaffected.
+- Worktree setup for a full build: junctions private / research\private / work -> main, a copy of main's src\generated, and
+  -DSKATE3_RESEARCH_GESTURE_TESTS=<main>\build-vulkan-debug\Release\skate3_gesture_tests.exe (else 148 / 152 tests).
+- Seen in the clip, NOT changed: a dark-caught trick lists three lines ("360 Hardflip", "360 Hardflip Dark Catch", "Dark Late
+  Kickflip"); at 0.5 s / 6.0 s trick-list lines briefly overlap during the scroll.
+
 WISPP ANIMATION FIXES / MONGO PUSH (2026-11-08, Claude side session, branch `wispp-anim-fixes`, worktree `..\skate3-wisppanim`
 off main 73e3cff, build dir `build-wisppanim` with run.bat; merged into main 2026-11-08 (user: "Yes, merge"; main.cpp flag line and HANDOFF conflicts resolved by keeping both sides), NOT pushed; follow-up session push-contact-phase works in the same worktree; user: "we need to repull rust build and look at the
 animation fixes that wispp has added to the skate 3 physics specifically around animations, the bug was originally discovered
