@@ -28,6 +28,11 @@ Last reviewed: 2026-10-27.
 - On 2026-10-25 the user requested consolidation to `main`. All four old remote
   feature/physics branches were verified merged and deleted, along with the
   local physics branch. No automatic commits/pushes.
+- **Playtest zips are the user's job (2026-11-08):** "dont rebuild the zip idrc ill
+  do that ... ill always rebuild the zip". "Put it in the playtest" means refresh
+  `build-dist\Skate3Native-playtest` in place (exe, data, BUILD_ID, README "NEW in"
+  line, HANDOFF entry). Never run `tools/make_playtest_zip.py` or write a zip unless
+  the user asks for one in that request.
 
 ## Reference locations on Manni's machine
 
