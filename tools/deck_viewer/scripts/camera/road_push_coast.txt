@@ -1,0 +1,12 @@
+# ==== speed camera ==== push to top speed along a RAIN road, then coast (the Road state's bl_road speed blend).
+# University, road A30B5DBC (40 m straight, flat): --spawn -127.6,49.6,15.4 --spawn-yaw -47.2 --camera-trace 1.
+# Not part of the 37-script regression set (subfolder). Ticks are fixed physics ticks.
+0    hold A 35
+60   hold A 35
+120  hold A 35
+180  hold A 35
+240  hold A 35
+300  hold A 35
+360  hold A 35
+420  hold A 35
+900  end

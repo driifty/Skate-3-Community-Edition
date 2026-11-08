@@ -1459,6 +1459,14 @@ HandPlantAir.FS -> 100). With `--host-plants` the same inputs end in wipeouts
 handplant 100 -> 200 -> 100 -> 300). Every other script keeps its state
 sequence and 0 graph diagnostics.
 
+**Road (speed) camera** (2026-11-08, `==== speed camera ====`; research/CAMERA.md "Road camera"). On a RAIN road
+(TU3 SkaterIsOnRoad, `camera_road.hpp`) the Low graph's `Road` state picks `bl_road`: the chase below 8 m/s, TU3's low close
+`road_fast` from 15 m/s. Data: `private/livingworld/<District>.s3roads` from `tools/livingworld/pack_road_edges.py` (DownTown,
+Industrial, University; other maps have no roads, the log says "Camera: no road surface"). Checks:
+`tools/deck_viewer/scripts/camera/road_hill_roll.txt` (DownTown `--spawn 99.8,38.2,15.2 --spawn-yaw 87.6`) and
+`road_push_coast.txt` (University `--spawn -127.6,49.6,15.4 --spawn-yaw -47.2`) with `--camera-trace 1`: the trace's `state=Road.*`
+and `blend=` (the speed the bl_road blend has filtered).
+
 **Hand plant camera** (2026-10-28, `==== camera ====`). Why it framed only the
 board: the viewer's camera graph transcribed only the stock Low graph's OnBoard
 Air / Ground states, and the HOST camera subject published the deck for every

@@ -99,6 +99,48 @@ steps where TU3 starts from the hardware vrefp estimate (HeadingFromDirection 82
 orbit's angles this cannot change `trunc` in Normalize, and the 1-ulp question for the heading's atan input is open.
 Not verified against the real game in play.
 
+## Road camera (the speed camera), 2026-11-08
+
+User: "speed camera is wrong (think its skate 2 speedcam not sure)". IDA copy `research/private/tu3/symbols/sk83_tu3-speedcam.i64`
+(scripts `speedcam_dump.py`, `speedcam_vt.py`, `speedcam_type.py`, `speedcam_str.py` there), retail `db.big` camera classes,
+`miscload.big` `data/script/camera/cameragraph_low.xml`.
+
+Origin of ours (git): `571bc6f` ported the rig from the Rust recomp's Skate 3 candidate (itself from TU3 82DF..82E0 listings);
+the Skate 2-based first pass was withdrawn then. Term-by-term against TU3, the speed-dependent rig matches (all RECOVERED):
+blend type 1 = |Rig+224 . subject forward| (GetBlendRawValue 82E07708 -> 82E03060; Rig+224 = the bound anchor's finite-difference
+velocity, AnchorPoint::Update 82DF2950); the filter b += (1 - SmoothingBlendValue)^2 (raw - b) clamped to the first / last blend
+point (UpdateBlendValue 82E07378); the first point above b picks the pair (GetBlendShots 82E07240); the fraction is sine-eased
+once and InterpolateFloat 82E074A8 style 0 eases it again (UpdateBlendedShot 82E06E38, as ours); the anchor lag
+max(push, pump) x clamp((8 - |Rig+224|) / 4, 0, 1) (82E041B8..42C8: 8.0, -0.25, 0, 1); the distance tracker SpeedClamp 7 /
+Smoothing 0.8 / AccelMax 10, 100 below 1.05 m (82E01948). FOV is constant (every chase / road leaf has lens 12 mm). The one
+"fast" variant TU3 has there, camera_tracker/distance FastSpeedClamp 100 / Hash_E2D9D0FA 0 / FastAccelerationClampMax 10000
+(ReadAttribs 8252F2F4..F320 -> params +548 / +552 / +556 seen from the rig), is chosen by Subject+688 (82E037F0, getter
+82DFD9F0), which 82DF74F8..7554 sets from PhysOut+60 +204 bit 2 and +200 > 0: the Hall of Meat broken-bone slow motion
+(82DAF1D8, research/BAILS.md), not speed. Not ported (bail-only).
+
+What was missing is the graph. cameragraph_low.xml OnBoard checks, after Boneless, `DeathRace`, `Grinding`, then `Road`
+(before `Ground`): `RoadTurning` (TurningCentredTime < 0.3 and CameraSubjectSpeed > 1) = `bl_road_turning`, else
+`RoadStraight` = `bl_road`. `bl_road` (type 1, points 8 / 15, smoothing 0.8) blends `bl_chase` into `bl_road_fast` (type 13 by
+lean -0.7 / 0 / 0.7: `road_fast_right` / `road_fast` / `road_fast_left`); `road_fast` = board + 0.5 m, distance 1.46 m,
+elevation -1 deg, heading -155.5, framing yaw 17.85 / pitch -5, lens 12, FXBlurShot 4, subject opacity 0.8. Off a road the
+chase's fast end is `chase_flat_fast` 2.5 m, 5 deg, heading 180 (10 -> 20 m/s). Our `choose()` had no Road branch, so on
+every road the camera stayed on the generic high chase at speed.
+
+SkaterIsOnRoad, RECOVERED: condition vtable 8232A208, ActivationFunc 82DF5EF0 = GlobalConditionData (`*(0x83085450)`) +36;
+GameCameraManager::UpdateCameraManInstances 82DF68A0..68FC writes it every tick from IRainMan (`*(0x830854C0)`, InitLWMan
+826BBC40: the LivingWorld RAIN manager) slot +44 = 826B3880: GetRoadData (slot +60, 826B3B18) of the position's (x, z) != 0.
+GetRoadData: KD FindNear (RAINMan+13260) radius 10 m (821963E4), then geotest::PointInTris_XZ 82E16410; built by 826B3280: per
+road segment two triangles from the tRAINSegment +0x50 edge points E0..E3 (left p0, right p0, left p1, right p1): (E0, E1, E2)
+and (E1, E2, E3), keyed at their centroids (x 1/3, 822F87B8). Intersections are not roads (GetIntersectionData is separate).
+INFERRED: the position (GlobalConditionData+0 vfunc +444, the subject actor) is taken as the deck position; PointInTris_XZ's
+exact edge rule (ours: inclusive).
+
+Port: `tools/livingworld/pack_road_edges.py` (`<District>.rain.json` -> `private/livingworld/<District>.s3roads`; DownTown 2072,
+Industrial 1154, University 605 segments; the other maps have no RAIN data, so no Road states there, as in TU3),
+`tools/deck_viewer/camera_road.hpp` (load + the 10 m / point-in-triangle test), `CameraSubject::on_road`, `choose()` Road branch,
+`describe()` prints `blend=` (the top shot's filtered value). Not ported: FXBlurShot / FXSubjectOpacity (computed in the rig
+state, no renderer hook), the DeathRace and Grinding graph states.
+
 ## Inferred / host-provided
 Host values (deck viewer): board-under-skater = deck, head/feet from the hips, damped COM = COM, flat-floor ballistic trajectory
 (launch/landing/apex) for the air conditions, steering = host steer, stance via `--camera-goofy`, camera at 60 Hz interpolated with the body phase.

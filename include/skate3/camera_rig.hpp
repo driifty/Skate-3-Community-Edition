@@ -63,6 +63,10 @@ struct CameraSubject {
     // = Processed2480 bit 11, the PushTricking animation attribute (camera_output.rs trick_125; extended_attributes.rs), which
     // the no comply (push, then ollie) and the boneless clips carry.
     bool footplant = false, boneless = false;
+    // ==== speed camera ==== cameragraph_low.xml OnBoard "Road" (SkaterIsOnRoad: GlobalConditionData+36, the RAIN road
+    // network contains the subject's XZ; 82DF5EF0 / 82DF68FC / 826B3B18, tools/deck_viewer/camera_road.hpp). Checked after
+    // Boneless and before Ground, so on a road the speed camera is bl_road (bl_chase up to 8 m/s, bl_road_fast from 15).
+    bool on_road = false;
     // ==== camera ==== the look stick, Subject+576 (setter vtable +120, getter +472): 82DF69C0 publishes PhysOutSkeleton
     // +552 / +556 (= Processed2704 / 2708, this tick's OB_LookAtX / Y attributes; 82DB75CC..75EC), X negated by the
     // front-end option byte 193 and Y by 192 (camera globals +24 / +25, 82DF76DC..7734). The compass orbit (heading 6),

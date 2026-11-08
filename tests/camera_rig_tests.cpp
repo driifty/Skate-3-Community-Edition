@@ -99,6 +99,28 @@ int main(int argc, char** argv) {
     std::printf("%s\n", rig.describe().c_str());
     check(saw_low && !saw_air, "a 0.75 m ollie selects low_ollie");
 
+    { // ==== speed camera ==== cameragraph_low.xml OnBoard "Road" (SkaterIsOnRoad): bl_road = bl_chase below 8 m/s,
+      // bl_road_fast (road_fast: 1.46 m, -1 deg, heading -155.5, framing yaw 17.85) from 15 m/s (research/CAMERA.md "Road camera").
+        const auto& rf = profile.shots.at("road_fast").shot;
+        check(std::fabs(rf.distance - 1.46f) < 1e-5f && std::fabs(rf.elevation + 1.f * 0.0174532925f) < 1e-6f, "road_fast distance 1.46, elevation -1");
+        const auto& br = profile.shots.at("bl_road");
+        check(br.blend_type == 1 && br.blend_points[0] == 8.f && br.blend_points[1] == 15.f && br.children[0] == "bl_chase" && br.children[1] == "bl_road_fast",
+              "bl_road blends bl_chase (8 m/s) into bl_road_fast (15 m/s) by subject speed");
+        const auto run = [&](bool on_road, float speed, float& behind, float& above) {
+            CameraRig r(profile); float rz = 0.f;
+            for (int i = 0; i < 600; ++i) { rz += speed / 60.f; CameraSubject s = ride(rz, speed); s.on_road = on_road; r.update(s, 1.f / 60.f); }
+            behind = rz - r.view().position[2]; above = r.view().position[1];
+            std::printf("ROAD on_road=%d speed=%.1f %s\n", on_road ? 1 : 0, speed, r.describe().c_str());
+            return r.state() + "/" + r.shot();
+        };
+        float slow_b, slow_a, road_b, road_a, chase_b, chase_a;
+        check(run(true, 4.5f, slow_b, slow_a) == "Road.RoadStraight/bl_road", "on a road the graph picks Road.RoadStraight / bl_road");
+        check(std::fabs(slow_b - behind) < 0.02f, "below 8 m/s bl_road is the chase camera");
+        check(run(true, 18.f, road_b, road_a) == "Road.RoadStraight/bl_road", "bl_road at 18 m/s");
+        check(run(false, 18.f, chase_b, chase_a) == "Ground.Forwards/bl_chase", "off the road at 18 m/s: bl_chase");
+        check(road_b < chase_b - 0.5f && road_a < chase_a, "at speed on a road the camera sits closer and lower than the chase (road_fast)");
+    }
+
     if (argc > 3) { // differential vs the Rust skate-core CameraMan on the shared scenarios
         std::ifstream sc(argv[2]), rs(argv[3]);
         std::string line;
