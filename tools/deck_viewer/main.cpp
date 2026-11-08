@@ -510,8 +510,9 @@ inline void fade_tick(skate3::viewer::DebugViewer& viewer,const std::string& map
     now.push_back(last_preview?fade_byte(*last_preview):std::uint16_t{0x100});
     if(now!=fade_drawn){const auto preview=last_preview;rebuild(viewer,map,preview?&*preview:nullptr,false);}
 }
-// The live props' grind rails in world space (named "object:live<k>:<name>/<rail>", as the grind provider expects for objects).
-inline std::vector<skate3::assets::SkateRail> rails(const std::string& map){
+// --host-park-grinds (diagnostic, the old behaviour): the live props' grind rails in world space (named "object:live<k>:<name>/<rail>"),
+// merged into the static provider.
+inline std::vector<skate3::assets::SkateRail> host_rails(const std::string& map){
     std::vector<skate3::assets::SkateRail> out;
     const auto it=drops.find(map);if(it==drops.end())return out;
     for(std::size_t k=0;k<it->second.size();++k){const auto& d=it->second[k];
@@ -519,6 +520,46 @@ inline std::vector<skate3::assets::SkateRail> rails(const std::string& map){
         skate3::assets::SkateMap part,sink;part.rails=o->second->rails;
         skate3::assets::merge_skate_object(sink,part,origin_for(*o->second,d),d.rows(),"live"+std::to_string(k)+":"+d.name);
         out.insert(out.end(),sink.rails.begin(),sink.rails.end());}
+    return out;
+}
+// ==== park grinds ==== the placed models' grind splines for GrindData::BoxTest's two dynamic providers (82C1EAD8 calls
+// dword_8308469C vt+4, then dword_830846A0 vt+4): the dynamic objects - this session's dropped props and the live park's DMOs, LW
+// dynamic objects in TU3 (LWDynamicObjectMan 82C4C4E0, each at its current matrix) - and the live park's committed terrain pieces
+// (the terrain manager 82868860; pieces held in the editor are hidden here, ghosts are not in the park). research/PARK_GRINDS.md.
+using PlacedSplines=skate3::viewer::reference::grind::PlacedSplines;
+inline std::array<std::array<float,4>,4> placed_rows(const std::array<std::array<float,3>,3>& r,const std::array<float,3>& origin){
+    return {{{r[0][0],r[0][1],r[0][2],0.f},{r[1][0],r[1][1],r[1][2],0.f},{r[2][0],r[2][1],r[2][2],0.f},{origin[0],origin[1],origin[2],1.f}}};
+}
+inline std::array<std::array<float,4>,4> placed_rows(const skate3::assets::ParkRows& r){return placed_rows({r[0],r[1],r[2]},r[3]);}
+inline std::uint64_t placed_name_id(const std::string& s){std::uint64_t h=1469598103934665603ull;for(const char c:s)h=(h^static_cast<std::uint8_t>(c))*1099511628211ull;return h;}
+// The objects in a fixed order (the props, then the park's objects); ViewerGrind::sync_objects moves them in place while the set holds.
+inline std::vector<PlacedSplines> placed_objects(const skate3::viewer::DebugViewer& viewer,const std::string& map){
+    std::vector<PlacedSplines> out;
+    if(const auto it=drops.find(map);it!=drops.end())for(const auto& d:it->second){
+        const auto o=objects.find(d.name);if(o==objects.end()||o->second->rails.empty())continue;
+        PlacedSplines p;p.model=placed_name_id(d.name);p.rows=placed_rows(d.rows(),origin_for(*o->second,d));p.rails=&o->second->rails;out.push_back(p);}
+    if(park_session::live)for(const auto& o:park_session::park.objects){
+        if(park_session::is_hidden&&park_session::is_hidden(o.serial))continue;
+        const auto arena=park_session::arena_of(o.id);const auto* m=arena?viewer.park_model(arena):nullptr;
+        if(!m||m->rails.empty())continue;
+        PlacedSplines p;p.model=arena;p.rows=placed_rows(o.rows);p.rails=&m->rails;out.push_back(p);}
+    return out;
+}
+inline std::vector<PlacedSplines> placed_pieces(const skate3::viewer::DebugViewer& viewer){
+    std::vector<PlacedSplines> out;
+    if(!park_session::live)return out;
+    for(const auto& pc:park_session::park.pieces){
+        if(park_session::is_hidden&&park_session::is_hidden(pc.serial))continue;
+        const auto arena=park_session::arena_of(pc.id);const auto* m=arena?viewer.park_model(arena):nullptr;
+        if(!m||m->rails.empty())continue;
+        PlacedSplines p;p.model=arena;p.rows=placed_rows(pc.rows);p.rails=&m->rails;
+        if(const auto* v=park_session::validity_model(arena);v&&v->bounds_min[0]<=v->bounds_max[0]){p.bounds_min=v->bounds_min;p.bounds_max=v->bounds_max;}
+        else{ // HOST: no model AABB read (0x00EB000D / own collision): the union of the rails' segment boxes stands in
+            p.bounds_min={1e30f,1e30f,1e30f};p.bounds_max={-1e30f,-1e30f,-1e30f};
+            for(const auto& r:m->rails)for(std::size_t s=0;28+s*120+120<=r.native.size();++s)for(std::size_t k=0;k<3;++k){float lo,hi;
+                std::memcpy(&lo,r.native.data()+28+s*120+80+4*k,4);std::memcpy(&hi,r.native.data()+28+s*120+96+4*k,4);
+                p.bounds_min[k]=std::min(p.bounds_min[k],lo);p.bounds_max[k]=std::max(p.bounds_max[k],hi);}}
+        out.push_back(p);}
     return out;
 }
 // ==== DMO physics ==== (viewer/examples/dmo_physics.hpp; research/park_editor/entry_exit.md 5.12 - 5.14) a committed prop is a rigid
@@ -835,7 +876,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         };
         std::optional<std::filesystem::path> pad_record;PadRecorder pad_recorder;
         bool replay_test_quit=false; // ==== replay editor ==== the menu-input action `quit` (hidden automated runs)
-        bool graph_enabled=true, anim_trace=false, skater_on_deck=false, host_steering=false, host_deck_force_offset=false, host_air_owner=false, host_skinning=false, host_hands=false, hands_trace=false, host_helpers=false;
+        bool graph_enabled=true, anim_trace=false, skater_on_deck=false, host_steering=false, host_deck_force_offset=false,host_reckoning_order=false, host_air_owner=false, host_skinning=false, host_hands=false, hands_trace=false, host_helpers=false;
         bool host_foot_ik=false,foot_ik_trace=false; // --host-foot-ik: mapped parts straight to the drives, no post-physics IK
         bool host_wipeout=false,wipeout_trace=false; // ==== wipeout ==== --host-wipeout: the old HOST stand-ins (requests only logged / never made)
         bool host_grind_air=false,grind_air_trace=false,host_danger_zone=false,host_manual_pop=false; // --host-grind-air: no KnownAir grind air assist (GrindAirAdjust / board offset)
@@ -865,6 +906,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::optional<float> spawn_yaw; // --spawn-yaw DEG: the spawn deck's heading, atan2(forward.x, forward.z) as the trace yaw_deg (HOST test placement; default +Z)
         std::vector<std::string> drop_objects; // ==== object dropper ==== --drop-object NAME[,FORWARD[,RIGHT[,YAW_DEG]]] (research/OBJECT_DROPPER.md)
         std::optional<std::uint64_t> dropper_open_at;
+        bool host_park_grinds=false; // ==== park grinds ==== --host-park-grinds: the old load-time copy of the live park's rails (no placed providers)
+        std::string park_commit_test; // ==== park grinds ==== --park-commit-test NAME,X,Y,Z,YAW,FRAME
         std::string dropper_live_test;
         std::optional<std::uint64_t> dropper_reset_at;
         std::optional<std::uint64_t> autosave_at; // --autosave-at FRAME: a profile save then (HOST test hook for TU3's cMsgInitAutosave 0x478AA499)
@@ -962,6 +1005,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--ground-trace"){ground_trace=true;continue;}
             if(arg=="--skater-on-deck"){skater_on_deck=true;continue;} // diagnostic: the old placement on the physical deck in the air
             if(arg=="--host-steering"){host_steering=true;continue;} // diagnostic: the old raw-stick truck steering
+            if(arg=="--host-reckoning-order"){host_reckoning_order=true;continue;} // diagnostic: keep the extra ground reckoning update at a 103 -> 601 / 602 entry (old no comply launch)
             if(arg=="--host-deck-force-offset"){host_deck_force_offset=true;continue;} // diagnostic: the old physicsdeck "default" DeckForceYOffset (0.05) on board forces
             if(arg=="--host-skinning"){host_skinning=true;continue;} // diagnostic: the old rigid skinning to the 24 physical parts
             if(arg=="--hands-trace"){hands_trace=true;continue;} // ==== hands ==== bind check per joint, hand streams per tick
@@ -1026,6 +1070,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--park-test-unmounted-dlc-rows"){park_editor::test_unmounted_dlc_rows=true;continue;} // HOST test hook: list rows of unmounted packs (the 0xC0 item)
             if(arg=="--host-park-collision"){host_park_collision=true;continue;} // skate.Park pieces collide through their visible triangles
             if(arg=="--park-unfused-collision"){options.park_unfused_collision=true;continue;} // pieces keep their own meshes (no TU3 fuse)
+            if(arg=="--host-park-grinds"){host_park_grinds=true;options.park_rails_in_map=true;continue;} // ==== park grinds ==== diagnostic: the old behaviour
+            if(arg=="--park-commit-test"&&i+1<argc){park_commit_test=argv[++i];continue;} // ==== park grinds ==== HOST test hook: commit a catalogue item at FRAME (park_editor::commit_test_item)
             if(arg=="--dump-tris"&&i+1<argc){std::string t=argv[++i];std::replace(t.begin(),t.end(),',',' ');std::istringstream in(t);std::array<float,4> v{};if(!(in>>v[0]>>v[1]>>v[2]>>v[3]))throw std::runtime_error("--dump-tris expects X,Y,Z,R");dump_tris=v;continue;} // diagnostic
             if(arg=="--hippy-trace"){hippy_trace=true;continue;} // ==== hippy ==== per-tick deck / root / COM / feet heights
             if(arg=="--host-feet-deck"){host_feet_deck=true;continue;} // ==== hippy ==== diagnostic: no feet-in-deck-box publication
@@ -2761,6 +2807,41 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // GrindEvaluator uses the provider's real edges.
         namespace gro=skate3::viewer::grind_owner;
         std::unique_ptr<gro::ViewerGrind> grind;
+        // ==== park grinds ==== the provider's placed layer from the current park and props (GrindData::BoxTest's dynamic providers:
+        // LWDynamicObjectMan 82C4C4E0, the terrain manager 82868860), run when the props / park change (dropper_live::dirty) and by
+        // the --park-commit-test hook; --host-park-grinds: the old rebuild (the load-time map rails + the props' world rails).
+        // Returns the placed rail count.
+        const auto sync_park_grinds=[&]()->std::size_t{
+            std::size_t live_rails=0;
+            if(!grind)return 0;
+            try{
+                if(host_park_grinds){auto all=viewer.map_rails();auto extra=dropper_live::host_rails(options.map.stem().string());live_rails=extra.size();
+                    all.insert(all.end(),extra.begin(),extra.end());grind->rebuild_provider(all,viewer.map_grind_extensions());return live_rails;}
+                auto placed_objs=dropper_live::placed_objects(viewer,options.map.stem().string());auto placed_pcs=dropper_live::placed_pieces(viewer);
+                for(const auto& p:placed_objs)live_rails+=p.rails->size();
+                for(const auto& p:placed_pcs)live_rails+=p.rails->size();
+                grind->set_placed(std::move(placed_objs),std::move(placed_pcs));
+                const auto& g=grind->provider();
+                std::cout<<"PARK_GRINDS placed: "<<g.placed_object_count()<<" objects, "<<g.placed_piece_count()<<" pieces with rails, "
+                         <<g.primitives().size()-g.static_count()<<" primitives after "<<g.static_count()<<" static (82C4C4E0 / 82868860)\n";
+                if(const auto n=g.placed_piece_count()){const auto [first,count]=g.placed_piece_range(n-1); // the newest committed piece's edges
+                    for(std::size_t k=first;k<first+count;++k){const auto& e=g.primitives()[k];
+                        std::printf("PARK_GRINDS newest piece edge %zu: %.3f %.3f %.3f -> %.3f %.3f %.3f\n",k-first,e.start[0],e.start[1],e.start[2],e.end[0],e.end[1],e.end[2]);}}
+                if(const auto n=g.placed_object_count()){const auto [first,count]=g.placed_object_range(n-1); // the newest object's edges
+                    for(std::size_t k=first;k<first+count;++k){const auto& e=g.primitives()[k];
+                        std::printf("PARK_GRINDS newest object edge %zu: %.3f %.3f %.3f -> %.3f %.3f %.3f\n",k-first,e.start[0],e.start[1],e.start[2],e.end[0],e.end[1],e.end[2]);}}
+            }catch(const std::exception& e){std::cout<<"DROPPER grind rails not rebuilt: "<<e.what()<<'\n';}
+            return live_rails;
+        };
+        // --park-commit-test NAME,X,Y,Z,YAW,AT: AT is the script tick with --script-input (its ticks run before presentation), else the
+        // presented frame. One-shot.
+        const auto park_commit_due=[&](std::uint64_t at)->bool{
+            if(park_commit_test.empty()||!park_session::live)return false;
+            std::vector<std::string> f;std::istringstream in(park_commit_test);for(std::string t;std::getline(in,t,',');)f.push_back(t);
+            if(f.size()!=6||at!=std::stoull(f[5]))return false;
+            park_editor::commit_test_item(f[0],assets::park_rows_yaw({std::stof(f[1]),std::stof(f[2]),std::stof(f[3])},std::stof(f[4])));
+            park_commit_test.clear();return true;
+        };
         if(game_owner){
             const auto& c=graph->collections();
             selector_settings=rf::StateSelectorSettings::load(c);
@@ -2768,6 +2849,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             grind=std::make_unique<gro::ViewerGrind>(c,viewer.map_rails(),viewer.map_grind_extensions(),*trajectory_world);
             std::cout<<"GRINDS static provider: "<<viewer.map_rails().size()<<" rails, "<<grind->provider().primitives().size()
                      <<" primitives, "<<grind->provider().asset_count()<<" source sections (grind_world.hpp); grind manager, states 400..405 / 701\n";
+            if(!host_park_grinds)grind->set_placed(dropper_live::placed_objects(viewer,options.map.stem().string()),dropper_live::placed_pieces(viewer)); // ==== park grinds ====
             if(grind_edges_radius>0.f)for(const auto& e:grind->provider().primitives()){ // --grind-edges
                 const float mx=(e.start[0]+e.end[0])*.5f-spawn.x,mz=(e.start[2]+e.end[2])*.5f-spawn.z;
                 if(mx*mx+mz*mz>grind_edges_radius*grind_edges_radius)continue;
@@ -2836,6 +2918,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             std::cout<<"PLANTS owner: Boneless 602, FootPlant 601 (LegLengthOnLanding "<<fs.leg_length_on_landing<<" m, DeckBB "<<fs.deck_bounds[0]<<','<<fs.deck_bounds[1]
                      <<','<<fs.deck_bounds[2]<<"), HandPlant 600 (minimum speed "<<hs.minimum_speed<<" m/s, minimum slope "<<hs.minimum_slope
                      <<" deg, apex radius "<<hs.apex_radius<<" m); --host-plants keeps the HOST behaviour\n";
+            if(plants_trace)for(std::size_t g=0;g<4;++g){ // ==== nocomply-speed ==== CalcBonelessJump 82D4CC18 curves: [0] up.y, [1] speed -> vertical, [2] speed -> horizontal scale, [3] up.y -> blend
+                const auto& p=plants->boneless_settings.curves[g];std::cout<<"PLANTS boneless curve "<<g<<':';
+                for(std::size_t i=0;i<8;++i)std::cout<<' '<<p.x[i]<<"->"<<p.y[i];std::cout<<'\n';}
         } else if(game_owner)std::cout<<"PLANTS owner off ("<<(host_plants?"--host-plants":"no physical skater / grind provider")<<"): plant states reported and kept (HOST)\n";
 #else
         (void)host_plants;
@@ -4507,6 +4592,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 gc.stability_nudge_2800=out.grind_stability_nudge_2800;
                 gc.up_down_2804=out.grind_up_down_2804;
                 gc.grab_min_height_2808=out.grind_grab_min_height_2808;
+                if(!host_park_grinds)grind->sync_objects(dropper_live::placed_objects(viewer,options.map.stem().string())); // ==== park grinds ==== 82C4C4E0 reads each DMO's current matrix
                 grind->pre_update(grind_materials);
                 // PostInput 82DB5588 starts with GrindManager PostUpdate 82D8AB08; the
                 // selector Update below reads its 2476 jumper bits.
@@ -4977,7 +5063,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         const auto l=pl::boneless_launch(plants->boneless_settings,b.anchor,{out.reckoning_up[0],out.reckoning_up[1],out.reckoning_up[2],0.f},
                                                          com[1],prepared,effective_anim_z_224,com[0]);
                         plant_launch(out,l.velocity,l.position,l.position);++plants->launches[2];
+                        const auto& d=lab.body(); // ==== nocomply-speed ==== the 82D4CC18 inputs: Processed704 (prepared), 608 (COM velocity), deck speed
                         std::cout<<"PLANTS tick "<<lab.ticks()<<": Boneless FootJump launch velocity "<<l.velocity[0]<<','<<l.velocity[1]<<','<<l.velocity[2]
+                                 <<" | prepared704 "<<prepared[0]<<','<<prepared[1]<<','<<prepared[2]<<" (|h| "<<std::hypot(prepared[0],prepared[2])
+                                 <<") com608 "<<com[1][0]<<','<<com[1][1]<<','<<com[1][2]<<" up544 "<<out.reckoning_up[0]<<','<<out.reckoning_up[1]<<','<<out.reckoning_up[2]
+                                 <<" ground "<<out.reckoning_ground_normal[0]<<','<<out.reckoning_ground_normal[1]<<','<<out.reckoning_ground_normal[2]<<" deck speed "<<std::hypot(f(d[8]),f(d[10]))
                                  <<" | trajectory valid "<<trajectory->selector().selection().has_value()<<'\n';
                     }
                 }
@@ -5732,6 +5822,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 const auto& d=lab.body();const rf::V4 v{f(d[8]),f(d[9]),f(d[10]),0.f};
                 const rf::V4 n{out.reckoning_ground_normal[0],out.reckoning_ground_normal[1],out.reckoning_ground_normal[2],0.f};
                 const rf::V4 ground=rf::sub(v,rf::scale(n,rf::dot3(v,n)));
+                if(plants_trace&&(out.physical_state==103||out.physical_state==602||out.jump.prepare_jump)) // ==== nocomply-speed ==== the CalcBonelessJump inputs per tick
+                    std::cout<<"PLANTS_UP tick "<<lab.ticks()<<" state "<<out.physical_state<<" prepare "<<out.jump.prepare_jump<<" up544 "<<out.reckoning_up[0]<<','<<out.reckoning_up[1]<<','<<out.reckoning_up[2]
+                             <<" ground "<<out.reckoning_ground_normal[0]<<','<<out.reckoning_ground_normal[1]<<','<<out.reckoning_ground_normal[2]
+                             <<" wheel464 "<<out.wheel_normal[0]<<','<<out.wheel_normal[1]<<','<<out.wheel_normal[2]<<" deck v "<<v[0]<<','<<v[1]<<','<<v[2]
+                             <<" pitch "<<std::asin(std::clamp(f(d[25]),-1.f,1.f))*57.29578f<<" 2472 "<<std::hex<<flags_2472<<std::dec<<'\n';
                 if(out.jump.prepare_jump)prepared_jump=ground;
                 else{
                     const float squared=rf::dot3(ground,ground),inverse=rf::inverse_length_squared(squared,2);
@@ -5983,7 +6078,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 observation.deck_contact_normal=riding->ground.parts[6].normal;
                 observation.deck_audio_surface=riding->ground.part_audio_surfaces[2];
                 observation.unridden=is_biped(state)||state==PS::WipeoutGround;
-                graph->set_board_ground(observation);
+                graph->set_board_ground(observation);graph->set_host_reckoning_order(host_reckoning_order); // ==== nocomply-speed ====
                 if(surface_profiles){ // ==== surfaces ==== FillPhysOut 82C02FE0: Collision+16 = the wheel surface vote 82C08818 (CollisionInfo
                     // +776) over this tick's wheel lines (82C079E0, published before the solve) and BoardGround's contacts / water flag.
                     std::array<bool,4> contacts{};for(std::size_t i=0;i<4;++i)contacts[i]=riding->ground.parts[i].in_contact;
@@ -7114,7 +7209,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             const auto start_tick=lab.ticks();
             dropper_live::physics_tick(viewer,options.map.stem().string(),0.0); // ==== DMO physics ==== the props join the pool before the first tick
             for(std::uint64_t t=0;t<count;++t){
+                if(park_commit_due(t))sync_park_grinds(); // ==== park grinds ==== --park-commit-test at this script tick (the editor commit's rebuilds ran)
                 const auto s=script.pad(t);
+                for(const auto& [bt,bv]:script.boosts())if(bt==t){ // HOST script boost (speed-glitch stand-in) along the deck's horizontal travel
+                    const auto& bd=lab.body();const float vx=f(bd[8]),vz=f(bd[10]),h=std::hypot(vx,vz);
+                    if(h>0.1f){lab.add_velocity(Vec3{vx/h*bv,0.f,vz/h*bv});std::cout<<"SCRIPT boost tick "<<t<<": "<<h<<" -> "<<h+bv<<" m/s\n";}}
                 tick_pads={};tick_pads[0]=gs::PadState{s.buttons,s.left_trigger,s.right_trigger,s.left_x,s.left_y,s.right_x,s.right_y,false};tick_device=0;
                 const viewer::host::RawPad raw{s.left_x,(s.buttons&(XINPUT_GAMEPAD_A|XINPUT_GAMEPAD_X))!=0,(s.buttons&XINPUT_GAMEPAD_B)!=0,false,false,false,false,s.left_y,s.right_x,s.right_y};
                 const auto pad=viewer::host::decode(raw,{},XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
@@ -8128,20 +8227,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         }catch(const std::exception& e){std::cout<<"DROPPER board world not rebuilt: "<<e.what()<<'\n';}
                         std::size_t grab_objects=0,grab_splines=0;
                         rebuild_grab_registry(grab_objects,grab_splines);
-                        std::size_t live_rails=0;
-                        if(grind){try{auto all=viewer.map_rails();auto extra=dropper_live::rails(options.map.stem().string());live_rails=extra.size();
-                            for(const auto& r:extra){ // where each live rail runs (segment 0 start, last segment end)
-                                const auto fw=[&](std::size_t seg,std::size_t w){float v;std::memcpy(&v,r.native.data()+28+seg*120+w*4,4);return v;};
-                                const std::size_t n=(r.native.size()-28)/120;if(!n)continue;
-                                std::cout<<"DROPPER live rail "<<r.name<<": "<<n<<" segments from "<<fw(0,12)<<','<<fw(0,13)<<','<<fw(0,14)<<" to "
-                                         <<fw(n-1,12)+fw(n-1,8)+fw(n-1,4)+fw(n-1,0)<<','<<fw(n-1,13)+fw(n-1,9)+fw(n-1,5)+fw(n-1,1)<<','<<fw(n-1,14)+fw(n-1,10)+fw(n-1,6)+fw(n-1,2)<<"\n";}
-                            all.insert(all.end(),extra.begin(),extra.end());grind->rebuild_provider(all,viewer.map_grind_extensions());}
-                            catch(const std::exception& e){std::cout<<"DROPPER grind rails not rebuilt: "<<e.what()<<'\n';}}
+                        const std::size_t live_rails=sync_park_grinds(); // ==== park grinds ====
                         std::cout<<"DROPPER worlds synced: off-board/respawn "<<world.asset().triangles.size()<<" triangles, "<<live_rails<<" live grind rails ("<<(grind?grind->provider().primitives().size():0)<<" grind primitives), "<<grab_objects<<" grabbable props / "<<grab_splines<<" tGrab splines, "
                                  <<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-began).count()<<" ms\n";
                     }
                     static bool test_opened=false; // one-shot: a park reload restarts the frame count
                     const bool test_open=!test_opened&&dropper_open_at&&viewer.presented_frames()==*dropper_open_at;test_opened|=test_open;
+                    if(!script_path)park_commit_due(viewer.presented_frames()); // ==== park grinds ==== --park-commit-test at a presented frame
                     if(((lb&&b&&!dropper_b_held)||test_open)&&menu&&menu->park_edit().world_spawner&&menu->park_edit().sim)
                         world_spawner::request_entry(); // ==== world spawner ==== the phone's edit entry outside a park: flow message 122 (8270A5F0)
                     else if(((lb&&b&&!dropper_b_held)||test_open)&&menu){

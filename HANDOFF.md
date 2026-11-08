@@ -1,5 +1,5 @@
 SPEED CAMERA = TU3'S ROAD CAMERA (2026-11-08, Claude side session, branch `speed-camera`, worktree `..\skate3-speedcam` off
-main ff00cc1, build dir `build-speedcam` with run.bat; NOT merged, NOT pushed; user: "speed camera is wrong (thing its skate 2
+main ff00cc1, build dir `build-speedcam` with run.bat; merged into main 2026-11-08, not pushed (user: "eh merge it ill check it if not well revert it"); user: "speed camera is wrong (thing its skate 2
 speedcam not sure)"). Full write-up: research/CAMERA.md "Road camera (the speed camera)".
 - Cause: not Skate 2 code. Our rig's speed terms match TU3 term by term (blend value 82E07708 -> 82E03060, filter 82E07378,
   pair 82E07240, double sine ease 82E06E38 / 82E074A8, anchor lag 82E041B8 (8 - |v|) / 4, distance tracker 82E01948). What was
@@ -24,6 +24,75 @@ speedcam not sure)"). Full write-up: research/CAMERA.md "Road camera (the speed 
   private/speed-camera/downtown_hill_before_after.jpg. ctest 160 / 160. 37 scripts: 37 / 37 exit 0 on both builds, deck path and camera identical
   on every tick (no script reaches a RAIN road from the University spawn); only the new "Camera: road surface" line and timing lines
   differ (grind_ledge: the old build traced one more tick at shutdown).
+
+NO COMPLY POP VS SPEED (2026-11-08, Claude side session, branch `nocomply-speed` off main ff00cc1, worktree `..\skate3-nocomply`,
+build dir `skate3-nocomply\build-nocomply` with run.bat; merged into main 2026-11-08 + playtest (user: "just merge it into playtest"), NOT pushed; user: "nocomplys dont account speed, they are always
+the lowest" / "test right on the edge of whats allowed you should easily be able to get a flip around with that"). Full write-up:
+research/NOCOMPLY_SPEED.md, scripts research/nocomply/.
+- TU3's no comply (RECOVERED, recording tu3-20261031-182128, 5 events): push tap, then an ollie flick during PushStart ->
+  Trick.PushTrick.NoComply.FootPlant -> GroundAnimation 103 -> Boneless 602, launched by CalcBonelessJump 82D4CC18 (via DoJump
+  82D4CB18). Its speed curve (collection "default" 0xD7EDBD362D7D2152, key 0x0BCB1850) is flat, so the vertical is 3.0 m/s along
+  Processed544; the speed enters through the reckoning up (Reckoning96 -> 544), which blends toward the pitched deck by
+  physics_reckoning DeckAngleUsageVsSpeed (0 below 3 m/s .. 0.55 at 12+) while the tail is down.
+- Cause (INFERRED): the viewer runs the ground reckoning after the physics step, so its update on tick t is TU3's update on t+1;
+  at the 103 -> 602 / 601 entry it ran one update TU3 never runs, decaying that tilt (14 m/s: 9.2 -> 6.7 deg) before 602 froze it.
+  Not the recent merges (deck force point A/B 4.0998 vs 4.1017 m/s; pulldowns / comp-trick touch other paths).
+- Fix: tools/deck_viewer/graph_skater.cpp restores the reckoning from before the last ground update on a 601 / 602 entry from a
+  ground-reckoning phase. `--host-reckoning-order` = old behaviour. Also: `--plants-trace` prints the boneless curves, the launch
+  inputs and a per-tick PLANTS_UP line; script command `TICK boost SPEED` (HOST speed-glitch stand-in).
+- Verified (hidden, Easy, before = --host-reckoning-order), launch vy: 2.6 m/s 3.010 -> 3.011, 4.8 m/s 3.036 -> 3.040, 7.8 m/s
+  3.250 -> 3.334, 9.5 m/s 3.477 -> 3.651 (TU3 ~3.66), 14.0 m/s 4.234 -> 4.673 (TU3 ~4.6-5.0); air at 14 m/s 54 -> 60 ticks (TU3 62).
+  14.4 m/s + late kickflip: lands with 13 ticks to spare (was 7), 10.3 m Air Distance now scores. CTest 160 / 160; 37 scripts:
+  74 / 74 exit 0, 36 / 37 identical, boneless.txt launch 3.022 -> 3.025 (same states).
+- Open: TU3's physical COM rises ~0.15 m more after launch (body in the air, not the launch); WipeoutGround 300 holds frames with
+  the same one-update offset (unchanged). superdude-bounce: no shared code found; this fix only changes the frames held on a
+  601 / 602 entry from a ground phase, and the no comply launch has no jump-strength input (unlike the 82D93618 pop).
+PARK GRINDS (2026-11-08, Claude side session, branch `park-grinds`, worktree `..\skate3-parkgrinds` off main ff00cc1, build dir
+`skate3-parkgrinds\build-parkgrinds` with run.bat (Starter Full, Easy); merged into main on the user's "naw merge it", NOT pushed; user: "grinds on park objects dont
+work"). Full write-up: research/PARK_GRINDS.md.
+- Cause: the grind provider was built from a load-time snapshot of the map rails that included the live park's pieces / objects
+  (debug_viewer.cpp), and editor commits rebuilt it from that snapshot: pieces placed in the editor had no grind edges, moved /
+  deleted ones kept theirs at the old spot, park DMOs kept their load-time edges. TU3 (RECOVERED) has no copy: GrindData::BoxTest
+  82C1EAD8 queries the static records, then dword_8308469C vt+4 = LWDynamicObjectMan 82C4C4E0 (vtable 0x82323318; entities within
+  15 m, their LWGrindableObject splines at the entity matrix) and dword_830846A0 vt+4 = the skate.Park terrain manager 82868860
+  (vtable 0x82315440; committed non-ghost pieces of TM+0x3B64 whose model AABB meets the box -> 82C1F098 with the model's
+  tSplineData and the piece matrix, near-vertical bit), at most 40 results.
+- Fix: grind_world StaticProvider::set_placed / move_object (both providers, TU3 order, gate, cap, segment math), ViewerGrind
+  set_placed / sync_objects (objects re-read each tick), main.cpp placed_objects (open-world props + park DMOs) / placed_pieces
+  (committed pieces), synced at load and on every dropper_live::dirty; the live park's rails no longer join the map's rails.
+  Diagnostic `--host-park-grinds` = the old behaviour; test hook `--park-commit-test NAME,X,Y,Z,YAW,AT` = an editor commit
+  (park_editor::commit_test_item). PROVISIONAL: 82C4C4E0's vertical bit (uninitialised stack in TU3) written 0.
+- Verified (hidden, Easy, dist_startpark_full, commit at script tick 100 beside the riding line): ca_LedgePlanter (terrain) before
+  no edges (3513 primitives), wipeout into the ledge; after +40 primitives, `GRIND tick 314: enter GrindFiftyFifty` -> 5-0 -> rides
+  on. bf_DMO_Glbl_RailLongFlatLow (park DMO) before no grind; after `GRIND tick 319: enter GrindFiftyFifty` (thin rail) -> 5-0,
+  edges follow the body. Logs private/park-grinds/, scripts research/park_grinds/. ctest 160 / 160 (build-parkgrinds Release, all
+  modules ON); skate3_grind_tests gained data-free placed-provider checks. 37-script harness (University, hidden, Easy, main ff00cc1 exe vs this one): 37 / 37 identical tick lines and SCRIPT_DONE, all exit 0 (no open-world props in the profile, so the placed layer is empty there).
+- Notes: the editor catalogue cannot be driven by --menu-input in a hidden run (no item preview), hence the commit hook.
+  grind_ledge.txt / grind_rolloff.txt no longer grind on University on main either (timed for Normal-mode pops); the Easy grind
+  case is trick_matrix/ledge1504_cases.txt x_n_70_0. The user's OBS clips 12-22-49 / 12-40-55 show another game.
+TRICK HUD CLEAN / SKETCHY COLOURS (2026-11-08, Claude side session, branch `trick-cleans`, worktree `..\skate3-trickcleans` off
+main ff00cc1, build dir `build-trickcleans` with run.bat; NOT merged, NOT pushed; user: "tricks cleans show up weirdly" + clip
+`M:\videos\Videos\skate 3 cpp build\broken text.mp4`, "see its black here it shouldnt do that"). Evidence: research/TRICKDISPLAY2_HUD.md 7.
+- Symptom (clip 6.6-6.7 s): after a sketchy landing the score "170" and "SKETCHY" drew black, then dark blue; CLEAN drew black too.
+- Cause: AptColourTransform::from_words decoded the placement colour BIAS bytes as int8, so bytes >= 0x80 went negative
+  (trickdisplay2 CLEAN cyan 00009FC7, SKETCHY red 00C71313, score flash 00FEC7B3). RECOVERED: TU3 sub_825D4138 (writes
+  AptRenderingIntegration::ColourScale 830B8610 / ColourTranslate 830B8630) zero-extends both words' bytes (srwi/lbz/clrlwi, no extsb)
+  and scales by flt_82140F5C = 1/255; AptColorHelperTemplate<255>::SetValuef 82E874D0 clamps to 0..255. Fix: bias read like the
+  scale (assets/src/apt_renderer.cpp). Same fix reaches 8 more HUD movies with such bytes (hudcentral, hudobjective2, centralhud,
+  unlock, leaderboardhud, homscoring, manualmeter, controls/panel). No scripted ActionScript Color path exists in the port.
+- Verified: ctest 160 / 160 (new checks in crossbar_tests and trick_display_authored_ui: SKETCHY renders red). Hidden University
+  Easy `--record` of a kickflip landed into a manual (scratch script), pre-fix exe vs fixed exe: identical scoring; CLEAN maroon/black
+  before, cyan after: private/trick-cleans/clean_before_after.png, clean_manual_sequence.png. No stock script shows SKETCHY on screen
+  (spin180_22's sketchy landing banks the combo at once), so the sketchy colour is covered by the test only.
+- Regression 37 scripts (hidden, Easy, University, `--frames 5`, score traces) pre-fix vs fix: all scripted outcomes and score traces
+  identical; 4 logs differ only in the real-time post-script frames (one tick more / less in FOOT_IK summary; traces are prefixes of
+  each other). Exit 1 seen twice from an intermittent VK_ERROR_DEVICE_LOST after SCRIPT_DONE (pre-fix wipeout_bad_landing in the
+  harness, fixed push_ollie_kickflip_tre180 in an earlier run that then passed): nvlddmkm event 153 at 17:20 while the user was
+  playing It Takes Two; the game was unaffected.
+- Worktree setup for a full build: junctions private / research\private / work -> main, a copy of main's src\generated, and
+  -DSKATE3_RESEARCH_GESTURE_TESTS=<main>\build-vulkan-debug\Release\skate3_gesture_tests.exe (else 148 / 152 tests).
+- Seen in the clip, NOT changed: a dark-caught trick lists three lines ("360 Hardflip", "360 Hardflip Dark Catch", "Dark Late
+  Kickflip"); at 0.5 s / 6.0 s trick-list lines briefly overlap during the scroll.
 
 WISPP ANIMATION FIXES / MONGO PUSH (2026-11-08, Claude side session, branch `wispp-anim-fixes`, worktree `..\skate3-wisppanim`
 off main 73e3cff, build dir `build-wisppanim` with run.bat; merged into main 2026-11-08 (user: "Yes, merge"; main.cpp flag line and HANDOFF conflicts resolved by keeping both sides), NOT pushed; follow-up session push-contact-phase works in the same worktree; user: "we need to repull rust build and look at the

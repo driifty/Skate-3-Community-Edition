@@ -557,11 +557,14 @@ struct DebugViewer::Impl {
                 try {
                     const auto part = offload([&] { return load_park_object_model(options, object.path, 0, object.static_render); });
                     const auto instance = std::to_string(n) + ":" + object.path.stem().string();
-                    assets::SkateMap rails_only; // a live park piece: drawn by the host (dynamic props), only its rails join the map
+                    // A live park piece is drawn by the host (dynamic props) and its rails are NOT the map's: TU3 queries the committed
+                    // pieces' splines through the terrain manager (82868860) and the DMOs' through LWDynamicObjectMan (82C4C4E0) at their
+                    // current matrices (the deck viewer's ViewerGrind::set_placed), so a load-time copy would go stale.
+                    assets::SkateMap rails_only;
                     auto& target = object.static_render ? *skate : rails_only;
                     const auto visible = object.rotation ? assets::merge_skate_object(target, part, object.position, *object.rotation, instance, object.tint)
                                                          : assets::merge_skate_object(target, part, object.position, object.yaw, instance, object.tint);
-                    if (!object.static_render) for (auto& rail : rails_only.rails) skate->rails.push_back(std::move(rail));
+                    if (!object.static_render && options.park_rails_in_map) for (auto& rail : rails_only.rails) skate->rails.push_back(std::move(rail));
                     // The model's own collision (its RX2 ClusteredMesh objects, edge codes and sidedness as authored), placed like
                     // the drawn mesh: local point v -> v.x row0 + v.y row1 + v.z row2 + position (the yaw form is the same rotation).
                     if (!object.collide) continue; // the host's live park collision

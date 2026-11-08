@@ -499,6 +499,9 @@ public:
     void set_foot_ik(std::optional<FootIkObservation> observation);
     // ==== wallride ==== BoardGround 82C07D20's normals for the next tick (nullopt: HOST lab contact means).
     void set_board_ground(std::optional<BoardGroundObservation> observation);
+    // ==== nocomply-speed ==== --host-reckoning-order: keep the viewer's extra ground reckoning update at a
+    // 103 -> 601 / 602 entry (the old behaviour; diagnostic A/B).
+    void set_host_reckoning_order(bool host);
     // The completed presentation camera frame's basis columns (right, up, forward) for PlayerUI's
     // off-board left-stick remap 82898D20 (skate-game physics/controls.rs). nullopt: no camera rig
     // (HOST: the raw stick reaches the off-board intents).
