@@ -31,6 +31,7 @@
 #include "physical_player.hpp"
 #include "known_air.hpp"
 #include "grind_air_adjust.hpp"
+#include "playtest_config.hpp" // ==== playtest ==== config.ini (max_fps, online_speed)
 #include "grind_trick.hpp" // ==== grind trick ==== PhysState 202 (82D335F8 / 82D33678 / 82D336F8 / 82D33A70)
 #include "board_offset_owners.hpp" // UpdateOffboardAdjust / UpdateLandingOnSkateboardAdjust / UpdateLandingAdjust
 #include "foot_ik.hpp"
@@ -788,6 +789,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(!(in>>v.x>>c1>>v.y>>c2>>v.z)||c1!=','||c2!=','||!std::isfinite(v.x)||!std::isfinite(v.y)||!std::isfinite(v.z))throw std::invalid_argument("expected X,Y,Z: "+text);return v;};
         float steer_degrees=profile.board?profile.board->truck_twist_angle_degrees:0.f;
         bool start_paused=false;
+        bool online_speed=false; // ==== playtest ==== config.ini online_speed / --online-speed (playtest_config.hpp)
         bool interpolate_poses=true;
         bool native_character=true;
         bool physical_skater=false;
@@ -1031,6 +1033,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--camera-invert-x"){camera_invert_x=true;continue;} // ==== camera ==== the game's camera invert X option (off by default)
             if(arg=="--camera-invert-y"){camera_invert_y=true;continue;} // ==== camera ==== the game's camera invert Y option (off by default)
             if (arg == "--no-vsync") { options.vsync = false; continue; } // the default; kept for existing launchers
+            if(arg=="--config"&&i+1<argc){ // ==== playtest ==== the testers' config.ini next to run.bat (playtest_config.hpp)
+                const auto config=playtest_config::load(argv[++i]);
+                if(config.max_fps)options.max_frame_rate=*config.max_fps;
+                if(config.online_speed)online_speed=*config.online_speed;
+                continue;}
+            if(arg=="--online-speed"){online_speed=true;continue;} // ==== playtest ==== the comp community's online speed
             if (arg == "--vsync") { options.vsync = true; continue; }
             if ((arg == "--max-frame-rate" || arg == "-max-frame-rate") && i + 1 < argc) { options.max_frame_rate = std::max(0.f, std::stof(argv[++i])); continue; } // 0 = uncapped; F4 toggles it in play
             if (arg == "--no-aa") { options.msaa_samples = 1; continue; }
@@ -7202,7 +7210,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(transition_frames==60)std::cout<<"LOADING arrival max_gap_ms="<<transition_max_ms<<'\n';
             }
             const double frame_seconds = std::min(raw_frame_seconds, 0.25);
-            accumulator += frame_seconds;
+            // ==== playtest ==== online speed: the PS3 game paces its frames on a 16666 us (60 Hz) period global that the comp
+            // community's mod sets to 16410 us; game time runs 16666 / 16410 faster than the clock (playtest_config.hpp).
+            accumulator += online_speed ? frame_seconds*playtest_config::online_speed_scale : frame_seconds;
             previous = now;
             XINPUT_STATE pad_state{};
             int found_slot=-1;
@@ -9099,13 +9109,16 @@ int main(int argc,char** argv){
             std::cout<<"scanned "<<f.filename().string()<<" ("<<a.entries().size()<<" entries)"<<std::endl;}catch(const std::exception& ex){std::cout<<"skip "<<f.string()<<": "<<ex.what()<<'\n';}
         return 0;
     }
+    // ==== playtest ==== F1 hides the console window run.bat opened (DebugViewer): a crash or error exit shows it again, so the
+    // launcher's error message and pause are never left in a hidden window.
+    SetUnhandledExceptionFilter([](EXCEPTION_POINTERS*)->LONG{if(const HWND c=GetConsoleWindow())ShowWindow(c,SW_SHOW);return EXCEPTION_CONTINUE_SEARCH;});
     FreePlaySession session;
     std::vector<std::string> arguments(argv,argv+argc);std::optional<MapTravelRequest> arrival;std::vector<std::string> saved_arguments;std::shared_ptr<void> carried_window,carried_renderer;std::unique_ptr<viewer::host::PauseMenuHost> carried_loader;
     if(arguments.size()>=3)try{if(const auto skater=launch_player_skater(arguments))arguments.insert(arguments.end(),{"--character",skater->string()});}
     catch(const std::exception& e){std::cerr<<"CAS_SAVE the saved skater is not used: "<<e.what()<<'\n';}
     for(;;){std::vector<char*> raw;for(auto& arg:arguments)raw.push_back(arg.data());std::optional<MapTravelRequest> next;
         const int result=run_viewer(static_cast<int>(raw.size()),raw.data(),session,next,arrival,carried_window,carried_renderer,carried_loader);
-        if(result||!next)return result;
+        if(result||!next){if(result)if(const HWND c=GetConsoleWindow())ShowWindow(c,SW_SHOW);return result;}
         arrival=std::move(next);if(arguments.size()<3)return 1;
         if(arrival->park){ // ==== skate.Park ==== another map (a park world): its own spawn, no mission bundle
             for(std::size_t i=3;i<arguments.size();){if(arguments[i]=="--spawn"||arguments[i]=="--spawn-yaw"||arguments[i]=="--world"||arguments[i]=="--menu-open"||arguments[i]=="--menu-screen"||arguments[i]=="--menu-input"

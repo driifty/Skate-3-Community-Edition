@@ -85,6 +85,17 @@ void print_controls() {
 
 std::wstring widen(const std::string& s) { return {s.begin(), s.end()}; }
 
+// F1 in the game (debug_controls off): hide / show the console window the launcher opened, without taking focus from the game.
+// The state is kept here: under Windows Terminal GetConsoleWindow is a pseudo window whose visibility does not read back.
+void toggle_console_window() {
+    static bool hidden = false;
+    const HWND console = GetConsoleWindow();
+    if (!console) return;
+    hidden = !hidden;
+    ShowWindow(console, hidden ? SW_HIDE : SW_SHOWNOACTIVATE);
+    std::cout << "CONSOLE " << (hidden ? "hidden" : "shown") << " (F1)\n";
+}
+
 Mat4 skater_view_projection(const Mat4& view_projection, const BodyTransform& body, QuaternionOrder order, float scale) {
     const Basis basis = quaternion_to_basis(body.rotation, order);
     Mat4 model{};
@@ -1063,7 +1074,10 @@ struct DebugViewer::Impl {
                 std::cout << "FRAME_CAP " << (frame_cap_on ? "on " : "off (uncapped)") << (frame_cap_on ? std::to_string(static_cast<int>(options.max_frame_rate)) + " fps" : "") << '\n';
             } else std::cout << "FRAME_CAP none set (start with --max-frame-rate N)\n";
         }
-        if (!options.debug_controls) return; // the game: F3 above (and Alt+Enter, Win32Window) are its only keys
+        if (!options.debug_controls) { // the game: F3 above, F1 (console window) and Alt+Enter (Win32Window) are its only keys
+            if (w.key_pressed(VK_F1)) toggle_console_window();
+            return;
+        }
         if (w.key_pressed(VK_ESCAPE)) w.close();
         if (w.key_pressed(VK_F1)) print_controls();
         for (int k = 0; k < 6; ++k)

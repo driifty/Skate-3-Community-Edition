@@ -2547,14 +2547,20 @@ presets On Screen Help. Menu data comes from `python tools/menus/export_menu_dat
   The graphs see the whole pad: right-stick flick-it tricks (stock PATs, Easy),
   triggers for grabs, bumpers etc., exactly as the input module maps them.
   An open pause menu leaves the graphs' pad neutral.
-- **Keyboard (2026-11-08):** the game is played on the controller only. The keyboard keeps **F3** (frame-rate cap on / off),
-  **Alt+Enter** (borderless window on / off) and typing in the name / cheat-code boxes (letters, digits, Space, Shift,
-  Backspace; Enter accepts, Esc cancels; Enter also accepts the startup profile / team name). Everything else was removed for
-  the playtesters: Esc-to-quit, F1, F8 replay, Space pause, N step, T / Back reset, H overlay, Q = LB, Delete, Tab / arrows /
+- **Keyboard (2026-11-08):** the game is played on the controller only. The keyboard keeps **F1** (hide / show the console
+  window the launcher opened; an error exit shows it again), **F3** (frame-rate cap on / off), **Alt+Enter** (borderless window
+  on / off) and typing in the name / cheat-code boxes (letters, digits, Space, Shift, Backspace; Enter accepts, Esc cancels;
+  Enter also accepts the startup profile / team name). Everything else was removed for the playtesters: Esc-to-quit, F8 replay, Space pause, N step, T / Back reset, H overlay, Q = LB, Delete, Tab / arrows /
   Enter / Backspace menu stand-ins, the keyboard drive, the startup screens' keyboard navigation and the DebugViewer keys
   (1-6 Z C G X J K R B O M V [ ] F L I P, WASD free camera, LMB pick: `DebugViewerOptions::debug_controls = false`; the world
   and feature viewers keep them). The 720p parity render and its F2 toggle are gone: every pass renders at the window size
   (`--window-size 1280,720` for a TU3-sized image).
+- **Playtest config (`--config FILE`, playtest_config.hpp):** the playtest's `config.ini` next to run.bat (launch.bat passes
+  `--config "%ROOT%\config.ini"`; a missing file is written with the defaults). `max_fps = 300` is the frame-rate cap (0 =
+  uncapped; it replaces launch.bat's `--max-frame-rate 300`), `online_speed = on / off` the comp community's online speed
+  (also `--online-speed`): the PS3 game paces its frames on a 60 Hz period global, 16666 us (BLUS30464 0x0194FC94), which their
+  RPCS3 trainer sets to 16410 us (byte 0x41 -> 0x40 at 0x0194FC96), so game time runs 16666 / 16410 = 1.56% faster than the clock.
+  Flags after `--config` override it. CONFIG lines in the log report what was read.
 - **Steering (REF, `steering.hpp`):** with the graph skater the truck targets
   come from the game's ground steering, not the raw stick: SteeringTilt
   82D92440 on the animation's Turn (the ActionGraph's FakieTurn intent through
