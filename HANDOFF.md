@@ -34,6 +34,12 @@ macro", then of the listed keybinds "remove em all we dont need em", keeping F3 
   direct TOC entry; the four TOCs 0x1832D68 / 0x1842D50 / 0x1852928 / 0x1862928 checked; base + offset accesses not traced) and
   TU3 has no 16666 / 16410 immediate (it times in timebase ticks), so the port scales the fixed-tick accumulator by 16666 / 16410.
   Packaging: launch.bat should pass `--config "%ROOT%\config.ini"` instead of `--max-frame-rate 300`.
+- Then (user, 2026-11-08): a controller "debug camera" where "pressing b or escape will spawn the player at those coords", entered
+  with F2 (user's pick), and a "do not touch dev" section in config.ini: `[dev] online_speed_percent = 3.17` (user: "list at
+  3.2"; = 16666 / 16154, the S3Native value) and `debug_camera = off`. main.cpp: the debug camera block after the XInput read
+  (freezes the game via `held`, neutral pad for the rest of the frame, camera override at the gameplay camera hand-off, spawn =
+  the park editor exit's cMsgSpawnPlayerAtPosition respawn reply, on board). Online speed research runs in its own session
+  (online-speed): what the real online game changes is not known yet.
 
 Latest checkpoint for branch `pulldowns` (2026-11-07, Claude side session, worktree `..\skate3-pulldowns`, off main 44d7a60;
 user: "investigate why pulling down when doing tricks like or 'popping' doesnt gain speed it should", reference = the Skate 2
