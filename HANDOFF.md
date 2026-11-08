@@ -17,7 +17,7 @@ work"). Full write-up: research/PARK_GRINDS.md.
   no edges (3513 primitives), wipeout into the ledge; after +40 primitives, `GRIND tick 314: enter GrindFiftyFifty` -> 5-0 -> rides
   on. bf_DMO_Glbl_RailLongFlatLow (park DMO) before no grind; after `GRIND tick 319: enter GrindFiftyFifty` (thin rail) -> 5-0,
   edges follow the body. Logs private/park-grinds/, scripts research/park_grinds/. ctest 160 / 160 (build-parkgrinds Release, all
-  modules ON); skate3_grind_tests gained data-free placed-provider checks. 37-script harness: HARNESS_RESULT.
+  modules ON); skate3_grind_tests gained data-free placed-provider checks. 37-script harness (University, hidden, Easy, main ff00cc1 exe vs this one): 37 / 37 identical tick lines and SCRIPT_DONE, all exit 0 (no open-world props in the profile, so the placed layer is empty there).
 - Notes: the editor catalogue cannot be driven by --menu-input in a hidden run (no item preview), hence the commit hook.
   grind_ledge.txt / grind_rolloff.txt no longer grind on University on main either (timed for Normal-mode pops); the Easy grind
   case is trick_matrix/ledge1504_cases.txt x_n_70_0. The user's OBS clips 12-22-49 / 12-40-55 show another game.

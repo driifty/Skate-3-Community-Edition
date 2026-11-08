@@ -86,5 +86,7 @@ The ledge / rail is committed at script tick 100, after the park loaded, beside 
 
 Logs: `private/park-grinds/`. Unit check (no game data): `skate3_grind_tests` "park grinds placed providers" (piece chord
 through the rows, the vertical bit on pieces only, objects then pieces, the 15 m gate, move in place, the 40 cap).
+Regression: the 37 scripts in tools/deck_viewer/scripts on University (hidden, Easy, fresh profile copy; main ff00cc1 exe vs this
+branch): 37 / 37 identical tick lines and SCRIPT_DONE, all exit 0. ctest 160 / 160 (build-parkgrinds Release, all modules ON).
 The editor's catalogue could not be driven by `--menu-input` in a hidden run (no item preview), hence the commit hook.
 The user's OBS clips Replay 2026-11-08 12-22-49 / 12-40-55 show another game, not this bug.
