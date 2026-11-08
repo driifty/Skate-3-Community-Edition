@@ -1,6 +1,6 @@
 Latest checkpoint for branch `playtest-binds` (2026-11-08, Claude side session, worktree `..\skate3-playtestux`, off main 4310f1b;
 user: "get rid of the 720 render completly were gonna native render every time and remove the bind too", "get rid of the F8 pop
-macro", then of the listed keybinds "remove em all we dont need em", keeping F3 and Alt+Enter). DONE on the branch, not merged.
+macro", then of the listed keybinds "remove em all we dont need em", keeping F3 and Alt+Enter). DONE; merged into main c37d522 (2026-11-08, not pushed).
 - Native render only: RenderResolution::Mode::parity_720p removed (renderer render_resolution.hpp / .cpp), default match_output,
   F2 gone, `--render-res parity` gone (skate3_viewer, feature viewer). Hidden runs render at the window size (default 1600x900):
   pass `--window-size 1280,720` for a TU3-sized image.
