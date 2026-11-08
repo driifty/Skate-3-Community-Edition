@@ -31,7 +31,7 @@
 #include "physical_player.hpp"
 #include "known_air.hpp"
 #include "grind_air_adjust.hpp"
-#include "playtest_config.hpp" // ==== playtest ==== config.ini (max_fps, online_speed)
+#include "playtest_config.hpp" // ==== playtest ==== config.ini (max_fps, online_speed, [dev] online_speed_percent / debug_camera)
 #include "grind_trick.hpp" // ==== grind trick ==== PhysState 202 (82D335F8 / 82D33678 / 82D336F8 / 82D33A70)
 #include "board_offset_owners.hpp" // UpdateOffboardAdjust / UpdateLandingOnSkateboardAdjust / UpdateLandingAdjust
 #include "foot_ik.hpp"
@@ -790,6 +790,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         float steer_degrees=profile.board?profile.board->truck_twist_angle_degrees:0.f;
         bool start_paused=false;
         bool online_speed=false; // ==== playtest ==== config.ini online_speed / --online-speed (playtest_config.hpp)
+        double online_speed_percent=playtest_config::default_online_speed_percent; // [dev] online_speed_percent / --online-speed-percent
+        bool debug_camera_enabled=false; // ==== playtest ==== [dev] debug_camera / --debug-camera: F2 flies a controller camera
+        std::optional<std::pair<std::uint64_t,std::uint64_t>> debug_camera_test; // --debug-camera-test ON,SPAWN: F2 / B at those presented frames, stick forward between
         bool interpolate_poses=true;
         bool native_character=true;
         bool physical_skater=false;
@@ -1037,8 +1040,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 const auto config=playtest_config::load(argv[++i]);
                 if(config.max_fps)options.max_frame_rate=*config.max_fps;
                 if(config.online_speed)online_speed=*config.online_speed;
+                if(config.online_speed_percent)online_speed_percent=*config.online_speed_percent;
+                if(config.debug_camera)debug_camera_enabled=*config.debug_camera;
                 continue;}
             if(arg=="--online-speed"){online_speed=true;continue;} // ==== playtest ==== the comp community's online speed
+            if(arg=="--online-speed-percent"&&i+1<argc){online_speed_percent=std::clamp(std::stod(argv[++i]),0.,100.);continue;}
+            if(arg=="--debug-camera"){debug_camera_enabled=true;continue;} // ==== playtest ==== F2 debug camera (config.ini [dev])
+            if(arg=="--debug-camera-test"&&i+1<argc){const std::string v=argv[++i];const auto c=v.find(',');
+                if(c==std::string::npos)throw std::invalid_argument("--debug-camera-test expects ON,SPAWN");
+                debug_camera_test=std::pair{std::stoull(v.substr(0,c)),std::stoull(v.substr(c+1))};debug_camera_enabled=true;continue;}
             if (arg == "--vsync") { options.vsync = true; continue; }
             if ((arg == "--max-frame-rate" || arg == "-max-frame-rate") && i + 1 < argc) { options.max_frame_rate = std::max(0.f, std::stof(argv[++i])); continue; } // 0 = uncapped; F4 toggles it in play
             if (arg == "--no-aa") { options.msaa_samples = 1; continue; }
@@ -7170,6 +7180,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::cout<<"HOST control settings: push acceleration="<<push_acceleration<<" m/s^2; steer limit="<<steer_degrees<<" degrees (not retail input parity)\n";
         std::cout<<"XInput: left stick steer | right stick flick-it tricks (stock graphs) | triggers grabs | hold A/X push | B brake | Back reset | Start pause | RB step\n";
         bool paused = start_paused;
+        struct DebugCamera{FreeFlyCamera camera;WORD previous_buttons=0;}; // ==== playtest ==== F2 debug camera (config.ini [dev])
+        std::optional<DebugCamera> debug_cam;
         if(arrival&&(arrival->scene||arrival->leave_scene||arrival->resume_career))std::cout<<"FREEPLAY_LOAD ready_ms="<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-run_load_began).count()<<" mode="<<(scene_picker?"picker":session.active?"freeplay":"career")<<'\n';
         if(scene_picker)std::cout<<"CAS_LOAD ready_ms="<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-run_load_began).count()<<" replacement="<<(arrival&&arrival->scene_swap)<<'\n';
         std::cout<<"POSE_PRESENTATION "<<(interpolate_poses?"interpolated (physics unchanged)":"raw fixed ticks")<<'\n';
@@ -7215,8 +7227,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             }
             const double frame_seconds = std::min(raw_frame_seconds, 0.25);
             // ==== playtest ==== online speed: the PS3 game paces its frames on a 16666 us (60 Hz) period global that the comp
-            // community's mod sets to 16410 us; game time runs 16666 / 16410 faster than the clock (playtest_config.hpp).
-            accumulator += online_speed ? frame_seconds*playtest_config::online_speed_scale : frame_seconds;
+            // community's mods shorten; game time runs online_speed_percent faster than the clock (playtest_config.hpp).
+            accumulator += online_speed ? frame_seconds*(1.+online_speed_percent/100.) : frame_seconds;
             previous = now;
             XINPUT_STATE pad_state{};
             int found_slot=-1;
@@ -7233,6 +7245,48 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(found_slot!=controller_slot) {
                 controller_slot=found_slot;previous_pad={};
                 std::cout<<"XInput "<<(found_slot>=0?"connected slot ":"disconnected ")<<found_slot<<'\n';
+            }
+            { // ==== playtest ==== debug camera (config.ini [dev] debug_camera, HOST tool): F2 freezes the game and flies a free camera
+              // on the controller (left stick moves along the view, right stick looks, RT / LT up / down, hold A x4, hold X x0.25);
+              // B or Esc spawns the skater on board below it through the game's spawn-at-position path (as the park editor's exit:
+              // AdjustSpawnPosition 82598428 0.75 m up, 500 m down, hit + 0.15 m; SpawnPlayer 82598748 on board, FootForward 0);
+              // F2 again goes back without moving. While it flies, the rest of the frame (menus, marker, skater) sees a neutral pad.
+                const bool menu_up=menu&&(menu->active()||menu->freeskate_open());
+                const auto test_frame=viewer.presented_frames();
+                const bool test_f2=debug_camera_test&&test_frame==debug_camera_test->first,test_b=debug_camera_test&&test_frame==debug_camera_test->second;
+                if(debug_camera_enabled&&(viewer.key_pressed(VK_F2)||test_f2)&&(debug_cam||!menu_up)){
+                    if(debug_cam){debug_cam.reset();std::cout<<"DEBUG_CAMERA off (F2), the skater stays\n";}
+                    else{debug_cam=DebugCamera{viewer.camera(),found_slot>=0?pad_state.Gamepad.wButtons:WORD{0}};debug_cam->camera.roll=0.f;
+                        std::cout<<"DEBUG_CAMERA on at "<<debug_cam->camera.position.x<<','<<debug_cam->camera.position.y<<','<<debug_cam->camera.position.z<<'\n';}
+                }
+                if(debug_cam){
+                    const XINPUT_GAMEPAD g=found_slot>=0?pad_state.Gamepad:XINPUT_GAMEPAD{};
+                    const auto axis=[](SHORT v,int dead){const float a=static_cast<float>(v);return std::abs(a)<dead?0.f:(a-std::copysign(static_cast<float>(dead),a))/(32767.f-dead);};
+                    const float lx=axis(g.sThumbLX,XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE),ly=debug_camera_test?1.f:axis(g.sThumbLY,XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
+                    const float rx=axis(g.sThumbRX,XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE),ry=axis(g.sThumbRY,XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE);
+                    const float up=(g.bRightTrigger>XINPUT_GAMEPAD_TRIGGER_THRESHOLD?g.bRightTrigger/255.f:0.f)-(g.bLeftTrigger>XINPUT_GAMEPAD_TRIGGER_THRESHOLD?g.bLeftTrigger/255.f:0.f);
+                    const float speed=8.f*((g.wButtons&XINPUT_GAMEPAD_A)?4.f:1.f)*((g.wButtons&XINPUT_GAMEPAD_X)?.25f:1.f);
+                    const float dt=static_cast<float>(frame_seconds);
+                    debug_cam->camera.rotate(-rx*2.2f*dt,ry*1.6f*dt);
+                    debug_cam->camera.move_local(Vec3{lx,up,ly}*(speed*dt)); // move_local x = right() = cross(forward, up), the screen's right (as the mouse look turns)
+                    const bool b_pressed=(g.wButtons&XINPUT_GAMEPAD_B)&&!(debug_cam->previous_buttons&XINPUT_GAMEPAD_B);
+                    debug_cam->previous_buttons=g.wButtons;
+                    if(b_pressed||test_b||viewer.key_pressed(VK_ESCAPE)){
+                        const auto& c=debug_cam->camera;
+                        if(respawn&&wipeout&&graph&&lab.skater()){
+                            const float sn=std::sin(c.yaw),cs=std::cos(c.yaw);
+                            viewer::marker::Mark t=rf::kIdentity;t[0]={cs,0.f,-sn,0.f};t[2]={sn,0.f,cs,0.f};t[3]={c.position.x,c.position.y,c.position.z,1.f}; // Ri, Up, At (the view's heading)
+                            const rf::V4 start{t[3][0],t[3][1]+0.75f,t[3][2],0.f},end{start[0],start[1]-500.f,start[2],0.f};
+                            if(trajectory_world)if(const auto hit=trajectory_world->thin_line_hit(start,end))t[3]={hit->position[0],hit->position[1]+0.15f,hit->position[2],t[3][3]};
+                            graph->request_checkpoint_stance(0);
+                            respawn->reply=rsp::Candidate{t,0u,false,0.f};teleport_reply_pending=true;manual_on_board=true;
+                            std::cout<<"DEBUG_CAMERA spawn on board at "<<t[3][0]<<','<<t[3][1]<<','<<t[3][2]<<" heading "<<c.yaw*57.29578f<<" (cMsgSpawnPlayerAtPosition path)\n";
+                        }else std::cout<<"DEBUG_CAMERA spawn: no game owner systems\n";
+                        debug_cam.reset();camera_force_reset=true;
+                    }
+                    if(found_slot>=0)pad_state.Gamepad={}; // the frame's other readers see a neutral pad
+                    for(auto& fp:frame_pads)if(fp)*fp=gs::PadState{0,0,0,0,0,0,0,fp->subtype_7};
+                }
             }
             viewer::host::RawPad raw_pad{};
             if(found_slot>=0) {
@@ -7945,7 +7999,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // CAS publishes its authored body/board animation below. The gameplay
             // solver does not position that preview and can cause expensive
             // catch-up ticks after a model load.
-            const bool held = paused || menu_open || scene_picker;
+            const bool held = paused || menu_open || scene_picker || debug_cam.has_value(); // the debug camera freezes the game
             if (held) {
                 accumulator = 0.0;
             } else if (record_script) {
@@ -8128,6 +8182,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(fixed_camera_at&&fixed_camera_look){FreeFlyCamera fc=cam;fc.position=*fixed_camera_at;fc.look_at(*fixed_camera_look);fc.roll=0.f;viewer.set_gameplay_camera(fc);frame_camera=fc;}
                 if(mission_leader_cam&&lw_system)if(const auto lp=lw_system->leader_position()){FreeFlyCamera lc=cam;const Vec3 at{(*lp)[0],(*lp)[1]+.9f,(*lp)[2]};
                     lc.position=at+(inspection_offset?*inspection_offset:Vec3{2.5f,.6f,2.5f});lc.look_at(at+(inspection_look?*inspection_look:Vec3{}));lc.roll=0.f;viewer.set_gameplay_camera(lc);frame_camera=lc;}
+                if(debug_cam){viewer.set_gameplay_camera(debug_cam->camera);viewer.set_gameplay_camera_previous(debug_cam->camera);} // ==== playtest ==== F2 debug camera (not recorded)
                 if(camera_trace_every==1)std::cout<<"FRAME alpha "<<alpha<<" steps "<<steps<<" cam "<<cam.position.x<<' '<<cam.position.y<<' '<<cam.position.z<<" yaw "<<cam.yaw<<" pitch "<<cam.pitch<<'\n';
             }
             if(scene_picker&&cas_scene){ // ==== Create-A-Skater ==== the state's cac_camera (CasCamera::SetTargetState 0x82531868): position and look-at

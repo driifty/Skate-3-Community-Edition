@@ -2559,8 +2559,15 @@ presets On Screen Help. Menu data comes from `python tools/menus/export_menu_dat
   `--config "%ROOT%\config.ini"`; a missing file is written with the defaults). `max_fps = 300` is the frame-rate cap (0 =
   uncapped; it replaces launch.bat's `--max-frame-rate 300`), `online_speed = on / off` the comp community's online speed
   (also `--online-speed`): the PS3 game paces its frames on a 60 Hz period global, 16666 us (BLUS30464 0x0194FC94), which their
-  RPCS3 trainer sets to 16410 us (byte 0x41 -> 0x40 at 0x0194FC96), so game time runs 16666 / 16410 = 1.56% faster than the clock.
-  Flags after `--config` override it. CONFIG lines in the log report what was read.
+  RPCS3 trainer sets to 16410 us (byte 0x41 -> 0x40 at 0x0194FC96, 1.56%) and their S3Native comp menu to 16154 us (41 1A ->
+  3F 1A, 3.17%): game time runs `online_speed_percent` faster than the clock. Flags after `--config` override it. CONFIG lines in
+  the log report what was read. The `[dev]` section ("do not touch", testing settings): `online_speed_percent = 3.17` (default,
+  the S3Native value; also `--online-speed-percent P`) and `debug_camera = on / off` (also `--debug-camera`).
+- **Debug camera (`[dev] debug_camera = on`, HOST tool):** F2 freezes the game and flies a free camera on the controller (left
+  stick moves along the view, right stick looks, RT / LT up / down, hold A x4, hold X x0.25). B or Esc spawns the skater on board
+  below the camera, facing its heading, through the game's spawn-at-position path (the park editor exit's: AdjustSpawnPosition
+  82598428, SpawnPlayer 82598748); F2 again goes back without moving. While it flies the menus, marker and skater see a neutral
+  pad. `--debug-camera-test ON,SPAWN` (hidden tests) presses F2 / B at those presented frames with the stick held forward.
 - **Steering (REF, `steering.hpp`):** with the graph skater the truck targets
   come from the game's ground steering, not the raw stick: SteeringTilt
   82D92440 on the animation's Turn (the ActionGraph's FakieTurn intent through
