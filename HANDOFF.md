@@ -1,3 +1,14 @@
+PLAYTEST BUILD 843260 (2026-11-08, Claude side session nocomply-speed; user: "only add it to the playtest dont rebuild the zip"
+= add the speed camera): build-dist\Skate3Native-playtest refreshed in place, NOT zipped. exe = build-main c3c2b15 (= 476048 +
+speed-camera 91f0c75; md5 cb93d79c7378, was 110e8f829be9 = 476048); NOT in it: replay-editor 5e3ca5f (In / Out heads) and
+push-phase 073472b (merged after the build). Added `_internal\private\livingworld\{DownTown,Industrial,University}.s3roads` (the
+Road camera's data). BUILD_ID 843260 in launch.bat / README ("NEW in 843260" line). build-main Release clean, ctest 160 / 160.
+Previous exe / launch.bat / README in the session scratchpad playtest-before-843260. Smoke via C:\S3PT run.bat --hidden
+--no-controller --frames 1 --spawn -127.6,49.6,15.4 --spawn-yaw -47.2 --camera-trace 1 --script-input road_push_coast.txt (save /
+config / career / last_run.log copied aside and restored, all unchanged): exit 0, "Camera: road surface
+private/livingworld\University.s3roads (1210 triangles)", 586 ticks state=Road.RoadStraight, 0 graph diagnostics, SHUTDOWN clean,
+0 validation messages.
+
 PLAYTEST BUILD 476048 (2026-11-08, Claude side session nocomply-speed; user: "just merge it into playtest", "dont rebuild the
 zip"): nocomply-speed merged into main as df6f844 (HANDOFF conflict only, both entries kept); build-main Release clean, ctest
 160 / 160. build-dist\Skate3Native-playtest refreshed in place, NOT zipped (the user's 08-11-2026--14-42.zip untouched): exe =
