@@ -2038,7 +2038,7 @@ with the deck inverse mass by 82C03718: the ground update now queues it
 (`ground_riding.hpp` propulsion, REF; see Ground riding) instead of the old
 uniform `lab.add_velocity(forward x change)` (kept only with
 `--host-air-owner`). With the graph active, A/X no longer adds the HOST
-impulse; keyboard Up/Down and `--test-push` remain HOST TEST inputs. Measured:
+impulse; `--test-push` remains a HOST TEST input. Measured:
 one mongo push from rest reaches 4.84 m/s.
 
 ### Skeleton IK (foot IK)
@@ -2451,7 +2451,6 @@ The game's marker, using the same buttons as TU3 (input.cfg):
 - **LB + D-pad down** places the marker at the board.
 - **LB + D-pad up, held** returns to the marker. The hold needed is 0.2 s up to 100 m away, growing to 1 s at 1000 m;
   nothing happens within 0.5 m. One return per hold.
-- **Keyboard:** Q is LB; with Q held, Down places and Up returns.
 
 The return is the game's teleport (Actor::Teleport -> Teleporting 702 -> TeleportPlayerNow), the same route as the bail
 respawn and the Challenge Map Locations teleports: the skater arrives on the board (or standing, for a mark placed on foot)
@@ -2523,13 +2522,8 @@ the first physics tick after the load; `--advance-ticks 60` shifts the script 60
 and replaying the recording gives identical STATE / ANIM transitions and SCRIPT_DONE; the tester's first Nate pop recording
 segment (979 ticks, 2026-10-30) replays with identical pads, states and deck positions.
 
-F8 replay (`--f8-replay FILE`; playtest launcher `play-natepop.bat` with `natepop-example.txt`): F8 (menu closed) plays a pad
-script in the `--script-input` format (a `--pad-record` script, or the recomp TU3Trace `replay.txt`) from the current tick, one
-script tick per simulated tick in place of the controller (slot 0, as `--record` does); F8 again restarts it, T / Back cancels
-it, and the pad recording marks `# tick N: F8 replay start / done / cancelled`. `--f8-test-at FRAME` presses F8 at a presented
-frame and quits 120 ticks after the replay ends (hidden tests). Verified 2026-10-31: the recomp's `replay.txt` (a real-game Nate
-pop line) pressed at the default University spawn follows TU3's states through the Nate pop (103 -> 200 PhysicsAir at script
-tick 515, as in TU3) and lands.
+The F8 replay (`--f8-replay` / `--f8-test-at`) was removed on 2026-11-08 with the other debug keys; replay a pad
+script with `--script-input` (hidden) instead.
 
 Comparison aids: `--spawn-yaw DEG` turns the spawn deck about +Y (heading = atan2(forward.x, forward.z), the trace's yaw_deg),
 so a TU3 recording replays from its exact start (`--spawn X,Y,Z --spawn-yaw DEG --script-input ...`). `--animated-board-trace`
@@ -2547,15 +2541,26 @@ presets On Screen Help. Menu data comes from `python tools/menus/export_menu_dat
 - **XInput controller (default):** left stick steers; hold **A/X** to push
   (through the graph's push animation and 82D948B8's tag-3 force on the
   ground update; without the graph skater it is the HOST impulse);
-  **B** brakes without commanding reverse; **Back** resets; **Start** pauses;
-  **RB** single-steps while paused. First
+  **B** brakes without commanding reverse; **Start** opens the pause menu. First
   connected controller among slots 0..3 drives the HOST steer/brake and is the
   graphs' device; every connected slot feeds the input module's pad history.
   The graphs see the whole pad: right-stick flick-it tricks (stock PATs, Easy),
   triggers for grabs, bumpers etc., exactly as the input module maps them.
-  An open pause menu leaves the graphs' pad neutral. With no controller
-  connected, keyboard Left/Right and Up drive a virtual pad in slot 0 (left
-  stick X, hold A), so they take the same game input path.
+  An open pause menu leaves the graphs' pad neutral.
+- **Keyboard (2026-11-08):** the game is played on the controller only. The keyboard keeps **F1** (hide / show the console
+  window the launcher opened; an error exit shows it again), **F3** (frame-rate cap on / off), **Alt+Enter** (borderless window
+  on / off) and typing in the name / cheat-code boxes (letters, digits, Space, Shift, Backspace; Enter accepts, Esc cancels;
+  Enter also accepts the startup profile / team name). Everything else was removed for the playtesters: Esc-to-quit, F8 replay, Space pause, N step, T / Back reset, H overlay, Q = LB, Delete, Tab / arrows /
+  Enter / Backspace menu stand-ins, the keyboard drive, the startup screens' keyboard navigation and the DebugViewer keys
+  (1-6 Z C G X J K R B O M V [ ] F L I P, WASD free camera, LMB pick: `DebugViewerOptions::debug_controls = false`; the world
+  and feature viewers keep them). The 720p parity render and its F2 toggle are gone: every pass renders at the window size
+  (`--window-size 1280,720` for a TU3-sized image).
+- **Playtest config (`--config FILE`, playtest_config.hpp):** the playtest's `config.ini` next to run.bat (launch.bat passes
+  `--config "%ROOT%\config.ini"`; a missing file is written with the defaults). `max_fps = 300` is the frame-rate cap (0 =
+  uncapped; it replaces launch.bat's `--max-frame-rate 300`), `online_speed = on / off` the comp community's online speed
+  (also `--online-speed`): the PS3 game paces its frames on a 60 Hz period global, 16666 us (BLUS30464 0x0194FC94), which their
+  RPCS3 trainer sets to 16410 us (byte 0x41 -> 0x40 at 0x0194FC96), so game time runs 16666 / 16410 = 1.56% faster than the clock.
+  Flags after `--config` override it. CONFIG lines in the log report what was read.
 - **Steering (REF, `steering.hpp`):** with the graph skater the truck targets
   come from the game's ground steering, not the raw stick: SteeringTilt
   82D92440 on the animation's Turn (the ActionGraph's FakieTurn intent through
@@ -2665,20 +2670,17 @@ presets On Screen Help. Menu data comes from `python tools/menus/export_menu_dat
   ground reckoning up; push/anticipation camera flags come from the MotionGraph
   state (HOST). `scripts/shuvit_push.txt` checks it: the frame holds through
   the air, the board flips at tick 232 and the next push accelerates forward.
-- Space: pause/resume; N: one fixed tick while paused; T: reset/drop.
-- Without the graph skater (or with `--host-steering`): hold Up to push along the
-  player frame; Down: brake/reverse; Left/Right steer the truck drives directly
-  (negated while the board is flipped). These are HOST TEST inputs.
+- Without the graph skater (or with `--host-steering`): the pad's A/X pushes along the
+  player frame, B brakes, the stick steers the truck drives directly (negated while the
+  board is flipped). These are HOST TEST inputs.
   Push is applied per fixed physics tick, independent of rendering frame rate.
 - Default test push acceleration is explicitly 1.5 m/s^2 (`--push-acceleration`).
   Steering magnitude uses the profile's TruckTwistAngle (`--steer-degrees` override).
-- H: toggle GP/contact overlay (hidden by default with the retail model).
-- G: toggle reference axes/bounds/spawn gizmos (also hidden by default).
-- J: toggle the approximate soft contact shadow. `--no-board-shadow` disables it.
+- The GP/contact overlay and the reference gizmos are hidden by default with the retail model.
+  `--no-board-shadow` disables the approximate soft contact shadow.
 - `--board-model PATH` selects an articulated S3SKTR03 bundle;
   `--no-board-model` deliberately selects the GP-only diagnostic.
 - `--wire-volumes` starts with the collision/contact overlay enabled.
-- Right mouse/orbit and wheel: existing debug camera controls.
 - Cyan volumes: wheels; blue: trucks; orange: deck. Yellow contact A->B and
   green normals come from the last solved tick. Default per-body axis markers
   are suppressed so the actual volumes remain visible.

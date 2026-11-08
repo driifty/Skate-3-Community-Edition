@@ -3,30 +3,15 @@
 
 namespace skate3::render {
 
-namespace {
-// `lines` rows at the output's aspect, the width rounded to an even number so the
-// centred 16:9 frame sits on whole pixels; within two pixels of the 16:9 width
-// (the even rounding of a near-16:9 window) it stays exactly `lines`, so 16:9
-// outputs keep the parity image.
-Extent follow_aspect(Extent lines, Extent output) {
-    const std::uint64_t num = std::uint64_t{lines.height} * output.width + output.height; // round(h * aspect / 2) * 2
-    const auto width = static_cast<std::uint32_t>(std::max<std::uint64_t>(1, num / (std::uint64_t{output.height} * 2)) * 2);
-    if (width + 2 >= lines.width && width <= lines.width + 2) return lines;
-    return {width, lines.height};
-}
-} // namespace
-
 Extent internal_extent(const RenderResolution& r, Extent output) {
     if (output.width == 0 || output.height == 0) return {};
-    const bool pillarbox = r.aspect == RenderResolution::Aspect::pillarbox;
     switch (r.mode) {
-    case RenderResolution::Mode::parity_720p: return pillarbox ? parity_extent : follow_aspect(parity_extent, output);
     case RenderResolution::Mode::match_output:
-        if (pillarbox) { const Rect f = fit_preserving_aspect(parity_extent, output); return {f.width, f.height}; }
+        if (r.aspect == RenderResolution::Aspect::pillarbox) { const Rect f = fit_preserving_aspect(parity_extent, output); return {f.width, f.height}; }
         return output;
     case RenderResolution::Mode::fixed: return r.fixed_extent;
     }
-    return parity_extent;
+    return output;
 }
 
 Rect fit_preserving_aspect(Extent source, Extent output) {
@@ -54,7 +39,6 @@ std::optional<std::pair<float, float>> output_to_internal(float x, float y, Rect
 
 const char* mode_name(RenderResolution::Mode m) {
     switch (m) {
-    case RenderResolution::Mode::parity_720p: return "parity-720p";
     case RenderResolution::Mode::match_output: return "native-output";
     case RenderResolution::Mode::fixed: return "fixed";
     }

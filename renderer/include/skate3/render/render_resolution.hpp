@@ -5,28 +5,21 @@
 
 // Internal render resolution policy, kept separate from the window/output size.
 //
-// - parity_720p: every pass renders 720 lines. On a 16:9 output that is exactly
-//   1280x720, the native output resolution targeted for pixel comparison.
-//   Showing it in a larger window is a presentation-only scale; captures are
-//   always the unscaled internal image.
-// - match_output: every pass renders at the output (swapchain) size. This is
-//   the high-resolution path: geometry, shading and every render target are
-//   produced at that size, NOT a 720p image upscaled. By definition it is not
-//   pixel-comparable to the original.
+// - match_output (default): every pass renders at the output (swapchain) size:
+//   geometry, shading and every render target are produced at that size, not an
+//   upscaled image. A 1280x720 window gives TU3's own 1280x720 image (pixel
+//   comparisons: --window-size 1280,720). The 720-line parity mode (and its F2
+//   toggle) was removed on 2026-11-08: the game always renders native.
 // - fixed: every pass renders at an explicit size (e.g. 2560x1440 supersampled
 //   into a smaller window); presentation scales to fit.
 //
-// Aspect (widescreen fix, parity_720p and match_output): follow_output (default)
-// gives the internal image the output's aspect, so a 21:9, 32:9, 16:10 or 4:3
-// output is filled: parity_720p keeps the 720 lines and widens or narrows the
-// width (2560x1080 -> 1706x720, 1024x768 -> 960x720). It extends TU3's own
-// non-widescreen mode (XBox2GraphicsMan::Init 8280A200: 960x720, the same 720
-// lines): everything keeps the 720-line scale, so the scene keeps its vertical
-// FOV (Hor+; 4:3 crops the sides as TU3 does) and the UI stage keeps its scale,
-// centred (frame_x_scale), with edge-anchored items moved by the game's own
-// Screen_EdgeOffset (assets/apt_renderer.hpp set_apt_screen). pillarbox is the
-// old behaviour: a 16:9 image with bars (--aspect pillarbox). An output within
-// two pixels of 16:9 keeps exactly 1280x720.
+// Aspect (widescreen fix): follow_output (default) renders the whole output, so a
+// 21:9, 32:9, 16:10 or 4:3 output is filled. It extends TU3's own non-widescreen
+// mode (XBox2GraphicsMan::Init 8280A200: 960x720): the scene keeps its vertical
+// FOV (Hor+; 4:3 crops the sides as TU3 does) and the UI stage keeps its 720-line
+// scale, centred (frame_x_scale), with edge-anchored items moved by the game's own
+// Screen_EdgeOffset (assets/apt_renderer.hpp set_apt_screen). pillarbox is the old
+// behaviour: the largest 16:9 image that fits, with bars (--aspect pillarbox).
 //
 // Rule for all current and future passes: any value that depends on pixel size
 // (texel offsets, blur radii, half-res buffer sizes, half-pixel conventions)
@@ -37,14 +30,14 @@ namespace skate3::render {
 struct Extent { std::uint32_t width{}, height{}; };
 
 struct RenderResolution {
-    enum class Mode : std::uint8_t { parity_720p, match_output, fixed };
+    enum class Mode : std::uint8_t { match_output, fixed };
     enum class Aspect : std::uint8_t { follow_output, pillarbox };
-    Mode mode = Mode::parity_720p;
+    Mode mode = Mode::match_output;
     Extent fixed_extent{1280, 720}; // used by Mode::fixed
     Aspect aspect = Aspect::follow_output;
 };
 
-inline constexpr Extent parity_extent{1280, 720};
+inline constexpr Extent parity_extent{1280, 720}; // TU3's 16:9 frame (the UI stage and pillarbox shape)
 
 // Internal extent for a given output size. Zero output gives zero (paused).
 Extent internal_extent(const RenderResolution&, Extent output);

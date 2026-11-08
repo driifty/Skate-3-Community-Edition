@@ -78,12 +78,23 @@ void print_controls() {
         "  C collision on/off | G gizmos on/off | X gizmos x-ray | J board shadow (deck AO) | K dynamic shadows | R spawn view | B overview\n"
         "  F follow first/last published body on/off\n"
         "  L cycle camera: low -> standard follow -> free -> low\n"
-        "  F2 render resolution: parity 1280x720 <-> native window size | F3 frame-rate cap (--max-frame-rate) on/off\n"
+        "  F3 frame-rate cap (--max-frame-rate) on/off | Alt+Enter borderless window on/off\n"
         "  M visual map on/off | V map view lit/albedo/lightmap/material/decal | [ ] basic exposure\n"
         "  P screenshot (internal render image, unscaled) | F1 help | Esc quit\n";
 }
 
 std::wstring widen(const std::string& s) { return {s.begin(), s.end()}; }
+
+// F1 in the game (debug_controls off): hide / show the console window the launcher opened, without taking focus from the game.
+// The state is kept here: under Windows Terminal GetConsoleWindow is a pseudo window whose visibility does not read back.
+void toggle_console_window() {
+    static bool hidden = false;
+    const HWND console = GetConsoleWindow();
+    if (!console) return;
+    hidden = !hidden;
+    ShowWindow(console, hidden ? SW_HIDE : SW_SHOWNOACTIVATE);
+    std::cout << "CONSOLE " << (hidden ? "hidden" : "shown") << " (F1)\n";
+}
 
 Mat4 skater_view_projection(const Mat4& view_projection, const BodyTransform& body, QuaternionOrder order, float scale) {
     const Basis basis = quaternion_to_basis(body.rotation, order);
@@ -922,7 +933,7 @@ struct DebugViewer::Impl {
         std::cout << "device=" << renderer->device_name() << " msaa=" << renderer->msaa_samples() << "x load_ms="
                   << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count()
                   << '\n';
-        if (options.print_controls) print_controls();
+        if (options.print_controls && options.debug_controls) print_controls();
         if(options.loading_tick)options.loading_tick();
 
         if (options.camera) {
@@ -1056,8 +1067,6 @@ struct DebugViewer::Impl {
 
     void handle_viewer_keys() {
         Win32Window& w = *window;
-        if (w.key_pressed(VK_ESCAPE)) w.close();
-        if (w.key_pressed(VK_F1)) print_controls();
         if (w.key_pressed(VK_F3)) {
             if (options.max_frame_rate > 0.f) {
                 frame_cap_on = !frame_cap_on;
@@ -1065,6 +1074,12 @@ struct DebugViewer::Impl {
                 std::cout << "FRAME_CAP " << (frame_cap_on ? "on " : "off (uncapped)") << (frame_cap_on ? std::to_string(static_cast<int>(options.max_frame_rate)) + " fps" : "") << '\n';
             } else std::cout << "FRAME_CAP none set (start with --max-frame-rate N)\n";
         }
+        if (!options.debug_controls) { // the game: F3 above, F1 (console window) and Alt+Enter (Win32Window) are its only keys
+            if (w.key_pressed(VK_F1)) toggle_console_window();
+            return;
+        }
+        if (w.key_pressed(VK_ESCAPE)) w.close();
+        if (w.key_pressed(VK_F1)) print_controls();
         for (int k = 0; k < 6; ++k)
             if (w.key_pressed('1' + k)) params.colour = static_cast<ColourMode>(k);
         if (w.key_pressed('Z')) params.wire = static_cast<WireMode>((static_cast<int>(params.wire) + 1) % 3);
@@ -1103,13 +1118,6 @@ struct DebugViewer::Impl {
                 last_follow_id = follow_id;
                 std::cout << "CAMERA LOW (Skate 3 low follow)\n";
             }
-        }
-        if (w.key_pressed(VK_F2)) {
-            RenderResolution r = renderer->resolution();
-            r.mode = r.mode == RenderResolution::Mode::parity_720p ? RenderResolution::Mode::match_output
-                                                                    : RenderResolution::Mode::parity_720p;
-            renderer->set_resolution(r);
-            std::cout << "RENDER_RESOLUTION " << mode_name(r.mode) << '\n';
         }
         if (w.key_pressed('I') && params.picked_triangle != no_pick) {
             const Triangle& t = world->asset().triangles[params.picked_triangle];
@@ -1174,8 +1182,9 @@ struct DebugViewer::Impl {
         update_gameplay_camera(dt);
         Win32Window& w = *window;
         const auto [mdx, mdy] = w.consume_mouse_delta();
-        if (w.look_active()) camera.rotate(-mdx * 0.0035f, -mdy * 0.0035f);
-        const float wheel = w.consume_wheel();
+        if (options.debug_controls && w.look_active()) camera.rotate(-mdx * 0.0035f, -mdy * 0.0035f);
+        float wheel = w.consume_wheel();
+        if (!options.debug_controls) wheel = 0.f; // the game: the mouse does not move the camera
         // Follow stays armed while the body is absent (e.g. before the first snapshot);
         // the camera is free until it appears.
         // A host-owned gameplay camera (set_gameplay_camera) is the view whether or not the skater's body exists: the park editor's
@@ -1189,6 +1198,7 @@ struct DebugViewer::Impl {
             camera.position = p - camera.forward() * follow_distance;
             return;
         }
+        if (!options.debug_controls) return; // the game: no free camera (WASD / Q / E)
         if (wheel != 0.f) base_speed = std::clamp(base_speed * std::pow(1.25f, wheel), 0.5f, 2000.f);
         const float speed = base_speed * (w.key_down(VK_SHIFT) ? 5.f : 1.f) * (w.key_down(VK_CONTROL) ? 0.2f : 1.f);
         Vec3 move{};
@@ -1286,12 +1296,12 @@ struct DebugViewer::Impl {
         const float dt = std::min(std::chrono::duration<float>(now - last).count(), 0.1f);
         last = now;
         if(!options.placeholder_world){if(!text_input)handle_viewer_keys();update_camera(dt);}
-        else if(window->key_pressed(VK_ESCAPE))window->close();
+        else if(options.debug_controls&&window->key_pressed(VK_ESCAPE))window->close();
         static const bool trace_camera = [] { char* v = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&v, &n, "SKATE3_CAMERA_TRACE") == 0 && v; std::free(v); return on; }();
         if (trace_camera) std::cout << "RENDERCAM " << camera.position.x << ' ' << camera.position.y << ' ' << camera.position.z << " yaw " << camera.yaw << " pitch " << camera.pitch << " fov " << camera.fov_y << " low " << low_camera << " target " << (low_camera ? (body(options.skater_body_id) != nullptr) : -1) << " hostcam " << host_gameplay_camera << " gp " << gameplay_camera.position.x << ' ' << gameplay_camera.yaw << std::endl;
         const Extent internal = renderer->render_extent();
         assets::set_apt_screen(internal); // widescreen: the next UI frame the host builds lays out on this image
-        if(!options.placeholder_world)handle_pick(internal);
+        if(!options.placeholder_world&&options.debug_controls)handle_pick(internal);
         if (window->consume_resized()) renderer->resize(window->width(), window->height());
         if (options.resize_test) resize_test_step();
 

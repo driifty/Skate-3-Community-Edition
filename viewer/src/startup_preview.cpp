@@ -711,14 +711,14 @@ int main(int argc,char** argv){try{
     std::cout<<"Controls: Enter / controller Start; cutscenes show the original A Skip / B Cancel prompt when skippable (Enter skips, Backspace cancels); Welcome uses arrows/D-pad and Enter/A; type team and profile names with the PC keyboard, use Backspace to edit, and Enter to accept; logo picker uses arrows, WASD, D-pad or left stick and Enter/A. Escape closes. Original APT, fonts, button art, logos and VP6.\n";
     if(test_team_logo_direct){begin_team_name();team_name_input=L"Test Team";window.begin_text_entry(team_name_input,16,L"TEAM NAME");set_name_entry_text(false,team_name_input);}
     else if(test_profile_name_direct){begin_profile_name();profile_name_input=L"Test Skater";window.begin_text_entry(profile_name_input,16,L"PROFILE NAME");set_name_entry_text(true,profile_name_input);}
-    while(window.pump()&&!window.key_pressed(VK_ESCAPE)){
+    while(window.pump()){ // no Esc-to-quit: the window close button / Alt+F4 quit
         if(window.consume_resized())renderer.resize(window.width(),window.height());
         if(window.minimized()){Sleep(16);last=std::chrono::steady_clock::now();continue;}
-        XINPUT_STATE pad{};XInputGetState(0,&pad);const WORD pad_pressed=static_cast<WORD>(pad.Gamepad.wButtons&~previous_pad_buttons);const bool down=window.key_down(VK_RETURN)||(pad.Gamepad.wButtons&XINPUT_GAMEPAD_START)!=0;
+        XINPUT_STATE pad{};XInputGetState(0,&pad);const WORD pad_pressed=static_cast<WORD>(pad.Gamepad.wButtons&~previous_pad_buttons);const bool down=(pad.Gamepad.wButtons&XINPUT_GAMEPAD_START)!=0;
         const bool can_skip_movie=(stage==Stage::movie&&stage_ms>=interrupt_ms)||(stage==Stage::career_movie&&stage_ms>=career_interrupt_ms)||(stage==Stage::coach_intro_movie&&stage_ms>=coach_intro_interrupt_ms);
         bool test_movie_skip=false;if(test_skip_all_movies&&can_skip_movie){test_movie_skip=true;std::cout<<"MOVIE_SKIP_TEST_INPUT A (all-movies diagnostic)\n";}else if(test_movie_skip_ms>=0&&can_skip_movie&&stage_ms>=test_movie_skip_ms){test_movie_skip=true;test_movie_skip_ms=-1;std::cout<<"MOVIE_SKIP_TEST_INPUT A\n";}
-        const bool movie_skip_pressed=window.key_pressed(VK_RETURN)||(pad_pressed&(XINPUT_GAMEPAD_A|XINPUT_GAMEPAD_START))||test_movie_skip;
-        const bool movie_skip_cancel_pressed=window.key_pressed(VK_BACK)||(pad_pressed&XINPUT_GAMEPAD_B);
+        const bool movie_skip_pressed=(pad_pressed&(XINPUT_GAMEPAD_A|XINPUT_GAMEPAD_START))||test_movie_skip;
+        const bool movie_skip_cancel_pressed=(pad_pressed&XINPUT_GAMEPAD_B);
         if(stage==Stage::press){if(down&&!previous)start_down=true;if(!down&&previous&&start_down){accept();start_down=false;}}
         else if(stage==Stage::movie&&movie_skip_pressed&&stage_ms>=interrupt_ms){set_movie_skip_visible(false);movie->close();press_start();std::cout<<"MOVIE_SKIPPED record=ea_intro input=A/Enter/Start\n";}
         else if(stage==Stage::career_movie&&movie_skip_pressed&&stage_ms>=career_interrupt_ms){set_movie_skip_visible(false);career_movie->close();begin_coach_frank();std::cout<<"MOVIE_SKIPPED record=intro_movie input=A/Enter/Start\n";}
@@ -729,14 +729,14 @@ int main(int argc,char** argv){try{
             const auto input_time=std::chrono::steady_clock::now();
             if(test_coach_yes){keycode=2;test_coach_yes=false;std::cout<<"COACH_TEST_INPUT SelectDefaultYes\n";}
             else if(test_coach_input&&test_coach_input_ready<=input_time){keycode=test_coach_input_phase==0?13:2;std::cout<<"COACH_TEST_INPUT "<<(keycode==13?"Down":"Select")<<"\n";test_coach_input_ready=input_time+std::chrono::milliseconds(120);if(++test_coach_input_phase==2)test_coach_input=false;}
-            else if(window.key_pressed(VK_UP)||(pad_pressed&XINPUT_GAMEPAD_DPAD_UP))keycode=12;
-            else if(window.key_pressed(VK_DOWN)||(pad_pressed&XINPUT_GAMEPAD_DPAD_DOWN))keycode=13;
-            else if(window.key_pressed(VK_RETURN)||(pad_pressed&XINPUT_GAMEPAD_A))keycode=2;
+            else if((pad_pressed&XINPUT_GAMEPAD_DPAD_UP))keycode=12;
+            else if((pad_pressed&XINPUT_GAMEPAD_DPAD_DOWN))keycode=13;
+            else if((pad_pressed&XINPUT_GAMEPAD_A))keycode=2;
             if(keycode>=0&&input_time>=coach_input_ready){const std::array<assets::AptValue,2> args{assets::AptValue::of(keycode),assets::AptValue::of(0)};screen_call("UpdateInput",args);coach_input_ready=input_time+std::chrono::milliseconds(120);if(keycode==2){if(auto* menu=player->root().find("mContainer.mContent.mMenuPicker")){const auto selected=player->call_method(assets::AptValue::of(menu),"GetValue",{}).to_number();if(std::isfinite(selected)&&selected>=0&&selected<=1&&selected==std::floor(selected))coach_frank_choice=static_cast<int>(selected);}std::cout<<"COACH_FRANK_SELECTED choice="<<coach_frank_choice<<" (0=Yes, 1=No)\n";set_state(2);if(!player->root().frame_of_label("outro"))throw std::runtime_error("Coach Frank APT has no authored outro label");player->root().goto_label("outro",true);player->flush_actions();std::cout<<"BOOT_COACH_FRANK_OUTRO_TIMELINE\n";}}
         }
         else if(stage==Stage::skate101&&!host.outro_complete){
             const bool test_select=test_skate101_continue&&host.intro_complete;
-            const bool select=test_select||(window.key_pressed(VK_RETURN)||(pad_pressed&XINPUT_GAMEPAD_A)!=0);
+            const bool select=test_select||((pad_pressed&XINPUT_GAMEPAD_A)!=0);
             if(select&&host.intro_complete){if(test_select){test_skate101_continue=false;std::cout<<"SKATE101_TEST_INPUT Continue\n";}continue_skate101();}
         }
         else if(stage==Stage::welcome&&welcome_screen){
@@ -744,11 +744,11 @@ int main(int argc,char** argv){try{
             const auto input_time=std::chrono::steady_clock::now();
             if(test_setup_to_editor&&welcome_screen->ready()&&input_time>=welcome_input_ready&&test_welcome_phase<(test_welcome_camera_preview?3:4))
                 welcome_action=test_welcome_phase==0?assets::FeInput::down:test_welcome_phase==1?assets::FeInput::up:assets::FeInput::select;
-            else if(window.key_pressed(VK_UP)||(pad_pressed&XINPUT_GAMEPAD_DPAD_UP))welcome_action=assets::FeInput::up;
-            else if(window.key_pressed(VK_DOWN)||(pad_pressed&XINPUT_GAMEPAD_DPAD_DOWN))welcome_action=assets::FeInput::down;
-            else if(window.key_pressed(VK_LEFT)||(pad_pressed&XINPUT_GAMEPAD_DPAD_LEFT))welcome_action=assets::FeInput::left;
-            else if(window.key_pressed(VK_RIGHT)||(pad_pressed&XINPUT_GAMEPAD_DPAD_RIGHT))welcome_action=assets::FeInput::right;
-            else if(window.key_pressed(VK_RETURN)||(pad_pressed&XINPUT_GAMEPAD_A))welcome_action=assets::FeInput::select;
+            else if((pad_pressed&XINPUT_GAMEPAD_DPAD_UP))welcome_action=assets::FeInput::up;
+            else if((pad_pressed&XINPUT_GAMEPAD_DPAD_DOWN))welcome_action=assets::FeInput::down;
+            else if((pad_pressed&XINPUT_GAMEPAD_DPAD_LEFT))welcome_action=assets::FeInput::left;
+            else if((pad_pressed&XINPUT_GAMEPAD_DPAD_RIGHT))welcome_action=assets::FeInput::right;
+            else if((pad_pressed&XINPUT_GAMEPAD_A))welcome_action=assets::FeInput::select;
             if(welcome_action){
                 if(input_time>=welcome_input_ready){
                     welcome_screen->input(*welcome_action);
@@ -811,10 +811,10 @@ int main(int argc,char** argv){try{
                 }
             };
             const auto input_time=std::chrono::steady_clock::now();int navigation=-1;
-            if(window.key_down(VK_LEFT)||window.key_down('A')||(pad.Gamepad.wButtons&XINPUT_GAMEPAD_DPAD_LEFT))navigation=14;
-            else if(window.key_down(VK_RIGHT)||window.key_down('D')||(pad.Gamepad.wButtons&XINPUT_GAMEPAD_DPAD_RIGHT))navigation=15;
-            else if(window.key_down(VK_UP)||window.key_down('W')||(pad.Gamepad.wButtons&XINPUT_GAMEPAD_DPAD_UP))navigation=12;
-            else if(window.key_down(VK_DOWN)||window.key_down('S')||(pad.Gamepad.wButtons&XINPUT_GAMEPAD_DPAD_DOWN))navigation=13;
+            if((pad.Gamepad.wButtons&XINPUT_GAMEPAD_DPAD_LEFT))navigation=14;
+            else if((pad.Gamepad.wButtons&XINPUT_GAMEPAD_DPAD_RIGHT))navigation=15;
+            else if((pad.Gamepad.wButtons&XINPUT_GAMEPAD_DPAD_UP))navigation=12;
+            else if((pad.Gamepad.wButtons&XINPUT_GAMEPAD_DPAD_DOWN))navigation=13;
             else {
                 const int thumb_x=pad.Gamepad.sThumbLX,thumb_y=pad.Gamepad.sThumbLY;
                 if(std::max(std::abs(thumb_x),std::abs(thumb_y))>XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE){
@@ -834,7 +834,7 @@ int main(int argc,char** argv){try{
             }
             if(navigation>=0&&input_time>=logo_input_ready){send_logo_input(navigation);logo_input_ready=input_time+std::chrono::milliseconds(180);}
             const bool test_select=test_setup_to_editor&&(!test_team_logo_preview||test_logo_navigation_phase>=5)&&stage_ms>=500&&!test_logo_input_sent;
-            const bool select=test_select||window.key_pressed(VK_RETURN)||(pad_pressed&XINPUT_GAMEPAD_A)!=0;
+            const bool select=test_select||(pad_pressed&XINPUT_GAMEPAD_A)!=0;
             if(select&&!host.logo_confirmed&&input_time>=logo_input_ready){
                 if(test_select){test_logo_input_sent=true;std::cout<<"STARTUP_TEST logo-select AptNext\n";}
                 send_logo_input(2);
@@ -875,14 +875,14 @@ int main(int argc,char** argv){try{
                 test_setup_input_ready=input_time+std::chrono::milliseconds(240);
             }else{
                 int keycode=-1;
-                if(window.key_pressed(VK_UP)||(pad.Gamepad.wButtons&XINPUT_GAMEPAD_DPAD_UP))keycode=12;
-                else if(window.key_pressed(VK_DOWN)||(pad.Gamepad.wButtons&XINPUT_GAMEPAD_DPAD_DOWN))keycode=13;
-                else if(window.key_pressed(VK_RETURN)||(pad_pressed&XINPUT_GAMEPAD_A))keycode=2;
+                if((pad.Gamepad.wButtons&XINPUT_GAMEPAD_DPAD_UP))keycode=12;
+                else if((pad.Gamepad.wButtons&XINPUT_GAMEPAD_DPAD_DOWN))keycode=13;
+                else if((pad_pressed&XINPUT_GAMEPAD_A))keycode=2;
                 if(keycode>=0&&input_time>=first_team_input_ready){send_first_team_input(keycode);first_team_input_ready=input_time+std::chrono::milliseconds(120);}
             }
             if(host.profile_name_requested)begin_profile_name();
         }
-        else if(stage==Stage::preview){if(test_skate101_continue&&preview=="skate101"&&host.intro_complete){test_skate101_continue=false;std::cout<<"SKATE101_TEST_INPUT Continue\n";continue_skate101();}if(test_coach_input&&preview=="coachfrank"&&test_coach_input_ready<=std::chrono::steady_clock::now()){const int code=test_coach_input_phase==0?13:2;const std::array<assets::AptValue,2> args{assets::AptValue::of(code),assets::AptValue::of(0)};screen_call("UpdateInput",args);std::cout<<"COACH_TEST_INPUT "<<(code==13?"Down":"Select")<<"\n";test_coach_input_ready=std::chrono::steady_clock::now()+std::chrono::milliseconds(120);if(++test_coach_input_phase==2){test_coach_input=false;if(auto* menu=player->root().find("mContainer.mContent.mMenuPicker")){const auto selected=player->call_method(assets::AptValue::of(menu),"GetValue",{}).to_number();if(std::isfinite(selected)&&selected>=0&&selected<=1&&selected==std::floor(selected))coach_frank_choice=static_cast<int>(selected);}std::cout<<"COACH_FRANK_SELECTED choice="<<coach_frank_choice<<" (0=Yes, 1=No)\n";set_state(2);if(!player->root().frame_of_label("outro"))throw std::runtime_error("Coach Frank APT has no authored outro label");player->root().goto_label("outro",true);player->flush_actions();std::cout<<"BOOT_COACH_FRANK_OUTRO_TIMELINE\n";std::cout<<"COACH_TEST_STATE frame="<<player->root().current_frame()<<"/"<<player->root().frame_count()<<" playing="<<player->root().playing()<<" intro="<<player->root().frame_of_label("intro").value_or(0)<<" outro="<<player->root().frame_of_label("outro").value_or(0)<<" callback="<<host.outro_complete<<"\n";}}if((down&&!previous)||window.key_pressed('2'))set_state(2);if(window.key_pressed('R')||window.key_pressed('1'))set_state(1);}
+        else if(stage==Stage::preview){if(test_skate101_continue&&preview=="skate101"&&host.intro_complete){test_skate101_continue=false;std::cout<<"SKATE101_TEST_INPUT Continue\n";continue_skate101();}if(test_coach_input&&preview=="coachfrank"&&test_coach_input_ready<=std::chrono::steady_clock::now()){const int code=test_coach_input_phase==0?13:2;const std::array<assets::AptValue,2> args{assets::AptValue::of(code),assets::AptValue::of(0)};screen_call("UpdateInput",args);std::cout<<"COACH_TEST_INPUT "<<(code==13?"Down":"Select")<<"\n";test_coach_input_ready=std::chrono::steady_clock::now()+std::chrono::milliseconds(120);if(++test_coach_input_phase==2){test_coach_input=false;if(auto* menu=player->root().find("mContainer.mContent.mMenuPicker")){const auto selected=player->call_method(assets::AptValue::of(menu),"GetValue",{}).to_number();if(std::isfinite(selected)&&selected>=0&&selected<=1&&selected==std::floor(selected))coach_frank_choice=static_cast<int>(selected);}std::cout<<"COACH_FRANK_SELECTED choice="<<coach_frank_choice<<" (0=Yes, 1=No)\n";set_state(2);if(!player->root().frame_of_label("outro"))throw std::runtime_error("Coach Frank APT has no authored outro label");player->root().goto_label("outro",true);player->flush_actions();std::cout<<"BOOT_COACH_FRANK_OUTRO_TIMELINE\n";std::cout<<"COACH_TEST_STATE frame="<<player->root().current_frame()<<"/"<<player->root().frame_count()<<" playing="<<player->root().playing()<<" intro="<<player->root().frame_of_label("intro").value_or(0)<<" outro="<<player->root().frame_of_label("outro").value_or(0)<<" callback="<<host.outro_complete<<"\n";}}if(down&&!previous)set_state(2);}
         previous=down;previous_pad_buttons=pad.Gamepad.wButtons;
         const auto now=std::chrono::steady_clock::now();const auto elapsed=std::chrono::duration<double,std::milli>(now-last).count();last=now;
         if(!freeze)advance(fixed?16.:elapsed);

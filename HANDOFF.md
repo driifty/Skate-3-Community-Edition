@@ -1,3 +1,30 @@
+Latest checkpoint for branch `playtest-binds` (2026-11-08, Claude side session, worktree `..\skate3-playtestux`, off main 4310f1b;
+user: "get rid of the 720 render completly were gonna native render every time and remove the bind too", "get rid of the F8 pop
+macro", then of the listed keybinds "remove em all we dont need em", keeping F3 and Alt+Enter). DONE on the branch, not merged.
+- Native render only: RenderResolution::Mode::parity_720p removed (renderer render_resolution.hpp / .cpp), default match_output,
+  F2 gone, `--render-res parity` gone (skate3_viewer, feature viewer). Hidden runs render at the window size (default 1600x900):
+  pass `--window-size 1280,720` for a TU3-sized image.
+- Deck viewer keys: DebugViewerOptions::debug_controls = false. Left: F3 (frame cap), Alt+Enter (borderless), typing in the name /
+  cheat-code boxes (Enter accepts, Esc cancels; Enter accepts the startup profile / team name). Removed: Esc quit, F1, the F8 replay
+  (`--f8-replay` / `--f8-test-at` are accepted and ignored so older launchers still start), Space pause, N step, T / Back reset,
+  H overlay, Q = LB, Delete, the Tab / arrows / Enter / Backspace menu stand-ins, the keyboard drive, mission Enter / Backspace, the
+  startup screens' keyboard navigation and Esc, the preview 1 / 2 keys, and the DebugViewer keys / LMB pick / free camera / mouse
+  look. The world and feature viewers keep their debug keys. tools/deck_viewer/README.md "Controls and automation" lists it.
+- Verified (hidden): skate3_rendering_tests PASS 1058; a 40-frame screenshot is 1600x900; five scripts (ride_ollie_kickflip,
+  grind_ledge, manual_roll, wallride, offboard_walk_remount) give STATE / SCRIPT_DONE lines identical to the playtest exe 218158.
+  Keys were not pressed in a live window.
+- Playtest: build-dist launch.bat still passes `--f8-replay natepop-example.txt` (now ignored): drop both when repackaging.
+- Then (user): "a toggle console bind on F1", "a config file to set max fps that sits next to the run.bat", "online speed ...
+  have online speed as a option in the config file too". F1 hides / shows the launcher's console window (debug_viewer.cpp
+  toggle_console_window; an error exit or crash shows it again, main.cpp). `--config FILE` reads config.ini
+  (tools/deck_viewer/playtest_config.hpp: max_fps, online_speed; a missing file is written with the defaults). Online speed:
+  the user's RPCS3 trainer writes 0x41 -> 0x40 at PS3 0x0194FC96 (their S3Native comp menu writes 41 1A -> 3F 1A there). The
+  word at 0x0194FC94 is 0x0000411A = 16666 us = 1e6 / 60 in BSS (past the data segment's file size, 0x01740000 + 0x187EAC), so a 60 Hz
+  frame period set at run time; 16410 us makes the game run 1.0156x. The PS3 code that reads it was not found statically (no
+  direct TOC entry; the four TOCs 0x1832D68 / 0x1842D50 / 0x1852928 / 0x1862928 checked; base + offset accesses not traced) and
+  TU3 has no 16666 / 16410 immediate (it times in timebase ticks), so the port scales the fixed-tick accumulator by 16666 / 16410.
+  Packaging: launch.bat should pass `--config "%ROOT%\config.ini"` instead of `--max-frame-rate 300`.
+
 Latest checkpoint for branch `pulldowns` (2026-11-07, Claude side session, worktree `..\skate3-pulldowns`, off main 44d7a60;
 user: "investigate why pulling down when doing tricks like or 'popping' doesnt gain speed it should", reference = the Skate 2
 port's Skate 3 physics). DONE; user "just merge it": main fast-forwarded to `pulldowns` 92614f2 (2026-11-07 18:4x, not pushed),
