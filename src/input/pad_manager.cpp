@@ -83,9 +83,10 @@ std::string connection(const HidPad& pad) {
 
 // The scripted virtual pad (--virtual-pad), by poll() call: 0-59 neutral, 60-179 Cross (push), 180-239 Cross + left stick
 // right, 240-269 neutral, 270-329 R2 200 + left stick up, 330-359 neutral, 360-389 d-pad up, 390-419 neutral, 420-434
-// Circle, then neutral.
+// Circle, 435-479 neutral, then again from the start.
 ps::Synthetic virtual_script(std::uint64_t frame) {
     ps::Synthetic s;
+    frame %= 480; // repeats, so a long run shows a config change the config app saved mid-run
     if (frame >= 60 && frame < 240) s.cross = true;
     if (frame >= 180 && frame < 240) s.lx = 255;
     if (frame >= 270 && frame < 330) { s.r2 = 200; s.ly = 0; }
@@ -127,6 +128,8 @@ struct Manager::Impl {
     std::array<Clock::time_point, 16> joystick_retry{};
     std::uint64_t frame = 0;
     std::shared_ptr<HidPad> virtual_pad;
+    double reload_check = 0.0;     // seconds since the config files were last checked
+    std::string config_signature;  // the *.yml files' paths, times and sizes at the last load
 
     std::ostream& log() const { return options.log ? *options.log : std::cout; }
     void worker_loop();
@@ -425,31 +428,65 @@ Manager::Manager(ManagerOptions options) : impl_(std::make_unique<Impl>()), opti
         impl_->log() << "PAD virtual " << ps::device_prefix(pad->model) << "1 (" << ps::handler_name(pad->model) << ", " << connection(*pad)
                      << ", scripted)\n";
     }
-    if (!options_.input_configs.empty()) {
-        profile_ = resolve_profile(options_.input_configs, options_.profile);
-        if (!options_.profile.empty() && profile_.how != "config.ini controller_profile")
-            impl_->log() << "PAD controller_profile \"" << options_.profile << "\": no " << (options_.input_configs / "global" / (options_.profile + ".yml")).string() << '\n';
+    load_config(false);
+    if (options_.real_devices) impl_->worker = std::thread([this] { impl_->worker_loop(); });
+}
+
+namespace {
+// The config files as they are now (input_configs\*.yml, global\*.yml, <title id>\*.yml): any save changes it.
+std::string config_signature(const std::filesystem::path& dir) {
+    std::string out;
+    if (dir.empty()) return out;
+    std::error_code ec;
+    for (std::filesystem::recursive_directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        if (it.depth() >= 1) it.disable_recursion_pending();
+        if (it->path().extension() != ".yml") continue;
+        std::error_code e;
+        const auto time = std::filesystem::last_write_time(it->path(), e).time_since_epoch().count();
+        const auto size = std::filesystem::file_size(it->path(), e);
+        out += it->path().generic_string() + '|' + std::to_string(time) + '|' + std::to_string(e ? 0 : size) + '\n';
     }
-    if (!profile_.file.empty()) {
-        std::ifstream in(profile_.file, std::ios::binary);
+    return out;
+}
+} // namespace
+
+void Manager::load_config(bool reload) {
+    auto& im = *impl_;
+    im.config_signature = config_signature(options_.input_configs);
+    ResolvedProfile profile;
+    if (!options_.input_configs.empty()) {
+        profile = resolve_profile(options_.input_configs, options_.profile);
+        if (!reload && !options_.profile.empty() && profile.how != "config.ini controller_profile")
+            im.log() << "PAD controller_profile \"" << options_.profile << "\": no " << (options_.input_configs / "global" / (options_.profile + ".yml")).string() << '\n';
+    }
+    const char* verb = reload ? "PAD config reloaded" : "PAD config";
+    if (!profile.file.empty()) {
+        std::ifstream in(profile.file, std::ios::binary);
         std::ostringstream text;
         text << in.rdbuf();
         std::string error;
         if (auto parsed = parse_input_config(text.str(), &error)) {
             config_ = std::move(*parsed);
+            profile_ = profile;
             automatic_ = false;
-            impl_->log() << "PAD config " << profile_.file.string() << " (" << profile_.how << ")\n";
-            for (const auto& w : config_.warnings) impl_->log() << "PAD config warning: " << w << '\n';
-        } else {
-            impl_->log() << "PAD config " << profile_.file.string() << " unreadable (" << error << "): automatic mode\n";
-            profile_ = {};
+            im.log() << verb << ' ' << profile.file.string() << " (" << profile.how << ")\n";
+            for (const auto& w : config_.warnings) im.log() << "PAD config warning: " << w << '\n';
+            rebuild_mappers();
+            return;
         }
+        if (reload) { // keep playing with the config already loaded; the next save is picked up again
+            im.log() << "PAD config " << profile.file.string() << " unreadable (" << error << "): kept the previous config\n";
+            return;
+        }
+        im.log() << "PAD config " << profile.file.string() << " unreadable (" << error << "): automatic mode\n";
     }
-    if (automatic_)
-        impl_->log() << "PAD config: none in " << options_.input_configs.string()
-                     << " (automatic: XInput pads as before, PlayStation pads with RPCS3's default mapping)\n";
+    if (reload && automatic_) return; // still no file
+    automatic_ = true;
+    config_ = {};
+    profile_ = {};
+    im.log() << verb << ": none in " << options_.input_configs.string()
+             << " (automatic: XInput pads as before, PlayStation pads with RPCS3's default mapping)\n";
     rebuild_mappers();
-    if (options_.real_devices) impl_->worker = std::thread([this] { impl_->worker_loop(); });
 }
 
 Manager::~Manager() {
@@ -494,6 +531,11 @@ void Manager::poll(std::array<std::optional<SlotState>, game_slots>& slots, doub
     auto& im = *impl_;
     ++im.frame;
     slots = {};
+    // The controller config app saves while the game runs: look at the files every 2 s and load them again when they change.
+    if (!options_.input_configs.empty() && (im.reload_check += seconds) >= 2.0) {
+        im.reload_check = 0.0;
+        if (config_signature(options_.input_configs) != im.config_signature) load_config(true);
+    }
     std::array<std::string, game_slots> sources{};
     std::array<int, game_slots> batteries{-1, -1, -1, -1};
     std::array<std::shared_ptr<HidPad>, game_slots> lit{};
@@ -632,35 +674,6 @@ void Manager::poll(std::array<std::optional<SlotState>, game_slots>& slots, doub
     }
     im.sources = sources;
     im.batteries = batteries;
-}
-
-bool Manager::apply(const InputConfig& config, bool save, const std::string& profile_name, std::string* error) {
-    config_ = config;
-    config_.warnings.clear();
-    automatic_ = false;
-    if (save) {
-        std::filesystem::path file;
-        std::string key = "global", name = profile_name.empty() ? std::string("Default") : profile_name;
-        if (!profile_.title_id.empty() && profile_name == profile_.profile) {
-            file = profile_.file;
-            key = profile_.title_id;
-            name = profile_.title_id;
-        } else {
-            file = options_.input_configs / "global" / (name + ".yml");
-        }
-        if (!save_profile(options_.input_configs, file, config_, key, name, error)) return false;
-        profile_ = {file, name, key == "global" ? std::string() : key, "saved from the settings page"};
-        impl_->log() << "PAD config saved " << file.string() << '\n';
-    }
-    rebuild_mappers();
-    return true;
-}
-
-void Manager::use_automatic() {
-    automatic_ = true;
-    config_ = {};
-    profile_ = {};
-    rebuild_mappers();
 }
 
 std::vector<DeviceListing> Manager::devices() const {

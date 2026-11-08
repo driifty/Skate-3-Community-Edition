@@ -2562,9 +2562,9 @@ presets On Screen Help. Menu data comes from `python tools/menus/export_menu_dat
   Back, PS Guide). `--controller-profile NAME` (config.ini `[controls] controller_profile`) picks `global\NAME.yml`;
   `--pad-trace` (config.ini `pad_trace = on`) logs a `PAD_STATE` line per change; `--virtual-pad ds4|dualsense|ds3[:bt]` feeds
   a scripted pad through the real report parser (hidden tests, works with `--no-controller`). PAD lines in the log name
-  each slot's source. In game: Game Settings > Control Settings > Controller Settings (RPCS3's pad dialog: LB / RB player, A
-  bind by pressing an input, Y alternative, X clear, Save writes the RPCS3 file). Research: research/RPCS3_INPUT_CONFIG.md,
-  research/RPCS3_PAD_HANDLERS.md.
+  each slot's source. The config is edited outside the game with `skate3_controller_config.exe` (tools/controller_config,
+  launched by controller_config.bat: RPCS3's Gamepad Settings dialog, dark), and the manager reloads the files within two
+  seconds of a change (`PAD config reloaded`). Research: research/RPCS3_INPUT_CONFIG.md, research/RPCS3_PAD_HANDLERS.md.
 - **Keyboard (2026-11-08):** the game is played on the controller only. The keyboard keeps **F1** (hide / show the console
   window the launcher opened; an error exit shows it again), **F3** (frame-rate cap on / off), **Alt+Enter** (borderless window
   on / off) and typing in the name / cheat-code boxes (letters, digits, Space, Shift, Backspace; Enter accepts, Esc cancels;

@@ -449,15 +449,31 @@ std::vector<std::string> list_profiles(const std::filesystem::path& dir) {
     return names;
 }
 
+namespace {
+// Writes <file>.tmp and renames it over `file`, so a running game never reads half a file (it reloads on a change).
+bool write_whole_file(const std::filesystem::path& file, const std::string& text, std::string* error) {
+    auto temp = file;
+    temp += ".tmp";
+    {
+        std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+        if (!out || !(out << text) || !out.flush()) { if (error) *error = "cannot write " + file.string(); return false; }
+    }
+    std::error_code ec;
+    std::filesystem::rename(temp, file, ec);
+    if (ec) {
+        std::filesystem::remove(temp, ec);
+        if (error) *error = "cannot write " + file.string();
+        return false;
+    }
+    return true;
+}
+} // namespace
+
 bool save_profile(const std::filesystem::path& dir, const std::filesystem::path& file, const InputConfig& config, std::string_view active_key,
                   std::string_view profile, std::string* error) {
     std::error_code ec;
     std::filesystem::create_directories(file.parent_path(), ec);
-    {
-        std::ofstream out(file, std::ios::binary | std::ios::trunc);
-        if (!out) { if (error) *error = "cannot write " + file.string(); return false; }
-        out << write_input_config(config);
-    }
+    if (!write_whole_file(file, write_input_config(config), error)) return false;
     if (active_key.empty()) return true;
     yaml::Node root;
     bool ok = false;
@@ -469,10 +485,7 @@ bool save_profile(const std::filesystem::path& dir, const std::filesystem::path&
     yaml::Node& map = root.set("Active Configurations");
     map.is_map = true;
     map.set(active_key) = yaml::Node::value(std::string(profile));
-    std::ofstream out(active_file, std::ios::binary | std::ios::trunc);
-    if (!out) { if (error) *error = "cannot write " + active_file.string(); return false; }
-    out << yaml::emit(root);
-    return true;
+    return write_whole_file(active_file, yaml::emit(root), error);
 }
 
 } // namespace skate3::input::pad

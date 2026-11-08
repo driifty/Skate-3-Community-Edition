@@ -4,7 +4,7 @@
 #include "skate3/input/pad_mapping.hpp"
 #if defined(_WIN32)
 #include "skate3/input/pad_manager.hpp"
-#include "skate3/input/pad_settings.hpp"
+#include "skate3/input/pad_editor.hpp"
 #endif
 #include "skate3/input/ps_pads.hpp"
 #include "skate3/input/yaml_lite.hpp"
@@ -441,8 +441,9 @@ void profile_tests() {
 }
 
 #if defined(_WIN32)
-// The in-game settings page and the pad manager, driven by the scripted virtual DualShock 4 (no real devices are read).
-void manager_and_page_tests() {
+// The pad manager and the controller config app's model, driven by the scripted virtual DualShock 4 (no real devices are
+// read); a second manager stands in for the running game and reloads what the app saves.
+void manager_and_editor_tests() {
     namespace fs = std::filesystem;
     const fs::path root = fs::temp_directory_path() / ("skate3_pad_page_" + std::to_string(std::rand()));
     std::error_code ec;
@@ -467,32 +468,54 @@ void manager_and_page_tests() {
     CHECK(log.str().find("PAD slot 0: DS4 Pad #1 (virtual, USB reports, automatic)") != std::string::npos);
     CHECK(log.str().find("PAD_STATE frame=") != std::string::npos);
 
-    SettingsPage page(pads);
-    page.open();
-    CHECK(page.title() == "Controller Settings - Player 1");
-    CHECK(page.rows().size() == 9 && page.rows()[0].value == "DualShock 4" && page.rows()[1].value == "DS4 Pad #1" && page.rows()[2].value == "Automatic");
-    CHECK(page.select(3) == SettingsPage::Result::rebuild); // Buttons
-    CHECK(page.select(0) == SettingsPage::Result::rebuild); // Face Buttons
-    CHECK(page.rows()[0].label == "Cross" && page.rows()[0].value == "Cross");
-    while (frame < 245) poll(); // all released from frame 240
-    page.select(0);         // bind Cross: R2 + left stick up are held together at frames 270-329
-    CHECK(page.capturing() && page.rows()[0].value == "[ Waiting 5 ]");
-    while (page.capturing() && frame < 400) { poll(); page.update(1.0 / 60.0); }
-    CHECK(!page.capturing() && page.rows()[0].value == "LS Y+ + R2");
-    page.clear(1); // Circle unbound
-    CHECK(page.rows()[1].value == "-");
-    page.back();
-    page.back();
+    // The config app's model on the same folder: nothing saved yet, so it shows the automatic layout (the virtual pad).
+    Editor editor(pads, root);
+    const auto step = [&] { poll(); editor.update(1.0 / 60.0); };
+    editor.update(1.0 / 60.0);
+    CHECK(editor.profile() == "Default" && !editor.file_exists() && editor.profiles() == std::vector<std::string>{"Default"});
+    CHECK(editor.current().handler == Handler::ds4 && editor.current().device == "DS4 Pad #1" && editor.draft_player(1).handler == Handler::null);
+    CHECK(editor.device_detail("DS4 Pad #1").starts_with("connected") && editor.device_detail("DS4 Pad #2") == "not connected");
+    CHECK(editor.live().connected && editor.binding_active("Cross") && !editor.binding_active("Circle") && editor.live().game.buttons == xbox::a);
+    CHECK(!editor.dirty() && editor.game_status().find("automatic") != std::string::npos);
+    while (frame < 245) step(); // all released from frame 240
+    // Bind Cross: R2 + left stick up are held together at frames 270-329.
+    CHECK(editor.start_capture("Cross", false) && editor.capturing() && editor.capture_seconds() == 5);
+    while (editor.capturing() && frame < 400) step();
+    CHECK(!editor.capturing() && editor.current().config.cross == "LS Y+&R2" && display_binding(editor.current().config.cross) == "LS Y+ + R2");
+    // Shift+click: an alternative (the d-pad up at frames 360-389).
+    while (frame < 335) step();
+    CHECK(editor.start_capture("Square", true));
+    while (editor.capturing() && frame < 450) step();
+    CHECK(editor.current().config.square == "Square,Up");
+    editor.clear_binding("Circle");
+    CHECK(editor.current().config.circle.empty() && display_binding(editor.current().config.circle) == "-");
+    CHECK(!editor.start_capture("Battery", false)); // not a button key
     // Switching the handler keeps the old handler's settings in Saved Configurations and brings them back.
-    page.change(0, 1);
-    CHECK(page.rows()[0].value == "DualSense" && page.editing().players[0].saved_configurations.has_value());
-    page.change(0, -1);
-    CHECK(page.rows()[0].value == "DualShock 4" && page.editing().players[0].config.cross == "LS Y+&R2");
-    // Save from automatic mode: global\Default.yml, active, the manager switches to config mode.
-    CHECK(page.dirty());
-    page.select(7);
-    CHECK(!pads.automatic() && pads.profile().profile == "Default" && fs::exists(root / "global" / "Default.yml"));
-    CHECK(!page.dirty());
+    editor.set_handler(Handler::dualsense);
+    CHECK(editor.current().handler == Handler::dualsense && editor.current().saved_configurations.has_value() && editor.current().config.cross == "Cross");
+    editor.set_handler(Handler::ds4);
+    CHECK(editor.current().handler == Handler::ds4 && editor.current().config.cross == "LS Y+&R2" && editor.current().device == "DS4 Pad #1");
+    // Restore Defaults / Revert.
+    CHECK(editor.dirty());
+    editor.restore_defaults();
+    CHECK(editor.current().config.cross == "Cross");
+    editor.revert();
+    CHECK(!editor.dirty() && editor.current().config.cross == "Cross"); // nothing saved yet: back to the automatic layout
+    editor.current().config.cross = "LS Y+&R2";
+    editor.current().config.circle.clear();
+
+    // Save; the game (another manager, started before the file existed) reloads it within 2 s.
+    std::ostringstream game_log;
+    ManagerOptions game_options = options;
+    game_options.trace = false;
+    game_options.log = &game_log;
+    Manager game(game_options);
+    std::array<std::optional<SlotState>, game_slots> game_slots_now;
+    const auto run_game = [&](int frames) { for (int i = 0; i < frames; ++i) game.poll(game_slots_now, 1.0 / 60.0); };
+    run_game(10);
+    CHECK(game.automatic());
+    CHECK(editor.save());
+    CHECK(!editor.dirty() && editor.file_exists() && fs::exists(root / "global" / "Default.yml") && !fs::exists(root / "global" / "Default.yml.tmp"));
     {
         std::ifstream in(root / "global" / "Default.yml");
         std::ostringstream text;
@@ -502,17 +525,37 @@ void manager_and_page_tests() {
               saved->players[0].config.circle.empty() && saved->players[0].config.vendor_id == 1356);
     }
     CHECK(resolve_profile(root).profile == "Default");
-    // Unsaved changes: the first B warns, the second leaves.
-    page.select(4); // Sticks
-    page.change(0, 1);
-    CHECK(page.rows()[0].value == "42"); // 40 + 255 / 100
-    page.back();
-    CHECK(page.back() == SettingsPage::Result::refresh && page.is_open());
-    CHECK(page.back() == SettingsPage::Result::close && !page.is_open());
-    // Players 2-4 start as Null: their binding pages are disabled.
-    page.open();
-    page.switch_player(1);
-    CHECK(page.title() == "Controller Settings - Player 2" && page.rows()[0].value == "Null" && !page.rows()[3].enabled);
+    run_game(125);
+    CHECK(!game.automatic() && game.config().players[0].config.cross == "LS Y+&R2");
+    CHECK(game_log.str().find("PAD config reloaded") != std::string::npos);
+    editor.update(1.1);
+    CHECK(editor.game_status().find("global") != std::string::npos && editor.game_status().find("not the file") == std::string::npos);
+
+    // Configuration Files: RPCS3's Add New / Remove rules.
+    CHECK(!editor.add_profile("  ") && !editor.add_profile("a.b") && !editor.add_profile("default"));
+    CHECK(editor.add_profile("Skate"));
+    CHECK(editor.profile() == "Skate" && editor.file_exists() && editor.current().handler == Handler::keyboard); // an empty file: player 1 on the keyboard
+    CHECK(editor.profiles() == (std::vector<std::string>{"Default", "Skate"}));
+    CHECK(editor.save() && resolve_profile(root).profile == "Skate");
+    CHECK(editor.remove_profile());
+    CHECK(editor.profile() == "Default" && !fs::exists(root / "global" / "Skate.yml") && resolve_profile(root).profile == "Default");
+    CHECK(editor.current().config.cross == "LS Y+&R2");
+    CHECK(!editor.remove_profile()); // not Default
+    // Players 2-4 are Null: nothing to bind.
+    editor.set_player(1);
+    CHECK(editor.player() == 1 && editor.current().handler == Handler::null && !editor.start_capture("Cross", false));
+
+    // A broken file keeps the game's config; no file at all is automatic mode again.
+    run_game(125);
+    {
+        std::ofstream broken(root / "global" / "Default.yml", std::ios::binary | std::ios::trunc);
+        broken << "Player 1 Input: [broken\n";
+    }
+    run_game(125);
+    CHECK(!game.automatic() && game_log.str().find("kept the previous config") != std::string::npos);
+    fs::remove(root / "global" / "Default.yml", ec);
+    run_game(125);
+    CHECK(game.automatic() && game_log.str().find("PAD config reloaded: none in") != std::string::npos);
     fs::remove_all(root, ec);
 }
 #endif
@@ -560,7 +603,7 @@ int main(int argc, char** argv) {
     report_tests();
     profile_tests();
 #if defined(_WIN32)
-    manager_and_page_tests();
+    manager_and_editor_tests();
 #endif
     if (failures) {
         std::cerr << failures << " check(s) failed\n";

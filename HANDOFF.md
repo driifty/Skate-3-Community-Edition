@@ -1,8 +1,10 @@
 CONTROLLERS (2026-11-08, Claude side session, branch `controllers`, worktree `..\skate3-controllers` off main ff00cc1, build dir
-`build-controllers` with run.bat + probe_pads.bat; NOT merged, NOT pushed; user: "ps controllers dont work nativly ... can we also
-look how rpcs3 handles its controller configs and all a exact replica that can read rpcs3s controller config files"; plan answers:
-no download, copy-in only, in-game page too). Research: research/RPCS3_INPUT_CONFIG.md, research/RPCS3_PAD_HANDLERS.md (format and
-behaviour reimplemented, no RPCS3 code copied: RPCS3 is GPL-2.0).
+`build-controllers` with run.bat + controller_config.bat + probe_pads.bat; NOT merged, NOT pushed; user: "ps controllers dont work
+nativly ... can we also look how rpcs3 handles its controller configs and all a exact replica that can read rpcs3s controller config
+files"; plan answers: no download, copy-in only; then "why are we putting shit in skate 3s ui, just make a seperate app that is pretty
+much rpcs3 config editor ... controller_config.bat ... the game just reads the config ... we dont need themeing just dark mode").
+Research: research/RPCS3_INPUT_CONFIG.md, research/RPCS3_PAD_HANDLERS.md (format and behaviour reimplemented, no RPCS3 code copied:
+RPCS3 is GPL-2.0).
 - Library skate3_pad_input (src/input, include/skate3/input): Win32 HID (hid.dll + SetupAPI, no SDL) DualShock 4 / DualSense (USB +
   Bluetooth, CRC32, full-mode feature reads, lightbar / player LEDs / rumble) and DualShock 3 (DsHidMini SXS feature 0xF2 / 0x00);
   RPCS3 input_configs reader / writer (76 cfg_pad keys, per-handler defaults, combos `,` / `&`, Saved Configurations, title-id
@@ -13,14 +15,27 @@ behaviour reimplemented, no RPCS3 code copied: RPCS3 is GPL-2.0).
 - Deck viewer: pad::Manager replaces the per-slot XInput loop. Automatic mode (no yml): XInput exactly as before, PS pads take free
   slots with RPCS3's defaults. Config mode: players 1-4 = slots 0-3. Flags --input-configs DIR (default exe dir\input_configs),
   --controller-profile, --pad-trace (PAD / PAD_STATE lines), --virtual-pad ds4|dualsense|ds3[:bt] (scripted, no hardware);
-  config.ini [controls] controller_profile / pad_trace. In game: Game Settings > Control Settings > Controller Settings (a host page
-  in the retail options movie: handler, device, config file, buttons with press-to-bind, sticks, triggers / vibration, LEDs, save to
-  global\Default.yml, restore defaults; RPCS3's pad dialog options).
-- Verified: ctest 161 / 161 (+ pad_input_rpcs3_configs: 9 sample ymls, reports per model, mapping edge cases, page flows); probe on
-  this PC found XInput Pad #1 + Joystick #1 (no PS pad attached); hidden University Easy runs: virtual DualSense automatic (slot 0,
-  Cross -> 0x1000, R2 200, stick extremes), virtual DualSense Bluetooth + a remapped global\Default.yml (Cross -> X 0x4000), page
-  screenshots (entry row + 9-row main page fit). NOT verified: a real PS pad (user test: build-controllers\probe_pads.bat / run.bat).
-- Open: the playtest packaging must create _internal\input_configs (build-dist untouched); battery LED colour gradient is a guess.
+  config.ini [controls] controller_profile / pad_trace. The manager looks at the *.yml files every 2 s and reloads them on a change
+  (`PAD config reloaded`; a file that does not parse keeps the loaded config; no file = automatic again); saves go through a .tmp +
+  rename. The game's UI is untouched (the in-game Controller Settings page added in a2493c6 was removed: pause_submenus /
+  pause_menu_host are back to main's version).
+- Config app skate3_controller_config.exe (tools/controller_config, model pad::Editor in pad_editor.hpp; Win32 + GDI, dark, no UI
+  library): RPCS3's Gamepad Settings layout: Player 1-7 tabs, Handlers (+ Refresh), Devices (connected / battery), Configuration
+  Files (Add New / Remove, per-game BLUS30464 / BLES00760), every button (click = press the input, Shift+click = alternative,
+  right-click = clear, live highlight), stick preview (raw grey / emulated blue, deadzone / anti-deadzone rings, trigger thresholds,
+  "The game gets: ..." Xbox word), vibration, battery + LED, deadzones / anti-deadzones / thresholds / multipliers / squircle, analog
+  limiter, pressure; keyboard: mouse + stick interpolation. Save writes the RPCS3 file (Standard class -> vendor 1356 / product 616 as
+  RPCS3) and the active file; the footer says which file the game reads. With no file it shows the automatic layout. Flags:
+  --input-configs DIR (default exe dir\input_configs = the game's); captures: --screenshot PNG --frames N --no-devices --virtual-pad
+  --player N --bind KEY --script "F:click:X,Y;...". build-controllers\controller_config.bat opens it on build-controllers\input_configs.
+- Verified: pad tests (editor: automatic layout, live input, bind / alternative / clear, handler switch, Add New / Remove rules,
+  save -> a second "game" manager reloads within 2 s, broken file kept, deleted file -> automatic); app captures with a virtual pad
+  (remapped config, binding countdown, open handler list, scripted bind + Shift+bind + right-click + Save -> the yml has
+  `Cross: Cross&LS X+,LS Y+&R2`, `Circle: ""`, Add New "Street" -> keyboard profile); hidden University Easy run, virtual DualSense,
+  no config at start, a remapped Default.yml copied in mid-run: `PAD config reloaded`, Cross A 0x1000 before -> X 0x4000 after,
+  SHUTDOWN clean, 0 validation messages; ctest 161 / 161. NOT verified: a real PS pad; the app's real window (DPI / mouse) on screen.
+- Open: playtest packaging: `_internal\input_configs` plus the exe and a visible controller_config.bat (a 5th visible file next to
+  run.bat; build-dist untouched); battery LED colour gradient is a guess.
 
 WISPP ANIMATION FIXES / MONGO PUSH (2026-11-08, Claude side session, branch `wispp-anim-fixes`, worktree `..\skate3-wisppanim`
 off main 73e3cff, build dir `build-wisppanim` with run.bat; merged into main 2026-11-08 (user: "Yes, merge"; main.cpp flag line and HANDOFF conflicts resolved by keeping both sides), NOT pushed; follow-up session push-contact-phase works in the same worktree; user: "we need to repull rust build and look at the

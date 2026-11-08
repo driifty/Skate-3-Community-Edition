@@ -7,7 +7,8 @@
 //   - config mode (an RPCS3 input config, pad_config.hpp resolve_profile): RPCS3 players 1..4 = slots 0..3, each through
 //     its handler (DS3 / DS4 / DualSense over HID, XInput, MMJoystick, Keyboard; SDL players through the native handler of
 //     the same pad) and RPCS3's mapping (pad_mapping.hpp).
-// HID pads are read on a worker thread (like RPCS3's pad thread); poll() only maps the latest reports.
+// HID pads are read on a worker thread (like RPCS3's pad thread); poll() only maps the latest reports. poll() also looks at
+// the config files every 2 s and loads them again when they change (the controller config app saves while the game runs).
 #include "skate3/input/pad_config.hpp"
 #include "skate3/input/pad_mapping.hpp"
 #include "skate3/input/ps_pads.hpp"
@@ -39,7 +40,7 @@ struct ManagerOptions {
     std::ostream* log = nullptr;
 };
 
-// A device a handler can see right now (the settings page lists these).
+// A device a handler can see right now (the config app lists these).
 struct DeviceListing {
     Handler handler = Handler::null;
     std::string name;      // RPCS3's device name ("DS4 Pad #1")
@@ -60,14 +61,9 @@ public:
     const InputConfig& config() const { return config_; }
     const ResolvedProfile& profile() const { return profile_; }
     const std::filesystem::path& input_configs() const { return options_.input_configs; }
-    // Replaces the active config (the settings page); `save` writes it to the profile file (creating global\<name>.yml for
-    // automatic mode) and makes it the active configuration.
-    bool apply(const InputConfig& config, bool save, const std::string& profile_name, std::string* error = nullptr);
-    // Back to automatic mode (no file is deleted).
-    void use_automatic();
     std::vector<DeviceListing> devices() const;
-    // The raw input values of one device in its handler's key table (key_table(handler)): the settings page's "press an input"
-    // capture. Empty when the device is not connected.
+    // The raw input values of one device in its handler's key table (key_table(handler)): the config app's "press an input"
+    // capture and live preview. Empty when the device is not connected.
     std::vector<std::uint16_t> raw_values(Handler handler, const std::string& device);
     // What drives game slot i now ("DualSense Pad #1 (USB)", "XInput Pad #1", "") and its battery (-1 unknown).
     std::string slot_source(std::size_t slot) const;
@@ -81,6 +77,7 @@ private:
     ResolvedProfile profile_{};
     ManagerOptions options_;
     void rebuild_mappers();
+    void load_config(bool reload); // resolve_profile + parse; poll() calls it again (reload) when the files change
 };
 
 } // namespace skate3::input::pad
