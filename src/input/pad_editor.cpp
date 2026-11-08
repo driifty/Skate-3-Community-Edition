@@ -113,6 +113,26 @@ bool same_name(std::string a, std::string b) {
 
 std::string* binding_member(PadConfig& config, std::string_view key) { return const_cast<std::string*>(binding_of(config, key)); }
 
+BindingCapture::Step BindingCapture::update(const std::vector<std::string>& pressed, double seconds) {
+    const auto has = [](const std::vector<std::string>& list, const std::string& name) { return std::find(list.begin(), list.end(), name) != list.end(); };
+    remaining -= seconds;
+    if (!started_) {
+        started_ = true;
+        resting_ = pressed; // held when the binding started: ignored until let go
+    } else {
+        std::erase_if(resting_, [&](const std::string& name) { return !has(pressed, name); }); // let go: a normal input again
+        bool fresh = false;
+        for (const auto& name : pressed)
+            if (!has(resting_, name)) {
+                fresh = true;
+                if (!has(held, name)) held.push_back(name);
+            }
+        if (!fresh && !held.empty()) return Step::done; // everything pressed for the binding was let go
+    }
+    if (remaining <= 0.0) return held.empty() ? Step::timed_out : Step::done;
+    return Step::waiting;
+}
+
 std::string display_binding(std::string_view mapping) {
     if (mapping.empty()) return "-";
     std::string out;
@@ -377,9 +397,9 @@ bool Editor::start_capture(std::string key, bool alternative) {
         status = "Choose a handler and a device first.";
         return false;
     }
-    capture_ = Capture{std::move(key), alternative};
+    capture_.emplace(std::move(key), alternative);
     status = "Press the input(s) for " + capture_->key + " on " + current().device + (alternative ? " (adds an alternative)" : "") +
-             ". Hold several for a combo; Esc cancels.";
+             ". Hold several for a combo; Esc cancels." + (live_.connected ? "" : " (" + current().device + " is not connected.)");
     return true;
 }
 
@@ -408,6 +428,11 @@ std::vector<std::string> Editor::pressed_names(const std::vector<std::uint16_t>&
             if (std::find(keys_seen.begin(), keys_seen.end(), key.native) != keys_seen.end()) continue;
             keys_seen.push_back(key.native);
         }
+        // XInput's "LT+" / "LT-" / "RT+" / "RT-" are halves of the same trigger as "LT" / "RT" ("LT-" reads fully pressed at
+        // rest): a trigger press binds as "LT" / "RT", as it does in RPCS3.
+        if (h == Handler::xinput && (key.native == xinput_key::lt_pos || key.native == xinput_key::lt_neg || key.native == xinput_key::rt_pos ||
+                                     key.native == xinput_key::rt_neg))
+            continue;
         std::uint32_t threshold = 0;
         if (key.kind == KeyKind::left_stick || key.kind == KeyKind::right_stick) threshold = table.thumb_max / 2;
         else if (key.kind == KeyKind::left_trigger || key.kind == KeyKind::right_trigger) threshold = table.trigger_max / 2;
@@ -455,16 +480,8 @@ void Editor::update(double seconds) {
     live_.pressed = pressed_names(live_.values);
 
     if (capture_) {
-        capture_->remaining -= seconds;
-        if (capture_->remaining <= 0.0) {
-            status = "No input: " + capture_->key + " unchanged.";
-            capture_.reset();
-        } else if (!capture_->armed) {
-            if (live_.pressed.empty()) capture_->armed = true; // wait until whatever started the capture is let go
-        } else if (!live_.pressed.empty()) {
-            for (auto& name : live_.pressed)
-                if (std::find(capture_->held.begin(), capture_->held.end(), name) == capture_->held.end()) capture_->held.push_back(name);
-        } else if (!capture_->held.empty()) {
+        switch (capture_->update(live_.pressed, seconds)) {
+        case BindingCapture::Step::done:
             if (auto* s = binding_member(current().config, capture_->key)) {
                 auto combos = capture_->alternative ? split_buttons(*s) : std::vector<std::vector<std::string>>{};
                 combos.push_back(capture_->held);
@@ -472,6 +489,13 @@ void Editor::update(double seconds) {
                 status = capture_->key + ": " + display_binding(*s);
             }
             capture_.reset();
+            break;
+        case BindingCapture::Step::timed_out:
+            status = live_.connected ? "No input: " + capture_->key + " unchanged."
+                                     : current().device + " is not connected: pick your pad under Devices (" + capture_->key + " unchanged).";
+            capture_.reset();
+            break;
+        case BindingCapture::Step::waiting: break;
         }
     }
 

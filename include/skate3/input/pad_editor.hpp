@@ -15,6 +15,24 @@
 
 namespace skate3::input::pad {
 
+// Binding by pressing: the inputs pressed within 5 s become the binding (several held together = an '&' combo). Inputs that
+// are already "pressed" when it starts are ignored until they are let go: XInput's "LT-" / "RT-" read fully pressed while
+// the trigger rests, a worn stick can rest past half way, and the button that started the binding is still held.
+class BindingCapture {
+public:
+    enum class Step : std::uint8_t { waiting, done, timed_out };
+    BindingCapture(std::string key, bool alternative) : key(std::move(key)), alternative(alternative) {}
+    Step update(const std::vector<std::string>& pressed, double seconds);
+    std::string key;
+    bool alternative = false;
+    double remaining = 5.0;
+    std::vector<std::string> held; // the combo so far (the result once done)
+
+private:
+    bool started_ = false;
+    std::vector<std::string> resting_;
+};
+
 class Editor {
 public:
     Editor(Manager& pads, std::filesystem::path input_configs);
@@ -72,13 +90,6 @@ public:
     bool binding_active(std::string_view key) const; // a combo bound to this key is held now
 
 private:
-    struct Capture {
-        std::string key;
-        bool alternative = false;
-        double remaining = 5.0;
-        bool armed = false;
-        std::vector<std::string> held;
-    };
     void refresh_profiles();
     void load();
     InputConfig automatic_draft() const;
@@ -91,7 +102,7 @@ private:
     bool file_exists_ = false;
     InputConfig draft_{}, applied_{};
     int player_ = 0;
-    std::optional<Capture> capture_;
+    std::optional<BindingCapture> capture_;
     std::vector<DeviceListing> devices_;
     double slow_timer_ = 1e9; // device list / game status / automatic layout, once a second
     Live live_;

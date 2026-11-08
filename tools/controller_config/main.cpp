@@ -74,10 +74,33 @@ enum class Glyph : std::uint8_t { none, triangle, circle, cross, square, up, dow
 struct Input {
     POINT mouse{-1000, -1000}; // logical pixels
     bool left_down = false, left_pressed = false, left_released = false, right_pressed = false, shift = false;
+    bool double_click = false; // this frame's left press was the second of a double-click
     int wheel = 0;
     std::wstring chars;
     std::vector<UINT> keys;
+    bool key_shift = false;    // Shift was held with a key pressed this frame (Shift+arrow = 10 steps)
 };
+
+// How a number shows and is typed: 7849, 1.00 (stored as 100), 50%.
+enum class Format : std::uint8_t { plain, hundredths, percent };
+std::string format_value(std::uint32_t v, Format f) {
+    char t[32];
+    if (f == Format::hundredths) std::snprintf(t, sizeof t, "%.2f", v / 100.0);
+    else if (f == Format::percent) std::snprintf(t, sizeof t, "%u%%", v);
+    else std::snprintf(t, sizeof t, "%u", v);
+    return t;
+}
+std::optional<std::uint32_t> parse_value(const std::wstring& text, Format f) {
+    std::string s = narrow(text);
+    std::erase(s, '%');
+    std::erase(s, ' ');
+    if (s.empty()) return std::nullopt;
+    char* end = nullptr;
+    const double v = std::strtod(s.c_str(), &end);
+    if (end == s.c_str() || *end != '\0' || !(v >= 0.0)) return std::nullopt;
+    const double scaled = std::min((f == Format::hundredths ? v * 100.0 : v), 4.0e9);
+    return static_cast<std::uint32_t>(std::llround(scaled));
+}
 
 class Ui {
 public:
@@ -96,6 +119,10 @@ public:
     int popup_scroll = 0, popup_hover = -1, popup_current = -1;
     std::uint64_t picked = 0;
     int picked_index = -1;
+    // the selected number (arrow keys move it) and the one being typed
+    std::uint64_t focus = 0, editing = 0;
+    bool focus_claimed = false, edit_seen = false, edit_fresh = false;
+    std::wstring edit_text;
 
     ~Ui() { free_fonts(); }
     void free_fonts() {
@@ -255,49 +282,132 @@ public:
         polygon({{ax - 4, ay - 2}, {ax + 4, ay - 2}, {ax, ay + 3}}, enabled ? color::dim : color::disabled, true);
         return changed;
     }
-    bool slider(std::string_view name, Rect r, std::uint32_t& value, std::uint32_t lo, std::uint32_t hi, std::string_view shown, std::string_view d,
-                bool enabled = true, std::uint32_t wheel_step = 1) {
+    void outline(Rect r, COLORREF c, int radius = 4) const {
+        SelectObject(dc, GetStockObject(DC_PEN));
+        SelectObject(dc, GetStockObject(NULL_BRUSH));
+        SetDCPenColor(dc, c);
+        const RECT w = win(r);
+        RoundRect(dc, w.left, w.top, w.right, w.bottom, px(radius * 2), px(radius * 2));
+    }
+    bool take_key(UINT vk) {
+        const auto it = std::find(in.keys.begin(), in.keys.end(), vk);
+        if (it == in.keys.end()) return false;
+        in.keys.erase(it);
+        return true;
+    }
+    // The arrow keys for the selected number: +-1 fine step each (Shift: 10).
+    int arrow_steps() {
+        int steps = 0;
+        for (auto it = in.keys.begin(); it != in.keys.end();) {
+            const int sign = (*it == VK_RIGHT || *it == VK_UP) ? 1 : (*it == VK_LEFT || *it == VK_DOWN) ? -1 : 0;
+            if (!sign) { ++it; continue; }
+            steps += sign * (in.key_shift ? 10 : 1);
+            it = in.keys.erase(it);
+        }
+        return steps;
+    }
+    static void nudge(std::uint32_t& value, std::uint32_t lo, std::uint32_t hi, long long by) {
+        value = static_cast<std::uint32_t>(std::clamp<long long>(static_cast<long long>(value) + by, lo, hi));
+    }
+    static std::uint32_t fine_step(std::uint32_t lo, std::uint32_t hi) { return hi - lo <= 1000 ? 1 : (hi - lo) / 1000; }
+    static constexpr std::string_view number_help = "  (Click to select, then the arrow keys move it, Shift for 10 steps; double-click the number to type it.)";
+
+    // The number of a slider / stepper: double-click to type (Enter or a click elsewhere keeps it, Esc cancels).
+    void number_box(std::uint64_t id, Rect area, std::uint32_t& value, std::uint32_t lo, std::uint32_t hi, Format f, bool enabled, UINT align, bool framed) {
+        if (enabled && live() && in.double_click && area.contains(in.mouse)) {
+            editing = id;
+            edit_text = wide(format_value(value, f));
+            edit_fresh = true; // the first key typed replaces the number
+            in.double_click = false;
+        }
+        if (editing == id && !enabled) editing = 0;
+        if (editing == id) {
+            edit_seen = true;
+            for (const wchar_t ch : in.chars) {
+                if (ch == L'\b') {
+                    if (edit_fresh) edit_text.clear();
+                    else if (!edit_text.empty()) edit_text.pop_back();
+                    edit_fresh = false;
+                } else if ((ch >= L'0' && ch <= L'9') || ch == L'.' || ch == L',') {
+                    if (edit_fresh) edit_text.clear();
+                    edit_fresh = false;
+                    if (edit_text.size() < 12) edit_text.push_back(ch == L',' ? L'.' : ch);
+                }
+            }
+            in.chars.clear();
+            const bool cancel = take_key(VK_ESCAPE);
+            const bool commit = take_key(VK_RETURN) || (in.left_pressed && !area.contains(in.mouse));
+            if (cancel) {
+                editing = 0;
+            } else if (commit) {
+                if (const auto v = parse_value(edit_text, f)) value = std::clamp(*v, lo, hi);
+                editing = 0;
+            }
+        }
+        if (editing == id) {
+            box(area, color::pressed, color::accent, 3);
+            const Rect inner = area.inset(3);
+            if (edit_fresh) fill(inner, color::accent); // all selected: typing replaces it
+            const bool caret = !edit_fresh && (GetTickCount64() / 500) % 2 == 0;
+            text(inner, narrow(edit_text) + (caret ? "|" : ""), color::text, align | DT_VCENTER | DT_SINGLELINE);
+        } else {
+            if (framed) box(area, color::pressed, focus == id && enabled ? color::accent : color::border);
+            text(area, format_value(value, f), enabled ? color::text : color::disabled, align | DT_VCENTER | DT_SINGLELINE);
+        }
+    }
+
+    bool slider(std::string_view name, Rect r, std::uint32_t& value, std::uint32_t lo, std::uint32_t hi, Format f, std::string_view d, bool enabled = true,
+                std::uint32_t wheel_step = 1) {
         const auto id = hash(name);
-        const Rect track{r.x, r.y, r.w - 58, r.h};
+        const Rect track{r.x, r.y, r.w - 58, r.h}, number{r.x + r.w - 54, r.y, 54, r.h};
         const bool h = enabled && hover(r);
-        if (hover(r)) description = d;
+        if (hover(r)) description = std::string(d) + std::string(number_help);
         const std::uint32_t before = value;
-        if (h && in.left_pressed && track.contains(in.mouse)) active = id;
+        if (h && in.left_pressed) {
+            focus = id;
+            focus_claimed = true;
+            if (track.contains(in.mouse)) active = id;
+        }
         if (active == id && in.left_down && hi > lo) {
             const float t = std::clamp(static_cast<float>(in.mouse.x - track.x - 6) / static_cast<float>(std::max(1, track.w - 12)), 0.0f, 1.0f);
             value = lo + static_cast<std::uint32_t>(std::lround(t * static_cast<float>(hi - lo)));
         }
         if (h && in.wheel) {
-            const long long v = static_cast<long long>(value) + static_cast<long long>(in.wheel) * static_cast<long long>(wheel_step);
-            value = static_cast<std::uint32_t>(std::clamp<long long>(v, lo, hi));
+            nudge(value, lo, hi, static_cast<long long>(in.wheel) * wheel_step);
             in.wheel = 0;
         }
+        if (enabled && live() && focus == id && editing != id)
+            if (const int steps = arrow_steps()) nudge(value, lo, hi, static_cast<long long>(steps) * fine_step(lo, hi));
         const int cy = r.y + r.h / 2;
         const float t = hi > lo ? static_cast<float>(std::min(value, hi) - std::min(lo, std::min(value, hi))) / static_cast<float>(hi - lo) : 0.0f;
         const int x0 = track.x + 6, x1 = track.x + track.w - 6, xt = x0 + static_cast<int>(std::lround(t * static_cast<float>(x1 - x0)));
+        if (focus == id && enabled) outline({track.x - 2, r.y - 1, track.w + 4, r.h + 2}, color::accent, 3);
         fill({x0, cy - 2, x1 - x0, 4}, color::border);
         fill({x0, cy - 2, xt - x0, 4}, enabled ? color::accent : color::disabled);
-        circle(xt, cy, 6, enabled ? (active == id || h ? color::text : color::dim) : color::disabled, enabled ? color::control : color::pressed);
-        text({r.x + r.w - 54, r.y, 54, r.h}, shown, enabled ? color::text : color::disabled, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+        circle(xt, cy, 6, enabled ? (active == id || h || focus == id ? color::text : color::dim) : color::disabled, enabled ? color::control : color::pressed);
+        number_box(id, number, value, lo, hi, f, enabled, DT_RIGHT, false);
         return value != before;
     }
-    bool stepper(std::string_view name, Rect r, std::uint32_t& value, std::uint32_t lo, std::uint32_t hi, std::uint32_t step, std::string_view shown,
+    bool stepper(std::string_view name, Rect r, std::uint32_t& value, std::uint32_t lo, std::uint32_t hi, std::uint32_t step, Format f,
                  std::string_view d, bool enabled = true) {
+        const auto id = hash(name);
         const std::uint32_t before = value;
-        const Rect minus{r.x, r.y, 24, r.h}, plus{r.x + r.w - 24, r.y, 24, r.h};
-        if (button(std::string(name) + "-", minus, "-", d, enabled && value > lo)) value = value - std::min(step, value - lo);
-        if (button(std::string(name) + "+", plus, "+", d, enabled && value < hi)) value = std::min(hi, value + step);
-        const Rect mid{r.x + 26, r.y, r.w - 52, r.h};
-        box(mid, color::pressed, color::border);
-        text(mid, shown, enabled ? color::text : color::disabled, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        if (enabled && hover(r)) {
-            description = d;
-            if (in.wheel) {
-                const long long v = static_cast<long long>(value) + static_cast<long long>(in.wheel) * static_cast<long long>(step);
-                value = static_cast<std::uint32_t>(std::clamp<long long>(v, lo, hi));
-                in.wheel = 0;
-            }
+        const Rect minus{r.x, r.y, 24, r.h}, plus{r.x + r.w - 24, r.y, 24, r.h}, mid{r.x + 26, r.y, r.w - 52, r.h};
+        const std::string full = std::string(d) + std::string(number_help);
+        if (enabled && hover(r) && in.left_pressed) {
+            focus = id;
+            focus_claimed = true;
         }
+        if (button(std::string(name) + "-", minus, "-", full, enabled && value > lo)) value = value - std::min(step, value - lo);
+        if (button(std::string(name) + "+", plus, "+", full, enabled && value < hi)) value = std::min(hi, value + step);
+        if (hover(r)) description = full;
+        if (enabled && hover(r) && in.wheel) {
+            nudge(value, lo, hi, static_cast<long long>(in.wheel) * step);
+            in.wheel = 0;
+        }
+        if (enabled && live() && focus == id && editing != id)
+            if (const int steps = arrow_steps()) nudge(value, lo, hi, static_cast<long long>(steps) * fine_step(lo, hi));
+        number_box(id, mid, value, lo, hi, f, enabled, DT_CENTER, true);
         return value != before;
     }
     bool checkbox(std::string_view name, Rect r, bool& value, std::string_view label, std::string_view d, bool enabled = true) {
@@ -369,6 +479,10 @@ public:
     }
     void end_frame() {
         if (!in.left_down) active = 0;
+        if (in.left_pressed && !focus_claimed) focus = 0;    // a click anywhere else lets go of the selected number
+        if (in.left_pressed && editing && !edit_seen) editing = 0; // the typed number's widget is gone (another handler / player)
+        focus_claimed = edit_seen = false;
+        in.double_click = in.key_shift = false;
         in.left_pressed = in.left_released = in.right_pressed = false;
         in.wheel = 0;
         in.chars.clear();
@@ -387,7 +501,8 @@ struct Options {
     bool virtual_bluetooth = false;
     std::string bind;
     // --script "FRAME:ACTION;...": mouse / keyboard input for captures. ACTION = click:X,Y | shiftclick:X,Y | rclick:X,Y |
-    // move:X,Y | wheel:N | key:VK | text:TEXT (X, Y in the 1240 x 812 layout). A click is released on the next frame.
+    // dblclick:X,Y | move:X,Y | wheel:N | key:VK | shiftkey:VK | text:TEXT (X, Y in the 1240 x 812 layout). A click is released
+    // on the next frame.
     struct Event {
         int frame = 0;
         std::string action, value;
@@ -400,16 +515,20 @@ void apply_script(const Options& options, int frame, Input& in) {
         const int x = std::atoi(e.value.c_str());
         const auto comma = e.value.find(',');
         const int y = comma == std::string::npos ? 0 : std::atoi(e.value.c_str() + comma + 1);
-        const bool click = e.action == "click" || e.action == "shiftclick";
+        const bool click = e.action == "click" || e.action == "shiftclick" || e.action == "dblclick";
         if (e.frame == frame) {
             if (click || e.action == "rclick" || e.action == "move") in.mouse = {x, y};
             if (click) {
                 in.left_down = in.left_pressed = true;
                 in.shift = e.action == "shiftclick";
+                in.double_click = e.action == "dblclick"; // the second click of a double-click (script the first one a few frames before)
             }
             if (e.action == "rclick") in.right_pressed = true;
             if (e.action == "wheel") in.wheel += std::atoi(e.value.c_str());
-            if (e.action == "key") in.keys.push_back(static_cast<UINT>(std::atoi(e.value.c_str())));
+            if (e.action == "key" || e.action == "shiftkey") {
+                in.keys.push_back(static_cast<UINT>(std::atoi(e.value.c_str())));
+                if (e.action == "shiftkey") in.key_shift = true;
+            }
             if (e.action == "text") in.chars += wide(e.value);
         } else if (e.frame + 1 == frame && click) {
             in.left_down = false;
@@ -427,12 +546,6 @@ bool has_player_led(pad::Handler h) { return h == pad::Handler::ds3 || h == pad:
 bool has_battery(pad::Handler h) { return h == pad::Handler::ds3 || h == pad::Handler::ds4 || h == pad::Handler::dualsense; }
 
 std::string number(std::uint32_t v) { return std::to_string(v); }
-std::string hundredths(std::uint32_t v) {
-    char t[32];
-    std::snprintf(t, sizeof t, "%.2f", v / 100.0);
-    return t;
-}
-std::string percent(std::uint32_t v) { return std::to_string(v) + "%"; }
 
 class App {
 public:
@@ -460,9 +573,10 @@ public:
         pads_.poll(slots, seconds); // keeps XInput / the virtual pad fresh; the HID pads are read on the manager's thread
         if (!options_.bind.empty() && frames_ == 10) editor_.start_capture(options_.bind, false);
         ++frames_;
-        if (std::find(ui.in.keys.begin(), ui.in.keys.end(), static_cast<UINT>(VK_ESCAPE)) != ui.in.keys.end() && editor_.capturing()) {
-            editor_.cancel_capture();
+        if (editor_.capturing()) { // the keys belong to the binding (the keyboard handler reads them itself); Esc cancels it
+            if (std::find(ui.in.keys.begin(), ui.in.keys.end(), static_cast<UINT>(VK_ESCAPE)) != ui.in.keys.end()) editor_.cancel_capture();
             ui.in.keys.clear();
+            ui.in.chars.clear();
         }
         editor_.update(seconds);
         ui.description.clear();
@@ -745,28 +859,28 @@ private:
             if (ui.combo("mouse mode", {420, 440, 186, 24}, modes, mode, modes[static_cast<std::size_t>(mode)],
                          "Mouse Movement Mode (this port has no mouse input: kept in the file for RPCS3).")) c.mouse_move_mode = modes[static_cast<std::size_t>(mode)];
             ui.text({330, 470, 90, 22}, "Acceleration", color::dim);
-            touched |= ui.stepper("accel x", {420, 470, 90, 22}, c.mouse_acceleration_x, 0, 1000, 10, hundredths(c.mouse_acceleration_x), "Mouse Acceleration X Axis.");
-            touched |= ui.stepper("accel y", {516, 470, 90, 22}, c.mouse_acceleration_y, 0, 1000, 10, hundredths(c.mouse_acceleration_y), "Mouse Acceleration Y Axis.");
+            touched |= ui.stepper("accel x", {420, 470, 90, 22}, c.mouse_acceleration_x, 0, 1000, 10, Format::hundredths, "Mouse Acceleration X Axis.");
+            touched |= ui.stepper("accel y", {516, 470, 90, 22}, c.mouse_acceleration_y, 0, 1000, 10, Format::hundredths, "Mouse Acceleration Y Axis.");
             ui.text({330, 498, 90, 22}, "Deadzone", color::dim);
-            touched |= ui.stepper("mdz x", {420, 498, 90, 22}, c.mouse_deadzone_x, 0, 255, 5, number(c.mouse_deadzone_x), "Mouse Deadzone X Axis.");
-            touched |= ui.stepper("mdz y", {516, 498, 90, 22}, c.mouse_deadzone_y, 0, 255, 5, number(c.mouse_deadzone_y), "Mouse Deadzone Y Axis.");
+            touched |= ui.stepper("mdz x", {420, 498, 90, 22}, c.mouse_deadzone_x, 0, 255, 5, Format::plain, "Mouse Deadzone X Axis.");
+            touched |= ui.stepper("mdz y", {516, 498, 90, 22}, c.mouse_deadzone_y, 0, 255, 5, Format::plain, "Mouse Deadzone Y Axis.");
             ui.group({624, 416, 296, 140}, "Stick Interpolation");
             ui.text({634, 444, 90, 22}, "Left", color::dim);
-            touched |= ui.stepper("lerp l", {700, 444, 120, 22}, c.l_stick_lerp_factor, 0, 100, 5, hundredths(c.l_stick_lerp_factor),
+            touched |= ui.stepper("lerp l", {700, 444, 120, 22}, c.l_stick_lerp_factor, 0, 100, 5, Format::hundredths,
                                   "Left Stick Lerp Factor: how fast the keyboard stick moves (1.00 = at once).");
             ui.text({634, 472, 90, 22}, "Right", color::dim);
-            touched |= ui.stepper("lerp r", {700, 472, 120, 22}, c.r_stick_lerp_factor, 0, 100, 5, hundredths(c.r_stick_lerp_factor), "Right Stick Lerp Factor.");
+            touched |= ui.stepper("lerp r", {700, 472, 120, 22}, c.r_stick_lerp_factor, 0, 100, 5, Format::hundredths, "Right Stick Lerp Factor.");
         } else {
             const bool rumble = on && has_rumble(h);
             ui.group({320, 416, 296, 140}, "Vibration");
             ui.text({330, 442, 110, 22}, "Large motor", color::dim);
-            touched |= ui.stepper("vib large", {440, 442, 166, 22}, c.multiplier_vibration_motor_large, 0, 200, 5, percent(c.multiplier_vibration_motor_large),
+            touched |= ui.stepper("vib large", {440, 442, 166, 22}, c.multiplier_vibration_motor_large, 0, 200, 5, Format::percent,
                                   "Large Vibration Motor Multiplier.", rumble);
             ui.text({330, 470, 110, 22}, "Small motor", color::dim);
-            touched |= ui.stepper("vib small", {440, 470, 166, 22}, c.multiplier_vibration_motor_small, 0, 200, 5, percent(c.multiplier_vibration_motor_small),
+            touched |= ui.stepper("vib small", {440, 470, 166, 22}, c.multiplier_vibration_motor_small, 0, 200, 5, Format::percent,
                                   "Small Vibration Motor Multiplier.", rumble);
             ui.text({330, 498, 110, 22}, "Threshold", color::dim);
-            touched |= ui.slider("vib threshold", {440, 498, 166, 22}, c.vibration_threshold, 0, 255, number(c.vibration_threshold),
+            touched |= ui.slider("vib threshold", {440, 498, 166, 22}, c.vibration_threshold, 0, 255, Format::plain,
                                  "Vibration Threshold: a small-motor value at or above it turns the motor on.", rumble, 5);
             touched |= ui.checkbox("vib switch", {330, 526, 270, 22}, c.switch_vibration_motors, "Switch motors", "Switch Vibration Motors.", rumble);
 
@@ -783,7 +897,7 @@ private:
             std::uint32_t* values[] = {&c.color_r, &c.color_g, &c.color_b};
             for (int i = 0; i < 3; ++i) {
                 ui.text({634, 462 + i * 22, 20, 20}, channels[i], color::dim);
-                touched |= ui.slider(std::string("led ") + channels[i], {652, 462 + i * 22, 200, 20}, *values[i], 0, 255, number(*values[i]),
+                touched |= ui.slider(std::string("led ") + channels[i], {652, 462 + i * 22, 200, 20}, *values[i], 0, 255, Format::plain,
                                      "Lightbar colour (Color Value R / G / B).", rgb, 5);
             }
             ui.box({862, 466, 46, 58}, rgb ? RGB(c.color_r, c.color_g, c.color_b) : color::pressed, color::border, 3);
@@ -810,16 +924,16 @@ private:
         touched |= row_slider(x, 608, "R", "rtt", c.rtriggerthreshold, trigger, "Right Trigger Threshold.", on);
         x = pair_group(3, "Stick Multipliers");
         ui.text({x + 10, 584, 16, 22}, "L", color::dim);
-        touched |= ui.stepper("lmul", {x + 28, 584, 198, 22}, c.lstickmultiplier, 0, 200, 5, hundredths(c.lstickmultiplier),
+        touched |= ui.stepper("lmul", {x + 28, 584, 198, 22}, c.lstickmultiplier, 0, 200, 5, Format::hundredths,
                               "Left Stick Multiplier (applied while the Analog Limiter is active).", on);
         ui.text({x + 10, 608, 16, 22}, "R", color::dim);
-        touched |= ui.stepper("rmul", {x + 28, 608, 198, 22}, c.rstickmultiplier, 0, 200, 5, hundredths(c.rstickmultiplier), "Right Stick Multiplier.", on);
+        touched |= ui.stepper("rmul", {x + 28, 608, 198, 22}, c.rstickmultiplier, 0, 200, 5, Format::hundredths, "Right Stick Multiplier.", on);
         x = pair_group(4, "Squircle Values");
         ui.text({x + 10, 584, 16, 22}, "L", color::dim);
-        touched |= ui.stepper("lsq", {x + 28, 584, 198, 22}, c.lpadsquircling, 0, 20000, 500, number(c.lpadsquircling),
+        touched |= ui.stepper("lsq", {x + 28, 584, 198, 22}, c.lpadsquircling, 0, 20000, 500, Format::plain,
                               "Left Pad Squircling Factor: lets the stick reach the corners of its square range (0 = off, RPCS3's default 4000).", on);
         ui.text({x + 10, 608, 16, 22}, "R", color::dim);
-        touched |= ui.stepper("rsq", {x + 28, 608, 198, 22}, c.rpadsquircling, 0, 20000, 500, number(c.rpadsquircling), "Right Pad Squircling Factor.", on);
+        touched |= ui.stepper("rsq", {x + 28, 608, 198, 22}, c.rpadsquircling, 0, 20000, 500, Format::plain, "Right Pad Squircling Factor.", on);
 
         // bottom band 2: analog limiter, pressure
         ui.group({12, 642, 236, 74}, "Analog Limiter");
@@ -828,7 +942,7 @@ private:
                                "Analog Limiter Toggle Mode: press once to turn it on, again to turn it off.", on);
         ui.group({256, 642, 480, 74}, "Pressure Sensitivity Mode");
         bind({266, 666, 140, 26}, "Pressure Intensity Button", Glyph::none, on, "Pressure Intensity");
-        touched |= ui.stepper("pressure", {414, 668, 110, 22}, c.pressure_intensity, 0, 100, 5, percent(c.pressure_intensity),
+        touched |= ui.stepper("pressure", {414, 668, 110, 22}, c.pressure_intensity, 0, 100, 5, Format::percent,
                               "Pressure Intensity Percent: how hard the face buttons press while the button is held.", on);
         touched |= ui.checkbox("pressure toggle", {532, 668, 80, 22}, c.pressure_intensity_toggle_mode, "Toggle", "Pressure Intensity Toggle Mode.", on);
         ui.group({744, 642, 236, 74}, "Pressure Sensitivity Deadzone");
@@ -844,7 +958,7 @@ private:
     bool row_slider(int x, int y, const char* label, const char* id, std::uint32_t& value, std::uint32_t max, const std::string& d, bool on) {
         if (*label) ui.text({x + 10, y, 16, 22}, label, color::dim);
         const int left = *label ? 28 : 10;
-        return ui.slider(id, {x + left, y, 236 - left - 10, 22}, value, 0, std::max<std::uint32_t>(max, 1), number(value), d, on,
+        return ui.slider(id, {x + left, y, 236 - left - 10, 22}, value, 0, std::max<std::uint32_t>(max, 1), Format::plain, d, on,
                          std::max<std::uint32_t>(1, max / 100));
     }
 
@@ -1022,8 +1136,10 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_MOUSELEAVE: if (!in.left_down) in.mouse = {-1000, -1000}; return 0;
     case WM_LBUTTONDOWN:
+    case WM_LBUTTONDBLCLK:
         in.mouse = logical(lp);
         in.left_down = in.left_pressed = true;
+        if (msg == WM_LBUTTONDBLCLK) in.double_click = true;
         in.shift = (wp & MK_SHIFT) != 0;
         SetCapture(hwnd);
         InvalidateRect(hwnd, nullptr, FALSE);
@@ -1042,7 +1158,11 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
     case WM_MOUSEWHEEL: in.wheel += GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA; InvalidateRect(hwnd, nullptr, FALSE); return 0;
-    case WM_KEYDOWN: in.keys.push_back(static_cast<UINT>(wp)); InvalidateRect(hwnd, nullptr, FALSE); return 0;
+    case WM_KEYDOWN:
+        in.keys.push_back(static_cast<UINT>(wp));
+        if (GetKeyState(VK_SHIFT) < 0) in.key_shift = true;
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return 0;
     case WM_CHAR: in.chars.push_back(static_cast<wchar_t>(wp)); return 0;
     case WM_DPICHANGED: {
         g_app->ui.scale = fit_scale(hwnd, HIWORD(wp));
@@ -1131,6 +1251,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     g_app = &app;
 
     WNDCLASSEXW wc{sizeof(wc)};
+    wc.style = CS_DBLCLKS;
     wc.lpfnWndProc = window_proc;
     wc.hInstance = instance;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);

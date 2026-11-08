@@ -441,6 +441,44 @@ void profile_tests() {
 }
 
 #if defined(_WIN32)
+// Binding by pressing, with inputs that rest "pressed" (XInput's LT- / RT- read fully pressed at rest) and the starting press.
+void capture_tests() {
+    using Step = BindingCapture::Step;
+    const double f = 1.0 / 60.0;
+    const std::vector<std::string> rest{"LT-", "RT-"};
+    const auto with = [&](std::initializer_list<const char*> extra) { auto v = rest; for (const char* e : extra) v.emplace_back(e); return v; };
+    {
+        BindingCapture c("Cross", false);
+        CHECK(c.update(rest, f) == Step::waiting);
+        for (int i = 0; i < 20; ++i) CHECK(c.update(rest, f) == Step::waiting); // resting inputs never count
+        CHECK(c.update(with({"A"}), f) == Step::waiting);
+        CHECK(c.update(with({"A"}), f) == Step::waiting);
+        CHECK(c.update(rest, f) == Step::done && c.held == std::vector<std::string>{"A"});
+    }
+    {
+        BindingCapture c("Cross", false); // the button that started it is held: it counts once let go and pressed again
+        CHECK(c.update({"A"}, f) == Step::waiting);
+        CHECK(c.update({"A"}, f) == Step::waiting);
+        CHECK(c.update({}, f) == Step::waiting && c.held.empty());
+        CHECK(c.update({"A"}, f) == Step::waiting);
+        CHECK(c.update({}, f) == Step::done && c.held == std::vector<std::string>{"A"});
+    }
+    {
+        BindingCapture c("Cross", false); // a combo: held together, let go in any order
+        c.update(rest, f);
+        c.update(with({"LB"}), f);
+        c.update(with({"LB", "A"}), f);
+        CHECK(c.update(with({"A"}), f) == Step::waiting);
+        CHECK(c.update(rest, f) == Step::done && c.held == (std::vector<std::string>{"LB", "A"}));
+    }
+    {
+        BindingCapture c("Cross", false); // nothing within 5 s
+        Step s = Step::waiting;
+        for (int i = 0; i < 400 && s == Step::waiting; ++i) s = c.update(rest, f);
+        CHECK(s == Step::timed_out && c.held.empty());
+    }
+}
+
 // The pad manager and the controller config app's model, driven by the scripted virtual DualShock 4 (no real devices are
 // read); a second manager stands in for the running game and reloads what the app saves.
 void manager_and_editor_tests() {
@@ -603,6 +641,7 @@ int main(int argc, char** argv) {
     report_tests();
     profile_tests();
 #if defined(_WIN32)
+    capture_tests();
     manager_and_editor_tests();
 #endif
     if (failures) {

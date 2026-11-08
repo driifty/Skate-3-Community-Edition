@@ -24,7 +24,10 @@ RPCS3 is GPL-2.0).
   Files (Add New / Remove, per-game BLUS30464 / BLES00760), every button (click = press the input, Shift+click = alternative,
   right-click = clear, live highlight), stick preview (raw grey / emulated blue, deadzone / anti-deadzone rings, trigger thresholds,
   "The game gets: ..." Xbox word), vibration, battery + LED, deadzones / anti-deadzones / thresholds / multipliers / squircle, analog
-  limiter, pressure; keyboard: mouse + stick interpolation. Save writes the RPCS3 file (Standard class -> vendor 1356 / product 616 as
+  limiter, pressure; keyboard: mouse + stick interpolation. Numbers: click selects (arrow keys +-1 fine step, Shift 10), double-click
+  types a value (Enter / click elsewhere keeps, Esc cancels). Binding (pad::BindingCapture) ignores inputs already "pressed" when
+  it starts until they are let go, and never uses XInput's LT+ / LT- / RT+ / RT- (LT- reads fully pressed at rest: the first
+  version never started listening on an Xbox pad, user: "rebind doesnt work"). Save writes the RPCS3 file (Standard class -> vendor 1356 / product 616 as
   RPCS3) and the active file; the footer says which file the game reads. With no file it shows the automatic layout. Flags:
   --input-configs DIR (default exe dir\input_configs = the game's); captures: --screenshot PNG --frames N --no-devices --virtual-pad
   --player N --bind KEY --script "F:click:X,Y;...". build-controllers\controller_config.bat opens it on build-controllers\input_configs.
