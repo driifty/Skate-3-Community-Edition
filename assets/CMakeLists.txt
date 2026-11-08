@@ -18,6 +18,7 @@ add_library(skate3_assets STATIC
   src/phone_list.cpp
   src/retail_screen.cpp
   src/pause_submenus.cpp
+  src/replay_editor.cpp
   src/create_skater.cpp
   src/cas_db.cpp
   src/cas_sources.cpp

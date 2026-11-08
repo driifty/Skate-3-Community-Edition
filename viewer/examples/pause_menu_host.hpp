@@ -30,6 +30,9 @@
 #include "skate3/assets/rx2_world.hpp"
 #include "skate3/assets/game_data.hpp"
 #include "skate3/assets/object_dropper.hpp"
+#include "skate3/assets/replay_editor.hpp"
+#include "replay_host.hpp"
+#include "skate3/camera_sweep.hpp"
 #include "../src/startup_fe_sound.hpp"
 #include <windows.h>
 #include <Xinput.h>
@@ -424,48 +427,58 @@ public:
         if(park_request_)pause_fe->toggle(); // the pause stack closes for the travel
         return std::exchange(park_request_,std::nullopt);
     }
-    // ==== replay editor ==== HOST recorder (TU3 records 5400 DataMan frames of every presentation system, research/PAUSE_SUBMENUS.md):
-    // what the renderer is fed (bodies, skater joints, gameplay camera), sampled at the editor's 30 fps while the game runs. The
-    // living-world actors are not recorded (they hold their pose during a replay).
-    void replay_capture(const render::TransformSnapshot& snapshot,const std::vector<render::Mat4>& joints,const std::optional<render::FreeFlyCamera>& camera,double seconds){
-        if(pause_fe->active())return;
-        replay_clock_+=seconds;
-        if(replay_clock_<1.0/30.0)return;
-        replay_clock_=std::fmod(replay_clock_,1.0/30.0);
-        replay_frames_.push_back({snapshot,joints,camera});
-        if(replay_frames_.size()>kReplayFrames)replay_frames_.pop_front();
-        replay_model_.frames=static_cast<int>(replay_frames_.size());
+    // ==== replay editor ==== (replay_host.hpp, research/REPLAY_EDITOR.md) The recording runs while the game runs: one sample of
+    // the presentation per sim tick, stamped with its presentation time (TU3 DataSysMan, 5400 frames).
+    void replay_capture(double time,bool cut,const render::TransformSnapshot& snapshot,const std::vector<render::Mat4>& joints,const std::optional<render::FreeFlyCamera>& camera,Vec3 hips){
+        if(pause_fe->active())return; // the sim is held (PauseMan) while a pause screen is up
+        replay_rec_.capture(time,cut,snapshot,joints,camera,hips);
+        replay_model_.seconds=replay_rec_.seconds();
     }
     bool replay_active()const{return replay_screen_&&replay_screen_->is_open();}
-    // Analog editor input: L / R trigger scrub (0..1 each), right stick orbit for the Follow camera (-1..1).
-    void replay_input(float left_trigger,float right_trigger,float stick_x,float stick_y,double seconds){
-        replay_model_.scrub=right_trigger-left_trigger;
-        if(replay_model_.mode==7||replay_model_.camera==0){replay_orbit_[0]+=stick_x*static_cast<float>(seconds)*2.f;replay_orbit_[1]=std::clamp(replay_orbit_[1]+stick_y*static_cast<float>(seconds),-0.2f,1.2f);}
+    // One rendered frame with the editor open: the pad (FE ReceiveInput + OnUpdate, BE updates) then the take at the playhead,
+    // presented at display rate between the two recorded samples around it, through the editor's ICE camera.
+    void replay_frame(DebugViewer& viewer,const XINPUT_GAMEPAD& g,bool has_pad,double seconds){
+        if(!replay_active())return;
+        replay_viewer_=&viewer;
+        assets::ReplayPad pad{};
+        if(has_pad)pad={g.wButtons,g.bLeftTrigger,g.bRightTrigger,g.sThumbLX,g.sThumbLY,g.sThumbRX,g.sThumbRY};
+        replay_screen_->pad(pad,seconds);
+        if(replay_exit_){replay_exit_=false;replay_rec_.clear();replay_model_.seconds=0.0;if(pause_fe->active())pause_fe->toggle();return;} // Flow 145, ResetSystem
+        if(replay_rec_.empty())return;
+        const auto& take=replay_screen_->take();
+        const auto s=replay_rec_.sample(replay_rec_.first()+take.param*take.length);
+        viewer.publish(s.snapshot);
+        viewer.set_character_joint_poses(s.joints);
+        const auto av=replay_rec_.avatars(s);
+        const auto pose=replay_screen_->camera_pose(av);
+        const auto eye=replay_screen_->resolve_collision(pose,av);
+        const auto c=replay_camera(pose,eye,take,replay_screen_->shake_takes);
+        viewer.set_gameplay_camera(c);
+        ++replay_frames_;
+        if(replay_trace_){
+            std::cout<<"REPLAY_FRAME "<<replay_frames_<<" dt "<<seconds<<" param "<<take.param<<" t "<<(s.time-replay_rec_.first())<<" mode "<<replay_screen_->mode()
+                <<" clips "<<take.camera.count()<<" cam "<<static_cast<int>(assets::replay::camera_type(take.camera.intervals[static_cast<std::size_t>(take.camera.at(take.param))].selectors))
+                <<" scale "<<take.time.value(take.param).scale<<" shake "<<take.shake.value(take.param).type<<" heads "<<take.start_head<<','<<take.end_head
+                <<" popup "<<(replay_popup_&&replay_popup_->is_open())<<" help "<<(replay_help_&&replay_help_->is_open())<<" edit "<<replay_screen_->camera_edit_active()
+                <<" eye "<<c.position.x<<','<<c.position.y<<','<<c.position.z<<" yaw "<<c.yaw<<" pitch "<<c.pitch<<" roll "<<c.roll<<" fov "<<c.fov_y
+                <<" hips "<<s.hips.x<<','<<s.hips.y<<','<<s.hips.z;
+            const auto still=replay_camera(pose,eye,take,{}); // the same frame without the clip's shake
+            const Vec3 fa=c.forward(),fb=still.forward();
+            std::cout<<" shake_deg "<<std::acos(std::clamp(fa.x*fb.x+fa.y*fb.y+fa.z*fb.z,-1.f,1.f))*57.29578f
+                <<" shake_m "<<std::sqrt((c.position.x-still.position.x)*(c.position.x-still.position.x)+(c.position.y-still.position.y)*(c.position.y-still.position.y)
+                                         +(c.position.z-still.position.z)*(c.position.z-still.position.z))<<'\n';}
+        // Test hook (scripted runs): SKATE3_REPLAY_SHOTS="DIR|N,N,..." saves a screenshot at those editor frames (counted from 1 per run).
+        if(replay_frames_==1){replay_shots_.clear();char* e=nullptr;std::size_t n=0;
+            if(_dupenv_s(&e,&n,"SKATE3_REPLAY_SHOTS")==0&&e){const std::string v=e;const auto bar=v.find('|');
+                if(bar!=std::string::npos){replay_shot_dir_=v.substr(0,bar);std::istringstream in(v.substr(bar+1));std::string f;while(std::getline(in,f,','))if(!f.empty())replay_shots_.push_back(std::stoull(f));}}
+            std::free(e);}
+        if(std::find(replay_shots_.begin(),replay_shots_.end(),replay_frames_)!=replay_shots_.end()){
+            char name[48];std::snprintf(name,sizeof name,"replay_%05llu.png",static_cast<unsigned long long>(replay_frames_));
+            viewer.request_screenshot(std::filesystem::path(replay_shot_dir_)/name);std::cout<<"REPLAY_SHOT "<<name<<'\n';}
     }
-    // While the editor is open: the recorded frame at the playhead replaces this frame's bodies, skater and camera.
-    void replay_present(DebugViewer& viewer){
-        if(!replay_active()||replay_frames_.empty())return;
-        const auto index=static_cast<std::size_t>(std::clamp(replay_model_.cursor,0.0,static_cast<double>(replay_frames_.size()-1)));
-        const auto& frame=replay_frames_[index];
-        viewer.publish(frame.snapshot);
-        viewer.set_character_joint_poses(frame.joints);
-        if(frame.snapshot.bodies.empty())return;
-        const auto& deck=frame.snapshot.bodies[std::min<std::size_t>(6,frame.snapshot.bodies.size()-1)].position; // board parts 0..6, the deck last
-        const Vec3 target{deck[0],deck[1]+0.6f,deck[2]};
-        const int camera=replay_model_.mode==7?0:replay_model_.mode==8?1:replay_model_.mode==9?3:replay_model_.camera;
-        render::FreeFlyCamera cam=frame.camera?*frame.camera:viewer.camera();
-        if(camera==0){ // Follow (HOST orbit: 3.5 m, the right stick turns it)
-            const float yaw=replay_orbit_[0],pitch=replay_orbit_[1];
-            cam.position={target.x+3.5f*std::cos(pitch)*std::sin(yaw),target.y+0.6f+3.5f*std::sin(pitch),target.z+3.5f*std::cos(pitch)*std::cos(yaw)};
-            cam.look_at(target);
-        }else if(camera==1){ // Tripod: fixed where the edit started, looking at the skater
-            if(!replay_tripod_)replay_tripod_=cam.position;
-            cam.position=*replay_tripod_;
-            cam.look_at(target);
-        }
-        if(camera!=1&&replay_model_.mode!=8)replay_tripod_.reset();
-        viewer.set_gameplay_camera(cam);
-    }
+    bool replay_trace_=false; // --replay-trace: one line per presented editor frame
+    std::uint64_t replay_frames_=0;std::vector<std::uint64_t> replay_shots_;std::string replay_shot_dir_;
+
     // ==== pause submenus ==== On Screen Help feeds: the Manual Meter per game frame (balance = -right stick Y), the Trick
     // Analyzer when the trick display publishes a trick (its VLT identifier = the scoring_trick name).
     void manual_meter_tick(float balance,bool in_manual,bool on_ground,double dt){if(manual_meter_)manual_meter_->feed(balance,in_manual,on_ground,dt);}
@@ -558,8 +571,8 @@ public:
             if(park_edit_.fe_mode==2)for(const auto d:directions)pause_fe->input(d); // the catalogue lists (the sticks drive the cursor elsewhere)
             previous_buttons=buttons;
         } else
-        if (pressed(XINPUT_GAMEPAD_START)&&entry_model.view!=assets::MissionEntryModel::View::confirmation&&!cas_open()) pause_fe->toggle(); // Edit Skater: Start is not a pause
-        if (!tu3_editor&&pause_fe->active()) {
+        if (pressed(XINPUT_GAMEPAD_START)&&entry_model.view!=assets::MissionEntryModel::View::confirmation&&!cas_open()&&!replay_active()) pause_fe->toggle(); // the replay editor reads Start itself (help) // Edit Skater: Start is not a pause
+        if (!tu3_editor&&pause_fe->active()&&!replay_active()) { // the replay editor reads the pad itself (replay_frame)
             if (pressed(XINPUT_GAMEPAD_A)) pause_fe->input(FeInput::select);
             if (pressed(XINPUT_GAMEPAD_B)) pause_fe->input(FeInput::back);
             if (pressed(XINPUT_GAMEPAD_Y)) pause_fe->input(FeInput::legend);
@@ -874,6 +887,17 @@ private:
                 fe_images[std::string("map_icon:")+icon]={static_cast<std::uint32_t>(pause_textures.size()),rx2.textures.front().width,rx2.textures.front().height};
                 pause_textures.push_back(std::move(decoded.front()));
             }
+            // ==== replay editor ==== the timeline marker glyphs (DrawMarkers 0x82509298: fe/source/images/icons/<name>.rx2), "replay:<name>".
+            for(const char* icon:{"marker_default","marker_glow","key_default","key_glow"}) {
+                const auto rx2_path=authored_root/"source/images/icons"/(std::string(icon)+".rx2");
+                if(!std::filesystem::exists(rx2_path)) { std::cerr << "Missing replay marker " << rx2_path << "\n"; continue; }
+                const auto rx2_bytes=read(rx2_path);
+                const auto rx2=assets::parse_rx2(rx2_bytes,rx2_path.string());
+                auto decoded=assets::decode_rx2_ui_textures(rx2_bytes,rx2_path.string());
+                if(decoded.empty()||rx2.textures.empty()) continue;
+                fe_images[std::string("replay:")+icon]={static_cast<std::uint32_t>(pause_textures.size()),rx2.textures.front().width,rx2.textures.front().height};
+                pause_textures.push_back(std::move(decoded.front()));
+            }
             // Controller glyphs for CustomButton components ("button_%s.Texture").
             if(const auto buttons_path=retail_root/"buttons.rx2";std::filesystem::exists(buttons_path)) {
                 const auto rx2_bytes=read(buttons_path);
@@ -939,6 +963,28 @@ private:
                 configure_screen(*screen);
                 submenus_.push_back(std::move(screen));
             }catch(const std::exception& e){std::cerr<<"FE screen "<<row<<" unavailable: "<<e.what()<<'\n';}
+        }
+        if(replay_screen_){ // ==== replay editor ==== FE state 13 help, popups, marker glyphs, shake takes, the recording
+            replay_screen_->marker_textures=replay_screen_->textures;
+            if(const auto help=load_movie("source/screens/replay2/replay_help"))try{
+                replay_help_=std::make_unique<assets::ReplayHelpScreen>(help);configure_screen(*replay_help_);
+                replay_help_->help_mode=[this]{return replay_screen_->help_mode_value();};replay_screen_->help_screen=replay_help_.get();
+            }catch(const std::exception& e){std::cerr<<"FE screen ReplayHelp unavailable: "<<e.what()<<'\n';}
+            if(const auto popup=load_movie("source/screens/popup/sk8popup"))try{
+                replay_popup_=std::make_unique<assets::ConfirmPopup>(popup);configure_screen(*replay_popup_);replay_screen_->popup_screen=replay_popup_.get();
+            }catch(const std::exception& e){std::cerr<<"Replay popup unavailable: "<<e.what()<<'\n';}
+            if(o.game_big_dir)replay_screen_->shake_takes=assets::replay::load_shake_takes(*o.game_big_dir/"scene.big"); // ICELite.bin context 1000
+            {std::size_t takes=0,frames=0;for(const auto& s:replay_screen_->shake_takes)if(!s.frames.empty()){++takes;frames+=s.frames.size();}
+             if(takes==0)std::cerr<<"Replay Editor: no camera shake takes (needs --game-data: big/scene.big data/scene/ICELite.bin)\n";
+             else std::cout<<"REPLAY shake takes "<<takes<<" ("<<frames<<" frames) from scene.big\n";}
+            replay_model_.avatars=[this](double param){return replay_rec_.avatars(replay_rec_.sample(replay_rec_.first()+param*replay_rec_.seconds()));};
+            replay_model_.sweep=[this](assets::replay::V3 from,assets::replay::V3 to,float radius)->std::optional<assets::ReplaySweepHit>{
+                // HandleCollision 0x82682D80 line tests: the TU3 camera fat-line query (swept sphere vs the world triangles).
+                if(!replay_viewer_)return std::nullopt;
+                const auto hit=research::fat_line_query(replay_viewer_->collision(),replay_math::skate(from),replay_math::skate(to),radius);
+                if(!hit)return std::nullopt;
+                return assets::ReplaySweepHit{hit->fraction,replay_math::ice(hit->normal)};};
+            replay_model_.exit_editor=[this]{replay_exit_=true;};
         }
         if(const auto timer=load_movie("source/screens/hud2/hudtimer"))try{hud_timer_=std::make_unique<assets::HudTimerScreen>(timer);} // ==== missions ====
             catch(const std::exception& e){std::cerr<<"HUD Timer unavailable: "<<e.what()<<'\n';}
@@ -1448,14 +1494,13 @@ private:
     std::array<std::uint64_t,2> cas_logo_used_{};
     assets::ParkEditModel park_edit_;
     bool dropper_was_open_=false;
-    struct ReplayFrame{render::TransformSnapshot snapshot;std::vector<render::Mat4> joints;std::optional<render::FreeFlyCamera> camera;};
-    static constexpr std::size_t kReplayFrames=5400; // DataSysMan numframes (82726170)
-    std::deque<ReplayFrame> replay_frames_;
+    ReplayRecorder replay_rec_;
     assets::ReplayModel replay_model_;
     assets::ReplayEditorScreen* replay_screen_=nullptr;
-    double replay_clock_=0.0;
-    std::array<float,2> replay_orbit_{0.f,0.35f};
-    std::optional<Vec3> replay_tripod_;
+    std::unique_ptr<assets::ReplayHelpScreen> replay_help_;
+    std::unique_ptr<assets::ConfirmPopup> replay_popup_;
+    DebugViewer* replay_viewer_=nullptr;
+    bool replay_exit_=false;
     std::optional<ParkRequest> park_request_;
     std::optional<assets::PartyPlayScreen::Location> party_play_request_;
     std::unique_ptr<assets::ManualMeterHud> manual_meter_;

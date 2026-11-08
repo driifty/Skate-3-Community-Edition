@@ -287,3 +287,18 @@ ignored and local; no commits/uploads without explicit instruction.
   (`private/menu/tu3-mapped.bin`). Keep TU3's float order (fused ops, fsel, truncation). Rules, evidence and open
   inputs: `research/SCORING_1TO1.md`.
 - 2026-11-02: user said the Rust skate-audio build is "way off" and must not be used as an audio reference. Use the retail binary (IDA on a scratch copy of the TU3 i64), retail data files and retail captures instead.
+
+## Replay Editor (2026-11-06)
+
+- Create > Replay Editor is a port of TU3's ICELITE take editor (FE state 12, FEReplayMenu natives): evidence, addresses
+  and R / I / H / M labels in `research/REPLAY_EDITOR.md`; code in `assets/src/replay_editor.cpp` (edit model, cameras,
+  timeline overlay) and `viewer/examples/replay_host.hpp` (5400-sample recorder with presentation timestamps, TU3 blend
+  rules, ICE camera -> FreeFlyCamera). The recording is cleared when the editor closes (StateReplay leave ResetSystem).
+- Testing it: hidden runs present at ~30 fps and the sim runs on real time (`--screenshot` fixes only the editor dt), so
+  scripted rides (`--f8-replay` + `--f8-test-at`) are not frame-exact run to run. `--replay-test "N,F:action,..."` runs
+  menu-input actions (`replay`, `rpad=HEX;LT;RT;LX;LY;RX;RY;FRAMES`, `quit`) timed from the end of the F8 ride;
+  `--replay-trace` prints one REPLAY_FRAME line per editor frame, `SKATE3_REPLAY_SHOTS=DIR|N,...` saves screenshots at
+  editor frames and `SKATE3_REPLAY_DEBUG=1` prints the camera collision per frame.
+- FE text: in a multiline Apt text field `^` is a forced line break (TU3 FE text builder 0x82CA14D0, gated on
+  AptAllocateStringParameters.bMultiline, not bWordWrap); `AptInstance::text_lines` follows it. A `RetailScreen` whose movie
+  reads native state only in its constructor can set `rebuild_each_open_` to load the movie per open, as ScreenManager does.

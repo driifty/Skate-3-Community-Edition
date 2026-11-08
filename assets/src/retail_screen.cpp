@@ -37,6 +37,7 @@ const AptTextureBinding* RetailScreen::image_texture(std::string_view name) cons
 
 void RetailScreen::open() {
     on_prepare();
+    if (rebuild_each_open_ && player_ && !open_) { player_.reset(); screen_ = AptValue{}; }
     start();
     open_ = true; closing_ = false; intro_complete_ = false; outro_done_ = false; outro_frames_left_ = -1;
     if (screen_.is_undefined()) screen_ = player_->variable(player_->root(), "screen");

@@ -37,6 +37,7 @@ AptButtonText format_apt_button_text(std::u16string_view);
 // (dimmers) are widened to the whole image on wider screens. At 16:9 (the default) all of it is exactly the
 // original: identical positions, offset 0.
 void set_apt_screen(render::Extent internal);
+render::Extent apt_screen(); // the current extent (custom-control drawing maps stage x the same way)
 // Screen_EdgeOffset in stage units, extended to any aspect. RECOVERED for 16:9 (0) and 4:3 (136 = 160 - (96 - 72):
 // the 160 crop less the change of main.apt's k_SafeFrameLeft 96, 7.5% of 1280, to 7.5% of the 960 shown). INFERRED:
 // the same rule for any shown width V = 720 * aspect, (1280 - V) / 2 - (96 - 0.075 V), whole units as the engine
@@ -203,6 +204,10 @@ public:
     // TextField.wordWrap: the authored flag until a script sets it (popup/sk8popup turns it on for its createTextField body).
     bool word_wrap() const;
     void set_word_wrap(bool v) { word_wrap_ = v; }
+    // TextField.multiline: the authored flag until a script sets it (AptCIH::EnsureStringAllocated 82E59760 passes it as
+    // AptAllocateStringParameters.bMultiline, flag bit 0; wordWrap is bit 1).
+    bool multiline() const;
+    void set_multiline(bool v) { multiline_ = v; }
     // TextFormat.align (0 left, 1 right, 2 center, 3 justify, as the authored field's alignment) once setTextFormat gives one.
     std::uint32_t text_alignment() const;
     void set_text_alignment(std::uint32_t a) { text_alignment_ = a; }
@@ -257,6 +262,7 @@ private:
     std::optional<float> font_size_;
     std::string auto_size_="none";
     std::optional<bool> word_wrap_;
+    std::optional<bool> multiline_;
     std::optional<std::uint32_t> text_alignment_;
     void resize_text_anchor(float previous_width);
 };

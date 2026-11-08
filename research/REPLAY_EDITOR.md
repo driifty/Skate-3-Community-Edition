@@ -1,0 +1,148 @@
+# Replay Editor (Create > Replay Editor), TU3 Xbox 360
+
+Port: `assets/{include/skate3/assets/replay_editor.hpp,src/replay_editor.cpp}` (edit model, cameras, FE state, natives),
+`viewer/examples/replay_host.hpp` (recording + display-rate presentation), `viewer/examples/pause_menu_host.hpp`
+(wiring), `tools/deck_viewer/main.cpp` (capture / frame calls, test hooks). Shake data is read from the game's `big/scene.big`
+at run time; `tools/replay/export_shake.py` is the Python cross-check of that reader (it imports the Rust tree's BIG reader).
+
+Evidence: headless IDA on copies of `sk83_tu3.i64` (`research/private/tu3/symbols/sk83_tu3-replay-*.i64`, dumps
+`symbols/replay-{fe,time,backend*,camera,shake*,timeline,setup}/`). Detailed agent reports (addresses, decompile excerpts) are in
+the side-session notes folder `replay-{fe,time,backend,camera,shake,timeline,setup}.md`. Labels: **R** RECOVERED (read in TU3
+code/data), **I** INFERRED, **H** HOST (port-only), **M** MISSING. The base-XEX / TU3 identity warning of the project applies.
+
+## 1. Entry, exit, input rate
+- R StartHub row `ReplayEditor` (option 0, `ID_START_HUB_SKATE_REPLAY_EDITOR`) -> Flow message 144 -> `Flow::StateReplay`
+  (vtbl 0x8230E338): `PauseMan::Push(SHOTEDIT)`, dynamic hulls saved, `Push(DEACTIVATESIM)`, then FE state **12**
+  `FrontEndState_Replay2` (vtbl 0x823035D0; OnEnter 0x826102A8, OnUpdate 0x82610F18, ReceiveInput 0x826127B8, OnLoaded
+  0x82610458) on movie `replay2/replay_editor2` (screen 72; the CCF0007 variant replay_editor3 / help2 is not in the data).
+- R Exit: menu / quit popup Yes -> Flow message 145 -> state 12 popped, `TransitionToExit`; StateReplay leave 0x8271BE40 restores
+  the hulls, `PauseMan::Pull(DEACTIVATESIM)` and **`DataSysMan::ResetSystem`** (the recording is cleared). Port: the pause stack
+  closes (gameplay resumes where it was paused), the recording is cleared.
+- R FE runs one tick per `GameModule::Update` at a fixed 60 Hz, `OnUpdate(dT = 16)` (FrontEndManager::Update 0x825D8B50, see
+  notes `cas-input-timing.md`); pad buttons are 0.5-threshold records with a 3-poll debounce and 24 / 12 repeat (cInputPad::Update
+  0x82966F30), sticks a radial dead zone 0.25 rescaled x1.4285715 (0x8296D5F8). Port: the same, `ReplayEditorScreen::tick`.
+- I `ReplayEditorBackEnd::UpdateCameras` 0x82509558 runs on the render thread once per rendered frame; TU3 renders at 30 fps.
+  The per-call camera steps are therefore applied as 30 x step per second (port `kRenderRate`). The per-tick steps (scrub, heads,
+  zoom) are applied as 60 x step per second, continuously with the frame time, so the take moves at display rate.
+
+## 2. Recording and playback time (R unless noted)
+- `DataSysMan` ctor 0x82726170: 5400 frames (sim tracker), 11 MiB compressed data, one frame submitted per 60 Hz sim tick
+  (`GameModule::Update` 0x826D78B0 -> `SubmitFrame` 0x82726908). ~90 s.
+- Each rendered frame `GameModule::Render` 0x826D7E20 calls the time controller's `Update(real dT)` and `RestoreFrame` 0x827269D8:
+  every presentation system restores frames N and N-1 blended by the controller's delta (`DataMan::InternalRestore` 0x82DBC338).
+  Camera: `CameraFrame::Lerp` 0x828E0FD8 (quaternion shortest path, nlerp when dot > 0.9961947 = cos 5 deg, else slerp; positions,
+  FOV lerp; a hard-cut byte (+0xD4) shows the newer frame). Skater: root `UpdateSkater` 0x8278D5A0 and per-bone nlerp / lerp
+  0x8278C9E8; a teleport is not blended.
+- The editor's controller is `SceneLiteReplayTimeController` (Update 0x82836460): replay frame = scene time x 60 + start frame;
+  the scene time = take parameter x take length. `ICELITEAuthor::AdvanceAnimation` 0x82C85950 (Play): parameter += mSimTime /
+  Length x dT, mSimTime = clamp(TIME_SCALE x 0.01, 0.01, 1.0) (`ICELITECameraMover::UpdateFrameBegin` 0x82C8A808); stops at the end
+  head. `ManualTimeController` (0x82728628..) is the film / photo path, not the editor.
+- H Port recorder (`ReplayRecorder`): one sample per sim tick of what the renderer is fed (board bodies, skater joint palette,
+  gameplay camera, hips = physical part 23), stamped with the presentation time `(tick - 1 + alpha) x step`; samples are blended
+  with TU3's rule (nlerp / slerp at cos 5 deg, lerp) at the exact take time each rendered frame. M living-world actors, particles,
+  audio and the visual director are not recorded (TU3 records them: `LivingWorldPresentation`, `ParticlePresentation`, ...).
+- I Take length = recorded seconds (`pTakeData->Length`; the writer of Length for the live recording was not read).
+
+## 3. Edit model = the ICELITE take (R)
+- Playhead `fParameter`, start / end heads 0..1 of the take (defaults 0 / 1, `LoadCurrentTake` 0x82C84130); editor frames are
+  30 fps: `frame = (int)(p x Length x 30 + 0.0005)`.
+- Channels: 0 camera, 1 lens aux, 4 shake, 5 time (speed). An interval spans [P(i-1), P(i)] (u16 / 65535); each has two keys; a
+  boundary is a **hard cut** (clip marker) when the neighbours do not share a key, else a **key** (soft marker) (`IsHardCut`
+  0x82C879D8). `IsOverMarker` 0x82508D88: within +-0.0089 of an interval start, not at the take ends (0.0089 / 0.9911).
+- Evaluation `ICELITETake::SetParameter` 0x82C89A50: Hermite `((a t + b) t + c) t + d`, slopes `GetSlope` 0x82C89828:
+  non-uniform Catmull-Rom across a shared key (`dvn x wNb + dv x wOwn`, wOwn = sN / (sN + sI), wNb = sI / sN x (1 - wOwn)),
+  the chord dv at a hard cut / take end, times TANGENT_EYE / LOOK (default 1.0). CUBIC_EYE / LOOK default 1. TIME_SCALE linear.
+  Integer elements round half up; per-interval selectors (86-92) are stepped.
+- Insert `ICELITETake::Insert` 0x82C892D8: refused within one 30 fps frame of any boundary; index i stays the left part.
+  Marker limit 100 keys or 100 intervals (0x82613500). `InsertKeys` 0x82C7F610 (D-pad down) = hard cut on channels 0, 5, 4, 1.
+
+## 4. Cameras (R)
+Selectors per interval (86 SPACE_EYE, 87 SPACE_LOOK, 88 / 89 / 90 AVATAR_EYE / LOOK / ORBIT, 92 AVOID_STATIC); avatar values
+2 ReplayCamera (the recorded game camera), 3 ReplayLookat (3 m along its forward), 4 FocusPlayer (hips); spaces 0 player, 1 world.
+
+| camera | eye | look | avoid | controls (per call) |
+|---|---|---|---|---|
+| Follow (mode 7) | player, game-camera position + key offset | hips + (0, 0, lookZ) | 1 | R stick orbit 2.5 deg x stick (max 3), L stick Y distance (max 0.2 m), D-pad up / down look height +-0.01 (total +-1 m), D-pad left / right lens +-0.5 mm |
+| Tripod (8) | world (frozen) | hips + (0, 0, lookZ) | 1 | same as Follow |
+| Free (10) | world | world | 1 | R stick turn 2 x clamp(2.5 x stick, 0.8) deg, L stick move (max 0.2 m) in the yaw frame, D-pad up / down height (+-0.015 accumulating, clamp 0.2, decay x0.6; total +-10 m), lens +-0.5 |
+| Game (9) | the recorded game camera | its look-at | 0 | lens only |
+
+- GetCamera 0x82508CE8, Setup*Cam 0x82C7FFB8 / 0x82C80298 / 0x82C80540 / 0x82C807F0, bubble ToBubble 0x82C82A50 /
+  FromBubble 0x82C82E40 / ChangeKeyElementValue 0x82C826D0 (65536 / 360 units per degree, tilt +-85 deg, size 0.5..1000; the
+  free camera negates spin / tilt), UpdateTripodCamPosition 0x82C80A78 (look x / y re-centred), UpdateTripodCamHeight 0x82C80EA0.
+- Lens: 24..75 mm (UpdateCameraZoom 0x82C80B48), default 24; FOV = 2 atan(15.960001 / lens) (0x82684C68) used as the vertical
+  FOV (I: the presentation FOV the port already uses as fov_y). Near plane 0.1.
+- Simple camera (effects row 0..3): Setup inserts a temporary hard cut at the cursor and edits the left part's end key E;
+  `EndSetup` 0x82C7F0A8 copies E over the clip and deletes the temporary part: **the whole clip gets the camera, constant pose**.
+  Advanced (rows 4..6): a soft key at the cursor (the camera moves between keys, Catmull-Rom); EndSetup copies E onto a hard clip
+  end and leaves the cursor at p + 0.0001. Re-editing a key: A on a key marker, the edit starts on A release (state 15).
+  Overwrite rules `CheckCameraOverwrite` 0x82614148 (`ID_REPLAY_EDITOR_REPLACE_CAMERA_DESC` popup, `ClearSoftMarkers` + reset).
+- Shake (channel 4; `UpdateShake` 0x82C8AF50): Off / Low = Jog (type 3) 0.35 / 0.35 / Medium = Jog 1 / 1 / High = RunFast (4) 1 / 1
+  (0x8250A6E8). Recorded takes from `scene.big` `data/scene/ICELite.bin` context 1000 "Shake": frame = floor(t x freq x 30) mod N,
+  lerp, scaled by amplitude x sin(fov / 2) / sin(30 deg), applied in camera axes. Read at run time from the game's
+  `big/scene.big` by `replay::load_shake_takes` (13 takes, 1634 frames: the same as the Python cross-check
+  `tools/replay/export_shake.py`) (I: group k = shake type k; matched by names / magnitudes only).
+- Collision (User_ICELITEWorldManager `ResolveAgainstStaticObjects` 0x82683680, only while byte_83037414 is set and AVOID_STATIC):
+  40 m from the hips (kICELITEMaxCameraDistance 0x821EB794), then `HandleCollision` 0x82682D80: nothing when the camera did not
+  move (|move|^2 <= FLT_EPSILON); two fat-line tests of thickness 0.1 x 1.3 = 0.13: (a) the previous post-collision position ->
+  the destination, (b) hips -> destination. First frame after Reset 0x82682A40 with (b) hit: hips + (dest - hips) x max(t - 0.01,
+  0); later frames with (a) hit: hold the previous position, try the slide (I: the move minus its component along the hit normal;
+  the TU3 code is VMX-heavy), use it if clear. The keys follow the corrected eye (HandlePostCollisionOrbitCam 0x82683450; the
+  free camera moves eye and look). Port: both tests are `research::fat_line_query` (TU3's camera fat-line query, camera_sweep.hpp).
+  I: Reset when the collision is not in use (edit timeline, play) and when the editor opens.
+
+## 5. Effects and timeline (R)
+- Effects menu (A off a marker; rows: internal 0 Follow, 1 Tripod, 2 Game, 3 Free, 4..6 advanced, 7 Speed, 8 Shake; table
+  0x8302CCE0 to the row ids): up / down wrap; Speed -+10 % (10..100), Shake cycles; B applies speed / shake to the clip at the
+  cursor (0x82507438) and returns. Footage length `CalculateFootageLengthInSeconds` 0x8250B590, valid <= 60 s.
+- Timeline keys (`ProcessEditTimeLineInput` 0x82612C28): RB play / pause, LT / RT scrub (`v += ((RT - LT) x 0.005 - v) x 0.25`,
+  clamp +-0.005 of the take per tick), LB held + left / right stick X moves the start / end head (min gap 0.1), D-pad left / right
+  previous / next marker, D-pad down insert clip marker (warning popup when the clip has keys), D-pad up delete clip / key (popups),
+  A edit, B finished (quit popup), Start help (`replay_help`, FE state 13, `GetHelpMode` 0x82613FE8), L3 show / hide the UI.
+- Timeline overlay (custom control "CustomTimeline", `mCustomRender` at stage (228.5, 53); `sub_82509B80`): clip bands
+  x = param x 817, y 3..30, colours per camera (dim / lit, alpha 0.65 / 0.85); marker quads 13 x 51 with
+  `fe/source/images/icons/{marker,key}_{default,glow}.rx2`; drawn when the UI is shown, markers only after the instant replay.
+
+## 6. Status
+- Verified against TU3 code: everything marked R above (addresses), the natives (35 `FEReplayMenu` methods, 825AD800).
+- Verified by run (2026-11-06, `build-replay`, hidden, University, Easy; the scripted ride `--f8-replay` + `--menu-input`
+  `replay` / `rpad=` presses, `--replay-trace` per presented frame, captures in the session scratchpad):
+  - Recording + playback: an 18.6 s take (1044-tick ride); play advances the parameter at a constant 0.0538 / s (spread
+    +-0.05 % over 300 frames) with the frame time; frame time 34 ms mean, max 41 ms, none over 50 ms (hidden runs present at
+    ~30 fps). Eye path (trace corrected for its one-frame print lag): median speed change 0.14..0.21 m/s per frame.
+  - Controls: RB play / pause, A instant replay -> edit timeline, LT / RT scrub, D-pad down clip marker, A on a fresh marker
+    does nothing (cursor on it), D-pad up delete-marker popup (No keeps it), D-pad left / right previous / next marker, LB +
+    left stick start head (0.3 / s), effects menu order Follow / Tripod / Game / Free / Advanced x3 / Speed / Shake, Speed 50 %
+    on one clip halves that clip only, help, quit popup Yes -> the pause stack closes and play resumes (SHUTDOWN clean).
+  - Screens drawn from the retail movies: instant replay, edit timeline with the clip bands / marker / cursor overlay, Pro Edit
+    Menu, Tripod / Free camera edit bars with "Zoom 24 mm", Help - Main Timeline.
+- Fixed after the first runs: the markers take the custom control's alpha (they showed over the Pro Edit Menu, verified
+  gone); the collision is now TU3's (two fat-line tests via `research::fat_line_query`, section 4) instead of a thin ray that
+  left the eye ~1 cm from walls (one capture beside the University rock wall showed the world inside out through the 0.1 m
+  near plane). Rechecked: tripod orbit radius constant (2.67 m about the hips), free camera 0.1 m per 1/60 s (= 0.2 m per
+  30 Hz update), free camera lowered into the ground held at 0.13 m above the hit surface (eye 74.136 m, 36 hit frames).
+  Pressed against sloped rock at a downward angle the frustum corners (~0.17 m) can still reach past the 0.13 m sphere, as
+  TU3's own 1.3 x near-plane margin allows.
+- End-to-end run with `--replay-test` (inputs timed from the end of the ride): Pro Edit Menu, Shake Medium (Jog take, type 3)
+  on the new clip and its playback, Free Camera via the replace popup, commit, quit popup Yes -> the editor closes;
+  `REPLAY shake takes 13 (1634 frames) from scene.big` (equal to the Python cross-check). The trace's shake angle (the frame's
+  camera against the same frame without shake): 0 on unshaken clips, median 1.84 deg / max 2.97 deg and 2.5 / 3.5 cm while
+  the Medium clip plays (the Jog take peaks at 3.9 deg / 3 cm before the sin(fov / 2) / sin 30 scale).
+- HOST / not ported: photos, saved replays, upload / render-to-web (CanSaveMedia false: the menu falls back to TU3's quit popup);
+  the CCF0007 colour channels; Replay Mode (green screen); the online instant replay; living-world / particle / audio replay.
+- INFERRED: the 30 Hz camera-update rate; the take length; instant-replay A -> edit timeline; avatar orientations for the hips;
+  the collision slide and when the collision manager resets.
+- Help text (2026-11-06 follow-up). R: Apt's `AptCIH::EnsureStringAllocated` 0x82E59760 fills `AptAllocateStringParameters`
+  (bMultiline +0x1C = flag bit 0, bWordWrap +0x20 = bit 1) for `gAptFuncs.pfnAllocateString` = 0x825D6B68 (set in
+  `AptIntegration::SetupCustomCallbacks` 0x825D3840) -> the FE text builder 0x82CA14D0. That builder runs its line loop only
+  when bMultiline is set (it never reads bWordWrap), and there `^` (compare at 0x82CA1BB8) is a forced break whose character
+  is overwritten by the line terminator. The port's `AptInstance::text_lines` now splits multiline fields at `^` (`^^` gives
+  the blank paragraph lines), and scripts can read / set `multiline`. R (movie): `replay_help`'s constructor reads
+  `mMode = GetHelpMode()` once and its only page step is `SetState(0)` -> `NextHelpPage` (no `UpdateInput`; ScreenManager's
+  UpdateInput only forwards to the class), so the port's help screen loads the movie per open (`rebuild_each_open_`) and A
+  sends SetState(0); INFERRED: state 13's ReceiveInput itself was not traced. Verified by a hidden run: Instant Replay help
+  pages 1 / 2, Main Timeline help after a later open (was stuck on the first open's mode), pages 1 / 2 / back to 1.
+- Open: not exercised by the runs: advanced (soft key) cameras, key re-edit, frame step, the marker-limit popup. TU3's
+  builder also wraps on width only in multiline fields while the port wraps on wordWrap (left as is; not a Replay Editor
+  change). The scripted ride does not repeat exactly between real-time runs, so captures of one place cannot be repeated on
+  demand.

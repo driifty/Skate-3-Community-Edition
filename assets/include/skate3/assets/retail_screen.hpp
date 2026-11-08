@@ -88,6 +88,9 @@ protected:
     static AptValue array(std::vector<AptValue>);
     static AptValue text(std::u16string_view);
     bool waits_for_intro_ = true; // movies that never call IntroComplete set this false
+    // Load the movie afresh on every open (ScreenManager.OpenScreen loadClip / DestroyScreen unloadClip) instead of keeping
+    // the first one: for movies whose constructor reads native state once (replay_help's mMode = GetHelpMode()).
+    bool rebuild_each_open_ = false;
     std::map<std::string, const AptTextureBinding*, std::less<>> images_; // image_renderer slots (Game.ImageRenderer_*)
     int next_image_index_ = 0;
     AptValue screen_;

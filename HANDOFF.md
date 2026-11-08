@@ -665,6 +665,39 @@ ROUND 7 (same session): the terrain manager's piece order RECOVERED (collision_b
   TU3's own pairing (audit byte-identical). Prop solve per island with 50 iterations offline (82763E00) and the TerrainPool ground
   pipeline ported; the rest guard is gone (see the top checkpoint). Final: ALL_BUILD clean, ctest 158 / 158, both rides identical.
 
+Replay Editor checkpoint (2026-11-06, Claude side session, branch `replay-editor` off main 44d7a60, worktree `..\skate3-replay`,
+build `skate3-replay\build-replay`, launcher `build-replay\run.bat`): Create > Replay Editor ported from TU3 (ICELITE take
+editor, FE state 12 `replay2/replay_editor2`, the 35 FEReplayMenu natives, help `replay_help`, popups). Evidence, addresses
+and R / I / H / M labels: `research/REPLAY_EDITOR.md`. Code: `assets/{include/skate3/assets,src}/replay_editor.*` (take
+model with Hermite / Catmull-Rom keys, hard cuts, Setup / EndSetup, follow / tripod / free / game + advanced cameras, lens,
+shake, speed, timeline overlay with the retail marker icons), `viewer/examples/replay_host.hpp` (5400-sample recorder stamped
+with presentation time, TU3 nlerp / slerp blend, ICE camera -> FreeFlyCamera), wiring in `viewer/examples/pause_menu_host.hpp`
+and `tools/deck_viewer/main.cpp` (`--replay-trace`, menu-input `replay` and `rpad=` test hooks). The old placeholder in
+pause_submenus.* is gone. Verified by hidden runs (University, Easy, scripted ride via `--f8-replay`): play at a constant
+parameter rate with the frame time, no frame over 50 ms, every timeline control, effects menu, Speed 50 % on one clip,
+tripod orbit and free move, help, quit popup back to the game; screens from the retail movies (REPLAY_EDITOR.md section 6).
+Follow-up the same day (user: "Yes, kill it"): the orphaned CL.exe from this session's first build (PID 29068) that held
+main.cpp and pause_menu_host.hpp was stopped. Then: the camera collision is TU3's HandleCollision (two fat-line tests through
+`research::fat_line_query`: move test + first-frame line of sight, hold / slide; free camera held 0.13 m above the ground);
+shake takes are read from the game's `big/scene.big` (`replay::load_shake_takes`, 13 takes / 1634 frames, equal to the Python
+cross-check), so `private/replay/shake.txt` is no longer needed (manifest: scene.big retail-direct); the trace prints the
+camera it sets (plus mode, clip camera, speed, shake, heads, popup / help, hips, shake angle) and `SKATE3_REPLAY_SHOTS=DIR|N,..`
+saves screenshots at editor frames; `--replay-test "N,F:action,..."` runs menu inputs timed from the end of the F8 ride
+(+ `quit`). Second follow-up (user: "Yes, fix it"): TU3's FE text builder 0x82CA14D0 breaks lines at `^` in multiline fields
+(bMultiline, traced through AptCIH::EnsureStringAllocated 0x82E59760); `AptInstance::text_lines` does the same now. The help
+screen also loads its movie per open (its constructor reads GetHelpMode once) and A sends SetState(0) -> NextHelpPage, so
+the title follows the mode and the pages turn (hidden run verified). Open: advanced (keyed) cameras, key re-edit and frame
+step not run; living world, particles and audio are not recorded; TU3 wraps on width only in multiline fields while the port
+wraps on wordWrap. Committed on `replay-editor` only; not pushed or merged.
+Playtest (2026-11-07, user: "Replay Editor only"): main was NOT merged (the main checkout holds 124 uncommitted files of
+other sessions, 9 overlapping this branch). `build-replay\Skate3Native-playtest` = the 05-11 playtest's _internal + this
+branch's exe (main 44d7a60 + Replay Editor) + `scene.big` in `_internal\private\game-data\big` + the full recomp
+installation in game_data (all 30 map files, maps.json, settings, assets) + the DLC maps' .irradiance / .triggers / .json;
+README / HOW_TO say the data is included. Zip `build-replay\07-11-2026--13-01.zip` (6.6 GB, 22784 files) by
+`tools/make_playtest_zip.py PLAYTEST_DIR ZIP_PATH`, which now bundles game_data\installations (not game_data\profile).
+Verified unzipped at C:\S3PT, hidden, launch.bat's arguments: shake takes from the bundled scene.big, help pages, Shake
+Medium (max 3.6 deg), quit popup -> FE pop all, SHUTDOWN clean, 0 validation messages.
+
 Previous checkpoint (2026-11-05, Claude, user: "pack it all put in the playtest merge and push everything to main ... including
 the trick shi"): main = c7cec44 (all worlds + DLC, marker / respawn, back-face culling) + origin/main 29d6cc5 (driifty: retail
 scoring base, mission telemetry, audio, HUD, tooling) + `skate3-phys` (Skate 2 port physics: grinds, slides, manuals,
