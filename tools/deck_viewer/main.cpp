@@ -1502,6 +1502,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         };
         bool reused_picker_menu=false,reused_menu_resources=false;
         menu_options.crossbar_mode=session.active?"FreePlay":"Career";
+        // ==== skate.Park ==== the park modes (CareerPark / FreePlayPark: Create > SavePark / EnterSkatePark ...) for a park world
+        // (map_stem set above while IsSkatePark): the line above used to drop the "Park" the block above appends, so a park's pause
+        // menu showed the district rows (no Save Park) and LB + B took the park for the open world (no editor).
+        if(!menu_options.map_stem.empty())menu_options.crossbar_mode+="Park";
         if(menu_enabled||mission_entries_enabled) {
             if(previous_menu&&arrival&&arrival->scene_swap&&!arrival->cas){ // ==== Create-A-Skater ==== a rebuilt skater reloads the menu host (below): a reused one draws the grid blank
                 menu=std::move(previous_menu);reused_picker_menu=true;loading_host=menu.get();
@@ -8115,7 +8119,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const bool test_open=!test_opened&&dropper_open_at&&viewer.presented_frames()==*dropper_open_at;test_opened|=test_open;
                     if(((lb&&b&&!dropper_b_held)||test_open)&&menu&&menu->park_edit().world_spawner&&menu->park_edit().sim)
                         world_spawner::request_entry(); // ==== world spawner ==== the phone's edit entry outside a park: flow message 122 (8270A5F0)
-                    else if(((lb&&b&&!dropper_b_held)||test_open)&&menu){menu->set_dropper_catalog(dropper_catalog_store);
+                    else if(((lb&&b&&!dropper_b_held)||test_open)&&menu){
+                        // a skate.Park with the editor keeps the catalogue set_park_catalog built at load (FE state 53 over the GodHand,
+                        // flow 121 -> PushState(53), fe.md 7); the DMO catalogue is the HOST object dropper's, for a park without the editor
+                        if(!park_session::live)menu->set_dropper_catalog(dropper_catalog_store);
                         menu->park_edit().world_spawner=!menu_options.crossbar_mode.ends_with("Park"); // open world: the movie's world-spawner mode
                         std::cout<<(menu->open_object_dropper()?"DROPPER menu opened (LB + B)":"DROPPER menu unavailable")<<'\n';}
                     dropper_b_held=b;
