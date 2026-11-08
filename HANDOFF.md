@@ -1,3 +1,13 @@
+NEXT UP 2026-11-09 (2026-11-08, Claude coordinator; user: "right notes these down dont worry about implementing them well
+start off with these tmr"): three bugs from the user's playtest, not looked at yet. Start here tomorrow:
+- Manual distance: the user says it "should count up not after landing". It should count up live while you
+  manual, not only show up once the manual is over. Check what TU3's HUD does and match it.
+- Drop ins: "drop ins dont work" (no other details yet).
+- Back button: "back should open replay editor". In the real game Back / Select during play opens the Replay Editor.
+  The port only opens it from Start > Create > Replay Editor.
+State at the time: main 3d64b39 (controllers merged, playtest 430589), not pushed (origin/main 5039f9e). Branch
+offboard-gestures 55a5eb4 (off-board gesture flailing fix) is not merged and the user hasn't played it yet.
+
 PLAYTEST BUILD 430589 (2026-11-08, Claude side session controllers; user: "Refresh playtest" after the controllers merge):
 build-dist\Skate3Native-playtest refreshed in place, NOT zipped. _internal\skate3_deck_viewer.exe = build-main b337a8d (md5
 7b534031f767, was 622fcff04496 = 924324); new _internal\skate3_controller_config.exe (md5 ab9e967311f2), _internal\controller_config.bat
