@@ -19,7 +19,7 @@ set(SKATE3_DECK_VIEWER_OUTPUT_NAME "" CACHE STRING "Optional alternate output fi
 if(SKATE3_DECK_VIEWER_OUTPUT_NAME)
   set_target_properties(skate3_deck_viewer PROPERTIES OUTPUT_NAME "${SKATE3_DECK_VIEWER_OUTPUT_NAME}")
 endif()
-target_link_libraries(skate3_deck_viewer PRIVATE skate3_debug_viewer skate3_core skate3_anim_host Xinput9_1_0 winmm)
+target_link_libraries(skate3_deck_viewer PRIVATE skate3_debug_viewer skate3_core skate3_anim_host skate3_pad_input Xinput9_1_0 winmm)
 target_compile_definitions(skate3_deck_viewer PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 add_executable(skate3_grain_player_tests grain_player_tests.cpp)
 add_test(NAME grain_player_runtime COMMAND skate3_grain_player_tests)

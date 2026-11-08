@@ -11,6 +11,10 @@
 //   online_speed_percent = 3.33   how much faster online_speed runs: 3.33 = TU3 online (62 Hz), 3.17 = the comp community's
 //                        S3Native menu (PS3 period 0x0194FC94 16666 -> 16154 us), 1.56 = their RPCS3 trainer byte (16410 us)
 //   debug_camera = off   on: F2 flies a debug camera on the controller; B / Esc spawns the skater there (main.cpp)
+//   [controls] (==== controllers ====, skate3/input/pad_config.hpp)
+//   controller_profile =  a global profile name in _internal\input_configs\global (RPCS3's --input-config); empty = RPCS3's own
+//                        pick (per-game config, the active configuration, Default.yml), or automatic when there is no file
+//   pad_trace = off      on: a PAD_STATE line in the log whenever a pad's buttons / sticks change (testing a pad)
 //
 // Lines are `key = value`; `#` / `;` start a comment; `[section]` lines are headings only. Unknown keys and bad values are
 // reported (CONFIG lines) and ignored.
@@ -35,6 +39,8 @@ struct Config {
     std::optional<bool> online_speed;
     std::optional<float> online_speed_percent; // [dev]
     std::optional<bool> debug_camera;          // [dev]
+    std::optional<std::string> controller_profile; // [controls]
+    std::optional<bool> pad_trace;                 // [controls]
 };
 
 inline const char* default_text =
@@ -45,6 +51,16 @@ inline const char* default_text =
     "\n"
     "# Online speed (on / off): the game runs 3.3% faster, like the real game online (and the comp community's mod).\n"
     "online_speed = off\n"
+    "\n"
+    "# Controllers. Xbox pads work as always. PlayStation pads (DualShock 4, DualSense, DualShock 3 with the DsHidMini\n"
+    "# driver) work too, with RPCS3's default layout. To use your RPCS3 controller settings, copy what is inside RPCS3's\n"
+    "# config\\input_configs folder into _internal\\input_configs, or set them up with controller_config.bat (the game picks\n"
+    "# up a saved change within two seconds, even while it runs).\n"
+    "[controls]\n"
+    "# Which profile in _internal\\input_configs\\global to use. Empty = the one RPCS3 marks active (or Default).\n"
+    "controller_profile =\n"
+    "# Pad test (on / off): writes every button and stick change to _internal\\last_run.log.\n"
+    "pad_trace = off\n"
     "\n"
     "# ------------------------------------------------------------------------------------------------\n"
     "# DEV - DO NOT TOUCH. Testing settings: they can change or go away between builds.\n"
@@ -113,6 +129,11 @@ inline Config load(const std::filesystem::path& path) {
         } else if (key == "debug_camera") {
             config.debug_camera = parse_bool(value);
             if (!config.debug_camera) std::cout << "CONFIG line " << number << ": debug_camera needs on or off, got \"" << value << "\"\n";
+        } else if (key == "controller_profile") {
+            config.controller_profile = value;
+        } else if (key == "pad_trace") {
+            config.pad_trace = parse_bool(value);
+            if (!config.pad_trace) std::cout << "CONFIG line " << number << ": pad_trace needs on or off, got \"" << value << "\"\n";
         } else {
             std::cout << "CONFIG line " << number << ": unknown setting \"" << key << "\"\n";
         }
@@ -120,7 +141,9 @@ inline Config load(const std::filesystem::path& path) {
     std::cout << "CONFIG " << path.string() << ": max_fps " << (config.max_fps ? std::to_string(static_cast<int>(*config.max_fps)) : "(unset)")
               << ", online_speed " << (config.online_speed ? (*config.online_speed ? "on" : "off") : "(unset)")
               << ", online_speed_percent " << (config.online_speed_percent ? std::to_string(*config.online_speed_percent) : "(unset)")
-              << ", debug_camera " << (config.debug_camera ? (*config.debug_camera ? "on" : "off") : "(unset)") << '\n';
+              << ", debug_camera " << (config.debug_camera ? (*config.debug_camera ? "on" : "off") : "(unset)")
+              << ", controller_profile " << (config.controller_profile && !config.controller_profile->empty() ? *config.controller_profile : "(unset)")
+              << ", pad_trace " << (config.pad_trace ? (*config.pad_trace ? "on" : "off") : "(unset)") << '\n';
     return config;
 }
 

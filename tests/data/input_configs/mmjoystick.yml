@@ -1,0 +1,7 @@
+Player 1 Input:
+  Handler: MMJoystick
+  Device: "Joystick #1"
+  Config:
+    L2: Z+
+    R2: Z-
+    Left Trigger Threshold: 20

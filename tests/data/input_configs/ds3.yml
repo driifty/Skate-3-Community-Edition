@@ -1,0 +1,9 @@
+Player 1 Input:
+  Handler: DualShock 3
+  Device: "DS3 Pad #1"
+  Config:
+    Start: Start
+    Select: Select
+Player 3 Input:
+  Handler: DualShock 3
+  Device: "DS3 Pad #2"
