@@ -11,7 +11,7 @@ because mongo pushing wasnt "looking" right compared to everything else"). Full 
   PORTED (ground_riding.hpp Settings::deck_force_y_offset). Skitching / online contact cap / other 0.3.x features: not animation,
   not ported.
 - Effect (Easy, hold A / hold X from rest): deck vertical bounce while pushing 0.19 -> 0.02 m/s, no speed dip after strokes;
-  mongo strokes 4.77 / 8.45 m/s (TU3 4.87 / 8.455). Diagnostics added: `--host-deck-force-offset` (old behaviour; reproduces main
+  mongo strokes 4.77 / 8.45 m/s (TU3 4.87 / 8.455). Frames: private/wispp-anim/mongo_push_before_after.mp4 and _contact_sheet.png. Diagnostics added: `--host-deck-force-offset` (old behaviour; reproduces main
   37 / 37 scripts) and `SKATE3_TRACE_CLIP=<name part>` (per-tick sampled clip positions and frame pairs).
 - Regression 37 scripts: all exit 0, 0 graph diagnostics; 27 same outcome, 10 outcome changes, all path / timing (more speed kept
   -> the University-route bump B_BUMP lands on different scripted ticks); details in the research file.

@@ -88,6 +88,11 @@ target, deck vy, speed), `SKATE3_TRACE_CLIP=PUSH` (sampled clip positions and fr
   speed-dependent playback so the low-speed CYC1 clip samples at 8.0129 (pair 8,9) instead of 7.9955 (pair 7,8, VBR
   hold), and the 5th contact target is 8.001 instead of 8.615. Same TU3 block-pair rule, different side of the boundary.
 
+Frames (hidden `--record`, 960x540, same script; ignored `private/wispp-anim/`): `mongo_push_before_after.mp4`
+(left / top = before, right = after, lower half a 3x crop on the board), `mongo_push_contact_sheet.png` (frames 34..48,
+every second: top row before, bottom row after). Before, the board pitches nose-up with the rear wheels off the ground
+on the push ticks; after, it stays flat on four wheels.
+
 ### Open (not resolved here)
 
 - CYC1 contact phase: our first contact tick samples at 0.528 frames and steps ~0.947 frames / tick; the staged Rust
