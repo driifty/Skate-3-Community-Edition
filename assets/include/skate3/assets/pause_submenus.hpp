@@ -141,6 +141,30 @@ private:
     bool edit_ = false;
 };
 
+// HOST (==== controllers ====): extra pages shown with the retail options movie, entered from a host row appended to Game
+// Settings > Control Settings (the controller settings page, tools/deck_viewer/controller_settings_page.hpp). Rows use the
+// retail widgets: "option" (A opens / runs it), "selector" (left / right change it). Text is literal ("#..." for the movie).
+class HostOptionsPage {
+public:
+    enum class Result { stay, refresh, rebuild, close }; // refresh: values (state 50); rebuild: the list (state 1); close: back
+    virtual ~HostOptionsPage() = default;
+    virtual std::string entry_label() const = 0;  // the Control Settings row and its value
+    virtual std::string entry_value() const = 0;
+    virtual void open() = 0;
+    virtual std::string title() const = 0;
+    virtual int count() const = 0;
+    virtual std::string label(int row) const = 0;
+    virtual std::string value(int row) const = 0;
+    virtual std::string widget(int row) const = 0;
+    virtual std::string description(int row) const = 0;
+    virtual bool enabled(int row) const = 0;
+    virtual void highlight(int row) = 0;
+    virtual Result select(int row) = 0;            // A (OnMenuSelect)
+    virtual Result input(FeInput in, int row) = 0; // left / right / X / Y / LB / RB / B
+    virtual Result update(double seconds) = 0;
+    virtual bool captures_input() const = 0;       // a binding capture runs: the menu takes no pad input
+};
+
 // Options > Game Settings: options/options.swf (FE state 45, template 90). Screens and rows are the TU3 tables
 // (CrossbarTables::settings_rows / settings_screens); values live in GameSettings.
 class VideoCalibrationScreen;
@@ -148,6 +172,8 @@ class OptionsScreen final : public RetailScreen {
 public:
     OptionsScreen(std::shared_ptr<const AptMovieContext>, const CrossbarTables&, GameSettings&);
     void set_video_calibration(VideoCalibrationScreen* screen) { calibration_ = screen; }
+    void set_host_page(HostOptionsPage* page) { host_page_ = page; } // ==== controllers ====
+    bool host_page_captures_input() const { return host_page_ && screen_ == host_screen && host_page_->captures_input(); }
     bool free_play = false;      // Video Settings picks screen 6 (free skate) instead of 4 (career)
     bool input(FeInput) override;
     void update(double seconds) override;
@@ -161,9 +187,13 @@ protected:
 private:
     int row_at(int index) const;  // screens[+68][index] (-1 outside the list)
     void change(int row, int direction);
+    void host_result(HostOptionsPage::Result result);
+    std::optional<AptValue> host_native(std::string_view method, int index);
+    static constexpr int control_screen = 9, host_screen = 1000, host_entry_row = 1000; // ==== controllers ====
     const CrossbarTables& tables_;
     GameSettings& settings_;
     VideoCalibrationScreen* calibration_ = nullptr;
+    HostOptionsPage* host_page_ = nullptr;
     int screen_ = 0, selection_ = -1; // Options +68 / +72
 };
 

@@ -15,6 +15,7 @@
 #include <windows.h>
 #include <Xinput.h>
 #include "skate3/input/pad_manager.hpp" // ==== controllers ==== native pads + RPCS3 controller configs
+#include "controller_settings_page.hpp" // ==== controllers ==== the in-game controller settings page
 #include "host_controls.hpp"
 #include "presentation_pose.hpp"
 #include "cas_animation.hpp"
@@ -725,6 +726,7 @@ static bool cas_banks_current(std::filesystem::path skater){
 // ==== controllers ==== the pads (XInput as before, DualShock 3 / 4 / DualSense over HID, RPCS3 controller configs from
 // input_configs; skate3/input/pad_manager.hpp). One per process: map travel re-enters run_viewer with the same arguments.
 std::unique_ptr<skate3::input::pad::Manager> g_pads;
+std::unique_ptr<controller_settings::Page> g_controller_page; // Game Settings > Control Settings > Controller Settings
 int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTravelRequest>& next_map,const std::optional<MapTravelRequest>& arrival,std::shared_ptr<void>& carried_window,std::shared_ptr<void>& carried_renderer,std::unique_ptr<viewer::host::PauseMenuHost>& carried_loader) {
     const auto run_load_began=std::chrono::steady_clock::now();
 #if !defined(SKATE3_HAS_MISSIONS)
@@ -7229,7 +7231,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             pad_options.virtual_bluetooth=virtual_pad_bluetooth;
             pad_options.trace=pad_trace;
             g_pads=std::make_unique<skate3::input::pad::Manager>(pad_options);
+            g_controller_page=std::make_unique<controller_settings::Page>(*g_pads);
         }
+        if(menu&&g_controller_page)menu->set_host_options_page(g_controller_page.get());
         double accumulator = session.active?lab.timestep():0.0; // publish a gameplay pose before revealing a newly entered Free Play session
         // ==== worlds ==== an in-place teleport (Challenge Map location / mission in this world, a same-world walk-in teleport): the same
         // reset as T (without the game owner's ResetSystems / prediction / board reset the physical skater stayed at the old spot and wiped

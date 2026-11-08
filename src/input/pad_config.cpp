@@ -310,49 +310,81 @@ std::optional<InputConfig> parse_input_config(std::string_view text, std::string
         const auto* cfg = node.find("Config");
         if (!cfg) continue;
         if (!cfg->is_map) { warn(*cfg, "Config is not a map"); continue; }
-        for (const auto& [k, v] : cfg->items) {
-            const auto field = std::find_if(fields.begin(), fields.end(), [&](const Field& f) { return f.key == k; });
-            if (field == fields.end()) { warn(v, "unknown Config key \"" + k + "\" ignored"); continue; }
-            std::visit([&](auto member) {
-                using T = std::remove_cvref_t<decltype(out.config.*member)>;
-                if constexpr (std::is_same_v<T, std::string>) {
-                    if (v.is_map) { warn(v, k + " is not a string"); return; }
-                    if (k == "Mouse Movement Mode" && v.scalar != "Relative" && v.scalar != "Absolute") {
-                        warn(v, k + " must be Relative or Absolute, got \"" + v.scalar + "\" (default kept)");
-                        return;
-                    }
-                    out.config.*member = v.scalar;
-                } else if constexpr (std::is_same_v<T, std::uint32_t>) {
-                    const auto n = v.is_map ? std::nullopt : parse_int(v.scalar);
-                    if (!n || *n < field->min || *n > field->max) {
-                        warn(v, k + " must be a whole number from " + std::to_string(field->min) + " to " + std::to_string(field->max) + ", got \"" +
-                                    v.scalar + "\" (default kept)");
-                        return;
-                    }
-                    out.config.*member = static_cast<std::uint32_t>(*n);
-                } else if constexpr (std::is_same_v<T, bool>) {
-                    const auto b = v.is_map ? std::nullopt : parse_bool(v.scalar);
-                    if (!b) { warn(v, k + " must be true or false, got \"" + v.scalar + "\" (default kept)"); return; }
-                    out.config.*member = *b;
-                } else {
-                    if (!v.is_map) { warn(v, k + " must have Axis / Mirrored / Shift"); return; }
-                    MotionAxis& axis = out.config.*member;
-                    if (const auto* a = v.find("Axis")) axis.axis = a->scalar;
-                    if (const auto* m = v.find("Mirrored")) {
-                        if (const auto b = parse_bool(m->scalar)) axis.mirrored = *b;
-                        else warn(*m, k + " Mirrored must be true or false");
-                    }
-                    if (const auto* s = v.find("Shift")) {
-                        const auto n = parse_int(s->scalar);
-                        if (n && *n >= -1023 && *n <= 1023) axis.shift = static_cast<std::int32_t>(*n);
-                        else warn(*s, k + " Shift must be from -1023 to 1023");
-                    }
-                }
-            }, field->member);
-        }
+        std::vector<std::string> field_warnings;
+        out.config = pad_config_from_yaml(out.handler, *cfg, &field_warnings);
+        for (auto& w : field_warnings) config.warnings.push_back(w.insert(w.find(':') + 2, "Player " + std::to_string(player) + ": "));
     }
     if (!any_player) return empty_file_config(); // RPCS3: a missing or empty file gives player 1 the keyboard
     return config;
+}
+
+PadConfig pad_config_from_yaml(Handler handler, const yaml::Node& cfg, std::vector<std::string>* warnings) {
+    PadConfig out = defaults_for(handler);
+    const auto warn = [&](const yaml::Node& at, const std::string& what) {
+        if (warnings) warnings->push_back("line " + std::to_string(at.line) + ": " + what);
+    };
+    for (const auto& [k, v] : cfg.items) {
+        const auto field = std::find_if(fields.begin(), fields.end(), [&](const Field& f) { return f.key == k; });
+        if (field == fields.end()) { warn(v, "unknown Config key \"" + k + "\" ignored"); continue; }
+        std::visit([&](auto member) {
+            using T = std::remove_cvref_t<decltype(out.*member)>;
+            if constexpr (std::is_same_v<T, std::string>) {
+                if (v.is_map) { warn(v, k + " is not a string"); return; }
+                if (k == "Mouse Movement Mode" && v.scalar != "Relative" && v.scalar != "Absolute") {
+                    warn(v, k + " must be Relative or Absolute, got \"" + v.scalar + "\" (default kept)");
+                    return;
+                }
+                out.*member = v.scalar;
+            } else if constexpr (std::is_same_v<T, std::uint32_t>) {
+                const auto n = v.is_map ? std::nullopt : parse_int(v.scalar);
+                if (!n || *n < field->min || *n > field->max) {
+                    warn(v, k + " must be a whole number from " + std::to_string(field->min) + " to " + std::to_string(field->max) + ", got \"" +
+                                v.scalar + "\" (default kept)");
+                    return;
+                }
+                out.*member = static_cast<std::uint32_t>(*n);
+            } else if constexpr (std::is_same_v<T, bool>) {
+                const auto b = v.is_map ? std::nullopt : parse_bool(v.scalar);
+                if (!b) { warn(v, k + " must be true or false, got \"" + v.scalar + "\" (default kept)"); return; }
+                out.*member = *b;
+            } else {
+                if (!v.is_map) { warn(v, k + " must have Axis / Mirrored / Shift"); return; }
+                MotionAxis& axis = out.*member;
+                if (const auto* a = v.find("Axis")) axis.axis = a->scalar;
+                if (const auto* m = v.find("Mirrored")) {
+                    if (const auto b = parse_bool(m->scalar)) axis.mirrored = *b;
+                    else warn(*m, k + " Mirrored must be true or false");
+                }
+                if (const auto* s = v.find("Shift")) {
+                    const auto n = parse_int(s->scalar);
+                    if (n && *n >= -1023 && *n <= 1023) axis.shift = static_cast<std::int32_t>(*n);
+                    else warn(*s, k + " Shift must be from -1023 to 1023");
+                }
+            }
+        }, field->member);
+    }
+    return out;
+}
+
+yaml::Node pad_config_to_yaml(const PadConfig& config) {
+    yaml::Node cfg;
+    cfg.is_map = true;
+    for (const auto& field : fields) {
+        std::visit([&](auto member) {
+            using T = std::remove_cvref_t<decltype(config.*member)>;
+            yaml::Node& item = cfg.set(field.key);
+            if constexpr (std::is_same_v<T, std::string>) item = yaml::Node::value(config.*member);
+            else if constexpr (std::is_same_v<T, std::uint32_t>) item = yaml::Node::value(std::to_string(config.*member));
+            else if constexpr (std::is_same_v<T, bool>) item = yaml::Node::value(config.*member ? "true" : "false");
+            else {
+                const MotionAxis& axis = config.*member;
+                item.set("Axis") = yaml::Node::value(axis.axis);
+                item.set("Mirrored") = yaml::Node::value(axis.mirrored ? "true" : "false");
+                item.set("Shift") = yaml::Node::value(std::to_string(axis.shift));
+            }
+        }, field.member);
+    }
+    return cfg;
 }
 
 std::string write_input_config(const InputConfig& config) {
@@ -362,23 +394,7 @@ std::string write_input_config(const InputConfig& config) {
         yaml::Node& node = root.set("Player " + std::to_string(p + 1) + " Input");
         node.set("Handler") = yaml::Node::value(player.unknown_handler.empty() ? std::string(handler_name(player.handler)) : player.unknown_handler);
         node.set("Device") = yaml::Node::value(player.device);
-        yaml::Node& cfg = node.set("Config");
-        cfg.is_map = true;
-        for (const auto& field : fields) {
-            std::visit([&](auto member) {
-                using T = std::remove_cvref_t<decltype(player.config.*member)>;
-                yaml::Node& item = cfg.set(field.key);
-                if constexpr (std::is_same_v<T, std::string>) item = yaml::Node::value(player.config.*member);
-                else if constexpr (std::is_same_v<T, std::uint32_t>) item = yaml::Node::value(std::to_string(player.config.*member));
-                else if constexpr (std::is_same_v<T, bool>) item = yaml::Node::value(player.config.*member ? "true" : "false");
-                else {
-                    const MotionAxis& axis = player.config.*member;
-                    item.set("Axis") = yaml::Node::value(axis.axis);
-                    item.set("Mirrored") = yaml::Node::value(axis.mirrored ? "true" : "false");
-                    item.set("Shift") = yaml::Node::value(std::to_string(axis.shift));
-                }
-            }, field.member);
-        }
+        node.set("Config") = pad_config_to_yaml(player.config);
         node.set("Buddy Device") = yaml::Node::value(player.buddy_device);
         if (player.saved_configurations) node.set("Saved Configurations") = *player.saved_configurations;
     }

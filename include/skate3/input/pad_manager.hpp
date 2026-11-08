@@ -59,6 +59,7 @@ public:
     bool automatic() const { return automatic_; }
     const InputConfig& config() const { return config_; }
     const ResolvedProfile& profile() const { return profile_; }
+    const std::filesystem::path& input_configs() const { return options_.input_configs; }
     // Replaces the active config (the settings page); `save` writes it to the profile file (creating global\<name>.yml for
     // automatic mode) and makes it the active configuration.
     bool apply(const InputConfig& config, bool save, const std::string& profile_name, std::string* error = nullptr);

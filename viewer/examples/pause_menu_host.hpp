@@ -177,6 +177,8 @@ public:
     assets::HudObjectiveScreen* hud_objective_screen()const{return hud_objective.get();}
     assets::HudDistanceScreen* hud_distance_screen()const{return hud_distance.get();}
     assets::FreeSkateOptionsScreen* freeskate_options_screen()const{return freeskate_options.get();}
+    // ==== controllers ==== Game Settings > Control Settings > Controller Settings (a host page in the retail options movie)
+    void set_host_options_page(assets::HostOptionsPage* page){if(options_)options_->set_host_page(page);}
     assets::FreeSkateOptionsModel& freeskate_options_model(){return freeskate_model;}
     // ==== session marker ==== the LB quick menu (hud2/hudphonelist) and its model; the host opens / closes it.
     assets::PhoneListScreen* phone_list_screen()const{return phone_list.get();}
@@ -548,6 +550,7 @@ public:
         const auto pressed=[&](WORD b){return (buttons&b)!=0&&(previous_buttons&b)==0;};
         const auto directions=fe_directions(buttons,dt);
         const bool tu3_editor=object_dropper_&&park_edit_.sim&&pause_fe->current_screen()==object_dropper_.get(); // FE state 53 or 55 (world spawner)
+        const bool host_capture=options_&&options_->host_page_captures_input(); // ==== controllers ==== a binding capture reads the pad itself
         if (freeskate_options&&freeskate_options->is_open()&&!pause_fe->active()) { // opened without the pause menu (--freeskate-options): the pad drives only this screen
             if (pressed(XINPUT_GAMEPAD_B)) freeskate_options->input(FeInput::back);
             for (const auto d : directions) freeskate_options->input(d);
@@ -571,8 +574,8 @@ public:
             if(park_edit_.fe_mode==2)for(const auto d:directions)pause_fe->input(d); // the catalogue lists (the sticks drive the cursor elsewhere)
             previous_buttons=buttons;
         } else
-        if (pressed(XINPUT_GAMEPAD_START)&&entry_model.view!=assets::MissionEntryModel::View::confirmation&&!cas_open()&&!replay_active()) pause_fe->toggle(); // the replay editor reads Start itself (help) // Edit Skater: Start is not a pause
-        if (!tu3_editor&&pause_fe->active()&&!replay_active()) { // the replay editor reads the pad itself (replay_frame)
+        if (!host_capture&&pressed(XINPUT_GAMEPAD_START)&&entry_model.view!=assets::MissionEntryModel::View::confirmation&&!cas_open()&&!replay_active()) pause_fe->toggle(); // the replay editor reads Start itself (help) // Edit Skater: Start is not a pause
+        if (!host_capture&&!tu3_editor&&pause_fe->active()&&!replay_active()) { // the replay editor reads the pad itself (replay_frame)
             if (pressed(XINPUT_GAMEPAD_A)) pause_fe->input(FeInput::select);
             if (pressed(XINPUT_GAMEPAD_B)) pause_fe->input(FeInput::back);
             if (pressed(XINPUT_GAMEPAD_Y)) pause_fe->input(FeInput::legend);

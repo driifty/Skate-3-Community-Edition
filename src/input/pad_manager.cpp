@@ -81,15 +81,16 @@ std::string connection(const HidPad& pad) {
     return pad.info.bluetooth ? "Bluetooth" : "USB";
 }
 
-// The scripted virtual pad (--virtual-pad): neutral, then Cross held (push), Cross + left stick right, R2 + left stick up,
-// d-pad up, Circle, neutral. Frame numbers count poll() calls.
+// The scripted virtual pad (--virtual-pad), by poll() call: 0-59 neutral, 60-179 Cross (push), 180-239 Cross + left stick
+// right, 240-269 neutral, 270-329 R2 200 + left stick up, 330-359 neutral, 360-389 d-pad up, 390-419 neutral, 420-434
+// Circle, then neutral.
 ps::Synthetic virtual_script(std::uint64_t frame) {
     ps::Synthetic s;
     if (frame >= 60 && frame < 240) s.cross = true;
     if (frame >= 180 && frame < 240) s.lx = 255;
-    if (frame >= 240 && frame < 300) { s.r2 = 200; s.ly = 0; }
-    if (frame >= 300 && frame < 330) s.hat = 0;
-    if (frame >= 330 && frame < 345) s.circle = true;
+    if (frame >= 270 && frame < 330) { s.r2 = 200; s.ly = 0; }
+    if (frame >= 360 && frame < 390) s.hat = 0;
+    if (frame >= 420 && frame < 435) s.circle = true;
     return s;
 }
 

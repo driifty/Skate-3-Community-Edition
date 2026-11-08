@@ -436,7 +436,35 @@ OptionsScreen::OptionsScreen(std::shared_ptr<const AptMovieContext> movie, const
     if (tables_.settings_rows.empty() || tables_.settings_screens.empty()) events.push_back("GameSettings: no settings tables in the executable image");
 }
 bool OptionsScreen::is_open() const { return RetailScreen::is_open() || (calibration_ && calibration_->is_open()); }
-void OptionsScreen::update(double seconds) { RetailScreen::update(seconds); if (calibration_ && calibration_->is_open()) calibration_->update(seconds); }
+void OptionsScreen::update(double seconds) {
+    RetailScreen::update(seconds);
+    if (calibration_ && calibration_->is_open()) calibration_->update(seconds);
+    if (host_page_ && screen_ == host_screen && RetailScreen::is_open()) host_result(host_page_->update(seconds)); // ==== controllers ====
+}
+void OptionsScreen::host_result(HostOptionsPage::Result result) {
+    switch (result) {
+    case HostOptionsPage::Result::stay: break;
+    case HostOptionsPage::Result::refresh: queue_state(50); break; // the values (as after a retail left / right)
+    case HostOptionsPage::Result::rebuild: queue_state(1); break;  // the list
+    case HostOptionsPage::Result::close: screen_ = control_screen; queue_state(1); break;
+    }
+}
+std::optional<AptValue> OptionsScreen::host_native(std::string_view method, int index) {
+    const auto literal = [](std::string s) { return AptValue::of("#" + s); };
+    if (method == "GameSettings_GetNumOptions") return AptValue::of(host_page_->count());
+    if (method == "GameSettings_GetScreenTitle") return literal(host_page_->title());
+    if (method == "GameSettings_GetOptionType") return AptValue::of(host_page_->widget(index));
+    if (method == "GameSettings_GetOptionTitle") return literal(host_page_->label(index));
+    if (method == "GameSettings_GetIntegerValue") return AptValue::of(0);
+    if (method == "GameSettings_GetStringValue") return literal(host_page_->value(index));
+    if (method == "GameSettings_GetValueDescription") return literal(host_page_->description(index));
+    if (method == "GameSettings_GetButtonHelpTextA") return AptValue::of(host_page_->widget(index) == "option" ? "ID_COMMON_SELECT" : "#");
+    if (method == "GameSettings_GetButtonHelpTextB") return AptValue::of("ID_COMMON_BACK");
+    if (method == "OnMenuGetItemEnabled") return AptValue::of(host_page_->enabled(index));
+    if (method == "OnMenuHilight") { selection_ = index; host_page_->highlight(index); return AptValue{}; }
+    if (method == "OnMenuSelect") { host_result(host_page_->select(index)); return AptValue{}; }
+    return std::nullopt;
+}
 void OptionsScreen::render(std::vector<render::UiVertex>& v, std::vector<render::UiBatch>& b) const {
     if (calibration_ && calibration_->is_open()) calibration_->render(v, b); // state 51 is pushed over Options
     else RetailScreen::render(v, b);
@@ -446,8 +474,10 @@ bool OptionsScreen::input(FeInput in) {
     return RetailScreen::input(in);
 }
 int OptionsScreen::row_at(int index) const {
+    if (screen_ == host_screen) return host_page_ && index >= 0 && index < host_page_->count() ? index : -1;
     if (screen_ < 0 || static_cast<std::size_t>(screen_) >= tables_.settings_screens.size()) return -1;
     const auto& rows = tables_.settings_screens[static_cast<std::size_t>(screen_)].rows;
+    if (host_page_ && screen_ == control_screen && index == static_cast<int>(rows.size())) return host_entry_row; // ==== controllers ====
     return index >= 0 && static_cast<std::size_t>(index) < rows.size() ? rows[static_cast<std::size_t>(index)] : -1;
 }
 void OptionsScreen::on_open() { // OnEnter 0x8260BF58 (+68 = 0) and intro complete 0x8260C010: SetScreenState(1)
@@ -484,6 +514,16 @@ void OptionsScreen::change(int row, int direction) { // ReceiveInput 0x8260C258,
     queue_state(50);
 }
 bool OptionsScreen::on_input(FeInput in) {
+    if (host_page_ && screen_ == host_screen) { // ==== controllers ==== the host page (up / down / A stay with the movie)
+        if (host_page_->captures_input()) return false;
+        switch (in) {
+        case FeInput::back: case FeInput::left: case FeInput::right: case FeInput::option: case FeInput::legend:
+        case FeInput::tab_next: case FeInput::tab_previous:
+            host_result(host_page_->input(in, selection_));
+            return false;
+        default: update_input(key_of(in)); return false;
+        }
+    }
     const int row = row_at(selection_);
     switch (in) {
     case FeInput::back:
@@ -501,8 +541,19 @@ bool OptionsScreen::on_input(FeInput in) {
 std::optional<AptValue> OptionsScreen::native(std::string_view object, std::string_view method, std::span<const AptValue> args) {
     if (object != "Game") return std::nullopt;
     const int index = static_cast<int>(arg_number(args, method.starts_with("OnMenu") ? 1 : 0));
+    if (host_page_ && screen_ == host_screen) // ==== controllers ====
+        if (auto value = host_native(method, index)) return value;
     const int row = row_at(index);
     const auto& rows = tables_.settings_rows;
+    if (row == host_entry_row && host_page_) { // ==== controllers ==== Control Settings > Controller Settings
+        if (method == "GameSettings_GetOptionType") return AptValue::of("option");
+        if (method == "GameSettings_GetOptionTitle") return AptValue::of("#" + host_page_->entry_label());
+        if (method == "GameSettings_GetStringValue") return AptValue::of("#" + host_page_->entry_value());
+        if (method == "GameSettings_GetValueDescription") return AptValue::of("#");
+        if (method == "GameSettings_GetButtonHelpTextA") return AptValue::of("ID_COMMON_SELECT");
+        if (method == "OnMenuGetItemEnabled") return AptValue::of(true);
+        if (method == "OnMenuSelect") { host_page_->open(); screen_ = host_screen; queue_state(1); events.push_back("GameSettings host page"); return AptValue{}; }
+    }
     if (method == "GameSettings_GetNumOptions") { // 0x825A6F70: stops before the SFX pack row while SfxPackCount() <= 1
         int n = 0;
         while (row_at(n) >= 0 && row_at(n) != row_sfx_pack) ++n; // aud_sound_sets has one ("default") collection: count 1

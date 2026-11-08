@@ -2,6 +2,10 @@
 // the profile lookup (research/RPCS3_INPUT_CONFIG.md, RPCS3_PAD_HANDLERS.md). Argument: tests/data/input_configs.
 #include "skate3/input/pad_config.hpp"
 #include "skate3/input/pad_mapping.hpp"
+#if defined(_WIN32)
+#include "skate3/input/pad_manager.hpp"
+#include "skate3/input/pad_settings.hpp"
+#endif
 #include "skate3/input/ps_pads.hpp"
 #include "skate3/input/yaml_lite.hpp"
 
@@ -32,7 +36,9 @@ std::string read(const std::string& name) {
     std::ifstream in(data / name, std::ios::binary);
     std::ostringstream s;
     s << in.rdbuf();
-    return s.str();
+    std::string text = s.str();
+    std::erase(text, '\r'); // a checkout with core.autocrlf gives CRLF files; RPCS3 writes LF
+    return text;
 }
 
 InputConfig load(const std::string& name) {
@@ -429,6 +435,83 @@ void profile_tests() {
     fs::remove_all(root, ec);
 }
 
+#if defined(_WIN32)
+// The in-game settings page and the pad manager, driven by the scripted virtual DualShock 4 (no real devices are read).
+void manager_and_page_tests() {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / ("skate3_pad_page_" + std::to_string(std::rand()));
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    fs::create_directories(root);
+    std::ostringstream log;
+    ManagerOptions options;
+    options.input_configs = root;
+    options.real_devices = false;
+    options.virtual_pad = ps::Model::ds4;
+    options.trace = true;
+    options.log = &log;
+    Manager pads(options);
+    CHECK(pads.automatic());
+    std::array<std::optional<SlotState>, game_slots> slots;
+    std::uint64_t frame = 0;
+    const auto poll = [&] { pads.poll(slots, 1.0 / 60.0); ++frame; };
+    poll();
+    CHECK(slots[0] && !slots[1] && pads.slot_source(0).starts_with("DS4 Pad #1"));
+    while (frame < 100) poll(); // Cross held from frame 60: A
+    CHECK(slots[0] && slots[0]->pad.buttons == xbox::a);
+    CHECK(log.str().find("PAD slot 0: DS4 Pad #1 (virtual, USB reports, automatic)") != std::string::npos);
+    CHECK(log.str().find("PAD_STATE frame=") != std::string::npos);
+
+    SettingsPage page(pads);
+    page.open();
+    CHECK(page.title() == "Controller Settings - Player 1");
+    CHECK(page.rows().size() == 9 && page.rows()[0].value == "DualShock 4" && page.rows()[1].value == "DS4 Pad #1" && page.rows()[2].value == "Automatic");
+    CHECK(page.select(3) == SettingsPage::Result::rebuild); // Buttons
+    CHECK(page.select(0) == SettingsPage::Result::rebuild); // Face Buttons
+    CHECK(page.rows()[0].label == "Cross" && page.rows()[0].value == "Cross");
+    while (frame < 245) poll(); // all released from frame 240
+    page.select(0);         // bind Cross: R2 + left stick up are held together at frames 270-329
+    CHECK(page.capturing() && page.rows()[0].value == "[ Waiting 5 ]");
+    while (page.capturing() && frame < 400) { poll(); page.update(1.0 / 60.0); }
+    CHECK(!page.capturing() && page.rows()[0].value == "LS Y+ + R2");
+    page.clear(1); // Circle unbound
+    CHECK(page.rows()[1].value == "-");
+    page.back();
+    page.back();
+    // Switching the handler keeps the old handler's settings in Saved Configurations and brings them back.
+    page.change(0, 1);
+    CHECK(page.rows()[0].value == "DualSense" && page.editing().players[0].saved_configurations.has_value());
+    page.change(0, -1);
+    CHECK(page.rows()[0].value == "DualShock 4" && page.editing().players[0].config.cross == "LS Y+&R2");
+    // Save from automatic mode: global\Default.yml, active, the manager switches to config mode.
+    CHECK(page.dirty());
+    page.select(7);
+    CHECK(!pads.automatic() && pads.profile().profile == "Default" && fs::exists(root / "global" / "Default.yml"));
+    CHECK(!page.dirty());
+    {
+        std::ifstream in(root / "global" / "Default.yml");
+        std::ostringstream text;
+        text << in.rdbuf();
+        const auto saved = parse_input_config(text.str());
+        CHECK(saved && saved->players[0].handler == Handler::ds4 && saved->players[0].config.cross == "LS Y+&R2" &&
+              saved->players[0].config.circle.empty() && saved->players[0].config.vendor_id == 1356);
+    }
+    CHECK(resolve_profile(root).profile == "Default");
+    // Unsaved changes: the first B warns, the second leaves.
+    page.select(4); // Sticks
+    page.change(0, 1);
+    CHECK(page.rows()[0].value == "42"); // 40 + 255 / 100
+    page.back();
+    CHECK(page.back() == SettingsPage::Result::refresh && page.is_open());
+    CHECK(page.back() == SettingsPage::Result::close && !page.is_open());
+    // Players 2-4 start as Null: their binding pages are disabled.
+    page.open();
+    page.switch_player(1);
+    CHECK(page.title() == "Controller Settings - Player 2" && page.rows()[0].value == "Null" && !page.rows()[3].enabled);
+    fs::remove_all(root, ec);
+}
+#endif
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -442,6 +525,9 @@ int main(int argc, char** argv) {
     mapping_tests();
     report_tests();
     profile_tests();
+#if defined(_WIN32)
+    manager_and_page_tests();
+#endif
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

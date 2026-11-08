@@ -115,6 +115,9 @@ std::optional<InputConfig> parse_input_config(std::string_view text, std::string
 std::string write_input_config(const InputConfig& config);
 // RPCS3's config for a missing or empty file: player 1 = Keyboard, the rest Null.
 InputConfig empty_file_config();
+// One "Config" node <-> PadConfig (keys the node leaves out take the handler's defaults). Warnings read "line N: ...".
+PadConfig pad_config_from_yaml(Handler handler, const yaml::Node& config, std::vector<std::string>* warnings = nullptr);
+yaml::Node pad_config_to_yaml(const PadConfig& config);
 
 // Button mapping strings: combos separated by ',' (any one presses the button), buttons in a combo joined by '&' (all
 // together). "" = unbound. RPCS3 writes each combo's names sorted and the combos sorted; readers accept any order.
