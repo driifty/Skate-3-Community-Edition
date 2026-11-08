@@ -1,3 +1,12 @@
+PLAYTEST BUILD 681880 (2026-11-08, Claude side session playtest-binds; user: "Yes, use 3.33%"): the online-speed session found
+the real mechanism (research/ONLINE_SPEED.md, f98a4d2: TU3 OnlineNetwork::UpdateInputRate 82746FC0 sets the game timer to 62 Hz
+with another player in the session, ticks still 1/60 s), so online_speed_percent defaults to 62 / 60 - 1 = 3.33 (69dfc2c, main
+fast-forwarded; was 3.17). Hidden pair: 1245 vs 1206 ticks over 600 frames (1.032). Playtest refreshed in place, NOT zipped: exe
+md5 bf528ab60ebe, BUILD_ID 681880, config.ini online speed comment + [dev] online_speed_percent = 3.33 (the user's online_speed
+= on and debug_camera = on kept), README "3.3% faster, like the real game online". Previous files in the scratchpad
+playtest-before-681880. Smoke via C:\S3PT (save restored): exit 0, CONFIG 3.33 / on / debug on, debug camera spawn placed the
+deck, SHUTDOWN clean.
+
 PLAYTEST BUILD 330178 (2026-11-08, Claude side session playtest-binds; user: "Merge + refresh"): playtest-binds (694083f: F2
 debug camera, config.ini [dev]) merged into main e648e09; build-dist\Skate3Native-playtest refreshed in place, NOT zipped. exe =
 build-playtestux e648e09 (md5 2b5de979e80a, was 29974fabdff5 = 700224). BUILD_ID 330178 in launch.bat / README; README: online
