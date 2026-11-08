@@ -1,3 +1,23 @@
+WISPP ANIMATION FIXES / MONGO PUSH (2026-11-08, Claude side session, branch `wispp-anim-fixes`, worktree `..\skate3-wisppanim`
+off main 73e3cff, build dir `build-wisppanim` with run.bat; NOT pushed or merged; user: "we need to repull rust build and look at the
+animation fixes that wispp has added to the skate 3 physics specifically around animations, the bug was originally discovered
+because mongo pushing wasnt "looking" right compared to everything else"). Full write-up: research/WISPP_ANIM_FIXES.md.
+- References: `skate 2 rust rewrite` pulled --ff-only 07a42a8 -> c7f9fb2 (0.3.3); `skate 3 recomp` has 28 local modified files
+  (left alone), fetched only, origin/main still 2e16697. Wispp's 0.3.3 changelog: "Fixed an animation related issue ... mongo pushes".
+- Wispp's animation fixes: (1) VBR block-pair sampling and (2) fetch-time packing were ALREADY in our port (pose_math.cpp
+  sample_key_vbr, pose_evaluator.cpp deferred_command_inputs; SkaterAnimation defaults). (3) board forces at the deck's centre of mass
+  was MISSING: our ground settings read physicsdeck "default" DeckForceYOffset (0.05); TU3's Skateboard binds the "debug" collection
+  (82C0114C..78, key 550740B00AA8D4AC), ApplyForces 82C0373C..78 falls back to 830D0850 = 0.0, stock "debug" has no such field ->
+  PORTED (ground_riding.hpp Settings::deck_force_y_offset). Skitching / online contact cap / other 0.3.x features: not animation,
+  not ported.
+- Effect (Easy, hold A / hold X from rest): deck vertical bounce while pushing 0.19 -> 0.02 m/s, no speed dip after strokes;
+  mongo strokes 4.77 / 8.45 m/s (TU3 4.87 / 8.455). Diagnostics added: `--host-deck-force-offset` (old behaviour; reproduces main
+  37 / 37 scripts) and `SKATE3_TRACE_CLIP=<name part>` (per-tick sampled clip positions and frame pairs).
+- Regression 37 scripts: all exit 0, 0 graph diagnostics; 27 same outcome, 10 outcome changes, all path / timing (more speed kept
+  -> the University-route bump B_BUMP lands on different scripted ticks); details in the research file.
+- Open: CYC1 contact phase (ours 0.528 + 0.947 frame / tick; staged Rust reference recordings 0.656 + 0.981; Wispp's TU3 push targets
+  5-10% above ours on contact ticks 1-5) needs a TU3 trace with clip times; the 10 fixed-tick scripts could be re-timed.
+
 PLAYTEST BUILD 681880 (2026-11-08, Claude side session playtest-binds; user: "Yes, use 3.33%"): the online-speed session found
 the real mechanism (research/ONLINE_SPEED.md, f98a4d2: TU3 OnlineNetwork::UpdateInputRate 82746FC0 sets the game timer to 62 Hz
 with another player in the session, ticks still 1/60 s), so online_speed_percent defaults to 62 / 60 - 1 = 3.33 (69dfc2c, main

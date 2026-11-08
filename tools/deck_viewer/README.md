@@ -2647,6 +2647,12 @@ presets On Screen Help. Menu data comes from `python tools/menus/export_menu_dat
   tick caused frame spikes during manuals). The `GRAPH_SKATER pop` line also gives
   the animation COM and deck heights at the pop (see research/OLLIE_PATH.md
   "Height check").
+- `--host-deck-force-offset` (diagnostic): board forces act 5 cm above the deck's
+  centre of mass (physicsdeck "default" DeckForceYOffset 0.05), the previous
+  behaviour; TU3 reads the "debug" collection, stock 0 (research/WISPP_ANIM_FIXES.md).
+  `SKATE3_TRACE_CLIP=<name part>` (environment) prints a `CLIP` line for every sampled
+  clip whose name contains it: sampled time and previous time after the deferred
+  encoding, frame position, frame pairs (`vbr` = across an 8-frame block).
 - `--host-wallride` (diagnostic): no wall ride feed, the previous behaviour
   (empty wall-contact record, the HOST mean lab wheel / overall contact
   normals, Processed576 = world up, Ground316 / Air 444 false, no BoardGround

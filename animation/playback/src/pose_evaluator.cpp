@@ -29,6 +29,7 @@ std::uint32_t command_field(float product, unsigned bits) {
 // clip whose name contains it, with the sampled (after any deferred encoding) time and
 // previous time, the frame position and the frame pair each selects. "vbr" marks a pair
 // across an 8-frame block, where VbrBlockBoundary holds the second key (82D1E0C0..E0).
+// Written to stdout (synchronised with std::cout) so the lines stay whole in viewer logs.
 // The counterpart of the Skate 2 Rust port's SKATE2_TRACE_SKATE3_CLIP.
 void trace_clip(const ClipSamples& clip, const PoseCommand& command) {
     static const std::string filter = [] {
@@ -50,7 +51,7 @@ void trace_clip(const ClipSamples& clip, const PoseCommand& command) {
         const bool vbr = s.first / 8 != s.second / 8 && (s.first % 8 == 7 || s.second % 8 == 0);
         return std::to_string(s.first) + "," + std::to_string(s.second) + "," + std::to_string(s.coefficient) + (vbr ? " vbr" : "");
     };
-    std::fprintf(stderr, "CLIP %s time %.9f (%08x) previous %.9f position %.7f pair %s previous_pair %s loops %u\n",
+    std::fprintf(stdout, "CLIP %s time %.9f (%08x) previous %.9f position %.7f pair %s previous_pair %s loops %u\n",
                  command.name.c_str(), command.time, std::bit_cast<std::uint32_t>(command.time), command.previous_time,
                  command.time * fps, pair(command.time).c_str(), pair(command.previous_time).c_str(),
                  static_cast<unsigned>(command.loops));
