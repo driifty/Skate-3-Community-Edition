@@ -14,6 +14,7 @@
 #include "skate3/viewer/scene_sun.hpp"
 #include <windows.h>
 #include <Xinput.h>
+#include "skate3/input/pad_manager.hpp" // ==== controllers ==== native pads + RPCS3 controller configs
 #include "host_controls.hpp"
 #include "presentation_pose.hpp"
 #include "cas_animation.hpp"
@@ -721,6 +722,9 @@ static bool cas_banks_current(std::filesystem::path skater){
     }
     return static_cast<bool>(in);
 }
+// ==== controllers ==== the pads (XInput as before, DualShock 3 / 4 / DualSense over HID, RPCS3 controller configs from
+// input_configs; skate3/input/pad_manager.hpp). One per process: map travel re-enters run_viewer with the same arguments.
+std::unique_ptr<skate3::input::pad::Manager> g_pads;
 int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTravelRequest>& next_map,const std::optional<MapTravelRequest>& arrival,std::shared_ptr<void>& carried_window,std::shared_ptr<void>& carried_renderer,std::unique_ptr<viewer::host::PauseMenuHost>& carried_loader) {
     const auto run_load_began=std::chrono::steady_clock::now();
 #if !defined(SKATE3_HAS_MISSIONS)
@@ -813,6 +817,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool lw_enabled=false; // --living-world: pedestrians / traffic / AI skaters (living_world.hpp, research/LIVING_WORLD.md)
         std::vector<std::string> lw_skate_with; // --lw-skate-with a,b,c: Call Skater's called pros (recipes; reserved AI slots, max 3)
         bool controller_enabled=true;
+        std::filesystem::path input_configs_dir;      // ==== controllers ==== --input-configs
+        std::string controller_profile;               // ==== controllers ==== config.ini controller_profile / --controller-profile
+        std::optional<skate3::input::ps::Model> virtual_pad;bool virtual_pad_bluetooth=false,pad_trace=false; // --virtual-pad / --pad-trace
         bool load_retail_board = true, wire_volumes = false, explicit_board_model = false;
         std::filesystem::path board_model = "private/retail-board/board.s3skater";
         // Graph skater inputs: the owned stock install (private/stock/data/{anim,state,joystick})
@@ -1044,6 +1051,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(config.online_speed)online_speed=*config.online_speed;
                 if(config.online_speed_percent)online_speed_percent=*config.online_speed_percent;
                 if(config.debug_camera)debug_camera_enabled=*config.debug_camera;
+                if(config.controller_profile)controller_profile=*config.controller_profile;
+                if(config.pad_trace)pad_trace=*config.pad_trace;
                 continue;}
             if(arg=="--online-speed"){online_speed=true;continue;} // ==== playtest ==== the comp community's online speed
             if(arg=="--online-speed-percent"&&i+1<argc){online_speed_percent=std::clamp(std::stod(argv[++i]),0.,100.);continue;}
@@ -1062,6 +1071,18 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if (arg == "--start-paused") { start_paused = true; continue; }
             if (arg == "--pick-test") { options.pick_test = true; continue; }
             if (arg == "--no-controller") { controller_enabled = false; continue; }
+            // ==== controllers ==== --input-configs DIR (RPCS3's input_configs layout; default: input_configs next to the exe),
+            // --controller-profile NAME (global\NAME.yml, like RPCS3's --input-config), --virtual-pad ds4|dualsense|ds3[:bt] (a
+            // scripted pad for hidden tests, works with --no-controller), --pad-trace (a PAD_STATE line whenever a pad word changes).
+            if(arg=="--input-configs"&&i+1<argc){input_configs_dir=argv[++i];continue;}
+            if(arg=="--controller-profile"&&i+1<argc){controller_profile=argv[++i];continue;}
+            if(arg=="--pad-trace"){pad_trace=true;continue;}
+            if(arg=="--virtual-pad"&&i+1<argc){
+                std::string v=argv[++i];
+                virtual_pad_bluetooth=v.ends_with(":bt");if(virtual_pad_bluetooth)v.resize(v.size()-3);
+                if(v=="ds4")virtual_pad=skate3::input::ps::Model::ds4;else if(v=="dualsense")virtual_pad=skate3::input::ps::Model::dualsense;
+                else if(v=="ds3")virtual_pad=skate3::input::ps::Model::ds3;else std::cout<<"--virtual-pad: ds4, dualsense or ds3 (\""<<v<<"\" ignored)\n";
+                continue;}
             if (arg == "--no-retail-camera") { retail_camera = false; continue; }
             if (arg == "--no-camera-shake") { camera_shake = false; continue; }
             if (arg == "--camera-goofy") { camera_goofy = true; continue; }
@@ -7191,9 +7212,24 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::cout<<"POSE_PRESENTATION "<<(interpolate_poses?"interpolated (physics unchanged)":"raw fixed ticks")<<'\n';
         viewer::host::RawPad previous_pad{};
         int controller_slot=-1;
-        // XInputGetState on an empty slot costs ~0.2 ms of CPU each (measured, 2026-11-03): an empty slot is polled again a second
-        // later, not every frame (Microsoft's XInput guidance), so a new controller still connects within a second.
-        std::array<std::chrono::steady_clock::time_point,XUSER_MAX_COUNT> empty_slot_retry{};
+        // ==== controllers ==== the pad manager polls XInput as this loop did (XInputGetState on an empty slot costs ~0.2 ms of
+        // CPU each, measured 2026-11-03: an empty slot is polled again a second later, so a new controller still connects within
+        // a second) and adds the PlayStation pads / RPCS3 configs (skate3/input/pad_manager.hpp).
+        if(!g_pads&&(controller_enabled||virtual_pad)){
+            skate3::input::pad::ManagerOptions pad_options;
+            if(input_configs_dir.empty()){
+                std::array<wchar_t,32768> exe{};
+                const DWORD length=GetModuleFileNameW(nullptr,exe.data(),static_cast<DWORD>(exe.size()));
+                input_configs_dir=std::filesystem::path(std::wstring(exe.data(),length)).parent_path()/"input_configs";
+            }
+            pad_options.input_configs=input_configs_dir;
+            pad_options.profile=controller_profile;
+            pad_options.real_devices=controller_enabled;
+            pad_options.virtual_pad=virtual_pad;
+            pad_options.virtual_bluetooth=virtual_pad_bluetooth;
+            pad_options.trace=pad_trace;
+            g_pads=std::make_unique<skate3::input::pad::Manager>(pad_options);
+        }
         double accumulator = session.active?lab.timestep():0.0; // publish a gameplay pose before revealing a newly entered Free Play session
         // ==== worlds ==== an in-place teleport (Challenge Map location / mission in this world, a same-world walk-in teleport): the same
         // reset as T (without the game owner's ResetSystems / prediction / board reset the physical skater stayed at the old spot and wiped
@@ -7238,18 +7274,21 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             XINPUT_STATE pad_state{};
             int found_slot=-1;
             gs::Pads frame_pads{};
-            if(controller_enabled)for(DWORD slot=0;slot<XUSER_MAX_COUNT;++slot){
-                if(now<empty_slot_retry[slot])continue;
-                XINPUT_STATE slot_state{};
-                if(XInputGetState(slot,&slot_state)!=ERROR_SUCCESS){empty_slot_retry[slot]=now+std::chrono::seconds(1);continue;}
-                XINPUT_CAPABILITIES caps{};const bool subtype_7=XInputGetCapabilities(slot,0,&caps)==ERROR_SUCCESS&&caps.SubType==7;
-                const auto& g=slot_state.Gamepad;
-                frame_pads[slot]=gs::PadState{g.wButtons,g.bLeftTrigger,g.bRightTrigger,g.sThumbLX,g.sThumbLY,g.sThumbRX,g.sThumbRY,subtype_7};
-                if(found_slot<0){found_slot=static_cast<int>(slot);pad_state=slot_state;}
+            if(g_pads){ // ==== controllers ==== the four slots' pad words (XInput pads unchanged; PS pads / RPCS3 configs mapped)
+                std::array<std::optional<skate3::input::pad::SlotState>,skate3::input::pad::game_slots> slots;
+                g_pads->poll(slots,raw_frame_seconds);
+                for(DWORD slot=0;slot<XUSER_MAX_COUNT;++slot){
+                    if(!slots[slot])continue;
+                    const auto& g=slots[slot]->pad;
+                    frame_pads[slot]=gs::PadState{g.buttons,g.left_trigger,g.right_trigger,g.left_x,g.left_y,g.right_x,g.right_y,slots[slot]->subtype_7};
+                    if(found_slot<0){found_slot=static_cast<int>(slot);pad_state.Gamepad=XINPUT_GAMEPAD{g.buttons,g.left_trigger,g.right_trigger,g.left_x,g.left_y,g.right_x,g.right_y};}
+                }
             }
             if(found_slot!=controller_slot) {
                 controller_slot=found_slot;previous_pad={};
-                std::cout<<"XInput "<<(found_slot>=0?"connected slot ":"disconnected ")<<found_slot<<'\n';
+                std::cout<<"Controller "<<(found_slot>=0?"connected slot ":"disconnected ")<<found_slot;
+                if(found_slot>=0&&g_pads)std::cout<<" ("<<g_pads->slot_source(static_cast<std::size_t>(found_slot))<<')';
+                std::cout<<'\n';
             }
             { // ==== playtest ==== debug camera (config.ini [dev] debug_camera, HOST tool): F2 freezes the game and flies a free camera
               // on the controller (left stick moves along the view, right stick looks, RT / LT up / down, hold A x4, hold X x0.25);

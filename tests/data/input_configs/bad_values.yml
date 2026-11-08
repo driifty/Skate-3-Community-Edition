@@ -1,0 +1,15 @@
+Player 1 Input:
+  Handler: DualShock 4
+  Device: "DS4 Pad #1"
+  Config:
+    Left Stick Multiplier: 500
+    Color Value R: red
+    Orientation Enabled: maybe
+    Mouse Movement Mode: Sideways
+    Not A Real Key: 1
+    Cross: Cross&Nonexistent
+  Extra Key: 1
+Player 9 Input:
+  Handler: DualShock 4
+Player 2 Input:
+  Handler: Skateboard Deluxe

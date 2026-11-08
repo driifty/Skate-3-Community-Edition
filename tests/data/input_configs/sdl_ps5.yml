@@ -1,0 +1,17 @@
+Player 1 Input:
+  Handler: SDL
+  Device: PS5 Controller 1
+  Config:
+    Left Stick Left: LS X-
+    Left Stick Down: LS Y-
+    Left Stick Right: LS X+
+    Left Stick Up: LS Y+
+    Cross: South
+    Circle: East
+    Square: West
+    Triangle: North
+    L2: LT
+    R2: RT
+    PS Button: Back&Start,Guide
+    Left Stick Deadzone: 8000
+    Left Trigger Threshold: 3277

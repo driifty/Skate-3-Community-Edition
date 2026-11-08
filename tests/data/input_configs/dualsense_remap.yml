@@ -1,0 +1,22 @@
+# Hand-edited DualSense profile: Cross and Square swapped, R2 also on R1, a higher trigger threshold, bigger deadzone.
+Player 1 Input:
+  Handler: DualSense
+  Device: "DualSense Pad #1"
+  Config:
+    Cross: Square
+    Square: Cross
+    R2: "R1,R2"
+    Left Trigger Threshold: 64
+    Left Stick Deadzone: 100   # 0..255 on a DualSense
+    Left Stick Anti-Deadzone: 0
+    Left Pad Squircling Factor: 0
+    Color Value R: 10
+    Color Value G: 200
+    Color Value B: 30
+  Buddy Device: ""
+  Saved Configurations:
+    XInput:
+      Device: "XInput Pad #1"
+      Buddy Device: ""
+      Config:
+        Cross: B

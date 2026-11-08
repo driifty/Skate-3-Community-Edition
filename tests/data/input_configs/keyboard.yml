@@ -1,0 +1,8 @@
+Player 1 Input:
+  Handler: Keyboard
+  Device: Keyboard
+  Config:
+    Left Stick Lerp Factor: 50
+    Cross: "Space,X"
+    Square: Shift Left&A
+    Analog Limiter Button: Mouse MLeft
