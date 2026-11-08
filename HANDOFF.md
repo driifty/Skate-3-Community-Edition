@@ -1,3 +1,12 @@
+PLAYTEST BUILD 330178 (2026-11-08, Claude side session playtest-binds; user: "Merge + refresh"): playtest-binds (694083f: F2
+debug camera, config.ini [dev]) merged into main e648e09; build-dist\Skate3Native-playtest refreshed in place, NOT zipped. exe =
+build-playtestux e648e09 (md5 2b5de979e80a, was 29974fabdff5 = 700224). BUILD_ID 330178 in launch.bat / README; README: online
+speed now ~3.2% (it was 1.6%). config.ini kept the user's values (online_speed = on) and got the [dev] section appended
+(online_speed_percent = 3.17, debug_camera = ON for the user's own test: set it off before zipping if testers should not have
+it). Previous files in the session scratchpad playtest-before-330178. Hidden smoke via C:\S3PT run.bat --hidden --frames 420
+--debug-camera-test 150,270 (save copied aside and restored): exit 0, console = build line only, CONFIG on / 3.17 / debug on,
+debug camera flew 32 m and spawned on board (RESPAWN tick 324 places the deck), SHUTDOWN clean, config.ini unchanged.
+
 PLAYTEST BUILD 700224 (2026-11-08, Claude side session playtest-binds; user: "build the playtest dont zip ill do that cause i
 wanna test it first"): build-dist\Skate3Native-playtest refreshed in place, NOT zipped. exe = build-playtestux 0b658c3 (main, =
 c37d522 + HANDOFF; md5 29974fabdff5, was cb89e543e13d = 410405). _internal\launch.bat: BUILD_ID 700224, `--config
