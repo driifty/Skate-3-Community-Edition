@@ -149,6 +149,9 @@ struct DebugViewerOptions {
     // One-triangle placeholder world instead of a map file: a viewer that only owns the window and renderer (used to show the loading screen).
     bool placeholder_world = false;
     bool print_controls = true;
+    // false (the deck viewer: the game the playtesters run): none of the debug keys, the LMB triangle pick, Esc-to-quit or
+    // the printed controls; F3 (frame-rate cap) and Alt+Enter (borderless) stay. The world / feature viewers keep them.
+    bool debug_controls = true;
     // Automation (tests/CI): exit after N presented frames, capture the last one.
     std::optional<std::uint64_t> frames;
     std::optional<std::filesystem::path> screenshot;

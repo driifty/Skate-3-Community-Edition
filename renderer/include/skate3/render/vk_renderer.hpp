@@ -232,7 +232,7 @@ public:
     struct Options {
         bool validation = false; // VK_LAYER_KHRONOS_validation + debug messenger
         bool vsync = true;
-        RenderResolution resolution{}; // default: parity 1280x720
+        RenderResolution resolution{}; // default: native (the output size)
         // Scene MSAA sample count (1 = off). Clamped down to what the device supports;
         // the FE blur and UI run single-sampled on the resolved image.
         std::uint32_t msaa_samples = 1;

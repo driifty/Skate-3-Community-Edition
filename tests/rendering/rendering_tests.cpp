@@ -438,27 +438,16 @@ void test_png() {
 
 void test_render_resolution() {
     using Mode = RenderResolution::Mode;
-    RenderResolution parity{};
-    require(parity.mode == Mode::parity_720p, "Default resolution policy is parity 720p");
-    require(parity.aspect == RenderResolution::Aspect::follow_output, "Default aspect follows the output (widescreen fix)");
-    for (Extent out : {Extent{640, 360}, Extent{1600, 900}, Extent{3840, 2160}, Extent{1366, 768}, Extent{1281, 720}}) {
-        const Extent e = internal_extent(parity, out);
-        require(e.width == 1280 && e.height == 720, "Parity renders exactly 1280x720 for a 16:9 window");
-    }
-    // Widescreen fix: 720 lines at the window's aspect, even width.
-    const std::pair<Extent, std::uint32_t> follows[] = {{{2560, 1080}, 1706}, {{3440, 1440}, 1720}, {{5120, 1440}, 2560},
-                                                        {{1920, 1200}, 1152}, {{1024, 768}, 960}, {{1280, 1024}, 900}};
-    for (const auto& [out, width] : follows) {
-        const Extent e = internal_extent(parity, out);
-        require(e.width == width && e.height == 720, "Parity follows a non-16:9 window's aspect at 720 lines");
+    const RenderResolution native{};
+    require(native.mode == Mode::match_output, "Default resolution policy is native (the 720p parity mode is gone)");
+    require(native.aspect == RenderResolution::Aspect::follow_output, "Default aspect follows the output (widescreen fix)");
+    // Widescreen fix: the whole window is rendered, whatever its aspect.
+    for (Extent out : {Extent{2560, 1080}, Extent{3440, 1440}, Extent{5120, 1440}, Extent{1920, 1200}, Extent{1024, 768}, Extent{1280, 1024}}) {
+        const Extent e = internal_extent(native, out);
+        require(e.width == out.width && e.height == out.height, "Native follows a non-16:9 window");
         const Rect shown = fit_preserving_aspect(e, out);
         require(shown.x == 0 && shown.y == 0 && shown.width == out.width && shown.height == out.height,
                 "The aspect-following image fills the window (no bars)");
-    }
-    const RenderResolution boxed{Mode::parity_720p, {1280, 720}, RenderResolution::Aspect::pillarbox};
-    for (Extent out : {Extent{2560, 1080}, Extent{1024, 768}, Extent{1600, 900}}) {
-        const Extent e = internal_extent(boxed, out);
-        require(e.width == 1280 && e.height == 720, "--aspect pillarbox keeps 1280x720 at every window");
     }
     const RenderResolution native_boxed{Mode::match_output, {}, RenderResolution::Aspect::pillarbox};
     require(internal_extent(native_boxed, {2560, 1080}).width == 1920 && internal_extent(native_boxed, {2560, 1080}).height == 1080,
@@ -485,14 +474,13 @@ void test_render_resolution() {
     assets::set_apt_screen({1920, 1080});
     require(assets::apt_screen_edge_offset() == 0.0, "Edge offset 0 at any 16:9 size");
     assets::set_apt_screen(parity_extent);
-    const RenderResolution native{Mode::match_output, {}};
     for (Extent out : {Extent{1920, 1080}, Extent{2560, 1440}, Extent{3840, 2160}, Extent{1280, 1024}}) {
         const Extent e = internal_extent(native, out);
         require(e.width == out.width && e.height == out.height, "Native mode renders every pass at output size (no upscale)");
     }
     const RenderResolution fixed{Mode::fixed, {2560, 1440}};
     require(internal_extent(fixed, {1280, 720}).width == 2560, "Fixed mode renders at its own size");
-    require(internal_extent(parity, {0, 900}).width == 0 && internal_extent(native, {1600, 0}).height == 0,
+    require(internal_extent(native, {0, 900}).width == 0 && internal_extent(native, {1600, 0}).height == 0,
             "Zero-size output pauses rendering");
 
     Rect r = fit_preserving_aspect({1280, 720}, {1280, 720});

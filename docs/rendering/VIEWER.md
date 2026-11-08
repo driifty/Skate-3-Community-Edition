@@ -123,7 +123,7 @@ Pass any installed Rust-engine map, for example
 | `--view spawn\|overview` | Initial camera: behind the authored spawn, or whole-map overview. |
 | `--camera X,Y,Z,YAW,PITCH` | Explicit authored-space position, angles in radians. Overrides `--view`. |
 | `--size W,H` | Initial window client size (default 1600,900). |
-| `--render-res MODE` | Internal render resolution: `parity` = 1280x720 (default), `native` = every pass rendered at the window size, `WxH` = fixed internal size (e.g. `2560x1440`). See below. |
+| `--render-res MODE` | Internal render resolution: `native` = every pass rendered at the window size (default), `WxH` = fixed internal size (e.g. `2560x1440`). See below. |
 | `--frames N` | Exit cleanly after N presented frames. |
 | `--screenshot FILE.png` | Capture the last frame's internal render image (unscaled, at the internal resolution) to a PNG (implies `--frames 30` if unset). |
 | `--resize-test` | Scripted resize/minimise/restore, prints `RESIZE_TEST ok ...`, then exits. |
@@ -150,15 +150,11 @@ Debug camera only (not player movement):
 
 ## Render resolution
 
-- **Parity (default): 1280x720.** Every pass renders at Skate 3's native
-  output size, so captures can be compared pixel for pixel with the
-  reference. In a bigger window the image is enlarged *for display only*
-  (nearest filter, aspect kept, black bars). Captures are always the
-  unscaled 1280x720 image.
-- **Native (`--render-res native`, F2).** Every pass renders at the window
-  size. It's a real high-resolution render, not an upscaled 720p frame;
-  `tests/rendering` checks the policy. By definition it can't be compared
-  pixel for pixel with the original.
+- **Native (default).** Every pass renders at the window size. It's a real
+  high-resolution render, not an upscaled 720p frame; `tests/rendering` checks
+  the policy. For a pixel comparison with TU3's 1280x720 image, run a 1280x720
+  window (`--size 1280,720`, deck viewer `--window-size 1280,720`). The old
+  720-line parity mode and its F2 toggle were removed on 2026-11-08.
 - **Fixed (`--render-res WxH`).** Renders at an explicit size. If that's
   larger than the window, the result is shown downscaled (supersampling).
 - Rule for every pass, now and later: anything that depends on pixel size

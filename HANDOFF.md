@@ -1,3 +1,20 @@
+Latest checkpoint for branch `playtest-binds` (2026-11-08, Claude side session, worktree `..\skate3-playtestux`, off main 4310f1b;
+user: "get rid of the 720 render completly were gonna native render every time and remove the bind too", "get rid of the F8 pop
+macro", then of the listed keybinds "remove em all we dont need em", keeping F3 and Alt+Enter). DONE on the branch, not merged.
+- Native render only: RenderResolution::Mode::parity_720p removed (renderer render_resolution.hpp / .cpp), default match_output,
+  F2 gone, `--render-res parity` gone (skate3_viewer, feature viewer). Hidden runs render at the window size (default 1600x900):
+  pass `--window-size 1280,720` for a TU3-sized image.
+- Deck viewer keys: DebugViewerOptions::debug_controls = false. Left: F3 (frame cap), Alt+Enter (borderless), typing in the name /
+  cheat-code boxes (Enter accepts, Esc cancels; Enter accepts the startup profile / team name). Removed: Esc quit, F1, the F8 replay
+  (`--f8-replay` / `--f8-test-at` are accepted and ignored so older launchers still start), Space pause, N step, T / Back reset,
+  H overlay, Q = LB, Delete, the Tab / arrows / Enter / Backspace menu stand-ins, the keyboard drive, mission Enter / Backspace, the
+  startup screens' keyboard navigation and Esc, the preview 1 / 2 keys, and the DebugViewer keys / LMB pick / free camera / mouse
+  look. The world and feature viewers keep their debug keys. tools/deck_viewer/README.md "Controls and automation" lists it.
+- Verified (hidden): skate3_rendering_tests PASS 1058; a 40-frame screenshot is 1600x900; five scripts (ride_ollie_kickflip,
+  grind_ledge, manual_roll, wallride, offboard_walk_remount) give STATE / SCRIPT_DONE lines identical to the playtest exe 218158.
+  Keys were not pressed in a live window.
+- Playtest: build-dist launch.bat still passes `--f8-replay natepop-example.txt` (now ignored): drop both when repackaging.
+
 Latest checkpoint for branch `pulldowns` (2026-11-07, Claude side session, worktree `..\skate3-pulldowns`, off main 44d7a60;
 user: "investigate why pulling down when doing tricks like or 'popping' doesnt gain speed it should", reference = the Skate 2
 port's Skate 3 physics). DONE; user "just merge it": main fast-forwarded to `pulldowns` 92614f2 (2026-11-07 18:4x, not pushed),

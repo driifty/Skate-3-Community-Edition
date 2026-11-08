@@ -39,7 +39,7 @@ struct Options {
     std::optional<Vec3> focus;
     float radius = 10.f, tilt = 0.f, azimuth = 0.f;
     float bend = -1.f, epsilon = 0.f;
-    bool object = false, probe = false, validation = false, vsync = true, native_res = false;
+    bool object = false, probe = false, validation = false, vsync = true;
     int width = 1600, height = 900;
     std::optional<std::array<float, 5>> camera;
     std::optional<std::uint64_t> frames;
@@ -56,7 +56,7 @@ void usage() {
         "  --bend X --epsilon X     probe FixupSettings (caller-supplied, NOT recovered values;\n"
         "                           defaults -1 and 0 disable one-sided concave bends/epsilon)\n"
         "  --object                 probe is_object=1\n"
-        "  --camera X,Y,Z,YAW,PITCH --size W,H --render-res parity|native\n"
+        "  --camera X,Y,Z,YAW,PITCH --size W,H --render-res native (the default; the 720p mode is gone)\n"
         "  --frames N --screenshot FILE.png --validation --no-vsync\n";
 }
 void controls() {
@@ -89,7 +89,7 @@ Options parse(int argc, char** argv) {
         else if (a == "--object") o.object = true;
         else if (a == "--validation") o.validation = true;
         else if (a == "--no-vsync") o.vsync = false;
-        else if (a == "--render-res") { const auto v = next(); if (v != "parity" && v != "native") throw std::invalid_argument("--render-res parity|native"); o.native_res = v == "native"; }
+        else if (a == "--render-res") { const auto v = next(); if (v != "native") throw std::invalid_argument("--render-res native"); }
         else if (a == "--size") { const auto v = floats(next()); if (v.size() != 2) throw std::invalid_argument("--size expects W,H"); o.width = static_cast<int>(v[0]); o.height = static_cast<int>(v[1]); }
         else if (a == "--camera") { const auto v = floats(next()); if (v.size() != 5) throw std::invalid_argument("--camera expects X,Y,Z,YAW,PITCH"); o.camera = std::array<float, 5>{v[0], v[1], v[2], v[3], v[4]}; }
         else if (a == "--frames") o.frames = std::stoull(next());
@@ -145,8 +145,7 @@ int main(int argc, char** argv) {
                              research::tu3_words::initial_face_tolerance, research::tu3_words::initial_face_tolerance};
 
         viewer::Win32Window window(L"skate3_feature_viewer [DIAGNOSTIC]", options.width, options.height);
-        RenderResolution resolution{};
-        if (options.native_res) resolution.mode = RenderResolution::Mode::match_output;
+        const RenderResolution resolution{}; // native: every pass at the window size
         VulkanRenderer renderer(window.native(), window.width(), window.height(), {options.validation, options.vsync, resolution});
         renderer.upload_collision(mesh.vertices);
         if (skate) {

@@ -774,6 +774,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // skater; bind Low follow to the deck's +Z riding direction.
         options.skater_body_id=options.board_body_id;
         options.low_camera=true;
+        options.debug_controls=false; // the playtesters' game: no debug keys / LMB pick / Esc quit (F3, Alt+Enter and name typing stay)
         options.title = profile.board?"skate3_deck_viewer [seven-body board candidate - not gameplay]":"skate3_deck_viewer [free-deck candidate - not gameplay]";
         std::uint64_t advance_ticks=0;
         std::uint64_t drive_ticks=0;
@@ -827,11 +828,6 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             ~PadRecorder(){ if(script.is_open()) script<<count<<" end\n"; }
         };
         std::optional<std::filesystem::path> pad_record;PadRecorder pad_recorder;
-        // --f8-replay FILE: F8 plays a pad script (the --script-input format, e.g. a --pad-record script or the recomp
-        // TU3Trace replay.txt) from the current tick, one script tick per simulated tick, in place of the controller;
-        // F8 again restarts it, T / Back cancels it. --f8-test-at FRAME presses F8 at that presented frame and quits
-        // 120 ticks after the replay ends (hidden automated runs).
-        std::optional<std::filesystem::path> f8_replay;std::optional<std::uint64_t> f8_test_at;
         bool graph_enabled=true, anim_trace=false, skater_on_deck=false, host_steering=false, host_air_owner=false, host_skinning=false, host_hands=false, hands_trace=false, host_helpers=false;
         bool host_foot_ik=false,foot_ik_trace=false; // --host-foot-ik: mapped parts straight to the drives, no post-physics IK
         bool host_wipeout=false,wipeout_trace=false; // ==== wipeout ==== --host-wipeout: the old HOST stand-ins (requests only logged / never made)
@@ -1069,8 +1065,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             else if(arg=="--record") record_dir=argv[++i];
             else if(arg=="--score-trace") score_trace=argv[++i]; // ==== scoring ==== per-tick scoring TSV
             else if(arg=="--pad-record") pad_record=argv[++i];
-            else if(arg=="--f8-replay") f8_replay=argv[++i];
-            else if(arg=="--f8-test-at") f8_test_at=std::stoull(argv[++i]);
+            else if(arg=="--f8-replay"||arg=="--f8-test-at"){ // removed 2026-11-08 (playtest bind clean-up): older launchers still pass it
+                ++i;std::cout<<"OPTION "<<arg<<" ignored: the F8 replay was removed\n";}
             else if(arg=="--animated-board-trace") animated_board_trace=true;
             else if(arg=="--camera-profile") camera_profile_path=argv[++i];
             else if(arg=="--mission-inspect") mission_inspect=argv[++i];
@@ -1493,7 +1489,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 
             viewer::DebugViewerOptions placeholder;placeholder.width=options.width;placeholder.height=options.height;placeholder.vsync=options.vsync;
             placeholder.hidden=options.hidden; // --hidden runs travel without ever showing (or focusing) a window
-            placeholder.resolution=options.resolution;placeholder.validation=options.validation;placeholder.msaa_samples=options.msaa_samples;placeholder.print_controls=false;placeholder.title=options.title;
+            placeholder.resolution=options.resolution;placeholder.validation=options.validation;placeholder.msaa_samples=options.msaa_samples;placeholder.print_controls=false;placeholder.debug_controls=false;placeholder.title=options.title;
             placeholder.upscale=options.upscale;
             placeholder.placeholder_world=true;placeholder.hidden=options.hidden;placeholder.embed_parent_window=options.embed_parent_window;placeholder.reuse_window=std::move(carried_window);
             const bool retained=static_cast<bool>(carried_renderer);placeholder.reuse_renderer=std::move(carried_renderer);
@@ -7016,7 +7012,6 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::uint64_t scripted=0;
         std::optional<viewer::host::ScriptInput> record_script;std::uint64_t record_ticks=0,record_tick=0,record_tail=0;
         WORD record_marker_buttons=0; // ==== skate3-phys ==== the recorded tick's scripted LB / D-pad for the session marker
-        std::optional<viewer::host::ScriptInput> f8_script;std::uint64_t f8_tick=0;std::optional<std::uint64_t> f8_test_quit; // --f8-replay
         const auto rebuild_grab_registry=[&](std::size_t& grab_objects,std::size_t& grab_splines){
             if(!offboard)return;
  // ==== object dropper ==== live props become grabbable: their retail tGrab splines in the off-board grab
@@ -7264,11 +7259,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     else if(action=="tab_next")menu->input(assets::FeInput::tab_next);
                     else if(action=="tab_previous")menu->input(assets::FeInput::tab_previous);
                 }
-                if(menu&&menu->end_challenge_active()){ // ==== missions ==== the end screen takes A / B / X (Enter / Backspace; scripted accept / decline)
+                if(menu&&menu->end_challenge_active()){ // ==== missions ==== the end screen takes A / B / X (scripted accept / decline)
                     const WORD end_pad=pad_state.Gamepad.wButtons;const auto edge=[&](WORD bit){return (end_pad&bit)&&!(end_screen_buttons&bit);};
                     std::optional<assets::FeInput> in;
-                    if(edge(XINPUT_GAMEPAD_A)||viewer.key_pressed(VK_RETURN)||action=="accept")in=assets::FeInput::select;
-                    else if(edge(XINPUT_GAMEPAD_B)||viewer.key_pressed(VK_BACK)||action=="decline")in=assets::FeInput::back;
+                    if(edge(XINPUT_GAMEPAD_A)||action=="accept")in=assets::FeInput::select;
+                    else if(edge(XINPUT_GAMEPAD_B)||action=="decline")in=assets::FeInput::back;
                     else if(edge(XINPUT_GAMEPAD_X))in=assets::FeInput::option;
                     end_screen_buttons=end_pad;
                     if(in){end_screen_input_consumed=true;if(const auto choice=menu->end_challenge_input(*in)){
@@ -7291,7 +7286,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // ==== session marker ==== while LB holds the quick menu open it has the FE focus (sub_82668A40 sets the focus to
                 // "phonelist"), so D-pad up there is Go To Marker, not the sign-up's.
                 const WORD signup_buttons=(pad_state.Gamepad.wButtons&XINPUT_GAMEPAD_LEFT_SHOULDER)!=0?static_cast<WORD>(pad_state.Gamepad.wButtons&~XINPUT_GAMEPAD_DPAD_UP):pad_state.Gamepad.wButtons;
-                mission_consumed=mission_host->input(signup_buttons,!end_screen_input_consumed&&viewer.key_pressed(VK_RETURN),!end_screen_input_consumed&&viewer.key_pressed(VK_BACK),menu&&menu->active(),end_screen_input_consumed?std::string_view{}:std::string_view(action),end_screen_input_consumed);
+                mission_consumed=mission_host->input(signup_buttons,false,false,menu&&menu->active(),end_screen_input_consumed?std::string_view{}:std::string_view(action),end_screen_input_consumed);
                 if(mission_host->take_park_teleport())if(const auto m=mission_host->take_teleport_matrix();!m||!location_teleport(*m))std::cout<<"TELEPORT park: no game owner systems\n";
                 if(mission_host->accepts()!=mission_spawn_accepts){mission_spawn_accepts=mission_host->accepts(); // every accept, including an end-screen Retry
                     // ==== missions ==== accepting a challenge places the player at its retail-authored start locator.
@@ -7449,15 +7444,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #endif
             if(menu) {
                 WORD menu_buttons=found_slot>=0?pad_state.Gamepad.wButtons:0;
-                // Keyboard stand-ins: Tab = Start, arrows = D-pad, Enter = A, Backspace = B.
-                if(viewer.key_down(VK_TAB))menu_buttons|=XINPUT_GAMEPAD_START;
+                // The menus take the pad only: the keyboard types in the name / cheat-code boxes below and nothing else.
                 if(!menu->active())viewer.set_text_input(false);
                 if(menu->active()) {
-                    if(viewer.key_down(VK_UP))menu_buttons|=XINPUT_GAMEPAD_DPAD_UP;
-                    if(viewer.key_down(VK_DOWN))menu_buttons|=XINPUT_GAMEPAD_DPAD_DOWN;
-                    if(viewer.key_down(VK_LEFT))menu_buttons|=XINPUT_GAMEPAD_DPAD_LEFT;
-                    if(viewer.key_down(VK_RIGHT))menu_buttons|=XINPUT_GAMEPAD_DPAD_RIGHT;
-                    if(viewer.key_down(VK_RETURN))menu_buttons|=XINPUT_GAMEPAD_A;
                     // ==== pause submenus ==== Extras > Cheat Code takes the PC keyboard (TU3 pushes the system keyboard): letters and
                     // digits type, Backspace erases (and cancels once the code is empty), Enter submits (A), pad B cancels. The
                     // viewer's own letter / Esc keys are suspended meanwhile.
@@ -7470,6 +7459,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     auto* park_name=menu->text_entry(); // Create > Save Park: the same keys type the park's name (Esc cancels)
                     const bool park_naming=park_name&&park_name->entering();
                     viewer.set_text_input(typing||naming||park_naming);
+                    if((typing||naming||park_naming)&&viewer.key_down(VK_RETURN))menu_buttons|=XINPUT_GAMEPAD_A; // Enter accepts the name / code
                     if(park_naming){
                         const bool shift=viewer.key_down(VK_SHIFT);
                         for(int k='A';k<='Z';++k)if(viewer.key_pressed(k))park_name->type(static_cast<char>(shift?k:k-'A'+'a'));
@@ -7489,7 +7479,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(viewer.key_pressed(VK_SPACE))team->type(' ');
                         if(viewer.key_pressed(VK_BACK))team->erase();
                         if(viewer.key_pressed(VK_ESCAPE))team->cancel();
-                    }else if(!park_naming&&viewer.key_down(VK_BACK))menu_buttons|=XINPUT_GAMEPAD_B;
+                    }
                 }
                 if(menu_test_pad.frames>0&&--menu_test_pad.frames==0)std::cout<<"MENU_INPUT "<<viewer.presented_frames()<<" pad released\n";
                 if(!menu_inputs.empty()){ // ==== pause submenus ==== --menu-input test script ("|" ends this scene's part: a CAS reload runs the rest)
@@ -7931,45 +7921,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             tick_pads=frame_pads;tick_device=found_slot>=0?static_cast<std::size_t>(found_slot):0u;
             const auto pad=viewer::host::decode(raw_pad,previous_pad,XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
             previous_pad=raw_pad;
-            if (!menu_open) {
-                if (viewer.key_pressed(VK_SPACE)||pad.pause) paused = !paused;
-                if (viewer.key_pressed('H')) wire_volumes = !wire_volumes;
-                if(f8_replay&&(viewer.key_pressed(VK_F8)||(f8_test_at&&viewer.presented_frames()==*f8_test_at))){ // ==== F8 replay ====
-                    try{
-                        f8_script=viewer::host::ScriptInput::read(*f8_replay,[&](const std::string& file,const std::string& name){return graph?graph->pattern(file,name):std::nullopt;});
-                        f8_tick=0;
-                        std::cout<<"F8_REPLAY tick "<<lab.ticks()<<": start "<<f8_replay->string()<<" ("<<f8_script->length()<<" ticks)\n";
-                        if(pad_recorder.script.is_open())pad_recorder.script<<"# tick "<<pad_recorder.count<<": F8 replay start ("<<f8_replay->filename().string()<<", "<<f8_script->length()<<" ticks)\n";
-                    }catch(const std::exception& e){f8_script.reset();std::cout<<"F8_REPLAY failed: "<<e.what()<<'\n';}
-                }
-                if (viewer.key_pressed('T')||pad.reset) {
-                    if(pad_recorder.script.is_open())pad_recorder.script<<"# tick "<<pad_recorder.count<<": reset (T / Back)\n";
-                    if(f8_script){f8_script.reset();std::cout<<"F8_REPLAY cancelled by the reset\n";
-                        if(pad_recorder.script.is_open())pad_recorder.script<<"# F8 replay cancelled by the reset\n";}
-                    teleport_player_state(); // game owner: ResetSystems + SetPhysicsState 100
-                    if(air!=Air::ground&&lab.has_hook())lab.enter_ground();
-                    lab.restore_linear_drag();drop();air=Air::ground;if(graph)graph->reset_host_trackers();accumulator = 0.0;camera_force_reset=true;
-                    roots.supplied_prediction=std::array<float,4>{f(lab.body()[4]),f(lab.body()[5]),f(lab.body()[6]),0.f}; // teleport 82BDFE58: predict at the deck
-                    board_animation.reset(); // reset_board 82C0606C
-                }
-            }
-            const float keyboard_push_key=menu_open||viewer.key_down('Q')?0.f:float(viewer.key_down(VK_UP))-float(viewer.key_down(VK_DOWN)); // Q: the marker's LB
-            const float keyboard_steer=menu_open?0.f:float(viewer.key_down(VK_LEFT))-float(viewer.key_down(VK_RIGHT));
-            // With the graph skater and no controller, the keyboard drives a virtual pad in
-            // slot 0 (Left/Right = left stick X, Up = hold A), so steering and pushing take the
-            // game's input path like a controller; Down stays the HOST brake.
-            float keyboard_push=keyboard_push_key;
-            if(graph&&found_slot<0&&!menu_open&&(keyboard_steer!=0.f||keyboard_push_key>0.f)){
-                gs::PadState virtual_pad{};
-                virtual_pad.left_x=static_cast<std::int16_t>(keyboard_steer>0.f?-32767:keyboard_steer<0.f?32767:0); // positive host steer = left
-                if(keyboard_push_key>0.f){virtual_pad.buttons=XINPUT_GAMEPAD_A;keyboard_push=0.f;}
-                tick_pads[0]=virtual_pad;tick_device=0;
-            }
             // With the graph skater, A/X pushes through the graph (push_contact ->
-            // 82D948B8); keyboard Down and --test-push stay HOST TEST inputs.
+            // 82D948B8); --test-push stays a HOST TEST input.
             const float pad_push=graph?0.f:pad.push;
-            const float push=pad_push!=0.f?pad_push:keyboard_push!=0.f?keyboard_push:automatic_push;
-            const float steer=pad.steer!=0.f?pad.steer:keyboard_steer!=0.f?keyboard_steer:automatic_steer;
+            const float push=pad_push!=0.f?pad_push:automatic_push;
+            const float steer=pad.steer!=0.f?pad.steer:automatic_steer;
 
             int steps = 0;
             // CAS publishes its authored body/board animation below. The gameplay
@@ -7978,7 +7934,6 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             const bool held = paused || menu_open || scene_picker;
             if (held) {
                 accumulator = 0.0;
-                if (!menu_open && (viewer.key_pressed('N')||pad.step)) { control_tick(push,steer,pad.brake); camera_tick(push,steer); steps = 1; }
             } else if (record_script) {
                 // --record: exactly one scripted tick per frame, drawn at alpha 1, one PNG each.
                 if (record_tick < record_ticks) {
@@ -7996,26 +7951,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             } else {
                 const auto live_pads=tick_pads;const auto live_device=tick_device;
                 while (accumulator >= step && steps < 8) {
-                    if(f8_script){ // ==== F8 replay ==== this tick's script pad in place of the controller
-                        const auto s=f8_script->pad(f8_tick);
-                        tick_pads={};tick_pads[0]=gs::PadState{s.buttons,s.left_trigger,s.right_trigger,s.left_x,s.left_y,s.right_x,s.right_y,false};tick_device=0;
-                        const viewer::host::RawPad raw{s.left_x,(s.buttons&(XINPUT_GAMEPAD_A|XINPUT_GAMEPAD_X))!=0,(s.buttons&XINPUT_GAMEPAD_B)!=0,false,false,false,false,s.left_y,s.right_x,s.right_y};
-                        const auto script_pad=viewer::host::decode(raw,{},XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
-                        control_tick(0.f,script_pad.steer,script_pad.brake);camera_tick(0.f,script_pad.steer);
-                        if(++f8_tick>=f8_script->length()){
-                            f8_script.reset();
-                            std::cout<<"F8_REPLAY tick "<<lab.ticks()<<": done\n";
-                            if(pad_recorder.script.is_open())pad_recorder.script<<"# tick "<<pad_recorder.count<<": F8 replay done\n";
-                            if(f8_test_at)f8_test_quit=lab.ticks()+120;
-                        }
-                    } else {
-                        tick_pads=live_pads;tick_device=live_device;
-                        control_tick(push,steer,pad.brake); camera_tick(push,steer);
-                    }
+                    tick_pads=live_pads;tick_device=live_device;
+                    control_tick(push,steer,pad.brake); camera_tick(push,steer);
                     accumulator -= step; ++steps;
                 }
             }
-            if(f8_test_quit&&lab.ticks()>=*f8_test_quit)break; // --f8-test-at
 
             // ==== session marker ==== LB + D-pad down places, LB + D-pad up held returns (input.cfg SessionMarkerSet /
             // SessionMarkerUse; PlayerUI::UpdateSessionMarker 82898FC8 each 60 Hz tick); holding LB opens the original quick
@@ -8023,25 +7963,24 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             {
                 // ==== skate3-phys ==== --record replays a script's Go To Marker / place like the scripted runner does
                 const WORD marker_buttons=static_cast<WORD>((record_script?std::exchange(record_marker_buttons,WORD{0}):WORD{0})|(found_slot>=0?pad_state.Gamepad.wButtons:0));
-                const bool key_lb=!menu_open&&viewer.key_down('Q');
                 const auto tick_now=marker_test_clock;marker_test_clock+=static_cast<std::uint64_t>(steps);
                 const bool test_place=marker_test&&tick_now>=marker_test->first&&tick_now<marker_test->first+30;
                 const bool test_use=marker_test&&tick_now>=marker_test->second&&tick_now<marker_test->second+120;
-                const bool lb=!menu_open&&((marker_buttons&XINPUT_GAMEPAD_LEFT_SHOULDER)!=0||key_lb||test_place||test_use);
-                const bool down=(marker_buttons&XINPUT_GAMEPAD_DPAD_DOWN)!=0||(key_lb&&viewer.key_down(VK_DOWN))||test_place;
-                const bool up=(marker_buttons&XINPUT_GAMEPAD_DPAD_UP)!=0||(key_lb&&viewer.key_down(VK_UP))||test_use;
+                const bool lb=!menu_open&&((marker_buttons&XINPUT_GAMEPAD_LEFT_SHOULDER)!=0||test_place||test_use);
+                const bool down=(marker_buttons&XINPUT_GAMEPAD_DPAD_DOWN)!=0||test_place;
+                const bool up=(marker_buttons&XINPUT_GAMEPAD_DPAD_UP)!=0||test_use;
                 if(lb&&down&&!marker_down_held)marker_set_pending=true;
                 marker_down_held=down;
                 { // ==== skate.Park ==== LB + B in a park opens the editor (the LB quick menu's "Edit Park", PhonelistHUD B row)
                     static bool dropper_b_held=false;
-                    const bool b=(marker_buttons&XINPUT_GAMEPAD_B)!=0||(key_lb&&viewer.key_down(VK_BACK));
+                    const bool b=(marker_buttons&XINPUT_GAMEPAD_B)!=0;
                     // ==== object dropper ==== open world too: the catalogue comes from the retail recipe when no park export exists
                     if(!dropper_live_test.empty()&&viewer.presented_frames()==60)dropper_live_test_place();
                     { // ==== object dropper ==== Reset All Props (ID_PHONELIST_RESET_ALL_OBJECTS: the LB quick menu's and the dropper HUD's
-                      // Back-button row): Back while LB is held or the dropper is open; Delete on the keyboard.
+                      // Back-button row): Back while LB is held or the dropper is open.
                         static bool reset_held=false;
                         const bool back=(found_slot>=0&&(pad_state.Gamepad.wButtons&XINPUT_GAMEPAD_BACK)!=0)&&(lb||(menu&&menu->object_dropper_open()&&!menu->park_edit().sim)); // FE 53 / 55: Back is theirs (55: 825C6548)
-                        const bool reset=back||viewer.key_down(VK_DELETE)||(dropper_reset_at&&viewer.presented_frames()==*dropper_reset_at);
+                        const bool reset=back||(dropper_reset_at&&viewer.presented_frames()==*dropper_reset_at);
                         const auto stem=options.map.stem().string();auto& live=dropper_live::drops[stem];
                         if(reset&&!reset_held&&!live.empty()){std::cout<<"DROPPER reset all props ("<<live.size()<<")\n";live.clear();dropper_live::save(stem);
                             dropper_live::rebuild(viewer,stem,nullptr,true);dropper_live::reset_happened=menu&&menu->object_dropper_open();}

@@ -45,8 +45,8 @@ void usage() {
         "  --camera X,Y,Z,YAW,PITCH  authored-space position, radians\n"
         "  --view spawn|overview     initial camera (default spawn)\n"
         "  --size W,H                initial window client size (default 1600,900)\n"
-        "  --render-res MODE         parity = 1280x720 (default) | native = render every pass at\n"
-        "                            window size (not an upscale) | WxH = fixed internal size\n"
+        "  --render-res MODE         native = render every pass at the window size (default)\n"
+        "                            | WxH = fixed internal size\n"
         "  --frames N                exit cleanly after N presented frames\n"
         "  --screenshot FILE.png     capture the last frame (implies --frames 30 if unset)\n"
         "  --resize-test             scripted resize/minimise/restore, then exit\n"
@@ -104,11 +104,10 @@ DebugViewerOptions parse(int argc, char** argv) {
         else if (a == "--screenshot") o.screenshot = next();
         else if (a == "--render-res") {
             const std::string v = next();
-            if (v == "parity") o.resolution.mode = RenderResolution::Mode::parity_720p;
-            else if (v == "native") o.resolution.mode = RenderResolution::Mode::match_output;
+            if (v == "native") o.resolution.mode = RenderResolution::Mode::match_output;
             else {
                 const auto x = v.find('x');
-                if (x == std::string::npos) throw std::invalid_argument("--render-res expects parity|native|WxH");
+                if (x == std::string::npos) throw std::invalid_argument("--render-res expects native|WxH");
                 o.resolution.mode = RenderResolution::Mode::fixed;
                 o.resolution.fixed_extent = {static_cast<std::uint32_t>(std::stoul(v.substr(0, x))),
                                              static_cast<std::uint32_t>(std::stoul(v.substr(x + 1)))};
