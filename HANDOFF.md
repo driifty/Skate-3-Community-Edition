@@ -1,3 +1,27 @@
+CONTROLLERS (2026-11-08, Claude side session, branch `controllers`, worktree `..\skate3-controllers` off main ff00cc1, build dir
+`build-controllers` with run.bat + probe_pads.bat; NOT merged, NOT pushed; user: "ps controllers dont work nativly ... can we also
+look how rpcs3 handles its controller configs and all a exact replica that can read rpcs3s controller config files"; plan answers:
+no download, copy-in only, in-game page too). Research: research/RPCS3_INPUT_CONFIG.md, research/RPCS3_PAD_HANDLERS.md (format and
+behaviour reimplemented, no RPCS3 code copied: RPCS3 is GPL-2.0).
+- Library skate3_pad_input (src/input, include/skate3/input): Win32 HID (hid.dll + SetupAPI, no SDL) DualShock 4 / DualSense (USB +
+  Bluetooth, CRC32, full-mode feature reads, lightbar / player LEDs / rumble) and DualShock 3 (DsHidMini SXS feature 0xF2 / 0x00);
+  RPCS3 input_configs reader / writer (76 cfg_pad keys, per-handler defaults, combos `,` / `&`, Saved Configurations, title-id
+  BLUS30464 / BLES00760 and active_input_configurations.yml order); RPCS3's mapping maths (thresholds, deadzone / anti-deadzone,
+  squircle, multipliers, analog limiter, pressure, DS4 averaging, keyboard lerp, vibration); handlers DS3 / DS4 / DualSense / XInput /
+  MMJoystick / Keyboard / Null, SDL configs mapped onto the native handler. PS3 -> Xbox by position (Cross A, Circle B, Square X,
+  Triangle Y).
+- Deck viewer: pad::Manager replaces the per-slot XInput loop. Automatic mode (no yml): XInput exactly as before, PS pads take free
+  slots with RPCS3's defaults. Config mode: players 1-4 = slots 0-3. Flags --input-configs DIR (default exe dir\input_configs),
+  --controller-profile, --pad-trace (PAD / PAD_STATE lines), --virtual-pad ds4|dualsense|ds3[:bt] (scripted, no hardware);
+  config.ini [controls] controller_profile / pad_trace. In game: Game Settings > Control Settings > Controller Settings (a host page
+  in the retail options movie: handler, device, config file, buttons with press-to-bind, sticks, triggers / vibration, LEDs, save to
+  global\Default.yml, restore defaults; RPCS3's pad dialog options).
+- Verified: ctest 161 / 161 (+ pad_input_rpcs3_configs: 9 sample ymls, reports per model, mapping edge cases, page flows); probe on
+  this PC found XInput Pad #1 + Joystick #1 (no PS pad attached); hidden University Easy runs: virtual DualSense automatic (slot 0,
+  Cross -> 0x1000, R2 200, stick extremes), virtual DualSense Bluetooth + a remapped global\Default.yml (Cross -> X 0x4000), page
+  screenshots (entry row + 9-row main page fit). NOT verified: a real PS pad (user test: build-controllers\probe_pads.bat / run.bat).
+- Open: the playtest packaging must create _internal\input_configs (build-dist untouched); battery LED colour gradient is a guess.
+
 WISPP ANIMATION FIXES / MONGO PUSH (2026-11-08, Claude side session, branch `wispp-anim-fixes`, worktree `..\skate3-wisppanim`
 off main 73e3cff, build dir `build-wisppanim` with run.bat; merged into main 2026-11-08 (user: "Yes, merge"; main.cpp flag line and HANDOFF conflicts resolved by keeping both sides), NOT pushed; follow-up session push-contact-phase works in the same worktree; user: "we need to repull rust build and look at the
 animation fixes that wispp has added to the skate 3 physics specifically around animations, the bug was originally discovered

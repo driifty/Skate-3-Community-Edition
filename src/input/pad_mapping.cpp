@@ -206,8 +206,9 @@ XboxPad to_xbox(const Ps3Pad& pad) {
         if (held(b)) out.buttons |= bit;
     out.left_trigger = held(Ps3Button::l2) ? pad[Ps3Button::l2] : 0;
     out.right_trigger = held(Ps3Button::r2) ? pad[Ps3Button::r2] : 0;
-    // 0..255 (128 centre) -> -32768..32767 (0 centre); Y flips (the PS3's 0 is up, XInput's +Y is up).
-    const auto axis = [](int v) { const int d = v - 128; return d < 0 ? d * 256 : d * 32767 / 127; };
+    // 0..255 -> -32768..32767; Y flips (the PS3's 0 is up, XInput's +Y is up). RPCS3's centred stick reads 127
+    // ((0 + 255) / 2 truncated) and a keyboard's reads 128, so both are 0.
+    const auto axis = [](int v) { return v >= 128 ? (v - 128) * 32767 / 127 : (v - 127) * 32768 / 127; };
     const auto y_axis = [&](int v) { return static_cast<std::int16_t>(std::clamp(-axis(v), -32768, 32767)); };
     out.left_x = static_cast<std::int16_t>(axis(pad.lx));
     out.left_y = y_axis(pad.ly);

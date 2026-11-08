@@ -7217,7 +7217,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // ==== controllers ==== the pad manager polls XInput as this loop did (XInputGetState on an empty slot costs ~0.2 ms of
         // CPU each, measured 2026-11-03: an empty slot is polled again a second later, so a new controller still connects within
         // a second) and adds the PlayStation pads / RPCS3 configs (skate3/input/pad_manager.hpp).
-        if(!g_pads&&(controller_enabled||virtual_pad)){
+        if(!g_pads){ // with --no-controller it opens no device (real_devices false) but the settings page still works
             skate3::input::pad::ManagerOptions pad_options;
             if(input_configs_dir.empty()){
                 std::array<wchar_t,32768> exe{};

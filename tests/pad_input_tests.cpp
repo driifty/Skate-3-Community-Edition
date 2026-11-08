@@ -334,6 +334,9 @@ void mapping_tests() {
         CHECK(x.buttons == 0xF7FF);
         CHECK(x.left_x == 32767 && x.left_y == 32767 && x.right_x == -32768 && x.right_y == -32767);
         CHECK(x.left_trigger == 255 && x.right_trigger == 255);
+        p.lx = 127; p.ly = 128; p.rx = 126; p.ry = 129;
+        const auto c = to_xbox(p);
+        CHECK(c.left_x == 0 && c.left_y == 0 && c.right_x == -258 && c.right_y == -258);
     }
 }
 

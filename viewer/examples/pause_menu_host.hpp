@@ -178,7 +178,7 @@ public:
     assets::HudDistanceScreen* hud_distance_screen()const{return hud_distance.get();}
     assets::FreeSkateOptionsScreen* freeskate_options_screen()const{return freeskate_options.get();}
     // ==== controllers ==== Game Settings > Control Settings > Controller Settings (a host page in the retail options movie)
-    void set_host_options_page(assets::HostOptionsPage* page){if(options_)options_->set_host_page(page);}
+    void set_host_options_page(assets::HostOptionsPage* page){host_options_page_=page;if(options_)options_->set_host_page(page);} // also applied when the movie loads
     assets::FreeSkateOptionsModel& freeskate_options_model(){return freeskate_model;}
     // ==== session marker ==== the LB quick menu (hud2/hudphonelist) and its model; the host opens / closes it.
     assets::PhoneListScreen* phone_list_screen()const{return phone_list.get();}
@@ -957,7 +957,7 @@ private:
                 const std::string_view name=row;
                 if(name=="TrickGuide")screen=std::make_unique<assets::TrickGuideScreen>(context);
                 else if(name=="MusicPlayer")screen=std::make_unique<assets::MusicPlayerScreen>(context,settings_);
-                else if(name=="GameSettings"){auto options=std::make_unique<assets::OptionsScreen>(context,*crossbar_tables,settings_);options_=options.get();screen=std::move(options);}
+                else if(name=="GameSettings"){auto options=std::make_unique<assets::OptionsScreen>(context,*crossbar_tables,settings_);options_=options.get();if(host_options_page_)options_->set_host_page(host_options_page_);screen=std::move(options);}
                 else if(name=="SkateProfileOffline")screen=std::make_unique<assets::ProfileScreen>(context);
                 else if(name=="Extras"){auto extras=std::make_unique<assets::ExtrasScreen>(context);extras_=extras.get();screen=std::move(extras);}
                 else if(name=="MyCareerTeam"){auto team=std::make_unique<assets::TeamManagementScreen>(context);team_=team.get();screen=std::move(team);}
@@ -1512,6 +1512,7 @@ private:
     std::unique_ptr<assets::TrickAnalyzerHud> trick_analyzer_;
     std::map<std::string,int,std::less<>> analyzer_inputs_; // scoring_trick -> first input (private/menu/analyzer.txt)
     assets::OptionsScreen* options_=nullptr;
+    assets::HostOptionsPage* host_options_page_=nullptr; // ==== controllers ==== Controller Settings (set before the movie loads)
     assets::GameSettings settings_;
     bool trace_screens_=false,goofy_=false;
     assets::ExtrasScreen* extras_=nullptr;
