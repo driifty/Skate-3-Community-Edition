@@ -1,3 +1,16 @@
+PLAYTEST BUILD 430589 (2026-11-08, Claude side session controllers; user: "Refresh playtest" after the controllers merge):
+build-dist\Skate3Native-playtest refreshed in place, NOT zipped. _internal\skate3_deck_viewer.exe = build-main b337a8d (md5
+7b534031f767, was 622fcff04496 = 924324); new _internal\skate3_controller_config.exe (md5 ab9e967311f2), _internal\controller_config.bat
+(starts it on _internal\input_configs) and _internal\input_configs\README.txt; new visible controller_config.bat next to run.bat
+(calls the _internal one; the user asked for it, a 5th visible file). launch.bat BUILD_ID 430589 (+ the visible-files comment);
+README title, Setup 3 (PS pads) and 5 (controller_config.bat, RPCS3 files) and a "NEW in 430589" line; config.ini got the
+[controls] block (controller_profile =, pad_trace = off) above the DEV banner, the tester's values kept. tools/make_playtest_zip.py
+leaves _internal\input_configs\*.yml out (this machine's controller settings). Previous exe / launch.bat / README / config.ini in
+the controllers session scratchpad playtest-before-430589. Smoke via C:\S3PT run.bat --hidden --no-controller --virtual-pad
+dualsense --pad-trace --frames 300 (save / config / last_run.log copied aside): exit 0, CONFIG ... controller_profile (unset),
+pad_trace off, PAD config none (automatic), PAD slot 0 DualSense, Cross -> 0x1000, SHUTDOWN clean, 0 validation messages; the
+config app ran from _internal (capture, wrote nothing); config.ini and save unchanged, log restored. Main NOT pushed.
+
 CONTROLLERS (2026-11-08, Claude side session, branch `controllers`, worktree `..\skate3-controllers` off main ff00cc1, build dir
 `build-controllers` with run.bat + controller_config.bat + probe_pads.bat; merged into main 2026-11-08 (user: "coool so add this to main when and build"; only HANDOFF conflicted, both sides kept), NOT pushed; user: "ps controllers dont work
 nativly ... can we also look how rpcs3 handles its controller configs and all a exact replica that can read rpcs3s controller config
