@@ -1539,9 +1539,17 @@ struct CameraRig::Impl {
             return {"FootPlant", "highfootplant", 1.f, -1.f};
         }
         if (host.graph_branches && host.boneless) return {"Boneless", "boneless", 1.f, -1.f};
+        // (DeathRace and Grinding come here in the stock graph; not ported.)
+        const float speed = dot(rig.velocity, s.transform.c[2]); // CameraSubjectSpeed 82DF4AB8 -> 82E03060 (signed)
+        // ==== speed camera ==== OnBoard "Road" (SkaterIsOnRoad 82DF5EF0) before "Ground": RoadTurning (TurningCentredTime
+        // < 0.3 and CameraSubjectSpeed > 1) = bl_road_turning, else RoadStraight = bl_road. bl_road blends bl_chase (8 m/s)
+        // into bl_road_fast (15 m/s, the low close road_fast leaves by lean); no transition overrides.
+        if (host.on_road) {
+            if (state.centred_time < .3f && speed > 1.f) return {"Road.RoadTurning", "bl_road_turning", -1.f, -1.f};
+            return {"Road.RoadStraight", "bl_road", -1.f, -1.f};
+        }
         if (host.manual && launch_incline < 45.f) return {"Ground.Manual", "bl_manual", 2.f, -1.f};
         if (host.preparing_to_jump && launch_incline < 30.f) return {"Ground.OllieAnticipation", "bl_chase", -1.f, -1.f};
-        const float speed = dot(rig.velocity, s.transform.c[2]);
         if (state.centred_time < .3f && speed > 1.f) return {"Ground.Turning", "bl_turning", -1.f, -1.f};
         const bool prev_air = current.def.name == "bl_air" || current.def.name == "air_small";
         if (prev_air && !s.in_ground_physics && !host.off_board) return {"Ground.PotentialLand", "air_small", -1.f, -1.f};
@@ -1648,12 +1656,12 @@ void CameraRig::update(const CameraSubject& subject, float dt) {
     basis_ = {m.frame.basis.c[0], m.frame.basis.c[1], m.frame.basis.c[2]}; fov_degrees_ = m.frame.fov_degrees;
 }
 std::string CameraRig::describe() const {
-    char b[560];
+    char b[640];
     const Impl& m = *impl_;
-    std::snprintf(b, sizeof b, "CAMERA %s state=%s dist=%.3f elev=%.1f head=%.1f pos=(%.3f %.3f %.3f) yaw=%.2f pitch=%.2f roll=%.2f fov=%.1f anchor=(%.2f %.2f %.2f) refh=%.2f ctime=%.2f apex=%.3f ratio=%.3f land=%.3f launch_inc=%.1f mode=%u"
+    std::snprintf(b, sizeof b, "CAMERA %s state=%s dist=%.3f elev=%.1f head=%.1f pos=(%.3f %.3f %.3f) yaw=%.2f pitch=%.2f roll=%.2f fov=%.1f blend=%.3f anchor=(%.2f %.2f %.2f) refh=%.2f ctime=%.2f apex=%.3f ratio=%.3f land=%.3f launch_inc=%.1f mode=%u"
                   " look=(%.3f %.3f) orbit_delta=%.5f heading6=%.2f freecam_pitch=%.3f elev_offset=%.3f",
                   m.current.def.name.c_str(), state_name_.c_str(), m.rig.positioner.distance, m.rig.elevation.position * kRad, m.rig.heading.position * kRad, view_.position[0], view_.position[1], view_.position[2],
-                  view_.yaw * kRad, view_.pitch * kRad, view_.roll * kRad, m.frame.fov_degrees, m.rig.anchor_t.position[0], m.rig.anchor_t.position[1], m.rig.anchor_t.position[2], m.rig.reference_height, m.state.centred_time, m.state.apex_height, m.state.apex_height_ratio, m.state.landing_height_delta, m.state.launch_incline * kRad, m.rig.height_mode,
+                  view_.yaw * kRad, view_.pitch * kRad, view_.roll * kRad, m.frame.fov_degrees, m.current.def.blend_value, m.rig.anchor_t.position[0], m.rig.anchor_t.position[1], m.rig.anchor_t.position[2], m.rig.reference_height, m.state.centred_time, m.state.apex_height, m.state.apex_height_ratio, m.state.landing_height_delta, m.state.launch_incline * kRad, m.rig.height_mode,
                   m.last_look[0], m.last_look[1], m.native_compass.orbit_delta, m.native_compass.headings[6] * kRad, m.free_cam.pitch_4 * kRad, m.rig.elevation_offset * kRad);
     return b;
 }

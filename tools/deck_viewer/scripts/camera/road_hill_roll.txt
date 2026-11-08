@@ -1,0 +1,8 @@
+# ==== speed camera ==== two pushes, roll down DownTown's steepest RAIN road (CD0A0CF5, 81 m at 22%, yaw 87.6) past
+# 15 m/s (bl_road_fast), then power slide to slow down on the road (left stick back-right, as powerslide.txt).
+# DownTown: --spawn 99.8,38.2,15.2 --spawn-yaw 87.6 --camera-trace 1. Not part of the 37-script regression set.
+0    hold A 35
+60   hold A 35
+300  left 0.5 -0.866 45
+345  left 0 0 75
+480  end

@@ -87,6 +87,7 @@ static const skate3::viewer::host::CareerNames& career_names(){
 #include "skate3/ollie_graph.hpp"
 #include "skate3/animation_pose.hpp"
 #include "skate3/camera_rig.hpp"
+#include "camera_road.hpp"
 #include "skate3/camera_sweep.hpp"
 #include "../../viewer/examples/park_session.hpp" // ==== skate.Park ====
 #include "../../viewer/examples/park_editor_host.hpp" // ==== skate.Park editor ==== the GodHand over the live park
@@ -6865,7 +6866,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // Retail Low camera (research/CAMERA.md): shots, trackers and framing from the retail camera attributes.
         // HOST inputs: deck position/velocity from the lab, the player frame above as the subject frame, the graph's
         // ground reckoning up (deck up without the graph), flat-floor ballistic prediction, steer as animation lean.
-        std::optional<CameraRig> camera_rig;CameraView camera_previous,camera_current;bool camera_started=false;std::uint64_t camera_ticks=0;bool camera_was_air=false;
+        std::optional<CameraRig> camera_rig;std::optional<deck_camera_road::RoadSurface> camera_road;CameraView camera_previous,camera_current;bool camera_started=false;std::uint64_t camera_ticks=0;bool camera_was_air=false;
         // The tick before camera_previous: the motion blur's previous camera is (camera_previous2 -> camera_previous) at the frame's
         // alpha, as TU3's interpolated CameraFrame carries mMatrixPrevious lerped with the same t (827A0080 / 828E1588,
         // research/park_editor/remaining.md 6.2.5).
@@ -6892,6 +6893,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 std::cout<<(shaken?"Camera shake: stock .shk samples loaded\n":"Camera shake: .shk files missing, camera does not shake\n");
             }
             std::cout<<"Camera: retail Low camera from "<<camera_profile_path.string()<<(camera_goofy?" (goofy stance mirroring)":"")<<"\n";
+            { // ==== speed camera ==== the RAIN road surface the Low graph's Road state tests (camera_road.hpp; tools/livingworld/pack_road_edges.py)
+                const auto roads=std::filesystem::path("private/livingworld")/(options.map.stem().string()+".s3roads");
+                if(std::filesystem::exists(roads))try{camera_road.emplace(deck_camera_road::RoadSurface::load(roads));std::cout<<"Camera: road surface "<<roads.string()<<" ("<<camera_road->tris.size()<<" triangles)\n";}
+                catch(const std::exception& e){std::cout<<"Camera: road surface unavailable: "<<e.what()<<"\n";}
+                else std::cout<<"Camera: no road surface ("<<roads.string()<<"); the Road states never run\n";
+            }
         } else std::cout<<"Camera: built-in low-follow approximation (no "<<camera_profile_path.string()<<"; run skate3_camera_profile)\n";
         float camera_takeoff_vy=0.f;CamVec camera_launch{};
         rf::CentreOfMassFilter camera_com_filter; // ==== camera ==== 82DE56B0 on the completed tick's physical COM (PhysOutSystemReckoning80)
@@ -6911,6 +6918,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             const float along=s.velocity[0]*s.deck_z[0]+s.velocity[1]*s.deck_z[1]+s.velocity[2]*s.deck_z[2];
             const bool grounded=air==Air::ground;
             s.mirrored_stance=camera_mirrored;s.riding_fakie=camera_fakie;s.preparing_to_jump=graph_anticipation&&grounded;s.pushing=(graph_pushing||push>.1f)&&grounded;s.pushable_speed=std::fabs(along)<6.f;
+            s.on_road=camera_road&&camera_road->contains(s.deck_position[0],s.deck_position[2]); // ==== speed camera ==== SkaterIsOnRoad (82DF68FC); position INFERRED (the subject's)
             s.in_ground_physics=air!=Air::air;s.steering={steer,steer,steer,0.f};
             s.trajectory_valid=air==Air::air;
             if(s.trajectory_valid){ // flat-floor ballistic prediction from the takeoff point (HOST; the game publishes the KnownAir trajectory)

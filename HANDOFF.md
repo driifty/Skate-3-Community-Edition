@@ -1,3 +1,30 @@
+SPEED CAMERA = TU3'S ROAD CAMERA (2026-11-08, Claude side session, branch `speed-camera`, worktree `..\skate3-speedcam` off
+main ff00cc1, build dir `build-speedcam` with run.bat; merged into main 2026-11-08, not pushed (user: "eh merge it ill check it if not well revert it"); user: "speed camera is wrong (thing its skate 2
+speedcam not sure)"). Full write-up: research/CAMERA.md "Road camera (the speed camera)".
+- Cause: not Skate 2 code. Our rig's speed terms match TU3 term by term (blend value 82E07708 -> 82E03060, filter 82E07378,
+  pair 82E07240, double sine ease 82E06E38 / 82E074A8, anchor lag 82E041B8 (8 - |v|) / 4, distance tracker 82E01948). What was
+  missing is the camera graph's OnBoard `Road` state (cameragraph_low.xml, before `Ground`): on a RAIN road TU3 uses `bl_road` =
+  `bl_chase` up to 8 m/s blending into `bl_road_fast` (road_fast: 1.46 m, -1 deg, heading -155.5, framing yaw 17.85) by 15 m/s.
+  We always stayed on `bl_chase`, whose fast end (2.5 m, 5 deg, behind, 10 -> 20 m/s) is the generic high chase.
+- SkaterIsOnRoad RECOVERED: 82DF5EF0 reads GlobalConditionData+36, written every tick by 82DF68A0..68FC from the LivingWorld
+  RAINMan (InitLWMan 826BBC40) slot +44 826B3880 = GetRoadData 826B3B18 (KD 10 m over road-triangle centroids, then
+  PointInTris_XZ; triangles (E0,E1,E2) / (E1,E2,E3) of each tRAINSegment's +0x50 edge points, built in 826B3280). INFERRED: the
+  tested position is the deck's; inclusive triangle edges.
+- Port: `tools/livingworld/pack_road_edges.py` -> `private/livingworld/<District>.s3roads` (new files, generated for DownTown 2072,
+  Industrial 1154, University 605 segments; maps without RAIN data never enter Road, as in TU3), `tools/deck_viewer/camera_road.hpp`,
+  `CameraSubject::on_road`, `choose()` Road branch (RoadTurning / RoadStraight), `describe()` adds `blend=`, camera test checks,
+  scripts `tools/deck_viewer/scripts/camera/road_hill_roll.txt` / `road_push_coast.txt` (subfolder: not in the 37).
+  PLAYTEST PACKAGING must copy `private\livingworld\*.s3roads` (without them the log says "Camera: no road surface" and the
+  camera behaves as before). Not ported: road_fast's FXBlurShot 4 / FXSubjectOpacity 0.8 (no renderer hook), the DeathRace and
+  Grinding graph states, the bone-slow-mo fast distance set (Subject+688).
+- Verified (hidden, Easy): DownTown 22% road, 2 pushes + roll + power slide: before bl_chase at 15.7 m/s dist 1.95 m, elev 6.3,
+  eye 0.84 m above the deck; after Road.RoadStraight bl_road dist 1.46, elev -0.5, eye 0.53; the slide brings it back to 1.80 / 8.4
+  by 9.5 m/s. FOV 66.7 throughout (every leaf lens 12 mm, as TU3). Blend vs TU3's formula replayed from the trace: max 0.215 m/s
+  (DownTown), 0.018 (University flat push: top 8.5-9.3 m/s, so the camera there stays the chase, as in TU3). Frames:
+  private/speed-camera/downtown_hill_before_after.jpg. ctest 160 / 160. 37 scripts: 37 / 37 exit 0 on both builds, deck path and camera identical
+  on every tick (no script reaches a RAIN road from the University spawn); only the new "Camera: road surface" line and timing lines
+  differ (grind_ledge: the old build traced one more tick at shutdown).
+
 NO COMPLY POP VS SPEED (2026-11-08, Claude side session, branch `nocomply-speed` off main ff00cc1, worktree `..\skate3-nocomply`,
 build dir `skate3-nocomply\build-nocomply` with run.bat; merged into main 2026-11-08 + playtest (user: "just merge it into playtest"), NOT pushed; user: "nocomplys dont account speed, they are always
 the lowest" / "test right on the edge of whats allowed you should easily be able to get a flip around with that"). Full write-up:
