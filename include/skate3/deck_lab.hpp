@@ -190,7 +190,8 @@ public:
     // this tick's forces; tick() consumes the queue (82C03718) without clearing it.
     void clear_forces(){force_count_=0;}
     std::span<const QueuedPointForce> forces()const{return std::span(forces_).first(force_count_);}
-    // physicsdeck DeckForceYOffset (the consumer 82C037EC adds it to each point's Y).
+    // physicsdeck "debug" DeckForceYOffset (the consumer 82C037EC adds it to each point's Y;
+    // stock 0, ground_riding.hpp Settings::deck_force_y_offset).
     void set_force_point_y_offset(float offset){force_point_y_offset_=offset;}
     // 82C07000: angular displacement limited against the displacement the deck's
     // angular velocity already supplies along that axis (ApplyAngularTarget).

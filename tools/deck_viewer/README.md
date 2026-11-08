@@ -477,8 +477,10 @@ services / settings; main.cpp `ground_update`, called from `game_owner_tick`):
 
 Lab APIs added (`include/skate3/deck_lab.hpp`): `queue_force` / `clear_forces`
 / `forces` (the 21-record queue 82C03EF0; `tick()` applies it to the deck
-through 82C03718 -> 82C037DC with the deck inverse mass and physicsdeck
-DeckForceYOffset before the contacts copy the accumulators; GeneralUpdate
+through 82C03718 -> 82C037DC with the deck inverse mass and the physicsdeck
+"debug" collection's DeckForceYOffset (stock: absent, so 0; the Skateboard
+binds "debug", not "default" with its 0.05, research/WISPP_ANIM_FIXES.md)
+before the contacts copy the accumulators; GeneralUpdate
 82C02360's clear is called at the start of every fixed tick),
 `apply_angular_target` (82C07000), `apply_angular_displacement` (82C075B8),
 `apply_ground_body_torque` (82D389DC), `set_linear_drag` (82D9CD60, drag x
