@@ -858,9 +858,30 @@ struct Settings {
     // Ground Enter (entry.rs EntrySettings) and Exit / Fill bindings.
     float deck_angular_drag{}, powerslide_exit{}, unintentional_pump_scalar{};
     std::array<float, 2> pushable_speed_terms{};
-    float force_point_y_offset{}; // physicsdeck DeckForceYOffset (BoardStepSettings)
+    float force_point_y_offset{}; // physicsdeck "debug" DeckForceYOffset, stock 0 (deck_force_y_offset)
     bool auto_push_enabled{};     // physics_mode AutoPushEnabled (layout +109): Easy 1, the other modes 0
     float auto_push_speed{};      // physics_push layout +0 (Hash_501D5581043D7D3C, 8 m/s): the Fill's Processed2652 bound
+    // The Y offset Skateboard::ApplyForces 82C03718 adds to every queued board force's point
+    // (vaddfp128 82C037EC). RECOVERED (TU3 listing; Wispp, skate2-rust-port 0.3.3 settings.rs
+    // force_point_y_offset): the Skateboard constructor binds +0x554 to FindCollection(physicsdeck,
+    // "debug") (82C0114C..82C01178, key 550740B00AA8D4AC), not "default"; ApplyForces reads
+    // DeckForceYOffset from it (82C0373C..82C03778) and takes the shared Attrib default 830D0850
+    // (0.0 in the image) when the collection or field is missing. Stock "debug" has neither the
+    // field nor a parent, so every board force (pushes included) acts at the deck's centre of mass,
+    // not 5 cm above it ("default" holds 0.05: reading it pitched the board on each push).
+    static float deck_force_y_offset(const anim::StockCollections& d) {
+        const auto& db = d.database();
+        const std::uint64_t class_id = anim::numeric_name("physicsdeck"), field_id = anim::numeric_name("DeckForceYOffset");
+        std::uint64_t key = anim::numeric_name("debug");
+        for (std::size_t step = 0; step <= db.collections().size(); ++step) {
+            const auto* item = db.find_collection(class_id, key);
+            if (!item) return 0.f;
+            if (item->own(field_id)) return d.real("physicsdeck", "debug", "DeckForceYOffset");
+            if (item->parent == 0) return 0.f;
+            key = item->parent;
+        }
+        return 0.f;
+    }
     static Settings load(const anim::StockCollections& d, const char* mode, const char* surface) {
         const auto f = [&](const char* c, const char* n) { return d.real(c, "default", n); };
         const auto m = [&](const char* n) { return d.real("physics_mode", mode, n); };
@@ -944,7 +965,7 @@ struct Settings {
         s.powerslide_exit = f("physics_manual", "PowerslideExitScalar");
         s.unintentional_pump_scalar = m("UnintentionalPumpScalar");
         s.pushable_speed_terms = {f("physics_push", "MaxPushableSpeed_CameraDelta"), f("physics_push", "MaxPushableSpeed")};
-        s.force_point_y_offset = f("physicsdeck", "DeckForceYOffset");
+        s.force_point_y_offset = deck_force_y_offset(d);
         s.auto_push_enabled = d.boolean("physics_mode", mode, "AutoPushEnabled");
         s.auto_push_speed = f("physics_push", "Hash_501D5581043D7D3C");
         return s;

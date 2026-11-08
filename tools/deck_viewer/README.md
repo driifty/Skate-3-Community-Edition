@@ -477,8 +477,10 @@ services / settings; main.cpp `ground_update`, called from `game_owner_tick`):
 
 Lab APIs added (`include/skate3/deck_lab.hpp`): `queue_force` / `clear_forces`
 / `forces` (the 21-record queue 82C03EF0; `tick()` applies it to the deck
-through 82C03718 -> 82C037DC with the deck inverse mass and physicsdeck
-DeckForceYOffset before the contacts copy the accumulators; GeneralUpdate
+through 82C03718 -> 82C037DC with the deck inverse mass and the physicsdeck
+"debug" collection's DeckForceYOffset (stock: absent, so 0; the Skateboard
+binds "debug", not "default" with its 0.05, research/WISPP_ANIM_FIXES.md)
+before the contacts copy the accumulators; GeneralUpdate
 82C02360's clear is called at the start of every fixed tick),
 `apply_angular_target` (82C07000), `apply_angular_displacement` (82C075B8),
 `apply_ground_body_torque` (82D389DC), `set_linear_drag` (82D9CD60, drag x
@@ -2645,6 +2647,12 @@ presets On Screen Help. Menu data comes from `python tools/menus/export_menu_dat
   tick caused frame spikes during manuals). The `GRAPH_SKATER pop` line also gives
   the animation COM and deck heights at the pop (see research/OLLIE_PATH.md
   "Height check").
+- `--host-deck-force-offset` (diagnostic): board forces act 5 cm above the deck's
+  centre of mass (physicsdeck "default" DeckForceYOffset 0.05), the previous
+  behaviour; TU3 reads the "debug" collection, stock 0 (research/WISPP_ANIM_FIXES.md).
+  `SKATE3_TRACE_CLIP=<name part>` (environment) prints a `CLIP` line for every sampled
+  clip whose name contains it: sampled time and previous time after the deferred
+  encoding, frame position, frame pairs (`vbr` = across an 8-frame block).
 - `--host-wallride` (diagnostic): no wall ride feed, the previous behaviour
   (empty wall-contact record, the HOST mean lab wheel / overall contact
   normals, Processed576 = world up, Ground316 / Air 444 false, no BoardGround

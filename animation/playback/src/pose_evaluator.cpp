@@ -2,8 +2,11 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <limits>
 #include <stdexcept>
+#include <string>
 
 namespace skate3::anim {
 
@@ -21,6 +24,37 @@ std::int64_t fctidz(double v) {
 std::uint32_t command_field(float product, unsigned bits) {
     const float whole = static_cast<float>(std::floor(static_cast<double>(product)));
     return static_cast<std::uint32_t>(fctidz(whole)) & ((1u << bits) - 1u);
+}
+// Diagnostic (no effect on the pose): SKATE3_TRACE_CLIP=<name part> prints every sampled
+// clip whose name contains it, with the sampled (after any deferred encoding) time and
+// previous time, the frame position and the frame pair each selects. "vbr" marks a pair
+// across an 8-frame block, where VbrBlockBoundary holds the second key (82D1E0C0..E0).
+// Written to stdout (synchronised with std::cout) so the lines stay whole in viewer logs.
+// The counterpart of the Skate 2 Rust port's SKATE2_TRACE_SKATE3_CLIP.
+void trace_clip(const ClipSamples& clip, const PoseCommand& command) {
+    static const std::string filter = [] {
+        std::string out;
+#ifdef _MSC_VER
+        char* value = nullptr;
+        std::size_t size = 0;
+        if (_dupenv_s(&value, &size, "SKATE3_TRACE_CLIP") == 0 && value) out = value;
+        std::free(value);
+#else
+        if (const char* value = std::getenv("SKATE3_TRACE_CLIP")) out = value;
+#endif
+        return out;
+    }();
+    if (filter.empty() || command.name.find(filter) == std::string::npos) return;
+    const float fps = std::bit_cast<float>(clip.fps_bits);
+    const auto pair = [&](float t) {
+        const auto s = select_frames(t, fps, clip.frames.size(), true, 0.f);
+        const bool vbr = s.first / 8 != s.second / 8 && (s.first % 8 == 7 || s.second % 8 == 0);
+        return std::to_string(s.first) + "," + std::to_string(s.second) + "," + std::to_string(s.coefficient) + (vbr ? " vbr" : "");
+    };
+    std::fprintf(stdout, "CLIP %s time %.9f (%08x) previous %.9f position %.7f pair %s previous_pair %s loops %u\n",
+                 command.name.c_str(), command.time, std::bit_cast<std::uint32_t>(command.time), command.previous_time,
+                 command.time * fps, pair(command.time).c_str(), pair(command.previous_time).c_str(),
+                 static_cast<unsigned>(command.loops));
 }
 } // namespace
 
@@ -109,6 +143,7 @@ Pose PoseEvaluator::evaluate(std::span<const PoseCommand> commands) const {
             break;
         case PoseCommand::Kind::Clip: {
             const auto& clip = source_.clip(command.name);
+            trace_clip(clip, command);
             Pose pose = sample_clip(clip, command.time);
             if (source_.has_trajectory()) {
                 const Sqt previous = sample_bone(clip, command.previous_time, 0);
