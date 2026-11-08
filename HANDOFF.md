@@ -1,10 +1,12 @@
 NEXT UP 2026-11-09 (2026-11-08, Claude coordinator; user: "right notes these down dont worry about implementing them well
-start off with these tmr"): three bugs from the user's playtest, not looked at yet. Start here tomorrow:
+start off with these tmr"): four bugs from the user's playtest, not looked at yet. Start here tomorrow:
 - Manual distance: the user says it "should count up not after landing". It should count up live while you
   manual, not only show up once the manual is over. Check what TU3's HUD does and match it.
 - Drop ins: "drop ins dont work" (no other details yet).
 - Back button: "back should open replay editor". In the real game Back / Select during play opens the Replay Editor.
   The port only opens it from Start > Create > Replay Editor.
+- Pull-downs in a nose manual: "pulldowns still dont work properly in nose manual" (added later the same night).
+  Pull-down pops are in (README "Pull-down pops"), but not right out of a nose manual. Compare with TU3.
 State at the time: main 3d64b39 (controllers merged, playtest 430589), not pushed (origin/main 5039f9e). Branch
 offboard-gestures 55a5eb4 (off-board gesture flailing fix) is not merged and the user hasn't played it yet.
 
