@@ -1,0 +1,6 @@
+# TU3 no comply at ~2.3 m/s with TU3 timing: one stroke, a HOST brake, push tap, ollie flick during PushStart
+0    hold A 90
+160  boost -2.5
+162  hold A 7
+180  flick Ollie
+340  end

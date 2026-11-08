@@ -1,0 +1,5 @@
+# TU3 no comply at ~7.8 m/s: held push (two strokes), push tap, ollie flick during PushStart
+0    hold A 170
+240  hold A 7
+258  flick Ollie
+420  end

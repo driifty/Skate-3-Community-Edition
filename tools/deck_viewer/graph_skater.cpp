@@ -301,6 +301,14 @@ struct GraphSkater::Impl {
     std::optional<std::array<std::array<float, 3>, 3>> camera_basis; // set_camera_basis: the completed presentation camera frame
     // ==== plants: the HandPlant Update's plant reckoning call (set_plant_reckoning), consumed once ====
     std::optional<std::pair<V4, V4>> plant_reckoning;
+    // ==== nocomply-speed ==== the reckoning before this tick's ground update (restored on a 601 / 602 entry)
+    struct HeldReckoning {
+        ref::GroundOrientation reckoning;
+        ref::ReckoningFrames frames;
+        ref::BodySpinState body_spin;
+    };
+    std::optional<HeldReckoning> before_ground_update;
+    bool host_reckoning_order{};
     // ==== grind trick: the GrindTrick Update's motion trajectory rotation (set_grind_trick_reckoning), consumed once ====
     std::optional<std::array<V4, 3>> grind_trick_rotation;
     // ==== offboard: physics_reckoning GroundNormalSmoothing / TiltVsRotGround / TiltVsSlopeGround
@@ -508,6 +516,7 @@ void GraphSkater::set_foot_ik(std::optional<FootIkObservation> observation) { im
 void GraphSkater::set_manual_board_target(std::optional<bool> on_board) { impl_->manual_on_board = on_board; }
 // ==== wallride ====
 void GraphSkater::set_board_ground(std::optional<BoardGroundObservation> observation) { impl_->board_ground = observation; }
+void GraphSkater::set_host_reckoning_order(bool host) { impl_->host_reckoning_order = host; } // ==== nocomply-speed ====
 void GraphSkater::set_camera_basis(std::optional<std::array<std::array<float, 3>, 3>> basis) { impl_->camera_basis = basis; }
 
 std::optional<std::vector<std::array<float, 2>>> GraphSkater::pattern(const std::string& file, const std::string& name) const {
@@ -798,6 +807,10 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
         if (!grind) throw std::runtime_error("The grind phase requires the grind states' reckoning call");
         if (!grind->applied) run_grind_reckoning(I, grind);
     } else if (ground_reckoning || grind_trick_phase) { // ==== slide/revert: Slide / Revert run 82D8C8F0 too (riding_outputs.rs update_slide_reckoning) ====
+        if (!grind_trick_phase) { // ==== nocomply-speed ====
+            using Held = std::remove_cvref_t<decltype(I.before_ground_update)>::value_type;
+            I.before_ground_update = Held{reckoning, I.frames, I.body_spin};
+        }
         const V4 previous_right = I.frames.system[0];
         if (phase == PhysicalPhase::ground || slide_phase || revert_phase) I.frames.heading = deck_z; // the animated takeoff retains its heading
         // ==== grind trick ==== GrindTrick Update 82D33884..38E4: Reckoning1200 = normalize(Skeleton12048 rotation x
@@ -830,6 +843,22 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
         // ==== plants: HandPlant Update 82D4C3D8 -> AirReckoning::update_plant (Reckoning 82D8E1C0) with the
         // plant frame's up / heading of the completed tick (stance Processed2468 bit 20); Boneless 82D4C9B8 and
         // FootPlant 82D70E40 call no reckoning, so the frames hold.
+        // ==== nocomply-speed ==== TU3 runs the ground reckoning inside the physics state's Update, before the
+        // physics step, on the previous tick's PhysOut (Processed2556 wheel count / 464 / deck frame); the viewer
+        // runs it here after the step on this tick's contacts, so its update on tick t is TU3's update on tick t+1,
+        // gated by the state of tick t. At the GroundAnimation 103 -> Boneless 602 / FootPlant 601 boundary that
+        // is one update TU3 never runs (its tick T is already 602, whose Update 82D4C9B8 calls no reckoning), and
+        // that update decays the DeckAngleUsageVsSpeed tilt the launch needs (CalcBonelessJump 82D4CC18 reads
+        // Processed544 <- Reckoning96). So the held frames are the ones from before the last ground update.
+        if (!I.host_reckoning_order && !I.plant_reckoning && I.before_ground_update &&
+            (I.previous_phase == PhysicalPhase::ground || I.previous_phase == PhysicalPhase::takeoff ||
+             I.previous_phase == PhysicalPhase::slide || I.previous_phase == PhysicalPhase::revert)) {
+            reckoning = I.before_ground_update->reckoning;
+            I.frames = I.before_ground_update->frames;
+            I.body_spin = I.before_ground_update->body_spin;
+        }
+        I.before_ground_update.reset();
+        // ==== end nocomply-speed ====
         if (I.plant_reckoning)
             ref::air_reckoning_plant(reckoning, I.frames, I.body_spin, I.air_state, I.air_settings, I.plant_reckoning->first,
                                      I.plant_reckoning->second, flipped);
