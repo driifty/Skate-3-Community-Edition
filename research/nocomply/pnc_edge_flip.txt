@@ -1,0 +1,8 @@
+# TU3 no comply right at the edge (~14.5 m/s at the trick, FootPlant wipes out at ComVelCompare >= 15) with a late
+# kickflip flicked in the air (skater_air.pat L_F_Kickflip) - the user: "you should easily be able to get a flip around"
+0    hold A 90
+160  boost 10.2
+162  hold A 7
+180  flick Ollie
+218  flick L_F_Kickflip skater_air.pat
+340  end

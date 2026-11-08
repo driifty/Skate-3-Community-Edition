@@ -875,7 +875,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         };
         std::optional<std::filesystem::path> pad_record;PadRecorder pad_recorder;
         bool replay_test_quit=false; // ==== replay editor ==== the menu-input action `quit` (hidden automated runs)
-        bool graph_enabled=true, anim_trace=false, skater_on_deck=false, host_steering=false, host_deck_force_offset=false, host_air_owner=false, host_skinning=false, host_hands=false, hands_trace=false, host_helpers=false;
+        bool graph_enabled=true, anim_trace=false, skater_on_deck=false, host_steering=false, host_deck_force_offset=false,host_reckoning_order=false, host_air_owner=false, host_skinning=false, host_hands=false, hands_trace=false, host_helpers=false;
         bool host_foot_ik=false,foot_ik_trace=false; // --host-foot-ik: mapped parts straight to the drives, no post-physics IK
         bool host_wipeout=false,wipeout_trace=false; // ==== wipeout ==== --host-wipeout: the old HOST stand-ins (requests only logged / never made)
         bool host_grind_air=false,grind_air_trace=false,host_danger_zone=false,host_manual_pop=false; // --host-grind-air: no KnownAir grind air assist (GrindAirAdjust / board offset)
@@ -1004,6 +1004,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--ground-trace"){ground_trace=true;continue;}
             if(arg=="--skater-on-deck"){skater_on_deck=true;continue;} // diagnostic: the old placement on the physical deck in the air
             if(arg=="--host-steering"){host_steering=true;continue;} // diagnostic: the old raw-stick truck steering
+            if(arg=="--host-reckoning-order"){host_reckoning_order=true;continue;} // diagnostic: keep the extra ground reckoning update at a 103 -> 601 / 602 entry (old no comply launch)
             if(arg=="--host-deck-force-offset"){host_deck_force_offset=true;continue;} // diagnostic: the old physicsdeck "default" DeckForceYOffset (0.05) on board forces
             if(arg=="--host-skinning"){host_skinning=true;continue;} // diagnostic: the old rigid skinning to the 24 physical parts
             if(arg=="--hands-trace"){hands_trace=true;continue;} // ==== hands ==== bind check per joint, hand streams per tick
@@ -2916,6 +2917,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             std::cout<<"PLANTS owner: Boneless 602, FootPlant 601 (LegLengthOnLanding "<<fs.leg_length_on_landing<<" m, DeckBB "<<fs.deck_bounds[0]<<','<<fs.deck_bounds[1]
                      <<','<<fs.deck_bounds[2]<<"), HandPlant 600 (minimum speed "<<hs.minimum_speed<<" m/s, minimum slope "<<hs.minimum_slope
                      <<" deg, apex radius "<<hs.apex_radius<<" m); --host-plants keeps the HOST behaviour\n";
+            if(plants_trace)for(std::size_t g=0;g<4;++g){ // ==== nocomply-speed ==== CalcBonelessJump 82D4CC18 curves: [0] up.y, [1] speed -> vertical, [2] speed -> horizontal scale, [3] up.y -> blend
+                const auto& p=plants->boneless_settings.curves[g];std::cout<<"PLANTS boneless curve "<<g<<':';
+                for(std::size_t i=0;i<8;++i)std::cout<<' '<<p.x[i]<<"->"<<p.y[i];std::cout<<'\n';}
         } else if(game_owner)std::cout<<"PLANTS owner off ("<<(host_plants?"--host-plants":"no physical skater / grind provider")<<"): plant states reported and kept (HOST)\n";
 #else
         (void)host_plants;
@@ -5058,7 +5062,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         const auto l=pl::boneless_launch(plants->boneless_settings,b.anchor,{out.reckoning_up[0],out.reckoning_up[1],out.reckoning_up[2],0.f},
                                                          com[1],prepared,effective_anim_z_224,com[0]);
                         plant_launch(out,l.velocity,l.position,l.position);++plants->launches[2];
+                        const auto& d=lab.body(); // ==== nocomply-speed ==== the 82D4CC18 inputs: Processed704 (prepared), 608 (COM velocity), deck speed
                         std::cout<<"PLANTS tick "<<lab.ticks()<<": Boneless FootJump launch velocity "<<l.velocity[0]<<','<<l.velocity[1]<<','<<l.velocity[2]
+                                 <<" | prepared704 "<<prepared[0]<<','<<prepared[1]<<','<<prepared[2]<<" (|h| "<<std::hypot(prepared[0],prepared[2])
+                                 <<") com608 "<<com[1][0]<<','<<com[1][1]<<','<<com[1][2]<<" up544 "<<out.reckoning_up[0]<<','<<out.reckoning_up[1]<<','<<out.reckoning_up[2]
+                                 <<" ground "<<out.reckoning_ground_normal[0]<<','<<out.reckoning_ground_normal[1]<<','<<out.reckoning_ground_normal[2]<<" deck speed "<<std::hypot(f(d[8]),f(d[10]))
                                  <<" | trajectory valid "<<trajectory->selector().selection().has_value()<<'\n';
                     }
                 }
@@ -5813,6 +5821,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 const auto& d=lab.body();const rf::V4 v{f(d[8]),f(d[9]),f(d[10]),0.f};
                 const rf::V4 n{out.reckoning_ground_normal[0],out.reckoning_ground_normal[1],out.reckoning_ground_normal[2],0.f};
                 const rf::V4 ground=rf::sub(v,rf::scale(n,rf::dot3(v,n)));
+                if(plants_trace&&(out.physical_state==103||out.physical_state==602||out.jump.prepare_jump)) // ==== nocomply-speed ==== the CalcBonelessJump inputs per tick
+                    std::cout<<"PLANTS_UP tick "<<lab.ticks()<<" state "<<out.physical_state<<" prepare "<<out.jump.prepare_jump<<" up544 "<<out.reckoning_up[0]<<','<<out.reckoning_up[1]<<','<<out.reckoning_up[2]
+                             <<" ground "<<out.reckoning_ground_normal[0]<<','<<out.reckoning_ground_normal[1]<<','<<out.reckoning_ground_normal[2]
+                             <<" wheel464 "<<out.wheel_normal[0]<<','<<out.wheel_normal[1]<<','<<out.wheel_normal[2]<<" deck v "<<v[0]<<','<<v[1]<<','<<v[2]
+                             <<" pitch "<<std::asin(std::clamp(f(d[25]),-1.f,1.f))*57.29578f<<" 2472 "<<std::hex<<flags_2472<<std::dec<<'\n';
                 if(out.jump.prepare_jump)prepared_jump=ground;
                 else{
                     const float squared=rf::dot3(ground,ground),inverse=rf::inverse_length_squared(squared,2);
@@ -6064,7 +6077,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 observation.deck_contact_normal=riding->ground.parts[6].normal;
                 observation.deck_audio_surface=riding->ground.part_audio_surfaces[2];
                 observation.unridden=is_biped(state)||state==PS::WipeoutGround;
-                graph->set_board_ground(observation);
+                graph->set_board_ground(observation);graph->set_host_reckoning_order(host_reckoning_order); // ==== nocomply-speed ====
                 if(surface_profiles){ // ==== surfaces ==== FillPhysOut 82C02FE0: Collision+16 = the wheel surface vote 82C08818 (CollisionInfo
                     // +776) over this tick's wheel lines (82C079E0, published before the solve) and BoardGround's contacts / water flag.
                     std::array<bool,4> contacts{};for(std::size_t i=0;i<4;++i)contacts[i]=riding->ground.parts[i].in_contact;
@@ -7190,6 +7203,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             for(std::uint64_t t=0;t<count;++t){
                 if(park_commit_due(t))sync_park_grinds(); // ==== park grinds ==== --park-commit-test at this script tick (the editor commit's rebuilds ran)
                 const auto s=script.pad(t);
+                for(const auto& [bt,bv]:script.boosts())if(bt==t){ // HOST script boost (speed-glitch stand-in) along the deck's horizontal travel
+                    const auto& bd=lab.body();const float vx=f(bd[8]),vz=f(bd[10]),h=std::hypot(vx,vz);
+                    if(h>0.1f){lab.add_velocity(Vec3{vx/h*bv,0.f,vz/h*bv});std::cout<<"SCRIPT boost tick "<<t<<": "<<h<<" -> "<<h+bv<<" m/s\n";}}
                 tick_pads={};tick_pads[0]=gs::PadState{s.buttons,s.left_trigger,s.right_trigger,s.left_x,s.left_y,s.right_x,s.right_y,false};tick_device=0;
                 const viewer::host::RawPad raw{s.left_x,(s.buttons&(XINPUT_GAMEPAD_A|XINPUT_GAMEPAD_X))!=0,(s.buttons&XINPUT_GAMEPAD_B)!=0,false,false,false,false,s.left_y,s.right_x,s.right_y};
                 const auto pad=viewer::host::decode(raw,{},XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);

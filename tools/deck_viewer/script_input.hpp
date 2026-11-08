@@ -18,6 +18,8 @@
 //   TICK pad BUTTONS_HEX LT RT LX LY RX RY [COUNT]
 //                                   the raw XInput state (as --pad-record writes it), replacing the tick's pad
 //   TICK end                        script length (default: last command's end)
+//   TICK boost SPEED                HOST speed-glitch stand-in: adds SPEED m/s to every body along the deck's
+//                                   horizontal travel direction before that tick (no game input does this)
 //   0 spawn X Y Z                   HOST test placement: the viewer's spawn / reset spot (the deck
 //                                   drops 1 m above it, facing +Z) instead of the map spawn
 // Buttons OR together; the last stick/trigger write for a tick wins.
@@ -120,6 +122,10 @@ public:
                 std::array<float, 3> v{};
                 if (tick != 0 || !(row >> v[0] >> v[1] >> v[2])) fail(path, number, "0 spawn X Y Z");
                 script.spawn_ = v;
+            } else if (command == "boost") {
+                float v{};
+                if (!(row >> v) || !std::isfinite(v)) fail(path, number, "boost SPEED");
+                script.boosts_.emplace_back(tick, v);
             } else fail(path, number, "unknown command " + command);
         }
         if (end) script.ticks_.resize(static_cast<std::size_t>(*end));
@@ -129,6 +135,7 @@ public:
     ScriptPad pad(std::uint64_t tick) const { return tick < ticks_.size() ? ticks_[tick] : ScriptPad{}; }
     const std::vector<std::pair<std::uint64_t, std::string>>& flicks() const { return flicks_; }
     const std::optional<std::array<float, 3>>& spawn() const { return spawn_; }
+    const std::vector<std::pair<std::uint64_t, float>>& boosts() const { return boosts_; }
     // The spawn line alone, before the patterns are available (the viewer places the deck first).
     static std::optional<std::array<float, 3>> read_spawn(const std::filesystem::path& path) {
         std::ifstream in(path);
@@ -174,6 +181,7 @@ private:
     std::vector<ScriptPad> ticks_;
     std::vector<std::pair<std::uint64_t, std::string>> flicks_;
     std::optional<std::array<float, 3>> spawn_;
+    std::vector<std::pair<std::uint64_t, float>> boosts_;
 };
 
 } // namespace skate3::viewer::host

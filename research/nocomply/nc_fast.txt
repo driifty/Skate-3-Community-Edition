@@ -1,0 +1,5 @@
+# no comply at top speed: held push (two-three strokes), then LT + A
+0    hold A 170
+230  trigger LT 255 40
+245  hold A 5
+420  end

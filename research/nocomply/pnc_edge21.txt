@@ -1,0 +1,7 @@
+# TU3 no comply at ~14 m/s with TU3's timing (flick up ~19 ticks after the push tap): one stroke, a HOST boost
+# (speed-glitch stand-in), push tap, ollie flick during PushStart
+0    hold A 90
+160  boost 9.7
+162  hold A 7
+180  flick Ollie
+340  end

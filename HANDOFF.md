@@ -1,3 +1,25 @@
+NO COMPLY POP VS SPEED (2026-11-08, Claude side session, branch `nocomply-speed` off main ff00cc1, worktree `..\skate3-nocomply`,
+build dir `skate3-nocomply\build-nocomply` with run.bat; merged into main 2026-11-08 + playtest (user: "just merge it into playtest"), NOT pushed; user: "nocomplys dont account speed, they are always
+the lowest" / "test right on the edge of whats allowed you should easily be able to get a flip around with that"). Full write-up:
+research/NOCOMPLY_SPEED.md, scripts research/nocomply/.
+- TU3's no comply (RECOVERED, recording tu3-20261031-182128, 5 events): push tap, then an ollie flick during PushStart ->
+  Trick.PushTrick.NoComply.FootPlant -> GroundAnimation 103 -> Boneless 602, launched by CalcBonelessJump 82D4CC18 (via DoJump
+  82D4CB18). Its speed curve (collection "default" 0xD7EDBD362D7D2152, key 0x0BCB1850) is flat, so the vertical is 3.0 m/s along
+  Processed544; the speed enters through the reckoning up (Reckoning96 -> 544), which blends toward the pitched deck by
+  physics_reckoning DeckAngleUsageVsSpeed (0 below 3 m/s .. 0.55 at 12+) while the tail is down.
+- Cause (INFERRED): the viewer runs the ground reckoning after the physics step, so its update on tick t is TU3's update on t+1;
+  at the 103 -> 602 / 601 entry it ran one update TU3 never runs, decaying that tilt (14 m/s: 9.2 -> 6.7 deg) before 602 froze it.
+  Not the recent merges (deck force point A/B 4.0998 vs 4.1017 m/s; pulldowns / comp-trick touch other paths).
+- Fix: tools/deck_viewer/graph_skater.cpp restores the reckoning from before the last ground update on a 601 / 602 entry from a
+  ground-reckoning phase. `--host-reckoning-order` = old behaviour. Also: `--plants-trace` prints the boneless curves, the launch
+  inputs and a per-tick PLANTS_UP line; script command `TICK boost SPEED` (HOST speed-glitch stand-in).
+- Verified (hidden, Easy, before = --host-reckoning-order), launch vy: 2.6 m/s 3.010 -> 3.011, 4.8 m/s 3.036 -> 3.040, 7.8 m/s
+  3.250 -> 3.334, 9.5 m/s 3.477 -> 3.651 (TU3 ~3.66), 14.0 m/s 4.234 -> 4.673 (TU3 ~4.6-5.0); air at 14 m/s 54 -> 60 ticks (TU3 62).
+  14.4 m/s + late kickflip: lands with 13 ticks to spare (was 7), 10.3 m Air Distance now scores. CTest 160 / 160; 37 scripts:
+  74 / 74 exit 0, 36 / 37 identical, boneless.txt launch 3.022 -> 3.025 (same states).
+- Open: TU3's physical COM rises ~0.15 m more after launch (body in the air, not the launch); WipeoutGround 300 holds frames with
+  the same one-update offset (unchanged). superdude-bounce: no shared code found; this fix only changes the frames held on a
+  601 / 602 entry from a ground phase, and the no comply launch has no jump-strength input (unlike the 82D93618 pop).
 PARK GRINDS (2026-11-08, Claude side session, branch `park-grinds`, worktree `..\skate3-parkgrinds` off main ff00cc1, build dir
 `skate3-parkgrinds\build-parkgrinds` with run.bat (Starter Full, Easy); merged into main on the user's "naw merge it", NOT pushed; user: "grinds on park objects dont
 work"). Full write-up: research/PARK_GRINDS.md.
