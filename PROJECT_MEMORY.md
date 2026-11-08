@@ -295,8 +295,10 @@ ignored and local; no commits/uploads without explicit instruction.
   timeline overlay) and `viewer/examples/replay_host.hpp` (5400-sample recorder with presentation timestamps, TU3 blend
   rules, ICE camera -> FreeFlyCamera). The recording is cleared when the editor closes (StateReplay leave ResetSystem).
 - Testing it: hidden runs present at ~30 fps and the sim runs on real time (`--screenshot` fixes only the editor dt), so
-  scripted rides (`--f8-replay` + `--f8-test-at`) are not frame-exact run to run. `--replay-test "N,F:action,..."` runs
-  menu-input actions (`replay`, `rpad=HEX;LT;RT;LX;LY;RX;RY;FRAMES`, `quit`) timed from the end of the F8 ride;
+  scripted rides are not frame-exact run to run. The branch's F8-ride hooks (`--f8-replay`, `--f8-test-at`,
+  `--replay-test`) did not survive the merge into main (2026-11-08): main had removed the F8 replay with the playtest
+  debug keys, and the flags are now ignored. Drive the editor with `--menu-input "FRAME:action,..."` instead (`replay`,
+  `rpad=HEX;LT;RT;LX;LY;RX;RY;FRAMES`, `quit`, at absolute presented frames).
   `--replay-trace` prints one REPLAY_FRAME line per editor frame, `SKATE3_REPLAY_SHOTS=DIR|N,...` saves screenshots at
   editor frames and `SKATE3_REPLAY_DEBUG=1` prints the camera collision per frame.
 - FE text: in a multiline Apt text field `^` is a forced line break (TU3 FE text builder 0x82CA14D0, gated on

@@ -1,3 +1,14 @@
+BRANCH MERGE (2026-11-08, Claude coordinator; user: "get rid of cartwheel thats a joke branche merge everything else into main ,
+except wispp animation i gotta check that first"): `cartwheel` deleted (backup ref refs/backup/cartwheel-2026-11-08 = d05ba13;
+its worktree, build-cartwheel and private\cartwheel moved to the coordinator's scratchpad; the worktree's private / work /
+research\private junctions were unlinked first). `skate3-offboard` (cfcb265, no comply camera) merged clean as 00569df.
+`replay-editor` (72084ab) merged as 07aa5cf: main had removed the F8 pad-script replay with the playtest debug keys, so the
+branch's `--f8-replay` / `--f8-test-at` / `--replay-test` hooks were dropped (now ignored with a message); the menu-input
+actions `replay`, `rpad=` and `quit` remain (`--menu-input`). Not merged: `wispp-anim-fixes` (user reviews it first).
+Verified: build-main (Release, viewer / deck viewer / animation / missions ON) clean, ctest 160 / 160; hidden University Easy
+run opened Create > Replay Editor via `--menu-input`, 400 REPLAY_FRAME lines, RB changed the play position, SHUTDOWN clean,
+0 validation messages. Not pushed; the playtest in build-dist was not rebuilt.
+
 PLAYTEST BUILD 681880 (2026-11-08, Claude side session playtest-binds; user: "Yes, use 3.33%"): the online-speed session found
 the real mechanism (research/ONLINE_SPEED.md, f98a4d2: TU3 OnlineNetwork::UpdateInputRate 82746FC0 sets the game timer to 62 Hz
 with another player in the session, ticks still 1/60 s), so online_speed_percent defaults to 62 / 60 - 1 = 3.33 (69dfc2c, main
