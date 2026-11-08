@@ -1,3 +1,16 @@
+PLAYTEST BUILD 476048 (2026-11-08, Claude side session nocomply-speed; user: "just merge it into playtest", "dont rebuild the
+zip"): nocomply-speed merged into main as df6f844 (HANDOFF conflict only, both entries kept); build-main Release clean, ctest
+160 / 160. build-dist\Skate3Native-playtest refreshed in place, NOT zipped (the user's 08-11-2026--14-42.zip untouched): exe =
+build-main df6f844 (md5 110e8f829be9, was bf528ab60ebe = 681880), so it also carries everything merged since 681880: no comply
+camera (00569df), Replay Editor (07aa5cf), Wispp mongo push fix (ff00cc1), trick CLEAN / SKETCHY colours (380651a), park grinds
+(659300e), no comply speed (df6f844). NOT in it: speed-camera (merged after, 91f0c75). Added `_internal\private\game-data\big\
+scene.big` (the Replay Editor's shake takes, ICELite.bin; it was missing). BUILD_ID 476048 in launch.bat / README ("NEW in
+476048" list). config.ini untouched. Previous exe / launch.bat / READMEs / config.ini in the session scratchpad
+playtest-before-476048. Smoke via C:\S3PT run.bat --hidden --no-controller --advance-ticks 60 --frames 1 --script-input
+pnc_edge_flip.txt --plants-trace (save / config / career / last_run.log copied aside and restored, all unchanged): exit 0,
+physics_mode easy, CONFIG online_speed on 3.33, boost 15.0 m/s -> no comply launch vy 4.730, 100 -> 103 -> 602 -> 201 -> 100,
+B_LATE_KICKFLIP, air 256..317, "Air Distance 10.5 m", 0 graph diagnostics, SHUTDOWN clean, 0 validation messages.
+
 SPEED CAMERA = TU3'S ROAD CAMERA (2026-11-08, Claude side session, branch `speed-camera`, worktree `..\skate3-speedcam` off
 main ff00cc1, build dir `build-speedcam` with run.bat; merged into main 2026-11-08, not pushed (user: "eh merge it ill check it if not well revert it"); user: "speed camera is wrong (thing its skate 2
 speedcam not sure)"). Full write-up: research/CAMERA.md "Road camera (the speed camera)".
