@@ -1,3 +1,15 @@
+PLAYTEST BUILD 924324 (2026-11-08, Claude coordinator; user: "check all the rest of the shi is now in the main and playtest so i
+can check em", everything except the still-running offboard-gestures and controllers): replay-editor 521fead (In / Out heads at the
+ends of the timeline) merged into main as 5e3ca5f and push-phase dee9f1e (SKATE3_TRACE_CROUCH diagnostic, no behaviour change) as
+073472b (HANDOFF conflict only; the open CYC1 bullet replaced by the resolved one). build-main (main 073472b, Release, all modules
+ON) clean, ctest 160 / 160. build-dist\Skate3Native-playtest refreshed in place, NOT zipped: exe = build-main 073472b (md5
+622fcff04496, was cb93d79c7378 = 843260); BUILD_ID 924324 in launch.bat / README ("NEW in 924324" line). Previous exe / launch.bat /
+README / config.ini in the coordinator scratchpad playtest-before-new-843260. Smoke via C:\S3PT run.bat --hidden --no-controller
+--replay-trace --menu-input "300:replay,700:quit" (profile / config / last_run.log copied aside; profile and config unchanged, log
+restored): exit 0, road surface loaded, FE push ReplayEditor, 400 REPLAY_FRAME lines (heads 0,1), SHUTDOWN clean, 0 validation
+messages. Not on main / not in the playtest: offboard-gestures and controllers (still in progress). Main NOT pushed (origin/main
+5039f9e).
+
 PLAYTEST BUILD 843260 (2026-11-08, Claude side session nocomply-speed; user: "only add it to the playtest dont rebuild the zip"
 = add the speed camera): build-dist\Skate3Native-playtest refreshed in place, NOT zipped. exe = build-main c3c2b15 (= 476048 +
 speed-camera 91f0c75; md5 cb93d79c7378, was 110e8f829be9 = 476048); NOT in it: replay-editor 5e3ca5f (In / Out heads) and
