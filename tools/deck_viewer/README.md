@@ -2560,9 +2560,11 @@ presets On Screen Help. Menu data comes from `python tools/menus/export_menu_dat
   uncapped; it replaces launch.bat's `--max-frame-rate 300`), `online_speed = on / off` the comp community's online speed
   (also `--online-speed`): the PS3 game paces its frames on a 60 Hz period global, 16666 us (BLUS30464 0x0194FC94), which their
   RPCS3 trainer sets to 16410 us (byte 0x41 -> 0x40 at 0x0194FC96, 1.56%) and their S3Native comp menu to 16154 us (41 1A ->
-  3F 1A, 3.17%): game time runs `online_speed_percent` faster than the clock. Flags after `--config` override it. CONFIG lines in
-  the log report what was read. The `[dev]` section ("do not touch", testing settings): `online_speed_percent = 3.17` (default,
-  the S3Native value; also `--online-speed-percent P`) and `debug_camera = on / off` (also `--debug-camera`).
+  3F 1A, 3.17%). The real game online (research/ONLINE_SPEED.md, RECOVERED in TU3): OnlineNetwork::UpdateInputRate 82746FC0
+  sets the game timer to 62 Hz with another player in the session (each tick still 1/60 s), so 62 / 60 = 3.33% faster: game
+  time runs `online_speed_percent` (default 3.33) faster than the clock. Flags after `--config` override it. CONFIG lines in
+  the log report what was read. The `[dev]` section ("do not touch", testing settings): `online_speed_percent = 3.33` (default,
+  TU3's 62 / 60; also `--online-speed-percent P`) and `debug_camera = on / off` (also `--debug-camera`).
 - **Debug camera (`[dev] debug_camera = on`, HOST tool):** F2 freezes the game and flies a free camera on the controller (left
   stick moves along the view, right stick looks, RT / LT up / down, hold A x4, hold X x0.25). B or Esc spawns the skater on board
   below the camera, facing its heading, through the game's spawn-at-position path (the park editor exit's: AdjustSpawnPosition

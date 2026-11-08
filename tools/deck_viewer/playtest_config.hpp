@@ -4,11 +4,12 @@
 // file is written with the defaults so there is always one to edit.
 //
 //   max_fps = 300        frame-rate cap, 0 = uncapped (F3 still turns the cap off and on in play)
-//   online_speed = off   on: the comp community's "online speed": the PS3 game's 60 Hz frame period global (BLUS30464
-//                        0x0194FC94, 16666 us = 1e6 / 60) shortened, so the game runs faster than real time
+//   online_speed = off   on: the game's online speed (research/ONLINE_SPEED.md, RECOVERED): with another player in the
+//                        session OnlineNetwork::UpdateInputRate 82746FC0 sets the game timer to 62 Hz
+//                        (XBox2ExecutionMan::SetTimerHz 82966910) while every tick still steps 1/60 s: 62 / 60 = 3.33% faster
 //   [dev] (do not touch: testing settings, they can change between builds)
-//   online_speed_percent = 3.17   how much faster online_speed runs: 3.17 = their S3Native comp menu (41 1A -> 3F 1A at
-//                        0x0194FC96: 16154 us), 1.56 = their RPCS3 trainer byte (0x41 -> 0x40: 16410 us)
+//   online_speed_percent = 3.33   how much faster online_speed runs: 3.33 = TU3 online (62 Hz), 3.17 = the comp community's
+//                        S3Native menu (PS3 period 0x0194FC94 16666 -> 16154 us), 1.56 = their RPCS3 trainer byte (16410 us)
 //   debug_camera = off   on: F2 flies a debug camera on the controller; B / Esc spawns the skater there (main.cpp)
 //
 // Lines are `key = value`; `#` / `;` start a comment; `[section]` lines are headings only. Unknown keys and bad values are
@@ -24,9 +25,10 @@
 
 namespace playtest_config {
 
-// The comp community's online speed as a percentage: the PS3 period 16666 us over their S3Native comp menu's 16154 us (3.17%;
-// their RPCS3 trainer's 16410 us is 1.56%). The game-time scale is 1 + percent / 100.
-inline constexpr double default_online_speed_percent = (16666.0 / 16154.0 - 1.0) * 100.0;
+// Online speed as a percentage: TU3's online timer rate over the offline one, 62 Hz / 60 Hz (OnlineNetwork::UpdateInputRate's
+// rate clamps at 1.04 -> SetTimerHz((int)(1.04 * 60 + 0.5)) = 62 for normal pings; research/ONLINE_SPEED.md). The game-time
+// scale is 1 + percent / 100.
+inline constexpr double default_online_speed_percent = (62.0 / 60.0 - 1.0) * 100.0;
 
 struct Config {
     std::optional<float> max_fps;
@@ -41,16 +43,16 @@ inline const char* default_text =
     "# Frame-rate cap (frames per second). 0 = uncapped. F3 turns the cap off and on while playing.\n"
     "max_fps = 300\n"
     "\n"
-    "# Online speed (on / off): the game runs a bit faster, like the comp community's online speed mod.\n"
+    "# Online speed (on / off): the game runs 3.3% faster, like the real game online (and the comp community's mod).\n"
     "online_speed = off\n"
     "\n"
     "# ------------------------------------------------------------------------------------------------\n"
     "# DEV - DO NOT TOUCH. Testing settings: they can change or go away between builds.\n"
     "# ------------------------------------------------------------------------------------------------\n"
     "[dev]\n"
-    "# How much faster online_speed runs the game, in percent. 3.17 = the S3Native comp menu (16154 us frame\n"
-    "# period), 1.56 = the RPCS3 trainer byte (16410 us). The game's own 60 Hz period is 16666 us.\n"
-    "online_speed_percent = 3.17\n"
+    "# How much faster online_speed runs the game, in percent. 3.33 = the real game online (its timer runs at 62 Hz\n"
+    "# instead of 60), 3.17 = the S3Native comp menu (16154 us frame period), 1.56 = the RPCS3 trainer byte (16410 us).\n"
+    "online_speed_percent = 3.33\n"
     "# Debug camera (on / off): F2 flies a free camera with the controller (left stick moves, right stick looks,\n"
     "# RT / LT up / down, hold A faster, hold X slower). B or Esc puts you on your board there; F2 again goes back\n"
     "# without moving you.\n"

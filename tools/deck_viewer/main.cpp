@@ -7226,8 +7226,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(transition_frames==60)std::cout<<"LOADING arrival max_gap_ms="<<transition_max_ms<<'\n';
             }
             const double frame_seconds = std::min(raw_frame_seconds, 0.25);
-            // ==== playtest ==== online speed: the PS3 game paces its frames on a 16666 us (60 Hz) period global that the comp
-            // community's mods shorten; game time runs online_speed_percent faster than the clock (playtest_config.hpp).
+            // ==== playtest ==== online speed: TU3 online runs its game timer at 62 Hz (OnlineNetwork::UpdateInputRate 82746FC0 ->
+            // SetTimerHz 82966910) while each tick steps 1/60 s; game time runs online_speed_percent faster than the clock
+            // (default 62 / 60, playtest_config.hpp, research/ONLINE_SPEED.md).
             accumulator += online_speed ? frame_seconds*(1.+online_speed_percent/100.) : frame_seconds;
             previous = now;
             XINPUT_STATE pad_state{};
