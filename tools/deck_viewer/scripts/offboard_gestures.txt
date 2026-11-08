@@ -1,0 +1,16 @@
+# Deck viewer scripted input (HOST automation, see script_input.hpp). Run after
+# --advance-ticks 60 (the skater has settled on the board at rest).
+# Off-board D-pad gestures (TU3: GP_UDPad/DDPad/LDPad/RDPad -> intents
+# Gesture{Up,Down,Left,Right}{Start,Held} -> MotionGraph CharacterGesture
+# 0x82BAA320 -> GestureBoth / GestureRight / GestureLeft channels).
+# Get off (Y -> BipedGround 500), then each D-pad direction standing, held,
+# then one while running with the board, then get back on.
+0    hold Y 6
+90   hold DU 40           # standing: up
+170  hold DD 40           # standing: down
+250  hold DL 40           # standing: left
+330  hold DR 40           # standing: right
+420  left 0 1 120         # run forward
+450  hold DU 40           # running: up
+600  hold Y 6             # mount
+700  end

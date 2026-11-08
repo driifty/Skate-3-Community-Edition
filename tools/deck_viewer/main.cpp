@@ -188,6 +188,7 @@ void draw_volume(DebugDraw& draw, const GpInstance& source_gp, std::uint32_t rgb
 // DriveOutput.frames, Skeleton12624) for the bone drives; nullptr (--host-foot-ik)
 // drives the mapped parts directly. The hips / COM targets keep the mapped pose
 // (SkeletonTargetInput reads the animation hips, not the IK output).
+bool g_targets_trace=false; // --parts-trace: TARGETS lines (the bone drive targets: hands 3 / 7, pelvis 23)
 std::optional<PoseWords> target_clip_skater(DeckLab& lab,const AnimationPoseFrame& frame,const PoseWords* root_carrier=nullptr,
                                             const std::array<PoseWords,24>* drive_frames=nullptr) {
     if(!lab.skater()||!frame.parts)return std::nullopt;
@@ -197,7 +198,11 @@ std::optional<PoseWords> target_clip_skater(DeckLab& lab,const AnimationPoseFram
         for(unsigned k=0;k<3;++k)carrier[12+k]=std::bit_cast<std::uint32_t>(std::fma(f(body[8+k]),lab.timestep(),f(body[4+k])));}
     auto& actor=*lab.skater();const auto& mapped=*frame.parts;const auto pose=actor.animation_world_pose(mapped,carrier);auto com=pose[23];
     for(unsigned k=0;k<3;++k){float sum=0;for(unsigned i=0;i<24;++i)sum+=f(actor.weights.fractional[i])*f(pose[i][12+k]);com[12+k]=std::bit_cast<std::uint32_t>(sum);}
-    actor.update_animation(drive_frames?*drive_frames:mapped,false,0x3f800000);
+    const auto& drives=drive_frames?*drive_frames:mapped;
+    actor.update_animation(drives,false,0x3f800000);
+    if(g_targets_trace){const auto at=[&](unsigned i,unsigned k){return std::bit_cast<float>(drives[i][12+k]);};
+        std::cout<<"TARGETS tick "<<lab.ticks();for(const unsigned i:{3u,7u,23u})std::cout<<' '<<at(i,0)<<','<<at(i,1)<<','<<at(i,2);
+        std::cout<<'\n'<<"WTARGETS tick "<<lab.ticks();for(unsigned i=0;i<24;++i)std::cout<<' '<<f(pose[i][12])<<','<<f(pose[i][13])<<','<<f(pose[i][14]);std::cout<<'\n';}
     actor.set_targets({pose[23],carrier,com,com});
     return pose[23];
 }
@@ -884,6 +889,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::optional<std::filesystem::path> anim_db;
         bool action_trace=false; // --action-trace: print the ActionGraph state path when it changes
         unsigned pos_trace=0; // --pos-trace N: print the deck position, velocity and forward every N ticks
+        bool parts_trace=false;std::optional<std::array<std::uint32_t,4>> gesture_override; // --parts-trace / --gesture-selections
         bool ground_trace=false; // --ground-trace: the per-tick GROUND line while Balance / Spin is held in live play (always on in --script-input runs)
         // --pad-record BASE: every physics tick of live play, as BASE-<map>-<time>.script.txt (the raw pad per tick, replayable with
         // --script-input) and BASE-<map>-<time>.trace.tsv (pad, states, trick, deck position / velocity / angles per tick).
@@ -1028,6 +1034,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--host-reckoning-order"){host_reckoning_order=true;continue;} // diagnostic: keep the extra ground reckoning update at a 103 -> 601 / 602 entry (old no comply launch)
             if(arg=="--host-deck-force-offset"){host_deck_force_offset=true;continue;} // diagnostic: the old physicsdeck "default" DeckForceYOffset (0.05) on board forces
             if(arg=="--host-skinning"){host_skinning=true;continue;} // diagnostic: the old rigid skinning to the 24 physical parts
+            if(arg=="--parts-trace"){parts_trace=true;g_targets_trace=true;continue;} // per-tick physical part positions 0..23 (PARTS lines; compare TU3Trace partNN)
+            if(arg=="--gesture-selections"&&i+1<argc){ // HOST diagnostic: D-pad gesture slots Up,Down,Left,Right (record +8220..+8232 ids 0..36)
+                std::string t=argv[++i];std::replace(t.begin(),t.end(),',',' ');std::istringstream in(t);std::array<std::uint32_t,4> g{};
+                if(!(in>>g[0]>>g[1]>>g[2]>>g[3])||g[0]>36||g[1]>36||g[2]>36||g[3]>36)throw std::runtime_error("--gesture-selections U,D,L,R (0..36)");
+                gesture_override=g;continue;}
             if(arg=="--hands-trace"){hands_trace=true;continue;} // ==== hands ==== bind check per joint, hand streams per tick
             if(arg=="--host-helpers"){host_helpers=true;continue;} // ==== helpers ==== twist / helper skin joints rigid on their physical part (the old look)
             if(arg=="--host-hands"){host_hands=true;continue;} // ==== hands ==== the old HOST relaxed curl instead of the retail finger animation
@@ -2353,6 +2364,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 std::cout<<"CAS_RECORD player equipment: truck tightness "<<cas.record.truck<<", wheel hardness "<<cas.record.wheel
                          <<(custom?", stance "+std::string(cas.record.stance==1?"regular":"goofy")+", style "+std::to_string(cas.record.style):std::string(" (a pro: its own stance)"))<<'\n';
             }}
+        if(graph&&gesture_override){graph->set_gesture_selections(*gesture_override);std::cout<<"GESTURE_SELECTIONS "<<(*gesture_override)[0]<<','<<(*gesture_override)[1]<<','<<(*gesture_override)[2]<<','<<(*gesture_override)[3]<<" (--gesture-selections)\n";}
         if(graph&&!scene_picker&&session.active&&session.regular_stance)graph->set_natural_stance(*session.regular_stance);
         const bool graph_jumps=graph&&profile.jump&&lab.has_hook();
         // REF render pose (skate-game render_pose.rs, physical pose worker 82DB95E8 /
@@ -5376,6 +5388,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const bool partial=wipeout?wipeout->partial_ragdoll:offboard->own_partial_ragdoll;
                     const std::uint32_t weight=wipeout?std::bit_cast<std::uint32_t>(wipeout->feedback.drive_weight):0x3f800000u;
                     actor.update_animation(drives,partial,weight);
+                    if(parts_trace){const auto at=[&](unsigned i,unsigned k){return std::bit_cast<float>(drives[i][12+k]);}; // --parts-trace: the drive targets
+                        std::cout<<"TARGETS tick "<<lab.ticks();for(const unsigned i:{3u,7u,23u})std::cout<<' '<<at(i,0)<<','<<at(i,1)<<','<<at(i,2);
+                        std::cout<<" partial "<<partial<<" weight "<<std::bit_cast<float>(weight)<<'\n'; // the SkeletonCollision weight (mode 3 below 1)
+                        std::cout<<"WTARGETS tick "<<lab.ticks();for(unsigned i=0;i<24;++i){const auto w=rf::compose_affine(roots.animation_to_world,wpo::frame_of(drives[i]))[3];std::cout<<' '<<w[0]<<','<<w[1]<<','<<w[2];}std::cout<<'\n';}
                     actor.set_targets(obo::biped_targets(*offboard,roots.animation_to_world,old_root,wpo::frame_of(out.parts[23]),wpo::frame_of(out.parts[0])));
                     for(unsigned i=0;i<24;++i)offboard->drive_frames[i]=wpo::frame_of(drives[i]);
                     if(wipeout)wipeout_drive_frames=offboard->drive_frames;
@@ -6019,6 +6035,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // ==== offboard: StartSkeletonLineTests 82DB63C0 (hips / left toe / right toe, full records) from the same parts ====
             std::array<obo::LineTest,3> offboard_lines_pending{};
             if(offboard&&lab.skater())offboard_lines_pending=obo::skeleton_line_tests(*offboard->world,physical_parts());
+            if(parts_trace&&lab.skater()){const auto p=physical_parts(); // --parts-trace: TU3Trace's partNN (Skeleton +8064 +64 i) at tick start
+                std::cout<<"PARTS tick "<<lab.ticks();for(unsigned i=0;i<24;++i)std::cout<<' '<<p[i][3][0]<<','<<p[i][3][1]<<','<<p[i][3][2];std::cout<<'\n';}
 #endif
             if(graph)graph_tick();
 #if defined(SKATE3_HAS_SKATER_DRIVES)
