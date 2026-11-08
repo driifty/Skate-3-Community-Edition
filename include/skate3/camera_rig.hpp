@@ -58,6 +58,11 @@ struct CameraSubject {
     CamVec root_x{1, 0, 0}, root_y{0, 1, 0}, root_z{0, 0, 1};
     bool offboard_air = false, onboard_air = false, running_out = false, handplant = false, hippy_jump = false, hippy_hurdle = false,
          moving_object = false, dropping_in = false;
+    // ==== skate3-offboard ==== cameragraph_low.xml OnBoard "HighBoneless" / "FootPlant*" / "Boneless" (the Skate 2 port's
+    // Skate 3 camera/publication.rs graph subject): SkaterIsPerformingFootPlant = physics state 601; SkaterIsPerformingBoneless
+    // = Processed2480 bit 11, the PushTricking animation attribute (camera_output.rs trick_125; extended_attributes.rs), which
+    // the no comply (push, then ollie) and the boneless clips carry.
+    bool footplant = false, boneless = false;
     // ==== camera ==== the look stick, Subject+576 (setter vtable +120, getter +472): 82DF69C0 publishes PhysOutSkeleton
     // +552 / +556 (= Processed2704 / 2708, this tick's OB_LookAtX / Y attributes; 82DB75CC..75EC), X negated by the
     // front-end option byte 193 and Y by 192 (camera globals +24 / +25, 82DF76DC..7734). The compass orbit (heading 6),

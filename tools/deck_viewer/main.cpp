@@ -6852,6 +6852,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 s.look={camera_invert_x?-camera_look[0]:camera_look[0],camera_invert_y?-camera_look[1]:camera_look[1]};
                 s.running_out=(flags_2480&4u)!=0u; // Processed2480 bit 2 (IsOffboard also holds while running out)
                 s.onboard_air=category==200u;
+                s.footplant=state==PS::FootPlant;s.boneless=(flags_2480&0x800u)!=0u; // ==== skate3-offboard ==== 601; Processed2480 bit 11 (PushTricking)
                 if(category==500u||state==PS::HandPlant){
                     ref_subject=true;
                     const auto* actor=lab.skater();
