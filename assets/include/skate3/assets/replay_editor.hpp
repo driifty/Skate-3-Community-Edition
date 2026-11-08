@@ -240,7 +240,6 @@ private:
     std::array<int, 56> repeat_counter_{}, debounce_{};
     std::array<bool, 56> held_{};
     double last_cursor_ = -1.0;
-    int last_start_frame_ = -1, last_end_frame_ = -1;
 };
 
 // replay2/replay_help (FE state 13): FEReplayMenu.GetHelpMode chooses the pages; B closes, A pages.

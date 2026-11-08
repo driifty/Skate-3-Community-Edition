@@ -142,6 +142,14 @@ Selectors per interval (86 SPACE_EYE, 87 SPACE_LOOK, 88 / 89 / 90 AVATAR_EYE / L
   UpdateInput only forwards to the class), so the port's help screen loads the movie per open (`rebuild_each_open_`) and A
   sends SetState(0); INFERRED: state 13's ReceiveInput itself was not traced. Verified by a hidden run: Instant Replay help
   pages 1 / 2, Main Timeline help after a later open (was stuck on the first open's mode), pages 1 / 2 / back to 1.
+- In / Out heads (2026-11-08, user report: both clip heads drawn together at the end of the bar). R (movie): SetState
+  kMoveStartMarker / kMoveEndMarker set mReplayIn / mReplayOut._x = mFrameCursorOffset + GetCursorOffset(), and
+  GetCursorOffset ignores its argument: GetPlayheadPosition() (TU3 825ADD28: the take's fParameter) x 817. R: TU3 sends
+  1000 / 1001 only straight after MoveStartHeadFrame / MoveEndHeadFrame (OnUpdate 0x82610F18), while the playhead sits on
+  the head. The port also sent both whenever a head frame differed from the last one seen, which on open put both at the
+  playhead (the end of the take); that extra send is gone, and the editor movie is loaded per open (FE state 12 entry, the
+  movie's Destroy) so the heads start at the two ends each time. Verified by hidden runs: edit timeline heads at both ends,
+  LB + left / right stick moves each one, and after closing and reopening they are back at the ends.
 - Open: not exercised by the runs: advanced (soft key) cameras, key re-edit, frame step, the marker-limit popup. TU3's
   builder also wraps on width only in multiline fields while the port wraps on wordWrap (left as is; not a Replay Editor
   change). The scripted ride does not repeat exactly between real-time runs, so captures of one place cannot be repeated on
