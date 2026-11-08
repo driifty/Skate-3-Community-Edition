@@ -1,0 +1,5 @@
+# park ledge: push 40 ticks, crouch, ollie beside the committed planter edge (0.3 m to the side, ledge1504 style)
+200 hold A 40
+245 right 0 -1 25
+270 flick Ollie
+520 end

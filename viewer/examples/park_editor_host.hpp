@@ -905,6 +905,30 @@ inline void rebuild_teleporters() {
     }
     park_session::set_teleport_slots(slots);
 }
+// HOST test hook (deck viewer --park-commit-test): a catalogue item committed at `rows` the way world.commit commits a fresh held
+// item (provider vt+52: terrain 0x8287BE50 -> AddPiece, DMO 0x82882918 -> SpawnDynamicObject), then the same rebuilds.
+inline bool commit_test_item(const std::string& name, const sa::ParkRows& rows) {
+    const sa::DropperCatalogItem* r = nullptr;
+    for (const auto& c : park_session::recipes) if (c.name == name) { r = &c; break; }
+    if (!r) { // list the recipes whose name or category contains the request (case-insensitive)
+        const auto lower = [](std::string s) { for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c))); return s; };
+        std::cout << "PARK_EDITOR commit test " << name << ": no such recipe; matching:";
+        for (const auto& c : park_session::recipes)
+            if (lower(c.name).find(lower(name)) != std::string::npos || lower(c.category).find(lower(name)) != std::string::npos)
+                std::cout << ' ' << c.name << " (" << c.category << (c.terrain ? "" : ", DMO") << ')';
+        std::cout << '\n';
+        return false;
+    }
+    if (r->terrain) park_session::park.add_piece(r->id, rows, default_tint(r->id));
+    else if (const auto serial = park_session::park.add_object(r->id, rows); dmo_committed) dmo_committed(serial);
+    rebuild_teleporters();
+    park_session::park.dirty = true;
+    park_session::rebuild_collision();
+    if (rebuild) rebuild(true);
+    std::cout << "PARK_EDITOR placed 1 item(s) (commit test " << name << (r->terrain ? ", terrain" : ", DMO") << " at " << rows[3][0] << ','
+              << rows[3][1] << ',' << rows[3][2] << "); park " << park_session::park.pieces.size() << " pieces, " << park_session::park.objects.size() << " objects\n";
+    return true;
+}
 
 inline void ensure(skate3::viewer::DebugViewer& viewer, const std::optional<std::filesystem::path>& game_big_dir) {
     park_session::is_hidden = [](std::uint32_t serial) { return hidden.count(serial) > 0; };

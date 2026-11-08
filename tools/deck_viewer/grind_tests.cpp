@@ -579,7 +579,64 @@ int run(const std::filesystem::path& trace, const std::filesystem::path& db, con
 }
 } // namespace
 
+// ==== park grinds ==== StaticProvider::set_placed (82868860 / 82C1F098 pieces, 82C4C4E0 objects): data-free checks.
+namespace placed_checks {
+assets::SkateRail native_rail(const std::vector<std::array<float, 3>>& points) { // straight segments: C = b - a, D = a
+    assets::SkateRail rail;
+    rail.name = "test";
+    const auto word = [&](std::uint32_t w) { for (int k = 0; k < 4; ++k) rail.native.push_back(static_cast<std::uint8_t>(w >> (8 * k))); };
+    const auto f = [&](float v) { word(std::bit_cast<std::uint32_t>(v)); };
+    for (const std::uint32_t w : {0x11u, 0x22u, 0x33u, 0x44u, 0u, 0u}) word(w);
+    word(static_cast<std::uint32_t>(points.size() - 1));
+    for (std::size_t s = 0; s + 1 < points.size(); ++s) {
+        const auto& a = points[s];
+        const auto& b = points[s + 1];
+        for (int v = 0; v < 8; ++v) f(0.f);                                         // A, B
+        f(b[0] - a[0]); f(b[1] - a[1]); f(b[2] - a[2]); f(0.f);                     // C
+        f(a[0]); f(a[1]); f(a[2]); f(1.f);                                          // D
+        for (int v = 0; v < 4; ++v) f(0.f);
+        for (int k = 0; k < 3; ++k) f(std::min(a[k], b[k])); f(0.f);                // AABB (segment +0x50)
+        for (int k = 0; k < 3; ++k) f(std::max(a[k], b[k])); f(0.f);
+        f(0.f); f(0.f);
+    }
+    return rail;
+}
+int run() {
+    int failures = 0;
+    const auto expect = [&](bool ok, const char* what) { if (!ok) { std::cerr << "park grinds: " << what << '\n'; ++failures; } };
+    const std::array<std::array<float, 4>, 4> yaw90{{{0, 0, -1, 0}, {0, 1, 0, 0}, {1, 0, 0, 0}, {10, 1, 5, 1}}};
+    const std::vector<assets::SkateRail> flat{native_rail({{0, 0, 0}, {2, 0, 0}})}, upright{native_rail({{0, 0, 0}, {0, 1, 0}})};
+    std::vector<std::array<float, 3>> long_points;
+    for (int i = 0; i <= 50; ++i) long_points.push_back({0.1f * static_cast<float>(i), 0.f, 0.f});
+    const std::vector<assets::SkateRail> many{native_rail(long_points)};
+    StaticProvider p;
+    PlacedSplines piece{7, yaw90, {0, 0, 0}, {2, 0, 0}, &flat}, post{8, yaw90, {0, 0, 0}, {0, 1, 0}, &upright};
+    PlacedSplines object{9, yaw90, {}, {}, &upright};
+    p.set_placed({object}, {piece, post});
+    expect(p.primitives().size() == 3 && p.placed_object_count() == 1 && p.placed_piece_count() == 2, "three placed primitives");
+    // piece: D -> r3, (A + B) + (C + D) = (2, 0, 0) -> 2 r0 + r3
+    const auto& e = p.primitives()[1];
+    expect(e.start[0] == 10.f && e.start[2] == 5.f && e.end[0] == 10.f && e.end[2] == 3.f && e.end[1] == 1.f, "piece chord through the rows");
+    expect(p.metadata(1)->flags == 0u && p.metadata(2)->flags == 0x80000000u, "82C1F098 near-vertical bit on the upright piece only");
+    expect(p.metadata(0)->flags == 0u, "82C4C4E0 leaves the bit clear");
+    expect(p.metadata(1)->spline_guids[0] == 0x2200000011ull, "spline id from the rail header");
+    // order: objects (82C4C4E0) then pieces (82868860); the object is skipped from 15 m (dist^2 >= 225)
+    auto hits = p.query({9.f, 0.f, 2.5f}, {11.f, 3.f, 5.5f});
+    expect(hits.size() == 3 && hits[0] == 0 && hits[1] == 1 && hits[2] == 2, "object then pieces");
+    p.move_object(0, {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {10, 1, 19.9f, 1}}});
+    hits = p.query({9.f, 0.f, 2.5f}, {11.f, 3.f, 5.5f}); // box centre z 4: object 15.9 m away
+    expect(hits.size() == 2, "object gate at 15 m");
+    expect(p.primitives()[0].start[2] == 19.9f, "move_object recomputes in place");
+    // the forty-result cap
+    p.set_placed({}, {PlacedSplines{3, {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}}, {0, 0, 0}, {5, 0, 0}, &many}});
+    expect(p.query({-1.f, -1.f, -1.f}, {6.f, 1.f, 1.f}).size() == 40, "at most forty");
+    if (!failures) std::cout << "park grinds placed providers: OK\n";
+    return failures;
+}
+} // namespace placed_checks
+
 int main(int argc, char** argv) {
+    if (placed_checks::run()) return 1;
     if (argc != 4) {
         std::cerr << "usage: skate3_grind_tests TRACE.txt DB.BIG UNIVERSITY.skate\n";
         return 2;
