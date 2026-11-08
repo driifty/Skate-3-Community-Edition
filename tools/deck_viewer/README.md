@@ -2549,6 +2549,22 @@ presets On Screen Help. Menu data comes from `python tools/menus/export_menu_dat
   The graphs see the whole pad: right-stick flick-it tricks (stock PATs, Easy),
   triggers for grabs, bumpers etc., exactly as the input module maps them.
   An open pause menu leaves the graphs' pad neutral.
+- **PlayStation pads and RPCS3 controller configs (2026-11-08, `skate3_pad_input`, include/skate3/input):** the slots come
+  from `pad::Manager` (pad_manager.hpp). Without a config file in the input configs folder (`--input-configs DIR`, default
+  `input_configs` next to the exe; the playtest's `_internal\input_configs`) XInput pads are polled exactly as before and every
+  DualShock 4 / DualSense / DualShock 3 (DS3: DsHidMini driver in SXS mode) found over HID (Win32 SetupAPI + hid.dll, USB or
+  Bluetooth) takes the next free slot with RPCS3's default mapping for its handler. With a config (RPCS3's layout: copy RPCS3's
+  `config\input_configs` contents in; lookup order per-game `BLUS30464` / `BLES00760\Default.yml`, the active global profile
+  in `active_input_configurations.yml`, `global\Default.yml`, a lone `*.yml`) players 1-4 are slots 0-3 through RPCS3's
+  handlers and mapping math (deadzone / anti-deadzone, squircling, multipliers, trigger thresholds, combos `&`, alternatives
+  `,`, analog limiter, pressure intensity, keyboard lerp; SDL players go through the native handler of the same pad). The PS
+  pad becomes the Xbox word by position (Cross A, Circle B, Square X, Triangle Y, L1 / R1 LB / RB, L2 / R2 triggers, Select
+  Back, PS Guide). `--controller-profile NAME` (config.ini `[controls] controller_profile`) picks `global\NAME.yml`;
+  `--pad-trace` (config.ini `pad_trace = on`) logs a `PAD_STATE` line per change; `--virtual-pad ds4|dualsense|ds3[:bt]` feeds
+  a scripted pad through the real report parser (hidden tests, works with `--no-controller`). PAD lines in the log name
+  each slot's source. In game: Game Settings > Control Settings > Controller Settings (RPCS3's pad dialog: LB / RB player, A
+  bind by pressing an input, Y alternative, X clear, Save writes the RPCS3 file). Research: research/RPCS3_INPUT_CONFIG.md,
+  research/RPCS3_PAD_HANDLERS.md.
 - **Keyboard (2026-11-08):** the game is played on the controller only. The keyboard keeps **F1** (hide / show the console
   window the launcher opened; an error exit shows it again), **F3** (frame-rate cap on / off), **Alt+Enter** (borderless window
   on / off) and typing in the name / cheat-code boxes (letters, digits, Space, Shift, Backspace; Enter accepts, Esc cancels;

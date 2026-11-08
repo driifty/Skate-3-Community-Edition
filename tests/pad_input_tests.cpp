@@ -9,7 +9,9 @@
 #include "skate3/input/ps_pads.hpp"
 #include "skate3/input/yaml_lite.hpp"
 
+#include <chrono>
 #include <cstdlib>
+#include <thread>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -514,9 +516,38 @@ void manager_and_page_tests() {
 
 } // namespace
 
+#if defined(_WIN32)
+// --probe [input_configs] [seconds]: the real pads (XInput, DualShock 3 / 4, DualSense over HID, an RPCS3 config if the folder
+// has one) for a few seconds, every mapped pad word change printed: checks a pad without starting the game (no GPU).
+int probe(int argc, char** argv) {
+    ManagerOptions options;
+    options.input_configs = argc > 2 ? argv[2] : "input_configs";
+    options.trace = true;
+    const double seconds = argc > 3 ? std::atof(argv[3]) : 15.0;
+    Manager pads(options);
+    std::cout << "PROBE " << seconds << " s: press buttons and move the sticks (buttons = XInput bits: A 0x1000 B 0x2000 X 0x4000 "
+                 "Y 0x8000, LB 0x0100 RB 0x0200, Start 0x0010 Back 0x0020, d-pad 0x0001-0x0008, Guide 0x0400)\n";
+    std::array<std::optional<SlotState>, game_slots> slots;
+    const auto start = std::chrono::steady_clock::now();
+    bool listed = false;
+    while (std::chrono::steady_clock::now() - start < std::chrono::duration<double>(seconds)) {
+        pads.poll(slots, 1.0 / 60.0);
+        if (!listed && std::chrono::steady_clock::now() - start > std::chrono::milliseconds(500)) {
+            listed = true;
+            for (const auto& d : pads.devices()) std::cout << "DEVICE " << handler_name(d.handler) << ": " << d.name << (d.detail.empty() ? "" : " (" + d.detail + ")") << '\n';
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(16));
+    }
+    return 0;
+}
+#endif
+
 int main(int argc, char** argv) {
+#if defined(_WIN32)
+    if (argc >= 2 && std::string_view(argv[1]) == "--probe") return probe(argc, argv);
+#endif
     if (argc < 2) {
-        std::cerr << "usage: skate3_pad_input_tests <tests/data/input_configs>\n";
+        std::cerr << "usage: skate3_pad_input_tests <tests/data/input_configs> | --probe [input_configs] [seconds]\n";
         return 2;
     }
     data = argv[1];

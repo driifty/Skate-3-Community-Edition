@@ -7,6 +7,7 @@
 #include <hidpi.h>
 
 #include <algorithm>
+#include <cwchar>
 #include <cwctype>
 
 namespace skate3::input::hid {
@@ -66,6 +67,19 @@ std::vector<DeviceInfo> enumerate(std::span<const std::pair<std::uint16_t, std::
         if (!SetupDiGetDeviceInterfaceDetailW(set, &interface_data, detail, size, nullptr, nullptr)) continue;
         DeviceInfo info;
         info.path = detail->DevicePath;
+        // The interface path names the vendor ("vid_054c" over USB, "_vid&0002054c" over Bluetooth): skip other vendors'
+        // devices without opening them.
+        {
+            std::wstring lower = info.path;
+            std::transform(lower.begin(), lower.end(), lower.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+            const bool vendor_listed = std::any_of(ids.begin(), ids.end(), [&](const auto& id) {
+                wchar_t vid[8];
+                swprintf(vid, 8, L"%04x", id.first);
+                return lower.find(std::wstring(L"vid_") + vid) != std::wstring::npos || lower.find(std::wstring(L"_vid&0002") + vid) != std::wstring::npos ||
+                       lower.find(std::wstring(L"_vid&0001") + vid) != std::wstring::npos;
+            });
+            if (!vendor_listed) continue;
+        }
         // No access rights: enough for attributes and caps, and works for devices other programs hold.
         const HANDLE handle = CreateFileW(info.path.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
         if (handle == INVALID_HANDLE_VALUE) continue;

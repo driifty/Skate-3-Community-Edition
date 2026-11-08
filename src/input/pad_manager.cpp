@@ -232,10 +232,12 @@ void Manager::Impl::service(HidPad& pad, std::vector<std::uint8_t>& report) {
                 state = pad.state;
             }
             const auto parsed = ps::parse_input(pad.model, pad.info.bluetooth, report, state);
+            // The DS4 wireless adapter reports without a paired pad: byte 31 bit 0x04 = not connected (RPCS3 ds4 handler).
+            const bool unpaired = pad.info.product == 0x0BA0 && !pad.info.bluetooth && report.size() > 31 && (report[31] & 0x04) != 0;
             if (parsed == ps::Parse::state) {
                 std::lock_guard lock(mutex);
                 pad.state = state;
-                pad.has_state = true;
+                pad.has_state = !unpaired;
             } else if (parsed == ps::Parse::need_full_mode && now - pad.full_mode_request > 1s) {
                 pad.full_mode_request = now;
                 std::vector<std::uint8_t> feature;
