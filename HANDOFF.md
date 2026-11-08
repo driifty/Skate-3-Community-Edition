@@ -1,3 +1,13 @@
+PLAYTEST BUILD 700224 (2026-11-08, Claude side session playtest-binds; user: "build the playtest dont zip ill do that cause i
+wanna test it first"): build-dist\Skate3Native-playtest refreshed in place, NOT zipped. exe = build-playtestux 0b658c3 (main, =
+c37d522 + HANDOFF; md5 29974fabdff5, was cb89e543e13d = 410405). _internal\launch.bat: BUILD_ID 700224, `--config
+"%ROOT%\config.ini"` in place of `--f8-replay natepop-example.txt --max-frame-rate 300`; config.ini added next to run.bat
+(max_fps = 300, online_speed = off); natepop-example.txt removed; README.txt (build id, config.ini, native render, keyboard =
+F1 / F3 / Alt+Enter / typing, no keyboard stand-ins) and README-NATEPOP.txt (F8 section and T / Back line removed) updated.
+Previous exe / launch.bat / READMEs / natepop-example.txt in the session scratchpad playtest-before-700224. Hidden smoke via
+run.bat --hidden --frames 300 (its own data, save copied aside and restored): exit 0, console = build line (+ the long-path
+warning of the dev location), CONFIG read 300 / off, SHUTDOWN clean, config.ini unchanged.
+
 Latest checkpoint for branch `playtest-binds` (2026-11-08, Claude side session, worktree `..\skate3-playtestux`, off main 4310f1b;
 user: "get rid of the 720 render completly were gonna native render every time and remove the bind too", "get rid of the F8 pop
 macro", then of the listed keybinds "remove em all we dont need em", keeping F3 and Alt+Enter). DONE; merged into main c37d522 (2026-11-08, not pushed).
