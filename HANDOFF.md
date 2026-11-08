@@ -119,6 +119,17 @@ own skeleton update instead of the Biped walking controller (research/OBJECT_DRO
     - HANDOFF.md, research/OBJECT_DROPPER.md.
     - Other modified files in the tree belong to other sessions.
 
+PLAYTEST BUILD 410405 (2026-11-08, Claude park editor session) = bc58101: the first in-play test of the real entry (hold LB, tap
+B in a skate.Park; the user saw it too: "it does indeed just freeze") found two bugs the --menu-screen test shortcuts never hit:
+the park crossbar modes were reset to FreePlay / Career after the "Park" suffix (tools/deck_viewer/main.cpp: the park block ran
+before `crossbar_mode=session.active?...`), so the park pause menu had no Save Park and LB + B treated the park as the open world
+(world_spawner set: the ObjectDropper movie opened, FE state 53 never entered = a frozen screen); and LB + B replaced the park
+catalogue with the HOST DMO catalogue. Fixed; verified hidden: scripted LB + B -> editor -> placed; Start > Create > Save Park ->
+saved; Start > Create > Enter skate.Park > My Parks -> loaded 258 + teleporter; University LB + B -> world spawner (flow 122);
+ctest 160 / 160; seam regressions identical. NOTE for tests: `--record` holds its script while any menu is open (the run never
+reaches its end tick once the editor opens), so recorded editor runs need a timeout. Playtest: exe md5 cb89e543e13d, BUILD_ID
+410405 in launch.bat / README, zip build-dist\Skate3Native-playtest-410405.zip (218158's zip is superseded).
+
 PARK EDITOR PUSHED + PLAYTEST BUILD 218158 (2026-11-07 ~20:30, Claude park editor session, user: "push all the stuff weve worked
 on and update the playtest"): the user merged comp-trick-bug (b9e202a, the trick pop fix); the whole verified tree committed as
 077cf08 and main pushed (origin/main 44d7a60..077cf08). Verified first: ALL_BUILD 0, ctest 160 / 160, seam regressions (a) / (b)
