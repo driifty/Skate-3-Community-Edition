@@ -36,7 +36,10 @@ struct ManagerOptions {
     bool real_devices = true;            // false with --no-controller: no XInput / HID / joystick / keyboard reads
     std::optional<ps::Model> virtual_pad; // --virtual-pad: a scripted pad of this model (hidden tests)
     bool virtual_bluetooth = false;
-    bool trace = false;                  // PAD_STATE lines whenever a slot's pad word changes
+    // --virtual-pad-input "FROM-TO:button+button,...": the virtual pad holds these PS buttons on poll() calls FROM..TO (inclusive)
+    // instead of the default script (cross circle square triangle l1 r1 l2 r2 l3 r3 start select ps up down left right).
+    std::string virtual_input;
+    bool trace = false;                 // PAD_STATE lines whenever a slot's pad word changes
     std::ostream* log = nullptr;
 };
 

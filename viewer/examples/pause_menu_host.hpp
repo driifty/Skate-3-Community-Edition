@@ -435,6 +435,26 @@ public:
         replay_model_.seconds=replay_rec_.seconds();
     }
     bool replay_active()const{return replay_screen_&&replay_screen_->is_open();}
+    // Back (AptSelect, FE keycode 1 = Back.pressed; PS Select through the controller layer) opens the editor from play. TU3: not an FE
+    // state's input but the FE state manager's global pre-handler 0x825EB998 (called by StateManagerFrontEnd::ReceiveInput 0x825EC0E8
+    // before the active state), which sends the Start hub row's Flow message 144. Its refusals, in the port's terms; nullptr = open.
+    // Not checked by TU3 (so allowed): on / off board, bail, air, challenges, free skate, the session marker. Not ported (no port
+    // state): teleport countdown (FEMgr+0x1C4 / +0x1C0), SaveLoadManager busy, online session (MP type 22 only), Flow state-type 20,
+    // the FEMgr mode word and dword_83085418+0x58C list in 0x8250B8F8.
+    const char* back_replay_refusal(WORD buttons)const{
+        if(!replay_screen_)return "no replay editor movie";
+        if(replay_active())return "the editor is open (SM+0x82 latch)";                                   // G6
+        if(loading_outro)return "loading screen / fade";                                                   // G1 ScreenHider fade, G7 LoadScreenManager
+        if(pause_fe->active())return "an FE screen is up (Start hub, popup or pushed state)";              // G8 popups, G9 active state / hub screenState != 0
+        if(freeskate_options&&freeskate_options->is_open())return "free skate options screen";            // G9
+        if(entry_model.view==assets::MissionEntryModel::View::confirmation)return "challenge poster";      // G9 (ChallengeInfo state)
+        if(end_challenge_active())return "end of challenge screen";                                        // G9 (FrontEndState_EndChallengeOptions)
+        // INFERRED: the LB quick menu (hud2/hudphonelist) is the HUD-popup state 825EC0E8 sends input to alone (Back never reaches
+        // 0x825EB998); its Back row is Reset All Props (main.cpp).
+        if((buttons&XINPUT_GAMEPAD_LEFT_SHOULDER)!=0||(phone_list&&phone_list->is_open()))return "LB quick menu";
+        if(replay_rec_.size()<150)return "fewer than 150 recorded frames (0x8250B8F8)";                    // G11: DataSysMan frames >= 0x96
+        return nullptr;
+    }
     // One rendered frame with the editor open: the pad (FE ReceiveInput + OnUpdate, BE updates) then the take at the playhead,
     // presented at display rate between the two recorded samples around it, through the editor's ICE camera.
     void replay_frame(DebugViewer& viewer,const XINPUT_GAMEPAD& g,bool has_pad,double seconds){
@@ -442,6 +462,7 @@ public:
         replay_viewer_=&viewer;
         assets::ReplayPad pad{};
         if(has_pad)pad={g.wButtons,g.bLeftTrigger,g.bRightTrigger,g.sThumbLX,g.sThumbLY,g.sThumbRX,g.sThumbRY};
+        if(!replay_pad_seeded_){replay_screen_->hold_buttons(pad);replay_pad_seeded_=true;} // the button that opened it (Back / A) is still down
         replay_screen_->pad(pad,seconds);
         if(replay_exit_){replay_exit_=false;replay_rec_.clear();replay_model_.seconds=0.0;if(pause_fe->active())pause_fe->toggle();return;} // Flow 145, ResetSystem
         if(replay_rec_.empty())return;
@@ -477,6 +498,7 @@ public:
             viewer.request_screenshot(std::filesystem::path(replay_shot_dir_)/name);std::cout<<"REPLAY_SHOT "<<name<<'\n';}
     }
     bool replay_trace_=false; // --replay-trace: one line per presented editor frame
+    bool replay_pad_seeded_=false; // replay_frame has handed the editor the pad it opened with (reset while the editor is closed)
     std::uint64_t replay_frames_=0;std::vector<std::uint64_t> replay_shots_;std::string replay_shot_dir_;
 
     // ==== pause submenus ==== On Screen Help feeds: the Manual Meter per game frame (balance = -right stick Y), the Trick
@@ -572,6 +594,13 @@ public:
             previous_buttons=buttons;
         } else
         if (pressed(XINPUT_GAMEPAD_START)&&entry_model.view!=assets::MissionEntryModel::View::confirmation&&!cas_open()&&!replay_active()) pause_fe->toggle(); // the replay editor reads Start itself (help) // Edit Skater: Start is not a pause
+        if(!replay_active())replay_pad_seeded_=false;
+        if(!tu3_editor&&pressed(XINPUT_GAMEPAD_BACK)){ // ==== replay editor ==== Back during play (research/REPLAY_EDITOR.md "Back")
+            if(const char* refused=back_replay_refusal(buttons)){if(replay_trace_)std::cout<<"BACK_REPLAY refused: "<<refused<<'\n';}
+            else if(pause_fe->open_screen_alone("ReplayEditor")) // Flow message 144 -> StateReplay -> FE state 12, no Start hub under it
+                std::cout<<"BACK_REPLAY open (Flow message 144, FE state 12 alone; FE sound 0x394015B6, record name not recovered: not played; "
+                         <<replay_rec_.size()<<" recorded frames)\n";
+        }
         if (!tu3_editor&&pause_fe->active()&&!replay_active()) { // the replay editor reads the pad itself (replay_frame)
             if (pressed(XINPUT_GAMEPAD_A)) pause_fe->input(FeInput::select);
             if (pressed(XINPUT_GAMEPAD_B)) pause_fe->input(FeInput::back);

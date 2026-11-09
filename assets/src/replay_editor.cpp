@@ -313,6 +313,19 @@ std::array<float, 2> stick(std::int16_t sx, std::int16_t sy) {
     const float s = m < 0.001f ? 0.f : std::clamp((m - 0.25f) * 1.4285715f, 0.f, 1.f) / m;
     return {x * s, y * s};
 }
+// The button records' values for one pad read (input.cfg Button0..23).
+std::array<float, kButtons> button_levels(const ReplayPad& p) {
+    const auto l = stick(p.lx, p.ly), r = stick(p.rx, p.ry);
+    std::array<float, kButtons> v{};
+    const auto bit = [&](std::uint16_t b) { return (p.buttons & b) ? 1.f : 0.f; };
+    v[DUp] = bit(0x0001); v[DDown] = bit(0x0002); v[DLeft] = bit(0x0004); v[DRight] = bit(0x0008);
+    v[Start] = bit(0x0010); v[Back] = bit(0x0020); v[LStick] = bit(0x0040); v[RStick] = bit(0x0080);
+    v[LB] = bit(0x0100); v[RB] = bit(0x0200); v[A] = bit(0x1000); v[B] = bit(0x2000); v[X] = bit(0x4000); v[Y] = bit(0x8000);
+    v[LT] = p.left_trigger / 255.f; v[RT] = p.right_trigger / 255.f;
+    v[LSR] = std::max(0.f, l[0]); v[LSL] = std::max(0.f, -l[0]); v[LSU] = std::max(0.f, l[1]); v[LSD] = std::max(0.f, -l[1]);
+    v[RSR] = std::max(0.f, r[0]); v[RSL] = std::max(0.f, -r[0]); v[RSU] = std::max(0.f, r[1]); v[RSD] = std::max(0.f, -r[1]);
+    return v;
+}
 } // namespace
 
 ReplayEditorScreen::ReplayEditorScreen(std::shared_ptr<const AptMovieContext> movie, ReplayModel& model)
@@ -944,7 +957,9 @@ void ReplayEditorScreen::timeline_key(int k) { // ProcessEditTimeLineInput 0x826
     };
     if (!ui_visible_) {
         if (k == 6) { set_mode(kPlay); movie_state(kStartPlaybackReplay); }
-        else if (k == 5 || k == 3) { movie_state(kStopPlaybackReplay); show_hide_ui(true); quit(); }
+        // The editor menu 0x82614F38 (the quit popup here: nothing to offer) is X in the edit timeline (0x82612C28) but Back in the
+        // instant replay (0x82613988 case 1: SetState 19, show UI, sound 0x5B9C9313; X is not handled there); B is 0x82614E58 in both.
+        else if (k == (mode_ == kInstantReplay ? 1 : 5) || k == 3) { movie_state(kStopPlaybackReplay); show_hide_ui(true); quit(); }
         return;
     }
     switch (k) {
@@ -1086,17 +1101,26 @@ void ReplayEditorScreen::pad(const ReplayPad& p, double seconds) {
     }
 }
 
+void ReplayEditorScreen::hold_buttons(const ReplayPad& p) {
+    // cInputPad's button records are global (0x82966F30), not per FE state: a button already down when state 12 is pushed (Back,
+    // or A on the Start hub row) has no new press edge in the editor; it only reports its release.
+    const auto v = button_levels(p);
+    for (int b = 0; b < kButtons; ++b) {
+        const auto i = static_cast<std::size_t>(b);
+        if (v[i] > 0.5f) { held_[i] = true; debounce_[i] = 3; repeat_counter_[i] = 24; }
+    }
+    if (p.buttons != 0) {
+        char text[64];
+        std::snprintf(text, sizeof text, "ReplayEditor: buttons 0x%04X already down at open (no press edge)", static_cast<unsigned>(p.buttons));
+        events.push_back(text);
+    }
+    previous_ = p;
+}
+
 void ReplayEditorScreen::tick(const ReplayPad& p) {
     // cInputPad::Update 0x82966F30 per button record + the Apt key commands (FrontEndManager poll 0x825DFDC8).
     const auto l = stick(p.lx, p.ly), r = stick(p.rx, p.ry);
-    std::array<float, kButtons> v{};
-    const auto bit = [&](std::uint16_t b) { return (p.buttons & b) ? 1.f : 0.f; };
-    v[DUp] = bit(0x0001); v[DDown] = bit(0x0002); v[DLeft] = bit(0x0004); v[DRight] = bit(0x0008);
-    v[Start] = bit(0x0010); v[Back] = bit(0x0020); v[LStick] = bit(0x0040); v[RStick] = bit(0x0080);
-    v[LB] = bit(0x0100); v[RB] = bit(0x0200); v[A] = bit(0x1000); v[B] = bit(0x2000); v[X] = bit(0x4000); v[Y] = bit(0x8000);
-    v[LT] = p.left_trigger / 255.f; v[RT] = p.right_trigger / 255.f;
-    v[LSR] = std::max(0.f, l[0]); v[LSL] = std::max(0.f, -l[0]); v[LSU] = std::max(0.f, l[1]); v[LSD] = std::max(0.f, -l[1]);
-    v[RSR] = std::max(0.f, r[0]); v[RSL] = std::max(0.f, -r[0]); v[RSU] = std::max(0.f, r[1]); v[RSD] = std::max(0.f, -r[1]);
+    const auto v = button_levels(p);
     std::array<bool, kButtons> pressed{}, released{}, repeat{};
     for (int b = 0; b < kButtons; ++b) {
         const auto i = static_cast<std::size_t>(b);

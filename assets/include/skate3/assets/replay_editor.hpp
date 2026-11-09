@@ -141,6 +141,7 @@ public:
     std::function<const AptTextureBinding*(std::string_view)> marker_textures; // marker_default / _glow, key_default / _glow
 
     void pad(const ReplayPad&, double seconds); // one display frame of pad input (FE ReceiveInput + OnUpdate, BE SimUpdate / UpdateCameras)
+    void hold_buttons(const ReplayPad&);       // right after opening: these buttons are already down (no press edge in the editor)
     void update(double seconds) override;
     void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const override;
     bool input(FeInput) override { return false; } // the editor reads the pad itself (pad())
