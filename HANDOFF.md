@@ -238,6 +238,42 @@ addresses: research/DROP_INS.md.
   not physics; DropInLock's reader was not found. The on-board slow roll off a coping is not a TU3
   DropIn (82D89428 rejects it once the nose dips), so it stays a plain roll-off.
 
+MANUAL DISTANCE COUNTS UP LIVE (2026-11-09, Claude side session, branch `manual-distance` off main df7608b, worktree
+`..\skate3-manualdist`, build dir `build-manualdist`; user playtest 2026-11-08: "manual distance should count up not after
+landing"). Not merged, not pushed. Full TU3 evidence: research/TRICKDISPLAY2_HUD.md section 8.
+- Cause: the port showed the "Manual Distance <n>" big-trick popup only from the metrics_finished event (the tick the
+  manual ends), so it appeared once the manual was over, and always in metres. TU3 feeds it every tick.
+- TU3 (RECOVERED, IDA copy research/private/tu3/symbols/sk83_tu3-manualdist.i64, script manualdist_dump.py):
+  GroundCollector::FillPhysOut 82DAB5E8 publishes the live manual arc distance (Scoring2 +0x3C) every ground tick and
+  GroundCollector::UpdateScoreThresholds 82DAB588 sets threshold 0 = fsel(live - finished-this-tick). The PhysOut is
+  re-copied from a default every tick (sub_82DE53F0 from PhysicalPlayerHiLOD::Update5_ProcessOutput), so thresholds are per
+  tick, not a running maximum (SCORING_1TO1.md corrected). BigTrickUpdate 82773418 (every tick) -> TricksBackEnd::AddBigTrick
+  82501A70: restarts the entry's 2000 ms and keeps the largest value (max 3 big tricks up). sub_82500EB0 (TricksBackEnd vtable
+  +0x14, 16 ms per game tick from FrontEndManager::Update(0x682)) ages the 7 slots and calls ContextTrickDone on the 16th dirty
+  update, so the number refreshes every 16 ticks (256 ms) and the popup stays 125 ticks after the manual ends. Text =
+  ID_SCORETHRESHOLDTYPE_MANUAL "Manual Distance {0:distance.1}" through FEBackEnd::ProcessDistance 824FE848: imperial profile
+  (ProfileBackEnd +0xA8 != 0) = metres x 3.0 + ID_COMMON_METRIC_NEW_FEET ("ft"), metric = metres + ID_COMMON_METRIC_DISTANCE.
+- Port: ScoreState::ground_manual_distance / ground_powerslide_distance (src/scoring.cpp fill_state = +0x3C / +0x44);
+  tools/deck_viewer/score_feed.hpp: per-tick thresholds, BigTrickUpdate, TU3's 7-slot list (AddBigTrick; the entity popups
+  through UpdateContextTrickLanded: one per group, max 3), 16 ms ageing, the 16-update ContextTrickDone cadence, and
+  ProcessDistance with the profile units (main.cpp passes menu->game_settings().units every tick). Powerslides get the same
+  live popup (same TU3 function). The log line is now "SCORE big trick <text> @tick N", printed each time the shown text changes.
+- Checked: build-manualdist Release clean; ctest 161 / 161 (configured with -DSKATE3_RESEARCH_GESTURE_TESTS = main's
+  build-vulkan-debug gesture exe, as build-main); scoring_retail_tests now also checks the published manual distance follows
+  the arc every tick and is 0 after the manual ends. Hidden University Easy run, script research/private/manual-distance/
+  long_manual.txt (3 pushes, tail manual 300 ticks; scratch profile copy, imperial): new build logs "Manual Distance 35.4 ft"
+  @426, 40.9 @442, 46.4 @458, 51.7 @474, 56.9 @490, 60.1 ft @506 while the manual is held; main's exe on the same script
+  logs one "Manual Distance 20.0 m" when it ends (60.1 ft = 20.0 m x 3.0). --record run (960x540): HUD crops in
+  research/private/manual-distance/manual_distance_strip.png show the popup climbing 35.4 -> 60.1 ft, holding 60.1 ft about
+  2 s after the manual, gone by tick 660. SHUTDOWN clean, 0 validation messages.
+- Not done / assumptions: TU3 also refreshes the air thresholds every airborne tick (AirCollector::UpdateScoreThresholds
+  82DA9920, gated by +0x95E) and the sequence size every tick (ScoreModule::FillPhysOut, count + 0.1): not ported, those
+  popups still appear at landing. GrabTime / AirTime (types 4 / 5, ID_COMMON_METRIC_TIME_FLOAT) are never fed. Entity popup
+  text is still the host label (TU3's sub_82502458 formatter not ported). INFERRED: the trickdisplay HUD +140 gate is always
+  set; English ',' grouping and printf rounding in FormatNumberInternal; BigTrickUpdate runs before the back-end ageing in a
+  tick. A metric-unit profile was not run (the code path prints metres + ID_COMMON_METRIC_DISTANCE). The nose manual in the
+  script was too slow to reach the big threshold, so a nose manual popup was not seen (same code path, threshold type 0).
+
 NEXT UP 2026-11-09 (2026-11-08, Claude coordinator; user: "right notes these down dont worry about implementing them well
 start off with these tmr"): four bugs from the user's playtest, not looked at yet. Start here tomorrow:
 - Manual distance: the user says it "should count up not after landing". It should count up live while you

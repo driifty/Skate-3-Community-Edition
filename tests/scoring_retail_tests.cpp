@@ -146,6 +146,7 @@ int main(int argc, char** argv) {
         const int min_ticks = tm ? static_cast<int>(tm->min_trick_time * 60.f) : 0;
         float dist = 0, time = 0, score = 0, z = 0, last = 0;
         const float dt = 1.f / 60.f;
+        bool live_ok = true; // GroundCollector::FillPhysOut 82DAB5E8: Scoring2 +0x3C = the manual arc distance every ground tick
         for (int i = 0; i < 90; ++i) {
             m.deck_position.z = z; r.ticks(1, m);
             if (i >= std::max(1, min_ticks + 1)) {
@@ -155,10 +156,15 @@ int main(int argc, char** argv) {
                 const float change = t.ManualDistScore.evaluate(dist) - t.ManualDistScore.evaluate(prev);
                 score = std::fmaf(std::fmaf(t.ManualTimeScore.evaluate(time), dt, change >= 0.f ? change : 0.f), rate, score);
             }
+            if (r.m.state().ground_manual_distance != dist) live_ok = false;
             last = z;
             z += 1.f / 60.f; // 1 m/s
         }
-        r.ticks(30, ground(1.f));
+        CHECK(live_ok && dist > 1.f);
+        r.ticks(1, ground(1.f)); // the manual ends: EndCurrentManual +0x4C = the length, the arc is zeroed (82DAABD4)
+        CHECK(r.m.state().finished.manual_length == dist && r.m.state().ground_manual_distance == 0.f);
+        std::printf("slow manual: live distance followed the arc every tick (%s), finished %.4f m\n", live_ok ? "yes" : "NO", dist);
+        r.ticks(29, ground(1.f));
         const auto b = r.values(EventType::sequence_finished);
         CHECK(b.size() == 1 && b[0] > 0.f);
         std::printf("slow manual: banked %.4f, expected %.4f\n", b.empty() ? -1.f : b[0], score);

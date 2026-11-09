@@ -232,8 +232,9 @@ The user reported that the Skate 2 port's Skate 3 scoring is very close to retai
 ## Not ported / open
 
 - Hall of Meat (WipeoutScorer 0x82DACEB0..0x82DAF890, bail points in HoM sessions): not ported; trick scores do not use it.
-- Score thresholds (UpdateScoreThreshold 82DAC710) keep a running maximum in TU3; the HUD popups still use driifty's
-  per-event test (presentation only, no points).
+- Score thresholds (UpdateScoreThreshold 82DAC710) are per tick in TU3 (the PhysOut is reset from a default copy every
+  tick, research/TRICKDISPLAY2_HUD.md section 8). The manual / powerslide ones are fed every ground tick (live distance);
+  the air, grind, handplant and sequence ones are still fed on the tick the metric finishes (presentation only, no points).
 - AngleBetweenVectors (the RotationTracker's signed angle) is host `atan2`; sub_82D2CDC0's frame is the Skate 2 port's
   reading. Spin counts are quantised to 180 degrees, so this matters only at a count boundary.
 - VMX estimate policy (vrsqrtefp / vmsum3fp): the repo's ReXGlue candidate, not console-verified.

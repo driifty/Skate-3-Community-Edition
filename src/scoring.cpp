@@ -1371,6 +1371,9 @@ struct ModuleImpl {
         s.manualing = kind == CollectorState::ground && manual_arc.in_state;
         s.nose_manual = s.manualing && manual_s.valid_id() == id::manual_nose;
         s.manual_length = s.manualing ? manual_arc.distance : 0.f; s.manual_time = s.manualing ? manual_arc.time : 0.f;
+        const bool ground_fill = kind == CollectorState::ground; // GroundCollector::FillPhysOut 82DAB5E8 (+0x3C / +0x44)
+        s.ground_manual_distance = ground_fill ? manual_arc.distance : 0.f;
+        s.ground_powerslide_distance = ground_fill ? power_arc.distance : 0.f;
         s.grinding = kind == CollectorState::grind; s.grind_length = s.grinding ? grind_arc.distance : 0.f;
         if (kind != CollectorState::air) s.air_spin_degrees = 0.f;
     }
