@@ -1725,7 +1725,11 @@ pass"). DONE: shader recovered from shaders_final.big (skate3_xenos_translate); 
 (renderer/shaders/blur.frag, render::ScreenBlur::noise; radius 0 = no blur; scene * (1 - t) + grain * t; PauseMenuHost::marker_noise
 = SetNoiseParameters); `.TESTING BUILDS\marker-static.bat` (main checkout, ignored folder). HOST: hash noise in place of the
 unidentified `f_noise_texture` (find its name: PostFX init binding tf5), LCG for RandomImpl, fisheye / vignette as identity.
-NEXT: hidden-run frames mid-hold, ctest.
+CHECKED (hidden --record run, Easy, University, scratch save copy; script research/private/marker-static/marker_hold.txt: LB + D-pad
+down at tick 30, push, LB + D-pad up from 262): MARKER placed tick 31, teleport tick 275 (0.2 s hold); frames 264..272 show the
+grain growing over the unblurred scene, 274 / 276 are full static (the teleport tick and the 1.0 ticks after it), 280 is clear at
+the marker; the quick menu draws on top. Contact sheet research/private/marker-static/sheet.png (frames 258, 264..276, 280).
+NEXT: ctest (full build at idle priority).
 Sounds (left to the `sounds` branch): UpdateSessionMarker 82898FC8 plays only three (GlobalFEPlaySound): place 0xB91C828F,
 refused 0xB602918C, teleport 0xD28F7F21. A sound during the hold itself (static hiss) is not in that function (maybe a listener of
 cMsgTeleportEffectAmount 0xFAF37902; not traced).
