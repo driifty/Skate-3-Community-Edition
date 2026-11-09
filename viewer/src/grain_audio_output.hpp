@@ -6,6 +6,7 @@
 #include "grain_audio_assets.hpp"
 #include "mixmap_runtime.hpp"
 #include "audio_capture.hpp"
+#include "audio_device.hpp"
 
 #include <Windows.h>
 #include <mmsystem.h>
@@ -77,14 +78,14 @@ class WinMmBlockOutput {
         running_.store(false, std::memory_order_release);
         if (device_) {
             std::lock_guard lock(output_mutex_);
-            waveOutReset(device_);
+            s3_waveOutReset(device_);
         }
         if (worker_.joinable()) worker_.join();
         if (device_) {
             for (auto& b : buffers_) {
-                if (b.header.dwFlags & WHDR_PREPARED) waveOutUnprepareHeader(device_, &b.header, sizeof(b.header));
+                if (b.header.dwFlags & WHDR_PREPARED) s3_waveOutUnprepareHeader(device_, &b.header, sizeof(b.header));
             }
-            waveOutClose(device_);
+            s3_waveOutClose(device_);
             device_ = nullptr;
         }
     }
@@ -109,7 +110,7 @@ class WinMmBlockOutput {
                 AudioCapture::get().stream(this, b.pcm.data(), mono.size(), 2, render_.target_type().name());
                 std::lock_guard lock(output_mutex_);
                 if (!running_.load(std::memory_order_acquire)) break;
-                if (waveOutWrite(device_, &b.header, sizeof(b.header)) != MMSYSERR_NOERROR) {
+                if (s3_waveOutWrite(device_, &b.header, sizeof(b.header)) != MMSYSERR_NOERROR) {
                     failed_.store(true, std::memory_order_release);
                     running_.store(false, std::memory_order_release);
                     break;
@@ -130,16 +131,16 @@ public:
         format.wBitsPerSample = 16;
         format.nBlockAlign = 4;
         format.nAvgBytesPerSec = kMixRate * format.nBlockAlign;
-        if (waveOutOpen(&device_, WAVE_MAPPER, &format, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR)
+        if (s3_waveOutOpen(&device_, WAVE_MAPPER, &format, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR)
             throw std::runtime_error("Cannot open continuous gameplay audio output");
         try {
             for (auto& b : buffers_) {
                 b.header = {};
                 b.header.lpData = reinterpret_cast<LPSTR>(b.pcm.data());
                 b.header.dwBufferLength = static_cast<DWORD>(sizeof(b.pcm));
-                if (waveOutPrepareHeader(device_, &b.header, sizeof(b.header)) != MMSYSERR_NOERROR)
+                if (s3_waveOutPrepareHeader(device_, &b.header, sizeof(b.header)) != MMSYSERR_NOERROR)
                     throw std::runtime_error("Cannot prepare continuous gameplay audio buffer");
-                if (waveOutWrite(device_, &b.header, sizeof(b.header)) != MMSYSERR_NOERROR)
+                if (s3_waveOutWrite(device_, &b.header, sizeof(b.header)) != MMSYSERR_NOERROR)
                     throw std::runtime_error("Cannot queue initial gameplay audio buffer");
             }
             running_.store(true, std::memory_order_release);

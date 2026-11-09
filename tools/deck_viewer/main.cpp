@@ -1171,6 +1171,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             else if(arg=="--spawn-ground") spawn_ground=true;
             else if(arg=="--game-data") options.game_big_dir=argv[++i];
             else if(arg=="--fe-audio") menu_options.decoded_fe_audio=argv[++i];
+            else if(arg=="--audio-out") viewer::audio::AudioOut::get().configure(argv[++i]); // device | null | wav:<path> (tests: never the speakers)
             else if(arg=="--audio-volume"){menu_options.audio_volume=std::stof(argv[++i]);if(!std::isfinite(menu_options.audio_volume)||menu_options.audio_volume<0.f||menu_options.audio_volume>1.f)throw std::invalid_argument("--audio-volume must be 0..1");}
             else if(arg=="--anim-assets") anim_assets=argv[++i];
             else if(arg=="--anim-db") anim_db=argv[++i];

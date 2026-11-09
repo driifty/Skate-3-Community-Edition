@@ -3,6 +3,7 @@
 #pragma once
 #include "world_ambience_engine.hpp"
 #include "audio_capture.hpp"
+#include "audio_device.hpp"
 #include <Windows.h>
 #include <mmsystem.h>
 #include <mmreg.h>
@@ -24,11 +25,11 @@ class WinMmAmbienceBlockOutput {
     std::atomic_bool running_{}, failed_{};
     void release() noexcept {
         running_.store(false, std::memory_order_release);
-        if (device_) { std::lock_guard lock(mutex_); waveOutReset(device_); }
+        if (device_) { std::lock_guard lock(mutex_); s3_waveOutReset(device_); }
         if (worker_.joinable()) worker_.join();
         if (device_) {
-            for (auto& b : buffers_) if (b.header.dwFlags & WHDR_PREPARED) waveOutUnprepareHeader(device_, &b.header, sizeof(b.header));
-            waveOutClose(device_); device_ = nullptr;
+            for (auto& b : buffers_) if (b.header.dwFlags & WHDR_PREPARED) s3_waveOutUnprepareHeader(device_, &b.header, sizeof(b.header));
+            s3_waveOutClose(device_); device_ = nullptr;
         }
     }
     void run() noexcept {
@@ -45,7 +46,7 @@ class WinMmAmbienceBlockOutput {
                 skate3::viewer::audio::AudioCapture::get().stream(this, b.pcm.data(), block.size() / 6, 6, "world_ambience");
                 std::lock_guard lock(mutex_);
                 if (!running_.load(std::memory_order_acquire)) break;
-                if (waveOutWrite(device_, &b.header, sizeof(b.header)) != MMSYSERR_NOERROR) {
+                if (s3_waveOutWrite(device_, &b.header, sizeof(b.header)) != MMSYSERR_NOERROR) {
                     failed_.store(true, std::memory_order_release); running_.store(false, std::memory_order_release); break;
                 }
             }
@@ -61,13 +62,13 @@ public:
         format.Format.nBlockAlign=12;format.Format.nAvgBytesPerSec=576000;format.Format.cbSize=22;
         format.Samples.wValidBitsPerSample=16;format.dwChannelMask=0x3f;
         format.SubFormat={1,0,0x0010,{0x80,0,0,0xaa,0,0x38,0x9b,0x71}};
-        if (waveOutOpen(&device_, WAVE_MAPPER, &format.Format, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR)
+        if (s3_waveOutOpen(&device_, WAVE_MAPPER, &format.Format, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR)
             throw std::runtime_error("Cannot open ambience audio output");
         try {
             for (auto& b : buffers_) {
                 b.header = {}; b.header.lpData = reinterpret_cast<LPSTR>(b.pcm.data()); b.header.dwBufferLength = static_cast<DWORD>(sizeof(b.pcm));
-                if (waveOutPrepareHeader(device_, &b.header, sizeof(b.header)) != MMSYSERR_NOERROR ||
-                    waveOutWrite(device_, &b.header, sizeof(b.header)) != MMSYSERR_NOERROR)
+                if (s3_waveOutPrepareHeader(device_, &b.header, sizeof(b.header)) != MMSYSERR_NOERROR ||
+                    s3_waveOutWrite(device_, &b.header, sizeof(b.header)) != MMSYSERR_NOERROR)
                     throw std::runtime_error("Cannot prepare ambience audio buffer");
             }
             running_.store(true, std::memory_order_release); worker_ = std::thread([this] { run(); });

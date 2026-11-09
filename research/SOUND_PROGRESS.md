@@ -102,6 +102,26 @@ the main checkout); build `skate 3 cpp\.TESTING BUILDS\builds\sounds` (VS 2022 g
   pin) to `private\tools\vgmstream`; `python -B tools\prepare_audio.py "..\skate 3 data\game"` with
   `SKATE3_BIG_EXTRACT=build-main\...\skate3_big_extract.exe`: 14/14 steps OK. Region packs for
   University / DownTown / Industrial written with `prepare_audio_regions.py` (151 / 123 / 267 tiles).
-- In progress: `viewer/src/audio_device.hpp` (`--audio-out device|null|wav:<path>`,
-  `SKATE3_AUDIO_OUT`), all six WinMM outputs routed through it; FE default folder fix;
-  `tools/audio_wav_report.py` (levels / timeline of a dumped WAV).
+- Done (WIP commit, builds, NOT yet run-verified): `viewer/src/audio_device.hpp` adds
+  `--audio-out device|null|wav:<path>` (also env `SKATE3_AUDIO_OUT`). All six WinMM outputs now call
+  `s3_waveOut*` (same signatures): `device` forwards to WinMM unchanged; `null` / `wav:` emulate the
+  WinMM buffers and one wall-clock mixer pulls every stream into a 48 kHz 5.1 PCM16 WAV (FL FR FC LFE
+  BL BR) and prints `AUDIO_OUT mode=... streams_opened= frames= seconds= nonzero_frames= peak= rms=`
+  at exit. FE default sample folder now tries `private/startup-audio/sk8_menu` first.
+  `tools/audio_wav_report.py FILE.wav` prints length, per-channel peak / RMS and a timeline.
+  Deck viewer rebuilt (Release, exit 0). ctest not run yet on this change.
+- Started, result not read: hidden run `run1` (University, `--advance-ticks 60 --script-input
+  tools\deck_viewer\scripts\ride_ollie_kickflip.txt --script-ticks 600 --audio-out wav:...`), runner
+  `scratchpad\run_hidden.ps1` (idle priority, save copy, 400 s self-kill). Scratchpad is per-session:
+  just rerun it.
+
+### Next (pick up here)
+
+1. Run the hidden ride with `--audio-out wav:` and check: every `*_AUDIO ready` / `AEMS_* ready` /
+   `WORLD_AMBIENCE ready` / `FE_AUDIO ready` line, the per-event logs (pop, landing, touchdown,
+   AEMS_ROLLING, Class_Flips), the `AUDIO_OUT` summary, then `audio_wav_report.py` on the WAV.
+   Fix whatever does not start. Then a menu run (`--menu-input`) for FE cues.
+2. ctest -j 4 in the build dir (expect 162; rerun `animation_pose_stock` alone if it flakes).
+3. Commit, then `.TESTING BUILDS\sounds.bat` (modelled on `cheat-codes.bat` / playtest
+   `_internal\launch.bat`; sound ON, save copy in `builds\sounds\test-data`, no `--hidden`).
+4. Then list item 2 (skating sounds) against TU3: `Sk8::Audio::SFXObj_*` in the IDB copy.
