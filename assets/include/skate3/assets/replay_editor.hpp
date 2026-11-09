@@ -160,7 +160,9 @@ protected:
 
 private:
     void tick(const ReplayPad&);              // one 60 Hz FE / BE tick (OnUpdate dT = 16, FrontEndManager::Update 0x825D8B50)
-    void key(int keycode);                    // FrontEndState_Replay2::ReceiveInput 0x826127B8 (FE keycode 0..55)
+    struct ButtonEdges { std::array<bool, 56> pressed{}, released{}, repeat{}; std::array<float, 56> value{}; };
+    ButtonEdges update_buttons(const ReplayPad&); // cInputPad::Update 0x82966F30: the per-button records (held / debounce / repeat)
+    void key(int keycode);                   // FrontEndState_Replay2::ReceiveInput 0x826127B8 (FE keycode 0..55)
     void timeline_key(int keycode);           // ProcessEditTimeLineInput 0x82612C28 / instant variant 0x82613988
     void effects_key(int keycode);            // 0x82612038 (stock)
     void set_mode(int mode);                  // ReplayEditorBackEnd::SetCurrentEditorMode 0x82508930
