@@ -1729,7 +1729,8 @@ CHECKED (hidden --record run, Easy, University, scratch save copy; script resear
 down at tick 30, push, LB + D-pad up from 262): MARKER placed tick 31, teleport tick 275 (0.2 s hold); frames 264..272 show the
 grain growing over the unblurred scene, 274 / 276 are full static (the teleport tick and the 1.0 ticks after it), 280 is clear at
 the marker; the quick menu draws on top. Contact sheet research/private/marker-static/sheet.png (frames 258, 264..276, 280).
-NEXT: ctest (full build at idle priority).
+Full Release build clean; ctest 162/162 (-j 4). Not merged into main. OPEN: identify `f_noise_texture` (and the mode's fisheye /
+vignette constants) to replace the hash stand-in; the hold's own sound, if TU3 has one.
 Sounds (left to the `sounds` branch): UpdateSessionMarker 82898FC8 plays only three (GlobalFEPlaySound): place 0xB91C828F,
 refused 0xB602918C, teleport 0xD28F7F21. A sound during the hold itself (static hiss) is not in that function (maybe a listener of
 cMsgTeleportEffectAmount 0xFAF37902; not traced).
