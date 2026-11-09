@@ -260,6 +260,10 @@ struct ScoreState {
     int spin_180_count = 0;
     bool manualing = false, nose_manual = false, grinding = false;
     float manual_length = 0, manual_time = 0, grind_length = 0, air_spin_degrees = 0;
+    // GroundCollector::FillPhysOut 82DAB5E8: Scoring2 +0x3C / +0x44 = the manual / powerslide arc distance (collector
+    // +0x404 / +0x3D4), written every tick the ground collector is current. The per-tick PhysOut copy (sub_82DE53F0)
+    // leaves 0 on other ticks. Both arcs are zeroed right after their trick ends (UpdateManual 82DAABD4).
+    float ground_manual_distance = 0, ground_powerslide_distance = 0;
     bool landing_clean = false, landing_sketchy = false; // ScoreHolder +0x1C4E / +0x1C4D of the last rewarded air
     FinishedMetrics finished;
 };

@@ -296,7 +296,7 @@ Text field `autoSize='left'` on score/line fields means `_width` after `set_text
 ## 6. Differences vs Skate 2 / open items
 - Skate 2 state enum {7,10,11,18,19} matches; S3 adds 1 (Clear), 8 (UpdateStance), 9 (hide switch), 20/21 (multiplier visibility), 24/25 (score visibility).
 - No scripted use of `outro` (root f22) / `moveup` / `hold` / `cleared` labels: UNKNOWN (host or hudbase).
-- Meaning of stance flags A/B/C, exact `GetGeneralInfo[0]` and `[5]` source quantities, `GetAllTrickData` text content: UNKNOWN (need the PPC translators at 0x825C2700..0x825C2BA0 to confirm).
+- Meaning of stance flags A/B/C, exact `GetGeneralInfo[0]` and `[5]` source quantities: UNKNOWN (need the PPC translators at 0x825C2700..0x825C2BA0 to confirm). `GetAllTrickData`: section 8.
 - Unused/dead in this movie: `kBIGTRICK_*`, `mLineTimerMaxPoints` read, `IsFrench`, `mScoreModeAnimState`, `mLastSwitchState`, `mLastFakieState`, `mcLine.*` writes, `GetLineScore` result, `mcTrickAnim3`.
 
 ## 7. Landing-grade colours (CLEAN / SKETCHY) and the APT colour bias (2026-11-08, branch trick-cleans)
@@ -316,3 +316,43 @@ Text field `autoSize='left'` on score/line fields means `_width` after `set_text
   (same fix applies): hudcentral (143 placements), hudobjective2 (40, FEFEFE white flash), centralhud (29), unlock (10, 8A8A8A),
   leaderboardhud (5), homscoring (4), manualmeter (3, 4193BF), controls/panel (1, BFB59D); every one is a plausible colour only
   when read unsigned.
+
+## 8. Big-trick popups and the live manual distance (2026-11-09, branch manual-distance)
+User playtest 2026-11-08: "manual distance should count up not after landing". RECOVERED from TU3 (IDA copy
+`research/private/tu3/symbols/sk83_tu3-manualdist.i64`, script `manualdist_dump.py`, dumps in `manualdist/`):
+- Per-tick producer. `GroundCollector::FillPhysOut` 82DAB5E8 (every tick the ground collector is current) writes Scoring2
+  +0x3C = the manual arc distance (collector +0x3F0 TimedArcLengthScorable, distance +0x404), +0x40 its time, +0x44 / +0x48
+  the powerslide arc, then calls `GroundCollector::UpdateScoreThresholds` 82DAB588: type 0 (manual) = fsel(+0x3C - +0x4C),
+  type 2 (powerslide) = fsel(+0x44 - +0x50). +0x4C / +0x50 are written only by `EndCurrentManual` 82DAA868 /
+  `EndCurrentPowerslide` (the finished length, on the tick the trick ends); `UpdateManual` then zeroes the arc (82DAABD4).
+  `GroundCollector::Exit` 82DAA2D8 ends the manual and calls UpdateScoreThresholds too (82DAA434).
+- `Nursary::UpdateScoreThreshold` 82DAC710: Scoring2 +0x3808 + 8 * type = {f32 value = fsel(value - v, value, v), u8 v > big,
+  u8 v > huge}; big / huge from the scoring2_general ScoreThresholdDataSet record at index `type` (+4 / +8).
+- Every tick starts at zero: sub_82DE53F0, called by `PhysicalPlayerHiLOD::Update5_ProcessOutput` (and TeleportPlayerNow),
+  memcpys the default PhysOut (static at 830CE238, built by sub_82F92980) over the live one; Scoring2 (PhysOut +0x3C) is
+  0x3950 bytes. `PhysOut_Scoring2::SetResetValues` 82DE43C0 is the only code that clears +0x3808 (loop of 15). So the
+  thresholds are per tick, not a running maximum.
+- `Sk8::Physics::BigTrickUpdate` 82773418 (from `PhysOutModule_Hud::Update` 82775328, every tick): for each of the 15 types
+  the highest reached level (huge 1, big 0) calls `TricksBackEnd::AddBigTrick(type, level, value)` 82501A70, if the
+  "trickdisplay" HUD instance's +140 byte is set.
+- `AddBigTrick`: nothing while 3 big tricks are up (+0x100). An entry of the same type gets timer 2000 and takes a larger
+  level / measurement (dirty +0x21C); otherwise the first free of the 7 slots gets {type 0, index, level, measurement, 2000}.
+  Slot layout (40 bytes from +0x104): +0 list type (0 big, 1 context), +4 entity type, +8 isEntity, +0xC count, +0x10 context
+  type, +0x14 index, +0x18 achievement, +0x1C measurement, +0x20 slotFull, +0x24 timer ms. Context entities:
+  `UpdateContextTrickLanded` 82501B90 (at most 3, +0xFC; the same entity group restarts its 2000 ms).
+- Ageing: `sub_82500EB0` (TricksBackEnd vtable +0x14) from `FrontEndManager::Update` 825D8B50, which `GameModule::Update`
+  calls with 0x682 -> 1666 / 100 = 16 ms per game tick. Each full slot loses 16 ms and is freed at <= 0 (125 ticks).
+  While the list is dirty, `dword_830CEBD0` counts updates; on the 16th it calls eASCall 4 = `_global.TrickDisplay.ContextTrickDone`
+  (table 8302C608) and resets. So a growing manual refreshes the movie text every 16 ticks (256 ms).
+- Text: `sMethod_TrickDisplay_GetAllTrickData` 825C2B80 builds [7, slotFull, text ...]; big tricks call sub_82501FD0 =
+  LocalizerManager::FormatString(ID_SCORETHRESHOLDTYPE_<type>, measurement) (types 4 / 5 ID_COMMON_METRIC_TIME_FLOAT, type 10
+  (int) measurement). "{0:distance.1}" goes to `FEBackEnd::ProcessDistance` 824FE848: ProfileBackEnd +0xA8 (units) != 0 ->
+  metres x 3.0 and ID_COMMON_METRIC_NEW_FEET, else metres and ID_COMMON_METRIC_DISTANCE, "%s %s", 1 decimal.
+- Result: a manual shows "Manual <distance>" once it passes the big threshold, the number climbs while it is held (every
+  16 ticks), the entry keeps its largest value and stays 125 ticks (2 s) after the manual ends, then plays its outro.
+- Port (tools/deck_viewer/score_feed.hpp): the list, AddBigTrick, UpdateContextTrickLanded, the 16 ms ageing, the 16-update
+  ContextTrickDone cadence and ProcessDistance; ScoreState::ground_manual_distance / ground_powerslide_distance carry +0x3C /
+  +0x44. NOT ported: the air thresholds every airborne tick (AirCollector::UpdateScoreThresholds 82DA9920 from FillPhysOut,
+  gated by +0x95E) and the sequence size every tick (ScoreModule::FillPhysOut 82DA4428, count + 0.1): those are still fed on
+  the tick the metric finishes. GrabTime / AirTime (4 / 5) are never fed. INFERRED: the HUD +140 gate is always set, English
+  number grouping ',' every 3 digits, printf rounding, BigTrickUpdate before the back-end update within a tick.

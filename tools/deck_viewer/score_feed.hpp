@@ -12,8 +12,11 @@
 #include "trick_feed.hpp"
 #include "skate3/assets/trick_display.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <functional>
 #include <map>
@@ -72,6 +75,9 @@ public:
     }
     const std::string& why() const { return why_; }
     void set_localize(Localize l) { localize_ = std::move(l); }
+    // Profile units (ProfileBackEnd +0xA8, GameSettings::units): 0 metric, otherwise imperial. FEBackEnd::ProcessDistance
+    // 824FE848 reads it every time a "{0:distance.N}" string is formatted.
+    void set_units(int units) { units_ = units; }
     // --score-trace: one TSV row per scoring tick (diagnostics).
     void set_trace(const std::filesystem::path& p) {
         trace_ = std::make_unique<std::ofstream>(p);
@@ -183,6 +189,29 @@ public:
         }
         bool bailed = false;
         for (const auto& e : module_->events()) if (e.type == scoring::EventType::bailed) bailed = true;
+        // Scoring2 score thresholds (PhysOut +0x3808: 15 x {f32 value, u8 big, u8 huge}). sub_82DE53F0, called every tick
+        // from PhysicalPlayerHiLOD::Update5_ProcessOutput, copies the default PhysOut over the live one (Scoring2 is 0x3950
+        // bytes), so every tick starts with all 15 at zero (RECOVERED).
+        thresholds_ = {};
+        float finished_manual = 0.f, finished_powerslide = 0.f;
+        for (const auto& e : module_->events())
+            if (e.type == scoring::EventType::metrics_finished) {
+                const auto kind = static_cast<scoring::MetricKind>(static_cast<int>(e.value));
+                if (kind == scoring::MetricKind::manual) finished_manual = s.finished.manual_length;       // EndCurrentManual +0x4C
+                if (kind == scoring::MetricKind::powerslide) finished_powerslide = s.finished.powerslide_length; // +0x50
+            }
+        // GroundCollector::UpdateScoreThresholds 82DAB588, from GroundCollector::FillPhysOut 82DAB5E8 (every tick the ground
+        // collector is current) and GroundCollector::Exit 82DAA434: manual = fsel(+0x3C - +0x4C) (the live manual distance,
+        // or the finished one on the tick it ends), powerslide likewise from +0x44 / +0x50. So the manual's value climbs every
+        // tick while it is held (RECOVERED).
+        if (s.collector == scoring::CollectorState::ground || finished_manual > 0.f || finished_powerslide > 0.f) {
+            update_threshold(0, fsel(s.ground_manual_distance - finished_manual, s.ground_manual_distance, finished_manual));
+            update_threshold(2, fsel(s.ground_powerslide_distance - finished_powerslide, s.ground_powerslide_distance, finished_powerslide));
+        }
+        if (!bailed)
+            for (const auto& e : module_->events())
+                if (e.type == scoring::EventType::metrics_finished) other_thresholds(static_cast<scoring::MetricKind>(static_cast<int>(e.value)), s.finished);
+        big_trick_update();
         for (const auto& e : module_->events()) {
             using scoring::EventType;
             // TU3 TricksBackEnd +152 sketchy / +153 clean (GetGeneralInfo 825C2D90 [2]/[3]): sub_82773C00 copies
@@ -205,14 +234,20 @@ public:
                 static constexpr const char* groups[4] = {"ID_CONTEXTENTITYGROUP_PEDESTRIAN", "ID_CONTEXTENTITYGROUP_VEHICLE",
                                                           "ID_CONTEXTENTITYGROUP_SKATER", "ID_CONTEXTENTITYGROUP_DYNAMICOBJECT"};
                 const std::string label = text(groups[static_cast<int>(e.value2) & 3]);
-                popup(label);
+                context_trick_landed(static_cast<int>(e.value2) & 3, label);
                 append_log("SCORE cleared " + label + " +" + std::to_string(static_cast<int>(e.value)));
             } else if (e.type == EventType::gap && !bailed) append_log("SCORE gap +" + std::to_string(static_cast<int>(e.value)));
-            else if (e.type == EventType::metrics_finished && !bailed) big_tricks(static_cast<scoring::MetricKind>(static_cast<int>(e.value)), s.finished);
         }
-        // Context popup lifetime: 2000 ms (S2 TricksBackEnd UpdateContextTimers 8255c438; INFERRED for Skate 3).
-        for (auto& p : popups_) if (p.ticks > 0 && --p.ticks == 0) context_dirty_ = true;
-        if (context_dirty_) { events.context_changed = true; context_dirty_ = false; }
+        // TricksBackEnd update sub_82500EB0 (vtable +0x14), from FrontEndManager::Update(0x682) once per game tick: 16 ms.
+        if (back_end_update(16)) {
+            events.context_changed = true;
+            for (std::size_t i = 0; i < list_.size(); ++i) { // log what the movie shows now (text formatted at GetAllTrickData time)
+                const auto& d = list_[i];
+                const std::string shown = d.full && d.type == 0 ? format_big(d.index, d.measurement) : std::string();
+                if (!shown.empty() && shown != logged_[i]) append_log("SCORE big trick " + shown + " @tick " + std::to_string(module_->tick()));
+                logged_[i] = shown;
+            }
+        }
 
         assets::TrickDisplayInput next = input;
         next.available = true; // the movie hides its root until RefreshTrickName and fades its own score
@@ -231,15 +266,15 @@ public:
         if (sw && fk) sw = fk = false;
         next.stance = {sw, sw || fk, false, false};
         next.localized_trick_name = name_;
+        // TrickDisplayCmdTranslator::sMethod_TrickDisplay_GetAllTrickData 825C2B80: [7, slotFull_i, text_i ...]; a big trick's
+        // text is sub_82501FD0(index, measurement), formatted when the movie asks (ContextTrickDone), so it shows the value
+        // reached by then. The movie reads this array only from ContextTrickDone.
         next.context_tricks.clear();
-        next.context_tricks.push_back(assets::AptValue::of(static_cast<double>(kSlots)));
-        for (std::size_t i = 0; i < kSlots; ++i) {
-            const bool on = i < popups_.size() && popups_[i].ticks > 0;
-            next.context_tricks.push_back(assets::AptValue::of(on));
-            next.context_tricks.push_back(assets::AptValue::of(i < popups_.size() ? "#" + popups_[i].text : std::string("#")));
+        next.context_tricks.push_back(assets::AptValue::of(static_cast<double>(list_.size())));
+        for (const auto& d : list_) {
+            next.context_tricks.push_back(assets::AptValue::of(d.full));
+            next.context_tricks.push_back(assets::AptValue::of(!d.full ? std::string("#") : "#" + (d.type == 0 ? format_big(d.index, d.measurement) : d.text)));
         }
-        // Expired entries leave the list once every slot is off, so the slot order stays stable while popups show.
-        if (!popups_.empty() && std::all_of(popups_.begin(), popups_.end(), [](const Popup& p) { return p.ticks == 0; })) popups_.clear();
         const bool changed = events.new_trick || events.modified_trick || events.context_changed || next.available != input.available ||
                              next.sequence_score != input.sequence_score || next.line_score != input.line_score ||
                              next.sequence_timer != input.sequence_timer || next.multiplier != input.multiplier ||
@@ -261,58 +296,147 @@ public:
     }
 
 private:
-    static constexpr std::size_t kSlots = 7;  // bigTrick_mc0..6
-    static constexpr int kPopupTicks = 120;   // 2000 ms at 60 Hz
-    struct Popup { std::string text; int ticks = 0; };
+    // Sk8::BE::TricksBackEnd trick display list: 7 x sTrickDisplayItem (40 bytes from +0x104), shared by big tricks
+    // (type 0, AddBigTrick 82501A70) and context entities (type 1, UpdateContextTrickLanded 82501B90). Offsets RECOVERED
+    // from those two writers, sub_82500EB0 and sMethod_TrickDisplay_GetAllTrickData 825C2B80. The movie has bigTrick_mc0..6.
+    struct DisplayItem {
+        bool full = false;       // +0x20 slotFull
+        int type = 0;            // +0x00 eTrickDisplayListType: 0 big trick, 1 context trick
+        int index = 0;           // big: +0x14 EScoreThresholdType; context: +0x04 entity group
+        int achievement = 0;     // +0x18 0 big, 1 huge
+        float measurement = 0.f; // +0x1C the largest value reached while the entry is up
+        int timer_ms = 0;        // +0x24 2000 at every add / refresh
+        std::string text;        // context entries: the host label (the TU3 text formatter sub_82502458 is not ported)
+    };
+    struct Threshold { float value = 0.f; bool reached[2] = {false, false}; };
 
+    static float fsel(float a, float b, float c) { return a >= 0.f ? b : c; }
     std::string text(std::string_view key) const { return localize_ ? localize_(key) : std::string(key); }
     void append_log(const std::string& line) { log_ += (log_.empty() ? "" : " | ") + line; }
-    void popup(std::string t) {
-        if (popups_.size() >= kSlots) popups_.erase(popups_.begin());
-        popups_.push_back({std::move(t), kPopupTicks});
-        context_dirty_ = true;
+    // Nursary::UpdateScoreThreshold 82DAC710: value = fsel(value - v, value, v) (the larger of this tick's values);
+    // big / huge = v > ScoreThresholdDataSet[type] +4 / +8, indexed by position (12-byte records, scoring2_general).
+    void update_threshold(int type, float v) {
+        if (type < 0 || type >= 15) return;
+        auto& t = thresholds_[static_cast<std::size_t>(type)];
+        t.value = fsel(t.value - v, t.value, v);
+        const bool known = static_cast<std::size_t>(type) < retail_->thresholds.size();
+        t.reached[0] = known && v > retail_->thresholds[static_cast<std::size_t>(type)].big;
+        t.reached[1] = known && v > retail_->thresholds[static_cast<std::size_t>(type)].huge;
     }
-    // Big-trick thresholds (scoring2_general ScoreThresholdDataSet; values CONFIRMED from db.big; EScoreThresholdType
-    // order from the Skate 2 binding table, INFERRED for Skate 3). A metric above its 'big' value shows its localized
-    // label. Big versus huge presentation is UNKNOWN (both show the label). GrabTime (4) and AirTime (5) have no label
-    // string in the localisation and are not shown.
-    void big_tricks(scoring::MetricKind kind, const scoring::FinishedMetrics& m) {
-        static constexpr const char* keys[15] = {
-            "ID_SCORETHRESHOLDTYPE_MANUAL", "ID_SCORETHRESHOLDTYPE_GRIND", "ID_SCORETHRESHOLDTYPE_POWERSLIDE",
-            "ID_SCORETHRESHOLDTYPE_HANDPLANT", nullptr, nullptr, "ID_SCORETHRESHOLDTYPE_AIRHORDISTANCE",
-            "ID_SCORETHRESHOLDTYPE_AIRHEIGHT", "ID_SCORETHRESHOLDTYPE_AIRSTEPUP", "ID_SCORETHRESHOLDTYPE_AIRSTEPDOWN",
-            "ID_SCORETHRESHOLDTYPE_SEQUENCESIZE", "ID_SCORETHRESHOLDTYPE_GRASSGAP", "ID_SCORETHRESHOLDTYPE_STAIRGAP",
-            "ID_SCORETHRESHOLDTYPE_HIGHGAP", "ID_SCORETHRESHOLDTYPE_VERYHIGHGAP"};
-        auto check = [&](int type, float value) {
-            for (const auto& th : retail_->thresholds)
-                if (th.type == type && value > th.big && keys[type]) {
-                    popup(format(text(keys[type]), value, type == 10));
-                    append_log("SCORE big trick " + popups_.back().text);
-                }
-        };
+    // The thresholds TU3 sets from collector exits (GrindCollector::Exit 82DA9C24, HandplantCollector::Exit 82DAB734,
+    // AirCollector::UpdateScoreThresholds 82DA9920 with isAirComplete) and the sequence size. The port feeds them on the
+    // tick the metric finishes (not on a bail), as before. TU3 also updates the air ones every airborne tick and the
+    // sequence size every tick (ScoreModule::FillPhysOut 82DA4428): NOT ported, so those popups still appear at landing.
+    // GrabTime (4) and AirTime (5) are never fed.
+    void other_thresholds(scoring::MetricKind kind, const scoring::FinishedMetrics& m) {
         using K = scoring::MetricKind;
         switch (kind) {
-        case K::manual: check(0, m.manual_length); break;
-        case K::grind: check(1, m.grind_length); break;
-        case K::powerslide: check(2, m.powerslide_length); break;
-        case K::handplant: check(3, m.handplant_height); break;
-        case K::sequence: check(10, static_cast<float>(m.sequence_size)); break;
+        case K::grind: update_threshold(1, m.grind_length); break;
+        case K::handplant: update_threshold(3, m.handplant_height); break;
+        case K::sequence: update_threshold(10, static_cast<float>(m.sequence_size)); break;
         case K::air:
-            check(6, m.air_horizontal); check(7, m.air_height);
-            if (m.air_total_height_gain > 0.f) check(8, m.air_total_height_gain); else check(9, -m.air_total_height_gain);
-            check(11, m.gaps[0]); check(12, m.gaps[1]); check(13, m.gaps[2]); check(14, m.gaps[3]);
+            update_threshold(6, m.air_horizontal); update_threshold(7, m.air_height);
+            update_threshold(8, m.air_total_height_gain); update_threshold(9, -m.air_total_height_gain);
+            update_threshold(11, m.gaps[0]); update_threshold(12, m.gaps[1]); update_threshold(13, m.gaps[2]); update_threshold(14, m.gaps[3]);
             break;
+        case K::manual: case K::powerslide: break; // GroundCollector, above
         }
     }
-    // "{0:distance.1}" -> one decimal and the localized distance unit (ID_COMMON_METRIC_DISTANCE); "{0:d}" -> integer.
-    // The space before the unit is INFERRED from ID_COMMON_METRIC_TIME_FLOAT ('{0:f.1} s').
+    // Sk8::Physics::BigTrickUpdate 82773418 (PhysOutModule_Hud::Update, every tick): for each type, the highest reached
+    // level (huge 1, big 0) adds or refreshes its entry with this tick's value. TU3 also requires the "trickdisplay" HUD
+    // instance's +140 byte; INFERRED always set while the trick display runs.
+    void big_trick_update() {
+        for (int i = 0; i < 15; ++i) {
+            const auto& t = thresholds_[static_cast<std::size_t>(i)];
+            const int level = t.reached[1] ? 1 : t.reached[0] ? 0 : -1;
+            if (level > -1) add_big_trick(i, level, t.value);
+        }
+    }
+    // TricksBackEnd::AddBigTrick 82501A70. Nothing happens while 3 big tricks are up (+0x100), not even a refresh.
+    void add_big_trick(int index, int achievement, float measurement) {
+        if (num_big_ >= 3) return;
+        bool found = false;
+        for (auto& d : list_)
+            if (d.full && d.type == 0 && d.index == index) {
+                found = true;
+                d.timer_ms = 2000;
+                if (achievement > d.achievement) { d.achievement = achievement; dirty_ = true; }
+                if (measurement > d.measurement) { d.measurement = measurement; dirty_ = true; }
+            }
+        if (found) return;
+        for (auto& d : list_)
+            if (!d.full) { d = DisplayItem{true, 0, index, achievement, measurement, 2000, {}}; dirty_ = true; ++num_big_; return; }
+    }
+    // TricksBackEnd::UpdateContextTrickLanded 82501B90 (isEntity, eTrickContextTrickType_Over): one entry per entity group,
+    // at most 3 up (+0xFC); landing over the same group again restarts its 2000 ms.
+    void context_trick_landed(int group, std::string label) {
+        if (num_context_ >= 3) return;
+        bool found = false;
+        for (auto& d : list_)
+            if (d.full && d.type == 1 && d.index == group) { found = true; d.timer_ms = 2000; }
+        if (found) return;
+        for (auto& d : list_)
+            if (!d.full) { d = DisplayItem{true, 1, group, 0, 0.f, 2000, std::move(label)}; dirty_ = true; ++num_context_; return; }
+    }
+    // sub_82500EB0 (TricksBackEnd vtable +0x14): every entry loses msec and leaves at <= 0; once the list changed
+    // (+0x21C), ContextTrickDone is called on the 16th update (dword_830CEBD0 > 15, then 0). So the movie's popup text
+    // refreshes every 16 ticks (256 ms) while a manual keeps growing. Returns true when ContextTrickDone fires.
+    bool back_end_update(int msec) {
+        for (auto& d : list_)
+            if (d.full && (d.timer_ms -= msec) <= 0) {
+                d.full = false; dirty_ = true;
+                if (d.type == 1) --num_context_; else --num_big_;
+            }
+        if (dirty_ && ++context_counter_ > 15) { context_counter_ = 0; dirty_ = false; return true; }
+        return false;
+    }
+    // sub_82501FD0: LocalizerManager::FormatString(ID_SCORETHRESHOLDTYPE_<type>, measurement). Types 4 / 5 use
+    // ID_COMMON_METRIC_TIME_FLOAT; type 10 passes (int) measurement (fctiwz).
+    std::string format_big(int type, float v) const {
+        static constexpr const char* keys[15] = {
+            "ID_SCORETHRESHOLDTYPE_MANUAL", "ID_SCORETHRESHOLDTYPE_GRIND", "ID_SCORETHRESHOLDTYPE_POWERSLIDE",
+            "ID_SCORETHRESHOLDTYPE_HANDPLANT", "ID_COMMON_METRIC_TIME_FLOAT", "ID_COMMON_METRIC_TIME_FLOAT",
+            "ID_SCORETHRESHOLDTYPE_AIRHORDISTANCE", "ID_SCORETHRESHOLDTYPE_AIRHEIGHT", "ID_SCORETHRESHOLDTYPE_AIRSTEPUP",
+            "ID_SCORETHRESHOLDTYPE_AIRSTEPDOWN", "ID_SCORETHRESHOLDTYPE_SEQUENCESIZE", "ID_SCORETHRESHOLDTYPE_GRASSGAP",
+            "ID_SCORETHRESHOLDTYPE_STAIRGAP", "ID_SCORETHRESHOLDTYPE_HIGHGAP", "ID_SCORETHRESHOLDTYPE_VERYHIGHGAP"};
+        if (type < 0 || type >= 15) return {};
+        return format(text(keys[type]), v, type == 10);
+    }
+    // LocalizerManager::FormatString fields: "{0:distance.N}" -> FEBackEnd::ProcessDistance 824FE848; "{0:f.N}" -> N
+    // decimals; "{0:d}" -> integer.
     std::string format(const std::string& templ, float v, bool integer) const {
-        const auto open = templ.find('{'), close = templ.find('}');
+        const auto open = templ.find('{'), close = templ.find('}', open == std::string::npos ? 0 : open);
         if (open == std::string::npos || close == std::string::npos) return templ;
-        char buf[48];
-        if (integer) std::snprintf(buf, sizeof buf, "%d", static_cast<int>(v));
-        else std::snprintf(buf, sizeof buf, "%.1f %s", v, text("ID_COMMON_METRIC_DISTANCE").c_str());
-        return templ.substr(0, open) + buf + templ.substr(close + 1);
+        const std::string field = templ.substr(open + 1, close - open - 1);
+        const auto colon = field.find(':');
+        const std::string spec = colon == std::string::npos ? std::string() : field.substr(colon + 1);
+        const auto dot = spec.find('.');
+        const std::string kind = spec.substr(0, dot);
+        const int precision = dot == std::string::npos ? 0 : std::atoi(spec.c_str() + dot + 1);
+        std::string value;
+        if (integer || kind == "d") value = std::to_string(static_cast<int>(v));
+        else if (kind == "distance") value = distance(v, precision);
+        else value = number(v, precision);
+        return templ.substr(0, open) + value + templ.substr(close + 1);
+    }
+    // FEBackEnd::ProcessDistance 824FE848: imperial (ProfileBackEnd +0xA8 != 0) = metres x 3.0 (single fmuls by the
+    // folded constant at cv_MaxDTRatio) and ID_COMMON_METRIC_NEW_FEET, metric = metres and ID_COMMON_METRIC_DISTANCE,
+    // joined by "%s %s"; the number goes through FormatNumberInternal with the format's decimals (RECOVERED).
+    std::string distance(float metres, int precision) const {
+        const bool imperial = units_ != 0;
+        const float v = imperial ? metres * 3.0f : metres;
+        return number(v, precision) + " " + text(imperial ? "ID_COMMON_METRIC_NEW_FEET" : "ID_COMMON_METRIC_DISTANCE");
+    }
+    // FormatNumberInternal(out, value, false, mGroupChar, mGroupLength, decimal char, decimals). INFERRED: English ','
+    // every 3 digits and '.', round to nearest (the language table and the rounding were not read).
+    static std::string number(float v, int precision) {
+        char buf[64];
+        std::snprintf(buf, sizeof buf, "%.*f", std::clamp(precision, 0, 6), static_cast<double>(v));
+        std::string s = buf;
+        const auto end = s.find('.') == std::string::npos ? s.size() : s.find('.');
+        const std::size_t first = !s.empty() && s[0] == '-' ? 1u : 0u;
+        for (std::size_t i = end; i > first + 3;) { i -= 3; s.insert(i, 1, ','); }
+        return s;
     }
     void set_name(const std::string& collection) {
         name_.clear(); current_identifier_.clear();
@@ -328,8 +452,11 @@ private:
     MissionTelemetry telemetry_;
     bool was_off_board_ = false;
     std::string name_, current_identifier_, log_, why_;
-    std::vector<Popup> popups_;
-    bool context_dirty_ = false;
+    std::array<DisplayItem, 7> list_{};
+    std::array<std::string, 7> logged_{};
+    std::array<Threshold, 15> thresholds_{};
+    int num_big_ = 0, num_context_ = 0, context_counter_ = 0, units_ = 0;
+    bool dirty_ = false;
     bool clean_ = false, sketchy_ = false, was_teleporting_ = false;
     std::unique_ptr<std::ofstream> trace_;
 };

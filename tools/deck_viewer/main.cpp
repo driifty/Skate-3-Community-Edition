@@ -5636,6 +5636,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     probe(frame.hips_start,frame.hips_valid,frame.hips_hit,&frame.hips_surface);
                     if(lw_system)frame.entities_under=lw_system->entities_under(frame.deck_position); // ==== living world ====
                     if(!score_localize_bound){score_localize_bound=true;auto* screen=menu->trick_display_screen();score_feed.set_localize([screen](std::string_view key){return screen->localize(key);});}
+                    score_feed.set_units(menu->game_settings().units); // ProfileBackEnd +0xA8 for "{0:distance.N}" (ProcessDistance 824FE848)
                     assets::TrickDisplayEvents events{};
                     if(score_feed.tick(out,frame,hud_input,events))menu->trick_display_screen()->publish(hud_input,events);
                     if(events.new_trick&&!score_feed.current_identifier().empty())menu->trick_analyzed(score_feed.current_identifier()); // ==== pause submenus ==== Trick Analyzer
