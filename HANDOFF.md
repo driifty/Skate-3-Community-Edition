@@ -1,3 +1,45 @@
+MANUAL PULL-DOWNS (2026-11-09, Claude side session, branch `manual-pulldowns`, worktree `..\skate3-manual-pulldowns` off main
+df7608b, build dir `skate3-manual-pulldowns\build-mpd` (junctions private / work / src\generated / research\private to the main
+checkout); user: "pulldowns still dont work properly in nose manual", "they are working when just doing normal tricks just not
+out of manuals/nosemanuals"). NOT merged into main, not pushed. Full write-up: research/PULLDOWNS.md "Pull-downs out of
+manuals / nose manuals".
+- Cause (RECOVERED, TU3 listing): 82D93618 builds the pull-down push from Processed352 (side = cross(up, 352), forward =
+  cross(side, up)) and its 2488 bit 28 branch from Processed160. PrepareBoardToolkit 82C013F0 writes both as the EFFECTIVE
+  forward: 352 = deck Z x Processed2620, 2620 = Processed2468 bit 20 (board flipped) ? -1.0 : +1.0 (82C01528..C01544,
+  constants 8216DEE0 / 8231A844), multiplied at 82C015BC..C015E4; 160 = GetEffectiveTransform 82C01BF8 row 2. Our two 82D93618
+  call sites passed the RAW deck Z ("old HOST values"), so whenever the board was reversed under the skater (after a shove-it,
+  a 360 flip / laser flip / 360 inward heelflip dark catch, a dark-to-light shuvit...) the pull-down pushed BACKWARDS (and a
+  sideways push was mirrored). S2 (Skate 2 port's Skate 3 physics) already uses the toolkit's effective forward.
+- Why "out of manuals" (INFERRED, written down because the user is away): the code path is not manual-specific; the user's
+  manual lines are dark-catch chains. Their playtest log (build-dist ... _internal\last_run.log, 430589) has 116
+  `Takeoff.FromManual` pops, 64 with the board reversed, landing in a nose manual and flicking the next nollie flip 1-3 ticks
+  later (mostly via NoseManual.Out). Everything else on the manual pop path matches TU3: PrepareJump fires on the FromManual
+  _G clip's first tick and launches 5 ticks later (TU3 traces: every TrickFromManual pop +5, normal pops +13, port the same);
+  physics_jump has one layout; with a normal board the port already gave the push out of both manuals.
+- Fix: tools/deck_viewer/main.cpp, both 82D93618 call sites (GroundAnimation game owner; --host-air-owner takeoff) put
+  deck Z x control sign (2468 bit 20 / out.board_flipped) into Processed160 and 352. Nothing else changed.
+- Port before / after (hidden, Easy, University, scripts research/pulldowns/manual/, lsfwd minus ls0 = deck speed 10 ticks
+  after landing), board reversed by a pop shove-it first: tail manual -> Ollie -0.542 -> +0.522, nose manual -> Nollie -0.575 ->
+  +0.511, tail manual -> Laserflip -0.605 -> +0.605, nose manual -> N_Laserflip -0.540 -> +0.549, plain pull-down Ollie -0.609
+  -> +0.544 m/s. Normal board (unchanged, line-identical): +0.521 / +0.512 / +0.602 / +0.555 / +0.544. Pop heights / timing
+  unchanged; neutral-stick runs line-identical.
+- TU3 recordings (supporting, research/pulldowns/tu3_launch_push.py, 16 TU3Trace files, 326 launches): TU3 players held the
+  left stick sideways, not forward; the sideways push keeps its side whether the board is reversed or not (stick right +0.385
+  flip 0 / +0.173 flip 1, stick left -0.187 / -0.507 m/s), as the effective forward predicts. No TU3 recording has a manual pop
+  with the left stick forward, so the reversed-board forward push itself comes from the listing.
+- Checks: build-mpd (fresh cmake, Release, animation / deck / feature / missions / viewer ON) builds clean; ctest 161 / 161
+  serially (main now has 161 tests incl. the controllers pad test; one --parallel 4 run failed animation_pose_candidate
+  "Missing frame refused", which passes alone and serially: a parallel collision, not this change). Regression, the 37
+  tools/deck_viewer/scripts with the fix: all SCRIPT_DONE, 0 graph diagnostics; only trick_tour pops with a reversed board
+  (2 of 9, stick neutral) and it is line-identical to the before build, as are push_ollie_kickflip_tre180, shuvit_push and
+  spin180_16 (the other scripts never pop with a reversed board, so 82D93618's inputs cannot change). Two runs
+  (spin180_16, f0_pd_Ollie_lsfwd) hit a Vulkan device-lost (vkQueueSubmit2 -4) after the scripted part had shut down (shared
+  GPU); their reruns exit 0 and are identical. Before-exe copy and all logs: this session's scratchpad (runs/, before_bin/).
+- Try it: pop shove-it (or a 360 flip / laser flip dark catch), land, nose manual, hold the left stick forward, nollie or
+  nollie flip out: the pop now gains speed instead of losing it. build-dist / the playtest are untouched (coordinator's call).
+- Not verified: the user playing it; a scripted 1-tick Kickflip / N_Kickflip flick leaves the manual before the trick in both
+  builds (Manual.Out / Idle, no pop), so the flip cases use the user's Laserflip / N_Laserflip patterns.
+
 NEXT UP 2026-11-09 (2026-11-08, Claude coordinator; user: "right notes these down dont worry about implementing them well
 start off with these tmr"): four bugs from the user's playtest, not looked at yet. Start here tomorrow:
 - Manual distance: the user says it "should count up not after landing". It should count up live while you
