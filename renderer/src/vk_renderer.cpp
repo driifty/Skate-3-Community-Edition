@@ -430,10 +430,13 @@ struct VulkanRenderer::Impl {
         VkPipelineLayout layout{};
         VkDescriptorSetLayout descriptors{};
         VkPipeline char_opaque{},char_blend{}; // the character variant's (map shader variants)
+        VkPipeline park_foreground{},park_mask{},park_char_mark{},ghost_depth{},ghost_blend{}; // built on the same layout
     };
     std::map<std::pair<std::size_t,std::size_t>,RetainedMapPipelines> retained_map_pipelines;
     void destroy_retained_map_pipelines(RetainedMapPipelines& p){
-        for(auto pipeline:{p.opaque,p.blend,p.hair_back,p.hair_front,p.char_opaque,p.char_blend})if(pipeline)vkDestroyPipeline(device,pipeline,nullptr);
+        for(auto pipeline:{p.opaque,p.blend,p.hair_back,p.hair_front,p.char_opaque,p.char_blend,p.park_foreground,p.park_mask,p.park_char_mark,p.ghost_depth,p.ghost_blend})
+            if(pipeline)vkDestroyPipeline(device,pipeline,nullptr);
+        forget_map_layout(p.layout);
         if(p.layout)vkDestroyPipelineLayout(device,p.layout,nullptr);
         if(p.descriptors)vkDestroyDescriptorSetLayout(device,p.descriptors,nullptr);
         p={};
@@ -1459,6 +1462,15 @@ struct VulkanRenderer::Impl {
     // rasterizer 830782E4 (raw 4: no culling), their simpleVS and the 21-dword *_shadowPS that kills pixels with diffuse alpha < 0.12
     // (shadow_caster_alpha.vert / .frag). The fragment program reads the map's materials / textures, so the pipeline uses the map's
     // layout (created on first use for each map layout). VK_NULL_HANDLE without a map.
+    // The alpha casters are looked up by the map layout's handle: they go with the layout (a later layout can get the same handle).
+    void forget_map_layout(VkPipelineLayout gone) {
+        if (!gone) return;
+        std::erase_if(shadow_alpha_casters, [&](const std::pair<VkPipelineLayout, VkPipeline>& c) {
+            if (c.first != gone) return false;
+            vkDestroyPipeline(device, c.second, nullptr);
+            return true;
+        });
+    }
     VkPipeline shadow_alpha_caster_pipeline() {
         if (!map_layout) return VK_NULL_HANDLE;
         for (const auto& [l, p] : shadow_alpha_casters) if (l == map_layout) return p;
@@ -2672,6 +2684,7 @@ struct VulkanRenderer::Impl {
         if (dmo_ghost_depth_pipeline) vkDestroyPipeline(device, dmo_ghost_depth_pipeline, nullptr); // ==== DMO ghost ====
         if (dmo_ghost_blend_pipeline) vkDestroyPipeline(device, dmo_ghost_blend_pipeline, nullptr);
         dmo_ghost_depth_pipeline = dmo_ghost_blend_pipeline = VK_NULL_HANDLE;
+        forget_map_layout(map_layout);
         if (map_layout) vkDestroyPipelineLayout(device, map_layout, nullptr);
         if (map_set_layout) vkDestroyDescriptorSetLayout(device, map_set_layout, nullptr);
         map_opaque_pipeline = map_blend_pipeline = VK_NULL_HANDLE;
@@ -2908,8 +2921,12 @@ struct VulkanRenderer::Impl {
         if(map_layout&&(map_texture_capacity!=slots||map_cube_capacity!=cube_slots)){
             const auto key=std::pair{map_texture_capacity,map_cube_capacity};
             auto& saved=retained_map_pipelines[key];destroy_retained_map_pipelines(saved);
-            saved={map_opaque_pipeline,map_blend_pipeline,hair_back_faces,hair_front_faces,map_layout,map_set_layout,char_opaque_pipeline,char_blend_pipeline};
+            // the park / ghost pipelines are built on this layout too: they go with it (bound with another map's set they would be
+            // used with an incompatible descriptor set layout)
+            saved={map_opaque_pipeline,map_blend_pipeline,hair_back_faces,hair_front_faces,map_layout,map_set_layout,char_opaque_pipeline,char_blend_pipeline,
+                   park_foreground_pipeline,park_mask_pipeline,park_char_mark_pipeline,dmo_ghost_depth_pipeline,dmo_ghost_blend_pipeline};
             map_opaque_pipeline=map_blend_pipeline=hair_back_faces=hair_front_faces=char_opaque_pipeline=char_blend_pipeline=VK_NULL_HANDLE;
+            park_foreground_pipeline=park_mask_pipeline=park_char_mark_pipeline=dmo_ghost_depth_pipeline=dmo_ghost_blend_pipeline=VK_NULL_HANDLE;
             map_layout=VK_NULL_HANDLE;map_set_layout=VK_NULL_HANDLE;
             map_texture_capacity=map_cube_capacity=0;
         }
@@ -2919,6 +2936,8 @@ struct VulkanRenderer::Impl {
                 const auto p=cached->second;
                 map_opaque_pipeline=p.opaque;map_blend_pipeline=p.blend;hair_back_faces=p.hair_back;hair_front_faces=p.hair_front;
                 char_opaque_pipeline=p.char_opaque;char_blend_pipeline=p.char_blend;
+                park_foreground_pipeline=p.park_foreground;park_mask_pipeline=p.park_mask;park_char_mark_pipeline=p.park_char_mark;
+                dmo_ghost_depth_pipeline=p.ghost_depth;dmo_ghost_blend_pipeline=p.ghost_blend;
                 map_layout=p.layout;map_set_layout=p.descriptors;map_texture_capacity=slots;map_cube_capacity=cube_slots;
                 retained_map_pipelines.erase(cached);
             }
