@@ -1721,10 +1721,14 @@ skate3-scoring from 29d6cc5, worktree ..\skate3-scoring).
 
 User: "teleport tv static would be cool". The hold on LB + D-pad up drew a blur stand-in; TU3 draws its
 `postfx_basictex_fisheye_noisePS` pass (math, constants and SetNoiseParameters 827EDE58 in research/SESSION_MARKER.md, "The noise
-pass"). DONE: shader recovered from shaders_final.big (skate3_xenos_translate). NEXT: port it into the FE blur pass (radius 0,
-scene * (1 - t) + grain * t, hash noise in place of the unidentified `f_noise_texture`), hidden-run screenshots, marker-static.bat.
-Sounds (left to the `sounds` branch): place 0xB91C828F, refused 0xB602918C, teleport 0xD28F7F21 (GlobalFEPlaySound, from
-UpdateSessionMarker 82898FC8, per research/SESSION_MARKER.md); a sound during the hold itself (static hiss) is not traced yet.
+pass"). DONE: shader recovered from shaders_final.big (skate3_xenos_translate); ported into the FE blur's last pass
+(renderer/shaders/blur.frag, render::ScreenBlur::noise; radius 0 = no blur; scene * (1 - t) + grain * t; PauseMenuHost::marker_noise
+= SetNoiseParameters); `.TESTING BUILDS\marker-static.bat` (main checkout, ignored folder). HOST: hash noise in place of the
+unidentified `f_noise_texture` (find its name: PostFX init binding tf5), LCG for RandomImpl, fisheye / vignette as identity.
+NEXT: hidden-run frames mid-hold, ctest.
+Sounds (left to the `sounds` branch): UpdateSessionMarker 82898FC8 plays only three (GlobalFEPlaySound): place 0xB91C828F,
+refused 0xB602918C, teleport 0xD28F7F21. A sound during the hold itself (static hiss) is not in that function (maybe a listener of
+cMsgTeleportEffectAmount 0xFAF37902; not traced).
 
 ## Marker return / respawn: flashes and the bugged-out skater (Claude, 2026-11-04; uncommitted, commit only when the user asks)
 
