@@ -590,6 +590,15 @@ inline std::uint64_t new_body(const std::string& name){return dmo_physics::setti
 inline void follow(Drop& d,const skate3::assets::ParkRows& rows){const auto p=world_spawner::prop_of(d.name,rows);d.at=p.at;d.yaw=p.yaw;d.rot=p.rot;}
 inline std::map<std::uint64_t,skate3::assets::ParkRows> synced_rows; // pool key -> its rows at the last world-copy sync (HOST)
 inline std::map<std::uint64_t,std::uint64_t> placed_moves;          // pool key -> the body's `moves` its line-query triangles are at
+// The park backend reset 0x82511688 -> 82883D48(DmoSimManager, 0, 1, 1) (RECOVERED): the park's DMOs go with the park. A park body
+// is keyed by its object's serial, and a newly loaded park numbers its objects from 1 again (ParkState::from_saved), so a body left
+// from the park before would take over the new park's object with the same serial (its shape, its pose, where it collides).
+inline void drop_park_bodies(){
+    std::erase_if(dmo_physics::bodies,[](const dmo_physics::Body& b){
+        if(!(b.key&park_body))return false;
+        synced_rows.erase(b.key);placed_moves.erase(b.key);return true;});
+    park_falling.clear();
+}
 // A pool body's triangles where it is now (TU3: the DMOPool line batches see each DMO where it is, 82764AB0 flag 2): replaced in place
 // in the collision world (CollisionWorld::move_dynamic); a skate.Park object's are written into the live park's collision too (a later
 // upload keeps them). False when the body has no triangle range in the last upload.
@@ -1252,6 +1261,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // it belongs to this world (an in-place reload after editing), else the world's own .park read from the game data. The
             // pieces are drawn from their converted models and collide through their retail ClusteredMesh (debug_viewer.cpp).
             park_session::set_archives(options.game_big_dir);park_session::load_recipes();
+            if(park_session::staged||park_session::park_world!=here_world->world){ // a load replaces the park: 82511688's resets
+                park_editor::reset_history();dropper_live::drop_park_bodies();}
             if(park_session::staged){
                 park_session::park=assets::ParkState::from_saved(*park_session::staged);
                 if(park_session::staged_record)park_session::park.record=*park_session::staged_record;
@@ -9057,6 +9068,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
           // save): the next world load's write (unlock_component_dirty).
             const bool other_world=next_map&&!next_map->scene&&!next_map->scene_swap&&!next_map->leave_scene&&!next_map->skate_with&&next_map->physics_mode.empty()
                 &&(next_map->teleport?(!here_world||next_map->world!=here_world->world):(!next_map->map.empty()&&next_map->map.stem()!=options.map.stem()));
+            if(other_world&&here_world&&here_world->skate_park)park_editor::reset_history(); // 82511688: 82516D20(P1+600), the editor's history
             if(other_world&&here_world&&here_world->skate_park)
                 if(const auto n=session.saved_unlocks.clear_new(assets::unlock_skatepark_set)){session.unlock_component_dirty=true;
                     std::cout<<"UNLOCK_SAVE skate park world "<<here_world->world<<" unloaded: "<<n<<" newly-unlocked marks cleared (828A2A08 -> 82511688)\n";}

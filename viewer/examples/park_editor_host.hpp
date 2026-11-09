@@ -33,7 +33,9 @@ inline sa::GodHandHandle next_fresh = 0x40000000u;
 // holds the copies at the same matrices. The port keeps what the last place committed and copies it (same result).
 struct Committed { NewItem item; int kind = 1; sa::ParkRows rows{}; };
 inline std::vector<Committed> last_committed;
-using Snapshot = std::pair<std::vector<sa::ParkPiece>, std::vector<sa::ParkObject>>;
+// A history entry: 82516E18 keeps the saved park block and 82517260 / 82517528 load it back through 82514318 (the park loader),
+// so the teleporter slots (block E) come back with the pieces and objects.
+struct Snapshot { std::vector<sa::ParkPiece> pieces; std::vector<sa::ParkObject> objects; std::vector<std::uint8_t> teleporters; };
 inline std::deque<Snapshot> undo, redo;                     // P1+600 history: 82516F10 push (6 deep), 82517260 back, 82517528 forward
 inline std::vector<std::pair<std::uint64_t, std::pair<sa::ParkRows, std::array<float, 3>>>> clipboard; // E+400 (copy / paste)
 inline std::vector<std::array<float, 4>> palette;            // skatepark_presentation tint, attribute 0x40A28477 (64 colours)
@@ -243,14 +245,27 @@ inline std::array<float, 3> default_tint(std::uint64_t recipe) {
     const auto& c = palette[static_cast<std::size_t>(index) % palette.size()];
     return {c[0], c[1], c[2]};
 }
+inline Snapshot current_snapshot() { return {park_session::park.pieces, park_session::park.objects, park_session::park.teleporters}; }
 inline void snapshot() {
-    undo.emplace_back(park_session::park.pieces, park_session::park.objects);
+    undo.push_back(current_snapshot());
     while (undo.size() > 6) undo.pop_front();
     redo.clear();
 }
+// The park backend reset 0x82511688 (RECOVERED; from the world unload 0x828A2A08): 82516D20(P1+600) empties the history, so an
+// undo never brings back another park's (or an unloaded world's) pieces. The port also runs it where a load replaces the park
+// (My Parks, a world's template), and drops the clone source of the last place with it.
+inline void reset_history() { undo.clear(); redo.clear(); last_committed.clear(); }
 inline void apply(Snapshot s) {
-    park_session::park.pieces = std::move(s.first);
-    park_session::park.objects = std::move(s.second);
+    park_session::park.pieces = std::move(s.pieces);
+    park_session::park.objects = std::move(s.objects);
+    park_session::park.teleporters = std::move(s.teleporters);
+    // The history outlives an editor session (OnEnter 0x825C79E0 does not clear it), but the port's start marker is a piece with a
+    // new serial each session (place_spawner): a snapshot from an earlier session holds that session's marker, which is this
+    // session's marker now (one per snapshot), so leave_editor still takes the park start from it and removes it.
+    if (spawner_serial && !park_session::park.piece(*spawner_serial))
+        if (const auto id = park_session::spawner_id())
+            for (const auto& p : park_session::park.pieces)
+                if (p.id == *id) { spawner_serial = p.serial; break; }
     hidden.clear();
     park_session::park.dirty = true;
     park_session::rebuild_collision();
@@ -258,7 +273,7 @@ inline void apply(Snapshot s) {
 }
 inline bool step(std::deque<Snapshot>& from, std::deque<Snapshot>& to) {
     if (from.empty()) return false;
-    to.emplace_back(park_session::park.pieces, park_session::park.objects);
+    to.push_back(current_snapshot());
     auto s = std::move(from.back());
     from.pop_back();
     apply(std::move(s));
