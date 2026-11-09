@@ -2466,7 +2466,8 @@ The return is the game's teleport (Actor::Teleport -> Teleporting 702 -> Telepor
 respawn and the Challenge Map Locations teleports: the skater arrives on the board (or standing, for a mark placed on foot)
 in the animation pose on the teleport tick, and the camera cuts. As in TU3, no return while teleporting, once a bail's
 reset is committed, or once a bail has settled into its automatic respawn (a bail still tumbling may return). While the
-buttons are held the screen blurs and darkens with the hold (a stand-in for TU3's static), fully dark over the cut.
+buttons are held TU3's TV static (postfx_basictex_fisheye_noisePS) replaces the scene with the hold, fully over the cut
+(the noise texture itself is a HOST hash stand-in).
 While LB is held, D-pad up belongs to the quick menu, not a nearby sign-up.
 
 `--marker-test A,B` places at tick A and holds the return from tick B for 2 s, logging `MARKER frame N placed` /

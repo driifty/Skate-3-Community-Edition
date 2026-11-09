@@ -203,8 +203,10 @@ Rows:
   State+62 (Update5) -> Subject+657 (82DFD538), a one-tick pulse; the port's `camera_force_reset`. HOST presentation: frames
   between ticks interpolate the camera, so a reset now also sets the previous camera to the reset one (no sweep from the old
   spot to the new one).
-- The static stand-in keeps the last tick's value on frames that run no tick (it used to drop to 0 on those frames, which
-  flickered it at uncapped frame rates) and weights the scene 1 - t like TU3's mix.
+- The static keeps the last tick's value on frames that run no tick (it used to drop to 0 on those frames, which
+  flickered it at uncapped frame rates). Since 2026-11-09 it is TU3's noise pass ("The noise pass" above): renderer/shaders/blur.frag
+  runs it in the FE blur's last pass (radius 0, no blur: render::ScreenBlur::noise), `PauseMenuHost::marker_noise` advances
+  SetNoiseParameters' phases and scroll once per drawn frame.
 - Scripted replays (`--script-input`) drive the marker from the script's LB / D-pad; `--marker-preset X,Y,Z,YAW` places an
   off-board mark at startup (HOST test placement for replays of recorded marker returns).
 - `assets/phone_list.{hpp,cpp}` runs the original `hudphonelist` movie, loaded by `viewer/examples/pause_menu_host.hpp`.
@@ -221,7 +223,8 @@ HOST (not ported yet):
   matrix; only its heading survives the ground snap and the flat placement); the use distance compares mark positions
   (TU3 reads PhysOutSkeleton+416, producer not found); no `cMsgUseMarker`, living-world `ClearPoint` or Flow streaming.
 - **Sounds:** no FE sounds.
-- **Static effect:** the TV static is a screen blur growing with the hold progress, the scene weighted 1 - t
-  (`PauseMenuHost::set_teleport_progress`); no noise pass (the noise shader is not recovered).
+- **Static effect:** the noise texture (`f_noise_texture`) is not identified: per-texel hash noise (64 x 64, four channels,
+  bilinear) stands in; rw::math::RandomImpl is an LCG; the fisheye / vignette constants of the mode are taken as identity; the
+  phases advance per drawn frame (TU3: per rendered frame, so at uncapped frame rates the grain cross-fades faster).
 - **Quick menu buttons:** the menu's own B / Y / D-pad left / right actions do nothing.
 - **When the menu may open:** `sub_82668BD8` is not traced; here the menu is allowed whenever the pause menu is closed.

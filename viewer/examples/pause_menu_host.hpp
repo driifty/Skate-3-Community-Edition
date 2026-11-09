@@ -183,9 +183,27 @@ public:
     assets::PhoneListModel& phone_list_model(){return phone_list_model_;}
     // HOST stand-in for TU3's teleport static. TU3: cMsgTeleportEffectAmount 0xFAF37902 (the hold progress 0..1, then 1.0 for
     // 3 ticks) -> VDManager handler 827A9C60 -> VDReader slot 1 (no smoothing) -> PostFX::SetNoiseParameters 827EDE58 mixes the
-    // scene and a per-frame noise pass by (1 - t, t); off on the first tick without a post (research/SESSION_MARKER.md). Here:
-    // a screen blur growing with t with the scene weighted 1 - t (no noise pass), while the pause menu is closed.
+    // scene and a per-frame noise pass by (1 - t, t); off on the first tick without a post (research/SESSION_MARKER.md, "The noise
+    // pass"). Drawn by the renderer's last FE blur pass (render::ScreenBlur::noise) while the pause menu is closed.
     void set_teleport_progress(float progress){teleport_progress=progress;}
+    // PostFX::SetNoiseParameters 827EDE58, once per drawn frame: phases +0.045 / +0.06 wrapping at 4 become the f_NoiseDotP1 /
+    // f_NoiseDotP2 weights (phase p in [k, k+1): k+1 - p on channel k, p - k on channel k+1, channel 3 fading into 0); f_NoiseScroll
+    // = four RandomImpl values / 65536 (HOST: a 32-bit LCG in place of rw::math::RandomImpl); f_NoiseFade = (1 - t, t).
+    static void noise_weights(float phase,float out[4]){
+        for(int c=0;c<4;++c)out[c]=0.f;
+        const int k=static_cast<int>(phase); const float f=phase-static_cast<float>(k);
+        out[k&3]=1.f-f; out[(k+1)&3]=f;
+    }
+    void marker_noise(render::ScreenBlur& blur,float t){
+        noise_phase[0]+=0.045f; noise_phase[1]+=0.06f;
+        for(float& p:noise_phase) if(p>=4.f) p-=4.f;
+        noise_weights(noise_phase[0],blur.noise_p1); noise_weights(noise_phase[1],blur.noise_p2);
+        for(float& s:blur.noise_scroll){
+            noise_seed=noise_seed*1664525u+1013904223u;
+            s=static_cast<float>(noise_seed>>16)*(1.f/65536.f);
+        }
+        blur.noise_fade[0]=1.f-t; blur.noise_fade[1]=t;
+    }
     // ==== pause submenus ==== the crossbar rows' screens (retail movies run by RetailScreen subclasses).
     bool open_screen(std::string_view row){return pause_fe->open_screen(row);}
     bool open_quick_menu(){return quick_menu_&&pause_fe->open_screen("ObjectQuickMenu");} // 825C9F88 (push state 54)
@@ -672,11 +690,11 @@ public:
         if(replay_active()||object_dropper_open()||cas_open())screen_blur.enabled=false; // replay editor / park editor / Create-A-Skater: the world shows unblurred
         for(auto& [slot,texture]:cas_thumb_uploads_)viewer.update_ui_texture(slot,texture);
         cas_thumb_uploads_.clear();
-        if(!pause_fe->active()&&teleport_progress>0.f){ // HOST teleport static stand-in (see set_teleport_progress)
-            // The scene keeps TU3's weight 1 - t (both blur passes multiply by the tint, so tint = sqrt(1 - t)): at 1.0, the
-            // teleport tick and the two after it, the cut is fully hidden as under TU3's full-strength static.
-            screen_blur.enabled=true;screen_blur.radius[0]=screen_blur.radius[1]=12.f*teleport_progress;
-            for(int c=0;c<3;++c)screen_blur.tint[c]=std::sqrt((std::max)(0.f,1.f-teleport_progress)); // (std::max): windows.h max macro in the UI tests
+        if(!pause_fe->active()&&teleport_progress>0.f){ // the teleport static (see set_teleport_progress)
+            // TU3's noise pass with no blur: the FE blur passes at radius 0 and tint 1 copy the scene, the last one adds the grain.
+            screen_blur=render::ScreenBlur{};
+            screen_blur.enabled=true;screen_blur.noise=true;
+            marker_noise(screen_blur,(std::min)(teleport_progress,1.f)); // (std::min): windows.h min macro in the UI tests
         }
         viewer.set_screen_blur(screen_blur);
         const auto& events=crossbar->events();
@@ -1583,6 +1601,8 @@ private:
     assets::PhoneListModel phone_list_model_;
     std::unique_ptr<assets::PhoneListScreen> phone_list;
     float teleport_progress=0.f;
+    float noise_phase[2]{}; // SetNoiseParameters' two scroll phases (TU3 statics)
+    std::uint32_t noise_seed=0x12345678u; // HOST RandomImpl stand-in
     assets::SpawnSkaterModel spawn_model;
     std::unique_ptr<assets::SpawnSkaterScreen> spawn_skater;
     assets::SpawnSkaterModel called_model_;
