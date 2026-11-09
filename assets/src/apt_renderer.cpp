@@ -1018,6 +1018,7 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
                 }
                 return;
             }
+            if (host_ && host_->custom_control(kind, AptHost::CustomControlDraw{colour.mul[3], clip, vertices, batches})) return;
             if (kind.ends_with("Component") || kind == "CustomButton") return;
         }
     }

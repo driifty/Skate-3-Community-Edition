@@ -4,7 +4,6 @@
 
 #include "skate3/assets/big_archive.hpp"
 #include "skate3/assets/create_skater.hpp" // ConfirmPopup
-#include "skate3/render/render_resolution.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -1205,75 +1204,69 @@ void ReplayEditorScreen::update(double seconds) {
 }
 
 void ReplayEditorScreen::render(std::vector<render::UiVertex>& v, std::vector<render::UiBatch>& b) const {
-    RetailScreen::render(v, b);
-    // DrawHardCuts 0x82508E08 / DrawMarkers 0x82509298: clip bands and marker quads over the timeline (817 px wide at mCustomRender).
-    // Drawn by the custom control "CustomTimeline" (mCustomRender, AptRenderingIntegration::CustomControlRender 0x825D4828 ->
-    // 0x82509B80) when the take is live and BE+0x23C (UI shown) is set; the markers also need BE+0x23D (show markers).
-    auto* p = player();
-    if (p && ui_visible_ && take_.length > 0.0) {
-        AptInstance* custom = p->root().find("mCustomRender");
-        if (custom && custom->visible()) {
-            AptMatrix m{};
-            float alpha = 1.f; // ColourScale: only its alpha is used (EnableTimeline sets mCustomRender._alpha 0 in the effects menu)
-            for (const AptInstance* i = custom; i && i != &p->root(); i = i->parent()) { // world = parent ... * local
-                const auto& l = i->matrix();
-                m = AptMatrix{l.a * m.a + l.c * m.b, l.b * m.a + l.d * m.b, l.a * m.c + l.c * m.d, l.b * m.c + l.d * m.d,
-                              l.a * m.tx + l.c * m.ty + l.tx, l.b * m.tx + l.d * m.ty + l.ty};
-                alpha *= i->colour().mul[3];
-            }
-            const float sw = static_cast<float>(std::max(1u, p->movie().asset->width)), sh = static_cast<float>(std::max(1u, p->movie().asset->height));
-            const float x_scale = render::frame_x_scale(apt_screen());
-            const auto put = [&](float x, float y, float u, float w, const std::array<float, 4>& c, std::uint32_t tex) {
-                render::UiVertex vert;
-                const float sx = m.a * x + m.c * y + m.tx, sy = m.b * x + m.d * y + m.ty;
-                vert.position[0] = (2.f * sx / sw - 1.f) * x_scale;
-                vert.position[1] = 2.f * sy / sh - 1.f;
-                vert.uv[0] = u; vert.uv[1] = w;
-                for (int k = 0; k < 4; ++k) vert.colour[k] = c[static_cast<std::size_t>(k)];
-                vert.texture = tex;
-                v.push_back(vert);
-            };
-            const auto quad = [&](float x0, float y0, float x1, float y1, const std::array<float, 4>& c, std::uint32_t tex) {
-                const auto first = static_cast<std::uint32_t>(v.size());
-                put(x0, y0, 0, 0, c, tex); put(x1, y0, 1, 0, c, tex); put(x1, y1, 1, 1, c, tex);
-                put(x0, y0, 0, 0, c, tex); put(x1, y1, 1, 1, c, tex); put(x0, y1, 0, 1, c, tex);
-                b.push_back({first, 6, false});
-            };
-            const auto& c = take_.camera;
-            const int current = c.at(take_.param);
-            {
-                constexpr std::uint32_t untextured = 0xFFFFFFFFu; // the Apt renderer's solid fill (apt_renderer.cpp)
-                for (int i = 0; i < c.count(); ++i) { // clip bands (camera tab colours, dim / lit for the current clip)
-                    const double lo = std::max(c.start(i), take_.start_head), hi = std::min(c.end(i), take_.end_head);
-                    if (hi <= lo) continue;
-                    const bool lit = i == current;
-                    std::array<float, 4> col{};
-                    switch (camera_type(c.intervals[static_cast<std::size_t>(i)].selectors)) {
-                    case CameraType::follow: col = lit ? std::array<float, 4>{0.74f, 0.74f, 0.19f, 0.85f} : std::array<float, 4>{0.41f, 0.41f, 0.19f, 0.65f}; break;
-                    case CameraType::tripod: col = lit ? std::array<float, 4>{0.29f, 0.54f, 0.65f, 0.85f} : std::array<float, 4>{0.12f, 0.28f, 0.36f, 0.65f}; break;
-                    case CameraType::free: col = lit ? std::array<float, 4>{0.52f, 0.72f, 0.36f, 0.85f} : std::array<float, 4>{0.27f, 0.40f, 0.15f, 0.65f}; break;
-                    case CameraType::game: col = lit ? std::array<float, 4>{0.53f, 0.53f, 0.53f, 0.85f} : std::array<float, 4>{0.30f, 0.30f, 0.35f, 0.65f}; break;
-                    }
-                    col[3] *= alpha;
-                    if (col[3] > 0.f) quad(static_cast<float>(lo * 817.0), 3.f, static_cast<float>(hi * 817.0), 30.f, col, untextured);
-                }
-            }
-            if (marker_textures && show_markers_ && alpha > 0.f) { // the control's ColourScale alpha covers the markers too (hidden in the effects menu)
-                const int over = marker_at_cursor();
-                const bool editing = mode_ >= kEditOrbitCam && mode_ <= kEditFreeCam;
-                for (int i = 1; i < c.count(); ++i) {
-                    if (editing && i == over) continue; // the marker being edited is not drawn
-                    const bool clip = c.hard_cut_after(i - 1), glow = i == over;
-                    const auto* t = marker_textures(clip ? (glow ? "replay:marker_glow" : "replay:marker_default") : (glow ? "replay:key_glow" : "replay:key_default"));
-                    if (!t) continue;
-                    const float x = static_cast<float>(c.start(i) * 817.0) - 0.5f;
-                    quad(x - 6.5f, 0.f, x + 6.5f, 51.f, {1.f, 1.f, 1.f, alpha}, t->slot);
-                }
-            }
-        }
-    }
+    RetailScreen::render(v, b); // the timeline bands and markers are drawn inside it, at mCustomRender (custom_control)
     if (help_screen && help_screen->is_open()) help_screen->render(v, b);
     if (popup_screen && popup_screen->is_open()) popup_screen->render(v, b);
+}
+
+bool ReplayEditorScreen::custom_control(std::string_view type, const CustomControlDraw& d) const {
+    // mCustomRender (root depth 1, stage (228.5, 53)) sets `_type = 'CustomTimeline'` in its load event; CustomControlRender
+    // 0x825D4828 sends that type to 0x82509B80: DrawHardCuts 0x82508E08 then DrawMarkers 0x82509298, both in the control's
+    // local units (x = parameter x 817), when the take is live and BE+0x23C (UI shown) is set; the markers also need BE+0x23D
+    // (show markers). Drawn in the control's slot of the display list, so mReplay (depth 3: the In / Out heads, playhead,
+    // bottom line and ticks) covers the bands and markers, as in TU3.
+    if (type != "CustomTimeline") return false;
+    if (!ui_visible_ || take_.length <= 0.0) return true;
+    const auto quad = [&](float x0, float y0, float x1, float y1, const std::array<float, 4>& c, std::uint32_t tex) {
+        const auto first = static_cast<std::uint32_t>(d.vertices.size());
+        const auto put = [&](float x, float y, float u, float w) {
+            render::UiVertex vert;
+            d.place(x, y, vert);
+            vert.uv[0] = u; vert.uv[1] = w;
+            for (int k = 0; k < 4; ++k) vert.colour[k] = c[static_cast<std::size_t>(k)];
+            vert.texture = tex;
+            d.vertices.push_back(vert);
+        };
+        put(x0, y0, 0, 0); put(x1, y0, 1, 0); put(x1, y1, 1, 1);
+        put(x0, y0, 0, 0); put(x1, y1, 1, 1); put(x0, y1, 0, 1);
+        d.batches.push_back({first, 6, false});
+    };
+    const auto& c = take_.camera;
+    const int current = c.at(take_.param);
+    const int over = marker_at_cursor(); // sub_825084C8: -1 when the playhead is not on a marker
+    {
+        constexpr std::uint32_t untextured = 0xFFFFFFFFu; // the Apt renderer's solid fill (apt_renderer.cpp)
+        for (int i = 0; i < c.count(); ++i) { // DrawHardCuts: clip bands, camera tab colours, dim / lit
+            const double lo = std::max(c.start(i), take_.start_head), hi = std::min(c.end(i), take_.end_head);
+            if (hi <= lo) continue;
+            // Lit (0.85, else 0.65): the clip holding the playhead, only while the playhead is off every marker and the editor
+            // is not in the instant replay (mode 5): `over == -1 && s >= curS && e <= curE && BE+0x30 != 5`.
+            const bool lit = over == -1 && i == current && mode_ != kInstantReplay;
+            std::array<float, 4> col{};
+            switch (camera_type(c.intervals[static_cast<std::size_t>(i)].selectors)) {
+            case CameraType::follow: col = lit ? std::array<float, 4>{0.74f, 0.74f, 0.19f, 0.85f} : std::array<float, 4>{0.41f, 0.41f, 0.19f, 0.65f}; break;
+            case CameraType::tripod: col = lit ? std::array<float, 4>{0.29f, 0.54f, 0.65f, 0.85f} : std::array<float, 4>{0.12f, 0.28f, 0.36f, 0.65f}; break;
+            case CameraType::free: col = lit ? std::array<float, 4>{0.52f, 0.72f, 0.36f, 0.85f} : std::array<float, 4>{0.27f, 0.40f, 0.15f, 0.65f}; break;
+            case CameraType::game: col = lit ? std::array<float, 4>{0.53f, 0.53f, 0.53f, 0.85f} : std::array<float, 4>{0.30f, 0.30f, 0.35f, 0.65f}; break;
+            }
+            col[3] *= d.alpha; // ColourScale.a (EnableTimeline sets mCustomRender._alpha 0 in the effects menu)
+            if (col[3] > 0.f) quad(static_cast<float>(lo * 817.0), 3.f, static_cast<float>(hi * 817.0), 30.f, col, untextured);
+        }
+    }
+    if (marker_textures && show_markers_) { // DrawMarkers: white (ONES), not scaled by ColourScale (the renderer skips alpha 0)
+        const bool editing = mode_ >= kEditOrbitCam && mode_ <= kEditFreeCam;
+        for (int i = 1; i < c.count(); ++i) {
+            if (editing && i == over) continue; // the marker being edited is not drawn
+            const bool clip = c.hard_cut_after(i - 1), glow = i == over;
+            const auto* t = marker_textures(clip ? (glow ? "replay:marker_glow" : "replay:marker_default") : (glow ? "replay:key_glow" : "replay:key_default"));
+            if (!t) continue;
+            // Quad (x - 6.5, 0) (x + 6.5, 0) (x + 6.5, 51) (x - 6.5, 51) with the UVs (0, 0) (1, 0) (1, 1) (0, 1) of 0x8309A770
+            // (static initialiser 0x82F72488).
+            const float x = static_cast<float>(c.start(i) * 817.0) - 0.5f;
+            quad(x - 6.5f, 0.f, x + 6.5f, 51.f, {1.f, 1.f, 1.f, 1.f}, t->slot);
+        }
+    }
+    return true;
 }
 
 std::optional<AptValue> ReplayEditorScreen::native(std::string_view object, std::string_view method, std::span<const AptValue> args) {

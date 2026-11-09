@@ -144,6 +144,8 @@ public:
     void update(double seconds) override;
     void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const override;
     bool input(FeInput) override { return false; } // the editor reads the pad itself (pad())
+    // mCustomRender's "CustomTimeline": DrawHardCuts / DrawMarkers in the control's slot of the movie (under mReplay).
+    bool custom_control(std::string_view type, const CustomControlDraw&) const override;
 
     const replay::Take& take() const { return take_; }
     int mode() const { return mode_; }
