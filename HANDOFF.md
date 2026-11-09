@@ -6,7 +6,9 @@ start off with these tmr"): four bugs from the user's playtest, not looked at ye
 - Back button: "back should open replay editor". In the real game Back / Select during play opens the Replay Editor.
   The port only opens it from Start > Create > Replay Editor.
 - Pull-downs in a nose manual: "pulldowns still dont work properly in nose manual" (added later the same night).
-  Pull-down pops are in (README "Pull-down pops"), but not right out of a nose manual. Compare with TU3.
+  User, 2026-11-09: "they are working when just doing normal tricks just not out of manuals/nosemanuals".
+  So pull-down pops work from normal tricks but not out of a manual or a nose manual. Compare with TU3.
+  2026-11-09: one side session per bug was started (user: "spin up a session for each bug").
 State at the time: main 3d64b39 (controllers merged, playtest 430589), not pushed (origin/main 5039f9e). Branch
 offboard-gestures 55a5eb4 (off-board gesture flailing fix) is not merged and the user hasn't played it yet.
 
