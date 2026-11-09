@@ -1,3 +1,18 @@
+NEXT UP 2026-11-10 (Claude coordinator, 2026-11-09 night; user: "tommorow when i wake up ima just say go, when i say that i
+want you to do 4 things"). On "go":
+1. Bug-scan session: scour the code already in place and double-check it against TU3's code (fidelity + bugs, verified;
+   fixes on its own branch).
+2. Game sounds (session local_8552e29a, branch `sounds`, research/SOUND_PROGRESS.md "Next (pick up here)"): goal ALL of
+   Skate 3's sounds, including everything to do with music and all its UI (Music Player, playlists, track popups).
+3. Restart the pop search (session local_f5cbe5ea, branch `pop-hunt`, research/FLAT_GROUND_POPS.md).
+4. LODs, frustum culling, streaming and texture GPU memory. Today University loads 1.65M triangles + 2488 textures
+   (1158 MB, mip 0 only, uncompressed: the .skate converter drops mips / BC) at once and draws everything every frame;
+   only back-face culling exists (research/CULLING.md); TU3 keeps districts as WorldStreams (research/WORLDS.md).
+PC load: --parallel 4 max, idle priority, one hidden viewer per session (parallel builds lagged the user's PC on 11-09).
+Stale empty branches / worktrees from the agents stopped on 11-09: cas-idle, challenge-icons, dlc-map-icons, dropin-state,
+frustum-cull, prop-buffers, replay-keyjumps, small-fixes, teleport-question, traffic-collision (no commits). Unmerged with
+work: cheat-codes, world-dmos (+ dropper-held), marker-static, pop-hunt, sounds. Main a6d32ff; origin/main e2ce134.
+
 OFF-BOARD GESTURES FLAIL (2026-11-08, Claude side session, branch `offboard-gestures`, worktree `..\skate3-gestures` off ff00cc1,
 build dir `build-gestures` with run.bat; rebased on main e2ce134 and merged 2026-11-09 (user: "Yes, merge"), NOT pushed, playtest NOT
 rebuilt; user: "gestures offboard are broken" / "see how the arms flail around").
