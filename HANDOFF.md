@@ -1,5 +1,6 @@
 CHEAT CODES (2026-11-09, Claude side session, branch `cheat-codes`, worktree `..\skate3-cheats` off main df7608b, build dir
-`build-cheats`; coordinator's task: the user wants cheat codes implemented "including what they do"). Not merged, not pushed. The
+`.TESTING BUILDS\builds\cheat-codes`, launcher `.TESTING BUILDS\cheat-codes.bat` (living world on, plays on a save copy in the build's
+test-data); coordinator's task: the user wants cheat codes implemented "including what they do"). Not merged, not pushed. The
 user was away: no questions asked; the calls made are marked below. Write-up with every TU3 address: research/CHEAT_CODES.md.
 - TU3 (RECOVERED): Extras option 0 -> system keyboard -> KeyboardAcceptCallback 0x82655F98 (max 32 chars) -> 0x82656080 scans the
   8-record table 0x83025F00 with StringCompare 0x82AE89B0 = a plain strcmp: CASE-SENSITIVE ("MCFLY" is invalid; the port used to
@@ -25,7 +26,9 @@ user was away: no questions asked; the calls made are marked below. Write-up wit
   the mini-skater pass, the hoverboard switch, `--menu-input` `screen=ROW` / `spawn_picker` / `career|picker|freeplay/` prefixes, Shift
   in the cheat box); living_world_system.hpp (zombie mode, `SKATE3_LW_DIAG=zombie_trace=N`); debug_viewer (hoverboard draw);
   world_spawner_host.hpp (reset_world_objects); pause_menu_host.hpp (add_unlocked_skater); README / PAUSE_SUBMENUS.md updated.
-- Checked: build-cheats Release (all modules ON, fresh worktree build), ctest 162 / 162 (main's 161 + cheat_codes_tests; a first
+- Checked: Release (all modules ON, fresh worktree build; rebuilt into .TESTING BUILDS: 161 passed in the full `--parallel 8`
+  pass, animation_pose_candidate lost a race for its shared temp file with animation_pose_stock and passed alone; the launcher
+  checked once with `--hidden`: miniskaters accepted in Free Play, mini skater on screen), ctest 162 / 162 (main's 161 + cheat_codes_tests; a first
   `--parallel 8` pass had cas_animation_owned_edit_idle fail once with "Accepted NaN fps", it passes alone and in the second full
   pass: load flake, nothing here touches CAS animation). Hidden runs (`--hidden --no-controller`, scratch profile /
   career copies, University; scripts and logs in the session scratchpad):
