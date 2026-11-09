@@ -2,8 +2,9 @@
 Usage: python make_playtest_zip.py [PLAYTEST_DIR [ZIP_PATH]]
 Defaults: build-dist/Skate3Native-playtest -> build-dist/Skate3Native-playtest.zip.
 The game data goes in (game_data/installations/<id>: every map file, assets, maps.json, settings) so testers only unzip
-and run; left out: the testers' saves (game_data/profile), this machine's save, controller settings
-(_internal/input_configs/*.yml) and Vulkan pipeline caches, its own Create-A-Skater skater and the local recordings."""
+and run; left out: the testers' saves (game_data/profile), this machine's save and career progress, controller settings
+(_internal/input_configs/*.yml) and Vulkan pipeline caches, its own Create-A-Skater skater, the local recordings and its last run's
+log."""
 import sys
 import zipfile
 from pathlib import Path
@@ -27,6 +28,10 @@ def wanted(rel: Path) -> bool:
         return False
     if parts[:3] == ('_internal', 'private', 'profile'):
         return False  # this machine's save (the testers' saves live in game_data\profile, launch.bat --profile-dir)
+    if rel.as_posix() == '_internal/private/career-progress.s3host':
+        return False  # this machine's mission progress (launch.bat passes no --career-progress-save; missing = the catalogue defaults)
+    if rel.as_posix() == '_internal/last_run.log':
+        return False  # this machine's last run (launch.bat writes a new one each run)
     if parts[:2] == ('_internal', 'input_configs') and rel.suffix in ('.yml', '.tmp'):
         return False  # this machine's controller settings (controller_config.bat / RPCS3 files); the folder's README.txt goes in
     if '.before-cas.' in rel.name:
