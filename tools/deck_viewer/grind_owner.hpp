@@ -177,6 +177,7 @@ public:
         p.grind_approach_268 = output_.animation_chromosome_268[0];
         p.grind_trick_out_240 = output_.trick_out_240;
         p.grind_dropping_in_324 = output_.dropping_in_324 != 0;
+        p.grind_tipslide_325 = output_.tipslide_325 != 0;
         p.grind_contact_318_322 = output_.flag_318 != 0 || output_.flag_322 != 0;
         p.grind_name_156 = output_.animation_name_156.words;
         p.grind_crouch_132 = output_.crouch_132;

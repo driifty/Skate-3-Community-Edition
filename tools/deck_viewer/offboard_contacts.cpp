@@ -465,6 +465,11 @@ std::vector<std::array<Vector, 2>> StaticScene::edges(const Batch& batch) const 
         extent[i] = std::fma(std::fabs(input.forward[i]), 0.89999998f, std::fma(std::fabs(input.up[i]), 1.1f, std::fabs(input.right[i]) * 0.037500001f));
     }
     std::vector<std::array<Vector, 2>> out;
+    if (const auto& box_test = world_->grind_box_test()) { // ==== drop-in ==== 82D81610's BoxTest 82C1EAD8 over the grind data
+        const board_world::Bounds query{{center[0] - extent[0], center[1] - extent[1], center[2] - extent[2]},
+                                        {center[0] + extent[0], center[1] + extent[1], center[2] + extent[2]}};
+        return box_test(query);
+    }
     for (const board_world::EdgeSegment& edge : metadata_->static_edges) {
         if (out.size() == 40) break;
         const Vector min = lanes(edge.local_bounds.min);
@@ -580,7 +585,11 @@ std::vector<ground_query::Edge> candidates(const Scene& scene, const ground_quer
     const Bounds query{search.min, search.max};
     std::vector<ground_query::Edge> output;
     output.reserve(40);
-    append(output, scene.static_edges, ground_query::IDENTITY, query);
+    if (scene.grind_box_test) { // ==== drop-in ==== 82D32808's BoxTest 82C1EAD8 (static grind data, then the placed providers)
+        for (const auto& edge : (*scene.grind_box_test)(board_world::Bounds{query.min, query.max}))
+            output.push_back(ground_query::Edge{{edge[0][0], edge[0][1], edge[0][2]}, {edge[1][0], edge[1][1], edge[1][2]}});
+    } else
+        append(output, scene.static_edges, ground_query::IDENTITY, query);
     if (!scene.primary_edges.alternate) {
         const Vector3 center = transform::scale(transform::add(query.min, query.max), 0.5f);
         for (const auto provider : {scene.primary_edges.dynamic, scene.primary_edges.vehicles}) {
@@ -667,7 +676,7 @@ State State::load(const anim::StockCollections& data) {
 }
 ground_query::GroundAdjustment State::consume(const ground_query::ConsumeInput& input) {
     std::optional<ground_query::GroundGeometry> geometry;
-    if (pending_) geometry = ground_query::interpret_hits(pending_->first, pending_->second);
+    if (pending_) geometry = ground_query::interpret_hits(pending_->first, pending_->second, rust_reference_line_4);
     pending_.reset();
     return ground_query::consume_geometry(input, geometry);
 }

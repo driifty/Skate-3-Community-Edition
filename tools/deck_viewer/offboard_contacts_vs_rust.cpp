@@ -622,12 +622,13 @@ void replay(Replay& R, const std::string& tag, Line& L) {
         R.current_world = r.u();
         R.world_available = R.available(R.current_world);
         R.geometry = ob::ground_geometry::State::load(*R.data);
+        R.geometry->rust_reference_line_4 = true; // replay the reference's 82C20C08 line-4 test (TU3 uses line 5)
     } else if (tag == "GR") {
         R.geometry->reset();
     } else if (tag == "GC") {
         const gq::ConsumeInput input = r.get<gq::ConsumeInput>();
         std::optional<gq::GroundGeometry> geometry;
-        if (const auto& pending = R.geometry->pending()) geometry = gq::interpret_hits(pending->first, pending->second);
+        if (const auto& pending = R.geometry->pending()) geometry = gq::interpret_hits(pending->first, pending->second, true);
         Writer w;
         w(geometry);
         w(R.geometry->consume(input));

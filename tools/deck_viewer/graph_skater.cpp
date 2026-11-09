@@ -1252,7 +1252,8 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
         publication ? publication->grind_trick_out_240 : 0u,         // Grinds 240
         publication && publication->air_443,                         // Air 443 = selector 9653
         time_to_land /* air_time_184 */,
-        publication && publication->grind_dropping_in_324};          // Grinds 324
+        publication && publication->grind_dropping_in_324,           // Grinds 324
+        publication && publication->grind_tipslide_325};             // Grinds 325 (IsDropInWithoutTransition)
     motion::ConditionInputs conditions;
     // Processed464.y (Ground96 wheel normal) for the slope factor: ==== wallride ==== REF BoardGround 82C07D20
     // (HOST mean lab wheel contact normal with --host-wallride).

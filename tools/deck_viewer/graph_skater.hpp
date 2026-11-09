@@ -144,6 +144,7 @@ struct PhysicalPublication {
     std::uint32_t grind_approach_268{};               // animation chromosome component 0
     std::uint32_t grind_trick_out_240{};              // classification 104
     bool grind_dropping_in_324{};                     // tipslide drop-in byte
+    bool grind_tipslide_325{};                        // tipslide byte 325 (MotionGraph IsDropInWithoutTransition 82BA4268)
     bool grind_contact_318_322{};                     // Grinds 318 || 322
     std::array<std::uint32_t, 5> grind_name_156{};    // animation name (FastString words; filtered GrindState name)
     float grind_crouch_132{};

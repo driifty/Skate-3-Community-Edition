@@ -73,6 +73,10 @@ const std::set<std::string, std::less<>> recognized_conditions{
     // (factory 0x82BC6398 reads MaxDeltaAngle, Activation 0x82BA7598); the Skate 2 port's skate3 graph_host
     // motion_conditions.rs recognizes it too. The C++ parses it since the 2026-11-04 object-pushing work.
     "AngleAdjustByAnimationEndLessThan",
+    // Beyond the Rust reference too (2026-11-09 drop-ins): the off-board drop in's IntoDropIn.Cycle.TryToLeave / OutOfDropIn
+    // conditions, TU3 factories 82F87750 (IsArmChannelPlaying, Activation 82BA84F0) and 82F86C78 (IsDropInWithoutTransition,
+    // Activation 82BA4268). Unsupported, the graph stopped on releasing Y at a drop in.
+    "IsArmChannelPlaying", "IsDropInWithoutTransition",
     // motion_gameplay_conditions.rs recognizes
     "IsRetrievingSkateboard", "IsDroppingSkateboard", "IsInBipedAir", "IsHippyHurdling", "PhysicsWantsRunout",
     "IsPhysicsWiping", "IsBodyFlipping", "PhysicsWantsWipeOut", "IsBumped", "CanEnterSlide", "IsGrabbingObject", "IsDark",

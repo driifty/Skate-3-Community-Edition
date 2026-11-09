@@ -109,7 +109,7 @@ Settings load_grind_settings(const StockCollections& data);
 
 namespace conditions {
 struct Condition {
-    enum class Kind : std::uint8_t { BluntingBackslash, Approach, TrickOutType, LandingIntoGrind, DroppingIn };
+    enum class Kind : std::uint8_t { BluntingBackslash, Approach, TrickOutType, LandingIntoGrind, DroppingIn, DropInWithoutTransition };
     Kind kind{};
     bool forwards{};       // IsGrindApproach: encode(Facing, default "F") == encode("F")
     std::uint32_t value{}; // GrindTrickOutTypeAllowed: normal 0, left 1, right 2
@@ -127,8 +127,9 @@ struct Physical {
     bool air_grind_443{};
     float air_time_184{};
     bool dropping_in_324{};
+    bool tipslide_325{}; // IsDropInWithoutTransition 82BA4268: the same completed output's byte 325
 };
-// 82BBDC08 / 82BBDC80 / 82BBDA10 / 82BBDD70 / 82BA41F0 (implemented).
+// 82BBDC08 / 82BBDC80 / 82BBDA10 / 82BBDD70 / 82BA41F0 / 82BA4268 (implemented).
 bool evaluate(const Condition& condition, const Physical& physical);
 } // namespace conditions
 

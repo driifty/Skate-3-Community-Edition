@@ -609,7 +609,7 @@ void replay(const std::string& tag, Line& L) {
     } else if (tag == "QH") {
         const auto packet = r.get<ob::ground_query::GroundQueryPacket>();
         const auto hits = r.get<std::array<std::optional<ob::ground_query::LineHit>, 7>>();
-        L.expect_value(ob::ground_query::interpret_hits(packet, hits));
+        L.expect_value(ob::ground_query::interpret_hits(packet, hits, true)); // the reference's line-4 test (TU3 82C20C08: line 5)
     } else if (tag == "QC") {
         const auto ci = r.get<ob::ground_query::ConsumeInput>();
         const auto geometry = r.get<std::optional<ob::ground_query::GroundGeometry>>();

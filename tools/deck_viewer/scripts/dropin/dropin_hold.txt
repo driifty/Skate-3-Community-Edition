@@ -1,0 +1,14 @@
+# ==== drop-in ==== TU3's off-board drop in (MotionGraph Motion/Mount/Ground/IntoDropIn): off the board, standing within
+# 1.5 m of an edge (DistToEdge = OffBoard 116 from the Ground geometry search 82D32808 over the grind data, BoxTest 82C1EAD8)
+# with the board in hand, HOLD Y: Into.BigStep / SmallStep / NoStep walks to the coping (IsAnimInterpToEdge) and puts the board on
+# it (Cycle, BipedBoardOnGround -> SkateboardController 448 = 5 via 82D75AC8); RELEASE Y: TryToLeave -> OutOfDropIn
+# (DROPIN_STAND_OUT) -> PhysicsGround / the tipslide drop in (Grinding.DroppingIn.Nose) -> riding down the ramp.
+# (Pull the left stick back while holding Y instead: BackToLoco.)
+# University skatepark, far quarter pipe (coping z -623.54, deck y 99.22, flat deck behind it), run after --advance-ticks 60:
+#   --spawn 407,99.3,-622.3 --spawn-yaw 180   (DistToEdge 1.16: BigStep)
+#   --spawn 407,99.3,-623.05 --spawn-yaw 180  (DistToEdge ~0.45: SmallStep, reaches GrindTipslide 402 / DroppingIn.Nose)
+#   --spawn 420.7,100.05,-633.5 --spawn-yaw -90  (the side quarter pipe, coping x 419.44: BigStep)
+# Add --offboard-trace for the OFFBOARD_EDGE line (OffBoard 116 per Biped tick). Not part of the 37-script regression set.
+0    hold Y 6      # get off the board
+200  hold Y 120    # hold: step to the coping, board on the coping, wait
+600  end
