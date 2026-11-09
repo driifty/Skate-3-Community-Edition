@@ -1,3 +1,21 @@
+PLAYTEST BUILD 581947 (2026-11-09, Claude coordinator; user: "right we should have the last 4 bugs merged can we build the
+playtest now please", "dont zip tho"): build-dist\Skate3Native-playtest refreshed in place, NOT zipped.
+- Main 29a2a83 = 430589's b337a8d + drop-ins (0a30497), manual-pulldowns (200953c), code-review (2f5444e, 10 fixes),
+  save-icon (a8eb511), all merged by their sessions on the user's word; then merged here: replay-topbar (3b00888 = the
+  session's trial merge e2ec71d onto a8eb511, HANDOFF only), manual-distance (4203def, HANDOFF only) and back-replay
+  (29a2a83). back-replay conflicted in assets/src/replay_editor.cpp with the code review's update_buttons split:
+  kept main's update_buttons / tick and added back-replay's hold_buttons (+ its button_levels helper) in front.
+- build-main 29a2a83 Release: build clean, ctest 162/162.
+- _internal\skate3_deck_viewer.exe md5 d42445657086 (was 7b534031f767 = 430589); _internal\skate3_controller_config.exe
+  md5 0927a4d7ceae (was ab9e967311f2; pad_manager / pad_mapping changed). launch.bat BUILD_ID 581947; README title and
+  console line, "NEW in 581947" list. No data files changed. Previous exes / launch.bat / README in the coordinator
+  scratchpad playtest-before-581947.
+- Smoke: C:\S3PT run.bat --hidden --no-controller --replay-trace --menu-input "300:replay,700:quit" (save, config.ini,
+  last_run.log copied aside): exit 0, FE push ReplayEditor, SHUTDOWN clean, 0 validation messages; profile and
+  config.ini unchanged, last_run.log restored. The controller config app was not started (it opens a window).
+- Not in this build (branches, not merged): offboard-gestures (needs eb5188c, now in main), cheat-codes, world-dmos
+  (includes dropper-held), pop-hunt (research / tools only). Main not pushed (origin/main 5039f9e).
+
 SAVE ICON PLACE (2026-11-09, Claude side session save-icon, branch `save-icon` off main df7608b, rebased onto main 200953c;
 merged into main 2026-11-09 after code-review 2f5444e (user: "merge this in and delete this branch and folder"; only HANDOFF.md
 conflicted, with the drop-ins / manual pull-downs / code-review entries: all kept), NOT pushed; branch, worktree `..\skate3-save-icon` and its build-save-icon deleted; playtest NOT rebuilt (user does it
