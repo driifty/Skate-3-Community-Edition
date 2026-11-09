@@ -39,6 +39,7 @@ struct HidPad {
     ps::Output sent{};
     bool sent_once = false;
     Clock::time_point blink_at{};
+    Clock::time_point write_retry{}; // after a failed output write: the next try (the write can block the worker for 50 ms)
     bool blink_dark = false;
     // shared (Impl::mutex)
     ps::State state{};
@@ -262,9 +263,12 @@ void Manager::Impl::service(HidPad& pad, std::vector<std::uint8_t>& report) {
         if (now - pad.blink_at >= 500ms) { pad.blink_at = now; pad.blink_dark = !pad.blink_dark; }
         if (pad.blink_dark) wanted.r = wanted.g = wanted.b = 0;
     }
+    // One worker thread serves every pad: a write that fails (a pending write that does not complete in 50 ms, or a handle opened
+    // read-only) is tried again after a second, not on every pass, so it does not hold up the other pads' input.
+    if (now < pad.write_retry) return;
     if (pad.model == ps::Model::dualsense && !pad.lightbar_setup_sent) {
+        if (!pad.device->write(ps::dualsense_lightbar_setup(pad.info.bluetooth, pad.bt_sequence))) { pad.write_retry = now + 1s; return; }
         pad.lightbar_setup_sent = true;
-        pad.device->write(ps::dualsense_lightbar_setup(pad.info.bluetooth, pad.bt_sequence));
     }
     const bool same = pad.sent_once && wanted.r == pad.sent.r && wanted.g == pad.sent.g && wanted.b == pad.sent.b &&
                       wanted.flash_on == pad.sent.flash_on && wanted.flash_off == pad.sent.flash_off && wanted.player_leds == pad.sent.player_leds &&
@@ -273,7 +277,7 @@ void Manager::Impl::service(HidPad& pad, std::vector<std::uint8_t>& report) {
     if (pad.device->write(ps::output_report(pad.model, pad.info.bluetooth, wanted, pad.bt_sequence))) {
         pad.sent = wanted;
         pad.sent_once = true;
-    }
+    } else pad.write_retry = now + 1s;
 }
 
 void Manager::Impl::worker_loop() {

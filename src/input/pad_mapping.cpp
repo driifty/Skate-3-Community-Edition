@@ -169,7 +169,9 @@ std::pair<std::uint16_t, std::uint16_t> normalize_stick_deadzone(int in_x, int i
         x *= scale;
         y *= scale;
     }
-    const auto axis = [](float v) { return static_cast<std::uint16_t>((v + 1.0) * (255.0 / 2.0)); };
+    // An anti-deadzone above the handler's thumb maximum (a value from another handler's scale in the yml: the reader allows up to
+    // 1000000) scales past 1: clamp before the cast (a negative float to an unsigned integer is undefined; 255 - ly would wrap).
+    const auto axis = [](float v) { return static_cast<std::uint16_t>(std::clamp((v + 1.0) * (255.0 / 2.0), 0.0, 255.0)); };
     return {axis(x), axis(y)};
 }
 

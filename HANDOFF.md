@@ -1,3 +1,87 @@
+CODE REVIEW OF THE RECENT WORK (2026-11-09, Claude side session, branch `code-review` off main df7608b, worktree
+`..\skate3-code-review`, build dir `build-review`; user: "have a worker go over all of our recent code and double check shi").
+Merged into main 2026-11-09 after drop-ins and manual-pulldowns (user: "merge this in and delete this branch and folder";
+only HANDOFF.md conflicted: both entries kept), NOT pushed; branch, worktree and build-review deleted; playtest NOT rebuilt
+(user does it after the other merges). Scope: main since 2026-11-06 (62 commits) and the unmerged branches manual-distance, back-replay,
+manual-pulldowns, drop-ins, offboard-gestures (each vs main). Eight Sonnet reviewers read it area by area; every finding below
+was checked here against the code (and TU3 where it is about fidelity, IDA copy research/private/tu3/symbols/sk83_tu3-review.i64,
+scripts in research/private/tu3/symbols/review/); unconfirmed ones were dropped (list at the end).
+- FIXED on `code-review` (one commit each):
+  - da0508e Replay Editor recording out of order after every respawn (high). The recorder stamps frames with (DeckLab ticks - 1 +
+    alpha) / 60 and DeckLab::reset (wipeout teleport, Go To Marker, debug-camera spawn: drop / drop_at) sets the ticks to 0, so the
+    ring went [0..t1, 0..t2]: first() / seconds() covered only the time since the last reset and sample()'s binary search ran on
+    unsorted frames. The recorder now keeps its own clock (a backwards cut continues one step after the last frame; DataSysMan
+    records on through a respawn). Hidden run (University, --debug-camera-test 150,210, editor at 360, RB play): before take length
+    5.05 s, only the respawn spot; after REPLAY_RECORDING 298 frames 10.40 s in time order, the playback goes through the ride
+    before the respawn and cuts to the respawn spot at 5.4 s. New ctest replay_recorder_tests.
+  - a0987b4 Replay Editor: the press that closes the help / a popup became a new press for the editor on the next tick (the
+    editor's button records froze while the popup had the pad): B closing the help opened the Quit popup, A confirming Delete clip
+    went on into the effects menu. The records now follow the pad without firing keys (cInputPad::Update 0x82966F30 runs whatever
+    has the focus). Hidden run (editor 300, Start 340, B 400): before help 1 -> popup 1; after help 1 -> nothing open.
+  - 860d5f0 Replay Editor (RECOVERED from TU3): 0x82613988 ends the instant replay's follow camera (+176 flag, ICELITEController::
+    EndSetup) on A / RB / the key jumps; the port's A / RB left the setup open (its temporary cut stayed as a clip). And the
+    100-marker limit 0x82613500 counted every key ever made: ICELITETake::Delete 0x82C89528 removes a deleted clip's keys
+    (ChangeSize -1 / -2), Channel::remove_boundary did not, so ~25-50 placed + deleted clips blocked all new markers;
+    Channel::live_keys() now counts the used keys. Test: 60 placed + deleted hard cuts leave 2 live keys of 122. Hidden run
+    (editor 300, LT scrub back, right stick 390 = follow camera, A 440): before the edit timeline kept 2 clips (the temporary
+    cut), after 1. Not ported: the instant replay's key jumps (keys 18 / 19 in 0x82613988).
+  - eacc101 Park editor: a park load resets the undo history and the park's DMO bodies. TU3's world unload 828A2A08 -> park
+    backend reset 82511688 (RECOVERED) empties the history (82516D20(P1+600)) and the DmoSimManager (82883D48(.., 0, 1, 1)). The
+    port kept both: Undo after a My Parks / template load restored the previous park's pieces into the new one (serials clash,
+    from_saved restarts at 1), and dmo_physics bodies keyed park_body | serial took over the new park's objects with the same
+    serial (wrong shape / pose / collision, the new object got no body). Also: history entries now keep the teleporter slots
+    (block E: TU3's entry is the saved park block, 82516E18 / 82514318), and after an undo into an older editor session's
+    snapshot its start marker becomes this session's marker (the history outlives OnEnter 825C79E0; the port's marker gets a
+    new serial each session, so leave_editor lost the park start and saved the old marker as a piece).
+  - f29994a Park editor per-tick cost: while an item is held the placement tests ran world_bounds over every triangle of every
+    pool piece's model several times a tick; the model now carries its triangle box (same results).
+  - f326c53 Renderer UB: the retained map-layout cache (RetainedMapPipelines) did not keep the park foreground / mask / character
+    mark and DMO ghost pipelines built on that layout; after a round trip between maps with different texture / cube capacities
+    they were the other map's and were bound with this map's descriptor set (incompatible set layout). Saved / restored /
+    destroyed with the layout now; the shadow alpha casters keyed by the layout handle are purged when it is destroyed.
+  - d155118 Controllers: a failed PS pad output write was retried on every worker pass (up to 50 ms each, one worker for all
+    pads): now 1 s back-off, lightbar setup marked sent only on success. normalize_stick_deadzone: an anti-deadzone above the
+    handler's thumb maximum (allowed by the yml reader) sent a negative float to an unsigned cast; clamped to 0..255 first.
+  - 21fc2a5 tools/make_playtest_zip.py also bundled this machine's _internal\private\career-progress.s3host (launch.bat passes
+    no --career-progress-save) and _internal\last_run.log; both left out now. The script was not run.
+  - b4a99de Park saves: parse_park_body / parse_park_block resized to a u32 count from the file before reading (a corrupt count
+    allocated gigabytes before failing); counts are checked against the bytes left first.
+  - eb5188c Skater collision: restore_normal (SetUpNormal 82BE7280, the teleport) and apply_ragdoll_properties (82BE6D60) set only
+    assembly_group, so after a respawn / bail from off board the legs / torso kept the biped groups 17 / 18 (part_group) for the
+    board / skater and pedestrian pairs until the next air Enter. Both clear part_group now (INFERRED from the port's own
+    "set_group writes every part" model; part_enabled left as is, not checked in TU3).
+- Checks: build-review Release (all modules ON, -DSKATE3_RESEARCH_GESTURE_TESTS = main's build-vulkan-debug gesture exe) clean
+  (/W4 /WX); ctest 162 / 162 (161 + replay_recorder_tests). 37-script harness (tools/deck_viewer/scripts, hidden, University,
+  Easy, --frames 5, --advance-ticks 60 where the header says; scratch profile / career save), main df7608b exe vs this branch's
+  final exe (and vs the build after the first seven commits): 37 / 37 identical tick lines, SCRIPT_DONE and summaries, all exit
+  0, 0 graph diagnostics, 0 validation messages (wall-clock lines excluded: _ms timings, CAMERA_CHECK, SHUTDOWN presented=, the
+  FOOT_IK summary that counts the real-time ticks after the script). No script reaches a respawn, the editors or a park, so the
+  harness only shows the fixes leave riding unchanged. Evidence logs in the session scratchpad (runs\, harness\).
+- Confirmed, NOT fixed (for a follow-up):
+  - Renderer per-frame stall: dropper_live::physics_tick (main.cpp ~730) calls rebuild every frame while any DMO body is awake;
+    upload_dynamic_props then does two upload() calls, each vkDeviceWaitIdle + a new device-local buffer + a staging buffer and a
+    queue-wait submit (vk_renderer.cpp upload / upload_dynamic_props). Needs persistent per-frame host-visible prop buffers.
+  - tools/controller_config: the manager logs from the HID worker and the UI thread into one static std::ostringstream (data
+    race; the viewer logs to std::cout, which is fine). Low.
+- Unmerged branches (not edited; for those sessions):
+  - offboard-gestures 55a5eb4 src/deck_lab.cpp:299 (world cull now reads pair_group): with main's restore_normal / ragdoll not
+    clearing part_group, a respawn or bail from off board left the legs / torso culled against the WORLD (fall / ride through it).
+    eb5188c on this branch fixes it at the source; merge it with (or before) offboard-gestures.
+  - Checked and fine: manual-distance (feet = metres x 3.0 is TU3: 824FE848 fmuls by 0x82063B08 = 0x40400000 in tu3-mapped.bin;
+    thresholds by position = the documented 82DAC710 indexing), back-replay (the mission sign-up modal is refused through
+    entry_model.view = modal(); Back is no longer the HOST reset once 150 frames are recorded, which is TU3's Back), drop-ins
+    (put_on_ground through 82D31D1C -> 82D75AC8 matches TU3 instruction for instruction, no extra precondition). The reviewer
+    found nothing in manual-pulldowns (Processed160 / 352 sign from 2468 bit 20, composed the same tick); not re-checked here.
+    Low, not shown to matter: drop-ins' edges() / candidates() now run a grind octree query and allocate per call each off-board
+    tick.
+- Dropped after checking (not bugs or not shown): debug-camera B still held after the spawn; zip `with_suffix` on dotted
+  names; config.ini BOM / tiny max_fps; no comply rewind also on the HandPlant 600 entry (consistent with the commit's own
+  t / t+1 reasoning); prepared_jump_controls never reset (TU3 zeroes it only in the ctor, per the code); Road camera branch
+  order / XZ-only test (documented port scope); landing heading re-derive (intended); park_validity save edge cases (sorted
+  INDEX, empty DDATA); a carried world-spawner prop keeping grind rails; grind set_placed throwing mid-update (retail rails are
+  well formed); the replay camera guard for takes under 3.7 s (matches the port's TU3 order); controller log spam, Shift
+  binding names, keyboard handler while typing, slot moves on hot-plug (design / not shown).
+
 MANUAL PULL-DOWNS (2026-11-09, Claude side session manual-pulldowns, branch `manual-pulldowns` 3f9aa9b off main df7608b;
 merged into main 2026-11-09 (user: "merge this in and delete this branch and folder"; only HANDOFF.md conflicted, with the
 drop-ins entry: both kept), NOT pushed; branch, worktree `..\skate3-manual-pulldowns` and its build-mpd deleted; playtest NOT

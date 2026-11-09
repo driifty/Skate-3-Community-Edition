@@ -394,6 +394,7 @@ struct Owner {
 // constructor byte 8227 culls every self pair, so the ragdoll keeps the all-culled table.
 inline void apply_ragdoll_properties(Owner& o, research::SkaterAssembly& a) {
     a.assembly_group = 6;
+    a.part_group = {}; // set_group(6) writes every part (SkaterAssembly::part_group): the off-board biped's leg / torso groups go
     for (auto& part : a.state.parts) {
         part.inertia[8] = std::bit_cast<std::uint32_t>(o.s.ragdoll_drag[0]);
         part.inertia[9] = std::bit_cast<std::uint32_t>(o.s.ragdoll_drag[1]);
@@ -469,6 +470,7 @@ inline void restore_normal(Owner& o, research::SkaterAssembly& a) {
         for (std::size_t k = 0; k < 4; ++k) a.joints[j].parameters[10 + k] = std::bit_cast<std::uint32_t>(o.s.normal_limits[j][k]);
     o.feedback.set_up_normal();
     a.assembly_group = 5;
+    a.part_group = {}; // the normal group on every part: a respawn from off board kept the biped's 17 / 18 until the next air Enter
     for (std::size_t part = 0; part < 26; ++part) {
         auto& p = a.state.parts[part];
         p.inertia[8] = p.inertia[9] = 0u;

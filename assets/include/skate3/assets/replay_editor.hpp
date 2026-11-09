@@ -78,6 +78,16 @@ struct Channel {
     void harden(int i);                         // ICELITETake::Harden 0x82C89698: interval i shares no key
     void remove_boundary(int i);                // the boundary between i and i + 1
     void reset(const Key& k);                   // one interval
+    // TU3's key count (nKeys): ICELITETake::Delete 0x82C89528 removes a deleted boundary's keys with it (ChangeSize new_keys -1 /
+    // -2, RECOVERED); remove_boundary leaves them in `keys` unused, so the count is the keys the intervals still use.
+    int live_keys() const {
+        std::vector<bool> used(keys.size());
+        int n = 0;
+        for (const auto& in : intervals)
+            for (const int k : {in.key0, in.key1})
+                if (k >= 0 && k < static_cast<int>(keys.size()) && !used[static_cast<std::size_t>(k)]) { used[static_cast<std::size_t>(k)] = true; ++n; }
+        return n;
+    }
 };
 
 struct Take {
@@ -160,7 +170,10 @@ protected:
 
 private:
     void tick(const ReplayPad&);              // one 60 Hz FE / BE tick (OnUpdate dT = 16, FrontEndManager::Update 0x825D8B50)
-    void key(int keycode);                    // FrontEndState_Replay2::ReceiveInput 0x826127B8 (FE keycode 0..55)
+    struct ButtonEdges { std::array<bool, 56> pressed{}, released{}, repeat{}; std::array<float, 56> value{}; };
+    ButtonEdges update_buttons(const ReplayPad&); // cInputPad::Update 0x82966F30: the per-button records (held / debounce / repeat)
+    void end_orbit();                         // 0x82613988: the instant replay's follow camera off (+176, EndSetup)
+    void key(int keycode);                   // FrontEndState_Replay2::ReceiveInput 0x826127B8 (FE keycode 0..55)
     void timeline_key(int keycode);           // ProcessEditTimeLineInput 0x82612C28 / instant variant 0x82613988
     void effects_key(int keycode);            // 0x82612038 (stock)
     void set_mode(int mode);                  // ReplayEditorBackEnd::SetCurrentEditorMode 0x82508930

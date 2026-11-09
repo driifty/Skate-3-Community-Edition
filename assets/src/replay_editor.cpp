@@ -410,8 +410,15 @@ int ReplayEditorScreen::over_marker() const { // IsOverMarker 0x82508D88
     if (i < 0) return 0;
     return take_.camera.hard_cut_after(i - 1) ? 1 : 2;
 }
+// 0x82613988 (RECOVERED): A, RB and the key jumps first end the instant replay's follow camera if it is on (FE state +176 = 0,
+// ICELITEController::EndSetup), so its temporary cut does not stay in the take when the instant replay is left.
+void ReplayEditorScreen::end_orbit() {
+    if (!orbit_active_) return;
+    orbit_active_ = false;
+    end_setup();
+}
 bool ReplayEditorScreen::marker_limit() const { // 0x82613500: 100 keys on the channel or 100 clips
-    return take_.camera.keys.size() >= 100 || take_.camera.count() >= 100;
+    return take_.camera.live_keys() >= 100 || take_.camera.count() >= 100;
 }
 void ReplayEditorScreen::jump_key(int direction) { // ICELITEAuthor::JumpToNextKey / JumpToPreviousKey (INFERRED: the neighbouring boundary)
     const auto& c = take_.camera;
@@ -951,11 +958,12 @@ void ReplayEditorScreen::timeline_key(int k) { // ProcessEditTimeLineInput 0x826
     case 0: open_help(); return;
     case 3: quit(); return;
     case 5: return; // X: TakePhoto 0x826147C8 needs a signed-in saved profile (CanSaveMedia false here)
-    case 6: if (mode_ != kPlay) set_mode(kPlay); movie_state(kStartPlaybackReplay); return; // RB: play
+    case 6: end_orbit(); if (mode_ != kPlay) set_mode(kPlay); movie_state(kStartPlaybackReplay); return; // RB: play
     default: break;
     }
     if (mode_ == kInstantReplay) { // INFERRED (0x82613988): A leaves the instant replay for the edit timeline
         if (k == 2) {
+            end_orbit();
             instant_ = false;
             set_mode(kEditTimeline);
             movie_state(kMainEditMode);
@@ -1051,7 +1059,12 @@ void ReplayEditorScreen::pad(const ReplayPad& p, double seconds) {
         if (edge(0x0004)) top->input(FeInput::left);
         if (edge(0x0008)) top->input(FeInput::right);
         previous_ = p;
-        tick_clock_ = 0.0;
+        // cInputPad::Update runs on the pad whichever state has the focus: the editor's button records follow the pad while the
+        // popup / help has it, so the press that answers or closes it is not a new press for the editor on the next tick
+        // (B closing the help used to open the Quit popup, A confirming Delete clip went on into the effects menu).
+        tick_clock_ += seconds;
+        for (int n = 0; tick_clock_ >= kTick && n < 8; ++n) { tick_clock_ -= kTick; update_buttons(p); }
+        if (tick_clock_ > kTick) tick_clock_ = 0.0;
         return;
     }
     // Fixed 60 Hz FE / BE ticks (digital keys, OnUpdate's per-tick analogue state).
@@ -1086,10 +1099,11 @@ void ReplayEditorScreen::pad(const ReplayPad& p, double seconds) {
     }
 }
 
-void ReplayEditorScreen::tick(const ReplayPad& p) {
-    // cInputPad::Update 0x82966F30 per button record + the Apt key commands (FrontEndManager poll 0x825DFDC8).
+ReplayEditorScreen::ButtonEdges ReplayEditorScreen::update_buttons(const ReplayPad& p) {
+    // cInputPad::Update 0x82966F30 per button record.
     const auto l = stick(p.lx, p.ly), r = stick(p.rx, p.ry);
-    std::array<float, kButtons> v{};
+    ButtonEdges e;
+    auto& v = e.value;
     const auto bit = [&](std::uint16_t b) { return (p.buttons & b) ? 1.f : 0.f; };
     v[DUp] = bit(0x0001); v[DDown] = bit(0x0002); v[DLeft] = bit(0x0004); v[DRight] = bit(0x0008);
     v[Start] = bit(0x0010); v[Back] = bit(0x0020); v[LStick] = bit(0x0040); v[RStick] = bit(0x0080);
@@ -1097,7 +1111,9 @@ void ReplayEditorScreen::tick(const ReplayPad& p) {
     v[LT] = p.left_trigger / 255.f; v[RT] = p.right_trigger / 255.f;
     v[LSR] = std::max(0.f, l[0]); v[LSL] = std::max(0.f, -l[0]); v[LSU] = std::max(0.f, l[1]); v[LSD] = std::max(0.f, -l[1]);
     v[RSR] = std::max(0.f, r[0]); v[RSL] = std::max(0.f, -r[0]); v[RSU] = std::max(0.f, r[1]); v[RSD] = std::max(0.f, -r[1]);
-    std::array<bool, kButtons> pressed{}, released{}, repeat{};
+    auto& pressed = e.pressed;
+    auto& released = e.released;
+    auto& repeat = e.repeat;
     for (int b = 0; b < kButtons; ++b) {
         const auto i = static_cast<std::size_t>(b);
         const bool now = v[i] > 0.5f;
@@ -1108,6 +1124,17 @@ void ReplayEditorScreen::tick(const ReplayPad& p) {
             else if (--repeat_counter_[i] == 0) { repeat[i] = true; repeat_counter_[i] = 12; }
         } else repeat_counter_[i] = 0;
     }
+    return e;
+}
+
+void ReplayEditorScreen::tick(const ReplayPad& p) {
+    // cInputPad::Update 0x82966F30 per button record + the Apt key commands (FrontEndManager poll 0x825DFDC8).
+    const auto l = stick(p.lx, p.ly), r = stick(p.rx, p.ry);
+    const auto edges = update_buttons(p);
+    const auto& pressed = edges.pressed;
+    const auto& released = edges.released;
+    const auto& repeat = edges.repeat;
+    const auto& v = edges.value;
     std::array<bool, 56> fire{};
     const std::array<int, 12> press_of{Start, Back, A, B, Y, X, RB, RT, RStick, LB, LT, LStick};
     for (std::size_t k = 0; k < 12; ++k) fire[k] = pressed[static_cast<std::size_t>(press_of[k])];

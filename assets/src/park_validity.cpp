@@ -59,7 +59,8 @@ WorldMesh world_mesh(const ParkValidityModel& model, const ParkRows& rows) {
 }
 Box world_bounds(const ParkValidityModel& model, const ParkRows& rows) {
     Box local = empty_box();
-    for (const auto& t : model.triangles) for (const auto& p : t.v) grow(local, p);
+    if (model.triangle_box) { grow(local, model.triangles_min); grow(local, model.triangles_max); }
+    else for (const auto& t : model.triangles) for (const auto& p : t.v) grow(local, p);
     Box out = empty_box();
     if (model.triangles.empty()) return out;
     for (int c = 0; c < 8; ++c)

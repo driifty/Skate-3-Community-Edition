@@ -44,6 +44,10 @@ struct ParkValidityModel {
     // The model's collision: its rw::collision::ClusteredMesh (RX2 0x00080006, found by 0x82866F30), decoded by the host
     // (skate3::decode_rwcmset of wrap_clustered_mesh_as_rwcmset) into local triangles.
     std::vector<ParkValidityTriangle> triangles;
+    // The local box of `triangles` (the placement tests' broad phase), when the host filled it with the triangles; else every test
+    // walks the triangles again (each held-item tick tests every pool piece).
+    bool triangle_box = false;
+    ParkVec3 triangles_min{}, triangles_max{};
 };
 ParkVec3 park_model_centre(const ParkValidityModel&); // piece+0xB0 / item vt+16 (0x8287E1A0)
 // The AABB of 0x<arena_id>.rx2 from the first archive holding it (pegasus object 0x00EB000D +0x60 / +0x70). nullopt when no archive

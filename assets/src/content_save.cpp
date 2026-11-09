@@ -164,9 +164,15 @@ SavedPark parse_saved_park(std::span<const std::uint8_t> p) { // body loader 0x8
         if (end > block.size()) throw std::runtime_error("park: sub-block past the block");
         return end;
     };
+    // A record count the rest of the block cannot hold is refused before the resize (a corrupt count would allocate gigabytes).
+    const auto records = [&](std::size_t bytes) {
+        const std::size_t n = s.u32();
+        if (n > (block.size() - std::min(block.size(), s.at)) / bytes) throw std::runtime_error("park: record count past the block");
+        return n;
+    };
     std::size_t end = sub(size_a);
     s.u32(); // 2: the terrain save version (dword_82FFED20)
-    park.terrain.resize(s.u32());
+    park.terrain.resize(records(48));
     for (auto& t : park.terrain) {
         for (auto& v : t.position) v = s.f32();
         for (auto& v : t.rotation) v = s.f32();
@@ -177,7 +183,7 @@ SavedPark parse_saved_park(std::span<const std::uint8_t> p) { // body loader 0x8
     s.at = end;
     end = sub(size_b);
     s.u32(); // 1 (dword_82FDFE84)
-    park.objects.resize(s.u32());
+    park.objects.resize(records(40));
     for (auto& o : park.objects) {
         for (auto& v : o.position) v = s.f32();
         for (auto& v : o.rotation) v = s.f32();
@@ -188,16 +194,16 @@ SavedPark parse_saved_park(std::span<const std::uint8_t> p) { // body loader 0x8
     s.at = end;
     for (auto* models : {&park.terrain_models, &park.object_models}) {
         end = sub(models == &park.terrain_models ? size_c : size_d);
-        models->resize(s.u32());
+        models->resize(records(8));
         for (auto& m : *models) m = s.u64();
         if (s.at > end) throw std::runtime_error("park: model list overruns its block");
         s.at = end;
     }
     for (auto& v : park.start_matrix) v = s.f32();
-    park.unlock_hashes.resize(s.u32());
+    park.unlock_hashes.resize(records(4));
     for (auto& h : park.unlock_hashes) h = s.u32();
     park.world_unlock = s.u32();
-    park.dlc_codes.resize(s.u32());
+    park.dlc_codes.resize(records(4)); // each code: a u32 length, then its characters
     for (auto& code : park.dlc_codes) { const auto chars = s.sized(); code.assign(chars.begin(), chars.end()); }
     park.graphic_source = s.u32();
     { const auto name = s.take(256); std::copy(name.begin(), name.end(), park.graphic_name.begin()); }

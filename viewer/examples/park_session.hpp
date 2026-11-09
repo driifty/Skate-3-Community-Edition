@@ -315,6 +315,14 @@ inline const sa::ParkValidityModel* validity_model(std::uint64_t arena) {
         if (const auto b = sa::load_park_model_bounds(archive_list(), arena)) { model->bounds_min = (*b)[0]; model->bounds_max = (*b)[1]; }
     } catch (const std::exception&) {}
     if (model->bounds_min[0] > model->bounds_max[0]) model->bounds_min = model->bounds_max = {0.f, 0.f, 0.f};
+    if (!model->triangles.empty()) { // the triangles' own box, once (park_validity world_bounds)
+        model->triangles_min = model->triangles_max = model->triangles.front().v[0];
+        for (const auto& t : model->triangles) for (const auto& p : t.v) for (std::size_t a = 0; a < 3; ++a) {
+            model->triangles_min[a] = std::min(model->triangles_min[a], p[a]);
+            model->triangles_max[a] = std::max(model->triangles_max[a], p[a]);
+        }
+        model->triangle_box = true;
+    }
     return (validity_cache[arena] = std::move(model)).get();
 }
 // The snap points of a piece model (park_snap.hpp; type-8 locators), nullptr when it has none.
