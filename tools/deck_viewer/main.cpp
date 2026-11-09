@@ -1140,6 +1140,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 const auto config=playtest_config::load(argv[++i]);
                 if(config.max_fps)options.max_frame_rate=*config.max_fps;
                 if(config.online_speed)online_speed=*config.online_speed;
+                if(config.world_dmos)world_dmos::enabled=*config.world_dmos; // ==== world DMOs ==== world_dmos = on / off (unset: on; a later --no-world-dmos still turns them off)
                 if(config.online_speed_percent)online_speed_percent=*config.online_speed_percent;
                 if(config.debug_camera)debug_camera_enabled=*config.debug_camera;
                 if(config.controller_profile)controller_profile=*config.controller_profile;

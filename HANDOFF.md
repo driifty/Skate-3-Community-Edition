@@ -1,8 +1,9 @@
-TODO (user, 2026-11-09: "make a note that in the config file should have a toggle for dmos"; not implemented yet): the testers'
-config.ini (tools/deck_viewer/playtest_config.hpp, read through `--config` in main.cpp ~1133 like controller_profile / online_speed)
-needs a key that turns the open world's streamed DMOs on / off, mapping to the same switch as `--no-world-dmos`
-(`world_dmos::enabled`, world-dmos branch). Default on. Add it to the playtest config.ini (above the DEV banner, with a comment)
-and the README when the playtest is refreshed.
+DONE (user, 2026-11-09: "make a note that in the config file should have a toggle for dmos"; built on request the same evening):
+config.ini `world_dmos = on / off` (tools/deck_viewer/playtest_config.hpp, read with `--config` in main.cpp next to online_speed)
+drives `world_dmos::enabled` (the same switch as `--no-world-dmos`, which still wins when given later). Default on: a missing file
+is written with `world_dmos = on` and a comment above the DEV banner; an unset or bad value keeps them on (CONFIG lines report it).
+Checked hidden: fresh / off / bad. Still to do at the next playtest refresh: the README line (the playtest config.ini gets the key
+from the exe only when the file is missing; add it by hand to the shipped config.ini).
 
 CYLINDER / CAPSULE / SPHERE DMO HULLS GET POOL BODIES: THE BIN FALLS OVER (2026-11-09, Claude side session, branch `world-dmos`,
 build `.TESTING BUILDS\builds\world-dmos`; follows the pushing entry below). Not merged, not pushed.
