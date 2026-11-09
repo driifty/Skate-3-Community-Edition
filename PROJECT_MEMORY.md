@@ -33,6 +33,21 @@ Last reviewed: 2026-10-27.
   `build-dist\Skate3Native-playtest` in place (exe, data, BUILD_ID, README "NEW in"
   line, HANDOFF entry). Never run `tools/make_playtest_zip.py` or write a zip unless
   the user asks for one in that request.
+- **Test builds live in `.TESTING BUILDS` (2026-11-09):** user: "in future put all alternate builds in
+  .TESTING BUILDS\builds and then each testing should make a bat in .TESTING BUILDS called something relavant to
+  the build eg the natepoptests would have .TESTING BUILDS\nate-pop.bat". Every build other than `build-main`
+  (main's own build, the playtest source), `build-vulkan-debug` (the tools' default build: BUILD_VIEWER.cmd,
+  VIEW_STARTUP.cmd, retail_paths.py, shader_math.py) and `build-dist` (the playtest) goes in
+  `.TESTING BUILDS\builds\<name>` (configure with `-S <your worktree> -B "<repo>\.TESTING BUILDS\builds\<name>"`;
+  no more `build-*` folders in the repo root or inside worktrees). Worktrees stay `..\skate3-<name>`. Each test
+  build the user can play gets a launcher `.TESTING BUILDS\<name>.bat` (a short relevant name, e.g. `nate-pop.bat`,
+  `cheat-codes.bat`): model it on the playtest's `_internal\launch.bat`, run from the repo root (the exe reads
+  `private\` and `work\` from the working directory), point at that build's `skate3_deck_viewer.exe`, and use a
+  copy of the save (never `build-dist\...\game_data\profile` itself). When the branch is merged or dropped, delete
+  its build folder and its .bat with the branch and worktree. The folder is git-ignored.
+- **Cleanup 2026-11-09:** user: "if its been merged get rid of it and remove all the random builds". Merged
+  branches + their worktrees and every stray `build-*` folder were deleted; kept: `build-main`, `build-vulkan-debug`,
+  `build-dist`, and the unmerged branches' worktrees.
 
 ## Reference locations on Manni's machine
 

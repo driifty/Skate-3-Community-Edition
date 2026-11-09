@@ -18,3 +18,5 @@
 /src/generated/
 __pycache__/
 /build-*.log
+# Test builds and their launchers (PROJECT_MEMORY.md)
+/.TESTING BUILDS/
