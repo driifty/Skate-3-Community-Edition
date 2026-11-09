@@ -63,6 +63,19 @@ int main() {
     check(ring.size() == ReplayRecorder::kFrames && ring.ordered(), "the ring stays in order when it wraps after a reset");
     check(std::fabs(ring.seconds() - (ReplayRecorder::kFrames - 1) * step) < 1e-6, "the ring spans 5400 frames");
 
+    // The editor's 100-marker limit (0x82613500) counts TU3's keys: a deleted clip's keys go with it (ICELITETake::Delete
+    // 0x82C89528), so 60 hard cuts placed and deleted again leave the channel's two keys, not 122.
+    {
+        skate3::assets::replay::Channel<skate3::assets::replay::CameraKey, skate3::assets::replay::CameraSelectors> c;
+        bool inserted = true;
+        for (int n = 0; n < 60; ++n) { inserted = inserted && c.insert(0.5, true, 1e-4); c.remove_boundary(0); }
+        check(inserted && c.count() == 1 && c.live_keys() == 2, "placed and deleted clips leave two live keys");
+        check(c.keys.size() > 100, "(the deleted keys stay in the port's key list)");
+        c.insert(0.25, false, 1e-4);
+        c.insert(0.75, true, 1e-4);
+        check(c.count() == 3 && c.live_keys() == 5, "a soft cut adds one key, a hard cut two (ChangeSize +1 / +2)");
+    }
+
     if (failures) { std::printf("replay_recorder_tests: %d failure(s)\n", failures); return EXIT_FAILURE; }
     std::printf("replay_recorder_tests: all passed\n");
     return EXIT_SUCCESS;

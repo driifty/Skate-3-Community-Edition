@@ -410,8 +410,15 @@ int ReplayEditorScreen::over_marker() const { // IsOverMarker 0x82508D88
     if (i < 0) return 0;
     return take_.camera.hard_cut_after(i - 1) ? 1 : 2;
 }
+// 0x82613988 (RECOVERED): A, RB and the key jumps first end the instant replay's follow camera if it is on (FE state +176 = 0,
+// ICELITEController::EndSetup), so its temporary cut does not stay in the take when the instant replay is left.
+void ReplayEditorScreen::end_orbit() {
+    if (!orbit_active_) return;
+    orbit_active_ = false;
+    end_setup();
+}
 bool ReplayEditorScreen::marker_limit() const { // 0x82613500: 100 keys on the channel or 100 clips
-    return take_.camera.keys.size() >= 100 || take_.camera.count() >= 100;
+    return take_.camera.live_keys() >= 100 || take_.camera.count() >= 100;
 }
 void ReplayEditorScreen::jump_key(int direction) { // ICELITEAuthor::JumpToNextKey / JumpToPreviousKey (INFERRED: the neighbouring boundary)
     const auto& c = take_.camera;
@@ -951,11 +958,12 @@ void ReplayEditorScreen::timeline_key(int k) { // ProcessEditTimeLineInput 0x826
     case 0: open_help(); return;
     case 3: quit(); return;
     case 5: return; // X: TakePhoto 0x826147C8 needs a signed-in saved profile (CanSaveMedia false here)
-    case 6: if (mode_ != kPlay) set_mode(kPlay); movie_state(kStartPlaybackReplay); return; // RB: play
+    case 6: end_orbit(); if (mode_ != kPlay) set_mode(kPlay); movie_state(kStartPlaybackReplay); return; // RB: play
     default: break;
     }
     if (mode_ == kInstantReplay) { // INFERRED (0x82613988): A leaves the instant replay for the edit timeline
         if (k == 2) {
+            end_orbit();
             instant_ = false;
             set_mode(kEditTimeline);
             movie_state(kMainEditMode);
