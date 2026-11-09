@@ -150,6 +150,42 @@ Selectors per interval (86 SPACE_EYE, 87 SPACE_LOOK, 88 / 89 / 90 AVATAR_EYE / L
   playhead (the end of the take); that extra send is gone, and the editor movie is loaded per open (FE state 12 entry, the
   movie's Destroy) so the heads start at the two ends each time. Verified by hidden runs: edit timeline heads at both ends,
   LB + left / right stick moves each one, and after closing and reopening they are back at the ends.
+- Top bar (2026-11-09, user report: "replay editor top bar renders incorrectly compared to retail"). References: TU3's movie
+  data and code (IDA copy `sk83_tu3-replay-topbar.i64`, dumps `symbols/replay-topbar/`, movie read with the port's own Apt /
+  geo / rx2 readers) and the only retail capture of the editor found on this machine, the Instant Replay screen in
+  `M:\videos\channel shit\DRK\clips\tls\bowl random speed glitch\lSAMl_Skate3_20220903_20-31-13_Trim.mp4` (1920 x 1080):
+  playing at 11.0 s (RB, D-pad prompts dimmed) and paused at 13.0 s. No retail capture of the edit timeline or camera views
+  exists here (M:\videos sampled by contact sheets; some mid-2026 NVIDIA clips only partly sampled). Evidence per element:
+  - R (movie `replay_editor2`): the top bar is root depth 1 `mCustomRender` (228.5, 53; `_type = 'CustomTimeline'`, its own
+    shape an 817 x 30 fill of alpha 0) under root depth 3 `mReplay` (225, 36), whose top-bar children are depth 305 (two geo
+    LINE units at y 17.5 / 46), 306 `mBottomLine` (3, 45: an 819 x 2 bar and 74 ticks 5.5 px high, colour 0x3B4E66),
+    309 `mReplayOut` (812, 1; colour x0.396 + 60 grey), 311 `mReplayIn` (-4, 1) (both texture 86, a blue bracket, In mirrored)
+    and 313 `mPlayhead` (-13, 1.5; texture 91, a blue triangle drawn twice, mirrored: above and below the bar). Clip markers
+    are the separate `fe/source/images/icons` textures: marker_default orange arrow, marker_glow green, key_default dark bar,
+    key_glow yellow.
+  - R: Apt draws no geo LINE units in TU3: `AptRenderingUnitFactory::GenerateUnit` 0x825D5DC8 makes a unit only for type 1
+    (AptVectorUnit) and 2..3 (AptTextureUnit), nullptr otherwise. The port's renderer already skips them (no change).
+  - R: the timeline draw uses the same blend state as every Apt shape: `sub_82509B80` and `pfnDrawRenderingUnit` 0x825D4490
+    (case 0) both dispatch blend `dword_83068094`.
+  - R: DrawMarkers 0x82509298 quad (asm 825094D0..82509534): (x - 6.5, 0) (x + 6.5, 0) (x + 6.5, 51) (x - 6.5, 51); UVs at
+    0x8309A770 written by the static initialiser 0x82F72488: (0, 0) (1, 0) (1, 1) (0, 1), colour ONES. Same as the port.
+  - R: DrawHardCuts 0x82508E08: lit (alpha 0.85) only when `sub_825084C8() == -1` (playhead off every marker) and the interval
+    is the current one and BE+0x30 (mode) != 5 (instant replay); else 0.65. The port lit the current clip always. FIXED.
+    Retail capture agrees: paused instant replay = the dim olive band (0.41, 0.41, 0.19 at 0.65; measured ~(85, 93, 40) over
+    dark foliage), playing (mode 1) = the lit yellow band.
+  - Draw order. R: `pfnCustomControlRender` is called from `AptRenderableCustomControl`'s render (0x82E82780), an element of
+    the same render list as the movie's geometry (`pfnDrawRenderingUnit`, 0x82E82920) and strings (0x82E82938);
+    `AptRenderListSet::Render` 0x82E85D00 draws that list in order; `AptRenderItemCustomControl::CopyFromSprite` 0x82E84768 puts
+    the control in place of its sprite. I: the list is filled in display-list (depth) order, so mReplay covers the bands and
+    markers. The port drew them after the whole movie, over the heads, playhead, ticks and bottom line. FIXED: a generic
+    `AptHost::custom_control` hook draws custom controls in their display-list slot (`apt_renderer.cpp`), and
+    `ReplayEditorScreen::custom_control` draws "CustomTimeline" there (world matrix and widescreen frame from the renderer).
+    Retail capture agrees: the dark ticks and bottom line are crisp over the band (the port's were tinted under it).
+  - Verified by hidden runs (University, Easy, `build-topbar`): instant replay paused / playing, edit timeline with the
+    playhead off and on a new clip marker, Pro Edit Menu (bands and markers hidden), Follow camera edit (setup cut: band dim,
+    that marker not drawn), against the retail frames where they exist. Not verified: the dimmed-button alpha during playback
+    (retail looks a little fainter, but compression and different backgrounds make it unmeasurable; the movie script sets it
+    in both); the edit timeline and camera views against retail (no capture).
 - Open: not exercised by the runs: advanced (soft key) cameras, key re-edit, frame step, the marker-limit popup. TU3's
   builder also wraps on width only in multiline fields while the port wraps on wordWrap (left as is; not a Replay Editor
   change). The scripted ride does not repeat exactly between real-time runs, so captures of one place cannot be repeated on

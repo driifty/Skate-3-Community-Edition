@@ -135,6 +135,19 @@ public:
     // skate.Park's Feng Shui bars: the custom controls "FungShui" (terrain) / "FungShuiDynamic" (smackables) of objectdropper.apt,
     // drawn natively by 0x825119C8 (via CustomControlRender 0x825D4828) from (fill, extension); nullopt = not drawn.
     virtual std::optional<std::array<float, 2>> feng_shui_bar(bool /*dynamic*/) const { return std::nullopt; }
+    // Other custom controls (AptRenderingIntegration::CustomControlRender 0x825D4828 dispatches on the `_type` hash), drawn
+    // natively in the control's own slot of the display list: AptRenderItemCustomControl::CopyFromSprite 0x82E84768 puts the
+    // control in place of its sprite and AptRenderListSet::Render 0x82E85D00 draws the render list in order, so whatever the
+    // movie places above the control covers it. `place` maps the control's local units to a clip-space vertex (its world
+    // matrix and the widescreen frame); `alpha` is the control's concatenated colour-scale alpha (ColourScale.a, set through
+    // pfnSetColourTransform 0x825D4138). Return true when the host drew the type.
+    struct CustomControlDraw {
+        float alpha = 1.f;
+        std::function<void(float x, float y, render::UiVertex&)> place;
+        std::vector<render::UiVertex>& vertices;
+        std::vector<render::UiBatch>& batches;
+    };
+    virtual bool custom_control(std::string_view /*type*/, const CustomControlDraw&) const { return false; }
     // Trace output from the movies.
     virtual void trace(std::string_view) {}
 };

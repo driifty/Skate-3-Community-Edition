@@ -118,6 +118,32 @@ scripts in research/private/tu3/symbols/review/); unconfirmed ones were dropped 
   well formed); the replay camera guard for takes under 3.7 s (matches the port's TU3 order); controller log spam, Shift
   binding names, keyboard handler while typing, slot moves on hot-plug (design / not shown).
 
+REPLAY EDITOR TOP BAR (2026-11-09, Claude side session, branch `replay-topbar` 0db4117 off main df7608b; merged into main
+2026-11-09 (user: "merge this in and delete this branch and folder"; only HANDOFF.md conflicted, with the manual pull-downs and
+drop-ins entries: all kept), NOT pushed; branch, worktree `..\skate3-replay-topbar` and its build-topbar deleted; playtest NOT
+rebuilt (user does it after the other merges); user: "replay editor top bar renders incorrectly compared to retail, check your
+work and dont guess"). Two differences proven and fixed; details, addresses and labels in research/REPLAY_EDITOR.md section 6
+"Top bar":
+- Draw order: the port drew the clip bands and markers after the whole movie, over the In / Out heads, playhead, ticks and
+  bottom line. TU3 draws the custom control "CustomTimeline" (mCustomRender, root depth 1) in its own slot of Apt's render
+  list (AptRenderableCustomControl 0x82E82780, AptRenderListSet::Render 0x82E85D00 in order, CopyFromSprite 0x82E84768),
+  under mReplay (depth 3). New generic hook `AptHost::custom_control(type, draw)` called from `AptPlayer::emit` at the
+  control's slot (apt_renderer.hpp / .cpp); `ReplayEditorScreen::custom_control` draws DrawHardCuts / DrawMarkers there.
+- Lit band: DrawHardCuts 0x82508E08 lights the current clip only when the playhead is off every marker and the mode is not
+  5 (instant replay); the port always lit it.
+- Checked and already right (no change): TU3 draws no geo LINE units (GenerateUnit 0x825D5DC8), same blend state as Apt
+  shapes (dword_83068094), marker quad + UVs (0x8309A770 from 0x82F72488), band y 3..30 / x = param x 817, colours.
+- Evidence: the movie data (port readers), IDA copy `sk83_tu3-replay-topbar.i64` (dumps `symbols/replay-topbar/`), and the only
+  retail capture of the editor found: Instant Replay in `M:\videos\channel shit\DRK\clips\tls\bowl random speed glitch\
+  lSAMl_Skate3_20220903_20-31-13_Trim.mp4` (paused 13.0 s: dim band, crisp ticks; playing 11.0 s: lit band). The fixed port
+  matches both. Comparison sheet (retail / before / after): side-session notes `replay-topbar-compare.png`.
+- Checks: build-topbar Release clean; ctest 161 / 161; hidden runs (University, Easy, `--menu-input` replay + `rpad=`):
+  instant replay paused and playing, edit timeline off / on a new marker, Pro Edit Menu (bands hidden), Follow camera edit;
+  SHUTDOWN clean, 0 validation messages. After the merge onto main 200953c: build-topbar rebuilt clean, ctest 161 / 161
+  (serial).
+- Not verified: edit timeline and camera views against retail (no capture); the dimmed-button alpha during playback (retail
+  looks slightly fainter; not measurable from the video, the movie script sets it in both).
+
 MANUAL PULL-DOWNS (2026-11-09, Claude side session manual-pulldowns, branch `manual-pulldowns` 3f9aa9b off main df7608b;
 merged into main 2026-11-09 (user: "merge this in and delete this branch and folder"; only HANDOFF.md conflicted, with the
 drop-ins entry: both kept), NOT pushed; branch, worktree `..\skate3-manual-pulldowns` and its build-mpd deleted; playtest NOT
