@@ -90,7 +90,13 @@ the main checkout); build `skate 3 cpp\.TESTING BUILDS\builds\sounds` (VS 2022 g
 3. FE / UI: menus, popups, Replay Editor.
 4. Music: PathFinder `.mpf` + EALayer3 `.mus` streams, MusicSystem, Music Player.
 5. Ambient / world / living world.
-6. Marker-teleport TV static (event ids from branch `marker-static`'s HANDOFF entry).
+6. Marker-teleport TV static. Ids (marker-static session via the coordinator, 2026-11-09; not yet
+   re-checked here): TU3 `UpdateSessionMarker` 82898FC8 calls `GlobalFEPlaySound` with 0xB91C828F
+   (marker placed), 0xB602918C (placing refused), 0xD28F7F21 (teleport). That function plays nothing
+   for the hold itself (the static hiss); if TU3 has one, look at the listeners of
+   `cMsgTeleportEffectAmount` 0xFAF37902 (untraced; cf. the Treatment teleport-amount crackle in
+   AUDIO_EVENT_COVERAGE.md). Visual: branch `marker-static` 80b0372, `research/SESSION_MARKER.md`
+   "The noise pass" on that branch.
 7. `.TESTING BUILDS\sounds.bat` once something is audible (sound ON, save copy, no --hidden).
 
 ## Log
