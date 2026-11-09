@@ -455,6 +455,7 @@ public:
         const auto c=replay_camera(pose,eye,take,replay_screen_->shake_takes);
         viewer.set_gameplay_camera(c);
         ++replay_frames_;
+        if(replay_trace_&&replay_frames_==1)std::cout<<"REPLAY_RECORDING "<<replay_rec_.size()<<" frames, "<<replay_rec_.seconds()<<" s, in time order "<<(replay_rec_.ordered()?"yes":"NO")<<'\n';
         if(replay_trace_){
             std::cout<<"REPLAY_FRAME "<<replay_frames_<<" dt "<<seconds<<" param "<<take.param<<" t "<<(s.time-replay_rec_.first())<<" mode "<<replay_screen_->mode()
                 <<" clips "<<take.camera.count()<<" cam "<<static_cast<int>(assets::replay::camera_type(take.camera.intervals[static_cast<std::size_t>(take.camera.at(take.param))].selectors))

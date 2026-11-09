@@ -86,14 +86,27 @@ public:
     static constexpr std::size_t kFrames = 5400; // DataSysMan numframes (0x82726170)
     static constexpr double kStep = 1.0 / 60.0;  // one recorded frame per sim tick
 
+    // `time` is the game's presentation time, which restarts near 0 whenever the board is reset (a respawn, the wipeout
+    // teleport, Go To Marker: DeckLab::reset clears its tick count). DataSysMan keeps recording across those (no
+    // ResetSystem), so the recording keeps its own clock: a cut that would go back in time continues one step after the
+    // last frame (offset_), and the frames stay in time order for sample()'s binary search and first() / seconds().
     void capture(double time, bool cut, const render::TransformSnapshot& snapshot, const std::vector<render::Mat4>& joints,
                  const std::optional<render::FreeFlyCamera>& camera, Vec3 hips) {
+        time += offset_;
         if (!samples_.empty() && !cut && time < samples_.back().time + kStep * 0.999) return;
-        if (!samples_.empty() && time <= samples_.back().time) cut = true; // time ran backwards (a reload): a cut
+        if (!samples_.empty() && time <= samples_.back().time) { // time ran backwards (a reset / reload): a cut, on the recording's clock
+            offset_ += samples_.back().time + kStep - time;
+            time = samples_.back().time + kStep;
+            cut = true;
+        }
         samples_.push_back({time, cut, snapshot, joints, camera, hips});
         while (samples_.size() > kFrames) samples_.pop_front();
     }
-    void clear() { samples_.clear(); } // DataSysMan::ResetSystem 0x82726B68 (StateReplay leave 0x8271BE40)
+    void clear() { samples_.clear(); offset_ = 0.0; } // DataSysMan::ResetSystem 0x82726B68 (StateReplay leave 0x8271BE40)
+    bool ordered() const { // every frame later than the one before (sample()'s binary search needs it)
+        for (std::size_t i = 1; i < samples_.size(); ++i) if (!(samples_[i].time > samples_[i - 1].time)) return false;
+        return true;
+    }
     bool empty() const { return samples_.size() < 2; }
     double first() const { return samples_.empty() ? 0.0 : samples_.front().time; }
     double seconds() const { return samples_.size() < 2 ? 0.0 : samples_.back().time - samples_.front().time; }
@@ -153,6 +166,7 @@ public:
 
 private:
     std::deque<ReplaySample> samples_;
+    double offset_ = 0.0; // recording clock - game presentation time (grows at each reset, see capture)
 };
 
 // The ICE camera of the editor for one rendered frame: the take's eye / look / lens, the shake of the clip, as the

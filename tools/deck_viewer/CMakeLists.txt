@@ -206,6 +206,11 @@ add_test(NAME foot_ik_vs_rust COMMAND skate3_foot_ik_tests --vs-rust "${_foot_ik
 # Board physics-to-animation blend port (board_animation.hpp: capture 82C04368,
 # blend 82C041C0, target velocity 82C04270) against the Rust reference trace in
 # the private research/private/board-animation-ref-stage (skips without it).
+# ==== replay editor ==== the recorder's own clock across board resets (viewer/examples/replay_host.hpp ReplayRecorder)
+add_executable(skate3_replay_recorder_tests replay_recorder_tests.cpp)
+target_link_libraries(skate3_replay_recorder_tests PRIVATE skate3_debug_viewer skate3_assets)
+target_include_directories(skate3_replay_recorder_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../viewer/examples)
+add_test(NAME replay_recorder_tests COMMAND skate3_replay_recorder_tests)
 add_executable(skate3_board_animation_tests board_animation_tests.cpp)
 target_link_libraries(skate3_board_animation_tests PRIVATE skate3_anim_host skate3_core)
 get_filename_component(_board_animation_trace "${CMAKE_CURRENT_SOURCE_DIR}/../../research/private/board-animation-ref-stage/trace.txt" ABSOLUTE)
