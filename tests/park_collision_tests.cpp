@@ -7,6 +7,8 @@
 #include <cstdio>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
+#include <algorithm>
 #include <vector>
 
 using namespace skate3;
@@ -37,6 +39,76 @@ std::vector<std::uint8_t> box_mesh() {
     return m;
 }
 void expect(bool ok, const std::string& what) { if (!ok) throw std::runtime_error(what); }
+// The weld as the bake ran it before park_fuse_weld (the O(n^2) scan of each cell, kept verbatim as the reference).
+std::vector<std::uint32_t> reference_weld(const std::vector<Vec3>& pos, float tol) {
+    const float tol2 = tol * tol;
+    const auto d2 = [&](std::uint32_t a, std::uint32_t b) {
+        const float dx = pos[a].x - pos[b].x, dy = pos[a].y - pos[b].y, dz = pos[a].z - pos[b].z;
+        return std::fma(dz, dz, std::fma(dy, dy, dx * dx));
+    };
+    std::vector<std::uint32_t> map(pos.size());
+    for (std::uint32_t i = 0; i < map.size(); ++i) map[i] = i;
+    if (!pos.empty()) {
+        Vec3 lo = pos[0], hi = pos[0];
+        for (const auto& p : pos) { lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)}; hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)}; }
+        const float dx = hi.x - lo.x, dy = hi.y - lo.y, dz = hi.z - lo.z, volume = dx * dy * dz;
+        const float s = volume == 0.f ? 0.1f : std::max(std::pow(volume, 0.33333334f), tol * 5.0f);
+        const float inv = 1.0f / s;
+        const Vec3 origin{lo.x - 0.2345f * s, lo.y - 0.2345f * s, lo.z - 0.2345f * s};
+        const auto bits = [](int n) { int b = 0; while (n > 0) { ++b; n >>= 1; } return b; };
+        const int bx = bits(static_cast<int>(dx * inv)), by = bits(static_cast<int>(dy * inv));
+        const auto cell = [&](float p, float o) { return static_cast<std::int64_t>(static_cast<int>((p - o) * inv)); };
+        const auto key_of = [&](std::int64_t cx, std::int64_t cy, std::int64_t cz) { return (cz << (bx + by)) + (cy << bx) + cx; };
+        std::vector<std::pair<std::int64_t, std::uint32_t>> list(pos.size());
+        for (std::uint32_t i = 0; i < pos.size(); ++i) list[i] = {key_of(cell(pos[i].x, origin.x), cell(pos[i].y, origin.y), cell(pos[i].z, origin.z)), i};
+        std::sort(list.begin(), list.end());
+        std::unordered_map<std::int64_t, std::pair<std::size_t, std::size_t>> cells;
+        for (std::size_t i = 0; i < list.size();) {
+            std::size_t j = i;
+            while (j < list.size() && list[j].first == list[i].first) ++j;
+            cells[list[i].first] = {i, j};
+            for (std::size_t k = i; k < j; ++k)
+                for (std::size_t p = i; p < k; ++p)
+                    if (d2(list[k].second, list[p].second) < tol2) { map[list[k].second] = std::min(list[p].second, map[list[p].second]); break; }
+            i = j;
+        }
+        for (std::uint32_t v = 0; v < pos.size(); ++v) {
+            const auto x0 = cell(pos[v].x - tol, origin.x), x1 = cell(pos[v].x + tol, origin.x);
+            const auto y0 = cell(pos[v].y - tol, origin.y), y1 = cell(pos[v].y + tol, origin.y);
+            const auto z0 = cell(pos[v].z - tol, origin.z), z1 = cell(pos[v].z + tol, origin.z);
+            for (auto cz = z0; cz <= z1; ++cz) for (auto cy = y0; cy <= y1; ++cy) for (auto cx = x0; cx <= x1; ++cx) {
+                const auto found = cells.find(key_of(cx, cy, cz));
+                if (found == cells.end()) continue;
+                for (std::size_t k = found->second.first; k < found->second.second; ++k) {
+                    const auto w = list[k].second;
+                    if (w == v || !(d2(v, w) < tol2)) continue;
+                    map[w] = std::min(map[w], std::min(v, map[v]));
+                    map[v] = std::min(map[v], std::min(w, map[w]));
+                }
+            }
+        }
+    }
+    return map;
+}
+// Random clouds: clusters of near-coincident vertices (inside and around the tolerance), chains along an axis, on grid lines, in boxes
+// from flat to tall (the cell size follows the volume; small boxes give few cells and colliding keys).
+std::vector<Vec3> weld_cloud(std::uint32_t seed, std::size_t n, Vec3 extent) {
+    std::uint32_t r = seed * 2654435761u + 12345u;
+    const auto next = [&r] { r ^= r << 13; r ^= r >> 17; r ^= r << 5; return static_cast<float>(r & 0xFFFFFF) / 16777216.f; };
+    std::vector<Vec3> out;
+    while (out.size() < n) {
+        const Vec3 c{next() * extent.x, next() * extent.y, next() * extent.z};
+        const float mode = next();
+        const std::size_t k = 1 + static_cast<std::size_t>(next() * 6.f);
+        for (std::size_t i = 0; i < k && out.size() < n; ++i) {
+            if (mode < 0.4f) out.push_back({c.x + (next() - .5f) * .05f, c.y + (next() - .5f) * .05f, c.z + (next() - .5f) * .05f});
+            else if (mode < 0.7f) out.push_back({c.x + static_cast<float>(i) * (0.015f + next() * .01f), c.y, c.z}); // a chain
+            else if (mode < 0.85f) out.push_back({std::round(c.x), std::round(c.y) + (next() - .5f) * .03f, std::round(c.z)}); // grid corners
+            else out.push_back(c);
+        }
+    }
+    return out;
+}
 } // namespace
 
 int main() {
@@ -76,6 +148,21 @@ int main() {
             }
         }
         expect(seam_edges == 2, "both top triangles at the seam found");
+        // park_fuse_weld = the builder's weld as the bake ran it (reference_weld): every representative identical.
+        {
+            const std::array<Vec3, 6> extents{{{40, 4, 40}, {200, 20, 200}, {3, 3, 3}, {500, 0.5f, 30}, {0.3f, 0.3f, 0.3f}, {60, 0, 60}}};
+            std::size_t clouds = 0, welded = 0;
+            for (std::uint32_t seed = 1; seed <= 24; ++seed) {
+                const auto& e = extents[seed % extents.size()];
+                const auto cloud = weld_cloud(seed, 600 + 97 * seed, e);
+                const auto want = reference_weld(cloud, 0.02f), got = park_fuse_weld(cloud, 0.02f);
+                expect(want == got, "park_fuse_weld differs from the reference weld (seed " + std::to_string(seed) + ")");
+                for (std::size_t i = 0; i < want.size(); ++i) welded += want[i] != i;
+                ++clouds;
+            }
+            expect(welded > 0, "the clouds weld something");
+            std::printf("weld: %zu clouds identical to the reference (%zu vertices welded)\n", clouds, welded);
+        }
         std::puts("park collision bake: ok");
         return 0;
     } catch (const std::exception& e) {

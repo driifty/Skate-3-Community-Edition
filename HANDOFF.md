@@ -1,3 +1,43 @@
+PARK EDITOR HELD ITEMS: COLLISION AND THE GRAB HITCH (2026-11-09, Claude side session, branch `dropper-held` off main df7608b,
+worktree `..\skate3-dropper-held`, build dir `build-dropper-held`; user playtest: in the skate.Park editor (LB + B in a park) "when
+holding them their collision is extremely buggy and drops frames when grabbing it"). Not merged, not pushed. Full write-up with the
+TU3 table and the before / after numbers: research/park_editor/held_items.md.
+- Causes (measured in hidden StartPark runs, the new `--park-edit-timing` per-frame lines): (1) pick-up never re-fused the park, so
+  the held piece's collision (and a park DMO's own triangles) stayed solid, invisible, where it was picked up; the editor camera's
+  sphere casts start at the held item and hit it: the camera sat at 2.5 m instead of its 5 m target, jumping 2.5 / 4.3 / 5 m while
+  carrying; (2) every frame the held item moved, the whole park's dynamic props were re-transformed and uploaded twice, each upload
+  with vkDeviceWaitIdle and a new buffer (3.2 ms mean CPU + a GPU drain per frame); (3) the grab frame uploaded the collision and
+  synced the HOST world copies for no change (84 ms frames vs 34 ms normal); (4) place ran the park fuse synchronously: 1.85 s,
+  because the weld compared every vertex with every earlier vertex of its cube-root-of-volume cell (O(n^2)).
+- TU3 (RECOVERED from the existing specs, no new IDA): pick-up 0x8287BF78 = AddPiece(ghost 1) held copy + 0x82866838 removal of the
+  committed piece (view rebuild); ghosts are never in SkateParkView, so the held copy has no collision; any view change marks the
+  view dirty and the fuserJob (0x827762D0 -> 0x827765C0) replaces the fused volume when done (INFERRED: off the game thread; who ticks
+  it NOT FOUND); the held item is its own entity (matrix only); DMO pick-up 82882988 removes the DMO; the camera's lines (82886500,
+  flags 1) see the GroundPool (static + fused park).
+- Fix: park_session::request_collision / poll_collision = the fuserJob (worker thread, its own mesh copy; the result installed when
+  the park still matches, a known input reused at once), used by pick-up, group pick-up, release, place, delete, style, undo / redo and
+  the editor entry; loads and leaving stay synchronous. park_fuse_weld (src/park_collision.cpp): the same cells, passes, order and
+  updates, partners from a 4 x tol grid (exact). Held items moving: park_session::update_ghost_vertices ->
+  DebugViewer / VulkanRenderer::update_dynamic_prop_vertices (vkCmdUpdateBuffer between barriers at the next frame's start, no host
+  wait). The HOST world copies (off-board / respawn BoardWorld, grab registry, grind provider) wait while the editor is open (the
+  skater is unspawned; leaving sets dirty and they sync then).
+- Checked (hidden, StartPark dist_startpark_full, Easy, `--dropper-open-at 40`, scratch profile; before = main df7608b + the
+  instrumentation only, built in the detached worktree ..\skate3-dropper-held-before): fused-collision hashes identical in both builds
+  at load / editor entry / after a place-back; load fuse 1845 -> 99 ms; grab frame 84-86 -> 47-48 ms (the job lands 3-4 frames later:
+  65-74 ms, the collision upload); place frame 1852 -> 45 ms (+ 72 ms when its job lands); carry frames 3.2-3.4 ms full uploads ->
+  0.04 ms in-place moves; camera with the held item in a valid spot pulled in on 41 / 54 and 65 / 74 frames -> 3 / 54 and 4 / 74 (before
+  the job lands). `--validation` run: 0 messages. park_collision_tests: the new weld = the old loop (kept as reference_weld) on 24
+  random clouds. A park DMO (bg_DMO_Glbl_RailLongFlatMed): its 66
+  triangles leave the collision on the pick-up frame (57877 -> 57811 dynamic triangles, no fuse job), carried with in-place moves
+  (camera never pulled in), placed -> spawned falling, triangles back. build-dropper-held Release (all modules ON, configured with
+  main's gesture-test exe) clean; ctest 161 / 161.
+- Not done / open: the collision upload when a fuse lands (CollisionWorld::set_dynamic: copy + BVH, 25-35 ms) is still one frame on
+  the game thread (TU3 builds its tree inside the job); a held valid <-> refused technique change and hover changes still re-upload the
+  props with vkDeviceWaitIdle; not run: a 700+ piece saved park, the open-world spawner (FE state 55, unchanged), a real pad on screen.
+  Logs + the run script / summary script: private/dropper-held/ (before2/3, after2/3, after4_validation, after6_dmo). The detached
+  worktree ..\skate3-dropper-held-before (the before exe, build dir build-before) can be deleted: rmdir its four junctions
+  (private, work, research\private, src\generated) first so nothing in main's folders is touched.
+
 NEXT UP 2026-11-09 (2026-11-08, Claude coordinator; user: "right notes these down dont worry about implementing them well
 start off with these tmr"): four bugs from the user's playtest, not looked at yet. Start here tomorrow:
 - Manual distance: the user says it "should count up not after landing". It should count up live while you

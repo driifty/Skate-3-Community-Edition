@@ -404,6 +404,7 @@ inline std::uint16_t fade_byte(const Drop& d){
 // placed prop is solid but the carried one (TU3's line batches see each DMO where it is, falling or not: 82764AB0 flag 2); each prop's
 // triangles (and each live park object's) are a body range of the collision world, moved in place while its body moves (physics_tick).
 inline std::size_t rebuild(skate3::viewer::DebugViewer& viewer,const std::string& map,const Drop* preview,bool collision){
+    const auto began=std::chrono::steady_clock::now(); // --park-edit-timing
     std::vector<skate3::assets::SkateVertex> vertices;std::vector<std::uint32_t> indices;std::vector<skate3::Triangle> tris=load_dynamic;
     if(collision)park_offset=tris.size(); // ==== DMO physics ====
     if(park_session::live&&collision)tris.insert(tris.end(),park_session::collision.begin(),park_session::collision.end()); // ==== skate.Park ==== fused park
@@ -489,11 +490,15 @@ inline std::size_t rebuild(skate3::viewer::DebugViewer& viewer,const std::string
     }
     const std::size_t casters=indices.size(); // the props cast; the live park's pieces (static world before) do not
     if(park_session::live)park_session::append_geometry(viewer,vertices,indices,park_ghosts); // ==== skate.Park ==== the live park's pieces
+    else park_session::ghosts_uploaded=false; // no held items' vertices in this upload (update_ghost_vertices)
     viewer.set_dynamic_props(vertices,indices,casters);
+    ++park_session::frame_cost.renders;park_session::frame_cost.render_ms+=park_session::elapsed_ms(began);
     if(collision)std::cout<<"DROPPER props upload: "<<drawn<<" objects, "<<vertices.size()<<" vertices"<<(vertices.empty()?"":", first material ")<<(vertices.empty()?0u:vertices.front().material)
              <<" at "<<(vertices.empty()?0.f:vertices.front().position[0])<<','<<(vertices.empty()?0.f:vertices.front().position[1])<<','<<(vertices.empty()?0.f:vertices.front().position[2])
              <<(collision?", collision "+std::to_string(tris.size())+" dynamic triangles":"")<<std::endl;
     if(collision){ // ==== DMO physics ==== the props' and the live park objects' ranges: moved in place as their bodies move
+        const auto collision_began=std::chrono::steady_clock::now();
+        struct Cost{std::chrono::steady_clock::time_point t;~Cost(){++park_session::frame_cost.collisions;park_session::frame_cost.collision_ms+=park_session::elapsed_ms(t);}}cost{collision_began};
         std::vector<std::pair<std::uint32_t,std::uint32_t>> bodies;
         for(const auto& r:drop_ranges)if(r.second>r.first)bodies.push_back(r);
         if(park_session::live)for(const auto& [serial,r]:park_session::object_ranges)if(r.second>r.first)
@@ -917,6 +922,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::optional<std::uint64_t> dropper_open_at;
         bool host_park_grinds=false; // ==== park grinds ==== --host-park-grinds: the old load-time copy of the live park's rails (no placed providers)
         std::string park_commit_test; // ==== park grinds ==== --park-commit-test NAME,X,Y,Z,YAW,FRAME
+        bool park_edit_timing=false; // ==== skate.Park editor ==== --park-edit-timing: one PARK_EDIT_FRAME line per editor frame (wall time, rebuilds; HOST diagnostic)
         std::string dropper_live_test;
         std::optional<std::uint64_t> dropper_reset_at;
         std::optional<std::uint64_t> autosave_at; // --autosave-at FRAME: a profile save then (HOST test hook for TU3's cMsgInitAutosave 0x478AA499)
@@ -1080,6 +1086,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--host-park-collision"){host_park_collision=true;continue;} // skate.Park pieces collide through their visible triangles
             if(arg=="--park-unfused-collision"){options.park_unfused_collision=true;continue;} // pieces keep their own meshes (no TU3 fuse)
             if(arg=="--host-park-grinds"){host_park_grinds=true;options.park_rails_in_map=true;continue;} // ==== park grinds ==== diagnostic: the old behaviour
+            if(arg=="--park-edit-timing"){park_edit_timing=true;park_session::trace_hash=true;continue;}
             if(arg=="--park-commit-test"&&i+1<argc){park_commit_test=argv[++i];continue;} // ==== park grinds ==== HOST test hook: commit a catalogue item at FRAME (park_editor::commit_test_item)
             if(arg=="--dump-tris"&&i+1<argc){std::string t=argv[++i];std::replace(t.begin(),t.end(),',',' ');std::istringstream in(t);std::array<float,4> v{};if(!(in>>v[0]>>v[1]>>v[2]>>v[3]))throw std::runtime_error("--dump-tris expects X,Y,Z,R");dump_tris=v;continue;} // diagnostic
             if(arg=="--hippy-trace"){hippy_trace=true;continue;} // ==== hippy ==== per-tick deck / root / COM / feet heights
@@ -8257,7 +8264,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         } else if(dropper_live::dragging) dropper_live::dragging.reset();
                         rb_held=rb_now;
                     }
-                    if(dropper_live::dirty){ // ==== object dropper ==== props changed: rebuild the worlds that copied the collision at load
+                    // HOST: the copies have no reader while the skate.Park editor is open (the skater is unspawned, 825C79E0); they are synced
+                    // after it closes (its leave uploads the collision and sets dirty)
+                    if(dropper_live::dirty&&!(park_editor::hand&&park_editor::hand->active())){ // ==== object dropper ==== props changed: rebuild the worlds that copied the collision at load
                         dropper_live::dirty=false;
                         const auto began=std::chrono::steady_clock::now();
                         try{ // ==== DMO physics ==== without the props whose bodies are awake (dropper_live::resting_asset, HOST)
@@ -8271,6 +8280,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         const std::size_t live_rails=sync_park_grinds(); // ==== park grinds ====
                         std::cout<<"DROPPER worlds synced: off-board/respawn "<<world.asset().triangles.size()<<" triangles, "<<live_rails<<" live grind rails ("<<(grind?grind->provider().primitives().size():0)<<" grind primitives), "<<grab_objects<<" grabbable props / "<<grab_splines<<" tGrab splines, "
                                  <<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-began).count()<<" ms\n";
+                        ++park_session::frame_cost.syncs;park_session::frame_cost.sync_ms+=park_session::elapsed_ms(began);
                     }
                     static bool test_opened=false; // one-shot: a park reload restarts the frame count
                     const bool test_open=!test_opened&&dropper_open_at&&viewer.presented_frames()==*dropper_open_at;test_opened|=test_open;
@@ -8640,7 +8650,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     park_editor::load_world_data(park_session::database(options.game_big_dir),options.game_big_dir);
                     enter.volumes=park_editor::volumes;
                     enter.camera_ceiling=true;enter.camera_ceiling_y=park_editor::camera_ceiling; // a6 = 1, f1 = world DDCCAD53668817DD (G+5866 / G+5860)
-                    editing_highlight_init=false;park_editor::place_spawner();park_session::rebuild_collision();if(park_editor::rebuild)park_editor::rebuild(true);
+                    editing_highlight_init=false;park_editor::place_spawner();{const bool collision_now=park_session::request_collision();if(park_editor::rebuild)park_editor::rebuild(collision_now);} // the marker's Add: the fuserJob
                     park_editor::load_budget(park_session::database(options.game_big_dir)); // the world's memory limits
                     menu->park_edit().options|=0xC0;
                     park_editor::hand->set_options(menu->park_edit().options,menu->park_edit().cursor_speed);
@@ -8682,6 +8692,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(open){
                     auto& pe=menu->park_edit();
                     const double dt=options.screenshot?1.0/60.0:frame_seconds;
+                    if(park_session::poll_collision()&&park_editor::rebuild)park_editor::rebuild(true); // a finished fuserJob (park_session.hpp)
                     XINPUT_GAMEPAD editor_pad{};if(found_slot>=0)editor_pad=pad_state.Gamepad;
                     if(menu_test_sticks[0][0]!=0.f||menu_test_sticks[0][1]!=0.f){editor_pad.sThumbLX=static_cast<SHORT>(menu_test_sticks[0][0]*32767.f);editor_pad.sThumbLY=static_cast<SHORT>(menu_test_sticks[0][1]*32767.f);}
                     if(menu_test_sticks[1][0]!=0.f)editor_pad.sThumbRX=static_cast<SHORT>(menu_test_sticks[1][0]*32767.f);
@@ -8744,7 +8755,27 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     park_session::item_techniques=std::move(techniques);park_session::ghost_technique=held_technique;
                     const bool ghosts_changed=ghosts.size()!=dropper_live::park_ghosts.size()||!std::equal(ghosts.begin(),ghosts.end(),dropper_live::park_ghosts.begin(),
                         [](const assets::ParkPiece& a,const assets::ParkPiece& b){return a.id==b.id&&a.rows==b.rows&&a.tint==b.tint;});
-                    if(ghosts_changed||techniques_changed){dropper_live::park_ghosts=std::move(ghosts);if(park_editor::rebuild)park_editor::rebuild(false);}
+                    if(ghosts_changed||techniques_changed){
+                        // TU3 moves a held item by its presentation entity's matrix: when only the held items' rows changed, their vertices
+                        // are rewritten in place (park_session::update_ghost_vertices); anything else re-uploads the dynamic props
+                        const auto began=std::chrono::steady_clock::now();
+                        const bool moved_only=!techniques_changed&&park_session::update_ghost_vertices(viewer,ghosts);
+                        if(moved_only){++park_session::frame_cost.moves;park_session::frame_cost.move_ms+=park_session::elapsed_ms(began);}
+                        dropper_live::park_ghosts=std::move(ghosts);
+                        if(!moved_only&&park_editor::rebuild)park_editor::rebuild(false);}
+                    if(park_edit_timing){ // --park-edit-timing: this frame's wall time (since the last editor frame) and the host's rebuilds in it
+                        static std::optional<std::chrono::steady_clock::time_point> last_frame;const auto frame_now=std::chrono::steady_clock::now();
+                        const double frame_ms=last_frame?std::chrono::duration<double,std::milli>(frame_now-*last_frame).count():0.0;last_frame=frame_now;
+                        auto& c=park_session::frame_cost;const auto& hv=park_editor::hand->hover();
+                        const auto* hr=hv?park_session::recipe(park_editor::recipe_of(hv->handle)):nullptr;
+                        std::cout<<"PARK_EDIT_FRAME "<<viewer.presented_frames()<<" frame_ms "<<frame_ms<<" mode "<<park_editor::hand->mode()<<" held "<<park_editor::hand->held_items().size()
+                                 <<" state "<<park_editor::hand->held_state()<<" hover "<<(hr?hr->name:std::string("-"));
+                        if(park_editor::hand->holding()){const auto f=park_editor::hand->held_frame();std::cout<<" at "<<f[3][0]<<','<<f[3][1]<<','<<f[3][2];}
+                        std::cout<<" | fuse "<<c.fuses<<' '<<c.fuse_ms<<" ms, upload "<<c.renders<<' '<<c.render_ms<<" ms, move "<<c.moves<<' '<<c.move_ms<<" ms, collision "<<c.collisions<<' '<<c.collision_ms
+                                 <<" ms, sync "<<c.syncs<<' '<<c.sync_ms<<" ms, eye "<<park_editor::hand->camera().eye[0]<<','<<park_editor::hand->camera().eye[1]<<','<<park_editor::hand->camera().eye[2]
+                                 <<" dist "<<park_editor::hand->camera().distance<<'\n';
+                        c={};
+                    }
                     // The marker pieces' location ribbons (0x82866AD8, RECOVERED, research/park_editor/remaining.md 6.3): every terrain piece
                     // with a terrain_vi record (piece+0xF0 != -1), keyed by its state byte piece+0xE4 (vt+76: the hovered piece 0x82887B78
                     // and the group members 0x82887D50 get cursor+12 != 0, the held items their held state 1..5, the rest 0), in the

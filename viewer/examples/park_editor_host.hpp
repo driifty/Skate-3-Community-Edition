@@ -253,8 +253,8 @@ inline void apply(Snapshot s) {
     park_session::park.objects = std::move(s.second);
     hidden.clear();
     park_session::park.dirty = true;
-    park_session::rebuild_collision();
-    if (rebuild) rebuild(true);
+    const bool now = park_session::request_collision(); // the fuserJob (park_session.hpp)
+    if (rebuild) rebuild(now);
 }
 inline bool step(std::deque<Snapshot>& from, std::deque<Snapshot>& to) {
     if (from.empty()) return false;
@@ -1057,10 +1057,15 @@ inline void ensure(skate3::viewer::DebugViewer& viewer, const std::optional<std:
     };
     world.pick_up = [](const sa::GodHandItem& hover) {
         // terrain vt+48 0x8287BF78: AddPiece(ghost 1) of a held copy (a serial), then 0x82866838 of the committed piece (view rebuilt);
-        // the port hides its record until the commit re-keys it (ParkState::recommit)
+        // the port hides its record until the commit re-keys it (ParkState::recommit). The removal is a view change, so the fuserJob
+        // re-fuses the park without the piece (collision_bake.md 2.4, operations.md 8): the held copy is a ghost with no collision,
+        // and the committed piece's collision leaves the world once the job is done (before: it stayed where the piece was picked up,
+        // and the editor camera's sphere casts from the held item hit it). A DMO (82882988: 828839A0 removes it, the held copy is a
+        // SelectableObject) leaves its own-mesh part at once.
         if (park_session::park.piece(static_cast<std::uint32_t>(hover.handle))) { park_session::park.take_terrain_key(); park_session::park.rebuild_view(); }
         hidden.insert(hover.handle);
-        if (rebuild) rebuild(true);
+        const bool now = park_session::request_collision();
+        if (rebuild) rebuild(now);
         return std::vector<sa::GodHandItem>{hover};
     };
     world.commit = [](std::span<const sa::GodHandItem> held) { // provider vt+52 (terrain 0x8287BE50 / DMO 0x82882918)
@@ -1083,13 +1088,14 @@ inline void ensure(skate3::viewer::DebugViewer& viewer, const std::optional<std:
         }
         rebuild_teleporters();
         park_session::park.dirty = true;
-        park_session::rebuild_collision();
-        if (rebuild) rebuild(true);
+        const bool now = park_session::request_collision(); // the Add marks the view dirty: the fuserJob (park_session.hpp)
+        if (rebuild) rebuild(now);
         std::cout << "PARK_EDITOR placed " << held.size() << " item(s); park " << park_session::park.pieces.size() << " pieces, " << park_session::park.objects.size() << " objects\n";
     };
     world.release = [](std::span<const sa::GodHandItem> held) { // vt+32: drop the held copy (new items vanish, picked ones come back)
         for (const auto& i : held) { fresh.erase(i.handle); hidden.erase(i.handle); }
-        if (rebuild) rebuild(false);
+        const bool now = park_session::request_collision(); // a picked-up piece is solid again (the fuse before the pick-up comes back)
+        if (rebuild) rebuild(now);
     };
     world.remove = [](std::span<const sa::GodHandItem> items) { // vt+36: delete
         bool any = false;
@@ -1099,7 +1105,7 @@ inline void ensure(skate3::viewer::DebugViewer& viewer, const std::optional<std:
             any |= park_session::park.remove(static_cast<std::uint32_t>(i.handle));
             hidden.erase(i.handle);
         }
-        if (any) { rebuild_teleporters(); park_session::park.dirty = true; park_session::rebuild_collision(); if (rebuild) rebuild(true); }
+        if (any) { rebuild_teleporters(); park_session::park.dirty = true; const bool now = park_session::request_collision(); if (rebuild) rebuild(now); }
         return any;
     };
     hand = std::make_unique<sa::GodHand>(tunings, std::move(world));
@@ -1376,7 +1382,8 @@ inline sa::ParkEditModel::Sim make_sim(skate3::viewer::DebugViewer& viewer, std:
             if (park_session::park.piece(static_cast<std::uint32_t>(i.handle))) { park_session::park.take_terrain_key(); terrain = true; }
         if (terrain) park_session::park.rebuild_view();
         for (const auto& i : items) hidden.insert(i.handle);
-        if (rebuild) rebuild(true);
+        const bool now = park_session::request_collision(); // as a single pick-up: the members leave the collision (fuserJob)
+        if (rebuild) rebuild(now);
         return hand->hold_new(items, true);
     };
     s.spawner_selected = [] { // 0x8288DCC8: a held or highlighted record is the start marker
@@ -1430,7 +1437,7 @@ inline sa::ParkEditModel::Sim make_sim(skate3::viewer::DebugViewer& viewer, std:
             std::cout << "PARK_EDITOR style " << r->name << " -> " << sibling->name << '\n';
             changed = true;
         }
-        if (changed) { park_session::park.dirty = true; park_session::rebuild_collision(); if (rebuild) rebuild(true); }
+        if (changed) { park_session::park.dirty = true; const bool now = park_session::request_collision(); if (rebuild) rebuild(now); }
         return changed;
     };
     s.snapshot = [] { snapshot(); };

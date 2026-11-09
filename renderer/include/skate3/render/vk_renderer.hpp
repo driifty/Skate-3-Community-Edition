@@ -250,6 +250,10 @@ public:
     // caster_indices: how many of the first indices also cast into the dynamic shadow maps (default: all).
     void upload_dynamic_props(std::span<const assets::SkateVertex>, std::span<const std::uint32_t> indices, std::size_t caster_indices = ~std::size_t{0},
                               DynamicPropRanges ranges = {});
+    // Rewrites vertices [first, first + n) of the last upload_dynamic_props in place (same indices, ranges and casters), copied at the
+    // start of the next frame's command buffer behind pipeline barriers: no device wait, no reallocation (the skate.Park editor's held
+    // items moving). False (nothing queued) when the range is outside that upload or too much is queued: upload again instead.
+    bool update_dynamic_prop_vertices(std::uint32_t first, std::span<const assets::SkateVertex>);
     // Uploads visual map geometry, materials and RGBA8 mip-0 textures; mips are
     // generated on the GPU with a box filter (approximation: original mips are
     // not in the .skate intermediate). Texture ids are one-based; slot 0 = white.

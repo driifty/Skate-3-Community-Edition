@@ -367,6 +367,11 @@ struct VulkanRenderer::Impl {
     // them shadow-view entities of type 0x42 in TU3 (TerrianPresEntity, DMO entities): the far set's casters, in cull runs.
     std::vector<CullRun> prop_shadow_runs;
     float prop_top = -INFINITY;            // highest vertex of the dynamic props
+    // update_dynamic_prop_vertices: vertex bytes written in place at the start of the next frame's command buffer (offset, bytes),
+    // and the uploaded vertices' heights (prop_top kept exact: the max over the vertices the indices reference, as at upload).
+    std::vector<std::pair<VkDeviceSize, std::vector<std::uint8_t>>> prop_vertex_updates;
+    std::vector<float> prop_heights;
+    std::vector<std::uint8_t> prop_referenced;
     std::vector<std::uint8_t> material_culls_back; // per uploaded map material: visual_material_flags::culls_back
     struct ParkShadowState {
         bool park = false, draw = false;
@@ -3600,6 +3605,24 @@ struct VulkanRenderer::Impl {
             if (cmd_set_checkpoint) cmd_set_checkpoint(cb, reinterpret_cast<const void*>(static_cast<std::uintptr_t>(checkpoint_frame * 64 + pass)));
         };
         checkpoint(0);
+        if (!prop_vertex_updates.empty() && prop_vertices.buffer) { // update_dynamic_prop_vertices: in place, ahead of every pass
+            // The barriers' first scopes hold the earlier frames' commands on this queue (frames in flight still reading the buffer)
+            // and this frame's copies: no host wait.
+            VkMemoryBarrier before{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+            before.srcAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT;
+            before.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+            vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &before, 0, nullptr, 0, nullptr);
+            for (const auto& [offset, bytes] : prop_vertex_updates)
+                for (std::size_t at = 0; at < bytes.size(); at += 65536) {
+                    const auto n = std::min<std::size_t>(65536, bytes.size() - at); // vkCmdUpdateBuffer: <= 65536 bytes, multiples of 4
+                    vkCmdUpdateBuffer(cb, prop_vertices.buffer, offset + at, n, bytes.data() + at);
+                }
+            VkMemoryBarrier after{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+            after.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+            after.dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT;
+            vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT, 0, 1, &after, 0, nullptr, 0, nullptr);
+            prop_vertex_updates.clear();
+        }
         read_timing();
         if (timing_pool) {
             vkCmdResetQueryPool(cb, timing_pool, frame * 3, 3);
@@ -4671,8 +4694,28 @@ void VulkanRenderer::upload_dynamic_props(std::span<const assets::SkateVertex> v
     ranges.highlight_first = std::min(ranges.highlight_first, ranges.outline_first);
     ranges.ghost_first = std::min(ranges.ghost_first, ranges.highlight_first); // ==== DMO ghost ====
     impl_->prop_ranges = ranges;
+    impl_->prop_vertex_updates.clear(); // they were for the buffer this upload replaces
+    impl_->prop_heights.resize(v.size());
+    impl_->prop_referenced.assign(v.size(), 0);
+    for (std::size_t k = 0; k < v.size(); ++k) impl_->prop_heights[k] = v[k].position[1];
+    for (std::size_t k = 0; k + 2 < i.size(); k += 3)
+        if (i[k] < v.size()) for (std::size_t c = 0; c < 3; ++c) if (i[k + c] < v.size()) impl_->prop_referenced[i[k + c]] = 1;
     impl_->upload(impl_->prop_vertices, v.data(), v.size_bytes(), static_cast<std::uint32_t>(v.size()));
     impl_->upload(impl_->prop_indices, i.data(), i.size_bytes(), static_cast<std::uint32_t>(i.size()), VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
+}
+bool VulkanRenderer::update_dynamic_prop_vertices(std::uint32_t first, std::span<const assets::SkateVertex> v) {
+    auto& m = *impl_;
+    if (v.empty()) return true;
+    if (!m.prop_vertices.buffer || std::size_t{first} + v.size() > m.prop_vertices.count || std::size_t{first} + v.size() > m.prop_heights.size()) return false;
+    std::size_t queued = v.size_bytes();
+    for (const auto& u : m.prop_vertex_updates) queued += u.second.size();
+    if (queued > (8u << 20)) return false; // a large rewrite: the caller re-uploads instead
+    const auto* bytes = reinterpret_cast<const std::uint8_t*>(v.data());
+    m.prop_vertex_updates.emplace_back(VkDeviceSize{first} * sizeof(assets::SkateVertex), std::vector<std::uint8_t>(bytes, bytes + v.size_bytes()));
+    for (std::size_t k = 0; k < v.size(); ++k) m.prop_heights[first + k] = v[k].position[1];
+    m.prop_top = -INFINITY;
+    for (std::size_t k = 0; k < m.prop_heights.size(); ++k) if (m.prop_referenced[k]) m.prop_top = std::max(m.prop_top, m.prop_heights[k]);
+    return true;
 }
 void VulkanRenderer::upload_lines(std::span<const LineVertex> v) {
     impl_->upload(impl_->lines, v.data(), v.size_bytes(), static_cast<std::uint32_t>(v.size()));
