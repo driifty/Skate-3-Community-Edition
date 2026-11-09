@@ -199,6 +199,8 @@ public:
     void set_gizmos_visible(bool visible);
     // Host text entry (e.g. a cheat code typed on the keyboard): suspends the viewer's own key controls (Esc, letters, digits).
     void set_text_input(bool active);
+    // ==== cheat codes ==== mcfly (hoverboards): draw the board's trucks and wheels at zero scale, the deck as usual.
+    void set_board_trucks_hidden(bool hidden);
 
     // Camera: follow a published body (orbit with right-drag, wheel = distance), or free-fly.
     void follow(std::optional<std::uint32_t> stable_id);

@@ -4,6 +4,7 @@
 // gives it (research/PAUSE_SUBMENUS.md has the evidence: FE states, natives, return shapes).
 #include "skate3/assets/retail_screen.hpp"
 #include <array>
+#include <functional>
 
 namespace skate3::assets {
 
@@ -71,10 +72,14 @@ public:
     // Cheat code entry (option 0): the host feeds typed characters while entering() is true.
     bool entering() const { return entering_ && RetailScreen::is_open(); }
     bool code_empty() const { return code_.empty(); }
-    void type(char c);
+    void type(char c); // as typed: TU3 compares the code case-sensitively (StringCompare 0x82AE89B0), so the host passes Shift
     void erase();
     void submit();
-    std::string last_result; // the TU3 popup text of the last code (English), for the host to show
+    // The accepted text (KeyboardAcceptCallback 0x82655F98, at most 32 characters) goes to the host, which runs the compare and the
+    // effect handler (cheat_codes.hpp: they need the game mode, the profile and the world) and shows TU3's popup. Unset (screen-only
+    // use): the compare runs here with free skate assumed and the popup text goes to the header.
+    std::function<void(const std::string& code)> on_code;
+    std::string last_result; // the popup text id of the last code (cheats::Outcome::text when the host leaves on_code unset)
 protected:
     void on_open() override { entering_ = videos_ = false; code_.clear(); }
     std::optional<AptValue> native(std::string_view object, std::string_view method, std::span<const AptValue> args) override;

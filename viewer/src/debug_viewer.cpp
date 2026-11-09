@@ -222,6 +222,7 @@ struct DebugViewer::Impl {
     float follow_distance = 6.f;
     bool low_camera = false;
     bool text_input = false; // host text entry: the viewer's own key controls are suspended
+    bool board_trucks_hidden = false; // ==== cheat codes ==== mcfly: the trucks and wheels drawn at zero scale (0x8278E270)
     bool low_camera_initialized = false;
     Vec3 low_camera_position{};
     float follow_speed = 0.f;
@@ -1426,6 +1427,13 @@ struct DebugViewer::Impl {
                                             board_wobble_tilt, board_wobble_squish);
                 }
                 else for(std::size_t i=0;i<7;++i) poses[i]=multiply(poses[i],options.board_inverse_rest[i]);
+                // ==== cheat codes ==== hoverboards (mcfly): TU3's pose pass 0x8278E270 sets the local scale of Truck_Front and
+                // Truck_Back to (0, 0, 0, 1), and the wheels below them in the skater presentation hierarchy go with them. The port's
+                // board is seven independent rigid bodies (0..3 wheels, 4 / 5 trucks, 6 deck), so the six non-deck bodies get the zero
+                // scale about their own pose origin; the deck and the physics are untouched.
+                if (board_trucks_hidden)
+                    for (std::size_t i = 0; i < 6; ++i)
+                        for (unsigned c = 0; c < 3; ++c) for (unsigned r = 0; r < 3; ++r) poses[i][c * 4 + r] = 0.f;
                 if (extra_actors.empty()) {
                     posed_board = skin_rigid_vertices(*rigid_board, poses);
                     if (character) {
@@ -1627,6 +1635,7 @@ void DebugViewer::set_body_shape(std::uint32_t id, BodyShape shape) { impl_->sha
 void DebugViewer::set_body_debug_visible(bool visible) { impl_->body_debug_visible = visible; }
 void DebugViewer::set_gizmos_visible(bool visible) { impl_->params.show_gizmos = visible; }
 void DebugViewer::set_text_input(bool active) { impl_->text_input = active; }
+void DebugViewer::set_board_trucks_hidden(bool hidden) { impl_->board_trucks_hidden = hidden; }
 void DebugViewer::clear_bodies() {
     impl_->snapshot.reset();
     impl_->follow_id.reset();

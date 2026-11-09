@@ -36,7 +36,7 @@ Fixes to the shared Apt runtime found by these movies:
 | Crossbar row | Movie | FE state | Port class | Real behaviour | HOST / not ported |
 |---|---|---|---|---|---|
 | Learn > Trick Guide | tricks/trickguide | 14 | TrickGuideScreen | 8 categories / sub-categories / 217 tricks with titles, descriptions, gesture + button rows (scoring_trickcategory / tricksubcategory / scoring_trick, gFETrickGuideGestures 0x830273C8, buttons 0x83027350) | 3D NIS demo not ported |
-| Options > Extras | main/extras | 18 | ExtrasScreen | 7 options; cheat code entry (PC keyboard; codes from 0x83025F00, popup texts EN); Videos list | promo codes are online (Flow 134..136); videos need a VP6 player; licences text screen; cheat effects not applied |
+| Options > Extras | main/extras | 18 | ExtrasScreen | 7 options; cheat code entry (PC keyboard, case-sensitive; table 0x83025F00, handler 0x82656198, TU3's popups; the effects: research/CHEAT_CODES.md); Videos list | promo codes are online (Flow 134..136); videos need a VP6 player; licences text screen; cheat effects partly ported (CHEAT_CODES.md section 7) |
 | Extras > Credits | extras/credits | 25 | CreditsScreen | rolls the retail data/credits/credits.txt (FECredits natives) | - |
 | SinglePlayer > Profile: Career | profile/offline_skateProfile | 61 | ProfileScreen | progression (6 milestone rows + 15 challenge groups with real totals, 159 overall), 47 stats, 35 personal bests, tabs | no career save: values 0; milestone lock rule INFERRED; group icons (LoadAssetByName names) not resolved; gamer card / achievements are Xbox LIVE |
 | Options > Music Player | musicplayer/musicplayertest | 26 | MusicPlayerScreen | 45 songs (aud_playlists ipod_playlist), volume, Interactive / Playlist, edit mode, on/off (never empty), play marker | song names live in audio\music\ipod.mpf (not decoded): "Track N / Unknown Artist"; no audio playback |
@@ -317,6 +317,7 @@ right after a load. Verified hidden: the card shows the skater from the front, h
 ## Test flags (deck viewer)
 
 `--menu-screen ROW` opens a row's screen at start and prints its missing natives / events at exit; `--menu-input
-"frame:action,..."` (up down left right select back option legend tab_next tab_previous pause type=TEXT enter_code); `--menu-trace`
+"frame:action,..."` (up down left right select back option legend tab_next tab_previous pause type=TEXT enter_code screen=ROW
+spawn_picker; `career/` / `picker/` / `freeplay/` prefixes limit a token to that mode); `--menu-trace`
 adds the movies' trace() output and the live instance tree (with shape texture ids); `--on-screen-help analyzer|meter` presets the
 On Screen Help flags. Always run hidden (`--hidden`).

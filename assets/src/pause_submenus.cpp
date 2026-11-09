@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Native sides of the pause crossbar's offline submenus (evidence: research/PAUSE_SUBMENUS.md).
 #include "skate3/assets/pause_submenus.hpp"
+
+#include "skate3/assets/cheat_codes.hpp"
 #include "skate3/assets/apt_script.hpp"
 #include "skate3/assets/attrib_vlt.hpp"
 #include "skate3/assets/save_hooks.hpp"
@@ -170,15 +172,6 @@ namespace {
 constexpr std::array<const char*, 7> kExtrasOptions{"ID_EXTRA_CHEAT_CODE", "ID_EXTRA_EMERICA_SHOE_CODE", "ID_EXTRA_ETNIES_SHOE_CODE",
                                                     "ID_EXTRA_PRE_SELL_CODE", "ID_EXTRA_CREDITS", "ID_EXTRA_LICENSES", "ID_SKATE_REEL_VIDEOS"};
 constexpr std::array<const char*, 2> kVideos{"ID_ATTRACT_VIDEO", "ID_EXTRA_VIDEO_1"}; // fe_movie entries shown in Extras
-// The cheat table at 0x83025F00 (code -> the popup the effect handler 0x82656198 shows, English).
-struct Cheat { const char* code; const char* result; };
-constexpr std::array<Cheat, 6> kCheats{{
-    {"streetsweeper", "All object locations have been reset"},
-    {"zombie", "Zombie Mode Enabled"},
-    {"miniskaters", "Mini Skater Mode Enabled"},
-    {"mcfly", "Hoverboard Mode Enabled"},
-    {"deadspacetoo", "Isaac Clarke Unlocked"},
-    {"dontbesomayo", "Miracle Whip items unlocked"}}};
 } // namespace
 ExtrasScreen::ExtrasScreen(std::shared_ptr<const AptMovieContext> movie) : RetailScreen(std::move(movie), "Extras", {}) {}
 bool ExtrasScreen::is_open() const { return RetailScreen::is_open() || (credits_ && credits_->is_open()); }
@@ -191,15 +184,23 @@ void ExtrasScreen::show_code() {
     const AptValue args[] = {AptValue::of("#Enter Cheat Code: " + code_ + "_"), AptValue::of("Normal")};
     call_on("mExtras.panel", "SetHeader", args);
 }
-void ExtrasScreen::type(char c) { if (entering_ && code_.size() < 32) { code_.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c)))); show_code(); } }
+void ExtrasScreen::type(char c) { if (entering_ && code_.size() < cheats::kMaxCodeLength) { code_.push_back(c); show_code(); } }
 void ExtrasScreen::erase() { if (entering_ && !code_.empty()) { code_.pop_back(); show_code(); } }
-void ExtrasScreen::submit() { // KeyboardAcceptCallback 0x82655F98 -> the code table compare (0x82656080)
+void ExtrasScreen::submit() { // KeyboardAcceptCallback 0x82655F98 -> event 0x416E18F6 -> 0x82655288 -> the compare 0x82656080
     if (!entering_) return;
     entering_ = false;
-    last_result = "Verification failed. Key is invalid. Please check that the code was entered correctly.";
-    for (const auto& cheat : kCheats) if (code_ == cheat.code) last_result = cheat.result;
-    events.push_back("Extras code '" + code_ + "': " + last_result);
-    const AptValue args[] = {AptValue::of("#" + last_result), AptValue::of("Normal")};
+    const AptValue title[] = {AptValue::of("ID_MAIN_MENU_EXTRAS"), AptValue::of("Normal")}; // the system keyboard closes
+    call_on("mExtras.panel", "SetHeader", title);
+    if (on_code) {
+        last_result.clear();
+        events.push_back("Extras code '" + code_ + "' accepted (keyboard)");
+        on_code(code_);
+        return;
+    }
+    cheats::State local;
+    last_result = cheats::enter(code_, true, local).text;
+    events.push_back("Extras code '" + code_ + "': " + last_result + " (no host: free skate assumed, nothing applied)");
+    const AptValue args[] = {AptValue::of(last_result), AptValue::of("Normal")};
     call_on("mExtras.panel", "SetHeader", args);
 }
 bool ExtrasScreen::input(FeInput in) {
