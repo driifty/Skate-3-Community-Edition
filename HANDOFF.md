@@ -1,3 +1,46 @@
+WORLD DMOS: THE OPEN WORLD'S STREAMED DYNAMIC MAP OBJECTS (2026-11-09, Claude side session, branch `world-dmos` stacked on
+`dropper-held` 7a42c7d (off main df7608b), same worktree `..\skate3-dropper-held` and build dir `build-dropper-held`; user: "go through
+and get all the dmo data for the world so the maps have dmos now"). Not merged, not pushed. Merging world-dmos brings dropper-held
+with it. Full write-up: research/WORLD_DMOS.md (TU3 table, port table, open points); the dump-by-dump read: the session notes
+folder's world-dmos-tu3.md.
+- Before: the open-world maps had no streamed DMOs at all (bins, benches, newspaper boxes, barriers, rails); only props the player
+  spawned or SKATER.P records of catalogue models were live.
+- TU3 (RECOVERED; IDA copy research/private/tu3/symbols/sk83_tu3-worlddmo.i64, dump worlddmo/run1 + the earlier pe-* dumps):
+  each Sim cell's tDMOData record (0x00EB001D) becomes a streamed locator chunk (82C9B540 -> RegDMOArena 8285B080 ->
+  AddStreamedLocatorData 82C4EFF0); AddLocatorsForStreamedLocatorChunk 82C4F228 makes one passive locator per 128-byte entry (id
+  +0x60, model +0x70 = the Instance_DMO +0x68 ModelMan key, transform = initial = the matrix; a SKATER.P record of the id replaces
+  the transform). Nothing spawns with the cell: CensusMan's round robin (826B71F0) gives the dynamic objects every 4th turn;
+  826B7980 with livingworld_census_ranges/dynamicobjects (inner 0, outer 90, cull 100, shift 0) culls live objects beyond 100 m
+  (826BAD98) and spawns passive locators within 90 m nearest first (826B9D58: FindNear max 256, budget 49 a turn / 100 on the
+  initial fill, skip disabled / attached / deleted (flag 4)); SpawnDynamicObject 826B8830 caps live dynamic objects at 49.
+- Port: assets park_world_data `load_world_dmos` reads the world's own Sim stream at map load (base world<Stream>.big or the DLC
+  pack); tools/deck_viewer/world_dmos.hpp (locators, census rules, ranges from db.big); main.cpp loads each model's
+  parkassets.big 0x<id>.rx2 through the dropper loader (a catalogue item's name when it is one) into the objects and the palette,
+  applies the SKATER.P records by locator id (world_spawner::record_transforms), and runs `world_dmo_census` after each frame's and
+  each script tick's DMO physics: spawned objects are live props with the locator id (asleep bodies, collision, distance fade,
+  grind rails, grab splines, off-board pushing); a culled object's locator keeps its last transform; the dropper's delete of a world
+  object = flag 4 (not respawned this session). The HOST world copies (off-board / respawn BoardWorld) now hold every passive
+  world DMO at its transform, so census changes only refresh the grab registry (`dropper_live::census_dirty`). The open-world
+  distance fade rewrites a fading prop's opacity bytes in place (dropper_live::uploaded / ghost_ranges ->
+  update_dynamic_prop_vertices) instead of re-uploading every prop when only bytes changed. Flags: `--no-world-dmos` (HOST
+  diagnostic, the old behaviour), `--world-dmo-trace`. New test world_dmos_census (data-free census rules); manifest entry added.
+- Checked (hidden, Easy, scratch profile): University 479 entries / 479 locators / 42 of 42 models (375 ms read), initial fill
+  +19 within 90 m of the spawn (bins, newspaper dispensers, vending machines, a mailbox) on the ground at their authored
+  transforms, 4959 vertices, 4225 collision triangles; DownTown 800 / 40 of 45 models (14 instances have no parkassets.big model:
+  Bench_DMO 3, DMO_RailLong_Low 1, MailBox_DMO 6, PicnicTable_Wood 2, TrafficBarrier_DMO 2), +29 then +1; Industrial 180 / 28 of 31
+  (18 without: DMO_Glbl_woodenPalette 10, PicnicTable_Wood 5, TrafficBarrier_DMO 3), +14, copies + 36406 passive DMO triangles.
+  Moving (University road_push_coast from -127.6,49.6,15.4): culls beyond 100 m and spawns within 90 m while pushing, ~2 ms per
+  census change, no full world-copy re-sync. DownTown standing: fade 48 full re-uploads -> 4 full + 43 in-place rewrites.
+  `--validation` 0 messages. 37 regression scripts with / without `--no-world-dmos`: 36 / 37 identical SCRIPT_DONE (wallride.txt only
+  outside its documented --advance-ticks 60 setup; identical inside it). The user's own PS3 profile copy (2 Pixel Black Box): its 512 records = 328 University + 148 DownTown + 36
+  Industrial stream locator ids (confirms +0x60); restore() used to put every record into each district (overlapping bounds,
+  510 / 465 / 498 props); now a record belongs to the map whose stream holds its locator; an autosave leaves the leaf unchanged. build-dropper-held Release (all modules ON) clean; ctest 162 / 162
+  (world_dmos_census added). Logs and scripts: private/world-dmos/.
+- PROVISIONAL / open: 826B9D58's priority / overlap / eviction rules not ported; objects spawn asleep (the BodyState is NOT FOUND);
+  no new SKATER.P records for moved world objects (existing ones are rewritten); the 8 models only in the worlddmo.big bundles are not
+  loaded (32 instances); no cell streaming in the port (the whole map is loaded, a culled object's locator keeps its transform);
+  mission DMOs and DLC worlds not run.
+
 PARK EDITOR HELD ITEMS: COLLISION AND THE GRAB HITCH (2026-11-09, Claude side session, branch `dropper-held` off main df7608b,
 worktree `..\skate3-dropper-held`, build dir `build-dropper-held`; user playtest: in the skate.Park editor (LB + B in a park) "when
 holding them their collision is extremely buggy and drops frames when grabbing it"). Not merged, not pushed. Full write-up with the

@@ -928,6 +928,24 @@ inline bool catalogue_model(std::uint64_t model) {
     if (catalog) for (const auto& c : *catalog) if (c.arena_id == model) return true;
     return false;
 }
+// ==== world DMOs ==== every persistence record's transform by locator id (any model, any world): AddLocatorsForStreamedLocatorChunk
+// 82C4F228 replaces a streamed locator's transform with its record's (tPersistentLocatorData mTransform: quaternion + position).
+inline std::map<std::uint64_t, sa::ParkRows> record_transforms() {
+    std::map<std::uint64_t, sa::ParkRows> out;
+    auto& profile = PauseMenuHost::profile_save();
+    if (profile.path().empty()) return out;
+    const auto* leaf = profile.leaf(sa::save_tag::dynamic_objects_group, sa::kSaveDynamicObjectsTag);
+    if (!leaf || leaf->tuples.empty()) return out;
+    try {
+        const auto s = sa::decode_save_dynamic_objects(*leaf);
+        for (const auto& raw : s.locators) {
+            const auto l = sa::read_dynamic_locator(raw);
+            const auto r = sa::park_piece_rotation(l.rotation);
+            out[l.locator_id] = sa::ParkRows{{r[0], r[1], r[2], {l.position[0], l.position[1], l.position[2]}}};
+        }
+    } catch (const std::exception& e) { std::cout << "WORLD_DMOS SKATER.P DynamicObjectsBackEnd::Data unreadable: " << e.what() << '\n'; }
+    return out;
+}
 // Read once per map per process (in-place reloads keep the live list): the records of catalogue DMOs inside this map. nullopt when
 // the profile has none (the host's layout file stays the source).
 inline std::optional<std::vector<Prop>> restore(const std::string& stem, const skate3::CollisionWorld& world, const std::vector<sa::DropperCatalogItem>& items) {

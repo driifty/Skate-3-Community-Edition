@@ -210,6 +210,13 @@ add_executable(skate3_board_animation_tests board_animation_tests.cpp)
 target_link_libraries(skate3_board_animation_tests PRIVATE skate3_anim_host skate3_core)
 get_filename_component(_board_animation_trace "${CMAKE_CURRENT_SOURCE_DIR}/../../research/private/board-animation-ref-stage/trace.txt" ABSOLUTE)
 add_test(NAME board_animation_vs_rust COMMAND skate3_board_animation_tests "${_board_animation_trace}")
+# ==== world DMOs ==== the dynamic-object census rules (world_dmos.hpp, research/WORLD_DMOS.md); data-free
+add_executable(skate3_world_dmos_tests world_dmos_tests.cpp)
+target_link_libraries(skate3_world_dmos_tests PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_world_dmos_tests PRIVATE /W4 /WX /permissive-)
+endif()
+add_test(NAME world_dmos_census COMMAND skate3_world_dmos_tests)
 
 if(TARGET skate3_missions)
   target_link_libraries(skate3_deck_viewer PRIVATE skate3_missions)

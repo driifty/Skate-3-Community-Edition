@@ -131,6 +131,24 @@ std::vector<ParkLocation> load_park_viewports(const AttribDatabase& db, std::str
 std::vector<ParkLocation> load_park_viewports(const ParkWorldFields& fields, const ParkWorldArchives& archives,
                                               ParkWorldReport* report = nullptr);
 
+// ---- streamed dynamic map objects (the world's DMOs) ----
+// pegasus tDMOData, Sim arena record 0x00EB001D (Unfix 82961078 / Fixup 829610E0; ProcessDMOData 82C9B540), research/LIVING_WORLD.md
+// and research/WORLD_DMOS.md. Header 0x20: u32 0, u32 count, u32 count, u32 entries offset (0x20), u32 strings offset; 128-byte
+// entries: 4 vec4 rows (0..2 the unit axes, 3 the position), vec4 aabb min / max (world space), u64 id_a +0x60, u64 guid +0x68
+// (= tWayPointData's dmo_guid), u64 model +0x70 (the model's arena id = its Instance_DMO record +0x68, the LW ModelMan key; the
+// same id names the model's own .rx2 in content/parkassets.big), u32 runtime slot +0x78 (Fixup clears it), u32 name offset +0x7C.
+inline constexpr std::uint32_t kDmoData = 0x00EB001D;
+struct WorldDmo {
+    ParkRows rows{};
+    std::array<float, 3> aabb_min{}, aabb_max{};
+    std::uint64_t id_a = 0, guid = 0, model = 0;
+    std::string name;                                    // "<instance>_<ids>::[<ids>]_HighLOD" as authored
+};
+std::vector<WorldDmo> parse_arena_dmos(std::span<const std::uint8_t> arena);
+// Every DMO of the world's own stream (WorldStream: the base game's content/world<Stream>.big, else the first DLC pack holding
+// data/content/world/stream/<Stream>), each unique Sim arena once, in the stream's asset order. Empty without a WorldStream.
+std::vector<WorldDmo> load_world_dmos(const ParkWorldFields& fields, const ParkWorldArchives& archives, ParkWorldReport* report = nullptr);
+
 // ---- the Save Park screenshot camera, 0x82516598 (RECOVERED) ----
 inline constexpr float kScreenshotCastLength = 20.0f;  // 0x820996EC: end = position + 20 * z row (vmaddfp)
 inline constexpr float kScreenshotCastRadius = 1.5f;   // 0x822249B4
