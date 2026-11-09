@@ -1,3 +1,9 @@
+TODO (user, 2026-11-09: "make a note that in the config file should have a toggle for dmos"; not implemented yet): the testers'
+config.ini (tools/deck_viewer/playtest_config.hpp, read through `--config` in main.cpp ~1133 like controller_profile / online_speed)
+needs a key that turns the open world's streamed DMOs on / off, mapping to the same switch as `--no-world-dmos`
+(`world_dmos::enabled`, world-dmos branch). Default on. Add it to the playtest config.ini (above the DEV banner, with a comment)
+and the README when the playtest is refreshed.
+
 WORLD DMOS: THE OPEN WORLD'S STREAMED DYNAMIC MAP OBJECTS (2026-11-09, Claude side session, branch `world-dmos` stacked on
 `dropper-held` 7a42c7d (off main df7608b), same worktree `..\skate3-dropper-held` and build dir `build-dropper-held`; user: "go through
 and get all the dmo data for the world so the maps have dmos now"). Not merged, not pushed. Merging world-dmos brings dropper-held
