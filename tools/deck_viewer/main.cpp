@@ -5149,7 +5149,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const rf::V4 velocity_400=deck_v4(8);
                     const auto put=[&](unsigned byte,float x,float y,float z){in.processed[byte/4]=std::bit_cast<std::uint32_t>(x);in.processed[byte/4+1]=std::bit_cast<std::uint32_t>(y);in.processed[byte/4+2]=std::bit_cast<std::uint32_t>(z);};
                     // Other processed-input fields remain the old HOST values.
-                    put(160,f(deck[24]),f(deck[25]),f(deck[26]));put(352,f(deck[24]),f(deck[25]),f(deck[26]));
+                    // ==== manual-pulldowns ==== Processed160 / 352 are PrepareBoardToolkit 82C013F0's EFFECTIVE forward: 160 =
+                    // GetEffectiveTransform 82C01BF8 row 2, 352 = deck Z (Processed96) x Processed2620, the control sign
+                    // (82C01528..C01544: 2468 bit 20 board flipped -> -1.0 at 8216DEE0, else +1.0 at 8231A844; 82C015BC..C015E4).
+                    // 82D93618 builds the jump-control push from 352 (side = cross(up, 352), forward = cross(side, up)) and the
+                    // 2488 bit 28 branch from 160, so with the raw deck Z a reversed board (after a shuvit / 360 flip dark catch,
+                    // the usual manual chains) pushed the pull-down backwards. RECOVERED (TU3 listing); S2 board.rs = toolkit.
+                    const float control_2620=(flags_2468&0x0010'0000u)!=0u?-1.f:1.f;
+                    put(160,f(deck[24])*control_2620,f(deck[25])*control_2620,f(deck[26])*control_2620);
+                    put(352,f(deck[24])*control_2620,f(deck[25])*control_2620,f(deck[26])*control_2620);
                     put(400,f(deck[8]),f(deck[9]),f(deck[10]));
                     // Processed480 <- PlayerInput1200 (the previous ground position of the ground
                     // history, on the ground under the wheels, not the deck centre) and Processed544
@@ -5899,7 +5907,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 const auto& deck=lab.body();
                 const auto put=[&](unsigned byte,float x,float y,float z){in.processed[byte/4]=std::bit_cast<std::uint32_t>(x);in.processed[byte/4+1]=std::bit_cast<std::uint32_t>(y);in.processed[byte/4+2]=std::bit_cast<std::uint32_t>(z);};
                 // Other processed-input fields remain the old HOST values.
-                put(160,f(deck[24]),f(deck[25]),f(deck[26]));put(352,f(deck[24]),f(deck[25]),f(deck[26]));
+                // ==== manual-pulldowns ==== Processed160 / 352: the effective forward (deck Z x control sign 2620, board
+                // flipped = Processed2468 bit 20 = this tick's packet stance), as on the game-owner path above (82C013F0).
+                const float control_2620=out.board_flipped?-1.f:1.f;
+                put(160,f(deck[24])*control_2620,f(deck[25])*control_2620,f(deck[26])*control_2620);
+                put(352,f(deck[24])*control_2620,f(deck[25])*control_2620,f(deck[26])*control_2620);
                 put(400,f(deck[8]),f(deck[9]),f(deck[10]));put(480,f(deck[4]),f(deck[5]),f(deck[6]));
                 put(544,0,1,0);put(576,0,1,0);
                 // Processed +592: the physical skater's published COM (Skeleton+16144,

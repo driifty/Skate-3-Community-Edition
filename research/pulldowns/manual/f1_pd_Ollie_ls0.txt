@@ -1,0 +1,8 @@
+# manual-pulldowns test: flip=1 kind=pd trick=Ollie leftstick=0
+0    spawn 291.6 74.1171 -432.601
+0    hold A 35
+75   right 0 -1 15
+90   flick PopShuvit
+225   right 0 -1 25
+250  flick Ollie
+430  end

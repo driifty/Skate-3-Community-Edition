@@ -1,0 +1,7 @@
+# manual-pulldowns test: flip=0 kind=nose trick=Nollie leftstick=fwd
+0    spawn 291.6 74.1171 -432.601
+0    hold A 35
+200   right 0 0.6 50
+235   left 0 1 30
+250  flick Nollie
+430  end
