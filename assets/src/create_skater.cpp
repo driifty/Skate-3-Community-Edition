@@ -9,6 +9,7 @@
 #include "skate3/assets/native_unlock_save.hpp"
 #include "skate3/assets/profile_save.hpp"
 #include "skate3/assets/save_cac_recipe.hpp"
+#include "skate3/assets/save_icon_state.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -2202,6 +2203,7 @@ void CreateSkaterScreen::back() { // 0x825FC768
 void CreateSkaterScreen::finish() { // Finish 0x82603290: ID_CAC_EXIT_CAC_CONFIRMATION, then save and leave
     show_popup(Popup{"ID_COMMON_WARNING_TITLE", "ID_CAC_EXIT_CAC_CONFIRMATION", {"ID_COMMON_YES", "ID_COMMON_NO"}, [this](int choice) {
         if (choice != 0) return;
+        save_icon::set_central(true); // FrontEndState_CaC::Shutdown 82603358: FrontEndManager+0x1A0 = 1, the save icon is centred
         s_.save_record();
         s_.preview = -1;
         s_.active = false;

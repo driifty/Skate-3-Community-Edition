@@ -66,8 +66,8 @@ public:
     // DynamicObjectsBackEnd::SaveData 82510698 writes the live persistence table of the open world's props at that moment. The
     // host sets one hook that fills the components it keeps live (any ProfileSave; nullptr: none).
     static void set_before_write(std::function<void(ProfileSave&)> hook);
-    // Profile writes so far in this process (any ProfileSave): the host shows the game's save icon when it changes
-    // (assets/save_indicator.hpp).
+    // Profile writes so far in this process (any ProfileSave). Each write also calls save_icon::notify_write(), which the host
+    // turns into the game's save icon (assets/save_icon_state.hpp, assets/save_indicator.hpp).
     static std::uint64_t write_count();
 
 private:

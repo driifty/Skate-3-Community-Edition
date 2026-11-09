@@ -13,6 +13,7 @@
 #include "skate3/assets/park.hpp"
 #include "skate3/assets/park_models.hpp"
 #include "skate3/assets/rx2_world.hpp"
+#include "skate3/assets/save_icon_state.hpp"
 #include "skate3/assets/park_snap.hpp"
 #include "skate3/assets/park_validity.hpp"
 #include "skate3/assets/park_world_data.hpp"
@@ -203,6 +204,7 @@ inline SaveResult save(std::optional<std::uint32_t> overwrite_id, std::vector<st
         record.block_hash = sa::park_block_hash(sa::build_park_block(saved));
         const auto body = sa::build_park_body(saved);
         folder.put(id, sa::build_saved_park_info(record), sa::build_content_header(thumbnail_jpeg), body);
+        skate3::assets::save_icon::notify_write(); // ==== saves ==== the memcard write's save icon (the corner: the keyboard has closed)
         park.record = record;
         park.dirty = false;
         std::cout << "PARK saved '" << record.name << "' as " << spark_dir.string() << " item " << id << " (" << saved.terrain.size() << " pieces, "
@@ -233,7 +235,8 @@ inline std::vector<std::uint8_t> thumbnail(std::uint32_t id) {
     } catch (const std::exception&) { return {}; }
 }
 inline void remove_saved(std::uint32_t id) { // RequestDelete 0x825239F0 ("ID": INDEX + DDATA rewritten)
-    try { auto folder = sa::ContentFolder::open_or_create(spark_dir, sa::ContentKind::park); folder.remove(id); } catch (const std::exception&) {}
+    try { auto folder = sa::ContentFolder::open_or_create(spark_dir, sa::ContentKind::park); folder.remove(id); skate3::assets::save_icon::notify_write(); } // the save icon (delete op)
+    catch (const std::exception&) {}
     if (park.record.file_id == id) park.record.file_id = ~0u;
 }
 // The world whose collection key is a saved park's template id (the empty shell world), "" when none.

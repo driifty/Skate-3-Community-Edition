@@ -1,3 +1,39 @@
+SAVE ICON PLACE (2026-11-09, Claude side session save-icon, branch `save-icon` off main df7608b, rebased onto main 200953c;
+merged into main 2026-11-09 (user: "merge this in and delete this branch and folder"; only HANDOFF.md conflicted: both entries
+kept), NOT pushed; branch, worktree `..\skate3-save-icon` and its build-save-icon deleted; playtest NOT rebuilt (user does it
+after the other merges); user: "when not coming out of edit skater it sits in the bottom left but like when coming out of edit
+skater its in the centre look into the logic that decided its location"). Full evidence: research/SAVE_ICON.md.
+- TU3 (RECOVERED): every memcard write shows the icon via Sk8IFEMemcard::ShowMemcardActivityIcon 82522310 ->
+  FrontEndManager::EnableAutoSaveTag 825DF4F8 -> autosave.apt _global.Save_EnableTag(FrontEndManager+0x1A0 ? "true" : "false").
+  "true" plays the root's "central" section (stage 640,360); anything else "corner" (1148,630 = BOTTOM RIGHT, less
+  Screen_EdgeOffset in 4:3). +0x1A0 is set by FrontEndState_CaC::Shutdown 82603358 (Edit Skater's Finish) and cleared when the
+  CAS shutdown op ends (825FAAF0 case 2) / CaC::OnUpdate state 3; Keyboard, Options, Replay Editor, Extras' cheat codes,
+  MagazinePromo and an online state also set / clear it (table in the note), nothing in gameplay does. While central, +0x14B makes
+  main.apt's "fadebackground" custom control draw (0,0,0,0.8) (CustomControlRender 825D4828, colour 8232FA80). The icon stays
+  until the write is done and > 3.0 s since it first appeared (OnUpdateIconVisibility 825223F0). PS3 BLES autosave.apt / main.apt
+  are byte-identical to the 360's. The user's RexGlue capture 2026-11-01 17-50-26 shows the Edit Skater exit centred on black.
+- Port before: always "central" (the host jumped the root label), 2.0 s from the latest write, a 0.5 s tail; Save Park / My
+  Parks delete showed no icon; after Edit Skater the arrival scene's new host dropped the icon after ~8 loading frames.
+- Changed: assets/save_icon_state.hpp (new: the +0x1A0 flag, notify_write captures it at the write); save_indicator.hpp/.cpp
+  (show(central) calls the movie's SetSavingVisible(true, "true"/"false"); 3.0 s from the first write and 2.0 s from the latest;
+  the 0.8 black quad while central; State / restore; wider than 16:9 the corner goes to the HUD's screen edge, INFERRED port
+  extension: apt_hud_edge_offset, host sets root _x = -offset); profile_save.cpp (notify on write); create_skater.cpp (Finish ->
+  set_central(true)); main.cpp (cleared after the CAS final build; adopt_save_icon when the next scene's host does not adopt the
+  loading screen; --save-icon-shot PATH capture hook); pause_menu_host.hpp (poll + log SAVE_ICON shown central|corner / hidden,
+  adopt_save_icon, the capture hook); park_session.hpp (Save Park + delete notify); tests/rendering/crossbar_tests.cpp
+  (test_save_icon, 17 checks: places at 16:9 / 4:3 / 21:9, dim, timer, flag capture).
+- Checked: build-save-icon Release; ctest 161/161 (asset_loading 1661 checks, main 1644). Hidden runs from a scratch run folder
+  (`..\skate3-save-icon-run`: private\cas copied so the CAS exit could not touch the main tree; scratch profile copies):
+  gameplay --autosave-at 200 -> "SAVE_ICON shown corner", bottom right at stage (1148,630); team-screen profile write -> corner;
+  Team > Edit Skater > Back > Yes (`--menu-open 1 --menu-screen MyCareerTeam --menu-input "150:select|200:back,260:select|"`)
+  -> "SAVE_ICON shown central", centred on black in the loading screen and the arrival scene, hidden there after 3 s; 4:3
+  (1024x768) corner at 1012; 21:9 (2560x1080) corner at stage 1329. Contact sheet: side-session notes save-icon-shots.png.
+- Assumptions / not done: the user said "bottom left"; TU3's data (both consoles) and the capture's loading wheel (same clip, same
+  corner) say bottom right, so the port follows the data. Save Park / team-screen corner placement is INFERRED (the keyboard has
+  closed before the write starts; frame order not traced). The 2.0 s write time for content saves is INFERRED. The dim is drawn
+  just under the icon (TU3: under popups and the _level1 HUD too). Options / keyboard / Replay Editor / cheat-code / MagazinePromo
+  centre cases have no port save yet (cheat-codes branch: set_central(true) at the code's effect, false when Extras closes).
+
 MANUAL PULL-DOWNS (2026-11-09, Claude side session manual-pulldowns, branch `manual-pulldowns` 3f9aa9b off main df7608b;
 merged into main 2026-11-09 (user: "merge this in and delete this branch and folder"; only HANDOFF.md conflicted, with the
 drop-ins entry: both kept), NOT pushed; branch, worktree `..\skate3-manual-pulldowns` and its build-mpd deleted; playtest NOT

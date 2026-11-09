@@ -1180,6 +1180,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             else if(arg=="--menu-trace") menu_options.trace_screens=true; // ==== pause submenus ==== log the submenu movies' trace() output
             else if(arg=="--replay-trace") replay_trace=true; // ==== replay editor ==== one REPLAY_FRAME line per presented editor frame (frame-time captures)
             else if(arg=="--menu-input") menu_inputs=argv[++i]; // ==== pause submenus ==== "frame:action,..." FE inputs for captures (up down left right select back option legend tab_next tab_previous pause type=TEXT enter_code)
+            else if(arg=="--save-icon-shot") viewer::host::PauseMenuHost::save_icon_shot()=argv[++i]; // ==== saves ==== HOST capture: PNGs of each save icon
             else if(arg=="--scene-row") scene_row=std::stoi(argv[++i]); // the picker row whose skater this scene viewer shows
             else if(arg=="--cas") cas_scene=true; // ==== Create-A-Skater ==== (with --scene-picker) the set runs Edit Skater (FE state 15)
             else if(arg=="--cas-resume") cas_resume=true; // the set reloaded with a rebuilt skater: Edit Skater keeps its menus
@@ -1997,7 +1998,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(ui_texture_table_changed||(!same&&!reused_menu_resources))menu->upload(viewer);
             if(reused_menu_resources)menu->reupload_cas_images(); // ==== Create-A-Skater ==== the pooled images back into their slots
             if(preloader&&loading_host!=menu.get()){
-                if(same)menu->adopt_loading(*loading_host);else {menu->compact_loading(scene_picker||(arrival&&(arrival->scene||arrival->leave_scene||arrival->resume_career)));menu->begin_loading();}
+                if(same)menu->adopt_loading(*loading_host);else {menu->compact_loading(scene_picker||(arrival&&(arrival->scene||arrival->leave_scene||arrival->resume_career)));menu->begin_loading();
+                    menu->adopt_save_icon(*loading_host);} // ==== saves ==== the icon outlives the old host (TU3's 3.0 s)
                 loading_host=menu.get();
             }
         }
@@ -8019,6 +8021,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(cas_live.ready()&&cas_live.save(viewer::host::CasLiveSkater::parse(cas.profile_text(true)),cas_custom))rc=0;
                         else{const auto command=cas_command("private/cas/profile.txt",cas_custom);rc=command.empty()?-1:std::system(command.c_str());}
                         if(rc!=0)std::cout<<"CAS final build failed (exit "<<rc<<")\n";
+                        // ==== saves ==== the CAS shutdown is done (825FAAF0 case 2; CaC::OnUpdate state 3 before PopState): later
+                        // saves show the corner icon again (assets/save_icon_state.hpp)
+                        assets::save_icon::set_central(false);
                         carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();
                         // PopState to the state that pushed Edit Skater (the pause menu's Edit Skaters, team management), not gameplay
                         MapTravelRequest leave{};leave.leave_scene=true;leave.open_crossbar=true;leave.open_screen="MyCareerTeam";if(rc==0)leave.character=std::filesystem::absolute(cas_custom);
