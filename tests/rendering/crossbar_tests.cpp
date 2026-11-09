@@ -4,6 +4,8 @@
 #include "skate3/assets/crossbar_menu.hpp"
 #include "skate3/assets/challenge_map.hpp"
 #include "skate3/assets/apt_script.hpp"
+#include "skate3/assets/save_indicator.hpp"
+#include <array>
 #include <functional>
 #include <cstdlib>
 #include "skate3/assets/rx2_ui_textures.hpp"
@@ -223,6 +225,99 @@ void test_retail_flow() {
 }
 // Career > Main > Challenge Map: the row pushes FE state 17 over the crossbar, the retail
 // challengemap.apt class code (and every control it uses) runs in the ActionScript runtime.
+// ==== saves ==== the save icon's place (save_icon_state.hpp / save_indicator.hpp): autosave.apt's own SetSavingVisible picks
+// "central" (640,360) for Save_EnableTag("true") and "corner" (1148,630 less Screen_EdgeOffset) otherwise; TU3's 3.0 s rule.
+void test_save_icon() {
+    const std::filesystem::path ui = SKATE3_RETAIL_UI_DIR;
+    const auto authored = ui / "authored";
+    if (!std::filesystem::exists(authored / "source/controls/autosave.apt")) {
+        std::cout << "SKIP save icon (extracted front end not present)\n";
+        return;
+    }
+    std::vector<SkateTexture> textures;
+    std::map<std::string, AptFontBinding> fonts;
+    std::map<std::string, std::shared_ptr<AptMovieContext>> cache;
+    const auto autosave = movie(authored, "source/controls/autosave", textures, fonts, nullptr, cache);
+    require(autosave != nullptr, "autosave control loads");
+    const auto wheel = [](SaveIndicator& s) { // the tag's place on the stage: root _x + mcWheel
+        const auto* w = s.root().child("mcWheel");
+        return w ? std::array<float, 2>{s.root().x() + w->x(), s.root().y() + w->y()} : std::array<float, 2>{-1.f, -1.f};
+    };
+    const auto at = [](const std::array<float, 2>& p, float x, float y) { return near(p[0], x, 0.5f) && near(p[1], y, 0.5f); };
+    const auto backdrop = [](const SaveIndicator& s) {
+        std::vector<skate3::render::UiVertex> v;
+        std::vector<skate3::render::UiBatch> b;
+        s.render(v, b);
+        return !b.empty() && b[0].vertex_count == 6 && v[0].texture == 0xffffffffu && v[0].colour[0] == 0.f && near(v[0].colour[3], 0.8f, 1e-6f);
+    };
+    set_apt_screen({1280, 720});
+    save_icon::set_central(false);
+    {
+        SaveIndicator icon(autosave);
+        require(!icon.visible(), "save icon starts hidden");
+        icon.show(false);
+        icon.update(1.0 / 60.0);
+        require(icon.visible() && !icon.central() && at(wheel(icon), 1148.f, 630.f), "corner save icon: bottom right of the stage (1148,630)");
+        require(!backdrop(icon), "corner save icon: no dim");
+        icon.show(true);
+        icon.update(1.0 / 60.0);
+        require(icon.central() && at(wheel(icon), 640.f, 360.f), "central save icon: the stage centre (640,360)");
+        require(backdrop(icon), "central save icon: RenderBackground (0,0,0,0.8) under it");
+        icon.show(false);
+        icon.update(1.0 / 60.0);
+        require(at(wheel(icon), 1148.f, 630.f), "a corner write after a central one goes back to the corner");
+    }
+    { // OnUpdateIconVisibility: up until 3.0 s after the first write (a write while up does not restart it) and the write's 2.0 s
+        SaveIndicator icon(autosave);
+        icon.show(true);
+        double t = 0.0;
+        const auto run_to = [&](double until) { while (t + 1e-9 < until) { icon.update(0.01); t += 0.01; } };
+        run_to(2.95);
+        require(icon.visible(), "save icon still up at 2.95 s");
+        run_to(3.05);
+        require(!icon.visible(), "save icon hidden after 3.0 s");
+        icon.show(false);
+        t = 0.0;
+        run_to(2.5);
+        icon.show(false); // a second write 2.5 s in
+        run_to(4.45);
+        require(icon.visible(), "a second write keeps the icon for its own 2.0 s");
+        run_to(4.55);
+        require(!icon.visible(), "then it hides");
+    }
+    { // 4:3: main.apt's Screen_EdgeOffset 136 moves the corner in (UpdatePosition); the centre stays the centre
+        set_apt_screen({960, 720});
+        SaveIndicator icon(autosave);
+        icon.show(false);
+        icon.update(1.0 / 60.0);
+        require(at(wheel(icon), 1012.f, 630.f), "4:3 corner save icon: 1148 - 136");
+        icon.show(true);
+        icon.update(1.0 / 60.0);
+        require(at(wheel(icon), 640.f, 360.f), "4:3 central save icon: the centre");
+    }
+    { // wider than 16:9 (port extension): the corner follows the HUD out to the screen edge (21:9 2560x1080: offset -181)
+        set_apt_screen({2560, 1080});
+        SaveIndicator icon(autosave);
+        icon.show(false);
+        icon.update(1.0 / 60.0);
+        require(at(wheel(icon), 1329.f, 630.f), "21:9 corner save icon: at the HUD's screen edge");
+        icon.show(true);
+        icon.update(1.0 / 60.0);
+        require(at(wheel(icon), 640.f, 360.f), "21:9 central save icon: the centre");
+    }
+    set_apt_screen({1280, 720});
+    { // the flag as it is at the write decides (EnableAutoSaveTag reads +0x1A0 when the write starts)
+        const auto before = save_icon::last_request().serial;
+        save_icon::set_central(true);
+        save_icon::notify_write();
+        save_icon::set_central(false);
+        const auto r = save_icon::last_request();
+        require(r.serial == before + 1 && r.central, "an Edit Skater write is centred even when the flag is cleared later that frame");
+        save_icon::notify_write();
+        require(!save_icon::last_request().central, "later writes: the corner");
+    }
+}
+
 void test_challenge_map_flow() {
     const std::filesystem::path ui = SKATE3_RETAIL_UI_DIR, image = SKATE3_TU3_IMAGE;
     const auto authored = ui / "authored";
@@ -341,6 +436,7 @@ unsigned run_crossbar_tests() {
     test_colour_and_format();
     test_fe_blur();
     test_retail_flow();
+    test_save_icon();
     test_challenge_map_flow();
     return checks;
 }

@@ -2,6 +2,7 @@
 // ==== saves ==== The port's player profile, one real SKATER.P (skate3/assets/profile_save.hpp).
 #include "skate3/assets/profile_save.hpp"
 #include "skate3/assets/save_components.hpp"
+#include "skate3/assets/save_icon_state.hpp"
 #include "skate3/assets/stfs_package.hpp"
 #include <algorithm>
 #include <atomic>
@@ -168,6 +169,7 @@ bool ProfileSave::write() {
     if (write_aside_) target += ".port-new";
     write_memcard_save(target, save_);
     ++g_writes;
+    save_icon::notify_write(); // ShowMemcardActivityIcon(true, false): the icon, placed by the flag as it is now
     dirty_ = false;
     std::cout << "PROFILE_SAVE written " << target.string() << '\n';
     return true;

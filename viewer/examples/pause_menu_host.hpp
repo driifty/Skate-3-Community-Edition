@@ -632,7 +632,7 @@ public:
             if(compact_loading_){if(viewer.character_pose_ready())loading_outro=false;else{loading_screen->update(dt);loading_screen->render_black_transition(pause_vertices,pause_batches);}}
             else{loading_screen->update(dt);loading_screen->render(pause_vertices,pause_batches);if(loading_screen->outro_complete())loading_outro=false;}
         }
-        render_save_indicator();
+        render_save_indicator();save_icon_shot_frame(viewer);
         viewer.set_ui_frame(pause_vertices,pause_batches);
         const auto& fe_blur=pause_fe->blur();
         render::ScreenBlur screen_blur;
@@ -675,7 +675,7 @@ public:
         pause_vertices.clear(); pause_batches.clear();
         update_save_indicator(dt);
         if(compact_loading_)loading_screen->render_black_transition(pause_vertices,pause_batches);else loading_screen->render(pause_vertices,pause_batches);
-        render_save_indicator();
+        render_save_indicator();save_icon_shot_frame(viewer);
         viewer.set_ui_frame(pause_vertices,pause_batches);
         viewer.set_screen_blur(render::ScreenBlur{});
         const bool open=viewer.frame();
@@ -686,6 +686,13 @@ public:
     void begin_loading_outro() { if(compact_loading_){loading_outro=true;return;} if(loading_screen) { loading_screen->begin_outro(); loading_outro=true; } }
     void adopt_loading(PauseMenuHost& other) { compact_loading_=other.compact_loading_;loading_screen=std::move(other.loading_screen);loading_clock=other.loading_clock;loading_frames=other.loading_frames;loading_max_gap=other.loading_max_gap;
         if(other.save_indicator_){save_indicator_=std::move(other.save_indicator_);seen_writes_=other.seen_writes_;} } // the save icon keeps its time across the reload
+    // ==== saves ==== a host that does not adopt the loading screen (other UI resources) still takes over the save icon: it stays
+    // up for TU3's 3.0 s at the same place (save_indicator.hpp State), and writes the old host had not shown yet are not lost
+    void adopt_save_icon(PauseMenuHost& other){
+        if(&other==this)return;
+        seen_writes_=other.seen_writes_;
+        if(save_indicator_&&other.save_indicator_)save_indicator_->restore(other.save_indicator_->state());
+    }
     void report_loading() const { std::cout<<"LOADING presentation frames="<<loading_frames<<" max_gap_ms="<<loading_max_gap*1000.0<<'\n'; }
     // Legacy blocking presentation (kept for reference): plays the intro for at least `minimum_frames` presented frames.
     bool show_loading(DebugViewer& viewer, unsigned minimum_frames = 72) {
@@ -1385,16 +1392,39 @@ private:
     std::unique_ptr<assets::PauseFrontEnd> pause_fe;
     std::unique_ptr<assets::MissionEntryScreen> entry_screen;
     std::unique_ptr<assets::LoadingScreen> loading_screen;
-    // ==== saves ==== the game's save icon (autosave control's save tag), shown for each profile write (ProfileSave::write_count)
+    // ==== saves ==== the game's save icon (autosave control's save tag), shown for each memcard write (profile and content saves
+    // call save_icon::notify_write) at the place TU3's FrontEndManager+0x1A0 gave it then: the centre (Edit Skater's Finish) or
+    // the bottom-right corner (assets/save_icon_state.hpp, research/SAVE_ICON.md)
     std::unique_ptr<assets::SaveIndicator> save_indicator_;
-    std::uint64_t seen_writes_=assets::ProfileSave::write_count();
+    std::uint64_t seen_writes_=assets::save_icon::last_request().serial;
     void update_save_indicator(double dt){ // before the loading screen draws: the console hides the loading wheel under the save icon
         if(!save_indicator_)return;
-        if(const auto writes=assets::ProfileSave::write_count();writes!=seen_writes_){seen_writes_=writes;save_indicator_->show();std::cout<<"SAVE_ICON shown\n";}
+        if(const auto request=assets::save_icon::last_request();request.serial!=seen_writes_){
+            seen_writes_=request.serial;save_indicator_->show(request.central);
+            std::cout<<"SAVE_ICON shown "<<(request.central?"central":"corner")<<'\n';}
+        const bool was_visible=save_indicator_->visible();
         save_indicator_->update(dt);
+        if(was_visible&&!save_indicator_->visible())std::cout<<"SAVE_ICON hidden\n";
+        // EnableLoadingTag does nothing while the save tag is on; EnableAutoSaveTag(false) re-enables the load tag (825DF4F8)
         if(loading_screen)loading_screen->set_wheel_visible(!save_indicator_->visible());
     }
     void render_save_indicator(){if(save_indicator_)save_indicator_->render(pause_vertices,pause_batches);} // on top of everything
+public:
+    // HOST capture hook (--save-icon-shot PATH): PNGs of the presented frames 10 and 60 frames after each save icon appears
+    // (PATH-1.png, PATH-2.png, ...), in a scene or on the loading screen. Process-wide, so it follows the icon across reloads.
+    static std::filesystem::path& save_icon_shot(){static std::filesystem::path p;return p;}
+private:
+    void save_icon_shot_frame(DebugViewer& viewer){
+        static std::uint64_t serial=assets::save_icon::last_request().serial;static int age=-1,taken=0;
+        if(save_icon_shot().empty()||!save_indicator_)return;
+        if(const auto r=assets::save_icon::last_request();r.serial!=serial){serial=r.serial;age=0;}
+        if(age>=0&&++age>60)age=-1;
+        if((age==10||age==60)&&save_indicator_->visible()){
+            auto path=save_icon_shot();path.replace_filename(path.stem().string()+"-"+std::to_string(++taken)+".png");
+            viewer.request_screenshot(path);
+            std::cout<<"SAVE_ICON_SHOT "<<(save_indicator_->central()?"central":"corner")<<" -> "<<path.string()<<'\n';
+        }
+    }
     std::unique_ptr<assets::TrickDisplayScreen> trick_display;
     std::unique_ptr<assets::HudCentralScreen> hud_central;
     std::unique_ptr<assets::HudObjectiveScreen> hud_objective;
