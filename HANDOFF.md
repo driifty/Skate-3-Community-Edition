@@ -1717,6 +1717,15 @@ test-University-20261105-194225: the 1-tick tipslide / boardslide bails now grin
 catches handrail support posts. Scoring 1:1 was split to its own session (branch
 skate3-scoring from 29d6cc5, worktree ..\skate3-scoring).
 
+## Marker TV static (Claude, 2026-11-09; branch `marker-static`, worktree `..\skate3-marker-static`, from a6d32ff)
+
+User: "teleport tv static would be cool". The hold on LB + D-pad up drew a blur stand-in; TU3 draws its
+`postfx_basictex_fisheye_noisePS` pass (math, constants and SetNoiseParameters 827EDE58 in research/SESSION_MARKER.md, "The noise
+pass"). DONE: shader recovered from shaders_final.big (skate3_xenos_translate). NEXT: port it into the FE blur pass (radius 0,
+scene * (1 - t) + grain * t, hash noise in place of the unidentified `f_noise_texture`), hidden-run screenshots, marker-static.bat.
+Sounds (left to the `sounds` branch): place 0xB91C828F, refused 0xB602918C, teleport 0xD28F7F21 (GlobalFEPlaySound, from
+UpdateSessionMarker 82898FC8, per research/SESSION_MARKER.md); a sound during the hold itself (static hiss) is not traced yet.
+
 ## Marker return / respawn: flashes and the bugged-out skater (Claude, 2026-11-04; uncommitted, commit only when the user asks)
 
 User: "look into spawning in and going back to the marker cause atm its really buggy it like flashes shit on the screen and then
