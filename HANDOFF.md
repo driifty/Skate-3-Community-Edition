@@ -274,6 +274,41 @@ landing"). Not merged, not pushed. Full TU3 evidence: research/TRICKDISPLAY2_HUD
   tick. A metric-unit profile was not run (the code path prints metres + ID_COMMON_METRIC_DISTANCE). The nose manual in the
   script was too slow to reach the big threshold, so a nose manual popup was not seen (same code path, threshold type 0).
 
+BACK OPENS THE REPLAY EDITOR (2026-11-09, Claude side session, branch `back-replay` off main df7608b, worktree
+`..\skate3-back-replay` (junctions private, work, research\private, src\generated -> main), build dir `build-back-replay`; NOT merged,
+NOT pushed; user's playtest bug "back should open replay editor"; user away, calls made from TU3 code, assumptions below).
+- TU3 (RECOVERED, full write-up research/REPLAY_EDITOR.md section 1 "Back", agent notes back-replay.md, dumps
+  research/private/tu3/symbols/backreplay): Back is not handled by an FE state. StateManagerFrontEnd::ReceiveInput 0x825EC0E8 runs the
+  manager's pre-handler 0x825EB998 for every FE keycode first; keycode 1 (AptSelect = Back.pressed, so PS Select through RPCS3's
+  layout) sends Flow message 144, the same message as the Start hub's Replay Editor row (only these two senders exist), so FE state 12
+  opens with no hub under it. Refusals: ScreenHider fade, teleport + 5-frame countdown, SaveLoadManager busy, loading screen, a popup /
+  empty stack, the active state's or the hub's screenState != 0, the SM+0x82 latch, online sessions (except MP type 22), and
+  0x8250B8F8 = fewer than 150 (0x96) recorded DataSysMan frames (2.5 s of 60 Hz ticks). No skater / challenge checks (on board, off
+  board, bail, air, challenges all allowed). Inside the editor, instant replay mode 5 with the UI hidden takes Back as the editor menu
+  (0x82613988 case 1; X does nothing there); UI shown: Back ignored. Exit = the menu / quit popup -> Flow 145, as before.
+- Port: viewer/examples/pause_menu_host.hpp `back_replay_refusal()` + Back in `frame()` -> `PauseFrontEnd::open_screen_alone
+  ("ReplayEditor")`; the editor's exit closes it back to play (recording cleared, as before). assets/src/replay_editor.cpp: the
+  UI-hidden menu key is Back in instant replay (was X), `hold_buttons()` marks the buttons already down at open as held (global
+  cInputPad records: the Back / hub A that opened it has no new edge; before this a held A on the hub row dropped straight into the edit
+  timeline). Controller layer: `--virtual-pad-input "FROM-TO:select+cross,..."` (ManagerOptions::virtual_input) scripts the virtual PS
+  pad; pad_input_tests checks a scripted DualSense Select arrives as Back 0x0020. `--replay-trace` now also prints BACK_REPLAY lines.
+- ASSUMPTIONS (INFERRED): LB held / the LB quick menu open refuses Back (825EC0E8 sends input only to a HUD-popup state when one is up;
+  taken to be hud2/hudphonelist, whose Back row stays Reset All Props); the challenge poster, end-of-challenge screens, free skate
+  options and CAS count as "an active state with a screen". NOT ported: the teleport / save-busy / online / Flow-type-20 refusals and
+  0x8250B8F8's FEMgr mode word + list test (no port state); Back's FE cue 0x394015B6_8783BE9E (record name not recovered, not played);
+  Back = DebugResetWorld input event 4 to the skater graph (TU3 effect unknown). The Start hub row is not gated by the 150 frames
+  (0x8261E208 is a generic row-enabled fallback, not clearly the row's rule).
+- Checked (hidden, University, Easy, scratch profile, build-back-replay Release): xbox scripted pad (`--menu-input pad=back`): frame 300
+  Back -> "BACK_REPLAY open ... 298 recorded frames", FE push ReplayEditor (no crossbar), mode 5; L3 hides the UI, Back -> quit popup,
+  Down + A -> FE pop all (back to play); Back right after -> refused (< 150 frames, buffer cleared); frame 900 Back -> opens again.
+  Virtual DualSense (`--virtual-pad dualsense --virtual-pad-input ...`): PAD_STATE Select = 0x0020; refused at frame 20 (< 150 frames),
+  same open / popup / exit / re-open sequence; Back while open refused (latch). Gates run: Back with the Start hub up refused, hub
+  unchanged; LB + Back refused; the hub route (menu-input replay) still opens and exits. Select + Cross held at open: the editor stays
+  in mode 5 for all 100 frames. All SHUTDOWN clean, 0 validation messages. ctest 161 / 161 (= build-main's count; with
+  SKATE3_RESEARCH_GESTURE_TESTS pointed at main's build-vulkan-debug exe as build-main has it; animation_pose_stock failed once
+  under a parallel run before the fix and passed alone, then passed in the full run).
+- Not checked: a real pad on screen; Back while off board / bailing / in the air / in a challenge (no gate exists, so allowed).
+
 NEXT UP 2026-11-09 (2026-11-08, Claude coordinator; user: "right notes these down dont worry about implementing them well
 start off with these tmr"): four bugs from the user's playtest, not looked at yet. Start here tomorrow:
 - Manual distance: the user says it "should count up not after landing". It should count up live while you

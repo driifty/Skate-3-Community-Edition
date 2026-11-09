@@ -15,6 +15,29 @@ code/data), **I** INFERRED, **H** HOST (port-only), **M** MISSING. The base-XEX 
   (vtbl 0x8230E338): `PauseMan::Push(SHOTEDIT)`, dynamic hulls saved, `Push(DEACTIVATESIM)`, then FE state **12**
   `FrontEndState_Replay2` (vtbl 0x823035D0; OnEnter 0x826102A8, OnUpdate 0x82610F18, ReceiveInput 0x826127B8, OnLoaded
   0x82610458) on movie `replay2/replay_editor2` (screen 72; the CCF0007 variant replay_editor3 / help2 is not in the data).
+- R **Back during play** (Xbox Back / PS Select; FE keycode 1 `AptSelect` = `Back.pressed`) sends the same Flow message 144. It is not
+  an FE state's input: `StateManagerFrontEnd::ReceiveInput` 0x825EC0E8 calls the manager's global pre-handler 0x825EB998 for every
+  keycode before the active state (keycode 0 = Start pushes the Start hub, state 56). Only these two code sites send 144 (scan of all
+  `Flow::Manager::SendMessage` 0x824FCAD8 callers); FE state 12 is pushed only by StateReplay 0x8271CED8. Back's refusals (return
+  without sending), in order: ScreenHider fade > 0; teleport (FEMgr+0x1C4, or the 5-frame FEMgr+0x1C0 countdown after one);
+  SaveLoadManager busy; SM vtbl[4] false; Flow state-type 20 active; latch SM+0x82 (set by the send, cleared when state 12 loads);
+  LoadScreenManager up; FE state stack empty or a popup open; the active state's screenState != 0 or the Start hub's != 0; an online
+  session unless MP attribute 830C6118 == 22; `0x8250B8F8` false = fewer than **150 (0x96) DataSysMan frames** recorded (2.5 s of
+  60 Hz sim ticks), or its FEMgr mode word / dword_83085418+0x58C list test. Nothing about the skater (board, off board, bail, air)
+  or challenges is checked. On success: GlobalFEPlaySound 0x394015B6_8783BE9E, FlowMessage 144, SM+0x82 = 1. The Start hub keeps
+  Back unhandled (0x8261B560 default case). Inside the editor, instant replay mode 5 with the UI hidden takes Back as the editor
+  menu (0x82613988 case 1: SetState 19, show UI, sound 0x5B9C9313, 0x82614F38; X is not handled there); with the UI shown Back is
+  ignored. Flow 0x8270B3D0 case 144 sets StateReplay+94 = 1 for both routes, so Enter 0x8271BD78 only pushes PauseMan SHOTEDIT
+  (no hull restore buffer / DEACTIVATESIM; replay-fe.md section 5 read the +94 == 0 branch). Back is also `DebugResetWorld`
+  (input id 53), posted every press by `GenerateGameInputEvents` 0x82696680 as `cMsgInputEvent` 4 to the skater's action graph
+  (U what the graph does with it; no C++ consumer); `ICEEditorOn` (RT + Back, id 86) has no reader. Full notes: side-session notes
+  `back-replay.md` (dumps `symbols/backreplay/`).
+  Port: `PauseMenuHost::back_replay_refusal` (H mapping of the gates onto port state: any pause FE screen / CAS / free skate options /
+  challenge poster / end-of-challenge screen / loading outro / the editor already open / fewer than 150 recorder samples; I: LB held
+  = the LB quick menu, whose Back row stays Reset All Props) and `PauseFrontEnd::open_screen_alone("ReplayEditor")` (no hub under
+  it); the editor's exit closes it back to play. M: teleport / save-busy / online gates (no port state), the cue (record name not
+  recovered). The editor starts with the buttons already down marked held (cInputPad records are global 0x82966F30: the press that
+  opened it, Back or the hub's A, has no new edge in state 12).
 - R Exit: menu / quit popup Yes -> Flow message 145 -> state 12 popped, `TransitionToExit`; StateReplay leave 0x8271BE40 restores
   the hulls, `PauseMan::Pull(DEACTIVATESIM)` and **`DataSysMan::ResetSystem`** (the recording is cleared). Port: the pause stack
   closes (gameplay resumes where it was paused), the recording is cleared.

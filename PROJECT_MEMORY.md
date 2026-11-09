@@ -309,6 +309,10 @@ ignored and local; no commits/uploads without explicit instruction.
   `rpad=HEX;LT;RT;LX;LY;RX;RY;FRAMES`, `quit`, at absolute presented frames).
   `--replay-trace` prints one REPLAY_FRAME line per editor frame, `SKATE3_REPLAY_SHOTS=DIR|N,...` saves screenshots at
   editor frames and `SKATE3_REPLAY_DEBUG=1` prints the camera collision per frame.
+- Back (PS Select) during play opens the editor as TU3's FE pre-handler 0x825EB998 does (same Flow message 144 as the hub row,
+  no hub under it, needs >= 150 recorded frames; gates in research/REPLAY_EDITOR.md section 1, `PauseMenuHost::back_replay_refusal`;
+  `--replay-trace` prints BACK_REPLAY open / refused lines). Scripted presses: `--menu-input "F:pad=back/N"` (the menu's pad) or a
+  virtual PS pad, `--virtual-pad dualsense --virtual-pad-input "FROM-TO:select+cross,..."` (poll() frames; replaces its default script).
 - FE text: in a multiline Apt text field `^` is a forced line break (TU3 FE text builder 0x82CA14D0, gated on
   AptAllocateStringParameters.bMultiline, not bWordWrap); `AptInstance::text_lines` follows it. A `RetailScreen` whose movie
   reads native state only in its constructor can set `rebuild_each_open_` to load the movie per open, as ScreenManager does.

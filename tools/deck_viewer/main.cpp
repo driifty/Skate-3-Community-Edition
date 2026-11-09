@@ -873,6 +873,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::filesystem::path input_configs_dir;      // ==== controllers ==== --input-configs
         std::string controller_profile;               // ==== controllers ==== config.ini controller_profile / --controller-profile
         std::optional<skate3::input::ps::Model> virtual_pad;bool virtual_pad_bluetooth=false,pad_trace=false; // --virtual-pad / --pad-trace
+        std::string virtual_pad_input; // --virtual-pad-input
         bool load_retail_board = true, wire_volumes = false, explicit_board_model = false;
         std::filesystem::path board_model = "private/retail-board/board.s3skater";
         // Graph skater inputs: the owned stock install (private/stock/data/{anim,state,joystick})
@@ -1143,6 +1144,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(v=="ds4")virtual_pad=skate3::input::ps::Model::ds4;else if(v=="dualsense")virtual_pad=skate3::input::ps::Model::dualsense;
                 else if(v=="ds3")virtual_pad=skate3::input::ps::Model::ds3;else std::cout<<"--virtual-pad: ds4, dualsense or ds3 (\""<<v<<"\" ignored)\n";
                 continue;}
+            if(arg=="--virtual-pad-input"&&i+1<argc){virtual_pad_input=argv[++i];continue;} // "FROM-TO:select+cross,..." replaces the virtual pad's script
             if (arg == "--no-retail-camera") { retail_camera = false; continue; }
             if (arg == "--no-camera-shake") { camera_shake = false; continue; }
             if (arg == "--camera-goofy") { camera_goofy = true; continue; }
@@ -7381,6 +7383,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             pad_options.real_devices=controller_enabled;
             pad_options.virtual_pad=virtual_pad;
             pad_options.virtual_bluetooth=virtual_pad_bluetooth;
+            pad_options.virtual_input=virtual_pad_input;
             pad_options.trace=pad_trace;
             g_pads=std::make_unique<skate3::input::pad::Manager>(pad_options);
         }
@@ -9050,8 +9053,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 world_spawner::tick(viewer,*menu,{{f(d[4]),f(d[5]),f(d[6])},{f(d[24]),f(d[25]),f(d[26])},{f(d[8]),f(d[9]),f(d[10])},spawner_pad,
                                                   options.screenshot?1.0/60.0:frame_seconds});
             }
+            if(menu)menu->replay_trace_=replay_trace; // also the BACK_REPLAY refusals while the editor is closed
             if(menu&&menu->replay_active()){ // ==== replay editor ==== the editor's pad, then the take at the playhead replaces this frame's presentation
-                menu->replay_trace_=replay_trace;
                 const bool test=replay_test_frames>0;if(test)--replay_test_frames;
                 menu->replay_frame(viewer,test?replay_test_pad:pad_state.Gamepad,test||found_slot>=0,options.screenshot?1.0/60.0:frame_seconds);
             }else replay_test_frames=0;

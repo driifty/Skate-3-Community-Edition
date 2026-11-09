@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <charconv>
 #include <chrono>
 #include <cstdio>
 #include <fstream>
@@ -93,6 +94,35 @@ ps::Synthetic virtual_script(std::uint64_t frame) {
     if (frame >= 270 && frame < 330) { s.r2 = 200; s.ly = 0; }
     if (frame >= 360 && frame < 390) s.hat = 0;
     if (frame >= 420 && frame < 435) s.circle = true;
+    return s;
+}
+
+// --virtual-pad-input "FROM-TO:button+button,..." (ManagerOptions::virtual_input): only the listed buttons, held on poll() calls
+// FROM..TO inclusive; everything else neutral. Unknown names are ignored.
+ps::Synthetic virtual_input_script(std::string_view spec, std::uint64_t frame) {
+    ps::Synthetic s;
+    while (!spec.empty()) {
+        const auto comma = spec.find(',');
+        const auto item = spec.substr(0, comma);
+        spec = comma == std::string_view::npos ? std::string_view{} : spec.substr(comma + 1);
+        const auto colon = item.find(':'), dash = item.find('-');
+        if (colon == std::string_view::npos || dash == std::string_view::npos || dash > colon) continue;
+        std::uint64_t from = 0, to = 0;
+        if (std::from_chars(item.data(), item.data() + dash, from).ec != std::errc{} ||
+            std::from_chars(item.data() + dash + 1, item.data() + colon, to).ec != std::errc{} || frame < from || frame > to)
+            continue;
+        auto names = item.substr(colon + 1);
+        while (!names.empty()) {
+            const auto plus = names.find('+');
+            const auto n = names.substr(0, plus);
+            names = plus == std::string_view::npos ? std::string_view{} : names.substr(plus + 1);
+            if (n == "cross") s.cross = true; else if (n == "circle") s.circle = true; else if (n == "square") s.square = true;
+            else if (n == "triangle") s.triangle = true; else if (n == "l1") s.l1 = true; else if (n == "r1") s.r1 = true;
+            else if (n == "l2") s.l2 = 255; else if (n == "r2") s.r2 = 255; else if (n == "l3") s.l3 = true; else if (n == "r3") s.r3 = true;
+            else if (n == "start") s.start = true; else if (n == "select") s.select = true; else if (n == "ps") s.ps = true;
+            else if (n == "up") s.hat = 0; else if (n == "right") s.hat = 2; else if (n == "down") s.hat = 4; else if (n == "left") s.hat = 6;
+        }
+    }
     return s;
 }
 
@@ -546,7 +576,9 @@ void Manager::poll(std::array<std::optional<SlotState>, game_slots>& slots, doub
     std::array<const PadConfig*, game_slots> lit_config{};
     if (im.virtual_pad) {
         ps::State state;
-        const auto report = ps::synthetic_report(im.virtual_pad->model, im.virtual_pad->info.bluetooth, virtual_script(im.frame));
+        const auto report = ps::synthetic_report(im.virtual_pad->model, im.virtual_pad->info.bluetooth,
+                                                 options_.virtual_input.empty() ? virtual_script(im.frame)
+                                                                                : virtual_input_script(options_.virtual_input, im.frame));
         if (im.virtual_pad->model == ps::Model::ds3 ? ps::parse_ds3(report, state) : ps::parse_input(im.virtual_pad->model, im.virtual_pad->info.bluetooth, report, state) == ps::Parse::state) {
             std::lock_guard lock(im.mutex);
             im.virtual_pad->state = state;
