@@ -110,13 +110,26 @@ the main checkout); build `skate 3 cpp\.TESTING BUILDS\builds\sounds` (VS 2022 g
   at exit. FE default sample folder now tries `private/startup-audio/sk8_menu` first.
   `tools/audio_wav_report.py FILE.wav` prints length, per-channel peak / RMS and a timeline.
   Deck viewer rebuilt (Release, exit 0). ctest not run yet on this change.
-- Started, result not read: hidden run `run1` (University, `--advance-ticks 60 --script-input
-  tools\deck_viewer\scripts\ride_ollie_kickflip.txt --script-ticks 600 --audio-out wav:...`), runner
-  `scratchpad\run_hidden.ps1` (idle priority, save copy, 400 s self-kill). Scratchpad is per-session:
-  just rerun it.
+- Hidden run `run1` (University, `--advance-ticks 60 --script-input
+  tools\deck_viewer\scripts\ride_ollie_kickflip.txt --script-ticks 600 --audio-out wav:...`; runner
+  `scratchpad\run_hidden.ps1`: idle priority, save copy, 400 s self-kill; scratchpad is per-session,
+  so rewrite it). WORKS: every output started (FE_AUDIO from `private/startup-audio/sk8_menu`,
+  FE_MIXMAP master 14568, BOARD_AUDIO (unresolved wood_ply_soft, as before), AEMS_ROLLING, EQ_BUS0,
+  COLLISION_AUDIO, AEMS_TRICKS, AEMS_SHOES, AEMS_GRIND, AEMS_FOOT_DRAG, AEMS_SQUEAKS,
+  AEMS_WHEEL_SKID, AEMS_BOARD_SLIDE, WORLD_AMBIENCE); `SCRIPT_DONE launches=2 landings=3`,
+  `SHUTDOWN clean ... validation_messages=0`. WAV: 6 ch 48 kHz, sound from 2 s on, peaks FR / FC
+  -18 dBFS, RMS about -48 dBFS, LFE silent (as designed).
+- BUG (first thing tomorrow): with `--audio-out wav:` the process did NOT exit after `SHUTDOWN clean`
+  (the mixer kept writing: WAV reached 353 s; the runner killed its own PID at 400 s, so no
+  `AUDIO_OUT` summary line). Something in teardown waits on a virtual stream: look for a destructor
+  that loops until `WHDR_DONE` / a `close` that returns `WAVERR_STILLPLAYING` in the emulation
+  (FE one-shots `FrontendSound::close`, movie, AmbienceBed, BoardRollingAudio release). Attach a
+  debugger or add a teardown trace; also try `--audio-out null` and the default device path for
+  comparison (device path is unchanged code, so it should still exit).
 
 ### Next (pick up here)
 
+0. Fix the exit hang above, rerun `run1`, read the `AUDIO_OUT` line.
 1. Run the hidden ride with `--audio-out wav:` and check: every `*_AUDIO ready` / `AEMS_* ready` /
    `WORLD_AMBIENCE ready` / `FE_AUDIO ready` line, the per-event logs (pop, landing, touchdown,
    AEMS_ROLLING, Class_Flips), the `AUDIO_OUT` summary, then `audio_wav_report.py` on the WAV.
