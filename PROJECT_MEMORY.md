@@ -299,6 +299,9 @@ ignored and local; no commits/uploads without explicit instruction.
   and R / I / H / M labels in `research/REPLAY_EDITOR.md`; code in `assets/src/replay_editor.cpp` (edit model, cameras,
   timeline overlay) and `viewer/examples/replay_host.hpp` (5400-sample recorder with presentation timestamps, TU3 blend
   rules, ICE camera -> FreeFlyCamera). The recording is cleared when the editor closes (StateReplay leave ResetSystem).
+- Apt custom controls (a clip whose load event sets `_type`) draw in their own display-list slot, as TU3's render list does:
+  override `AptHost::custom_control(type, draw)` (the replay timeline "CustomTimeline" does); never draw them as an overlay
+  after the whole movie, or the movie's art above the control ends up underneath. TU3 draws no geo LINE units.
 - Testing it: hidden runs present at ~30 fps and the sim runs on real time (`--screenshot` fixes only the editor dt), so
   scripted rides are not frame-exact run to run. The branch's F8-ride hooks (`--f8-replay`, `--f8-test-at`,
   `--replay-test`) did not survive the merge into main (2026-11-08): main had removed the F8 replay with the playtest
