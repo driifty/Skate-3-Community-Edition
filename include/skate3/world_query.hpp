@@ -16,8 +16,11 @@
 //   GP instances                                     sphere 82ADD860 (no transform), triangle 82ADE468
 //
 // Full queries support sphere/capsule/triangle/box GP types1..4 through the
-// recovered SAT, feature and prism paths. Capsule/box callbacks require explicit
-// caller scratch. Type5 and unrecovered paths throw, never approximate.
+// recovered SAT, feature and prism paths, and the cylinder (type 5, 2026-11-09:
+// research/CYLINDER_GP.md) through its own candidate SAT (82ACFE70 / 82ACFEC8),
+// interval and feature callbacks; AddRimToRimCandidates (cylinder pairs) is not
+// ported. Capsule/box/cylinder callbacks require explicit caller scratch.
+// Unrecovered paths throw, never approximate.
 // Nothing here is hardware-verified Xbox arithmetic.
 namespace skate3::research {
 
@@ -63,6 +66,13 @@ void capsule_gp_instance(const VectorWords& center, const VectorWords& axis, std
                          std::uint32_t radius, std::uint32_t volume_flags, std::uint32_t volume_word,
                          const std::array<VectorWords, 4>* transform, GpInstance& gp, QueryOps);
 GpTriangle gp_triangle_view(const GpInstance&);
+// ==== cylinder (GP type 5) ==== RECOVERED (IDA copy research/private/tu3/symbols/sk83_tu3-cyl.i64; the session notes' cylinder-gp.md):
+// CylinderVolume::CreateGPInstance 82ADB780 with the volume already in world space: `position` its centre, x / y / z its rows (z =
+// the cylinder axis). Writes +0 P, +0x10 Z, +0x20 Y, +0x30 X, +0x40 Z, +0x70 lanes 0 / 1 (half-height, radius; lanes 2 / 3 kept),
+// +0x80 fatness, +0x84 the volume word, +0x88 0, the +0x8C / +0x8D bytes 1 / 1, +0x90 type 5, +0x94 flags; +0x50 / +0x60 untouched.
+void cylinder_gp_instance(const VectorWords& position, const VectorWords& x, const VectorWords& y, const VectorWords& z,
+                          std::uint32_t half_height, std::uint32_t radius, std::uint32_t fatness, std::uint32_t volume_flags,
+                          std::uint32_t volume_word, GpInstance& gp);
 
 // 82ACEA30. Writes up to 16 candidate axes, including the native speculative
 // raw store at the next slot when a candidate is rejected. Returns the count;
@@ -101,6 +111,7 @@ struct MaximumFeature {
 struct GpFeatureScratch {
     std::array<std::uint32_t,16> capsule_segment{};
     VectorWords box_edge_plane{};
+    VectorWords cylinder_edge_plane{}; // 82ADA958's side-edge feature leaves its plane word unwritten (the caller's stale v61)
 };
 // +164 callback. `mode` is r4 (1 for A, 0 for B in 8277B720). `normal_threshold`
 // is the live 830BDD40 word read by 82AC6F88 (tu3_words::crt_normal_threshold).

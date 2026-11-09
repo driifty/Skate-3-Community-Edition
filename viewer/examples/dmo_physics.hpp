@@ -166,7 +166,9 @@ inline void configure(const rs::DeckProfile& p, const sa::AttribDatabase* db) {
 }
 
 // ---- the body of one DMO model ----
-struct Box { V3 centre{}; M3 axes{}; std::array<float, 3> half{}; float radius{}; }; // axes[j] = local axis j (body frame)
+// A hull entry, body frame: axes[j] = local axis j. type 4 box (half extents, radius = fatness), 5 cylinder (axis = axes[2], half[0] =
+// half-height, half[1] = radius, radius = fatness), 2 capsule (axis = axes[2], half[0] = half-length, radius), 1 sphere (radius).
+struct Box { V3 centre{}; M3 axes{}; std::array<float, 3> half{}; float radius{}; std::uint32_t type = 4; };
 struct Shape {
     float mass = 100.f;
     std::array<float, 3> inverse_inertia{};
@@ -264,7 +266,18 @@ inline std::optional<Shape> make_shape(const sa::DropperObject& o, const sa::Att
         } else if (v.type == 1u) {
             const double r = v.radius;
             dx = dy = dz = 0.4 * r * r; volume = 4.0 / 3.0 * 3.14159265358979 * r * r * r;
-        } else continue; // capsules: not in the parkassets DMOs (the loader would have listed them)
+        } else if (v.type == 5u) { // ComputeSimpleInertia 82AE7228 cylinder branch (RECOVERED, cylinder-gp.md 5): axis = local Z
+            const float rf = v.half[1] + v.radius, h = v.half[0] + v.radius; // R + fat, hh + fat
+            dx = dy = ((h * h) * 4.f + (rf * rf) * 3.f) * std::bit_cast<float>(0x3DAAAAABu); // x 1/12 (822F8BE8)
+            dz = (rf * rf) * .5f;
+            volume = ((h * rf) * rf) * std::bit_cast<float>(0x40C90FDBu); // x 2 pi (820B411C)
+        } else if (v.type == 2u) { // 82AE7228 capsule branch (RECOVERED formulas; the radius guards' fsel operands INFERRED: r = radius,
+                                   // at least 1e-7): axis = local Z, hh = half[0]
+            const float r = std::max(v.radius, 1e-7f), hh = v.half[0];
+            dz = (r * r) * .4f;
+            dx = dy = ((((r * 1.6f + hh * .75f) * r + (hh * hh) * 4.f) * r) + (hh * hh) * hh) / (r * 4.f + hh * 3.f);
+            volume = (((r * std::bit_cast<float>(0x3FAAAAABu) + hh * 2.f) * r) * r) * std::bit_cast<float>(0x40490FDBu); // (4/3 r + 2 hh) r^2 pi
+        } else continue;
         std::array<std::array<double, 4>, 4> L{};
         L[0][0] = ((dy + dz) - dx) * volume * .5;
         L[1][1] = ((dx + dz) - dy) * volume * .5;
@@ -283,8 +296,11 @@ inline std::optional<Shape> make_shape(const sa::DropperObject& o, const sa::Att
                 J[i][j] += sum;
             }
         if (v.mesh) ++s.mesh_bounds;
-        if (v.type == 4u && v.enabled && !v.mesh) {
+        // the hull entries the DMO-ground / DMO-DMO pipelines test: every enabled primitive volume (box 4, cylinder 5, capsule 2, sphere 1;
+        // TU3's ComputeContactPoints takes any GP type, cylinder-gp.md 4), not the ClusteredMesh's bounds box
+        if ((v.type == 4u || v.type == 5u || v.type == 2u || v.type == 1u) && v.enabled && !v.mesh) {
             Box b;
+            b.type = v.type;
             b.centre = {v.frame[3][0], v.frame[3][1], v.frame[3][2]}; // model space for now
             for (std::size_t j = 0; j < 3; ++j) b.axes[j] = {v.frame[j][0], v.frame[j][1], v.frame[j][2]};
             b.half = v.half;
@@ -527,9 +543,28 @@ inline std::vector<rs::GpInstance> volumes(const Body& b) {
     std::vector<rs::GpInstance> out;
     const auto R = basis(b.body);
     const V3 p{fw(b.body[4]), fw(b.body[5]), fw(b.body[6])};
+    const auto q = rs::reference_query_candidate();
     for (const auto& box : b.shape.boxes) {
         rs::GpInstance gp;
         const auto c = mul(R, box.centre);
+        rs::VectorWords centre{}, axis[3]{};
+        for (std::size_t k = 0; k < 3; ++k) centre[k] = uw(static_cast<float>(p[k] + c[k]));
+        centre[3] = 0x3F800000u;
+        for (std::size_t j = 0; j < 3; ++j) { const auto a = mul(R, box.axes[j]); for (std::size_t k = 0; k < 3; ++k) axis[j][k] = uw(static_cast<float>(a[k])); }
+        if (box.type == 5u) { // CylinderVolume::CreateGPInstance 82ADB780 (world space)
+            rs::cylinder_gp_instance(centre, axis[0], axis[1], axis[2], uw(box.half[0]), uw(box.half[1]), uw(box.radius), 0u, 0u, gp);
+            out.push_back(gp);
+            continue;
+        }
+        if (box.type == 2u) { // CapsuleVolume::CreateGPInstance 82AD9B68 (world space: no transform)
+            rs::capsule_gp_instance(centre, axis[2], uw(box.half[0]), uw(box.radius), 0u, 0u, nullptr, gp, q);
+            out.push_back(gp);
+            continue;
+        }
+        if (box.type == 1u) { // SphereVolume 82ADD860
+            out.push_back(rs::sphere_gp_instance(centre, uw(box.radius), 0u, 0u));
+            continue;
+        }
         for (std::size_t k = 0; k < 3; ++k) gp.words[k] = uw(static_cast<float>(p[k] + c[k]));
         gp.words[3] = 0x3F800000u;
         for (std::size_t j = 0; j < 3; ++j) {

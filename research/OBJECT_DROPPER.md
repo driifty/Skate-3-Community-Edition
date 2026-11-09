@@ -626,3 +626,18 @@ here the skater pushed the side of an upright bin that slid.
   session notes' cylinder-gp.md (layout, GP construction, bounds, features, intervals, mass); the separating-direction helpers
   RimToEdge 82AD02A8 / RimToRim 82AD0708 are not transcribed yet.
 - The +0x10E0 bit 0x20 "grabbed" flag's reader; the bin renders darker grey than retail's white bin (not investigated).
+
+## Update (2026-11-09, later): cylinder, capsule and sphere hulls get pool bodies (the bin can fall over)
+
+- 27 parkassets DMO models had no pool body because their hull has cylinder volumes (RW type 5) and the loader rejected the type;
+  capsule and sphere entries were never pipeline entries either. The TU3 cylinder GP is recovered and ported (research/CYLINDER_GP.md);
+  `dmo_physics::make_shape` now takes every enabled sphere / capsule / box / cylinder volume as a hull entry and the cylinder / capsule
+  mass branches of ComputeSimpleInertia 82AE7228.
+- Checked hidden (University, DownTown, Industrial idle): every census-spawned world DMO has a pool body (19 / 30 / 14, none without);
+  clean shutdowns. The bin (25 kg, characteristics uni_garbagecancontemporary, one cylinder entry): pushed forward it tips over and
+  rolls ahead of the skater; pulled back it leans toward the skater (~15 degrees, the retail clip's drag) until the skater's body meets
+  it and ConsiderEmergencyExit lets go; nudged by the board it settles upright and sleeps. The bin is white in sunlight (the grey in the
+  user's clip was shade).
+- Open: AddRimToRimCandidates (cylinder pairs); whether the retail drag keeps the bin leaning on the skater's chest longer (the skater
+  body / DMO contact during 502 and the emergency exit); no rolling drag (a rolling bin rolls on until it meets something, as TU3's
+  drag-free DMO bodies would).

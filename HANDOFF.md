@@ -4,6 +4,17 @@ needs a key that turns the open world's streamed DMOs on / off, mapping to the s
 (`world_dmos::enabled`, world-dmos branch). Default on. Add it to the playtest config.ini (above the DEV banner, with a comment)
 and the README when the playtest is refreshed.
 
+CYLINDER / CAPSULE / SPHERE DMO HULLS GET POOL BODIES: THE BIN FALLS OVER (2026-11-09, Claude side session, branch `world-dmos`,
+build `.TESTING BUILDS\builds\world-dmos`; follows the pushing entry below). Not merged, not pushed.
+- The TU3 rw::collision cylinder (GP type 5) is recovered and ported: GP instance 82ADB780, interval 82ADB4B0, GetMaximumFeature
+  82ADA958, the separating direction 82ACFE70 / 82ACFEC8 (GetCandidates 82AD15D0, RimToEdge 82AD02A8, AddLineToEdgeCandidate 82ACFF30,
+  ChooseBestCandidate 82AD2710); RimToRim (cylinder pairs) not ported. Full read: research/CYLINDER_GP.md.
+- dmo_physics: sphere / capsule / box / cylinder volumes are hull entries; the cylinder / capsule mass branches of 82AE7228. The 27 models
+  without a body (bins incl. the University bin, oil drum, keg, mailboxes, benches, barriers, beach ball, garbage bag...) have one now.
+- Checked hidden: all world DMOs of the three maps have bodies; the bin tips when pushed, leans toward the skater when pulled, sleeps
+  upright after a nudge. world_query_tests 225 checks (new cylinder cases). Open: RimToRim; the drag ends in an emergency exit when the
+  skater's body meets the leaning bin.
+
 RETAIL OBJECT PUSHING ON THE DMO'S OWN BODY, HANDS ON THE GRIP, NO RE-SYNC HITCH (2026-11-09, Claude side session, branch
 `world-dmos` (worktree `..\skate3-dropper-held`, build `.TESTING BUILDS\builds\world-dmos`, launcher `.TESTING BUILDS\world-dmos.bat`);
 user on the world-dmos build: "frame drops still there hands dont attach at the correct point, the dmos dont have physics like falling

@@ -340,7 +340,9 @@ DropperObject load_dropper_object(const BigArchive& parkassets, const DropperCat
                 } else throw std::runtime_error("aggregate type");
                 return;
             }
-            if (type != 1u && type != 2u && type != 4u) throw std::runtime_error("volume type " + std::to_string(type));
+            // types 1 sphere, 2 capsule, 4 box, 5 cylinder (CylinderVolume: +0x44 half-height along local Z, +0x48 radius, +0x50 fatness;
+            // 82ADA4E0 / 82ADB780, session notes cylinder-gp.md): the fields land in half[0] / half[1] / radius
+            if (type != 1u && type != 2u && type != 4u && type != 5u) throw std::runtime_error("volume type " + std::to_string(type));
             DropperObject::HullVolume v;
             v.type = type;
             v.frame = frame;
@@ -363,6 +365,15 @@ DropperObject load_dropper_object(const BigArchive& parkassets, const DropperCat
                 for (std::size_t i = before; i < object.hull.size(); ++i) {
                     auto& v = object.hull[i];
                     v.enabled = false;
+                    if (v.type == 5u) { // CylinderVolume GetBBox 82ADA578 (tight): half_k = (R+f) sqrt|1 - a_k^2| + (hh+f) |a_k|, a = the axis (row z)
+                        for (int k = 0; k < 3; ++k) {
+                            const float a = v.frame[2][static_cast<std::size_t>(k)];
+                            const float h = (v.half[1] + v.radius) * std::sqrt(std::fabs(1.f - a * a)) + (v.half[0] + v.radius) * std::fabs(a);
+                            lo[static_cast<std::size_t>(k)] = std::min(lo[static_cast<std::size_t>(k)], v.frame[3][static_cast<std::size_t>(k)] - h);
+                            hi[static_cast<std::size_t>(k)] = std::max(hi[static_cast<std::size_t>(k)], v.frame[3][static_cast<std::size_t>(k)] + h);
+                        }
+                        continue;
+                    }
                     for (int c = 0; c < 8; ++c)
                         for (int k = 0; k < 3; ++k) {
                             const float e = (c >> 0 & 1 ? v.half[0] : -v.half[0]) * v.frame[0][static_cast<std::size_t>(k)] +
