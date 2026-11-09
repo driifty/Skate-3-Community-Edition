@@ -1,3 +1,24 @@
+OFF-BOARD GESTURES FLAIL (2026-11-08, Claude side session, branch `offboard-gestures`, worktree `..\skate3-gestures` off ff00cc1,
+build dir `build-gestures` with run.bat; rebased on main e2ce134 and merged 2026-11-09 (user: "Yes, merge"), NOT pushed, playtest NOT
+rebuilt; user: "gestures offboard are broken" / "see how the arms flail around").
+- Cause: off board the physical arms trailed their drive targets and bounced (hands 0.10 m off at best lag, 1.3-1.4x the target's
+  travel; on board 0.002 m). Chain: the skater-vs-world cull used only the assembly group (skate3-phys K5 revert), so the standing
+  biped's feet (biped policy group 17, no world bit in the native table) touched the ground; under DangerZone (Processed2472 bit 15,
+  set off board by the animated board |X.y| > 0.71 at 82BD8CB0, TU3 has it on most off-board ticks) SkeletonCollision 82BD4A30
+  keeps those contacts, its timer pins mUnrideableContact at 0 and SkeletonDrives::Update 82BEB488 puts head/arms (mask 1-5, 7-9)
+  on the soft collision drive (mode 3, root channel strength 0). TU3 culls assembly then per-part group (8277AF90, 8277BD40..BD7C).
+- Fix: `src/deck_lab.cpp` per-part world cull restored (assembly AND pair_group). K5' precondition met: 077cf08's PhysicsAir/KnownAir
+  Enter requests 7/6 reset the groups at the mount. research/SKATE3_PHYS_REPORT.md P5/K5' updated.
+- Verified (hidden, Easy, University): TU3 tu3-20261101-192030 D-pad roll replayed with the board dropped
+  (`scripts/offboard_gestures_roll.txt`, `--gesture-selections 18,7,12,10`): weight stays 1, hands track like on board (1 tick,
+  0.002 m), hand height vs TU3 0.14-0.16 -> 0.05-0.07 m. Frames/video: private/offboard-gestures/. ctest 160/160 (needs the `work`
+  junction + `-DSKATE3_RESEARCH_GESTURE_TESTS=<main>/build-vulkan-debug/Release/skate3_gesture_tests.exe` in a worktree).
+  37 scripts before/after: 30 identical, 7 changed only in off-board stretches (6 offboard_*, ollie_kickout), same outcomes
+  (phase, launches, landings, final state; end speed within 0.01 m/s). TU3 run-mounts (182128 8434 / 2300) still land:
+  8434 lands 1 tick later than before (201 x24 / 100 x22 vs TU3 22 / 24), 2300 identical.
+- Not found / open: gesture selection, timing and clips were already TU3 (CharacterGesture 82BAA320). The user's clip came from the
+  playtest build; not re-checked in a live session. Diagnostics: `--parts-trace` (PARTS / TARGETS with weight / WTARGETS),
+  `--gesture-selections U,D,L,R`.
 PLAYTEST BUILD 581947 (2026-11-09, Claude coordinator; user: "right we should have the last 4 bugs merged can we build the
 playtest now please", "dont zip tho"): build-dist\Skate3Native-playtest refreshed in place, NOT zipped.
 - Main 29a2a83 = 430589's b337a8d + drop-ins (0a30497), manual-pulldowns (200953c), code-review (2f5444e, 10 fixes),

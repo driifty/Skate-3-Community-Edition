@@ -287,12 +287,17 @@ void DeckLab::tick(const CollisionWorld& world){
         const auto actor_gps=skater_->volumes();
         auto actor_settings=settings;actor_settings.fixup.edge_cos_bend_normal_threshold=u(-1.f); //82BE5094
         auto& actor_buffer=buffer; // ==== DMO physics ==== the same job's buffer as the board's (SkaterGround assembliesPerJob 2, above)
-        // ==== skate3-phys ==== NOT the Skate 2 port's per-part cull (skeleton_colliders.rs retain_world_volumes: each part's
-        // group vs the world, citing 8277BD40..BD7C, where the walk tests the group at +212 of each volume-list entry): with it
-        // the TU3 run-mount replay (tu3-20261031-182128 row 8639) bails on its landing (the legs keep the biped group 17
-        // through the post-mount KnownAir and stop touching the world), with the assembly group it follows TU3 tick for tick
-        // (research/SKATE3_PHYS_REPORT.md P5). Open: whether TU3 resets the per-part groups at the mount.
-        for(unsigned i=0;i<26;++i){if(!skater_->collision_enabled(i)||!native_collision_groups_allow(skater_->assembly_group,0))continue;
+        // ==== offboard-gestures ==== TU3 culls the assembly group (8277AF90) and then each part's own group (8277BD40..BD7C,
+        // body+212) against the world's group 0, so the biped policy's legs (17) / torso (18) never touch the world: standing
+        // off board only the arms / head (5) can. With the assembly group alone the standing feet touched the ground; under
+        // DangerZone (Processed2472 bit 15, set off board by the animated board's |X.y| > 0.71) SkeletonCollision 82BD4A30
+        // keeps those contacts, its timer pins mUnrideableContact at 0 and SkeletonDrives::Update 82BEB488 puts the head /
+        // arms on the soft collision drive (mode 3): the arms lagged and bounced through every gesture.
+        // skate3-phys had reverted this (research/SKATE3_PHYS_REPORT.md K5 / K5') because the legs kept group 17 into the
+        // post-mount KnownAir; the PhysicsAir / KnownAir Enter requests 7 / 6 (82D34398, 82D352EC -> 82D911A8) now restore
+        // the normal policy at the mount.
+        for(unsigned i=0;i<26;++i){if(!skater_->collision_enabled(i)||!native_collision_groups_allow(skater_->assembly_group,0)
+                                       ||!native_collision_groups_allow(skater_->pair_group(i),0))continue;
             WorldMovingVolume v;v.gp=actor_gps[i];v.body=actor_base+i;v.native_type=static_cast<std::uint32_t>(v.gp.type());v.eligible=1;v.group=0;v.padding=profile_.padding;v.material=skater_->material(i);
             v.query_box=host_volume_box?host_box(v.gp):swept_volume_box(v.gp,skater_->state.parts[i].body,q); // ==== skate3-phys ==== 82777E70 (was the HOST radius + 0.5 m box)
             std::vector<WorldTriangleInput> actor_triangles;for(const auto index:world.query_bounds(xyz(v.query_box.minimum),xyz(v.query_box.maximum))){if(pool_&&pool_->owns_triangle(index))continue; // ==== DMO physics ====
