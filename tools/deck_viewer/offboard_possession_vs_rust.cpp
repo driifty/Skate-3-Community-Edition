@@ -523,7 +523,7 @@ void replay(const std::string& tag, Line& L, Context& ctx) {
                 case 9: owner.reset_for_teleport(f, o, e); break;
                 case 10: f.system_on_452 = true; break;
                 case 11: extra = lifecycle_transition(arg, o.processed.flags_2480, f, owner, o, e); break;
-                case 12: extra = ob::ground_board::update_possession(arg, f, owner, [&] { return o; }, e) ? 1u : 0u; break;
+                case 12: extra = ob::ground_board::update_possession<true>(arg, f, owner, [&] { return o; }, e) ? 1u : 0u; break;
                 case 13: filled = owner.fill(f, o.processed, arg_frame); break;
                 default: throw std::runtime_error("unknown ST op");
                 }
@@ -563,7 +563,7 @@ void replay(const std::string& tag, Line& L, Context& ctx) {
         ob::board_manager::Owner owner{ctx.lo.state, ctx.lo.settings};
         owner.state.selected_hand_424 = r.u();
         Recorder e;
-        const bool acted = ob::ground_board::update_possession(flags, f, owner, [&] { return ctx.lo.observation; }, e);
+        const bool acted = ob::ground_board::update_possession<true>(flags, f, owner, [&] { return ctx.lo.observation; }, e);
         w(acted); w(f); w(owner.state); w(e.log);
     } else if (tag == "TR") {
         auto f = r.get<Fields>();

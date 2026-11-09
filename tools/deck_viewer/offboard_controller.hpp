@@ -2185,14 +2185,19 @@ inline Vector3 safe_unit(const Vector3& a, const Vector3& fallback) {
 } // namespace math
 
 // ground_query/consume.rs: 82C20C08 fields directly consumed by 82D31620; calls 82C21558 / 82C1E170.
-inline GroundGeometry interpret_hits(const GroundQueryPacket& packet, const std::array<std::optional<LineHit>, 7>& hits) {
+// rust_reference_line_4: the Rust reference's blocking test (centre line 4), kept only for the vs_rust replays.
+inline GroundGeometry interpret_hits(const GroundQueryPacket& packet, const std::array<std::optional<LineHit>, 7>& hits,
+                                     bool rust_reference_line_4 = false) {
     using namespace math;
     const auto h = [&](std::size_t i) { return hits[i].has_value(); };
     const Vector3 world_up{0.f, 1.f, 0.f};
     Vector3 side = scale(cross(world_up, packet.tangent),
                          inverse_root(dot(cross(world_up, packet.tangent), cross(world_up, packet.tangent))));
     std::uint32_t kind;
-    if ((h(0) && h(1)) || h(4)) {
+    // ==== drop-in ==== RECOVERED 82C20C08 (sp+0x1C0 = CollResults[5].mHit): the RAISED CROSS line 5 blocks, as the grind
+    // classifier's resolve (82C20ED4) does; the Rust reference's consume.rs tests the centre line 4, which grazes every coping
+    // whose grind spline sits on the deck corner and so made each drop-in edge "impossible" (kind 3, no DistToEdge).
+    if ((h(0) && h(1)) || (rust_reference_line_4 ? h(4) : h(5))) {
         kind = 3;
     } else if (h(0)) {
         kind = (hits[2] && !(hits[2]->fraction >= 0.65f)) ? 2u : 1u;

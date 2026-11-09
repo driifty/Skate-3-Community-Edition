@@ -156,6 +156,7 @@ std::optional<MotionCondition> parse_condition(const graph::Attributes& a) {
     if (name == "GroundSlopeType") return MotionCondition{offboard::parse_ground_slope(a)};
     if (name == "IsBipedGroundThin") return MotionCondition{cond::IsBipedGroundThin{}};
     if (name == "IsHoldingSkateboard") return MotionCondition{cond::IsHoldingSkateboard{}};
+    if (name == "IsArmChannelPlaying") return MotionCondition{cond::IsArmChannelPlaying{}}; // 82BA84F0
     if (name == "IsStandingOnMovingObject") return MotionCondition{cond::IsStandingOnMovingObject{}};
     if (name == "IsInDebugAnimationsMode") return MotionCondition{cond::DebugAnimationsMode{}};
     if (name == "AngleAdjustByAnimationEndLessThan")
@@ -215,6 +216,11 @@ bool evaluate(const MotionCondition& condition, MotionHost& host, const Frame& f
                                                     "GroundSlopeType requires the completed ground slope publication"));
             } else if constexpr (std::is_same_v<T, cond::IsBipedGroundThin>) {
                 return require(host.biped_ground_thin, "IsBipedGroundThin requires the native ground geometry publication");
+            } else if constexpr (std::is_same_v<T, cond::IsArmChannelPlaying>) {
+                // 82BA84F0: GestureBoth, GestureLeft, GestureRight, then Shove (short-circuit order of the original).
+                for (const char* name : {"GestureBoth", "GestureLeft", "GestureRight", "Shove"})
+                    if (host.animation.channels.has(name)) return true;
+                return false;
             } else if constexpr (std::is_same_v<T, cond::IsHoldingSkateboard>) {
                 return host.toggle_board_physical && host.toggle_board_physical->holding_board;
             } else if constexpr (std::is_same_v<T, cond::IsStandingOnMovingObject>) {
@@ -325,7 +331,7 @@ const char* condition_name(const MotionCondition& condition) {
         "RidingGoofy",    "RidingSwitch",   "MongoPushFootTooFar", "LastState",             "Gameplay",
         "Riding",         "TimeToLand",     "ObTimeToLand",       "ObTrajTime",             "LocoState",
         "GroundSlopeType", "IsBipedGroundThin", "IsHoldingSkateboard", "IsStandingOnMovingObject",
-        "DebugAnimationsMode", "StockGameplay", "AngleAdjustByAnimationEndLessThan"};
+        "DebugAnimationsMode", "StockGameplay", "AngleAdjustByAnimationEndLessThan", "IsArmChannelPlaying"};
     static_assert(std::size(names) == std::variant_size_v<MotionCondition>);
     return names[condition.index()];
 }

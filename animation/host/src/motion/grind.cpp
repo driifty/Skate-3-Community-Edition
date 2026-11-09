@@ -134,6 +134,8 @@ std::optional<Condition> parse(const graph::Attributes& a) {
         c.kind = Condition::Kind::LandingIntoGrind;
     } else if (*name == "IsDroppingIn") {
         c.kind = Condition::Kind::DroppingIn;
+    } else if (*name == "IsDropInWithoutTransition") { // factory 82F86C78 -> 82BC2DF8 (plain Condition), Activation 82BA4268
+        c.kind = Condition::Kind::DropInWithoutTransition;
     } else {
         return std::nullopt;
     }
@@ -148,6 +150,7 @@ bool evaluate(const Condition& condition, const Physical& p) {
     case Condition::Kind::TrickOutType: return p.trick_out_240 == condition.value; // 82BBDA10
     case Condition::Kind::LandingIntoGrind: return p.air_grind_443 && p.air_time_184 < 0.2f; // 82BBDD70
     case Condition::Kind::DroppingIn: return p.dropping_in_324; // 82BA41F0
+    case Condition::Kind::DropInWithoutTransition: return p.tipslide_325; // 82BA4268: Grinds byte 325
     }
     throw std::logic_error("invalid grind condition");
 }

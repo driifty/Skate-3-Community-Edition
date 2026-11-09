@@ -58,6 +58,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <optional>
 #include <span>
@@ -1246,6 +1247,15 @@ public:
     // ZIP hierarchy results in canonical mesh order.
     std::vector<std::size_t> candidate_mesh_indices(const std::optional<Bounds>& bounds) const;
     float maximum_triangle_margin() const { return maximum_triangle_margin_; }
+    // ==== drop-in ==== TU3's level edges are its grind primitives: the toolkit (82D81610), the Ground geometry search
+    // (82D32808, which feeds the MotionGraph's DistToEdge through OffBoard 116) and the respawn edge test (82BFB6F8) all call
+    // GrindData::Implementation::BoxTest 82C1EAD8 (the grind data octrees in order, then the placed providers, at most 40
+    // results of the primitive's {start, end}, all four lanes as the result copies them). The host sets this to the map's
+    // grind provider; unset, the authored static_edges stand in (the Rust reference's levels and the vs_rust replays; its
+    // retail_collision_world authors none).
+    using GrindBoxTest = std::function<std::vector<std::array<Vector, 2>>(const Bounds& query)>;
+    void set_grind_box_test(GrindBoxTest test) { grind_box_test_ = std::move(test); }
+    const GrindBoxTest& grind_box_test() const { return grind_box_test_; }
 
 private:
     std::vector<std::size_t> query_index(const Bounds& bounds) const;
@@ -1264,6 +1274,7 @@ private:
     std::vector<Node> nodes_;
     std::vector<std::size_t> order_;
     std::size_t build(std::size_t begin, std::size_t end);
+    GrindBoxTest grind_box_test_;
 };
 // skate-game skate_world.rs retail_collision_world over the viewer's RWCM decode: one Ground
 // query mesh per run of one unit group inside one cluster (canonical cluster order), matching
@@ -1352,6 +1363,8 @@ struct Scene {
     std::span<const Segment> static_edges;
     PrimaryEdges primary_edges{};
     std::span<const IndexedEdgeBody> indexed_edges;
+    // ==== drop-in ==== the world's BoxTest 82C1EAD8 (board_world::BoardWorld::grind_box_test) in place of static_edges when set.
+    const board_world::BoardWorld::GrindBoxTest* grind_box_test{};
     // GroundQueryScene.
     std::vector<ground_query::Edge> edge_candidates(const ground_query::EdgeSearch& search) const;
     std::array<std::optional<ground_query::LineHit>, 7> query_lines(const ground_query::GroundQueryPacket& packet) const;
@@ -1400,6 +1413,7 @@ auto with_world_scene(const board_world::BoardWorld& world, PrimaryEdges primary
     edges.static_edges = segments;
     edges.primary_edges = primary_edges;
     edges.indexed_edges = indexed_edges;
+    if (world.grind_box_test()) edges.grind_box_test = &world.grind_box_test();
     WorldScene scene(world, edges);
     return operation(scene);
 }
@@ -1427,6 +1441,8 @@ public:
                 std::uint32_t flags_2488);
     // Inspection only.
     const std::optional<Pending>& pending() const { return pending_; }
+    // ==== drop-in ==== true only in offboard_contacts_vs_rust: interpret with the Rust reference's line 4 (not TU3's line 5).
+    bool rust_reference_line_4{};
     float collision_offset() const { return collision_offset_; }
 
 private:

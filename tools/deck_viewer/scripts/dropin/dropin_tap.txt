@@ -1,0 +1,7 @@
+# ==== drop-in ==== the same TU3 off-board drop in with a TAP of Y at the edge: IntoDropIn runs Into, then Cycle's TryToLeave
+# (OB_MountRaw already released) goes straight to OutOfDropIn once IsArmChannelPlaying (82BA84F0) is false.
+# University far quarter pipe: --spawn 407,99.3,-622.3 --spawn-yaw 180, after --advance-ticks 60 (see dropin_hold.txt).
+# Not part of the 37-script regression set.
+0    hold Y 6      # get off the board
+200  hold Y 6      # tap Y within 1.5 m of the coping
+600  end

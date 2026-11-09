@@ -925,6 +925,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool dropper_list=false; // --dropper-list: print the retail catalog (parkassets.big dynamic recipe) and continue
         bool host_plants=false,plants_trace=false; // ==== plants ==== --host-plants: no plant owner (602 / 601 / 600 reported and kept, plant bits 0)
         bool host_offboard=false,offboard_trace=false; // ==== offboard ==== --host-offboard: no off-board owner (500s unsupported, the old HOST observations)
+        bool host_offboard_edges=false; // ==== drop-in ==== --host-offboard-edges: the off-board / respawn worlds keep no level edges (the old behaviour)
         unsigned offboard_trace_after=0u; // ==== offboard ==== --offboard-trace: ticks the POSSESSION line keeps printing after the controller stops
         // ==== offboard ==== --host-air-collision-request: PhysicsAir Enter 82D34388 (requests 7 then 6) and KnownAir Enter 82D352D0
         // (request 7) do not send the skeleton collision request 82D911A8 (the previous HOST: only Ground Enter's request 6 and
@@ -1068,6 +1069,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--plants-trace"){plants_trace=true;continue;} // ==== plants ==== per-tick footplant / handplant trace
             if(arg=="--host-plants"){host_plants=true;continue;} // ==== plants ==== diagnostic: no plant owner (the old HOST behaviour)
             if(arg=="--host-offboard"){host_offboard=true;continue;} // ==== offboard ==== diagnostic: no off-board owner
+            if(arg=="--host-offboard-edges"){host_offboard_edges=true;continue;} // ==== drop-in ==== diagnostic: no grind BoxTest edges off board
             if(arg=="--offboard-trace"){offboard_trace=true;continue;} // ==== offboard ==== per-tick Biped / possession trace
             if(arg=="--host-air-collision-request"){host_air_collision_request=true;continue;} // ==== offboard ==== diagnostic: no PhysicsAir / KnownAir Enter skeleton request
             if(arg=="--host-board-own-contacts"){host_board_own_contacts=true;continue;} // diagnostic: rider contacts count as board ground contacts
@@ -2956,10 +2958,23 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // LetGoOfSkateboard, UpdateState, the hand drives, FillPhysOut) and the grab manager (no grab
         // objects). --host-offboard keeps the old behaviour (500s unsupported, OffBoard observations reset).
         namespace obo=skate3::viewer::offboard_owner;
+        // ==== drop-in ==== the off-board / respawn worlds' level edges: TU3's toolkit (82D81610), Ground geometry search (82D32808 ->
+        // OffBoard 116 = the MotionGraph's DistToEdge, Mount.Ground.IntoDropIn) and respawn edge test (82BFB6F8) call
+        // GrindData::Implementation::BoxTest 82C1EAD8, i.e. this map's grind provider (StaticProvider::query: the octrees in order, then
+        // the placed objects / park pieces, at most 40). --host-offboard-edges: none (the Rust reference's retail world has no edges).
+        const auto attach_grind_edges=[&](obo::ob::board_world::BoardWorld& w){
+            if(host_offboard_edges||!grind)return;
+            w.set_grind_box_test([&grind](const obo::ob::board_world::Bounds& q){
+                std::vector<std::array<obo::ob::Vector,2>> out;
+                const auto& g=grind->provider();
+                for(const std::size_t i:g.query({q.min.x,q.min.y,q.min.z},{q.max.x,q.max.y,q.max.z})){const auto& e=g.primitives()[i];out.push_back({e.start,e.end});}
+                return out;});
+        };
         std::unique_ptr<obo::Owner> offboard;
 #if defined(SKATE3_HAS_SKATER_DRIVES)
         if(game_owner&&lab.skater()&&foot_ik&&!host_offboard){
             offboard=obo::load(graph->collections(),graph->metadata(),lab,profile,world.asset());
+            attach_grind_edges(*offboard->world);
             const auto& m=offboard->settings.metrics;
             std::cout<<"OFFBOARD owner: Biped controller (clip speeds walk/run/sprint "<<(m[0]?m[0]->speed():0.f)<<'/'<<(m[1]?m[1]->speed():0.f)<<'/'<<(m[2]?m[2]->speed():0.f)
                      <<" m/s), contact toolkit + Ground geometry over "<<offboard->world->triangles().size()<<" static triangles, SkateboardController (MaxDistance "
@@ -3081,7 +3096,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             spawn_deck[3]={f(d[4]),f(d[5]),f(d[6]),0.f};
             respawn.emplace(RespawnOwner{rsp::Settings::load(graph->collections()),{},nullptr,rsp::History(rsp::Candidate{spawn_deck,graph->checkpoint_stance(),false,0.f})});
             if(offboard)respawn->world=offboard->world.get();
-            else{respawn->own_world=std::make_unique<obo::ob::board_world::BoardWorld>(obo::ob::board_world::retail_collision_world(world.asset()));respawn->world=respawn->own_world.get();}
+            else{respawn->own_world=std::make_unique<obo::ob::board_world::BoardWorld>(obo::ob::board_world::retail_collision_world(world.asset()));
+                attach_grind_edges(*respawn->own_world);respawn->world=respawn->own_world.get();}
             const auto& s=respawn->settings;
             std::cout<<"RESPAWN checkpoint history (Hash_12B64C0E804B0853: height "<<s.height<<" m, radius "<<s.radius<<" m, drop "<<s.drop
                      <<" m, normal y "<<s.normal_y<<", minimum frames "<<s.minimum_frames<<"); --host-respawn keeps the HOST reset spot\n";
@@ -6277,6 +6293,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(!wipeout&&state==PS::BipedAir)obo::post_air(*offboard,c,nullptr,nullptr);         // HOST (--host-wipeout): the manager sync only
                 if(!wipeout&&state==PS::LandingOnDeck)obo::post_landing(*offboard,c,nullptr,nullptr);
                 publication.offboard=obo::publish(*offboard,c,state);
+                if(offboard_trace&&state==PS::BipedGround) // ==== drop-in ==== OffBoard 116 = the MotionGraph's DistToEdge (82BA8238)
+                    std::cout<<"OFFBOARD_EDGE tick "<<lab.ticks()<<" dist "<<publication.offboard.distance_116<<" contact "<<std::hex<<offboard->contact.flags_176
+                             <<std::dec<<" at "<<offboard->contact.position[0]<<','<<offboard->contact.position[1]<<','<<offboard->contact.position[2]<<'\n';
                 publication.state_63=state==PS::LandingOnDeck&&offboard->landing_runtime.state.requests_board_flip(); // LandingOnDeckManager Fill 82D4E0E8..E0F4
                 if(respawn){ // ==== respawn ==== player_state publication.rs 82DB78A8..78DC: Processed2496 (Teleporting 702's published
                              // next state) == 500 refreshes the dismount request (Player1332 = 3); State77 while it counts down
@@ -8263,8 +8282,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         try{ // ==== DMO physics ==== without the props whose bodies are awake (dropper_live::resting_asset, HOST)
                             const auto resting=dropper_live::resting_asset(world,options.map.stem().string());const auto& copied=resting?*resting:world.asset();
                             if(offboard){offboard->world=std::make_unique<obo::ob::board_world::BoardWorld>(obo::ob::board_world::retail_collision_world(copied));
-                                if(respawn)respawn->world=offboard->world.get();}
-                            else if(respawn&&respawn->own_world){respawn->own_world=std::make_unique<obo::ob::board_world::BoardWorld>(obo::ob::board_world::retail_collision_world(copied));respawn->world=respawn->own_world.get();}
+                                attach_grind_edges(*offboard->world);if(respawn)respawn->world=offboard->world.get();}
+                            else if(respawn&&respawn->own_world){respawn->own_world=std::make_unique<obo::ob::board_world::BoardWorld>(obo::ob::board_world::retail_collision_world(copied));
+                                attach_grind_edges(*respawn->own_world);respawn->world=respawn->own_world.get();}
                         }catch(const std::exception& e){std::cout<<"DROPPER board world not rebuilt: "<<e.what()<<'\n';}
                         std::size_t grab_objects=0,grab_splines=0;
                         rebuild_grab_registry(grab_objects,grab_splines);

@@ -295,11 +295,19 @@ struct Scene {
     bool edges(const Matrix& transform) const {
         const V4& p = transform[3];
         const bw::Bounds bounds{{p[0] - 0.3f, p[1] - 0.6f, p[2] - 0.3f}, {p[0] + 0.3f, p[1] + 0.6f, p[2] + 0.3f}};
-        std::size_t taken = 0;
-        for (const bw::EdgeSegment& edge : world->query_metadata().static_edges) {
-            if (!edge.local_bounds.overlaps(bounds)) continue;
-            if (taken++ == 40) break;
-            const std::array<float, 3> start{edge.start.x, edge.start.y, edge.start.z}, finish{edge.end.x, edge.end.y, edge.end.z};
+        // ==== drop-in ==== BoxTest 82C1EAD8 over the grind data when the host set it (board_world::BoardWorld::grind_box_test),
+        // else the authored static edges as before.
+        std::vector<std::array<std::array<float, 3>, 2>> found;
+        if (const auto& box_test = world->grind_box_test()) {
+            for (const auto& e : box_test(bounds)) found.push_back({{{e[0][0], e[0][1], e[0][2]}, {e[1][0], e[1][1], e[1][2]}}});
+        } else {
+            for (const bw::EdgeSegment& edge : world->query_metadata().static_edges) {
+                if (!edge.local_bounds.overlaps(bounds)) continue;
+                if (found.size() == 40) break;
+                found.push_back({{{edge.start.x, edge.start.y, edge.start.z}, {edge.end.x, edge.end.y, edge.end.z}}});
+            }
+        }
+        for (const auto& [start, finish] : found) {
             std::array<float, 3> delta{};
             for (std::size_t i = 0; i < 3; ++i) delta[i] = finish[i] - start[i];
             float square = 0.f, along = 0.f;

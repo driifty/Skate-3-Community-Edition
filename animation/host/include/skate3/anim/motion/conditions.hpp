@@ -84,6 +84,10 @@ struct DebugAnimationsMode {}; // retail debug gate: resolved false
 // MovingObject behaviour still has to blend (SkaterAnim's blend_target_angle - last_full_angle) per remaining frame of
 // the current animation, below MaxDeltaAngle degrees (default 2). moving_object.hpp has the math.
 struct AngleAdjustByAnimationEndLessThan { float max_delta_degrees{}; };
+// IsArmChannelPlaying (TU3 factory 82F87750 -> ClassHelper 82BC47A0, Activation vtable 8231F7DC slot 12 = 82BA84F0,
+// RECOVERED): the context actor's channel owner (+28, vt+24 has-channel) holds "GestureBoth" (830BE040), "GestureLeft"
+// (830BE084), "GestureRight" (830BFCC0) or "Shove" (830BE010) - the gesture and shove channels. The drop-in waits on it.
+struct IsArmChannelPlaying {};
 } // namespace cond
 
 using MotionCondition =
@@ -95,7 +99,8 @@ using MotionCondition =
                  cond::MongoPushFootTooFar, cond::LastState, stock::GameplayCondition, riding::MotionRidingCondition,
                  cond::TimeToLand, cond::ObTimeToLand, cond::ObTrajTime, offboard::LocoState, offboard::GroundSlopeType,
                  cond::IsBipedGroundThin, cond::IsHoldingSkateboard, cond::IsStandingOnMovingObject,
-                 cond::DebugAnimationsMode, stock::Condition, cond::AngleAdjustByAnimationEndLessThan>;
+                 cond::DebugAnimationsMode, stock::Condition, cond::AngleAdjustByAnimationEndLessThan,
+                 cond::IsArmChannelPlaying>;
 
 // MotionCondition::parse. Empty = unregistered (the factory makes it Unsupported).
 std::optional<MotionCondition> parse_condition(const graph::Attributes& a);

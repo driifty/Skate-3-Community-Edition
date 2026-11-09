@@ -203,6 +203,10 @@ inline void set_board_transform(research::DeckLab& lab, const M& requested) {
 struct LabBoard {
     research::DeckLab& lab;
     void hook_enable_animation_soft(std::uint8_t& animated) { lab.hook_enable_animation_soft(); animated = 1; }
+    void hook_enable_linear_and_angular_soft(std::uint8_t& animated, const std::array<std::uint32_t, 4>& linear) {
+        lab.hook_enable_linear_and_angular_soft(linear); // ==== drop-in ==== 82D75AC8's hook (put_on_ground)
+        animated = 1;
+    }
     void hook_enable_angular_only(std::uint8_t& animated) { lab.enter_air(); animated = 1; }
     void hook_disable_animation(std::uint8_t& animated) { lab.enter_ground(); animated = 0; }
     void hook_disable_linear() { lab.hook_disable_linear(); }

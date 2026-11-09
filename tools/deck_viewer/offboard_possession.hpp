@@ -394,6 +394,21 @@ struct State {
             selected_hand_424 = 2;
         }
     }
+    // ==== drop-in ==== 82D75AC8 (RECOVERED, TU3 listing; its only caller is the Ground update's possession step
+    // 82D31D1C..D44 for BipedBoardOnGround): the animation puts the board down. It is NOT StopController 82D75EA0:
+    // Controller+452 (system on) stays set, so the SetPhysicsState out of 500..502 that follows still lets go of the board.
+    // Order: the selected hand's two drive records {0, 0, 0, 2} and 424 = 2 (82D75AE0..B34), the animated byte +290 = 1 and
+    // the hook's linear words {Globals+12, 0, Globals+912, 2} (82D75B38..B64), HookEnableAngularDriveSoft 82C0D5C0,
+    // SetStandard 82C03AF8, EnableCollisionVolumes 82C06ED8, 424 = 2, 448 = 5.
+    template <class E>
+    void put_on_ground(SkateboardControllerFields& fields, E& e) {
+        disable_hand();
+        e.enable_animation_ground();
+        e.standard_board();
+        e.collision_volumes(true);
+        selected_hand_424 = 2;
+        fields.state_448 = 5;
+    }
     // 75440 does not itself change 448. Caller transitions after all actions.
     template <class E>
     void let_go(SkateboardControllerFields& fields, const lifecycle::Observation& o, const lifecycle::Settings& s, E& e) {
@@ -746,6 +761,9 @@ struct Effects {
     float processed_dt_2604{};
 
     void enable_animation_soft() { board.hook_enable_animation_soft(animated_290); }
+    // ==== drop-in ==== 82D75B38..B6C (put_on_ground): the animated byte, the hook's linear HardDrive words (Globals+12, 0,
+    // Globals+912, mode 2; the same words Boneless Enter 82D4C900 writes) and the soft angular drive 82C0D5C0.
+    void enable_animation_ground() { board.hook_enable_linear_and_angular_soft(animated_290, {0x426FFFFFu, 0u, 0x4560FFFEu, 2u}); }
     void enable_animation_angular_only() { board.hook_enable_angular_only(animated_290); }
     void disable_animation() { board.hook_disable_animation(animated_290); }
     void disable_linear_drive() { board.hook_disable_linear(); }
@@ -1212,7 +1230,9 @@ inline board_possession::Fill publish(LiveState& live, std::uint32_t& collision_
 // inputs; evaluated only when an action runs). Returns true when Stop/Hold ran: the caller then
 // publishes the volumes (live.publish_volumes), as the reference does.
 namespace ground_board {
-template <class ObserveFn, class E>
+// ==== drop-in ==== RustReferenceStop = true replays the Rust reference (offboard_possession_vs_rust only): BipedBoardOnGround
+// through StopController (system off), which TU3 does not do; the default is TU3's 82D75AC8 (board_possession::State::put_on_ground).
+template <bool RustReferenceStop = false, class ObserveFn, class E>
 bool update_possession(std::uint32_t processed_flags_2484, player_lifecycle::SkateboardControllerFields& fields,
                        board_manager::Owner& owner, ObserveFn&& observe, E& effects) {
     const std::uint32_t flags = processed_flags_2484;
@@ -1227,6 +1247,12 @@ bool update_possession(std::uint32_t processed_flags_2484, player_lifecycle::Ska
     }
     fields.word_444 = 0;
     if (state == target) return false;
+    if constexpr (!RustReferenceStop) {
+        if (target == 5) {
+            owner.state.put_on_ground(fields, effects); // 82D75AC8
+            return true;
+        }
+    }
     const board_possession::lifecycle::Observation observation = observe();
     if (target == 5)
         owner.stop(fields, observation, effects);

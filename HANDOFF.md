@@ -1,3 +1,54 @@
+DROP INS (2026-11-09, Claude side session drop-ins, branch `drop-ins` d7cf213 off main df7608b; merged into main 2026-11-09
+(user: "merge this in and delete this branch and folder"; clean, main had not moved), NOT pushed; branch and worktree
+`..\skate3-dropins` deleted; playtest NOT rebuilt (user does it after the other merges); user (playtest 2026-11-08): "drop ins dont
+work", no other details, user away, so the call was made from TU3 code; no TU3 recording contains a drop in). Full write-up with
+addresses: research/DROP_INS.md.
+- TU3's drop in is the off-board one (MotionGraph Motion/Mount/Ground/IntoDropIn): off the board, standing within 1.5 m of an edge
+  with the board in hand, Y -> Into.BigStep / SmallStep / NoStep (walks to the coping, IsAnimInterpToEdge) -> Cycle (board on the
+  coping, BipedBoardOnGround) while Y is held -> release Y: TryToLeave -> OutOfDropIn (DROPIN_STAND_OUT) -> PhysicsGround / the tipslide
+  drop in (GrindTipslide 402, Grinding.DroppingIn.Nose, DROPIN_RIDE_CYC) -> riding. Stick back while holding Y: BackToLoco.
+- Four breaks, all fixed (RECOVERED from the TU3 listing / sk83_tu3 copy sk83_tu3-dropins2.i64):
+  (1) DistToEdge (OffBoard 116, 82BA8238) was always 1e10, so Y at an edge was a plain IntoMount: TU3's level edges are the grind
+      data (82D32808 Ground geometry, 82D81610 contact toolkit and 82BFB6F8 respawn all call GrindData::BoxTest 82C1EAD8), but
+      retail_collision_world (as the Rust reference's) authors no static edges. board_world::BoardWorld::set_grind_box_test: the
+      off-board / respawn worlds now query the map's grind provider (StaticProvider::query: octrees in order, placed objects / park
+      pieces, 40 cap); `--host-offboard-edges` = the old behaviour (no edges).
+  (2) 82C20C08 blocks on CollResults[5] (the raised cross line); the port (from the Rust reference's consume.rs) tested line 4 (the
+      centre line), which grazes every coping whose spline sits on the deck corner: kind 3 "impossible", still no DistToEdge.
+  (3) MotionGraph IsArmChannelPlaying (82BA84F0: channels GestureBoth / GestureLeft / GestureRight / Shove) and
+      IsDropInWithoutTransition (82BA4268: grind output byte 325) were unsupported: on releasing Y "Unsupported MotionGraph
+      condition", "GRAPH_SKATER stopped: static bind pose", then a segfault. Both ported (animation host + grind publication 325).
+  (4) BipedBoardOnGround (2484 bit 0) ran StopController (Controller+452 off) where TU3's 82D31D1C calls 82D75AC8 (hand drive off,
+      hook linear {Globals+12, 0, Globals+912, 2} + HookEnableAngularDriveSoft, SetStandard, volumes, 448 = 5, system stays on).
+      With the system off the later Hold could not be let go at 500 -> 100: the board stayed on the hand drive, the board-locked
+      root and the hand dragged each other to ~14 m/s, bail. board_possession::State::put_on_ground (the Rust replay test keeps the
+      reference's Stop through ground_board::update_possession<true>).
+- Diagnostics: `--offboard-trace` adds OFFBOARD_EDGE (OffBoard 116, contact flags / position) per Biped tick. Scripts (subfolder,
+  not in the 37): tools/deck_viewer/scripts/dropin/dropin_hold.txt / dropin_tap.txt (spots in the header).
+- Verified (hidden, University, Easy, after --advance-ticks 60): far skatepark quarter pipe (coping z -623.54), BigStep hold and
+  tap, SmallStep from 0.45 m, the side quarter pipe (x 419.44): IntoDropIn -> Cycle -> OutOfDropIn, OFFBOARD summary `holds 1,
+  let-gos 1; controller 448 0 system 0`, no wipeout, rolls into the bowl (deck y 97.1) and ends riding. The 0.45 m spot goes
+  500 -> 501 -> 200 -> 201 -> 402 GrindTipslide, Motion.OnBoard.Grinding.DroppingIn.Nose. Hold Y + stick back: BackToLoco ->
+  Locomotion.Stand.WithBoard, board back in hand (448 1, system 1). Before (main df7608b exe, same script):
+  Mount.Ground.IntoMount, the board rolls off the coping. ctest (build-dropins, Release, all modules ON): 161 / 161 (153 plus
+  the 8 anim_input_research_gesture_* tests after -DSKATE3_RESEARCH_GESTURE_TESTS=<main>\build-vulkan-debug\Release\
+  skate3_gesture_tests.exe; the same 161 names as build-main). 37 scripts (main df7608b build-main exe vs this branch,
+  --hidden --advance-ticks 60 --frames 1): 37 / 37 exit 0 with identical end state, landings, launches, diagnostics, final deck, possession summary and
+  state sequence; offboard_* logs identical apart from offboard_grind_runout's respawn checkpoints (the respawn edge test now sees
+  the planter's grind edge and skips 3 spots next to it: 19 instead of 20 recorded).
+- Still open / not verified: (a) BigStep release goes 500 -> 100 -> 103 / 200 flapping, the board tips in through KnownAir and lands
+  riding; the DropIn tipslide is found from the 8th tick but GroundAnimation / PhysicsAir do not select grinds, and on the one 100
+  tick the board (still DROPIN_STAND_OUT's nose-up pose) is ~7 cm off the coping along its up (82D89428 allows 6 cm). Whether TU3
+  reaches DroppingIn there is unknown without a recording. (b) SmallStep from ~0.8 m: the contact toolkit (now seeing edges) drops
+  the support bit 0.24 m before the coping and Ground launches BipedAir mid-step; the skater falls in and lands riding. (c) The
+  edges also change ordinary off-board walking near ledges and the respawn edge test (TU3 behaviour; in the 37 scripts
+  only the respawn checkpoints next to a ledge changed). (d) Next lead for (a): TU3's Skeleton::ProcessAnimAttributes
+  82BDA0D0 sets AnimOut+20 bits from the clip tags DropInLock 0x1000000 (published at tick 308, board onto the coping) and
+  DropInRelease 0x800000 (tick 397, after the switch), plus OB_DropIn 0x400000 and IsTakeDownByBoard 0x2000000. The port ignores them. The only reader found in the
+  physics ranges is Update5_ProcessOutput 82DB6EC0 copying DropInRelease into a PhysOut byte (+52 -> 62), i.e. for the graph,
+  not physics; DropInLock's reader was not found. The on-board slow roll off a coping is not a TU3
+  DropIn (82D89428 rejects it once the nose dips), so it stays a plain roll-off.
+
 NEXT UP 2026-11-09 (2026-11-08, Claude coordinator; user: "right notes these down dont worry about implementing them well
 start off with these tmr"): four bugs from the user's playtest, not looked at yet. Start here tomorrow:
 - Manual distance: the user says it "should count up not after landing". It should count up live while you
