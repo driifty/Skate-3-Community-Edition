@@ -4,6 +4,24 @@ needs a key that turns the open world's streamed DMOs on / off, mapping to the s
 (`world_dmos::enabled`, world-dmos branch). Default on. Add it to the playtest config.ini (above the DEV banner, with a comment)
 and the README when the playtest is refreshed.
 
+RETAIL OBJECT PUSHING ON THE DMO'S OWN BODY, HANDS ON THE GRIP, NO RE-SYNC HITCH (2026-11-09, Claude side session, branch
+`world-dmos` (worktree `..\skate3-dropper-held`, build `.TESTING BUILDS\builds\world-dmos`, launcher `.TESTING BUILDS\world-dmos.bat`);
+user on the world-dmos build: "frame drops still there hands dont attach at the correct point, the dmos dont have physics like falling
+over for example the bin and also dmos like flicker"). Not merged, not pushed. Write-up: research/OBJECT_DROPPER.md "Update
+(2026-11-09): the grab pushes the DMO's own rigid body".
+- Fixed: the old HOST RB-carry block ended every retail grab one frame after Enter (held prop solid again, its pool body woken under
+  the stand-in: two movers = the flicker / buggy collision); the world-copy (BoardWorld) rebuild on every grab / release / freeze
+  (260..480 ms frames) now runs on a worker (main thread ~0.5..11 ms + ~5 ms swap).
+- TU3 (RECOVERED, dumps worlddmo/push1..push14): MoveObject's force / torque reach the DMO's rigid body as RigidBody +0x90 += force
+  (an acceleration, not / mass) and +0xA0 = torque (82D9CC78 / 82D9CCF0 via 8275FF00 -> 827601F0); the record velocity is the body's
+  COM velocity (GetPartVelocity(0) 82C565C0); DisableHandCollision(5) and the hand IK targets +560 / +576 (0.65, blend +1132) each
+  Update; Exit 82D449B8 sends the object nothing. Port: dmo_physics::push, the prop stays solid in the pool while pushed
+  (dropper_live::drag_in_pool), the 502 case sets the SkeletonIK hand targets.
+- Checked hidden: rail and newspaper box pushes (the box tips onto its side and is dragged, no wipeout), the bin on the stand-in,
+  screenshots of the hands on the box, no grab / release hitch; ctest 162 / 162 (before the last viewer-only rebuilds).
+- Open: the bin and 26 other models have cylinder (RW type 5) / capsule hull volumes, so no pool body (they stay on the stand-in and
+  cannot tip); the TU3 cylinder GP is in the session notes' cylinder-gp.md, RimToEdge / RimToRim numerics still to read.
+
 WORLD DMOS: THE OPEN WORLD'S STREAMED DYNAMIC MAP OBJECTS (2026-11-09, Claude side session, branch `world-dmos` stacked on
 `dropper-held` 7a42c7d (off main df7608b), same worktree `..\skate3-dropper-held` and build dir `build-dropper-held`; user: "go through
 and get all the dmo data for the world so the maps have dmos now"). Not merged, not pushed. Merging world-dmos brings dropper-held

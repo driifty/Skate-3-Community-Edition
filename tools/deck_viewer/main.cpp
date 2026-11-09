@@ -295,7 +295,8 @@ inline std::vector<skate3::assets::SkateVertex> uploaded;
 inline std::vector<std::pair<std::uint32_t,std::uint32_t>> ghost_ranges;
 inline std::vector<skate3::assets::ParkPiece> park_ghosts; // ==== skate.Park ==== pieces held in the editor (drawn, not solid)
 inline int preview_technique=0; // ==== world spawner ==== the held DMO's park_session::ItemTechnique (0x827C1188) for rebuild's preview
-inline std::optional<std::size_t> dragging;  // the prop the skater carries with RB (drawn, not solid)           // Reset All Props ran this frame (the editor's preview refreshes)                    // collision changed: the off-board / respawn worlds and the grind provider need rebuilding
+inline std::optional<std::size_t> dragging;  // the prop the skater carries with RB (drawn, not solid)
+inline bool drag_in_pool=false; // ==== retail object moving ==== the grab pushes `dragging`'s pool body (dmo_physics::push): it stays solid and in the pool           // Reset All Props ran this frame (the editor's preview refreshes)                    // collision changed: the off-board / respawn worlds and the grind provider need rebuilding
 // Saved props: private/parks/<map>.layout lines "dmo:<name> x y z yaw" (HOST save, not the retail content save); other lines
 // (park editor objects) are kept as they are. Written when props are placed, removed, released or frozen somewhere else. The retail
 // save (SKATER.P DynamicObjectsBackEnd::Data) is written in every profile save (ProfileSave::set_before_write, world spawner setup).
@@ -460,13 +461,14 @@ inline std::size_t rebuild(skate3::viewer::DebugViewer& viewer,const std::string
     std::vector<std::pair<std::uint32_t,std::uint32_t>> ghost_at(fades.size()+1,{0u,0u});
     const auto mark_ghost=[&](std::size_t first_vertex,std::uint16_t byte){
         for(auto k=first_vertex;k<vertices.size();++k)vertices[k].lightmap_uv[1]=static_cast<float>(byte)+256.f*5.f;};
-    if(list!=drops.end())for(std::size_t k=0;k<list->second.size();++k)add(list->second[k],!(dragging&&*dragging==k),k,fades[k]==0x100,true);
+    const auto held=[](std::size_t k){return dragging&&*dragging==k&&!drag_in_pool;}; // a pool-pushed prop stays solid (TU3: the DMOPool line batches see it)
+    if(list!=drops.end())for(std::size_t k=0;k<list->second.size();++k)add(list->second[k],!held(k),k,fades[k]==0x100,true);
     // `ghost` comes ahead of the item state in 0x827C1188 (only an open world fades, where the held prop is in state 1 / 3 / 4 / 5)
     const int preview_tech=preview?(preview_fade!=0x100?5:preview_technique):0;
     if(preview&&preview_tech==0)add(*preview,false,static_cast<std::size_t>(-1));
     const auto ghost_first=static_cast<std::uint32_t>(indices.size());
     if(list!=drops.end())for(std::size_t k=0;k<list->second.size();++k)if(fades[k]!=0x100){
-        const auto first_vertex=vertices.size();add(list->second[k],!(dragging&&*dragging==k),k,true,false);mark_ghost(first_vertex,fades[k]);
+        const auto first_vertex=vertices.size();add(list->second[k],!held(k),k,true,false);mark_ghost(first_vertex,fades[k]);
         ghost_at[k]={static_cast<std::uint32_t>(first_vertex),static_cast<std::uint32_t>(vertices.size())};}
     if(preview&&preview_tech==5){const auto first_vertex=vertices.size();add(*preview,false,static_cast<std::size_t>(-1));mark_ghost(first_vertex,preview_fade);
         ghost_at.back()={static_cast<std::uint32_t>(first_vertex),static_cast<std::uint32_t>(vertices.size())};}
@@ -686,7 +688,7 @@ inline void physics_tick(skate3::viewer::DebugViewer& viewer,const std::string& 
     auto& live=drops[map];
     bool membership=false;
     for(std::size_t k=0;k<live.size();++k){auto& d=live[k];
-        if(dragging&&*dragging==k){if(d.body){dmo_physics::remove(d.body);synced_rows.erase(d.body);placed_moves.erase(d.body);d.body=0;membership=true;}continue;} // carried / pushed: out of the pool until let go
+        if(dragging&&*dragging==k&&!drag_in_pool){if(d.body){dmo_physics::remove(d.body);synced_rows.erase(d.body);placed_moves.erase(d.body);d.body=0;membership=true;}continue;} // carried (HOST) / pushed by the stand-in: out of the pool until let go
         if(d.body&&!dmo_physics::find(d.body)){ // a falling prop without a body (a release, a reload): it goes on from where it is
             const world_spawner::Prop p{d.name,d.at,d.yaw,d.rot,d.body};
             if(const auto* s=shape(d.name)){dmo_physics::add(d.body,d.name,world_spawner::rows_of(p),*s);membership=true;}else d.body=0;}
@@ -983,6 +985,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool camera_invert_x=false,camera_invert_y=false; // ==== camera ==== --camera-invert-x / -y: the front-end options (bytes 193 / 192) the look stick publication negates by
         std::optional<std::filesystem::path> script_path;std::optional<std::uint64_t> script_ticks;
         std::optional<std::filesystem::path> record_dir; // --record DIR: play the script live, one tick and one PNG per frame
+        bool script_live=false;  // --script-live: play the script in the frame loop like --record, without the PNGs (HOST diagnostic)
+        bool frame_timing=false; // --frame-timing: a FRAME_SLOW line for each presented frame over 20 ms, with the host's rebuilds in it (HOST diagnostic)
         std::filesystem::path score_trace; // ==== scoring ==== --score-trace FILE
         std::filesystem::path camera_profile_path="private/camera.s3cam";bool retail_camera=true,camera_goofy=false,camera_shake=true;std::uint64_t camera_trace_every=0;
         bool menu_enabled=true,open_menu=false,open_freeskate_options=false,scene_picker=false;int scene_row=1;bool cas_scene=false,cas_resume=false;viewer::host::PauseMenuOptions menu_options;std::string open_menu_screen,menu_inputs;bool replay_trace=false;XINPUT_GAMEPAD replay_test_pad{};int replay_test_frames=0;
@@ -1116,6 +1120,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--park-edit-timing"){park_edit_timing=true;park_session::trace_hash=true;continue;}
             if(arg=="--no-world-dmos"){world_dmos::enabled=false;continue;} // ==== world DMOs ==== HOST diagnostic: the open world without its streamed DMOs
             if(arg=="--world-dmo-trace"){world_dmos::trace=true;continue;} // ==== world DMOs ==== one line per census spawn / cull
+            if(arg=="--script-live"){script_live=true;continue;}   // HOST diagnostic: the script one tick per frame, no PNGs
+            if(arg=="--frame-timing"){frame_timing=true;continue;} // HOST diagnostic: FRAME_SLOW lines
             if(arg=="--park-commit-test"&&i+1<argc){park_commit_test=argv[++i];continue;} // ==== park grinds ==== HOST test hook: commit a catalogue item at FRAME (park_editor::commit_test_item)
             if(arg=="--dump-tris"&&i+1<argc){std::string t=argv[++i];std::replace(t.begin(),t.end(),',',' ');std::istringstream in(t);std::array<float,4> v{};if(!(in>>v[0]>>v[1]>>v[2]>>v[3]))throw std::runtime_error("--dump-tris expects X,Y,Z,R");dump_tris=v;continue;} // diagnostic
             if(arg=="--hippy-trace"){hippy_trace=true;continue;} // ==== hippy ==== per-tick deck / root / COM / feet heights
@@ -3087,6 +3093,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::function<void()> pushing_state_update;
         struct PushingSkeletonInput{std::array<float,4> motion{},hold{};float turn{};};
         std::optional<PushingSkeletonInput> pushing_skeleton_input;
+        // Update 82D45068..82D45098's hand IK: SetLeft / RightHandIKTargetPosition (82BD9728 / 82BD97D0) with the targets +560 / +576,
+        // max arm 0.65 and the blend +1132, set by the grab work for this tick's GeneralUpdate (the SkeletonIK hand limbs 2 / 3).
+        struct PushingHandIk{std::array<float,4> left{},right{};float blend{};};
+        std::optional<PushingHandIk> pushing_hand_ik;
         std::optional<gs::BipedReckoningCall> biped_call; // the Biped skeleton's reckoning call for the next graph tick
         std::array<obo::LineTest,3> offboard_lines{};    // the skeleton line tests published before the solve (next tick's Processed)
         bool offboard_restore_roots=false;               // the roots before this tick's ProcessInput update (a Biped tick does not update them)
@@ -5381,8 +5391,27 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     pushing_parts=out.parts;pushing_parts_valid=true;
                     // 82D44AF4: the Ground FeetIK update 82D77330 (the same call the Biped update makes)
                     obo::ob::ground_feet::update(offboard->feet,obo::ob::ground_feet::feet_input(obo::feet_sources(c)),c.foot_ik->state);
-                    pushing_skeleton_input.reset();
+                    pushing_skeleton_input.reset();pushing_hand_ik.reset();
                     if(pushing_state_update)pushing_state_update();
+                    { // 82D44B14: DisableHandCollision(5) every Update (82D91298: the same five volumes as the HandPlant case's call), and
+                      // 82D45074 / 82D45088 SetLeft / RightHandIKTargetPosition (82BD9728 / 82BD97D0): the target clamped to within the max
+                      // arm 0.65 of the animation's hand target (INFERRED as plants.hpp's ik_update reads 82BD9728: the root x the IK's
+                      // reparented limb target), external, with the blend +1132 (SkeletonIK hand limbs 2 / 3, consumed by GeneralUpdate below).
+                        pl::PlantEffects fx;
+                        for(const std::size_t part:{7u,3u,8u,4u,1u})fx.disables.push_back({part,5u});
+                        if(pushing_hand_ik&&foot_ik&&out.pose_globals.size()>0){
+                            auto targets=foot_ik->animation_targets(out.pose_globals);
+                            if(board_offset_applied)for(auto& t:targets)t=rf::compose_affine(*board_offset_applied,t);
+                            for(std::size_t side=0;side<2;++side){const std::size_t limb=2u+side;
+                                const auto& h=side?pushing_hand_ik->right:pushing_hand_ik->left;
+                                const auto original=pl::pm::point(roots.animation_to_world,targets[limb][3]);
+                                pl::V hand{h[0],h[1],h[2],0.f};const pl::V reach{hand[0]-original[0],hand[1]-original[1],hand[2]-original[2],0.f};
+                                const float length=std::sqrt(reach[0]*reach[0]+reach[1]*reach[1]+reach[2]*reach[2]);
+                                if(length>.65f)for(std::size_t k=0;k<3;++k)hand[k]=original[k]+reach[k]*(.65f/length); // ClampVectorAWithinRangeOfVectorB 82BD41B0
+                                fx.targets.push_back({limb,true,hand,pushing_hand_ik->blend});}
+                        }
+                        plant_apply(fx);
+                    }
                     // Skeleton::UpdateOffBoardPushing 82BDF268. Without a grab (or a prop) there is no motion or turn.
                     namespace ops=offboard_pushing_skeleton;
                     const auto& com=offboard->com_lift.com_frame[3];
@@ -6819,7 +6848,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             std::cout<<"PUSHING owner: physics_state_offboard_pushing/default (forward "<<pushing->tuning.forward_limit<<", backward "<<pushing->tuning.backward_limit
                      <<", sideways "<<pushing->tuning.sideways_limit<<" m/s, force "<<pushing->tuning.maximum_force<<", torque "<<pushing->tuning.maximum_torque<<")\n";}
             catch(const std::exception& e){std::cout<<"PUSHING owner off: "<<e.what()<<'\n';}}
-        struct PushLive{std::size_t drop{};std::size_t grab{};offboard_pushing::Body body;bool active{};std::array<float,3> start{};float start_yaw{};};
+        // pool: the grabbed prop's pool body (dmo_physics; TU3's DMO the force goes to), 0 = the PROVISIONAL planar stand-in `body` (a prop
+        // without a pool body); mass / tensor: what Enter's UpdateSpline took (1 / inverse mass, the Y tensor).
+        struct PushLive{std::size_t drop{};std::size_t grab{};offboard_pushing::Body body;bool active{};std::array<float,3> start{};float start_yaw{};
+                        std::uint64_t pool{};float mass{},tensor{};};
         PushLive push_live;std::uint64_t pushing_entries=0,pushing_ticks=0;
         std::array<std::uint32_t,2> pushing_qualified_desc{}; // the qualified descriptor (Ground 152 / 156) of the last BipedGround tick
         // ==== retail object moving ==== PhysState_OffBoard_Pushing::Update 82D44A10's grab work, run by the 502 state update (the
@@ -6836,8 +6868,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 return y;};
             // The grabbed spline in world space from the prop's current placement (registry frame = GrabSpline::Init's transform).
             const auto spline_of=[&](const dropper_live::Drop& d,const skate3::assets::DropperObject& o,std::size_t g){
-                const auto org=dropper_live::origin_for(o,d.at,d.yaw);const float c=std::cos(d.yaw),sn=std::sin(d.yaw);
-                const auto world=[&](const std::array<float,4>& p){return op::V{c*p[0]+sn*p[2]+org[0],p[1]+org[1],-sn*p[0]+c*p[2]+org[2],0.f};};
+                const auto org=dropper_live::origin_for(o,d);const auto r=d.rows(); // local p -> p.x r0 + p.y r1 + p.z r2 + origin
+                const auto world=[&](const std::array<float,4>& p){return op::V{p[0]*r[0][0]+p[1]*r[1][0]+p[2]*r[2][0]+org[0],p[0]*r[0][1]+p[1]*r[1][1]+p[2]*r[2][1]+org[1],
+                                                                              p[0]*r[0][2]+p[1]*r[1][2]+p[2]*r[2][2]+org[2],0.f};};
                 op::Spline s;const auto& pts=o.grabs[g].points;s.p1=world(pts.front());s.p2=world(pts.back());
                 for(std::size_t i=0;i+1<pts.size();++i){const auto dd=op::sub(world(pts[i+1]),world(pts[i]));s.length+=std::sqrt(op::dot(dd,dd));}
                 for(const auto& pt:pts)s.points.push_back(world(pt));
@@ -6859,15 +6892,25 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 for(std::size_t g=0;g<o.grabs.size();++g){if(o.grabs[g].points.empty())continue;const auto s=spline_of(live[k],o,g);
                     const op::V mid=op::scale(op::add(s.p1,s.p2),.5f);const op::V dd=op::sub(mid,hips);const float d2=dd[0]*dd[0]+dd[2]*dd[2];if(d2<best_d){best_d=d2;best=g;}}
                 push_live={};push_live.drop=k;push_live.grab=best;push_live.active=true;push_live.start=live[k].at;push_live.start_yaw=live[k].yaw;
-                push_live.body=op::Body::from_bounds(o.bounds_min,o.bounds_max);
-                push_live.body.position={live[k].at[0],live[k].at[1],live[k].at[2],0.f};push_live.body.yaw=live[k].yaw;
-                auto s=spline_of(live[k],o,best);s.body_position=push_live.body.position;
+                // TU3: MoveObject's force goes to the grabbed DMO's own rigid body (ApplyForceToGrabSplineObjectDeferred 8275FF00 ->
+                // 82D9CC78 / 82D9CCF0, dmo_physics::push), which stays in the one simulation: solid, in the DMOPool line batches, tipping
+                // and sliding under its contacts. The mass and Y tensor UpdateSpline reads come from that body.
+                const auto* pool=live[k].body?dmo_physics::find(live[k].body):nullptr;
+                op::V body_position{};
+                if(pool){push_live.pool=pool->key;push_live.mass=pool->shape.mass;push_live.tensor=dmo_physics::tensor_y(*pool);
+                    body_position={dmo_physics::fw(pool->body[4]),dmo_physics::fw(pool->body[5]),dmo_physics::fw(pool->body[6]),0.f};}
+                else{ // PROVISIONAL (no pool body: a model without a recovered hull): the planar stand-in
+                    push_live.body=op::Body::from_bounds(o.bounds_min,o.bounds_max);
+                    push_live.body.position={live[k].at[0],live[k].at[1],live[k].at[2],0.f};push_live.body.yaw=live[k].yaw;
+                    push_live.mass=push_live.body.mass;push_live.tensor=push_live.body.inertia_y;body_position=push_live.body.position;}
+                auto s=spline_of(live[k],o,best);s.body_position=body_position;
                 const auto& com=offboard->com_lift.com_frame[3]; // Skeleton15872 (82D442F4 seeds the hold point from it)
-                pushing->enter(s,hips,push_live.body.mass,push_live.body.inertia_y,raw_world(3),raw_world(7),effective[0],op::V{com[0],com[1],com[2],0.f});
+                pushing->enter(s,hips,push_live.mass,push_live.tensor,raw_world(3),raw_world(7),effective[0],op::V{com[0],com[1],com[2],0.f});
                 ++pushing_entries;
-                dropper_live::dragging=k;dropper_live::rebuild(viewer,stem,nullptr,true); // grab collisions off (DisableGrabCollisions) while held
-                std::cout<<"PUSHING enter tick "<<lab.ticks()<<": "<<live[k].name<<" grab "<<best<<" mass "<<push_live.body.mass<<" kg (PROVISIONAL), tensor Y "<<push_live.body.inertia_y
-                         <<" | force scale "<<pushing->force_mass_scale<<" torque scale "<<pushing->torque_scale<<" max rot "<<pushing->max_rot_speed<<std::endl;
+                dropper_live::dragging=k;dropper_live::drag_in_pool=push_live.pool!=0;
+                if(!push_live.pool)dropper_live::rebuild(viewer,stem,nullptr,true); // the stand-in: the prop's collision off while held (HOST)
+                std::cout<<"PUSHING enter tick "<<lab.ticks()<<": "<<live[k].name<<" grab "<<best<<" mass "<<push_live.mass<<" kg"<<(push_live.pool?" (pool body: the TU3 push)":" (PROVISIONAL stand-in: no pool body)")
+                         <<", tensor Y "<<push_live.tensor<<" | force scale "<<pushing->force_mass_scale<<" torque scale "<<pushing->torque_scale<<" max rot "<<pushing->max_rot_speed<<std::endl;
             }
             if(push_live.drop>=live.size()){push_live.active=false;return;}
             auto& d=live[push_live.drop];const auto it=dropper_live::objects.find(d.name);if(it==dropper_live::objects.end()){push_live.active=false;return;}
@@ -6893,26 +6936,36 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // Update 82D44A10's grab branch, TU3 order: UpdateSpline, ComputeTargetHandIK, UpdateTargetHandIKBlend, then
             // CalculateSkeletonPosition, MoveObject, the hand IK blend value, the hold point; the skeleton update follows in the case.
             auto s=spline_of(d,*it->second,push_live.grab);
-            pushing->update_spline(s,hips,false,push_live.body.mass,push_live.body.inertia_y);
+            pushing->update_spline(s,hips,false,push_live.mass,push_live.tensor);
             pushing->compute_target_hand_ik(s,raw_world(3),raw_world(7),effective[0]);
             pushing->update_target_hand_ik_blend();
-            s.body_position=push_live.body.position;s.velocity=push_live.body.point_velocity(pushing->hands_position);
+            const auto* pool=push_live.pool?dmo_physics::find(push_live.pool):nullptr;
+            if(push_live.pool&&!pool){std::cout<<"PUSHING tick "<<lab.ticks()<<": the pool body is gone\n";push_live.active=false;hold_only();return;}
+            if(pool){ // the grab record's body position (+160 -> +880) and object velocity (+128 -> +848): LWDynamicObjectMan::GetGrabSpline
+                // 82C4B960 passes GrabSpline::Init the DynamicObject's GetPartVelocity(0) (Entity vtable +0x78, 82C565C0): the body's own
+                // (centre of mass) linear velocity, not the velocity at the grip (RECOVERED, dump worlddmo/push14)
+                s.body_position={dmo_physics::fw(pool->body[4]),dmo_physics::fw(pool->body[5]),dmo_physics::fw(pool->body[6]),0.f};
+                s.velocity={dmo_physics::fw(pool->body[8]),dmo_physics::fw(pool->body[9]),dmo_physics::fw(pool->body[10]),0.f};}
+            else{s.body_position=push_live.body.position;s.velocity=push_live.body.point_velocity(pushing->hands_position);}
             const float feet_height=offboard->feet.scalars_288_to_296[2];
             pushing->calculate_skeleton_position(effective,offboard_p.state_timer_2664,feet_height);
             const float ground_y=effective[3][1]; // PROVISIONAL: Processed+496 (the processed ground position) ~ the effective root height (height scale is 0)
             const auto force=pushing->move_object(s,controls,ground_y);
-            const float ik_blend=pushing->step_hand_ik_blend(); // SetGrabHandTargets' weight (the grab hand IK is not ported)
+            const float ik_blend=pushing->step_hand_ik_blend(); // +1132
+            pushing_hand_ik=PushingHandIk{pushing->hand_left_target,pushing->hand_right_target,ik_blend}; // 82D45074 / 82D45088 (the 502 case applies them)
             pushing->update_hold_point(effective[3][1]);
             pushing_skeleton_input=PushingSkeletonInput{pushing->world_position_delta,pushing->hold_point,pushing->align_angle};
-            push_live.body.apply(force,1.f/60.f);
-            push_live.body.position[1]=ground_under(push_live.body.position[0],push_live.body.position[1],push_live.body.position[2]);
-            d.at={push_live.body.position[0],push_live.body.position[1],push_live.body.position[2]};d.yaw=push_live.body.yaw;
+            if(pool)dmo_physics::push(push_live.pool,{force.force[0],force.force[1],force.force[2]},{force.torque[0],force.torque[1],force.torque[2]}); // the prop follows its body (physics_tick)
+            else{ // PROVISIONAL stand-in
+                push_live.body.apply(force,1.f/60.f);
+                push_live.body.position[1]=ground_under(push_live.body.position[0],push_live.body.position[1],push_live.body.position[2]);
+                d.at={push_live.body.position[0],push_live.body.position[1],push_live.body.position[2]};d.yaw=push_live.body.yaw;}
             ++pushing_ticks;
             // The grab registry follows the body (GetDynamicObjectGrabSpline reads the moved assembly), so the Ground grab
             // qualification keeps tracking the moved prop.
             for(auto& ob:offboard->grab_registry.objects.objects)if(ob.id==0x10001u+push_live.drop){
-                const auto org=dropper_live::origin_for(*it->second,d.at,d.yaw);const float c=std::cos(d.yaw),sn=std::sin(d.yaw);
-                ob.frame={obo::ob::Vector{c,0.f,-sn,0.f},obo::ob::Vector{0.f,1.f,0.f,0.f},obo::ob::Vector{sn,0.f,c,0.f},obo::ob::Vector{org[0],org[1],org[2],1.f}};
+                const auto org=dropper_live::origin_for(*it->second,d);const auto r=d.rows();
+                ob.frame={obo::ob::Vector{r[0][0],r[0][1],r[0][2],0.f},obo::ob::Vector{r[1][0],r[1][1],r[1][2],0.f},obo::ob::Vector{r[2][0],r[2][1],r[2][2],0.f},obo::ob::Vector{org[0],org[1],org[2],1.f}};
                 ob.object_vector_128={d.at[0],d.at[1],d.at[2],1.f};}
             if(pushing_ticks%30u==1u||pushing_ticks<=4u){const op::V mid=op::scale(op::add(pushing->hand_l_raw,pushing->hand_r_raw),.5f);const op::V gap=op::sub(pushing->hands_position,mid);
                 const auto& com=offboard->com_lift.com_frame[3];
@@ -6927,8 +6980,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     <<" partial "<<wipeout->partial_ragdoll;}
                 std::cout<<'\n';}
             if(pushing_ticks%30u==1u)std::cout<<"PUSHING tick "<<lab.ticks()<<": stick z "<<controls.move_z<<" x "<<controls.move_x<<" rot "<<controls.move_rot<<" | force "<<force.force[0]<<','<<force.force[2]
-                     <<" torque "<<force.torque[1]<<" | body v "<<push_live.body.velocity[0]<<','<<push_live.body.velocity[2]<<" yaw rate "<<push_live.body.yaw_rate
-                     <<" | prop "<<d.at[0]<<','<<d.at[2]<<" skater "<<hips[0]<<','<<hips[2]<<std::endl;
+                     <<" torque "<<force.torque[1]<<" | body v "<<s.velocity[0]<<','<<s.velocity[2]<<(pool?" (pool body, centre of mass), up y "+std::to_string(d.rows()[1][1]):" yaw rate "+std::to_string(push_live.body.yaw_rate))
+                     <<" | prop "<<d.at[0]<<','<<d.at[2]<<" skater "<<hips[0]<<','<<hips[2]<<" | hand IK blend "<<ik_blend<<std::endl;
         };
         // After the fixed tick: the Ground qualification record, Exit, and this tick's Pushing Fill (OffBoard 304 / +0..+1C).
         const auto pushing_tick=[&]{
@@ -6949,7 +7002,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(push_live.drop>=live.size()){push_live.active=false;return;}
             auto& d=live[push_live.drop];const auto it=dropper_live::objects.find(d.name);if(it==dropper_live::objects.end()){push_live.active=false;return;}
             if(state!=PS::OffBoardPushing){ // Exit 82D47108: Freeze the object, collisions back on, saved
-                push_live.body.freeze();push_live.active=false;dropper_live::dragging.reset();dropper_live::rebuild(viewer,stem,nullptr,true);dropper_live::save(stem);
+                // TU3 Exit (vtable 82327364 +0x14 = 82D449B8) only clears skeleton flags: the pool body goes on under the simulation (a
+                // tipped prop falls back or over). The stand-in is frozen and made solid again (HOST).
+                const bool stand_in=push_live.pool==0;
+                if(stand_in)push_live.body.freeze();
+                push_live.active=false;dropper_live::dragging.reset();dropper_live::drag_in_pool=false;
+                if(stand_in){dropper_live::rebuild(viewer,stem,nullptr,true);dropper_live::save(stem);}
                 std::cout<<"PUSHING exit tick "<<lab.ticks()<<" (state "<<rf::state_value(state)<<"): "<<d.name<<" moved "<<std::hypot(d.at[0]-push_live.start[0],d.at[2]-push_live.start[2])
                          <<" m, turned "<<(d.yaw-push_live.start_yaw)*57.29578f<<" deg, at "<<d.at[0]<<','<<d.at[1]<<','<<d.at[2]<<'\n';
                 return;
@@ -6964,7 +7022,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                  std::cout<<"PUSHING tree tick "<<lab.ticks()<<": "<<graph_tree_name<<" | record mov z "<<r[0]<<" x "<<r[1]<<" force z "<<r[2]<<" x "<<r[3]
                           <<" heading "<<std::atan2(-r[1],r[0])*57.29578f<<" deg crouch "<<r[4]<<'\n';}}
             if(pushing->grab_object){offboard->ground.counter_152=2u;offboard->ground.counter_156=0x10001u+static_cast<std::uint32_t>(push_live.drop);}
-            dropper_live::rebuild(viewer,stem,nullptr,false);
+            if(!push_live.pool)dropper_live::rebuild(viewer,stem,nullptr,false); // the stand-in moved d.at (a pool body's prop: physics_tick)
         };
         const auto control_tick = [&](float push,float steer,bool brake=false) {
             if(!graph){audio_steering_turn=steer;audio_braking=brake;audio_special=false;audio_trick_active=false;audio_push_contact=false;audio_scorable_name.clear();}
@@ -7374,10 +7432,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             const auto script=viewer::host::ScriptInput::read(*script_path,[&](const std::string& file,const std::string& name){return graph?graph->pattern(file,name):std::nullopt;});
             const auto count=script_ticks?*script_ticks:script.length();
             std::cout<<"SCRIPT "<<script_path->string()<<": "<<count<<" ticks";for(const auto& [t,n]:script.flicks())std::cout<<" | flick "<<n<<" @"<<t;std::cout<<'\n';
-            if(record_dir){
+            if(record_dir||script_live){
                 // HOST capture: the script plays in the frame loop below (one fixed tick per frame).
-                record_script.emplace(script);record_ticks=count;std::filesystem::create_directories(*record_dir);
-                std::cout<<"RECORD "<<count<<" ticks, one PNG per tick (60 fps) into "<<record_dir->string()<<'\n';
+                record_script.emplace(script);record_ticks=count;if(record_dir)std::filesystem::create_directories(*record_dir);
+                if(record_dir)std::cout<<"RECORD "<<count<<" ticks, one PNG per tick (60 fps) into "<<record_dir->string()<<'\n';
+                else std::cout<<"SCRIPT live: "<<count<<" ticks, one per frame\n";
             } else {
             const auto start_tick=lab.ticks();
             dropper_live::physics_tick(viewer,options.map.stem().string(),0.0); // ==== DMO physics ==== the props join the pool before the first tick
@@ -8324,7 +8383,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const auto script_pad=viewer::host::decode(raw,{},XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
                     control_tick(0.f,script_pad.steer,script_pad.brake);camera_tick(0.f,script_pad.steer);steps=1;
                     char name[32];std::snprintf(name,sizeof name,"frame_%05llu.png",static_cast<unsigned long long>(record_tick));
-                    viewer.request_screenshot(*record_dir/name);
+                    if(record_dir)viewer.request_screenshot(*record_dir/name);
                     ++record_tick;
                 } else if (++record_tail > 3) { std::cout<<"RECORD done: "<<record_ticks<<" frames\n"; break; }
                 accumulator = step;
@@ -8370,8 +8429,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             const bool any=!live.empty();
                             if(!quick.object_dropper||quick.reset_all_objects!=any){quick.object_dropper=true;quick.reset_all_objects=any;if(auto* q=menu->phone_list_screen())q->refresh();}}
                     }
-                    { // ==== object dropper ==== hold RB as the skater to drag a prop (HOST: retail move-prop input not recovered)
-                        static bool rb_held=false;static std::array<float,3> grab_offset{};static float grab_yaw=0.f;
+                    { // ==== object dropper ==== hold RB as the skater to drag a prop (HOST: --host-prop-drag / --drag-test only)
+                        // host_drag: this block started the drag. The retail grab (PhysState_OffBoard_Pushing, pushing_state_update) also
+                        // sets dropper_live::dragging; this block must not end that one (it did, the frame after every retail grab: the
+                        // held prop went solid against the skater again and its pool body woke under the pushing stand-in).
+                        static bool rb_held=false,host_drag=false;static std::array<float,3> grab_offset{};static float grab_yaw=0.f;
                         const bool rb_now=(host_prop_drag||drag_test)&&!(menu&&(menu->active()||menu->object_dropper_open()))&&
                             (((found_slot>=0&&(pad_state.Gamepad.wButtons&XINPUT_GAMEPAD_RIGHT_SHOULDER)!=0))||
                              (drag_test&&viewer.presented_frames()>=drag_test->first&&viewer.presented_frames()<drag_test->second));
@@ -8388,11 +8450,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             if(nearest<live.size()){
                                 const float dx=live[nearest].at[0]-pos[0],dz=live[nearest].at[2]-pos[2];
                                 grab_offset={hc*dx-hs*dz,0.f,hs*dx+hc*dz};grab_yaw=live[nearest].yaw-heading; // in the skater's frame
-                                dropper_live::dragging=nearest;dropper_live::rebuild(viewer,stem,nullptr,true);
+                                dropper_live::dragging=nearest;host_drag=true;dropper_live::rebuild(viewer,stem,nullptr,true);
                                 std::cout<<"DROPPER drag start "<<live[nearest].name<<"\n";
                             }
                         }
-                        if(dropper_live::dragging&&*dropper_live::dragging<live.size()){
+                        if(!host_drag){} // the retail grab's drag (or none): not this block's
+                        else if(dropper_live::dragging&&*dropper_live::dragging<live.size()){
                             auto& d=live[*dropper_live::dragging];
                             if(rb_now){ // follow the skater; keep it on the static ground under it
                                 const float x=pos[0]+hc*grab_offset[0]+hs*grab_offset[2],z=pos[2]-hs*grab_offset[0]+hc*grab_offset[2];
@@ -8403,37 +8466,84 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 if(std::fabs(carried[0]-d.at[0])+std::fabs(carried[2]-d.at[2])+std::fabs(carried[3]-d.yaw)>.01f){d.at={x,y,z};d.yaw=carried[3];dropper_live::rebuild(viewer,stem,nullptr,false);}
                             } else { // released: solid again where it was left
                                 std::cout<<"DROPPER drag end "<<d.name<<" at "<<d.at[0]<<','<<d.at[1]<<','<<d.at[2]<<"\n";
-                                dropper_live::dragging.reset();dropper_live::rebuild(viewer,stem,nullptr,true);dropper_live::save(stem);
+                                dropper_live::dragging.reset();host_drag=false;dropper_live::rebuild(viewer,stem,nullptr,true);dropper_live::save(stem);
                             }
-                        } else if(dropper_live::dragging) dropper_live::dragging.reset();
+                        } else {dropper_live::dragging.reset();host_drag=false;}
                         rb_held=rb_now;
                     }
                     // HOST: the copies have no reader while the skate.Park editor is open (the skater is unspawned, 825C79E0); they are synced
                     // after it closes (its leave uploads the collision and sets dirty)
-                    if(dropper_live::dirty&&!(park_editor::hand&&park_editor::hand->active())){ // ==== object dropper ==== props changed: rebuild the worlds that copied the collision at load
+                    // ==== object dropper ==== props changed: rebuild the worlds that copied the collision at load (the off-board / respawn
+                    // BoardWorld, HOST: TU3's queries read the one World with its DMOPool, so it has no copy to rebuild). Building that copy
+                    // (~250 ms for University with its world DMOs) froze a frame on every grab, release and prop freeze; it is built on a
+                    // worker from a snapshot (the map's own triangles shared once per map, the props' and park's triangles copied, the
+                    // passive world DMOs placed by the worker) and swapped in when ready, then the grab registry and the grind rails
+                    // follow. A change while a copy is building starts the next copy when it is done; the old copy serves until then.
+                    struct WorldCopy{std::future<std::unique_ptr<obo::ob::board_world::BoardWorld>> world;std::chrono::steady_clock::time_point began;
+                                     double snapshot_ms{};std::size_t triangles{},dmo_triangles{};};
+                    static std::optional<WorldCopy> world_copy;static bool copy_again=false;
+                    static std::shared_ptr<const std::vector<skate3::Triangle>> copy_static;static std::string copy_static_key;
+                    const auto start_world_copy=[&]{
+                        WorldCopy job;job.began=std::chrono::steady_clock::now();
+                        const auto stem=options.map.stem().string();const auto& in=world.asset();const std::size_t base=world.static_count();
+                        { // the map's own triangles never change after load: shared with every worker of this map
+                            std::string key=in.name+'|'+std::to_string(base);
+                            if(base>0){const auto& a=in.triangles.front().points[0];const auto& b=in.triangles[base-1].points[2];
+                                key+='|'+std::to_string(a.x)+','+std::to_string(a.z)+'|'+std::to_string(b.x)+','+std::to_string(b.z);}
+                            if(!copy_static||key!=copy_static_key){copy_static=std::make_shared<const std::vector<skate3::Triangle>>(in.triangles.begin(),in.triangles.begin()+static_cast<std::ptrdiff_t>(base));copy_static_key=key;}}
+                        // ==== DMO physics ==== the props and the live park without the bodies that are awake (dropper_live::resting_asset's rule)
+                        std::vector<skate3::Triangle> dynamic;
+                        {const auto resting=dropper_live::resting_asset(world,stem); // nullopt: nothing awake
+                         const auto& src=resting?resting->triangles:in.triangles;const std::size_t from=resting?std::min(base,src.size()):base;
+                         // resting_asset keeps the static part first and unchanged, so its tail past `base` is the resting dynamic part
+                         dynamic.assign(src.begin()+static_cast<std::ptrdiff_t>(std::min(from,src.size())),src.end());}
+                        // ==== world DMOs ==== the passive locators' objects where they would spawn (the census then needs no re-sync): their
+                        // model-space meshes (decoded here once) and placements; the worker places them
+                        struct Passive{std::shared_ptr<const std::vector<skate3::Triangle>> local;std::array<float,3> origin{};std::array<std::array<float,3>,3> rows{};};
+                        std::vector<Passive> passive;
+                        if(world_dmos::stem==stem){std::map<std::string,std::shared_ptr<const std::vector<skate3::Triangle>>> meshes;
+                            for(const auto& l:world_dmos::locators)if(!l.live&&!l.name.empty())if(const auto o=dropper_live::objects.find(l.name);o!=dropper_live::objects.end()){
+                                auto& m=meshes[l.name];
+                                if(!m){std::vector<skate3::Triangle> probe;const dropper_live::Drop zero{l.name,{},0.f,std::nullopt};dropper_live::prop_triangles(*o->second,zero,probe); // decodes the cache
+                                    m=std::make_shared<const std::vector<skate3::Triangle>>(dropper_live::local_collision[o->second->name]);}
+                                if(m->empty())continue;
+                                const auto p=world_spawner::prop_of(l.name,l.rows);const dropper_live::Drop d{p.name,p.at,p.yaw,p.rot};
+                                passive.push_back({m,dropper_live::origin_for(*o->second,d),d.rows()});job.dmo_triangles+=m->size();}}
+                        skate3::CollisionAsset meta;meta.name=in.name;meta.spawn=in.spawn;meta.heading=in.heading;meta.mesh_names=in.mesh_names;meta.filtered_meshes=in.filtered_meshes;
+                        job.triangles=copy_static->size()+dynamic.size()+job.dmo_triangles;
+                        job.snapshot_ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-job.began).count();
+                        job.world=std::async(std::launch::async,[statics=copy_static,dynamic=std::move(dynamic),passive=std::move(passive),meta=std::move(meta)]()mutable{
+                            meta.triangles.reserve(statics->size()+dynamic.size()+[&]{std::size_t n=0;for(const auto& q:passive)n+=q.local->size();return n;}());
+                            meta.triangles.insert(meta.triangles.end(),statics->begin(),statics->end());
+                            meta.triangles.insert(meta.triangles.end(),dynamic.begin(),dynamic.end());
+                            for(const auto& q:passive){const auto& r=q.rows;const auto& at=q.origin; // dropper_live::prop_triangles: local v -> v.x r0 + v.y r1 + v.z r2 + origin
+                                for(auto t:*q.local){for(auto& v:t.points){const float x=v.x,y=v.y,z=v.z;
+                                    v=skate3::Vec3{x*r[0][0]+y*r[1][0]+z*r[2][0]+at[0],x*r[0][1]+y*r[1][1]+z*r[2][1]+at[1],x*r[0][2]+y*r[1][2]+z*r[2][2]+at[2]};}meta.triangles.push_back(t);}}
+                            return std::make_unique<obo::ob::board_world::BoardWorld>(obo::ob::board_world::retail_collision_world(meta));});
+                        world_copy=std::move(job);};
+                    if(dropper_live::dirty&&!(park_editor::hand&&park_editor::hand->active())){
                         dropper_live::dirty=false;
-                        const auto began=std::chrono::steady_clock::now();
-                        std::size_t world_dmo_triangles=0;
-                        try{ // ==== DMO physics ==== without the props whose bodies are awake (dropper_live::resting_asset, HOST)
-                            const auto resting=dropper_live::resting_asset(world,options.map.stem().string());
-                            // ==== world DMOs ==== the passive locators' objects where they would spawn: the census then needs no re-sync
-                            std::optional<skate3::CollisionAsset> with_dmos;
-                            if(world_dmos::stem==options.map.stem().string()){std::vector<skate3::Triangle> extra;
-                                for(const auto& l:world_dmos::locators)if(!l.live&&!l.name.empty())if(const auto o=dropper_live::objects.find(l.name);o!=dropper_live::objects.end()){
-                                    const auto p=world_spawner::prop_of(l.name,l.rows);const dropper_live::Drop d{p.name,p.at,p.yaw,p.rot};dropper_live::prop_triangles(*o->second,d,extra);}
-                                world_dmo_triangles=extra.size();
-                                if(!extra.empty()){with_dmos=resting?*resting:world.asset();with_dmos->triangles.insert(with_dmos->triangles.end(),extra.begin(),extra.end());}}
-                            const auto& copied=with_dmos?*with_dmos:resting?*resting:world.asset();
-                            if(offboard){offboard->world=std::make_unique<obo::ob::board_world::BoardWorld>(obo::ob::board_world::retail_collision_world(copied));
-                                if(respawn)respawn->world=offboard->world.get();}
-                            else if(respawn&&respawn->own_world){respawn->own_world=std::make_unique<obo::ob::board_world::BoardWorld>(obo::ob::board_world::retail_collision_world(copied));respawn->world=respawn->own_world.get();}
+                        if(world_copy)copy_again=true; // one is building: the next copy starts when it is done
+                        else{const auto t0=std::chrono::steady_clock::now();start_world_copy();++park_session::frame_cost.syncs;park_session::frame_cost.sync_ms+=park_session::elapsed_ms(t0);}
+                    }
+                    if(world_copy&&world_copy->world.wait_for(std::chrono::seconds(0))==std::future_status::ready){
+                        const auto t0=std::chrono::steady_clock::now();
+                        auto job=std::move(*world_copy);world_copy.reset();
+                        try{auto built=job.world.get();
+                            if(offboard){offboard->world=std::move(built);if(respawn)respawn->world=offboard->world.get();}
+                            else if(respawn&&respawn->own_world){respawn->own_world=std::move(built);respawn->world=respawn->own_world.get();}
                         }catch(const std::exception& e){std::cout<<"DROPPER board world not rebuilt: "<<e.what()<<'\n';}
+                        const auto t1=std::chrono::steady_clock::now();
                         std::size_t grab_objects=0,grab_splines=0;
                         rebuild_grab_registry(grab_objects,grab_splines);
+                        const auto t2=std::chrono::steady_clock::now();
                         const std::size_t live_rails=sync_park_grinds(); // ==== park grinds ====
-                        std::cout<<"DROPPER worlds synced: off-board/respawn "<<world.asset().triangles.size()<<" triangles"<<(world_dmo_triangles?" + "+std::to_string(world_dmo_triangles)+" of the passive world DMOs":std::string())<<", "<<live_rails<<" live grind rails ("<<(grind?grind->provider().primitives().size():0)<<" grind primitives), "<<grab_objects<<" grabbable props / "<<grab_splines<<" tGrab splines, "
-                                 <<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-began).count()<<" ms\n";
-                        ++park_session::frame_cost.syncs;park_session::frame_cost.sync_ms+=park_session::elapsed_ms(began);
+                        const auto t3=std::chrono::steady_clock::now();
+                        const auto ms=[](auto a,auto b){return std::chrono::duration<double,std::milli>(b-a).count();};
+                        std::cout<<"DROPPER worlds synced: off-board/respawn "<<job.triangles-job.dmo_triangles<<" triangles"<<(job.dmo_triangles?" + "+std::to_string(job.dmo_triangles)+" of the passive world DMOs":std::string())<<", "<<live_rails<<" live grind rails ("<<(grind?grind->provider().primitives().size():0)<<" grind primitives), "<<grab_objects<<" grabbable props / "<<grab_splines<<" tGrab splines | main thread: snapshot "
+                                 <<job.snapshot_ms<<" ms, swap "<<ms(t0,t1)<<" ms, grab registry "<<ms(t1,t2)<<" ms, grinds "<<ms(t2,t3)<<" ms; the copy was ready "<<ms(job.began,t0)<<" ms after the change (worker)\n";
+                        ++park_session::frame_cost.syncs;park_session::frame_cost.sync_ms+=park_session::elapsed_ms(t0);
+                        if(std::exchange(copy_again,false)){const auto t4=std::chrono::steady_clock::now();start_world_copy();park_session::frame_cost.sync_ms+=park_session::elapsed_ms(t4);}
                     }
                     if(dropper_live::census_dirty&&!dropper_live::dirty&&!(park_editor::hand&&park_editor::hand->active())){ // ==== world DMOs ==== a census change
                         dropper_live::census_dirty=false;std::size_t grab_objects=0,grab_splines=0;rebuild_grab_registry(grab_objects,grab_splines);}
@@ -9170,6 +9280,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             dropper_live::physics_tick(viewer,options.map.stem().string(),options.screenshot?1.0/60.0:frame_seconds); // ==== DMO physics ====
             world_dmo_census(); // ==== world DMOs ==== (the first frame: the initial fill)
             dropper_live::fade_tick(viewer,options.map.stem().string(),viewer.camera().position); // ==== DMO ghost ==== (0x827C1188)
+            if(frame_timing&&!park_edit_timing){ // --frame-timing: this frame's wall time (since the last one) and the host's rebuilds in it
+                static std::optional<std::chrono::steady_clock::time_point> last_frame;const auto frame_now=std::chrono::steady_clock::now();
+                const double frame_ms=last_frame?std::chrono::duration<double,std::milli>(frame_now-*last_frame).count():0.0;last_frame=frame_now;
+                auto& c=park_session::frame_cost;
+                if(frame_ms>20.0&&viewer.presented_frames()>2)
+                    std::cout<<"FRAME_SLOW "<<viewer.presented_frames()<<" tick "<<lab.ticks()<<" frame_ms "<<frame_ms<<" state "<<rf::state_value(state)<<" | upload "<<c.renders<<' '<<c.render_ms
+                             <<" ms, move "<<c.moves<<' '<<c.move_ms<<" ms, collision "<<c.collisions<<' '<<c.collision_ms<<" ms, sync "<<c.syncs<<' '<<c.sync_ms<<" ms\n";
+                c={};
+            }
             if(autosave_at&&viewer.presented_frames()==*autosave_at){ // ==== saves ==== --autosave-at: TU3's InitAutosave (ReceiveInitAutosaveMsg
                 // 825DE0B8 -> SaveLoadManager::SaveCommands, the profile case): a whole-profile save, every savable's SaveData (HOST trigger)
                 auto& autosave=viewer::host::PauseMenuHost::profile_save();

@@ -391,6 +391,41 @@ inline M3 model_rotation(const sa::ParkRows& r) { // columns = rows x / y / z (o
 inline Body* find(std::uint64_t key) { for (auto& b : bodies) if (b.key == key) return &b; return nullptr; }
 inline void remove(std::uint64_t key) { std::erase_if(bodies, [key](const Body& b) { return b.key == key; }); }
 inline bool active() { return !bodies.empty(); }
+// ==== retail object moving ==== the grabbed DMO's push (RECOVERED, IDA copy sk83_tu3-worlddmo.i64, dumps worlddmo/push1..push13):
+// PhysState_OffBoard_Pushing::MoveObject 82D45318 queues ApplyForceToGrabSplineObjectDeferred 8275FF00 {descriptor, force, point,
+// torque, type 1}; GrabSplineQueryManager 827601F0 hands a type-1 message to
+//  * vt+0x48 82760698 -> LWDynamicObjectMan slot +0x10 82C4C370 -> DynamicObject 82C52DC0 -> 82D9CC78: Part::Activate 82ADF7B8, then
+//    RigidBody +0x90 (words 36..38, the external acceleration DynamicUpdate resets to gravity) += force. NOT divided by the mass
+//    (Body::AddForce 82D9CA30 multiplies by mInvm +0x7C; this path does not); the point is not used;
+//  * vt+0x4C 82760710 -> slot +0x14 82C4C3E0 -> DynamicObject 82C52E68 (skipped while the object's +0x10E0 bit 0x40 is set) ->
+//    82C52EE0 -> 82D9CCF0: Part::Activate, RigidBody +0xA0 (words 40..42, cleared by DynamicUpdate) = torque (set, not added).
+// So MoveObject's clamped force (<= 20) and torque (<= 6) are a linear and an angular acceleration of the pool body; its contacts,
+// friction and tipping come from the one simulation. False without a pool body.
+inline bool push(std::uint64_t key, const std::array<float, 3>& force, const std::array<float, 3>& torque) {
+    Body* b = find(key);
+    if (!b || !settings.ready) return false;
+    thaw(*b);
+    for (std::size_t k = 0; k < 3; ++k) {
+        b->body[36 + k] = uw(fw(b->body[36 + k]) + force[k]);
+        b->body[40 + k] = uw(torque[k]);
+    }
+    return true;
+}
+// The body's velocity at a world point (v + w x r: words 8..10, 12..14, centre of mass 4..6): the grab record's object velocity
+// MoveObject reads (+128 -> +848).
+inline std::array<float, 3> point_velocity(const Body& b, const std::array<float, 3>& at) {
+    const float r[3]{at[0] - fw(b.body[4]), at[1] - fw(b.body[5]), at[2] - fw(b.body[6])};
+    const float w[3]{fw(b.body[12]), fw(b.body[13]), fw(b.body[14])};
+    return {fw(b.body[8]) + w[1] * r[2] - w[2] * r[1], fw(b.body[9]) + w[2] * r[0] - w[0] * r[2], fw(b.body[10]) + w[0] * r[1] - w[1] * r[0]};
+}
+// 1 / the world inverse inertia about +Y (sum over the principal axes of axis_y^2 x inverse moment): UpdateSpline's object Y tensor
+// (INFERRED: the grab record's inverse tensor Y of an upright object is this).
+inline float tensor_y(const Body& b) {
+    const auto R = basis(b.body);
+    double inverse = 0;
+    for (std::size_t k = 0; k < 3; ++k) inverse += R[1][k] * R[1][k] * b.shape.inverse_inertia[k];
+    return inverse > 1e-12 ? static_cast<float>(1.0 / inverse) : 1.f;
+}
 // The model rows of a body: R_model = R_body * R_bp^T, origin = position - R_model * com.
 inline sa::ParkRows rows_of(const Body& b) {
     const auto Rm = mul(basis(b.body), transpose(b.shape.principal));
