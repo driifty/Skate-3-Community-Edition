@@ -305,7 +305,12 @@ void main() {
         if((m2.w&256u)!=0u){inputs[1]=vec4(0,0,0,1);inputs[2]=inputs[0];} // treeanimate o2 at explicit frozen animation time0
         if(s3_world_word(m3.w,material,25)==1u){inputs[1]=vec4(world_position,1);inputs[2]=vec4(0,0,0,1);} // simple/alphatest/water VS: o1=position, o2=fog
         const uint park_vs=s3_world_word(m3.w,material,25);
-        if(park_vs>=2u){
+        // ocean_defaultVS (6; 5 is the frustum-cull branch's proxyworld layout): o0 (uv, the second uv set: the lightmap's, kept signed by the reader), o1 position, o2 fog, o3
+        // (i_macroOverlayUVScale, 0, 0, 0). oceanreflection_defaultVS (7): o0 (uv, position.y), o1 fog. RECOVERED from the translated
+        // VS listings (ocean_defaultVS 11..14, oceanreflection_defaultVS 9..11); fog off (0, 0, 0, 1) as for the other world programs.
+        if(park_vs==6u){inputs[1]=vec4(world_position,1);inputs[2]=vec4(0,0,0,1);inputs[3]=vec4(uintBitsToFloat(s3_world_word(m3.w,material,20)),0,0,0);}
+        if(park_vs==7u){inputs[0]=vec4(uv.x,1.0-uv.y,world_position.y,0);inputs[1]=vec4(0,0,0,1);for(int i=2;i<7;++i)inputs[i]=vec4(0);}
+        if(park_vs>=2u&&park_vs<=4u){
             // skate.Park pieces: environmentpark{decal (2), diffuse (3), alphatest (4)}_defaultVS interpolators, RECOVERED from the
             // translated VS listings: decal o0 (uv, projected uv) o1 N o2 T o3 (B, i_detailNormalUVScale) o4 (position, i_embeddedDecal)
             // o5 decal uv o6 fog o7 i_tint_colour; diffuse o0 (uv, projected uv) o1 N o2 T o3 B o4 (position, 1) o5 fog o6 i_tint_colour;

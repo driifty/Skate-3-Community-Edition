@@ -14,11 +14,20 @@
 #include "skate3/viewer/scene_sun.hpp"
 #include "skate3/assets/game_data.hpp"
 #include "skate3/assets/park_models.hpp"
+#include "skate3/assets/world_texture_stream.hpp"
+#include "skate3/assets/world_district.hpp"
+#include "skate3/assets/cas_originals.hpp"
+#include "skate3/assets/attrib_vlt.hpp"
+#include <mutex>
+#include <limits>
+#include "skate3/assets/cas_sources.hpp"
 #include "win32_window.hpp"
 #include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <windows.h>
+#include <psapi.h>
+#include <share.h>
 #include <algorithm>
 #include <bit>
 #include <execution>
@@ -41,6 +50,17 @@ namespace skate3::viewer {
 using namespace skate3::render;
 
 namespace {
+// ==== world streaming ==== HOST test switch: SKATE3_MODEL_TEXTURES_RGBA=1 keeps the character / board bundles' and the park /
+// dropper models' textures as RGBA (the path before they used the game's originals), for A/B comparisons.
+bool model_textures_rgba() {
+    static const bool on = [] {
+        char* v = nullptr; std::size_t n = 0;
+        const bool set = _dupenv_s(&v, &n, "SKATE3_MODEL_TEXTURES_RGBA") == 0 && v && *v && *v != '0';
+        std::free(v);
+        return set;
+    }();
+    return on;
+}
 // ==== skate.Park ==== a park model: from the game data (DebugViewerOptions::park_models) when it holds the model (arena 0 = the id
 // the path's stem names, "0x<arena id>"), else the converted .skate at `path` (HOST fallback). decode_textures false: a model only
 // its rails / collision are taken from (a live park piece the host draws from the palette).
@@ -52,6 +72,7 @@ assets::SkateMap load_park_object_model(const DebugViewerOptions& options, const
     }
     if (arena && options.park_models && options.park_models->has_model(arena)) {
         assets::ParkModelOptions load; load.decode_textures = decode_textures; load.render_only_collision = true;
+        load.original_textures = decode_textures && !model_textures_rgba(); // ==== world streaming ==== the stored format and mips, not RGBA
         return options.park_models->load(arena, load).map;
     }
     assets::SkateLoadOptions load; load.render_only_collision = true; load.decode_textures = decode_textures;
@@ -111,6 +132,216 @@ Mat4 skater_view_projection(const Mat4& view_projection, const BodyTransform& bo
     return multiply(view_projection, model);
 }
 
+} // namespace
+
+// ==== world streaming ==== the district's own world stream (find_district_stream): a base district's content/worldDIST_<map stem>.big
+// under the game data, else a DLC pack (find_dlc_bigs) holding the world stream data/content/world/stream/DIST_<stem> or <stem>
+// (Dist_Zen, DLC_DW_MegaCompund: the directory match is case-insensitive).
+std::string DistrictStream::describe() const {
+    return pack.empty() ? (data_dir / "content").string() : pack.string() + ":" + directory;
+}
+std::optional<DistrictStream> find_district_stream(const std::filesystem::path& map, const std::optional<std::filesystem::path>& game_big_dir) {
+    if (map.extension() != ".skate" || map.stem() == "CreateSkater") return std::nullopt;
+    const std::string stem = map.stem().string();
+    std::string key = stem;
+    for (auto& c : key) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    static std::mutex mutex;
+    static std::map<std::string, std::optional<DistrictStream>> cache;
+    static std::optional<std::filesystem::path> remembered; // the last game_big_dir given: callers without one (travel lookups) use it
+    std::optional<std::filesystem::path> big_dir;
+    {
+        std::lock_guard lock(mutex);
+        if (game_big_dir) remembered = game_big_dir;
+        big_dir = remembered;
+        if (big_dir) key += "|" + big_dir->string();
+        if (const auto it = cache.find(key); it != cache.end()) return it->second;
+    }
+    std::optional<DistrictStream> found;
+    std::vector<std::filesystem::path> roots;
+    if (big_dir) roots.push_back(big_dir->parent_path());
+    roots.push_back("private/game-data");
+    roots.push_back("../skate 3 data/game/data");
+    roots.push_back("../data"); // the playtest layout's game data (the deck viewer's ../data/big default)
+    for (const auto& root : roots) {
+        std::error_code ec;
+        if (std::filesystem::is_regular_file(root / "content" / ("worldDIST_" + stem + ".big"), ec)) { found = DistrictStream{root, {}, {}}; break; }
+    }
+    if (!found) {
+        std::vector<std::filesystem::path> packs;
+        try { packs = assets::find_dlc_bigs(); } catch (const std::exception&) {}
+        for (const auto& pack : packs) {
+            for (const std::string& dir : {"DIST_" + stem, stem}) {
+                try { assets::WorldArchive probe(assets::WorldStreamLocation{pack, dir}); found = DistrictStream{{}, pack, dir}; break; }
+                catch (const std::exception&) {}
+            }
+            if (found) break;
+        }
+        if (found) // the base game's data (db.big, global_locators): the DLC district's start
+            for (const auto& root : roots)
+                if (std::error_code ec; std::filesystem::is_regular_file(root / "big" / "db.big", ec)) { found->data_dir = root; break; }
+    }
+    std::lock_guard lock(mutex);
+    cache[key] = found;
+    return found;
+}
+bool map_available(const std::filesystem::path& map, const std::optional<std::filesystem::path>& game_big_dir) {
+    std::error_code ec;
+    if (map.empty()) return false;
+    if (std::filesystem::is_regular_file(map, ec)) return true;
+    return find_district_stream(map, game_big_dir).has_value();
+}
+namespace {
+std::unique_ptr<assets::WorldArchive> open_district_archive(const DistrictStream& s, const std::string& stem) {
+    if (s.pack.empty()) return std::make_unique<assets::WorldArchive>(s.data_dir, stem);
+    return std::make_unique<assets::WorldArchive>(assets::WorldStreamLocation{s.pack, s.directory});
+}
+// The archive's identity for the load caches (path, size, time): the cached district / collision tree is reused only for the same file.
+std::string district_identity(const DistrictStream& s, const std::string& stem) {
+    const auto file = s.pack.empty() ? s.data_dir / "content" / ("worldDIST_" + stem + ".big") : s.pack;
+    std::error_code ec;
+    const auto size = std::filesystem::file_size(file, ec);
+    const auto stamp = std::filesystem::last_write_time(file, ec).time_since_epoch().count();
+    return "stream|" + std::filesystem::absolute(file).lexically_normal().string() + "|" + s.directory + "|" + std::to_string(size) + "|" + std::to_string(stamp);
+}
+// The district read from its world stream (assets/world_district.hpp), with its start (resolve_district_start, the converter's choice
+// on retail data). The last one read is kept: a CAS visit or a reload of the same archive copies it instead of reading again (the
+// copy is working data: lighting and the upload move parts of it; the textures are shared).
+// HOST: the converter's spawn for a district without a start locator (map_writer.py SpawnSelector, kept so the native district lands
+// where its converted package did): districts at most 500 m across take ground_spawn (the walkable ground nearest the area-weighted
+// centre of the flat surfaces: the lowest surface at its XZ, 2.5 m headroom, no ground over 1 m lower within 25 m; first 512
+// candidates by distance), else the upward triangle whose centroid is nearest the origin; 1 m above the surface.
+std::optional<std::array<float, 3>> converter_spawn(const std::vector<Triangle>& triangles) {
+    struct T { std::array<double, 3> a, ab, ac, low, high, centre; double length, cross_y, det; };
+    std::vector<T> all;
+    all.reserve(triangles.size());
+    std::array<double, 3> lo{1e300, 1e300, 1e300}, hi{-1e300, -1e300, -1e300};
+    for (const auto& tri : triangles) {
+        T o{};
+        const std::array<double, 3> a{tri.points[0].x, tri.points[0].y, tri.points[0].z}, b{tri.points[1].x, tri.points[1].y, tri.points[1].z},
+            c{tri.points[2].x, tri.points[2].y, tri.points[2].z};
+        for (int k = 0; k < 3; ++k) {
+            o.a[k] = a[k]; o.ab[k] = b[k] - a[k]; o.ac[k] = c[k] - a[k];
+            o.low[k] = std::min({a[k], b[k], c[k]}); o.high[k] = std::max({a[k], b[k], c[k]}); o.centre[k] = (a[k] + b[k] + c[k]) / 3;
+            lo[k] = std::min(lo[k], o.low[k]); hi[k] = std::max(hi[k], o.high[k]);
+        }
+        const double cx = o.ab[1] * o.ac[2] - o.ab[2] * o.ac[1], cy = o.ab[2] * o.ac[0] - o.ab[0] * o.ac[2], cz = o.ab[0] * o.ac[1] - o.ab[1] * o.ac[0];
+        o.length = std::sqrt(cx * cx + cy * cy + cz * cz);
+        o.cross_y = cy;
+        o.det = o.ab[0] * o.ac[2] - o.ac[0] * o.ab[2];
+        all.push_back(o);
+    }
+    if (all.empty()) return std::nullopt;
+    if (std::max(hi[0] - lo[0], hi[2] - lo[2]) <= 500.) { // ground_spawn
+        std::vector<std::size_t> flat;
+        double wx = 0, wz = 0, w = 0;
+        for (std::size_t i = 0; i < all.size(); ++i)
+            if (all[i].length >= 4 && std::fabs(all[i].cross_y) >= .9 * all[i].length) {
+                flat.push_back(i);
+                wx += all[i].centre[0] * all[i].length; wz += all[i].centre[2] * all[i].length; w += all[i].length;
+            }
+        if (!flat.empty()) {
+            const double mx = wx / w, mz = wz / w;
+            std::vector<std::size_t> order(flat.size());
+            std::iota(order.begin(), order.end(), std::size_t{0});
+            const auto d2 = [&](std::size_t k) { const auto& c = all[flat[k]].centre; return (c[0] - mx) * (c[0] - mx) + (c[2] - mz) * (c[2] - mz); };
+            std::stable_sort(order.begin(), order.end(), [&](std::size_t x, std::size_t y) { return d2(x) < d2(y); });
+            for (std::size_t n = 0; n < order.size() && n < 512; ++n) {
+                const auto& p = all[flat[order[n]]].centre;
+                const double x = p[0], y = p[1], z = p[2];
+                double nearest_low = 1e300;
+                for (const auto f : flat)
+                    if (all[f].low[0] <= x + 25 && all[f].high[0] >= x - 25 && all[f].low[2] <= z + 25 && all[f].high[2] >= z - 25)
+                        nearest_low = std::min(nearest_low, all[f].low[1]);
+                if (nearest_low < y - 1.) continue;
+                bool lower = false;
+                double above = 1e300;
+                for (const auto& o : all) {
+                    if (!(o.low[0] <= x && x <= o.high[0] && o.low[2] <= z && z <= o.high[2]) || std::fabs(o.det) < 1e-12) continue;
+                    const double dx = x - o.a[0], dz = z - o.a[2];
+                    const double first = (dx * o.ac[2] - o.ac[0] * dz) / o.det, second = (o.ab[0] * dz - dx * o.ab[2]) / o.det;
+                    if (!(first >= -1e-5 && second >= -1e-5 && first + second <= 1.00001)) continue;
+                    const double h = o.a[1] + first * o.ab[1] + second * o.ac[1];
+                    if (h < y - .05) lower = true;
+                    if (h > y + .05) above = std::min(above, h);
+                }
+                if (lower || above - y < 2.5) continue;
+                return std::array<float, 3>{static_cast<float>(x), static_cast<float>(y + 1.), static_cast<float>(z)};
+            }
+        }
+    }
+    double best = std::numeric_limits<double>::infinity(); // the upward triangle nearest the origin
+    std::optional<std::array<float, 3>> out;
+    for (const auto& o : all) {
+        if (!(o.length >= 4 && o.cross_y >= .9 * o.length)) continue;
+        const double s = o.centre[0] * o.centre[0] + o.centre[2] * o.centre[2];
+        if (s < best) { best = s; out = std::array<float, 3>{static_cast<float>(o.centre[0]), static_cast<float>(o.centre[1] + 1.), static_cast<float>(o.centre[2])}; }
+    }
+    return out;
+}
+// ==== world streaming ==== the other character archives (marquee.big: pros and AI skaters; livingworld.big: pedestrians and vehicles),
+// opened once for the process, for attach_archive_originals.
+std::vector<const assets::BigArchive*> character_archives(const std::optional<std::filesystem::path>& game_big_dir) {
+    static std::mutex mutex;
+    static std::vector<std::unique_ptr<assets::BigArchive>> opened;
+    static std::filesystem::path from;
+    std::lock_guard lock(mutex);
+    std::filesystem::path content = game_big_dir ? game_big_dir->parent_path() / "content" : std::filesystem::path("../skate 3 data/game/data/content");
+    if (opened.empty() || from != content) {
+        opened.clear();
+        from = content;
+        for (const char* name : {"marquee.big", "livingworld.big"})
+            try { opened.push_back(std::make_unique<assets::BigArchive>(content / name)); } catch (const std::exception&) {}
+    }
+    std::vector<const assets::BigArchive*> out;
+    for (const auto& a : opened) out.push_back(a.get());
+    return out;
+}
+// The bundle's name for its own part models (marquee/model/<name>/...): the file stem without ".lod2".
+std::string character_name(const std::filesystem::path& bundle) {
+    std::string s = bundle.stem().string();
+    if (s.ends_with(".lod2")) s.resize(s.size() - 5);
+    return s;
+}
+void report_originals(const std::string& what, const assets::CasOriginalStats& s) {
+    std::cout << "CHARACTER_TEXTURES " << what << ": " << s.matched << " of " << s.textures << " from the game's originals ("
+              << (s.rgba_bytes >> 10) << " KB RGBA -> " << (s.original_bytes >> 10) << " KB stored with mips), " << s.candidates
+              << " candidates, " << s.ms << " ms";
+    for (const auto& u : s.unmatched) std::cout << " | kept RGBA: " << u;
+    std::cout << '\n';
+}
+struct NativeDistrict { assets::District district; std::optional<assets::DistrictStart> start; std::optional<assets::WorldSky> sky; std::string sky_error;
+                        std::optional<assets::WorldWater> water; std::string water_error; double ms = 0; bool reused = false; };
+NativeDistrict load_native_district(const DistrictStream& s, const std::string& stem) {
+    static std::mutex mutex;
+    static std::shared_ptr<const NativeDistrict> retained;
+    static std::string retained_identity;
+    const std::string identity = district_identity(s, stem);
+    std::lock_guard lock(mutex);
+    if (retained && retained_identity == identity) { NativeDistrict copy = *retained; copy.reused = true; return copy; }
+    retained.reset(); // one district in memory
+    const auto began = std::chrono::steady_clock::now();
+    auto archive = open_district_archive(s, stem);
+    auto out = std::make_shared<NativeDistrict>();
+    out->district = assets::load_district(*archive);
+    if (!s.data_dir.empty()) {
+        try {
+            // a DLC world: its `world` / fe_locations rows are in the packs' vaults, its locators and sky in its pack
+            const auto db = s.pack.empty() ? assets::load_attrib_database(s.data_dir / "big" / "db.big")
+                                           : assets::load_attrib_database_with_dlc(s.data_dir / "big" / "db.big", assets::find_dlc_bigs());
+            const std::vector<std::filesystem::path> packs = s.pack.empty() ? std::vector<std::filesystem::path>{} : std::vector<std::filesystem::path>{s.pack};
+            out->start = assets::resolve_district_start(db, s.data_dir, archive->district(), packs);
+            try { out->sky = assets::load_world_sky(db, s.data_dir / "big", archive->district(), packs); } // the world row's sky (TU3 sub_828A1460)
+            catch (const std::exception& e) { out->sky_error = e.what(); }
+            // the world row's water model (TU3 sub_82476608 world info +1644 / +1900): Industrial's sea, DownTown's / University's far sea
+            try { out->water = assets::load_world_water(db, s.data_dir / "big", archive->district(), packs); }
+            catch (const std::exception& e) { out->water_error = e.what(); }
+        } catch (const std::exception& e) { std::cout << "WORLD_DISTRICT start unreadable: " << e.what() << '\n'; }
+    }
+    out->ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+    retained = out;
+    retained_identity = identity;
+    return *out;
+}
 } // namespace
 
 struct DebugViewer::Impl {
@@ -185,6 +416,35 @@ struct DebugViewer::Impl {
         const float tm = std::max(xe * .25f + .75f, 1.f) - t1 * t1;
         return std::clamp(std::sqrt(std::max(tm * .5f, 0.f)) * 1.41f, 0.f, 1.f);
     }
+    // ==== world streaming ==== TU3's per-update stream step (cGameAssetManager::Update 82477A68 -> UpdateAssetStreamManager 82479C30)
+    // with the focus at the skater (Pres_ / Sim_LocalPlayerStreamerController::UpdateStreamer 8272AA88 / 8272AB80).
+    void stream_world_textures() {
+        if (!world_textures || world_texture_ids.empty()) return;
+        std::array<float, 3> f{camera.position.x, camera.position.y, camera.position.z};
+        if (stream_focus_override) f = *stream_focus_override;
+        else if (const BodyTransform* b = body(options.skater_body_id)) f = {b->position[0], b->position[1], b->position[2]};
+        else if (const BodyTransform* b2 = follow_id ? body(*follow_id) : nullptr) f = {b2->position[0], b2->position[1], b2->position[2]};
+        // A teleport (TU3 StateLoading::DoTeleport 82706F50 -> the blocking load sub_828A3708): the focus jumped further than one cell
+        // in a frame; wait for the new cells instead of showing the low-resolution copies (HOST threshold: one 100 m cell).
+        const bool jump = stream_last_focus && std::hypot(f[0] - (*stream_last_focus)[0], f[2] - (*stream_last_focus)[1]) > 100.f;
+        stream_last_focus = std::array<float, 2>{f[0], f[2]};
+        world_textures->set_focus(f[0], f[2]);
+        const auto began = std::chrono::steady_clock::now();
+        const auto changes = jump ? world_textures->load_focus_blocking(std::chrono::milliseconds(3000)) : world_textures->poll();
+        if (changes.empty()) return;
+        std::size_t in = 0, out = 0;
+        for (const auto& c : changes) {
+            (c.high ? in : out) += 1;
+            if (const auto it = world_texture_ids.find(c.key); it != world_texture_ids.end()) renderer->stream_map_texture(it->second, c.high);
+        }
+        if (jump) renderer->flush_streamed_textures();
+        const auto st = world_textures->stats();
+        std::cout << "STREAM_TEX frame " << presented << " focus " << f[0] << ',' << f[2] << " cell " << st.focus_cell << " +" << in << " -" << out
+                  << " cells " << st.loaded_cells << '/' << st.wanted_cells << " pending " << st.pending_loads << " streamed_mb " << (st.streamed_bytes >> 20)
+                  << " cell_ms " << st.last_cell_ms << (jump ? " teleport_ms " + std::to_string(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count()) : std::string())
+                  << '\n';
+    }
+
     void meter_exposure(const Capture& c, float drawn_with) {
         static const std::array<float, 256> inverse = [] { // display byte -> tone_out input (bisection; tone_out is monotonic)
             std::array<float, 256> t{};
@@ -220,6 +480,15 @@ struct DebugViewer::Impl {
     std::unordered_map<std::uint32_t, BodyShape> shapes;
     std::optional<std::uint32_t> follow_id, last_follow_id;
     float follow_distance = 6.f;
+    // ==== world streaming ==== (research/WORLD_STREAMING_TEXTURES.md)
+    std::unique_ptr<assets::WorldTextureStream> world_textures;
+    std::unordered_map<std::string, std::uint32_t> world_texture_ids; // streamed key -> one-based map texture id
+    std::optional<assets::WorldSky> native_sky; // the world row's sky read from the game data (native districts)
+    std::string district_cache_identity; // the loaded district's source (stream archive / package: path, size, time) for the load caches
+    std::optional<std::array<float, 3>> stream_focus_override;
+    std::optional<std::array<float, 2>> stream_last_focus;
+    std::FILE* frame_times = nullptr; // SKATE3_FRAME_TIMES=<csv>: one line per presented frame (frame interval, stream uploads)
+    std::chrono::steady_clock::time_point frame_times_last{};
     bool low_camera = false;
     bool text_input = false; // host text entry: the viewer's own key controls are suspended
     bool low_camera_initialized = false;
@@ -390,6 +659,11 @@ struct DebugViewer::Impl {
         std::vector<assets::SkateTexture> textures = live_map->textures;
         textures.insert(textures.end(), std::make_move_iterator(merged.textures.begin()), std::make_move_iterator(merged.textures.end()));
         renderer->upload_visual_map(data, textures);
+        if (world_textures) { // ==== world streaming ==== the re-upload dropped the swapped-in copies: give them back
+            for (const auto& c : world_textures->current())
+                if (const auto it = world_texture_ids.find(c.key); it != world_texture_ids.end()) renderer->stream_map_texture(it->second, c.high);
+            renderer->flush_streamed_textures();
+        }
         for (auto& v : next.vertices) v.material += static_cast<std::uint32_t>(live_map->materials.size());
         // Joints the new parts add ride on their parent's pose until the host poses them (it re-reads the joint table).
         if (character_poses.size() == names.size())
@@ -415,6 +689,40 @@ struct DebugViewer::Impl {
 
     void load() {
         const auto start = std::chrono::steady_clock::now();
+        district_cache_identity.clear();
+        native_sky.reset();
+        // ==== world streaming ==== the board / character bundles and their material maps, read on a worker while the district
+        // loads, their textures matched to the game's own createacharacter textures (cas_originals.hpp: stored format and mips in
+        // place of the bundles' RGBA; a texture the bundle changed keeps its RGBA). --no-world-textures keeps every RGBA.
+        struct Bundles { std::optional<assets::SkaterModel> board, character; std::vector<assets::MaterialMap> maps; };
+        std::future<Bundles> bundles;
+        if (options.articulated_board_model && !options.skater_model)
+            bundles = std::async(std::launch::async, [board = *options.articulated_board_model, character = options.skinned_character_model,
+                                                      material = options.material_maps, native = options.native_material_maps,
+                                                      originals = options.world_textures && !model_textures_rgba(), big_dir = options.game_big_dir] {
+                Bundles b;
+                b.board = assets::load_skater_model(board);
+                if (material) b.maps = assets::load_material_maps(*material);
+                if (native) { // appended after the HOST maps, as the viewer combines them
+                    auto n = assets::load_material_maps(*native);
+                    b.maps.insert(b.maps.end(), std::make_move_iterator(n.begin()), std::make_move_iterator(n.end()));
+                }
+                if (character) b.character = assets::load_skater_model(*character);
+                if (!originals) return b;
+                // a pro / AI skater as the player: its own part models first (marquee.big), then createacharacter for the rest
+                if (b.character && character) {
+                    const auto archives = character_archives(big_dir);
+                    report_originals("character (marquee / livingworld)", assets::attach_archive_originals(archives, character_name(*character), &*b.character, nullptr));
+                }
+                std::shared_ptr<const assets::CasSources> sources;
+                try { sources = assets::cas_sources(); } catch (const std::exception& e) { std::cout << "CHARACTER_TEXTURES no createacharacter.big: " << e.what() << '\n'; }
+                if (!sources) return b;
+                const auto report = [](const char* what, const assets::CasOriginalStats& s) { report_originals(what, s); };
+                report("board", assets::attach_cas_originals(*sources, &*b.board, nullptr));
+                // the character and every map in one pass: they share the slots' candidates
+                report("character + material maps", assets::attach_cas_originals(*sources, b.character ? &*b.character : nullptr, b.maps.empty() ? nullptr : &b.maps));
+                return b;
+            });
         DecodeOptions decode;
         decode.include_surfaceless_meshes = options.include_surfaceless;
         std::optional<assets::SkateMap> skate;
@@ -428,9 +736,82 @@ struct DebugViewer::Impl {
             Triangle floor; floor.points = {Vec3{-1.f, 0.f, -1.f}, Vec3{1.f, 0.f, -1.f}, Vec3{0.f, 0.f, 1.f}};
             asset.triangles.push_back(floor);
         } else if (options.map.extension() == ".skate") {
+            const std::string stem = options.map.stem().string();
+            // ==== world streaming ==== the district from its retail world stream (default), else the converted package (HOST fallback)
+            const auto stream = find_district_stream(options.map, options.game_big_dir);
+            std::error_code map_ec;
+            if (!stream && stem != "CreateSkater" && !std::filesystem::is_regular_file(options.map, map_ec))
+                throw std::runtime_error("no world stream for " + stem + " (content/worldDIST_" + stem + ".big under the game data, or a DLC pack) and no " + options.map.string());
+            const bool native_district = stream && !options.skate_package;
+            bool native_start_unresolved = false;
+            assets::WorldTextureStreamOptions texture_options;
+            texture_options.stream = options.texture_streaming;
+            if (native_district) {
+                auto native = offload([&] { return load_native_district(*stream, stem); });
+                const auto& st = native.district.stats;
+                std::cout << "WORLD_DISTRICT " << stem << " from " << stream->describe() << (native.reused ? " (kept from the last load)" : "") << ": "
+                          << st.pres_cells << " Pres + " << st.sim_cells << " Sim cells, " << st.models << " models, " << st.meshes << " meshes, "
+                          << st.textures << " textures, " << st.collision_meshes << " collision meshes, " << st.rails << " rails; "
+                          << (st.bytes_read >> 20) << " MB read in " << st.read_ms << " ms, total " << native.ms << " ms, notes " << native.district.notes.size() << '\n';
+                for (std::size_t n = 0; n < native.district.notes.size() && n < 5; ++n) std::cout << "WORLD_DISTRICT note " << native.district.notes[n] << '\n';
+                skate = std::move(native.district.map);
+                if (native.start) {
+                    skate->spawn = native.start->position;
+                    skate->heading = native.start->heading;
+                    std::cout << "WORLD_DISTRICT start " << native.start->locator << " (" << native.start->source << ") " << skate->spawn[0] << ','
+                              << skate->spawn[1] << ',' << skate->spawn[2] << " heading " << skate->heading << '\n';
+                } else native_start_unresolved = true; // the converter's geometric rule on the collision, below
+                district_cache_identity = district_identity(*stream, stem);
+                native_sky = std::move(native.sky);
+                if (native_sky && native_sky->scenery) { // the sky model's background meshes (DLC_DW_MegaCompund): world geometry, drawn, not solid
+                    assets::merge_skate_object(*skate, *native_sky->scenery, {0.f, 0.f, 0.f}, 0.f, "sky scenery");
+                    std::cout << "WORLD_DISTRICT sky scenery: " << native_sky->scenery->materials.size() << " meshes, "
+                              << native_sky->scenery->geometry.indices.size() / 3 << " triangles, " << native_sky->scenery->textures.size() << " textures\n";
+                }
+                if (native.water) { // the world's water model: world geometry, drawn, not solid (TU3's water wipeout is the district's collision)
+                    assets::merge_skate_object(*skate, native.water->map, {0.f, 0.f, 0.f}, 0.f, "water");
+                    std::cout << "WORLD_DISTRICT water " << native.water->model << " + " << native.water->texture_set << ": " << native.water->map.materials.size()
+                              << " meshes, " << native.water->map.geometry.indices.size() / 3 << " triangles, " << native.water->map.textures.size() << " textures, "
+                              << native.water->unresolved << " unresolved\n";
+                } else if (!native.water_error.empty()) std::cout << "WORLD_DISTRICT water not read: " << native.water_error << '\n';
+                if (!native_sky) std::cout << "WORLD_DISTRICT sky not read from the game data" << (native.sky_error.empty() ? std::string(" (no world row names one)") : ": " + native.sky_error) << '\n';
+                if (options.world_textures)
+                    world_textures = offload([&]() -> std::unique_ptr<assets::WorldTextureStream> {
+                        try { return std::make_unique<assets::WorldTextureStream>(open_district_archive(*stream, stem), std::move(native.district.textures), texture_options); }
+                        catch (const std::exception& e) { std::cout << "WORLD_TEXTURES streaming off: " << e.what() << '\n'; return nullptr; }
+                    });
+                if (world_textures) {
+                    const auto ts = world_textures->stats();
+                    std::cout << "WORLD_TEXTURES resident " << ts.resident_textures << " (" << (ts.resident_bytes >> 20) << " MB with mips, " << ts.cube_textures
+                              << " cube maps), " << ts.tex_cells << " Tex cells streamed (cells_ms " << ts.cells_ms << ")" << (texture_options.stream ? "" : " (streaming off)") << '\n';
+                }
+            } else {
+            if (stream && options.world_textures && stem != "CreateSkater") // the stream's originals in place of the package's RGBA
+                world_textures = offload([&]() -> std::unique_ptr<assets::WorldTextureStream> {
+                    try {
+                        auto archive = open_district_archive(*stream, stem);
+                        assets::DistrictLoadOptions textures_only;
+                        textures_only.models = false;
+                        textures_only.collision = false;
+                        auto d = assets::load_district(*archive, textures_only);
+                        std::cout << "WORLD_TEXTURES " << stem << " from " << stream->describe() << ": " << d.textures.size() << " Pres copies read in " << d.stats.total_ms << " ms\n";
+                        return std::make_unique<assets::WorldTextureStream>(std::move(archive), std::move(d.textures), texture_options);
+                    } catch (const std::exception& e) {
+                        std::cout << "WORLD_TEXTURES " << stream->describe() << " unreadable: " << e.what() << "; the converted package's textures are used\n";
+                        return nullptr;
+                    }
+                });
+            if (stem != "CreateSkater") {
+                std::error_code ec;
+                district_cache_identity = "skate|" + std::filesystem::absolute(options.map).lexically_normal().string() + "|" + std::to_string(std::filesystem::file_size(options.map, ec)) +
+                                          "|" + std::to_string(std::filesystem::last_write_time(options.map, ec).time_since_epoch().count());
+            }
             skate = offload([&] {
                 assets::SkateLoadOptions load;load.render_only_collision=options.map.stem()=="CreateSkater";
                 if(load.render_only_collision)return assets::load_skate_map(options.map,load);
+                // ==== world streaming ==== the originals replace these textures: their converted RGBA is never inflated
+                if(world_textures)load.skip_texture_decode=[ws=world_textures.get()](std::string_view name){bool cube=false;return ws->known(name,&cube)&&!cube;};
+                static bool retained_skipped=false;
                 // Bound the CPU cache to one original district. Copies are working
                 // data because lighting/upload moves its textures/materials later.
                 static std::shared_ptr<const assets::SkateMap> retained;
@@ -446,12 +827,19 @@ struct DebugViewer::Impl {
                     std::cout<<"LOADING decoded cache bypassed: low commit headroom\n";
                     return assets::load_skate_map(options.map,load);
                 }
-                if(!retained||path!=next_path||stamp!=next_stamp||size!=next_size){
+                if(!retained||path!=next_path||stamp!=next_stamp||size!=next_size||retained_skipped!=bool(load.skip_texture_decode)){
                     retained=std::make_shared<const assets::SkateMap>(assets::load_skate_map(options.map,load));
-                    path=next_path;stamp=next_stamp;size=next_size;
+                    path=next_path;stamp=next_stamp;size=next_size;retained_skipped=bool(load.skip_texture_decode);
                 }else std::cout<<"LOADING reused decoded district package\n";
                 return *retained;
             });
+            if (world_textures) { // ==== world streaming ==== the stored format and mips in place of the converted RGBA
+                std::size_t originals = 0;
+                for (auto& t : skate->textures)
+                    if (auto g = world_textures->resident(t.name)) { t.original = std::move(g); ++originals; }
+                std::cout << "WORLD_TEXTURES " << originals << " of " << skate->textures.size() << " package textures replaced by the originals\n";
+            }
+            } // the package (HOST fallback)
             const auto rwcm = std::find_if(skate->extensions.begin(), skate->extensions.end(), [](const auto& e) {
                 return std::string_view(e.tag.data(), 4) == "RWCM" && e.schema == 1;
             });
@@ -465,6 +853,19 @@ struct DebugViewer::Impl {
                 }
             }
             else asset = offload([&] { return decode_rwcmset(rwcm->payload, decode); });
+            if (native_start_unresolved) { // HOST (map_writer's SpawnSelector, as the converted package chose it): no start locator
+                // the converter decoded every ClusteredMesh (decode_rx2_clustered_meshes), surfaceless ones included
+                const auto at = offload([&] {
+                    if (decode.include_surfaceless_meshes || rwcm == skate->extensions.end()) return converter_spawn(asset.triangles);
+                    DecodeOptions every = decode;
+                    every.include_surfaceless_meshes = true;
+                    return converter_spawn(decode_rwcmset(rwcm->payload, every).triangles);
+                });
+                skate->spawn = at.value_or(std::array<float, 3>{0.f, 0.f, 0.f});
+                skate->heading = 0.f;
+                std::cout << "WORLD_DISTRICT start unresolved: the converter's geometric spawn " << skate->spawn[0] << ',' << skate->spawn[1] << ','
+                          << skate->spawn[2] << (at ? "" : " (none found: origin)") << '\n';
+            }
             for (const auto& e : skate->extensions)
                 if (std::string_view(e.tag.data(), 4) == "WMET") map_grind_extensions.push_back(e);
             std::size_t park_pieces_retail = 0, park_pieces_visible = 0, park_pieces_fused = 0;
@@ -612,16 +1013,21 @@ struct DebugViewer::Impl {
             asset.name = skate->name;
             asset.spawn = {skate->spawn[0], skate->spawn[1], skate->spawn[2]};
             asset.heading = skate->heading;
-            std::cout << "SKATE package v" << skate->version << " materials=" << skate->materials.size()
-                      << " textures=" << skate->textures.size() << " triangles=" << skate->geometry.indices.size() / 3
-                      << " [CONVERTED INTERMEDIATE - not the parity asset path]\n";
+            if (skate->frames_applied)
+                std::cout << "WORLD_DISTRICT map materials=" << skate->materials.size() << " textures=" << skate->textures.size()
+                          << " triangles=" << skate->geometry.indices.size() / 3 << " [retail world stream]\n";
+            else
+                std::cout << "SKATE package v" << skate->version << " materials=" << skate->materials.size()
+                          << " textures=" << skate->textures.size() << " triangles=" << skate->geometry.indices.size() / 3
+                          << " [CONVERTED INTERMEDIATE - not the parity asset path]\n";
         } else {
             asset = offload([&] { return load_collision_asset(options.map, decode); });
         }
         std::optional<assets::SkaterModel> skater;
         if (options.articulated_board_model) {
             if (options.skater_model) throw std::invalid_argument("Choose articulated board or legacy CAS model");
-            skater = offload([&]{return assets::load_skater_model(*options.articulated_board_model);});
+            auto prefetched = offload([&] { return bundles.get(); }); // read (and matched) while the district loaded
+            skater = std::move(prefetched.board);
             if (skater->rigid_bodies.empty()) throw std::invalid_argument("Articulated board requires rigid vertex ownership (v2/v3)");
             for (const auto& m : skater->materials)
                 if (!m.name.starts_with("Retail_Skate")) throw std::invalid_argument("Articulated model contains non-board geometry");
@@ -641,17 +1047,14 @@ struct DebugViewer::Impl {
             has_board = true;
             board_vertex_count=skater->vertices.size();
             std::vector<assets::MaterialMap> maps;
-            if (options.material_maps) {
-                maps = offload([&]{return assets::load_material_maps(*options.material_maps);});
-            }
-            if(options.native_material_maps){auto native=offload([&]{return assets::load_material_maps(*options.native_material_maps);});maps.insert(maps.end(),std::make_move_iterator(native.begin()),std::make_move_iterator(native.end()));}
+            maps = std::move(prefetched.maps); // options.material_maps, then options.native_material_maps
             offload([&]{
                 if(options.game_big_dir&&options.shadow_location=="cas")apply_character_scene_lighting(maps,*options.game_big_dir,"cas",scene_sun_yaw_degrees);
                 if(!maps.empty())assets::attach_material_maps(*skater,maps);
                 return true;
             });
             if (options.skinned_character_model) {
-                character = offload([&]{return assets::load_skater_model(*options.skinned_character_model);});
+                character = std::move(prefetched.character);
                 if (!maps.empty()) offload([&]{assets::attach_material_maps(*character,maps);return true;});
                 if (!character->skin) throw std::invalid_argument("Skinned character needs an S3SKTR04 bundle");
                 for (const auto& m : character->materials)
@@ -670,10 +1073,48 @@ struct DebugViewer::Impl {
                 std::unordered_map<std::string, std::shared_ptr<assets::SkaterModel>> loaded;
                 std::unordered_map<const assets::SkaterModel*, std::uint32_t> slots;
                 std::size_t vertices = 0;
+                // Every distinct bundle read in one offload, in parallel (one loading-screen wait instead of one per bundle), with
+                // ==== world streaming ==== its textures matched to the game's originals (pros, AI skaters, pedestrians, vehicles).
+                std::vector<std::filesystem::path> unique_paths;
+                for (const auto& path : options.extra_actor_models)
+                    if (std::none_of(unique_paths.begin(), unique_paths.end(), [&](const auto& p) { return p.generic_string() == path.generic_string(); }))
+                        unique_paths.push_back(path);
+                auto read_bundles = offload([&] {
+                    std::vector<std::optional<assets::SkaterModel>> out(unique_paths.size());
+                    std::vector<std::string> errors(unique_paths.size()), reports(unique_paths.size());
+                    const bool originals = options.world_textures && !model_textures_rgba();
+                    const auto archives = originals ? character_archives(options.game_big_dir) : std::vector<const assets::BigArchive*>{};
+                    std::vector<std::size_t> order(unique_paths.size());
+                    std::iota(order.begin(), order.end(), std::size_t{0});
+                    std::for_each(std::execution::par, order.begin(), order.end(), [&](std::size_t i) {
+                        try {
+                            auto m = assets::load_skater_model(unique_paths[i]);
+                            if (originals) {
+                                const auto st = assets::attach_archive_originals(archives, character_name(unique_paths[i]), &m, nullptr);
+                                bool board = false;
+                                for (const auto& mat : m.materials) board = board || mat.name.starts_with("Retail_Skate");
+                                if (board && st.matched < st.textures) // an AI skater's board: createacharacter's board parts
+                                    if (const auto sources = assets::cas_sources()) assets::attach_cas_originals(*sources, &m, nullptr);
+                                reports[i] = std::to_string(st.matched) + "/" + std::to_string(st.textures);
+                            }
+                            out[i] = std::move(m);
+                        } catch (const std::exception& e) { errors[i] = e.what(); }
+                    });
+                    if (originals) {
+                        std::cout << "CHARACTER_TEXTURES actors (marquee / livingworld originals, matched / textures):";
+                        for (std::size_t i = 0; i < unique_paths.size(); ++i) std::cout << ' ' << unique_paths[i].filename().string() << ' ' << reports[i];
+                        std::cout << '\n';
+                    }
+                    for (std::size_t i = 0; i < unique_paths.size(); ++i)
+                        if (!errors[i].empty()) throw std::runtime_error(unique_paths[i].string() + ": " + errors[i]);
+                    return out;
+                });
                 for (const auto& path : options.extra_actor_models) {
                     auto& shared = loaded[path.generic_string()];
                     if (!shared) {
-                        auto model = offload([&] { return assets::load_skater_model(path); });
+                        const auto at = static_cast<std::size_t>(std::find_if(unique_paths.begin(), unique_paths.end(), [&](const auto& p) {
+                            return p.generic_string() == path.generic_string(); }) - unique_paths.begin());
+                        auto model = std::move(*read_bundles.at(at));
                         // Skinned (pedestrians, vehicles, AI skaters) or rigid (an AI skater's board: one pose per body).
                         if (!model.skin && model.rigid_bodies.size() != model.vertices.size())
                             throw std::invalid_argument("Living world actor needs a skinned or rigid bundle: " + path.string());
@@ -730,21 +1171,16 @@ struct DebugViewer::Impl {
         // The district collision tree is immutable during gameplay. Keep one
         // original tree across CAS visits instead of rebuilding >1M triangles.
         static std::shared_ptr<CollisionWorld> retained_district_collision;
-        static std::filesystem::path retained_collision_path;
-        static std::filesystem::file_time_type retained_collision_stamp;
-        static std::uintmax_t retained_collision_size=0;
+        static std::string retained_collision_identity; // ==== world streaming ==== the stream archive's or the package's (path, size, time)
         static bool retained_collision_surfaceless=false;
-        const bool district=!options.placeholder_world&&options.map.extension()==".skate"&&options.map.stem()!="CreateSkater";
-        const auto collision_path=district?std::filesystem::absolute(options.map).lexically_normal():std::filesystem::path{};
-        const auto stamp=district?std::filesystem::last_write_time(options.map):std::filesystem::file_time_type{};
-        const auto size=district?std::filesystem::file_size(options.map):0;
-        if(district&&retained_district_collision&&retained_collision_path==collision_path&&retained_collision_stamp==stamp&&retained_collision_size==size&&retained_collision_surfaceless==options.include_surfaceless){
+        const bool district=!options.placeholder_world&&!district_cache_identity.empty();
+        if(district&&retained_district_collision&&retained_collision_identity==district_cache_identity&&retained_collision_surfaceless==options.include_surfaceless){
             world=retained_district_collision;
             offload([&]{asset={};return true;});
             std::cout<<"LOADING reused district collision tree\n";
         }else{
             world=offload([&]{return std::make_shared<CollisionWorld>(std::move(asset));});
-            if(district){retained_district_collision=world;retained_collision_path=collision_path;retained_collision_stamp=stamp;retained_collision_size=size;retained_collision_surfaceless=options.include_surfaceless;}
+            if(district){retained_district_collision=world;retained_collision_identity=district_cache_identity;retained_collision_surfaceless=options.include_surfaceless;}
         }
         world->set_dynamic(std::move(load_dynamic_triangles)); // ==== object dropper ==== also clears a cached world's previous props
         const CollisionAsset& a = world->asset();
@@ -771,10 +1207,13 @@ struct DebugViewer::Impl {
                 if (!failures[i].empty()) std::cout << "PARK palette model 0x" << std::hex << options.park_palette[i].arena << std::dec << " unreadable: " << failures[i] << '\n';
             std::unordered_map<std::uint64_t, std::uint32_t> by_content; // texture content -> one-based map texture id (shared copies)
             const auto content = [](const assets::SkateTexture& t) { // 8 bytes at a time (identity of the pixels, not a TU3 value)
-                std::uint64_t h = 0xCBF29CE484222325ull ^ (std::uint64_t(t.width) << 32 | t.height) ^ (std::uint64_t(t.rgba.size()) << 7);
+                // ==== world streaming ==== a texture kept as the game's original is identified by its stored data and format
+                const auto& bytes = t.original ? t.original->data : t.rgba;
+                std::uint64_t h = 0xCBF29CE484222325ull ^ (std::uint64_t(t.width) << 32 | t.height) ^ (std::uint64_t(bytes.size()) << 7);
+                if (t.original) h ^= (std::uint64_t(t.original->format) << 48) ^ (std::uint64_t(t.original->faces) << 40) ^ (std::uint64_t(t.original->levels.size()) << 36);
                 std::size_t k = 0;
-                for (; k + 8 <= t.rgba.size(); k += 8) { std::uint64_t w; std::memcpy(&w, t.rgba.data() + k, 8); h = (h ^ w) * 0x100000001B3ull; h ^= h >> 29; }
-                for (; k < t.rgba.size(); ++k) h = (h ^ t.rgba[k]) * 0x100000001B3ull;
+                for (; k + 8 <= bytes.size(); k += 8) { std::uint64_t w; std::memcpy(&w, bytes.data() + k, 8); h = (h ^ w) * 0x100000001B3ull; h ^= h >> 29; }
+                for (; k < bytes.size(); ++k) h = (h ^ bytes[k]) * 0x100000001B3ull;
                 return h;
             };
             std::size_t shared = 0;
@@ -806,7 +1245,7 @@ struct DebugViewer::Impl {
         }
         #if SKATE3_HAS_NATIVE_WORLD
         if(skate && options.game_big_dir && options.native_world){
-            try{world_lighting=offload([&]{return load_retail_world_materials(*skate,*options.game_big_dir,options.shadow_location);});}
+            try{world_lighting=offload([&]{return load_retail_world_materials(*skate,*options.game_big_dir,options.shadow_location,native_sky?&*native_sky:nullptr);});}
             catch(const std::exception& e){std::cout<<"NATIVE_WORLD unavailable: "<<e.what()<<'\n';}
         }
         #endif
@@ -889,6 +1328,11 @@ struct DebugViewer::Impl {
             // pixels here otherwise blocks presentation while duplicating >1 GB.
             std::vector<assets::SkateTexture> textures;
             if(options.live_character&&live_board&&skate)live_map=*skate; // the set as loaded (replace_character rebuilds this upload)
+            world_texture_ids.clear();
+            if (skate && world_textures) // map texture ids are one-based in upload order: the map's own textures come first
+                for (std::size_t i = 0; i < skate->textures.size(); ++i)
+                    if (world_textures->known(skate->textures[i].name)) world_texture_ids.emplace(skate->textures[i].name, static_cast<std::uint32_t>(i + 1));
+            const std::array<float, 3> map_spawn = skate ? skate->spawn : std::array<float, 3>{};
             if(skate)textures=std::move(skate->textures);
             if(skater)textures.insert(textures.end(),std::make_move_iterator(skater->textures.begin()),std::make_move_iterator(skater->textures.end()));
             auto visual_data=std::move(*prepared_visual);
@@ -902,6 +1346,21 @@ struct DebugViewer::Impl {
                 }
             actor_bundle_materials.clear();
             const VisualMapStats s = renderer->upload_visual_map(visual_data, textures, options.loading_tick);
+            if (world_textures && !world_texture_ids.empty()) { // TU3 sub_828A3708: the world load waits for the focus's cells
+                const auto began = std::chrono::steady_clock::now();
+                const auto at = options.stream_focus ? *options.stream_focus : options.camera ? std::array<float, 3>{(*options.camera)[0], (*options.camera)[1], (*options.camera)[2]} : map_spawn;
+                world_textures->set_focus(at[0], at[2]);
+                const auto changes = world_textures->load_focus_blocking(std::chrono::milliseconds(5000));
+                for (const auto& c : changes)
+                    if (const auto it = world_texture_ids.find(c.key); it != world_texture_ids.end()) renderer->stream_map_texture(it->second, c.high);
+                renderer->flush_streamed_textures();
+                stream_last_focus = std::array<float, 2>{at[0], at[2]};
+                const auto st = world_textures->stats();
+                const auto rs = renderer->streamed_texture_stats();
+                std::cout << "STREAM_TEX initial focus " << at[0] << ',' << at[2] << " cell " << st.focus_cell << " cells " << st.loaded_cells << " textures "
+                          << rs.streamed << " streamed_mb " << (rs.streamed_bytes >> 20) << " map_texture_mb " << (rs.map_texture_bytes >> 20) << " ms "
+                          << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count() << '\n';
+            }
             if (options.articulated_board_model) {
                 rigid_board = *skater;
                 if (character) {
@@ -936,6 +1395,13 @@ struct DebugViewer::Impl {
         std::cout << "device=" << renderer->device_name() << " msaa=" << renderer->msaa_samples() << "x load_ms="
                   << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count()
                   << '\n';
+        { // ==== world streaming ==== process memory after the load (native district vs package comparisons)
+            PROCESS_MEMORY_COUNTERS_EX pm{};
+            pm.cb = sizeof(pm);
+            if (K32GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pm), sizeof(pm)))
+                std::cout << "LOAD_MEMORY private_mb=" << (pm.PrivateUsage >> 20) << " working_set_mb=" << (pm.WorkingSetSize >> 20)
+                          << " peak_working_set_mb=" << (pm.PeakWorkingSetSize >> 20) << '\n';
+        }
         if (options.print_controls && options.debug_controls) print_controls();
         if(options.loading_tick)options.loading_tick();
 
@@ -1539,8 +2005,21 @@ struct DebugViewer::Impl {
         }
         if(!preview_visible){params.show_board=false;params.show_skater=false;params.shadows.enabled=false;params.deck_occlusion.enabled=false;}
         if(options.defer_character_presentation&&character&&character_poses.empty())return true;
+        const auto stream_began = std::chrono::steady_clock::now();
+        stream_world_textures();
+        const double stream_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - stream_began).count();
         if (renderer->draw_frame(params, pending_screenshot || pending_capture ? &capture : nullptr)) {
             ++presented;
+            if (frame_times) { // SKATE3_FRAME_TIMES: presented, interval ms, stream bytes uploaded this frame, streamed MB, loaded Tex cells
+                const auto frame_now = std::chrono::steady_clock::now();
+                const double ms = frame_times_last == std::chrono::steady_clock::time_point{} ? 0.0 : std::chrono::duration<double, std::milli>(frame_now - frame_times_last).count();
+                frame_times_last = frame_now;
+                const auto rs = renderer->streamed_texture_stats();
+                std::fprintf(frame_times, "%s,%llu,%.3f,%.3f,%llu,%.2f,%zu,%.1f\n", options.map.stem().string().c_str(), static_cast<unsigned long long>(presented), ms, stream_ms,
+                             static_cast<unsigned long long>(rs.uploaded_last_frame), rs.streamed_bytes / 1048576.0,
+                             world_textures ? world_textures->stats().loaded_cells : std::size_t{0}, (rs.map_texture_bytes + rs.streamed_bytes) / 1048576.0);
+                if (presented % 60 == 0) std::fflush(frame_times);
+            }
             ++fps_frames;
             if (pending_screenshot) {
                 write_png_rgba(*pending_screenshot, capture.rgba, capture.width, capture.height);
@@ -1598,11 +2077,26 @@ DebugViewer::DebugViewer(const DebugViewerOptions& options) : impl_(std::make_un
     impl_->options = options;
     impl_->low_camera = options.low_camera;
     if(options.low_camera){impl_->follow_id=options.skater_body_id;impl_->last_follow_id=impl_->follow_id;}
+    {
+        char* v = nullptr; std::size_t n = 0;
+        // ==== world streaming ==== per-frame timing log: map viewers only (the host's loading-screen viewer runs beside them), appended
+        // (a run can load several maps) with a map column; shared read so the file can be followed while it runs
+        if (!options.placeholder_world && _dupenv_s(&v, &n, "SKATE3_FRAME_TIMES") == 0 && v && *v) {
+            impl_->frame_times = _fsopen(v, "a", _SH_DENYNO);
+            if (impl_->frame_times) {
+                std::fseek(impl_->frame_times, 0, SEEK_END);
+                if (std::ftell(impl_->frame_times) == 0)
+                    std::fputs("map,presented,frame_ms,stream_ms,stream_upload_bytes,streamed_mb,tex_cells,texture_gpu_mb\n", impl_->frame_times);
+            }
+        }
+        std::free(v);
+    }
     impl_->load();
     if(options.low_camera)std::cout<<"CAMERA LOW (Skate 3 low follow), deck heading body="<<options.board_body_id<<'\n';
 }
 DebugViewer::~DebugViewer() {
     if (impl_ && impl_->renderer) impl_->finish();
+    if (impl_ && impl_->frame_times) { std::fclose(impl_->frame_times); impl_->frame_times = nullptr; }
 }
 bool DebugViewer::frame() { return impl_->frame(); }
 std::shared_ptr<void> DebugViewer::share_window() const { return impl_->window; }
@@ -1636,6 +2130,7 @@ void DebugViewer::follow(std::optional<std::uint32_t> id) {
     if (!id) impl_->low_camera = false;
     if (id) impl_->last_follow_id = id;
 }
+void DebugViewer::set_stream_focus(std::optional<std::array<float, 3>> focus) { impl_->stream_focus_override = focus; }
 void DebugViewer::set_gameplay_camera(const render::FreeFlyCamera& camera) {
     impl_->gameplay_camera = camera; impl_->host_gameplay_camera = true; impl_->gameplay_camera_previous.reset();
 }

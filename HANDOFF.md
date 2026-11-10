@@ -32,6 +32,79 @@ Stale empty branches / worktrees from the agents stopped on 11-09: cas-idle, cha
 frustum-cull, prop-buffers, replay-keyjumps, small-fixes, teleport-question, traffic-collision (no commits). Unmerged with
 work: cheat-codes, world-dmos (+ dropper-held), marker-static, pop-hunt, sounds. Main a6d32ff; origin/main e2ce134.
 
+WORLD STREAMING + TEXTURE GPU MEMORY (2026-11-10, Claude side session world-streaming, branch `world-streaming` off main 1363d6b,
+worktree `..\skate3-world-streaming`, build `.TESTING BUILDS\builds\world-streaming`, launcher `.TESTING BUILDS\world-streaming.bat`;
+NOT merged, NOT pushed; user: "implement all of the stuff you just said about lods, frustum culling streaming and texture gpu memory",
+this session has the texture memory + streaming half, session cull-lod the draw side). Running log with addresses and numbers:
+research/WORLD_STREAMING_TEXTURES.md; TU3 decompile report: side-session notes world-streaming-tu3.md.
+- SECOND STEP (user, relayed: "reading the data directly from skate 3s bigs not like converting it then reading it, our game should
+  be able to run of retail game files"): the district is read from its retail world stream at run time (assets/world_district.cpp
+  load_district + resolve_district_start; research log sections 8-9): geometry, materials, lightmaps, vertex frames, RWCM collision,
+  WMET rails, start, sky (byte-identical to private/retail-sky), textures. A map path <District>.skate only names the district (the file need not exist); the converted .skate
+  is a HOST fallback behind --skate-package. All 10 base districts are field-identical to their packages (materials, indices, rails,
+  collision bytes, start) except environmentsimple.default normals / frames (natively every vertex takes its stored RX2 frame).
+  University reads in 0.48 s (237 MB), DownTown 1.2 s (308 MB). The texture stream has no slot index and no .s3wsi cache any more
+  (cells read whole on request, cube maps stream too). Travel / Free Play / the playtest launch accept a district with a stream and
+  no .skate (viewer::map_available, WorldDirectory::map). DLC worlds: the packs' vaults + locators give 4 of 7 their authored start
+  (their packages had geometric spawns); the other 3 take map_writer's geometric rule as before. Measurements (research log 5.6):
+  40-script harness native vs --skate-package identical tick lines up to SCRIPT_DONE (grinds included), collision fingerprints
+  identical, fixed-camera pixel diffs mean 0.005-0.083 (environmentsimple frames), load 3.4-3.7 s vs 4.1-5.0 s (University), peak
+  working set 1565 vs 1690 MB, rides 0 spikes, validation 0, teleport 120 ms, Challenge Map travel with no .skate anywhere works;
+  ctest 163 / 163.
+  Blockers still needing converted / private files (water, worlds.tsv, missions, characters, animation copies, UI, audio):
+  research log section 9; full inventory side-session notes world-streaming-converted-deps.md.
+- THIRD STEP (user: "Character / board textures from the game's originals"; research log section 10): the park / dropper palette
+  models (most of the non-district textures) keep their parkassets.big stored data (ParkModelOptions::original_textures; all 4,295
+  park-model textures level-0 identical to the old RGBA decode), and the character / board bundles' textures are matched to the
+  createacharacter.big textures they were decoded from (assets/cas_originals.cpp: cas_db slot + channel candidates, exact level-0
+  match; tinted albedos and the HOST maps keep RGBA): board 3 / 3, default skater + maps 27 / 30. University texture_gpu_mb
+  220 -> 96, DownTown 245 -> 121, peak working set -190 / -230 MB, load 3.69 -> 3.43 s, pixel diffs at the noise floor,
+  validation 0, ctest 163 / 163. A/B switch: SKATE3_MODEL_TEXTURES_RGBA=1. Still RGBA: the live Create-A-Skater build in the set.
+- FOURTH STEP (research log section 11): the world list is read from the game data (assets/world_list: db.big + DLC vaults,
+  string tables, locators incl. the packs' .loc tables; 47 / 47 rows identical to private/missions/worlds.tsv, which is now only a
+  fallback); all 17 districts start at authored locators (Zen, DownTown Night via .loc; AGPark at its fe_locations row); pro / AI /
+  pedestrian / vehicle textures matched to marquee.big / livingworld.big originals (attach_archive_originals). --living-world:
+  texture_gpu_mb 368 -> 159, peak working set -370 MB, load 4.0 -> 3.7 s (actor bundles now read in one parallel offload),
+  validation 0, ctest 163 / 163.
+- Also: a Challenge Map arrival streams its destination's texture cells first (82e218e); every sky from the game data, incl.
+  DLC_DW_MegaCompund's dome and its background mountains / mist / trees (the old path had an empty horizon there; 3c5beab, 7a5c1f5);
+  the proxy world (TU3's far LOD) readable: load_proxy_district, University 148k triangles, every texture via texture-reference
+  GUIDs (2ece600; drawing it is cull-lod's draw side, they were told). Final check: 8 harness scripts identical to the earlier runs.
+- WATER (user: "add the water ... to the industrial district ... it sits by the pier near 2nd and navy"; research log section 13):
+  the district stream has no water; TU3 takes the sea from the world row's water model (fields 951898F6C0FA6856 / CA5A157A65E75934,
+  sub_82476608 +1644 / +1900): world/models/DIST_Water (+ _Textures) in miscload.big for Industrial (the ocean, 13 waterline
+  reflection cards, ships / boats, a tree band on the hills), DIST_Water_DownTown / DIST_Water_University (far sea planes, a tree
+  wall). assets load_world_water reads it like the sky; the viewer merges it (drawn, not solid). ocean_defaultPS /
+  oceanreflection_defaultPS are native world programs now (generator; map.frag layouts 6 / 7, since 5 is frustum-cull's proxyworld).
+  University's dam reservoir (25 ocean.default materials in its own stream) was a flat white diagnostic fill and is water now.
+  6 harness scripts identical up to SCRIPT_DONE, ctest 163 / 163, validation 0.
+  Needs private/retail-water.s3water (the PCA table). The tree band floats until the proxy world is drawn (frustum-cull draws the 59
+  proxy-only backdrop cells it stands on); fog is still off. This worktree's src/generated is a local copy (world_native.glsl
+  regenerated with the two programs; the shared folder untouched).
+- District textures now come from the game's own world streams (content/worldDIST_<map>.big, DLC packs for DLC worlds): the stored
+  DXT1/3/5, DXN, 565, 8888, 8 data with every stored mip (assets/xenos_texture: untile, byte swap, packed tails; 2,735 / 2,735
+  University layouts equal their resource sizes, level 0 byte-identical to University.skate for 2,045 / 2,046), uploaded as Vulkan
+  BC1/2/3/5 / R5G6B5 / B8G8R8A8 / R8 with those mips (textureCompressionBC enabled when supported, else CPU decode with the same mips).
+  The .skate's RGBA for them is no longer inflated.
+- TU3's texture stream (RECOVERED: cAssetStreamSystem, radii {200,100,100} at 0x8225185C minus 5 in sub_8247CB80, Tex cut to the 4
+  nearest in FindCollections 8247B3A0, one request per update, unloads first, nearest load first; focus = the skater): every
+  district texture's Pres copy is resident, the Tex stream's high-resolution copies stream in for the 4 nearest 100 m Tex cells
+  (background thread, uploads inside the frame's command buffer, 8 MB/frame, per-frame-in-flight descriptor sets, pooled memory);
+  teleports (focus jump > 100 m) and the first frame block until the focus cells are loaded (TU3 sub_828A3708).
+- HOST: collision and geometry stay fully resident (Sim streaming would risk collision; dropping Pres geometry needs TU3's proxy
+  world, which is cull-lod's LOD side; they were told).
+- Numbers (hidden, 4070 Ti SUPER): University texture_gpu_mb 1160 -> 242, load_ms 6049 -> 3835 (texture upload 1997 -> 451 ms);
+  DownTown 1400 -> 257 MB, 7481 -> 4502 ms (stream index cached in private/world-streaming/<district>.s3wsi). Riding (camera path
+  1.55 km at 30 m/s): texture memory 245..263 MB, no frame spikes, stream main-thread work <= 0.67 ms/frame. Fixed-camera pixel
+  diffs vs before: mean 1.5-4.0 (foliage alpha mips, reflections' cube mips, sharper original mips); noise floor 0. Go To Marker
+  800 m: blocking focus load 155 ms. DownTown ride (1.7 km): 262..278 MB, no spikes. Challenge Map travel University -> Downtown >
+  Aletown works (hidden, `--mission-entry-input 100:pause,130:select,170:tab_next,190:tab_next,220:select,260:select,300:select`).
+  0 validation messages (rides, travel). ctest 163 / 163 (+ xenos_textures).
+- New flags: --no-world-textures, --no-texture-streaming, --stream-path X,Z:... (+ --stream-speed/--stream-height, HOST test);
+  SKATE3_FRAME_TIMES=<csv>. Tools: skate3_xenos_textures (layout / mip / .skate checks, --stream path sim).
+- Open: character / board / living-world textures still RGBA (+178 MB); Pres geometry streaming with the proxy world; the
+  0x2c70170a00060009 texture whose level 0 differs from the package.
+
 OFF-BOARD GESTURES FLAIL (2026-11-08, Claude side session, branch `offboard-gestures`, worktree `..\skate3-gestures` off ff00cc1,
 build dir `build-gestures` with run.bat; rebased on main e2ce134 and merged 2026-11-09 (user: "Yes, merge"), NOT pushed, playtest NOT
 rebuilt; user: "gestures offboard are broken" / "see how the arms flail around").

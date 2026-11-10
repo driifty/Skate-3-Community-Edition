@@ -32,6 +32,9 @@ public:
     const BigEntry* find(std::string_view path) const;
     // Reads the payload, decompresses it and checks the decoded size.
     std::vector<std::uint8_t> read(const BigEntry&) const;
+    // `size` bytes at `offset` inside a stored (compression 0) entry, without reading the rest (world-stream cell slots).
+    // Throws for a compressed entry or a range past the entry. Thread-safe (own file handle), like read().
+    std::vector<std::uint8_t> read_range(const BigEntry&, std::uint64_t offset, std::uint64_t size) const;
 
 private:
     std::filesystem::path path_;

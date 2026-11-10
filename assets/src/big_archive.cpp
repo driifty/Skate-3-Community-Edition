@@ -288,4 +288,16 @@ std::vector<std::uint8_t> BigArchive::read(const BigEntry& entry) const {
     return decoded;
 }
 
+std::vector<std::uint8_t> BigArchive::read_range(const BigEntry& entry, std::uint64_t offset, std::uint64_t size) const {
+    if (entry.compression != 0) big_fail(entry.path + ": range read of a compressed entry");
+    if (offset > entry.stored_size || size > entry.stored_size - offset) big_fail(entry.path + ": range past the entry");
+    std::ifstream in(path_, std::ios::binary);
+    if (!in) big_fail(path_.string() + ": cannot open file");
+    in.seekg(static_cast<std::streamoff>(entry.offset + offset));
+    std::vector<std::uint8_t> out(static_cast<std::size_t>(size));
+    in.read(reinterpret_cast<char*>(out.data()), static_cast<std::streamsize>(out.size()));
+    if (!in || static_cast<std::uint64_t>(in.gcount()) != size) big_fail(entry.path + ": truncated BIG payload");
+    return out;
+}
+
 } // namespace skate3::assets

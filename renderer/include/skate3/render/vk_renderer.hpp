@@ -256,6 +256,21 @@ public:
     // Progress runs on the render thread between completed transfer batches.
     // It may present UI-only frames; it must not start another scene upload.
     VisualMapStats upload_visual_map(const VisualMapData&, std::span<const assets::SkateTexture>, const std::function<void()>& progress = {});
+    // ---- world texture streaming (research/WORLD_STREAMING_TEXTURES.md)
+    // Shows `texture` (the original stored format and mips) for map texture `id` (one-based, as the materials use it) instead of
+    // the copy upload_visual_map uploaded; nullptr returns to that copy. The upload runs inside the next frames' command buffers
+    // (a per-frame byte budget) and the descriptor follows each frame in flight, so nothing waits for the GPU. No-op without a map.
+    void stream_map_texture(std::uint32_t id, std::shared_ptr<const assets::GpuTexture> texture);
+    // Uploads every queued stream texture now (one blocking submit): before the first frame, after a teleport.
+    void flush_streamed_textures();
+    struct StreamedTextureStats {
+        std::uint64_t map_texture_bytes{};  // upload_visual_map's images (GPU allocation sizes)
+        std::uint64_t streamed_bytes{};     // swapped-in stream images now
+        std::size_t streamed{}, queued{};
+        std::uint64_t uploaded_last_frame{}; // bytes copied in the last frame
+        std::uint64_t uploaded_total{};
+    };
+    StreamedTextureStats streamed_texture_stats() const;
     // The retail deck occlusion sprite (globaltextures.rx2 board_occlusion.Texture).
     // Until set, a white texture is bound (no occlusion).
     void set_board_occlusion_texture(const assets::SkateTexture&);

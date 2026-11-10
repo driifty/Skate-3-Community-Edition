@@ -310,6 +310,14 @@ public:
         model.items=model.listings[0].items;model.selected=0;model.sub_listing=false;model.teleport_request.clear();model.signup_request=false;model.stuff_title.clear();
     }
 
+    // ==== world streaming ==== where teleport_to(id) puts a map location (fe: / park: rows), without doing it: the first stream focus
+    // of a Challenge Map arrival (the district's blocking texture load then serves the destination, not the map's spawn).
+    std::optional<missions::Point> location_position(std::string_view id)const{
+        for(const auto& location:catalog_.locations)if(location.id==id){const auto& s=location.transform;return missions::Point{s[12],s[13],s[14]};}
+        for(const auto& d:catalog_.map_districts)for(const auto& location:d.locations)
+            if(location.id==id&&iequals(location_world(d,location),active_district_)){const auto& s=location.transform;return missions::Point{s[12],s[13],s[14]};}
+        return std::nullopt;
+    }
     missions::Point teleport_to(std::string_view id){
         for(const auto& location:catalog_.locations)if(location.id==id){runtime_.reset();entries_.leave();reset();const auto& s=location.transform;std::cout<<"MISSION_MAP location "<<location.id<<" locator="<<location.locator<<'\n';return {s[12],s[13],s[14]};}
         for(const auto& d:catalog_.map_districts)for(const auto& location:d.locations)if(location.id==id&&iequals(location_world(d,location),active_district_)){runtime_.reset();entries_.leave();reset();const auto& s=location.transform;teleport_matrix_=s;std::cout<<"MISSION_MAP location "<<location.id<<" locator="<<location.locator<<" district="<<location_world(d,location)<<'\n';return {s[12],s[13],s[14]};}

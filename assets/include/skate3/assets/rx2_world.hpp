@@ -32,6 +32,7 @@
 namespace skate3::assets {
 
 class BigArchive;
+struct BigEntry;
 
 // ---------------------------------------------------------------- stream tables (RECOVERED)
 
@@ -294,6 +295,38 @@ struct DistrictLoadStats {
     std::uint64_t decoded_bytes{};
 };
 
+// ---- stream cell index (read from slot headers only; world streaming, research/WORLD_STREAMING_TEXTURES.md)
+
+// Where one copy of an asset sits: cell (index into StreamSlotIndex::cells) and its slot header.
+struct StreamSlotRef {
+    std::uint32_t cell{};
+    SfilEntry slot;          // offset within the cell file
+    std::uint32_t asset_type{}, total_size{};
+};
+struct StreamCellSlots {
+    std::string stem;                   // "cTex_-500_-1400_high"
+    const BigEntry* entry = nullptr;    // its archive entry (owned by the WorldArchive)
+    std::vector<std::uint64_t> assets;  // every slot's asset id, file order
+};
+struct StreamSlotIndex {
+    std::string stream;                 // "Pres" | "Sim" | "Tex"
+    std::vector<StreamCellSlots> cells; // sorted by stem
+    std::unordered_map<std::uint64_t, StreamSlotRef> first; // asset id -> first copy (cell order)
+    std::size_t slots{};
+};
+
+// .xss ('CSPA' v3) joined with .xsm ('CMAP' v3): one record per streamed collection (RECOVERED layouts, the 2026-11-10 notes
+// world-streaming-tu3.md: xss entries 80 B {id u64, flag u8, cell AABB min / max, content AABB min / max} after a 24-byte header;
+// xsm entries 104 B {id u64, parent u64, 128, size u32, asset count u32, name[64]} after a 32-byte header).
+struct StreamCollection {
+    std::uint64_t id{};
+    std::string name;            // from the .xsm; "" when the .xsm has no entry
+    std::uint8_t flag{};         // nonzero entries are skipped by cStreamFile::Update 8247CE58
+    std::array<float, 3> cell_min{}, cell_max{}, content_min{}, content_max{};
+    std::uint32_t memory_size{}, asset_count{}; // .xsm
+};
+std::vector<StreamCollection> parse_stream_collections(std::span<const std::uint8_t> xss, std::span<const std::uint8_t> xsm);
+
 // One world's stream directory inside an arbitrary EB BIG archive. Needed for the DLC packages
 // (play_00000000.big, creator_00000000.big, ...): besides the world stream they hold mission streams
 // with the same bare cell names (data/content/missions/<id>/cSim_Global.xsf ...), and the San Van
@@ -335,6 +368,22 @@ public:
     // counted as conflicts). `type_filter` 0 = all types.
     DistrictLoadStats for_each_asset(std::string_view stream, std::uint32_t type_filter,
                                      const std::function<void(const StreamAsset&)>& visit);
+
+    // ---- world streaming (read only what is needed; thread-safe after table(stream) was called once)
+    // Every cell's slot list from the slot headers alone (range reads; the payloads are not read).
+    StreamSlotIndex index_slots(std::string_view stream);
+    // One asset copy, decoded (RefPack sections as decode_sfil_asset). `cpu_only` reads and returns only the CPU section of a
+    // sectioned slot (the RX2 header, dictionary and names: enough for parse_rx2's texture names), or the whole raw slot.
+    std::vector<std::uint8_t> read_asset(const StreamSlotIndex&, const StreamSlotRef&, bool cpu_only = false,
+                                         std::uint32_t* cpu_size = nullptr) const;
+    // Points every cell of an index read back from a cache at its archive entry (read_asset then skips the name lookup).
+    void bind_entries(StreamSlotIndex&) const;
+    // A whole cell file (SFIL) of the index.
+    std::vector<std::uint8_t> read_cell(const StreamSlotIndex&, std::uint32_t cell) const;
+    // A whole cell file by stem ("cPres_-350_-1050_high"), as stored (the SFIL bytes).
+    std::vector<std::uint8_t> read_cell_file(std::string_view cell) const;
+    // A file of the stream directory by name ("DIST_University_Tex.xss"); empty when absent.
+    std::vector<std::uint8_t> read_stream_file(std::string_view file_name) const;
 
 private:
     std::string district_;

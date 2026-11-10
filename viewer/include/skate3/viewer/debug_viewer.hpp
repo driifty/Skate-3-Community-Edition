@@ -108,6 +108,17 @@ struct DebugViewerOptions {
     bool board_shadow = true;
     bool dynamic_shadows = true;
     std::optional<std::filesystem::path> game_big_dir;
+    // ==== world streaming ==== (research/WORLD_STREAMING_TEXTURES.md) a district map (`map` = <District>.skate; the file need not
+    // exist) is read from the game's own world stream (content/worldDIST_<map stem>.big under the game data, else a DLC pack):
+    // geometry, materials, lightmaps, collision and rails (assets/world_district.hpp), and its textures in their stored BC / 565 /
+    // 8888 data with their mips, the Pres copies resident and the Tex stream's high-resolution copies swapped in around the stream
+    // focus (TU3's cAssetStreamSystem). --skate-package (skate_package): the converted .skate as before (HOST fallback), its
+    // textures still replaced by the stream's originals unless --no-world-textures; --no-texture-streaming: the Pres copies only.
+    bool skate_package = false;
+    bool world_textures = true;
+    bool texture_streaming = true;
+    // The focus for the first frame's blocking load (the host's spawn); default: the map's spawn.
+    std::optional<std::array<float, 3>> stream_focus;
     bool bloom=true,colour_grade=true,reference_world_exposure=true,shipped_cube_candidate=false;
     bool auto_world_exposure=false; // --auto-exposure: EXPERIMENTAL HOST metering driven by the retail auto_exposure tuning (default: the authored maximum)
     bool native_world=true; // original supported world PS programs
@@ -166,6 +177,19 @@ struct DebugViewerOptions {
     bool pick_test = false; // deterministic 3x3 click grid through the normal inspection handler
 };
 
+// ==== world streaming ==== the retail world stream of a district map path (<District>.skate, the file need not exist): the base
+// game's content/worldDIST_<stem>.big under the game data (game_big_dir's parent, private/game-data, ../skate 3 data/game/data), else
+// the DLC pack holding data/content/world/stream/DIST_<stem> or <stem> (case-insensitive). Results are cached per stem.
+struct DistrictStream {
+    std::filesystem::path data_dir;   // the game data folder holding content/ and big/ (base districts; empty for a DLC pack)
+    std::filesystem::path pack;       // the DLC pack (empty for a base district)
+    std::string directory;            // the pack's stream directory name
+    std::string describe() const;     // the archive (and directory) for logs
+};
+std::optional<DistrictStream> find_district_stream(const std::filesystem::path& map, const std::optional<std::filesystem::path>& game_big_dir = std::nullopt);
+// The map loads: its file exists, or it is a district .skate path whose world stream exists (the viewer then reads the stream).
+bool map_available(const std::filesystem::path& map, const std::optional<std::filesystem::path>& game_big_dir = std::nullopt);
+
 class DebugViewer {
 public:
     // Keep the retained picker window responsive during asset replacement,
@@ -205,6 +229,9 @@ public:
     // Optional speed hint used to blend the low camera between its slow and fast chase shots.
     void set_follow_speed(float world_units_per_second);
     // Host-owned gameplay camera (the retail camera rig runs in the host): replaces the built-in low-follow approximation.
+    // ==== world streaming ==== the stream focus (TU3: the local skater; the scene camera in scene-controlled cases). nullopt (the
+    // default): the skater body (options.skater_body_id), else the followed body, else the camera.
+    void set_stream_focus(std::optional<std::array<float, 3>>);
     void set_gameplay_camera(const render::FreeFlyCamera&);
     // The camera one camera tick earlier at this frame's interpolation phase (the park post effects' motion blur, TU3
     // GetMatrixPrevious 827E1E30: research/park_editor/remaining.md 6.2.5). Call after set_gameplay_camera, which clears it; frames

@@ -863,6 +863,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         unsigned actor_test_copies=0; // --actor-test N: diagnostic copies of the posed character (living world actor pool render check)
         std::size_t lw_policy_peds=40,lw_policy_ai=3; // --lw-peds N / --lw-ai N: pedestrian pool cap / ambient AI skaters (TU3 40 / 3)
         std::optional<Vec3> fixed_camera_at,fixed_camera_look;
+        std::vector<std::array<float,2>> stream_path; float stream_speed=15.f,stream_height=25.f; // ==== world streaming ==== --stream-path test
         bool mission_leader_cam=false; // --mission-leader-cam: HOST diagnostic, the inspection camera frames the FTL leader
         bool lw_camera_car=false; // --lw-camera-car: the inspection camera follows the first active vehicle (capture framing)
         bool lw_camera_ai=false; // --lw-camera-ai: the inspection camera follows the first AI skater (capture framing)
@@ -925,6 +926,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool marker_preset_on_board=false; // ==== skate3-phys ==== --marker-preset ...,1: an on-board mark (replays of on-board returns)
         bool explicit_render_location=false; // ==== worlds ==== --render-location given: keep it over the world's own
         std::optional<std::array<float,16>> arrival_teleport; // ==== worlds ==== a Challenge Map destination in this world, teleported to once loaded
+        std::optional<std::array<float,3>> arrival_focus; unsigned arrival_focus_frames=0; // ==== world streaming ==== its texture stream focus until the body is there
         std::string world_override; // ==== worlds ==== --world NAME: the world (park variant) this map is entered as, e.g. dist_megapark_full
         bool host_park_collision=false; // ==== skate.Park ==== --host-park-collision: placed pieces use their visible triangles (old HOST path)
         bool spawn_ground=false; // ==== worlds ==== --spawn-ground: put --spawn on the ground below it (a walk-in teleport's exit locator)
@@ -1002,6 +1004,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--marker-test"&&i+1<argc){const std::string v=argv[++i];const auto comma=v.find(',');marker_test=std::pair{std::stoull(v.substr(0,comma)),std::stoull(v.substr(comma+1))};continue;}
             if(arg=="--mission-leader-cam"){mission_leader_cam=true;continue;}
             if(arg=="--fixed-camera"&&i+2<argc){fixed_camera_at=vec3_arg(argv[++i]);fixed_camera_look=vec3_arg(argv[++i]);continue;} // HOST capture: --fixed-camera x,y,z lx,ly,lz
+            // ==== world streaming ==== (research/WORLD_STREAMING_TEXTURES.md) the converted package's RGBA textures as before / no Tex stream
+            if(arg=="--no-world-textures"){options.world_textures=false;continue;}
+            if(arg=="--skate-package"){options.skate_package=true;continue;} // ==== world streaming ==== the converted .skate (HOST fallback) instead of the world stream
+            if(arg=="--no-texture-streaming"){options.texture_streaming=false;continue;}
+            // HOST test: --stream-path X,Z:X,Z:... the camera (and the stream focus) flies the polyline at --stream-speed m/s (default 15), at
+            // --stream-height m above the spawn (default 25), from presented frame 1 (1/60 s per frame, so hidden runs are frame-exact)
+            if(arg=="--stream-path"&&i+1<argc){stream_path.clear();std::string t=argv[++i];for(std::size_t at=0;at<t.size();){const auto end=std::min(t.find(':',at),t.size());const std::string p=t.substr(at,end-at);const auto c=p.find(',');stream_path.push_back({std::stof(p.substr(0,c)),std::stof(p.substr(c+1))});at=end+1;}continue;}
+            if(arg=="--stream-speed"&&i+1<argc){stream_speed=std::stof(argv[++i]);continue;}
+            if(arg=="--stream-height"&&i+1<argc){stream_height=std::stof(argv[++i]);continue;}
             if(arg=="--lw-camera-car"){lw_camera_car=true;continue;}
             if(arg=="--lw-peds"&&i+1<argc){lw_policy_peds=std::stoul(argv[++i]);lw_enabled=true;continue;}
             if(arg=="--lw-ai"&&i+1<argc){lw_policy_ai=std::stoul(argv[++i]);lw_enabled=true;continue;}
@@ -1257,7 +1268,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // The installed game's maps folder beside its assets (--anim-assets <install>/assets): a run that starts on a DLC map still finds the base worlds.
         if(const auto installed=anim_assets.parent_path()/"maps";std::filesystem::is_directory(installed))map_dirs.push_back(installed);
         map_dirs.push_back(viewer::host::resolve_demo_asset("private/maps"));map_dirs.push_back(viewer::host::resolve_demo_asset("private/missions/city-maps/maps"));
-        const auto worlds=viewer::host::WorldDirectory::load(viewer::host::resolve_demo_asset("private/missions/worlds.tsv"),std::move(map_dirs));
+        const auto worlds=[&]{ // ==== world streaming ==== the world list read from the game data; private/missions/worlds.tsv only when that fails
+            try{if(options.game_big_dir){auto d=viewer::host::WorldDirectory::from_game_data(options.game_big_dir->parent_path(),map_dirs);if(!d.empty())return d;}}
+            catch(const std::exception& e){std::cout<<"WORLDS game data unreadable: "<<e.what()<<"; using private/missions/worlds.tsv\n";}
+            return viewer::host::WorldDirectory::load(viewer::host::resolve_demo_asset("private/missions/worlds.tsv"),std::move(map_dirs));
+        }();
+        std::cout<<"WORLDS "<<worlds.worlds().size()<<" worlds\n";
         // The world this map is entered as: a variant named on arrival (--world from a walk-in teleport, a Locations park:<world> row),
         // else the map's own world (dist_megapark for MegaPark.skate). A name whose stream is another map is ignored.
         const auto* here_world=[&]()->const viewer::host::WorldEntry*{
@@ -1744,7 +1760,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 std::map<std::string,std::shared_ptr<skate3::assets::DropperObject>> loaded;
                 const auto load=[&](const skate3::assets::DropperCatalogItem& item){
                     auto& o=loaded[item.name];
-                    if(!o){o=std::make_shared<skate3::assets::DropperObject>(skate3::assets::load_dropper_object(archive,item));
+                    if(!o){static const bool rgba=[]{char* v=nullptr;std::size_t n=0;const bool set=_dupenv_s(&v,&n,"SKATE3_MODEL_TEXTURES_RGBA")==0&&v&&*v&&*v!='0';std::free(v);return set;}(); // HOST A/B switch (debug_viewer.cpp)
+                        o=std::make_shared<skate3::assets::DropperObject>(skate3::assets::load_dropper_object(archive,item,!rgba));
                         for(const auto& note:o->notes)std::cout<<"DROPPER note "<<item.name<<": "<<note<<'\n';}
                     return o;};
                 options.dropper_palette.clear();
@@ -1797,7 +1814,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             }catch(const std::exception& e){std::cout<<"DROPPER unavailable: "<<e.what()<<'\n';}
         }
         options.live_character=cas_scene; // ==== Create-A-Skater ==== the skater is swapped in place (DebugViewer::replace_character)
+        // ==== world streaming ==== the first frame's blocking texture load at the host's start point (TU3 sub_828A3708)
+        if(fixed_camera_at)options.stream_focus=std::array<float,3>{fixed_camera_at->x,fixed_camera_at->y,fixed_camera_at->z};
+        else if(!stream_path.empty())options.stream_focus=std::array<float,3>{stream_path.front()[0],0.f,stream_path.front()[1]};
+        else if(spawn_override)options.stream_focus=std::array<float,3>{spawn_override->x,spawn_override->y,spawn_override->z};
+#if defined(SKATE3_HAS_MISSIONS)
+        else if(mission_host&&(mission_inspect.starts_with("fe:")||mission_inspect.starts_with("park:"))&&mission_inspect!="fe:party_play") // a Challenge Map arrival
+            if(const auto p=mission_host->location_position(mission_inspect))options.stream_focus=std::array<float,3>{(*p)[0],(*p)[1],(*p)[2]};
+#endif
         viewer::DebugViewer viewer(options);
+        if(fixed_camera_at||!stream_path.empty())viewer.set_stream_focus(options.stream_focus); // from the first frame (the camera rig starts later)
         { // RenderMan+0x34786 = this world's IsSkatePark (828A2D28 -> message 0x4B6965CE -> 8279EBA0 on the world load): the DMOs'
           // `skatepark` / `default` technique (0x827C1188), riding or editing; the same IsSkatePark test as the crossbar's park modes
             static const std::array<std::string_view,4> parks{"StartPark","IndustrialSkatePark","DownTownSkatePark","MegaPark"};
@@ -2246,6 +2272,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(const auto m=mission_host->take_teleport_matrix()){ // ==== worlds ==== facing the destination's locator, then TU3's teleport there
                 if(!spawn_yaw)spawn_yaw=viewer::host::MissionHost::locator_yaw(*m);
                 arrival_teleport=*m;
+                arrival_focus=std::array<float,3>{(*m)[12],(*m)[13],(*m)[14]};
+                viewer.set_stream_focus(arrival_focus); // from the first frame (the body reaches it a tick later)
             }
         }
 #endif
@@ -8113,7 +8141,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const auto stem=park->world_stream.starts_with("DIST_")?park->world_stream.substr(5):park->world_stream;
                     auto map=worlds.map(park->world_stream); // ==== worlds ==== (DLC parks live in private/maps)
                     if(map.empty())map=options.map.parent_path()/(stem+".skate");
-                    if(!std::filesystem::exists(map))std::cout<<"PARK_SETUP no converted map "<<map.string()<<'\n';
+                    if(!viewer::map_available(map,options.game_big_dir))std::cout<<"PARK_SETUP no converted map or world stream "<<map.string()<<'\n';
                     else{
                         carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();
                         MapTravelRequest request{};request.map=map;request.park=true;request.spawn_at=park->spawn;
@@ -8130,10 +8158,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         map=worlds.map(party->world); // ==== worlds ====
                         if(map.empty())map=options.map.parent_path()/((party->world.starts_with("DIST_")?party->world.substr(5):party->world)+".skate");
 #if defined(SKATE3_HAS_MISSIONS)
-                        if(!std::filesystem::exists(map)&&mission_host)map=mission_host->district_map(party->world);
+                        if(!viewer::map_available(map,options.game_big_dir)&&mission_host)map=mission_host->district_map(party->world);
 #endif
                     }
-                    if(map.empty()||!std::filesystem::exists(map)||party->start.empty())std::cout<<"PARTY_PLAY no converted map or start for "<<party->challenge<<" ("<<party->world<<")\n";
+                    if(!viewer::map_available(map,options.game_big_dir)||party->start.empty())std::cout<<"PARTY_PLAY no converted map or start for "<<party->challenge<<" ("<<party->world<<")\n";
                     else{
                         carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();
                         MapTravelRequest request{};request.map=map;request.spawn_at=party->start;request.party_play=true;
@@ -8177,7 +8205,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const auto district=mission_host->destination_district(request);
                     if(district!=mission_host->active_district()){
                         const auto map=mission_host->district_map(district);
-                        if(map.empty()||!std::filesystem::exists(map))throw std::runtime_error("District renderer package unavailable: "+district);
+                        if(!viewer::map_available(map,options.game_big_dir))throw std::runtime_error("District map or world stream unavailable: "+district);
                         carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();
                         next_map=MapTravelRequest{request,district,map,std::exchange(menu->mission_map_model().signup_request,false)};
                         carried_loader=std::move(menu); // keeps the loading screen alive for the next district's load
@@ -8422,6 +8450,29 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(mission_leader_cam&&lw_system)if(const auto lp=lw_system->leader_position()){FreeFlyCamera lc=cam;const Vec3 at{(*lp)[0],(*lp)[1]+.9f,(*lp)[2]};
                     lc.position=at+(inspection_offset?*inspection_offset:Vec3{2.5f,.6f,2.5f});lc.look_at(at+(inspection_look?*inspection_look:Vec3{}));lc.roll=0.f;viewer.set_gameplay_camera(lc);frame_camera=lc;}
                 if(debug_cam){viewer.set_gameplay_camera(debug_cam->camera);viewer.set_gameplay_camera_previous(debug_cam->camera);} // ==== playtest ==== F2 debug camera (not recorded)
+                // ==== world streaming ==== the stream focus: TU3 streams around the skater, a scene camera when the scene controls the streamer
+                // (sub_8272AC10 / User_ICESceneManager::StreamerControlConnect 82674560). HOST: the fixed / debug camera inspects from the camera.
+                if(!stream_path.empty()){
+                    const double travelled=static_cast<double>(viewer.presented_frames())/60.0*stream_speed;
+                    double left=travelled;std::size_t seg=0;
+                    const auto seg_len=[&](std::size_t k){return std::hypot(stream_path[k+1][0]-stream_path[k][0],stream_path[k+1][1]-stream_path[k][1]);};
+                    while(seg+2<stream_path.size()&&left>seg_len(seg)){left-=seg_len(seg);++seg;}
+                    const auto& a=stream_path[seg];const auto& b=stream_path[std::min(seg+1,stream_path.size()-1)];
+                    const double len=std::max(1e-3,static_cast<double>(std::hypot(b[0]-a[0],b[1]-a[1])));const float u=static_cast<float>(std::min(1.0,left/len));
+                    const Vec3 at{a[0]+(b[0]-a[0])*u,world.asset().spawn.y+stream_height,a[1]+(b[1]-a[1])*u};
+                    FreeFlyCamera sc=cam;sc.position=at;sc.look_at(at+Vec3{static_cast<float>((b[0]-a[0])/len)*20.f,-6.f,static_cast<float>((b[1]-a[1])/len)*20.f});sc.roll=0.f;
+                    viewer.set_gameplay_camera(sc);viewer.set_gameplay_camera_previous(sc);frame_camera=sc;
+                    viewer.set_stream_focus(std::array<float,3>{at.x,at.y,at.z});
+                }
+                else if(debug_cam)viewer.set_stream_focus(std::array<float,3>{debug_cam->camera.position.x,debug_cam->camera.position.y,debug_cam->camera.position.z});
+                else if(fixed_camera_at)viewer.set_stream_focus(std::array<float,3>{fixed_camera_at->x,fixed_camera_at->y,fixed_camera_at->z});
+                else if(arrival_focus){ // ==== world streaming ==== a Challenge Map arrival: the destination until the teleport has moved the body there
+                    const auto& d=lab.body();
+                    const float dx=f(d[4])-(*arrival_focus)[0],dz=f(d[6])-(*arrival_focus)[2];
+                    if(dx*dx+dz*dz<50.f*50.f||++arrival_focus_frames>120){arrival_focus.reset();viewer.set_stream_focus(std::nullopt);}
+                    else viewer.set_stream_focus(arrival_focus);
+                }
+                else viewer.set_stream_focus(std::nullopt);
                 if(camera_trace_every==1)std::cout<<"FRAME alpha "<<alpha<<" steps "<<steps<<" cam "<<cam.position.x<<' '<<cam.position.y<<' '<<cam.position.z<<" yaw "<<cam.yaw<<" pitch "<<cam.pitch<<'\n';
             }
             if(scene_picker&&cas_scene){ // ==== Create-A-Skater ==== the state's cac_camera (CasCamera::SetTargetState 0x82531868): position and look-at
@@ -9467,7 +9518,7 @@ int main(int argc,char** argv){
         }
         if(arrival->leave_scene&&saved_arguments.empty()&&!arrival->character.empty()){
             const auto gameplay=viewer::host::resolve_demo_asset("private/University.skate");
-            if(!std::filesystem::exists(gameplay)){std::cerr<<"Free Play requires a converted gameplay district, private/University.skate\n";return 1;}
+            if(!viewer::map_available(gameplay)){std::cerr<<"Free Play requires University's world stream (content/worldDIST_University.big) or private/University.skate\n";return 1;}
             saved_arguments=arguments;saved_arguments[2]=gameplay.string();
             for(std::size_t i=3;i<saved_arguments.size();){
                 const auto& a=saved_arguments[i];const bool flag=a=="--scene-picker";

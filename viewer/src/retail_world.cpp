@@ -106,9 +106,10 @@ assets::SkateTexture load_retail_colour_lut(const std::filesystem::path& big,std
     }
     std::cout<<"RETAIL_COLOUR_LUT "<<selected<<" [original tiled RGB; flattening bridge]\n";return out;
 }
-RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std::filesystem::path& big,std::string_view location){
+RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std::filesystem::path& big,std::string_view location,const assets::WorldSky* native_sky){
     const auto frames=std::filesystem::path("private")/(map.name+".s3frames");
-    if(std::filesystem::is_regular_file(frames)){
+    if(map.frames_applied)std::cout<<"NATIVE_WORLD_FRAMES from the world stream (RX2 frames read with the geometry; no .s3frames sidecar)\n";
+    else if(std::filesystem::is_regular_file(frames)){
         // The sidecar's count and fingerprint are the original district's: HOST skate.Park objects merged after it are set aside
         // while it is applied (before this, any merged piece made the whole world fall back to the diagnostic path).
         std::vector<assets::SkateVertex> merged_vertices;std::vector<std::uint32_t> merged_indices;
@@ -150,8 +151,10 @@ RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std:
     lighting.view_y=be_float(raw(0x9CDB53D164E5DA30ull),0);lighting.view_z=be_float(raw(0x0279CCE002B46BC4ull),0); // y 9CDB (0.02), z 0279 (0.4): 828018B8..C8
     const auto globals=field(db,*env,"g_envattributes").vector4_array();
     const auto sky_path=std::filesystem::path("private/retail-sky")/(map.name+".s3skater");
-    if(std::filesystem::is_regular_file(sky_path)){
-        const auto sky=assets::load_skater_model(sky_path);
+    if(native_sky||std::filesystem::is_regular_file(sky_path)){
+        assets::SkaterModel sky; // ==== world streaming ==== the world row's sky from the game data, else the converted sidecar
+        if(native_sky){sky.vertices=native_sky->vertices;sky.indices=native_sky->indices;sky.textures.assign(native_sky->textures.begin(),native_sky->textures.end());}
+        else sky=assets::load_skater_model(sky_path);
         const auto vertex_base=static_cast<std::uint32_t>(map.geometry.vertices.size());
         const auto material_id=static_cast<std::uint32_t>(map.materials.size()+1);
         const auto texture_base=static_cast<std::uint32_t>(map.textures.size());
@@ -163,7 +166,7 @@ RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std:
         map.materials.push_back(std::move(m));map.textures.insert(map.textures.end(),sky.textures.begin(),sky.textures.end());
         for(auto v:sky.vertices){v.material=material_id;map.geometry.vertices.push_back(v);}
         for(auto i:sky.indices)map.geometry.indices.push_back(vertex_base+i);
-        std::cout<<"RETAIL_SKY vertices="<<sky.vertices.size()<<" triangles="<<sky.indices.size()/3<<'\n';
+        std::cout<<"RETAIL_SKY vertices="<<sky.vertices.size()<<" triangles="<<sky.indices.size()/3<<(native_sky?" from the game data ("+native_sky->model+")":" from "+sky_path.string())<<'\n';
     }
     if(globals.size()<3)throw std::runtime_error("world: short g_envattributes");
     const auto& s=field(db,*loc,"sun_position").raw;
@@ -173,7 +176,7 @@ RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std:
     if(!(len>0))throw std::runtime_error("world: invalid authored sun");for(unsigned i=0;i<3;++i)sun[i]/=len;
     const std::set<std::string> supported{"defaultenvironment_defaultPS","baseenvironment_defaultPS",
       "decalenvironment_defaultPS","decalenvironment_tileable_defaultPS","decalenvironment_simple_defaultPS",
-      "decalenvironment_simple_tileable_defaultPS","alphatestdefaultenvironment_defaultPS","baseenvironmentreflective_defaultPS","baseenvironmentreflective_simple_defaultPS","sky_defaultPS","tree_defaultPS","treeanimate_defaultPS","water_defaultPS","flowingwater_defaultPS","wateralpha_defaultPS","flowingwateralpha_defaultPS","environmentdiffuse_defaultPS",
+      "decalenvironment_simple_tileable_defaultPS","alphatestdefaultenvironment_defaultPS","baseenvironmentreflective_defaultPS","baseenvironmentreflective_simple_defaultPS","sky_defaultPS","tree_defaultPS","treeanimate_defaultPS","water_defaultPS","flowingwater_defaultPS","wateralpha_defaultPS","flowingwateralpha_defaultPS","environmentdiffuse_defaultPS","ocean_defaultPS","oceanreflection_defaultPS",
       "environmentparkdecal_defaultPS","environmentparkdiffuse_defaultPS","environmentparkalphatest_defaultPS"};
     std::map<std::string,std::optional<assets::AttribMaterial>> resolved;
     const auto bank_id=static_cast<std::uint32_t>(map.textures.size()+1);
@@ -197,6 +200,7 @@ RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std:
     int park_state=0; // 0 not tried, 1 ready, -1 unavailable (the pieces keep the diagnostic path)
     std::size_t park_materials=0,park_black=0;
     std::size_t dmo_default=0,dmo_park_only=0,dmo_unsupported=0; // DMO materials: with the `default` program, `skatepark` only, neither
+    std::size_t ocean_materials=0,ocean_reflections=0,ocean_unsupported=0; // the world's water model (ocean / oceanreflection)
     std::size_t world_skatepark=0; // static world materials whose effect has a `skatepark` program (0x82791CC0, round 13)
     // ==== DMOs ==== TheProjectedLightMapManager (singleton 828110D0, research/park_editor/remaining.md 6.2.3) in a world without a
     // projected lightmap: its default 8280FD18 (the render init 827FDAE8, a skate.Park world's unload 828A2A08 and the asset
@@ -367,7 +371,8 @@ RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std:
         // alpha programs are the same ALU, textures and VS with a blended alpha out (max(r1.z, m_params[3].w)).
         const bool still_water=program=="water_defaultPS"||program=="wateralpha_defaultPS";
         const bool water=still_water||program=="flowingwater_defaultPS"||program=="flowingwateralpha_defaultPS";
-        if(material->m_params.empty()||(material->m_params.size()!=1&&!park&&program!="sky_defaultPS"&&program!="treeanimate_defaultPS"&&!water))throw std::runtime_error("world: unsupported m_params count for "+r.shader);
+        const bool ocean_program=program=="ocean_defaultPS"||program=="oceanreflection_defaultPS"; // three rows each (checked below)
+        if(material->m_params.empty()||(material->m_params.size()!=1&&!park&&program!="sky_defaultPS"&&program!="treeanimate_defaultPS"&&!water&&!ocean_program))throw std::runtime_error("world: unsupported m_params count for "+r.shader);
         if(park){
             // The bindings each program samples (translated metadata): diffuse, normal, specular; + decal, detail (decal); + detail
             // (alphatest). The VS take i_detailNormalUVScale (decal, alphatest) and i_tint_colour; alphatest reads m_params[1].
@@ -399,6 +404,36 @@ RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std:
             four(i,84,std::array<float,4>{tint[0],tint[1],tint[2],1.f});
             word(i,25,decal?2u:alphatest?4u:3u); // map.frag: the park VS interpolator layout
             word(i,24,program_id(program));word(i,31,0x53335732u);selected.push_back(i);++park_materials;
+            continue;
+        }
+        if(program=="ocean_defaultPS"||program=="oceanreflection_defaultPS"){
+            // material_ocean default / reflection (effects ocean / oceanreflection; the world row's water model, assets::load_world_water).
+            // ocean_defaultPS samples i_normal and i_normal2 (uv * m_params[1].w), i_macrooverlay (uv * i_macroOverlayUVScale: VS o3.x),
+            // i_lightmap (the second uv set) and the i_environment cube, and reads m_params[0..2], g_vLightDir, g_vViewPos,
+            // g_envattributes[2] and the water PCA tables (g_fPcaMean / g_fPcaWeights*, as water_defaultPS). oceanreflection_defaultPS
+            // samples i_diffuse and reads m_params (row 0) and g_envattributes[2]; its alpha fades with the height (VS o0.z = position.y)
+            // between m_params.z and .y. Translated bindings / listings (RECOVERED); pass `alpha` for the reflection (Attrib).
+            const bool ocean=program=="ocean_defaultPS";
+            bool complete=material->m_params.size()>=(ocean?3u:1u);
+            const auto bound=[&](const char* role){const auto* b=r.binding(role);if(!b||!b->texture)complete=false;};
+            const auto* scale=r.parameter("macroOverlayUVScale");
+            if(ocean){
+                if(!lighting.has_water)complete=false; // the PCA tables (private/retail-water.s3water)
+                bound("normal");bound("normal2");bound("macrooverlay");bound("lightmap");
+                const auto* b=r.binding("environment");
+                if(!b||!b->texture||b->texture>map.textures.size())complete=false;
+                else{const auto& t=map.textures[b->texture-1];if(!t.width||t.height!=6*t.width)complete=false;}
+                if(!scale||scale->values.empty())complete=false;
+            }else bound("diffuse");
+            if(!complete){++ocean_unsupported;continue;} // explicit unsupported input set; retains the diagnostic path
+            four(i,0,material->m_params[0]);four(i,4,globals[2]);four(i,8,sun);
+            four(i,12,std::array<float,4>{0,0,1,0});four(i,16,std::array<float,4>{0,0,0,0});
+            if(ocean){for(unsigned row=1;row<3;++row)four(i,44+row*4,material->m_params[row]);number(i,20,std::stof(scale->values.front()));}
+            for(unsigned k=0;k<9;++k){const auto* b=r.binding(roles[k]);word(i,32+k,b?b->texture:0);}
+            word(i,25,ocean?6u:7u); // map.frag: the ocean / oceanreflection VS interpolator layouts
+            if(!ocean)m.alpha_mode=2; // pass `alpha` (blend factors SRC_ALPHA / ONE_MINUS_SRC_ALPHA, the sorted blend pass: INFERRED as water.alpha)
+            word(i,24,program_id(program));word(i,31,0x53335732u);word(i,26,2u);word(i,27,0u); // no `skatepark` program
+            selected.push_back(i);++(ocean?ocean_materials:ocean_reflections);
             continue;
         }
         const bool simple=program=="alphatestdefaultenvironment_defaultPS"||program=="environmentdiffuse_defaultPS";
@@ -470,6 +505,9 @@ RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std:
         std::cout<<"NATIVE_DMO materials: "<<dmo_default<<" with `default` (dynamicobject*_defaultPS), "<<dmo_park_only<<" `skatepark` only (one m_params row), "
                  <<dmo_unsupported<<" unsupported [state-0 technique by RenderMan+0x34786 = the world's IsSkatePark; shadowWorld = the static world-shadow map]\n";
     std::cout<<"NATIVE_WORLD materials="<<selected.size()<<" input_bank="<<bank_id<<" exposure="<<globals[2][0]<<" [authored inputs; runtime exposure/probes unverified]\n";
+    if(ocean_materials||ocean_reflections||ocean_unsupported)
+        std::cout<<"NATIVE_OCEAN materials: "<<ocean_materials<<" ocean_defaultPS, "<<ocean_reflections<<" oceanreflection_defaultPS (blended), "<<ocean_unsupported
+                 <<" unsupported [translated programs; PCA tables "<<(lighting.has_water?"loaded":"missing")<<"]\n";
     std::cout<<"NATIVE_WORLD skatepark: "<<world_skatepark<<" static world materials with a `skatepark` program [WorldPresEntity::Update 0x82791CC0: used while the world is a skate.Park]\n";
     return lighting;
 }

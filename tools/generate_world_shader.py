@@ -36,7 +36,10 @@ PROGRAMS = ['defaultenvironment_defaultPS', 'baseenvironment_defaultPS',
             # 0xEFCD14BE) while the entity's opacity +0x244 < 1, ahead of the item state; dynamicobject's SetTechnique binds 83084A30
             # for both passes (cull/techs.json): the `default` program recompiled with oC0.w = i_params.x (the opacity). The
             # alphatestdynamicobject effect has no `ghost` (its SetTechnique keeps the previous technique). Same VS: layout 4.
-            'dynamicobject_ghostPS']
+            'dynamicobject_ghostPS',
+            # The world's ocean (the world row's water model, e.g. world/models/DIST_Water: material_ocean default / reflection, effects
+            # ocean / oceanreflection; map.frag layouts 6 / 7)
+            'ocean_defaultPS','oceanreflection_defaultPS']
 # The static world's `skatepark` programs (research/SHADOWS.md 10, round 13). WorldPresEntity / WorldPresEntityOptimesh /
 # LooseWorldPresEntity share Update 0x82791CC0 (vtable +0x10, run for every visible entity by SceneRenderView 0x827FA7F0), which
 # calls SetTechnique 0x827A5A78 with `skatepark` (FNV-1 0x935F85F9) while RenderMan+0x34786 (the world's IsSkatePark) is set and
