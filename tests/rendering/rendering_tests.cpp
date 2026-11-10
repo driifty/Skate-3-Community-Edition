@@ -1189,18 +1189,31 @@ void test_frustum_cull() {
     }
     clusters[2].never_cull = false;
     CulledRanges out;
-    cull_clusters(clusters, f, {}, out);
+    cull_clusters(clusters, group_clusters(clusters), f, {}, out);
     require(out.ranges.size() == 3 && out.ranges[0].first == 0 && out.ranges[0].count == 60 && out.ranges[1].first == 90 &&
             out.ranges[1].count == 30 && out.ranges[2].first == 120 && !out.ranges[2].cull_back && out.triangles == 40,
             "Visible clusters merge into ranges, split at culled clusters and cull-mode changes");
     clusters[2].never_cull = true;
-    cull_clusters(clusters, f, {}, out);
+    cull_clusters(clusters, group_clusters(clusters), f, {}, out);
     require(out.ranges.size() == 2 && out.ranges[0].count == 120, "A never-culled cluster (the sky) stays");
     ClusterCullOptions off;
     off.frustum = false;
     clusters[2].never_cull = false;
-    cull_clusters(clusters, f, off, out);
+    cull_clusters(clusters, group_clusters(clusters), f, off, out);
     require(out.triangles == 50, "frustum off: every cluster");
+    // Groups: one model's clusters 0, 1 (ahead), 2 (behind) as a group; the group straddles, so each island is tested.
+    for (std::uint32_t i = 0; i < 3; ++i) clusters[i].group = 7;
+    const auto groups = group_clusters(clusters);
+    require(groups.size() == 3 && groups[0].count == 3 && groups[0].minimum.z == -10.f && groups[0].maximum.z == 11.f, "Consecutive clusters of one model group");
+    cull_clusters(clusters, groups, f, {}, out);
+    require(out.triangles == 40 && out.ranges[0].count == 60, "A straddling group tests its islands");
+    for (std::uint32_t i = 0; i < 2; ++i) clusters[i].group = 9; // a group wholly ahead
+    cull_clusters(clusters, group_clusters(clusters), f, {}, out);
+    require(out.triangles == 40, "A group wholly inside keeps its islands");
+    for (auto& c : clusters) { c.minimum.z -= 30.f; c.maximum.z -= 30.f; }
+    clusters[4].never_cull = true;
+    cull_clusters(clusters, group_clusters(clusters), f, {}, out);
+    require(out.triangles == 10 && out.ranges.size() == 1 && out.ranges[0].first == 120, "A group wholly behind drops all but the never-culled");
 
     // Islands of a map with a two-sided and a blended material in between: each island lands on one run of its list.
     assets::SkateMap map;
@@ -1222,9 +1235,9 @@ void test_frustum_cull() {
     require(data.source_triangle_slot.size() == 7 && data.source_triangle_slot[0] == 0 && data.source_triangle_slot[5] == 2 &&
             data.source_triangle_slot[2] == 4 && data.source_triangle_slot[4] == (2u << 30), "Source triangles record their list position");
     std::vector<RetailIsland> islands(3);
-    islands[0] = {0, 2, {0.f, 0.f, 0.f}, {5.f, 0.f, 0.f}, {1.f, 2.f, 3.f, 0.f}};
-    islands[1] = {2, 2, {6.f, 0.f, 0.f}, {11.f, 0.f, 0.f}, {}};
-    islands[2] = {4, 1, {12.f, 0.f, 0.f}, {14.f, 0.f, 0.f}, {}};
+    islands[0] = {0, 2, 0, {0.f, 0.f, 0.f}, {5.f, 0.f, 0.f}, {1.f, 2.f, 3.f, 0.f}};
+    islands[1] = {2, 2, 0, {6.f, 0.f, 0.f}, {11.f, 0.f, 0.f}, {}};
+    islands[2] = {4, 1, 1, {12.f, 0.f, 0.f}, {14.f, 0.f, 0.f}, {}};
     require(attach_island_clusters(data, islands) == 3, "Every island used");
     require(data.opaque_clusters.size() == 3 && data.opaque_clusters[0].first == 0 && data.opaque_clusters[0].count == 6 &&
             data.opaque_clusters[0].has_area && data.opaque_clusters[0].area[2] == 3.f && data.opaque_clusters[0].cull_back &&
@@ -1238,17 +1251,24 @@ void test_frustum_cull() {
     {
         std::ofstream o(path, std::ios::binary);
         o.write("S3ISLE01", 8);
-        const std::uint32_t header[4] = {1, 7, 21, 1};
+        const std::uint32_t header[4] = {2, 7, 21, 1};
         o.write(reinterpret_cast<const char*>(header), sizeof header);
-        const std::uint32_t range[2] = {4, 1};
+        const std::uint32_t range[3] = {4, 1, 5};
         const float box[10] = {12.f, 0.f, 0.f, 14.f, 0.f, 0.f, 1.f, 2.f, 3.f, 0.f};
         o.write(reinterpret_cast<const char*>(range), sizeof range);
         o.write(reinterpret_cast<const char*>(box), sizeof box);
     }
     const auto loaded = load_island_sidecar(path, 7, 21);
-    require(loaded && loaded->size() == 1 && (*loaded)[0].first_triangle == 4 && (*loaded)[0].maximum.x == 14.f && (*loaded)[0].area[1] == 2.f,
+    require(loaded && loaded->size() == 1 && (*loaded)[0].first_triangle == 4 && (*loaded)[0].model == 5 && (*loaded)[0].maximum.x == 14.f && (*loaded)[0].area[1] == 2.f,
             "The S3ISLE01 sidecar round-trips");
-    require(!load_island_sidecar(path, 8, 21), "A sidecar for other district counts is ignored");
+    require(!load_island_sidecar(path, 6, 21), "A sidecar for a bigger district is ignored");
+    require(load_island_sidecar(path, 8, 24).has_value(), "Geometry appended after the district (the sky) keeps the sidecar");
+    {
+        auto moved = build_visual_map(map);
+        std::vector<RetailIsland> wrong{islands[0]};
+        wrong[0].maximum.x = 3.f; // the island's triangles reach x = 5
+        rejects([&] { attach_island_clusters(moved, wrong); }, "An island box that misses its triangles is rejected");
+    }
     std::filesystem::remove(path);
 }
 

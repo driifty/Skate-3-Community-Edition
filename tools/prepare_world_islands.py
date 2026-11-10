@@ -10,9 +10,9 @@ The converter that made the .skate wrote one material per retail mesh (provenanc
 index buffer in order, so each island is one run of the .skate's triangles (side-session note render-cull-islands.md: exact for
 University, DownTown, StartPark, MaloofMoneyCup).
 
-Output private/maps/<map name>.s3islands (S3ISLE01, little-endian): magic, u32 version 1, u32 district triangles, u32 district
-vertices, u32 island count, then per island u32 first triangle, u32 triangle count, 3 f32 AABB min, 3 f32 AABB max, 4 f32 area
-(the retail values unchanged). Read by renderer/src/visual_map.cpp load_island_sidecar.
+Output private/maps/<map name>.s3islands (S3ISLE01, little-endian): magic, u32 version 2, u32 district triangles, u32 district
+vertices, u32 island count, then per island u32 first triangle, u32 triangle count, u32 model (retail model asset in stream
+order), 3 f32 AABB min, 3 f32 AABB max, 4 f32 area (the retail values unchanged). Read by renderer/src/visual_map.cpp load_island_sidecar.
 
 Usage (package-venv python: numpy and the recomp tree's stream / RX2 readers, imported read only):
   python -B tools/prepare_world_islands.py MAP.skate "skate 3 data/game/data/content/worldDIST_University.big" [--out FILE]
@@ -181,7 +181,7 @@ def main():
         assets = [x for x in load_district_stream(stream, 'Pres', district) if x.record.asset_type == ASSET_TYPE_MODEL]
 
     records, covered = [], np.zeros(triangles, dtype=bool)
-    for asset in assets:
+    for model_index, asset in enumerate(assets):
         d = asset.data
         header = struct.unpack_from('>i', d, 0x44)[0]
         box, area, by_info = model_islands(d)
@@ -208,16 +208,16 @@ def main():
                     continue
                 first = run[0] + s0
                 covered[first:first + s1 - s0] = True
-                records.append((first, s1 - s0, *box[g, 0:3], *box[g, 4:7], *area[g]))
+                records.append((first, s1 - s0, model_index, *box[g, 0:3], *box[g, 4:7], *area[g]))
 
     records.sort(key=lambda r: r[0])
     out = a.out or HERE.parent / 'private' / 'maps' / f'{name}.s3islands'
     out.parent.mkdir(parents=True, exist_ok=True)
     with open(out, 'wb') as f:
         f.write(b'S3ISLE01')
-        f.write(struct.pack('<4I', 1, triangles, len(V), len(records)))
+        f.write(struct.pack('<4I', 2, triangles, len(V), len(records)))
         for r in records:
-            f.write(struct.pack('<2I10f', *r))
+            f.write(struct.pack('<3I10f', *r))
     print(f'{out}: {name} {len(records)} islands over {int(covered.sum())} of {triangles} triangles '
           f'({len(assets)} retail models)')
     if int(covered.sum()) != triangles:

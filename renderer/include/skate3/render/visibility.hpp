@@ -61,7 +61,20 @@ struct DrawCluster {
     // Never culled: the sky (family 40), whose vertex program moves it with the camera (map.vert), so its stored box means nothing
     // (TU3 draws it as a SkyPresEntity of its own, not through the Optimesh island cull).
     bool never_cull = false;
+    // The retail model (WorldPresEntityOptimesh) the island belongs to; clusters with one group value in a row form a ClusterGroup.
+    // no_group: a cluster of its own (HOST blocks).
+    static constexpr std::uint32_t no_group = 0xFFFFFFFFu;
+    std::uint32_t group = no_group;
 };
+
+// A run of consecutive clusters of one retail model with the union of their boxes: TU3 tests the entity's AABB first (the scene
+// view's entity cull, 827FA630) and runs the island cull only for visible entities (827FA7F0 vt+48). A group wholly inside every
+// plane needs no island plane tests (each island box lies in the model's box); one wholly outside drops all its islands.
+struct ClusterGroup {
+    std::uint32_t first{}, count{}; // clusters [first, first + count)
+    Vec3 minimum{}, maximum{};
+};
+std::vector<ClusterGroup> group_clusters(std::span<const DrawCluster>);
 
 // HOST stand-in for TU3's islands: consecutive triangles of [first, first + count) of `indices`, cut where `cull_back(t)` changes, where
 // the vertex material changes, at `max_triangles`, or when the box would grow past `max_extent` metres on any axis.
@@ -114,6 +127,6 @@ struct ClusterCullOptions {
     float guard = 0.01f;     // HOST margin (box_in_frustum)
     DetailCullParams detail_params{};
 };
-void cull_clusters(std::span<const DrawCluster>, const ViewFrustum&, const ClusterCullOptions&, CulledRanges& out);
+void cull_clusters(std::span<const DrawCluster>, std::span<const ClusterGroup>, const ViewFrustum&, const ClusterCullOptions&, CulledRanges& out);
 
 } // namespace skate3::render

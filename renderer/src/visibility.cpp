@@ -46,21 +46,65 @@ bool island_area_visible(const ViewFrustum& f, const DetailCullParams& params, V
     return projected * params.optimal_dist / (d * d) >= params.min_area;
 }
 
-void cull_clusters(std::span<const DrawCluster> clusters, const ViewFrustum& f, const ClusterCullOptions& o, CulledRanges& out) {
+std::vector<ClusterGroup> group_clusters(std::span<const DrawCluster> clusters) {
+    std::vector<ClusterGroup> out;
+    for (std::uint32_t i = 0; i < clusters.size(); ++i) {
+        const DrawCluster& c = clusters[i];
+        if (!out.empty() && c.group != DrawCluster::no_group && clusters[out.back().first].group == c.group) {
+            ClusterGroup& g = out.back();
+            ++g.count;
+            g.minimum = {std::min(g.minimum.x, c.minimum.x), std::min(g.minimum.y, c.minimum.y), std::min(g.minimum.z, c.minimum.z)};
+            g.maximum = {std::max(g.maximum.x, c.maximum.x), std::max(g.maximum.y, c.maximum.y), std::max(g.maximum.z, c.maximum.z)};
+        } else out.push_back({i, 1, c.minimum, c.maximum});
+    }
+    return out;
+}
+
+namespace {
+// -1 wholly outside one plane (beyond the guard), 1 wholly inside every plane, 0 in between.
+int classify_box(const ViewFrustum& f, Vec3 lo, Vec3 hi, float guard) {
+    const Vec3 c{(lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f, (lo.z + hi.z) * 0.5f};
+    const Vec3 e{hi.x - c.x, hi.y - c.y, hi.z - c.z};
+    bool inside = true;
+    for (const auto& p : f.planes) {
+        const float d = p[0] * c.x + p[1] * c.y + p[2] * c.z + p[3];
+        const float r = std::abs(p[0]) * e.x + std::abs(p[1]) * e.y + std::abs(p[2]) * e.z;
+        if (d + r < -guard) return -1;
+        if (d - r < 0.f) inside = false;
+    }
+    return inside ? 1 : 0;
+}
+} // namespace
+
+void cull_clusters(std::span<const DrawCluster> clusters, std::span<const ClusterGroup> groups, const ViewFrustum& f, const ClusterCullOptions& o,
+                   CulledRanges& out) {
     out.ranges.clear();
     out.visible_clusters = out.area_culled = out.triangles = 0;
-    for (const DrawCluster& c : clusters) {
-        const bool test = o.frustum && !c.never_cull;
-        if (test && !box_in_frustum(f, c.minimum, c.maximum, o.guard)) continue;
-        if (test && o.detail && c.has_area && !island_area_visible(f, o.detail_params, c.minimum, c.maximum, c.area)) {
-            ++out.area_culled;
-            continue;
-        }
+    const auto keep = [&](const DrawCluster& c) {
         ++out.visible_clusters;
         out.triangles += c.count / 3;
         if (!out.ranges.empty() && out.ranges.back().first + out.ranges.back().count == c.first && out.ranges.back().cull_back == c.cull_back)
             out.ranges.back().count += c.count;
         else out.ranges.push_back({c.first, c.count, c.cull_back});
+    };
+    for (const ClusterGroup& g : groups) {
+        const int group_side = o.frustum ? classify_box(f, g.minimum, g.maximum, o.guard) : 1;
+        if (group_side < 0) {
+            // Only never-culled clusters (the sky) survive a culled group.
+            for (std::uint32_t i = g.first; i < g.first + g.count; ++i)
+                if (clusters[i].never_cull) keep(clusters[i]);
+            continue;
+        }
+        for (std::uint32_t i = g.first; i < g.first + g.count; ++i) {
+            const DrawCluster& c = clusters[i];
+            const bool test = o.frustum && !c.never_cull;
+            if (test && group_side == 0 && !box_in_frustum(f, c.minimum, c.maximum, o.guard)) continue;
+            if (test && o.detail && c.has_area && !island_area_visible(f, o.detail_params, c.minimum, c.maximum, c.area)) {
+                ++out.area_culled;
+                continue;
+            }
+            keep(c);
+        }
     }
 }
 

@@ -92,17 +92,20 @@ VisualMapData build_visual_map(const assets::SkateMap&, const assets::SkaterMode
 // the retail island box (tRModelData +0x38) and area float4 (+0x3C), from the sidecar tools/maps/prepare_world_islands.py writes.
 struct RetailIsland {
     std::uint32_t first_triangle{}, triangle_count{};
+    std::uint32_t model{}; // the retail model asset (WorldPresEntityOptimesh) in stream order
     Vec3 minimum{}, maximum{};
     std::array<float, 4> area{};
 };
-// Reads `path` (S3ISLE01: magic, u32 version 1, u32 district triangle count, u32 district vertex count, u32 island count, then per
-// island u32 first, u32 count, 3 f32 min, 3 f32 max, 4 f32 area; little-endian). nullopt when the file is missing or its district
-// counts differ from `triangles` / `vertices` (a sidecar made for another conversion); throws on a malformed file.
+// Reads `path` (S3ISLE01: magic, u32 version 2, u32 district triangle count, u32 district vertex count, u32 island count, then per
+// island u32 first, u32 count, u32 model, 3 f32 min, 3 f32 max, 4 f32 area; little-endian). nullopt when the file is missing or its district
+// is bigger than the map's `triangles` / `vertices` (the district leads the map; the retail sky and merged skate.Park objects follow
+// it); throws on a malformed file. attach_island_clusters then checks each box against its triangles.
 std::optional<std::vector<RetailIsland>> load_island_sidecar(const std::filesystem::path& path, std::size_t triangles, std::size_t vertices);
-// The sidecar of a map: private/maps/<map name>.s3islands, checked against the map's own (unmerged) geometry. nullopt: none.
+// The sidecar of a map: private/maps/<map name>.s3islands. nullopt: none (or made for a bigger district).
 std::optional<std::vector<RetailIsland>> load_map_islands(const assets::SkateMap&);
 // Fills data.opaque_clusters / blend_clusters: one cluster per island (has_area, its retail box and area), HOST blocks
-// (host_draw_clusters, 256 triangles / 32 m) for the triangles no island covers (merged skate.Park objects). Returns the island count.
+// (host_draw_clusters, 256 triangles / 32 m) for the triangles no island covers (the sky, merged skate.Park objects). Returns the island
+// count; throws when an island is not one run of a list or its box misses one of its vertices (a stale sidecar).
 std::uint32_t attach_island_clusters(VisualMapData&, std::span<const RetailIsland>);
 // HOST blocks for the whole map (what the renderer uses without island data): opaque / blended map ranges.
 void make_host_clusters(const VisualMapData&, std::vector<DrawCluster>& opaque, std::vector<DrawCluster>& blend);

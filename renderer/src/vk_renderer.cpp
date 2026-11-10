@@ -443,6 +443,7 @@ struct VulkanRenderer::Impl {
     // Each frame the visible opaque clusters become indirect draws in map_indirect[frame] (host-coherent, persistently mapped,
     // rewritten after the slot's fence) and only the visible blended triangles are sorted.
     std::vector<DrawCluster> map_opaque_clusters, map_blend_clusters;
+    std::vector<ClusterGroup> map_opaque_groups, map_blend_groups; // runs of one retail model (group_clusters)
     CulledRanges map_opaque_visible, map_blend_visible;
     std::array<Buffer, frames_in_flight> map_indirect{};
     std::array<VkDrawIndexedIndirectCommand*, frames_in_flight> map_indirect_mapped{};
@@ -2811,7 +2812,7 @@ struct VulkanRenderer::Impl {
         for (Buffer& b : sorted_blend) destroy(b);
         for (Buffer& b : map_indirect) destroy(b);
         map_indirect_mapped = {};
-        map_opaque_clusters.clear(); map_blend_clusters.clear();
+        map_opaque_clusters.clear(); map_blend_clusters.clear(); map_opaque_groups.clear(); map_blend_groups.clear();
         map_opaque_visible = {}; map_blend_visible = {};
         map_blend_drawn = 0; map_islands = false;
         destroy(map_vertices);
@@ -3100,6 +3101,8 @@ struct VulkanRenderer::Impl {
                 map_opaque_clusters = data.opaque_clusters;
                 map_blend_clusters = data.blend_clusters;
             } else make_host_clusters(data, map_opaque_clusters, map_blend_clusters);
+            map_opaque_groups = group_clusters(map_opaque_clusters);
+            map_blend_groups = group_clusters(map_blend_clusters);
             map_islands = data.island_clusters != 0;
             map_blend_drawn = data.map_blend_count;
             const VkDeviceSize indirect_size = std::max<std::size_t>(map_opaque_clusters.size(), 1) * sizeof(VkDrawIndexedIndirectCommand);
@@ -3113,7 +3116,8 @@ struct VulkanRenderer::Impl {
             std::size_t sky = 0;
             for (const DrawCluster& c : map_opaque_clusters) sky += c.never_cull;
             std::cout << "MAP_CULL clusters opaque " << map_opaque_clusters.size() << " blend " << map_blend_clusters.size() << " (never culled "
-                      << sky << ") TU3 islands " << data.island_clusters << ", the rest HOST blocks of <= 256 triangles / 32 m; multi-draw indirect "
+                      << sky << ") TU3 islands " << data.island_clusters << " in " << map_opaque_groups.size() + map_blend_groups.size()
+                      << " model groups, the rest HOST blocks of <= 256 triangles / 32 m; multi-draw indirect "
                       << (multi_draw_indirect ? "on" : "off") << '\n';
         }
         {
@@ -3700,7 +3704,7 @@ struct VulkanRenderer::Impl {
         cull_options.frustum = p.frustum_cull;
         cull_options.detail = p.detail_cull;
         if (p.show_map && map_opaque_indices) {
-            cull_clusters(map_opaque_clusters, view, cull_options, map_opaque_visible);
+            cull_clusters(map_opaque_clusters, map_opaque_groups, view, cull_options, map_opaque_visible);
             VkDrawIndexedIndirectCommand* commands_out = map_indirect_mapped[frame];
             for (std::size_t r = 0; r < map_opaque_visible.ranges.size(); ++r)
                 commands_out[r] = {map_opaque_visible.ranges[r].count, 1, map_opaque_visible.ranges[r].first, 0, 0};
@@ -3710,7 +3714,7 @@ struct VulkanRenderer::Impl {
             // rewritten without touching the other frame in flight.
             std::span<const BlendTriangle> candidates(blend_triangles);
             if (p.frustum_cull) {
-                cull_clusters(map_blend_clusters, view, cull_options, map_blend_visible);
+                cull_clusters(map_blend_clusters, map_blend_groups, view, cull_options, map_blend_visible);
                 visible_blend_scratch.clear();
                 for (const auto& r : map_blend_visible.ranges)
                     visible_blend_scratch.insert(visible_blend_scratch.end(), blend_triangles.begin() + r.first / 3,
