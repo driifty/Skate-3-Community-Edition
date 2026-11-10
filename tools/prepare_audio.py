@@ -37,7 +37,8 @@ TRICK_BANKS = (
     ("flip-tricks", "Sk8_Air_Flip_Tricks.abk"), ("cloth-tricks", "Foley_Cloth.abk"),
     ("grinds", "GRINDS.abk"), ("foot-drag", "FOOT_DRAG.abk"), ("squeaks", "Brd_Squeaks.abk"),
     ("wheel-skid", "WHEEL_SKID_BANK.abk"), ("footsteps", "fstep_skateshoe1_sm.abk"),
-    ("board-scrapes", "board_scrapes.abk"),
+    ("board-scrapes", "board_scrapes.abk"), ("sense-of-speed", "sense_of_speed.abk"), ("seams", "Seams_Bank.abk"),
+    ("rolling-rattles", "Rolling_Rattles.abk"), ("body-slide", "Bodyslide.abk"), ("clothes-flap", "clothes_flap.abk"),
 )
 STEPS = [
     ("grains", "prepare_game_audio.py", "game-audio", [], ["game-audio/grains"]),
@@ -51,6 +52,7 @@ STEPS = [
      ["game-audio/board-rolling"]),
     ("ambience", "prepare_ambience_audio.py", "game-audio/ambience", [], ["game-audio/ambience"]),
     ("startup", "prepare_startup_audio.py", "startup-audio", [], ["startup-audio/sk8_menu"]),
+    ("wheels", "prepare_wheels_audio.py", "game-audio/wheels", [], ["game-audio/wheels"]),
     ("music", "prepare_music_audio.py", "game-audio/music", [],
      ["game-audio/music/ipod", "game-audio/music/game", "game-audio/music/world", "game-audio/music/overlays"]),
 ]

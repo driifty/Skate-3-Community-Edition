@@ -1068,7 +1068,8 @@ inline std::vector<AemsTrickPcm> load_aems_flip_samples(std::span<const std::uin
             const auto word = u32(bank, at), flags = u32(bank, at + 4);
             const auto codec = (word >> 24) & 0xFu, channels = ((word >> 18) & 0x3Fu) + 1u, rate = word & 0x3FFFFu;
             const auto frames = flags & 0x1FFFFFFFu;
-            if (codec != 3 || channels != 1 || (rate != 48000 && rate != 36000) || frames == 0)
+            // Any rate up to 48 kHz: the voice mixer resamples by the sample's own rate (sense_of_speed.abk has 22.05 kHz slots).
+            if (codec != 3 || channels != 1 || rate < 8000 || rate > 48000 || frames == 0)
                 throw std::runtime_error("Unsupported Class_Flips sample format at slot " + std::to_string(slot));
             const auto wav = decoded / (std::to_string(slot) + ".wav");
             result.push_back(load_aems_mono_wav(wav, rate, frames));

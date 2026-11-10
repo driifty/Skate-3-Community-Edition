@@ -75,6 +75,8 @@
 #include "../../viewer/src/player_footstep_audio.hpp"
 #include "../../viewer/src/world_ambience_output.hpp"
 #include "../../viewer/src/music_system.hpp"
+#include "../../viewer/src/aems_sense_of_speed.hpp"
+#include "../../viewer/src/wheels_audio.hpp"
 #if defined(SKATE3_HAS_MISSIONS)
 #include "../../viewer/examples/mission_host.hpp"
 #include "skate3/missions/career_progress_save.hpp"
@@ -2052,6 +2054,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::unique_ptr<viewer::audio::AemsGrindAudio> grind_audio;
         std::unique_ptr<viewer::audio::AemsFootDragAudio> foot_drag_audio;
         std::unique_ptr<viewer::audio::AemsSqueaksAudio> squeaks_audio;
+        std::unique_ptr<viewer::audio::AemsSenseOfSpeedAudio> sense_of_speed_audio;
+        std::unique_ptr<viewer::audio::WheelsAudio> wheels_audio;
         std::unique_ptr<viewer::audio::AemsSkidAudio> wheel_skid_audio;
         std::unique_ptr<viewer::audio::AemsBoardSlideAudio> board_slide_audio;
         std::unique_ptr<viewer::audio::WorldAmbienceAudio> ambience_audio;
@@ -2141,6 +2145,19 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     std::cout<<"AEMS_SQUEAKS ready: retail Class_Squeaks and decoded Brd_Squeaks samples\n";
                 }catch(const std::exception& e){std::cerr<<"AEMS_SQUEAKS unavailable: "<<e.what()<<'\n';}
             }else std::cout<<"AEMS_SQUEAKS unavailable: needs audiofiles.big and decoded private/game-audio/squeaks bank\n";
+            const auto sense_decoded=viewer::host::resolve_demo_asset("private/game-audio/sense-of-speed");
+            if(std::filesystem::is_regular_file(audiofiles)&&std::filesystem::is_directory(sense_decoded)){
+                try{
+                    sense_of_speed_audio=loading_work([&]{return std::make_unique<viewer::audio::AemsSenseOfSpeedAudio>(audiofiles,sense_decoded,db_path,menu_options.audio_volume);});
+                    std::cout<<"AEMS_SENSE_OF_SPEED ready: retail SenseOfSpeed_rattle / _wind and decoded sense_of_speed samples\n";
+                }catch(const std::exception& e){std::cerr<<"AEMS_SENSE_OF_SPEED unavailable: "<<e.what()<<'\n';}
+            }else std::cout<<"AEMS_SENSE_OF_SPEED unavailable: needs decoded private/game-audio/sense-of-speed (tools/prepare_audio.py --only sense-of-speed)\n";
+            if(const auto wheels_decoded=viewer::host::resolve_demo_asset("private/game-audio/wheels");std::filesystem::is_directory(wheels_decoded)){
+                try{
+                    wheels_audio=loading_work([&]{return std::make_unique<viewer::audio::WheelsAudio>(wheels_decoded,menu_options.audio_volume);});
+                    std::cout<<"WHEELS ready: retail wheel-spin voices (wheels.big)\n";
+                }catch(const std::exception& e){std::cerr<<"WHEELS unavailable: "<<e.what()<<'\n';}
+            }else std::cout<<"WHEELS unavailable: needs decoded private/game-audio/wheels (tools/prepare_audio.py --only wheels)\n";
             const auto wheel_skid_decoded=viewer::host::resolve_demo_asset("private/game-audio/wheel-skid");
             if(std::filesystem::is_regular_file(audiofiles)&&std::filesystem::is_directory(wheel_skid_decoded)){
                 try{
@@ -6624,6 +6641,22 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     frame.feet_in_deck_box=feet_in_deck_box;
                     squeaks_audio->update(frame,mix);
                 }
+                if(wheels_audio&&board_audio){ // SFXObj_Wheels (MixMap object state 1 / 2 = 0x40010020)
+                    constexpr auto wk=viewer::audio::mixmap_keys::obj(1,2,0);
+                    viewer::audio::WheelsFrame wf;
+                    wf.speed=rf::length(ground_velocity);
+                    wf.in_air=air==Air::air||air==Air::grind_trick;
+                    wf.in_manual=audio_manual_balance;
+                    wf.performing_trick=audio_trick_active;
+                    wheels_audio->update(wf,{board_audio->mix_level(wk,1),board_audio->mix_level(wk,5),board_audio->mix_level(wk,6),
+                                             board_audio->mix_level(wk,7),board_audio->mix_pitch(wk,2)});
+                }
+                if(sense_of_speed_audio&&board_audio){ // SFXObj_SenseOfSpeed (MixMap object state 1 / 8 = 0x40010080)
+                    constexpr auto sos=viewer::audio::mixmap_keys::obj(1,8,0);
+                    viewer::audio::SenseOfSpeedMix mix{board_audio->mix_raw(sos,0),board_audio->mix_level(sos,1),board_audio->mix_pitch(sos,2),
+                                                      board_audio->mix_pitch(sos,3),board_audio->mix_level(sos,4)};
+                    sense_of_speed_audio->update(rf::length(ground_velocity),air==Air::wipeout,mix);
+                }
                 if(wheel_skid_audio){
                     const auto mix=board_audio?board_audio->skid_mix_update():viewer::audio::SkidMixUpdate{};
                     const float lateral=rf::dot3(velocity,deck_v4(16));
@@ -7912,6 +7945,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(grind_audio)grind_audio->set_user_gain(sfx_gain);
                 if(foot_drag_audio)foot_drag_audio->set_user_gain(sfx_gain);
                 if(squeaks_audio)squeaks_audio->set_user_gain(sfx_gain);
+                if(sense_of_speed_audio)sense_of_speed_audio->set_user_gain(sfx_gain);
+                if(wheels_audio)wheels_audio->set_user_gain(sfx_gain);
                 if(wheel_skid_audio)wheel_skid_audio->set_user_gain(sfx_gain);
                 if(board_slide_audio)board_slide_audio->set_user_gain(sfx_gain);
                 if(ambience_audio)ambience_audio->set_user_gain(sfx_gain);
