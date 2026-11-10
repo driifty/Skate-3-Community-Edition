@@ -51,10 +51,13 @@ STEPS = [
      ["game-audio/board-rolling"]),
     ("ambience", "prepare_ambience_audio.py", "game-audio/ambience", [], ["game-audio/ambience"]),
     ("startup", "prepare_startup_audio.py", "startup-audio", [], ["startup-audio/sk8_menu"]),
+    ("music", "prepare_music_audio.py", "game-audio/music", [],
+     ["game-audio/music/ipod", "game-audio/music/game", "game-audio/music/world", "game-audio/music/overlays"]),
 ]
 EXTERNAL = {"game-audio/regions": "living-world region extraction (not a retail audio archive)"}
 ARCHIVES = ("audio/audiofiles.big", "audio/grains.big", "audio/ambience.big",
-            "audio/ambienceresident.big", "audio/MixMapSK8.mxb", "big/db.big")
+            "audio/ambienceresident.big", "audio/MixMapSK8.mxb", "big/db.big",
+            "audio/music/ipod.mpf", "audio/music/game.mpf", "audio/music/world.mpf", "audio/music/overlays.big")
 
 
 def sha256(path: Path) -> str:
