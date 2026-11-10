@@ -2051,6 +2051,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             while(pending.wait_for(std::chrono::milliseconds(2))!=std::future_status::ready)options.loading_tick();
             return pending.get();
         };
+        std::shared_ptr<viewer::audio::SharedEnvBus> env_bus; // the environment (reverb) network every AEMS voice sends into
+        std::optional<viewer::audio::AudioRegions> reverb_regions; // region layer audio_reverb (the preset at the skater)
         std::unique_ptr<viewer::audio::BoardRollingAudio> board_audio;
         std::unique_ptr<viewer::audio::AemsRollingAudio> class_rolling_audio;
         std::unique_ptr<viewer::audio::CollisionAudioOutput> collision_audio;
@@ -2077,6 +2079,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         if(options.game_big_dir&&!menu_options.mute_audio){
             const auto db_path=*options.game_big_dir/"db.big";
             const auto decoded=viewer::host::resolve_demo_asset("private/game-audio/grains");
+            if(std::filesystem::is_regular_file(db_path)){ // before the voices: they attach their Send A to the current bus
+                try{
+                    env_bus=std::make_shared<viewer::audio::SharedEnvBus>(db_path);
+                    viewer::audio::SharedEnvBus::make_current(env_bus);
+                    const auto pack=viewer::host::resolve_demo_asset("private/game-audio/regions-reverb")/(options.map.stem().string()+".s3argn");
+                    if(std::filesystem::is_regular_file(pack))reverb_regions=viewer::audio::AudioRegions::load(pack);
+                    else std::cout<<"ENV_BUS: no audio_reverb region pack for "<<options.map.stem().string()<<" (reverb01 everywhere)\n";
+                }catch(const std::exception& e){std::cerr<<"ENV_BUS unavailable: "<<e.what()<<'\n';env_bus.reset();}
+            }
             if(std::filesystem::is_regular_file(db_path)&&std::filesystem::is_directory(decoded)){
                 try{
                     board_audio=loading_work([&]{return std::make_unique<viewer::audio::BoardRollingAudio>(db_path,decoded,menu_options.audio_volume);});
@@ -6870,6 +6881,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // CheckForSpiderCracks 824C9F68: wheel 0's seam pattern (wheel 3's while balancing) is 1 = spidercrack.
                     const auto pattern=riding?(audio_manual_balance?riding->wheel_lines.seam_patterns[3]:riding->wheel_lines.seam_patterns[0]):0u;
                     class_rolling_audio->update_layers(board_audio->class_rolling_layers(pattern==1u&&wheel_contact[0],air==Air::grind,audio_manual_balance));
+                }
+                if(env_bus&&board_audio){ // SFXObj_Reverb (sub_824DE548): the region preset at the skater, the fade, Reverb in0..in6, the send scale
+                    constexpr auto rk=viewer::audio::mixmap_keys::obj(0,5,0);
+                    const auto key=reverb_regions?reverb_regions->key(spatial.com_position[0],spatial.com_position[2]).value_or(viewer::audio::SharedEnvBus::kDefaultPreset)
+                                                 :viewer::audio::SharedEnvBus::kDefaultPreset;
+                    env_bus->request(key);
+                    env_bus->frame(lab.timestep());
+                    const auto inputs=env_bus->reverb_inputs();
+                    for(std::size_t i=0;i<inputs.size();++i)board_audio->mix_input(rk,i,inputs[i]);
+                    env_bus->scale_frame(board_audio->mix_level(rk,4));
                 }
                 if(world_emitters&&board_audio){ // EmitterSystem: the camera is the listener
                     world_emitters->load_map(options.map.stem().string(),*board_audio);

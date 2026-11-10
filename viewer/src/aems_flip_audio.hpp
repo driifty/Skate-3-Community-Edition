@@ -12,6 +12,7 @@
 #include "grain_audio_output.hpp"
 #include "mixmap_runtime.hpp"
 #include "aems_iir2.hpp"
+#include "aems_env_bus.hpp"
 #include "aems_flange_b.hpp"
 #include "skate3/assets/big_archive.hpp"
 
@@ -199,6 +200,10 @@ class AemsFlipVoiceMixer {
     std::array<float,kAemsFlangeFrames> flange_env_{};
     float flange_peak_{}, flange_input_peak_{};
     std::shared_ptr<SharedEqBus0> eq0_;
+    // Send A into the environment (reverb) bus: filtered sample x master x FXWET (property 5), pre-gain
+    // (aems-voice-graph-spec.md; skate-audio mixer.rs). Attached once the host has created the bus.
+    std::shared_ptr<EnvSendQueue> env_send_;
+    std::uint32_t env_probe_{};
     static constexpr float kInv32767 = 1.f / 32767.f;
     static constexpr float kDegreesPerUnit = 360.f / 65536.f;
 
@@ -281,6 +286,10 @@ public:
     void render(std::array<float, kAemsFlipBlockSamples>& out) {
         std::array<float,kAemsFlangeFrames> flange_input{};
         bool flange_active=false;
+        if (!env_send_ && env_probe_++ % 64u == 0u)
+            if (auto bus = SharedEnvBus::current()) env_send_ = bus->register_producer();
+        env_detail::Mono env{};
+        bool env_any = false;
         for (auto& voice : voices_) {
             if (voice.slot >= samples_.size() || voice.paused) continue;
             const auto& pcm = samples_[voice.slot];
@@ -312,6 +321,7 @@ public:
                 float sample = std::fma(b - a, frac, a);
                 sample = voice.low_pass.process(voice.high_pass.process(sample, i), i);
                 float release_gain = 1.f;
+                if (env_send_ && voice.fx != 0.f) { env[i] += sample * voice.master * voice.fx * user_gain_ * release_gain; env_any = true; }
                 if (voice.releasing) {
                     release_gain = static_cast<float>(voice.release_frames) * (1.f / 16.f);
                     if (--voice.release_frames == 0) {
@@ -328,6 +338,7 @@ public:
                 advance();
             }
         }
+        if (env_send_) { if (!env_any) env.fill(0.f); env_send_->push(env); }
         for(auto& v:voices_)if(v.flange_b_route&&flange_b_.enabled())v.flange_send.finish();
         for(float x:flange_input)flange_input_peak_=std::max(flange_input_peak_,std::abs(x));
         flange_env_.fill(0.f);
@@ -774,8 +785,13 @@ class AemsFlipPatch {
                             bool flange_b=false;
                             for (std::size_t r = 0; r < count; ++r) {
                                 const auto route = b + 28 + 12 * r;
-                                if (aems_detail::u8(mem_, route) == 9)
+                                if (aems_detail::u8(mem_, route) == 9) {
                                     voices.resolve_eq_route(aems_detail::i32(mem_, route + 8));
+                                    static const bool route_debug = [] { char* v = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&v, &n, "SKATE3_ROUTE_DEBUG") == 0 && v; std::free(v); return on; }();
+                                    static std::atomic<int> route_logs{0};
+                                    if (route_debug && route_logs.fetch_add(1) < 400)
+                                        std::cout << "AEMS_ROUTE slot=" << slot << " code=" << aems_detail::i32(mem_, route + 8) << '\n';
+                                }
                             }
                             // Routing records9+ carry code, next enable, next level.
                             for(std::size_t r=0;r+2<count;++r){

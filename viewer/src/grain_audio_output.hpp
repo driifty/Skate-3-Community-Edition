@@ -594,6 +594,7 @@ public:
         mixmap_->set_input(key, 6, triggers[2]);
         out.level = mixmap_->level(key, 3);
         out.pitch = mixmap_->pitch_4096(key, 1);
+        out.environment_send = mixmap_->level(key, 15); // the touchdowns' owner one-shot bus env send (Contacts level 15)
         out.pan_degrees = static_cast<float>(mixmap_->raw(key, 0)) * (360.f / 65535.f);
         mixmap_->set_input(key, 2, 0);
         return out;
@@ -623,6 +624,8 @@ public:
             out[i].level = mixmap_->level(key, level_outputs[i]);
             out[i].pitch = mixmap_->pitch_4096(key, pitch_outputs[i]);
             out[i].pan_degrees = static_cast<float>(mixmap_->raw(key, 0)) * (360.f / 65535.f);
+            // sub_824D21D0: the Collision SubMix's env send = the output 10 below the level output (13 -> 3 ... 21 -> 11).
+            out[i].environment_send = level_outputs[i] >= 10 ? mixmap_->level(key, level_outputs[i] - 10) : 0;
         }
         mixmap_->set_input(key, 0, 0);
         mixmap_->set_input(key, 1, 0);

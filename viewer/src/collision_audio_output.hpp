@@ -6,6 +6,7 @@
 #include "startup_fe_sound.hpp"
 #include "contacts_audio_stream.hpp"
 #include "shared_eq_bus0.hpp"
+#include "aems_env_bus.hpp"
 
 #include <algorithm>
 #include <array>
@@ -71,8 +72,10 @@ class CollisionAudioOutput {
         const char* label{};
         std::int32_t max_level{};
         int updates{};
+        float env_level{}; // the owner one-shot bus env send as of the post (the pop: Contacts level 14)
     };
     std::vector<OwnedVoice> owned_voices_; // foot_tap_mutex_
+    std::shared_ptr<EnvSendQueue> env_queue_; // foot_tap_mutex_
     std::uint64_t owned_voice_ends_{}, owned_voice_audible_{};
 
     void start_owned(std::uint32_t id, std::size_t level_output, float factor, const char* label, BoardRollingAudio& mixmap) {
@@ -80,7 +83,9 @@ class CollisionAudioOutput {
         const auto out = mixmap.contacts_current_mix_output(level_output);
         std::lock_guard lock(foot_tap_mutex_);
         auto voice = banks_[0]->start_playback(id, {0.f, static_cast<float>(out.pitch) * kInv4096, out.pan_degrees, 0.f});
-        owned_voices_.push_back({std::make_unique<SplicePlayback>(std::move(voice)), level_output, factor, id, label, 0});
+        // sub_82488DD0: the pop plays through an owner one-shot bus whose env send is Contacts level(14) as of the post.
+        const float env = std::string_view(label) == "pop" ? static_cast<float>(mixmap.mix_level(mixmap_keys::obj(1, 1, 0), 14)) * kInv32767 : 0.f;
+        owned_voices_.push_back({std::make_unique<SplicePlayback>(std::move(voice)), level_output, factor, id, label, 0, 0, env});
         ++voices_started_;
         std::cout << "CONTACTS_VOICE start " << label << " sample=" << id << " output=" << level_output << " factor=" << factor << '\n';
     }
@@ -128,7 +133,20 @@ class CollisionAudioOutput {
         const bool hands = std::any_of(hand_voices_.begin(), hand_voices_.end(), [](const auto& v) { return v != nullptr; });
         if (owned_voices_.empty() && !hands) return;
         std::array<float, 256 * 6> dry{}; // the take-off / landing Splices do not use the taps' eEQChain bus 1
-        for (auto& v : owned_voices_) if (v.voice) v.voice->render_block(dry.data(), 256);
+        if (!env_queue_) if (const auto bus = SharedEnvBus::current()) env_queue_ = bus->register_producer();
+        env_detail::Mono env{};
+        for (auto& v : owned_voices_) {
+            if (!v.voice) continue;
+            if (!(v.env_level > 0.f) || !env_queue_) { v.voice->render_block(dry.data(), 256); continue; }
+            std::array<float, 256 * 6> own{};
+            v.voice->render_block(own.data(), 256);
+            for (std::size_t i = 0; i < 256; ++i) {
+                const float* f = own.data() + i * 6;
+                env[i] += (f[0] + f[1] + f[2] + f[4] + f[5]) * v.env_level;
+            }
+            for (std::size_t i = 0; i < own.size(); ++i) dry[i] += own[i];
+        }
+        if (env_queue_) env_queue_->push(env);
         for (auto& v : hand_voices_) if (v) v->render_block(dry.data(), 256); // HOST: eEQChain bus 2 not modelled (dry)
         for (std::size_t i = 0; i < block.size(); ++i) block[i] += dry[i];
     }
@@ -531,6 +549,8 @@ private:
         // RECOVERED PlayWheelHit 824B8D48: local create on shared EQ bus 0.
         if(eq_bus0_)eq_bus0_->queue_one_shot(banks_[0]->float_pcm(),"wheel_touchdown");
         else banks_[0]->play();
+        if (const auto env = SharedEnvBus::current()) // the owner one-shot bus env send (Contacts level 15)
+            env->queue_one_shot(banks_[0]->float_pcm(), static_cast<float>(output.environment_send) * kInv32767);
         ++voices_started_;
         nonzero_voices_ += nonzero > 0 ? 1u : 0u;
         peak_sample_ = std::max(peak_sample_, static_cast<float>(peak) / 32768.f);
@@ -706,6 +726,8 @@ private:
                 peak = std::max<std::int16_t>(peak, static_cast<std::int16_t>(std::abs(static_cast<int>(sample))));
             }
             banks_[kind]->play();
+            if (const auto env = SharedEnvBus::current()) // the Collision SubMix's env send (sub_824D21D0 output)
+                env->queue_one_shot(banks_[kind]->float_pcm(), static_cast<float>(outputs[i].environment_send) * kInv32767);
             ++voices_started_;
             nonzero_voices_ += nonzero > 0 ? 1u : 0u;
             peak_sample_ = std::max(peak_sample_, static_cast<float>(peak) / 32768.f);

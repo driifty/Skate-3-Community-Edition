@@ -101,6 +101,28 @@ the main checkout); build `skate 3 cpp\.TESTING BUILDS\builds\sounds` (VS 2022 g
 
 ## Log
 
+### 2026-11-10 (late night) — "the audio sounds off, double check how you're playing it"
+
+- Checked the playback chain: the AEMS voice mixer resamples by each sample's own rate to 48 kHz, its per-voice HPF / LPF
+  match the TU3-derived reference, pitch units (value / 4096) match, the evaluator walks every 6 blocks (32 ms = TU3's
+  31.999998 ms tick); device mode forwards straight to WinMM. Those were fine.
+- FOUND: the port had NO environment (reverb) bus. TU3 sends every standard voice (pre-gain Send A = filtered sample x
+  master x FXWET, voice property 5) and the Collision SubMix / owner one-shot buses into a reverb network whose preset
+  comes from the `audio_reverb` region layer at the skater (reverb01 by default) or a reverb zone: retail plays
+  everything with room / outdoor reverb, the port played everything dry.
+- FIXED (this commit): `viewer/src/aems_env_bus.hpp` = the env network (two crossfading sides; EnvSub gain + peaking EQ
+  with LFO, pre-delay, ReverbModel1 (six Moorer combs + all-pass), two filtered outputs at 270 / 90 degrees, two LFO-swept
+  echo taps), 24 presets from db.big class 204CAC1FD77088B8, the 1 s preset fades, Reverb in0..in6 and the out4 send
+  scale; its own 6-channel stream. Every AemsFlipVoiceMixer attaches its Send A automatically; collision voices send at
+  their SubMix env output (level output - 10), touchdowns at Contacts level 15. Region packs:
+  `prepare_audio_regions.py <Map>.regions.json private/game-audio/regions-reverb/<Map>.s3argn audio_reverb`.
+  Hidden runs: University preset c1b2248f0522a937, sends peak 0.046, reverb return peak 0.026, rear / LFE channels now
+  carry the reverb.
+- Still not like TU3 in the chain: the eEQChain buses 1..7 for AEMS voices (measured routing codes: 8 = SFX Master for
+  most, 12 = bus 2 re-rolled for 74 voices in a push run, 0 = bus 0), the owned Contacts voices' (pop / ollie / land) env
+  send at level 14, reverb zones (kind 5), Pan2D1 5.1 panning (the AEMS mixer pans stereo), one shared MixMap.
+  SKATE3_ROUTE_DEBUG=1 logs voice routing codes.
+
 ### 2026-11-10 (night) — board rattle, clothing, bail body hits, Replay Editor cues (user: "why tf are you stopping")
 
 Research notes added to the coordinator's side-session-notes folder: `sounds-body-tu3.md` (body slide, cloth falls,
