@@ -15,6 +15,7 @@
 #include "skate3/assets/skate_map.hpp"
 #include "skate3/assets/xenos_texture.hpp"
 
+#include <array>
 #include <filesystem>
 #include <functional>
 #include <span>
@@ -36,6 +37,9 @@ struct DistrictLoadOptions {
     // Called on a decode thread for every unique Pres / Sim asset (its first copy) with the decoded bytes, so other readers (cull data,
     // DMOs) take their part from the same read instead of indexing the archive again. `stream` is "Pres" or "Sim". Must be thread-safe.
     std::function<void(std::string_view stream, const AtocRecord&, std::span<const std::uint8_t>)> on_asset;
+    // Texture names this stream's materials use but does not hold, resolved from another stream (the proxy world's trees and
+    // alpha-tested models use the full district's textures: pass that District::textures). Appended to the map, shared.
+    const std::unordered_map<std::string, std::shared_ptr<const GpuTexture>>* shared_textures = nullptr;
 };
 
 struct DistrictReadStats {
@@ -58,6 +62,15 @@ struct District {
 // Reads the district. Throws std::runtime_error on structural errors in the stream.
 District load_district(WorldArchive&, const DistrictLoadOptions& = {});
 
+// The district's proxy world: content/proxy<D>_100_Proxy.big, stream directory <D>_100_Proxy (University, Downtown, Industrial; one
+// low-detail model per 100 m Pres cell, cPres_<x>_<z>_high_proxy.xsf, materials proxyworld.default + tree / alpha-tested models).
+// TU3 draws it beyond the 5 x 5 full-detail Pres cells around the skater (cProxyWorldManager sub_8247E3D8 / sub_8247E520,
+// research/WORLD_STREAMING_TEXTURES.md 3); read here like the district (Pres only, no collision), with the textures it shares with
+// the district taken from `full` (its District::textures) when given. `District::sources` gives each proxy mesh its cell.
+// nullopt when the district has no proxy archive.
+std::optional<District> load_proxy_district(const std::filesystem::path& data_dir, std::string_view district_stem, const District* full = nullptr,
+                                            unsigned workers = 4);
+
 class AttribDatabase;
 // The district's start, as the converter's map_starts.prepare chose it (HOST choices kept for parity; the data is retail): the
 // stream's `world` row start locator (field 3735C5C12E8E7AE1, the parks), else the converter's DEFAULT_LOCATIONS fe_locations row
@@ -65,7 +78,28 @@ class AttribDatabase;
 // else the stream's only fe_locations location; the locator's matrix from <data>/content/global_locators/**/<stream>/*.rx2 (0x00EB0009
 // records, a unique match). Position = matrix row 3, heading = atan2(row2.x, row2.z). nullopt when nothing resolves.
 struct DistrictStart { std::array<float, 3> position{}; float heading{}; std::string locator, source; };
-std::optional<DistrictStart> resolve_district_start(const AttribDatabase&, const std::filesystem::path& data_dir, std::string_view stream);
+// `packs`: DLC packs whose data/content/global_locators/**/<stream>/*.rx2 are searched too (a DLC world; give the database with the
+// packs' vaults, load_attrib_database_with_dlc).
+std::optional<DistrictStart> resolve_district_start(const AttribDatabase&, const std::filesystem::path& data_dir, std::string_view stream,
+                                                   const std::vector<std::filesystem::path>& packs = {});
+
+// The world's sky dome, read as TU3 reads it (sub_828A1460: the `world` row's sky model / texture set fields C7A0A84F018E87BA /
+// 2A0BF629355AFB15, e.g. world/models/DIST_skybox): data/content/<name>.rx2 from the given DLC packs, else <big_dir>/miscload.big.
+// One mesh (positions, uv with v = 1 - v like the district), the material's diffuse and specular (the 16-row sun gradient) textures
+// by GUID, rows flipped: what tools/prepare_retail_sky.py packed into private/retail-sky/<map>.s3skater. nullopt when the stream
+// has no world row with a sky; throws std::runtime_error when the sky data does not resolve.
+struct WorldSky {
+    std::vector<SkateVertex> vertices;   // material 0, normal / lightmap / decal / frame zero
+    std::vector<std::uint32_t> indices;
+    std::array<SkateTexture, 2> textures; // diffuse, sun gradient (originals, rgba empty)
+    std::string model, texture_set, shader;
+    std::size_t other_meshes = 0;          // meshes of the sky model besides the dome (background scenery)
+    // Those meshes as world geometry (world space, world materials with their retail blocks, textures from the texture set by name
+    // or texture-reference GUID): DLC_DW_MegaCompund's background trees, mist and mountains. The viewer merges it into the district.
+    std::optional<SkateMap> scenery;
+};
+std::optional<WorldSky> load_world_sky(const AttribDatabase&, const std::filesystem::path& big_dir, std::string_view stream,
+                                       const std::vector<std::filesystem::path>& packs = {});
 
 // The package's texture name for texture `index` of an RX2 texture asset (prepare_hawaiian_dream._texture_id): the last
 // "0x<16 hex>.Texture" in the asset (lower case), else a layerpage_ / chromo_ symbolic id, else asset_<id>; later textures of one

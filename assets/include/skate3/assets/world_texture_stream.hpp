@@ -5,7 +5,7 @@
 //  - A district has three streams of 100 m cells: Pres (render: models and their textures; cells centred on 50 + 100k), Sim
 //    (collision) and Tex (high-resolution copies of the textures, cells centred on 100k). Every Tex texture has a Pres twin with the
 //    same name at 1/4 or 1/8 the width and its own mip chain (data). A Tex cell holds its own copy of every texture its area uses
-//    (University: 6,427 copies of 694 textures in 172 cells, 524 MB), cube maps included.
+//    (University: 6,427 copies of 689 textures in 172 cells, 524 MB), cube maps included.
 //  - cAssetStreamSystem keeps one focus per stream type, all at the local skater (Pres_ / Sim_LocalPlayerStreamerController
 //    8272AA88 / 8272AB80 -> cGameAssetManager::MoveStreamFocus 824787E8). The focus's cell (sub_8247D9B0: S = cell width,
 //    O = S/2 - |first min x| % S) selects that cell's neighbour list, built once (sub_8247CB80): every cell whose AABB overlaps the

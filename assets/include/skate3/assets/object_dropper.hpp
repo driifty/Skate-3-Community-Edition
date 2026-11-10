@@ -88,7 +88,8 @@ struct DropperObject {
     std::vector<std::string> notes;                  // non-fatal decode notes (unsupported texture format, ...)
 };
 
-DropperObject load_dropper_object(const BigArchive& parkassets, const DropperCatalogItem&);
+// `original_textures`: the diffuse keeps the game's stored data (SkateTexture::original, xenos_texture.hpp) instead of RGBA.
+DropperObject load_dropper_object(const BigArchive& parkassets, const DropperCatalogItem&, bool original_textures = true);
 
 // A skate.Park model's own collision: every RenderWare ClusteredMesh object (RX2 dictionary type 0x00080006, big-endian, as
 // stored) of `0x<arena_id>.rx2` in the first archive that holds the file (pass content/parkassets.big first, then the DLC

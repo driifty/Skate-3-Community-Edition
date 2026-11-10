@@ -59,6 +59,9 @@ void flip_texture_rows(GpuTexture&);
 
 // Decodes one level / face to RGBA8 (rows as held). Test and fallback path; BC decoded like park_models' reference decoder.
 std::vector<std::uint8_t> decode_texture_level(const GpuTexture&, std::uint32_t level, std::uint32_t face = 0);
+// One block of level 0 (face 0) decoded straight from the arena (d x d RGBA texels row-major, d = the format's block size, rows
+// as stored), without extracting the texture: a cheap pre-check before extract_xenos_texture + decode_texture_level.
+std::vector<std::uint8_t> decode_xenos_block(std::span<const std::uint8_t> rx2, const Rx2Texture&, std::uint32_t bx, std::uint32_t by);
 
 // The Xenos storage layout of one texture (exposed for tests / the inspection tool).
 struct XenosLevelLayout {

@@ -303,6 +303,28 @@ GpuTexture extract_xenos_texture(std::span<const std::uint8_t> rx2, const Rx2Tex
     return out;
 }
 
+std::vector<std::uint8_t> decode_xenos_block(std::span<const std::uint8_t> rx2, const Rx2Texture& t, std::uint32_t bx, std::uint32_t by) {
+    const auto sh = shape_of(t.format);
+    if (!sh) fail("format " + std::to_string(t.format) + " is not supported");
+    const auto layout = xenos_texture_layout(t);
+    if (layout.empty()) fail("no levels");
+    const auto& X = layout.front();
+    const std::uint32_t d = sh->dim, bpb = sh->bytes;
+    const unsigned bytes_log2 = static_cast<unsigned>(std::countr_zero(bpb));
+    const std::uint64_t at = X.offset + tiled_offset(bx + X.tail_x, by + X.tail_y, X.pitch_blocks, bytes_log2);
+    if (t.data_offset > rx2.size() || at + bpb > t.data_size || t.data_offset + at + bpb > rx2.size()) fail("block past the payload");
+    std::array<std::uint8_t, 16> b{};
+    std::memcpy(b.data(), rx2.data() + t.data_offset + at, bpb); // `at` is a multiple of the block size: the swap units line up
+    if (t.endian == 1) for (std::size_t i = 0; i + 1 < bpb; i += 2) std::swap(b[i], b[i + 1]);
+    else if (t.endian == 2) for (std::size_t i = 0; i + 3 < bpb; i += 4) { std::swap(b[i], b[i + 3]); std::swap(b[i + 1], b[i + 2]); }
+    else if (t.endian == 3) for (std::size_t i = 0; i + 3 < bpb; i += 4) { std::swap(b[i], b[i + 2]); std::swap(b[i + 1], b[i + 3]); }
+    Px px[16];
+    decode_unit(sh->format, b.data(), px);
+    std::vector<std::uint8_t> out(std::size_t(d) * d * 4);
+    for (std::uint32_t i = 0; i < d * d; ++i) std::memcpy(out.data() + i * 4, px[i].data(), 4);
+    return out;
+}
+
 void flip_texture_rows(GpuTexture& t) {
     if (t.faces != 1) return;
     const std::uint32_t d = gpu_format_block_dim(t.format), bpb = gpu_format_block_bytes(t.format);

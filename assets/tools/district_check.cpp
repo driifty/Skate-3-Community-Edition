@@ -8,6 +8,16 @@
 #include "skate3/assets/world_district.hpp"
 #include "skate3/assets/world_frames.hpp"
 #include "skate3/assets/game_data.hpp"
+#include "skate3/assets/cas_sources.hpp"
+#include "skate3/assets/cas_originals.hpp"
+#include "skate3/assets/park_models.hpp"
+#include "skate3/assets/object_dropper.hpp"
+#include "skate3/assets/world_list.hpp"
+#include <fstream>
+#include <sstream>
+#include "skate3/assets/attrib_vlt.hpp"
+#include "skate3/assets/skater_model.hpp"
+#include <optional>
 #include <chrono>
 #include <filesystem>
 
@@ -166,7 +176,288 @@ int main(int argc, char** argv) try {
         else if (std::string(argv[i]) == "--native") native = true;
     }
     for (int i = 4; i < argc; ++i)
-        if (std::string(argv[i]) == "--tex-scan") { // every Tex cell read whole: bytes, time, textures, cube maps and their cells
+        if (std::string(argv[i]) == "--proxy") { // the district's proxy stream (content/proxy<D>_100_Proxy.big) read like the district
+            const std::string name = argv[2];
+            WorldArchive full_world(argv[1], name);
+            DistrictLoadOptions textures_only;
+            textures_only.models = textures_only.collision = false;
+            const District full = load_district(full_world, textures_only); // the district's textures, which the proxy models share
+            const auto t0 = std::chrono::steady_clock::now();
+            const auto proxy = load_proxy_district(argv[1], name, &full);
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            if (!proxy) { std::printf("proxy %s: none\n", name.c_str()); return 1; }
+            const District& d = *proxy;
+            std::printf("proxy %s: %zu cells, %zu models, %zu meshes, %zu vertices, %zu triangles, %zu textures, %.1f MB read, %.0f ms, notes %zu\n",
+                        d.map.name.c_str(), d.stats.pres_cells, d.stats.models, d.stats.meshes, d.map.geometry.vertices.size(),
+                        d.map.geometry.indices.size() / 3, d.map.textures.size(), d.stats.bytes_read / 1048576.0, ms, d.notes.size());
+            for (std::size_t n = 0; n < d.notes.size() && n < 5; ++n) std::printf("  note %s\n", d.notes[n].c_str());
+            std::map<std::string, std::size_t> unresolved; // "<shader> <role>" -> bindings without a texture
+            for (const auto& m : d.map.materials)
+                if (m.retail) for (const auto& b : m.retail->bindings) if (!b.texture) ++unresolved[m.retail->shader + " " + b.role];
+            for (const auto& [k, n] : unresolved) std::printf("  unresolved binding %s: %zu\n", k.c_str(), n);
+            for (std::size_t k = 0; k < d.map.textures.size() && k < 4; ++k) std::printf("  texture name %s %ux%u\n", d.map.textures[k].name.c_str(), d.map.textures[k].width, d.map.textures[k].height);
+            for (const auto& m : d.map.materials)
+                if (m.retail && m.retail->shader == "proxyworld.default") {
+                    for (const auto& p : m.retail->parameters) if (!p.values.empty() && p.values.front().find("0x") != std::string::npos) std::printf("  proxy param %s = %s\n", p.name.c_str(), p.values.front().c_str());
+                    break;
+                }
+            std::map<std::string, std::size_t> shaders;
+            for (const auto& m : d.map.materials) ++shaders[m.retail ? m.retail->shader : std::string("-")];
+            for (const auto& [s, n] : shaders) std::printf("  shader %s: %zu materials\n", s.c_str(), n);
+            std::map<std::string, std::size_t> per_cell;
+            for (const auto& s : d.sources) ++per_cell[s.cell];
+            std::printf("  meshes per cell: %zu cells, e.g. %s %zu\n", per_cell.size(), per_cell.empty() ? "-" : per_cell.begin()->first.c_str(),
+                        per_cell.empty() ? 0 : per_cell.begin()->second);
+            return 0;
+        } else if (std::string(argv[i]) == "--rx2-info" && i + 2 < argc) { // one RX2 of an archive: materials (shader, texture refs), meshes, textures
+            const BigArchive big(argv[i + 1]);
+            const auto* e = big.find(argv[i + 2]);
+            if (!e) { std::printf("not found\n"); return 1; }
+            const auto bytes = big.read(*e);
+            const Rx2Arena a = parse_rx2(bytes);
+            for (std::size_t k = 0; k < a.materials.size(); ++k) {
+                std::printf("material %zu: %s (%s)", k, a.materials[k].attributor_material.c_str(), a.materials[k].name.c_str());
+                for (const auto& [n, id] : a.materials[k].texture_refs) std::printf(" %s=0x%016llx", n.c_str(), static_cast<unsigned long long>(id));
+                std::printf("\n");
+            }
+            for (std::size_t k = 0; k < a.meshes.size(); ++k)
+                std::printf("mesh %zu: material %d, %s, bounds %.1f %.1f %.1f .. %.1f %.1f %.1f\n", k, a.meshes[k].material_index ? int(*a.meshes[k].material_index) : -1,
+                            a.meshes[k].attributor_material.c_str(), a.meshes[k].bounds[0], a.meshes[k].bounds[1], a.meshes[k].bounds[2], a.meshes[k].bounds[4],
+                            a.meshes[k].bounds[5], a.meshes[k].bounds[6]);
+            for (const auto& t : a.textures) std::printf("texture %s %ux%u format %u guid 0x%016llx\n", t.name.c_str(), t.width, t.height, t.format,
+                                                       static_cast<unsigned long long>(t.guid.value_or(0)));
+            return 0;
+        } else if (std::string(argv[i]) == "--archive-originals") { // pro / AI / living-world bundles against marquee.big + livingworld.big
+            const std::filesystem::path content = std::filesystem::path(argv[1]) / "content";
+            const BigArchive marquee(content / "marquee.big"), living(content / "livingworld.big");
+            const BigArchive* archives[] = {&marquee, &living};
+            for (int k = i + 1; k < argc; ++k) {
+                const std::filesystem::path p = argv[k];
+                std::string character = p.stem().string();
+                if (character.ends_with(".lod2")) character.resize(character.size() - 5);
+                CasOriginalStats st;
+                if (p.extension() == ".s3matx") {
+                    auto maps = load_material_maps(p);
+                    st = attach_archive_originals(archives, character, nullptr, &maps);
+                } else {
+                    auto model = load_skater_model(p);
+                    st = attach_archive_originals(archives, character, &model, nullptr);
+                }
+                std::printf("%s: %zu textures, %zu matched (%.1f MB RGBA -> %.1f MB stored with mips), %zu candidates read, %zu decoded, %.0f ms\n",
+                            p.filename().string().c_str(), st.textures, st.matched, st.rgba_bytes / 1048576.0, st.original_bytes / 1048576.0, st.candidates,
+                            st.decoded, st.ms);
+                for (const auto& u : st.unmatched) std::printf("  unmatched %s\n", u.c_str());
+            }
+            return 0;
+        } else if (std::string(argv[i]) == "--big-list" && i + 2 < argc) { // entry names containing a text (no file contents)
+            const BigArchive big(argv[i + 1]);
+            for (const auto& e : big.entries())
+                if (e.path.find(argv[i + 2]) != std::string::npos) std::printf("%8u %s\n", e.unpacked_size, e.path.c_str());
+            return 0;
+        } else if (std::string(argv[i]) == "--big-folders" && i + 1 < argc) { // entries per folder (no file contents)
+            const BigArchive big(argv[i + 1]);
+            std::map<std::string, std::pair<std::size_t, std::uint64_t>> folders;
+            for (const auto& e : big.entries()) {
+                std::string p = e.path;
+                std::replace(p.begin(), p.end(), '\\', '/');
+                const auto slash = p.rfind('/');
+                auto& f = folders[slash == std::string::npos ? std::string(".") : p.substr(0, slash)];
+                ++f.first;
+                f.second += e.unpacked_size;
+            }
+            for (const auto& [name, f] : folders) std::printf("%6zu files %8.1f MB  %s\n", f.first, f.second / 1048576.0, name.c_str());
+            return 0;
+        } else if (std::string(argv[i]) == "--worlds") { // the world list from the game data against private/missions/worlds.tsv
+            const auto t0 = std::chrono::steady_clock::now();
+            const auto rows = load_world_rows(argv[1], find_dlc_bigs());
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            std::map<std::string, std::vector<std::string>> table;
+            std::ifstream tsv(i + 1 < argc ? argv[i + 1] : "private/missions/worlds.tsv");
+            for (std::string line; std::getline(tsv, line);) {
+                if (line.empty() || line[0] == '#') continue;
+                std::vector<std::string> f;
+                std::size_t at = 0;
+                for (std::size_t tab; (tab = line.find('\t', at)) != std::string::npos; at = tab + 1) f.push_back(line.substr(at, tab - at));
+                f.push_back(line.substr(at));
+                if (f.size() >= 9) table[f[0]] = f;
+            }
+            std::size_t same = 0, differ = 0, missing = 0;
+            for (const auto& w : rows) {
+                const auto it = table.find(w.world);
+                if (it == table.end()) { ++missing; std::printf("  runtime only: %s\n", w.world.c_str()); continue; }
+                const auto& f = it->second;
+                const auto dash = [](const std::string& s) { return s.empty() ? std::string("-") : s; };
+                std::string m = "-";
+                if (w.start) { m.clear(); for (int k = 0; k < 16; ++k) { char b[48]; std::snprintf(b, sizeof b, "%s%.9g", k ? " " : "", (*w.start)[k]); m += b; } }
+                std::vector<float> want;
+                if (f[8] != "-") { std::istringstream s(f[8]); for (float v; s >> v;) want.push_back(v); }
+                bool start_same = (f[8] == "-") == !w.start;
+                if (start_same && w.start) for (int k = 0; k < 16 && k < static_cast<int>(want.size()); ++k) start_same = start_same && std::fabs(want[k] - (*w.start)[k]) < 1e-5f;
+                const std::array<std::pair<const char*, bool>, 9> checks{{{"package", dash(w.package) == f[1]}, {"stream", dash(w.stream) == f[2]},
+                    {"render_location", dash(w.render_location) == f[3]}, {"start_locator", dash(w.start_locator) == f[4]},
+                    {"skate_park", (w.skate_park ? "1" : "0") == f[5]}, {"parks_tab", (w.parks_tab ? "1" : "0") == f[6]}, {"title", dash(w.title) == f[7]},
+                    {"start", start_same}, {"park", dash(w.park) == (f.size() > 9 ? f[9] : std::string("-"))}}};
+                std::string bad;
+                for (const auto& [name, ok] : checks) if (!ok) bad += std::string(bad.empty() ? "" : ", ") + name;
+                if (bad.empty()) { ++same; continue; }
+                ++differ;
+                std::printf("  %s differs in %s: runtime [%s|%s|%s|%s|%d|%d|%s|%s] tsv [%s|%s|%s|%s|%s|%s|%s]\n", w.world.c_str(), bad.c_str(), dash(w.package).c_str(),
+                            dash(w.stream).c_str(), dash(w.render_location).c_str(), dash(w.start_locator).c_str(), w.skate_park, w.parks_tab, dash(w.title).c_str(),
+                            dash(w.park).c_str(), f[1].c_str(), f[2].c_str(), f[3].c_str(), f[4].c_str(), f[5].c_str(), f[6].c_str(), f[7].c_str());
+            }
+            for (const auto& [name, f] : table)
+                if (std::none_of(rows.begin(), rows.end(), [&](const WorldRow& w) { return w.world == name; })) { ++missing; std::printf("  tsv only: %s\n", name.c_str()); }
+            std::printf("worlds: %zu rows from the game data in %.0f ms; %zu identical to worlds.tsv, %zu differ, %zu in only one\n", rows.size(), ms, same, differ, missing);
+            return differ || missing ? 1 : 0;
+        } else if (std::string(argv[i]) == "--palette") { // park / dropper models: the originals' level 0 against the RGBA decode
+            const BigArchive parkassets(std::filesystem::path(argv[1]) / "content" / "parkassets.big");
+            const BigArchive* archives[] = {&parkassets};
+            const ParkModelLibrary library(archives);
+            std::size_t models = 0, textures = 0, originals = 0, identical = 0, differ = 0, kept = 0;
+            std::uint64_t rgba_bytes = 0, stored_bytes = 0;
+            std::vector<std::string> diffs;
+            for (const auto id : library.model_ids()) {
+                ParkModelOptions rgba_options, original_options;
+                original_options.original_textures = true;
+                rgba_options.cache_textures = original_options.cache_textures = false;
+                ParkModel a, b;
+                try { a = library.load(id, rgba_options); b = library.load(id, original_options); } catch (const std::exception&) { continue; }
+                ++models;
+                for (std::size_t k = 0; k < a.map.textures.size() && k < b.map.textures.size(); ++k) {
+                    const auto& ta = a.map.textures[k];
+                    const auto& tb = b.map.textures[k];
+                    ++textures;
+                    if (!tb.original) { ++kept; continue; }
+                    ++originals;
+                    rgba_bytes += ta.rgba.size() * 4 / 3;
+                    stored_bytes += tb.original->data.size();
+                    std::vector<std::uint8_t> level;
+                    for (std::uint32_t f = 0; f < tb.original->faces; ++f) { const auto face = decode_texture_level(*tb.original, 0, f); level.insert(level.end(), face.begin(), face.end()); }
+                    if (level == ta.rgba) ++identical;
+                    else { ++differ; if (diffs.size() < 8) diffs.push_back(ta.name + " " + std::to_string(ta.width) + "x" + std::to_string(ta.height)); }
+                }
+            }
+            std::printf("park models: %zu models, %zu textures, %zu as originals (%zu level 0 identical to the RGBA decode, %zu differ), %zu kept RGBA; "
+                        "RGBA with mips %.1f MB -> stored %.1f MB\n", models, textures, originals, identical, differ, kept, rgba_bytes / 1048576.0,
+                        stored_bytes / 1048576.0);
+            for (const auto& d : diffs) std::printf("  differs: %s\n", d.c_str());
+            std::size_t objects = 0, oo = 0, oi = 0, od = 0;
+            for (const auto& item : load_dropper_catalog(parkassets)) {
+                try {
+                    const auto a = load_dropper_object(parkassets, item, false), b = load_dropper_object(parkassets, item, true);
+                    ++objects;
+                    if (a.render.textures.empty() || b.render.textures.empty() || !b.render.textures[0].original) continue;
+                    ++oo;
+                    const auto level = decode_texture_level(*b.render.textures[0].original, 0);
+                    const auto& rgba = a.render.textures[0].rgba;
+                    if (level == rgba) { ++oi; continue; }
+                    ++od;
+                    if (od <= 3) { // how they differ: size, row order, per-byte
+                        const auto& t = a.render.textures[0];
+                        std::size_t flipped_same = 0, maxd = 0, n = 0;
+                        const std::size_t pitch = std::size_t(t.width) * 4;
+                        if (level.size() == rgba.size()) {
+                            for (std::uint32_t y = 0; y < t.height; ++y)
+                                flipped_same += std::memcmp(level.data() + y * pitch, rgba.data() + (t.height - 1 - y) * pitch, pitch) == 0;
+                            for (std::size_t q = 0; q < rgba.size(); ++q) { const auto d = std::size_t(std::abs(int(level[q]) - int(rgba[q]))); maxd = std::max(maxd, d); n += d != 0; }
+                        }
+                        std::printf("  dropper %s: format %u %ux%u (original %ux%u), sizes %zu vs %zu, rows equal when flipped %zu / %u, bytes differing %zu (max %zu)\n",
+                                    item.name.c_str(), static_cast<unsigned>(b.render.textures[0].original->format), t.width, t.height,
+                                    b.render.textures[0].original->width, b.render.textures[0].original->height, level.size(), rgba.size(), flipped_same, t.height, n, maxd);
+                    }
+                } catch (const std::exception&) {}
+            }
+            std::printf("dropper objects: %zu, %zu diffuse as originals: %zu level 0 identical, %zu differ\n", objects, oo, oi, od);
+            return 0;
+        } else if (std::string(argv[i]) == "--cas-originals") { // character / board bundles (.s3skater / .s3matx) matched to their originals
+            const auto sources = open_cas_sources(std::filesystem::path(argv[1]) / "content" / "createacharacter.big", find_dlc_bigs());
+            for (int k = i + 1; k < argc; ++k) {
+                const std::filesystem::path p = argv[k];
+                CasOriginalStats st;
+                if (p.extension() == ".s3matx") {
+                    auto maps = load_material_maps(p);
+                    st = attach_cas_originals(*sources, nullptr, &maps);
+                } else {
+                    auto model = load_skater_model(p);
+                    st = attach_cas_originals(*sources, &model, nullptr);
+                }
+                std::printf("%s: %zu textures, %zu matched (%.1f MB RGBA -> %.1f MB stored with mips), %zu candidates read, %zu decoded, %.0f ms\n",
+                            p.filename().string().c_str(), st.textures, st.matched, st.rgba_bytes / 1048576.0, st.original_bytes / 1048576.0, st.candidates,
+                            st.decoded, st.ms);
+                for (const auto& u : st.unmatched) std::printf("  unmatched %s\n", u.c_str());
+            }
+            return 0;
+        } else if (std::string(argv[i]) == "--start") { // the district's start only (no package needed)
+            const std::filesystem::path data = argv[1];
+            const std::string name = argv[2];
+            std::optional<DistrictStart> start;
+            if (std::filesystem::is_regular_file(data / "content" / ("worldDIST_" + name + ".big"))) {
+                const auto db = load_attrib_database(data / "big" / "db.big");
+                const WorldArchive world(data, name);
+                start = resolve_district_start(db, data, world.district());
+            } else { // a DLC world: the pack holding its stream, the packs' vaults
+                const auto packs = find_dlc_bigs();
+                for (const auto& pack : packs)
+                    for (const std::string& dir : {"DIST_" + name, name}) {
+                        try {
+                            const WorldArchive world(WorldStreamLocation{pack, dir});
+                            const auto db = load_attrib_database_with_dlc(data / "big" / "db.big", packs);
+                            start = resolve_district_start(db, data, world.district(), {pack});
+                            std::printf("stream %s in %s\n", world.district().c_str(), pack.string().c_str());
+                            goto resolved;
+                        } catch (const std::exception&) {}
+                    }
+            }
+        resolved:
+            if (start) std::printf("start %s: %s (%s) %.4f %.4f %.4f heading %.5f\n", argv[2], start->locator.c_str(), start->source.c_str(), start->position[0],
+                                   start->position[1], start->position[2], start->heading);
+            else std::printf("start %s: unresolved\n", argv[2]);
+            return start ? 0 : 1;
+        } else if (std::string(argv[i]) == "--sky") { // the world sky from the retail data, against private/retail-sky/<D>.s3skater
+            const std::filesystem::path data = argv[1];
+            const std::string name = argv[2];
+            std::vector<std::filesystem::path> packs;
+            std::string stream = "DIST_" + name;
+            std::optional<AttribDatabase> db;
+            if (std::filesystem::is_regular_file(data / "content" / ("worldDIST_" + name + ".big"))) db = load_attrib_database(data / "big" / "db.big");
+            else {
+                const auto all = find_dlc_bigs();
+                for (const auto& pack : all)
+                    for (const std::string& dir : {"DIST_" + name, name})
+                        try { const WorldArchive w(WorldStreamLocation{pack, dir}); stream = w.district(); packs = {pack}; } catch (const std::exception&) {}
+                db = load_attrib_database_with_dlc(data / "big" / "db.big", all);
+            }
+            const auto sky = load_world_sky(*db, data / "big", stream, packs);
+            if (!sky) { std::printf("sky %s: none\n", name.c_str()); return 1; }
+            std::printf("sky %s: %s + %s (%s), %zu vertices, %zu triangles, diffuse %ux%u, sun %ux%u\n", name.c_str(), sky->model.c_str(),
+                        sky->texture_set.c_str(), sky->shader.c_str(), sky->vertices.size(), sky->indices.size() / 3, sky->textures[0].width,
+                        sky->textures[0].height, sky->textures[1].width, sky->textures[1].height);
+            const auto side = std::filesystem::path("private/retail-sky") / (name + ".s3skater");
+            if (std::filesystem::is_regular_file(side)) {
+                const auto s = load_skater_model(side);
+                std::size_t pos = 0, uv = 0;
+                for (std::size_t k = 0; k < std::min(s.vertices.size(), sky->vertices.size()); ++k) {
+                    for (int c = 0; c < 3; ++c) pos += s.vertices[k].position[c] != sky->vertices[k].position[c];
+                    for (int c = 0; c < 2; ++c) uv += std::fabs(s.vertices[k].uv[c] - sky->vertices[k].uv[c]) > 1e-6f;
+                }
+                std::printf("  sidecar: %zu vertices, %zu triangles, indices %s, position components differing %zu, uv components differing %zu, "
+                            "textures %ux%u / %ux%u\n", s.vertices.size(), s.indices.size() / 3, s.indices == sky->indices ? "identical" : "differ", pos, uv,
+                            s.textures.size() > 0 ? s.textures[0].width : 0, s.textures.size() > 0 ? s.textures[0].height : 0,
+                            s.textures.size() > 1 ? s.textures[1].width : 0, s.textures.size() > 1 ? s.textures[1].height : 0);
+                if (s.textures.size() > 1)
+                    for (int k = 0; k < 2; ++k) { // level 0 decoded against the sidecar's RGBA
+                        const auto rgba = decode_texture_level(*sky->textures[k].original, 0);
+                        std::size_t differ = 0, maxd = 0;
+                        for (std::size_t b = 0; b < std::min(rgba.size(), s.textures[k].rgba.size()); ++b) {
+                            const std::size_t d = static_cast<std::size_t>(std::abs(int(rgba[b]) - int(s.textures[k].rgba[b])));
+                            differ += d != 0;
+                            maxd = std::max(maxd, d);
+                        }
+                        std::printf("  texture %d: %zu / %zu bytes differ (max %zu)\n", k, differ, rgba.size(), maxd);
+                    }
+            }
+            return 0;
+        } else if (std::string(argv[i]) == "--tex-scan") { // every Tex cell read whole: bytes, time, textures, cube maps and their cells
             WorldArchive world(argv[1], argv[2]);
             const AtocTable& table = world.table("Tex");
             std::unordered_map<std::uint64_t, const AtocRecord*> records;

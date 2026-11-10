@@ -231,12 +231,16 @@ See `research/SKATE2_REFERENCE.md` for the inspected source map and limitations.
   cc_financial.rgb absent; cc_petes.rgb stays opt-in --shipped-colour-cube.
   Bloom runs before UI/FE blur, with original threshold/intensity inputs.
 
-- World textures and streaming (2026-11-10, branch world-streaming; research/WORLD_STREAMING_TEXTURES.md): a district's textures are
-  read from the game's own world streams (content/worldDIST_<map>.big or the DLC pack), kept in their stored DXT / 565 / 8888 format
-  with the game's mips (Vulkan BCn), never from the .skate's RGBA; TU3's Tex stream swaps high-resolution copies in around the
-  skater (4 nearest 100 m Tex cells). Collision and geometry stay resident (HOST). `--no-world-textures` restores the old path for
-  comparisons. Time load / pipeline numbers WITHOUT `--validation` (the layer adds ~1.3 s to the map pipelines); count validation
-  messages in separate runs.
+- World districts and streaming (2026-11-10, branch world-streaming; research/WORLD_STREAMING_TEXTURES.md sections 8-9): the game
+  runs a district from the retail world stream (content/worldDIST_<map>.big or the DLC pack): geometry, materials, lightmaps,
+  frames, collision, rails, start and textures (stored DXT / 565 / 8888 with the game's mips, Vulkan BCn) are read at run time by
+  assets/world_district.cpp; a map path `<District>.skate` only names the district (the file need not exist). The converted
+  .skate is a HOST fallback behind `--skate-package` (field-identical for all 10 base districts except environmentsimple frames,
+  which natively all take their stored RX2 frame). TU3's Tex stream swaps high-resolution copies in around the skater (4 nearest
+  100 m Tex cells, each read whole on request; no index, no cache file). Collision and geometry stay resident (HOST).
+  `--no-world-textures` keeps the package's RGBA for comparisons. Time load / pipeline numbers WITHOUT `--validation` (the layer
+  adds ~1.3 s to the map pipelines); count validation messages in separate runs. New code that needs a district map should test
+  `viewer::map_available(path)`, not `std::filesystem::exists(path)`.
 - Back-face culling (2026-11-04): TU3's cull state is per effect / technique / pass, never per material (research/CULLING.md).
   World effects cull back faces (Xenos cullmode 5 = VK BACK here) except tree / treeanimate / vertexanimate / trafficlight /
   park alpha test; `environmentsimple.alphatest` DOES cull, and the user chose to keep that (no host two-sided exception,
