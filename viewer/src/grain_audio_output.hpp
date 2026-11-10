@@ -4,6 +4,7 @@
 #pragma once
 
 #include "grain_audio_assets.hpp"
+#include "aems_env_bus.hpp"
 #include "mixmap_runtime.hpp"
 #include "audio_capture.hpp"
 #include "audio_device.hpp"
@@ -212,6 +213,11 @@ class BoardRollingAudio {
     bool mixmap_zero_level_{};
     bool manual_latch_{};
     float turn_intensity_{}, brake_intensity_{};
+    // Grain chain graph 2 (sub_824C8878): Sub0 -> Sen0 (FlangeSub A) -> Sen0 (env bus) -> Pn21 -> Sen0. The env Sen0
+    // level is SkateBoard GetVolumeFromMixer(13) / 32767, so the rolling bed feeds the reverb like every voice does.
+    float env_level_{};
+    std::shared_ptr<EnvSendQueue> env_queue_;
+    std::uint32_t env_probe_{};
 
     static std::unique_ptr<MixMapRuntime> load_mixmap(const std::filesystem::path& db_big) {
         const auto path = db_big.parent_path().parent_path() / "audio" / "MixMapSK8.mxb";
@@ -332,6 +338,14 @@ class BoardRollingAudio {
         for (std::size_t i = 0; i < mono.size(); ++i) {
             mono[i] = bus[0][i] * master_gain_ * user_gain_ * kRollingCalibration;
             block_peak = std::max(block_peak, std::abs(mono[i]));
+        }
+        if (!env_queue_ && env_probe_++ % 64u == 0u)
+            if (const auto env = SharedEnvBus::current()) env_queue_ = env->register_producer();
+        if (env_queue_) {
+            env_detail::Mono send{};
+            if (env_level_ > 0.f)
+                for (std::size_t i = 0; i < send.size() && i < mono.size(); ++i) send[i] = mono[i] * env_level_;
+            env_queue_->push(send);
         }
         ++rendered_blocks_;
         if (block_peak > 1e-6f) ++nonzero_blocks_;
@@ -456,6 +470,8 @@ public:
         const float level_a = mixmap_ ? static_cast<float>(mixmap_->level(board, 1)) / 32767.f : 1.f;
         const float level_b = mixmap_ ? static_cast<float>(mixmap_->level(board, 2)) / 32767.f : 0.f;
         const float pitch = mixmap_ ? static_cast<float>(mixmap_->pitch_4096(board, 3)) / 4096.f : 1.f;
+        env_level_ = mixmap_ ? static_cast<float>(std::clamp(mixmap_->level(board, 13), 0, 32767)) / 32767.f : 0.f;
+        if (env_debug_enabled() && update_calls_ % 600u == 0u) std::cout << "BOARD_ROLLING env level13=" << env_level_ << " gain_a=" << level_a << '\n';
         last_mixmap_gain_a_ = level_a;
         last_mixmap_gain_b_ = level_b;
         last_mixmap_pitch_ = pitch;

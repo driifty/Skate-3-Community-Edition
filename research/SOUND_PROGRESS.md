@@ -101,6 +101,40 @@ the main checkout); build `skate 3 cpp\.TESTING BUILDS\builds\sounds` (VS 2022 g
 
 ## Log
 
+### 2026-11-10 (later) — "I think the reverb is just fucked completely, look exactly how the game does it"
+
+Re-checked the env network against TU3 itself (IDB copy, partial symbols), not the Rust model:
+- Preset struct `Sk8::Audio::tEnvRvrbPresetParms` (0xD4, 53 named fields) and `GlobalEffects` (0x43C) are in the IDB.
+  `SFXObj_Reverb::VerbInit` 824DE140 fills it from the aud_reverb record by the same offsets the port uses;
+  `GlobalEffects::SetReverbParms` 8248DD18 posts it; `VerbUpdate` 824DE400 / `UpdateReverb` 8248D770 re-post fxlevel,
+  notch freq, the filt gains (record +44 / +8) and pans, the tap delays and tap pans 270 / 90. Same as the port.
+- Graph (`CreateReverbVoice` 8248EEE8; FourCCs Sus0 Sen0 Gai0 PI20 Del0 RM10 HI20 LI20 Pn21): EnvSendSub (Sus0, 2 Sen0)
+  -> EnvSub x2 (Gai0 fxgain, PI20 notch, Sen0 reverb / tap0 / tap1) -> RvrbSub x2 (Del0 max 0.16 s, RM10 1 channel,
+  Gai0, 2 Sen0) -> rvrbfiltsub x4 (HI20, LI20, Gai0, Pn21 6 out, Sen0) and rvrbdelaysub x4 (Del0 max 0.46 s, HI20,
+  LI20, Gai0, Pn21, Sen0). The reverb is mono; both filt outputs take the same signal (port: same).
+- LFO task (`RWAudioLFOTask::RwAudioCoreTimer` 82490B60, `LFOParms` {cycletime, curtime, depth, base, maxrange, out,
+  plugin, attribute}): out = base + maxrange x depth x sin(2 pi curtime / cycletime). Notch base = maxrange = f;
+  delay base = maxrange = d; pan LFOs drive the *taps'* Pn21 with base 270 / 90, maxrange 90, the right one starting at
+  half a period (`PLUGINLFOTYPES` enum). Same as the port.
+- ReverbModel1: comb kernel 82B399D0 = w = x - a_M w[n-D] - a_1 w[n-1], y += scale (w[n-D] + b w[n-D-1]) with
+  `ConfigureModel` 82B2F150 setting a_1 = -g1, a_M = -g2, b = -g1, scale = 1/6; g1 (`CalculateG1Values` 82B2F2C8:
+  0.08 / 0.92 row blend at 48 kHz, brightness divide only on a brightness change), g2 = (1 - g1)(1 - 0.366/T)
+  (82B2F590), delays = primes > 48000 d / 344.8 (82B2FEA8), distances (82B2FE00); all-pass 82B389A0 g 0.7, 288
+  samples, x 2/channels = 2.0 (82B2FF88). Delay (82B3CF58): w = x + fb t, y = t, whole samples. PeakingIir2 (82B2C658):
+  RBJ with A = sqrt(gain), bypass at gain 1. All identical to `aems_env_bus.hpp`.
+- Region lookup at the University spawn (294.6, -432.6): tile [320, -448] quadtree path 1,2 -> reverb16
+  (C1B2248F0522A937, T 0.37 s, pre-delay 0.125 s, taps 0.16 / 0.175 s x 1.5): a short slap-back pocket; most of
+  University is reverb01. Hidden capture: the env return trails the dry seams by 172-180 ms (= the taps), no gaps or
+  clicks; scale (Reverb out4) = 0.63.
+- FOUND (inputs, not the network): TU3 also feeds the env bus from the board grain chain graph 2 (env Sen0 =
+  SkateBoard GetVolumeFromMixer(13) / 32767, `sub_824C8878`), the Wheels submix (env Sen0 = Wheels
+  GetVolumeFromMixer(3) / 32767, `UpdateSubmix` 824CE488) and the FlangeSub returns' first Sen0. The port sent none of
+  them. FIXED: BoardRollingAudio, WheelsAudio and the AEMS mixers' flange return now send (level 13 measured 0.079).
+- Measured with SKATE3_ENV_DEBUG=1 (new): the AEMS mixers that send sit 14-20 dB under their dry; seven mixers send
+  nothing (sense_of_speed: WetFX = 0 in TU3 too). Retail Send A / gain ratio (env-bus spec) is 6-15 dB, so the other
+  zero-send classes' FX words need a per-class TU3 check. FootStep SubMix env level: posted outside
+  `UpdateFootSplices` 82494C08 (not found yet).
+
 ### 2026-11-10 (late night) — "the audio sounds off, double check how you're playing it"
 
 - Checked the playback chain: the AEMS voice mixer resamples by each sample's own rate to 48 kHz, its per-voice HPF / LPF

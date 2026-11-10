@@ -24,7 +24,8 @@ struct WheelsFrame {
     float speed{};                  // m/s
     bool in_air{}, in_manual{}, holding{}, performing_trick{}, skitching{};
 };
-struct WheelsMix { std::int32_t level1{}, level5{}, level6{}, level7{}, pitch2{4096}; };
+// level3: UpdateSubmix 824CE488 posts the Wheels submix env Sen0 (plugin 4) = GetVolumeFromMixer(3) / 32767.
+struct WheelsMix { std::int32_t level1{}, level5{}, level6{}, level7{}, pitch2{4096}, level3{}; };
 
 class WheelsAudio {
     struct Voice { std::shared_ptr<const MusicPcm> pcm; double pos{}; float gain{}, pitch{1.f}; bool done{}; };
@@ -37,9 +38,17 @@ class WheelsAudio {
     mutable std::mutex mutex_;
     std::uint64_t starts_{};
     float peak_{};
+    // The Wheels submix (CreateWheelsSubmix 824CE108: Sub0 -> PI20 -> PI20 -> Sen0 FlangeSub A -> Sen0 env -> Pn21 -> Sen0)
+    // feeds the environment bus at Wheels level 3 (UpdateSubmix 824CE488).
+    float env_level_{};
+    std::shared_ptr<EnvSendQueue> env_queue_;
+    std::uint32_t env_probe_{};
 
     void render(std::array<float, kAemsFlipBlockSamples>& block) {
         std::lock_guard lock(mutex_);
+        if (!env_queue_ && env_probe_++ % 64u == 0u)
+            if (const auto env = SharedEnvBus::current()) env_queue_ = env->register_producer();
+        env_detail::Mono send{};
         for (auto& v : voices_) {
             if (!v || v->done) continue;
             const auto& lr = v->pcm->lr;
@@ -51,10 +60,12 @@ class WheelsAudio {
                 const float t = static_cast<float>(v->pos - static_cast<double>(at));
                 const float s = (lr[at * 2] + (lr[at * 2 + 2] - lr[at * 2]) * t) * (1.f / 32768.f) * g;
                 block[i * 2] += s; block[i * 2 + 1] += s;
+                send[i] += s * env_level_;
                 peak_ = std::max(peak_, std::abs(s));
                 v->pos += step;
             }
         }
+        if (env_queue_) env_queue_->push(send);
     }
     void process(std::size_t type, bool play, float speed, std::int32_t level, std::int32_t pitch) {
         auto& playing = playing_[type];
@@ -93,6 +104,7 @@ public:
     // Once per frame after the MixMap tick (ProcessUpdate).
     void update(const WheelsFrame& f, const WheelsMix& mix) {
         std::lock_guard lock(mutex_);
+        env_level_ = static_cast<float>(std::clamp(mix.level3, 0, 32767)) / 32767.f;
         const auto level = f.performing_trick ? mix.level5 : f.holding ? mix.level6 : f.skitching ? mix.level7 : mix.level1;
         process(0, f.in_air, f.speed, level, mix.pitch2);
         process(1, f.in_manual, f.speed, level, mix.pitch2);

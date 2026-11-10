@@ -24,6 +24,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <deque>
 #include <filesystem>
 #include <iostream>
@@ -34,6 +35,11 @@
 #include <vector>
 
 namespace skate3::viewer::audio {
+// SKATE3_ENV_DEBUG=1: per-mixer dry vs env-send levels and the board's level-13 send in the log.
+inline bool env_debug_enabled() {
+    static const bool on = [] { char* v = nullptr; std::size_t n = 0; const bool set = _dupenv_s(&v, &n, "SKATE3_ENV_DEBUG") == 0 && v; std::free(v); return set; }();
+    return on;
+}
 namespace env_detail {
 inline constexpr std::size_t kBlock = 256;
 using Mono = std::array<float, kBlock>;
@@ -415,7 +421,7 @@ class SharedEnvBus {
         for (const float s : master) output_peak_ = std::max(output_peak_, std::abs(s));
         if (++blocks_ % 1875u == 0u) { // ~10 s
             std::cout << "ENV_BUS send peak=" << input_peak_ << " reverb peak=" << output_peak_ << " preset=" << std::hex
-                      << sides_[current_].preset.value_or(0) << std::dec << '\n';
+                      << sides_[current_].preset.value_or(0) << std::dec << " scale=" << scale_ << " producers=" << live.size() << '\n';
             input_peak_ = output_peak_ = 0.f;
         }
     }

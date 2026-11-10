@@ -204,6 +204,11 @@ class AemsFlipVoiceMixer {
     // (aems-voice-graph-spec.md; skate-audio mixer.rs). Attached once the host has created the bus.
     std::shared_ptr<EnvSendQueue> env_send_;
     std::uint32_t env_probe_{};
+    // SKATE3_ENV_DEBUG: dry vs env-send energy of this mixer, printed every ~10 s.
+    double debug_dry_{}, debug_env_{};
+    std::uint32_t debug_blocks_{};
+    std::uint32_t debug_slot_{};
+    static bool env_debug() { return env_debug_enabled(); }
     static constexpr float kInv32767 = 1.f / 32767.f;
     static constexpr float kDegreesPerUnit = 360.f / 65536.f;
 
@@ -322,6 +327,10 @@ public:
                 sample = voice.low_pass.process(voice.high_pass.process(sample, i), i);
                 float release_gain = 1.f;
                 if (env_send_ && voice.fx != 0.f) { env[i] += sample * voice.master * voice.fx * user_gain_ * release_gain; env_any = true; }
+                if (env_debug()) {
+                    const float d = sample * gain, e = sample * voice.master * voice.fx * user_gain_;
+                    debug_dry_ += static_cast<double>(d) * d; debug_env_ += static_cast<double>(e) * e; debug_slot_ = voice.slot;
+                }
                 if (voice.releasing) {
                     release_gain = static_cast<float>(voice.release_frames) * (1.f / 16.f);
                     if (--voice.release_frames == 0) {
@@ -338,11 +347,20 @@ public:
                 advance();
             }
         }
-        if (env_send_) { if (!env_any) env.fill(0.f); env_send_->push(env); }
         for(auto& v:voices_)if(v.flange_b_route&&flange_b_.enabled())v.flange_send.finish();
         for(float x:flange_input)flange_input_peak_=std::max(flange_input_peak_,std::abs(x));
         flange_env_.fill(0.f);
         flange_b_.render(flange_input,flange_active,flange_env_);
+        // FlangeSub (sub_82490270): its first Sen0 sends the flanged signal into the env bus (aems-env-bus-spec §7).
+        if (flange_active) for (std::size_t i = 0; i < env.size() && i < flange_env_.size(); ++i) { env[i] += flange_env_[i]; env_any = env_any || flange_env_[i] != 0.f; }
+        if (env_send_) { if (!env_any) env.fill(0.f); env_send_->push(env); }
+        if (env_debug() && ++debug_blocks_ % 1875u == 0u && debug_dry_ > 0.0) {
+            const double n = 1875.0 * kAemsFlipBlockFrames;
+            std::cout << "ENV_SEND mixer=" << static_cast<const void*>(this) << " slots=" << samples_.size() << " last_slot=" << debug_slot_
+                      << " dry_rms=" << std::sqrt(debug_dry_ / n) << " env_rms=" << std::sqrt(debug_env_ / n)
+                      << " env_vs_dry_db=" << (debug_env_ > 0.0 ? 10.0 * std::log10(debug_env_ / debug_dry_) : -120.0) << '\n';
+            debug_dry_ = debug_env_ = 0.0;
+        }
         if(flange_active){
             // HOST stereo fold of native centre-only Pn21 return; no eEQ is invented.
             constexpr float centre=0.7071067811865475244f;

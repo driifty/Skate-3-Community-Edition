@@ -6720,7 +6720,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     wf.in_manual=audio_manual_balance;
                     wf.performing_trick=audio_trick_active;
                     wheels_audio->update(wf,{board_audio->mix_level(wk,1),board_audio->mix_level(wk,5),board_audio->mix_level(wk,6),
-                                             board_audio->mix_level(wk,7),board_audio->mix_pitch(wk,2)});
+                                             board_audio->mix_level(wk,7),board_audio->mix_pitch(wk,2),board_audio->mix_level(wk,3)});
                 }
                 if(board_rattle_audio&&board_audio){ // SFXObj_SkateBoard Rolling_Rattle_Class (object state 1 / 0 = 0x40010000)
                     constexpr auto bk=viewer::audio::mixmap_keys::obj(1,0,0);
