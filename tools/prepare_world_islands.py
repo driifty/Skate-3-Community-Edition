@@ -120,7 +120,7 @@ def model_islands(d):
     recs = toc(d)
     model = [r for r in recs if r[5] == 0x00EB0001]
     if len(model) != 1:
-        raise ValueError('model asset without one tRModelData')
+        return None  # not a single-model arena: its meshes (if converted) get HOST blocks at run time
     o = model[0][0]
     _, meshes, _, islands = struct.unpack_from('>4H', d, o + 0x30)
     table = o + struct.unpack_from('>I', d, o + 0x24)[0]
@@ -172,19 +172,29 @@ def main():
     with tempfile.TemporaryDirectory(prefix='s3islands-') as tmp:
         stream = a.big
         if a.big.is_file():
+            # data/content/world/stream/<district>/<district>_Pres.xst + cPres_*.xsf (a DLC archive holds several districts, with
+            # their own spellings: Dist_Zen, DLC_DW_MegaCompund; pass --district for those).
             archive = BigArchive(a.big)
-            wanted = [e for e in archive.entries if e.path.lower().endswith('_pres.xst') or '/cpres_' in e.path.lower()]
-            for e in wanted:
-                target = Path(tmp) / Path(e.path).name
-                target.write_bytes(archive.read(e))
+            for e in archive.entries:
+                parts = e.path.replace('\\', '/').split('/')
+                if len(parts) < 2 or parts[-2].lower() != district.lower():
+                    continue
+                low = parts[-1].lower()
+                if low == f'{district.lower()}_pres.xst' or (low.startswith('cpres_') and low.endswith('.xsf')):
+                    (Path(tmp) / parts[-1]).write_bytes(archive.read(e))
+                    district = parts[-2]
             stream = Path(tmp)
         assets = [x for x in load_district_stream(stream, 'Pres', district) if x.record.asset_type == ASSET_TYPE_MODEL]
 
-    records, covered = [], np.zeros(triangles, dtype=bool)
+    records, covered, skipped = [], np.zeros(triangles, dtype=bool), 0
     for model_index, asset in enumerate(assets):
         d = asset.data
         header = struct.unpack_from('>i', d, 0x44)[0]
-        box, area, by_info = model_islands(d)
+        islands = model_islands(d)
+        if islands is None:
+            skipped += 1
+            continue
+        box, area, by_info = islands
         parsed = parse_rx2(d, source_path=None, strict=False)
         for mesh_index, mesh in enumerate(parsed.meshes):
             m = by_info[mesh.source_offsets['mesh_info']]
@@ -219,7 +229,7 @@ def main():
         for r in records:
             f.write(struct.pack('<3I10f', *r))
     print(f'{out}: {name} {len(records)} islands over {int(covered.sum())} of {triangles} triangles '
-          f'({len(assets)} retail models)')
+          f'({len(assets) - skipped} retail models' + (f', {skipped} model assets without one tRModelData skipped)' if skipped else ')'))
     if int(covered.sum()) != triangles:
         print(f'WARNING: {triangles - int(covered.sum())} triangles have no island (HOST blocks at run time)')
 

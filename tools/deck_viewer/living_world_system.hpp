@@ -189,7 +189,12 @@ public:
         if (census_) {
             for (const auto& recipe : census_->recipes(false)) {
                 const auto model = pedestrian_dir / (recipe + ".s3skater");
-                if (std::filesystem::exists(model) && peds_.size() < policy.pedestrian_cap) { peds_.push_back({recipe, model}); peds_.back().look.model = census_->look(recipe); }
+                if (std::filesystem::exists(model) && peds_.size() < policy.pedestrian_cap) {
+                    peds_.push_back({recipe, model});
+                    peds_.back().look.model = census_->look(recipe);
+                    // The recipe's LOD 2 (livingworld recipes `<lod idx=0|2>`, tools/livingworld/convert_peds.py <recipe>.lod2.s3skater).
+                    if (const auto lod2 = pedestrian_dir / (recipe + ".lod2.s3skater"); std::filesystem::exists(lod2)) peds_.back().lod2_model = lod2;
+                }
             }
             if (roads_)
                 for (const auto& recipe : census_->recipes(true)) {
@@ -300,7 +305,10 @@ public:
     // Extra actor bundles in instance order (append to ViewerOptions::extra_actor_models; remember the first index).
     std::vector<std::filesystem::path> models() const {
         std::vector<std::filesystem::path> out;
-        for (const auto& p : peds_) out.push_back(p.model);
+        for (const auto& p : peds_) {
+            out.push_back(p.model);
+            if (!p.lod2_model.empty()) out.push_back(p.lod2_model);
+        }
         for (const auto& c : cars_) out.push_back(c.model);
         for (const auto& a : ais_) { out.push_back(a.model); out.push_back(a.board); }
         return out;
@@ -338,9 +346,16 @@ public:
         std::size_t i = first;
         for (auto& p : peds_) {
             p.actor.instance = i++;
+            if (!p.lod2_model.empty()) p.lod2_instance = i++;
             if (ped_bank_)
                 p.actor.binding = Binding::make(*ped_bank_, viewer.extra_actor_joint_names(p.actor.instance), viewer.extra_actor_joint_parents(p.actor.instance),
                                                 viewer.extra_actor_inverse_bind(p.actor.instance), "PEDESTRIAN_RIG_TPOSE", "Hips");
+            // The LOD 2 bundle is posed from the same bank pose through its own binding (its own inverse binds); a bundle whose joint
+            // table differs from LOD 0's is never drawn (HOST: female_business_2-like conversion quirks).
+            if (p.lod2_instance && ped_bank_ && viewer.extra_actor_joint_names(*p.lod2_instance) == viewer.extra_actor_joint_names(p.actor.instance))
+                p.lod2_binding = Binding::make(*ped_bank_, viewer.extra_actor_joint_names(*p.lod2_instance), viewer.extra_actor_joint_parents(*p.lod2_instance),
+                                               viewer.extra_actor_inverse_bind(*p.lod2_instance), "PEDESTRIAN_RIG_TPOSE", "Hips");
+            else p.lod2_usable = false;
             p.archetype = archetype_of(p.recipe);
         }
         for (auto& c : cars_) {
@@ -489,8 +504,30 @@ public:
         for (const auto& p : peds_) {
             const float o = p.active ? opacity(p.look, p.actor.world) : 0.f;
             note("pedestrian", p.recipe, p.shown, o, p.actor.world, p.active, p.gone);
-            viewer.set_extra_actor_poses(p.actor.instance, o > 0.f ? p.actor.palette(*ped_bank_) : std::vector<Mat4>{});
-            viewer.set_extra_actor_look(p.actor.instance, p.look.red, p.look.blue, o);
+            // SceneRenderView::UpdateEntityLOD 827E1D60 / PresentationEntity::UpdateLOD 8277E8C8 (research/RENDER_CULL_LOD.md 1.4):
+            // the squared camera distance against renderview's character distances, then down to the first LOD with parts
+            // (a pedestrian has LOD 0 and LOD 2). No hysteresis. HOST: the distance runs to the trajectory placement (TU3: the
+            // entity position); no replay forcing (TU3 draws LOD 0 in replays).
+            int lod = 0;
+            if (p.lod2_instance && p.lod2_usable && character_lod_ && o > 0.f) {
+                const float dx = p.actor.world[12] - eye.x, dy = p.actor.world[13] - eye.y, dz = p.actor.world[14] - eye.z;
+                const float d2 = dx * dx + dy * dy + dz * dz;
+                const auto& t = *character_lod_;
+                lod = d2 >= t[0] * t[0] ? (d2 >= t[1] * t[1] ? 2 : 1) : 0;
+                if (lod == 1) lod = 0; // no LOD 1 parts
+            }
+            if (lod != p.drawn_lod) { ++lod_switches_; p.drawn_lod = lod; }
+            std::vector<Mat4> palette;
+            if (o > 0.f && p.actor.clip) {
+                const auto globals = ped_bank_->globals(p.actor.locals(*ped_bank_));
+                palette = (lod == 2 ? p.lod2_binding : p.actor.binding).palette(p.actor.world, globals);
+            }
+            viewer.set_extra_actor_poses(p.actor.instance, lod == 0 ? palette : std::vector<Mat4>{});
+            viewer.set_extra_actor_look(p.actor.instance, p.look.red, p.look.blue, lod == 0 ? o : 0.f);
+            if (p.lod2_instance) {
+                viewer.set_extra_actor_poses(*p.lod2_instance, lod == 2 ? std::move(palette) : std::vector<Mat4>{});
+                viewer.set_extra_actor_look(*p.lod2_instance, p.look.red, p.look.blue, lod == 2 ? o : 0.f);
+            }
         }
         for (const auto& c : cars_) {
             const float o = c.active ? opacity(c.look, c.vehicle.world) : 0.f;
@@ -603,6 +640,12 @@ public:
         return std::nullopt;
     }
     std::size_t pedestrian_slots() const { return peds_.size(); }
+    // renderview's character LOD distances (0xF412FC7B191F16C8: 15, 15, 25 m; SceneRenderView::GetLODDistancesFromAttrib 827E1AD8).
+    // Unset: every pedestrian stays LOD 0 (the pre-LOD behaviour).
+    void set_character_lod_distances(std::array<float, 3> d) { character_lod_ = d; }
+    // Pedestrians currently drawn with their LOD 2 bundle, and LOD changes so far (diagnostics).
+    std::size_t lod2_drawn() const { std::size_t n = 0; for (const auto& p : peds_) n += p.drawn_lod == 2; return n; }
+    std::size_t lod_switches() const { return lod_switches_; }
     std::size_t vehicle_slots() const { return cars_.size(); }
     std::size_t ai_skater_slots() const { return ais_.size(); }
 
@@ -618,6 +661,12 @@ private:
     struct PedSlot {
         std::string recipe;
         std::filesystem::path model;
+        // TU3 LOD (research/RENDER_CULL_LOD.md 1.4): the recipe's LOD 2 bundle, its viewer instance and binding.
+        std::filesystem::path lod2_model;
+        std::optional<std::size_t> lod2_instance;
+        Binding lod2_binding;
+        bool lod2_usable = true;
+        mutable int drawn_lod = 0;
         std::string archetype;
         Pedestrian actor;
         Look look;
@@ -1715,6 +1764,8 @@ private:
     const Census* census_ = nullptr;
     const Roads* roads_ = nullptr;
     std::vector<PedSlot> peds_;
+    std::optional<std::array<float, 3>> character_lod_;
+    mutable std::size_t lod_switches_ = 0;
     std::vector<CarSlot> cars_;
     std::vector<AiSlot> ais_;
     const ClipBank* ped_bank_ = nullptr;

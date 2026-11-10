@@ -1471,6 +1471,20 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(lw_list_clips&&lw_skaters){std::cout<<"LIVING_WORLD skater clips:";for(const auto n:lw_skaters->clip_names())std::cout<<' '<<n;std::cout<<'\n';}
             lw_system.emplace(policy,lw_census?&*lw_census:nullptr,lw_roads?&*lw_roads:nullptr,"private/livingworld/peds","private/livingworld/vehicles",ais,"private/retail-board/board.s3skater",called,lw_leader_model);
             for(const auto& m:lw_system->models())options.extra_actor_models.push_back(m);
+            // TU3 character LOD (research/RENDER_CULL_LOD.md 1.4): rendering/renderview 0xF412FC7B191F16C8, the distances
+            // SceneRenderView::GetLODDistancesFromAttrib 827E1AD8 reads; without them every pedestrian stays LOD 0.
+            if(options.game_big_dir)try{
+                const auto db=assets::load_attrib_database(*options.game_big_dir/"db.big");
+                const auto* view=db.find_collection("rendering","renderview");
+                const auto field=view?db.resolve_field(*view,0xF412FC7B191F16C8ull):std::nullopt;
+                if(field&&field->value&&field->value->array&&field->value->array->items.size()>=3){
+                    std::array<float,3> d{};
+                    for(std::size_t k=0;k<3;++k){const auto& b=field->value->array->items[k];
+                        d[k]=std::bit_cast<float>(std::uint32_t(b[0])<<24|std::uint32_t(b[1])<<16|std::uint32_t(b[2])<<8|std::uint32_t(b[3]));}
+                    lw_system->set_character_lod_distances(d);
+                    std::cout<<"LIVING_WORLD character LOD distances "<<d[0]<<' '<<d[1]<<' '<<d[2]<<" m (rendering/renderview)\n";
+                }else std::cout<<"LIVING_WORLD character LOD distances unavailable: pedestrians stay LOD 0\n";
+            }catch(const std::exception& e){std::cout<<"LIVING_WORLD character LOD distances unavailable: "<<e.what()<<'\n';}
             std::cout<<"LIVING_WORLD population: census "<<(lw_census?lw_census->keys.size():0)<<" keys, roads "<<(lw_roads?lw_roads->roads.size():0)<<", navmesh "<<(lw_nav?lw_nav->polygons.size():0)<<" polygons; slots: "
                      <<lw_system->pedestrian_slots()<<" pedestrians, "<<lw_system->vehicle_slots()<<" vehicles, "<<lw_system->ai_skater_slots()<<" ambient AI skaters\n";
         }catch(const std::exception& e){std::cout<<"LIVING_WORLD population unavailable: "<<e.what()<<'\n';lw_system.reset();}
@@ -8649,6 +8663,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             if(const auto hit=viewer.collision().debug_raycast({x,y,z},{0.f,-1.f,0.f},depth))return hit->point.y; // HOST ground probe
                             return std::nullopt;});
                         if(dt>0.f||!lw_posed){lw_system->pose(viewer);lw_posed=true;} // nothing moves between physics ticks
+                        { // diagnostics (with SKATE3_GPU_TIMING / SKATE3_RENDER_STATS): pedestrians drawn at LOD 2 (research/RENDER_CULL_LOD.md 1.4)
+                            static const bool lod_stats=[]{bool on=false;for(const char* name:{"SKATE3_GPU_TIMING","SKATE3_RENDER_STATS"}){char* e=nullptr;std::size_t len=0;
+                                if(_dupenv_s(&e,&len,name)==0&&e&&*e&&*e!='0')on=true;std::free(e);}return on;}();static unsigned lod_ticks=0;
+                            if(lod_stats&&dt>0.f&&++lod_ticks%300==0)std::cout<<"LIVING_WORLD_LOD pedestrians "<<lw_system->pedestrian_slots()<<" at LOD 2 "
+                                <<lw_system->lod2_drawn()<<" switches "<<lw_system->lod_switches()<<'\n';
+                        }
 #if defined(SKATE3_HAS_SKATER_DRIVES)
                         if(dt>0.f&&lab.skater()){ // ==== skater contact ==== the capsules within 5 m (HOST range) for the next ticks
                             std::vector<research::DeckLab::ExternalCapsule> capsules;lw_capsule_peds.clear();
