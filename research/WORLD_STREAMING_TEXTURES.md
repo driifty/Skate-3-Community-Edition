@@ -282,13 +282,18 @@ Retire clock check (after the switch to counting submissions): a 900-frame `--va
 
 ## 7. Next
 
-- Pres / Sim cell residency with the proxy world (`proxy<D>_100_Proxy.big`, with cull-lod): the reading is per cell already.
-- The water PCA table (section 9; its source is the TU3 image, not the disc) and the remaining blockers of section 9.
+- Draw the proxy world beyond the 5 x 5 full-detail Pres cells (the data is read: section 12; the per-frame choice and a
+  `proxyworld_defaultPS` native program are the draw side's, cull-lod), then Pres / Sim cell residency.
+- The Create-A-Skater set (`private/cas/CreateSkater.skate`, pack_createskater.py) is the model + texture set
+  `world/models/DIST_CreateSakter` in miscload.big, readable like the sky scenery; parity needs the packer's HOST placement
+  (moved to the origin, turned 90 degrees about Y) and its environment.* frames, which map_writer took from the unturned vertex data.
+- The water PCA table (section 9): its source is the TU3 executable image, which needs the XEX loader (ReXGlue SDK); not a data file.
 - The live Create-A-Skater build (cas_live_skater.hpp, decode_cas_texture) keeps RGBA in the set: attach originals where it uses a
   texture unchanged.
-- Pass a location / teleport destination as the first stream focus (5.5).
 - The one texture whose level 0 differs from the package (`0x2c70170a00060009`, 16x16 8888 Pres).
 - Measure at an uncapped, unshared frame rate (the hidden runs here sat at ~30 fps with other viewers on the GPU).
+- Done since the list was written: the first stream focus of a Challenge Map arrival is its destination (commit 82e218e: one
+  236 ms load of the destination's cells instead of the spawn's and a double jump).
 
 ## 8. Native district: the district read from the retail world stream (2026-11-10, second step)
 

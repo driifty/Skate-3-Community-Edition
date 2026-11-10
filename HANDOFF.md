@@ -47,6 +47,10 @@ research/WORLD_STREAMING_TEXTURES.md; TU3 decompile report: side-session notes w
   pedestrian / vehicle textures matched to marquee.big / livingworld.big originals (attach_archive_originals). --living-world:
   texture_gpu_mb 368 -> 159, peak working set -370 MB, load 4.0 -> 3.7 s (actor bundles now read in one parallel offload),
   validation 0, ctest 163 / 163.
+- Also: a Challenge Map arrival streams its destination's texture cells first (82e218e); every sky from the game data, incl.
+  DLC_DW_MegaCompund's dome and its background mountains / mist / trees (the old path had an empty horizon there; 3c5beab, 7a5c1f5);
+  the proxy world (TU3's far LOD) readable: load_proxy_district, University 148k triangles, every texture via texture-reference
+  GUIDs (2ece600; drawing it is cull-lod's draw side, they were told). Final check: 8 harness scripts identical to the earlier runs.
 - District textures now come from the game's own world streams (content/worldDIST_<map>.big, DLC packs for DLC worlds): the stored
   DXT1/3/5, DXN, 565, 8888, 8 data with every stored mip (assets/xenos_texture: untile, byte swap, packed tails; 2,735 / 2,735
   University layouts equal their resource sizes, level 0 byte-identical to University.skate for 2,045 / 2,046), uploaded as Vulkan
