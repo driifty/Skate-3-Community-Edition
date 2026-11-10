@@ -929,6 +929,12 @@ std::vector<std::uint8_t> WorldArchive::read_asset(const StreamSlotIndex& index,
     return decode_sfil_asset(bytes, local, ref.total_size, cpu_size);
 }
 
+std::vector<std::uint8_t> WorldArchive::read_cell_file(std::string_view cell) const {
+    const BigEntry* be = big_->find(entry_key(std::string(cell) + ".xsf"));
+    if (!be) throw std::runtime_error("World: no cell " + std::string(cell));
+    return big_->read(*be);
+}
+
 std::vector<std::uint8_t> WorldArchive::read_stream_file(std::string_view file_name) const {
     const BigEntry* be = big_->find(entry_key(file_name));
     if (!be) return {};
