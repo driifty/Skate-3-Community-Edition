@@ -87,6 +87,13 @@ struct VisualMapData {
     std::uint32_t island_clusters{};
     // The district's anti-frustum quads (TU3 viz curtains; from the island sidecar), culled against each frame.
     std::vector<CurtainQuad> curtains;
+    // Per skater-model source triangle (skater->indices / 3), the position of its first index in the uploaded index buffer (opaque, then
+    // blended, then hair lists). attach_actor_instances reads it, then frees it.
+    std::vector<std::uint32_t> skater_triangle_position;
+    // Per extra actor instance (the living world's pedestrians, vehicles, AI skaters and their boards, in instance order): its index runs
+    // in the uploaded buffer (sorted, merged), across the actor / hat / board / blended / hair lists. The renderer leaves out the runs of
+    // instances that are hidden or outside a view (TU3's per-entity cull: the scene view 827FA630, the CSM cascades 827FC0E0).
+    std::vector<std::vector<IndexRun>> actor_instances;
 };
 
 VisualMapData build_visual_map(const assets::SkateMap&, const assets::SkaterModel* = nullptr);
@@ -120,6 +127,10 @@ MapCullData map_cull_from_world(const assets::SkateMap&, const assets::WorldCull
 // (host_draw_clusters, 256 triangles / 32 m) for the triangles no island covers (the sky, merged skate.Park objects). Returns the island
 // count; throws when an island is not one run of a list or its box misses one of its vertices (data that does not fit the package).
 std::uint32_t attach_island_clusters(VisualMapData&, std::span<const RetailIsland>);
+// Fills data.actor_instances: instance i owns the skater-model vertices [vertex_first[i], vertex_first[i] + vertex_count[i]) and every
+// triangle whose first corner is among them. Frees skater_triangle_position.
+void attach_actor_instances(VisualMapData&, const assets::SkaterModel&, std::span<const std::uint32_t> vertex_first,
+                            std::span<const std::uint32_t> vertex_count);
 // HOST blocks for the whole map (what the renderer uses without island data): opaque / blended map ranges.
 void make_host_clusters(const VisualMapData&, std::vector<DrawCluster>& opaque, std::vector<DrawCluster>& blend);
 // RECOVERED (research/CULLING.md): whether TU3 culls back faces for this Attribulator material ("environment.default"), i.e. whether

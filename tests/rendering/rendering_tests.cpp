@@ -1320,6 +1320,38 @@ void test_frustum_cull() {
     const auto partial = map_cull_from_world(package, world);
     require(partial.islands.size() == 2 && partial.meshes_matched == 1 && partial.meshes_unmatched == 1, "A mesh whose run length differs keeps no islands");
 
+    // Living-world instances: their index runs across the uploaded lists, and a range drawn without the excluded runs.
+    {
+        assets::SkaterModel crowd;
+        crowd.materials.push_back({"Retail_OuterTorso", 0, 0, .5f});
+        crowd.materials.push_back({"Rostral:pedestrian_high_stamp", 0, 0, .5f});
+        crowd.materials.push_back({"Rostral:pedestrian_alpha", 0, 2, .5f});
+        const std::uint32_t triangle_material[5] = {1, 2, 3, 2, 3}; // the player, instance 0 (opaque, blended), instance 1 (opaque, blended)
+        for (std::uint32_t t = 0; t < 5; ++t)
+            for (std::uint32_t v = 0; v < 3; ++v) {
+                assets::SkateVertex vertex{};
+                vertex.material = triangle_material[t];
+                crowd.indices.push_back(static_cast<std::uint32_t>(crowd.vertices.size()));
+                crowd.vertices.push_back(vertex);
+            }
+        auto stream = build_visual_map(assets::SkateMap{}, &crowd);
+        require(stream.skater_triangle_position.size() == 5, "Each skater triangle records its upload position");
+        const std::uint32_t first[2] = {3, 9}, count[2] = {6, 6};
+        attach_actor_instances(stream, crowd, first, count);
+        const std::uint32_t opaque = static_cast<std::uint32_t>(stream.opaque_indices.size());
+        require(stream.actor_instances.size() == 2 && stream.actor_instances[0].size() == 2 && stream.actor_instances[0][0].first == 3 &&
+                stream.actor_instances[0][0].count == 3 && stream.actor_instances[0][1].first == opaque && stream.actor_instances[1][0].first == 6 &&
+                stream.actor_instances[1][1].first == opaque + 3 && stream.skater_triangle_position.empty(),
+                "Instance runs: their opaque triangles after the player, their blended ones after the opaque list");
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> drawn;
+        const std::vector<IndexRun> excluded{{3, 3}, {9, 6}, {27, 9}};
+        for_each_unexcluded(0, 30, excluded, [&](std::uint32_t f, std::uint32_t n) { drawn.emplace_back(f, n); });
+        require(drawn == std::vector<std::pair<std::uint32_t, std::uint32_t>>{{0, 3}, {6, 3}, {15, 12}}, "A range is drawn around the excluded runs");
+        drawn.clear();
+        for_each_unexcluded(3, 3, excluded, [&](std::uint32_t f, std::uint32_t n) { drawn.emplace_back(f, n); });
+        require(drawn.empty(), "A wholly excluded range draws nothing");
+    }
+
     // Anti-frustums (Select_Antifrustums 827FD548 / GetAntiFrustumPlanes 827FD730): a unit quad at z = 0 seen from (0.5, 0.5, 5).
     FreeFlyCamera eye;
     eye.position = {0.5f, 0.5f, 5.f};

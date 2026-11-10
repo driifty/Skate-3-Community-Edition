@@ -143,6 +143,12 @@ struct FrameParams {
     // pass. Already in world space, material ids already rebased. Copied into the
     // current frame's host-coherent buffer after its fence; no simulation writes.
     std::span<const assets::SkateVertex> board_vertices;
+    // Per extra actor instance of the stream (VisualMapData::actor_instances order): whether it is posed this frame (a hidden one's slice
+    // holds collapsed vertices) and the world box of its posed vertices. The renderer leaves out hidden instances and those outside the
+    // view (scene: the camera frustum + anti-frustums) or a cascade tile (x / y planes): TU3's per-entity scene / CSM culls
+    // (research/RENDER_CULL_LOD.md 1.1). Empty: every instance is drawn as before.
+    struct ActorView { bool shown = false; Vec3 minimum{}, maximum{}; };
+    std::span<const ActorView> actor_instances;
     // board_vertices also covers the character (actor) ranges of the model:
     // draw them from the same dynamic stream with board_view_projection.
     bool board_stream_includes_actor = false;

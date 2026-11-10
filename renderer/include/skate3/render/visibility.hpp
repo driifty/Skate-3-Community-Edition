@@ -138,6 +138,24 @@ struct AntiFrustum { std::array<std::array<float, 4>, 5> planes{}; };
 void select_anti_frustums(std::span<const CurtainQuad>, const ViewFrustum&, float radius, std::vector<AntiFrustum>& out);
 bool box_behind_anti_frustum(const AntiFrustum&, Vec3 minimum, Vec3 maximum);
 
+// A run of the uploaded index buffer: [first, first + count) index positions.
+struct IndexRun { std::uint32_t first{}, count{}; };
+// Draws [first, first + count) without the parts covered by `excluded` (sorted, non-overlapping runs): calls draw(first, count) for each
+// remaining piece, in order.
+template <class Draw>
+void for_each_unexcluded(std::uint32_t first, std::uint32_t count, std::span<const IndexRun> excluded, Draw draw) {
+    std::uint32_t at = first;
+    const std::uint32_t end = first + count;
+    for (const IndexRun& e : excluded) {
+        if (e.first + e.count <= at) continue;
+        if (e.first >= end) break;
+        if (e.first > at) draw(at, e.first - at);
+        at = std::max(at, e.first + e.count);
+        if (at >= end) return;
+    }
+    if (at < end) draw(at, end - at);
+}
+
 // Per-frame result of culling a cluster list: the visible clusters merged into draw ranges (adjacent visible clusters of one cull
 // mode become one range; order unchanged, so the depth-test ties resolve as before), plus counters for the RENDER_STATS line.
 struct CulledRanges {

@@ -449,6 +449,12 @@ struct VulkanRenderer::Impl {
     std::vector<DrawCluster> map_opaque_clusters, map_blend_clusters;
     std::vector<ClusterGroup> map_opaque_groups, map_blend_groups; // runs of one retail model (group_clusters)
     std::vector<CurtainQuad> map_curtains;   // the district's anti-frustum quads (VisualMapData::curtains)
+    // Living-world instances of the board / actor stream (VisualMapData::actor_instances) and, per frame, the index runs left out of
+    // the scene pass and of each near cascade tile (hidden instances, instances outside the view / tile).
+    std::vector<std::vector<IndexRun>> actor_instance_runs;
+    std::vector<IndexRun> actor_excluded_scene;
+    std::array<std::vector<IndexRun>, 3> actor_excluded_tile;
+    std::uint32_t actor_drawn_scene = 0, actor_hidden = 0, actor_culled_scene = 0, actor_culled_tiles = 0;
     std::vector<AntiFrustum> anti_frustums;  // this frame's selection
     CulledRanges map_opaque_visible, map_blend_visible;
     std::array<Buffer, frames_in_flight> map_indirect{};
@@ -1267,7 +1273,8 @@ struct VulkanRenderer::Impl {
                   << stats_primitives / n << " map_opaque_triangles " << stats_map_triangles / n << " of " << map_opaque_indices / 3
                   << " map_ranges " << stats_map_ranges / n << " clusters " << stats_visible_clusters / n << " of " << map_opaque_clusters.size()
                   << " area_culled " << stats_area_culled / n << " curtain_culled " << stats_curtain_culled / n << " anti_frustums " << stats_anti / n
-                  << " of " << map_curtains.size() << " map_blend_triangles " << stats_blend_triangles / n << " of "
+                  << " of " << map_curtains.size() << " actors_drawn " << actor_drawn_scene << " actors_hidden " << actor_hidden << " actors_culled "
+                  << actor_culled_scene << " actor_tile_culls " << actor_culled_tiles << " map_blend_triangles " << stats_blend_triangles / n << " of "
                   << map_blend_indices / 3 << " cull_ms " << stats_cull_ms / n << (map_islands ? " islands" : " host_blocks") << '\n';
         stats_frames = 0;
         stats_draw_calls = stats_draw_items = stats_map_triangles = stats_map_ranges = stats_visible_clusters = stats_area_culled =
@@ -2869,6 +2876,7 @@ struct VulkanRenderer::Impl {
         map_indirect_mapped = {};
         map_opaque_clusters.clear(); map_blend_clusters.clear(); map_opaque_groups.clear(); map_blend_groups.clear();
         map_curtains.clear(); anti_frustums.clear();
+        actor_instance_runs.clear(); actor_excluded_scene.clear(); for (auto& t : actor_excluded_tile) t.clear();
         map_opaque_visible = {}; map_blend_visible = {};
         map_blend_drawn = 0; map_islands = false;
         destroy(map_vertices);
@@ -3488,6 +3496,7 @@ struct VulkanRenderer::Impl {
             map_blend_groups = group_clusters(map_blend_clusters);
             map_islands = data.island_clusters != 0;
             map_curtains = data.curtains;
+            actor_instance_runs = data.actor_instances;
             map_blend_drawn = data.map_blend_count;
             const VkDeviceSize indirect_size = std::max<std::size_t>(map_opaque_clusters.size(), 1) * sizeof(VkDrawIndexedIndirectCommand);
             for (std::uint32_t f = 0; f < frames_in_flight; ++f) {
@@ -4105,6 +4114,44 @@ struct VulkanRenderer::Impl {
         if (frame_cull && p.show_map) select_anti_frustums(map_curtains, view, p.curtain_radius, anti_frustums);
         else anti_frustums.clear();
         cull_options.anti_frustums = anti_frustums;
+        {
+            // ==== living-world instances ==== TU3 culls every scene-view entity's AABB with the camera FrustumParams, anti-frustums
+            // included (827FA630), and each CSM cascade's entities with the cascade frustum (827FC0E0); a hidden instance is not drawn at
+            // all. Here: instances not posed this frame, and posed ones whose box is outside the scene frustum (HOST 1 cm guard) or
+            // behind an anti-frustum, leave the scene pass; hidden ones and those outside a near tile's x / y planes (HOST: the tile's
+            // depth range is TU3's +-1000 m along the light) leave that tile.
+            actor_excluded_scene.clear();
+            for (auto& t : actor_excluded_tile) t.clear();
+            actor_drawn_scene = actor_hidden = actor_culled_scene = actor_culled_tiles = 0;
+            if (frame_cull && !actor_instance_runs.empty() && p.actor_instances.size() == actor_instance_runs.size()) {
+                std::array<ViewFrustum, 3> tiles{};
+                for (std::size_t k = 0; k < 3; ++k) {
+                    tiles[k] = view_frustum(p.shadows.caster_view_projection[k], {});
+                    tiles[k].planes[4] = tiles[k].planes[5] = {0.f, 0.f, 0.f, 1.f};
+                }
+                const auto add = [](std::vector<IndexRun>& to, const std::vector<IndexRun>& runs) { to.insert(to.end(), runs.begin(), runs.end()); };
+                for (std::size_t a = 0; a < actor_instance_runs.size(); ++a) {
+                    const auto& runs = actor_instance_runs[a];
+                    const auto& v = p.actor_instances[a];
+                    if (!v.shown) {
+                        ++actor_hidden;
+                        add(actor_excluded_scene, runs);
+                        for (auto& t : actor_excluded_tile) add(t, runs);
+                        continue;
+                    }
+                    bool out = !box_in_frustum(view, v.minimum, v.maximum, cull_options.guard);
+                    for (std::size_t q = 0; !out && q < anti_frustums.size(); ++q) out = box_behind_anti_frustum(anti_frustums[q], v.minimum, v.maximum);
+                    if (out) { ++actor_culled_scene; add(actor_excluded_scene, runs); }
+                    else ++actor_drawn_scene;
+                    if (p.shadows.enabled)
+                        for (std::size_t k = 0; k < 3; ++k)
+                            if (!box_in_frustum(tiles[k], v.minimum, v.maximum, cull_options.guard)) { ++actor_culled_tiles; add(actor_excluded_tile[k], runs); }
+                }
+                const auto by_first = [](const IndexRun& x, const IndexRun& y) { return x.first < y.first; };
+                std::sort(actor_excluded_scene.begin(), actor_excluded_scene.end(), by_first);
+                for (auto& t : actor_excluded_tile) std::sort(t.begin(), t.end(), by_first);
+            }
+        }
         if (p.show_map && map_opaque_indices) {
             cull_clusters(map_opaque_clusters, map_opaque_groups, view, cull_options, map_opaque_visible);
             VkDrawIndexedIndirectCommand* commands_out = map_indirect_mapped[frame];
@@ -4199,12 +4246,16 @@ struct VulkanRenderer::Impl {
             const VkDeviceSize origin = 0;
             vkCmdBindVertexBuffers(c, 0, 1, &board_vertices[frame].buffer, &origin);
             vkCmdBindIndexBuffer(c, map_indices.buffer, 0, VK_INDEX_TYPE_UINT32);
-            if (board_opaque_indices) vkCmdDrawIndexed(c, board_opaque_indices, 1, board_opaque_first, board_base, 0);
-            if (board_blend_indices) vkCmdDrawIndexed(c, board_blend_indices, 1, board_blend_first, board_base, 0);
+            const std::span<const IndexRun> excluded = tile < 3 ? std::span<const IndexRun>(actor_excluded_tile[tile]) : std::span<const IndexRun>{};
+            const auto stream = [&](std::uint32_t count, std::uint32_t first) {
+                for_each_unexcluded(first, count, excluded, [&](std::uint32_t f, std::uint32_t n) { vkCmdDrawIndexed(c, n, 1, f, board_base, 0); });
+            };
+            if (board_opaque_indices) stream(board_opaque_indices, board_opaque_first);
+            if (board_blend_indices) stream(board_blend_indices, board_blend_first);
             if (p.board_stream_includes_actor) {
-                if (actor_opaque_casters) vkCmdDrawIndexed(c, actor_opaque_casters, 1, actor_opaque_first, board_base, 0);
-                if (actor_blend_casters) vkCmdDrawIndexed(c, actor_blend_casters, 1, actor_blend_first, board_base, 0);
-                if (actor_hair_indices) vkCmdDrawIndexed(c, actor_hair_indices, 1, actor_hair_first, board_base, 0);
+                if (actor_opaque_casters) stream(actor_opaque_casters, actor_opaque_first);
+                if (actor_blend_casters) stream(actor_blend_casters, actor_blend_first);
+                if (actor_hair_indices) stream(actor_hair_indices, actor_hair_first);
             }
             if (!park_near && prop_indices.count && prop_vertices.count) { // object dropper props cast too (they are dynamic world geometry)
                 vkCmdBindVertexBuffers(c, 0, 1, &prop_vertices.buffer, &origin);
@@ -4592,25 +4643,35 @@ struct VulkanRenderer::Impl {
                 std::memcpy(map_push.view_projection, p.board_view_projection.data(), sizeof map_push.view_projection);
                 vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, char_opaque_pipeline);
                 vkCmdPushConstants(cb, map_layout, stages, 0, sizeof map_push, &map_push);
-                if (board_opaque_indices) draw_opaque(board_opaque_runs, board_base);
+                // The stream's ranges without the living-world instances left out this frame (actor_excluded_scene).
+                const auto stream = [&](std::uint32_t count, std::uint32_t first) {
+                    for_each_unexcluded(first, count, actor_excluded_scene, [&](std::uint32_t f, std::uint32_t n) { vkCmdDrawIndexed(cb, n, 1, f, board_base, 0); });
+                };
+                const auto stream_runs = [&](const std::vector<CullRun>& runs) {
+                    for (const CullRun& run : runs) {
+                        vkCmdSetCullMode(cb, run.cull_back ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE);
+                        stream(run.count, run.first);
+                    }
+                };
+                if (board_opaque_indices) stream_runs(board_opaque_runs);
                 if (board_blend_indices) {
                     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, char_blend_pipeline);
                     vkCmdPushConstants(cb, map_layout, stages, 0, sizeof map_push, &map_push);
-                    vkCmdDrawIndexed(cb, board_blend_indices, 1, board_blend_first, board_base, 0);
+                    stream(board_blend_indices, board_blend_first);
                 }
                 if (p.board_stream_includes_actor && !p.board_vertices.empty()) {
                     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, char_opaque_pipeline);
                     vkCmdPushConstants(cb, map_layout, stages, 0, sizeof map_push, &map_push);
-                    if (actor_opaque_indices) draw_opaque(actor_opaque_runs, board_base);
+                    if (actor_opaque_indices) stream_runs(actor_opaque_runs);
                     if (actor_blend_indices) {
                         vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, char_blend_pipeline);
-                        vkCmdDrawIndexed(cb, actor_blend_indices, 1, actor_blend_first, board_base, 0);
+                        stream(actor_blend_indices, actor_blend_first);
                     }
                     if(actor_hair_indices) {
                         vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,hair_back_faces);
-                        vkCmdDrawIndexed(cb,actor_hair_indices,1,actor_hair_first,board_base,0);
+                        stream(actor_hair_indices, actor_hair_first);
                         vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,hair_front_faces);
-                        vkCmdDrawIndexed(cb,actor_hair_indices,1,actor_hair_first,board_base,0);
+                        stream(actor_hair_indices, actor_hair_first);
                     }
                 }
             }
@@ -4822,12 +4883,15 @@ struct VulkanRenderer::Impl {
                     vkCmdBindIndexBuffer(cb, map_indices.buffer, 0, VK_INDEX_TYPE_UINT32);
                     PushConstants char_push = push;
                     const auto ranges = [&](std::int32_t base, bool board) { // the scene pass's skater / board draws
-                        for (const CullRun& run : board ? board_opaque_runs : actor_opaque_runs)
-                            vkCmdDrawIndexed(cb, run.count, 1, run.first, base, 0);
+                        // The stream (base != 0) without this frame's left-out living-world instances, as the scene pass.
+                        const std::span<const IndexRun> excluded = base ? std::span<const IndexRun>(actor_excluded_scene) : std::span<const IndexRun>{};
+                        const auto draw = [&](std::uint32_t count, std::uint32_t first) {
+                            for_each_unexcluded(first, count, excluded, [&](std::uint32_t f, std::uint32_t n) { vkCmdDrawIndexed(cb, n, 1, f, base, 0); });
+                        };
+                        for (const CullRun& run : board ? board_opaque_runs : actor_opaque_runs) draw(run.count, run.first);
                         if (board ? board_blend_indices : actor_blend_indices)
-                            vkCmdDrawIndexed(cb, board ? board_blend_indices : actor_blend_indices, 1,
-                                             board ? board_blend_first : actor_blend_first, base, 0);
-                        if (!board && actor_hair_indices) vkCmdDrawIndexed(cb, actor_hair_indices, 1, actor_hair_first, base, 0);
+                            draw(board ? board_blend_indices : actor_blend_indices, board ? board_blend_first : actor_blend_first);
+                        if (!board && actor_hair_indices) draw(actor_hair_indices, actor_hair_first);
                     };
                     if (p.show_skater && !p.board_stream_includes_actor) {
                         std::memcpy(char_push.view_projection, p.skater_view_projection.data(), sizeof char_push.view_projection);

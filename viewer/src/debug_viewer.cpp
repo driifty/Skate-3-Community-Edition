@@ -252,7 +252,10 @@ struct DebugViewer::Impl {
     // `character`), the latest poses and, once needed, the collapsed vertices that hide the instance. Their slices of
     // posed_board persist between frames: an instance is re-skinned only when set_extra_actor_poses changed it (`dirty`).
     // `slot`: the bundle's look slot (actor_looks[slot - 1]; 0 none), shared by the instances of one bundle.
-    struct ExtraActor { std::shared_ptr<assets::SkaterModel> model; std::vector<Mat4> poses; std::vector<assets::SkateVertex> hidden; bool dirty = true; std::uint32_t slot = 0; };
+    struct ExtraActor { std::shared_ptr<assets::SkaterModel> model; std::vector<Mat4> poses; std::vector<assets::SkateVertex> hidden; bool dirty = true; std::uint32_t slot = 0;
+                        std::uint32_t vertex_first = 0; // its slice of the skater model's vertices
+                        Vec3 box_min{}, box_max{}; }; // the world box of its last skinned vertices (the renderer's per-instance cull)
+    std::vector<render::FrameParams::ActorView> actor_views; // FrameParams::actor_instances, rebuilt each frame
     std::vector<ExtraActor> extra_actors;
     // Per look slot: i_colorize_red, i_colorize_blue, opacity (FrameParams::actor_looks); each bundle's materials in
     // `skater` (first, count, colourised) until build_visual_map has assigned their GPU materials.
@@ -585,6 +588,7 @@ struct DebugViewer::Impl {
         merge_character(merged, next);
         auto data = build_visual_map(*live_map, &merged);
         attach_map_islands(data, *live_map);
+        data.skater_triangle_position = {}; // no living-world instances here (a rebuild needs extra_actors empty)
         keep_foliage_cutoffs(data, *live_map);
         std::vector<assets::SkateTexture> textures = live_map->textures;
         textures.insert(textures.end(), std::make_move_iterator(merged.textures.begin()), std::make_move_iterator(merged.textures.end()));
@@ -996,7 +1000,7 @@ struct DebugViewer::Impl {
                     const auto vertex_base = static_cast<std::uint32_t>(skater->vertices.size());
                     for (auto v : shared->vertices) { v.position[0] = 0.f; v.position[1] = -1.0e4f; v.position[2] = 0.f; skater->vertices.push_back(v); }
                     for (const auto i : shared->indices) skater->indices.push_back(vertex_base + i);
-                    extra_actors.push_back({shared, {}, {}, true, slots[shared.get()]});
+                    extra_actors.push_back({shared, {}, {}, true, slots[shared.get()], vertex_base});
                     vertices += shared->vertices.size();
                 }
                 std::cout << "LIVING_WORLD_ACTORS instances=" << extra_actors.size() << " bundles=" << loaded.size() << " vertices=" << vertices << '\n';
@@ -1103,6 +1107,11 @@ struct DebugViewer::Impl {
         if (skate || skater) prepared_visual = offload([&] {
             auto data = build_visual_map(skate ? *skate : empty_visual_map, skater ? &*skater : nullptr);
             if (skate) attach_map_islands(data, *skate);
+            if (skater && !extra_actors.empty()) { // ==== culling ==== each living-world instance's index runs (research/RENDER_CULL_LOD.md)
+                std::vector<std::uint32_t> first, count;
+                for (const auto& actor : extra_actors) { first.push_back(actor.vertex_first); count.push_back(static_cast<std::uint32_t>(actor.model->vertices.size())); }
+                attach_actor_instances(data, *skater, first, count);
+            } else data.skater_triangle_position = {};
             return data;
         });
         if (options.before_renderer) { auto handed=options.before_renderer();
@@ -1705,6 +1714,7 @@ struct DebugViewer::Impl {
             else params.show_board = false;
         }
         params.board_vertices = {};
+        params.actor_instances = {};
         params.board_stream_includes_actor = false;
         params.shadows.enabled = false;
         params.deck_occlusion.enabled = false;
@@ -1781,18 +1791,32 @@ struct DebugViewer::Impl {
                     }
                     // Each changed instance skins into its own slice, so they run in parallel.
                     std::for_each(std::execution::par, order.begin(), order.end(), [&](std::size_t a) {
-                        const auto& actor = extra_actors[a];
+                        auto& actor = extra_actors[a];
                         const std::size_t slots = actor.model->skin ? actor.model->skin->joint_names.size() : rigid_body_count(*actor.model);
                         auto* out = posed_board.data() + offsets[a];
                         if (!actor.poses.empty() && actor.poses.size() == slots) {
                             const auto skinned = actor.model->skin ? skin_character_vertices(*actor.model, actor.poses) : skin_rigid_vertices(*actor.model, actor.poses);
                             std::copy(skinned.begin(), skinned.end(), out);
+                            Vec3 lo{INFINITY, INFINITY, INFINITY}, hi{-INFINITY, -INFINITY, -INFINITY};
+                            for (const auto& v : skinned) {
+                                lo = {std::min(lo.x, v.position[0]), std::min(lo.y, v.position[1]), std::min(lo.z, v.position[2])};
+                                hi = {std::max(hi.x, v.position[0]), std::max(hi.y, v.position[1]), std::max(hi.z, v.position[2])};
+                            }
+                            actor.box_min = lo;
+                            actor.box_max = hi;
                         } else std::copy(actor.hidden.begin(), actor.hidden.end(), out);
                     });
                     extra_actor_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - skin_start).count();
                     ++extra_actor_frames;
                 }
                 params.board_vertices = posed_board;
+                actor_views.resize(extra_actors.size());
+                for (std::size_t a = 0; a < extra_actors.size(); ++a) {
+                    const auto& actor = extra_actors[a];
+                    const std::size_t slots = actor.model->skin ? actor.model->skin->joint_names.size() : rigid_body_count(*actor.model);
+                    actor_views[a] = {!actor.poses.empty() && actor.poses.size() == slots, actor.box_min, actor.box_max};
+                }
+                params.actor_instances = actor_views;
                 params.actor_looks = actor_looks;
                 params.board_view_projection = params.view_projection;
                 if (retail_shadows) apply_retail_shadows(poses[6]);
