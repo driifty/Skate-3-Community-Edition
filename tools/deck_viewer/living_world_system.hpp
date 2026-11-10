@@ -380,7 +380,8 @@ public:
         if (diag_.stand_in > 0.f) stand_in(dt, real_player, skater, skater_velocity);
         if (diag_.drive && diag_.stand_in > 0.f) { player = skater; velocity = skater_velocity; drive_ = skater; drive_velocity_ = skater_velocity; }
         // The census centre: the player shifted ahead along the velocity, rings blended by speed (826B7D60).
-        const float speed = std::sqrt(velocity[0] * velocity[0] + velocity[2] * velocity[2]);
+        // 826B7570 vmsum3fp128: the 3D speed (and 826B76C4 shifts the centre along the 3D direction, y included).
+        const float speed = std::sqrt(velocity[0] * velocity[0] + velocity[1] * velocity[1] + velocity[2] * velocity[2]);
         const float fast = std::clamp((speed * 3.6f - policy_.slow_kmh) / (policy_.fast_kmh - policy_.slow_kmh), 0.f, 1.f);
         vehicle_centre_ = player;
         speed_kmh_ = speed * 3.6f; // the opacity distance's speed (INFERRED: the local skater's; every University model's two records have speed 0)
@@ -388,7 +389,7 @@ public:
         for (auto& p : peds_) p.look.spawn_fade = std::min(1.f, p.look.spawn_fade + dt);
         for (auto& c : cars_) c.look.spawn_fade = std::min(1.f, c.look.spawn_fade + dt);
         centre_ = player;
-        if (speed > 0.f) { centre_[0] += velocity[0] / speed * policy_.centre_ahead_fast * fast; centre_[2] += velocity[2] / speed * policy_.centre_ahead_fast * fast; }
+        if (speed > 0.f) for (int k = 0; k < 3; ++k) centre_[k] += velocity[k] / speed * policy_.centre_ahead_fast * fast;
         const float ped_max = policy_.ped_spawn_max_slow + (policy_.ped_spawn_max_fast - policy_.ped_spawn_max_slow) * fast;
         const float ped_cull = policy_.ped_cull_slow + (policy_.ped_cull_fast - policy_.ped_cull_slow) * fast;
         const float ped_scale = slider_scale(settings.pedestrians), car_scale = slider_scale(settings.traffic);
@@ -402,8 +403,9 @@ public:
         }
         // One entity type per frame in rotation over four (pedestrians, vehicles, two not ported), 2 tries, 1 spawn.
         const auto turn = frame_++ % 4;
-        for (auto& p : peds_) if (p.active && (distance_xz(p.actor.world) > ped_cull || ped_scale == 0.f)) { p.active = false; p.gone = "census cull"; }
-        for (auto& c : cars_) if (c.active && (distance_xz(c.vehicle.world, vehicle_centre_) > policy_.vehicle_cull || car_scale == 0.f)) { c.active = false; c.gone = "census cull"; }
+        // 826BA990..9B0: the census cull removes an entity when its 3D distance^2 - cull^2 >= 0.
+        for (auto& p : peds_) if (p.active && (distance3_squared(p.actor.world, centre_) >= ped_cull * ped_cull || ped_scale == 0.f)) { p.active = false; p.gone = "census cull"; }
+        for (auto& c : cars_) if (c.active && (distance3_squared(c.vehicle.world, vehicle_centre_) >= policy_.vehicle_cull * policy_.vehicle_cull || car_scale == 0.f)) { c.active = false; c.gone = "census cull"; }
         if (turn == 0) for (int t = 0; t < 2; ++t) if (try_pedestrian(policy_.ped_spawn_min, ped_max, ped_scale, ground)) break;
         if (turn == 1) for (int t = 0; t < 2; ++t) if (try_vehicle(policy_.vehicle_spawn_min, policy_.vehicle_spawn_max, car_scale)) break;
         if (diag_.ahead > 0.f) place_test_pedestrian(skater, skater_velocity, ground);
@@ -714,6 +716,10 @@ private:
     float uniform(float a, float b) { return std::uniform_real_distribution<float>(a, b)(rng_); }
     float distance_xz(const Mat4& w) const { return distance_xz(w, centre_); }
     static float distance_xz(const Mat4& w, const std::array<float, 3>& c) { const float dx = w[12] - c[0], dz = w[14] - c[2]; return std::sqrt(dx * dx + dz * dz); }
+    static float distance3_squared(const Mat4& w, const std::array<float, 3>& c) {
+        const float dx = w[12] - c[0], dy = w[13] - c[1], dz = w[14] - c[2];
+        return dx * dx + dy * dy + dz * dz;
+    }
     // Weighted category, then a uniform member (the census pick); "" when no category has a free slot of that layer.
     template <class Slots>
     typename Slots::value_type* pick(const CensusKey& key, Slots& slots) {
@@ -1549,13 +1555,15 @@ private:
                 bool taken = false;
                 for (const auto& other : ais_) taken = taken || (other.active && other.line == &path);
                 const auto& n = path.nodes.front().position;
-                const float dx = n[0] - origin[0], dz = n[2] - origin[2], r2 = dx * dx + dz * dz;
+                // GetPathsInDistanceRange 82459480: the 3D distance^2 to node 0 (824595CC vmsum3fp128), min^2 <= d^2 <= max^2
+                const float dx = n[0] - origin[0], dy = n[1] - origin[1], dz = n[2] - origin[2], r2 = dx * dx + dy * dy + dz * dz;
                 // CalculateAmbientPathScore 8245C018 rejects a path whose node 0 is within 5 m of a human skater.
                 const float px = n[0] - player[0], py = n[1] - player[1], pz = n[2] - player[2];
                 const bool clear = px * px + py * py + pz * pz > policy_.ai_spawn_clear * policy_.ai_spawn_clear;
                 if (!taken && clear && r2 >= policy_.ai_spawn_min * policy_.ai_spawn_min && r2 <= policy_.ai_spawn_max * policy_.ai_spawn_max) candidates.push_back(&path);
             }
             if (candidates.empty()) return;
+            // HOST: a random candidate; TU3 8245C548 keeps the one with the smallest CalculateAmbientPathScore (not ported).
             a.line = candidates[std::uniform_int_distribution<std::size_t>(0, candidates.size() - 1)(rng_)];
             a.seconds = 0.f;
             a.node = 0;
