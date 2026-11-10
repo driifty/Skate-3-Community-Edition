@@ -874,6 +874,13 @@ StreamSlotIndex WorldArchive::index_slots(std::string_view stream) {
     return index;
 }
 
+void WorldArchive::bind_entries(StreamSlotIndex& index) const {
+    for (auto& c : index.cells) {
+        c.entry = big_->find(entry_key(c.stem + ".xsf"));
+        if (!c.entry) throw std::runtime_error("World: no cell " + c.stem);
+    }
+}
+
 std::vector<std::uint8_t> WorldArchive::read_cell(const StreamSlotIndex& index, std::uint32_t cell) const {
     const BigEntry* be = index.cells.at(cell).entry ? index.cells.at(cell).entry : big_->find(entry_key(index.cells.at(cell).stem + ".xsf"));
     if (!be) throw std::runtime_error("World: no cell " + index.cells.at(cell).stem);

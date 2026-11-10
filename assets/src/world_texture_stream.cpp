@@ -9,6 +9,8 @@
 #include <condition_variable>
 #include <cstring>
 #include <deque>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <set>
@@ -63,6 +65,83 @@ CpuTextureInfo cpu_texture_info(std::span<const std::uint8_t> cpu) {
         info.cube = info.cube || ((u32(ptr + 28 + 20) >> 9) & 3u) == 3u; // fetch w5 dimension 3
     }
     return info;
+}
+
+// ---- the stream index cache (HOST): slot headers and texture names, regenerated whenever the archive changes. Reading 13,700
+// slot headers scattered over DownTown's 843 MB archive took 3.5 s cold; the cache makes later loads read only what they decode.
+constexpr char kCacheMagic[8] = {'S', '3', 'W', 'S', 'I', '0', '0', '1'};
+struct CacheWriter {
+    std::vector<std::uint8_t> b;
+    void u8(std::uint8_t v) { b.push_back(v); }
+    void u32(std::uint32_t v) { for (int i = 0; i < 4; ++i) b.push_back(static_cast<std::uint8_t>(v >> (8 * i))); }
+    void u64(std::uint64_t v) { u32(static_cast<std::uint32_t>(v)); u32(static_cast<std::uint32_t>(v >> 32)); }
+    void str(const std::string& s) { u32(static_cast<std::uint32_t>(s.size())); b.insert(b.end(), s.begin(), s.end()); }
+};
+struct CacheReader {
+    std::span<const std::uint8_t> b;
+    std::size_t at = 0;
+    void need(std::size_t n) { if (at + n > b.size()) throw std::runtime_error("stream index cache truncated"); }
+    std::uint8_t u8() { need(1); return b[at++]; }
+    std::uint32_t u32() { need(4); std::uint32_t v = 0; for (int i = 0; i < 4; ++i) v |= std::uint32_t(b[at++]) << (8 * i); return v; }
+    std::uint64_t u64() { const std::uint64_t lo = u32(); return lo | (std::uint64_t(u32()) << 32); }
+    std::string str() { const auto n = u32(); need(n); std::string s(reinterpret_cast<const char*>(b.data() + at), n); at += n; return s; }
+};
+void write_index(CacheWriter& w, const StreamSlotIndex& index) {
+    w.str(index.stream);
+    w.u32(static_cast<std::uint32_t>(index.cells.size()));
+    for (const auto& c : index.cells) {
+        w.str(c.stem);
+        w.u32(static_cast<std::uint32_t>(c.assets.size()));
+        for (const auto id : c.assets) w.u64(id);
+    }
+    w.u64(index.slots);
+    w.u32(static_cast<std::uint32_t>(index.first.size()));
+    for (const auto& [id, r] : index.first) {
+        w.u64(id);
+        w.u32(r.cell);
+        w.u64(r.slot.offset);
+        w.u32(r.slot.stored_size);
+        w.u32(r.slot.header_size);
+        w.u32(r.slot.stride);
+        for (const auto v : r.slot.sections) w.u32(v);
+        w.u32(r.asset_type);
+        w.u32(r.total_size);
+    }
+}
+StreamSlotIndex read_index(CacheReader& r) {
+    StreamSlotIndex index;
+    index.stream = r.str();
+    index.cells.resize(r.u32());
+    for (auto& c : index.cells) {
+        c.stem = r.str();
+        c.assets.resize(r.u32());
+        for (auto& id : c.assets) id = r.u64();
+    }
+    index.slots = static_cast<std::size_t>(r.u64());
+    const std::uint32_t n = r.u32();
+    for (std::uint32_t i = 0; i < n; ++i) {
+        StreamSlotRef ref;
+        const std::uint64_t id = r.u64();
+        ref.cell = r.u32();
+        ref.slot.asset_id = id;
+        ref.slot.offset = r.u64();
+        ref.slot.stored_size = r.u32();
+        ref.slot.header_size = r.u32();
+        ref.slot.stride = r.u32();
+        for (auto& v : ref.slot.sections) v = r.u32();
+        ref.asset_type = r.u32();
+        ref.total_size = r.u32();
+        if (ref.cell >= index.cells.size()) throw std::runtime_error("stream index cache: bad cell");
+        index.first.emplace(id, ref);
+    }
+    return index;
+}
+std::string cache_identity(const WorldArchive& world) {
+    std::error_code ec;
+    const auto size = std::filesystem::file_size(world.big_path(), ec);
+    const auto stamp = std::filesystem::last_write_time(world.big_path(), ec).time_since_epoch().count();
+    return std::filesystem::absolute(world.big_path()).lexically_normal().string() + "|" + world.stream_directory() + "|" + world.district() + "|" +
+           std::to_string(size) + "|" + std::to_string(stamp);
 }
 
 constexpr float kTexStreamRadius = 100.f;  // flt_8225185C[kStreamType_Texture] (image: {200, 100, 100} at 0x8225185C)
@@ -290,9 +369,43 @@ WorldTextureStream::WorldTextureStream(std::unique_ptr<WorldArchive> world, cons
     auto began = Clock::now();
     (void)m.world->table("Pres");
     (void)m.world->table("Tex");
-    m.pres = m.world->index_slots("Pres");
+    std::unordered_map<std::uint64_t, CpuTextureInfo> pres_info, tex_info;
+    const std::string identity = cache_identity(*m.world);
+    const std::filesystem::path cache_path = options.cache_dir.empty() ? std::filesystem::path{} :
+        options.cache_dir / (m.world->district() + ".s3wsi");
+    bool cached = false;
+    if (!cache_path.empty()) try {
+        std::ifstream in(cache_path, std::ios::binary);
+        std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        CacheReader r{bytes};
+        r.need(8);
+        if (std::memcmp(bytes.data(), kCacheMagic, 8) == 0) {
+            r.at = 8;
+            if (r.str() == identity) {
+                m.pres = read_index(r);
+                m.tex = read_index(r);
+                for (auto* map : {&pres_info, &tex_info}) {
+                    const std::uint32_t n = r.u32();
+                    for (std::uint32_t i = 0; i < n; ++i) {
+                        const std::uint64_t id = r.u64();
+                        CpuTextureInfo info;
+                        info.key = r.str();
+                        info.cube = r.u8() != 0;
+                        map->emplace(id, std::move(info));
+                    }
+                }
+                m.world->bind_entries(m.pres);
+                m.world->bind_entries(m.tex);
+                cached = true;
+                m.st.index_cached = true;
+            }
+        }
+    } catch (const std::exception&) { cached = false; m.pres = {}; m.tex = {}; pres_info.clear(); tex_info.clear(); }
+    if (!cached) {
+        m.pres = m.world->index_slots("Pres");
+        m.tex = m.world->index_slots("Tex");
+    }
     if (m.pres.cells.empty()) throw std::runtime_error("World textures: " + m.world->district() + " has no Pres stream");
-    m.tex = m.world->index_slots("Tex");
     m.st.index_ms = ms_since(began);
 
     // Names and shapes from the CPU sections only (the RX2 header, dictionary, texture objects and reference names): fast, so the
@@ -327,18 +440,42 @@ WorldTextureStream::WorldTextureStream(std::unique_ptr<WorldArchive> world, cons
         for (const auto& e : errors) if (!e.empty()) throw std::runtime_error("World textures: " + e);
         return out;
     };
-    for (const auto& info : gather(m.pres, pres_textures)) {
-        if (info.key.empty()) continue;
-        auto& known = m.known[info.key];
-        known.cube = known.cube || info.cube;
+    if (!cached) {
+        const auto pi = gather(m.pres, pres_textures);
+        for (std::size_t k = 0; k < pres_textures.size(); ++k) pres_info.emplace(pres_textures[k]->slot.asset_id, pi[k]);
+        const auto ti = gather(m.tex, tex_textures);
+        for (std::size_t k = 0; k < tex_textures.size(); ++k) tex_info.emplace(tex_textures[k]->slot.asset_id, ti[k]);
+        if (!cache_path.empty()) try { // the index cache (regenerated whenever the archive changes)
+            CacheWriter w;
+            w.b.insert(w.b.end(), kCacheMagic, kCacheMagic + 8);
+            w.str(identity);
+            write_index(w, m.pres);
+            write_index(w, m.tex);
+            for (const auto* map : {&pres_info, &tex_info}) {
+                w.u32(static_cast<std::uint32_t>(map->size()));
+                for (const auto& [id, info] : *map) { w.u64(id); w.str(info.key); w.u8(info.cube ? 1 : 0); }
+            }
+            std::filesystem::create_directories(cache_path.parent_path());
+            auto temp = cache_path;
+            temp += ".tmp";
+            { std::ofstream out(temp, std::ios::binary | std::ios::trunc); out.write(reinterpret_cast<const char*>(w.b.data()), static_cast<std::streamsize>(w.b.size())); }
+            std::filesystem::rename(temp, cache_path);
+        } catch (const std::exception&) {}
+    }
+    for (const StreamSlotRef* ref : pres_textures) {
+        const auto it = pres_info.find(ref->slot.asset_id);
+        if (it == pres_info.end() || it->second.key.empty()) continue;
+        auto& known = m.known[it->second.key];
+        known.cube = known.cube || it->second.cube;
     }
     std::unordered_map<std::uint64_t, std::string> tex_keys;
     std::vector<const StreamSlotRef*> cube_tex;
-    const auto tex_info = gather(m.tex, tex_textures);
     for (std::size_t k = 0; k < tex_textures.size(); ++k) {
         const StreamSlotRef& ref = *tex_textures[k];
         const std::uint64_t id = ref.slot.asset_id;
-        const auto& info = tex_info[k];
+        const auto found = tex_info.find(id);
+        if (found == tex_info.end()) continue;
+        const auto& info = found->second;
         if (info.key.empty()) continue;
         const auto pres = m.known.find(info.key);
         if (info.cube || (pres != m.known.end() && pres->second.cube)) { cube_tex.push_back(&ref); continue; } // resident at its Tex copy
@@ -390,7 +527,8 @@ WorldTextureStream::WorldTextureStream(std::unique_ptr<WorldArchive> world, cons
 
     // Cells (.xss / .xsm), the grid (cStreamFile::Update: S = cell width, O = S/2 - |first min x| % S) and the neighbour lists.
     const std::string d = m.world->district();
-    const auto collections = parse_stream_collections(m.world->read_stream_file(d + "_Tex.xss"), m.world->read_stream_file(d + "_Tex.xsm"));
+    const auto xss = m.world->read_stream_file(d + "_Tex.xss");
+    const auto collections = xss.empty() ? std::vector<StreamCollection>{} : parse_stream_collections(xss, m.world->read_stream_file(d + "_Tex.xsm"));
     std::unordered_map<std::string, std::uint32_t> slot_of;
     for (std::uint32_t i = 0; i < m.tex.cells.size(); ++i) slot_of.emplace(m.tex.cells[i].stem, i);
     for (const auto& c : collections) {

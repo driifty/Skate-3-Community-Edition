@@ -1811,6 +1811,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         else if(!stream_path.empty())options.stream_focus=std::array<float,3>{stream_path.front()[0],0.f,stream_path.front()[1]};
         else if(spawn_override)options.stream_focus=std::array<float,3>{spawn_override->x,spawn_override->y,spawn_override->z};
         viewer::DebugViewer viewer(options);
+        if(fixed_camera_at||!stream_path.empty())viewer.set_stream_focus(options.stream_focus); // from the first frame (the camera rig starts later)
         { // RenderMan+0x34786 = this world's IsSkatePark (828A2D28 -> message 0x4B6965CE -> 8279EBA0 on the world load): the DMOs'
           // `skatepark` / `default` technique (0x827C1188), riding or editing; the same IsSkatePark test as the crossbar's park modes
             static const std::array<std::string_view,4> parks{"StartPark","IndustrialSkatePark","DownTownSkatePark","MegaPark"};

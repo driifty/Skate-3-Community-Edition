@@ -15,11 +15,13 @@
 #include "skate3/assets/game_data.hpp"
 #include "skate3/assets/park_models.hpp"
 #include "skate3/assets/world_texture_stream.hpp"
+#include "skate3/assets/cas_sources.hpp"
 #include "win32_window.hpp"
 #include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <windows.h>
+#include <share.h>
 #include <algorithm>
 #include <bit>
 #include <execution>
@@ -114,9 +116,10 @@ Mat4 skater_view_projection(const Mat4& view_projection, const BodyTransform& bo
 
 } // namespace
 
-// ==== world streaming ==== the district's own world streams for its textures (world_texture_stream.hpp): base districts only
-// (content/worldDIST_<map stem>.big beside the --game-data big folder, or a raw "skate 3 data/game/data" up the tree). DLC worlds keep
-// the converted package's textures (their streams sit in the DLC packs; not wired yet).
+// ==== world streaming ==== the district's own world streams for its textures (world_texture_stream.hpp): a base district's
+// content/worldDIST_<map stem>.big beside the --game-data big folder (or a raw "skate 3 data/game/data" up the tree), else a DLC
+// pack (find_dlc_bigs) holding the world stream data/content/world/stream/DIST_<stem> or <stem> (Dist_Zen, DLC_DW_MegaCompund: the
+// directory match is case-insensitive). Without either the converted package's textures are used.
 static std::unique_ptr<assets::WorldTextureStream> open_world_textures(const DebugViewerOptions& options) {
     if (!options.world_textures || options.map.extension() != ".skate" || options.map.stem() == "CreateSkater") return nullptr;
     std::vector<std::filesystem::path> roots;
@@ -124,24 +127,35 @@ static std::unique_ptr<assets::WorldTextureStream> open_world_textures(const Deb
     roots.push_back("private/game-data");
     roots.push_back("../skate 3 data/game/data");
     const std::string stem = options.map.stem().string();
+    assets::WorldTextureStreamOptions o;
+    o.stream = options.texture_streaming;
+    o.cache_dir = "private/world-streaming"; // the stream index cache (derived from the game's files, regenerated when they change)
+    const auto open = [&](std::unique_ptr<assets::WorldArchive> archive, const std::string& from) -> std::unique_ptr<assets::WorldTextureStream> {
+        try {
+            auto stream = std::make_unique<assets::WorldTextureStream>(std::move(archive), o);
+            const auto st = stream->stats();
+            std::cout << "WORLD_TEXTURES " << stream->district() << " from " << from << ": streamed " << st.streamable_textures << " in " << st.tex_cells
+                      << " Tex cells, index_ms " << st.index_ms << " names_ms " << st.names_ms << (st.index_cached ? " (cached index)" : "") << (o.stream ? "" : " (streaming off)") << '\n';
+            return stream;
+        } catch (const std::exception& e) {
+            std::cout << "WORLD_TEXTURES " << from << " unreadable: " << e.what() << "; the converted package's textures are used\n";
+            return nullptr;
+        }
+    };
     for (const auto& root : roots) {
         const auto big = root / "content" / ("worldDIST_" + stem + ".big");
         std::error_code ec;
-        if (!std::filesystem::is_regular_file(big, ec)) continue;
-        try {
-            assets::WorldTextureStreamOptions o;
-            o.stream = options.texture_streaming;
-            auto stream = std::make_unique<assets::WorldTextureStream>(std::make_unique<assets::WorldArchive>(root, stem), o);
-            const auto st = stream->stats();
-            std::cout << "WORLD_TEXTURES " << stream->district() << " from " << big.string() << ": streamed " << st.streamable_textures << " in " << st.tex_cells
-                      << " Tex cells, index_ms " << st.index_ms << " names_ms " << st.names_ms << (o.stream ? "" : " (streaming off)") << '\n';
-            return stream;
-        } catch (const std::exception& e) {
-            std::cout << "WORLD_TEXTURES " << big.string() << " unreadable: " << e.what() << "; the converted package's textures are used\n";
-            return nullptr;
-        }
+        if (std::filesystem::is_regular_file(big, ec)) return open(std::make_unique<assets::WorldArchive>(root, stem), big.string());
     }
-    std::cout << "WORLD_TEXTURES no worldDIST_" << stem << ".big; the converted package's textures are used\n";
+    std::vector<std::filesystem::path> packs;
+    try { packs = assets::find_dlc_bigs(); } catch (const std::exception&) {}
+    for (const auto& pack : packs)
+        for (const std::string& dir : {"DIST_" + stem, stem}) {
+            std::unique_ptr<assets::WorldArchive> archive;
+            try { archive = std::make_unique<assets::WorldArchive>(assets::WorldStreamLocation{pack, dir}); } catch (const std::exception&) { continue; }
+            return open(std::move(archive), pack.string() + ":" + dir);
+        }
+    std::cout << "WORLD_TEXTURES no world stream for " << stem << " (worldDIST_" << stem << ".big or a DLC pack); the converted package's textures are used\n";
     return nullptr;
 }
 
@@ -1642,7 +1656,9 @@ struct DebugViewer::Impl {
         }
         if(!preview_visible){params.show_board=false;params.show_skater=false;params.shadows.enabled=false;params.deck_occlusion.enabled=false;}
         if(options.defer_character_presentation&&character&&character_poses.empty())return true;
+        const auto stream_began = std::chrono::steady_clock::now();
         stream_world_textures();
+        const double stream_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - stream_began).count();
         if (renderer->draw_frame(params, pending_screenshot || pending_capture ? &capture : nullptr)) {
             ++presented;
             if (frame_times) { // SKATE3_FRAME_TIMES: presented, interval ms, stream bytes uploaded this frame, streamed MB, loaded Tex cells
@@ -1650,8 +1666,10 @@ struct DebugViewer::Impl {
                 const double ms = frame_times_last == std::chrono::steady_clock::time_point{} ? 0.0 : std::chrono::duration<double, std::milli>(frame_now - frame_times_last).count();
                 frame_times_last = frame_now;
                 const auto rs = renderer->streamed_texture_stats();
-                std::fprintf(frame_times, "%llu,%.3f,%llu,%.2f,%zu\n", static_cast<unsigned long long>(presented), ms, static_cast<unsigned long long>(rs.uploaded_last_frame),
-                             rs.streamed_bytes / 1048576.0, world_textures ? world_textures->stats().loaded_cells : std::size_t{0});
+                std::fprintf(frame_times, "%s,%llu,%.3f,%.3f,%llu,%.2f,%zu,%.1f\n", options.map.stem().string().c_str(), static_cast<unsigned long long>(presented), ms, stream_ms,
+                             static_cast<unsigned long long>(rs.uploaded_last_frame), rs.streamed_bytes / 1048576.0,
+                             world_textures ? world_textures->stats().loaded_cells : std::size_t{0}, (rs.map_texture_bytes + rs.streamed_bytes) / 1048576.0);
+                if (presented % 60 == 0) std::fflush(frame_times);
             }
             ++fps_frames;
             if (pending_screenshot) {
@@ -1712,8 +1730,15 @@ DebugViewer::DebugViewer(const DebugViewerOptions& options) : impl_(std::make_un
     if(options.low_camera){impl_->follow_id=options.skater_body_id;impl_->last_follow_id=impl_->follow_id;}
     {
         char* v = nullptr; std::size_t n = 0;
-        if (_dupenv_s(&v, &n, "SKATE3_FRAME_TIMES") == 0 && v && *v) { // ==== world streaming ==== per-frame timing log
-            if (fopen_s(&impl_->frame_times, v, "w") == 0 && impl_->frame_times) std::fputs("presented,frame_ms,stream_upload_bytes,streamed_mb,tex_cells\n", impl_->frame_times);
+        // ==== world streaming ==== per-frame timing log: map viewers only (the host's loading-screen viewer runs beside them), appended
+        // (a run can load several maps) with a map column; shared read so the file can be followed while it runs
+        if (!options.placeholder_world && _dupenv_s(&v, &n, "SKATE3_FRAME_TIMES") == 0 && v && *v) {
+            impl_->frame_times = _fsopen(v, "a", _SH_DENYNO);
+            if (impl_->frame_times) {
+                std::fseek(impl_->frame_times, 0, SEEK_END);
+                if (std::ftell(impl_->frame_times) == 0)
+                    std::fputs("map,presented,frame_ms,stream_ms,stream_upload_bytes,streamed_mb,tex_cells,texture_gpu_mb\n", impl_->frame_times);
+            }
         }
         std::free(v);
     }

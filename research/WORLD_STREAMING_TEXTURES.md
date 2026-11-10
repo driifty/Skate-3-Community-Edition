@@ -1,0 +1,143 @@
+# World streaming and texture GPU memory (running log)
+
+Skate 3 Xbox 360 TU3. Branch `world-streaming` (worktree `..\skate3-world-streaming`, build `.TESTING BUILDS\builds\world-streaming`,
+launcher `.TESTING BUILDS\world-streaming.bat`). Labels: RECOVERED (read in TU3 code or data), INFERRED, PROVISIONAL, HOST (port
+policy). Base-XEX/TU3 identity warning unchanged (PROJECT_MEMORY.md). IDA work on the copy
+`research/private/tu3/symbols/sk83_tu3-stream.i64` (scripts `stream_dump.py`, dumps in `stream/s1..s3`). The detailed decompile
+report from 2026-11-10 is in the side-session notes folder (`world-streaming-tu3.md`); the essentials are copied below.
+
+The sibling session `cull-lod` does frustum culling and LOD selection on the draw side; this log covers texture memory and streaming
+(loading / upload). Section 6 lists what the draw side needs from here (the proxy world).
+
+## 1. Status (2026-11-10)
+
+Done:
+- World textures come from the game's own world streams (`content/worldDIST_<map>.big`), not from the converted `.skate`: the stored
+  format (DXT1/3/5, DXN, 565, 8888, 8) with every stored mip, as Vulkan BC1/2/3/5, R5G6B5, B8G8R8A8, R8 images. The `.skate`'s RGBA
+  for those textures is no longer inflated at load.
+- TU3's texture stream: every district texture's Pres copy is resident; the Tex stream's high-resolution copies stream in for the 4
+  nearest 100 m Tex cells around the focus (the skater), decoded on a background thread, uploaded inside the next frames' command
+  buffers (8 MB per frame budget) and swapped per frame-in-flight descriptor set.
+- Teleports (the focus jumps over 100 m in a frame) and the first frame do TU3's blocking focus load.
+
+Not done / next: section 7.
+
+## 2. TU3 data (RECOVERED from the University / DownTown archives)
+
+### 2.1 Streams and cells
+`data/content/world/stream/DIST_<D>/` in `worldDIST_<D>.big` holds three streams, each `<D>_<S>.xmm/.xsm/.xss/.xst` plus
+`c<S>_<x>_<z>_high.xsf` cells (+ `c<S>_Global.xsf` for Pres and Sim):
+
+| stream | type id | role | University cells | grid |
+|---|---|---|---|---|
+| Pres | 0 | render: models + their textures | 231 + Global (6.6 MB) | 100 m squares, centres 50 + 100k |
+| Sim | 1 | collision / simulation | 230 + Global (0.1 MB) | as Pres |
+| Tex | 2 | high-resolution textures | 172 | 100 m squares, centres 100k |
+
+Each cell file (SFIL) carries its own copy of every asset it needs (University Pres: 7,736 slots, 2,665 unique assets; Tex: 6,427
+slots, 689 unique; 0 conflicting copies), so a cell load is one contiguous read.
+
+### 2.2 Stream map files (RECOVERED layouts, big-endian; `parse_stream_collections`, rx2_world.cpp)
+- `.xmm` 24 B: `MMAP`, 3, 0, stream hash, 0, 0.
+- `.xsm` (`CMAP` v3): 32-byte header (count at +16), 104-byte entries `{id u64, parent u64, 128, memory size u32, asset count u32,
+  name[64]}` (Global first).
+- `.xss` (`CSPA` v3): 24-byte header (count at +16), 80-byte entries `{id u64, flag u8 (+7), cell AABB min vec4, max vec4, content
+  AABB min vec4, max vec4}`. The cell AABB is the 100 m square; y is degenerate (217.87 in University).
+
+### 2.3 Textures: Pres twins and Tex copies
+- Every one of University's 689 Tex textures has a Pres texture of the same name (`0x<16 hex>.Texture`) at 1/4 or 1/8 the width,
+  often 565 where the Tex copy is DXT1 (e.g. 32x32 565 vs 256x256 DXT1), with its own mip chain. Width ratio / mip counts
+  (Pres levels, Tex levels): (8, 6, 9) 240, (4, 6, 8) 211, (8, 5, 8) 153, (8, 4, 7) 56, (8, 7, 10) 22, (2, 7, 8) 6, (4, 8, 10) 1.
+- The converter (`prepare_hawaiian_dream.py`) keeps the larger copy of each name, so the `.skate` holds the Tex copy for those 689.
+- Pres: 2,046 textures (1,321 DXT1, 573 565, 140 8888, 12 DXT5), 1,272 with no mips (lightmaps and the like: TU3 samples level 0
+  only; the old path generated box mips for all of them). Tex: 689 (540 DXT1, 127 DXT5, 14 565, 8 8888), 7-10 levels each.
+  All tiled, all power-of-two, mip_min 0. 11 cube maps (6 Pres, 5 Tex).
+
+### 2.4 Xenos texture layout (`xenos_texture.cpp`; RECOVERED by data where stated)
+- Base level at the BaseResource start, slices aligned to 4 KiB, pitch = the fetch pitch aligned to 32 blocks, rows aligned to 32.
+- Mips at fetch w5 >> 12 pages from the BaseResource start (RECOVERED: equals the base slices' size for every stored texture), each
+  level padded to `next_pow2(base) >> level` and 32 x 32 blocks, slices aligned to 4 KiB, faces consecutive per level.
+- Packed tail (`packed_mips`, fetch w5 bit 11): from the first level whose shorter side is <= 16 texels, all levels share one region
+  padded to that level's pow2 size and at least 32 x 32 blocks (RECOVERED: a fixed 32 x 32 tile undercounts the non-square 8888
+  textures, e.g. 16x64 = 8 KiB); positions as Xenia's GetPackedMipOffset.
+- Checks (`skate3_xenos_textures`, University): all 2,735 layouts equal their BaseResource sizes; level 0, rows flipped like
+  map_writer, decoded with the reference decoder is byte-identical to `University.skate` for 2,045 / 2,046 textures (the other,
+  `0x2c70170a00060009` 16x16 Pres, differs in 138 bytes: not investigated); all 2,072 uncompressed tail levels of 16+ texels match
+  the 2x2 reduction of the level above best at the computed position; 263 of 363 levels whose mean error exceeds 12 correlate >= 0.9
+  with that reduction (an authoring filter other than a box), the rest are 1x1 / 2x2 levels.
+
+## 3. TU3 code: how the world streams (RECOVERED unless marked)
+
+- `cGameAssetManager` (Update 82477A68) owns a `cAssetStreamSystem` with one `tStreamFocus` per stream type (sub_824783E8 adds Pres,
+  Sim, Tex at the same point). Stream type names: off_82FDF400 -> "Pres", "Sim", "Tex".
+- Focus: every frame the local player's controllers call `cGameAssetManager::MoveStreamFocus` 824787E8 with mask 255 (all three):
+  `Pres_LocalPlayerStreamerController::UpdateStreamer` 8272AA88 (the local player's presentation entity),
+  `Sim_LocalPlayerStreamerController::UpdateStreamer` 8272AB80 (the skater actor). Scene-controlled streaming (ICE / replay,
+  `User_ICESceneManager::StreamerControlConnect` 82674560, sub_8272AC10) uses the camera instead.
+- `cAssetStreamSystem::MoveStreamFocus` 8247C100 marks the focus dirty on any change (no distance threshold).
+- Cell of a point (sub_8247D9B0): S = the cell width from the .xss, O = S/2 - |first min x| % S (cStreamFile::Update 8247CE58);
+  `idx = floor((p - (O - S/2)) / S)`, name coordinate `idx * S + O`, name `c%s_%d_%d_high`.
+- Neighbour lists, built once per stream (sub_8247CB80): every cell whose AABB (the octree box = the record's first box, the cell
+  AABB, sub_8247C888) overlaps the cell centre (record +80) +- (R - 5) m in x / z (+-8000 in y), R = {200, 100, 100} for
+  {Pres, Sim, Tex} (image 0x8225185C, read from tu3-mapped.bin). University: Pres 5x5, Sim 3x3, Tex 3x3 for interior cells.
+- `cAssetStreamSystem::FindCollections` 8247B3A0: the focus cell's list sorted by distance (sub_82476240 on the float at +12;
+  INFERRED: squared XZ focus-to-centre), cut to the nearest 4 for Tex. So the Tex set is the 2 x 2 block of Tex cells around the
+  focus (200 x 200 m), changing when the focus crosses a Tex cell's centre line.
+- Diff (sub_8247DCF0): ids new to the list -> `AddLoadRequest(distance, streamOrder)` 8247AA88, ids dropped -> `AddUnloadRequest`
+  8247AC48; each cancels a pending opposite request. `streamOrder = z / 10 + 10000 x` (record +96, sub_8247C888).
+- `UpdateAssetStreamManager` 82479C30: one request per call, only when nothing is in flight; in gameplay unloads first (Pres, Sim,
+  Tex; front of the stream-ordered vector) then loads Sim, Pres, Tex, nearest first (`LoadBestCollection` 824798C8).
+- Teleport / world load: `StateLoading::DoTeleport` 82706F50 -> the blocking pump sub_828A3708 (MoveStreamFocus, then
+  UpdateAssetStreamManager + sub_8247A4B8 with SleepEx(1) until `IsStreamFocusLoaded` 82478970 -> sub_8247C230: every non-Tex
+  wanted cell loaded, for Tex at least one).
+- Resident: the `_Global` collections (not in any neighbour list). The proxy stream (`content/proxy<District>_100_Proxy.big`,
+  `cProxyWorldManager` sub_8247E3D8, tick sub_8247E520): a Pres-only low-detail stream on the same 50-grid, loaded whole (INFERRED:
+  resident for the district, the world seen beyond the 5 x 5 Pres cells).
+- Collision streams at 3 x 3 (100..150 m reach) while visuals stream at 5 x 5 (200..250 m).
+- Memory gate (sub_8247A4B8): when the "StreamerGFX" heap has under 0xA00000 bytes free it re-evaluates every Pres focus
+  (meaning INFERRED).
+- Open (PROVISIONAL): the buffer[180] scheduling mode's trigger; `sub_82864C40(largeLoadRadius)` (which teleports show a loading
+  screen); where `_Global` and the proxy load.
+
+## 4. The port (what is implemented)
+
+Code:
+- `assets/xenos_texture.{hpp,cpp}`: `extract_xenos_texture` (untile, byte swap, all stored levels and faces), `flip_texture_rows`
+  (block-exact BC row flip), `decode_texture_level` (CPU fallback / tests), `xenos_texture_layout`.
+- `assets/rx2_world.{hpp,cpp}`: `WorldArchive::index_slots` (slot headers only, range reads), `read_asset` (one copy, optionally the
+  CPU section only), `read_cell`, `read_stream_file`, `parse_stream_collections`; `BigArchive::read_range`.
+- `assets/world_texture_stream.{hpp,cpp}`: `WorldTextureStream` (index + names from the CPU sections; the resident Pres copies decode
+  on 4 threads in the background; the Tex cells and TU3's selection; one background loader thread, one request per poll, unloads
+  first, nearest load first; `load_focus_blocking`).
+- `renderer/vk_renderer.cpp`: originals uploaded as their own format with their own levels (no blits); `stream_map_texture` /
+  `flush_streamed_textures`; streamed images sub-allocated from 64 MB device-local blocks; one map descriptor set per frame in
+  flight, written after that frame's fence; `textureCompressionBC` enabled when supported (else CPU decode to RGBA8, same mips).
+- `viewer/debug_viewer.cpp`: opens the district's stream before the package (base districts: `content/worldDIST_<stem>.big` beside
+  `--game-data`), skips those textures' RGBA, waits for the resident copies, blocking focus load after the upload, per-frame poll
+  with the focus at the skater body (`set_stream_focus` overrides), teleport = a jump over 100 m in a frame.
+- `tools/deck_viewer/main.cpp`: `--no-world-textures`, `--no-texture-streaming`, `--stream-path X,Z:X,Z:...` (+ `--stream-speed`,
+  `--stream-height`; HOST test: the camera and the focus fly a polyline), the fixed / debug camera as the focus.
+- `SKATE3_FRAME_TIMES=<csv>`: per presented frame: frame interval, bytes uploaded by the stream, streamed MB, loaded Tex cells.
+
+HOST decisions (labelled):
+- Collision (Sim) stays fully resident: the physics world is built once from the package's RWCM; TU3 streams Sim at 3 x 3 cells.
+  Streaming it would save little (Sim totals 27 MB for University) and risks the "correct everywhere the skater can reach" rule.
+- Geometry stays resident: dropping far Pres cells without TU3's proxy world would empty the horizon; the proxy is LOD work (6).
+- Resident textures = every district texture's Pres copy (TU3 keeps a cell's Pres textures with its 5 x 5 Pres cells; the port
+  keeps all 62 MB because the geometry is all resident).
+- Upload budget 8 MB per frame; teleport threshold one cell (100 m) per frame.
+
+## 5. Measurements
+
+(see the tables below; filled in as runs complete)
+
+## 6. For the draw side (cull-lod)
+
+- TU3 shows full-detail geometry for the 5 x 5 Pres cells around the skater (200..250 m) and the district's proxy stream
+  (`proxy<District>_100_Proxy.big`, 230 cells for University, 12 MB) as the low-detail world beyond (section 3).
+
+## 7. Next
+
+- DLC worlds (their streams sit in the DLC packs: `WorldArchive(WorldStreamLocation)`), parks.
+- Character / prop textures (CAS, board, living world) still upload RGBA + blits.
+- Pres geometry streaming together with the proxy world.

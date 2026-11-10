@@ -42,6 +42,9 @@ struct WorldTextureStreamOptions {
     unsigned workers = 4;     // threads for the resident decode at load (the stream itself uses one, as TU3's one request)
     bool stream = true;       // false: resident Pres copies only (no Tex streaming)
     bool flip_rows = true;    // map_writer's row flip, so the converted UVs sample the originals as they did the converted texels
+    // HOST: where the stream index cache lives (<district>.s3wsi: slot headers and texture names, keyed by the archive's path, size and
+    // time); empty = no cache. Derived from the game's files only; delete it any time.
+    std::filesystem::path cache_dir;
 };
 
 class WorldTextureStream {
@@ -85,6 +88,7 @@ public:
         std::size_t streamed_textures{}, loaded_cells{}, wanted_cells{}, pending_loads{};
         std::size_t cell_loads{}, cell_unloads{};
         double index_ms{}, names_ms{}, resident_ms{}; // construction (index + names), background resident decode
+        bool index_cached = false;
         double last_cell_ms{};                // last background cell load (read + decode)
         std::string focus_cell;
     };
