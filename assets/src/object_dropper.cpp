@@ -2,6 +2,7 @@
 #include "skate3/assets/object_dropper.hpp"
 #include "skate3/assets/rx2_ui_textures.hpp"
 #include "skate3/assets/rx2_world.hpp"
+#include "skate3/assets/xenos_texture.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -271,7 +272,7 @@ std::vector<std::vector<std::uint8_t>> load_park_model_collision(std::span<const
     return {};
 }
 
-DropperObject load_dropper_object(const BigArchive& parkassets, const DropperCatalogItem& item) {
+DropperObject load_dropper_object(const BigArchive& parkassets, const DropperCatalogItem& item, bool original_textures) {
     DropperObject object;
     object.name = item.name;
     const auto* entry = parkassets.find(id_file(item.arena_id));
@@ -465,7 +466,15 @@ DropperObject load_dropper_object(const BigArchive& parkassets, const DropperCat
             catch (const std::exception& e) { object.notes.push_back(std::string("diffuse texture not decoded: ") + e.what()); }
             for (const auto& t : tex_arena.textures) {
                 std::optional<SkateTexture> decoded;
-                try { decoded = t.format == 18 ? decode_dxt1(tex_bytes, t) : decode_rx2_texture(tex_bytes, t.name); }
+                if (original_textures) try { // ==== world streaming ==== the stored data (format and mips) as the original; the RGBA decode only as a fallback
+                    auto stored = std::make_shared<GpuTexture>(extract_xenos_texture(tex_bytes, t)); // rows top-down, as the uvs read them
+                    SkateTexture o;
+                    o.width = stored->width;
+                    o.height = stored->height;
+                    o.original = std::move(stored);
+                    decoded = std::move(o);
+                } catch (const std::exception&) {}
+                if (!decoded) try { decoded = t.format == 18 ? decode_dxt1(tex_bytes, t) : decode_rx2_texture(tex_bytes, t.name); }
                 catch (const std::exception& e) { object.notes.push_back(std::string("diffuse texture: ") + e.what()); }
                 if (decoded) {
                     decoded->name = id_file(item.diffuse_id);

@@ -1754,7 +1754,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 std::map<std::string,std::shared_ptr<skate3::assets::DropperObject>> loaded;
                 const auto load=[&](const skate3::assets::DropperCatalogItem& item){
                     auto& o=loaded[item.name];
-                    if(!o){o=std::make_shared<skate3::assets::DropperObject>(skate3::assets::load_dropper_object(archive,item));
+                    if(!o){static const bool rgba=[]{char* v=nullptr;std::size_t n=0;const bool set=_dupenv_s(&v,&n,"SKATE3_MODEL_TEXTURES_RGBA")==0&&v&&*v&&*v!='0';std::free(v);return set;}(); // HOST A/B switch (debug_viewer.cpp)
+                        o=std::make_shared<skate3::assets::DropperObject>(skate3::assets::load_dropper_object(archive,item,!rgba));
                         for(const auto& note:o->notes)std::cout<<"DROPPER note "<<item.name<<": "<<note<<'\n';}
                     return o;};
                 options.dropper_palette.clear();

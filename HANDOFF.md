@@ -34,6 +34,14 @@ research/WORLD_STREAMING_TEXTURES.md; TU3 decompile report: side-session notes w
   ctest 163 / 163.
   Blockers still needing converted / private files (water, worlds.tsv, missions, characters, animation copies, UI, audio):
   research log section 9; full inventory side-session notes world-streaming-converted-deps.md.
+- THIRD STEP (user: "Character / board textures from the game's originals"; research log section 10): the park / dropper palette
+  models (most of the non-district textures) keep their parkassets.big stored data (ParkModelOptions::original_textures; all 4,295
+  park-model textures level-0 identical to the old RGBA decode), and the character / board bundles' textures are matched to the
+  createacharacter.big textures they were decoded from (assets/cas_originals.cpp: cas_db slot + channel candidates, exact level-0
+  match; tinted albedos and the HOST maps keep RGBA): board 3 / 3, default skater + maps 27 / 30. University texture_gpu_mb
+  220 -> 96, DownTown 245 -> 121, peak working set -190 / -230 MB, load 3.69 -> 3.43 s, pixel diffs at the noise floor,
+  validation 0, ctest 163 / 163. A/B switch: SKATE3_MODEL_TEXTURES_RGBA=1. Still RGBA: living-world and pro bundles, the live
+  Create-A-Skater build in the set.
 - District textures now come from the game's own world streams (content/worldDIST_<map>.big, DLC packs for DLC worlds): the stored
   DXT1/3/5, DXN, 565, 8888, 8 data with every stored mip (assets/xenos_texture: untile, byte swap, packed tails; 2,735 / 2,735
   University layouts equal their resource sizes, level 0 byte-identical to University.skate for 2,045 / 2,046), uploaded as Vulkan

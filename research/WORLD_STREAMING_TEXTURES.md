@@ -163,8 +163,9 @@ the session scratchpad `runs/`.
 | `load_ms` (viewer load, warm file cache, no validation) | 6049 | 3835 | 7481 | 4502 (cached index; 8469 on the first cold open, 5.4) |
 | first focus (4 Tex cells) blocking load | - | 98-111 ms (79 textures, 8 MB) | - | 179 ms (240 textures, 14 MB) |
 
-The remaining ~178 MB in University's 242 are the board / character / living-world bundle textures (452 textures, RGBA + box mips;
-not converted yet, section 7). With `--validation` the map pipelines take ~1.8 s (the layer re-validates the large map shaders) in
+The remaining ~178 MB in University's 242 were the other 452 textures, RGBA + box mips: mostly the park / dropper palette models
+(~355 textures), then the character, board and their material maps (~97); section 10 moves them to the game's originals too
+(University texture_gpu_mb 220 -> 96). With `--validation` the map pipelines take ~1.8 s (the layer re-validates the large map shaders) in
 both builds: time only without it.
 
 ### 5.2 Pixel diffs at fixed cameras (University, `--fixed-camera`, 240 frames; the focus is the camera)
@@ -286,9 +287,10 @@ Retire clock check (after the switch to counting submissions): a 900-frame `--va
 - The world list (`private/missions/worlds.tsv`, section 9) from db.big + the DLC vaults at run time: every field it holds is
   retail (`world` collections, global_locators), and travel needs it; then the water PCA table (its source is the TU3 image, not
   the disc) and the remaining blockers of section 9.
-- DLC worlds: read natively (find_district_stream); run each once in the viewer; parks / skate.Park pieces (park_models) still RGBA.
-- Character / board / living-world textures (University: 452 textures, ~178 MB of the 242) still upload RGBA + blits: their
-  originals are the CAS / board RX2s (createacharacter.big etc., decode_cas_texture) and the living-world bundles.
+- Living-world bundles (pedestrians, vehicles, AI skaters) and the pros' bundles still upload RGBA: their textures come from
+  livingworld.big / marquee.big through the old converters (section 10).
+- The live Create-A-Skater build (cas_live_skater.hpp, decode_cas_texture) keeps RGBA in the set: attach originals where it uses a
+  texture unchanged.
 - Pass a location / teleport destination as the first stream focus (5.5).
 - The one texture whose level 0 differs from the package (`0x2c70170a00060009`, 16x16 8888 Pres).
 - Measure at an uncapped, unshared frame rate (the hidden runs here sat at ~30 fps with other viewers on the GPU).
@@ -402,3 +404,39 @@ everything else the deck viewer reads that is not a retail file (2026-11-10, rea
 Full inventory with every file:line: the session scratchpad `converted-deps.md` (copied to the side-session notes folder as
 `world-streaming-converted-deps.md`). The district's `.s3frames` sidecar, the `.skate` map and the `.s3wsi` cache are no longer
 needed by the default path; the water table is the remaining world-rendering blocker.
+
+## 10. Character, board and palette textures from the game's originals (2026-11-10, third step)
+
+The non-district textures were the next 124 MB of University's texture memory (452 textures as RGBA + box mips). Now:
+
+- Park / dropper palette models (the DMO models the world spawner and the object dropper draw; ParkModelLibrary, parkassets.big):
+  `ParkModelOptions::original_textures` keeps each texture's stored data (rows flipped like the RGBA, cubes not) instead of the RGBA
+  decode; the viewer's palette sharing hashes the stored data. Check (`skate3_district_check <data> - - --palette`): all 652 park
+  models, 4,295 textures, level 0 decoded from the original is identical to the old RGBA decode (1.95 GB of RGBA with mips ->
+  267 MB stored). The dropper objects' diffuse (`load_dropper_object(..., original_textures)`): 114 of 119 as originals, equal to
+  their old decode within 1 per channel (the dropper's own DXT decoders round the interpolated colours differently).
+- Character and board bundles (`.s3skater` + `.s3matx`: the board, the default skater, a Create-A-Skater save, their native maps)
+  store decoded RGBA with no provenance. `assets/cas_originals.cpp` `attach_cas_originals` matches each texture to the
+  createacharacter.big texture it was decoded from: the candidates are the textures the cas_db recipe binds to that slot's models
+  (material `Retail_<slot>`) on the same channel (albedo / kind 5 diffuse, 6 normal, 7 specular, 8 alpha, 9 decal), a two-block
+  probe straight from the tiled data rejects almost all of them, and a candidate is taken only when its whole level 0 decodes
+  byte-identically to the bundle's RGBA (CAS bundles are top-down: no flip). The rest keep their RGBA: the skin / hair tinted
+  albedos (Arm, Hair, Rostral) and the HOST normal / specular / params maps (skater-materials.s3matx, derived).
+  Results: board 3 / 3 (13 candidates, 11 ms); default skater + its maps 27 / 30 (852 candidates, ~400 ms on 8 threads);
+  a Create-A-Skater save 6 / 9 + 27 / 27. The viewer reads and matches the bundles on a worker that starts with the load, so it
+  overlaps the district read.
+- `SKATE3_MODEL_TEXTURES_RGBA=1` (HOST test switch) keeps the old RGBA path for these textures, for A/B runs.
+
+Measured (same build, originals vs `SKATE3_MODEL_TEXTURES_RGBA=1`, hidden, University unless noted):
+
+| | originals | RGBA |
+|---|---|---|
+| `texture_gpu_mb` University / DownTown | 96 / 121 | 220 / 245 |
+| peak working set after load (MB) University / DownTown | 1558 / 1709 | 1746 / 1938 |
+| `load_ms` (warm, two runs) | 3427-3444 | 3688-3689 |
+| close view of the static skater, pixel diff (mean / > 8) | 0.086 / 0.35 % (noise floor: the same build twice 0.053 / 0.16 %) | |
+| Create-A-Skater save, close view | 0.084 / 0.35 % | |
+| spawn view (follow camera) University / DownTown | 0.136 / 0.147 | |
+| spots A and B (fixed cameras) | identical | |
+
+`--validation` 300 frames: 0 messages. ctest 163 / 163.

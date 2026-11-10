@@ -9,6 +9,9 @@
 #include "skate3/assets/world_frames.hpp"
 #include "skate3/assets/game_data.hpp"
 #include "skate3/assets/cas_sources.hpp"
+#include "skate3/assets/cas_originals.hpp"
+#include "skate3/assets/park_models.hpp"
+#include "skate3/assets/object_dropper.hpp"
 #include "skate3/assets/attrib_vlt.hpp"
 #include "skate3/assets/skater_model.hpp"
 #include <optional>
@@ -170,7 +173,85 @@ int main(int argc, char** argv) try {
         else if (std::string(argv[i]) == "--native") native = true;
     }
     for (int i = 4; i < argc; ++i)
-        if (std::string(argv[i]) == "--start") { // the district's start only (no package needed)
+        if (std::string(argv[i]) == "--palette") { // park / dropper models: the originals' level 0 against the RGBA decode
+            const BigArchive parkassets(std::filesystem::path(argv[1]) / "content" / "parkassets.big");
+            const BigArchive* archives[] = {&parkassets};
+            const ParkModelLibrary library(archives);
+            std::size_t models = 0, textures = 0, originals = 0, identical = 0, differ = 0, kept = 0;
+            std::uint64_t rgba_bytes = 0, stored_bytes = 0;
+            std::vector<std::string> diffs;
+            for (const auto id : library.model_ids()) {
+                ParkModelOptions rgba_options, original_options;
+                original_options.original_textures = true;
+                rgba_options.cache_textures = original_options.cache_textures = false;
+                ParkModel a, b;
+                try { a = library.load(id, rgba_options); b = library.load(id, original_options); } catch (const std::exception&) { continue; }
+                ++models;
+                for (std::size_t k = 0; k < a.map.textures.size() && k < b.map.textures.size(); ++k) {
+                    const auto& ta = a.map.textures[k];
+                    const auto& tb = b.map.textures[k];
+                    ++textures;
+                    if (!tb.original) { ++kept; continue; }
+                    ++originals;
+                    rgba_bytes += ta.rgba.size() * 4 / 3;
+                    stored_bytes += tb.original->data.size();
+                    std::vector<std::uint8_t> level;
+                    for (std::uint32_t f = 0; f < tb.original->faces; ++f) { const auto face = decode_texture_level(*tb.original, 0, f); level.insert(level.end(), face.begin(), face.end()); }
+                    if (level == ta.rgba) ++identical;
+                    else { ++differ; if (diffs.size() < 8) diffs.push_back(ta.name + " " + std::to_string(ta.width) + "x" + std::to_string(ta.height)); }
+                }
+            }
+            std::printf("park models: %zu models, %zu textures, %zu as originals (%zu level 0 identical to the RGBA decode, %zu differ), %zu kept RGBA; "
+                        "RGBA with mips %.1f MB -> stored %.1f MB\n", models, textures, originals, identical, differ, kept, rgba_bytes / 1048576.0,
+                        stored_bytes / 1048576.0);
+            for (const auto& d : diffs) std::printf("  differs: %s\n", d.c_str());
+            std::size_t objects = 0, oo = 0, oi = 0, od = 0;
+            for (const auto& item : load_dropper_catalog(parkassets)) {
+                try {
+                    const auto a = load_dropper_object(parkassets, item, false), b = load_dropper_object(parkassets, item, true);
+                    ++objects;
+                    if (a.render.textures.empty() || b.render.textures.empty() || !b.render.textures[0].original) continue;
+                    ++oo;
+                    const auto level = decode_texture_level(*b.render.textures[0].original, 0);
+                    const auto& rgba = a.render.textures[0].rgba;
+                    if (level == rgba) { ++oi; continue; }
+                    ++od;
+                    if (od <= 3) { // how they differ: size, row order, per-byte
+                        const auto& t = a.render.textures[0];
+                        std::size_t flipped_same = 0, maxd = 0, n = 0;
+                        const std::size_t pitch = std::size_t(t.width) * 4;
+                        if (level.size() == rgba.size()) {
+                            for (std::uint32_t y = 0; y < t.height; ++y)
+                                flipped_same += std::memcmp(level.data() + y * pitch, rgba.data() + (t.height - 1 - y) * pitch, pitch) == 0;
+                            for (std::size_t q = 0; q < rgba.size(); ++q) { const auto d = std::size_t(std::abs(int(level[q]) - int(rgba[q]))); maxd = std::max(maxd, d); n += d != 0; }
+                        }
+                        std::printf("  dropper %s: format %u %ux%u (original %ux%u), sizes %zu vs %zu, rows equal when flipped %zu / %u, bytes differing %zu (max %zu)\n",
+                                    item.name.c_str(), static_cast<unsigned>(b.render.textures[0].original->format), t.width, t.height,
+                                    b.render.textures[0].original->width, b.render.textures[0].original->height, level.size(), rgba.size(), flipped_same, t.height, n, maxd);
+                    }
+                } catch (const std::exception&) {}
+            }
+            std::printf("dropper objects: %zu, %zu diffuse as originals: %zu level 0 identical, %zu differ\n", objects, oo, oi, od);
+            return 0;
+        } else if (std::string(argv[i]) == "--cas-originals") { // character / board bundles (.s3skater / .s3matx) matched to their originals
+            const auto sources = open_cas_sources(std::filesystem::path(argv[1]) / "content" / "createacharacter.big", find_dlc_bigs());
+            for (int k = i + 1; k < argc; ++k) {
+                const std::filesystem::path p = argv[k];
+                CasOriginalStats st;
+                if (p.extension() == ".s3matx") {
+                    auto maps = load_material_maps(p);
+                    st = attach_cas_originals(*sources, nullptr, &maps);
+                } else {
+                    auto model = load_skater_model(p);
+                    st = attach_cas_originals(*sources, &model, nullptr);
+                }
+                std::printf("%s: %zu textures, %zu matched (%.1f MB RGBA -> %.1f MB stored with mips), %zu candidates read, %zu decoded, %.0f ms\n",
+                            p.filename().string().c_str(), st.textures, st.matched, st.rgba_bytes / 1048576.0, st.original_bytes / 1048576.0, st.candidates,
+                            st.decoded, st.ms);
+                for (const auto& u : st.unmatched) std::printf("  unmatched %s\n", u.c_str());
+            }
+            return 0;
+        } else if (std::string(argv[i]) == "--start") { // the district's start only (no package needed)
             const std::filesystem::path data = argv[1];
             const std::string name = argv[2];
             std::optional<DistrictStart> start;

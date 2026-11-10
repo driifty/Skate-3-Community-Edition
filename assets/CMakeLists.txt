@@ -24,6 +24,7 @@ add_library(skate3_assets STATIC
   src/cas_sources.cpp
   src/cas_part_geometry.cpp
   src/cas_part_material.cpp
+  src/cas_originals.cpp
   src/memcard_save.cpp
   src/stfs_package.cpp
   src/profile_save.cpp

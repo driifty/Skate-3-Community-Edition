@@ -16,6 +16,7 @@
 #include "skate3/assets/park_models.hpp"
 #include "skate3/assets/world_texture_stream.hpp"
 #include "skate3/assets/world_district.hpp"
+#include "skate3/assets/cas_originals.hpp"
 #include "skate3/assets/attrib_vlt.hpp"
 #include <mutex>
 #include <limits>
@@ -49,6 +50,17 @@ namespace skate3::viewer {
 using namespace skate3::render;
 
 namespace {
+// ==== world streaming ==== HOST test switch: SKATE3_MODEL_TEXTURES_RGBA=1 keeps the character / board bundles' and the park /
+// dropper models' textures as RGBA (the path before they used the game's originals), for A/B comparisons.
+bool model_textures_rgba() {
+    static const bool on = [] {
+        char* v = nullptr; std::size_t n = 0;
+        const bool set = _dupenv_s(&v, &n, "SKATE3_MODEL_TEXTURES_RGBA") == 0 && v && *v && *v != '0';
+        std::free(v);
+        return set;
+    }();
+    return on;
+}
 // ==== skate.Park ==== a park model: from the game data (DebugViewerOptions::park_models) when it holds the model (arena 0 = the id
 // the path's stem names, "0x<arena id>"), else the converted .skate at `path` (HOST fallback). decode_textures false: a model only
 // its rails / collision are taken from (a live park piece the host draws from the palette).
@@ -60,6 +72,7 @@ assets::SkateMap load_park_object_model(const DebugViewerOptions& options, const
     }
     if (arena && options.park_models && options.park_models->has_model(arena)) {
         assets::ParkModelOptions load; load.decode_textures = decode_textures; load.render_only_collision = true;
+        load.original_textures = decode_textures && !model_textures_rgba(); // ==== world streaming ==== the stored format and mips, not RGBA
         return options.park_models->load(arena, load).map;
     }
     assets::SkateLoadOptions load; load.render_only_collision = true; load.decode_textures = decode_textures;
@@ -643,6 +656,39 @@ struct DebugViewer::Impl {
         const auto start = std::chrono::steady_clock::now();
         district_cache_identity.clear();
         native_sky.reset();
+        // ==== world streaming ==== the board / character bundles and their material maps, read on a worker while the district
+        // loads, their textures matched to the game's own createacharacter textures (cas_originals.hpp: stored format and mips in
+        // place of the bundles' RGBA; a texture the bundle changed keeps its RGBA). --no-world-textures keeps every RGBA.
+        struct Bundles { std::optional<assets::SkaterModel> board, character; std::vector<assets::MaterialMap> maps; };
+        std::future<Bundles> bundles;
+        if (options.articulated_board_model && !options.skater_model)
+            bundles = std::async(std::launch::async, [board = *options.articulated_board_model, character = options.skinned_character_model,
+                                                      material = options.material_maps, native = options.native_material_maps,
+                                                      originals = options.world_textures && !model_textures_rgba()] {
+                Bundles b;
+                b.board = assets::load_skater_model(board);
+                if (material) b.maps = assets::load_material_maps(*material);
+                if (native) { // appended after the HOST maps, as the viewer combines them
+                    auto n = assets::load_material_maps(*native);
+                    b.maps.insert(b.maps.end(), std::make_move_iterator(n.begin()), std::make_move_iterator(n.end()));
+                }
+                if (character) b.character = assets::load_skater_model(*character);
+                if (!originals) return b;
+                std::shared_ptr<const assets::CasSources> sources;
+                try { sources = assets::cas_sources(); } catch (const std::exception& e) { std::cout << "CHARACTER_TEXTURES no createacharacter.big: " << e.what() << '\n'; }
+                if (!sources) return b;
+                const auto report = [](const char* what, const assets::CasOriginalStats& s) {
+                    std::cout << "CHARACTER_TEXTURES " << what << ": " << s.matched << " of " << s.textures << " from the game's originals ("
+                              << (s.rgba_bytes >> 10) << " KB RGBA -> " << (s.original_bytes >> 10) << " KB stored with mips), " << s.candidates
+                              << " candidates, " << s.ms << " ms";
+                    for (const auto& u : s.unmatched) std::cout << " | kept RGBA: " << u;
+                    std::cout << '\n';
+                };
+                report("board", assets::attach_cas_originals(*sources, &*b.board, nullptr));
+                // the character and every map in one pass: they share the slots' candidates
+                report("character + material maps", assets::attach_cas_originals(*sources, b.character ? &*b.character : nullptr, b.maps.empty() ? nullptr : &b.maps));
+                return b;
+            });
         DecodeOptions decode;
         decode.include_surfaceless_meshes = options.include_surfaceless;
         std::optional<assets::SkateMap> skate;
@@ -935,7 +981,8 @@ struct DebugViewer::Impl {
         std::optional<assets::SkaterModel> skater;
         if (options.articulated_board_model) {
             if (options.skater_model) throw std::invalid_argument("Choose articulated board or legacy CAS model");
-            skater = offload([&]{return assets::load_skater_model(*options.articulated_board_model);});
+            auto prefetched = offload([&] { return bundles.get(); }); // read (and matched) while the district loaded
+            skater = std::move(prefetched.board);
             if (skater->rigid_bodies.empty()) throw std::invalid_argument("Articulated board requires rigid vertex ownership (v2/v3)");
             for (const auto& m : skater->materials)
                 if (!m.name.starts_with("Retail_Skate")) throw std::invalid_argument("Articulated model contains non-board geometry");
@@ -955,17 +1002,14 @@ struct DebugViewer::Impl {
             has_board = true;
             board_vertex_count=skater->vertices.size();
             std::vector<assets::MaterialMap> maps;
-            if (options.material_maps) {
-                maps = offload([&]{return assets::load_material_maps(*options.material_maps);});
-            }
-            if(options.native_material_maps){auto native=offload([&]{return assets::load_material_maps(*options.native_material_maps);});maps.insert(maps.end(),std::make_move_iterator(native.begin()),std::make_move_iterator(native.end()));}
+            maps = std::move(prefetched.maps); // options.material_maps, then options.native_material_maps
             offload([&]{
                 if(options.game_big_dir&&options.shadow_location=="cas")apply_character_scene_lighting(maps,*options.game_big_dir,"cas",scene_sun_yaw_degrees);
                 if(!maps.empty())assets::attach_material_maps(*skater,maps);
                 return true;
             });
             if (options.skinned_character_model) {
-                character = offload([&]{return assets::load_skater_model(*options.skinned_character_model);});
+                character = std::move(prefetched.character);
                 if (!maps.empty()) offload([&]{assets::attach_material_maps(*character,maps);return true;});
                 if (!character->skin) throw std::invalid_argument("Skinned character needs an S3SKTR04 bundle");
                 for (const auto& m : character->materials)
@@ -1080,10 +1124,13 @@ struct DebugViewer::Impl {
                 if (!failures[i].empty()) std::cout << "PARK palette model 0x" << std::hex << options.park_palette[i].arena << std::dec << " unreadable: " << failures[i] << '\n';
             std::unordered_map<std::uint64_t, std::uint32_t> by_content; // texture content -> one-based map texture id (shared copies)
             const auto content = [](const assets::SkateTexture& t) { // 8 bytes at a time (identity of the pixels, not a TU3 value)
-                std::uint64_t h = 0xCBF29CE484222325ull ^ (std::uint64_t(t.width) << 32 | t.height) ^ (std::uint64_t(t.rgba.size()) << 7);
+                // ==== world streaming ==== a texture kept as the game's original is identified by its stored data and format
+                const auto& bytes = t.original ? t.original->data : t.rgba;
+                std::uint64_t h = 0xCBF29CE484222325ull ^ (std::uint64_t(t.width) << 32 | t.height) ^ (std::uint64_t(bytes.size()) << 7);
+                if (t.original) h ^= (std::uint64_t(t.original->format) << 48) ^ (std::uint64_t(t.original->faces) << 40) ^ (std::uint64_t(t.original->levels.size()) << 36);
                 std::size_t k = 0;
-                for (; k + 8 <= t.rgba.size(); k += 8) { std::uint64_t w; std::memcpy(&w, t.rgba.data() + k, 8); h = (h ^ w) * 0x100000001B3ull; h ^= h >> 29; }
-                for (; k < t.rgba.size(); ++k) h = (h ^ t.rgba[k]) * 0x100000001B3ull;
+                for (; k + 8 <= bytes.size(); k += 8) { std::uint64_t w; std::memcpy(&w, bytes.data() + k, 8); h = (h ^ w) * 0x100000001B3ull; h ^= h >> 29; }
+                for (; k < bytes.size(); ++k) h = (h ^ bytes[k]) * 0x100000001B3ull;
                 return h;
             };
             std::size_t shared = 0;

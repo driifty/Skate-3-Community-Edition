@@ -5,6 +5,7 @@
 // reading the RX2 through rx2_world.hpp; deviations are listed in park_models.hpp.
 #include "skate3/assets/park_models.hpp"
 #include "skate3/assets/rx2_world.hpp"
+#include "skate3/assets/xenos_texture.hpp"
 #include <algorithm>
 #include <bit>
 #include <charconv>
@@ -535,8 +536,10 @@ std::size_t ParkModelLibrary::cached_textures() const {
     return n;
 }
 
-std::shared_ptr<const ParkModelLibrary::Cached> ParkModelLibrary::texture(std::uint64_t id, std::size_t model_archive, bool decode, bool cache) const {
-    cache = cache && decode; // only decoded textures are kept
+std::shared_ptr<const ParkModelLibrary::Cached> ParkModelLibrary::texture(std::uint64_t id, std::size_t model_archive, bool decode, bool cache,
+                                                                         bool original) const {
+    original = original && decode;
+    cache = cache && decode; // only decoded textures are kept (RGBA or original: separate cache slots)
     const auto it = textures_.find(id);
     if (it == textures_.end()) return nullptr;
     // the model's own archive, then parkassets.big (archive 0), then the other packs
@@ -544,10 +547,11 @@ std::shared_ptr<const ParkModelLibrary::Cached> ParkModelLibrary::texture(std::u
     for (const auto& c : it->second) if (c.archive == model_archive) copy = &c;
     if (!copy) for (const auto& c : it->second) if (c.archive == 0) copy = &c;
     if (!copy) copy = &it->second.front();
+    const std::size_t slot = copy->archive * 2 + (original ? 1 : 0);
     if (cache) {
         std::lock_guard lock(mutex_);
         if (const auto f = cache_.find(id); f != cache_.end())
-            if (const auto g = f->second.find(copy->archive); g != f->second.end()) return g->second;
+            if (const auto g = f->second.find(slot); g != f->second.end()) return g->second;
     }
     auto made = std::make_shared<Cached>();
     made->info.name = hex_id(id);
@@ -556,19 +560,28 @@ std::shared_ptr<const ParkModelLibrary::Cached> ParkModelLibrary::texture(std::u
         const auto bytes = archives_[copy->archive]->read(*copy->entry);
         std::string error;
         auto info = made->info;
-        auto t = decode_texture(bytes, &info, &error, decode);
+        std::shared_ptr<GpuTexture> stored; // ==== world streaming ==== the stored data in place of the RGBA decode
+        if (original) try {
+            const Rx2Arena arena = parse_rx2(bytes);
+            if (!arena.textures.empty()) { // decode_texture's choice: the arena's first texture
+                stored = std::make_shared<GpuTexture>(extract_xenos_texture(bytes, arena.textures.front()));
+                flip_texture_rows(*stored); // 2D only, as writer_rows
+            }
+        } catch (const std::exception&) { stored.reset(); }
+        auto t = decode_texture(bytes, &info, &error, decode && !stored);
         info.name = made->info.name;
         info.archive = made->info.archive;
         made->info = info;
         if (t) {
             t->name = made->info.name;
             writer_rows(*t, info.dimension == 3);
+            if (stored) t->original = std::move(stored);
             made->texture = std::make_shared<const SkateTexture>(std::move(*t));
         } else made->error = error;
     } catch (const std::exception& e) { made->error = e.what(); }
     if (!cache) return made;
     std::lock_guard lock(mutex_);
-    return cache_[id].try_emplace(copy->archive, std::move(made)).first->second;
+    return cache_[id].try_emplace(slot, std::move(made)).first->second;
 }
 
 ParkModel ParkModelLibrary::load(std::uint64_t arena_id, const ParkModelOptions& options) const {
@@ -769,7 +782,7 @@ ParkModel ParkModelLibrary::load(std::uint64_t arena_id, const ParkModelOptions&
         for (const auto& [role, id] : md.roles) {
             const auto name = hex_id(id);
             if (used.contains(name)) continue;
-            auto t = texture(id, where.archive, options.decode_textures, options.cache_textures);
+            auto t = texture(id, where.archive, options.decode_textures, options.cache_textures, options.original_textures);
             if (!t) { model.notes.push_back("texture " + name + " (" + role + ") is in no park archive"); continue; }
             if (!t->texture) { model.notes.push_back("texture " + name + " (" + role + "): " + t->error); continue; }
             used.emplace(name, std::move(t));
