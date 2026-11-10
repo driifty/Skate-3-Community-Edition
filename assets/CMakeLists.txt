@@ -58,6 +58,7 @@ add_library(skate3_assets STATIC
   src/rx2_world.cpp
   src/xenos_texture.cpp
   src/world_texture_stream.cpp
+  src/world_cull.cpp
   src/world_frames.cpp)
 target_include_directories(skate3_assets PUBLIC include ../renderer/include)
 target_compile_features(skate3_assets PUBLIC cxx_std_20)

@@ -116,10 +116,10 @@
           "note": "can be taken straight from the retail world archive; small port"
         },
         {
-          "path": "private/maps/<map>.s3islands (frustum-cull islands, optional)",
-          "status": "scripted-external",
-          "producer": "tools/prepare_world_islands.py MAP.skate worldDIST_<X>.big: TU3's Optimesh island boxes / areas from the retail Pres stream, mapped onto the converted .skate's triangles (needs the converted .skate and the recomp tree's stream / RX2 readers)",
-          "note": "optional: without it the renderer culls HOST blocks; the retail half is direct, the .skate is the external part (research/RENDER_CULL_LOD.md)"
+          "path": "frustum-cull islands / anti-frustum quads (content/worldDIST_<map>.big, DLC packs: the Pres stream)",
+          "status": "retail-direct",
+          "producer": "read at map load by assets::read_world_cull_data (world_cull.cpp, on world-streaming's WorldArchive): the model / simulation assets' CPU sections; mapped onto the converted .skate's triangles by material provenance (renderer map_cull_from_world)",
+          "note": "nothing prepared or written; without the world stream the renderer culls HOST blocks (research/RENDER_CULL_LOD.md)"
         },
         {
           "path": "private/University.s3frames",

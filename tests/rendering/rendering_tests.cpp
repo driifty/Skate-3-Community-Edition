@@ -1249,35 +1249,76 @@ void test_frustum_cull() {
     require(data.blend_clusters.size() == 1 && data.blend_clusters[0].first == 0 && data.blend_clusters[0].count == 3 && data.blend_clusters[0].has_area,
             "The blended island addresses the blend list");
     require(data.source_triangle_slot.empty(), "The slot table is freed");
-    const auto path = std::filesystem::temp_directory_path() / "skate3_rendering_tests.s3islands";
-    {
-        std::ofstream o(path, std::ios::binary);
-        o.write("S3ISLE01", 8);
-        const std::uint32_t header[4] = {4, 7, 21, 1};
-        o.write(reinterpret_cast<const char*>(header), sizeof header);
-        const std::uint32_t range[4] = {4, 1, 5, 1};
-        const float box[10] = {12.f, 0.f, 0.f, 14.f, 0.f, 0.f, 1.f, 2.f, 3.f, 0.f};
-        o.write(reinterpret_cast<const char*>(range), sizeof range);
-        o.write(reinterpret_cast<const char*>(box), sizeof box);
-        const std::uint32_t quads[2] = {1, 3}; // one quad of tree 3
-        const float quad[12] = {0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 1.f, 1.f, 0.f, 0.f, 1.f, 0.f};
-        o.write(reinterpret_cast<const char*>(quads), sizeof quads);
-        o.write(reinterpret_cast<const char*>(quad), sizeof quad);
-    }
-    const auto loaded = load_island_sidecar(path, 7, 21);
-    require(loaded && loaded->curtains.size() == 1 && loaded->curtains[0].tree == 3 && loaded->curtains[0].v[2].y == 1.f,
-            "The sidecar's anti-frustum quads round-trip");
-    require(loaded && loaded->islands.size() == 1 && loaded->islands[0].first_triangle == 4 && loaded->islands[0].model == 5 && loaded->islands[0].area_tested && loaded->islands[0].maximum.x == 14.f && loaded->islands[0].area[1] == 2.f,
-            "The S3ISLE01 sidecar round-trips");
-    require(!load_island_sidecar(path, 6, 21), "A sidecar for a bigger district is ignored");
-    require(load_island_sidecar(path, 8, 24).has_value(), "Geometry appended after the district (the sky) keeps the sidecar");
     {
         auto moved = build_visual_map(map);
         std::vector<RetailIsland> wrong{islands[0]};
         wrong[0].maximum.x = 3.f; // the island's triangles reach x = 5
         rejects([&] { attach_island_clusters(moved, wrong); }, "An island box that misses its triangles is rejected");
     }
-    std::filesystem::remove(path);
+
+    // The retail reader (assets::parse_world_cull_asset) on a synthetic RW4 arena (big-endian): one tRModelData with two
+    // tROptiMeshData meshes (2 + 1 islands), their index buffers / base resources, one tAntiFrustumData quad.
+    std::vector<std::uint8_t> arena(0x500, 0);
+    const auto put = [&](std::size_t at, std::uint32_t v) { for (int k = 0; k < 4; ++k) arena[at + k] = static_cast<std::uint8_t>(v >> (24 - 8 * k)); };
+    const auto put16 = [&](std::size_t at, std::uint16_t v) { arena[at] = static_cast<std::uint8_t>(v >> 8); arena[at + 1] = static_cast<std::uint8_t>(v); };
+    const auto putf = [&](std::size_t at, float v) { put(at, std::bit_cast<std::uint32_t>(v)); };
+    arena[0] = 0x89; arena[1] = 'R'; arena[2] = 'W'; arena[3] = '4';
+    put(0x20, 8);     // dictionary entries
+    put(0x30, 0x400); // dictionary offset
+    const std::uint32_t dict[8][2] = {{0x100, 0x00EB0001}, {0x200, 0x00EB0023}, {0, 0x00010031}, {0x300, 0x000200EB},
+                                      {0x280, 0x00EB0023}, {0, 0x00010031}, {0x340, 0x000200EB}, {0x380, 0x00EB0025}};
+    const std::uint32_t sizes[8] = {0xE0, 0x80, 24, 0x24, 0x80, 12, 0x24, 0x70};
+    for (std::uint32_t i = 0; i < 8; ++i) { put(0x400 + 24 * i, dict[i][0]); put(0x400 + 24 * i + 8, sizes[i]); put(0x400 + 24 * i + 20, dict[i][1]); }
+    put(0x100 + 0x24, 0x40); put16(0x100 + 0x32, 2); put16(0x100 + 0x36, 3); put(0x100 + 0x38, 0x50); put(0x100 + 0x3C, 0xB0);
+    put(0x140, 1); put(0x148, 4); // mesh table: dictionary entries 1 and 4
+    for (std::uint32_t g = 0; g < 3; ++g) {
+        for (int c = 0; c < 3; ++c) { putf(0x150 + 32 * g + 4 * c, c == 0 ? float(g) : 0.f); putf(0x150 + 32 * g + 16 + 4 * c, c == 0 ? float(g + 1) : 1.f); }
+        for (int c = 0; c < 3; ++c) putf(0x1B0 + 16 * g + 4 * c, float(g * (c + 1)));
+    }
+    putf(0x1B0 + 16 * 3 + 12, 1.f); // the padding lane after the area array: nonzero w, so the model's only lane group is area-tested
+    put(0x200 + 0x30, 3); put(0x200 + 0x38, 2); put(0x200 + 0x44, 0x60);
+    put(0x260, 4); put(0x268, 0); put(0x26C, 6); put(0x270, 4); put(0x278, 6); put(0x27C, 6);
+    put(0x280 + 0x30, 6); put(0x280 + 0x38, 1); put(0x280 + 0x44, 0x60);
+    put(0x2E0, 4); put(0x2E8, 0); put(0x2EC, 6);
+    put(0x300 + 0x18, 2); put(0x300 + 0x20, 12); // index buffer A: 12 indices, base resource entry 2 (24 bytes)
+    put(0x340 + 0x18, 5); put(0x340 + 0x20, 9);  // index buffer B: 9 indices but a 12-byte resource: the converter takes 6
+    put(0x380 + 0x20, 1); put(0x380 + 0x24, 0x30);
+    const float quad_v[4][3] = {{0.f, 0.f, 0.f}, {1.f, 0.f, 0.f}, {1.f, 1.f, 0.f}, {0.f, 1.f, 0.f}};
+    for (int v = 0; v < 4; ++v) for (int c = 0; c < 3; ++c) putf(0x3B0 + 16 * v + 4 * c, quad_v[v][c]);
+    assets::WorldCullData world;
+    bool found_model = false, found_quads = false, several = false;
+    assets::parse_world_cull_asset(arena, 0xABCull, 7, 2, world, found_model, found_quads, several);
+    require(found_model && found_quads && !several && world.meshes.size() == 2 && world.curtains.size() == 1, "The arena's model and quad are read");
+    require(world.meshes[0].mesh_index == 0 && world.meshes[0].converter_indices == 12 && world.meshes[0].islands.size() == 2 &&
+            world.meshes[0].islands[1].start_index == 6 && world.meshes[0].islands[1].minimum[0] == 1.f && world.meshes[0].islands[1].area[2] == 3.f &&
+            world.meshes[0].islands[0].area_tested && world.meshes[1].converter_indices == 6 && world.meshes[1].islands[0].maximum[0] == 3.f &&
+            world.meshes[1].model == 7, "Islands: draw ranges, boxes, areas, the padded lane group and the converter's index count");
+    require(world.curtains[0].tree == 2 && world.curtains[0].v[2][1] == 1.f, "The anti-frustum quad");
+    // Onto a converted package: material 1 = mesh 0 (4 triangles), material 2 = mesh 1 (2 triangles), by provenance.
+    assets::SkateMap package;
+    package.materials.resize(2);
+    package.materials[0].retail.emplace().provenance_json = R"({"asset_id": "0x0000000000000ABC", "mesh_index": 0, "source_offsets": {}})";
+    package.materials[1].retail.emplace().provenance_json = R"({"asset_id": "0x0000000000000ABC", "mesh_index": 1})";
+    for (std::uint32_t m : {1u, 1u, 1u, 1u, 2u, 2u})
+        for (unsigned v = 0; v < 3; ++v) {
+            assets::SkateVertex vertex{};
+            vertex.material = m;
+            package.geometry.indices.push_back(static_cast<std::uint32_t>(package.geometry.vertices.size()));
+            package.geometry.vertices.push_back(vertex);
+        }
+    const auto mapped = map_cull_from_world(package, world);
+    require(mapped.islands.size() == 3 && mapped.islands[0].first_triangle == 0 && mapped.islands[0].triangle_count == 2 &&
+            mapped.islands[1].first_triangle == 2 && mapped.islands[2].first_triangle == 4 && mapped.islands[2].triangle_count == 2 &&
+            mapped.islands[2].model == 7 && mapped.islands[0].area_tested && mapped.curtains.size() == 1 && mapped.meshes_matched == 2,
+            "Islands map onto the package's triangle runs by provenance");
+    for (unsigned v = 0; v < 3; ++v) { // a third triangle on material 2: its run no longer matches the converter's count
+        assets::SkateVertex vertex{};
+        vertex.material = 2;
+        package.geometry.indices.push_back(static_cast<std::uint32_t>(package.geometry.vertices.size()));
+        package.geometry.vertices.push_back(vertex);
+    }
+    const auto partial = map_cull_from_world(package, world);
+    require(partial.islands.size() == 2 && partial.meshes_matched == 1 && partial.meshes_unmatched == 1, "A mesh whose run length differs keeps no islands");
 
     // Anti-frustums (Select_Antifrustums 827FD548 / GetAntiFrustumPlanes 827FD730): a unit quad at z = 0 seen from (0.5, 0.5, 5).
     FreeFlyCamera eye;

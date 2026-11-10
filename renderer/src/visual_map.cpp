@@ -10,6 +10,7 @@
 #include <cstring>
 #include <bit>
 #include <fstream>
+#include <unordered_map>
 
 namespace skate3::render {
 
@@ -393,54 +394,82 @@ std::vector<std::uint32_t> sort_blend_triangles(std::span<const BlendTriangle> t
     return out;
 }
 
-std::optional<IslandSidecar> load_island_sidecar(const std::filesystem::path& path, std::size_t triangles, std::size_t vertices) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) return std::nullopt;
-    const std::vector<char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    std::size_t at = 0;
-    const auto u32 = [&] {
-        if (at + 4 > bytes.size()) throw std::runtime_error("S3ISLE: truncated " + path.string());
-        std::uint32_t v;
-        std::memcpy(&v, bytes.data() + at, 4);
-        at += 4;
-        return v;
+namespace {
+// {"asset_id": "0x648ABCD613B4F2FA", "mesh_index": 3, ...} (map_writer.py provenance_json): the two fields, nullopt if absent.
+std::optional<std::pair<std::uint64_t, std::uint32_t>> provenance_mesh(std::string_view json) {
+    const auto field = [&](std::string_view name) -> std::optional<std::string_view> {
+        const auto key = json.find(name);
+        if (key == std::string_view::npos) return std::nullopt;
+        auto at = json.find(':', key + name.size());
+        if (at == std::string_view::npos) return std::nullopt;
+        ++at;
+        while (at < json.size() && (json[at] == ' ' || json[at] == '"')) ++at;
+        auto end = at;
+        while (end < json.size() && json[end] != '"' && json[end] != ',' && json[end] != '}' && json[end] != ' ') ++end;
+        return json.substr(at, end - at);
     };
-    const auto f32 = [&] { return std::bit_cast<float>(u32()); };
-    if (bytes.size() < 8 || std::memcmp(bytes.data(), "S3ISLE01", 8) != 0) throw std::runtime_error("S3ISLE: bad magic " + path.string());
-    at = 8;
-    if (u32() != 4u) throw std::runtime_error("S3ISLE: unsupported version " + path.string());
-    const std::uint32_t district_triangles = u32(), district_vertices = u32(), count = u32();
-    // The district leads the map; geometry appended after it (the retail sky, merged skate.Park objects) has no islands.
-    if (district_triangles > triangles || district_vertices > vertices) return std::nullopt;
-    if (bytes.size() < at + std::size_t{count} * 56u + 4u) throw std::runtime_error("S3ISLE: size mismatch " + path.string());
-    IslandSidecar sidecar;
-    auto& out = sidecar.islands;
-    out.resize(count);
-    for (auto& island : out) {
-        island.first_triangle = u32();
-        island.triangle_count = u32();
-        island.model = u32();
-        island.area_tested = (u32() & 1u) != 0;
-        island.minimum = {f32(), f32(), f32()};
-        island.maximum = {f32(), f32(), f32()};
-        for (float& a : island.area) a = f32();
-        if (std::uint64_t{island.first_triangle} + island.triangle_count > district_triangles)
-            throw std::runtime_error("S3ISLE: island outside the district " + path.string());
-    }
-    const std::uint32_t quads = u32();
-    if (bytes.size() != at + std::size_t{quads} * 52u) throw std::runtime_error("S3ISLE: size mismatch " + path.string());
-    sidecar.curtains.resize(quads);
-    for (auto& q : sidecar.curtains) {
-        q.tree = u32();
-        for (auto& v : q.v) v = {f32(), f32(), f32()};
-    }
-    return sidecar;
+    const auto id = field("\"asset_id\""), mesh = field("\"mesh_index\"");
+    if (!id || !mesh || id->empty() || mesh->empty()) return std::nullopt;
+    try {
+        return std::pair{static_cast<std::uint64_t>(std::stoull(std::string(*id), nullptr, 0)),
+                         static_cast<std::uint32_t>(std::stoul(std::string(*mesh), nullptr, 10))};
+    } catch (const std::exception&) { return std::nullopt; }
 }
+struct PairHash {
+    std::size_t operator()(const std::pair<std::uint64_t, std::uint32_t>& k) const { return std::hash<std::uint64_t>{}(k.first * 1315423911u ^ k.second); }
+};
+} // namespace
 
-std::optional<IslandSidecar> load_map_islands(const assets::SkateMap& map) {
-    const std::size_t triangles = map.geometry.indices.size() / 3;
-    const std::size_t vertices = map.geometry.vertices.size();
-    return load_island_sidecar(std::filesystem::path("private") / "maps" / (map.name + ".s3islands"), triangles, vertices);
+MapCullData map_cull_from_world(const assets::SkateMap& map, const assets::WorldCullData& world) {
+    MapCullData out;
+    // Each material's triangle run in source order: first triangle, count; split runs are unusable.
+    struct Run { std::uint32_t first = 0, count = 0, last = 0; bool split = false; };
+    std::vector<Run> runs(map.materials.size() + 1);
+    const auto& indices = map.geometry.indices;
+    for (std::uint32_t t = 0; std::size_t{t} * 3 + 2 < indices.size(); ++t) {
+        const auto m = map.geometry.vertices[indices[std::size_t{t} * 3]].material;
+        if (m >= runs.size()) continue;
+        Run& r = runs[m];
+        if (!r.count) r.first = t;
+        else if (r.last + 1 != t) r.split = true;
+        r.last = t;
+        ++r.count;
+    }
+    std::unordered_map<std::pair<std::uint64_t, std::uint32_t>, std::uint32_t, PairHash> material_of;
+    for (std::size_t i = 0; i < map.materials.size(); ++i)
+        if (map.materials[i].retail)
+            if (const auto key = provenance_mesh(map.materials[i].retail->provenance_json)) material_of.emplace(*key, static_cast<std::uint32_t>(i + 1));
+    for (const auto& mesh : world.meshes) {
+        const auto it = material_of.find({mesh.asset_id, mesh.mesh_index});
+        const Run* run = it != material_of.end() ? &runs[it->second] : nullptr;
+        if (!run || !run->count || run->split || std::uint64_t{run->count} * 3 != mesh.converter_indices) {
+            out.meshes_unmatched += !mesh.islands.empty() && it != material_of.end();
+            continue;
+        }
+        ++out.meshes_matched;
+        for (const auto& island : mesh.islands) {
+            const std::uint32_t t0 = island.start_index / 3, t1 = (island.start_index + island.index_count) / 3;
+            if (t1 <= t0 || t1 > run->count) continue;
+            RetailIsland r;
+            r.first_triangle = run->first + t0;
+            r.triangle_count = t1 - t0;
+            r.model = mesh.model;
+            r.area_tested = island.area_tested;
+            r.minimum = {island.minimum[0], island.minimum[1], island.minimum[2]};
+            r.maximum = {island.maximum[0], island.maximum[1], island.maximum[2]};
+            r.area = island.area;
+            out.islands.push_back(r);
+        }
+    }
+    std::sort(out.islands.begin(), out.islands.end(), [](const RetailIsland& a, const RetailIsland& b) { return a.first_triangle < b.first_triangle; });
+    out.curtains.reserve(world.curtains.size());
+    for (const auto& q : world.curtains) {
+        CurtainQuad c;
+        c.tree = q.tree;
+        for (std::size_t v = 0; v < 4; ++v) c.v[v] = {q.v[v][0], q.v[v][1], q.v[v][2]};
+        out.curtains.push_back(c);
+    }
+    return out;
 }
 
 namespace {

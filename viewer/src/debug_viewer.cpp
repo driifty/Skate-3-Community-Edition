@@ -1,4 +1,5 @@
 #include "skate3/viewer/debug_viewer.hpp"
+#include "skate3/assets/world_cull.hpp"
 #include "skate3/assets/apt_renderer.hpp"
 #include "skate3/assets/skate_map.hpp"
 #include "skate3/assets/skater_model.hpp"
@@ -156,6 +157,29 @@ static std::unique_ptr<assets::WorldTextureStream> open_world_textures(const Deb
             return open(std::move(archive), pack.string() + ":" + dir);
         }
     std::cout << "WORLD_TEXTURES no world stream for " << stem << " (worldDIST_" << stem << ".big or a DLC pack); the converted package's textures are used\n";
+    return nullptr;
+}
+
+// ==== culling ==== the district's retail world archive for its cull data (research/RENDER_CULL_LOD.md): content/worldDIST_<map stem>.big
+// beside the --game-data big folder (or a raw "skate 3 data/game/data" up the tree), else the DLC pack holding the world stream
+// DIST_<stem> or <stem> (the same search as open_world_textures). nullptr when there is none.
+static std::unique_ptr<assets::WorldArchive> open_world_archive(const DebugViewerOptions& options) {
+    if (options.map.extension() != ".skate" || options.map.stem() == "CreateSkater") return nullptr;
+    std::vector<std::filesystem::path> roots;
+    if (options.game_big_dir) roots.push_back(options.game_big_dir->parent_path());
+    roots.push_back("private/game-data");
+    roots.push_back("../skate 3 data/game/data");
+    const std::string stem = options.map.stem().string();
+    for (const auto& root : roots) {
+        std::error_code ec;
+        if (std::filesystem::is_regular_file(root / "content" / ("worldDIST_" + stem + ".big"), ec)) return std::make_unique<assets::WorldArchive>(root, stem);
+    }
+    std::vector<std::filesystem::path> packs;
+    try { packs = assets::find_dlc_bigs(); } catch (const std::exception&) {}
+    for (const auto& pack : packs)
+        for (const std::string& dir : {"DIST_" + stem, stem}) {
+            try { return std::make_unique<assets::WorldArchive>(assets::WorldStreamLocation{pack, dir}); } catch (const std::exception&) {}
+        }
     return nullptr;
 }
 
@@ -410,20 +434,37 @@ struct DebugViewer::Impl {
         for (auto& v : character.vertices) v.material += material_base;
         character.textures.clear();
     }
-    // TU3's Optimesh islands of the map's district (research/RENDER_CULL_LOD.md) as its frustum-cull clusters, from
-    // private/maps/<map>.s3islands (tools/maps/prepare_world_islands.py); without the sidecar the renderer culls HOST blocks.
-    static void attach_map_islands(VisualMapData& data, const assets::SkateMap& map) {
+    // TU3's Optimesh islands and anti-frustum quads of the map's district (research/RENDER_CULL_LOD.md) as its frustum-cull data, read
+    // from the district's retail Pres stream when the map loads (assets::read_world_cull_data: the model / simulation assets' CPU
+    // sections) and mapped onto the converted package (map_cull_from_world). Kept for the map's later rebuilds (Create-A-Skater). Without
+    // the retail world stream the renderer culls HOST blocks.
+    std::shared_ptr<const MapCullData> map_cull;
+    std::string map_cull_key;
+    void attach_map_islands(VisualMapData& data, const assets::SkateMap& map) {
         try {
-            if (auto sidecar = load_map_islands(map)) {
-                const auto used = attach_island_clusters(data, sidecar->islands);
-                data.curtains = std::move(sidecar->curtains);
-                std::cout << "MAP_ISLANDS " << map.name << ' ' << used << " of " << sidecar->islands.size() << " TU3 islands (private/maps/" << map.name
-                          << ".s3islands), " << data.opaque_clusters.size() + data.blend_clusters.size() << " clusters, " << data.curtains.size()
-                          << " anti-frustum quads\n";
-            } else {
-                data.source_triangle_slot = {};
-                std::cout << "MAP_ISLANDS " << map.name << ": no matching private/maps/" << map.name << ".s3islands (HOST cull blocks)\n";
+            const std::string key = map.name + '|' + std::to_string(map.geometry.indices.size()) + '|' + std::to_string(map.geometry.vertices.size());
+            if (map_cull_key != key) {
+                map_cull.reset();
+                map_cull_key = key;
+                if (auto archive = open_world_archive(options)) {
+                    const auto started = std::chrono::steady_clock::now();
+                    const auto retail = assets::read_world_cull_data(*archive, 4);
+                    auto cull = std::make_shared<MapCullData>(map_cull_from_world(map, retail));
+                    std::cout << "MAP_ISLANDS " << map.name << " from " << archive->big_path().string() << ' ' << retail.district << ": " << retail.models
+                              << " models, " << cull->islands.size() << " islands (" << cull->meshes_matched << " meshes matched, " << cull->meshes_unmatched
+                              << " not), " << cull->curtains.size() << " anti-frustum quads; index_ms " << retail.index_ms << " read_ms " << retail.read_ms
+                              << " total_ms " << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count()
+                              << (retail.skipped_models ? " (" + std::to_string(retail.skipped_models) + " multi-model assets left to HOST blocks)" : std::string())
+                              << '\n';
+                    map_cull = std::move(cull);
+                } else std::cout << "MAP_ISLANDS " << map.name << ": no retail world stream (worldDIST_" << map.name << ".big or a DLC pack); HOST cull blocks\n";
             }
+            if (map_cull) {
+                const auto used = attach_island_clusters(data, map_cull->islands);
+                data.curtains = map_cull->curtains;
+                std::cout << "MAP_ISLANDS " << map.name << ' ' << used << " of " << map_cull->islands.size() << " TU3 islands, "
+                          << data.opaque_clusters.size() + data.blend_clusters.size() << " clusters, " << data.curtains.size() << " anti-frustum quads\n";
+            } else data.source_triangle_slot = {};
         } catch (const std::exception& e) {
             data.opaque_clusters.clear();
             data.blend_clusters.clear();
@@ -433,7 +474,6 @@ struct DebugViewer::Impl {
             std::cout << "MAP_ISLANDS " << map.name << " not used: " << e.what() << '\n';
         }
     }
-    // Retail foliage keeps its own alpha cutoff (build_visual_map's default is 0.5).
     void keep_foliage_cutoffs(VisualMapData& data, const assets::SkateMap& visual) const {
         if (options.reference_foliage) return;
         for (std::size_t i = 0; i < visual.materials.size(); ++i)
