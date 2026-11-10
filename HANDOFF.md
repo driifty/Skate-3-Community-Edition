@@ -24,8 +24,12 @@ run of retail game files", "reading the data directly from skate 3s bigs not lik
   D3 noise corner only), culled vs no-cull 0 px (D2: the 14 facade-crack pixels), validation 0. A/B (one process): CPU recording now at or
   below the unculled frame everywhere (University spawn 0.55 -> 0.48 ms, DownTown spawn 3.15 -> 0.61 ms) after precomputing box centre /
   extent and plane |n| (cull 0.70 -> 0.41 ms at the University overview); GPU University spawn 3.89 -> 2.42 ms, DownTown 3.98 -> 2.67.
-- When world-streaming moves geometry off the .skate, map_cull_from_world's provenance step goes away: its meshes / ranges are the
-  islands' own (WorldIslandMesh holds asset id, mesh index, draw ranges).
+- Then merged world-streaming 8da8f93 (356b223: districts read straight from worldDIST_*.big / DLC packs, no .skate): the cull data is
+  collected from that same read (WorldCullCollector via DistrictLoadOptions::on_asset; NativeDistrict::cull), so it costs no extra I/O
+  (district load equal to world-streaming's own build within run noise; mapping 9-12 ms). The slot-index reader stays only for maps
+  loaded from a converted package. The materials keep the (asset_id, mesh_index) provenance, so map_cull_from_world is unchanged.
+  Verified: identical cull counters at the fixed cameras, culled vs no-cull 0 px (D2 14 crack px), validation 0; A/B University CPU
+  0.56 -> 0.50 ms / GPU 2.37 -> 1.52 ms, DownTown CPU 3.20 -> 0.61 ms / GPU 2.72 -> 2.06 ms.
 
 FRUSTUM CULLING + LOD, DRAW SIDE (2026-11-10, Claude side session "go" item 4, culling / LOD half; the world-stream-textures session
 has streaming + texture memory). Branch `frustum-cull` (the stale empty 11-09 branch, fast-forwarded to main 1363d6b and reused;

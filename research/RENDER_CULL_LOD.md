@@ -125,6 +125,17 @@ while its view-facing area >= 0.2 d^2 / 900 (3.2 m^2 at 120 m, 20 m^2 at 300 m, 
   `parse_world_cull_asset` takes the tRModelData island boxes / areas / padded lane groups, each tROptiMeshData's island draw ranges
   and the converter's index count (IB object +0x20 capped by its base resource's bytes / 2), and every tAntiFrustumData quad. University
   81-83 ms (index 61-64 + read 10-11), DownTown 107-114 ms, SanitariumDLC 31 ms; once per map (cached for Create-A-Skater rebuilds).
+- **From the district read itself** (later the same day, after world-streaming's 8da8f93 started reading whole districts from the
+  stream: assets/world_district `load_district`, no .skate): `WorldCullCollector` is fed by `DistrictLoadOptions::on_asset` on the
+  decode threads (each unique Pres model / simulation asset, CPU section up to the arena's buffer base, header +0x44) and orders the
+  data by the Pres ATOC table, so the cull data costs no extra read (merged at 356b223; debug_viewer `load_native_district` keeps it
+  with the cached district). District load with the hook vs world-streaming's own build, alternating hidden runs: DownTown 630 / 636
+  vs 631 / 634 ms, University 497 / 517 vs 487 / 498 ms; mapping onto the map 9-12 ms. The slot-index read (`read_world_cull_data`,
+  61-87 ms warm, about 3.5 s cold on DownTown per world-streaming) remains only for a map loaded from a converted package
+  (`--skate-package` or no stream found). Verified on the district-read path (356b223, hidden runs): the fixed-camera cull counters
+  (map triangles, clusters, curtain-culled islands, selected anti-frustums) at U2 / U3 / D2 / I1 equal the .skate / sidecar builds',
+  culled vs `--no-frustum-cull` 0 px (D2: the 14 facade-crack pixels), validation 0 in 20 runs; A/B U1 CPU 0.56 -> 0.50 ms, GPU 2.37 ->
+  1.52 ms; D1 CPU 3.20 -> 0.61 ms, GPU 2.72 -> 2.06 ms (the GPU baseline is lower than before with world-streaming's native textures).
 - `renderer/src/visual_map.cpp` `map_cull_from_world`: a retail mesh -> the .skate material with provenance {asset_id, mesh_index}
   (mesh_index = TOC rank of its 0x00EB0023 record, the converter's numbering) -> that material's single run of triangles; island i =
   [run + start / 3, run + (start + count) / 3). A mesh whose material is missing / split / whose run length differs from the
