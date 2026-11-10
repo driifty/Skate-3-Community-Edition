@@ -253,7 +253,8 @@ for the rest.
     each asset (a cell carries its own copy of what it needs, so an asset is resident while any of its cells is). The proxy models'
     tRModelData islands come from the same proxy read (`load_proxy_district` on_asset hook + its Pres ATOC -> a second WorldCullCollector)
     and are appended to the district's cull data (model ordinals after the district's), so proxies are culled by TU3's islands too.
-  - `merge_proxy_world` (debug_viewer): the full cells = every `cPres_<x>_<z>_high` named in the district's asset lists (sorted by name
+  - `merge_proxy_world` (debug_viewer; later: each cell's box, the cell width and the grid origin from the Pres .xss / .xsm records,
+    flagged records never resident): the full cells = every `cPres_<x>_<z>_high` named in the district's asset lists (sorted by name
     coordinates); per district material a ResidencySet::full of the cells holding its model (an asset in cPres_Global: always); the
     proxy merged after the district (merge_skate_object; its collision dropped and SkateMap::unmerged_geometry kept, so it is neither
     solid nor treated as skate.Park object geometry), each proxy material a ResidencySet::proxy of the full cell its name stands for.
@@ -394,6 +395,29 @@ In-process A/B (`SKATE3_PROXY_AB=1`, 1560 frames, 6 windows per mode after loadi
 Before the proxy islands (proxy culled as 15,108 HOST blocks of <= 32 m) the GPU gain was the same but the spawns' cull cost doubled
 (University 0.40 -> 0.97 ms, DownTown 0.51 -> 1.19 ms): the proxy islands (one model group per proxy cell) fixed that.
 
+### 3.2 Proxy stream from the world row, the .xss grid, DLC worlds, request timing (commit 0ef8598)
+
+- The proxy from the world row (`dist_university -> data/content/proxyUniversity_100_Proxy.big:University_100_Proxy`) gives the same
+  images as the file-name rule (U3 0 px). The .xss grid: every district's Pres records are 100 m cells, 0 flagged; first min x
+  University -600, DownTown -400, Industrial -2100, BlackBoxPark -100, AGPark -500, MegaCompund -100, MaloofMoneyCupDLC -200,
+  SanitariumDLC -300; images unchanged (U3 / I1 0 px, D3 52 px <= 2 in its noise corner).
+- DLC worlds (`private/maps/<World>.skate` names the district; the stream from its pack), default camera at the spawn, same-frame probe:
+
+| world | Pres cells | proxy (world row) | full detail lost at the spawn (residency vs all cells) |
+| --- | --- | --- | --- |
+| AGPark (Art Gallery) | 113 | none | 0 px |
+| SanitariumDLC | 60 | none | 329 px |
+| DLC_DW_MegaCompund | 31 | none | 9,066 px |
+| MaloofMoneyCupDLC | 53 | none | 21,196 px (far trees and the globe beyond 250 m) |
+| BackLotParkDLC, DownTownSkateParkNightDLC, Zen | 0 grid cells | none | 0 px (residency off) |
+
+  TU3 streams these worlds with the same 5 x 5 rule and has no proxy for them, so the far cells are simply absent there too (the code
+  path is the same; not checked against footage). Culled vs unculled 0 px everywhere (Sanitarium 1 seam pixel from its curtains),
+  validation 0.
+- Request pump (`--stream-path 250,-450:750,-450:750,50 --stream-speed 40`, University, 1500 frames): `PROXY_STREAM settled after 16
+  updates` for each straight x crossing (5 Pres unloads + 3 Sim unloads + 3 Sim loads + 5 Pres loads), 11 / 13-14 at the district edge
+  and on the z leg; validation 0. Fixed-camera spots are unaffected (the focus never moves: the first update takes the block at once).
+
 ## 4. Open / next
 
 
@@ -401,7 +425,8 @@ Before the proxy islands (proxy culled as 15,108 HOST blocks of <= 32 m) the GPU
 - The CSM cascades' per-entity cull (827FC0E0) for the board / skater stream and props; the world-shadow pass still uses HOST blocks
   instead of the islands (827FCD28 + m_ShadowCullParams).
 - Entity-level pre-cull (model AABB before its islands): equivalent result (an island box lies inside its model box), only a CPU saving.
-- **Proxy world: done** (1.6, section 2 "Pres cell residency", numbers 3.1). Left open: (a) the proxy stream's anti-frustum quads (if any)
-  are not added (its islands are); (b) TU3's load latency (one collection per update) is not modelled: the swap happens in the frame the focus enters a new
-  cell; (c) districts without a proxy archive get the same residency (TU3 streams them alike): of the base parks only BlackBoxPark has
-  grid cells (4, all resident at its spawn); the DLC worlds are not checked yet; (d) the texture stream keeps its own focus logic (same focus point).
+- **Proxy world: done** (1.6, section 2 "Pres cell residency", numbers 3.1 / 3.2). Left open: (a) the proxy stream's anti-frustum quads
+  (if any) are not added (its islands are); (b) the request pump has no read time (TU3 waits for each read, so its swaps land later),
+  runs Sim on the Pres grid and leaves out the Tex stream's requests (which share the one-request slot in TU3); (c) what loads the San
+  Van pack's `DIST_AGParkProxy` stream (no world row names it) is not traced; (d) the texture stream keeps its own focus logic (same
+  focus point) and its own request order.

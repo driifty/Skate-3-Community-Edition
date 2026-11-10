@@ -33,7 +33,16 @@ PROXY WORLD / PRES CELL RESIDENCY (2026-11-10 evening, frustum-cull session; use
   105k, GPU 4.01 -> 2.53, CPU 1.37 -> 0.36; spawns GPU -1..-7 %, CPU recording about -40 %. Near block 0 px vs all full detail; hidden proxy
   leaves no trace (0 px / noise corner); culled vs unculled unchanged (0 px apart from the known curtain seams). Parks: no change.
   Validation 0. rendering tests PASS 1136; ctest 163/163 (animation_pose_stock only alone, its known -j flake).
-- Open: TU3's load latency (swap a few frames late there) not modelled; DLC worlds' residency unchecked; the proxy's anti-frustum quads.
+- Follow-up commit 0ef8598 (coordinator relaying: "check the DLC worlds next ... then do TU3's multi-frame cell load timing if it's
+  cheap"): the proxy stream comes from the world row (TU3 stage sub_828A1058: fields 0xD8EC8C8C6985EC4C name, 0x3FB332C626AD7C24 /
+  0xFAECC10508848373 archive; `skate3_district_check <data> x - --proxy-row <streams>`); only University / DownTown / Industrial name
+  one, the parks and all seven DLC worlds none. The cell grid comes from the Pres .xss / .xsm (each cell's box, width, origin; flagged
+  never resident; all 100 m, 0 flagged). DLC spawns lose 0 / 329 / 9,066 / 21,196 px of far scenery (AGPark / Sanitarium /
+  MegaCompund / MaloofMoneyCupDLC), TU3's rule; the other DLC worlds have no grid cells. TU3's request timing: render::pump_cells, one
+  request per update (Pres unloads, Sim unloads, Sim loads, Pres loads nearest first; first update / jump > 1 cell = teleport); a
+  straight crossing settles in 16 updates (PROXY_STREAM log). Base images unchanged; validation 0; rendering tests PASS 1149; ctest 163/163.
+- Open: no read time in the pump (TU3's swaps land later), Tex requests not counted, Sim on the Pres grid; the proxy's anti-frustum
+  quads; what loads DIST_AGParkProxy (no world row names it).
 
 LIVING-WORLD INSTANCE CULL (2026-11-10 later, same session; user: "Yes, do it here" to the per-actor cull). Commits 0c8eb1a + the probe
 commit after it on `frustum-cull`. Each living-world instance (pedestrians at LOD 0 / 2, cars, AI skaters and boards) gets its index runs
