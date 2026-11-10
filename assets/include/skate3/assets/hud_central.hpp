@@ -43,6 +43,35 @@ private:
     std::set<std::string> missing_;
 };
 
+// The "now playing" popup: the original main/chyron movie (Sk8::FE::Chyron, FrontEndManager +0x14D8). RECOVERED
+// (research/SOUND_PROGRESS.md "Music"): Chyron::Display 825E4380 calls _global.Chyron_Display(title, artist, album) and
+// enters Intro unless already Showing (the timer restarts); the movie calls Audio.ChyronIntroDone -> Showing;
+// FrontEndManager::Update 825D8B50 counts frame time while Showing and at 5000 ms calls _global.Chyron_PlayOutro;
+// Audio.ChyronOutroDone -> Hidden. Chyron_SetVisible follows the FE dimmer.
+class ChyronScreen final : public AptHost {
+public:
+    explicit ChyronScreen(std::shared_ptr<const AptMovieContext>);
+    ~ChyronScreen() override;
+    void display(const std::u16string& title, const std::u16string& artist, const std::u16string& album);
+    void set_visible(bool);
+    void update(double seconds);
+    void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const;
+    enum class State { hidden, intro, showing, outro };
+    State state() const { return state_; }
+    std::vector<std::string> sounds;                 // Audio.PlaySound names, drained by the host
+    const std::set<std::string>& missing() const { return missing_; }
+    AptPlayer* player() const { return player_.get(); }
+    AptValue global(std::string_view) override;
+    AptValue invoke(const AptValue&, std::string_view, std::span<const AptValue>) override;
+private:
+    std::shared_ptr<const AptMovieContext> movie_;
+    std::unique_ptr<AptPlayer> player_;
+    State state_{State::hidden};
+    bool visible_{true};
+    double shown_ms_{}, clock_{};
+    std::set<std::string> missing_;
+};
+
 // Model and host for the original hud2/hudobjective2 movie (the compact
 // bottom-right challenge card shown during gameplay).
 struct HudObjectiveModel {

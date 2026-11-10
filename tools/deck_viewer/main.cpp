@@ -2168,6 +2168,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // ==== music ==== Sk8::Audio::MusicSystem (viewer/src/music_system.hpp): one per process, so the song carries across
             // map travel like TU3's (the loading screen pauses it with the pitch ramp and the next scene resumes it).
             music_menu=menu.get();
+            if(menu)menu->music_backend={ // MusicPlayerCmdTranslator natives that reach the music system
+                []{std::vector<std::uint32_t> ids;if(music_system)for(std::size_t i=1;i<music_system->songs().size();++i)ids.push_back(music_system->songs()[i].id);return ids;},
+                [](std::uint32_t id){std::array<std::u16string,3> s{u"Unknown Artist",u"Unknown Title",u"Unknown Album"};
+                    if(music_system){const auto i=music_system->song_info(id);s={i.artist,i.title,i.album};}return s;},
+                [](std::uint32_t id){if(music_system)music_system->play_player_song(id);},
+                [](int step){if(music_system){if(step>0)music_system->play_next();else music_system->play_prev();}},
+                []{return music_system?music_system->current_song_id():0u;}};
             if(!music_system){
                 const auto music_decoded=viewer::host::resolve_demo_asset("private/game-audio/music");
                 const auto tu3_image=viewer::host::resolve_demo_asset("private/menu/tu3-mapped.bin");
@@ -7909,14 +7916,20 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(board_slide_audio)board_slide_audio->set_user_gain(sfx_gain);
                 if(ambience_audio)ambience_audio->set_user_gain(sfx_gain);
                 if(music_system){ // ==== music ==== profile mode, FE state, MixMap inputs, then the per-frame update
-                    const auto& gs=menu->game_settings();
-                    music_system->set_profile_mode(gs.music_mode);
+                    auto& gs=menu->game_settings();
+                    music_system->sync_player(gs);
                     music_system->fe_state(menu->replay_active()?viewer::audio::FeMusicState::replay:menu->cas_open()?viewer::audio::FeMusicState::cac
                                            :viewer::audio::FeMusicState::in_game);
                     if(board_audio)board_audio->set_music_inputs(music_system->playing(),gs.music_volume);
                     const auto level=board_audio?board_audio->music_volume_level(static_cast<std::size_t>(music_system->vol_type()))
                                                 :static_cast<std::int32_t>(std::clamp(gs.music_volume,0.f,1.f)*32767.f);
                     music_system->update(static_cast<float>(frame_seconds),level);
+                    // MusicSystem per-frame hook 8249A7E8: a new song in the player state (7) with the FE music volume above
+                    // 0.05 raises the now-playing popup (Chyron::Display). Free-skate (state 4) songs: not seen in the code read.
+                    if(const auto started=music_system->take_song_started();started&&music_system->player_state()&&gs.music_volume>0.05f){
+                        const auto info=music_system->song_info(*started);
+                        menu->show_now_playing(info.title,info.artist,info.album);
+                    }
                     static bool explained=false; // diagnostics, once: the Music volume output's MixMap tree
                     if(!explained&&board_audio&&music_system->playing()){explained=true;
                         std::cout<<"MUSIC volume type "<<music_system->vol_type()<<" level "<<level<<"\n"<<board_audio->music_explain(static_cast<std::size_t>(music_system->vol_type()));}

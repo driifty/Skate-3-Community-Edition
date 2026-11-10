@@ -69,6 +69,64 @@ AptValue HudCentralScreen::invoke(const AptValue& object, std::string_view metho
     return {};
 }
 
+ChyronScreen::ChyronScreen(std::shared_ptr<const AptMovieContext> movie) : movie_(std::move(movie)) {
+    if (!movie_) throw std::runtime_error("Original chyron movie missing");
+    player_ = std::make_unique<AptPlayer>(movie_, this);
+    player_->flush_actions();
+}
+ChyronScreen::~ChyronScreen() = default;
+// HOST glue: in the port's player the movie's chyron class never gets its instance (mThis / mScreen stay undefined), so
+// _global.Chyron_Display reaches nothing. The host does what that class does on the movie's own timeline and art:
+// texts into mcChyron.song / artist / album, the root shown and sent to "intro" (unless already showing), "shown"
+// held for 5000 ms, then "outro". The class's long-string shortening (FixUpString / testlength) is not reproduced.
+void ChyronScreen::display(const std::u16string& title, const std::u16string& artist, const std::u16string& album) {
+    auto& root = player_->root();
+    if (auto* mc = root.find("mcChyron")) {
+        if (auto* t = mc->child("song")) t->set_text(title);
+        if (auto* t = mc->child("artist")) t->set_text(artist);
+        if (auto* t = mc->child("album")) t->set_text(album);
+    }
+    root.set_visible(visible_);
+    if (state_ != State::showing) { root.goto_label("intro", true); state_ = State::intro; }
+    shown_ms_ = 0.0;
+}
+void ChyronScreen::set_visible(bool visible) { visible_ = visible; player_->root().set_visible(visible); }
+void ChyronScreen::update(double seconds) {
+    const auto step = std::max(1u, player_->milliseconds_per_frame()) / 1000.;
+    clock_ += std::max(0., seconds);
+    auto& root = player_->root();
+    const auto shown = root.frame_of_label("shown"), outro = root.frame_of_label("outro");
+    for (int n = 0; clock_ >= step && n < 16; ++n) {
+        clock_ -= step;
+        player_->advance();
+        // The intro ends on "shown" (the movie's IntroDone); the outro ends on the last frame (OutroDone).
+        if (state_ == State::intro && shown && root.current_frame() >= *shown) { root.goto_label("shown", false); state_ = State::showing; shown_ms_ = 0.0; }
+        if (state_ == State::outro && (!root.playing() || root.current_frame() + 1 >= root.frame_count())) { state_ = State::hidden; root.goto_label("intro", false); }
+        if (state_ == State::showing && (shown_ms_ += step * 1000.0) >= 5000.0) { // FrontEndManager::Update 825D8B50
+            state_ = State::outro;
+            if (outro) root.goto_label("outro", true); else state_ = State::hidden;
+        }
+    }
+}
+void ChyronScreen::render(std::vector<render::UiVertex>& v, std::vector<render::UiBatch>& b) const {
+    if (state_ != State::hidden) player_->render(v, b);
+}
+AptValue ChyronScreen::global(std::string_view name) {
+    for (const char* object : {"ScreenManager", "Audio", "FELanguage"}) if (name == object) return AptValue::path("_global." + std::string(name));
+    if (name == "Screen_EdgeOffset") return AptValue::of(apt_hud_edge_offset());
+    return {};
+}
+AptValue ChyronScreen::invoke(const AptValue& object, std::string_view method, std::span<const AptValue> args) {
+    if (object.text == "_global.Audio") {
+        if (method == "ChyronIntroDone") { state_ = State::showing; shown_ms_ = 0.0; std::cout << "CHYRON intro done\n"; return {}; }
+        if (method == "ChyronOutroDone") { state_ = State::hidden; std::cout << "CHYRON outro done\n"; return {}; }
+        if (method == "PlaySound") { if (!args.empty()) sounds.push_back(args[0].to_string()); return {}; }
+    }
+    if (object.text == "_global.FELanguage" && method == "GetLanguage") return AptValue::of("english");
+    missing_.insert(object.text + "." + std::string(method));
+    return {};
+}
+
 HudObjectiveScreen::HudObjectiveScreen(std::shared_ptr<const AptMovieContext> movie) : movie_(std::move(movie)) {
     if (!movie_) throw std::runtime_error("Original hudobjective2 movie missing");
     player_ = std::make_unique<AptPlayer>(movie_, this);

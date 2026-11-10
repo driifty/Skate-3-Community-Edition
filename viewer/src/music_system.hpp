@@ -32,6 +32,7 @@
 #include "path_mpf.hpp"
 
 #include "skate3/assets/attrib_vlt.hpp"
+#include "skate3/assets/pause_submenus.hpp"
 #include "skate3/assets/game_data.hpp"
 
 #include <array>
@@ -92,14 +93,14 @@ public:
         return 0;
     }
     MusicSongInfo song_info(std::uint32_t id) const {
-        MusicSongInfo info{u"#Unknown Artist", u"#Unknown Title", u"#Unknown Album"};
+        MusicSongInfo info{u"Unknown Artist", u"Unknown Title", u"Unknown Album"}; // TU3 "#Unknown ..." (# = literal text)
         const int k = song_index(id);
         if (!k || !localize_) return info;
         std::string base = "IPOD_" + ipod_songs_[static_cast<std::size_t>(k)].name;
         for (auto& c : base) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
         if (auto s = localize_(base + "_ARTIST")) info.artist = *s;
         if (auto s = localize_(base + "_TITLE")) info.title = *s;
-        if (auto s = localize_(base + "_ALBUM")) info.album = *s; else info.album = u"# ";
+        if (auto s = localize_(base + "_ALBUM")) info.album = *s; else info.album = u" "; // TU3 "# "
         return info;
     }
 
@@ -109,6 +110,25 @@ public:
     bool in_player_playlist(std::uint32_t id) const {
         for (int i = 0; i < player_.count && i < static_cast<int>(player_.playlist.size()); ++i) if (player_.playlist[static_cast<std::size_t>(i)] == id) return true;
         return false;
+    }
+    // The Music Player data lives in the profile settings (GameSettings music_*, edited by the Music Player screen and
+    // saved in ProfileBackEnd::MusicPlayer); call once per frame before update(). An empty or foreign playlist becomes
+    // the default (every song, static order: profile init 825009F0). The current index flows both ways: a change made
+    // by the screen (Play) wins, otherwise the song the player state moved to is written back.
+    void sync_player(assets::GameSettings& gs) {
+        std::vector<std::uint32_t> ids;
+        for (std::size_t i = 1; i < ipod_songs_.size(); ++i) ids.push_back(ipod_songs_[i].id);
+        auto sorted = gs.music_playlist; std::sort(sorted.begin(), sorted.end());
+        auto all = ids; std::sort(all.begin(), all.end());
+        if (sorted != all) { gs.music_playlist = ids; gs.music_count = static_cast<int>(ids.size()); gs.music_song_index = 0; }
+        gs.music_count = std::clamp(gs.music_count, 1, static_cast<int>(gs.music_playlist.size()));
+        player_.playlist = gs.music_playlist;
+        player_.count = gs.music_count;
+        player_.shuffle = gs.music_shuffle;
+        if (gs.music_song_index != synced_index_) player_.current_index = gs.music_song_index;
+        else gs.music_song_index = player_.current_index;
+        synced_index_ = gs.music_song_index;
+        set_profile_mode(gs.music_mode);
     }
     // MusicPlayerManager::SwitchMusicMode: 0 Off, 1 World, 2 MusicPlayer.
     void set_profile_mode(int mode) {
@@ -201,6 +221,7 @@ private:
     int node_{-1};
     std::uint64_t queued_tag_{};
     std::optional<std::uint32_t> started_;
+    int synced_index_{-1};
 
     static int state_for(int mode) { return mode == 0 ? kNone : mode == 2 ? kPlayer : kEnvironment; }
     static std::vector<std::uint8_t> read(const std::filesystem::path& p) {
