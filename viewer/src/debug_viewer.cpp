@@ -313,7 +313,8 @@ void report_originals(const std::string& what, const assets::CasOriginalStats& s
 // `cull`: the district's frustum-cull data (assets/world_cull.hpp), collected from the same read (DistrictLoadOptions::on_asset).
 // `proxy`: the district's proxy world (content/proxy<D>_100_Proxy.big, assets::load_proxy_district), when it has one.
 struct NativeDistrict { assets::District district; std::optional<assets::DistrictStart> start; std::optional<assets::WorldSky> sky; std::string sky_error; double ms = 0; bool reused = false;
-                        std::shared_ptr<const assets::WorldCullData> cull; std::shared_ptr<const assets::District> proxy; double proxy_ms = 0; std::string proxy_error; };
+                        std::shared_ptr<const assets::WorldCullData> cull; std::shared_ptr<const assets::District> proxy; double proxy_ms = 0; std::string proxy_error;
+                        std::shared_ptr<const assets::WorldCullData> proxy_cull; }; // the proxy models' islands (same read)
 NativeDistrict load_native_district(const DistrictStream& s, const std::string& stem) {
     static std::mutex mutex;
     static std::shared_ptr<const NativeDistrict> retained;
@@ -336,8 +337,16 @@ NativeDistrict load_native_district(const DistrictStream& s, const std::string& 
     if (s.pack.empty() && !s.data_dir.empty()) { // ==== proxy world ==== TU3's far LOD stream (research/RENDER_CULL_LOD.md 1.6)
         const auto proxy_began = std::chrono::steady_clock::now();
         try {
-            if (auto proxy = assets::load_proxy_district(s.data_dir, archive->district(), &out->district))
+            assets::WorldCullCollector proxy_cull; // TU3 culls the proxy models by their own islands too
+            assets::AtocTable proxy_pres;
+            if (auto proxy = assets::load_proxy_district(s.data_dir, archive->district(), &out->district, 4,
+                                                         [&](std::string_view stream, const assets::AtocRecord& record, std::span<const std::uint8_t> bytes) {
+                                                             proxy_cull.add(stream, record, bytes);
+                                                         }, &proxy_pres)) {
                 out->proxy = std::make_shared<const assets::District>(std::move(*proxy));
+                try { out->proxy_cull = std::make_shared<assets::WorldCullData>(proxy_cull.finish(proxy_pres, archive->district() + "_proxy")); }
+                catch (const std::exception& e) { std::cout << "PROXY_WORLD cull data unreadable (HOST blocks): " << e.what() << '\n'; }
+            }
         } catch (const std::exception& e) { out->proxy_error = e.what(); }
         out->proxy_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - proxy_began).count();
     }
@@ -942,6 +951,14 @@ struct DebugViewer::Impl {
                 if (options.proxy_world) { // ==== proxy world ==== TU3's Pres cell residency and far LOD (research/RENDER_CULL_LOD.md 1.6)
                     try {
                         map_residency = merge_proxy_world(*skate, native.district, native.proxy.get(), map_asset_sets);
+                        if (native.proxy && native.proxy_cull && native_cull) { // the proxy models' islands join the district's (model ordinals after it)
+                            auto both = std::make_shared<assets::WorldCullData>(*native_cull);
+                            for (auto mesh : native.proxy_cull->meshes) { mesh.model += static_cast<std::uint32_t>(both->models); both->meshes.push_back(std::move(mesh)); }
+                            both->models += native.proxy_cull->models;
+                            both->assets_read += native.proxy_cull->assets_read;
+                            both->skipped_models += native.proxy_cull->skipped_models;
+                            native_cull = std::move(both);
+                        }
                         std::size_t full = 0, proxies = 0;
                         for (const auto& set : map_residency.sets) full += set.kind == render::ResidencySet::full, proxies += set.kind == render::ResidencySet::proxy;
                         std::cout << "PROXY_WORLD " << stem << ": " << map_residency.cells.size() << " Pres cells, " << full << " full-detail cell sets, "

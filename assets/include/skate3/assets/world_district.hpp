@@ -71,9 +71,12 @@ District load_district(WorldArchive&, const DistrictLoadOptions& = {});
 // TU3 draws it beyond the 5 x 5 full-detail Pres cells around the skater (cProxyWorldManager sub_8247E3D8 / sub_8247E520,
 // research/WORLD_STREAMING_TEXTURES.md 3); read here like the district (Pres only, no collision), with the textures it shares with
 // the district taken from `full` (its District::textures) when given. `District::sources` gives each proxy mesh its cell.
-// nullopt when the district has no proxy archive.
+// nullopt when the district has no proxy archive. `on_asset` (DistrictLoadOptions::on_asset) sees the proxy stream's decoded assets
+// (the frustum cull's islands, assets/world_cull.hpp); `pres_table` receives the proxy stream's Pres ATOC (their order).
 std::optional<District> load_proxy_district(const std::filesystem::path& data_dir, std::string_view district_stem, const District* full = nullptr,
-                                            unsigned workers = 4);
+                                            unsigned workers = 4,
+                                            std::function<void(std::string_view, const AtocRecord&, std::span<const std::uint8_t>)> on_asset = {},
+                                            AtocTable* pres_table = nullptr);
 
 class AttribDatabase;
 // The district's start, as the converter's map_starts.prepare chose it (HOST choices kept for parity; the data is retail): the

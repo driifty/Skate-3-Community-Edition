@@ -897,7 +897,9 @@ District load_district(WorldArchive& world, const DistrictLoadOptions& options) 
     return district;
 }
 
-std::optional<District> load_proxy_district(const std::filesystem::path& data_dir, std::string_view district_stem, const District* full, unsigned workers) {
+std::optional<District> load_proxy_district(const std::filesystem::path& data_dir, std::string_view district_stem, const District* full, unsigned workers,
+                                            std::function<void(std::string_view, const AtocRecord&, std::span<const std::uint8_t>)> on_asset,
+                                            AtocTable* pres_table) {
     std::string stem(district_stem);
     if (lower(stem).starts_with("dist_")) stem = stem.substr(5);
     std::error_code ec;
@@ -911,7 +913,10 @@ std::optional<District> load_proxy_district(const std::filesystem::path& data_di
     o.workers = workers;
     o.collision = false;
     if (full) o.shared_textures = &full->textures;
-    return load_district(world, o);
+    o.on_asset = std::move(on_asset);
+    auto district = load_district(world, o);
+    if (pres_table) *pres_table = world.table("Pres");
+    return district;
 }
 
 std::optional<DistrictStart> resolve_district_start(const AttribDatabase& db, const std::filesystem::path& data_dir, std::string_view stream,
