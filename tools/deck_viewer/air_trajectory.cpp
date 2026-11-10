@@ -1,5 +1,6 @@
 // TU3 air trajectory selector port; provenance and policy in air_trajectory.hpp.
 #include "air_trajectory.hpp"
+#include "rust_parity.hpp"
 #include "skate3/anim/input/native_math.hpp"
 #include "skate3/assets/attrib_vlt.hpp"
 #include <algorithm>
@@ -1003,6 +1004,7 @@ bool TrajectorySelector::launch(LaunchInfo info, const SelectorInput& input, con
     if (info.trajectory_count == 0) throw std::runtime_error("GetLaunchInfo supplied zero trajectory candidates");
     pass_ = 0;
     valid_ = false;
+    grind_acquired_9652_ = false; // 82D679E4
     // Launch invalidates 9636 but retains the cached winning result and COM.
     selected_index_.reset();
     grind_normal_.reset();
@@ -1065,6 +1067,7 @@ bool TrajectorySelector::score(std::size_t count, const SelectorInput& input, co
                                          (input.offboard_flags_1776 & 0x08000000u) == 0);
         const GrindEvaluation evaluation = grind(c.prediction, acquire);
         c.grind = evaluation.target;
+        if (acquire && evaluation.target) grind_acquired_9652_ = true; // CalculateGrindScore 82D69D38 (stays set until Launch)
         float grind_score;
         if ((input.flags_2476 & 0x02000000u) != 0) grind_score = 0.f;
         else if (evaluation.score != 0.f) grind_score = evaluation.score;
@@ -1096,6 +1099,7 @@ bool TrajectorySelector::score(std::size_t count, const SelectorInput& input, co
         if (adjusted_on_vert_) {
             if (input.directional_input < 0.5f && grind_score > 0.f) {
                 c.grind.reset();
+                grind_acquired_9652_ = false; // 82D69580..9590
                 grind_score = s.grind_penalty_vs_distance.evaluate(0.f);
             }
             const float sign = input.directional_input >= 0.5f ? 1.f : -1.f;
@@ -1168,8 +1172,9 @@ bool TrajectorySelector::complete_batch(const std::vector<QueryResult>& results,
     }
     selection.surface_category = (c.prediction.result.surface >> 7) & 31u;
     selection.com_trajectory = com_trajectory(selection, input, s);
-    // 82D68C80: only a winning centre acquisition locks the grind.
-    grind_locked_to_middle_ = index == 0 && c.grind.has_value();
+    // IsSecondPassRequired 82D68C80: 9653 = 9652 && selected index 0. 9652 is the sticky "a centre acquisition
+    // succeeded since the Launch" byte, so a pass-2 centre win (no acquisition in pass 2) keeps the pass-1 lock.
+    grind_locked_to_middle_ = index == 0 && (::skate3::viewer::reference::rust_parity::trajectory_lock_per_candidate ? c.grind.has_value() : grind_acquired_9652_);
     const bool second_pass = pass_ == 1 && count >= 2 && !grind_locked_to_middle_ &&
                              !(angle_between(selection.landing_normal, input.ground_normal) <
                                s.minimum_normal_delta_second_pass);

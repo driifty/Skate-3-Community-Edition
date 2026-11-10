@@ -21,4 +21,7 @@ inline bool respawn_degenerate_edges = false;
 // respawn.hpp History::observe: true = category-8 ground checkpoints record the riding frame (Rust reference),
 // false = the off-board frame (82BFB35C).
 inline bool checkpoint_category8_riding_frame = false;
+// air_trajectory.cpp: true = the grind lock (9653) from the winning candidate's own grind (Rust reference), false = the
+// sticky 9652 byte && selected index 0 (82D68C80, 82D69D38, 82D679E4).
+inline bool trajectory_lock_per_candidate = false;
 } // namespace skate3::viewer::reference::rust_parity
