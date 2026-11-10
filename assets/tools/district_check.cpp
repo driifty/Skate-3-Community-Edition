@@ -27,6 +27,8 @@
 #include <cstdio>
 #include <exception>
 #include <map>
+#include <set>
+#include <cctype>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -38,6 +40,10 @@ namespace {
     return std::uint32_t(b[p]) << 24 | std::uint32_t(b[p + 1]) << 16 | std::uint32_t(b[p + 2]) << 8 | b[p + 3];
 }
 std::uint16_t be16(const std::vector<std::uint8_t>& b, std::size_t p) { return static_cast<std::uint16_t>(b[p] << 8 | b[p + 1]); }
+std::string lower_ascii(std::string s) {
+    for (auto& c : s) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    return s;
+}
 } // namespace
 
 // --native: the district read from the retail stream (world_district.hpp) against the converted package, field by field.
@@ -208,6 +214,83 @@ int main(int argc, char** argv) try {
             for (const auto& s : d.sources) ++per_cell[s.cell];
             std::printf("  meshes per cell: %zu cells, e.g. %s %zu\n", per_cell.size(), per_cell.empty() ? "-" : per_cell.begin()->first.c_str(),
                         per_cell.empty() ? 0 : per_cell.begin()->second);
+            if (i + 1 < argc && std::string(argv[i + 1]) == "--cells") { // proxy cells against the full district's Pres cells (by the cell's x_z)
+                DistrictLoadOptions models_only;
+                models_only.textures = models_only.collision = false;
+                WorldArchive again(argv[1], name);
+                const District fd = load_district(again, models_only);
+                const auto key = [](std::string c) { // "..._<x>_<z>_..." -> "<x>_<z>": the first two integer fields
+                    const auto slash = c.find_last_of("/\\");
+                    if (slash != std::string::npos) c = c.substr(slash + 1);
+                    std::vector<std::string> parts;
+                    std::string cur;
+                    for (char ch : c) { if (ch == '_' || ch == '.') { parts.push_back(cur); cur.clear(); } else cur += ch; }
+                    parts.push_back(cur);
+                    std::vector<std::string> nums;
+                    for (const auto& p : parts) if (!p.empty() && (std::isdigit(static_cast<unsigned char>(p[0])) || (p[0] == '-' && p.size() > 1))) nums.push_back(p);
+                    return nums.size() >= 2 ? nums[0] + "_" + nums[1] : c;
+                };
+                std::set<std::string> full_cells;
+                for (const auto& s : fd.sources) full_cells.insert(key(s.cell));
+                std::printf("  full district: %zu Pres cells with models, e.g. %s -> %s; proxy e.g. %s -> %s\n", full_cells.size(),
+                            fd.sources.empty() ? "-" : fd.sources[0].cell.c_str(), fd.sources.empty() ? "-" : key(fd.sources[0].cell).c_str(),
+                            d.sources.empty() ? "-" : d.sources[0].cell.c_str(), d.sources.empty() ? "-" : key(d.sources[0].cell).c_str());
+                float lo[3]{1e9f, 1e9f, 1e9f}, hi[3]{-1e9f, -1e9f, -1e9f};
+                std::size_t only_cells = 0, only_tris = 0;
+                std::set<std::string> counted;
+                std::vector<char> only_material(d.map.materials.size() + 1, 0);
+                for (std::size_t m = 0; m < d.sources.size(); ++m)
+                    if (!full_cells.contains(key(d.sources[m].cell))) { only_material[m + 1] = 1; if (counted.insert(key(d.sources[m].cell)).second) ++only_cells; }
+                const auto& v = d.map.geometry.vertices;
+                for (std::size_t t = 0; t + 2 < d.map.geometry.indices.size(); t += 3)
+                    if (only_material[v[d.map.geometry.indices[t]].material]) ++only_tris;
+                for (const auto& p : v)
+                    if (p.material < only_material.size() && only_material[p.material])
+                        for (int k = 0; k < 3; ++k) { lo[k] = std::min(lo[k], p.position[k]); hi[k] = std::max(hi[k], p.position[k]); }
+                std::printf("  proxy-only cells (no full-detail Pres cell): %zu, %zu triangles, bounds %.0f %.0f %.0f .. %.0f %.0f %.0f\n", only_cells, only_tris,
+                            lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]);
+            }
+            return 0;
+        } else if (std::string(argv[i]) == "--shaders") { // the district's materials per shader (triangles, bounds); a filter prefix may follow
+            const std::string filter = i + 1 < argc ? argv[i + 1] : "";
+            WorldArchive world(argv[1], argv[2]);
+            DistrictLoadOptions o;
+            o.textures = false;
+            o.collision = false;
+            const District d = load_district(world, o);
+            struct Agg { std::size_t materials = 0, triangles = 0; float lo[3]{1e9f, 1e9f, 1e9f}, hi[3]{-1e9f, -1e9f, -1e9f}; };
+            std::map<std::string, Agg> agg;
+            std::vector<std::size_t> tri(d.map.materials.size());
+            const auto& v = d.map.geometry.vertices;
+            const auto& ix = d.map.geometry.indices;
+            for (std::size_t t = 0; t + 2 < ix.size(); t += 3) if (const auto mi = v[ix[t]].material; mi && mi <= tri.size()) ++tri[mi - 1]; // one-based
+            for (std::size_t m = 0; m < d.map.materials.size(); ++m) {
+                const auto& mat = d.map.materials[m];
+                const std::string s = mat.retail ? mat.retail->shader : std::string("-");
+                if (!filter.empty() && !s.starts_with(filter)) continue;
+                auto& a = agg[s];
+                ++a.materials;
+                a.triangles += tri[m];
+            }
+            for (const auto& p : v) {
+                if (!p.material || p.material > d.map.materials.size()) continue;
+                const auto& mat = d.map.materials[p.material - 1];
+                const std::string s = mat.retail ? mat.retail->shader : std::string("-");
+                const auto it = agg.find(s);
+                if (it == agg.end()) continue;
+                for (int k = 0; k < 3; ++k) { it->second.lo[k] = std::min(it->second.lo[k], p.position[k]); it->second.hi[k] = std::max(it->second.hi[k], p.position[k]); }
+            }
+            for (const auto& [s, a] : agg)
+                std::printf("shader %s: %zu materials, %zu triangles, bounds %.1f %.1f %.1f .. %.1f %.1f %.1f\n", s.c_str(), a.materials, a.triangles, a.lo[0], a.lo[1],
+                            a.lo[2], a.hi[0], a.hi[1], a.hi[2]);
+            if (!filter.empty())
+                for (std::size_t m = 0; m < d.map.materials.size(); ++m) {
+                    const auto& mat = d.map.materials[m];
+                    if (!mat.retail || !mat.retail->shader.starts_with(filter)) continue;
+                    std::printf("  material %zu %s (%s) triangles %zu bindings", m, mat.name.c_str(), mat.retail->shader.c_str(), tri[m]);
+                    for (const auto& b : mat.retail->bindings) std::printf(" %s", b.role.c_str());
+                    std::printf("\n");
+                }
             return 0;
         } else if (std::string(argv[i]) == "--rx2-info" && i + 2 < argc) { // one RX2 of an archive: materials (shader, texture refs), meshes, textures
             const BigArchive big(argv[i + 1]);
@@ -413,6 +496,77 @@ int main(int argc, char** argv) try {
                                    start->position[1], start->position[2], start->heading);
             else std::printf("start %s: unresolved\n", argv[2]);
             return start ? 0 : 1;
+        } else if (std::string(argv[i]) == "--water") { // the world row's water model (load_world_water): meshes, shaders, unresolved bindings
+            const std::filesystem::path data = argv[1];
+            const auto db = load_attrib_database(data / "big" / "db.big");
+            const auto t0 = std::chrono::steady_clock::now();
+            const auto water = load_world_water(db, data / "big", std::string("DIST_") + argv[2]);
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            if (!water) { std::printf("water %s: none\n", argv[2]); return 1; }
+            const SkateMap& m = water->map;
+            std::printf("water %s: %s + %s, %zu materials, %zu vertices, %zu triangles, %zu textures, %zu unresolved, %zu notes, %.0f ms\n", argv[2],
+                        water->model.c_str(), water->texture_set.c_str(), m.materials.size(), m.geometry.vertices.size(), m.geometry.indices.size() / 3,
+                        m.textures.size(), water->unresolved, water->notes.size(), ms);
+            for (std::size_t n = 0; n < water->notes.size() && n < 5; ++n) std::printf("  note %s\n", water->notes[n].c_str());
+            for (std::size_t k = 0; k < m.materials.size(); ++k) {
+                const auto& mat = m.materials[k];
+                if (!mat.retail) continue;
+                std::printf("  material %zu %s:", k + 1, mat.retail->shader.c_str());
+                for (const auto& b : mat.retail->bindings) {
+                    std::printf(" %s=%u", b.role.c_str(), b.texture);
+                    if (b.texture) std::printf("(%ux%u)", m.textures[b.texture - 1].width, m.textures[b.texture - 1].height);
+                }
+                for (const auto& p : mat.retail->parameters) std::printf(" %s=%s", p.name.c_str(), p.values.empty() ? "-" : p.values.front().c_str());
+                std::printf("\n");
+            }
+            for (const char* name : {"ocean.default", "ocean.reflection"})
+                if (const auto am = resolve_material(db, name)) {
+                    std::printf("  %s: effect %s pass %s m_params", name, am->effect.value_or("-").c_str(), am->pass_name.c_str());
+                    for (const auto& r : am->m_params) std::printf(" (%g %g %g %g)", r[0], r[1], r[2], r[3]);
+                    std::printf("\n");
+                }
+            // each ocean.reflection mesh's bounds against the ocean.default surface's heights over the same x / z box
+            const auto& v = m.geometry.vertices;
+            const auto shader_of = [&](const SkateVertex& p) { const auto& mat = m.materials[p.material - 1]; return mat.retail ? mat.retail->shader : std::string(); };
+            for (std::size_t k = 0; k < m.materials.size(); ++k) {
+                if (!m.materials[k].retail || m.materials[k].retail->shader != "ocean.reflection") continue;
+                float lo[3]{1e9f, 1e9f, 1e9f}, hi[3]{-1e9f, -1e9f, -1e9f};
+                for (const auto& p : v) if (p.material == k + 1) for (int c = 0; c < 3; ++c) { lo[c] = std::min(lo[c], p.position[c]); hi[c] = std::max(hi[c], p.position[c]); }
+                float olo = 1e9f, ohi = -1e9f;
+                std::size_t n = 0;
+                for (const auto& p : v)
+                    if (shader_of(p) == "ocean.default" && p.position[0] >= lo[0] - 50 && p.position[0] <= hi[0] + 50 && p.position[2] >= lo[2] - 50 && p.position[2] <= hi[2] + 50) {
+                        olo = std::min(olo, p.position[1]); ohi = std::max(ohi, p.position[1]); ++n;
+                    }
+                std::printf("  reflection %zu: %.1f %.2f %.1f .. %.1f %.2f %.1f; ocean vertices within 50 m: %zu, y %.2f .. %.2f\n", k + 1, lo[0], lo[1], lo[2], hi[0], hi[1],
+                            hi[2], n, olo, ohi);
+            }
+            return 0;
+        } else if (std::string(argv[i]) == "--world-row") { // every text field of the world row(s) of a stream; + every text value containing a needle
+            const std::filesystem::path data = argv[1];
+            const std::string want = lower_ascii(std::string("DIST_") + argv[2]);
+            const std::string needle = i + 1 < argc ? lower_ascii(argv[i + 1]) : std::string();
+            const auto db = load_attrib_database(data / "big" / "db.big");
+            const std::uint64_t world_class = attrib_hash64("world"), stream_field = attrib_hash64("WorldStream");
+            for (const auto& c : db.collections()) {
+                const bool row = c.class_key == world_class && [&] {
+                    const auto f = db.resolve_field(c, stream_field);
+                    return f && f->value && f->value->is_text() && lower_ascii(f->value->text()) == want;
+                }();
+                for (const auto& f : db.resolve_all(c)) {
+                    if (!f.value) continue;
+                    std::string text;
+                    try {
+                        if (f.value->is_text()) text = f.value->text();
+                        else if (f.value->array) for (const auto& s : f.value->text_array()) text += s + ";";
+                    } catch (const std::exception&) { text.clear(); }
+                    const bool hit = !needle.empty() && lower_ascii(text).find(needle) != std::string::npos;
+                    if ((row && !text.empty()) || hit)
+                        std::printf("%s %s/%s field %s (%016llx) = %s\n", row ? "row" : "hit", db.name(c.class_key).c_str(), db.name(c.key).c_str(),
+                                    db.name(f.value->field).c_str(), static_cast<unsigned long long>(f.value->field), text.c_str());
+                }
+            }
+            return 0;
         } else if (std::string(argv[i]) == "--sky") { // the world sky from the retail data, against private/retail-sky/<D>.s3skater
             const std::filesystem::path data = argv[1];
             const std::string name = argv[2];

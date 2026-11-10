@@ -51,6 +51,17 @@ research/WORLD_STREAMING_TEXTURES.md; TU3 decompile report: side-session notes w
   DLC_DW_MegaCompund's dome and its background mountains / mist / trees (the old path had an empty horizon there; 3c5beab, 7a5c1f5);
   the proxy world (TU3's far LOD) readable: load_proxy_district, University 148k triangles, every texture via texture-reference
   GUIDs (2ece600; drawing it is cull-lod's draw side, they were told). Final check: 8 harness scripts identical to the earlier runs.
+- WATER (user: "add the water ... to the industrial district ... it sits by the pier near 2nd and navy"; research log section 13):
+  the district stream has no water; TU3 takes the sea from the world row's water model (fields 951898F6C0FA6856 / CA5A157A65E75934,
+  sub_82476608 +1644 / +1900): world/models/DIST_Water (+ _Textures) in miscload.big for Industrial (the ocean, 13 waterline
+  reflection cards, ships / boats, a tree band on the hills), DIST_Water_DownTown / DIST_Water_University (far sea planes, a tree
+  wall). assets load_world_water reads it like the sky; the viewer merges it (drawn, not solid). ocean_defaultPS /
+  oceanreflection_defaultPS are native world programs now (generator; map.frag layouts 6 / 7, since 5 is frustum-cull's proxyworld).
+  University's dam reservoir (25 ocean.default materials in its own stream) was a flat white diagnostic fill and is water now.
+  6 harness scripts identical up to SCRIPT_DONE, ctest 163 / 163, validation 0.
+  Needs private/retail-water.s3water (the PCA table). The tree band floats until the proxy world is drawn (frustum-cull draws the 59
+  proxy-only backdrop cells it stands on); fog is still off. This worktree's src/generated is a local copy (world_native.glsl
+  regenerated with the two programs; the shared folder untouched).
 - District textures now come from the game's own world streams (content/worldDIST_<map>.big, DLC packs for DLC worlds): the stored
   DXT1/3/5, DXN, 565, 8888, 8 data with every stored mip (assets/xenos_texture: untile, byte swap, packed tails; 2,735 / 2,735
   University layouts equal their resource sizes, level 0 byte-identical to University.skate for 2,045 / 2,046), uploaded as Vulkan

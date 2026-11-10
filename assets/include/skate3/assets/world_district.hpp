@@ -101,6 +101,21 @@ struct WorldSky {
 std::optional<WorldSky> load_world_sky(const AttribDatabase&, const std::filesystem::path& big_dir, std::string_view stream,
                                        const std::vector<std::filesystem::path>& packs = {});
 
+// The world's water model: the `world` row's fields 951898F6C0FA6856 (model) / CA5A157A65E75934 (texture set), which TU3's world-info
+// builder sub_82476608 keeps at +1644 / +1900 (RECOVERED): world/models/DIST_Water (Industrial: the ocean.default sea, the
+// ocean.reflection building reflections and the props on the water), DIST_Water_DownTown / DIST_Water_University (a far
+// environment.reflective_simple sea plane, signs, tree walls). data/content/<name>.rx2 from the packs, else miscload.big, read whole
+// as world geometry like the sky's scenery (world space, retail materials, textures by name else by reference GUID). Drawn with the
+// district as part of the world: INFERRED (the draw path after +1644 is not traced). nullopt when the row names no water model.
+struct WorldWater {
+    SkateMap map;
+    std::string model, texture_set;
+    std::size_t unresolved = 0; // texture slots / bindings the texture set does not resolve
+    std::vector<std::string> notes;
+};
+std::optional<WorldWater> load_world_water(const AttribDatabase&, const std::filesystem::path& big_dir, std::string_view stream,
+                                           const std::vector<std::filesystem::path>& packs = {});
+
 // The package's texture name for texture `index` of an RX2 texture asset (prepare_hawaiian_dream._texture_id): the last
 // "0x<16 hex>.Texture" in the asset (lower case), else a layerpage_ / chromo_ symbolic id, else asset_<id>; later textures of one
 // asset get "_<index>".
