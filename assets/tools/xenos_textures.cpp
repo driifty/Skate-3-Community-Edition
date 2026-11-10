@@ -11,6 +11,7 @@
 // byte-identical to the .skate's RGBA.
 #include "skate3/assets/rx2_world.hpp"
 #include "skate3/assets/skate_map.hpp"
+#include "skate3/assets/world_texture_stream.hpp"
 #include "skate3/assets/xenos_texture.hpp"
 
 #include <algorithm>
@@ -20,6 +21,7 @@
 #include <exception>
 #include <filesystem>
 #include <map>
+#include <thread>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -150,6 +152,50 @@ int main(int argc, char** argv) try {
         if (a == "--skate" && i + 1 < argc) skate_path = argv[++i];
         else if (a == "--verbose") verbose = true;
         else if (a == "--search-tail") search_tail = true;
+        else if (a == "--stream" && i + 1 < argc) { // X0,Z0:X1,Z1:...  focus path, 5 m steps (WorldTextureStream only)
+            WorldTextureStream stream(std::make_unique<WorldArchive>(argv[1], argv[2]));
+            auto s = stream.stats();
+            std::printf("STREAM %s index_ms %.1f resident_ms %.1f resident %zu (%.1f MB) streamable %zu tex_cells %zu\n", stream.district().c_str(),
+                        s.index_ms, s.resident_ms, s.resident_textures, s.resident_bytes / 1048576.0, s.streamable_textures, s.tex_cells);
+            std::vector<std::array<float, 2>> path;
+            std::string text = argv[++i];
+            for (std::size_t at = 0; at < text.size();) {
+                const auto end = std::min(text.find(':', at), text.size());
+                const std::string p = text.substr(at, end - at);
+                const auto comma = p.find(',');
+                path.push_back({std::stof(p.substr(0, comma)), std::stof(p.substr(comma + 1))});
+                at = end + 1;
+            }
+            const auto t0 = std::chrono::steady_clock::now();
+            stream.set_focus(path.front()[0], path.front()[1]);
+            auto first = stream.load_focus_blocking(std::chrono::milliseconds(10000));
+            s = stream.stats();
+            std::printf("STREAM blocking at %.0f,%.0f: %zu changes, %zu cells (%s), streamed %.1f MB, %.1f ms\n", path.front()[0], path.front()[1], first.size(),
+                        s.loaded_cells, s.focus_cell.c_str(), s.streamed_bytes / 1048576.0,
+                        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+            for (std::size_t k = 1; k < path.size(); ++k) {
+                const float dx = path[k][0] - path[k - 1][0], dz = path[k][1] - path[k - 1][1];
+                const int steps = std::max(1, static_cast<int>(std::sqrt(dx * dx + dz * dz) / 5.f));
+                for (int n = 1; n <= steps; ++n) {
+                    stream.set_focus(path[k - 1][0] + dx * n / steps, path[k - 1][1] + dz * n / steps);
+                    for (int frame = 0; frame < 10; ++frame) { // ~5 m per 10 frames: 30 m/s at 60 Hz
+                        const auto c = stream.poll();
+                        std::size_t in = 0, out = 0;
+                        for (const auto& ch : c) (ch.high ? in : out) += 1;
+                        if (!c.empty()) {
+                            s = stream.stats();
+                            std::printf("STREAM at %.0f,%.0f cell %s: +%zu -%zu textures, loaded %zu wanted %zu pending %zu, streamed %.1f MB, last cell %.1f ms\n",
+                                        path[k - 1][0] + dx * n / steps, path[k - 1][1] + dz * n / steps, s.focus_cell.c_str(), in, out, s.loaded_cells,
+                                        s.wanted_cells, s.pending_loads, s.streamed_bytes / 1048576.0, s.last_cell_ms);
+                        }
+                        std::this_thread::sleep_for(std::chrono::milliseconds(16));
+                    }
+                }
+            }
+            s = stream.stats();
+            std::printf("STREAM done: cell loads %zu unloads %zu\n", s.cell_loads, s.cell_unloads);
+            return 0;
+        }
         else throw std::runtime_error("unknown option " + a);
     }
     const auto began = std::chrono::steady_clock::now();

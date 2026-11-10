@@ -13,6 +13,7 @@
 #include "skate3/assets/skate_map.hpp"
 #include "skate3/assets/zlib_inflate.hpp"
 #include <algorithm>
+#include <functional>
 #include <atomic>
 #include <bit>
 #include <cmath>
@@ -164,7 +165,8 @@ private:
     std::size_t at_ = 0;
 };
 
-void decode_textures(std::vector<SkateTexture>& textures, const std::vector<StoredBlock>& blocks, unsigned workers) {
+void decode_textures(std::vector<SkateTexture>& textures, const std::vector<StoredBlock>& blocks, unsigned workers,
+                     const std::function<bool(std::string_view)>& skip) {
     std::size_t total = 0;
     for (const auto& b : blocks) total += b.expected;
     if (workers == 0) workers = std::max(1u, std::thread::hardware_concurrency());
@@ -175,6 +177,7 @@ void decode_textures(std::vector<SkateTexture>& textures, const std::vector<Stor
     auto work = [&](unsigned w) {
         for (std::size_t i; (i = next.fetch_add(1)) < blocks.size();) {
             try {
+                if (skip && skip(textures[i].name)) continue; // the original replaces it (SkateLoadOptions::skip_texture_decode)
                 textures[i].rgba = blocks[i].decode();
             } catch (const std::exception& e) {
                 errors[w] = "texture " + std::to_string(i) + ": " + e.what();
@@ -325,7 +328,7 @@ SkateMap parse_skate_map(std::span<const std::uint8_t> data, const SkateLoadOpti
         }
         map.textures.push_back(std::move(t));
     }
-    if (options.decode_textures) decode_textures(map.textures, blocks, options.decode_workers);
+    if (options.decode_textures) decode_textures(map.textures, blocks, options.decode_workers, options.skip_texture_decode);
 
     const std::array<std::uint32_t, 3> geometry_counts{counts[2], counts[3], counts[4]};
     if (map.version >= 9) {

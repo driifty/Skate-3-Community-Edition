@@ -863,6 +863,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         unsigned actor_test_copies=0; // --actor-test N: diagnostic copies of the posed character (living world actor pool render check)
         std::size_t lw_policy_peds=40,lw_policy_ai=3; // --lw-peds N / --lw-ai N: pedestrian pool cap / ambient AI skaters (TU3 40 / 3)
         std::optional<Vec3> fixed_camera_at,fixed_camera_look;
+        std::vector<std::array<float,2>> stream_path; float stream_speed=15.f,stream_height=25.f; // ==== world streaming ==== --stream-path test
         bool mission_leader_cam=false; // --mission-leader-cam: HOST diagnostic, the inspection camera frames the FTL leader
         bool lw_camera_car=false; // --lw-camera-car: the inspection camera follows the first active vehicle (capture framing)
         bool lw_camera_ai=false; // --lw-camera-ai: the inspection camera follows the first AI skater (capture framing)
@@ -1002,6 +1003,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--marker-test"&&i+1<argc){const std::string v=argv[++i];const auto comma=v.find(',');marker_test=std::pair{std::stoull(v.substr(0,comma)),std::stoull(v.substr(comma+1))};continue;}
             if(arg=="--mission-leader-cam"){mission_leader_cam=true;continue;}
             if(arg=="--fixed-camera"&&i+2<argc){fixed_camera_at=vec3_arg(argv[++i]);fixed_camera_look=vec3_arg(argv[++i]);continue;} // HOST capture: --fixed-camera x,y,z lx,ly,lz
+            // ==== world streaming ==== (research/WORLD_STREAMING_TEXTURES.md) the converted package's RGBA textures as before / no Tex stream
+            if(arg=="--no-world-textures"){options.world_textures=false;continue;}
+            if(arg=="--no-texture-streaming"){options.texture_streaming=false;continue;}
+            // HOST test: --stream-path X,Z:X,Z:... the camera (and the stream focus) flies the polyline at --stream-speed m/s (default 15), at
+            // --stream-height m above the spawn (default 25), from presented frame 1 (1/60 s per frame, so hidden runs are frame-exact)
+            if(arg=="--stream-path"&&i+1<argc){stream_path.clear();std::string t=argv[++i];for(std::size_t at=0;at<t.size();){const auto end=std::min(t.find(':',at),t.size());const std::string p=t.substr(at,end-at);const auto c=p.find(',');stream_path.push_back({std::stof(p.substr(0,c)),std::stof(p.substr(c+1))});at=end+1;}continue;}
+            if(arg=="--stream-speed"&&i+1<argc){stream_speed=std::stof(argv[++i]);continue;}
+            if(arg=="--stream-height"&&i+1<argc){stream_height=std::stof(argv[++i]);continue;}
             if(arg=="--lw-camera-car"){lw_camera_car=true;continue;}
             if(arg=="--lw-peds"&&i+1<argc){lw_policy_peds=std::stoul(argv[++i]);lw_enabled=true;continue;}
             if(arg=="--lw-ai"&&i+1<argc){lw_policy_ai=std::stoul(argv[++i]);lw_enabled=true;continue;}
@@ -1797,6 +1806,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             }catch(const std::exception& e){std::cout<<"DROPPER unavailable: "<<e.what()<<'\n';}
         }
         options.live_character=cas_scene; // ==== Create-A-Skater ==== the skater is swapped in place (DebugViewer::replace_character)
+        // ==== world streaming ==== the first frame's blocking texture load at the host's start point (TU3 sub_828A3708)
+        if(fixed_camera_at)options.stream_focus=std::array<float,3>{fixed_camera_at->x,fixed_camera_at->y,fixed_camera_at->z};
+        else if(!stream_path.empty())options.stream_focus=std::array<float,3>{stream_path.front()[0],0.f,stream_path.front()[1]};
+        else if(spawn_override)options.stream_focus=std::array<float,3>{spawn_override->x,spawn_override->y,spawn_override->z};
         viewer::DebugViewer viewer(options);
         { // RenderMan+0x34786 = this world's IsSkatePark (828A2D28 -> message 0x4B6965CE -> 8279EBA0 on the world load): the DMOs'
           // `skatepark` / `default` technique (0x827C1188), riding or editing; the same IsSkatePark test as the crossbar's park modes
@@ -8409,6 +8422,23 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(mission_leader_cam&&lw_system)if(const auto lp=lw_system->leader_position()){FreeFlyCamera lc=cam;const Vec3 at{(*lp)[0],(*lp)[1]+.9f,(*lp)[2]};
                     lc.position=at+(inspection_offset?*inspection_offset:Vec3{2.5f,.6f,2.5f});lc.look_at(at+(inspection_look?*inspection_look:Vec3{}));lc.roll=0.f;viewer.set_gameplay_camera(lc);frame_camera=lc;}
                 if(debug_cam){viewer.set_gameplay_camera(debug_cam->camera);viewer.set_gameplay_camera_previous(debug_cam->camera);} // ==== playtest ==== F2 debug camera (not recorded)
+                // ==== world streaming ==== the stream focus: TU3 streams around the skater, a scene camera when the scene controls the streamer
+                // (sub_8272AC10 / User_ICESceneManager::StreamerControlConnect 82674560). HOST: the fixed / debug camera inspects from the camera.
+                if(!stream_path.empty()){
+                    const double travelled=static_cast<double>(viewer.presented_frames())/60.0*stream_speed;
+                    double left=travelled;std::size_t seg=0;
+                    const auto seg_len=[&](std::size_t k){return std::hypot(stream_path[k+1][0]-stream_path[k][0],stream_path[k+1][1]-stream_path[k][1]);};
+                    while(seg+2<stream_path.size()&&left>seg_len(seg)){left-=seg_len(seg);++seg;}
+                    const auto& a=stream_path[seg];const auto& b=stream_path[std::min(seg+1,stream_path.size()-1)];
+                    const double len=std::max(1e-3,static_cast<double>(std::hypot(b[0]-a[0],b[1]-a[1])));const float u=static_cast<float>(std::min(1.0,left/len));
+                    const Vec3 at{a[0]+(b[0]-a[0])*u,world.asset().spawn.y+stream_height,a[1]+(b[1]-a[1])*u};
+                    FreeFlyCamera sc=cam;sc.position=at;sc.look_at(at+Vec3{static_cast<float>((b[0]-a[0])/len)*20.f,-6.f,static_cast<float>((b[1]-a[1])/len)*20.f});sc.roll=0.f;
+                    viewer.set_gameplay_camera(sc);viewer.set_gameplay_camera_previous(sc);frame_camera=sc;
+                    viewer.set_stream_focus(std::array<float,3>{at.x,at.y,at.z});
+                }
+                else if(debug_cam)viewer.set_stream_focus(std::array<float,3>{debug_cam->camera.position.x,debug_cam->camera.position.y,debug_cam->camera.position.z});
+                else if(fixed_camera_at)viewer.set_stream_focus(std::array<float,3>{fixed_camera_at->x,fixed_camera_at->y,fixed_camera_at->z});
+                else viewer.set_stream_focus(std::nullopt);
                 if(camera_trace_every==1)std::cout<<"FRAME alpha "<<alpha<<" steps "<<steps<<" cam "<<cam.position.x<<' '<<cam.position.y<<' '<<cam.position.z<<" yaw "<<cam.yaw<<" pitch "<<cam.pitch<<'\n';
             }
             if(scene_picker&&cas_scene){ // ==== Create-A-Skater ==== the state's cac_camera (CasCamera::SetTargetState 0x82531868): position and look-at

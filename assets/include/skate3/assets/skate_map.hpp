@@ -13,6 +13,8 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -73,11 +75,17 @@ struct SkateMaterial {
     bool host_dynamic_lit = false;       // HOST, not a wire field: draw with the sun + ambient path (object dropper props have no lightmap)
 };
 
+struct GpuTexture; // xenos_texture.hpp
+
 struct SkateTexture {
     std::string name;
     std::uint32_t width{}, height{};
     std::uint32_t colour_space{};
     std::vector<std::uint8_t> rgba; // RGBA8 mip 0, rows as stored (flipped by the writer)
+    // HOST (not a wire field): the original texture this entry stands for, read from the game's world streams (stored format and
+    // every stored mip, rows flipped like `rgba`; world_texture_stream.hpp). When set the renderer uploads it instead of `rgba`
+    // (which may then be empty), so the GPU keeps TU3's BC data and mip chain.
+    std::shared_ptr<const GpuTexture> original;
 };
 
 // Exactly the 56-byte v12+ wire layout (44 bytes before v12 is widened on read).
@@ -163,6 +171,8 @@ struct SkateLoadOptions {
     unsigned decode_workers = 0;  // 0 = hardware concurrency (capped at 8)
     bool decode_textures = true;  // false: keep texture headers only (fast inspection)
     bool render_only_collision = false; // HOST: a map without collision (character-creator set) uses its visible triangles instead of failing
+    // HOST: textures (by name) left undecoded (rgba empty) because the game's original replaces them (world_texture_stream.hpp).
+    std::function<bool(std::string_view name)> skip_texture_decode;
 };
 
 // Throws std::runtime_error ("SKATE: ...") on malformed or unsupported input.

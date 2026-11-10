@@ -16,6 +16,7 @@
 #include <bit>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <stdexcept>
 
 namespace skate3::assets {
@@ -754,6 +755,163 @@ DistrictLoadStats WorldArchive::for_each_asset(std::string_view stream, std::uin
         }
     }
     return st;
+}
+
+// ================================================================ world streaming
+
+namespace {
+std::uint32_t be32(const std::uint8_t* p) { return std::uint32_t(p[0]) << 24 | std::uint32_t(p[1]) << 16 | std::uint32_t(p[2]) << 8 | p[3]; }
+std::uint64_t be64(const std::uint8_t* p) { return std::uint64_t(be32(p)) << 32 | be32(p + 4); }
+float bef(const std::uint8_t* p) { return std::bit_cast<float>(be32(p)); }
+
+// One open handle for a batch of range reads of stored entries.
+struct RangeReader {
+    std::ifstream in;
+    explicit RangeReader(const std::filesystem::path& p) : in(p, std::ios::binary) {
+        if (!in) throw std::runtime_error("World: cannot open " + p.string());
+    }
+    void read(const BigEntry& e, std::uint64_t offset, std::size_t size, std::uint8_t* out) {
+        if (offset > e.stored_size || size > e.stored_size - offset) throw std::runtime_error("World: range past " + e.path);
+        in.clear();
+        in.seekg(static_cast<std::streamoff>(e.offset + offset));
+        in.read(reinterpret_cast<char*>(out), static_cast<std::streamsize>(size));
+        if (!in || static_cast<std::size_t>(in.gcount()) != size) throw std::runtime_error("World: truncated " + e.path);
+    }
+};
+} // namespace
+
+std::vector<StreamCollection> parse_stream_collections(std::span<const std::uint8_t> xss, std::span<const std::uint8_t> xsm) {
+    const Be s{xss, "CSPA"};
+    if (xss.size() < 24 || std::memcmp(xss.data(), "CSPA", 4) != 0) s.fail("not a .xss");
+    if (s.u32(4) != 3) s.fail("version " + std::to_string(s.u32(4)));
+    const std::uint32_t count = s.u32(16);
+    s.need(24, std::uint64_t(count) * 80, "entries");
+    std::unordered_map<std::uint64_t, std::size_t> by_id;
+    std::vector<StreamCollection> out(count);
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const std::uint8_t* e = xss.data() + 24 + std::size_t(i) * 80;
+        StreamCollection& c = out[i];
+        c.id = be64(e);
+        c.flag = e[8];
+        for (unsigned k = 0; k < 3; ++k) {
+            c.cell_min[k] = bef(e + 16 + 4 * k);
+            c.cell_max[k] = bef(e + 32 + 4 * k);
+            c.content_min[k] = bef(e + 48 + 4 * k);
+            c.content_max[k] = bef(e + 64 + 4 * k);
+        }
+        by_id.emplace(c.id, i);
+    }
+    if (!xsm.empty()) {
+        const Be m{xsm, "CMAP"};
+        if (xsm.size() < 32 || std::memcmp(xsm.data(), "CMAP", 4) != 0) m.fail("not a .xsm");
+        const std::uint32_t n = m.u32(16);
+        m.need(32, std::uint64_t(n) * 104, "entries");
+        for (std::uint32_t i = 0; i < n; ++i) {
+            const std::uint8_t* e = xsm.data() + 32 + std::size_t(i) * 104;
+            const auto it = by_id.find(be64(e));
+            if (it == by_id.end()) continue; // the _Global collection has no spatial record
+            StreamCollection& c = out[it->second];
+            c.memory_size = be32(e + 20);
+            c.asset_count = be32(e + 24);
+            const char* name = reinterpret_cast<const char*>(e + 28);
+            c.name.assign(name, strnlen(name, 64));
+        }
+    }
+    return out;
+}
+
+StreamSlotIndex WorldArchive::index_slots(std::string_view stream) {
+    StreamSlotIndex index;
+    index.stream = std::string(stream);
+    const AtocTable& t = table(stream);
+    const auto& idx = index_for(stream);
+    RangeReader reader(big_->path());
+    std::vector<std::uint8_t> head(kSfilSectionData);
+    for (const std::string& cell : cells(stream)) {
+        const BigEntry* be = big_->find(entry_key(cell + ".xsf"));
+        if (!be) throw std::runtime_error("World: no unique cell " + cell + " in " + big_->path().string());
+        const auto cell_index = static_cast<std::uint32_t>(index.cells.size());
+        StreamCellSlots& slots = index.cells.emplace_back();
+        slots.stem = cell;
+        const auto add = [&](const SfilEntry& e) {
+            const auto it = idx.find(e.asset_id);
+            if (it == idx.end()) throw std::runtime_error("World: asset missing from ATOC in " + cell);
+            slots.assets.push_back(e.asset_id);
+            ++index.slots;
+            if (!index.first.count(e.asset_id))
+                index.first.emplace(e.asset_id, StreamSlotRef{cell_index, e, t.records[it->second].asset_type, t.records[it->second].total_size});
+        };
+        if (be->compression != 0) { // not seen in the world archives; read the whole cell
+            const auto bytes = big_->read(*be);
+            const SfilCell c = parse_sfil(bytes);
+            if (c.table_id != t.table_id) throw std::runtime_error("World: cell " + cell + " belongs to another table");
+            for (const auto& e : c.entries) add(e);
+            continue;
+        }
+        reader.read(*be, 0, kSfilHeader, head.data());
+        if (std::memcmp(head.data(), "SFIL", 4) != 0) throw std::runtime_error("World: " + cell + " is not an SFIL cell");
+        if (be32(head.data() + 12) != t.table_id) throw std::runtime_error("World: cell " + cell + " belongs to another table");
+        const std::uint32_t first = be32(head.data() + 16);
+        if (first < kSfilHeader || first > be->stored_size) throw std::runtime_error("World: " + cell + " bad first asset offset");
+        std::uint64_t cur = first;
+        while (cur + kSfilSectionData <= be->stored_size) {
+            reader.read(*be, cur, kSfilSectionData, head.data());
+            SfilEntry e;
+            e.asset_id = be64(head.data());
+            if (e.asset_id == 0 && be32(head.data() + 8) == 0) break; // zero padding at the end of a cell
+            e.offset = cur;
+            e.stored_size = be32(head.data() + 8);
+            e.header_size = be32(head.data() + 12);
+            e.stride = be32(head.data() + 16);
+            for (std::size_t i = 0; i < 11; ++i) e.sections[i] = be32(head.data() + kSfilSectionTable + 4 * i);
+            if (e.stride == 0 || e.stride < std::uint64_t(e.header_size) + e.stored_size || e.stride % first != 0 || cur + e.stride > be->stored_size)
+                throw std::runtime_error("World: " + cell + " asset slot has invalid stride");
+            add(e);
+            cur += e.stride;
+        }
+    }
+    return index;
+}
+
+std::vector<std::uint8_t> WorldArchive::read_cell(const StreamSlotIndex& index, std::uint32_t cell) const {
+    const BigEntry* be = big_->find(entry_key(index.cells.at(cell).stem + ".xsf"));
+    if (!be) throw std::runtime_error("World: no cell " + index.cells.at(cell).stem);
+    return big_->read(*be);
+}
+
+std::vector<std::uint8_t> WorldArchive::read_asset(const StreamSlotIndex& index, const StreamSlotRef& ref, bool cpu_only,
+                                                   std::uint32_t* cpu_size) const {
+    const BigEntry* be = big_->find(entry_key(index.cells.at(ref.cell).stem + ".xsf"));
+    if (!be) throw std::runtime_error("World: no cell " + index.cells.at(ref.cell).stem);
+    const SfilEntry& e = ref.slot;
+    const bool raw = e.stored_size == ref.total_size && e.header_size >= kSfilHeader;
+    if (be->compression != 0) { // whole-cell fallback
+        const auto bytes = big_->read(*be);
+        return decode_sfil_asset(bytes, e, ref.total_size, cpu_size);
+    }
+    if (raw) {
+        if (cpu_size) *cpu_size = 0;
+        return big_->read_range(*be, e.offset + e.header_size, e.stored_size);
+    }
+    const std::uint32_t cpu_bytes = e.sections[0], cpu_stored = e.sections[1], cpu_comp = e.sections[2];
+    if (cpu_only) {
+        const auto in = big_->read_range(*be, e.offset + kSfilSectionData, cpu_stored);
+        if (cpu_size) *cpu_size = cpu_bytes;
+        if (cpu_comp == 0) return in;
+        if (cpu_comp == 1) return refpack_decompress(in, cpu_bytes);
+        throw std::runtime_error("World: unsupported section compression " + std::to_string(cpu_comp));
+    }
+    // The slot from its header to the end of the GPU section, as decode_sfil_asset reads it (offset 0).
+    const auto bytes = big_->read_range(*be, e.offset, std::uint64_t(kSfilSectionData) + cpu_stored + e.sections[9]);
+    SfilEntry local = e;
+    local.offset = 0;
+    return decode_sfil_asset(bytes, local, ref.total_size, cpu_size);
+}
+
+std::vector<std::uint8_t> WorldArchive::read_stream_file(std::string_view file_name) const {
+    const BigEntry* be = big_->find(entry_key(file_name));
+    if (!be) return {};
+    return big_->read(*be);
 }
 
 } // namespace skate3::assets
