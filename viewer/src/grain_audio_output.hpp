@@ -730,6 +730,11 @@ public:
         return mixmap_ ? mixmap_->level(mixmap_keys::obj(0, 1, 0), vol_type) : 32767;
     }
     // Any MixMap object's current outputs (SFXObj GetVolumeFromMixer / GetAzimuthFromMixer / GetPitchFromMixer).
+    // AudioSurfaceMap word `word` (0..17) of a material (0..142; the table's last row past 94).
+    std::int32_t surface_map_word(std::uint32_t material, std::size_t word) const {
+        const auto* row = assets_.material(material);
+        return row && word < row->size() ? (*row)[word] : 0;
+    }
     // The primary truck's (wheel 0) surface id from the last update (TU3 sub_824C82A8; 14 = no contact).
     std::int32_t primary_surface() const { std::lock_guard lock(mutex_); return previous_surfaces_[0]; }
     std::int32_t mix_level(std::uint32_t key, std::size_t id) { std::lock_guard lock(mutex_); return mixmap_ ? mixmap_->level(key, id) : 0; }

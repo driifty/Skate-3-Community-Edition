@@ -551,6 +551,53 @@ class AemsFlipPatch {
             const auto count = u8(mem_, b); for (std::size_t i = 0; i < count; ++i) if (i32(mem_, b + 4 + 4 * i) != 0) return 1;
             return 0;
         }
+        case 14: {
+            // Envelope (skate-audio eval/ops.rs `envelope`, GPL-3.0-only): +0 control self-offset, +2 previous control,
+            // +3 segment, +4 remaining ms, +8 delta per tick, +12 output, +16 segment count, +18 release segment, +20
+            // initial value, +24 + 8s {duration ms, target}. Control 1 = start / run, 2 = hold, 3 = release.
+            constexpr float tick = 31.999998f;
+            const auto control = i32(mem_, b + u16(mem_, b));
+            const auto prev = static_cast<std::int8_t>(u8(mem_, b + 2));
+            auto segment = u8(mem_, b + 3);
+            float remaining = f32(mem_, b + 4), delta = f32(mem_, b + 8), output = f32(mem_, b + 12);
+            const auto count = u8(mem_, b + 16);
+            const auto release = static_cast<std::int16_t>(u16(mem_, b + 18));
+            const auto duration = [&](std::uint8_t s) { return f32(mem_, b + 24 + 8 * static_cast<std::size_t>(s)); };
+            const auto target = [&](std::uint8_t s) { return f32(mem_, b + 28 + 8 * static_cast<std::size_t>(s)); };
+            const auto program = [&](std::uint8_t s, float from) {
+                const float d = duration(s);
+                remaining = d;
+                delta = ((target(s) - from) / d) * tick;
+            };
+            if (control == 1 && prev == 0) {
+                output = f32(mem_, b + 20);
+                segment = 0;
+                program(0, output);
+            } else if (control == 3 && prev != 3 && static_cast<std::int16_t>(segment) < release) {
+                segment = static_cast<std::uint8_t>(release);
+                program(segment, output);
+            } else if (control == 1 || control == 3) {
+                if (segment < count) {
+                    remaining -= tick;
+                    if (remaining > 0.f) output += delta;
+                    else {
+                        output = target(segment);
+                        ++segment;
+                        if (segment < count) program(segment, target(static_cast<std::uint8_t>(segment - 1)));
+                        else output = 0.f;
+                    }
+                }
+                if (segment >= count) output = 0.f;
+            } else if (control != 2) {
+                output = 0.f;
+            }
+            put8(mem_, b + 3, segment);
+            put_f32(mem_, b + 4, remaining);
+            put_f32(mem_, b + 8, delta);
+            put_f32(mem_, b + 12, output);
+            put8(mem_, b + 2, static_cast<std::uint8_t>(i32(mem_, b + u16(mem_, b))));
+            return aems_detail::round(output);
+        }
         case 15: return op15(b);
         case 16: {
             // Retail DelayLine: +0 input self-offset, +2 ring slots, +4 write,

@@ -130,6 +130,49 @@ class CollisionAudioOutput {
         for (std::size_t i = 0; i < block.size(); ++i) block[i] += dry[i];
     }
 
+    // SFXObj_Clothing push foley (HandleLegFoley 824DBBB8 / UpdateLegFoley 824DC7D8, RECOVERED; skate-audio
+    // player/clothing.rs push_foley): sk8_foley 73 (aud_clothing 7742AC4B) on the push stroke's rising edge, stopped by
+    // the plant or a bail; 74 (A10D596F) on every push plant (the previous one stopped), stopped by a bail. Both start at
+    // volume 0 on eEQChain bus 0 created by the local player; every frame vol = Clothing (0x40010060) level(4) / 32767,
+    // pitch(3) / 4096, azimuth raw(0) x 360 / 65535.
+    std::unique_ptr<SplicePlayback> push_stroke_voice_, push_plant_voice_; // foot_tap_mutex_
+    bool was_push_stroke_{};
+    std::uint64_t push_foley_posts_{};
+    SharedEqBus0::ProducerRegistration push_producer_; // after the voices: unregistered first
+    void render_push_foley(float* bus, std::size_t frames) {
+        std::lock_guard lock(foot_tap_mutex_);
+        for (auto* voice : {&push_stroke_voice_, &push_plant_voice_})
+            if (*voice) (*voice)->render_block(bus, frames);
+    }
+public:
+    void update_push_foley(bool stroke, bool plant, bool bail, float dt, BoardRollingAudio& mixmap) {
+        if (!foley_bank_) return;
+        constexpr auto clothing = mixmap_keys::obj(1, 6, 0);
+        const auto level = mixmap.mix_level(clothing, 4), pitch = mixmap.mix_pitch(clothing, 3), raw = mixmap.mix_raw(clothing, 0);
+        const float azimuth = static_cast<float>(raw) * (360.f / 65535.f);
+        const bool rising = stroke && !was_push_stroke_;
+        was_push_stroke_ = stroke;
+        if ((rising || plant) && eq_bus0_) eq_bus0_->resolve(true);
+        std::lock_guard lock(foot_tap_mutex_);
+        const auto start = [&](std::uint32_t id) {
+            ++push_foley_posts_; ++voices_started_;
+            std::cout << "CLOTHING_PUSH_FOLEY start sample=" << id << '\n';
+            return std::make_unique<SplicePlayback>(foley_bank_->start_playback(id, {0.f, 1.f, 0.f, 0.f}));
+        };
+        if (!push_stroke_voice_) { if (rising) push_stroke_voice_ = start(73); }
+        else if (plant || bail) push_stroke_voice_.reset();
+        if (plant) push_plant_voice_ = start(74);
+        else if (bail) push_plant_voice_.reset();
+        for (auto* voice : {&push_stroke_voice_, &push_plant_voice_}) {
+            if (!*voice) continue;
+            if (!(*voice)->alive()) { voice->reset(); continue; }
+            (*voice)->update({static_cast<float>(std::clamp(level, 0, 32767)) * kInv32767 * mixmap.master_gain() * user_gain_,
+                              static_cast<float>(pitch) * kInv4096, azimuth, 0.f}, dt);
+        }
+    }
+    std::uint64_t push_foley_posts() const { return push_foley_posts_; }
+private:
+
     void post_player_foley(std::uint32_t id, const char* event, float base_gain,
                            const BoardRollingAudio::CollisionMixOutput& output) {
         if (!foley_bank_) return;
@@ -583,6 +626,8 @@ public:
         if (std::filesystem::is_directory(foley_samples))
             foley_bank_ = std::make_unique<skate3::viewer::FrontendSound>(
                 audiofiles_big, foley_samples, "data/audio/sk8_foley.bnk");
+        if (foley_bank_ && eq_bus0_)
+            push_producer_ = eq_bus0_->register_producer([this](float* bus, std::size_t frames) { render_push_foley(bus, frames); });
         if (banks_[0])
             contacts_output_ = std::make_unique<WinMmContactsBlockOutput>(
                 [this](auto& block) { render_contacts_block(block); });

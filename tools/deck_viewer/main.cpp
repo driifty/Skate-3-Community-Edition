@@ -77,6 +77,7 @@
 #include "../../viewer/src/music_system.hpp"
 #include "../../viewer/src/aems_sense_of_speed.hpp"
 #include "../../viewer/src/aems_board_rattle.hpp"
+#include "../../viewer/src/aems_clothing.hpp"
 #include "../../viewer/src/wheels_audio.hpp"
 #if defined(SKATE3_HAS_MISSIONS)
 #include "../../viewer/examples/mission_host.hpp"
@@ -2058,6 +2059,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::unique_ptr<viewer::audio::AemsSenseOfSpeedAudio> sense_of_speed_audio;
         std::unique_ptr<viewer::audio::AemsBoardRattleAudio> board_rattle_audio;
         bool board_rattle_was_push_contact=false;
+        std::unique_ptr<viewer::audio::AemsClothingAudio> clothing_audio;
+        bool clothing_was_push_contact=false;
         std::unique_ptr<viewer::audio::WheelsAudio> wheels_audio;
         std::unique_ptr<viewer::audio::AemsSkidAudio> wheel_skid_audio;
         std::unique_ptr<viewer::audio::AemsBoardSlideAudio> board_slide_audio;
@@ -2163,6 +2166,18 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     std::cout<<"AEMS_BOARD_RATTLE ready: retail Rolling_Rattle_Class and decoded Rolling_Rattles samples\n";
                 }catch(const std::exception& e){std::cerr<<"AEMS_BOARD_RATTLE unavailable: "<<e.what()<<'\n';}
             }else std::cout<<"AEMS_BOARD_RATTLE unavailable: needs decoded private/game-audio/rolling-rattles (tools/prepare_audio.py --only rolling-rattles)\n";
+            {
+                const auto slide_decoded=viewer::host::resolve_demo_asset("private/game-audio/body-slide");
+                const auto falls_decoded=viewer::host::resolve_demo_asset("private/game-audio/cloth-tricks");
+                if(std::filesystem::is_regular_file(audiofiles)&&std::filesystem::is_directory(slide_decoded)&&std::filesystem::is_directory(falls_decoded)){
+                    try{
+                        auto* surfaces=board_audio.get();
+                        clothing_audio=loading_work([&]{return std::make_unique<viewer::audio::AemsClothingAudio>(audiofiles,slide_decoded,falls_decoded,db_path,
+                            [surfaces](std::uint32_t material){return surfaces?surfaces->surface_map_word(material,10):2;},menu_options.audio_volume);});
+                        std::cout<<"AEMS_CLOTHING ready: retail c_body_slide / c_cloth_falls and decoded Bodyslide / Foley_Cloth samples\n";
+                    }catch(const std::exception& e){std::cerr<<"AEMS_CLOTHING unavailable: "<<e.what()<<'\n';}
+                }else std::cout<<"AEMS_CLOTHING unavailable: needs decoded private/game-audio/body-slide and cloth-tricks\n";
+            }
             if(const auto wheels_decoded=viewer::host::resolve_demo_asset("private/game-audio/wheels");std::filesystem::is_directory(wheels_decoded)){
                 try{
                     wheels_audio=loading_work([&]{return std::make_unique<viewer::audio::WheelsAudio>(wheels_decoded,menu_options.audio_volume);});
@@ -6671,6 +6686,40 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         {board_audio->mix_raw(bk,0),board_audio->mix_pitch(bk,3),board_audio->mix_level(bk,6),board_audio->mix_level(bk,16),
                          board_audio->mix_level(bk,14),board_audio->mix_level(bk,15)});
                 }
+                if(board_audio&&(clothing_audio||collision_audio)){ // SFXObj_Clothing (MixMap object state 1 / 6 = 0x40010060)
+                    constexpr auto ck=viewer::audio::mixmap_keys::obj(1,6,0);
+                    const bool bail=air==Air::wipeout;
+                    const bool plant=audio_push_contact&&!clothing_was_push_contact;
+                    clothing_was_push_contact=audio_push_contact;
+                    if(collision_audio)collision_audio->update_push_foley((audio_contact_flags&(1u<<27))!=0,plant,bail,lab.timestep(),*board_audio);
+                    if(clothing_audio){
+                        viewer::audio::ClothingFrame cf;
+                        cf.bail=bail;
+                        cf.com_speed=std::sqrt(spatial.com_velocity[0]*spatial.com_velocity[0]+spatial.com_velocity[1]*spatial.com_velocity[1]+spatial.com_velocity[2]*spatial.com_velocity[2]);
+                        if(const auto* actor=lab.skater()){
+                            const auto& hips=actor->state.parts[23].body;
+                            cf.body_speed=std::sqrt(f(hips[12])*f(hips[12])+f(hips[13])*f(hips[13])+f(hips[14])*f(hips[14]));
+                            const auto& cv=actor->com.velocity;
+                            float limbs=0.f;
+                            for(const unsigned part:{8u,4u,21u,17u}){
+                                const auto& v=actor->record.velocities[part];
+                                const float x=f(v[0])-f(cv[0]),y=f(v[1])-f(cv[1]),z=f(v[2])-f(cv[2]);
+                                limbs+=std::sqrt(x*x+y*y+z*z);
+                            }
+                            cf.limb_speed=limbs*.25f;
+                        }
+                        if(wipeout){
+                            const auto& fb=wipeout->feedback;
+                            for(std::size_t i=0;i<6;++i){
+                                cf.slide[i]=fb.regions[i].part?fb.regions[i].tangent_speed:0.f;
+                                cf.tag[i]=fb.regions[i].part?fb.regions[i].material_flags:0u;
+                            }
+                            cf.face=fb.specific[1].current;
+                        }
+                        clothing_audio->update(cf,{board_audio->mix_raw(ck,0),board_audio->mix_pitch(ck,1),board_audio->mix_level(ck,2),
+                                                   board_audio->mix_level(ck,5),board_audio->mix_pitch(ck,6)});
+                    }
+                }
                 if(sense_of_speed_audio&&board_audio){ // SFXObj_SenseOfSpeed (MixMap object state 1 / 8 = 0x40010080)
                     constexpr auto sos=viewer::audio::mixmap_keys::obj(1,8,0);
                     viewer::audio::SenseOfSpeedMix mix{board_audio->mix_raw(sos,0),board_audio->mix_level(sos,1),board_audio->mix_pitch(sos,2),
@@ -7967,6 +8016,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(squeaks_audio)squeaks_audio->set_user_gain(sfx_gain);
                 if(sense_of_speed_audio)sense_of_speed_audio->set_user_gain(sfx_gain);
                 if(board_rattle_audio)board_rattle_audio->set_user_gain(sfx_gain);
+                if(clothing_audio)clothing_audio->set_user_gain(sfx_gain);
                 if(wheels_audio)wheels_audio->set_user_gain(sfx_gain);
                 if(wheel_skid_audio)wheel_skid_audio->set_user_gain(sfx_gain);
                 if(board_slide_audio)board_slide_audio->set_user_gain(sfx_gain);
