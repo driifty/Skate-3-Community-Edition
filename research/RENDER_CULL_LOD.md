@@ -222,4 +222,13 @@ model) adds 0.3-0.4 ms. All A/B runs: 0 validation messages.
 - The CSM cascades' per-entity cull (827FC0E0) for the board / skater stream and props; the world-shadow pass still uses HOST blocks
   instead of the islands (827FCD28 + m_ShadowCullParams).
 - Entity-level pre-cull (model AABB before its islands): equivalent result (an island box lies inside its model box), only a CPU saving.
-- District proxies (other districts' low-poly stand-ins) belong to streaming.
+- **TU3's world draw distance** (from the world-streaming session, 2026-11-10; side-session note world-streaming-tu3.md, research/
+  WORLD_STREAMING_TEXTURES.md on branch world-streaming): render geometry streams as 100 m Pres cells (centres 50 + 100k) and only the
+  cells whose box overlaps the skater's focus cell centre +- 195 m stay loaded (radius table 0x8225185C {200, 100, 100} Pres / Sim / Tex,
+  minus 5, sub_8247CB80; focus MoveStreamFocus 824787E8): a 5 x 5 block. Beyond it TU3 draws the district's proxy stream
+  (`content/proxy<X>_100_Proxy.big`, University 230 cells `cPres_<x>_<z>_high_proxy.xsf`, Pres only; cProxyWorldManager sub_8247E3D8 /
+  sub_8247E520, INFERRED resident for the whole district). So TU3's far world is the proxy mesh, not full-detail islands: the port
+  (all cells resident at full detail) draws more far detail than TU3. Matching it = per frame, islands of cells outside the block
+  skipped and the proxy cells drawn there (the islands carry their retail model; the cell of a model is its stream source file,
+  render-cull-islands.md 5). Needs the proxy geometry converted / loaded (map loading: the world-streaming session's area) and would
+  change the far image; not done.

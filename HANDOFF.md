@@ -53,7 +53,9 @@ Full log with TU3 addresses: research/RENDER_CULL_LOD.md. Commits 4512c28, af4f8
   collapsed triangles, ~1M primitives with --living-world; TU3 culls each entity per view and cascade); the player skater's LOD 1 / 2
   (no CAS LOD parts in the port's data) and replay LOD 0 forcing for pedestrians; world-shadow casters still HOST 256-triangle blocks
   (TU3: model boxes for the 827FCD28 height range + islands for casters; switching changes the shadow ramp, needs its own check); TU3's
-  hash-bucket order of the anti-frustum trees (here stream order; only matters past 32 candidates); district proxies (streaming).
+  hash-bucket order of the anti-frustum trees (here stream order; only matters past 32 candidates); TU3's draw distance (full-detail
+  Pres cells only within +-195 m of the skater, the proxy stream beyond; world-streaming session's finding, RENDER_CULL_LOD.md 4) needs
+  the proxy geometry loaded first.
 
 OFF-BOARD GESTURES FLAIL (2026-11-08, Claude side session, branch `offboard-gestures`, worktree `..\skate3-gestures` off ff00cc1,
 build dir `build-gestures` with run.bat; rebased on main e2ce134 and merged 2026-11-09 (user: "Yes, merge"), NOT pushed, playtest NOT
