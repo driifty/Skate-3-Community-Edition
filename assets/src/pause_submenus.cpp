@@ -409,13 +409,18 @@ void MusicPlayerScreen::on_open() { // intro-complete hook 0x8260B498
 }
 bool MusicPlayerScreen::on_input(FeInput in) { // ReceiveInput 0x8260B6F0
     switch (in) {
+    // FE cues (GlobalFEPlaySound, fe key low halves): core_b_button 0x4CC8B818, core_x_button 0x55E36C95, core_tab
+    // 0x38C118E1, core_music_volume_left / _right 0x8D5597BC / 0x06CEC261 (sounds-fe-coverage F; the list's own
+    // navigation sounds come from the movie).
     case FeInput::back:
+        play_sound("FE sound 0x4CC8B818");
         if (edit_) { edit_ = false; queue_state(tab_ == 0 ? 61 : 60); return false; }
         return true;
-    case FeInput::tab_previous: edit_ = false; settings_.music_mode = 1; tab_ = 0; queue_state(0); return false;
-    case FeInput::tab_next: if (tab_ == 1) return false; edit_ = false; settings_.music_mode = 2; tab_ = 1; queue_state(1); queue_state(63); return false;
+    case FeInput::tab_previous: if (tab_ == 0) return false; play_sound("FE sound 0x38C118E1"); edit_ = false; settings_.music_mode = 1; tab_ = 0; queue_state(0); return false;
+    case FeInput::tab_next: if (tab_ == 1) return false; play_sound("FE sound 0x38C118E1"); edit_ = false; settings_.music_mode = 2; tab_ = 1; queue_state(1); queue_state(63); return false;
     case FeInput::left: case FeInput::right:
         if (edit_) return false;
+        play_sound(in == FeInput::right ? "FE sound 0x06CEC261" : "FE sound 0x8D5597BC");
         settings_.music_volume = std::clamp(settings_.music_volume + (in == FeInput::right ? 0.1f : -0.1f), 0.f, 1.f);
         if (settings_.music_volume < 0.05f) settings_.music_volume = 0.f;
         queue_state(tab_ == 0 ? 61 : 60);
@@ -431,6 +436,7 @@ bool MusicPlayerScreen::on_input(FeInput in) { // ReceiveInput 0x8260B6F0
         return false;
     case FeInput::option: // X: ToggleSongInPlayList 0x8260B5D0 (the last enabled song stays on)
         if (tab_ == 1 && edit_ && highlighted_ >= 0) {
+            play_sound("FE sound 0x55E36C95");
             toggle(static_cast<std::size_t>(highlighted_));
             update_input(keys("AptMisc")); // the movie refreshes the row's checkbox on AptMisc
             queue_state(63);

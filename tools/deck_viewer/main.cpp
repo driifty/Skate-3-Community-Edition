@@ -7923,6 +7923,28 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(board_audio)board_audio->set_music_inputs(music_system->playing(),gs.music_volume);
                     const auto level=board_audio?board_audio->music_volume_level(static_cast<std::size_t>(music_system->vol_type()))
                                                 :static_cast<std::int32_t>(std::clamp(gs.music_volume,0.f,1.f)*32767.f);
+#if defined(SKATE3_HAS_MISSIONS)
+                    { // ==== music ==== challenge music (TriggerMissionMusic -> MusicSystem::ChallengeTrigger) on the challenge runtime's edges.
+                      // HOST bridge: the port has no challenge Lua; accept = Countdown + Start, completion = AlmostOver (3 s fade),
+                      // failure = Over, and Exit (back to the world music) once the fade / pause has run. Races use the game project
+                      // (not ported): their music is left as it was.
+                        using C=viewer::audio::MusicSystem::Challenge;
+                        static bool was_active=false,song_challenge=false;static std::uint64_t seen_complete=0,seen_failed=0;static float exit_in=-1.f;
+                        const bool active=mission_host&&mission_host->follow_active();
+                        if(active&&!was_active){
+                            std::string family=mission_host->definition().family;for(auto& c:family)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                            song_challenge=family.find("race")==std::string::npos;
+                            if(song_challenge){music_system->challenge_trigger(C::countdown);music_system->challenge_trigger(C::start);exit_in=-1.f;}
+                        }
+                        if(!active&&was_active&&song_challenge){
+                            const bool completed=mission_host&&mission_host->completions()!=seen_complete;
+                            music_system->challenge_trigger(completed?C::end_round:C::over);exit_in=completed?3.f:1.f;
+                        }
+                        if(exit_in>0.f&&(exit_in-=static_cast<float>(frame_seconds))<=0.f){music_system->challenge_trigger(C::exit);exit_in=-1.f;}
+                        if(mission_host){seen_complete=mission_host->completions();seen_failed=mission_host->failures();}
+                        was_active=active;
+                    }
+#endif
                     music_system->update(static_cast<float>(frame_seconds),level);
                     // MusicSystem per-frame hook 8249A7E8: a new song in the player state (7) with the FE music volume above
                     // 0.05 raises the now-playing popup (Chyron::Display). Free-skate (state 4) songs: not seen in the code read.
@@ -8440,7 +8462,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(auto* quick=menu->phone_list_screen()){
                         const bool can_use=session_marker.mark().has_value();
                         if(model.can_use_marker!=can_use){model.can_use_marker=can_use;quick->refresh();}
-                        if(lb&&!menu->active())quick->open();else quick->close();
+                        if(lb&&!menu->active()){
+                            if(!quick->is_open())menu->queue_fe_sound(0x61F19941u); // PhoneList ReceiveInput 826682B0: fe cellphone_activate on opening
+                            quick->open();
+                        }else quick->close();
                     }
                     menu->set_teleport_progress(marker_progress);
                 }

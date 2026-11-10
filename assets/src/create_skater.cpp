@@ -2325,7 +2325,7 @@ void CreateSkaterScreen::update(double seconds) {
 }
 
 std::optional<AptValue> CreateSkaterScreen::native(std::string_view object, std::string_view method, std::span<const AptValue> args) {
-    if (object == "Audio") return AptValue{};
+    if (object == "Audio") { if (method == "PlaySound" && !args.empty()) play_sound(args[0].to_string()); return AptValue{}; }
     if (object != "Game") return std::nullopt;
     if (method == "SwatchRenderer_SetColour" && args.size() >= 4) { // swatch_renderer.apt: (ImageIndex, red, green, blue), 0..1
         const auto byte = [&](std::size_t i) { return static_cast<std::uint32_t>(std::clamp(args[i].to_number(), 0.0, 1.0) * 255.0 + .5); };

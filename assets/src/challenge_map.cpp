@@ -29,7 +29,7 @@ std::string sound_hash(std::uint32_t hash) {
 
 // Native FE sound cues (sub_825C7300(hash)) the states play; names are not recovered.
 constexpr std::uint32_t sound_back = 1288222744u, sound_legend = 2098979331u, sound_tab = 952178913u;
-constexpr std::uint32_t sound_crossbar_leave = 0x83ADA44Bu /* -2085775541 */;
+constexpr std::uint32_t sound_crossbar_leave = 0x83AD974Bu /* -2085775541: fe crossbar_out (key EFF5C21D'83AD974B); was mistyped 0x83ADA44B */;
 constexpr std::uint32_t sound_crossbar_back = 0x4CC8B818u; // StartHub level 2 B (0x8261B560)
 
 // challengemap.apt SetState codes; names from the kChallengeMap_* table (disc 0x82FCA1C0).
@@ -530,8 +530,8 @@ void PauseFrontEnd::input(FeInput input) {
             }
             return;
         }
-        case FeInput::back:
-            if (crossbar_.ready()) { crossbar_.close(); state_ = State::closed; events.push_back("FE pop crossbar"); }
+        case FeInput::back: // StartHub ReceiveInput 8261B560 case 3: fe core_b_button, then the crossbar closes
+            if (crossbar_.ready()) { crossbar_.play_native_sound(sound_hash(sound_crossbar_back)); crossbar_.close(); state_ = State::closed; events.push_back("FE pop crossbar"); }
             return;
         case FeInput::up: crossbar_.navigate_option(-1); return;
         case FeInput::down: crossbar_.navigate_option(1); return;

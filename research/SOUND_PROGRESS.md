@@ -88,7 +88,7 @@ the main checkout); build `skate 3 cpp\.TESTING BUILDS\builds\sounds` (VS 2022 g
    output (`--audio-out`), check every output starts and renders in a hidden run.
 2. Skating: wheels by surface/speed, push, pop, landings, grinds/slides, bails, board hits.
 3. FE / UI: menus, popups, Replay Editor.
-4. Music: PathFinder `.mpf` + EALayer3 `.mus` streams, MusicSystem, Music Player.
+4. Music: PathFinder `.mpf` + XMA2 `.mus` streams, MusicSystem, Music Player, now-playing popup.
 5. Ambient / world / living world.
 6. Marker-teleport TV static. Ids (marker-static session via the coordinator, 2026-11-09; not yet
    re-checked here): TU3 `UpdateSessionMarker` 82898FC8 calls `GlobalFEPlaySound` with 0xB91C828F
@@ -100,6 +100,43 @@ the main checkout); build `skate 3 cpp\.TESTING BUILDS\builds\sounds` (VS 2022 g
 7. `.TESTING BUILDS\sounds.bat` once something is audible (sound ON, save copy, no --hidden).
 
 ## Log
+
+### 2026-11-10 (later) — music, Music Player, now-playing popup, Contacts voices, FE cues
+
+Research notes behind this (TU3 IDB copies, Sonnet helpers; side-session-notes folder of the coordinator):
+`sounds-music-tu3.md` (MusicSystem / PathFinder / Music Player / chyron, with addresses), `sounds-player-gaps.md`
+(every player SFX object vs the port), `sounds-fe-coverage.md` (all 236 fe records vs port screens).
+CAUTION: the song table at the end of `sounds-music-tu3.md` has its NAMES in the wrong order; the exe's static
+IPOD list (8302E108 ids / 8302E048 names) is the right order, checked against the MPF song durations (Debaser
+168 s, Goodbye Horses 369 s, Cracklin' Rosie 172 s, Disorder 205 s).
+
+- WORKS, music (commit dca0972): `viewer/src/path_mpf.hpp` (PathFinder 5.03 reader), `music_stream.hpp`
+  (gapless segment queue, gain + pitch ramps, s3_waveOut), `music_system.hpp` (MusicSystem subset: World mode =
+  shuffled ipod_playlist with TU3's per-playlist history skipping songs disabled in the Music Player; Music
+  Player mode = the player's playlist; Off; FE Replay / Loading pause = 0.6 s pitch ramp "tape stop"; gain =
+  SFXObj_Music volume output for the vol type / 32767 x the song's playlist volume). Music data:
+  `tools/prepare_music_audio.py` (step "music" of prepare_audio.py; commit 45988d7). Hidden run: song chosen,
+  vol type 5 level 10290 x 0.95, gapless, 0 underruns. One MusicSystem per process (static in main.cpp).
+- WORKS, Music Player (commit 9c34978): real song list / artist / title / album (localized IPOD_<NAME>_*),
+  Play / Next / Prev / Shuffle / enable-disable as TU3's playlist boundary, Interactive (World) / Playlist (Music
+  Player) tabs switch the music mode, playlist saved in ProfileBackEnd::MusicPlayer through GameSettings.
+  Screenshot checked: rows "Bloodstains / Agent Orange", ... The list starts at song 2 on screen (TU3 sends the
+  same 46 ids; the movie's own scrolling, not checked against retail).
+- WORKS, now-playing popup: main/chyron (EA TRAX card: artist, title, album), raised on each new song in Music
+  Player mode (TU3 hook 8249A7E8 checks state 7 only; whether free-skate songs raise it is UNKNOWN), 5 s then the
+  outro. HOST glue: the movie's chyron class gets no instance in the port's Apt player (mThis / mScreen
+  undefined), so the host plays the movie's own intro / shown / outro labels and sets its three text fields.
+- Contacts (commit 63d0e11): take-off / landing Splices now follow their MixMap outputs per frame (pop 2, scrape
+  7, ollie L4 12, land L4 13) with TU3's DMix triggers. Pop and take-off roll render. Ollie / land L4 stay at 0:
+  RECOVERED their outputs are tied to SFXObj_Music (MixMap 0x40000010; in3 special audio state gives a -84 dB
+  floor, in5 = music playing). With music playing they still read 0 in free skate: TU3 likely keeps these layers
+  silent there too (INFERRED); not a port bug as far as known. The old "general landing impact" was this layer.
+- FE: TU3 GlobalFEPlaySound keys resolved (marker, back, legend, tab, editor_select, park editor). Every
+  RetailScreen (all pause submenus, Create-A-Skater) now routes Apt Audio.PlaySound to the host (they were all
+  silent); pause crossbar left / right now play fe crossbar_left / crossbar_right (TU3 StartHub 8261B560, the
+  port played nav up / down); opening the pause menu plays fe pause_menu (825EB998); level-1 Back plays
+  core_b_button; the crossbar "leave" constant was mistyped (0x83ADA44B -> 0x83AD974B = crossbar_out).
+- `.TESTING BUILDS\sounds.bat` exists (sound ON, save copy, living world on).
 
 ### 2026-11-10 — goal widened: ALL of Skate 3's sounds incl. everything music (user via coordinator)
 
@@ -177,12 +214,16 @@ below-normal priority, one hidden viewer, at most 3 builds machine-wide (scripts
 
 ### Next (pick up here)
 
-1. Music (biggest gap): TU3 MusicSystem / MusicCore / PathFinder research -> decode step for the three
-   MPF/MUS sets -> music stream player through `s3_waveOut*` -> MusicSystem modes / triggers / fades /
-   ducking -> Music Player natives (real song info, play / prev / next / shuffle / playlist edit) ->
-   profile save (SaveMusicPlayer playlist) -> now-playing popup.
-2. Run-check the FE hash cues (marker place / goto with `--menu-input` or a scripted LB + D-pad).
-3. Contacts output 13 (general landing impact silent), then the absent skating classes (seams, wind /
-   rattles, body slide, bails / body collisions, hand grabs, whoosh, Treatment).
-4. FE: the rest of the 237 fe records (which screens play which), Replay Editor audio channels.
-5. World: emitters / crowd / speakers, peds, traffic, NPC skaters, speech.
+1. Music, rest: challenge songs (state 8, challenge_playlist, AlmostOver 3 s fade, replay excerpts section 2),
+   chase / race (game.mpf state 5 / 6, controller 26 / 76, race intensity), world DJ zones (world.mpf state 4
+   with DJ playlists; zone gates UNKNOWN), leaving Create-A-Skater 250 ms fade, Replay Editor music channel,
+   overlays.big stingers, the remaining SFXObj_Music inputs (in0..in9).
+2. FE (sounds-fe-coverage.md, items E-J): Options sliders, Music Player keys, Replay Editor editor_* cues,
+   phone (cellphone_activate, next_song / restart_song), countdown / timer_end, FreeSkateOptions /
+   SpawnSkater / Welcome hosts; 129 fe records still unmapped (decompile the remaining GlobalFEPlaySound callers).
+3. Skating (sounds-player-gaps.md): SenseOfSpeed wind / rattle, Cracks (Class_Seams), Wheels spin voices
+   (wheels.big), Clothing (leg foley, cloth falls, body slide), bail / body / board collisions (HOM), hand
+   grabs, manual / dismount, foot drag on rail-grind and foot-brake, board slide gate, deck impacts pipeline.
+4. Master inputs from the settings (TU3: Master in1 music / in2 SFX / in3 speech volume) instead of the port's
+   separate SFX multiply; one shared MixMap instead of per-subsystem copies.
+5. World: emitters / crowd / speakers, peds, traffic, NPC skaters, speech; marker hold hiss (if any).

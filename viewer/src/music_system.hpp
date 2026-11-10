@@ -75,6 +75,7 @@ public:
         const auto db = assets::load_attrib_database(db_big);
         ipod_playlist_ = load_playlist(db, "ipod_playlist");
         if (ipod_playlist_.songs.empty()) throw std::runtime_error("aud_playlists ipod_playlist is empty");
+        challenge_playlist_ = load_playlist(db, "challenge_playlist");
         player_.playlist.clear();
         for (std::size_t i = 1; i < ipod_songs_.size(); ++i) player_.playlist.push_back(ipod_songs_[i].id); // profile init 825009F0
         player_.count = static_cast<int>(player_.playlist.size());
@@ -166,32 +167,66 @@ public:
         if (s == fe_) return;
         const auto previous = fe_;
         fe_ = s;
+        // Leaving Create-A-Character (82498BA0, flag +0x684): the ipod track volume to 0 over 250 ms (hard-coded,
+        // equal-power in TU3; HOST: linear stream ramp). The next scene's first frame restores it (FE_BEGIN after CAC
+        // restores the Music Player's song in player mode).
+        if (previous == FeMusicState::cac && s != FeMusicState::cac) { track_fade_ = 0.f; stream_->set_gain(0.f, 0.25f); last_gain_ = 0.f; }
         switch (s) {
         case FeMusicState::replay: case FeMusicState::loading: pause(false); break;
         case FeMusicState::off: pause(false); break; // ALL_RETURN: back to the state before (resumed on InGame)
         case FeMusicState::cac: case FeMusicState::pause_menu: case FeMusicState::in_game:
             if (previous == FeMusicState::replay || previous == FeMusicState::loading || previous == FeMusicState::off || previous == FeMusicState::cac) resume();
+            if (previous == FeMusicState::loading && track_fade_ == 0.f) {
+                track_fade_ = 1.f; last_gain_ = -1.f;
+                if (state_ == kPlayer) play_player_song(current_player_song());
+            }
             break;
         default: break;
         }
         std::cout << "MUSIC fe_state " << static_cast<int>(s) << '\n';
     }
 
+    // ---- MusicSystem::ChallengeTrigger 8249E1E8 (Lua TriggerMissionMusic 8248B198 maps Countdown / Start / AlmostOver /
+    // Over / Abort ... to these) for the song challenges (Demo, BestTrick, Jam, MegaRamp, StreetSkating; races use the
+    // game project, not ported yet).
+    enum class Challenge { countdown = 1, start = 2, abort = 9, end_round = 10, over = 11, exit = 12 };
+    void challenge_trigger(Challenge t) {
+        std::cout << "MUSIC challenge " << static_cast<int>(t) << '\n';
+        switch (t) {
+        case Challenge::countdown: reset_stream(); state_ = kChallenge; challenge_waiting_ = true; break; // music off until START
+        case Challenge::start: { // active state 8 with a song from challenge_playlist (volume type Contest)
+            challenge_waiting_ = false; state_ = kChallenge; track_fade_ = 1.f; paused_ = false; stream_->set_pitch(1.f);
+            const auto id = choose_song(challenge_playlist_.songs.empty() ? ipod_playlist_ : challenge_playlist_, challenge_history_);
+            start_song(id, 0.f);
+            break;
+        }
+        case Challenge::end_round: track_fade_ = 0.f; stream_->set_gain(0.f, 3.f); last_gain_ = 0.f; break; // AlmostOver: 3000 ms
+        case Challenge::abort: case Challenge::over: pause(false); break;                                  // ALL_PAUSE
+        case Challenge::exit: // ALL_RESET: back to the default mode (a new world song)
+            reset_stream(); track_fade_ = 1.f; challenge_waiting_ = false; state_ = default_state_;
+            if (state_ == kPlayer) play_player_song(current_player_song());
+            break;
+        }
+    }
+    bool in_challenge() const { return state_ == kChallenge; }
+
     // Per frame. `music_mix_level` = the SFXObj_Music output for vol_type() (0..32767, the MixMap carries Master Music
     // and the user's music volume).
     void update(float dt, std::int32_t music_mix_level) {
-        if (state_ == kEnvironment && !song_id_ && !paused_) start_song(choose_song(ipod_playlist_), 0.f);
+        if (state_ == kEnvironment && !song_id_ && !paused_) start_song(choose_song(ipod_playlist_, ipod_history_), 0.f);
         pump();
         if (song_over() && !paused_) {
-            if (state_ == kEnvironment) start_song(choose_song(ipod_playlist_), 0.f);
+            if (state_ == kEnvironment) start_song(choose_song(ipod_playlist_, ipod_history_), 0.f);
             else if (state_ == kPlayer) step_player(+1);
+            else if (state_ == kChallenge && !challenge_waiting_)
+                start_song(choose_song(challenge_playlist_.songs.empty() ? ipod_playlist_ : challenge_playlist_, challenge_history_), 0.f);
             else song_id_ = 0;
         }
         const float level = static_cast<float>(std::clamp(music_mix_level, 0, 32767)) / 32767.f;
-        const float gain = level * song_volume_;
+        const float gain = level * song_volume_ * track_fade_;
         if (std::abs(gain - last_gain_) > 0.001f || dt <= 0.f) { stream_->set_gain(gain, 0.05f); last_gain_ = gain; }
     }
-    int vol_type() const { return state_ == kPlayer ? 6 : 5; } // GetMusicVolType (state 7 in player mode -> MusicPlayer)
+    int vol_type() const { return state_ == kPlayer ? 6 : state_ == kChallenge ? 2 : 5; } // GetMusicVolType: player -> MusicPlayer, 8 -> Contest
     // SFXObj_Music in5: music really playing (mEnableMusic and a PATH node).
     bool playing() const { return song_id_ && !paused_ && node_ >= 0; }
     // The song that started since the last call (the chyron / Music Player refresh).
@@ -200,7 +235,7 @@ public:
     MusicStream::Stats stats() const { return stream_->stats(); }
 
 private:
-    static constexpr int kNone = 2, kEnvironment = 4, kPlayer = 7;
+    static constexpr int kNone = 2, kEnvironment = 4, kPlayer = 7, kChallenge = 8;
     static constexpr float kPitchRamp = 0.6f; // aud_music field 0x3265D5585CC4B8E5, GetPitchRampTime 8249A058
 
     MusicSegmentLibrary library_;
@@ -212,7 +247,9 @@ private:
     std::unique_ptr<MusicStream> stream_;
     std::mt19937 rng_;
     struct History { std::uint64_t played{}; int current{-1}; bool first{true}; };
-    History ipod_history_;
+    History ipod_history_, challenge_history_;
+    Playlist challenge_playlist_;
+    bool challenge_waiting_{};
     int default_state_{kEnvironment}, state_{kEnvironment};
     FeMusicState fe_{FeMusicState::in_game};
     bool paused_{};
@@ -222,6 +259,7 @@ private:
     std::uint64_t queued_tag_{};
     std::optional<std::uint32_t> started_;
     int synced_index_{-1};
+    float track_fade_{1.f}; // PATH track volume (the leave-CAC fade)
 
     static int state_for(int mode) { return mode == 0 ? kNone : mode == 2 ? kPlayer : kEnvironment; }
     static std::vector<std::uint8_t> read(const std::filesystem::path& p) {
@@ -270,8 +308,7 @@ private:
         return 1.f;
     }
     // ChooseSong 82499B68 for a non-DJ playlist; returns the song id.
-    std::uint32_t choose_song(const Playlist& p) {
-        auto& h = ipod_history_;
+    std::uint32_t choose_song(const Playlist& p, History& h) {
         const auto n = static_cast<int>(std::min<std::size_t>(p.songs.size(), 64));
         if (n == 0) return 0;
         const auto blocked = [&]() {
