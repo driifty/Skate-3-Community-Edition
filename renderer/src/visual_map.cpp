@@ -493,6 +493,7 @@ MapCullData map_cull_from_world(const assets::SkateMap& map, const assets::World
     for (const auto& q : world.curtains) {
         CurtainQuad c;
         c.tree = q.tree;
+        c.asset = q.asset;
         for (std::size_t v = 0; v < 4; ++v) c.v[v] = {q.v[v][0], q.v[v][1], q.v[v][2]};
         out.curtains.push_back(c);
     }
@@ -605,6 +606,21 @@ void attach_actor_instances(VisualMapData& data, const assets::SkaterModel& skat
         }
     }
     data.skater_triangle_position = {};
+}
+
+void tag_cluster_residency(const VisualMapData& data, std::span<DrawCluster> opaque, std::span<DrawCluster> blend) {
+    if (!data.residency.active()) return;
+    const auto& sets = data.residency.material_set;
+    const auto tag = [&](std::span<DrawCluster> clusters, const std::vector<std::uint32_t>& list) {
+        for (DrawCluster& c : clusters) {
+            c.residency = 0;
+            if (c.first >= list.size() || list[c.first] >= data.vertices.size()) continue;
+            const std::uint32_t material = data.vertices[list[c.first]].material;
+            if (material < sets.size()) c.residency = sets[material];
+        }
+    };
+    tag(opaque, data.opaque_indices);
+    tag(blend, data.blend_indices);
 }
 
 void make_host_clusters(const VisualMapData& data, std::vector<DrawCluster>& opaque, std::vector<DrawCluster>& blend) {

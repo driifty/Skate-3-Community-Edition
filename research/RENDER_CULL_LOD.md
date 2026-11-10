@@ -110,6 +110,40 @@ while its view-facing area >= 0.2 d^2 / 900 (3.2 m^2 at 120 m, 20 m^2 at 300 m, 
   absent, t0 = t1). Vehicles: LOD 0 under 65 m, LOD 1 (none: LOD 0) under 80 m, LOD 2 beyond (only the pipeline test car has one, so
   every real car stays LOD 0). The player skater switches at 15 m too, but only away from replays.
 
+### 1.6 Pres cell residency and the proxy world (RECOVERED, IDA r5 / r6 on the cull-lod copy, 2026-11-10)
+
+The world's distance LOD is the stream itself: full-detail Pres cells exist only near the focus, the district's proxy world stands in
+for the rest.
+- **Which cells are full detail** (world-streaming's recovery, research/WORLD_STREAMING_TEXTURES.md 3 on its branch): the focus is the
+  local skater's presentation entity (`Pres_LocalPlayerStreamerController::UpdateStreamer` 8272AA88; the camera for ICE / replay scenes,
+  82674560), its cell `sub_8247D9B0` (S = cell width, O = S/2 - |first min x| % S, idx = floor((p - (O - S/2)) / S), centre idx S + O),
+  its list `sub_8247CB80` = every cell whose 100 m square overlaps the cell centre +- (R - 5) m in x / z, R = 200 for Pres (table
+  0x8225185C): **the 5 x 5 block**. Cells leave by the list diff (UnloadCollection) and are no longer drawn.
+- **The proxy world** (`cProxyWorldManager`, type size 0x70E0: mProxyCollectionID vector +0, mAssetStreamManager +0x10, state +0x28,
+  mNumProxyCollections +0x2C, mCollectionsActivated +0x30, **mProxyInfoMap** fixed_hash_map<cAssetID, tProxyInfo{mCollectionID}, 512>
+  +0x44 (= +848), mProxyCollectionMap fixed_hash_map<cAssetID, uint, 512> +0x3890 (= +15260), mPresThreadBroadcaster +0x70DC):
+  - ctor `sub_8247E3D8` (stream name "proxy"); update `sub_8247E520` (from 828A12B8): state 0 waits for the stream, loads its .xss;
+    state 1 builds tProxySort {collection, order = floor(z centre)/10 + 10000 floor(x centre)} per record, merge-sorts, and for each
+    collection inserts it into mProxyCollectionMap and calls `cAssetStreamer::LoadCollection` (callback +832); state 2, once all have
+    loaded, posts per collection message 0x4C5724D2 (`cMsgAssetPresRegCollection`) and 0x03058D83 (`cMsgAssetPresCallback`, act, with a
+    `cProxyWorldActCallback`): **every proxy cell is registered and activated, resident for the whole district**. `sub_8247EBD8`
+    (828A1310) deregisters them all (0x41592A18 + `cProxyWorldDActCallback`), `sub_8247ED48` (828A13B0) unloads them.
+  - `sub_8247EF40` (from cStreamFile::Update 8247CE58, for each full Pres cell (x, z)): formats "cPres_%d_%d_high_%s" with "proxy",
+    hashes it (RwHash64String) and, if mProxyCollectionMap holds it, inserts **full cell id -> proxy collection id** into mProxyInfoMap;
+    `sub_8247F060` removes a cell; `sub_8247F158` looks a cell's proxy up (kInvalidCollectionID when none).
+- **The switch** (`cAssetStreamSystem::LoadComplete` 8247BB50 / `UnloadComplete` 8247BD28, from UpdateAssetStreamManager 82479C30):
+  - a full Pres cell finished loading: `proxy = sub_8247F158(cell)`; `sub_82C98468` (Sim registration), then
+    **`NotifyCollectionPresReg` 82C985A8 (cell, proxy)**: message 0x4C5724D2 registers the cell, then **if the proxy is valid message
+    0x41592A18 deregisters the proxy**, then 0x03058D83 activates the cell;
+  - a full cell unloaded: `NotifyCollectionSimDReg` 82C98720, then **`NotifyCollectionPresDReg` 82C98850 (cell, proxy)**: 0x41592A18
+    deregisters the cell, then **if the proxy is valid 0x4C5724D2 re-registers it**, then 0x03058D83.
+  - So **a proxy cell is drawn exactly while its full cell is not loaded**; a proxy whose full cell does not exist is never deregistered.
+- The proxy shader (`proxyworld.default`: effect proxyworld, pass `proxy` = bucket 6, m_params (0, 0.45, 0, 0)): `proxyworld_defaultVS`
+  o0.xy = uv, o1 = fog (sqrt(|p - g_vViewPos|) through g_FogK1, log / exp, x g_FogColour; o1.w = 1 + g_FogColour.w x factor), no normal,
+  no lightmap; `proxyworld_defaultPS` (54 dwords): diffuse^2 x m_params.y, plus fog (r0 = r2 r1.w + r1), the exposure / tone curve of
+  the world programs (g_envattributes[2].x; literal 0.75 / 0.5 / 0.25 / 1), sqrt out. No kill, no distance fade: the swap is the
+  registration above, not a shader effect.
+
 ## 2. The port (2026-11-10, branch frustum-cull)
 
 - `renderer/include/skate3/render/visibility.hpp` / `src/visibility.cpp`: `view_frustum` (planes of the exact Vulkan matrix the scene is

@@ -54,7 +54,8 @@ Vec3 unit(Vec3 a) { const float l = std::sqrt(dot3(a, a)); return l > 0.f ? Vec3
 std::array<float, 4> plane_through(Vec3 n, Vec3 p) { return {n.x, n.y, n.z, -dot3(n, p)}; }
 } // namespace
 
-void select_anti_frustums(std::span<const CurtainQuad> quads, const ViewFrustum& f, float radius, std::vector<AntiFrustum>& out) {
+void select_anti_frustums(std::span<const CurtainQuad> quads, const ViewFrustum& f, float radius, std::vector<AntiFrustum>& out,
+                          std::span<const std::uint8_t> drawn) {
     out.clear();
     if (!(radius > 0.f)) return;
     const Vec3 eye = f.position;
@@ -65,6 +66,8 @@ void select_anti_frustums(std::span<const CurtainQuad> quads, const ViewFrustum&
         std::size_t end = i;
         near.clear();
         for (; end < quads.size() && quads[end].tree == quads[i].tree; ++end) {
+            const std::uint16_t s = quads[end].residency;
+            if (!drawn.empty() && s && (s >= drawn.size() || !drawn[s])) continue; // its asset is not resident
             const auto& q = quads[end].v;
             const Vec3 centre{(q[0].x + q[2].x) * 0.5f, (q[0].y + q[2].y) * 0.5f, (q[0].z + q[2].z) * 0.5f};
             const Vec3 d = sub(centre, eye);
@@ -123,9 +126,13 @@ std::vector<ClusterGroup> group_clusters(std::span<DrawCluster> clusters) {
         if (!out.empty() && c.group != DrawCluster::no_group && clusters[out.back().first].group == c.group) {
             ClusterGroup& g = out.back();
             ++g.count;
+            if (g.residency != c.residency) g.residency = ClusterGroup::mixed_residency;
             g.minimum = {std::min(g.minimum.x, c.minimum.x), std::min(g.minimum.y, c.minimum.y), std::min(g.minimum.z, c.minimum.z)};
             g.maximum = {std::max(g.maximum.x, c.maximum.x), std::max(g.maximum.y, c.maximum.y), std::max(g.maximum.z, c.maximum.z)};
-        } else out.push_back({i, 1, c.minimum, c.maximum});
+        } else {
+            out.push_back({i, 1, c.minimum, c.maximum});
+            out.back().residency = c.residency;
+        }
     }
     for (ClusterGroup& g : out) centre_extent(g.minimum, g.maximum, g.centre, g.extent);
     return out;
@@ -171,7 +178,9 @@ bool outside(const FastAnti& a, Vec3 c, Vec3 e) {
 void cull_clusters(std::span<const DrawCluster> clusters, std::span<const ClusterGroup> groups, const ViewFrustum& f, const ClusterCullOptions& o,
                    CulledRanges& out) {
     out.ranges.clear();
-    out.visible_clusters = out.area_culled = out.curtain_culled = out.triangles = 0;
+    out.visible_clusters = out.area_culled = out.curtain_culled = out.triangles = out.residency_hidden = 0;
+    // A cluster of a set that is not drawn this frame (its cells are not resident, or it is a proxy whose cell is): not in the scene.
+    const auto hidden = [&](std::uint16_t s) { return !o.resident.empty() && s && (s >= o.resident.size() || !o.resident[s]); };
     std::array<FastPlane, 6> planes{};
     for (std::size_t k = 0; k < 6; ++k) planes[k] = fast(f.planes[k]);
     std::array<FastAnti, 32> anti{};
@@ -194,6 +203,10 @@ void cull_clusters(std::span<const DrawCluster> clusters, std::span<const Cluste
         else out.ranges.push_back({c.first, c.count, c.cull_back});
     };
     for (const ClusterGroup& g : groups) {
+        if (g.residency != ClusterGroup::mixed_residency && hidden(g.residency)) {
+            out.residency_hidden += g.count;
+            continue;
+        }
         int group_side = o.frustum ? classify_box(planes, g.centre, g.extent, o.guard) : 1;
         // The entity cull runs the anti-frustums too (827FA630 shares the camera FrustumParams): a model wholly behind one quad goes.
         reach_count = 0;
@@ -207,11 +220,12 @@ void cull_clusters(std::span<const DrawCluster> clusters, std::span<const Cluste
         if (group_side < 0) {
             // Only never-culled clusters (the sky) survive a culled group.
             for (std::uint32_t i = g.first; i < g.first + g.count; ++i)
-                if (clusters[i].never_cull) keep(clusters[i]);
+                if (clusters[i].never_cull && !hidden(clusters[i].residency)) keep(clusters[i]);
             continue;
         }
         for (std::uint32_t i = g.first; i < g.first + g.count; ++i) {
             const DrawCluster& c = clusters[i];
+            if (hidden(c.residency)) { ++out.residency_hidden; continue; }
             const bool test = o.frustum && !c.never_cull;
             if (test && group_side == 0 && !in_frustum(planes, c.centre, c.extent, o.guard)) continue;
             if (test && reach_count && behind_curtain(c.centre, c.extent)) {
@@ -224,6 +238,35 @@ void cull_clusters(std::span<const DrawCluster> clusters, std::span<const Cluste
             }
             keep(c);
         }
+    }
+}
+
+void select_residency(const MapResidency& m, Vec3 focus, bool proxy_world, ResidencyFrame& out) {
+    out.cell_resident.assign(m.cells.size(), 0);
+    out.set_drawn.assign(m.sets.size(), 1);
+    out.resident_cells = out.full_sets_drawn = out.proxy_sets_drawn = 0;
+    out.focus_cell = {};
+    if (m.cells.empty()) return;
+    const float s = m.cell_size, half = s * 0.5f;
+    const float o = half - std::fmod(std::fabs(m.cells.front().x - half), s);
+    const auto centre = [&](float p) { return std::floor((p - (o - half)) / s) * s + o; };
+    out.focus_cell = {centre(focus.x), centre(focus.z)};
+    const float limit = half + m.reach;
+    for (std::size_t c = 0; c < m.cells.size(); ++c)
+        if (std::fabs(m.cells[c].x - out.focus_cell.x) <= limit && std::fabs(m.cells[c].z - out.focus_cell.z) <= limit) {
+            out.cell_resident[c] = 1;
+            ++out.resident_cells;
+        }
+    for (std::size_t k = 1; k < m.sets.size(); ++k) {
+        const ResidencySet& set = m.sets[k];
+        bool any = false;
+        for (const std::uint32_t c : set.cells) any = any || (c < out.cell_resident.size() && out.cell_resident[c]);
+        bool drawn = true;
+        if (set.kind == ResidencySet::full) drawn = !proxy_world || any;
+        else if (set.kind == ResidencySet::proxy) drawn = proxy_world && !any;
+        out.set_drawn[k] = drawn ? 1 : 0;
+        if (drawn && set.kind == ResidencySet::full) ++out.full_sets_drawn;
+        if (drawn && set.kind == ResidencySet::proxy) ++out.proxy_sets_drawn;
     }
 }
 

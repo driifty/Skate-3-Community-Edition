@@ -305,7 +305,10 @@ void main() {
         if((m2.w&256u)!=0u){inputs[1]=vec4(0,0,0,1);inputs[2]=inputs[0];} // treeanimate o2 at explicit frozen animation time0
         if(s3_world_word(m3.w,material,25)==1u){inputs[1]=vec4(world_position,1);inputs[2]=vec4(0,0,0,1);} // simple/alphatest/water VS: o1=position, o2=fog
         const uint park_vs=s3_world_word(m3.w,material,25);
-        if(park_vs>=2u){
+        // The proxy world (proxyworld_defaultVS, RECOVERED from its translated listing): o0.xy = uv, o1 = fog (fog factor x
+        // g_FogColour.xyz, 1 + g_FogColour.w x factor); fog off (0, 0, 0, 1) as for the world programs. Layout 5.
+        if(park_vs==5u)inputs[1]=vec4(0,0,0,1);
+        if(park_vs>=2u&&park_vs<=4u){
             // skate.Park pieces: environmentpark{decal (2), diffuse (3), alphatest (4)}_defaultVS interpolators, RECOVERED from the
             // translated VS listings: decal o0 (uv, projected uv) o1 N o2 T o3 (B, i_detailNormalUVScale) o4 (position, i_embeddedDecal)
             // o5 decal uv o6 fog o7 i_tint_colour; diffuse o0 (uv, projected uv) o1 N o2 T o3 B o4 (position, 1) o5 fog o6 i_tint_colour;

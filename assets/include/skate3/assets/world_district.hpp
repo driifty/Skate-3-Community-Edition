@@ -55,6 +55,10 @@ struct District {
     // Per material (package order): the source model asset and mesh index, and the first cell file that held the model.
     struct Source { std::uint64_t asset{}; std::uint32_t mesh{}; std::string cell; };
     std::vector<Source> sources;
+    // Every Pres cell file that holds each Pres asset ("cPres_<x>_<z>_high.xsf", "cPres_Global.xsf"), in read order. A cell carries its
+    // own copy of every asset it needs, so a model shared by cells is resident while any of them is (the draw side's cell residency,
+    // research/RENDER_CULL_LOD.md 1.6).
+    std::unordered_map<std::uint64_t, std::vector<std::string>> asset_cells;
     std::vector<std::string> notes; // non-fatal: unread formats, unresolved bindings (the converter would have stopped)
     DistrictReadStats stats;
 };

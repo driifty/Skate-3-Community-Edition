@@ -1385,6 +1385,93 @@ void test_frustum_cull() {
     with_curtains.anti_frustums = selected;
     cull_clusters(hidden, group_clusters(hidden), view, with_curtains, out);
     require(out.ranges.empty() && out.curtain_culled == 1, "cull_clusters drops a cluster behind a curtain");
+
+    // ==== proxy world ==== Pres cell residency (sub_8247CB80 / FindCollections 8247DF98, LoadComplete 8247BB50 / UnloadComplete 8247BD28).
+    {
+        MapResidency m;
+        for (int x = -450; x <= 450; x += 100)
+            for (int z = -450; z <= 450; z += 100) m.cells.push_back({static_cast<float>(x), static_cast<float>(z)});
+        const auto cell = [&](float x, float z) {
+            for (std::uint32_t c = 0; c < m.cells.size(); ++c)
+                if (m.cells[c].x == x && m.cells[c].z == z) return c;
+            throw std::runtime_error("test cell missing");
+        };
+        m.sets.push_back({});                                                            // 0 always
+        m.sets.push_back({ResidencySet::full, {cell(50, 50)}});                          // 1: the focus cell
+        m.sets.push_back({ResidencySet::full, {cell(350, 50)}});                         // 2: three cells away
+        m.sets.push_back({ResidencySet::full, {cell(350, 50), cell(250, 50)}});          // 3: an asset in two cells, one resident
+        m.sets.push_back({ResidencySet::proxy, {cell(350, 50)}});                        // 4: proxy of a far cell
+        m.sets.push_back({ResidencySet::proxy, {cell(250, 250)}});                       // 5: proxy of a resident (corner) cell
+        m.sets.push_back({ResidencySet::proxy, {}});                                     // 6: a proxy without a full cell
+        ResidencyFrame rf;
+        select_residency(m, {10.f, 7.f, 20.f}, true, rf);
+        require(rf.focus_cell.x == 50.f && rf.focus_cell.z == 50.f, "The focus cell is the 100 m square holding the focus (centres 50 + 100 k)");
+        require(rf.resident_cells == 25, "25 resident cells (the 5 x 5 block, reach 195 m)");
+        require(rf.cell_resident[cell(-150, -150)] && rf.cell_resident[cell(250, 250)] && !rf.cell_resident[cell(350, 50)] &&
+                    !rf.cell_resident[cell(-250, 50)],
+                "The block spans the focus cell +- 2 cells");
+        require(rf.set_drawn[0] && rf.set_drawn[1] && !rf.set_drawn[2] && rf.set_drawn[3], "Full-detail sets draw while any of their cells is resident");
+        require(rf.set_drawn[4] && !rf.set_drawn[5] && rf.set_drawn[6], "A proxy draws exactly while its full cell is not resident; one without a cell always");
+        require(rf.full_sets_drawn == 2 && rf.proxy_sets_drawn == 2, "Drawn set counters");
+        select_residency(m, {-0.5f, 0.f, -0.5f}, true, rf);
+        require(rf.focus_cell.x == -50.f && rf.focus_cell.z == -50.f && !rf.cell_resident[cell(250, 250)] && rf.cell_resident[cell(-250, -250)],
+                "A focus just below 0 takes the cell centred at -50");
+        select_residency(m, {10.f, 0.f, 20.f}, false, rf);
+        require(rf.set_drawn[1] && rf.set_drawn[2] && rf.set_drawn[3] && !rf.set_drawn[4] && !rf.set_drawn[5] && !rf.set_drawn[6],
+                "proxy_world off: every full-detail set, no proxy");
+
+        // cull_clusters leaves out the clusters (and uniform groups) of sets not drawn, with or without the frustum test.
+        select_residency(m, {10.f, 7.f, 20.f}, true, rf);
+        std::vector<DrawCluster> cs(4);
+        for (std::uint32_t i = 0; i < 4; ++i) {
+            cs[i].first = 3 * i;
+            cs[i].count = 3;
+            cs[i].minimum = {0.4f, 0.4f, -5.f};
+            cs[i].maximum = {0.6f, 0.6f, -4.f};
+        }
+        cs[0].residency = 1; // drawn
+        cs[1].residency = 2; // not drawn
+        cs[2].residency = 5; cs[2].group = 7; // a group of a hidden proxy
+        cs[3].residency = 5; cs[3].group = 7;
+        const auto cs_groups = group_clusters(cs);
+        require(cs_groups.size() == 3 && cs_groups[2].residency == 5, "A group takes its clusters' common residency");
+        ClusterCullOptions resident;
+        resident.resident = rf.set_drawn;
+        cull_clusters(cs, cs_groups, view, resident, out);
+        require(out.ranges.size() == 1 && out.ranges[0].first == 0 && out.ranges[0].count == 3 && out.residency_hidden == 3,
+                "Only the resident cluster is drawn; the others count as residency_hidden");
+        resident.frustum = false;
+        cull_clusters(cs, cs_groups, view, resident, out);
+        require(out.ranges.size() == 1 && out.ranges[0].count == 3, "Residency applies without the frustum test too");
+        cs[3].residency = 1;
+        const auto mixed = group_clusters(cs);
+        require(mixed[2].residency == ClusterGroup::mixed_residency, "A group of two sets is mixed");
+        resident.frustum = true;
+        cull_clusters(cs, mixed, view, resident, out);
+        require(out.ranges.size() == 2 && out.ranges[1].first == 9, "A mixed group is decided per cluster");
+
+        // Anti-frustum quads of an asset that is not resident are not selected.
+        auto quads = curtains;
+        quads[0].residency = 2;
+        select_anti_frustums(quads, view, 300.f, selected, rf.set_drawn);
+        require(selected.empty(), "A quad of a non-resident asset is not selected");
+        quads[0].residency = 1;
+        select_anti_frustums(quads, view, 300.f, selected, rf.set_drawn);
+        require(selected.size() == 1, "A quad of a resident asset is selected");
+
+        // tag_cluster_residency: a cluster takes its first triangle's material set.
+        VisualMapData vm;
+        vm.vertices.resize(6);
+        for (std::size_t v = 0; v < 6; ++v) vm.vertices[v].material = v < 3 ? 1u : 2u;
+        vm.opaque_indices = {0, 1, 2, 3, 4, 5};
+        vm.residency = m;
+        vm.residency.material_set = {0, 4, 2};
+        std::vector<DrawCluster> tagged(2), none;
+        tagged[0].first = 0; tagged[0].count = 3;
+        tagged[1].first = 3; tagged[1].count = 3;
+        tag_cluster_residency(vm, tagged, none);
+        require(tagged[0].residency == 4 && tagged[1].residency == 2, "Clusters take their material's residency set");
+    }
 }
 
 int main() {

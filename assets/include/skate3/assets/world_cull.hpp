@@ -42,6 +42,7 @@ struct WorldIslandMesh {
 struct WorldCurtainQuad {
     std::uint32_t tree{}; // ordinal of the asset holding it among the assets with quads (ATOC order): one KD tree per asset in TU3
     std::array<std::array<float, 3>, 4> v{};
+    std::uint64_t asset{}; // the asset holding it (its Pres cells decide when it is resident: District::asset_cells)
 };
 
 struct WorldCullData {

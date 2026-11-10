@@ -62,6 +62,7 @@ void parse_world_cull_asset(std::span<const std::uint8_t> cpu, std::uint64_t ass
         for (std::uint32_t k = 0; k < count; ++k) {
             WorldCurtainQuad q;
             q.tree = tree;
+            q.asset = asset_id;
             for (std::uint32_t v = 0; v < 4; ++v)
                 for (std::uint32_t c = 0; c < 3; ++c) q.v[v][c] = r.f32(base + 64ull * k + 16ull * v + 4ull * c);
             out.curtains.push_back(q);

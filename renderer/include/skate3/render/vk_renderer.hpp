@@ -134,6 +134,13 @@ struct FrameParams {
     // Anti-frustum (viz curtain) selection radius: rendering/viz_curtains 0x26E595493AC54662 (300 m; AntiFrustumManager::
     // Select_Antifrustums 827FD548 reads it). 0: no occluder culling.
     float curtain_radius = 0.f;
+    // ==== proxy world ==== TU3's Pres cell residency (VisualMapData::residency, research/RENDER_CULL_LOD.md 1.6): full-detail cells in
+    // the 5 x 5 block around the stream focus, the district's proxy world for the cells outside it. The focus is the local skater
+    // (Pres_LocalPlayerStreamerController 8272AA88; the camera in ICE / replay scenes); without one the camera position is used.
+    // proxy_world false: every full-detail cell and no proxy (the draw before streaming, for comparisons).
+    bool proxy_world = true;
+    bool has_stream_focus = false;
+    Vec3 stream_focus{};
     bool show_skater = true;
     bool glass_response = true; // false: previous diffuse-only family 13/16 response (comparison)
     Mat4 skater_view_projection{};

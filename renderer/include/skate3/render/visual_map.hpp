@@ -94,6 +94,9 @@ struct VisualMapData {
     // in the uploaded buffer (sorted, merged), across the actor / hat / board / blended / hair lists. The renderer leaves out the runs of
     // instances that are hidden or outside a view (TU3's per-entity cull: the scene view 827FA630, the CSM cascades 827FC0E0).
     std::vector<std::vector<IndexRun>> actor_instances;
+    // ==== proxy world ==== the map's Pres cell residency (visibility.hpp, research/RENDER_CULL_LOD.md 1.6): per material its set of
+    // full-detail cells (or the proxy cell it belongs to). Empty (not active): every material is always drawn.
+    MapResidency residency;
 };
 
 VisualMapData build_visual_map(const assets::SkateMap&, const assets::SkaterModel* = nullptr);
@@ -133,6 +136,9 @@ void attach_actor_instances(VisualMapData&, const assets::SkaterModel&, std::spa
                             std::span<const std::uint32_t> vertex_count);
 // HOST blocks for the whole map (what the renderer uses without island data): opaque / blended map ranges.
 void make_host_clusters(const VisualMapData&, std::vector<DrawCluster>& opaque, std::vector<DrawCluster>& blend);
+// ==== proxy world ==== Each cluster's residency = its first triangle's material set (VisualMapData::residency.material_set); clusters
+// are one material each (islands: one retail mesh; HOST blocks cut at material changes). No-op without an active residency.
+void tag_cluster_residency(const VisualMapData&, std::span<DrawCluster> opaque, std::span<DrawCluster> blend);
 // RECOVERED (research/CULLING.md): whether TU3 culls back faces for this Attribulator material ("environment.default"), i.e. whether
 // its effect's default technique, pass 0 uses the cull-CW rasterizer state. False for the two-sided effects (tree, treeanimate,
 // vertexanimate, trafficlight, park / dynamic-object alpha test, glare, godray) and for names with no recovered effect (model_default).

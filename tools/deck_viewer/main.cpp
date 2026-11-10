@@ -1026,6 +1026,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--no-frustum-cull"){options.frustum_cull=false;continue;} // HOST comparison: draw the whole map (research/RENDER_CULL_LOD.md)
             if(arg=="--no-detail-cull"){options.detail_cull=false;continue;}   // HOST comparison: no TU3 island area test
             if(arg=="--no-anti-frustums"){options.anti_frustums=false;continue;} // HOST comparison: no TU3 occluder quads (viz curtains)
+            if(arg=="--no-proxy-world"){options.proxy_world=false;continue;} // HOST comparison: every Pres cell in full detail, no proxy world
             if(arg=="--shipped-colour-cube"){options.shipped_cube_candidate=true;continue;}
             if(arg=="--no-grade"){options.colour_grade=false;continue;}
             if(arg=="--legacy-exposure"){options.reference_world_exposure=false;continue;}

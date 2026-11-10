@@ -694,6 +694,7 @@ District load_district(WorldArchive& world, const DistrictLoadOptions& options) 
                 const SfilCell sfil = parse_sfil(*bytes);
                 if (sfil.table_id != table.table_id) fail("cell " + cell + " belongs to another table");
                 for (const auto& e : sfil.entries) {
+                    if (std::string_view(stream) == "Pres") district.asset_cells[e.asset_id].push_back(cell + ".xsf");
                     if (!seen.insert(e.asset_id).second) continue;
                     const auto rec = records.find(e.asset_id);
                     if (rec == records.end()) fail("asset missing from the ATOC in " + cell);

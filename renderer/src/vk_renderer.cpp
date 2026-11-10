@@ -476,7 +476,16 @@ struct VulkanRenderer::Impl {
     // SKATE3_CULL_AB=1 (HOST measurement): culling alternates off / on every RENDER_STATS window, so both modes share the run's
     // conditions (other GPU users, clocks); each line names its mode.
     bool cull_ab = false, ab_off = false;
+    // SKATE3_PROXY_AB=1 (HOST measurement): the proxy world alternates off (every Pres cell in full detail) / on per RENDER_STATS window.
+    bool proxy_ab = false;
     bool frame_cull = true; // this frame's effective FrameParams::frustum_cull
+    // ==== proxy world ==== the map's Pres cell residency (VisualMapData::residency) and this frame's selection (select_residency).
+    // While it is active the map draws through the culled ranges even without frustum culling (an unloaded cell is not drawn).
+    MapResidency map_residency;
+    ResidencyFrame residency_frame;
+    bool map_residency_on = false;
+    std::vector<WorldShadowBlock> world_shadow_resident; // this frame's world-shadow blocks of drawn sets
+    double stats_resident_cells = 0, stats_proxy_sets = 0, stats_full_sets = 0, stats_residency_hidden = 0;
     std::array<bool, frames_in_flight> stats_written{};
     VkDescriptorSetLayout map_set_layout = VK_NULL_HANDLE;
     VkDescriptorPool map_pool = VK_NULL_HANDLE;
@@ -1236,7 +1245,10 @@ struct VulkanRenderer::Impl {
         std::size_t ab_length = 0;
         cull_ab = _dupenv_s(&ab, &ab_length, "SKATE3_CULL_AB") == 0 && ab && *ab == '1';
         std::free(ab);
-        if (cull_ab) render_stats = true;
+        ab = nullptr;
+        proxy_ab = _dupenv_s(&ab, &ab_length, "SKATE3_PROXY_AB") == 0 && ab && *ab == '1';
+        std::free(ab);
+        if (cull_ab || proxy_ab) render_stats = true;
         if (render_stats && physical_features.pipelineStatisticsQuery) {
             VkQueryPoolCreateInfo q{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
             q.queryType = VK_QUERY_TYPE_PIPELINE_STATISTICS;
@@ -1263,24 +1275,36 @@ struct VulkanRenderer::Impl {
         stats_area_culled += map_opaque_visible.area_culled;
         stats_curtain_culled += map_opaque_visible.curtain_culled + map_blend_visible.curtain_culled;
         stats_anti += static_cast<double>(anti_frustums.size());
+        if (map_residency_on) {
+            stats_resident_cells += residency_frame.resident_cells;
+            stats_proxy_sets += residency_frame.proxy_sets_drawn;
+            stats_full_sets += residency_frame.full_sets_drawn;
+            stats_residency_hidden += map_opaque_visible.residency_hidden;
+        }
         stats_blend_triangles += map_blend_drawn / 3;
         stats_cull_ms += cull_ms;
         stats_record_ms += last_record_ms;
         if (++stats_frames < 120) return;
         const double n = stats_frames;
-        std::cout << "RENDER_STATS" << (cull_ab ? (ab_off ? " mode nocull" : " mode cull") : "") << " gpu_ms "
+        std::cout << "RENDER_STATS" << (cull_ab ? (ab_off ? " mode nocull" : " mode cull") : "") << (proxy_ab ? (ab_off ? " mode full" : " mode proxy") : "") << " gpu_ms "
                   << (stats_gpu_frames ? stats_gpu_ms / stats_gpu_frames : 0.0) << " cpu_record_ms " << stats_record_ms / n << " draw_calls " << stats_draw_calls / n << " draws " << stats_draw_items / n << " primitives "
                   << stats_primitives / n << " map_opaque_triangles " << stats_map_triangles / n << " of " << map_opaque_indices / 3
                   << " map_ranges " << stats_map_ranges / n << " clusters " << stats_visible_clusters / n << " of " << map_opaque_clusters.size()
                   << " area_culled " << stats_area_culled / n << " curtain_culled " << stats_curtain_culled / n << " anti_frustums " << stats_anti / n
                   << " of " << map_curtains.size() << " actors_drawn " << actor_drawn_scene << " actors_hidden " << actor_hidden << " actors_culled "
                   << actor_culled_scene << " actor_tile_culls " << actor_culled_tiles << " map_blend_triangles " << stats_blend_triangles / n << " of "
-                  << map_blend_indices / 3 << " cull_ms " << stats_cull_ms / n << (map_islands ? " islands" : " host_blocks") << '\n';
+                  << map_blend_indices / 3 << " cull_ms " << stats_cull_ms / n << (map_islands ? " islands" : " host_blocks");
+        if (map_residency.active())
+            std::cout << " resident_cells " << stats_resident_cells / n << " of " << map_residency.cells.size() << " full_sets " << stats_full_sets / n
+                      << " proxy_cells " << stats_proxy_sets / n << " residency_hidden " << stats_residency_hidden / n << " focus_cell "
+                      << residency_frame.focus_cell.x << ',' << residency_frame.focus_cell.z;
+        std::cout << '\n';
+        stats_resident_cells = stats_proxy_sets = stats_full_sets = stats_residency_hidden = 0;
         stats_frames = 0;
         stats_draw_calls = stats_draw_items = stats_map_triangles = stats_map_ranges = stats_visible_clusters = stats_area_culled =
             stats_blend_triangles = stats_cull_ms = stats_primitives = stats_curtain_culled = stats_anti = stats_gpu_ms = stats_record_ms = 0;
         stats_gpu_frames = 0;
-        if (cull_ab) ab_off = !ab_off;
+        if (cull_ab || proxy_ab) ab_off = !ab_off;
     }
 
     // SKATE3_GPU_TIMING: the frame slot's previous timestamps (its fence has signalled).
@@ -2079,11 +2103,13 @@ struct VulkanRenderer::Impl {
         world_shadow.rows = {};
         world_shadow.runs.clear();
         if (!world_shadow.pass) return;
-        const auto fit = fit_world_shadow(w.settings, w.sun, w.camera_row2, w.camera_position, world_shadow_blocks);
+        // ==== proxy world ==== only the drawn sets' blocks cast (the WorldPresentation entities of the registered collections)
+        const std::vector<WorldShadowBlock>& casters = map_residency_on ? world_shadow_resident : world_shadow_blocks;
+        const auto fit = fit_world_shadow(w.settings, w.sun, w.camera_row2, w.camera_position, casters);
         world_shadow.rows = fit.rows;
         world_shadow.caster = fit.caster_view_projection;
         for (const std::uint32_t i : fit.visible) {
-            const auto& b = world_shadow_blocks[i];
+            const auto& b = casters[i];
             if (!world_shadow.runs.empty() && world_shadow.runs.back().first + world_shadow.runs.back().count == b.first)
                 world_shadow.runs.back().count += b.count;
             else world_shadow.runs.push_back({b.first, b.count, true});
@@ -2876,6 +2902,7 @@ struct VulkanRenderer::Impl {
         map_indirect_mapped = {};
         map_opaque_clusters.clear(); map_blend_clusters.clear(); map_opaque_groups.clear(); map_blend_groups.clear();
         map_curtains.clear(); anti_frustums.clear();
+        map_residency = {}; residency_frame = {}; map_residency_on = false; world_shadow_resident.clear();
         actor_instance_runs.clear(); actor_excluded_scene.clear(); for (auto& t : actor_excluded_tile) t.clear();
         map_opaque_visible = {}; map_blend_visible = {};
         map_blend_drawn = 0; map_islands = false;
@@ -3492,6 +3519,8 @@ struct VulkanRenderer::Impl {
                 map_opaque_clusters = data.opaque_clusters;
                 map_blend_clusters = data.blend_clusters;
             } else make_host_clusters(data, map_opaque_clusters, map_blend_clusters);
+            tag_cluster_residency(data, map_opaque_clusters, map_blend_clusters); // ==== proxy world ==== before the groups take theirs
+            map_residency = data.residency;
             map_opaque_groups = group_clusters(map_opaque_clusters);
             map_blend_groups = group_clusters(map_blend_clusters);
             map_islands = data.island_clusters != 0;
@@ -3512,6 +3541,14 @@ struct VulkanRenderer::Impl {
                       << sky << ") TU3 islands " << data.island_clusters << " in " << map_opaque_groups.size() + map_blend_groups.size()
                       << " model groups, the rest HOST blocks of <= 256 triangles / 32 m; multi-draw indirect "
                       << (multi_draw_indirect ? "on" : "off") << '\n';
+            if (map_residency.active()) {
+                std::size_t full = 0, proxy = 0, proxy_clusters = 0;
+                for (const auto& s : map_residency.sets) full += s.kind == ResidencySet::full, proxy += s.kind == ResidencySet::proxy;
+                for (const DrawCluster& c : map_opaque_clusters)
+                    proxy_clusters += c.residency && map_residency.sets[c.residency].kind == ResidencySet::proxy;
+                std::cout << "MAP_RESIDENCY " << map_residency.cells.size() << " Pres cells, " << full << " full-detail cell sets, " << proxy
+                          << " proxy cells (" << proxy_clusters << " opaque proxy clusters); reach " << map_residency.reach << " m\n";
+            }
         }
         {
             // Static world-shadow casters (research/SHADOWS.md 8): every mesh of the WorldPresentation entities, opaque and blended
@@ -3524,11 +3561,24 @@ struct VulkanRenderer::Impl {
             const auto blocks_of = [&](const std::vector<std::uint32_t>& list, std::uint32_t count, std::uint32_t base) {
                 if (data.vertices.empty() || !count) return std::vector<WorldShadowBlock>{};
                 const std::span<const float> positions(&data.vertices.front().position[0], data.vertices.size() * stride);
-                auto blocks = skate3::render::world_shadow_blocks(positions, stride, list, 0, count, 256, [&](std::uint32_t t) {
+                // ==== proxy world ==== blocks never span two residency sets (each block casts only while its set is drawn).
+                const auto set_of = [&](std::uint32_t t) -> std::uint16_t {
                     const auto material = data.vertices[list[t]].material;
-                    return material < data.materials.size() && data.materials[material].family != 40u;
-                });
-                for (auto& b : blocks) b.first += base;
+                    return material < data.residency.material_set.size() ? data.residency.material_set[material] : 0;
+                };
+                std::vector<WorldShadowBlock> blocks;
+                for (std::uint32_t at = 0; at + 2 < count;) {
+                    const std::uint16_t set = set_of(at);
+                    std::uint32_t end = at + 3;
+                    while (end + 2 < count && set_of(end) == set) end += 3;
+                    auto part = skate3::render::world_shadow_blocks(positions, stride, list, at, end - at, 256, [&](std::uint32_t t) {
+                        const auto material = data.vertices[list[t]].material;
+                        return material < data.materials.size() && data.materials[material].family != 40u;
+                    });
+                    for (auto& b : part) { b.first += base; b.residency = set; }
+                    blocks.insert(blocks.end(), part.begin(), part.end());
+                    at = end;
+                }
                 return blocks;
             };
             world_shadow_blocks = blocks_of(data.opaque_indices, data.map_opaque_count, 0);
@@ -4110,8 +4160,20 @@ struct VulkanRenderer::Impl {
         ClusterCullOptions cull_options;
         cull_options.frustum = frame_cull;
         cull_options.detail = p.detail_cull;
+        // ==== proxy world ==== this frame's resident Pres cells around the stream focus, and which sets draw (research/RENDER_CULL_LOD.md
+        // 1.6); the clusters, curtains and world-shadow blocks of the other sets are left out.
+        map_residency_on = map_residency.active();
+        if (map_residency_on) {
+            select_residency(map_residency, p.has_stream_focus ? p.stream_focus : p.camera_position, p.proxy_world && !(proxy_ab && ab_off),
+                             residency_frame);
+            cull_options.resident = residency_frame.set_drawn;
+            world_shadow_resident.clear();
+            for (const WorldShadowBlock& b : world_shadow_blocks)
+                if (!b.residency || (b.residency < residency_frame.set_drawn.size() && residency_frame.set_drawn[b.residency]))
+                    world_shadow_resident.push_back(b);
+        }
         // Anti-frustums (TU3 viz curtains), selected each frame from the camera (Frustum::UpdateCullParams 82809E00).
-        if (frame_cull && p.show_map) select_anti_frustums(map_curtains, view, p.curtain_radius, anti_frustums);
+        if (frame_cull && p.show_map) select_anti_frustums(map_curtains, view, p.curtain_radius, anti_frustums, cull_options.resident);
         else anti_frustums.clear();
         cull_options.anti_frustums = anti_frustums;
         {
@@ -4162,7 +4224,7 @@ struct VulkanRenderer::Impl {
             // This frame's fence has completed: its host-visible index buffer may be
             // rewritten without touching the other frame in flight.
             std::span<const BlendTriangle> candidates(blend_triangles);
-            if (frame_cull) {
+            if (frame_cull || map_residency_on) {
                 cull_clusters(map_blend_clusters, map_blend_groups, view, cull_options, map_blend_visible);
                 visible_blend_scratch.clear();
                 for (const auto& r : map_blend_visible.ranges)
@@ -4534,7 +4596,7 @@ struct VulkanRenderer::Impl {
                 checkpoint(5);
                 vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, map_opaque_pipeline);
                 vkCmdPushConstants(cb, map_layout, stages, 0, sizeof map_push, &map_push);
-                if (map_opaque_indices && !frame_cull) draw_opaque(map_opaque_runs, 0);
+                if (map_opaque_indices && !frame_cull && !map_residency_on) draw_opaque(map_opaque_runs, 0);
                 else if (map_opaque_indices) {
                     // The visible ranges, in index order, one indirect call per run of one cull mode (or per range without
                     // multi-draw indirect).

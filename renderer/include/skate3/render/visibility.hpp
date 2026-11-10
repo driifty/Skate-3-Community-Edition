@@ -67,6 +67,8 @@ struct DrawCluster {
     std::uint32_t group = no_group;
     // The box as centre / half extent (DoFrustumCulling's form), filled by group_clusters for the per-frame tests.
     Vec3 centre{}, extent{};
+    // The cluster's MapResidency set (its material's): drawn only while that set is resident (ClusterCullOptions::resident). 0: always.
+    std::uint16_t residency = 0;
 };
 
 // A run of consecutive clusters of one retail model with the union of their boxes: TU3 tests the entity's AABB first (the scene
@@ -76,6 +78,9 @@ struct ClusterGroup {
     std::uint32_t first{}, count{}; // clusters [first, first + count)
     Vec3 minimum{}, maximum{};
     Vec3 centre{}, extent{};
+    // The residency set all its clusters share (a retail model is one asset: one set), mixed_residency when they differ.
+    static constexpr std::uint16_t mixed_residency = 0xFFFFu;
+    std::uint16_t residency = 0;
 };
 // Also fills each cluster's centre / extent.
 std::vector<ClusterGroup> group_clusters(std::span<DrawCluster>);
@@ -125,6 +130,8 @@ std::vector<DrawCluster> host_draw_clusters(std::span<const float> positions, st
 struct CurtainQuad {
     std::array<Vec3, 4> v{};
     std::uint32_t tree{};
+    std::uint64_t asset{};      // the stream asset holding it
+    std::uint16_t residency = 0; // its asset's MapResidency set: an asset that is not resident has no tree (0: always)
 };
 // The five planes (a, b, c, d) of one selected quad, "behind" where a x + b y + c z + d <= 0 (DoFrustumCulling 82816EC4..82817014:
 // a box is culled when all 8 corners are behind all 5 planes of one anti-frustum).
@@ -135,7 +142,10 @@ struct AntiFrustum { std::array<std::array<float, 4>, 5> planes{}; };
 // s = (v3 - eye) . n0 >= 0 ? -1 : 1; near = (s n0, through v0); side i = (s normalize(e_i x (v_i - eye)), through v_i), e_i = v_(i+1) - v_i:
 // the pyramid behind the quad as seen from the eye. TU3 walks the trees in its hash map's bucket order; here sidecar (stream) order
 // (INFERRED stand-in: it only changes which quads fill the 32 slots when more qualify).
-void select_anti_frustums(std::span<const CurtainQuad>, const ViewFrustum&, float radius, std::vector<AntiFrustum>& out);
+// `drawn` (ResidencyFrame::set_drawn; empty: all): the quads of an asset whose cells are not resident are left out (TU3 has no tree
+// for an asset that is not loaded).
+void select_anti_frustums(std::span<const CurtainQuad>, const ViewFrustum&, float radius, std::vector<AntiFrustum>& out,
+                          std::span<const std::uint8_t> drawn = {});
 bool box_behind_anti_frustum(const AntiFrustum&, Vec3 minimum, Vec3 maximum);
 
 // A run of the uploaded index buffer: [first, first + count) index positions.
@@ -162,6 +172,7 @@ struct CulledRanges {
     struct Range { std::uint32_t first{}, count{}; bool cull_back{}; };
     std::vector<Range> ranges;
     std::uint32_t visible_clusters{}, area_culled{}, curtain_culled{}, triangles{};
+    std::uint32_t residency_hidden{}; // clusters left out because their cells are not resident (or their proxy is not drawn)
 };
 struct ClusterCullOptions {
     bool frustum = true;     // false: every cluster (the pre-culling draw, for comparisons)
@@ -169,7 +180,47 @@ struct ClusterCullOptions {
     float guard = 0.01f;     // HOST margin (box_in_frustum)
     DetailCullParams detail_params{};
     std::span<const AntiFrustum> anti_frustums{}; // this frame's selection (select_anti_frustums); empty: none
+    // Per MapResidency set, nonzero when drawn this frame (ResidencyFrame::set_drawn); empty: every cluster is resident. Applies with
+    // `frustum` false too (an unloaded cell is not drawn at all).
+    std::span<const std::uint8_t> resident{};
 };
 void cull_clusters(std::span<const DrawCluster>, std::span<const ClusterGroup>, const ViewFrustum&, const ClusterCullOptions&, CulledRanges& out);
+
+// ---- Pres cell residency and the proxy world (research/RENDER_CULL_LOD.md 1.6) ----
+// TU3 streams full-detail Pres cells around the focus (the local skater's presentation entity, Pres_LocalPlayerStreamerController
+// 8272AA88; the camera for ICE / replay scenes): tStreamFocus::FindCollections 8247DF98 takes the focus cell's neighbour list, built
+// once per stream by sub_8247CB80 = every cell whose square overlaps the cell centre +- (R - 5) m in x / z, R = 200 for Pres
+// (image 0x8225185C): a 5 x 5 block. A cell outside it is unloaded and not drawn. The district's proxy world
+// (proxy<D>_100_Proxy.big) is loaded whole; cAssetStreamSystem::LoadComplete 8247BB50 looks the loaded cell's proxy up
+// (cProxyWorldManager map +0x44, filled by sub_8247EF40 with "cPres_%d_%d_high_proxy" from the cell's name coordinates; lookup
+// sub_8247F158) and NotifyCollectionPresReg 82C985A8 registers the cell, then deregisters its proxy; UnloadComplete 8247BD28 ->
+// NotifyCollectionPresDReg 82C98850 deregisters the cell and re-registers the proxy. So a proxy is drawn exactly while its full cell
+// is not resident (RECOVERED). HOST: residency follows the focus at once (TU3 loads one collection per update, nearest first).
+struct StreamCell { float x{}, z{}; }; // a full-detail Pres cell: its square's centre (the cell name's coordinates)
+struct ResidencySet {
+    enum Kind : std::uint8_t { always, full, proxy };
+    Kind kind = always;
+    // full: drawn while any of these cells is resident (an asset is in every cell that holds a copy of it). proxy: the full cell it
+    // stands in for, drawn while that cell is not resident (none: a proxy without a full cell, never deregistered).
+    std::vector<std::uint32_t> cells;
+};
+struct MapResidency {
+    float cell_size = 100.f; // the Pres grid (.xss cell AABBs, 100 m squares)
+    float reach = 195.f;     // R - 5, R = 200 (Pres)
+    std::vector<StreamCell> cells;
+    std::vector<ResidencySet> sets;          // [0] = always
+    std::vector<std::uint16_t> material_set; // per visual-map material id (0: always)
+    bool active() const { return !cells.empty() && sets.size() > 1; }
+};
+struct ResidencyFrame {
+    std::vector<std::uint8_t> cell_resident, set_drawn;
+    StreamCell focus_cell{};
+    std::uint32_t resident_cells{}, full_sets_drawn{}, proxy_sets_drawn{};
+};
+// The cell of the focus (sub_8247D9B0: S the cell size, O = S / 2 - |first min x| % S, idx = floor((p - (O - S / 2)) / S), centre
+// idx S + O; HOST: the first cell of `cells` stands in for the .xss's first record, the grid is aligned) and the resident cells
+// (those whose square overlaps the focus cell's centre +- reach). `proxy_world` false: every full set drawn and no proxy (the
+// pre-streaming draw, for comparisons).
+void select_residency(const MapResidency&, Vec3 focus, bool proxy_world, ResidencyFrame& out);
 
 } // namespace skate3::render
