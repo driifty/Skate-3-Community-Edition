@@ -78,6 +78,7 @@
 #include "../../viewer/src/aems_sense_of_speed.hpp"
 #include "../../viewer/src/aems_board_rattle.hpp"
 #include "../../viewer/src/aems_clothing.hpp"
+#include "../../viewer/src/aems_treatment.hpp"
 #include "../../viewer/src/wheels_audio.hpp"
 #if defined(SKATE3_HAS_MISSIONS)
 #include "../../viewer/examples/mission_host.hpp"
@@ -2062,6 +2063,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::unique_ptr<viewer::audio::AemsClothingAudio> clothing_audio;
         bool clothing_was_push_contact=false;
         float body_com_speed_216=0.f; // the bridge's previous-frame |COM v| (824B0DA8 +216)
+        std::unique_ptr<viewer::audio::AemsTreatmentAudio> treatment_audio;
+        float treatment_air_time=0.f; // the bridge's +236 (time in the air phase)
         std::unique_ptr<viewer::audio::WheelsAudio> wheels_audio;
         std::unique_ptr<viewer::audio::AemsSkidAudio> wheel_skid_audio;
         std::unique_ptr<viewer::audio::AemsBoardSlideAudio> board_slide_audio;
@@ -2179,6 +2182,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     }catch(const std::exception& e){std::cerr<<"AEMS_CLOTHING unavailable: "<<e.what()<<'\n';}
                 }else std::cout<<"AEMS_CLOTHING unavailable: needs decoded private/game-audio/body-slide and cloth-tricks\n";
             }
+            if(const auto treatment_decoded=viewer::host::resolve_demo_asset("private/game-audio/treatments");
+               std::filesystem::is_regular_file(audiofiles)&&std::filesystem::is_directory(treatment_decoded)){
+                try{
+                    treatment_audio=loading_work([&]{return std::make_unique<viewer::audio::AemsTreatmentAudio>(audiofiles,treatment_decoded,db_path,menu_options.audio_volume);});
+                    std::cout<<"AEMS_TREATMENT ready: retail Class_Treatment and decoded Treatments samples\n";
+                }catch(const std::exception& e){std::cerr<<"AEMS_TREATMENT unavailable: "<<e.what()<<'\n';}
+            }else std::cout<<"AEMS_TREATMENT unavailable: needs decoded private/game-audio/treatments (tools/prepare_audio.py --only treatments)\n";
             if(const auto wheels_decoded=viewer::host::resolve_demo_asset("private/game-audio/wheels");std::filesystem::is_directory(wheels_decoded)){
                 try{
                     wheels_audio=loading_work([&]{return std::make_unique<viewer::audio::WheelsAudio>(wheels_decoded,menu_options.audio_volume);});
@@ -6754,6 +6764,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                                    board_audio->mix_level(ck,5),board_audio->mix_pitch(ck,6)});
                     }
                 }
+                if(treatment_audio&&board_audio){ // Class_Treatment (Treatments object state 1 / 7 = 0x40010070)
+                    const auto sv=static_cast<int>(rf::state_value(state));
+                    treatment_air_time=sv>=200&&sv<300?treatment_air_time+lab.timestep():0.f;
+                    constexpr auto tk=viewer::audio::mixmap_keys::obj(1,7,0);
+                    viewer::audio::TreatmentFrame tf;
+                    tf.air_time=treatment_air_time;
+                    tf.until_landing=game_owner?publication.air_184:0.f;
+                    tf.teleport=marker_progress>0.f;tf.teleport_amount=marker_progress;
+                    treatment_audio->update(tf,{board_audio->mix_level(tk,2),board_audio->mix_raw(tk,0),board_audio->mix_pitch(tk,1)});
+                }
                 if(sense_of_speed_audio&&board_audio){ // SFXObj_SenseOfSpeed (MixMap object state 1 / 8 = 0x40010080)
                     constexpr auto sos=viewer::audio::mixmap_keys::obj(1,8,0);
                     viewer::audio::SenseOfSpeedMix mix{board_audio->mix_raw(sos,0),board_audio->mix_level(sos,1),board_audio->mix_pitch(sos,2),
@@ -8051,6 +8071,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(sense_of_speed_audio)sense_of_speed_audio->set_user_gain(sfx_gain);
                 if(board_rattle_audio)board_rattle_audio->set_user_gain(sfx_gain);
                 if(clothing_audio)clothing_audio->set_user_gain(sfx_gain);
+                if(treatment_audio)treatment_audio->set_user_gain(sfx_gain);
                 if(wheels_audio)wheels_audio->set_user_gain(sfx_gain);
                 if(wheel_skid_audio)wheel_skid_audio->set_user_gain(sfx_gain);
                 if(board_slide_audio)board_slide_audio->set_user_gain(sfx_gain);

@@ -166,11 +166,17 @@ inline AemsTrickPcm load_aems_mono_wav(const std::filesystem::path& path, std::u
         }
         at = body + size + (size & 1u);
     }
-    if (format != 1 || channels != 1 || bits != 16 || rate != want_rate || data_size != std::size_t(want_frames) * 2u)
+    if (format != 1 || channels < 1 || channels > 8 || bits != 16 || rate != want_rate ||
+        data_size != std::size_t(want_frames) * 2u * channels)
         throw std::runtime_error("AEMS WAV header differs from the ABK S10A slot: " + path.string());
+    // HOST: a multichannel slot (Treatments.abk slot 15 is 4-channel) is averaged to mono; the voice mixer pans mono.
     AemsTrickPcm pcm; pcm.rate = rate; pcm.mono.reserve(want_frames);
-    for (std::size_t at = data_at; at < data_at + data_size; at += 2)
-        pcm.mono.push_back(static_cast<float>(static_cast<std::int16_t>(le16(at))) * (1.f / 32768.f));
+    const std::size_t stride = 2u * channels;
+    for (std::size_t at = data_at; at < data_at + data_size; at += stride) {
+        float sum = 0.f;
+        for (std::size_t c = 0; c < channels; ++c) sum += static_cast<float>(static_cast<std::int16_t>(le16(at + 2 * c)));
+        pcm.mono.push_back(sum / static_cast<float>(channels) * (1.f / 32768.f));
+    }
     return pcm;
 }
 
@@ -1116,7 +1122,7 @@ inline std::vector<AemsTrickPcm> load_aems_flip_samples(std::span<const std::uin
             const auto codec = (word >> 24) & 0xFu, channels = ((word >> 18) & 0x3Fu) + 1u, rate = word & 0x3FFFFu;
             const auto frames = flags & 0x1FFFFFFFu;
             // Any rate up to 48 kHz: the voice mixer resamples by the sample's own rate (sense_of_speed.abk has 22.05 kHz slots).
-            if (codec != 3 || channels != 1 || rate < 8000 || rate > 48000 || frames == 0)
+            if (codec != 3 || channels < 1 || channels > 8 || rate < 8000 || rate > 48000 || frames == 0)
                 throw std::runtime_error("Unsupported Class_Flips sample format at slot " + std::to_string(slot));
             const auto wav = decoded / (std::to_string(slot) + ".wav");
             result.push_back(load_aems_mono_wav(wav, rate, frames));

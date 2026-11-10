@@ -39,6 +39,7 @@ TRICK_BANKS = (
     ("wheel-skid", "WHEEL_SKID_BANK.abk"), ("footsteps", "fstep_skateshoe1_sm.abk"),
     ("board-scrapes", "board_scrapes.abk"), ("sense-of-speed", "sense_of_speed.abk"), ("seams", "Seams_Bank.abk"),
     ("rolling-rattles", "Rolling_Rattles.abk"), ("body-slide", "Bodyslide.abk"), ("clothes-flap", "clothes_flap.abk"),
+    ("treatments", "Treatments.abk"),
 )
 STEPS = [
     ("grains", "prepare_game_audio.py", "game-audio", [], ["game-audio/grains"]),
