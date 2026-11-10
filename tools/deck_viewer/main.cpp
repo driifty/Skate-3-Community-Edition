@@ -4033,6 +4033,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 known_air_call=gs::KnownAirReckoning{};known_air_call.reset_flip=known_air_call.clear_spin=true;known_air_call_pending=true;
                 grind_air.started_288=grind_air.active_289=false; // 82D35978 / 3597C
             }
+            // PhysicsAir Exit 82D346A0 (82D346B4 / B8) and PhysicsGround Enter 82D37538 (82D375C8 / CC) zero the spin pair
+            // (Reckoning 1568 / 1572) on every exit / entry, whatever the other state (the graph's phase-pair resets missed
+            // air -> plant / biped / grind trick and plant / biped / grind trick -> ground); the next graph tick applies it
+            // before its reckoning, as KnownAir's Exit clear above.
+            if((old==PS::PhysicsAir&&requested!=PS::PhysicsAir)||(requested==PS::PhysicsGround&&old!=PS::PhysicsGround)){
+                if(!known_air_call_pending)known_air_call=gs::KnownAirReckoning{};
+                known_air_call.clear_spin=true;known_air_call_pending=true;
+            }
             // PhysicsGround Exit 82D37B20 and GroundAnimation Exit 82D33DB8 (ground_riding.hpp); the PhysicsAir
             // exit owns no viewer state here; the spin-pair reset (82D346A0 / Ground Enter 82D37538) runs in the graph skater.
             if(ground_settings&&old==PS::PhysicsGround)ground_exit();
