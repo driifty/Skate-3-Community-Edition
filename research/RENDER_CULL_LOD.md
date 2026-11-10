@@ -231,6 +231,32 @@ for the rest.
   LOD 0's is never used (1 of 50). Diagnostic `LIVING_WORLD_LOD pedestrians N at LOD 2 M switches K` every 300 ticks with
   SKATE3_GPU_TIMING / SKATE3_RENDER_STATS. HOST: distance to the trajectory placement (TU3: entity position); replays do not force
   LOD 0 yet. Vehicles: TU3 keeps every real car at LOD 0 (no LOD 1 / 2 parts but the pipeline test car), so nothing to switch.
+- **Pres cell residency and the proxy world** (1.6; commit 33fce11, user: "Yes, build it"):
+  - Data: `load_native_district` also reads the district's proxy world (`assets::load_proxy_district`, world-streaming 2ece600; shared
+    textures from the district) and keeps it with the cached district. `District::asset_cells` (new) lists every Pres cell file holding
+    each asset (a cell carries its own copy of what it needs, so an asset is resident while any of its cells is). The proxy models'
+    tRModelData islands come from the same proxy read (`load_proxy_district` on_asset hook + its Pres ATOC -> a second WorldCullCollector)
+    and are appended to the district's cull data (model ordinals after the district's), so proxies are culled by TU3's islands too.
+  - `merge_proxy_world` (debug_viewer): the full cells = every `cPres_<x>_<z>_high` named in the district's asset lists (sorted by name
+    coordinates); per district material a ResidencySet::full of the cells holding its model (an asset in cPres_Global: always); the
+    proxy merged after the district (merge_skate_object; its collision dropped and SkateMap::unmerged_geometry kept, so it is neither
+    solid nor treated as skate.Park object geometry), each proxy material a ResidencySet::proxy of the full cell its name stands for.
+    Each district asset's set goes to its anti-frustum quads (CurtainQuad::residency: an unloaded asset has no tree).
+  - Per frame (`select_residency`, visibility.cpp): the focus cell from FrameParams::stream_focus (the viewer's stream focus: --fixed-camera
+    / --stream-path start, else the skater, else the followed body, else the camera, shared with the texture stream), the resident cells
+    (square overlaps the focus cell centre +- 195 m), and per set drawn / not: full = any cell resident, proxy = its cell not resident.
+    `cull_clusters` leaves out clusters (and uniform model groups) of undrawn sets with or without the frustum test, so the map draws
+    through the culled ranges whenever residency is active; the blended triangles, the anti-frustum selection and the world-shadow
+    casters (blocks now cut at residency changes) follow the same sets. HOST: residency follows the focus within the frame (TU3 loads one
+    collection per update, nearest first; the swap lands a few frames later there).
+  - Shading: `proxyworld_defaultPS` added to tools/generate_world_shader.py (43 programs; the other 42 regenerate byte-identical from the
+    verified bundle) and to retail_world's native programs (i_diffuse only, m_params row 0 of the material's rows, bank word 25 = 5:
+    map.frag gives inputs[1] = (0, 0, 0, 1), fog off like the other world programs). The worktree's `src/generated` is a real copy now
+    (it was a junction into the main checkout): the regenerated world_native.glsl does not reach other sessions' builds.
+  - Switches: `--no-proxy-world` (no proxy loaded or merged, no residency: the previous draw); `SKATE3_PROXY_AB=1` alternates proxy / all
+    full detail per RENDER_STATS window (`mode proxy` / `mode full`); the probe adds "proxy world vs all full detail" and writes
+    `<shot>.probe-full-detail.png` when it differs. RENDER_STATS: `resident_cells`, `full_sets`, `proxy_cells`, `residency_hidden`,
+    `focus_cell`. Load: `PROXY_WORLD <D>: cells, sets, proxy meshes / cells / triangles / textures, read ms`, `MAP_RESIDENCY`.
 
 ## 3. Numbers (2026-11-10, build `.TESTING BUILDSuildsrustum-cull`, hidden 1600x900, RTX 4070 Ti SUPER shared with other sessions)
 
@@ -304,6 +330,45 @@ UI) is fixed cost at 1600x900. CPU: DownTown's 56,734 blended triangles made the
 cull removes most of it. University has 7,284 blended triangles, so there the cull (13.5k islands + up to 32 anti-frustums, pruned per
 model) adds 0.3-0.4 ms. All A/B runs: 0 validation messages.
 
+### 3.1 Proxy world (commits 33fce11 + 58cb7a6; hidden 1600x900, scratch profile, validation on)
+
+Load (`PROXY_WORLD`): University 231 Pres cells, 882 proxy meshes in 230 proxy cells, 147,879 triangles, 458 textures, read 39-41 ms;
+DownTown 240 cells, 825 meshes / 236 cells, 105,367 triangles, 558 textures, 38-46 ms; Industrial 233 cells, 550 meshes / 226 cells,
+59,837 triangles, 384 textures, 33-34 ms. Native world materials University 8,570 -> 9,452 (the proxy materials get proxyworld_defaultPS
+and the existing tree / alpha-test programs). The proxy models' islands: University 1,629 (all 882 meshes matched), DownTown 20,202 total
+islands / 14,559 meshes matched, Industrial 10,543 / 8,125, 0 unmatched. The seven parks (BlackBoxPark, DownTownSkatePark,
+IndustrialSkatePark, MaloofMoneyCup, MegaPark, SkateSchool, StartPark): no proxy archive; BlackBoxPark has 4 grid cells, all resident at
+its spawn, the others no `cPres_<x>_<z>` cells (residency off): 0 px change at every spawn.
+
+Same-frame probe (`SKATE3_CULL_PROBE=1`; `--no-character --fixed-camera` spots as above, the focus = the camera; U1 / D1 / I0 = default
+gameplay camera at the spawn, the focus = the skater):
+
+| spot | culled vs unculled | proxy world vs all full detail | map opaque tris (all full -> proxy) |
+| --- | --- | --- | --- |
+| U2 street | 0 | 0 | 35k -> 30k |
+| U3 overview | 0 | 352,924 px (everything beyond the 5 x 5 block) | 795k -> 226k |
+| D2 street | 14 (the known anti-frustum facade cracks; 0 without curtains) | 0 | - -> 31k |
+| D3 overview | 0 | 224,331 | 632k -> 105k |
+| I1 Industrial | 0 | 9,048 | - -> 41k |
+| U1 / D1 / I0 spawn | 5 (seam, 0 without curtains) / 0 / 0 | 8 / 1,924 / 3,276 | 137k -> 82k / 122k -> 55k / 100k -> 87k |
+
+Hidden proxy = no trace: the `--no-proxy-world` screenshots vs the probe's all-full-detail frame of the proxy build are 0 px at U3 and
+64 px <= 2 levels at D3 (its known noise corner). The proxy islands change no pixel (HOST-block version vs islands: U3 / I1 0 px, D3 65 px
+<= 2 levels in the same corner). The images (`px-u3.png` / `.probe-full-detail.png`, `px-d3`): the far hills, trees and towers are the
+coarser proxy meshes, same colours; near cells unchanged.
+
+In-process A/B (`SKATE3_PROXY_AB=1`, 1560 frames, 6 windows per mode after loading; all full detail -> proxy world, with the proxy islands):
+
+| spot | GPU ms | CPU recording ms | cull ms | primitives |
+| --- | --- | --- | --- | --- |
+| U1 spawn | 2.75 -> 2.56 | 0.55 -> 0.33 | 0.37 -> 0.18 | 228k -> 174k |
+| D1 spawn | 2.57 -> 2.55 | 0.66 -> 0.37 | 0.48 -> 0.22 | 217k -> 153k |
+| U3 overview | 4.97 -> 2.99 | 0.57 -> 0.30 | 0.43 -> 0.17 | 807k -> 254k |
+| D3 overview | 4.01 -> 2.53 | 1.37 -> 0.36 | 1.22 -> 0.22 | 688k -> 163k |
+
+Before the proxy islands (proxy culled as 15,108 HOST blocks of <= 32 m) the GPU gain was the same but the spawns' cull cost doubled
+(University 0.40 -> 0.97 ms, DownTown 0.51 -> 1.19 ms): the proxy islands (one model group per proxy cell) fixed that.
+
 ## 4. Open / next
 
 
@@ -311,23 +376,7 @@ model) adds 0.3-0.4 ms. All A/B runs: 0 validation messages.
 - The CSM cascades' per-entity cull (827FC0E0) for the board / skater stream and props; the world-shadow pass still uses HOST blocks
   instead of the islands (827FCD28 + m_ShadowCullParams).
 - Entity-level pre-cull (model AABB before its islands): equivalent result (an island box lies inside its model box), only a CPU saving.
-- **Proxy world, state 2026-11-10 evening:** world-streaming 2ece600 reads `content/proxy<D>_100_Proxy.big` at run time
-  (`assets::load_proxy_district`: a District with materials, originals, and `sources[i].cell` = the proxy mesh's 100 m cell; University
-  231 cells / 148k triangles, 30-40 ms). TU3 side (IDA r4): `sub_8247E3D8` (ctor, from 82478FD8: "proxy" stream, two
-  fixed_hash_map<cAssetID, tProxyInfo, 512>), `sub_8247E520` (update, from 828A12B8): sorts the proxy assets by cell (tProxySort,
-  floor of box centres) and loads their collections (cAssetStreamer::LoadCollection, IsStreamLoaded). The per-cell switch between the full
-  Pres cell and its proxy (which proxy entities draw while their full cell is loaded) is not located yet (next: tProxyInfo users,
-  Presentation::RegArena for proxy arenas, the scene pre-cull 827F9D40 renderable test). Draw-side plan: proxy islands appended as
-  clusters tagged with their cell; per frame the focus block (cells overlapping the skater's cell centre +- 195 m) draws full islands,
-  the rest proxy islands. Open: the proxyworld.default effect has no native world program yet (retail_world's supported list), so
-  proxies would shade through the fallback path until proxyworld_defaultPS is generated.
-- **TU3's world draw distance** (from the world-streaming session, 2026-11-10; side-session note world-streaming-tu3.md, research/
-  WORLD_STREAMING_TEXTURES.md on branch world-streaming): render geometry streams as 100 m Pres cells (centres 50 + 100k) and only the
-  cells whose box overlaps the skater's focus cell centre +- 195 m stay loaded (radius table 0x8225185C {200, 100, 100} Pres / Sim / Tex,
-  minus 5, sub_8247CB80; focus MoveStreamFocus 824787E8): a 5 x 5 block. Beyond it TU3 draws the district's proxy stream
-  (`content/proxy<X>_100_Proxy.big`, University 230 cells `cPres_<x>_<z>_high_proxy.xsf`, Pres only; cProxyWorldManager sub_8247E3D8 /
-  sub_8247E520, INFERRED resident for the whole district). So TU3's far world is the proxy mesh, not full-detail islands: the port
-  (all cells resident at full detail) draws more far detail than TU3. Matching it = per frame, islands of cells outside the block
-  skipped and the proxy cells drawn there (the islands carry their retail model; the cell of a model is its stream source file,
-  render-cull-islands.md 5). Needs the proxy geometry converted / loaded (map loading: the world-streaming session's area) and would
-  change the far image; not done.
+- **Proxy world: done** (1.6, section 2 "Pres cell residency", numbers 3.1). Left open: (a) the proxy stream's anti-frustum quads (if any)
+  are not added (its islands are); (b) TU3's load latency (one collection per update) is not modelled: the swap happens in the frame the focus enters a new
+  cell; (c) districts without a proxy archive get the same residency (TU3 streams them alike): of the base parks only BlackBoxPark has
+  grid cells (4, all resident at its spawn); the DLC worlds are not checked yet; (d) the texture stream keeps its own focus logic (same focus point).

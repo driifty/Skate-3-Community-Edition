@@ -13,6 +13,28 @@ Stale empty branches / worktrees from the agents stopped on 11-09: cas-idle, cha
 frustum-cull, prop-buffers, replay-keyjumps, small-fixes, teleport-question, traffic-collision (no commits). Unmerged with
 work: cheat-codes, world-dmos (+ dropper-held), marker-static, pop-hunt, sounds. Main a6d32ff; origin/main e2ce134.
 
+PROXY WORLD / PRES CELL RESIDENCY (2026-11-10 evening, frustum-cull session; user: "Yes, build it"). Commits 33fce11 + 58cb7a6 on
+`frustum-cull` (after merging world-streaming f7b95c0 as b0284a2). NOT merged, NOT pushed.
+- TU3 (research/RENDER_CULL_LOD.md 1.6, IDA r5 / r6 on the cull-lod copy): full-detail Pres cells only in the 5 x 5 block around the
+  skater's cell (sub_8247CB80, reach 195 m); cProxyWorldManager registers the whole proxy stream; cAssetStreamSystem::LoadComplete 8247BB50
+  / UnloadComplete 8247BD28 pass the cell's proxy (sub_8247F158) to NotifyCollectionPresReg 82C985A8 / PresDReg 82C98850, which
+  deregister / re-register it: a proxy draws exactly while its full cell is not loaded. proxyworld_defaultPS: diffuse^2 x m_params.y +
+  fog, no fade.
+- Port: the proxy (assets::load_proxy_district) is read with the native district (its islands too) and merged after it (no collision,
+  not park geometry); per material a residency set (District::asset_cells, new); per frame select_residency from the stream focus
+  (skater / --fixed-camera, shared with the texture stream); clusters, anti-frustum quads, blended triangles and world-shadow casters of
+  undrawn sets leave every pass. proxyworld_defaultPS joins the native world programs (tools/generate_world_shader.py, 43 programs,
+  the other 42 byte-identical). The worktree's src/generated is a COPY (was a junction): main's world_native.glsl is untouched; a merge
+  into main needs the generator re-run there (`python -B tools/generate_world_shader.py <bundle> src/generated/world_native.glsl`,
+  bundle C:/Users/manni/AppData/Local/Temp/skate3-cpp/shader-math-20261026-verified, package-venv python).
+- Switches: --no-proxy-world (previous draw), SKATE3_PROXY_AB=1 (in-process A/B), SKATE3_CULL_PROBE adds "proxy world vs all full
+  detail". RENDER_STATS resident_cells / proxy_cells / focus_cell.
+- Numbers (log 3.1): University overview map tris 795k -> 226k, GPU 4.97 -> 2.99 ms, CPU 0.57 -> 0.30 ms; DownTown overview 632k ->
+  105k, GPU 4.01 -> 2.53, CPU 1.37 -> 0.36; spawns GPU -1..-7 %, CPU recording about -40 %. Near block 0 px vs all full detail; hidden proxy
+  leaves no trace (0 px / noise corner); culled vs unculled unchanged (0 px apart from the known curtain seams). Parks: no change.
+  Validation 0. rendering tests PASS 1136; ctest 163/163 (animation_pose_stock only alone, its known -j flake).
+- Open: TU3's load latency (swap a few frames late there) not modelled; DLC worlds' residency unchecked; the proxy's anti-frustum quads.
+
 LIVING-WORLD INSTANCE CULL (2026-11-10 later, same session; user: "Yes, do it here" to the per-actor cull). Commits 0c8eb1a + the probe
 commit after it on `frustum-cull`. Each living-world instance (pedestrians at LOD 0 / 2, cars, AI skaters and boards) gets its index runs
 in the stream's lists (build_visual_map positions + attach_actor_instances); per frame the host passes posed / world box
