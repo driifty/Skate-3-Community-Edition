@@ -171,7 +171,105 @@ public:
         }
     }
     std::uint64_t push_foley_posts() const { return push_foley_posts_; }
+
+    // SFXObj_Contacts::CheckForBodyCollisions 824BC188 (RECOVERED, research sounds-body-tu3.md section 3; skate-audio
+    // player/contacts.rs `body`, GPL-3.0-only): the six body regions' impacts (CTL +496 + 4i = the max of the last four
+    // frames of clamp01(max(0.001, |dv(part) . region normal| x part weight x 10)), x the bridge's speed graph at the
+    // previous frame's |COM v| (824B0DA8, vault curve 8B164823E008749C). Per region with an impact and no cooldown: the
+    // region's material (GetImpactorMaterials 824BCBA0: head 97, torso 98, arms 100, legs 99) against the touched surface
+    // (tag - 1, 143 none) by their impact bands; nothing when both are under their floors. Otherwise a 15-frame cooldown
+    // and the pair message (a band-2 hit adds a second message one tier lower x the material's level scale), the cloth
+    // contact (109 / 107 / 108) at tier 0 and the pad contact (110 / 112 face / 111) by GetSweetenerLevel 824BCCF8's
+    // thresholds (aud_collisions BoneCrack / BoneSnap / FaceHit). Stopped once the bail has ended (+676 && +677).
+    // Not modelled: the first-hit torso message 824BCEB0, the Hall of Meat layer (102..106 / HOM_Set_1..5) and the
+    // bail grunt. HOST: the end-of-bail flag is not published (never set).
+    void update_body(bool bail_ended, float com_speed_previous, const std::array<float, 6>& impacts_now,
+                     const std::array<std::uint32_t, 6>& tags, bool face, const std::array<float, 3>& position,
+                     const BoardAudioSpatialFrame& spatial, float dt, BoardRollingAudio& mixmap) {
+        body_ring_[body_ring_at_] = impacts_now;
+        body_ring_at_ = (body_ring_at_ + 1) % body_ring_.size();
+        if (bail_ended) return;
+        constexpr std::int32_t none = 143;
+        const float scale = body_speed_graph(com_speed_previous);
+        for (std::size_t i = 0; i < 6; ++i) {
+            float impact = 0.f;
+            for (const auto& frame : body_ring_) impact = std::max(impact, frame[i]);
+            impact *= scale;
+            if (impact > 0.f && !(body_cooldown_[i] > 0.f)) {
+                const std::int32_t a = i == 0 ? 97 : i == 1 ? 98 : i <= 3 ? 100 : 99;
+                const std::int32_t cloth = i == 0 ? none : i == 1 ? 109 : i <= 3 ? 107 : 108;
+                const std::int32_t pad = i == 0 ? (face ? 112 : 110) : i == 1 ? 110 : 111;
+                const std::int32_t b = tags[i] == 0 ? none : std::clamp(static_cast<std::int32_t>(tags[i]) - 1, 0, none);
+                const auto ba = a < none ? tuning_.impact_band(a, impact) : CollisionImpactBand{};
+                const auto bb = b < none ? tuning_.impact_band(b, impact) : CollisionImpactBand{};
+                if (!(ba.tier == 3 && bb.tier == 3)) {
+                    body_cooldown_[i] = 15.f;
+                    const auto la = a < none ? tuning_.contact_level(a, b, ba.tier, ba.low, ba.high, impact) : 0;
+                    const auto lb = b < none ? tuning_.contact_level(b, a, bb.tier, bb.low, bb.high, impact) : 0;
+                    const bool started = play_message({a, b}, {ba.tier, bb.tier}, {la, lb}, position, spatial, dt, mixmap);
+                    const auto second = [](std::int32_t tier) { return tier == 2 ? 1 : 3; };
+                    const std::array<std::int32_t, 2> second_tiers{second(ba.tier), second(bb.tier)};
+                    if (!(second_tiers[0] == 3 && second_tiers[1] == 3)) {
+                        const auto scaled = [&](std::int32_t material, std::int32_t value) {
+                            const auto* row = tuning_.material(material);
+                            return row ? static_cast<std::int32_t>(row->scale * static_cast<float>(value)) : 0;
+                        };
+                        play_message({a, b}, second_tiers, {scaled(a, la), scaled(b, lb)}, position, spatial, dt, mixmap);
+                    }
+                    if (cloth != none) {
+                        const auto l = a < none ? tuning_.contact_level(a, b, 0, ba.low, ba.high, impact) : 0;
+                        play_message({cloth, none}, {0, 0}, {l, 0}, position, spatial, dt, mixmap);
+                    }
+                    // GetSweetenerLevel 824BCCF8 (pad 110: head small bone crack, torso big bone crack; 111 bone snap;
+                    // 112 face hit L3 above its floor, else L1).
+                    CollisionImpactBand pb{};
+                    if (pad == 110 && (a == 97 || a == 98)) {
+                        const auto& th = a == 97 ? kBoneCrackSmall : kBoneCrackBig;
+                        if (impact > th[0]) pb = {1, th[0], th[1]};
+                    } else if (pad == 111) {
+                        if (impact > kBoneSnap[0]) pb = {1, kBoneSnap[0], kBoneSnap[1]};
+                    } else if (pad == 112) {
+                        if (impact > kFaceHitL3[0]) pb = {1, kFaceHitL3[0], kFaceHitL3[1]};
+                        else if (impact > kFaceHitL1[0]) pb = {0, kFaceHitL1[0], kFaceHitL1[1]};
+                    }
+                    if (pb.tier != 3 && !(pb.tier >= 1 && impact > pb.high)) {
+                        const auto l = tuning_.contact_level(pad, b, pb.tier, pb.low, pb.high, impact);
+                        play_message({pad, none}, {pb.tier, 0}, {l, 0}, position, spatial, dt, mixmap);
+                    }
+                    ++body_posts_;
+                    std::cout << "COLLISION_AUDIO body region=" << i << " impact=" << impact << " materials=" << a << ',' << b
+                              << " tiers=" << ba.tier << ',' << bb.tier << " levels=" << la << ',' << lb << " pad=" << pad
+                              << " pad_tier=" << pb.tier << " started=" << started << '\n';
+                }
+            }
+            if (body_cooldown_[i] > 0.f) body_cooldown_[i] -= 1.f;
+        }
+    }
+    std::uint64_t body_posts() const { return body_posts_; }
 private:
+    // UpdateIntensityValues 824BBE40 (aud_collisions `default`): small / big bone crack, bone snap, face hit L1 / L3.
+    static constexpr std::array<float, 2> kBoneCrackSmall{0.75f, 1.25f}, kBoneCrackBig{0.7f, 1.25f}, kBoneSnap{0.65f, 1.25f},
+                                          kFaceHitL1{0.05f, 0.3f}, kFaceHitL3{0.3f, 0.55f};
+    std::array<std::array<float, 6>, 4> body_ring_{};
+    std::size_t body_ring_at_{};
+    std::array<float, 6> body_cooldown_{};
+    std::uint64_t body_posts_{};
+    // sub_82481E10 with the 8-point vault graph 8B164823E008749C (x 0 .. 0.946 m/s, y 1 .. 5).
+    static float body_speed_graph(float v) {
+        static constexpr std::array<std::uint32_t, 8> xb{0x00000000u, 0x3EBB9F41u, 0x3EE550DEu, 0x3F056B91u, 0x3F17C3F8u, 0x3F3DB4F8u, 0x3F5CFA27u, 0x3F723DB4u};
+        static constexpr std::array<std::uint32_t, 8> yb{0x3F800000u, 0x3F99999Au, 0x3FBE2BE0u, 0x3FF50753u, 0x401B6DB5u, 0x40666666u, 0x40924921u, 0x40A00000u};
+        const auto x = [](std::size_t i) { return std::bit_cast<float>(xb[i]); };
+        const auto y = [](std::size_t i) { return std::bit_cast<float>(yb[i]); };
+        if (v < x(0)) return y(0);
+        if (!(v < x(7))) return y(7);
+        for (std::size_t i = 1; i < 8; ++i) {
+            if (v < x(i)) {
+                const float dx = x(i) - x(i - 1);
+                return dx > 0.f ? std::fma((y(i) - y(i - 1)) / dx, v - x(i - 1), y(i - 1)) : y(i);
+            }
+        }
+        return y(0);
+    }
 
     void post_player_foley(std::uint32_t id, const char* event, float base_gain,
                            const BoardRollingAudio::CollisionMixOutput& output) {

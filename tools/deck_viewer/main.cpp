@@ -2061,6 +2061,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool board_rattle_was_push_contact=false;
         std::unique_ptr<viewer::audio::AemsClothingAudio> clothing_audio;
         bool clothing_was_push_contact=false;
+        float body_com_speed_216=0.f; // the bridge's previous-frame |COM v| (824B0DA8 +216)
         std::unique_ptr<viewer::audio::WheelsAudio> wheels_audio;
         std::unique_ptr<viewer::audio::AemsSkidAudio> wheel_skid_audio;
         std::unique_ptr<viewer::audio::AemsBoardSlideAudio> board_slide_audio;
@@ -6692,6 +6693,26 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const bool plant=audio_push_contact&&!clothing_was_push_contact;
                     clothing_was_push_contact=audio_push_contact;
                     if(collision_audio)collision_audio->update_push_foley((audio_contact_flags&(1u<<27))!=0,plant,bail,lab.timestep(),*board_audio);
+                    if(collision_audio){ // Contacts::CheckForBodyCollisions 824BC188 (the six body regions' impacts)
+                        std::array<float,6> impacts{};std::array<std::uint32_t,6> tags{};bool face=false;
+                        const auto* actor=lab.skater();
+                        if(wipeout&&actor){
+                            const auto& fb=wipeout->feedback;
+                            for(std::size_t i=0;i<6;++i){
+                                const auto& r=fb.regions[i];
+                                if(!r.part||*r.part>=24)continue;
+                                const auto& dv=actor->record.velocity_changes[*r.part];
+                                const float along=std::abs(f(dv[0])*r.normal[0]+f(dv[1])*r.normal[1]+f(dv[2])*r.normal[2]);
+                                float x=along*f(actor->weights.part[*r.part])*10.f;
+                                if(std::bit_cast<float>(0x3A83126Fu)-x>=0.f)x=std::bit_cast<float>(0x3A83126Fu);
+                                impacts[i]=std::clamp(x,0.f,1.f);
+                                tags[i]=r.material_flags;
+                            }
+                            face=fb.specific[1].current;
+                        }
+                        collision_audio->update_body(false,body_com_speed_216,impacts,tags,face,spatial.com_position,spatial,lab.timestep(),*board_audio);
+                        body_com_speed_216=std::sqrt(spatial.com_velocity[0]*spatial.com_velocity[0]+spatial.com_velocity[1]*spatial.com_velocity[1]+spatial.com_velocity[2]*spatial.com_velocity[2]);
+                    }
                     if(clothing_audio){
                         viewer::audio::ClothingFrame cf;
                         cf.bail=bail;
