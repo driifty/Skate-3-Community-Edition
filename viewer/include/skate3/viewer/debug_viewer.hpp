@@ -154,6 +154,7 @@ struct DebugViewerOptions {
     // View-frustum culling of the static map and TU3's island area test (FrameParams::frustum_cull / detail_cull;
     // research/RENDER_CULL_LOD.md). --no-frustum-cull / --no-detail-cull turn them off for comparisons.
     bool frustum_cull = true, detail_cull = true;
+    bool anti_frustums = true; // TU3's occluder quads (viz curtains; FrameParams::curtain_radius from db.big); --no-anti-frustums
     bool print_controls = true;
     // false (the deck viewer: the game the playtesters run): none of the debug keys, the LMB triangle pick, Esc-to-quit or
     // the printed controls; F3 (frame-rate cap) and Alt+Enter (borderless) stay. The world / feature viewers keep them.

@@ -56,7 +56,7 @@ struct DrawCluster {
     std::uint32_t first{}, count{};
     Vec3 minimum{}, maximum{};
     std::array<float, 4> area{};
-    bool has_area = false;
+    bool has_area = false; // island_area_visible applies (a TU3 island whose lane group TU3 area-tests)
     bool cull_back = false;
     // Never culled: the sky (family 40), whose vertex program moves it with the camera (map.vert), so its stored box means nothing
     // (TU3 draws it as a SkyPresEntity of its own, not through the Optimesh island cull).
@@ -114,18 +114,39 @@ std::vector<DrawCluster> host_draw_clusters(std::span<const float> positions, st
     return out;
 }
 
+// ---- Anti-frustums ("viz curtains": TU3's occluders) ----
+// A retail anti-frustum quad (TOC 0x00EB0025, tAntiFrustumData: 4 world-space vertices, convex and planar), from the map's sidecar;
+// `tree` is the stream asset holding it (AntiFrustumManager::AddAntiFustums 827FD2B8 builds one KD tree per asset, keyed by the quad
+// centre 0.5 (v0 + v2)).
+struct CurtainQuad {
+    std::array<Vec3, 4> v{};
+    std::uint32_t tree{};
+};
+// The five planes (a, b, c, d) of one selected quad, "behind" where a x + b y + c z + d <= 0 (DoFrustumCulling 82816EC4..82817014:
+// a box is culled when all 8 corners are behind all 5 planes of one anti-frustum).
+struct AntiFrustum { std::array<std::array<float, 4>, 5> planes{}; };
+// AntiFrustumManager::Select_Antifrustums 827FD548 + GetAntiFrustumPlanes 827FD730 (RECOVERED; research/RENDER_CULL_LOD.md 1.5):
+// per tree, the quads whose centre lies within `radius` of the eye (KDTree::FindNear: up to 32, nearest first), each kept unless its 4
+// vertices are all outside one view plane (Frustum::TestQuad 82809950), until 32 are kept. Planes: n0 = normalize((v2 - v1) x (v1 - v0)),
+// s = (v3 - eye) . n0 >= 0 ? -1 : 1; near = (s n0, through v0); side i = (s normalize(e_i x (v_i - eye)), through v_i), e_i = v_(i+1) - v_i:
+// the pyramid behind the quad as seen from the eye. TU3 walks the trees in its hash map's bucket order; here sidecar (stream) order
+// (INFERRED stand-in: it only changes which quads fill the 32 slots when more qualify).
+void select_anti_frustums(std::span<const CurtainQuad>, const ViewFrustum&, float radius, std::vector<AntiFrustum>& out);
+bool box_behind_anti_frustum(const AntiFrustum&, Vec3 minimum, Vec3 maximum);
+
 // Per-frame result of culling a cluster list: the visible clusters merged into draw ranges (adjacent visible clusters of one cull
 // mode become one range; order unchanged, so the depth-test ties resolve as before), plus counters for the RENDER_STATS line.
 struct CulledRanges {
     struct Range { std::uint32_t first{}, count{}; bool cull_back{}; };
     std::vector<Range> ranges;
-    std::uint32_t visible_clusters{}, area_culled{}, triangles{};
+    std::uint32_t visible_clusters{}, area_culled{}, curtain_culled{}, triangles{};
 };
 struct ClusterCullOptions {
     bool frustum = true;     // false: every cluster (the pre-culling draw, for comparisons)
     bool detail = true;      // island_area_visible for clusters with has_area
     float guard = 0.01f;     // HOST margin (box_in_frustum)
     DetailCullParams detail_params{};
+    std::span<const AntiFrustum> anti_frustums{}; // this frame's selection (select_anti_frustums); empty: none
 };
 void cull_clusters(std::span<const DrawCluster>, std::span<const ClusterGroup>, const ViewFrustum&, const ClusterCullOptions&, CulledRanges& out);
 

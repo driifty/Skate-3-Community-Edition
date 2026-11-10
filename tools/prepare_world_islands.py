@@ -10,9 +10,11 @@ The converter that made the .skate wrote one material per retail mesh (provenanc
 index buffer in order, so each island is one run of the .skate's triangles (side-session note render-cull-islands.md: exact for
 University, DownTown, StartPark, MaloofMoneyCup).
 
-Output private/maps/<map name>.s3islands (S3ISLE01, little-endian): magic, u32 version 2, u32 district triangles, u32 district
+Output private/maps/<map name>.s3islands (S3ISLE01, little-endian): magic, u32 version 4, u32 district triangles, u32 district
 vertices, u32 island count, then per island u32 first triangle, u32 triangle count, u32 model (retail model asset in stream
-order), 3 f32 AABB min, 3 f32 AABB max, 4 f32 area (the retail values unchanged). Read by renderer/src/visual_map.cpp load_island_sidecar.
+order), u32 flags (bit 0: TU3 runs the area test on the island's lane group, see model_islands), 3 f32 AABB min, 3 f32 AABB max,
+4 f32 area (the retail values unchanged); then u32 quad count and per anti-frustum quad u32 tree (the asset holding it, stream
+order) and 4 x 3 f32 vertices (curtain_quads). Read by renderer/src/visual_map.cpp load_island_sidecar.
 
 Usage (package-venv python: numpy and the recomp tree's stream / RX2 readers, imported read only):
   python -B tools/prepare_world_islands.py MAP.skate "skate 3 data/game/data/content/worldDIST_University.big" [--out FILE]
@@ -128,6 +130,14 @@ def model_islands(d):
     areas = o + struct.unpack_from('>I', d, o + 0x3C)[0]
     box = np.array(struct.unpack_from('>%df' % (8 * islands), d, boxes), dtype=np.float32).reshape(islands, 8)
     area = np.array(struct.unpack_from('>%df' % (4 * islands), d, areas), dtype=np.float32).reshape(islands, 4)
+    # DoFrustumCulling 82817034..44 skips the area test for a group of 4 islands (the model's island list in steps of 4, the job count
+    # rounded up to 4 by the WorldPresEntityOptimesh ctor 82791CF8) whose area.w are all 0. Retail area.w is 0 everywhere, so only a
+    # model's last, padded group can be tested: its lanes past the island count read the bytes after the area array (the arena's CPU
+    # part is loaded as stored). tested[i]: island i's group runs the area test.
+    padded = (islands + 3) & ~3
+    w = [struct.unpack_from('>f', d, areas + 16 * k + 12)[0] if areas + 16 * k + 16 <= len(d) else 0.0 for k in range(padded)]
+    tested = [any(w[g * 4 + j] != 0.0 for j in range(4)) for g in range(padded // 4)]
+    tested = np.array([tested[k // 4] for k in range(islands)], dtype=bool)
     out, first = {}, 0
     for k in range(meshes):
         ref = struct.unpack_from('>I', d, table + 8 * k)[0]
@@ -145,7 +155,32 @@ def model_islands(d):
         first += n
     if first != islands:
         raise ValueError('mesh island counts do not add up to the model count')
-    return box, area, out
+    return box, area, tested, out
+
+
+def curtain_quads(assets):
+    """The anti-frustum quads ("viz curtains") of the stream: every RW4 arena's TOC records of type 0x00EB0025 (registered by
+    cProcessArenaAsset::ProcessAntiFrustumData 82C9B690, AntiFrustumManager::AddAntiFustums 827FD2B8 builds one KD tree per asset):
+    tAntiFrustumData = AABB (32 B), u32 count at +0x20, rel offset at +0x24 (0x30), then count quads of 4 vec4 world-space vertices
+    (w 0). Returns (tree, 12 floats) in stream asset order; tree = the asset's index among the assets holding quads."""
+    out, trees = [], 0
+    for asset in assets:
+        d = asset.data
+        if d[:4] != b'\x89RW4':
+            continue
+        found = False
+        for r in toc(d):
+            if r[5] != 0x00EB0025:
+                continue
+            o = r[0]
+            count = struct.unpack_from('>I', d, o + 0x20)[0]
+            base = o + struct.unpack_from('>I', d, o + 0x24)[0]
+            for k in range(count):
+                v = struct.unpack_from('>16f', d, base + 64 * k)
+                out.append((trees, (v[0], v[1], v[2], v[4], v[5], v[6], v[8], v[9], v[10], v[12], v[13], v[14])))
+                found = True
+        trees += found
+    return out
 
 
 def main():
@@ -184,7 +219,9 @@ def main():
                     (Path(tmp) / parts[-1]).write_bytes(archive.read(e))
                     district = parts[-2]
             stream = Path(tmp)
-        assets = [x for x in load_district_stream(stream, 'Pres', district) if x.record.asset_type == ASSET_TYPE_MODEL]
+        everything = load_district_stream(stream, 'Pres', district)
+        assets = [x for x in everything if x.record.asset_type == ASSET_TYPE_MODEL]
+        curtains = curtain_quads(everything)
 
     records, covered, skipped = [], np.zeros(triangles, dtype=bool), 0
     for model_index, asset in enumerate(assets):
@@ -194,7 +231,7 @@ def main():
         if islands is None:
             skipped += 1
             continue
-        box, area, by_info = islands
+        box, area, tested, by_info = islands
         parsed = parse_rx2(d, source_path=None, strict=False)
         for mesh_index, mesh in enumerate(parsed.meshes):
             m = by_info[mesh.source_offsets['mesh_info']]
@@ -218,18 +255,22 @@ def main():
                     continue
                 first = run[0] + s0
                 covered[first:first + s1 - s0] = True
-                records.append((first, s1 - s0, model_index, *box[g, 0:3], *box[g, 4:7], *area[g]))
+                records.append((first, s1 - s0, model_index, 1 if tested[g] else 0, *box[g, 0:3], *box[g, 4:7], *area[g]))
 
     records.sort(key=lambda r: r[0])
     out = a.out or HERE.parent / 'private' / 'maps' / f'{name}.s3islands'
     out.parent.mkdir(parents=True, exist_ok=True)
     with open(out, 'wb') as f:
         f.write(b'S3ISLE01')
-        f.write(struct.pack('<4I', 2, triangles, len(V), len(records)))
+        f.write(struct.pack('<4I', 4, triangles, len(V), len(records)))
         for r in records:
-            f.write(struct.pack('<3I10f', *r))
-    print(f'{out}: {name} {len(records)} islands over {int(covered.sum())} of {triangles} triangles '
-          f'({len(assets) - skipped} retail models' + (f', {skipped} model assets without one tRModelData skipped)' if skipped else ')'))
+            f.write(struct.pack('<4I10f', *r))
+        f.write(struct.pack('<I', len(curtains)))
+        for tree, quad in curtains:
+            f.write(struct.pack('<I12f', tree, *quad))
+    print(f'{out}: {name} {len(records)} islands ({sum(r[3] for r in records)} area-tested) over {int(covered.sum())} of {triangles} triangles '
+          f'({len(assets) - skipped} retail models' + (f', {skipped} model assets without one tRModelData skipped)' if skipped else ')')
+          + f'; {len(curtains)} anti-frustum quads in {len({t for t, _ in curtains})} assets')
     if int(covered.sum()) != triangles:
         print(f'WARNING: {triangles - int(covered.sum())} triangles have no island (HOST blocks at run time)')
 

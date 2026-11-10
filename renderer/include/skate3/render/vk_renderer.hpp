@@ -131,6 +131,9 @@ struct FrameParams {
     // 82817048) for clusters that carry retail island areas; renderview's parameters.
     bool frustum_cull = true;
     bool detail_cull = true;
+    // Anti-frustum (viz curtain) selection radius: rendering/viz_curtains 0x26E595493AC54662 (300 m; AntiFrustumManager::
+    // Select_Antifrustums 827FD548 reads it). 0: no occluder culling.
+    float curtain_radius = 0.f;
     bool show_skater = true;
     bool glass_response = true; // false: previous diffuse-only family 13/16 response (comparison)
     Mat4 skater_view_projection{};

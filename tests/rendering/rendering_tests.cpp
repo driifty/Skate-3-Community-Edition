@@ -1235,14 +1235,16 @@ void test_frustum_cull() {
     require(data.source_triangle_slot.size() == 7 && data.source_triangle_slot[0] == 0 && data.source_triangle_slot[5] == 2 &&
             data.source_triangle_slot[2] == 4 && data.source_triangle_slot[4] == (2u << 30), "Source triangles record their list position");
     std::vector<RetailIsland> islands(3);
-    islands[0] = {0, 2, 0, {0.f, 0.f, 0.f}, {5.f, 0.f, 0.f}, {1.f, 2.f, 3.f, 0.f}};
-    islands[1] = {2, 2, 0, {6.f, 0.f, 0.f}, {11.f, 0.f, 0.f}, {}};
-    islands[2] = {4, 1, 1, {12.f, 0.f, 0.f}, {14.f, 0.f, 0.f}, {}};
+    islands[0] = {0, 2, 0, true, {0.f, 0.f, 0.f}, {5.f, 0.f, 0.f}, {1.f, 2.f, 3.f, 0.f}};
+    islands[1] = {2, 2, 0, false, {6.f, 0.f, 0.f}, {11.f, 0.f, 0.f}, {}};
+    islands[2] = {4, 1, 1, true, {12.f, 0.f, 0.f}, {14.f, 0.f, 0.f}, {}};
     require(attach_island_clusters(data, islands) == 3, "Every island used");
     require(data.opaque_clusters.size() == 3 && data.opaque_clusters[0].first == 0 && data.opaque_clusters[0].count == 6 &&
             data.opaque_clusters[0].has_area && data.opaque_clusters[0].area[2] == 3.f && data.opaque_clusters[0].cull_back &&
             data.opaque_clusters[1].first == 6 && !data.opaque_clusters[1].has_area && data.opaque_clusters[1].count == 6 &&
-            data.opaque_clusters[2].first == 12 && !data.opaque_clusters[2].cull_back && data.opaque_clusters[2].has_area,
+            data.opaque_clusters[1].group == DrawCluster::no_group &&
+            data.opaque_clusters[2].first == 12 && !data.opaque_clusters[2].cull_back && !data.opaque_clusters[2].has_area &&
+            data.opaque_clusters[2].group == 0,
             "Opaque: the two islands, a HOST block for the uncovered culled triangles, the two-sided island last");
     require(data.blend_clusters.size() == 1 && data.blend_clusters[0].first == 0 && data.blend_clusters[0].count == 3 && data.blend_clusters[0].has_area,
             "The blended island addresses the blend list");
@@ -1251,15 +1253,21 @@ void test_frustum_cull() {
     {
         std::ofstream o(path, std::ios::binary);
         o.write("S3ISLE01", 8);
-        const std::uint32_t header[4] = {2, 7, 21, 1};
+        const std::uint32_t header[4] = {4, 7, 21, 1};
         o.write(reinterpret_cast<const char*>(header), sizeof header);
-        const std::uint32_t range[3] = {4, 1, 5};
+        const std::uint32_t range[4] = {4, 1, 5, 1};
         const float box[10] = {12.f, 0.f, 0.f, 14.f, 0.f, 0.f, 1.f, 2.f, 3.f, 0.f};
         o.write(reinterpret_cast<const char*>(range), sizeof range);
         o.write(reinterpret_cast<const char*>(box), sizeof box);
+        const std::uint32_t quads[2] = {1, 3}; // one quad of tree 3
+        const float quad[12] = {0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 1.f, 1.f, 0.f, 0.f, 1.f, 0.f};
+        o.write(reinterpret_cast<const char*>(quads), sizeof quads);
+        o.write(reinterpret_cast<const char*>(quad), sizeof quad);
     }
     const auto loaded = load_island_sidecar(path, 7, 21);
-    require(loaded && loaded->size() == 1 && (*loaded)[0].first_triangle == 4 && (*loaded)[0].model == 5 && (*loaded)[0].maximum.x == 14.f && (*loaded)[0].area[1] == 2.f,
+    require(loaded && loaded->curtains.size() == 1 && loaded->curtains[0].tree == 3 && loaded->curtains[0].v[2].y == 1.f,
+            "The sidecar's anti-frustum quads round-trip");
+    require(loaded && loaded->islands.size() == 1 && loaded->islands[0].first_triangle == 4 && loaded->islands[0].model == 5 && loaded->islands[0].area_tested && loaded->islands[0].maximum.x == 14.f && loaded->islands[0].area[1] == 2.f,
             "The S3ISLE01 sidecar round-trips");
     require(!load_island_sidecar(path, 6, 21), "A sidecar for a bigger district is ignored");
     require(load_island_sidecar(path, 8, 24).has_value(), "Geometry appended after the district (the sky) keeps the sidecar");
@@ -1270,6 +1278,40 @@ void test_frustum_cull() {
         rejects([&] { attach_island_clusters(moved, wrong); }, "An island box that misses its triangles is rejected");
     }
     std::filesystem::remove(path);
+
+    // Anti-frustums (Select_Antifrustums 827FD548 / GetAntiFrustumPlanes 827FD730): a unit quad at z = 0 seen from (0.5, 0.5, 5).
+    FreeFlyCamera eye;
+    eye.position = {0.5f, 0.5f, 5.f};
+    eye.yaw = 3.14159265f; // looks down -Z
+    eye.near_plane = 0.1f;
+    const ViewFrustum view = view_frustum(eye.view_projection(1.f), eye.position);
+    std::vector<CurtainQuad> curtains(2);
+    curtains[0].v = {Vec3{0.f, 0.f, 0.f}, Vec3{1.f, 0.f, 0.f}, Vec3{1.f, 1.f, 0.f}, Vec3{0.f, 1.f, 0.f}};
+    curtains[0].tree = 0;
+    curtains[1].v = {Vec3{0.f, 0.f, 10.f}, Vec3{1.f, 0.f, 10.f}, Vec3{1.f, 1.f, 10.f}, Vec3{0.f, 1.f, 10.f}}; // behind the camera
+    curtains[1].tree = 1;
+    std::vector<AntiFrustum> selected;
+    select_anti_frustums(curtains, view, 300.f, selected);
+    require(selected.size() == 1, "A quad wholly outside the view (behind the camera) is not selected");
+    require(box_behind_anti_frustum(selected[0], {0.4f, 0.4f, -5.f}, {0.6f, 0.6f, -1.f}), "A box in the quad's shadow pyramid is culled");
+    require(!box_behind_anti_frustum(selected[0], {3.f, 0.4f, -5.f}, {4.f, 0.6f, -1.f}), "A box beside the pyramid is kept");
+    require(!box_behind_anti_frustum(selected[0], {0.4f, 0.4f, 1.f}, {0.6f, 0.6f, 2.f}), "A box in front of the quad is kept");
+    require(!box_behind_anti_frustum(selected[0], {-0.5f, 0.4f, -5.f}, {0.6f, 0.6f, -1.f}), "A box straddling a side plane is kept");
+    std::reverse(curtains[0].v.begin(), curtains[0].v.end());
+    select_anti_frustums(curtains, view, 300.f, selected);
+    require(selected.size() == 1 && box_behind_anti_frustum(selected[0], {0.4f, 0.4f, -5.f}, {0.6f, 0.6f, -1.f}), "Winding does not matter (s flips)");
+    select_anti_frustums(curtains, view, 4.f, selected);
+    require(selected.empty(), "Quads beyond the radius are not selected");
+    std::vector<DrawCluster> hidden(1);
+    hidden[0].first = 0;
+    hidden[0].count = 3;
+    hidden[0].minimum = {0.4f, 0.4f, -5.f};
+    hidden[0].maximum = {0.6f, 0.6f, -1.f};
+    select_anti_frustums(curtains, view, 300.f, selected);
+    ClusterCullOptions with_curtains;
+    with_curtains.anti_frustums = selected;
+    cull_clusters(hidden, group_clusters(hidden), view, with_curtains, out);
+    require(out.ranges.empty() && out.curtain_culled == 1, "cull_clusters drops a cluster behind a curtain");
 }
 
 int main() {

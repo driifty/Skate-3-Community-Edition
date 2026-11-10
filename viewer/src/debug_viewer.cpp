@@ -332,10 +332,12 @@ struct DebugViewer::Impl {
     // private/maps/<map>.s3islands (tools/maps/prepare_world_islands.py); without the sidecar the renderer culls HOST blocks.
     static void attach_map_islands(VisualMapData& data, const assets::SkateMap& map) {
         try {
-            if (auto islands = load_map_islands(map)) {
-                const auto used = attach_island_clusters(data, *islands);
-                std::cout << "MAP_ISLANDS " << map.name << ' ' << used << " of " << islands->size() << " TU3 islands (private/maps/" << map.name
-                          << ".s3islands), " << data.opaque_clusters.size() + data.blend_clusters.size() << " clusters\n";
+            if (auto sidecar = load_map_islands(map)) {
+                const auto used = attach_island_clusters(data, sidecar->islands);
+                data.curtains = std::move(sidecar->curtains);
+                std::cout << "MAP_ISLANDS " << map.name << ' ' << used << " of " << sidecar->islands.size() << " TU3 islands (private/maps/" << map.name
+                          << ".s3islands), " << data.opaque_clusters.size() + data.blend_clusters.size() << " clusters, " << data.curtains.size()
+                          << " anti-frustum quads\n";
             } else {
                 data.source_triangle_slot = {};
                 std::cout << "MAP_ISLANDS " << map.name << ": no matching private/maps/" << map.name << ".s3islands (HOST cull blocks)\n";
@@ -345,6 +347,7 @@ struct DebugViewer::Impl {
             data.blend_clusters.clear();
             data.island_clusters = 0;
             data.source_triangle_slot = {};
+            data.curtains.clear();
             std::cout << "MAP_ISLANDS " << map.name << " not used: " << e.what() << '\n';
         }
     }
@@ -981,6 +984,11 @@ struct DebugViewer::Impl {
         params.exposure = options.exposure;
         if(options.game_big_dir&&has_map){
             const auto db=offload([&]{return assets::load_attrib_database(*options.game_big_dir/"db.big");});
+            // ==== culling ==== the anti-frustum selection radius (rendering/viz_curtains 0x26E595493AC54662, 300 m; the collection the
+            // RenderMan ctor binds for AntiFrustumManager::Select_Antifrustums 827FD548; research/RENDER_CULL_LOD.md 1.5)
+            if(options.anti_frustums)if(const auto* curtains=db.find_collection("rendering","viz_curtains"))
+                if(const auto f=db.resolve_field(*curtains,0x26E595493AC54662ull);f&&f->value&&f->value->raw.size()==4){
+                    params.curtain_radius=f->value->as_float();std::cout<<"MAP_CURTAINS radius "<<params.curtain_radius<<" m (rendering/viz_curtains)\n";}
             const auto* location=db.find_collection("render_locations",options.shadow_location);
             const auto selected=[&](std::string_view group,std::uint64_t field,std::string_view fallback){
                 if(location)if(const auto ref=db.resolve_field(*location,field);ref&&ref->value&&ref->value->raw.size()>=8){

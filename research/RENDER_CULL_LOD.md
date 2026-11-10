@@ -45,6 +45,14 @@ Per box (min, max): c = (min + max) 0.5, e = max - c.
    by vrefp + one Newton step).
 The counter at the 5th argument counts boxes the anti-frustum / area steps removed (stats only).
 
+**The area test is gated per group of 4 boxes** (82817034..82817044): `vcmpequw. v62, v99, 0` over the four boxes' area.w, then
+`mfocrf` / `rlwinm r4, r11, 25, 31, 31` (CR6 bit 24 = all lanes equal) and `bne` past the test: when all four area.w are 0 the group
+is not area-tested. Retail island area.w is 0 in every island of all 17 maps, and the group padding (the job count is the model's island
+count rounded up to 4, ctor 82791CF8; padding lanes read the bytes after the model's area array) is 0 in every model checked
+(University, DownTown, Industrial, MegaPark: 0 tested islands; tools/prepare_world_islands.py computes it per island). **So TU3 never
+area-culls the static world: its island cull is the plane test (plus anti-frustums)** (RECOVERED code + data). The port keeps the test
+behind the per-island flag (sidecar v3 bit 0), which is 0 everywhere.
+
 renderview values (db.big, rendering class layout; RECOVERED): +0x20 0x0DFF1563C7D13EEC **900** (optimal dist), +0x24 0x99770F8437E24AF4
 1.0 (optimal area), +0x28 0x13F1A2B84DC00ADB 0.0, +0x2C 0x415B92F871FC876E 0.0 (min pixel size), +0x30 0xD8A8025BE6C733D3 **120**
 (min dist), +0x34 0xB406EA48DB1CEDF2 **0.2** (min area), +0x54 0xBA460160D66FC29E 4.9 (extra radius). So beyond 120 m an island stays
@@ -63,11 +71,30 @@ while its view-facing area >= 0.2 d^2 / 900 (3.2 m^2 at 120 m, 20 m^2 at 300 m, 
 - The converted `.skate` keeps one material per retail mesh (provenance asset_id / mesh_index) and each mesh's whole index buffer in
   order, so **every island is one run of the .skate's triangles: exact** for all 10 base maps (every triangle covered).
 
+### 1.5 Anti-frustums ("viz curtains", TU3's occluders) (RECOVERED; side-session note render-cull-antifrustum.md)
+
+- Data: TOC type **0x00EB0025** (`cProcessArenaAsset::ProcessAntiFrustumData` 82C9B690 -> registry type 0x23), in Pres-stream arenas
+  (models and stand-alone type-1 assets): tAntiFrustumData = AABB (+0x00), u32 count (+0x20), rel offset (+0x24, 0x30), then
+  quads of 4 world-space vec4 (w 0). Registered per cell arena (`Presentation::RegArena` 8279ECF8 case 0x23 ->
+  `AntiFrustumManager::AddAntiFustums` 827FD2B8: one KD tree per asset keyed by the quad centre 0.5 (v0 + v2); `DRegArena` 8279F188 ->
+  `RemAntiFustums` on unload). Retail: **University 103 quads (44 assets), DownTown 398 (99), Industrial 224 (52)**; none in parks,
+  DLC, proxies, DMO streams. Planar convex building facades (645 vertical, 76 horizontal), median 1785 m^2.
+- `Select_Antifrustums` 827FD548 (every frame from `Frustum::UpdateCullParams`): eye = camera position; radius = attribute
+  **0x26E595493AC54662 of rendering/viz_curtains (0xC12C3235261A6F34) = 300 m** (the collection the RenderMan ctor 827FDAE8 binds;
+  value from the repo's attrib export, collections.jsonl; the helper's raw vault scan put the entry on the neighbouring collection, the
+  export resolves it to viz_curtains); per tree (hash-map bucket order) `KDTree::FindNear` = up to 32 quads with |centre - eye| <= radius,
+  nearest first; each kept unless all 4 vertices are outside one view plane (`Frustum::TestQuad` 82809950); at most 32 overall. The copy
+  into FrustumParams happens while RenderMan +0x347A6 == 0 (INFERRED debug disable flag).
+- `GetAntiFrustumPlanes` 827FD730: n0 = normalize((v2 - v1) x (v1 - v0)), s = ((v3 - eye) . n0 >= 0) ? -1 : 1; near plane through v0
+  with normal s n0 (toward the eye); side i through v_i with normal s normalize(e_i x (v_i - eye)), e_i = v_(i+1) - v_i: the shadow
+  pyramid behind the quad from the eye; a box wholly inside it (all 8 corners, all 5 planes; 1.2 step 2) is culled. Used by the entity
+  and island culls of the scene view (shared FrustumParams); the world-shadow frustum has none (8280A028 count 0).
+
 ### 1.4 LOD (RECOVERED)
 
 - **Static world: one LOD.** WorldPresEntity's ctor adds LOD 0 with one part only (`AddLODModelInstances(0, &inst, 1)`); no world
-  entity switches LOD. The world's distance reduction is the island area cull (1.2 step 3) plus district proxies (`proxy<X>_100_Proxy.big`:
-  9 % / 5.6 % of the triangles of University / Downtown; streaming territory, section 4).
+  entity switches LOD, and the island area cull never fires on retail data (1.2). The only distance reduction is the district proxies
+  (`proxy<X>_100_Proxy.big`: 9 % / 5.6 % of the triangles of University / Downtown; streaming territory, section 4).
 - `SceneRenderView::UpdateLODs` 827FA9A8 (from Render 827FB158), per visible entity:
   - in a replay (`Presentation::IsInReplay` 8279E180) or with the NIS flag, an entity of a character type (type & 0x2F80: CAC, skater,
     pedestrian, vehicle, NIS character, crowd) takes its highest LOD that has parts (LOD 0);
@@ -95,16 +122,40 @@ while its view-facing area >= 0.2 d^2 / 900 (3.2 m^2 at 120 m, 20 m^2 at 300 m, 
   objects merged after the district); `make_host_clusters`.
 - `tools/prepare_world_islands.py MAP.skate worldDIST_<X>.big` writes the sidecar (S3ISLE01) from the retail Pres stream
   (installer_manifest.json entry).
+- Two levels, as TU3 (entity cull 827FA630, then the islands of visible entities 827FA7F0 vt+48): clusters of one retail model in a row
+  form a `ClusterGroup` (sidecar v2 carries the model index); a group wholly outside drops its islands, one wholly inside skips their
+  plane tests (same result: an island box lies in its model box), a straddling one tests each island. Area test per island as 1.2.
+- Sidecar acceptance: the district leads the map (the retail sky, retail_world.cpp, and merged skate.Park objects are appended after
+  it without islands), so the file is used when its district counts fit in the map, and every island box is checked against its own
+  triangles (1e-3 relative slack; a stale sidecar throws and the host falls back to HOST blocks, log `MAP_ISLANDS ... not used`).
+- Sidecars made (private/maps, 2026-11-10): all 10 base maps exact (every triangle in an island); DLC AGPark 4919 islands (11,730 of
+  618,624 triangles in 2 multi-model assets left to HOST blocks), Zen 466 (all), BackLotParkDLC 723 (all), DownTownSkateParkNightDLC 413
+  (7,118 HOST), DLC_DW_MegaCompund 2084 (7,639 HOST), MaloofMoneyCupDLC 1050 (all), SanitariumDLC 3523 (all). DLC: `--district`
+  (Dist_Zen, DLC_DW_MegaCompund spellings) with the pack's `.big`.
 - `renderer/src/vk_renderer.cpp`: clusters at map upload (islands from VisualMapData, else HOST blocks of <= 256 triangles / 32 m);
   each frame the visible opaque clusters become VkDrawIndexedIndirectCommands in a host-coherent buffer per frame slot, drawn with one
   `vkCmdDrawIndexedIndirect` per cull-mode run (multiDrawIndirect enabled when supported); only the blended triangles of visible
   clusters are sorted (stable sort: same order as before for the survivors). The sky (family 40) is never culled (map.vert moves it
   with the camera; TU3's SkyPresEntity is not an Optimesh). `FrameParams::frustum_cull` / `detail_cull`, deck viewer
   `--no-frustum-cull` / `--no-detail-cull`.
+- Anti-frustums (1.5): the sidecar (v4) carries the district's quads with their tree (stream asset); `select_anti_frustums` runs
+  each frame (trees in sidecar order: INFERRED stand-in for TU3's hash-bucket order, which only decides which quads fill the 32 slots
+  when more qualify), `box_behind_anti_frustum` (centre / extent form of the 8-corner test) at the model-group and island levels for
+  every cluster but the sky. Radius from rendering/viz_curtains in debug_viewer.cpp (`MAP_CURTAINS radius 300 m`); deck viewer
+  `--no-anti-frustums`.
 - Diagnostics: `MAP_ISLANDS` / `MAP_CULL` load lines; with `SKATE3_GPU_TIMING=1` (or `SKATE3_RENDER_STATS=1`) a `RENDER_STATS` line every
   120 frames: draw calls (API) and draws (indirect counted per draw), input-assembly primitives (pipeline-statistics query over the
   frame), map triangles / ranges / visible clusters, area-culled islands, blended triangles drawn, CPU cull time.
-- Tests: `rendering_tests` `test_frustum_cull`.
+- Tests: `rendering_tests` `test_frustum_cull` (plane / guard / area tests, range merging, groups, island -> list mapping, sidecar
+  round trip and rejection).
+- **Pedestrian LOD** (1.4): `tools/deck_viewer/living_world_system.hpp` loads each recipe's `<recipe>.lod2.s3skater` as a second
+  viewer instance with its own `Binding` (its own inverse binds; posed from the same bank pose), and each posed tick picks LOD 0 / 2
+  by the squared camera distance to the pedestrian's placement against renderview's 0xF412FC7B191F16C8 (read from db.big in
+  main.cpp; `LIVING_WORLD character LOD distances 15 15 25 m`), walking down to a LOD with parts (no LOD 1). The other instance is
+  hidden (empty poses: collapsed vertices, the existing hide path) with opacity 0. A LOD 2 bundle whose joint table differs from
+  LOD 0's is never used (1 of 50). Diagnostic `LIVING_WORLD_LOD pedestrians N at LOD 2 M switches K` every 300 ticks with
+  SKATE3_GPU_TIMING / SKATE3_RENDER_STATS. HOST: distance to the trajectory placement (TU3: entity position); replays do not force
+  LOD 0 yet. Vehicles: TU3 keeps every real car at LOD 0 (no LOD 1 / 2 parts but the pipeline test car), so nothing to switch.
 
 ## 3. Numbers
 
@@ -113,7 +164,6 @@ while its view-facing area >= 0.2 d^2 / 900 (3.2 m^2 at 120 m, 20 m^2 at 300 m, 
 ## 4. Open / next
 
 - LOD: pedestrians' LOD 2 bundles (15 m), the skater's LOD (no LOD 1 / 2 meshes in the port's CAS data), replay forcing LOD 0.
-- Anti-frustums (occluders): `pegasus::tAntiFrustumData` in the world data (ProcessAntiFrustumData 82C9B690), selection 827FD548; not ported.
 - The CSM cascades' per-entity cull (827FC0E0) for the board / skater stream and props; the world-shadow pass still uses HOST blocks
   instead of the islands (827FCD28 + m_ShadowCullParams).
 - Entity-level pre-cull (model AABB before its islands): equivalent result (an island box lies inside its model box), only a CPU saving.

@@ -393,7 +393,7 @@ std::vector<std::uint32_t> sort_blend_triangles(std::span<const BlendTriangle> t
     return out;
 }
 
-std::optional<std::vector<RetailIsland>> load_island_sidecar(const std::filesystem::path& path, std::size_t triangles, std::size_t vertices) {
+std::optional<IslandSidecar> load_island_sidecar(const std::filesystem::path& path, std::size_t triangles, std::size_t vertices) {
     std::ifstream in(path, std::ios::binary);
     if (!in) return std::nullopt;
     const std::vector<char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -408,26 +408,36 @@ std::optional<std::vector<RetailIsland>> load_island_sidecar(const std::filesyst
     const auto f32 = [&] { return std::bit_cast<float>(u32()); };
     if (bytes.size() < 8 || std::memcmp(bytes.data(), "S3ISLE01", 8) != 0) throw std::runtime_error("S3ISLE: bad magic " + path.string());
     at = 8;
-    if (u32() != 2u) throw std::runtime_error("S3ISLE: unsupported version " + path.string());
+    if (u32() != 4u) throw std::runtime_error("S3ISLE: unsupported version " + path.string());
     const std::uint32_t district_triangles = u32(), district_vertices = u32(), count = u32();
     // The district leads the map; geometry appended after it (the retail sky, merged skate.Park objects) has no islands.
     if (district_triangles > triangles || district_vertices > vertices) return std::nullopt;
-    if (bytes.size() != at + std::size_t{count} * 52u) throw std::runtime_error("S3ISLE: size mismatch " + path.string());
-    std::vector<RetailIsland> out(count);
+    if (bytes.size() < at + std::size_t{count} * 56u + 4u) throw std::runtime_error("S3ISLE: size mismatch " + path.string());
+    IslandSidecar sidecar;
+    auto& out = sidecar.islands;
+    out.resize(count);
     for (auto& island : out) {
         island.first_triangle = u32();
         island.triangle_count = u32();
         island.model = u32();
+        island.area_tested = (u32() & 1u) != 0;
         island.minimum = {f32(), f32(), f32()};
         island.maximum = {f32(), f32(), f32()};
         for (float& a : island.area) a = f32();
         if (std::uint64_t{island.first_triangle} + island.triangle_count > district_triangles)
             throw std::runtime_error("S3ISLE: island outside the district " + path.string());
     }
-    return out;
+    const std::uint32_t quads = u32();
+    if (bytes.size() != at + std::size_t{quads} * 52u) throw std::runtime_error("S3ISLE: size mismatch " + path.string());
+    sidecar.curtains.resize(quads);
+    for (auto& q : sidecar.curtains) {
+        q.tree = u32();
+        for (auto& v : q.v) v = {f32(), f32(), f32()};
+    }
+    return sidecar;
 }
 
-std::optional<std::vector<RetailIsland>> load_map_islands(const assets::SkateMap& map) {
+std::optional<IslandSidecar> load_map_islands(const assets::SkateMap& map) {
     const std::size_t triangles = map.geometry.indices.size() / 3;
     const std::size_t vertices = map.geometry.vertices.size();
     return load_island_sidecar(std::filesystem::path("private") / "maps" / (map.name + ".s3islands"), triangles, vertices);
@@ -500,7 +510,7 @@ std::uint32_t attach_island_clusters(VisualMapData& data, std::span<const Retail
         c.minimum = island.minimum;
         c.maximum = island.maximum;
         c.area = island.area;
-        c.has_area = true;
+        c.has_area = island.area_tested;
         c.group = island.model;
         const auto m = data.vertices[list[c.first]].material;
         c.cull_back = m < data.materials.size() && (data.materials[m].flags & visual_material_flags::culls_back) != 0;

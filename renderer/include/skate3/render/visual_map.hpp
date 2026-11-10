@@ -84,6 +84,8 @@ struct VisualMapData {
     // makes HOST blocks of the whole map at upload.
     std::vector<DrawCluster> opaque_clusters, blend_clusters;
     std::uint32_t island_clusters{};
+    // The district's anti-frustum quads (TU3 viz curtains; from the island sidecar), culled against each frame.
+    std::vector<CurtainQuad> curtains;
 };
 
 VisualMapData build_visual_map(const assets::SkateMap&, const assets::SkaterModel* = nullptr);
@@ -93,16 +95,25 @@ VisualMapData build_visual_map(const assets::SkateMap&, const assets::SkaterMode
 struct RetailIsland {
     std::uint32_t first_triangle{}, triangle_count{};
     std::uint32_t model{}; // the retail model asset (WorldPresEntityOptimesh) in stream order
+    // TU3 runs the island area test on this island: DoFrustumCulling 82817034 skips it for a group of 4 islands whose area.w are all 0,
+    // and retail area.w is 0 everywhere, so only a model's last, padded group can be tested (its padding lanes read the bytes after the
+    // area array; tools/prepare_world_islands.py works out which). False: frustum test only.
+    bool area_tested = false;
     Vec3 minimum{}, maximum{};
     std::array<float, 4> area{};
 };
-// Reads `path` (S3ISLE01: magic, u32 version 2, u32 district triangle count, u32 district vertex count, u32 island count, then per
-// island u32 first, u32 count, u32 model, 3 f32 min, 3 f32 max, 4 f32 area; little-endian). nullopt when the file is missing or its district
+// Reads `path` (S3ISLE01: magic, u32 version 4, u32 district triangle count, u32 district vertex count, u32 island count, then per
+// island u32 first, u32 count, u32 model, u32 flags (bit 0 area_tested), 3 f32 min, 3 f32 max, 4 f32 area; then u32 quad count, per
+// anti-frustum quad u32 tree, 4 x 3 f32 vertices; little-endian). nullopt when the file is missing or its district
 // is bigger than the map's `triangles` / `vertices` (the district leads the map; the retail sky and merged skate.Park objects follow
 // it); throws on a malformed file. attach_island_clusters then checks each box against its triangles.
-std::optional<std::vector<RetailIsland>> load_island_sidecar(const std::filesystem::path& path, std::size_t triangles, std::size_t vertices);
+struct IslandSidecar {
+    std::vector<RetailIsland> islands;
+    std::vector<CurtainQuad> curtains;
+};
+std::optional<IslandSidecar> load_island_sidecar(const std::filesystem::path& path, std::size_t triangles, std::size_t vertices);
 // The sidecar of a map: private/maps/<map name>.s3islands. nullopt: none (or made for a bigger district).
-std::optional<std::vector<RetailIsland>> load_map_islands(const assets::SkateMap&);
+std::optional<IslandSidecar> load_map_islands(const assets::SkateMap&);
 // Fills data.opaque_clusters / blend_clusters: one cluster per island (has_area, its retail box and area), HOST blocks
 // (host_draw_clusters, 256 triangles / 32 m) for the triangles no island covers (the sky, merged skate.Park objects). Returns the island
 // count; throws when an island is not one run of a list or its box misses one of its vertices (a stale sidecar).

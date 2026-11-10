@@ -444,6 +444,8 @@ struct VulkanRenderer::Impl {
     // rewritten after the slot's fence) and only the visible blended triangles are sorted.
     std::vector<DrawCluster> map_opaque_clusters, map_blend_clusters;
     std::vector<ClusterGroup> map_opaque_groups, map_blend_groups; // runs of one retail model (group_clusters)
+    std::vector<CurtainQuad> map_curtains;   // the district's anti-frustum quads (VisualMapData::curtains)
+    std::vector<AntiFrustum> anti_frustums;  // this frame's selection
     CulledRanges map_opaque_visible, map_blend_visible;
     std::array<Buffer, frames_in_flight> map_indirect{};
     std::array<VkDrawIndexedIndirectCommand*, frames_in_flight> map_indirect_mapped{};
@@ -456,7 +458,7 @@ struct VulkanRenderer::Impl {
     bool render_stats = false;
     std::uint32_t stats_frames = 0;
     double stats_draw_calls = 0, stats_draw_items = 0, stats_map_triangles = 0, stats_map_ranges = 0, stats_visible_clusters = 0,
-           stats_area_culled = 0, stats_blend_triangles = 0, stats_cull_ms = 0, stats_primitives = 0;
+           stats_area_culled = 0, stats_blend_triangles = 0, stats_cull_ms = 0, stats_primitives = 0, stats_curtain_culled = 0, stats_anti = 0;
     VkQueryPool stats_pool = VK_NULL_HANDLE; // pipeline statistics: input-assembly primitives over the whole frame
     std::array<bool, frames_in_flight> stats_written{};
     VkDescriptorSetLayout map_set_layout = VK_NULL_HANDLE;
@@ -1218,6 +1220,8 @@ struct VulkanRenderer::Impl {
         stats_map_ranges += static_cast<double>(map_opaque_visible.ranges.size());
         stats_visible_clusters += map_opaque_visible.visible_clusters;
         stats_area_culled += map_opaque_visible.area_culled;
+        stats_curtain_culled += map_opaque_visible.curtain_culled + map_blend_visible.curtain_culled;
+        stats_anti += static_cast<double>(anti_frustums.size());
         stats_blend_triangles += map_blend_drawn / 3;
         stats_cull_ms += cull_ms;
         if (++stats_frames < 120) return;
@@ -1225,11 +1229,12 @@ struct VulkanRenderer::Impl {
         std::cout << "RENDER_STATS draw_calls " << stats_draw_calls / n << " draws " << stats_draw_items / n << " primitives "
                   << stats_primitives / n << " map_opaque_triangles " << stats_map_triangles / n << " of " << map_opaque_indices / 3
                   << " map_ranges " << stats_map_ranges / n << " clusters " << stats_visible_clusters / n << " of " << map_opaque_clusters.size()
-                  << " area_culled " << stats_area_culled / n << " map_blend_triangles " << stats_blend_triangles / n << " of "
+                  << " area_culled " << stats_area_culled / n << " curtain_culled " << stats_curtain_culled / n << " anti_frustums " << stats_anti / n
+                  << " of " << map_curtains.size() << " map_blend_triangles " << stats_blend_triangles / n << " of "
                   << map_blend_indices / 3 << " cull_ms " << stats_cull_ms / n << (map_islands ? " islands" : " host_blocks") << '\n';
         stats_frames = 0;
         stats_draw_calls = stats_draw_items = stats_map_triangles = stats_map_ranges = stats_visible_clusters = stats_area_culled =
-            stats_blend_triangles = stats_cull_ms = stats_primitives = 0;
+            stats_blend_triangles = stats_cull_ms = stats_primitives = stats_curtain_culled = stats_anti = 0;
     }
 
     // SKATE3_GPU_TIMING: the frame slot's previous timestamps (its fence has signalled).
@@ -2813,6 +2818,7 @@ struct VulkanRenderer::Impl {
         for (Buffer& b : map_indirect) destroy(b);
         map_indirect_mapped = {};
         map_opaque_clusters.clear(); map_blend_clusters.clear(); map_opaque_groups.clear(); map_blend_groups.clear();
+        map_curtains.clear(); anti_frustums.clear();
         map_opaque_visible = {}; map_blend_visible = {};
         map_blend_drawn = 0; map_islands = false;
         destroy(map_vertices);
@@ -3104,6 +3110,7 @@ struct VulkanRenderer::Impl {
             map_opaque_groups = group_clusters(map_opaque_clusters);
             map_blend_groups = group_clusters(map_blend_clusters);
             map_islands = data.island_clusters != 0;
+            map_curtains = data.curtains;
             map_blend_drawn = data.map_blend_count;
             const VkDeviceSize indirect_size = std::max<std::size_t>(map_opaque_clusters.size(), 1) * sizeof(VkDrawIndexedIndirectCommand);
             for (std::uint32_t f = 0; f < frames_in_flight; ++f) {
@@ -3703,6 +3710,10 @@ struct VulkanRenderer::Impl {
         ClusterCullOptions cull_options;
         cull_options.frustum = p.frustum_cull;
         cull_options.detail = p.detail_cull;
+        // Anti-frustums (TU3 viz curtains), selected each frame from the camera (Frustum::UpdateCullParams 82809E00).
+        if (p.frustum_cull && p.show_map) select_anti_frustums(map_curtains, view, p.curtain_radius, anti_frustums);
+        else anti_frustums.clear();
+        cull_options.anti_frustums = anti_frustums;
         if (p.show_map && map_opaque_indices) {
             cull_clusters(map_opaque_clusters, map_opaque_groups, view, cull_options, map_opaque_visible);
             VkDrawIndexedIndirectCommand* commands_out = map_indirect_mapped[frame];
