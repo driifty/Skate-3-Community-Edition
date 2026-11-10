@@ -967,6 +967,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool camera_invert_x=false,camera_invert_y=false; // ==== camera ==== --camera-invert-x / -y: the front-end options (bytes 193 / 192) the look stick publication negates by
         std::optional<std::filesystem::path> script_path;std::optional<std::uint64_t> script_ticks;
         std::optional<std::filesystem::path> record_dir; // --record DIR: play the script live, one tick and one PNG per frame
+        bool script_live=false; // --script-live 1: play the script in the frame loop at game speed, no PNGs (audio tests)
         std::filesystem::path score_trace; // ==== scoring ==== --score-trace FILE
         std::filesystem::path camera_profile_path="private/camera.s3cam";bool retail_camera=true,camera_goofy=false,camera_shake=true;std::uint64_t camera_trace_every=0;
         bool menu_enabled=true,open_menu=false,open_freeskate_options=false,scene_picker=false;int scene_row=1;bool cas_scene=false,cas_resume=false;viewer::host::PauseMenuOptions menu_options;std::string open_menu_screen,menu_inputs;bool replay_trace=false;XINPUT_GAMEPAD replay_test_pad{};int replay_test_frames=0;
@@ -1178,6 +1179,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             else if(arg=="--script-input") script_path=argv[++i];
             else if(arg=="--script-ticks") script_ticks=std::stoull(argv[++i]);
             else if(arg=="--record") record_dir=argv[++i];
+            else if(arg=="--script-live"){script_live=argv[++i]!=std::string("0");} // --script-live 1: play --script-input in real time (audio tests)
             else if(arg=="--score-trace") score_trace=argv[++i]; // ==== scoring ==== per-tick scoring TSV
             else if(arg=="--pad-record") pad_record=argv[++i];
             else if(arg=="--f8-replay"||arg=="--f8-test-at"||arg=="--replay-test"){ // removed 2026-11-08 (playtest bind clean-up): older launchers still pass it
@@ -1941,6 +1943,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 menu->park_edit().world_spawner=true;
                 menu->park_edit().sim=world_spawner::make_sim(*menu);
             } else menu->park_edit().sim.reset();
+            if(auto& sim=menu->park_edit().sim) // GlobalFEPlaySound(hash << 32): the editors' sp_* / core_* fe records
+                sim->sound=[m=menu.get()](std::uint64_t key){m->queue_fe_sound(static_cast<std::uint32_t>(key>>32));};
             menu->park_world_lookup=[worlds](std::uint64_t id)->std::pair<std::string,std::string>{
                 const auto name=park_session::world_of_template(worlds,id);
                 const auto* w=name.empty()?nullptr:worlds.find(name);
@@ -7171,6 +7175,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // still flailing / sliding may return; once it has settled into its auto respawn it may not (RECOVERED).
             const bool safe=state!=PS::Teleporting&&!wipeout_teleport_pending&&!(publication.state_59&&wipeout_reset_armed_604);
             const auto r=session_marker.tick(set,use,here,safe);
+            if(menu){ // UpdateSessionMarker 82898FC8 -> GlobalFEPlaySound: fe cellphone_place_marker / cellphone_marker_error / cellphone_goto_marker
+                using E=viewer::marker::SessionMarker::Event;
+                if(r.event==E::placed)menu->queue_fe_sound(0xB91C828Fu);
+                else if(r.event==E::refused)menu->queue_fe_sound(0xB602918Cu);
+                else if(r.event==E::teleport)menu->queue_fe_sound(0xD28F7F21u);
+            }
             if(r.event==viewer::marker::SessionMarker::Event::placed){
                 if(tu3){marker_return=*tu3;marker_return->on_board=!off_board;}else marker_return.reset();
                 std::cout<<"MARKER tick "<<lab.ticks()<<" placed at "<<here[3][0]<<','<<here[3][1]<<','<<here[3][2]<<(tu3?(off_board?" (off board)":" (on board)"):" (HOST deck)")<<'\n';
@@ -7294,6 +7304,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // HOST capture: the script plays in the frame loop below (one fixed tick per frame).
                 record_script.emplace(script);record_ticks=count;std::filesystem::create_directories(*record_dir);
                 std::cout<<"RECORD "<<count<<" ticks, one PNG per tick (60 fps) into "<<record_dir->string()<<'\n';
+            } else if(script_live){
+                record_script.emplace(script);record_ticks=count;
+                std::cout<<"SCRIPT_LIVE "<<count<<" ticks at game speed in the frame loop\n";
             } else {
             const auto start_tick=lab.ticks();
             dropper_live::physics_tick(viewer,options.map.stem().string(),0.0); // ==== DMO physics ==== the props join the pool before the first tick
@@ -8233,6 +8246,20 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             const bool held = paused || menu_open || scene_picker || debug_cam.has_value(); // the debug camera freezes the game
             if (held) {
                 accumulator = 0.0;
+            } else if (record_script && !record_dir) {
+                // --script-live: the script feeds the pad of each real-time fixed tick (as a player's pad would), so
+                // sounds play at game speed; the run ends 2 s after the script (HOST test automation).
+                while (accumulator >= step && steps < 8) {
+                    const auto rs=record_tick<record_ticks?record_script->pad(record_tick):viewer::host::ScriptPad{};
+                    record_marker_buttons=rs.buttons;
+                    tick_pads={};tick_pads[0]=gs::PadState{rs.buttons,rs.left_trigger,rs.right_trigger,rs.left_x,rs.left_y,rs.right_x,rs.right_y,false};tick_device=0;
+                    const viewer::host::RawPad raw{rs.left_x,(rs.buttons&(XINPUT_GAMEPAD_A|XINPUT_GAMEPAD_X))!=0,(rs.buttons&XINPUT_GAMEPAD_B)!=0,false,false,false,false,rs.left_y,rs.right_x,rs.right_y};
+                    const auto script_pad=viewer::host::decode(raw,{},XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
+                    control_tick(0.f,script_pad.steer,script_pad.brake);camera_tick(0.f,script_pad.steer);
+                    if(record_tick<record_ticks)++record_tick;else ++record_tail;
+                    accumulator -= step; ++steps;
+                }
+                if (record_tail > 120) { std::cout<<"SCRIPT_LIVE done: "<<record_ticks<<" ticks\n"; break; }
             } else if (record_script) {
                 // --record: exactly one scripted tick per frame, drawn at alpha 1, one PNG each.
                 if (record_tick < record_ticks) {
@@ -9409,6 +9436,8 @@ int main(int argc,char** argv){
     for(;;){std::vector<char*> raw;for(auto& arg:arguments)raw.push_back(arg.data());std::optional<MapTravelRequest> next;
         const int result=run_viewer(static_cast<int>(raw.size()),raw.data(),session,next,arrival,carried_window,carried_renderer,carried_loader);
         if(result||!next){if(result)if(const HWND c=GetConsoleWindow())ShowWindow(c,SW_SHOW);return result;}
+        std::cout<<"TRAVEL next map="<<next->map.string()<<" id="<<next->id<<" resume_career="<<next->resume_career<<" scene="<<next->scene<<" leave_scene="<<next->leave_scene
+                 <<" character="<<next->character.string()<<" physics_mode="<<next->physics_mode<<" park="<<next->park<<" teleport="<<next->teleport<<" skate_with="<<next->skate_with<<std::endl;
         arrival=std::move(next);if(arguments.size()<3)return 1;
         if(arrival->park){ // ==== skate.Park ==== another map (a park world): its own spawn, no mission bundle
             for(std::size_t i=3;i<arguments.size();){if(arguments[i]=="--spawn"||arguments[i]=="--spawn-yaw"||arguments[i]=="--world"||arguments[i]=="--menu-open"||arguments[i]=="--menu-screen"||arguments[i]=="--menu-input"

@@ -101,6 +101,46 @@ the main checkout); build `skate 3 cpp\.TESTING BUILDS\builds\sounds` (VS 2022 g
 
 ## Log
 
+### 2026-11-10 — goal widened: ALL of Skate 3's sounds incl. everything music (user via coordinator)
+
+User goal for today: "start the game sounds going with the goal to implement all of skate 3s sounds
+including everything to do with music thats all the ui elements to do with it too". Load: `--parallel 8`,
+below-normal priority, one hidden viewer, at most 3 builds machine-wide (scripts wait on the count).
+
+- FIXED, the "exit hang": not a hang. `--script-input` pre-simulates the script while loading and the
+  first `SHUTDOWN clean` is the loading window's; the game window then ran on with no script until the
+  runner killed it. New `--script-live 1` plays `--script-input` in the frame loop at game speed (the
+  script feeds each real-time tick's pad) and ends the run 2 s after the script (`SCRIPT_LIVE done`).
+  Also `TRAVEL next ...` is printed when a run returns a map travel.
+- WORKS, live hidden run `live1` (University, `--menu-open 0 --advance-ticks 60 --script-input
+  ride_ollie_kickflip.txt --script-live 1 --audio-out wav:`): 2 pops (sample 1099, Contacts2 4496),
+  3 touchdowns (1051 / 1052, Contacts3 3107 / 7913), Class_Flips posts ollie 28 / kickflip 0, cloth A/B,
+  shoes, skid, ambience zone f50e796ac691f118, `SHUTDOWN clean`, exit 0, `AUDIO_OUT mode=wav
+  streams_opened=44 seconds=15.5 peak=0.439 rms=0.0072`. WAV: rolling bed ~-48 dBFS RMS, the two pops
+  + landings at 5.5-6.5 s and 9-10 s (peaks -9 / -7 dBFS FC), LFE silent.
+- KNOWN (unchanged since 2026-11-01): the general landing impact 1095 reads Contacts MixMap output 13
+  = 0 on every landing, so it is silent (`landing_impact ... gain=0`). Needs the TU3 writer of the
+  Contacts inputs that drive output 13.
+- FE native cues RESOLVED: TU3 `GlobalFEPlaySound` 825DFAF0 takes the 64-bit key of an `fe` record
+  (Apt `Audio.PlaySound` 825A2BC8 lower-cases the name, `Attrib::StringToLowerCaseKey`). The 32-bit
+  constants other sessions noted are one half of that key: low half for the marker / challenge map /
+  park editor cues, high half for editor_select. Matched against `db.big` (`skate3_attrib_field_probe
+  db.big --class fe` now prints each key): placed 0xB91C828F = `cellphone_place_marker`, refused
+  0xB602918C = `cellphone_marker_error`, teleport 0xD28F7F21 = `cellphone_goto_marker`, Back-replay
+  0x394015B6 = `editor_select`, challenge map back / legend / tab = `core_b_button` / `map_legend` /
+  `core_tab`, all 25 park-editor hashes (`sp_*`, `core_*`). Not an fe record: crossbar leave 0x83ADA44B.
+  No 32-bit half repeats across the 237 fe records. PauseMenuHost now plays "FE sound 0x..." cues
+  (`fe_sound_by_hash`, `queue_fe_sound`); main.cpp's session marker queues the three marker cues and the
+  park editor / world spawner `Sim::sound` hook is bound (it was never connected). Not yet run-checked.
+- `.TESTING BUILDS\sounds.bat` written (repo root, `builds\sounds\test-data` save copy, sound ON, living
+  world on, no --hidden). Not launched by me (it plays sound).
+- Music data: the `.mus` streams are XMA2 in EA SNR/SNS (not EALayer3), 44.1 kHz stereo; `ipod.mpf`
+  1380 segments of ~9.5 s (~218 min), `game.mpf` 1074 x ~1.6 s, `world.mpf` 5725 x ~2.5 s; MPF is
+  PathFinder v5.3 (`PFDx` 05 03). `overlays.big` (BIG4) holds stinger .snr files (e.g. Chase_Scratch).
+  Plan: an installer step decodes them with the pinned vgmstream (no native XMA2 decoder; M: has
+  1.5 TB free), the runtime follows TU3's MusicSystem / PathFinder logic. TU3 music research is running
+  in a Sonnet helper (notes: side-session-notes `sounds-music-tu3.md`).
+
 ### 2026-11-09 — setup, findings, data, test output
 
 - Done: worktree / junctions / build dir reused; full Release build of the untouched branch: OK.
@@ -133,14 +173,16 @@ the main checkout); build `skate 3 cpp\.TESTING BUILDS\builds\sounds` (VS 2022 g
   debugger or add a teardown trace; also try `--audio-out null` and the default device path for
   comparison (device path is unchanged code, so it should still exit).
 
+- (2026-11-10: the "hang" was the game running on after a pre-simulated script; see that entry.)
+
 ### Next (pick up here)
 
-0. Fix the exit hang above, rerun `run1`, read the `AUDIO_OUT` line.
-1. Run the hidden ride with `--audio-out wav:` and check: every `*_AUDIO ready` / `AEMS_* ready` /
-   `WORLD_AMBIENCE ready` / `FE_AUDIO ready` line, the per-event logs (pop, landing, touchdown,
-   AEMS_ROLLING, Class_Flips), the `AUDIO_OUT` summary, then `audio_wav_report.py` on the WAV.
-   Fix whatever does not start. Then a menu run (`--menu-input`) for FE cues.
-2. ctest -j 4 in the build dir (expect 162; rerun `animation_pose_stock` alone if it flakes).
-3. Commit, then `.TESTING BUILDS\sounds.bat` (modelled on `cheat-codes.bat` / playtest
-   `_internal\launch.bat`; sound ON, save copy in `builds\sounds\test-data`, no `--hidden`).
-4. Then list item 2 (skating sounds) against TU3: `Sk8::Audio::SFXObj_*` in the IDB copy.
+1. Music (biggest gap): TU3 MusicSystem / MusicCore / PathFinder research -> decode step for the three
+   MPF/MUS sets -> music stream player through `s3_waveOut*` -> MusicSystem modes / triggers / fades /
+   ducking -> Music Player natives (real song info, play / prev / next / shuffle / playlist edit) ->
+   profile save (SaveMusicPlayer playlist) -> now-playing popup.
+2. Run-check the FE hash cues (marker place / goto with `--menu-input` or a scripted LB + D-pad).
+3. Contacts output 13 (general landing impact silent), then the absent skating classes (seams, wind /
+   rattles, body slide, bails / body collisions, hand grabs, whoosh, Treatment).
+4. FE: the rest of the 237 fe records (which screens play which), Replay Editor audio channels.
+5. World: emitters / crowd / speakers, peds, traffic, NPC skaters, speech.

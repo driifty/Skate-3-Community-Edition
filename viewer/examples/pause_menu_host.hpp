@@ -120,6 +120,9 @@ inline std::vector<std::string> saved_character_unlocks(const assets::NativeUnlo
 
 class PauseMenuHost {
 public:
+    // A native Sk8::FE::GlobalFEPlaySound cue (one 32-bit half of its `fe` record key, see fe_sound_by_hash), played
+    // through the sk8_menu bank on the next frame, e.g. the session marker's cellphone_place_marker 0xB91C828F.
+    void queue_fe_sound(std::uint32_t hash){char b[24];std::snprintf(b,sizeof b,"FE sound 0x%08X",hash);native_sounds_.emplace_back(b);}
     // Returns null when no core_menu movie is available (the host runs without a menu).
     static std::unique_ptr<PauseMenuHost> load(PauseMenuOptions o) {
         if(o.menu_base) o.menu_base=resolve_demo_asset(*o.menu_base);
@@ -598,9 +601,10 @@ public:
         if(!replay_active())replay_pad_seeded_=false;
         if(!tu3_editor&&pressed(XINPUT_GAMEPAD_BACK)){ // ==== replay editor ==== Back during play (research/REPLAY_EDITOR.md "Back")
             if(const char* refused=back_replay_refusal(buttons)){if(replay_trace_)std::cout<<"BACK_REPLAY refused: "<<refused<<'\n';}
-            else if(pause_fe->open_screen_alone("ReplayEditor")) // Flow message 144 -> StateReplay -> FE state 12, no Start hub under it
-                std::cout<<"BACK_REPLAY open (Flow message 144, FE state 12 alone; FE sound 0x394015B6, record name not recovered: not played; "
-                         <<replay_rec_.size()<<" recorded frames)\n";
+            else if(pause_fe->open_screen_alone("ReplayEditor")){ // Flow message 144 -> StateReplay -> FE state 12, no Start hub under it
+                queue_fe_sound(0x394015B6u); // fe editor_select (key 394015B6'8783BE9E)
+                std::cout<<"BACK_REPLAY open (Flow message 144, FE state 12 alone; FE sound editor_select; "
+                         <<replay_rec_.size()<<" recorded frames)\n";}
         }
         if (!tu3_editor&&pause_fe->active()&&!replay_active()) { // the replay editor reads the pad itself (replay_frame)
             if (pressed(XINPUT_GAMEPAD_A)) pause_fe->input(FeInput::select);
@@ -617,9 +621,14 @@ public:
         if(options_)options_->free_play=crossbar_model->mode().key.starts_with("FreePlay");
         pause_fe->update(dt);
         auto dispatch_sound=[&](const std::string& cue){
-            if(!frontend_sound||!sound_db||mute_audio||!cue.starts_with("FE_SOUND_"))return;
-            auto record=cue.substr(9);std::transform(record.begin(),record.end(),record.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
-            const auto* c=sound_db->find_collection("fe",record);if(!c){std::cout<<"FE_SOUND_NO_RECORD "<<record<<'\n';return;}
+            if(!frontend_sound||!sound_db||mute_audio)return;
+            std::string record;const assets::AttribCollection* c=nullptr;
+            if(cue.starts_with("FE_SOUND_")){
+                record=cue.substr(9);std::transform(record.begin(),record.end(),record.begin(),[](unsigned char ch){return static_cast<char>(std::tolower(ch));});
+                c=sound_db->find_collection("fe",record);
+            }else if(cue.starts_with("FE sound 0x")){c=fe_sound_by_hash(static_cast<std::uint32_t>(std::stoul(cue.substr(11),nullptr,16)));if(c)record=sound_db->name(c->key);else record=cue;}
+            else return;
+            if(!c){std::cout<<"FE_SOUND_NO_RECORD "<<record<<'\n';return;}
             const auto id=sound_db->resolve_field(*c,0x8FCC7EF9B9208858ull),level=sound_db->resolve_field(*c,0x875BA75341DC8391ull);
             if(!id||!id->value||!level||!level->value){std::cerr<<"FE_SOUND_INVALID_RECORD "<<record<<'\n';return;}
             const auto sample=id->value->as_int32();const float gain=level->value->as_float();if(sample<1||gain<=0.f)return;
@@ -632,6 +641,7 @@ public:
             std::cout<<"FE_SOUND_PLAY "<<record<<" sample="<<sample<<" frames="<<pcm.size()/6
                      <<" nonzero_samples="<<nonzero<<" peak="<<peak<<'\n';
         };
+        for(const auto& cue:std::exchange(native_sounds_,{}))dispatch_sound(cue);
         for(const auto& cue:crossbar->take_sounds())dispatch_sound(cue);
         if(challenge_map)for(const auto& cue:challenge_map->take_sounds())dispatch_sound(cue);
         if(hud_central){for(const auto& cue:hud_central->sounds)dispatch_sound(cue);hud_central->sounds.clear();}
@@ -1596,6 +1606,18 @@ private:
     std::unique_ptr<assets::AttribDatabase> sound_db;
     std::unique_ptr<viewer::FrontendSound> frontend_sound;
     std::unique_ptr<viewer::audio::MixMapRuntime> mixmap_audio;
+    std::vector<std::string> native_sounds_; // queue_fe_sound: native GlobalFEPlaySound cues, played on the next frame
+    // RECOVERED: TU3 names a native FE cue by the 64-bit key of its `fe` record (GlobalFEPlaySound 825DFAF0; Apt
+    // Audio.PlaySound hashes the lower-cased record name, Attrib::StringToLowerCaseKey). The constants noted from native
+    // callers are one 32-bit half of that key (low for core_b_button / map_legend / core_tab / the cellphone_* marker cues,
+    // high for editor_select), so either half is matched; no half repeats across the 237 records (checked 2026-11-10).
+    const assets::AttribCollection* fe_sound_by_hash(std::uint32_t h) const {
+        if(!sound_db)return nullptr;
+        static const auto fe=assets::attrib_hash64("fe");
+        for(const auto& c:sound_db->collections())
+            if(c.class_key==fe&&(static_cast<std::uint32_t>(c.key)==h||static_cast<std::uint32_t>(c.key>>32)==h))return &c;
+        return nullptr;
+    }
     float audio_volume=1.f;
     bool mute_audio=false;
     std::size_t logged_events=0, logged_map_events=0, logged_fe_events=0;
