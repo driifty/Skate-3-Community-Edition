@@ -101,6 +101,41 @@ the main checkout); build `skate 3 cpp\.TESTING BUILDS\builds\sounds` (VS 2022 g
 
 ## Log
 
+### 2026-11-10 (night) — board rattle, clothing, bail body hits, Replay Editor cues (user: "why tf are you stopping")
+
+Research notes added to the coordinator's side-session-notes folder: `sounds-body-tu3.md` (body slide, cloth falls,
+bail / body collisions, hand grabs, foot drag; TU3 addresses), `sounds-music-modes-tu3.md` (chase / race / DJ zones /
+Replay Editor music / overlays / Music MixMap inputs). The user's Rust re-implementation
+(`skate 3 recomp/crates/skate-audio`, `skate-game/src/game_audio`) models most player SFX and the world sources; the
+helpers checked it against TU3 (it matches on clothing, body impacts, rattle) and the port adapts from it with the GPL
+attribution already in docs/licenses.
+
+- WORKS, board rattle (cef6edc): `viewer/src/aems_board_rattle.hpp`. SFXObj_SkateBoard::UpdateRolling 824C6198 re-posts
+  Rolling_Rattle_Class (Rolling_Rattles.abk, ctor 824B0248) on every push plant while the primary truck routes a grain
+  surface; speed word = clamp01((v - 1) x 3.6 / surface MaxSpeed 0x12275AA8AC4A63FB) x 10000, rattle surface by surface
+  key; UpdateRattle 824C80C0 drives it from the SkateBoard object (0x40010000). Also SkateBoard DMix input 4 = foot
+  braking or pushing (UpdateRolling). The push "foot strike" CTL +0x14F is a one-frame event (HandleLegFoley plays its
+  push-down Splice on it). Hidden push run: one post per plant, PCM active. aud_senseofspeed has no field 0x8CDED925, so
+  w11 = 0 in TU3 too.
+- WORKS, clothing (293a5d2): push foley (sk8_foley 73 on the push stroke, 74 per plant, eEQChain bus 0;
+  CollisionAudioOutput::update_push_foley); `viewer/src/aems_clothing.hpp` c_cloth_falls on the bail's rising edge
+  (output peak 0.0067 in a late-flip bail) and c_body_slide from the skeleton-collision regions (posts and runs; its Player
+  node does not trigger yet, so not audible: next step is to trace its program with SKATE3_AEMS_DEBUG=1). The AEMS
+  interpreter gained opcode 14 (envelope).
+- WORKS, bail body hits (94636c4): CollisionAudioOutput::update_body = Contacts::CheckForBodyCollisions 824BC188. Six
+  body regions' impacts (|dv . normal| x part weight x 10, 4-frame max, x the bridge speed graph) post head / torso /
+  arms / legs against the touched surface through the collision-message pipeline, plus band-2 second message, cloth
+  contact and bone-crack / bone-snap / face-hit sweeteners. Hidden late-flip bail: posts on all six regions with audible
+  Skate_Collisions voices. Not modelled: the first-hit torso message, the Hall of Meat layer (HOM_Set_1..5), bail grunt.
+- Replay Editor (7f351b5): the eight TU3 cues of ProcessEditTimeLineInput 82612C28 (editor_x / b / a_button,
+  editor_edit_clip, core_error, editor_left / right / down_marker). Not run-checked: the hidden setup records no take.
+- Music: SFXObj_Music in0 = 32767 (no music zone). The FE volume output reads only in5 (explain tree).
+- Test recipes: `bail_flip.txt` (spawn 10 m above the University spawn, late kickflip at tick 78 -> WipeoutGround) is the
+  reliable bail; a plain 10 m drop lands cleanly.
+- Not started, findings in the notes: chase / race music need PathFinder events (path_mpf.hpp parses nodes and
+  branches only) and game states the port lacks (no security chase, races not playable); DJ zones need the map emitter
+  volumes (next: the `.ems` emitter port, which also gives music zones and reverb zones).
+
 ### 2026-11-10 (evening) — wind, wheel spin, more FE cues (user: "just keep going ... add as much as possible")
 
 - WORKS, wind (commit d1d22fe): `viewer/src/aems_sense_of_speed.hpp` = SFXObj_SenseOfSpeed. SenseOfSpeed_rattle above
