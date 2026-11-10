@@ -34,6 +34,7 @@ struct BoardAudioSpatialFrame {
     std::array<float, 3> com_position{}, com_velocity{}, board_position{}, board_velocity{};
     float steering_turn{};
     bool braking{}, special{}, trick_active{}, soft_wheels{}, manual_balance{}, on_foot{};
+    bool pushing{}; // PlayerPhysics mbIsGenerallyPushing (the held push)
 };
 
 struct ClassRollingPatchUpdate {
@@ -437,6 +438,8 @@ public:
             const bool on_metal = ids[0] == 9;
             mixmap_->set_input(board, 0, surface_pulse ? 32767 : 0);
             mixmap_->set_input(board, 6, on_metal ? 32767 : 0);
+            // UpdateRolling 824C6198: SkateBoard DMix input 4 = 0x7FFF while foot braking or generally pushing.
+            mixmap_->set_input(board, 4, spatial.braking || spatial.pushing ? 32767 : 0);
             mixmap_->set_input(mixmap_keys::obj(1, 9, 0), 0, spatial.on_foot ? 32767 : 0);
             write_objpos(mixmap_keys::ctl(1, 1, 0), 0, spatial, spatial.com_position, spatial.com_velocity);
             write_objpos(mixmap_keys::ctl(1, 2, 0), 1, spatial, spatial.board_position, spatial.board_velocity);
@@ -727,6 +730,8 @@ public:
         return mixmap_ ? mixmap_->level(mixmap_keys::obj(0, 1, 0), vol_type) : 32767;
     }
     // Any MixMap object's current outputs (SFXObj GetVolumeFromMixer / GetAzimuthFromMixer / GetPitchFromMixer).
+    // The primary truck's (wheel 0) surface id from the last update (TU3 sub_824C82A8; 14 = no contact).
+    std::int32_t primary_surface() const { std::lock_guard lock(mutex_); return previous_surfaces_[0]; }
     std::int32_t mix_level(std::uint32_t key, std::size_t id) { std::lock_guard lock(mutex_); return mixmap_ ? mixmap_->level(key, id) : 0; }
     std::int32_t mix_raw(std::uint32_t key, std::size_t id) { std::lock_guard lock(mutex_); return mixmap_ ? mixmap_->raw(key, id) : 0; }
     std::int32_t mix_pitch(std::uint32_t key, std::size_t id) { std::lock_guard lock(mutex_); return mixmap_ ? mixmap_->pitch_4096(key, id) : 4096; }
