@@ -56,6 +56,53 @@ class CollisionAudioOutput {
     std::array<std::unique_ptr<SplicePlayback>, 3> foot_tap_voices_{};
     std::array<bool, 3> foot_tap_voice_active_{};
     mutable std::mutex foot_tap_mutex_;
+    // SFXObj_Contacts take-off / landing Splices, RECOVERED: TakeOffGround 824B9CC8 (pop mOllie.mpOllie, scrape mpScrape,
+    // mpOllieL4) and LandGround 824BA630 (mpLandL4) start them at volume 0; UpdateJumpsAndLands 824BE1B8 then sets, every
+    // frame until the Splice ends, vol = trunc(Contacts output N x factor) / 32767, pitch = output 1 / 4096 and azimuth =
+    // raw output 0 x 360 / 65535 (outputs: pop 2 x the per-material/level factor, scrape 7, ollie L4 12, land L4 13).
+    // HOST: rendered dry on the Contacts 5.1 stream (the pop's reverb submix voice is not modelled); one frame later than
+    // TU3, because the port's MixMap tick runs before the collision update.
+    struct OwnedVoice {
+        std::unique_ptr<SplicePlayback> voice;
+        std::size_t level_output{};
+        float factor{1.f};
+        std::uint32_t id{};
+        const char* label{};
+        std::int32_t max_level{};
+        int updates{};
+    };
+    std::vector<OwnedVoice> owned_voices_; // foot_tap_mutex_
+    std::uint64_t owned_voice_ends_{}, owned_voice_audible_{};
+
+    void start_owned(std::uint32_t id, std::size_t level_output, float factor, const char* label, BoardRollingAudio& mixmap) {
+        if (!banks_[0]) return;
+        const auto out = mixmap.contacts_current_mix_output(level_output);
+        std::lock_guard lock(foot_tap_mutex_);
+        auto voice = banks_[0]->start_playback(id, {0.f, static_cast<float>(out.pitch) * kInv4096, out.pan_degrees, 0.f});
+        owned_voices_.push_back({std::make_unique<SplicePlayback>(std::move(voice)), level_output, factor, id, label, 0});
+        ++voices_started_;
+        std::cout << "CONTACTS_VOICE start " << label << " sample=" << id << " output=" << level_output << " factor=" << factor << '\n';
+    }
+    void update_owned_voices(float dt, BoardRollingAudio& mixmap) {
+        std::lock_guard lock(foot_tap_mutex_);
+        for (auto it = owned_voices_.begin(); it != owned_voices_.end();) {
+            const auto out = mixmap.contacts_current_mix_output(it->level_output);
+            static const bool explain = [] { char* v = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&v, &n, "SKATE3_MIXMAP_EXPLAIN") == 0 && v; std::free(v); return on; }(); // diagnostics: the output's MixMap tree
+            if (explain && it->updates < 3)
+                std::cout << "MIXMAP_EXPLAIN " << it->label << " frame " << it->updates << " Contacts output " << it->level_output << ":\n"
+                          << mixmap.contacts_explain(it->level_output);
+            ++it->updates;
+            const auto level = static_cast<std::int32_t>(std::trunc(static_cast<float>(out.level) * it->factor));
+            it->max_level = std::max(it->max_level, level);
+            it->voice->update({static_cast<float>(level) * kInv32767 * mixmap.master_gain() * user_gain_,
+                               static_cast<float>(out.pitch) * kInv4096, out.pan_degrees, 0.f}, dt);
+            if (it->voice->alive()) { ++it; continue; }
+            ++owned_voice_ends_;
+            if (it->max_level > 0) { ++owned_voice_audible_; ++nonzero_voices_; }
+            std::cout << "CONTACTS_VOICE end " << it->label << " sample=" << it->id << " max_level=" << it->max_level << '\n';
+            it = owned_voices_.erase(it);
+        }
+    }
     std::array<float, 2> scuff_remaining_{};
     std::uint64_t foot_scuff_posts_{};
     // IsDark (Processed2484 0x00200000) this frame and the Contacts +484 latch
@@ -77,6 +124,10 @@ class CollisionAudioOutput {
             if (!voice->alive()) voice.reset();
         }
         eq_bus1_.process_streaming(block.data(), block.size());
+        if (owned_voices_.empty()) return;
+        std::array<float, 256 * 6> dry{}; // the take-off / landing Splices do not use the taps' eEQChain bus 1
+        for (auto& v : owned_voices_) if (v.voice) v.voice->render_block(dry.data(), 256);
+        for (std::size_t i = 0; i < block.size(); ++i) block[i] += dry[i];
     }
 
     void post_player_foley(std::uint32_t id, const char* event, float base_gain,
@@ -207,21 +258,18 @@ class CollisionAudioOutput {
         auto selector = contact_jump_velocity > 0.42f ? 2u : contact_jump_velocity > 0.25f ? 1u : 0u;
         const auto audio_trick_id = tuning_.audio_trick_id(scorable_name);
         if (audio_trick_id == 33 || audio_trick_id == 34) selector = 0;
-        const auto pop_output = mixmap.contacts_current_mix_output(2);
+        // TakeOffGround 824B9CC8: the pop Splice, then DMix input 0 = 0x7FFF (the take-off trigger the Contacts envelopes
+        // start from), the scrape, the local ollie L4; all at volume 0, driven by UpdateJumpsAndLands (OwnedVoice).
         const float pop_tuning = (hollow ? kPopGainHollow : kPopGain)[selector];
-        const float pop_gain = std::trunc(static_cast<float>(pop_output.level)*pop_tuning) * kInv32767 * mixmap.master_gain();
         const auto pop_id = (hollow ? kPopIdsHollow : kPopIds)[selector];
-        render_contacts_voice(pop_id, pop_output, pop_gain, "pop");
-
-        // The retail takeoff roll is a separate layer, not a substitute for pop.
-        if(audio_trick_id!=-1){
-            const auto roll_output=mixmap.contacts_current_mix_output(7);
-            render_contacts_voice(1111,roll_output,static_cast<float>(roll_output.level)*kInv32767*mixmap.master_gain(),"takeoff_roll");
-        }
-
-        const auto ollie_output = mixmap.contacts_current_mix_output(12);
-        const float ollie_gain = static_cast<float>(ollie_output.level) * kInv32767 * mixmap.master_gain();
-        render_contacts_voice(1096, ollie_output, ollie_gain, "ollie");
+        start_owned(pop_id, 2, pop_tuning, "pop", mixmap);
+        ++takeoff_posts_;
+        mixmap.contacts_set_input(0, 32767);
+        // The retail takeoff roll is a separate layer, not a substitute for pop. PROVISIONAL selection (the port's
+        // audio-trick gate); TU3 picks mpScrape by player speed thresholds and the trick type (aud_contacts_default).
+        if(audio_trick_id!=-1)start_owned(1111, 7, 1.f, "takeoff_roll", mixmap);
+        start_owned(1096, 12, 1.f, "ollie", mixmap);
+        ++ollie_posts_;
         std::cout << "COLLISION_AUDIO takeoff jump_velocity=" << jump_velocity
                   << " contacts_jump_velocity=" << contact_jump_velocity << " selector=" << selector
                   << " hollow=" << hollow << " soft_wheels=" << soft_wheels
@@ -483,31 +531,18 @@ class CollisionAudioOutput {
         const std::int32_t bucket = bucket_factor >= tuning_.wheel_bucket_high ? 2
                                   : bucket_factor >= tuning_.wheel_bucket_low ? 1 : 0;
         const std::int32_t bucket_class = bucket == 2 ? 32767 : bucket == 1 ? 16000 : 0;
-        const auto output = mixmap.landing_contact_mix_output(bucket_class,
-            material && material->landing, position, spatial, dt);
-        // Contacts13 gates this layer. Zero must stay silent: replacing it with
-        // unity stacks a full-level impact on the per-wheel touchdown layers.
-        const float owner_gain = static_cast<float>(output.level) * kInv32767;
-        const float gain = owner_gain * mixmap.master_gain();
-        const float pitch = static_cast<float>(output.pitch) * kInv4096;
-        banks_[0]->render(1095, gain * user_gain_, pitch, output.pan_degrees);
-        const auto& pcm = banks_[0]->pcm();
-        std::size_t nonzero = 0;
-        std::int16_t peak = 0;
-        for (const auto sample : pcm) {
-            nonzero += sample != 0 ? 1u : 0u;
-            peak = std::max<std::int16_t>(peak, static_cast<std::int16_t>(std::abs(static_cast<int>(sample))));
-        }
-        banks_[0]->play();
+        // LandGround 824BA630: DMix input 1 = 0x7FFF (the landing trigger; CheckForJumpsAndLands clears it next frame),
+        // input 6 with the landing-material pair, input 2 = the landing class; the local mpLandL4 Splice starts at volume
+        // 0 and follows Contacts output 13 (OwnedVoice). Before 2026-11-10 the port rendered it once at the output's
+        // first-tick value, which is always 0 (no envelope yet), so the impact never sounded.
+        (void)position; (void)spatial; (void)dt;
+        mixmap.contacts_set_input(1, 32767);
+        if (material && material->landing) mixmap.contacts_set_input(6, 32767);
+        mixmap.contacts_set_input(2, bucket_class);
+        start_owned(1095, 13, 1.f, "land", mixmap);
         ++landing_impacts_;
-        ++voices_started_;
-        nonzero_voices_ += nonzero > 0 ? 1u : 0u;
-        peak_sample_ = std::max(peak_sample_, static_cast<float>(peak) / 32768.f);
-        std::cout << "COLLISION_AUDIO landing_impact sample=1095 surface=" << material_id
-                  << " bucket=" << bucket << " level=" << output.level
-                  << " gain_source=Contacts13 gain=" << gain
-                  << " pitch=" << pitch << " pan=" << output.pan_degrees
-                  << " nonzero=" << nonzero << " peak=" << peak << '\n';
+        std::cout << "COLLISION_AUDIO landing_impact sample=1095 surface=" << material_id << " bucket=" << bucket
+                  << " gain_source=Contacts13 (per frame)\n";
         return true;
     }
 
@@ -750,6 +785,11 @@ public:
                         const BoardAudioSpatialFrame& spatial,
                         BoardRollingAudio& mixmap) {
         const float frame_dt = std::isfinite(dt) && dt > 0.f ? dt : 1.f / 60.f;
+        // CheckForJumpsAndLands 824B90D8 clears Contacts inputs 0 / 1 / 6 every frame (the previous frame's triggers were
+        // consumed by this frame's MixMap tick), then the take-off / landing posters set them again; UpdateJumpsAndLands
+        // then drives the Splices from the outputs.
+        mixmap.contacts_clear_triggers();
+        update_owned_voices(frame_dt, mixmap);
         const bool entering_air = !was_air_ && airborne;
         const bool landed = was_air_ && !airborne;
         if (!airborne) {

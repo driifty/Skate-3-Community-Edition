@@ -575,6 +575,9 @@ public:
         if (!mixmap_) return out;
         constexpr auto key = mixmap_keys::obj(1, 1, 0);
         constexpr auto position_key = mixmap_keys::ctl(1, 1, 0);
+        // HOST extra tick (TU3's wheel hits follow GetVolForWheelHit per frame instead): keep the take-off / landing
+        // triggers (inputs 0 / 1 / 6) out of it and put them back for the frame's own tick.
+        const std::array<std::int32_t, 3> triggers{mixmap_->input(key, 0), mixmap_->input(key, 1), mixmap_->input(key, 6)};
         mixmap_->set_input(key, 0, 0);
         mixmap_->set_input(key, 1, 0);
         mixmap_->set_input(key, 2, landing_bucket_class);
@@ -582,6 +585,9 @@ public:
         write_objpos(position_key, 3, spatial_input, position, spatial_input.board_velocity);
         const float dt = std::isfinite(delta_seconds) && delta_seconds > 0.f ? delta_seconds : 1.f / 60.f;
         mixmap_->tick(dt);
+        mixmap_->set_input(key, 0, triggers[0]);
+        mixmap_->set_input(key, 1, triggers[1]);
+        mixmap_->set_input(key, 6, triggers[2]);
         out.level = mixmap_->level(key, 3);
         out.pitch = mixmap_->pitch_4096(key, 1);
         out.pan_degrees = static_cast<float>(mixmap_->raw(key, 0)) * (360.f / 65535.f);
@@ -698,6 +704,22 @@ public:
         return row ? (*row)[3] : 0;
     }
 
+    // SFXObj_Contacts DMix inputs, written without a tick: the next frame's update() tick consumes them, as TU3's
+    // writers (CheckForJumpsAndLands 824B90D8 / TakeOffGround / LandGround) run before its MixMap tick.
+    void contacts_set_input(std::size_t id, std::int32_t value) {
+        std::lock_guard lock(mutex_);
+        if (mixmap_) mixmap_->set_input(mixmap_keys::obj(1, 1, 0), id, value);
+    }
+    std::string contacts_explain(std::size_t output) {
+        std::lock_guard lock(mutex_);
+        return mixmap_ ? mixmap_->explain(mixmap_keys::obj(1, 1, 0), output) : std::string();
+    }
+    // CheckForJumpsAndLands clears the take-off (0), landing (1) and landing-material (6) triggers every frame.
+    void contacts_clear_triggers() {
+        std::lock_guard lock(mutex_);
+        if (!mixmap_) return;
+        for (const std::size_t id : {0u, 1u, 6u}) mixmap_->set_input(mixmap_keys::obj(1, 1, 0), id, 0);
+    }
     CollisionMixOutput contacts_current_mix_output(std::size_t level_output) {
         std::lock_guard lock(mutex_);
         CollisionMixOutput out{0, 4096, 0.f};
