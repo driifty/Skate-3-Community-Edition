@@ -85,7 +85,9 @@ std::uint32_t StfsPackage::next_block(std::uint32_t block) const {
     if (allocated <= kPerTable) at += std::uint64_t(b[0x37B] & 2) << 0xB;
     else {
         const std::uint64_t level1 = first_table_ + (std::uint64_t(step) << 12) + (std::uint64_t(b[0x37B] & 2) << 0xB);
-        const auto status = b[level1 + std::uint64_t(block / kPerTable) * 0x18 + 0x14];
+        const std::uint64_t status_at = level1 + std::uint64_t(block / kPerTable) * 0x18 + 0x14;
+        if (status_at >= b.size()) throw std::runtime_error("STFS: hash table outside the package");
+        const auto status = b[status_at];
         at += std::uint64_t(status & 0x40) << 6;
     }
     return be24(b, at + 0x15);
@@ -104,7 +106,7 @@ const StfsFile* StfsPackage::find(std::string_view name) const {
 
 std::vector<std::uint8_t> StfsPackage::read(const StfsFile& f) const {
     std::vector<std::uint8_t> out;
-    out.reserve(f.size);
+    out.reserve(std::min<std::size_t>(f.size, bytes_.size())); // the size is the file's claim: never reserve past the package
     std::uint32_t block = f.first_block;
     for (std::uint32_t n = 0; out.size() < f.size; ++n) {
         if (n > f.blocks + 1) throw std::runtime_error("STFS: " + f.name + " runs past its block count");
