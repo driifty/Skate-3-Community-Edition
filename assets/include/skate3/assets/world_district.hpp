@@ -37,6 +37,9 @@ struct DistrictLoadOptions {
     // Called on a decode thread for every unique Pres / Sim asset (its first copy) with the decoded bytes, so other readers (cull data,
     // DMOs) take their part from the same read instead of indexing the archive again. `stream` is "Pres" or "Sim". Must be thread-safe.
     std::function<void(std::string_view stream, const AtocRecord&, std::span<const std::uint8_t>)> on_asset;
+    // Texture names this stream's materials use but does not hold, resolved from another stream (the proxy world's trees and
+    // alpha-tested models use the full district's textures: pass that District::textures). Appended to the map, shared.
+    const std::unordered_map<std::string, std::shared_ptr<const GpuTexture>>* shared_textures = nullptr;
 };
 
 struct DistrictReadStats {
@@ -58,6 +61,15 @@ struct District {
 
 // Reads the district. Throws std::runtime_error on structural errors in the stream.
 District load_district(WorldArchive&, const DistrictLoadOptions& = {});
+
+// The district's proxy world: content/proxy<D>_100_Proxy.big, stream directory <D>_100_Proxy (University, Downtown, Industrial; one
+// low-detail model per 100 m Pres cell, cPres_<x>_<z>_high_proxy.xsf, materials proxyworld.default + tree / alpha-tested models).
+// TU3 draws it beyond the 5 x 5 full-detail Pres cells around the skater (cProxyWorldManager sub_8247E3D8 / sub_8247E520,
+// research/WORLD_STREAMING_TEXTURES.md 3); read here like the district (Pres only, no collision), with the textures it shares with
+// the district taken from `full` (its District::textures) when given. `District::sources` gives each proxy mesh its cell.
+// nullopt when the district has no proxy archive.
+std::optional<District> load_proxy_district(const std::filesystem::path& data_dir, std::string_view district_stem, const District* full = nullptr,
+                                            unsigned workers = 4);
 
 class AttribDatabase;
 // The district's start, as the converter's map_starts.prepare chose it (HOST choices kept for parity; the data is retail): the

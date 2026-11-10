@@ -176,7 +176,40 @@ int main(int argc, char** argv) try {
         else if (std::string(argv[i]) == "--native") native = true;
     }
     for (int i = 4; i < argc; ++i)
-        if (std::string(argv[i]) == "--rx2-info" && i + 2 < argc) { // one RX2 of an archive: materials (shader, texture refs), meshes, textures
+        if (std::string(argv[i]) == "--proxy") { // the district's proxy stream (content/proxy<D>_100_Proxy.big) read like the district
+            const std::string name = argv[2];
+            WorldArchive full_world(argv[1], name);
+            DistrictLoadOptions textures_only;
+            textures_only.models = textures_only.collision = false;
+            const District full = load_district(full_world, textures_only); // the district's textures, which the proxy models share
+            const auto t0 = std::chrono::steady_clock::now();
+            const auto proxy = load_proxy_district(argv[1], name, &full);
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            if (!proxy) { std::printf("proxy %s: none\n", name.c_str()); return 1; }
+            const District& d = *proxy;
+            std::printf("proxy %s: %zu cells, %zu models, %zu meshes, %zu vertices, %zu triangles, %zu textures, %.1f MB read, %.0f ms, notes %zu\n",
+                        d.map.name.c_str(), d.stats.pres_cells, d.stats.models, d.stats.meshes, d.map.geometry.vertices.size(),
+                        d.map.geometry.indices.size() / 3, d.map.textures.size(), d.stats.bytes_read / 1048576.0, ms, d.notes.size());
+            for (std::size_t n = 0; n < d.notes.size() && n < 5; ++n) std::printf("  note %s\n", d.notes[n].c_str());
+            std::map<std::string, std::size_t> unresolved; // "<shader> <role>" -> bindings without a texture
+            for (const auto& m : d.map.materials)
+                if (m.retail) for (const auto& b : m.retail->bindings) if (!b.texture) ++unresolved[m.retail->shader + " " + b.role];
+            for (const auto& [k, n] : unresolved) std::printf("  unresolved binding %s: %zu\n", k.c_str(), n);
+            for (std::size_t k = 0; k < d.map.textures.size() && k < 4; ++k) std::printf("  texture name %s %ux%u\n", d.map.textures[k].name.c_str(), d.map.textures[k].width, d.map.textures[k].height);
+            for (const auto& m : d.map.materials)
+                if (m.retail && m.retail->shader == "proxyworld.default") {
+                    for (const auto& p : m.retail->parameters) if (!p.values.empty() && p.values.front().find("0x") != std::string::npos) std::printf("  proxy param %s = %s\n", p.name.c_str(), p.values.front().c_str());
+                    break;
+                }
+            std::map<std::string, std::size_t> shaders;
+            for (const auto& m : d.map.materials) ++shaders[m.retail ? m.retail->shader : std::string("-")];
+            for (const auto& [s, n] : shaders) std::printf("  shader %s: %zu materials\n", s.c_str(), n);
+            std::map<std::string, std::size_t> per_cell;
+            for (const auto& s : d.sources) ++per_cell[s.cell];
+            std::printf("  meshes per cell: %zu cells, e.g. %s %zu\n", per_cell.size(), per_cell.empty() ? "-" : per_cell.begin()->first.c_str(),
+                        per_cell.empty() ? 0 : per_cell.begin()->second);
+            return 0;
+        } else if (std::string(argv[i]) == "--rx2-info" && i + 2 < argc) { // one RX2 of an archive: materials (shader, texture refs), meshes, textures
             const BigArchive big(argv[i + 1]);
             const auto* e = big.find(argv[i + 2]);
             if (!e) { std::printf("not found\n"); return 1; }

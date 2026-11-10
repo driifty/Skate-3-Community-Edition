@@ -472,3 +472,23 @@ Measured (University, `--living-world`: 48 actors, 46 bundles; originals vs `SKA
 | Chris Cole as the player, close view (mean / > 8) | 0.096 / 0.35 % (noise floor 0.053 / 0.16 %) | |
 
 `--living-world --validation`: 0 messages. ctest 163 / 163.
+
+## 12. The proxy world (TU3's far LOD) read from the game data (2026-11-10)
+
+`load_proxy_district(data, stem, full)` (world_district.hpp) reads `content/proxy<D>_100_Proxy.big` (stream directory
+`<D>_100_Proxy`, Pres only, one low-detail model per 100 m cell `cPres_<x>_<z>_high_proxy.xsf`) with the district reader. Its
+materials (`proxyworld.default`, plus `tree.default` / `environmentsimple.alphatest` / `animated.tree` / `environment.default`
+models) name their textures by reference GUID only (the channel strings carry ids no texture is named by), so the reader now falls
+back from the converter's name rule to the material's `texture_refs` GUID -> the texture's reference GUID (`Rx2Texture::guid`); the
+district's own materials all resolve by name as before (University parity unchanged). `District::sources` gives each proxy mesh
+its cell, for drawing the proxy beyond the 5 x 5 full-detail cells.
+
+| proxy | cells | models / meshes | triangles (vs the district) | textures | read |
+|---|---|---|---|---|---|
+| University | 231 | 230 / 882 | 147,879 (9 % of 1,645,617) | 458 | 11.4 MB, 38 ms |
+| Downtown | 237 | 236 / 825 | 105,367 (5.6 % of 1,888,894) | 558 | 9.7 MB, 32 ms |
+| Industrial | 285 | 284 / 550 | 59,837 (7 % of 833,328) | 384 | 10.6 MB, 29 ms |
+
+All their textures resolve (0 notes). Not drawn yet: the draw side (cull-lod) decides per frame which cells show full detail and
+which their proxy, and `proxyworld_defaultPS` is not among the native world programs yet. Check: `skate3_district_check <data>
+<D> - --proxy`.

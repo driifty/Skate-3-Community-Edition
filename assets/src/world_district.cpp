@@ -256,9 +256,13 @@ struct MeshOut {
     SkateMaterial material;   // textures / retail bindings hold texture NAMES until assembly (names[])
     std::array<std::string, 5> texture_names; // albedo, light, normal, -, -
     std::vector<std::string> binding_names;   // per retail binding
+    // The material's texture references (Rx2Material::texture_refs, role -> the texture's reference GUID): the fallback when a name
+    // does not resolve (the proxy world's materials name their textures by GUID only).
+    std::array<std::uint64_t, 3> texture_guids{};
+    std::vector<std::uint64_t> binding_guids;
 };
 struct ModelOut { std::vector<MeshOut> meshes; std::vector<std::string> notes; };
-struct TextureOut { std::vector<std::pair<std::string, std::shared_ptr<const GpuTexture>>> textures; std::vector<std::array<std::uint32_t, 3>> dims; };
+struct TextureOut { std::vector<std::pair<std::string, std::shared_ptr<const GpuTexture>>> textures; std::vector<std::array<std::uint32_t, 3>> dims; std::vector<std::uint64_t> guids; };
 struct RailOut { SkateRail rail; std::uint32_t section_index{}, section_offset{}, rail_index{}; std::uint64_t spline_id{}, type_signature{}; std::uint32_t flags{}, trailing{}, segments{}; };
 struct SimOut { std::vector<std::vector<std::uint8_t>> collision; std::vector<RailOut> rails; };
 
@@ -496,6 +500,13 @@ ModelOut process_model(std::span<const std::uint8_t> data, std::uint64_t asset_i
         m.roughness = .68f;
         m.emissive = 0.f;
         md.texture_names = {albedo, light ? roles["lightmap"] : std::string(), normal, {}, {}};
+        const std::map<std::string, std::uint64_t>* refs = mesh.material_index && *mesh.material_index < arena.materials.size() ? &arena.materials[*mesh.material_index].texture_refs : nullptr;
+        const auto guid_of = [&](std::string_view role) -> std::uint64_t {
+            if (!refs) return 0;
+            const auto it = refs->find(std::string(role));
+            return it == refs->end() ? 0 : it->second;
+        };
+        md.texture_guids = {guid_of("diffuse") ? guid_of("diffuse") : guid_of("transparent"), light ? guid_of("lightmap") : 0, normal.empty() ? 0 : guid_of("normal")};
         m.indirect_strength = light ? .25f : 0.f;
         m.alpha_mode = alpha;
         m.alpha_cutoff = .5f;
@@ -516,6 +527,7 @@ ModelOut process_model(std::span<const std::uint8_t> data, std::uint64_t asset_i
                 b.clamp_u = b.clamp_v = role == "lightmap" || role == "chromaticity" || (role == "decal" && !shader.starts_with("environment.decal_tileable"));
                 r.bindings.push_back(std::move(b));
                 md.binding_names.push_back(name);
+                md.binding_guids.push_back(guid_of(role));
             }
             r.parameters = params;
             char provenance[256];
@@ -714,6 +726,7 @@ District load_district(WorldArchive& world, const DistrictLoadOptions& options) 
                                     if (options.flip_rows) flip_texture_rows(*g);
                                     r.dims.push_back({t.width, t.dimension == 3 ? t.height * 6 : t.height, t.dimension});
                                     r.textures.emplace_back(converter_texture_name(data, e.asset_id, ti), std::move(g));
+                                    r.guids.push_back(t.guid.value_or(0));
                                 }
                                 std::lock_guard l(mutex);
                                 textures.emplace(e.asset_id, std::move(r));
@@ -749,6 +762,11 @@ District load_district(WorldArchive& world, const DistrictLoadOptions& options) 
         }
     }
     std::unordered_map<std::string, std::uint32_t> texture_id;
+    std::unordered_map<std::uint64_t, std::string> guid_name; // a texture's reference GUID -> its name (the first)
+    for (const auto& r : world.table("Pres").records)
+        if (const auto it = textures.find(r.asset_id); it != textures.end())
+            for (std::size_t k = 0; k < it->second.guids.size(); ++k)
+                if (it->second.guids[k]) guid_name.try_emplace(it->second.guids[k], it->second.textures[k].first);
     for (auto& [name, entry] : named) {
         SkateTexture t;
         t.name = name;
@@ -760,11 +778,26 @@ District load_district(WorldArchive& world, const DistrictLoadOptions& options) 
         texture_id[name] = static_cast<std::uint32_t>(map.textures.size());
         district.textures[name] = entry.first;
     }
-    const auto tex = [&](const std::string& name, const std::string& where) -> std::uint32_t {
+    const auto tex = [&](const std::string& name, std::uint64_t guid, const std::string& where) -> std::uint32_t {
+        if (name.empty() && !guid) return 0;
+        if (const auto it = texture_id.find(name); it != texture_id.end()) return it->second;
+        if (const auto g = guid ? guid_name.find(guid) : guid_name.end(); g != guid_name.end()) // by the material's texture reference
+            if (const auto it = texture_id.find(g->second); it != texture_id.end()) return it->second;
         if (name.empty()) return 0;
-        const auto it = texture_id.find(name);
-        if (it == texture_id.end()) { district.notes.push_back(where + ": texture " + name + " is not in the district"); return 0; }
-        return it->second;
+        if (options.shared_textures) // a texture another stream holds (the proxy world's trees use the district's): shared, appended
+            if (const auto s = options.shared_textures->find(name); s != options.shared_textures->end() && s->second) {
+                SkateTexture t;
+                t.name = name;
+                t.width = s->second->width;
+                t.height = s->second->faces == 6 ? s->second->height * 6 : s->second->height;
+                t.colour_space = 1;
+                t.original = s->second;
+                map.textures.push_back(std::move(t));
+                district.textures[name] = s->second;
+                return texture_id[name] = static_cast<std::uint32_t>(map.textures.size());
+            }
+        district.notes.push_back(where + ": texture " + name + " is not in the district");
+        return 0;
     };
     // geometry and materials: models in ATOC order, meshes in order
     map.version = 14;
@@ -781,9 +814,9 @@ District load_district(WorldArchive& world, const DistrictLoadOptions& options) 
         for (auto& md : it->second.meshes) {
             const auto material_id = static_cast<std::uint32_t>(map.materials.size() + 1);
             SkateMaterial m = std::move(md.material);
-            for (std::size_t k = 0; k < 3; ++k) m.textures[k] = tex(md.texture_names[k], m.name);
+            for (std::size_t k = 0; k < 3; ++k) m.textures[k] = tex(md.texture_names[k], md.texture_guids[k], m.name);
             if (m.retail) {
-                for (std::size_t b = 0; b < m.retail->bindings.size(); ++b) m.retail->bindings[b].texture = tex(md.binding_names[b], m.name);
+                for (std::size_t b = 0; b < m.retail->bindings.size(); ++b) m.retail->bindings[b].texture = tex(md.binding_names[b], md.binding_guids[b], m.name);
                 m.retail_definition = retail_bytes(*m.retail);
             }
             map.materials.push_back(std::move(m));
@@ -861,6 +894,23 @@ District load_district(WorldArchive& world, const DistrictLoadOptions& options) 
     district.stats.assemble_ms = ms_since(assemble_began);
     district.stats.total_ms = ms_since(began);
     return district;
+}
+
+std::optional<District> load_proxy_district(const std::filesystem::path& data_dir, std::string_view district_stem, const District* full, unsigned workers) {
+    std::string stem(district_stem);
+    if (lower(stem).starts_with("dist_")) stem = stem.substr(5);
+    std::error_code ec;
+    std::filesystem::path archive;
+    for (std::filesystem::directory_iterator it(data_dir / "content", ec), end; !ec && it != end; it.increment(ec)) // the file's own case (proxyDowntown)
+        if (lower(it->path().filename().string()) == lower("proxy" + stem + "_100_Proxy.big")) { archive = it->path(); break; }
+    if (archive.empty()) return std::nullopt;
+    const std::string folder = archive.stem().string().substr(5); // <D>_100_Proxy as the archive spells it
+    WorldArchive world(WorldStreamLocation{archive, folder});
+    DistrictLoadOptions o;
+    o.workers = workers;
+    o.collision = false;
+    if (full) o.shared_textures = &full->textures;
+    return load_district(world, o);
 }
 
 std::optional<DistrictStart> resolve_district_start(const AttribDatabase& db, const std::filesystem::path& data_dir, std::string_view stream,
