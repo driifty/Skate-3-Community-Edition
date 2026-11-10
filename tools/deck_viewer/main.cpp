@@ -74,6 +74,7 @@
 #include "../../viewer/src/aems_board_slide.hpp"
 #include "../../viewer/src/player_footstep_audio.hpp"
 #include "../../viewer/src/world_ambience_output.hpp"
+#include "../../viewer/src/music_system.hpp"
 #if defined(SKATE3_HAS_MISSIONS)
 #include "../../viewer/examples/mission_host.hpp"
 #include "skate3/missions/career_progress_save.hpp"
@@ -783,6 +784,10 @@ static bool cas_banks_current(std::filesystem::path skater){
 // The config is edited outside the game (controller_config.bat, tools/controller_config); the manager reloads it when the
 // files change.
 std::unique_ptr<skate3::input::pad::Manager> g_pads;
+// ==== music ==== the MusicSystem lives for the whole process (map travel re-enters run_viewer); music_menu is the
+// current scene's pause-menu host, whose localization supplies the song names.
+static std::unique_ptr<viewer::audio::MusicSystem> music_system;
+static viewer::host::PauseMenuHost* music_menu=nullptr;
 int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTravelRequest>& next_map,const std::optional<MapTravelRequest>& arrival,std::shared_ptr<void>& carried_window,std::shared_ptr<void>& carried_renderer,std::unique_ptr<viewer::host::PauseMenuHost>& carried_loader) {
     const auto run_load_began=std::chrono::steady_clock::now();
 #if !defined(SKATE3_HAS_MISSIONS)
@@ -2160,6 +2165,20 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     std::cout<<"WORLD_AMBIENCE ready: native 5-channel beds, retail zones and MixMap controls\n";
                 }catch(const std::exception& e){std::cerr<<"WORLD_AMBIENCE unavailable: "<<e.what()<<'\n';}
             }else std::cout<<"WORLD_AMBIENCE unavailable: needs prepared beds, region pack and MixMap\n";
+            // ==== music ==== Sk8::Audio::MusicSystem (viewer/src/music_system.hpp): one per process, so the song carries across
+            // map travel like TU3's (the loading screen pauses it with the pitch ramp and the next scene resumes it).
+            music_menu=menu.get();
+            if(!music_system){
+                const auto music_decoded=viewer::host::resolve_demo_asset("private/game-audio/music");
+                const auto tu3_image=viewer::host::resolve_demo_asset("private/menu/tu3-mapped.bin");
+                const auto music_dir=options.game_big_dir->parent_path()/"audio/music";
+                if(std::filesystem::is_directory(music_decoded/"ipod")&&std::filesystem::is_regular_file(music_dir/"ipod.mpf")&&std::filesystem::is_regular_file(tu3_image)){
+                    try{
+                        music_system=loading_work([&]{return std::make_unique<viewer::audio::MusicSystem>(music_decoded,music_dir,db_path,tu3_image,
+                            [](std::string_view key){return music_menu?music_menu->localize(key):std::optional<std::u16string>{};});});
+                    }catch(const std::exception& e){std::cerr<<"MUSIC unavailable: "<<e.what()<<'\n';}
+                }else std::cout<<"MUSIC unavailable: needs private/game-audio/music (tools/prepare_audio.py --only music), audio/music/ipod.mpf and private/menu/tu3-mapped.bin\n";
+            }
         }
         if(options.loading_tick)options.loading_tick();
         bool menu_overlays_hidden=false;
@@ -7889,6 +7908,19 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(wheel_skid_audio)wheel_skid_audio->set_user_gain(sfx_gain);
                 if(board_slide_audio)board_slide_audio->set_user_gain(sfx_gain);
                 if(ambience_audio)ambience_audio->set_user_gain(sfx_gain);
+                if(music_system){ // ==== music ==== profile mode, FE state, MixMap inputs, then the per-frame update
+                    const auto& gs=menu->game_settings();
+                    music_system->set_profile_mode(gs.music_mode);
+                    music_system->fe_state(menu->replay_active()?viewer::audio::FeMusicState::replay:menu->cas_open()?viewer::audio::FeMusicState::cac
+                                           :viewer::audio::FeMusicState::in_game);
+                    if(board_audio)board_audio->set_music_inputs(music_system->playing(),gs.music_volume);
+                    const auto level=board_audio?board_audio->music_volume_level(static_cast<std::size_t>(music_system->vol_type()))
+                                                :static_cast<std::int32_t>(std::clamp(gs.music_volume,0.f,1.f)*32767.f);
+                    music_system->update(static_cast<float>(frame_seconds),level);
+                    static bool explained=false; // diagnostics, once: the Music volume output's MixMap tree
+                    if(!explained&&board_audio&&music_system->playing()){explained=true;
+                        std::cout<<"MUSIC volume type "<<music_system->vol_type()<<" level "<<level<<"\n"<<board_audio->music_explain(static_cast<std::size_t>(music_system->vol_type()));}
+                }
                 session.settings=menu->freeskate_options_model();
                 if(menu->take_resume_career_request()){
                     session.active=false;session.recipe="player";session.regular_stance.reset();
@@ -9438,6 +9470,8 @@ int main(int argc,char** argv){
         if(result||!next){if(result)if(const HWND c=GetConsoleWindow())ShowWindow(c,SW_SHOW);return result;}
         std::cout<<"TRAVEL next map="<<next->map.string()<<" id="<<next->id<<" resume_career="<<next->resume_career<<" scene="<<next->scene<<" leave_scene="<<next->leave_scene
                  <<" character="<<next->character.string()<<" physics_mode="<<next->physics_mode<<" park="<<next->park<<" teleport="<<next->teleport<<" skate_with="<<next->skate_with<<std::endl;
+        if(music_system)music_system->fe_state(viewer::audio::FeMusicState::loading); // FrontEndTrigger(Loading): ALL_PAUSE until the next scene's first frame
+        music_menu=nullptr;
         arrival=std::move(next);if(arguments.size()<3)return 1;
         if(arrival->park){ // ==== skate.Park ==== another map (a park world): its own spawn, no mission bundle
             for(std::size_t i=3;i<arguments.size();){if(arguments[i]=="--spawn"||arguments[i]=="--spawn-yaw"||arguments[i]=="--world"||arguments[i]=="--menu-open"||arguments[i]=="--menu-screen"||arguments[i]=="--menu-input"

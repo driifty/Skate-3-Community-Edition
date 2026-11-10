@@ -710,6 +710,26 @@ public:
         std::lock_guard lock(mutex_);
         if (mixmap_) mixmap_->set_input(mixmap_keys::obj(1, 1, 0), id, value);
     }
+    // SFXObj_Music (MixMap 0x40000010 = state 0, object 1; CSTATEMGR_Base::CreateSFX 828DEA00 key rule) inputs from
+    // SFXObj_Music::UpdateParams 824D1208: in5 = 0x7FFF while music really plays; in3 / in4 / in8 / in9 stay 0 in
+    // free skate (special audio state, XMP user music, end of event, state 9). Master (0x40000020) in1 = the user's
+    // music volume x 32767. Written before the frame's tick.
+    void set_music_inputs(bool playing, float music_volume) {
+        std::lock_guard lock(mutex_);
+        if (!mixmap_) return;
+        constexpr auto music = mixmap_keys::obj(0, 1, 0);
+        mixmap_->set_input(music, 5, playing ? 32767 : 0);
+        mixmap_->set_input(mixmap_keys::master, 1, static_cast<std::int32_t>(std::lround(std::clamp(music_volume, 0.f, 1.f) * 32767.f)));
+    }
+    // SFXObj_Music volume output `vol_type` (eMusicVolType 0..8, the mVol array CalcVolume indexes), 0..32767.
+    std::int32_t music_volume_level(std::size_t vol_type) {
+        std::lock_guard lock(mutex_);
+        return mixmap_ ? mixmap_->level(mixmap_keys::obj(0, 1, 0), vol_type) : 32767;
+    }
+    std::string music_explain(std::size_t output) {
+        std::lock_guard lock(mutex_);
+        return mixmap_ ? mixmap_->explain(mixmap_keys::obj(0, 1, 0), output) : std::string();
+    }
     std::string contacts_explain(std::size_t output) {
         std::lock_guard lock(mutex_);
         return mixmap_ ? mixmap_->explain(mixmap_keys::obj(1, 1, 0), output) : std::string();
