@@ -970,7 +970,7 @@ struct CameraRig::Impl {
             state.landing_incline = std::acos(clampf(state.landing_normal[1], -1.f, 1.f));
             state.signed_landing_incline = state.landing_incline;
             if (dot(s.transform.c[2], state.landing_normal) > 0.f) state.signed_landing_incline = -state.landing_incline;
-            if (state.launch_incline > 1.2217f && state.landing_incline > 0.5236f) state.flags |= 0x10;
+            if (state.launch_incline > 1.2217305f && state.landing_incline > 0.5235988f) state.flags |= 0x10; // 82DFE0E0: 70 / 30 degrees
             update_slope_relation(s);
         }
         rig.h_weight = (!ground && s.trajectory_valid) ? clampf(s.trajectory_time / s.trajectory_duration, 0.f, 1.f) : 0.f;
@@ -1442,7 +1442,8 @@ struct CameraRig::Impl {
                     c.movement_heading = blend_angle(c.movement_heading, target, weight);
                 }
             }
-            const auto heading = [](const V& v) { return v[1] > 0.99999f ? 0.f : atan_ratio(-v[0], v[2]); };
+            // HeadingFromDirection 82DF3888: y > 822F8B98 (0x3F7FF2E5, 0.9998) -> heading 0 (82DF38A8..38BC)
+            const auto heading = [](const V& v) { return v[1] > 0.9998f ? 0.f : atan_ratio(-v[0], v[2]); };
             float launch = heading(ground_normal), landing = heading(landing_normal);
             if (std::fabs(launch - landing) > kPi) { if (launch >= landing) landing += kTau; else launch += kTau; }
             c.headings[1] = wrap(std::fma(landing - launch, trajectory_fraction, launch));
