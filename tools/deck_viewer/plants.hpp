@@ -502,7 +502,10 @@ struct Footplant {
                     inside = std::fmin(e.start[i], e.end[i]) <= contact[i] + 2.f && std::fmax(e.start[i], e.end[i]) >= contact[i] - 2.f;
                 if (inside) edges.push_back({{e.start[0], e.start[1], e.start[2], 0.f}, {e.end[0], e.end[1], e.end[2], 0.f}});
             }
-        const float original_height = contact[1];
+        // The caller passes the manager's own contact (82D6F9AC: pos = this+288) and every edge re-reads pos.y
+        // (82D6FCEC lvx128 / vspltw 1) after an earlier edge stored its point there (82D6FD2C): the 3 cm height test
+        // runs against the latest accepted contact, not the one at entry. The box above uses the entry value (82D6FBD0).
+        const float entry_height = contact[1];
         float best = 0.25f; // 820C6D98
         for (const auto& edge : filter_edges(edges, f.deck_position)) {
             const V start = edge.start;
@@ -517,7 +520,7 @@ struct Footplant {
             const V on_edge = madd(direction, std::fmax(std::fmin(dot(direction, sub(arc, start)), edge_length), 0.f), start);
             const float distance = length(sub(arc, on_edge));
             // Globals3644 at 822F943C permits at most 3 cm below the triangle hit.
-            if (distance < best && on_edge[1] - original_height > fb(0xBCF5C28Fu)) {
+            if (distance < best && on_edge[1] - (::skate3::viewer::reference::rust_parity::footplant_entry_height ? entry_height : contact[1]) > fb(0xBCF5C28Fu)) {
                 contact_time = *time;
                 current_up = normal;
                 contact = on_edge;
@@ -1072,21 +1075,27 @@ struct Handplant {
             full_reset();
             return;
         }
+        // 82D38520..860C: the reset and the bit-28 block are two separate ifs (with bits 28 and 29 both set the hint is
+        // re-derived right after the reset), and a slope of 0.95 (82072818) or more clears only the hint (the count is kept).
         if ((flags_2480 & (1u << 29)) != 0u || (flags_2480 & (1u << 28)) == 0u) {
             direction_hint = 0;
             direction_count = 0;
-        } else if (normal[1] < 0.95f) {
-            if (direction_hint == 0) direction_hint = candidate ? candidate->side : 0;
-            const std::int32_t side = dot(velocity, normalize(cross(kUp, normal))) > 0.f ? 1 : 2;
-            if (direction_hint == side) {
-                direction_count = 0;
+        }
+        if (::skate3::viewer::reference::rust_parity::handplant_hint_chain && (flags_2480 & (1u << 29)) != 0u) {
+        } else if ((flags_2480 & (1u << 28)) != 0u) {
+            if (normal[1] < 0.95f) {
+                if (direction_hint == 0) direction_hint = candidate ? candidate->side : 0;
+                const std::int32_t side = dot(velocity, normalize(cross(kUp, normal))) > 0.f ? 1 : 2;
+                if (direction_hint == side) {
+                    direction_count = 0;
+                } else {
+                    direction_count = static_cast<std::int32_t>(static_cast<std::uint32_t>(direction_count) + 1u);
+                    if (direction_count > settings.direction_frames) direction_hint = 0;
+                }
             } else {
-                direction_count = static_cast<std::int32_t>(static_cast<std::uint32_t>(direction_count) + 1u);
-                if (direction_count > settings.direction_frames) direction_hint = 0;
+                direction_hint = 0;
+                if (::skate3::viewer::reference::rust_parity::handplant_hint_chain) direction_count = 0;
             }
-        } else {
-            direction_hint = 0;
-            direction_count = 0;
         }
         const auto next = hp::select(settings, com, velocity, normal, direction_hint, edges);
         // 82D61268 clears the active output when submission begins.
