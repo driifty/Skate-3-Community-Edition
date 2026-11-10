@@ -44,7 +44,11 @@ Full log with TU3 addresses: research/RENDER_CULL_LOD.md. Commits 4512c28, af4f8
   University U2 street 1.64M -> 86.6k -> 35.4k (primitives 1.69M -> 135k -> 82k); U3 overview 1.64M -> 797k -> 794k; DownTown D2 street
   1.83M -> 40.7k -> 33.5k (primitives 1.94M -> 97k -> 89k); D3 overview 1.83M -> 1.13M -> 631k; park P2 49.8k -> 16.4k. Draw calls
   unchanged (~75-105 API calls: the map is 2 indirect calls); indirect draws 170-1100. CPU: the DownTown blended-triangle sort shrinks
-  with the cull (cull+sort 3.0 -> 0.11-0.17 ms at D2, recording 3.9 -> 1.1 ms). GPU / CPU timings: see the A/B line below.
+  with the cull (cull+sort 3.0 -> 0.11-0.17 ms at D2, recording 3.9 -> 1.1 ms).
+- A/B in one process (SKATE3_CULL_AB=1, medians of 7 windows per mode, frustum + anti-frustums vs none): GPU frame University spawn
+  3.67 -> 2.79 ms, DownTown spawn 4.03 -> 2.50 ms, overviews 5.01 -> 4.49 / 4.35 -> 3.91 ms; CPU recording DownTown 3.18 -> 1.28 ms,
+  University 0.54 -> 0.95 ms (the cull costs more than University's small blend sort saves); primitives 1.71M -> 258k / 1.96M -> 254k
+  at the spawns (islands behind curtains there: 6250 / 8189).
 - Not done / next: per-instance cull of the board / actor stream (hidden living-world actors still go to the scene and 3 cascades as
   collapsed triangles, ~1M primitives with --living-world; TU3 culls each entity per view and cascade); the player skater's LOD 1 / 2
   (no CAS LOD parts in the port's data) and replay LOD 0 forcing for pedestrians; world-shadow casters still HOST 256-triangle blocks

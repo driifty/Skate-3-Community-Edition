@@ -157,11 +157,66 @@ while its view-facing area >= 0.2 d^2 / 900 (3.2 m^2 at 120 m, 20 m^2 at 300 m, 
   SKATE3_GPU_TIMING / SKATE3_RENDER_STATS. HOST: distance to the trajectory placement (TU3: entity position); replays do not force
   LOD 0 yet. Vehicles: TU3 keeps every real car at LOD 0 (no LOD 1 / 2 parts but the pipeline test car), so nothing to switch.
 
-## 3. Numbers
+## 3. Numbers (2026-11-10, build `.TESTING BUILDSuildsrustum-cull`, hidden 1600x900, RTX 4070 Ti SUPER shared with other sessions)
 
-(pending: hidden runs, section 3 table)
+Runs: deck viewer, scratch profile, `--frames 600 --validation`, `SKATE3_GPU_TIMING=1`; fixed cameras (`--fixed-camera`) with
+`--no-character` so the map is the only difference; averages of the RENDER_STATS windows after the map shows. Pixel diffs against
+`--no-frustum-cull` of the same exe (the pre-change exe built from main 1363d6b gives 0 px against `--no-frustum-cull` at U2, and two
+`--no-frustum-cull` runs give 0 px at U2). Spots: U2 University street (294.6,76,-432.6 -> 385.5,75,-474.2), U3 University overview
+(294.6,180,-432.6 -> 0,60,-200), U4 looking at the ground, U1 / D1 the default gameplay camera at the spawn (skater shown), D2 DownTown
+street (-254,42.5,32.4 -> -354,42,40.2), D3 DownTown overview (-254,140,32 -> 100,30,300), I1 Industrial (-600,0,-250 -> -720,0,-330),
+P2 / P3 DownTownSkatePark street / overview.
+
+| spot | map opaque tris: none / frustum / + anti-frustums | frame primitives none -> final | px diff frustum / + anti | blended tris none -> final |
+| --- | --- | --- | --- | --- |
+| U2 | 1,638,710 / 86,595 / 35,367 | 1.69M -> 82k | 0 / 0 | 7284 -> 7 |
+| U3 | 1,638,710 / 796,616 / 793,816 | 1.67M -> 820k | 0 / 0 | 7284 -> 3802 |
+| U4 | 1,638,710 / 1,444 / - | 1.69M -> 48k | board overlay only (animated) | 7284 -> 0 |
+| U1 (skater) | 1,638,710 / 827,084 / - | 1.74M -> 926k | skater outline / shadow only | 7284 -> 4465 |
+| D2 | 1,832,540 / 40,743 / 33,454 | 1.94M -> 89k | 0 / 14 (facade cracks) | 56,734 -> 8 |
+| D3 | 1,832,540 / 1,133,195 / 631,044 | 1.94M -> 702k | 7 px <= 3 levels (noise: 42 px between two no-cull runs) / 64 (noise) | 56,734 -> 16,260 |
+| D1 (skater) | 1,832,540 / 910,850 / - | 1.99M -> 1.04M | skater only | 56,734 -> 25,417 |
+| I1 | 829,228 / 59,360 / 47,036 | 867k -> 81k | 0 / 0 | 4480 -> 853 |
+| P2 | 49,762 / 16,393 / - | 63.7k -> 29k | 0 | 1812 -> 600 |
+| P3 | 49,762 / 23,924 / 23,935 | 63.7k -> 37k | board overlay only | 1812 -> 880 |
+
+- API draw calls stay ~30-111 per frame (the map is one indirect call per cull mode); the GPU sees 43-1126 indexed draws for the map.
+- CPU: the per-frame blended-triangle sort used to run over all of them (DownTown 56,734: cull + sort 3.0-3.3 ms, frame recording
+  3.9-4.3 ms); with the cull it runs over the visible ones (D2 0.11-0.17 ms, recording 1.05-1.12 ms). The island cull itself costs
+  0.07-0.35 ms (13-19k islands in 479-649 model groups); the first anti-frustum version cost up to 2.4-3.9 ms at the overview spots and
+  is pruned per model group since 7b850ba (A/B numbers below).
+- Validation messages: 0 in every run. Living world (DownTown `--living-world`, 1500 frames): 37 pedestrians, 6-7 at LOD 2, 19 LOD
+  switches, 0 validation messages.
+- Spawn views with the gameplay camera and the skater (University / DownTown, 600 frames): differences > 8 levels only on the skater,
+  its shadow and thin edge lines where the follow camera sits a little differently run to run (frustum only 8.6k / 27.4k px, with
+  anti-frustums 31.7k / 11.6k px; no missing geometry in the diff images). Fixed cameras without the character are the clean test.
+- Under-the-terrain cameras (U5 40,40,-150 and D4 -60,10,-150 looked at the city from below the ground, which back-face culling hides)
+  show large anti-frustum differences: occluders assume the camera is in playable space (TU3 the same). Not valid test spots.
+- GPU timings from separate runs are not comparable (other sessions' viewers share the GPU: the same no-cull spot read 2.2-6.1 ms);
+  see the in-process A/B below.
+
+**In-process A/B** (`SKATE3_CULL_AB=1`, 7b850ba: culling off / on alternately every 120-frame window in one run, 1920 frames; medians
+of 7 windows per mode; gpu_ms = GPU timestamps start -> end of frame, cpu_record_ms = CPU from image acquire to queue submit, which
+includes the cull and the blended-triangle sort; final mode = frustum + anti-frustums):
+
+| spot | GPU ms none -> culled | CPU record ms none -> culled | cull + sort ms | primitives | map tris | islands behind curtains | curtains selected |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| U1 spawn (skater) | 3.67 -> 2.79 | 0.54 -> 0.95 | 0.38 -> 0.79 | 1.71M -> 258k | 1.64M -> 138k | 6250 | 32 |
+| U3 overview | 5.01 -> 4.49 | 0.55 -> 0.85 | 0.40 -> 0.70 | 1.65M -> 835k | 1.64M -> 795k | 25 | 26 |
+| D1 spawn (skater) | 4.03 -> 2.50 | 3.18 -> 1.28 | 3.02 -> 1.09 | 1.96M -> 254k | 1.83M -> 122k | 8189 | 32 |
+| D3 overview | 4.35 -> 3.91 | 3.30 -> 1.94 | 3.15 -> 1.77 | 1.92M -> 724k | 1.83M -> 632k | 5247 | 30 |
+| P3 park | 2.55 -> 3.00 (noise) | 0.22 -> 0.19 | 0.08 -> 0.06 | 63k -> 37k | 50k -> 24k | 0 | 0 |
+
+GPU time falls where the map dominates (DownTown spawn -38 %, University spawn -24 %); the rest of the frame (post effects, shadows,
+UI) is fixed cost at 1600x900. CPU: DownTown's 56,734 blended triangles made the old per-frame sort the largest CPU item (3 ms); the
+cull removes most of it. University has 7,284 blended triangles, so there the cull (13.5k islands + up to 32 anti-frustums, pruned per
+model) adds 0.3-0.4 ms. All A/B runs: 0 validation messages.
 
 ## 4. Open / next
+
+- Per-instance cull of the board / actor stream: living-world actors (and hidden LOD / faded ones as collapsed triangles) go to the
+  scene and all 3 cascades every frame (~1M primitives with `--living-world`); TU3 culls each entity against the view and each cascade
+  (827FA630, 827FC0E0). Needs per-instance index ranges in the actor / board / hair lists (build_visual_map) and per-frame boxes.
 
 - LOD: pedestrians' LOD 2 bundles (15 m), the skater's LOD (no LOD 1 / 2 meshes in the port's CAS data), replay forcing LOD 0.
 - The CSM cascades' per-entity cull (827FC0E0) for the board / skater stream and props; the world-shadow pass still uses HOST blocks
