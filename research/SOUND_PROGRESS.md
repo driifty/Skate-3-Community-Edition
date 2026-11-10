@@ -146,6 +146,23 @@ attribution already in docs/licenses.
   86 emitters; beside the fountain (`fountain.txt`: spawn 341.5 70 -300) water_fountain + fountains_waterlaps play,
   window peaks 0.09-0.10. SKATE3_EMITTERS_DUMP=1 lists a map's records. Not ported: variant lists, the region random
   one-shot sets (aud_wp_emitters), music / reverb zones.
+- WORKS, region random one-shots (d642719): the district's `audio_emitters` region layer at the skater picks an
+  aud_wp_emitters set; two weighted loaded entries, interval timer, non-positional c_emitter posts through the shared
+  five states. University spawn: Bird_calls_song / Jet_Passby_1 every 10-15 s (window peaks 0.02-0.045). Region packs
+  (not a prepare step yet): `prepare_audio_regions.py private/livingworld/<Map>.regions.json
+  private/game-audio/regions-emitters/<Map>.s3argn audio_emitters` for University / DownTown / Industrial.
+- Music zones (6345a49): kind-4 records feed MusicSystem::set_zone; iPod-type zone playlists switch at once inside the
+  core, Music in1 / in2 follow the zone. University's 15 zones are all `all_outdoor` (DJ interactive, world.mpf): TU3
+  plays the DJ score there after 30 km/h held for 5 updates; NOT ported (needs PathFinder events + the DJ controller,
+  sounds-music-modes-tu3.md 3 / 3.1), so the default playlist keeps playing.
+- WORKS, sidewalk seams (dd3c0f7): `viewer/src/aems_seams.hpp` = Class_Seams (Seams_Bank.abk, Cracks 0x40010040). The
+  earlier "surface pattern missing" finding was wrong: the wheel lines already publish it (surface tag bits 12..15,
+  skeleton_feedback.hpp WheelLineState::seam_patterns). 30 Hz process (the console cadence: a hit's w7 holds one console
+  frame), grid / distance pattern triggers, material-change transitions, 16 pattern records (class 7242F32831ED3332),
+  Common.abk Start_up_Play_ctl for the rnd_call sample shuffles. Hidden University push: transition hits then grid hits
+  on the sidewalk (class 10, 3 m) and square patterns, PCM active.
+- WORKS, held rolling layers (cb0fe20): Class_rolling layers 0 / 3 (StartActiveSounds / UpdateActiveSounds) and the
+  spidercrack layer 5 (seam pattern 1), posted to all four Class_rolling banks.
 - Test recipes: `bail_flip.txt` (spawn 10 m above the University spawn, late kickflip at tick 78 -> WipeoutGround) is the
   reliable bail; a plain 10 m drop lands cleanly. `grab.txt` (ollie + both triggers), `treat.txt` (LB+DD sets the
   marker, LB+DU held = Go To Marker).
