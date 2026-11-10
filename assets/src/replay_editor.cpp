@@ -283,7 +283,7 @@ enum Mode {
 };
 constexpr double kTick = 1.0 / 60.0;       // FrontEndManager::Update(1666) once per GameModule::Update (60 Hz, OnUpdate dT = 16)
 constexpr double kRenderRate = 30.0;       // INFERRED: UpdateCameras runs once per rendered frame (TU3 renders at 30 fps)
-constexpr double kMarkerEdge = 0.0089, kMarkerEdgeHigh = 0.9911; // 0x3C1374BC / 0x3F7DB8BB
+constexpr double kMarkerEdge = 0.0089, kMarkerEdgeHigh = 0.9911; // 825084C8: 822428EC (0.0089) / 822F8F74 (0x3F7DB8BB)
 constexpr float kDegToBubble = 182.04445f; // 65536 / 360 (0x43360B61)
 constexpr float kTiltLimit = 15473.f;      // +-85 degrees
 // Internal edit index -> effects row id (table 0x8302CCE0): 0 Follow, 1 Tripod, 2 Free, 3 Game, 4..6 advanced, 7 Speed, 8 Shake.
@@ -799,15 +799,26 @@ void ReplayEditorScreen::apply_simple_effects() { // 0x82507438 stock branch: on
     }
 }
 int ReplayEditorScreen::footage_seconds() const { // CalculateFootageLengthInSeconds 0x8250B590
+    // TU3 sums whole 30 fps editor frames: each interval's ends are (int)(Length * p * 30 + 0.0005) in float maths, the
+    // interval counts when end >= the start-head frame and start <= the end-head frame, both ends are clamped to those
+    // integer head frames, and (end - start) / (time scale * 0.01) is truncated per interval; the total is rounded once.
+    // (The port summed fractional parameters, so several clips lost up to a frame each.) The per-interval time scale is
+    // sub_82C81008 (not read; TIME_SCALE keys are equal within an interval, read at its middle; the 0.01 floor is HOST).
     const auto& t = take_.time;
-    int total = 0;
+    const auto frame = [&](double p) {
+        return static_cast<int>(static_cast<float>(static_cast<float>(take_.length) * static_cast<float>(p)) * 30.f + 0.0005f);
+    };
+    const int start_head = frame(take_.start_head), end_head = frame(take_.end_head);
+    std::int64_t total = 0;
     for (int i = 0; i < t.count(); ++i) {
-        const double lo = std::max(t.start(i), take_.start_head), hi = std::min(t.end(i), take_.end_head);
-        if (hi <= lo) continue;
-        const float speed = t.value_in(i, 0.5 * (lo + hi)).scale * 0.01f;
-        total += static_cast<int>((hi - lo) * take_.length * 30.0 / std::max(speed, 0.01f));
+        int lo = frame(t.start(i)), hi = frame(t.end(i));
+        if (!(hi >= start_head && lo <= end_head)) continue;
+        lo = std::max(lo, start_head);
+        hi = std::min(hi, end_head);
+        const float speed = t.value_in(i, 0.5 * (t.start(i) + t.end(i))).scale * 0.01f;
+        total += static_cast<std::int64_t>(static_cast<float>(hi - lo) / std::max(speed, 0.01f));
     }
-    return static_cast<int>(total * (1.0 / 30.0) + 0.5);
+    return static_cast<int>(static_cast<float>(total) * 0.033333335f + 0.5f);
 }
 int ReplayEditorScreen::camera_edit_index() const { // GetCameraEditIndex 0x8250A8E8
     const auto type = camera_type(take_.camera.intervals[static_cast<std::size_t>(take_.camera.at(take_.param))].selectors);
@@ -1088,7 +1099,11 @@ void ReplayEditorScreen::pad(const ReplayPad& p, double seconds) {
     previous_ = p;
     if (!input_active_ || !ready_ || exiting_ || take_.length <= 0.0) return;
     // Continuous application of the per-tick (60 Hz) and per-render-frame (30 Hz) steps, so the take moves at display rate.
-    const double ticks = seconds / kTick, frames = seconds * kRenderRate;
+    // ==== bug-scan ==== the stick-driven steps are per tick: cap them at the 8 ticks the loop above runs, so a long hitch
+    // (window drag, stall) cannot scrub the cursor / heads or swing an editing camera by seconds of input at once.
+    // Play below advances in real time (AdvanceAnimation uses the frame's dT).
+    const double input_seconds = std::min(seconds, 8.0 * kTick);
+    const double ticks = input_seconds / kTick, frames = input_seconds * kRenderRate;
     if ((mode_ == kInstantReplay || mode_ == kEditTimeline) && cursor_v_ != 0.0) { move_cursor(cursor_v_ * ticks); refresh_cursor(); }
     if (mode_ == kMoveStartEnd) {
         if (start_v_ != 0.f) { // MoveStartHeadFrame 0x82509D68: start <= end - 0.1, the playhead follows

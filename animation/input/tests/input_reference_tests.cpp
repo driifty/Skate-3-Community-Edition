@@ -457,6 +457,7 @@ std::vector<std::string> trace(const fs::path& root, const std::string& scenario
         // ==== skate3-phys ==== the Rust reference has neither the PlayerInputData round trip nor the TU3 Fill's
         // NoInput / ExitGrind / AutoPumpAngle / AutoPumpMag intents (825999F0); compare everything else word for word.
         pad.set_player_input_round_trip(false);
+        listener.set_rust_reference_trick_intents(true); // ==== bug-scan ==== the recording predates the TU3 trick rules
         struct Lifecycle {
             bool active{};
             unsigned age{};

@@ -59,10 +59,14 @@ public:
     TickIntents tick(ActionMap& map, const ListenerContext& context);
     const DerivedControllerInput& controller() const { return controller_; }
     const std::optional<GestureInput>& gestures() const { return gestures_; }
+    // ==== bug-scan ==== produce_trick's TU3 Fill rules (Tweak pair, DarkCatch actor gate and per-button edge, native
+    // BoardAdjust) are on by default; the Rust-reference parity harness turns them off (its recording predates them).
+    void set_rust_reference_trick_intents(bool on) { rust_reference_trick_ = on; }
 
 private:
     DerivedControllerInput controller_;
     std::optional<GestureInput> gestures_;
+    bool rust_reference_trick_ = false;
 };
 
 // Platform half (skate-game input/controllers.rs collect/publish_actions):

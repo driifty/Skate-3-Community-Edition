@@ -374,6 +374,9 @@ public:
     std::size_t set_dropper_catalog(const std::vector<assets::DropperCatalogItem>& items,bool with_locked=false){
         if(catalog_is_park_){park_edit_.supers.clear();catalog_is_park_=false;}
         if(!park_edit_.supers.empty()||!sound_db)return 0;
+        // ==== bug-scan ==== a rebuilt list starts at its first entry (as set_park_catalog): indices left from the park
+        // catalogue indexed past the dropper's smaller lists in the key handlers
+        park_edit_.super_index=park_edit_.sub_index=park_edit_.item_index=0;
         struct Row{std::string name,label,icon,component;std::uint64_t key{},parent{};bool super{};int sort{};};
         std::vector<Row> rows;
         const auto cls=assets::attrib_hash64("fe_park_categories");

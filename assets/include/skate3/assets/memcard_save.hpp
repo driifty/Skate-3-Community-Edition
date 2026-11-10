@@ -59,6 +59,9 @@ MemcardSave decode_memcard_save(std::span<const std::uint8_t> file, bool check_c
 std::vector<std::uint8_t> encode_memcard_save(const MemcardSave&);
 MemcardSave read_memcard_save(const std::filesystem::path&);
 void write_memcard_save(const std::filesystem::path&, const MemcardSave&); // atomic replace
+// Crash-safe replace of `path`: the bytes go to a sibling temp file, are flushed to disk (FlushFileBuffers), and the temp
+// file then replaces `path` in one rename, so a crash or power loss leaves either the old file or the new one.
+void write_file_atomic(const std::filesystem::path& path, std::span<const std::uint8_t> bytes);
 // An empty save: MEMCARD_ROOT (version 0x401... as given) with no components; the payload zero-filled.
 MemcardSave make_memcard_save(std::uint32_t root_version);
 // One chunk on its own (header, body, slack): the form the component codecs written before MemcardChunk read and write

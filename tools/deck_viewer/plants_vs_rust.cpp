@@ -322,6 +322,10 @@ int main(int argc, char** argv) {
         return 2;
     }
     const std::filesystem::path trace = argv[1], db = argv[2];
+    // ==== bug-scan ==== the recording predates the TU3 FootPlant height re-read (82D6FCEC) and the HandPlant hint
+    // structure (82D38520..860C); see rust_parity.hpp.
+    rf::rust_parity::footplant_entry_height = true;
+    rf::rust_parity::handplant_hint_chain = true;
     if (!std::filesystem::exists(trace) || !std::filesystem::exists(db)) {
         std::printf("skip plants_vs_rust: needs %s and %s\n", trace.string().c_str(), db.string().c_str());
         return 0;

@@ -92,8 +92,10 @@ public:
         case 100: case 104:
             current_orientation = in.riding_transform; // precedes the 15-frame gate and the terrain checks
             if (in.state_frames <= minimum_state_frames || in.ground_suppressed || !surface_allowed(in.ground_category)) return;
-            transform = in.riding_transform;
             offboard = in.ground_category == 8;
+            // 82BFB350..B360: the recorded frame is 82591E30(isOffboard) with 82BFB3F8's category-8 byte, so a category-8
+            // surface records the off-board root frame; only the orientation latch above is always 82591E30(false).
+            transform = offboard && !::skate3::viewer::reference::rust_parity::checkpoint_category8_riding_frame ? in.offboard_transform : in.riding_transform;
             score = surface_score(in.ground_category);
             break;
         case 500: case 502:
@@ -313,6 +315,8 @@ struct Scene {
             float square = 0.f, along = 0.f;
             for (std::size_t i = 0; i < 3; ++i) square += delta[i] * delta[i];
             for (std::size_t i = 0; i < 3; ++i) along += (p[i] - start[i]) * delta[i];
+            // 82BFB6F8: an edge is tested only when its length > Math::VECFLOAT_SMALL (0x37800000); shorter ones are skipped.
+            if (!(std::sqrt(square) > bits(0x37800000u)) && !::skate3::viewer::reference::rust_parity::respawn_degenerate_edges) continue;
             float fraction = 0.f;
             if (square > 0.f) {
                 fraction = along / square;
@@ -330,14 +334,15 @@ struct Scene {
     }
 };
 
-// input_teleport.rs 82DB8A10..8BB4: At flattened (Ri's yaw when At is near vertical), length <= .001
-// rejected, the original 0.1 m world-Y clearance added.
+// TeleportPlayerNow 82DB8A28..8BB4: At flattened (y lane zeroed, 82DB8A38); with a flattened length <= .001
+// (82DB8A80..8A90 -> 82DB8B9C) the identity axes stored at 82DB89B8..8A2C are kept (no Ri fallback); the
+// original 0.1 m world-Y clearance is added either way.
 inline Matrix horizontal_spawn(const Matrix& requested) {
     const float minimum = bits(0x3a83126fu);
     Matrix result = kIdentity;
     float x = requested[2][0], z = requested[2][2];
     float length = std::sqrt(x * x + z * z);
-    if (length <= minimum) {
+    if (length <= minimum && ::skate3::viewer::reference::rust_parity::spawn_ri_fallback) {
         x = -requested[0][2];
         z = requested[0][0];
         length = std::sqrt(x * x + z * z);

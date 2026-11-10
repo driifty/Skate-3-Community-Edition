@@ -1,3 +1,22 @@
+BUG SCAN (2026-11-10, Claude side session, branch `bug-scan` off main 1363d6b, worktree `..\skate3-bug-scan`, build
+`.TESTING BUILDS\builds\bug-scan`; user: "setup a bug scanning session its only job scower the code weve already got inplace
+double check it against tu3 code"). NOT merged, NOT pushed; playtest NOT rebuilt. Running log with every finding (fixed with
+commit / dropped with reason / open / other branches): research/BUG_SCAN.md.
+- All 13 subsystems + the 5 unmerged branches reviewed against TU3 (every cited address decompiled on IDA copies
+  sk83_tu3-bugscan*.i64, research/private/tu3/symbols/bugscan/). 26 fix commits, each with its TU3 addresses, e.g.:
+  IsGrindApproach was inverted (frontside / backside approach swapped, 9a18a7d); the ground blend survived every jump
+  (1d261d1); ConsiderPinning tested bit 0 not 24 (168e7e7); spin pair / teleport / respawn resets (5884e51, 458fc8a,
+  a3b1814, cd84723); trick intents (8161f55); park marker rays went down (7121506); living world 2D vs 3D census (93317e5);
+  Replay footage frames (8e57c9e); Music Player keys (99f687e); crash-safe saves (4f596cb, 71447be).
+- tools/deck_viewer/rust_parity.hpp: test-only switches so each *_vs_rust recording still compares word for word for
+  everything except the TU3 fixes it predates (each test also checks the TU3 behaviour).
+- Checks: build clean; ctest 162 / 162; 39 regression scripts (hidden, Easy, University) main exe vs fixed exe: 39 / 39
+  identical (the scripts do not reach the changed paths: no respawn, grind lock, slope landing or plant -> ground).
+- Open (not fixed, reasons in the log): renderer stalls (upload_dynamic_props 2 x vkDeviceWaitIdle per moving-DMO tick,
+  update_ui_texture per movie frame; left for the renderer sessions), and a list of LOW items.
+- Other branches (not edited): world-dmos census stalls after every respawn (next_tick vs lab.ticks reset); sounds
+  MusicStream release race; cheat-codes wipeout clock underflow; details in the log and side-session notes bug-scan.md.
+
 NEXT UP 2026-11-10 (Claude coordinator, 2026-11-09 night; user: "tommorow when i wake up ima just say go, when i say that i
 want you to do 4 things"). On "go":
 1. Bug-scan session: scour the code already in place and double-check it against TU3's code (fidelity + bugs, verified;
@@ -153,6 +172,17 @@ research/WORLD_STREAMING_TEXTURES.md; TU3 decompile report: side-session notes w
   DLC_DW_MegaCompund's dome and its background mountains / mist / trees (the old path had an empty horizon there; 3c5beab, 7a5c1f5);
   the proxy world (TU3's far LOD) readable: load_proxy_district, University 148k triangles, every texture via texture-reference
   GUIDs (2ece600; drawing it is cull-lod's draw side, they were told). Final check: 8 harness scripts identical to the earlier runs.
+- WATER (user: "add the water ... to the industrial district ... it sits by the pier near 2nd and navy"; research log section 13):
+  the district stream has no water; TU3 takes the sea from the world row's water model (fields 951898F6C0FA6856 / CA5A157A65E75934,
+  sub_82476608 +1644 / +1900): world/models/DIST_Water (+ _Textures) in miscload.big for Industrial (the ocean, 13 waterline
+  reflection cards, ships / boats, a tree band on the hills), DIST_Water_DownTown / DIST_Water_University (far sea planes, a tree
+  wall). assets load_world_water reads it like the sky; the viewer merges it (drawn, not solid). ocean_defaultPS /
+  oceanreflection_defaultPS are native world programs now (generator; map.frag layouts 6 / 7, since 5 is frustum-cull's proxyworld).
+  University's dam reservoir (25 ocean.default materials in its own stream) was a flat white diagnostic fill and is water now.
+  6 harness scripts identical up to SCRIPT_DONE, ctest 163 / 163, validation 0.
+  Needs private/retail-water.s3water (the PCA table). The tree band floats until the proxy world is drawn (frustum-cull draws the 59
+  proxy-only backdrop cells it stands on); fog is still off. This worktree's src/generated is a local copy (world_native.glsl
+  regenerated with the two programs; the shared folder untouched).
 - District textures now come from the game's own world streams (content/worldDIST_<map>.big, DLC packs for DLC worlds): the stored
   DXT1/3/5, DXN, 565, 8888, 8 data with every stored mip (assets/xenos_texture: untile, byte swap, packed tails; 2,735 / 2,735
   University layouts equal their resource sizes, level 0 byte-identical to University.skate for 2,045 / 2,046), uploaded as Vulkan

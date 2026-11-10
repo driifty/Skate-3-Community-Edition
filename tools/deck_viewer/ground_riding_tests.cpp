@@ -1466,6 +1466,20 @@ int main(int argc, char** argv) {
     }
     static char buffer[1 << 20];
     file.rdbuf()->pubsetbuf(buffer, sizeof buffer);
+    // ==== bug-scan ==== TU3 ConsiderPinning 82D39A30 (lbz 0x9B8 + clrlwi 31) exits on Processed2488 bit 24, not bit 0.
+    std::uint64_t tu3_failures = 0;
+    for (const auto [flags, pins] : {std::pair<std::uint32_t, bool>{0x0100'0000u, false}, {1u, true}}) {
+        gr::PhysicsGroundState st;
+        st.human_player_2724 = true;
+        st.captured_position_valid_2726 = true;
+        Mock mock;
+        gr::consider_pinning(st, gr::PinningInput{flags, 10, 0x0080'0000u}, mock);
+        if (st.pinning_2727 != pins) {
+            std::printf("FAIL TU3 82D39A30: flags_2488 %08x pinning %d\n", flags, static_cast<int>(st.pinning_2727));
+            ++tu3_failures;
+        }
+    }
+    ref::rust_parity::pinning_exit_bit0 = true; // the recording below predates the bit-24 reading
     std::vector<Stat> stats;
     std::map<std::string, std::size_t> index;
     std::map<std::string, Handler> handlers;
@@ -1527,5 +1541,5 @@ int main(int argc, char** argv) {
     std::printf("ground_riding vs Rust: %llu cases, %llu words, %llu mismatches (%llu NaN-equal), %llu protocol errors\n", static_cast<unsigned long long>(cases),
                 static_cast<unsigned long long>(words), static_cast<unsigned long long>(mismatches), static_cast<unsigned long long>(nans),
                 static_cast<unsigned long long>(protocol_errors));
-    return mismatches == 0 && protocol_errors == 0 && lines > 0 ? 0 : 1;
+    return mismatches == 0 && protocol_errors == 0 && lines > 0 && tu3_failures == 0 ? 0 : 1;
 }

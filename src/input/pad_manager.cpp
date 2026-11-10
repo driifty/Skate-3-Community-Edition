@@ -162,7 +162,18 @@ struct Manager::Impl {
     double reload_check = 0.0;     // seconds since the config files were last checked
     std::string config_signature;  // the *.yml files' paths, times and sizes at the last load
 
-    std::ostream& log() const { return options.log ? *options.log : std::cout; }
+    // ==== bug-scan ==== the worker thread (enumerate: PAD found / lost) and the game / UI thread (config loads, slot
+    // changes) both log; each line is formatted locally and written whole under `log_mutex`, so two threads never write
+    // one stream at once (a data race on the controller_config app's shared std::ostringstream).
+    mutable std::mutex log_mutex;
+    struct LogLine {
+        std::ostream& out;
+        std::unique_lock<std::mutex> lock;
+        std::ostringstream text{};
+        template <class T> LogLine& operator<<(const T& value) { text << value; return *this; }
+        ~LogLine() { out << text.str(); }
+    };
+    LogLine log() const { return LogLine{options.log ? *options.log : std::cout, std::unique_lock<std::mutex>(log_mutex)}; }
     void worker_loop();
     void enumerate();
     void service(HidPad& pad, std::vector<std::uint8_t>& report);

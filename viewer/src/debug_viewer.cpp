@@ -311,8 +311,9 @@ void report_originals(const std::string& what, const assets::CasOriginalStats& s
     std::cout << '\n';
 }
 // `cull`: the district's frustum-cull data (assets/world_cull.hpp), collected from the same read (DistrictLoadOptions::on_asset).
-// `proxy`: the district's proxy world (content/proxy<D>_100_Proxy.big, assets::load_proxy_district), when it has one.
-struct NativeDistrict { assets::District district; std::optional<assets::DistrictStart> start; std::optional<assets::WorldSky> sky; std::string sky_error; double ms = 0; bool reused = false;
+// `proxy`: the district's proxy world (the stream its world row names, assets::load_proxy_district), when it has one.
+struct NativeDistrict { assets::District district; std::optional<assets::DistrictStart> start; std::optional<assets::WorldSky> sky; std::string sky_error;
+                        std::optional<assets::WorldWater> water; std::string water_error; double ms = 0; bool reused = false;
                         std::shared_ptr<const assets::WorldCullData> cull; std::shared_ptr<const assets::District> proxy; double proxy_ms = 0; std::string proxy_error, proxy_row;
                         std::vector<assets::StreamCollection> pres_collections;
                         std::shared_ptr<const assets::WorldCullData> proxy_cull; }; // the proxy models' islands (same read)
@@ -349,6 +350,9 @@ NativeDistrict load_native_district(const DistrictStream& s, const std::string& 
             out->start = assets::resolve_district_start(db, s.data_dir, archive->district(), packs);
             try { out->sky = assets::load_world_sky(db, s.data_dir / "big", archive->district(), packs); } // the world row's sky (TU3 sub_828A1460)
             catch (const std::exception& e) { out->sky_error = e.what(); }
+            // the world row's water model (TU3 sub_82476608 world info +1644 / +1900): Industrial's sea, DownTown's / University's far sea
+            try { out->water = assets::load_world_water(db, s.data_dir / "big", archive->district(), packs); }
+            catch (const std::exception& e) { out->water_error = e.what(); }
             // ==== proxy world ==== the stream the world row names (TU3's world-load stage sub_828A1058; research/RENDER_CULL_LOD.md 1.6),
             // read like the district, with the proxy models' islands from the same read
             const auto proxy_began = std::chrono::steady_clock::now();
@@ -990,6 +994,12 @@ struct DebugViewer::Impl {
                     std::cout << "WORLD_DISTRICT sky scenery: " << native_sky->scenery->materials.size() << " meshes, "
                               << native_sky->scenery->geometry.indices.size() / 3 << " triangles, " << native_sky->scenery->textures.size() << " textures\n";
                 }
+                if (native.water) { // the world's water model: world geometry, drawn, not solid (TU3's water wipeout is the district's collision)
+                    assets::merge_skate_object(*skate, native.water->map, {0.f, 0.f, 0.f}, 0.f, "water");
+                    std::cout << "WORLD_DISTRICT water " << native.water->model << " + " << native.water->texture_set << ": " << native.water->map.materials.size()
+                              << " meshes, " << native.water->map.geometry.indices.size() / 3 << " triangles, " << native.water->map.textures.size() << " textures, "
+                              << native.water->unresolved << " unresolved\n";
+                } else if (!native.water_error.empty()) std::cout << "WORLD_DISTRICT water not read: " << native.water_error << '\n';
                 if (!native_sky) std::cout << "WORLD_DISTRICT sky not read from the game data" << (native.sky_error.empty() ? std::string(" (no world row names one)") : ": " + native.sky_error) << '\n';
                 if (options.proxy_world) { // ==== proxy world ==== TU3's Pres cell residency and far LOD (research/RENDER_CULL_LOD.md 1.6)
                     try {

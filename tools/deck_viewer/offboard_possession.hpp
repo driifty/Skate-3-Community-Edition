@@ -965,6 +965,9 @@ struct Owner {
         fields.word_444 = 0;
         stop(fields, observation, effects);
         state.retrieval = board_possession::Retrieval{};
+        // The second pass (82DB8D6C..8DA4, after the skeleton teleport) zeroes 444 again unconditionally, so a LetGo
+        // throw countdown (444 = 8) written by the first pass's Stop does not survive the teleport.
+        if (!::skate3::viewer::reference::rust_parity::teleport_keeps_throw_countdown) fields.word_444 = 0;
     }
     // append_drives: the frames/parameters of the two hand drives (see board_possession_game::drives).
     std::array<std::optional<board_possession_game::drives::HandDriveDescription>, 2> append_drives(

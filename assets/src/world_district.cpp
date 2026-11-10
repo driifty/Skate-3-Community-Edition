@@ -1090,6 +1090,56 @@ std::optional<ProxyWorldRow> resolve_proxy_world_row(const AttribDatabase& db, s
     return r;
 }
 
+// A world model read whole as a small map in world space (the sky's background scenery, the world's water model): every mesh but
+// `skip`, its materials with their retail blocks, its textures from `texture_bytes` (the model's texture set) by name, else by the
+// material's texture reference GUID. `unresolved` counts texture slots / bindings neither resolves.
+static SkateMap world_model_map(const ModelOut& mesh, const std::vector<std::uint8_t>& texture_bytes, const std::string& name,
+                         std::optional<std::size_t> skip, std::size_t* unresolved) {
+    SkateMap out;
+    out.version = 14;
+    out.name = name;
+    const Rx2Arena set = parse_rx2(texture_bytes);
+    std::unordered_map<std::string, std::uint32_t> by_name;
+    std::unordered_map<std::uint64_t, std::uint32_t> by_guid;
+    for (const auto& tx : set.textures) {
+        std::shared_ptr<GpuTexture> g;
+        try { g = std::make_shared<GpuTexture>(extract_xenos_texture(texture_bytes, tx)); } catch (const std::exception&) { continue; }
+        flip_texture_rows(*g);
+        SkateTexture t;
+        t.name = lower(tx.name.ends_with(".Texture") ? tx.name.substr(0, tx.name.size() - 8) : tx.name);
+        t.width = tx.width;
+        t.height = tx.dimension == 3 ? tx.height * 6 : tx.height;
+        t.colour_space = 1;
+        t.original = std::move(g);
+        out.textures.push_back(std::move(t));
+        const auto id = static_cast<std::uint32_t>(out.textures.size());
+        by_name.try_emplace(out.textures.back().name, id);
+        if (tx.guid) by_guid.try_emplace(*tx.guid, id);
+    }
+    const auto resolve = [&](const std::string& texture, std::uint64_t guid) -> std::uint32_t {
+        if (const auto n = by_name.find(texture); !texture.empty() && n != by_name.end()) return n->second;
+        if (const auto g = by_guid.find(guid); guid && g != by_guid.end()) return g->second;
+        if (unresolved && (!texture.empty() || guid)) ++*unresolved;
+        return 0;
+    };
+    for (const auto& md : mesh.meshes) {
+        if (skip && md.index == *skip) continue;
+        const auto material_id = static_cast<std::uint32_t>(out.materials.size() + 1);
+        SkateMaterial m = md.material;
+        for (std::size_t k = 0; k < 3; ++k) m.textures[k] = resolve(md.texture_names[k], md.texture_guids[k]);
+        if (m.retail) {
+            for (std::size_t b = 0; b < m.retail->bindings.size(); ++b) m.retail->bindings[b].texture = resolve(md.binding_names[b], md.binding_guids[b]);
+            m.retail_definition = retail_bytes(*m.retail);
+        }
+        out.materials.push_back(std::move(m));
+        const auto base = static_cast<std::uint32_t>(out.geometry.vertices.size());
+        for (auto v : md.vertices) { v.material = material_id; out.geometry.vertices.push_back(v); }
+        for (const auto i : md.faces) out.geometry.indices.push_back(base + i);
+    }
+    out.frames_applied = true;
+    return out;
+}
+
 std::optional<WorldSky> load_world_sky(const AttribDatabase& db, const std::filesystem::path& big_dir, std::string_view stream,
                                        const std::vector<std::filesystem::path>& packs) {
     const std::uint64_t world_class = attrib_hash64("world"), stream_field = attrib_hash64("WorldStream");
@@ -1181,49 +1231,52 @@ std::optional<WorldSky> load_world_sky(const AttribDatabase& db, const std::file
     // The model's other meshes (DLC_DW_MegaCompund: background trees, mist, mountains with world materials) as a small map in world
     // space, its textures from the sky's texture set by name, else by the material's texture reference GUID.
     if (mesh.meshes.size() > 1) {
-        SkateMap scenery;
-        scenery.version = 14;
-        scenery.name = sky.model;
-        std::unordered_map<std::string, std::uint32_t> by_name;
-        std::unordered_map<std::uint64_t, std::uint32_t> by_guid;
-        for (const auto& tx : set.textures) {
-            std::shared_ptr<GpuTexture> g;
-            try { g = std::make_shared<GpuTexture>(extract_xenos_texture(texture_bytes, tx)); } catch (const std::exception&) { continue; }
-            flip_texture_rows(*g);
-            SkateTexture t;
-            t.name = lower(tx.name.ends_with(".Texture") ? tx.name.substr(0, tx.name.size() - 8) : tx.name);
-            t.width = tx.width;
-            t.height = tx.dimension == 3 ? tx.height * 6 : tx.height;
-            t.colour_space = 1;
-            t.original = std::move(g);
-            scenery.textures.push_back(std::move(t));
-            const auto id = static_cast<std::uint32_t>(scenery.textures.size());
-            by_name.try_emplace(scenery.textures.back().name, id);
-            if (tx.guid) by_guid.try_emplace(*tx.guid, id);
-        }
-        const auto resolve = [&](const std::string& name, std::uint64_t guid) -> std::uint32_t {
-            if (const auto n = by_name.find(name); !name.empty() && n != by_name.end()) return n->second;
-            if (const auto g = by_guid.find(guid); guid && g != by_guid.end()) return g->second;
-            return 0;
-        };
-        for (auto& md : mesh.meshes) {
-            if (md.index == dome) continue;
-            const auto material_id = static_cast<std::uint32_t>(scenery.materials.size() + 1);
-            SkateMaterial m = std::move(md.material);
-            for (std::size_t k = 0; k < 3; ++k) m.textures[k] = resolve(md.texture_names[k], md.texture_guids[k]);
-            if (m.retail) {
-                for (std::size_t b = 0; b < m.retail->bindings.size(); ++b) m.retail->bindings[b].texture = resolve(md.binding_names[b], md.binding_guids[b]);
-                m.retail_definition = retail_bytes(*m.retail);
-            }
-            scenery.materials.push_back(std::move(m));
-            const auto base = static_cast<std::uint32_t>(scenery.geometry.vertices.size());
-            for (auto v : md.vertices) { v.material = material_id; scenery.geometry.vertices.push_back(v); }
-            for (const auto i : md.faces) scenery.geometry.indices.push_back(base + i);
-        }
-        scenery.frames_applied = true;
+        SkateMap scenery = world_model_map(mesh, texture_bytes, sky.model, dome, nullptr);
         if (!scenery.materials.empty()) sky.scenery = std::move(scenery);
     }
     return sky;
+}
+
+std::optional<WorldWater> load_world_water(const AttribDatabase& db, const std::filesystem::path& big_dir, std::string_view stream,
+                                           const std::vector<std::filesystem::path>& packs) {
+    const std::uint64_t world_class = attrib_hash64("world"), stream_field = attrib_hash64("WorldStream");
+    constexpr std::uint64_t model_field = 0x951898F6C0FA6856ull, textures_field = 0xCA5A157A65E75934ull;
+    const auto text_of = [&](const AttribCollection& c, std::uint64_t field) -> std::string {
+        const auto f = db.resolve_field(c, field);
+        if (!f || !f->value || !f->value->is_text()) return {};
+        return f->value->text();
+    };
+    const std::string want = lower(stream);
+    const std::string own_row = want.starts_with("dist_") ? want : "dist_" + want;
+    const AttribCollection* row = nullptr;
+    for (const auto& c : db.collections()) { // the stream's own row, as for the sky
+        if (c.class_key != world_class || lower(text_of(c, stream_field)) != want || text_of(c, model_field).empty()) continue;
+        if (!row || lower(db.name(c.key)) == own_row) row = &c;
+    }
+    if (!row) return std::nullopt;
+    WorldWater water;
+    water.model = text_of(*row, model_field);
+    water.texture_set = text_of(*row, textures_field);
+    if (water.texture_set.empty()) return std::nullopt;
+    const auto fetch = [&](const std::string& name) { // sub_82476608 keeps the names; read like the sky (the packs, then miscload.big)
+        const std::string path = "data/content/" + name + ".rx2";
+        for (const auto& pack : packs) {
+            try {
+                const BigArchive a(pack);
+                if (const auto* e = a.find(path)) return a.read(*e);
+            } catch (const std::exception&) {}
+        }
+        const BigArchive misc(big_dir / "miscload.big");
+        if (const auto* e = misc.find(path)) return misc.read(*e);
+        fail("water: " + path + " is in neither the packs nor miscload.big");
+    };
+    const auto model_bytes = fetch(water.model);
+    const auto texture_bytes = fetch(water.texture_set);
+    const ModelOut mesh = process_model(model_bytes, 0);
+    water.map = world_model_map(mesh, texture_bytes, water.model, std::nullopt, &water.unresolved);
+    water.notes = mesh.notes;
+    if (water.map.materials.empty()) fail("water: " + water.model + " has no mesh");
+    return water;
 }
 
 } // namespace skate3::assets

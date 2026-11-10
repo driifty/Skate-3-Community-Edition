@@ -437,7 +437,53 @@ void replay(Replay& R, const std::string& tag, Line& L) {
 bool world_tag(const std::string& tag) { return tag == "RQ" || tag == "RG" || tag == "RE"; }
 } // namespace
 
+// ==== bug-scan ==== TU3 respawn rules the Rust recording predates (it replays with the rust_parity switches set).
+int tu3_respawn_checks() {
+    namespace ref = skate3::viewer::reference;
+    int failures = 0;
+    { // TeleportPlayerNow 82DB8A90: a near-vertical At keeps the identity axes; the 0.1 m clearance still applies.
+        rs::Matrix requested = ref::kIdentity;
+        requested[0] = {0.f, 0.f, -1.f, 0.f};
+        requested[1] = {1.f, 0.f, 0.f, 0.f};
+        requested[2] = {0.f, 1.f, 0.f, 0.f};
+        requested[3] = {5.f, 2.f, 7.f, 0.f};
+        const rs::Matrix m = rs::horizontal_spawn(requested);
+        if (m[0] != ref::kIdentity[0] || m[1] != ref::kIdentity[1] || m[2] != ref::kIdentity[2] || m[3][0] != 5.f || m[3][1] != 2.f + 0.1f) {
+            std::puts("FAIL TU3 82DB8A90: vertical At does not keep the identity axes");
+            ++failures;
+        }
+    }
+    { // 82BFB35C: a category-8 ground checkpoint records 82591E30(true), the off-board frame.
+        struct Scene {
+            bool location(const rs::Matrix&) const { return true; }
+            bool edges(const rs::Matrix&) const { return true; }
+            bool ground(const rs::Matrix&) const { return true; }
+        } scene;
+        rs::History history(rs::Candidate{ref::kIdentity, 0u, false, 0.f});
+        rs::Observation ob;
+        ob.measurements = 200;
+        ob.root_position = {10.f, 0.f, 10.f, 0.f};
+        ob.physical_state = 100;
+        ob.state_frames = 100;
+        ob.ground_category = 8;
+        ob.riding_transform = ref::kIdentity;
+        ob.riding_transform[3] = {1.f, 1.f, 1.f, 0.f};
+        ob.offboard_transform = ref::kIdentity;
+        ob.offboard_transform[3] = {2.f, 2.f, 2.f, 0.f};
+        for (int i = 0; i < 30 && history.entries().size() < 2; ++i) history.observe(ob, 15u, scene);
+        if (history.entries().size() != 2 || history.entries().back().transform[3][0] != 2.f || !history.entries().back().offboard) {
+            std::puts("FAIL TU3 82BFB35C: category-8 checkpoint does not record the off-board frame");
+            ++failures;
+        }
+    }
+    ref::rust_parity::spawn_ri_fallback = true;
+    ref::rust_parity::respawn_degenerate_edges = true;
+    ref::rust_parity::checkpoint_category8_riding_frame = true;
+    return failures;
+}
+
 int main(int argc, char** argv) {
+    if (tu3_respawn_checks() != 0) return 1;
     if (argc < 2) {
         std::puts("SKIP: no trace argument");
         return 0;

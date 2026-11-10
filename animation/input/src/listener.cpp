@@ -23,7 +23,7 @@ TickIntents InputListener::tick(ActionMap& map, const ListenerContext& context) 
         publish(i);
     }
     for (const auto& i : produce_anticipation(controller_)) publish(i);
-    for (const auto& i : produce_trick(controller_)) publish(i);
+    for (const auto& i : produce_trick(controller_, context.actor_flags, rust_reference_trick_)) publish(i);
     if (gestures_) {
         const auto& words = controller_.words();
         const std::array<std::array<float, 2>, 2> axes{{{bits(words[7]), bits(words[8])}, {bits(words[9]), bits(words[10])}}};

@@ -285,10 +285,12 @@ void grind_condition_tests() {
     check(grind::conditions::evaluate(c(K::DroppingIn), p), "dropping in");
     check(!grind::conditions::evaluate(c(K::Approach, true), p), "approach needs filtered grinding");
     p.filtered_grinding_80 = true;
-    check(grind::conditions::evaluate(c(K::Approach, true), p), "approach forwards");
-    check(!grind::conditions::evaluate(c(K::Approach, false), p), "approach not backwards");
+    // TU3 82BBDC80: Facing "F" matches word 268 == 0, otherwise == 1 (approach_268 starts at 1 here).
+    check(!grind::conditions::evaluate(c(K::Approach, true), p), "approach 1 is not forwards");
+    check(grind::conditions::evaluate(c(K::Approach, false), p), "approach 1 is backwards");
     p.approach_268 = 0;
-    check(grind::conditions::evaluate(c(K::Approach, false), p), "approach backwards");
+    check(grind::conditions::evaluate(c(K::Approach, true), p), "approach 0 is forwards");
+    check(!grind::conditions::evaluate(c(K::Approach, false), p), "approach 0 is not backwards");
     p.air_time_184 = 0.2f;
     check(!grind::conditions::evaluate(c(K::LandingIntoGrind), p), "landing window is strict");
     p.air_time_184 = 0.0f;

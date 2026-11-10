@@ -21,7 +21,7 @@ void update_physical_record(SkaterPhysicalRecord& r, const PoseWords& board_fram
                             const SkaterComWeights& weights, const SkaterSpawnOps& ops) {
     const auto m = machine(ops);
     const V scale{velocity_scale, velocity_scale, velocity_scale, velocity_scale};
-    r.timestep_word = 0x41535300;
+    r.timestep_word = 0x3C888889; // 82BEBD38..BD54: lis -32248 / lfs 18888 = 820849C8 (1/60) -> +5220
     for (unsigned i = 0; i < 26; ++i) {
         r.pose[i] = i == 0 ? board_frame : skater_part_transform(s.parts[i].local_mass_frame, s.parts[i].body, ops);
         const V t = skater_frames::row(r.pose[i], 3);

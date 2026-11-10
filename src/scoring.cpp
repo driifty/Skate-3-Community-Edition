@@ -1353,7 +1353,8 @@ struct ModuleImpl {
         s.sequence_score = (air + seq) + pending;
         s.session_points = fctiwz(session); s.line_points_int = fctiwz(line);
         s.sequence_points = fctiwz(s.sequence_score); s.trick_points = fctiwz(trick);
-        s.hud_points = s.sequence_points + s.trick_points;
+        // 82DA6630 adds the two 32-bit words (wrapping); a signed int add would be UB past INT32_MAX
+        s.hud_points = static_cast<int>(static_cast<std::uint32_t>(s.sequence_points) + static_cast<std::uint32_t>(s.trick_points));
         s.hud_sequence_score = static_cast<float>(s.hud_points);
         const float mult = multiplier_active ? multiplier : kOne;
         s.pre_multiplied_hud_score = static_cast<float>(fctiwz(mult * (((trick + pending) + air) + seq)));

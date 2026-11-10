@@ -1269,8 +1269,10 @@ inline std::array<float, 16> leave_editor(const skate3::viewer::DebugViewer& vie
                 for (const auto& p : park_session::park.pieces)
                     if (const auto* r = park_session::recipe(p.id))
                         if (const auto* model = park_session::validity_model(r->arena_id)) pool.push_back({p.serial, p.id, p.rows, sa::park_piece_flags(*r, false), model});
-                const sa::ParkVec3 down{w[0], w[1] - 20.f, w[2]};
-                const auto r1 = sa::park_line_test(pool, w, down, sa::kParkFacingFront, 0), r2 = sa::park_line_test(pool, w, down, sa::kParkFacingBack, 0);
+                // 8286E504..E554: end = hit + kNavRigJumpHeightDistance (20.0) x gJVector (0,1,0): both rays go UP from the hit
+                // (vmaddcfp128 v0 = v13 * v0 + v127), facing 1 then 2 (82D6E534 / 8286E580).
+                const sa::ParkVec3 up{w[0], w[1] + 20.f, w[2]};
+                const auto r1 = sa::park_line_test(pool, w, up, sa::kParkFacingFront, 0), r2 = sa::park_line_test(pool, w, up, sa::kParkFacingBack, 0);
                 ok = (r1 && r2) ? (r1->t < r2->t && r1->t > 0.1f) : (!r1 && !r2);
             }
         }
@@ -1502,7 +1504,12 @@ inline sa::ParkEditModel::Sim make_sim(skate3::viewer::DebugViewer& viewer, std:
     };
     s.can_undo = [] { return !undo.empty(); };
     s.can_redo = [] { return !redo.empty(); };
-    s.undo = [] { return step(undo, redo); };
+    s.undo = [] {
+        // 82517260: an undo from the head (nothing to redo) first pushes the current state through 82516F10, which evicts the
+        // oldest entry when six are held, so a full history gives five undos, not six.
+        if (redo.empty() && undo.size() >= 6) undo.pop_front();
+        return step(undo, redo);
+    };
     s.redo = [] { return step(redo, undo); };
     s.brand = [] { return static_cast<int>(park_session::park.graphic_source); };
     s.set_brand = [](int b) { park_session::park.graphic_source = static_cast<std::uint32_t>(b); park_session::park.dirty = true; };

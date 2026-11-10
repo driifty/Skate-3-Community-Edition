@@ -23,6 +23,9 @@ Done:
   requested, uploaded inside the next frames' command buffers (8 MB per frame budget) and swapped per frame-in-flight descriptor set.
 - Teleports (the focus jumps over 100 m in a frame) and the first frame do TU3's blocking focus load.
 
+- The world's water model (section 13): Industrial's sea by the docks (the ocean, its building reflections, the ships and boats on
+  it), DownTown's and University's far sea planes and tree walls, read from the world row's water fields like the sky.
+
 Not done / next: section 7. What still needs converted or `private/` files: section 9.
 
 ## 2. TU3 data (RECOVERED from the University / DownTown archives)
@@ -393,7 +396,7 @@ everything else the deck viewer reads that is not a retail file (2026-11-10, rea
 | area | file(s) | read at | without it | producer / retail source |
 |---|---|---|---|---|
 | sky | ~~`private/retail-sky/<map>.s3skater`~~ RESOLVED for native districts | retail_world.cpp | - | read from the game data now (8.3); the sidecar is used by the `--skate-package` path and for DLC_DW_MegaCompund (a 6-mesh sky model, 5.6) |
-| water | `private/retail-water.s3water` (30 PCA frames) | retail_world.cpp | water unshaded (silent) | prepare_retail_water.py from the TU3 image (tu3-mapped.bin, title update) |
+| water | `private/retail-water.s3water` (30 PCA frames: the wave normals' animation table of water_defaultPS / ocean_defaultPS) | retail_world.cpp | water and the Industrial sea keep the diagnostic path | prepare_retail_water.py from the TU3 image (tu3-mapped.bin, title update). The water *model* (Industrial's sea) is read from the game data (section 13) |
 | world list | ~~`private/missions/worlds.tsv`~~ RESOLVED | world_directory.hpp | - | read from the game data now (section 11); the tsv is the fallback when that fails |
 | missions | `private/missions/<D>.s3mission`, `private/mission-data/*` | missions catalog, mission_host.hpp, career | Challenge Map / career off | mission_data/export.py, prepare_district.py (retail vaults, missions.big) |
 | props | DMOs: retail (worlddmo.big, read natively by the world spawner) | - | - | - |
@@ -500,3 +503,58 @@ its cell, for drawing the proxy beyond the 5 x 5 full-detail cells.
 All their textures resolve (0 notes). Not drawn yet: the draw side (cull-lod) decides per frame which cells show full detail and
 which their proxy, and `proxyworld_defaultPS` is not among the native world programs yet. Check: `skate3_district_check <data>
 <D> - --proxy`.
+
+## 13. The world's water model (2026-11-10; user: "add the water to the industrial district ... by the pier near 2nd and navy")
+
+The Industrial district stream has no water mesh at all (`skate3_district_check <data> Industrial - --shaders`: no `water.*` /
+`ocean.*` material), so the bay by 2nd & Navy (locator `Z_Ind_2nd_N_Navy`, -189.6, -2.2, 75.3) showed the sky colour. TU3 takes the
+sea from the `world` row instead: fields `951898F6C0FA6856` (model) and `CA5A157A65E75934` (texture set), which the world-info
+builder `sub_82476608` keeps at +1644 / +1900 (RECOVERED, maps TU3 notes 5.2). Only three rows name one:
+
+| world | model + texture set (miscload.big `data/content/world/models/`) | meshes / triangles / textures | contents |
+|---|---|---|---|
+| dist_industrial | `DIST_Water` + `DIST_Water_Textures` | 27 / 7,768 / 63 | the `ocean.default` sea (-8166..8004 x -4980..8528, y -7.7..-3.3), 13 `ocean.reflection` waterline cards along the quays, the container ships / sailboats / barge (`environment.*`), a sign, a `tree.default` tree band on the hills round the district |
+| dist_downtown | `DIST_Water_DownTown` + `_Textures` | 4 / 860 / 20 | a far `environment.reflective_simple` sea plane at y -61.8 (20 km), signs |
+| dist_university | `DIST_Water_University` + `_Textures` | 2 / 1,587 / 15 | a far sea plane at y -62.1, a tree wall |
+
+`load_world_water(db, big_dir, stream, packs)` (world_district.hpp) reads them like the sky (the packs, then miscload.big), the whole
+model as world geometry (the sky scenery's reader, now `world_model_map`: world space, retail materials, textures from the texture
+set by name else by reference GUID; 0 unresolved for all three, 23 ms for Industrial). The viewer merges it into the district
+(`WORLD_DISTRICT water ...`), drawn, not solid. That TU3 draws it as part of the world is INFERRED (the use of +1644 after
+sub_82476608 is not traced).
+
+The two ocean effects run their original programs (`ocean_defaultPS`, `oceanreflection_defaultPS`: tools/generate_world_shader.py,
+44 exact roundtrips, the 42 existing bodies unchanged; viewer/src/retail_world.cpp `NATIVE_OCEAN`):
+- `ocean_defaultVS` (map.frag layout 6): o0 = (uv, the second uv set: the lightmap's, not abs'd by the VS, as the reader keeps it),
+  o1 position, o2 fog, o3 = (i_macroOverlayUVScale, 0, 0, 0). The PS samples i_normal / i_normal2 at uv * m_params[1].w (44), mixes
+  them through the water PCA tables (as water_defaultPS: g_fPcaMean / g_fPcaWeights*, so it needs `private/retail-water.s3water`),
+  i_macrooverlay at uv * 0.3, the lightmap at its uv nudged by the normal, the `reflection_water_IND` cube, and adds m_params[0] =
+  (0.25, 0.195, 0.0875) (murky harbour water) times the lightmap; m_params (Attrib material_ocean.default) (0.25 0.19475 0.0875 1)
+  (0.4 0.2 0.22 44) (14 9 1.5 0). Pass `default`, culls CW (research/CULLING.md).
+- `oceanreflection_defaultVS` (layout 7): o0 = (uv, position.y), o1 fog. The PS: colour = diffuse^2 * m_params.x (0.07), alpha =
+  sat((y - m_params.z) / (m_params.y - m_params.z)) with (0.07, -5.8, -7.6): 0 at and below the sea (-7.71 next to every card),
+  rising over the 1.2 m of card above it. So the 13 cards are dark waterline bands on the quay walls (their part under the water is
+  transparent, whatever TU3's depth state). Pass `alpha`: blended (SRC_ALPHA / ONE_MINUS_SRC_ALPHA INFERRED, as water.alpha).
+- Layout 5 is the frustum-cull branch's `proxyworld_defaultVS`, so the ocean takes 6 / 7.
+
+Check (hidden, fixed cameras, the same exe with `--skate-package` for the old view): `NATIVE_OCEAN materials: 1 ocean_defaultPS,
+13 oceanreflection_defaultPS (blended), 0 unsupported`, validation 0. From 2nd & Navy the bay is now water (ripples, sun glint, the
+ships and boats out in it) where the package showed the sky colour.
+- University's own stream has 25 `ocean.default` materials (the dam reservoir): they had no native program and drew the flat white
+  diagnostic fill; they run ocean_defaultPS now (water, reflecting). University's water model adds the tree wall on the back hills
+  (it stands on the district's terrain there). Fixed-camera diffs against the earlier native captures: spot B 6.2 % / C2 14.1 % of
+  pixels > 32 (the reservoir and the tree wall), DownTown's first frame 0.06 % (its signs and far sea).
+- 6 harness scripts (grind_ledge, grind_x_n_70_0, surface_water, ride_ollie_kickflip, trick_tour, offboard_walk_remount) identical
+  to the earlier native runs up to SCRIPT_DONE (the water is not solid); ctest 163 / 163. One-off ~13 s pipeline compile on the
+  first run with the two new programs (cache).
+
+Not the same as TU3 yet:
+- The tree band stands on the 59 proxy-only cells (Industrial's backdrop hills: proxy cells with no full-detail Pres cell, 477
+  triangles, x -2316..819, z -994..-612; `--proxy --cells`). This branch does not draw the proxy world, so the band floats above the
+  ridge; with the frustum-cull branch's proxy drawing it stands on the hills (checked with a throwaway local merge of those cells).
+  University's tree wall is the same.
+- Fog is off for every world program (the frame producer is not wired), so the far sea and the tree band are sharper and the sea
+  brighter at the horizon than TU3's hazed distance.
+- Not compared with a retail capture: the DRK clips are all University.
+- Check: `skate3_district_check <data> <D> - --water` (materials, bindings, the ocean / reflection Attrib rows, the sea height at
+  each card), `--world-row [needle]` (a world row's text fields).
