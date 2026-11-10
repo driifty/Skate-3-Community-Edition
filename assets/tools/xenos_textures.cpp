@@ -154,6 +154,7 @@ int main(int argc, char** argv) try {
         else if (a == "--search-tail") search_tail = true;
         else if (a == "--stream" && i + 1 < argc) { // X0,Z0:X1,Z1:...  focus path, 5 m steps (WorldTextureStream only)
             WorldTextureStream stream(std::make_unique<WorldArchive>(argv[1], argv[2]));
+            stream.wait_resident();
             auto s = stream.stats();
             std::printf("STREAM %s index_ms %.1f resident_ms %.1f resident %zu (%.1f MB) streamable %zu tex_cells %zu\n", stream.district().c_str(),
                         s.index_ms, s.resident_ms, s.resident_textures, s.resident_bytes / 1048576.0, s.streamable_textures, s.tex_cells);

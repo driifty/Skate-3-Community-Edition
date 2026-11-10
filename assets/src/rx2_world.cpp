@@ -833,6 +833,7 @@ StreamSlotIndex WorldArchive::index_slots(std::string_view stream) {
         const auto cell_index = static_cast<std::uint32_t>(index.cells.size());
         StreamCellSlots& slots = index.cells.emplace_back();
         slots.stem = cell;
+        slots.entry = be;
         const auto add = [&](const SfilEntry& e) {
             const auto it = idx.find(e.asset_id);
             if (it == idx.end()) throw std::runtime_error("World: asset missing from ATOC in " + cell);
@@ -874,15 +875,28 @@ StreamSlotIndex WorldArchive::index_slots(std::string_view stream) {
 }
 
 std::vector<std::uint8_t> WorldArchive::read_cell(const StreamSlotIndex& index, std::uint32_t cell) const {
-    const BigEntry* be = big_->find(entry_key(index.cells.at(cell).stem + ".xsf"));
+    const BigEntry* be = index.cells.at(cell).entry ? index.cells.at(cell).entry : big_->find(entry_key(index.cells.at(cell).stem + ".xsf"));
     if (!be) throw std::runtime_error("World: no cell " + index.cells.at(cell).stem);
     return big_->read(*be);
 }
 
+namespace {
+// One open handle per thread and archive for the many small slot reads (opening the file per read cost ~0.3 ms each).
+std::vector<std::uint8_t> range_read(const BigArchive& big, const BigEntry& e, std::uint64_t offset, std::uint64_t size) {
+    thread_local std::filesystem::path open_path;
+    thread_local std::unique_ptr<RangeReader> reader;
+    if (!reader || open_path != big.path()) { reader = std::make_unique<RangeReader>(big.path()); open_path = big.path(); }
+    std::vector<std::uint8_t> out(static_cast<std::size_t>(size));
+    reader->read(e, offset, out.size(), out.data());
+    return out;
+}
+} // namespace
+
 std::vector<std::uint8_t> WorldArchive::read_asset(const StreamSlotIndex& index, const StreamSlotRef& ref, bool cpu_only,
                                                    std::uint32_t* cpu_size) const {
-    const BigEntry* be = big_->find(entry_key(index.cells.at(ref.cell).stem + ".xsf"));
-    if (!be) throw std::runtime_error("World: no cell " + index.cells.at(ref.cell).stem);
+    const StreamCellSlots& cell = index.cells.at(ref.cell);
+    const BigEntry* be = cell.entry ? cell.entry : big_->find(entry_key(cell.stem + ".xsf"));
+    if (!be) throw std::runtime_error("World: no cell " + cell.stem);
     const SfilEntry& e = ref.slot;
     const bool raw = e.stored_size == ref.total_size && e.header_size >= kSfilHeader;
     if (be->compression != 0) { // whole-cell fallback
@@ -891,18 +905,18 @@ std::vector<std::uint8_t> WorldArchive::read_asset(const StreamSlotIndex& index,
     }
     if (raw) {
         if (cpu_size) *cpu_size = 0;
-        return big_->read_range(*be, e.offset + e.header_size, e.stored_size);
+        return range_read(*big_, *be, e.offset + e.header_size, e.stored_size);
     }
     const std::uint32_t cpu_bytes = e.sections[0], cpu_stored = e.sections[1], cpu_comp = e.sections[2];
     if (cpu_only) {
-        const auto in = big_->read_range(*be, e.offset + kSfilSectionData, cpu_stored);
+        const auto in = range_read(*big_, *be, e.offset + kSfilSectionData, cpu_stored);
         if (cpu_size) *cpu_size = cpu_bytes;
         if (cpu_comp == 0) return in;
         if (cpu_comp == 1) return refpack_decompress(in, cpu_bytes);
         throw std::runtime_error("World: unsupported section compression " + std::to_string(cpu_comp));
     }
     // The slot from its header to the end of the GPU section, as decode_sfil_asset reads it (offset 0).
-    const auto bytes = big_->read_range(*be, e.offset, std::uint64_t(kSfilSectionData) + cpu_stored + e.sections[9]);
+    const auto bytes = range_read(*big_, *be, e.offset, std::uint64_t(kSfilSectionData) + cpu_stored + e.sections[9]);
     SfilEntry local = e;
     local.offset = 0;
     return decode_sfil_asset(bytes, local, ref.total_size, cpu_size);

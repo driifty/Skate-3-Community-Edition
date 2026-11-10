@@ -39,7 +39,7 @@ namespace skate3::assets {
 std::string world_texture_key(std::string_view rx2_name);
 
 struct WorldTextureStreamOptions {
-    unsigned workers = 2;     // background decode threads for the resident load (the stream itself uses one, as TU3's one request)
+    unsigned workers = 4;     // threads for the resident decode at load (the stream itself uses one, as TU3's one request)
     bool stream = true;       // false: resident Pres copies only (no Tex streaming)
     bool flip_rows = true;    // map_writer's row flip, so the converted UVs sample the originals as they did the converted texels
 };
@@ -54,6 +54,10 @@ public:
     WorldTextureStream& operator=(const WorldTextureStream&) = delete;
 
     const std::string& district() const;
+    // A texture of this district's streams (known before the texels are decoded); `cube`: a cube map (not streamed).
+    bool known(std::string_view key, bool* cube = nullptr) const;
+    // The resident copies decode in the background from construction; this waits for them (resident() does too). Throws on errors.
+    void wait_resident() const;
     // The copy to upload at load: the Pres copy, or for cube maps the larger copy (the package's choice). nullptr when the name is
     // not a texture of this district's streams.
     std::shared_ptr<const GpuTexture> resident(std::string_view key) const;
@@ -80,7 +84,7 @@ public:
         std::uint64_t streamed_bytes{};       // Tex copies currently swapped in
         std::size_t streamed_textures{}, loaded_cells{}, wanted_cells{}, pending_loads{};
         std::size_t cell_loads{}, cell_unloads{};
-        double index_ms{}, resident_ms{};     // construction
+        double index_ms{}, names_ms{}, resident_ms{}; // construction (index + names), background resident decode
         double last_cell_ms{};                // last background cell load (read + decode)
         std::string focus_cell;
     };

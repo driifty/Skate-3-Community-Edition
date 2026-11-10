@@ -133,9 +133,8 @@ static std::unique_ptr<assets::WorldTextureStream> open_world_textures(const Deb
             o.stream = options.texture_streaming;
             auto stream = std::make_unique<assets::WorldTextureStream>(std::make_unique<assets::WorldArchive>(root, stem), o);
             const auto st = stream->stats();
-            std::cout << "WORLD_TEXTURES " << stream->district() << " from " << big.string() << ": resident " << st.resident_textures
-                      << " (" << (st.resident_bytes >> 20) << " MB with mips), streamed " << st.streamable_textures << " in " << st.tex_cells
-                      << " Tex cells, index_ms " << st.index_ms << " resident_ms " << st.resident_ms << (o.stream ? "" : " (streaming off)") << '\n';
+            std::cout << "WORLD_TEXTURES " << stream->district() << " from " << big.string() << ": streamed " << st.streamable_textures << " in " << st.tex_cells
+                      << " Tex cells, index_ms " << st.index_ms << " names_ms " << st.names_ms << (o.stream ? "" : " (streaming off)") << '\n';
             return stream;
         } catch (const std::exception& e) {
             std::cout << "WORLD_TEXTURES " << big.string() << " unreadable: " << e.what() << "; the converted package's textures are used\n";
@@ -502,7 +501,7 @@ struct DebugViewer::Impl {
                 assets::SkateLoadOptions load;load.render_only_collision=options.map.stem()=="CreateSkater";
                 if(load.render_only_collision)return assets::load_skate_map(options.map,load);
                 // ==== world streaming ==== the originals replace these textures: their converted RGBA is never inflated
-                if(world_textures)load.skip_texture_decode=[ws=world_textures.get()](std::string_view name){const auto g=ws->resident(name);return g&&g->faces==1;};
+                if(world_textures)load.skip_texture_decode=[ws=world_textures.get()](std::string_view name){bool cube=false;return ws->known(name,&cube)&&!cube;};
                 static bool retained_skipped=false;
                 // Bound the CPU cache to one original district. Copies are working
                 // data because lighting/upload moves its textures/materials later.
@@ -526,6 +525,11 @@ struct DebugViewer::Impl {
                 return *retained;
             });
             if (world_textures) { // ==== world streaming ==== the stored format and mips in place of the converted RGBA
+                const auto waited = std::chrono::steady_clock::now();
+                world_textures->wait_resident(); // decoded in the background while the package loaded
+                const auto rst = world_textures->stats();
+                std::cout << "WORLD_TEXTURES resident " << rst.resident_textures << " (" << (rst.resident_bytes >> 20) << " MB with mips) resident_ms "
+                          << rst.resident_ms << " waited_ms " << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - waited).count() << '\n';
                 std::size_t originals = 0;
                 for (auto& t : skate->textures)
                     if (auto g = world_textures->resident(t.name)) { t.original = std::move(g); ++originals; }

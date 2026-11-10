@@ -32,6 +32,7 @@
 namespace skate3::assets {
 
 class BigArchive;
+struct BigEntry;
 
 // ---------------------------------------------------------------- stream tables (RECOVERED)
 
@@ -304,6 +305,7 @@ struct StreamSlotRef {
 };
 struct StreamCellSlots {
     std::string stem;                   // "cTex_-500_-1400_high"
+    const BigEntry* entry = nullptr;    // its archive entry (owned by the WorldArchive)
     std::vector<std::uint64_t> assets;  // every slot's asset id, file order
 };
 struct StreamSlotIndex {

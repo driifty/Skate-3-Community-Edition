@@ -44,6 +44,27 @@ std::string texture_name_in(std::span<const std::uint8_t> bytes) {
     return last.empty() ? std::string() : world_texture_key(last);
 }
 
+// The name and shape of an RX2 texture asset from its CPU section alone (header, dictionary, the 0x000200E8 texture object with its
+// fetch constant: these all sit below the buffer base, docs/rendering/RX2_WORLD.md 2.2 / 2.7). One texture per asset in the world streams.
+struct CpuTextureInfo { std::string key; bool cube = false; };
+CpuTextureInfo cpu_texture_info(std::span<const std::uint8_t> cpu) {
+    CpuTextureInfo info;
+    info.key = texture_name_in(cpu);
+    const auto u32 = [&](std::size_t o) -> std::uint32_t {
+        if (o + 4 > cpu.size()) return 0;
+        return std::uint32_t(cpu[o]) << 24 | std::uint32_t(cpu[o + 1]) << 16 | std::uint32_t(cpu[o + 2]) << 8 | cpu[o + 3];
+    };
+    const std::uint32_t count = u32(0x20), dict = u32(0x30);
+    for (std::uint32_t i = 0; i < count && dict + 24ull * (i + 1) <= cpu.size(); ++i) {
+        const std::size_t e = dict + 24ull * i;
+        if (u32(e + 20) != 0x000200E8u) continue;
+        const std::uint32_t ptr = u32(e);
+        if (ptr + 28 + 24 > cpu.size()) continue;
+        info.cube = info.cube || ((u32(ptr + 28 + 20) >> 9) & 3u) == 3u; // fetch w5 dimension 3
+    }
+    return info;
+}
+
 constexpr float kTexStreamRadius = 100.f;  // flt_8225185C[kStreamType_Texture] (image: {200, 100, 100} at 0x8225185C)
 constexpr float kNeighbourShrink = 5.f;    // sub_8247CB80: R - 5
 constexpr std::size_t kTexNearest = 4;     // FindCollections 8247B3A0: Tex lists cut to 4
@@ -67,7 +88,14 @@ struct WorldTextureStream::Impl {
     WorldTextureStreamOptions options;
     StreamSlotIndex pres, tex;
     std::unordered_map<std::string, std::shared_ptr<const GpuTexture>> resident;
+    struct Known { bool cube = false; };
+    std::unordered_map<std::string, Known> known;  // every texture name of the streams (CPU sections)
     std::set<std::string, std::less<>> streamable;
+    std::thread resident_job;
+    mutable std::mutex resident_mutex;
+    std::condition_variable resident_cv;
+    bool resident_done = false;
+    std::string resident_error;
     std::vector<Cell> cells;
     std::map<std::pair<long, long>, std::uint32_t> by_centre;
     float size = 100.f, origin = 0.f;
@@ -267,57 +295,98 @@ WorldTextureStream::WorldTextureStream(std::unique_ptr<WorldArchive> world, cons
     m.tex = m.world->index_slots("Tex");
     m.st.index_ms = ms_since(began);
 
-    // The resident copies: every Pres texture asset, decoded on `workers` threads.
+    // Names and shapes from the CPU sections only (the RX2 header, dictionary, texture objects and reference names): fast, so the
+    // converted package can skip the textures the originals replace while the texels decode in the background.
     began = Clock::now();
     std::vector<const StreamSlotRef*> pres_textures;
     for (const auto& [id, ref] : m.pres.first) if (ref.asset_type == kAtocTexture) pres_textures.push_back(&ref);
     std::sort(pres_textures.begin(), pres_textures.end(), [](const StreamSlotRef* a, const StreamSlotRef* b) {
         return a->cell != b->cell ? a->cell < b->cell : a->slot.offset < b->slot.offset; // file order
     });
-    std::mutex out_mutex;
-    std::vector<std::string> errors;
-    std::atomic<std::size_t> next{0};
-    const auto decode = [&] {
-        for (std::size_t i; (i = next++) < pres_textures.size();) {
-            try {
-                const auto data = m.world->read_asset(m.pres, *pres_textures[i]);
-                const Rx2Arena arena = parse_rx2(data);
-                for (const auto& t : arena.textures) {
-                    auto g = m.extract(data, t);
-                    std::lock_guard lock(out_mutex);
-                    auto& slot = m.resident[world_texture_key(t.name)];
-                    if (!slot || std::uint64_t(g->width) * g->height > std::uint64_t(slot->width) * slot->height) slot = std::move(g);
-                }
-            } catch (const std::exception& e) {
-                std::lock_guard lock(out_mutex);
-                errors.push_back(e.what());
+    std::vector<const StreamSlotRef*> tex_textures;
+    for (const auto& [id, ref] : m.tex.first) if (ref.asset_type == kAtocTexture) tex_textures.push_back(&ref);
+    std::sort(tex_textures.begin(), tex_textures.end(), [](const StreamSlotRef* a, const StreamSlotRef* b) {
+        return a->cell != b->cell ? a->cell < b->cell : a->slot.offset < b->slot.offset;
+    });
+    // read on `workers` threads (one open file each), in file order per thread
+    const auto gather = [&](const StreamSlotIndex& index, const std::vector<const StreamSlotRef*>& refs) {
+        std::vector<CpuTextureInfo> out(refs.size());
+        std::atomic<std::size_t> next{0};
+        std::vector<std::string> errors(std::max(1u, options.workers));
+        const auto run = [&](unsigned w) {
+            for (std::size_t i; (i = next++) < refs.size();) {
+                try { out[i] = cpu_texture_info(m.world->read_asset(index, *refs[i], true)); }
+                catch (const std::exception& e) { errors[w] = e.what(); }
             }
+        };
+        {
+            std::vector<std::jthread> pool;
+            for (unsigned w = 1; w < std::max(1u, options.workers); ++w) pool.emplace_back(run, w);
+            run(0);
         }
+        for (const auto& e : errors) if (!e.empty()) throw std::runtime_error("World textures: " + e);
+        return out;
     };
-    {
-        std::vector<std::jthread> pool;
-        for (unsigned w = 1; w < std::max(1u, options.workers); ++w) pool.emplace_back(decode);
-        decode();
+    for (const auto& info : gather(m.pres, pres_textures)) {
+        if (info.key.empty()) continue;
+        auto& known = m.known[info.key];
+        known.cube = known.cube || info.cube;
     }
-    if (!errors.empty()) throw std::runtime_error("World textures: " + std::to_string(errors.size()) + " Pres textures failed, first: " + errors.front());
-
-    // The Tex stream: each texture asset's name from its CPU section; cube maps load their Tex copy as resident (not streamed).
     std::unordered_map<std::uint64_t, std::string> tex_keys;
-    for (const auto& [id, ref] : m.tex.first) {
-        if (ref.asset_type != kAtocTexture) continue;
-        std::string key = texture_name_in(m.world->read_asset(m.tex, ref, true));
-        if (key.empty()) continue;
-        const auto pres = m.resident.find(key);
-        if (pres != m.resident.end() && pres->second->faces == 6) {
-            const auto data = m.world->read_asset(m.tex, ref);
-            for (const auto& t : parse_rx2(data).textures)
-                if (world_texture_key(t.name) == key && t.width > pres->second->width) pres->second = m.extract(data, t);
-            continue;
-        }
-        if (options.stream) m.streamable.insert(key);
-        tex_keys.emplace(id, std::move(key));
+    std::vector<const StreamSlotRef*> cube_tex;
+    const auto tex_info = gather(m.tex, tex_textures);
+    for (std::size_t k = 0; k < tex_textures.size(); ++k) {
+        const StreamSlotRef& ref = *tex_textures[k];
+        const std::uint64_t id = ref.slot.asset_id;
+        const auto& info = tex_info[k];
+        if (info.key.empty()) continue;
+        const auto pres = m.known.find(info.key);
+        if (info.cube || (pres != m.known.end() && pres->second.cube)) { cube_tex.push_back(&ref); continue; } // resident at its Tex copy
+        if (options.stream) m.streamable.insert(info.key);
+        tex_keys.emplace(id, info.key);
     }
-    m.st.resident_ms = ms_since(began);
+    m.st.names_ms = ms_since(began);
+
+    // The resident copies, decoded on `workers` threads in the background (resident() waits for them): every Pres texture, then the
+    // Tex copies of the cube maps where larger.
+    m.resident_job = std::thread([&m, pres_textures, cube_tex] {
+        const auto t0 = Clock::now();
+        std::mutex out_mutex;
+        std::vector<std::string> errors;
+        std::atomic<std::size_t> next{0};
+        const auto keep = [&](std::span<const std::uint8_t> data, bool only_larger) {
+            const Rx2Arena arena = parse_rx2(data);
+            for (const auto& t : arena.textures) {
+                auto g = m.extract(data, t);
+                std::lock_guard lock(out_mutex);
+                auto& slot = m.resident[world_texture_key(t.name)];
+                if (!slot || (std::uint64_t(g->width) * g->height > std::uint64_t(slot->width) * slot->height)) slot = std::move(g);
+                (void)only_larger;
+            }
+        };
+        const auto decode = [&] {
+            for (std::size_t i; (i = next++) < pres_textures.size();) {
+                try { keep(m.world->read_asset(m.pres, *pres_textures[i]), false); }
+                catch (const std::exception& e) { std::lock_guard lock(out_mutex); errors.push_back(e.what()); }
+            }
+        };
+        {
+            std::vector<std::jthread> pool;
+            for (unsigned w = 1; w < std::max(1u, m.options.workers); ++w) pool.emplace_back(decode);
+            decode();
+        }
+        for (const StreamSlotRef* ref : cube_tex) {
+            try { keep(m.world->read_asset(m.tex, *ref), true); }
+            catch (const std::exception& e) { errors.push_back(e.what()); }
+        }
+        std::lock_guard lock(m.resident_mutex);
+        if (!errors.empty()) m.resident_error = std::to_string(errors.size()) + " textures failed, first: " + errors.front();
+        m.st.resident_textures = m.resident.size();
+        for (const auto& [k, g] : m.resident) m.st.resident_bytes += g->data.size();
+        m.st.resident_ms = ms_since(t0);
+        m.resident_done = true;
+        m.resident_cv.notify_all();
+    });
 
     // Cells (.xss / .xsm), the grid (cStreamFile::Update: S = cell width, O = S/2 - |first min x| % S) and the neighbour lists.
     const std::string d = m.world->district();
@@ -352,14 +421,13 @@ WorldTextureStream::WorldTextureStream(std::unique_ptr<WorldArchive> world, cons
             }
         }
     }
-    m.st.resident_textures = m.resident.size();
     m.st.streamable_textures = m.streamable.size();
     m.st.tex_cells = m.cells.size();
-    for (const auto& [k, g] : m.resident) m.st.resident_bytes += g->data.size();
     if (options.stream && !m.cells.empty()) m.worker = std::thread([&m] { m.run(); });
 }
 
 WorldTextureStream::~WorldTextureStream() {
+    if (impl_ && impl_->resident_job.joinable()) impl_->resident_job.join();
     if (impl_ && impl_->worker.joinable()) {
         {
             std::lock_guard lock(impl_->mutex);
@@ -372,7 +440,21 @@ WorldTextureStream::~WorldTextureStream() {
 
 const std::string& WorldTextureStream::district() const { return impl_->world->district(); }
 
+void WorldTextureStream::wait_resident() const {
+    std::unique_lock lock(impl_->resident_mutex);
+    impl_->resident_cv.wait(lock, [&] { return impl_->resident_done; });
+    if (!impl_->resident_error.empty()) throw std::runtime_error("World textures: " + impl_->resident_error);
+}
+
+bool WorldTextureStream::known(std::string_view key, bool* cube) const {
+    const auto it = impl_->known.find(std::string(key));
+    if (it == impl_->known.end()) return false;
+    if (cube) *cube = it->second.cube;
+    return true;
+}
+
 std::shared_ptr<const GpuTexture> WorldTextureStream::resident(std::string_view key) const {
+    wait_resident();
     const auto it = impl_->resident.find(std::string(key));
     return it == impl_->resident.end() ? nullptr : it->second;
 }
@@ -407,7 +489,11 @@ std::vector<WorldTextureStream::Change> WorldTextureStream::load_focus_blocking(
 }
 
 WorldTextureStream::Stats WorldTextureStream::stats() const {
-    Stats s = impl_->st;
+    Stats s;
+    {
+        std::lock_guard lock(impl_->resident_mutex);
+        s = impl_->st;
+    }
     s.streamed_textures = impl_->streamed_size.size();
     s.wanted_cells = impl_->wanted.size();
     s.pending_loads = impl_->loads.size() + (impl_->in_flight ? 1 : 0);

@@ -2645,7 +2645,9 @@ struct VulkanRenderer::Impl {
         for(const auto words:{std::span<const std::uint32_t>(map_world_vert_spv),std::span<const std::uint32_t>(map_world_frag_spv),
                               std::span<const std::uint32_t>(map_character_frag_spv)}){variants^=hash_words(words);variants*=1099511628211ull;}
         VkPhysicalDeviceProperties props{};vkGetPhysicalDeviceProperties(physical,&props);
-        return std::filesystem::path("private")/("vulkan-map-"+std::to_string(hash_words(map_vert_spv))+"-"+std::to_string(variants)+"-"+std::to_string(props.vendorID)+"-"+std::to_string(props.deviceID)+"-"+std::to_string(props.driverVersion)+".cache");
+        // The enabled device features are part of the driver's pipeline key: a BC-enabled device (world textures) misses every entry a
+        // device without it saved, and the driver did not add the new pipelines to the shared blob (2 s per load, 2026-11-10).
+        return std::filesystem::path("private")/("vulkan-map-"+std::to_string(hash_words(map_vert_spv))+"-"+std::to_string(variants)+"-"+std::to_string(props.vendorID)+"-"+std::to_string(props.deviceID)+"-"+std::to_string(props.driverVersion)+(bc_supported?"-bc":"")+".cache");
     }
     void load_map_pipeline_cache() {
         if(map_pipeline_cache)return;
