@@ -4310,6 +4310,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             }
 #endif
             if(respawn){respawn->measurements=0;respawn->reply.reset();respawn->dismount_frames_1332=0;} // ==== respawn ==== frame.rs teleported: reset_measurements; reset_player Player1332 = 0
+            // TeleportPlayerNow 82DB8998 (before TeleportReset): Player1360 / 1324 / 1352 / 1356 = 0 (the ProcessInput spin and
+            // ground timers) and Player1296 &= 0x81EFFFFF |= 0x60000000 (the jump latches 25 / 26 and bits 20 / 27 / 28 cleared,
+            // bits 29 / 30 set). Player1280 and the 1488..1679 blocks have no port field.
+            previous_spin_1360=time_on_ground_1352=signed_ground_time_1356=0.f;spin_frames_1324=0;
+            post.flags_1296=(post.flags_1296&0x81EF'FFFFu)|0x6000'0000u;
             board_offset=gaa::SkateboardOffset{}; // 82BE3508 (82DB8D30): the board offset to identity, timers / flags 0
 
             known_air_call=gs::KnownAirReckoning{};known_air_call.reset_flip=known_air_call.clear_spin=true;known_air_call_pending=true;
