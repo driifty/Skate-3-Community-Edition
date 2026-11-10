@@ -238,11 +238,14 @@ Retire clock check (after the switch to counting submissions): a 900-frame `--va
   x_n_70_0, handplant, wipeout_bad_landing), identically. All exit 0, 0 validation messages.
 - Collision: `decoded_fnv64` identical (University b55b2ddd9b1c96d1, DownTown 5ab72934e15f16ab, Industrial 44c325565c66b193).
 - Pixel diffs (fixed camera, 240 frames; mean / max / pixels > 8): University A 0.005 / 9 / 0.00 %, B 0.083 / 34 / 0.14 %, C2
-  0.007 / 64 / 0.00 %: the environmentsimple frames (8.2). Spawn views (follow camera, 200 frames): DownTown 0.078 (the skater's
-  outline only: idle phase), Industrial 0.805 (foliage and ground; the follow camera moves with the idle; fixed-camera pair below).
-- Load (`load_ms`, warm file cache): University 3304-3396 native vs 4013-4164 package; DownTown 4455 vs 5248; Industrial 3534
-  package (the native run paid a one-off 13.9 s map-pipeline compile: Industrial's single environment cube is a new descriptor layout
-  for the pipeline cache). District read: University 236 MB in 334 ms, DownTown 307 MB in 415 ms, Industrial 171 MB in 842 ms (1,216
+  0.007 / 64 / 0.00 %: the environmentsimple frames (8.2). Industrial at a fixed camera (-95,3,-132 -> -80,1,-146) 0.031 / 65 /
+  0.00 %; DownTown (-262,44,40 -> -240,40,25) 0.014 / 40 / 0.00 %. Spawn views (follow camera, 200 frames): DownTown 0.078 (the skater's outline only: idle phase), Industrial 0.805 (foliage
+  and ground: the follow camera moves with the skater's wall-clock idle, which the fixed camera rules out).
+- Memory after the load (`LOAD_MEMORY`, two runs each): University private 1956 MB native vs 2031 package, peak working set
+  1565 vs 1690 MB; DownTown 2258 vs 2286, peak 1811..1827 vs 1950..1959 MB (both paths keep one decoded district for reloads).
+- Load (`load_ms`, warm file cache): University 3304-3744 native vs 4013-5023 package; DownTown 3908-4455 vs 4644-5248;
+  Industrial 3622 vs 3424-3534 (its 1,216 Sim cells are many small reads; the first native run also paid a one-off 13.9 s
+  map-pipeline compile: Industrial's single environment cube is a new descriptor layout for the pipeline cache). District read: University 236 MB in 334 ms, DownTown 307 MB in 415 ms, Industrial 171 MB in 842 ms (1,216
   Sim cells).
 - Texture memory: University `texture_gpu_mb` 223 native vs 241 package (the package uploads its cube maps' RGBA strips in the 2D
   pass too); DownTown 247 vs 256.
@@ -251,7 +254,21 @@ Retire clock check (after the switch to counting submissions): a 900-frame `--va
 - Validation rides (900 frames, native): University and DownTown 0 messages.
 - Teleport (Go To Marker 800 m, native): blocking focus load 120 ms (+200 / -81 textures).
 - Challenge Map travel University -> Downtown > Aletown with no .skate file anywhere (`--validation`): DownTown read from its stream
-  (307 MB in 415 ms, the same collision fingerprint), first focus 145 ms, the Aletown placement's blocking load 218 ms (+279 / -241).
+  (307 MB in 415 ms, the same collision fingerprint), first focus 145 ms, the Aletown placement's blocking load 218 ms (+279 / -241);
+  exit 0, 0 validation messages in all three viewers.
+- Every other district, native vs package (150 frames at the spawn, exit 0 for all native runs): the collision fingerprint is
+  identical for all 8 other base districts and all 7 DLC worlds; spawn screenshots differ by mean 0.04-0.35 (the skater's idle and
+  the follow camera). Reads: AGPark 93 MB / 280 ms, SanitariumDLC 64 MB / 174 ms, DLC_DW_MegaCompund 43 MB / 121 ms, parks
+  2.5-20 MB / 3-70 ms. Skies: from the game data for all but DLC_DW_MegaCompund, whose world row names a 6-mesh sky model
+  (`world/models/DIST_DW_MegaCompund`); the reader (like the old exporter) takes one-mesh skies only, so its sidecar (the default
+  day sky, 230 vertices) is still used there: open. Starts: the base districts as their packages; BackLotParkDLC, DLC_DW_MegaCompund,
+  MaloofMoneyCupDLC, SanitariumDLC now at their authored locators (their packages had geometric spawns); AGPark's geometric spawn
+  equals its package's; Zen and DownTownSkateParkNightDLC's land within 3-15 m of their packages' (a HOST heuristic; the deck viewer
+  starts DLC worlds at the world list's start, so the screenshots match). One package run (Zen) lost the device on its first submit
+  (VK_ERROR_DEVICE_LOST, the GPU shared with another session's viewer); two reruns, one with `--validation`, were clean.
+- Load times of the first run of a district with a new environment-cube count include a one-off map-pipeline compile (~14 s:
+  MaloofMoneyCup, DownTownSkatePark, Industrial, DLC_DW_MegaCompund, DownTownSkateParkNightDLC, Zen), cached afterwards.
+- ctest 163 / 163.
 
 ## 6. For the draw side (cull-lod)
 
@@ -266,7 +283,9 @@ Retire clock check (after the switch to counting submissions): a 900-frame `--va
 ## 7. Next
 
 - Pres / Sim cell residency with the proxy world (`proxy<D>_100_Proxy.big`, with cull-lod): the reading is per cell already.
-- The water PCA table (section 9; its source is the TU3 image, not the disc); then the remaining blockers of section 9.
+- The world list (`private/missions/worlds.tsv`, section 9) from db.big + the DLC vaults at run time: every field it holds is
+  retail (`world` collections, global_locators), and travel needs it; then the water PCA table (its source is the TU3 image, not
+  the disc) and the remaining blockers of section 9.
 - DLC worlds: read natively (find_district_stream); run each once in the viewer; parks / skate.Park pieces (park_models) still RGBA.
 - Character / board / living-world textures (University: 452 textures, ~178 MB of the 242) still upload RGBA + blits: their
   originals are the CAS / board RX2s (createacharacter.big etc., decode_cas_texture) and the living-world bundles.
@@ -355,7 +374,7 @@ by GUID (the texture set's reference GUIDs), rows flipped, kept in their stored 
 (`skate3_district_check <data> <D> - --sky`): University, DownTown, Industrial, SkateSchool, MegaPark, SanitariumDLC (night) and Zen
 are identical in vertices, uvs, indices and both textures' level 0 (0 bytes differ). The viewer uses it for native districts in
 place of `private/retail-sky/<map>.s3skater` (the sidecar stays the fallback). The sidecar's RGBA got generated box mips; the native
-textures keep their stored mips.
+textures keep their stored mips: spot B (sky in view) native sky vs sidecar sky, mean 0.138, max 4, no pixel over 8.
 
 ## 9. What still needs converted or private files (blockers to running from retail files only)
 
@@ -364,7 +383,7 @@ everything else the deck viewer reads that is not a retail file (2026-11-10, rea
 
 | area | file(s) | read at | without it | producer / retail source |
 |---|---|---|---|---|
-| sky | ~~`private/retail-sky/<map>.s3skater`~~ RESOLVED for native districts | retail_world.cpp | - | read from the game data now (8.3); the sidecar is used only by the `--skate-package` path or when the native read fails |
+| sky | ~~`private/retail-sky/<map>.s3skater`~~ RESOLVED for native districts except DLC_DW_MegaCompund | retail_world.cpp | - | read from the game data now (8.3); the sidecar is used by the `--skate-package` path and for DLC_DW_MegaCompund (a 6-mesh sky model, 5.6) |
 | water | `private/retail-water.s3water` (30 PCA frames) | retail_world.cpp | water unshaded (silent) | prepare_retail_water.py from the TU3 image (tu3-mapped.bin, title update) |
 | world list | `private/missions/worlds.tsv` | world_directory.hpp | travel rows / teleports degrade | prepare_district.py from db.big + the DLC dbs (both readable natively: load_attrib_database_with_dlc) |
 | missions | `private/missions/<D>.s3mission`, `private/mission-data/*` | missions catalog, mission_host.hpp, career | Challenge Map / career off | mission_data/export.py, prepare_district.py (retail vaults, missions.big) |

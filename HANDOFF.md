@@ -27,7 +27,11 @@ research/WORLD_STREAMING_TEXTURES.md; TU3 decompile report: side-session notes w
   University reads in 0.48 s (237 MB), DownTown 1.2 s (308 MB). The texture stream has no slot index and no .s3wsi cache any more
   (cells read whole on request, cube maps stream too). Travel / Free Play / the playtest launch accept a district with a stream and
   no .skate (viewer::map_available, WorldDirectory::map). DLC worlds: the packs' vaults + locators give 4 of 7 their authored start
-  (their packages had geometric spawns); the other 3 take map_writer's geometric rule as before. Measurements: research log 5.6.
+  (their packages had geometric spawns); the other 3 take map_writer's geometric rule as before. Measurements (research log 5.6):
+  40-script harness native vs --skate-package identical tick lines up to SCRIPT_DONE (grinds included), collision fingerprints
+  identical, fixed-camera pixel diffs mean 0.005-0.083 (environmentsimple frames), load 3.4-3.7 s vs 4.1-5.0 s (University), peak
+  working set 1565 vs 1690 MB, rides 0 spikes, validation 0, teleport 120 ms, Challenge Map travel with no .skate anywhere works;
+  ctest 163 / 163.
   Blockers still needing converted / private files (water, worlds.tsv, missions, characters, animation copies, UI, audio):
   research log section 9; full inventory side-session notes world-streaming-converted-deps.md.
 - District textures now come from the game's own world streams (content/worldDIST_<map>.big, DLC packs for DLC worlds): the stored

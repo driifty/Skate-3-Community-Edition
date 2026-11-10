@@ -763,7 +763,13 @@ struct DebugViewer::Impl {
             }
             else asset = offload([&] { return decode_rwcmset(rwcm->payload, decode); });
             if (native_start_unresolved) { // HOST (map_writer's SpawnSelector, as the converted package chose it): no start locator
-                const auto at = converter_spawn(asset.triangles);
+                // the converter decoded every ClusteredMesh (decode_rx2_clustered_meshes), surfaceless ones included
+                const auto at = offload([&] {
+                    if (decode.include_surfaceless_meshes || rwcm == skate->extensions.end()) return converter_spawn(asset.triangles);
+                    DecodeOptions every = decode;
+                    every.include_surfaceless_meshes = true;
+                    return converter_spawn(decode_rwcmset(rwcm->payload, every).triangles);
+                });
                 skate->spawn = at.value_or(std::array<float, 3>{0.f, 0.f, 0.f});
                 skate->heading = 0.f;
                 std::cout << "WORLD_DISTRICT start unresolved: the converter's geometric spawn " << skate->spawn[0] << ',' << skate->spawn[1] << ','
