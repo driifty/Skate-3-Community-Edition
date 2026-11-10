@@ -163,8 +163,18 @@ attribution already in docs/licenses.
   on the sidewalk (class 10, 3 m) and square patterns, PCM active.
 - WORKS, held rolling layers (cb0fe20): Class_rolling layers 0 / 3 (StartActiveSounds / UpdateActiveSounds) and the
   spidercrack layer 5 (seam pattern 1), posted to all four Class_rolling banks.
+- WORKS, push-foot lift (52afabd, sk8_foley plant id + 1) and the manual landing (ec0b32c, touchdown kind 4 after a
+  manual once 3-4 wheels are down; sample 1050 in a hidden tail-manual run).
+- WORKS, DJ interactive zone music (45ce998): world.mpf loads beside ipod.mpf; DJ zones (all_outdoor) start after
+  30 km/h for 5 updates; event 0x15EEFA7 = the dj-th section-1 start marker; controller 15 (21 after 3 s bailed);
+  0xFFFE random-controller nodes; volume type DJ 3. Spec for PathFinder events: side-session-notes
+  `sounds-pathfinder-events.md` (event table, BRANCHTO / WAITTIME semantics, decoded game.mpf chase / race events,
+  the x3 stinger event 0x162EA22). Hidden University push: DJ song MB_NoseGrindPig_Main, volume type 3 level 9171.
+  Not done: x3 / multiplier layers (no combo multipliers in the port), the DJ stop fade (dj_stopfadeout 3 s; the port
+  cuts with the 0.6 s pitch ramp), end-marker repeat 31 loops.
+- Body slide still silent: its three Player nodes take inputs but never get control 1 (SKATE3_AEMS_DEBUG=1 dump).
 - Test recipes: `bail_flip.txt` (spawn 10 m above the University spawn, late kickflip at tick 78 -> WipeoutGround) is the
-  reliable bail; a plain 10 m drop lands cleanly. `grab.txt` (ollie + both triggers), `treat.txt` (LB+DD sets the
+  reliable bail; `manual.txt` (push, right stick 0 -0.6 for 90 ticks); `push_fast.txt` also passes the DJ gate; a plain 10 m drop lands cleanly. `grab.txt` (ollie + both triggers), `treat.txt` (LB+DD sets the
   marker, LB+DU held = Go To Marker).
 - Not started, findings in the notes: chase / race music need PathFinder events (path_mpf.hpp parses nodes and
   branches only) and game states the port lacks (no security chase, races not playable); DJ zones need the map emitter
@@ -318,9 +328,8 @@ below-normal priority, one hidden viewer, at most 3 builds machine-wide (scripts
 
 (Updated 2026-11-10 night; done since: rattle, clothing, bail body hits, hands, manual landing, push lift, seams, rolling
 layers, Treatment / teleport static, world emitters, random one-shots, music zones, Replay Editor cues.)
-1. Music: PathFinder EVENTS (path_mpf.hpp parses nodes only; spec in progress: side-session-notes
-   `sounds-pathfinder-events.md`), then DJ interactive zone music (world.mpf, all_outdoor in University's 15 zones; the
-   30 km/h x 5 gate; the multiplier controller table), chase (game.mpf, needs a security-chase state in the port) and race
+1. Music: a PathFinder event executor in path_mpf.hpp (spec: side-session-notes `sounds-pathfinder-events.md`; DJ songs
+   use the start-marker shortcut today), the DJ x3 stinger / multiplier layers, chase (game.mpf, needs a security-chase state in the port) and race
    (needs playable races), challenge replay excerpts (ipod.mpf section 2, event 0x37F4CB), overlays.big stingers,
    Music in6 combo emphasis, the zone volume type (channel map 4).
 2. Body slide: c_body_slide posts and runs but its Player nodes never get control 1 (SKATE3_AEMS_DEBUG=1 dumps the
