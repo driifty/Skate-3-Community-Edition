@@ -3,6 +3,9 @@
 #include "skate3/assets/skater_model.hpp"
 #include "skate3/render/collision_mesh.hpp"
 #include "skate3/render/camera.hpp"
+#include "skate3/render/visibility.hpp"
+#include <filesystem>
+#include <optional>
 #include <array>
 #include <cstdint>
 #include <span>
@@ -73,9 +76,36 @@ struct VisualMapData {
     // unmerged_geometry; HOST bookkeeping). In TU3 they are TerrianPresEntity / DMO entities (type 0x42) of the shadow view
     // (research/SHADOWS.md 9). UINT32_MAX: none.
     std::uint32_t park_vertex_first = 0xFFFFFFFFu;
+    // Where each source triangle of the map (SkateMap::geometry.indices / 3) went: its triangle position in opaque_indices
+    // (tag 0 << 30) or in blend_indices (tag 2 << 30). attach_island_clusters reads it, then frees it.
+    std::vector<std::uint32_t> source_triangle_slot;
+    // Frustum-cull clusters over the map's opaque range (positions in opaque_indices) and blended range (positions in blend_indices),
+    // in index order. Filled by attach_island_clusters (TU3 islands + HOST blocks for what no island covers); empty: the renderer
+    // makes HOST blocks of the whole map at upload.
+    std::vector<DrawCluster> opaque_clusters, blend_clusters;
+    std::uint32_t island_clusters{};
 };
 
 VisualMapData build_visual_map(const assets::SkateMap&, const assets::SkaterModel* = nullptr);
+
+// One TU3 Optimesh island of a district (research/RENDER_CULL_LOD.md): a contiguous run of the converted map's source triangles with
+// the retail island box (tRModelData +0x38) and area float4 (+0x3C), from the sidecar tools/maps/prepare_world_islands.py writes.
+struct RetailIsland {
+    std::uint32_t first_triangle{}, triangle_count{};
+    Vec3 minimum{}, maximum{};
+    std::array<float, 4> area{};
+};
+// Reads `path` (S3ISLE01: magic, u32 version 1, u32 district triangle count, u32 district vertex count, u32 island count, then per
+// island u32 first, u32 count, 3 f32 min, 3 f32 max, 4 f32 area; little-endian). nullopt when the file is missing or its district
+// counts differ from `triangles` / `vertices` (a sidecar made for another conversion); throws on a malformed file.
+std::optional<std::vector<RetailIsland>> load_island_sidecar(const std::filesystem::path& path, std::size_t triangles, std::size_t vertices);
+// The sidecar of a map: private/maps/<map name>.s3islands, checked against the map's own (unmerged) geometry. nullopt: none.
+std::optional<std::vector<RetailIsland>> load_map_islands(const assets::SkateMap&);
+// Fills data.opaque_clusters / blend_clusters: one cluster per island (has_area, its retail box and area), HOST blocks
+// (host_draw_clusters, 256 triangles / 32 m) for the triangles no island covers (merged skate.Park objects). Returns the island count.
+std::uint32_t attach_island_clusters(VisualMapData&, std::span<const RetailIsland>);
+// HOST blocks for the whole map (what the renderer uses without island data): opaque / blended map ranges.
+void make_host_clusters(const VisualMapData&, std::vector<DrawCluster>& opaque, std::vector<DrawCluster>& blend);
 // RECOVERED (research/CULLING.md): whether TU3 culls back faces for this Attribulator material ("environment.default"), i.e. whether
 // its effect's default technique, pass 0 uses the cull-CW rasterizer state. False for the two-sided effects (tree, treeanimate,
 // vertexanimate, trafficlight, park / dynamic-object alpha test, glare, godray) and for names with no recovered effect (model_default).

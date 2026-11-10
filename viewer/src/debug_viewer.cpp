@@ -328,6 +328,26 @@ struct DebugViewer::Impl {
         for (auto& v : character.vertices) v.material += material_base;
         character.textures.clear();
     }
+    // TU3's Optimesh islands of the map's district (research/RENDER_CULL_LOD.md) as its frustum-cull clusters, from
+    // private/maps/<map>.s3islands (tools/maps/prepare_world_islands.py); without the sidecar the renderer culls HOST blocks.
+    static void attach_map_islands(VisualMapData& data, const assets::SkateMap& map) {
+        try {
+            if (auto islands = load_map_islands(map)) {
+                const auto used = attach_island_clusters(data, *islands);
+                std::cout << "MAP_ISLANDS " << map.name << ' ' << used << " of " << islands->size() << " TU3 islands (private/maps/" << map.name
+                          << ".s3islands), " << data.opaque_clusters.size() + data.blend_clusters.size() << " clusters\n";
+            } else {
+                data.source_triangle_slot = {};
+                std::cout << "MAP_ISLANDS " << map.name << ": no matching private/maps/" << map.name << ".s3islands (HOST cull blocks)\n";
+            }
+        } catch (const std::exception& e) {
+            data.opaque_clusters.clear();
+            data.blend_clusters.clear();
+            data.island_clusters = 0;
+            data.source_triangle_slot = {};
+            std::cout << "MAP_ISLANDS " << map.name << " not used: " << e.what() << '\n';
+        }
+    }
     // Retail foliage keeps its own alpha cutoff (build_visual_map's default is 0.5).
     void keep_foliage_cutoffs(VisualMapData& data, const assets::SkateMap& visual) const {
         if (options.reference_foliage) return;
@@ -386,6 +406,7 @@ struct DebugViewer::Impl {
         catch (const std::exception& e) { std::cout << "CAS board banks not attached (board kept): " << e.what() << '\n'; merged = *live_board; }
         merge_character(merged, next);
         auto data = build_visual_map(*live_map, &merged);
+        attach_map_islands(data, *live_map);
         keep_foliage_cutoffs(data, *live_map);
         std::vector<assets::SkateTexture> textures = live_map->textures;
         textures.insert(textures.end(), std::make_move_iterator(merged.textures.begin()), std::make_move_iterator(merged.textures.end()));
@@ -822,7 +843,11 @@ struct DebugViewer::Impl {
         // Visual map data is pure CPU too; build it before the renderer exists so the loading screen keeps animating through it.
         std::optional<VisualMapData> prepared_visual;
         assets::SkateMap empty_visual_map;
-        if (skate || skater) prepared_visual = offload([&] { return build_visual_map(skate ? *skate : empty_visual_map, skater ? &*skater : nullptr); });
+        if (skate || skater) prepared_visual = offload([&] {
+            auto data = build_visual_map(skate ? *skate : empty_visual_map, skater ? &*skater : nullptr);
+            if (skate) attach_map_islands(data, *skate);
+            return data;
+        });
         if (options.before_renderer) { auto handed=options.before_renderer();
             if(handed.window)options.reuse_window=std::move(handed.window);
             if(handed.renderer)options.reuse_renderer=std::move(handed.renderer);
@@ -984,6 +1009,8 @@ struct DebugViewer::Impl {
             std::cout<<"WORLD_EXPOSURE "<<params.world_exposure<<" [fixed authored maximum; reference baseline, not adaptive Xbox verification]\n";
         }
         params.glass_response = options.glass_response;
+        params.frustum_cull = options.frustum_cull;
+        params.detail_cull = options.detail_cull;
         if (has_map) params.clear_colour = {0.45f, 0.6f, 0.78f}; // flat placeholder, not the original sky
         if(options.placeholder_world){params.show_map=false;params.show_collision=false;params.show_skater=false;params.show_board=false;params.show_gizmos=false;params.clear_colour={0.f,0.f,0.f};}
         last = fps_start = std::chrono::steady_clock::now();

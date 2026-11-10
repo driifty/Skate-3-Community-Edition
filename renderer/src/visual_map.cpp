@@ -8,6 +8,8 @@
 #include <stdexcept>
 #include <cmath>
 #include <cstring>
+#include <bit>
+#include <fstream>
 
 namespace skate3::render {
 
@@ -88,13 +90,21 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
     // runs instead of one per material change (University: 1701). Opaque visibility is decided by the depth test; the source order is
     // the converted file's mesh order, not TU3's sort-key order, so nothing original is lost.
     std::vector<std::uint32_t> two_sided_opaque;
+    out.source_triangle_slot.resize(indices.size() / 3);
+    constexpr std::uint32_t two_sided_tag = 1u << 30, blend_tag = 2u << 30;
     for (std::size_t t = 0; t + 2 < indices.size(); t += 3) {
         // The reader guarantees all three corners share one material.
         const auto& material = out.materials[map.geometry.vertices[indices[t]].material];
         auto& target = material.alpha_mode == 2 ? out.blend_indices
                      : (material.flags & visual_material_flags::culls_back) ? out.opaque_indices : two_sided_opaque;
+        const std::uint32_t tag = &target == &out.blend_indices ? blend_tag : &target == &two_sided_opaque ? two_sided_tag : 0u;
+        out.source_triangle_slot[t / 3] = tag | static_cast<std::uint32_t>(target.size() / 3);
         target.insert(target.end(), {indices[t], indices[t + 1], indices[t + 2]});
     }
+    // The two-sided triangles follow the culled ones in the opaque list.
+    const std::uint32_t culled_triangles = static_cast<std::uint32_t>(out.opaque_indices.size() / 3);
+    for (auto& slot : out.source_triangle_slot)
+        if ((slot >> 30) == 1u) slot = (slot & (two_sided_tag - 1u)) + culled_triangles;
     out.opaque_indices.insert(out.opaque_indices.end(), two_sided_opaque.begin(), two_sided_opaque.end());
     out.map_opaque_count = static_cast<std::uint32_t>(out.opaque_indices.size());
     out.map_blend_count = static_cast<std::uint32_t>(out.blend_indices.size());
@@ -382,5 +392,123 @@ std::vector<std::uint32_t> sort_blend_triangles(std::span<const BlendTriangle> t
     for (const auto i : order) out.insert(out.end(), triangles[i].indices.begin(), triangles[i].indices.end());
     return out;
 }
+
+std::optional<std::vector<RetailIsland>> load_island_sidecar(const std::filesystem::path& path, std::size_t triangles, std::size_t vertices) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return std::nullopt;
+    const std::vector<char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::size_t at = 0;
+    const auto u32 = [&] {
+        if (at + 4 > bytes.size()) throw std::runtime_error("S3ISLE: truncated " + path.string());
+        std::uint32_t v;
+        std::memcpy(&v, bytes.data() + at, 4);
+        at += 4;
+        return v;
+    };
+    const auto f32 = [&] { return std::bit_cast<float>(u32()); };
+    if (bytes.size() < 8 || std::memcmp(bytes.data(), "S3ISLE01", 8) != 0) throw std::runtime_error("S3ISLE: bad magic " + path.string());
+    at = 8;
+    if (u32() != 1u) throw std::runtime_error("S3ISLE: unsupported version " + path.string());
+    const std::uint32_t district_triangles = u32(), district_vertices = u32(), count = u32();
+    if (district_triangles != triangles || district_vertices != vertices) return std::nullopt;
+    if (bytes.size() != at + std::size_t{count} * 48u) throw std::runtime_error("S3ISLE: size mismatch " + path.string());
+    std::vector<RetailIsland> out(count);
+    for (auto& island : out) {
+        island.first_triangle = u32();
+        island.triangle_count = u32();
+        island.minimum = {f32(), f32(), f32()};
+        island.maximum = {f32(), f32(), f32()};
+        for (float& a : island.area) a = f32();
+        if (std::uint64_t{island.first_triangle} + island.triangle_count > district_triangles)
+            throw std::runtime_error("S3ISLE: island outside the district " + path.string());
+    }
+    return out;
+}
+
+std::optional<std::vector<RetailIsland>> load_map_islands(const assets::SkateMap& map) {
+    const std::size_t triangles = (map.unmerged_geometry ? (*map.unmerged_geometry)[1] : map.geometry.indices.size()) / 3;
+    const std::size_t vertices = map.unmerged_geometry ? (*map.unmerged_geometry)[0] : map.geometry.vertices.size();
+    return load_island_sidecar(std::filesystem::path("private") / "maps" / (map.name + ".s3islands"), triangles, vertices);
+}
+
+namespace {
+// The HOST blocks over the stretches of [0, count) indices of `list` that no island took (covered[t / 3]).
+void add_host_clusters(const VisualMapData& data, const std::vector<std::uint32_t>& list, std::uint32_t count,
+                       const std::vector<bool>& covered, std::vector<DrawCluster>& out) {
+    if (data.vertices.empty()) return;
+    static_assert(sizeof(assets::SkateVertex) % sizeof(float) == 0);
+    constexpr std::size_t stride = sizeof(assets::SkateVertex) / sizeof(float);
+    const std::span<const float> positions(&data.vertices.front().position[0], data.vertices.size() * stride);
+    const auto material = [&](std::uint32_t t) { return data.vertices[list[t]].material; };
+    const auto culls = [&](std::uint32_t t) {
+        const auto m = material(t);
+        return m < data.materials.size() && (data.materials[m].flags & visual_material_flags::culls_back) != 0;
+    };
+    for (std::uint32_t t = 0; t < count;) {
+        if (covered[t / 3]) { t += 3; continue; }
+        std::uint32_t end = t;
+        while (end < count && !covered[end / 3]) end += 3;
+        auto blocks = host_draw_clusters(positions, stride, list, t, end - t, 256, 32.f, material, culls);
+        out.insert(out.end(), blocks.begin(), blocks.end());
+        t = end;
+    }
+}
+void finish_clusters(const VisualMapData& data, const std::vector<std::uint32_t>& list, std::vector<DrawCluster>& clusters) {
+    for (DrawCluster& c : clusters) {
+        const auto m = data.vertices[list[c.first]].material;
+        c.never_cull = m < data.materials.size() && data.materials[m].family == 40u;
+    }
+    std::sort(clusters.begin(), clusters.end(), [](const DrawCluster& a, const DrawCluster& b) { return a.first < b.first; });
+}
+} // namespace
+
+std::uint32_t attach_island_clusters(VisualMapData& data, std::span<const RetailIsland> islands) {
+    data.opaque_clusters.clear();
+    data.blend_clusters.clear();
+    std::vector<bool> opaque_covered(data.map_opaque_count / 3), blend_covered(data.map_blend_count / 3);
+    std::uint32_t used = 0;
+    for (const RetailIsland& island : islands) {
+        if (!island.triangle_count || std::size_t{island.first_triangle} + island.triangle_count > data.source_triangle_slot.size()) continue;
+        const std::uint32_t first = data.source_triangle_slot[island.first_triangle];
+        const std::uint32_t last = data.source_triangle_slot[island.first_triangle + island.triangle_count - 1];
+        // One island = one mesh = one material, so its triangles stay consecutive in one list.
+        if ((first >> 30) != (last >> 30) || (last & 0x3FFFFFFFu) - (first & 0x3FFFFFFFu) != island.triangle_count - 1)
+            throw std::runtime_error("S3ISLE: an island is not one run of the visual map's lists");
+        const bool blend = (first >> 30) == 2u;
+        const std::uint32_t position = first & 0x3FFFFFFFu;
+        auto& covered = blend ? blend_covered : opaque_covered;
+        if (std::size_t{position} + island.triangle_count > covered.size()) continue;
+        for (std::uint32_t k = 0; k < island.triangle_count; ++k) covered[position + k] = true;
+        DrawCluster c;
+        c.first = position * 3;
+        c.count = island.triangle_count * 3;
+        c.minimum = island.minimum;
+        c.maximum = island.maximum;
+        c.area = island.area;
+        c.has_area = true;
+        const auto& list = blend ? data.blend_indices : data.opaque_indices;
+        const auto m = data.vertices[list[c.first]].material;
+        c.cull_back = m < data.materials.size() && (data.materials[m].flags & visual_material_flags::culls_back) != 0;
+        (blend ? data.blend_clusters : data.opaque_clusters).push_back(c);
+        ++used;
+    }
+    add_host_clusters(data, data.opaque_indices, data.map_opaque_count, opaque_covered, data.opaque_clusters);
+    add_host_clusters(data, data.blend_indices, data.map_blend_count, blend_covered, data.blend_clusters);
+    finish_clusters(data, data.opaque_indices, data.opaque_clusters);
+    finish_clusters(data, data.blend_indices, data.blend_clusters);
+    data.island_clusters = used;
+    data.source_triangle_slot = {};
+    return used;
+}
+
+void make_host_clusters(const VisualMapData& data, std::vector<DrawCluster>& opaque, std::vector<DrawCluster>& blend) {
+    opaque.clear();
+    blend.clear();
+    add_host_clusters(data, data.opaque_indices, data.map_opaque_count, std::vector<bool>(data.map_opaque_count / 3), opaque);
+    add_host_clusters(data, data.blend_indices, data.map_blend_count, std::vector<bool>(data.map_blend_count / 3), blend);
+    finish_clusters(data, data.opaque_indices, opaque);
+    finish_clusters(data, data.blend_indices, blend);
+}
+
 
 } // namespace skate3::render

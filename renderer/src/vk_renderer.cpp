@@ -21,9 +21,27 @@
 #include <optional>
 #include <map>
 #include <stdexcept>
+#include "skate3/render/visibility.hpp"
 
 namespace skate3::render {
 namespace {
+
+// ---- HOST diagnostic: draw-call counters for the RENDER_STATS line (research/RENDER_CULL_LOD.md) ----
+// Every vkCmdDraw* this file records goes through these (the macros below), so a frame's API calls and the draws they issue
+// (an indirect call counts its drawCount) are known without changing any call site. Counted on the recording thread only.
+std::uint64_t g_draw_calls = 0, g_draw_items = 0;
+void counted_cmd_draw(VkCommandBuffer c, std::uint32_t v, std::uint32_t i, std::uint32_t fv, std::uint32_t fi) {
+    ++g_draw_calls; ++g_draw_items; vkCmdDraw(c, v, i, fv, fi);
+}
+void counted_cmd_draw_indexed(VkCommandBuffer c, std::uint32_t n, std::uint32_t i, std::uint32_t f, std::int32_t v, std::uint32_t fi) {
+    ++g_draw_calls; ++g_draw_items; vkCmdDrawIndexed(c, n, i, f, v, fi);
+}
+void counted_cmd_draw_indexed_indirect(VkCommandBuffer c, VkBuffer b, VkDeviceSize o, std::uint32_t n, std::uint32_t s) {
+    ++g_draw_calls; g_draw_items += n; vkCmdDrawIndexedIndirect(c, b, o, n, s);
+}
+#define vkCmdDraw counted_cmd_draw
+#define vkCmdDrawIndexed counted_cmd_draw_indexed
+#define vkCmdDrawIndexedIndirect counted_cmd_draw_indexed_indirect
 
 const std::uint32_t collision_vert_spv[] =
 #include "collision.vert.spv.inc"
@@ -419,6 +437,27 @@ struct VulkanRenderer::Impl {
     std::uint32_t board_blend_first = 0, board_blend_indices = 0;
     // The opaque ranges above split where TU3's cull state changes (cull_runs; research/CULLING.md), drawn in order.
     std::vector<CullRun> map_opaque_runs, actor_opaque_runs, board_opaque_runs;
+    // ---- View-frustum culling of the static map (research/RENDER_CULL_LOD.md) ----
+    // map_opaque_clusters: ranges of the map's opaque indices (positions in map_indices) with their world boxes, in index order;
+    // map_blend_clusters: ranges of the map's blended indices (positions in VisualMapData::blend_indices = blend_triangles * 3).
+    // Each frame the visible opaque clusters become indirect draws in map_indirect[frame] (host-coherent, persistently mapped,
+    // rewritten after the slot's fence) and only the visible blended triangles are sorted.
+    std::vector<DrawCluster> map_opaque_clusters, map_blend_clusters;
+    CulledRanges map_opaque_visible, map_blend_visible;
+    std::array<Buffer, frames_in_flight> map_indirect{};
+    std::array<VkDrawIndexedIndirectCommand*, frames_in_flight> map_indirect_mapped{};
+    std::vector<BlendTriangle> visible_blend_scratch;
+    std::uint32_t map_blend_drawn = 0;  // indices in this frame's sorted_blend buffer
+    bool multi_draw_indirect = false;   // VkPhysicalDeviceFeatures::multiDrawIndirect enabled
+    VkPhysicalDeviceFeatures physical_features{}; // what the device supports (queried at creation)
+    bool map_islands = false;           // the clusters are TU3 islands (island sidecar), else HOST blocks
+    // RENDER_STATS (SKATE3_GPU_TIMING / SKATE3_RENDER_STATS): sums over the stats window.
+    bool render_stats = false;
+    std::uint32_t stats_frames = 0;
+    double stats_draw_calls = 0, stats_draw_items = 0, stats_map_triangles = 0, stats_map_ranges = 0, stats_visible_clusters = 0,
+           stats_area_culled = 0, stats_blend_triangles = 0, stats_cull_ms = 0, stats_primitives = 0;
+    VkQueryPool stats_pool = VK_NULL_HANDLE; // pipeline statistics: input-assembly primitives over the whole frame
+    std::array<bool, frames_in_flight> stats_written{};
     VkDescriptorSetLayout map_set_layout = VK_NULL_HANDLE;
     VkDescriptorPool map_pool = VK_NULL_HANDLE;
     VkDescriptorSet map_set = VK_NULL_HANDLE;
@@ -631,6 +670,12 @@ struct VulkanRenderer::Impl {
         v12.pNext = &v13;
         VkPhysicalDeviceFeatures2 enabled{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
         enabled.features.samplerAnisotropy = VK_TRUE;
+        // The culled map's visible ranges go out as one indirect call per cull mode when the device takes several draws per call;
+        // otherwise one indirect call per range (research/RENDER_CULL_LOD.md).
+        physical_features = supported.features;
+        multi_draw_indirect = supported.features.multiDrawIndirect == VK_TRUE;
+        enabled.features.multiDrawIndirect = supported.features.multiDrawIndirect;
+        enabled.features.pipelineStatisticsQuery = supported.features.pipelineStatisticsQuery; // RENDER_STATS primitives
         enabled.pNext = &v12;
         VkPhysicalDeviceProperties props;
         vkGetPhysicalDeviceProperties(physical, &props);
@@ -1142,7 +1187,48 @@ struct VulkanRenderer::Impl {
                 check(vkCreateQueryPool(device, &q, nullptr, &timing_pool), "vkCreateQueryPool(GPU timing)");
             } else std::cout << "GPU_TIMING unavailable: no graphics-queue timestamps\n";
         }
+        render_stats = timing && *timing && *timing != '0';
         std::free(timing);
+        char* stats = nullptr;
+        std::size_t stats_length = 0;
+        if (_dupenv_s(&stats, &stats_length, "SKATE3_RENDER_STATS") == 0 && stats && *stats == '1') render_stats = true;
+        std::free(stats);
+        if (render_stats && physical_features.pipelineStatisticsQuery) {
+            VkQueryPoolCreateInfo q{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+            q.queryType = VK_QUERY_TYPE_PIPELINE_STATISTICS;
+            q.queryCount = frames_in_flight;
+            q.pipelineStatistics = VK_QUERY_PIPELINE_STATISTIC_INPUT_ASSEMBLY_PRIMITIVES_BIT;
+            check(vkCreateQueryPool(device, &q, nullptr, &stats_pool), "vkCreateQueryPool(render stats)");
+        }
+    }
+
+    // RENDER_STATS: the frame slot's previous primitive count (its fence has signalled), then the window's averages every 120 frames.
+    void read_render_stats(double cull_ms, std::uint64_t recorded_calls, std::uint64_t recorded_items) {
+        if (!render_stats) return;
+        if (stats_pool && stats_written[frame]) {
+            std::uint64_t primitives = 0;
+            if (vkGetQueryPoolResults(device, stats_pool, frame, 1, sizeof primitives, &primitives, sizeof primitives, VK_QUERY_RESULT_64_BIT) ==
+                VK_SUCCESS)
+                stats_primitives += static_cast<double>(primitives);
+        }
+        stats_draw_calls += static_cast<double>(recorded_calls);
+        stats_draw_items += static_cast<double>(recorded_items);
+        stats_map_triangles += map_opaque_visible.triangles;
+        stats_map_ranges += static_cast<double>(map_opaque_visible.ranges.size());
+        stats_visible_clusters += map_opaque_visible.visible_clusters;
+        stats_area_culled += map_opaque_visible.area_culled;
+        stats_blend_triangles += map_blend_drawn / 3;
+        stats_cull_ms += cull_ms;
+        if (++stats_frames < 120) return;
+        const double n = stats_frames;
+        std::cout << "RENDER_STATS draw_calls " << stats_draw_calls / n << " draws " << stats_draw_items / n << " primitives "
+                  << stats_primitives / n << " map_opaque_triangles " << stats_map_triangles / n << " of " << map_opaque_indices / 3
+                  << " map_ranges " << stats_map_ranges / n << " clusters " << stats_visible_clusters / n << " of " << map_opaque_clusters.size()
+                  << " area_culled " << stats_area_culled / n << " map_blend_triangles " << stats_blend_triangles / n << " of "
+                  << map_blend_indices / 3 << " cull_ms " << stats_cull_ms / n << (map_islands ? " islands" : " host_blocks") << '\n';
+        stats_frames = 0;
+        stats_draw_calls = stats_draw_items = stats_map_triangles = stats_map_ranges = stats_visible_clusters = stats_area_culled =
+            stats_blend_triangles = stats_cull_ms = stats_primitives = 0;
     }
 
     // SKATE3_GPU_TIMING: the frame slot's previous timestamps (its fence has signalled).
@@ -2723,6 +2809,11 @@ struct VulkanRenderer::Impl {
         }
         blend_triangles.clear();
         for (Buffer& b : sorted_blend) destroy(b);
+        for (Buffer& b : map_indirect) destroy(b);
+        map_indirect_mapped = {};
+        map_opaque_clusters.clear(); map_blend_clusters.clear();
+        map_opaque_visible = {}; map_blend_visible = {};
+        map_blend_drawn = 0; map_islands = false;
         destroy(map_vertices);
         destroy(prop_vertices); destroy(prop_indices);
         for (auto& b : board_vertices) destroy(b);
@@ -3000,6 +3091,31 @@ struct VulkanRenderer::Impl {
         board_blend_first = data.board_blend_first;
         board_blend_indices = data.board_blend_count;
         map_opaque_runs = cull_runs(data, 0, data.map_opaque_count);
+        {
+            // View-frustum cull clusters (research/RENDER_CULL_LOD.md): TU3's Optimesh islands when the host attached them
+            // (attach_island_clusters, from the map's island sidecar), else HOST blocks (consecutive triangles of one material and cull
+            // mode, at most 256 triangles and 32 m on an axis). The sky (family 40) is never culled (map.vert moves it with the camera).
+            // Opaque clusters address map_indices directly (the opaque list is uploaded first).
+            if (!data.opaque_clusters.empty() || !data.blend_clusters.empty()) {
+                map_opaque_clusters = data.opaque_clusters;
+                map_blend_clusters = data.blend_clusters;
+            } else make_host_clusters(data, map_opaque_clusters, map_blend_clusters);
+            map_islands = data.island_clusters != 0;
+            map_blend_drawn = data.map_blend_count;
+            const VkDeviceSize indirect_size = std::max<std::size_t>(map_opaque_clusters.size(), 1) * sizeof(VkDrawIndexedIndirectCommand);
+            for (std::uint32_t f = 0; f < frames_in_flight; ++f) {
+                map_indirect[f] = make_buffer(indirect_size, VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
+                                              VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+                void* mapped = nullptr;
+                check(vkMapMemory(device, map_indirect[f].memory, 0, indirect_size, 0, &mapped), "vkMapMemory(map indirect)");
+                map_indirect_mapped[f] = static_cast<VkDrawIndexedIndirectCommand*>(mapped);
+            }
+            std::size_t sky = 0;
+            for (const DrawCluster& c : map_opaque_clusters) sky += c.never_cull;
+            std::cout << "MAP_CULL clusters opaque " << map_opaque_clusters.size() << " blend " << map_blend_clusters.size() << " (never culled "
+                      << sky << ") TU3 islands " << data.island_clusters << ", the rest HOST blocks of <= 256 triangles / 32 m; multi-draw indirect "
+                      << (multi_draw_indirect ? "on" : "off") << '\n';
+        }
         {
             // Static world-shadow casters (research/SHADOWS.md 8): every mesh of the WorldPresentation entities, opaque and blended
             // alike (WorldPresEntity GetShadowCulledMeshList / the Optimesh island lists hold the whole LOD), drawn depth-only
@@ -3573,16 +3689,44 @@ struct VulkanRenderer::Impl {
         } else if (!p.ui.batches.empty()) {
             throw std::runtime_error("Vulkan: APT UI batches supplied without vertices");
         }
+        // View-frustum cull of the map (research/RENDER_CULL_LOD.md): this frame's fence has completed, so its indirect buffer may be
+        // rewritten. The opaque clusters that pass become indirect draws; only the blended triangles of visible clusters are sorted
+        // (a stable sort of the survivors keeps the order the full sort gave them).
+        const auto cull_start = std::chrono::steady_clock::now();
+        const std::uint64_t recorded_calls = g_draw_calls, recorded_items = g_draw_items; // the previous frame's recording
+        g_draw_calls = g_draw_items = 0;
+        const ViewFrustum view = view_frustum(p.view_projection, p.camera_position);
+        ClusterCullOptions cull_options;
+        cull_options.frustum = p.frustum_cull;
+        cull_options.detail = p.detail_cull;
+        if (p.show_map && map_opaque_indices) {
+            cull_clusters(map_opaque_clusters, view, cull_options, map_opaque_visible);
+            VkDrawIndexedIndirectCommand* commands_out = map_indirect_mapped[frame];
+            for (std::size_t r = 0; r < map_opaque_visible.ranges.size(); ++r)
+                commands_out[r] = {map_opaque_visible.ranges[r].count, 1, map_opaque_visible.ranges[r].first, 0, 0};
+        } else map_opaque_visible = {};
         if (!blend_triangles.empty() && p.show_map) {
             // This frame's fence has completed: its host-visible index buffer may be
             // rewritten without touching the other frame in flight.
-            const auto sorted = sort_blend_triangles(blend_triangles, p.view_projection);
+            std::span<const BlendTriangle> candidates(blend_triangles);
+            if (p.frustum_cull) {
+                cull_clusters(map_blend_clusters, view, cull_options, map_blend_visible);
+                visible_blend_scratch.clear();
+                for (const auto& r : map_blend_visible.ranges)
+                    visible_blend_scratch.insert(visible_blend_scratch.end(), blend_triangles.begin() + r.first / 3,
+                                                 blend_triangles.begin() + (r.first + r.count) / 3);
+                candidates = visible_blend_scratch;
+            }
+            const auto sorted = sort_blend_triangles(candidates, p.view_projection);
+            map_blend_drawn = static_cast<std::uint32_t>(sorted.size());
             Buffer& b = sorted_blend[frame];
             void* mapped = nullptr;
             check(vkMapMemory(device, b.memory, 0, b.size, 0, &mapped), "vkMapMemory(blend indices)");
             std::memcpy(mapped, sorted.data(), sorted.size() * sizeof(std::uint32_t));
             vkUnmapMemory(device, b.memory);
         }
+        read_render_stats(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - cull_start).count(), recorded_calls,
+                          recorded_items);
 
         // Dynamic board/actor stream: this frame's fence has completed, so its
         // host-visible buffer may be rewritten. Both the shadow casters and the
@@ -3624,6 +3768,11 @@ struct VulkanRenderer::Impl {
             vkCmdResetQueryPool(cb, timing_pool, frame * 3, 3);
             vkCmdWriteTimestamp2(cb, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, timing_pool, frame * 3);
             timing_written[frame] = true;
+        }
+        if (stats_pool) {
+            vkCmdResetQueryPool(cb, stats_pool, frame, 1);
+            vkCmdBeginQuery(cb, stats_pool, frame, 0);
+            stats_written[frame] = true;
         }
 
         checkpoint(1);
@@ -3927,7 +4076,23 @@ struct VulkanRenderer::Impl {
                 checkpoint(5);
                 vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, map_opaque_pipeline);
                 vkCmdPushConstants(cb, map_layout, stages, 0, sizeof map_push, &map_push);
-                if (map_opaque_indices) draw_opaque(map_opaque_runs, 0);
+                if (map_opaque_indices && !p.frustum_cull) draw_opaque(map_opaque_runs, 0);
+                else if (map_opaque_indices) {
+                    // The visible ranges, in index order, one indirect call per run of one cull mode (or per range without
+                    // multi-draw indirect).
+                    const auto& ranges = map_opaque_visible.ranges;
+                    for (std::size_t r = 0; r < ranges.size();) {
+                        std::size_t end = r + 1;
+                        while (end < ranges.size() && ranges[end].cull_back == ranges[r].cull_back) ++end;
+                        vkCmdSetCullMode(cb, ranges[r].cull_back ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE);
+                        const VkDeviceSize stride = sizeof(VkDrawIndexedIndirectCommand);
+                        if (multi_draw_indirect)
+                            vkCmdDrawIndexedIndirect(cb, map_indirect[frame].buffer, r * stride, static_cast<std::uint32_t>(end - r), static_cast<std::uint32_t>(stride));
+                        else
+                            for (std::size_t k = r; k < end; ++k) vkCmdDrawIndexedIndirect(cb, map_indirect[frame].buffer, k * stride, 1, static_cast<std::uint32_t>(stride));
+                        r = end;
+                    }
+                }
                 const DynamicPropRanges pr = prop_ranges; // clamped to the uploaded count
                 checkpoint(6);
                 if (prop_indices.count && prop_vertices.count) { // object dropper props, then the map buffers again
@@ -3950,7 +4115,7 @@ struct VulkanRenderer::Impl {
                 if (map_blend_indices) {
                     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, map_blend_pipeline);
                     vkCmdBindIndexBuffer(cb, sorted_blend[frame].buffer, 0, VK_INDEX_TYPE_UINT32);
-                    vkCmdDrawIndexed(cb, map_blend_indices, 1, 0, 0, 0);
+                    if (map_blend_drawn) vkCmdDrawIndexed(cb, map_blend_drawn, 1, 0, 0, 0);
                     vkCmdBindIndexBuffer(cb, map_indices.buffer, 0, VK_INDEX_TYPE_UINT32);
                 }
                 // ==== DMO ghost ==== open-world DMOs fading with distance (`ghost` 0xEFCD14BE, DynamicPropRanges [ghost_first,
@@ -4527,6 +4692,7 @@ struct VulkanRenderer::Impl {
         }
         checkpoint(20);
         if (timing_pool) vkCmdWriteTimestamp2(cb, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, timing_pool, frame * 3 + 2);
+        if (stats_pool) vkCmdEndQuery(cb, stats_pool, frame);
         check(vkEndCommandBuffer(cb), "vkEndCommandBuffer");
 
         VkSemaphoreSubmitInfo wait{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
@@ -4625,6 +4791,7 @@ struct VulkanRenderer::Impl {
             if (masked_blur_set_layout) vkDestroyDescriptorSetLayout(device, masked_blur_set_layout, nullptr);
             if (present_pipeline) vkDestroyPipeline(device, present_pipeline, nullptr);
             if (timing_pool) vkDestroyQueryPool(device, timing_pool, nullptr);
+            if (stats_pool) vkDestroyQueryPool(device, stats_pool, nullptr);
             if (blur_layout) vkDestroyPipelineLayout(device, blur_layout, nullptr);
             if (blur_pool) vkDestroyDescriptorPool(device, blur_pool, nullptr);
             if (blur_set_layout) vkDestroyDescriptorSetLayout(device, blur_set_layout, nullptr);

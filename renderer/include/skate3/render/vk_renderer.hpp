@@ -126,6 +126,11 @@ struct FrameParams {
     std::uint32_t filter_value{};
     bool show_collision = true, show_gizmos = true, gizmos_on_top = true;
     bool show_map = true;
+    // View-frustum culling of the static map (research/RENDER_CULL_LOD.md): only the clusters whose world box meets the view frustum
+    // are drawn (frustum_cull false: the whole map, the pre-culling path). detail_cull: TU3's island area test (DoFrustumCulling
+    // 82817048) for clusters that carry retail island areas; renderview's parameters.
+    bool frustum_cull = true;
+    bool detail_cull = true;
     bool show_skater = true;
     bool glass_response = true; // false: previous diffuse-only family 13/16 response (comparison)
     Mat4 skater_view_projection{};

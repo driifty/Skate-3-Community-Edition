@@ -151,6 +151,9 @@ struct DebugViewerOptions {
     std::function<Presentation()> before_renderer;
     // One-triangle placeholder world instead of a map file: a viewer that only owns the window and renderer (used to show the loading screen).
     bool placeholder_world = false;
+    // View-frustum culling of the static map and TU3's island area test (FrameParams::frustum_cull / detail_cull;
+    // research/RENDER_CULL_LOD.md). --no-frustum-cull / --no-detail-cull turn them off for comparisons.
+    bool frustum_cull = true, detail_cull = true;
     bool print_controls = true;
     // false (the deck viewer: the game the playtesters run): none of the debug keys, the LMB triangle pick, Esc-to-quit or
     // the printed controls; F3 (frame-rate cap) and Alt+Enter (borderless) stay. The world / feature viewers keep them.

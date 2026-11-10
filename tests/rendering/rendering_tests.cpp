@@ -1150,6 +1150,108 @@ void test_merged_freeplay_board_formats(){
 #endif
 }
 
+// research/RENDER_CULL_LOD.md: DoFrustumCulling 82816A40's plane test and island area test, cluster merging, island -> list mapping.
+void test_frustum_cull() {
+    FreeFlyCamera camera;
+    camera.position = {0.f, 0.f, 0.f};
+    camera.yaw = 0.f; // looks down +Z
+    camera.fov_y = 1.5707964f; // 90 degrees
+    camera.near_plane = 0.1f;
+    const Mat4 vp = camera.view_projection(1.f);
+    const ViewFrustum f = view_frustum(vp, camera.position);
+    require(std::abs(f.direction.z - 1.f) < 1e-5f && std::abs(f.direction.x) < 1e-5f, "The near plane's normal is the view axis");
+    for (std::size_t i = 0; i < 5; ++i)
+        require(std::abs(std::hypot(f.planes[i][0], f.planes[i][1], f.planes[i][2]) - 1.f) < 1e-5f, "Planes are normalised");
+    require(f.planes[5] == std::array<float, 4>{0.f, 0.f, 0.f, 1.f}, "The infinite far plane becomes always-inside");
+    require(box_in_frustum(f, {-1.f, -1.f, 9.f}, {1.f, 1.f, 11.f}), "A box ahead is visible");
+    require(!box_in_frustum(f, {-1.f, -1.f, -11.f}, {1.f, 1.f, -9.f}), "A box behind is culled");
+    require(!box_in_frustum(f, {12.f, -1.f, 9.f}, {14.f, 1.f, 11.f}), "A box right of the 45 degree edge is culled");
+    require(box_in_frustum(f, {9.5f, -1.f, 9.f}, {14.f, 1.f, 11.f}), "A box straddling the edge stays");
+    require(box_in_frustum(f, {-1.f, -1.f, 1e6f}, {1.f, 1.f, 1e6f + 1.f}), "No far plane (the projection is infinite)");
+    // Corner case: a box just outside by less than the guard stays only with the guard.
+    require(!box_in_frustum(f, {10.006f, 0.f, 10.f}, {10.5f, 0.f, 10.f}, 0.f) && box_in_frustum(f, {10.006f, 0.f, 10.f}, {10.5f, 0.f, 10.f}, 0.01f),
+            "The HOST guard widens the plane test");
+    DetailCullParams d; // renderview: optimal 900, min dist 120, min area 0.2
+    // At 300 m: kept while area * 900 / 300^2 >= 0.2, i.e. projected area >= 20 m^2.
+    require(island_area_visible(f, d, {-1.f, -1.f, 300.f}, {1.f, 1.f, 301.f}, {0.f, 0.f, 20.5f, 0.f}), "Big enough at 300 m");
+    require(!island_area_visible(f, d, {-1.f, -1.f, 300.f}, {1.f, 1.f, 301.f}, {0.f, 0.f, 19.5f, 0.f}), "Too small at 300 m");
+    require(!island_area_visible(f, d, {-1.f, -1.f, 300.f}, {1.f, 1.f, 301.f}, {1000.f, 1000.f, 0.f, 0.f}),
+            "Only the area facing the view axis counts (|dir| . area)");
+    require(island_area_visible(f, d, {-1.f, -1.f, 100.f}, {1.f, 1.f, 101.f}, {0.f, 0.f, 0.001f, 0.f}), "Inside min_dist nothing is area culled");
+    std::vector<DrawCluster> clusters(5);
+    const float zs[] = {10.f, 10.f, -10.f, 10.f, 10.f};
+    for (std::uint32_t i = 0; i < 5; ++i) {
+        clusters[i].first = i * 30;
+        clusters[i].count = 30;
+        clusters[i].minimum = {-1.f, -1.f, zs[i]};
+        clusters[i].maximum = {1.f, 1.f, zs[i] + 1.f};
+        clusters[i].cull_back = i < 4;
+    }
+    clusters[2].never_cull = false;
+    CulledRanges out;
+    cull_clusters(clusters, f, {}, out);
+    require(out.ranges.size() == 3 && out.ranges[0].first == 0 && out.ranges[0].count == 60 && out.ranges[1].first == 90 &&
+            out.ranges[1].count == 30 && out.ranges[2].first == 120 && !out.ranges[2].cull_back && out.triangles == 40,
+            "Visible clusters merge into ranges, split at culled clusters and cull-mode changes");
+    clusters[2].never_cull = true;
+    cull_clusters(clusters, f, {}, out);
+    require(out.ranges.size() == 2 && out.ranges[0].count == 120, "A never-culled cluster (the sky) stays");
+    ClusterCullOptions off;
+    off.frustum = false;
+    clusters[2].never_cull = false;
+    cull_clusters(clusters, f, off, out);
+    require(out.triangles == 50, "frustum off: every cluster");
+
+    // Islands of a map with a two-sided and a blended material in between: each island lands on one run of its list.
+    assets::SkateMap map;
+    map.name = "islands";
+    map.materials.resize(3);
+    map.materials[0].retail.emplace().shader = "environment.default";
+    map.materials[1].retail.emplace().shader = "tree.default";
+    map.materials[2].retail.emplace().shader = "environment.transparent";
+    map.materials[2].alpha_mode = 2;
+    for (std::uint32_t m : {1u, 1u, 2u, 2u, 3u, 1u, 1u})
+        for (unsigned v = 0; v < 3; ++v) {
+            assets::SkateVertex vertex{};
+            vertex.material = m;
+            vertex.position[0] = static_cast<float>(map.geometry.vertices.size());
+            map.geometry.indices.push_back(static_cast<std::uint32_t>(map.geometry.vertices.size()));
+            map.geometry.vertices.push_back(vertex);
+        }
+    auto data = build_visual_map(map);
+    require(data.source_triangle_slot.size() == 7 && data.source_triangle_slot[0] == 0 && data.source_triangle_slot[5] == 2 &&
+            data.source_triangle_slot[2] == 4 && data.source_triangle_slot[4] == (2u << 30), "Source triangles record their list position");
+    std::vector<RetailIsland> islands(3);
+    islands[0] = {0, 2, {0.f, 0.f, 0.f}, {5.f, 0.f, 0.f}, {1.f, 2.f, 3.f, 0.f}};
+    islands[1] = {2, 2, {6.f, 0.f, 0.f}, {11.f, 0.f, 0.f}, {}};
+    islands[2] = {4, 1, {12.f, 0.f, 0.f}, {14.f, 0.f, 0.f}, {}};
+    require(attach_island_clusters(data, islands) == 3, "Every island used");
+    require(data.opaque_clusters.size() == 3 && data.opaque_clusters[0].first == 0 && data.opaque_clusters[0].count == 6 &&
+            data.opaque_clusters[0].has_area && data.opaque_clusters[0].area[2] == 3.f && data.opaque_clusters[0].cull_back &&
+            data.opaque_clusters[1].first == 6 && !data.opaque_clusters[1].has_area && data.opaque_clusters[1].count == 6 &&
+            data.opaque_clusters[2].first == 12 && !data.opaque_clusters[2].cull_back && data.opaque_clusters[2].has_area,
+            "Opaque: the two islands, a HOST block for the uncovered culled triangles, the two-sided island last");
+    require(data.blend_clusters.size() == 1 && data.blend_clusters[0].first == 0 && data.blend_clusters[0].count == 3 && data.blend_clusters[0].has_area,
+            "The blended island addresses the blend list");
+    require(data.source_triangle_slot.empty(), "The slot table is freed");
+    const auto path = std::filesystem::temp_directory_path() / "skate3_rendering_tests.s3islands";
+    {
+        std::ofstream o(path, std::ios::binary);
+        o.write("S3ISLE01", 8);
+        const std::uint32_t header[4] = {1, 7, 21, 1};
+        o.write(reinterpret_cast<const char*>(header), sizeof header);
+        const std::uint32_t range[2] = {4, 1};
+        const float box[10] = {12.f, 0.f, 0.f, 14.f, 0.f, 0.f, 1.f, 2.f, 3.f, 0.f};
+        o.write(reinterpret_cast<const char*>(range), sizeof range);
+        o.write(reinterpret_cast<const char*>(box), sizeof box);
+    }
+    const auto loaded = load_island_sidecar(path, 7, 21);
+    require(loaded && loaded->size() == 1 && (*loaded)[0].first_triangle == 4 && (*loaded)[0].maximum.x == 14.f && (*loaded)[0].area[1] == 2.f,
+            "The S3ISLE01 sidecar round-trips");
+    require(!load_island_sidecar(path, 8, 21), "A sidecar for other district counts is ignored");
+    std::filesystem::remove(path);
+}
+
 int main() {
     try {
         const auto bytes = fixture();
@@ -1177,6 +1279,7 @@ int main() {
         test_cascade_shadows();
         test_world_shadow();
         test_park_shadows();
+        test_frustum_cull();
         std::cout << "PASS " << checks << " rendering checks";
         if (skipped) std::cout << " (" << skipped << " optional group skipped)";
         std::cout << '\n';

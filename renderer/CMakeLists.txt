@@ -13,7 +13,8 @@ add_library(skate3_render_scene STATIC
   src/visual_map.cpp
   src/debug_draw.cpp
   src/snapshot.cpp
-  src/shadows.cpp)
+  src/shadows.cpp
+  src/visibility.cpp)
 target_include_directories(skate3_render_scene PUBLIC include)
 target_link_libraries(skate3_render_scene PUBLIC skate3_core skate3_assets)
 
