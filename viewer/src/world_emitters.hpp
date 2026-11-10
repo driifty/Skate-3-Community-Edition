@@ -59,11 +59,13 @@ struct EmitterRecord {
     std::uint64_t sound_id{};
     std::string bank; // stem
     std::uint32_t file{}, index{};
+    std::uint64_t playlist{}; // music zones: aud_emitter 442A158E27F2B5AD (RefSpec key of an aud_playlists record)
 };
 
 // The map's sound-emitter records (eVolumeType 1, flags 0, with a bank).
 inline std::vector<EmitterRecord> load_map_emitters(const assets::AttribDatabase& db, const assets::BigArchive& archive,
-                                                    std::string map_stem, std::vector<std::string>* files_out = nullptr) {
+                                                    std::string map_stem, std::vector<std::string>* files_out = nullptr,
+                                                    std::vector<EmitterRecord>* music_zones = nullptr) {
     std::string lower = map_stem;
     for (auto& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     const auto* row = db.find_collection("world", "dist_" + lower);
@@ -108,6 +110,18 @@ inline std::vector<EmitterRecord> load_map_emitters(const assets::AttribDatabase
             if (!a) continue;
             const auto field = [&](std::uint64_t key) { const auto f = db.resolve_field(*a, key); return f && f->value ? f->value : nullptr; };
             const auto* kind = field(0x6D18B8674D7E5337ull);
+            if (kind && kind->as_int32() == 4 && music_zones) { // a music zone (sub_824A2198 / sub_828EB410)
+                EmitterRecord zone;
+                zone.file = file; zone.index = u32(r); zone.sound_id = id;
+                zone.position = {f32(r + 8), f32(r + 12), f32(r + 16)};
+                zone.extent = {f32(r + 20), f32(r + 24), f32(r + 28)};
+                zone.core = f32(r + 32);
+                zone.forward = {f32(r + 36), f32(r + 40), f32(r + 44)};
+                if (const auto* v = field(0x442A158E27F2B5ADull)) zone.playlist = v->refspec().key;
+                if (const auto* v = field(0x463B21BB46415616ull)) zone.volume = v->as_float();
+                music_zones->push_back(std::move(zone));
+                continue;
+            }
             if (!kind || kind->as_int32() != 1) continue;
             const auto* bank = field(0xBE88128A30BE926Eull);
             if (!bank || !bank->is_text() || bank->text().empty()) continue;
@@ -205,6 +219,8 @@ class WorldEmitters {
     float window_peak_{};
     std::uint32_t reports_{};
     std::filesystem::path regions_dir_;
+    std::vector<EmitterRecord> music_zones_;
+    std::optional<std::pair<std::uint64_t, float>> music_zone_; // winner: playlist key, d' (0 = inside the core)
     std::optional<AudioRegions> regions_;
     std::uint64_t set_key_{};
     std::optional<RandomSet> set_;
@@ -451,8 +467,9 @@ public:
         banks_.clear();
         map_ = stem;
         std::vector<std::string> files;
-        records_ = load_map_emitters(db_, archive_, stem, &files);
-        std::cout << "WORLD_EMITTERS map " << stem << ": " << records_.size() << " sound emitters from";
+        music_zones_.clear();
+        records_ = load_map_emitters(db_, archive_, stem, &files, &music_zones_);
+        std::cout << "WORLD_EMITTERS map " << stem << ": " << records_.size() << " sound emitters, " << music_zones_.size() << " music zones from";
         for (const auto& f : files) std::cout << ' ' << f;
         std::cout << '\n';
         static const bool dump = [] { char* v = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&v, &n, "SKATE3_EMITTERS_DUMP") == 0 && v; std::free(v); return on; }();
@@ -461,6 +478,11 @@ public:
                 std::cout << "WORLD_EMITTERS record " << r.bank << " patch=" << r.patch << " pos=" << r.position[0] << ',' << r.position[1] << ','
                           << r.position[2] << " extent=" << r.extent[0] << ',' << r.extent[1] << ',' << r.extent[2] << " core=" << r.core
                           << " volume=" << r.volume << '\n';
+        if (dump)
+            for (const auto& z : music_zones_)
+                std::cout << "WORLD_EMITTERS music_zone playlist=" << std::hex << z.playlist << std::dec << " pos=" << z.position[0] << ','
+                          << z.position[1] << ',' << z.position[2] << " extent=" << z.extent[0] << ',' << z.extent[1] << ',' << z.extent[2]
+                          << " core=" << z.core << '\n';
     }
     // Once per game frame after the MixMap tick. `silenced` (menu / replay) releases everything.
     void update(const std::array<float, 3>& camera, const std::array<float, 3>& camera_forward,
@@ -526,7 +548,14 @@ public:
             }
         }
         update_random(skater, silenced, std::isfinite(dt) && dt > 0.f ? dt : 1.f / 60.f, mix);
+        // sub_828EB410: one music-zone winner, the smallest d' (the camera is the listener).
+        music_zone_.reset();
+        if (!silenced)
+            for (const auto& z : music_zones_)
+                if (const auto d = emitter_reach(z, camera); d && (!music_zone_ || *d < music_zone_->second))
+                    music_zone_ = std::pair{z.playlist, *d};
     }
+    std::optional<std::pair<std::uint64_t, float>> music_zone() const { std::lock_guard lock(mutex_); return music_zone_; }
     std::uint64_t starts() const { return starts_; }
     std::uint64_t random_posts() const { return random_posts_; }
     bool output_failed() const { return output_ && output_->failed(); }

@@ -717,7 +717,7 @@ public:
     // SFXObj_Music::UpdateParams 824D1208: in5 = 0x7FFF while music really plays; in3 / in4 / in8 / in9 stay 0 in
     // free skate (special audio state, XMP user music, end of event, state 9). Master (0x40000020) in1 = the user's
     // music volume x 32767. Written before the frame's tick.
-    void set_music_inputs(bool playing, float music_volume) {
+    void set_music_inputs(bool playing, float music_volume, bool zone_inside = false, bool zone_latched = false) {
         std::lock_guard lock(mutex_);
         if (!mixmap_) return;
         constexpr auto music = mixmap_keys::obj(0, 1, 0);
@@ -725,6 +725,8 @@ public:
         // in0 = the music emitter zone's attenuation term, 32767 with no zone (the port places no music zones yet);
         // in1 / in2 (inside the zone's inner radius, latched) stay 0 outside zones (sounds-music-modes-tu3.md section 6).
         mixmap_->set_input(music, 0, 32767);
+        mixmap_->set_input(music, 1, zone_inside ? 32767 : 0);  // inside a music zone's inner radius
+        mixmap_->set_input(music, 2, zone_latched ? 32767 : 0); // latched once inside, cleared with no zone
         mixmap_->set_input(mixmap_keys::master, 1, static_cast<std::int32_t>(std::lround(std::clamp(music_volume, 0.f, 1.f) * 32767.f)));
     }
     // SFXObj_Music volume output `vol_type` (eMusicVolType 0..8, the mVol array CalcVolume indexes), 0..32767.

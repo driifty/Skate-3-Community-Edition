@@ -8096,7 +8096,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     music_system->sync_player(gs);
                     music_system->fe_state(menu->replay_active()?viewer::audio::FeMusicState::replay:menu->cas_open()?viewer::audio::FeMusicState::cac
                                            :viewer::audio::FeMusicState::in_game);
-                    if(board_audio)board_audio->set_music_inputs(music_system->playing(),gs.music_volume);
+                    if(world_emitters)music_system->set_zone(world_emitters->music_zone());
+                    if(board_audio)board_audio->set_music_inputs(music_system->playing(),gs.music_volume,music_system->zone_inside(),music_system->zone_latched());
                     const auto level=board_audio?board_audio->music_volume_level(static_cast<std::size_t>(music_system->vol_type()))
                                                 :static_cast<std::int32_t>(std::clamp(gs.music_volume,0.f,1.f)*32767.f);
 #if defined(SKATE3_HAS_MISSIONS)

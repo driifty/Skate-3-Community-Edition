@@ -38,6 +38,7 @@
 #include <array>
 #include <bit>
 #include <cctype>
+#include <unordered_map>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -76,6 +77,14 @@ public:
         ipod_playlist_ = load_playlist(db, "ipod_playlist");
         if (ipod_playlist_.songs.empty()) throw std::runtime_error("aud_playlists ipod_playlist is empty");
         challenge_playlist_ = load_playlist(db, "challenge_playlist");
+        // Music-zone playlists (aud_emitter 442A158E27F2B5AD -> aud_playlists): the iPod-type ones (IPodSongInfo songs).
+        const auto playlists = assets::attrib_hash64("aud_playlists");
+        for (const auto& c : db.collections()) {
+            if (c.class_key != playlists) continue;
+            auto p = load_playlist_from(db, c);
+            p.name = db.name(c.key);
+            if (!p.songs.empty()) zone_playlists_.emplace(c.key, std::move(p));
+        }
         player_.playlist.clear();
         for (std::size_t i = 1; i < ipod_songs_.size(); ++i) player_.playlist.push_back(ipod_songs_[i].id); // profile init 825009F0
         player_.count = static_cast<int>(player_.playlist.size());
@@ -212,11 +221,29 @@ public:
 
     // Per frame. `music_mix_level` = the SFXObj_Music output for vol_type() (0..32767, the MixMap carries Master Music
     // and the user's music volume).
+    // The emitter system's music-zone winner (TU3 sub_8249C9E8 / UpdateEnvironmentState 8249D070): inside the zone's core
+    // (d' == 0) an iPod-type zone playlist starts a song from it at once; with no zone the default ipod_playlist comes back
+    // (EnvironmentTrigger INVALID). DJ-type zones (world.mpf) are not ported: the default playlist keeps playing.
+    void set_zone(std::optional<std::pair<std::uint64_t, float>> zone) {
+        zone_inside_ = zone && zone->second <= 0.f;
+        if (!zone) zone_latched_ = false; else if (zone_inside_) zone_latched_ = true;
+        const Playlist* want = zone_;
+        if (!zone) want = nullptr;
+        else if (zone_inside_) if (const auto it = zone_playlists_.find(zone->first); it != zone_playlists_.end()) want = &it->second;
+        if (want == zone_) return;
+        zone_ = want;
+        std::cout << "MUSIC zone " << (zone_ ? zone_->name : std::string("none (ipod_playlist)")) << '\n';
+        if (state_ == kEnvironment && !paused_) { reset_stream(); start_song(choose_song(zone_ ? *zone_ : ipod_playlist_, zone_ ? zone_history_ : ipod_history_), 0.f); }
+    }
+    bool zone_inside() const { return zone_inside_; }
+    bool zone_latched() const { return zone_latched_; }
     void update(float dt, std::int32_t music_mix_level) {
-        if (state_ == kEnvironment && !song_id_ && !paused_) start_song(choose_song(ipod_playlist_, ipod_history_), 0.f);
+        const Playlist& world = zone_ ? *zone_ : ipod_playlist_;
+        History& world_history = zone_ ? zone_history_ : ipod_history_;
+        if (state_ == kEnvironment && !song_id_ && !paused_) start_song(choose_song(world, world_history), 0.f);
         pump();
         if (song_over() && !paused_) {
-            if (state_ == kEnvironment) start_song(choose_song(ipod_playlist_, ipod_history_), 0.f);
+            if (state_ == kEnvironment) start_song(choose_song(world, world_history), 0.f);
             else if (state_ == kPlayer) step_player(+1);
             else if (state_ == kChallenge && !challenge_waiting_)
                 start_song(choose_song(challenge_playlist_.songs.empty() ? ipod_playlist_ : challenge_playlist_, challenge_history_), 0.f);
@@ -247,7 +274,10 @@ private:
     std::unique_ptr<MusicStream> stream_;
     std::mt19937 rng_;
     struct History { std::uint64_t played{}; int current{-1}; bool first{true}; };
-    History ipod_history_, challenge_history_;
+    History ipod_history_, challenge_history_, zone_history_;
+    std::unordered_map<std::uint64_t, Playlist> zone_playlists_;
+    const Playlist* zone_{};
+    bool zone_inside_{}, zone_latched_{};
     Playlist challenge_playlist_;
     bool challenge_waiting_{};
     int default_state_{kEnvironment}, state_{kEnvironment};
@@ -284,10 +314,15 @@ private:
         if (ipod_songs_[0].name != "IPOD_INVALID" || ipod_songs_[0].id != 0) throw std::runtime_error("TU3 image: IPOD song list not found");
     }
     static Playlist load_playlist(const assets::AttribDatabase& db, std::string_view name) {
-        Playlist p; p.name = std::string(name);
         const auto* c = db.find_collection("aud_playlists", name);
-        if (!c) return p;
-        for (const auto& f : db.resolve_all(*c)) {
+        if (!c) { Playlist p; p.name = std::string(name); return p; }
+        auto p = load_playlist_from(db, *c);
+        p.name = std::string(name);
+        return p;
+    }
+    static Playlist load_playlist_from(const assets::AttribDatabase& db, const assets::AttribCollection& collection) {
+        Playlist p;
+        for (const auto& f : db.resolve_all(collection)) {
             if (!f.value) continue;
             const auto type = db.name(f.value->type);
             if (type == "Sk8::Audio::ePlayListMode") p.mode = f.value->as_int32();
