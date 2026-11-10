@@ -907,6 +907,8 @@ public:
         aems_detail::require(mem_, class_data_, 20, "ClassData state");
     }
     bool active() const { return posted_; }
+    // Nothing live and every released instance's destructor tail finished.
+    bool idle() const { return !posted_ && retiring_.empty(); }
     std::uint32_t max_instances() const { return max_instances_; }
     std::size_t player_node_count() const { return player_blocks_.size(); }
     std::vector<std::int32_t> debug_payload() const {

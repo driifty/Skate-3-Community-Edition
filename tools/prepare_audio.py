@@ -54,6 +54,7 @@ STEPS = [
     ("ambience", "prepare_ambience_audio.py", "game-audio/ambience", [], ["game-audio/ambience"]),
     ("startup", "prepare_startup_audio.py", "startup-audio", [], ["startup-audio/sk8_menu"]),
     ("wheels", "prepare_wheels_audio.py", "game-audio/wheels", [], ["game-audio/wheels"]),
+    ("emitters", "prepare_emitter_audio.py", "game-audio/emitters", [], ["game-audio/emitters"]),
     ("music", "prepare_music_audio.py", "game-audio/music", [],
      ["game-audio/music/ipod", "game-audio/music/game", "game-audio/music/world", "game-audio/music/overlays"]),
 ]

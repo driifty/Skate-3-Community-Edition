@@ -130,8 +130,25 @@ attribution already in docs/licenses.
 - Replay Editor (7f351b5): the eight TU3 cues of ProcessEditTimeLineInput 82612C28 (editor_x / b / a_button,
   editor_edit_clip, core_error, editor_left / right / down_marker). Not run-checked: the hidden setup records no take.
 - Music: SFXObj_Music in0 = 32767 (no music zone). The FE volume output reads only in5 (explain tree).
+- WORKS, hand-on-deck (f886909): grabs play Skate_Collisions 1124 (air) / 1125 (ground) when an IK hand target enters
+  the padded deck box and 1126 when it leaves (Contacts 824B85B0). Hidden ollie + double grab: 2 on, 2 off.
+- WORKS, marker teleport static (eeae3c5) = item 6 of the original brief: `viewer/src/aems_treatment.hpp`
+  Class_Treatment (Treatments.abk, owner 0x40010070), posted once and fed every frame with air time, time until landing
+  and the teleport amount (cMsgTeleportEffectAmount = the Go To Marker hold progress, w12 / w13); its program plays the
+  crackle. Hidden run: static from the first hold tick to the teleport, output peak 0.17. New prepare step `treatments`.
+  The pre-landing treatment did not sound after a small ollie (jump height Air +200 not published, w9 = 0).
+- WORKS, world sound emitters (this commit): `viewer/src/world_emitters.hpp` = TU3 EmitterSystem for eVolumeType 1
+  (spec: side-session-notes `sounds-emitters-spec.md`). The map's .ems list from the world row, records -> aud_emitter
+  (bank, patch, volume, falloff), camera-listener sphere / ellipsoid + core test, 5 MixMap Emitter states in discovery
+  order, one c_emitter AemsFlipPatch per started record (shared globals + c_emitter_utility), redelivered every frame
+  from the Emitter outputs 4 / 8 / 0 / 5 / 6. New prepare step `emitters` (tools/prepare_emitter_audio.py decodes the 291
+  banks that export c_emitter; skate3_big_extract gained `--list` because audiofiles.big is an EB archive). University:
+  86 emitters; beside the fountain (`fountain.txt`: spawn 341.5 70 -300) water_fountain + fountains_waterlaps play,
+  window peaks 0.09-0.10. SKATE3_EMITTERS_DUMP=1 lists a map's records. Not ported: variant lists, the region random
+  one-shot sets (aud_wp_emitters), music / reverb zones.
 - Test recipes: `bail_flip.txt` (spawn 10 m above the University spawn, late kickflip at tick 78 -> WipeoutGround) is the
-  reliable bail; a plain 10 m drop lands cleanly.
+  reliable bail; a plain 10 m drop lands cleanly. `grab.txt` (ollie + both triggers), `treat.txt` (LB+DD sets the
+  marker, LB+DU held = Go To Marker).
 - Not started, findings in the notes: chase / race music need PathFinder events (path_mpf.hpp parses nodes and
   branches only) and game states the port lacks (no security chase, races not playable); DJ zones need the map emitter
   volumes (next: the `.ems` emitter port, which also gives music zones and reverb zones).

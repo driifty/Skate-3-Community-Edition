@@ -79,6 +79,7 @@
 #include "../../viewer/src/aems_board_rattle.hpp"
 #include "../../viewer/src/aems_clothing.hpp"
 #include "../../viewer/src/aems_treatment.hpp"
+#include "../../viewer/src/world_emitters.hpp"
 #include "../../viewer/src/wheels_audio.hpp"
 #if defined(SKATE3_HAS_MISSIONS)
 #include "../../viewer/examples/mission_host.hpp"
@@ -2069,6 +2070,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::unique_ptr<viewer::audio::AemsSkidAudio> wheel_skid_audio;
         std::unique_ptr<viewer::audio::AemsBoardSlideAudio> board_slide_audio;
         std::unique_ptr<viewer::audio::WorldAmbienceAudio> ambience_audio;
+        std::unique_ptr<viewer::audio::WorldEmitters> world_emitters; // the map's .ems sound emitters (c_emitter)
         if(options.game_big_dir&&!menu_options.mute_audio){
             const auto db_path=*options.game_big_dir/"db.big";
             const auto decoded=viewer::host::resolve_demo_asset("private/game-audio/grains");
@@ -2219,6 +2221,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     std::cout<<"WORLD_AMBIENCE ready: native 5-channel beds, retail zones and MixMap controls\n";
                 }catch(const std::exception& e){std::cerr<<"WORLD_AMBIENCE unavailable: "<<e.what()<<'\n';}
             }else std::cout<<"WORLD_AMBIENCE unavailable: needs prepared beds, region pack and MixMap\n";
+            if(const auto emitters_decoded=viewer::host::resolve_demo_asset("private/game-audio/emitters");
+               std::filesystem::is_regular_file(audiofiles)&&std::filesystem::is_directory(emitters_decoded)){
+                try{
+                    world_emitters=loading_work([&]{return std::make_unique<viewer::audio::WorldEmitters>(audiofiles,emitters_decoded,db_path,
+                        viewer::host::resolve_demo_asset("private/game-audio/regions-emitters"),menu_options.audio_volume);});
+                    std::cout<<"WORLD_EMITTERS ready: retail .ems sound emitters, c_emitter banks and c_emitter_utility\n";
+                }catch(const std::exception& e){std::cerr<<"WORLD_EMITTERS unavailable: "<<e.what()<<'\n';}
+            }else std::cout<<"WORLD_EMITTERS unavailable: needs decoded private/game-audio/emitters (tools/prepare_audio.py --only emitters)\n";
             // ==== music ==== Sk8::Audio::MusicSystem (viewer/src/music_system.hpp): one per process, so the song carries across
             // map travel like TU3's (the loading screen pauses it with the pitch ramp and the next scene resumes it).
             music_menu=menu.get();
@@ -6824,6 +6834,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         {board_position[0],board_position[1],board_position[2]},spatial,lab.timestep(),*board_audio);
                 }
                 if(board_audio&&class_rolling_audio)class_rolling_audio->update(board_audio->class_rolling_updates());
+                if(world_emitters&&board_audio){ // EmitterSystem: the camera is the listener
+                    world_emitters->load_map(options.map.stem().string(),*board_audio);
+                    world_emitters->update(spatial.camera_position,spatial.camera_forward,spatial.com_position,false,lab.timestep(),*board_audio);
+                }
                 if(ambience_audio){
                     try{ambience_audio->update(options.map.stem().string(),board_position[0],board_position[2],lab.timestep());}
                     catch(const std::exception& e){
@@ -8076,6 +8090,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(wheel_skid_audio)wheel_skid_audio->set_user_gain(sfx_gain);
                 if(board_slide_audio)board_slide_audio->set_user_gain(sfx_gain);
                 if(ambience_audio)ambience_audio->set_user_gain(sfx_gain);
+                if(world_emitters)world_emitters->set_user_gain(sfx_gain);
                 if(music_system){ // ==== music ==== profile mode, FE state, MixMap inputs, then the per-frame update
                     auto& gs=menu->game_settings();
                     music_system->sync_player(gs);
