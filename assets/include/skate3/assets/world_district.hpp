@@ -93,7 +93,10 @@ struct WorldSky {
     std::vector<std::uint32_t> indices;
     std::array<SkateTexture, 2> textures; // diffuse, sun gradient (originals, rgba empty)
     std::string model, texture_set, shader;
-    std::size_t other_meshes = 0;          // meshes of the sky model besides the dome (background scenery; not read)
+    std::size_t other_meshes = 0;          // meshes of the sky model besides the dome (background scenery)
+    // Those meshes as world geometry (world space, world materials with their retail blocks, textures from the texture set by name
+    // or texture-reference GUID): DLC_DW_MegaCompund's background trees, mist and mountains. The viewer merges it into the district.
+    std::optional<SkateMap> scenery;
 };
 std::optional<WorldSky> load_world_sky(const AttribDatabase&, const std::filesystem::path& big_dir, std::string_view stream,
                                        const std::vector<std::filesystem::path>& packs = {});

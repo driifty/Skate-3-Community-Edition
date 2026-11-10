@@ -1113,6 +1113,51 @@ std::optional<WorldSky> load_world_sky(const AttribDatabase& db, const std::file
         out.original = std::move(g);
     }
     if (sky.textures[1].height != 16) fail("sky: unexpected sun gradient height " + std::to_string(sky.textures[1].height));
+    // The model's other meshes (DLC_DW_MegaCompund: background trees, mist, mountains with world materials) as a small map in world
+    // space, its textures from the sky's texture set by name, else by the material's texture reference GUID.
+    if (mesh.meshes.size() > 1) {
+        SkateMap scenery;
+        scenery.version = 14;
+        scenery.name = sky.model;
+        std::unordered_map<std::string, std::uint32_t> by_name;
+        std::unordered_map<std::uint64_t, std::uint32_t> by_guid;
+        for (const auto& tx : set.textures) {
+            std::shared_ptr<GpuTexture> g;
+            try { g = std::make_shared<GpuTexture>(extract_xenos_texture(texture_bytes, tx)); } catch (const std::exception&) { continue; }
+            flip_texture_rows(*g);
+            SkateTexture t;
+            t.name = lower(tx.name.ends_with(".Texture") ? tx.name.substr(0, tx.name.size() - 8) : tx.name);
+            t.width = tx.width;
+            t.height = tx.dimension == 3 ? tx.height * 6 : tx.height;
+            t.colour_space = 1;
+            t.original = std::move(g);
+            scenery.textures.push_back(std::move(t));
+            const auto id = static_cast<std::uint32_t>(scenery.textures.size());
+            by_name.try_emplace(scenery.textures.back().name, id);
+            if (tx.guid) by_guid.try_emplace(*tx.guid, id);
+        }
+        const auto resolve = [&](const std::string& name, std::uint64_t guid) -> std::uint32_t {
+            if (const auto n = by_name.find(name); !name.empty() && n != by_name.end()) return n->second;
+            if (const auto g = by_guid.find(guid); guid && g != by_guid.end()) return g->second;
+            return 0;
+        };
+        for (auto& md : mesh.meshes) {
+            if (md.index == dome) continue;
+            const auto material_id = static_cast<std::uint32_t>(scenery.materials.size() + 1);
+            SkateMaterial m = std::move(md.material);
+            for (std::size_t k = 0; k < 3; ++k) m.textures[k] = resolve(md.texture_names[k], md.texture_guids[k]);
+            if (m.retail) {
+                for (std::size_t b = 0; b < m.retail->bindings.size(); ++b) m.retail->bindings[b].texture = resolve(md.binding_names[b], md.binding_guids[b]);
+                m.retail_definition = retail_bytes(*m.retail);
+            }
+            scenery.materials.push_back(std::move(m));
+            const auto base = static_cast<std::uint32_t>(scenery.geometry.vertices.size());
+            for (auto v : md.vertices) { v.material = material_id; scenery.geometry.vertices.push_back(v); }
+            for (const auto i : md.faces) scenery.geometry.indices.push_back(base + i);
+        }
+        scenery.frames_applied = true;
+        if (!scenery.materials.empty()) sky.scenery = std::move(scenery);
+    }
     return sky;
 }
 

@@ -374,8 +374,11 @@ place of `private/retail-sky/<map>.s3skater` (the sidecar stays the fallback). T
 textures keep their stored mips: spot B (sky in view) native sky vs sidecar sky, mean 0.138, max 4, no pixel over 8.
 DLC_DW_MegaCompund's sky model has six meshes: the dome (`sky.default`, a Maloof NYC skybox shader; identical to its sidecar) and
 five background-scenery meshes with world materials (trees, mist, mountains: environmentsimple.diffuse / environment.transparent
-with lightmaps). The reader takes the dome; the scenery is drawn by neither the old nor the native path (open: it would join the
-map as world geometry with its texture set's textures).
+with lightmaps). The reader takes the dome, and (with the texture-reference GUID rule of section 12) builds the five scenery meshes as
+world geometry with the texture set's 11 textures (`WorldSky::scenery`, 2,161 triangles); the viewer merges them into the district
+before the native world step, so they draw with the native world programs (not solid). The old package path had an empty horizon
+there; a fixed view over the compound (66,40,-20 -> 300,60,300) now shows the mountains, mist and background trees (mean pixel
+difference 14.7, all of it the backdrop).
 
 ## 9. What still needs converted or private files (blockers to running from retail files only)
 
