@@ -124,9 +124,11 @@ class CollisionAudioOutput {
             if (!voice->alive()) voice.reset();
         }
         eq_bus1_.process_streaming(block.data(), block.size());
-        if (owned_voices_.empty()) return;
+        const bool hands = std::any_of(hand_voices_.begin(), hand_voices_.end(), [](const auto& v) { return v != nullptr; });
+        if (owned_voices_.empty() && !hands) return;
         std::array<float, 256 * 6> dry{}; // the take-off / landing Splices do not use the taps' eEQChain bus 1
         for (auto& v : owned_voices_) if (v.voice) v.voice->render_block(dry.data(), 256);
+        for (auto& v : hand_voices_) if (v) v->render_block(dry.data(), 256); // HOST: eEQChain bus 2 not modelled (dry)
         for (std::size_t i = 0; i < block.size(); ++i) block[i] += dry[i];
     }
 
@@ -246,7 +248,42 @@ public:
         }
     }
     std::uint64_t body_posts() const { return body_posts_; }
+
+    // SFXObj_Contacts hand-on-deck sounds (824B85B0 / on 824B8310 / off 824B8448, update 824BF728; RECOVERED, research
+    // sounds-body-tu3.md section 5, skate-audio player/step_on.rs, GPL-3.0-only): a hand (IK hand limb 2 / 3 target
+    // relative to the animated board) coming inside the padded deck box restarts its Skate_Collisions sound, 1124 in the
+    // air or 1125 on the ground; leaving it plays 1126. Every frame: vol = trunc(Contacts level(10) x 0.5 (on) / 0.3
+    // (off)) / 32767, pitch(11) / 4096, azimuth raw(0) x 360 / 65535; an ended sound is freed.
+    void update_hands(const std::array<bool, 2>& now, bool airborne, float dt, BoardRollingAudio& mixmap) {
+        if (!banks_[0]) return;
+        constexpr auto contacts = mixmap_keys::obj(1, 1, 0);
+        const auto level = mixmap.mix_level(contacts, 10), pitch = mixmap.mix_pitch(contacts, 11), raw = mixmap.mix_raw(contacts, 0);
+        std::lock_guard lock(foot_tap_mutex_);
+        const auto start = [&](std::uint32_t id) {
+            ++voices_started_; ++hand_posts_;
+            std::cout << "COLLISION_AUDIO hand_on_deck sample=" << id << '\n';
+            return std::make_unique<SplicePlayback>(banks_[0]->start_playback(id, {0.f, 1.f, 0.f, 0.f}));
+        };
+        for (const std::size_t hand : {1u, 0u})
+            if (now[hand] && !hands_was_[hand]) hand_voices_[hand] = start(airborne ? 1124u : 1125u);
+        for (const std::size_t hand : {1u, 0u})
+            if (!now[hand] && hands_was_[hand]) hand_voices_[2 + hand] = start(1126u);
+        hands_was_ = now;
+        for (std::size_t i = 0; i < hand_voices_.size(); ++i) {
+            auto& v = hand_voices_[i];
+            if (!v) continue;
+            if (!v->alive()) { v.reset(); continue; }
+            const float k = i < 2 ? 0.5f : 0.3f;
+            const auto word = static_cast<std::int32_t>(std::trunc(static_cast<float>(level) * k));
+            v->update({static_cast<float>(word) * kInv32767 * mixmap.master_gain() * user_gain_, static_cast<float>(pitch) * kInv4096,
+                       static_cast<float>(raw) * (360.f / 65535.f), 0.f}, dt);
+        }
+    }
+    std::uint64_t hand_posts() const { return hand_posts_; }
 private:
+    std::array<bool, 2> hands_was_{};
+    std::array<std::unique_ptr<SplicePlayback>, 4> hand_voices_{}; // on (right, left), off (right, left); foot_tap_mutex_
+    std::uint64_t hand_posts_{};
     // UpdateIntensityValues 824BBE40 (aud_collisions `default`): small / big bone crack, bone snap, face hit L1 / L3.
     static constexpr std::array<float, 2> kBoneCrackSmall{0.75f, 1.25f}, kBoneCrackBig{0.7f, 1.25f}, kBoneSnap{0.65f, 1.25f},
                                           kFaceHitL1{0.05f, 0.3f}, kFaceHitL3{0.3f, 0.55f};

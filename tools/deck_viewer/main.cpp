@@ -6711,6 +6711,19 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             face=fb.specific[1].current;
                         }
                         collision_audio->update_body(false,body_com_speed_216,impacts,tags,face,spatial.com_position,spatial,lab.timestep(),*board_audio);
+                        // Hands on the deck (Skeleton +602 / +603 -> CTL +688 / +689): IK hand limbs 2 / 3 relative to the animated
+                        // board strictly inside the deck box padded by physics_skeleton A28E50D30B0506A4 (0.03, 0.03, 0); cleared on
+                        // foot without the board in hand (OffBoard 311).
+                        std::array<bool,2> hands{};
+                        if(foot_ik&&!(is_biped(state)&&!publication.offboard.flag_311)){
+                            const float pad=std::bit_cast<float>(0x3CF5C28Fu);
+                            const float bx=foot_ik->settings.deck_half_width+pad,by=pad,bz=foot_ik->settings.deck_total_half_length;
+                            for(std::size_t h=0;h<2;++h){
+                                const auto& t=foot_ik->state.frames[2+h].board[3];
+                                hands[h]=bx>t[0]&&t[0]>-bx&&by>t[1]&&t[1]>-by&&bz>t[2]&&t[2]>-bz;
+                            }
+                        }
+                        collision_audio->update_hands(hands,air==Air::air||air==Air::grind_trick,lab.timestep(),*board_audio);
                         body_com_speed_216=std::sqrt(spatial.com_velocity[0]*spatial.com_velocity[0]+spatial.com_velocity[1]*spatial.com_velocity[1]+spatial.com_velocity[2]*spatial.com_velocity[2]);
                     }
                     if(clothing_audio){
