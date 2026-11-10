@@ -456,14 +456,16 @@ private:
                   << " ollie_gain_source=Contacts12" << '\n';
     }
 
-    void post_push_plant(std::uint32_t wheel_surface_tag, BoardRollingAudio& mixmap) {
+    // sub_824BBB28 (skate-audio contacts.rs plant_lift): the push foot planting plays sk8_foley 84 / 88 / 92 / 80 / 76 by
+    // wheel 0's material kind, lifting 85 / 89 / 93 / 81 / 77.
+    void post_push_plant(std::uint32_t wheel_surface_tag, BoardRollingAudio& mixmap, bool lift = false) {
         if (!foley_bank_) return;
         const auto kind = static_cast<std::size_t>(std::clamp(mixmap.contact_material_kind(wheel_surface_tag), 0, 4));
         const auto output = mixmap.contacts_current_mix_output(6);
         const float owner_gain = static_cast<float>(output.level) * kInv32767;
         const float gain = owner_gain * mixmap.master_gain();
         const float pitch = static_cast<float>(output.pitch) * kInv4096;
-        const auto id = kPushPlantIds[kind];
+        const auto id = lift ? kPushPlantIds[kind] + 1u : kPushPlantIds[kind];
         foley_bank_->render(id, gain * user_gain_, pitch, output.pan_degrees);
         const auto& pcm = foley_bank_->pcm();
         std::size_t nonzero = 0;
@@ -477,7 +479,7 @@ private:
         ++voices_started_;
         nonzero_voices_ += nonzero > 0 ? 1u : 0u;
         peak_sample_ = std::max(peak_sample_, static_cast<float>(peak) / 32768.f);
-        std::cout << "COLLISION_AUDIO push_plant sample=" << id << " material_kind=" << kind
+        std::cout << "COLLISION_AUDIO " << (lift ? "push_lift" : "push_plant") << " sample=" << id << " material_kind=" << kind
                   << " surface_tag=" << (wheel_surface_tag & 0x7fu) << " level=" << output.level
                   << " gain_source=Contacts6"
                   << " gain=" << gain << " pitch=" << pitch << " pan=" << output.pan_degrees
@@ -983,6 +985,9 @@ public:
         if (push_contact && !was_push_contact_) {
             const auto surface_tag = surface_tags[0] != 0 ? surface_tags[0] : last_ground_surface_tag_;
             post_push_plant(surface_tag, mixmap);
+        } else if (!push_contact && was_push_contact_) {
+            const auto surface_tag = surface_tags[0] != 0 ? surface_tags[0] : last_ground_surface_tag_;
+            post_push_plant(surface_tag, mixmap, true);
         }
         was_push_contact_ = push_contact;
         if (entering_air) {
