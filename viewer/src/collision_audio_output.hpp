@@ -48,6 +48,7 @@ class CollisionAudioOutput {
     std::array<std::uint32_t, 4> wheel_air_frames_{};
     std::array<float, 4> wheel_air_factor_{};
     bool memory_136_{};
+    bool in_manual_{}; // Contacts +121: in a manual (the manual landing)
     std::array<bool, 2> tap_prev_{};
     std::array<float, 2> tap_out_time_{};
     std::uint32_t tap_count_{};
@@ -558,6 +559,23 @@ private:
                            const std::array<float, 3>& position,
                            const BoardAudioSpatialFrame& spatial, float dt,
                            BoardRollingAudio& mixmap) {
+        // sub_824BB330 (runs before the touchdowns; skate-audio contacts.rs manual_landing): after a manual, landing it with 3
+        // or 4 wheels down plays touchdown kind 4 variant 0 and counts every wheel; 0 wheels ends the manual silently.
+        {
+            const auto down = std::count(wheel_contact.begin(), wheel_contact.end(), true);
+            if (spatial.manual_balance) {
+                in_manual_ = true;
+            } else if (in_manual_ && (down == 3 || down == 4)) {
+                in_manual_ = false;
+                const auto output = mixmap.touchdown_contact_mix_output(0, position, spatial, dt);
+                play_touchdown_voice(4, 0, soft_wheels ? 1u : 0u, output, mixmap);
+                ++touchdown_posts_;
+                counted_wheel_.fill(true);
+                std::cout << "COLLISION_AUDIO manual_landing wheels=" << down << '\n';
+            } else if (in_manual_ && down == 0) {
+                in_manual_ = false;
+            }
+        }
         const float factor = airborne ? std::clamp(air_seconds * 0.5f, 0.f, 1.f) : 0.f;
         std::array<std::uint32_t, 4> buckets{};
         for (std::size_t wheel = 0; wheel < 4; ++wheel) {
