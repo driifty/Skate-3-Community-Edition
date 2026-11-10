@@ -138,6 +138,22 @@ for the rest.
   - a full cell unloaded: `NotifyCollectionSimDReg` 82C98720, then **`NotifyCollectionPresDReg` 82C98850 (cell, proxy)**: 0x41592A18
     deregisters the cell, then **if the proxy is valid 0x4C5724D2 re-registers it**, then 0x03058D83.
   - So **a proxy cell is drawn exactly while its full cell is not loaded**; a proxy whose full cell does not exist is never deregistered.
+- **Which world has a proxy stream** (IDA r9 / r10): the world-load stage `sub_828A1058` (next to the proxy stages 828A12B8 update /
+  828A1310 deregister / 828A13B0 unload) finds the world's `world` collection (class 0xBC69C54E6E102D88) and copies field
+  0xAA19BF394C96BD07 (stream base path) to loader +272 / +784 and field 0xD8EC8C8C6985EC4C (the proxy stream name) to +528; when the
+  name is set it mounts `"%s/%s"` of fields 0x3FB332C626AD7C24 / 0xFAECC10508848373 (sub_82476270 / sub_828A0860; BigHandler, kept at
+  +1044, RemoveArchive in 828A1000 / 828A1310) and loads `AssetPaths::BuildStreamPath(Pres, base, name)` through
+  cAssetStreamManager::LoadStream into the proxy manager; an empty name sets +1040 (no proxy world). Data (base db.big + every DLC
+  vault, `skate3_district_check <data> x - --proxy-row <streams>`): dist_university / dist_downtown / dist_industrial name
+  `University_100_Proxy` / `Downtown_100_Proxy` / `Industrial_100_Proxy` in `data/content/proxy<D>_100_Proxy.big` (base
+  `data/content/world/stream`); **every other row names none**: the base parks and all seven DLC worlds (dist_artgallerydlc,
+  dist_zenplazapark, dist_backlotpark, dist_sanitariumdlc, dlc_dw_megacompound, dist_maloofmoneycupdlc, dist_downtownparknight). The
+  San Van pack's `DIST_AGParkProxy` stream (Pres + Tex) is not named by any world row (what loads it, if anything, is not traced).
+- **When the swap happens** (world-streaming's recovery of cAssetStreamSystem, their log 3): `UpdateAssetStreamManager` 82479C30 issues
+  one request per update and only when none is in flight; unloads first (Pres, Sim, Tex; the stream-ordered vector's front,
+  streamOrder z / 10 + 10000 x), then loads (Sim, Pres, Tex; `LoadBestCollection` 824798C8, nearest first). Crossing a cell boundary in
+  a straight line therefore gives 5 Pres unloads (their proxies come back one per update), 3 Sim unloads, 3 Sim loads, then 5 Pres loads
+  nearest first (their proxies leave one per update), plus any Tex requests, each waiting for its read.
 - The proxy shader (`proxyworld.default`: effect proxyworld, pass `proxy` = bucket 6, m_params (0, 0.45, 0, 0)): `proxyworld_defaultVS`
   o0.xy = uv, o1 = fog (sqrt(|p - g_vViewPos|) through g_FogK1, log / exp, x g_FogColour; o1.w = 1 + g_FogColour.w x factor), no normal,
   no lightmap; `proxyworld_defaultPS` (54 dwords): diffuse^2 x m_params.y, plus fog (r0 = r2 r1.w + r1), the exposure / tone curve of
@@ -253,6 +269,15 @@ for the rest.
     verified bundle) and to retail_world's native programs (i_diffuse only, m_params row 0 of the material's rows, bank word 25 = 5:
     map.frag gives inputs[1] = (0, 0, 0, 1), fog off like the other world programs). The worktree's `src/generated` is a real copy now
     (it was a junction into the main checkout): the regenerated world_native.glsl does not reach other sessions' builds.
+  - Which stream (later commit): the world row's proxy fields (`assets::resolve_proxy_world_row` + `load_proxy_district(row, ...)`,
+    read with the district's attribute database in load_native_district, DLC vaults included), not a file-name pattern; the
+    `PROXY_WORLD` line names the row. DLC worlds: their rows name no proxy stream, so none is loaded (TU3 the same).
+  - Request timing (later commit): `render::pump_cells` (visibility.cpp) keeps the loaded Pres and Sim cells and per update applies at
+    most one request in TU3's order (Pres unloads by streamOrder, Sim unloads, Sim loads nearest first, Pres loads nearest first); the
+    viewer runs it once per frame from the stream focus and passes the loaded Pres cells (FrameParams::resident_cells); the first
+    update and a focus jump of more than one cell (TU3's teleport pump sub_828A3708) take every wanted cell at once. HOST: a request
+    completes in its own update (no read time), Sim cells are the Pres grid with Sim's reach (95 m), Tex requests are not counted.
+    Log `PROXY_STREAM settled after N updates` when a crossing has finished.
   - Switches: `--no-proxy-world` (no proxy loaded or merged, no residency: the previous draw); `SKATE3_PROXY_AB=1` alternates proxy / all
     full detail per RENDER_STATS window (`mode proxy` / `mode full`); the probe adds "proxy world vs all full detail" and writes
     `<shot>.probe-full-detail.png` when it differs. RENDER_STATS: `resident_cells`, `full_sets`, `proxy_cells`, `residency_hidden`,

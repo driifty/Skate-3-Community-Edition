@@ -141,6 +141,9 @@ struct FrameParams {
     bool proxy_world = true;
     bool has_stream_focus = false;
     Vec3 stream_focus{};
+    // The loaded full-detail cells (CellStreamPump::pres, MapResidency::cells order): TU3's one-request-per-update timing. Empty: the
+    // cells around stream_focus, all at once.
+    std::span<const std::uint8_t> resident_cells{};
     bool show_skater = true;
     bool glass_response = true; // false: previous diffuse-only family 13/16 response (comparison)
     Mat4 skater_view_projection{};

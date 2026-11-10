@@ -1471,6 +1471,46 @@ void test_frustum_cull() {
         tagged[1].first = 3; tagged[1].count = 3;
         tag_cluster_residency(vm, tagged, none);
         require(tagged[0].residency == 4 && tagged[1].residency == 2, "Clusters take their material's residency set");
+
+        // TU3's request pump (UpdateAssetStreamManager 82479C30): one request per update, Pres unloads (stream order), Sim unloads,
+        // Sim loads, Pres loads (nearest first); the first update and a jump of more than a cell snap.
+        CellStreamPump pump;
+        pump_cells(m, {10.f, 0.f, 20.f}, pump);
+        require(pump.teleported && pump.requests == 0, "The first update loads every wanted cell at once");
+        std::size_t pres = 0, sim = 0;
+        for (std::size_t c = 0; c < m.cells.size(); ++c) pres += pump.pres[c], sim += pump.sim[c];
+        require(pres == 25 && sim == 9, "Pres 5 x 5, Sim 3 x 3");
+        pump_cells(m, {110.f, 0.f, 20.f}, pump); // into the cell centred at 150: the x = -150 Pres / -50 Sim columns leave, 350 / 250 enter
+        require(!pump.teleported && pump.requests == 1 && pump.pending == 15, "One request per update (16 pending)");
+        require(!pump.pres[cell(-150, -150)] && pump.pres[cell(-150, -50)], "Pres unloads first, the smallest streamOrder (z / 10 + 10000 x) first");
+        for (int u = 0; u < 4; ++u) pump_cells(m, {110.f, 0.f, 20.f}, pump);
+        require(!pump.pres[cell(-150, 250)] && pump.sim[cell(-50, 50)], "Then the Sim unloads");
+        for (int u = 0; u < 3; ++u) pump_cells(m, {110.f, 0.f, 20.f}, pump);
+        require(!pump.sim[cell(-50, -50)] && !pump.sim[cell(-50, 150)] && !pump.sim[cell(250, 50)], "Sim unloads before any load");
+        for (int u = 0; u < 3; ++u) pump_cells(m, {110.f, 0.f, 20.f}, pump);
+        require(pump.sim[cell(250, 50)] && !pump.pres[cell(350, 50)], "Sim loads before Pres loads");
+        pump_cells(m, {110.f, 0.f, 20.f}, pump);
+        require(pump.pres[cell(350, 50)] && !pump.pres[cell(350, 250)], "Pres loads the nearest cell first");
+        for (int u = 0; u < 4; ++u) pump_cells(m, {110.f, 0.f, 20.f}, pump);
+        require(pump.pending == 0 && pump.pres[cell(350, 250)] && pump.pres[cell(350, -150)], "16 updates settle the crossing");
+        pump_cells(m, {110.f, 0.f, 20.f}, pump);
+        require(pump.requests == 0 && pump.pending == 0, "Nothing left to request");
+        pump_cells(m, {-400.f, 0.f, -400.f}, pump);
+        require(pump.teleported && pump.pres[cell(-450, -450)] && !pump.pres[cell(350, 50)], "A jump of more than one cell is a teleport (all at once)");
+
+        // The .xss boxes and origin (sub_8247C888 / sub_8247D9B0): a cell's own box decides, the first record's min x sets the grid.
+        MapResidency boxes = m;
+        boxes.origin_x = -500.f;
+        auto& wide = boxes.cells[cell(450, 450)];
+        wide.min_x = -500.f; wide.max_x = 500.f; wide.min_z = -500.f; wide.max_z = 500.f;
+        std::vector<std::uint8_t> wanted;
+        residency_wanted_cells(boxes, {10.f, 0.f, 20.f}, boxes.reach, wanted);
+        std::size_t wanted_count = 0;
+        for (const auto w : wanted) wanted_count += w;
+        require(wanted[cell(450, 450)] && wanted_count == 26, "A cell whose .xss box reaches the block is resident");
+        boxes.origin_x = -450.f; // O = 50 - 450 % 100 = 0: centres on the 100 m multiples
+        const StreamCell shifted = residency_focus_cell(boxes, {10.f, 0.f, 20.f});
+        require(shifted.x == 0.f && shifted.z == 0.f, "The grid origin comes from the first record's min x");
     }
 }
 

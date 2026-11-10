@@ -79,6 +79,22 @@ std::optional<District> load_proxy_district(const std::filesystem::path& data_di
                                             AtocTable* pres_table = nullptr);
 
 class AttribDatabase;
+// ==== proxy world ==== The world row's proxy stream, as TU3's world-load stage sub_828A1058 reads it (RECOVERED, research/
+// RENDER_CULL_LOD.md 1.6): the `world` collection (class 0xBC69C54E6E102D88) of the district's stream, fields 0xAA19BF394C96BD07
+// (stream base path, -> loader +272 / +784), 0xD8EC8C8C6985EC4C (the proxy stream's file name, +528; empty: no proxy world),
+// 0x3FB332C626AD7C24 and 0xFAECC10508848373 (the archive to mount first, "%s/%s" -> BigHandler +1044, when the second is set); then
+// AssetPaths::BuildStreamPath(Pres, base, name) and cAssetStreamManager::LoadStream. nullopt: no world row for the stream.
+// Base game: dist_university / dist_downtown / dist_industrial name `<D>_100_Proxy` in data/content/proxy<D>_100_Proxy.big; every
+// other world row (parks, DLC worlds) names none.
+struct ProxyWorldRow { std::string row, base, stream, archive_dir, archive_name; };
+std::optional<ProxyWorldRow> resolve_proxy_world_row(const AttribDatabase&, std::string_view stream);
+// Reads the proxy stream a world row names, like load_proxy_district: the archive <data_dir>/<archive_dir without its leading "data/">/
+// <archive_name> (the file's own case) when the row names one, else the stream directory in one of `packs`; the stream directory is the
+// row's stream name. nullopt when the row names no proxy stream or it is not there.
+std::optional<District> load_proxy_district(const ProxyWorldRow&, const std::filesystem::path& data_dir, const std::vector<std::filesystem::path>& packs,
+                                            const District* full = nullptr, unsigned workers = 4,
+                                            std::function<void(std::string_view, const AtocRecord&, std::span<const std::uint8_t>)> on_asset = {},
+                                            AtocTable* pres_table = nullptr);
 // The district's start, as the converter's map_starts.prepare chose it (HOST choices kept for parity; the data is retail): the
 // stream's `world` row start locator (field 3735C5C12E8E7AE1, the parks), else the converter's DEFAULT_LOCATIONS fe_locations row
 // (University gamestart, Industrial dist_industrial_reclaimed, DownTown dist_downtown_skatepark, MaloofMoneyCup dist_maloof_street),

@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <vector>
 
@@ -196,7 +197,9 @@ void cull_clusters(std::span<const DrawCluster>, std::span<const ClusterGroup>, 
 // sub_8247F158) and NotifyCollectionPresReg 82C985A8 registers the cell, then deregisters its proxy; UnloadComplete 8247BD28 ->
 // NotifyCollectionPresDReg 82C98850 deregisters the cell and re-registers the proxy. So a proxy is drawn exactly while its full cell
 // is not resident (RECOVERED). HOST: residency follows the focus at once (TU3 loads one collection per update, nearest first).
-struct StreamCell { float x{}, z{}; }; // a full-detail Pres cell: its square's centre (the cell name's coordinates)
+// A full-detail Pres cell: its square's centre (the cell name's coordinates) and its box from the stream's .xss (the record's first
+// box, the octree box sub_8247C888 tests; min == max: centre +- cell_size / 2).
+struct StreamCell { float x{}, z{}; float min_x{}, min_z{}, max_x{}, max_z{}; };
 struct ResidencySet {
     enum Kind : std::uint8_t { always, full, proxy };
     Kind kind = always;
@@ -205,8 +208,11 @@ struct ResidencySet {
     std::vector<std::uint32_t> cells;
 };
 struct MapResidency {
-    float cell_size = 100.f; // the Pres grid (.xss cell AABBs, 100 m squares)
+    float cell_size = 100.f; // the Pres grid (the first .xss record's cell width; 100 m squares)
+    // The first .xss record's cell min x (sub_8247D9B0: O = S / 2 - |first min x| % S); NaN: the first cell's centre - S / 2.
+    float origin_x = std::numeric_limits<float>::quiet_NaN();
     float reach = 195.f;     // R - 5, R = 200 (Pres)
+    float sim_reach = 95.f;  // R - 5, R = 100 (Sim: the 3 x 3 collision block; CellStreamPump only)
     std::vector<StreamCell> cells;
     std::vector<ResidencySet> sets;          // [0] = always
     std::vector<std::uint16_t> material_set; // per visual-map material id (0: always)
@@ -218,9 +224,34 @@ struct ResidencyFrame {
     std::uint32_t resident_cells{}, full_sets_drawn{}, proxy_sets_drawn{};
 };
 // The cell of the focus (sub_8247D9B0: S the cell size, O = S / 2 - |first min x| % S, idx = floor((p - (O - S / 2)) / S), centre
-// idx S + O; HOST: the first cell of `cells` stands in for the .xss's first record, the grid is aligned) and the resident cells
-// (those whose square overlaps the focus cell's centre +- reach). `proxy_world` false: every full set drawn and no proxy (the
+// idx S + O, from the .xss's first record) and the resident cells (those whose box overlaps the focus cell's centre +- reach in x / z,
+// sub_8247CB80). `proxy_world` false: every full set drawn and no proxy (the
 // pre-streaming draw, for comparisons).
 void select_residency(const MapResidency&, Vec3 focus, bool proxy_world, ResidencyFrame& out);
+// The focus cell's centre (sub_8247D9B0, as select_residency) and the cells whose square overlaps it +- `reach` (sub_8247CB80).
+StreamCell residency_focus_cell(const MapResidency&, Vec3 focus);
+void residency_wanted_cells(const MapResidency&, Vec3 focus, float reach, std::vector<std::uint8_t>& out);
+// The drawn sets for a given resident cell set (MapResidency::cells order); `out.focus_cell` is left as it is.
+void select_residency_sets(const MapResidency&, std::span<const std::uint8_t> cell_resident, bool proxy_world, ResidencyFrame& out);
+
+// ---- TU3's request pump: cells load over several updates ----
+// cAssetStreamSystem (RECOVERED, research/WORLD_STREAMING_TEXTURES.md 3 on world-streaming): each update UpdateAssetStreamManager
+// 82479C30 issues at most ONE collection request, and only when none is in flight; unloads go first (Pres, then Sim, then Tex: the
+// front of the stream-ordered request vector, streamOrder = z / 10 + 10000 x of the cell's name coordinates), then loads (Sim, then
+// Pres, then Tex; LoadBestCollection 824798C8: the nearest first). A load's completion (LoadComplete 8247BB50) swaps the cell's proxy
+// out, an unload's (UnloadComplete 8247BD28) swaps it back in. A teleport (StateLoading::DoTeleport 82706F50 -> sub_828A3708) pumps
+// until every wanted cell is loaded before the game resumes. HOST: a request completes in the update that issues it (the port's data
+// is resident; TU3 waits for the read, so its swaps land later still); Sim's cells are the Pres grid with Sim's reach (the two streams
+// share the 100 m grid); the Tex stream's requests (which also take update slots) are not counted; a focus jump of more than one cell
+// in one update, or the first update, is a teleport (every wanted cell at once).
+struct CellStreamPump {
+    std::vector<std::uint8_t> pres, sim; // loaded cells, MapResidency::cells order
+    bool primed = false;
+    Vec3 last_focus{};
+    std::uint32_t requests = 0; // issued this update (0 or 1)
+    std::uint32_t pending = 0;  // requests still waiting after this update
+    bool teleported = false;    // this update snapped to the wanted set
+};
+void pump_cells(const MapResidency&, Vec3 focus, CellStreamPump&);
 
 } // namespace skate3::render

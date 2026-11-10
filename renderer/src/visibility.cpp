@@ -241,22 +241,43 @@ void cull_clusters(std::span<const DrawCluster> clusters, std::span<const Cluste
     }
 }
 
+StreamCell residency_focus_cell(const MapResidency& m, Vec3 focus) {
+    if (m.cells.empty()) return {};
+    const float s = m.cell_size, half = s * 0.5f;
+    const float first_min = std::isnan(m.origin_x) ? m.cells.front().x - half : m.origin_x;
+    const float o = half - std::fmod(std::fabs(first_min), s);
+    const auto centre = [&](float p) { return std::floor((p - (o - half)) / s) * s + o; };
+    const float x = centre(focus.x), z = centre(focus.z);
+    return {x, z, x, z, x, z};
+}
+
+void residency_wanted_cells(const MapResidency& m, Vec3 focus, float reach, std::vector<std::uint8_t>& out) {
+    out.assign(m.cells.size(), 0);
+    if (m.cells.empty()) return;
+    const StreamCell f = residency_focus_cell(m, focus);
+    const float half = m.cell_size * 0.5f;
+    for (std::size_t c = 0; c < m.cells.size(); ++c) {
+        const StreamCell& cell = m.cells[c];
+        const bool boxed = cell.max_x > cell.min_x && cell.max_z > cell.min_z;
+        const float x0 = boxed ? cell.min_x : cell.x - half, x1 = boxed ? cell.max_x : cell.x + half;
+        const float z0 = boxed ? cell.min_z : cell.z - half, z1 = boxed ? cell.max_z : cell.z + half;
+        out[c] = x0 <= f.x + reach && x1 >= f.x - reach && z0 <= f.z + reach && z1 >= f.z - reach ? 1 : 0;
+    }
+}
+
 void select_residency(const MapResidency& m, Vec3 focus, bool proxy_world, ResidencyFrame& out) {
-    out.cell_resident.assign(m.cells.size(), 0);
+    std::vector<std::uint8_t> wanted;
+    residency_wanted_cells(m, focus, m.reach, wanted);
+    out.focus_cell = residency_focus_cell(m, focus);
+    select_residency_sets(m, wanted, proxy_world, out);
+}
+
+void select_residency_sets(const MapResidency& m, std::span<const std::uint8_t> cell_resident, bool proxy_world, ResidencyFrame& out) {
+    out.cell_resident.assign(cell_resident.begin(), cell_resident.end());
+    out.cell_resident.resize(m.cells.size(), 0);
     out.set_drawn.assign(m.sets.size(), 1);
     out.resident_cells = out.full_sets_drawn = out.proxy_sets_drawn = 0;
-    out.focus_cell = {};
-    if (m.cells.empty()) return;
-    const float s = m.cell_size, half = s * 0.5f;
-    const float o = half - std::fmod(std::fabs(m.cells.front().x - half), s);
-    const auto centre = [&](float p) { return std::floor((p - (o - half)) / s) * s + o; };
-    out.focus_cell = {centre(focus.x), centre(focus.z)};
-    const float limit = half + m.reach;
-    for (std::size_t c = 0; c < m.cells.size(); ++c)
-        if (std::fabs(m.cells[c].x - out.focus_cell.x) <= limit && std::fabs(m.cells[c].z - out.focus_cell.z) <= limit) {
-            out.cell_resident[c] = 1;
-            ++out.resident_cells;
-        }
+    for (const auto r : out.cell_resident) out.resident_cells += r ? 1 : 0;
     for (std::size_t k = 1; k < m.sets.size(); ++k) {
         const ResidencySet& set = m.sets[k];
         bool any = false;
@@ -268,6 +289,53 @@ void select_residency(const MapResidency& m, Vec3 focus, bool proxy_world, Resid
         if (drawn && set.kind == ResidencySet::full) ++out.full_sets_drawn;
         if (drawn && set.kind == ResidencySet::proxy) ++out.proxy_sets_drawn;
     }
+}
+
+void pump_cells(const MapResidency& m, Vec3 focus, CellStreamPump& p) {
+    p.requests = p.pending = 0;
+    p.teleported = false;
+    const std::size_t n = m.cells.size();
+    if (!n) return;
+    std::vector<std::uint8_t> want_pres, want_sim;
+    residency_wanted_cells(m, focus, m.reach, want_pres);
+    residency_wanted_cells(m, focus, m.sim_reach, want_sim);
+    const bool jump = p.primed && std::hypot(focus.x - p.last_focus.x, focus.z - p.last_focus.z) > m.cell_size;
+    p.last_focus = focus;
+    if (!p.primed || jump || p.pres.size() != n || p.sim.size() != n) {
+        p.pres = std::move(want_pres);
+        p.sim = std::move(want_sim);
+        p.primed = true;
+        p.teleported = true;
+        return;
+    }
+    // streamOrder (sub_8247C888 record +96): z / 10 + 10000 x of the cell's name coordinates, C integer division
+    const auto order = [&](std::size_t c) {
+        return static_cast<long long>(static_cast<int>(std::floor(m.cells[c].z)) / 10) + 10000LL * static_cast<int>(std::floor(m.cells[c].x));
+    };
+    const auto distance = [&](std::size_t c) {
+        const float dx = m.cells[c].x - focus.x, dz = m.cells[c].z - focus.z;
+        return dx * dx + dz * dz;
+    };
+    std::size_t waiting = 0;
+    for (std::size_t c = 0; c < n; ++c) waiting += (p.pres[c] != want_pres[c]) + (p.sim[c] != want_sim[c]);
+    const auto unload = [&](std::vector<std::uint8_t>& loaded, const std::vector<std::uint8_t>& want) {
+        std::size_t best = n;
+        for (std::size_t c = 0; c < n; ++c)
+            if (loaded[c] && !want[c] && (best == n || order(c) < order(best))) best = c;
+        if (best == n) return false;
+        loaded[best] = 0;
+        return true;
+    };
+    const auto load = [&](std::vector<std::uint8_t>& loaded, const std::vector<std::uint8_t>& want) {
+        std::size_t best = n;
+        for (std::size_t c = 0; c < n; ++c)
+            if (!loaded[c] && want[c] && (best == n || distance(c) < distance(best))) best = c;
+        if (best == n) return false;
+        loaded[best] = 1;
+        return true;
+    };
+    if (unload(p.pres, want_pres) || unload(p.sim, want_sim) || load(p.sim, want_sim) || load(p.pres, want_pres)) p.requests = 1;
+    p.pending = static_cast<std::uint32_t>(waiting - p.requests);
 }
 
 } // namespace skate3::render

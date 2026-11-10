@@ -4164,8 +4164,12 @@ struct VulkanRenderer::Impl {
         // 1.6); the clusters, curtains and world-shadow blocks of the other sets are left out.
         map_residency_on = map_residency.active();
         if (map_residency_on) {
-            select_residency(map_residency, p.has_stream_focus ? p.stream_focus : p.camera_position, p.proxy_world && !(proxy_ab && ab_off),
-                             residency_frame);
+            const Vec3 focus = p.has_stream_focus ? p.stream_focus : p.camera_position;
+            const bool proxies = p.proxy_world && !(proxy_ab && ab_off);
+            if (p.resident_cells.size() == map_residency.cells.size()) { // the host's pump (TU3's request timing)
+                residency_frame.focus_cell = residency_focus_cell(map_residency, focus);
+                select_residency_sets(map_residency, p.resident_cells, proxies, residency_frame);
+            } else select_residency(map_residency, focus, proxies, residency_frame);
             cull_options.resident = residency_frame.set_drawn;
             world_shadow_resident.clear();
             for (const WorldShadowBlock& b : world_shadow_blocks)

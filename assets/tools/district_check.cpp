@@ -387,6 +387,17 @@ int main(int argc, char** argv) try {
                 for (const auto& u : st.unmatched) std::printf("  unmatched %s\n", u.c_str());
             }
             return 0;
+        } else if (std::string(argv[i]) == "--proxy-row") { // the world row's proxy stream fields (TU3 sub_828A1058), base + DLC vaults
+            const std::filesystem::path data = argv[1];
+            const auto packs = find_dlc_bigs();
+            const auto db = load_attrib_database_with_dlc(data / "big" / "db.big", packs);
+            for (int k = i + 1; k < argc; ++k) {
+                const auto r = resolve_proxy_world_row(db, argv[k]);
+                if (!r) { std::printf("%s: no world row\n", argv[k]); continue; }
+                std::printf("%s: row %s base [%s] stream [%s] archive [%s] / [%s]\n", argv[k], r->row.c_str(), r->base.c_str(), r->stream.c_str(),
+                            r->archive_dir.c_str(), r->archive_name.c_str());
+            }
+            return 0;
         } else if (std::string(argv[i]) == "--start") { // the district's start only (no package needed)
             const std::filesystem::path data = argv[1];
             const std::string name = argv[2];

@@ -919,6 +919,41 @@ std::optional<District> load_proxy_district(const std::filesystem::path& data_di
     return district;
 }
 
+std::optional<District> load_proxy_district(const ProxyWorldRow& row, const std::filesystem::path& data_dir, const std::vector<std::filesystem::path>& packs,
+                                            const District* full, unsigned workers,
+                                            std::function<void(std::string_view, const AtocRecord&, std::span<const std::uint8_t>)> on_asset,
+                                            AtocTable* pres_table) {
+    if (row.stream.empty()) return std::nullopt;
+    std::unique_ptr<WorldArchive> world;
+    if (!row.archive_name.empty()) { // sub_828A1058: mount "<archive_dir>/<archive_name>" (game:\data\... = the data folder)
+        std::string dir = row.archive_dir;
+        for (auto& c : dir) if (c == '\\') c = '/';
+        if (lower(dir).starts_with("data/")) dir = dir.substr(5);
+        else if (lower(dir) == "data") dir.clear();
+        const std::filesystem::path folder = dir.empty() ? data_dir : data_dir / dir;
+        std::error_code ec;
+        std::filesystem::path archive;
+        for (std::filesystem::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) // the file's own case (proxyDowntown)
+            if (lower(it->path().filename().string()) == lower(row.archive_name)) { archive = it->path(); break; }
+        if (archive.empty()) return std::nullopt;
+        world = std::make_unique<WorldArchive>(WorldStreamLocation{archive, row.stream});
+    } else { // the stream in an archive already mounted: the world's packs
+        for (const auto& pack : packs) {
+            try { world = std::make_unique<WorldArchive>(WorldStreamLocation{pack, row.stream}); break; }
+            catch (const std::exception&) {}
+        }
+        if (!world) return std::nullopt;
+    }
+    DistrictLoadOptions o;
+    o.workers = workers;
+    o.collision = false;
+    if (full) o.shared_textures = &full->textures;
+    o.on_asset = std::move(on_asset);
+    auto district = load_district(*world, o);
+    if (pres_table) *pres_table = world->table("Pres");
+    return district;
+}
+
 std::optional<DistrictStart> resolve_district_start(const AttribDatabase& db, const std::filesystem::path& data_dir, std::string_view stream,
                                                    const std::vector<std::filesystem::path>& packs) {
     const std::uint64_t world_class = attrib_hash64("world"), fe_class = attrib_hash64("fe_locations");
@@ -1029,6 +1064,30 @@ std::optional<DistrictStart> resolve_district_start(const AttribDatabase& db, co
     start.locator = locator;
     start.source = source;
     return start;
+}
+
+std::optional<ProxyWorldRow> resolve_proxy_world_row(const AttribDatabase& db, std::string_view stream) {
+    const std::uint64_t world_class = attrib_hash64("world"), stream_field = attrib_hash64("WorldStream");
+    const auto text_of = [&](const AttribCollection& c, std::uint64_t field) -> std::string {
+        const auto f = db.resolve_field(c, field);
+        if (!f || !f->value || !f->value->is_text()) return {};
+        return f->value->text();
+    };
+    const std::string want = lower(stream);
+    const std::string own_row = want.starts_with("dist_") ? want : "dist_" + want;
+    const AttribCollection* row = nullptr;
+    for (const auto& c : db.collections()) { // the stream's own row (parks list several sharing one stream)
+        if (c.class_key != world_class || lower(text_of(c, stream_field)) != want) continue;
+        if (!row || lower(db.name(c.key)) == own_row) row = &c;
+    }
+    if (!row) return std::nullopt;
+    ProxyWorldRow r;
+    r.row = db.name(row->key);
+    r.base = text_of(*row, 0xAA19BF394C96BD07ull);
+    r.stream = text_of(*row, 0xD8EC8C8C6985EC4Cull);
+    r.archive_dir = text_of(*row, 0x3FB332C626AD7C24ull);
+    r.archive_name = text_of(*row, 0xFAECC10508848373ull);
+    return r;
 }
 
 std::optional<WorldSky> load_world_sky(const AttribDatabase& db, const std::filesystem::path& big_dir, std::string_view stream,
