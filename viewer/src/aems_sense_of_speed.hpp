@@ -6,7 +6,8 @@
 //    SenseOfSpeed_rattle (ctor 824B0520) is released; at or above it, it is created with Speed = clamp((kmh - min) /
 //    (max - min)) x 1000. Tone: on the LAST frame's speed, between tone_min / tone_max (bail_min / bail_max while
 //    wiping out), class SenseOfSpeed_wind (ctor 824B0388). Above rocket_min an AudBoard "Rocket" grain layer runs
-//    (not ported yet).
+//    (x_jet_rolling GrainPlayer: volume = drift (22000, field 0x9CC4DF00) x output 5 / 32767 / 32767, pitch =
+//    output 3 / 4096, position = clamp((kmh - rocket_min) / (rocket_max - rocket_min)), GrainParams field 0x735E5CDE).
 //  * ProcessUpdate 824E7CB0 each frame: rattle Volume = rattle_volume, Azimuth = MixMap raw output 0, Pitch =
 //    pitch output 2 (0..8192), WetFX 0, DryFX = level output 1, Speed as above; tone Volume = tone_volume, Pitch =
 //    output 3, WetFX 0, DryFX = output 4, Speed. SetMemberDataFast = this port's AEMS redeliver.
@@ -28,6 +29,8 @@ struct SenseOfSpeedTuning {
     float rattle_min{30}, rattle_max{80}, tone_min{15}, tone_max{55}, bail_min{1}, bail_max{10}, rocket_min{35}, rocket_max{60};
     std::int32_t rattle_volume{0x7FFF}, tone_volume{0x6978}, rattle_extra{0}, buffering2{0x7FFF}, whistle{0x59D8};
     std::int32_t wind_extra{0}, wind_min{0x7FFF}, wind_max{0x4268}, wind_low{0x4268}, buffering1{0x1A5E};
+    std::int32_t rocket_drift{0x55F0};
+    GrainParams rocket_grain{0.1f, 0.4f, 0.1f, 2.4f, 0.1f};
 };
 
 inline SenseOfSpeedTuning load_sense_of_speed_tuning(const std::filesystem::path& db_big) {
@@ -48,12 +51,16 @@ inline SenseOfSpeedTuning load_sense_of_speed_tuning(const std::filesystem::path
     f32(0xF73DDCEDu, t.rocket_min); f32(0x9919B051u, t.rocket_max);
     i32(0x8C9E1ABCu, t.rattle_extra); i32(0xA506E686u, t.buffering2); i32(0x232C2BF3u, t.whistle);
     i32(0xBA66CDCDu, t.wind_extra); i32(0x776F5EC9u, t.wind_min); i32(0xAE4C51D3u, t.wind_max);
-    i32(0xD1BBCDB5u, t.wind_low); i32(0x34BC4170u, t.buffering1);
+    i32(0xD1BBCDB5u, t.wind_low); i32(0x34BC4170u, t.buffering1); i32(0x9CC4DF00u, t.rocket_drift);
+    if (const auto* v = field(0x735E5CDEu); v && v->raw.size() >= 20) {
+        const auto f = [&](std::size_t o) { return std::bit_cast<float>((std::uint32_t(v->raw[o]) << 24) | (std::uint32_t(v->raw[o + 1]) << 16) | (std::uint32_t(v->raw[o + 2]) << 8) | v->raw[o + 3]); };
+        t.rocket_grain = {f(0), f(4), f(8), f(12), f(16)};
+    }
     return t;
 }
 
 // The SenseOfSpeed MixMap outputs the classes read (object 0x40010080).
-struct SenseOfSpeedMix { std::int32_t azimuth{}, rattle_dry{}, rattle_pitch{4096}, tone_pitch{4096}, tone_dry{}; };
+struct SenseOfSpeedMix { std::int32_t azimuth{}, rattle_dry{}, rattle_pitch{4096}, tone_pitch{4096}, tone_dry{}, rocket_level{}; };
 
 class AemsSenseOfSpeedAudio {
     std::vector<std::uint8_t> bank_;
@@ -67,7 +74,11 @@ class AemsSenseOfSpeedAudio {
     float base_gain_{}, user_gain_{1.f}, last_speed_{};
     bool reported_pcm_{};
     std::uint32_t blocks_{};
-    std::uint64_t rattle_posts_{}, wind_posts_{};
+    std::uint64_t rattle_posts_{}, wind_posts_{}, rocket_starts_{};
+    std::shared_ptr<PcmMono> jet_;
+    GrainPlayer rocket_;
+    GrainRng rng_{};
+    bool rocket_on_{};
 
     static std::int32_t fraction_word(float kmh, float lo, float hi) {
         const float x = hi > lo ? (kmh - lo) / (hi - lo) : 0.f;
@@ -77,6 +88,12 @@ class AemsSenseOfSpeedAudio {
         std::lock_guard lock(mutex_);
         voices_.render(block);
         if (++blocks_ % 6u == 0u) { rattle_.walk(voices_); wind_.walk(voices_); }
+        if (rocket_on_) {
+            GrainBus bus{};
+            rocket_.render(bus);
+            const float g = base_gain_ * user_gain_;
+            for (std::size_t i = 0; i < kAemsFlipBlockFrames; ++i) { block[i * 2] += bus[0][i] * g; block[i * 2 + 1] += bus[0][i] * g; }
+        }
         if (!reported_pcm_) {
             float peak = 0.f;
             for (const float s : block) peak = std::max(peak, std::abs(s));
@@ -85,7 +102,7 @@ class AemsSenseOfSpeedAudio {
     }
 public:
     AemsSenseOfSpeedAudio(const std::filesystem::path& audiofiles, const std::filesystem::path& decoded,
-                          const std::filesystem::path& db_big, float gain)
+                          const std::filesystem::path& db_big, const std::filesystem::path& jet_wav, float gain)
         : bank_([&] {
               skate3::assets::BigArchive archive(audiofiles);
               const auto* entry = archive.find("data/audio/sense_of_speed.abk");
@@ -94,6 +111,7 @@ public:
           }()), samples_(load_aems_flip_samples(bank_, decoded, 0)), voices_(samples_, gain),
           rattle_(bank_, "SenseOfSpeed_rattle", 0), wind_(bank_, "SenseOfSpeed_wind", 0),
           tuning_(load_sense_of_speed_tuning(db_big)), base_gain_(std::clamp(gain, 0.f, 1.f)) {
+        if (std::filesystem::is_regular_file(jet_wav)) jet_ = PcmMono::load_pcm16_wav(jet_wav);
         output_ = std::make_unique<WinMmStereoBlockOutput>([this](auto& block) { render(block); });
         std::cout << "AEMS_SENSE_OF_SPEED tuning rattle " << tuning_.rattle_min << '-' << tuning_.rattle_max << " km/h vol " << tuning_.rattle_volume
                   << ", tone " << tuning_.tone_min << '-' << tuning_.tone_max << " (bail " << tuning_.bail_min << '-' << tuning_.bail_max
@@ -105,7 +123,7 @@ public:
         voices_.set_user_gain(base_gain_ * user_gain_);
     }
     // Once per frame after the MixMap tick: `speed` m/s (PlayerPhysics mPlayerSpeed), `wiping_out` the bail flag.
-    void update(float speed, bool wiping_out, const SenseOfSpeedMix& mix) {
+    void update(float speed, bool wiping_out, const SenseOfSpeedMix& mix, float dt) {
         std::lock_guard lock(mutex_);
         const float kmh = (std::isfinite(speed) ? speed : 0.f) * 3.6f;
         const float last_kmh = last_speed_ * 3.6f;
@@ -147,6 +165,17 @@ public:
             wind_packet_[7] = std::clamp(mix.tone_dry, 0, 0x7FFF);
             wind_packet_[3] = fraction_word(last_kmh, lo, hi);
             wind_.redeliver(wind_packet_);
+        }
+        // Rocket grains (UpdateParams: AudBoard Initialize above rocket_min, Destroy at or below it; ProcessUpdate record).
+        if (jet_) {
+            if (kmh <= tuning_.rocket_min) { if (rocket_on_) { rocket_.stop(); rocket_on_ = false; } }
+            else if (!rocket_on_) { rocket_.bind(jet_, tuning_.rocket_grain, rng_); rocket_on_ = true; ++rocket_starts_; std::cout << "AEMS_SENSE_OF_SPEED rocket start kmh=" << kmh << '\n'; }
+            if (rocket_on_) {
+                const float x = tuning_.rocket_max > tuning_.rocket_min ? std::clamp((kmh - tuning_.rocket_min) / (tuning_.rocket_max - tuning_.rocket_min), 0.f, 1.f) : 0.f;
+                const float gain = static_cast<float>(tuning_.rocket_drift) * (static_cast<float>(std::clamp(mix.rocket_level, 0, 32767)) / 32767.f) / 32767.f;
+                rocket_.set_record({gain, static_cast<float>(std::clamp(mix.tone_pitch, 0, 16384)) / 4096.f, x});
+                rocket_.tick(std::isfinite(dt) && dt > 0.f ? dt : 1.f / 60.f, rng_);
+            }
         }
     }
     bool output_failed() const { return output_ && output_->failed(); }

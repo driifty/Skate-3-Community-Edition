@@ -2148,7 +2148,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             const auto sense_decoded=viewer::host::resolve_demo_asset("private/game-audio/sense-of-speed");
             if(std::filesystem::is_regular_file(audiofiles)&&std::filesystem::is_directory(sense_decoded)){
                 try{
-                    sense_of_speed_audio=loading_work([&]{return std::make_unique<viewer::audio::AemsSenseOfSpeedAudio>(audiofiles,sense_decoded,db_path,menu_options.audio_volume);});
+                    sense_of_speed_audio=loading_work([&]{return std::make_unique<viewer::audio::AemsSenseOfSpeedAudio>(audiofiles,sense_decoded,db_path,
+                        viewer::host::resolve_demo_asset("private/game-audio/grains/x_jet_rolling.wav"),menu_options.audio_volume);});
                     std::cout<<"AEMS_SENSE_OF_SPEED ready: retail SenseOfSpeed_rattle / _wind and decoded sense_of_speed samples\n";
                 }catch(const std::exception& e){std::cerr<<"AEMS_SENSE_OF_SPEED unavailable: "<<e.what()<<'\n';}
             }else std::cout<<"AEMS_SENSE_OF_SPEED unavailable: needs decoded private/game-audio/sense-of-speed (tools/prepare_audio.py --only sense-of-speed)\n";
@@ -6654,8 +6655,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(sense_of_speed_audio&&board_audio){ // SFXObj_SenseOfSpeed (MixMap object state 1 / 8 = 0x40010080)
                     constexpr auto sos=viewer::audio::mixmap_keys::obj(1,8,0);
                     viewer::audio::SenseOfSpeedMix mix{board_audio->mix_raw(sos,0),board_audio->mix_level(sos,1),board_audio->mix_pitch(sos,2),
-                                                      board_audio->mix_pitch(sos,3),board_audio->mix_level(sos,4)};
-                    sense_of_speed_audio->update(rf::length(ground_velocity),air==Air::wipeout,mix);
+                                                      board_audio->mix_pitch(sos,3),board_audio->mix_level(sos,4),board_audio->mix_level(sos,5)};
+                    sense_of_speed_audio->update(rf::length(ground_velocity),air==Air::wipeout,mix,lab.timestep());
                 }
                 if(wheel_skid_audio){
                     const auto mix=board_audio?board_audio->skid_mix_update():viewer::audio::SkidMixUpdate{};
