@@ -724,7 +724,9 @@ bool manage_halfpipe_wheel_catches(const HalfpipeWheelCatchInput& in, S& service
 struct PinningInput { std::uint32_t flags_2488{}; std::int32_t frames_since_teleport_2584{}; std::uint32_t flags_2472{}; };
 template <class S>
 void consider_pinning(PhysicsGroundState& st, const PinningInput& in, S& services) { // 82D39A18
-    if ((in.flags_2488 & 1u) != 0u) { st.pinning_2727 = false; st.was_pinning_2728 = false; return; }
+    // 82D39A30 lbz 0x9B8 + clrlwi 31: the low bit of Processed2488's big-endian high byte = word bit 24 (0x01000000,
+    // the off-board packet bit main.cpp publishes with replace_bit(flags_2488, 24, ...)), not bit 0.
+    if ((in.flags_2488 & (::skate3::viewer::reference::rust_parity::pinning_exit_bit0 ? 1u : 0x0100'0000u)) != 0u) { st.pinning_2727 = false; st.was_pinning_2728 = false; return; }
     if (st.human_player_2724 && in.frames_since_teleport_2584 < 90) {
         const bool eligible = st.was_pinning_2728 || in.frames_since_teleport_2584 < 30;
         const bool controls_seen = in.frames_since_teleport_2584 > 0 && (in.flags_2472 & 0x0080'0000u) == 0u;
