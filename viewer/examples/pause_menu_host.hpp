@@ -653,6 +653,7 @@ public:
         if(challenge_map)for(const auto& cue:challenge_map->take_sounds())dispatch_sound(cue);
         if(hud_central){for(const auto& cue:hud_central->sounds)dispatch_sound(cue);hud_central->sounds.clear();}
         if(chyron){for(const auto& cue:chyron->sounds)dispatch_sound(cue);chyron->sounds.clear();}
+        if(hud_objective){for(const auto& cue:hud_objective->sounds)dispatch_sound(cue);hud_objective->sounds.clear();}
         for(auto* screen:{end_challenge_.get(),end_failed_.get()})if(screen){for(const auto& cue:screen->sounds)dispatch_sound(cue);screen->sounds.clear();}
         pause_vertices.clear(); pause_batches.clear();
         // Game Settings > HUD (+0xA4): free skate hides the trick display (StartInGame 0x825D99C8 / 0x825DA2A0); other modes always show it.

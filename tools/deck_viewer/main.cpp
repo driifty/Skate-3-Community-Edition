@@ -7977,6 +7977,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             music_system->challenge_trigger(completed?C::end_round:C::over);exit_in=completed?3.f:1.f;
                         }
                         if(exit_in>0.f&&(exit_in-=static_cast<float>(frame_seconds))<=0.f){music_system->challenge_trigger(C::exit);exit_in=-1.f;}
+                        static std::uint64_t seen_timer_end=0;
+                        if(mission_host&&mission_host->timer_ends()!=seen_timer_end){seen_timer_end=mission_host->timer_ends();menu->queue_fe_sound(0xA2855FF0u);} // fe timer_end
                         if(mission_host){seen_complete=mission_host->completions();seen_failed=mission_host->failures();}
                         was_active=active;
                     }

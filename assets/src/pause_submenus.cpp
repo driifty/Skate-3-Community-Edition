@@ -575,7 +575,17 @@ bool OptionsScreen::on_input(FeInput in) {
         if (screen_ >= 2) { screen_ = 1; queue_state(1); return false; } // back to the top list (in game: screen 1)
         return true; // exit path 0x8260D158: the settings already live in GameSettings
     case FeInput::left: case FeInput::right:
-        if (row >= 0) change(row, in == FeInput::right ? 1 : -1);
+        if (row >= 0) {
+            // GlobalFEPlaySound in the settings input (TU3 8260C258 / 8260D290; fe key low halves): the volume rows have their
+            // own left / right cues, every other row core_nav_left / core_nav_right.
+            const bool right = in == FeInput::right;
+            const char* cue = row == row_sfx_volume ? (right ? "FE sound 0x1F0CEFF2" : "FE sound 0x69301FB5")
+                            : row == row_dialog_volume ? (right ? "FE sound 0x45849A99" : "FE sound 0x4FE39DFF")
+                            : row == row_music_volume ? (right ? "FE sound 0x06CEC261" : "FE sound 0x8D5597BC")
+                            : (right ? "FE sound 0x1C45EA28" : "FE sound 0xB4997B49");
+            play_sound(cue);
+            change(row, right ? 1 : -1);
+        }
         return false;
     default:
         if (row == row_difficulty && (in == FeInput::select || in == FeInput::up || in == FeInput::down)) return false; // Play Mode swallows them

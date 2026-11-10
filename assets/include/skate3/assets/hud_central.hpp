@@ -90,6 +90,7 @@ public:
     void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const;
     AptValue global(std::string_view) override;
     AptValue get(const AptValue&, std::string_view) override;
+    std::vector<std::string> sounds;                 // Audio.PlaySound names (objective ticks), drained by the host
     AptValue invoke(const AptValue&, std::string_view, std::span<const AptValue>) override;
 private:
     void state(int);

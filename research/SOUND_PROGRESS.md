@@ -101,6 +101,39 @@ the main checkout); build `skate 3 cpp\.TESTING BUILDS\builds\sounds` (VS 2022 g
 
 ## Log
 
+### 2026-11-10 (evening) — wind, wheel spin, more FE cues (user: "just keep going ... add as much as possible")
+
+- WORKS, wind (commit d1d22fe): `viewer/src/aems_sense_of_speed.hpp` = SFXObj_SenseOfSpeed. SenseOfSpeed_rattle above
+  30 km/h, SenseOfSpeed_wind (TU3 wrapper "tone") on the last speed above 15 km/h (1-10 while bailing); packet layouts
+  from the Csis ctors 824B0520 / 824B0388 and the ProcessUpdate store offsets (0 Volume, 1 Azimuth, 2 Pitch, 3 Speed,
+  4 25000, 6 WetFX, 7 DryFX, 8.. class data); MixMap object state 1 / 8 = 0x40010080 (az 0, dry 1, pitch 2 / 3, dry 4,
+  rocket 5); tuning from db.big aud_senseofspeed `default` by TU3's 32-bit GetData hash = the field key's LOW half
+  (method useful for every SFXObj: `skate3_attrib_field_probe db.big --class <cls>` + PROBE_HEX=1, then
+  scratchpad-style resolve by low half). Hidden live run: wind post at 17 km/h, rattle at 30 km/h, PCM active.
+  Rocket grains (commit dc17b3c): x_jet_rolling GrainPlayer above 35 km/h; NOT run-checked (flat pushing peaks at
+  30.5 km/h; needs a downhill run).
+- WORKS, wheel spin (d1d22fe): `viewer/src/wheels_audio.hpp` = SFXObj_Wheels: in-air / manual voices from wheels.big
+  (new step `wheels`, tools/prepare_wheels_audio.py), start offset by speed (50 km/h scale), MixMap object 0x40010020.
+  HoldingBoard / skitch need state the port does not publish (never start).
+- Decoded and ready for the next classes: Seams_Bank (234 samples), Rolling_Rattles (18), Bodyslide (20),
+  clothes_flap (1) under private/game-audio (step names seams / rolling-rattles / body-slide / clothes-flap).
+- FE: Options left / right play core_sfx / speech / music volume left / right on the volume rows and core_nav_left /
+  right elsewhere (TU3 8260C258 / 8260D290); Music Player B / X / tab / volume; phone opening cellphone_activate;
+  challenge timer reaching zero plays timer_end (TimerHUD 82663940); the objective card's own PlaySound ticks are now
+  captured (hudobjective2).
+- Board rattle — NOT ported, findings: Csis wrapper ctor sub_824B0248 (class Rolling_Rattle_Class, descriptor
+  8302D4F4) is called from SFXObj_SkateBoard::UpdateRolling 824C6198 (at 824C68B0); packet w0 0, w1 0, w2 4096, w3 =
+  arg clamp 0..10000, w4 = arg clamp 0..8, w5 0, w6 1, w7 0, w8 25000, w9 0, w10 0x7FFF, w11 = arg clamp 0..32767.
+  UpdateRattle 824C80C0 sets volume 0x7FFF, hiPass = level 6, azimuth = raw 0, pitch = output 3, manual = level 16,
+  wetLevel = frequency 14, loPass = frequency 15 (SkateBoard object; read the store offsets in its disassembly).
+  Next: the creation condition / args in UpdateRolling.
+- Seams (SFXObj_Cracks) — NOT ported, findings: ProcessWheels 824C1698 needs the back-truck SURFACE PATTERN (pegasus
+  tSurfacePatternType 1..15 -> SurfacePatternToKey(pattern-1, x / z direction) -> an `aud_cracks` collection with
+  MinFramesBetweenLeftRight etc.) and InContactWithCrack (crack spacing geometry). GetCrackSurface 824C2428 picks the
+  seam type from aud_rails_default by the wheel's audio material (< 94: sfx_map +32 / +36, else the rails table).
+  PlaySeam 824C1DF8 alternates a flipper, clamps seam type 0..8 and wheel type hard / soft, then SetDMixInput. The
+  port's collision publishes material ids only; the surface pattern must be found in the world collision data first.
+
 ### 2026-11-10 (later) — music, Music Player, now-playing popup, Contacts voices, FE cues
 
 Research notes behind this (TU3 IDB copies, Sonnet helpers; side-session-notes folder of the coordinator):
@@ -221,9 +254,11 @@ below-normal priority, one hidden viewer, at most 3 builds machine-wide (scripts
 2. FE (sounds-fe-coverage.md, items E-J): Options sliders, Music Player keys, Replay Editor editor_* cues,
    phone (cellphone_activate, next_song / restart_song), countdown / timer_end, FreeSkateOptions /
    SpawnSkater / Welcome hosts; 129 fe records still unmapped (decompile the remaining GlobalFEPlaySound callers).
-3. Skating (sounds-player-gaps.md): SenseOfSpeed wind / rattle, Cracks (Class_Seams), Wheels spin voices
-   (wheels.big), Clothing (leg foley, cloth falls, body slide), bail / body / board collisions (HOM), hand
-   grabs, manual / dismount, foot drag on rail-grind and foot-brake, board slide gate, deck impacts pipeline.
+3. Skating (sounds-player-gaps.md): board rattle (SFXObj_SkateBoard UpdateRattle 824C80C0, Rolling_Rattle_Class,
+   bank decoded), body slide (Clothing CheckForBodySlides 824DC0E8, c_body_slide, decoded), cloth falls (C_cloth_falls
+   in Foley_Cloth), off-board cloth rustle / clothes_flap, seams (needs the surface pattern, see the evening entry),
+   bail / body / board collisions (HOM), hand grabs / skitch, manual / dismount landings, foot drag on rail-grind and
+   foot-brake, board slide gate, deck impacts pipeline, Rocket wind run-check on a downhill.
 4. Master inputs from the settings (TU3: Master in1 music / in2 SFX / in3 speech volume) instead of the port's
    separate SFX multiply; one shared MixMap instead of per-subsystem copies.
 5. World: emitters / crowd / speakers, peds, traffic, NPC skaters, speech; marker hold hiss (if any).

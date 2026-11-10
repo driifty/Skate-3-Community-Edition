@@ -188,7 +188,7 @@ AptValue HudObjectiveScreen::invoke(const AptValue& object, std::string_view met
             return AptValue::of(args.size()>1 && args[0].to_string()==" " ? args[1].to_string() : args[0].to_string());
     }
     if (object.text == "_global.Mission" && method == "IsInSkateParkTutorial") return AptValue::of(false);
-    if (object.text == "_global.Audio" && method == "PlaySound") return {};
+    if (object.text == "_global.Audio" && method == "PlaySound") { if (!args.empty()) sounds.push_back(args[0].to_string()); return {}; } // objective ticks
     if (object.text == "_global.HUDComponents") {
         if (method == "Objective_GetMaxNumObjectives") return AptValue::of(4);
         if (method == "Objective_GetNumObjectives") return AptValue::of(static_cast<double>(model_.objectives.size()));
