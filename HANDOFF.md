@@ -34,9 +34,11 @@ research/WORLD_STREAMING_TEXTURES.md; TU3 decompile report: side-session notes w
   DownTown 1400 -> 257 MB, 7481 -> 4502 ms (stream index cached in private/world-streaming/<district>.s3wsi). Riding (camera path
   1.55 km at 30 m/s): texture memory 245..263 MB, no frame spikes, stream main-thread work <= 0.67 ms/frame. Fixed-camera pixel
   diffs vs before: mean 1.5-4.0 (foliage alpha mips, reflections' cube mips, sharper original mips); noise floor 0. Go To Marker
-  800 m: blocking focus load 155 ms. 0 validation messages.
+  800 m: blocking focus load 155 ms. DownTown ride (1.7 km): 262..278 MB, no spikes. Challenge Map travel University -> Downtown >
+  Aletown works (hidden, `--mission-entry-input 100:pause,130:select,170:tab_next,190:tab_next,220:select,260:select,300:select`).
+  0 validation messages (rides, travel). ctest 163 / 163 (+ xenos_textures).
 - New flags: --no-world-textures, --no-texture-streaming, --stream-path X,Z:... (+ --stream-speed/--stream-height, HOST test);
-  SKATE3_FRAME_TIMES=<csv>. Tools: skate3_xenos_textures (layout / mip / .skate checks, --stream path sim). ctest: see the log.
+  SKATE3_FRAME_TIMES=<csv>. Tools: skate3_xenos_textures (layout / mip / .skate checks, --stream path sim).
 - Open: character / board / living-world textures still RGBA (+178 MB); Pres geometry streaming with the proxy world; the
   0x2c70170a00060009 texture whose level 0 differs from the package.
 

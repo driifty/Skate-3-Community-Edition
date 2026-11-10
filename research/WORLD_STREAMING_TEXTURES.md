@@ -199,6 +199,17 @@ Cold first open: index 3,550 ms (13,700 slot headers scattered over the 843 MB a
 Go To Marker 800 m south (`--marker-preset 400.2,6.6,363.0,0 --marker-test 999999,300`): Actor::Teleport, the focus jumps, the
 blocking focus load loads the 4 new Tex cells (+200 textures, -79) in 155 ms (TU3 shows its loading state here), then play continues.
 
+Challenge Map travel University -> Downtown > Aletown (hidden, `--mission-entry-input 100:pause,130:select,170:tab_next,190:tab_next,
+220:select,260:select,300:select --frames 700`): MISSION_MAP loading DIST_DownTown, the district reload opens DownTown's stream
+(cached index 60 ms, 2,792 / 2,792 textures replaced, resident 82 MB), first focus at the map spawn (4 cells, 131 ms), then the
+Aletown placement is a focus jump: blocking load of the Aletown cells (+278 / -240 textures) in 246 ms; exit 0; the same run with
+`--validation`: 0 messages in all three viewers (University, the loading viewer, DownTown). Arrival screenshot in the scratchpad
+`travel/d.png`. HOST inefficiency: the spawn-cell load is wasted when a location teleport follows (the host could pass the
+destination as `stream_focus`).
+
+Retire clock check (after the switch to counting submissions): a 900-frame `--validation` ride at 40 m/s with 26 stream changes:
+0 messages.
+
 ## 6. For the draw side (cull-lod)
 
 - TU3 shows full-detail geometry for the 5 x 5 Pres cells around the skater (200..250 m) and the district's proxy stream
@@ -206,6 +217,10 @@ blocking focus load loads the 4 new Tex cells (+200 textures, -79) in 155 ms (TU
 
 ## 7. Next
 
-- DLC worlds (their streams sit in the DLC packs: `WorldArchive(WorldStreamLocation)`), parks.
-- Character / prop textures (CAS, board, living world) still upload RGBA + blits.
-- Pres geometry streaming together with the proxy world.
+- DLC worlds: wired (the pack's world stream) but not run yet; parks / skate.Park pieces (park_models) still RGBA.
+- Character / board / living-world textures (University: 452 textures, ~178 MB of the 242) still upload RGBA + blits: their
+  originals are the CAS / board RX2s (createacharacter.big etc., decode_cas_texture) and the living-world bundles.
+- Pres geometry streaming together with the proxy world (with cull-lod).
+- Pass a location / teleport destination as the first stream focus (5.5).
+- The one texture whose level 0 differs from the package (`0x2c70170a00060009`, 16x16 8888 Pres).
+- Measure at an uncapped, unshared frame rate (the hidden runs here sat at ~30 fps with other viewers on the GPU).
