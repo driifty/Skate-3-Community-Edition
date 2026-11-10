@@ -101,6 +101,37 @@ the main checkout); build `skate 3 cpp\.TESTING BUILDS\builds\sounds` (VS 2022 g
 
 ## Log
 
+### 2026-11-10 (later still) — reverb send audit, class by class ("yes, audit sends")
+
+Method: `tools/aems_wet_trace.py` walks each class program's copy pairs back from every Player node's property-5
+(FXWET) record to the packet word that feeds it; the result matches TU3's named Csis structs field for field
+(dumped from the IDB: `Class_FlipsStruct` +0x8 wet_Level, `Rolling_Rattle_ClassStruct` +0x1C wetLevel,
+`Class_rollingStruct` +0x20 wetLevel, `C_body_slideStruct` +0x18 common_parms_WetFX, ...). Then what TU3's owner writes
+there vs the port:
+
+| class (bank) | wet word | TU3 writes | port |
+|---|---|---|---|
+| Class_Flips (Sk8_Air_Flip_Tricks) | w2 | 0 (`sub_824CC7D8`: `mData.wet_Level = 0`) | 0 |
+| cloth_trick A/B (Foley_Cloth) | w6 | 0 (`sub_824CCE48`: `common_parms_WetFX = 0`) | 0 |
+| c_cloth_falls, c_body_slide | w6 | not written (0) | 0 |
+| Class_Squeaks, Class_Treatment | w2 | 0 / not written | 0 |
+| SenseOfSpeed_wind / _rattle | w6 | 0 | 0 |
+| Class_Seams | w2 | Cracks level(5) | same |
+| Class_grind | w2 | Rail level(5) | same |
+| Class_foot_drag | w2 | Contacts level(18) | same |
+| Class_wheels_skid | w2 | SkateBoard level(13) | same |
+| Rolling_Rattle_Class | w7 | SkateBoard level(16) | same |
+| Class_rolling | w8 | level(13), 0 on selector 1; layers level(19) | same |
+| c_board_slide | w6 | its level(5) | same |
+| playercharacter_footstep | w6 | OffBoard level(6) | same |
+
+So the AEMS sends were already TU3's; the classes that send nothing send nothing in TU3 too. FIXED the one real gap: the
+foot-strike Splices (`PlayerFootstepSplice`, push plants included) now feed the env bus through the FootStep SubMix's
+env Sen0 at OffBoard level(8) / 32767, latched at each start (`sub_82494188` / `sub_82494550`; HOST: tapped from the
+filtered L + R since the Splice PCM arrives panned). Still missing as sounds (so also as sends): the grind on / off
+contact Splices (Rail level(5) env, `sub_82498140`), `C_board_tumble` (wet_Reverb w10), the dynamic / moveable object
+classes, the water splash Splices (env level(15)).
+
 ### 2026-11-10 (later) — "I think the reverb is just fucked completely, look exactly how the game does it"
 
 Re-checked the env network against TU3 itself (IDB copy, partial symbols), not the Rust model:

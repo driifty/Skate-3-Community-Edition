@@ -38,7 +38,13 @@ class PlayerFootstepSplice {
         PlayerFootstepEq eq;
         std::array<skate3::viewer::AemsIir2,2> hp{skate3::viewer::AemsIir2(true),skate3::viewer::AemsIir2(true)},lp{skate3::viewer::AemsIir2(false),skate3::viewer::AemsIir2(false)};
         std::array<PlayerFootstepPeak,2> peak{};
+        float env{}; // the FootStep SubMix env Sen0 level latched at this start (sub_82494550)
     };
+    // FootStep SubMix (sub_82494188): Sub0 -> HI20 -> LI20 -> PI20 -> Sen0 (env bus) -> Pn21 -> Sen0; the env level is the
+    // holder's OffBoard level(8) / 32767 as of the last update, latched at each start of the slot's sound.
+    float env_level_{};
+    std::shared_ptr<EnvSendQueue> env_queue_;
+    std::uint32_t env_probe_{};
     std::array<std::array<Slot,4>,2> slots_{};
     std::array<std::unique_ptr<skate3::viewer::FrontendSound>,4> banks_{};
     std::vector<std::int32_t> surfaces_;
@@ -75,7 +81,7 @@ class PlayerFootstepSplice {
     void start(std::size_t foot,std::size_t slot,int bank,int id,PlayerFootstepEq eq) {
         const int b=bank==7?3:bank;
         if(id<0||b<0||b>=4||!banks_[b])return;
-        auto& dst=slots_[foot][slot];dst=Slot{};dst.eq=eq;
+        auto& dst=slots_[foot][slot];dst=Slot{};dst.eq=eq;dst.env=env_level_;
         banks_[b]->render(id,1.f,1.f,prior_pan_[foot]);
         dst.pcm=banks_[b]->float_pcm();
         for(int c=0;c<2;++c){dst.hp[c].prepare(eq.high);dst.lp[c].prepare(eq.low);dst.peak[c].prepare(eq);}
@@ -140,22 +146,27 @@ public:
         level_=float(mix.level(key,override_gain(material[0],bucket)?11:7))*std::bit_cast<float>(0x38000100u);
         pitch_=float(mix.pitch_4096(key,1))*std::bit_cast<float>(0x39800000u);master_=master;
         prior_pan_.fill(float(mix.raw(key,0))*std::bit_cast<float>(0x3BB40000u));
+        env_level_=float(std::clamp(mix.level(key,8),0,32767))*std::bit_cast<float>(0x38000100u);
     }
     // HOST stereo fold-down of the renderer's FL FR FC LFE BL BR, LFE omitted.
     // Retail has per-slot mono submix before 5.1 Pan2D; the stereo host folds
-    // the already-panned linear stream. Env send remains a separate open gap.
+    // the already-panned linear stream. HOST: the env send taps the filtered L + R (the mono submix signal before its
+    // panner is not available once the Splice PCM is rendered panned).
     void render(std::array<float,kAemsFlipBlockSamples>& out) {
+        if(!env_queue_&&env_probe_++%64u==0u)if(const auto bus=SharedEnvBus::current())env_queue_=bus->register_producer();
+        env_detail::Mono env{};
         for(auto& foot:slots_)for(std::size_t order:{0u,2u,1u,3u}){
             auto& s=foot[order];const auto frames=s.pcm.size()/6;
             for(std::size_t i=0;i<kAemsFlipBlockFrames&&s.cursor+1<double(frames);++i){
                 const auto a=std::size_t(s.cursor),b=a+1;const float f=float(s.cursor-double(a));
                 float channels[6];for(int c=0;c<6;++c)channels[c]=std::fma(s.pcm[b*6+c]-s.pcm[a*6+c],f,s.pcm[a*6+c]);
                 const float stereo[2]={channels[0]+0.7071067811865475f*(channels[2]+channels[4]),channels[1]+0.7071067811865475f*(channels[2]+channels[5])};
-                for(int c=0;c<2;++c){const float x=s.peak[c].process(s.lp[c].process(s.hp[c].process(stereo[c],i),i),i);out[i*2+c]+=x*s.eq.gain*level_*master_;}
+                for(int c=0;c<2;++c){const float x=s.peak[c].process(s.lp[c].process(s.hp[c].process(stereo[c],i),i),i)*s.eq.gain*level_*master_;out[i*2+c]+=x;env[i]+=x*s.env;}
                 s.cursor+=pitch_;
             }
             if(s.cursor+1>=double(frames)){s.pcm.clear();s.cursor=0;}
         }
+        if(env_queue_)env_queue_->push(env);
     }
     std::uint64_t starts()const{return starts_;}
 };
