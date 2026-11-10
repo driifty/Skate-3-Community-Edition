@@ -33,7 +33,7 @@ frustum-cull, prop-buffers, replay-keyjumps, small-fixes, teleport-question, tra
 work: cheat-codes, world-dmos (+ dropper-held), marker-static, pop-hunt, sounds. Main a6d32ff; origin/main e2ce134.
 
 PROXY WORLD / PRES CELL RESIDENCY (2026-11-10 evening, frustum-cull session; user: "Yes, build it"). Commits 33fce11 + 58cb7a6 on
-`frustum-cull` (after merging world-streaming f7b95c0 as b0284a2). NOT merged, NOT pushed.
+`frustum-cull` (after merging world-streaming f7b95c0 as b0284a2). MERGED into main ba62787 (user: "can you merge the into main dont push ill do that"; not pushed); main's src/generated/world_native.glsl regenerated with 45 programs (proxyworld + ocean).
 - TU3 (research/RENDER_CULL_LOD.md 1.6, IDA r5 / r6 on the cull-lod copy): full-detail Pres cells only in the 5 x 5 block around the
   skater's cell (sub_8247CB80, reach 195 m); cProxyWorldManager registers the whole proxy stream; cAssetStreamSystem::LoadComplete 8247BB50
   / UnloadComplete 8247BD28 pass the cell's proxy (sub_8247F158) to NotifyCollectionPresReg 82C985A8 / PresDReg 82C98850, which
@@ -92,7 +92,7 @@ run of retail game files", "reading the data directly from skate 3s bigs not lik
 
 FRUSTUM CULLING + LOD, DRAW SIDE (2026-11-10, Claude side session "go" item 4, culling / LOD half; the world-stream-textures session
 has streaming + texture memory). Branch `frustum-cull` (the stale empty 11-09 branch, fast-forwarded to main 1363d6b and reused;
-worktree `..\skate3-frustum-cull`), NOT merged, NOT pushed. Build `.TESTING BUILDS\builds\frustum-cull` (Release, deck viewer +
+worktree `..\skate3-frustum-cull`), merged into main ba62787, NOT pushed. Build `.TESTING BUILDS\builds\frustum-cull` (Release, deck viewer +
 rendering tests), launcher `.TESTING BUILDS\frustum-cull.bat [map] [--no-frustum-cull | --no-anti-frustums | --living-world]`.
 Full log with TU3 addresses: research/RENDER_CULL_LOD.md. Commits 4512c28, af4f876, d84bfd2, a500474 (+ the timing / pruning commit).
 - TU3 (RECOVERED): the scene view culls entity AABBs then each WorldPresEntityOptimesh island AABB (DoFrustumCulling 82816A40: centre /
