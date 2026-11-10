@@ -60,6 +60,10 @@ slots, 689 unique; 0 conflicting copies), so a cell load is one contiguous read.
 - Packed tail (`packed_mips`, fetch w5 bit 11): from the first level whose shorter side is <= 16 texels, all levels share one region
   padded to that level's pow2 size and at least 32 x 32 blocks (RECOVERED: a fixed 32 x 32 tile undercounts the non-square 8888
   textures, e.g. 16x64 = 8 KiB); positions as Xenia's GetPackedMipOffset.
+- Fetch swizzles (fetch w3 bits 1-12, RECOVERED, all 2,735 University textures): 565 `0xA0A` (R <- bits 11-15, B <- bits 0-4,
+  A = 1) = Vulkan R5G6B5_UNORM_PACK16; 8888 `0x60A` (R <- byte 2, B <- byte 0) = B8G8R8A8_UNORM; DXT1 / DXT5 `0x688` (identity) =
+  BC1_RGBA / BC3. So the chosen formats sample exactly what Xenos returns; no view swizzle is needed (k_8 is replicated as the
+  converter did; none in the world streams).
 - Checks (`skate3_xenos_textures`, University): all 2,735 layouts equal their BaseResource sizes; level 0, rows flipped like
   map_writer, decoded with the reference decoder is byte-identical to `University.skate` for 2,045 / 2,046 textures (the other,
   `0x2c70170a00060009` 16x16 Pres, differs in 138 bytes: not investigated); all 2,072 uncompressed tail levels of 16+ texels match

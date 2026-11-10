@@ -3193,7 +3193,8 @@ struct VulkanRenderer::Impl {
     // draw(): after this frame's fence: retire images no pending frame can use; then (inside the command buffer, before any bind)
     // upload within the budget and update this frame's set.
     void stream_frame_begin() {
-        ++stream_frame_counter;
+        // stream_frame_counter counts submissions (incremented after vkQueueSubmit2 in draw): an image retired while recording
+        // submission K is referenced by submissions <= K - 1 and set (K + 1) % 2 until submission K + 1 rewrites it, so it goes at K + 2.
         for (std::size_t i = 0; i < stream_retired.size();) {
             if (stream_retired[i].at <= stream_frame_counter) {
                 destroy_stream_image(stream_retired[i].t);
@@ -4904,6 +4905,7 @@ struct VulkanRenderer::Impl {
         const VkResult submitted = vkQueueSubmit2(queue, 1, &submit, in_flight[frame]);
         if (submitted == VK_ERROR_DEVICE_LOST) report_checkpoints("vkQueueSubmit2");
         check(submitted, "vkQueueSubmit2");
+        ++stream_frame_counter; // world texture streaming: the retire clock (stream_frame_begin)
 
         VkPresentInfoKHR present{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
         present.waitSemaphoreCount = 1;
