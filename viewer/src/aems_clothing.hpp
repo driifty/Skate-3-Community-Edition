@@ -113,7 +113,16 @@ class AemsClothingAudio {
                     for (const auto w : b->patch.debug_payload()) std::cout << ' ' << w;
                     std::cout << " | players";
                     for (const auto& p : b->patch.debug_players()) std::cout << " [" << p[0] << ',' << p[1] << ',' << p[2] << ',' << p[3] << ',' << p[4] << ']';
-                    std::cout << " | functions " << b->patch.function_state_count() << " globals " << b->patch.global_read_count() << '\n';
+                    std::cout << " | functions " << b->patch.function_state_count() << " globals " << b->patch.global_read_count();
+                    std::cout << " | inputs";
+                    for (const auto& player : b->patch.debug_player_inputs()) {
+                        std::cout << " {";
+                        for (const auto& [id, value] : player) std::cout << ' ' << id << '=' << value;
+                        std::cout << " }";
+                    }
+                    std::cout << " | global reads";
+                    for (const auto& [at, key] : b->patch.debug_global_reads()) std::cout << ' ' << std::hex << key << std::dec << '@' << at;
+                    std::cout << '\n';
                 }
             }
         }
