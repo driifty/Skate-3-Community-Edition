@@ -687,21 +687,24 @@ District load_district(WorldArchive& world, const DistrictLoadOptions& options) 
                     first_cell.emplace(e.asset_id, cell + ".xsf");
                     const std::uint32_t type = rec->second->asset_type, total = rec->second->total_size;
                     const bool sim = std::string(stream) == "Sim";
-                    if (!sim && type != kAtocModel && !(type == kAtocTexture && options.textures)) continue;
-                    pool.push([&, bytes, e, type, total, sim] {
+                    const bool hook = static_cast<bool>(options.on_asset);
+                    const bool model = type == kAtocModel && options.models, texture = type == kAtocTexture && options.textures;
+                    if (!sim && !model && !texture && !hook) continue;
+                    pool.push([&, bytes, e, total, sim, model, texture, rec = rec->second] {
                         try {
                             const auto data = decode_sfil_asset(*bytes, e, total);
+                            if (options.on_asset) options.on_asset(sim ? "Sim" : "Pres", *rec, data);
                             if (sim) {
                                 std::vector<std::string> notes;
                                 auto r = process_sim(data, e.asset_id, notes);
                                 std::lock_guard l(mutex);
                                 sims.emplace(e.asset_id, std::move(r));
                                 district.notes.insert(district.notes.end(), notes.begin(), notes.end());
-                            } else if (type == kAtocModel) {
+                            } else if (model) {
                                 auto r = process_model(data, e.asset_id);
                                 std::lock_guard l(mutex);
                                 models.emplace(e.asset_id, std::move(r));
-                            } else {
+                            } else if (texture) {
                                 TextureOut r;
                                 const Rx2Arena arena = parse_rx2(data);
                                 for (std::size_t ti = 0; ti < arena.textures.size(); ++ti) {
@@ -724,7 +727,7 @@ District load_district(WorldArchive& world, const DistrictLoadOptions& options) 
             return cells.size();
         };
         district.stats.pres_cells = pass("Pres");
-        district.stats.sim_cells = pass("Sim");
+        if (options.collision) district.stats.sim_cells = pass("Sim");
         pool.finish();
     }
     district.stats.read_ms = read_ms;
@@ -791,7 +794,13 @@ District load_district(WorldArchive& world, const DistrictLoadOptions& options) 
         }
         models.erase(it);
     }
-    district.frames_applied = true;
+    map.frames_applied = options.models;
+    if (!options.collision) {
+        district.stats.textures = map.textures.size();
+        district.stats.assemble_ms = ms_since(assemble_began);
+        district.stats.total_ms = ms_since(began);
+        return district;
+    }
     // collision: Sim ClusteredMeshes sorted by (first cell file, case-folded; asset id), named "<cell>#<i>" (RWCMSET1)
     {
         std::vector<std::uint64_t> ids;

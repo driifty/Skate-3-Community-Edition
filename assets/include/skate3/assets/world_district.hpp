@@ -16,6 +16,9 @@
 #include "skate3/assets/xenos_texture.hpp"
 
 #include <filesystem>
+#include <functional>
+#include <span>
+#include <string_view>
 #include <memory>
 #include <optional>
 #include <string>
@@ -28,22 +31,17 @@ struct DistrictLoadOptions {
     unsigned workers = 4;        // decode threads (cells are read sequentially on the calling thread)
     bool textures = true;        // decode the resident texture copies (Pres; the larger of Pres / Tex is not known without the Tex stream)
     bool flip_rows = true;       // map_writer's row flip on the texture copies (the converted UVs expect it)
-    // The district's start (HOST, the converter's map_starts): a locator name to look up in content/global_locators, or empty.
-    std::string start_locator;
+    bool models = true;          // the Pres models (geometry, materials); false: the textures only
+    bool collision = true;       // the Sim stream (collision, rails)
+    // Called on a decode thread for every unique Pres / Sim asset (its first copy) with the decoded bytes, so other readers (cull data,
+    // DMOs) take their part from the same read instead of indexing the archive again. `stream` is "Pres" or "Sim". Must be thread-safe.
+    std::function<void(std::string_view stream, const AtocRecord&, std::span<const std::uint8_t>)> on_asset;
 };
 
 struct DistrictReadStats {
     std::size_t pres_cells{}, sim_cells{}, models{}, meshes{}, textures{}, collision_meshes{}, rails{};
     std::uint64_t bytes_read{};
     double read_ms{}, decode_ms{}, assemble_ms{}, total_ms{};
-};
-
-// One retail Optimesh island (TU3 DoFrustumCulling 82816A40 culls each on its own): the model's tRModelData (0x00EB0001) island AABB
-// and area, mapped to the package triangles of its mesh (research/RENDER_CULL_LOD.md on branch frustum-cull).
-struct DistrictIsland {
-    std::uint32_t first_triangle{}, triangle_count{};
-    std::uint32_t model{};                 // model asset in ATOC order
-    std::array<float, 3> min{}, max{};
 };
 
 struct District {
@@ -55,7 +53,6 @@ struct District {
     std::vector<Source> sources;
     std::vector<std::string> notes; // non-fatal: unread formats, unresolved bindings (the converter would have stopped)
     DistrictReadStats stats;
-    bool frames_applied = false; // the environmentsimple / water.flowing vertex frames (the .s3frames correction) are in the geometry
 };
 
 // Reads the district. Throws std::runtime_error on structural errors in the stream.

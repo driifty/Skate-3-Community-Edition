@@ -165,6 +165,9 @@ struct SkateMap {
     // HOST (not a wire field): the map's own vertex and index counts before the first merge_skate_object appended an object
     // after them. Sidecars made for the original district (the .s3frames fingerprint) cover only that leading part.
     std::optional<std::array<std::size_t, 2>> unmerged_geometry;
+    // HOST (not a wire field): read from the retail world stream with every vertex's RX2 frame already applied
+    // (world_district.hpp load_district); the .s3frames sidecar made for the converted package does not apply to it.
+    bool frames_applied = false;
 };
 
 struct SkateLoadOptions {

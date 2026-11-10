@@ -165,6 +165,45 @@ int main(int argc, char** argv) try {
         if (std::string(argv[i]) == "--dump" && i + 1 < argc) dump = std::stoi(argv[++i]);
         else if (std::string(argv[i]) == "--native") native = true;
     }
+    for (int i = 4; i < argc; ++i)
+        if (std::string(argv[i]) == "--tex-scan") { // every Tex cell read whole: bytes, time, textures, cube maps and their cells
+            WorldArchive world(argv[1], argv[2]);
+            const AtocTable& table = world.table("Tex");
+            std::unordered_map<std::uint64_t, const AtocRecord*> records;
+            for (const auto& r : table.records) records.emplace(r.asset_id, &r);
+            double read_ms = 0, parse_ms = 0;
+            std::uint64_t bytes_total = 0;
+            std::size_t cells = 0, textures = 0, cubes = 0;
+            std::map<std::string, std::vector<std::string>> cube_cells;
+            for (const auto& cell : world.cells("Tex")) {
+                auto t0 = std::chrono::steady_clock::now();
+                const auto bytes = world.read_cell_file(cell);
+                read_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                t0 = std::chrono::steady_clock::now();
+                bytes_total += bytes.size();
+                ++cells;
+                const SfilCell sfil = parse_sfil(bytes);
+                for (const auto& e : sfil.entries) {
+                    const auto r = records.find(e.asset_id);
+                    if (r == records.end() || r->second->asset_type != kAtocTexture) continue;
+                    std::uint32_t cpu = 0;
+                    const auto data = decode_sfil_asset(bytes, e, r->second->total_size, &cpu);
+                    for (const auto& t : parse_rx2(data).textures) {
+                        ++textures;
+                        if (t.dimension == 3) { ++cubes; cube_cells[t.name].push_back(cell); }
+                    }
+                }
+                parse_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            }
+            std::printf("TEX SCAN %s: %zu cells, %.1f MB, read %.0f ms, slot walk + decode %.0f ms, %zu textures, %zu cube copies\n", argv[2], cells,
+                        bytes_total / 1048576.0, read_ms, parse_ms, textures, cubes);
+            for (const auto& [name, where] : cube_cells) {
+                std::printf("  cube %s in", name.c_str());
+                for (const auto& c : where) std::printf(" %s", c.c_str());
+                std::printf("\n");
+            }
+            return 0;
+        }
     SkateLoadOptions lo;
     lo.decode_textures = false;
     SkateMap map = load_skate_map(argv[3], lo);

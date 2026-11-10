@@ -5,6 +5,7 @@
 // data/content/world/stream, which the map converter names the map after: DIST_MegaPark -> MegaPark.skate), render_locations,
 // start locator and its transform, IsSkatePark, AllowInSkateParksTab and title. Park variants (dist_megapark_full, _empty, ...)
 // inherit the park's stream, so they all load the same map. See research/WORLDS.md.
+#include "skate3/viewer/debug_viewer.hpp" // find_district_stream (==== world streaming ====)
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -76,15 +77,21 @@ public:
         for (const auto& w : worlds_) if (!w.stream.empty() && lower(map_stem(w.stream)) == key) return &w;
         return nullptr;
     }
-    // The converted map of a world, a stream or a stem: <stem>.skate in the first map folder that has it (matched without case, the
-    // file's own spelling returned), or empty.
+    // The map of a world, a stream or a stem: <stem>.skate in the first map folder that has it (matched without case, the file's own
+    // spelling returned); else, when the district's retail world stream exists (skate3::viewer::find_district_stream), the path
+    // <first map folder>/<stem>.skate, which the viewer reads from the stream without the file; else empty.
     std::filesystem::path map(std::string_view name) const {
         const auto* w = find(name);
-        const auto stem = lower(w ? map_stem(w->stream) : map_stem(name)) + ".skate";
+        const auto proper = w ? map_stem(w->stream) : map_stem(name);
+        const auto stem = lower(proper) + ".skate";
         for (const auto& dir : dirs_) {
             std::error_code ec;
             for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
                 if (it->is_regular_file(ec) && lower(it->path().filename().string()) == stem) return it->path();
+        }
+        if (!proper.empty()) { // ==== world streaming ====
+            const auto virtual_map = (dirs_.empty() ? std::filesystem::path("private/maps") : dirs_.front()) / (proper + ".skate");
+            if (skate3::viewer::find_district_stream(virtual_map)) return virtual_map;
         }
         return {};
     }

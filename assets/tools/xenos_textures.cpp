@@ -11,6 +11,7 @@
 // byte-identical to the .skate's RGBA.
 #include "skate3/assets/rx2_world.hpp"
 #include "skate3/assets/skate_map.hpp"
+#include "skate3/assets/world_district.hpp"
 #include "skate3/assets/world_texture_stream.hpp"
 #include "skate3/assets/xenos_texture.hpp"
 
@@ -153,11 +154,17 @@ int main(int argc, char** argv) try {
         else if (a == "--verbose") verbose = true;
         else if (a == "--search-tail") search_tail = true;
         else if (a == "--stream" && i + 1 < argc) { // X0,Z0:X1,Z1:...  focus path, 5 m steps (WorldTextureStream only)
-            WorldTextureStream stream(std::make_unique<WorldArchive>(argv[1], argv[2]));
-            stream.wait_resident();
+            auto archive = std::make_unique<WorldArchive>(argv[1], argv[2]);
+            DistrictLoadOptions textures_only;
+            textures_only.models = false;
+            textures_only.collision = false;
+            const auto t_resident = std::chrono::steady_clock::now();
+            auto district = load_district(*archive, textures_only); // the Pres copies (the resident set), as the viewer reads them
+            const double resident_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_resident).count();
+            WorldTextureStream stream(std::move(archive), std::move(district.textures));
             auto s = stream.stats();
-            std::printf("STREAM %s index_ms %.1f resident_ms %.1f resident %zu (%.1f MB) streamable %zu tex_cells %zu\n", stream.district().c_str(),
-                        s.index_ms, s.resident_ms, s.resident_textures, s.resident_bytes / 1048576.0, s.streamable_textures, s.tex_cells);
+            std::printf("STREAM %s resident_ms %.1f resident %zu (%.1f MB, %zu cubes) tex_cells %zu cells_ms %.1f\n", stream.district().c_str(),
+                        resident_ms, s.resident_textures, s.resident_bytes / 1048576.0, s.cube_textures, s.tex_cells, s.cells_ms);
             std::vector<std::array<float, 2>> path;
             std::string text = argv[++i];
             for (std::size_t at = 0; at < text.size();) {

@@ -108,7 +108,8 @@ assets::SkateTexture load_retail_colour_lut(const std::filesystem::path& big,std
 }
 RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std::filesystem::path& big,std::string_view location){
     const auto frames=std::filesystem::path("private")/(map.name+".s3frames");
-    if(std::filesystem::is_regular_file(frames)){
+    if(map.frames_applied)std::cout<<"NATIVE_WORLD_FRAMES from the world stream (RX2 frames read with the geometry; no .s3frames sidecar)\n";
+    else if(std::filesystem::is_regular_file(frames)){
         // The sidecar's count and fingerprint are the original district's: HOST skate.Park objects merged after it are set aside
         // while it is applied (before this, any merged piece made the whole world fall back to the diagnostic path).
         std::vector<assets::SkateVertex> merged_vertices;std::vector<std::uint32_t> merged_indices;
