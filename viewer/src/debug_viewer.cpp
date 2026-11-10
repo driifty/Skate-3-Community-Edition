@@ -278,6 +278,37 @@ std::optional<std::array<float, 3>> converter_spawn(const std::vector<Triangle>&
     }
     return out;
 }
+// ==== world streaming ==== the other character archives (marquee.big: pros and AI skaters; livingworld.big: pedestrians and vehicles),
+// opened once for the process, for attach_archive_originals.
+std::vector<const assets::BigArchive*> character_archives(const std::optional<std::filesystem::path>& game_big_dir) {
+    static std::mutex mutex;
+    static std::vector<std::unique_ptr<assets::BigArchive>> opened;
+    static std::filesystem::path from;
+    std::lock_guard lock(mutex);
+    std::filesystem::path content = game_big_dir ? game_big_dir->parent_path() / "content" : std::filesystem::path("../skate 3 data/game/data/content");
+    if (opened.empty() || from != content) {
+        opened.clear();
+        from = content;
+        for (const char* name : {"marquee.big", "livingworld.big"})
+            try { opened.push_back(std::make_unique<assets::BigArchive>(content / name)); } catch (const std::exception&) {}
+    }
+    std::vector<const assets::BigArchive*> out;
+    for (const auto& a : opened) out.push_back(a.get());
+    return out;
+}
+// The bundle's name for its own part models (marquee/model/<name>/...): the file stem without ".lod2".
+std::string character_name(const std::filesystem::path& bundle) {
+    std::string s = bundle.stem().string();
+    if (s.ends_with(".lod2")) s.resize(s.size() - 5);
+    return s;
+}
+void report_originals(const std::string& what, const assets::CasOriginalStats& s) {
+    std::cout << "CHARACTER_TEXTURES " << what << ": " << s.matched << " of " << s.textures << " from the game's originals ("
+              << (s.rgba_bytes >> 10) << " KB RGBA -> " << (s.original_bytes >> 10) << " KB stored with mips), " << s.candidates
+              << " candidates, " << s.ms << " ms";
+    for (const auto& u : s.unmatched) std::cout << " | kept RGBA: " << u;
+    std::cout << '\n';
+}
 struct NativeDistrict { assets::District district; std::optional<assets::DistrictStart> start; std::optional<assets::WorldSky> sky; std::string sky_error; double ms = 0; bool reused = false; };
 NativeDistrict load_native_district(const DistrictStream& s, const std::string& stem) {
     static std::mutex mutex;
@@ -664,7 +695,7 @@ struct DebugViewer::Impl {
         if (options.articulated_board_model && !options.skater_model)
             bundles = std::async(std::launch::async, [board = *options.articulated_board_model, character = options.skinned_character_model,
                                                       material = options.material_maps, native = options.native_material_maps,
-                                                      originals = options.world_textures && !model_textures_rgba()] {
+                                                      originals = options.world_textures && !model_textures_rgba(), big_dir = options.game_big_dir] {
                 Bundles b;
                 b.board = assets::load_skater_model(board);
                 if (material) b.maps = assets::load_material_maps(*material);
@@ -674,16 +705,15 @@ struct DebugViewer::Impl {
                 }
                 if (character) b.character = assets::load_skater_model(*character);
                 if (!originals) return b;
+                // a pro / AI skater as the player: its own part models first (marquee.big), then createacharacter for the rest
+                if (b.character && character) {
+                    const auto archives = character_archives(big_dir);
+                    report_originals("character (marquee / livingworld)", assets::attach_archive_originals(archives, character_name(*character), &*b.character, nullptr));
+                }
                 std::shared_ptr<const assets::CasSources> sources;
                 try { sources = assets::cas_sources(); } catch (const std::exception& e) { std::cout << "CHARACTER_TEXTURES no createacharacter.big: " << e.what() << '\n'; }
                 if (!sources) return b;
-                const auto report = [](const char* what, const assets::CasOriginalStats& s) {
-                    std::cout << "CHARACTER_TEXTURES " << what << ": " << s.matched << " of " << s.textures << " from the game's originals ("
-                              << (s.rgba_bytes >> 10) << " KB RGBA -> " << (s.original_bytes >> 10) << " KB stored with mips), " << s.candidates
-                              << " candidates, " << s.ms << " ms";
-                    for (const auto& u : s.unmatched) std::cout << " | kept RGBA: " << u;
-                    std::cout << '\n';
-                };
+                const auto report = [](const char* what, const assets::CasOriginalStats& s) { report_originals(what, s); };
                 report("board", assets::attach_cas_originals(*sources, &*b.board, nullptr));
                 // the character and every map in one pass: they share the slots' candidates
                 report("character + material maps", assets::attach_cas_originals(*sources, b.character ? &*b.character : nullptr, b.maps.empty() ? nullptr : &b.maps));
@@ -1028,10 +1058,48 @@ struct DebugViewer::Impl {
                 std::unordered_map<std::string, std::shared_ptr<assets::SkaterModel>> loaded;
                 std::unordered_map<const assets::SkaterModel*, std::uint32_t> slots;
                 std::size_t vertices = 0;
+                // Every distinct bundle read in one offload, in parallel (one loading-screen wait instead of one per bundle), with
+                // ==== world streaming ==== its textures matched to the game's originals (pros, AI skaters, pedestrians, vehicles).
+                std::vector<std::filesystem::path> unique_paths;
+                for (const auto& path : options.extra_actor_models)
+                    if (std::none_of(unique_paths.begin(), unique_paths.end(), [&](const auto& p) { return p.generic_string() == path.generic_string(); }))
+                        unique_paths.push_back(path);
+                auto read_bundles = offload([&] {
+                    std::vector<std::optional<assets::SkaterModel>> out(unique_paths.size());
+                    std::vector<std::string> errors(unique_paths.size()), reports(unique_paths.size());
+                    const bool originals = options.world_textures && !model_textures_rgba();
+                    const auto archives = originals ? character_archives(options.game_big_dir) : std::vector<const assets::BigArchive*>{};
+                    std::vector<std::size_t> order(unique_paths.size());
+                    std::iota(order.begin(), order.end(), std::size_t{0});
+                    std::for_each(std::execution::par, order.begin(), order.end(), [&](std::size_t i) {
+                        try {
+                            auto m = assets::load_skater_model(unique_paths[i]);
+                            if (originals) {
+                                const auto st = assets::attach_archive_originals(archives, character_name(unique_paths[i]), &m, nullptr);
+                                bool board = false;
+                                for (const auto& mat : m.materials) board = board || mat.name.starts_with("Retail_Skate");
+                                if (board && st.matched < st.textures) // an AI skater's board: createacharacter's board parts
+                                    if (const auto sources = assets::cas_sources()) assets::attach_cas_originals(*sources, &m, nullptr);
+                                reports[i] = std::to_string(st.matched) + "/" + std::to_string(st.textures);
+                            }
+                            out[i] = std::move(m);
+                        } catch (const std::exception& e) { errors[i] = e.what(); }
+                    });
+                    if (originals) {
+                        std::cout << "CHARACTER_TEXTURES actors (marquee / livingworld originals, matched / textures):";
+                        for (std::size_t i = 0; i < unique_paths.size(); ++i) std::cout << ' ' << unique_paths[i].filename().string() << ' ' << reports[i];
+                        std::cout << '\n';
+                    }
+                    for (std::size_t i = 0; i < unique_paths.size(); ++i)
+                        if (!errors[i].empty()) throw std::runtime_error(unique_paths[i].string() + ": " + errors[i]);
+                    return out;
+                });
                 for (const auto& path : options.extra_actor_models) {
                     auto& shared = loaded[path.generic_string()];
                     if (!shared) {
-                        auto model = offload([&] { return assets::load_skater_model(path); });
+                        const auto at = static_cast<std::size_t>(std::find_if(unique_paths.begin(), unique_paths.end(), [&](const auto& p) {
+                            return p.generic_string() == path.generic_string(); }) - unique_paths.begin());
+                        auto model = std::move(*read_bundles.at(at));
                         // Skinned (pedestrians, vehicles, AI skaters) or rigid (an AI skater's board: one pose per body).
                         if (!model.skin && model.rigid_bodies.size() != model.vertices.size())
                             throw std::invalid_argument("Living world actor needs a skinned or rigid bundle: " + path.string());

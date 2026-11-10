@@ -15,6 +15,8 @@
 #include "skate3/assets/skater_model.hpp"
 
 #include <cstddef>
+#include <span>
+#include <string_view>
 #include <string>
 #include <vector>
 
@@ -33,5 +35,13 @@ struct CasOriginalStats {
 // Matches the model's material albedo textures and the maps' textures (either may be null); the RGBA of a matched texture is
 // released. Thread-safe for distinct models. Never throws for a texture that does not match (it keeps its RGBA).
 CasOriginalStats attach_cas_originals(const CasSources&, SkaterModel* model, std::vector<MaterialMap>* maps);
+
+// The same for bundles from the other character archives (marquee.big: pros and AI skaters; livingworld.big: pedestrians and
+// vehicles): a texture whose name carries its id ("Rostral_00001f3303e38818_diffuse", the living-world converters) has that
+// data/content/<kind>/texture/0x<id>.rx2 as its candidate; else the candidates are the texture references of the character's own
+// part models, data/content/<kind>/model/<character>/<slot>/*.rx2 (`character`: the bundle's name, e.g. chris_cole). Same exact
+// level-0 rule.
+CasOriginalStats attach_archive_originals(std::span<const BigArchive* const> archives, std::string_view character, SkaterModel* model,
+                                          std::vector<MaterialMap>* maps);
 
 } // namespace skate3::assets

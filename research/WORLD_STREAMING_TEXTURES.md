@@ -284,11 +284,7 @@ Retire clock check (after the switch to counting submissions): a 900-frame `--va
 ## 7. Next
 
 - Pres / Sim cell residency with the proxy world (`proxy<D>_100_Proxy.big`, with cull-lod): the reading is per cell already.
-- The world list (`private/missions/worlds.tsv`, section 9) from db.big + the DLC vaults at run time: every field it holds is
-  retail (`world` collections, global_locators), and travel needs it; then the water PCA table (its source is the TU3 image, not
-  the disc) and the remaining blockers of section 9.
-- Living-world bundles (pedestrians, vehicles, AI skaters) and the pros' bundles still upload RGBA: their textures come from
-  livingworld.big / marquee.big through the old converters (section 10).
+- The water PCA table (section 9; its source is the TU3 image, not the disc) and the remaining blockers of section 9.
 - The live Create-A-Skater build (cas_live_skater.hpp, decode_cas_texture) keeps RGBA in the set: attach originals where it uses a
   texture unchanged.
 - Pass a location / teleport destination as the first stream focus (5.5).
@@ -387,12 +383,12 @@ everything else the deck viewer reads that is not a retail file (2026-11-10, rea
 |---|---|---|---|---|
 | sky | ~~`private/retail-sky/<map>.s3skater`~~ RESOLVED for native districts except DLC_DW_MegaCompund | retail_world.cpp | - | read from the game data now (8.3); the sidecar is used by the `--skate-package` path and for DLC_DW_MegaCompund (a 6-mesh sky model, 5.6) |
 | water | `private/retail-water.s3water` (30 PCA frames) | retail_world.cpp | water unshaded (silent) | prepare_retail_water.py from the TU3 image (tu3-mapped.bin, title update) |
-| world list | `private/missions/worlds.tsv` | world_directory.hpp | travel rows / teleports degrade | prepare_district.py from db.big + the DLC dbs (both readable natively: load_attrib_database_with_dlc) |
+| world list | ~~`private/missions/worlds.tsv`~~ RESOLVED | world_directory.hpp | - | read from the game data now (section 11); the tsv is the fallback when that fails |
 | missions | `private/missions/<D>.s3mission`, `private/mission-data/*` | missions catalog, mission_host.hpp, career | Challenge Map / career off | mission_data/export.py, prepare_district.py (retail vaults, missions.big) |
 | props | DMOs: retail (worlddmo.big, read natively by the world spawner) | - | - | - |
 | park pieces | `private/parks/objects/<arena>.skate` | deck viewer park session | only a fallback: models come from parkassets.big / the packs first | convert_park_objects.py |
 | CAS set | `private/cas/CreateSkater.skate` | debug_viewer (CreateSkater map) | no Create-A-Skater scene | pack_createskater.py (old project); retail DIST_CreateSakter stream |
-| characters | `private/skater-*.s3skater`, `retail-board/*.s3skater`, `npcs/*`, `livingworld/*` bundles, `*.s3matx` | deck viewer | no rider / board / pros / pedestrians | old-project converters (glb_to_skater, convert_fingers / pros / peds / vehicles / aiskaters) |
+| characters | `private/skater-*.s3skater`, `retail-board/*.s3skater`, `npcs/*`, `livingworld/*` bundles, `*.s3matx` | deck viewer | no rider / board / pros / pedestrians | old-project converters (glb_to_skater, convert_fingers / pros / peds / vehicles / aiskaters); their geometry still comes from these files, their textures now from the game's originals where they match (sections 10-11) |
 | animation | `private/stock/data/{anim,state,joystick}` | graph_skater.cpp | static bind pose, no tricks | copied from miscload.big (retail files; only OnBoard / OffBoard are scripted) |
 | physics seeds | `.s3deck`, `skater-drives.s3skel`, `phys_tpose.txt`, `skater-rig.s3rig`, `camera.s3cam` | deck viewer | will not start / approximations | prepare_physics_profiles.py, prepare_animation_assets.py (db.big, miscload.big); `deck.s3deck` seed has no generator |
 | UI | `work/retail-ui/*`, `private/menu/*`, `private/hud-data/tricks.csv` | pause_menu_host.hpp, pause_submenus.cpp | no pause menu / HUD / submenus | prepare_pause_menu.py, export_menu_data.py (needs the TU3 image and an old-project root) |
@@ -440,3 +436,36 @@ Measured (same build, originals vs `SKATE3_MODEL_TEXTURES_RGBA=1`, hidden, Unive
 | spots A and B (fixed cameras) | identical | |
 
 `--validation` 300 frames: 0 messages. ctest 163 / 163.
+
+## 11. The world list, every start, and pro / living-world textures from the game data (2026-11-10, fourth step)
+
+- World list: `assets/world_list` `load_world_rows` reads what `private/missions/worlds.tsv` held (prepare_district.py's rules,
+  `world_list.hpp`): the `world` collections of db.big + the DLC packs' vaults (a row's package = the pack that added it first; the
+  packs' own `data/db/*summaryreport.txt` name the render locations they add: sanitarium, backlotpark, downtownpark_night), the
+  title through the game's English string tables (`*/languages/english/*_global_*` in fedata / fedynamic / miscboot.big, then the
+  packs'), the start locator's matrix from global_locators (0x00EB0009 records, then the packs' `.loc` XML tables). Check
+  (`skate3_district_check <data> - - --worlds`): 47 / 47 rows identical to worlds.tsv, 90 ms. The deck viewer builds its world
+  directory from it (`WorldDirectory::from_game_data`); the tsv is read only when the game data fails. Challenge Map travel
+  University -> Downtown > Aletown on it: exit 0, 0 validation messages.
+- District starts: the packs' `.loc` tables are a locator source too (Zen starts at Fn_Start_Zen, DownTown Night at Z_SP_DT_Start),
+  and the world row's start locator is used for skate parks only (a DLC world that is no park starts at its fe_locations row:
+  AGPark at freeskate_artgallery_locator, not the 0,0,0 z_ArtGallery dummy), as the world list does. All 17 districts now start at
+  an authored locator (`--start`); the geometric rule is no longer needed for any of them.
+- Pro / AI skater / pedestrian / vehicle textures: `attach_archive_originals` (cas_originals.hpp). A texture whose name carries its
+  id (the living-world converters: `Rostral_00001f3303e38818_diffuse`) is checked against `data/content/<kind>/texture/0x<id>.rx2`;
+  a `Retail_<slot>` texture of a pro / AI skater against the texture references of its own part models
+  (`data/content/marquee/model/<name>/<slot>/*.rx2`). Same exact level-0 rule; an AI skater's board falls back to
+  createacharacter. Chris Cole 8 / 10 (hair and misc are tinted), AI skater 7 / 7, pedestrians and vehicles 1-2 / 1-2 each, 3-9 ms
+  per bundle. The viewer reads every distinct actor bundle in one parallel offload (one loading-screen wait instead of one per
+  bundle: a 2 ms+ offload costs a loading frame, ~30 ms in the hidden runs).
+
+Measured (University, `--living-world`: 48 actors, 46 bundles; originals vs `SKATE3_MODEL_TEXTURES_RGBA=1`):
+
+| | originals | RGBA |
+|---|---|---|
+| `texture_gpu_mb` | 159 | 368 |
+| peak working set after load (MB) | 1645 | 2013-2025 |
+| `load_ms` (two runs) | 3642-3701 | 3967-4006 |
+| Chris Cole as the player, close view (mean / > 8) | 0.096 / 0.35 % (noise floor 0.053 / 0.16 %) | |
+
+`--living-world --validation`: 0 messages. ctest 163 / 163.

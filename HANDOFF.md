@@ -40,8 +40,13 @@ research/WORLD_STREAMING_TEXTURES.md; TU3 decompile report: side-session notes w
   createacharacter.big textures they were decoded from (assets/cas_originals.cpp: cas_db slot + channel candidates, exact level-0
   match; tinted albedos and the HOST maps keep RGBA): board 3 / 3, default skater + maps 27 / 30. University texture_gpu_mb
   220 -> 96, DownTown 245 -> 121, peak working set -190 / -230 MB, load 3.69 -> 3.43 s, pixel diffs at the noise floor,
-  validation 0, ctest 163 / 163. A/B switch: SKATE3_MODEL_TEXTURES_RGBA=1. Still RGBA: living-world and pro bundles, the live
-  Create-A-Skater build in the set.
+  validation 0, ctest 163 / 163. A/B switch: SKATE3_MODEL_TEXTURES_RGBA=1. Still RGBA: the live Create-A-Skater build in the set.
+- FOURTH STEP (research log section 11): the world list is read from the game data (assets/world_list: db.big + DLC vaults,
+  string tables, locators incl. the packs' .loc tables; 47 / 47 rows identical to private/missions/worlds.tsv, which is now only a
+  fallback); all 17 districts start at authored locators (Zen, DownTown Night via .loc; AGPark at its fe_locations row); pro / AI /
+  pedestrian / vehicle textures matched to marquee.big / livingworld.big originals (attach_archive_originals). --living-world:
+  texture_gpu_mb 368 -> 159, peak working set -370 MB, load 4.0 -> 3.7 s (actor bundles now read in one parallel offload),
+  validation 0, ctest 163 / 163.
 - District textures now come from the game's own world streams (content/worldDIST_<map>.big, DLC packs for DLC worlds): the stored
   DXT1/3/5, DXN, 565, 8888, 8 data with every stored mip (assets/xenos_texture: untile, byte swap, packed tails; 2,735 / 2,735
   University layouts equal their resource sizes, level 0 byte-identical to University.skate for 2,045 / 2,046), uploaded as Vulkan

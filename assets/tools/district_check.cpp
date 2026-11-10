@@ -176,7 +176,47 @@ int main(int argc, char** argv) try {
         else if (std::string(argv[i]) == "--native") native = true;
     }
     for (int i = 4; i < argc; ++i)
-        if (std::string(argv[i]) == "--worlds") { // the world list from the game data against private/missions/worlds.tsv
+        if (std::string(argv[i]) == "--archive-originals") { // pro / AI / living-world bundles against marquee.big + livingworld.big
+            const std::filesystem::path content = std::filesystem::path(argv[1]) / "content";
+            const BigArchive marquee(content / "marquee.big"), living(content / "livingworld.big");
+            const BigArchive* archives[] = {&marquee, &living};
+            for (int k = i + 1; k < argc; ++k) {
+                const std::filesystem::path p = argv[k];
+                std::string character = p.stem().string();
+                if (character.ends_with(".lod2")) character.resize(character.size() - 5);
+                CasOriginalStats st;
+                if (p.extension() == ".s3matx") {
+                    auto maps = load_material_maps(p);
+                    st = attach_archive_originals(archives, character, nullptr, &maps);
+                } else {
+                    auto model = load_skater_model(p);
+                    st = attach_archive_originals(archives, character, &model, nullptr);
+                }
+                std::printf("%s: %zu textures, %zu matched (%.1f MB RGBA -> %.1f MB stored with mips), %zu candidates read, %zu decoded, %.0f ms\n",
+                            p.filename().string().c_str(), st.textures, st.matched, st.rgba_bytes / 1048576.0, st.original_bytes / 1048576.0, st.candidates,
+                            st.decoded, st.ms);
+                for (const auto& u : st.unmatched) std::printf("  unmatched %s\n", u.c_str());
+            }
+            return 0;
+        } else if (std::string(argv[i]) == "--big-list" && i + 2 < argc) { // entry names containing a text (no file contents)
+            const BigArchive big(argv[i + 1]);
+            for (const auto& e : big.entries())
+                if (e.path.find(argv[i + 2]) != std::string::npos) std::printf("%8u %s\n", e.unpacked_size, e.path.c_str());
+            return 0;
+        } else if (std::string(argv[i]) == "--big-folders" && i + 1 < argc) { // entries per folder (no file contents)
+            const BigArchive big(argv[i + 1]);
+            std::map<std::string, std::pair<std::size_t, std::uint64_t>> folders;
+            for (const auto& e : big.entries()) {
+                std::string p = e.path;
+                std::replace(p.begin(), p.end(), '\\', '/');
+                const auto slash = p.rfind('/');
+                auto& f = folders[slash == std::string::npos ? std::string(".") : p.substr(0, slash)];
+                ++f.first;
+                f.second += e.unpacked_size;
+            }
+            for (const auto& [name, f] : folders) std::printf("%6zu files %8.1f MB  %s\n", f.first, f.second / 1048576.0, name.c_str());
+            return 0;
+        } else if (std::string(argv[i]) == "--worlds") { // the world list from the game data against private/missions/worlds.tsv
             const auto t0 = std::chrono::steady_clock::now();
             const auto rows = load_world_rows(argv[1], find_dlc_bigs());
             const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
