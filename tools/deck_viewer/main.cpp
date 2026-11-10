@@ -80,6 +80,7 @@
 #include "../../viewer/src/aems_clothing.hpp"
 #include "../../viewer/src/aems_treatment.hpp"
 #include "../../viewer/src/world_emitters.hpp"
+#include "../../viewer/src/aems_seams.hpp"
 #include "../../viewer/src/wheels_audio.hpp"
 #if defined(SKATE3_HAS_MISSIONS)
 #include "../../viewer/examples/mission_host.hpp"
@@ -2065,6 +2066,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool clothing_was_push_contact=false;
         float body_com_speed_216=0.f; // the bridge's previous-frame |COM v| (824B0DA8 +216)
         std::unique_ptr<viewer::audio::AemsTreatmentAudio> treatment_audio;
+        std::unique_ptr<viewer::audio::AemsSeamsAudio> seams_audio; // Class_Seams (sidewalk cracks)
         float treatment_air_time=0.f; // the bridge's +236 (time in the air phase)
         std::unique_ptr<viewer::audio::WheelsAudio> wheels_audio;
         std::unique_ptr<viewer::audio::AemsSkidAudio> wheel_skid_audio;
@@ -2184,6 +2186,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     }catch(const std::exception& e){std::cerr<<"AEMS_CLOTHING unavailable: "<<e.what()<<'\n';}
                 }else std::cout<<"AEMS_CLOTHING unavailable: needs decoded private/game-audio/body-slide and cloth-tricks\n";
             }
+            if(const auto seams_decoded=viewer::host::resolve_demo_asset("private/game-audio/seams");
+               std::filesystem::is_regular_file(audiofiles)&&std::filesystem::is_directory(seams_decoded)){
+                try{
+                    auto* surfaces=board_audio.get();
+                    seams_audio=loading_work([&]{return std::make_unique<viewer::audio::AemsSeamsAudio>(audiofiles,seams_decoded,db_path,
+                        [surfaces](std::uint32_t material,std::size_t word){return surfaces?surfaces->surface_map_word(material,word):0;},menu_options.audio_volume);});
+                    std::cout<<"AEMS_SEAMS ready: retail Class_Seams and decoded Seams_Bank samples\n";
+                }catch(const std::exception& e){std::cerr<<"AEMS_SEAMS unavailable: "<<e.what()<<'\n';}
+            }else std::cout<<"AEMS_SEAMS unavailable: needs decoded private/game-audio/seams (tools/prepare_audio.py --only seams)\n";
             if(const auto treatment_decoded=viewer::host::resolve_demo_asset("private/game-audio/treatments");
                std::filesystem::is_regular_file(audiofiles)&&std::filesystem::is_directory(treatment_decoded)){
                 try{
@@ -6774,6 +6785,25 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                                    board_audio->mix_level(ck,5),board_audio->mix_pitch(ck,6)});
                     }
                 }
+                if(seams_audio&&board_audio){ // Class_Seams (Cracks object state 1 / 4 = 0x40010040)
+                    constexpr auto ck=viewer::audio::mixmap_keys::obj(1,4,0);
+                    viewer::audio::SeamsFrame sf;
+                    const auto bodies=lab.bodies();
+                    for(std::size_t w=0;w<4;++w){
+                        const auto tag=audio_surfaces[w]&0x7Fu;
+                        sf.material[w]=wheel_contact[w]&&tag!=0?tag-1u:143u;
+                        if(w<bodies.size())sf.wheel_position[w]={f(bodies[w][4]),f(bodies[w][5]),f(bodies[w][6])};
+                        sf.pattern[w]=riding&&wheel_contact[w]?riding->wheel_lines.seam_patterns[w]:0u;
+                        sf.wheel_contact[w]=wheel_contact[w];
+                    }
+                    const auto sv=static_cast<int>(rf::state_value(state));
+                    sf.airborne=sv>=200&&sv<300&&std::none_of(wheel_contact.begin(),wheel_contact.end(),[](bool c){return c;});
+                    sf.grinding=air==Air::grind;sf.balance=audio_manual_balance;sf.soft_wheels=spatial.soft_wheels;
+                    sf.push_planted=audio_push_contact;sf.ground_speed=rf::length(ground_velocity);sf.turn=spatial.steering_turn;
+                    const auto in0=seams_audio->update(sf,lab.timestep(),{board_audio->mix_level(ck,1),board_audio->mix_level(ck,6),board_audio->mix_level(ck,5),
+                        board_audio->mix_level(ck,3),board_audio->mix_level(ck,4),board_audio->mix_raw(ck,0),board_audio->mix_pitch(ck,2)});
+                    board_audio->mix_input(ck,0,in0);
+                }
                 if(treatment_audio&&board_audio){ // Class_Treatment (Treatments object state 1 / 7 = 0x40010070)
                     const auto sv=static_cast<int>(rf::state_value(state));
                     treatment_air_time=sv>=200&&sv<300?treatment_air_time+lab.timestep():0.f;
@@ -8086,6 +8116,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(board_rattle_audio)board_rattle_audio->set_user_gain(sfx_gain);
                 if(clothing_audio)clothing_audio->set_user_gain(sfx_gain);
                 if(treatment_audio)treatment_audio->set_user_gain(sfx_gain);
+                if(seams_audio)seams_audio->set_user_gain(sfx_gain);
                 if(wheels_audio)wheels_audio->set_user_gain(sfx_gain);
                 if(wheel_skid_audio)wheel_skid_audio->set_user_gain(sfx_gain);
                 if(board_slide_audio)board_slide_audio->set_user_gain(sfx_gain);
