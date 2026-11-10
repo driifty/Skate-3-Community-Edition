@@ -6863,7 +6863,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         board_audio?board_audio->master_gain():menu_options.audio_volume*(14568.f/32767.f),
                         {board_position[0],board_position[1],board_position[2]},spatial,lab.timestep(),*board_audio);
                 }
-                if(board_audio&&class_rolling_audio)class_rolling_audio->update(board_audio->class_rolling_updates());
+                if(board_audio&&class_rolling_audio){
+                    class_rolling_audio->update(board_audio->class_rolling_updates());
+                    // CheckForSpiderCracks 824C9F68: wheel 0's seam pattern (wheel 3's while balancing) is 1 = spidercrack.
+                    const auto pattern=riding?(audio_manual_balance?riding->wheel_lines.seam_patterns[3]:riding->wheel_lines.seam_patterns[0]):0u;
+                    class_rolling_audio->update_layers(board_audio->class_rolling_layers(pattern==1u&&wheel_contact[0],air==Air::grind,audio_manual_balance));
+                }
                 if(world_emitters&&board_audio){ // EmitterSystem: the camera is the listener
                     world_emitters->load_map(options.map.stem().string(),*board_audio);
                     world_emitters->update(spatial.camera_position,spatial.camera_forward,spatial.com_position,false,lab.timestep(),*board_audio);

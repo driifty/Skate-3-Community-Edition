@@ -2048,7 +2048,7 @@ class AemsRollingAudio {
         std::vector<std::uint8_t> bytes;
         std::vector<AemsTrickPcm> samples;
         std::unique_ptr<AemsFlipVoiceMixer> voices;
-        std::vector<std::array<std::unique_ptr<AemsFlipPatch>, 2>> patches;
+        std::vector<std::array<std::unique_ptr<AemsFlipPatch>, 5>> patches; // trucks 0 / 1, held layers 0 / 3, layer 5
     };
     std::array<Bank, kBanks.size()> banks_;
     std::unique_ptr<WinMmStereoBlockOutput> output_;
@@ -2138,8 +2138,31 @@ public:
             }
         }
     }
+    // The held layers 0 / 3 (posted once, never released) and layer 5 (released when it goes inactive).
+    void update_layers(const std::array<ClassRollingPatchUpdate, 3>& layers) {
+        std::lock_guard lock(mutex_);
+        for (std::size_t i = 0; i < layers.size(); ++i) {
+            std::array<std::int32_t, 28> payload{};
+            std::copy(layers[i].words.begin(), layers[i].words.end(), payload.begin());
+            for (auto& bank : banks_)
+                for (auto& module : bank.patches) {
+                    auto& patch = *module[2 + i];
+                    if (layers[i].active) {
+                        if (!patch.active()) { patch.post(payload); if (patch.active()) ++posts_; }
+                        else patch.redeliver(payload);
+                    } else if (patch.active()) patch.release();
+                }
+            if (layers[i].active != layer_reported_[i]) {
+                layer_reported_[i] = layers[i].active;
+                std::cout << "AEMS_ROLLING layer " << layers[i].selector << (layers[i].active ? " on" : " off") << " surface=" << layers[i].surface
+                          << " level=" << layers[i].words[11] << " speed=" << layers[i].words[3] << '\n';
+            }
+        }
+    }
     std::uint64_t posts() const { return posts_; }
     bool output_failed() const { return output_ && output_->failed(); }
+private:
+    std::array<bool, 3> layer_reported_{};
 };
 
 } // namespace skate3::viewer::audio

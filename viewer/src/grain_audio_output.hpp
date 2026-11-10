@@ -198,6 +198,7 @@ class BoardRollingAudio {
     std::array<std::uint32_t, 2> last_tags_{};
     std::array<std::uint32_t, 2> reported_tags_{0xffffffffu, 0xffffffffu};
     std::array<ClassRollingPatchUpdate, 2> class_rolling_{};
+    std::array<std::int32_t, 3> layer_surface_{3, 3, 3}; // the held layers' w6 (the create posts surface 3)
     RailGrindMixUpdate rail_grind_{};
     std::array<bool, 2> last_grounded_{};
     float last_speed_{};
@@ -630,6 +631,45 @@ public:
 
     float master_gain() const { return master_gain_; }
 
+    // SFXObj_SkateBoard's held Class_rolling layers (RECOVERED; skate-audio player/rolling.rs): layers 0 and 3 posted once
+    // for the local player (StartActiveSounds 824C9830, selector = the layer, surface 3) and updated every frame
+    // (UpdateActiveSounds 824C9948); layer 5 = spidercracks, held while wheel 0's seam pattern is 1 (CheckForSpiderCracks
+    // 824C9F68 / UpdateSpiderCracks 824CA038). Words: w0 32767, w11 = level(7) / level(9) / level(10), w1 raw(0),
+    // w2 pitch(8), w3 = clamp01(v / max km/h(layer) x 3.6) x 10000, w4 selector, w6 = the primary truck's surface (else the
+    // other's, else 13 while grinding, else kept), w7 balancing, w8 level(19), w9 / w10 filters 17 / 18.
+    std::array<ClassRollingPatchUpdate, 3> class_rolling_layers(bool spidercrack, bool grinding, bool balancing) {
+        std::lock_guard lock(mutex_);
+        constexpr std::array<float, 16> kmh{70.f,65.f,65.f,70.f,100.f,45.f,45.f,45.f,45.f,35.f,45.f,45.f,45.f,45.f,45.f,45.f};
+        constexpr auto board_key = mixmap_keys::obj(1, 0, 0);
+        std::int32_t surface = previous_surfaces_[0] != 14 ? previous_surfaces_[0] : previous_surfaces_[1];
+        constexpr std::array<std::int32_t, 3> selectors{0, 3, 5};
+        constexpr std::array<std::size_t, 3> levels{7, 9, 10};
+        std::array<ClassRollingPatchUpdate, 3> out{};
+        for (std::size_t i = 0; i < 3; ++i) {
+            auto& u = out[i];
+            u.active = i < 2 || spidercrack;
+            u.selector = selectors[i];
+            if (surface != 14) layer_surface_[i] = std::clamp(surface, 0, 13);
+            else if (grinding) layer_surface_[i] = 13;
+            u.surface = layer_surface_[i];
+            if (!u.active) continue;
+            auto& w = u.words;
+            w[0] = 32767;
+            w[11] = mixmap_ ? std::clamp(mixmap_->level(board_key, levels[i]), 0, 32767) : 0;
+            w[1] = mixmap_ ? std::clamp(mixmap_->raw(board_key, 0), 0, 65536) : 0;
+            w[2] = mixmap_ ? std::clamp(mixmap_->pitch_4096(board_key, 8), 0, 8192) : 4096;
+            const float scaled = last_speed_ / kmh[static_cast<std::size_t>(selectors[i])] * 3.6f;
+            w[3] = static_cast<std::int32_t>(std::clamp(std::isfinite(scaled) ? scaled : 0.f, 0.f, 1.f) * 10000.f);
+            w[4] = selectors[i];
+            w[5] = 0;
+            w[6] = layer_surface_[i];
+            w[7] = balancing ? 1 : 0;
+            w[8] = mixmap_ ? std::clamp(mixmap_->level(board_key, 19), 0, 32767) : 0;
+            w[9] = mixmap_ ? std::clamp(mixmap_->filter_hz(board_key, 17), 0, 25000) : 25000;
+            w[10] = mixmap_ ? std::clamp(mixmap_->filter_hz(board_key, 18), 0, 25000) : 25000;
+        }
+        return out;
+    }
     std::array<ClassRollingPatchUpdate, 2> class_rolling_updates() const {
         std::lock_guard lock(mutex_);
         return class_rolling_;
