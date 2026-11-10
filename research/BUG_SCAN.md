@@ -134,14 +134,16 @@ their switches, the new TU3 checks pass). Harness: see below.
 | sounds | MusicSystem branches | always controller 0; TU3 82957D80..7E08 uses / decrements a per-track repeat counter. | port the counter (if ipod nodes repeat). |
 | cheat-codes | main.cpp `lab.ticks()-*cheat_wipeout_since` | unsigned underflow when a reset happens mid-wipeout (mini-skater hips jump for a frame). | clamp or reset `cheat_wipeout_since` on reset. |
 
-## Harness (39 scripts, base = main 1363d6b exe, fix2 = exe after 5884e51)
+## Harness (39 scripts, base = main 1363d6b exe md5 8edf811c, fix2 = exe after 5884e51 md5 e0d0fc33)
 
-Base: 39 / 39 exit 0. fix2: running (see "Next"); so far every completed script is identical to base (tick lines,
-SCRIPT_DONE, states). The scripts do not reach a grind lock (`grind_ledge`: grind pops 0), a respawn or a park, so the
-grind-approach / respawn / park fixes rest on their TU3 code proofs and unit tests.
+Base 39 / 39 exit 0; fix2 39 / 39 exit 0; 39 / 39 identical (every tick-bearing line, SCRIPT_DONE with its 6-digit speed /
+rise, state transitions; timing lines excluded; session scratchpad `runs\h\`, `cmp_harness.py`). So the riding fixes do not
+change any of these scripts: they land on flat University ground (the ground-blend candidate equals the ground normal),
+never respawn or teleport (pinning, teleport resets, checkpoint frame), never lock a grind (`grind_ledge`: grind pops 0:
+IsGrindApproach, the sticky lock) and do not hit the plant / biped -> ground spin transitions. Those fixes rest on their TU3
+code proofs and unit / parity checks. The later commits (cd84723..dca3438) touch no riding path the scripts reach.
 
 ## Next
 
-- Finish the fix2 harness comparison and record it here.
 - Open items above, roughly in order: grind category (82D40FA8 record), pumping blend slots, predRes layout, living-world
   refill after teleport, the renderer stalls (coordinate with the renderer sessions).

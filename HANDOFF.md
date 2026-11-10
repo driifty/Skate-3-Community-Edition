@@ -1,3 +1,22 @@
+BUG SCAN (2026-11-10, Claude side session, branch `bug-scan` off main 1363d6b, worktree `..\skate3-bug-scan`, build
+`.TESTING BUILDS\builds\bug-scan`; user: "setup a bug scanning session its only job scower the code weve already got inplace
+double check it against tu3 code"). NOT merged, NOT pushed; playtest NOT rebuilt. Running log with every finding (fixed with
+commit / dropped with reason / open / other branches): research/BUG_SCAN.md.
+- All 13 subsystems + the 5 unmerged branches reviewed against TU3 (every cited address decompiled on IDA copies
+  sk83_tu3-bugscan*.i64, research/private/tu3/symbols/bugscan/). 26 fix commits, each with its TU3 addresses, e.g.:
+  IsGrindApproach was inverted (frontside / backside approach swapped, 9a18a7d); the ground blend survived every jump
+  (1d261d1); ConsiderPinning tested bit 0 not 24 (168e7e7); spin pair / teleport / respawn resets (5884e51, 458fc8a,
+  a3b1814, cd84723); trick intents (8161f55); park marker rays went down (7121506); living world 2D vs 3D census (93317e5);
+  Replay footage frames (8e57c9e); Music Player keys (99f687e); crash-safe saves (4f596cb, 71447be).
+- tools/deck_viewer/rust_parity.hpp: test-only switches so each *_vs_rust recording still compares word for word for
+  everything except the TU3 fixes it predates (each test also checks the TU3 behaviour).
+- Checks: build clean; ctest 162 / 162; 39 regression scripts (hidden, Easy, University) main exe vs fixed exe: 39 / 39
+  identical (the scripts do not reach the changed paths: no respawn, grind lock, slope landing or plant -> ground).
+- Open (not fixed, reasons in the log): renderer stalls (upload_dynamic_props 2 x vkDeviceWaitIdle per moving-DMO tick,
+  update_ui_texture per movie frame; left for the renderer sessions), and a list of LOW items.
+- Other branches (not edited): world-dmos census stalls after every respawn (next_tick vs lab.ticks reset); sounds
+  MusicStream release race; cheat-codes wipeout clock underflow; details in the log and side-session notes bug-scan.md.
+
 NEXT UP 2026-11-10 (Claude coordinator, 2026-11-09 night; user: "tommorow when i wake up ima just say go, when i say that i
 want you to do 4 things"). On "go":
 1. Bug-scan session: scour the code already in place and double-check it against TU3's code (fidelity + bugs, verified;
