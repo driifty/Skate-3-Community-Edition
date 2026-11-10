@@ -8,7 +8,10 @@
 
 #include <array>
 #include <cstdint>
+#include <mutex>
 #include <span>
+#include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace skate3::assets {
@@ -55,7 +58,22 @@ struct WorldCullData {
 void parse_world_cull_asset(std::span<const std::uint8_t> cpu, std::uint64_t asset_id, std::uint32_t model, std::uint32_t tree,
                             WorldCullData& out, bool& model_found, bool& quads_found, bool& several_models);
 
-// Reads every model (type 4) and simulation (type 1) asset of the district's Pres stream, `workers` threads.
+// Collects the cull data while something else decodes the stream (the district read: DistrictLoadOptions::on_asset in
+// world_district.hpp), then orders it by the stream's ATOC table. add() is thread-safe; it keeps Pres model (type 4) and simulation (type
+// 1) assets and parses only their CPU section (the arena up to its buffer base, header +0x44: what TU3 holds in CPU memory).
+class WorldCullCollector {
+public:
+    void add(std::string_view stream, const AtocRecord&, std::span<const std::uint8_t> bytes);
+    // The data in ATOC order of `pres` (model / tree ordinals as read_world_cull_data); throws the first parse error.
+    WorldCullData finish(const AtocTable& pres, std::string district);
+private:
+    struct Result { WorldCullData data; bool model = false, quads = false, several = false; std::string error; };
+    std::mutex mutex_;
+    std::unordered_map<std::uint64_t, Result> results_;
+};
+
+// Reads every model (type 4) and simulation (type 1) asset of the district's Pres stream by itself (slot index + CPU sections), `workers`
+// threads: for a map that does not come from the district read (a converted package).
 WorldCullData read_world_cull_data(WorldArchive&, unsigned workers = 4);
 
 } // namespace skate3::assets

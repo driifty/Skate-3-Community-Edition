@@ -1,0 +1,298 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// skate3_district_check: compares a converted district package (.skate) with the retail world stream it came from (the native
+// district loader's verifier). Prints statistics only, never game bytes.
+//
+//   skate3_district_check <data dir> <District> MAP.skate [--dump N]   N materials: package fields next to the raw RX2 elements
+#include "skate3/assets/rx2_world.hpp"
+#include "skate3/assets/skate_map.hpp"
+#include "skate3/assets/world_district.hpp"
+#include "skate3/assets/world_frames.hpp"
+#include "skate3/assets/game_data.hpp"
+#include <chrono>
+#include <filesystem>
+
+#include <bit>
+#include <cmath>
+#include <cstring>
+#include <cstdio>
+#include <exception>
+#include <map>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+using namespace skate3::assets;
+
+namespace {
+[[maybe_unused]] std::uint32_t be32(const std::vector<std::uint8_t>& b, std::size_t p) {
+    return std::uint32_t(b[p]) << 24 | std::uint32_t(b[p + 1]) << 16 | std::uint32_t(b[p + 2]) << 8 | b[p + 3];
+}
+std::uint16_t be16(const std::vector<std::uint8_t>& b, std::size_t p) { return static_cast<std::uint16_t>(b[p] << 8 | b[p + 1]); }
+} // namespace
+
+// --native: the district read from the retail stream (world_district.hpp) against the converted package, field by field.
+int compare_native(const char* data_dir, const char* district_name, const SkateMap& pkg) {
+    WorldArchive world(data_dir, district_name);
+    DistrictLoadOptions o;
+    const District d = load_district(world, o);
+    const SkateMap& nat = d.map;
+    std::printf("NATIVE %s: materials %zu vertices %zu indices %zu textures %zu rails %zu collision meshes %zu; read %.0f ms decode %.0f ms assemble %.0f ms total %.0f ms, %.1f MB read, notes %zu\n",
+                nat.name.c_str(), nat.materials.size(), nat.geometry.vertices.size(), nat.geometry.indices.size(), nat.textures.size(), nat.rails.size(),
+                d.stats.collision_meshes, d.stats.read_ms, d.stats.decode_ms, d.stats.assemble_ms, d.stats.total_ms, d.stats.bytes_read / 1048576.0, d.notes.size());
+    for (std::size_t i = 0; i < d.notes.size() && i < 10; ++i) std::printf("  note %s\n", d.notes[i].c_str());
+    std::printf("PACKAGE: materials %zu vertices %zu indices %zu textures %zu rails %zu\n", pkg.materials.size(), pkg.geometry.vertices.size(),
+                pkg.geometry.indices.size(), pkg.textures.size(), pkg.rails.size());
+    // materials
+    std::map<std::string, std::size_t> mat_diff;
+    std::size_t mats = std::min(nat.materials.size(), pkg.materials.size());
+    for (std::size_t i = 0; i < mats; ++i) {
+        const auto& a = nat.materials[i];
+        const auto& b = pkg.materials[i];
+        const auto diff = [&](const char* f, bool same) { if (!same && mat_diff[f]++ < 3) std::printf("  material %zu %s differs (%s vs %s)\n", i + 1, f, a.name.c_str(), b.name.c_str()); };
+        diff("name", a.name == b.name);
+        diff("flags/fric/rest/rough/emis", a.flags == b.flags && a.friction == b.friction && a.restitution == b.restitution && a.roughness == b.roughness && a.emissive == b.emissive);
+        diff("colour", a.colour == b.colour);
+        diff("textures", a.textures == b.textures);
+        diff("indirect", a.indirect_strength == b.indirect_strength);
+        diff("alpha", a.alpha_mode == b.alpha_mode && a.alpha_cutoff == b.alpha_cutoff && a.depth_layer == b.depth_layer);
+        diff("audio/physics/pattern", a.audio == b.audio && a.physics == b.physics && a.pattern == b.pattern);
+        diff("retail present", bool(a.retail) == bool(b.retail));
+        if (a.retail && b.retail) {
+            diff("retail guid/handle/group", a.retail->guid == b.retail->guid && a.retail->handle == b.retail->handle && a.retail->group == b.retail->group);
+            diff("retail shader/family/flags", a.retail->shader == b.retail->shader && a.retail->family == b.retail->family && a.retail->render_flags == b.retail->render_flags);
+            bool same = a.retail->bindings.size() == b.retail->bindings.size();
+            for (std::size_t k = 0; same && k < a.retail->bindings.size(); ++k) {
+                const auto& x = a.retail->bindings[k];
+                const auto& y = b.retail->bindings[k];
+                same = x.role == y.role && x.texture == y.texture && x.uv_set == y.uv_set && x.clamp_u == y.clamp_u && x.clamp_v == y.clamp_v;
+            }
+            diff("retail bindings", same);
+            same = a.retail->parameters.size() == b.retail->parameters.size();
+            for (std::size_t k = 0; same && k < a.retail->parameters.size(); ++k)
+                same = a.retail->parameters[k].name == b.retail->parameters[k].name && a.retail->parameters[k].values == b.retail->parameters[k].values;
+            diff("retail parameters", same);
+            diff("retail provenance", a.retail->provenance_json == b.retail->provenance_json);
+            diff("retail bytes", a.retail_definition == b.retail_definition);
+        }
+    }
+    std::printf("materials compared %zu:", mats);
+    if (mat_diff.empty()) std::printf(" all fields identical");
+    for (const auto& [f, n] : mat_diff) std::printf(" [%s %zu]", f.c_str(), n);
+    std::printf("\n");
+    // vertices
+    std::map<std::string, std::size_t> vd;
+    std::map<std::string, std::size_t> by_shader_normal, by_shader_frame;
+    std::map<std::string, double> vmax;
+    const std::size_t verts = std::min(nat.geometry.vertices.size(), pkg.geometry.vertices.size());
+    for (std::size_t i = 0; i < verts; ++i) {
+        const auto& a = nat.geometry.vertices[i];
+        const auto& b = pkg.geometry.vertices[i];
+        const auto f = [&](const char* name, const float* x, const float* y, int n) {
+            bool same = true;
+            for (int k = 0; k < n; ++k) {
+                if (std::bit_cast<std::uint32_t>(x[k]) != std::bit_cast<std::uint32_t>(y[k])) same = false;
+                vmax[name] = std::max(vmax[name], double(std::fabs(x[k] - y[k])));
+            }
+            if (!same && vd[name]++ < 2) std::printf("  vertex %zu %s: %.9g %.9g %.9g vs %.9g %.9g %.9g\n", i, name, x[0], x[1], n > 2 ? x[2] : 0.f, y[0], y[1], n > 2 ? y[2] : 0.f);
+        };
+        f("position", a.position, b.position, 3);
+        f("normal", a.normal, b.normal, 3);
+        {
+            bool nd = false;
+            for (int k = 0; k < 3; ++k) nd = nd || std::bit_cast<std::uint32_t>(a.normal[k]) != std::bit_cast<std::uint32_t>(b.normal[k]);
+            const bool td = std::memcmp(a.tangent_frame, b.tangent_frame, 4) != 0;
+            const auto& pm = pkg.materials.at(b.material - 1);
+            const std::string sh = pm.retail ? pm.retail->shader : std::string("-");
+            if (nd) ++by_shader_normal[sh];
+            if (td) ++by_shader_frame[sh];
+        }
+        f("uv", a.uv, b.uv, 2);
+        f("lightmap_uv", a.lightmap_uv, b.lightmap_uv, 2);
+        f("decal_uv", a.decal_uv, b.decal_uv, 2);
+        if (a.material != b.material && vd["material"]++ < 2) std::printf("  vertex %zu material %u vs %u\n", i, a.material, b.material);
+        if (std::memcmp(a.tangent_frame, b.tangent_frame, 4) != 0 && vd["tangent_frame"]++ < 4)
+            std::printf("  vertex %zu tangent_frame %d %d %d %d vs %d %d %d %d (material %u)\n", i, a.tangent_frame[0], a.tangent_frame[1], a.tangent_frame[2],
+                        a.tangent_frame[3], b.tangent_frame[0], b.tangent_frame[1], b.tangent_frame[2], b.tangent_frame[3], b.material);
+    }
+    std::printf("vertices compared %zu:", verts);
+    for (const auto& [n, c] : vd) std::printf(" [%s differ %zu, max %.3g]", n.c_str(), c, vmax[n]);
+    if (vd.empty()) std::printf(" all bit-identical");
+    std::printf("\n  normal differs by shader:");
+    for (const auto& [k, v] : by_shader_normal) std::printf(" %s %zu", k.c_str(), v);
+    std::printf("\n  tangent frame differs by shader:");
+    for (const auto& [k, v] : by_shader_frame) std::printf(" %s %zu", k.c_str(), v);
+    std::printf("\nindices identical: %s\n", nat.geometry.indices == pkg.geometry.indices ? "yes" : "no");
+    // textures
+    std::size_t tex_name = 0, tex_dims = 0;
+    for (std::size_t i = 0; i < std::min(nat.textures.size(), pkg.textures.size()); ++i) {
+        tex_name += nat.textures[i].name != pkg.textures[i].name;
+        tex_dims += nat.textures[i].width != pkg.textures[i].width || nat.textures[i].height != pkg.textures[i].height;
+    }
+    std::printf("textures: names differ %zu, sizes differ %zu (the package keeps the larger Tex copy)\n", tex_name, tex_dims);
+    // rails
+    std::size_t rail_diff = 0;
+    for (std::size_t i = 0; i < std::min(nat.rails.size(), pkg.rails.size()); ++i)
+        rail_diff += nat.rails[i].name != pkg.rails[i].name || nat.rails[i].native != pkg.rails[i].native || nat.rails[i].closed != pkg.rails[i].closed;
+    std::printf("rails: %zu vs %zu, differ %zu\n", nat.rails.size(), pkg.rails.size(), rail_diff);
+    // collision
+    const auto ext = [](const SkateMap& m, const char* tag) -> const SkateExtension* {
+        for (const auto& e : m.extensions) if (std::memcmp(e.tag.data(), tag, 4) == 0) return &e;
+        return nullptr;
+    };
+    const auto* ra = ext(nat, "RWCM");
+    const auto* rb = ext(pkg, "RWCM");
+    std::printf("RWCM: %zu vs %zu bytes, identical %s\n", ra ? ra->payload.size() : 0, rb ? rb->payload.size() : 0, ra && rb && ra->payload == rb->payload ? "yes" : "no");
+    std::printf("header: name %s vs %s\n", nat.name.c_str(), pkg.name.c_str());
+    {
+        const auto t0 = std::chrono::steady_clock::now();
+        const auto db = load_attrib_database(std::filesystem::path(data_dir) / "big" / "db.big");
+        const auto start = resolve_district_start(db, data_dir, world.district());
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        if (start)
+            std::printf("start: %s (%s) %.4f %.4f %.4f heading %.5f vs package %.4f %.4f %.4f heading %.5f (%.0f ms with the db)\n", start->locator.c_str(),
+                        start->source.c_str(), start->position[0], start->position[1], start->position[2], start->heading, pkg.spawn[0], pkg.spawn[1], pkg.spawn[2],
+                        pkg.heading, ms);
+        else std::printf("start: unresolved; package %.4f %.4f %.4f heading %.5f\n", pkg.spawn[0], pkg.spawn[1], pkg.spawn[2], pkg.heading);
+    }
+    return 0;
+}
+
+int main(int argc, char** argv) try {
+    if (argc < 4) { std::fprintf(stderr, "usage: skate3_district_check <data dir> <District> MAP.skate [--dump N] [--native]\n"); return 2; }
+    int dump = 3;
+    bool native = false;
+    for (int i = 4; i < argc; ++i) {
+        if (std::string(argv[i]) == "--dump" && i + 1 < argc) dump = std::stoi(argv[++i]);
+        else if (std::string(argv[i]) == "--native") native = true;
+    }
+    for (int i = 4; i < argc; ++i)
+        if (std::string(argv[i]) == "--tex-scan") { // every Tex cell read whole: bytes, time, textures, cube maps and their cells
+            WorldArchive world(argv[1], argv[2]);
+            const AtocTable& table = world.table("Tex");
+            std::unordered_map<std::uint64_t, const AtocRecord*> records;
+            for (const auto& r : table.records) records.emplace(r.asset_id, &r);
+            double read_ms = 0, parse_ms = 0;
+            std::uint64_t bytes_total = 0;
+            std::size_t cells = 0, textures = 0, cubes = 0;
+            std::map<std::string, std::vector<std::string>> cube_cells;
+            for (const auto& cell : world.cells("Tex")) {
+                auto t0 = std::chrono::steady_clock::now();
+                const auto bytes = world.read_cell_file(cell);
+                read_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                t0 = std::chrono::steady_clock::now();
+                bytes_total += bytes.size();
+                ++cells;
+                const SfilCell sfil = parse_sfil(bytes);
+                for (const auto& e : sfil.entries) {
+                    const auto r = records.find(e.asset_id);
+                    if (r == records.end() || r->second->asset_type != kAtocTexture) continue;
+                    std::uint32_t cpu = 0;
+                    const auto data = decode_sfil_asset(bytes, e, r->second->total_size, &cpu);
+                    for (const auto& t : parse_rx2(data).textures) {
+                        ++textures;
+                        if (t.dimension == 3) { ++cubes; cube_cells[t.name].push_back(cell); }
+                    }
+                }
+                parse_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            }
+            std::printf("TEX SCAN %s: %zu cells, %.1f MB, read %.0f ms, slot walk + decode %.0f ms, %zu textures, %zu cube copies\n", argv[2], cells,
+                        bytes_total / 1048576.0, read_ms, parse_ms, textures, cubes);
+            for (const auto& [name, where] : cube_cells) {
+                std::printf("  cube %s in", name.c_str());
+                for (const auto& c : where) std::printf(" %s", c.c_str());
+                std::printf("\n");
+            }
+            return 0;
+        }
+    SkateLoadOptions lo;
+    lo.decode_textures = false;
+    SkateMap map = load_skate_map(argv[3], lo);
+    if (native) {
+        // the package as the viewer uses it: with the private .s3frames correction applied
+        const auto frames = std::filesystem::path("private") / (map.name + ".s3frames");
+        if (std::filesystem::is_regular_file(frames)) std::printf("package .s3frames patched %zu vertices\n", load_world_frames(map, frames));
+        else std::printf("package has no private/%s.s3frames (run from the repo root to apply it)\n", map.name.c_str());
+        return compare_native(argv[1], argv[2], map);
+    }
+    std::printf("package %s: materials %zu vertices %zu indices %zu textures %zu rails %zu doors %zu lights %zu routes %zu ext %zu env %zu spawn %g,%g,%g heading %g\n",
+                map.name.c_str(), map.materials.size(), map.geometry.vertices.size(), map.geometry.indices.size(), map.textures.size(), map.rails.size(),
+                map.doors.size(), map.lights.size(), map.routes.size(), map.extensions.size(), map.environment.size(), map.spawn[0], map.spawn[1], map.spawn[2], map.heading);
+    for (const auto& e : map.extensions) std::printf("  extension %.4s schema %u bytes %zu\n", e.tag.data(), e.schema, e.payload.size());
+    // material order: names "0x<asset id>_<mesh>"
+    std::map<std::uint64_t, std::vector<std::pair<unsigned, unsigned>>> by_asset; // asset -> (mesh, material id)
+    std::vector<std::uint64_t> asset_order;
+    for (unsigned i = 0; i < map.materials.size(); ++i) {
+        const auto& m = map.materials[i];
+        if (m.name.size() < 20 || m.name.substr(0, 2) != "0x") continue;
+        const auto asset = std::stoull(m.name.substr(2, 16), nullptr, 16);
+        if (!by_asset.count(asset)) asset_order.push_back(asset);
+        by_asset[asset].push_back({static_cast<unsigned>(std::stoul(m.name.substr(19))), i + 1});
+    }
+    std::printf("materials named by asset: %zu assets\n", by_asset.size());
+    // first vertex of each material
+    std::unordered_map<unsigned, std::size_t> first_vertex, vertex_count;
+    for (std::size_t v = 0; v < map.geometry.vertices.size(); ++v) {
+        const auto m = map.geometry.vertices[v].material;
+        if (!first_vertex.count(m)) first_vertex[m] = v;
+        ++vertex_count[m];
+    }
+    WorldArchive world(argv[1], argv[2]);
+    std::vector<std::uint64_t> stream_order;
+    int dumped = 0;
+    world.for_each_asset("Pres", kAtocModel, [&](const StreamAsset& a) {
+        stream_order.push_back(a.asset_id);
+        const auto it = by_asset.find(a.asset_id);
+        if (it == by_asset.end() || dumped >= dump) return;
+        const Rx2Arena arena = parse_rx2(a.data);
+        for (const auto& [mesh_index, material] : it->second) {
+            if (dumped >= dump) break;
+            ++dumped;
+            const auto& m = map.materials[material - 1];
+            const auto& mesh = arena.meshes.at(mesh_index);
+            const auto& decl = arena.declarations.at(mesh.declaration_index);
+            std::printf("\nMATERIAL %u %s flags %u fric %g colour %g,%g,%g rough %g tex %u,%u,%u,%u,%u ind %g alpha %u cut %g depth %d shader %s\n", material,
+                        m.name.c_str(), m.flags, m.friction, m.colour[0], m.colour[1], m.colour[2], m.roughness, m.textures[0], m.textures[1], m.textures[2],
+                        m.textures[3], m.textures[4], m.indirect_strength, m.alpha_mode, m.alpha_cutoff, m.depth_layer ? int(*m.depth_layer) : -1,
+                        m.retail ? m.retail->shader.c_str() : "-");
+            if (m.retail) {
+                for (const auto& b : m.retail->bindings) std::printf("  binding %s tex %u uv %u clamp %d%d\n", b.role.c_str(), b.texture, b.uv_set, b.clamp_u, b.clamp_v);
+                std::printf("  provenance %s\n", m.retail->provenance_json.c_str());
+            }
+            std::printf("  rx2 mesh %u: vertices %u stride %u decl %s tris %u; package vertices %zu\n", mesh_index, mesh.vertices.count, decl.stride(),
+                        decl.key().c_str(), mesh.triangle_count(), vertex_count[material]);
+            for (std::size_t k = 0; k < 2 && k < mesh.vertices.count; ++k) {
+                const auto& pv = map.geometry.vertices[first_vertex[material] + k];
+                std::printf("  pkg v%zu pos %.4f %.4f %.4f n %.4f %.4f %.4f uv %.5f %.5f lm %.5f %.5f dec %.5f %.5f tf %d %d %d %d\n", k, pv.position[0], pv.position[1],
+                            pv.position[2], pv.normal[0], pv.normal[1], pv.normal[2], pv.uv[0], pv.uv[1], pv.lightmap_uv[0], pv.lightmap_uv[1], pv.decal_uv[0],
+                            pv.decal_uv[1], pv.tangent_frame[0], pv.tangent_frame[1], pv.tangent_frame[2], pv.tangent_frame[3]);
+                std::printf("  rx2 v%zu", k);
+                for (const auto& e : decl.elements) {
+                    const std::size_t at = std::size_t(mesh.vertices.data_offset) + k * decl.stride() + e.offset;
+                    std::printf(" [u%u.%u f%u:", e.usage, e.usage_index, e.gpu_format());
+                    for (unsigned w = 0; w < std::min<unsigned>(e.byte_size(), 16); w += 2) std::printf(" %04x", be16(a.data, at + w));
+                    std::printf("]");
+                }
+                std::printf("\n");
+            }
+        }
+    });
+    // stream order vs package order
+    std::size_t in_order = 0, k = 0;
+    for (const auto id : stream_order) {
+        if (k < asset_order.size() && asset_order[k] == id) { ++in_order; ++k; }
+    }
+    std::printf("\npackage assets %zu, stream model assets %zu, package order matches stream order for %zu leading assets\n", asset_order.size(),
+                stream_order.size(), in_order);
+    bool sorted_by_id = true;
+    for (std::size_t i = 1; i < asset_order.size(); ++i) sorted_by_id = sorted_by_id && asset_order[i - 1] < asset_order[i];
+    std::printf("package asset order sorted by id: %s; first package assets:", sorted_by_id ? "yes" : "no");
+    for (std::size_t i = 0; i < 6 && i < asset_order.size(); ++i) std::printf(" %016llx", static_cast<unsigned long long>(asset_order[i]));
+    std::printf("\nfirst stream assets:");
+    for (std::size_t i = 0; i < 6 && i < stream_order.size(); ++i) std::printf(" %016llx", static_cast<unsigned long long>(stream_order[i]));
+    std::printf("\n");
+
+    return 0;
+} catch (const std::exception& e) {
+    std::fprintf(stderr, "error: %s\n", e.what());
+    return 1;
+}

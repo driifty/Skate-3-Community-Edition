@@ -59,6 +59,7 @@ add_library(skate3_assets STATIC
   src/xenos_texture.cpp
   src/world_texture_stream.cpp
   src/world_cull.cpp
+  src/world_district.cpp
   src/world_frames.cpp)
 target_include_directories(skate3_assets PUBLIC include ../renderer/include)
 target_compile_features(skate3_assets PUBLIC cxx_std_20)
@@ -124,6 +125,13 @@ add_executable(skate3_xenos_textures tools/xenos_textures.cpp)
 target_link_libraries(skate3_xenos_textures PRIVATE skate3_assets)
 if(MSVC)
   target_compile_options(skate3_xenos_textures PRIVATE /W4 /WX /permissive-)
+endif()
+
+# Converted district package vs the retail world stream (the native district loader's verifier).
+add_executable(skate3_district_check tools/district_check.cpp)
+target_link_libraries(skate3_district_check PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_district_check PRIVATE /W4 /WX /permissive-)
 endif()
 
 add_executable(skate3_world_frames tools/world_frames.cpp)

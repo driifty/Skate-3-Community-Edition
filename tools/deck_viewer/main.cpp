@@ -1005,6 +1005,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--fixed-camera"&&i+2<argc){fixed_camera_at=vec3_arg(argv[++i]);fixed_camera_look=vec3_arg(argv[++i]);continue;} // HOST capture: --fixed-camera x,y,z lx,ly,lz
             // ==== world streaming ==== (research/WORLD_STREAMING_TEXTURES.md) the converted package's RGBA textures as before / no Tex stream
             if(arg=="--no-world-textures"){options.world_textures=false;continue;}
+            if(arg=="--skate-package"){options.skate_package=true;continue;} // ==== world streaming ==== the converted .skate (HOST fallback) instead of the world stream
             if(arg=="--no-texture-streaming"){options.texture_streaming=false;continue;}
             // HOST test: --stream-path X,Z:X,Z:... the camera (and the stream focus) flies the polyline at --stream-speed m/s (default 15), at
             // --stream-height m above the spawn (default 25), from presented frame 1 (1/60 s per frame, so hidden runs are frame-exact)
@@ -8131,7 +8132,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const auto stem=park->world_stream.starts_with("DIST_")?park->world_stream.substr(5):park->world_stream;
                     auto map=worlds.map(park->world_stream); // ==== worlds ==== (DLC parks live in private/maps)
                     if(map.empty())map=options.map.parent_path()/(stem+".skate");
-                    if(!std::filesystem::exists(map))std::cout<<"PARK_SETUP no converted map "<<map.string()<<'\n';
+                    if(!viewer::map_available(map,options.game_big_dir))std::cout<<"PARK_SETUP no converted map or world stream "<<map.string()<<'\n';
                     else{
                         carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();
                         MapTravelRequest request{};request.map=map;request.park=true;request.spawn_at=park->spawn;
@@ -8148,10 +8149,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         map=worlds.map(party->world); // ==== worlds ====
                         if(map.empty())map=options.map.parent_path()/((party->world.starts_with("DIST_")?party->world.substr(5):party->world)+".skate");
 #if defined(SKATE3_HAS_MISSIONS)
-                        if(!std::filesystem::exists(map)&&mission_host)map=mission_host->district_map(party->world);
+                        if(!viewer::map_available(map,options.game_big_dir)&&mission_host)map=mission_host->district_map(party->world);
 #endif
                     }
-                    if(map.empty()||!std::filesystem::exists(map)||party->start.empty())std::cout<<"PARTY_PLAY no converted map or start for "<<party->challenge<<" ("<<party->world<<")\n";
+                    if(!viewer::map_available(map,options.game_big_dir)||party->start.empty())std::cout<<"PARTY_PLAY no converted map or start for "<<party->challenge<<" ("<<party->world<<")\n";
                     else{
                         carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();
                         MapTravelRequest request{};request.map=map;request.spawn_at=party->start;request.party_play=true;
@@ -8195,7 +8196,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const auto district=mission_host->destination_district(request);
                     if(district!=mission_host->active_district()){
                         const auto map=mission_host->district_map(district);
-                        if(map.empty()||!std::filesystem::exists(map))throw std::runtime_error("District renderer package unavailable: "+district);
+                        if(!viewer::map_available(map,options.game_big_dir))throw std::runtime_error("District map or world stream unavailable: "+district);
                         carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();
                         next_map=MapTravelRequest{request,district,map,std::exchange(menu->mission_map_model().signup_request,false)};
                         carried_loader=std::move(menu); // keeps the loading screen alive for the next district's load

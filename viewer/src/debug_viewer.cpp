@@ -16,6 +16,9 @@
 #include "skate3/assets/game_data.hpp"
 #include "skate3/assets/park_models.hpp"
 #include "skate3/assets/world_texture_stream.hpp"
+#include "skate3/assets/world_district.hpp"
+#include "skate3/assets/attrib_vlt.hpp"
+#include <mutex>
 #include "skate3/assets/cas_sources.hpp"
 #include "win32_window.hpp"
 #include <chrono>
@@ -117,71 +120,112 @@ Mat4 skater_view_projection(const Mat4& view_projection, const BodyTransform& bo
 
 } // namespace
 
-// ==== world streaming ==== the district's own world streams for its textures (world_texture_stream.hpp): a base district's
-// content/worldDIST_<map stem>.big beside the --game-data big folder (or a raw "skate 3 data/game/data" up the tree), else a DLC
-// pack (find_dlc_bigs) holding the world stream data/content/world/stream/DIST_<stem> or <stem> (Dist_Zen, DLC_DW_MegaCompund: the
-// directory match is case-insensitive). Without either the converted package's textures are used.
-static std::unique_ptr<assets::WorldTextureStream> open_world_textures(const DebugViewerOptions& options) {
-    if (!options.world_textures || options.map.extension() != ".skate" || options.map.stem() == "CreateSkater") return nullptr;
+// ==== world streaming ==== the district's own world stream (find_district_stream): a base district's content/worldDIST_<map stem>.big
+// under the game data, else a DLC pack (find_dlc_bigs) holding the world stream data/content/world/stream/DIST_<stem> or <stem>
+// (Dist_Zen, DLC_DW_MegaCompund: the directory match is case-insensitive).
+std::string DistrictStream::describe() const {
+    return pack.empty() ? (data_dir / "content").string() : pack.string() + ":" + directory;
+}
+std::optional<DistrictStream> find_district_stream(const std::filesystem::path& map, const std::optional<std::filesystem::path>& game_big_dir) {
+    if (map.extension() != ".skate" || map.stem() == "CreateSkater") return std::nullopt;
+    const std::string stem = map.stem().string();
+    std::string key = stem;
+    for (auto& c : key) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    static std::mutex mutex;
+    static std::map<std::string, std::optional<DistrictStream>> cache;
+    static std::optional<std::filesystem::path> remembered; // the last game_big_dir given: callers without one (travel lookups) use it
+    std::optional<std::filesystem::path> big_dir;
+    {
+        std::lock_guard lock(mutex);
+        if (game_big_dir) remembered = game_big_dir;
+        big_dir = remembered;
+        if (big_dir) key += "|" + big_dir->string();
+        if (const auto it = cache.find(key); it != cache.end()) return it->second;
+    }
+    std::optional<DistrictStream> found;
     std::vector<std::filesystem::path> roots;
-    if (options.game_big_dir) roots.push_back(options.game_big_dir->parent_path());
+    if (big_dir) roots.push_back(big_dir->parent_path());
     roots.push_back("private/game-data");
     roots.push_back("../skate 3 data/game/data");
-    const std::string stem = options.map.stem().string();
-    assets::WorldTextureStreamOptions o;
-    o.stream = options.texture_streaming;
-    o.cache_dir = "private/world-streaming"; // the stream index cache (derived from the game's files, regenerated when they change)
-    const auto open = [&](std::unique_ptr<assets::WorldArchive> archive, const std::string& from) -> std::unique_ptr<assets::WorldTextureStream> {
-        try {
-            auto stream = std::make_unique<assets::WorldTextureStream>(std::move(archive), o);
-            const auto st = stream->stats();
-            std::cout << "WORLD_TEXTURES " << stream->district() << " from " << from << ": streamed " << st.streamable_textures << " in " << st.tex_cells
-                      << " Tex cells, index_ms " << st.index_ms << " names_ms " << st.names_ms << (st.index_cached ? " (cached index)" : "") << (o.stream ? "" : " (streaming off)") << '\n';
-            return stream;
-        } catch (const std::exception& e) {
-            std::cout << "WORLD_TEXTURES " << from << " unreadable: " << e.what() << "; the converted package's textures are used\n";
-            return nullptr;
+    roots.push_back("../data"); // the playtest layout's game data (the deck viewer's ../data/big default)
+    for (const auto& root : roots) {
+        std::error_code ec;
+        if (std::filesystem::is_regular_file(root / "content" / ("worldDIST_" + stem + ".big"), ec)) { found = DistrictStream{root, {}, {}}; break; }
+    }
+    if (!found) {
+        std::vector<std::filesystem::path> packs;
+        try { packs = assets::find_dlc_bigs(); } catch (const std::exception&) {}
+        for (const auto& pack : packs) {
+            for (const std::string& dir : {"DIST_" + stem, stem}) {
+                try { assets::WorldArchive probe(assets::WorldStreamLocation{pack, dir}); found = DistrictStream{{}, pack, dir}; break; }
+                catch (const std::exception&) {}
+            }
+            if (found) break;
         }
+        if (found) // the base game's data (db.big, global_locators): the DLC district's start
+            for (const auto& root : roots)
+                if (std::error_code ec; std::filesystem::is_regular_file(root / "big" / "db.big", ec)) { found->data_dir = root; break; }
+    }
+    std::lock_guard lock(mutex);
+    cache[key] = found;
+    return found;
+}
+bool map_available(const std::filesystem::path& map, const std::optional<std::filesystem::path>& game_big_dir) {
+    std::error_code ec;
+    if (map.empty()) return false;
+    if (std::filesystem::is_regular_file(map, ec)) return true;
+    return find_district_stream(map, game_big_dir).has_value();
+}
+namespace {
+std::unique_ptr<assets::WorldArchive> open_district_archive(const DistrictStream& s, const std::string& stem) {
+    if (s.pack.empty()) return std::make_unique<assets::WorldArchive>(s.data_dir, stem);
+    return std::make_unique<assets::WorldArchive>(assets::WorldStreamLocation{s.pack, s.directory});
+}
+// The archive's identity for the load caches (path, size, time): the cached district / collision tree is reused only for the same file.
+std::string district_identity(const DistrictStream& s, const std::string& stem) {
+    const auto file = s.pack.empty() ? s.data_dir / "content" / ("worldDIST_" + stem + ".big") : s.pack;
+    std::error_code ec;
+    const auto size = std::filesystem::file_size(file, ec);
+    const auto stamp = std::filesystem::last_write_time(file, ec).time_since_epoch().count();
+    return "stream|" + std::filesystem::absolute(file).lexically_normal().string() + "|" + s.directory + "|" + std::to_string(size) + "|" + std::to_string(stamp);
+}
+// The district read from its world stream (assets/world_district.hpp), with its start (resolve_district_start, the converter's choice
+// on retail data). The last one read is kept: a CAS visit or a reload of the same archive copies it instead of reading again (the
+// copy is working data: lighting and the upload move parts of it; the textures are shared).
+// `cull`: the district's frustum-cull data (assets/world_cull.hpp), collected from the same read (DistrictLoadOptions::on_asset).
+struct NativeDistrict { assets::District district; std::optional<assets::DistrictStart> start; double ms = 0; bool reused = false;
+                        std::shared_ptr<const assets::WorldCullData> cull; };
+NativeDistrict load_native_district(const DistrictStream& s, const std::string& stem) {
+    static std::mutex mutex;
+    static std::shared_ptr<const NativeDistrict> retained;
+    static std::string retained_identity;
+    const std::string identity = district_identity(s, stem);
+    std::lock_guard lock(mutex);
+    if (retained && retained_identity == identity) { NativeDistrict copy = *retained; copy.reused = true; return copy; }
+    retained.reset(); // one district in memory
+    const auto began = std::chrono::steady_clock::now();
+    auto archive = open_district_archive(s, stem);
+    auto out = std::make_shared<NativeDistrict>();
+    assets::WorldCullCollector cull; // ==== culling ==== TU3's islands / anti-frustum quads from the same decode (research/RENDER_CULL_LOD.md)
+    assets::DistrictLoadOptions load_options;
+    load_options.on_asset = [&](std::string_view stream, const assets::AtocRecord& record, std::span<const std::uint8_t> bytes) {
+        cull.add(stream, record, bytes);
     };
-    for (const auto& root : roots) {
-        const auto big = root / "content" / ("worldDIST_" + stem + ".big");
-        std::error_code ec;
-        if (std::filesystem::is_regular_file(big, ec)) return open(std::make_unique<assets::WorldArchive>(root, stem), big.string());
+    out->district = assets::load_district(*archive, load_options);
+    try { out->cull = std::make_shared<assets::WorldCullData>(cull.finish(archive->table("Pres"), archive->district())); }
+    catch (const std::exception& e) { std::cout << "MAP_ISLANDS cull data unreadable: " << e.what() << '\n'; }
+    if (!s.data_dir.empty()) {
+        try {
+            const auto db = assets::load_attrib_database(s.data_dir / "big" / "db.big");
+            out->start = assets::resolve_district_start(db, s.data_dir, archive->district());
+        } catch (const std::exception& e) { std::cout << "WORLD_DISTRICT start unreadable: " << e.what() << '\n'; }
     }
-    std::vector<std::filesystem::path> packs;
-    try { packs = assets::find_dlc_bigs(); } catch (const std::exception&) {}
-    for (const auto& pack : packs)
-        for (const std::string& dir : {"DIST_" + stem, stem}) {
-            std::unique_ptr<assets::WorldArchive> archive;
-            try { archive = std::make_unique<assets::WorldArchive>(assets::WorldStreamLocation{pack, dir}); } catch (const std::exception&) { continue; }
-            return open(std::move(archive), pack.string() + ":" + dir);
-        }
-    std::cout << "WORLD_TEXTURES no world stream for " << stem << " (worldDIST_" << stem << ".big or a DLC pack); the converted package's textures are used\n";
-    return nullptr;
+    out->ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+    retained = out;
+    retained_identity = identity;
+    return *out;
 }
-
-// ==== culling ==== the district's retail world archive for its cull data (research/RENDER_CULL_LOD.md): content/worldDIST_<map stem>.big
-// beside the --game-data big folder (or a raw "skate 3 data/game/data" up the tree), else the DLC pack holding the world stream
-// DIST_<stem> or <stem> (the same search as open_world_textures). nullptr when there is none.
-static std::unique_ptr<assets::WorldArchive> open_world_archive(const DebugViewerOptions& options) {
-    if (options.map.extension() != ".skate" || options.map.stem() == "CreateSkater") return nullptr;
-    std::vector<std::filesystem::path> roots;
-    if (options.game_big_dir) roots.push_back(options.game_big_dir->parent_path());
-    roots.push_back("private/game-data");
-    roots.push_back("../skate 3 data/game/data");
-    const std::string stem = options.map.stem().string();
-    for (const auto& root : roots) {
-        std::error_code ec;
-        if (std::filesystem::is_regular_file(root / "content" / ("worldDIST_" + stem + ".big"), ec)) return std::make_unique<assets::WorldArchive>(root, stem);
-    }
-    std::vector<std::filesystem::path> packs;
-    try { packs = assets::find_dlc_bigs(); } catch (const std::exception&) {}
-    for (const auto& pack : packs)
-        for (const std::string& dir : {"DIST_" + stem, stem}) {
-            try { return std::make_unique<assets::WorldArchive>(assets::WorldStreamLocation{pack, dir}); } catch (const std::exception&) {}
-        }
-    return nullptr;
-}
+} // namespace
 
 struct DebugViewer::Impl {
     DebugViewerOptions options;
@@ -322,6 +366,7 @@ struct DebugViewer::Impl {
     // ==== world streaming ==== (research/WORLD_STREAMING_TEXTURES.md)
     std::unique_ptr<assets::WorldTextureStream> world_textures;
     std::unordered_map<std::string, std::uint32_t> world_texture_ids; // streamed key -> one-based map texture id
+    std::string district_cache_identity; // the loaded district's source (stream archive / package: path, size, time) for the load caches
     std::optional<std::array<float, 3>> stream_focus_override;
     std::optional<std::array<float, 2>> stream_last_focus;
     std::FILE* frame_times = nullptr; // SKATE3_FRAME_TIMES=<csv>: one line per presented frame (frame interval, stream uploads)
@@ -440,21 +485,29 @@ struct DebugViewer::Impl {
     // the retail world stream the renderer culls HOST blocks.
     std::shared_ptr<const MapCullData> map_cull;
     std::string map_cull_key;
+    std::shared_ptr<const assets::WorldCullData> native_cull; // from the district read (load_native_district), else read on demand
     void attach_map_islands(VisualMapData& data, const assets::SkateMap& map) {
         try {
             const std::string key = map.name + '|' + std::to_string(map.geometry.indices.size()) + '|' + std::to_string(map.geometry.vertices.size());
             if (map_cull_key != key) {
                 map_cull.reset();
                 map_cull_key = key;
-                if (auto archive = open_world_archive(options)) {
+                std::shared_ptr<const assets::WorldCullData> retail = native_cull;
+                std::string from = "the district read";
+                if (!retail)
+                    if (const auto stream = find_district_stream(options.map, options.game_big_dir)) {
+                        auto archive = open_district_archive(*stream, options.map.stem().string());
+                        retail = std::make_shared<assets::WorldCullData>(assets::read_world_cull_data(*archive, 4));
+                        from = archive->big_path().string() + " (slot index)";
+                    }
+                if (retail) {
                     const auto started = std::chrono::steady_clock::now();
-                    const auto retail = assets::read_world_cull_data(*archive, 4);
-                    auto cull = std::make_shared<MapCullData>(map_cull_from_world(map, retail));
-                    std::cout << "MAP_ISLANDS " << map.name << " from " << archive->big_path().string() << ' ' << retail.district << ": " << retail.models
+                    auto cull = std::make_shared<MapCullData>(map_cull_from_world(map, *retail));
+                    std::cout << "MAP_ISLANDS " << map.name << " from " << from << ' ' << retail->district << ": " << retail->models
                               << " models, " << cull->islands.size() << " islands (" << cull->meshes_matched << " meshes matched, " << cull->meshes_unmatched
-                              << " not), " << cull->curtains.size() << " anti-frustum quads; index_ms " << retail.index_ms << " read_ms " << retail.read_ms
-                              << " total_ms " << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count()
-                              << (retail.skipped_models ? " (" + std::to_string(retail.skipped_models) + " multi-model assets left to HOST blocks)" : std::string())
+                              << " not), " << cull->curtains.size() << " anti-frustum quads; index_ms " << retail->index_ms << " read_ms " << retail->read_ms
+                              << " map_ms " << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count()
+                              << (retail->skipped_models ? " (" + std::to_string(retail->skipped_models) + " multi-model assets left to HOST blocks)" : std::string())
                               << '\n';
                     map_cull = std::move(cull);
                 } else std::cout << "MAP_ISLANDS " << map.name << ": no retail world stream (worldDIST_" << map.name << ".big or a DLC pack); HOST cull blocks\n";
@@ -566,6 +619,7 @@ struct DebugViewer::Impl {
 
     void load() {
         const auto start = std::chrono::steady_clock::now();
+        district_cache_identity.clear();
         DecodeOptions decode;
         decode.include_surfaceless_meshes = options.include_surfaceless;
         std::optional<assets::SkateMap> skate;
@@ -579,7 +633,70 @@ struct DebugViewer::Impl {
             Triangle floor; floor.points = {Vec3{-1.f, 0.f, -1.f}, Vec3{1.f, 0.f, -1.f}, Vec3{0.f, 0.f, 1.f}};
             asset.triangles.push_back(floor);
         } else if (options.map.extension() == ".skate") {
-            world_textures = offload([&] { return open_world_textures(options); });
+            const std::string stem = options.map.stem().string();
+            // ==== world streaming ==== the district from its retail world stream (default), else the converted package (HOST fallback)
+            const auto stream = find_district_stream(options.map, options.game_big_dir);
+            std::error_code map_ec;
+            if (!stream && stem != "CreateSkater" && !std::filesystem::is_regular_file(options.map, map_ec))
+                throw std::runtime_error("no world stream for " + stem + " (content/worldDIST_" + stem + ".big under the game data, or a DLC pack) and no " + options.map.string());
+            const bool native_district = stream && !options.skate_package;
+            assets::WorldTextureStreamOptions texture_options;
+            texture_options.stream = options.texture_streaming;
+            native_cull.reset(); // only a district read from its stream carries its cull data
+            if (native_district) {
+                auto native = offload([&] { return load_native_district(*stream, stem); });
+                const auto& st = native.district.stats;
+                std::cout << "WORLD_DISTRICT " << stem << " from " << stream->describe() << (native.reused ? " (kept from the last load)" : "") << ": "
+                          << st.pres_cells << " Pres + " << st.sim_cells << " Sim cells, " << st.models << " models, " << st.meshes << " meshes, "
+                          << st.textures << " textures, " << st.collision_meshes << " collision meshes, " << st.rails << " rails; "
+                          << (st.bytes_read >> 20) << " MB read in " << st.read_ms << " ms, total " << native.ms << " ms, notes " << native.district.notes.size() << '\n';
+                for (std::size_t n = 0; n < native.district.notes.size() && n < 5; ++n) std::cout << "WORLD_DISTRICT note " << native.district.notes[n] << '\n';
+                skate = std::move(native.district.map);
+                native_cull = native.cull;
+                if (native.start) {
+                    skate->spawn = native.start->position;
+                    skate->heading = native.start->heading;
+                    std::cout << "WORLD_DISTRICT start " << native.start->locator << " (" << native.start->source << ") " << skate->spawn[0] << ','
+                              << skate->spawn[1] << ',' << skate->spawn[2] << " heading " << skate->heading << '\n';
+                } else { // HOST: no start locator resolved: above the middle of the geometry
+                    std::array<float, 3> lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
+                    for (const auto& v : skate->geometry.vertices) for (int k = 0; k < 3; ++k) { lo[k] = std::min(lo[k], v.position[k]); hi[k] = std::max(hi[k], v.position[k]); }
+                    skate->spawn = {(lo[0] + hi[0]) * .5f, hi[1] + 2.f, (lo[2] + hi[2]) * .5f};
+                    skate->heading = 0.f;
+                    std::cout << "WORLD_DISTRICT start unresolved: HOST spawn above the geometry's centre\n";
+                }
+                district_cache_identity = district_identity(*stream, stem);
+                if (options.world_textures)
+                    world_textures = offload([&]() -> std::unique_ptr<assets::WorldTextureStream> {
+                        try { return std::make_unique<assets::WorldTextureStream>(open_district_archive(*stream, stem), std::move(native.district.textures), texture_options); }
+                        catch (const std::exception& e) { std::cout << "WORLD_TEXTURES streaming off: " << e.what() << '\n'; return nullptr; }
+                    });
+                if (world_textures) {
+                    const auto ts = world_textures->stats();
+                    std::cout << "WORLD_TEXTURES resident " << ts.resident_textures << " (" << (ts.resident_bytes >> 20) << " MB with mips, " << ts.cube_textures
+                              << " cube maps), " << ts.tex_cells << " Tex cells streamed (cells_ms " << ts.cells_ms << ")" << (texture_options.stream ? "" : " (streaming off)") << '\n';
+                }
+            } else {
+            if (stream && options.world_textures && stem != "CreateSkater") // the stream's originals in place of the package's RGBA
+                world_textures = offload([&]() -> std::unique_ptr<assets::WorldTextureStream> {
+                    try {
+                        auto archive = open_district_archive(*stream, stem);
+                        assets::DistrictLoadOptions textures_only;
+                        textures_only.models = false;
+                        textures_only.collision = false;
+                        auto d = assets::load_district(*archive, textures_only);
+                        std::cout << "WORLD_TEXTURES " << stem << " from " << stream->describe() << ": " << d.textures.size() << " Pres copies read in " << d.stats.total_ms << " ms\n";
+                        return std::make_unique<assets::WorldTextureStream>(std::move(archive), std::move(d.textures), texture_options);
+                    } catch (const std::exception& e) {
+                        std::cout << "WORLD_TEXTURES " << stream->describe() << " unreadable: " << e.what() << "; the converted package's textures are used\n";
+                        return nullptr;
+                    }
+                });
+            if (stem != "CreateSkater") {
+                std::error_code ec;
+                district_cache_identity = "skate|" + std::filesystem::absolute(options.map).lexically_normal().string() + "|" + std::to_string(std::filesystem::file_size(options.map, ec)) +
+                                          "|" + std::to_string(std::filesystem::last_write_time(options.map, ec).time_since_epoch().count());
+            }
             skate = offload([&] {
                 assets::SkateLoadOptions load;load.render_only_collision=options.map.stem()=="CreateSkater";
                 if(load.render_only_collision)return assets::load_skate_map(options.map,load);
@@ -608,16 +725,12 @@ struct DebugViewer::Impl {
                 return *retained;
             });
             if (world_textures) { // ==== world streaming ==== the stored format and mips in place of the converted RGBA
-                const auto waited = std::chrono::steady_clock::now();
-                world_textures->wait_resident(); // decoded in the background while the package loaded
-                const auto rst = world_textures->stats();
-                std::cout << "WORLD_TEXTURES resident " << rst.resident_textures << " (" << (rst.resident_bytes >> 20) << " MB with mips) resident_ms "
-                          << rst.resident_ms << " waited_ms " << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - waited).count() << '\n';
                 std::size_t originals = 0;
                 for (auto& t : skate->textures)
                     if (auto g = world_textures->resident(t.name)) { t.original = std::move(g); ++originals; }
                 std::cout << "WORLD_TEXTURES " << originals << " of " << skate->textures.size() << " package textures replaced by the originals\n";
             }
+            } // the package (HOST fallback)
             const auto rwcm = std::find_if(skate->extensions.begin(), skate->extensions.end(), [](const auto& e) {
                 return std::string_view(e.tag.data(), 4) == "RWCM" && e.schema == 1;
             });
@@ -778,9 +891,13 @@ struct DebugViewer::Impl {
             asset.name = skate->name;
             asset.spawn = {skate->spawn[0], skate->spawn[1], skate->spawn[2]};
             asset.heading = skate->heading;
-            std::cout << "SKATE package v" << skate->version << " materials=" << skate->materials.size()
-                      << " textures=" << skate->textures.size() << " triangles=" << skate->geometry.indices.size() / 3
-                      << " [CONVERTED INTERMEDIATE - not the parity asset path]\n";
+            if (skate->frames_applied)
+                std::cout << "WORLD_DISTRICT map materials=" << skate->materials.size() << " textures=" << skate->textures.size()
+                          << " triangles=" << skate->geometry.indices.size() / 3 << " [retail world stream]\n";
+            else
+                std::cout << "SKATE package v" << skate->version << " materials=" << skate->materials.size()
+                          << " textures=" << skate->textures.size() << " triangles=" << skate->geometry.indices.size() / 3
+                          << " [CONVERTED INTERMEDIATE - not the parity asset path]\n";
         } else {
             asset = offload([&] { return load_collision_asset(options.map, decode); });
         }
@@ -896,21 +1013,16 @@ struct DebugViewer::Impl {
         // The district collision tree is immutable during gameplay. Keep one
         // original tree across CAS visits instead of rebuilding >1M triangles.
         static std::shared_ptr<CollisionWorld> retained_district_collision;
-        static std::filesystem::path retained_collision_path;
-        static std::filesystem::file_time_type retained_collision_stamp;
-        static std::uintmax_t retained_collision_size=0;
+        static std::string retained_collision_identity; // ==== world streaming ==== the stream archive's or the package's (path, size, time)
         static bool retained_collision_surfaceless=false;
-        const bool district=!options.placeholder_world&&options.map.extension()==".skate"&&options.map.stem()!="CreateSkater";
-        const auto collision_path=district?std::filesystem::absolute(options.map).lexically_normal():std::filesystem::path{};
-        const auto stamp=district?std::filesystem::last_write_time(options.map):std::filesystem::file_time_type{};
-        const auto size=district?std::filesystem::file_size(options.map):0;
-        if(district&&retained_district_collision&&retained_collision_path==collision_path&&retained_collision_stamp==stamp&&retained_collision_size==size&&retained_collision_surfaceless==options.include_surfaceless){
+        const bool district=!options.placeholder_world&&!district_cache_identity.empty();
+        if(district&&retained_district_collision&&retained_collision_identity==district_cache_identity&&retained_collision_surfaceless==options.include_surfaceless){
             world=retained_district_collision;
             offload([&]{asset={};return true;});
             std::cout<<"LOADING reused district collision tree\n";
         }else{
             world=offload([&]{return std::make_shared<CollisionWorld>(std::move(asset));});
-            if(district){retained_district_collision=world;retained_collision_path=collision_path;retained_collision_stamp=stamp;retained_collision_size=size;retained_collision_surfaceless=options.include_surfaceless;}
+            if(district){retained_district_collision=world;retained_collision_identity=district_cache_identity;retained_collision_surfaceless=options.include_surfaceless;}
         }
         world->set_dynamic(std::move(load_dynamic_triangles)); // ==== object dropper ==== also clears a cached world's previous props
         const CollisionAsset& a = world->asset();
@@ -1062,7 +1174,7 @@ struct DebugViewer::Impl {
             world_texture_ids.clear();
             if (skate && world_textures) // map texture ids are one-based in upload order: the map's own textures come first
                 for (std::size_t i = 0; i < skate->textures.size(); ++i)
-                    if (world_textures->streamable(skate->textures[i].name)) world_texture_ids.emplace(skate->textures[i].name, static_cast<std::uint32_t>(i + 1));
+                    if (world_textures->known(skate->textures[i].name)) world_texture_ids.emplace(skate->textures[i].name, static_cast<std::uint32_t>(i + 1));
             const std::array<float, 3> map_spawn = skate ? skate->spawn : std::array<float, 3>{};
             if(skate)textures=std::move(skate->textures);
             if(skater)textures.insert(textures.end(),std::make_move_iterator(skater->textures.begin()),std::make_move_iterator(skater->textures.end()));

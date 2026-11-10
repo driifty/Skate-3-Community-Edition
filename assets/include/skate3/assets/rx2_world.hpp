@@ -380,6 +380,8 @@ public:
     void bind_entries(StreamSlotIndex&) const;
     // A whole cell file (SFIL) of the index.
     std::vector<std::uint8_t> read_cell(const StreamSlotIndex&, std::uint32_t cell) const;
+    // A whole cell file by stem ("cPres_-350_-1050_high"), as stored (the SFIL bytes).
+    std::vector<std::uint8_t> read_cell_file(std::string_view cell) const;
     // A file of the stream directory by name ("DIST_University_Tex.xss"); empty when absent.
     std::vector<std::uint8_t> read_stream_file(std::string_view file_name) const;
 

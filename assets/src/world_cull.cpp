@@ -132,45 +132,32 @@ void parse_world_cull_asset(std::span<const std::uint8_t> cpu, std::uint64_t ass
     model_found = true;
 }
 
-WorldCullData read_world_cull_data(WorldArchive& archive, unsigned workers) {
-    using clock = std::chrono::steady_clock;
-    WorldCullData out;
-    out.district = archive.district();
-    const auto started = clock::now();
-    const AtocTable& table = archive.table("Pres");
-    if (table.records.empty()) throw std::runtime_error("WORLD_CULL: " + archive.district() + " has no Pres stream");
-    const StreamSlotIndex index = archive.index_slots("Pres");
-    out.index_ms = std::chrono::duration<double, std::milli>(clock::now() - started).count();
-    // Model and simulation assets in ATOC order (anti-frustum data sits in both; render-cull-antifrustum.md 2).
-    std::vector<const StreamSlotRef*> refs;
-    std::vector<std::uint64_t> ids;
-    for (const AtocRecord& rec : table.records) {
-        if (rec.asset_type != kAtocModel && rec.asset_type != kAtocSimulation) continue;
-        const auto it = index.first.find(rec.asset_id);
-        if (it == index.first.end()) continue;
-        if (std::find(ids.begin(), ids.end(), rec.asset_id) != ids.end()) continue;
-        refs.push_back(&it->second);
-        ids.push_back(rec.asset_id);
-    }
-    struct Result { WorldCullData data; bool model = false, quads = false, several = false; std::string error; };
-    std::vector<Result> results(refs.size());
-    std::atomic<std::size_t> next{0};
-    const auto work = [&] {
-        for (std::size_t i; (i = next.fetch_add(1)) < refs.size();) {
-            try {
-                const auto cpu = archive.read_asset(index, *refs[i], true);
-                parse_world_cull_asset(cpu, ids[i], 0, 0, results[i].data, results[i].model, results[i].quads, results[i].several);
-            } catch (const std::exception& e) {
-                results[i].error = e.what();
-            }
+void WorldCullCollector::add(std::string_view stream, const AtocRecord& record, std::span<const std::uint8_t> bytes) {
+    if (stream != "Pres" || (record.asset_type != kAtocModel && record.asset_type != kAtocSimulation)) return;
+    Result r;
+    try {
+        std::span<const std::uint8_t> cpu = bytes;
+        if (bytes.size() >= 0x48 && std::memcmp(bytes.data(), "\x89RW4", 4) == 0) {
+            const std::uint32_t base = Reader{bytes}.u32(0x44); // the GPU data's base = the CPU section's size (rx2_world.hpp Rx2Header)
+            if (base > 0 && base < bytes.size()) cpu = bytes.first(base);
         }
-    };
-    std::vector<std::thread> threads;
-    for (unsigned t = 1; t < std::max(1u, workers); ++t) threads.emplace_back(work);
-    work();
-    for (auto& t : threads) t.join();
+        parse_world_cull_asset(cpu, record.asset_id, 0, 0, r.data, r.model, r.quads, r.several);
+    } catch (const std::exception& e) {
+        r.error = e.what();
+    }
+    std::lock_guard lock(mutex_);
+    results_.emplace(record.asset_id, std::move(r));
+}
+
+WorldCullData WorldCullCollector::finish(const AtocTable& pres, std::string district) {
+    WorldCullData out;
+    out.district = std::move(district);
+    std::lock_guard lock(mutex_);
     std::uint32_t model = 0, tree = 0;
-    for (Result& r : results) {
+    for (const AtocRecord& rec : pres.records) {
+        const auto it = results_.find(rec.asset_id);
+        if (it == results_.end()) continue;
+        Result& r = it->second;
         if (!r.error.empty()) throw std::runtime_error(r.error);
         ++out.assets_read;
         if (r.several) ++out.skipped_models;
@@ -188,9 +175,48 @@ WorldCullData read_world_cull_data(WorldArchive& archive, unsigned workers) {
             }
             ++tree;
         }
+        results_.erase(it); // an asset id listed twice in the table counts once
     }
     out.models = model;
-    out.read_ms = std::chrono::duration<double, std::milli>(clock::now() - started).count() - out.index_ms;
+    return out;
+}
+
+WorldCullData read_world_cull_data(WorldArchive& archive, unsigned workers) {
+    using clock = std::chrono::steady_clock;
+    const auto started = clock::now();
+    const AtocTable& table = archive.table("Pres");
+    if (table.records.empty()) throw std::runtime_error("WORLD_CULL: " + archive.district() + " has no Pres stream");
+    const StreamSlotIndex index = archive.index_slots("Pres");
+    const double index_ms = std::chrono::duration<double, std::milli>(clock::now() - started).count();
+    // Model and simulation assets (anti-frustum data sits in both; render-cull-antifrustum.md 2), CPU sections only.
+    std::vector<std::pair<const AtocRecord*, const StreamSlotRef*>> refs;
+    for (const AtocRecord& rec : table.records) {
+        if (rec.asset_type != kAtocModel && rec.asset_type != kAtocSimulation) continue;
+        if (const auto it = index.first.find(rec.asset_id); it != index.first.end()) refs.emplace_back(&rec, &it->second);
+    }
+    WorldCullCollector collector;
+    std::atomic<std::size_t> next{0};
+    std::mutex error_mutex;
+    std::string error;
+    const auto work = [&] {
+        for (std::size_t i; (i = next.fetch_add(1)) < refs.size();) {
+            try {
+                const auto cpu = archive.read_asset(index, *refs[i].second, true);
+                collector.add("Pres", *refs[i].first, cpu);
+            } catch (const std::exception& e) {
+                std::lock_guard lock(error_mutex);
+                if (error.empty()) error = e.what();
+            }
+        }
+    };
+    std::vector<std::thread> threads;
+    for (unsigned t = 1; t < std::max(1u, workers); ++t) threads.emplace_back(work);
+    work();
+    for (auto& t : threads) t.join();
+    if (!error.empty()) throw std::runtime_error(error);
+    WorldCullData out = collector.finish(table, archive.district());
+    out.index_ms = index_ms;
+    out.read_ms = std::chrono::duration<double, std::milli>(clock::now() - started).count() - index_ms;
     return out;
 }
 
