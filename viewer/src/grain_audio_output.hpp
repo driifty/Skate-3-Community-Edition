@@ -722,6 +722,9 @@ public:
         if (!mixmap_) return;
         constexpr auto music = mixmap_keys::obj(0, 1, 0);
         mixmap_->set_input(music, 5, playing ? 32767 : 0);
+        // in0 = the music emitter zone's attenuation term, 32767 with no zone (the port places no music zones yet);
+        // in1 / in2 (inside the zone's inner radius, latched) stay 0 outside zones (sounds-music-modes-tu3.md section 6).
+        mixmap_->set_input(music, 0, 32767);
         mixmap_->set_input(mixmap_keys::master, 1, static_cast<std::int32_t>(std::lround(std::clamp(music_volume, 0.f, 1.f) * 32767.f)));
     }
     // SFXObj_Music volume output `vol_type` (eMusicVolType 0..8, the mVol array CalcVolume indexes), 0..32767.
