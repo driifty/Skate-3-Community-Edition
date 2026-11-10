@@ -15,6 +15,11 @@ refreshed in place, NOT zipped.
   private\game-data\content [retail world stream], water 0 unresolved, PROXY_WORLD 230 proxy cells, MAP_ISLANDS from the
   district read, validation_messages=0, SHUTDOWN clean. The run's private\career-progress.s3host (new, not there before)
   moved to the coordinator scratchpad smoke-104707. Previous exe / launch.bat / README in scratchpad playtest-before-e54919d.
+- No audio (user: "some how theres audio in the build you made make sure it has no audio please"): launch.bat now passes
+  --mute-audio (skips every gameplay sound and the FE sounds). The sound the user heard was BOARD_AUDIO / AEMS_ROLLING: the
+  playtest ships no decoded audio, but resolve_demo_asset (pause_menu_host.hpp) walks up 8 folders from the exe, so the copy
+  inside the repo (build-dist\...) found the repo's private\game-audio. A run via C:\S3PT or a tester's copy would not.
+  Smoke from the in-repo path: no BOARD_AUDIO / AEMS_* lines, SHUTDOWN clean, validation 0. README: "No sound in this build".
 
 BUG SCAN (2026-11-10, Claude side session, branch `bug-scan` off main 1363d6b, worktree `..\skate3-bug-scan`, build
 `.TESTING BUILDS\builds\bug-scan`; user: "setup a bug scanning session its only job scower the code weve already got inplace
