@@ -415,6 +415,11 @@ below-normal priority, one hidden viewer, at most 3 builds machine-wide (scripts
 
 (Updated 2026-11-10 night; done since: rattle, clothing, bail body hits, hands, manual landing, push lift, seams, rolling
 layers, Treatment / teleport static, world emitters, random one-shots, music zones, Replay Editor cues.)
+0. FIRST (user, 2026-11-10 bedtime): "you're always playing the in-air sound as soon as I'm off the floor; I think it
+   should fade in". Check how TU3 fades in the air sounds instead of starting them at full: WheelsAudio (wheel spin,
+   ProcessWheels 824CDD28 starts on the in-air edge; does its MixMap output 1 have an attack envelope, or a Wheels
+   submix Gai0 / GainFader ramp?), the Treatment pre-landing stream, sense-of-speed wind, and the MixMap EvtMixCtl
+   envelopes on the air inputs. Compare with the port's start-at-level behaviour.
 1. Music: a PathFinder event executor in path_mpf.hpp (spec: side-session-notes `sounds-pathfinder-events.md`; DJ songs
    use the start-marker shortcut today), the DJ x3 stinger / multiplier layers, chase (game.mpf, needs a security-chase state in the port) and race
    (needs playable races), challenge replay excerpts (ipod.mpf section 2, event 0x37F4CB), overlays.big stingers,
