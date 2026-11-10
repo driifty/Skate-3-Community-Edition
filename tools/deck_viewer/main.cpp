@@ -9486,7 +9486,7 @@ int main(int argc,char** argv){
         }
         if(arrival->leave_scene&&saved_arguments.empty()&&!arrival->character.empty()){
             const auto gameplay=viewer::host::resolve_demo_asset("private/University.skate");
-            if(!std::filesystem::exists(gameplay)){std::cerr<<"Free Play requires a converted gameplay district, private/University.skate\n";return 1;}
+            if(!viewer::map_available(gameplay)){std::cerr<<"Free Play requires University's world stream (content/worldDIST_University.big) or private/University.skate\n";return 1;}
             saved_arguments=arguments;saved_arguments[2]=gameplay.string();
             for(std::size_t i=3;i<saved_arguments.size();){
                 const auto& a=saved_arguments[i];const bool flag=a=="--scene-picker";

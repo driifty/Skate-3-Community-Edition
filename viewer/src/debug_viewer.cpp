@@ -18,12 +18,14 @@
 #include "skate3/assets/world_district.hpp"
 #include "skate3/assets/attrib_vlt.hpp"
 #include <mutex>
+#include <limits>
 #include "skate3/assets/cas_sources.hpp"
 #include "win32_window.hpp"
 #include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <windows.h>
+#include <psapi.h>
 #include <share.h>
 #include <algorithm>
 #include <bit>
@@ -191,7 +193,79 @@ std::string district_identity(const DistrictStream& s, const std::string& stem) 
 // The district read from its world stream (assets/world_district.hpp), with its start (resolve_district_start, the converter's choice
 // on retail data). The last one read is kept: a CAS visit or a reload of the same archive copies it instead of reading again (the
 // copy is working data: lighting and the upload move parts of it; the textures are shared).
-struct NativeDistrict { assets::District district; std::optional<assets::DistrictStart> start; double ms = 0; bool reused = false; };
+// HOST: the converter's spawn for a district without a start locator (map_writer.py SpawnSelector, kept so the native district lands
+// where its converted package did): districts at most 500 m across take ground_spawn (the walkable ground nearest the area-weighted
+// centre of the flat surfaces: the lowest surface at its XZ, 2.5 m headroom, no ground over 1 m lower within 25 m; first 512
+// candidates by distance), else the upward triangle whose centroid is nearest the origin; 1 m above the surface.
+std::optional<std::array<float, 3>> converter_spawn(const std::vector<Triangle>& triangles) {
+    struct T { std::array<double, 3> a, ab, ac, low, high, centre; double length, cross_y, det; };
+    std::vector<T> all;
+    all.reserve(triangles.size());
+    std::array<double, 3> lo{1e300, 1e300, 1e300}, hi{-1e300, -1e300, -1e300};
+    for (const auto& tri : triangles) {
+        T o{};
+        const std::array<double, 3> a{tri.points[0].x, tri.points[0].y, tri.points[0].z}, b{tri.points[1].x, tri.points[1].y, tri.points[1].z},
+            c{tri.points[2].x, tri.points[2].y, tri.points[2].z};
+        for (int k = 0; k < 3; ++k) {
+            o.a[k] = a[k]; o.ab[k] = b[k] - a[k]; o.ac[k] = c[k] - a[k];
+            o.low[k] = std::min({a[k], b[k], c[k]}); o.high[k] = std::max({a[k], b[k], c[k]}); o.centre[k] = (a[k] + b[k] + c[k]) / 3;
+            lo[k] = std::min(lo[k], o.low[k]); hi[k] = std::max(hi[k], o.high[k]);
+        }
+        const double cx = o.ab[1] * o.ac[2] - o.ab[2] * o.ac[1], cy = o.ab[2] * o.ac[0] - o.ab[0] * o.ac[2], cz = o.ab[0] * o.ac[1] - o.ab[1] * o.ac[0];
+        o.length = std::sqrt(cx * cx + cy * cy + cz * cz);
+        o.cross_y = cy;
+        o.det = o.ab[0] * o.ac[2] - o.ac[0] * o.ab[2];
+        all.push_back(o);
+    }
+    if (all.empty()) return std::nullopt;
+    if (std::max(hi[0] - lo[0], hi[2] - lo[2]) <= 500.) { // ground_spawn
+        std::vector<std::size_t> flat;
+        double wx = 0, wz = 0, w = 0;
+        for (std::size_t i = 0; i < all.size(); ++i)
+            if (all[i].length >= 4 && std::fabs(all[i].cross_y) >= .9 * all[i].length) {
+                flat.push_back(i);
+                wx += all[i].centre[0] * all[i].length; wz += all[i].centre[2] * all[i].length; w += all[i].length;
+            }
+        if (!flat.empty()) {
+            const double mx = wx / w, mz = wz / w;
+            std::vector<std::size_t> order(flat.size());
+            std::iota(order.begin(), order.end(), std::size_t{0});
+            const auto d2 = [&](std::size_t k) { const auto& c = all[flat[k]].centre; return (c[0] - mx) * (c[0] - mx) + (c[2] - mz) * (c[2] - mz); };
+            std::stable_sort(order.begin(), order.end(), [&](std::size_t x, std::size_t y) { return d2(x) < d2(y); });
+            for (std::size_t n = 0; n < order.size() && n < 512; ++n) {
+                const auto& p = all[flat[order[n]]].centre;
+                const double x = p[0], y = p[1], z = p[2];
+                double nearest_low = 1e300;
+                for (const auto f : flat)
+                    if (all[f].low[0] <= x + 25 && all[f].high[0] >= x - 25 && all[f].low[2] <= z + 25 && all[f].high[2] >= z - 25)
+                        nearest_low = std::min(nearest_low, all[f].low[1]);
+                if (nearest_low < y - 1.) continue;
+                bool lower = false;
+                double above = 1e300;
+                for (const auto& o : all) {
+                    if (!(o.low[0] <= x && x <= o.high[0] && o.low[2] <= z && z <= o.high[2]) || std::fabs(o.det) < 1e-12) continue;
+                    const double dx = x - o.a[0], dz = z - o.a[2];
+                    const double first = (dx * o.ac[2] - o.ac[0] * dz) / o.det, second = (o.ab[0] * dz - dx * o.ab[2]) / o.det;
+                    if (!(first >= -1e-5 && second >= -1e-5 && first + second <= 1.00001)) continue;
+                    const double h = o.a[1] + first * o.ab[1] + second * o.ac[1];
+                    if (h < y - .05) lower = true;
+                    if (h > y + .05) above = std::min(above, h);
+                }
+                if (lower || above - y < 2.5) continue;
+                return std::array<float, 3>{static_cast<float>(x), static_cast<float>(y + 1.), static_cast<float>(z)};
+            }
+        }
+    }
+    double best = std::numeric_limits<double>::infinity(); // the upward triangle nearest the origin
+    std::optional<std::array<float, 3>> out;
+    for (const auto& o : all) {
+        if (!(o.length >= 4 && o.cross_y >= .9 * o.length)) continue;
+        const double s = o.centre[0] * o.centre[0] + o.centre[2] * o.centre[2];
+        if (s < best) { best = s; out = std::array<float, 3>{static_cast<float>(o.centre[0]), static_cast<float>(o.centre[1] + 1.), static_cast<float>(o.centre[2])}; }
+    }
+    return out;
+}
+struct NativeDistrict { assets::District district; std::optional<assets::DistrictStart> start; std::optional<assets::WorldSky> sky; std::string sky_error; double ms = 0; bool reused = false; };
 NativeDistrict load_native_district(const DistrictStream& s, const std::string& stem) {
     static std::mutex mutex;
     static std::shared_ptr<const NativeDistrict> retained;
@@ -206,8 +280,13 @@ NativeDistrict load_native_district(const DistrictStream& s, const std::string& 
     out->district = assets::load_district(*archive);
     if (!s.data_dir.empty()) {
         try {
-            const auto db = assets::load_attrib_database(s.data_dir / "big" / "db.big");
-            out->start = assets::resolve_district_start(db, s.data_dir, archive->district());
+            // a DLC world: its `world` / fe_locations rows are in the packs' vaults, its locators and sky in its pack
+            const auto db = s.pack.empty() ? assets::load_attrib_database(s.data_dir / "big" / "db.big")
+                                           : assets::load_attrib_database_with_dlc(s.data_dir / "big" / "db.big", assets::find_dlc_bigs());
+            const std::vector<std::filesystem::path> packs = s.pack.empty() ? std::vector<std::filesystem::path>{} : std::vector<std::filesystem::path>{s.pack};
+            out->start = assets::resolve_district_start(db, s.data_dir, archive->district(), packs);
+            try { out->sky = assets::load_world_sky(db, s.data_dir / "big", archive->district(), packs); } // the world row's sky (TU3 sub_828A1460)
+            catch (const std::exception& e) { out->sky_error = e.what(); }
         } catch (const std::exception& e) { std::cout << "WORLD_DISTRICT start unreadable: " << e.what() << '\n'; }
     }
     out->ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
@@ -356,6 +435,7 @@ struct DebugViewer::Impl {
     // ==== world streaming ==== (research/WORLD_STREAMING_TEXTURES.md)
     std::unique_ptr<assets::WorldTextureStream> world_textures;
     std::unordered_map<std::string, std::uint32_t> world_texture_ids; // streamed key -> one-based map texture id
+    std::optional<assets::WorldSky> native_sky; // the world row's sky read from the game data (native districts)
     std::string district_cache_identity; // the loaded district's source (stream archive / package: path, size, time) for the load caches
     std::optional<std::array<float, 3>> stream_focus_override;
     std::optional<std::array<float, 2>> stream_last_focus;
@@ -562,6 +642,7 @@ struct DebugViewer::Impl {
     void load() {
         const auto start = std::chrono::steady_clock::now();
         district_cache_identity.clear();
+        native_sky.reset();
         DecodeOptions decode;
         decode.include_surfaceless_meshes = options.include_surfaceless;
         std::optional<assets::SkateMap> skate;
@@ -582,6 +663,7 @@ struct DebugViewer::Impl {
             if (!stream && stem != "CreateSkater" && !std::filesystem::is_regular_file(options.map, map_ec))
                 throw std::runtime_error("no world stream for " + stem + " (content/worldDIST_" + stem + ".big under the game data, or a DLC pack) and no " + options.map.string());
             const bool native_district = stream && !options.skate_package;
+            bool native_start_unresolved = false;
             assets::WorldTextureStreamOptions texture_options;
             texture_options.stream = options.texture_streaming;
             if (native_district) {
@@ -598,14 +680,10 @@ struct DebugViewer::Impl {
                     skate->heading = native.start->heading;
                     std::cout << "WORLD_DISTRICT start " << native.start->locator << " (" << native.start->source << ") " << skate->spawn[0] << ','
                               << skate->spawn[1] << ',' << skate->spawn[2] << " heading " << skate->heading << '\n';
-                } else { // HOST: no start locator resolved: above the middle of the geometry
-                    std::array<float, 3> lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
-                    for (const auto& v : skate->geometry.vertices) for (int k = 0; k < 3; ++k) { lo[k] = std::min(lo[k], v.position[k]); hi[k] = std::max(hi[k], v.position[k]); }
-                    skate->spawn = {(lo[0] + hi[0]) * .5f, hi[1] + 2.f, (lo[2] + hi[2]) * .5f};
-                    skate->heading = 0.f;
-                    std::cout << "WORLD_DISTRICT start unresolved: HOST spawn above the geometry's centre\n";
-                }
+                } else native_start_unresolved = true; // the converter's geometric rule on the collision, below
                 district_cache_identity = district_identity(*stream, stem);
+                native_sky = std::move(native.sky);
+                if (!native_sky) std::cout << "WORLD_DISTRICT sky not read from the game data" << (native.sky_error.empty() ? std::string(" (no world row names one)") : ": " + native.sky_error) << '\n';
                 if (options.world_textures)
                     world_textures = offload([&]() -> std::unique_ptr<assets::WorldTextureStream> {
                         try { return std::make_unique<assets::WorldTextureStream>(open_district_archive(*stream, stem), std::move(native.district.textures), texture_options); }
@@ -684,6 +762,13 @@ struct DebugViewer::Impl {
                 }
             }
             else asset = offload([&] { return decode_rwcmset(rwcm->payload, decode); });
+            if (native_start_unresolved) { // HOST (map_writer's SpawnSelector, as the converted package chose it): no start locator
+                const auto at = converter_spawn(asset.triangles);
+                skate->spawn = at.value_or(std::array<float, 3>{0.f, 0.f, 0.f});
+                skate->heading = 0.f;
+                std::cout << "WORLD_DISTRICT start unresolved: the converter's geometric spawn " << skate->spawn[0] << ',' << skate->spawn[1] << ','
+                          << skate->spawn[2] << (at ? "" : " (none found: origin)") << '\n';
+            }
             for (const auto& e : skate->extensions)
                 if (std::string_view(e.tag.data(), 4) == "WMET") map_grind_extensions.push_back(e);
             std::size_t park_pieces_retail = 0, park_pieces_visible = 0, park_pieces_fused = 0;
@@ -1024,7 +1109,7 @@ struct DebugViewer::Impl {
         }
         #if SKATE3_HAS_NATIVE_WORLD
         if(skate && options.game_big_dir && options.native_world){
-            try{world_lighting=offload([&]{return load_retail_world_materials(*skate,*options.game_big_dir,options.shadow_location);});}
+            try{world_lighting=offload([&]{return load_retail_world_materials(*skate,*options.game_big_dir,options.shadow_location,native_sky?&*native_sky:nullptr);});}
             catch(const std::exception& e){std::cout<<"NATIVE_WORLD unavailable: "<<e.what()<<'\n';}
         }
         #endif
@@ -1174,6 +1259,13 @@ struct DebugViewer::Impl {
         std::cout << "device=" << renderer->device_name() << " msaa=" << renderer->msaa_samples() << "x load_ms="
                   << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count()
                   << '\n';
+        { // ==== world streaming ==== process memory after the load (native district vs package comparisons)
+            PROCESS_MEMORY_COUNTERS_EX pm{};
+            pm.cb = sizeof(pm);
+            if (K32GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pm), sizeof(pm)))
+                std::cout << "LOAD_MEMORY private_mb=" << (pm.PrivateUsage >> 20) << " working_set_mb=" << (pm.WorkingSetSize >> 20)
+                          << " peak_working_set_mb=" << (pm.PeakWorkingSetSize >> 20) << '\n';
+        }
         if (options.print_controls && options.debug_controls) print_controls();
         if(options.loading_tick)options.loading_tick();
 

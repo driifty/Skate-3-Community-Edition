@@ -18,6 +18,18 @@ worktree `..\skate3-world-streaming`, build `.TESTING BUILDS\builds\world-stream
 NOT merged, NOT pushed; user: "implement all of the stuff you just said about lods, frustum culling streaming and texture gpu memory",
 this session has the texture memory + streaming half, session cull-lod the draw side). Running log with addresses and numbers:
 research/WORLD_STREAMING_TEXTURES.md; TU3 decompile report: side-session notes world-streaming-tu3.md.
+- SECOND STEP (user, relayed: "reading the data directly from skate 3s bigs not like converting it then reading it, our game should
+  be able to run of retail game files"): the district is read from its retail world stream at run time (assets/world_district.cpp
+  load_district + resolve_district_start; research log sections 8-9): geometry, materials, lightmaps, vertex frames, RWCM collision,
+  WMET rails, start, sky (byte-identical to private/retail-sky), textures. A map path <District>.skate only names the district (the file need not exist); the converted .skate
+  is a HOST fallback behind --skate-package. All 10 base districts are field-identical to their packages (materials, indices, rails,
+  collision bytes, start) except environmentsimple.default normals / frames (natively every vertex takes its stored RX2 frame).
+  University reads in 0.48 s (237 MB), DownTown 1.2 s (308 MB). The texture stream has no slot index and no .s3wsi cache any more
+  (cells read whole on request, cube maps stream too). Travel / Free Play / the playtest launch accept a district with a stream and
+  no .skate (viewer::map_available, WorldDirectory::map). DLC worlds: the packs' vaults + locators give 4 of 7 their authored start
+  (their packages had geometric spawns); the other 3 take map_writer's geometric rule as before. Measurements: research log 5.6.
+  Blockers still needing converted / private files (water, worlds.tsv, missions, characters, animation copies, UI, audio):
+  research log section 9; full inventory side-session notes world-streaming-converted-deps.md.
 - District textures now come from the game's own world streams (content/worldDIST_<map>.big, DLC packs for DLC worlds): the stored
   DXT1/3/5, DXN, 565, 8888, 8 data with every stored mip (assets/xenos_texture: untile, byte swap, packed tails; 2,735 / 2,735
   University layouts equal their resource sizes, level 0 byte-identical to University.skate for 2,045 / 2,046), uploaded as Vulkan

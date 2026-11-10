@@ -5,6 +5,7 @@
 // vendor/utt/mdl_parser/parser.py. The SHA-256 and float-repr helpers are the ones park_models.cpp uses.
 #include "skate3/assets/world_district.hpp"
 #include "skate3/assets/attrib_vlt.hpp"
+#include "skate3/assets/big_archive.hpp"
 #include "skate3/assets/park_world_data.hpp"
 
 #include <algorithm>
@@ -862,7 +863,8 @@ District load_district(WorldArchive& world, const DistrictLoadOptions& options) 
     return district;
 }
 
-std::optional<DistrictStart> resolve_district_start(const AttribDatabase& db, const std::filesystem::path& data_dir, std::string_view stream) {
+std::optional<DistrictStart> resolve_district_start(const AttribDatabase& db, const std::filesystem::path& data_dir, std::string_view stream,
+                                                   const std::vector<std::filesystem::path>& packs) {
     const std::uint64_t world_class = attrib_hash64("world"), fe_class = attrib_hash64("fe_locations");
     const std::uint64_t start_field = 0x3735C5C12E8E7AE1ull, stream_field = attrib_hash64("WorldStream");
     const auto text_of = [&](const AttribCollection& c, std::uint64_t field) -> std::string {
@@ -902,8 +904,10 @@ std::optional<DistrictStart> resolve_district_start(const AttribDatabase& db, co
         for (const auto& c : db.collections()) {
             if (c.class_key != fe_class) continue;
             const auto w = db.resolve_field(c, attrib_hash64("World"));
-            if (!w || !w->value || w->value->raw.size() < 24) continue;
-            if (lower(stream_of_world(w->value->refspec().key)) != want) continue;
+            if (!w || !w->value || w->value->raw.size() < 8) continue;
+            std::uint64_t world_key = 0; // the reference's first 8 bytes (map_starts: int(data[:16], 16))
+            for (int k = 0; k < 8; ++k) world_key = world_key << 8 | w->value->raw[static_cast<std::size_t>(k)];
+            if (lower(stream_of_world(world_key)) != want) continue;
             found.insert(location_of(c));
             key = db.name(c.key);
         }
@@ -923,6 +927,21 @@ std::optional<DistrictStart> resolve_district_start(const AttribDatabase& db, co
                 if (l.name == locator && std::find(matrices.begin(), matrices.end(), l.rows) == matrices.end()) matrices.push_back(l.rows);
         } catch (const std::exception&) {}
     }
+    for (const auto& pack_path : packs) { // a DLC world's locators: data/content/global_locators/**/<stream>/*.rx2 inside its pack
+        try {
+            const BigArchive pack(pack_path);
+            for (const auto& e : pack.entries()) {
+                std::string path = lower(e.path);
+                std::replace(path.begin(), path.end(), '\\', '/');
+                const auto slash = path.rfind('/');
+                if (path.find("global_locators/") == std::string::npos || !path.ends_with(".rx2") || slash == std::string::npos) continue;
+                const auto dir = path.rfind('/', slash - 1);
+                if (path.substr(dir + 1, slash - dir - 1) != want) continue;
+                for (const auto& l : parse_arena_locations(pack.read(e)))
+                    if (l.name == locator && std::find(matrices.begin(), matrices.end(), l.rows) == matrices.end()) matrices.push_back(l.rows);
+            }
+        } catch (const std::exception&) {}
+    }
     if (matrices.size() != 1) return std::nullopt;
     DistrictStart start;
     start.position = matrices[0][3];
@@ -930,6 +949,89 @@ std::optional<DistrictStart> resolve_district_start(const AttribDatabase& db, co
     start.locator = locator;
     start.source = source;
     return start;
+}
+
+std::optional<WorldSky> load_world_sky(const AttribDatabase& db, const std::filesystem::path& big_dir, std::string_view stream,
+                                       const std::vector<std::filesystem::path>& packs) {
+    const std::uint64_t world_class = attrib_hash64("world"), stream_field = attrib_hash64("WorldStream");
+    constexpr std::uint64_t model_field = 0xC7A0A84F018E87BAull, textures_field = 0x2A0BF629355AFB15ull;
+    const auto text_of = [&](const AttribCollection& c, std::uint64_t field) -> std::string {
+        const auto f = db.resolve_field(c, field);
+        if (!f || !f->value || !f->value->is_text()) return {};
+        return f->value->text();
+    };
+    const std::string want = lower(stream);
+    const std::string own_row = want.starts_with("dist_") ? want : "dist_" + want;
+    const AttribCollection* row = nullptr;
+    for (const auto& c : db.collections()) { // the stream's own row (parks list several sharing one stream)
+        if (c.class_key != world_class || lower(text_of(c, stream_field)) != want || text_of(c, model_field).empty()) continue;
+        if (!row || lower(db.name(c.key)) == own_row) row = &c;
+    }
+    if (!row) return std::nullopt;
+    WorldSky sky;
+    sky.model = text_of(*row, model_field);
+    sky.texture_set = text_of(*row, textures_field);
+    if (sky.texture_set.empty()) return std::nullopt;
+    const auto fetch = [&](const std::string& name) {
+        const std::string path = "data/content/" + name + ".rx2";
+        for (const auto& pack : packs) {
+            try {
+                const BigArchive a(pack);
+                if (const auto* e = a.find(path)) return a.read(*e);
+            } catch (const std::exception&) {}
+        }
+        const BigArchive misc(big_dir / "miscload.big");
+        if (const auto* e = misc.find(path)) return misc.read(*e);
+        fail("sky: " + path + " is in neither the packs nor miscload.big");
+    };
+    const auto model_bytes = fetch(sky.model);
+    const auto texture_bytes = fetch(sky.texture_set);
+    const Rx2Arena model = parse_rx2(model_bytes);
+    if (model.materials.empty()) fail("sky: " + sky.model + " has no material");
+    const auto& material = model.materials.front();
+    sky.shader = material.attributor_material;
+    ModelOut mesh = process_model(model_bytes, 0);
+    if (mesh.meshes.size() != 1) fail("sky: " + sky.model + " has " + std::to_string(mesh.meshes.size()) + " meshes");
+    for (const auto& v : mesh.meshes.front().vertices) { // position and uv (v = 1 - v), the rest zero (the sidecar's layout)
+        SkateVertex o{};
+        for (int k = 0; k < 3; ++k) o.position[k] = v.position[k];
+        o.uv[0] = v.uv[0];
+        o.uv[1] = v.uv[1];
+        sky.vertices.push_back(o);
+    }
+    sky.indices = std::move(mesh.meshes.front().faces);
+    // the textures by the material's GUIDs: the texture set's reference GUIDs, else its 0x00EB000B GUID -> dictionary index table
+    const Rx2Arena set = parse_rx2(texture_bytes);
+    const auto texture_of = [&](const char* channel) -> const Rx2Texture& {
+        const auto ref = material.texture_refs.find(channel);
+        if (ref == material.texture_refs.end()) fail(std::string("sky: material has no ") + channel);
+        for (const auto& tx : set.textures) if (tx.guid && *tx.guid == ref->second) return tx;
+        for (const auto& d : dictionary(texture_bytes)) {
+            if (d.type != 0x00EB000Bu) continue;
+            const std::uint32_t n = be32(texture_bytes, d.ptr), start = be32(texture_bytes, d.ptr + 4);
+            for (std::uint32_t i = 0; i < n; ++i) {
+                const std::size_t e = d.ptr + start + 24ull * i;
+                const std::uint64_t guid = std::uint64_t(be32(texture_bytes, e + 8)) << 32 | be32(texture_bytes, e + 12);
+                if (guid != ref->second) continue;
+                const std::uint32_t handle = be32(texture_bytes, e + 20);
+                for (const auto& tx : set.textures) if (tx.dict_index == handle) return tx;
+            }
+        }
+        fail(std::string("sky: the ") + channel + " texture GUID does not resolve in " + sky.texture_set);
+    };
+    const char* channels[2] = {"diffuse", "specular"};
+    for (int k = 0; k < 2; ++k) {
+        const Rx2Texture& tx = texture_of(channels[k]);
+        auto g = std::make_shared<GpuTexture>(extract_xenos_texture(texture_bytes, tx));
+        flip_texture_rows(*g);
+        SkateTexture& out = sky.textures[k];
+        out.name = "__sky_" + lower(sky.texture_set) + (k ? ".sun" : "");
+        out.width = tx.width;
+        out.height = tx.height;
+        out.original = std::move(g);
+    }
+    if (sky.textures[1].height != 16) fail("sky: unexpected sun gradient height " + std::to_string(sky.textures[1].height));
+    return sky;
 }
 
 } // namespace skate3::assets

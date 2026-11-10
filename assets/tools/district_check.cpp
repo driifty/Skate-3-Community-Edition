@@ -8,6 +8,10 @@
 #include "skate3/assets/world_district.hpp"
 #include "skate3/assets/world_frames.hpp"
 #include "skate3/assets/game_data.hpp"
+#include "skate3/assets/cas_sources.hpp"
+#include "skate3/assets/attrib_vlt.hpp"
+#include "skate3/assets/skater_model.hpp"
+#include <optional>
 #include <chrono>
 #include <filesystem>
 
@@ -166,7 +170,77 @@ int main(int argc, char** argv) try {
         else if (std::string(argv[i]) == "--native") native = true;
     }
     for (int i = 4; i < argc; ++i)
-        if (std::string(argv[i]) == "--tex-scan") { // every Tex cell read whole: bytes, time, textures, cube maps and their cells
+        if (std::string(argv[i]) == "--start") { // the district's start only (no package needed)
+            const std::filesystem::path data = argv[1];
+            const std::string name = argv[2];
+            std::optional<DistrictStart> start;
+            if (std::filesystem::is_regular_file(data / "content" / ("worldDIST_" + name + ".big"))) {
+                const auto db = load_attrib_database(data / "big" / "db.big");
+                const WorldArchive world(data, name);
+                start = resolve_district_start(db, data, world.district());
+            } else { // a DLC world: the pack holding its stream, the packs' vaults
+                const auto packs = find_dlc_bigs();
+                for (const auto& pack : packs)
+                    for (const std::string& dir : {"DIST_" + name, name}) {
+                        try {
+                            const WorldArchive world(WorldStreamLocation{pack, dir});
+                            const auto db = load_attrib_database_with_dlc(data / "big" / "db.big", packs);
+                            start = resolve_district_start(db, data, world.district(), {pack});
+                            std::printf("stream %s in %s\n", world.district().c_str(), pack.string().c_str());
+                            goto resolved;
+                        } catch (const std::exception&) {}
+                    }
+            }
+        resolved:
+            if (start) std::printf("start %s: %s (%s) %.4f %.4f %.4f heading %.5f\n", argv[2], start->locator.c_str(), start->source.c_str(), start->position[0],
+                                   start->position[1], start->position[2], start->heading);
+            else std::printf("start %s: unresolved\n", argv[2]);
+            return start ? 0 : 1;
+        } else if (std::string(argv[i]) == "--sky") { // the world sky from the retail data, against private/retail-sky/<D>.s3skater
+            const std::filesystem::path data = argv[1];
+            const std::string name = argv[2];
+            std::vector<std::filesystem::path> packs;
+            std::string stream = "DIST_" + name;
+            std::optional<AttribDatabase> db;
+            if (std::filesystem::is_regular_file(data / "content" / ("worldDIST_" + name + ".big"))) db = load_attrib_database(data / "big" / "db.big");
+            else {
+                const auto all = find_dlc_bigs();
+                for (const auto& pack : all)
+                    for (const std::string& dir : {"DIST_" + name, name})
+                        try { const WorldArchive w(WorldStreamLocation{pack, dir}); stream = w.district(); packs = {pack}; } catch (const std::exception&) {}
+                db = load_attrib_database_with_dlc(data / "big" / "db.big", all);
+            }
+            const auto sky = load_world_sky(*db, data / "big", stream, packs);
+            if (!sky) { std::printf("sky %s: none\n", name.c_str()); return 1; }
+            std::printf("sky %s: %s + %s (%s), %zu vertices, %zu triangles, diffuse %ux%u, sun %ux%u\n", name.c_str(), sky->model.c_str(),
+                        sky->texture_set.c_str(), sky->shader.c_str(), sky->vertices.size(), sky->indices.size() / 3, sky->textures[0].width,
+                        sky->textures[0].height, sky->textures[1].width, sky->textures[1].height);
+            const auto side = std::filesystem::path("private/retail-sky") / (name + ".s3skater");
+            if (std::filesystem::is_regular_file(side)) {
+                const auto s = load_skater_model(side);
+                std::size_t pos = 0, uv = 0;
+                for (std::size_t k = 0; k < std::min(s.vertices.size(), sky->vertices.size()); ++k) {
+                    for (int c = 0; c < 3; ++c) pos += s.vertices[k].position[c] != sky->vertices[k].position[c];
+                    for (int c = 0; c < 2; ++c) uv += std::fabs(s.vertices[k].uv[c] - sky->vertices[k].uv[c]) > 1e-6f;
+                }
+                std::printf("  sidecar: %zu vertices, %zu triangles, indices %s, position components differing %zu, uv components differing %zu, "
+                            "textures %ux%u / %ux%u\n", s.vertices.size(), s.indices.size() / 3, s.indices == sky->indices ? "identical" : "differ", pos, uv,
+                            s.textures.size() > 0 ? s.textures[0].width : 0, s.textures.size() > 0 ? s.textures[0].height : 0,
+                            s.textures.size() > 1 ? s.textures[1].width : 0, s.textures.size() > 1 ? s.textures[1].height : 0);
+                if (s.textures.size() > 1)
+                    for (int k = 0; k < 2; ++k) { // level 0 decoded against the sidecar's RGBA
+                        const auto rgba = decode_texture_level(*sky->textures[k].original, 0);
+                        std::size_t differ = 0, maxd = 0;
+                        for (std::size_t b = 0; b < std::min(rgba.size(), s.textures[k].rgba.size()); ++b) {
+                            const std::size_t d = static_cast<std::size_t>(std::abs(int(rgba[b]) - int(s.textures[k].rgba[b])));
+                            differ += d != 0;
+                            maxd = std::max(maxd, d);
+                        }
+                        std::printf("  texture %d: %zu / %zu bytes differ (max %zu)\n", k, differ, rgba.size(), maxd);
+                    }
+            }
+            return 0;
+        } else if (std::string(argv[i]) == "--tex-scan") { // every Tex cell read whole: bytes, time, textures, cube maps and their cells
             WorldArchive world(argv[1], argv[2]);
             const AtocTable& table = world.table("Tex");
             std::unordered_map<std::uint64_t, const AtocRecord*> records;

@@ -1,5 +1,6 @@
 // Original TU3 boot and new-career presentation, then handoff to the C++ playtest.
 #include "win32_window.hpp"
+#include "skate3/viewer/debug_viewer.hpp" // map_available (==== world streaming ====)
 #include "startup_movie.hpp"
 #include "startup_fe_sound.hpp"
 #include "mixmap_runtime.hpp"
@@ -595,8 +596,8 @@ int main(int argc,char** argv){try{
             const auto executable=root/"build-vulkan-debug"/"tools"/"deck_viewer"/"Release"/"skate3_deck_viewer_careerhost.exe";
             const auto board=root/"private"/"board-v4.s3deck";
             const auto map=root/"private"/"University.skate";
-            if(!std::filesystem::is_regular_file(executable)||!std::filesystem::is_regular_file(board)||!std::filesystem::is_regular_file(map))
-                throw std::runtime_error("Play Skate 3 playtest launch needs the built Deck/Skater viewer, private/board-v4.s3deck and private/University.skate");
+            if(!std::filesystem::is_regular_file(executable)||!std::filesystem::is_regular_file(board)||!viewer::map_available(map))
+                throw std::runtime_error("Play Skate 3 playtest launch needs the built Deck/Skater viewer, private/board-v4.s3deck and University's world stream (or private/University.skate)");
             std::wstring command=L"\""+executable.native()+L"\" \""+board.native()+L"\" \""+map.native()+L"\" --physical-skater --no-vsync --career-progress-save \""+career_save.native()+L"\"";
             command+=L" --embed-parent-window "+std::to_wstring(reinterpret_cast<std::uintptr_t>(window.native().hwnd));
             if(hidden)command+=L" --hidden --frames 2";

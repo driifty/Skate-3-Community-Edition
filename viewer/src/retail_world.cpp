@@ -106,7 +106,7 @@ assets::SkateTexture load_retail_colour_lut(const std::filesystem::path& big,std
     }
     std::cout<<"RETAIL_COLOUR_LUT "<<selected<<" [original tiled RGB; flattening bridge]\n";return out;
 }
-RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std::filesystem::path& big,std::string_view location){
+RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std::filesystem::path& big,std::string_view location,const assets::WorldSky* native_sky){
     const auto frames=std::filesystem::path("private")/(map.name+".s3frames");
     if(map.frames_applied)std::cout<<"NATIVE_WORLD_FRAMES from the world stream (RX2 frames read with the geometry; no .s3frames sidecar)\n";
     else if(std::filesystem::is_regular_file(frames)){
@@ -151,8 +151,10 @@ RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std:
     lighting.view_y=be_float(raw(0x9CDB53D164E5DA30ull),0);lighting.view_z=be_float(raw(0x0279CCE002B46BC4ull),0); // y 9CDB (0.02), z 0279 (0.4): 828018B8..C8
     const auto globals=field(db,*env,"g_envattributes").vector4_array();
     const auto sky_path=std::filesystem::path("private/retail-sky")/(map.name+".s3skater");
-    if(std::filesystem::is_regular_file(sky_path)){
-        const auto sky=assets::load_skater_model(sky_path);
+    if(native_sky||std::filesystem::is_regular_file(sky_path)){
+        assets::SkaterModel sky; // ==== world streaming ==== the world row's sky from the game data, else the converted sidecar
+        if(native_sky){sky.vertices=native_sky->vertices;sky.indices=native_sky->indices;sky.textures.assign(native_sky->textures.begin(),native_sky->textures.end());}
+        else sky=assets::load_skater_model(sky_path);
         const auto vertex_base=static_cast<std::uint32_t>(map.geometry.vertices.size());
         const auto material_id=static_cast<std::uint32_t>(map.materials.size()+1);
         const auto texture_base=static_cast<std::uint32_t>(map.textures.size());
@@ -164,7 +166,7 @@ RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std:
         map.materials.push_back(std::move(m));map.textures.insert(map.textures.end(),sky.textures.begin(),sky.textures.end());
         for(auto v:sky.vertices){v.material=material_id;map.geometry.vertices.push_back(v);}
         for(auto i:sky.indices)map.geometry.indices.push_back(vertex_base+i);
-        std::cout<<"RETAIL_SKY vertices="<<sky.vertices.size()<<" triangles="<<sky.indices.size()/3<<'\n';
+        std::cout<<"RETAIL_SKY vertices="<<sky.vertices.size()<<" triangles="<<sky.indices.size()/3<<(native_sky?" from the game data ("+native_sky->model+")":" from "+sky_path.string())<<'\n';
     }
     if(globals.size()<3)throw std::runtime_error("world: short g_envattributes");
     const auto& s=field(db,*loc,"sun_position").raw;

@@ -12,15 +12,18 @@ The sibling session `cull-lod` does frustum culling and LOD selection on the dra
 ## 1. Status (2026-11-10)
 
 Done:
-- World textures come from the game's own world streams (`content/worldDIST_<map>.big`), not from the converted `.skate`: the stored
-  format (DXT1/3/5, DXN, 565, 8888, 8) with every stored mip, as Vulkan BC1/2/3/5, R5G6B5, B8G8R8A8, R8 images. The `.skate`'s RGBA
-  for those textures is no longer inflated at load.
-- TU3's texture stream: every district texture's Pres copy is resident; the Tex stream's high-resolution copies stream in for the 4
-  nearest 100 m Tex cells around the focus (the skater), decoded on a background thread, uploaded inside the next frames' command
-  buffers (8 MB per frame budget) and swapped per frame-in-flight descriptor set.
+- The district itself is read from the retail world stream at run time (section 8, 2026-11-10 second step): geometry, materials,
+  lightmaps, vertex frames, collision, grind rails, the start and the sky come from `content/worldDIST_<map>.big` (or the DLC pack holding
+  the world), with no `.skate`, no `.s3frames` and no index cache. A map path `<District>.skate` only names the district; the file
+  need not exist. The converted `.skate` is a HOST fallback behind `--skate-package`.
+- World textures come from the game's own world streams, not from the converted `.skate`: the stored format (DXT1/3/5, DXN, 565,
+  8888, 8) with every stored mip, as Vulkan BC1/2/3/5, R5G6B5, B8G8R8A8, R8 images.
+- TU3's texture stream: every district texture's Pres copy is resident; the Tex stream's high-resolution copies (cube maps included)
+  stream in for the 4 nearest 100 m Tex cells around the focus (the skater), each cell read whole on a background thread when it is
+  requested, uploaded inside the next frames' command buffers (8 MB per frame budget) and swapped per frame-in-flight descriptor set.
 - Teleports (the focus jumps over 100 m in a frame) and the first frame do TU3's blocking focus load.
 
-Not done / next: section 7.
+Not done / next: section 7. What still needs converted or `private/` files: section 9.
 
 ## 2. TU3 data (RECOVERED from the University / DownTown archives)
 
@@ -110,23 +113,35 @@ Code:
   (block-exact BC row flip), `decode_texture_level` (CPU fallback / tests), `xenos_texture_layout`.
 - `assets/rx2_world.{hpp,cpp}`: `WorldArchive::index_slots` (slot headers only, range reads), `read_asset` (one copy, optionally the
   CPU section only), `read_cell`, `read_stream_file`, `parse_stream_collections`; `BigArchive::read_range`.
-- `assets/world_texture_stream.{hpp,cpp}`: `WorldTextureStream` (index + names from the CPU sections; the resident Pres copies decode
-  on 4 threads in the background; the Tex cells and TU3's selection; one background loader thread, one request per poll, unloads
-  first, nearest load first; `load_focus_blocking`).
+- `assets/world_district.{hpp,cpp}`: `load_district` (section 8), `resolve_district_start`, `converter_texture_name`.
+- `assets/world_texture_stream.{hpp,cpp}`: `WorldTextureStream(archive, resident textures)`: the cells from the Tex `.xss` / `.xsm`
+  (1 ms), TU3's selection, one background loader thread that reads a requested Tex cell whole and decodes its textures (those whose
+  name is a district texture of the same shape), one request per poll, unloads first, nearest load first; `load_focus_blocking`.
+  No slot index and no cache file (the 2026-11-10 first step's `index_slots` + `.s3wsi` cache are gone).
 - `renderer/vk_renderer.cpp`: originals uploaded as their own format with their own levels (no blits); `stream_map_texture` /
-  `flush_streamed_textures`; streamed images sub-allocated from 64 MB device-local blocks; one map descriptor set per frame in
-  flight, written after that frame's fence; `textureCompressionBC` enabled when supported (else CPU decode to RGBA8, same mips).
-- `viewer/debug_viewer.cpp`: opens the district's stream before the package (base districts: `content/worldDIST_<stem>.big` beside
-  `--game-data`), skips those textures' RGBA, waits for the resident copies, blocking focus load after the upload, per-frame poll
-  with the focus at the skater body (`set_stream_focus` overrides), teleport = a jump over 100 m in a frame.
-- `tools/deck_viewer/main.cpp`: `--no-world-textures`, `--no-texture-streaming`, `--stream-path X,Z:X,Z:...` (+ `--stream-speed`,
-  `--stream-height`; HOST test: the camera and the focus fly a polyline), the fixed / debug camera as the focus.
+  `flush_streamed_textures`, cube copies into their environment slot (binding 3); a cube map without an RGBA strip gets a white
+  2D stand-in; streamed images sub-allocated from 64 MB device-local blocks; one map descriptor set per frame in flight, written
+  after that frame's fence; `textureCompressionBC` enabled when supported (else CPU decode to RGBA8, same mips).
+- `viewer/debug_viewer.cpp`: `find_district_stream` (base: `content/worldDIST_<stem>.big` under `--game-data`'s parent,
+  `private/game-data`, `../skate 3 data/game/data`, `../data`; else the DLC pack with `DIST_<stem>` / `<stem>`), `map_available`,
+  `load_native_district` (the last district kept for a reload / CAS visit), blocking focus load after the upload, per-frame poll
+  with the focus at the skater body (`set_stream_focus` overrides), teleport = a jump over 100 m in a frame. The collision tree and
+  the decoded district are cached by the archive's path, size and time.
+- `viewer/examples/world_directory.hpp` (`WorldDirectory::map`) and the deck viewer's travel checks (skate.Park, Party Play, the
+  Challenge Map) accept a district whose world stream exists and whose `.skate` does not.
+- `tools/deck_viewer/main.cpp`: `--skate-package`, `--no-world-textures`, `--no-texture-streaming`, `--stream-path X,Z:X,Z:...`
+  (+ `--stream-speed`, `--stream-height`; HOST test: the camera and the focus fly a polyline), the fixed / debug camera as the focus.
+- `assets/tools/district_check.cpp` (`skate3_district_check <data> <District> MAP.skate --native | - --start | - --tex-scan`): the
+  native district against the package field by field, the start alone, the Tex stream read whole.
 - `SKATE3_FRAME_TIMES=<csv>`: per presented frame: frame interval, bytes uploaded by the stream, streamed MB, loaded Tex cells.
 
 HOST decisions (labelled):
-- Collision (Sim) stays fully resident: the physics world is built once from the package's RWCM; TU3 streams Sim at 3 x 3 cells.
-  Streaming it would save little (Sim totals 27 MB for University) and risks the "correct everywhere the skater can reach" rule.
-- Geometry stays resident: dropping far Pres cells without TU3's proxy world would empty the horizon; the proxy is LOD work (6).
+- Collision (Sim) stays fully resident: every Sim cell is read at load (University 231 cells) and the physics world is built once;
+  TU3 streams Sim at 3 x 3 cells. Streaming it would save little (Sim totals 27 MB for University) and risks the "correct everywhere
+  the skater can reach" rule.
+- Geometry stays resident: every Pres cell is read at load; dropping far Pres cells without TU3's proxy world would empty the
+  horizon; the proxy is LOD work (6). The reading is per cell already (cells are whole contiguous files, `District::sources` keeps
+  each mesh's model asset and first cell), so cell residency needs only the draw side and the proxy.
 - Resident textures = every district texture's Pres copy (TU3 keeps a cell's Pres textures with its 5 x 5 Pres cells; the port
   keeps all 62 MB because the geometry is all resident).
 - Upload budget 8 MB per frame; teleport threshold one cell (100 m) per frame.
@@ -189,10 +204,14 @@ University: frames that record an upload average 34.3 ms against 33.9 ms for the
 Validation (`--validation`, 900 frames riding the same paths with streaming): 0 validation messages on University (19 stream
 changes) and DownTown (18). ctest 163 / 163 (162 + `xenos_textures`).
 
-### 5.4 Load with the stream index cache (DownTown)
+### 5.4 Load with the stream index cache (DownTown) - superseded
 
 Cold first open: index 3,550 ms (13,700 slot headers scattered over the 843 MB archive). Warm file cache: 150 ms. From
 `private/world-streaming/DIST_DownTown.s3wsi`: 61 ms (names 0.9 ms). `load_ms` 4,502 (before: 7,481).
+Second step: the index and its `.s3wsi` cache are removed. The resident textures come with the district read (whole cells,
+sequential: section 8), and a Tex cell is read whole when it is requested; nothing but the `.xss` / `.xsm` is read up front
+(University 1 ms). The old cache files were moved out of `private/world-streaming/` (session scratchpad `old-s3wsi/`) and nothing
+reads or writes that folder any more.
 
 ### 5.5 Teleport
 
@@ -210,17 +229,157 @@ destination as `stream_focus`).
 Retire clock check (after the switch to counting submissions): a 900-frame `--validation` ride at 40 m/s with 26 stream changes:
 0 messages.
 
+### 5.6 Native district vs the package (second step; the same exe, `--skate-package` for the package; no .skate file for native)
+
+- Physics: the 37-script harness (tools/deck_viewer/scripts, hidden, University, Easy, `--frames 5`, `--advance-ticks 60` where the
+  header says) plus 2 more (offboard_gestures_roll, the Easy ledge grind trick_matrix/ledge1504_cases x_n_70_0): 40 / 40 identical tick
+  lines up to SCRIPT_DONE (39 identical to the end; spin180_22 adds one RESPAWN checkpoint line at tick 348 after SCRIPT_DONE at 330
+  in the package run, a post-script tick count that depends on presented frames). Grinds were entered in 4 scripts (boneless,
+  x_n_70_0, handplant, wipeout_bad_landing), identically. All exit 0, 0 validation messages.
+- Collision: `decoded_fnv64` identical (University b55b2ddd9b1c96d1, DownTown 5ab72934e15f16ab, Industrial 44c325565c66b193).
+- Pixel diffs (fixed camera, 240 frames; mean / max / pixels > 8): University A 0.005 / 9 / 0.00 %, B 0.083 / 34 / 0.14 %, C2
+  0.007 / 64 / 0.00 %: the environmentsimple frames (8.2). Spawn views (follow camera, 200 frames): DownTown 0.078 (the skater's
+  outline only: idle phase), Industrial 0.805 (foliage and ground; the follow camera moves with the idle; fixed-camera pair below).
+- Load (`load_ms`, warm file cache): University 3304-3396 native vs 4013-4164 package; DownTown 4455 vs 5248; Industrial 3534
+  package (the native run paid a one-off 13.9 s map-pipeline compile: Industrial's single environment cube is a new descriptor layout
+  for the pipeline cache). District read: University 236 MB in 334 ms, DownTown 307 MB in 415 ms, Industrial 171 MB in 842 ms (1,216
+  Sim cells).
+- Texture memory: University `texture_gpu_mb` 223 native vs 241 package (the package uploads its cube maps' RGBA strips in the 2D
+  pass too); DownTown 247 vs 256.
+- Rides (as 5.3, native): University median 33.6 ms, p99 34.7, max 53.8, 0 spikes, stream main-thread max 0.25 ms, 38 upload frames
+  (max 7.8 MB), texture memory 228..245 MB; DownTown 33.9 / 35.4 / 52.1, 0 spikes, max 0.34 ms, 48 upload frames, 254..269 MB.
+- Validation rides (900 frames, native): University and DownTown 0 messages.
+- Teleport (Go To Marker 800 m, native): blocking focus load 120 ms (+200 / -81 textures).
+- Challenge Map travel University -> Downtown > Aletown with no .skate file anywhere (`--validation`): DownTown read from its stream
+  (307 MB in 415 ms, the same collision fingerprint), first focus 145 ms, the Aletown placement's blocking load 218 ms (+279 / -241).
+
 ## 6. For the draw side (cull-lod)
 
 - TU3 shows full-detail geometry for the 5 x 5 Pres cells around the skater (200..250 m) and the district's proxy stream
   (`proxy<District>_100_Proxy.big`, 230 cells for University, 12 MB) as the low-detail world beyond (section 3).
 
+- For the cull data (cull-lod's `read_world_cull_data`, which indexes the slot headers again): `DistrictLoadOptions::on_asset`
+  hands every unique Pres / Sim asset's decoded bytes to a callback on the decode threads, so tRModelData / tROptiMeshData /
+  tAntiFrustumData can be parsed from the district read; `District::sources` gives each material's (model asset, mesh, first cell).
+  Sent to the cull-lod session on 2026-11-10.
+
 ## 7. Next
 
-- DLC worlds: wired (the pack's world stream) but not run yet; parks / skate.Park pieces (park_models) still RGBA.
+- Pres / Sim cell residency with the proxy world (`proxy<D>_100_Proxy.big`, with cull-lod): the reading is per cell already.
+- The water PCA table (section 9; its source is the TU3 image, not the disc); then the remaining blockers of section 9.
+- DLC worlds: read natively (find_district_stream); run each once in the viewer; parks / skate.Park pieces (park_models) still RGBA.
 - Character / board / living-world textures (University: 452 textures, ~178 MB of the 242) still upload RGBA + blits: their
   originals are the CAS / board RX2s (createacharacter.big etc., decode_cas_texture) and the living-world bundles.
-- Pres geometry streaming together with the proxy world (with cull-lod).
 - Pass a location / teleport destination as the first stream focus (5.5).
 - The one texture whose level 0 differs from the package (`0x2c70170a00060009`, 16x16 8888 Pres).
 - Measure at an uncapped, unshared frame rate (the hidden runs here sat at ~30 fps with other viewers on the GPU).
+
+## 8. Native district: the district read from the retail world stream (2026-11-10, second step)
+
+User request (relayed): the world streaming must read Skate 3's own `.big` files directly, not converted files; the game must run
+from retail game files. `assets/world_district.cpp` `load_district(WorldArchive&)` builds the `SkateMap` the viewer already used,
+from the Pres and Sim streams, by the rules of the reference converter that made the `.skate` packages (install.py convert_map ->
+prepare_hawaiian_dream.prepare -> map_writer.write; read only), so the native world shaders, collision, grinds and every other
+consumer behave as with the package. Rules that are the converter's own choices, not TU3 behaviour, are kept for parity (HOST).
+
+### 8.1 Reading
+- Cells: every Pres cell, then every Sim cell, in case-folded name order (the converter's `sorted(Path.glob)` on Windows), each
+  read whole (`WorldArchive::read_cell_file`: one contiguous read, no slot index); the first copy of each asset is decoded (the data
+  has no conflicting copies, 2.1). Decoding runs on 4 threads while the next cell is read. Assets: models (ATOC type 4) and
+  textures from Pres, ClusteredMesh collision (section 0x00080006) and tSplineData rails (0x00EB0004) from Sim.
+- Geometry: models in ATOC record order; per mesh (0x00EB0023 order) one material, its vertices and its whole index buffer as a
+  triangle list (count at IB +0x20 clamped to the buffer and floored to a multiple of 3; triangles with an index past the vertex
+  count dropped, empty meshes skipped). Positions: formats 57 (float3), 32 / 26 (half). Texture coordinates sorted by (usage index,
+  declaration index); kinds 31 / 32 / 37 / 25 (signed / 32768, else / 65535); v = 1 - v. Lightmap UV = the second set (int16 /
+  32767 in float32; absolute value unless the shader is `ocean.default`; 1 - v). Decal UV = the first set's zw when it is half4 /
+  float4.
+- Vertex frames: `environment.default` / decal / reflective shaders: the retail frame (short4 normal: x, y = components 2, 3 /
+  32767, z = sqrt(1 - x^2 - y^2) with the sign of component 1; HEND3N tangent; Gram-Schmidt in float32; binormal = n x t * the
+  handedness; rint to int8 x 127). `environmentsimple.*` / `water.flowing`: the stored RX2 frame (the `world_frames` formula,
+  lround). Else face-averaged normals (corner-major summation order), no frame.
+- Materials: flags 1, friction 0.82, colour (0.8, 0.8, 0.8) or (0, 0, 0) for material 0x0000119903e3870a, roughness 0.68, texture 0
+  = albedo, 1 = lightmap (when there is one and the shader is not `water.` / `ocean.`), indirect 0.25, 2 = normal map (except the
+  converter's excluded list); the retail block (guid, handle, group, shader, family, render flags, role bindings sorted with
+  uv set / clamp, parameters per group, provenance JSON) as the package writes it.
+- Texture names: the last `0x<16 hex>.Texture` in the asset (lower case); `layerpage_` / `chromo_` symbolic names ->
+  `retail_symbolic_<sha256[:24]>`; else `asset_<id>`; later textures of one asset `_<index>`; sorted; one-based ids. Natively each
+  name is its Pres copy (the package kept the larger Tex copy for the 689 Tex names; natively those stream, section 4).
+- Collision: `RWCMSET1` + count + per mesh {name `<first cell>.xsf#<i>`, size, the raw 0x00080006 section}, meshes sorted by
+  (case-folded first cell file, asset id): the archive `decode_rwcmset` reads.
+- Rails: Sim tSplineData in ATOC order, named `0x<asset>_<section>_<rail>`, with the WMET provenance JSON grind_world checks
+  (`grind_coordinate_policy` world_space, one `grind_splines` record per rail).
+- Start (`resolve_district_start`, map_starts.prepare): the stream's `world` row start locator (field 3735C5C12E8E7AE1; parks with
+  several rows take the one named `dist_<stream>`), else the converter's DEFAULT_LOCATIONS fe_locations row (University gamestart,
+  Industrial dist_industrial_reclaimed, DownTown dist_downtown_skatepark, MaloofMoneyCup dist_maloof_street), else the stream's only
+  fe_locations location (the `World` reference's first 8 bytes resolve the world row); the locator's matrix from
+  `content/global_locators/**/<stream>/*.rx2` (and for a DLC world from its pack, with the packs' vaults in the database), a unique
+  match; position = row 3, heading = atan2(row2.x, row2.z). Without a match the viewer takes map_writer's geometric SpawnSelector
+  rule on the collision (ground_spawn for districts at most 500 m across, else the upward triangle nearest the origin; HOST, the
+  rule the packages used).
+- `SkateMap::frames_applied`: `retail_world` skips the `.s3frames` sidecar for a map read this way.
+
+### 8.2 Parity with the converted packages (`skate3_district_check <data> <D> <D>.skate --native`; the package with its `.s3frames`)
+
+Every base district: materials (all fields, the retail block's bytes included), indices, rails (4201 University ... 0 parks), the
+RWCM collision archive (byte-identical) and the start are identical. Vertices are bit-identical except the normals and frames of
+`environmentsimple.default` vertices: natively every such vertex takes its stored RX2 frame, while the package's `.s3frames`
+sidecar covered only the vertices its fingerprint matched (University 561,308 patched) and the rest kept face-averaged normals (a
+difference up to a full flip). Texture sizes differ only where the package kept the Tex copy.
+
+| district | read (MB / ms) | total ms | materials | vertices | normals differing (environmentsimple) | RWCM | start |
+|---|---|---|---|---|---|---|---|
+| University | 237 / 343 | 482 | 8546 | 2,075,425 | 68,667 | identical | ftl_univ_02_challengelocator_01 |
+| DownTown | 308 / 979 | 1183 | 13734 | 2,626,756 | 41,712 | identical | Z_DT_SkatePark |
+| Industrial | 172 / 1290 (cold) | 1393 | 7575 | 1,071,418 | 8,745 | identical | Z_Ind_ReclaimedHastings |
+| MaloofMoneyCup | 14 / 37 | 63 | 341 | 64,725 | 273 | identical | A_Maloof_Street |
+| SkateSchool | 17 / 66 | 89 | 1105 | 157,783 | 0 | identical | tele_world_to_school_dest_locator_01 |
+| StartPark | 2.5 / 9 | 15 | 55 | 15,957 | 3,721 | identical | Z_SP_SkateParkStart2 |
+| MegaPark | 3.4 / 10 | 18 | 102 | 20,469 | 20 | identical | Z_MegaPark_SkatePark |
+| BlackBoxPark | 4.6 / 17 | 24 | 132 | 15,670 | 16 | identical | A_BlackBoxPark |
+| DownTownSkatePark | 10.5 / 29 | 52 | 362 | 78,873 | 142 | identical | Z_SP_DT_Start |
+| IndustrialSkatePark | 5.6 / 17 | 29 | 136 | 33,798 | 224 | identical | Z_SP_Ind_SP_Start |
+
+DLC worlds (`--start`, the packs' vaults and locators): BackLotParkDLC Z_SP_SkateParkStart, DLC_DW_MegaCompund
+Z_DWMegaCompound_Start, MaloofMoneyCupDLC Z_MaloofMCNYC_Start, SanitariumDLC Z_Sanitarium_Start resolve to their authored
+locators; the converted DLC packages had geometric spawns (the converter never saw the packs' locators), so those four now start
+where TU3 does instead of where the package did. AGPark, DownTownSkateParkNightDLC and Zen resolve nothing and take the geometric
+rule as their packages did.
+
+### 8.3 The sky (`load_world_sky`)
+
+TU3 sub_828A1460 reads the `world` row's sky model and texture set (fields C7A0A84F018E87BA / 2A0BF629355AFB15, e.g.
+`world/models/DIST_skybox` + `world/models/DIST_skybox_Textures`; DownTown / Industrial have their own, the DLC night worlds
+`DIST_skyboxnightdlc` in the player1p pack). The port reads `data/content/<name>.rx2` from the world's DLC pack, else
+`miscload.big`: the one mesh (positions, uv with v = 1 - v), the material's `diffuse` and `specular` (16-row sun gradient) textures
+by GUID (the texture set's reference GUIDs), rows flipped, kept in their stored format. Checked against the converted sidecars
+(`skate3_district_check <data> <D> - --sky`): University, DownTown, Industrial, SkateSchool, MegaPark, SanitariumDLC (night) and Zen
+are identical in vertices, uvs, indices and both textures' level 0 (0 bytes differ). The viewer uses it for native districts in
+place of `private/retail-sky/<map>.s3skater` (the sidecar stays the fallback). The sidecar's RGBA got generated box mips; the native
+textures keep their stored mips.
+
+## 9. What still needs converted or private files (blockers to running from retail files only)
+
+The district world (geometry, materials, lightmaps, frames, collision, rails, start, textures) needs none any more. Inventory of
+everything else the deck viewer reads that is not a retail file (2026-11-10, read from the code; producers from the scripts):
+
+| area | file(s) | read at | without it | producer / retail source |
+|---|---|---|---|---|
+| sky | ~~`private/retail-sky/<map>.s3skater`~~ RESOLVED for native districts | retail_world.cpp | - | read from the game data now (8.3); the sidecar is used only by the `--skate-package` path or when the native read fails |
+| water | `private/retail-water.s3water` (30 PCA frames) | retail_world.cpp | water unshaded (silent) | prepare_retail_water.py from the TU3 image (tu3-mapped.bin, title update) |
+| world list | `private/missions/worlds.tsv` | world_directory.hpp | travel rows / teleports degrade | prepare_district.py from db.big + the DLC dbs (both readable natively: load_attrib_database_with_dlc) |
+| missions | `private/missions/<D>.s3mission`, `private/mission-data/*` | missions catalog, mission_host.hpp, career | Challenge Map / career off | mission_data/export.py, prepare_district.py (retail vaults, missions.big) |
+| props | DMOs: retail (worlddmo.big, read natively by the world spawner) | - | - | - |
+| park pieces | `private/parks/objects/<arena>.skate` | deck viewer park session | only a fallback: models come from parkassets.big / the packs first | convert_park_objects.py |
+| CAS set | `private/cas/CreateSkater.skate` | debug_viewer (CreateSkater map) | no Create-A-Skater scene | pack_createskater.py (old project); retail DIST_CreateSakter stream |
+| characters | `private/skater-*.s3skater`, `retail-board/*.s3skater`, `npcs/*`, `livingworld/*` bundles, `*.s3matx` | deck viewer | no rider / board / pros / pedestrians | old-project converters (glb_to_skater, convert_fingers / pros / peds / vehicles / aiskaters) |
+| animation | `private/stock/data/{anim,state,joystick}` | graph_skater.cpp | static bind pose, no tricks | copied from miscload.big (retail files; only OnBoard / OffBoard are scripted) |
+| physics seeds | `.s3deck`, `skater-drives.s3skel`, `phys_tpose.txt`, `skater-rig.s3rig`, `camera.s3cam` | deck viewer | will not start / approximations | prepare_physics_profiles.py, prepare_animation_assets.py (db.big, miscload.big); `deck.s3deck` seed has no generator |
+| UI | `work/retail-ui/*`, `private/menu/*`, `private/hud-data/tricks.csv` | pause_menu_host.hpp, pause_submenus.cpp | no pause menu / HUD / submenus | prepare_pause_menu.py, export_menu_data.py (needs the TU3 image and an old-project root) |
+| TU3 image | `private/menu/tu3-mapped.bin` | pause menu, scoring, FTL | pause crossbar and scoring off | prepare_tu3.py from default.xex + the TU3 title update (not on the disc) |
+| audio | `private/game-audio/*` (decoded WAVs), `.s3argn` regions (3 cities) | audio hosts | that layer silent | prepare_*_audio.py with vgmstream; regions from an old-project extract |
+| DLC worlds | the packs' world streams | find_district_stream | - | retail (read natively now); their maps' `.skate` are no longer needed |
+| unused | `<map>.irradiance`, `<map>.triggers`, `private/maps/<map>.json` | nothing reads them | - | old converter by-products |
+
+Full inventory with every file:line: the session scratchpad `converted-deps.md` (copied to the side-session notes folder as
+`world-streaming-converted-deps.md`). The district's `.s3frames` sidecar, the `.skate` map and the `.s3wsi` cache are no longer
+needed by the default path; the water table is the remaining world-rendering blocker.

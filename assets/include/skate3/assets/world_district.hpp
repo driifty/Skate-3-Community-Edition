@@ -15,6 +15,7 @@
 #include "skate3/assets/skate_map.hpp"
 #include "skate3/assets/xenos_texture.hpp"
 
+#include <array>
 #include <filesystem>
 #include <functional>
 #include <span>
@@ -65,7 +66,24 @@ class AttribDatabase;
 // else the stream's only fe_locations location; the locator's matrix from <data>/content/global_locators/**/<stream>/*.rx2 (0x00EB0009
 // records, a unique match). Position = matrix row 3, heading = atan2(row2.x, row2.z). nullopt when nothing resolves.
 struct DistrictStart { std::array<float, 3> position{}; float heading{}; std::string locator, source; };
-std::optional<DistrictStart> resolve_district_start(const AttribDatabase&, const std::filesystem::path& data_dir, std::string_view stream);
+// `packs`: DLC packs whose data/content/global_locators/**/<stream>/*.rx2 are searched too (a DLC world; give the database with the
+// packs' vaults, load_attrib_database_with_dlc).
+std::optional<DistrictStart> resolve_district_start(const AttribDatabase&, const std::filesystem::path& data_dir, std::string_view stream,
+                                                   const std::vector<std::filesystem::path>& packs = {});
+
+// The world's sky dome, read as TU3 reads it (sub_828A1460: the `world` row's sky model / texture set fields C7A0A84F018E87BA /
+// 2A0BF629355AFB15, e.g. world/models/DIST_skybox): data/content/<name>.rx2 from the given DLC packs, else <big_dir>/miscload.big.
+// One mesh (positions, uv with v = 1 - v like the district), the material's diffuse and specular (the 16-row sun gradient) textures
+// by GUID, rows flipped: what tools/prepare_retail_sky.py packed into private/retail-sky/<map>.s3skater. nullopt when the stream
+// has no world row with a sky; throws std::runtime_error when the sky data does not resolve.
+struct WorldSky {
+    std::vector<SkateVertex> vertices;   // material 0, normal / lightmap / decal / frame zero
+    std::vector<std::uint32_t> indices;
+    std::array<SkateTexture, 2> textures; // diffuse, sun gradient (originals, rgba empty)
+    std::string model, texture_set, shader;
+};
+std::optional<WorldSky> load_world_sky(const AttribDatabase&, const std::filesystem::path& big_dir, std::string_view stream,
+                                       const std::vector<std::filesystem::path>& packs = {});
 
 // The package's texture name for texture `index` of an RX2 texture asset (prepare_hawaiian_dream._texture_id): the last
 // "0x<16 hex>.Texture" in the asset (lower case), else a layerpage_ / chromo_ symbolic id, else asset_<id>; later textures of one
