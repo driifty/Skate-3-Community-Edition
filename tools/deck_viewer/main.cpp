@@ -2068,6 +2068,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::unique_ptr<viewer::audio::AemsTreatmentAudio> treatment_audio;
         std::unique_ptr<viewer::audio::AemsSeamsAudio> seams_audio; // Class_Seams (sidewalk cracks)
         float treatment_air_time=0.f; // the bridge's +236 (time in the air phase)
+        float music_speed_kmh=0.f;bool music_bailed=false; // the player speed / bail the music zone gate reads (P+0x6C, P+0x98)
         std::unique_ptr<viewer::audio::WheelsAudio> wheels_audio;
         std::unique_ptr<viewer::audio::AemsSkidAudio> wheel_skid_audio;
         std::unique_ptr<viewer::audio::AemsBoardSlideAudio> board_slide_audio;
@@ -6804,6 +6805,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         board_audio->mix_level(ck,3),board_audio->mix_level(ck,4),board_audio->mix_raw(ck,0),board_audio->mix_pitch(ck,2)});
                     board_audio->mix_input(ck,0,in0);
                 }
+                music_speed_kmh=rf::length(ground_velocity)*3.6f;music_bailed=air==Air::wipeout;
                 if(treatment_audio&&board_audio){ // Class_Treatment (Treatments object state 1 / 7 = 0x40010070)
                     const auto sv=static_cast<int>(rf::state_value(state));
                     treatment_air_time=sv>=200&&sv<300?treatment_air_time+lab.timestep():0.f;
@@ -8132,7 +8134,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     music_system->sync_player(gs);
                     music_system->fe_state(menu->replay_active()?viewer::audio::FeMusicState::replay:menu->cas_open()?viewer::audio::FeMusicState::cac
                                            :viewer::audio::FeMusicState::in_game);
-                    if(world_emitters)music_system->set_zone(world_emitters->music_zone());
+                    if(world_emitters)music_system->set_zone(world_emitters->music_zone(),music_speed_kmh,music_bailed,static_cast<float>(frame_seconds));
                     if(board_audio)board_audio->set_music_inputs(music_system->playing(),gs.music_volume,music_system->zone_inside(),music_system->zone_latched());
                     const auto level=board_audio?board_audio->music_volume_level(static_cast<std::size_t>(music_system->vol_type()))
                                                 :static_cast<std::int32_t>(std::clamp(gs.music_volume,0.f,1.f)*32767.f);
@@ -8170,6 +8172,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     static bool explained=false; // diagnostics, once: the Music volume output's MixMap tree
                     if(!explained&&board_audio&&music_system->playing()){explained=true;
                         std::cout<<"MUSIC volume type "<<music_system->vol_type()<<" level "<<level<<"\n"<<board_audio->music_explain(static_cast<std::size_t>(music_system->vol_type()));}
+                    static int last_vol_type=-1; // diagnostics: the level each time the volume type changes (DJ 3, FE 5, player 6)
+                    if(music_system->playing()&&music_system->vol_type()!=last_vol_type){last_vol_type=music_system->vol_type();
+                        std::cout<<"MUSIC volume type now "<<last_vol_type<<" level "<<level<<'\n';}
                 }
                 session.settings=menu->freeskate_options_model();
                 if(menu->take_resume_career_request()){

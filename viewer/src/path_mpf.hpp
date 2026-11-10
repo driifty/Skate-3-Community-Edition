@@ -73,8 +73,10 @@ public:
             p.vars_.push_back({name, static_cast<std::int32_t>(u32(o + 16))});
         }
         for (const auto& n : p.nodes_) {
-            if (!n.end() && n.index != 0 && n.index > p.samples_.size()) throw std::runtime_error("mpf: node sample out of range");
-            for (const auto& b : n.branches) if (b.dst >= p.nodes_.size()) throw std::runtime_error("mpf: branch out of range");
+            // 0xFFFE = random decision controller, 0xFFFD = trigger node (no sample).
+            if (!n.end() && n.index != 0 && n.index < 0xFFFD && n.index > p.samples_.size()) throw std::runtime_error("mpf: node sample out of range");
+            // world.mpf end markers carry one branch to 0xFFFF (no node).
+            for (const auto& b : n.branches) if (b.dst >= p.nodes_.size() && b.dst != 0xFFFF) throw std::runtime_error("mpf: branch out of range");
         }
         return p;
     }

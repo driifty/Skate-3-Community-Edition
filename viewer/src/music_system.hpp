@@ -62,7 +62,7 @@ class MusicSystem {
 public:
     struct Song { std::uint32_t id{}; std::string name; };
     struct PlaylistEntry { std::uint32_t id{}; float volume{1.f}; std::int32_t third{}; };
-    struct Playlist { std::string name; int mode{1}; int channel_map{}; std::vector<PlaylistEntry> songs; };
+    struct Playlist { std::string name; int mode{1}; int channel_map{}; bool dj{}; std::vector<PlaylistEntry> songs; };
     // The Music Player's profile data (FE data +208 index, +212 mode, +248 ids, +648 count; ProfileBackEnd::MusicPlayer).
     struct Player { std::vector<std::uint32_t> playlist; int count{}; int current_index{}; bool shuffle{}; int mode{1}; };
 
@@ -72,6 +72,10 @@ public:
                 const std::filesystem::path& db_big, const std::filesystem::path& tu3_image, Localize localize)
         : library_(decoded_root), localize_(std::move(localize)), rng_(static_cast<std::uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count())) {
         ipod_ = MpfProject::parse(read(music_dir / "ipod.mpf"));
+        if (std::filesystem::is_regular_file(music_dir / "world.mpf") && library_.has_set("world")) {
+            try { world_ = MpfProject::parse(read(music_dir / "world.mpf")); }
+            catch (const std::exception& e) { std::cout << "MUSIC world.mpf unavailable (no DJ zones): " << e.what() << '\n'; world_ = {}; }
+        }
         load_static_lists(tu3_image);
         const auto db = assets::load_attrib_database(db_big);
         ipod_playlist_ = load_playlist(db, "ipod_playlist");
@@ -94,6 +98,9 @@ public:
         std::cout << "MUSIC ready: " << ipod_songs_.size() - 1 << " IPOD songs, ipod.mpf " << ipod_.nodes().size() << " nodes / "
                   << ipod_.samples().size() << " samples, ipod_playlist " << ipod_playlist_.songs.size() << " entries mode "
                   << ipod_playlist_.mode << " channel map " << ipod_playlist_.channel_map << '\n';
+        std::cout << "MUSIC zone playlists:";
+        for (const auto& [key, p] : zone_playlists_) std::cout << ' ' << p.name << '(' << p.songs.size() << (p.dj ? " DJ" : "") << ')';
+        std::cout << (world_.nodes().empty() ? " | world.mpf off" : " | world.mpf on") << '\n';
     }
 
     // ---- the static IPOD list (index 1..46; 0 = invalid) and song info
@@ -222,28 +229,61 @@ public:
     // Per frame. `music_mix_level` = the SFXObj_Music output for vol_type() (0..32767, the MixMap carries Master Music
     // and the user's music volume).
     // The emitter system's music-zone winner (TU3 sub_8249C9E8 / UpdateEnvironmentState 8249D070): inside the zone's core
-    // (d' == 0) an iPod-type zone playlist starts a song from it at once; with no zone the default ipod_playlist comes back
-    // (EnvironmentTrigger INVALID). DJ-type zones (world.mpf) are not ported: the default playlist keeps playing.
-    void set_zone(std::optional<std::pair<std::uint64_t, float>> zone) {
+    // (d' == 0) an iPod-type zone playlist starts a song from it at once; a DJ-type playlist (DJSongInfo: world.mpf, e.g.
+    // all_outdoor) only once the skater holds 30 km/h (aud_interactive 6AAE7EF9) for 5 updates (B3FCF82E); with no zone the
+    // default ipod_playlist comes back (EnvironmentTrigger INVALID). A DJ song: PATH_setnamedvalue "dj" = its 1-based index
+    // in the DJINTERACTIVE list, event 0x15EEFA7 = the dj-th start marker of world.mpf section 1 (sounds-pathfinder-events.md).
+    // The DJ controller (UpdateInteractiveMusic 8249D578, aud_interactive `nomultiplier`): 15; 21 after 3 s bailed (5F983C4C /
+    // 3719859F); the port has no combo multipliers (x1.5 / x2 / x3 tables not used).
+    void set_zone(std::optional<std::pair<std::uint64_t, float>> zone, float speed_kmh = 0.f, bool bailed = false, float dt = 1.f / 60.f) {
         zone_inside_ = zone && zone->second <= 0.f;
         if (!zone) zone_latched_ = false; else if (zone_inside_) zone_latched_ = true;
+        // DJ controller
+        bail_timer_ = bailed ? bail_timer_ + dt : 0.f;
+        dj_controller_ = bailed && bail_timer_ >= 3.f ? 21 : 15;
+        if (on_world_) controller_ = dj_controller_;
         const Playlist* want = zone_;
         if (!zone) want = nullptr;
         else if (zone_inside_) if (const auto it = zone_playlists_.find(zone->first); it != zone_playlists_.end()) want = &it->second;
+        if (want && want->dj) {
+            if (world_.nodes().empty()) want = zone_;
+            else if (want != zone_) {
+                dj_gate_ = speed_kmh >= 30.f ? dj_gate_ + 1 : 0;
+                if (dj_gate_ < 5) want = zone_;
+            }
+        } else dj_gate_ = 0;
         if (want == zone_) return;
         zone_ = want;
-        std::cout << "MUSIC zone " << (zone_ ? zone_->name : std::string("none (ipod_playlist)")) << '\n';
-        if (state_ == kEnvironment && !paused_) { reset_stream(); start_song(choose_song(zone_ ? *zone_ : ipod_playlist_, zone_ ? zone_history_ : ipod_history_), 0.f); }
+        std::cout << "MUSIC zone " << (zone_ ? zone_->name : std::string("none (ipod_playlist)")) << (zone_ && zone_->dj ? " (DJ, world.mpf)" : "") << '\n';
+        if (state_ == kEnvironment && !paused_) { reset_stream(); start_world_song(); }
+    }
+    // A song from the environment's playlist: the zone's (DJ on world.mpf, or IPOD) or ipod_playlist.
+    void start_world_song() {
+        if (zone_ && zone_->dj) start_dj_song(choose_song(*zone_, zone_history_));
+        else start_song(choose_song(zone_ ? *zone_ : ipod_playlist_, zone_ ? zone_history_ : ipod_history_), 0.f);
+    }
+    void start_dj_song(std::uint32_t id) {
+        int k = 0;
+        for (std::size_t i = 1; i < dj_songs_.size(); ++i) if (dj_songs_[i].id == id) { k = static_cast<int>(i); break; }
+        const auto start = k ? world_.nth_start(1, static_cast<std::uint32_t>(k)) : std::nullopt;
+        if (!start) { song_id_ = 0; return; }
+        stream_->clear();
+        on_world_ = true;
+        controller_ = dj_controller_;
+        song_id_ = id;
+        node_ = world_.next(*start, controller_).value_or(0xFFFF);
+        last_gain_ = -1.f;
+        std::cout << "MUSIC DJ song " << k << ' ' << dj_songs_[static_cast<std::size_t>(k)].name << " (" << std::hex << id << std::dec
+                  << ") controller " << controller_ << " volume " << song_volume_ << '\n';
+        pump();
     }
     bool zone_inside() const { return zone_inside_; }
     bool zone_latched() const { return zone_latched_; }
     void update(float dt, std::int32_t music_mix_level) {
-        const Playlist& world = zone_ ? *zone_ : ipod_playlist_;
-        History& world_history = zone_ ? zone_history_ : ipod_history_;
-        if (state_ == kEnvironment && !song_id_ && !paused_) start_song(choose_song(world, world_history), 0.f);
+        if (state_ == kEnvironment && !song_id_ && !paused_) start_world_song();
         pump();
         if (song_over() && !paused_) {
-            if (state_ == kEnvironment) start_song(choose_song(world, world_history), 0.f);
+            if (state_ == kEnvironment) start_world_song();
             else if (state_ == kPlayer) step_player(+1);
             else if (state_ == kChallenge && !challenge_waiting_)
                 start_song(choose_song(challenge_playlist_.songs.empty() ? ipod_playlist_ : challenge_playlist_, challenge_history_), 0.f);
@@ -253,7 +293,7 @@ public:
         const float gain = level * song_volume_ * track_fade_;
         if (std::abs(gain - last_gain_) > 0.001f || dt <= 0.f) { stream_->set_gain(gain, 0.05f); last_gain_ = gain; }
     }
-    int vol_type() const { return state_ == kPlayer ? 6 : state_ == kChallenge ? 2 : 5; } // GetMusicVolType: player -> MusicPlayer, 8 -> Contest
+    int vol_type() const { return state_ == kPlayer ? 6 : state_ == kChallenge ? 2 : on_world_ ? 3 : 5; } // GetMusicVolType: player -> MusicPlayer, 8 -> Contest, DJ 3
     // SFXObj_Music in5: music really playing (mEnableMusic and a PATH node).
     bool playing() const { return song_id_ && !paused_ && node_ >= 0; }
     // The song that started since the last call (the chyron / Music Player refresh).
@@ -275,6 +315,10 @@ private:
     std::mt19937 rng_;
     struct History { std::uint64_t played{}; int current{-1}; bool first{true}; };
     History ipod_history_, challenge_history_, zone_history_;
+    MpfProject world_;
+    bool on_world_{};          // the current song plays from world.mpf (DJ)
+    int controller_{}, dj_controller_{15}, dj_gate_{};
+    float bail_timer_{};
     std::unordered_map<std::uint64_t, Playlist> zone_playlists_;
     const Playlist* zone_{};
     bool zone_inside_{}, zone_latched_{};
@@ -327,6 +371,15 @@ private:
             const auto type = db.name(f.value->type);
             if (type == "Sk8::Audio::ePlayListMode") p.mode = f.value->as_int32();
             else if (type == "Sk8::Audio::eChannelMapPreset") p.channel_map = f.value->as_int32();
+            else if (type == "Sk8::Audio::DJSongInfo" && f.value->array) { // {id, f32 volume, f32 duration s, i32}
+                p.dj = true;
+                for (const auto& item : f.value->array->items) {
+                    if (item.size() < 16) continue;
+                    const auto be = [&](std::size_t o) { return (std::uint32_t(item[o]) << 24) | (std::uint32_t(item[o + 1]) << 16) | (std::uint32_t(item[o + 2]) << 8) | item[o + 3]; };
+                    PlaylistEntry e; e.id = be(0); e.volume = std::bit_cast<float>(be(4)); e.third = static_cast<std::int32_t>(be(12));
+                    p.songs.push_back(e);
+                }
+            }
             else if (type == "Sk8::Audio::IPodSongInfo" && f.value->array) {
                 for (const auto& item : f.value->array->items) {
                     if (item.size() < 12) continue;
@@ -348,6 +401,7 @@ private:
         if (n == 0) return 0;
         const auto blocked = [&]() {
             std::uint64_t mask = 0;
+            if (p.dj) return mask; // the Music Player's choices apply to the IPOD lists only
             for (int i = 0; i < n; ++i) if (!in_player_playlist(p.songs[static_cast<std::size_t>(i)].id)) mask |= 1ull << i;
             return mask;
         };
@@ -395,16 +449,22 @@ private:
     }
     // The PATH track: keep one sample queued beyond the one playing.
     void pump() {
-        while (song_id_ && node_ >= 0 && stream_->queued() < 2) {
-            const auto& n = ipod_.nodes()[static_cast<std::size_t>(node_)];
+        const MpfProject& project = on_world_ ? world_ : ipod_;
+        const char* set = on_world_ ? "world" : "ipod";
+        int guard = 0;
+        while (song_id_ && node_ >= 0 && stream_->queued() < 2 && ++guard < 64) {
+            const auto& n = project.nodes()[static_cast<std::size_t>(node_)];
             if (n.end()) { node_ = -1; break; }
-            if (!n.start()) {
-                auto pcm = library_.segment("ipod", n.index);
-                if (!pcm) { std::cout << "MUSIC missing segment ipod/" << n.index << '\n'; node_ = -1; break; }
+            // index 0xFFFE: a random decision controller for this node's branch (PATHI_nextnode); 0xFFFD: trigger (none present)
+            const bool control = n.index == 0xFFFE || n.index == 0xFFFD;
+            if (!n.start() && !control) {
+                auto pcm = library_.segment(set, n.index);
+                if (!pcm) { std::cout << "MUSIC missing segment " << set << '/' << n.index << '\n'; node_ = -1; break; }
                 stream_->queue({std::move(pcm), ++queued_tag_});
             }
-            const auto next = ipod_.next(static_cast<std::uint16_t>(node_), 0);
-            node_ = next ? *next : -1;
+            const int decision = n.index == 0xFFFE ? static_cast<int>(rng_() & 0x7Fu) : controller_;
+            const auto next = project.next(static_cast<std::uint16_t>(node_), decision);
+            node_ = next && *next < project.nodes().size() ? *next : -1;
         }
     }
     bool song_over() const { return song_id_ && node_ < 0 && stream_->queued() == 0; }
@@ -421,7 +481,7 @@ private:
     // MusicCore::ResetStream: pitch back to 1.0 over the ramp time, queued events cleared.
     void reset_stream() {
         stream_->clear();
-        song_id_ = 0; node_ = -1;
+        song_id_ = 0; node_ = -1; on_world_ = false; controller_ = 0;
         paused_ = false;
         stream_->set_pitch(1.f, kPitchRamp);
     }

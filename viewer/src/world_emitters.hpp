@@ -554,7 +554,15 @@ public:
             for (const auto& z : music_zones_)
                 if (const auto d = emitter_reach(z, camera); d && (!music_zone_ || *d < music_zone_->second))
                     music_zone_ = std::pair{z.playlist, *d};
+        const int zone_state = !music_zone_ ? 0 : music_zone_->second <= 0.f ? 2 : 1;
+        if (zone_state != reported_zone_state_) {
+            reported_zone_state_ = zone_state;
+            std::cout << "WORLD_EMITTERS music zone " << (zone_state == 0 ? "none" : zone_state == 2 ? "inside core" : "outer");
+            if (music_zone_) std::cout << " playlist " << std::hex << music_zone_->first << std::dec << " d'=" << music_zone_->second;
+            std::cout << '\n';
+        }
     }
+    int reported_zone_state_{-1};
     std::optional<std::pair<std::uint64_t, float>> music_zone() const { std::lock_guard lock(mutex_); return music_zone_; }
     std::uint64_t starts() const { return starts_; }
     std::uint64_t random_posts() const { return random_posts_; }
