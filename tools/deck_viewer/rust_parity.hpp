@@ -24,4 +24,7 @@ inline bool checkpoint_category8_riding_frame = false;
 // air_trajectory.cpp: true = the grind lock (9653) from the winning candidate's own grind (Rust reference), false = the
 // sticky 9652 byte && selected index 0 (82D68C80, 82D69D38, 82D679E4).
 inline bool trajectory_lock_per_candidate = false;
+// offboard_possession.hpp reset_for_teleport: true = the first pass's LetGo countdown (444 = 8) survives (Rust reference),
+// false = TeleportPlayerNow's second Stop pass zeroes it (82DB8D6C..8DA4).
+inline bool teleport_keeps_throw_countdown = false;
 } // namespace skate3::viewer::reference::rust_parity
