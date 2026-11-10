@@ -8,6 +8,9 @@
 #include <stdexcept>
 #include <cmath>
 #include <cstring>
+#include <bit>
+#include <fstream>
+#include <unordered_map>
 
 namespace skate3::render {
 
@@ -88,13 +91,21 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
     // runs instead of one per material change (University: 1701). Opaque visibility is decided by the depth test; the source order is
     // the converted file's mesh order, not TU3's sort-key order, so nothing original is lost.
     std::vector<std::uint32_t> two_sided_opaque;
+    out.source_triangle_slot.resize(indices.size() / 3);
+    constexpr std::uint32_t two_sided_tag = 1u << 30, blend_tag = 2u << 30;
     for (std::size_t t = 0; t + 2 < indices.size(); t += 3) {
         // The reader guarantees all three corners share one material.
         const auto& material = out.materials[map.geometry.vertices[indices[t]].material];
         auto& target = material.alpha_mode == 2 ? out.blend_indices
                      : (material.flags & visual_material_flags::culls_back) ? out.opaque_indices : two_sided_opaque;
+        const std::uint32_t tag = &target == &out.blend_indices ? blend_tag : &target == &two_sided_opaque ? two_sided_tag : 0u;
+        out.source_triangle_slot[t / 3] = tag | static_cast<std::uint32_t>(target.size() / 3);
         target.insert(target.end(), {indices[t], indices[t + 1], indices[t + 2]});
     }
+    // The two-sided triangles follow the culled ones in the opaque list.
+    const std::uint32_t culled_triangles = static_cast<std::uint32_t>(out.opaque_indices.size() / 3);
+    for (auto& slot : out.source_triangle_slot)
+        if ((slot >> 30) == 1u) slot = (slot & (two_sided_tag - 1u)) + culled_triangles;
     out.opaque_indices.insert(out.opaque_indices.end(), two_sided_opaque.begin(), two_sided_opaque.end());
     out.map_opaque_count = static_cast<std::uint32_t>(out.opaque_indices.size());
     out.map_blend_count = static_cast<std::uint32_t>(out.blend_indices.size());
@@ -139,6 +150,10 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
         }
         out.actor_opaque_first = static_cast<std::uint32_t>(out.opaque_indices.size());
         std::vector<std::uint32_t> board_opaque, board_blend, hat_opaque, hat_blend;
+        // Where each skater-model triangle goes (list, position in it), resolved to its index position in the uploaded buffer below.
+        enum : std::uint8_t { list_opaque, list_hat_opaque, list_board_opaque, list_blend, list_hat_blend, list_board_blend, list_hair };
+        std::vector<std::pair<std::uint8_t, std::uint32_t>> placed;
+        placed.reserve(skater->indices.size() / 3);
         for (std::size_t t = 0; t + 2 < skater->indices.size(); t += 3) {
             const auto i0 = skater->indices[t], i1 = skater->indices[t + 1], i2 = skater->indices[t + 2];
             const auto source_material = skater->vertices[i0].material;
@@ -149,8 +164,14 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
             auto& target = (out.materials[material].flags & visual_material_flags::hair_passes) ? out.hair_indices : out.materials[material].alpha_mode == 2
                 ? (is_board ? board_blend : is_hat ? hat_blend : out.blend_indices)
                 : (is_board ? board_opaque : is_hat ? hat_opaque : out.opaque_indices);
+            const std::uint8_t list = &target == &out.hair_indices ? list_hair : &target == &board_blend ? list_board_blend
+                : &target == &hat_blend ? list_hat_blend : &target == &out.blend_indices ? list_blend : &target == &board_opaque ? list_board_opaque
+                : &target == &hat_opaque ? list_hat_opaque : list_opaque;
+            placed.emplace_back(list, static_cast<std::uint32_t>(target.size()));
             target.insert(target.end(), {vertex_base + i0, vertex_base + i1, vertex_base + i2});
         }
+        const std::uint32_t opaque_before_hats = static_cast<std::uint32_t>(out.opaque_indices.size());
+        const std::uint32_t blend_before_hats = static_cast<std::uint32_t>(out.blend_indices.size());
         out.actor_opaque_caster_count = static_cast<std::uint32_t>(out.opaque_indices.size()) - out.actor_opaque_first;
         out.opaque_indices.insert(out.opaque_indices.end(), hat_opaque.begin(), hat_opaque.end());
         out.actor_blend_caster_count = static_cast<std::uint32_t>(out.blend_indices.size()) - out.map_blend_count;
@@ -166,6 +187,23 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
         out.board_blend_count = static_cast<std::uint32_t>(board_blend.size());
         out.actor_hair_first=static_cast<std::uint32_t>(out.opaque_indices.size()+out.blend_indices.size());
         out.actor_hair_count=static_cast<std::uint32_t>(out.hair_indices.size());
+        // The uploaded order: opaque (map, actors, hats, board), blended (map, actors, hats, board), hair.
+        const std::uint32_t opaque_size = static_cast<std::uint32_t>(out.opaque_indices.size());
+        const std::uint32_t blend_size = static_cast<std::uint32_t>(out.blend_indices.size());
+        out.skater_triangle_position.reserve(placed.size());
+        for (const auto& [list, at] : placed) {
+            std::uint32_t position = at;
+            switch (list) {
+            case list_opaque: break;
+            case list_hat_opaque: position += opaque_before_hats; break;
+            case list_board_opaque: position += out.board_opaque_first; break;
+            case list_blend: position += opaque_size; break;
+            case list_hat_blend: position += opaque_size + blend_before_hats; break;
+            case list_board_blend: position += out.board_blend_first; break;
+            default: position += opaque_size + blend_size; break;
+            }
+            out.skater_triangle_position.push_back(position);
+        }
     }
     return out;
 }
@@ -382,5 +420,217 @@ std::vector<std::uint32_t> sort_blend_triangles(std::span<const BlendTriangle> t
     for (const auto i : order) out.insert(out.end(), triangles[i].indices.begin(), triangles[i].indices.end());
     return out;
 }
+
+namespace {
+// {"asset_id": "0x648ABCD613B4F2FA", "mesh_index": 3, ...} (map_writer.py provenance_json): the two fields, nullopt if absent.
+std::optional<std::pair<std::uint64_t, std::uint32_t>> provenance_mesh(std::string_view json) {
+    const auto field = [&](std::string_view name) -> std::optional<std::string_view> {
+        const auto key = json.find(name);
+        if (key == std::string_view::npos) return std::nullopt;
+        auto at = json.find(':', key + name.size());
+        if (at == std::string_view::npos) return std::nullopt;
+        ++at;
+        while (at < json.size() && (json[at] == ' ' || json[at] == '"')) ++at;
+        auto end = at;
+        while (end < json.size() && json[end] != '"' && json[end] != ',' && json[end] != '}' && json[end] != ' ') ++end;
+        return json.substr(at, end - at);
+    };
+    const auto id = field("\"asset_id\""), mesh = field("\"mesh_index\"");
+    if (!id || !mesh || id->empty() || mesh->empty()) return std::nullopt;
+    try {
+        return std::pair{static_cast<std::uint64_t>(std::stoull(std::string(*id), nullptr, 0)),
+                         static_cast<std::uint32_t>(std::stoul(std::string(*mesh), nullptr, 10))};
+    } catch (const std::exception&) { return std::nullopt; }
+}
+struct PairHash {
+    std::size_t operator()(const std::pair<std::uint64_t, std::uint32_t>& k) const { return std::hash<std::uint64_t>{}(k.first * 1315423911u ^ k.second); }
+};
+} // namespace
+
+MapCullData map_cull_from_world(const assets::SkateMap& map, const assets::WorldCullData& world) {
+    MapCullData out;
+    // Each material's triangle run in source order: first triangle, count; split runs are unusable.
+    struct Run { std::uint32_t first = 0, count = 0, last = 0; bool split = false; };
+    std::vector<Run> runs(map.materials.size() + 1);
+    const auto& indices = map.geometry.indices;
+    for (std::uint32_t t = 0; std::size_t{t} * 3 + 2 < indices.size(); ++t) {
+        const auto m = map.geometry.vertices[indices[std::size_t{t} * 3]].material;
+        if (m >= runs.size()) continue;
+        Run& r = runs[m];
+        if (!r.count) r.first = t;
+        else if (r.last + 1 != t) r.split = true;
+        r.last = t;
+        ++r.count;
+    }
+    std::unordered_map<std::pair<std::uint64_t, std::uint32_t>, std::uint32_t, PairHash> material_of;
+    for (std::size_t i = 0; i < map.materials.size(); ++i)
+        if (map.materials[i].retail)
+            if (const auto key = provenance_mesh(map.materials[i].retail->provenance_json)) material_of.emplace(*key, static_cast<std::uint32_t>(i + 1));
+    for (const auto& mesh : world.meshes) {
+        const auto it = material_of.find({mesh.asset_id, mesh.mesh_index});
+        const Run* run = it != material_of.end() ? &runs[it->second] : nullptr;
+        if (!run || !run->count || run->split || std::uint64_t{run->count} * 3 != mesh.converter_indices) {
+            out.meshes_unmatched += !mesh.islands.empty() && it != material_of.end();
+            continue;
+        }
+        ++out.meshes_matched;
+        for (const auto& island : mesh.islands) {
+            const std::uint32_t t0 = island.start_index / 3, t1 = (island.start_index + island.index_count) / 3;
+            if (t1 <= t0 || t1 > run->count) continue;
+            RetailIsland r;
+            r.first_triangle = run->first + t0;
+            r.triangle_count = t1 - t0;
+            r.model = mesh.model;
+            r.area_tested = island.area_tested;
+            r.minimum = {island.minimum[0], island.minimum[1], island.minimum[2]};
+            r.maximum = {island.maximum[0], island.maximum[1], island.maximum[2]};
+            r.area = island.area;
+            out.islands.push_back(r);
+        }
+    }
+    std::sort(out.islands.begin(), out.islands.end(), [](const RetailIsland& a, const RetailIsland& b) { return a.first_triangle < b.first_triangle; });
+    out.curtains.reserve(world.curtains.size());
+    for (const auto& q : world.curtains) {
+        CurtainQuad c;
+        c.tree = q.tree;
+        c.asset = q.asset;
+        for (std::size_t v = 0; v < 4; ++v) c.v[v] = {q.v[v][0], q.v[v][1], q.v[v][2]};
+        out.curtains.push_back(c);
+    }
+    return out;
+}
+
+namespace {
+// The HOST blocks over the stretches of [0, count) indices of `list` that no island took (covered[t / 3]).
+void add_host_clusters(const VisualMapData& data, const std::vector<std::uint32_t>& list, std::uint32_t count,
+                       const std::vector<bool>& covered, std::vector<DrawCluster>& out) {
+    if (data.vertices.empty()) return;
+    static_assert(sizeof(assets::SkateVertex) % sizeof(float) == 0);
+    constexpr std::size_t stride = sizeof(assets::SkateVertex) / sizeof(float);
+    const std::span<const float> positions(&data.vertices.front().position[0], data.vertices.size() * stride);
+    const auto material = [&](std::uint32_t t) { return data.vertices[list[t]].material; };
+    const auto culls = [&](std::uint32_t t) {
+        const auto m = material(t);
+        return m < data.materials.size() && (data.materials[m].flags & visual_material_flags::culls_back) != 0;
+    };
+    for (std::uint32_t t = 0; t < count;) {
+        if (covered[t / 3]) { t += 3; continue; }
+        std::uint32_t end = t;
+        while (end < count && !covered[end / 3]) end += 3;
+        auto blocks = host_draw_clusters(positions, stride, list, t, end - t, 256, 32.f, material, culls);
+        out.insert(out.end(), blocks.begin(), blocks.end());
+        t = end;
+    }
+}
+void finish_clusters(const VisualMapData& data, const std::vector<std::uint32_t>& list, std::vector<DrawCluster>& clusters) {
+    for (DrawCluster& c : clusters) {
+        const auto m = data.vertices[list[c.first]].material;
+        c.never_cull = m < data.materials.size() && data.materials[m].family == 40u;
+    }
+    std::sort(clusters.begin(), clusters.end(), [](const DrawCluster& a, const DrawCluster& b) { return a.first < b.first; });
+}
+} // namespace
+
+std::uint32_t attach_island_clusters(VisualMapData& data, std::span<const RetailIsland> islands) {
+    data.opaque_clusters.clear();
+    data.blend_clusters.clear();
+    std::vector<bool> opaque_covered(data.map_opaque_count / 3), blend_covered(data.map_blend_count / 3);
+    std::uint32_t used = 0;
+    for (const RetailIsland& island : islands) {
+        if (!island.triangle_count || std::size_t{island.first_triangle} + island.triangle_count > data.source_triangle_slot.size()) continue;
+        const std::uint32_t first = data.source_triangle_slot[island.first_triangle];
+        const std::uint32_t last = data.source_triangle_slot[island.first_triangle + island.triangle_count - 1];
+        // One island = one mesh = one material, so its triangles stay consecutive in one list.
+        if ((first >> 30) != (last >> 30) || (last & 0x3FFFFFFFu) - (first & 0x3FFFFFFFu) != island.triangle_count - 1)
+            throw std::runtime_error("S3ISLE: an island is not one run of the visual map's lists");
+        const bool blend = (first >> 30) == 2u;
+        const std::uint32_t position = first & 0x3FFFFFFFu;
+        auto& covered = blend ? blend_covered : opaque_covered;
+        if (std::size_t{position} + island.triangle_count > covered.size()) continue;
+        const auto& list = blend ? data.blend_indices : data.opaque_indices;
+        // The box must hold every vertex of its triangles (a sidecar made for another conversion fails here): retail boxes are
+        // tight to float precision (render-cull-islands.md: 0 of 1.65M University triangles outside with 1e-3 relative slack).
+        for (std::uint32_t k = 3 * position; k < 3 * (position + island.triangle_count); ++k) {
+            const float* p = data.vertices[list[k]].position;
+            const auto outside = [](float v, float lo, float hi) {
+                const float slack = 1e-3f * (1.f + std::max(std::abs(lo), std::abs(hi)));
+                return v < lo - slack || v > hi + slack;
+            };
+            if (outside(p[0], island.minimum.x, island.maximum.x) || outside(p[1], island.minimum.y, island.maximum.y) ||
+                outside(p[2], island.minimum.z, island.maximum.z))
+                throw std::runtime_error("S3ISLE: an island's box does not hold its triangles (stale sidecar)");
+        }
+        for (std::uint32_t k = 0; k < island.triangle_count; ++k) covered[position + k] = true;
+        DrawCluster c;
+        c.first = position * 3;
+        c.count = island.triangle_count * 3;
+        c.minimum = island.minimum;
+        c.maximum = island.maximum;
+        c.area = island.area;
+        c.has_area = island.area_tested;
+        c.group = island.model;
+        const auto m = data.vertices[list[c.first]].material;
+        c.cull_back = m < data.materials.size() && (data.materials[m].flags & visual_material_flags::culls_back) != 0;
+        (blend ? data.blend_clusters : data.opaque_clusters).push_back(c);
+        ++used;
+    }
+    add_host_clusters(data, data.opaque_indices, data.map_opaque_count, opaque_covered, data.opaque_clusters);
+    add_host_clusters(data, data.blend_indices, data.map_blend_count, blend_covered, data.blend_clusters);
+    finish_clusters(data, data.opaque_indices, data.opaque_clusters);
+    finish_clusters(data, data.blend_indices, data.blend_clusters);
+    data.island_clusters = used;
+    data.source_triangle_slot = {};
+    return used;
+}
+
+void attach_actor_instances(VisualMapData& data, const assets::SkaterModel& skater, std::span<const std::uint32_t> vertex_first,
+                            std::span<const std::uint32_t> vertex_count) {
+    data.actor_instances.assign(vertex_first.size(), {});
+    if (data.skater_triangle_position.size() * 3 > skater.indices.size()) throw std::runtime_error("actor instances: triangle table mismatch");
+    std::vector<std::vector<std::uint32_t>> positions(vertex_first.size());
+    for (std::size_t t = 0; t < data.skater_triangle_position.size(); ++t) {
+        const std::uint32_t v = skater.indices[3 * t];
+        // The instances' vertex slices are in increasing order (appended one after another).
+        const auto it = std::upper_bound(vertex_first.begin(), vertex_first.end(), v);
+        if (it == vertex_first.begin()) continue;
+        const std::size_t a = static_cast<std::size_t>(it - vertex_first.begin()) - 1;
+        if (v >= vertex_first[a] + vertex_count[a]) continue;
+        positions[a].push_back(data.skater_triangle_position[t]);
+    }
+    for (std::size_t a = 0; a < positions.size(); ++a) {
+        std::sort(positions[a].begin(), positions[a].end());
+        auto& runs = data.actor_instances[a];
+        for (const std::uint32_t p : positions[a]) {
+            if (!runs.empty() && runs.back().first + runs.back().count == p) runs.back().count += 3;
+            else runs.push_back({p, 3});
+        }
+    }
+    data.skater_triangle_position = {};
+}
+
+void tag_cluster_residency(const VisualMapData& data, std::span<DrawCluster> opaque, std::span<DrawCluster> blend) {
+    if (!data.residency.active()) return;
+    const auto& sets = data.residency.material_set;
+    const auto tag = [&](std::span<DrawCluster> clusters, const std::vector<std::uint32_t>& list) {
+        for (DrawCluster& c : clusters) {
+            c.residency = 0;
+            if (c.first >= list.size() || list[c.first] >= data.vertices.size()) continue;
+            const std::uint32_t material = data.vertices[list[c.first]].material;
+            if (material < sets.size()) c.residency = sets[material];
+        }
+    };
+    tag(opaque, data.opaque_indices);
+    tag(blend, data.blend_indices);
+}
+
+void make_host_clusters(const VisualMapData& data, std::vector<DrawCluster>& opaque, std::vector<DrawCluster>& blend) {
+    opaque.clear();
+    blend.clear();
+    add_host_clusters(data, data.opaque_indices, data.map_opaque_count, std::vector<bool>(data.map_opaque_count / 3), opaque);
+    add_host_clusters(data, data.blend_indices, data.map_blend_count, std::vector<bool>(data.map_blend_count / 3), blend);
+    finish_clusters(data, data.opaque_indices, opaque);
+    finish_clusters(data, data.blend_indices, blend);
+}
+
 
 } // namespace skate3::render

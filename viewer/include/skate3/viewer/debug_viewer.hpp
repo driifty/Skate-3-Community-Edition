@@ -162,6 +162,13 @@ struct DebugViewerOptions {
     std::function<Presentation()> before_renderer;
     // One-triangle placeholder world instead of a map file: a viewer that only owns the window and renderer (used to show the loading screen).
     bool placeholder_world = false;
+    // View-frustum culling of the static map and TU3's island area test (FrameParams::frustum_cull / detail_cull;
+    // research/RENDER_CULL_LOD.md). --no-frustum-cull / --no-detail-cull turn them off for comparisons.
+    bool frustum_cull = true, detail_cull = true;
+    bool anti_frustums = true; // TU3's occluder quads (viz curtains; FrameParams::curtain_radius from db.big); --no-anti-frustums
+    // ==== proxy world ==== TU3's Pres cell residency: full detail in the 5 x 5 cells around the skater, the district's proxy world
+    // (content/proxy<D>_100_Proxy.big) beyond (research/RENDER_CULL_LOD.md 1.6). --no-proxy-world: every cell in full detail, no proxy.
+    bool proxy_world = true;
     bool print_controls = true;
     // false (the deck viewer: the game the playtesters run): none of the debug keys, the LMB triangle pick, Esc-to-quit or
     // the printed controls; F3 (frame-rate cap) and Alt+Enter (borderless) stay. The world / feature viewers keep them.

@@ -55,6 +55,10 @@ struct District {
     // Per material (package order): the source model asset and mesh index, and the first cell file that held the model.
     struct Source { std::uint64_t asset{}; std::uint32_t mesh{}; std::string cell; };
     std::vector<Source> sources;
+    // Every Pres cell file that holds each Pres asset ("cPres_<x>_<z>_high.xsf", "cPres_Global.xsf"), in read order. A cell carries its
+    // own copy of every asset it needs, so a model shared by cells is resident while any of them is (the draw side's cell residency,
+    // research/RENDER_CULL_LOD.md 1.6).
+    std::unordered_map<std::uint64_t, std::vector<std::string>> asset_cells;
     std::vector<std::string> notes; // non-fatal: unread formats, unresolved bindings (the converter would have stopped)
     DistrictReadStats stats;
 };
@@ -67,11 +71,30 @@ District load_district(WorldArchive&, const DistrictLoadOptions& = {});
 // TU3 draws it beyond the 5 x 5 full-detail Pres cells around the skater (cProxyWorldManager sub_8247E3D8 / sub_8247E520,
 // research/WORLD_STREAMING_TEXTURES.md 3); read here like the district (Pres only, no collision), with the textures it shares with
 // the district taken from `full` (its District::textures) when given. `District::sources` gives each proxy mesh its cell.
-// nullopt when the district has no proxy archive.
+// nullopt when the district has no proxy archive. `on_asset` (DistrictLoadOptions::on_asset) sees the proxy stream's decoded assets
+// (the frustum cull's islands, assets/world_cull.hpp); `pres_table` receives the proxy stream's Pres ATOC (their order).
 std::optional<District> load_proxy_district(const std::filesystem::path& data_dir, std::string_view district_stem, const District* full = nullptr,
-                                            unsigned workers = 4);
+                                            unsigned workers = 4,
+                                            std::function<void(std::string_view, const AtocRecord&, std::span<const std::uint8_t>)> on_asset = {},
+                                            AtocTable* pres_table = nullptr);
 
 class AttribDatabase;
+// ==== proxy world ==== The world row's proxy stream, as TU3's world-load stage sub_828A1058 reads it (RECOVERED, research/
+// RENDER_CULL_LOD.md 1.6): the `world` collection (class 0xBC69C54E6E102D88) of the district's stream, fields 0xAA19BF394C96BD07
+// (stream base path, -> loader +272 / +784), 0xD8EC8C8C6985EC4C (the proxy stream's file name, +528; empty: no proxy world),
+// 0x3FB332C626AD7C24 and 0xFAECC10508848373 (the archive to mount first, "%s/%s" -> BigHandler +1044, when the second is set); then
+// AssetPaths::BuildStreamPath(Pres, base, name) and cAssetStreamManager::LoadStream. nullopt: no world row for the stream.
+// Base game: dist_university / dist_downtown / dist_industrial name `<D>_100_Proxy` in data/content/proxy<D>_100_Proxy.big; every
+// other world row (parks, DLC worlds) names none.
+struct ProxyWorldRow { std::string row, base, stream, archive_dir, archive_name; };
+std::optional<ProxyWorldRow> resolve_proxy_world_row(const AttribDatabase&, std::string_view stream);
+// Reads the proxy stream a world row names, like load_proxy_district: the archive <data_dir>/<archive_dir without its leading "data/">/
+// <archive_name> (the file's own case) when the row names one, else the stream directory in one of `packs`; the stream directory is the
+// row's stream name. nullopt when the row names no proxy stream or it is not there.
+std::optional<District> load_proxy_district(const ProxyWorldRow&, const std::filesystem::path& data_dir, const std::vector<std::filesystem::path>& packs,
+                                            const District* full = nullptr, unsigned workers = 4,
+                                            std::function<void(std::string_view, const AtocRecord&, std::span<const std::uint8_t>)> on_asset = {},
+                                            AtocTable* pres_table = nullptr);
 // The district's start, as the converter's map_starts.prepare chose it (HOST choices kept for parity; the data is retail): the
 // stream's `world` row start locator (field 3735C5C12E8E7AE1, the parks), else the converter's DEFAULT_LOCATIONS fe_locations row
 // (University gamestart, Industrial dist_industrial_reclaimed, DownTown dist_downtown_skatepark, MaloofMoneyCup dist_maloof_street),

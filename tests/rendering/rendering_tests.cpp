@@ -1150,6 +1150,370 @@ void test_merged_freeplay_board_formats(){
 #endif
 }
 
+// research/RENDER_CULL_LOD.md: DoFrustumCulling 82816A40's plane test and island area test, cluster merging, island -> list mapping.
+void test_frustum_cull() {
+    FreeFlyCamera camera;
+    camera.position = {0.f, 0.f, 0.f};
+    camera.yaw = 0.f; // looks down +Z
+    camera.fov_y = 1.5707964f; // 90 degrees
+    camera.near_plane = 0.1f;
+    const Mat4 vp = camera.view_projection(1.f);
+    const ViewFrustum f = view_frustum(vp, camera.position);
+    require(std::abs(f.direction.z - 1.f) < 1e-5f && std::abs(f.direction.x) < 1e-5f, "The near plane's normal is the view axis");
+    for (std::size_t i = 0; i < 5; ++i)
+        require(std::abs(std::hypot(f.planes[i][0], f.planes[i][1], f.planes[i][2]) - 1.f) < 1e-5f, "Planes are normalised");
+    require(f.planes[5] == std::array<float, 4>{0.f, 0.f, 0.f, 1.f}, "The infinite far plane becomes always-inside");
+    require(box_in_frustum(f, {-1.f, -1.f, 9.f}, {1.f, 1.f, 11.f}), "A box ahead is visible");
+    require(!box_in_frustum(f, {-1.f, -1.f, -11.f}, {1.f, 1.f, -9.f}), "A box behind is culled");
+    require(!box_in_frustum(f, {12.f, -1.f, 9.f}, {14.f, 1.f, 11.f}), "A box right of the 45 degree edge is culled");
+    require(box_in_frustum(f, {9.5f, -1.f, 9.f}, {14.f, 1.f, 11.f}), "A box straddling the edge stays");
+    require(box_in_frustum(f, {-1.f, -1.f, 1e6f}, {1.f, 1.f, 1e6f + 1.f}), "No far plane (the projection is infinite)");
+    // Corner case: a box just outside by less than the guard stays only with the guard.
+    require(!box_in_frustum(f, {10.006f, 0.f, 10.f}, {10.5f, 0.f, 10.f}, 0.f) && box_in_frustum(f, {10.006f, 0.f, 10.f}, {10.5f, 0.f, 10.f}, 0.01f),
+            "The HOST guard widens the plane test");
+    DetailCullParams d; // renderview: optimal 900, min dist 120, min area 0.2
+    // At 300 m: kept while area * 900 / 300^2 >= 0.2, i.e. projected area >= 20 m^2.
+    require(island_area_visible(f, d, {-1.f, -1.f, 300.f}, {1.f, 1.f, 301.f}, {0.f, 0.f, 20.5f, 0.f}), "Big enough at 300 m");
+    require(!island_area_visible(f, d, {-1.f, -1.f, 300.f}, {1.f, 1.f, 301.f}, {0.f, 0.f, 19.5f, 0.f}), "Too small at 300 m");
+    require(!island_area_visible(f, d, {-1.f, -1.f, 300.f}, {1.f, 1.f, 301.f}, {1000.f, 1000.f, 0.f, 0.f}),
+            "Only the area facing the view axis counts (|dir| . area)");
+    require(island_area_visible(f, d, {-1.f, -1.f, 100.f}, {1.f, 1.f, 101.f}, {0.f, 0.f, 0.001f, 0.f}), "Inside min_dist nothing is area culled");
+    std::vector<DrawCluster> clusters(5);
+    const float zs[] = {10.f, 10.f, -10.f, 10.f, 10.f};
+    for (std::uint32_t i = 0; i < 5; ++i) {
+        clusters[i].first = i * 30;
+        clusters[i].count = 30;
+        clusters[i].minimum = {-1.f, -1.f, zs[i]};
+        clusters[i].maximum = {1.f, 1.f, zs[i] + 1.f};
+        clusters[i].cull_back = i < 4;
+    }
+    clusters[2].never_cull = false;
+    CulledRanges out;
+    cull_clusters(clusters, group_clusters(clusters), f, {}, out);
+    require(out.ranges.size() == 3 && out.ranges[0].first == 0 && out.ranges[0].count == 60 && out.ranges[1].first == 90 &&
+            out.ranges[1].count == 30 && out.ranges[2].first == 120 && !out.ranges[2].cull_back && out.triangles == 40,
+            "Visible clusters merge into ranges, split at culled clusters and cull-mode changes");
+    clusters[2].never_cull = true;
+    cull_clusters(clusters, group_clusters(clusters), f, {}, out);
+    require(out.ranges.size() == 2 && out.ranges[0].count == 120, "A never-culled cluster (the sky) stays");
+    ClusterCullOptions off;
+    off.frustum = false;
+    clusters[2].never_cull = false;
+    cull_clusters(clusters, group_clusters(clusters), f, off, out);
+    require(out.triangles == 50, "frustum off: every cluster");
+    // Groups: one model's clusters 0, 1 (ahead), 2 (behind) as a group; the group straddles, so each island is tested.
+    for (std::uint32_t i = 0; i < 3; ++i) clusters[i].group = 7;
+    const auto groups = group_clusters(clusters);
+    require(groups.size() == 3 && groups[0].count == 3 && groups[0].minimum.z == -10.f && groups[0].maximum.z == 11.f, "Consecutive clusters of one model group");
+    cull_clusters(clusters, groups, f, {}, out);
+    require(out.triangles == 40 && out.ranges[0].count == 60, "A straddling group tests its islands");
+    for (std::uint32_t i = 0; i < 2; ++i) clusters[i].group = 9; // a group wholly ahead
+    cull_clusters(clusters, group_clusters(clusters), f, {}, out);
+    require(out.triangles == 40, "A group wholly inside keeps its islands");
+    for (auto& c : clusters) { c.minimum.z -= 30.f; c.maximum.z -= 30.f; }
+    clusters[4].never_cull = true;
+    cull_clusters(clusters, group_clusters(clusters), f, {}, out);
+    require(out.triangles == 10 && out.ranges.size() == 1 && out.ranges[0].first == 120, "A group wholly behind drops all but the never-culled");
+
+    // Islands of a map with a two-sided and a blended material in between: each island lands on one run of its list.
+    assets::SkateMap map;
+    map.name = "islands";
+    map.materials.resize(3);
+    map.materials[0].retail.emplace().shader = "environment.default";
+    map.materials[1].retail.emplace().shader = "tree.default";
+    map.materials[2].retail.emplace().shader = "environment.transparent";
+    map.materials[2].alpha_mode = 2;
+    for (std::uint32_t m : {1u, 1u, 2u, 2u, 3u, 1u, 1u})
+        for (unsigned v = 0; v < 3; ++v) {
+            assets::SkateVertex vertex{};
+            vertex.material = m;
+            vertex.position[0] = static_cast<float>(map.geometry.vertices.size());
+            map.geometry.indices.push_back(static_cast<std::uint32_t>(map.geometry.vertices.size()));
+            map.geometry.vertices.push_back(vertex);
+        }
+    auto data = build_visual_map(map);
+    require(data.source_triangle_slot.size() == 7 && data.source_triangle_slot[0] == 0 && data.source_triangle_slot[5] == 2 &&
+            data.source_triangle_slot[2] == 4 && data.source_triangle_slot[4] == (2u << 30), "Source triangles record their list position");
+    std::vector<RetailIsland> islands(3);
+    islands[0] = {0, 2, 0, true, {0.f, 0.f, 0.f}, {5.f, 0.f, 0.f}, {1.f, 2.f, 3.f, 0.f}};
+    islands[1] = {2, 2, 0, false, {6.f, 0.f, 0.f}, {11.f, 0.f, 0.f}, {}};
+    islands[2] = {4, 1, 1, true, {12.f, 0.f, 0.f}, {14.f, 0.f, 0.f}, {}};
+    require(attach_island_clusters(data, islands) == 3, "Every island used");
+    require(data.opaque_clusters.size() == 3 && data.opaque_clusters[0].first == 0 && data.opaque_clusters[0].count == 6 &&
+            data.opaque_clusters[0].has_area && data.opaque_clusters[0].area[2] == 3.f && data.opaque_clusters[0].cull_back &&
+            data.opaque_clusters[1].first == 6 && !data.opaque_clusters[1].has_area && data.opaque_clusters[1].count == 6 &&
+            data.opaque_clusters[1].group == DrawCluster::no_group &&
+            data.opaque_clusters[2].first == 12 && !data.opaque_clusters[2].cull_back && !data.opaque_clusters[2].has_area &&
+            data.opaque_clusters[2].group == 0,
+            "Opaque: the two islands, a HOST block for the uncovered culled triangles, the two-sided island last");
+    require(data.blend_clusters.size() == 1 && data.blend_clusters[0].first == 0 && data.blend_clusters[0].count == 3 && data.blend_clusters[0].has_area,
+            "The blended island addresses the blend list");
+    require(data.source_triangle_slot.empty(), "The slot table is freed");
+    {
+        auto moved = build_visual_map(map);
+        std::vector<RetailIsland> wrong{islands[0]};
+        wrong[0].maximum.x = 3.f; // the island's triangles reach x = 5
+        rejects([&] { attach_island_clusters(moved, wrong); }, "An island box that misses its triangles is rejected");
+    }
+
+    // The retail reader (assets::parse_world_cull_asset) on a synthetic RW4 arena (big-endian): one tRModelData with two
+    // tROptiMeshData meshes (2 + 1 islands), their index buffers / base resources, one tAntiFrustumData quad.
+    std::vector<std::uint8_t> arena(0x500, 0);
+    const auto put = [&](std::size_t at, std::uint32_t v) { for (int k = 0; k < 4; ++k) arena[at + k] = static_cast<std::uint8_t>(v >> (24 - 8 * k)); };
+    const auto put16 = [&](std::size_t at, std::uint16_t v) { arena[at] = static_cast<std::uint8_t>(v >> 8); arena[at + 1] = static_cast<std::uint8_t>(v); };
+    const auto putf = [&](std::size_t at, float v) { put(at, std::bit_cast<std::uint32_t>(v)); };
+    arena[0] = 0x89; arena[1] = 'R'; arena[2] = 'W'; arena[3] = '4';
+    put(0x20, 8);     // dictionary entries
+    put(0x30, 0x400); // dictionary offset
+    const std::uint32_t dict[8][2] = {{0x100, 0x00EB0001}, {0x200, 0x00EB0023}, {0, 0x00010031}, {0x300, 0x000200EB},
+                                      {0x280, 0x00EB0023}, {0, 0x00010031}, {0x340, 0x000200EB}, {0x380, 0x00EB0025}};
+    const std::uint32_t sizes[8] = {0xE0, 0x80, 24, 0x24, 0x80, 12, 0x24, 0x70};
+    for (std::uint32_t i = 0; i < 8; ++i) { put(0x400 + 24 * i, dict[i][0]); put(0x400 + 24 * i + 8, sizes[i]); put(0x400 + 24 * i + 20, dict[i][1]); }
+    put(0x100 + 0x24, 0x40); put16(0x100 + 0x32, 2); put16(0x100 + 0x36, 3); put(0x100 + 0x38, 0x50); put(0x100 + 0x3C, 0xB0);
+    put(0x140, 1); put(0x148, 4); // mesh table: dictionary entries 1 and 4
+    for (std::uint32_t g = 0; g < 3; ++g) {
+        for (int c = 0; c < 3; ++c) { putf(0x150 + 32 * g + 4 * c, c == 0 ? float(g) : 0.f); putf(0x150 + 32 * g + 16 + 4 * c, c == 0 ? float(g + 1) : 1.f); }
+        for (int c = 0; c < 3; ++c) putf(0x1B0 + 16 * g + 4 * c, float(g * (c + 1)));
+    }
+    putf(0x1B0 + 16 * 3 + 12, 1.f); // the padding lane after the area array: nonzero w, so the model's only lane group is area-tested
+    put(0x200 + 0x30, 3); put(0x200 + 0x38, 2); put(0x200 + 0x44, 0x60);
+    put(0x260, 4); put(0x268, 0); put(0x26C, 6); put(0x270, 4); put(0x278, 6); put(0x27C, 6);
+    put(0x280 + 0x30, 6); put(0x280 + 0x38, 1); put(0x280 + 0x44, 0x60);
+    put(0x2E0, 4); put(0x2E8, 0); put(0x2EC, 6);
+    put(0x300 + 0x18, 2); put(0x300 + 0x20, 12); // index buffer A: 12 indices, base resource entry 2 (24 bytes)
+    put(0x340 + 0x18, 5); put(0x340 + 0x20, 9);  // index buffer B: 9 indices but a 12-byte resource: the converter takes 6
+    put(0x380 + 0x20, 1); put(0x380 + 0x24, 0x30);
+    const float quad_v[4][3] = {{0.f, 0.f, 0.f}, {1.f, 0.f, 0.f}, {1.f, 1.f, 0.f}, {0.f, 1.f, 0.f}};
+    for (int v = 0; v < 4; ++v) for (int c = 0; c < 3; ++c) putf(0x3B0 + 16 * v + 4 * c, quad_v[v][c]);
+    assets::WorldCullData world;
+    bool found_model = false, found_quads = false, several = false;
+    assets::parse_world_cull_asset(arena, 0xABCull, 7, 2, world, found_model, found_quads, several);
+    require(found_model && found_quads && !several && world.meshes.size() == 2 && world.curtains.size() == 1, "The arena's model and quad are read");
+    require(world.meshes[0].mesh_index == 0 && world.meshes[0].converter_indices == 12 && world.meshes[0].islands.size() == 2 &&
+            world.meshes[0].islands[1].start_index == 6 && world.meshes[0].islands[1].minimum[0] == 1.f && world.meshes[0].islands[1].area[2] == 3.f &&
+            world.meshes[0].islands[0].area_tested && world.meshes[1].converter_indices == 6 && world.meshes[1].islands[0].maximum[0] == 3.f &&
+            world.meshes[1].model == 7, "Islands: draw ranges, boxes, areas, the padded lane group and the converter's index count");
+    require(world.curtains[0].tree == 2 && world.curtains[0].v[2][1] == 1.f, "The anti-frustum quad");
+    // Onto a converted package: material 1 = mesh 0 (4 triangles), material 2 = mesh 1 (2 triangles), by provenance.
+    assets::SkateMap package;
+    package.materials.resize(2);
+    package.materials[0].retail.emplace().provenance_json = R"({"asset_id": "0x0000000000000ABC", "mesh_index": 0, "source_offsets": {}})";
+    package.materials[1].retail.emplace().provenance_json = R"({"asset_id": "0x0000000000000ABC", "mesh_index": 1})";
+    for (std::uint32_t m : {1u, 1u, 1u, 1u, 2u, 2u})
+        for (unsigned v = 0; v < 3; ++v) {
+            assets::SkateVertex vertex{};
+            vertex.material = m;
+            package.geometry.indices.push_back(static_cast<std::uint32_t>(package.geometry.vertices.size()));
+            package.geometry.vertices.push_back(vertex);
+        }
+    const auto mapped = map_cull_from_world(package, world);
+    require(mapped.islands.size() == 3 && mapped.islands[0].first_triangle == 0 && mapped.islands[0].triangle_count == 2 &&
+            mapped.islands[1].first_triangle == 2 && mapped.islands[2].first_triangle == 4 && mapped.islands[2].triangle_count == 2 &&
+            mapped.islands[2].model == 7 && mapped.islands[0].area_tested && mapped.curtains.size() == 1 && mapped.meshes_matched == 2,
+            "Islands map onto the package's triangle runs by provenance");
+    for (unsigned v = 0; v < 3; ++v) { // a third triangle on material 2: its run no longer matches the converter's count
+        assets::SkateVertex vertex{};
+        vertex.material = 2;
+        package.geometry.indices.push_back(static_cast<std::uint32_t>(package.geometry.vertices.size()));
+        package.geometry.vertices.push_back(vertex);
+    }
+    const auto partial = map_cull_from_world(package, world);
+    require(partial.islands.size() == 2 && partial.meshes_matched == 1 && partial.meshes_unmatched == 1, "A mesh whose run length differs keeps no islands");
+
+    // Living-world instances: their index runs across the uploaded lists, and a range drawn without the excluded runs.
+    {
+        assets::SkaterModel crowd;
+        crowd.materials.push_back({"Retail_OuterTorso", 0, 0, .5f});
+        crowd.materials.push_back({"Rostral:pedestrian_high_stamp", 0, 0, .5f});
+        crowd.materials.push_back({"Rostral:pedestrian_alpha", 0, 2, .5f});
+        const std::uint32_t triangle_material[5] = {1, 2, 3, 2, 3}; // the player, instance 0 (opaque, blended), instance 1 (opaque, blended)
+        for (std::uint32_t t = 0; t < 5; ++t)
+            for (std::uint32_t v = 0; v < 3; ++v) {
+                assets::SkateVertex vertex{};
+                vertex.material = triangle_material[t];
+                crowd.indices.push_back(static_cast<std::uint32_t>(crowd.vertices.size()));
+                crowd.vertices.push_back(vertex);
+            }
+        auto stream = build_visual_map(assets::SkateMap{}, &crowd);
+        require(stream.skater_triangle_position.size() == 5, "Each skater triangle records its upload position");
+        const std::uint32_t first[2] = {3, 9}, count[2] = {6, 6};
+        attach_actor_instances(stream, crowd, first, count);
+        const std::uint32_t opaque = static_cast<std::uint32_t>(stream.opaque_indices.size());
+        require(stream.actor_instances.size() == 2 && stream.actor_instances[0].size() == 2 && stream.actor_instances[0][0].first == 3 &&
+                stream.actor_instances[0][0].count == 3 && stream.actor_instances[0][1].first == opaque && stream.actor_instances[1][0].first == 6 &&
+                stream.actor_instances[1][1].first == opaque + 3 && stream.skater_triangle_position.empty(),
+                "Instance runs: their opaque triangles after the player, their blended ones after the opaque list");
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> drawn;
+        const std::vector<IndexRun> excluded{{3, 3}, {9, 6}, {27, 9}};
+        for_each_unexcluded(0, 30, excluded, [&](std::uint32_t f, std::uint32_t n) { drawn.emplace_back(f, n); });
+        require(drawn == std::vector<std::pair<std::uint32_t, std::uint32_t>>{{0, 3}, {6, 3}, {15, 12}}, "A range is drawn around the excluded runs");
+        drawn.clear();
+        for_each_unexcluded(3, 3, excluded, [&](std::uint32_t f, std::uint32_t n) { drawn.emplace_back(f, n); });
+        require(drawn.empty(), "A wholly excluded range draws nothing");
+    }
+
+    // Anti-frustums (Select_Antifrustums 827FD548 / GetAntiFrustumPlanes 827FD730): a unit quad at z = 0 seen from (0.5, 0.5, 5).
+    FreeFlyCamera eye;
+    eye.position = {0.5f, 0.5f, 5.f};
+    eye.yaw = 3.14159265f; // looks down -Z
+    eye.near_plane = 0.1f;
+    const ViewFrustum view = view_frustum(eye.view_projection(1.f), eye.position);
+    std::vector<CurtainQuad> curtains(2);
+    curtains[0].v = {Vec3{0.f, 0.f, 0.f}, Vec3{1.f, 0.f, 0.f}, Vec3{1.f, 1.f, 0.f}, Vec3{0.f, 1.f, 0.f}};
+    curtains[0].tree = 0;
+    curtains[1].v = {Vec3{0.f, 0.f, 10.f}, Vec3{1.f, 0.f, 10.f}, Vec3{1.f, 1.f, 10.f}, Vec3{0.f, 1.f, 10.f}}; // behind the camera
+    curtains[1].tree = 1;
+    std::vector<AntiFrustum> selected;
+    select_anti_frustums(curtains, view, 300.f, selected);
+    require(selected.size() == 1, "A quad wholly outside the view (behind the camera) is not selected");
+    require(box_behind_anti_frustum(selected[0], {0.4f, 0.4f, -5.f}, {0.6f, 0.6f, -1.f}), "A box in the quad's shadow pyramid is culled");
+    require(!box_behind_anti_frustum(selected[0], {3.f, 0.4f, -5.f}, {4.f, 0.6f, -1.f}), "A box beside the pyramid is kept");
+    require(!box_behind_anti_frustum(selected[0], {0.4f, 0.4f, 1.f}, {0.6f, 0.6f, 2.f}), "A box in front of the quad is kept");
+    require(!box_behind_anti_frustum(selected[0], {-0.5f, 0.4f, -5.f}, {0.6f, 0.6f, -1.f}), "A box straddling a side plane is kept");
+    std::reverse(curtains[0].v.begin(), curtains[0].v.end());
+    select_anti_frustums(curtains, view, 300.f, selected);
+    require(selected.size() == 1 && box_behind_anti_frustum(selected[0], {0.4f, 0.4f, -5.f}, {0.6f, 0.6f, -1.f}), "Winding does not matter (s flips)");
+    select_anti_frustums(curtains, view, 4.f, selected);
+    require(selected.empty(), "Quads beyond the radius are not selected");
+    std::vector<DrawCluster> hidden(1);
+    hidden[0].first = 0;
+    hidden[0].count = 3;
+    hidden[0].minimum = {0.4f, 0.4f, -5.f};
+    hidden[0].maximum = {0.6f, 0.6f, -1.f};
+    select_anti_frustums(curtains, view, 300.f, selected);
+    ClusterCullOptions with_curtains;
+    with_curtains.anti_frustums = selected;
+    cull_clusters(hidden, group_clusters(hidden), view, with_curtains, out);
+    require(out.ranges.empty() && out.curtain_culled == 1, "cull_clusters drops a cluster behind a curtain");
+
+    // ==== proxy world ==== Pres cell residency (sub_8247CB80 / FindCollections 8247DF98, LoadComplete 8247BB50 / UnloadComplete 8247BD28).
+    {
+        MapResidency m;
+        for (int x = -450; x <= 450; x += 100)
+            for (int z = -450; z <= 450; z += 100) m.cells.push_back({static_cast<float>(x), static_cast<float>(z)});
+        const auto cell = [&](float x, float z) {
+            for (std::uint32_t c = 0; c < m.cells.size(); ++c)
+                if (m.cells[c].x == x && m.cells[c].z == z) return c;
+            throw std::runtime_error("test cell missing");
+        };
+        m.sets.push_back({});                                                            // 0 always
+        m.sets.push_back({ResidencySet::full, {cell(50, 50)}});                          // 1: the focus cell
+        m.sets.push_back({ResidencySet::full, {cell(350, 50)}});                         // 2: three cells away
+        m.sets.push_back({ResidencySet::full, {cell(350, 50), cell(250, 50)}});          // 3: an asset in two cells, one resident
+        m.sets.push_back({ResidencySet::proxy, {cell(350, 50)}});                        // 4: proxy of a far cell
+        m.sets.push_back({ResidencySet::proxy, {cell(250, 250)}});                       // 5: proxy of a resident (corner) cell
+        m.sets.push_back({ResidencySet::proxy, {}});                                     // 6: a proxy without a full cell
+        ResidencyFrame rf;
+        select_residency(m, {10.f, 7.f, 20.f}, true, rf);
+        require(rf.focus_cell.x == 50.f && rf.focus_cell.z == 50.f, "The focus cell is the 100 m square holding the focus (centres 50 + 100 k)");
+        require(rf.resident_cells == 25, "25 resident cells (the 5 x 5 block, reach 195 m)");
+        require(rf.cell_resident[cell(-150, -150)] && rf.cell_resident[cell(250, 250)] && !rf.cell_resident[cell(350, 50)] &&
+                    !rf.cell_resident[cell(-250, 50)],
+                "The block spans the focus cell +- 2 cells");
+        require(rf.set_drawn[0] && rf.set_drawn[1] && !rf.set_drawn[2] && rf.set_drawn[3], "Full-detail sets draw while any of their cells is resident");
+        require(rf.set_drawn[4] && !rf.set_drawn[5] && rf.set_drawn[6], "A proxy draws exactly while its full cell is not resident; one without a cell always");
+        require(rf.full_sets_drawn == 2 && rf.proxy_sets_drawn == 2, "Drawn set counters");
+        select_residency(m, {-0.5f, 0.f, -0.5f}, true, rf);
+        require(rf.focus_cell.x == -50.f && rf.focus_cell.z == -50.f && !rf.cell_resident[cell(250, 250)] && rf.cell_resident[cell(-250, -250)],
+                "A focus just below 0 takes the cell centred at -50");
+        select_residency(m, {10.f, 0.f, 20.f}, false, rf);
+        require(rf.set_drawn[1] && rf.set_drawn[2] && rf.set_drawn[3] && !rf.set_drawn[4] && !rf.set_drawn[5] && !rf.set_drawn[6],
+                "proxy_world off: every full-detail set, no proxy");
+
+        // cull_clusters leaves out the clusters (and uniform groups) of sets not drawn, with or without the frustum test.
+        select_residency(m, {10.f, 7.f, 20.f}, true, rf);
+        std::vector<DrawCluster> cs(4);
+        for (std::uint32_t i = 0; i < 4; ++i) {
+            cs[i].first = 3 * i;
+            cs[i].count = 3;
+            cs[i].minimum = {0.4f, 0.4f, -5.f};
+            cs[i].maximum = {0.6f, 0.6f, -4.f};
+        }
+        cs[0].residency = 1; // drawn
+        cs[1].residency = 2; // not drawn
+        cs[2].residency = 5; cs[2].group = 7; // a group of a hidden proxy
+        cs[3].residency = 5; cs[3].group = 7;
+        const auto cs_groups = group_clusters(cs);
+        require(cs_groups.size() == 3 && cs_groups[2].residency == 5, "A group takes its clusters' common residency");
+        ClusterCullOptions resident;
+        resident.resident = rf.set_drawn;
+        cull_clusters(cs, cs_groups, view, resident, out);
+        require(out.ranges.size() == 1 && out.ranges[0].first == 0 && out.ranges[0].count == 3 && out.residency_hidden == 3,
+                "Only the resident cluster is drawn; the others count as residency_hidden");
+        resident.frustum = false;
+        cull_clusters(cs, cs_groups, view, resident, out);
+        require(out.ranges.size() == 1 && out.ranges[0].count == 3, "Residency applies without the frustum test too");
+        cs[3].residency = 1;
+        const auto mixed = group_clusters(cs);
+        require(mixed[2].residency == ClusterGroup::mixed_residency, "A group of two sets is mixed");
+        resident.frustum = true;
+        cull_clusters(cs, mixed, view, resident, out);
+        require(out.ranges.size() == 2 && out.ranges[1].first == 9, "A mixed group is decided per cluster");
+
+        // Anti-frustum quads of an asset that is not resident are not selected.
+        auto quads = curtains;
+        quads[0].residency = 2;
+        select_anti_frustums(quads, view, 300.f, selected, rf.set_drawn);
+        require(selected.empty(), "A quad of a non-resident asset is not selected");
+        quads[0].residency = 1;
+        select_anti_frustums(quads, view, 300.f, selected, rf.set_drawn);
+        require(selected.size() == 1, "A quad of a resident asset is selected");
+
+        // tag_cluster_residency: a cluster takes its first triangle's material set.
+        VisualMapData vm;
+        vm.vertices.resize(6);
+        for (std::size_t v = 0; v < 6; ++v) vm.vertices[v].material = v < 3 ? 1u : 2u;
+        vm.opaque_indices = {0, 1, 2, 3, 4, 5};
+        vm.residency = m;
+        vm.residency.material_set = {0, 4, 2};
+        std::vector<DrawCluster> tagged(2), none;
+        tagged[0].first = 0; tagged[0].count = 3;
+        tagged[1].first = 3; tagged[1].count = 3;
+        tag_cluster_residency(vm, tagged, none);
+        require(tagged[0].residency == 4 && tagged[1].residency == 2, "Clusters take their material's residency set");
+
+        // TU3's request pump (UpdateAssetStreamManager 82479C30): one request per update, Pres unloads (stream order), Sim unloads,
+        // Sim loads, Pres loads (nearest first); the first update and a jump of more than a cell snap.
+        CellStreamPump pump;
+        pump_cells(m, {10.f, 0.f, 20.f}, pump);
+        require(pump.teleported && pump.requests == 0, "The first update loads every wanted cell at once");
+        std::size_t pres = 0, sim = 0;
+        for (std::size_t c = 0; c < m.cells.size(); ++c) pres += pump.pres[c], sim += pump.sim[c];
+        require(pres == 25 && sim == 9, "Pres 5 x 5, Sim 3 x 3");
+        pump_cells(m, {110.f, 0.f, 20.f}, pump); // into the cell centred at 150: the x = -150 Pres / -50 Sim columns leave, 350 / 250 enter
+        require(!pump.teleported && pump.requests == 1 && pump.pending == 15, "One request per update (16 pending)");
+        require(!pump.pres[cell(-150, -150)] && pump.pres[cell(-150, -50)], "Pres unloads first, the smallest streamOrder (z / 10 + 10000 x) first");
+        for (int u = 0; u < 4; ++u) pump_cells(m, {110.f, 0.f, 20.f}, pump);
+        require(!pump.pres[cell(-150, 250)] && pump.sim[cell(-50, 50)], "Then the Sim unloads");
+        for (int u = 0; u < 3; ++u) pump_cells(m, {110.f, 0.f, 20.f}, pump);
+        require(!pump.sim[cell(-50, -50)] && !pump.sim[cell(-50, 150)] && !pump.sim[cell(250, 50)], "Sim unloads before any load");
+        for (int u = 0; u < 3; ++u) pump_cells(m, {110.f, 0.f, 20.f}, pump);
+        require(pump.sim[cell(250, 50)] && !pump.pres[cell(350, 50)], "Sim loads before Pres loads");
+        pump_cells(m, {110.f, 0.f, 20.f}, pump);
+        require(pump.pres[cell(350, 50)] && !pump.pres[cell(350, 250)], "Pres loads the nearest cell first");
+        for (int u = 0; u < 4; ++u) pump_cells(m, {110.f, 0.f, 20.f}, pump);
+        require(pump.pending == 0 && pump.pres[cell(350, 250)] && pump.pres[cell(350, -150)], "16 updates settle the crossing");
+        pump_cells(m, {110.f, 0.f, 20.f}, pump);
+        require(pump.requests == 0 && pump.pending == 0, "Nothing left to request");
+        pump_cells(m, {-400.f, 0.f, -400.f}, pump);
+        require(pump.teleported && pump.pres[cell(-450, -450)] && !pump.pres[cell(350, 50)], "A jump of more than one cell is a teleport (all at once)");
+
+        // The .xss boxes and origin (sub_8247C888 / sub_8247D9B0): a cell's own box decides, the first record's min x sets the grid.
+        MapResidency boxes = m;
+        boxes.origin_x = -500.f;
+        auto& wide = boxes.cells[cell(450, 450)];
+        wide.min_x = -500.f; wide.max_x = 500.f; wide.min_z = -500.f; wide.max_z = 500.f;
+        std::vector<std::uint8_t> wanted;
+        residency_wanted_cells(boxes, {10.f, 0.f, 20.f}, boxes.reach, wanted);
+        std::size_t wanted_count = 0;
+        for (const auto w : wanted) wanted_count += w;
+        require(wanted[cell(450, 450)] && wanted_count == 26, "A cell whose .xss box reaches the block is resident");
+        boxes.origin_x = -450.f; // O = 50 - 450 % 100 = 0: centres on the 100 m multiples
+        const StreamCell shifted = residency_focus_cell(boxes, {10.f, 0.f, 20.f});
+        require(shifted.x == 0.f && shifted.z == 0.f, "The grid origin comes from the first record's min x");
+    }
+}
+
 int main() {
     try {
         const auto bytes = fixture();
@@ -1177,6 +1541,7 @@ int main() {
         test_cascade_shadows();
         test_world_shadow();
         test_park_shadows();
+        test_frustum_cull();
         std::cout << "PASS " << checks << " rendering checks";
         if (skipped) std::cout << " (" << skipped << " optional group skipped)";
         std::cout << '\n';

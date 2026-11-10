@@ -32,6 +32,108 @@ Stale empty branches / worktrees from the agents stopped on 11-09: cas-idle, cha
 frustum-cull, prop-buffers, replay-keyjumps, small-fixes, teleport-question, traffic-collision (no commits). Unmerged with
 work: cheat-codes, world-dmos (+ dropper-held), marker-static, pop-hunt, sounds. Main a6d32ff; origin/main e2ce134.
 
+PROXY WORLD / PRES CELL RESIDENCY (2026-11-10 evening, frustum-cull session; user: "Yes, build it"). Commits 33fce11 + 58cb7a6 on
+`frustum-cull` (after merging world-streaming f7b95c0 as b0284a2). NOT merged, NOT pushed.
+- TU3 (research/RENDER_CULL_LOD.md 1.6, IDA r5 / r6 on the cull-lod copy): full-detail Pres cells only in the 5 x 5 block around the
+  skater's cell (sub_8247CB80, reach 195 m); cProxyWorldManager registers the whole proxy stream; cAssetStreamSystem::LoadComplete 8247BB50
+  / UnloadComplete 8247BD28 pass the cell's proxy (sub_8247F158) to NotifyCollectionPresReg 82C985A8 / PresDReg 82C98850, which
+  deregister / re-register it: a proxy draws exactly while its full cell is not loaded. proxyworld_defaultPS: diffuse^2 x m_params.y +
+  fog, no fade.
+- Port: the proxy (assets::load_proxy_district) is read with the native district (its islands too) and merged after it (no collision,
+  not park geometry); per material a residency set (District::asset_cells, new); per frame select_residency from the stream focus
+  (skater / --fixed-camera, shared with the texture stream); clusters, anti-frustum quads, blended triangles and world-shadow casters of
+  undrawn sets leave every pass. proxyworld_defaultPS joins the native world programs (tools/generate_world_shader.py, 43 programs,
+  the other 42 byte-identical). The worktree's src/generated is a COPY (was a junction): main's world_native.glsl is untouched; a merge
+  into main needs the generator re-run there (`python -B tools/generate_world_shader.py <bundle> src/generated/world_native.glsl`,
+  bundle C:/Users/manni/AppData/Local/Temp/skate3-cpp/shader-math-20261026-verified, package-venv python).
+- Switches: --no-proxy-world (previous draw), SKATE3_PROXY_AB=1 (in-process A/B), SKATE3_CULL_PROBE adds "proxy world vs all full
+  detail". RENDER_STATS resident_cells / proxy_cells / focus_cell.
+- Numbers (log 3.1): University overview map tris 795k -> 226k, GPU 4.97 -> 2.99 ms, CPU 0.57 -> 0.30 ms; DownTown overview 632k ->
+  105k, GPU 4.01 -> 2.53, CPU 1.37 -> 0.36; spawns GPU -1..-7 %, CPU recording about -40 %. Near block 0 px vs all full detail; hidden proxy
+  leaves no trace (0 px / noise corner); culled vs unculled unchanged (0 px apart from the known curtain seams). Parks: no change.
+  Validation 0. rendering tests PASS 1136; ctest 163/163 (animation_pose_stock only alone, its known -j flake).
+- Follow-up commit 0ef8598 (coordinator relaying: "check the DLC worlds next ... then do TU3's multi-frame cell load timing if it's
+  cheap"): the proxy stream comes from the world row (TU3 stage sub_828A1058: fields 0xD8EC8C8C6985EC4C name, 0x3FB332C626AD7C24 /
+  0xFAECC10508848373 archive; `skate3_district_check <data> x - --proxy-row <streams>`); only University / DownTown / Industrial name
+  one, the parks and all seven DLC worlds none. The cell grid comes from the Pres .xss / .xsm (each cell's box, width, origin; flagged
+  never resident; all 100 m, 0 flagged). DLC spawns lose 0 / 329 / 9,066 / 21,196 px of far scenery (AGPark / Sanitarium /
+  MegaCompund / MaloofMoneyCupDLC), TU3's rule; the other DLC worlds have no grid cells. TU3's request timing: render::pump_cells, one
+  request per update (Pres unloads, Sim unloads, Sim loads, Pres loads nearest first; first update / jump > 1 cell = teleport); a
+  straight crossing settles in 16 updates (PROXY_STREAM log). Base images unchanged; validation 0; rendering tests PASS 1149; ctest 163/163.
+- Open: no read time in the pump (TU3's swaps land later), Tex requests not counted, Sim on the Pres grid; the proxy's anti-frustum
+  quads; what loads DIST_AGParkProxy (no world row names it).
+
+LIVING-WORLD INSTANCE CULL (2026-11-10 later, same session; user: "Yes, do it here" to the per-actor cull). Commits 0c8eb1a + the probe
+commit after it on `frustum-cull`. Each living-world instance (pedestrians at LOD 0 / 2, cars, AI skaters and boards) gets its index runs
+in the stream's lists (build_visual_map positions + attach_actor_instances); per frame the host passes posed / world box
+(FrameParams::actor_instances); hidden instances leave every pass, posed ones outside the camera frustum or behind an anti-frustum leave
+the scene / park-mark passes, outside a near tile's x / y planes leave that tile (TU3 827FA630 / 827FC0E0). DownTown --living-world:
+primitives 2.94M -> 300k, GPU 4.00 -> 1.66 ms, CPU recording 3.79 -> 1.22 ms (A/B in one process). Same-frame probe (SKATE3_CULL_PROBE=1):
+frustum + instance culling vs no culling 0 px at five views (three with the living world), instance culling alone 0 px everywhere; the
+anti-frustums add 0-21 seam pixels (TU3's occluders). Validation 0.
+
+FRUSTUM CULLING: RETAIL DATA AT LOAD (2026-11-10 later, same session; coordinator relaying the user: "our game should be able to
+run of retail game files", "reading the data directly from skate 3s bigs not like converting it then reading it").
+- Branch `frustum-cull` merged branch `world-streaming` at 279598f (07e4203: their rx2_world WorldArchive reader; conflicts device features
+  + HANDOFF, both kept) and now reads the cull data at map load from content/worldDIST_<map>.big or the DLC pack (assets/world_cull:
+  CPU sections of the Pres model / simulation assets only; University 81 ms, DownTown 107-114 ms, SanitariumDLC 31 ms), mapped onto the
+  .skate by material provenance (renderer map_cull_from_world). tools/prepare_world_islands.py and the S3ISLE01 reader are gone; the 17
+  sidecars were moved out of private/maps (scratchpad removed-sidecars). Commits 296bb70 + the fast-test commit after it.
+- Verified with no sidecar present: identical cull counters and images to the sidecar build at the fixed cameras (0 px U2 / U3 / D2 / I1;
+  D3 noise corner only), culled vs no-cull 0 px (D2: the 14 facade-crack pixels), validation 0. A/B (one process): CPU recording now at or
+  below the unculled frame everywhere (University spawn 0.55 -> 0.48 ms, DownTown spawn 3.15 -> 0.61 ms) after precomputing box centre /
+  extent and plane |n| (cull 0.70 -> 0.41 ms at the University overview); GPU University spawn 3.89 -> 2.42 ms, DownTown 3.98 -> 2.67.
+- Then merged world-streaming 8da8f93 (356b223: districts read straight from worldDIST_*.big / DLC packs, no .skate): the cull data is
+  collected from that same read (WorldCullCollector via DistrictLoadOptions::on_asset; NativeDistrict::cull), so it costs no extra I/O
+  (district load equal to world-streaming's own build within run noise; mapping 9-12 ms). The slot-index reader stays only for maps
+  loaded from a converted package. The materials keep the (asset_id, mesh_index) provenance, so map_cull_from_world is unchanged.
+  Verified: identical cull counters at the fixed cameras, culled vs no-cull 0 px (D2 14 crack px), validation 0; A/B University CPU
+  0.56 -> 0.50 ms / GPU 2.37 -> 1.52 ms, DownTown CPU 3.20 -> 0.61 ms / GPU 2.72 -> 2.06 ms.
+
+FRUSTUM CULLING + LOD, DRAW SIDE (2026-11-10, Claude side session "go" item 4, culling / LOD half; the world-stream-textures session
+has streaming + texture memory). Branch `frustum-cull` (the stale empty 11-09 branch, fast-forwarded to main 1363d6b and reused;
+worktree `..\skate3-frustum-cull`), NOT merged, NOT pushed. Build `.TESTING BUILDS\builds\frustum-cull` (Release, deck viewer +
+rendering tests), launcher `.TESTING BUILDS\frustum-cull.bat [map] [--no-frustum-cull | --no-anti-frustums | --living-world]`.
+Full log with TU3 addresses: research/RENDER_CULL_LOD.md. Commits 4512c28, af4f876, d84bfd2, a500474 (+ the timing / pruning commit).
+- TU3 (RECOVERED): the scene view culls entity AABBs then each WorldPresEntityOptimesh island AABB (DoFrustumCulling 82816A40: centre /
+  extent test against ComputeFrustum's 6 normalised planes, no guard band); visible islands are one DrawIndexed each. Its island area
+  ("detail") test never fires on retail data (82817034 skips 4-island groups whose area.w are all 0; area.w = 0 in all 17 maps).
+  Anti-frustums ("viz curtains", TOC 0x00EB0025, 725 facade quads in University / DownTown / Industrial + 19 in two DLC worlds):
+  up to 32 quads within 300 m (rendering/viz_curtains 0x26E595493AC54662) in view, each a 5-plane shadow pyramid from the eye; a box
+  wholly inside one is culled (Select_Antifrustums 827FD548, GetAntiFrustumPlanes 827FD730). CSM cascades cull entity AABBs per cascade
+  (827FC0E0 / 827FC220); the world-shadow view culls entities + islands without area / anti-frustums. LOD: the static world has one LOD;
+  only skinned entities switch, by squared camera distance vs renderview 0xF412FC7B191F16C8 [15, 15, 25] m (characters) /
+  0x5D6975B42DACE3A7 [65, 80, 85] m (vehicles), down to the first LOD with parts, no hysteresis, LOD 0 forced in replays
+  (UpdateLODs 827FA9A8, UpdateEntityLOD 827E1D60, UpdateLOD 8277E8C8).
+- Port: renderer/visibility.{hpp,cpp} (planes of the exact scene matrix + 1 cm HOST guard, TU3's box test, island area test behind the
+  per-island flag, model-group -> island hierarchy, anti-frustum selection / test with exact per-group pruning); visual_map (island
+  sidecar reader, islands -> clusters, HOST blocks for the sky / merged park objects); vk_renderer (visible opaque ranges as
+  multi-draw-indirect per cull mode, blended triangles of visible clusters only; RENDER_STATS line; SKATE3_CULL_AB=1 in-process A/B);
+  tools/prepare_world_islands.py -> private/maps/<map>.s3islands (S3ISLE01 v4) made for all 17 maps (10 base exact; AGPark /
+  DownTownSkateParkNightDLC / DLC_DW_MegaCompund leave 1-2 multi-model assets to HOST blocks); pedestrians use their LOD 2 bundle beyond
+  15 m (living_world_system.hpp; 49 of 50 recipes), distances read from db.big.
+- Verified (hidden runs, fixed cameras without the character, 1600x900, scratch profile; pixel diffs vs --no-frustum-cull of the same
+  exe; the pure pre-change exe at U2 is 0 px from --no-frustum-cull): frustum culling alone 0 px at University U2 / U3, DownTown D2,
+  park P2; DownTown D3 7-22 px <= 2 levels and P3 / U4 differences only on the animated board overlay = run-to-run noise (present between
+  any two runs there). With anti-frustums: University U2 / U3 0 px, DownTown D2 14 px (single-pixel facade cracks that showed far geometry
+  through the occluder; TU3's behaviour), U5 was an under-the-terrain camera (not valid for occluders). Validation 0 in every run.
+- Numbers (map opaque triangles drawn / frame primitives incl. UI and shadows; nocull -> frustum -> frustum + anti-frustums):
+  University U2 street 1.64M -> 86.6k -> 35.4k (primitives 1.69M -> 135k -> 82k); U3 overview 1.64M -> 797k -> 794k; DownTown D2 street
+  1.83M -> 40.7k -> 33.5k (primitives 1.94M -> 97k -> 89k); D3 overview 1.83M -> 1.13M -> 631k; park P2 49.8k -> 16.4k. Draw calls
+  unchanged (~75-105 API calls: the map is 2 indirect calls); indirect draws 170-1100. CPU: the DownTown blended-triangle sort shrinks
+  with the cull (cull+sort 3.0 -> 0.11-0.17 ms at D2, recording 3.9 -> 1.1 ms).
+- A/B in one process (SKATE3_CULL_AB=1, medians of 7 windows per mode, frustum + anti-frustums vs none): GPU frame University spawn
+  3.67 -> 2.79 ms, DownTown spawn 4.03 -> 2.50 ms, overviews 5.01 -> 4.49 / 4.35 -> 3.91 ms; CPU recording DownTown 3.18 -> 1.28 ms,
+  University 0.54 -> 0.95 ms (the cull costs more than University's small blend sort saves); primitives 1.71M -> 258k / 1.96M -> 254k
+  at the spawns (islands behind curtains there: 6250 / 8189).
+- Not done / next: per-instance cull of the board / actor stream (hidden living-world actors still go to the scene and 3 cascades as
+  collapsed triangles, ~1M primitives with --living-world; TU3 culls each entity per view and cascade); the player skater's LOD 1 / 2
+  (no CAS LOD parts in the port's data) and replay LOD 0 forcing for pedestrians; world-shadow casters still HOST 256-triangle blocks
+  (TU3: model boxes for the 827FCD28 height range + islands for casters; switching changes the shadow ramp, needs its own check); TU3's
+  hash-bucket order of the anti-frustum trees (here stream order; only matters past 32 candidates); TU3's draw distance (full-detail
+  Pres cells only within +-195 m of the skater, the proxy stream beyond; world-streaming session's finding, RENDER_CULL_LOD.md 4) needs
+  the proxy geometry loaded first.
+
 WORLD STREAMING + TEXTURE GPU MEMORY (2026-11-10, Claude side session world-streaming, branch `world-streaming` off main 1363d6b,
 worktree `..\skate3-world-streaming`, build `.TESTING BUILDS\builds\world-streaming`, launcher `.TESTING BUILDS\world-streaming.bat`;
 NOT merged, NOT pushed; user: "implement all of the stuff you just said about lods, frustum culling streaming and texture gpu memory",

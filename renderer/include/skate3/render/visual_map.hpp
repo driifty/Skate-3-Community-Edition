@@ -3,6 +3,10 @@
 #include "skate3/assets/skater_model.hpp"
 #include "skate3/render/collision_mesh.hpp"
 #include "skate3/render/camera.hpp"
+#include "skate3/render/visibility.hpp"
+#include "skate3/assets/world_cull.hpp"
+#include <filesystem>
+#include <optional>
 #include <array>
 #include <cstdint>
 #include <span>
@@ -73,9 +77,68 @@ struct VisualMapData {
     // unmerged_geometry; HOST bookkeeping). In TU3 they are TerrianPresEntity / DMO entities (type 0x42) of the shadow view
     // (research/SHADOWS.md 9). UINT32_MAX: none.
     std::uint32_t park_vertex_first = 0xFFFFFFFFu;
+    // Where each source triangle of the map (SkateMap::geometry.indices / 3) went: its triangle position in opaque_indices
+    // (tag 0 << 30) or in blend_indices (tag 2 << 30). attach_island_clusters reads it, then frees it.
+    std::vector<std::uint32_t> source_triangle_slot;
+    // Frustum-cull clusters over the map's opaque range (positions in opaque_indices) and blended range (positions in blend_indices),
+    // in index order. Filled by attach_island_clusters (TU3 islands + HOST blocks for what no island covers); empty: the renderer
+    // makes HOST blocks of the whole map at upload.
+    std::vector<DrawCluster> opaque_clusters, blend_clusters;
+    std::uint32_t island_clusters{};
+    // The district's anti-frustum quads (TU3 viz curtains; from the island sidecar), culled against each frame.
+    std::vector<CurtainQuad> curtains;
+    // Per skater-model source triangle (skater->indices / 3), the position of its first index in the uploaded index buffer (opaque, then
+    // blended, then hair lists). attach_actor_instances reads it, then frees it.
+    std::vector<std::uint32_t> skater_triangle_position;
+    // Per extra actor instance (the living world's pedestrians, vehicles, AI skaters and their boards, in instance order): its index runs
+    // in the uploaded buffer (sorted, merged), across the actor / hat / board / blended / hair lists. The renderer leaves out the runs of
+    // instances that are hidden or outside a view (TU3's per-entity cull: the scene view 827FA630, the CSM cascades 827FC0E0).
+    std::vector<std::vector<IndexRun>> actor_instances;
+    // ==== proxy world ==== the map's Pres cell residency (visibility.hpp, research/RENDER_CULL_LOD.md 1.6): per material its set of
+    // full-detail cells (or the proxy cell it belongs to). Empty (not active): every material is always drawn.
+    MapResidency residency;
 };
 
 VisualMapData build_visual_map(const assets::SkateMap&, const assets::SkaterModel* = nullptr);
+
+// One TU3 Optimesh island of a district (research/RENDER_CULL_LOD.md): a contiguous run of the converted map's source triangles with
+// the retail island box (tRModelData +0x38) and area float4 (+0x3C), from the sidecar tools/maps/prepare_world_islands.py writes.
+struct RetailIsland {
+    std::uint32_t first_triangle{}, triangle_count{};
+    std::uint32_t model{}; // the retail model asset (WorldPresEntityOptimesh) in stream order
+    // TU3 runs the island area test on this island: DoFrustumCulling 82817034 skips it for a group of 4 islands whose area.w are all 0,
+    // and retail area.w is 0 everywhere, so only a model's last, padded group can be tested (its padding lanes read the bytes after the
+    // area array; assets::parse_world_cull_asset works out which). False: frustum test only.
+    bool area_tested = false;
+    Vec3 minimum{}, maximum{};
+    std::array<float, 4> area{};
+};
+// A map's TU3 cull data in the converted package's terms: its islands as runs of the map's source triangles, its anti-frustum quads.
+struct MapCullData {
+    std::vector<RetailIsland> islands; // by first_triangle
+    std::vector<CurtainQuad> curtains;
+    std::size_t meshes_matched{}, meshes_unmatched{}; // retail meshes found / not usable in the package (diagnostics)
+};
+// Maps the retail cull data (assets::read_world_cull_data, read from the district's Pres stream at load) onto `map`: each .skate material
+// carries its retail mesh as provenance {asset_id, mesh_index} and holds that mesh's whole index buffer in order as one run of triangles
+// (tools/vendor/utt map_writer.py), so island i of the mesh is triangles [run + start / 3, run + (start + count) / 3). A mesh whose
+// material is missing, split into several runs, or whose run length differs from the converter's index count / 3 (a dropped triangle)
+// keeps no islands (HOST blocks). Geometry appended after the district (the retail sky, merged skate.Park objects) has no provenance in
+// this stream and stays unmatched.
+MapCullData map_cull_from_world(const assets::SkateMap&, const assets::WorldCullData&);
+// Fills data.opaque_clusters / blend_clusters: one cluster per island (has_area, its retail box and area), HOST blocks
+// (host_draw_clusters, 256 triangles / 32 m) for the triangles no island covers (the sky, merged skate.Park objects). Returns the island
+// count; throws when an island is not one run of a list or its box misses one of its vertices (data that does not fit the package).
+std::uint32_t attach_island_clusters(VisualMapData&, std::span<const RetailIsland>);
+// Fills data.actor_instances: instance i owns the skater-model vertices [vertex_first[i], vertex_first[i] + vertex_count[i]) and every
+// triangle whose first corner is among them. Frees skater_triangle_position.
+void attach_actor_instances(VisualMapData&, const assets::SkaterModel&, std::span<const std::uint32_t> vertex_first,
+                            std::span<const std::uint32_t> vertex_count);
+// HOST blocks for the whole map (what the renderer uses without island data): opaque / blended map ranges.
+void make_host_clusters(const VisualMapData&, std::vector<DrawCluster>& opaque, std::vector<DrawCluster>& blend);
+// ==== proxy world ==== Each cluster's residency = its first triangle's material set (VisualMapData::residency.material_set); clusters
+// are one material each (islands: one retail mesh; HOST blocks cut at material changes). No-op without an active residency.
+void tag_cluster_residency(const VisualMapData&, std::span<DrawCluster> opaque, std::span<DrawCluster> blend);
 // RECOVERED (research/CULLING.md): whether TU3 culls back faces for this Attribulator material ("environment.default"), i.e. whether
 // its effect's default technique, pass 0 uses the cull-CW rasterizer state. False for the two-sided effects (tree, treeanimate,
 // vertexanimate, trafficlight, park / dynamic-object alpha test, glare, godray) and for names with no recovered effect (model_default).

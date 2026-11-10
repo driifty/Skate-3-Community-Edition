@@ -126,6 +126,24 @@ struct FrameParams {
     std::uint32_t filter_value{};
     bool show_collision = true, show_gizmos = true, gizmos_on_top = true;
     bool show_map = true;
+    // View-frustum culling of the static map (research/RENDER_CULL_LOD.md): only the clusters whose world box meets the view frustum
+    // are drawn (frustum_cull false: the whole map, the pre-culling path). detail_cull: TU3's island area test (DoFrustumCulling
+    // 82817048) for clusters that carry retail island areas; renderview's parameters.
+    bool frustum_cull = true;
+    bool detail_cull = true;
+    // Anti-frustum (viz curtain) selection radius: rendering/viz_curtains 0x26E595493AC54662 (300 m; AntiFrustumManager::
+    // Select_Antifrustums 827FD548 reads it). 0: no occluder culling.
+    float curtain_radius = 0.f;
+    // ==== proxy world ==== TU3's Pres cell residency (VisualMapData::residency, research/RENDER_CULL_LOD.md 1.6): full-detail cells in
+    // the 5 x 5 block around the stream focus, the district's proxy world for the cells outside it. The focus is the local skater
+    // (Pres_LocalPlayerStreamerController 8272AA88; the camera in ICE / replay scenes); without one the camera position is used.
+    // proxy_world false: every full-detail cell and no proxy (the draw before streaming, for comparisons).
+    bool proxy_world = true;
+    bool has_stream_focus = false;
+    Vec3 stream_focus{};
+    // The loaded full-detail cells (CellStreamPump::pres, MapResidency::cells order): TU3's one-request-per-update timing. Empty: the
+    // cells around stream_focus, all at once.
+    std::span<const std::uint8_t> resident_cells{};
     bool show_skater = true;
     bool glass_response = true; // false: previous diffuse-only family 13/16 response (comparison)
     Mat4 skater_view_projection{};
@@ -135,6 +153,12 @@ struct FrameParams {
     // pass. Already in world space, material ids already rebased. Copied into the
     // current frame's host-coherent buffer after its fence; no simulation writes.
     std::span<const assets::SkateVertex> board_vertices;
+    // Per extra actor instance of the stream (VisualMapData::actor_instances order): whether it is posed this frame (a hidden one's slice
+    // holds collapsed vertices) and the world box of its posed vertices. The renderer leaves out hidden instances and those outside the
+    // view (scene: the camera frustum + anti-frustums) or a cascade tile (x / y planes): TU3's per-entity scene / CSM culls
+    // (research/RENDER_CULL_LOD.md 1.1). Empty: every instance is drawn as before.
+    struct ActorView { bool shown = false; Vec3 minimum{}, maximum{}; };
+    std::span<const ActorView> actor_instances;
     // board_vertices also covers the character (actor) ranges of the model:
     // draw them from the same dynamic stream with board_view_projection.
     bool board_stream_includes_actor = false;

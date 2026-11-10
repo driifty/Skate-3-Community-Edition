@@ -1,4 +1,5 @@
 #include "skate3/viewer/debug_viewer.hpp"
+#include "skate3/assets/world_cull.hpp"
 #include "skate3/assets/apt_renderer.hpp"
 #include "skate3/assets/skate_map.hpp"
 #include "skate3/assets/skater_model.hpp"
@@ -309,8 +310,13 @@ void report_originals(const std::string& what, const assets::CasOriginalStats& s
     for (const auto& u : s.unmatched) std::cout << " | kept RGBA: " << u;
     std::cout << '\n';
 }
+// `cull`: the district's frustum-cull data (assets/world_cull.hpp), collected from the same read (DistrictLoadOptions::on_asset).
+// `proxy`: the district's proxy world (the stream its world row names, assets::load_proxy_district), when it has one.
 struct NativeDistrict { assets::District district; std::optional<assets::DistrictStart> start; std::optional<assets::WorldSky> sky; std::string sky_error;
-                        std::optional<assets::WorldWater> water; std::string water_error; double ms = 0; bool reused = false; };
+                        std::optional<assets::WorldWater> water; std::string water_error; double ms = 0; bool reused = false;
+                        std::shared_ptr<const assets::WorldCullData> cull; std::shared_ptr<const assets::District> proxy; double proxy_ms = 0; std::string proxy_error, proxy_row;
+                        std::vector<assets::StreamCollection> pres_collections;
+                        std::shared_ptr<const assets::WorldCullData> proxy_cull; }; // the proxy models' islands (same read)
 NativeDistrict load_native_district(const DistrictStream& s, const std::string& stem) {
     static std::mutex mutex;
     static std::shared_ptr<const NativeDistrict> retained;
@@ -322,7 +328,19 @@ NativeDistrict load_native_district(const DistrictStream& s, const std::string& 
     const auto began = std::chrono::steady_clock::now();
     auto archive = open_district_archive(s, stem);
     auto out = std::make_shared<NativeDistrict>();
-    out->district = assets::load_district(*archive);
+    assets::WorldCullCollector cull; // ==== culling ==== TU3's islands / anti-frustum quads from the same decode (research/RENDER_CULL_LOD.md)
+    assets::DistrictLoadOptions load_options;
+    load_options.on_asset = [&](std::string_view stream, const assets::AtocRecord& record, std::span<const std::uint8_t> bytes) {
+        cull.add(stream, record, bytes);
+    };
+    out->district = assets::load_district(*archive, load_options);
+    try { out->cull = std::make_shared<assets::WorldCullData>(cull.finish(archive->table("Pres"), archive->district())); }
+    catch (const std::exception& e) { std::cout << "MAP_ISLANDS cull data unreadable: " << e.what() << '\n'; }
+    try { // ==== proxy world ==== the Pres stream's cell records (.xss boxes + .xsm names): TU3's residency grid
+        const auto xss = archive->read_stream_file(archive->district() + "_Pres.xss");
+        const auto xsm = archive->read_stream_file(archive->district() + "_Pres.xsm");
+        if (!xss.empty() && !xsm.empty()) out->pres_collections = assets::parse_stream_collections(xss, xsm);
+    } catch (const std::exception& e) { std::cout << "PROXY_WORLD Pres .xss unreadable (cells from their names): " << e.what() << '\n'; }
     if (!s.data_dir.empty()) {
         try {
             // a DLC world: its `world` / fe_locations rows are in the packs' vaults, its locators and sky in its pack
@@ -335,12 +353,141 @@ NativeDistrict load_native_district(const DistrictStream& s, const std::string& 
             // the world row's water model (TU3 sub_82476608 world info +1644 / +1900): Industrial's sea, DownTown's / University's far sea
             try { out->water = assets::load_world_water(db, s.data_dir / "big", archive->district(), packs); }
             catch (const std::exception& e) { out->water_error = e.what(); }
+            // ==== proxy world ==== the stream the world row names (TU3's world-load stage sub_828A1058; research/RENDER_CULL_LOD.md 1.6),
+            // read like the district, with the proxy models' islands from the same read
+            const auto proxy_began = std::chrono::steady_clock::now();
+            try {
+                if (const auto row = assets::resolve_proxy_world_row(db, archive->district()); row && !row->stream.empty()) {
+                    out->proxy_row = row->row + " -> " + row->archive_dir + "/" + row->archive_name + ":" + row->stream;
+                    assets::WorldCullCollector proxy_cull;
+                    assets::AtocTable proxy_pres;
+                    if (auto proxy = assets::load_proxy_district(*row, s.data_dir, packs, &out->district, 4,
+                                                                 [&](std::string_view stream, const assets::AtocRecord& record, std::span<const std::uint8_t> bytes) {
+                                                                     proxy_cull.add(stream, record, bytes);
+                                                                 }, &proxy_pres)) {
+                        out->proxy = std::make_shared<const assets::District>(std::move(*proxy));
+                        try { out->proxy_cull = std::make_shared<assets::WorldCullData>(proxy_cull.finish(proxy_pres, row->stream)); }
+                        catch (const std::exception& e) { std::cout << "PROXY_WORLD cull data unreadable (HOST blocks): " << e.what() << '\n'; }
+                    } else out->proxy_error = "the row's proxy stream " + out->proxy_row + " is not in the game data";
+                } else if (row) out->proxy_row = row->row + " names no proxy stream";
+            } catch (const std::exception& e) { out->proxy_error = e.what(); }
+            out->proxy_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - proxy_began).count();
         } catch (const std::exception& e) { std::cout << "WORLD_DISTRICT start unreadable: " << e.what() << '\n'; }
     }
     out->ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
     retained = out;
     retained_identity = identity;
     return *out;
+}
+// ==== proxy world ==== (research/RENDER_CULL_LOD.md 1.6) A Pres cell file's name coordinates: "cPres_<x>_<z>_high[_proxy][.xsf]" (TU3
+// sub_8247D9B0 / sub_8247EF40 name format "c%s_%d_%d_high"); nullopt for cPres_Global and anything else.
+std::optional<std::pair<int, int>> pres_cell_coordinates(std::string_view name) {
+    std::string l(name);
+    for (auto& ch : l) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    if (l.ends_with(".xsf")) l.resize(l.size() - 4);
+    if (l.ends_with("_proxy")) l.resize(l.size() - 6);
+    if (!l.starts_with("cpres_") || !l.ends_with("_high") || l.size() <= 11) return std::nullopt;
+    l = l.substr(6, l.size() - 11); // "<x>_<z>" (either may be negative)
+    const auto u = l.find('_', 1);
+    if (u == std::string::npos) return std::nullopt;
+    try {
+        std::size_t a = 0, b = 0;
+        const int x = std::stoi(l.substr(0, u), &a), z = std::stoi(l.substr(u + 1), &b);
+        if (a != u || b != l.size() - u - 1) return std::nullopt;
+        return std::pair{x, z};
+    } catch (const std::exception&) { return std::nullopt; }
+}
+// The map's Pres cell residency (render::MapResidency): every full-detail cell of the district (its asset lists' cell files), per
+// district material the cells holding its model (District::asset_cells; in cPres_Global: always), and, merged after the map's
+// current materials, the proxy world's meshes, each standing in for the full cell of its name (cPres_<x>_<z>_high_proxy ->
+// cPres_<x>_<z>_high, sub_8247EF40). The proxy is drawn geometry only: no collision, and it is not merged-object geometry
+// (SkateMap::unmerged_geometry stays as it was: the park casters are the skate.Park objects merged later). `asset_sets` gets each
+// district asset's set (its anti-frustum quads draw by it).
+render::MapResidency merge_proxy_world(assets::SkateMap& map, const assets::District& district, const assets::District* proxy,
+                                       const std::vector<assets::StreamCollection>& pres_collections,
+                                       std::unordered_map<std::uint64_t, std::uint16_t>& asset_sets, std::size_t& skipped_cells) {
+    render::MapResidency r;
+    // The .xss records by name coordinates (cStreamFile::Update 8247CE58: S = the first record's cell width, O from its min x; a record
+    // with a nonzero flag is skipped, so its cell is in no neighbour list: never resident).
+    std::map<std::pair<int, int>, const assets::StreamCollection*> records;
+    const assets::StreamCollection* first = nullptr;
+    skipped_cells = 0;
+    for (const auto& c : pres_collections) {
+        const auto xz = pres_cell_coordinates(c.name);
+        if (!xz) continue;
+        if (!first) first = &c;
+        records.emplace(*xz, &c);
+    }
+    if (first && first->cell_max[0] > first->cell_min[0]) {
+        r.cell_size = first->cell_max[0] - first->cell_min[0];
+        r.origin_x = first->cell_min[0];
+    }
+    std::map<std::pair<int, int>, std::uint32_t> cell_index;
+    for (const auto& [asset, cells] : district.asset_cells)
+        for (const auto& c : cells)
+            if (const auto xz = pres_cell_coordinates(c)) cell_index.emplace(*xz, 0u);
+    for (auto& [xz, index] : cell_index) { // sorted by name coordinates
+        index = static_cast<std::uint32_t>(r.cells.size());
+        render::StreamCell cell{static_cast<float>(xz.first), static_cast<float>(xz.second)};
+        if (const auto it = records.find(xz); it != records.end()) {
+            if (it->second->flag) { // never streamed: an empty box far away keeps it out of every block
+                ++skipped_cells;
+                cell.min_x = cell.min_z = 1e30f;
+                cell.max_x = cell.max_z = 2e30f;
+            } else {
+                cell.min_x = it->second->cell_min[0];
+                cell.min_z = it->second->cell_min[2];
+                cell.max_x = it->second->cell_max[0];
+                cell.max_z = it->second->cell_max[2];
+            }
+        }
+        r.cells.push_back(cell);
+    }
+    r.sets.push_back({}); // 0: always
+    std::map<std::pair<int, std::vector<std::uint32_t>>, std::uint16_t> ids;
+    const auto set_of = [&](render::ResidencySet::Kind kind, std::vector<std::uint32_t> cells) -> std::uint16_t {
+        std::sort(cells.begin(), cells.end());
+        cells.erase(std::unique(cells.begin(), cells.end()), cells.end());
+        const auto key = std::pair{static_cast<int>(kind), cells};
+        if (const auto it = ids.find(key); it != ids.end()) return it->second;
+        if (r.sets.size() >= 0xFFFEu) throw std::runtime_error("proxy world: too many residency sets");
+        const auto id = static_cast<std::uint16_t>(r.sets.size());
+        r.sets.push_back({kind, std::move(cells)});
+        ids.emplace(key, id);
+        return id;
+    };
+    r.material_set.assign(map.materials.size() + 1, 0);
+    for (std::size_t i = 0; i < district.sources.size() && i < map.materials.size(); ++i) {
+        const auto asset = district.sources[i].asset;
+        std::uint16_t id = 0;
+        if (const auto it = district.asset_cells.find(asset); it != district.asset_cells.end()) {
+            std::vector<std::uint32_t> cells;
+            bool global = false;
+            for (const auto& c : it->second) {
+                if (const auto xz = pres_cell_coordinates(c)) cells.push_back(cell_index.at(*xz));
+                else global = true; // cPres_Global (never unloaded by the focus)
+            }
+            if (!global && !cells.empty()) id = set_of(render::ResidencySet::full, std::move(cells));
+        }
+        r.material_set[i + 1] = id;
+        asset_sets[asset] = id;
+    }
+    if (proxy) {
+        const auto base = map.materials.size();
+        const auto unmerged = map.unmerged_geometry;
+        const auto collision = map.geometry.collision.size();
+        assets::merge_skate_object(map, proxy->map, {0.f, 0.f, 0.f}, 0.f, "proxy world");
+        map.unmerged_geometry = unmerged;
+        map.geometry.collision.resize(collision);
+        r.material_set.resize(map.materials.size() + 1, 0);
+        for (std::size_t j = 0; j < proxy->sources.size() && base + j < map.materials.size(); ++j) {
+            std::vector<std::uint32_t> cells;
+            if (const auto xz = pres_cell_coordinates(proxy->sources[j].cell))
+                if (const auto it = cell_index.find(*xz); it != cell_index.end()) cells.push_back(it->second);
+            r.material_set[base + j + 1] = set_of(render::ResidencySet::proxy, std::move(cells));
+        }
+    }
+    return r;
 }
 } // namespace
 
@@ -369,7 +516,10 @@ struct DebugViewer::Impl {
     // `character`), the latest poses and, once needed, the collapsed vertices that hide the instance. Their slices of
     // posed_board persist between frames: an instance is re-skinned only when set_extra_actor_poses changed it (`dirty`).
     // `slot`: the bundle's look slot (actor_looks[slot - 1]; 0 none), shared by the instances of one bundle.
-    struct ExtraActor { std::shared_ptr<assets::SkaterModel> model; std::vector<Mat4> poses; std::vector<assets::SkateVertex> hidden; bool dirty = true; std::uint32_t slot = 0; };
+    struct ExtraActor { std::shared_ptr<assets::SkaterModel> model; std::vector<Mat4> poses; std::vector<assets::SkateVertex> hidden; bool dirty = true; std::uint32_t slot = 0;
+                        std::uint32_t vertex_first = 0; // its slice of the skater model's vertices
+                        Vec3 box_min{}, box_max{}; }; // the world box of its last skinned vertices (the renderer's per-instance cull)
+    std::vector<render::FrameParams::ActorView> actor_views; // FrameParams::actor_instances, rebuilt each frame
     std::vector<ExtraActor> extra_actors;
     // Per look slot: i_colorize_red, i_colorize_blue, opacity (FrameParams::actor_looks); each bundle's materials in
     // `skater` (first, count, colourised) until build_visual_map has assigned their GPU materials.
@@ -418,12 +568,18 @@ struct DebugViewer::Impl {
     }
     // ==== world streaming ==== TU3's per-update stream step (cGameAssetManager::Update 82477A68 -> UpdateAssetStreamManager 82479C30)
     // with the focus at the skater (Pres_ / Sim_LocalPlayerStreamerController::UpdateStreamer 8272AA88 / 8272AB80).
-    void stream_world_textures() {
-        if (!world_textures || world_texture_ids.empty()) return;
+    // The stream focus: the host's override (--fixed-camera / --stream-path start), else the skater, else the followed body, else the
+    // camera. The texture stream and the map's Pres cell residency (FrameParams::stream_focus, the proxy world) share it.
+    std::array<float, 3> stream_focus_point() const {
         std::array<float, 3> f{camera.position.x, camera.position.y, camera.position.z};
         if (stream_focus_override) f = *stream_focus_override;
         else if (const BodyTransform* b = body(options.skater_body_id)) f = {b->position[0], b->position[1], b->position[2]};
         else if (const BodyTransform* b2 = follow_id ? body(*follow_id) : nullptr) f = {b2->position[0], b2->position[1], b2->position[2]};
+        return f;
+    }
+    void stream_world_textures() {
+        if (!world_textures || world_texture_ids.empty()) return;
+        const std::array<float, 3> f = stream_focus_point();
         // A teleport (TU3 StateLoading::DoTeleport 82706F50 -> the blocking load sub_828A3708): the focus jumped further than one cell
         // in a frame; wait for the new cells instead of showing the low-resolution copies (HOST threshold: one 100 m cell).
         const bool jump = stream_last_focus && std::hypot(f[0] - (*stream_last_focus)[0], f[2] - (*stream_last_focus)[1]) > 100.f;
@@ -597,7 +753,68 @@ struct DebugViewer::Impl {
         for (auto& v : character.vertices) v.material += material_base;
         character.textures.clear();
     }
-    // Retail foliage keeps its own alpha cutoff (build_visual_map's default is 0.5).
+    // TU3's Optimesh islands and anti-frustum quads of the map's district (research/RENDER_CULL_LOD.md) as its frustum-cull data, read
+    // from the district's retail Pres stream when the map loads (assets::read_world_cull_data: the model / simulation assets' CPU
+    // sections) and mapped onto the converted package (map_cull_from_world). Kept for the map's later rebuilds (Create-A-Skater). Without
+    // the retail world stream the renderer culls HOST blocks.
+    std::shared_ptr<const MapCullData> map_cull;
+    std::string map_cull_key;
+    std::shared_ptr<const assets::WorldCullData> native_cull; // from the district read (load_native_district), else read on demand
+    // ==== proxy world ==== the loaded district's Pres cell residency (merge_proxy_world) and each district asset's set (its anti-frustum
+    // quads); empty for a converted package (every cell drawn).
+    render::MapResidency map_residency;
+    std::unordered_map<std::uint64_t, std::uint16_t> map_asset_sets;
+    // TU3's request pump over the map's cells (one collection request per update; render::pump_cells), run once per frame.
+    render::CellStreamPump cell_pump;
+    std::uint32_t cell_pump_updates = 0; // updates since the last settled state, for the PROXY_STREAM log
+    void attach_residency(VisualMapData& data) {
+        data.residency = map_residency;
+        for (auto& q : data.curtains) {
+            const auto it = map_asset_sets.find(q.asset);
+            q.residency = it == map_asset_sets.end() ? 0 : it->second;
+        }
+    }
+    void attach_map_islands(VisualMapData& data, const assets::SkateMap& map) {
+        try {
+            const std::string key = map.name + '|' + std::to_string(map.geometry.indices.size()) + '|' + std::to_string(map.geometry.vertices.size());
+            if (map_cull_key != key) {
+                map_cull.reset();
+                map_cull_key = key;
+                std::shared_ptr<const assets::WorldCullData> retail = native_cull;
+                std::string from = "the district read";
+                if (!retail)
+                    if (const auto stream = find_district_stream(options.map, options.game_big_dir)) {
+                        auto archive = open_district_archive(*stream, options.map.stem().string());
+                        retail = std::make_shared<assets::WorldCullData>(assets::read_world_cull_data(*archive, 4));
+                        from = archive->big_path().string() + " (slot index)";
+                    }
+                if (retail) {
+                    const auto started = std::chrono::steady_clock::now();
+                    auto cull = std::make_shared<MapCullData>(map_cull_from_world(map, *retail));
+                    std::cout << "MAP_ISLANDS " << map.name << " from " << from << ' ' << retail->district << ": " << retail->models
+                              << " models, " << cull->islands.size() << " islands (" << cull->meshes_matched << " meshes matched, " << cull->meshes_unmatched
+                              << " not), " << cull->curtains.size() << " anti-frustum quads; index_ms " << retail->index_ms << " read_ms " << retail->read_ms
+                              << " map_ms " << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count()
+                              << (retail->skipped_models ? " (" + std::to_string(retail->skipped_models) + " multi-model assets left to HOST blocks)" : std::string())
+                              << '\n';
+                    map_cull = std::move(cull);
+                } else std::cout << "MAP_ISLANDS " << map.name << ": no retail world stream (worldDIST_" << map.name << ".big or a DLC pack); HOST cull blocks\n";
+            }
+            if (map_cull) {
+                const auto used = attach_island_clusters(data, map_cull->islands);
+                data.curtains = map_cull->curtains;
+                std::cout << "MAP_ISLANDS " << map.name << ' ' << used << " of " << map_cull->islands.size() << " TU3 islands, "
+                          << data.opaque_clusters.size() + data.blend_clusters.size() << " clusters, " << data.curtains.size() << " anti-frustum quads\n";
+            } else data.source_triangle_slot = {};
+        } catch (const std::exception& e) {
+            data.opaque_clusters.clear();
+            data.blend_clusters.clear();
+            data.island_clusters = 0;
+            data.source_triangle_slot = {};
+            data.curtains.clear();
+            std::cout << "MAP_ISLANDS " << map.name << " not used: " << e.what() << '\n';
+        }
+    }
     void keep_foliage_cutoffs(VisualMapData& data, const assets::SkateMap& visual) const {
         if (options.reference_foliage) return;
         for (std::size_t i = 0; i < visual.materials.size(); ++i)
@@ -655,6 +872,9 @@ struct DebugViewer::Impl {
         catch (const std::exception& e) { std::cout << "CAS board banks not attached (board kept): " << e.what() << '\n'; merged = *live_board; }
         merge_character(merged, next);
         auto data = build_visual_map(*live_map, &merged);
+        attach_map_islands(data, *live_map);
+        attach_residency(data);
+        data.skater_triangle_position = {}; // no living-world instances here (a rebuild needs extra_actors empty)
         keep_foliage_cutoffs(data, *live_map);
         std::vector<assets::SkateTexture> textures = live_map->textures;
         textures.insert(textures.end(), std::make_move_iterator(merged.textures.begin()), std::make_move_iterator(merged.textures.end()));
@@ -746,6 +966,11 @@ struct DebugViewer::Impl {
             bool native_start_unresolved = false;
             assets::WorldTextureStreamOptions texture_options;
             texture_options.stream = options.texture_streaming;
+            native_cull.reset(); // only a district read from its stream carries its cull data
+            map_residency = {};
+            map_asset_sets.clear();
+            cell_pump = {};
+            cell_pump_updates = 0;
             if (native_district) {
                 auto native = offload([&] { return load_native_district(*stream, stem); });
                 const auto& st = native.district.stats;
@@ -755,6 +980,7 @@ struct DebugViewer::Impl {
                           << (st.bytes_read >> 20) << " MB read in " << st.read_ms << " ms, total " << native.ms << " ms, notes " << native.district.notes.size() << '\n';
                 for (std::size_t n = 0; n < native.district.notes.size() && n < 5; ++n) std::cout << "WORLD_DISTRICT note " << native.district.notes[n] << '\n';
                 skate = std::move(native.district.map);
+                native_cull = native.cull;
                 if (native.start) {
                     skate->spawn = native.start->position;
                     skate->heading = native.start->heading;
@@ -775,6 +1001,36 @@ struct DebugViewer::Impl {
                               << native.water->unresolved << " unresolved\n";
                 } else if (!native.water_error.empty()) std::cout << "WORLD_DISTRICT water not read: " << native.water_error << '\n';
                 if (!native_sky) std::cout << "WORLD_DISTRICT sky not read from the game data" << (native.sky_error.empty() ? std::string(" (no world row names one)") : ": " + native.sky_error) << '\n';
+                if (options.proxy_world) { // ==== proxy world ==== TU3's Pres cell residency and far LOD (research/RENDER_CULL_LOD.md 1.6)
+                    try {
+                        std::size_t skipped_cells = 0;
+                        map_residency = merge_proxy_world(*skate, native.district, native.proxy.get(), native.pres_collections, map_asset_sets, skipped_cells);
+                        if (native.proxy && native.proxy_cull && native_cull) { // the proxy models' islands join the district's (model ordinals after it)
+                            auto both = std::make_shared<assets::WorldCullData>(*native_cull);
+                            for (auto mesh : native.proxy_cull->meshes) { mesh.model += static_cast<std::uint32_t>(both->models); both->meshes.push_back(std::move(mesh)); }
+                            both->models += native.proxy_cull->models;
+                            both->assets_read += native.proxy_cull->assets_read;
+                            both->skipped_models += native.proxy_cull->skipped_models;
+                            native_cull = std::move(both);
+                        }
+                        std::size_t full = 0, proxies = 0;
+                        for (const auto& set : map_residency.sets) full += set.kind == render::ResidencySet::full, proxies += set.kind == render::ResidencySet::proxy;
+                        std::cout << "PROXY_WORLD " << stem << ": " << map_residency.cells.size() << " Pres cells (" << native.pres_collections.size()
+                                  << " .xss records, cell " << map_residency.cell_size << " m, first min x " << map_residency.origin_x << ", " << skipped_cells
+                                  << " flagged), " << full << " full-detail cell sets, "
+                                  << (native.proxy ? std::to_string(native.proxy->sources.size()) + " proxy meshes in " + std::to_string(proxies) + " proxy cells, " +
+                                                         std::to_string(native.proxy->map.geometry.indices.size() / 3) + " triangles, " +
+                                                         std::to_string(native.proxy->map.textures.size()) + " textures, read in " + std::to_string(native.proxy_ms) + " ms"
+                                                   : std::string("no proxy world") + (native.proxy_error.empty() ? "" : " (" + native.proxy_error + ")"))
+                                  << " [world row " << (native.proxy_row.empty() ? std::string("not found") : native.proxy_row) << "]"
+                                  << "; full detail within " << map_residency.reach << " m of the skater's cell\n";
+                        if (native.proxy) for (std::size_t n = 0; n < native.proxy->notes.size() && n < 3; ++n) std::cout << "PROXY_WORLD note " << native.proxy->notes[n] << '\n';
+                    } catch (const std::exception& e) {
+                        map_residency = {};
+                        map_asset_sets.clear();
+                        std::cout << "PROXY_WORLD not used: " << e.what() << '\n';
+                    }
+                }
                 if (options.world_textures)
                     world_textures = offload([&]() -> std::unique_ptr<assets::WorldTextureStream> {
                         try { return std::make_unique<assets::WorldTextureStream>(open_district_archive(*stream, stem), std::move(native.district.textures), texture_options); }
@@ -1154,7 +1410,7 @@ struct DebugViewer::Impl {
                     const auto vertex_base = static_cast<std::uint32_t>(skater->vertices.size());
                     for (auto v : shared->vertices) { v.position[0] = 0.f; v.position[1] = -1.0e4f; v.position[2] = 0.f; skater->vertices.push_back(v); }
                     for (const auto i : shared->indices) skater->indices.push_back(vertex_base + i);
-                    extra_actors.push_back({shared, {}, {}, true, slots[shared.get()]});
+                    extra_actors.push_back({shared, {}, {}, true, slots[shared.get()], vertex_base});
                     vertices += shared->vertices.size();
                 }
                 std::cout << "LIVING_WORLD_ACTORS instances=" << extra_actors.size() << " bundles=" << loaded.size() << " vertices=" << vertices << '\n';
@@ -1261,7 +1517,17 @@ struct DebugViewer::Impl {
         // Visual map data is pure CPU too; build it before the renderer exists so the loading screen keeps animating through it.
         std::optional<VisualMapData> prepared_visual;
         assets::SkateMap empty_visual_map;
-        if (skate || skater) prepared_visual = offload([&] { return build_visual_map(skate ? *skate : empty_visual_map, skater ? &*skater : nullptr); });
+        if (skate || skater) prepared_visual = offload([&] {
+            auto data = build_visual_map(skate ? *skate : empty_visual_map, skater ? &*skater : nullptr);
+            if (skate) attach_map_islands(data, *skate);
+            if (skate) attach_residency(data);
+            if (skater && !extra_actors.empty()) { // ==== culling ==== each living-world instance's index runs (research/RENDER_CULL_LOD.md)
+                std::vector<std::uint32_t> first, count;
+                for (const auto& actor : extra_actors) { first.push_back(actor.vertex_first); count.push_back(static_cast<std::uint32_t>(actor.model->vertices.size())); }
+                attach_actor_instances(data, *skater, first, count);
+            } else data.skater_triangle_position = {};
+            return data;
+        });
         if (options.before_renderer) { auto handed=options.before_renderer();
             if(handed.window)options.reuse_window=std::move(handed.window);
             if(handed.renderer)options.reuse_renderer=std::move(handed.renderer);
@@ -1422,6 +1688,11 @@ struct DebugViewer::Impl {
         params.exposure = options.exposure;
         if(options.game_big_dir&&has_map){
             const auto db=offload([&]{return assets::load_attrib_database(*options.game_big_dir/"db.big");});
+            // ==== culling ==== the anti-frustum selection radius (rendering/viz_curtains 0x26E595493AC54662, 300 m; the collection the
+            // RenderMan ctor binds for AntiFrustumManager::Select_Antifrustums 827FD548; research/RENDER_CULL_LOD.md 1.5)
+            if(options.anti_frustums)if(const auto* curtains=db.find_collection("rendering","viz_curtains"))
+                if(const auto f=db.resolve_field(*curtains,0x26E595493AC54662ull);f&&f->value&&f->value->raw.size()==4){
+                    params.curtain_radius=f->value->as_float();std::cout<<"MAP_CURTAINS radius "<<params.curtain_radius<<" m (rendering/viz_curtains)\n";}
             const auto* location=db.find_collection("render_locations",options.shadow_location);
             const auto selected=[&](std::string_view group,std::uint64_t field,std::string_view fallback){
                 if(location)if(const auto ref=db.resolve_field(*location,field);ref&&ref->value&&ref->value->raw.size()>=8){
@@ -1450,6 +1721,9 @@ struct DebugViewer::Impl {
             std::cout<<"WORLD_EXPOSURE "<<params.world_exposure<<" [fixed authored maximum; reference baseline, not adaptive Xbox verification]\n";
         }
         params.glass_response = options.glass_response;
+        params.frustum_cull = options.frustum_cull;
+        params.detail_cull = options.detail_cull;
+        params.proxy_world = options.proxy_world;
         if (has_map) params.clear_colour = {0.45f, 0.6f, 0.78f}; // flat placeholder, not the original sky
         if(options.placeholder_world){params.show_map=false;params.show_collision=false;params.show_skater=false;params.show_board=false;params.show_gizmos=false;params.clear_colour={0.f,0.f,0.f};}
         last = fps_start = std::chrono::steady_clock::now();
@@ -1803,6 +2077,24 @@ struct DebugViewer::Impl {
         params.debug_on_top = on_top;
         params.view_projection = camera.view_projection(static_cast<float>(internal.width) / static_cast<float>(internal.height));
         params.camera_position = camera.position;
+        { // ==== proxy world ==== the Pres cell residency follows the stream focus (TU3: the local skater, Pres_LocalPlayerStreamerController)
+            const auto f = stream_focus_point();
+            params.has_stream_focus = true;
+            params.stream_focus = {f[0], f[1], f[2]};
+            params.resident_cells = {};
+            if (map_residency.active() && options.proxy_world) {
+                const bool was_pending = cell_pump.pending > 0 || cell_pump.requests > 0;
+                render::pump_cells(map_residency, params.stream_focus, cell_pump);
+                params.resident_cells = cell_pump.pres;
+                if (cell_pump.requests || cell_pump.pending) ++cell_pump_updates;
+                if (was_pending && !cell_pump.requests && !cell_pump.pending) { // a cell crossing has finished streaming
+                    const auto fc = render::residency_focus_cell(map_residency, params.stream_focus);
+                    std::cout << "PROXY_STREAM settled after " << cell_pump_updates << " updates (one request each), focus cell " << fc.x << ',' << fc.z << '\n';
+                    cell_pump_updates = 0;
+                }
+                if (cell_pump.teleported) cell_pump_updates = 0;
+            }
+        }
         // SetParameters_MotionBlur's previous camera (research/park_editor/remaining.md 6.2.5): the host's camera one tick earlier, when
         // this frame draws the host's gameplay camera; otherwise the renderer keeps the previous drawn frame (HOST).
         params.has_motion_previous = false;
@@ -1862,6 +2154,7 @@ struct DebugViewer::Impl {
             else params.show_board = false;
         }
         params.board_vertices = {};
+        params.actor_instances = {};
         params.board_stream_includes_actor = false;
         params.shadows.enabled = false;
         params.deck_occlusion.enabled = false;
@@ -1938,18 +2231,32 @@ struct DebugViewer::Impl {
                     }
                     // Each changed instance skins into its own slice, so they run in parallel.
                     std::for_each(std::execution::par, order.begin(), order.end(), [&](std::size_t a) {
-                        const auto& actor = extra_actors[a];
+                        auto& actor = extra_actors[a];
                         const std::size_t slots = actor.model->skin ? actor.model->skin->joint_names.size() : rigid_body_count(*actor.model);
                         auto* out = posed_board.data() + offsets[a];
                         if (!actor.poses.empty() && actor.poses.size() == slots) {
                             const auto skinned = actor.model->skin ? skin_character_vertices(*actor.model, actor.poses) : skin_rigid_vertices(*actor.model, actor.poses);
                             std::copy(skinned.begin(), skinned.end(), out);
+                            Vec3 lo{INFINITY, INFINITY, INFINITY}, hi{-INFINITY, -INFINITY, -INFINITY};
+                            for (const auto& v : skinned) {
+                                lo = {std::min(lo.x, v.position[0]), std::min(lo.y, v.position[1]), std::min(lo.z, v.position[2])};
+                                hi = {std::max(hi.x, v.position[0]), std::max(hi.y, v.position[1]), std::max(hi.z, v.position[2])};
+                            }
+                            actor.box_min = lo;
+                            actor.box_max = hi;
                         } else std::copy(actor.hidden.begin(), actor.hidden.end(), out);
                     });
                     extra_actor_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - skin_start).count();
                     ++extra_actor_frames;
                 }
                 params.board_vertices = posed_board;
+                actor_views.resize(extra_actors.size());
+                for (std::size_t a = 0; a < extra_actors.size(); ++a) {
+                    const auto& actor = extra_actors[a];
+                    const std::size_t slots = actor.model->skin ? actor.model->skin->joint_names.size() : rigid_body_count(*actor.model);
+                    actor_views[a] = {!actor.poses.empty() && actor.poses.size() == slots, actor.box_min, actor.box_max};
+                }
+                params.actor_instances = actor_views;
                 params.actor_looks = actor_looks;
                 params.board_view_projection = params.view_projection;
                 if (retail_shadows) apply_retail_shadows(poses[6]);
@@ -2008,6 +2315,60 @@ struct DebugViewer::Impl {
         const auto stream_began = std::chrono::steady_clock::now();
         stream_world_textures();
         const double stream_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - stream_began).count();
+        // HOST diagnostic (SKATE3_CULL_PROBE=1, research/RENDER_CULL_LOD.md): on the screenshot frame the same FrameParams are drawn three
+        // times: the culled frame, the frame without any culling (map and living-world instances), the culled frame again; the log gives
+        // the pixels that differ (culled vs unculled, and the culled repeat as the noise floor of drawing one frame twice).
+        static const bool cull_probe = [] { char* v = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&v, &n, "SKATE3_CULL_PROBE") == 0 && v && *v == '1'; std::free(v); return on; }();
+        if (cull_probe && pending_screenshot && !capture.window) {
+            Capture culled, unculled, again, no_curtains, no_actors, all_full;
+            auto full_detail = params; // ==== proxy world ==== every Pres cell in full detail, no proxy
+            full_detail.proxy_world = false;
+            auto plain = params;
+            plain.frustum_cull = false;
+            plain.actor_instances = {};
+            auto without_curtains = params; // the frustum and the instances culled, no anti-frustums
+            without_curtains.curtain_radius = 0.f;
+            auto without_actors = params;   // the map culled, every instance drawn
+            without_actors.actor_instances = {};
+            const bool drawn = renderer->draw_frame(params, &culled) && renderer->draw_frame(plain, &unculled) && renderer->draw_frame(params, &again) &&
+                               renderer->draw_frame(without_curtains, &no_curtains) && renderer->draw_frame(without_actors, &no_actors) &&
+                               renderer->draw_frame(full_detail, &all_full);
+            const auto differ = [](const Capture& a, const Capture& b) {
+                if (a.rgba.size() != b.rgba.size()) return std::size_t(-1);
+                std::size_t n = 0;
+                for (std::size_t i = 0; i + 3 < a.rgba.size(); i += 4)
+                    n += a.rgba[i] != b.rgba[i] || a.rgba[i + 1] != b.rgba[i + 1] || a.rgba[i + 2] != b.rgba[i + 2];
+                return n;
+            };
+            if (drawn)
+                std::cout << "CULL_PROBE " << culled.width << 'x' << culled.height << " culled vs unculled " << differ(culled, unculled)
+                          << " px, culled vs culled again " << differ(culled, again) << " px, without anti-frustums vs unculled "
+                          << differ(no_curtains, unculled) << " px, instances drawn vs culled " << differ(no_actors, culled) << " px, proxy world vs all full detail "
+                          << differ(culled, all_full) << " px; living-world instances " << params.actor_instances.size() << '\n';
+            if (drawn && differ(culled, all_full)) { // the intended LOD switch, for inspection
+                auto base = *pending_screenshot;
+                base.replace_extension();
+                write_png_rgba(base.string() + ".probe-full-detail.png", all_full.rgba, all_full.width, all_full.height);
+            }
+            if (drawn) { // where culled and unculled differ (bounding box), for the log
+                int x0 = 1 << 30, y0 = 1 << 30, x1 = -1, y1 = -1;
+                for (std::uint32_t y = 0; y < culled.height; ++y)
+                    for (std::uint32_t x = 0; x < culled.width; ++x) {
+                        const std::size_t i = (std::size_t(y) * culled.width + x) * 4;
+                        if (i + 3 < culled.rgba.size() && i + 3 < unculled.rgba.size() &&
+                            (culled.rgba[i] != unculled.rgba[i] || culled.rgba[i + 1] != unculled.rgba[i + 1] || culled.rgba[i + 2] != unculled.rgba[i + 2])) {
+                            x0 = std::min<int>(x0, int(x)); y0 = std::min<int>(y0, int(y)); x1 = std::max<int>(x1, int(x)); y1 = std::max<int>(y1, int(y));
+                        }
+                    }
+                if (x1 >= 0) {
+                    std::cout << "CULL_PROBE differences in x " << x0 << ".." << x1 << " y " << y0 << ".." << y1 << '\n';
+                    auto base = *pending_screenshot;
+                    base.replace_extension();
+                    write_png_rgba(base.string() + ".probe-culled.png", culled.rgba, culled.width, culled.height);
+                    write_png_rgba(base.string() + ".probe-unculled.png", unculled.rgba, unculled.width, unculled.height);
+                }
+            }
+        }
         if (renderer->draw_frame(params, pending_screenshot || pending_capture ? &capture : nullptr)) {
             ++presented;
             if (frame_times) { // SKATE3_FRAME_TIMES: presented, interval ms, stream bytes uploaded this frame, streamed MB, loaded Tex cells

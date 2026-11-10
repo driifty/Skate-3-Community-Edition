@@ -59,6 +59,7 @@ add_library(skate3_assets STATIC
   src/rx2_world.cpp
   src/xenos_texture.cpp
   src/world_texture_stream.cpp
+  src/world_cull.cpp
   src/world_district.cpp
   src/world_list.cpp
   src/world_frames.cpp)

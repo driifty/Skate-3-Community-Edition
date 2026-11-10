@@ -37,6 +37,11 @@ PROGRAMS = ['defaultenvironment_defaultPS', 'baseenvironment_defaultPS',
             # for both passes (cull/techs.json): the `default` program recompiled with oC0.w = i_params.x (the opacity). The
             # alphatestdynamicobject effect has no `ghost` (its SetTechnique keeps the previous technique). Same VS: layout 4.
             'dynamicobject_ghostPS',
+            # The proxy world (TU3's far LOD, content/proxy<D>_100_Proxy.big; material proxyworld.default, pass `proxy`): drawn for a
+            # Pres cell while that cell's full-detail collection is not loaded (cAssetStreamSystem::LoadComplete 8247BB50 /
+            # UnloadComplete 8247BD28 hand the cell's proxy to NotifyCollectionPresReg 82C985A8 / PresDReg 82C98850, which deregister /
+            # re-register it; research/RENDER_CULL_LOD.md 1.6). proxyworld_defaultVS: o0.xy = uv, o1 = fog (map.frag layout 5).
+            'proxyworld_defaultPS',
             # The world's ocean (the world row's water model, e.g. world/models/DIST_Water: material_ocean default / reflection, effects
             # ocean / oceanreflection; map.frag layouts 6 / 7)
             'ocean_defaultPS','oceanreflection_defaultPS']
