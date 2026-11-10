@@ -567,7 +567,9 @@ std::pair<float, std::int32_t> time_at_contact(const QueryRequest& request, cons
         const float speed = length(trajectory.velocity);
         if (!(std::fabs(speed) > epsilon)) return {0.f, 0};
         const float frames = reciprocal(speed) * distance;
-        return {frames * kStep, to_i32(std::ceil(frames))};
+        // 8276C794..C7A8: vmulfp128 -> vrfim128 (round toward -inf) -> vcfpsxws128 -> collisionFrame; only the
+        // gravity branch below rounds up (bl ceil 8276C8DC / 8276C900).
+        return {frames * kStep, to_i32(std::floor(frames))};
     }
     float closest_square = std::numeric_limits<float>::max();
     bool found = false;
