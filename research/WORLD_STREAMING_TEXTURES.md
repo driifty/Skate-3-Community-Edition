@@ -260,9 +260,8 @@ Retire clock check (after the switch to counting submissions): a 900-frame `--va
 - Every other district, native vs package (150 frames at the spawn, exit 0 for all native runs): the collision fingerprint is
   identical for all 8 other base districts and all 7 DLC worlds; spawn screenshots differ by mean 0.04-0.35 (the skater's idle and
   the follow camera). Reads: AGPark 93 MB / 280 ms, SanitariumDLC 64 MB / 174 ms, DLC_DW_MegaCompund 43 MB / 121 ms, parks
-  2.5-20 MB / 3-70 ms. Skies: from the game data for all but DLC_DW_MegaCompund, whose world row names a 6-mesh sky model
-  (`world/models/DIST_DW_MegaCompund`); the reader (like the old exporter) takes one-mesh skies only, so its sidecar (the default
-  day sky, 230 vertices) is still used there: open. Starts: the base districts as their packages; BackLotParkDLC, DLC_DW_MegaCompund,
+  2.5-20 MB / 3-70 ms. Skies: from the game data for every district (DLC_DW_MegaCompund's 6-mesh sky model: its sky.* dome,
+  identical to the sidecar, section 8.3). Starts: the base districts as their packages; BackLotParkDLC, DLC_DW_MegaCompund,
   MaloofMoneyCupDLC, SanitariumDLC now at their authored locators (their packages had geometric spawns); AGPark's geometric spawn
   equals its package's; Zen and DownTownSkateParkNightDLC's land within 3-15 m of their packages' (a HOST heuristic; the deck viewer
   starts DLC worlds at the world list's start, so the screenshots match). One package run (Zen) lost the device on its first submit
@@ -373,6 +372,10 @@ by GUID (the texture set's reference GUIDs), rows flipped, kept in their stored 
 are identical in vertices, uvs, indices and both textures' level 0 (0 bytes differ). The viewer uses it for native districts in
 place of `private/retail-sky/<map>.s3skater` (the sidecar stays the fallback). The sidecar's RGBA got generated box mips; the native
 textures keep their stored mips: spot B (sky in view) native sky vs sidecar sky, mean 0.138, max 4, no pixel over 8.
+DLC_DW_MegaCompund's sky model has six meshes: the dome (`sky.default`, a Maloof NYC skybox shader; identical to its sidecar) and
+five background-scenery meshes with world materials (trees, mist, mountains: environmentsimple.diffuse / environment.transparent
+with lightmaps). The reader takes the dome; the scenery is drawn by neither the old nor the native path (open: it would join the
+map as world geometry with its texture set's textures).
 
 ## 9. What still needs converted or private files (blockers to running from retail files only)
 
@@ -381,7 +384,7 @@ everything else the deck viewer reads that is not a retail file (2026-11-10, rea
 
 | area | file(s) | read at | without it | producer / retail source |
 |---|---|---|---|---|
-| sky | ~~`private/retail-sky/<map>.s3skater`~~ RESOLVED for native districts except DLC_DW_MegaCompund | retail_world.cpp | - | read from the game data now (8.3); the sidecar is used by the `--skate-package` path and for DLC_DW_MegaCompund (a 6-mesh sky model, 5.6) |
+| sky | ~~`private/retail-sky/<map>.s3skater`~~ RESOLVED for native districts | retail_world.cpp | - | read from the game data now (8.3); the sidecar is used by the `--skate-package` path and for DLC_DW_MegaCompund (a 6-mesh sky model, 5.6) |
 | water | `private/retail-water.s3water` (30 PCA frames) | retail_world.cpp | water unshaded (silent) | prepare_retail_water.py from the TU3 image (tu3-mapped.bin, title update) |
 | world list | ~~`private/missions/worlds.tsv`~~ RESOLVED | world_directory.hpp | - | read from the game data now (section 11); the tsv is the fallback when that fails |
 | missions | `private/missions/<D>.s3mission`, `private/mission-data/*` | missions catalog, mission_host.hpp, career | Challenge Map / career off | mission_data/export.py, prepare_district.py (retail vaults, missions.big) |

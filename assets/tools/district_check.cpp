@@ -176,7 +176,25 @@ int main(int argc, char** argv) try {
         else if (std::string(argv[i]) == "--native") native = true;
     }
     for (int i = 4; i < argc; ++i)
-        if (std::string(argv[i]) == "--archive-originals") { // pro / AI / living-world bundles against marquee.big + livingworld.big
+        if (std::string(argv[i]) == "--rx2-info" && i + 2 < argc) { // one RX2 of an archive: materials (shader, texture refs), meshes, textures
+            const BigArchive big(argv[i + 1]);
+            const auto* e = big.find(argv[i + 2]);
+            if (!e) { std::printf("not found\n"); return 1; }
+            const auto bytes = big.read(*e);
+            const Rx2Arena a = parse_rx2(bytes);
+            for (std::size_t k = 0; k < a.materials.size(); ++k) {
+                std::printf("material %zu: %s (%s)", k, a.materials[k].attributor_material.c_str(), a.materials[k].name.c_str());
+                for (const auto& [n, id] : a.materials[k].texture_refs) std::printf(" %s=0x%016llx", n.c_str(), static_cast<unsigned long long>(id));
+                std::printf("\n");
+            }
+            for (std::size_t k = 0; k < a.meshes.size(); ++k)
+                std::printf("mesh %zu: material %d, %s, bounds %.1f %.1f %.1f .. %.1f %.1f %.1f\n", k, a.meshes[k].material_index ? int(*a.meshes[k].material_index) : -1,
+                            a.meshes[k].attributor_material.c_str(), a.meshes[k].bounds[0], a.meshes[k].bounds[1], a.meshes[k].bounds[2], a.meshes[k].bounds[4],
+                            a.meshes[k].bounds[5], a.meshes[k].bounds[6]);
+            for (const auto& t : a.textures) std::printf("texture %s %ux%u format %u guid 0x%016llx\n", t.name.c_str(), t.width, t.height, t.format,
+                                                       static_cast<unsigned long long>(t.guid.value_or(0)));
+            return 0;
+        } else if (std::string(argv[i]) == "--archive-originals") { // pro / AI / living-world bundles against marquee.big + livingworld.big
             const std::filesystem::path content = std::filesystem::path(argv[1]) / "content";
             const BigArchive marquee(content / "marquee.big"), living(content / "livingworld.big");
             const BigArchive* archives[] = {&marquee, &living};

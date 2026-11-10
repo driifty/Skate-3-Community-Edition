@@ -1012,18 +1012,26 @@ std::optional<WorldSky> load_world_sky(const AttribDatabase& db, const std::file
     const auto texture_bytes = fetch(sky.texture_set);
     const Rx2Arena model = parse_rx2(model_bytes);
     if (model.materials.empty()) fail("sky: " + sky.model + " has no material");
-    const auto& material = model.materials.front();
+    // the dome: the mesh drawn with a sky.* material (the only mesh of the base skies; DLC_DW_MegaCompund's model adds five
+    // background-scenery meshes with world materials, which are not read here)
+    std::size_t dome = model.meshes.size();
+    for (std::size_t k = 0; k < model.meshes.size() && dome == model.meshes.size(); ++k)
+        if (model.meshes[k].attributor_material.starts_with("sky.") && model.meshes[k].material_index) dome = k;
+    if (dome == model.meshes.size()) fail("sky: " + sky.model + " has no sky.* mesh");
+    sky.other_meshes = model.meshes.size() - 1;
+    const auto& material = model.materials.at(*model.meshes[dome].material_index);
     sky.shader = material.attributor_material;
     ModelOut mesh = process_model(model_bytes, 0);
-    if (mesh.meshes.size() != 1) fail("sky: " + sky.model + " has " + std::to_string(mesh.meshes.size()) + " meshes");
-    for (const auto& v : mesh.meshes.front().vertices) { // position and uv (v = 1 - v), the rest zero (the sidecar's layout)
+    const auto chosen = std::find_if(mesh.meshes.begin(), mesh.meshes.end(), [&](const MeshOut& m) { return m.index == dome; });
+    if (chosen == mesh.meshes.end()) fail("sky: " + sky.model + "'s dome mesh was not read");
+    for (const auto& v : chosen->vertices) { // position and uv (v = 1 - v), the rest zero (the sidecar's layout)
         SkateVertex o{};
         for (int k = 0; k < 3; ++k) o.position[k] = v.position[k];
         o.uv[0] = v.uv[0];
         o.uv[1] = v.uv[1];
         sky.vertices.push_back(o);
     }
-    sky.indices = std::move(mesh.meshes.front().faces);
+    sky.indices = std::move(chosen->faces);
     // the textures by the material's GUIDs: the texture set's reference GUIDs, else its 0x00EB000B GUID -> dictionary index table
     const Rx2Arena set = parse_rx2(texture_bytes);
     const auto texture_of = [&](const char* channel) -> const Rx2Texture& {

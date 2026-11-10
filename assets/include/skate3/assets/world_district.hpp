@@ -81,6 +81,7 @@ struct WorldSky {
     std::vector<std::uint32_t> indices;
     std::array<SkateTexture, 2> textures; // diffuse, sun gradient (originals, rgba empty)
     std::string model, texture_set, shader;
+    std::size_t other_meshes = 0;          // meshes of the sky model besides the dome (background scenery; not read)
 };
 std::optional<WorldSky> load_world_sky(const AttribDatabase&, const std::filesystem::path& big_dir, std::string_view stream,
                                        const std::vector<std::filesystem::path>& packs = {});
