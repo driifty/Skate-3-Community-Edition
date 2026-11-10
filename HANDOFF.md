@@ -1,3 +1,21 @@
+PLAYTEST BUILD 104707 (2026-11-10, Claude coordinator; user: "can we pulldown if theres anything merge push and rebuild
+playtest not the zip tho, do not add the audio in the playtest still super buggy"): build-dist\Skate3Native-playtest
+refreshed in place, NOT zipped.
+- origin/main had nothing new; main e54919d (bug-scan 41e5846, world-streaming 6336904, frustum-cull ba62787, all merged by
+  their sessions) pushed (e2ce134..e54919d). The `sounds` branch is NOT merged (audio stays out, per the user).
+- build-main e54919d Release: build clean, ctest 163/163.
+- _internal\skate3_deck_viewer.exe md5 6fd62b48932b (was d42445657086 = 581947); skate3_controller_config.exe unchanged
+  (no controller changes since 581947). launch.bat BUILD_ID 104707; README title, console line, "NEW in 104707" list.
+- Data: the playtest bundled only the parks' world bigs, so University / DownTown / Industrial would have fallen back to
+  the .skate. Added from `skate 3 data\game\data\content` to _internal\private\game-data\content (2.16 GB):
+  worldDIST_University / DownTown / Industrial.big, proxy{University,Downtown,Industrial}_100_Proxy.big, marquee.big,
+  livingworld.big, global_locators\ and world\ (all read at runtime by debug_viewer.cpp find_district_stream /
+  character_archives and world_district.cpp). The .skate installation is still there (launch.bat finds INST by it).
+- Smoke (same command as 581947, save / config.ini / last_run.log restored): WORLD_DISTRICT University from
+  private\game-data\content [retail world stream], water 0 unresolved, PROXY_WORLD 230 proxy cells, MAP_ISLANDS from the
+  district read, validation_messages=0, SHUTDOWN clean. The run's private\career-progress.s3host (new, not there before)
+  moved to the coordinator scratchpad smoke-104707. Previous exe / launch.bat / README in scratchpad playtest-before-e54919d.
+
 BUG SCAN (2026-11-10, Claude side session, branch `bug-scan` off main 1363d6b, worktree `..\skate3-bug-scan`, build
 `.TESTING BUILDS\builds\bug-scan`; user: "setup a bug scanning session its only job scower the code weve already got inplace
 double check it against tu3 code"). NOT merged, NOT pushed; playtest NOT rebuilt. Running log with every finding (fixed with
