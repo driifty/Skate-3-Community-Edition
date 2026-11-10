@@ -270,6 +270,27 @@ void trick() {
             check(angle && std::fabs(angle->value - c[2]) < 0.00001f, "board adjust cardinal");
         }
     }
+    {   // ==== bug-scan ==== TU3 Fill 825999F0 trick rules
+        Words w{};
+        w[9] = word(0.25f); // right X only
+        auto out = produce_trick(derived(w));
+        check(find(out, "TweakX") && find(out, "TweakY") && find(out, "TweakY")->value == 0.0f,
+              "8259AC5C: TweakX / TweakY published as a pair");
+        w[10] = word(-0.5f);
+        out = produce_trick(derived(w));
+        const auto antic = produce_anticipation(derived(w));
+        check(find(out, "BoardAdjustAngle") && find(antic, "AnticAngle") &&
+                  word(find(out, "BoardAdjustAngle")->value) == word(find(antic, "AnticAngle")->value) &&
+                  word(find(out, "BoardAdjustMag")->value) == word(find(antic, "AnticMag")->value),
+              "825999F0: BoardAdjustAngle / Mag are the AnticAngle / Mag values");
+        Words d{};
+        d[6] = 1u << 20;                // B held on the previous tick
+        d[13] = (1u << 20) | (1u << 28); // B and RB now
+        out = produce_trick(derived(d));
+        check(has(out, "DarkCatch") && has(out, "NewDarkCatch"), "8259A57C: RB rising while B is held is a new catch");
+        out = produce_trick(derived(d), 0x10u);
+        check(!has(out, "DarkCatch") && !has(out, "NewDarkCatch"), "8259AE50: actor+1908 bit 4 suppresses the dark catch");
+    }
 }
 
 // ---- anticipation_intentions.rs ----

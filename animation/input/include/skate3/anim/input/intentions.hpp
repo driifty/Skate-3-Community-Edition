@@ -48,7 +48,10 @@ SteeringIntentions produce_steering(std::array<float, 2> left, std::uint32_t act
 
 // trick_intentions.rs: grabs, dismount, dark catch, board adjust, tweaks,
 // GrabWorld and hand-plant inputs (825FB4C8/825999F0 lineage).
-std::vector<Intent> produce_trick(const DerivedControllerInput& controller);
+// `actor_flags` is actor+1908 (bit 4 suppresses DarkCatch / NewDarkCatch, 8259AE50).
+// `rust_reference` reproduces the Rust reference's rules for the parity harness only (see InputListener).
+std::vector<Intent> produce_trick(const DerivedControllerInput& controller, std::uint32_t actor_flags = 0,
+                                  bool rust_reference = false);
 
 // anticipation_intentions.rs: AnticMag/AnticAngle (82599AD0..9C4C,
 // emissions 8259AD0C..AD40); no actor gate.
