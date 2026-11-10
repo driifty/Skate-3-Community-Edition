@@ -102,10 +102,26 @@ void select_anti_frustums(std::span<const CurtainQuad> quads, const ViewFrustum&
 bool box_behind_anti_frustum(const AntiFrustum& a, Vec3 lo, Vec3 hi) {
     const Vec3 c{(lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f, (lo.z + hi.z) * 0.5f};
     const Vec3 e{hi.x - c.x, hi.y - c.y, hi.z - c.z};
-    for (const auto& p : a.planes)
+    // The quad plane (index 4) first: most boxes lie in front of it. Same result in any order (all five must hold).
+    for (const int k : {4, 0, 1, 2, 3}) {
+        const auto& p = a.planes[static_cast<std::size_t>(k)];
         if (p[0] * c.x + p[1] * c.y + p[2] * c.z + p[3] + std::abs(p[0]) * e.x + std::abs(p[1]) * e.y + std::abs(p[2]) * e.z > 0.f) return false;
+    }
     return true;
 }
+
+namespace {
+// True when the box lies wholly on the visible side of one of the anti-frustum's planes: then no box inside it can be behind the quad.
+bool box_outside_anti_frustum(const AntiFrustum& a, Vec3 lo, Vec3 hi) {
+    const Vec3 c{(lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f, (lo.z + hi.z) * 0.5f};
+    const Vec3 e{hi.x - c.x, hi.y - c.y, hi.z - c.z};
+    for (const int k : {4, 0, 1, 2, 3}) {
+        const auto& p = a.planes[static_cast<std::size_t>(k)];
+        if (p[0] * c.x + p[1] * c.y + p[2] * c.z + p[3] - (std::abs(p[0]) * e.x + std::abs(p[1]) * e.y + std::abs(p[2]) * e.z) > 0.f) return true;
+    }
+    return false;
+}
+} // namespace
 
 std::vector<ClusterGroup> group_clusters(std::span<const DrawCluster> clusters) {
     std::vector<ClusterGroup> out;
@@ -141,9 +157,13 @@ void cull_clusters(std::span<const DrawCluster> clusters, std::span<const Cluste
                    CulledRanges& out) {
     out.ranges.clear();
     out.visible_clusters = out.area_culled = out.curtain_culled = out.triangles = 0;
+    // HOST pruning (same result as testing every pair): per model group, only the anti-frustums its box reaches into are tried on its
+    // islands (an island box lies inside its group box).
+    std::array<std::uint8_t, 32> reach{};
+    std::size_t reach_count = 0;
     const auto behind_curtain = [&](Vec3 lo, Vec3 hi) {
-        for (const AntiFrustum& a : o.anti_frustums)
-            if (box_behind_anti_frustum(a, lo, hi)) return true;
+        for (std::size_t k = 0; k < reach_count; ++k)
+            if (box_behind_anti_frustum(o.anti_frustums[reach[k]], lo, hi)) return true;
         return false;
     };
     const auto keep = [&](const DrawCluster& c) {
@@ -156,7 +176,11 @@ void cull_clusters(std::span<const DrawCluster> clusters, std::span<const Cluste
     for (const ClusterGroup& g : groups) {
         int group_side = o.frustum ? classify_box(f, g.minimum, g.maximum, o.guard) : 1;
         // The entity cull runs the anti-frustums too (827FA630 shares the camera FrustumParams): a model wholly behind one quad goes.
-        if (group_side >= 0 && o.frustum && !o.anti_frustums.empty() && behind_curtain(g.minimum, g.maximum)) {
+        reach_count = 0;
+        if (group_side >= 0 && o.frustum)
+            for (std::size_t k = 0; k < o.anti_frustums.size() && k < reach.size(); ++k)
+                if (!box_outside_anti_frustum(o.anti_frustums[k], g.minimum, g.maximum)) reach[reach_count++] = static_cast<std::uint8_t>(k);
+        if (group_side >= 0 && o.frustum && reach_count && behind_curtain(g.minimum, g.maximum)) {
             for (std::uint32_t i = g.first; i < g.first + g.count; ++i) out.curtain_culled += !clusters[i].never_cull;
             group_side = -1;
         }
@@ -170,7 +194,7 @@ void cull_clusters(std::span<const DrawCluster> clusters, std::span<const Cluste
             const DrawCluster& c = clusters[i];
             const bool test = o.frustum && !c.never_cull;
             if (test && group_side == 0 && !box_in_frustum(f, c.minimum, c.maximum, o.guard)) continue;
-            if (test && !o.anti_frustums.empty() && behind_curtain(c.minimum, c.maximum)) {
+            if (test && reach_count && behind_curtain(c.minimum, c.maximum)) {
                 ++out.curtain_culled;
                 continue;
             }

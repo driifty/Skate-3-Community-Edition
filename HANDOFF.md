@@ -13,6 +13,44 @@ Stale empty branches / worktrees from the agents stopped on 11-09: cas-idle, cha
 frustum-cull, prop-buffers, replay-keyjumps, small-fixes, teleport-question, traffic-collision (no commits). Unmerged with
 work: cheat-codes, world-dmos (+ dropper-held), marker-static, pop-hunt, sounds. Main a6d32ff; origin/main e2ce134.
 
+FRUSTUM CULLING + LOD, DRAW SIDE (2026-11-10, Claude side session "go" item 4, culling / LOD half; the world-stream-textures session
+has streaming + texture memory). Branch `frustum-cull` (the stale empty 11-09 branch, fast-forwarded to main 1363d6b and reused;
+worktree `..\skate3-frustum-cull`), NOT merged, NOT pushed. Build `.TESTING BUILDS\builds\frustum-cull` (Release, deck viewer +
+rendering tests), launcher `.TESTING BUILDS\frustum-cull.bat [map] [--no-frustum-cull | --no-anti-frustums | --living-world]`.
+Full log with TU3 addresses: research/RENDER_CULL_LOD.md. Commits 4512c28, af4f876, d84bfd2, a500474 (+ the timing / pruning commit).
+- TU3 (RECOVERED): the scene view culls entity AABBs then each WorldPresEntityOptimesh island AABB (DoFrustumCulling 82816A40: centre /
+  extent test against ComputeFrustum's 6 normalised planes, no guard band); visible islands are one DrawIndexed each. Its island area
+  ("detail") test never fires on retail data (82817034 skips 4-island groups whose area.w are all 0; area.w = 0 in all 17 maps).
+  Anti-frustums ("viz curtains", TOC 0x00EB0025, 725 facade quads in University / DownTown / Industrial + 19 in two DLC worlds):
+  up to 32 quads within 300 m (rendering/viz_curtains 0x26E595493AC54662) in view, each a 5-plane shadow pyramid from the eye; a box
+  wholly inside one is culled (Select_Antifrustums 827FD548, GetAntiFrustumPlanes 827FD730). CSM cascades cull entity AABBs per cascade
+  (827FC0E0 / 827FC220); the world-shadow view culls entities + islands without area / anti-frustums. LOD: the static world has one LOD;
+  only skinned entities switch, by squared camera distance vs renderview 0xF412FC7B191F16C8 [15, 15, 25] m (characters) /
+  0x5D6975B42DACE3A7 [65, 80, 85] m (vehicles), down to the first LOD with parts, no hysteresis, LOD 0 forced in replays
+  (UpdateLODs 827FA9A8, UpdateEntityLOD 827E1D60, UpdateLOD 8277E8C8).
+- Port: renderer/visibility.{hpp,cpp} (planes of the exact scene matrix + 1 cm HOST guard, TU3's box test, island area test behind the
+  per-island flag, model-group -> island hierarchy, anti-frustum selection / test with exact per-group pruning); visual_map (island
+  sidecar reader, islands -> clusters, HOST blocks for the sky / merged park objects); vk_renderer (visible opaque ranges as
+  multi-draw-indirect per cull mode, blended triangles of visible clusters only; RENDER_STATS line; SKATE3_CULL_AB=1 in-process A/B);
+  tools/prepare_world_islands.py -> private/maps/<map>.s3islands (S3ISLE01 v4) made for all 17 maps (10 base exact; AGPark /
+  DownTownSkateParkNightDLC / DLC_DW_MegaCompund leave 1-2 multi-model assets to HOST blocks); pedestrians use their LOD 2 bundle beyond
+  15 m (living_world_system.hpp; 49 of 50 recipes), distances read from db.big.
+- Verified (hidden runs, fixed cameras without the character, 1600x900, scratch profile; pixel diffs vs --no-frustum-cull of the same
+  exe; the pure pre-change exe at U2 is 0 px from --no-frustum-cull): frustum culling alone 0 px at University U2 / U3, DownTown D2,
+  park P2; DownTown D3 7-22 px <= 2 levels and P3 / U4 differences only on the animated board overlay = run-to-run noise (present between
+  any two runs there). With anti-frustums: University U2 / U3 0 px, DownTown D2 14 px (single-pixel facade cracks that showed far geometry
+  through the occluder; TU3's behaviour), U5 was an under-the-terrain camera (not valid for occluders). Validation 0 in every run.
+- Numbers (map opaque triangles drawn / frame primitives incl. UI and shadows; nocull -> frustum -> frustum + anti-frustums):
+  University U2 street 1.64M -> 86.6k -> 35.4k (primitives 1.69M -> 135k -> 82k); U3 overview 1.64M -> 797k -> 794k; DownTown D2 street
+  1.83M -> 40.7k -> 33.5k (primitives 1.94M -> 97k -> 89k); D3 overview 1.83M -> 1.13M -> 631k; park P2 49.8k -> 16.4k. Draw calls
+  unchanged (~75-105 API calls: the map is 2 indirect calls); indirect draws 170-1100. CPU: the DownTown blended-triangle sort shrinks
+  with the cull (cull+sort 3.0 -> 0.11-0.17 ms at D2, recording 3.9 -> 1.1 ms). GPU / CPU timings: see the A/B line below.
+- Not done / next: per-instance cull of the board / actor stream (hidden living-world actors still go to the scene and 3 cascades as
+  collapsed triangles, ~1M primitives with --living-world; TU3 culls each entity per view and cascade); the player skater's LOD 1 / 2
+  (no CAS LOD parts in the port's data) and replay LOD 0 forcing for pedestrians; world-shadow casters still HOST 256-triangle blocks
+  (TU3: model boxes for the 827FCD28 height range + islands for casters; switching changes the shadow ramp, needs its own check); TU3's
+  hash-bucket order of the anti-frustum trees (here stream order; only matters past 32 candidates); district proxies (streaming).
+
 OFF-BOARD GESTURES FLAIL (2026-11-08, Claude side session, branch `offboard-gestures`, worktree `..\skate3-gestures` off ff00cc1,
 build dir `build-gestures` with run.bat; rebased on main e2ce134 and merged 2026-11-09 (user: "Yes, merge"), NOT pushed, playtest NOT
 rebuilt; user: "gestures offboard are broken" / "see how the arms flail around").

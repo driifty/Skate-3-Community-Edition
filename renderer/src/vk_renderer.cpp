@@ -460,6 +460,13 @@ struct VulkanRenderer::Impl {
     double stats_draw_calls = 0, stats_draw_items = 0, stats_map_triangles = 0, stats_map_ranges = 0, stats_visible_clusters = 0,
            stats_area_culled = 0, stats_blend_triangles = 0, stats_cull_ms = 0, stats_primitives = 0, stats_curtain_culled = 0, stats_anti = 0;
     VkQueryPool stats_pool = VK_NULL_HANDLE; // pipeline statistics: input-assembly primitives over the whole frame
+    // Per-frame GPU time (timestamps, read_timing) and CPU recording time (acquire to submit) for the RENDER_STATS windows.
+    double last_gpu_ms = 0, last_record_ms = 0, stats_gpu_ms = 0, stats_record_ms = 0;
+    std::uint32_t stats_gpu_frames = 0;
+    // SKATE3_CULL_AB=1 (HOST measurement): culling alternates off / on every RENDER_STATS window, so both modes share the run's
+    // conditions (other GPU users, clocks); each line names its mode.
+    bool cull_ab = false, ab_off = false;
+    bool frame_cull = true; // this frame's effective FrameParams::frustum_cull
     std::array<bool, frames_in_flight> stats_written{};
     VkDescriptorSetLayout map_set_layout = VK_NULL_HANDLE;
     VkDescriptorPool map_pool = VK_NULL_HANDLE;
@@ -1196,6 +1203,11 @@ struct VulkanRenderer::Impl {
         std::size_t stats_length = 0;
         if (_dupenv_s(&stats, &stats_length, "SKATE3_RENDER_STATS") == 0 && stats && *stats == '1') render_stats = true;
         std::free(stats);
+        char* ab = nullptr;
+        std::size_t ab_length = 0;
+        cull_ab = _dupenv_s(&ab, &ab_length, "SKATE3_CULL_AB") == 0 && ab && *ab == '1';
+        std::free(ab);
+        if (cull_ab) render_stats = true;
         if (render_stats && physical_features.pipelineStatisticsQuery) {
             VkQueryPoolCreateInfo q{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
             q.queryType = VK_QUERY_TYPE_PIPELINE_STATISTICS;
@@ -1224,9 +1236,11 @@ struct VulkanRenderer::Impl {
         stats_anti += static_cast<double>(anti_frustums.size());
         stats_blend_triangles += map_blend_drawn / 3;
         stats_cull_ms += cull_ms;
+        stats_record_ms += last_record_ms;
         if (++stats_frames < 120) return;
         const double n = stats_frames;
-        std::cout << "RENDER_STATS draw_calls " << stats_draw_calls / n << " draws " << stats_draw_items / n << " primitives "
+        std::cout << "RENDER_STATS" << (cull_ab ? (ab_off ? " mode nocull" : " mode cull") : "") << " gpu_ms "
+                  << (stats_gpu_frames ? stats_gpu_ms / stats_gpu_frames : 0.0) << " cpu_record_ms " << stats_record_ms / n << " draw_calls " << stats_draw_calls / n << " draws " << stats_draw_items / n << " primitives "
                   << stats_primitives / n << " map_opaque_triangles " << stats_map_triangles / n << " of " << map_opaque_indices / 3
                   << " map_ranges " << stats_map_ranges / n << " clusters " << stats_visible_clusters / n << " of " << map_opaque_clusters.size()
                   << " area_culled " << stats_area_culled / n << " curtain_culled " << stats_curtain_culled / n << " anti_frustums " << stats_anti / n
@@ -1234,7 +1248,9 @@ struct VulkanRenderer::Impl {
                   << map_blend_indices / 3 << " cull_ms " << stats_cull_ms / n << (map_islands ? " islands" : " host_blocks") << '\n';
         stats_frames = 0;
         stats_draw_calls = stats_draw_items = stats_map_triangles = stats_map_ranges = stats_visible_clusters = stats_area_culled =
-            stats_blend_triangles = stats_cull_ms = stats_primitives = stats_curtain_culled = stats_anti = 0;
+            stats_blend_triangles = stats_cull_ms = stats_primitives = stats_curtain_culled = stats_anti = stats_gpu_ms = stats_record_ms = 0;
+        stats_gpu_frames = 0;
+        if (cull_ab) ab_off = !ab_off;
     }
 
     // SKATE3_GPU_TIMING: the frame slot's previous timestamps (its fence has signalled).
@@ -1245,6 +1261,9 @@ struct VulkanRenderer::Impl {
                                   VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) return;
         const double ms = static_cast<double>(limits.timestampPeriod) * 1e-6;
         timing_frame_ms += static_cast<double>(t[2] - t[0]) * ms;
+        last_gpu_ms = static_cast<double>(t[2] - t[0]) * ms;
+        stats_gpu_ms += last_gpu_ms;
+        ++stats_gpu_frames;
         timing_present_ms += static_cast<double>(t[2] - t[1]) * ms;
         if (++timing_frames < 120) return;
         std::cout << "GPU_TIMING frame_ms " << timing_frame_ms / timing_frames << " present_ms " << timing_present_ms / timing_frames
@@ -3663,6 +3682,7 @@ struct VulkanRenderer::Impl {
             return false;
         }
         if (acquired != VK_SUBOPTIMAL_KHR) check(acquired, "vkAcquireNextImageKHR");
+        const auto record_began = std::chrono::steady_clock::now(); // RENDER_STATS cpu_record_ms: this frame's CPU work up to the submit
         check(vkResetFences(device, 1, &in_flight[frame]), "vkResetFences");
 
         ensure_render_targets();
@@ -3707,11 +3727,12 @@ struct VulkanRenderer::Impl {
         const std::uint64_t recorded_calls = g_draw_calls, recorded_items = g_draw_items; // the previous frame's recording
         g_draw_calls = g_draw_items = 0;
         const ViewFrustum view = view_frustum(p.view_projection, p.camera_position);
+        frame_cull = p.frustum_cull && !(cull_ab && ab_off);
         ClusterCullOptions cull_options;
-        cull_options.frustum = p.frustum_cull;
+        cull_options.frustum = frame_cull;
         cull_options.detail = p.detail_cull;
         // Anti-frustums (TU3 viz curtains), selected each frame from the camera (Frustum::UpdateCullParams 82809E00).
-        if (p.frustum_cull && p.show_map) select_anti_frustums(map_curtains, view, p.curtain_radius, anti_frustums);
+        if (frame_cull && p.show_map) select_anti_frustums(map_curtains, view, p.curtain_radius, anti_frustums);
         else anti_frustums.clear();
         cull_options.anti_frustums = anti_frustums;
         if (p.show_map && map_opaque_indices) {
@@ -3724,7 +3745,7 @@ struct VulkanRenderer::Impl {
             // This frame's fence has completed: its host-visible index buffer may be
             // rewritten without touching the other frame in flight.
             std::span<const BlendTriangle> candidates(blend_triangles);
-            if (p.frustum_cull) {
+            if (frame_cull) {
                 cull_clusters(map_blend_clusters, map_blend_groups, view, cull_options, map_blend_visible);
                 visible_blend_scratch.clear();
                 for (const auto& r : map_blend_visible.ranges)
@@ -4091,7 +4112,7 @@ struct VulkanRenderer::Impl {
                 checkpoint(5);
                 vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, map_opaque_pipeline);
                 vkCmdPushConstants(cb, map_layout, stages, 0, sizeof map_push, &map_push);
-                if (map_opaque_indices && !p.frustum_cull) draw_opaque(map_opaque_runs, 0);
+                if (map_opaque_indices && !frame_cull) draw_opaque(map_opaque_runs, 0);
                 else if (map_opaque_indices) {
                     // The visible ranges, in index order, one indirect call per run of one cull mode (or per range without
                     // multi-draw indirect).
@@ -4725,6 +4746,7 @@ struct VulkanRenderer::Impl {
         submit.pCommandBufferInfos = &cmd;
         submit.signalSemaphoreInfoCount = 1;
         submit.pSignalSemaphoreInfos = &signal;
+        last_record_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - record_began).count();
         const VkResult submitted = vkQueueSubmit2(queue, 1, &submit, in_flight[frame]);
         if (submitted == VK_ERROR_DEVICE_LOST) report_checkpoints("vkQueueSubmit2");
         check(submitted, "vkQueueSubmit2");
