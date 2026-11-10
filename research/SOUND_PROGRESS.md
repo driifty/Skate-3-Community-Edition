@@ -316,18 +316,21 @@ below-normal priority, one hidden viewer, at most 3 builds machine-wide (scripts
 
 ### Next (pick up here)
 
-1. Music, rest: challenge songs (state 8, challenge_playlist, AlmostOver 3 s fade, replay excerpts section 2),
-   chase / race (game.mpf state 5 / 6, controller 26 / 76, race intensity), world DJ zones (world.mpf state 4
-   with DJ playlists; zone gates UNKNOWN), leaving Create-A-Skater 250 ms fade, Replay Editor music channel,
-   overlays.big stingers, the remaining SFXObj_Music inputs (in0..in9).
-2. FE (sounds-fe-coverage.md, items E-J): Options sliders, Music Player keys, Replay Editor editor_* cues,
-   phone (cellphone_activate, next_song / restart_song), countdown / timer_end, FreeSkateOptions /
-   SpawnSkater / Welcome hosts; 129 fe records still unmapped (decompile the remaining GlobalFEPlaySound callers).
-3. Skating (sounds-player-gaps.md): board rattle (SFXObj_SkateBoard UpdateRattle 824C80C0, Rolling_Rattle_Class,
-   bank decoded), body slide (Clothing CheckForBodySlides 824DC0E8, c_body_slide, decoded), cloth falls (C_cloth_falls
-   in Foley_Cloth), off-board cloth rustle / clothes_flap, seams (needs the surface pattern, see the evening entry),
-   bail / body / board collisions (HOM), hand grabs / skitch, manual / dismount landings, foot drag on rail-grind and
-   foot-brake, board slide gate, deck impacts pipeline, Rocket wind run-check on a downhill.
-4. Master inputs from the settings (TU3: Master in1 music / in2 SFX / in3 speech volume) instead of the port's
-   separate SFX multiply; one shared MixMap instead of per-subsystem copies.
-5. World: emitters / crowd / speakers, peds, traffic, NPC skaters, speech; marker hold hiss (if any).
+(Updated 2026-11-10 night; done since: rattle, clothing, bail body hits, hands, manual landing, push lift, seams, rolling
+layers, Treatment / teleport static, world emitters, random one-shots, music zones, Replay Editor cues.)
+1. Music: PathFinder EVENTS (path_mpf.hpp parses nodes only; spec in progress: side-session-notes
+   `sounds-pathfinder-events.md`), then DJ interactive zone music (world.mpf, all_outdoor in University's 15 zones; the
+   30 km/h x 5 gate; the multiplier controller table), chase (game.mpf, needs a security-chase state in the port) and race
+   (needs playable races), challenge replay excerpts (ipod.mpf section 2, event 0x37F4CB), overlays.big stingers,
+   Music in6 combo emphasis, the zone volume type (channel map 4).
+2. Body slide: c_body_slide posts and runs but its Player nodes never get control 1 (SKATE3_AEMS_DEBUG=1 dumps the
+   payload / players / inputs / global reads); cloth falls is quiet (peak 0.0067). Pre-landing treatment: Air +200
+   (jump height) not published.
+3. Bails: Hall of Meat layer (102..106, HOM_Set_1..5 random set, hom_slo_mo), first-hit torso message 824BCEB0, bail
+   grunts (speech), end-of-bail flag (+677).
+4. FE: screens the port lacks (hudcountdown 3-2-1-GO, unlock overlay, throw-me, HOM scoring, photo treatment, skate
+   reel); the 129 unmapped fe records.
+5. World: pedestrians (footsteps / speech / tazer; the living world has peds), traffic (vehicles exist only as
+   --lw-test-cars), NPC skaters, speech / announcer, reverb zones (kind 5), skitch (state not published).
+6. Mixer: Master inputs from the settings (in1 music / in2 SFX / in3 speech) instead of the per-subsystem SFX
+   multiply; one shared MixMap instead of per-subsystem copies; Rocket wind run-check on a downhill.
