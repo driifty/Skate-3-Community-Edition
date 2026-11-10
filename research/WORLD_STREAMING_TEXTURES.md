@@ -145,7 +145,7 @@ the session scratchpad `runs/`.
 | of which district textures (resident Pres copies + mips) | ~980 (RGBA + box mips) | 62 (+ 8 streamed) | | 82 (+ 14 streamed) |
 | GPU texture upload phase | 1997 ms | 451 ms | 2362 ms | 530 ms |
 | map pipelines | 478 ms | 206-544 ms | | |
-| `load_ms` (viewer load, warm file cache, no validation) | 6049 | 3835 | 7481 | 8469 (cold, index 3.5 s; cached index: see 5.4) |
+| `load_ms` (viewer load, warm file cache, no validation) | 6049 | 3835 | 7481 | 4502 (cached index; 8469 on the first cold open, 5.4) |
 | first focus (4 Tex cells) blocking load | - | 98-111 ms (79 textures, 8 MB) | - | 179 ms (240 textures, 14 MB) |
 
 The remaining ~178 MB in University's 242 are the board / character / living-world bundle textures (452 textures, RGBA + box mips;
@@ -169,7 +169,32 @@ box mips). Level 0 itself is the same data (byte-identical before GPU decode, 2.
 truncating CPU decode by a level or two. Streaming brings the near textures back to the full-resolution copies: spot A without the
 stream (Pres copies only) is visibly blurrier and further from the before image.
 
-### 5.3 Teleport
+### 5.3 Riding (HOST test `--stream-path`, the camera and the focus fly a polyline at 30 m/s, 1/60 s per presented frame)
+
+University `294,-432:400,-200:400,300:100,300:0,-150` (1.55 km, 3,150 frames), DownTown `-254,32:300,32:300,600:-300,600`
+(1.7 km, 3,450 frames, 60 m above the spawn). `SKATE3_FRAME_TIMES` CSVs; frame interval statistics after the first 5 frames; a spike =
+over twice the median and the median + 20 ms. The hidden runs presented at ~30 fps (34 ms) with other viewers on the GPU.
+
+| run | median / p95 / p99 / max frame (ms) | spikes | stream main-thread ms (mean / max) | upload frames, max per frame, total | texture GPU MB over the run |
+|---|---|---|---|---|---|
+| University, streaming | 33.8 / 34.9 / 37.4 / 60.7 | 0 | 0.009 / 0.67 | 37, 7.8 MB, 67 MB | 245 .. 263 |
+| University, Pres copies only | 33.7 / 34.4 / 34.9 / 61.6 | 0 | 0 / 0.02 | 0 | 241 |
+| University, old RGBA path | 33.7 / 34.3 / 34.8 / 52.8 | 0 | - | 0 | 1147 |
+| DownTown, streaming | 33.6 / 34.5 / 35.1 / 50.8 | 0 | 0.007 / 0.24 | 48, 6.8 MB, 113 MB | 262 .. 278 |
+| DownTown, old RGBA path | 33.7 / 34.7 / 35.4 / 53.2 | 0 | - | 0 | 1394 |
+
+University: frames that record an upload average 34.3 ms against 33.9 ms for the rest (worst 36.8 ms, under the run's own p99);
+71 cell changes, background cell loads median 37 ms, max 98 ms (off the main thread). DownTown: 97 cell changes.
+
+Validation (`--validation`, 900 frames riding the same paths with streaming): 0 validation messages on University (19 stream
+changes) and DownTown (18). ctest 163 / 163 (162 + `xenos_textures`).
+
+### 5.4 Load with the stream index cache (DownTown)
+
+Cold first open: index 3,550 ms (13,700 slot headers scattered over the 843 MB archive). Warm file cache: 150 ms. From
+`private/world-streaming/DIST_DownTown.s3wsi`: 61 ms (names 0.9 ms). `load_ms` 4,502 (before: 7,481).
+
+### 5.5 Teleport
 
 Go To Marker 800 m south (`--marker-preset 400.2,6.6,363.0,0 --marker-test 999999,300`): Actor::Teleport, the focus jumps, the
 blocking focus load loads the 4 new Tex cells (+200 textures, -79) in 155 ms (TU3 shows its loading state here), then play continues.
