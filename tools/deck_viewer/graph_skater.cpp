@@ -109,7 +109,7 @@ struct FilteredState {
         switch (physics_state) {
         case 100: category = wall_ride_exit ? 2u : 1u; break; // ==== wallride ==== Ground316 (HOST false: --host-wallride)
         case 101: case 102: case 103: case 104: case 105: case 602: category = 1; break;
-        case 201: // targeting_grind: KnownAir 213 (publication; false without one)
+        case 201: // targeting_grind: Air+443, the selector's 9653 of the completed tick (publication; false without one)
             category = anything_in_contact && !targeting_grind && air_count > 5 ? 1u : 2u;
             break;
         case 400: case 401: case 402: case 403: case 404: case 405:
@@ -696,7 +696,8 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
             published_grind.crouch = publication->grind_crouch_132;
         }
         I.filtered.update(static_cast<std::int32_t>(category_12), static_cast<std::int32_t>(state_16), anything_in_contact,
-                          publication && state_16 == 201u && publication->targeting_grind_213, published_grind,
+                          // 82DE5BA0 (82DE5F30 lbz Air+443): ProcessOutput 82DB6EC0 copies selector 9653 there every tick
+                          publication && state_16 == 201u && publication->air_443, published_grind,
                           publication && publication->ground_wall_ride_exit_316, // ==== wallride ==== Ground316
                           publication && publication->offboard.flag_320, publication && publication->offboard.flag_315, // ==== offboard ====
                           publication && publication->surfaces // ==== surfaces ==== Collision+16 of the completed tick
