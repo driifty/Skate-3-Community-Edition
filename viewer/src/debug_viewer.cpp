@@ -1875,6 +1875,52 @@ struct DebugViewer::Impl {
         const auto stream_began = std::chrono::steady_clock::now();
         stream_world_textures();
         const double stream_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - stream_began).count();
+        // HOST diagnostic (SKATE3_CULL_PROBE=1, research/RENDER_CULL_LOD.md): on the screenshot frame the same FrameParams are drawn three
+        // times: the culled frame, the frame without any culling (map and living-world instances), the culled frame again; the log gives
+        // the pixels that differ (culled vs unculled, and the culled repeat as the noise floor of drawing one frame twice).
+        static const bool cull_probe = [] { char* v = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&v, &n, "SKATE3_CULL_PROBE") == 0 && v && *v == '1'; std::free(v); return on; }();
+        if (cull_probe && pending_screenshot && !capture.window) {
+            Capture culled, unculled, again, no_curtains, no_actors;
+            auto plain = params;
+            plain.frustum_cull = false;
+            plain.actor_instances = {};
+            auto without_curtains = params; // the frustum and the instances culled, no anti-frustums
+            without_curtains.curtain_radius = 0.f;
+            auto without_actors = params;   // the map culled, every instance drawn
+            without_actors.actor_instances = {};
+            const bool drawn = renderer->draw_frame(params, &culled) && renderer->draw_frame(plain, &unculled) && renderer->draw_frame(params, &again) &&
+                               renderer->draw_frame(without_curtains, &no_curtains) && renderer->draw_frame(without_actors, &no_actors);
+            const auto differ = [](const Capture& a, const Capture& b) {
+                if (a.rgba.size() != b.rgba.size()) return std::size_t(-1);
+                std::size_t n = 0;
+                for (std::size_t i = 0; i + 3 < a.rgba.size(); i += 4)
+                    n += a.rgba[i] != b.rgba[i] || a.rgba[i + 1] != b.rgba[i + 1] || a.rgba[i + 2] != b.rgba[i + 2];
+                return n;
+            };
+            if (drawn)
+                std::cout << "CULL_PROBE " << culled.width << 'x' << culled.height << " culled vs unculled " << differ(culled, unculled)
+                          << " px, culled vs culled again " << differ(culled, again) << " px, without anti-frustums vs unculled "
+                          << differ(no_curtains, unculled) << " px, instances drawn vs culled " << differ(no_actors, culled) << " px; living-world instances "
+                          << params.actor_instances.size() << '\n';
+            if (drawn) { // where culled and unculled differ (bounding box), for the log
+                int x0 = 1 << 30, y0 = 1 << 30, x1 = -1, y1 = -1;
+                for (std::uint32_t y = 0; y < culled.height; ++y)
+                    for (std::uint32_t x = 0; x < culled.width; ++x) {
+                        const std::size_t i = (std::size_t(y) * culled.width + x) * 4;
+                        if (i + 3 < culled.rgba.size() && i + 3 < unculled.rgba.size() &&
+                            (culled.rgba[i] != unculled.rgba[i] || culled.rgba[i + 1] != unculled.rgba[i + 1] || culled.rgba[i + 2] != unculled.rgba[i + 2])) {
+                            x0 = std::min<int>(x0, int(x)); y0 = std::min<int>(y0, int(y)); x1 = std::max<int>(x1, int(x)); y1 = std::max<int>(y1, int(y));
+                        }
+                    }
+                if (x1 >= 0) {
+                    std::cout << "CULL_PROBE differences in x " << x0 << ".." << x1 << " y " << y0 << ".." << y1 << '\n';
+                    auto base = *pending_screenshot;
+                    base.replace_extension();
+                    write_png_rgba(base.string() + ".probe-culled.png", culled.rgba, culled.width, culled.height);
+                    write_png_rgba(base.string() + ".probe-unculled.png", unculled.rgba, unculled.width, unculled.height);
+                }
+            }
+        }
         if (renderer->draw_frame(params, pending_screenshot || pending_capture ? &capture : nullptr)) {
             ++presented;
             if (frame_times) { // SKATE3_FRAME_TIMES: presented, interval ms, stream bytes uploaded this frame, streamed MB, loaded Tex cells

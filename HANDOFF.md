@@ -13,6 +13,15 @@ Stale empty branches / worktrees from the agents stopped on 11-09: cas-idle, cha
 frustum-cull, prop-buffers, replay-keyjumps, small-fixes, teleport-question, traffic-collision (no commits). Unmerged with
 work: cheat-codes, world-dmos (+ dropper-held), marker-static, pop-hunt, sounds. Main a6d32ff; origin/main e2ce134.
 
+LIVING-WORLD INSTANCE CULL (2026-11-10 later, same session; user: "Yes, do it here" to the per-actor cull). Commits 0c8eb1a + the probe
+commit after it on `frustum-cull`. Each living-world instance (pedestrians at LOD 0 / 2, cars, AI skaters and boards) gets its index runs
+in the stream's lists (build_visual_map positions + attach_actor_instances); per frame the host passes posed / world box
+(FrameParams::actor_instances); hidden instances leave every pass, posed ones outside the camera frustum or behind an anti-frustum leave
+the scene / park-mark passes, outside a near tile's x / y planes leave that tile (TU3 827FA630 / 827FC0E0). DownTown --living-world:
+primitives 2.94M -> 300k, GPU 4.00 -> 1.66 ms, CPU recording 3.79 -> 1.22 ms (A/B in one process). Same-frame probe (SKATE3_CULL_PROBE=1):
+frustum + instance culling vs no culling 0 px at five views (three with the living world), instance culling alone 0 px everywhere; the
+anti-frustums add 0-21 seam pixels (TU3's occluders). Validation 0.
+
 FRUSTUM CULLING: RETAIL DATA AT LOAD (2026-11-10 later, same session; coordinator relaying the user: "our game should be able to
 run of retail game files", "reading the data directly from skate 3s bigs not like converting it then reading it").
 - Branch `frustum-cull` merged branch `world-streaming` at 279598f (07e4203: their rx2_world WorldArchive reader; conflicts device features

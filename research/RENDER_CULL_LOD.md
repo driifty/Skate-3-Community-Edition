@@ -169,6 +169,26 @@ while its view-facing area >= 0.2 d^2 / 900 (3.2 m^2 at 120 m, 20 m^2 at 300 m, 
 - Tests: `rendering_tests` `test_frustum_cull` (plane / guard / area tests, range merging, groups, island -> list mapping, a synthetic
   RW4 arena through parse_world_cull_asset (islands, padded lane groups, converter count, quads), map_cull_from_world by provenance and
   its unmatched case, box rejection, anti-frustum selection / test).
+- **Living-world instances** (pedestrians, vehicles, AI skaters and their boards; TU3 entity culls 827FA630 / 827FC0E0): they share the
+  board / actor stream, each instance a contiguous vertex slice whose triangles land as contiguous runs in the actor opaque, hat,
+  board, blended and hair lists (build_visual_map order). `build_visual_map` records every skater-model triangle's upload position;
+  `attach_actor_instances` (debug_viewer, from each instance's vertex slice) turns them into per-instance index runs. Each frame the
+  host passes `FrameParams::actor_instances` (posed this frame, and the world box of its last skin). The renderer builds the runs left
+  out of the scene pass (instances not posed: their slice is collapsed; posed ones outside the camera frustum with the 1 cm guard or
+  behind a selected anti-frustum, as the scene view's entity cull) and of each near cascade tile (not posed, or outside the tile's
+  x / y planes: TU3's cascade frustum spans +-1000 m along the light, so depth never culls), and every stream draw (scene, cascades,
+  park character-mark pass) is issued around them (`for_each_unexcluded`). The player's own board and body are never left out.
+  DownTown `--living-world` (93 instances: 37 pedestrians x LOD 0 / LOD 2, cars, AI skaters + boards) at the spawn, typically 4-6 drawn,
+  75-80 hidden, 9-14 outside the view, 35-51 tile culls; in-process A/B: frame primitives 2.94M -> 300k, GPU 4.00 -> 1.66 ms, CPU
+  recording 3.79 -> 1.22 ms (the rest of the recording is the stream's per-frame vertex upload, unchanged).
+- **Same-frame probe** (`SKATE3_CULL_PROBE=1`, HOST diagnostic in debug_viewer): on the screenshot frame the same FrameParams are drawn as
+  culled, unculled (no map / instance culling), culled again (the noise floor), culled without anti-frustums, and with every instance
+  drawn; the log gives the differing pixels (and writes `<shot>.probe-culled.png` / `.probe-unculled.png` when they differ). Results
+  (1600x900): culled again 0 px everywhere; **frustum + instance culling vs unculled 0 px** at the DownTown and Industrial living-world
+  spawns, the DownTown elevated living-world view, the DownTown overview and the University spawn; **instances culled vs drawn 0 px** in
+  all of them; with anti-frustums 0 / 0 / 21 / 0 / 5 px, all where TU3's occluder quads hide geometry seen through facade seams (University
+  spawn: a 2-pixel seam line, x 1074..1292 y 550..551): TU3's behaviour. This replaces the cross-run diffs (noise from the follow camera,
+  the board overlay and living-world spawns) as the identity test.
 - **Pedestrian LOD** (1.4): `tools/deck_viewer/living_world_system.hpp` loads each recipe's `<recipe>.lod2.s3skater` as a second
   viewer instance with its own `Binding` (its own inverse binds; posed from the same bank pose), and each posed tick picks LOD 0 / 2
   by the squared camera distance to the pedestrian's placement against renderview's 0xF412FC7B191F16C8 (read from db.big in
@@ -252,9 +272,6 @@ model) adds 0.3-0.4 ms. All A/B runs: 0 validation messages.
 
 ## 4. Open / next
 
-- Per-instance cull of the board / actor stream: living-world actors (and hidden LOD / faded ones as collapsed triangles) go to the
-  scene and all 3 cascades every frame (~1M primitives with `--living-world`); TU3 culls each entity against the view and each cascade
-  (827FA630, 827FC0E0). Needs per-instance index ranges in the actor / board / hair lists (build_visual_map) and per-frame boxes.
 
 - LOD: pedestrians' LOD 2 bundles (15 m), the skater's LOD (no LOD 1 / 2 meshes in the port's CAS data), replay forcing LOD 0.
 - The CSM cascades' per-entity cull (827FC0E0) for the board / skater stream and props; the world-shadow pass still uses HOST blocks
