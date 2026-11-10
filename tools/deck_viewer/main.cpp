@@ -926,6 +926,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool marker_preset_on_board=false; // ==== skate3-phys ==== --marker-preset ...,1: an on-board mark (replays of on-board returns)
         bool explicit_render_location=false; // ==== worlds ==== --render-location given: keep it over the world's own
         std::optional<std::array<float,16>> arrival_teleport; // ==== worlds ==== a Challenge Map destination in this world, teleported to once loaded
+        std::optional<std::array<float,3>> arrival_focus; unsigned arrival_focus_frames=0; // ==== world streaming ==== its texture stream focus until the body is there
         std::string world_override; // ==== worlds ==== --world NAME: the world (park variant) this map is entered as, e.g. dist_megapark_full
         bool host_park_collision=false; // ==== skate.Park ==== --host-park-collision: placed pieces use their visible triangles (old HOST path)
         bool spawn_ground=false; // ==== worlds ==== --spawn-ground: put --spawn on the ground below it (a walk-in teleport's exit locator)
@@ -1817,6 +1818,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         if(fixed_camera_at)options.stream_focus=std::array<float,3>{fixed_camera_at->x,fixed_camera_at->y,fixed_camera_at->z};
         else if(!stream_path.empty())options.stream_focus=std::array<float,3>{stream_path.front()[0],0.f,stream_path.front()[1]};
         else if(spawn_override)options.stream_focus=std::array<float,3>{spawn_override->x,spawn_override->y,spawn_override->z};
+#if defined(SKATE3_HAS_MISSIONS)
+        else if(mission_host&&(mission_inspect.starts_with("fe:")||mission_inspect.starts_with("park:"))&&mission_inspect!="fe:party_play") // a Challenge Map arrival
+            if(const auto p=mission_host->location_position(mission_inspect))options.stream_focus=std::array<float,3>{(*p)[0],(*p)[1],(*p)[2]};
+#endif
         viewer::DebugViewer viewer(options);
         if(fixed_camera_at||!stream_path.empty())viewer.set_stream_focus(options.stream_focus); // from the first frame (the camera rig starts later)
         { // RenderMan+0x34786 = this world's IsSkatePark (828A2D28 -> message 0x4B6965CE -> 8279EBA0 on the world load): the DMOs'
@@ -2267,6 +2272,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(const auto m=mission_host->take_teleport_matrix()){ // ==== worlds ==== facing the destination's locator, then TU3's teleport there
                 if(!spawn_yaw)spawn_yaw=viewer::host::MissionHost::locator_yaw(*m);
                 arrival_teleport=*m;
+                arrival_focus=std::array<float,3>{(*m)[12],(*m)[13],(*m)[14]};
+                viewer.set_stream_focus(arrival_focus); // from the first frame (the body reaches it a tick later)
             }
         }
 #endif
@@ -8446,6 +8453,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
                 else if(debug_cam)viewer.set_stream_focus(std::array<float,3>{debug_cam->camera.position.x,debug_cam->camera.position.y,debug_cam->camera.position.z});
                 else if(fixed_camera_at)viewer.set_stream_focus(std::array<float,3>{fixed_camera_at->x,fixed_camera_at->y,fixed_camera_at->z});
+                else if(arrival_focus){ // ==== world streaming ==== a Challenge Map arrival: the destination until the teleport has moved the body there
+                    const auto& d=lab.body();
+                    const float dx=f(d[4])-(*arrival_focus)[0],dz=f(d[6])-(*arrival_focus)[2];
+                    if(dx*dx+dz*dz<50.f*50.f||++arrival_focus_frames>120){arrival_focus.reset();viewer.set_stream_focus(std::nullopt);}
+                    else viewer.set_stream_focus(arrival_focus);
+                }
                 else viewer.set_stream_focus(std::nullopt);
                 if(camera_trace_every==1)std::cout<<"FRAME alpha "<<alpha<<" steps "<<steps<<" cam "<<cam.position.x<<' '<<cam.position.y<<' '<<cam.position.z<<" yaw "<<cam.yaw<<" pitch "<<cam.pitch<<'\n';
             }
