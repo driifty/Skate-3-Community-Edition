@@ -65,6 +65,8 @@ struct DrawCluster {
     // no_group: a cluster of its own (HOST blocks).
     static constexpr std::uint32_t no_group = 0xFFFFFFFFu;
     std::uint32_t group = no_group;
+    // The box as centre / half extent (DoFrustumCulling's form), filled by group_clusters for the per-frame tests.
+    Vec3 centre{}, extent{};
 };
 
 // A run of consecutive clusters of one retail model with the union of their boxes: TU3 tests the entity's AABB first (the scene
@@ -73,8 +75,10 @@ struct DrawCluster {
 struct ClusterGroup {
     std::uint32_t first{}, count{}; // clusters [first, first + count)
     Vec3 minimum{}, maximum{};
+    Vec3 centre{}, extent{};
 };
-std::vector<ClusterGroup> group_clusters(std::span<const DrawCluster>);
+// Also fills each cluster's centre / extent.
+std::vector<ClusterGroup> group_clusters(std::span<DrawCluster>);
 
 // HOST stand-in for TU3's islands: consecutive triangles of [first, first + count) of `indices`, cut where `cull_back(t)` changes, where
 // the vertex material changes, at `max_triangles`, or when the box would grow past `max_extent` metres on any axis.

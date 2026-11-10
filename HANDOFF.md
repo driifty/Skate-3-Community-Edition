@@ -13,6 +13,20 @@ Stale empty branches / worktrees from the agents stopped on 11-09: cas-idle, cha
 frustum-cull, prop-buffers, replay-keyjumps, small-fixes, teleport-question, traffic-collision (no commits). Unmerged with
 work: cheat-codes, world-dmos (+ dropper-held), marker-static, pop-hunt, sounds. Main a6d32ff; origin/main e2ce134.
 
+FRUSTUM CULLING: RETAIL DATA AT LOAD (2026-11-10 later, same session; coordinator relaying the user: "our game should be able to
+run of retail game files", "reading the data directly from skate 3s bigs not like converting it then reading it").
+- Branch `frustum-cull` merged branch `world-streaming` at 279598f (07e4203: their rx2_world WorldArchive reader; conflicts device features
+  + HANDOFF, both kept) and now reads the cull data at map load from content/worldDIST_<map>.big or the DLC pack (assets/world_cull:
+  CPU sections of the Pres model / simulation assets only; University 81 ms, DownTown 107-114 ms, SanitariumDLC 31 ms), mapped onto the
+  .skate by material provenance (renderer map_cull_from_world). tools/prepare_world_islands.py and the S3ISLE01 reader are gone; the 17
+  sidecars were moved out of private/maps (scratchpad removed-sidecars). Commits 296bb70 + the fast-test commit after it.
+- Verified with no sidecar present: identical cull counters and images to the sidecar build at the fixed cameras (0 px U2 / U3 / D2 / I1;
+  D3 noise corner only), culled vs no-cull 0 px (D2: the 14 facade-crack pixels), validation 0. A/B (one process): CPU recording now at or
+  below the unculled frame everywhere (University spawn 0.55 -> 0.48 ms, DownTown spawn 3.15 -> 0.61 ms) after precomputing box centre /
+  extent and plane |n| (cull 0.70 -> 0.41 ms at the University overview); GPU University spawn 3.89 -> 2.42 ms, DownTown 3.98 -> 2.67.
+- When world-streaming moves geometry off the .skate, map_cull_from_world's provenance step goes away: its meshes / ranges are the
+  islands' own (WorldIslandMesh holds asset id, mesh index, draw ranges).
+
 FRUSTUM CULLING + LOD, DRAW SIDE (2026-11-10, Claude side session "go" item 4, culling / LOD half; the world-stream-textures session
 has streaming + texture memory). Branch `frustum-cull` (the stale empty 11-09 branch, fast-forwarded to main 1363d6b and reused;
 worktree `..\skate3-frustum-cull`), NOT merged, NOT pushed. Build `.TESTING BUILDS\builds\frustum-cull` (Release, deck viewer +

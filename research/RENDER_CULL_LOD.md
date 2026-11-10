@@ -49,9 +49,9 @@ The counter at the 5th argument counts boxes the anti-frustum / area steps remov
 `mfocrf` / `rlwinm r4, r11, 25, 31, 31` (CR6 bit 24 = all lanes equal) and `bne` past the test: when all four area.w are 0 the group
 is not area-tested. Retail island area.w is 0 in every island of all 17 maps, and the group padding (the job count is the model's island
 count rounded up to 4, ctor 82791CF8; padding lanes read the bytes after the model's area array) is 0 in every model checked
-(University, DownTown, Industrial, MegaPark: 0 tested islands; tools/prepare_world_islands.py computes it per island). **So TU3 never
+(all 17 maps: 0 tested islands; assets::parse_world_cull_asset computes it per island at load). **So TU3 never
 area-culls the static world: its island cull is the plane test (plus anti-frustums)** (RECOVERED code + data). The port keeps the test
-behind the per-island flag (sidecar v3 bit 0), which is 0 everywhere.
+behind the per-island flag (RetailIsland::area_tested), which is false everywhere.
 
 renderview values (db.big, rendering class layout; RECOVERED): +0x20 0x0DFF1563C7D13EEC **900** (optimal dist), +0x24 0x99770F8437E24AF4
 1.0 (optimal area), +0x28 0x13F1A2B84DC00ADB 0.0, +0x2C 0x415B92F871FC876E 0.0 (min pixel size), +0x30 0xD8A8025BE6C733D3 **120**
@@ -116,38 +116,48 @@ while its view-facing area >= 0.2 d^2 / 900 (3.2 m^2 at 120 m, 20 m^2 at 300 m, 
   drawn with; normalised; the infinite reverse-Z far plane becomes always-inside, HOST), `box_in_frustum` (1.2 step 1, plus a HOST
   1 cm guard against float differences with the GPU clipper), `island_area_visible` (1.2 step 3 with renderview's values; exact
   division, HOST), `DrawCluster`, `host_draw_clusters` (HOST blocks), `cull_clusters` (visible clusters merged into index-order ranges).
-- `renderer/src/visual_map.cpp`: `build_visual_map` records each source triangle's list position; `load_island_sidecar` /
-  `load_map_islands` (`private/maps/<map>.s3islands`, checked against the district's own triangle / vertex counts);
-  `attach_island_clusters` (one cluster per island with its retail box and area; HOST blocks for what no island covers, e.g. skate.Park
-  objects merged after the district); `make_host_clusters`.
-- `tools/prepare_world_islands.py MAP.skate worldDIST_<X>.big` writes the sidecar (S3ISLE01) from the retail Pres stream
-  (installer_manifest.json entry).
+- **Read from the retail game files at map load (no converted / prepared file; 2026-11-10 second half, user: "our game should be
+  able to run of retail game files", "reading the data directly from skate 3s bigs").** `assets/world_cull.{hpp,cpp}`
+  `read_world_cull_data(WorldArchive&)`: the world-streaming session's reader (branch world-streaming merged at 279598f: rx2_world
+  `WorldArchive`, `index_slots`, `read_asset(..., cpu_only)`) opens `content/worldDIST_<map>.big` (or the DLC pack holding the stream,
+  `find_dlc_bigs` + `WorldStreamLocation`, the same search as the texture stream) and reads only the **CPU sections** (header,
+  dictionary, objects; no vertex / index data) of every Pres model (type 4) and simulation (type 1) asset, 4 threads, ATOC order:
+  `parse_world_cull_asset` takes the tRModelData island boxes / areas / padded lane groups, each tROptiMeshData's island draw ranges
+  and the converter's index count (IB object +0x20 capped by its base resource's bytes / 2), and every tAntiFrustumData quad. University
+  81-83 ms (index 61-64 + read 10-11), DownTown 107-114 ms, SanitariumDLC 31 ms; once per map (cached for Create-A-Skater rebuilds).
+- `renderer/src/visual_map.cpp` `map_cull_from_world`: a retail mesh -> the .skate material with provenance {asset_id, mesh_index}
+  (mesh_index = TOC rank of its 0x00EB0023 record, the converter's numbering) -> that material's single run of triangles; island i =
+  [run + start / 3, run + (start + count) / 3). A mesh whose material is missing / split / whose run length differs from the
+  converter's count keeps no islands. `build_visual_map` records each source triangle's list position; `attach_island_clusters` (one
+  cluster per island with its retail box and area; HOST blocks for what no island covers: the retail sky and skate.Park objects appended
+  after the district, multi-model DLC assets) checks every island box against its own triangles (1e-3 relative slack; a mismatch throws
+  and the host falls back to HOST blocks, log `MAP_ISLANDS ... not used`); `make_host_clusters`.
 - Two levels, as TU3 (entity cull 827FA630, then the islands of visible entities 827FA7F0 vt+48): clusters of one retail model in a row
-  form a `ClusterGroup` (sidecar v2 carries the model index); a group wholly outside drops its islands, one wholly inside skips their
-  plane tests (same result: an island box lies in its model box), a straddling one tests each island. Area test per island as 1.2.
-- Sidecar acceptance: the district leads the map (the retail sky, retail_world.cpp, and merged skate.Park objects are appended after
-  it without islands), so the file is used when its district counts fit in the map, and every island box is checked against its own
-  triangles (1e-3 relative slack; a stale sidecar throws and the host falls back to HOST blocks, log `MAP_ISLANDS ... not used`).
-- Sidecars made (private/maps, 2026-11-10): all 10 base maps exact (every triangle in an island); DLC AGPark 4919 islands (11,730 of
-  618,624 triangles in 2 multi-model assets left to HOST blocks), Zen 466 (all), BackLotParkDLC 723 (all), DownTownSkateParkNightDLC 413
-  (7,118 HOST), DLC_DW_MegaCompund 2084 (7,639 HOST), MaloofMoneyCupDLC 1050 (all), SanitariumDLC 3523 (all). DLC: `--district`
-  (Dist_Zen, DLC_DW_MegaCompund spellings) with the pack's `.big`.
+  form a `ClusterGroup`; a group wholly outside drops its islands, one wholly inside skips their plane tests (same result: an island box
+  lies in its model box), a straddling one tests each island. Area test per island as 1.2. Box centre / extent and the planes' |n| are
+  precomputed (group_clusters, cull_clusters) for the per-frame tests.
+- Coverage (same as the earlier sidecars, now computed at load): all 10 base maps exact (University 479 models / 13230 islands / 8546
+  meshes matched, 0 not; DownTown 649 / 18976 / 13734); DLC AGPark 4919 islands (2 multi-model assets to HOST blocks), Zen 466,
+  BackLotParkDLC 723, DownTownSkateParkNightDLC 413 (1 asset HOST), DLC_DW_MegaCompund 2084 (1 asset HOST), MaloofMoneyCupDLC 1050,
+  SanitariumDLC 3523.
+- Removed: `tools/prepare_world_islands.py` and the S3ISLE01 sidecar reader (the 17 sidecar files were moved out of private/maps).
 - `renderer/src/vk_renderer.cpp`: clusters at map upload (islands from VisualMapData, else HOST blocks of <= 256 triangles / 32 m);
   each frame the visible opaque clusters become VkDrawIndexedIndirectCommands in a host-coherent buffer per frame slot, drawn with one
   `vkCmdDrawIndexedIndirect` per cull-mode run (multiDrawIndirect enabled when supported); only the blended triangles of visible
   clusters are sorted (stable sort: same order as before for the survivors). The sky (family 40) is never culled (map.vert moves it
   with the camera; TU3's SkyPresEntity is not an Optimesh). `FrameParams::frustum_cull` / `detail_cull`, deck viewer
   `--no-frustum-cull` / `--no-detail-cull`.
-- Anti-frustums (1.5): the sidecar (v4) carries the district's quads with their tree (stream asset); `select_anti_frustums` runs
-  each frame (trees in sidecar order: INFERRED stand-in for TU3's hash-bucket order, which only decides which quads fill the 32 slots
+- Anti-frustums (1.5): the quads come from the same load-time read with their tree (stream asset); `select_anti_frustums` runs
+  each frame (trees in stream order: INFERRED stand-in for TU3's hash-bucket order, which only decides which quads fill the 32 slots
   when more qualify), `box_behind_anti_frustum` (centre / extent form of the 8-corner test) at the model-group and island levels for
   every cluster but the sky. Radius from rendering/viz_curtains in debug_viewer.cpp (`MAP_CURTAINS radius 300 m`); deck viewer
   `--no-anti-frustums`.
 - Diagnostics: `MAP_ISLANDS` / `MAP_CULL` load lines; with `SKATE3_GPU_TIMING=1` (or `SKATE3_RENDER_STATS=1`) a `RENDER_STATS` line every
   120 frames: draw calls (API) and draws (indirect counted per draw), input-assembly primitives (pipeline-statistics query over the
   frame), map triangles / ranges / visible clusters, area-culled islands, blended triangles drawn, CPU cull time.
-- Tests: `rendering_tests` `test_frustum_cull` (plane / guard / area tests, range merging, groups, island -> list mapping, sidecar
-  round trip and rejection).
+- Tests: `rendering_tests` `test_frustum_cull` (plane / guard / area tests, range merging, groups, island -> list mapping, a synthetic
+  RW4 arena through parse_world_cull_asset (islands, padded lane groups, converter count, quads), map_cull_from_world by provenance and
+  its unmatched case, box rejection, anti-frustum selection / test).
 - **Pedestrian LOD** (1.4): `tools/deck_viewer/living_world_system.hpp` loads each recipe's `<recipe>.lod2.s3skater` as a second
   viewer instance with its own `Binding` (its own inverse binds; posed from the same bank pose), and each posed tick picks LOD 0 / 2
   by the squared camera distance to the pedestrian's placement against renderview's 0xF412FC7B191F16C8 (read from db.big in
@@ -206,6 +216,23 @@ includes the cull and the blended-triangle sort; final mode = frustum + anti-fru
 | D1 spawn (skater) | 4.03 -> 2.50 | 3.18 -> 1.28 | 3.02 -> 1.09 | 1.96M -> 254k | 1.83M -> 122k | 8189 | 32 |
 | D3 overview | 4.35 -> 3.91 | 3.30 -> 1.94 | 3.15 -> 1.77 | 1.92M -> 724k | 1.83M -> 632k | 5247 | 30 |
 | P3 park | 2.55 -> 3.00 (noise) | 0.22 -> 0.19 | 0.08 -> 0.06 | 63k -> 37k | 50k -> 24k | 0 | 0 |
+
+**After the move to the retail world stream (296bb70) and precomputed box / plane terms (this commit)**, same method, world textures on
+(the merged world-streaming default), medians of 7 windows per mode:
+
+| spot | GPU ms none -> culled | CPU record ms none -> culled | cull + sort ms | primitives | map tris | islands behind curtains |
+| --- | --- | --- | --- | --- | --- | --- |
+| U1 spawn (skater) | 3.89 -> 2.42 | 0.55 -> 0.48 | 0.39 -> 0.32 | 1.71M -> 258k | 1.64M -> 138k | 6249 |
+| U3 overview | 4.82 -> 4.54 | 0.56 -> 0.56 | 0.42 -> 0.41 | 1.65M -> 835k | 1.64M -> 795k | 25 |
+| D1 spawn (skater) | 3.98 -> 2.67 | 3.15 -> 0.61 | 2.99 -> 0.42 | 1.96M -> 254k | 1.83M -> 122k | 8150 |
+| D3 overview | 4.33 -> 3.81 | 3.50 -> 1.41 | 3.33 -> 1.23 | 1.92M -> 724k | 1.83M -> 632k | 5247 |
+
+The culled frame now costs no more CPU than the unculled one at every spot. Repeated runs of the same exe put the culled GPU time at
+the DownTown spawn at 2.32 / 2.56 / 2.67 ms (the work is identical: same primitives; the spread is other sessions sharing the GPU).
+Fixed cameras: the load-time retail data gives exactly the cull counters of the earlier sidecar build (map triangles, clusters,
+curtain-culled islands, selected anti-frustums, blended triangles at U2 / U3 / D2 / D3 / I1) and the same images (0 px at U2, U3, D2, I1
+with world textures off; D3 33-65 px <= 5 levels in its noise corner); culled vs `--no-frustum-cull` on the new exe: U2 / U3 / I1 0 px,
+D2 the 14 facade-crack pixels. SanitariumDLC (DLC pack): 3523 islands, 10 quads. Validation 0 in every run.
 
 GPU time falls where the map dominates (DownTown spawn -38 %, University spawn -24 %); the rest of the frame (post effects, shadows,
 UI) is fixed cost at 1600x900. CPU: DownTown's 56,734 blended triangles made the old per-frame sort the largest CPU item (3 ms); the
