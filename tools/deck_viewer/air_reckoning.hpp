@@ -361,6 +361,9 @@ inline void air_reckoning_update(GroundOrientation& orientation, ReckoningFrames
     orientation.dynamic_up = orientation.up;
     frames.target_lean_angle = 0.f;
     state.secondary_lean_angle = 0.f;
+    // Reckoning+1580 is one float: the air states' secondary lean (zeroed at 82D8DC24) is the ground update's blend
+    // accumulator (82D8C8F0: lfs 0x62C 82D8CDA8, stfs 0x62C 82D8CDF0), so the first ground tick after air ramps from 0.
+    if (!::skate3::viewer::reference::rust_parity::keep_ground_blend_in_air) orientation.ground_blend = 0.f;
     const V4 ground_normal = orientation.ground_filter.update(settings.ground_normal_smoothing, input.landing_normal);
     orientation.ground_normal = lanes3(ground_normal);
     if (input.additive_spin) {
@@ -416,6 +419,7 @@ inline void air_reckoning_plant(GroundOrientation& orientation, ReckoningFrames&
     orientation.dynamic_up = orientation.up;
     frames.target_lean_angle = 0.f;
     state.secondary_lean_angle = 0.f;
+    if (!::skate3::viewer::reference::rust_parity::keep_ground_blend_in_air) orientation.ground_blend = 0.f; // Reckoning+1580 (82D8E234), the ground blend accumulator (see air_reckoning_update)
     const V4 normal = normalize4(orientation.ground_filter.update(settings.ground_normal_smoothing, plant_up));
     orientation.ground_normal = lanes3(normal);
     const V4 up = normalize_safe4(limit_angle(normal, previous, 1.f), previous);

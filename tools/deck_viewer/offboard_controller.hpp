@@ -2770,6 +2770,7 @@ inline Output update(reference::GroundOrientation& orientation, reference::Recko
     orientation.dynamic_up = xyz(input.previous_up);
     frames.target_lean_angle = 0.f;
     air.secondary_lean_angle = 0.f;
+    if (!::skate3::viewer::reference::rust_parity::keep_ground_blend_in_air) orientation.ground_blend = 0.f; // Reckoning+1580 (82D8E450): the same float as the ground update's blend accumulator
     orientation.up_velocity = ZERO;
     const Vector ground = orientation.ground_filter.update(settings.ground_normal_smoothing, input.requested_up);
     orientation.ground_normal = xyz(ground);
