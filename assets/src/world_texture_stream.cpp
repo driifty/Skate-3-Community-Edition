@@ -186,6 +186,7 @@ struct WorldTextureStream::Impl {
     std::vector<Request> loads, unloads;    // ordered by stream order (AddLoadRequest / AddUnloadRequest)
     std::unordered_map<std::string, std::uint32_t> refs; // key -> loaded cells holding it
     std::unordered_map<std::string, std::uint64_t> streamed_size;
+    std::unordered_map<std::string, std::shared_ptr<const GpuTexture>> streamed_high; // the copies swapped in now (current())
 
     // ---- the background loader (one request in flight, as UpdateAssetStreamManager)
     std::mutex mutex;
@@ -302,6 +303,7 @@ struct WorldTextureStream::Impl {
                 changes.push_back({key, nullptr});
                 st.streamed_bytes -= streamed_size[key];
                 streamed_size.erase(key);
+                streamed_high.erase(key);
             }
         }
     }
@@ -328,6 +330,7 @@ struct WorldTextureStream::Impl {
                     cell.keys.push_back(key);
                     if (refs[key]++ == 0) {
                         streamed_size[key] = texture->data.size();
+                        streamed_high[key] = texture;
                         st.streamed_bytes += texture->data.size();
                         changes.push_back({key, std::move(texture)});
                     }
@@ -638,6 +641,12 @@ WorldTextureStream::Stats WorldTextureStream::stats() const {
     s.loaded_cells = 0;
     for (const auto& c : impl_->cells) s.loaded_cells += c.state == Cell::loaded;
     return s;
+}
+
+std::vector<WorldTextureStream::Change> WorldTextureStream::current() const {
+    std::vector<Change> out;
+    for (const auto& [key, high] : impl_->streamed_high) out.push_back({key, high});
+    return out;
 }
 
 std::vector<std::string> WorldTextureStream::loaded_cells() const {

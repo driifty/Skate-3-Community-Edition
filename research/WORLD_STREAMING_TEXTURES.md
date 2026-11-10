@@ -129,7 +129,46 @@ HOST decisions (labelled):
 
 ## 5. Measurements
 
-(see the tables below; filled in as runs complete)
+Machine: RTX 4070 Ti SUPER, hidden runs at 1600x900, 4x MSAA, other sessions' viewers often running at the same time (hidden runs
+presented at ~15-30 fps). "before" = the branch's first build (main 1363d6b), "after" = this branch. Scratch logs:
+the session scratchpad `runs/`.
+
+### 5.1 Texture GPU memory and load time
+
+| | University before | University after | DownTown before | DownTown after |
+|---|---|---|---|---|
+| `texture_gpu_mb` (VISUAL_MAP, all map + character textures) | 1160 | 242 | 1400 | 257 |
+| of which district textures (resident Pres copies + mips) | ~980 (RGBA + box mips) | 62 (+ 8 streamed) | | 82 (+ 14 streamed) |
+| GPU texture upload phase | 1997 ms | 451 ms | 2362 ms | 530 ms |
+| map pipelines | 478 ms | 206-544 ms | | |
+| `load_ms` (viewer load, warm file cache, no validation) | 6049 | 3835 | 7481 | 8469 (cold, index 3.5 s; cached index: see 5.4) |
+| first focus (4 Tex cells) blocking load | - | 98-111 ms (79 textures, 8 MB) | - | 179 ms (240 textures, 14 MB) |
+
+The remaining ~178 MB in University's 242 are the board / character / living-world bundle textures (452 textures, RGBA + box mips;
+not converted yet, section 7). With `--validation` the map pipelines take ~1.8 s (the layer re-validates the large map shaders) in
+both builds: time only without it.
+
+### 5.2 Pixel diffs at fixed cameras (University, `--fixed-camera`, 240 frames; the focus is the camera)
+
+Noise floor: the same build twice at spot A: identical (0 differing pixels). Columns: mean absolute difference (0..255, RGB), pixels
+differing by more than 8 / 32 in any channel, PSNR.
+
+| spot | before vs after (streaming) | before vs after with Pres copies only (`--no-texture-streaming`) |
+|---|---|---|
+| A ground level at the spawn, (285,77,-425) -> (260,73,-405) | 2.23, 7.85% / 0.86%, 32.7 dB | 2.79, 10.95% / 1.45%, 31.1 dB |
+| B elevated distance view, (294,160,-432) -> (150,80,-650) | 3.99, 13.45% / 2.30%, 27.6 dB | |
+| C hillside 700 m from the spawn, (-380,234,-868) -> (-430,224,-912) | 1.54, 2.97% / 0.62%, 31.3 dB | 2.72, 9.24% / 1.04%, 28.1 dB |
+
+Where they differ: alpha-tested foliage (now the game's own alpha mips instead of box-filtered ones), glass reflections (the
+environment cube maps now sample their original mips), and fine grain on surfaces seen at an angle (original mips are sharper than
+box mips). Level 0 itself is the same data (byte-identical before GPU decode, 2.4); BC decoding on the GPU differs from the converter's
+truncating CPU decode by a level or two. Streaming brings the near textures back to the full-resolution copies: spot A without the
+stream (Pres copies only) is visibly blurrier and further from the before image.
+
+### 5.3 Teleport
+
+Go To Marker 800 m south (`--marker-preset 400.2,6.6,363.0,0 --marker-test 999999,300`): Actor::Teleport, the focus jumps, the
+blocking focus load loads the 4 new Tex cells (+200 textures, -79) in 155 ms (TU3 shows its loading state here), then play continues.
 
 ## 6. For the draw side (cull-lod)
 

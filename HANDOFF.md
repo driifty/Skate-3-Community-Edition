@@ -13,6 +13,33 @@ Stale empty branches / worktrees from the agents stopped on 11-09: cas-idle, cha
 frustum-cull, prop-buffers, replay-keyjumps, small-fixes, teleport-question, traffic-collision (no commits). Unmerged with
 work: cheat-codes, world-dmos (+ dropper-held), marker-static, pop-hunt, sounds. Main a6d32ff; origin/main e2ce134.
 
+WORLD STREAMING + TEXTURE GPU MEMORY (2026-11-10, Claude side session world-streaming, branch `world-streaming` off main 1363d6b,
+worktree `..\skate3-world-streaming`, build `.TESTING BUILDS\builds\world-streaming`, launcher `.TESTING BUILDS\world-streaming.bat`;
+NOT merged, NOT pushed; user: "implement all of the stuff you just said about lods, frustum culling streaming and texture gpu memory",
+this session has the texture memory + streaming half, session cull-lod the draw side). Running log with addresses and numbers:
+research/WORLD_STREAMING_TEXTURES.md; TU3 decompile report: side-session notes world-streaming-tu3.md.
+- District textures now come from the game's own world streams (content/worldDIST_<map>.big, DLC packs for DLC worlds): the stored
+  DXT1/3/5, DXN, 565, 8888, 8 data with every stored mip (assets/xenos_texture: untile, byte swap, packed tails; 2,735 / 2,735
+  University layouts equal their resource sizes, level 0 byte-identical to University.skate for 2,045 / 2,046), uploaded as Vulkan
+  BC1/2/3/5 / R5G6B5 / B8G8R8A8 / R8 with those mips (textureCompressionBC enabled when supported, else CPU decode with the same mips).
+  The .skate's RGBA for them is no longer inflated.
+- TU3's texture stream (RECOVERED: cAssetStreamSystem, radii {200,100,100} at 0x8225185C minus 5 in sub_8247CB80, Tex cut to the 4
+  nearest in FindCollections 8247B3A0, one request per update, unloads first, nearest load first; focus = the skater): every
+  district texture's Pres copy is resident, the Tex stream's high-resolution copies stream in for the 4 nearest 100 m Tex cells
+  (background thread, uploads inside the frame's command buffer, 8 MB/frame, per-frame-in-flight descriptor sets, pooled memory);
+  teleports (focus jump > 100 m) and the first frame block until the focus cells are loaded (TU3 sub_828A3708).
+- HOST: collision and geometry stay fully resident (Sim streaming would risk collision; dropping Pres geometry needs TU3's proxy
+  world, which is cull-lod's LOD side; they were told).
+- Numbers (hidden, 4070 Ti SUPER): University texture_gpu_mb 1160 -> 242, load_ms 6049 -> 3835 (texture upload 1997 -> 451 ms);
+  DownTown 1400 -> 257 MB, 7481 -> 4502 ms (stream index cached in private/world-streaming/<district>.s3wsi). Riding (camera path
+  1.55 km at 30 m/s): texture memory 245..263 MB, no frame spikes, stream main-thread work <= 0.67 ms/frame. Fixed-camera pixel
+  diffs vs before: mean 1.5-4.0 (foliage alpha mips, reflections' cube mips, sharper original mips); noise floor 0. Go To Marker
+  800 m: blocking focus load 155 ms. 0 validation messages.
+- New flags: --no-world-textures, --no-texture-streaming, --stream-path X,Z:... (+ --stream-speed/--stream-height, HOST test);
+  SKATE3_FRAME_TIMES=<csv>. Tools: skate3_xenos_textures (layout / mip / .skate checks, --stream path sim). ctest: see the log.
+- Open: character / board / living-world textures still RGBA (+178 MB); Pres geometry streaming with the proxy world; the
+  0x2c70170a00060009 texture whose level 0 differs from the package.
+
 OFF-BOARD GESTURES FLAIL (2026-11-08, Claude side session, branch `offboard-gestures`, worktree `..\skate3-gestures` off ff00cc1,
 build dir `build-gestures` with run.bat; rebased on main e2ce134 and merged 2026-11-09 (user: "Yes, merge"), NOT pushed, playtest NOT
 rebuilt; user: "gestures offboard are broken" / "see how the arms flail around").

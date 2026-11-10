@@ -95,6 +95,8 @@ public:
     Stats stats() const;
     // The Tex cells loaded now (names), for logs / tests.
     std::vector<std::string> loaded_cells() const;
+    // The high-resolution copies swapped in now (to give a renderer that re-uploaded the map the same state).
+    std::vector<Change> current() const;
 
 private:
     struct Impl;

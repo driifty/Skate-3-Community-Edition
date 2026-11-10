@@ -472,6 +472,11 @@ struct DebugViewer::Impl {
         std::vector<assets::SkateTexture> textures = live_map->textures;
         textures.insert(textures.end(), std::make_move_iterator(merged.textures.begin()), std::make_move_iterator(merged.textures.end()));
         renderer->upload_visual_map(data, textures);
+        if (world_textures) { // ==== world streaming ==== the re-upload dropped the swapped-in copies: give them back
+            for (const auto& c : world_textures->current())
+                if (const auto it = world_texture_ids.find(c.key); it != world_texture_ids.end()) renderer->stream_map_texture(it->second, c.high);
+            renderer->flush_streamed_textures();
+        }
         for (auto& v : next.vertices) v.material += static_cast<std::uint32_t>(live_map->materials.size());
         // Joints the new parts add ride on their parent's pose until the host poses them (it re-reads the joint table).
         if (character_poses.size() == names.size())
