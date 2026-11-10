@@ -2736,6 +2736,9 @@ struct VulkanRenderer::Impl {
         map_opaque_runs.clear(); actor_opaque_runs.clear(); board_opaque_runs.clear();
         world_shadow_blocks.clear(); world_shadow_fits = 0;
         park_shadow_runs.clear(); park_shadow_top = -INFINITY; park_shadow_fits = 0;
+        // ==== bug-scan ==== the dynamic-prop bookkeeping goes with its buffers (the far-shadow depth range read the old
+        // map's highest prop until the next upload_dynamic_props)
+        prop_shadow_runs.clear(); prop_top = -INFINITY; prop_caster_indices = 0; prop_ranges = {};
     }
 
     static std::uint32_t mip_count(std::uint32_t w, std::uint32_t h) {
