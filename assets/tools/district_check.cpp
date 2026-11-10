@@ -12,6 +12,9 @@
 #include "skate3/assets/cas_originals.hpp"
 #include "skate3/assets/park_models.hpp"
 #include "skate3/assets/object_dropper.hpp"
+#include "skate3/assets/world_list.hpp"
+#include <fstream>
+#include <sstream>
 #include "skate3/assets/attrib_vlt.hpp"
 #include "skate3/assets/skater_model.hpp"
 #include <optional>
@@ -173,7 +176,49 @@ int main(int argc, char** argv) try {
         else if (std::string(argv[i]) == "--native") native = true;
     }
     for (int i = 4; i < argc; ++i)
-        if (std::string(argv[i]) == "--palette") { // park / dropper models: the originals' level 0 against the RGBA decode
+        if (std::string(argv[i]) == "--worlds") { // the world list from the game data against private/missions/worlds.tsv
+            const auto t0 = std::chrono::steady_clock::now();
+            const auto rows = load_world_rows(argv[1], find_dlc_bigs());
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            std::map<std::string, std::vector<std::string>> table;
+            std::ifstream tsv(i + 1 < argc ? argv[i + 1] : "private/missions/worlds.tsv");
+            for (std::string line; std::getline(tsv, line);) {
+                if (line.empty() || line[0] == '#') continue;
+                std::vector<std::string> f;
+                std::size_t at = 0;
+                for (std::size_t tab; (tab = line.find('\t', at)) != std::string::npos; at = tab + 1) f.push_back(line.substr(at, tab - at));
+                f.push_back(line.substr(at));
+                if (f.size() >= 9) table[f[0]] = f;
+            }
+            std::size_t same = 0, differ = 0, missing = 0;
+            for (const auto& w : rows) {
+                const auto it = table.find(w.world);
+                if (it == table.end()) { ++missing; std::printf("  runtime only: %s\n", w.world.c_str()); continue; }
+                const auto& f = it->second;
+                const auto dash = [](const std::string& s) { return s.empty() ? std::string("-") : s; };
+                std::string m = "-";
+                if (w.start) { m.clear(); for (int k = 0; k < 16; ++k) { char b[48]; std::snprintf(b, sizeof b, "%s%.9g", k ? " " : "", (*w.start)[k]); m += b; } }
+                std::vector<float> want;
+                if (f[8] != "-") { std::istringstream s(f[8]); for (float v; s >> v;) want.push_back(v); }
+                bool start_same = (f[8] == "-") == !w.start;
+                if (start_same && w.start) for (int k = 0; k < 16 && k < static_cast<int>(want.size()); ++k) start_same = start_same && std::fabs(want[k] - (*w.start)[k]) < 1e-5f;
+                const std::array<std::pair<const char*, bool>, 9> checks{{{"package", dash(w.package) == f[1]}, {"stream", dash(w.stream) == f[2]},
+                    {"render_location", dash(w.render_location) == f[3]}, {"start_locator", dash(w.start_locator) == f[4]},
+                    {"skate_park", (w.skate_park ? "1" : "0") == f[5]}, {"parks_tab", (w.parks_tab ? "1" : "0") == f[6]}, {"title", dash(w.title) == f[7]},
+                    {"start", start_same}, {"park", dash(w.park) == (f.size() > 9 ? f[9] : std::string("-"))}}};
+                std::string bad;
+                for (const auto& [name, ok] : checks) if (!ok) bad += std::string(bad.empty() ? "" : ", ") + name;
+                if (bad.empty()) { ++same; continue; }
+                ++differ;
+                std::printf("  %s differs in %s: runtime [%s|%s|%s|%s|%d|%d|%s|%s] tsv [%s|%s|%s|%s|%s|%s|%s]\n", w.world.c_str(), bad.c_str(), dash(w.package).c_str(),
+                            dash(w.stream).c_str(), dash(w.render_location).c_str(), dash(w.start_locator).c_str(), w.skate_park, w.parks_tab, dash(w.title).c_str(),
+                            dash(w.park).c_str(), f[1].c_str(), f[2].c_str(), f[3].c_str(), f[4].c_str(), f[5].c_str(), f[6].c_str(), f[7].c_str());
+            }
+            for (const auto& [name, f] : table)
+                if (std::none_of(rows.begin(), rows.end(), [&](const WorldRow& w) { return w.world == name; })) { ++missing; std::printf("  tsv only: %s\n", name.c_str()); }
+            std::printf("worlds: %zu rows from the game data in %.0f ms; %zu identical to worlds.tsv, %zu differ, %zu in only one\n", rows.size(), ms, same, differ, missing);
+            return differ || missing ? 1 : 0;
+        } else if (std::string(argv[i]) == "--palette") { // park / dropper models: the originals' level 0 against the RGBA decode
             const BigArchive parkassets(std::filesystem::path(argv[1]) / "content" / "parkassets.big");
             const BigArchive* archives[] = {&parkassets};
             const ParkModelLibrary library(archives);

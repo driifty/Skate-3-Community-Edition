@@ -878,11 +878,17 @@ std::optional<DistrictStart> resolve_district_start(const AttribDatabase& db, co
     };
     const std::string want = lower(stream);
     std::string locator, source;
-    // 1. the world row's start locator (parks list several rows: the one named dist_<stream minus DIST_> wins)
+    // 1. the world row's start locator (parks list several rows: the one named dist_<stream minus DIST_> wins). Read for skate parks
+    // only (IsSkatePark 0C54AD24155E3220): a DLC world that is no park carries a dummy (Art Gallery's z_ArtGallery at 0, 0, 0) and starts
+    // at its fe_locations row (prepare_district.py's world list rule).
+    const auto skate_park = [&](const AttribCollection& c) {
+        const auto f = db.resolve_field(c, 0x0C54AD24155E3220ull);
+        return f && f->value && std::any_of(f->value->raw.begin(), f->value->raw.end(), [](std::uint8_t b) { return b != 0; });
+    };
     for (const auto& c : db.collections()) {
         if (c.class_key != world_class) continue;
         const std::string start = text_of(c, start_field), s = text_of(c, stream_field);
-        if (start.empty() || lower(s) != want || !lower(s).starts_with("dist_")) continue;
+        if (start.empty() || lower(s) != want || !lower(s).starts_with("dist_") || !skate_park(c)) continue;
         const std::string row = lower(db.name(c.key));
         if (locator.empty() || row == "dist_" + want.substr(5)) { locator = start; source = "world " + db.name(c.key); }
     }
@@ -928,6 +934,7 @@ std::optional<DistrictStart> resolve_district_start(const AttribDatabase& db, co
         } catch (const std::exception&) {}
     }
     for (const auto& pack_path : packs) { // a DLC world's locators: data/content/global_locators/**/<stream>/*.rx2 inside its pack
+        if (!matrices.empty()) break;
         try {
             const BigArchive pack(pack_path);
             for (const auto& e : pack.entries()) {
@@ -939,6 +946,23 @@ std::optional<DistrictStart> resolve_district_start(const AttribDatabase& db, co
                 if (path.substr(dir + 1, slash - dir - 1) != want) continue;
                 for (const auto& l : parse_arena_locations(pack.read(e)))
                     if (l.name == locator && std::find(matrices.begin(), matrices.end(), l.rows) == matrices.end()) matrices.push_back(l.rows);
+            }
+        } catch (const std::exception&) {}
+    }
+    for (const auto& pack_path : packs) { // else the pack's .loc XML tables for the stream (Zen, DownTown Night)
+        if (!matrices.empty()) break;
+        try {
+            const BigArchive pack(pack_path);
+            for (const auto& e : pack.entries()) {
+                std::string path = lower(e.path);
+                std::replace(path.begin(), path.end(), '\\', '/');
+                const auto slash = path.rfind('/');
+                if (!path.ends_with(".loc") || slash == std::string::npos || slash == 0) continue;
+                const auto dir = path.rfind('/', slash - 1);
+                if (path.substr(dir + 1, slash - dir - 1) != want) continue;
+                const auto text = pack.read(e);
+                for (const auto& l : parse_location_table_xml({reinterpret_cast<const char*>(text.data()), text.size()}))
+                    if (lower(l.name) == lower(locator) && std::find(matrices.begin(), matrices.end(), l.rows) == matrices.end()) matrices.push_back(l.rows);
             }
         } catch (const std::exception&) {}
     }

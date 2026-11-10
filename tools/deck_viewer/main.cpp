@@ -1267,7 +1267,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // The installed game's maps folder beside its assets (--anim-assets <install>/assets): a run that starts on a DLC map still finds the base worlds.
         if(const auto installed=anim_assets.parent_path()/"maps";std::filesystem::is_directory(installed))map_dirs.push_back(installed);
         map_dirs.push_back(viewer::host::resolve_demo_asset("private/maps"));map_dirs.push_back(viewer::host::resolve_demo_asset("private/missions/city-maps/maps"));
-        const auto worlds=viewer::host::WorldDirectory::load(viewer::host::resolve_demo_asset("private/missions/worlds.tsv"),std::move(map_dirs));
+        const auto worlds=[&]{ // ==== world streaming ==== the world list read from the game data; private/missions/worlds.tsv only when that fails
+            try{if(options.game_big_dir){auto d=viewer::host::WorldDirectory::from_game_data(options.game_big_dir->parent_path(),map_dirs);if(!d.empty())return d;}}
+            catch(const std::exception& e){std::cout<<"WORLDS game data unreadable: "<<e.what()<<"; using private/missions/worlds.tsv\n";}
+            return viewer::host::WorldDirectory::load(viewer::host::resolve_demo_asset("private/missions/worlds.tsv"),std::move(map_dirs));
+        }();
+        std::cout<<"WORLDS "<<worlds.worlds().size()<<" worlds\n";
         // The world this map is entered as: a variant named on arrival (--world from a walk-in teleport, a Locations park:<world> row),
         // else the map's own world (dist_megapark for MegaPark.skate). A name whose stream is another map is ignored.
         const auto* here_world=[&]()->const viewer::host::WorldEntry*{
