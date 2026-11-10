@@ -56,6 +56,8 @@ add_library(skate3_assets STATIC
   src/xenos_shader.cpp
   src/game_data.cpp
   src/rx2_world.cpp
+  src/xenos_texture.cpp
+  src/world_texture_stream.cpp
   src/world_frames.cpp)
 target_include_directories(skate3_assets PUBLIC include ../renderer/include)
 target_compile_features(skate3_assets PUBLIC cxx_std_20)
@@ -114,6 +116,13 @@ add_executable(skate3_rx2_texture_dump tools/rx2_texture_dump.cpp)
 target_link_libraries(skate3_rx2_texture_dump PRIVATE skate3_assets)
 if(MSVC)
   target_compile_options(skate3_rx2_texture_dump PRIVATE /W4 /WX /permissive-)
+endif()
+
+# Original world textures (Pres + Tex streams): Xenos layout / mip checks, optionally against a converted .skate.
+add_executable(skate3_xenos_textures tools/xenos_textures.cpp)
+target_link_libraries(skate3_xenos_textures PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_xenos_textures PRIVATE /W4 /WX /permissive-)
 endif()
 
 add_executable(skate3_world_frames tools/world_frames.cpp)

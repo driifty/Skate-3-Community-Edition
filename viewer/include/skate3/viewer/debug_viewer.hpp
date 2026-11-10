@@ -108,6 +108,14 @@ struct DebugViewerOptions {
     bool board_shadow = true;
     bool dynamic_shadows = true;
     std::optional<std::filesystem::path> game_big_dir;
+    // ==== world streaming ==== (research/WORLD_STREAMING_TEXTURES.md) a district map's textures come from the game's own world
+    // streams (content/worldDIST_<map stem>.big beside game_big_dir): the stored BC / 565 / 8888 data with its mips, Pres copies
+    // resident and the Tex stream's high-resolution copies swapped in around the stream focus (TU3's cAssetStreamSystem).
+    // --no-world-textures: the converted package's RGBA (+ generated mips) as before; --no-texture-streaming: Pres copies only.
+    bool world_textures = true;
+    bool texture_streaming = true;
+    // The focus for the first frame's blocking load (the host's spawn); default: the map's spawn.
+    std::optional<std::array<float, 3>> stream_focus;
     bool bloom=true,colour_grade=true,reference_world_exposure=true,shipped_cube_candidate=false;
     bool auto_world_exposure=false; // --auto-exposure: EXPERIMENTAL HOST metering driven by the retail auto_exposure tuning (default: the authored maximum)
     bool native_world=true; // original supported world PS programs
@@ -209,6 +217,9 @@ public:
     // Optional speed hint used to blend the low camera between its slow and fast chase shots.
     void set_follow_speed(float world_units_per_second);
     // Host-owned gameplay camera (the retail camera rig runs in the host): replaces the built-in low-follow approximation.
+    // ==== world streaming ==== the stream focus (TU3: the local skater; the scene camera in scene-controlled cases). nullopt (the
+    // default): the skater body (options.skater_body_id), else the followed body, else the camera.
+    void set_stream_focus(std::optional<std::array<float, 3>>);
     void set_gameplay_camera(const render::FreeFlyCamera&);
     // The camera one camera tick earlier at this frame's interpolation phase (the park post effects' motion blur, TU3
     // GetMatrixPrevious 827E1E30: research/park_editor/remaining.md 6.2.5). Call after set_gameplay_camera, which clears it; frames
