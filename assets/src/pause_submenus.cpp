@@ -368,13 +368,17 @@ void MusicPlayerScreen::on_open() { // intro-complete hook 0x8260B498
 }
 bool MusicPlayerScreen::on_input(FeInput in) { // ReceiveInput 0x8260B6F0
     switch (in) {
-    case FeInput::back:
-        if (edit_) { edit_ = false; queue_state(tab_ == 0 ? 61 : 60); return false; }
+    case FeInput::back: // keycode 3: leave edit mode (8260BC50) and then always the exit path 8260BCF8
+        if (edit_) { edit_ = false; queue_state(tab_ == 0 ? 61 : 60); }
         return true;
     case FeInput::tab_previous: edit_ = false; settings_.music_mode = 1; tab_ = 0; queue_state(0); return false;
     case FeInput::tab_next: if (tab_ == 1) return false; edit_ = false; settings_.music_mode = 2; tab_ = 1; queue_state(1); queue_state(63); return false;
-    case FeInput::left: case FeInput::right:
-        if (edit_) return false;
+    case FeInput::left: case FeInput::right: {
+        // keycodes 14 / 15 change the volume only outside edit mode on a row whose 83026E70[tab * 4 + row] entry is 2:
+        // {2,0,0,0, 2,1,0,0}, i.e. row 0 of either tab.
+        static constexpr std::array<std::array<int, 4>, 2> kRowKind{{{2, 0, 0, 0}, {2, 1, 0, 0}}};
+        if (edit_ || highlighted_ < 0 || highlighted_ > 3 || kRowKind[static_cast<std::size_t>(tab_ != 0)][static_cast<std::size_t>(highlighted_)] != 2) return false;
+    }
         settings_.music_volume = std::clamp(settings_.music_volume + (in == FeInput::right ? 0.1f : -0.1f), 0.f, 1.f);
         if (settings_.music_volume < 0.05f) settings_.music_volume = 0.f;
         queue_state(tab_ == 0 ? 61 : 60);

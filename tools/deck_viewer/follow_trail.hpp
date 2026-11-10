@@ -40,7 +40,7 @@ public:
         }
         points_.push_back(p);
         if (points_.size() > 71) points_.pop_front();
-        if (d2 > 5.f) reset();
+        if (d2 - 0.0625f > 5.f) reset(); // 827B2584..2590 keeps d2 - 0.0625 in f31; 827B26F4 compares it with 5.0 (821F1790)
     }
     void reset() { points_.clear(); }
     std::size_t size() const { return points_.size(); }

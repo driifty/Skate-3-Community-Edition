@@ -29,6 +29,13 @@ struct In {
     float f32() { return std::bit_cast<float>(u32()); }
     std::span<const std::uint8_t> take(std::size_t n) { need(n); const auto s = b.subspan(at, n); at += n; return s; }
     CacPartId part() { CacPartId p; p.model = u64(); p.material = u64(); return p; }
+    // A u32 element count from the file, checked against the bytes left (each element is at least `entry_bytes`) before
+    // anything is allocated for it: a corrupt count fails here instead of resizing a vector to gigabytes.
+    std::uint32_t count(std::size_t entry_bytes) {
+        const std::uint32_t n = u32();
+        if (n > (b.size() - at) / entry_bytes) throw std::runtime_error("CAC record: count " + std::to_string(n) + " exceeds the data at byte " + std::to_string(at));
+        return n;
+    }
 };
 struct Out {
     std::vector<std::uint8_t> b;
@@ -50,7 +57,7 @@ CacCustomizations read_customizations(In& in) { // Customizations::Deserialize 0
     if (c.version != 6) throw std::runtime_error("CAC customizations: version " + std::to_string(c.version) + " (6 expected)");
     c.male = in.u8() != 0;
     c.colour_max = in.u32();
-    c.colours.resize(in.u32());
+    c.colours.resize(in.count(4 + 16)); // slot, base / highlight, part
     for (auto& e : c.colours) {
         e.slot = in.u32();
         for (auto& v : e.base) v = in.f32();
@@ -58,7 +65,7 @@ CacCustomizations read_customizations(In& in) { // Customizations::Deserialize 0
         e.part = in.part();
     }
     c.stamp_max = in.u32();
-    c.stamps.resize(in.u32());
+    c.stamps.resize(in.count(4 + 16 + 8 + 2)); // path length + path, part, material, user_gen, key
     for (auto& s : c.stamps) {
         const auto path = in.take(in.u32());
         s.path.assign(path.begin(), path.end());
@@ -67,7 +74,7 @@ CacCustomizations read_customizations(In& in) { // Customizations::Deserialize 0
         s.user_gen = in.u8();
         s.key = in.u8();
     }
-    c.morphs.resize(in.u32());
+    c.morphs.resize(in.count(4));
     for (auto& m : c.morphs) m = in.f32();
     for (auto& l : c.locations) l = in.u32();
     for (auto& p : c.placements) for (auto& v : p) v = in.f32();
@@ -186,9 +193,10 @@ CacRecordData decode_cac_record(std::span<const std::uint8_t> stream) { // CACRe
     for (auto& p : r.installed) p = in.part();
     std::size_t owned = 0;
     for (auto& list : r.owned) {
-        list.resize(in.u32());
+        const std::uint32_t n = in.count(16);
+        if (n > kOwnedEntries - owned) throw std::runtime_error("CAC record: more than 6000 owned parts");
+        list.resize(n);
         owned += list.size();
-        if (owned > kOwnedEntries) throw std::runtime_error("CAC record: more than 6000 owned parts");
         for (auto& p : list) p = in.part();
     }
     const auto pad = in.take((kOwnedEntries - owned) * 16);

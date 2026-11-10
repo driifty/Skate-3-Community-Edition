@@ -151,7 +151,7 @@ SteeringIntentions produce_steering(std::array<float, 2> left, std::uint32_t act
 }
 
 // ---- trick_intentions.rs ----------------------------------------------------
-std::vector<Intent> produce_trick(const DerivedControllerInput& controller) {
+std::vector<Intent> produce_trick(const DerivedControllerInput& controller, std::uint32_t actor_flags, bool rust_reference) {
     const auto& words = controller.words();
     const float left_trigger = bits(words[11]);
     const float right_trigger = bits(words[12]);
@@ -178,17 +178,42 @@ std::vector<Intent> produce_trick(const DerivedControllerInput& controller) {
         emit("Dismount", 1.0f);
         if ((previous_flags & dismount_button) == 0) emit("NewDismount", 1.0f);
     }
-    constexpr std::uint32_t dark_flags = (1u << 20) | (1u << 28);
-    if ((current_flags & dark_flags) != 0) emit("DarkCatch", 1.0f);
-    if ((current_flags & dark_flags) != 0 && (previous_flags & dark_flags) == 0) emit("NewDarkCatch", 1.0f);
-    // 82599B08..BB4: atan2(RStickX, -RStickY) in that argument order.
-    const float board_adjust_magnitude = std::sqrt(std::fma(right_x, right_x, right_y * right_y));
-    if (board_adjust_magnitude > 0.0f) {
-        emit("BoardAdjustAngle", std::atan2(right_x, -right_y));
-        emit("BoardAdjustMag", board_adjust_magnitude);
+    // 8259AE44..AE8C: DarkCatch while B or RB is held (r25, 8259A5E0..A600) unless actor+1908 bit 4 is set (extrwi 1,27
+    // of the word saved at 82599A38..A44); NewDarkCatch inside that block on a rising edge of either button on its own
+    // (r24, 8259A57C..A5DC: B rose or RB rose), so pressing RB while B is held is a new catch.
+    constexpr std::uint32_t b_button = 1u << 20, rb_button = 1u << 28;
+    const auto rose = [&](std::uint32_t bit) { return (current_flags & bit) != 0 && (previous_flags & bit) == 0; };
+    if (rust_reference) {
+        constexpr std::uint32_t dark_flags = b_button | rb_button;
+        if ((current_flags & dark_flags) != 0) emit("DarkCatch", 1.0f);
+        if ((current_flags & dark_flags) != 0 && (previous_flags & dark_flags) == 0) emit("NewDarkCatch", 1.0f);
+    } else if ((current_flags & (b_button | rb_button)) != 0 && (actor_flags & 0x10u) == 0) {
+        emit("DarkCatch", 1.0f);
+        if (rose(b_button) || rose(rb_button)) emit("NewDarkCatch", 1.0f);
     }
-    if (right_x != 0.0f) emit("TweakX", right_x);
-    if (right_y != 0.0f) emit("TweakY", right_y);
+    // F_825999F0 (Hex-Rays 714-727): BoardAdjustAngle / BoardAdjustMag are the same native atan (atan(x / -y) with the
+    // quadrant selections) and refined-rsqrt magnitude of the right stick that AnticAngle / AnticMag publish, gated on
+    // the magnitude != 0.
+    if (rust_reference) {
+        const float magnitude_rust = std::sqrt(std::fma(right_x, right_x, right_y * right_y));
+        if (magnitude_rust > 0.0f) {
+            emit("BoardAdjustAngle", std::atan2(right_x, -right_y));
+            emit("BoardAdjustMag", magnitude_rust);
+        }
+        if (right_x != 0.0f) emit("TweakX", right_x);
+        if (right_y != 0.0f) emit("TweakY", right_y);
+    } else {
+        const float board_adjust_magnitude = magnitude(std::fma(right_x, right_x, right_y * right_y));
+        if (board_adjust_magnitude != 0.0f) {
+            emit("BoardAdjustAngle", left_stick_angle(right_x, right_y));
+            emit("BoardAdjustMag", board_adjust_magnitude);
+        }
+        // 8259AC5C..AC90: TweakX / TweakY are published together when either right-stick axis is non-zero.
+        if (right_x != 0.0f || right_y != 0.0f) {
+            emit("TweakX", right_x);
+            emit("TweakY", right_y);
+        }
+    }
     // 8259A554/8259AF60: current packed bit 28 (RB), no actor gate.
     if ((current_flags & (1u << 28)) != 0) emit("GrabWorld", 1.0f);
     // 8259BB18 with the CURRENT raw input; names 82F84F28..82F84F98.

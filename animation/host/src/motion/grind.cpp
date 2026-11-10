@@ -145,8 +145,10 @@ std::optional<Condition> parse(const graph::Attributes& a) {
 bool evaluate(const Condition& condition, const Physical& p) {
     switch (condition.kind) {
     case Condition::Kind::BluntingBackslash: return p.blunting_136 == 4; // 82BBDC08
-    case Condition::Kind::Approach:                                       // 82BBDC80
-        return p.filtered_grinding_80 && p.approach_268 == (condition.forwards ? 1u : 0u);
+    case Condition::Kind::Approach: // 82BBDC80
+        // 82BBDD30..DD54: Facing "F" (ctor byte 28, 82BCB700..710) matches chromosome word 268 == 0, any other Facing
+        // == 1. Word 268 is CalcApproach 82DEE7E0's dot(right, across) > 0 (82DEE900..90C), copied unchanged by 82DEF518.
+        return p.filtered_grinding_80 && p.approach_268 == (condition.forwards ? 0u : 1u);
     case Condition::Kind::TrickOutType: return p.trick_out_240 == condition.value; // 82BBDA10
     case Condition::Kind::LandingIntoGrind: return p.air_grind_443 && p.air_time_184 < 0.2f; // 82BBDD70
     case Condition::Kind::DroppingIn: return p.dropping_in_324; // 82BA41F0

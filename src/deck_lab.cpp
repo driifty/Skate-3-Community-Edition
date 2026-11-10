@@ -220,7 +220,7 @@ void DeckLab::tick(const CollisionWorld& world){
     std::size_t volume_index=0;
     std::vector<WorldMovingVolume> moving;float inf=std::numeric_limits<float>::infinity();Vec3 low{inf,inf,inf},high{-inf,-inf,-inf};
     for(const auto& gp:gps){WorldMovingVolume v;v.gp=gp;v.native_type=static_cast<std::uint32_t>(gp.type());v.group=board_group_;v.eligible=1;v.body=bindings.at(volume_index++);v.material=v.body==deck_index_?profile_.material:board_->parts[v.body].material;v.padding=profile_.padding;
-        if(grind_materials_)v.material=ContactMaterialWords{0,0,0}; // 82C090C0 grind triplet: zero friction / restitution
+        if(grind_materials_)v.material=ContactMaterialWords{0,0,0}; // 82D89EA8 grind triplets (Board+8316 / 8328 / 8340): all 0.0 (Init 82C09084..90A4)
         if(board_material_override_)v.material=*board_material_override_; // wipeout Enter 82D3B5E8: SkateboardFriction / Restitution
         v.query_box=host_volume_box?host_box(gp):swept_volume_box(gp,bodies_[v.body],q); // ==== skate3-phys ==== 82777E70 (was the HOST radius + 0.5 m box)
         const auto a=xyz(v.query_box.minimum),b=xyz(v.query_box.maximum);low={std::min(low.x,a.x),std::min(low.y,a.y),std::min(low.z,a.z)};high={std::max(high.x,b.x),std::max(high.y,b.y),std::max(high.z,b.z)};moving.push_back(v);

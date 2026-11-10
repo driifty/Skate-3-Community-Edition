@@ -16,7 +16,7 @@ struct SkaterPhysicalRecord {
     std::array<VectorWords, 26> velocity_changes{}; // +4048
     VectorWords centre_of_mass{};                 // +4464
     VectorWords centre_of_mass_velocity{};        // +4480
-    std::uint32_t timestep_word{};                // +5220 (82084AC8)
+    std::uint32_t timestep_word{};                // +5220 (820849C8: 1/60)
 };
 // 82BEBD28 + 82BEC1E8: part 0 is the explicit board frame (runtime caller
 // 82BD9EA8 passes the deck part's 82585CB0 transform; Init 82BD8010 passes

@@ -278,6 +278,7 @@ private:
     std::optional<Selection> selection_;
     std::optional<std::size_t> selected_index_;
     bool grind_locked_to_middle_{};
+    bool grind_acquired_9652_{}; // set by a successful centre CalculateGrindScore 82D69D38; cleared by Launch 82D679E4 / the vert case 82D69590
     std::optional<V4> grind_normal_;
     std::uint16_t pass_{};
     bool adjusted_on_vert_{};

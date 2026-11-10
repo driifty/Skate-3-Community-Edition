@@ -179,6 +179,8 @@ bool same_triangle(const Triangle& a, const Triangle& b) {
 }
 
 int run(const std::filesystem::path& reference, const std::filesystem::path& db, const std::filesystem::path& university) {
+    // ==== bug-scan ==== the recording predates the sticky 9652 grind lock (82D68C80 / 82D69D38); see rust_parity.hpp.
+    skate3::viewer::reference::rust_parity::trajectory_lock_per_candidate = true;
     std::ifstream file(reference);
     if (!file) throw std::runtime_error("Cannot open " + reference.string());
     const auto collections = anim::StockCollections::load(db);

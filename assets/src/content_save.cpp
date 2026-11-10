@@ -276,12 +276,8 @@ struct Out { // Sk8::ByteStream writer: packed big-endian
 void put32(std::vector<std::uint8_t>& b, std::size_t at, std::uint32_t v) {
     for (int k = 0; k < 4; ++k) b[at + static_cast<std::size_t>(k)] = static_cast<std::uint8_t>(v >> (24 - 8 * k));
 }
-void write_file(const std::filesystem::path& path, std::span<const std::uint8_t> bytes) {
-    std::ofstream out(path, std::ios::binary | std::ios::trunc);
-    if (!out) throw std::runtime_error("content save: cannot write " + path.string());
-    out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-    if (!out) throw std::runtime_error("content save: write failed " + path.string());
-}
+// ==== bug-scan ==== crash-safe replace (temp file, flush, rename): the old in-place truncate could lose INDEX / DDATA.
+void write_file(const std::filesystem::path& path, std::span<const std::uint8_t> bytes) { write_file_atomic(path, bytes); }
 std::string item_name(std::uint32_t id, char letter) { char n[16]; std::snprintf(n, sizeof n, "%X.%c", id, letter); return n; }
 } // namespace
 
@@ -468,10 +464,11 @@ void ContentFolder::remove(std::uint32_t id) {
     if (it == ids_.end()) return;
     records_.erase(records_.begin() + (it - ids_.begin()));
     ids_.erase(it);
+    // the index first: a crash after it leaves only orphan H / B files, never an index entry without its files
+    write_index_and_ddata();
     std::error_code ec;
     std::filesystem::remove(path_ / item_name(id, 'H'), ec);
     std::filesystem::remove(path_ / item_name(id, 'B'), ec);
-    write_index_and_ddata();
 }
 
 } // namespace skate3::assets

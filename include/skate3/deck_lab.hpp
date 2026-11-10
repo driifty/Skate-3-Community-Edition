@@ -88,9 +88,11 @@ public:
     // (82D3F710 / 82D3F7D0).
     void set_angular_drag(std::size_t body,float drag);
     float angular_drag(std::size_t body)const;
-    // Grind materials (82D89DC0 / 82C090C0, skate-game grind_materials.rs):
-    // while set, the wheel, truck and deck contact materials are the zero
-    // grind triplet; otherwise the profile's standard materials.
+    // Grind materials (GrindMaterialsManager::Update 82D89DC0, skate-game grind_materials.rs):
+    // while set, the wheel, truck and deck contact materials are the grind
+    // triplets (82D89EA8..9F48: Board+8316 / 8328 / 8340, all 0.0, written by
+    // SkateboardBody::Init 82C09084..90A4 from 82165A10); otherwise the standard
+    // ones (82C090C0: Board+8280 / 8292 / 8304, group 4).
     void set_grind_materials(bool grind){grind_materials_=grind;}
     bool grind_materials()const{return grind_materials_;}
     // ---- Wipeout (skate-game physics/wipeout_states lifecycle.rs, Enter 82D3B5E8 / Exit 82D3B990) ----

@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <stdexcept>
 #include <string>
+#include "rust_parity.hpp"
 
 namespace skate3::viewer::reference {
 

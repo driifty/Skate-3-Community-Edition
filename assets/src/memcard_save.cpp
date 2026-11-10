@@ -103,6 +103,13 @@ void atomic_write(const std::filesystem::path& path, std::span<const std::uint8_
             if (!file) throw std::runtime_error("memcard save: write failed");
         }
 #if defined(_WIN32)
+        // MOVEFILE_WRITE_THROUGH only flushes the rename: flush the temp file's data first, or a power loss after the
+        // rename can leave the replaced file empty.
+        const HANDLE handle = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (handle == INVALID_HANDLE_VALUE) throw std::runtime_error("memcard save: cannot reopen the temporary file");
+        const BOOL flushed = FlushFileBuffers(handle);
+        CloseHandle(handle);
+        if (!flushed) throw std::runtime_error("memcard save: flush failed");
         if (!MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
             throw std::runtime_error("memcard save: atomic replace failed");
 #else
@@ -200,6 +207,7 @@ MemcardSave read_memcard_save(const std::filesystem::path& path) {
     return decode_memcard_save(bytes);
 }
 void write_memcard_save(const std::filesystem::path& path, const MemcardSave& save) { atomic_write(path, encode_memcard_save(save)); }
+void write_file_atomic(const std::filesystem::path& path, std::span<const std::uint8_t> bytes) { atomic_write(path, bytes); }
 
 std::vector<std::uint8_t> encode_memcard_chunk(const MemcardChunk& c) {
     std::vector<std::uint8_t> out;

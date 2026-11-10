@@ -77,12 +77,18 @@ GameMat4 cascade_matrix(const std::array<Vec3, 3>& basis, Vec3 centre, float hal
     const GameMat4 light{x.x, x.y, x.z, 0.f, y.x, y.y, y.z, 0.f, z.x, z.y, z.z, 0.f, centre.x, centre.y, centre.z, 1.f};
     GameMat4 view = inverse_game(light); // 82530A70
     const float range = far_h - near_h;
-    if (!(std::abs(range) > 0.f)) throw std::invalid_argument("shadow: empty depth range");
-    const float inv_range = 1.f / range;
-    view[2] = 0.f;
-    view[6] = inv_range * -1.f;
-    view[10] = 0.f;
-    view[14] = inv_range * far_h;
+    if (std::abs(range) <= 0.f) { // 827FB608: |far - near| <= 0 keeps a flat depth column (z = 0, 0, 1, 0), no error
+        view[2] = 0.f;
+        view[6] = 0.f;
+        view[10] = 1.f;
+        view[14] = 0.f;
+    } else {
+        const float inv_range = 1.f / range;
+        view[2] = 0.f;
+        view[6] = inv_range * -1.f;
+        view[10] = 0.f;
+        view[14] = inv_range * far_h;
+    }
     const float s = 1.f / half_extent;
     const GameMat4 projection{s, 0, 0, 0, 0, s, 0, 0, 0, 0, 1.f, 0, 0, 0, 0, 1.f}; // row 2 after the +128 z insert
     GameMat4 m = multiply_game(view, projection);
