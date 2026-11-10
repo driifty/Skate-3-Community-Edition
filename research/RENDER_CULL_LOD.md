@@ -277,6 +277,16 @@ model) adds 0.3-0.4 ms. All A/B runs: 0 validation messages.
 - The CSM cascades' per-entity cull (827FC0E0) for the board / skater stream and props; the world-shadow pass still uses HOST blocks
   instead of the islands (827FCD28 + m_ShadowCullParams).
 - Entity-level pre-cull (model AABB before its islands): equivalent result (an island box lies inside its model box), only a CPU saving.
+- **Proxy world, state 2026-11-10 evening:** world-streaming 2ece600 reads `content/proxy<D>_100_Proxy.big` at run time
+  (`assets::load_proxy_district`: a District with materials, originals, and `sources[i].cell` = the proxy mesh's 100 m cell; University
+  231 cells / 148k triangles, 30-40 ms). TU3 side (IDA r4): `sub_8247E3D8` (ctor, from 82478FD8: "proxy" stream, two
+  fixed_hash_map<cAssetID, tProxyInfo, 512>), `sub_8247E520` (update, from 828A12B8): sorts the proxy assets by cell (tProxySort,
+  floor of box centres) and loads their collections (cAssetStreamer::LoadCollection, IsStreamLoaded). The per-cell switch between the full
+  Pres cell and its proxy (which proxy entities draw while their full cell is loaded) is not located yet (next: tProxyInfo users,
+  Presentation::RegArena for proxy arenas, the scene pre-cull 827F9D40 renderable test). Draw-side plan: proxy islands appended as
+  clusters tagged with their cell; per frame the focus block (cells overlapping the skater's cell centre +- 195 m) draws full islands,
+  the rest proxy islands. Open: the proxyworld.default effect has no native world program yet (retail_world's supported list), so
+  proxies would shade through the fallback path until proxyworld_defaultPS is generated.
 - **TU3's world draw distance** (from the world-streaming session, 2026-11-10; side-session note world-streaming-tu3.md, research/
   WORLD_STREAMING_TEXTURES.md on branch world-streaming): render geometry streams as 100 m Pres cells (centres 50 + 100k) and only the
   cells whose box overlaps the skater's focus cell centre +- 195 m stay loaded (radius table 0x8225185C {200, 100, 100} Pres / Sim / Tex,
