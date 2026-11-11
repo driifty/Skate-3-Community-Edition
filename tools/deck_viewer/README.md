@@ -1923,6 +1923,23 @@ pose error 0.0006 (at most 0.021 while on foot) and deck error 0.05 rad; the
 dismounts stand, and the remount rides away (500 -> 200 -> 201 -> 100).
 `--host-mirror-2476` leaves the bit unpublished (the previous behaviour).
 
+Late air dismount and the 1.0 "bounce pop" (2026-11-11, research/V10_BOUNCE_POP.md). TU3 added two
+wipeout gates to KnownAir's selection (82D8B5B0..B5DC and 82D8B69C..B6BC, absent from the 1.0 base 82D5FF10):
+
+- An off-board request with the trajectory collision under 0.05 s away bails.
+- A touchdown while OB_Unmounting, OB_Dismount or the preceding tick's OB_Dismount is set bails.
+
+The preceding-tick bit is Processed2480 0x10000, written by ProcessInput 82DB4128..4138 from Player1296 0x20000
+(PostInput 82DB5DDC). It is a TU3 addition, and the viewer now publishes it; `--host-dismount-latch` leaves it
+unpublished.
+
+`--v10-bounce-pop` (config.ini `v10_bounce_pop`, F5 in play) runs the 1.0 selection, without the gates:
+
+- `scripts/v10_bounce_pop.txt` (360 pop shove-it, FS grab, Y about 0.4 s before the landing, downhill) bails at tick 163
+  in TU3 (201 -> 300).
+- With the toggle it lands into 100 and the next tick's PhysicsAir throws the rider about 9 m up (COM 75.3 -> 85.0 m).
+  The landing is 201 -> 100 on the flat lane.
+
 ### Surfaces
 
 The TU3 surface types run from the map's collision (2026-10-28; Rust reference

@@ -167,6 +167,10 @@ struct StateSelector {
     std::int32_t skitch_exit_countdown{};
     bool revert_exited_normally{};
     bool request_teleport{}; // published as PhysOut State69 by ProcessOutput 82DB7104..7128
+    // ==== v10 bounce pop ==== HOST option (not a state-changer field): KnownAir selection as the 1.0 base default.xex
+    // (82D5FF10) has it, without TU3's two late-dismount wipeout gates (82D8B5B0..B5DC, 82D8B69C..B6BC). Off = TU3.
+    // research/V10_BOUNCE_POP.md.
+    bool v10_known_air{};
 
     bool operator==(const StateSelector&) const = default;
 
@@ -371,7 +375,9 @@ private:
         using state_selector_detail::from_bits;
         const ProcessedStateInput& p = input.processed;
         if (p.has_2480(0x2000000u)) return S::FootPlant;
-        if (p.trajectory_collision_time_2772 < from_bits(0x3D4CCCCDu) /* TRAJECTORY_WIPEOUT_SECONDS */ &&
+        // TU3 only (82D8B5B0..B5DC; absent from the 1.0 base 82D5FF10, research/V10_BOUNCE_POP.md): an off-board request
+        // (OB_Air / OB_Traj) with the predicted trajectory collision under 0.05 s away wipes out instead of leaving the board.
+        if (!v10_known_air && p.trajectory_collision_time_2772 < from_bits(0x3D4CCCCDu) /* TRAJECTORY_WIPEOUT_SECONDS */ &&
             (p.has_2476(0x80u) || p.has_2476(0x8000u)))
             return S::WipeoutGround;
         // 82D8B5F0 uses the same byte load for the off-board dismount gate.
@@ -388,7 +394,9 @@ private:
             return current;
         }
         if (p.has_2472(4u)) return S::PhysicsAir;
-        if (p.has_2480(0x40000u) || p.has_2480(0x20000u) || p.has_2480(0x10000u)) return S::WipeoutGround;
+        // TU3 only (82D8B69C..B6BC; 1.0 lands into 100 / 103 here): landing while OB_Unmounting, OB_Dismount or the
+        // preceding tick's OB_Dismount (0x10000, ProcessInput 82DB4128..4138, a TU3 addition) is set wipes out.
+        if (!v10_known_air && (p.has_2480(0x40000u) || p.has_2480(0x20000u) || p.has_2480(0x10000u))) return S::WipeoutGround;
         return !p.has_2472(0x8000u) && !p.has_2472(0x4000u) ? S::PhysicsGround : S::GroundAnimation;
     }
 

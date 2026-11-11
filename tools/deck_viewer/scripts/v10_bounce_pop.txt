@@ -1,0 +1,17 @@
+# Deck viewer scripted input (HOST automation, see script_input.hpp). research/V10_BOUNCE_POP.md.
+# The 1.0 "bounce": 360 pop shove-it, FS grab, Y (off board) about 0.4 s before the landing. The grab's
+# ToOffBoard dismount (BR_DISMOUNT_fs_INTO_BR_AIR) starts only when the grab's Into clip ends, so the board
+# touches down mid-dismount with OB_Dismount set. University, rolling north down the slope south of the
+# flat lane (the ground falls away under the trick, which lands one tick later than on the flat).
+#   TU3 (default):        KnownAir 201 -> WipeoutGround 300 on the landing tick (82D8B69C..B6BC).
+#   --v10-bounce-pop:     201 -> PhysicsGround 100 (the 1.0 selection, 82D5FF10), then 100 -> PhysicsAir 200
+#                         one tick later with the rider thrown ~9 m up (port observation, INFERRED as 1.0's bounce).
+# Y at 137..139 bounces (138 here); 136 or earlier is an ordinary kickout to BipedAir in both modes, 140 or later
+# is ignored (the action graph's TimeToLand > 0.3 s).
+0    spawn 268 75.6 -520
+0    hold A 60        # push
+70   right 0 -1 25    # anticipation crouch
+95   flick 360PopShuvit
+118  trigger LT 255 60  # FS grab (starts when the shove-it ends, tick ~136)
+138  hold Y 6         # get off the board
+420  end

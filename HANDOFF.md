@@ -1,3 +1,28 @@
+V10 BOUNCE POP (2026-11-11, Claude side session, branch `v10-bounce-pop` off main c4848b8, worktree `..\skate3-v10-bounce-pop`,
+build `.TESTING BUILDS\builds\v10-bounce-pop`, launcher `.TESTING BUILDS\v10-bounce-pop.bat`; user: "look for the code that
+changed between TU3 and 1.0 release cause theres a pop that stopped work that id like to add a toggle to turn on and off").
+NOT merged, NOT pushed. Write-up: research/V10_BOUNCE_POP.md.
+
+- 1.0 image: research/private/v10/base-mapped.bin, regenerated from the base default.xex. Function matcher and semantic
+  diff: research/private/v10/*.py. Both `..\s3 debug symbols` .i64 files are TU3 builds (sk83_tu3.xex MD5); none is 1.0.
+  The TU3 package patches no game data.
+- What TU3 added:
+  - two KnownAir wipeout gates in CalcSuggestedState 82D8ADE8 (1.0 82D5FF10): a late off-board request, and a touchdown
+    mid-dismount;
+  - the "OB_Dismount last tick" chain feeding the second gate: PostInput 82DB5DDC, ProcessInput 82DB4128, and a new
+    Processed2480 0x10000 bit that shifts every later flag down by one.
+- Port changes:
+  - `--v10-bounce-pop` / config.ini `v10_bounce_pop` / F5 run the 1.0 selection (default off = TU3);
+  - the TU3 ProcessInput transfer is now published (it was missing; `--host-dismount-latch` restores the old behaviour).
+- Proof:
+  - ctest 163/163;
+  - scripts/v10_bounce_pop.txt: TU3 bails at tick 163, the toggle lands and throws the rider ~9 m (port physics; size
+    INFERRED).
+- Open:
+  - gate 1 (late OB_Air) is not exercised;
+  - PhysicsGround Enter's entry speed also changed in TU3 (82D37538 vs 82D0C6D0) and is not in the toggle;
+  - F5 is not tried in a live session.
+
 PLAYTEST BUILD 104707 (2026-11-10, Claude coordinator; user: "can we pulldown if theres anything merge push and rebuild
 playtest not the zip tho, do not add the audio in the playtest still super buggy"): build-dist\Skate3Native-playtest
 refreshed in place, NOT zipped.
