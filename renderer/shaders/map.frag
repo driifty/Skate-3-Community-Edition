@@ -64,6 +64,9 @@ layout(set = 0, binding = 10, std140) uniform ShadowFrame {
     // The characters' `skatepark` programs (research/SHADOWS.md 10): g_skateparkProjectedTransform[0..1] of the world's projected
     // lightmap (TheProjectedLightMapManager 828101C0), its texture id in park_flags.y (0 = none: the white slot).
     vec4 park_projected[2];
+    // HOST user exposure (FrameParams::user_exposure, 2^EV; not a TU3 input) for the stand-ins below that do not read the frame
+    // exposure (pc.extra.z, which already carries it for every native program): x the linear scale, y its square root. (1, 1) = retail.
+    vec4 host_exposure;
 } s3_frame;
 // shadowWorld 0x8AB5C317: the shadow manager's +36, the 512 x 512 D24 static world-shadow map (read as depth, point sampled).
 layout(set = 0, binding = 11) uniform texture2D shadow_world_depth;
@@ -416,7 +419,7 @@ void main() {
             vec3 spec = clamp((ks * r2.rgb * kfres + rs * r3.rgb) * smask * smask, 0.0, 1.0);
             shaded = (d * lit_c + spec) * r0.y * light.w;
         }
-        lit = tone_out(shaded * exposure);
+        lit = tone_out(shaded * exposure * s3_frame.host_exposure.x); // HOST user exposure before the tone chain, as the native programs
         character = true;
     } else if ((m2.w & FLAG_DYNAMIC_LIT) != 0u) {
         // HOST presentation stand-in for the unrecovered Xenos character shader:
@@ -438,7 +441,7 @@ void main() {
         vec3 h = normalize(sun_dir + to_camera);
         float gloss = mix(12.0, 96.0, 1.0 - roughness);
         float spec = pow(max(dot(nn, h), 0.0), gloss) * 0.35 * (1.0 - roughness) * (1.0 - roughness) * ndl;
-        lit = (base * (ambient + sun * ndl) + sun * spec) * exposure;
+        lit = (base * (ambient + sun * ndl) + sun * spec) * exposure * s3_frame.host_exposure.y; // gamma-space output: sqrt of the HOST scale
     }
     if (!native_character && m.z == 1u && (native_world ? native_alpha : albedo.a) < uintBitsToFloat(m.w)) discard;
     if (look_slot != 0u) {
@@ -469,7 +472,7 @@ void main() {
             float lum = lightmap.g * lightmap.g + rl * (1.0 - lightmap.g * lightmap.g);
             linear_light += cube * lum * masks.z * 1.5;
         }
-        lit = sqrt(max(linear_light, vec3(0.0))) * exposure;
+        lit = sqrt(max(linear_light, vec3(0.0))) * exposure * s3_frame.host_exposure.y; // = sqrt(linear x the HOST user exposure)
         if (m.z == 2u) alpha = albedo.a * albedo.a;
     }
     vec3 colour;

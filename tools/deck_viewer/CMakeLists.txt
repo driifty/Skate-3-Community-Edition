@@ -79,6 +79,10 @@ add_test(NAME presentation_pose_interpolation COMMAND skate3_presentation_pose_t
 add_executable(skate3_presentation_helpers_tests presentation_helpers_tests.cpp)
 target_link_libraries(skate3_presentation_helpers_tests PRIVATE skate3_anim_host)
 add_test(NAME presentation_helpers_units COMMAND skate3_presentation_helpers_tests)
+# ==== exposure ==== config.ini exposure_ev: read, clamp, and the Up / Down write-back (playtest_config.hpp).
+add_executable(skate3_playtest_config_tests playtest_config_tests.cpp)
+target_compile_features(skate3_playtest_config_tests PRIVATE cxx_std_20)
+add_test(NAME playtest_config_exposure COMMAND skate3_playtest_config_tests)
 get_filename_component(_deck_viewer_private "${CMAKE_CURRENT_SOURCE_DIR}/../../private" ABSOLUTE)
 # Evaluated graph pose -> 24 physical parts, word-exact against the S3POSE03
 # export that fed the drives before (owned stock data; data-gated).

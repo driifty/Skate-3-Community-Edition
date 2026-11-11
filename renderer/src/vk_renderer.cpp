@@ -192,6 +192,9 @@ struct ShadowUniform {
     float exp_row0[2][4], exp_row1[4], exp_row2[4];
     float exp_bias[4], dynamic_shadow_colour[4], exp_shadow_colour[4], self_shadow_colour[4];
     float park_projected[2][4]; // g_skateparkProjectedTransform[0..1] (the characters' `skatepark` programs; texture id: park_flags[1])
+    // HOST user exposure (FrameParams::user_exposure) for the stand-in paths that do not read the frame exposure push value:
+    // x = the linear scale (before a tone chain), y = its square root (paths whose output is already the gamma-space value).
+    float host_exposure[4];
 };
 static_assert(sizeof(ShadowUniform) <= shadow_uniform_stride);
 
@@ -1846,6 +1849,7 @@ struct VulkanRenderer::Impl {
         // The characters' `skatepark` programs (research/SHADOWS.md 10): the world's projected lightmap and its transform.
         u.park_flags[1] = p.park_shadow.projected_texture < map_texture_capacity ? p.park_shadow.projected_texture : 0u;
         std::memcpy(u.park_projected, p.park_shadow.projected_rows.data(), sizeof u.park_projected);
+        u.host_exposure[0] = p.user_exposure; u.host_exposure[1] = std::sqrt(p.user_exposure); // HOST user exposure (1, 1 = retail)
         std::memcpy(static_cast<std::uint8_t*>(shadow_uniform_mapped) + frame * shadow_uniform_stride, &u, sizeof u);
     }
 
@@ -4616,7 +4620,7 @@ struct VulkanRenderer::Impl {
             // reference cube mip bias log2(width / 640), from the width of the 16:9 frame at this height (internal.width at 16:9)
             map_push.extra[0] = (internal.height * 16u + 4u) / 9u;
             map_push.extra[1] = std::bit_cast<std::uint32_t>(p.exposure);
-            map_push.extra[2] = std::bit_cast<std::uint32_t>(p.world_exposure);
+            map_push.extra[2] = std::bit_cast<std::uint32_t>(p.world_exposure * p.user_exposure); // HOST user exposure (x1 = retail)
             map_push.extra[3] = p.glass_response ? 1u : 0u;
             vkCmdBindVertexBuffers(cb, 0, 1, &map_vertices.buffer, &zero);
             vkCmdBindIndexBuffer(cb, map_indices.buffer, 0, VK_INDEX_TYPE_UINT32);

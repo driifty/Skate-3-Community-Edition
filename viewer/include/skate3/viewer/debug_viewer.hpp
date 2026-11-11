@@ -146,6 +146,7 @@ struct DebugViewerOptions {
     bool show_collision_with_map = false;
     bool show_reference_gizmos = true;
     float exposure = 1.f;
+    float user_exposure = 1.f; // HOST user exposure, linear 2^EV on the game's frame exposure (render::FrameParams::user_exposure)
     bool glass_response = true; // false: previous diffuse-only glass, for comparison (docs/rendering/GLASS.md)
     std::optional<std::array<float, 5>> camera; // x, y, z, yaw, pitch
     bool overview = false;
@@ -324,6 +325,8 @@ public:
 
     // Appended to the window title (e.g. "tick 1200 | paused").
     void set_status(std::string);
+    // HOST user exposure from the next frame on: linear scale 2^EV (1 = the retail image); see render::FrameParams::user_exposure.
+    void set_user_exposure(float scale);
 
     // Frontend integration: decoded original RX2 textures and authored APT batches.
     void upload_ui_textures(std::span<const assets::SkateTexture>);

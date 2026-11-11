@@ -1686,6 +1686,7 @@ struct DebugViewer::Impl {
         params.show_gizmos = options.show_reference_gizmos;
         params.map_view = options.map_view;
         params.exposure = options.exposure;
+        params.user_exposure = options.user_exposure > 0.f && std::isfinite(options.user_exposure) ? options.user_exposure : 1.f; // HOST
         if(options.game_big_dir&&has_map){
             const auto db=offload([&]{return assets::load_attrib_database(*options.game_big_dir/"db.big");});
             // ==== culling ==== the anti-frustum selection radius (rendering/viz_curtains 0x26E595493AC54662, 300 m; the collection the
@@ -2267,7 +2268,7 @@ struct DebugViewer::Impl {
             params.world_exposure += (auto_exposure.goal - params.world_exposure) * (1.f - std::exp(-dt / std::max(auto_exposure.damping, .01f)));
             if (!pending_capture && presented >= auto_exposure.next_sample) {
                 auto_exposure.next_sample = presented + 15;
-                const float drawn = params.world_exposure;
+                const float drawn = params.world_exposure * params.user_exposure; // the meter sees the scene without the HOST user offset
                 pending_capture = [this, drawn](const Capture& c) { meter_exposure(c, drawn); };
                 auto_exposure.metering = true;
             }
@@ -2621,6 +2622,7 @@ const std::vector<assets::SkateExtension>& DebugViewer::map_grind_extensions() c
 bool DebugViewer::key_pressed(int vk) const { return impl_->window->key_pressed(vk); }
 bool DebugViewer::key_down(int vk) const { return impl_->window->key_down(vk); }
 void DebugViewer::set_status(std::string s) { impl_->status = std::move(s); }
+void DebugViewer::set_user_exposure(float scale) { if (std::isfinite(scale) && scale > 0.f) impl_->params.user_exposure = scale; }
 void DebugViewer::upload_ui_textures(std::span<const assets::SkateTexture> textures) { impl_->renderer->upload_ui_textures(textures); }
 void DebugViewer::set_screen_blur(const render::ScreenBlur& blur) { impl_->screen_blur = blur; }
 void DebugViewer::set_world_ribbons(std::vector<RibbonVertex> vertices, std::vector<RibbonBatch> batches) { impl_->ribbon_vertices = std::move(vertices); impl_->ribbon_batches = std::move(batches); }

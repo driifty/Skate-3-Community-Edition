@@ -12,6 +12,9 @@
 //                        F5 toggles it in play.
 //   world_dmos = on      off: the open-world maps without their streamed DMOs (world_dmos::enabled, the same switch as
 //                        --no-world-dmos; research/WORLD_DMOS.md). User, 2026-11-09: "in the config file should have a toggle for dmos"
+//   exposure_ev = 0      HOST picture brightness in EV stops (2^EV on the game's frame exposure; render::FrameParams::user_exposure),
+//                        -3..+3, 0 = the retail image. Up / Down arrow in play step it by 0.25 and write it back here
+//                        (save_exposure_ev: only that line changes; a file without the key gets it above its first [section]).
 //   [dev] (do not touch: testing settings, they can change between builds)
 //   online_speed_percent = 3.33   how much faster online_speed runs: 3.33 = TU3 online (62 Hz), 3.17 = the comp community's
 //                        S3Native menu (PS3 period 0x0194FC94 16666 -> 16154 us), 1.56 = their RPCS3 trainer byte (16410 us)
@@ -25,12 +28,16 @@
 // reported (CONFIG lines) and ignored.
 #include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <system_error>
+#include <vector>
 
 namespace playtest_config {
 
@@ -38,6 +45,9 @@ namespace playtest_config {
 // rate clamps at 1.04 -> SetTimerHz((int)(1.04 * 60 + 0.5)) = 62 for normal pings; research/ONLINE_SPEED.md). The game-time
 // scale is 1 + percent / 100.
 inline constexpr double default_online_speed_percent = (62.0 / 60.0 - 1.0) * 100.0;
+
+// ==== exposure ==== HOST picture brightness (not a TU3 setting): EV stops on the game's frame exposure, its range and key step.
+inline constexpr float exposure_ev_min = -3.f, exposure_ev_max = 3.f, exposure_ev_step = 0.25f;
 
 struct Config {
     std::optional<float> max_fps;
@@ -48,6 +58,7 @@ struct Config {
     std::optional<std::string> controller_profile; // [controls]
     std::optional<bool> pad_trace;                 // [controls]
     std::optional<bool> v10_bounce_pop;            // ==== v10 bounce pop ====
+    std::optional<float> exposure_ev;              // ==== exposure ==== HOST, clamped to exposure_ev_min..max
 };
 
 inline const char* default_text =
@@ -67,6 +78,10 @@ inline const char* default_text =
     "# World objects (on / off): the bins, benches, newspaper boxes and other movable objects placed around the open-world\n"
     "# maps. off = the maps without them (objects you place yourself still work).\n"
     "world_dmos = on\n"
+    "\n"
+    "# Brightness (exposure) in stops, -3 to 3: 0 = the game's own picture, 1 = twice as bright, -1 = half as bright.\n"
+    "# The Up and Down arrow keys change it while you play (a quarter stop a press) and save it here.\n"
+    "exposure_ev = 0\n"
     "\n"
     "# Controllers. Xbox pads work as always. PlayStation pads (DualShock 4, DualSense, DualShock 3 with the DsHidMini\n"
     "# driver) work too, with RPCS3's default layout. To use your RPCS3 controller settings, copy what is inside RPCS3's\n"
@@ -156,6 +171,16 @@ inline Config load(const std::filesystem::path& path) {
         } else if (key == "v10_bounce_pop") {
             config.v10_bounce_pop = parse_bool(value);
             if (!config.v10_bounce_pop) std::cout << "CONFIG line " << number << ": v10_bounce_pop needs on or off, got \"" << value << "\"\n";
+        } else if (key == "exposure_ev") { // ==== exposure ====
+            try {
+                std::size_t used = 0;
+                const float ev = std::stof(value, &used);
+                if (used != value.size() || !std::isfinite(ev)) throw std::invalid_argument(value);
+                config.exposure_ev = std::clamp(ev, exposure_ev_min, exposure_ev_max);
+                if (*config.exposure_ev != ev) std::cout << "CONFIG line " << number << ": exposure_ev " << ev << " is outside -3..3, using " << *config.exposure_ev << '\n';
+            } catch (const std::exception&) {
+                std::cout << "CONFIG line " << number << ": exposure_ev needs a number of stops from -3 to 3 (0 = the game's picture), got \"" << value << "\"\n";
+            }
         } else {
             std::cout << "CONFIG line " << number << ": unknown setting \"" << key << "\"\n";
         }
@@ -167,8 +192,97 @@ inline Config load(const std::filesystem::path& path) {
               << ", debug_camera " << (config.debug_camera ? (*config.debug_camera ? "on" : "off") : "(unset)")
               << ", controller_profile " << (config.controller_profile && !config.controller_profile->empty() ? *config.controller_profile : "(unset)")
               << ", pad_trace " << (config.pad_trace ? (*config.pad_trace ? "on" : "off") : "(unset)")
-              << ", v10_bounce_pop " << (config.v10_bounce_pop ? (*config.v10_bounce_pop ? "on" : "off") : "(unset)") << '\n';
+              << ", v10_bounce_pop " << (config.v10_bounce_pop ? (*config.v10_bounce_pop ? "on" : "off") : "(unset)")
+              << ", exposure_ev " << (config.exposure_ev ? std::to_string(*config.exposure_ev) : "(unset)") << '\n';
     return config;
+}
+
+// ==== exposure ==== "+0.25", "0", "-1.5": the shortest of %.2f without trailing zeros, signed when not 0.
+inline std::string format_exposure_ev(float ev) {
+    if (std::fabs(ev) < 0.005f) return "0";
+    char text[32];
+    std::snprintf(text, sizeof text, "%+.2f", static_cast<double>(ev));
+    std::string s = text;
+    while (s.back() == '0') s.pop_back();
+    if (s.back() == '.') s.pop_back();
+    return s;
+}
+
+// ==== exposure ==== Writes `exposure_ev = <ev>` into the config file, keeping every other line, comment and the line endings: each
+// active exposure_ev line gets the new value (its inline comment stays); a file without one gets the key and a comment before its
+// first [section] line and the comment lines right above it (or at the end). Written to <file>.tmp, then renamed over the file.
+// False (and a CONFIG line) on failure.
+inline bool save_exposure_ev(const std::filesystem::path& path, float ev) {
+    std::vector<std::string> lines;
+    {
+        std::ifstream in(path, std::ios::binary);
+        if (!in) {
+            std::cout << "CONFIG " << path.string() << ": not readable, exposure_ev not saved\n";
+            return false;
+        }
+        std::string line;
+        while (std::getline(in, line)) lines.push_back(line); // a CRLF file keeps its '\r' on each line
+        if (!in.eof()) {
+            std::cout << "CONFIG " << path.string() << ": read error, exposure_ev not saved\n";
+            return false;
+        }
+    }
+    const bool crlf = !lines.empty() && !lines.front().empty() && lines.front().back() == '\r';
+    const std::string eol = crlf ? "\r" : "";
+    const std::string value = format_exposure_ev(ev);
+    bool found = false;
+    std::size_t first_section = lines.size();
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        std::string& line = lines[i];
+        const auto comment = line.find_first_of("#;");
+        const std::string active = trim(line.substr(0, comment));
+        if (active.empty()) continue;
+        if (active.front() == '[') {
+            first_section = std::min(first_section, i);
+            continue;
+        }
+        const auto equals = active.find('=');
+        if (trim(active.substr(0, equals)) != "exposure_ev") continue;
+        std::string rebuilt = "exposure_ev = " + value;
+        if (comment != std::string::npos) {
+            std::string tail = line.substr(comment);
+            if (!tail.empty() && tail.back() == '\r') tail.pop_back();
+            rebuilt += "  " + tail;
+        }
+        line = rebuilt + eol;
+        found = true;
+    }
+    if (!found) {
+        // Above the comment block that introduces the first section (the playtest's "# Controllers..." over [controls]).
+        while (first_section > 0 && first_section < lines.size()) {
+            const std::string above = trim(lines[first_section - 1]);
+            if (above.empty() || (above.front() != '#' && above.front() != ';')) break;
+            --first_section;
+        }
+        const std::vector<std::string> added{
+            "# Brightness (exposure) in stops, -3 to 3: 0 = the game's own picture. The Up and Down arrow keys change it in play." + eol,
+            "exposure_ev = " + value + eol, eol};
+        lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(first_section), added.begin(), added.end());
+    }
+    std::filesystem::path temp = path;
+    temp += ".tmp";
+    {
+        std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+        for (const auto& line : lines) out << line << '\n';
+        if (!out) {
+            std::cout << "CONFIG " << temp.string() << ": not writable, exposure_ev not saved\n";
+            return false;
+        }
+    }
+    std::error_code error;
+    std::filesystem::rename(temp, path, error);
+    if (error) {
+        std::filesystem::remove(temp, error);
+        std::cout << "CONFIG " << path.string() << ": could not replace the file, exposure_ev not saved\n";
+        return false;
+    }
+    std::cout << "CONFIG " << path.string() << ": exposure_ev = " << value << " saved\n";
+    return true;
 }
 
 } // namespace playtest_config

@@ -2593,7 +2593,7 @@ presets On Screen Help. Menu data comes from `python tools/menus/export_menu_dat
   seconds of a change (`PAD config reloaded`). Research: research/RPCS3_INPUT_CONFIG.md, research/RPCS3_PAD_HANDLERS.md.
 - **Keyboard (2026-11-08):** the game is played on the controller only. The keyboard keeps **F1** (hide / show the console
   window the launcher opened; an error exit shows it again), **F3** (frame-rate cap on / off), **Alt+Enter** (borderless window
-  on / off) and typing in the name / cheat-code boxes (letters, digits, Space, Shift, Backspace; Enter accepts, Esc cancels;
+  on / off), **Up / Down arrow** (picture exposure in play, 2026-11-11, see Exposure below), **F5** (1.0 bounce pop) and typing in the name / cheat-code boxes (letters, digits, Space, Shift, Backspace; Enter accepts, Esc cancels;
   Enter also accepts the startup profile / team name). Everything else was removed for the playtesters: Esc-to-quit, F8 replay, Space pause, N step, T / Back reset, H overlay, Q = LB, Delete, Tab / arrows /
   Enter / Backspace menu stand-ins, the keyboard drive, the startup screens' keyboard navigation and the DebugViewer keys
   (1-6 Z C G X J K R B O M V [ ] F L I P, WASD free camera, LMB pick: `DebugViewerOptions::debug_controls = false`; the world
@@ -2609,6 +2609,28 @@ presets On Screen Help. Menu data comes from `python tools/menus/export_menu_dat
   time runs `online_speed_percent` (default 3.33) faster than the clock. Flags after `--config` override it. CONFIG lines in
   the log report what was read. The `[dev]` section ("do not touch", testing settings): `online_speed_percent = 3.33` (default,
   TU3's 62 / 60; also `--online-speed-percent P`) and `debug_camera = on / off` (also `--debug-camera`).
+- **Exposure (config.ini `exposure_ev`, `--exposure-ev N`, Up / Down arrow in play; HOST, 2026-11-11):** picture brightness in EV
+  stops, -3..3, default 0 = the retail image bit for bit. The scale 2^EV multiplies the frame exposure the game feeds its lit
+  programs (`g_envattributes[2].x` = world exposure x basic exposure, push constant `extra.z` x `extra.y`): every native world
+  program (sky, water, trees, DMOs and skate.Park pieces included) and the native character, before the game's tone chain
+  (ToneOut), so bloom extraction and the colour cube see the brighter / darker scene like a change of the game's own exposure;
+  highlights roll off through ToneOut instead of clipping, and the grade stays the grade. The stand-ins that do not read that
+  input take the same scale through map.frag `s3_frame.host_exposure` (the approximate character before its tone chain; the
+  living-world pedestrian / vehicle stand-in and the glass response by sqrt(2^EV), their output being gamma-space). The HUD and
+  menus are not affected; the Create-A-Skater set is a 3D scene and is. With `--auto-exposure` the meter divides the user scale
+  out, so the adaptation keeps its own goal and the user offset stays on top. In play (no menu up) **Up** adds and **Down**
+  takes 0.25 EV (on the 0.25 grid; a held key repeats after 0.45 s every 0.12 s); the window title shows
+  `exposure +0.5 EV (Up/Down)` while it is not 0 (and for 3 s after a change), and the log an `EXPOSURE` line. A change is
+  written back to the `--config` file 0.75 s after the last press (and when the scene ends): only the `exposure_ev` line
+  changes (its inline comment stays); an older file without the key gets it, with a comment, above its first `[section]` and
+  the comment block over it (the playtest's "# Controllers..." stays with `[controls]`);
+  comments, other keys and CRLF / LF line endings stay. Order: the keys' value of this launch (it survives scene / map travel)
+  > `--exposure-ev N` > config.ini > 0. The arrows stay off (one `EXPOSURE keys off` line) while a Keyboard-handler player in
+  the RPCS3 input config binds Up or Down (RPCS3's keyboard default puts the D-pad there), so they never act as a D-pad and
+  an exposure key at once; the shipped `_internal\input_configs` has XInput players only. The TU3 Game Settings screens have
+  no brightness row (Video Calibration is three static pages), so there is no pause-menu slider: a row there would be an
+  invented label in a retail screen. `--exposure-key-test FRAME,STEPS` (hidden tests) makes STEPS Up (+) / Down (-) presses
+  from that presented frame, one a frame, through the same path. ctest `playtest_config_exposure` covers the read / write.
 - **Debug camera (`[dev] debug_camera = on`, HOST tool):** F2 freezes the game and flies a free camera on the controller (left
   stick moves along the view, right stick looks, RT / LT up / down, hold A x4, hold X x0.25). B or Esc spawns the skater on board
   below the camera, facing its heading, through the game's spawn-at-position path (the park editor exit's: AdjustSpawnPosition
