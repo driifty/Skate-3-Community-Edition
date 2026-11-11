@@ -47,6 +47,9 @@ all retail game files. What it holds (tools/private_build_bundle.py):
   census, navmesh, rain, roads and its peds / vehicles / AI skaters (with the
   pedestrians' low-detail models).
 - work/retail-ui: the retail front-end assets.
+- private/third-party/lua-5.1.5: the Lua source the missions runtime builds from.
+  BUILD_VIEWER.cmd then configures with SKATE3_BUILD_MISSIONS=ON (the deck viewer
+  needs it) and points the stock / scoring tests at the imported data.
 
 Converted inputs the game no longer reads are no longer exported: University.skate
 and the other maps, retail-sky, *.s3frames, the CAS clips / set map / thumbnails,

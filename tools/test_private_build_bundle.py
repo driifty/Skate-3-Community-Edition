@@ -21,6 +21,7 @@ class BundleTests(unittest.TestCase):
             self.put(self.source/'private'/name, b'runtime fixture\x00')
         self.put(self.source/'work/retail-ui/core_menu.apt', b'menu')
         self.put(self.source/'private/University.skate', b'converted map: not exported')
+        self.put(self.source/bundle.LUA/'src/lua.h', b'/* lua */')
         self.put(self.base/'image', b'image')
         self.put(self.base/'joystick/skater.pat', b'joystick')
         for name in bundle.GAME_DATA:

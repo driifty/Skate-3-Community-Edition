@@ -39,8 +39,9 @@ FEATURE_FILES = ['retail-water.s3water', 'retail-board/board-nativeframes.s3skat
 FEATURE_GLOBS = ['menu/*.txt', 'menu/teamlogos/*', 'npcs/pros_f/*.s3skater',
     'livingworld/*.s3aipath', 'livingworld/*.s3census', 'livingworld/*.s3navmesh', 'livingworld/*.s3rain', 'livingworld/*.s3roads',
     'livingworld/peds/*.s3skater', 'livingworld/peds/*.s3matx', 'livingworld/vehicles/*.s3skater', 'livingworld/vehicles/*.s3matx',
-    'livingworld/aiskaters/*.s3skater', 'livingworld/aiskaters/*.s3matx']
+    'livingworld/aiskaters/*.s3skater']  # the AI skaters have no .s3matx of their own
 FEATURE_SKIP = {'menu/tu3-mapped.bin'}  # comes from --exe-image
+LUA = 'private/third-party/lua-5.1.5'  # the missions runtime's Lua source (required: see export)
 
 def digest(stream):
     h = hashlib.sha256()
@@ -117,6 +118,9 @@ def export(args):
         if f.is_file(): add(f, 'private/'+name)
         elif name in FEATURE_FILES: print(f'WARNING: no private/{name}')
     tree(root/'work/retail-ui', 'work/retail-ui')
+    # The missions runtime's Lua 5.1.5 source (MIT; missions/CMakeLists.txt): Build-Viewer.ps1 builds with missions when it
+    # is there, as the source machine does; the deck viewer does not compile without them (SKATE3_HAS_MISSIONS).
+    tree(root/LUA, LUA)
     if 'private/joystick/skater.pat' not in sources: raise ValueError('Joystick source lacks skater.pat')
     if 'work/retail-ui/core_menu.apt' not in sources: raise ValueError('Menu source lacks core_menu.apt')
     if args.zip.exists(): raise ValueError('Refusing to overwrite existing bundle')
@@ -143,7 +147,8 @@ def import_bundle(args):
         entries = manifest['files']
         expected = {r['path'] for r in entries}
         required={'src/generated/'+n for n in GENERATED}|{'private/'+n for n in RUNTIME}|{'private/game-data/'+n for n in GAME_DATA}|{
-            'private/game-data/content/worldDIST_University.big','private/menu/tu3-mapped.bin','private/joystick/skater.pat','work/retail-ui/core_menu.apt'}
+            'private/game-data/content/worldDIST_University.big','private/menu/tu3-mapped.bin','private/joystick/skater.pat','work/retail-ui/core_menu.apt',
+            LUA+'/src/lua.h'}
         if not required.issubset(expected): raise ValueError('Bundle is missing required playtest inputs')
         if len({n.casefold() for n in expected}) != len(expected): raise ValueError('Case-colliding paths')
         if len(expected) != len(entries) or set(names) != expected|{'build-inputs-manifest.json'}:
