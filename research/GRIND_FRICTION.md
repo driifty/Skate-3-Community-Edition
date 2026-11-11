@@ -111,7 +111,12 @@ mass independently (I):
 
 ## 5. Open
 
-- What the user saw is not identified. Candidates outside the grind state: the approach (the port's air phase and KnownAir
+- **User, 2026-11-11 night: grind friction is still wrong when cavemanning** (off board, throw the board under you, land in a
+  grind); to start on 2026-11-12. Leads: in a run mount the board is pulled in at 9..22 m/s while the COM runs at 7..10 m/s
+  (research/SKATE3_PHYS_REPORT.md section 5), and a grind's entry velocity 1184 comes from the COM velocity 608: check what TU3
+  feeds there, the grind entry from 200 / 201 straight after a 500 / 501 mount, and the TU3 run mounts in tu3-20261031-182128
+  (rows 1130..1213, 1731..1818, 32238..32286, 8434..). None of the grinds measured above started from a caveman.
+- What the user saw is not identified beyond that. Candidates outside the grind state: the approach (the port's air phase and KnownAir
   lock-on give a different line and COM velocity than TU3 in replays: 182128 row 1240 sails over the ledge TU3 lands on), and
   the speed a grind starts with. A grind logged with the test build (time and place) would show whether friction is involved.
 - TU3Trace `yaw_deg` is 180 degrees from the port's deck +Z while riding forward (`make_replay.py` spawns along the travel).

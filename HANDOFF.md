@@ -15,8 +15,11 @@ NOT merged, NOT pushed. Write-up with every TU3 address: research/GRIND_FRICTION
   `--grind-friction-trace` (GRIND_FRICTION lines; the launcher turns it on), script command `TICK launch SPEED [HEADING]`.
 - Checked: Release build clean, ctest 168/168 (-j 1), the rail1923_side178 script identical to build-main's exe for all 420
   ticks, the launcher hidden for 240 frames (clean shutdown, 0 validation messages).
-- Open: what the user felt is not identified (the approach / air phase and KnownAir lock-on give TU3 replays a different line
-  and entry speed; a grind logged with the test build would tell). Seen in passing: main.cpp's revert calls 82C040F0(0) "zero
+- NEXT (user, 2026-11-11 night: "when cavemanning its still wrong well start on this tmr"): grinds entered by a caveman (off
+  board, throw the board under you, land in a grind) still feel wrong; start 2026-11-12. Leads: the run mount pulls the board in
+  at 9..22 m/s while the COM runs at 7..10 m/s, and the grind entry velocity 1184 comes from the COM velocity 608; TU3 run mounts
+  in tu3-20261031-182128 rows 1130..1213, 1731..1818, 32238..32286, 8434.. (research/GRIND_FRICTION.md section 5).
+- Open: the approach / air phase and KnownAir lock-on give TU3 replays a different line and entry speed. Seen in passing: main.cpp's revert calls 82C040F0(0) "zero
   linear drag" and zeroes the board's linear drag, but TU3's 0x82C040F0 only filters the truck steer angles.
 REPLAY EDITOR COLOUR EFFECTS + REPLAY SETTINGS DRAWN (2026-11-11 / 12, same side session, branch `replay-camera-menu`, on top of
 f0be197; user: "Do this task here"). MERGED into main as 421f526 on the user's "ye merge and clean up your code workspace and
