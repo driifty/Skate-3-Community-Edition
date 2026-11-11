@@ -1,3 +1,108 @@
+TEAM PACK SCHEMA 2 (2026-11-11, Claude coordinator; user: "is the shared build inputs still good" -> no (f3970f3, 2 Nov) ->
+"Yes, update it"). Commits 4b62e5d, 1f1aff8, 509d0f4 (main, not pushed). docs/TEAM_SETUP.md describes it.
+- tools/private_build_bundle.py: schema 2 (the importer refuses schema 1). Exports what current main reads: the retail
+  files unchanged under private/game-data (big/{db,miscboot,miscload,scene,shaders_final,fedynamic}.big, content/worldDIST_*,
+  proxy*_100_Proxy, createacharacter, livingworld, marquee, missions, parkassets, worlddmo .big, content/global_locators +
+  world, anim/cac_edit_*.abin, the DLC packs via --dlc as dlc/<hash>/*.big), src/generated (+ world/shadow_native.json),
+  the private runtime set from the slim playtest trace (living-world roads and the peds' .lod2 models included) and
+  private/third-party/lua-5.1.5 (required). Dropped: --map, University.skate and other maps, retail-sky, s3frames, CAS
+  clips / set map / thumbnails, parks, startup audio, deck / ollie profiles. MAKE_PACK.cmd passes the Xenia DLC folder.
+- scripts/Build-Viewer.ps1: SKATE3_BUILD_MISSIONS=ON when the Lua source is there (a clean BUILD_VIEWER build failed:
+  FreePlaySession::saved_unlocks is inside #if SKATE3_HAS_MISSIONS but used outside it, main.cpp ~1863: the deck viewer
+  does NOT compile with missions off; not fixed), SKATE3_STOCK_ASSET_ROOT / SKATE3_SCORING_DB from the imported data.
+- scripts/Run-Viewer.ps1 (VIEW_SKATER): University by name when private/game-data has worldDIST_University.big (no
+  .skate needed); passes --game-data private/game-data/big. Without --game-data the viewer looked in ../data (no dropper,
+  no park templates, no world objects) and CRASHED loading the Zen DLC world (log stops after NATIVE_DMO materials;
+  not investigated).
+- Pack: private\sharing\skate3-build-inputs-509d0f4.zip (schema 2, 2320 files, 3.77 GB; game-data 62 files = the playtest's). Drafts 4b62e5d / 1f1aff8 deleted; the old f3970f3 pack is still there. Teammates need main pushed (new importer, BUILD_VIEWER / VIEW_SKATER) before importing it with --replace.
+- Checked from a clean detached checkout OUTSIDE Native build (M:\S3PK\skate3, removed after): import 2320 inputs OK,
+  BUILD_VIEWER.cmd build clean, ctest 133/133 (the other suites need research/private files the pack doesn't carry);
+  hidden muted runs with VIEW_SKATER's arguments (University, Edit Skater Finish -> CAS_PHOTO saved / shown, DownTown
+  living world, Danny Way + Zen DLC worlds, park editor): every run SHUTDOWN clean, the same problem lines as the
+  playtest's runs of each scenario (0 new).
+- Found on the way: the dev tree has the pedestrians' low-detail models (livingworld/peds/*.lod2.s3skater), 6 more AI
+  skaters (ai_skater_04..09) and more vehicles (mongo_patrol_01, reda_car, suv_01 / 02, ...) that the playtest never shipped (its living world came from an older hand-picked set).
+
+PLAYTEST BUILD 654014 (2026-11-11, Claude coordinator; user: "lets build the new playtest with stuff thats currently in main
+now"): build-dist\Skate3Native-playtest refreshed in place, NOT zipped.
+- _internal\skate3_deck_viewer.exe = build-main 9715d3b (cas-skater-photo merged; md5 0b331f0b8378, was 00cde9621556 = 236133);
+  Release build clean, ctest 168/168 (-j 1).
+- Data: + _internal\private\game-data\big\fedynamic.big (retail, 28.7 MB, from skate 3 data\game\data\big): the card
+  photo's background and the CAS part thumbnails now read it. - _internal\private\menu\cas\thumbs (2099 converted .rx2,
+  34 MB; no longer read) moved to the coordinator scratchpad playtest-before-654014 with the old exe / launch.bat / README /
+  config.ini. NOTE: a playtest inside the dev tree finds `skate 3 data` by walking up (cas_sources up()), so a missing
+  retail big only shows on a copy outside the repo: check there.
+- launch.bat BUILD_ID 654014; README title / console line, a NEW in 654014 list (card photo, item icons), the Edit Skaters
+  line no longer says the picture is taken 1.5 s after a map loads. config.ini unchanged (no new settings).
+- Verified on M:\S3T\slim (outside the dev tree, synced to 654014): Edit Skater Finish logs CAS_PHOTO team_profile_00 / captured / saved to TeamData slot 1, the next scene CAS_PHOTO shown (card screenshot: photo on the teal background, board upright); CAS_THUMBS from private\game-data\big/fedynamic.big (the copy has no menu\cas\thumbs); a University run; run.bat --hidden --no-controller --frames 300: console = the build line only, exit 0, SHUTDOWN clean, 0 validation messages.
+- Discord changelog since 430589 (two messages, each < 2000 chars): build-dist\discord-changelog-654014.md (ignored).
+
+SKATER PHOTO ON THE EDIT SKATERS CARDS (2026-11-11, Claude side session, branch `cas-skater-photo` off main 8878408, worktree
+`..\skate3-cas-skater-photo`, build `.TESTING BUILDS\builds\cas-skater-photo`, launcher `.TESTING BUILDS\cas-skater-photo.bat`; user:
+"look into the icons the photos that show up on the edit skater menu that shows the skater ... the render is still correct").
+MERGED into main on the user's "looks good merge and delete the branch and testing folder" (rebased onto 8bb31d5 first), NOT
+pushed; branch, worktree, test build + launcher and the scratch run folder removed. Write-up with addresses and R / I / P labels:
+research/CAS_SKATER_PHOTO.md.
+- TU3: the card shows a SAVED photo (TeamData slot 2N + 1, 128 x 256 A8R8G8B8), taken when Edit Skater finishes (825372F8 ->
+  827CB3B8 -> render thread SkaterPresentationPhoto 8278E960 -> PhotoEffects 827E23B0 -> TeamManager 827CB700). Data-driven: db.big
+  `skater_photo.team_profile_0N` (eye / look-at / 45 deg / clear colour / background fedynamic.big
+  `data/fe/source/images/photo/team_profile_background_N.rx2` / cac_body `single_pose_*` -> CAS_Single_Pose_N / render location
+  cas_photo) and `photo_effects.team_profile` (crop 460,0 360x720 of a 1280x720 frame, bilinear to 128x256). No post effects.
+  User saves' slots decode to exactly that card (background + frame + skater + board).
+- Port: assets/skater_photo.{hpp,cpp} (records from db.big at run time, crop / extract / TeamData slot / camera), cas_photo.hpp
+  (pose from data/anim/cac_edit_*.abin at run time), FrameParams::backdrop (renderer: drawn first in the scene pass), DebugViewer::
+  set_photo_frame (skater-only frame, no post), save_hooks read_team_slot / collect_team_slot, main.cpp "skater photo" (Finish waits
+  for the photo, then the card shows it and the profile keeps it; the old HOST gameplay-frame portrait is removed).
+- CAS part thumbnails (follow-up, user: "Do this task here"): PauseMenuHost reads `data/fe/cas/<name>.rx2` from the retail
+  big/fedynamic.big at run time (found by assets::find_cas_game_file, as the rest of Edit Skater), then the DLC packs as before;
+  `private/menu/cas/thumbs` (tools/cas/cas_export.py) is no longer read (log `CAS_THUMBS from ...`). Sponsor logos still come from
+  work/retail-ui. research/CAS_SKATER_PHOTO.md 6, installer_manifest entry. Checked: hidden run with the thumbs folder absent,
+  Edit Skater > Slappy's > Hats (`--menu-input "150:select|100:down,130:select,190:select"`): the grid's 400x390 px are identical
+  to main's build-main exe reading the folder (0 differing pixels; research/private/cas_skater_photo/cas_thumbs_vs_main_2026-11-11.png);
+  Release build clean, ctest 166/166 serial. DLC-only thumbnails not exercised in that run (same fallback code as before).
+- Also: the photo pose uses cas-retail-direct's `PartCoverage::leading` (this branch's own copy of it was dropped in the rebase);
+  installer_manifest entries (retail-direct); research/PAUSE_SUBMENUS.md portrait paragraph; research/RETAIL_DIRECT.md thumbnails
+  item marked done. After the rebase: Release build clean, ctest (see the merge line below), hidden photo + thumbnail runs repeated.
+- Checked: fresh Release build of `.TESTING BUILDS\builds\cas-skater-photo` clean; ctest 166/166 serial (165/166 at --parallel 4:
+  animation_pose_candidate failed once under load and passes alone); new skater_photo_tests (retail db.big + fedynamic.big).
+  Run-time pose decode = tools/cas/bake_cas_clip.py's bake of CAS_SINGLE_POSE_5 within 4e-7. Hidden run from a scratch run folder
+  (`..\skate3-cas-photo-run`, private\cas and the profile copied; Finish writes there): Edit Skaters > Edit Skater > Back > Yes ->
+  `CAS_PHOTO team_profile_00 ... saved to the profile's TeamData slot 1`, next scene `shown from the profile's TeamData slot 1`,
+  validation 0. Comparison sheet research/private/cas_skater_photo/compare_2026-11-11.png: matches TU3's own member-0 photos
+  (teal background_0, frame, CAS_Single_Pose_5, framing). The user's reference is teammate 1's card (background_1, Pose_2).
+- Not tried by hand: a visible window (the photo frame shows for one frame as Edit Skater closes: HOST), a female skater (bank
+  cac_edit_female, pose not compared), a non-16:9 window (logged, the crop is stretched). P: cas_photo's sun / 828012D0 light rig,
+  shadows off in the photo, W = HIPS fitted to TU3's photos. Not done: team_banner / cas_profile photos, teammates 1..4, a photo
+  for a profile that never finished Edit Skater (empty card, as TU3 with an empty slot).
+
+PLAYTEST BUILD 236133 (2026-11-11, Claude coordinator; user: "edit skater is done now, can we push that in and rebuild the
+playtest also in game data ... lets remake the game data folder from scratch cause the zip seems to be getting quite large"):
+- cas-retail-direct merged (d62973e; build-main Release clean, ctest 167/167 run -j 1) and pushed with everything before it.
+- build-dist\Skate3Native-playtest REBUILT FROM SCRATCH, NOT zipped: 10.8 GB / 22981 files -> 4.56 GB / 4242 files. The old
+  folder (build-dist\Skate3Native-playtest.old-104707) was deleted on the user's "Delete it".
+- Method: a copy outside the dev tree (M:\S3T\full) with every file's LastAccessTime reset to 2020, then 31 hidden muted runs
+  of the new exe (University, University + living world, DownTown living world, all 9 other base maps, all 7 DLC worlds,
+  Edit Skater via Team > Edit Skater with a skin change + save, the Spawn Skater picker on the set map (rows 2/5/9 -> pros),
+  the park editor (StartPark --dropper-open-at), menus MyCareerTeam / Extras). Files whose access time moved = read.
+- Kept: everything read, plus whole folders whose files depend on the player's choice: private\game-data (retail bigs,
+  DLC), livingworld, npcs, menu (minus cas\attrib.txt / parts.txt / gestures), mission-data, missions, hud-data,
+  retail-board, stock, work\retail-ui, the installation's assets\private\stock\data\{anim,state,joystick,camera} and
+  particles, input_configs, recomp-mod, recordings, game_data\profile, private\cas record / profile / custom.*.
+- Dropped: installation maps\*.skate (859 MB; native world streams read only the name), assets\private\customisation (2.3 GB)
+  and assets\private\audio (1.3 GB) (only Windows media indexing touched random PNG / WAV files there; a fixed-camera
+  skater shot full vs slim shows only pose-edge noise, same textures), private\maps (455 MB), parks (498 MB), *.s3frames,
+  retail-sky, private\cas preview cache (508 MB) + CreateSkater.skate + clips / sqt, vulkan caches, the unused installation
+  folders (native-*, menu-movies, hud, session-marker, default_skater, skater.glb).
+- Added: private\game-data\anim\cac_edit_{male,female}.abin from the retail anim folder (Edit Skater no longer uses the
+  installation copy).
+- _internal\skate3_deck_viewer.exe = build-main d62973e (md5 00cde9621556). launch.bat: BUILD_ID 236133; the installation is
+  found by assets\private\stock\data\state\ActionGraph_OnBoard.stategraph (old University.skate checks kept as fallback);
+  --mute-audio kept. config.ini: new default text with the tester's values kept (online_speed on, debug_camera on) +
+  v10_bounce_pop / world_dmos / exposure_ev. README: build 236133, the new settings and a NEW in 236133 list.
+- Verified from M:\S3T\slim: run.bat console = the build line only, exit 0, University from the world stream without the
+  .skate; the same 31 scenarios: no new problem lines vs the full build, same worlds / Edit Skater set / pros / living world
+  loads, every run SHUTDOWN clean. M:\S3T (the two trace copies, ~15 GB) still needs deleting (the harness blocked the rm).
+
 Latest checkpoint (2026-11-11, retail stats, Codex goal still ACTIVE): `research/RETAIL_STATS.md` accepted challenge payouts and frontend discovery. Accepted Career wins now use original challenge reward blocks for live board sales, cash and the stats balance. Existing saves retain their tiers, payout buckets and opaque leaves. Generic wins supply tier 0. `PauseMenuHost` discovers original `core_menu` directly, and no extracted APT gate is required. Standalone original BIG/XEX/TU3 movie/save checks, first and upgrade payouts, headless frontend host and scratch career-save regressions passed. Release viewer `cmake --build build-vulkan-debug --config Release --target skate3_deck_viewer --parallel 4` passed (exit 0), `build-vulkan-debug/tools/deck_viewer/Release/skate3_deck_viewer_grind_audio.exe`, 14,385,664 bytes, SHA-256 4F4042340EB2DB870988A5D955866548F230FA5AEEABD8E430840465E59A3A07. Remaining: live HoM/injuries and collision writers, killed-it result signal, other gameplay producers and exact formatting/loading parity. No viewer launch, commit, push or RPCS3 changes. Audit snapshot `private/mission-audit-backups/20261111-160318-131`. Prior entries below preserved.
 
 Latest checkpoint (2026-11-11, retail stats, Codex goal still ACTIVE): `research/RETAIL_STATS.md` Career, object movement, invert and fresh-save checkpoint. The Career Profile reads the original DB vault banks and live board-sales and completion totals. Edit Skater, DMO movement and invert have real producers. Fresh HoM records carry native reset sentinels and timestamps. Outstanding: live Hall of Meat injuries/results, collision and other producer parity, new challenge payouts and killed-it tiers, retail loading module selection, and exact locale formatting. The standalone retail movie/save check passed with the original BIG/XEX/TU3. Both Release scoring checks passed. Release viewer `cmake --build build-vulkan-debug --config Release --target skate3_deck_viewer --parallel 4` passed (exit 0), `build-vulkan-debug/tools/deck_viewer/Release/skate3_deck_viewer_grind_audio.exe`, 14,375,424 bytes, SHA-256 56F50D431F2368F2E2736EB488D8092276551E74611FA9C694024FBB317E1DD7. No viewer launch, commit, push or RPCS3 changes. Protected audit snapshot `private/mission-audit-backups/20261111-160318-131`. Prior entries below preserved.

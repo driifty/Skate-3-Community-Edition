@@ -352,6 +352,12 @@ public:
     void request_screenshot(std::filesystem::path);
     // Capture the next frame's internal render image into memory; the callback runs once that frame is drawn.
     void request_capture(std::function<void(const render::Capture&)>);
+    // ==== skater photo ==== (research/CAS_SKATER_PHOTO.md) while set, frames draw TU3's photo: the skater and board only (no map,
+    // UI, ribbons, shadows or post effects), cleared to `clear_colour` with `backdrop` (world-space UI-textured triangles) drawn
+    // first. The host sets the camera and the pose, requests a capture, then clears it with std::nullopt.
+    struct PhotoFrame { std::array<float, 3> clear_colour{}; std::vector<render::RibbonVertex> backdrop; };
+    void set_photo_frame(std::optional<PhotoFrame>);
+    float render_aspect() const; // internal image width / height (the projection's aspect)
     // Replace the pixels of an uploaded UI texture slot (zero-based, same dimensions).
     void update_ui_texture(std::uint32_t slot, const assets::SkateTexture&);
     void request_close();

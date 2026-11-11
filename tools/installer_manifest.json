@@ -280,6 +280,16 @@
           "verification": "Release skate3_retail_stats_tests checks archive-backed core_menu discovery, language, tiploader and offline_skateProfile. The headless trick-display test passes through PauseMenuHost."
         },
         {
+          "path": "data/big/db.big (skater_photo, photo_effects, cac_body single_pose_*), data/big/fedynamic.big (data/fe/source/images/photo/team_profile_background_*.rx2), data/anim/cac_edit_male.abin, data/anim/cac_edit_female.abin",
+          "status": "retail-direct",
+          "used_by": "the Edit Skaters card photo (assets/skater_photo.hpp, tools/deck_viewer/cas_photo.hpp; research/CAS_SKATER_PHOTO.md); the finished photo is kept in the profile's TeamData slot 1"
+        },
+        {
+          "path": "data/big/fedynamic.big (data/fe/cas/**.rx2) and the DLC packs' data/fe/cas",
+          "status": "retail-direct",
+          "used_by": "the Create-A-Skater part thumbnails (viewer/examples/pause_menu_host.hpp cas_image_bytes; replaces private/menu/cas/thumbs from tools/cas/cas_export.py)"
+        },
+        {
           "path": "work/retail-ui/*",
           "status": "scripted-external",
           "producer": "tools/prepare_pause_menu.py (imports tools.owned_game.big.BigArchive from sibling Rust reference)",

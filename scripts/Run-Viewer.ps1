@@ -18,9 +18,15 @@ $exe=switch($Mode){
     default{Join-Path $buildRoot 'viewer/Release/skate3_viewer.exe'}
 }
 if(-not (Test-Path -LiteralPath $exe -PathType Leaf)){throw 'Viewer not built. Run BUILD_VIEWER.cmd first.'}
+$virtualMap=$false
 if(-not $Map){
     $localMap=Join-Path $projectRoot 'private/University.skate'
+    $retailWorld=Join-Path $projectRoot 'private/game-data/content/worldDIST_University.big'
     if(Test-Path -LiteralPath $localMap -PathType Leaf){$Map=$localMap}
+    elseif(Test-Path -LiteralPath $retailWorld -PathType Leaf){
+        # The team pack (docs/TEAM_SETUP.md): University streams from the retail world .big; the viewer uses only the map's name.
+        $Map=$localMap;$virtualMap=$true
+    }
     else{
         $installRoot=Join-Path $projectRoot '../recomp build/data/installations'
         $maps=@(if(Test-Path -LiteralPath $installRoot){
@@ -38,7 +44,7 @@ if(-not $Map){
         }
     }
 }
-if(-not(Test-Path -LiteralPath $Map -PathType Leaf)){throw "Map file not found: $Map"}
+if(-not $virtualMap -and -not(Test-Path -LiteralPath $Map -PathType Leaf)){throw "Map file not found: $Map"}
 $viewerArgs=@($Map)
 if($Mode -eq 'Deck'){
     $jumpProfile=Join-Path $projectRoot 'private/board-v4.s3deck'
@@ -47,6 +53,10 @@ if($Mode -eq 'Deck'){
     if(-not(Test-Path -LiteralPath $deckProfile -PathType Leaf)){throw 'Board profile missing. Generate private/board.s3deck with skate3_board_profile, or pass -Profile for a deliberate free-deck test.'}
     $viewerArgs=@($deckProfile,$Map)
     if($PhysicalSkater){$viewerArgs+='--physical-skater'}
+    # The team pack's retail .bigs (docs/TEAM_SETUP.md), passed as the playtest does: the park dropper / templates, the
+    # Replay Editor's camera shakes and the CAS set read them through --game-data (else the viewer looks in ../data).
+    $gameBig=Join-Path $projectRoot 'private/game-data/big'
+    if(Test-Path -LiteralPath (Join-Path $gameBig 'db.big') -PathType Leaf){$viewerArgs+=@('--game-data',$gameBig)}
     if($Msaa -gt 0){$viewerArgs+=@('--msaa',"$Msaa")}
 }
 elseif($PhysicalSkater){throw '-PhysicalSkater requires -Mode Deck'}

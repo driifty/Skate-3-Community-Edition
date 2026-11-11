@@ -233,6 +233,10 @@ struct FrameParams {
     // 0xFFFFFFFF), drawn at the end of the scene pass, with depth state 0x83067B48 (z test LESSEQUAL = reverse-Z GREATER_OR_EQUAL,
     // z write), the FE alpha blend 0x83068094 and no culling (simpledraw's 830782DC). Needs upload_ui_textures.
     std::span<const RibbonVertex> park_gizmo;
+    // ==== skater photo ==== (research/CAS_SKATER_PHOTO.md) world-space triangles with UI textures drawn FIRST in the scene pass
+    // (before the map and the characters) with the park gizmo's pipeline: the photo's background behind the skater.
+    // Needs upload_ui_textures.
+    std::span<const RibbonVertex> backdrop;
     // The constant blocks of the RibbonBatch::spline_block batches (spline_defaultVS run on the GPU, ribbon_spline.vert).
     std::span<const SplineBlock> ribbon_splines;
     // The skate.Park ribbon labels (0x82869488, after the gizmo in 0x8277F838: the scene target, before the post effects): glyph quads as

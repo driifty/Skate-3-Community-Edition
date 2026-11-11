@@ -554,6 +554,7 @@ struct DebugViewer::Impl {
     int screenshot_index = 0, resize_step = 0;
     std::optional<std::filesystem::path> pending_screenshot;
     std::function<void(const Capture&)> pending_capture; // request_capture (host portrait pass)
+    std::optional<DebugViewer::PhotoFrame> photo_frame; // ==== skater photo ==== set_photo_frame: the next frames draw the photo
     // World auto exposure (research/AUTO_EXPOSURE.md). Tuning RECOVERED from db.big rendering/auto_exposure (min 0.75, max 2.5,
     // target luminance 0.25, damping 0.5); the metering is HOST: every 15th frame a readback of the internal image, each
     // channel inverted through the map shader's tone_out, log-averaged, divided by the exposure it was drawn with.
@@ -2347,6 +2348,29 @@ struct DebugViewer::Impl {
             params.park_shadow.projected_rows = world_lighting->projected_rows;
         }
         if(!preview_visible){params.show_board=false;params.show_skater=false;params.shadows.enabled=false;params.deck_occlusion.enabled=false;}
+        std::vector<FrameParams::ActorView> photo_hidden_actors;
+        std::optional<FrameParams> photo_params;
+        if (photo_frame) { // ==== skater photo ==== TU3 82790000 draws the skater entity's own draw list into the photo target:
+            // no world, no UI, no post effects (bloom / scene multiplier / colour cube), after 82790158's clear + background
+            // (research/CAS_SKATER_PHOTO.md 3). Shadows are off (P), the HOST user exposure is 1. A copy: `params` persists.
+            auto& q = photo_params.emplace(params);
+            q.show_map = false;
+            q.show_collision = q.show_gizmos = false;
+            q.debug_tested = {};
+            q.debug_on_top = {};
+            q.ribbons = {}; q.ribbon_batches = {}; q.ribbon_splines = {};
+            q.park_gizmo = {}; q.park_labels = {};
+            q.ui = {};
+            q.screen_blur.enabled = false; q.park_items.blur.enabled = false;
+            q.bloom.enabled = false; q.bloom.native_output = false;
+            q.shadows.enabled = false; q.world_shadow.pass = q.world_shadow.draw = false; q.park_shadow.draw = false;
+            q.deck_occlusion.enabled = false;
+            q.user_exposure = 1.f;
+            photo_hidden_actors.assign(q.actor_instances.size(), FrameParams::ActorView{});
+            q.actor_instances = photo_hidden_actors;
+            q.clear_colour = photo_frame->clear_colour;
+            q.backdrop = photo_frame->backdrop;
+        }
         if(options.defer_character_presentation&&character&&character_poses.empty())return true;
         const auto stream_began = std::chrono::steady_clock::now();
         stream_world_textures();
@@ -2405,7 +2429,7 @@ struct DebugViewer::Impl {
                 }
             }
         }
-        if (renderer->draw_frame(params, pending_screenshot || pending_capture ? &capture : nullptr)) {
+        if (renderer->draw_frame(photo_params ? *photo_params : params, pending_screenshot || pending_capture ? &capture : nullptr)) {
             ++presented;
             if (frame_times) { // SKATE3_FRAME_TIMES: presented, interval ms, stream bytes uploaded this frame, streamed MB, loaded Tex cells
                 const auto frame_now = std::chrono::steady_clock::now();
@@ -2671,6 +2695,11 @@ bool DebugViewer::character_pose_ready() const {return !impl_->character || impl
 std::optional<RayHit> DebugViewer::last_pick() const { return impl_->pick; }
 void DebugViewer::request_screenshot(std::filesystem::path p) { impl_->pending_screenshot = std::move(p); }
 void DebugViewer::request_capture(std::function<void(const render::Capture&)> done) { impl_->pending_capture = std::move(done); }
+void DebugViewer::set_photo_frame(std::optional<PhotoFrame> photo) { impl_->photo_frame = std::move(photo); } // ==== skater photo ====
+float DebugViewer::render_aspect() const {
+    const auto e = impl_->renderer->render_extent();
+    return e.height ? static_cast<float>(e.width) / static_cast<float>(e.height) : 16.f / 9.f;
+}
 void DebugViewer::update_ui_texture(std::uint32_t slot, const assets::SkateTexture& texture) { impl_->renderer->update_ui_texture(slot, texture); }
 void DebugViewer::request_close() { impl_->window->close(); }
 std::uint64_t DebugViewer::presented_frames() const { return impl_->presented; }

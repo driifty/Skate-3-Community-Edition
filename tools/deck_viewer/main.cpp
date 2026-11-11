@@ -67,6 +67,9 @@
 #include "skate3/assets/game_data.hpp" // ==== missions ==== ai_skater rubber-band fields
 #include "session_marker.hpp" // ==== session marker ====
 #include "cas_live_skater.hpp" // ==== Create-A-Skater ====
+#include "cas_photo.hpp" // ==== skater photo ====
+#include "skate3/assets/skater_photo.hpp" // ==== skater photo ====
+#include "skate3/render/png_writer.hpp" // ==== skater photo ==== SKATE3_PHOTO_DUMP
 #include "skate3/anim/animation_banks.hpp"
 #include "skate3/anim/animation_frames.hpp"
 #include "skate3/anim/pose_math.hpp"
@@ -285,6 +288,100 @@ static std::array<float,6> cas_custom_graphic(const std::array<float,4>& p){
 // "skate 3 data/game/data" up the tree; createacharacter.big beside them (content/), in the playtest's game_data (content/ or
 // loose), else up the tree.
 static viewer::host::CasLiveSkater& cas_live_skater(){static viewer::host::CasLiveSkater s;return s;}
+// ==== skater photo ==== TU3's Edit Skaters card photo (research/CAS_SKATER_PHOTO.md). Edit Skater's Finish (825372F8) requests the
+// player's `team_profile_00` photo before the set closes; SkaterPresentationPhoto renders it (pose, camera, background, no post)
+// and TeamManager 827CB700 stores it in TeamData slot 1, saved with the profile; the team screen shows the saved slot (82640EB0).
+// Here: the pose is held for a few frames (the presentation interpolates), then one frame is drawn as the photo and captured.
+struct CasPhotoJob {
+    static constexpr int kHold = 4;  // frames with the photo pose before the photo frame
+    int step = 0;                    // 0 idle, 1..kHold posing (the photo frame at kHold), kHold + 1 waiting for the capture
+    bool exit_after = false;         // Edit Skater's Finish waits for it
+    bool done = false;
+    assets::SkaterPhotoSpec spec;
+    std::vector<anim::Sqt> locals;   // the photo pose, CAS clip bone order
+    assets::SkateTexture backdrop;   // the background at the reserved slot's size
+    std::optional<render::FreeFlyCamera> camera;
+    std::optional<std::vector<std::uint8_t>> photo; // the finished photo (spec width x height RGBA)
+};
+static CasPhotoJob& cas_photo(){static CasPhotoJob j;return j;}
+// The photo's data, pose and background from the retail files (db.big, data/anim/cac_edit_*.abin, fedynamic.big).
+static void start_cas_photo(CasPhotoJob& job,const std::filesystem::path& big_dir,const std::vector<std::string>& bones,bool male,
+                            std::uint32_t slot_width,std::uint32_t slot_height){
+    const auto game_file=[&](const std::string& relative){ // the game's data folder as the CAS finds it (cas_sources.hpp)
+        auto path=assets::find_cas_game_file(relative,big_dir);
+        if(path.empty())throw std::runtime_error("the game's "+relative+" was not found");
+        return path;};
+    const auto db=assets::load_attrib_database(game_file("big/db.big"));
+    job.spec=assets::load_skater_photo(db,"team_profile",0); // member 0: the player (the port's team has one active member)
+    const auto bank=game_file(std::string("anim/")+(male?"cac_edit_male.abin":"cac_edit_female.abin"));
+    auto pose=viewer::host::cas_photo_pose(bank,job.spec.pose_animation,male?"CAC_MALE":"CAC_FEMALE",bones);
+    job.locals=std::move(pose.locals);
+    {char* e=nullptr;std::size_t n=0;if(_dupenv_s(&e,&n,"SKATE3_PHOTO_DUMP")==0&&e&&*e){ // HOST diagnostic: the pose's locals (bone t q s)
+        std::ofstream out(std::string(e)+".pose.txt");
+        for(std::size_t b=0;b<job.locals.size();++b){const auto& s=job.locals[b];out<<b<<' '<<bones[b];
+            for(const float v:{s.translation[0],s.translation[1],s.translation[2],s.rotation[0],s.rotation[1],s.rotation[2],s.rotation[3],s.scale[0],s.scale[1],s.scale[2]})out<<' '<<v;out<<'\n';}
+    }std::free(e);}
+    const assets::BigArchive fe(game_file("big/fedynamic.big"));
+    const auto* entry=fe.find(job.spec.background_archive_path());
+    if(!entry)throw std::runtime_error("no "+job.spec.background_archive_path()+" in fedynamic.big");
+    auto decoded=assets::decode_rx2_ui_textures(fe.read(*entry),job.spec.background);
+    if(decoded.empty())throw std::runtime_error(job.spec.background+" did not decode");
+    const auto& src=decoded.front();
+    job.backdrop.name="photo:backdrop";job.backdrop.width=slot_width;job.backdrop.height=slot_height;
+    job.backdrop.rgba.resize(static_cast<std::size_t>(slot_width)*slot_height*4);
+    for(std::uint32_t y=0;y<slot_height;++y)for(std::uint32_t x=0;x<slot_width;++x){ // the authored art is the slot's size; else nearest (HOST)
+        const auto sx=std::min(src.width-1,x*src.width/slot_width),sy=std::min(src.height-1,y*src.height/slot_height);
+        std::copy_n(&src.rgba[(static_cast<std::size_t>(sy)*src.width+sx)*4],4,&job.backdrop.rgba[(static_cast<std::size_t>(y)*slot_width+x)*4]);
+    }
+    std::cout<<"CAS_PHOTO "<<job.spec.name<<": pose "<<job.spec.pose_animation<<" (end of "<<pose.frames<<" frames"<<(pose.looping?", looping":"")
+             <<(pose.prefix_parts?", leading parts":"")<<") from "<<bank.filename().string()<<", background "<<job.spec.background<<' '<<src.width<<'x'<<src.height
+             <<", eye "<<job.spec.eye[0]<<','<<job.spec.eye[1]<<','<<job.spec.eye[2]<<" look-at "<<job.spec.look_at[0]<<','<<job.spec.look_at[1]<<','<<job.spec.look_at[2]
+             <<", fov "<<job.spec.fov_degrees<<", location "<<job.spec.render_location<<", crop "<<job.spec.crop.x<<','<<job.spec.crop.y<<' '<<job.spec.crop.w<<'x'<<job.spec.crop.h
+             <<" -> "<<job.spec.width<<'x'<<job.spec.height<<'\n';
+    job.step=1;
+}
+// A clip local as the host's column-major matrix (the scene's mat_of(anim::sqt_to_matrix(..))).
+static Mat4 cas_photo_matrix(const anim::Sqt& s){
+    const auto g=anim::sqt_to_matrix(s);Mat4 m{};
+    for(unsigned c=0;c<4;++c)for(unsigned r=0;r<3;++r)m[c*4+r]=g[c][r];
+    m[15]=1.f;return m;
+}
+// The photo camera from the pose's HIPS (the frame W, research/CAS_SKATER_PHOTO.md 3) under the set's presentation root.
+static render::FreeFlyCamera cas_photo_camera(const CasPhotoJob& job,const Mat4& root,const std::vector<std::string>& bones,const std::vector<int>& parents){
+    std::vector<Mat4> g(job.locals.size());
+    std::size_t hips=g.size();
+    for(std::size_t b=0;b<g.size();++b){g[b]=cas_photo_matrix(job.locals[b]);if(parents[b]>=0)g[b]=multiply(g[static_cast<std::size_t>(parents[b])],g[b]);if(bones[b]=="HIPS")hips=b;}
+    if(hips==g.size())throw std::runtime_error("the CAS clip has no HIPS bone");
+    const Mat4 w=multiply(root,g[hips]);
+    std::array<float,16> frame{};std::copy(w.begin(),w.end(),frame.begin());
+    const auto pc=assets::photo_camera(frame,job.spec);
+    render::FreeFlyCamera cam;
+    cam.position={pc.position[0],pc.position[1],pc.position[2]};
+    cam.look_at({pc.position[0]+pc.forward[0],pc.position[1]+pc.forward[1],pc.position[2]+pc.forward[2]});
+    cam.fov_y=pc.host_fov_y;cam.near_plane=job.spec.near_plane;
+    // the photo's up (the look-at basis' y) as the roll about the view direction: the sign that reproduces it in view()
+    const Vec3 f=cam.forward(),want{pc.up[0],pc.up[1],pc.up[2]};
+    const Vec3 world_up{0.f,1.f,0.f};
+    const Vec3 u0=normalize(world_up-f*dot(world_up,f));
+    const float angle=std::atan2(dot(cross(u0,want),f),dot(u0,want));
+    float best=-2.f;float best_roll=0.f;
+    for(const float roll:{angle,-angle}){cam.roll=roll;const auto v=cam.view();const float match=v[1]*want.x+v[5]*want.y+v[9]*want.z;if(match>best){best=match;best_roll=roll;}}
+    cam.roll=best_roll;
+    return cam;
+}
+// The background quad: the crop rect of the frame (827E35B8) far behind the skater, texture (0,0) at the rect's top left.
+static std::vector<render::RibbonVertex> cas_photo_backdrop(const render::FreeFlyCamera& cam,float aspect,const assets::SkaterPhotoSpec& spec,std::uint32_t texture){
+    const auto r=assets::photo_crop_fractions(spec.crop);
+    const auto v=cam.view(); // rows: right, up, -forward
+    const Vec3 right{v[0],v[4],v[8]},up{v[1],v[5],v[9]},forward=cam.forward();
+    const float half_h=std::tan(cam.fov_y*.5f),half_w=half_h*aspect,distance=100.f;
+    const auto corner=[&](float fx,float fy){const float nx=2.f*fx-1.f,ny=1.f-2.f*fy;
+        return cam.position+(forward+right*(nx*half_w)+up*(ny*half_h))*distance;};
+    const auto vertex=[&](float fx,float fy,float u,float t){const Vec3 p=corner(fx,fy);render::RibbonVertex q;q.position[0]=p.x;q.position[1]=p.y;q.position[2]=p.z;
+        q.uv[0]=u;q.uv[1]=t;q.texture=texture;return q;};
+    const auto a=vertex(r[0],r[1],0.f,0.f),b=vertex(r[2],r[1],1.f,0.f),c=vertex(r[2],r[3],1.f,1.f),d=vertex(r[0],r[3],0.f,1.f);
+    return {a,b,c,a,c,d};
+}
 // ==== object dropper ==== live props (research/OBJECT_DROPPER.md). The open-world dropper places objects straight into the running
 // game: drawn through the renderer's dynamic prop buffer and solid through the collision world's dynamic triangles (HOST: no reload).
 namespace dropper_live {
@@ -8998,7 +9095,18 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         std::cout<<"CAS revision "<<cas.revision<<" not built: the live skater needs the game's content/createacharacter.big, big/db.big and big/shaders_final.big\n";
                         cas_shown_revision=cas.revision;cas.shown_revision=cas.revision; // FECASCallback: Edit Skater takes input again
                     }
-                    if(menu->take_cas_exit()){ // Finish confirmed: the record's skater (no preview) becomes the player's
+                    if(menu->take_cas_exit()){ // ==== skater photo ==== Finish: 825372F8 requests the player's team photo first
+                        auto& job=cas_photo();job=CasPhotoJob{};job.exit_after=true;
+                        try{
+                            if(!menu->portrait_slot()||!menu->photo_backdrop_slot())throw std::runtime_error("no Edit Skaters card slot");
+                            if(!scene_root_frozen||cas_names.empty())throw std::runtime_error("the set's skater is not posed yet");
+                            start_cas_photo(job,options.game_big_dir.value_or(std::filesystem::path{}),cas_names,viewer::host::PauseMenuHost::cas_session().record.male,
+                                            viewer::host::PauseMenuHost::kPortraitWidth,viewer::host::PauseMenuHost::kPortraitHeight);
+                            viewer.update_ui_texture(*menu->photo_backdrop_slot(),job.backdrop);
+                        }catch(const std::exception& e){std::cout<<"CAS_PHOTO not taken: "<<e.what()<<'\n';job.step=0;job.done=true;}
+                    }
+                    if(cas_photo().exit_after&&cas_photo().done){ // Finish confirmed: the record's skater (no preview) becomes the player's
+                        cas_photo().exit_after=false;
                         {std::ofstream profile_file("private/cas/profile.txt");profile_file<<cas.profile_text(true);} // in-game twins (Correct goingIntoGame)
                         std::cout<<"CAS building the player's skater ...\n"<<std::flush;
                         const int rc=cas_live.ready()&&cas_live.save(viewer::host::CasLiveSkater::parse(cas.profile_text(true)),cas_custom)?0:-1;
@@ -9485,6 +9593,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 {static std::uint64_t logged=0;static int frames_since=0;if(logged!=cas.camera_key){logged=cas.camera_key;frames_since=0;}if(++frames_since==240)std::cout<<"CAS_CAMERA key "<<std::hex<<cas.camera_key<<std::dec<<" eye "<<shot[0]<<','<<shot[1]<<','<<shot[2]<<" target "<<shot[3]<<','<<shot[4]<<','<<shot[5]<<" deck "<<f(lab.body()[4])<<','<<f(lab.body()[5])<<','<<f(lab.body()[6])<<std::endl;}
                 shot=want;
                 FreeFlyCamera cam;cam.position={shot[0],shot[1],shot[2]};cam.look_at({shot[3],shot[4],shot[5]});cam.fov_y=shot[6]*3.14159265f/180.f;
+                if(auto& job=cas_photo();job.step>0&&scene_root_frozen)try{ // ==== skater photo ==== 8278F788: the photo camera
+                    job.camera=cas_photo_camera(job,cas_turned(*scene_root_frozen),cas_names,cas_parents);cam=*job.camera;
+                }catch(const std::exception& e){std::cout<<"CAS_PHOTO camera: "<<e.what()<<'\n';job.step=0;job.done=true;}
                 viewer.set_gameplay_camera(cam);
                 // the stamps follow the record's placements live (the adjust screens edit them without a rebuild)
                 std::array<render::FrameParams::CasGraphic,5> graphics{};
@@ -9522,6 +9633,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 double sample_time=scene_seconds;
                 {char* e=nullptr;std::size_t len=0;if(_dupenv_s(&e,&len,"SKATE3_CAS_TIME")==0&&e&&*e)sample_time=std::stod(e);std::free(e);}
                 update_cas_pose(sample_time);
+                // ==== skater photo ==== 8278F528: the photo pose replaces the waiting loop (body, hands and the held board's bone)
+                if(const auto& job=cas_photo();job.step>0&&job.locals.size()==cas_locals.size())
+                    for(std::size_t b=0;b<cas_locals.size();++b)cas_locals[b]=cas_photo_matrix(job.locals[b]);
             }
             if(scene_picker&&lab.skater()&&!cas_locals.empty()){
                 // CAS manager loads cac_edit_male/female. Unlike cac_viewer, its
@@ -10172,37 +10286,66 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 const bool test=replay_test_frames>0;if(test)--replay_test_frames;
                 menu->replay_frame(viewer,test?replay_test_pad:pad_state.Gamepad,test||found_slot>=0,options.screenshot?1.0/60.0:frame_seconds);
             }else replay_test_frames=0;
-            { // ==== team portrait ==== TU3's team cards show each teammate's profile photo (FrontEndState_TeamManagement_Profile_%d
-              // .Texture, 0x82640EB0). HOST: once per load, 1.5 s in (the skater has landed from the spawn), one frame is drawn from
-              // a camera on the skater's chest side without UI and captured; its crop around the skater fills the card's slot.
-                static std::uint64_t portrait_frame=0;static std::optional<assets::SkateTexture> portrait_crop;
-                if(portrait_crop&&menu&&menu->portrait_slot()){viewer.update_ui_texture(*menu->portrait_slot(),*portrait_crop);portrait_crop.reset();}
-                if(viewer.presented_frames()<portrait_frame)portrait_frame=0; // a new viewer (reload): take it again
-                if(menu&&menu->portrait_slot()&&portrait_frame==0&&viewer.presented_frames()>=90&&!menu->active()){
-                    portrait_frame=viewer.presented_frames();
-                    const auto& d=lab.body();
-                    const Vec3 deck{f(d[4]),f(d[5]),f(d[6])};
-                    const float fx=f(d[24]),fz=f(d[26]),len=std::max(1e-4f,std::hypot(fx,fz));
-                    const float side=camera_goofy?1.f:-1.f; // the chest side: (-fz, fx) is the board's back side for a regular rider (seen in a capture)
-                    const Vec3 chest{deck.x,deck.y+0.95f,deck.z},toward{-fz/len*side,0.f,fx/len*side};
-                    FreeFlyCamera cam=viewer.camera();cam.roll=0.f;cam.fov_y=1.0471976f;
-                    cam.position={chest.x+toward.x*2.6f,chest.y+0.1f,chest.z+toward.z*2.6f};cam.look_at(chest);
-                    viewer.set_gameplay_camera(cam);viewer.set_ui_frame({},{});
-                    viewer.request_capture([](const render::Capture& c){ // the skater spans ~0.2..0.82 of the height at 2.6 m, 60 degrees
-                        constexpr auto w=viewer::host::PauseMenuHost::kPortraitWidth,h=viewer::host::PauseMenuHost::kPortraitHeight;
-                        if(c.width==0||c.height==0||c.rgba.size()<static_cast<std::size_t>(c.width)*c.height*4)return;
-                        const float top=0.15f*c.height,crop_h=0.72f*c.height,crop_w=crop_h*w/h,left=0.5f*c.width-crop_w*0.5f;
-                        assets::SkateTexture t;t.name="portrait:player";t.width=w;t.height=h;t.rgba.resize(static_cast<std::size_t>(w)*h*4);
-                        for(std::uint32_t y=0;y<h;++y)for(std::uint32_t x=0;x<w;++x){
-                            const auto sx=std::min<std::uint32_t>(c.width-1,static_cast<std::uint32_t>(left+(x+0.5f)*crop_w/w));
-                            const auto sy=std::min<std::uint32_t>(c.height-1,static_cast<std::uint32_t>(top+(y+0.5f)*crop_h/h));
-                            const auto* src=&c.rgba[(static_cast<std::size_t>(sy)*c.width+sx)*4];auto* dst=&t.rgba[(static_cast<std::size_t>(y)*w+x)*4];
-                            dst[0]=src[0];dst[1]=src[1];dst[2]=src[2];dst[3]=255;
+            { // ==== skater photo ==== the Edit Skaters card shows the player's saved photo: TU3 82640EB0 builds
+              // FrontEndState_TeamManagement_Profile_0.Texture from TeamData slot 1 (research/CAS_SKATER_PHOTO.md). No saved photo,
+              // no texture (the slot stays blank). A new one is taken when Edit Skater ends (cas_photo, the CAS set's frames).
+                constexpr auto pw=viewer::host::PauseMenuHost::kPortraitWidth,ph=viewer::host::PauseMenuHost::kPortraitHeight;
+                static std::uint64_t photo_loaded_at=0;
+                if(viewer.presented_frames()<photo_loaded_at)photo_loaded_at=0; // a new viewer (reload): show it again
+                if(menu&&menu->portrait_slot()&&photo_loaded_at==0){
+                    photo_loaded_at=std::max<std::uint64_t>(1,viewer.presented_frames());
+                    try{
+                        const auto& save=viewer::host::PauseMenuHost::profile_save();
+                        const auto slot=save.path().empty()?std::nullopt:assets::save_hooks::read_team_slot(save,1);
+                        const auto rgba=slot?assets::team_photo_rgba(*slot):std::nullopt;
+                        if(rgba&&slot->width==pw&&slot->height==ph){
+                            assets::SkateTexture t;t.name="portrait:player";t.width=pw;t.height=ph;t.rgba=*rgba;
+                            viewer.update_ui_texture(*menu->portrait_slot(),t);
+                            std::cout<<"CAS_PHOTO shown from the profile's TeamData slot 1\n";
                         }
-                        portrait_crop=std::move(t);
-                    });
-                    std::cout<<"TEAM_PORTRAIT captured at frame "<<portrait_frame<<'\n';
+                    }catch(const std::exception& e){std::cout<<"CAS_PHOTO saved photo unreadable: "<<e.what()<<'\n';}
                 }
+                auto& job=cas_photo();
+                if(job.photo&&menu&&menu->portrait_slot()){ // the capture came back: TeamManager 827CB700 -> slot 1, saved
+                    viewer.set_photo_frame(std::nullopt);
+                    assets::SkateTexture t;t.name="portrait:player";t.width=pw;t.height=ph;t.rgba=std::move(*job.photo);job.photo.reset();
+                    viewer.update_ui_texture(*menu->portrait_slot(),t);
+                    auto& save=viewer::host::PauseMenuHost::profile_save();
+                    if(!save.path().empty())try{
+                        assets::save_hooks::collect_team_slot(1,assets::team_photo_slot(t.rgba,pw,ph),save);save.write();
+                        std::cout<<"CAS_PHOTO saved to the profile's TeamData slot 1\n";
+                    }catch(const std::exception& e){std::cout<<"CAS_PHOTO not saved: "<<e.what()<<'\n';}
+                    job.step=0;job.done=true;
+                }else if(job.step>0&&job.step<CasPhotoJob::kHold)++job.step; // the pose settles in the presentation
+                else if(job.step==CasPhotoJob::kHold&&job.camera&&menu&&menu->photo_backdrop_slot()){ // the photo frame
+                    viewer::DebugViewer::PhotoFrame frame;
+                    frame.clear_colour={job.spec.clear_rgba[0],job.spec.clear_rgba[1],job.spec.clear_rgba[2]};
+                    frame.backdrop=cas_photo_backdrop(*job.camera,viewer.render_aspect(),job.spec,*menu->photo_backdrop_slot());
+                    viewer.set_photo_frame(std::move(frame));
+                    ++job.step;
+                    viewer.request_capture([&job,aspect=viewer.render_aspect()](const render::Capture& c){
+                        try{
+                            if(c.width==0||c.height==0||c.rgba.size()<static_cast<std::size_t>(c.width)*c.height*4)throw std::runtime_error("empty capture");
+                            if(std::abs(aspect-16.f/9.f)>0.01f)std::cout<<"CAS_PHOTO the frame is "<<c.width<<'x'<<c.height<<", not 16:9: TU3's 1280 x 720 frame is stretched\n";
+                            // TU3's photo target (1280 x 720 frame, layer rects scaled by its size), the crop, the bilinear resize
+                            const auto target=assets::photo_to_target_size(c.rgba,c.width,c.height);
+                            const auto rect=assets::photo_crop_pixels(job.spec.crop,1280,720);
+                            job.photo=assets::photo_extract(target,1280,720,rect,job.spec.width,job.spec.height);
+                            for(std::size_t i=3;i<job.photo->size();i+=4)(*job.photo)[i]=255; // A8R8G8B8 of the 8888 target: opaque (the capture's alpha is 255)
+                            std::cout<<"CAS_PHOTO captured "<<c.width<<'x'<<c.height<<" -> crop "<<rect.x<<','<<rect.y<<' '<<rect.w<<'x'<<rect.h<<" of 1280x720 -> "
+                                     <<job.spec.width<<'x'<<job.spec.height<<'\n';
+                            static const auto dump=[]{char* e=nullptr;std::size_t n=0;std::string s;if(_dupenv_s(&e,&n,"SKATE3_PHOTO_DUMP")==0&&e)s=e;std::free(e);return s;}();
+                            if(!dump.empty()){ // HOST diagnostic: the full frame and the photo as PNGs (SKATE3_PHOTO_DUMP=<path stem>)
+                                render::write_png_rgba(dump+".frame.png",c.rgba,c.width,c.height);
+                                render::write_png_rgba(dump+".png",*job.photo,job.spec.width,job.spec.height);
+                            }
+                        }catch(const std::exception& e){std::cout<<"CAS_PHOTO capture failed: "<<e.what()<<'\n';job.step=0;job.done=true;}
+                    });
+                }else if(job.step>CasPhotoJob::kHold&&viewer.presented_frames()>0&&!job.photo&&!job.done){
+                    static int waited=0; // HOST safety: a capture that never returns must not hold Edit Skater's exit
+                    if(++waited>30){waited=0;std::cout<<"CAS_PHOTO no capture; Edit Skater exits without a new photo\n";viewer.set_photo_frame(std::nullopt);job.step=0;job.done=true;}
+                }
+                if(job.done&&job.step==0)viewer.set_photo_frame(std::nullopt);
             }
             // ==== exposure ==== shown while it is not 0, and for 3 s after Up / Down changed it (so a return to 0 shows too)
             const std::string exposure_status=exposure_ev!=0.f||now<exposure_shown_until?" | exposure "+playtest_config::format_exposure_ev(exposure_ev)+" EV (Up/Down)":"";

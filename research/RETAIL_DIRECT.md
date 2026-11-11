@@ -35,7 +35,9 @@ Update this file when an item is fixed. Mark it done with the commit, or delete 
 - **CAS leftovers** (session cas-retail-direct): `private/menu/cas/attrib.txt` + `collections.jsonl`,
   `private/cas/CreateSkater.skate`, `cas_*.clip` / `cas_stand.sqt` / CAS gestures, the `tools/cas/cas_build.py` fallback in
   `main.cpp` (~8314).
-- **CAS item thumbnails** `private/menu/cas/thumbs` (from fedynamic.big): possibly moved by the cas-skater-photo session.
+- **CAS item thumbnails** `private/menu/cas/thumbs` (from fedynamic.big): DONE (cas-skater-photo, 2026-11-11): read from
+  big/fedynamic.big `data/fe/cas/*.rx2` at run time (pause_menu_host.hpp `cas_image_bytes`); the folder is no longer read.
+  The Edit Skaters card photo is retail-direct too (research/CAS_SKATER_PHOTO.md).
 
 ## Small: remove the fallback or read one more entry
 

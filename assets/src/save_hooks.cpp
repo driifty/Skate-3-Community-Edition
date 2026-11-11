@@ -212,6 +212,25 @@ std::optional<TeamProfile> read_team(const ProfileSave& save) {
         if (const auto name = decode_save_profile_data(*data).name.text(); !name.empty()) p.player_name = name;
     return p;
 }
+std::optional<SaveTeamData::Slot> read_team_slot(const ProfileSave& save, unsigned slot) {
+    const auto* team = save.leaf(save_tag::career_group, kSaveTeamDataTag);
+    if (!team || slot >= SaveTeamData{}.slots.size()) return std::nullopt;
+    return decode_save_team_data(*team).slots[slot];
+}
+void collect_team_slot(unsigned slot, const SaveTeamData::Slot& value, ProfileSave& save) {
+    if (slot >= SaveTeamData{}.slots.size()) return;
+    auto& team = save.ensure_component(save_tag::career_group, kSaveTeamDataTag, 8);
+    const auto before = team.tuples;
+    SaveTeamData t;
+    if (!before.empty()) t = decode_save_team_data(team);
+    else { // ctor 827CB248 + the new-career reset 827CACF8 (as collect_team)
+        for (auto& m : t.members) SaveTeamData::set_text(m.name, "Teammate");
+        t.members[0].active = 1;
+    }
+    t.slots[slot] = value;
+    encode_save_team_data(t, team);
+    if (team.tuples != before) save.mark_dirty();
+}
 void collect_team(const TeamProfile& p, ProfileSave& save) {
     bool changed = false;
     auto& team = save.ensure_component(save_tag::career_group, kSaveTeamDataTag, 8);

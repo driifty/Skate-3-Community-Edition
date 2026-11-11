@@ -136,6 +136,11 @@ struct TeamProfile {
 std::optional<TeamProfile> read_team(const ProfileSave&); // nullopt: the save has no TeamData
 // Writes them into TeamData / ProfileData (creating the leaves with TU3's defaults when missing); dirty only on a change.
 void collect_team(const TeamProfile&, ProfileSave&);
+// ==== skater photo ==== TeamData texture slot `slot` (2 x member + 1 = that teammate's A8R8G8B8 photo, research/CAS_SKATER_PHOTO.md):
+// read (nullopt without TeamData) and written as TU3's TeamManager 827CB700 / 827CBC80 copies a finished photo into it (the leaf is
+// created with TU3's defaults when missing; dirty only on a change).
+std::optional<SaveTeamData::Slot> read_team_slot(const ProfileSave&, unsigned slot);
+void collect_team_slot(unsigned slot, const SaveTeamData::Slot&, ProfileSave&);
 
 // ------------------------------------------------------------------ startup / new career (research/NEW_CAREER_PROFILE_SETUP.md)
 // What the first-run flow asks, and the SKATER.P field TU3 keeps each answer in, so the startup screens (welcome_setup.hpp, the

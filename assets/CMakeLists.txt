@@ -39,6 +39,7 @@ add_library(skate3_assets STATIC
   src/save_indicator.cpp
   src/content_save.cpp
   src/save_hooks.cpp
+  src/skater_photo.cpp
   src/native_unlock_save.cpp
   src/native_challenge_status_save.cpp
   src/native_profile_data_save.cpp
@@ -189,6 +190,15 @@ endif()
 if(_cas_game_data AND _cas_dlc_dir)
   add_test(NAME cas_dlc_tests COMMAND skate3_cas_dlc_tests "${_cas_game_data}" "${_cas_dlc_dir}" "${CMAKE_SOURCE_DIR}")
 endif()
+
+# ==== skater photo ==== TU3's Edit Skaters card photo (skater_photo.hpp, research/CAS_SKATER_PHOTO.md): crop / resize / TeamData
+# slot / camera checks always; the skater_photo records from the user's db.big and the backgrounds from fedynamic.big when present.
+add_executable(skate3_skater_photo_tests tests/skater_photo_tests.cpp)
+target_link_libraries(skate3_skater_photo_tests PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_skater_photo_tests PRIVATE /W4 /WX /permissive-)
+endif()
+add_test(NAME skater_photo_tests COMMAND skate3_skater_photo_tests "${_cas_game_data}")
 
 # ==== saves ==== SKATER.P round trips over the user's real saves (skipped when the folders are absent).
 add_executable(skate3_memcard_save_tests tests/memcard_save_tests.cpp)

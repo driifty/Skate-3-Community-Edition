@@ -7,7 +7,8 @@
                                 TU3 byte flags, the 44 TU3 string fields, the five float4 stamp fields (see FIELDS below)
                                 and the thumbnail (fe\\cas\\... path TU3 builds in GetThumbnailPath 0x82604958, or '-').
   private/menu/cas/attrib.txt   the cac_* / sponsor collections the state reads (coll class key name parent field=value ..., tabs)
-  private/menu/cas/thumbs/...   the fe/cas thumbnail RX2 files from big/fedynamic.big (same relative paths)
+  private/menu/cas/thumbs/...   the fe/cas thumbnail RX2 files from big/fedynamic.big (same relative paths); the deck viewer no
+                                longer reads these (it reads big/fedynamic.big at run time, research/CAS_SKATER_PHOTO.md 6)
   private/menu/cas/gestures/... the cac_<gender>_<gesture>.abin clips from big/miscload.big
 
 TU3 part layout (RECOVERED, CACPart::SetUp 0x82DDE1B8): u64 model, u64 material, u32 cost, five float4 (StampBorderConstraint,
