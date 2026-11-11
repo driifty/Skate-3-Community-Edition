@@ -556,7 +556,10 @@ public:
                 n << "product#" << r.index << " mb=" << p.mb << " entry " << std::hex << e.key << std::dec << " linear=" << e.linear; break; }
             case Ref::Kind::lookup: n << "lookup#" << r.index << " mb=" << lookups_[r.index].mb << " linear=" << lookups_[r.index].linear; break;
             case Ref::Kind::envelope: { const auto& f = envelopes_[r.index];
-                n << "envelope#" << r.index << " kind=" << f.kind << " stage=" << f.stage << " level=" << f.level << " mb=" << f.mb; break; }
+                n << "envelope#" << r.index << " kind=" << f.kind << " stage=" << f.stage << " level=" << f.level << " mb=" << f.mb
+                  << " adhr_ms=" << f.ms[0] << '/' << f.ms[1] << '/' << f.ms[2] << '/' << f.ms[3] << " gated=" << f.gated
+                  << " linear=" << f.linear << " retrigger=" << f.retrigger << " curves=" << f.curves[0] << ',' << f.curves[1] << ',' << f.curves[2]
+                  << " depth=" << f.depth << " offset=" << f.offset; break; }
             case Ref::Kind::sum: n << "sum#" << r.index << " value=" << sums_[r.index].value << " [" << sums_[r.index].min << ',' << sums_[r.index].max << ']'; break;
             case Ref::Kind::output: n << "output#" << r.index << " value=" << outputs_[r.index].value; break;
             default: n << "missing"; break;

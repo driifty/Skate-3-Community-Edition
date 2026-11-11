@@ -101,6 +101,28 @@ the main checkout); build `skate 3 cpp\.TESTING BUILDS\builds\sounds` (VS 2022 g
 
 ## Log
 
+### 2026-11-11 — "you're always playing the in-air sound as soon as I'm off the floor; it should fade in"
+
+Measured an ollie (hidden capture, 50 ms windows): the Treatment stream already swells (-77 dB at take-off to -38 dB at
+touchdown), the Flips whoosh is the ollie itself, and the one sound that jumps straight in is the wheel spin (-47 dB from
+the take-off frame, 10 dB over the rolling bed). How TU3 plays it (IDB copy):
+- No fade in TU3 either. ProcessWheels 824CDD28 starts the voice on the in-air edge (controller +0x14C = the player
+  record +0x184 bit 31) at mSampleLength x (1 - kmh/50) into a 14.8 s spin-down recording (louder the faster you go);
+  StartWheelVoice 824CEAF0 (SnP1 -> Rch0 -> Rsp0 -> Gai0 -> Sen0) posts gain 0, the next frame posts Wheels output 1
+  (Gai0's 64-sample ramp). The only swells are in the MixMap: output 1's gated air envelope (+3 dB, 83 ms attack).
+- What the port lacked:
+  * the wheel occlusion (sub_824B2088): y = clamp01(base (0.7 + 0.3 up.y + 0.3 |fwd.mic|)), base = (1 - clamp(up.mic))/2,
+    posted as PlayerPhysics MixMap input 3 (the port posted 0) and kept at controller +0x2A8;
+  * the Wheels submix EQ (UpdateSubmix 824CE488): PI20 notch x (4500 - 3700 y) Hz, gain 0.1, Q 20 -> HS20 x 4000 Hz,
+    gain 3 - 2.5 y (aud_general `wheels`; HighShelfIir2 = RBJ shelf, 82B43D78): bright when the wheels face the
+    listener, dull when the deck hides them (normal riding y ~ 0.875);
+  * the start point from the vault length word (14 s, not the decoded 14.81 s), the first start on the manual
+    recording (mbPlayData1 +0x60 starts 0), output 5 only while balancing a manual (controller +0x154; the port used it
+    whenever a trick was active), the Pn21 pan (raw(0); the port wrote full level to both sides, +3 dB hot).
+- FIXED all of those in WheelsAudio / BoardRollingAudio. The take-off level stays where TU3 puts it (-47 dB here):
+  TU3 starts the wheel spin abruptly too. SKATE3_MIXMAP_EXPLAIN=<key>:<outputs> prints MixMap node trees (with envelope
+  timings) every 6 frames.
+
 ### 2026-11-10 (later still) — reverb send audit, class by class ("yes, audit sends")
 
 Method: `tools/aems_wet_trace.py` walks each class program's copy pairs back from every Player node's property-5
@@ -415,11 +437,6 @@ below-normal priority, one hidden viewer, at most 3 builds machine-wide (scripts
 
 (Updated 2026-11-10 night; done since: rattle, clothing, bail body hits, hands, manual landing, push lift, seams, rolling
 layers, Treatment / teleport static, world emitters, random one-shots, music zones, Replay Editor cues.)
-0. FIRST (user, 2026-11-10 bedtime): "you're always playing the in-air sound as soon as I'm off the floor; I think it
-   should fade in". Check how TU3 fades in the air sounds instead of starting them at full: WheelsAudio (wheel spin,
-   ProcessWheels 824CDD28 starts on the in-air edge; does its MixMap output 1 have an attack envelope, or a Wheels
-   submix Gai0 / GainFader ramp?), the Treatment pre-landing stream, sense-of-speed wind, and the MixMap EvtMixCtl
-   envelopes on the air inputs. Compare with the port's start-at-level behaviour.
 1. Music: a PathFinder event executor in path_mpf.hpp (spec: side-session-notes `sounds-pathfinder-events.md`; DJ songs
    use the start-marker shortcut today), the DJ x3 stinger / multiplier layers, chase (game.mpf, needs a security-chase state in the port) and race
    (needs playable races), challenge replay excerpts (ipod.mpf section 2, event 0x37F4CB), overlays.big stingers,

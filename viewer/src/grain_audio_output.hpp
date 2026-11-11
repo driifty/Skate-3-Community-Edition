@@ -33,6 +33,7 @@ struct BoardAudioSpatialFrame {
     std::array<float, 3> camera_position{}, camera_forward{0.f, 0.f, 1.f}, camera_velocity{};
     std::array<float, 3> followed_position{}, followed_facing{0.f, 0.f, 1.f}, followed_velocity{};
     std::array<float, 3> com_position{}, com_velocity{}, board_position{}, board_velocity{};
+    std::array<float, 3> board_up{0.f, 1.f, 0.f}, board_forward{0.f, 0.f, 1.f}; // deck body rows Y / Z (world)
     float steering_turn{};
     bool braking{}, special{}, trick_active{}, soft_wheels{}, manual_balance{}, on_foot{};
     bool pushing{}; // PlayerPhysics mbIsGenerallyPushing (the held push)
@@ -241,6 +242,30 @@ class BoardRollingAudio {
         return static_cast<std::int32_t>(std::trunc(value));
     }
 
+public:
+    // SFXCTL_PlayerPhysics wheel occlusion (sub_824B2088, every controller update): how far the wheels face away from the
+    // listener. A = the deck's up axis, B = its forward axis (controller +0xA0), both normalised; mic = the listener's
+    // direction. base = 1 - (clamp(A.mic, -1, 1) + 1) x 0.5; y = clamp01(base x 0.7 + (A.worldUp x 0.3) x base +
+    // (|B.mic| x 0.3) x base). Stored at controller +0x2A8 (the Wheels submix EQ) and posted as PlayerPhysics input 3.
+    static float wheel_occlusion(const std::array<float, 3>& up, const std::array<float, 3>& forward, const std::array<float, 3>& mic) {
+        const auto normalised = [](std::array<float, 3> v) {
+            const float n = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+            if (n > 0.f) for (auto& c : v) c /= n;
+            return v;
+        };
+        const auto a = normalised(up), b = normalised(forward);
+        const auto dot = [](const std::array<float, 3>& p, const std::array<float, 3>& q) { return p[0] * q[0] + p[1] * q[1] + p[2] * q[2]; };
+        const float d = std::clamp(dot(a, mic), -1.f, 1.f);
+        const float base = 1.f - (d + 1.f) * 0.5f;
+        float y = base * 0.7f;
+        y = static_cast<float>(static_cast<double>(a[1]) * 0.3) * base + y;          // A . (0, 1, 0)
+        y = static_cast<float>(std::abs(static_cast<double>(dot(b, mic))) * 0.3) * base + y;
+        return std::clamp(y, 0.f, 1.f);
+    }
+    float wheel_occlusion() const { std::lock_guard lock(mutex_); return wheel_occlusion_; }
+private:
+    float wheel_occlusion_{};
+
     static float distance(const std::array<float, 3>& a, const std::array<float, 3>& b) {
         const float x = a[0] - b[0], y = a[1] - b[1], z = a[2] - b[2];
         return std::sqrt(x * x + y * y + z * z);
@@ -421,7 +446,8 @@ public:
             mixmap_->set_input(physics, 0, speed_word(speed, 0x46B8507Au));
             mixmap_->set_input(physics, 1, speed_word(speed, 0x4575C0A3u));
             mixmap_->set_input(physics, 2, wheel_count == 0 ? 32767 : 0);
-            mixmap_->set_input(physics, 3, 0);
+            wheel_occlusion_ = wheel_occlusion(spatial.board_up, spatial.board_forward, spatial.camera_forward);
+            mixmap_->set_input(physics, 3, std::clamp(static_cast<std::int32_t>(wheel_occlusion_ * 32767.f), 0, 32767)); // sub_824B2088
             mixmap_->set_input(physics, 4, spatial.braking ? 32767 : 0);
             mixmap_->set_input(physics, 5, 0);
             mixmap_->set_input(physics, 6, spatial.trick_active ? 32767 : 0);
@@ -813,6 +839,10 @@ public:
     std::string contacts_explain(std::size_t output) {
         std::lock_guard lock(mutex_);
         return mixmap_ ? mixmap_->explain(mixmap_keys::obj(1, 1, 0), output) : std::string();
+    }
+    std::string explain(std::uint32_t key, std::size_t output, int depth = 6) {
+        std::lock_guard lock(mutex_);
+        return mixmap_ ? mixmap_->explain(key, output, depth) : std::string();
     }
     // CheckForJumpsAndLands clears the take-off (0), landing (1) and landing-material (6) triggers every frame.
     void contacts_clear_triggers() {

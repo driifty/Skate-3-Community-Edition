@@ -2216,8 +2216,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             }else std::cout<<"AEMS_TREATMENT unavailable: needs decoded private/game-audio/treatments (tools/prepare_audio.py --only treatments)\n";
             if(const auto wheels_decoded=viewer::host::resolve_demo_asset("private/game-audio/wheels");std::filesystem::is_directory(wheels_decoded)){
                 try{
-                    wheels_audio=loading_work([&]{return std::make_unique<viewer::audio::WheelsAudio>(wheels_decoded,menu_options.audio_volume);});
-                    std::cout<<"WHEELS ready: retail wheel-spin voices (wheels.big)\n";
+                    wheels_audio=loading_work([&]{return std::make_unique<viewer::audio::WheelsAudio>(wheels_decoded,menu_options.audio_volume,viewer::audio::load_wheels_tuning(db_path));});
+                    std::cout<<"WHEELS ready: retail wheel-spin voices (wheels.big) + submix EQ\n";
                 }catch(const std::exception& e){std::cerr<<"WHEELS unavailable: "<<e.what()<<'\n';}
             }else std::cout<<"WHEELS unavailable: needs decoded private/game-audio/wheels (tools/prepare_audio.py --only wheels)\n";
             const auto wheel_skid_decoded=viewer::host::resolve_demo_asset("private/game-audio/wheel-skid");
@@ -6673,6 +6673,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 spatial.camera_forward={camera_forward.x,camera_forward.y,camera_forward.z};
                 spatial.followed_position={board_position[0],board_position[1]+1.f,board_position[2]};
                 spatial.followed_facing={board_forward[0],board_forward[1],board_forward[2]};
+                {const rf::V4 up=deck_v4(20);spatial.board_up={up[0],up[1],up[2]};} // deck rows Y / Z for the wheel occlusion (sub_824B2088)
+                spatial.board_forward={board_forward[0],board_forward[1],board_forward[2]};
                 spatial.followed_velocity={velocity[0],velocity[1],velocity[2]};
                 spatial.com_position=spatial.followed_position;
                 spatial.com_velocity=spatial.followed_velocity;
@@ -6718,9 +6720,28 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     wf.speed=rf::length(ground_velocity);
                     wf.in_air=air==Air::air||air==Air::grind_trick;
                     wf.in_manual=audio_manual_balance;
-                    wf.performing_trick=audio_trick_active;
+                    wf.balancing=audio_manual_balance; // controller +0x154: picks Wheels output 5
+                    wf.occlusion=board_audio->wheel_occlusion(); // PlayerPhysics +0x2A8 (sub_824B2088), set in this frame's update
+                    wf.time_scale=1.f;                            // PlayerPhysics +0xDC: no slow motion in the port
                     wheels_audio->update(wf,{board_audio->mix_level(wk,1),board_audio->mix_level(wk,5),board_audio->mix_level(wk,6),
-                                             board_audio->mix_level(wk,7),board_audio->mix_pitch(wk,2),board_audio->mix_level(wk,3)});
+                                             board_audio->mix_level(wk,7),board_audio->mix_pitch(wk,2),board_audio->mix_level(wk,3),board_audio->mix_raw(wk,0)});
+                }
+                if(board_audio){ // SKATE3_MIXMAP_EXPLAIN=<hex key>:<output>[,<output>...]: the node trees every 6 frames (diagnostics)
+                    static const auto spec=[]{char* v=nullptr;std::size_t n=0;std::string s;if(_dupenv_s(&v,&n,"SKATE3_MIXMAP_EXPLAIN")==0&&v)s=v;std::free(v);return s;}();
+                    static std::uint64_t explain_frames=0;
+                    if(!spec.empty()&&explain_frames++%6u==0u){
+                        const auto colon=spec.find(':');
+                        const auto key=static_cast<std::uint32_t>(std::stoul(spec.substr(0,colon),nullptr,16));
+                        std::string rest=colon==std::string::npos?"1":spec.substr(colon+1);
+                        for(std::size_t at=0;at<rest.size();){
+                            const auto comma=rest.find(',',at);
+                            const auto id=static_cast<std::size_t>(std::stoul(rest.substr(at,comma-at)));
+                            std::cout<<"MIXMAP_EXPLAIN frame="<<explain_frames<<" air="<<static_cast<int>(air)<<" key="<<std::hex<<key<<std::dec<<" out="<<id
+                                     <<" level="<<board_audio->mix_level(key,id)<<"\n"<<board_audio->explain(key,id);
+                            if(comma==std::string::npos)break;
+                            at=comma+1;
+                        }
+                    }
                 }
                 if(board_rattle_audio&&board_audio){ // SFXObj_SkateBoard Rolling_Rattle_Class (object state 1 / 0 = 0x40010000)
                     constexpr auto bk=viewer::audio::mixmap_keys::obj(1,0,0);
