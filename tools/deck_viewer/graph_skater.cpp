@@ -1655,14 +1655,22 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
             wobble_input.speed = speed_2612;
             wobble_input.center_of_mass_height = ref::length(com_to_deck);
             wobble_input.truck_tightness = I.truck_tightness_2760; // Processed2760 (equipment 82593988)
+            ref::ground::SpeedWobbleInput traced{};
             out.ground.wobble_tilt = ref::ground::steer(
                 I.ground_settings,
                 {I.processed.turn, I.processed.hard_turn, absolute, switched ? -1.f : 1.f, I.processed.balance,
                  I.truck_tightness_2760 /* Processed2760: equipment truck tightness 82593988 */,
                  I.processed.push_contact},
                 wobble_input, I.steering_push_scalar, I.steering_damped_turn, I.wobble, I.truck_steering, truck_flags_2468,
-                truck_flags_2472);
+                truck_flags_2472, &traced);
             out.ground.wobble_active = I.wobble.active();
+            out.ground.wobble_tilt_in = traced.tilt;
+            out.ground.wobble_speed = traced.speed;
+            out.ground.wobble_com_height = traced.center_of_mass_height;
+            out.ground.wobble_threshold = ref::ground::speed_wobble_threshold(I.ground_settings.wobble, traced);
+            out.ground.wobble_time = I.wobble.time();
+            out.ground.wobble_amplitude = I.wobble.amplitude();
+            out.ground.wobble_displacement = I.wobble.displacement();
         }
         // ==== slide/revert ====
         else if (slide_phase) {

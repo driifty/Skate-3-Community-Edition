@@ -432,8 +432,10 @@ services / settings; main.cpp `ground_update`, called from `game_owner_tick`):
    UpdateSkateboard, advances the ground time (2648).
 2. UpdateSkateboard 82D38800. Its steering prefix runs in the graph skater
    (`ground::steer`): SteeringTilt 82D92440 -> **SpeedWobble 82C0DBE8** (COM
-   height 82D38838 = |Skeleton11008|, signed speed 2612, truck tightness 0.7,
-   physics_mode easy activation / amplitude) -> truck targets 82C040F0. The
+   height 82D38838 = |Skeleton11008|, signed speed 2612, the CAS record's truck
+   tightness (0.7 without one), the selected physics_mode's activation /
+   amplitude; checked against TU3 recordings in research/SPEED_WOBBLE.md,
+   `--wobble-trace` prints one WOBBLE line per ground tick) -> truck targets 82C040F0. The
    rest (`ground::update_after_steering`): wheel materials (the selected
    surface's WheelStatic / DynamicFriction), the wall-ride contact response
    82D93DF0, the ground body torque 82D389DC, the collision response 82D944E8,

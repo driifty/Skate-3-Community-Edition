@@ -1,3 +1,34 @@
+SPEED WOBBLE (2026-11-11, Claude side session, branch `speed-wobble` off main d2b340c, worktree `..\skate3-speed-wobble`, build
+`.TESTING BUILDS\builds\speed-wobble`, launcher `.TESTING BUILDS\speed-wobble.bat`; playtest 654014 bug "speed wobble is off").
+NOT merged, NOT pushed. Write-up with addresses and R / I labels: research/SPEED_WOBBLE.md.
+- Result: the port's speed wobble already runs TU3's code path and values and matches TU3's recordings; NO behaviour change.
+  TU3: SpeedWobble 82C0DBE8 via UpdateSpeedWobble 82C03638 inside PhysicsGround::UpdateSkateboard 82D38800 (SteeringTilt ->
+  wobble -> truck targets 82C040F0). Easy start speed = 22 + 5 x truck tightness (Processed2760, the CAS record's Trucks
+  slider) + 3 x crouch (COM height 0.5..0.9 m) on the SIGNED forward speed 2612 (fakie without the stance flip never wobbles);
+  0.84 s amplitude ramp; 6 Hz near the start speed, ~4.3 Hz at 40 m/s; trucks get (sin x 0.3 x amp x 0.25 + steering) / 2.
+  It feeds the trucks (physics + drawn axles) and the animation turn smoothing (SpeedWobbleTurnBlend, 82DEFF38); no camera /
+  sound / wipeout reader (scan); it ends below the start speed or at the next PhysicsGround entry (82D376D0).
+- Key fact: truck tightness. The TU3 recordings' save (%APPDATA%\skate3\...\ALIAS_SKATER\SKATER.P) and the user's playtest save
+  both have 0.30 (start ~25.9 m/s crouched); private/profile has 0.70 (~27.9 m/s), which made 0.7-profile port runs look
+  weaker than the recordings.
+- Evidence: TU3 tu3-20261031-143423 rows 1470..1537 (41 m/s, after the 2468 bit-20 stance flip; before it 2612 < 0 and TU3
+  shows no wobble) and tu3-20261101-193629 rows 1300..1422 (29.7 -> 27.2 m/s): the port's speed_wobble with k 0.30 predicts
+  TU3's deck roll at correlation 0.982 / 0.886, 14.8 / 13.3 deg roll per unit tilt (k 0.70: 0.46 / 0.03). Hidden muted runs
+  (scratch copy of the recording save, HOST boost on the same road): 40 m/s roll / yaw p-p 1.76 / 2.72 deg (TU3 1.65 / 2.86),
+  period 14.0 ticks (TU3 14.5), roll p-p at 27.5 / 28 / 29 m/s 0.078 / 0.083 / 0.158 deg (TU3 0.065 / 0.097 / 0.139), the
+  port's own displacement -> roll 0.989 at 2 ticks (TU3 model 3 ticks).
+- Added: `--wobble-trace` (main.cpp: one WOBBLE line per ground tick: speed2612, com_h, threshold, time, amp, disp, tilt in /
+  out, pcom_dy), ground_riding.hpp speed_wobble_threshold / time() / displacement() accessors and steer's optional traced
+  input, graph_skater TickOutput ground diagnostics, CTest `speed_wobble_tu3` (skate3_ground_riding_tests --tu3-wobble: per-mode
+  values, the physics_speed_wobble layout, both TU3 fits; private stretches research/private/speed-wobble/), README line.
+- Open: the user's exact symptom was not given (if they meant the board roll / squish after landings, that is SkateboardWobble
+  82BF2E48, not examined); PhysState_Skitching 82D4AC38 also runs the wobble (no skitching state in the port).
+- Checked: fresh Release build of `.TESTING BUILDS\builds\speed-wobble` clean; ctest 169/169 serial (-j 1, speed_wobble_tu3
+  included); hidden muted runs above (scratch profiles only). The launcher speed-wobble.bat (copies the playtest's SKATER.P,
+  read only, so the skater keeps its 0.30 trucks; private/profile as fallback) was started by the user at 22:38 and ran
+  clean (SHUTDOWN clean, 0 validation messages, CAS_RECORD trucks 0.3); no sustained fast ground riding in that session.
+  The IDA copy research/private/tu3/symbols/sk83_tu3-speedwobble.i64 (+ speedwobble/ dumps) can be deleted with the branch.
+
 GRIND FRICTION (2026-11-11 / 12, Claude side session, branch `grind-friction` off main d2b340c; playtest 654014 bug "grind
 friction is wrong"). MERGED into main as dd88a97 on the user's "Feels right, merge" + "clean up your workspace and branch
 too" (rebased onto 899d8d2 first: Release build clean, ctest 168 / 168 -j 1), NOT pushed; branch, worktree, test build and

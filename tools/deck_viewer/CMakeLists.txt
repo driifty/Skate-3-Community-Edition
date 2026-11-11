@@ -271,6 +271,10 @@ target_link_libraries(skate3_ground_riding_tests PRIVATE skate3_anim_host skate3
 get_filename_component(_ground_riding_trace "${CMAKE_CURRENT_SOURCE_DIR}/../../research/private/ground-riding-ref-stage/trace.txt" ABSOLUTE)
 add_test(NAME ground_riding_vs_rust COMMAND skate3_ground_riding_tests "${_ground_riding_trace}")
 add_test(NAME ground_riding_stock_settings COMMAND skate3_ground_riding_tests --stock "${_air_reckoning_db}")
+# Speed wobble (SpeedWobble 82C0DBE8 / UpdateSpeedWobble 82C03638, research/SPEED_WOBBLE.md): the stock values per
+# physics mode and the port's speed_wobble against two TU3 recordings' deck roll (private stretches; skipped when absent).
+get_filename_component(_speed_wobble_tu3 "${CMAKE_CURRENT_SOURCE_DIR}/../../research/private/speed-wobble/tu3-wobble-stretches.txt" ABSOLUTE)
+add_test(NAME speed_wobble_tu3 COMMAND skate3_ground_riding_tests --tu3-wobble "${_air_reckoning_db}" "${_speed_wobble_tu3}")
 
 # Wipeout owner port (wipeout.hpp: the request checks Ground 82D8F9E0 / Air 82D90358 /
 # plants / grind Post 82D43098 and WipeoutGround 300's state functions; skeleton_feedback.hpp:

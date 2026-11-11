@@ -1,0 +1,167 @@
+# Speed wobble (Xbox 360 TU3, Easy)
+
+User bug from playtest 654014: "speed wobble is off". This note is what TU3 does, read from the code and measured in
+TU3's own recordings, and how the port compares. Labels: R = RECOVERED (read from code / data), I = INFERRED,
+P = PROVISIONAL. Addresses are TU3 (`private/menu/tu3-mapped.bin`; partial-symbol IDB copy
+`research/private/tu3/symbols/sk83_tu3-speedwobble.i64`, dumps in `research/private/tu3/symbols/speedwobble/`).
+
+## Verdict
+
+The port's speed wobble already runs TU3's code path with TU3's values, and its in-game behaviour matches TU3's
+recordings (onset speed, frequency, amplitude build-up, board roll / yaw). Nothing in the wobble itself needed fixing. What
+was added: a `--wobble-trace` diagnostic and the CTest `speed_wobble_tu3`, which drives the port's `ground::speed_wobble`
+with two TU3 recordings and requires it to predict TU3's recorded deck roll.
+
+The finding that explains earlier "it doesn't match" readings: the wobble's start speed depends on the skater's **truck
+tightness** (Create-A-Skater's Trucks slider, CACRecord +8196 -> Processed2760). The TU3 recordings (and the user's playtest
+save) use **0.30** (loose); a fresh record and the repo's `private/profile` use 0.70. That moves the Easy start speed by
+2 m/s (see the table below). Compared with the same tightness, port and TU3 agree.
+
+## The code (R)
+
+| Address | What |
+|---|---|
+| 82C00ED0 (82C01190..121C) | `Skateboard` constructor allocates the 0x30-byte `SpeedWobble` (`Skateboard+300`), settings = `FindCollection(physics_speed_wobble 0x5BE46545DE485C98, "default" 0xD7EDBD362D7D2152)` at +4, zeroes +16..+40 and the +44 active byte. |
+| 82D38800 | `PhysicsGround::UpdateSkateboard`: 82D38834 `SteeringTilt` 82D92440 -> 82D38838..88A8 COM height = length of `Skeleton+11008` (vmsum3fp + two rsqrt refinements, 0 for a zero vector) -> 82D388AC `UpdateSpeedWobble` -> 82D388B4 truck targets 82C040F0. |
+| 82C03638 | `UpdateSpeedWobble(tilt f1, com height f2)`: reads the selected physics mode through `*(*(Processed+2548))`: `Hash_5B57F2CCCCEEF430` (amplitude multiplier) and `Hash_77AFCE78FE1206CA` (activation term), default 0.0 (830D0850) if missing; calls 82C0DBE8 with speed = Processed2612, truck tightness = Processed2760. Also called by `PhysState_Skitching::UpdateSkateboard` 82D4AC38. |
+| 82C0DBE8 | `SpeedWobble::CalculateSpeedWobble` (below). |
+| 82D376D0 | PhysicsGround Enter resets the wobble (+16, +24, +28, +32, +36, +40, active byte). |
+| 82C02A80 (82C03230..3244) | `Skateboard::FillPhysOut`: `PhysOut_SkateboardMotion+176 mSpeedWobbleEffect` = wobble +36 (amplitude), `+180 mSpeedWobbleTilt` = +40 (displacement). |
+| 82DEFF38 | Animation turn conditioner (`PhysOutConditioner_Animation::Update` 82DEFB30): evaluates `physics_animation SpeedWobbleTurnBlend` (4 points) at `mSpeedWobbleEffect`; the result is the per-tick blend of the conditioned turn (+140), 1.0 without a wobble, ~0.19 at amplitude >= ~0.35: the skater's turn animation is smoothed while the board wobbles. |
+
+State (`SpeedWobble`): +4 settings, +16 time, +20 untouched, +24 / +28 reset only, +32 phase, +36 amplitude, +40
+displacement, +44 active (byte).
+
+82C0DBE8, every tick in PhysicsGround (inputs: tilt, speed = Processed2612 signed forward speed, COM height h, truck
+tightness k, activation a, multiplier m):
+
+```
+crouch    = clamp01(1 - (h - CrouchMin) / (CrouchMax - CrouchMin))
+threshold = fma(crouch, CrouchStartSpeedMaxAdjust, TruckTightnessSpeedMaxAdjust * k) + a
+if !active && speed > threshold: reset, active = 1
+if !active: return tilt
+tf = clamp01(time / TimeMax); sf = clamp01((speed - threshold) / SpeedRange)
+frequency = FrequencyVsTime(tf) * FrequencyVsSpeed(sf) * MaxFrequency           (Hz)
+amplitude = AmplitudeVsSpeed(sf) * AmplitudeVsTime(tf)                            -> +36
+phase    += frequency * 0.10471976 (2 pi / 60)                                    -> +32
+disp      = sin(phase) * MaxAmplitude * amplitude * m                             -> +40
+time     += 1/60                                                                  -> +16
+result    = (disp + tilt) * 0.5
+if speed < threshold: reset (active 0)          (this tick still returns result)
+return result                                   -> truck targets 82C040F0
+```
+
+The speed is signed and not abs()'d: rolling backwards along the effective Z (fakie without the stance flip, Processed2468
+bit 20 clear) never starts a wobble. While active the steering tilt is halved.
+
+## The data (R, db.big)
+
+`physics_speed_wobble/default` (layout +0..+284, `tools/physics_attrib_dump`): FrequencyVsTime +0/+32, FrequencyVsSpeed
++64/+96, AmplitudeVsTime +128/+160, AmplitudeVsSpeed +192/+224, then TruckTightnessSpeedMaxAdjust 5, TimeMax 20,
+SpeedRange 18, MaxFrequency 6, MaxAmplitude 0.3, CrouchStartSpeedMaxAdjust 3, CrouchMin 0.5, CrouchMax 0.9.
+
+| Curve | x | y |
+|---|---|---|
+| FrequencyVsTime | 0, .213, .297, .376, .506, .757, .812, .860 | 1, 1, .645, .997, 1, 1, .409, 1 |
+| FrequencyVsSpeed | 0, .090, .164, .267, .394, .517, .809, .918 | 1, 1, .591, .588, .889, .885, .689, .889 |
+| AmplitudeVsTime | 0, .042, .381, .409, .603, .892, .906, .974 | 0, 1, 1, .591, 1, 1, .679, 1 |
+| AmplitudeVsSpeed | .001, .182, .327, .487, .630, .757, .876, 1 | 0, .057, .176, .419, .625, .747, .922, 1 |
+
+`physics_mode`: activation / multiplier Easy 22 / 0.25, Normal 15 / 0.5, Hardcore 12 / 1.0.
+
+## What it does in Easy (R from code + data, checked against TU3 recordings)
+
+- **Start**: forward speed above `22 + 5 x tightness + 3 x crouch` m/s. The skater crouches at speed (TU3 COM ~0.575 m
+  above the deck, crouch ~0.81), so:
+
+  | Trucks (k) | Standing (h >= 0.9) | Crouched at speed (h 0.575) |
+  |---|---|---|
+  | 0.30 (TU3 recordings, user's playtest save) | 23.5 m/s | 25.9 m/s |
+  | 0.70 (fresh record, repo profile) | 25.5 m/s | 27.9 m/s |
+
+- **Build-up**: AmplitudeVsTime ramps 0 -> 1 over the first 0.84 s (x .042 of TimeMax 20 s), then stays at 1 with short
+  dips to ~0.6 around 8 s and 18 s; after 20 s it holds the last value. The amplitude also grows with the speed above the start speed (AmplitudeVsSpeed: ~0.05 at
+  +3 m/s, 0.42 at +9 m/s, 1.0 at +18 m/s).
+- **Frequency**: 6 Hz just above the start speed, ~3.5 Hz at +3..+5 m/s, 4.2-4.5 Hz at 40 m/s (FrequencyVsSpeed), scaled
+  by FrequencyVsTime (dips to ~0.65 around 6 s and ~0.4 around 16 s).
+- **Size**: the tilt the trucks get is disp / 2 (+ half the steering), disp at most 0.3 x 0.25 = 0.075 in Easy (0.15 Normal,
+  0.3 Hardcore). Measured response: ~14-15 deg of deck roll per unit of tilt, so in Easy at 40 m/s the deck rolls
+  ~1.6-1.8 deg peak to peak and yaws ~2.5-2.9 deg peak to peak at ~4.3 Hz.
+- **Drives**: the truck targets (physics: the board steers / rolls; drawn trucks follow the solved axles, render_pose
+  board worker 82DB993C) and the animation turn smoothing (SpeedWobbleTurnBlend). No camera, sound or wipeout code reads it
+  (scan for `PhysOut motion +176 / +180` readers: only 82DEFF38 reads +176; no reader of +180 found, I).
+- **End**: the frame the forward speed drops below the start speed (reset), or the next PhysicsGround entry (82D376D0)
+  after a jump / state change; in the air it is not updated. It never causes a bail by itself.
+
+## Evidence
+
+TU3 recordings (ReXGlue recomp + TU3Trace, `Skate3Recomp-Windows/Mods/TU3Trace/recordings`, Easy, phys_mode 0; the
+recording save `%APPDATA%\skate3\B13E07DFF9AB6772\454108E6\00000001\ALIAS_SKATER\SKATER.P`: player CACRecord truck 0.30,
+wheel 0.30). The stretches the test uses: `research/private/speed-wobble/tu3-wobble-stretches.txt` (+ the scripts
+`wobble_model.py`, `wobble_fit.py`, `amp_cmp.py`).
+
+- `tu3-20261031-143423` rows 1405..1540: a speed-glitch hand-back, ~41 m/s on the flat University road, no stick after 1433.
+  Rows 1405..1469 show **no** wobble although the speed is far above the start speed: the board rolls backwards along its
+  deck Z with Processed2468 bit 20 clear (yaw 180 deg from the travel), so 2612 < 0. Bit 20 flips at 1470; the oscillation
+  starts there and grows exactly with AmplitudeVsTime. The code model started at 1470 puts its displacement peaks at
+  1474 / 1487 / 1501 / 1515 / 1528 / 1542; TU3's yaw peaks are at 1476 / 1488 / 1502 / 1517 / 1531 / 1544 and its roll
+  troughs at 1476 / 1489 / 1503 / 1517 / 1532. Correlation of the port's `speed_wobble` displacement with TU3's roll:
+  **0.982** (3-tick lag, 14.8 deg roll per unit tilt) with k 0.30 and the trace's COM height; 0.46 with k 0.70.
+- `tu3-20261101-193629` rows 1300..1422: flat road, no input, 29.7 -> 27.2 m/s, just above the start speed. The roll period
+  shortens from ~15 to ~10 ticks as the speed falls (FrequencyVsSpeed -> 6 Hz near the start speed). Correlation **0.886**
+  (3-tick lag, 13.3 deg/unit) with k 0.30; 0.03 with k 0.70. A threshold scan on the speed alone puts TU3's start speed at
+  25.8-26.0 m/s in both recordings = 22 + 5 x 0.30 + 3 x 0.81 (25.94).
+
+Port, hidden runs (build `.TESTING BUILDS\builds\speed-wobble`, Easy, `--wobble-trace`, the recording save copied to a
+scratch profile so k = 0.30, HOST `boost` script on the same road; scripts in the session scratchpad, reproducible from the
+commands below):
+
+| | Port | TU3 |
+|---|---|---|
+| 40 m/s, 0.4-0.8 s after the start: roll / yaw peak to peak | 1.45 / 2.49 deg | 1.28 / 2.47 deg |
+| 40 m/s, 0.8-1.2 s: roll / yaw peak to peak | 1.76 / 2.72 deg | 1.65 / 2.86 deg |
+| 40 m/s roll period | 14.0 ticks (4.29 Hz) | 14.5 ticks (4.14 Hz) |
+| roll peak to peak at 27.5 / 28.0 / 29.0 m/s | 0.078 / 0.083 / 0.158 deg | 0.065 / 0.097 / 0.139 deg |
+| own displacement -> roll: correlation, lag, deg per unit | 0.989, 2 ticks, 15.3 (40 m/s); 0.967, 2, 14.0 (29 m/s) | 0.982, 3, 14.8; 0.886, 3, 13.3 (model) |
+| start speed (crouched) | 25.9 m/s (WOBBLE threshold) | 25.8-26.0 m/s (fit) |
+
+The port's crouch at speed matches too: `WOBBLE com_h` = physical COM above the deck = 0.575-0.60 m at 29-40 m/s (TU3
+trace `com_y - y` 0.575). With the repo profile's k 0.70 the port starts at 27.75 m/s and at 29 m/s its wobble is ~10x
+smaller than the TU3 recording's: that is the tightness, not a port difference.
+
+## Port mapping
+
+- `tools/deck_viewer/ground_riding.hpp`: `speed_wobble` (82C0DBE8, unchanged), `speed_wobble_threshold` (82C0DC14..DC60,
+  diagnostic), `steer` (82D38800 prefix; optional `traced` input copy), `Settings::load` (physics_speed_wobble default +
+  `physics_mode` hashes per mode).
+- `tools/deck_viewer/graph_skater.cpp`: the call with Processed2612 (deck velocity . effective Z), the COM height
+  (|com_to_deck|, the animation record 82BEBF88 vector) and Processed2760 (the CAS record's truck tightness); reset on
+  PhysicsGround entry; `SpeedWobble+36` into the turn conditioner.
+- `--wobble-trace`: one `WOBBLE tick ...` line per PhysicsGround tick: active, speed2612, com_h, threshold, time, amp, disp,
+  tilt_in / tilt_out, yaw, speed2652, pcom_dy (physical COM above the deck).
+- CTest `speed_wobble_tu3` (`skate3_ground_riding_tests --tu3-wobble DB.BIG STRETCHES`): the per-mode values, the settings
+  layout, and the two TU3 fits above (>= 0.95 / >= 0.8, and the k 0.70 control must not fit). Skips without the private
+  stretches.
+
+## Open / not done
+
+- `PhysState_Skitching::UpdateSkateboard` 82D4AC38 also runs the wobble; the port has no skitching physics state.
+- `PhysOut_SkateboardMotion+180 mSpeedWobbleTilt`: no reader found (I). The debug string `speedWobble=%f,
+  speedWobbleBlend=%f` (820727B4) has no code reference.
+- The COM height input: the port uses |animation COM - animation board| (82BEBF88's vector); the test feeds TU3's physical
+  COM height as a stand-in for |Skeleton11008| (not traced) (I). The port's two are equal at speed.
+- The user's exact symptom was not given. If "speed wobble" meant the board's roll / squish after landings, that is
+  `SkateboardWobble` 82BF2E48 (`deck_wobble.hpp`, physics_deck_wobble), a separate system not examined here.
+
+## Reproduce
+
+```
+:: TU3 fit (needs research/private/speed-wobble)
+skate3_ground_riding_tests --tu3-wobble "..\skate 3 data\game\data\big\db.big" research\private\speed-wobble\tu3-wobble-stretches.txt
+:: port, hidden, from the repo root (a COPY of a save with the wanted truck tightness in SCRATCH\profile)
+skate3_deck_viewer.exe private\board-v4.s3deck "<inst>\maps\University.skate" --physical-skater --anim-assets "<inst>\assets" ^
+  --profile-dir SCRATCH\profile --career-progress-save SCRATCH\cp.s3host --hidden --mute-audio --no-controller --no-menu ^
+  --script-input wobble.txt --spawn-yaw -167 --wobble-trace --pad-record SCRATCH\port --frames 2
+:: wobble.txt:  0 spawn 316.79 74.11 -418.64 / 0 hold A 40 / 70 boost 38 / 330 end   (29.6 m/s: spawn 310.425 74.09 -425.205,
+::              --spawn-yaw -160.3, boost 27.6)
+```

@@ -1109,6 +1109,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         unsigned pos_trace=0; // --pos-trace N: print the deck position, velocity and forward every N ticks
         bool parts_trace=false;std::optional<std::array<std::uint32_t,4>> gesture_override; // --parts-trace / --gesture-selections
         bool ground_trace=false; // --ground-trace: the per-tick GROUND line while Balance / Spin is held in live play (always on in --script-input runs)
+        bool wobble_trace=false; // --wobble-trace: a per-tick WOBBLE line on the ground (SpeedWobble 82C0DBE8 inputs, threshold, state, tilt in / out)
         // --pad-record BASE: every physics tick of live play, as BASE-<map>-<time>.script.txt (the raw pad per tick, replayable with
         // --script-input) and BASE-<map>-<time>.trace.tsv (pad, states, trick, deck position / velocity / angles per tick).
         // Ticks count up across resets and respawns (lab.ticks() restarts at both); each restart is a comment in the script.
@@ -1267,6 +1268,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--action-trace"){action_trace=true;continue;}
             if(arg=="--pos-trace"&&i+1<argc){pos_trace=static_cast<unsigned>(std::stoul(argv[++i]));continue;}
             if(arg=="--ground-trace"){ground_trace=true;continue;}
+            if(arg=="--wobble-trace"){wobble_trace=true;continue;}
             if(arg=="--skater-on-deck"){skater_on_deck=true;continue;} // diagnostic: the old placement on the physical deck in the air
             if(arg=="--host-steering"){host_steering=true;continue;} // diagnostic: the old raw-stick truck steering
             if(arg=="--host-reckoning-order"){host_reckoning_order=true;continue;} // diagnostic: keep the extra ground reckoning update at a 103 -> 601 / 602 entry (old no comply launch)
@@ -4081,6 +4083,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             ground_state.finish_update(dt);
             ++ground_updates;
             if(out.ground.wobble_active)++ground_wobble_ticks;
+            if(wobble_trace){const auto& w=out.ground;
+                std::cout<<"WOBBLE tick "<<lab.ticks()<<" active "<<w.wobble_active<<" speed2612 "<<w.wobble_speed<<" com_h "<<w.wobble_com_height
+                         <<" threshold "<<w.wobble_threshold<<" time "<<w.wobble_time<<" amp "<<w.wobble_amplitude<<" disp "<<w.wobble_displacement
+                         <<" tilt_in "<<w.wobble_tilt_in<<" tilt_out "<<w.wobble_tilt<<" yaw "<<std::atan2(t.deck_z[0],t.deck_z[2])*57.29578f
+                         <<" speed2652 "<<speed_2652;
+                if(lab.skater())std::cout<<" pcom_dy "<<rf::bits(lab.skater()->com.centre_of_mass[1])-t.position[1]; // the physical COM above the deck (TU3 trace com_y - y)
+                std::cout<<'\n';}
             // ---- diagnostics: manual / pivot episodes (Balance or Spin) and riding totals
             const float yaw=std::atan2(t.deck_z[0],t.deck_z[2]);
             if(ground_yaw_valid)ground_yaw_total+=std::fabs(std::remainder(yaw-ground_last_yaw,6.28318531f));

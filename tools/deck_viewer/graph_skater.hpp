@@ -421,6 +421,10 @@ struct TickOutput {
         bool mirrored_2476_bit2{};      // packet flag 10370 (effective animation transform 82DB4xxx)
         float wobble_tilt{};            // tilt after SpeedWobble (diagnostic)
         bool wobble_active{};
+        // --wobble-trace diagnostics: SpeedWobble 82C0DBE8's inputs (tilt before it, Processed2612, the 82D38838 COM height)
+        // and the activation threshold it compares the speed with.
+        float wobble_tilt_in{}, wobble_speed{}, wobble_com_height{}, wobble_threshold{};
+        float wobble_time{}, wobble_amplitude{}, wobble_displacement{}; // SpeedWobble +16 / +36 / +40 after the update
     } ground;
 };
 
