@@ -1,3 +1,29 @@
+CHALLENGE MAP PANEL + TEXT WRAP (2026-11-11, Claude side session, branch `challenge-map-panel` off main d2b340c, worktree
+`..\skate3-challenge-map-panel`, build `.TESTING BUILDS\builds\challenge-map-panel`, launcher `.TESTING BUILDS\challenge-map-panel.bat`;
+user's playtest-654014 report: Campus Entrance shows the title and one description line, no photo; "descriptions don't word-wrap").
+NOT merged / pushed. Write-up with addresses and R / I / P labels: research/CHALLENGE_MAP_PANEL.md.
+- TU3 (R): challenge_info's map mode asks CIC (82640380) for the current listing node's image and description; for an fe_locations
+  row the handler (82648108) returns the db.big field 786A2D24F475342B (e.g. `fe\source\images\locations\campus_entrance`, default
+  `...\locked`), loaded by FETextureData::Load (825E37F0) as `data\<name>.rx2`: big/fedynamic.big (44 photos) or a DLC pack's own
+  `DLC_location_*`. The movie places the description 10 below the photo and the next section 26 * maxscroll + 10 below it.
+  The FE text builder (82CA14D0) wraps multiline fields at the whole box width, maxscroll = the line count (-> mnMaxScroll), and
+  the draw (82CA2118) shows every line (no clip to the field height). HasHelper (826485A0) is true only for map_filter /
+  map_listing rows: challenge and location rows have no map helper box.
+- Port: assets/src/challenge_map.cpp (CIC RefreshData / IsImageEnabled / GetImage / IsDescriptionEnabled / GetDescription as TU3;
+  `challenge_map_location_image` reads db.big at run time); viewer/examples/pause_menu_host.hpp (`map_photo`: data/<name>.rx2 from
+  fedynamic.big then the DLC packs, decoded into UI slots that `prepare_map_images` reserves per photo size before the UI upload;
+  `location_image` from db.big + DLC vaults); tools/deck_viewer/main.cpp (calls prepare_map_images); viewer/examples/mission_host.hpp
+  (no helper on challenge / location rows: was the category helper / the location description, HOST); assets/src/apt_renderer.cpp
+  (wrap on multiline at the full box width, no vertical clip, maxscroll = line count). installer_manifest entry (retail-direct).
+- Checked: Release build clean; ctest 169/169 serial (new `challenge_map_panel`: image names from db.big, the University helper
+  breaks exactly as the user's retail capture of 2026-10-28, Campus Entrance over 4 lines, every glyph drawn, maxscroll = lines);
+  hidden muted runs (0 validation messages, SHUTDOWN clean): Campus Entrance, Aletown, 2nd & Navy, Maloof Money Cup 2010 NYC (DLC
+  photo), University helper box (pixel-identical to main), a challenge's details (full description + objective, was one line);
+  Game Settings and Trick Guide pixel-identical to build-main. Sheet + shots: research/private/challenge-map-panel-2026-11-11.
+- Not done / open: TU3's single-line "none" box truncation and a multiline field's textWidth = box width (not ported); no retail
+  capture of this panel to pixel-compare (the 4-line Campus wrap matches the user's description). The playtest exe in build-dist
+  renders the trick guide differently from build-main (its folder's config), so build-main is the "before" in the sheet.
+
 LONG FOLDER PATHS (2026-11-11, Claude side session, branch `long-paths` off main d2b340c; playtester bug: the game breaks when
 the playtest folder sits deep, e.g. Downloads\...\..., so the README told testers to unzip to C:\Games). MERGED into main as
 3ffe2d2 on the user's "merge and clean up your branch and folder" (2026-11-12; rebased onto d8d72b1 first), NOT pushed; the
