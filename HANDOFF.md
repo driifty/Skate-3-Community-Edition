@@ -1,3 +1,36 @@
+EDIT SKATER PART TABLE FROM THE .RECIPE (2026-11-11, Claude side session, branch `cas-stripes` off main d2b340c, worktree
+`..\skate3-cas-stripes`, build `.TESTING BUILDS\builds\cas-stripes`, launcher `.TESTING BUILDS\cas-stripes.bat`; playtest 654014 bug:
+Jackets item "Stripes", blank icon, plain white long-sleeve shirt). MERGED into main on the user's "Merge it" (rebased onto
+61100c3 first), NOT pushed; branch, worktree, test build + launcher and the scratch run folder removed (PROJECT_MEMORY rule).
+Write-up: research/CAS_PART_TABLE.md.
+- Cause (R): the item is `windbreaker_closed_male` / `defaultShadingGroup1` (material type `pedestrian_low`), a stray third matvar
+  in the cas_db .xml. TU3 never reads the .xml: CACPartDB::Initialize 0x82DDC668 reads the binary cas_db_*.recipe (schema ->
+  CACDBStringContainer 0x82DDD6E8 -> part container Init_V6 0x82DDD178, 208-byte RawPartDataV6, CACPart::SetUp 0x82DDE1B8),
+  whose table has no such part (4593 records vs 4595 .xml rows; _015: 5094 vs 5096; the other extra is `female_thin_head` /
+  `lambert1`, never listed). "Stripes" is the retail text of ID_CAC_COMPONENT_TYPE_OUTERTORSO (the no-name fallback), not a
+  pattern; no thumbnail exists for it; pedestrian_low has no CAS shading -> white.
+- Port: `cac::PartDb::load_recipe` (create_skater.cpp) reads TU3's table: order (slot, then model / material descending, which
+  GetRostralID / GetArmPartForTorso / PruneWearStyles / SortPartList ties depend on), the compiled values ("1" / "0" where the
+  .xml says on / off / no) and the load-time part hacks sub_82DDD2F8 (heads / hairs without a hairline style -> "0"; the four
+  Holborn tees' brand "es" -> "analog"; the After Dark Bloodshed deck's unlock -> dark clothing pack). `CasSources::part_recipe`
+  holds the chosen .recipe; `CasSession::ensure_loaded` uses it (log `CAS_PARTS part database cas_db_xfd1ca62f_015.recipe: 5094
+  parts`), the .xml rows only if it cannot be read; the .xml still supplies CasDb (models / LODs / textures).
+- Also fixed: the "#Bryant" description (0x825FF160) tested the model id, TU3 tests the material id (CACPart +4).
+- Other affected items: the two After Dark tees "Mucho" / "OGBC" (T-Shirts, male) showed blank icons with the .xml order (two
+  IsDefaultWearStyle members per group; the first in TU3's order is the `DLC_` material, which has its icon). With TU3's table
+  every grid part has its icon (test).
+- PORT POLICY: a save / record.txt naming one of the two stray parts (older port builds listed the shirt; the dev tree's
+  private/cas/record.txt does) takes the slot's default part (GetDefaultPartID) instead of an empty slot (no torso / arms).
+- Checked: skate3_cas_dlc_tests new section (both .recipe files: order, exactly the two pedestrian_low extras, every value equal
+  spellings / hacks aside, 0 grid parts without an icon; .xml rows: 1 base / 3 with DLC); hidden runs on a copy of the playtest
+  save (scratch run folder `..\skate3-cas-stripes-run`): Jackets 16 -> 15 entries, entry 13 "Stripes"/blank/white -> "Wind" with
+  icon and texture; record.txt with the shirt -> default tank top; every run SHUTDOWN clean, 0 validation messages. Sheet:
+  research/private/cas_stripes/compare_2026-11-11.png. Fresh Release build of `.TESTING BUILDS\builds\cas-stripes` (all
+  targets, --parallel 4, idle priority) clean; ctest -j 1: 168/168 passed. Launcher smoke run (hidden, muted): game data found
+  from its run folder, save copy from the playtest, Jackets 15 entries, SHUTDOWN clean.
+- Visible change: list order inside Merchandise grids follows TU3's table (e.g. Jackets now starts with the Track Jacket).
+  Open (I): SortPartList's eastl::quick_sort tie order on long lists is still std::stable_sort here.
+
 FREE PLAY PICKER BACK -> PAUSE MENU (2026-11-11, Claude side session, branch `freeplay-back` off main d2b340c, worktree
 `..\skate3-freeplay-back`, build `.TESTING BUILDS\builds\freeplay-back`, launcher `.TESTING BUILDS\freeplay-back.bat`; playtest 654014
 bug: "exiting freeplay menu should take you to the pause screen"). MERGED into main at the user's request ("that works merge it into main"; 61100c3), NOT pushed; branch, worktree, test build

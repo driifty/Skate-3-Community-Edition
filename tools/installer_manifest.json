@@ -210,10 +210,10 @@
           "producer": "tools/menus, tools/cas/export_freeplay_roster.py"
         },
         {
-          "path": "Edit Skater / Create-A-Skater: data/big/db.big (skatercollections cac_* / sponsor / camera_shots classes), data/big/miscload.big (data/content/world/models/DIST_CreateSakter.rx2 + _Textures.rx2; data/anim/gesture/cac_<gender>_<gesture>.abin), data/anim/cac_edit_male.abin + cac_edit_female.abin (else the same retail file under --anim-assets private/stock/data/anim), data/content/createacharacter.big + DLC packs",
+          "path": "Edit Skater / Create-A-Skater: data/big/db.big (skatercollections cac_* / sponsor / camera_shots classes), data/big/miscload.big (data/content/world/models/DIST_CreateSakter.rx2 + _Textures.rx2; data/anim/gesture/cac_<gender>_<gesture>.abin), data/anim/cac_edit_male.abin + cac_edit_female.abin (else the same retail file under --anim-assets private/stock/data/anim), data/content/createacharacter.big + DLC packs (the part table from the chosen cas_db_*.recipe, as CACPartDB::Initialize; models / LODs / material textures from its .xml twin)",
           "status": "retail-direct",
           "used_by": "assets/src/cas_attrib.cpp (AttribDb), assets/src/cas_set.cpp (the set), tools/deck_viewer/cas_bank.hpp (waiting / posture loops, gestures, posture poses), cas_sources.cpp / cas_live_skater.hpp (parts). Replaces private/menu/cas/attrib.txt + parts.txt + gestures/, private/cas/CreateSkater.skate, private/cas/*.clip (tools/cas/cas_export.py, pack_createskater.py, bake_*.py); the runtime no longer runs tools/cas/cas_build.py",
-          "verification": "skate3_cas_retail_tests: 612 collections / 13496 fields identical to attrib.txt, the set field-identical to CreateSkater.skate (7 materials, 17 textures' texels, 170 vertices bit-identical); skate3_cas_bank_tests: 8 loops, 88 gesture clips, 2 posture tables bit-identical to the baked files. research/CREATE_A_SKATER.md 'Runtime data'"
+          "verification": "skate3_cas_retail_tests: 612 collections / 13496 fields identical to attrib.txt, the set field-identical to CreateSkater.skate (7 materials, 17 textures' texels, 170 vertices bit-identical); skate3_cas_bank_tests: 8 loops, 88 gesture clips, 2 posture tables bit-identical to the baked files. research/CREATE_A_SKATER.md 'Runtime data'; skate3_cas_dlc_tests: the .recipe part tables (4593 / 5094 records) equal the .xml rows minus the two pedestrian_low variants, spellings and part hacks aside (research/CAS_PART_TABLE.md)"
         },
         {
           "path": "private/mission-data/*",
