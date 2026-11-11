@@ -405,6 +405,7 @@ bool PauseFrontEnd::active() const {
 void PauseFrontEnd::open_spawn_picker() {
     if (!picker_) return;
     picker_->open();
+    picker_in_set_ = true;
     state_ = State::spawn_skater;
     events.push_back("FE push spawn skater (scene)");
 }
@@ -452,6 +453,7 @@ void PauseFrontEnd::toggle() {
         break;
     case State::spawn_skater:
         if (picker_) picker_->close();
+        picker_in_set_ = false;
         crossbar_.release_blur();
         state_ = State::closed;
         events.push_back("FE pop all");
@@ -511,7 +513,7 @@ void PauseFrontEnd::input(FeInput input) {
                 events.push_back("FE push challenge map");
             } else if ((item->name == "SoloFreeskate" || item->name == "SoloFreeskateOptions") && (picker_ || options_)) { // Career Free Play: the skater picker (X = Settings, A = Go Skate!)
                 crossbar_.leave(sound_hash(sound_crossbar_leave));
-                if (picker_) { picker_->open(); state_ = State::spawn_skater; events.push_back("FE push spawn skater"); }
+                if (picker_) { picker_->open(); picker_in_set_ = false; state_ = State::spawn_skater; events.push_back("FE push spawn skater"); }
                 else { options_->open(); state_ = State::free_skate_options; events.push_back("FE push free skate options"); }
             } else if(item->name=="ResumeCareer"){
                 resume_career_=true;crossbar_.close();state_=State::closed;
@@ -556,8 +558,17 @@ void PauseFrontEnd::input(FeInput input) {
                 // INFERRED from the row help ("Disable career mode and play using custom options"): Go Skate! from the Career
                 // Free Play row leaves career mode, so the crossbar becomes the FreePlay mode's (ResumeCareer goes back).
                 if (crossbar_.model().mode().key == "Career" && crossbar_.model().set_mode("FreePlay")) events.push_back("FE crossbar mode FreePlay");
+                picker_in_set_ = false;
             }
-            else { crossbar_.open(false); state_ = State::crossbar; events.push_back("FE pop spawn skater"); }
+            else { // B: 8264DF18 key 3 (any mode but 300) plays 0x4CC8B818, then 8264E3A8 sends Flow message 140 (827064D8 pops state 62)
+                crossbar_.play_native_sound(sound_hash(sound_crossbar_back));
+                if (picker_in_set_) { // the crossbar re-enters over the world, not over the set (see open_spawn_picker)
+                    picker_in_set_ = false;
+                    state_ = State::closed;
+                    events.push_back("FE pop spawn skater (set): leaving the set for the crossbar");
+                }
+                else { crossbar_.open(false); state_ = State::crossbar; events.push_back("FE pop spawn skater"); }
+            }
         }
         return;
     }

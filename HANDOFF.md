@@ -1,3 +1,28 @@
+FREE PLAY PICKER BACK -> PAUSE MENU (2026-11-11, Claude side session, branch `freeplay-back` off main d2b340c, worktree
+`..\skate3-freeplay-back`, build `.TESTING BUILDS\builds\freeplay-back`, launcher `.TESTING BUILDS\freeplay-back.bat`; playtest 654014
+bug: "exiting freeplay menu should take you to the pause screen"). MERGED into main at the user's request ("that works merge it into main"), NOT pushed. Write-up with addresses: research/FREEPLAY_BACK.md.
+- TU3 (RECOVERED): the Free Play row (StartHub row dispatch 8261BC30, mode 200) sends Flow message 82 (the CAC flow state loads the
+  DIST_CreateSakter set as a sub-state over the paused world) and PushState(62) over the crossbar (state 7). B in the picker
+  (8264DF18 key 3) plays 0x4CC8B818 and sends Flow message 140 -> 827064D8: PopState(62), fade to black, unload the set and the
+  previewed skater, fade in, exit. The crossbar re-enters (ExecutePopState 82D09F90 -> UpdateOnEnter -> OnEnter 8261ACA8, which keeps
+  its tab / row): same world and skater, paused, pause menu on the Free Play row.
+- Port before: B in the set reopened the crossbar there; on the return the reused host's prepare_mode closed it and the
+  `--menu-open 1` toggle was refused during its outro -> live gameplay, no pause menu (and no B sound).
+- Change: assets/src/challenge_map.cpp PauseFrontEnd: a picker opened for the set (open_spawn_picker) closes on B without reopening
+  the crossbar over the set; the return's `--menu-open 1` then opens it over the world, on the same tab / row (reused host model).
+  B queues 0x4CC8B818 on both picker routes (a hash cue: PauseMenuHost plays only named FE_SOUND_* cues, so it is silent until the
+  FE sound work maps hashes, as StartHub's level-2 B already is). PauseFrontEnd / PauseMenuHost::in_crossbar(); freeskate_options_authored_ui checks the
+  set route (B -> no crossbar over the set -> arrival toggle -> crossbar on SoloFreeskate).
+- Checked: Release build clean; hidden muted runs (scratch save copies, SKATE3_SCENE_INPUT career/ picker/ freeplay/ scripts):
+  Career Start > Free Play > B -> `FE push crossbar` on arrival, Career > Main, Free Play row, no sim ticks; Free Play mode (after Go
+  Skate) Start > Free Play > B -> Free Play > Main, Free Play row; set X > B > B -> pause menu. Every scene SHUTDOWN clean, 0 validation.
+  Before / after sheet + logs: research/private/freeplay-back-2026-11-11/compare.png. ctest 168/168 (-j 1, Release, fresh build of
+  `.TESTING BUILDS\builds\freeplay-back`); freeskate_options_authored_ui prints FSO_SET_BACK ok.
+- HOST gaps kept: the port reloads the map (TU3 never unloads it); the return restores the root only (no velocity), respawn camera
+  instead of TU3's saved one; the port's loading screen instead of TU3's 0.04 / frame fade + 60-frame hold. Not touched: A (Go Skate),
+  X, Call Skater's B (`call-skater`), the picker heads (`freeplay-characters`). Seen in passing: `sound_crossbar_leave` is 0x83ADA44B
+  but its comment and TU3's crossbar OnLeave 8261B000 give 0x83AD974B.
+
 KNOWN ISSUE, NOT TO FIX NOW: BEAN PLANT LEDGE POPS (2026-11-11, Claude coordinator; user, testing 654014: "bean plant
 ledge pops dont work ... not a issue to fix right now just something to keep in mind").
 - Retail reference (RPCS3 capture, 3 s): research/private/retail-clips/beanplant-ledge-pop-rpcs3.mp4 (+ -frames.png).

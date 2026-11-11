@@ -89,6 +89,24 @@ int main(){try{
         if(host->spawn_skater_screen()){check(host->in_spawn_skater(),"Back from options did not return to the picker");step(assets::FeInput::back);}
         check(!host->in_spawn_skater()&&!host->in_free_skate_options(),"Back did not return to the crossbar");
         std::cout<<"FSO_CAREER_ROUTE ok\n";
+        // The character-creator set: the viewer reopens the picker there (open_spawn_picker). TU3 B (8264DF18 key 3 -> Flow message 140
+        // -> 827064D8 PopState(62)) re-enters the crossbar under it, which keeps its tab and row (OnEnter 8261ACA8), over the world the set
+        // was loaded over. The set is its own scene here: B there must not reopen the crossbar over the set; the arrival back in the
+        // world opens it (deck viewer --menu-open 1) on the Free Play row.
+        if(host->spawn_skater_screen()){
+            check(host->in_crossbar()&&host->selected_crossbar_item()=="SoloFreeskate","Crossbar lost the Free Play row");
+            step(assets::FeInput::select);check(host->in_spawn_skater(),"Free Play row did not push the picker again");
+            host->prepare_mode("Career"); // entering the set (main.cpp: the reused host)
+            host->open_spawn_picker();for(int i=0;i<90;++i)host->update_for_test(.016);
+            check(host->in_spawn_skater(),"The set did not open the picker");
+            step(assets::FeInput::back);
+            check(!host->in_spawn_skater()&&!host->in_crossbar()&&!host->active(),"B in the set must close the picker without opening the crossbar over the set");
+            host->prepare_mode("Career"); // back in the world (main.cpp: the reused host), --menu-open 1
+            host->toggle();for(int i=0;i<90;++i)host->update_for_test(.016);
+            check(host->in_crossbar()&&host->active(),"Back from the set did not land on the pause menu");
+            check(host->selected_crossbar_item()=="SoloFreeskate","The pause menu did not come back on the Free Play row");
+            std::cout<<"FSO_SET_BACK ok\n";
+        }
     }
     // Crossbar route: the SoloFreeskateOptions row of the Free Play crossbar pushes this screen.
     {

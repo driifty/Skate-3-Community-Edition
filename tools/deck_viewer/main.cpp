@@ -8427,7 +8427,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 
                 // Free Play skater picker. Outside the character-creator set, opening it carries the window to that set (the retail DIST_CreateSakter
                 // model read from miscload.big at run time, assets/cas_set.hpp; the map path only names it, no file is read); inside it, B / Go Skate!
-                // return to the saved map (Go Skate! with the chosen pro).
+                // return to the saved map (Go Skate! with the chosen pro). B returns with the pause menu open on the tab and row it was left on, the
+                // world paused: TU3 827064D8 pops the picker (FE state 62) and the crossbar under it re-enters over the world the set was loaded over.
                 static const std::filesystem::path cas_map="private/cas/CreateSkater.skate";
                 if(!scene_picker&&menu->in_spawn_skater()&&cas_set_ready(options.game_big_dir)){
                     session.picker_transform=obo::board_pose::body_matrix(lab.body());
