@@ -2545,6 +2545,7 @@ bool DebugViewer::pump_shared_window(const std::shared_ptr<void>& window) {
     return window && std::static_pointer_cast<Win32Window>(window)->pump();
 }
 std::shared_ptr<void> DebugViewer::share_renderer() const { return impl_->renderer; }
+void DebugViewer::prepare_map_pipelines() { if (impl_->renderer) impl_->renderer->prepare_map_pipelines(); }
 DebugDraw& DebugViewer::draw() { return impl_->debug; }
 
 bool DebugViewer::publish(const TransformSnapshot& s) {

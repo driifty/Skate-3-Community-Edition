@@ -283,6 +283,9 @@ public:
     };
     VulkanRenderer(NativeWindow, std::uint32_t width, std::uint32_t height, Options);
     ~VulkanRenderer();
+    // HOST (loading times): start compiling the fixed layout's map pipelines on worker threads now (Options::prepare_map_pipelines;
+    // once; without this call the first map that uses the layout starts it).
+    void prepare_map_pipelines();
     VulkanRenderer(const VulkanRenderer&) = delete;
     VulkanRenderer& operator=(const VulkanRenderer&) = delete;
 

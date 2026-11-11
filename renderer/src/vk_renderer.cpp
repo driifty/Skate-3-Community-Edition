@@ -3772,6 +3772,7 @@ struct VulkanRenderer::Impl {
         }
         stage("pipelines");
         if(adopt_prepared){ // ==== loading times ==== the start-up compile (waiting for it if it still runs)
+            start_map_pipelines(); // nobody asked for it earlier: it starts here
             const auto waited=std::chrono::steady_clock::now();
             const bool was_ready=!prepared_map.pending.valid()||prepared_map.pending.wait_for(std::chrono::seconds(0))==std::future_status::ready;
             if(prepared_map.pending.valid()){
@@ -3923,6 +3924,7 @@ struct VulkanRenderer::Impl {
     }
     // ==== loading times ==== the fixed layout and its pipelines, compiled on worker threads from the renderer's start
     // (Options::prepare_map_pipelines). upload_visual_map takes them for the first map that fits the layout.
+    // The fixed layout and its cache (VulkanRenderer construction); the compile itself starts in start_map_pipelines.
     void prepare_map_pipelines() {
         const std::uint64_t image_limit = std::min<std::uint64_t>(limits.maxPerStageDescriptorSampledImages, limits.maxDescriptorSetSampledImages);
         if (map_fixed_slots_wanted + map_fixed_cubes_wanted + 5 > image_limit) {
@@ -3935,6 +3937,11 @@ struct VulkanRenderer::Impl {
         load_map_pipeline_cache(); // here: the start-up compile is the only one running
         prepared_map.set_layout = make_map_set_layout(map_fixed_slots, map_fixed_cubes);
         prepared_map.layout = make_map_pipeline_layout(prepared_map.set_layout);
+    }
+    // The compile on worker threads: VulkanRenderer::prepare_map_pipelines (the loading screen is up), else the first map that uses
+    // the fixed layout. Once only.
+    void start_map_pipelines() {
+        if (!prepared_map.layout || prepared_map.pending.valid()) return;
         prepared_map.started = std::chrono::steady_clock::now();
         prepared_map.pending = std::async(std::launch::async, [this, layout = prepared_map.layout] {
             const auto began = std::chrono::steady_clock::now();
@@ -5536,20 +5543,23 @@ VulkanRenderer::VulkanRenderer(NativeWindow window, std::uint32_t width, std::ui
     impl_->create_instance(); step("instance");
     impl_->pick_device(); step("device");
     impl_->create_frames(); step("frames");
-    // ==== loading times ==== the map pipelines need only the device (internal render / depth formats, sample count): their
-    // compile starts before the swapchain and the other pipelines
-    // SKATE3_LOADING_AB=old (HOST A/B): the per-map layouts compiled during each load, as before (research/LOADING_TIMES.md)
-    bool loading_ab_old = false;
-    { char* v = nullptr; std::size_t n = 0; loading_ab_old = _dupenv_s(&v, &n, "SKATE3_LOADING_AB") == 0 && v && std::strcmp(v, "old") == 0; std::free(v); }
-    if (impl_->options.prepare_map_pipelines && !loading_ab_old) { impl_->prepare_map_pipelines(); step("map_pipelines_started"); }
     if (!impl_->create_swapchain()) impl_->swapchain_dirty = true;
     step("swapchain");
     // Pipelines target the internal render format, independent of the swapchain.
     impl_->create_pipelines(); step("pipelines");
+    // ==== loading times ==== the fixed map layout and the pipeline cache; the compile starts on prepare_map_pipelines() (the host
+    // calls it once its loading screen shows: started before the swapchain it slowed the swapchain and the loading screen's
+    // first frame), else at the first map that uses the layout.
+    // SKATE3_LOADING_AB=old (HOST A/B): the per-map layouts compiled during each load, as before (research/LOADING_TIMES.md)
+    bool loading_ab_old = false;
+    { char* v = nullptr; std::size_t n = 0; loading_ab_old = _dupenv_s(&v, &n, "SKATE3_LOADING_AB") == 0 && v && std::strcmp(v, "old") == 0; std::free(v); }
+    if (impl_->options.prepare_map_pipelines && !loading_ab_old) { impl_->prepare_map_pipelines(); step("map_layout"); }
     std::cout << "LOADING renderer_init ms=" << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count() << steps.str() << '\n';
 }
 
 VulkanRenderer::~VulkanRenderer() = default;
+
+void VulkanRenderer::prepare_map_pipelines() { impl_->start_map_pipelines(); }
 
 void VulkanRenderer::upload_collision(std::span<const CollisionVertex> v, const std::function<void()>& progress) {
     impl_->upload(impl_->collision, v.data(), v.size_bytes(), static_cast<std::uint32_t>(v.size()),VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,progress);

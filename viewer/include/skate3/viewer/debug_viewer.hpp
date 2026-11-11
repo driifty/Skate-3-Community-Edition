@@ -219,6 +219,8 @@ public:
     // The window this viewer renders into; pass it as DebugViewerOptions::reuse_window to the next viewer before this one is destroyed.
     std::shared_ptr<void> share_window() const;
     std::shared_ptr<void> share_renderer() const;
+    // HOST (loading times): the renderer starts compiling its map pipelines (VulkanRenderer::prepare_map_pipelines).
+    void prepare_map_pipelines();
 
     // Debug geometry for the NEXT frame() call (cleared after each frame).
     render::DebugDraw& draw();

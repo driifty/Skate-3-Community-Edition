@@ -1935,6 +1935,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             preloader=std::make_unique<viewer::DebugViewer>(placeholder);
             const double preloader_built=load_timing_now();
             if(!retained)loading_host->upload(*preloader);loading_host->begin_loading();
+            preloader->prepare_map_pipelines(); // ==== loading times ==== the map pipelines compile behind the loading screen (once per renderer)
             std::cout<<"LOAD_TIMING run="<<load_run<<" loading_screen t_ms="<<load_timing_now()<<" placeholder_ms="<<preloader_built-preloader_began
                      <<" ui_upload_ms="<<load_timing_now()-preloader_built<<" retained="<<retained<<'\n';
         };
