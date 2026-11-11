@@ -9,6 +9,7 @@
 // (828D3800 + 828D3B58), root motion through FetchSys' trajectory delta 82D178D8, and the binding of
 // a skinned bundle's joints (RX2 names, inverse binds) to the bank's bones.
 #include "skate3/anim/abin.hpp"
+#include "skate3/io/long_path.hpp"
 #include "skate3/anim/animation_banks.hpp"
 #include "skate3/anim/animation_frames.hpp"
 #include "skate3/anim/pose_math.hpp"
@@ -385,7 +386,7 @@ struct AiPath {
 struct AiPaths {
     std::vector<AiPath> paths;
     static AiPaths load(const std::filesystem::path& file) {
-        std::ifstream in(file, std::ios::binary);
+        skate3::io::ifstream in(file, std::ios::binary);
         if (!in) throw std::runtime_error("living world: cannot open " + file.string());
         const auto u32 = [&] { std::uint32_t v{}; in.read(reinterpret_cast<char*>(&v), 4); return v; };
         const auto f32 = [&] { float v{}; in.read(reinterpret_cast<char*>(&v), 4); return v; };
@@ -505,7 +506,7 @@ struct Census {
         return it == looks.end() ? nullptr : &it->second;
     }
     static Census load(const std::filesystem::path& file) {
-        std::ifstream in(file);
+        skate3::io::ifstream in(file);
         std::string word;
         if (!(in >> word) || (word != "S3CENSUS1" && word != "S3CENSUS2" && word != "S3CENSUS3")) throw std::runtime_error("living world: bad census file " + file.string());
         Census out;
@@ -626,7 +627,7 @@ struct Road {
 struct Roads {
     std::vector<Road> roads;
     static Roads load(const std::filesystem::path& file) {
-        std::ifstream in(file);
+        skate3::io::ifstream in(file);
         std::string word;
         std::size_t count = 0;
         if (!(in >> word >> count) || (word != "S3RAIN1" && word != "S3RAIN2")) throw std::runtime_error("living world: bad road file " + file.string());

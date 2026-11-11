@@ -1,6 +1,7 @@
 #pragma once
 
 #include "collision_audio_assets.hpp"
+#include "skate3/io/long_path.hpp"
 #include "grain_audio_output.hpp"
 #include "aems_eq_bus.hpp"
 #include "startup_fe_sound.hpp"
@@ -540,12 +541,12 @@ public:
         constexpr std::array<const char*, 3> names{"Skate_Collisions", "Skate_Metal", "HOM_Set_1"};
         for (std::size_t i = 0; i < names.size(); ++i) {
             const auto samples = decoded_root_ / names[i];
-            if (!std::filesystem::is_directory(samples)) continue;
+            if (!skate3::io::is_directory(samples)) continue;
             banks_[i] = std::make_unique<skate3::viewer::FrontendSound>(audiofiles_big, samples,
                 std::string("data/audio/") + names[i] + ".bnk");
         }
         const auto foley_samples = decoded_root_.parent_path() / "sk8_foley";
-        if (std::filesystem::is_directory(foley_samples))
+        if (skate3::io::is_directory(foley_samples))
             foley_bank_ = std::make_unique<skate3::viewer::FrontendSound>(
                 audiofiles_big, foley_samples, "data/audio/sk8_foley.bnk");
         if (banks_[0])

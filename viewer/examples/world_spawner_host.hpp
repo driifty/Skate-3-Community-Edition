@@ -8,6 +8,7 @@
 // Spec: research/park_editor/entry_exit.md section 5 (2.2 - 2.5 for the entry); the port notes are its section 5.10. Labels: RECOVERED
 // (read in TU3), INFERRED, PROVISIONAL / HOST (the port's own stand-in, marked where it is used).
 #include "park_editor_host.hpp"
+#include "skate3/io/long_path.hpp"
 #include "pause_menu_host.hpp"
 #include "skate3/assets/rx2_world.hpp"
 #include "skate3/assets/save_components.hpp"
@@ -366,7 +367,7 @@ inline bool ensure(skate3::viewer::DebugViewer& viewer, const std::optional<std:
     { // the props' own collision / bounds come from parkassets.big (an earlier set_archives may have run before --game-data was known)
         const auto parkassets = game_big_dir ? game_big_dir->parent_path() / "content/parkassets.big" : std::filesystem::path{};
         std::error_code ec;
-        if (park_session::archives.empty() || (!parkassets.empty() && std::filesystem::exists(parkassets, ec) &&
+        if (park_session::archives.empty() || (!parkassets.empty() && skate3::io::exists(parkassets, ec) &&
                                                 std::find(park_session::archives.begin(), park_session::archives.end(), parkassets) == park_session::archives.end()))
             park_session::set_archives(game_big_dir);
     }

@@ -4,6 +4,10 @@ option(SKATE3_BUILD_PHYSICS_ATTRIB_TOOLS "Build offline retail physics attribute
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+# skate3::io (platform/include/skate3/io/long_path.hpp): every file open goes through an extended-length "\\?\" path so
+# the game works from any folder depth (Windows' 260-character MAX_PATH; research/LONG_PATHS.md). Header-only, visible
+# to every target below (viewer/, animation/ and tools/feature_viewer/ add it again for their standalone builds).
+include_directories("${CMAKE_CURRENT_SOURCE_DIR}/platform/include")
 add_library(skate3_core src/collision_asset.cpp src/collision_world.cpp src/park_collision.cpp src/native_body.cpp src/physics_snapshot.cpp)
 target_sources(skate3_core PRIVATE src/reference_vmx_math.cpp src/rotation_probe.cpp)
 target_sources(skate3_core PRIVATE src/body_update.cpp)
@@ -83,7 +87,7 @@ if(WIN32)
   target_compile_definitions(skate3_pad_input PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
   # The controller config app (controller_config.bat): RPCS3's Gamepad Settings dialog as its own window; the game reads
   # the files it saves. Win32 + GDI, dark, no UI library.
-  add_executable(skate3_controller_config WIN32 tools/controller_config/main.cpp)
+  add_executable(skate3_controller_config WIN32 tools/controller_config/main.cpp tools/long_paths/long_path_aware.manifest)
   target_link_libraries(skate3_controller_config PRIVATE skate3_pad_input dwmapi windowscodecs ole32 msimg32)
   target_compile_definitions(skate3_controller_config PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 endif()
@@ -95,6 +99,16 @@ if(MSVC)
 endif()
 include(CTest)
 if(BUILD_TESTING)
+  # Long paths: the skate3::io wrappers on a > 300-character folder chain, and no plain opens left in the shipped code
+  # (after merging a branch that adds some: skate3_long_paths_check <repo> --fix).
+  add_executable(skate3_long_path_tests tests/long_path_tests.cpp)
+  add_test(NAME long_path_io COMMAND skate3_long_path_tests)
+  add_executable(skate3_long_paths_check tools/long_paths/long_paths_check.cpp)
+  add_test(NAME long_paths_runtime_opens COMMAND skate3_long_paths_check "${CMAKE_CURRENT_SOURCE_DIR}")
+  if(MSVC)
+    target_compile_options(skate3_long_path_tests PRIVATE /W4 /WX /permissive-)
+    target_compile_options(skate3_long_paths_check PRIVATE /W4 /WX /permissive-)
+  endif()
   add_executable(skate3_pad_input_tests tests/pad_input_tests.cpp)
   target_link_libraries(skate3_pad_input_tests PRIVATE skate3_pad_input)
   add_test(NAME pad_input_rpcs3_configs COMMAND skate3_pad_input_tests "${CMAKE_CURRENT_SOURCE_DIR}/tests/data/input_configs")

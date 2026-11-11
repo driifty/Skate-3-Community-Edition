@@ -1,4 +1,5 @@
 #include "skate3/anim/abin.hpp"
+#include "skate3/io/long_path.hpp"
 #include <cstdio>
 #include <fstream>
 #include <iterator>
@@ -224,7 +225,7 @@ bool Hierarchy::compatible_with(const Hierarchy& other) const {
 }
 
 Bank Bank::load(const std::filesystem::path& path) {
-    std::ifstream file(path, std::ios::binary);
+    skate3::io::ifstream file(path, std::ios::binary);
     if (!file) throw Error(0, path.string() + ": cannot open file");
     std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
     if (file.bad()) throw Error(0, path.string() + ": read failed");

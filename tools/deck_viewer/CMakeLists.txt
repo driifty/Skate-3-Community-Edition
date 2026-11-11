@@ -15,6 +15,9 @@ endif()
 # manager / trajectory grind evaluator and the grind physical states (Grinds).
 add_executable(skate3_deck_viewer main.cpp graph_skater.cpp air_trajectory.cpp grind_world.cpp grind_core.cpp grind_game.cpp
                grind_state.cpp)
+if(MSVC)
+  target_sources(skate3_deck_viewer PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../long_paths/long_path_aware.manifest") # research/LONG_PATHS.md
+endif()
 set(SKATE3_DECK_VIEWER_OUTPUT_NAME "" CACHE STRING "Optional alternate output filename for the deck viewer")
 if(SKATE3_DECK_VIEWER_OUTPUT_NAME)
   set_target_properties(skate3_deck_viewer PROPERTIES OUTPUT_NAME "${SKATE3_DECK_VIEWER_OUTPUT_NAME}")

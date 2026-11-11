@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // ==== skate.Park editor ==== park volumes and screenshot viewports read from the game data at run time (park_world_data.hpp).
 #include "skate3/assets/park_world_data.hpp"
+#include "skate3/io/long_path.hpp"
 #include "skate3/assets/big_archive.hpp"
 #include "skate3/assets/rx2_world.hpp"
 #include <algorithm>
@@ -108,7 +109,7 @@ public:
         auto opened = std::make_unique<OpenedArchive>();
         opened->path = path;
         std::error_code ec;
-        if (std::filesystem::is_regular_file(path, ec)) {
+        if (skate3::io::is_regular_file(path, ec)) {
             try {
                 opened->big = std::make_unique<BigArchive>(path);
                 for (const auto& e : opened->big->entries()) {

@@ -2,6 +2,7 @@
 // ==== trick guide ==== the stage, the ViewScene camera tracks and the clip names, read from the game data at run time
 // (trick_guide.hpp, research/TRICK_GUIDE.md).
 #include "skate3/assets/trick_guide.hpp"
+#include "skate3/io/long_path.hpp"
 #include "skate3/assets/big_archive.hpp"
 #include "skate3/assets/world_district.hpp"
 #include "skate3/assets/xenos_texture.hpp"
@@ -142,7 +143,7 @@ replay::V3 ice_of(const std::array<float, 3>& s) { return {s[2], s[0], s[1]}; }
 
 bool set_available(const std::filesystem::path& big_dir) {
     std::error_code ec;
-    if (!std::filesystem::is_regular_file(big_dir / "miscload.big", ec)) return false;
+    if (!skate3::io::is_regular_file(big_dir / "miscload.big", ec)) return false;
     try {
         const BigArchive misc(big_dir / "miscload.big");
         return misc.find(std::string("data/content/") + kSetModel + ".rx2") && misc.find(std::string("data/content/") + kSetTextures + ".rx2");

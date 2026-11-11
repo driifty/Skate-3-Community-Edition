@@ -9,6 +9,7 @@
 // The same inputs are refused as that path refuses them. HOST: the glTF step evaluated each vertex through joint world x
 // inverse bind, which is the identity up to float32 rounding (< 1e-6 m), so positions / frames are taken as decoded.
 #include "skate3/assets/cas_parts.hpp"
+#include "skate3/io/long_path.hpp"
 #include "skate3/assets/rx2_world.hpp"
 #include <algorithm>
 #include <bit>
@@ -526,12 +527,12 @@ void save_skater_model(const SkaterModel& model, const std::filesystem::path& pa
     auto temporary = path;
     temporary += ".partial";
     {
-        std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
+        skate3::io::ofstream file(temporary, std::ios::binary | std::ios::trunc);
         if (!file) throw std::runtime_error("S3SKTR06: cannot write " + temporary.string());
         file.write(reinterpret_cast<const char*>(out.data()), static_cast<std::streamsize>(out.size()));
         if (!file) throw std::runtime_error("S3SKTR06: write failed " + temporary.string());
     }
-    std::filesystem::rename(temporary, path);
+    skate3::io::rename(temporary, path);
 }
 
 } // namespace skate3::assets

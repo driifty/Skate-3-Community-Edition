@@ -4,6 +4,7 @@
 // vendor/university/.../prepare_hawaiian_dream.py, retail_lightmap_uv.py, retail_grind_splines.py, skate3_streams.py,
 // vendor/utt/mdl_parser/parser.py. The SHA-256 and float-repr helpers are the ones park_models.cpp uses.
 #include "skate3/assets/world_district.hpp"
+#include "skate3/io/long_path.hpp"
 #include "skate3/assets/attrib_vlt.hpp"
 #include "skate3/assets/big_archive.hpp"
 #include "skate3/assets/park_world_data.hpp"
@@ -905,8 +906,8 @@ std::optional<District> load_proxy_district(const std::filesystem::path& data_di
     if (lower(stem).starts_with("dist_")) stem = stem.substr(5);
     std::error_code ec;
     std::filesystem::path archive;
-    for (std::filesystem::directory_iterator it(data_dir / "content", ec), end; !ec && it != end; it.increment(ec)) // the file's own case (proxyDowntown)
-        if (lower(it->path().filename().string()) == lower("proxy" + stem + "_100_Proxy.big")) { archive = it->path(); break; }
+    for (skate3::io::directory_iterator it(data_dir / "content", ec), end; !ec && it != end; it.increment(ec)) // the file's own case (proxyDowntown)
+        if (lower(it->path().filename().string()) == lower("proxy" + stem + "_100_Proxy.big")) { archive = data_dir / "content" / it->path().filename(); break; }
     if (archive.empty()) return std::nullopt;
     const std::string folder = archive.stem().string().substr(5); // <D>_100_Proxy as the archive spells it
     WorldArchive world(WorldStreamLocation{archive, folder});
@@ -934,8 +935,8 @@ std::optional<District> load_proxy_district(const ProxyWorldRow& row, const std:
         const std::filesystem::path folder = dir.empty() ? data_dir : data_dir / dir;
         std::error_code ec;
         std::filesystem::path archive;
-        for (std::filesystem::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) // the file's own case (proxyDowntown)
-            if (lower(it->path().filename().string()) == lower(row.archive_name)) { archive = it->path(); break; }
+        for (skate3::io::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) // the file's own case (proxyDowntown)
+            if (lower(it->path().filename().string()) == lower(row.archive_name)) { archive = folder / it->path().filename(); break; }
         if (archive.empty()) return std::nullopt;
         world = std::make_unique<WorldArchive>(WorldStreamLocation{archive, row.stream});
     } else { // the stream in an archive already mounted: the world's packs
@@ -1016,9 +1017,9 @@ std::optional<DistrictStart> resolve_district_start(const AttribDatabase& db, co
     std::vector<ParkRows> matrices;
     std::error_code ec;
     const auto root = data_dir / "content" / "global_locators";
-    for (auto it = std::filesystem::recursive_directory_iterator(root, ec); !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+    for (auto it = skate3::io::recursive_directory_iterator(root, ec); !ec && it != skate3::io::recursive_directory_iterator(); it.increment(ec)) {
         if (!it->is_regular_file() || lower(it->path().extension().string()) != ".rx2" || lower(it->path().parent_path().filename().string()) != want) continue;
-        std::ifstream in(it->path(), std::ios::binary);
+        skate3::io::ifstream in(it->path(), std::ios::binary);
         const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         try {
             for (const auto& l : parse_arena_locations(bytes))

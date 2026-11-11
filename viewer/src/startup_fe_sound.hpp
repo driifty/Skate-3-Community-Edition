@@ -10,6 +10,7 @@
 // 256-sample audio frames; output through Windows waveOut 5.1.
 #pragma once
 #include "skate3/assets/big_archive.hpp"
+#include "skate3/io/long_path.hpp"
 #include "audio_capture.hpp"
 #include <windows.h>
 #include <mmreg.h>
@@ -89,7 +90,7 @@ class FrontendSound {
         g[ia]+=a;g[ib]+=b;double norm=0;for(double v:g)norm+=v*v;norm=std::sqrt(norm);if(norm>0)for(double& v:g)v/=norm;return g;
     }
     static Pcm load_wav(const std::filesystem::path& path){
-        std::ifstream f(path,std::ios::binary);if(!f)throw std::runtime_error("Missing decoded Splice sample "+path.string());
+        skate3::io::ifstream f(path,std::ios::binary);if(!f)throw std::runtime_error("Missing decoded Splice sample "+path.string());
         std::vector<std::uint8_t> b((std::istreambuf_iterator<char>(f)),{});auto le=[&](std::size_t o){return std::uint32_t(b.at(o))|(std::uint32_t(b.at(o+1))<<8)|(std::uint32_t(b.at(o+2))<<16)|(std::uint32_t(b.at(o+3))<<24);};
         if(b.size()<12||std::memcmp(b.data(),"RIFF",4)||std::memcmp(b.data()+8,"WAVE",4))throw std::runtime_error("Invalid decoded sample "+path.string());
         Pcm pcm;std::uint32_t channels=0,bits=0;
@@ -298,7 +299,7 @@ class AmbienceBed {
     }
 public:
     AmbienceBed(const std::filesystem::path& wav,float volume,float fade_in,float fade_out):fade_in_s_(fade_in),fade_out_s_(fade_out){
-        std::ifstream f(wav,std::ios::binary);if(!f)throw std::runtime_error("Missing decoded press-start bed "+wav.string()+" (run tools/prepare_startup_audio.py)");
+        skate3::io::ifstream f(wav,std::ios::binary);if(!f)throw std::runtime_error("Missing decoded press-start bed "+wav.string()+" (run tools/prepare_startup_audio.py)");
         std::vector<std::uint8_t> b((std::istreambuf_iterator<char>(f)),{});auto le=[&](std::size_t o){return std::uint32_t(b.at(o))|(std::uint32_t(b.at(o+1))<<8)|(std::uint32_t(b.at(o+2))<<16)|(std::uint32_t(b.at(o+3))<<24);};
         std::uint32_t channels=0,rate=0,bits=0;const std::uint8_t* data=nullptr;std::size_t bytes=0;
         for(std::size_t at=12;at+8<=b.size();){const auto size=le(at+4);const std::string tag(reinterpret_cast<const char*>(b.data()+at),4);

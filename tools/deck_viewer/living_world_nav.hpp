@@ -9,6 +9,7 @@
 // 1.3, sub_82C46348). HOST: the grid point location (TU3 uses the tile's bounding-volume tree), the A* node positions (portal
 // midpoints) and the funnel smoothing of the polygon corridor (NavPower's path smoothing is not decoded).
 #include <algorithm>
+#include "skate3/io/long_path.hpp"
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -39,7 +40,7 @@ struct NavMesh {
     std::vector<std::vector<Link>> links;
 
     static NavMesh load(const std::filesystem::path& file) {
-        std::ifstream in(file, std::ios::binary);
+        skate3::io::ifstream in(file, std::ios::binary);
         char magic[8]{};
         in.read(magic, 8);
         if (!in || std::string_view(magic, 8) != "S3NAVM01") throw std::runtime_error("living world: bad navmesh file " + file.string());

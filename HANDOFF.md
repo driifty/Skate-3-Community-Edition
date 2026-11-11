@@ -1,3 +1,41 @@
+LONG FOLDER PATHS (2026-11-11, Claude side session, branch `long-paths` off main d2b340c, worktree `..\skate3-long-paths`,
+build `.TESTING BUILDS\builds\long-paths`, launcher `.TESTING BUILDS\long-paths.bat`; playtester bug: the game breaks when the
+playtest folder sits deep, e.g. Downloads\...\..., so the README told testers to unzip to C:\Games). NOT merged, NOT pushed.
+Write-up, test layout and the launch.bat / README changes for the next playtest: research/LONG_PATHS.md. HOST only (no TU3
+behaviour: the Xbox game opens game:\ paths; nothing here changes what is read).
+- Cause: Windows' 260-character MAX_PATH. The playtest's deepest files are 173 characters below its root (installation state
+  graphs; DLC packs 97; work\retail-ui), so any root over ~87 characters loses files; MSVC streams / std::filesystem pass paths
+  through unchanged and relative opens are joined to the working directory first. LongPathsEnabled (registry) + a longPathAware
+  manifest would lift it, but testers can't be asked to set the registry.
+- Fix: platform/include/skate3/io/long_path.hpp (header-only skate3::io: long_path(p) = absolute "\\?\" / "\\?\UNC\" form;
+  ifstream / ofstream / fstream, directory_iterator / recursive_directory_iterator and the disk-touching std::filesystem calls
+  applying it at the open). All 71 source files compiled into skate3_deck_viewer / skate3_controller_config were rewritten mechanically
+  (tools/long_paths/long_paths_check.cpp --fix: same arguments, include added); CreateFileW / MoveFileExW / _fsopen sites wrap
+  long_path by hand; listings whose paths are kept or logged rebuild them as <folder> / filename (logs unchanged). longPathAware
+  manifest (tools/long_paths/long_path_aware.manifest) merged into both exes. Root CMakeLists (+ viewer/, animation/,
+  tools/feature_viewer/ standalone) adds platform/include. AGENTS.md: open files through skate3::io.
+- New tests: long_path_io (wrappers on a > 300-character temp chain, absolute and cwd-relative, + MoveFileExW / CreateFileW; the
+  plain std call fails there) and long_paths_runtime_opens (skate3_long_paths_check <repo>: fails on plain opens in shipped code).
+  MERGE NOTE: after merging branches that add std::ifstream / std::filesystem opens, run
+  `"<build>\Release\skate3_long_paths_check.exe" <repo> --fix` (Win32 / fopen calls are only reported: wrap by hand); on a
+  conflict in a rewritten line take the other branch's line and re-run --fix.
+- Evidence (hidden, muted, scratch copies; root 183 characters via M:\S3LP\deep\...\Skate3Native-playtest, a junction to
+  M:\S3LP\pt = copy of M:\S3T\slim with game-data junctioned read-only; deepest file 356): main d2b340c exits after 7 s
+  ("work/retail-ui not found", "The game closed with an error"). Branch, with the manifest's longPathAware stripped (this PC has
+  LongPathsEnabled = 1, so the stripped copy behaves like a tester's PC; main has no entry either): University, Danny Way's
+  Hawaiian Dream DLC world, Edit Skater (Team > Edit Skater > Back > Yes: CAS thumbs + set, CAS_PHOTO saved, SKATER.P written
+  x2 into the deep profile) and --living-world all SHUTDOWN clean, validation 0, logs identical to the same runs from the
+  10-character root except the lines that print the root; main from the short root = branch from the short root (same problem
+  lines). Access times: 61 files over 260 characters read in three runs (deepest 303, ActionGraph_OnBoard.stategraph), plus the
+  Vulkan pipeline cache saved through MoveFileExW each run. slim's game-data unchanged (62 files, no writes).
+  Fresh Release build of .TESTING BUILDS\builds\long-paths clean (no warnings); ctest 170/170 (-j 1; main had 168).
+- Not done (user / coordinator): the playtest's launch.bat (only in build-dist) needs the "\\?\" installation check and the
+  warning moved from 60 to 226 characters (new file: .TESTING BUILDS\builds\long-paths\playtest-launch.bat; the exe itself must
+  start under 260 characters on a PC without long paths, so the root can be at most 226); README step 1 / HOW_TO_ADD_GAME_DATA
+  text in research/LONG_PATHS.md. Not covered: research tools, tests, skate3_lab, the standalone collision / startup viewers
+  (startup movie ffmpeg child), physics demo, the rexglue shader-dump shim. long-paths.bat runs the deep copy with the
+  stripped exe (`long-paths.bat as-built ...` for the exe as built); it needs M:\S3LP and M:\S3T\slim (game-data junction).
+
 TELEPORT / RESPAWN LANDS STANDING (2026-11-11, Claude side session, branch `teleport-respawn` off main d2b340c, worktree
 `..\skate3-teleport-respawn`, build `.TESTING BUILDS\builds\teleport-respawn`, launcher `.TESTING BUILDS\teleport-respawn.bat`; bugs
 from playtest 654014: Go To Marker sometimes explodes the skater or walks it forward; Challenge Map locations / walk-in teleports

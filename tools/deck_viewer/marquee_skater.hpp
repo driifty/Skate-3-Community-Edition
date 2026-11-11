@@ -14,6 +14,7 @@
 // PROVISIONAL: modulate colours white (no recipe colour record recovered; tools/cas/export_pro_materials.py did the same); no CAS
 // morphs (a marquee part's morph targets are not applied; TU3's CASMorph runs on Create-A-Skater records).
 #include "skate3/assets/big_archive.hpp"
+#include "skate3/io/long_path.hpp"
 #include "skate3/assets/cas_parts.hpp"
 #include "skate3/assets/skater_model.hpp"
 #include <algorithm>
@@ -134,7 +135,7 @@ inline void save_marquee_board(const assets::SkaterModel& m, const std::filesyst
     if (!m.board_rig || !m.skin || m.skin->joint_names.size() != 7 || m.rigid_bodies.size() != m.vertices.size() ||
         m.skin->joints.size() != m.vertices.size() || m.skin->weights.size() != m.vertices.size())
         throw std::runtime_error("S3SKTR09: incomplete weighted board");
-    std::ofstream out(path, std::ios::binary);
+    skate3::io::ofstream out(path, std::ios::binary);
     const auto bytes = [&](const void* p, std::size_t n) { out.write(static_cast<const char*>(p), static_cast<std::streamsize>(n)); };
     const auto scalar = [&](auto v) { bytes(&v, sizeof v); };
     const auto string = [&](const std::string& s) { scalar(static_cast<std::uint16_t>(s.size())); bytes(s.data(), s.size()); };
@@ -238,14 +239,14 @@ std::optional<std::filesystem::path> marquee_skater_cached(const std::string& re
     const auto model = dir / (recipe + ".s3skater");
     const auto base = (dir / recipe).string();
     std::ostringstream key;
-    key << "marquee_skater 3\n" << std::filesystem::absolute(marquee_big, ec).string() << '\n' << std::filesystem::file_size(marquee_big, ec) << '\n'
-        << std::filesystem::last_write_time(marquee_big, ec).time_since_epoch().count() << '\n' << (board_settings ? "board\n" : "no board\n");
+    key << "marquee_skater 3\n" << std::filesystem::absolute(marquee_big, ec).string() << '\n' << skate3::io::file_size(marquee_big, ec) << '\n'
+        << skate3::io::last_write_time(marquee_big, ec).time_since_epoch().count() << '\n' << (board_settings ? "board\n" : "no board\n");
     {
-        std::ifstream in(base + ".key", std::ios::binary);
+        skate3::io::ifstream in(base + ".key", std::ios::binary);
         std::stringstream had;
         had << in.rdbuf();
-        if (in && had.str() == key.str() && std::filesystem::exists(model, ec) && std::filesystem::exists(base + ".native.s3matx", ec) &&
-            std::filesystem::exists(base + ".materials.s3matx", ec))
+        if (in && had.str() == key.str() && skate3::io::exists(model, ec) && skate3::io::exists(base + ".native.s3matx", ec) &&
+            skate3::io::exists(base + ".materials.s3matx", ec))
             return model;
     }
     try {
@@ -254,18 +255,18 @@ std::optional<std::filesystem::path> marquee_skater_cached(const std::string& re
         if (!context) throw std::runtime_error("no native bank inputs (db.big + shaders_final.big)");
         const assets::BigArchive big(marquee_big);
         const auto built = build_marquee_skater(big, recipe, *context);
-        std::filesystem::create_directories(dir, ec);
+        skate3::io::create_directories(dir, ec);
         assets::save_skater_model(built.model, model);
         assets::save_material_maps(built.maps, base + ".native.s3matx");
         assets::save_material_maps({}, base + ".materials.s3matx");
-        std::filesystem::remove(base + ".board.s3skater", ec);
+        skate3::io::remove(base + ".board.s3skater", ec);
         std::string board = "no board";
         if (!built.board.empty() && board_settings) try {
             const auto b = marquee_board_model(built.board, built.board_albedo, *board_settings);
             save_marquee_board(b, base + ".board.s3skater");
             board = "board " + std::to_string(b.vertices.size()) + " vertices on 7 bodies";
-        } catch (const std::exception& e) { board = std::string("board not built: ") + e.what(); std::filesystem::remove(base + ".board.s3skater", ec); }
-        std::ofstream(base + ".key", std::ios::binary) << key.str();
+        } catch (const std::exception& e) { board = std::string("board not built: ") + e.what(); skate3::io::remove(base + ".board.s3skater", ec); }
+        skate3::io::ofstream(base + ".key", std::ios::binary) << key.str();
         std::cout << "MARQUEE_SKATER " << recipe << " built from " << marquee_big.string() << ": " << built.parts << " parts, "
                   << built.model.skin->joint_names.size() << " joints, " << built.banks << " native banks, " << board << " in "
                   << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count() << " ms";

@@ -14,6 +14,7 @@
 // skater, which on this data is the next link. The trick class of the nodes (TU3 scorable table) is not read here, so a
 // leader's tricks are not animated (PROVISIONAL; the ambient lines get it from tools/livingworld/pack_aipaths.py).
 #include "living_world.hpp"
+#include "skate3/io/long_path.hpp"
 #include "skate3/assets/big_archive.hpp"
 
 #include <cstring>
@@ -121,7 +122,7 @@ inline std::optional<ChallengeLines> load_challenge_lines(const std::filesystem:
 struct Scorable { std::uint32_t category = 0, cls = 0; std::string name; };
 inline std::unordered_map<int, Scorable> load_scorables(const std::filesystem::path& image) {
     std::unordered_map<int, Scorable> out;
-    std::ifstream in(image, std::ios::binary);
+    skate3::io::ifstream in(image, std::ios::binary);
     if (!in) return out;
     const std::vector<std::uint8_t> d((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     constexpr std::uint32_t base = 0x82000000u, table = 0x820862A8u;

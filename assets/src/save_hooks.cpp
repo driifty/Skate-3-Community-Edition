@@ -2,6 +2,7 @@
 // ==== saves ==== Profile load hooks (skate3/assets/save_hooks.hpp). Empty bodies are deliberate: the system that consumes the
 // data does not exist in the port yet; see each declaration's comment and the component's research file before filling one in.
 #include "skate3/assets/save_hooks.hpp"
+#include "skate3/io/long_path.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <iostream>
@@ -128,13 +129,13 @@ void on_saved_photos(const ContentContainer& c) {
 }
 void apply_content_saves(const std::filesystem::path& dir) {
     std::error_code ec;
-    for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+    for (skate3::io::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
         const auto u8 = it->path().filename().u8string(); // string() throws on names outside the code page
         const std::string name(reinterpret_cast<const char*>(u8.data()), u8.size());
         const auto kind = content_kind_of(name);
         if (!kind) continue;
         try {
-            const auto c = ContentContainer::open(it->path(), *kind);
+            const auto c = ContentContainer::open(dir / it->path().filename(), *kind);
             if (*kind == ContentKind::park) {
                 std::vector<SavedParkInfo> infos;
                 std::vector<SavedPark> parks;

@@ -5,6 +5,7 @@
 // of its first block; one-shots are placed at the wall-clock time they start.
 // Fold: L = FL + 0.707 C + 0.707 BL, R = FR + 0.707 C + 0.707 BR, mono = (L + R) / 2.
 #include <algorithm>
+#include "skate3/io/long_path.hpp"
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -100,7 +101,7 @@ public:
         for (std::size_t i = 0; i < frames && at + i < track.mono.size(); ++i) track.mono[at + i] += fold(pcm + i * channels, channels);
     }
     static void write(const std::string& path, const std::vector<float>& mono_) {
-        std::ofstream out(path, std::ios::binary);
+        skate3::io::ofstream out(path, std::ios::binary);
         const auto put32 = [&](std::uint32_t v) { out.write(reinterpret_cast<const char*>(&v), 4); };
         const auto put16 = [&](std::uint16_t v) { out.write(reinterpret_cast<const char*>(&v), 2); };
         const auto bytes = static_cast<std::uint32_t>(mono_.size() * 2);
@@ -111,7 +112,7 @@ public:
     ~AudioCapture() {
         if (!enabled() || mono_.empty()) return;
         write(path_, mono_);
-        std::ofstream index(path_ + ".tracks.txt");
+        skate3::io::ofstream index(path_ + ".tracks.txt");
         for (std::size_t n = 0; n < tracks_.size(); ++n) {
             std::vector<float> placed(tracks_[n].start, 0.f);
             placed.insert(placed.end(), tracks_[n].mono.begin(), tracks_[n].mono.end());
