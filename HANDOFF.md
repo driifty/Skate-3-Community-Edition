@@ -1,6 +1,7 @@
 FREE PLAY PICKER BACK -> PAUSE MENU (2026-11-11, Claude side session, branch `freeplay-back` off main d2b340c, worktree
 `..\skate3-freeplay-back`, build `.TESTING BUILDS\builds\freeplay-back`, launcher `.TESTING BUILDS\freeplay-back.bat`; playtest 654014
-bug: "exiting freeplay menu should take you to the pause screen"). MERGED into main at the user's request ("that works merge it into main"), NOT pushed. Write-up with addresses: research/FREEPLAY_BACK.md.
+bug: "exiting freeplay menu should take you to the pause screen"). MERGED into main at the user's request ("that works merge it into main"; 61100c3), NOT pushed; branch, worktree, test build
+(with its save copy) and launcher removed on "Yes, clean up". Write-up with addresses: research/FREEPLAY_BACK.md.
 - TU3 (RECOVERED): the Free Play row (StartHub row dispatch 8261BC30, mode 200) sends Flow message 82 (the CAC flow state loads the
   DIST_CreateSakter set as a sub-state over the paused world) and PushState(62) over the crossbar (state 7). B in the picker
   (8264DF18 key 3) plays 0x4CC8B818 and sends Flow message 140 -> 827064D8: PopState(62), fade to black, unload the set and the
