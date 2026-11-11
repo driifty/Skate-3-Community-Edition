@@ -1,3 +1,10 @@
+KNOWN ISSUE, NOT TO FIX NOW: BEAN PLANT LEDGE POPS (2026-11-11, Claude coordinator; user, testing 654014: "bean plant
+ledge pops dont work ... not a issue to fix right now just something to keep in mind").
+- Retail reference (RPCS3 capture, 3 s): research/private/retail-clips/beanplant-ledge-pop-rpcs3.mp4 (+ -frames.png).
+  The skater ollies onto a low ledge, does a Bean Plant (footplant) on it and pops off far higher than an ollie, up over
+  the rooftops (HUD: Bean Plant 82, "Over: Line" gap). In the native build that launch does not happen.
+- Not investigated. Related: the pop search (branch pop-hunt, research only, research/FLAT_GROUND_POPS.md on that branch).
+
 TEAM PACK SCHEMA 2 (2026-11-11, Claude coordinator; user: "is the shared build inputs still good" -> no (f3970f3, 2 Nov) ->
 "Yes, update it"). Commits 4b62e5d, 1f1aff8, 509d0f4 (main, not pushed). docs/TEAM_SETUP.md describes it.
 - tools/private_build_bundle.py: schema 2 (the importer refuses schema 1). Exports what current main reads: the retail
