@@ -1,3 +1,31 @@
+PLAYTEST BUILD 236133 (2026-11-11, Claude coordinator; user: "edit skater is done now, can we push that in and rebuild the
+playtest also in game data ... lets remake the game data folder from scratch cause the zip seems to be getting quite large"):
+- cas-retail-direct merged (d62973e; build-main Release clean, ctest 167/167 run -j 1) and pushed with everything before it.
+- build-dist\Skate3Native-playtest REBUILT FROM SCRATCH, NOT zipped: 10.8 GB / 22981 files -> 4.56 GB / 4242 files. The old
+  folder is kept as build-dist\Skate3Native-playtest.old-104707 (delete once the user is happy).
+- Method: a copy outside the dev tree (M:\S3T\full) with every file's LastAccessTime reset to 2020, then 31 hidden muted runs
+  of the new exe (University, University + living world, DownTown living world, all 9 other base maps, all 7 DLC worlds,
+  Edit Skater via Team > Edit Skater with a skin change + save, the Spawn Skater picker on the set map (rows 2/5/9 -> pros),
+  the park editor (StartPark --dropper-open-at), menus MyCareerTeam / Extras). Files whose access time moved = read.
+- Kept: everything read, plus whole folders whose files depend on the player's choice: private\game-data (retail bigs,
+  DLC), livingworld, npcs, menu (minus cas\attrib.txt / parts.txt / gestures), mission-data, missions, hud-data,
+  retail-board, stock, work\retail-ui, the installation's assets\private\stock\data\{anim,state,joystick,camera} and
+  particles, input_configs, recomp-mod, recordings, game_data\profile, private\cas record / profile / custom.*.
+- Dropped: installation maps\*.skate (859 MB; native world streams read only the name), assets\private\customisation (2.3 GB)
+  and assets\private\audio (1.3 GB) (only Windows media indexing touched random PNG / WAV files there; a fixed-camera
+  skater shot full vs slim shows only pose-edge noise, same textures), private\maps (455 MB), parks (498 MB), *.s3frames,
+  retail-sky, private\cas preview cache (508 MB) + CreateSkater.skate + clips / sqt, vulkan caches, the unused installation
+  folders (native-*, menu-movies, hud, session-marker, default_skater, skater.glb).
+- Added: private\game-data\anim\cac_edit_{male,female}.abin from the retail anim folder (Edit Skater no longer uses the
+  installation copy).
+- _internal\skate3_deck_viewer.exe = build-main d62973e (md5 00cde9621556). launch.bat: BUILD_ID 236133; the installation is
+  found by assets\private\stock\data\state\ActionGraph_OnBoard.stategraph (old University.skate checks kept as fallback);
+  --mute-audio kept. config.ini: new default text with the tester's values kept (online_speed on, debug_camera on) +
+  v10_bounce_pop / world_dmos / exposure_ev. README: build 236133, the new settings and a NEW in 236133 list.
+- Verified from M:\S3T\slim: run.bat console = the build line only, exit 0, University from the world stream without the
+  .skate; the same 31 scenarios: no new problem lines vs the full build, same worlds / Edit Skater set / pros / living world
+  loads, every run SHUTDOWN clean. M:\S3T (the two trace copies, ~15 GB) still needs deleting (the harness blocked the rm).
+
 RULE: NEVER CONVERT GAME FILES (2026-11-11, Claude coordinator; user: "can you look into if what were no loading directly from
 the game files and note it down as something to fix ... and in future add a rule to never convert files and always attempt
 to read directly from the big files"):
