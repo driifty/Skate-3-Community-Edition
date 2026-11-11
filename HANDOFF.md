@@ -620,6 +620,124 @@ NOT pushed; user's playtest bug "back should open replay editor"; user away, cal
   SKATE3_RESEARCH_GESTURE_TESTS pointed at main's build-vulkan-debug exe as build-main has it; animation_pose_stock failed once
   under a parallel run before the fix and passed alone, then passed in the full run).
 - Not checked: a real pad on screen; Back while off board / bailing / in the air / in a challenge (no gate exists, so allowed).
+DONE (user, 2026-11-09: "make a note that in the config file should have a toggle for dmos"; built on request the same evening):
+config.ini `world_dmos = on / off` (tools/deck_viewer/playtest_config.hpp, read with `--config` in main.cpp next to online_speed)
+drives `world_dmos::enabled` (the same switch as `--no-world-dmos`, which still wins when given later). Default on: a missing file
+is written with `world_dmos = on` and a comment above the DEV banner; an unset or bad value keeps them on (CONFIG lines report it).
+Checked hidden: fresh / off / bad. Still to do at the next playtest refresh: the README line (the playtest config.ini gets the key
+from the exe only when the file is missing; add it by hand to the shipped config.ini).
+
+CYLINDER / CAPSULE / SPHERE DMO HULLS GET POOL BODIES: THE BIN FALLS OVER (2026-11-09, Claude side session, branch `world-dmos`,
+build `.TESTING BUILDS\builds\world-dmos`; follows the pushing entry below). Not merged, not pushed.
+- The TU3 rw::collision cylinder (GP type 5) is recovered and ported: GP instance 82ADB780, interval 82ADB4B0, GetMaximumFeature
+  82ADA958, the separating direction 82ACFE70 / 82ACFEC8 (GetCandidates 82AD15D0, RimToEdge 82AD02A8, AddLineToEdgeCandidate 82ACFF30,
+  ChooseBestCandidate 82AD2710); RimToRim (cylinder pairs) not ported. Full read: research/CYLINDER_GP.md.
+- dmo_physics: sphere / capsule / box / cylinder volumes are hull entries; the cylinder / capsule mass branches of 82AE7228. The 27 models
+  without a body (bins incl. the University bin, oil drum, keg, mailboxes, benches, barriers, beach ball, garbage bag...) have one now.
+- Checked hidden: all world DMOs of the three maps have bodies; the bin tips when pushed, leans toward the skater when pulled, sleeps
+  upright after a nudge. world_query_tests 225 checks (new cylinder cases). Open: RimToRim; the drag ends in an emergency exit when the
+  skater's body meets the leaning bin.
+
+RETAIL OBJECT PUSHING ON THE DMO'S OWN BODY, HANDS ON THE GRIP, NO RE-SYNC HITCH (2026-11-09, Claude side session, branch
+`world-dmos` (worktree `..\skate3-dropper-held`, build `.TESTING BUILDS\builds\world-dmos`, launcher `.TESTING BUILDS\world-dmos.bat`);
+user on the world-dmos build: "frame drops still there hands dont attach at the correct point, the dmos dont have physics like falling
+over for example the bin and also dmos like flicker"). Not merged, not pushed. Write-up: research/OBJECT_DROPPER.md "Update
+(2026-11-09): the grab pushes the DMO's own rigid body".
+- Fixed: the old HOST RB-carry block ended every retail grab one frame after Enter (held prop solid again, its pool body woken under
+  the stand-in: two movers = the flicker / buggy collision); the world-copy (BoardWorld) rebuild on every grab / release / freeze
+  (260..480 ms frames) now runs on a worker (main thread ~0.5..11 ms + ~5 ms swap).
+- TU3 (RECOVERED, dumps worlddmo/push1..push14): MoveObject's force / torque reach the DMO's rigid body as RigidBody +0x90 += force
+  (an acceleration, not / mass) and +0xA0 = torque (82D9CC78 / 82D9CCF0 via 8275FF00 -> 827601F0); the record velocity is the body's
+  COM velocity (GetPartVelocity(0) 82C565C0); DisableHandCollision(5) and the hand IK targets +560 / +576 (0.65, blend +1132) each
+  Update; Exit 82D449B8 sends the object nothing. Port: dmo_physics::push, the prop stays solid in the pool while pushed
+  (dropper_live::drag_in_pool), the 502 case sets the SkeletonIK hand targets.
+- Checked hidden: rail and newspaper box pushes (the box tips onto its side and is dragged, no wipeout), the bin on the stand-in,
+  screenshots of the hands on the box, no grab / release hitch; ctest 162 / 162 (before the last viewer-only rebuilds).
+- Open: the bin and 26 other models have cylinder (RW type 5) / capsule hull volumes, so no pool body (they stay on the stand-in and
+  cannot tip); the TU3 cylinder GP is in the session notes' cylinder-gp.md, RimToEdge / RimToRim numerics still to read.
+
+WORLD DMOS: THE OPEN WORLD'S STREAMED DYNAMIC MAP OBJECTS (2026-11-09, Claude side session, branch `world-dmos` stacked on
+`dropper-held` 7a42c7d (off main df7608b), same worktree `..\skate3-dropper-held` and build dir `build-dropper-held`; user: "go through
+and get all the dmo data for the world so the maps have dmos now"). Not merged, not pushed. Merging world-dmos brings dropper-held
+with it. Full write-up: research/WORLD_DMOS.md (TU3 table, port table, open points); the dump-by-dump read: the session notes
+folder's world-dmos-tu3.md.
+- Before: the open-world maps had no streamed DMOs at all (bins, benches, newspaper boxes, barriers, rails); only props the player
+  spawned or SKATER.P records of catalogue models were live.
+- TU3 (RECOVERED; IDA copy research/private/tu3/symbols/sk83_tu3-worlddmo.i64, dump worlddmo/run1 + the earlier pe-* dumps):
+  each Sim cell's tDMOData record (0x00EB001D) becomes a streamed locator chunk (82C9B540 -> RegDMOArena 8285B080 ->
+  AddStreamedLocatorData 82C4EFF0); AddLocatorsForStreamedLocatorChunk 82C4F228 makes one passive locator per 128-byte entry (id
+  +0x60, model +0x70 = the Instance_DMO +0x68 ModelMan key, transform = initial = the matrix; a SKATER.P record of the id replaces
+  the transform). Nothing spawns with the cell: CensusMan's round robin (826B71F0) gives the dynamic objects every 4th turn;
+  826B7980 with livingworld_census_ranges/dynamicobjects (inner 0, outer 90, cull 100, shift 0) culls live objects beyond 100 m
+  (826BAD98) and spawns passive locators within 90 m nearest first (826B9D58: FindNear max 256, budget 49 a turn / 100 on the
+  initial fill, skip disabled / attached / deleted (flag 4)); SpawnDynamicObject 826B8830 caps live dynamic objects at 49.
+- Port: assets park_world_data `load_world_dmos` reads the world's own Sim stream at map load (base world<Stream>.big or the DLC
+  pack); tools/deck_viewer/world_dmos.hpp (locators, census rules, ranges from db.big); main.cpp loads each model's
+  parkassets.big 0x<id>.rx2 through the dropper loader (a catalogue item's name when it is one) into the objects and the palette,
+  applies the SKATER.P records by locator id (world_spawner::record_transforms), and runs `world_dmo_census` after each frame's and
+  each script tick's DMO physics: spawned objects are live props with the locator id (asleep bodies, collision, distance fade,
+  grind rails, grab splines, off-board pushing); a culled object's locator keeps its last transform; the dropper's delete of a world
+  object = flag 4 (not respawned this session). The HOST world copies (off-board / respawn BoardWorld) now hold every passive
+  world DMO at its transform, so census changes only refresh the grab registry (`dropper_live::census_dirty`). The open-world
+  distance fade rewrites a fading prop's opacity bytes in place (dropper_live::uploaded / ghost_ranges ->
+  update_dynamic_prop_vertices) instead of re-uploading every prop when only bytes changed. Flags: `--no-world-dmos` (HOST
+  diagnostic, the old behaviour), `--world-dmo-trace`. New test world_dmos_census (data-free census rules); manifest entry added.
+- Checked (hidden, Easy, scratch profile): University 479 entries / 479 locators / 42 of 42 models (375 ms read), initial fill
+  +19 within 90 m of the spawn (bins, newspaper dispensers, vending machines, a mailbox) on the ground at their authored
+  transforms, 4959 vertices, 4225 collision triangles; DownTown 800 / 40 of 45 models (14 instances have no parkassets.big model:
+  Bench_DMO 3, DMO_RailLong_Low 1, MailBox_DMO 6, PicnicTable_Wood 2, TrafficBarrier_DMO 2), +29 then +1; Industrial 180 / 28 of 31
+  (18 without: DMO_Glbl_woodenPalette 10, PicnicTable_Wood 5, TrafficBarrier_DMO 3), +14, copies + 36406 passive DMO triangles.
+  Moving (University road_push_coast from -127.6,49.6,15.4): culls beyond 100 m and spawns within 90 m while pushing, ~2 ms per
+  census change, no full world-copy re-sync. DownTown standing: fade 48 full re-uploads -> 4 full + 43 in-place rewrites.
+  `--validation` 0 messages. 37 regression scripts with / without `--no-world-dmos`: 36 / 37 identical SCRIPT_DONE (wallride.txt only
+  outside its documented --advance-ticks 60 setup; identical inside it). The user's own PS3 profile copy (2 Pixel Black Box): its 512 records = 328 University + 148 DownTown + 36
+  Industrial stream locator ids (confirms +0x60); restore() used to put every record into each district (overlapping bounds,
+  510 / 465 / 498 props); now a record belongs to the map whose stream holds its locator; an autosave leaves the leaf unchanged. build-dropper-held Release (all modules ON) clean; ctest 162 / 162
+  (world_dmos_census added). Logs and scripts: private/world-dmos/.
+- PROVISIONAL / open: 826B9D58's priority / overlap / eviction rules not ported; objects spawn asleep (the BodyState is NOT FOUND);
+  no new SKATER.P records for moved world objects (existing ones are rewritten); the 8 models only in the worlddmo.big bundles are not
+  loaded (32 instances); no cell streaming in the port (the whole map is loaded, a culled object's locator keeps its transform);
+  mission DMOs and DLC worlds not run.
+
+PARK EDITOR HELD ITEMS: COLLISION AND THE GRAB HITCH (2026-11-09, Claude side session, branch `dropper-held` off main df7608b,
+worktree `..\skate3-dropper-held`, build dir `build-dropper-held`; user playtest: in the skate.Park editor (LB + B in a park) "when
+holding them their collision is extremely buggy and drops frames when grabbing it"). Not merged, not pushed. Full write-up with the
+TU3 table and the before / after numbers: research/park_editor/held_items.md.
+- Causes (measured in hidden StartPark runs, the new `--park-edit-timing` per-frame lines): (1) pick-up never re-fused the park, so
+  the held piece's collision (and a park DMO's own triangles) stayed solid, invisible, where it was picked up; the editor camera's
+  sphere casts start at the held item and hit it: the camera sat at 2.5 m instead of its 5 m target, jumping 2.5 / 4.3 / 5 m while
+  carrying; (2) every frame the held item moved, the whole park's dynamic props were re-transformed and uploaded twice, each upload
+  with vkDeviceWaitIdle and a new buffer (3.2 ms mean CPU + a GPU drain per frame); (3) the grab frame uploaded the collision and
+  synced the HOST world copies for no change (84 ms frames vs 34 ms normal); (4) place ran the park fuse synchronously: 1.85 s,
+  because the weld compared every vertex with every earlier vertex of its cube-root-of-volume cell (O(n^2)).
+- TU3 (RECOVERED from the existing specs, no new IDA): pick-up 0x8287BF78 = AddPiece(ghost 1) held copy + 0x82866838 removal of the
+  committed piece (view rebuild); ghosts are never in SkateParkView, so the held copy has no collision; any view change marks the
+  view dirty and the fuserJob (0x827762D0 -> 0x827765C0) replaces the fused volume when done (INFERRED: off the game thread; who ticks
+  it NOT FOUND); the held item is its own entity (matrix only); DMO pick-up 82882988 removes the DMO; the camera's lines (82886500,
+  flags 1) see the GroundPool (static + fused park).
+- Fix: park_session::request_collision / poll_collision = the fuserJob (worker thread, its own mesh copy; the result installed when
+  the park still matches, a known input reused at once), used by pick-up, group pick-up, release, place, delete, style, undo / redo and
+  the editor entry; loads and leaving stay synchronous. park_fuse_weld (src/park_collision.cpp): the same cells, passes, order and
+  updates, partners from a 4 x tol grid (exact). Held items moving: park_session::update_ghost_vertices ->
+  DebugViewer / VulkanRenderer::update_dynamic_prop_vertices (vkCmdUpdateBuffer between barriers at the next frame's start, no host
+  wait). The HOST world copies (off-board / respawn BoardWorld, grab registry, grind provider) wait while the editor is open (the
+  skater is unspawned; leaving sets dirty and they sync then).
+- Checked (hidden, StartPark dist_startpark_full, Easy, `--dropper-open-at 40`, scratch profile; before = main df7608b + the
+  instrumentation only, built in the detached worktree ..\skate3-dropper-held-before): fused-collision hashes identical in both builds
+  at load / editor entry / after a place-back; load fuse 1845 -> 99 ms; grab frame 84-86 -> 47-48 ms (the job lands 3-4 frames later:
+  65-74 ms, the collision upload); place frame 1852 -> 45 ms (+ 72 ms when its job lands); carry frames 3.2-3.4 ms full uploads ->
+  0.04 ms in-place moves; camera with the held item in a valid spot pulled in on 41 / 54 and 65 / 74 frames -> 3 / 54 and 4 / 74 (before
+  the job lands). `--validation` run: 0 messages. park_collision_tests: the new weld = the old loop (kept as reference_weld) on 24
+  random clouds. A park DMO (bg_DMO_Glbl_RailLongFlatMed): its 66
+  triangles leave the collision on the pick-up frame (57877 -> 57811 dynamic triangles, no fuse job), carried with in-place moves
+  (camera never pulled in), placed -> spawned falling, triangles back. build-dropper-held Release (all modules ON, configured with
+  main's gesture-test exe) clean; ctest 161 / 161.
+- Not done / open: the collision upload when a fuse lands (CollisionWorld::set_dynamic: copy + BVH, 25-35 ms) is still one frame on
+  the game thread (TU3 builds its tree inside the job); a held valid <-> refused technique change and hover changes still re-upload the
+  props with vkDeviceWaitIdle; not run: a 700+ piece saved park, the open-world spawner (FE state 55, unchanged), a real pad on screen.
+  Logs + the run script / summary script: private/dropper-held/ (before2/3, after2/3, after4_validation, after6_dmo). The detached
+  worktree ..\skate3-dropper-held-before (the before exe, build dir build-before) can be deleted: rmdir its four junctions
+  (private, work, research\private, src\generated) first so nothing in main's folders is touched.
 
 NEXT UP 2026-11-09 (2026-11-08, Claude coordinator; user: "right notes these down dont worry about implementing them well
 start off with these tmr"): four bugs from the user's playtest, not looked at yet. Start here tomorrow:

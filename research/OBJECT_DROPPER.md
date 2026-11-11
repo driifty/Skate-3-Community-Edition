@@ -550,3 +550,94 @@ main.cpp's OffBoardPushing case and `pushing_state_update`; `offboard_owner.hpp 
   - After the release the walk cycle is NB_WALK_FWD_CYC (no board) instead of BR_WALK_FWD_CYC.
   - Walking back and pressing Y retrieves the board (2 -> 4 -> 1 in 6 ticks), then BR_WALK_FWD_INTO_MOUNT and riding away
     (3.27 m/s after A). Deterministic, 0 graph diagnostics, no wipeout.
+
+## Update (2026-11-09): the grab pushes the DMO's own rigid body (TU3), hands on the grip, no re-sync hitch
+
+User report on the world-dmos build (their clip `M:\videos\Videos\2026-11-09 18-13-49.mp4` and a retail RPCS3 clip of the same
+University bin being dragged): "frame drops still there hands dont attach at the correct point, the dmos dont have physics like falling
+over for example the bin and also dmos like flicker". In retail the skater hugs the top of the bin and drags it tilted onto its edge;
+here the skater pushed the side of an upright bin that slid.
+
+### What was wrong (HOST)
+
+- The old RB carry block (`--host-prop-drag` / `--drag-test` only) ended every retail grab one frame after Pushing's Enter: it saw
+  `dropper_live::dragging` with RB "not held" by its own test, printed `DROPPER drag end`, made the prop solid against the skater again
+  and re-synced the world copies (258 ms). The prop's pool body then rejoined the pool, the skater woke it, and the PROVISIONAL planar
+  stand-in and the pool body both moved the prop: the held object's jitter / flicker and the buggy collision. The block now only ends
+  drags it started (`host_drag`).
+- Every grab, release and prop freeze rebuilt the off-board / respawn BoardWorld copy (1.13 M + 138 k passive world DMO triangles) on
+  the main thread: one 260..480 ms frame each (the ~0.4 s freezes in the clip).
+- The push moved the prop with the planar stand-in (`offboard_pushing::Body`: render-bounds mass, yaw only, Y snapped), so nothing could
+  tip, and the grab hand IK was not consumed.
+
+### TU3 (RECOVERED, IDA copy research/private/tu3/symbols/sk83_tu3-worlddmo.i64, dumps worlddmo/push1..push14)
+
+- MoveObject's force / torque go to the grabbed DMO's own rw::physics body. ApplyForceToGrabSplineObjectDeferred 8275FF00 queues
+  {descriptor, force, point, torque, type 1} at GrabSplineQueryManager +0xA40; 827601F0 (vtable +8) processes it:
+  - vt+0x48 82760698 -> LWDynamicObjectMan (grabbable interface) slot +0x10 82C4C370 -> DynamicObject 82C52DC0 -> 82D9CC78:
+    Part::Activate, RigidBody +0x90 += force. +0x90 is the external acceleration DynamicUpdate resets to gravity (port: body words
+    36..38, `body[36+k]=simulation[36+k]`); the force is NOT divided by the mass (Body::AddForce 82D9CA30 multiplies by mInvm +0x7C,
+    this path does not). The point is not used.
+  - vt+0x4C 82760710 -> slot +0x14 82C4C3E0 -> DynamicObject 82C52E68 (skipped while +0x10E0 bit 0x40) -> 82C52EE0 -> 82D9CCF0:
+    Part::Activate, RigidBody +0xA0 = torque (set; words 40..42, cleared by DynamicUpdate).
+  So the clamped force (<= 20) and torque (<= 6) are a linear and an angular ACCELERATION of the pool body; friction, contacts and
+  tipping come from the one simulation.
+- The grab record's object velocity (+128 -> +848) is GetPartVelocity(0) (DynamicObject Entity vtable +0x78, 82C565C0), passed by
+  LWDynamicObjectMan::GetGrabSpline 82C4B960 to GrabSpline::Init 82585F58: the body's centre-of-mass linear velocity.
+- Update 82D44A10 calls SkeletonController::DisableHandCollision(5) 82D91298 every tick (82D44B14) and, after MoveObject, the hand IK
+  blend +1132 (+-0.2) and Skeleton::SetLeft / RightHandIKTargetPosition 82BD9728 / 82BD97D0 with +560 / +576, max arm 0.65.
+- Exit = vtable 82327364 +0x14 = 82D449B8: it only clears skeleton flags; nothing is sent to the object (the body goes on under the
+  simulation). The earlier note that 82D47108 sends a Freeze message is wrong: 82D47108 (+0x2C) is the sync-log CRC.
+- Every Update also sends a type-2 message (8275FF90 -> 82760780 -> slot +0x18 82C4C450 -> the object's vt+0x78 82C485D0 (1)): it
+  sets DynamicObject +0x10E0 bit 0x20 (reader not found).
+
+### Port
+
+- `dmo_physics::push(key, force, torque)` (82D9CC78 / 82D9CCF0 semantics), `point_velocity`, `tensor_y` (INFERRED: UpdateSpline's
+  Y tensor = 1 / the world inverse inertia about +Y).
+- main.cpp `pushing_state_update`: Enter takes the prop's pool body (mass = the characteristics mass, tensor Y), keeps it solid and in
+  the pool (`dropper_live::drag_in_pool`), no collision rebuild; each tick the record's body position / COM velocity, MoveObject, then
+  `dmo_physics::push`; the prop follows its body (physics_tick). The spline and the grab registry frame use the prop's full rows (a
+  tilted prop's spline tilts). A prop without a pool body (no recovered hull, e.g. the cylinder bins) keeps the PROVISIONAL stand-in.
+- The 502 case applies DisableHandCollision(5) (the same five volumes as the HandPlant case) and the hand targets as SkeletonIK
+  external targets of limbs 2 / 3 with the blend, clamped within 0.65 of the animation's hand target (INFERRED as plants.hpp reads
+  82BD9728), before GeneralUpdate.
+- HOST world copies off the main thread: the BoardWorld is built on a worker from a snapshot (the map's own triangles shared once per
+  map, the props / park triangles copied, the passive world DMOs placed by the worker) and swapped in when ready; then the grab
+  registry and grind rails follow. Main thread per change: snapshot 0.5..11 ms + swap ~5 ms; the copy lags the change by ~0.3 s.
+- Diagnostics: `--frame-timing` (FRAME_SLOW lines over 20 ms with the host rebuilds), `--script-live` (a script one tick per frame in
+  the frame loop, as `--record` without PNGs).
+
+### Checked (hidden, Easy, scratch profiles, University; build .TESTING BUILDS\builds\world-dmos)
+
+- Rail push (push3, RailLongFlatLow, 125 kg pool body): grab and release cause no re-sync; the rest re-sync ran on the worker (main
+  thread 0.5 + 4.6 ms); slowest frame 60 ms (one frame after the grab) against the 480 ms freeze before; body speed 2.82 m/s against the
+  3 m/s limit x 0.94; hand IK blend reaches 1.
+- Newspaper box (15 kg, box hull): under the forward push it tips onto its side and is dragged lying at ~2 m/s; no wipeout. A first
+  run with the grip-point velocity (the stand-in's) flung it and wiped the skater out; the COM velocity (82C565C0) does not.
+- Bin (GarbageCanContemporary, no pool body): the stand-in path, grab / release re-sync on the worker (main thread 6..7 ms).
+- Screenshots mid-push: the hands are on the box at the grab.
+
+### Open
+
+- 27 parkassets DMO models have no pool body because their hull has cylinder volumes (RW type 5; also capsules): the bins
+  (GarbageCanContemporary, SOHOGarbageCan, GarbageCanSquare, Ind garbageBin, DT garbageBinAngular, TinTrash), OilDrum, MetalKeg,
+  mailboxes, benches, barriers, potty, dumpster, patio table, shopping cart, lamp pole... The TU3 cylinder GP is recovered in the
+  session notes' cylinder-gp.md (layout, GP construction, bounds, features, intervals, mass); the separating-direction helpers
+  RimToEdge 82AD02A8 / RimToRim 82AD0708 are not transcribed yet.
+- The +0x10E0 bit 0x20 "grabbed" flag's reader; the bin renders darker grey than retail's white bin (not investigated).
+
+## Update (2026-11-09, later): cylinder, capsule and sphere hulls get pool bodies (the bin can fall over)
+
+- 27 parkassets DMO models had no pool body because their hull has cylinder volumes (RW type 5) and the loader rejected the type;
+  capsule and sphere entries were never pipeline entries either. The TU3 cylinder GP is recovered and ported (research/CYLINDER_GP.md);
+  `dmo_physics::make_shape` now takes every enabled sphere / capsule / box / cylinder volume as a hull entry and the cylinder / capsule
+  mass branches of ComputeSimpleInertia 82AE7228.
+- Checked hidden (University, DownTown, Industrial idle): every census-spawned world DMO has a pool body (19 / 30 / 14, none without);
+  clean shutdowns. The bin (25 kg, characteristics uni_garbagecancontemporary, one cylinder entry): pushed forward it tips over and
+  rolls ahead of the skater; pulled back it leans toward the skater (~15 degrees, the retail clip's drag) until the skater's body meets
+  it and ConsiderEmergencyExit lets go; nudged by the board it settles upright and sleeps. The bin is white in sunlight (the grey in the
+  user's clip was shade).
+- Open: AddRimToRimCandidates (cylinder pairs); whether the retail drag keeps the bin leaning on the skater's chest longer (the skater
+  body / DMO contact during 502 and the emergency exit); no rolling drag (a rolling bin rolls on until it meets something, as TU3's
+  drag-free DMO bodies would).

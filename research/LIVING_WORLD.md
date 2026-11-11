@@ -51,7 +51,7 @@ asset handlers by `cProcessArenaAsset::cProcessArenaAsset` (82C990A8). Universit
 | 0x00EB0013 | `tRAINData` (Unfix 829627B0), `ProcessRAINData` 82C9B3A0 | 12 | 184 K | road network |
 | 0x00EB0014 | `tAIPathData` (Unfix 82964EE0), `ProcessAIPathData` 82C9B4F0 | 99 | 7.97 M | A.I. skater paths |
 | 0x00EB001A | `tWayPointData` (Unfix 82964680), `ProcessWaypointData` 82C9B3F0 | 23 | 68.5 K | pedestrian waypoints |
-| 0x00EB001D | `tDMOData` (Unfix 82961078), `ProcessDMOData` 82C9B540 | 162 | 206 K | dynamic map objects |
+| 0x00EB001D | `tDMOData` (Unfix 82961078), `ProcessDMOData` 82C9B540 | 162 | 206 K | dynamic map objects (locators + the DMO census: research/WORLD_DMOS.md) |
 | 0x00EB0009 | `tLocationData` (Unfix 829625C8), `ProcessLocationData` 82C9B350 | 111 | 33 K | named locators |
 | others | tInstanceData 0x0D (606), tCModelData 0x0A (301), tSpatialMap 0x20 (306), tTableOfContents 0x0B, `tSplineData` 0x04 (121, 4.0 MB, grind / rail splines), RW resources 0x80001/4/6 | | | not living-world data |
 | navmesh | **NavPower navmesh tiles 0x00EB0027** (228 records: 105 tiles, 123 empty stubs; 3.0 MB) | Sim registry 0x26, `Simulation::RegArena` 8285AC70 case 0x26 -> add tile `sub_8292E0C0` -> load `sub_8293B620` | `<D>.navmesh.json` -> `<D>.s3navmesh` | `navmesh_data.py`, `pack_population.py` |

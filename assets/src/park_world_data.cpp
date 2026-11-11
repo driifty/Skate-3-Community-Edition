@@ -408,6 +408,46 @@ std::vector<ParkVolume> load_park_volumes(const ParkWorldFields& f, const ParkWo
     return out;
 }
 
+std::vector<WorldDmo> parse_arena_dmos(std::span<const std::uint8_t> a) {
+    std::vector<WorldDmo> out;
+    for (const auto& d : dictionary(a, "DMO data")) {
+        if (d.type != kDmoData) continue;
+        const auto rec = a.subspan(d.ptr, d.size);
+        if (rec.size() < 0x20) throw std::runtime_error("DMO data: record shorter than its header");
+        const std::uint32_t count = be32(rec, 4, "DMO data"), entries = be32(rec, 12, "DMO data");
+        if (std::uint64_t(entries) + 128ull * count > rec.size()) throw std::runtime_error("DMO data: entries past the record");
+        for (std::uint32_t i = 0; i < count; ++i) {
+            const std::uint64_t at = entries + 128ull * i;
+            WorldDmo m;
+            for (std::size_t r = 0; r < 4; ++r) m.rows[r] = vec3(rec, at + 16 * r, "DMO data");
+            m.aabb_min = vec3(rec, at + 0x40, "DMO data");
+            m.aabb_max = vec3(rec, at + 0x50, "DMO data");
+            m.id_a = be64(rec, at + 0x60, "DMO data");
+            m.guid = be64(rec, at + 0x68, "DMO data");
+            m.model = be64(rec, at + 0x70, "DMO data");
+            const std::uint32_t name = be32(rec, at + 0x7C, "DMO data");
+            if (name < rec.size()) m.name = cstring(rec, name, rec.size(), "DMO data");
+            out.push_back(std::move(m));
+        }
+    }
+    return out;
+}
+
+std::vector<WorldDmo> load_world_dmos(const ParkWorldFields& f, const ParkWorldArchives& archives, ParkWorldReport* report) {
+    std::vector<WorldDmo> out;
+    if (f.world_stream.empty()) return out;
+    ParkWorldFields stream_only; // the world stream's directories only (search_plan without the mission volume group)
+    stream_only.world_stream = f.world_stream;
+    ArchiveSet set;
+    for (const auto& dir : search_plan(stream_only, archives)) {
+        const bool found = visit_sim_arenas(set, dir, report, [&](std::span<const std::uint8_t> arena) {
+            for (auto& m : parse_arena_dmos(arena)) out.push_back(std::move(m));
+        });
+        if (found) break; // the first archive that holds the stream (TU3 mounts one copy)
+    }
+    return out;
+}
+
 std::vector<ParkLocation> load_park_viewports(const AttribDatabase& db, std::string_view world, const ParkWorldArchives& archives,
                                               ParkWorldReport* report) {
     const auto fields = read_park_world_fields(db, world);

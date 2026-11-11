@@ -10,6 +10,8 @@
 //   v10_bounce_pop = off on: the 1.0 (unpatched default.xex) KnownAir dismount: getting off the board just before a
 //                        landing leaves the board instead of wiping out (TU3 added that wipeout; research/V10_BOUNCE_POP.md).
 //                        F5 toggles it in play.
+//   world_dmos = on      off: the open-world maps without their streamed DMOs (world_dmos::enabled, the same switch as
+//                        --no-world-dmos; research/WORLD_DMOS.md). User, 2026-11-09: "in the config file should have a toggle for dmos"
 //   [dev] (do not touch: testing settings, they can change between builds)
 //   online_speed_percent = 3.33   how much faster online_speed runs: 3.33 = TU3 online (62 Hz), 3.17 = the comp community's
 //                        S3Native menu (PS3 period 0x0194FC94 16666 -> 16154 us), 1.56 = their RPCS3 trainer byte (16410 us)
@@ -40,6 +42,7 @@ inline constexpr double default_online_speed_percent = (62.0 / 60.0 - 1.0) * 100
 struct Config {
     std::optional<float> max_fps;
     std::optional<bool> online_speed;
+    std::optional<bool> world_dmos;            // unset = on (world_dmos::enabled's default)
     std::optional<float> online_speed_percent; // [dev]
     std::optional<bool> debug_camera;          // [dev]
     std::optional<std::string> controller_profile; // [controls]
@@ -60,6 +63,10 @@ inline const char* default_text =
     "# (version 1.0): you leave the board instead of bailing. The title update (TU3) made that a bail. F5 switches it\n"
     "# on and off while you play.\n"
     "v10_bounce_pop = off\n"
+    "\n"
+    "# World objects (on / off): the bins, benches, newspaper boxes and other movable objects placed around the open-world\n"
+    "# maps. off = the maps without them (objects you place yourself still work).\n"
+    "world_dmos = on\n"
     "\n"
     "# Controllers. Xbox pads work as always. PlayStation pads (DualShock 4, DualSense, DualShock 3 with the DsHidMini\n"
     "# driver) work too, with RPCS3's default layout. To use your RPCS3 controller settings, copy what is inside RPCS3's\n"
@@ -126,6 +133,9 @@ inline Config load(const std::filesystem::path& path) {
         } else if (key == "online_speed") {
             config.online_speed = parse_bool(value);
             if (!config.online_speed) std::cout << "CONFIG line " << number << ": online_speed needs on or off, got \"" << value << "\"\n";
+        } else if (key == "world_dmos") {
+            config.world_dmos = parse_bool(value);
+            if (!config.world_dmos) std::cout << "CONFIG line " << number << ": world_dmos needs on or off, got \"" << value << "\"\n";
         } else if (key == "online_speed_percent") {
             try {
                 std::size_t used = 0;
@@ -152,6 +162,7 @@ inline Config load(const std::filesystem::path& path) {
     }
     std::cout << "CONFIG " << path.string() << ": max_fps " << (config.max_fps ? std::to_string(static_cast<int>(*config.max_fps)) : "(unset)")
               << ", online_speed " << (config.online_speed ? (*config.online_speed ? "on" : "off") : "(unset)")
+              << ", world_dmos " << (config.world_dmos ? (*config.world_dmos ? "on" : "off") : "(unset: on)")
               << ", online_speed_percent " << (config.online_speed_percent ? std::to_string(*config.online_speed_percent) : "(unset)")
               << ", debug_camera " << (config.debug_camera ? (*config.debug_camera ? "on" : "off") : "(unset)")
               << ", controller_profile " << (config.controller_profile && !config.controller_profile->empty() ? *config.controller_profile : "(unset)")

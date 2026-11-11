@@ -290,6 +290,9 @@ public:
     const CollisionWorld& collision() const;
     // ==== object dropper ==== live props (research/OBJECT_DROPPER.md): replace all dynamic geometry / collision at once.
     void set_dynamic_props(std::span<const assets::SkateVertex> vertices, std::span<const std::uint32_t> indices, std::size_t caster_indices = ~std::size_t{0});
+    // Vertices [first, first + n) of the last set_dynamic_props rewritten in place (render::VulkanRenderer::update_dynamic_prop_vertices);
+    // false: not queued, call set_dynamic_props.
+    bool update_dynamic_prop_vertices(std::uint32_t first, std::span<const assets::SkateVertex> vertices);
     // skate.Park item-state technique ranges (render::DynamicPropRanges) of the NEXT set_dynamic_props call only (the live park's
     // geometry writer sets them while appending; an upload without them draws every prop with the default technique).
     void set_dynamic_prop_ranges(const render::DynamicPropRanges&);

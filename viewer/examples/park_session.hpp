@@ -22,10 +22,12 @@
 #include "skate3/assets/game_data.hpp"
 #include "skate3/park_collision.hpp"
 #include "skate3/viewer/debug_viewer.hpp"
+#include <chrono>
 #include <map>
 #include <span>
 #include <filesystem>
 #include <functional>
+#include <future>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -253,6 +255,24 @@ inline std::function<bool(std::uint32_t serial)> is_hidden; // pieces held in th
 // ==== DMO physics ==== object serial -> its [begin, end) in `collision`: every committed DMO, falling or not (TU3's line batches see
 // the DMOPool, 82764AB0 flag 2); the host moves a range in place while the object's body moves (main.cpp dropper_live::place_triangles).
 inline std::map<std::uint32_t, std::pair<std::size_t, std::size_t>> object_ranges;
+// --park-edit-timing (HOST diagnostic): what the host rebuilt since the last editor frame line (main.cpp PARK_EDIT_FRAME).
+struct FrameCost { int fuses = 0, renders = 0, moves = 0, collisions = 0, syncs = 0; double fuse_ms = 0, render_ms = 0, move_ms = 0, collision_ms = 0, sync_ms = 0; };
+inline FrameCost frame_cost;
+inline double elapsed_ms(std::chrono::steady_clock::time_point since) {
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - since).count();
+}
+// --park-edit-timing: an FNV-1a hash of the collision triangles (every field the queries read), to compare fuses across builds.
+inline bool trace_hash = false;
+inline std::uint64_t triangles_hash(std::span<const skate3::Triangle> tris) {
+    std::uint64_t h = 1469598103934665603ull;
+    const auto mix = [&h](const void* data, std::size_t n) { const auto* b = static_cast<const std::uint8_t*>(data); for (std::size_t i = 0; i < n; ++i) h = (h ^ b[i]) * 1099511628211ull; };
+    for (const auto& t : tris) {
+        for (const auto& p : t.points) { mix(&p.x, 4); mix(&p.y, 4); mix(&p.z, 4); }
+        mix(t.edges.data(), 3); mix(&t.surface, 2); mix(&t.group, 2);
+        const std::uint8_t flags = static_cast<std::uint8_t>((t.has_edges ? 1 : 0) | (t.has_surface ? 2 : 0) | (t.one_sided ? 4 : 0)); mix(&flags, 1);
+    }
+    return h;
+}
 // The park archives opened once per archive set (index only; reads open the file per call).
 inline const std::vector<const sa::BigArchive*>& archive_list() {
     static std::vector<std::unique_ptr<sa::BigArchive>> opened;
@@ -411,8 +431,70 @@ inline bool advance_snap(const sa::DropperCatalogItem* r) { return r && r->advan
 // 2), and Island::InitWorld 82764FE8 gives SkaterGround (and DmoGround #1, PedestrianGround) the GroundPool collection alone: the skater
 // rides through them, as do respawn / camera lines (flags 7 / 1). R (entry_exit.md 5.13 / 5.14). So they are NOT in `collision`; the
 // props meet them through dmo_physics::terrain_pool (DmoGround #2) and flag-8 line tests through terrain_only_raycast below.
-inline void rebuild_collision() {
-    std::vector<skate3::ParkFusePiece> fuse;
+//
+// The fuse runs as TU3's fuserJob (operations.md 8: every view Add / Clear marks SkateParkView dirty, 0x827762D0 queues 0x827765C0
+// on the job manager, the finished volume replaces the old GroundPool one): request_collision starts it on a worker thread while the
+// editor is open and poll_collision installs the result once it is done; until then the previous fused mesh stays in the world, as in
+// TU3 until its job completes. The objects' own meshes (DMOPool, not fused) are rebuilt at once. rebuild_collision is the synchronous
+// form (a park load, leaving the editor). The fuse is a pure function of its input (the pieces' meshes and rows in view order), so
+// an input already fused (the current or the previous result) is installed without fusing again.
+struct FusePiece {
+    std::uint64_t arena = 0; std::size_t mesh = 0; sa::ParkRows rows{};
+    bool operator==(const FusePiece&) const = default;
+};
+struct FuseResult { std::vector<FusePiece> input; std::vector<skate3::Triangle> triangles; skate3::ParkFuseStats stats; std::size_t terrain_only = 0; double ms = 0; bool valid = false; };
+inline FuseResult fused, previous_fused;        // collision = [0, fused.triangles.size()) the fused terrain, then the objects' own meshes
+inline std::future<FuseResult> fuse_job;        // a running fuserJob
+inline std::vector<FusePiece> fuse_job_input;
+struct ObjectInput { std::uint32_t serial = 0; std::uint64_t id = 0; sa::ParkRows rows{}; bool operator==(const ObjectInput&) const = default; };
+inline std::vector<ObjectInput> objects_built; // the objects the own-mesh part holds
+inline bool objects_valid = false;
+inline std::vector<FusePiece> terrain_input(std::size_t& terrain_only) {
+    std::vector<FusePiece> input;
+    terrain_only = 0;
+    for (const auto index : park.view_order()) {
+        const auto& p = park.pieces[index];
+        const auto arena = arena_of(p.id);
+        if (!arena || (is_hidden && is_hidden(p.serial))) continue;
+        const auto* r = recipe(p.id);
+        if (r && r->ignore_fuser == 1) { ++terrain_only; continue; } // TerrainPool only (see above)
+        const auto& meshes = meshes_of(arena);
+        for (std::size_t m = 0; m < meshes.size(); ++m) input.push_back({arena, m, p.rows});
+    }
+    return input;
+}
+// The worker's part: it fuses its own copy of the meshes (the cache may load more models meanwhile).
+inline std::function<FuseResult()> fuse_task(std::vector<FusePiece> input, std::size_t terrain_only) {
+    std::map<std::pair<std::uint64_t, std::size_t>, std::size_t> slot;
+    auto bytes = std::make_shared<std::vector<std::vector<std::uint8_t>>>();
+    std::vector<std::size_t> of(input.size());
+    for (std::size_t k = 0; k < input.size(); ++k) {
+        const auto key = std::pair{input[k].arena, input[k].mesh};
+        auto it = slot.find(key);
+        if (it == slot.end()) { it = slot.emplace(key, bytes->size()).first; bytes->push_back(meshes_of(input[k].arena)[input[k].mesh]); }
+        of[k] = it->second;
+    }
+    auto shared_input = std::make_shared<std::vector<FusePiece>>(std::move(input));
+    return [shared_input, bytes, of, terrain_only]() {
+        const auto began = std::chrono::steady_clock::now();
+        std::vector<skate3::ParkFusePiece> pieces;
+        pieces.reserve(shared_input->size());
+        for (std::size_t k = 0; k < shared_input->size(); ++k) pieces.push_back({(*bytes)[of[k]], (*shared_input)[k].rows});
+        FuseResult r;
+        r.triangles = skate3::fuse_park_collision(pieces, 0.02f, &r.stats);
+        r.input = *shared_input;
+        r.terrain_only = terrain_only;
+        r.ms = elapsed_ms(began);
+        r.valid = true;
+        return r;
+    };
+}
+// The objects' own meshes after the fused terrain (object_ranges index `collision`); true when they changed.
+inline bool rebuild_objects(bool force) {
+    std::vector<ObjectInput> input;
+    for (const auto& o : park.objects)
+        if (const auto arena = arena_of(o.id); arena && !(is_hidden && is_hidden(o.serial))) input.push_back({o.serial, o.id, o.rows});
+    if (!force && objects_valid && input == objects_built) return false;
     std::vector<skate3::Triangle> own;
     const auto own_mesh = [&](std::uint64_t arena, const sa::ParkRows& r) {
         for (const auto& mesh : meshes_of(arena)) {
@@ -427,29 +509,83 @@ inline void rebuild_collision() {
             }
         }
     };
-    std::size_t terrain_only = 0;
-    for (const auto index : park.view_order()) {
-        const auto& p = park.pieces[index];
-        const auto arena = arena_of(p.id);
-        if (!arena || (is_hidden && is_hidden(p.serial))) continue;
-        const auto* r = recipe(p.id);
-        if (r && r->ignore_fuser == 1) { ++terrain_only; continue; } // TerrainPool only (see above)
-        for (const auto& mesh : meshes_of(arena)) fuse.push_back({mesh, p.rows});
-    }
     object_ranges.clear();
-    for (const auto& o : park.objects)
-        if (const auto arena = arena_of(o.id); arena && !(is_hidden && is_hidden(o.serial))) {
-            const auto first = own.size();
-            own_mesh(arena, o.rows);
-            object_ranges[o.serial] = {first, own.size()};
-        }
-    skate3::ParkFuseStats stats;
-    collision = skate3::fuse_park_collision(fuse, 0.02f, &stats);
-    for (auto& [serial, range] : object_ranges) { range.first += collision.size(); range.second += collision.size(); }
+    for (const auto& o : input) {
+        const auto first = own.size();
+        own_mesh(arena_of(o.id), o.rows);
+        object_ranges[o.serial] = {first + fused.triangles.size(), own.size() + fused.triangles.size()};
+    }
+    collision.assign(fused.triangles.begin(), fused.triangles.end());
     collision.insert(collision.end(), own.begin(), own.end());
-    std::cout << "PARK_COLLISION live park: " << park.pieces.size() << " pieces fused into " << stats.triangles << " triangles (" << stats.welded
-              << " welded, " << stats.coincident << " coincident faces removed), " << own.size() << " object triangles, " << terrain_only
-              << " IgnoreFuser pieces in the TerrainPool only\n";
+    objects_built = std::move(input);
+    objects_valid = true;
+    return true;
+}
+inline void log_collision(const std::string& how) {
+    std::size_t own = 0;
+    for (const auto& [serial, range] : object_ranges) own += range.second - range.first;
+    std::cout << "PARK_COLLISION live park: " << park.pieces.size() << " pieces fused into " << fused.stats.triangles << " triangles (" << fused.stats.welded
+              << " welded, " << fused.stats.coincident << " coincident faces removed), " << own << " object triangles, " << fused.terrain_only
+              << " IgnoreFuser pieces in the TerrainPool only" << how;
+    if (trace_hash) std::cout << " [fused hash " << std::hex << triangles_hash(fused.triangles) << ", collision hash " << triangles_hash(collision) << std::dec << ']';
+    std::cout << '\n';
+}
+// A fused result becomes the terrain part (the one it replaces is kept: an edit undone needs no new fuse).
+inline void install_fused(FuseResult&& r) {
+    previous_fused = std::move(fused);
+    fused = std::move(r);
+    rebuild_objects(true);
+}
+inline bool take_known(const std::vector<FusePiece>& input) { // the input fused already: true if `fused` holds it now
+    if (fused.valid && fused.input == input) return true;
+    if (previous_fused.valid && previous_fused.input == input) { std::swap(fused, previous_fused); rebuild_objects(true); return true; }
+    return false;
+}
+inline void discard_job() { if (fuse_job.valid()) fuse_job.wait(); fuse_job = {}; fuse_job_input.clear(); }
+inline void rebuild_collision() {
+    const auto began = std::chrono::steady_clock::now();
+    discard_job();
+    std::size_t terrain_only = 0;
+    auto input = terrain_input(terrain_only);
+    if (take_known(input)) { fused.terrain_only = terrain_only; rebuild_objects(true); log_collision(" (already fused)"); return; }
+    install_fused(fuse_task(std::move(input), terrain_only)());
+    log_collision("");
+    ++frame_cost.fuses; frame_cost.fuse_ms += elapsed_ms(began);
+}
+// The editor's edits (pick-up, place, release, delete, style, undo): the objects at once, the terrain on the fuserJob. True when
+// `collision` changed now (the caller uploads it); poll_collision reports the job's result later.
+inline bool request_collision() {
+    const bool objects = rebuild_objects(false);
+    std::size_t terrain_only = 0;
+    auto input = terrain_input(terrain_only);
+    if (fuse_job.valid()) return objects;                  // running: poll_collision compares its input with the park then
+    if (fused.valid && fused.input == input) return objects;
+    if (take_known(input)) { log_collision(" (the previous fuse again)"); return true; }
+    fuse_job_input = input;
+    fuse_job = std::async(std::launch::async, fuse_task(std::move(input), terrain_only));
+    std::cout << "PARK_COLLISION fuser job started (" << fuse_job_input.size() << " meshes)\n";
+    return objects;
+}
+// Each editor frame: a finished job's result installed when the park still matches its input (true: upload `collision`), else the
+// newer state fused (a known one at once, or a new job).
+inline bool poll_collision() {
+    if (!fuse_job.valid() || fuse_job.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return false;
+    auto r = fuse_job.get();
+    fuse_job = {};
+    const double worker_ms = r.ms;
+    std::size_t terrain_only = 0;
+    auto input = terrain_input(terrain_only);
+    if (r.input == input) {
+        install_fused(std::move(r));
+        log_collision(" (fuser job, " + std::to_string(worker_ms) + " ms on the worker)");
+        return true;
+    }
+    if (fused.valid && fused.input == input) { previous_fused = std::move(r); return false; } // back to the installed state
+    if (take_known(input)) { log_collision(" (the previous fuse again)"); return true; }
+    fuse_job_input = input;
+    fuse_job = std::async(std::launch::async, fuse_task(std::move(input), terrain_only));
+    std::cout << "PARK_COLLISION fuser job restarted (the park changed while it ran)\n";
+    return false;
 }
 // A line through the TerrainPool pieces that are not in the GroundPool (IgnoreFuser; the fused pieces' own meshes are the fused mesh's
 // geometry): for line batches with flag 8 (the session-marker test 8286E308 flags 11, the snap rays mask -1). Nearest hit, in the
@@ -503,27 +639,40 @@ inline ItemTechnique ghost_technique = ItemTechnique::normal;  // the held items
 // piece's tint in the vertex (DebugViewer::park_tint_uv). `ghosts` (held pieces) are drawn the same way. Each item's indices go
 // to its technique's range (render::DynamicPropRanges, after the indices already in `indices`) and its technique is in the vertex
 // (lightmap_uv.y += 256 technique, map.frag park_technique).
+// One item's model vertices placed at its rows (nullptr: no palette model / materials for it).
+inline const skate3::assets::SkateMap* append_item_vertices(skate3::viewer::DebugViewer& viewer, std::vector<sa::SkateVertex>& vertices, std::uint64_t id,
+                                                             const sa::ParkRows& r, std::array<float, 3> tint, ItemTechnique technique) {
+    const auto arena = arena_of(id);
+    const auto* model = arena ? viewer.park_model(arena) : nullptr;
+    const auto base = arena ? viewer.park_material_base(arena) : std::nullopt;
+    if (!model || !base) return nullptr;
+    const auto uv = skate3::viewer::DebugViewer::park_tint_uv(tint);
+    for (auto v : model->geometry.vertices) {
+        const float x = v.position[0], y = v.position[1], z = v.position[2], nx = v.normal[0], ny = v.normal[1], nz = v.normal[2];
+        for (int k = 0; k < 3; ++k) {
+            v.position[k] = x * r[0][static_cast<std::size_t>(k)] + y * r[1][static_cast<std::size_t>(k)] + z * r[2][static_cast<std::size_t>(k)] + r[3][static_cast<std::size_t>(k)];
+            v.normal[k] = nx * r[0][static_cast<std::size_t>(k)] + ny * r[1][static_cast<std::size_t>(k)] + nz * r[2][static_cast<std::size_t>(k)];
+        }
+        if (v.material) v.material += *base;
+        v.lightmap_uv[0] = uv[0]; v.lightmap_uv[1] = uv[1] + 256.f * static_cast<float>(static_cast<int>(technique));
+        vertices.push_back(v);
+    }
+    return model;
+}
+// The held items' vertices in the last upload: [ghost_vertex_first, ghost_vertex_end) of the dynamic props, drawn from `ghosts_drawn`
+// (ids, tints) with ghost_technique. TU3 moves a held item by its presentation entity's matrix (the held copy of AddPiece ghost 1 /
+// the SelectableObject); here only those vertices are rewritten while nothing else changes (update_ghost_vertices).
+inline std::uint32_t ghost_vertex_first = 0, ghost_vertex_end = 0;
+inline std::vector<sa::ParkPiece> ghosts_drawn;
+inline bool ghosts_uploaded = false; // the last dynamic props upload came from append_geometry
 inline std::size_t append_geometry(skate3::viewer::DebugViewer& viewer, std::vector<sa::SkateVertex>& vertices, std::vector<std::uint32_t>& indices,
                                    std::span<const sa::ParkPiece> ghosts = {}) {
     std::size_t drawn = 0;
     std::array<std::vector<std::uint32_t>, 5> by_technique; // ItemTechnique order: the draw ranges' order
     const auto add = [&](std::uint64_t id, const sa::ParkRows& r, std::array<float, 3> tint, ItemTechnique technique) {
-        const auto arena = arena_of(id);
-        const auto* model = arena ? viewer.park_model(arena) : nullptr;
-        const auto base = arena ? viewer.park_material_base(arena) : std::nullopt;
-        if (!model || !base) return;
-        const auto uv = skate3::viewer::DebugViewer::park_tint_uv(tint);
         const auto first = static_cast<std::uint32_t>(vertices.size());
-        for (auto v : model->geometry.vertices) {
-            const float x = v.position[0], y = v.position[1], z = v.position[2], nx = v.normal[0], ny = v.normal[1], nz = v.normal[2];
-            for (int k = 0; k < 3; ++k) {
-                v.position[k] = x * r[0][static_cast<std::size_t>(k)] + y * r[1][static_cast<std::size_t>(k)] + z * r[2][static_cast<std::size_t>(k)] + r[3][static_cast<std::size_t>(k)];
-                v.normal[k] = nx * r[0][static_cast<std::size_t>(k)] + ny * r[1][static_cast<std::size_t>(k)] + nz * r[2][static_cast<std::size_t>(k)];
-            }
-            if (v.material) v.material += *base;
-            v.lightmap_uv[0] = uv[0]; v.lightmap_uv[1] = uv[1] + 256.f * static_cast<float>(static_cast<int>(technique));
-            vertices.push_back(v);
-        }
+        const auto* model = append_item_vertices(viewer, vertices, id, r, tint, technique);
+        if (!model) return;
         auto& out = by_technique[static_cast<std::size_t>(technique)];
         for (const auto i : model->geometry.indices) out.push_back(first + i);
         ++drawn;
@@ -534,7 +683,11 @@ inline std::size_t append_geometry(skate3::viewer::DebugViewer& viewer, std::vec
     };
     for (const auto& p : park.pieces) if (!(is_hidden && is_hidden(p.serial))) add(p.id, p.rows, p.tint, technique(p.serial));
     for (const auto& o : park.objects) if (!(is_hidden && is_hidden(o.serial))) add(o.id, o.rows, {1.f, 1.f, 1.f}, technique(o.serial));
+    ghost_vertex_first = static_cast<std::uint32_t>(vertices.size());
     for (const auto& g : ghosts) add(g.id, g.rows, g.tint, ghost_technique);
+    ghost_vertex_end = static_cast<std::uint32_t>(vertices.size());
+    ghosts_drawn.assign(ghosts.begin(), ghosts.end());
+    ghosts_uploaded = true;
     skate3::render::DynamicPropRanges ranges;
     std::array<std::uint32_t*, 5> starts{nullptr, &ranges.highlight_first, &ranges.outline_first, &ranges.foreground_first,
                                          &ranges.foreground_stencil_first};
@@ -544,6 +697,20 @@ inline std::size_t append_geometry(skate3::viewer::DebugViewer& viewer, std::vec
     }
     viewer.set_dynamic_prop_ranges(ranges);
     return drawn;
+}
+// The held items moved, nothing else changed (the same ids and tints as drawn, the same techniques, hidden set and props): their
+// vertices rewritten in place. False: a full upload is needed (anything else changed, or the renderer could not queue it).
+inline bool update_ghost_vertices(skate3::viewer::DebugViewer& viewer, std::span<const sa::ParkPiece> ghosts) {
+    if (!ghosts_uploaded || ghosts.size() != ghosts_drawn.size()) return false;
+    for (std::size_t k = 0; k < ghosts.size(); ++k)
+        if (ghosts[k].id != ghosts_drawn[k].id || ghosts[k].tint != ghosts_drawn[k].tint) return false;
+    std::vector<sa::SkateVertex> vertices;
+    vertices.reserve(ghost_vertex_end - ghost_vertex_first);
+    for (const auto& g : ghosts) append_item_vertices(viewer, vertices, g.id, g.rows, g.tint, ghost_technique);
+    if (vertices.size() != ghost_vertex_end - ghost_vertex_first) return false;
+    if (!viewer.update_dynamic_prop_vertices(ghost_vertex_first, vertices)) return false;
+    ghosts_drawn.assign(ghosts.begin(), ghosts.end());
+    return true;
 }
 
 // The world attribute 0x3F13540A (u64, the empty shell world's id) that Save Park writes as the template id (0x825113D8);

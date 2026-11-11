@@ -16,6 +16,7 @@ matching folders. The full specs (addresses, offsets, constants, pseudocode) are
 | `park_editor/validity.md` | TestPlacement: the terrain / DMO / group provider tests, the 0.97 shrunk overlap, inside-a-piece rays, the clique rule, spawner markers |
 | `park_editor/remaining.md` | variants (visual types, size cycle, catalogue filter), Feng Shui bars (custom controls) + TOC costs, picking, groups, park volumes, item colours / ribbons, screenshot camera, teleporters, the start marker |
 | `park_editor/entry_exit.md` | the start spot ring (82515A38), OnEnter / G.Enter, leaving (825CB440, session marker, start matrix), phone entry conditions, the open-world spawner (FE state 55) |
+| `park_editor/held_items.md` | held items: pick-up / carry / place in TU3 (the ghost copy, the removal, the fuserJob), the port's stale collision while held and its grab / carry / place costs, the fix and the before / after measurements |
 
 Related: `PARK_TEMPLATES.md` (the park data block, templates), `SAVE_PHOTOS_REPLAYS_PARKS.md` (SPARK formats), `OBJECT_DROPPER.md`
 (DMOs, the open-world spawner), `PAUSE_SUBMENUS.md` (ParkSetup, My Parks).
