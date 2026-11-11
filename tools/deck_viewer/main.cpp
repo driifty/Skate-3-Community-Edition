@@ -297,9 +297,13 @@ static CasPhotoJob& cas_photo(){static CasPhotoJob j;return j;}
 // The photo's data, pose and background from the retail files (db.big, data/anim/cac_edit_*.abin, fedynamic.big).
 static void start_cas_photo(CasPhotoJob& job,const std::filesystem::path& big_dir,const std::vector<std::string>& bones,bool male,
                             std::uint32_t slot_width,std::uint32_t slot_height){
-    const auto db=assets::load_attrib_database(big_dir/"db.big");
+    const auto game_file=[&](const std::string& relative){ // the game's data folder as the CAS finds it (cas_sources.hpp)
+        auto path=assets::find_cas_game_file(relative,big_dir);
+        if(path.empty())throw std::runtime_error("the game's "+relative+" was not found");
+        return path;};
+    const auto db=assets::load_attrib_database(game_file("big/db.big"));
     job.spec=assets::load_skater_photo(db,"team_profile",0); // member 0: the player (the port's team has one active member)
-    const auto bank=big_dir.parent_path()/"anim"/(male?"cac_edit_male.abin":"cac_edit_female.abin");
+    const auto bank=game_file(std::string("anim/")+(male?"cac_edit_male.abin":"cac_edit_female.abin"));
     auto pose=viewer::host::cas_photo_pose(bank,job.spec.pose_animation,male?"CAC_MALE":"CAC_FEMALE",bones);
     job.locals=std::move(pose.locals);
     {char* e=nullptr;std::size_t n=0;if(_dupenv_s(&e,&n,"SKATE3_PHOTO_DUMP")==0&&e&&*e){ // HOST diagnostic: the pose's locals (bone t q s)
@@ -307,7 +311,7 @@ static void start_cas_photo(CasPhotoJob& job,const std::filesystem::path& big_di
         for(std::size_t b=0;b<job.locals.size();++b){const auto& s=job.locals[b];out<<b<<' '<<bones[b];
             for(const float v:{s.translation[0],s.translation[1],s.translation[2],s.rotation[0],s.rotation[1],s.rotation[2],s.rotation[3],s.scale[0],s.scale[1],s.scale[2]})out<<' '<<v;out<<'\n';}
     }std::free(e);}
-    const assets::BigArchive fe(big_dir/"fedynamic.big");
+    const assets::BigArchive fe(game_file("big/fedynamic.big"));
     const auto* entry=fe.find(job.spec.background_archive_path());
     if(!entry)throw std::runtime_error("no "+job.spec.background_archive_path()+" in fedynamic.big");
     auto decoded=assets::decode_rx2_ui_textures(fe.read(*entry),job.spec.background);
@@ -8552,10 +8556,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(menu->take_cas_exit()){ // ==== skater photo ==== Finish: 825372F8 requests the player's team photo first
                         auto& job=cas_photo();job=CasPhotoJob{};job.exit_after=true;
                         try{
-                            if(!options.game_big_dir)throw std::runtime_error("no game data folder");
                             if(!menu->portrait_slot()||!menu->photo_backdrop_slot())throw std::runtime_error("no Edit Skaters card slot");
                             if(!scene_root_frozen||cas_names.empty())throw std::runtime_error("the set's skater is not posed yet");
-                            start_cas_photo(job,*options.game_big_dir,cas_names,viewer::host::PauseMenuHost::cas_session().record.male,
+                            start_cas_photo(job,options.game_big_dir.value_or(std::filesystem::path{}),cas_names,viewer::host::PauseMenuHost::cas_session().record.male,
                                             viewer::host::PauseMenuHost::kPortraitWidth,viewer::host::PauseMenuHost::kPortraitHeight);
                             viewer.update_ui_texture(*menu->photo_backdrop_slot(),job.backdrop);
                         }catch(const std::exception& e){std::cout<<"CAS_PHOTO not taken: "<<e.what()<<'\n';job.step=0;job.done=true;}

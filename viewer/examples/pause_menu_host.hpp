@@ -1547,18 +1547,12 @@ private:
         cas_thumb_uploads_.emplace_back(slots[pick].slot,std::move(decoded.front()));
         return &slots[pick];
     }
-    // The retail big/fedynamic.big the part thumbnails are read from: --game-data's big/ folder, else next to the createacharacter.big
-    // the CAS reads (content/../big/, or the same folder). Throws when none is found.
+    // The retail big/fedynamic.big the part thumbnails are read from: the game's data folder as the CAS finds it
+    // (assets::find_cas_game_file: --game-data, the createacharacter.big's folder, the playtest's game data, ...). Throws when none.
     static std::shared_ptr<const assets::BigArchive> open_cas_fe_big(const std::optional<std::filesystem::path>& game_big_dir){
-        std::vector<std::filesystem::path> candidates;
-        if(game_big_dir)candidates.push_back(*game_big_dir/"fedynamic.big");
-        if(const auto cac=assets::find_createacharacter_big(game_big_dir?*game_big_dir:std::filesystem::path{});!cac.empty()){
-            candidates.push_back(cac.parent_path().parent_path()/"big"/"fedynamic.big");
-            candidates.push_back(cac.parent_path()/"fedynamic.big");
-        }
-        std::error_code ec;
-        for(const auto& c:candidates)if(std::filesystem::exists(c,ec))return std::make_shared<const assets::BigArchive>(c);
-        throw std::runtime_error("the game's big/fedynamic.big was not found");
+        const auto path=assets::find_cas_game_file("big/fedynamic.big",game_big_dir?*game_big_dir:std::filesystem::path{});
+        if(path.empty())throw std::runtime_error("the game's big/fedynamic.big was not found");
+        return std::make_shared<const assets::BigArchive>(path);
     }
     // An image of the pool: the part thumbnails from the retail fedynamic.big's data/fe/cas, and a part thumbnail the base game lacks
     // from the DLC packs' data/fe/cas (==== DLC ==== TU3 loads "fe\cas\..." through every mounted device, the DLC bigs included);

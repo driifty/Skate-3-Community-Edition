@@ -1,7 +1,9 @@
 SKATER PHOTO ON THE EDIT SKATERS CARDS (2026-11-11, Claude side session, branch `cas-skater-photo` off main 8878408, worktree
 `..\skate3-cas-skater-photo`, build `.TESTING BUILDS\builds\cas-skater-photo`, launcher `.TESTING BUILDS\cas-skater-photo.bat`; user:
 "look into the icons the photos that show up on the edit skater menu that shows the skater ... the render is still correct").
-NOT merged, NOT pushed. Write-up with addresses and R / I / P labels: research/CAS_SKATER_PHOTO.md.
+MERGED into main on the user's "looks good merge and delete the branch and testing folder" (rebased onto 8bb31d5 first), NOT
+pushed; branch, worktree, test build + launcher and the scratch run folder removed. Write-up with addresses and R / I / P labels:
+research/CAS_SKATER_PHOTO.md.
 - TU3: the card shows a SAVED photo (TeamData slot 2N + 1, 128 x 256 A8R8G8B8), taken when Edit Skater finishes (825372F8 ->
   827CB3B8 -> render thread SkaterPresentationPhoto 8278E960 -> PhotoEffects 827E23B0 -> TeamManager 827CB700). Data-driven: db.big
   `skater_photo.team_profile_0N` (eye / look-at / 45 deg / clear colour / background fedynamic.big
@@ -13,14 +15,15 @@ NOT merged, NOT pushed. Write-up with addresses and R / I / P labels: research/C
   set_photo_frame (skater-only frame, no post), save_hooks read_team_slot / collect_team_slot, main.cpp "skater photo" (Finish waits
   for the photo, then the card shows it and the profile keeps it; the old HOST gameplay-frame portrait is removed).
 - CAS part thumbnails (follow-up, user: "Do this task here"): PauseMenuHost reads `data/fe/cas/<name>.rx2` from the retail
-  big/fedynamic.big at run time (--game-data's big folder, else next to the createacharacter.big), then the DLC packs as before;
+  big/fedynamic.big at run time (found by assets::find_cas_game_file, as the rest of Edit Skater), then the DLC packs as before;
   `private/menu/cas/thumbs` (tools/cas/cas_export.py) is no longer read (log `CAS_THUMBS from ...`). Sponsor logos still come from
   work/retail-ui. research/CAS_SKATER_PHOTO.md 6, installer_manifest entry. Checked: hidden run with the thumbs folder absent,
   Edit Skater > Slappy's > Hats (`--menu-input "150:select|100:down,130:select,190:select"`): the grid's 400x390 px are identical
   to main's build-main exe reading the folder (0 differing pixels; research/private/cas_skater_photo/cas_thumbs_vs_main_2026-11-11.png);
   Release build clean, ctest 166/166 serial. DLC-only thumbnails not exercised in that run (same fallback code as before).
-- Also: anim `PartCoverage::leading` (decode parts positionally up to the first unrouted one; for the cac_edit banks; existing
-  modes unchanged); installer_manifest entry (retail-direct); research/PAUSE_SUBMENUS.md portrait paragraph updated.
+- Also: the photo pose uses cas-retail-direct's `PartCoverage::leading` (this branch's own copy of it was dropped in the rebase);
+  installer_manifest entries (retail-direct); research/PAUSE_SUBMENUS.md portrait paragraph; research/RETAIL_DIRECT.md thumbnails
+  item marked done. After the rebase: Release build clean, ctest (see the merge line below), hidden photo + thumbnail runs repeated.
 - Checked: fresh Release build of `.TESTING BUILDS\builds\cas-skater-photo` clean; ctest 166/166 serial (165/166 at --parallel 4:
   animation_pose_candidate failed once under load and passes alone); new skater_photo_tests (retail db.big + fedynamic.big).
   Run-time pose decode = tools/cas/bake_cas_clip.py's bake of CAS_SINGLE_POSE_5 within 4e-7. Hidden run from a scratch run folder
