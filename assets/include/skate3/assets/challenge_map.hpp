@@ -137,7 +137,13 @@ public:
     // INFERRED order: the user reports the picker sits between the pause menu and the traffic / pedestrian screen.
     void set_spawn_skater(SpawnSkaterScreen* screen) { picker_ = screen; }
     bool in_spawn_skater() const { return state_ == State::spawn_skater; }
+    bool in_crossbar() const { return state_ == State::crossbar; }
     // Opens the picker directly (the character-creator scene viewer starts with it open, no crossbar).
+    // TU3: the Free Play row (StartHub row dispatch 8261BC30, row kinds 27 / 28) sends Flow message 82 (StateCAC sub-state over the
+    // paused world: 82706138 loads the DIST_CreateSakter set) and pushes FE state 62 (the picker, mode 200) over the crossbar (state 7).
+    // B there (8264DF18 key 3) sends Flow message 140: 827064D8 pops state 62, so the crossbar re-enters (UpdateOnEnter 82D09998 ->
+    // OnEnter 8261ACA8, which keeps its tab and row) over the same paused world once the set is unloaded. Here the set is its own
+    // scene, so B in it closes the picker without reopening the crossbar; the host returns to the world with the crossbar open.
     void open_spawn_picker();
     // The Free Play options screen (freeskate_options.apt): pushed over the crossbar by the SoloFreeskateOptions row.
     // INFERRED: the row names (Career: SoloFreeskate, Free Play mode: SoloFreeskateOptions) are the only evidence for this route
@@ -167,6 +173,7 @@ private:
     FreeSkateOptionsScreen* options_ = nullptr;
     SpawnSkaterScreen* picker_ = nullptr;
     bool options_from_picker_ = false, resume_career_ = false;
+    bool picker_in_set_ = false; // the picker was opened by open_spawn_picker (the character-creator set scene)
     State state_ = State::closed;
 };
 

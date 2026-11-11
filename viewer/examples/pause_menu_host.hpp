@@ -567,6 +567,7 @@ public:
     assets::SpawnSkaterModel& spawn_skater_model(){return spawn_model;}
     bool take_resume_career_request(){return pause_fe->take_resume_career_request();}
     bool in_spawn_skater()const{return pause_fe->in_spawn_skater();}
+    bool in_crossbar()const{return pause_fe->in_crossbar();}
     void open_spawn_picker(){pause_fe->open_spawn_picker();}
     void toggle() { pause_fe->toggle(); }
     void update_for_test(double seconds){pause_fe->update(seconds);}
