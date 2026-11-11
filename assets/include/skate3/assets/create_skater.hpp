@@ -221,6 +221,10 @@ struct CasSession {
     cac::Record built(bool going_into_game = false) const; // record + preview, corrected (CASAssembler::Correct 0x8253F648)
     std::string colour_value(int colour_slot) const;       // the record colour's value string (CASColourHelper::GetCASColourName)
     std::string profile_text(bool going_into_game = false) const; // tools/cas/cas_build.py input for built()
+    // ==== Call Skater ==== another CAC slot of the profile (1..4: the teammates, research/CALL_SKATER.md) as profile text, built
+    // like profile_text(true) for slot 0 (TU3 loads any of the five records as a playable skater, research/SAVE_SKATER_TEAM_GRAPHICS.md
+    // 2.3); nullopt without a profile, before ensure_loaded or when the slot holds no skater (IsCharacterValid 0x82519BD0).
+    std::optional<std::string> slot_profile_text(int slot) const;
     std::vector<cac::Colour> colours_for_zone(int colour_slot) const; // CASColourHelper::GetColoursAvailableForZone
     void set_colour(int colour_slot, const std::string& name); // CASSimManager::SetColourForZone 0x82538060 (eye / board parts)
     struct Gesture { const char* label; std::uint64_t animation; const char* clip; };
