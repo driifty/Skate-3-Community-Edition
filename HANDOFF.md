@@ -2,7 +2,7 @@ PLAYTEST BUILD 236133 (2026-11-11, Claude coordinator; user: "edit skater is don
 playtest also in game data ... lets remake the game data folder from scratch cause the zip seems to be getting quite large"):
 - cas-retail-direct merged (d62973e; build-main Release clean, ctest 167/167 run -j 1) and pushed with everything before it.
 - build-dist\Skate3Native-playtest REBUILT FROM SCRATCH, NOT zipped: 10.8 GB / 22981 files -> 4.56 GB / 4242 files. The old
-  folder is kept as build-dist\Skate3Native-playtest.old-104707 (delete once the user is happy).
+  folder (build-dist\Skate3Native-playtest.old-104707) was deleted on the user's "Delete it".
 - Method: a copy outside the dev tree (M:\S3T\full) with every file's LastAccessTime reset to 2020, then 31 hidden muted runs
   of the new exe (University, University + living world, DownTown living world, all 9 other base maps, all 7 DLC worlds,
   Edit Skater via Team > Edit Skater with a skin change + save, the Spawn Skater picker on the set map (rows 2/5/9 -> pros),
