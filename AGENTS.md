@@ -64,3 +64,9 @@ and `HANDOFF.md` before substantive work. Claude reads the same files through
 - Run checks appropriate to the change. Record the exact build directory,
   configuration, command and result; distinguish a fresh build from running
   existing binaries. Never silently omit optional generated-builder tests.
+- Test runs must be silent: the user games and records on this PC and hears
+  them. `--hidden` viewer runs mute all audio by default (pass `--hidden-audio`
+  only for work on the audio itself; on the `sounds` branch prefer
+  `--audio-out null` or `wav:<path>`, which run the audio but play nothing).
+  `.TESTING BUILDS\<name>.bat` launchers pass `--mute-audio` unless the build
+  is for listening to audio. Playtest builds pass `--mute-audio` too.

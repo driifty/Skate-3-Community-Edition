@@ -1,3 +1,19 @@
+SILENT TEST RUNS (2026-11-11, Claude coordinator; user: "can we tell all testing version to not yk add audio unless needed
+cause i keep hearing it, even better would be when testing put the audio on a different audio channel so i cant hear it"):
+- tools/deck_viewer/main.cpp: after the argument loop, `--hidden` sets menu_options.mute_audio unless the new
+  `--hidden-audio` is given (HOST test plumbing; same gate as --mute-audio: the gameplay audio block and FE sounds).
+  Cause of the noise: in-repo builds find private\game-audio through resolve_demo_asset's parent-folder walk, so every
+  session's hidden run played the board rolling sounds.
+- AGENTS.md: test runs must be silent (hidden default, --hidden-audio only for audio work, `sounds` branch prefers
+  --audio-out null / wav:<path>, test .bat launchers and playtests pass --mute-audio).
+- .TESTING BUILDS\*.bat (ignored, not in git): --mute-audio added after --config in cheat-codes, frustum-cull, marker-static,
+  pop-hunt, v10-bounce-pop, world-dmos, world-streaming (bail-physics had it); sounds.bat stays audible (listening build).
+- The `sounds` session was asked to make --hidden default to --audio-out null on its branch when it rebases onto this,
+  so its audio checks still run in hidden runs while nothing reaches the speakers.
+- Verified: build-main Release build clean, ctest 163/163; hidden smoke from the repo root (University, --menu-input
+  replay/quit, scratch profile): no BOARD_AUDIO / AEMS_* lines, validation_messages=0, SHUTDOWN clean. The
+  --hidden-audio path was not run (it would be audible).
+
 PLAYTEST BUILD 104707 (2026-11-10, Claude coordinator; user: "can we pulldown if theres anything merge push and rebuild
 playtest not the zip tho, do not add the audio in the playtest still super buggy"): build-dist\Skate3Native-playtest
 refreshed in place, NOT zipped.
