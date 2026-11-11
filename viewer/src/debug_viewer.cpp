@@ -1172,6 +1172,30 @@ struct DebugViewer::Impl {
                 } catch (const std::exception& e) { std::cout << "PARK_COLLISION " << stem << " unreadable: " << e.what() << '\n'; out.clear(); entry.meshes.clear(); }
                 return entry;
             };
+            // ==== loading times ==== each distinct park piece model is read once, all in one load step: a park repeats its piece types
+            // (MegaPark: 450 pieces), and one step per piece cost a loading-screen frame each (15 s of a 19 s MegaPark load in hidden
+            // runs). load_park_object_model depends only on the library, the path and the decode flag; merge_skate_object only reads
+            // the model. SKATE3_LOADING_AB=old reads every piece in its own step, as before.
+            struct ParkPart { std::optional<assets::SkateMap> map; std::string error; };
+            std::map<std::pair<std::string, bool>, ParkPart> park_parts;
+            static const bool park_parts_ab_old = [] { char* v = nullptr; std::size_t len = 0; const bool old = _dupenv_s(&v, &len, "SKATE3_LOADING_AB") == 0 && v && std::string_view(v) == "old"; std::free(v); return old; }();
+            if (!park_parts_ab_old) {
+                std::vector<std::pair<std::filesystem::path, bool>> wanted;
+                for (const auto& object : options.map_objects)
+                    if (!object.retail && park_parts.try_emplace({object.path.string(), object.static_render}).second) wanted.push_back({object.path, object.static_render});
+                if (!wanted.empty()) {
+                    const auto began = std::chrono::steady_clock::now();
+                    offload([&] {
+                        for (const auto& [path, static_render] : wanted) {
+                            auto& part = park_parts.at({path.string(), static_render});
+                            try { part.map = load_park_object_model(options, path, 0, static_render); } catch (const std::exception& e) { part.error = e.what(); }
+                        }
+                        return true;
+                    });
+                    std::cout << "PARK_PIECES " << wanted.size() << " distinct models for " << options.map_objects.size() << " objects read in "
+                              << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count() << " ms\n";
+                }
+            }
             for (std::size_t n = 0; n < options.map_objects.size(); ++n) { // HOST skate.Park objects: drawn with the map, solid in its collision, grindable
                 const auto& object = options.map_objects[n];
                 if (object.retail) { // ==== object dropper ==== retail parkassets.big object (research/OBJECT_DROPPER.md)
@@ -1232,7 +1256,16 @@ struct DebugViewer::Impl {
                     continue;
                 }
                 try {
-                    const auto part = offload([&] { return load_park_object_model(options, object.path, 0, object.static_render); });
+                    std::optional<assets::SkateMap> own_part; // SKATE3_LOADING_AB=old: this piece's own load step
+                    const assets::SkateMap* part_model = nullptr;
+                    if (const auto found = park_parts.find({object.path.string(), object.static_render}); found != park_parts.end()) {
+                        if (!found->second.map) throw std::runtime_error(found->second.error);
+                        part_model = &*found->second.map;
+                    } else {
+                        own_part = offload([&] { return load_park_object_model(options, object.path, 0, object.static_render); });
+                        part_model = &*own_part;
+                    }
+                    const auto& part = *part_model;
                     const auto instance = std::to_string(n) + ":" + object.path.stem().string();
                     // A live park piece is drawn by the host (dynamic props) and its rails are NOT the map's: TU3 queries the committed
                     // pieces' splines through the terrain manager (82868860) and the DMOs' through LWDynamicObjectMan (82C4C4E0) at their
