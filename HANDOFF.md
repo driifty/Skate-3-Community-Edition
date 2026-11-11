@@ -1,4 +1,4 @@
-CALL SKATER IN THE CHARACTER-CREATOR SET (2026-11-11, Claude side session, branch `call-skater` off main 8b914bc, worktree
+CALL SKATER IN THE CHARACTER-CREATOR SET (2026-11-11, Claude side session, branch `call-skater` rebased on main 0e0287d, worktree
 `..\skate3-call-skater`, build `.TESTING BUILDS\builds\call-skater`, launcher `.TESTING BUILDS\call-skater.bat` (`team` as first argument:
 a copy of a sample save with four teammates); playtest 654014 bug: "Call Skater should take you to the Free Play / Edit Skater set, like
 retail"). NOT merged, NOT pushed. Write-up with addresses and R / I / P labels: research/CALL_SKATER.md.
