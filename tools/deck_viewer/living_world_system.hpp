@@ -167,7 +167,9 @@ struct Policy {
 // Free Play sliders (0..10, on / off); RECOVERED defaults 1.0, 1.0, on (sub_824FAB90, research/LIVING_WORLD.md R3.7).
 // zombie: the zombie-mode cheat (assets/cheat_codes.hpp; TU3 LivingWorld::Manager+0x21640 read through IsZombieMode 826C1438, which
 // is already free-skate gated by the host).
-struct Settings { int traffic = 10, pedestrians = 10; bool ai_skaters = true; bool zombie = false; };
+// zombie / miniskaters / hoverboards: the cheat codes' switches (assets/cheat_codes.hpp; TU3 runs the pose pass 0x8278E270 on
+// every skater's local pose from the SkaterPresentation job 0x8278ABE0, so the AI skaters shrink and lose their trucks too).
+struct Settings { int traffic = 10, pedestrians = 10; bool ai_skaters = true; bool zombie = false, miniskaters = false, hoverboards = false; };
 // Height of the first surface below (x, y, z), searching `depth` metres down; nullopt when there is none.
 using GroundProbe = std::function<std::optional<float>(float x, float y, float z, float depth)>;
 // Distance to the first collision surface from `from` along the unit `direction` within `length`; nullopt when clear.
@@ -363,6 +365,22 @@ public:
                 a.actor.binding = Binding::make(*skater_bank_, viewer.extra_actor_joint_names(a.actor.instance), viewer.extra_actor_joint_parents(a.actor.instance),
                                                 viewer.extra_actor_inverse_bind(a.actor.instance), "RIG_TPOSE", "Hips", a.leader);
                 a.actor.attachment = Pedestrian::Attachment{board, viewer.extra_actor_joint_names(board).size(), bone_index(*skater_bank_, "SKATEBOARD_ROOT")};
+                // mcfly: the board's truck joints and everything under them (the wheels), by name (cheats::kHoverboardZeroScale).
+                const auto& names = viewer.extra_actor_joint_names(board);
+                const auto& parents = viewer.extra_actor_joint_parents(board);
+                std::vector<bool> hidden(names.size(), false);
+                for (std::size_t j = 0; j < names.size(); ++j)
+                    for (const char* t : cheats::kHoverboardZeroScale)
+                        if (lower(names[j]) == lower(t)) hidden[j] = true;
+                for (std::size_t pass = 0; pass < names.size(); ++pass)
+                    for (std::size_t j = 0; j < names.size() && j < parents.size(); ++j)
+                        if (!hidden[j] && parents[j] >= 0 && static_cast<std::size_t>(parents[j]) < hidden.size() && hidden[static_cast<std::size_t>(parents[j])]) hidden[j] = true;
+                a.truck_slots.clear();
+                for (std::size_t j = 0; j < hidden.size(); ++j) if (hidden[j]) a.truck_slots.push_back(j);
+                // private/retail-board/board.s3skater (the player's board model too) names no trucks: its 7 joints are the board's
+                // rigid bodies, 0..3 wheels, 4 / 5 trucks, 6 deck (DebugViewer::set_board_trucks_hidden hides 0..5 the same way).
+                if (a.truck_slots.empty() && names.size() == 7)
+                    for (std::size_t j = 0; j < 6; ++j) a.truck_slots.push_back(j);
             }
         }
         if (skater_bank_) { // the pops the bank has (each needs its LOW / HIGH ground and air halves)
@@ -407,6 +425,8 @@ public:
         // INFERRED: the ambient vehicles); ShouldPreventAmbientSkatersCurrently 8245C4A8 = 1 (the ambient AI skaters go, as with the
         // Free Play AI-skater option off).
         if (settings.zombie != zombie_) set_zombie(settings.zombie, skater);
+        mini_ = settings.miniskaters;
+        hover_ = settings.hoverboards;
         Settings effective = settings;
         if (zombie_) effective.ai_skaters = false;
         const float ped_scale = zombie_ ? 1.f : slider_scale(settings.pedestrians), car_scale = zombie_ ? 0.f : slider_scale(settings.traffic);
@@ -519,10 +539,42 @@ public:
             viewer.set_extra_actor_poses(c.vehicle.instance, o > 0.f ? c.vehicle.palette() : std::vector<Mat4>{});
             viewer.set_extra_actor_look(c.vehicle.instance, c.look.red, c.look.blue, o);
         }
+        // ==== cheat codes ==== miniskaters on the AI skaters: the pose pass 0x8278E270 on each one's local pose (scale lanes x the
+        // factor; the hips translation x 0.55: the port's AI skaters never wipe out, so the 15-tick ramp never starts).
+        if (mini_ && skater_bank_ && !ai_mini_bones_) {
+            ai_mini_bones_.emplace();
+            std::string missing;
+            for (const auto& m : cheats::kMiniSkaterScales) {
+                const int b = bone_index(*skater_bank_, m.bone);
+                if (b < 0) { missing += std::string(" ") + m.bone; continue; }
+                ai_mini_bones_->push_back({static_cast<std::size_t>(b), m.scale});
+                if (lower(m.bone) == "hips") ai_mini_hips_ = b;
+            }
+            std::cout << "CHEAT miniskaters AI skater pose pass: " << ai_mini_bones_->size() << " of " << cheats::kMiniSkaterScales.size()
+                      << " bones in the skater bank" << (missing.empty() ? "" : "; not in it:") << missing << '\n';
+        }
+        const auto mini_pass = [&](std::vector<anim::Sqt>& pose) {
+            for (const auto& [b, factor] : *ai_mini_bones_)
+                if (b < pose.size()) for (unsigned c = 0; c < 3; ++c) pose[b].scale[c] *= factor;
+            if (ai_mini_hips_ >= 0 && static_cast<std::size_t>(ai_mini_hips_) < pose.size()) {
+                const float lift = cheats::miniskater_hips_translation(0);
+                for (unsigned c = 0; c < 3; ++c) pose[static_cast<std::size_t>(ai_mini_hips_)].translation[c] *= lift;
+            }
+        };
         for (const auto& a : ais_) {
-            auto [body, board] = a.active ? a.actor.palettes(*skater_bank_) : std::pair<std::vector<Mat4>, std::vector<Mat4>>{};
+            auto [body, board] = !a.active ? std::pair<std::vector<Mat4>, std::vector<Mat4>>{}
+                               : mini_ && ai_mini_bones_ ? a.actor.palettes(*skater_bank_, mini_pass) : a.actor.palettes(*skater_bank_);
             if (a.active && a.leader) apply_leader_helpers(a, body);
             if (a.active && a.leader && !board.empty()) leader_board(a, board);
+            if (hover_ && a.active) { // mcfly: the trucks (and the wheels under them) at zero scale, the deck kept
+                for (const auto s : a.truck_slots)
+                    if (s < board.size()) for (unsigned c = 0; c < 3; ++c) for (unsigned r = 0; r < 3; ++r) board[s][c * 4 + r] = 0.f;
+                if (!ai_cheat_logged_) {
+                    ai_cheat_logged_ = true;
+                    std::cout << "CHEAT mcfly AI skater boards: " << a.truck_slots.size() << " of " << board.size() << " board joints hidden"
+                              << (a.truck_slots.empty() ? " (no Truck_Front / Truck_Back joint in the AI board model)" : "") << '\n';
+                }
+            }
             note("ai_skater", a.model.stem().string(), a.shown, a.active ? std::max(a.fade, 1e-3f) : 0.f, a.actor.world, a.active, a.gone);
             viewer.set_extra_actor_poses(a.actor.instance, std::move(body));
             if (a.actor.attachment) viewer.set_extra_actor_poses(a.actor.attachment->instance, std::move(board));
@@ -701,6 +753,7 @@ private:
         std::array<float, 4> join_q{0.f, 0.f, 0.f, 1.f};
         std::array<float, 3> join_p{};
         float join_time = -1.f;      // < 0: not blending
+        std::vector<std::size_t> truck_slots; // the board actor's joints under Truck_Front / Truck_Back (mcfly draws them at zero scale)
     };
     struct LeaderHelperRig {
         std::vector<anim::Sqt> bind;
@@ -1866,6 +1919,10 @@ private:
     std::vector<AiSlot> ais_;
     const ClipBank* ped_bank_ = nullptr;
     bool zombie_ = false;                                // ==== cheat codes ==== zombie mode (Settings::zombie)
+    bool mini_ = false, hover_ = false;                  // ==== cheat codes ==== miniskaters / mcfly on the AI skaters (Settings)
+    mutable std::optional<std::vector<std::pair<std::size_t, float>>> ai_mini_bones_; // the skater bank's scaled bones (0x8278DEA0 by name)
+    mutable int ai_mini_hips_ = -1;
+    mutable bool ai_cheat_logged_ = false;
     std::map<std::string, float> clip_speeds_;
     std::array<int, 6> collision_bones_{-1, -1, -1, -1, -1, -1}; // Hips, Neck, RightArm, RightForeArm, LeftArm, LeftForeArm
     bool physics_contacts_ = false;

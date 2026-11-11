@@ -356,6 +356,15 @@ struct Pedestrian {
         const auto globals = bank.globals(locals(bank));
         return {binding.palette(world, globals), attachment_palette(globals)};
     }
+    // The same with the local pose edited first (the cheat codes' per-skater pose pass 0x8278E270).
+    template <class Edit>
+    std::pair<std::vector<Mat4>, std::vector<Mat4>> palettes(const ClipBank& bank, Edit&& edit) const {
+        if (!clip) return {};
+        auto pose = locals(bank);
+        edit(pose);
+        const auto globals = bank.globals(pose);
+        return {binding.palette(world, globals), attachment_palette(globals)};
+    }
 };
 inline int bone_index(const ClipBank& bank, std::string_view name) {
     const auto key = lower(name);
