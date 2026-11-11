@@ -70,3 +70,9 @@ and `HANDOFF.md` before substantive work. Claude reads the same files through
   `--audio-out null` or `wav:<path>`, which run the audio but play nothing).
   `.TESTING BUILDS\<name>.bat` launchers pass `--mute-audio` unless the build
   is for listening to audio. Playtest builds pass `--mute-audio` too.
+- Never convert game files. Read every asset straight from the retail `.big`
+  archives (and the retail audio / movie files) at runtime: no offline
+  extract / convert / bake step whose output the game then loads. Caches the
+  game builds itself at runtime from the retail files are fine. Where a
+  converted input still exists, add a direct reader instead of a new
+  converted file, and list any remaining one in `research/RETAIL_DIRECT.md`.

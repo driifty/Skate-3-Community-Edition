@@ -1,3 +1,14 @@
+RULE: NEVER CONVERT GAME FILES (2026-11-11, Claude coordinator; user: "can you look into if what were no loading directly from
+the game files and note it down as something to fix ... and in future add a rule to never convert files and always attempt
+to read directly from the big files"):
+- AGENTS.md now says it: read every asset straight from the retail .big archives (and retail audio / movie / xex files) at
+  runtime; no offline extract / convert / bake output the game loads; runtime caches built from the retail files are fine.
+- research/RETAIL_DIRECT.md is the fix list from a read-only audit (world, skater/animation, UI/audio): what's already direct,
+  small fallback removals, medium converter-to-runtime moves (anim/state banks via --anim-assets, skater/board/camera
+  profiles incl. the unknown deck.s3deck seed, FE/HUD UI from fe bigs, menu/mission tables from db.big), and large decoders
+  (missions, living world, skinned character models incl. Isaac on cheat-codes, EA SNR/SNS + XMA2 audio, runtime xex+xexp
+  for the TU3 tables, VP6 without ffmpeg). Keep it current when an item is fixed.
+
 BAIL PHYSICS (2026-11-11, Claude side session; branch `bail-physics` MERGED into main at the user's request ("looks really
 good merge this"), NOT pushed; branch, worktree and test build removed; user: "we need to get bails physics looking correct"). The layer under the matching 300 logic was
 checked against TU3 code and db.big (research/BAILS.md section 8, with addresses; IDA dumps in
