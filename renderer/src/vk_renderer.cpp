@@ -2600,7 +2600,7 @@ struct VulkanRenderer::Impl {
         check(vkAllocateDescriptorSets(device, &allocate, sets.data()), "vkAllocateDescriptorSets(FE blur)");
         blur_sets = {sets[0], sets[1]};
         present_set = sets[2]; // the presentation upscale shares the layout
-        const VkPushConstantRange range{VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(float) * 8};
+        const VkPushConstantRange range{VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(float) * 24}; // blur.frag's BlurPush (+ the marker noise)
         VkPipelineLayoutCreateInfo layout_info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
         layout_info.setLayoutCount = 1;
         layout_info.pSetLayouts = &blur_set_layout;
@@ -2709,7 +2709,7 @@ struct VulkanRenderer::Impl {
 
     // One retail blur pass: `source` (shader-read) into `target` (colour attachment).
     void blur_pass(VkCommandBuffer cb, VkDescriptorSet source, VkImageView target, VkExtent2D size,
-                   float step_u, float step_v, const float tint[4], bool masked = false) {
+                   float step_u, float step_v, const float tint[4], bool masked = false, const ScreenBlur* noise = nullptr) {
         VkRenderingAttachmentInfo attachment{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
         attachment.imageView = target;
         attachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -2728,8 +2728,15 @@ struct VulkanRenderer::Impl {
         const VkPipelineLayout pass_layout = masked ? masked_blur_layout : blur_layout;
         vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, masked ? masked_blur_pipeline : blur_pipeline);
         vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pass_layout, 0, 1, &source, 0, nullptr);
-        const float push[8] = {step_u, step_v, 0.f, 0.f, tint[0], tint[1], tint[2], tint[3]};
-        vkCmdPushConstants(cb, pass_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, push);
+        float push[24] = {step_u, step_v, 0.f, 0.f, tint[0], tint[1], tint[2], tint[3]};
+        if (noise && noise->noise && !masked) { // blur.frag noise_fade (z = on), noise_p1, noise_p2, noise_scroll
+            push[8] = noise->noise_fade[0]; push[9] = noise->noise_fade[1]; push[10] = 1.f;
+            for (int i = 0; i < 4; ++i) {
+                push[12 + i] = noise->noise_p1[i]; push[16 + i] = noise->noise_p2[i]; push[20 + i] = noise->noise_scroll[i];
+            }
+        }
+        // The masked layout keeps its 8-float range; blur_layout takes the full BlurPush.
+        vkCmdPushConstants(cb, pass_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, masked ? sizeof(float) * 8 : sizeof push, push);
         vkCmdDraw(cb, 3, 1, 0, 0);
         vkCmdEndRendering(cb);
     }
@@ -4903,7 +4910,7 @@ struct VulkanRenderer::Impl {
         // (`hBlurMasked`, PostFX 0x827F7270 with +0xCDE = RenderMan+0xDDE). The edge pass adds its colour to the resolved scene; TU3
         // runs it before its uber pass (827F50B0), the port before bloom.
         const ScreenBlur& fe_blur = p.park_items.blur.enabled ? p.park_items.blur : p.screen_blur;
-        const bool fe_blur_on = fe_blur.enabled && (fe_blur.radius[0] >= 0.01f || fe_blur.radius[1] >= 0.01f);
+        const bool fe_blur_on = fe_blur.enabled && (fe_blur.radius[0] >= 0.01f || fe_blur.radius[1] >= 0.01f || fe_blur.noise);
         const bool masked_blur = fe_blur_on && fe_blur.masked && masked_blur_pipeline;
         const bool park_props = p.show_map && prop_indices.count && prop_vertices.count && map_set && park_mask_pipeline;
         // The foreground location ribbons' stencil 128 (8307DDB8) is in the mark too: TU3's edge pass outlines a held marker's ribbon in
@@ -5091,7 +5098,7 @@ struct VulkanRenderer::Impl {
                               VK_ACCESS_2_TRANSFER_READ_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                               VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
                               VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-                blur_pass(cb, blur_sets[1], colour_view, internal, 0.f, fe_blur.radius[1] * tap, fe_blur.tint);
+                blur_pass(cb, blur_sets[1], colour_view, internal, 0.f, fe_blur.radius[1] * tap, fe_blur.tint, false, &fe_blur);
             }
         }
         if (!p.ui.vertices.empty()) {

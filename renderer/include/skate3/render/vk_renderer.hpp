@@ -55,6 +55,12 @@ struct ScreenBlur {
     float radius[2]{};
     float tint[4]{1.f, 1.f, 1.f, 1.f};
     bool masked = false;
+    // The session-marker TV static (TU3 postfx_basictex_fisheye_noisePS, research/SESSION_MARKER.md "The noise pass"), applied in
+    // the last (vertical) pass: out = scene * noise_fade[0] + grain * noise_fade[1]; the f_NoiseDotP1 / P2 channel weights and the
+    // f_NoiseScroll offsets come from PostFX::SetNoiseParameters 827EDE58 (PauseMenuHost::marker_noise). Not with `masked`.
+    bool noise = false;
+    float noise_fade[2]{1.f, 0.f};
+    float noise_p1[4]{}, noise_p2[4]{}, noise_scroll[4]{};
 };
 
 struct ShadowParams {

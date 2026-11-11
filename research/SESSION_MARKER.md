@@ -74,6 +74,30 @@ first tick without a post (no fade). The wipeout respawn posts no static (Update
 fade; the marker path posts no fade either (DoTeleport 82706F50 takes the loading-screen path only when the destination is
 not within 30 m of streamed geometry, 50 m with largeLoadRadius, or in another world).
 
+**The noise pass (RECOVERED 2026-11-09, branch marker-static).** sub_827EE180 (dump `respawnfx/d31`) binds effect 0x404923F8 when
+PostFX+3420 has bit 0x80, after `SetNoiseParameters`; the string table holds `data/render/shaders/final/postfx_basictex_fisheye_noisePS.fpo`
+(820AB67C) and `skate3_xenos_translate` reads that program from `shaders_final.big` (90 dwords; textures tf5 `f_noise_texture`,
+tf2 `f_vignette_texture`, tf0 `f_video_screen_texture`; constants c0 `f_VignetteUVOffset`, c1 `f_Fisheye_Warp`, c2 `f_bTint`,
+c3 `f_NoiseScroll`, c4 `f_NoiseFade`, c5 `f_NoiseDotP1`, c6 `f_NoiseDotP2`; literals c253 (1, -0.8888889, -1, 0), c254 (6.625, 11,
+-0.5, 1.7777778), c255 (-2, 0.5, 5.625, 10)). Its math, uv = the screen texcoord:
+
+```
+a = tex(noise, uv * (10, 5.625) + scroll.xy)      b = tex(noise, uv * (11, 6.625) + scroll.zw)
+grain = saturate(2 * (dot(a, P1) + dot(b, P2)) - 2)
+d = uv - 0.5; rr = d.x^2 + d.y^2; r = length(((u - 0.5) * 16/9, v - 0.5))
+scene = tex(screen, d * (warp.x * rr^2 + warp.y) + 0.5)
+vig = tex(vignette, (c0.x + 1 - r * warp.z, c0.y)); vig = (saturate(vig + c0.w) - 1) * tint.y + 1
+out = scene * fade.x * vig + grain * fade.y
+```
+
+`SetNoiseParameters` 827EDE58: two phases advance +0.045 and +0.06 per call (wrapping at 4) and become the channel weights P1
+(PostFX+864) and P2 (+880): phase p in [k, k+1) puts (k+1 - p) on channel k and (p - k) on channel k+1 (channel 3 blends into
+channel 0), so each layer cross-fades through the texture's four noise channels; scroll (+1104) = four fresh
+rw::math::RandomImpl values / 65536 every frame (the grain jumps each frame); fade = (1 - t, t) with t = min(amount, 1)
+(PostFX+0x460), 0 while PauseMan bit 0. Not recovered: which texture is `f_noise_texture` (the port draws per-texel hash noise
+in its place, HOST), and the fisheye / vignette constants of this mode (the port uses warp (0, 1, 0) and tint 0 = no warp, no
+vignette, INFERRED from the gameplay view not warping). No blur: the scene goes straight through the pass.
+
 `IsSafeToUseSessionMarker` returns:
 
 ```
@@ -179,8 +203,10 @@ Rows:
   State+62 (Update5) -> Subject+657 (82DFD538), a one-tick pulse; the port's `camera_force_reset`. HOST presentation: frames
   between ticks interpolate the camera, so a reset now also sets the previous camera to the reset one (no sweep from the old
   spot to the new one).
-- The static stand-in keeps the last tick's value on frames that run no tick (it used to drop to 0 on those frames, which
-  flickered it at uncapped frame rates) and weights the scene 1 - t like TU3's mix.
+- The static keeps the last tick's value on frames that run no tick (it used to drop to 0 on those frames, which
+  flickered it at uncapped frame rates). Since 2026-11-09 it is TU3's noise pass ("The noise pass" above): renderer/shaders/blur.frag
+  runs it in the FE blur's last pass (radius 0, no blur: render::ScreenBlur::noise), `PauseMenuHost::marker_noise` advances
+  SetNoiseParameters' phases and scroll once per drawn frame.
 - Scripted replays (`--script-input`) drive the marker from the script's LB / D-pad; `--marker-preset X,Y,Z,YAW` places an
   off-board mark at startup (HOST test placement for replays of recorded marker returns).
 - `assets/phone_list.{hpp,cpp}` runs the original `hudphonelist` movie, loaded by `viewer/examples/pause_menu_host.hpp`.
@@ -197,7 +223,8 @@ HOST (not ported yet):
   matrix; only its heading survives the ground snap and the flat placement); the use distance compares mark positions
   (TU3 reads PhysOutSkeleton+416, producer not found); no `cMsgUseMarker`, living-world `ClearPoint` or Flow streaming.
 - **Sounds:** no FE sounds.
-- **Static effect:** the TV static is a screen blur growing with the hold progress, the scene weighted 1 - t
-  (`PauseMenuHost::set_teleport_progress`); no noise pass (the noise shader is not recovered).
+- **Static effect:** the noise texture (`f_noise_texture`) is not identified: per-texel hash noise (64 x 64, four channels,
+  bilinear) stands in; rw::math::RandomImpl is an LCG; the fisheye / vignette constants of the mode are taken as identity; the
+  phases advance per drawn frame (TU3: per rendered frame, so at uncapped frame rates the grain cross-fades faster).
 - **Quick menu buttons:** the menu's own B / Y / D-pad left / right actions do nothing.
 - **When the menu may open:** `sub_82668BD8` is not traced; here the menu is allowed whenever the pause menu is closed.
