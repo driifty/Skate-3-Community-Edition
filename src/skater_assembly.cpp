@@ -2,6 +2,23 @@
 #include "skater_frames.hpp"
 namespace skate3::research {
 SkaterSelfCulling cull_all_skater_pairs(){SkaterSelfCulling out;for(auto& row:out)row.fill(true);return out;}
+namespace {
+// ==== bail physics ==== the cleared bits of 82BE82C0 / 82BE8728 (row = part, lower index first; the builders clear both (a, b)
+// and (b, a)). Parts: 1 NECK1 (head), 2 NECK, 3 LEFTHAND, 4 LEFTFOREARM, 5 LEFTARM, 7 RIGHTHAND, 8 RIGHTFOREARM, 9 RIGHTARM,
+// 11..14 SPINE3..SPINE, 16 LEFTFOOT, 17 LEFTLEG, 18 LEFTUPLEG, 20 RIGHTFOOT, 21 RIGHTLEG, 22 RIGHTUPLEG, 23 HIPS.
+struct CullRow{unsigned part;std::initializer_list<unsigned> collides;};
+SkaterSelfCulling clear_pairs(std::initializer_list<CullRow> rows){
+    auto out=cull_all_skater_pairs();
+    for(const auto& row:rows)for(unsigned other:row.collides){out.at(row.part).at(other)=false;out.at(other).at(row.part)=false;}
+    return out;
+}
+}
+SkaterSelfCulling skater_normal_culling(){return clear_pairs({{4,{14,18,23}},{8,{14,22,23}}});}
+SkaterSelfCulling skater_ragdoll_culling(){
+    return clear_pairs({{1,{3,4,5,7,8,9,11}},{2,{3,4,5,7,8,9}},{3,{7,8,9,11,12,13,14,18,21,22}},{4,{7,8,9,11,12,13,14,18,22}},
+        {5,{7,8,9,11,12,13,14,21,22}},{7,{11,12,13,14,17,18,22}},{8,{11,12,13,14,18,22}},{9,{11,12,13,14,17,18}},
+        {16,{20,21,22}},{17,{20,21,22}},{18,{20,21}}});
+}
 bool native_collision_groups_allow(unsigned a,unsigned b){
     constexpr std::array<std::uint32_t,21> rows{0x1876fd,0,0x120001,1,0x79d1,0x1079e1,0x1079f1,0x279f1,0x1676f0,0x7101,0x5101,0x1008f0,0x1d77f1,0x233f1,0xa57f1,0,0x1000,0x6184,0x1100,0x5001,0x1965};
     if(a>=rows.size()||b>=rows.size())throw std::out_of_range("Collision group outside native table");return (rows[a]&(1u<<b))!=0;

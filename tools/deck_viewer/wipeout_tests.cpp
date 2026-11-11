@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <string>
+#include <tuple>
 
 int wipeout_vs_rust(const std::filesystem::path& trace, const std::filesystem::path& db, const std::filesystem::path& profile);
 
@@ -104,6 +105,49 @@ void travel_angle_folds_the_forward_axis() {
     check(std::fabs(std::fabs(b) - 1.5707964f) < 1e-3f, "a sideways deck lands at a right angle");
 }
 
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+// ==== bail physics ==== SetUpRagdoll 82BE6FA4..6FB8 / SetUpNormal 82BE7438..744C: the world inverse inertia rows (words 28..30,
+// 32..34) and the inverse mass in body word 31, the copy every row builder reads; words 35 (state) and the rest untouched.
+void ragdoll_inverse_mass_reaches_the_solver_word() {
+    skate3::research::BodyWords body{};
+    for (std::size_t c = 0; c < 3; ++c) body[16 + 4 * c + c] = std::bit_cast<std::uint32_t>(1.f); // identity basis columns 16 / 20 / 24
+    body[35] = 4u;
+    skate3::research::InertiaWords inertia{};
+    inertia[0] = std::bit_cast<std::uint32_t>(2.f);
+    inertia[1] = std::bit_cast<std::uint32_t>(3.f);
+    inertia[2] = std::bit_cast<std::uint32_t>(5.f);
+    inertia[4] = std::bit_cast<std::uint32_t>(0.320422f); // the stock ragdoll hips: 1 / 3.12088 kg
+    wpo::refresh_world_inverse_inertia(body, inertia);
+    check(body[31] == inertia[4], "the ragdoll inverse mass is splatted into body word 31");
+    check(std::bit_cast<float>(body[28]) == 2.f && std::bit_cast<float>(body[29]) == 0.f && std::bit_cast<float>(body[30]) == 0.f,
+          "the full world inverse-inertia row of an identity basis is (Ixx, 0, 0)");
+    check(body[35] == 4u, "the body state word is untouched");
+}
+// ==== bail physics ==== the single-player SkeletonCullingTables (82BE82C0 / 82BE8728, decoded by emulating their bit stores):
+// 6 and 68 colliding pairs, symmetric, never a part with itself.
+void skeleton_culling_tables() {
+    const auto count = [](const skate3::research::SkaterSelfCulling& t) {
+        std::size_t clear = 0;
+        bool symmetric = true, diagonal = true;
+        for (std::size_t a = 0; a < 26; ++a)
+            for (std::size_t b = 0; b < 26; ++b) {
+                if (!t[a][b]) ++clear;
+                symmetric = symmetric && t[a][b] == t[b][a];
+                diagonal = diagonal && (a != b || t[a][b]);
+            }
+        return std::tuple{clear / 2, symmetric, diagonal};
+    };
+    const auto normal = skate3::research::skater_normal_culling(), ragdoll = skate3::research::skater_ragdoll_culling();
+    const auto [n, ns, nd] = count(normal);
+    const auto [r, rs, rd] = count(ragdoll);
+    check(n == 6 && ns && nd, "the normal table lets 6 part pairs collide");
+    check(r == 68 && rs && rd, "the ragdoll table lets 68 part pairs collide");
+    check(!normal[4][23] && !normal[8][14] && normal[3][11], "normal: forearms against the hips and spine only");
+    check(!ragdoll[1][11] && !ragdoll[3][22] && !ragdoll[18][20] && ragdoll[3][4] && ragdoll[23][22] && ragdoll[6][11],
+          "ragdoll: head / spine, hand / leg, leg / leg collide; joint neighbours, HIPS and the shoulders do not");
+}
+#endif
+
 int stock_settings(const std::filesystem::path& db, const std::filesystem::path& profile) {
     if (!std::filesystem::exists(db) || !std::filesystem::exists(profile)) {
         std::printf("SKIP: db.big or the skater profile absent\n");
@@ -128,6 +172,9 @@ int stock_settings(const std::filesystem::path& db, const std::filesystem::path&
     for (const auto& l : s.ragdoll_limits) for (float v : l) finite = finite && std::isfinite(v);
     check(finite, "stock drive coefficients and ragdoll limits are finite");
     check(s.requests.air.max_stairs_speed < s.requests.air.max_landing_speed, "stairs are stricter than flat ground");
+    // ==== bail physics ==== SetUpRagdoll 82BE6E7C / 6E80 reads physics_wipeout bytes 356 / 357 (DoInverseMass / DoInverseInertia):
+    // both set in the stock db.big, so the ragdoll masses replace the animated ones.
+    check(s.inverse_mass && s.inverse_inertia, "stock DoInverseMass and DoInverseInertia are set");
     if (failures) return 1;
     std::printf("wipeout stock settings loaded\n");
     return 0;
@@ -145,6 +192,10 @@ int main(int argc, char** argv) {
         controller_gate();
         joint_limit_floors();
         travel_angle_folds_the_forward_axis();
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+        ragdoll_inverse_mass_reaches_the_solver_word();
+        skeleton_culling_tables();
+#endif
     } catch (const std::exception& e) {
         std::fprintf(stderr, "ERROR: %s\n", e.what());
         return 1;

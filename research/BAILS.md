@@ -1,6 +1,7 @@
 # Bails (wipeouts) in Skate 3 TU3 and the native port
 
-Status 2026-10-31. Sources: the TU3 XEX (partial-symbol IDA copies under
+Status 2026-10-31, updated 2026-11-11 (the ragdoll layer, section 8; the section-7 leads closed). Sources: the TU3 XEX
+(partial-symbol IDA copies under
 `research/private/tu3/symbols/bails/`, `research/private/tu3/feature_dis.py` listings), the owned stock graphs
 (`private/stock/data/state/MotionGraphIncludes/wipeout.xml`, `ActionGraphIncludes/onboardgeneral.xml`,
 `private/mission-data/raw/assets/big/miscload.big/data/script/camera/cameragraph_low.xml`) and db.big
@@ -22,9 +23,13 @@ class. Every class below was resolved through its registration string, then the 
      shot rooted on the flying deck. TU3 switches to the `wipeout` follow shot on the skater's COM (3.4 m, 35 deg up).
   2. **Left stick during a bail**: TU3 makes WipeoutControlX / Y camera-relative while State+83 is set; the port used
      the raw stick axes as world X / Z.
-- Still OPEN: the body's "Skate 2 look" while falling and lying. The 300 logic and its runtime weights match TU3, so if
-  it still looks wrong the cause is lower: the soft-drive / joint solver, ragdoll masses and limits, which have been
-  checked only against the Rust reference, never against TU3 output.
+- The body's "Skate 2 look" while falling and lying (2026-11-11, section 8): the layer under the 300 logic was checked
+  against TU3 code and db.big. Three real differences were found and fixed: (1) the ragdoll's inverse masses never
+  reached the solver (body word 31), so the bail ran on the ANIMATED masses (hips 99.9 kg instead of 3.1 kg); (2) TU3's
+  ragdoll lets 68 part pairs collide with each other (CreateRagdollCullingTable 82BE8728), the port culled every
+  self-pair (the riding table 82BE82C0, 6 forearm pairs, is installed too); (3) the material-11 ragdoll mode's material is {0, 0, 0}, not {0.5, 0.3, 0.4}. Everything else in the
+  layer (ragdoll limits, drives, drags, materials, solver passes, iteration count, integrator, gravity, sleeping)
+  matches TU3.
 
 ## 1. How a bail starts
 
@@ -162,17 +167,191 @@ OffBoard, Skitching, NPC_Security, OnBoard; the High file has the same WipeOut b
   State75 ? !OffBoard304 && state != 503 : State83), so the left stick is camera-relative in a bail and in a foot plant.
   `--host-state83` restores the raw stick.
 
-## 7. OPEN
+## 7. The leads of 2026-10-31 (closed 2026-11-11 unless marked OPEN)
 
-1. The body's look while falling / lying: 300 and its weights match TU3; the solver layer (soft-drive rows, joint
-   enforcement, ragdoll masses / limits 82BE6D60 / 82BE59A8) is unverified against TU3 output.
-2. Broken-bone slow motion: the gate at 8275F430..F558 (option `[*(0x8306707C)+184]`, vcall `+328`) and the HoM bone
-   scorer are not ported; the port publishes false.
-3. Subject+689 (an options byte, 8252FF7C) enables ShakeEffect[1]; the port reuses shake[0]'s flag.
-4. Whether the port's wipeout root equals PhysOut Skeleton+432 every ragdoll tick (no TU3 trace).
-5. The runout-time off-board launch / selector pre-submit (Update5 82DB7298..72E8 -> 82D2DB98, 82D7BA78 with
-   current = 1, 82D6CA58) is not run; BipedAir's Enter fallback supplies the first off-board trajectory.
-6. The air-frames > 300 teleport and T / Back bypass 702 (HOST "reset like T"); State61 (-> Processed2472 bit 30)
-   is not published.
-7. ProcessAnimAttributes 82BDA0D0 was not walked for the 12 wipeout attributes (the port's bit table comes from the
-   Rust reference); no consumer was found for IsWipeoutPushOff (2484 0x200) or IsStumbling (0x400).
+Evidence: the agent report kept in the session notes (dumps `research/private/tu3/symbols/bail-physics/lead_*`, scripts
+`lead_*.py`; the attribute list `lead_g4/attrs4.txt`).
+
+1. The body's look while falling / lying: see section 8 (three fixes).
+2. **Broken-bone slow motion** (RECOVERED). IsBrokenBoneSlowMo 82DF5550 returns Subject+688, set by the subject update
+   82DF69C0 to `(PhysOut+60)[+204] bit 2 && (PhysOut+60)[+200] > 0`. [+200] is 1.0 for 30 ticks after a bone newly
+   reaches damage level >= 4 (BreakPart / BreakAll; the HoM WipeoutScorer 82DAF1D8, bone scores against the
+   `scoring_wipeouts` per-bone graphs; which graph word each offset reads is INFERRED). [+204] is the external-input word
+   built at 8275F430..F558 (copied by GlobalMetrics::DigestExternalInput 82DA7888): bit 2 only when a main challenge is
+   active with ChallengeHOMManager+0x2C set (Lua `HOM.EnableHOMVisuals`, HoM challenges) or, with no challenge, when the
+   profile option +184 = Game Settings "Hall of Meat mode" (`ID_GAMESETTINGS_HOM_MODE_OPTIONS`, option enum 29) is ON;
+   its default is OFF (824FFAB0). So a free-skate bail with the default options never takes `wipeout_slowmo`: the port's
+   `false` is equivalent. Not ported (only matters with HoM mode on or in HoM challenges): the option, the bone scorer, the
+   x20 one-shot shake kick on the first slow-mo tick and the `|| Subject+688` term of ShakeEffect[0]'s enable.
+3. **Subject+689** (RECOVERED) is not an option: it is byte +0xE of the Sk8ChallengeSystem sub-object at +0x1C0 (copied
+   at 8252FF7C), written non-zero only by the front-end command `SetKilledItShakeActivation` (825C0178, registered by
+   MissionCmdTranslator::Initialize 825BAD80): the "Killed It" challenge celebration. When set, ShakeEffect[1]
+   (`camera/2.shk`, speed input x 50) replaces ShakeEffect[0] (`camera/1.shk`) as the camera shake (CameraMan::Update
+   82DFEE80). It is 0 in free skate and in every bail, where the port's shake[0]-only output is equivalent.
+4. **The wipeout root** (RECOVERED): PhysOut Skeleton+432 is written only by Skeleton::FillPhysOut (82BE2100..2124) from
+   GetEffectiveAnimToWorldTransform 82BE3650 = Skeleton+0x2E90 (X / Z negated under Processed2476 bit 2), and in state
+   300 +0x2E90 is written once per tick by UpdateRootTransformsWipeout 82BDFBE8 before the ragdoll drive step. The
+   port's camera subject in a bail (`camera_native::effective_skeleton_root(roots.animation_to_world, flags_2476)`) is that
+   matrix from the same stage (`wipeout_owner.hpp update_skeleton`, `wipeout.hpp update_roots`): equal on every tick.
+   INFERRED: the first tick of 300 (Update after Enter in the same tick).
+5. (Not touched here: the session `v10-bounce-pop` owns the runout-time off-board launch.) The runout-time off-board
+   launch / selector pre-submit (Update5 82DB7298..72E8 -> 82D2DB98, 82D7BA78 with current = 1, 82D6CA58) is not run;
+   BipedAir's Enter fallback supplies the first off-board trajectory. OPEN.
+6. **The air-frames > 300 teleport** (RECOVERED, FIXED). CalcSuggestedState 82D8ADE8 counts frames in category 200
+   while Processed2468 bit 3 is clear (selector+44, 82D8AFA0..AFC4); above 300 (82D8B034) it sets selector+57 and returns
+   the current state. ProcessOutput (82DB7104..7128) publishes State69, the next ProcessInput turns it into Processed2472
+   bit 18 and CalcSuggestedState returns Teleporting 702 (82D8AFF0..B024): TeleportSomewhereAppropriate, then
+   TeleportPlayerNow, the same route as the end of a bail. It never fires in a bail (category 300 resets the counter).
+   The port reset "like T" on the same tick; now (`main.cpp`, `air_teleport_69`) the request is published as State69
+   and runs through the port's 702 owner and checkpoint history (a hidden 140 m fall: request at 301 air frames, 702 the
+   next tick, the teleport two ticks later). With `--host-wipeout` (no 702 owner) the HOST reset remains. State61
+   (-> Processed2472 bit 30): no reader found (OPEN).
+7. **ProcessAnimAttributes 82BDA0D0** (RECOVERED, 130 FastString compares extracted): Wipeout 2468 0x40000,
+   ControlledWipeout 2472 0x80000, WipeOutRecover 2472 0x100000, StrongWipeoutLegs 2484 0x10, StrongWipeoutArms 0x20,
+   IsWipeoutPushOffImpulse 0x100, IsWipeoutPushOff 0x200, IsStumbling 0x400, WipeoutControlX / Y -> 2824 / 2828,
+   WipeoutGestureStickX / Y -> 2916 / 2920. The port's table (`graph_skater.cpp`) is identical. 0x100 is read by the
+   300 push-off response (82D3BD58); 0x200 has no reader in the executable; 0x400 is copied every tick to PhysOut
+   State+87 (82DB7460) and tested by two non-wipeout updates (82D300B8, 82D32AC4); nothing in state 300 reads it.
+
+## 8. The ragdoll layer vs TU3 (2026-11-11)
+
+Checked against the TU3 listings (own IDA copies `research/private/tu3/symbols/bail-physics/sk83_tu3-bp-{a,b,c,d}.i64`;
+dumps `core1`, `wake1`, `wake2`, `sel_*`, `solv_*`, `lead_*` there; `feature_dis.py` listings) and the stock db.big
+(`skate3_physics_attrib_dump`, field names checked by their lookup8 hashes). The Rust reference was not used. Labels as
+above. Code: `tools/deck_viewer/wipeout_owner.hpp` (the ragdoll set-ups), `src/skater_assembly.cpp` (the culling tables),
+`tools/deck_viewer/wipeout_tests.cpp`.
+
+### 8.1 Checked and matching (RECOVERED)
+
+- **Ragdoll set-up** SetUpRagdoll 82BE6D60 (callers: EnterState 82D913C0 modes 8 / 9, 82BE3350 for modes 7 / 10):
+  joint limits by its byte argument (normal 82BE58A8 / ragdoll 82BE59A8); assembly and part group 6; Body::SetAngularDrag
+  82D9CE58 (physics_wipeout +0x17C AngularDrag 0.5) and SetLinearDrag 82D9CD60 (+0x150 LinearDrag 0), each x 59.999996
+  (822F860C) into Inertia +0x24 / +0x20; parts 1..23: collision volume enabled, material SkeletonBody+3052
+  {FrictionRagdoll 0.9 (physics_skeleton 0xC0), the same, RestitutionRagdoll 0 (0xA8)}, parts 1 / 3 / 7 (head, hands)
+  +3064 {FrictionRagdollHead 0.9 (0xBC), the same, RestitutionRagdollHead 0 (0xA4)}; with DoInverseMass (physics_wipeout
+  0x164 = 1) the Inertia inverse mass = SkeletonBody+2148+4p (RagdollInvMassFactor / ragdoll mass), with DoInverseInertia
+  (0x165 = 1) the inverse tensor = +2640+16p and the spherical term 1 / min. The 0.99 restitution branch (SkeletonBody
+  +8226) is dead for actor skaters: the only constructor call (Actor::Actor 82590DC0) passes 0.
+- **Ragdoll joint limits** 82BE59A8: swing = bone word 21 (+84) x SkeletonJointData SwingRagdoll x SwingRagdollScalar
+  (key A57CF13FD8F95CF1 = 0.5), twist = bone word 20 (+80) x TwistRagdoll x TwistRagdollScalar (4EEE4C25B561406C = 0.6),
+  each floored at 0.01, stored with their cosines in joint parameter words 10..13: the port's `ragdoll_limits`.
+- **Drives**: UpdateRagdoll 82BEB0C8 (called by UpdateWipeout 82BDFA88): residual = 1 - start - end - controlled;
+  parts 3..10 / 15..22 with the extra weight -> mode 5, local / root = extra x row word 4 x DriveStrengthLocal (animation
+  +0x1A8 = 1) / DriveStrengthRootLocal (+0x1A4 = 1); else mode 4 with the same FMA order as `ragdoll_strengths`, root
+  scalars root_drive_start / (normal) / controlled / end_scalar (keys ...5338ADC0, ...BA601791, ...02887B77, ...2CF1B5DC).
+- **Drag per tick** SetWipeoutDrag 82BE32D0: linear clamp(d, 0, 1), angular clamp((d + 1) x 0.5, 0, 1) (constants
+  8231A844 1.0, 82165A10 0.0, 8209975C 0.5), x 59.999996. The integrator scales the velocity by max(60 - drag, 0) / 60,
+  so a bail always runs with at least half the angular velocity removed per tick.
+- **Solver** (agent report, dumps `solv_*`): every tick the board + skater island is rebuilt with zero accumulators
+  (contacts 82AE10F8 / 82AE148C, joints 82AE462C / 4634, drives 82AE27B8 / 27BC: no warm start), then m_MaxIteration
+  passes of contacts -> joints -> drives (HorusPipelineIslandUsingIndirectJacobians 82AE30F0, back-edge 82AE39C4), no
+  post-iteration or position pass, then RigidBody::DynamicUpdate 82AE6590 per active body. m_MaxIteration = 50 in the
+  single-player island mode 3 (Step_UpdatePrePhysics1 82763E00, every frame): the lab's 50. Nothing changes for the
+  ragdoll (no per-assembly count or flag).
+- **Integration and gravity**: DynamicUpdate 82AE6590 equals `dynamic_update_candidate` (fused v + a dt, position,
+  quaternion, basis / world inverse inertia, the drag rate, caps, the sleep counter, force := Simulation+144 gravity
+  (physics/default (0, -9.8, 0)), torque := 0); no per-body gravity scale. GeneralUpdate's extra +0.5 g dt^2 displacement
+  (82BDCB44..CC18 -> ApplyDisplacementToPart 82BE7788, parts 0..23) is not run in a bail: UpdateWipeout 82BDFA88 does
+  not call GeneralUpdate.
+- **Sleeping**: a body whose cool counter reaches 2 would be frozen by FreezeIfNecessary 82DC3130, but
+  Skeleton::ProcessData 82BD8918 (every frame, from Update1_ProcessInput 82DB5318) and Step_Solver2 82763B08
+  (82763CB0) run Part::Activate 82ADF7B8 on every skater part each tick, which zeroes the counter (82ADF840..848). A TU3
+  ragdoll never freezes; the port's lab never sleeps either. Equivalent.
+- **Self pairs are directed**: RunIntersectionTests 8277A508 tests every ordered (i, j != i) entry pair of one assembly
+  (8277A51C / 8277A5A4 loops, 8277A5E0 skips i == j), like the port's 26 x 26 loop (`src/deck_lab.cpp`).
+
+### 8.2 Differences found and fixed
+
+1. **The ragdoll masses never reached the solver** (RECOVERED). Both set-ups end by splatting the Inertia's inverse
+   mass (+16) into the W lane of body+112 = body word 31 (SetUpRagdoll 82BE6FA4..6FB8, SetUpNormal 82BE7438..744C).
+   Word 31 is the inverse mass the contact, joint and drive builders read (drive builder 82AE23F4 `lvlx body+124`;
+   contact rows words 35 / 39); DynamicUpdate never rewrites it. The port changed only the Inertia record and the
+   world inertia rows, so every bail solved with the ANIMATED masses and the ragdoll inertia. Stock values (animated ->
+   ragdoll kg): hips 99.87 -> 3.12, SPINE3 9.92 -> 2.48, upper legs 8.59 -> 2.15, legs 6.54 -> 1.64, head 6.72 -> 1.68,
+   arms 4.0 -> 2.0, forearms 2.13 -> 1.07; hands and feet unchanged; total 192 -> 33 kg. With the port's 32x-heavy hips
+   the pelvis acted as an anchor the limbs flopped around. Fix: `refresh_world_inverse_inertia` writes word 31.
+2. **Ragdoll self-collision** (RECOVERED). SetUpRagdoll installs the assembly's culling table = SkeletonBody+3036
+   (82BE6DBC..6DCC), built by CreateRagdollCullingTable 82BE8728; SetUpNormal installs +3032 (CreateNormalCullingTable
+   82BE82C0). Both are 26 x 26 rw::BitTables, first all set (culled), then, when SkeletonBody+8227 == 0, the listed pairs
+   are cleared. +8227 comes from Actor::Actor 82590DC0 = sGameInfo+0x143 || byte 0x83082929, written only by the
+   GameInfo default (0) and the online game state (826E5E78 sets 1, 826DA6C8 clears): 0 in single player (the flags'
+   meaning "online game" is INFERRED). A set bit culls (8277A62C..A674 tests the pair only when the bit is clear; the
+   index is the entry's rigid-body index, lhz +0). The cleared bits were decoded by emulating both builders' stores
+   (`symbols/bail-physics/cull_emu.py`) and agree with the agent's reading:
+   - ragdoll, 68 pairs: head 1 with 3 4 5 7 8 9 11; NECK 2 with 3 4 5 7 8 9; LEFTHAND 3 with 7 8 9 11 12 13 14 18 21 22;
+     LEFTFOREARM 4 with 7 8 9 11 12 13 14 18 22; LEFTARM 5 with 7 8 9 11 12 13 14 21 22; RIGHTHAND 7 with 11 12 13 14 17
+     18 22; RIGHTFOREARM 8 with 11 12 13 14 18 22; RIGHTARM 9 with 11 12 13 14 17 18; LEFTFOOT 16 with 20 21 22; LEFTLEG
+     17 with 20 21 22; LEFTUPLEG 18 with 20 21. Root 0, the shoulders 6 / 10, the toes 15 / 19, HIPS 23 and the COM
+     capsules never collide with the skater's own parts.
+   - normal (riding), 6 pairs: each forearm with SPINE 14, its own upper leg and HIPS 23.
+   The port culled every self-pair, so limbs passed through the torso and each other in a bail. Fix: the ragdoll
+   set-up installs `skater_ragdoll_culling()`; SetUpNormal (`restore_normal`) puts back the table the assembly was built
+   with. Riding (added the same day, user request): only SetUpNormal (82BE7294) and SetUpRagdoll (82BE6DBC) install an
+   assembly table, and body init puts the normal one in the assembly definition (82BE4FD4..4FE4): a scan of the image
+   for +3032 / +3036 accesses finds no other SkeletonBody writer, so no off-board or other collision mode changes it. The
+   viewer now builds the skater with `skater_normal_culling()` (`main.cpp`); the wipeout owner's SetUpNormal restores
+   it. Riding regression (39 scripts, hidden, Easy; before = the bail fixes alone): 0 graph diagnostics everywhere; 14
+   scripts identical; the rest end with speeds within ~2 % (e.g. ride_ollie_kickflip 3.86 -> 3.78 m/s), handplant's
+   later states 3 ticks later, surface_grass's wall bump rebounds slower (0.45 -> 0.18 m/s). The forearm rows exist on
+   most riding ticks but are speculative: zero impulse except 4 ground ticks in ride_ollie_kickflip (left forearm vs left
+   thigh, at most 1.69); the other differences are the Gauss-Seidel path through the extra rows. Pop heights are equal
+   to 0.1 mm (pop_strength 0.7949 / 1.1588 m, ride_ollie_kickflip 1.1572 / 1.1525 m).
+3. **The material-11 mode's material** (RECOVERED). EnterState mode 8 (request 9, the material-11 contact response)
+   points parts 1..23 at SkeletonBody+3076. Its constructor fill {0.5, 0.3, 0.4} (82BE457C..8C) is overwritten in body
+   init 82BE4900 by f29 = 0.0 (82BE4A48 from 82165A10; stores 82BE5130 / 5138 / 5140): {0, 0, 0}. The port used
+   {0.5, 0.3, 0.4}. Fixed.
+
+Also confirmed (agent dumps `sel_*`): EnterState modes 7..10 = 82BE3350(0) / SetUpRagdoll + material 3076 /
+SetUpRagdoll + group 7 on the assembly and every part / 82BE3350(1) (normal limits), as the port has them; 82BE3350 also
+disables the part-0 and 24 / 25 volumes. The request gate 82D911A8 maps 8..11 to modes 7..10 only while controller byte
++0x11 is 0 (set by PhysicalPlayerHiLOD::CollideWithWorldOnly 82DB8F40, cleared by CollideNormally 82DB8FDC); with it
+set, 8 -> 2, 9 -> 8, 10 -> 9, 11 -> 10. The port has no CollideWithWorldOnly owner, so it always uses the free-skate
+mapping (INFERRED: correct for free skate).
+
+### 8.3 Runs (hidden, Easy, University, scratch profile; build `.TESTING BUILDS\builds\bail-physics` Release)
+
+Scripts and tools in `research/private/bail-physics-2026-11-11/scripts/` (ignored): `drop9.txt` (spawn so the deck drops
+9 m, the bail chord LT+RT+LS+RS right after the drop starts; on Easy a clean 9 m landing does not bail: 13.3 m/s <
+MaxSpeedIntoGround 11.2 x 1.5), `chord.txt` (an ollie, then the chord in the air), `trickbail.txt` (a kickflip off the
+spawn stairs with a body spin: runout, then a bail). Every run: 0 graph diagnostics, WipeoutGround -> Teleporting ->
+respawn. `analyze.py` reads `--wipeout-trace --parts-trace`; before = main c4848b8, after = fixes 1-3:
+
+| run | ground contact after the bail | contact -> `over` | hips travel after contact | arm / leg swing in the first 0.5 s on the ground (deg / tick) | arm / leg swing once settled |
+|---|---|---|---|---|---|
+| 9 m drop, before | 11 ticks | 1.77 s | 0.98 m | 0.09 / 0.06 | 0.51 / 0.20 |
+| 9 m drop, after | 11 ticks | 1.57 s | 0.88 m | 0.10 / 0.07 | 0.22 / 0.13 |
+| chord, before | 36 ticks | 1.30 s | 2.46 m | 2.32 / 3.77 | 0.10 / 0.13 |
+| chord, after | 53 ticks | 1.45 s | 2.12 m | 1.29 / 1.09 | 0.07 / 0.05 |
+| trick bail, before | 13 ticks | 1.48 s | 3.15 m | 1.44 / 2.05 | 0.10 / 0.06 |
+| trick bail, after | 12 ticks | 1.55 s | 3.11 m | 2.25 / 1.97 | 0.17 / 0.09 |
+
+With the light ragdoll the rising deck at the chord tick lifts the body higher (53 instead of 36 ticks to the ground).
+During the bail, head vs SPINE3 is the only self-pair that pushes steadily; the others are speculative rows with zero
+impulse. Recordings (`--record`, 960 x 540, one PNG per tick; frame = lab tick - 60) are in the session scratchpad;
+before / after sheets (fall, impact, settle; the camera's middle half) are in
+`research/private/bail-physics-2026-11-11/sheets/`. What they show:
+- 9 m drop: before, the body rebounds onto its back with the knees and feet held up in the air (the 100 kg hips as an
+  anchor). After, it pitches forward onto hands and knees and lies down on its side and front, legs out.
+- chord: before, the skater lands folded at the hips, legs hooked up behind. After, the body lands face down, spread
+  out, arms out to the sides, legs straight, and stays there.
+- trick bail: both tumble down the steps; after, the arms reach out ahead and the legs trail.
+
+### 8.4 Retail footage (2022 captures, `M:\videos\channel shit\DRK\clips`)
+
+Searched by a sub-agent (contact sheets of every clip; strips and its report in
+`research/private/bail-physics-2026-11-11/retail/`, frames in the session scratchpad). No clip shows a full ragdoll
+fall. The Replay Editor clips (`tls\roof campus\clip.mp4` 3.0-4.8 s and 7.6-9.4 s, `tls\bowl random speed glitch\
+lSAMl_Skate3_20220903_16-55-15_Trim.mp4` 2.8-4.0 s) are stumbles the skater rides away from. Two live clips start on a
+settled ragdoll: `lSAMl_Skate3_20220524_19-25-09_Trim.mp4` 0-1.2 s (on the back, one arm straight up, a leg raised, no
+movement until the fade) and `lSAMl_Skate3_20220523_17-09-40_Trim.mp4` 0-0.4 s (face up, arms and legs spread wide,
+still). So the footage can only confirm the resting look: still, limbs spread or held where they stopped. The fixed
+port's settled bodies (spread, limbs flat, swing 0.05..0.2 deg / tick) are closer to the spread pose than before (folded,
+knees up). Nothing was tuned to the footage: every value comes from the code and db.big above.
+
+### 8.5 Still open
+
+- No TU3 bail trace exists, so the ragdoll's motion is compared with TU3 only through its inputs and code, not its
+  output. The board / skater island split by a DMO contact (solver report: rows of two islands could run on different
+  job threads) is not modelled.
+- The Subject+688 term of the shake enable and the HoM-mode slow motion (section 7.2) are not ported; both are off by
+  default.
