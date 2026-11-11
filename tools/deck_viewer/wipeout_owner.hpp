@@ -383,8 +383,8 @@ struct Owner {
     float landing_angle_2736{};       // Processed2736 <- Skateboard172 of the completed tick
     wo::Output output{};              // Fill 82D3EEE8 of the completed tick (state 300)
     std::uint64_t wipeouts{}, ragdoll_requests{};
-    // ==== bail physics ==== the skater's self-collision table SetUpNormal goes back to (the SkaterAssembly's constructor table,
-    // captured at the first ragdoll set-up; TU3's normal table 82BE82C0 is not installed while riding yet: research/BAILS.md 8)
+    // ==== bail physics ==== the skater's self-collision table SetUpNormal goes back to (82BE7294: the normal table the
+    // SkaterAssembly was built with, TU3's 82BE82C0 in the viewer; captured at the first ragdoll set-up: research/BAILS.md 8)
     std::optional<std::array<std::array<bool, 26>, 26>> normal_self_culling;
 
     // Constructor 82BD5F48 / 6038 + the final Body constructor Reset (priority cleared until SetUpNormal).

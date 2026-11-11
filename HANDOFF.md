@@ -91,8 +91,9 @@ broken-bone slow-mo gate is the Game Settings "Hall of Meat mode" option (defaul
 shake (0 in free skate), the wipeout root equals PhysOut+432, the ProcessAnimAttributes table matches. MATCHING TU3 (checked): ragdoll limits 82BE59A8 (0.5 / 0.6
 scalars), UpdateRagdoll 82BEB0C8, SetWipeoutDrag 82BE32D0, drags, materials, the solver (50 iterations, contact -> joint ->
 drive, no warm start / post pass), DynamicUpdate 82AE6590, gravity, sleeping (Part::Activate every tick: never freezes).
-NOT PORTED (follow-up): TU3's normal (riding) self-collision table 82BE82C0 (each forearm vs SPINE / its thigh / HIPS) - a
-riding change. Verified: build `.TESTING BUILDS\builds\bail-physics` Release clean, ctest 163/163; hidden runs (9 m drop +
+RIDING (second commit, user asked): the viewer builds the skater with TU3's normal self-collision table 82BE82C0 (each forearm
+vs SPINE / its thigh / HIPS; installed by body init / SetUpNormal, the only other table writer): 39-script regression 0
+diagnostics, pops equal to 0.1 mm, end speeds within ~2 % (solver path through mostly zero-impulse rows). Verified: build `.TESTING BUILDS\builds\bail-physics` Release clean, ctest 163/163; hidden runs (9 m drop +
 chord, manual chord after an ollie, kickflip off the stairs into a bail) 0 diagnostics; before/after frame sheets
 research/private/bail-physics-2026-11-11/sheets. Test build launcher `.TESTING BUILDS\bail-physics.bat`. NOT played by a
 person; no TU3 bail trace exists (retail footage has no full ragdoll fall; only two settled poses).

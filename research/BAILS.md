@@ -27,7 +27,7 @@ class. Every class below was resolved through its registration string, then the 
   against TU3 code and db.big. Three real differences were found and fixed: (1) the ragdoll's inverse masses never
   reached the solver (body word 31), so the bail ran on the ANIMATED masses (hips 99.9 kg instead of 3.1 kg); (2) TU3's
   ragdoll lets 68 part pairs collide with each other (CreateRagdollCullingTable 82BE8728), the port culled every
-  self-pair; (3) the material-11 ragdoll mode's material is {0, 0, 0}, not {0.5, 0.3, 0.4}. Everything else in the
+  self-pair (the riding table 82BE82C0, 6 forearm pairs, is installed too); (3) the material-11 ragdoll mode's material is {0, 0, 0}, not {0.5, 0.3, 0.4}. Everything else in the
   layer (ragdoll limits, drives, drags, materials, solver passes, iteration count, integrator, gravity, sleeping)
   matches TU3.
 
@@ -286,8 +286,16 @@ above. Code: `tools/deck_viewer/wipeout_owner.hpp` (the ragdoll set-ups), `src/s
    - normal (riding), 6 pairs: each forearm with SPINE 14, its own upper leg and HIPS 23.
    The port culled every self-pair, so limbs passed through the torso and each other in a bail. Fix: the ragdoll
    set-up installs `skater_ragdoll_culling()`; SetUpNormal (`restore_normal`) puts back the table the assembly was built
-   with. NOT ported: the normal table while riding (the viewer still builds the skater all-culled). It changes riding
-   contacts (forearms against the torso and thighs), outside this bail work, and needs the riding script regression.
+   with. Riding (added the same day, user request): only SetUpNormal (82BE7294) and SetUpRagdoll (82BE6DBC) install an
+   assembly table, and body init puts the normal one in the assembly definition (82BE4FD4..4FE4): a scan of the image
+   for +3032 / +3036 accesses finds no other SkeletonBody writer, so no off-board or other collision mode changes it. The
+   viewer now builds the skater with `skater_normal_culling()` (`main.cpp`); the wipeout owner's SetUpNormal restores
+   it. Riding regression (39 scripts, hidden, Easy; before = the bail fixes alone): 0 graph diagnostics everywhere; 14
+   scripts identical; the rest end with speeds within ~2 % (e.g. ride_ollie_kickflip 3.86 -> 3.78 m/s), handplant's
+   later states 3 ticks later, surface_grass's wall bump rebounds slower (0.45 -> 0.18 m/s). The forearm rows exist on
+   most riding ticks but are speculative: zero impulse except 4 ground ticks in ride_ollie_kickflip (left forearm vs left
+   thigh, at most 1.69); the other differences are the Gauss-Seidel path through the extra rows. Pop heights are equal
+   to 0.1 mm (pop_strength 0.7949 / 1.1588 m, ride_ollie_kickflip 1.1572 / 1.1525 m).
 3. **The material-11 mode's material** (RECOVERED). EnterState mode 8 (request 9, the material-11 contact response)
    points parts 1..23 at SkeletonBody+3076. Its constructor fill {0.5, 0.3, 0.4} (82BE457C..8C) is overwritten in body
    init 82BE4900 by f29 = 0.0 (82BE4A48 from 82165A10; stores 82BE5130 / 5138 / 5140): {0, 0, 0}. The port used
@@ -345,6 +353,5 @@ knees up). Nothing was tuned to the footage: every value comes from the code and
 - No TU3 bail trace exists, so the ragdoll's motion is compared with TU3 only through its inputs and code, not its
   output. The board / skater island split by a DMO contact (solver report: rows of two islands could run on different
   job threads) is not modelled.
-- TU3's normal (riding) self-collision table 82BE82C0 is not installed while riding (see 8.2).
 - The Subject+688 term of the shake enable and the HoM-mode slow motion (section 7.2) are not ported; both are off by
   default.

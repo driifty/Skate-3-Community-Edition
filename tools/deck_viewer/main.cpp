@@ -2481,8 +2481,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         if(physical_skater){
             auto data=SkaterProfile::read(skater_profile);auto rig=SkaterRigPose::read(skater_rig);auto top=SkaterJointTopology::read(skater_parents,data);
             PoseWords root{0x3f800000,0,0,0,0,0x3f800000,0,0,0,0,0x3f800000,0,lab.body()[4],lab.body()[5],lab.body()[6],0};
-            lab.attach_skater(SkaterAssembly(std::move(data),std::move(rig),std::move(top),root,profile.simulation,cull_all_skater_pairs()));
-            std::cout<<"PHYSICAL_SKATER HOST deck carrier; explicit self-cull-all constructor input; no root/IK owners; native normal board/skater groups filtered\n";
+            // ==== bail physics ==== the skater's self-collision table: body init 82BE4900 gives the assembly definition the normal
+            // SkeletonCullingTable (82BE4FD4..4FE4) and SetUpNormal 82BE7280 installs it (82BE7294..72A4): CreateNormalCullingTable
+            // 82BE82C0 with SkeletonBody+8227 = 0 (single player), each forearm against SPINE, its own upper leg and HIPS. Only
+            // SetUpRagdoll 82BE6D60 swaps it (the wipeout owner). RECOVERED (research/BAILS.md 8.2).
+            lab.attach_skater(SkaterAssembly(std::move(data),std::move(rig),std::move(top),root,profile.simulation,skater_normal_culling()));
+            std::cout<<"PHYSICAL_SKATER HOST deck carrier; TU3 normal self-collision table (6 forearm pairs, 82BE82C0); no root/IK owners; native normal board/skater groups filtered\n";
             const auto names=viewer.character_joint_names();const auto parents=viewer.character_joint_parents();
             character_inverse_bind=viewer.character_joint_inverse_bind();
             if(!names.empty()){const auto& prof=lab.skater()->profile();const auto rig_pose=SkaterRigPose::read(skater_rig);const auto ops=reference_skater_spawn_candidate();

@@ -36,10 +36,17 @@ Normal whole-assembly groups board4/skater5 exclude own-board contacts. This
 is native evidence, not a missing forced foot constraint.21x21 initializer
 82765FF8..827679B0 was decoded by ReXGlue and integer-emulated12741instructions;
 zero-initializing allocation verified82A81E38. All441allow bits match reference.
-Self-culling remains explicit caller-supplied26x26matrix. Viewer chooses the
-all-culled constructor branch deliberately; live Easy owner+8227 unknown.
-Directed self-pair publication retained; custom non-culled mode not covered by
-the stock all-culled shared smoke. Biped/wipeout/feedback owners not implemented.
+Self-culling remains an explicit caller-supplied 26x26 matrix. Update
+2026-11-11 (research/BAILS.md 8.2, RECOVERED): owner+8227 is 0 in single player
+(Actor::Actor 82590DC0 passes the online-game flags), so TU3 builds two tables:
+CreateNormalCullingTable 82BE82C0 (6 colliding pairs: each forearm against
+SPINE, its own upper leg and HIPS), installed by body init / SetUpNormal 82BE7280,
+and CreateRagdollCullingTable 82BE8728 (68 pairs), installed by SetUpRagdoll
+82BE6D60. A set bit culls (8277A62C..A674). The viewer now builds the skater
+with `skater_normal_culling()` and the wipeout owner swaps in the ragdoll table.
+Directed self-pair publication is TU3's (RunIntersectionTests 8277A508 tests
+every ordered pair, i == j skipped). The shared smoke test keeps its explicit
+all-culled input. Biped/wipeout/feedback owners: see BAILS.md and the 500s notes.
 
 ## Extra capsules and target inputs
 
