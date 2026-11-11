@@ -140,7 +140,14 @@ ticks (default: the script length) before presentation, then prints
 `script_input.hpp`; `scripts/ride_ollie_kickflip.txt` pushes, ollies and
 kickflips; `scripts/air_body_spin.txt` ollies with the left stick held (body
 spin, see Air reckoning). Flicks replay the stock PAT coordinates the same way the input
-module's reference corpus does. `--hidden` creates the window without ever
+module's reference corpus does. `TICK launch SPEED [HEADING]` (HOST test start) sets every
+board body and skater part's horizontal velocity to SPEED along HEADING degrees
+(atan2(vx, vz), a TU3 trace row's travel) or the deck's forward, so a script can start at a
+TU3 recording's speed; with `--spawn` on a rail or ledge it starts a grind at a known speed
+(`research/grind_friction/`: `make_replay.py` cuts TU3 recordings that way, `sweep.py`
+launches along University's grind runs). `--grind-friction-trace` prints a `GRIND_FRICTION`
+line for each grind friction op (TU3 82D3FD88: family, kind, material and its multiplier,
+curb bit, strength, load, FrictionVsTime, speed, force, board mass; research/GRIND_FRICTION.md). `--hidden` creates the window without ever
 showing it (no pop-up, no focus change; screenshots and `--record` frames are
 byte-identical to a visible run), for scripted runs in the background. Combine
 with `--start-paused --frames 5 --screenshot PNG` to capture the scripted state,

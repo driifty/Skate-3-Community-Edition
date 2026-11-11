@@ -1,3 +1,23 @@
+GRIND FRICTION (2026-11-11, Claude side session, branch `grind-friction` off main d2b340c, worktree `..\skate3-grind-friction`, build
+`.TESTING BUILDS\builds\grind-friction`, launcher `.TESTING BUILDS\grind-friction.bat`; playtest 654014 bug "grind friction is wrong").
+NOT merged, NOT pushed. Write-up with every TU3 address: research/GRIND_FRICTION.md; tools and results: research/grind_friction/.
+- Finding: the port's grind friction already equals TU3; no grind behaviour changed. Read in the TU3 image: the friction op
+  0x82D3FD88 (formula, -0.48, curb x1.9, material jump table 0x82D3FDF8: 2/13 1.7, 3 2.6, 4 0.6, 5 4, 6 5, else 1.3), the six
+  family callers' strengths (boardslide / darkslide 55,55,60; 50-50 and 5-0 50,40,40; tipslide 60; backslash 70,80,80), their
+  op lists, align / pin / coping / exit lean, the FrictionVsTime clock (PreUpdate 0x82D8A828), the surface material + curb test
+  (0x82C216A0 / 0x82C21410), the exit test 0x82D40DA0, grind materials 0x82D89DC0 (all zero, Skateboard init 0x82C08C28) and
+  Enter / Exit: all equal the port.
+- Measured (hidden, muted, Easy): TU3 recordings fit a = g sin(slope) - F / 11.56 kg (board mass only). The port launched into
+  TU3's own grind (182128 row 1300) slows by 0.85 m/s2 (TU3 0.87) with the same family switches on the same rows; a sweep of
+  University rails / ledges (flat, 8-10 deg down and up, 50-50 / 5-0 / boardslide) matches that model within 0.04 m/s2.
+  TU3's slow 5-0 that stops slowing (181930 row 3738) is the player's A press = user exit, which the port has.
+- Added: `skate3_grind_tests` friction checks (data-free + the material table re-derived from the TU3 image, 4th argument),
+  `--grind-friction-trace` (GRIND_FRICTION lines; the launcher turns it on), script command `TICK launch SPEED [HEADING]`.
+- Checked: Release build clean, ctest 168/168 (-j 1), the rail1923_side178 script identical to build-main's exe for all 420
+  ticks, the launcher hidden for 240 frames (clean shutdown, 0 validation messages).
+- Open: what the user felt is not identified (the approach / air phase and KnownAir lock-on give TU3 replays a different line
+  and entry speed; a grind logged with the test build would tell). Seen in passing: main.cpp's revert calls 82C040F0(0) "zero
+  linear drag" and zeroes the board's linear drag, but TU3's 0x82C040F0 only filters the truck steer angles.
 REPLAY EDITOR COLOUR EFFECTS + REPLAY SETTINGS DRAWN (2026-11-11 / 12, same side session, branch `replay-camera-menu`, on top of
 f0be197; user: "Do this task here"). MERGED into main as 421f526 on the user's "ye merge and clean up your code workspace and
 branch" (rebased onto 0e0287d first: Release build clean, ctest 168 / 168, a hidden smoke run of the Camera panel), NOT pushed;

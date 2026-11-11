@@ -157,7 +157,13 @@ if(_air_trajectory_university)
 else()
   set(_grind_university "${CMAKE_CURRENT_SOURCE_DIR}/../../private/University.skate")
 endif()
-add_test(NAME grind_vs_rust COMMAND skate3_grind_tests "${_grind_trace}" "${_air_reckoning_db}" "${_grind_university}")
+# Fourth argument: the user's TU3 image for the grind friction check against TU3's own table (skipped when absent).
+if(SKATE3_SCORING_TU3_IMAGE)
+  set(_grind_tu3_image "${SKATE3_SCORING_TU3_IMAGE}")
+else()
+  set(_grind_tu3_image "${CMAKE_SOURCE_DIR}/private/menu/tu3-mapped.bin")
+endif()
+add_test(NAME grind_vs_rust COMMAND skate3_grind_tests "${_grind_trace}" "${_air_reckoning_db}" "${_grind_university}" "${_grind_tu3_image}")
 # KnownAir port (known_air.hpp: InitTrajectoryInfo 82D35508, CalculateBodyFlipSpeed
 # 82D35F40, CalculateBodySpinSpeed 82D360B0, Update 82D35C58, Enter 82D352D0)
 # word-exact against the private Rust trace (research/private/known-air-ref-stage,

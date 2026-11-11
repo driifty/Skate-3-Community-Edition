@@ -1171,6 +1171,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // BoardGround 82C07D20 (the reference's routing; TU3 skips them at 82C07F38..7F4C, Body+32 = the same entity).
         bool host_board_own_contacts=false;
         float grind_edges_radius=0.f; // --grind-edges R: list the grind primitives within R m (xz) of the spawn at startup
+        bool grind_friction_trace=false; // --grind-friction-trace: GRIND_FRICTION lines, the inputs / force of each grind friction op 82D3FD88
         bool grind_manager_trace=false; // ==== skate3-phys ==== --grind-manager-trace: the manager's per-tick investigation fields
         bool host_volume_box=false; // ==== skate3-phys ==== --host-volume-box
         bool contact_trace=false; // ==== skate3-phys ==== --contact-trace: CONTACTS per tick (every contact, its solver impulse)
@@ -1343,6 +1344,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--host-board-own-contacts"){host_board_own_contacts=true;continue;} // diagnostic: rider contacts count as board ground contacts
             if(arg=="--grind-edges"&&i+1<argc){grind_edges_radius=std::stof(argv[++i]);continue;} // diagnostic: grind primitives near the spawn
             if(arg=="--grind-manager-trace"){grind_manager_trace=true;continue;} // diagnostic: GRIND_MANAGER lines
+            if(arg=="--grind-friction-trace"){grind_friction_trace=true;continue;} // diagnostic: GRIND_FRICTION lines
             if(arg=="--park-layout"&&i+1<argc){++i;continue;} // read before the map loads (the player's park layout stand-in)
             if(arg=="--park-test-piece"&&i+4<argc){i+=4;continue;} // read with the park world (HOST test hook)
             if(arg=="--grant-unlock"&&i+2<argc){i+=2;continue;} // read with the session unlocks (HOST test hook)
@@ -5460,6 +5462,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     auto& o=const_cast<gs::TickOutput&>(out); // the caller's mutable graph output (game_owner_tick(out, ...))
                     o.reckoning_system=fr.system;o.reckoning_ground=fr.ground;o.reckoning_up=fr.up;o.reckoning_ground_normal=fr.ground_normal;};
                 const auto result=grind->update(gi,flags_2476,grind_board);
+                if(grind_friction_trace){const auto& t=grind->last_friction(); // diagnostic: the friction op 82D3FD88 of this Update
+                    if(t.applied)std::cout<<"GRIND_FRICTION tick "<<lab.ticks()<<" state "<<rf::state_value(state)<<" family "<<t.family<<" kind "<<t.kind
+                        <<" material "<<t.material<<" x"<<t.material_multiplier<<" flags1476 "<<std::hex<<t.flags_1476<<std::dec<<" x"<<t.flag_multiplier
+                        <<" strength "<<t.strength<<" load "<<t.load<<" fvt "<<t.friction_vs_time<<" speed "<<t.speed
+                        <<" force "<<t.force[0]<<','<<t.force[1]<<','<<t.force[2]<<" |F| "<<std::sqrt(t.force[0]*t.force[0]+t.force[1]*t.force[1]+t.force[2]*t.force[2])
+                        <<" total_mass "<<lab.total_body_mass()<<'\n';}
                 grind_board.collision_response=nullptr;grind_board.apply_anti_flip=nullptr;grind_board.apply_reckoning=nullptr;
                 if(result.prediction_velocity){ // 82D40CFC / 82D40D0C: predicted board position = position + v dt
                     const auto& v=*result.prediction_velocity;
@@ -7793,6 +7801,19 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 for(const auto& [bt,bv]:script.boosts())if(bt==t){ // HOST script boost (speed-glitch stand-in) along the deck's horizontal travel
                     const auto& bd=lab.body();const float vx=f(bd[8]),vz=f(bd[10]),h=std::hypot(vx,vz);
                     if(h>0.1f){lab.add_velocity(Vec3{vx/h*bv,0.f,vz/h*bv});std::cout<<"SCRIPT boost tick "<<t<<": "<<h<<" -> "<<h+bv<<" m/s\n";}}
+                for(const auto& [lt,launch]:script.launches())if(lt==t){ // HOST test start: board + skater horizontal velocity (heading or deck forward)
+                    const auto& bd=lab.body();const float lv=launch.speed;
+                    const float fx=launch.heading_degrees?std::sin(*launch.heading_degrees*0.017453293f):f(bd[24]);
+                    const float fz=launch.heading_degrees?std::cos(*launch.heading_degrees*0.017453293f):f(bd[26]);
+                    const float h=std::hypot(fx,fz);
+                    if(h>0.1f){const float vx=fx/h*lv,vz=fz/h*lv;
+                        const auto wx=std::bit_cast<std::uint32_t>(vx),wz=std::bit_cast<std::uint32_t>(vz);
+                        // Word 43 = the body's rest cool-down (cleared as AddWorldForce does), so a resting board wakes.
+                        for(std::size_t i=0;i<lab.bodies().size();++i){auto& b=lab.board_body(i);b[8]=wx;b[10]=wz;b[43]=0;}
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+                        if(auto* actor=lab.skater())for(auto& part:actor->state.parts){part.body[8]=wx;part.body[10]=wz;part.body[43]=0;}
+#endif
+                        std::cout<<"SCRIPT launch tick "<<t<<": "<<lv<<" m/s along "<<fx/h<<','<<fz/h<<'\n';}}
                 tick_pads={};tick_pads[0]=gs::PadState{s.buttons,s.left_trigger,s.right_trigger,s.left_x,s.left_y,s.right_x,s.right_y,false};tick_device=0;
                 const viewer::host::RawPad raw{s.left_x,(s.buttons&(XINPUT_GAMEPAD_A|XINPUT_GAMEPAD_X))!=0,(s.buttons&XINPUT_GAMEPAD_B)!=0,false,false,false,false,s.left_y,s.right_x,s.right_y};
                 const auto pad=viewer::host::decode(raw,{},XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
