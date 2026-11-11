@@ -518,6 +518,13 @@ public:
     // is not ported); only the HOST trackers (filtered state, time-to-land
     // plane, ground normal) restart.
     void reset_host_trackers();
+    // ==== teleport-respawn ==== ResetSystems 82DB92D0's reckoning part, run by TeleportPlayerNow 82DB8998 (82DB8D38) after
+    // Skateboard::TeleportReset placed the board: Reckoning::Reset 82D8C3A8 (+1136 / 1152 / 1168 / 1216 = J, +1184 / 1248 / 1264 = 0,
+    // the spin pair 1568..1580 = 0; the filters keep their history), then the board root part's transform re-seeds it
+    // (GetTransform 82DB9310): +1136 = J (the dynamic up, 82DB9344) and +1200 = the board's Z axis (the heading, 82DB9348), and UpdateGroundStatesFixedHeading
+    // 82D8C8F0 runs on 82D8E5C0's inputs. The heading is kept (fixed), so the frames' CalculateTransform faces the new board.
+    // Returns the system frame the skeleton root then reads (UpdateGroundSkateboard 82BDF7C0 -> UpdateRootTransforms 82BE0318).
+    std::array<std::array<float, 4>, 4> reset_reckoning(const std::array<float, 4>& board_forward);
     // ==== wipeout: WipeoutGround Enter 82D3B5E8 zeroes the ground steering targets ====
     void zero_truck_steering();
     // ==== plants: the HandPlant Update's Reckoning::update_plant 82D8E1C0 call (plant up, heading) of the
