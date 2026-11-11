@@ -139,6 +139,16 @@ struct WorldWater {
 std::optional<WorldWater> load_world_water(const AttribDatabase&, const std::filesystem::path& big_dir, std::string_view stream,
                                            const std::vector<std::filesystem::path>& packs = {});
 
+// A world model (RX2 model + its texture set RX2) read whole as a small map in world space, as the water model is: every mesh with
+// triangles, the district's per-mesh rules (process_model: vertices, retail material block, frames) and the textures of the set
+// (originals, rows flipped) by name, else by the material's texture reference GUID. retail_frames false: face-averaged normals and
+// zero frames for every mesh (the converter path that did not decode frames). `unresolved` counts texture slots neither resolves.
+// The character-creator set uses it (cas_set.hpp).
+SkateMap load_world_model_map(std::span<const std::uint8_t> model, const std::vector<std::uint8_t>& texture_set, const std::string& name,
+                              bool retail_frames = true, std::size_t* unresolved = nullptr, std::vector<std::string>* notes = nullptr);
+std::string world_sha256_hex(std::span<const std::uint8_t> data); // lower-case hex SHA-256 (the converters' asset ids)
+std::vector<std::uint8_t> retail_material_bytes(const RetailMaterial&); // map_writer's retail block (SkateMaterial::retail_definition)
+
 // The package's texture name for texture `index` of an RX2 texture asset (prepare_hawaiian_dream._texture_id): the last
 // "0x<16 hex>.Texture" in the asset (lower case), else a layerpage_ / chromo_ symbolic id, else asset_<id>; later textures of one
 // asset get "_<index>".

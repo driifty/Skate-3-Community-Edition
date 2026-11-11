@@ -22,6 +22,7 @@
 #include <mutex>
 #include <limits>
 #include "skate3/assets/cas_sources.hpp"
+#include "skate3/assets/cas_set.hpp" // ==== Create-A-Skater ==== the character-creator set from miscload.big
 #include "win32_window.hpp"
 #include <chrono>
 #include <cstdio>
@@ -1063,8 +1064,22 @@ struct DebugViewer::Impl {
                                           "|" + std::to_string(std::filesystem::last_write_time(options.map, ec).time_since_epoch().count());
             }
             skate = offload([&] {
-                assets::SkateLoadOptions load;load.render_only_collision=options.map.stem()=="CreateSkater";
-                if(load.render_only_collision)return assets::load_skate_map(options.map,load);
+                assets::SkateLoadOptions load;
+                if(stem=="CreateSkater"){ // ==== Create-A-Skater ==== the set from the game's miscload.big at run time (assets/cas_set.hpp; no packed file)
+                    std::filesystem::path big;
+                    std::error_code big_ec;
+                    if(options.game_big_dir&&std::filesystem::is_regular_file(*options.game_big_dir/"miscload.big",big_ec))big=*options.game_big_dir;
+                    else if(const auto misc=assets::find_cas_game_file("big/miscload.big");!misc.empty())big=misc.parent_path();
+                    if(big.empty())throw std::runtime_error("the character-creator set needs the game's data/big/miscload.big (--game-data)");
+                    assets::CasSetOptions set_options;
+                    set_options.rgba=!options.world_textures; // --no-world-textures: the RGBA decode, as the packed set held it
+                    auto set=assets::load_cas_set(big,set_options);
+                    std::cout<<"CAS_SET "<<assets::kCasSetModel<<" from "<<(big/"miscload.big").string()<<": "<<set.map.materials.size()<<" materials, "
+                             <<set.map.textures.size()<<" textures ("<<(set_options.rgba?"RGBA":"stored formats + mips")<<"), "<<set.map.geometry.indices.size()/3
+                             <<" triangles, "<<set.unresolved<<" unresolved texture slots\n";
+                    for(const auto& note:set.notes)std::cout<<"CAS_SET note: "<<note<<'\n';
+                    return std::move(set.map);
+                }
                 // ==== world streaming ==== the originals replace these textures: their converted RGBA is never inflated
                 if(world_textures)load.skip_texture_decode=[ws=world_textures.get()](std::string_view name){bool cube=false;return ws->known(name,&cube)&&!cube;};
                 static bool retained_skipped=false;
@@ -1272,6 +1287,9 @@ struct DebugViewer::Impl {
             if (skate->frames_applied)
                 std::cout << "WORLD_DISTRICT map materials=" << skate->materials.size() << " textures=" << skate->textures.size()
                           << " triangles=" << skate->geometry.indices.size() / 3 << " [retail world stream]\n";
+            else if (stem == "CreateSkater")
+                std::cout << "CAS_SET map materials=" << skate->materials.size() << " textures=" << skate->textures.size()
+                          << " triangles=" << skate->geometry.indices.size() / 3 << " [retail miscload.big]\n";
             else
                 std::cout << "SKATE package v" << skate->version << " materials=" << skate->materials.size()
                           << " textures=" << skate->textures.size() << " triangles=" << skate->geometry.indices.size() / 3

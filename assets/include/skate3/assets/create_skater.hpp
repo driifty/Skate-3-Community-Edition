@@ -2,7 +2,8 @@
 #pragma once
 // Edit Skaters > Edit Skater: TU3's Create-A-Skater front end (Sk8::FE::FrontEndState_CaC, FE state 15) run on the retail
 // cas/createskater movie, with the part database, record, filters and menu tables it uses. Evidence and addresses:
-// research/CREATE_A_SKATER.md. Data: tools/cas/cas_export.py -> private/menu/cas/ (parts.txt, attrib.txt, thumbs/).
+// research/CREATE_A_SKATER.md. Data, read at run time: the part database (createacharacter.big + DLC, cas_sources.hpp) and the
+// Attrib collections (db.big, AttribDb below); the thumbnails private/menu/cas/thumbs/ (tools/cas/cas_export.py).
 #include "skate3/assets/retail_screen.hpp"
 #include "skate3/assets/save_cac.hpp"
 #include <array>
@@ -13,6 +14,10 @@
 namespace skate3::assets {
 struct CasDb;
 struct CasSources;
+class AttribDatabase;
+// db.big's schema + skatercollections vault (game_data.hpp load_attrib_database) with both summary reports' names
+// (skaterschema_ and skatercollections_summaryreport.txt): the database AttribDb reads its collections and names from.
+AttribDatabase load_cas_attrib_database(const std::filesystem::path& db_big);
 }
 
 namespace skate3::assets::cac {
@@ -83,19 +88,31 @@ private:
     int loaded_ = 0;
 };
 
-// The cac_* / sponsor attribute collections (private/menu/cas/attrib.txt; fields by their exported names / hashes).
+// The cac_* / sponsor attribute collections the screen reads, from the game's own vault (db.big data/db/skatercollections) at run
+// time. Each field value is the text tools/cas/cas_export.py wrote for it from the converted collections.jsonl (numbers as Python
+// repr, vectors comma joined, refs "class:KEY:name", arrays '|' joined; cas_attrib.cpp), so every reader parses what it did.
+// Collection and field names are looked up by their Attrib key (attrib_hash64 of the name, or a "Hash_%016X" name): a name the
+// vault's strings do not spell still resolves. Fields are stored under their "Hash_%016X" key.
 struct Collection { std::string cls, key, name, parent; std::map<std::string, std::string, std::less<>> fields; };
 class AttribDb {
 public:
+    // The collections of the classes the screen reads, in vault order (TU3's own Attrib database; nothing converted).
+    bool load(const AttribDatabase&);
+    bool load_db_big(const std::filesystem::path& db_big); // load_cas_attrib_database(db_big), then load()
+    // The old export (tools/cas/cas_export.py from collections.jsonl): only the comparison test reads it now.
     bool load(const std::filesystem::path& attrib_txt);
     const Collection* find(std::string_view cls, std::string_view name) const;
     const Collection* by_key(std::string_view cls, std::uint64_t key) const;
-    std::vector<const Collection*> of_class(std::string_view cls) const; // file order
+    std::vector<const Collection*> of_class(std::string_view cls) const; // vault order
     // The field, following the parent chain like Attrib inheritance ("" when no level has it).
     std::string field(const Collection&, std::string_view name) const;
+    const std::vector<Collection>& all() const { return all_; }
+    static std::uint64_t key_of(std::string_view name);   // attrib_hash64(name), or the key a "Hash_%016X" name spells
+    static std::string field_key(std::string_view name);  // "Hash_%016X" of key_of(name)
+    static const std::vector<std::string_view>& classes(); // the classes read (cas_export.py CLASSES)
 private:
+    void index();
     std::vector<Collection> all_;
-    std::unordered_map<std::string, std::size_t> by_name_; // "cls\nname" -> first such collection
     std::unordered_map<std::string, std::size_t> by_key_;  // "cls\n<key in decimal>" -> first such collection
 };
 
@@ -172,7 +189,9 @@ struct CasSession {
     bool swapping() const { return swap_revision > shown_revision; }
     std::vector<const cac::Collection*> brands; // FrontEndState_CaC+6128: the leaf sponsor collections by key (ctor GetCollections)
     bool loaded = false, dirty = false, active = false;
-    std::filesystem::path data_dir = "private/menu/cas", record_path = "private/cas/record.txt";
+    // data_dir: the thumbnails (thumbs/); record_path: the readable mirror of the record. db_big: the game's db.big the Attrib
+    // collections come from (find_cas_game_file("big/db.big") at the first ensure_loaded when empty).
+    std::filesystem::path data_dir = "private/menu/cas", record_path = "private/cas/record.txt", db_big;
     // ==== saves ==== The profile save the player's skater lives in (CAC slot 0, research/SAVE_SKATER_TEAM_GRAPHICS.md), set by
     // the host before the first ensure_loaded. Without one (or without a skater in it) the record comes from record_path, else
     // from private/cas/profile.txt once (the default skater); record_path is still written on Finish as a readable mirror.
@@ -181,8 +200,8 @@ struct CasSession {
     // renders, save_cac_recipe.hpp) whenever the look changed; without it the old recipe stays.
     std::shared_ptr<const CasDb> recipe_db;
     // ==== DLC ==== the game's part data with the DLC packs (cas_sources.hpp): when set (or open_sources gives it at the first
-    // ensure_loaded) the part database is the cas_db TU3 picks (the newest DLC one) instead of private/menu/cas/parts.txt, and
-    // recipe_db defaults to it.
+    // ensure_loaded) the part database is the cas_db TU3 picks (the newest DLC one), and recipe_db defaults to it. Without it
+    // ensure_loaded fails (the converted private/menu/cas/parts.txt is no longer read).
     std::shared_ptr<const CasSources> sources;
     std::function<std::shared_ptr<const CasSources>()> open_sources;
     // UnlockablesBackEndCore::IsUnlocked 0x82503AE0 for Edit Skater's unlock filters: the PORT POLICY code-gated unlocks

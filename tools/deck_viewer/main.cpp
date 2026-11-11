@@ -18,6 +18,8 @@
 #include "host_controls.hpp"
 #include "presentation_pose.hpp"
 #include "cas_animation.hpp"
+#include "cas_bank.hpp" // ==== Create-A-Skater ==== the CAS banks decoded at run time
+#include "skate3/assets/cas_set.hpp"
 #include "../../viewer/src/character_scene_lighting.hpp"
 #include "graph_skater.hpp"
 #include "trick_feed.hpp"
@@ -795,6 +797,61 @@ static bool open_cas_live(const std::optional<std::filesystem::path>& game_big_d
     else if(cac.empty())std::cout<<"CAS_PARTS no createacharacter.big (copy it from the game's data/content folder into game_data/content)\n";
     else cas_live.open(cac,data,"private");
     return cas_live.ready();
+}
+// ==== Create-A-Skater ==== the game's big/ folder the character-creator set (miscload.big, assets/cas_set.hpp) and the gesture banks
+// come from: --game-data, else the game data assets::find_cas_game_file finds.
+static std::filesystem::path cas_big_dir(const std::optional<std::filesystem::path>& game_big_dir){
+    std::error_code ec;
+    if(game_big_dir&&std::filesystem::is_regular_file(*game_big_dir/"miscload.big",ec))return *game_big_dir;
+    const auto misc=assets::find_cas_game_file("big/miscload.big");
+    return misc.empty()?std::filesystem::path{}:misc.parent_path();
+}
+static bool cas_set_ready(const std::optional<std::filesystem::path>& game_big_dir){
+    static std::optional<bool> ready;
+    if(!ready){
+        const auto big=cas_big_dir(game_big_dir);
+        ready=!big.empty()&&assets::cas_set_available(big);
+        if(!*ready)std::cout<<"CAS no character-creator set: needs the game's data/big/miscload.big ("<<assets::kCasSetModel<<")\n";
+    }
+    return *ready;
+}
+// The CAS animation banks decoded from the game's own files (cas_bank.hpp), once per process: cac_edit_<gender>.abin from the
+// game data's anim/ folder, else the same retail file under --anim-assets (private/stock/data/anim); the gesture banks
+// data/anim/gesture/cac_<gender>_<gesture>.abin from miscload.big. nullptr (logged) when the file is missing or unreadable.
+static const viewer::host::CasBank* cas_edit_bank(bool female,const std::optional<std::filesystem::path>& game_big_dir,const std::filesystem::path& anim_assets){
+    static std::mutex mutex;static std::map<bool,std::unique_ptr<viewer::host::CasBank>> banks;
+    std::lock_guard lock(mutex);
+    if(const auto at=banks.find(female);at!=banks.end())return at->second.get();
+    auto& slot=banks[female];
+    const std::string file=std::string("cac_edit_")+(female?"female":"male")+".abin";
+    std::filesystem::path path=assets::find_cas_game_file("anim/"+file,cas_big_dir(game_big_dir));
+    std::error_code ec;
+    for(const auto& c:{anim_assets/"private/stock/data/anim"/file,std::filesystem::path("private/stock/data/anim")/file})
+        if(path.empty()&&std::filesystem::is_regular_file(c,ec))path=c;
+    if(path.empty()){std::cout<<"CAS_ANIM no "<<file<<" (the game's data/anim folder)\n";return nullptr;}
+    try{
+        std::ifstream in(path,std::ios::binary);std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(in),{}};
+        slot=std::make_unique<viewer::host::CasBank>(viewer::host::CasBank::parse(std::move(bytes),file));
+        std::cout<<"CAS_ANIM "<<path.string()<<": "<<slot->clip_names().size()<<" clips\n";
+    }catch(const std::exception& e){std::cout<<"CAS_ANIM "<<path.string()<<" unreadable: "<<e.what()<<'\n';slot.reset();}
+    return slot.get();
+}
+static const viewer::host::CasBank* cas_gesture_bank(const std::string& stem,const std::optional<std::filesystem::path>& game_big_dir){
+    static std::mutex mutex;static std::map<std::string,std::unique_ptr<viewer::host::CasBank>> banks;static std::unique_ptr<assets::BigArchive> misc;static bool opened=false;
+    std::lock_guard lock(mutex);
+    if(const auto at=banks.find(stem);at!=banks.end())return at->second.get();
+    auto& slot=banks[stem];
+    if(!opened){
+        opened=true;
+        const auto big=cas_big_dir(game_big_dir);
+        try{if(!big.empty())misc=std::make_unique<assets::BigArchive>(big/"miscload.big");}catch(const std::exception& e){std::cout<<"CAS_ANIM miscload.big unreadable: "<<e.what()<<'\n';}
+    }
+    if(!misc)return nullptr;
+    const auto* entry=misc->find("data/anim/gesture/"+stem+".abin");
+    if(!entry)return nullptr;
+    try{slot=std::make_unique<viewer::host::CasBank>(viewer::host::CasBank::parse(misc->read(*entry),stem+".abin"));}
+    catch(const std::exception& e){std::cout<<"CAS_ANIM "<<stem<<".abin unreadable: "<<e.what()<<'\n';slot.reset();}
+    return slot.get();
 }
 // ==== Create-A-Skater ==== a saved build whose native banks predate the scene bindings (word 16, tools/cas/upgrade_scene_bindings.py)
 // is refused by the set's lighting (apply_character_scene_lighting): such a build is not shown, the set rebuilds the record anyway
@@ -1623,7 +1680,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             std::cout<<"NATIVE_CHARACTER unavailable in this binary; regenerate src/generated/character_native.glsl and reconfigure CMake. Using approximate character shading.\n";
 #endif
         }
-        if(options.skinned_character_model){ // ==== Create-A-Skater ==== a built skater carries its own banks (tools/cas/cas_build.py): the
+        if(options.skinned_character_model){ // ==== Create-A-Skater ==== a built skater carries its own banks (cas_live_skater.hpp): the
             // shared banks are keyed by slot and hold the default skater's parts, so they apply only to the slots that wear those parts
             const auto base=(options.skinned_character_model->parent_path()/options.skinned_character_model->stem()).string();
             if(options.material_maps&&std::filesystem::exists(base+".materials.s3matx"))options.material_maps=base+".materials.s3matx";
@@ -1661,6 +1718,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(profile_save.path().empty())profile_save.open(viewer::host::resolve_demo_asset(native_profile_dir)); // main may have opened it
             auto& cas=viewer::host::PauseMenuHost::cas_session(); // the player's skater lives in it too (CAC slot 0)
             if(!cas.profile){cas.profile=&profile_save;cas.data_dir=viewer::host::resolve_demo_asset("private/menu/cas");cas.record_path=viewer::host::resolve_demo_asset("private/cas")/"record.txt";}
+            if(options.game_big_dir)assets::set_cas_game_data(*options.game_big_dir); // ==== Create-A-Skater ==== db.big / anim (find_cas_game_file)
             assets::save_hooks::set_save_hook_log(true);
             assets::save_hooks::apply_profile_save(profile_save,{&menu_options.settings}); // every component's hook (assets/save_hooks.hpp)
             assets::save_hooks::apply_content_saves(viewer::host::resolve_demo_asset(native_profile_dir)); // parks / replays / photos beside it
@@ -2614,22 +2672,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         double cas_tick=0.0; // OnUpdate's 60 Hz FE tick (FrontEndManager::Update(1666) -> OnUpdate(dT 16) once per game tick)
         std::uint64_t cas_shadow_camera=~0ull; // the cac_camera whose shadow collection this scene's viewer has
         // Posture (sub_82539688: record posture 1 stiff / 2 slouch / 3 buff -> cac_posture): the gesture files' POSTURE_*_POSE, additive
-        // over the loop (tools/cas/bake_gestures.py posture_<gender>.casp; I: layered last, as ACS AddSQT)
+        // over the loop (cac_<gender>_wave.abin decoded at run time, cas_bank.hpp; I: layered last, as ACS AddSQT)
         std::vector<anim::Sqt> cas_posture;
         const auto postured=[&](std::size_t bone,const anim::Sqt& local){
             if(cas_posture.empty())return local;
             const int p=viewer::host::PauseMenuHost::cas_session().record.posture;
             const std::size_t bones=cas_posture.size()/3;
             return p>=1&&p<=3&&bone<bones?anim::add(cas_posture[static_cast<std::size_t>(p-1)*bones+bone],local,true):local;
-        };
-        const auto read_casc=[](const std::filesystem::path& path,auto& clip)->bool{
-            std::ifstream in(path,std::ios::binary);char magic[4]{};std::uint32_t version{},bones{},count{};float fps{};
-            if(!(in&&in.read(magic,4)&&std::string_view(magic,4)=="CASC"&&in.read(reinterpret_cast<char*>(&version),4)&&in.read(reinterpret_cast<char*>(&bones),4)
-                 &&in.read(reinterpret_cast<char*>(&count),4)&&in.read(reinterpret_cast<char*>(&fps),4)&&bones>0&&count>0))return false;
-            const auto read_sqt=[&](anim::Sqt& q){float v[10];in.read(reinterpret_cast<char*>(v),sizeof v);q.translation={v[0],v[1],v[2],1.f};q.rotation={v[3],v[4],v[5],v[6]};q.scale={v[7],v[8],v[9],1.f};};
-            clip.bind.resize(bones);for(auto& q:clip.bind)read_sqt(q);
-            clip.frames.resize(static_cast<std::size_t>(count)*bones);for(auto& q:clip.frames)read_sqt(q);
-            clip.bones=bones;clip.count=count;clip.fps=fps;return static_cast<bool>(in);
         };
         std::optional<Mat4> scene_root_frozen; // the presentation root: captured once the physical skater has settled so the waiting loop does not follow his rolling
         std::vector<Mat4> cas_bind_inverse;      // inverse(T * CAC bind global) per bone
@@ -2694,10 +2743,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     scene_authored_root=mat_of(anim::sqt_to_matrix(placement));
                     // ==== Create-A-Skater ==== a female record shows cac_edit_female's CAS_STAND (LoadBaseAnims 82532E58 loads both)
                     const bool cas_female=cas_scene&&[]{auto& s=viewer::host::PauseMenuHost::cas_session();return s.ensure_loaded()&&!s.record.male;}();
-                    std::string clip_path=cas_female?"private/cas/cas_edit_female.clip":"private/cas/cas_edit_male.clip";
-                    {char* e=nullptr;std::size_t len=0;if(_dupenv_s(&e,&len,"SKATE3_CAS_CLIP")==0&&e&&*e)clip_path=e;std::free(e);}
-                    auto clip=viewer::host::CasAnimation::read(clip_path);
-                    if(clip.parents.empty())throw std::runtime_error("CAS v1 lacks hierarchy metadata; rebake with tools/cas/bake_cas_clip.py");
+                    // decoded from the game's cac_edit_<gender>.abin at run time (cas_bank.hpp; no baked .clip), bound to its CAC_* pose
+                    const auto* edit_bank=cas_edit_bank(cas_female,options.game_big_dir,anim_assets);
+                    if(!edit_bank)throw std::runtime_error(std::string("the character-creator set needs the game's data/anim/cac_edit_")+(cas_female?"female":"male")+".abin");
+                    const auto edit_bind=edit_bank->pose_named("CAC_");
+                    if(!edit_bind)throw std::runtime_error("cac_edit bank without a CAC_ bind pose");
+                    const std::string clip_path=std::string("cac_edit_")+(cas_female?"female":"male")+".abin CAS_STAND";
+                    auto clip=edit_bank->clip("CAS_STAND",*edit_bind);
                     cas_parents=clip.parents;cas_names=clip.names;
                     std::vector<Mat4> bind_globals(clip.bones);
                     for(std::size_t k=0;k<clip.bones;++k){
@@ -2714,22 +2766,17 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // bank (each with its own held-board grip); any other value keeps CAS_STAND
                     std::array<std::optional<viewer::host::CasAnimation>,3> posture_loops;
                     if(cas_scene)for(std::size_t v=0;v<posture_loops.size();++v){
-                        static constexpr const char* kPosture[3]={"stiff","slouch","buff"};
-                        const auto path=std::filesystem::path("private/cas")/(std::string(cas_female?"cas_edit_female_":"cas_edit_male_")+kPosture[v]+".clip");
-                        if(!std::filesystem::exists(path))continue;
-                        auto loop=viewer::host::CasAnimation::read(path);
-                        if(loop.bones==clip.bones&&loop.names==clip.names)posture_loops[v]=std::move(loop);
-                        else std::cout<<"SCENE_POSE "<<path.string()<<" does not match the waiting loop's bones\n";
+                        static constexpr const char* kPosture[3]={"CAS_STAND_STIFF","CAS_STAND_SLOUCH","CAS_STAND_BUFF"};
+                        try{posture_loops[v]=edit_bank->clip(kPosture[v],*edit_bind);}
+                        catch(const std::exception& e){std::cout<<"SCENE_POSE "<<kPosture[v]<<" unavailable: "<<e.what()<<'\n';}
                     }
-                    if(cas_scene){ // ==== Create-A-Skater ==== the posture poses of the gesture files (layered on a gesture only)
-                        std::ifstream posture_file(viewer::host::PauseMenuHost::cas_session().data_dir/"gestures"/(cas_female?"posture_female.casp":"posture_male.casp"),std::ios::binary);
-                        char posture_magic[4]{};std::uint32_t posture_header[3]{};
-                        if(posture_file.read(posture_magic,4)&&std::string_view(posture_magic,4)=="CASP"&&posture_file.read(reinterpret_cast<char*>(posture_header),sizeof posture_header)
-                           &&posture_header[1]==clip_bones&&posture_header[2]==3){
-                            cas_posture.resize(static_cast<std::size_t>(posture_header[2])*posture_header[1]);
-                            for(auto& q:cas_posture){float v[10];posture_file.read(reinterpret_cast<char*>(v),sizeof v);q.translation={v[0],v[1],v[2],1.f};q.rotation={v[3],v[4],v[5],v[6]};q.scale={v[7],v[8],v[9],1.f};}
-                            if(!posture_file)cas_posture.clear();
-                        }
+                    if(cas_scene){ // ==== Create-A-Skater ==== the posture poses of the gesture files (layered on a gesture only): cac_<gender>_wave.abin's
+                        // POSTURE_STIFF_POSE / _SLOUCH_ / _BUFF_ in record order, bone 0 and the bones a pose lacks identity (as bake_gestures.py wrote them)
+                        if(const auto* wave=cas_gesture_bank(std::string("cac_")+(cas_female?"female":"male")+"_wave",options.game_big_dir))try{
+                            cas_posture.clear();
+                            for(const char* name:{"POSTURE_STIFF_POSE","POSTURE_SLOUCH_POSE","POSTURE_BUFF_POSE"}){const auto p=wave->pose(name,true);cas_posture.insert(cas_posture.end(),p.begin(),p.end());}
+                            if(cas_posture.size()!=3*static_cast<std::size_t>(clip_bones))cas_posture.clear();
+                        }catch(const std::exception& e){std::cout<<"SCENE_POSE posture poses unavailable: "<<e.what()<<'\n';cas_posture.clear();}
                     }
                     update_cas_pose=[&,clip=std::move(clip),posture_loops=std::move(posture_loops)](double seconds){
                         if(cas_gesture.playing&&cas_gesture.bones==clip_bones){ // ==== Create-A-Skater ==== a gesture over the loop
@@ -8267,10 +8314,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();next_map=request;carried_loader=std::move(menu);break;
                 }
 
-                // Free Play skater picker. Outside the character-creator set, opening it carries the window to that set (private/cas/CreateSkater.skate,
-                // the retail DIST_CreateSakter model); inside it, B / Go Skate! return to the saved map (Go Skate! with the chosen pro).
+                // Free Play skater picker. Outside the character-creator set, opening it carries the window to that set (the retail DIST_CreateSakter
+                // model read from miscload.big at run time, assets/cas_set.hpp; the map path only names it, no file is read); inside it, B / Go Skate!
+                // return to the saved map (Go Skate! with the chosen pro).
                 static const std::filesystem::path cas_map="private/cas/CreateSkater.skate";
-                if(!scene_picker&&menu->in_spawn_skater()&&std::filesystem::exists(cas_map)){
+                if(!scene_picker&&menu->in_spawn_skater()&&cas_set_ready(options.game_big_dir)){
                     session.picker_transform=obo::board_pose::body_matrix(lab.body());
                     if(!session.active){session.career_map=options.map;session.career_character=character_model;session.career_transform=session.picker_transform;}
                     carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();
@@ -8304,37 +8352,20 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     std::cout<<"PLAY_MODE "<<request.physics_mode<<" (reloading the district with --physics-mode)\n";break;
                 }
                 // ==== Create-A-Skater ==== Edit Skaters > Edit Skater (StateCAC): the window goes to the character-creator set with the player's
-                // skater; there the FE state (assets/create_skater.hpp) edits the record in PauseMenuHost::cas_session and the skater is rebuilt
-                // whenever it changes (HOST: tools/cas/cas_build.py, the old project's CAC assembly; TU3 swaps the parts in place), the set
-                // reloading with it while Edit Skater resumes its menus. Finish (confirmed) builds the record's skater for the saved map.
+                // skater; there the FE state (assets/create_skater.hpp) edits the record in PauseMenuHost::cas_session and the skater's parts are
+                // swapped in place whenever it changes (cas_live_skater.hpp: the parts assembled in C++ from the game data, as TU3 swaps them),
+                // the set reloading only for a change of gender while Edit Skater resumes its menus. Finish (confirmed) builds the record's skater
+                // for the saved map. Everything comes from the game data at run time: the set (miscload.big), the animation (cac_edit_<gender>.abin,
+                // the gesture banks), the part data (createacharacter.big + DLC) and the Attrib collections (db.big). Without the live builder
+                // (no createacharacter.big / db.big + shaders_final.big) Edit Skater shows the skater it entered with and builds nothing (the old
+                // Python build, tools/cas/cas_build.py, is no longer run).
                 static std::uint64_t cas_shown_revision=0;
-                // A finished build, read on the build's thread: the skater and its own material maps (<stem>.materials / .native.s3matx).
-                struct CasBuilt{int rc=-1;std::optional<assets::SkaterModel> model;std::vector<assets::MaterialMap> maps;};
-                static struct{std::future<CasBuilt> job;std::uint64_t revision=0,seen=0;std::filesystem::path output;std::chrono::steady_clock::time_point changed{};}cas_build;
-                const auto cas_command=[](const std::filesystem::path& profile,const std::filesystem::path& out)->std::string{
-                    // the tools live in the development checkout: look here and in each parent folder (the playtest folder sits inside it)
-                    const auto find_up=[](const std::filesystem::path& relative){
-                        std::error_code ec;
-                        for(auto dir=std::filesystem::absolute(".",ec);!dir.empty();dir=dir.parent_path()){
-                            if(std::filesystem::exists(dir/relative,ec))return dir/relative;
-                            if(dir==dir.parent_path())break;
-                        }
-                        return std::filesystem::path{};
-                    };
-                    const auto python=find_up("skate 3 recomp/target/package-venv/Scripts/python.exe");
-                    auto script=find_up("tools/cas/cas_build.py");
-                    if(script.empty())script=find_up("skate 3 cpp/tools/cas/cas_build.py");
-                    if(python.empty()||script.empty())return {};
-                    return "\"\""+python.string()+"\" -B \""+script.string()+"\" \""+std::filesystem::absolute(profile).string()+"\" \""+std::filesystem::absolute(out).string()+"\"\"";
-                };
-                static const std::filesystem::path cas_set="private/cas/CreateSkater.skate",cas_custom="private/cas/custom.s3skater";
-                // The parts assembled in C++ from the game data (cas_live_skater.hpp; caches live for the process); the old Python
-                // build stays as the fallback when createacharacter.big or the bank inputs are missing.
+                static const std::filesystem::path cas_set="private/cas/CreateSkater.skate",cas_custom="private/cas/custom.s3skater"; // cas_set only names the set
                 auto& cas_live=cas_live_skater();static bool cas_live_initial=true;
                 if(cas_scene||menu->cas_open())open_cas_live(options.game_big_dir);
                 if(cas_live.ready())viewer::host::PauseMenuHost::cas_session().recipe_db=cas_live.db(); // ==== saves ==== Finish rebuilds the recipe
                 if(menu->take_cas_enter()){
-                    if(!std::filesystem::exists(cas_set))std::cout<<"CAS no character-creator set "<<cas_set.string()<<" (tools/cas/pack_createskater.py)\n";
+                    if(!cas_set_ready(options.game_big_dir))std::cout<<"CAS no character-creator set (the game's data/big/miscload.big)\n";
                     else{
                         auto& cas=viewer::host::PauseMenuHost::cas_session();cas.ensure_loaded();
                         const std::filesystem::path shown=std::filesystem::exists(cas_custom)&&cas_banks_current(cas_custom)?std::filesystem::absolute(cas_custom):character_model;
@@ -8352,8 +8383,19 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         const auto g=static_cast<std::size_t>(cas.gesture_request);cas.gesture_request=-1;
                         if(g<cas.gestures().size()){
                             const auto& clip=cas.gestures()[g].clip;
-                            const auto path=cas.data_dir/"gestures"/(std::string("cac_")+(cas.record.male?"male":"female")+"_"+clip+".clip");
-                            cas_gesture.playing=read_casc(path,cas_gesture);cas_gesture.start=scene_seconds;
+                            // miscload.big data/anim/gesture/cac_<gender>_<clip>.abin decoded at run time (cas_bank.hpp): its clip, bound to
+                            // CAC_MALE / CAC_FEMALE (the axe files carry no clip: nothing plays)
+                            cas_gesture.playing=false;
+                            if(const auto* bank=cas_gesture_bank(std::string("cac_")+(cas.record.male?"male":"female")+"_"+clip,options.game_big_dir))try{
+                                const auto names=bank->clip_names();
+                                const auto bind=bank->pose_named(cas.record.male?"CAC_MALE":"CAC_FEMALE",true);
+                                if(!names.empty()&&bind){
+                                    auto a=bank->clip(names.front(),*bind);
+                                    cas_gesture.bind=std::move(a.bind);cas_gesture.frames=std::move(a.samples);
+                                    cas_gesture.bones=a.bones;cas_gesture.count=a.frames;cas_gesture.fps=a.fps;cas_gesture.playing=true;
+                                }
+                            }catch(const std::exception& e){std::cout<<"CAS gesture "<<clip<<" unreadable: "<<e.what()<<'\n';}
+                            cas_gesture.start=scene_seconds;
                             std::cout<<"CAS gesture "<<clip<<(cas_gesture.playing?"":" (no clip)")<<'\n';
                         }
                     }
@@ -8396,47 +8438,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         else if(waited_for!=cas.swap_revision){waited_for=cas.swap_revision;since=cas_now;}
                         else if(cas_now-since>std::chrono::seconds(10)){std::cout<<"CAS swap "<<cas.swap_revision<<" never showed; input released\n";cas.shown_revision=cas.swap_revision;}
                     }
-                    if(cas.revision!=cas_build.seen){cas_build.seen=cas.revision;cas_build.changed=cas_now;}
-                    if(!cas_build.job.valid()&&cas.loaded&&cas.active&&cas.revision!=cas_shown_revision&&cas_now-cas_build.changed>std::chrono::milliseconds(250)){
-                        std::filesystem::create_directories("private/cas/preview");
-                        const auto stem=(std::filesystem::path("private/cas/preview")/("rev"+std::to_string(cas.revision))).string();
-                        {std::ofstream profile_file(stem+".txt");profile_file<<cas.profile_text();}
-                        const auto command=cas_command(stem+".txt",stem+".s3skater");
-                        if(command.empty()){std::cout<<"CAS build needs the old recomp project's package-venv and tools/cas/cas_build.py\n";cas_shown_revision=cas.revision;cas.shown_revision=cas.revision;}
-                        else{
-                            cas_build.revision=cas.revision;cas_build.output=std::filesystem::absolute(stem+".s3skater");
-                            cas_build.job=std::async(std::launch::async,[command,output=cas_build.output]{
-                                CasBuilt built;built.rc=std::system(command.c_str());
-                                if(built.rc==0&&std::filesystem::exists(output))try{
-                                    built.model=assets::load_skater_model(output);
-                                    const auto base=(output.parent_path()/output.stem()).string();
-                                    for(const char* suffix:{".materials.s3matx",".native.s3matx"})if(std::filesystem::exists(base+suffix)){
-                                        auto maps=assets::load_material_maps(base+suffix);built.maps.insert(built.maps.end(),std::make_move_iterator(maps.begin()),std::make_move_iterator(maps.end()));}
-                                }catch(const std::exception& e){std::cout<<"CAS build unreadable: "<<e.what()<<'\n';built.model.reset();}
-                                return built;});
-                            std::cout<<"CAS building revision "<<cas.revision<<'\n';
-                        }
-                    }
-                    if(cas_build.job.valid()&&cas_build.job.wait_for(std::chrono::seconds(0))==std::future_status::ready){
-                        auto built=cas_build.job.get();cas_shown_revision=cas_build.revision;cas.shown_revision=std::max(cas.shown_revision,cas_build.revision);
-                        if(built.rc!=0||!built.model)std::cout<<"CAS build failed (exit "<<built.rc<<")\n";
-                        else if(cas.active&&menu->cas_open()&&viewer.replace_character(std::move(*built.model),std::move(built.maps))) // in place, as TU3
-                            std::cout<<"CAS showing revision "<<cas_build.revision<<" in place\n";
-                        else if(cas.active&&menu->cas_open()){ // without a live character the set reloads with it
-                            carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();
-                            MapTravelRequest swap{};swap.scene=true;swap.scene_swap=true;swap.cas=true;swap.character=cas_build.output;
-                            next_map=swap;carried_loader=std::move(menu);
-                            std::cout<<"CAS showing revision "<<cas_build.revision<<" (menus";for(const int m:cas.fe.stack)std::cout<<' '<<m;std::cout<<")\n";break;
-                        }
+                    if(!cas_live.ready()&&cas.loaded&&cas.active&&cas.revision!=cas_shown_revision){ // no live builder: nothing rebuilds the skater
+                        std::cout<<"CAS revision "<<cas.revision<<" not built: the live skater needs the game's content/createacharacter.big, big/db.big and big/shaders_final.big\n";
+                        cas_shown_revision=cas.revision;cas.shown_revision=cas.revision; // FECASCallback: Edit Skater takes input again
                     }
                     if(menu->take_cas_exit()){ // Finish confirmed: the record's skater (no preview) becomes the player's
-                        if(cas_build.job.valid())cas_build.job.get();
                         {std::ofstream profile_file("private/cas/profile.txt");profile_file<<cas.profile_text(true);} // in-game twins (Correct goingIntoGame)
                         std::cout<<"CAS building the player's skater ...\n"<<std::flush;
-                        int rc=-1;
-                        if(cas_live.ready()&&cas_live.save(viewer::host::CasLiveSkater::parse(cas.profile_text(true)),cas_custom))rc=0;
-                        else{const auto command=cas_command("private/cas/profile.txt",cas_custom);rc=command.empty()?-1:std::system(command.c_str());}
-                        if(rc!=0)std::cout<<"CAS final build failed (exit "<<rc<<")\n";
+                        const int rc=cas_live.ready()&&cas_live.save(viewer::host::CasLiveSkater::parse(cas.profile_text(true)),cas_custom)?0:-1;
+                        if(rc!=0)std::cout<<"CAS final build failed"<<(cas_live.ready()?"":" (no live builder: the game data's createacharacter.big / db.big / shaders_final.big)")<<"\n";
                         // ==== saves ==== the CAS shutdown is done (825FAAF0 case 2; CaC::OnUpdate state 3 before PopState): later
                         // saves show the corner icon again (assets/save_icon_state.hpp)
                         assets::save_icon::set_central(false);
@@ -9723,6 +9733,7 @@ static std::optional<std::filesystem::path> launch_player_skater(const std::vect
         if(arguments[i]=="--dlc-dir"&&i+1<arguments.size())assets::set_dlc_root(arguments[i+1]); // ==== DLC ==== (cas_sources.hpp)
     }
     if(game_big_dir)assets::set_cas_createacharacter(assets::find_createacharacter_big(*game_big_dir)); // ==== DLC ==== the part data's base big
+    if(game_big_dir)assets::set_cas_game_data(*game_big_dir); // ==== Create-A-Skater ==== db.big (the Attrib collections), anim/ (the CAS banks)
     if(hidden&&!saved)return std::nullopt; // scripted diagnostics keep the default skater
     if(!game_big_dir&&std::filesystem::exists("../skate 3 data/game/data/big/db.big"))game_big_dir="../skate 3 data/game/data/big";
     if(!game_big_dir&&std::filesystem::exists("../data/big/db.big"))game_big_dir="../data/big";

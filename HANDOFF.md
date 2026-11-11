@@ -1,3 +1,30 @@
+EDIT SKATER FROM THE RETAIL FILES (2026-11-11, Claude side session, branch `cas-retail-direct` off main 8878408, worktree
+`..\skate3-cas-retail-direct`, build `.TESTING BUILDS\builds\cas-retail-direct`, launcher `.TESTING BUILDS\cas-retail-direct.bat`;
+user asked whether Edit Skater still uses "the weird convert pipeline"). NOT merged, not pushed.
+- Edit Skater / the Free Play picker set read nothing converted any more (research/CREATE_A_SKATER.md "Runtime data"):
+  - Attrib collections (sponsors, morphs, cameras, colours): db.big (assets/src/cas_attrib.cpp). Before: private/menu/cas/attrib.txt.
+  - The set: miscload.big DIST_CreateSakter (assets/src/cas_set.cpp, the water reader). Before: private/cas/CreateSkater.skate.
+  - Waiting / posture loops: data/anim/cac_edit_<gender>.abin, else the SHA-identical stock copy under --anim-assets.
+  - Gestures and posture poses: miscload.big (tools/deck_viewer/cas_bank.hpp). Before: the baked .clip / .casp files.
+  - The parts.txt fallback and the Python build fallback (tools/cas/cas_build.py) are removed.
+- Proof: skate3_cas_retail_tests and skate3_cas_bank_tests (new) compare with the converted files.
+  - Attrib: 612 collections, 13,496 fields identical.
+  - Set: field-identical (texels, 170 vertices bit-identical).
+  - Animation: 8 loops, 88 gesture clips, 2 posture tables bit-identical.
+  - ctest 167/167 serially (main's 165 + 2 new). cas_animation_owned_edit_idle races cas_animation_playback for one temp file
+    under `ctest -j2` (not this branch's change).
+  - Hidden captures on scratch playtest copies: "before" = main's exe with the converted files, "after" = this branch with
+    them removed. Edit Skater main, Body Shape and the T-shirt list are 0 px different with --no-world-textures (the set
+    in the RGBA form the packed file held). With the default stored set textures (BCn + mips, as the districts) 57-61% of the
+    pixels differ by at most 57 (7 on the T-shirt close-up). That is the set's texels and what shows through or reflects them;
+    the exact check is the RGBA mode.
+    research/CREATE_A_SKATER.md "Runtime data".
+- Shared code touched: animation_frames (new PartCoverage::leading; other coverages unchanged), world_district
+  (load_world_model_map, retail_frames switch), cas_sources (find_cas_game_file), memcard_save_tests (the CasSession check now
+  uses the cas_db + --db-big).
+- Not changed: thumbnails (cas-skater-photo's), private/cas/profile.txt default skater; the set keeps the packer's frames
+  (CasSetOptions::retail_frames false).
+
 MERGES + CLEANUP (2026-11-11, Claude coordinator; user: "can we merge and remove testing builds, world marker static" and
 "clean up the testing builds that we already merged like the frustum culling and world streaming and anything else"):
 - Merged into main: marker-static (41ee73b, clean) and world-dmos incl. dropper-held (fc14864). Conflicts: main.cpp keeps

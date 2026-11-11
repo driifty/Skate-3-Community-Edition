@@ -3,6 +3,7 @@
 // Every rule names its TU3 function; research/CREATE_A_SKATER.md has the evidence. HOST stand-ins are marked.
 #include "skate3/assets/create_skater.hpp"
 #include "skate3/assets/apt_script.hpp"
+#include "skate3/assets/attrib_vlt.hpp"
 #include "skate3/assets/cas_parts.hpp"
 #include "skate3/assets/cas_sources.hpp"
 #include "skate3/assets/cas_unlock_policy.hpp"
@@ -211,21 +212,24 @@ bool AttribDb::load(const std::filesystem::path& file) {
         Collection r{c[1], c[2], c[3] == "-" ? "" : c[3], c[4] == "-" ? "" : c[4], {}};
         for (std::size_t i = 5; i < c.size(); ++i) {
             const auto eq = c[i].find('=');
-            if (eq != std::string::npos) r.fields[c[i].substr(0, eq)] = c[i].substr(eq + 1);
+            if (eq != std::string::npos) r.fields[field_key(c[i].substr(0, eq))] = c[i].substr(eq + 1);
         }
         all_.push_back(std::move(r));
     }
-    by_name_.clear();
-    by_key_.clear();
-    for (std::size_t i = 0; i < all_.size(); ++i) {
-        by_name_.emplace(all_[i].cls + '\n' + all_[i].name, i);
-        by_key_.emplace(all_[i].cls + '\n' + std::to_string(hex64(all_[i].key)), i);
-    }
+    index();
     return !all_.empty();
 }
+void AttribDb::index() {
+    by_key_.clear();
+    for (std::size_t i = 0; i < all_.size(); ++i) by_key_.emplace(all_[i].cls + '\n' + std::to_string(hex64(all_[i].key)), i);
+}
+std::uint64_t AttribDb::key_of(std::string_view name) {
+    if (name.size() == 21 && name.starts_with("Hash_")) return hex64(name.substr(5));
+    return attrib_hash64(name);
+}
+std::string AttribDb::field_key(std::string_view name) { return attrib_hex_name(key_of(name)); }
 const Collection* AttribDb::find(std::string_view cls, std::string_view name) const {
-    const auto at = by_name_.find(std::string(cls) + '\n' + std::string(name));
-    return at == by_name_.end() ? nullptr : &all_[at->second];
+    return by_key(cls, key_of(name)); // an Attrib collection key is the hash of its name
 }
 const Collection* AttribDb::by_key(std::string_view cls, std::uint64_t key) const {
     const auto at = by_key_.find(std::string(cls) + '\n' + std::to_string(key));
@@ -237,8 +241,9 @@ std::vector<const Collection*> AttribDb::of_class(std::string_view cls) const {
     return out;
 }
 std::string AttribDb::field(const Collection& c, std::string_view name) const {
+    const auto key = field_key(name);
     for (const Collection* at = &c; at;) {
-        if (const auto i = at->fields.find(name); i != at->fields.end()) return i->second;
+        if (const auto i = at->fields.find(key); i != at->fields.end()) return i->second;
         at = at->parent.empty() ? nullptr : find(at->cls, at->parent);
     }
     return {};
@@ -1030,7 +1035,23 @@ bool CasSession::ensure_loaded() {
         std::cout << "CAS_PARTS part database " << sources->recipes[static_cast<std::size_t>(sources->chosen)].name << ": " << parts.parts.size()
                   << " parts, " << dlc << " DLC parts (" << listed << " of installed packs)\n";
     }
-    if ((!from_db && !parts.load(data_dir / "parts.txt")) || !attrib.load(data_dir / "attrib.txt")) return false;
+    // the game's own data only: the part database from createacharacter.big (+ DLC), the Attrib collections from db.big (no
+    // converted parts.txt / attrib.txt)
+    if (!from_db) {
+        std::cout << "CAS_PARTS no part database: Edit Skater needs the game's data/content/createacharacter.big\n";
+        return false;
+    }
+    if (db_big.empty()) db_big = find_cas_game_file("big/db.big");
+    try {
+        if (db_big.empty() || !attrib.load_db_big(db_big)) {
+            std::cout << "CAS_ATTRIB no cac_* collections: Edit Skater needs the game's data/big/db.big\n";
+            return false;
+        }
+    } catch (const std::exception& e) {
+        std::cout << "CAS_ATTRIB " << db_big.string() << " unreadable: " << e.what() << '\n';
+        return false;
+    }
+    std::cout << "CAS_ATTRIB " << attrib.all().size() << " cac_* / sponsor collections from " << db_big.string() << '\n';
     // FrontEndState_CaC ctor: AttribSysUtils::GetCollections(sponsor) 0x828DA0D8 keeps the leaf collections (none names them as
     // parent), ordered by collection key: the Brands filter list
     const auto sponsors = attrib.of_class("sponsor");
@@ -1251,7 +1272,7 @@ void CreateSkaterScreen::render(std::vector<render::UiVertex>& v, std::vector<re
 }
 
 void CreateSkaterScreen::on_prepare() {
-    if (!s_.ensure_loaded()) events.push_back("CreateSkater: no private/menu/cas/ (run tools/cas/cas_export.py)");
+    if (!s_.ensure_loaded()) events.push_back("CreateSkater: no part database / Attrib collections (the game data: content/createacharacter.big, big/db.big)");
 }
 void CreateSkaterScreen::on_open() { // OnEnter 0x825FB0F8, then SetScreenState(EditSkaterMain)
     s_.active = true;
