@@ -3,7 +3,11 @@
 // The pause crossbar's offline submenus, each the retail movie run by RetailScreen with the native side TU3's FE state
 // gives it (research/PAUSE_SUBMENUS.md has the evidence: FE states, natives, return shapes).
 #include "skate3/assets/retail_screen.hpp"
+#include "skate3/assets/trick_analyzer.hpp"
 #include <array>
+#include <optional>
+#include <span>
+#include <vector>
 
 namespace skate3::assets {
 
@@ -609,19 +613,49 @@ private:
     int state_ = 0, sent_ = -1;  // ManualMeterHUDData +16; the last SetScreenState
     double timer_ = 0.0;
 };
-// hud2/trickanalyser.swf (screen 42): after a trick, the gesture of its first input (gFETrickGuideGestures) animates in.
+// hud2/trickanalyser.swf (screen 42): TrickAnalyzerHUD (component 82669700, vtable 82305E7C) + TrickAnalyzerHUDData (hud_data
+// 0x1C bytes, vtable 823060F4). The component draws the stick trail in the movie's `trickanalyzer` custom control (mTrickAnalyzer),
+// one more quad every second render frame; once the whole trail is drawn the movie shows the gesture of the trick's first
+// input (SetScreenState 3 -> UpdateGesture -> TrickAnalyzer_GetTrickData). research/TRICK_ANALYZER.md.
 class TrickAnalyzerHud final : public RetailScreen {
 public:
     explicit TrickAnalyzerHud(std::shared_ptr<const AptMovieContext>);
-    void set_enabled(bool on);   // OnShow 0x82669878 SetScreenState(42, 1) / OnHide 0x826698D8 SetScreenState(42, 2)
-    void show_trick(std::string gesture, bool regular); // TrickAnalyzerHUDData::SetTrick 0x8266B560, then SetScreenState(42, 3)
+    void set_enabled(bool on);   // OnShow 0x82669878 SetScreenState(42, 1) / OnHide 0x826698D8 SetScreenState(42, 2); both restart the reveal
+    // TrickAnalyzerHUDData::SetTrick 0x8266B560: isRegular (+24); the gesture art of the trick's first input (nullopt: the trick
+    // has no scoring_trick record, the art stays); the trail's quad list when it has 2 samples or more (else the old one stays);
+    // then MakeDirty.
+    void set_trick(std::span<const std::array<float, 2>> samples_newest_first, std::optional<std::string> gesture, bool regular);
+    void reset_data();           // 0x8266B4D8 (no quads, no gesture, isRegular false) then MakeDirty: GameInputManager reset 82694A30
+    // One game tick: the component Tick 0x82669950 (new data restarts the reveal and, when the previous trail had been drawn
+    // completely, shows the new gesture at once), then on every second tick one TU3 render frame of 0x82669A08 (INFERRED: TU3
+    // renders at 30 fps against 60 game ticks per second).
+    void game_tick();
+    // player_tool_colours.trick_analyzer_user_gesture Hash_5CCF6D6EB3511F3D (0..255; the component divides by 255).
+    void set_colour(const std::array<float, 3>& rgb255);
     static std::string gesture_name(int input); // gFETrickGuideGestures (TU3 0x830273C8): 58 / 59 -> ""
     bool enabled() const { return enabled_; }
+    std::size_t trail_vertices() const { return quads_.size(); }  // data + 12
+    std::size_t drawn_vertices() const { return drawn_; }
+    bool trail_complete() const { return done_; }                // component + 60
+    const std::string& gesture() const { return gesture_; }
+    bool regular() const { return regular_; }
 protected:
     std::optional<AptValue> native(std::string_view object, std::string_view method, std::span<const AptValue> args) override;
+    bool custom_control(std::string_view type, const CustomControlDraw&) const override;
 private:
-    bool enabled_ = false, regular_ = true, pending_ = false; // pending: data arrived while hidden (Tick sends 3 once shown)
-    std::string gesture_;
+    void render_frame();         // 0x82669A08's counters (the drawing itself is custom_control)
+    // TrickAnalyzerHUDData
+    bool dirty_ = false;                       // + 4 (IsDirty 0x8281DE48, Reset 0x82659410, MakeDirty 0x82510C00)
+    std::vector<std::array<float, 4>> quads_;  // + 12 count, + 16 vertices
+    std::string gesture_;                      // + 20
+    bool regular_ = false;                     // + 24
+    // TrickAnalyzerHUD
+    bool enabled_ = false;                     // + 16
+    int revealed_ = 1, phase_ = 0;             // + 52 quads to draw, + 56 frame toggle
+    bool done_ = false;                        // + 60
+    std::size_t drawn_ = 0;                    // vertices the last render frame drew
+    std::uint32_t ticks_ = 0;
+    std::optional<std::array<float, 4>> colour_; // + 64..+ 72 and alpha 1.0
 };
 
 } // namespace skate3::assets

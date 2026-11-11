@@ -367,6 +367,7 @@ std::vector<GestureEvent> GestureInput::publish(std::array<std::array<float, 2>,
         const std::array<float, 2> raw{axes[s][0], -axes[s][1]};
         for (std::size_t c = 0; c < 2; ++c) samples[s][c] = std::fabs(raw[c]) < bits(0x3dcccccd) ? 0.0f : raw[c];
     }
+    samples_ = samples; // ==== trick analyzer ====
     std::vector<GestureEvent> events;
     bool held = false;
     for (const unsigned stick : {1u, 0u}) {

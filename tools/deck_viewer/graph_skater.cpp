@@ -1661,6 +1661,7 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     out.steering_balance = I.processed.balance;
     out.balance_2720 = I.processed.balance; // Processed2720 (grind manager)
     out.riding_fakie = skater.packet.riding_fakie;
+    out.regular_stance = skater.packet.regular_stance; // ==== trick analyzer ====
     out.riding_switch = skater.packet.riding_switch; // ==== scoring ==== stance for the Score2 takeoff/landing scales and the HUD
     out.push_contact = I.processed.push_contact;
     // REF truck steering for this tick's physics (steering.hpp). PhysicsGround runs
@@ -1771,6 +1772,10 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
         char text[96];
         std::snprintf(text, sizeof text, "%s stick%u strength %.2f", g.name.c_str(), g.stick, g.strength);
         out.gestures.emplace_back(text);
+    }
+    if (const auto& gi = I.listener.gestures()) { // ==== trick analyzer ====
+        out.right_stick_sample = gi->samples()[1];
+        for (const auto& g : intents.gestures) if (g.stick == 1) out.right_stick_matches.push_back(g.name);
     }
     for (const auto& p : intents.published)
         if (std::fabs(p.value) > .01f) out.intents.push_back(p.name + "=" + std::to_string(p.value));

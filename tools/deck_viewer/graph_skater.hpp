@@ -277,6 +277,10 @@ struct TickOutput {
     research::JumpAttributes jump;               // ProcessAnimAttributes jump subset of this tick
     std::vector<std::string> attribute_names;    // ordered AnimOutPhysIn attribute list (MG then tree)
     std::vector<std::string> gestures;           // flick recognitions this tick ("name stick strength")
+    // ==== trick analyzer ==== GameInputManager 82696030 / UpdateInput 826962D8 for the On Screen Help analyzer: the right stick
+    // as the recognisers saw it this tick (Y negated, dead zone) and the right-stick patterns they matched (FindMatch).
+    std::array<float, 2> right_stick_sample{};
+    std::vector<std::string> right_stick_matches;
     std::vector<std::string> intents;            // AG intents published this tick (name=value)
     std::string state, tree;                     // MotionGraph current state path and current tree
     std::string action_state;                    // ActionGraph current state path (--action-trace)
@@ -347,6 +351,7 @@ struct TickOutput {
     OffboardAttributes offboard; // ==== offboard ====
     bool riding_fakie{}; // the completed packet's byte 10372 (grind chromosome fakie 155)
     bool riding_switch{}; // ==== scoring ==== the completed packet's riding_switch (PhysicalStance second word)
+    bool regular_stance{}; // ==== trick analyzer ==== the packet's regular_stance (animation PhysOut +0x9E is_regular_stance)
     // Processed2640: -BodySpin attribute of this tick (KnownAir body spin input).
     float body_spin_2640{};
     std::array<float, 4> reckoning_heading{}; // ReckoningFrames heading (Reckoning1200)

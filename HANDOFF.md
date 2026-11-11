@@ -1,3 +1,33 @@
+TRICK ANALYZER (2026-11-11, Claude side session "Bug work", branch `trick-analyzer` off main d2b340c, worktree
+`..\skate3-trick-analyzer`, build `.TESTING BUILDS\builds\trick-analyzer`, launcher `.TESTING BUILDS\trick-analyzer.bat`; playtest
+654014 bug: "trick analyzer is really wrong": no flip for stance, no stick line). NOT merged, NOT pushed. Write-up with the TU3
+addresses and R / I / P labels: research/TRICK_ANALYZER.md; IDB copy `research/private/tu3/symbols/sk83_tu3-trickanalyzer.i64`,
+dumps `trickanalyzer1..13/`; run evidence `research/private/trick_analyzer/`.
+- TU3: GameInputManager (+112) keeps the dead-zoned right stick history (200, Y negated, 826962D8) and 16 right-stick match slots
+  (pattern, tick) while On Screen Help +0x9F is on; cMsgTrickBegun (0x714CAED3, GenerateScoringMessages 82DF0878, one per begun
+  scorable) -> 82693EA0: the first slot whose pattern maps (GestureTrickMapping, any group, normal or mirrored name) to the trick
+  gives the trail 82694260 (2 ticks after the match back in time, 5-tap mean, stops on the 5th still sample / 200); SetTrick
+  8266B560 = quad list x*50 -+ 2, y*50, the art of scoring_trick TrickButtonInputs[0], isRegular = is_regular_stance XOR
+  started_switched (+0x9E / record +0xB3; fakie does not flip). TrickAnalyzerHUD 82669A08 draws one more quad every second
+  rendered frame in the movie's `trickanalyzer` custom control, colour db.big player_tool_colours.trick_analyzer_user_gesture
+  (248, 148, 28), then SetScreenState 3 shows the art; 181 ticks after the trick (or at the next right-stick match) it clears.
+  Grabs / manuals / grinds never match a gesture (nothing changes for them).
+- Port: assets trick_analyzer.{hpp,cpp} (TrickAnalyzerInput + trick_analyzer_quads), TrickAnalyzerHud rewritten (data,
+  component, custom_control draw; the placeholder hiding is gone), GestureInput::samples(), graph_skater TickOutput
+  right_stick_sample / right_stick_matches / regular_stance, scoring ScoreEvent::switched, pause_menu_host trick_analyzer_input /
+  _begun / _tick (the old trick_analyzed, which showed any published trick's art at once with !--camera-goofy, is removed),
+  main.cpp per tick input -> scoring trick_begun -> HUD tick. Test aids: --trick-analyzer-trace, --natural-stance regular|goofy,
+  --record-only T1,T2 (with --record); --on-screen-help now wins over the save's settings (the profile used to overwrite it).
+  Scripts tools/deck_viewer/scripts/trick_analyzer.txt (normal) and trick_analyzer_switch.txt (180, fakie, switch).
+- Checked: new ctest trick_analyzer_tests (quads, trail start / clamps / add order / still stop / cap, slots, append, clears,
+  db.big colour). Hidden muted runs (University, scratch save copy, --record --record-only): regular normal = heelflip art
+  mirrored, goofy normal = kickflip, regular switch (after B_SWITCH) = kickflip, goofy switch = heelflip mirrored; in all four
+  the art arrow and the orange trail point the same way (sheet research/private/trick_analyzer/analyzer_stances_2026-11-11.png);
+  the clear at tick 347 (= 166 + 181) empties the circle; every run SHUTDOWN clean, 0 validation messages.
+  Fresh Release build of `.TESTING BUILDS\builds\trick-analyzer` clean; ctest 169/169 (-j 1; main's 168 + trick_analyzer_tests).
+- INFERRED / not done: TU3 renders at 30 fps (one quad every 4 game ticks here); quads drawn as (0,1,2)(0,2,3); 826941B8's second
+  condition and the handler's place in the frame not traced; the art still comes from private/menu/analyzer.txt (RETAIL_DIRECT
+  list); not compared with a TU3 capture.
 LONG FOLDER PATHS (2026-11-11, Claude side session, branch `long-paths` off main d2b340c; playtester bug: the game breaks when
 the playtest folder sits deep, e.g. Downloads\...\..., so the README told testers to unzip to C:\Games). MERGED into main as
 3ffe2d2 on the user's "merge and clean up your branch and folder" (2026-11-12; rebased onto d8d72b1 first), NOT pushed; the

@@ -233,6 +233,7 @@ struct ScoreEvent {
     float value2 = 0.f;
     bool tap = false;
     std::string name;     // collection name of the trick (trick events)
+    bool switched = false; // trick_begun: the scorable's started-switched flag (Scorable +0xBF, cMsgTrickBegun source +0xB3)
 };
 
 enum class MetricKind : std::uint8_t { air, manual, grind, powerslide, sequence, handplant };

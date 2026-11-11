@@ -42,7 +42,7 @@ Fixes to the shared Apt runtime found by these movies:
 | Options > Music Player | musicplayer/musicplayertest | 26 | MusicPlayerScreen | 45 songs (aud_playlists ipod_playlist), volume, Interactive / Playlist, edit mode, on/off (never empty), play marker | song names live in audio\music\ipod.mpf (not decoded): "Track N / Unknown Artist"; no audio playback |
 | Options > Game Settings | options/options | 45 | OptionsScreen | TU3 tables (36 rows 0x83026EC8, 13 screens 0x83026FE8, titles 0x83026E90), every value row, Play Mode, Video Calibration | settings persist for the session (carried across reloads), not to disk; popups (auto sign-in warning) not shown |
 | Game Settings > Video Calibration | options/videocal | 51 | VideoCalibrationScreen | three pages stepped by A / B | the final Yes/No popup: A finishes as Yes |
-| Learn > On Screen Help | (crossbar sub-options) + hud2/trickanalyser, hud2/manualmeter | 56 / HUD 42, 43 | crossbar sub-options, TrickAnalyzerHud, ManualMeterHud | toggles (+0x9F / +0xA1, mutually exclusive), the whole pause stack closes (0x8261EC50), HUD overlays driven per tick | trick-analyzer stick trail (native render 0x82669A08) not drawn; manual-meter skater flags INFERRED |
+| Learn > On Screen Help | (crossbar sub-options) + hud2/trickanalyser, hud2/manualmeter | 56 / HUD 42, 43 | crossbar sub-options, TrickAnalyzerHud, ManualMeterHud | toggles (+0x9F / +0xA1, mutually exclusive), the whole pause stack closes (0x8261EC50), HUD overlays driven per tick | trick analyzer ported (research/TRICK_ANALYZER.md); manual-meter skater flags INFERRED |
 | SinglePlayer > Call Skater | cas/spawnskater (mode 100) | 62 | SkateWithScreen | (earlier work: research/LIVING_WORLD.md) | - |
 | Create > skate.Park | (crossbar sub-options) + skatepark/parksetup | 58 | sub-options; parksetup movie | New Park / My Parks / Community / Tutorial (Tutorial only in Career, 0x8261DB48) | see "Not ported" |
 | Create > Replay Editor | replay2/replay_editor2, or replay2/replay_editor3 from the Skate.Create pack when CCF0007 is granted (REPLAY_EDITOR_SKATE_CREATE.md) | 12 | ReplayEditorScreen + host recorder | records the presentation at 30 fps (5400 frames, DataSysMan 82726170), timeline, play / pause (RB), scrub (LT / RT), start / end (D-pad), Pro Edit Menu (cameras, Speed, Shake) or with Skate.Create the channel panels (Y: Camera / Speed / Shake / Brightness / Contrast / Saturate / Tint, X menu, B quit), Follow / Tripod / Game cameras | living-world actors not recorded; markers / clips, free and advanced cameras, shake jitter, photos and export not ported; speed steps HOST |
@@ -83,12 +83,15 @@ Fixes to the shared Apt runtime found by these movies:
   1/2 (analyzer) and 7/6 (meter). Manual Meter: producer 0x8255E080 once per game tick, balance = -right stick Y of the tick's
   pad, states 0..3 with the 0.2 s rule, Tick 0x8266A310 -> SetState 1..5 and `_global.MeterForManualing.Update(int(b*100))`.
   "In a manual" = the ground tick's Balance attribute; "on the ground" = a ground tick ran (INFERRED flags). Trick Analyzer:
-  when the trick display publishes a trick, its first input (`private/menu/analyzer.txt`, scoring_trick TrickButtonInputs[0],
-  58/59 -> none) names the gesture; SetState(3) shows it. The native stick trail is not drawn (its placeholder rectangle in
-  `mTrickAnalyzer`, the `trickanalyzer` custom control, is hidden).
+  now ported from TU3 in full (2026-11-11, research/TRICK_ANALYZER.md): the right-stick history and match slots of
+  GameInputManager, cMsgTrickBegun -> 82693EA0 (only flick tricks a recorded gesture maps to), the stick trail 82694260 /
+  8266B560 drawn in the `trickanalyzer` custom control one quad every second frame (0x82669A08, db.big colour 248, 148, 28),
+  then SetState(3) shows the art of the trick's first input (`private/menu/analyzer.txt`, TrickButtonInputs[0], 58/59 -> none).
 - Stance: gesture_item mirrors the art (`_xscale` -100) when `PlayerStance_IsRegular()` / the data's isRegular is true; the
   kickflip art points to the goofy heelside ("flick on an angle towards your heelside"), so a regular player (the port's
   default; `--camera-goofy` = goofy) answers true. The trick guide and the analyzer now agree (kickflip: down, then up-left).
+  The analyzer's isRegular is the skater's is_regular_stance XOR the trick's started-switched flag (GenerateScoringMessages
+  82DF0B78; fakie does not flip it), not the guide's profile stance.
 
 ### Replay Editor (V for the movie and natives, HOST for the recorder)
 

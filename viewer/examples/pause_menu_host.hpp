@@ -40,6 +40,8 @@
 #include <Xinput.h>
 #include <algorithm>
 #include <array>
+#include <bit>
+#include <span>
 #include <chrono>
 #include <cmath>
 #include <deque>
@@ -561,15 +563,49 @@ public:
     bool replay_pad_seeded_=false; // replay_frame has handed the editor the pad it opened with (reset while the editor is closed)
     std::uint64_t replay_frames_=0;std::vector<std::uint64_t> replay_shots_;std::string replay_shot_dir_;
 
-    // ==== pause submenus ==== On Screen Help feeds: the Manual Meter per game frame (balance = -right stick Y), the Trick
-    // Analyzer when the trick display publishes a trick (its VLT identifier = the scoring_trick name).
+    // ==== pause submenus ==== On Screen Help feeds: the Manual Meter per game frame (balance = -right stick Y).
     void manual_meter_tick(float balance,bool in_manual,bool on_ground,double dt){if(manual_meter_)manual_meter_->feed(balance,in_manual,on_ground,dt);}
-    void trick_analyzed(std::string_view identifier){
-        if(!trick_analyzer_)return;
-        const auto found=analyzer_inputs_.find(identifier);
-        // isRegular (TrickAnalyzerHUDData +24, from scoring record byte 28; meaning not traced): the player's stance, as the guide uses.
-        trick_analyzer_->show_trick(assets::TrickAnalyzerHud::gesture_name(found==analyzer_inputs_.end()?0:found->second),!goofy_);
+    // ==== trick analyzer ==== TU3's Trick Analyzer (assets/trick_analyzer.hpp, research/TRICK_ANALYZER.md), fed once per game tick:
+    // 1. trick_analyzer_input: GameInputManager::Update 82696030 for the UI player: the right stick as the recognisers saw it
+    //    (UpdateInput 826962D8 history) and their matches (the 16 slots), the 180-tick clear; a reset clears the HUD data.
+    // 2. trick_analyzer_begun for each scorable that began this tick (cMsgTrickBegun, GenerateScoringMessages 82DF0878 -> 82693EA0).
+    // 3. trick_analyzer_tick: the HUD component (Tick 0x82669950, the trail reveal of 0x82669A08).
+    void trick_analyzer_input(const std::array<float,2>& sample,std::span<const std::string> matches){
+        if(trace_analyzer_)for(const auto& m:matches)std::cout<<"TRICK_ANALYZER match "<<m<<" tick "<<analyzer_input_.now()+1<<(settings_.trick_analyzer?"":" (analyzer off)")<<'\n';
+        if(analyzer_input_.tick(sample,matches,settings_.trick_analyzer)&&trick_analyzer_){trick_analyzer_->reset_data();
+            if(trace_analyzer_)std::cout<<"TRICK_ANALYZER reset tick "<<analyzer_input_.now()<<'\n';}
     }
+    // `identifier`: the begun scorable's native trick identifier (= its scoring_trick name); `regular_stance`: the skater's
+    // is_regular_stance (animation PhysOut +0x9E); `started_switched`: the scorable's switched flag (+0xB3); `maps`: does a
+    // gesture pattern map to that trick in any GestureTrickMapping group.
+    void trick_analyzer_begun(std::string_view identifier,bool regular_stance,bool started_switched,const assets::TrickAnalyzerInput::Maps& maps){
+        const auto samples=analyzer_input_.trick_begun(identifier,maps,settings_.trick_analyzer);
+        if(trace_analyzer_&&!samples)std::cout<<"TRICK_ANALYZER begun "<<identifier<<" tick "<<analyzer_input_.now()<<": no recorded gesture maps to it\n";
+        if(!samples||!trick_analyzer_)return;
+        // SetTrick 8266B560: TrickScoringSettings(trick) -> scoring_trick TrickButtonInputs[0] (58 / 59 -> 0) -> gFETrickGuideGestures;
+        // a trick without a scoring_trick record keeps the previous art.
+        std::optional<std::string> gesture;
+        if(const auto found=analyzer_inputs_.find(identifier);found!=analyzer_inputs_.end())gesture=assets::TrickAnalyzerHud::gesture_name(found->second);
+        // cMsgTrickBegun +28 = is_regular_stance ? started_switched : !started_switched (82DF0B78..0B9C); 82693EA0 passes
+        // isRegular = (+28 == 0) to SetTrick: the art follows the effective stance (regular XOR switch); fakie does not change
+        // it (nollie tricks carry their own gesture).
+        const bool flag28=regular_stance?started_switched:!started_switched;
+        trick_analyzer_->set_trick(*samples,gesture,!flag28);
+        if(trace_analyzer_){
+            std::cout<<"TRICK_ANALYZER trick "<<identifier<<" tick "<<analyzer_input_.now()<<" samples "<<samples->size()<<" vertices "
+                     <<trick_analyzer_->trail_vertices()<<" gesture "<<(trick_analyzer_->gesture().empty()?"-":trick_analyzer_->gesture())
+                     <<" regular_stance "<<regular_stance<<" switched "<<started_switched<<" isRegular "<<!flag28;
+            if(!samples->empty())std::cout<<" oldest "<<samples->back()[0]<<','<<samples->back()[1]<<" newest "<<samples->front()[0]<<','<<samples->front()[1];
+            std::cout<<'\n';}
+    }
+    void trick_analyzer_tick(){
+        if(!trick_analyzer_)return;
+        const bool was=trick_analyzer_->trail_complete();
+        trick_analyzer_->game_tick();
+        if(trace_analyzer_&&trick_analyzer_->trail_complete()&&!was)std::cout<<"TRICK_ANALYZER drawn "<<trick_analyzer_->trail_vertices()<<" vertices, gesture "
+            <<(trick_analyzer_->gesture().empty()?"-":trick_analyzer_->gesture())<<" isRegular "<<trick_analyzer_->regular()<<" tick "<<analyzer_input_.now()<<'\n';
+    }
+    void set_trick_analyzer_trace(bool on){trace_analyzer_=on;}
     const assets::GameSettings& game_settings()const{return settings_;}
     void report_submenus()const{
         auto report=[](const assets::RetailScreen& s){std::cout<<"SUBMENU "<<s.name()<<" missing native calls:";for(const auto& m:s.missing())std::cout<<' '<<m;std::cout<<'\n';
@@ -1139,6 +1175,15 @@ private:
         if(const auto context=load_movie("source/screens/hud2/trickanalyser")){
             try{trick_analyzer_=std::make_unique<assets::TrickAnalyzerHud>(context);configure_screen(*trick_analyzer_);trick_analyzer_->open();}
             catch(const std::exception& e){std::cerr<<"HUD TrickAnalyzer unavailable: "<<e.what()<<'\n';}
+            // ==== trick analyzer ==== the trail colour (component ctor 0x82669700): db.big player_tool_colours (class 0x0058105591BB96CB)
+            // trick_analyzer_user_gesture (0x9C94534A5628B11F) Hash_5CCF6D6EB3511F3D, a Vector3 0..255 (retail: 248, 148, 28).
+            if(trick_analyzer_&&sound_db)if(const auto* c=sound_db->find_collection(0x0058105591BB96CBull,0x9C94534A5628B11Full))
+                if(const auto f=sound_db->resolve_field(*c,0x5CCF6D6EB3511F3Dull);f&&f->value&&f->value->raw.size()>=12){
+                    std::array<float,3> rgb{};
+                    for(std::size_t k=0;k<3;++k){const auto* q=f->value->raw.data()+4*k;
+                        rgb[k]=std::bit_cast<float>(std::uint32_t(q[0])<<24|std::uint32_t(q[1])<<16|std::uint32_t(q[2])<<8|std::uint32_t(q[3]));}
+                    trick_analyzer_->set_colour(rgb);
+                }
             skate3::io::ifstream in(resolve_demo_asset("private/menu/analyzer.txt"));
             for(std::string line;std::getline(in,line);){
                 const auto a=line.find('\t'),b=a==std::string::npos?a:line.find('\t',a+1);
@@ -1693,6 +1738,8 @@ private:
     std::unique_ptr<assets::HudTimerScreen> hud_timer_;
     std::unique_ptr<assets::TrickAnalyzerHud> trick_analyzer_;
     std::map<std::string,int,std::less<>> analyzer_inputs_; // scoring_trick -> first input (private/menu/analyzer.txt)
+    assets::TrickAnalyzerInput analyzer_input_; // ==== trick analyzer ==== GameInputManager + 112
+    bool trace_analyzer_=false;
     assets::OptionsScreen* options_=nullptr;
     assets::GameSettings settings_;
     bool trace_screens_=false,goofy_=false;

@@ -389,6 +389,7 @@ struct ModuleImpl {
         s.begun = true;
         s.score = base_points(s) + s.score;
         emit(EventType::trick_begun, s.valid_id(), base_points(s), 0, false, s.name());
+        m.events_.back().switched = s.switched; // ==== trick analyzer ==== GenerateScoringMessages 82DF0B7C reads it
         return true;
     }
     // UpdateActiveScorable 82DA5EF0.

@@ -2212,17 +2212,67 @@ std::string TrickAnalyzerHud::gesture_name(int input) { return input > 0 && inpu
 void TrickAnalyzerHud::set_enabled(bool on) {
     if (on == enabled_ || !is_open()) return;
     enabled_ = on;
-    set_state(on ? 1 : 2);
-    // mTrickAnalyzer is the native `trickanalyzer` custom control (_type, stream 3728): the component draws the stick trail
-    // there (0x82669A08) instead of the clip's placeholder rectangle. The trail is not drawn here, so neither is the placeholder.
-    if (auto* control = player() ? player()->root().find("mTrickAnalyzer") : nullptr) control->for_each_child([](AptInstance& c) { c.set_visible(false); });
-    if (on && pending_) { set_state(3); pending_ = false; }
+    set_state(on ? 1 : 2); // the movie's Show(true / false): mBacker, mTrickAnalyzer (the trail's control) and mGestureAnim
+    revealed_ = 1; phase_ = 0; done_ = false; drawn_ = 0; // OnShow 0x82669878 / OnHide 0x826698D8: + 56 = 0, + 52 = 1, + 60 = 0
 }
-void TrickAnalyzerHud::show_trick(std::string gesture, bool regular) {
-    gesture_ = std::move(gesture);
-    regular_ = regular;
-    pending_ = true;
-    if (enabled_ && is_open()) { set_state(3); pending_ = false; } // the native stick trail (render 0x82669A08) is not drawn: the gesture shows at once
+void TrickAnalyzerHud::set_trick(std::span<const std::array<float, 2>> samples, std::optional<std::string> gesture, bool regular) {
+    regular_ = regular;                       // + 24 = a4 (82693EA0: cMsgTrickBegun +28 == 0)
+    if (gesture) gesture_ = std::move(*gesture); // + 20 = gFETrickGuideGestures[TrickButtonInputs[0]] when the scoring_trick exists
+    if (samples.size() > 1) quads_ = trick_analyzer_quads(samples);
+    dirty_ = true;                            // vtable + 16 MakeDirty
+}
+void TrickAnalyzerHud::reset_data() {
+    quads_.clear(); gesture_.clear(); regular_ = false; // 0x8266B4D8 (its own vtable + 12 clears the dirty flag)
+    dirty_ = true;                                      // 82694A30 then calls MakeDirty
+}
+void TrickAnalyzerHud::set_colour(const std::array<float, 3>& c) {
+    constexpr float k = 0.003921569f; // 0x82140F5C = 1 / 255
+    colour_ = std::array<float, 4>{c[0] * k, c[1] * k, c[2] * k, 1.f};
+}
+void TrickAnalyzerHud::game_tick() {
+    if (!is_open()) return;
+    // Tick 0x82669950: only while shown, when the data is dirty.
+    if (enabled_ && dirty_) {
+        if (done_) set_state(3); // the previous trail was drawn completely: UpdateGesture now (the new gesture, or gestureOff)
+        phase_ = 0; revealed_ = 1; done_ = false; drawn_ = 0;
+        dirty_ = false;          // vtable + 12
+    }
+    if (enabled_ && (++ticks_ & 1u) == 0u) render_frame();
+}
+void TrickAnalyzerHud::render_frame() {
+    // 0x82669A08, per rendered frame of the custom control: nothing without a trail (data + 16 null).
+    if (quads_.empty()) { drawn_ = 0; return; }
+    if (phase_ >= 1) { phase_ = 0; ++revealed_; } else ++phase_;
+    const std::size_t count = quads_.size();
+    std::size_t n = 4u * static_cast<std::size_t>(revealed_);
+    if (n == count) { done_ = true; set_state(3); } // the whole trail is drawn: SetScreenState(42, 3) -> UpdateGesture
+    drawn_ = std::min(n, count);
+}
+bool TrickAnalyzerHud::custom_control(std::string_view type, const CustomControlDraw& d) const {
+    // CustomControlRender 0x825D4828: `trickanalyzer` -> the HUD instance's component vtable + 20 (0x82669A08) with the Apt
+    // VertexMatrix, so the vertices are the control's local units; nothing at all while ColourScale.a <= 0. The component draws
+    // Draw_QuadList 0x824FA4A0 (PRIMTYPE_QUAD_LIST, non-indexed) in one colour, alpha 1.0, not scaled by the movie's alpha.
+    // The control's placeholder shape is never drawn (the custom control replaces the sprite).
+    if (type != "trickanalyzer") return false;
+    if (d.alpha <= 0.f || drawn_ < 4) return true;
+    const std::array<float, 4> c = colour_.value_or(std::array<float, 4>{0.f, 0.f, 0.f, 1.f}); // flt_830D0850 (0, 0, 0)
+    constexpr std::uint32_t untextured = 0xFFFFFFFFu;
+    const auto first = static_cast<std::uint32_t>(d.vertices.size());
+    const auto put = [&](const std::array<float, 4>& p) {
+        render::UiVertex v;
+        d.place(p[0], p[1], v);
+        v.uv[0] = v.uv[1] = 0.f;
+        for (std::size_t k = 0; k < 4; ++k) v.colour[k] = c[k];
+        v.texture = untextured;
+        d.vertices.push_back(v);
+    };
+    // Each quad (v0, v1, v2, v3) as the triangles (v0, v1, v2) and (v0, v2, v3) (INFERRED: Xenos quad list as Xenia expands it).
+    for (std::size_t q = 0; q + 3 < drawn_; q += 4) {
+        put(quads_[q]); put(quads_[q + 1]); put(quads_[q + 2]);
+        put(quads_[q]); put(quads_[q + 2]); put(quads_[q + 3]);
+    }
+    d.batches.push_back({first, static_cast<std::uint32_t>(d.vertices.size()) - first, false});
+    return true;
 }
 std::optional<AptValue> TrickAnalyzerHud::native(std::string_view object, std::string_view method, std::span<const AptValue>) {
     if (object == "HUDComponents" && method == "TrickAnalyzer_GetTrickData") return array({AptValue::of(gesture_), AptValue::of(regular_)}); // 0x82663350
