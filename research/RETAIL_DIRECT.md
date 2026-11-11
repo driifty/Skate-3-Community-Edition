@@ -31,6 +31,10 @@ Update this file when an item is fixed. Mark it done with the commit, or delete 
 - **CAS item thumbnails** `private/menu/cas/thumbs` (from fedynamic.big): DONE (cas-skater-photo, 2026-11-11): read from
   big/fedynamic.big `data/fe/cas/*.rx2` at run time (pause_menu_host.hpp `cas_image_bytes`); the folder is no longer read.
   The Edit Skaters card photo is retail-direct too (research/CAS_SKATER_PHOTO.md).
+- **Park Setup pictures** `work/retail-ui/authored/source/images/skatepark` (from fedynamic.big, base lots only): DONE
+  (park-setup-pictures, 2026-11-11): read from big/fedynamic.big and the DLC packs' `data/fe/source/images/skatepark/*.rx2` at
+  run time (pause_menu_host.hpp `load_park_setup_pictures`; research/PARK_SETUP_PICTURES.md); the folder is no longer read.
+  The rest of `work/retail-ui` (the medium FE row below) is unchanged.
 
 ## Small: remove the fallback or read one more entry
 
