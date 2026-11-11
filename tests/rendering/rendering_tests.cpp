@@ -2,6 +2,7 @@
 // No GPU, window or Vulkan device is used.
 #include "skate3/collision.hpp"
 #include "skate3/assets/apt_renderer.hpp"
+#include "skate3/render/animation_time.hpp"
 #include "skate3/render/camera.hpp"
 #include "skate3/render/collision_mesh.hpp"
 #include "skate3/render/gizmos.hpp"
@@ -647,6 +648,28 @@ void test_native_world_bindings() {
     require(data.materials[1].environment==1&&data.materials[2].environment==1&&data.materials[3].environment==0,"Reflective cube descriptor IDs stay distinct from 2D texture IDs");
     for(std::size_t i=1;i<=3;++i)require(data.materials[i].reserved[1]==3&&(data.materials[i].flags&visual_material_flags::native_world),"Map input bank stays in map texture namespace when an actor is appended");
     require(data.materials[4].reserved[1]==5&&!(data.materials[4].flags&visual_material_flags::native_world),"Appended actor bank rebases independently and never selects world ALU");
+}
+// research/UV_SCROLL_TICKER.md: a scrollincandescent material keeps its pixel path and gets the UV scroll flag with its bank.
+void test_uv_scroll_material() {
+    assets::SkateMap map;map.materials.resize(2);map.textures.resize(3);
+    map.textures[2].width=256;map.textures[2].height=1; // input bank (id 3)
+    map.materials[0].uv_scroll_params=3;map.materials[0].retail.emplace().family=14u;
+    map.materials[1].native_world_params=3;map.materials[1].retail.emplace().family=1u;
+    const auto data=build_visual_map(map);
+    require(data.materials[1].reserved[1]==3&&(data.materials[1].flags&visual_material_flags::uv_scroll)&&
+            !(data.materials[1].flags&visual_material_flags::native_world),"A UV scroll material carries its bank without selecting a native program");
+    require(!(data.materials[2].flags&visual_material_flags::uv_scroll),"Other world materials do not scroll");
+}
+// RECOVERED rule of Sk8::WorldPresentation::Update 0x82791628 (render::world_presentation_step).
+void test_world_presentation_step() {
+    const float k=std::bit_cast<float>(0x3C888889u);
+    require(world_presentation_step(65.f,1.f,64.f,1.f)==k,"One 60 Hz frame steps 0.016666668");
+    require(world_presentation_step(66.f,0.f,64.f,1.f)==k,"Frame and fraction add before the 1/60 scale");
+    require(world_presentation_step(78.f,.5f,64.f,.25f)==(.25f+14.f)*k,"Fourteen frames still step");
+    require(world_presentation_step(79.f,0.f,64.f,0.f)==0.f&&world_presentation_step(49.f,0.f,64.f,0.f)==0.f,"A jump of 15 frames either way steps 0");
+    require(world_presentation_step(64.f,.25f,64.f,.75f)==.5f*k,"A backward fraction steps its magnitude (fsel abs)");
+    require(world_presentation_step(64.f,1.f,64.f,1.f)==0.f,"A held clock steps 0");
+    require(presentation_frame_float(16777217u)==16777216.f,"The frame word rounds to float like fcfid + frsp");
 }
 void test_rigid_board() {
     assets::SkaterModel model;
@@ -1527,6 +1550,8 @@ int main() {
         test_university();
         test_glass_materials();
         test_native_world_bindings();
+        test_uv_scroll_material();
+        test_world_presentation_step();
         test_shrub_and_water_materials();
         test_rigid_board();
         test_native_material_inputs();

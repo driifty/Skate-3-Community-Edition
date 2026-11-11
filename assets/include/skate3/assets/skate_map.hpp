@@ -69,6 +69,10 @@ struct SkateMaterial {
     std::vector<std::uint8_t> retail_definition; // raw v12+ retail block, empty if absent
     std::optional<RetailMaterial> retail;        // decoded form of retail_definition
     std::uint32_t native_world_params{}; // HOST bank attachment; not a wire field
+    // HOST bank attachment, not a wire field: a material of TU3's `scrollincandescent` effect (incandescent.backlituvscroll) whose
+    // scrollincandescent_defaultVS UV scroll map.vert runs. The bank (viewer/src/retail_world.cpp) holds i_uAnimationSpeed /
+    // i_vAnimationSpeed in words 28 / 29 (research/UV_SCROLL_TICKER.md).
+    std::uint32_t uv_scroll_params{};
     // HOST (skate.Park piece instance, merge_skate_object): the piece's stored paint tint (park block A r, g, b), TU3's
     // i_tint_colour of the environmentpark programs. Not a wire field; nullopt for everything else.
     std::optional<std::array<float, 3>> park_tint;

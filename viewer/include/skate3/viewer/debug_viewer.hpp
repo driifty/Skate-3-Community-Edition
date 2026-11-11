@@ -335,6 +335,10 @@ public:
     void set_status(std::string);
     // HOST user exposure from the next frame on: linear scale 2^EV (1 = the retail image); see render::FrameParams::user_exposure.
     void set_user_exposure(float scale);
+    // The presentation clock for the NEXT frame: the 60 Hz sim frame count and the interpolation fraction the drawn poses use. TU3's
+    // Sk8::WorldPresentation::Update 0x82791628 steps g_fAnimationTime (the UV scroll of scrollincandescent materials, the water) by its
+    // change (research/UV_SCROLL_TICKER.md). Without it the viewer steps the time by the frame's real time (HOST).
+    void set_presentation_clock(std::uint32_t frame, float fraction);
 
     // Frontend integration: decoded original RX2 textures and authored APT batches.
     void upload_ui_textures(std::span<const assets::SkateTexture>);

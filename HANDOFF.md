@@ -1,3 +1,32 @@
+STADIUM TICKER SCROLL (2026-11-11, Claude side session; branch `ticker` off main d2b340c, worktree `..\skate3-ticker`, build
+`.TESTING BUILDS\builds\ticker`, launcher `.TESTING BUILDS\ticker.bat`; user: University's "PORT CARVERTON LAND SHARKS" band is
+static, "should move", suspected a missing material). NOT merged, NOT pushed. Write-up with TU3 addresses and R / I / H labels:
+research/UV_SCROLL_TICKER.md.
+- Cause: the band's meshes use `incandescent.backlituvscroll` (effect `scrollincandescent`); TU3 scrolls it in the VERTEX shader
+  (scrollincandescent_defaultVS: o0.xy = uv0 + g_fAnimationTime.x * (i_uAnimationSpeed.x, i_vAnimationSpeed.x)). The port drew it
+  with the stored UVs. Not marquee.big (that is the pro / AI character recipes). Speeds per instance = the mesh material's RX2
+  floats uAnimationSpeed / vAnimationSpeed (University: 0.25 / 0 on all 5 materials; zero default 0x8307DF80; instance code
+  0x82CE4EF8 / bind 0x82CE4E60). g_fAnimationTime = device parameter 0xE5A76988 at XBox2GraphicsMan+0x443D0, written only by
+  Sk8::WorldPresentation::Update 0x82791628: += |((fraction - prev) + (frame - prevFrame)) / 60| of the presentation's 60 Hz clock
+  (0 for a jump of 15+ frames), no wrap; the same step drives the PCA water.
+- Port: viewer/src/retail_world.cpp (speeds -> world bank words 28 / 29, SkateMaterial::uv_scroll_params, `UV_SCROLL` log with
+  bounds), renderer visual_map (flag uv_scroll, bit 11), map.vert (the scroll; reads the frame block's g_fAnimationTime =
+  `water_time`, offset 336; binding 10 now vertex-visible), renderer/include/skate3/render/animation_time.hpp (the 0x82791628 step),
+  DebugViewer::set_presentation_clock + tools/deck_viewer/main.cpp (completed ticks + alpha each frame). The water's time and PCA
+  frames now follow the same game clock (they stop while paused, as the band). Hosts that never set a clock keep real time (HOST).
+  The band's pixel shading is unchanged (diagnostic path). No new runtime input; nothing converted.
+- Checked: fresh Release build of `.TESTING BUILDS\builds\ticker` clean; ctest 168/168 (-j 1; rendering_scene has the new
+  test_uv_scroll_material / test_world_presentation_step). The hidden runs below used the branch build from just before the step
+  was moved into animation_time.hpp (same arithmetic; the final exe's re-run was skipped because the user had the playtest open).
+  Hidden runs (`--hidden --mute-audio --no-controller --no-character`,
+  scratch profile, University from worldDIST_University.big): `--fixed-camera 325,91,-70 366,88,-60` + `--record` of an idle
+  300-tick script (one tick per frame): the text scrolls right to left, reads correctly; frames N ticks apart differ for every N
+  tried except N = 240 (4 s = 1 / 0.25 UV/s), where the band matches to 2 levels. Live play: 2 ticks per hidden frame, time held
+  while paused, resumes after back. Evidence: research/private/ticker-2026-11-11/ (band_sheet.png, frame_00060 / 00120.png).
+- Not done / follow-ups: treeanimate / vertexanimate VS also read g_fAnimationTime (the port freezes treeanimate at 0); the
+  incandescent pixel programs are not in the native world set; NIS time branch and g_fAnimationTime.y not ported; DLC worlds and
+  skate.Park scroll materials not searched; not compared with retail footage.
+
 EDIT SKATER PHOTO OFF SCREEN (2026-11-11 / 12, Claude side session, branch `cas-photo-offscreen`; playtest 654014 bug: "when Edit
 Skater finishes, the game briefly flashes the skater photo on screen. Retail never shows it"). MERGED into main as b9ed530
 (user 2026-11-12: "merge and clean up your branch and folder"; rebased onto 69a775b first as d2250e2 + 83d2875), NOT pushed. Branch,

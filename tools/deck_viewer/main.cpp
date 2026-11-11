@@ -8332,6 +8332,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             g_pads=std::make_unique<skate3::input::pad::Manager>(pad_options);
         }
         double accumulator = session.active?lab.timestep():0.0; // publish a gameplay pose before revealing a newly entered Free Play session
+        // ==== g_fAnimationTime ==== the presentation clock handed to the viewer each frame: completed 60 Hz ticks (wrapping like TU3's
+        // 32-bit frame word) and the drawn poses' phase (research/UV_SCROLL_TICKER.md, DebugViewer::set_presentation_clock).
+        std::uint32_t presentation_ticks=0;
         // ==== worlds ==== an in-place teleport (Challenge Map location / mission in this world, a same-world walk-in teleport): the same
         // reset as T (without the game owner's ResetSystems / prediction / board reset the physical skater stayed at the old spot and wiped
         // out, pose error ~ the teleport distance, a few ticks later), facing the locator when it has one (Actor::Teleport takes the
@@ -9462,6 +9465,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             const bool replay_cut=reset_since_snapshot; // ==== replay editor ==== a reset is a cut in the recording
             if(reset_since_snapshot)capture_previous();
             const float alpha=held||!interpolate_poses?1.f:static_cast<float>(std::clamp(accumulator/step,0.0,1.0));
+            presentation_ticks+=static_cast<std::uint32_t>(steps);
+            viewer.set_presentation_clock(presentation_ticks,alpha); // TU3 WorldPresentation::Update 0x82791628 steps g_fAnimationTime by its change
             const auto deck_index=lab.full_board()?6u:0u;const auto& previous_deck=previous_board[deck_index];
             std::optional<FreeFlyCamera> frame_camera; // ==== replay editor ==== this frame's gameplay camera, recorded
             if(camera_rig&&camera_started){ // presentation: interpolate the tick-rate camera with the same phase as the bodies

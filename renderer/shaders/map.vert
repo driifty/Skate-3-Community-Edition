@@ -17,6 +17,10 @@ layout(location = 5) in vec3 in_normal;
 layout(location = 6) in vec4 in_tangent; // int8 frame: xyz tangent, w handedness (0 when absent)
 layout(location = 12) in float in_binormal_z; // S3SKTR05 aliases the final four vertex bytes as float
 
+// The frame block (map.frag ShadowFrame, binding 10): only g_fAnimationTime, its `water_time` member (GraphicsMan+0x443D0, device
+// parameter 0xE5A76988, written by Sk8::WorldPresentation::Update 0x82791628; vk_renderer.cpp ShadowUniform asserts the offset).
+layout(set = 0, binding = 10, std140) uniform ShadowFrame { layout(offset = 336) vec4 water_time; } s3_frame;
+
 layout(push_constant) uniform Push {
     mat4 view_projection;
     vec4 camera_position;
@@ -69,6 +73,26 @@ void main() {
         // The converted map stores B in its signed-byte frame, not T.
         native_n=in_normal;native_b=in_tangent.xyz;
         native_t=cross(native_b,native_n)*in_tangent.w;
+    }
+    if((materials[3u*in_material+1u].w&2048u)!=0u){
+        // visual_material_flags::uv_scroll. RECOVERED, TU3 scrollincandescent_defaultVS (shaders_final.big, translated listing):
+        //   10  mul r1.x, c9.xxxx, c7.xxxx      g_fAnimationTime.x * i_uAnimationSpeed.x
+        //   11  maxs r0._, c9.xx                (g_fAnimationTime.x)
+        //   12  muls_prev r1._y__, c8.x         * i_vAnimationSpeed.x
+        //   13  add r1.xy__, r1.xyyy, r0.yzzz   + the first uv set
+        //   14  max o0, r1, r1                  o0 = (scrolled uv, second uv set)
+        // A product then a sum (no fused multiply-add). The bank (viewer/src/retail_world.cpp) holds the material's speeds in words 28
+        // / 29. HOST bridge: this uv is TU3's (u, 1 - v) (map.frag native inputs[0]), so the v term is subtracted here.
+        uint profile=materials[3u*in_material+2u].w;
+        uint index=(in_material-1u)*96u+28u;
+        float speed_u=uintBitsToFloat(packUnorm4x8(texelFetch(sampler2D(textures[nonuniformEXT(profile)],samplers[0]),ivec2(index%256u,index/256u),0)));
+        index+=1u;
+        float speed_v=uintBitsToFloat(packUnorm4x8(texelFetch(sampler2D(textures[nonuniformEXT(profile)],samplers[0]),ivec2(index%256u,index/256u),0)));
+        precise float du=s3_frame.water_time.x*speed_u;
+        precise float dv=s3_frame.water_time.x*speed_v;
+        precise float u=in_uv.x+du;
+        precise float v=in_uv.y-dv;
+        uv=vec2(u,v);
     }
     if((materials[3u*in_material+1u].w&128u)!=0u){
         uint profile=materials[3u*in_material+2u].w;

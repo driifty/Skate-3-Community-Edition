@@ -241,6 +241,11 @@ See `research/SKATE2_REFERENCE.md` for the inspected source map and limitations.
   `--no-world-textures` keeps the package's RGBA for comparisons. Time load / pipeline numbers WITHOUT `--validation` (the layer
   adds ~1.3 s to the map pipelines); count validation messages in separate runs. New code that needs a district map should test
   `viewer::map_available(path)`, not `std::filesystem::exists(path)`.
+- g_fAnimationTime (2026-11-11, branch `ticker`, research/UV_SCROLL_TICKER.md): `FrameParams::water_time` IS TU3's g_fAnimationTime
+  (XBox2GraphicsMan+0x443D0), one clock for the water, the vertex-shader UV scroll of `scrollincandescent` materials (University's
+  stadium ticker) and, when ported, treeanimate / vertexanimate. It steps by Sk8::WorldPresentation::Update 0x82791628's rule
+  (render::world_presentation_step) from the host's 60 Hz tick count + pose alpha (`DebugViewer::set_presentation_clock`), so it stops
+  while the game is held. A new host that draws the world should set that clock (without it the viewer falls back to real time).
 - Back-face culling (2026-11-04): TU3's cull state is per effect / technique / pass, never per material (research/CULLING.md).
   World effects cull back faces (Xenos cullmode 5 = VK BACK here) except tree / treeanimate / vertexanimate / trafficlight /
   park alpha test; `environmentsimple.alphatest` DOES cull, and the user chose to keep that (no host two-sided exception,

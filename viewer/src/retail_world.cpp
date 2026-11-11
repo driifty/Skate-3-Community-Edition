@@ -196,6 +196,8 @@ RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std:
     auto number=[&](std::size_t row,unsigned index,float value){if(!std::isfinite(value))throw std::runtime_error("world: nonfinite input");word(row,index,std::bit_cast<std::uint32_t>(value));};
     auto four=[&](std::size_t row,unsigned index,const auto& values){for(unsigned i=0;i<4;++i)number(row,index+i,values[i]);};
     std::vector<std::size_t> selected;
+    std::vector<std::size_t> scrolling; // ==== UV scroll ==== scrollincandescent materials (bank words 28 / 29)
+    std::set<std::pair<float,float>> scroll_seen;
     constexpr const char* roles[]{"diffuse","lightmap","normal","specular","decal","detail","macrooverlay","noise","normal2"};
     // ==== skate.Park pieces ==== (environmentpark{decal,diffuse,alphatest}_defaultPS). Their inputs are loaded on the first such
     // material, so a world without park pieces (University) is untouched. The projected lightmap texture follows the bank.
@@ -369,6 +371,22 @@ RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std:
             word(i,31,0x53335732u);selected.push_back(i);++(default_ok?dmo_default:dmo_park_only);
             continue;
         }
+        if(*material->effect=="scrollincandescent"){
+            // ==== UV scroll ==== (research/UV_SCROLL_TICKER.md; the University stadium's "PORT CARVERTON LAND SHARKS" band). RECOVERED:
+            // scrollincandescent_defaultVS (shaders_final.big) writes o0.xy = uv0 + g_fAnimationTime.x * (i_uAnimationSpeed.x,
+            // i_vAnimationSpeed.x) (ucode 10..14); the effect's generated instance SetParameter 0x82CE4EF8 keeps a pointer to each
+            // speed the instance supplies (FNV-1 0xD9C283E5 / 0x9E32E162), else to the zero vector 0x8307DF80, and its bind
+            // 0x82CE4E60 copies them to VS c7 / c8. The instance's values are the mesh material's own float parameters
+            // uAnimationSpeed / vAnimationSpeed (the RX2 material table, w1 = 0x20000, read by assets/world_district.cpp), as for
+            // i_detailNormalUVScale / detailNormalUVScale (INFERRED name mapping: the i_ prefix of the effect's instance inputs).
+            // Its pixel program (identical to baseincandescent_defaultPS) is not ported: map.frag keeps the diagnostic shading.
+            float speed[2]{};
+            for(unsigned k=0;k<2;++k){const auto* p=r.parameter(k?"vAnimationSpeed":"uAnimationSpeed");if(p&&!p->values.empty())speed[k]=std::stof(p->values.front());}
+            number(i,28,speed[0]);number(i,29,speed[1]);
+            scrolling.push_back(i);
+            if(scroll_seen.insert({speed[0],speed[1]}).second)
+                std::cout<<"UV_SCROLL "<<r.shader<<" (effect scrollincandescent) uAnimationSpeed "<<speed[0]<<" vAnimationSpeed "<<speed[1]<<" [first material "<<m.name<<"]\n";
+        }
         const auto program=*material->effect+"_defaultPS";if(!supported.contains(program))continue;
         const bool park=program.starts_with("environmentpark");
         // material_water default / flowing / alpha / flowingalpha (effects water, flowingwater, wateralpha, flowingwateralpha): the
@@ -498,6 +516,17 @@ RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std:
     }
     if(selected.empty())throw std::runtime_error("world: no supported original pixel programs");
     map.textures.push_back(std::move(bank));for(auto i:selected)map.materials[i].native_world_params=bank_id;
+    for(auto i:scrolling)map.materials[i].uv_scroll_params=bank_id;
+    if(!scrolling.empty()){
+        // The scrolling geometry's world bounds (a fixed camera for checks: research/UV_SCROLL_TICKER.md). Vertex material ids are one-based.
+        std::vector<bool> scroll_material(map.materials.size()+1);for(auto i:scrolling)scroll_material[i+1]=true;
+        std::array<float,3> lo{1e30f,1e30f,1e30f},hi{-1e30f,-1e30f,-1e30f};std::size_t n=0;
+        for(const auto& v:map.geometry.vertices)if(v.material<scroll_material.size()&&scroll_material[v.material]){
+            ++n;for(unsigned k=0;k<3;++k){lo[k]=std::min(lo[k],v.position[k]);hi[k]=std::max(hi[k],v.position[k]);}
+        }
+        std::cout<<"UV_SCROLL materials="<<scrolling.size()<<" vertices="<<n<<" bounds "<<lo[0]<<','<<lo[1]<<','<<lo[2]<<" .. "<<hi[0]<<','<<hi[1]<<','<<hi[2]
+                 <<" (scrollincandescent_defaultVS uv + g_fAnimationTime.x x speed; map.vert)\n";
+    }
     // The characters' `skatepark` programs read the park world's projected lightmap too (research/SHADOWS.md 10): a park world
     // without park / DMO materials loads it here (the base db.big lookup first, so an open world never scans the DLC vaults for it).
     const bool park_lightmap=park_materials>0||(park_state==0?(park_lightmap_in(db,map.name).has_value()&&park_ready()):park_state>0);
