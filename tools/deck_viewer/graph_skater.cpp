@@ -1371,7 +1371,7 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     // ==== end plants ====
     // ==== offboard attribute subset (scalar_attributes.rs / extended_attributes.rs dispatch, kind 0) ====
     struct OffboardName { AttributeName name; int id; };
-    static const std::array<OffboardName, 62> kOffboard{{
+    static const std::array<OffboardName, 66> kOffboard{{
         {named("OB_Traj"), 0}, {named("OB_Air"), 1}, {named("OB_Jump"), 2}, {named("OB_StandingJump"), 3},
         {named("OB_HoldBoard"), 4}, {named("OB_ReleaseBoard"), 5}, {named("OB_ThrowBoard"), 6}, {named("OB_RetrieveBoard"), 7},
         {named("OB_RetrievingBoard"), 8}, {named("OB_DroppingBoard"), 9}, {named("OB_Sprint"), 10}, {named("BipedBoardOnGround"), 11},
@@ -1387,7 +1387,8 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
         {named("AnimEndCOMX"), 48}, {named("AnimEndCOMY"), 49}, {named("AnimEndCOMZ"), 50}, {named("AnimTransX"), 51},
         {named("AnimTransY"), 52}, {named("AnimTransZ"), 53}, {named("AnimTime"), 54}, {named("AnimPhysBlendSec"), 55},
         {named("CadenceEndPercent"), 56}, {named("IsAnimInterpToEdge"), 57}, {named("IsStumbling"), 58},
-        {named("OB_ObjectMvZ"), 59}, {named("OB_ObjectMvX"), 60}, {named("OB_ObjectMvRot"), 61}}};
+        {named("OB_ObjectMvZ"), 59}, {named("OB_ObjectMvX"), 60}, {named("OB_ObjectMvRot"), 61},
+        {named("IsMuteRFoot"), 62}, {named("IsMuteLFoot"), 63}, {named("IsForceDownRFoot"), 64}, {named("IsForceDownLFoot"), 65}}};
     // ==== end offboard ====
     static const AttributeName kExitGrind = named("ExitGrind"), kIsDark = named("IsDark"),
                                kGrindTrick = named("GrindTrick"), kGrindTranslation = named("PhysGrindTranslation"),
@@ -1517,6 +1518,14 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
                 case 59: ob.object_move_z_2784 = value; break;         // ==== moving object ==== 82BDBBC4
                 case 60: ob.object_move_x_2788 = value; break;         // 82BDBBE8
                 case 61: ob.object_move_rotation_2792 = value; break;  // 82BDBC0C
+                // Skeleton attribute dispatch 82BDA0D0 (82BDB1A8..82BDB22C, after IsStumbling / the wipeout push-offs): the
+                // walk / run clips mute a lifting foot and force a planted one down. The feet manager (82D783A8) reads
+                // 2484 bits 6 + side (mute) and 2 + side (force down) for the support test and the 306 / 307 feet bytes,
+                // which drive the footstep sounds (SFXObj_OffBoard::UpdateParams 824E9530, CheckForFootSteps 824E9FD8).
+                case 62: ob.flags_2484 |= 0x80u; break;     // IsMuteRFoot
+                case 63: ob.flags_2484 |= 0x40u; break;     // IsMuteLFoot
+                case 64: ob.flags_2484 |= 0x8u; break;      // IsForceDownRFoot
+                case 65: ob.flags_2484 |= 0x4u; break;      // IsForceDownLFoot
                 default: break;
                 }
             }

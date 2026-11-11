@@ -6928,6 +6928,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const float com_speed=std::hypot(spatial.com_velocity[0],spatial.com_velocity[1],spatial.com_velocity[2]);
                     collision_audio->update_offboard_foley(is_biped(state),feet,com_speed,
                                                            state==PS::BipedAir,spatial.com_velocity[1],
+                                                           publication.offboard.flag_311, // board held in hand (CheckForCloth)
                                                            *board_audio);
                 }
                 if(collision_audio&&board_audio&&riding){

@@ -101,6 +101,33 @@ the main checkout); build `skate 3 cpp\.TESTING BUILDS\builds\sounds` (VS 2022 g
 
 ## Log
 
+### 2026-11-11 (later) — "tricks sound right but everything else, like walking, sounds off; check Drifty's audio work"
+
+Drifty's audio (29d6cc5: footsteps, rolling bed, collision one-shots, ambience) was ported from the Rust skate-audio,
+which the user ruled out as a reference on 2026-11-02 (HANDOFF). Checked the walking path against TU3 (sndbody IDB copy;
+the `sounds` copy now dies with IDA internal error 1228 on open, left as is):
+- FOUND, walking played two steps per footfall. Hidden walk capture: each foot's step fired twice, 8 ticks apart (the
+  second on toe-off). TU3 SFXObj_OffBoard::UpdateParams 824E9530 takes foot A / B down from PlayerPhysics +0x2D4 / +0x2D5
+  (824B16A0: skater record 98 bits 29 / 28 = OffBoard 307 / 306 or Air 450 / 449, plus the push-contact bytes; the
+  port's mapping matches); CheckForFootSteps 824E9FD8 / CheckForCloth 824E9D10 start on the rising edge. The 306 / 307
+  feet bytes are (supported && !mute) || force-down (82D785F8), and the walk / run clips carry IsMuteLFoot / IsMuteRFoot /
+  IsForceDownLFoot / IsForceDownRFoot, which the Skeleton attribute dispatch 82BDA0D0 (82BDB1A8..22C) turns into
+  Processed2484 bits 6 / 7 / 2 / 3. The port never handled those four, so the 9 cm support test alone decided, and the
+  ankle dips back under it for a frame or two as the foot rolls off its toes. FIXED (graph_skater.cpp off-board
+  attribute table): the walk now steps once per footfall, every 22 ticks; running was already clean.
+- FOUND, the step cloth (sk8_foley 62 / 63 / 64 by speed > 2.5 / 7.5 m/s, aud_clothing E12AF885D3C3A168 — those
+  values check out) and the jump / apex (65 / 66) were scaled by the MixMap Master output 0 (0.444, -7 dB). TU3's
+  UpdateCloth 824EA9C8 / UpdateJumps 824E9AB8 set mfVol = OffBoard level(3 / 9 / 10) / 32767, nothing else. The Master
+  object stores outputs 0..3 at +0x28..+0x34 (824D5868) and nothing reads them (its only pointer, AudioSystem +0x2C8, is
+  read once, for outputs 7 / 8 by the speakers 82493300). Output 0 = SFX slider x a VU (0x400000A0) duck. FIXED for the
+  off-board foley.
+- FOUND, missing: while the board is held in hand (OffBoard 311 -> record A4 bit 1 -> PlayerPhysics +0x134, off-board
+  +0x2CC), CheckForCloth also plays Skate_Collisions 1121 / 1122 / 1123 on each step (UpdateRattle 824EAC38: level(12)).
+  ADDED (carry_A / carry_B in the log).
+- OPEN (user decision, changes the trick sounds): the rolling grain bed, the Contacts pop / landing / touchdown voices
+  and the other collision one-shots still multiply by the Master output 0 (0.444) as well; the rolling bed also has
+  Drifty's PROVISIONAL -9 dB retail-clip calibration. By TU3's code neither belongs there.
+
 ### 2026-11-11 — "you're always playing the in-air sound as soon as I'm off the floor; it should fade in"
 
 Measured an ollie (hidden capture, 50 ms windows): the Treatment stream already swells (-77 dB at take-off to -38 dB at

@@ -328,18 +328,20 @@ private:
     }
 
     void post_player_foley(std::uint32_t id, const char* event, float base_gain,
-                           const BoardRollingAudio::CollisionMixOutput& output) {
-        if (!foley_bank_) return;
+                           const BoardRollingAudio::CollisionMixOutput& output,
+                           skate3::viewer::FrontendSound* bank = nullptr) {
+        if (!bank) bank = foley_bank_.get();
+        if (!bank) return;
         const float gain = std::clamp(base_gain, 0.f, 1.f) * user_gain_ * static_cast<float>(output.level) / 32767.f;
-        foley_bank_->render(id, gain, static_cast<float>(output.pitch) / 4096.f, output.pan_degrees);
-        const auto& pcm = foley_bank_->pcm();
+        bank->render(id, gain, static_cast<float>(output.pitch) / 4096.f, output.pan_degrees);
+        const auto& pcm = bank->pcm();
         std::size_t nonzero = 0;
         std::int16_t peak = 0;
         for (const auto sample : pcm) {
             nonzero += sample != 0 ? 1u : 0u;
             peak = std::max<std::int16_t>(peak, static_cast<std::int16_t>(std::abs(static_cast<int>(sample))));
         }
-        foley_bank_->play();
+        bank->play();
         std::cout << "PLAYER_FOLEY " << event << " sample=" << id << " gain=" << gain
                   << " nonzero=" << nonzero << " peak=" << peak << '\n';
     }
@@ -839,29 +841,38 @@ public:
         was_on_foot_ = was_offboard_air_ = offboard_jump_active_ = was_falling_ = offboard_jump_held_ = false;
     }
 
-    // Reference Player::Footsteps poster (sub_824E9FD8): walk IDs 62/63/64
-    // fire on each rising foot-down edge, selected by COM speed (2.5 / 7.5 m/s).
-    // Off-feet takeoff/apex use the retail sk8_foley IDs 65/66.
+    // TU3 SFXObj_OffBoard::CheckForCloth 824E9D10: on each rising foot-down edge (the same edges CheckForFootSteps uses)
+    // sub_82494840 picks by the player speed against aud_clothing E12AF885D3C3A168 {7.5, 2.5} m/s: sk8_foley 64 / 63 / 62
+    // (aud_general/footstep CFE908C4 / 9055DD8D / E53C44CB), and, while the board is held in hand (OffBoard 311 -> skater
+    // record A4 bit 1 -> PlayerPhysics +0x134, with off-board +0x2CC and the local player), Skate_Collisions 1123 / 1122 /
+    // 1121 (88A836ED / 48E01E0E / D280EB40). UpdateCloth 824EA9C8 / UpdateRattle 824EAC38 drive them at OffBoard
+    // level(3) / level(12) / 32767, pitch(1), azimuth(0); UpdateJumps 824E9AB8 the jump / apex at level(9) / level(10) / 32767.
+    // None of them scales by the Master object (its outputs 0..3 are stored at +0x28..+0x34 by 824D5868 and read by
+    // nothing), so the base gain is 1.
     void update_offboard_foley(bool on_foot_ground, const std::array<bool, 2>& foot_down,
-                               float com_speed, bool offboard_air, float com_vertical_speed, BoardRollingAudio& mixmap) {
+                               float com_speed, bool offboard_air, float com_vertical_speed, bool board_in_hand,
+                               BoardRollingAudio& mixmap) {
         if (!foley_bank_) return;
         if (on_foot_ground) {
-            const auto step = com_speed > 7.5f ? 64u : com_speed > 2.5f ? 63u : 62u;
+            const auto band = com_speed > 7.5f ? 2u : com_speed > 2.5f ? 1u : 0u;
             for (std::size_t foot = 0; foot < 2; ++foot)
-                if (foot_down[foot] && !was_foot_down_[foot])
-                    post_player_foley(step, foot == 0 ? "walk_A" : "walk_B", mixmap.master_gain(), mixmap.offboard_mix_output(3));
+                if (foot_down[foot] && !was_foot_down_[foot]) {
+                    post_player_foley(62u + band, foot == 0 ? "walk_A" : "walk_B", 1.f, mixmap.offboard_mix_output(3));
+                    if (board_in_hand && banks_[0])
+                        post_player_foley(1121u + band, foot == 0 ? "carry_A" : "carry_B", 1.f, mixmap.offboard_mix_output(12), banks_[0].get());
+                }
         }
         // BipedAir is a separate physical state, so retain the ground/on-foot
         // fact across the transition instead of requiring both flags at once.
         const bool jump_edge = offboard_air && was_on_foot_ && !was_offboard_air_;
         if (jump_edge) {
-            post_player_foley(65, "jump", mixmap.master_gain(), mixmap.offboard_mix_output(9));
+            post_player_foley(65, "jump", 1.f, mixmap.offboard_mix_output(9));
             offboard_jump_active_ = true;
             offboard_jump_held_ = true;
         }
         const bool falling = com_vertical_speed <= 0.f;
         if (offboard_jump_active_ && offboard_air && falling && !was_falling_) {
-            post_player_foley(66, "jump_apex", mixmap.master_gain(), mixmap.offboard_mix_output(10));
+            post_player_foley(66, "jump_apex", 1.f, mixmap.offboard_mix_output(10));
             offboard_jump_active_ = false;
         }
         if (!offboard_air) offboard_jump_active_ = false;
