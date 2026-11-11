@@ -971,6 +971,24 @@ static bool cas_banks_current(std::filesystem::path skater){
 // The config is edited outside the game (controller_config.bat, tools/controller_config); the manager reloads it when the
 // files change.
 std::unique_ptr<skate3::input::pad::Manager> g_pads;
+// ==== loading times ==== LOAD_TIMING lines: each run_viewer (a scene: launch, travel, the set, ...) from its request to its first frame
+const auto g_process_start=std::chrono::steady_clock::now();
+int g_load_run=0;
+double load_timing_now(){return std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-g_process_start).count();}
+std::string load_timing_kind(const std::optional<MapTravelRequest>& a){
+    if(!a)return "launch";
+    if(a->scene_swap)return a->cas?"cas_rebuild":"picker_swap";
+    if(a->scene)return a->cas?"cas_enter":"picker_enter";
+    if(a->leave_scene)return "scene_leave";
+    if(a->resume_career)return "resume_career";
+    if(a->park)return "park";
+    if(a->teleport)return "teleport";
+    if(a->party_play)return "party_play";
+    if(!a->physics_mode.empty())return "physics_mode";
+    if(a->skate_with)return "skate_with";
+    if(!a->character.empty())return "character";
+    return "travel";
+}
 // ==== exposure ==== The Up / Down value of this launch: once the keys changed it, it wins over config.ini and --exposure-ev in every
 // later run_viewer of the process (a scene / map travel parses the original arguments again).
 std::optional<float> g_session_exposure_ev;
@@ -993,6 +1011,9 @@ bool keyboard_pad_uses_arrows(const skate3::input::pad::Manager& pads) {
 }
 int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTravelRequest>& next_map,const std::optional<MapTravelRequest>& arrival,std::shared_ptr<void>& carried_window,std::shared_ptr<void>& carried_renderer,std::unique_ptr<viewer::host::PauseMenuHost>& carried_loader) {
     const auto run_load_began=std::chrono::steady_clock::now();
+    const int load_run=++g_load_run;const std::string load_kind=load_timing_kind(arrival);
+    std::cout<<"LOAD_TIMING run="<<load_run<<" begin t_ms="<<load_timing_now()<<" kind="<<load_kind
+             <<" since_request_ms="<<(arrival?std::chrono::duration<double,std::milli>(run_load_began-arrival->requested_at).count():load_timing_now())<<'\n';
 #if !defined(SKATE3_HAS_MISSIONS)
     (void)next_map;(void)arrival; // mission map travel needs SKATE3_BUILD_MISSIONS (local Lua 5.1 source); the default build has none
 #endif
@@ -1900,8 +1921,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             placeholder.upscale=options.upscale;
             placeholder.placeholder_world=true;placeholder.hidden=options.hidden;placeholder.embed_parent_window=options.embed_parent_window;placeholder.reuse_window=std::move(carried_window);
             const bool retained=static_cast<bool>(carried_renderer);placeholder.reuse_renderer=std::move(carried_renderer);
+            const double preloader_began=load_timing_now();
             preloader=std::make_unique<viewer::DebugViewer>(placeholder);
+            const double preloader_built=load_timing_now();
             if(!retained)loading_host->upload(*preloader);loading_host->begin_loading();
+            std::cout<<"LOAD_TIMING run="<<load_run<<" loading_screen t_ms="<<load_timing_now()<<" placeholder_ms="<<preloader_built-preloader_began
+                     <<" ui_upload_ms="<<load_timing_now()-preloader_built<<" retained="<<retained<<'\n';
         };
         bool reused_picker_menu=false,reused_menu_resources=false;
         menu_options.crossbar_mode=session.active?"FreePlay":"Career";
@@ -1942,6 +1967,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(menu)menu->freeskate_options_model()=session.settings;
             if(scene_picker&&menu){if(cas_scene)menu->open_cas(cas_resume);else{menu->spawn_skater_model().highlight=scene_row;if(!reused_picker_menu)menu->open_spawn_picker();}}
         }
+        std::cout<<"LOAD_TIMING run="<<load_run<<" menu t_ms="<<load_timing_now()<<" reused="<<reused_menu_resources<<'\n';
 #if defined(SKATE3_HAS_MISSIONS)
         if(mission_entries_enabled&&!menu)throw std::runtime_error("Mission entry presentation needs the original frontend resources under work/retail-ui");
         std::unique_ptr<viewer::host::MissionHost> mission_host;
@@ -2145,7 +2171,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         else if(mission_host&&(mission_inspect.starts_with("fe:")||mission_inspect.starts_with("park:"))&&mission_inspect!="fe:party_play") // a Challenge Map arrival
             if(const auto p=mission_host->location_position(mission_inspect))options.stream_focus=std::array<float,3>{(*p)[0],(*p)[1],(*p)[2]};
 #endif
+        const double viewer_began=load_timing_now();
         viewer::DebugViewer viewer(options);
+        std::cout<<"LOAD_TIMING run="<<load_run<<" viewer t_ms="<<load_timing_now()<<" viewer_ms="<<load_timing_now()-viewer_began<<'\n';
         if(fixed_camera_at||!stream_path.empty())viewer.set_stream_focus(options.stream_focus); // from the first frame (the camera rig starts later)
         { // RenderMan+0x34786 = this world's IsSkatePark (828A2D28 -> message 0x4B6965CE -> 8279EBA0 on the world load): the DMOs'
           // `skatepark` / `default` technique (0x827C1188), riding or editing; the same IsSkatePark test as the crossbar's park modes
@@ -7873,6 +7901,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool paused = start_paused;
         struct DebugCamera{FreeFlyCamera camera;WORD previous_buttons=0;}; // ==== playtest ==== F2 debug camera (config.ini [dev])
         std::optional<DebugCamera> debug_cam;
+        std::cout<<"LOAD_TIMING run="<<load_run<<" ready t_ms="<<load_timing_now()<<'\n';
         if(arrival&&(arrival->scene||arrival->leave_scene||arrival->resume_career))std::cout<<"FREEPLAY_LOAD ready_ms="<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-run_load_began).count()<<" mode="<<(scene_picker?"picker":session.active?"freeplay":"career")<<'\n';
         if(scene_picker)std::cout<<"CAS_LOAD ready_ms="<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-run_load_began).count()<<" replacement="<<(arrival&&arrival->scene_swap)<<'\n';
         std::cout<<"POSE_PRESENTATION "<<(interpolate_poses?"interpolated (physics unchanged)":"raw fixed ticks")<<'\n';
@@ -7931,7 +7960,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             ~ExposureFlush(){(*this)();}
         } exposure_flush{exposure_config,exposure_ev,exposure_save_due};
         bool exposure_arrows_noted=false;
+        bool load_timing_presented=false;
         while (viewer.frame()) {
+            if(!load_timing_presented&&viewer.presented_frames()>0){ // ==== loading times ==== the scene's first frame
+                load_timing_presented=true;const auto now=std::chrono::steady_clock::now();
+                std::cout<<"LOAD_TIMING run="<<load_run<<" first_frame t_ms="<<load_timing_now()<<" kind="<<load_kind<<" scene="<<options.map.stem().string()
+                         <<" from_request_ms="<<std::chrono::duration<double,std::milli>(now-(arrival?arrival->requested_at:g_process_start)).count()
+                         <<" run_ms="<<std::chrono::duration<double,std::milli>(now-run_load_began).count()<<'\n';
+            }
             if(arrival&&(arrival->scene||arrival->leave_scene||arrival->resume_career)&&!replacement_presented&&viewer.presented_frames()>0){
                 replacement_presented=true;
                 std::cout<<(arrival->scene_swap?"CAS_LOAD selection_to_present_ms=":"FREEPLAY_LOAD transition_to_present_ms=")<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-arrival->requested_at).count()<<" recipe="<<character_model.stem().string()<<'\n';

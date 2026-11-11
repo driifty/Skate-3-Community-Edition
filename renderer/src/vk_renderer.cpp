@@ -16,6 +16,7 @@
 #include <span>
 #include <thread>
 #include <iostream>
+#include <sstream>
 #include <filesystem>
 #include <fstream>
 #include <chrono>
@@ -1204,7 +1205,12 @@ struct VulkanRenderer::Impl {
         info.pDynamicState = &dyn;
         info.layout = pipeline_layout ? pipeline_layout : layout;
         VkPipeline pipeline;
+        const auto create_began = std::chrono::steady_clock::now();
         const VkResult r = vkCreateGraphicsPipelines(device, cache, 1, &info, nullptr, &pipeline);
+        { // ==== loading times ==== a pipeline the driver had to compile (no cache hit) shows here
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - create_began).count();
+            if (ms > 25.) std::cout << "LOADING pipeline_create ms=" << ms << " vs_words=" << vs.size() << " fs_words=" << fs.size() << " app_cache=" << (cache != VK_NULL_HANDLE) << '\n';
+        }
         vkDestroyShaderModule(device, v, nullptr);
         vkDestroyShaderModule(device, f, nullptr);
         check(r, "vkCreateGraphicsPipelines");
@@ -5429,12 +5435,23 @@ struct VulkanRenderer::Impl {
 
 VulkanRenderer::VulkanRenderer(NativeWindow window, std::uint32_t width, std::uint32_t height, Options options)
     : impl_(std::make_unique<Impl>(window, width, height, options)) {
-    impl_->create_instance();
-    impl_->pick_device();
-    impl_->create_frames();
+    // ==== loading times ==== where a new renderer's start-up goes (LOADING renderer_init)
+    auto step_began = std::chrono::steady_clock::now();
+    const auto began = step_began;
+    std::ostringstream steps;
+    const auto step = [&](const char* name) {
+        const auto now = std::chrono::steady_clock::now();
+        steps << ' ' << name << '=' << std::chrono::duration<double, std::milli>(now - step_began).count();
+        step_began = now;
+    };
+    impl_->create_instance(); step("instance");
+    impl_->pick_device(); step("device");
+    impl_->create_frames(); step("frames");
     if (!impl_->create_swapchain()) impl_->swapchain_dirty = true;
+    step("swapchain");
     // Pipelines target the internal render format, independent of the swapchain.
-    impl_->create_pipelines();
+    impl_->create_pipelines(); step("pipelines");
+    std::cout << "LOADING renderer_init ms=" << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count() << steps.str() << '\n';
 }
 
 VulkanRenderer::~VulkanRenderer() = default;

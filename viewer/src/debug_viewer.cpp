@@ -493,6 +493,7 @@ render::MapResidency merge_proxy_world(assets::SkateMap& map, const assets::Dist
 } // namespace
 
 struct DebugViewer::Impl {
+    std::chrono::steady_clock::time_point constructed_at = std::chrono::steady_clock::now(); // ==== loading times ==== offload at_ms
     DebugViewerOptions options;
     std::shared_ptr<CollisionWorld> world;
     std::map<std::string, std::uint32_t> dropper_material_bases; // object dropper palette: name -> material count before it
@@ -905,7 +906,10 @@ struct DebugViewer::Impl {
         auto result = std::async(std::launch::async, std::forward<F>(work));
         while (result.wait_for(std::chrono::milliseconds(2)) != std::future_status::ready) options.loading_tick();
         auto value=result.get();
-        std::cout<<"LOADING cpu line="<<site.line()<<" elapsed_ms="<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-began).count()<<'\n';
+        const auto now=std::chrono::steady_clock::now();
+        // ==== loading times ==== at_ms: since this viewer's construction began (the gaps between steps are main-thread work)
+        std::cout<<"LOADING cpu line="<<site.line()<<" elapsed_ms="<<std::chrono::duration<double,std::milli>(now-began).count()
+                 <<" at_ms="<<std::chrono::duration<double,std::milli>(now-constructed_at).count()<<'\n';
         return value;
     }
 
