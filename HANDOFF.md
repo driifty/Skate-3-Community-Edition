@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 MERGES + CLEANUP (2026-11-11, Claude coordinator; user: "can we merge and remove testing builds, world marker static" and
 "clean up the testing builds that we already merged like the frustum culling and world streaming and anything else"):
 - Merged into main: marker-static (41ee73b, clean) and world-dmos incl. dropper-held (fc14864). Conflicts: main.cpp keeps
@@ -73,6 +74,29 @@ MERGED into main by the coordinator on the user's "Merge it" (2026-11-11), after
   - gate 1 (late OB_Air) is not exercised;
   - PhysicsGround Enter's entry speed also changed in TU3 (82D37538 vs 82D0C6D0) and is not in the toggle;
   - F5 is not tried in a live session.
+=======
+BAIL PHYSICS (2026-11-11, Claude side session; branch `bail-physics`, worktree `..\skate3-bail-physics`, from main c4848b8;
+NOT merged, NOT pushed; user: "we need to get bails physics looking correct"). The layer under the matching 300 logic was
+checked against TU3 code and db.big (research/BAILS.md section 8, with addresses; IDA copies + dumps in
+research/private/tu3/symbols/bail-physics/). FIXED, all RECOVERED: (1) the ragdoll inverse masses never reached the solver:
+TU3's SetUpRagdoll / SetUpNormal also write body word 31 (82BE6FA4..6FB8 / 82BE7438..744C), the inverse mass every row
+builder reads; the port ran every bail on the ANIMATED masses (hips 99.9 kg instead of 3.1 kg, total 192 vs 33 kg)
+(`wipeout_owner.hpp refresh_world_inverse_inertia`); (2) TU3's ragdoll self-collision table (CreateRagdollCullingTable
+82BE8728, 68 colliding part pairs in single player; decoded by emulating the builder) is installed by the ragdoll set-up,
+the port culled every self-pair (`skater_ragdoll_culling()` in src/skater_assembly.cpp); (3) the material-11 ragdoll mode's
+material is {0, 0, 0} (82BE5130..5140), not {0.5, 0.3, 0.4}; (4) the selector's > 300 air-frames request now goes
+State69 -> Processed2472 bit 18 -> Teleporting 702 -> checkpoint teleport (82D8B034, 82DB7128) instead of a same-tick reset
+like T (`main.cpp air_teleport_69`; the HOST reset stays with --host-wipeout). Section-7 leads closed (BAILS.md 7): the
+broken-bone slow-mo gate is the Game Settings "Hall of Meat mode" option (default OFF), Subject+689 is the "Killed It"
+shake (0 in free skate), the wipeout root equals PhysOut+432, the ProcessAnimAttributes table matches. MATCHING TU3 (checked): ragdoll limits 82BE59A8 (0.5 / 0.6
+scalars), UpdateRagdoll 82BEB0C8, SetWipeoutDrag 82BE32D0, drags, materials, the solver (50 iterations, contact -> joint ->
+drive, no warm start / post pass), DynamicUpdate 82AE6590, gravity, sleeping (Part::Activate every tick: never freezes).
+NOT PORTED (follow-up): TU3's normal (riding) self-collision table 82BE82C0 (each forearm vs SPINE / its thigh / HIPS) - a
+riding change. Verified: build `.TESTING BUILDS\builds\bail-physics` Release clean, ctest 163/163; hidden runs (9 m drop +
+chord, manual chord after an ollie, kickflip off the stairs into a bail) 0 diagnostics; before/after frame sheets
+research/private/bail-physics-2026-11-11/sheets. Test build launcher `.TESTING BUILDS\bail-physics.bat`. NOT played by a
+person; no TU3 bail trace exists (retail footage has no full ragdoll fall; only two settled poses).
+>>>>>>> 85c28df (Bails: TU3 ragdoll masses, self-collision and mode-8 material; air cap via 702)
 
 PLAYTEST BUILD 104707 (2026-11-10, Claude coordinator; user: "can we pulldown if theres anything merge push and rebuild
 playtest not the zip tho, do not add the audio in the playtest still super buggy"): build-dist\Skate3Native-playtest

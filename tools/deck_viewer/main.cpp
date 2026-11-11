@@ -3354,6 +3354,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         rf::V4 wipeout_deck_forward_96{};                // BoardToolkit deck[2] (PrepareBoardToolkit, before the solve)
         rf::V4 wipeout_reference_velocity{};             // Skeleton deck velocity at ProcessData
         bool wipeout_teleport_pending=false;             // Fill State69 of the completed tick (-> Processed2472 bit 18)
+        bool air_teleport_69=false;                      // ==== bail physics ==== the selector's > 300 air frames request (selector+57) for ProcessOutput's State69
         bool wipeout_reset_armed_604=false;              // PhysOut Skeleton+604: the Wipeout300 Fill's copy of the armed auto reset (82D3EFBC)
         wpo::Teleport teleport_702;                      // Teleporting 702 (wipeout recovery only)
         bool teleport_reply_pending=false;               // HOST checkpoint reply -> next input's Processed2468 bit 1
@@ -5098,7 +5099,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // ==== end wipeout ====
             selector.v10_known_air=v10_bounce_pop; // ==== v10 bounce pop ==== 1.0 KnownAir selection (82D5FF10) when on
             PS requested=selector.calculate(state,si);
-            if(selector.request_teleport){ // PhysOut State69 -> Teleporting next tick: HOST reset like T
+            // ==== bail physics ==== CalcSuggestedState 82D8ADE8 keeps the current state and sets selector+57 after > 300 air
+            // frames (82D8B034..B04C); ProcessOutput turns it into State69 (82DB7104..7128), the next ProcessInput into Processed2472
+            // bit 18 and the selector then picks Teleporting 702 (82D8AFF0..B024): TeleportSomewhereAppropriate and TeleportPlayerNow,
+            // the route that ends a bail. RECOVERED (research/BAILS.md section 7). Without the 702 owner (--host-wipeout) the HOST
+            // reset like T below remains.
+            if(selector.request_teleport&&wipeout){
+                std::cout<<"STATE tick "<<lab.ticks()<<": request_teleport ("<<selector.air_frames<<" air frames) -> State69 -> Teleporting 702\n";
+                air_teleport_69=true;
+            } else if(selector.request_teleport){ // PhysOut State69 -> Teleporting next tick: HOST reset like T
                 std::cout<<"STATE tick "<<lab.ticks()<<": request_teleport ("<<selector.air_frames<<" air frames) -> reset like T\n";
                 teleport_player_state();lab.restore_linear_drag();drop();graph->reset_host_trackers();camera_force_reset=true;
                 roots.supplied_prediction=std::array<float,4>{f(lab.body()[4]),f(lab.body()[5]),f(lab.body()[6]),0.f}; // 82BDFE58
@@ -6451,7 +6460,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // and copied into the footplant input +436 (82D36920).
             if(state==PS::KnownAir&&!known_air.reached_apex_208&&0.f>f(lab.body()[9]))known_air.reached_apex_208=true;
             wipeout_wiping_out=false;
-            wipeout_teleport_pending=false; // State69 is a per-tick publication (ProcessOutput reset)
+            wipeout_teleport_pending=air_teleport_69; // State69 is a per-tick publication (ProcessOutput reset); ==== bail physics ==== 82DB7128: selector+57
+            air_teleport_69=false;
             // ==== grind trick ==== UpdatePostPhysics 82D33A70 after its wipeout check (82D8F918): unless Processed2472 bit 15
             // (DangerZone), the deck body's velocity (part 6, Body+24 -> +8 -> +652 -> +32) is steered along the animation velocity
             // (grind_trick.hpp post_physics_velocity); before the board motion output (Skateboard172) below.
