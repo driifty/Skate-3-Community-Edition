@@ -518,6 +518,22 @@ struct VulkanRenderer::Impl {
     VkPipelineLayout map_layout = VK_NULL_HANDLE;
     VkPipelineCache map_pipeline_cache=VK_NULL_HANDLE;
     std::size_t map_texture_capacity=0,map_cube_capacity=0;
+    // ==== loading times ==== The map pipelines' descriptor layout used to be sized by each map (the texture count rounded up to a
+    // power of two, the exact environment cube count), and the layout is part of every pipeline: each new size compiled all eleven
+    // map pipelines again (~20 s with an empty cache, ~1 s from it) and added another 13.5 MB set to the cache file. One fixed layout
+    // (map_fixed_slots textures, map_fixed_cubes cubes; the unused descriptors are white as before) serves every map that fits it, its
+    // pipelines are compiled once, started when the renderer is created (prepare_map_pipelines) and kept for the renderer's life.
+    // A map that does not fit takes the old per-map layout. HOST: no shader, pipeline state, draw or descriptor content changes.
+    static constexpr std::size_t map_fixed_slots_wanted=16384,map_fixed_cubes_wanted=64;
+    std::size_t map_fixed_slots=0,map_fixed_cubes=0; // 0: no fixed layout (the device limits are too small)
+    enum MapPipeline : std::size_t {mp_char_opaque,mp_char_blend,mp_hair_back,mp_hair_front,mp_world_opaque,mp_world_blend,mp_foreground,
+                                    mp_ghost_depth,mp_ghost_blend,mp_park_mask,mp_park_char_mark,mp_count};
+    struct PreparedMapPipelines {
+        VkDescriptorSetLayout set_layout = VK_NULL_HANDLE;
+        VkPipelineLayout layout = VK_NULL_HANDLE;
+        std::future<std::array<VkPipeline, mp_count>> pending;
+        std::chrono::steady_clock::time_point started{};
+    } prepared_map;
     struct RetainedMapPipelines {
         VkPipeline opaque{},blend{},hair_back{},hair_front{};
         VkPipelineLayout layout{};
@@ -2352,7 +2368,7 @@ struct VulkanRenderer::Impl {
     // The characters' stencil-255 mark (park_char_mark.frag): single-sampled into the mark target, depth test GREATER_OR_EQUAL
     // (reverse-Z LESSEQUAL, 8307DDAC) against the scene's (resolved) depth, no depth write, unculled.
     VkPipeline make_park_char_mark_pipeline(const VkVertexInputBindingDescription& binding,
-                                            std::span<const VkVertexInputAttributeDescription> attributes) {
+                                            std::span<const VkVertexInputAttributeDescription> attributes, VkPipelineLayout pipeline_layout) {
         VkShaderModule v = module(map_vert_spv), f = module(park_char_mark_frag_spv);
         VkPipelineShaderStageCreateInfo stages[2]{};
         stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, v, "main", nullptr};
@@ -2403,7 +2419,7 @@ struct VulkanRenderer::Impl {
         info.pDepthStencilState = &depth;
         info.pColorBlendState = &colour;
         info.pDynamicState = &dyn;
-        info.layout = map_layout;
+        info.layout = pipeline_layout;
         VkPipeline pipeline = VK_NULL_HANDLE;
         const VkResult r = vkCreateGraphicsPipelines(device, map_pipeline_cache, 1, &info, nullptr, &pipeline);
         vkDestroyShaderModule(device, v, nullptr);
@@ -2815,7 +2831,8 @@ struct VulkanRenderer::Impl {
         VkPhysicalDeviceProperties props{};vkGetPhysicalDeviceProperties(physical,&props);
         // The enabled device features are part of the driver's pipeline key: a BC-enabled device (world textures) misses every entry a
         // device without it saved, and the driver did not add the new pipelines to the shared blob (2 s per load, 2026-11-10).
-        return std::filesystem::path("private")/("vulkan-map-"+std::to_string(hash_words(map_vert_spv))+"-"+std::to_string(variants)+"-"+std::to_string(props.vendorID)+"-"+std::to_string(props.deviceID)+"-"+std::to_string(props.driverVersion)+(bc_supported?"-bc":"")+".cache");
+        return std::filesystem::path("private")/("vulkan-map-"+std::to_string(hash_words(map_vert_spv))+"-"+std::to_string(variants)+"-"+std::to_string(props.vendorID)+"-"+std::to_string(props.deviceID)+"-"+std::to_string(props.driverVersion)+(bc_supported?"-bc":"")
+                                                     +(map_fixed_slots?"-L"+std::to_string(map_fixed_slots)+"x"+std::to_string(map_fixed_cubes):std::string())+".cache");
     }
     void load_map_pipeline_cache() {
         if(map_pipeline_cache)return;
@@ -3439,7 +3456,9 @@ struct VulkanRenderer::Impl {
             if(progress)progress();phase=next;began=std::chrono::steady_clock::now();
         };
         const std::size_t actual_slots = source.size() + 1;
-        const std::size_t cube_slots = data.environment_textures.size() + 1;
+        const std::size_t actual_cubes = data.environment_textures.size() + 1;
+        // ==== loading times ==== the fixed layout (prepared_map) for every map that fits it: one pipeline set for every scene
+        const bool fixed_layout = map_fixed_slots && actual_slots <= map_fixed_slots && actual_cubes <= map_fixed_cubes;
         // Stable small-scene descriptor layout: different pro texture counts
         // must not force the driver to compile the same giant shader again.
         // Fill unused descriptors with white; retain live compatible pipelines.
@@ -3448,8 +3467,11 @@ struct VulkanRenderer::Impl {
         // compile. Bound a power-of-two capacity by the actual device limits.
         std::size_t capacity=128;
         while(capacity<actual_slots)capacity*=2;
-        const bool supported_capacity=capacity+cube_slots<=limits.maxPerStageDescriptorSampledImages&&capacity+cube_slots<=limits.maxDescriptorSetSampledImages;
-        const std::size_t slots=supported_capacity?capacity:actual_slots;
+        const bool supported_capacity=capacity+actual_cubes<=limits.maxPerStageDescriptorSampledImages&&capacity+actual_cubes<=limits.maxDescriptorSetSampledImages;
+        const std::size_t slots=fixed_layout?map_fixed_slots:supported_capacity?capacity:actual_slots;
+        const std::size_t cube_slots=fixed_layout?map_fixed_cubes:actual_cubes;
+        if(!fixed_layout&&map_fixed_slots)std::cout<<"LOADING map layout: "<<actual_slots<<" textures / "<<actual_cubes<<" cubes do not fit the fixed "
+                                                     <<map_fixed_slots<<" / "<<map_fixed_cubes<<": per-map layout (its pipelines compile here)\n";
         vkDeviceWaitIdle(device);
         // Career districts and the CAS room need different descriptor layouts.
         // Retain both sets of driver-compiled pipelines across round trips.
@@ -3477,10 +3499,17 @@ struct VulkanRenderer::Impl {
                 retained_map_pipelines.erase(cached);
             }
         }
+        // ==== loading times ==== the start-up compile's layouts now; its pipelines at the pipelines stage below (the textures and the
+        // geometry upload while it may still compile)
+        const bool adopt_prepared=!map_layout&&fixed_layout&&prepared_map.layout;
+        if(adopt_prepared){
+            map_layout=prepared_map.layout;map_set_layout=prepared_map.set_layout;prepared_map.layout=VK_NULL_HANDLE;prepared_map.set_layout=VK_NULL_HANDLE;
+            map_texture_capacity=slots;map_cube_capacity=cube_slots;
+        }
         while(retained_map_pipelines.size()>8){auto first=retained_map_pipelines.begin();destroy_retained_map_pipelines(first->second);retained_map_pipelines.erase(first);}
         const bool reuse_pipelines=map_layout&&map_opaque_pipeline&&map_blend_pipeline&&char_opaque_pipeline&&char_blend_pipeline&&hair_back_faces&&hair_front_faces&&
                                    map_texture_capacity==slots&&map_cube_capacity==cube_slots;
-        destroy_visual_map(progress,reuse_pipelines,true);
+        destroy_visual_map(progress,reuse_pipelines||adopt_prepared,true);
         stage("textures");
         if (slots + cube_slots > limits.maxPerStageDescriptorSampledImages || samplers.size() > limits.maxPerStageDescriptorSamplers ||
             slots + cube_slots > limits.maxDescriptorSetSampledImages || samplers.size() > limits.maxDescriptorSetSamplers)
@@ -3690,26 +3719,7 @@ struct VulkanRenderer::Impl {
         env.maxAnisotropy = 1.f;
         check(vkCreateSampler(device, &env, nullptr, &samplers[2]), "vkCreateSampler(environment)");
 
-        const VkDescriptorSetLayoutBinding bindings[] = {
-            {0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, static_cast<std::uint32_t>(slots), VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_VERTEX_BIT, nullptr},
-            {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_VERTEX_BIT, nullptr},
-            {2, VK_DESCRIPTOR_TYPE_SAMPLER, static_cast<std::uint32_t>(samplers.size()), VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_VERTEX_BIT, nullptr},
-            {3, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, static_cast<std::uint32_t>(cube_slots), VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
-            // Shadows and deck occlusion (map.frag, research/SHADOWS.md).
-            {4, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
-            {5, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
-            {6, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
-            {7, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
-            {8, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
-            {9, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
-            {10, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
-            {11, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},  // shadowWorld (research/SHADOWS.md 8)
-            {12, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},  // shadowAtlasExponential (SHADOWS.md 9)
-            {13, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}};      // its sampler state 8307E028 (SHADOWS.md 9)
-        VkDescriptorSetLayoutCreateInfo sl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-        sl.bindingCount = static_cast<std::uint32_t>(std::size(bindings));
-        sl.pBindings = bindings;
-        if(!reuse_pipelines)check(vkCreateDescriptorSetLayout(device, &sl, nullptr, &map_set_layout), "vkCreateDescriptorSetLayout(map)");
+        if(!reuse_pipelines&&!adopt_prepared)map_set_layout=make_map_set_layout(slots,cube_slots);
         // one set per frame in flight (world texture streaming swaps a frame's set only after that frame's fence)
         const VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, static_cast<std::uint32_t>((slots + cube_slots + 5) * frames_in_flight)},
                                               {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, frames_in_flight},
@@ -3735,7 +3745,7 @@ struct VulkanRenderer::Impl {
         for (std::size_t i = 0; i < samplers.size(); ++i) sampler_infos[i].sampler = samplers[i];
         std::vector<VkDescriptorImageInfo> cube_infos(cube_slots);
         for (std::size_t i = 0; i < cube_slots; ++i)
-            cube_infos[i] = {VK_NULL_HANDLE, cube_textures[i].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+            cube_infos[i] = {VK_NULL_HANDLE, i<cube_textures.size()&&cube_textures[i].view ? cube_textures[i].view : cube_textures[0].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         const VkDescriptorBufferInfo materials_info{map_materials.buffer, 0, VK_WHOLE_SIZE};
         for (const VkDescriptorSet set : map_sets) {
             VkWriteDescriptorSet writes[4]{};
@@ -3755,17 +3765,84 @@ struct VulkanRenderer::Impl {
             stream_cube_of.emplace(data.environment_textures[k], static_cast<std::uint32_t>(k + 1));
         write_map_shadow_descriptors();
 
-        VkPushConstantRange range{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(PushConstants)};
-        VkPipelineLayoutCreateInfo l{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-        l.setLayoutCount = 1;
-        l.pSetLayouts = &map_set_layout;
-        l.pushConstantRangeCount = 1;
-        l.pPushConstantRanges = &range;
-        if(!reuse_pipelines)check(vkCreatePipelineLayout(device, &l, nullptr, &map_layout), "vkCreatePipelineLayout(map)");
+        if(!reuse_pipelines&&!adopt_prepared)map_layout=make_map_pipeline_layout(map_set_layout);
         if(reuse_pipelines){
             std::cout<<"LOADING pipelines reused capacity="<<slots<<" cubes="<<cube_slots<<'\n';
             stage("complete");return stats;
         }
+        stage("pipelines");
+        if(adopt_prepared){ // ==== loading times ==== the start-up compile (waiting for it if it still runs)
+            const auto waited=std::chrono::steady_clock::now();
+            const bool was_ready=!prepared_map.pending.valid()||prepared_map.pending.wait_for(std::chrono::seconds(0))==std::future_status::ready;
+            if(prepared_map.pending.valid()){
+                while(progress&&prepared_map.pending.wait_for(std::chrono::milliseconds(0))!=std::future_status::ready)progress();
+                adopt_map_pipelines(prepared_map.pending.get());
+            }
+            std::cout<<"LOADING map pipelines from the start-up compile ("<<(was_ready?"ready":"waited")<<" "
+                     <<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-waited).count()<<" ms, started "
+                     <<std::chrono::duration<double,std::milli>(waited-prepared_map.started).count()<<" ms before) capacity="<<slots<<" cubes="<<cube_slots<<'\n';
+            stage("complete");
+            return stats;
+        }
+        // ==== loading times ==== a per-map layout: the start-up compile finishes first (one compile at a time loads / saves the cache)
+        while(prepared_map.pending.valid()&&prepared_map.pending.wait_for(std::chrono::milliseconds(0))!=std::future_status::ready)if(progress)progress();else prepared_map.pending.wait();
+        const auto compile=[&]{return compile_map_pipelines(map_layout);};
+        std::array<VkPipeline,mp_count> ready;
+        if(progress){auto pending=std::async(std::launch::async,compile);
+            while(pending.wait_for(std::chrono::milliseconds(0))!=std::future_status::ready)progress();
+            ready=pending.get();
+        }else ready=compile();
+        adopt_map_pipelines(ready);
+        map_texture_capacity=slots;map_cube_capacity=cube_slots;
+        stage("complete");
+        return stats;
+    }
+
+    // ==== loading times ==== the map pipelines' layouts and compile, shared by the per-map path (upload_visual_map) and the fixed
+    // layout's start-up compile (prepare_map_pipelines). Unchanged bindings, states and shaders.
+    VkDescriptorSetLayout make_map_set_layout(std::size_t slots, std::size_t cube_slots) {
+        const VkDescriptorSetLayoutBinding bindings[] = {
+            {0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, static_cast<std::uint32_t>(slots), VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_VERTEX_BIT, nullptr},
+            {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_VERTEX_BIT, nullptr},
+            {2, VK_DESCRIPTOR_TYPE_SAMPLER, static_cast<std::uint32_t>(samplers.size()), VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_VERTEX_BIT, nullptr},
+            {3, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, static_cast<std::uint32_t>(cube_slots), VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+            // Shadows and deck occlusion (map.frag, research/SHADOWS.md).
+            {4, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+            {5, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+            {6, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+            {7, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+            {8, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+            {9, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+            {10, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+            {11, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},  // shadowWorld (research/SHADOWS.md 8)
+            {12, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},  // shadowAtlasExponential (SHADOWS.md 9)
+            {13, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}};      // its sampler state 8307E028 (SHADOWS.md 9)
+        VkDescriptorSetLayoutCreateInfo sl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+        sl.bindingCount = static_cast<std::uint32_t>(std::size(bindings));
+        sl.pBindings = bindings;
+        VkDescriptorSetLayout set_layout = VK_NULL_HANDLE;
+        check(vkCreateDescriptorSetLayout(device, &sl, nullptr, &set_layout), "vkCreateDescriptorSetLayout(map)");
+        return set_layout;
+    }
+    VkPipelineLayout make_map_pipeline_layout(VkDescriptorSetLayout set_layout) {
+        VkPushConstantRange range{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(PushConstants)};
+        VkPipelineLayoutCreateInfo l{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+        l.setLayoutCount = 1;
+        l.pSetLayouts = &set_layout;
+        l.pushConstantRangeCount = 1;
+        l.pPushConstantRanges = &range;
+        VkPipelineLayout pipeline_layout = VK_NULL_HANDLE;
+        check(vkCreatePipelineLayout(device, &l, nullptr, &pipeline_layout), "vkCreatePipelineLayout(map)");
+        return pipeline_layout;
+    }
+    void adopt_map_pipelines(const std::array<VkPipeline,mp_count>& ready) {
+        map_opaque_pipeline=ready[mp_world_opaque];map_blend_pipeline=ready[mp_world_blend];
+        char_opaque_pipeline=ready[mp_char_opaque];char_blend_pipeline=ready[mp_char_blend];
+        hair_back_faces=ready[mp_hair_back];hair_front_faces=ready[mp_hair_front];
+        park_foreground_pipeline=ready[mp_foreground];park_mask_pipeline=ready[mp_park_mask];park_char_mark_pipeline=ready[mp_park_char_mark];
+        dmo_ghost_depth_pipeline=ready[mp_ghost_depth];dmo_ghost_blend_pipeline=ready[mp_ghost_blend]; // ==== DMO ghost ====
+    }
+    std::array<VkPipeline,mp_count> compile_map_pipelines(VkPipelineLayout pipeline_layout) {
         const VkVertexInputBindingDescription mb{0, sizeof(assets::SkateVertex), VK_VERTEX_INPUT_RATE_VERTEX};
         const VkVertexInputAttributeDescription ma[] = {
             {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(assets::SkateVertex, position)},
@@ -3783,40 +3860,37 @@ struct VulkanRenderer::Impl {
         // Pipeline compilation can take seconds in the driver. A dedicated pipeline
         // cache used only by this worker and unpublished output handles are independent of queue
         // submission/presentation, which remain on the constructing thread.
-        stage("pipelines");
         // Map shader variants (docs/rendering/WORLD_MATERIALS.md): every pipeline compiles only the variant its draws need, the world
         // one (map_world.vert / .frag: the map and prop buffers) or the character one (map.vert + map_character.frag: the actor and board
         // ranges). HOST: the driver compiles them on parallel workers (the pipeline cache is internally synchronized and a compile
         // shares no state), the largest (character) shaders first; the pipelines and their states are unchanged.
-        enum MapPipeline : std::size_t {mp_char_opaque,mp_char_blend,mp_hair_back,mp_hair_front,mp_world_opaque,mp_world_blend,mp_foreground,
-                                        mp_ghost_depth,mp_ghost_blend,mp_park_mask,mp_park_char_mark,mp_count};
         const std::span<const std::uint32_t> wv=map_world_vert_spv,wf=map_world_frag_spv,cv=map_vert_spv,cf=map_character_frag_spv;
-        const auto compile=[&]{
+        {
             load_map_pipeline_cache();
             const std::array<std::function<VkPipeline()>,mp_count> jobs{
-                [&]{return make_pipeline(cv,cf,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,true,false,map_layout,false,true,VK_CULL_MODE_NONE,false,map_pipeline_cache,true);},
-                [&]{return make_pipeline(cv,cf,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,false,false,map_layout,true,true,VK_CULL_MODE_NONE,false,map_pipeline_cache);},
-                [&]{return make_pipeline(cv,cf,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,false,false,map_layout,true,true,VK_CULL_MODE_FRONT_BIT,true,map_pipeline_cache);},
-                [&]{return make_pipeline(cv,cf,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,false,false,map_layout,true,true,VK_CULL_MODE_BACK_BIT,true,map_pipeline_cache);},
-                [&]{return make_pipeline(wv,wf,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,true,false,map_layout,false,true,VK_CULL_MODE_NONE,false,map_pipeline_cache,true);},
-                [&]{return make_pipeline(wv,wf,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,false,false,map_layout,true,true,VK_CULL_MODE_NONE,false,map_pipeline_cache);},
+                [&]{return make_pipeline(cv,cf,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,true,false,pipeline_layout,false,true,VK_CULL_MODE_NONE,false,map_pipeline_cache,true);},
+                [&]{return make_pipeline(cv,cf,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,false,false,pipeline_layout,true,true,VK_CULL_MODE_NONE,false,map_pipeline_cache);},
+                [&]{return make_pipeline(cv,cf,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,false,false,pipeline_layout,true,true,VK_CULL_MODE_FRONT_BIT,true,map_pipeline_cache);},
+                [&]{return make_pipeline(cv,cf,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,false,false,pipeline_layout,true,true,VK_CULL_MODE_BACK_BIT,true,map_pipeline_cache);},
+                [&]{return make_pipeline(wv,wf,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,true,false,pipeline_layout,false,true,VK_CULL_MODE_NONE,false,map_pipeline_cache,true);},
+                [&]{return make_pipeline(wv,wf,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,false,false,pipeline_layout,true,true,VK_CULL_MODE_NONE,false,map_pipeline_cache);},
                 // skate.Park `foreground` pass 0: depth-stencil state 8307DDB0 / 8307DDB8 (depth ALWAYS, write on), blend 8307DE80
                 // (opaque); the rasterizer is the effect's (830782E0 BACK for the decal / diffuse / dynamicobject effects, 830782E8
                 // two-sided for the alphatest ones): unculled here, map.frag drops the back faces of the materials TU3 culls.
-                [&]{return make_pipeline(wv,wf,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,true,false,map_layout,false,true,VK_CULL_MODE_NONE,false,map_pipeline_cache,false,false,VK_COMPARE_OP_ALWAYS);},
+                [&]{return make_pipeline(wv,wf,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,true,false,pipeline_layout,false,true,VK_CULL_MODE_NONE,false,map_pipeline_cache,false,false,VK_COMPARE_OP_ALWAYS);},
                 // ==== DMO ghost ==== dynamicobject `ghost` 0xEFCD14BE (cull/techs.json): pass 0 depth-stencil 8307DDA0 (LESSEQUAL, write)
                 // with blend 8307DE88 (colour write off), pass 1 8307DDD0 (LESSEQUAL, write; its stencil REPLACE 255 has no reader in an
                 // open world's set 21: not reproduced) with 8307DE9C (SRC_ALPHA / INV_SRC_ALPHA, RGB write, alpha test GREATEREQUAL 1:
                 // map.frag's discard); rasterizer 830782E0 (BACK): unculled here, map.frag drops the culled materials' back faces.
-                [&]{return make_pipeline(wv,wf,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,true,false,map_layout,false,true,VK_CULL_MODE_NONE,false,map_pipeline_cache,false,false,VK_COMPARE_OP_GREATER_OR_EQUAL,0);},
-                [&]{return make_pipeline(wv,wf,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,true,false,map_layout,true,true,VK_CULL_MODE_NONE,false,map_pipeline_cache,false,false,VK_COMPARE_OP_GREATER_OR_EQUAL,
+                [&]{return make_pipeline(wv,wf,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,true,false,pipeline_layout,false,true,VK_CULL_MODE_NONE,false,map_pipeline_cache,false,false,VK_COMPARE_OP_GREATER_OR_EQUAL,0);},
+                [&]{return make_pipeline(wv,wf,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,true,false,pipeline_layout,true,true,VK_CULL_MODE_NONE,false,map_pipeline_cache,false,false,VK_COMPARE_OP_GREATER_OR_EQUAL,
                                          VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT);},
                 // the stencil-128 mark (0x14D5E4F4 / 0x1202B885 pass 0: depth ALWAYS, stencil REPLACE 128): single-sampled, no depth
                 // attachment (the whole silhouette), unculled; park_mask.frag drops the back faces of the 0x1202B885 range's culled
                 // materials (its passes use the effect's rasterizer; 0x14D5E4F4 is unculled, 830782DC)
-                [&]{return make_pipeline(map_vert_spv,park_mask_frag_spv,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,false,false,map_layout,false,false,VK_CULL_MODE_NONE,false,map_pipeline_cache);},
+                [&]{return make_pipeline(map_vert_spv,park_mask_frag_spv,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,false,false,pipeline_layout,false,false,VK_CULL_MODE_NONE,false,map_pipeline_cache);},
                 // the characters' stencil-255 mark for the park post effects (set 286): depth-tested against the scene's depth
-                [&]{return make_park_char_mark_pipeline(mb,ma);}};
+                [&]{return make_park_char_mark_pipeline(mb,ma,pipeline_layout);}};
             std::array<VkPipeline,mp_count> result{};
             std::array<double,mp_count> took{};
             std::exception_ptr failure;
@@ -3845,20 +3919,30 @@ struct VulkanRenderer::Impl {
                      <<'/'<<took[mp_foreground]<<'/'<<took[mp_ghost_depth]<<'/'<<took[mp_ghost_blend]<<", marks "<<took[mp_park_mask]<<'/'<<took[mp_park_char_mark]<<'\n';
             save_map_pipeline_cache();
             return result;
-        };
-        std::array<VkPipeline,mp_count> ready;
-        if(progress){auto pending=std::async(std::launch::async,compile);
-            while(pending.wait_for(std::chrono::milliseconds(0))!=std::future_status::ready)progress();
-            ready=pending.get();
-        }else ready=compile();
-        map_opaque_pipeline=ready[mp_world_opaque];map_blend_pipeline=ready[mp_world_blend];
-        char_opaque_pipeline=ready[mp_char_opaque];char_blend_pipeline=ready[mp_char_blend];
-        hair_back_faces=ready[mp_hair_back];hair_front_faces=ready[mp_hair_front];
-        park_foreground_pipeline=ready[mp_foreground];park_mask_pipeline=ready[mp_park_mask];park_char_mark_pipeline=ready[mp_park_char_mark];
-        dmo_ghost_depth_pipeline=ready[mp_ghost_depth];dmo_ghost_blend_pipeline=ready[mp_ghost_blend]; // ==== DMO ghost ====
-        map_texture_capacity=slots;map_cube_capacity=cube_slots;
-        stage("complete");
-        return stats;
+        }
+    }
+    // ==== loading times ==== the fixed layout and its pipelines, compiled on worker threads from the renderer's start
+    // (Options::prepare_map_pipelines). upload_visual_map takes them for the first map that fits the layout.
+    void prepare_map_pipelines() {
+        const std::uint64_t image_limit = std::min<std::uint64_t>(limits.maxPerStageDescriptorSampledImages, limits.maxDescriptorSetSampledImages);
+        if (map_fixed_slots_wanted + map_fixed_cubes_wanted + 5 > image_limit) {
+            std::cout << "LOADING map pipelines not prepared: the device allows " << image_limit << " sampled images (the fixed layout needs "
+                      << map_fixed_slots_wanted + map_fixed_cubes_wanted + 5 << "); per-map layouts\n";
+            return;
+        }
+        map_fixed_slots = map_fixed_slots_wanted;
+        map_fixed_cubes = map_fixed_cubes_wanted;
+        load_map_pipeline_cache(); // here: the start-up compile is the only one running
+        prepared_map.set_layout = make_map_set_layout(map_fixed_slots, map_fixed_cubes);
+        prepared_map.layout = make_map_pipeline_layout(prepared_map.set_layout);
+        prepared_map.started = std::chrono::steady_clock::now();
+        prepared_map.pending = std::async(std::launch::async, [this, layout = prepared_map.layout] {
+            const auto began = std::chrono::steady_clock::now();
+            auto ready = compile_map_pipelines(layout);
+            std::cout << "LOADING map pipelines prepared (fixed layout " << map_fixed_slots << " / " << map_fixed_cubes << ") in "
+                      << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count() << " ms\n";
+            return ready;
+        });
     }
 
     void update_ui_texture(std::uint32_t slot,const assets::SkateTexture& source) {
@@ -5364,6 +5448,11 @@ struct VulkanRenderer::Impl {
         if (device) {
             vkDeviceWaitIdle(device);
             destroy_ui();
+            if(prepared_map.pending.valid()){ // ==== loading times ==== a start-up compile no map took
+                try{for(const auto pipeline:prepared_map.pending.get())if(pipeline)vkDestroyPipeline(device,pipeline,nullptr);}catch(...){}
+            }
+            if(prepared_map.layout)vkDestroyPipelineLayout(device,prepared_map.layout,nullptr);
+            if(prepared_map.set_layout)vkDestroyDescriptorSetLayout(device,prepared_map.set_layout,nullptr);
             destroy_visual_map();
             for(auto& [key,texture]:retained_textures)destroy_image(texture.image,texture.memory,texture.view);
             retained_textures.clear();retained_texture_bytes=0;
@@ -5447,6 +5536,12 @@ VulkanRenderer::VulkanRenderer(NativeWindow window, std::uint32_t width, std::ui
     impl_->create_instance(); step("instance");
     impl_->pick_device(); step("device");
     impl_->create_frames(); step("frames");
+    // ==== loading times ==== the map pipelines need only the device (internal render / depth formats, sample count): their
+    // compile starts before the swapchain and the other pipelines
+    // SKATE3_LOADING_AB=old (HOST A/B): the per-map layouts compiled during each load, as before (research/LOADING_TIMES.md)
+    bool loading_ab_old = false;
+    { char* v = nullptr; std::size_t n = 0; loading_ab_old = _dupenv_s(&v, &n, "SKATE3_LOADING_AB") == 0 && v && std::strcmp(v, "old") == 0; std::free(v); }
+    if (impl_->options.prepare_map_pipelines && !loading_ab_old) { impl_->prepare_map_pipelines(); step("map_pipelines_started"); }
     if (!impl_->create_swapchain()) impl_->swapchain_dirty = true;
     step("swapchain");
     // Pipelines target the internal render format, independent of the swapchain.

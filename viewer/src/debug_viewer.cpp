@@ -307,7 +307,7 @@ std::string character_name(const std::filesystem::path& bundle) {
 void report_originals(const std::string& what, const assets::CasOriginalStats& s) {
     std::cout << "CHARACTER_TEXTURES " << what << ": " << s.matched << " of " << s.textures << " from the game's originals ("
               << (s.rgba_bytes >> 10) << " KB RGBA -> " << (s.original_bytes >> 10) << " KB stored with mips), " << s.candidates
-              << " candidates, " << s.ms << " ms";
+              << " candidates, " << s.memo << " from an earlier load, " << s.ms << " ms";
     for (const auto& u : s.unmatched) std::cout << " | kept RGBA: " << u;
     std::cout << '\n';
 }
@@ -1579,7 +1579,7 @@ struct DebugViewer::Impl {
         if(options.reuse_renderer){renderer=std::static_pointer_cast<VulkanRenderer>(options.reuse_renderer);std::cout<<"LOADING renderer retained\n";}
         else renderer = std::make_shared<VulkanRenderer>(window->native(), window->width(), window->height(),
                                                     VulkanRenderer::Options{options.validation, options.vsync, options.resolution,
-                                                                            options.msaa_samples, options.upscale});
+                                                                            options.msaa_samples, options.upscale, options.prepare_map_pipelines});
         assets::set_apt_screen(renderer->render_extent()); // widescreen: the UI the host builds lays out on this image
         renderer->upload_collision(mesh.vertices,options.loading_tick);
         renderer->upload_lines(lines);

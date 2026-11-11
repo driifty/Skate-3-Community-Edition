@@ -129,6 +129,9 @@ struct DebugViewerOptions {
     float skater_scale = 1.f;
     bool include_surfaceless = false;
     bool validation = false, vsync = true;
+    // HOST (loading times): a renderer this viewer creates starts compiling the map pipelines at once (VulkanRenderer::Options::
+    // prepare_map_pipelines): the loading screen's placeholder renderer, kept for every later scene, has them ready for the first map.
+    bool prepare_map_pipelines = true;
     // --max-frame-rate N: frame() holds each frame to at least 1 / N s (0 = uncapped); F3 turns the cap off and on.
     float max_frame_rate = 0.f;
     // Create the window without ever showing it (scripted runs, screenshots and

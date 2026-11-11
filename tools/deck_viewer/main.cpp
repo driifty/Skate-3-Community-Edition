@@ -974,6 +974,16 @@ std::unique_ptr<skate3::input::pad::Manager> g_pads;
 // ==== loading times ==== LOAD_TIMING lines: each run_viewer (a scene: launch, travel, the set, ...) from its request to its first frame
 const auto g_process_start=std::chrono::steady_clock::now();
 int g_load_run=0;
+// SKATE3_TEST_TELEPORT entries (presented frame, Challenge Map location id) and the next one to fire (one per scene, in order)
+const std::vector<std::pair<std::uint64_t,std::string>> g_test_teleport=[]{
+    std::vector<std::pair<std::uint64_t,std::string>> out;
+    char* v=nullptr;std::size_t n=0;
+    if(_dupenv_s(&v,&n,"SKATE3_TEST_TELEPORT")==0&&v&&*v){
+        std::istringstream entries(v);std::string entry;
+        while(std::getline(entries,entry,';')){const auto colon=entry.find(':');if(colon!=std::string::npos)try{out.push_back({std::stoull(entry.substr(0,colon)),entry.substr(colon+1)});}catch(const std::exception&){}}
+    }
+    std::free(v);return out;}();
+std::size_t g_test_teleport_next=0;
 double load_timing_now(){return std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-g_process_start).count();}
 std::string load_timing_kind(const std::optional<MapTravelRequest>& a){
     if(!a)return "launch";
@@ -8710,6 +8720,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     }
                 }
 #if defined(SKATE3_HAS_MISSIONS)
+                // ==== loading times ==== test hook: SKATE3_TEST_TELEPORT="FRAME:ID;FRAME:ID;..." puts the next entry's Challenge Map
+                // location ID (e.g. fe:...) in the map's teleport request at that presented frame of the next scene, as the map's
+                // Teleport does (one entry per scene, in order); ID "list" prints the location ids. Unset: nothing.
+                if(mission_host&&!g_test_teleport.empty()&&g_test_teleport_next<g_test_teleport.size()&&
+                   g_test_teleport[g_test_teleport_next].first==viewer.presented_frames()){
+                    const auto id=g_test_teleport[g_test_teleport_next++].second;
+                    if(id=="list"){std::cout<<"TEST_TELEPORT locations:";for(const auto& l:mission_host->location_ids())std::cout<<' '<<l;std::cout<<'\n';}
+                    else{std::cout<<"TEST_TELEPORT frame "<<viewer.presented_frames()<<" -> "<<id<<'\n';menu->mission_map_model().teleport_request=id;}
+                }
                 if(mission_host&&!menu->mission_map_model().teleport_request.empty()){
                     const auto request=std::exchange(menu->mission_map_model().teleport_request,{});
                     const auto district=mission_host->destination_district(request);

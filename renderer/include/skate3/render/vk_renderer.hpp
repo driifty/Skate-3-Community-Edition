@@ -277,6 +277,9 @@ public:
         // the FE blur and UI run single-sampled on the resolved image.
         std::uint32_t msaa_samples = 1;
         UpscaleFilter upscale = UpscaleFilter::bicubic; // presentation only
+        // HOST (loading times): build the map pipelines on worker threads from the renderer's start, on one fixed descriptor layout
+        // shared by every visual map that fits it, so no later map load compiles or waits for them (research/LOADING_TIMES.md).
+        bool prepare_map_pipelines = false;
     };
     VulkanRenderer(NativeWindow, std::uint32_t width, std::uint32_t height, Options);
     ~VulkanRenderer();
