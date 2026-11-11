@@ -194,6 +194,11 @@
           "used_by": "the Edit Skaters card photo (assets/skater_photo.hpp, tools/deck_viewer/cas_photo.hpp; research/CAS_SKATER_PHOTO.md); the finished photo is kept in the profile's TeamData slot 1"
         },
         {
+          "path": "data/big/fedynamic.big (data/fe/cas/**.rx2) and the DLC packs' data/fe/cas",
+          "status": "retail-direct",
+          "used_by": "the Create-A-Skater part thumbnails (viewer/examples/pause_menu_host.hpp cas_image_bytes; replaces private/menu/cas/thumbs from tools/cas/cas_export.py)"
+        },
+        {
           "path": "work/retail-ui/*",
           "status": "scripted",
           "producer": "tools/prepare_pause_menu.py",

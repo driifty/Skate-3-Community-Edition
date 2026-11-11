@@ -105,13 +105,11 @@ from a traced projection convention. **I**.
 
 - `828012D0`'s light rig and `cas_photo`'s sun; the team_banner (DXT card) and the `cas_profile` JPEG thumbnail; photos of
   teammates 1..4 (the port has one active member); the game-skater path of `8278F528` (a photo taken outside Edit Skater).
-- The CAS item thumbnails still come from the pre-extracted `private/menu/cas/thumbs/**.rx2` (`tools/cas/cas_export.py`); see
-  section 6.
+## 6. CAS item thumbnails from fedynamic.big (done 2026-11-11, same branch)
 
-## 6. CAS item thumbnails from fedynamic.big (note)
-
-`PauseMenuHost` streams `fe\cas\...` thumbnails from `private/menu/cas/thumbs` (extracted by `tools/cas/cas_export.py` from
-`big/fedynamic.big`). Reading them straight from the archive needs: one `assets::BigArchive` of the retail `fedynamic.big` opened
-with the CAS session (the photo backgrounds already open one), `cas_thumbnail(name)` reading `data/fe/cas/<name>.rx2` from it instead
-of the file, and the probe (`general/remove.rx2`) through the same reader. The decode (`assets::decode_rx2_ui_textures`) and the slot
-pooling stay as they are.
+`PauseMenuHost` streams the `fe\cas\...` part thumbnails (GetThumbnailFileName) into its pooled UI slots straight from the retail
+`big/fedynamic.big` (`data/fe/cas/<name>.rx2`; the archive is `--game-data`'s big folder, else next to the createacharacter.big the
+CAS reads), then from the DLC packs' `data/fe/cas` for parts the base game lacks, as before. The size probe
+(`general/remove.rx2`) goes through the same reader; the decode and the slot pooling are unchanged. The pre-extracted
+`private/menu/cas/thumbs/**.rx2` (`tools/cas/cas_export.py`) is no longer read. (The sponsor logos still come from the prepared
+`work/retail-ui/source/images/sponsor_logos`.)

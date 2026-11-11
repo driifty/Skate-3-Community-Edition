@@ -12,6 +12,13 @@ NOT merged, NOT pushed. Write-up with addresses and R / I / P labels: research/C
   (pose from data/anim/cac_edit_*.abin at run time), FrameParams::backdrop (renderer: drawn first in the scene pass), DebugViewer::
   set_photo_frame (skater-only frame, no post), save_hooks read_team_slot / collect_team_slot, main.cpp "skater photo" (Finish waits
   for the photo, then the card shows it and the profile keeps it; the old HOST gameplay-frame portrait is removed).
+- CAS part thumbnails (follow-up, user: "Do this task here"): PauseMenuHost reads `data/fe/cas/<name>.rx2` from the retail
+  big/fedynamic.big at run time (--game-data's big folder, else next to the createacharacter.big), then the DLC packs as before;
+  `private/menu/cas/thumbs` (tools/cas/cas_export.py) is no longer read (log `CAS_THUMBS from ...`). Sponsor logos still come from
+  work/retail-ui. research/CAS_SKATER_PHOTO.md 6, installer_manifest entry. Checked: hidden run with the thumbs folder absent,
+  Edit Skater > Slappy's > Hats (`--menu-input "150:select|100:down,130:select,190:select"`): the grid's 400x390 px are identical
+  to main's build-main exe reading the folder (0 differing pixels; research/private/cas_skater_photo/cas_thumbs_vs_main_2026-11-11.png);
+  Release build clean, ctest 166/166 serial. DLC-only thumbnails not exercised in that run (same fallback code as before).
 - Also: anim `PartCoverage::leading` (decode parts positionally up to the first unrouted one; for the cac_edit banks; existing
   modes unchanged); installer_manifest entry (retail-direct); research/PAUSE_SUBMENUS.md portrait paragraph updated.
 - Checked: fresh Release build of `.TESTING BUILDS\builds\cas-skater-photo` clean; ctest 166/166 serial (165/166 at --parallel 4:

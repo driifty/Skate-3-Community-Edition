@@ -1237,10 +1237,14 @@ private:
                 };
                 cas_session().data_dir=resolve_demo_asset("private/menu/cas");cas_session().record_path=resolve_demo_asset("private/cas")/"record.txt";
                 create_skater_->finished=[this]{cas_exit_request_=true;std::cout<<"CAS record saved ("<<cas_session().record_path.string()<<")\n";};
-                // Thumbnails (GetThumbnailFileName "fe\\cas\\..."): the fe/cas RX2s are streamed into a few reserved UI slots on demand.
-                cas_thumb_dir_=resolve_demo_asset("private/menu/cas/thumbs");
+                // Thumbnails (GetThumbnailFileName "fe\\cas\\..."): the fe/cas RX2s are streamed into a few reserved UI slots on demand,
+                // read at run time from the retail big/fedynamic.big (data/fe/cas/<name>.rx2), then the DLC packs (cas_image_bytes).
                 try{
-                    const auto probe=read(cas_thumb_dir_/"general"/"remove.rx2");
+                    cas_fe_big_=open_cas_fe_big(o.game_big_dir);
+                    cas_thumb_dir_=cas_fe_big_->path()/"data/fe/cas"; // the pool's identity (cas_image_bytes reads through the archive)
+                    std::cout<<"CAS_THUMBS from "<<cas_fe_big_->path().string()<<" data/fe/cas\n";
+                    std::vector<std::uint8_t> probe;
+                    if(!cas_image_bytes(cas_thumb_dir_,"general/remove",probe))throw std::runtime_error("no data/fe/cas/general/remove.rx2 in "+cas_fe_big_->path().string());
                     auto decoded=assets::decode_rx2_ui_textures(probe,"remove.rx2");
                     if(!decoded.empty()){
                         for(std::size_t k=0;k<cas_thumb_bindings_.size();++k){
@@ -1516,6 +1520,7 @@ private:
     assets::TeamManagementScreen* team_=nullptr;
     bool cas_enter_request_=false,cas_exit_request_=false;
     std::filesystem::path cas_thumb_dir_;
+    std::shared_ptr<const assets::BigArchive> cas_fe_big_; // the retail big/fedynamic.big (part thumbnails)
     std::array<assets::AptTextureBinding,40> cas_thumb_bindings_{};
     std::array<std::string,40> cas_thumb_names_;
     std::array<assets::AptTextureBinding,24> cas_swatch_bindings_{};
@@ -1542,11 +1547,25 @@ private:
         cas_thumb_uploads_.emplace_back(slots[pick].slot,std::move(decoded.front()));
         return &slots[pick];
     }
-    // ==== DLC ==== an image of the pool's folder; a part thumbnail the base game lacks comes from the DLC packs' data/fe/cas
-    // (TU3 loads "fe\cas\..." through every mounted device, the DLC bigs included)
+    // The retail big/fedynamic.big the part thumbnails are read from: --game-data's big/ folder, else next to the createacharacter.big
+    // the CAS reads (content/../big/, or the same folder). Throws when none is found.
+    static std::shared_ptr<const assets::BigArchive> open_cas_fe_big(const std::optional<std::filesystem::path>& game_big_dir){
+        std::vector<std::filesystem::path> candidates;
+        if(game_big_dir)candidates.push_back(*game_big_dir/"fedynamic.big");
+        if(const auto cac=assets::find_createacharacter_big(game_big_dir?*game_big_dir:std::filesystem::path{});!cac.empty()){
+            candidates.push_back(cac.parent_path().parent_path()/"big"/"fedynamic.big");
+            candidates.push_back(cac.parent_path()/"fedynamic.big");
+        }
+        std::error_code ec;
+        for(const auto& c:candidates)if(std::filesystem::exists(c,ec))return std::make_shared<const assets::BigArchive>(c);
+        throw std::runtime_error("the game's big/fedynamic.big was not found");
+    }
+    // An image of the pool: the part thumbnails from the retail fedynamic.big's data/fe/cas, and a part thumbnail the base game lacks
+    // from the DLC packs' data/fe/cas (==== DLC ==== TU3 loads "fe\cas\..." through every mounted device, the DLC bigs included);
+    // the sponsor logos from their folder.
     bool cas_image_bytes(const std::filesystem::path& dir,const std::string& key,std::vector<std::uint8_t>& bytes){
-        try{bytes=read(dir/(key+".rx2"));return true;}catch(const std::exception&){}
-        if(dir!=cas_thumb_dir_)return false;
+        if(dir!=cas_thumb_dir_){try{bytes=read(dir/(key+".rx2"));return true;}catch(const std::exception&){}return false;}
+        if(cas_fe_big_)try{if(const auto* e=cas_fe_big_->find("data/fe/cas/"+key+".rx2")){bytes=cas_fe_big_->read(*e);return true;}}catch(const std::exception&){}
         const auto& sources=cas_session().sources;
         if(!sources)return false;
         try{if(auto dlc=sources->read_dlc("data/fe/cas/"+key+".rx2")){bytes=std::move(*dlc);return true;}}catch(const std::exception&){}
