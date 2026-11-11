@@ -1,3 +1,24 @@
+EXPOSURE SETTING (2026-11-11, Claude side session, branch `exposure` off main 15394e5, worktree `..\skate3-exposure`, build
+`.TESTING BUILDS\builds\exposure`, launcher `.TESTING BUILDS\exposure.bat`; user: "adds a exposure setting, and allow the up and
+down arrow keys to modify the exposure and save that to the config please"). NOT merged, not pushed.
+- What it is (HOST, not a TU3 setting): config.ini `exposure_ev` (EV stops, -3..3, default 0 = the retail image), `--exposure-ev N`
+  (wins over the file for that launch), Up / Down arrow in play (0.25 EV, held keys repeat; title "exposure +0.5 EV (Up/Down)",
+  log `EXPOSURE` lines), written back to the --config file 0.75 s after the last press (playtest_config::save_exposure_ev: only
+  that line changes; an older file gets the key above its first section's comment block). Details: tools/deck_viewer/README.md
+  "Exposure".
+- Where in the frame: render::FrameParams::user_exposure = 2^EV multiplies the frame exposure push value (extra.z, so the game's
+  g_envattributes[2].x) for every native world program (sky included) and the native character, before ToneOut, bloom and the
+  colour cube. Stand-ins without that input (approximate character, living-world ped / vehicle stand-in, glass) read
+  ShadowFrame `host_exposure` (map.frag). --auto-exposure meters with the user scale divided out. HUD / menus unaffected.
+- Up / Down clash check: nothing in the deck viewer binds the arrows; only a Keyboard-handler player in an RPCS3 input config
+  (RPCS3's keyboard default: D-pad on the arrows) does, and then the exposure keys stay off (one `EXPOSURE keys off` line).
+  No pause-menu slider: TU3's Game Settings have no brightness row (Video Calibration = three static pages).
+- Proof: fresh Release build, ctest 164/164 (main 163 + new playtest_config_exposure). Hidden University captures,
+  --no-character --fixed-camera U2 street / U3 overview: --exposure-ev 0 = main's exe 0 px of 1.44M at both; +1 mean luma
+  153.5 -> 191.3 (U3), -1 -> 115.9. Key path via --exposure-key-test on a scratch copy of the playtest config.ini (CRLF, no key):
+  3 Up -> +0.75 saved, next start reads +0.75, 5 Down -> -0.5 saved, next start reads -0.5; only that line changed.
+- Not tried by hand: real arrow presses in a visible window, hold-repeat timing, a Keyboard-pad input config (the clash gate).
+
 SILENT TEST RUNS (2026-11-11, Claude coordinator; user: "can we tell all testing version to not yk add audio unless needed
 cause i keep hearing it, even better would be when testing put the audio on a different audio channel so i cant hear it"):
 - tools/deck_viewer/main.cpp: after the argument loop, `--hidden` sets menu_options.mute_audio unless the new

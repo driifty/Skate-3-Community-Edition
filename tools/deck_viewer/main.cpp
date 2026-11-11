@@ -783,6 +783,26 @@ static bool cas_banks_current(std::filesystem::path skater){
 // The config is edited outside the game (controller_config.bat, tools/controller_config); the manager reloads it when the
 // files change.
 std::unique_ptr<skate3::input::pad::Manager> g_pads;
+// ==== exposure ==== The Up / Down value of this launch: once the keys changed it, it wins over config.ini and --exposure-ev in every
+// later run_viewer of the process (a scene / map travel parses the original arguments again).
+std::optional<float> g_session_exposure_ev;
+// ==== exposure ==== True when a Keyboard-handler player of the active RPCS3 input config binds the Up or Down arrow (RPCS3's keyboard
+// default puts the D-pad there): the arrows are that player's pad, so the exposure keys stay off.
+bool keyboard_pad_uses_arrows(const skate3::input::pad::Manager& pads) {
+    namespace pad = skate3::input::pad;
+    if (pads.automatic()) return false; // no yml: XInput / PS pads only, the keyboard drives no pad
+    for (std::size_t slot = 0; slot < pad::game_slots; ++slot) {
+        const auto& player = pads.config().players[slot];
+        if (player.handler != pad::Handler::keyboard) continue;
+        for (const auto& field : pad::pad_fields()) {
+            const auto* member = std::get_if<std::string pad::PadConfig::*>(&field.member);
+            if (!field.is_button || !member) continue;
+            for (const auto& combo : pad::split_buttons(player.config.*(*member)))
+                for (const auto& name : combo) if (name == "Up" || name == "Down") return true;
+        }
+    }
+    return false;
+}
 int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTravelRequest>& next_map,const std::optional<MapTravelRequest>& arrival,std::shared_ptr<void>& carried_window,std::shared_ptr<void>& carried_renderer,std::unique_ptr<viewer::host::PauseMenuHost>& carried_loader) {
     const auto run_load_began=std::chrono::steady_clock::now();
 #if !defined(SKATE3_HAS_MISSIONS)
@@ -857,6 +877,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // ==== v10 bounce pop ==== config.ini v10_bounce_pop / --v10-bounce-pop (--no-v10-bounce-pop) / F5 in play: KnownAir
         // selection as the 1.0 base default.xex has it (no late-dismount wipeouts; research/V10_BOUNCE_POP.md). Off = TU3.
         bool v10_bounce_pop=false;
+        // ==== exposure ==== HOST picture brightness in EV stops (render::FrameParams::user_exposure = 2^EV on the game's frame
+        // exposure; 0 = the retail image): config.ini exposure_ev, --exposure-ev N (wins over the file for this launch), Up / Down
+        // arrow in play (written back to the --config file, playtest_config::save_exposure_ev).
+        float exposure_ev=0.f;std::optional<float> exposure_ev_arg;std::filesystem::path exposure_config;
+        std::optional<std::pair<std::uint64_t,int>> exposure_key_test; // --exposure-key-test FRAME,STEPS: scripted Up (+) / Down (-) presses
         bool host_dismount_latch=false; // diagnostic: no Processed2480 0x10000 (82DB4128..4138, the preceding tick's OB_Dismount)
         std::optional<std::pair<std::uint64_t,std::uint64_t>> debug_camera_test; // --debug-camera-test ON,SPAWN: F2 / B at those presented frames, stick forward between
         bool interpolate_poses=true;
@@ -1079,6 +1104,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--host-dismount-latch"){host_dismount_latch=true;continue;} // diagnostic: no Processed2480 0x10000 (82DB4134, the preceding tick's OB_Dismount)
             if(arg=="--v10-bounce-pop"){v10_bounce_pop=true;continue;}     // ==== v10 bounce pop ==== the 1.0 KnownAir dismount (F5 toggles in play)
             if(arg=="--no-v10-bounce-pop"){v10_bounce_pop=false;continue;} // TU3 (the default; overrides config.ini)
+            if(arg=="--exposure-ev"&&i+1<argc){ // ==== exposure ==== EV stops, -3..3 (overrides config.ini exposure_ev for this launch)
+                const std::string v=argv[++i];std::size_t used=0;const float ev=std::stof(v,&used);
+                if(used!=v.size()||!std::isfinite(ev))throw std::invalid_argument("--exposure-ev expects a number of EV stops: "+v);
+                exposure_ev_arg=std::clamp(ev,playtest_config::exposure_ev_min,playtest_config::exposure_ev_max);continue;}
+            if(arg=="--exposure-key-test"&&i+1<argc){ // ==== exposure ==== test: STEPS Up (+) / Down (-) presses from presented frame FRAME
+                const std::string v=argv[++i];const auto c=v.find(',');
+                if(c==std::string::npos)throw std::invalid_argument("--exposure-key-test expects FRAME,STEPS");
+                exposure_key_test=std::pair{std::stoull(v.substr(0,c)),std::stoi(v.substr(c+1))};continue;}
             if(arg=="--host-grind-reckoning"){host_grind_reckoning=true;continue;} // ==== skate3-phys ==== diagnostic: the old one-tick-late grind reckoning
             if(arg=="--contact-trace"){contact_trace=true;continue;} // ==== skate3-phys ==== diagnostic: CONTACTS lines every tick
             if(arg=="--host-volume-box"){host_volume_box=true;continue;} // ==== skate3-phys ==== diagnostic: the old HOST per-volume world query box (radius + 0.5 m)
@@ -1149,6 +1182,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(config.controller_profile)controller_profile=*config.controller_profile;
                 if(config.pad_trace)pad_trace=*config.pad_trace;
                 if(config.v10_bounce_pop)v10_bounce_pop=*config.v10_bounce_pop; // ==== v10 bounce pop ====
+                exposure_config=argv[i]; // ==== exposure ==== the file Up / Down write back to
+                if(config.exposure_ev)exposure_ev=*config.exposure_ev;
                 continue;}
             if(arg=="--online-speed"){online_speed=true;continue;} // ==== playtest ==== the comp community's online speed
             if(arg=="--online-speed-percent"&&i+1<argc){online_speed_percent=std::clamp(std::stod(argv[++i]),0.,100.);continue;}
@@ -1269,6 +1304,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         if (options.hidden && !hidden_audio) menu_options.mute_audio = true;
         if (options.screenshot && !options.frames) options.frames = 240;
         std::cout<<"V10_BOUNCE_POP "<<(v10_bounce_pop?"on (1.0 KnownAir dismount, F5 toggles)":"off (TU3, F5 toggles)")<<'\n'; // ==== v10 bounce pop ====
+        { // ==== exposure ==== the keys' value of this launch, else --exposure-ev, else config.ini, else 0 (the retail image)
+            const char* source=g_session_exposure_ev?"keys this launch":exposure_ev_arg?"--exposure-ev":exposure_config.empty()?"default":"config.ini";
+            if(exposure_ev_arg)exposure_ev=*exposure_ev_arg;
+            if(g_session_exposure_ev)exposure_ev=*g_session_exposure_ev;
+            options.user_exposure=std::exp2(exposure_ev);
+            std::cout<<"EXPOSURE "<<playtest_config::format_exposure_ev(exposure_ev)<<" EV (x"<<options.user_exposure<<", "<<source
+                     <<") [HOST: scales the game's frame exposure; Up / Down arrow in play]\n";
+        }
         // Presentation-only upgrade: retain original appearance but restore source finger weights.
         if(scene_picker&&character_model==std::filesystem::path("private/skater-skinned.s3skater")&&std::filesystem::exists("private/skater-fingers.s3skater"))
             character_model="private/skater-fingers.s3skater";
@@ -7508,6 +7551,17 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::vector<BodyTransform> scene_board_rest;
         if(scene_picker){const auto bodies=lab.bodies();for(std::size_t n=0;n<bodies.size();++n)scene_board_rest.push_back(viewer::host::interpolate_body(bodies[n],bodies[n],1.f,static_cast<std::uint32_t>(n+1),true));}
         bool replacement_presented=false;
+        // ==== exposure ==== Up / Down state: the held key's repeat clock, how long the title keeps showing the value, the pending
+        // write of the --config file (written 0.75 s after the last change, and when this scene's loop ends however it ends).
+        double exposure_hold=0.,exposure_repeat=0.;int exposure_held=0; // the direction whose press this scene saw (repeats only that)
+        std::chrono::steady_clock::time_point exposure_shown_until{};
+        std::optional<std::chrono::steady_clock::time_point> exposure_save_due;
+        struct ExposureFlush {
+            const std::filesystem::path& file; const float& ev; std::optional<std::chrono::steady_clock::time_point>& due;
+            void operator()(){if(due&&!file.empty()){due.reset();try{playtest_config::save_exposure_ev(file,ev);}catch(const std::exception& e){std::cout<<"CONFIG exposure_ev not saved: "<<e.what()<<'\n';}}}
+            ~ExposureFlush(){(*this)();}
+        } exposure_flush{exposure_config,exposure_ev,exposure_save_due};
+        bool exposure_arrows_noted=false;
         while (viewer.frame()) {
             if(arrival&&(arrival->scene||arrival->leave_scene||arrival->resume_career)&&!replacement_presented&&viewer.presented_frames()>0){
                 replacement_presented=true;
@@ -7554,6 +7608,40 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(viewer.key_pressed(VK_F5)){ // ==== v10 bounce pop ==== F5: the 1.0 KnownAir dismount on / off (research/V10_BOUNCE_POP.md)
                     v10_bounce_pop=!v10_bounce_pop;
                     std::cout<<"V10_BOUNCE_POP "<<(v10_bounce_pop?"on (1.0 KnownAir dismount)":"off (TU3)")<<" (F5)\n";
+                }
+                { // ==== exposure ==== Up / Down arrow in play: the HOST picture exposure, 0.25 EV a press on the 0.25 grid (-3..3); a held
+                  // key repeats after 0.45 s every 0.12 s. Off while a menu is up (its text boxes type) and while a Keyboard pad of the
+                  // input config has the arrows (RPCS3's keyboard default: the D-pad). --exposure-key-test FRAME,STEPS: STEPS presses
+                  // (signed) from that presented frame, one a frame, through the same path (hidden runs cannot press keys).
+                    const bool up=viewer.key_down(VK_UP),down=viewer.key_down(VK_DOWN);
+                    const auto frame_number=viewer.presented_frames();
+                    int dir=0;
+                    if(exposure_key_test&&frame_number>=exposure_key_test->first&&exposure_key_test->second!=0){
+                        dir=exposure_key_test->second>0?1:-1;exposure_key_test->second-=dir;
+                        if(menu_up){std::cout<<"EXPOSURE key test step at frame "<<frame_number<<" blocked: a menu is up\n";dir=0;}
+                    }else if(up==down)exposure_held=0; // neither (or both): no repeat
+                    else{
+                        const int want=up?1:-1;
+                        if(g_pads&&keyboard_pad_uses_arrows(*g_pads)){
+                            if(!exposure_arrows_noted)std::cout<<"EXPOSURE keys off: a Keyboard pad in the input config uses the arrow keys (D-pad); set exposure_ev in config.ini\n";
+                            exposure_arrows_noted=true;exposure_held=0;
+                        }else if(menu_up)exposure_held=0;
+                        else if(viewer.key_pressed(up?VK_UP:VK_DOWN)){dir=want;exposure_held=want;exposure_hold=0.;exposure_repeat=.45;}
+                        else if(exposure_held==want&&(exposure_hold+=raw_frame_seconds)>=exposure_repeat){dir=want;exposure_repeat+=.12;}
+                    }
+                    if(dir){
+                        const float ev_step=playtest_config::exposure_ev_step;
+                        const float next=std::clamp(std::round(exposure_ev/ev_step+static_cast<float>(dir))*ev_step,playtest_config::exposure_ev_min,playtest_config::exposure_ev_max);
+                        if(next!=exposure_ev){
+                            exposure_ev=next;g_session_exposure_ev=next;
+                            viewer.set_user_exposure(std::exp2(next));
+                            exposure_shown_until=now+std::chrono::seconds(3);
+                            if(!exposure_config.empty())exposure_save_due=now+std::chrono::milliseconds(750);
+                            std::cout<<"EXPOSURE "<<playtest_config::format_exposure_ev(next)<<" EV (x"<<std::exp2(next)<<") ("<<(dir>0?"Up":"Down")
+                                     <<(exposure_config.empty()?", no --config file to save to":"")<<")\n";
+                        }
+                    }
+                    if(exposure_save_due&&now>=*exposure_save_due)exposure_flush();
                 }
                 const auto test_frame=viewer.presented_frames();
                 const bool test_f2=debug_camera_test&&test_frame==debug_camera_test->first,test_b=debug_camera_test&&test_frame==debug_camera_test->second;
@@ -9221,11 +9309,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     std::cout<<"TEAM_PORTRAIT captured at frame "<<portrait_frame<<'\n';
                 }
             }
-            char status[240];
-            std::snprintf(status, sizeof status, "tick %llu | bodies %zu | contacts %zu | y %.3f | vy %.3f | %s%s%s",
+            // ==== exposure ==== shown while it is not 0, and for 3 s after Up / Down changed it (so a return to 0 shows too)
+            const std::string exposure_status=exposure_ev!=0.f||now<exposure_shown_until?" | exposure "+playtest_config::format_exposure_ev(exposure_ev)+" EV (Up/Down)":"";
+            char status[320];
+            std::snprintf(status, sizeof status, "tick %llu | bodies %zu | contacts %zu | y %.3f | vy %.3f | %s%s%s%s",
                           static_cast<unsigned long long>(lab.ticks()), lab.bodies().size()+(physical_skater?26:0),lab.last_contacts().size(),
                           f(body[5]), f(body[9]), graph?last_tree.c_str():"static pose", paused ? " | PAUSED" : "",
-                          v10_bounce_pop ? " | 1.0 bounce pop (F5)" : ""); // ==== v10 bounce pop ====
+                          v10_bounce_pop ? " | 1.0 bounce pop (F5)" : "", // ==== v10 bounce pop ====
+                          exposure_status.c_str());
 #if defined(SKATE3_HAS_MISSIONS)
             viewer.set_status(menu&&menu->active()?std::string(menu->status()):mission_host?mission_host->status():std::string(status));
 #else

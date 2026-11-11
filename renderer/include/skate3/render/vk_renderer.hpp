@@ -198,6 +198,12 @@ struct FrameParams {
     MapView map_view = MapView::lit;
     float world_exposure = 1.f; // explicit frame scale, independent of character baseline
     float exposure = 1.f;                              // basic-lit lightmap scale (approximation)
+    // HOST user exposure (the deck viewer's config.ini exposure_ev / --exposure-ev / Up and Down in play; not a TU3 setting): a
+    // linear scale, 2^EV, on the frame exposure the game feeds its lit programs (g_envattributes[2].x = world_exposure x exposure:
+    // every native world program incl. the sky, and the native character), so the brighter or darker scene still runs through the
+    // game's own tone chain, bloom threshold and colour grade. The stand-in shaders without that input take the same scale
+    // (map.frag host_exposure). 1 = the retail image, bit for bit.
+    float user_exposure = 1.f;
     std::array<float, 3> clear_colour{0.075f, 0.08f, 0.095f}; // diagnostic background, not the sky
     // Per-frame debug geometry (e.g. DebugDraw::tested()/on_top()); copied during draw_frame.
     std::span<const LineVertex> debug_tested, debug_on_top;

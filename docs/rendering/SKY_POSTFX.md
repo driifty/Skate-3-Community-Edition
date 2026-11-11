@@ -33,6 +33,13 @@ implemented. --legacy-exposure restores the prior world default1; bracket keys
 remain an explicit user exposure override. Character material scale is not
 multiplied by the world baseline again; final scene output applies to all.
 
+HOST user exposure (deck viewer, 2026-11-11): FrameParams::user_exposure =
+2^exposure_ev (config.ini exposure_ev, --exposure-ev, Up / Down in play) scales
+the frame exposure push value (extra.z), so every native world program, the sky
+and the native character see it before ToneOut, bloom and the colour cube; the
+stand-ins take it from ShadowFrame host_exposure. 1 = the retail image. Details:
+tools/deck_viewer/README.md, "Exposure".
+
 ## Bloom
 
 Owned post_fx/bloom data supplies threshold.4, saturation offset0, medium.1 and
