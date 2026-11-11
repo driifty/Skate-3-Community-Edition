@@ -54,7 +54,10 @@ all retail game files. What it holds (tools/private_build_bundle.py):
 Converted inputs the game no longer reads are no longer exported: University.skate
 and the other maps, retail-sky, *.s3frames, the CAS clips / set map / thumbnails,
 parks, startup audio, the old deck / ollie profiles. VIEW_SKATER.cmd runs
-University from the retail world .big without a University.skate. Saves, the
+University from the retail world .big without a University.skate and passes
+`--game-data private/game-data/big` as the playtest does (without it the park
+dropper, park templates, world objects and the Replay Editor's shakes look in
+../data, and a DLC world like Zen can crash while loading). Saves, the
 source machine's own skater and team, park layouts, previews, caches and the
 converters' json / png sidecars are never included. No M: drive, sibling Rust
 install or TEMP shader cache is needed to play.
