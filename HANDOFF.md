@@ -1,3 +1,38 @@
+TELEPORT / RESPAWN LANDS STANDING (2026-11-11, Claude side session, branch `teleport-respawn` off main d2b340c, worktree
+`..\skate3-teleport-respawn`, build `.TESTING BUILDS\builds\teleport-respawn`, launcher `.TESTING BUILDS\teleport-respawn.bat`; bugs
+from playtest 654014: Go To Marker sometimes explodes the skater or walks it forward; Challenge Map locations / walk-in teleports
+explode or bail it). MERGED into main at the user's request ("merge it", 2026-11-12, rebased onto f369201), NOT pushed. Write-up with every TU3 address and R / I / P label: research/TELEPORT_RESPAWN.md.
+- TU3: every arrival (marker, map location, walk-in, bail recovery) is AdjustSpawnPosition -> Actor::Teleport -> Teleporting 702 ->
+  TeleportPlayerNow 82DB8998; inside it, after the board reset: 82BE3508 (board offset, SkeletonIK::Reset 82BED780), ResetSystems
+  82DB92D0 (the Reckoning re-seeded from the NEW board: +1200 = its Z at 82DB9348), ProcessData on this tick's AnimOut,
+  UpdateGroundSkateboard -> ResetSkeleton in state 702 (no IK), SetPhysicsState(100) last; that tick's PostWipeoutCheck skips the
+  post-physics IK on Processed2508 == 702 (82BD8508); line tests start after 1-Input (8275E6E8). TU3Trace 143423: nothing moves.
+- Causes in the port (reproduced on d2b340c; the user's last_run.log of 654014 has 65 respawns: 30 off-board marker returns, 26 of
+  them entered 500 at > 2 m/s, 19 walked / ran within 20 ticks, 3 bailed; 5 of 35 bail respawns bailed again):
+  (1) the root used the graph tick's OLD reckoning heading (reset facing where it was going, swung up to 115 deg on tick 2: COM
+  25..40 m/s -> bail / explosion); (2) drive frame 0 kept this tick's board offset; (3) foot IK ran on the teleport tick (pre and
+  post solve), kept its old history and its old-place line tests (feet at 14..92 m/s); (4) a return from walking dropped the
+  off-board target before 702 (no standing reset: sprinted off with the walk velocity); (5) the district's own fe: Challenge Map rows
+  and the walk-in teleports used the HOST drop (+1 m, no 702: kick-out bail).
+- Fixed (tools/deck_viewer/main.cpp, graph_skater.*, viewer/examples/mission_host.hpp): GraphSkater::reset_reckoning (ResetSystems'
+  reckoning part), drive frame 0 re-mapped / offset cleared, `teleport_drives_702` / `teleport_post_ik_702` /
+  `teleport_restart_line_tests`, FootIkState reset in teleport_player_state, finish_manual_reset not on the reply's input, fe: rows
+  give their matrix, `location_teleport(m, on_board)` (walk-ins on board; other-world walk-ins via `--spawn-teleport`).
+  HOST diagnostics: `--teleport-trace`, `--location-test TICK:ID[:1]`.
+- PROVISIONAL: 82D8C8F0's one ground-orientation step at the reset is not run (up = J); the S2 P7 manual target stays (HOST).
+- Checked (hidden scripted runs, University + DownTown / Industrial / MegaPark arrivals, Easy, the playtest config + a save copy,
+  `--teleport-trace`; harness in the session scratchpad, classifier: bail within 3 s, COM > 4 / part > 12 m/s / spread > 1.3 m,
+  hips > 0.5 m from the 500 entry, root-vs-deck yaw jump > 30 deg): fixed build 98 respawn teleports, 0 failures, from 100 (39,
+  9 of them < 0.5 s after a landing), 200 (6), 201 (4), 403 grind (5), 500 walking (16), 300 mid-bail (17: 11 on-board mark, 6
+  off-board mark) + 10 bail auto-respawns + 9 location / walk-in arrivals. Baseline (d2b340c + the trace) on the same lines: every
+  off-board return while running bailed (COM 33 m/s, root snap 115 deg), every mid-bail / ledge-line return exploded (COM 8..10
+  m/s, parts 35..38 m/s, root snap 81..85 deg). The wipeout_bad_landing line no longer bails on current main (it grinds the
+  ledge); the real bails use a script `boost` in the air. ctest 168 / 168 (`-j 1`; cas_material_tests once lost a temp file to
+  another session's run and passed alone). Riding scripts without a teleport (ride_ollie_kickflip,
+  trick_tour, grind_ledge, offboard_walk_remount, powerslide, wallride): baseline vs fixed 6 / 6 identical.
+- Test build `.TESTING BUILDS\builds\teleport-respawn` (exe = commit 281bbc8), launcher `.TESTING BUILDS\teleport-respawn.bat`
+  (--mute-audio, a copy of the playtest save + config.ini in builds\teleport-respawn\test-data).
+
 TRICK GUIDE DEMONSTRATION (2026-11-11, Claude side session, branch `trick-guide` off main d2b340c, worktree `..\skate3-trick-guide`,
 build `.TESTING BUILDS\builds\trick-guide`, launcher `.TESTING BUILDS\trick-guide.bat`; playtest 654014 bug "trick guide is
 completely wrong": the port showed only the menu). Write-up with every TU3 address and R / I / H labels: research/TRICK_GUIDE.md.
