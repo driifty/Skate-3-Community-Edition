@@ -143,6 +143,44 @@ smaller than the TU3 recording's: that is the tightness, not a port difference.
   layout, and the two TU3 fits above (>= 0.95 / >= 0.8, and the k 0.70 control must not fit). Skips without the private
   stretches.
 
+## The camera at speed (follow-up: user, "like the camera seems to shake too much")
+
+Two things move the Low camera at speed. Both are in TU3's code and the port runs both the same way (R unless marked):
+
+1. **The board wobble itself.** The chase / road shots aim at the board (+0.9 m along the reckoning up) and head along
+   compass 0, the damped travel direction (82DF3770; its deadzone shrinks to 0 at speed). With the wobble the trucks really
+   steer, so the travel direction and the board's lateral position oscillate at the wobble frequency. Port, 40 m/s, 0.30
+   trucks, `--no-camera-shake`: camera yaw 1.17 deg / pitch 0.45 deg peak to peak at ~4.3 Hz (deck heading 2.9 deg).
+2. **The speed shake** (`Iris::ShakeEffect`, a handheld-camera loop): `camera/1.shk` from miscload.big (136 keyframes of
+   rotation xyz + position xyz; the port's private/stock copy is byte-identical to the retail entry), played at
+   `DataFPS 90 x frequency` samples per second.
+   - ShakeEffect::Apply 82E05800 (raw VMX checked): amplitude = (impulse + lerp(AmplitudeMin 0.3, AmplitudeMax 6,
+     Bezier AmplitudeCurve(speed / AmplitudeTopSkaterSpeed 26))) x weight (5 / s ramp); frequency = lerp(FrequencyMin 0.02,
+     FrequencyMax 0.5, Bezier FrequencyCurve(speed / FrequencyTopSkaterSpeed 20)) (OneShotFrequency while an impulse runs);
+     distance weight clamp((3.4 - |anchor - camera|) x 1.6667, 0, 1); rotation = sample x amplitude x weight x
+     RotationMultiplier 4, roll x DutchMultiplier 0.1; translation = sample x TranslationMultiplier 0.05 x amplitude x weight.
+   - Settings (camera ReadAttribs 8252EDD0, shake block at CameraSettings+16): +16 AmplitudeCurve, +80 FrequencyCurve,
+     +772 OneShotFrequency, +776 OneShotDecay, +780 / +784 / +788 AmplitudeMin / Max / TopSkaterSpeed, +792 / +796 / +800
+     FrequencyMin / Max / TopSkaterSpeed, +804 DataFPS, +808 TranslationMultiplier, +812 RotationMultiplier, +816
+     DutchMultiplier (hash F09EBF4C6E2FF83A). Apply reads them as +0 / +64 / +756.. relative to the block.
+   - Caller 82DFEE80 (82DFFC2C..FF30): speed = horizontal |Rig+224| (the bound anchor's velocity) x 0.88 only in Motorized
+     (Subject+684 = PhysOut State byte 79 = Processed2528 == 3, 82DB7424..7438); shake 0 runs when Subject+658 (State+59, wiping
+     out) is clear, or the positioner mode is non-zero (its +324 bit 0x80, 82E01D08..1D20), or Subject+688 (Hall of Meat slow
+     motion); shake 1 (2.shk, speed x 50) replaces it when Subject+689 is set. The shaken frame is CameraMan+16 (the view);
+     +80 keeps the previous tick's frame (motion blur) and takes the shaken one only on a cut (+921 bit 0x80 or positioner
+     bit 0x40). The translation goes to Rig+320 and moves the camera on the next tick.
+   - Size by speed (from the curves): amplitude 0.3 up to ~10 m/s, 0.93 at 15, 2.45 at 20, 6 from 26 m/s; the loop's rotation
+     samples span 0.012 / 0.013 / 0.022 rad, so at full amplitude the camera sways up to ~16 deg peak to peak over the 3 s loop.
+     Port, 40 m/s: shake on minus shake off on the same deterministic ride = yaw -6.0..+2.1 deg, pitch -5.7..+2.4 deg,
+     position up to 40 cm within ~1 s.
+   - Not ported: the Motorized 0.88 and the Subject+689 / 2.shk variant (both outside Easy free skate).
+
+No difference between the port and TU3's code was found in either path. Retail evidence for the camera is thin: the TU3
+traces have no camera fields, the DRK clips are Replay Editor footage, and `M:\videos\Videos\2026-10-29 18-04-46.mp4`
+(retail cannonball speed glitch, live camera) has only ~1.5 s rides after each landing at unknown speed; there the camera
+drifts ~2 deg in the last second with ~0.6 deg of high-pass jitter (registration of the background, 60 fps).
+`--no-camera-shake` turns the speed shake off in the port (HOST test switch).
+
 ## Open / not done
 
 - `PhysState_Skitching::UpdateSkateboard` 82D4AC38 also runs the wobble; the port has no skitching physics state.

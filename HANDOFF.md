@@ -21,8 +21,13 @@ NOT merged, NOT pushed. Write-up with addresses and R / I labels: research/SPEED
   out, pcom_dy), ground_riding.hpp speed_wobble_threshold / time() / displacement() accessors and steer's optional traced
   input, graph_skater TickOutput ground diagnostics, CTest `speed_wobble_tu3` (skate3_ground_riding_tests --tu3-wobble: per-mode
   values, the physics_speed_wobble layout, both TU3 fits; private stretches research/private/speed-wobble/), README line.
-- Open: the user's exact symptom was not given (if they meant the board roll / squish after landings, that is SkateboardWobble
-  82BF2E48, not examined); PhysState_Skitching 82D4AC38 also runs the wobble (no skitching state in the port).
+- Open: PhysState_Skitching 82D4AC38 also runs the wobble (no skitching state in the port).
+- Follow-up (user: "High-speed shimmy ... like the camera seems to shake too much"): the camera at speed, research/SPEED_WOBBLE.md
+  "The camera at speed". Two sources, both TU3 code and run the same in the port: the wobble steering the board (camera yaw
+  ~1.2 deg p-p at ~4.3 Hz at 40 m/s) and Iris::ShakeEffect's speed shake (82E05800 / caller 82DFEE80 / settings 8252EDD0, raw VMX
+  checked: amplitude 0.3 -> 6 between ~10 and 26 m/s, x4 rotation; port at 40 m/s sways yaw / pitch ~6 deg and 40 cm within ~1 s).
+  No port-vs-TU3 code difference found; no TU3 camera recording exists to measure retail's size. Waiting on the user: which
+  shake they mean (fast buzz vs slow sway); `--no-camera-shake` turns the speed shake off for a comparison.
 - Checked: fresh Release build of `.TESTING BUILDS\builds\speed-wobble` clean; ctest 169/169 serial (-j 1, speed_wobble_tu3
   included); hidden muted runs above (scratch profiles only). The launcher speed-wobble.bat (copies the playtest's SKATER.P,
   read only, so the skater keeps its 0.30 trucks; private/profile as fallback) was started by the user at 22:38 and ran
