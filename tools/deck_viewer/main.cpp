@@ -2550,6 +2550,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             const bool same=preloader&&loading_host&&menu->same_ui_textures(*loading_host);
             const std::size_t ui_texture_count_before_trail=menu->texture_count();
 #if defined(SKATE3_HAS_MISSIONS)
+            // ==== challenge map panel ==== the location photo slots (sized from the rows' retail images); extends the table, so
+            // the upload below runs even for a carried-over menu.
+            if(mission_host)menu->prepare_map_images();
             // ==== missions ==== the follow trail's ribbon_spline_colour textures (visual_indicator_blue / _bg_blue) from the
             // user's miscboot.big content/textures/vitextures.rx2 (retail-direct), into the APT table the ribbon pass samples.
             if(mission_entries_enabled&&options.game_big_dir)try{

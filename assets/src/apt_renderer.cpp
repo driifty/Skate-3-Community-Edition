@@ -296,7 +296,7 @@ AptInstance::Bounds AptInstance::local_bounds() const {
     } else if (c->kind == AptCharacter::Kind::text) {
         const auto& r = c->text.bounds;
         b.add(r.left, r.top);
-        b.add((auto_size_!="none"&&!word_wrap()) ? r.left + text_width() + 2.f * text_gutter : r.right, r.bottom);
+        b.add((auto_size_!="none"&&!multiline()) ? r.left + text_width() + 2.f * text_gutter : r.right, r.bottom);
     } else {
         for (const auto& [d, child] : children_) {
             const auto cb = child->local_bounds();
@@ -359,7 +359,7 @@ void AptInstance::set_text(std::u16string value) {
 }
 void AptInstance::resize_text_anchor(float previous_width) {
     const float factor=auto_size_=="center"?.5f:auto_size_=="right"?1.f:0.f;
-    if(factor==0.f||word_wrap())return; // a wrapping field keeps its width (only its height follows the text)
+    if(factor==0.f||multiline())return; // a multiline field keeps its box (82CA14D0 writes x1 = x0 + its own width back)
     const float shift=(previous_width-text_width()-2.f*text_gutter)*factor;
     matrix_.tx+=matrix_.a*shift;matrix_.ty+=matrix_.b*shift;script_matrix_=true;
 }
@@ -417,10 +417,12 @@ std::vector<std::u16string> AptInstance::text_lines() const {
         if(ch==u'\n'||ch==u'\r'){lines.emplace_back();cr=ch==u'\r';continue;}
         cr=false;lines.back().push_back(ch);
     }
-    const float scale=text_scale(),width=c->text.bounds.right-c->text.bounds.left-2.f*text_gutter;
-    // autoSize keeps a word-wrapped field's width (the text wraps, the height grows), as Flash does: popup/sk8popup's 500 px body
-    // wraps the long Create-A-Skater confirmations onto two lines in retail
-    if(!word_wrap()||width<=0)return lines;
+    // RECOVERED (82CA14D0, the multiline branch): a line breaks at its last space once the text from the line start through the
+    // current character measures wider than the field box, x1 - x0 (AptAllocateStringParameters +12 - +4, the authored text
+    // bounds: no gutter), and at '^'. Only bMultiline (+0x1C) selects that loop; bWordWrap is never read (retail movies set the
+    // two together). autoSize keeps the box width: popup/sk8popup's 500 px body wraps the long Create-A-Skater confirmations.
+    const float scale=text_scale(),width=c->text.bounds.right-c->text.bounds.left;
+    if(!multiline()||width<=0)return lines;
     const auto advance=[&](std::u16string_view line){float w=0;for(char16_t ch:line){
         if(formatted.images.contains(ch))w+=48.f*scale-2.f;
         else if(const auto* g=f->metrics.mapped_glyph(static_cast<std::uint16_t>(ch)))w+=glyph_advance(f->metrics,*g)*scale;
@@ -448,12 +450,12 @@ float AptInstance::text_height() const {
     return f->metrics.ascent*text_scale(true);
 }
 unsigned AptInstance::text_max_scroll() const {
-    // A wrapped autoSize field still counts its lines against the height it was made with: sk8popup sizes its body as
-    // maxscroll * bodyLineHeight from a createTextField of height 1 (retail spaces a two-line confirmation for two lines).
-    const auto* f=font();const auto* c=character();if(!f||!c||(auto_size_!="none"&&!word_wrap()))return 1;
-    const float line=f->metrics.line_height*text_scale(true);if(line<=0)return 1;
-    const auto visible=static_cast<unsigned>(std::max(1.f,std::floor((c->text.bounds.bottom-c->text.bounds.top-2.f*text_gutter)/line)));
-    const auto count=static_cast<unsigned>(text_lines().size());return count>visible?count-visible+1:1;
+    // RECOVERED: maxscroll is AptCharacterTextInst::mnMaxScroll, which AptCIH::EnsureStringAllocated (82E59760) copies from the FE
+    // text builder's output +112: the number of laid-out lines (82CA14D0: the multiline loop's count, 1 for a single-line field,
+    // 1 for an empty string). It does not depend on the field height: challenge_info spaces the next section 26 * maxscroll + 10
+    // below a one-line-high description, sk8popup sizes its body as maxscroll * bodyLineHeight.
+    const auto* f=font();const auto* c=character();if(!f||!c||!multiline()||(text_.empty()&&!literal_blank_line_))return 1;
+    return std::max(1u,static_cast<unsigned>(text_lines().size()));
 }
 
 float AptInstance::text_width() const {
@@ -463,7 +465,7 @@ float AptInstance::text_width() const {
     const float scale = text_scale();
     float widest = 0.f, line = 0.f;
     const auto formatted = format_apt_button_text(text_);
-    if (word_wrap()) { // a wrapping field reports its widest wrapped line (Flash textWidth)
+    if (multiline()) { // a multiline field reports its widest laid-out line (Flash textWidth)
         for (const auto& l : text_lines()) {
             float w = 0.f;
             for (char16_t ch : l) {
@@ -862,7 +864,9 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
             }
             return w;
         };
-        const float field_width = (inst.auto_size_!="none" && !inst.word_wrap()) ? advance_of(formatted.text) : wrap_width;
+        const float field_width = (inst.auto_size_!="none" && !inst.multiline()) ? advance_of(formatted.text) : wrap_width;
+        // RECOVERED (82CA2118): TU3 draws every laid-out line at top + line x LineHeight; the field height clips nothing (a
+        // one-line-high challenge_info description shows all of its lines, the movie moves the next section down by maxscroll).
         const auto first_line=static_cast<std::size_t>(inst.text_scroll()-1);
         for (std::size_t li = first_line; li < lines.size(); ++li) {
             const float extent = advance_of(lines[li]);
@@ -897,15 +901,7 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
                 float y1 = y0 + g->height * scale_y;
                 const float aw = static_cast<float>(std::max(1u, font->atlas.width)), ah = static_cast<float>(std::max(1u, font->atlas.height));
                 const float u0 = g->u / aw, u1 = (g->u + g->width) / aw;
-                float v0 = g->v / ah, v1 = (g->v + g->height) / ah;
-                // Multiline TextField bounds are the text viewport, including
-                // after AS2 changes scroll. Clip glyph UVs with the geometry.
-                if(inst.word_wrap()&&!(inst.auto_size_!="none")){
-                    const float top=field.bounds.top,bottom=field.bounds.bottom;
-                    if(y1<=top||y0>=bottom){pen+=glyph_advance(font->metrics,*g)*scale;continue;}
-                    const float old_y0=y0,old_y1=y1,old_v0=v0,old_v1=v1;
-                    if(old_y1>old_y0){y0=std::max(y0,top);y1=std::min(y1,bottom);v0=old_v0+(old_v1-old_v0)*(y0-old_y0)/(old_y1-old_y0);v1=old_v0+(old_v1-old_v0)*(y1-old_y0)/(old_y1-old_y0);}
-                }
+                const float v0 = g->v / ah, v1 = (g->v + g->height) / ah;
                 const std::array<std::array<float, 4>, 6> quad{{{x0, y0, u0, v0}, {x1, y0, u1, v0}, {x1, y1, u1, v1},
                                                                 {x0, y0, u0, v0}, {x1, y1, u1, v1}, {x0, y1, u0, v1}}};
                 render::UiBatch batch{static_cast<std::uint32_t>(vertices.size()), 6, false};
