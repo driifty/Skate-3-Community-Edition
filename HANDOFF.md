@@ -1,3 +1,28 @@
+TEAM PACK SCHEMA 2 (2026-11-11, Claude coordinator; user: "is the shared build inputs still good" -> no (f3970f3, 2 Nov) ->
+"Yes, update it"). Commits 4b62e5d, 1f1aff8, 509d0f4 (main, not pushed). docs/TEAM_SETUP.md describes it.
+- tools/private_build_bundle.py: schema 2 (the importer refuses schema 1). Exports what current main reads: the retail
+  files unchanged under private/game-data (big/{db,miscboot,miscload,scene,shaders_final,fedynamic}.big, content/worldDIST_*,
+  proxy*_100_Proxy, createacharacter, livingworld, marquee, missions, parkassets, worlddmo .big, content/global_locators +
+  world, anim/cac_edit_*.abin, the DLC packs via --dlc as dlc/<hash>/*.big), src/generated (+ world/shadow_native.json),
+  the private runtime set from the slim playtest trace (living-world roads and the peds' .lod2 models included) and
+  private/third-party/lua-5.1.5 (required). Dropped: --map, University.skate and other maps, retail-sky, s3frames, CAS
+  clips / set map / thumbnails, parks, startup audio, deck / ollie profiles. MAKE_PACK.cmd passes the Xenia DLC folder.
+- scripts/Build-Viewer.ps1: SKATE3_BUILD_MISSIONS=ON when the Lua source is there (a clean BUILD_VIEWER build failed:
+  FreePlaySession::saved_unlocks is inside #if SKATE3_HAS_MISSIONS but used outside it, main.cpp ~1863: the deck viewer
+  does NOT compile with missions off; not fixed), SKATE3_STOCK_ASSET_ROOT / SKATE3_SCORING_DB from the imported data.
+- scripts/Run-Viewer.ps1 (VIEW_SKATER): University by name when private/game-data has worldDIST_University.big (no
+  .skate needed); passes --game-data private/game-data/big. Without --game-data the viewer looked in ../data (no dropper,
+  no park templates, no world objects) and CRASHED loading the Zen DLC world (log stops after NATIVE_DMO materials;
+  not investigated).
+- Pack: private\sharing\skate3-build-inputs-509d0f4.zip (schema 2, 2320 files, 3.77 GB; game-data 62 files = the playtest's). Drafts 4b62e5d / 1f1aff8 deleted; the old f3970f3 pack is still there. Teammates need main pushed (new importer, BUILD_VIEWER / VIEW_SKATER) before importing it with --replace.
+- Checked from a clean detached checkout OUTSIDE Native build (M:\S3PK\skate3, removed after): import 2320 inputs OK,
+  BUILD_VIEWER.cmd build clean, ctest 133/133 (the other suites need research/private files the pack doesn't carry);
+  hidden muted runs with VIEW_SKATER's arguments (University, Edit Skater Finish -> CAS_PHOTO saved / shown, DownTown
+  living world, Danny Way + Zen DLC worlds, park editor): every run SHUTDOWN clean, the same problem lines as the
+  playtest's runs of each scenario (0 new).
+- Found on the way: the dev tree has the pedestrians' low-detail models (livingworld/peds/*.lod2.s3skater), 6 more AI
+  skaters (ai_skater_04..09) and more vehicles (mongo_patrol_01, reda_car, suv_01 / 02, ...) that the playtest never shipped (its living world came from an older hand-picked set).
+
 PLAYTEST BUILD 654014 (2026-11-11, Claude coordinator; user: "lets build the new playtest with stuff thats currently in main
 now"): build-dist\Skate3Native-playtest refreshed in place, NOT zipped.
 - _internal\skate3_deck_viewer.exe = build-main 9715d3b (cas-skater-photo merged; md5 0b331f0b8378, was 00cde9621556 = 236133);
