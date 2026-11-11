@@ -1,3 +1,33 @@
+EDIT SKATER PHOTO OFF SCREEN (2026-11-11, Claude side session, branch `cas-photo-offscreen` off main d2b340c, worktree
+`..\skate3-cas-photo-offscreen`, build `.TESTING BUILDS\builds\cas-photo-offscreen`, launcher `.TESTING BUILDS\cas-photo-offscreen.bat`;
+playtest 654014 bug: "when Edit Skater finishes, the game briefly flashes the skater photo on screen. Retail never shows it"). NOT merged.
+- Cause: the port drew TU3's Edit Skaters card photo as frames of the window: after Finish, 3 pose-hold frames with the photo camera /
+  pose, the photo frame itself (grey clear colour + teal background + skater), and 1 more frame with the photo camera were presented
+  (research/CAS_SKATER_PHOTO.md 4 "When" was HOST). TU3 renders into RenderMan +664 and reads that texture back (827E2738
+  PhotoEffects::AllocateTargetImageData, 827E2C48 TextureHelper::Extract, render thread 8278E960): never the screen.
+- Fix: `VulkanRenderer::draw_offscreen(params, size, capture)` (renderer/src/vk_renderer.cpp): the photo's own colour + depth (+ the
+  scene's MSAA) images at the internal image's size (the size the photo was captured at), swapped in for the scene pass of that one
+  draw; no swapchain acquire / blit / present, no semaphores; read back, then the images are released. Bloom / FE blur / park post /
+  UI forced off (as the photo frame already had them). DebugViewer: `PhotoFrame::done` (the off-screen image; one shot) replaces
+  request_capture for the photo, and `set_presentation_held(bool)` (frames update but draw / present nothing). main.cpp "skater photo":
+  held while `job.step > 0` and until Edit Skater leaves the set, so the window keeps the last Edit Skater frame until the loading
+  screen. Same crop (460, 0, 360, 720 of 1280 x 720) and bilinear 128 x 256 as before.
+- HOST diagnostic `SKATE3_PRESENT_DUMP=<folder>[,<frames>]` (debug_viewer.cpp): every presented frame read back, each viewer's last
+  <frames> written as scene<n>_presented<k>.png when it finishes; held / off-screen frames are logged.
+- Checked: hidden muted runs from a scratch run folder (`..\skate3-cas-offscreen-run`: private\cas + profile copied, the rest junctions /
+  hard links), Team > Edit Skater > Back > Yes, `--frames 400 --screenshot`, retail big folder as --game-data. Baseline = build-main
+  (654014's exe) presents 265 frames in the set, the fix 260 (the 5 photo frames are gone). 806 dumped presented frames vs the
+  off-screen photo frame: closest mean |d| 25.9, 0 % of pixels within 2; photo clear colour 71.9 % of the photo frame, <= 1.7 % of any
+  presented frame; last presented CAS frame = the "Are you finished" dialog, next = loading screen. Off-screen photo frame = the
+  baseline's presented one exactly (max 0); saved photo and TeamData slot 1 bytes (131,072 at SKATER.P byte 570139) byte-identical to
+  the baseline's; arrival logs `CAS_PHOTO shown from the profile's TeamData slot 1`, card shows it; validation 0.
+  Sheet research/private/cas_skater_photo/offscreen_2026-11-11.png. Release build clean; ctest 168/168 (-j 1). Repeated with the launcher's arguments (no --game-data) and --validation
+  (VK_LAYER_KHRONOS_validation): validation_messages 0 in all 6 scenes, photo and photo frame byte-identical to the run above.
+- Not tried by hand: a visible window (the user's playtest is where the flash showed; the hidden run's presented-frame dump is the
+  evidence). A non-16:9 window still stretches TU3's 1280 x 720 frame (unchanged, logged): the target keeps the internal image's size.
+- Scratch run folder `M:\Skate 3 Modding and saves\Native build\skate3-cas-offscreen-run` (junctions + copies): delete with the branch
+  (`cmd /c rmdir` the junctions first).
+
 PARK SETUP PICTURES (2026-11-11, Claude side session, branch `park-setup-pictures` off main d2b340c, worktree
 `..\skate3-park-setup-pictures`, build `.TESTING BUILDS\builds\park-setup-pictures`, launcher `.TESTING BUILDS\park-setup-pictures.bat`;
 playtest-654014 bug: Create > skate.Park > New Park opens on Lot Zen Plaza / Template Zen Plaza - Empty with an empty picture box).

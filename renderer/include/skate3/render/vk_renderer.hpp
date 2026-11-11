@@ -346,6 +346,11 @@ public:
     // swapchain). With `capture`, the INTERNAL render image (unscaled, before
     // presentation) is read back as RGBA8.
     bool draw_frame(const FrameParams&, Capture* capture = nullptr);
+    // ==== skater photo ==== Draws the frame's scene into the renderer's own off-screen target of `size` (colour + depth, the
+    // scene's MSAA) and reads it back into `capture` (RGBA8, `size`). Nothing is acquired from, drawn into or presented to the
+    // swapchain: the window keeps its last presented frame. No bloom, FE blur, park post effects or UI (TU3 renders the
+    // Edit Skaters photo into RenderMan +664 this way, research/CAS_SKATER_PHOTO.md 3). The target is released afterwards.
+    bool draw_offscreen(const FrameParams&, Extent size, Capture& capture);
     void wait_idle();
 
     const std::string& device_name() const;

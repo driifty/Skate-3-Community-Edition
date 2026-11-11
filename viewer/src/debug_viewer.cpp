@@ -21,6 +21,7 @@
 #include "skate3/assets/cas_originals.hpp"
 #include "skate3/assets/attrib_vlt.hpp"
 #include <mutex>
+#include <deque>
 #include <limits>
 #include "skate3/assets/cas_sources.hpp"
 #include "skate3/assets/cas_set.hpp" // ==== Create-A-Skater ==== the character-creator set from miscload.big
@@ -595,7 +596,31 @@ struct DebugViewer::Impl {
     int screenshot_index = 0, resize_step = 0;
     std::optional<std::filesystem::path> pending_screenshot;
     std::function<void(const Capture&)> pending_capture; // request_capture (host portrait pass)
-    std::optional<DebugViewer::PhotoFrame> photo_frame; // ==== skater photo ==== set_photo_frame: the next frames draw the photo
+    std::optional<DebugViewer::PhotoFrame> photo_frame; // ==== skater photo ==== set_photo_frame: the next frame draws it off screen
+    bool presentation_held = false;                      // ==== skater photo ==== set_presentation_held: no draw, no present
+    // HOST diagnostic (SKATE3_PRESENT_DUMP=<folder>[,<frames>]): every presented frame's image is read back (the internal image the
+    // present blits into the window); the last <frames> (default 40) of each scene's viewer are written to
+    // <folder>/scene<n>_presented<k>.png when that viewer finishes. Held frames are counted in the log, not drawn.
+    struct PresentDump {
+        std::filesystem::path folder;
+        std::size_t keep = 40;
+        int scene = 0;
+        std::uint64_t held = 0;
+        std::deque<std::pair<std::uint64_t, Capture>> frames;
+    } present_dump;
+    void flush_present_dump() {
+        if (present_dump.folder.empty()) return;
+        std::error_code ec;
+        std::filesystem::create_directories(present_dump.folder, ec);
+        for (const auto& [k, c] : present_dump.frames) {
+            const auto file = present_dump.folder / ("scene" + std::to_string(present_dump.scene) + "_presented" + std::to_string(k) + ".png");
+            write_png_rgba(file, c.rgba, c.width, c.height);
+        }
+        std::cout << "PRESENT_DUMP scene " << present_dump.scene << ": wrote " << present_dump.frames.size() << " presented frames ("
+                  << (present_dump.frames.empty() ? 0 : present_dump.frames.front().first) << ".." << (present_dump.frames.empty() ? 0 : present_dump.frames.back().first)
+                  << ") to " << present_dump.folder.string() << ", " << present_dump.held << " held frames\n";
+        present_dump.frames.clear();
+    }
     // ==== replay-camera-menu ==== set_replay_look (one frame) and the inputs of the default colour matrix (post_fx/colour_matrix, the
     // stand-in for TU3's block A at Presentation+0x7A90, whose fill was not traced: PROVISIONAL)
     std::optional<DebugViewer::ReplayLook> replay_look;
@@ -2528,8 +2553,23 @@ struct DebugViewer::Impl {
                 }
             }
         }
-        if (renderer->draw_frame(photo_params ? *photo_params : params, pending_screenshot || pending_capture ? &capture : nullptr)) {
+        const bool dump_presented = !present_dump.folder.empty();
+        if (photo_frame && photo_params) { // ==== skater photo ==== its own off-screen target (TU3 RenderMan +664); nothing presented
+            // (photo_params without photo_frame is the Replay Editor's look for this frame: drawn and presented below)
+            Capture photo;
+            const bool drawn = renderer->draw_offscreen(*photo_params, renderer->render_extent(), photo);
+            auto done = std::move(photo_frame->done);
+            photo_frame.reset();
+            if (dump_presented) { ++present_dump.held; std::cout << "PRESENT_DUMP photo drawn off screen after presented frame " << presented << '\n'; }
+            if (drawn && done) done(photo);
+        } else if (presentation_held) {
+            if (dump_presented) { ++present_dump.held; std::cout << "PRESENT_DUMP held after presented frame " << presented << '\n'; }
+        } else if (renderer->draw_frame(photo_params ? *photo_params : params, pending_screenshot || pending_capture || dump_presented ? &capture : nullptr)) {
             ++presented;
+            if (dump_presented) {
+                present_dump.frames.emplace_back(presented, capture);
+                while (present_dump.frames.size() > present_dump.keep) present_dump.frames.pop_front();
+            }
             if (frame_times) { // SKATE3_FRAME_TIMES: presented, interval ms, stream bytes uploaded this frame, streamed MB, loaded Tex cells
                 const auto frame_now = std::chrono::steady_clock::now();
                 const double ms = frame_times_last == std::chrono::steady_clock::time_point{} ? 0.0 : std::chrono::duration<double, std::milli>(frame_now - frame_times_last).count();
@@ -2586,6 +2626,7 @@ struct DebugViewer::Impl {
         if (open) {
             open = false;
             renderer->wait_idle();
+            flush_present_dump();
             std::cout << "SHUTDOWN clean presented=" << presented << " swapchain_recreations=" << renderer->swapchain_recreations()
                       << " validation_messages=" << renderer->validation_messages() << '\n';
         }
@@ -2597,6 +2638,21 @@ DebugViewer::DebugViewer(const DebugViewerOptions& options) : impl_(std::make_un
     impl_->options = options;
     impl_->low_camera = options.low_camera;
     if(options.low_camera){impl_->follow_id=options.skater_body_id;impl_->last_follow_id=impl_->follow_id;}
+    { // HOST diagnostic SKATE3_PRESENT_DUMP=<folder>[,<frames>] (Impl::PresentDump)
+        static int viewers = 0;
+        impl_->present_dump.scene = viewers++;
+        char* v = nullptr; std::size_t n = 0;
+        if (_dupenv_s(&v, &n, "SKATE3_PRESENT_DUMP") == 0 && v && *v) {
+            std::string s = v;
+            if (const auto comma = s.rfind(','); comma != std::string::npos && comma + 1 < s.size() &&
+                std::all_of(s.begin() + static_cast<std::ptrdiff_t>(comma) + 1, s.end(), [](char c) { return c >= '0' && c <= '9'; })) {
+                impl_->present_dump.keep = std::max<std::size_t>(1, std::stoul(s.substr(comma + 1)));
+                s.resize(comma);
+            }
+            impl_->present_dump.folder = s;
+        }
+        std::free(v);
+    }
     {
         char* v = nullptr; std::size_t n = 0;
         // ==== world streaming ==== per-frame timing log: map viewers only (the host's loading-screen viewer runs beside them), appended
@@ -2802,6 +2858,7 @@ void DebugViewer::request_screenshot(std::filesystem::path p) { impl_->pending_s
 void DebugViewer::request_capture(std::function<void(const render::Capture&)> done) { impl_->pending_capture = std::move(done); }
 void DebugViewer::set_photo_frame(std::optional<PhotoFrame> photo) { impl_->photo_frame = std::move(photo); } // ==== skater photo ====
 void DebugViewer::set_replay_look(std::optional<ReplayLook> look) { impl_->replay_look = std::move(look); } // ==== replay-camera-menu ====
+void DebugViewer::set_presentation_held(bool held) { impl_->presentation_held = held; }
 float DebugViewer::render_aspect() const {
     const auto e = impl_->renderer->render_extent();
     return e.height ? static_cast<float>(e.width) / static_cast<float>(e.height) : 16.f / 9.f;

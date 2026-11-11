@@ -275,6 +275,14 @@ struct VulkanRenderer::Impl {
     VkImage msaa_image = VK_NULL_HANDLE;
     VkDeviceMemory msaa_memory = VK_NULL_HANDLE;
     VkImageView msaa_view = VK_NULL_HANDLE;
+    // ==== skater photo ==== draw_offscreen's own scene targets (TU3 renders the photo into RenderMan +664, never the screen):
+    // colour, depth and (multisampled) colour at the requested size, swapped in for the internal ones during that draw only.
+    struct OffscreenTargets {
+        Extent size{};
+        VkImage colour = VK_NULL_HANDLE, depth = VK_NULL_HANDLE, msaa = VK_NULL_HANDLE;
+        VkDeviceMemory colour_memory = VK_NULL_HANDLE, depth_memory = VK_NULL_HANDLE, msaa_memory = VK_NULL_HANDLE;
+        VkImageView colour_view = VK_NULL_HANDLE, depth_view = VK_NULL_HANDLE, msaa_view = VK_NULL_HANDLE;
+    } offscreen_targets;
     // FE blur: [0] copy of the scene, [1] horizontal pass; the vertical pass writes colour_image.
     std::array<VkImage, 2> blur_images{};
     std::array<VkDeviceMemory, 2> blur_memory{};
@@ -982,6 +990,38 @@ struct VulkanRenderer::Impl {
         for(std::size_t i=0;i<6;++i)for(std::uint32_t b=0;b<3;++b){const VkDescriptorImageInfo image{blur_sampler,b==2?colour_lut_textures.back().view:sources[i][b],VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
             VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};write.dstSet=bloom_sets[i];write.dstBinding=b;write.descriptorCount=1;write.descriptorType=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;write.pImageInfo=&image;vkUpdateDescriptorSets(device,1,&write,0,nullptr);}
         render_size = want;
+    }
+
+    // ==== skater photo ==== the off-screen targets (draw_offscreen): created at `size`, used by that draw, released after it.
+    void ensure_offscreen_targets(Extent size) {
+        auto& t = offscreen_targets;
+        if (t.colour && t.size.width == size.width && t.size.height == size.height) return;
+        release_offscreen_targets();
+        make_image(size, render_format, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                   VK_IMAGE_ASPECT_COLOR_BIT, t.colour, t.colour_memory, t.colour_view);
+        if (samples != VK_SAMPLE_COUNT_1_BIT)
+            make_image(size, render_format, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT,
+                       VK_IMAGE_ASPECT_COLOR_BIT, t.msaa, t.msaa_memory, t.msaa_view, samples);
+        make_image(size, depth_format, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_IMAGE_ASPECT_DEPTH_BIT, t.depth, t.depth_memory,
+                   t.depth_view, samples);
+        t.size = size;
+    }
+    // Only once the GPU is done with them (draw_offscreen waits for its fence before the read back).
+    void release_offscreen_targets() {
+        auto& t = offscreen_targets;
+        destroy_image(t.colour, t.colour_memory, t.colour_view);
+        destroy_image(t.msaa, t.msaa_memory, t.msaa_view);
+        destroy_image(t.depth, t.depth_memory, t.depth_view);
+        t.size = {};
+    }
+    // The scene pass records against colour_image / msaa_image / depth_image at render_size: exchanging them with the off-screen
+    // set makes the same recording draw into the photo's targets. Called twice per draw_offscreen (in, then back out).
+    void swap_offscreen_targets() {
+        auto& t = offscreen_targets;
+        std::swap(colour_image, t.colour); std::swap(colour_memory, t.colour_memory); std::swap(colour_view, t.colour_view);
+        std::swap(msaa_image, t.msaa); std::swap(msaa_memory, t.msaa_memory); std::swap(msaa_view, t.msaa_view);
+        std::swap(depth_image, t.depth); std::swap(depth_memory, t.depth_memory); std::swap(depth_view, t.depth_view);
+        std::swap(render_size, t.size);
     }
 
     // Returns false when the surface currently has zero area.
@@ -4112,9 +4152,15 @@ struct VulkanRenderer::Impl {
         std::cout.flush();
     }
 
-    bool draw(const FrameParams& p, Capture* capture) {
-        if (swapchain_dirty && !recreate_swapchain()) return false;
-        if (!swapchain) return false;
+    // `offscreen` (draw_offscreen): the frame is drawn into offscreen_targets at that size and read back into `capture`; the
+    // swapchain is not acquired, written or presented, so the window keeps showing the last presented frame.
+    bool draw(const FrameParams& p, Capture* capture, const Extent* offscreen = nullptr) {
+        if (offscreen) {
+            if (!capture || !offscreen->width || !offscreen->height) return false;
+        } else {
+            if (swapchain_dirty && !recreate_swapchain()) return false;
+            if (!swapchain) return false;
+        }
         using timing_clock = std::chrono::steady_clock;
         const auto draw_began = timing_pool ? timing_clock::now() : timing_clock::time_point{};
         const auto timing_since = [](timing_clock::time_point from) { return std::chrono::duration<double, std::milli>(timing_clock::now() - from).count(); };
@@ -4129,7 +4175,8 @@ struct VulkanRenderer::Impl {
         stream_frame_begin();
         const auto fenced = timing_pool ? timing_clock::now() : timing_clock::time_point{};
         std::uint32_t index = 0;
-        VkResult acquired = vkAcquireNextImageKHR(device, swapchain, UINT64_MAX, image_available[frame], VK_NULL_HANDLE, &index);
+        const VkResult acquired = offscreen ? VK_SUCCESS
+                                            : vkAcquireNextImageKHR(device, swapchain, UINT64_MAX, image_available[frame], VK_NULL_HANDLE, &index);
         if (timing_pool && timing_intervals) {
             timing_fence_ms += std::chrono::duration<double, std::milli>(fenced - draw_began).count();
             timing_acquire_ms += timing_since(fenced);
@@ -4142,9 +4189,15 @@ struct VulkanRenderer::Impl {
         const auto record_began = std::chrono::steady_clock::now(); // RENDER_STATS cpu_record_ms: this frame's CPU work up to the submit
         check(vkResetFences(device, 1, &in_flight[frame]), "vkResetFences");
 
-        ensure_render_targets();
+        // ==== skater photo ==== off screen: the photo's own targets stand in for the internal ones until this draw returns
+        struct SwapBack { Impl* r; ~SwapBack() { if (r) r->swap_offscreen_targets(); } } swap_back{nullptr};
+        if (offscreen) {
+            ensure_offscreen_targets(*offscreen);
+            swap_offscreen_targets();
+            swap_back.r = this;
+        } else ensure_render_targets();
         const VkExtent2D internal{render_size.width, render_size.height};
-        const bool capture_window = capture && capture->window && swapchain_readable;
+        const bool capture_window = capture && capture->window && swapchain_readable && !offscreen;
         const VkExtent2D captured = capture_window ? extent : internal;
         const VkDeviceSize capture_bytes = VkDeviceSize{captured.width} * captured.height * 4;
         if (capture && readback.size != capture_bytes) {
@@ -5234,6 +5287,8 @@ struct VulkanRenderer::Impl {
         // (supersampled fixed mode). Enlarging follows options.upscale: nearest (the
         // true internal pixels), a linear blit, or the bicubic pass (present.frag).
         if (timing_pool) vkCmdWriteTimestamp2(cb, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, timing_pool, frame * 3 + 1);
+        VkPipelineStageFlags2 swapchain_wait_stage = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT; // the submit's wait on image_available
+        if (!offscreen) { // ==== skater photo ==== an off-screen draw never touches the swapchain image
         const Rect fit = fit_preserving_aspect(render_size, {extent.width, extent.height});
         const bool bars = fit.width != extent.width || fit.height != extent.height;
         const bool enlarge = fit.width > internal.width || fit.height > internal.height;
@@ -5317,6 +5372,8 @@ struct VulkanRenderer::Impl {
             image_barrier(cb, images[index], VK_IMAGE_ASPECT_COLOR_BIT, present_stage, present_access, present_layout,
                           VK_PIPELINE_STAGE_2_NONE, 0, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
         }
+        swapchain_wait_stage = present_stage;
+        } // !offscreen
         checkpoint(20);
         if (timing_pool) vkCmdWriteTimestamp2(cb, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, timing_pool, frame * 3 + 2);
         if (stats_pool) vkCmdEndQuery(cb, stats_pool, frame);
@@ -5324,19 +5381,19 @@ struct VulkanRenderer::Impl {
 
         VkSemaphoreSubmitInfo wait{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
         wait.semaphore = image_available[frame];
-        wait.stageMask = present_stage; // first swapchain access is the clear/blit or the upscale pass
+        wait.stageMask = swapchain_wait_stage; // first swapchain access is the clear/blit or the upscale pass
         VkSemaphoreSubmitInfo signal{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
-        signal.semaphore = render_finished[index];
+        signal.semaphore = offscreen ? VK_NULL_HANDLE : render_finished[index];
         signal.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
         VkCommandBufferSubmitInfo cmd{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
         cmd.commandBuffer = cb;
         VkSubmitInfo2 submit{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
-        submit.waitSemaphoreInfoCount = 1;
-        submit.pWaitSemaphoreInfos = &wait;
+        submit.waitSemaphoreInfoCount = offscreen ? 0 : 1; // off screen: no swapchain image was acquired, none is presented
+        submit.pWaitSemaphoreInfos = offscreen ? nullptr : &wait;
         submit.commandBufferInfoCount = 1;
         submit.pCommandBufferInfos = &cmd;
-        submit.signalSemaphoreInfoCount = 1;
-        submit.pSignalSemaphoreInfos = &signal;
+        submit.signalSemaphoreInfoCount = offscreen ? 0 : 1;
+        submit.pSignalSemaphoreInfos = offscreen ? nullptr : &signal;
         last_record_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - record_began).count();
         const VkResult submitted = vkQueueSubmit2(queue, 1, &submit, in_flight[frame]);
         if (submitted == VK_ERROR_DEVICE_LOST) report_checkpoints("vkQueueSubmit2");
@@ -5350,7 +5407,7 @@ struct VulkanRenderer::Impl {
         present.pSwapchains = &swapchain;
         present.pImageIndices = &index;
         const auto presenting = timing_pool ? timing_clock::now() : timing_clock::time_point{};
-        const VkResult presented = vkQueuePresentKHR(queue, &present);
+        const VkResult presented = offscreen ? VK_SUCCESS : vkQueuePresentKHR(queue, &present);
         if (timing_pool) {
             if (timing_intervals) {
                 timing_queue_present_ms += timing_since(presenting);
@@ -5442,6 +5499,7 @@ struct VulkanRenderer::Impl {
             }
             if (command_pool) vkDestroyCommandPool(device, command_pool, nullptr);
             destroy_render_targets();
+            release_offscreen_targets(); // ==== skater photo ====
             destroy_swapchain_resources();
             if (swapchain) vkDestroySwapchainKHR(device, swapchain, nullptr);
             vkDestroyDevice(device, nullptr);
@@ -5526,6 +5584,22 @@ void VulkanRenderer::resize(std::uint32_t width, std::uint32_t height) {
     impl_->swapchain_dirty = true;
 }
 bool VulkanRenderer::draw_frame(const FrameParams& p, Capture* capture) { return impl_->draw(p, capture); }
+bool VulkanRenderer::draw_offscreen(const FrameParams& p, Extent size, Capture& capture) { // ==== skater photo ====
+    // The scene pass only: the passes that read or write other internal-size images (bloom / native output, the FE blurs, the
+    // park post effects and edge pass, the UI) are left out, as is anything that would need the swapchain.
+    FrameParams q = p;
+    q.bloom.enabled = q.bloom.native_output = false;
+    q.screen_blur.enabled = false;
+    q.park_items.blur.enabled = false;
+    q.park_items.outline = false;
+    q.ice_postfx = false;
+    q.scene_overlay = {};
+    q.ui = {};
+    capture.window = false;
+    const bool drawn = impl_->draw(q, &capture, &size);
+    impl_->release_offscreen_targets(); // the read back waited for this draw's fence: the GPU is done with them
+    return drawn;
+}
 VisualMapStats VulkanRenderer::upload_visual_map(const VisualMapData& data, std::span<const assets::SkateTexture> textures, const std::function<void()>& progress) {
     return impl_->upload_visual_map(data, textures, progress);
 }
