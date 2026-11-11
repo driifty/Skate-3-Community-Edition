@@ -854,6 +854,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool online_speed=false; // ==== playtest ==== config.ini online_speed / --online-speed (playtest_config.hpp)
         double online_speed_percent=playtest_config::default_online_speed_percent; // [dev] online_speed_percent / --online-speed-percent
         bool debug_camera_enabled=false; // ==== playtest ==== [dev] debug_camera / --debug-camera: F2 flies a controller camera
+        // ==== v10 bounce pop ==== config.ini v10_bounce_pop / --v10-bounce-pop (--no-v10-bounce-pop) / F5 in play: KnownAir
+        // selection as the 1.0 base default.xex has it (no late-dismount wipeouts; research/V10_BOUNCE_POP.md). Off = TU3.
+        bool v10_bounce_pop=false;
+        bool host_dismount_latch=false; // diagnostic: no Processed2480 0x10000 (82DB4128..4138, the preceding tick's OB_Dismount)
         std::optional<std::pair<std::uint64_t,std::uint64_t>> debug_camera_test; // --debug-camera-test ON,SPAWN: F2 / B at those presented frames, stick forward between
         bool interpolate_poses=true;
         bool native_character=true;
@@ -1072,6 +1076,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--grind-trick-trace"){grind_trick_trace=true;continue;} // ==== grind trick ==== per-update 202 trace
             if(arg=="--host-mirror-2476"){host_mirror_2476=true;continue;} // diagnostic: no Processed2476 bit 2 (82DB452C, the mirrored stance) in the flag word
             if(arg=="--host-danger-latch"){host_danger_latch=true;continue;} // diagnostic: no Processed2472 bit 14 (82DB40CC, the preceding tick's DangerZone)
+            if(arg=="--host-dismount-latch"){host_dismount_latch=true;continue;} // diagnostic: no Processed2480 0x10000 (82DB4134, the preceding tick's OB_Dismount)
+            if(arg=="--v10-bounce-pop"){v10_bounce_pop=true;continue;}     // ==== v10 bounce pop ==== the 1.0 KnownAir dismount (F5 toggles in play)
+            if(arg=="--no-v10-bounce-pop"){v10_bounce_pop=false;continue;} // TU3 (the default; overrides config.ini)
             if(arg=="--host-grind-reckoning"){host_grind_reckoning=true;continue;} // ==== skate3-phys ==== diagnostic: the old one-tick-late grind reckoning
             if(arg=="--contact-trace"){contact_trace=true;continue;} // ==== skate3-phys ==== diagnostic: CONTACTS lines every tick
             if(arg=="--host-volume-box"){host_volume_box=true;continue;} // ==== skate3-phys ==== diagnostic: the old HOST per-volume world query box (radius + 0.5 m)
@@ -1141,6 +1148,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(config.debug_camera)debug_camera_enabled=*config.debug_camera;
                 if(config.controller_profile)controller_profile=*config.controller_profile;
                 if(config.pad_trace)pad_trace=*config.pad_trace;
+                if(config.v10_bounce_pop)v10_bounce_pop=*config.v10_bounce_pop; // ==== v10 bounce pop ====
                 continue;}
             if(arg=="--online-speed"){online_speed=true;continue;} // ==== playtest ==== the comp community's online speed
             if(arg=="--online-speed-percent"&&i+1<argc){online_speed_percent=std::clamp(std::stod(argv[++i]),0.,100.);continue;}
@@ -1260,6 +1268,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // so automated runs never reach the speakers. --hidden-audio keeps the sound for work on the audio itself.
         if (options.hidden && !hidden_audio) menu_options.mute_audio = true;
         if (options.screenshot && !options.frames) options.frames = 240;
+        std::cout<<"V10_BOUNCE_POP "<<(v10_bounce_pop?"on (1.0 KnownAir dismount, F5 toggles)":"off (TU3, F5 toggles)")<<'\n'; // ==== v10 bounce pop ====
         // Presentation-only upgrade: retain original appearance but restore source finger weights.
         if(scene_picker&&character_model==std::filesystem::path("private/skater-skinned.s3skater")&&std::filesystem::exists("private/skater-fingers.s3skater"))
             character_model="private/skater-fingers.s3skater";
@@ -4447,6 +4456,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(!host_mirror_2476&&out.ground.mirrored_2476_bit2)flags_2476|=4u;
             camera_mirrored=out.ground.mirrored_2476_bit2;camera_fakie=out.riding_fakie; // ==== camera ==== Subject+669 / +661
             flags_2480=out.attribute_flags_2480;           // FootJump
+            // ==== v10 bounce pop ==== ProcessInput 82DB4128..4138 (TU3 only; the 1.0 base 82D89368 has no such bit): Processed2480
+            // 0x10000 <- Player1296 0x20000, the OB_Dismount that PostInput's latches 82DB5DDC copied on the preceding tick.
+            // Its one reader is KnownAir's landing selection (82D8B6B4): a dismount that ended a tick before the touchdown
+            // still wipes out. RECOVERED (research/V10_BOUNCE_POP.md). Not published with --v10-bounce-pop (1.0) or
+            // --host-dismount-latch (the previous port behaviour).
+            if(!v10_bounce_pop&&!host_dismount_latch&&(post.flags_1296&0x0002'0000u)!=0u)flags_2480|=0x0001'0000u;
             // ==== hippy ==== ProcessInput 82DB4D00..4D34: the completed PhysOut skeleton +600 / +601 (82BF22A0, feet in the
             // deck box) -> bits 10 / 9; CalcSuggestedState 82D8B214..B238 enters LandingOnDeck on HippyJumping only once a foot
             // has left the box (publication.rs replace_byte 10 / 9). HOST with --host-feet-deck: 0.
@@ -4925,6 +4940,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
             }
             // ==== end wipeout ====
+            selector.v10_known_air=v10_bounce_pop; // ==== v10 bounce pop ==== 1.0 KnownAir selection (82D5FF10) when on
             PS requested=selector.calculate(state,si);
             if(selector.request_teleport){ // PhysOut State69 -> Teleporting next tick: HOST reset like T
                 std::cout<<"STATE tick "<<lab.ticks()<<": request_teleport ("<<selector.air_frames<<" air frames) -> reset like T\n";
@@ -7535,6 +7551,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
               // AdjustSpawnPosition 82598428 0.75 m up, 500 m down, hit + 0.15 m; SpawnPlayer 82598748 on board, FootForward 0);
               // F2 again goes back without moving. While it flies, the rest of the frame (menus, marker, skater) sees a neutral pad.
                 const bool menu_up=menu&&(menu->active()||menu->freeskate_open());
+                if(viewer.key_pressed(VK_F5)){ // ==== v10 bounce pop ==== F5: the 1.0 KnownAir dismount on / off (research/V10_BOUNCE_POP.md)
+                    v10_bounce_pop=!v10_bounce_pop;
+                    std::cout<<"V10_BOUNCE_POP "<<(v10_bounce_pop?"on (1.0 KnownAir dismount)":"off (TU3)")<<" (F5)\n";
+                }
                 const auto test_frame=viewer.presented_frames();
                 const bool test_f2=debug_camera_test&&test_frame==debug_camera_test->first,test_b=debug_camera_test&&test_frame==debug_camera_test->second;
                 if(debug_camera_enabled&&(viewer.key_pressed(VK_F2)||test_f2)&&(debug_cam||!menu_up)){
@@ -9202,9 +9222,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
             }
             char status[240];
-            std::snprintf(status, sizeof status, "tick %llu | bodies %zu | contacts %zu | y %.3f | vy %.3f | %s%s",
+            std::snprintf(status, sizeof status, "tick %llu | bodies %zu | contacts %zu | y %.3f | vy %.3f | %s%s%s",
                           static_cast<unsigned long long>(lab.ticks()), lab.bodies().size()+(physical_skater?26:0),lab.last_contacts().size(),
-                          f(body[5]), f(body[9]), graph?last_tree.c_str():"static pose", paused ? " | PAUSED" : "");
+                          f(body[5]), f(body[9]), graph?last_tree.c_str():"static pose", paused ? " | PAUSED" : "",
+                          v10_bounce_pop ? " | 1.0 bounce pop (F5)" : ""); // ==== v10 bounce pop ====
 #if defined(SKATE3_HAS_MISSIONS)
             viewer.set_status(menu&&menu->active()?std::string(menu->status()):mission_host?mission_host->status():std::string(status));
 #else

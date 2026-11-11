@@ -7,6 +7,9 @@
 //   online_speed = off   on: the game's online speed (research/ONLINE_SPEED.md, RECOVERED): with another player in the
 //                        session OnlineNetwork::UpdateInputRate 82746FC0 sets the game timer to 62 Hz
 //                        (XBox2ExecutionMan::SetTimerHz 82966910) while every tick still steps 1/60 s: 62 / 60 = 3.33% faster
+//   v10_bounce_pop = off on: the 1.0 (unpatched default.xex) KnownAir dismount: getting off the board just before a
+//                        landing leaves the board instead of wiping out (TU3 added that wipeout; research/V10_BOUNCE_POP.md).
+//                        F5 toggles it in play.
 //   [dev] (do not touch: testing settings, they can change between builds)
 //   online_speed_percent = 3.33   how much faster online_speed runs: 3.33 = TU3 online (62 Hz), 3.17 = the comp community's
 //                        S3Native menu (PS3 period 0x0194FC94 16666 -> 16154 us), 1.56 = their RPCS3 trainer byte (16410 us)
@@ -41,6 +44,7 @@ struct Config {
     std::optional<bool> debug_camera;          // [dev]
     std::optional<std::string> controller_profile; // [controls]
     std::optional<bool> pad_trace;                 // [controls]
+    std::optional<bool> v10_bounce_pop;            // ==== v10 bounce pop ====
 };
 
 inline const char* default_text =
@@ -51,6 +55,11 @@ inline const char* default_text =
     "\n"
     "# Online speed (on / off): the game runs 3.3% faster, like the real game online (and the comp community's mod).\n"
     "online_speed = off\n"
+    "\n"
+    "# 1.0 bounce pop (on / off): getting off your board just before you land works like the game's first release\n"
+    "# (version 1.0): you leave the board instead of bailing. The title update (TU3) made that a bail. F5 switches it\n"
+    "# on and off while you play.\n"
+    "v10_bounce_pop = off\n"
     "\n"
     "# Controllers. Xbox pads work as always. PlayStation pads (DualShock 4, DualSense, DualShock 3 with the DsHidMini\n"
     "# driver) work too, with RPCS3's default layout. To use your RPCS3 controller settings, copy what is inside RPCS3's\n"
@@ -134,6 +143,9 @@ inline Config load(const std::filesystem::path& path) {
         } else if (key == "pad_trace") {
             config.pad_trace = parse_bool(value);
             if (!config.pad_trace) std::cout << "CONFIG line " << number << ": pad_trace needs on or off, got \"" << value << "\"\n";
+        } else if (key == "v10_bounce_pop") {
+            config.v10_bounce_pop = parse_bool(value);
+            if (!config.v10_bounce_pop) std::cout << "CONFIG line " << number << ": v10_bounce_pop needs on or off, got \"" << value << "\"\n";
         } else {
             std::cout << "CONFIG line " << number << ": unknown setting \"" << key << "\"\n";
         }
@@ -143,7 +155,8 @@ inline Config load(const std::filesystem::path& path) {
               << ", online_speed_percent " << (config.online_speed_percent ? std::to_string(*config.online_speed_percent) : "(unset)")
               << ", debug_camera " << (config.debug_camera ? (*config.debug_camera ? "on" : "off") : "(unset)")
               << ", controller_profile " << (config.controller_profile && !config.controller_profile->empty() ? *config.controller_profile : "(unset)")
-              << ", pad_trace " << (config.pad_trace ? (*config.pad_trace ? "on" : "off") : "(unset)") << '\n';
+              << ", pad_trace " << (config.pad_trace ? (*config.pad_trace ? "on" : "off") : "(unset)")
+              << ", v10_bounce_pop " << (config.v10_bounce_pop ? (*config.v10_bounce_pop ? "on" : "off") : "(unset)") << '\n';
     return config;
 }
 
