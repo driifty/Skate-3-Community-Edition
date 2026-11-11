@@ -64,8 +64,22 @@ model's bone table holds Face. IDA dumps (copy `research/private/tu3/symbols/sk8
 
 ## Checks
 
-See HANDOFF (FREE PLAY CHARACTERS) for the run list. Contact sheets (before = build-main d2b340c, after = this branch; hidden, muted,
-scratch save copy): `research/private/freeplay_characters/freeplay_characters_{picker,picker_head,game,game_head}.png`.
+Hidden, muted runs on a scratch copy of the playtest save; before = build-main d2b340c, after = this branch. Every Free Play skater
+(The Legend, the 35 pros_f skaters, z_legend) in the picker set (`--scene-picker --character <bundle>`, the arguments the picker's own
+model swap uses, 150 frames) and in University (fixed front camera 295.5,75.5,-430.6, 90 frames): 148 shots, all SHUTDOWN clean.
+
+| Joints | Skaters | Picker before (CAC + rigid) | Picker after | Gameplay after (hierarchy + rigid) | Repaired roots |
+| --- | --- | --- | --- | --- | --- |
+| 101 | 18 incl. Cuz, Seb, Shingo | 58 + 8 | 58 + 43 | 24 + 77 | 31 (27 face + 4 helpers) |
+| 97 | 9 | 58 + 8 | 58 + 39 | 24 + 73 | 27 |
+| 103 | 7 pros + The Legend | 58 + 41 | 58 + 45 | 24 + 79 | 4 helpers |
+| 99 | PJ Ladd | 58 + 41 | 58 + 41 | 24 + 75 | 0 |
+| 81 | z_legend (Isaac) | 58 + 8 | 58 + 23 | 24 + 57 | 15 (`Offset_*` face roots; the helmet hides the face) |
+
+After the fix every joint of every skater is posed. Picker shots of the unaffected skins (The Legend, Atiba) are 0 px different
+before / after; gameplay shots differ by run-to-run noise only (the same exe twice: 19.5k px, max 69). Contact sheets:
+`research/private/freeplay_characters/freeplay_characters_{picker,picker_head,game,game_head}.png` (left before, right after),
+plus `cuz_picker_{before_main,after}.png`. ctest 168/168 (-j 1).
 
 ## Not done / seen on the way
 

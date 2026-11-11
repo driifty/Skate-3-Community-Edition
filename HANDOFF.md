@@ -1,3 +1,35 @@
+FREE PLAY CHARACTERS (2026-11-11, Claude side session, branch `freeplay-characters` off main d2b340c, worktree
+`..\skate3-freeplay-characters`, build `.TESTING BUILDS\builds\freeplay-characters`, launcher `.TESTING BUILDS\freeplay-characters.bat`
+(--all-skaters, a copy of the playtest's save); playtest 654014 bug: "freeplay characters are really broken", Cuz's head a long
+skin-coloured spike in the picker). NOT merged, NOT pushed. Write-up with addresses and R / I / P: research/FREEPLAY_CHARACTERS.md.
+- Cause (R): 27 of the 35 private/npcs/pros_f bundles (Cuz, Seb, Shingo + 24 pros; not Atiba, Danny Way, Koston, Hsu, Puig, Duffy,
+  PJ Ladd, Terry Kennedy) have no Face / Offset_Jaw joint, so their 27 face joints are stored as roots (parent -1). With no skin
+  ancestor they fell back to the physics skater's part 0: a spike in the picker (the physics skater is elsewhere), a forward "beak"
+  face in gameplay. Same on main d2b340c.
+- TU3 (R): SkaterPresEntity::InitSkinning 82782178 -> Sk8::RemapBones 827A53A0 binds every RX2 bone NAME to the presentation
+  hierarchy (Andale::HierarchyData::GetBone, default "Hips"); InitAnimation 82787EA8 loads SkaterPresentationDB.abin (131 bones, face
+  82-130) and the facebinds DBs; 8278CBA0 poses the whole hierarchy (PoseWithMatMult 828CF000, ExtractData MATRIX). A model's bone
+  table has no ancestry of its own. IDA copy sk83_tu3-fpchars.i64, dumps research/private/tu3/symbols/fpchars/.
+- Fix: helpers::presentation_skin_parents (tools/deck_viewer/presentation_helpers.hpp) + main.cpp presentation_skeleton(): skin
+  roots take their nearest presentation-skeleton ancestor in the skin (Jaw / eyes / brows ... -> Head, lips -> Jaw, ShoulderHlp ->
+  Spine3, UpLegHlp -> Hips); used for the picker's and the gameplay render pose's rigid ancestors and the physical-part fallback.
+  Log SKIN_ANCESTRY. Unchanged: skins whose joints all have parents (8 pros, the default / custom skaters only get their helper roots
+  parented, which the helper pass overwrites).
+- Checked: fresh Release build of `.TESTING BUILDS\builds\freeplay-characters` (all targets) clean; ctest 168/168 (-j 1;
+  presentation_helpers_units gained the skin-ancestry checks). Hidden muted sweep (scratch copy of the playtest save) of all 37
+  skaters (The Legend, the 35 pros_f skaters, z_legend / Isaac) x picker (CreateSkater set, 150 frames) + gameplay (University,
+  fixed front camera, 90 frames) x before (build-main d2b340c) / after: 148 shots, every run SHUTDOWN clean, 0 validation messages.
+  Posed joints after = all of them for every skater (picker 58 CAC + 43 / 39 / 45 / 41 / 23 rigid of 101 / 97 / 103 / 99 / 81;
+  before 8 rigid for the 27 + Isaac); gameplay render pose 24 + 77 / 73 / 79 / 75 / 57. Picker shots of the 8 unaffected pros and
+  The Legend: 0 px different before / after; gameplay differs only by run-to-run noise (same exe twice: 19.5k px). Sheets:
+  research/private/freeplay_characters/freeplay_characters_{picker,picker_head,game,game_head}.png (the spike / beak on the 27
+  before, gone after). Three runs hit VK_ERROR_DEVICE_LOST at nvlddmkm event 153 times (22:07, 22:11, plus 21:02 with none of
+  this session's viewers running: shared-GPU resets); rerun clean. Not tried: a visible window, the picker reached through the
+  crossbar (the shots launch the set with --scene-picker --character, the arguments the picker's own swap uses).
+- Not done: Call Skater / AI skaters (living_world.hpp Binding::make uses the stored parents; a root face joint goes to the actor
+  base) - same fix applies there, left to the call-skater session (shared note freeplay-characters.md). FACE blend-pose stream and
+  facebinds poses not ported (faces at bind). In gameplay the pros ride the default board and the default native materials
+  (private/npcs/boards and native-inputs are not in the tree). The bundles are still converted files (RETAIL_DIRECT.md).
 SPEED WOBBLE (2026-11-11, Claude side session, branch `speed-wobble` off main d2b340c, worktree `..\skate3-speed-wobble`, build
 `.TESTING BUILDS\builds\speed-wobble`, launcher `.TESTING BUILDS\speed-wobble.bat`; playtest 654014 bug "speed wobble is off").
 MERGED into main as bf06843 on the user's "Merge it" (rebased onto 8fb3158 first: Release build clean, ctest 169 / 169 serial,
