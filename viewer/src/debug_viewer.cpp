@@ -555,6 +555,23 @@ struct DebugViewer::Impl {
     std::optional<std::filesystem::path> pending_screenshot;
     std::function<void(const Capture&)> pending_capture; // request_capture (host portrait pass)
     std::optional<DebugViewer::PhotoFrame> photo_frame; // ==== skater photo ==== set_photo_frame: the next frames draw the photo
+    // ==== replay-camera-menu ==== set_replay_look (one frame) and the inputs of the default colour matrix (post_fx/colour_matrix, the
+    // stand-in for TU3's block A at Presentation+0x7A90, whose fill was not traced: PROVISIONAL)
+    std::optional<DebugViewer::ReplayLook> replay_look;
+    std::vector<render::RibbonVertex> replay_overlay;
+    struct ColourInputs { float c = 1.f, m = 0.5f, s = 1.f; std::array<float, 4> b{}, k{1.f, 1.f, 1.f, 0.f}; };
+    std::array<ColourInputs, 2> colour_defaults{}; // near, far
+    // ApplyFX_NEW 0x827F13D8 (the port's re-expression; see load_park_postfx): contrast c, midpoint m, saturation s, add b, modulate k.
+    static void apply_fx(float c, float m, float s, std::array<float, 4> b, std::array<float, 4> k, std::array<float, 4>* rows) {
+        const float sat[3][3] = {{0.3f + 0.7f * s, 0.6f * (1.f - s), 0.1f * (1.f - s)},
+                                 {0.3f * (1.f - s), 0.6f + 0.4f * s, 0.1f * (1.f - s)},
+                                 {0.3f * (1.f - s), 0.6f * (1.f - s), 0.1f + 0.9f * s}};
+        for (int i = 0; i < 3; ++i) {
+            float w = 0.f;
+            for (int j = 0; j < 3; ++j) { rows[i][j] = k[i] * c * sat[i][j]; w += sat[i][j] * (b[j] + m * (1.f - c)); }
+            rows[i][3] = k[i] * w;
+        }
+    }
     // World auto exposure (research/AUTO_EXPOSURE.md). Tuning RECOVERED from db.big rendering/auto_exposure (min 0.75, max 2.5,
     // target luminance 0.25, damping 0.5); the metering is HOST: every 15th frame a readback of the internal image, each
     // channel inverted through the map shader's tone_out, log-averaged, divided by the exposure it was drawn with.
@@ -1786,16 +1803,6 @@ struct DebugViewer::Impl {
         };
         try {
             auto& v = pp.visualfx;
-            const auto apply_fx = [](float c, float m, float s, std::array<float, 4> b, std::array<float, 4> k, std::array<float, 4>* rows) {
-                const float sat[3][3] = {{0.3f + 0.7f * s, 0.6f * (1.f - s), 0.1f * (1.f - s)},
-                                         {0.3f * (1.f - s), 0.6f + 0.4f * s, 0.1f * (1.f - s)},
-                                         {0.3f * (1.f - s), 0.6f * (1.f - s), 0.1f + 0.9f * s}};
-                for (int i = 0; i < 3; ++i) {
-                    float w = 0.f;
-                    for (int j = 0; j < 3; ++j) { rows[i][j] = k[i] * c * sat[i][j]; w += sat[i][j] * (b[j] + m * (1.f - c)); }
-                    rows[i][3] = k[i] * w;
-                }
-            };
             const auto bc = read(bloom, 0xB967801EE8EFFEB8ull, 3);
             v[0] = {1.f + bc[0], 1.f + bc[1], 1.f + bc[2], 0.f};
             const auto planes = read(main, 0xF53954F62983A1C0ull, 4);
@@ -1803,11 +1810,13 @@ struct DebugViewer::Impl {
             v[1] = {1.f / (f2 - f1), f2, 0.f, 0.f};
             v[2] = {-1.f / (f4 - f3), f3, 0.f, 0.f};
             v[5] = {read(main, 0xBF9461E3A8A4C420ull, 1)[0], 0.f, 0.f, 0.f};
-            apply_fx(read(matrix, 0x297A6D21445AE451ull, 1)[0], read(matrix, 0xF50A2257B30758CAull, 1)[0], read(matrix, 0xEB1A6826B18E44A3ull, 1)[0],
-                     read(matrix, 0x04394C39632A1F2Dull, 3), read(matrix, 0x5F75DF46F653CE96ull, 3), &v[7]);
+            colour_defaults[0] = {read(matrix, 0x297A6D21445AE451ull, 1)[0], read(matrix, 0xF50A2257B30758CAull, 1)[0], read(matrix, 0xEB1A6826B18E44A3ull, 1)[0],
+                                  read(matrix, 0x04394C39632A1F2Dull, 3), read(matrix, 0x5F75DF46F653CE96ull, 3)};
+            colour_defaults[1] = {read(matrix, 0xF7B10B6E4ABB612Cull, 1)[0], read(matrix, 0xAB5872D5385F99B2ull, 1)[0], read(matrix, 0xAB72F15930ED87F1ull, 1)[0],
+                                  read(matrix, 0x81713A2D07544613ull, 3), read(matrix, 0x671BA9AB8E163C3Bull, 3)};
+            apply_fx(colour_defaults[0].c, colour_defaults[0].m, colour_defaults[0].s, colour_defaults[0].b, colour_defaults[0].k, &v[7]);
             std::array<float, 4> far_rows[3];
-            apply_fx(read(matrix, 0xF7B10B6E4ABB612Cull, 1)[0], read(matrix, 0xAB5872D5385F99B2ull, 1)[0], read(matrix, 0xAB72F15930ED87F1ull, 1)[0],
-                     read(matrix, 0x81713A2D07544613ull, 3), read(matrix, 0x671BA9AB8E163C3Bull, 3), far_rows);
+            apply_fx(colour_defaults[1].c, colour_defaults[1].m, colour_defaults[1].s, colour_defaults[1].b, colour_defaults[1].k, far_rows);
             v[10] = far_rows[0]; v[11] = far_rows[1]; v[12] = far_rows[2];
             const float dn = read(matrix, 0xE6820C3B7F79CC08ull, 1)[0], df = read(matrix, 0x3D5A3F5FC9F0FDA3ull, 1)[0], d = df - dn;
             v[13] = {-1.f / d, 1.f / d, 0.f, 0.f};
@@ -2354,6 +2363,49 @@ struct DebugViewer::Impl {
             q.clear_colour = photo_frame->clear_colour;
             q.backdrop = photo_frame->backdrop;
         }
+        if (!photo_frame && replay_look) { // ==== replay-camera-menu ==== the Replay Editor's look, this frame only (set_replay_look)
+            const auto look = *std::exchange(replay_look, std::nullopt);
+            auto& q = photo_params.emplace(params); // a copy: `params` persists
+            q.ice_postfx = true; // PostFX 0x827F4D28: set 4414 while ICELITEManager::IsEditorOn
+            if (look.green_screen) {
+                // RenderMan +0x347AC: the set loses bloom ((set & ~0x17) | 2, 0x827F5038); SetParameters takes its default branch (the
+                // keyed colours unused, sub_827E0E68 false); the draw predicate 0x827F9D40 skips every non-skater entity; 0x827FE8D8 fills
+                // the scene target with opaque (0, 1, 0, 1) (INFERRED colour, one VMX register read as zero) before the views; the tint
+                // quad needs +0x347AC == 0. INFERRED: the static world and the sky go through the same predicate (not traced).
+                q.bloom.enabled = false;
+                q.show_map = false;
+                photo_hidden_actors.assign(q.actor_instances.size(), FrameParams::ActorView{}); // the port's actors are pedestrians / AI
+                q.actor_instances = photo_hidden_actors;                                          // skaters it does not replay
+                q.clear_colour = {0.f, 1.f, 0.f};
+                q.world_shadow.pass = q.world_shadow.draw = false;
+                q.park_shadow.draw = false;
+            } else {
+                // SetParameters' ICE branch 0x827F4194..: ApplyFX_NEW near (0x827F4364) and far (0x827F43A8) from the block the channels
+                // override: contrast, midpoint, saturate = the NEAR intensity + 1 for both, brightness (one value, three channels),
+                // modulate = the block's colour. PROVISIONAL: the un-keyed values are post_fx/colour_matrix's (block A's fill not traced).
+                auto n = colour_defaults[0], f = colour_defaults[1];
+                const float s = look.saturate ? *look.saturate + 1.f : n.s;
+                if (look.brightness_near) n.b = {*look.brightness_near, *look.brightness_near, *look.brightness_near, 0.f};
+                if (look.brightness_far) f.b = {*look.brightness_far, *look.brightness_far, *look.brightness_far, 0.f};
+                if (look.contrast_near) { n.c = *look.contrast_near; n.m = look.midpoint_near; }
+                if (look.contrast_far) { f.c = *look.contrast_far; f.m = look.midpoint_far; }
+                apply_fx(n.c, n.m, s, n.b, n.k, &q.park_postfx.visualfx[7]);
+                apply_fx(f.c, f.m, s, f.b, f.k, &q.park_postfx.visualfx[10]);
+                if (look.tint && (*look.tint)[3] > 0.f) { // 0x827FE770: a full-screen quad, colour (R, G, B, A), alpha blended
+                    replay_overlay.clear();
+                    const float corners[6][2] = {{-1.f, -1.f}, {1.f, -1.f}, {1.f, 1.f}, {-1.f, -1.f}, {1.f, 1.f}, {-1.f, 1.f}};
+                    for (const auto& c : corners) {
+                        render::RibbonVertex v{};
+                        v.position[0] = c[0]; v.position[1] = c[1]; v.position[2] = 0.5f;
+                        for (int i = 0; i < 4; ++i) v.colour[i] = (*look.tint)[static_cast<std::size_t>(i)];
+                        v.texture = 0xFFFFFFFFu; // the white UI texture
+                        replay_overlay.push_back(v);
+                    }
+                    q.scene_overlay = replay_overlay;
+                }
+            }
+            if (!look.player_visible) { q.show_skater = false; q.show_board = false; } // RenderMan +0x347B4: the local player's skater
+        }
         if(options.defer_character_presentation&&character&&character_poses.empty())return true;
         const auto stream_began = std::chrono::steady_clock::now();
         stream_world_textures();
@@ -2678,6 +2730,7 @@ std::optional<RayHit> DebugViewer::last_pick() const { return impl_->pick; }
 void DebugViewer::request_screenshot(std::filesystem::path p) { impl_->pending_screenshot = std::move(p); }
 void DebugViewer::request_capture(std::function<void(const render::Capture&)> done) { impl_->pending_capture = std::move(done); }
 void DebugViewer::set_photo_frame(std::optional<PhotoFrame> photo) { impl_->photo_frame = std::move(photo); } // ==== skater photo ====
+void DebugViewer::set_replay_look(std::optional<ReplayLook> look) { impl_->replay_look = std::move(look); } // ==== replay-camera-menu ====
 float DebugViewer::render_aspect() const {
     const auto e = impl_->renderer->render_extent();
     return e.height ? static_cast<float>(e.width) / static_cast<float>(e.height) : 16.f / 9.f;

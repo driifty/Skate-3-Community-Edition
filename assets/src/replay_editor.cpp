@@ -394,7 +394,7 @@ void ReplayEditorScreen::on_open() {
     contrast_ = 10;
     tint_ = {};
     tint_row_ = 0;
-    replay_mode_ = {}; // INFERRED: OnLeave 0x82610A48 / slot 2 0x82610828 post the three Replay Mode messages (values not read)
+    // replay_mode_ is not reset: RenderMan keeps the three flags across editor sessions (EditorOn / EditorOff / 0x82508228 leave them).
     instant_ = true;
     ready_ = input_active_ = pending_orbit_edit_ = orbit_active_ = exiting_ = false;
     ui_visible_ = true;
@@ -1319,7 +1319,7 @@ void ReplayEditorScreen::editor_menu() { // 0x82614F38 (title ID_REPLAYEDITOR_TI
                 auto& flag = replay_mode_[static_cast<std::size_t>(pick)];
                 flag = !flag;
                 static constexpr const char* kNames[3]{"green screen", "player visible", "skaters visible"};
-                events.push_back(std::string("ReplayEditor: Replay Mode ") + kNames[pick] + (flag ? " on" : " off") + " (not drawn by the port yet)");
+                events.push_back(std::string("ReplayEditor: Replay Mode ") + kNames[pick] + (flag ? " on" : " off"));
             }, true);
             return;
         case 1: case 2: { // 5 / 6: confirm, No reopens the menu (0x82615F40 / 0x82615FA0), Yes resets (0x82C7F728)

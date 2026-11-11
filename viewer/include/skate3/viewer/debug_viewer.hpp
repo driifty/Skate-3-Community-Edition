@@ -354,6 +354,20 @@ public:
     // first. The host sets the camera and the pose, requests a capture, then clears it with std::nullopt.
     struct PhotoFrame { std::array<float, 3> clear_colour{}; std::vector<render::RibbonVertex> backdrop; };
     void set_photo_frame(std::optional<PhotoFrame>);
+    // ==== replay-camera-menu ==== the Replay Editor's look for the NEXT frame only (the host sets it every frame the editor shows the
+    // take; research/REPLAY_EDITOR_SKATE_CREATE.md 7). TU3 with ICELITE::EditorOn: post-effect set 4414 (FrameParams::ice_postfx);
+    // SetParameters 0x827F3D20's ICE branch builds the colour matrix with ApplyFX_NEW from the post-fx block the channels override
+    // (ICELITEUserChannelBrightness / Contrast / Saturate::UpdateFrameEnd while the interval's *_OVERRIDE is on); the tint quad
+    // 0x827FE770; Green Screen and the visibility flags (RenderMan +0x347AC / +0x347B4, draw predicate 0x827F9D40, green quad 0x827FE8D8).
+    struct ReplayLook {
+        std::optional<float> brightness_near, brightness_far; // elements 56 / 55 (the keyed value, -1..1)
+        std::optional<float> contrast_near, contrast_far;     // 59 / 57 (with the midpoints 60 / 58)
+        float midpoint_near = 0.5f, midpoint_far = 0.5f;
+        std::optional<float> saturate;                        // 64 (the near intensity: the far matrix uses it too, 0x827F4384)
+        std::optional<std::array<float, 4>> tint;             // 65, 66, 69, 68 = R, G, B, A (0..1)
+        bool green_screen = false, player_visible = true;
+    };
+    void set_replay_look(std::optional<ReplayLook>);
     float render_aspect() const; // internal image width / height (the projection's aspect)
     // Replace the pixels of an uploaded UI texture slot (zero-based, same dimensions).
     void update_ui_texture(std::uint32_t slot, const assets::SkateTexture&);

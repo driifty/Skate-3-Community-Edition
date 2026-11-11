@@ -1,3 +1,18 @@
+IN PROGRESS - REPLAY EDITOR COLOUR EFFECTS + REPLAY SETTINGS (2026-11-11, same side session / branch `replay-camera-menu`, WIP commit
+after f0be197; user: "Do this task here", then "note down where you're at and we'll start off tomorrow").
+- Done: TU3 research (research/REPLAY_EDITOR_SKATE_CREATE.md section 7; agent report in the side-session notes `replay-colour-fx.md`).
+  Code: `FrameParams::ice_postfx` (set 4414 = the park post path outside parks), `FrameParams::scene_overlay` + `overlay_pipeline` (the
+  tint quad 0x827FE770 at the end of the scene pass, no depth), `DebugViewer::set_replay_look` (ApplyFX_NEW colour rows from
+  post_fx/colour_matrix + the keyed values, far saturate = near; Green Screen; Player Visible), `PauseMenuHost::replay_frame` builds the
+  look from the take at the playhead; Replay Mode flags now TU3's defaults (green 0, player 1, skaters 1) and not reset per session.
+- Checked: Release build clean (build-4); 7 hidden muted runs SHUTDOWN clean / 0 validation (shots `fx_*.png` in the session
+  scratchpad `shots\`): Green Screen = the skater over (0, 1, 0) with the editor UI on top (looks right).
+- NOT yet checked: the fx_brightness / fx_contrast / fx_saturate / fx_tint / fx_player_off / fx_baseline screenshots (compare each
+  with fx_baseline and with the earlier `timeline_dlc` shot: the editor now uses the set-286 post path, i.e. visualfx + motion blur
+  + full uber, instead of the fast uber); ctest; refreshing the test build note / .bat text; then commit the final state.
+- Open (research section 7): TU3 block A's fill (the un-keyed inputs use post_fx/colour_matrix, PROVISIONAL), set bits 0x20 / 0x1000,
+  Skaters Visible (MISSING: no other skater replayed).
+
 REPLAY EDITOR MENUS = TU3's SKATE.CREATE EDITOR (2026-11-11, Claude side session, branch `replay-camera-menu` off main d2b340c,
 worktree `..\skate3-replay-camera-menu`, build `.TESTING BUILDS\builds\replay-camera-menu`, launcher
 `.TESTING BUILDS\replay-camera-menu.bat`; playtest-654014 bug: "the Replay Editor uses pre-patch menus"). NOT merged, NOT pushed.

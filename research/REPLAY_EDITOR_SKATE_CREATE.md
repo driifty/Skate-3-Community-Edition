@@ -107,8 +107,7 @@ a research-only Apt disassembler in the session scratchpad).
 - I: reset = one fresh interval with the element defaults (the game camera on channel 0).
 - H: CanSaveMedia stays false (no signed-in saved profile), so the menu has rows 4..6 only, as an offline TU3 profile without
   a saved profile would.
-- M: the colour effects are kept in the take but not drawn (TU3 feeds the *_OVERRIDE intervals to the visual treatment); the
-  Replay Mode toggles are kept but not drawn (green screen, player / skaters visibility). FE sounds are not played (as before).
+- The colour channels and Replay Mode are drawn since the follow-up (section 7). FE sounds are not played (as before).
 
 ## 5. Checks (2026-11-11)
 - Build `.TESTING BUILDS\builds\replay-camera-menu` (Release, --parallel 4, Idle) clean; ctest -j 1 167 / 168 (`asset_loading`
@@ -126,9 +125,45 @@ a research-only Apt disassembler in the session scratchpad).
 - Not compared with retail beyond the user's Camera screenshot (no capture of the other panels); the playtest folder ships the
   Skate.Create pack (`_internal\private\game-data\dlc\E33EB431...`), so its testers get this editor.
 
+## 7. Drawing the colour channels and Replay Settings (follow-up, same branch)
+Evidence: IDA copies `sk83_tu3-replay-colour.i64` (dumps `symbols/replay-colour/`, `replay-colour2/`, `replay-colour3/`, script
+`replay_colour_dump.py`) and a research agent's copy `sk83_tu3-replay-colour-agent.i64` (dumps `symbols/replay-colour-agent/`, report in
+the side-session notes `replay-colour-fx.md`).
+- R `ICELITEUserChannelBrightness / Contrast / Saturate::UpdateFrameEnd` (0x82686DF0 / 0x82687FD8 / 0x826888B8; vtable slot 7):
+  while the take's *_OVERRIDE (113 / 114 / 116) at the playhead is on, the channel's near / far elements are written into post-fx
+  block B = Presentation+0x7C00 (near +0x00 brightness, +0x04 contrast, +0x08 midpoint, +0x10 saturate; far +0x40..+0x50); off, B
+  takes block A's (Presentation+0x7A90) values. Gate: float Presentation+0x7CC8 < 0 (meaning not traced, I: normal).
+- R PostFX::SetParameters 0x827F3D20: block B is used when byte Presentation+0x7E00 (set by ICELITE::EditorOn 0x82833E50 and
+  SceneLite::Init 0x82836E6C) is set and Green Screen (RenderMan +0x347AC) is 0 (`sub_827E0E68`); its ICE branch calls ApplyFX_NEW
+  0x827F13D8 near (0x827F4364) and far (0x827F43A8) with contrast, midpoint, **saturate = the near intensity + 1 for both**
+  (0x827F4384 `lfs f0,0x10(r29)`), brightness (one value for r, g, b) and the block's colour (+0x20 / +0x60) as modulate; the result is
+  the f_FxMatrix rows of `postfx_visualfxPS`. Green Screen ON: the default branch (game Attrib post-fx, no keyed colours).
+- R Effect set 0x827F4D28: **4414** (0x113E) while ICELITEManager::IsEditorOn; Green Screen: `(set & ~0x17) | 2` (0x827F5038), i.e.
+  no bloom. 0x827F50B0 has no branch for 0x20 / 0x1000, so the passes are set 286's (bloom 4, visualfx 0x100, effect 8, full uber 2).
+- R Tint (0x82688E78, slot 7 of vtable 0x823075D8): override on -> RenderMan +0x347BC / C0 / C4 / C8 = elements 65, 66, 69, 68 and byte
+  +0x347B9 = 1. Only reader 0x827FE770 (in RenderMan's frame 0x827FF7D0 after the gizmo 0x8277F838, before RenderTarget::End and
+  the post effects 0x827F53B0, i.e. under the UI): with +0x347B9 set and Green Screen off, Draw_QuadList of a full-screen quad of colour
+  (R, G, B, A), blend 0x83068094 (SRC_ALPHA / ONE_MINUS_SRC_ALPHA, as the park gizmo; I: the agent did not read the blend itself).
+- R Replay Mode flags: RenderMan ctor 0x827FDAE8 sets Green Screen 0, Skaters Visible (+0x347B0) 1, Player Visible (+0x347B4) 1;
+  handlers 0x8279EBD8 / 0x8279EC98 / 0x8279EC38 store (message byte +16 != 0); never reset by the editor. Draw predicate 0x827F9D40:
+  skater-type entities ((flags & 0x122) == 0x122): the local player's skater skipped when Player Visible is 0, the others when Skaters
+  Visible is 0; every other entity skipped while Green Screen is on. 0x827FE8D8 (after the scene target's begin, before the views):
+  with Green Screen an opaque full-screen quad (0, 1, 0, 1) (I: one VMX register read as zero).
+- Port: `FrameParams::ice_postfx` (the park post-effect path outside parks), `FrameParams::scene_overlay` (clip-space quads at the end
+  of the scene pass, no depth test / write: the tint quad), `DebugViewer::set_replay_look` (one frame; recomputes the visualfx colour
+  rows with `apply_fx` = ApplyFX_NEW from the stored post_fx/colour_matrix inputs and the keyed values; Green Screen: no bloom, no
+  map, no actors, clear (0, 1, 0); Player Visible off: no skater / board), `PauseMenuHost::replay_frame` (reads the take at the
+  playhead: each channel's value when its interval's override is on, and the screen's Replay Mode flags, now TU3's defaults 0 / 1 / 1
+  kept across sessions).
+- P: the un-keyed inputs are post_fx/colour_matrix's near / far fields (TU3's block A at Presentation+0x7A90 is filled by code not
+  traced: Presentation update 0x8279E350 / sub_827A7298, VDWriter::WriteData 0x827AB074); the other ICE-branch constants (bloom
+  threshold / intensity, NIS distances, motion-blur intensity, the ICE camera's focus / CoC, fisheye) stay the set-286 defaults.
+- I: Green Screen hides the static world and the sky with the other entities (not traced whether they pass 0x827F9D40); the port's
+  living-world actors are pedestrians / AI skaters it does not replay, so Green Screen hides them all.
+- M: Skaters Visible (the port replays no other skater); the set-4414 bits 0x20 / 0x1000 (no consumer found).
+
 ## 6. Open questions
-1. The render side of channels 18..22 (which post effect reads BRIGHTNESS_NEAR / _FAR etc. while *_OVERRIDE is 1) and of the
-   three Replay Mode messages.
+1. The fill of TU3's post-fx block A (Presentation+0x7A90) during the editor, and the set-4414 bits 0x20 / 0x1000 (section 7).
 2. The exact key writes of the advanced setters (states 15 / 16 / 18 / 19, `IsEndKeyState`, `ICELITETake::CopyElement`).
 3. The element quantisation of `dataBits 8` floats (ICEElementDesc::SetValue / GetValueFloat).
 4. Other `CCF0007` callers outside the editor were not followed: 0x8250CC10 (loading a saved replay's channels, from OnLoaded

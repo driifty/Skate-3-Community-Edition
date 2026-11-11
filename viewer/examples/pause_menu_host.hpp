@@ -498,6 +498,19 @@ public:
         const auto eye=replay_screen_->resolve_collision(pose,av);
         const auto c=replay_camera(pose,eye,take,replay_screen_->shake_takes);
         viewer.set_gameplay_camera(c);
+        { // ==== replay-camera-menu ==== the editor's look: the ICELITE user channels' UpdateFrameEnd at the playhead (a value counts only
+          // while its interval's *_OVERRIDE is on: 0x82686DF0 / 0x82687FD8 / 0x826888B8 / 0x82688E78) and the Replay Mode flags
+            DebugViewer::ReplayLook look;
+            const double p=take.param;
+            const auto on=[&](const auto& ch){return ch.intervals[static_cast<std::size_t>(ch.at(p))].selectors.on!=0;};
+            if(on(take.brightness)){const auto k=take.brightness.value(p);look.brightness_near=k.near_value;look.brightness_far=k.far_value;}
+            if(on(take.contrast)){const auto k=take.contrast.value(p);look.contrast_near=k.near_value;look.contrast_far=k.far_value;}
+            if(on(take.saturation))look.saturate=take.saturation.value(p).near_value;
+            if(on(take.tint)){const auto k=take.tint.value(p);look.tint=std::array<float,4>{k.near_x,k.near_y,k.far_y,k.far_x};} // 65 66 69 68
+            const auto& mode=replay_screen_->replay_mode_flags();
+            look.green_screen=mode[0];look.player_visible=mode[1]; // [2] skaters visible: the port replays no other skater (MISSING)
+            viewer.set_replay_look(look);
+        }
         ++replay_frames_;
         if(replay_trace_&&replay_frames_==1)std::cout<<"REPLAY_RECORDING "<<replay_rec_.size()<<" frames, "<<replay_rec_.seconds()<<" s, in time order "<<(replay_rec_.ordered()?"yes":"NO")<<'\n';
         if(replay_trace_){

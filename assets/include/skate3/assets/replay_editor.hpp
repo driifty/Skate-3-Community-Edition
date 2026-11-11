@@ -190,8 +190,8 @@ public:
     const replay::Take& take() const { return take_; }
     int mode() const { return mode_; }
     int channel_tab() const { return tab_; }                           // BE+620 (Skate.Create; 0 = Camera otherwise)
-    // Replay Mode (menu id 4, popup callback 0x82615728): green screen / player visible / skaters visible toggles. TU3 posts
-    // them to the renderer (Hermes 1809435482 / -132388786 / 35749019); the port keeps the state only (not drawn yet).
+    // Replay Mode (menu id 4, popup callback 0x82615728): [0] green screen, [1] player visible, [2] skaters visible. Each pick posts
+    // the flag flipped (Hermes 0x6BD9CB5A / 0xF81BE84E / 0x02217C9B, handlers 0x8279EBD8 / 0x8279EC38 / 0x8279EC98 store it in RenderMan).
     const std::array<bool, 3>& replay_mode_flags() const { return replay_mode_; }
     int help_mode_value() const;                                       // GetHelpMode 0x82613FE8 (replay_help pages)
     bool camera_edit_active() const { return camera_edit_active_; }   // byte_83037414: collision on
@@ -269,7 +269,9 @@ private:
     int brightness_ = 0, saturation_ = 0, contrast_ = 10; // +416 (x100, -100..100) / +420 (x100, 0..100) / +424 (x10, 10..30)
     std::array<int, 4> tint_{};                // +624..+636 R G B A (x255, 0..250 in steps of 25)
     int tint_row_ = 0;                         // +640 (0..3)
-    std::array<bool, 3> replay_mode_{};        // Replay Mode toggles (green screen, player visible, skaters visible)
+    // Replay Mode: RenderMan +0x347AC green screen, +0x347B4 player visible, +0x347B0 skaters visible. The RenderMan ctor 0x827FDAE8
+    // sets 0 / 1 / 1; the editor's entry and exit do not reset them (they persist for the process, RECOVERED).
+    std::array<bool, 3> replay_mode_{false, true, true};
     int marker_ = 0;                           // +508 (0 none, 1 clip, 2 key, 3 reset, 4 out of bounds)
     bool show_markers_ = false;                // +0x23C
     bool camera_edit_active_ = false;          // byte_83037414
