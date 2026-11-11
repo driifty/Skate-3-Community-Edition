@@ -1,3 +1,41 @@
+SKATER PHOTO ON THE EDIT SKATERS CARDS (2026-11-11, Claude side session, branch `cas-skater-photo` off main 8878408, worktree
+`..\skate3-cas-skater-photo`, build `.TESTING BUILDS\builds\cas-skater-photo`, launcher `.TESTING BUILDS\cas-skater-photo.bat`; user:
+"look into the icons the photos that show up on the edit skater menu that shows the skater ... the render is still correct").
+MERGED into main on the user's "looks good merge and delete the branch and testing folder" (rebased onto 8bb31d5 first), NOT
+pushed; branch, worktree, test build + launcher and the scratch run folder removed. Write-up with addresses and R / I / P labels:
+research/CAS_SKATER_PHOTO.md.
+- TU3: the card shows a SAVED photo (TeamData slot 2N + 1, 128 x 256 A8R8G8B8), taken when Edit Skater finishes (825372F8 ->
+  827CB3B8 -> render thread SkaterPresentationPhoto 8278E960 -> PhotoEffects 827E23B0 -> TeamManager 827CB700). Data-driven: db.big
+  `skater_photo.team_profile_0N` (eye / look-at / 45 deg / clear colour / background fedynamic.big
+  `data/fe/source/images/photo/team_profile_background_N.rx2` / cac_body `single_pose_*` -> CAS_Single_Pose_N / render location
+  cas_photo) and `photo_effects.team_profile` (crop 460,0 360x720 of a 1280x720 frame, bilinear to 128x256). No post effects.
+  User saves' slots decode to exactly that card (background + frame + skater + board).
+- Port: assets/skater_photo.{hpp,cpp} (records from db.big at run time, crop / extract / TeamData slot / camera), cas_photo.hpp
+  (pose from data/anim/cac_edit_*.abin at run time), FrameParams::backdrop (renderer: drawn first in the scene pass), DebugViewer::
+  set_photo_frame (skater-only frame, no post), save_hooks read_team_slot / collect_team_slot, main.cpp "skater photo" (Finish waits
+  for the photo, then the card shows it and the profile keeps it; the old HOST gameplay-frame portrait is removed).
+- CAS part thumbnails (follow-up, user: "Do this task here"): PauseMenuHost reads `data/fe/cas/<name>.rx2` from the retail
+  big/fedynamic.big at run time (found by assets::find_cas_game_file, as the rest of Edit Skater), then the DLC packs as before;
+  `private/menu/cas/thumbs` (tools/cas/cas_export.py) is no longer read (log `CAS_THUMBS from ...`). Sponsor logos still come from
+  work/retail-ui. research/CAS_SKATER_PHOTO.md 6, installer_manifest entry. Checked: hidden run with the thumbs folder absent,
+  Edit Skater > Slappy's > Hats (`--menu-input "150:select|100:down,130:select,190:select"`): the grid's 400x390 px are identical
+  to main's build-main exe reading the folder (0 differing pixels; research/private/cas_skater_photo/cas_thumbs_vs_main_2026-11-11.png);
+  Release build clean, ctest 166/166 serial. DLC-only thumbnails not exercised in that run (same fallback code as before).
+- Also: the photo pose uses cas-retail-direct's `PartCoverage::leading` (this branch's own copy of it was dropped in the rebase);
+  installer_manifest entries (retail-direct); research/PAUSE_SUBMENUS.md portrait paragraph; research/RETAIL_DIRECT.md thumbnails
+  item marked done. After the rebase: Release build clean, ctest (see the merge line below), hidden photo + thumbnail runs repeated.
+- Checked: fresh Release build of `.TESTING BUILDS\builds\cas-skater-photo` clean; ctest 166/166 serial (165/166 at --parallel 4:
+  animation_pose_candidate failed once under load and passes alone); new skater_photo_tests (retail db.big + fedynamic.big).
+  Run-time pose decode = tools/cas/bake_cas_clip.py's bake of CAS_SINGLE_POSE_5 within 4e-7. Hidden run from a scratch run folder
+  (`..\skate3-cas-photo-run`, private\cas and the profile copied; Finish writes there): Edit Skaters > Edit Skater > Back > Yes ->
+  `CAS_PHOTO team_profile_00 ... saved to the profile's TeamData slot 1`, next scene `shown from the profile's TeamData slot 1`,
+  validation 0. Comparison sheet research/private/cas_skater_photo/compare_2026-11-11.png: matches TU3's own member-0 photos
+  (teal background_0, frame, CAS_Single_Pose_5, framing). The user's reference is teammate 1's card (background_1, Pose_2).
+- Not tried by hand: a visible window (the photo frame shows for one frame as Edit Skater closes: HOST), a female skater (bank
+  cac_edit_female, pose not compared), a non-16:9 window (logged, the crop is stretched). P: cas_photo's sun / 828012D0 light rig,
+  shadows off in the photo, W = HIPS fitted to TU3's photos. Not done: team_banner / cas_profile photos, teammates 1..4, a photo
+  for a profile that never finished Edit Skater (empty card, as TU3 with an empty slot).
+
 PLAYTEST BUILD 236133 (2026-11-11, Claude coordinator; user: "edit skater is done now, can we push that in and rebuild the
 playtest also in game data ... lets remake the game data folder from scratch cause the zip seems to be getting quite large"):
 - cas-retail-direct merged (d62973e; build-main Release clean, ctest 167/167 run -j 1) and pushed with everything before it.

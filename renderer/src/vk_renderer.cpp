@@ -590,6 +590,7 @@ struct VulkanRenderer::Impl {
     std::array<Buffer, frames_in_flight> ribbon_vertices{};
     VkPipeline gizmo_pipeline = VK_NULL_HANDLE;             // the skate.Park axis gizmo pass (ribbon layout / shaders)
     std::array<Buffer, frames_in_flight> gizmo_vertices{};
+    std::array<Buffer, frames_in_flight> backdrop_vertices{}; // ==== skater photo ==== FrameParams::backdrop
     // TU3's spline_defaultVS (RibbonBatch::spline_block, ribbon_spline.vert): set 2 = the frame's SplineBlock storage buffer;
     // the same [program - 1][foreground] pipelines as above as triangle strips, and the strip version of the stencil-128 mark.
     VkDescriptorSetLayout spline_block_set_layout = VK_NULL_HANDLE;
@@ -4614,6 +4615,30 @@ struct VulkanRenderer::Impl {
         push.extra[0] = p.filter_value;
         const VkShaderStageFlags stages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
         const VkDeviceSize zero = 0;
+        if (!p.backdrop.empty() && gizmo_pipeline && ui_set) {
+            // ==== skater photo ==== the photo's background (TU3 82790158: Clear, then the background texture drawn white into the
+            // crop rect, before the skater; research/CAS_SKATER_PHOTO.md 3): first in the scene pass, with the scene-compatible
+            // SimpleDraw pipeline (texel x vertex colour, z test + z write, FE alpha blend). The host places the quad far behind
+            // the skater, so the skater (blended hair included) draws over it.
+            Buffer& bb = backdrop_vertices[frame];
+            const VkDeviceSize need = p.backdrop.size_bytes();
+            if (bb.size < need) {
+                destroy(bb);
+                bb = make_buffer(std::max<VkDeviceSize>(need, 4 * 1024), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+            }
+            void* mapped = nullptr;
+            check(vkMapMemory(device, bb.memory, 0, need, 0, &mapped), "vkMapMemory(backdrop)");
+            std::memcpy(mapped, p.backdrop.data(), static_cast<std::size_t>(need));
+            vkUnmapMemory(device, bb.memory);
+            vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, gizmo_pipeline);
+            vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, ribbon_layout, 0, 1, &ui_set, 0, nullptr);
+            vkCmdBindVertexBuffers(cb, 0, 1, &bb.buffer, &zero);
+            struct { float view_projection[16]; std::uint32_t sampler_id, pad[3]; } bp{};
+            std::memcpy(bp.view_projection, push.view_projection, sizeof bp.view_projection);
+            vkCmdPushConstants(cb, ribbon_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof bp, &bp);
+            vkCmdDraw(cb, static_cast<std::uint32_t>(p.backdrop.size()), 1, 0, 0);
+        }
         if ((p.show_map || p.show_skater || p.show_board) && map_set && map_vertices.count) {
             PushConstants map_push = push;
             map_push.mode[0] = static_cast<std::uint32_t>(p.map_view);
@@ -5350,6 +5375,7 @@ struct VulkanRenderer::Impl {
                 destroy(ui_vertices[i]);
                 destroy(ribbon_vertices[i]);
                 destroy(gizmo_vertices[i]);
+                destroy(backdrop_vertices[i]); // ==== skater photo ====
                 destroy(spline_blocks[i]);
                 destroy(label_vertices[i]);
                 destroy(debug_lines[i]);
