@@ -933,6 +933,29 @@ static const viewer::host::CasBank* cas_edit_bank(bool female,const std::optiona
     }catch(const std::exception& e){std::cout<<"CAS_ANIM "<<path.string()<<" unreadable: "<<e.what()<<'\n';slot.reset();}
     return slot.get();
 }
+// ==== skin ancestry ==== the presentation skeleton TU3 skins the skater against (SkaterPresentation::InitAnimation 82787EA8 loads
+// data/anim/SkaterPresentationDB.abin, 131 bones), names and parents once per process: from --anim-assets (the file the helper
+// joints read below), else private/stock/data/anim. Empty (logged) when neither is there; the skin's stored parents are kept then.
+struct PresentationSkeleton{std::vector<std::string> names;std::vector<std::int32_t> parents;};
+static const PresentationSkeleton& presentation_skeleton(const std::filesystem::path& anim_assets){
+    static std::mutex mutex;static std::optional<PresentationSkeleton> skeleton;
+    std::lock_guard lock(mutex);
+    if(skeleton)return *skeleton;
+    skeleton.emplace();
+    std::error_code ec;
+    for(const auto& path:{anim_assets/"private/stock/data/anim/SkaterPresentationDB.abin",std::filesystem::path("private/stock/data/anim/SkaterPresentationDB.abin")}){
+        if(!std::filesystem::is_regular_file(path,ec))continue;
+        try{
+            auto bank=std::make_shared<anim::abin::Bank>(anim::abin::Bank::load(path));bank->validate_positional_parts();
+            const auto pres=anim::AnimationFrames::from_banks(anim::AnimationBanks{{bank},{"SkaterPresentationDB"}});
+            skeleton->names=pres.bone_names;skeleton->parents=pres.parents;
+            std::cout<<"SKIN_ANCESTRY presentation skeleton "<<path.string()<<": "<<skeleton->names.size()<<" bones\n";
+            return *skeleton;
+        }catch(const std::exception& e){std::cout<<"SKIN_ANCESTRY "<<path.string()<<" unreadable: "<<e.what()<<'\n';skeleton.emplace();}
+    }
+    std::cout<<"SKIN_ANCESTRY no SkaterPresentationDB.abin: the skin's stored joint parents are used\n";
+    return *skeleton;
+}
 static const viewer::host::CasBank* cas_gesture_bank(const std::string& stem,const std::optional<std::filesystem::path>& game_big_dir){
     static std::mutex mutex;static std::map<std::string,std::unique_ptr<viewer::host::CasBank>> banks;static std::unique_ptr<assets::BigArchive> misc;static bool opened=false;
     std::lock_guard lock(mutex);
@@ -2638,6 +2661,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         lab.debug_actor_world_contacts=grind_manager_trace; // ==== skate3-phys ====
         lab.host_volume_box=host_volume_box;
         std::vector<unsigned> character_part;std::vector<Mat4> character_inverse_bind;std::array<Mat4,24> character_bind_inverse{};
+        std::vector<std::int32_t> character_skin_parents; // ==== skin ancestry ==== the skin's joint parents, roots given their presentation-skeleton ancestor
         bool reset_since_snapshot=true;
         const auto drop = [&] { lab.reset({spawn.x, spawn.y + 1.f, spawn.z});reset_since_snapshot=true;
             if(collision_audio)collision_audio->reset();
@@ -2659,7 +2683,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // SetUpRagdoll 82BE6D60 swaps it (the wipeout owner). RECOVERED (research/BAILS.md 8.2).
             lab.attach_skater(SkaterAssembly(std::move(data),std::move(rig),std::move(top),root,profile.simulation,skater_normal_culling()));
             std::cout<<"PHYSICAL_SKATER HOST deck carrier; TU3 normal self-collision table (6 forearm pairs, 82BE82C0); no root/IK owners; native normal board/skater groups filtered\n";
-            const auto names=viewer.character_joint_names();const auto parents=viewer.character_joint_parents();
+            const auto names=viewer.character_joint_names();
+            // ==== skin ancestry ==== a palette joint whose parent the palette lacks (the face rig of 27 of the 35 Free Play skaters:
+            // no Face / Offset_Jaw) gets its nearest presentation-skeleton ancestor, as TU3 poses it (presentation_helpers.hpp)
+            {std::size_t repaired=0;const auto& pres=presentation_skeleton(anim_assets);const auto stored=viewer.character_joint_parents();
+                character_skin_parents=helpers::presentation_skin_parents(names,stored,pres.names,pres.parents,&repaired);
+                if(repaired){std::cout<<"SKIN_ANCESTRY "<<repaired<<" skin roots under their presentation-skeleton ancestor:";
+                    for(std::size_t j=0;j<names.size();++j)if(stored[j]<0&&character_skin_parents[j]>=0)std::cout<<' '<<names[j]<<"->"<<names[static_cast<std::size_t>(character_skin_parents[j])];
+                    std::cout<<'\n';}}
+            const auto& parents=character_skin_parents;
             character_inverse_bind=viewer.character_joint_inverse_bind();
             if(!names.empty()){const auto& prof=lab.skater()->profile();const auto rig_pose=SkaterRigPose::read(skater_rig);const auto ops=reference_skater_spawn_candidate();
                 for(unsigned i=0;i<24;++i)character_bind_inverse[i]=multiply(inverse_affine(pose_matrix(physics_bone_frame(prof.bones[i],ops))),inverse_affine(pose_matrix(rig_pose.parts[i])));
@@ -2836,8 +2868,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // palette matrix: the S3SKTR06 face rig (Face / Jaw / eyes / lips..., PresDB 82-130, which TU3 drives from the
             // FACE blend-pose stream, not ported) on Head, as the S3SKTR05 skin's head-weighted face did. The physical
             // part fallback put the face on the physics head while Head took the render pose, so it slid off the skull.
-            // Fingers and twist / helper joints start here and are overwritten below.
-            const auto joint_parents=viewer.character_joint_parents();
+            // Fingers and twist / helper joints start here and are overwritten below. The parents are the presentation-skeleton
+            // ancestry (==== skin ancestry ====): most pros' palettes have no Face, so their face joints are stored as roots.
+            const auto joint_parents=character_skin_parents.size()==names.size()?character_skin_parents:viewer.character_joint_parents();
             render_rigid_ancestor.assign(names.size(),-1);
             for(std::size_t j=0;j<names.size()&&joint_parents.size()==names.size();++j)if(render_joint_bone[j]<0){
                 std::int32_t p=joint_parents[j];
@@ -9204,8 +9237,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         for(std::size_t j=0;j<joints.size()&&j<joint_names.size();++j){std::string n=joint_names[j];for(auto& c:n)c=static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
                             for(std::size_t k=0;k<cas_names.size();++k)if(cas_names[k]==n){cas_joint_bone[j]=static_cast<int>(k);break;}}
                         // S3SKTR06 bundles also carry the RX2 face rig and twist / helper joints, which have no CAC bone: they
-                        // ride rigidly on their nearest skin ancestor that has one (the face on Head), as in the render pose.
-                        const auto joint_parents=viewer.character_joint_parents();cas_rigid_ancestor.assign(joints.size(),-1);
+                        // ride rigidly on their nearest skin ancestor that has one (the face on Head), as in the render pose; the
+                        // ancestry is the presentation skeleton's (==== skin ancestry ====: most pros store their face joints as roots).
+                        const auto joint_parents=character_skin_parents.size()==joints.size()?character_skin_parents:viewer.character_joint_parents();
+                        cas_rigid_ancestor.assign(joints.size(),-1);
                         for(std::size_t j=0;j<joints.size()&&joint_parents.size()==joints.size();++j)if(cas_joint_bone[j]<0){
                             std::int32_t p=joint_parents[j];
                             for(std::size_t hop=0;p>=0&&hop<joints.size()&&cas_joint_bone[static_cast<std::size_t>(p)]<0;++hop)p=joint_parents[static_cast<std::size_t>(p)];
