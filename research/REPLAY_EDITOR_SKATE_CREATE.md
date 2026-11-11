@@ -1,0 +1,136 @@
+# Replay Editor with Skate.Create (TU3 "CCF0007" path)
+
+Bug from the playtest of build 654014: the port's Replay Editor showed the "Pro Edit Menu" (Cameras + Effects: Speed 100,
+Shake Off; footer A Select / B Back / (>) Help). Retail TU3 (the user's screenshot) shows a smaller panel titled **Camera**
+with the seven cameras and a Select / Back footer. Branch `replay-camera-menu`. Labels: **R** RECOVERED (TU3 code / data,
+address given), **I** INFERRED, **H** HOST (port only), **M** MISSING. The base-XEX / TU3 identity warning of the project
+applies. Evidence: IDA copy `research/private/tu3/symbols/sk83_tu3-replay-menu.i64` (script `replay_menu_dump.py`, dumps
+`symbols/replay-menu/`), earlier dumps `symbols/replay-fe/`, `replay-backend*/`, and the movies themselves (disassembled with
+a research-only Apt disassembler in the session scratchpad).
+
+## 1. Why the port showed the pre-patch menu
+- R TU3 has two Replay Editors and picks one at run time with `sub_82518AD0(dword_830670B0, "CCF0007")`: FNV-1 of the string
+  (seed 0x811C9DC5), then `sub_82503AE0(unlockables, category 12, hash, 1)` = an unlocked **DLC_PRODUCT** unlockable; else
+  `sub_82518A48` (an installed DLC content entry with that id) + `sub_82518B80`. The Skate.Create Upgrade Pack
+  (`E33EB431...`, `creator_00000000.big`) grants it: `data/unlocks/creator0_product00000000.unlock` = `DLC_PRODUCT,CCF0007`
+  (read by `UnlockablesBackEnd::LoadUnlocksFromFiles` 0x82505220).
+- R FE state 12 OnEnter 0x826102A8: `vtbl[14](ST, CCF0007 ? 71 : 72, 0)`; screens table (data 0x8302F618): 71 Replay3 =
+  `replay2/replay_editor3`, 72 Replay2 = `replay2/replay_editor2`. Help OnEnter 0x82616AD0: 74 (`replay_help2`) / 73
+  (`replay_help`).
+- R `replay_editor3` / `replay_help2` are NOT in the base front end: they ship in the Skate.Create pack
+  (`creator_00000000.big`: `data/fe/source/screens/replay2/replay_editor3.{apt,const,geo,rx2}`, `replay_help2.*`).
+- The port always loaded `replay_editor2` (the comment said "Replay3's movie is not in this game data"; research note line
+  "the CCF0007 variant replay_editor3 / help2 is not in the data" was wrong: it is in the DLC). The user owns the pack, so retail
+  showed editor3. Without the pack retail TU3 shows exactly the old port screen (that one is not "pre-patch": it is the
+  no-DLC editor).
+
+## 2. The two movies (R, ActionScript of the retail movies)
+- `replay_editor3` constants differ from `replay_editor2`: kEditSpeed = kEditShake = 0 (editor2: 7 / 8); new kReplayMode_Camera 0,
+  _Speed 1, _Shake 2, _General 4, _Tint 6, kUpdateMode **23** (mModeText.text = GetModeText()), kRefreshTint **24**; lists
+  mCameraList (7 cameras), mSpeedList {kEditSpeed}, mShakeList {kEditShake}; sliders (`source/controls/highlight_slider`):
+  mSpeed (`ID_REPLAY_EDTIOR_PLAYBACK_SPEED`), mSetting (the general slider), mShake (`ID_REPLAY_EDITOR_SHAKE_LEVEL`),
+  mRedTint / mGreenTint / mBlueTint / mAlphaTint (`ID_REPLAY_EDITOR_{RED,GREEN,BLUE,ALPHA}_LEVEL`); panel header = GetModeText();
+  texts `ID_REPLAY_EDITOR_OPTIONS`, `_APPLY`, `_CREATE_KEY`, `ID_REPLAYEDITOR_EXIT`, `ID_REPLAYEDITOR_CHANNEL_SETTING`; panel
+  sizes panelWidth/Height_Menu / _Single / _Tint. editor2-only: `ID_REPLAYEDITOR_ADVANCED_EDIT_MENU` ("Pro Edit Menu"),
+  `ID_REPLAYEDITOR_CAMERAS` / `_EFFECTS` sections, mBasicList / mAdvancedList, `ID_REPLAYEDITOR_TAKE_PHOTO`,
+  `ID_REPLAY_EDITOR_FINISHED`.
+- New natives editor3 calls (ReplayMenuCmdTranslator::Initialize 0x825AD800): GetMode 0x825AE470 (BE+620), GetModeText
+  0x825AE3A0 (key by tab: `ID_REPLAYEDITOR_CHANNEL_{CAMERA,SPEED,SHAKE,BRIGHTNESS,CONTRAST,SATURATE}`, 6..9 `_TINT`, else
+  `#N/A`), GetModeValue 0x825AE070, GetModeSliderValue 0x825AE0B8 (tab 3: BE+416/20+5; 4: (BE+424-10)/2; 5: BE+420/10;
+  else 2), GetCurrentTint 0x825AE120 (BE+640), GetCurrentTintValue 0x825AE138, GetCurrentSliderTintValue 0x825AE190 ->
+  0x8250B0B8 and Get{Red,Green,Blue,Alpha}TintValue 0x825AE1C0 / E238 / E2B0 / E328 (snap the stored value to
+  `25 * (int)(v * 0.04 + 0.5)`, store it, return /25), IsOverMarker 0x825AE5F0, AnySoftMarkersInClip 0x825AE628.
+- `replay_help2` = `replay_help` except the main-timeline page 1 text `ID_REPLAYEDITOR_HELP_TEXT_MAINTIMELINE1_DLC` (a DLC string).
+
+## 3. What the CCF0007 path changes in the code (R)
+- **Channels.** BE+620 = the tab 0..6; `sub_82507FC8` makes its ICE channel current: 0 -> 0 camera, 1 -> 5 time, 2 -> 4 shake,
+  3 -> 18 brightness, 4 -> 19 contrast, 5 -> 21 saturate, else 22 tint. Every marker function reads the current channel
+  (`sub_82C7F3D8` count, `sub_82C7F4B0` start, `sub_82C7F440` IsHardCut): IsOverMarker 0x82508D88, `sub_825084C8`,
+  `0x82508828` AnySoftMarkersInClip, the marker limit 0x82613500, the key jumps, DrawHardCuts 0x82508E08 / DrawMarkers 0x82509298.
+- **Insert** 0x825083E0: CCF0007 = `ICELITEAuthor::Insert(hard)` in the current channel only (stock: `InsertKeys` 0x82C7F610 =
+  a hard cut on channels 0, 5, 4, 1 + MoveCursor +0.0001). So with the pack each channel has its own clips.
+- **Delete** 0x825086F0: DeleteMarker on the current channel; on channel 0 with the reset flag: SetCameraZoom 24, speed 100
+  (`sub_82C82490` on channel 5), shake Off (`sub_8250A6E8` on channel 4) at the cursor.
+- **DrawHardCuts** 0x82508E08: camera colours only when BE+620 == 0; the other tabs draw white bands (alpha 0.65 / 0.85 lit).
+- **Timeline keys** ProcessEditTimeLineInput 0x82612C28: Y (key 4) = next tab (wraps 6 -> 0), SetState 23; X (5) = the editor
+  menu 0x82614F38 (stock: TakePhoto); B (3) = 0x82614E58 = the quit popup (stock: the editor menu); A on a key marker: the camera
+  tab edits the key on release (as stock), another tab opens the effects panel at the key (mode 11, SetState 22 + 4). Instant
+  replay 0x82613988: X = the editor menu (stock TakePhoto); hidden UI: Back = menu, B = 0x82614E58 (both variants).
+- **Effects panel input** 0x82612328 (ReceiveInput 0x826127B8 case 11 picks it with CCF0007, else 0x82612038):
+  Start help; A: nothing on a clip marker, row > 6 -> `sub_82507438(BE, AnySoftMarkersInClip)` + back to the timeline
+  (mode 6, SetState 21 / 9), else the camera overwrite path 0x82614430; B back without applying; X ("Create Key") for rows > 6
+  except Shake (8): `sub_82507438(BE, 1)` + back; Up / Down: on the Tint tab the tint row (BE+640, wraps 0..3, SetState 24),
+  else the row (SetState 5); Left / Right: 0x8250ADF8 / 0x8250AB28 then SetState 6.
+- **Rows** `sub_8250B218`: tab 0 table 0x8302CCBC = {0,1,3,2,4,5,6}, tab 1 0x8302CCD8 = {7}, tab 2 0x8302CCDC = {8}, tabs 3 / 4 /
+  5 = 9 / 10 / 11, tab 6 = 12 (dwords read in the IDB, `replay-menu/dwords.txt`). Next 0x8250A9C8: tab 0 wraps at 7, tabs 1 / 2
+  stay 0, tabs 3..6 reset to 0; previous 0x8250AA78: tab 0 -> 6, tabs 1 / 2 -> 0, tabs 3..6 not clamped.
+- **Steps** 0x8250AB28 / 0x8250ADF8: speed +-10 (10..100), shake cycles 0..3, brightness +-20 (-100..100), contrast +-2
+  (10..30), saturation +-10 (0..100), tint +-25 snapped (0..250). Tab 0: no change (returns 0) but SetState 6 still runs.
+- **Read** 0x825079A0 (on entering mode 11): only the current tab: speed `sub_82C80F48`, shake `sub_8250A780`, brightness
+  (int)(elem 56 x 100), contrast (int)(elem 59 x 10 + 0.5), saturation (int)(elem 64 x 100), tint (int)(65 / 66 / 69 / 68 x 255).
+- **Apply** 0x82507438: tab 0 nothing; on a clip marker nothing; on a key (IsOverMarker 2) the value goes on the interval; off
+  the markers, with the soft flag `sub_82C7FF50` (= `ICELITEAuthor::Insert(false)`, sets mbAdvanced) runs first and a failed
+  insert writes nothing. Setters: speed `sub_82C82490` (25 TIME_SCALE), shake `sub_8250A6E8` -> 0x82C81E98, brightness
+  0x82C81750 (value x 0.01 -> 55 + 56, interval 113 BRIGHTNESS_OVERRIDE = 1), contrast 0x82C810A8 (x 0.1 -> 57 + 59, 114),
+  saturation 0x82C813B0 (x 0.01 -> 63 + 64, 116), tint 0x82C81AC8 (R, G, B, A / 255 -> 65, 66, 69, 68, 119).
+- **Element defaults** (RegisterElements 0x82C8FAD8): 55 / 56 BRIGHTNESS_FAR / _NEAR ch 18 default 0 (-1..1); 57 / 59
+  CONTRAST_FAR / _NEAR ch 19 default 1 (0..50), 58 / 60 midpoints 0.5; 63 / 64 SATURATE ch 21 default 0 (0..1); 65 / 66 / 68 /
+  69 TINT_NEAR_COLOR_X / Y, TINT_FAR_COLOR_X / Y ch 22 default 0 (-1..1), 67 / 70 Z default 1; 113 / 114 / 116 / 119
+  *_OVERRIDE (interval). All 8-bit data (dataBits 8).
+- **Editor menu** 0x82614F38 (title `ID_REPLAYEDITOR_TITLE`, description "#", cancellable, callback 0x82616270; labels at
+  0x8302732C..0x83027344): signed-in saved profile -> 1 Upload / 2 Save Replay (footage <= 60 s; else 2 only), 3 Take Photo
+  (CCF0007); CCF0007 + not online -> 4 `ID_REPLAY_EDITOR_REPLAY_MODE`, 5 `ID_REPLAY_EDITOR_RESET_TIMELINE_CURRENT_CHANNEL`,
+  6 `ID_REPLAY_EDITOR_RESET_TIMELINE` (no Exit row: B quits). Stock: 7 `ID_REPLAYEDITOR_EXIT` last, or the quit popup when the
+  list is empty. 4 -> popup `ID_REPLAY_EDITOR_REPLAY_MODE` {GREENSCREEN, PLAYER_VISIBLE, SKATERS_VISIBLE} (callback 0x82615728:
+  each pick posts its flag flipped, Hermes 1809435482 / -132388786 / 35749019); 5 / 6 -> confirm
+  `ID_REPLAY_EDITOR_RESET_TIMELINE_CURRENT_CHANNEL_CONFIRM` / `_CONFRIM` (sic), callbacks 0x82615F40 / 0x82615FA0: No reopens
+  the menu, Yes `sub_82C7F728(ctrl, all)`: every key of the channel (or of every channel) `ICELITETake::Delete`d, then at
+  parameter 0 `ICELITETake::Insert(soft)` and the playhead restored.
+- Quit popup 0x82614E58 (CCF0007): `ID_COMMON_WARNING_TITLE` / `ID_REPLAY_EDITOR_QUIT`, No / Yes, callback 0x82616798.
+- Camera enables 0x82614658 / 0x82614A18 / 0x82614B70 / 0x82614C78: `ClearSoftMarkers(bBothClips false, bCleanOnly CCF0007)`.
+
+## 4. Port (branch replay-camera-menu)
+- `assets::dlc_unlock_granted` (cas_sources): reads the DLC packs' `data/unlocks/*.unlock` like LoadUnlocksFromFiles (the
+  CAS sources share the line parser). `PauseMenuHost` asks it for `DLC_PRODUCT,CCF0007` (log `REPLAY_EDITOR Skate.Create
+  (CCF0007) granted ...`), loads `replay_editor3` / `replay_help2`, and its movie loader reads a movie that the base front end
+  lacks straight from the DLC packs' .big files at run time (`data/fe/<movie>.{apt,const,geo,rx2}`; log `FE movie ... from
+  DLC`). No file is copied or converted.
+- `ReplayEditorScreen(skate_create)`: the tab (`channel_tab()`), the four colour channels in `replay::Take` (brightness,
+  contrast, saturation, tint with the *_OVERRIDE interval flag), the marker functions and the top bar on the current channel,
+  `effects_key_create` (0x82612328), Y / X / B / A-on-key as above, `editor_menu` (0x82614F38), `quit_or_menu` (0x82614E58),
+  `reset_channels` (0x82C7F728), `apply_channel` (0x82507438), the natives of section 2. The stock path is unchanged.
+- I: "Create Key" (and A in a clip that already has soft keys): the new soft key takes the value, and the end key of the part
+  after it too when that part ends at a hard cut; the part before ramps into it. The ICELITEAuthor state 15 / 16 copies of
+  0x82C82490 / 0x82C81750 (CopyKeyElements, `sub_82C84A30`) were not decoded further.
+- I: the colour elements are evaluated linearly between keys; their 8-bit storage is not modelled (ReadEffects could read a
+  quantised value in TU3, e.g. a brightness of 40 back as 39).
+- I: reset = one fresh interval with the element defaults (the game camera on channel 0).
+- H: CanSaveMedia stays false (no signed-in saved profile), so the menu has rows 4..6 only, as an offline TU3 profile without
+  a saved profile would.
+- M: the colour effects are kept in the take but not drawn (TU3 feeds the *_OVERRIDE intervals to the visual treatment); the
+  Replay Mode toggles are kept but not drawn (green screen, player / skaters visibility). FE sounds are not played (as before).
+
+## 5. Checks (2026-11-11)
+- Build `.TESTING BUILDS\builds\replay-camera-menu` (Release, --parallel 4, Idle) clean; ctest -j 1 167 / 168 (`asset_loading`
+  failed once next to other sessions' test runs and passed twice alone; it does not cover this code).
+- 14 hidden muted runs (University, `--no-controller`, `--menu-input` `replay` + `rpad=` presses, `--replay-trace`), every one
+  `SHUTDOWN clean`, 0 validation messages; screenshots in `research/private/replay_camera_menu/` (sheet
+  `replay_menus_2026-11-11.png`): log `REPLAY_EDITOR Skate.Create (CCF0007) granted`, editor3 / help2 `from DLC`; instant replay
+  footer A Edit timeline / X Options / B Exit / Help; A -> **Camera** panel with the seven cameras and A Select / B Back (the
+  user's retail screenshot); Y -> "Speed" under the bar, white band; Speed panel (Playback Speed slider, A Apply / X Create Key /
+  B Back); Brightness (Setting slider at the middle for 0), Tint (Red / Green / Blue / Alpha sliders); X -> Replay Settings /
+  Reset current channel / Reset Timeline; Replay Settings -> Toggle Green Screen / Toggle Visibility Of Your Skater / Of Other
+  Skaters; B -> the quit popup; Start -> help with the `_DLC` channel paragraph; D-pad down on Speed -> a Speed clip marker
+  while the Camera channel keeps one clip; Speed Left x2 + A -> TIME_SCALE 80 at the cursor. With `SKATE3_DLC_DIR` pointing at an
+  empty folder the stock Pro Edit Menu (Cameras / Effects, Speed 100, Shake Off) still opens.
+- Not compared with retail beyond the user's Camera screenshot (no capture of the other panels); the playtest folder ships the
+  Skate.Create pack (`_internal\private\game-data\dlc\E33EB431...`), so its testers get this editor.
+
+## 6. Open questions
+1. The render side of channels 18..22 (which post effect reads BRIGHTNESS_NEAR / _FAR etc. while *_OVERRIDE is 1) and of the
+   three Replay Mode messages.
+2. The exact key writes of the advanced setters (states 15 / 16 / 18 / 19, `IsEndKeyState`, `ICELITETake::CopyElement`).
+3. The element quantisation of `dataBits 8` floats (ICEElementDesc::SetValue / GetValueFloat).
+4. Other `CCF0007` callers outside the editor were not followed: 0x8250CC10 (loading a saved replay's channels, from OnLoaded
+   0x82610458; the port loads no saved replays), 0x82655478 (an FE list that filters the type-9 entries of the 8-entry table
+   0x83025F0C), 0x8261F850, 0x826573C8, 0x82657588, 0x82717C38, 0x827CE400, the replay save 0x8251B290 ("RPLY2" with the pack).

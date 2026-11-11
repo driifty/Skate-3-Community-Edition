@@ -1,3 +1,37 @@
+REPLAY EDITOR MENUS = TU3's SKATE.CREATE EDITOR (2026-11-11, Claude side session, branch `replay-camera-menu` off main d2b340c,
+worktree `..\skate3-replay-camera-menu`, build `.TESTING BUILDS\builds\replay-camera-menu`, launcher
+`.TESTING BUILDS\replay-camera-menu.bat`; playtest-654014 bug: "the Replay Editor uses pre-patch menus"). NOT merged, NOT pushed.
+Write-up with addresses and R / I / H / M labels: research/REPLAY_EDITOR_SKATE_CREATE.md.
+- TU3 has two editors. FE state 12 OnEnter 0x826102A8 loads screen 71 `replay2/replay_editor3` when `sub_82518AD0(.., "CCF0007")`
+  (an unlocked DLC_PRODUCT unlockable = the Skate.Create pack's `data/unlocks/creator0_product00000000.unlock`), else 72
+  `replay_editor2`; the help 0x82616AD0 74 `replay_help2` / 73. editor3 / help2 ship in the pack (`creator_00000000.big`), not in
+  the base front end; the port always loaded editor2 (its comment said Replay3's movie was not in the data). The "Pro Edit Menu"
+  is the no-DLC editor; the user's retail (with the pack) shows editor3's "Camera" panel.
+- The CCF0007 branches change the whole editor: per-channel clips (Y cycles Camera / Speed / Shake / Brightness / Contrast /
+  Saturate / Tint, 0x82612C28 case 4 + sub_82507FC8; Insert 0x825083E0 cuts the current channel only), the effects input
+  0x82612328 (A Apply, X Create Key, B back without applying, tint rows), X = editor menu 0x82614F38 (offline: Replay Mode, Reset
+  Current Channel, Reset Timeline), B = quit popup 0x82614E58, top-bar bands white off the Camera tab (DrawHardCuts 0x82508E08),
+  the natives GetMode / GetModeText / GetModeSliderValue / tint getters (0x825AE070..0x825AE470).
+- Port: `assets::dlc_unlock_granted` (cas_sources; LoadUnlocksFromFiles line parser shared with the CAS sources); PauseMenuHost
+  picks editor3 / help2 with it and its movie loader reads a movie the base FE lacks straight from the DLC packs' .big at run time
+  (no copy); `ReplayEditorScreen(.., skate_create)`: tab, colour channels in `replay::Take` (element ids / defaults from
+  RegisterElements 0x82C8FAD8), marker functions and the top bar on the current channel, effects_key_create, editor_menu,
+  quit_or_menu, reset_channels (0x82C7F728), apply_channel (0x82507438). Stock path unchanged. installer_manifest entry,
+  PROJECT_MEMORY Replay Editor bullet, REPLAY_EDITOR.md / PAUSE_SUBMENUS.md corrected.
+- I: "Create Key" key writes (ICELITE states 15 / 16 not decoded), colour elements linear and unquantised, reset = one default
+  interval. H: CanSaveMedia false (rows Upload / Save / Photo absent, as offline without a saved profile). M: the colour effects
+  and the Replay Mode toggles are stored but not drawn (render side not researched); FE sounds not played (as before).
+- Checks: fresh Release build clean (`--parallel 4`, Idle); ctest -j 1: 167 / 168, `asset_loading` failed once ("Native unlock save
+  fixture mismatch", native_unlock_save_tests.cpp: it writes fixed-name files in %TEMP%, while other sessions' ctest ran) and
+  passed twice alone; nothing in it is touched by this branch; 14 hidden muted runs (University,
+  `--menu-input` replay + rpad=, `--replay-trace`), all SHUTDOWN clean / 0 validation: Camera panel as the user's retail
+  screenshot, Speed / Brightness / Tint panels, menu, Replay Settings, quit, help2 (`_DLC` text), a Speed cut leaving the Camera
+  channel uncut, Speed 80 applied at the cursor, and the stock Pro Edit Menu with `SKATE3_DLC_DIR` = an empty folder. Shots +
+  sheet: research/private/replay_camera_menu/ (also side-session notes `replay-camera-menu-shots.png`).
+- The playtest folder already ships the pack (`_internal\private\game-data\dlc\E33EB431...`), so a rebuilt playtest gets editor3.
+- Follow-ups: the colour-effect / Replay Mode rendering (TU3's visual-treatment side of BRIGHTNESS_* .. TINT_* *_OVERRIDE);
+  the other CCF0007 callers outside the editor (research note section 6.4).
+
 EDIT SKATER PART TABLE FROM THE .RECIPE (2026-11-11, Claude side session, branch `cas-stripes` off main d2b340c, worktree
 `..\skate3-cas-stripes`, build `.TESTING BUILDS\builds\cas-stripes`, launcher `.TESTING BUILDS\cas-stripes.bat`; playtest 654014 bug:
 Jackets item "Stripes", blank icon, plain white long-sleeve shirt). MERGED into main on the user's "Merge it" (rebased onto

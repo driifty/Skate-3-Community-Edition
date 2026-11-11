@@ -40,8 +40,43 @@ std::filesystem::path up(const std::filesystem::path& relative) {
 constexpr std::array<const char*, unlock_category_count> kCategories{
     "LOCATIONS", "CHARACTERS", "REPLAY", "EGGS", "GESTURES", "CLOTHING_UNLOCK", "CLOTHING_SPONSOR", "SKATEPARK_SET", "ENTITLEMENTS",
     "WORLDS", "CHALLENGES", "MOVIE", "DLC_PRODUCT"};
+// One .unlock file's "CATEGORY,name" lines: each known category's {category, FNV-1 name hash} and the trimmed name.
+template <class F>
+void each_unlock_line(std::string_view all, F&& f) {
+    while (!all.empty()) {
+        const auto nl = all.find('\n');
+        const auto line = all.substr(0, nl);
+        all = nl == std::string_view::npos ? std::string_view{} : all.substr(nl + 1);
+        const auto comma = line.find(',');
+        if (comma == std::string_view::npos) continue;
+        const auto category = line.substr(0, comma);
+        const auto value = trim(line.substr(comma + 1));
+        const auto c = std::find(kCategories.begin(), kCategories.end(), category);
+        if (c == kCategories.end() || value.empty()) continue;
+        f(static_cast<std::uint32_t>(c - kCategories.begin()), value, category);
+    }
+}
 
 } // namespace
+
+bool dlc_unlock_granted(std::span<const std::filesystem::path> dlc_bigs, std::uint32_t category, std::string_view name) {
+    const auto hash = native_unlock_name_hash(name);
+    for (const auto& big : dlc_bigs) try {
+        const BigArchive pack(big);
+        for (const auto& e : pack.entries()) {
+            const auto path = normalized(e.path);
+            if (!path.starts_with("data/unlocks/") || !path.ends_with(".unlock")) continue;
+            const auto text = pack.read(e);
+            bool found = false;
+            each_unlock_line(std::string_view(reinterpret_cast<const char*>(text.data()), text.size()),
+                             [&](std::uint32_t cat, const std::string& value, std::string_view) { found = found || (cat == category && native_unlock_name_hash(value) == hash); });
+            if (found) return true;
+        }
+    } catch (const std::exception& e) {
+        std::cerr << "DLC unlocks of " << big.string() << " unavailable: " << e.what() << '\n';
+    }
+    return false;
+}
 
 const char* unlock_category_name(std::uint32_t category) {
     return category < kCategories.size() ? kCategories[category] : "?";
@@ -185,21 +220,11 @@ std::shared_ptr<const CasSources> open_cas_sources(const std::filesystem::path& 
             const auto path = normalized(e.path);
             if (!path.starts_with("data/unlocks/") || !path.ends_with(".unlock")) continue;
             const auto text = s->archives[a]->read(e);
-            std::string_view all(reinterpret_cast<const char*>(text.data()), text.size());
-            while (!all.empty()) {
-                const auto nl = all.find('\n');
-                const auto line = all.substr(0, nl);
-                all = nl == std::string_view::npos ? std::string_view{} : all.substr(nl + 1);
-                const auto comma = line.find(',');
-                if (comma == std::string_view::npos) continue;
-                const auto category = line.substr(0, comma);
-                const auto value = trim(line.substr(comma + 1));
-                const auto c = std::find(kCategories.begin(), kCategories.end(), category);
-                if (c == kCategories.end() || value.empty()) continue;
-                const auto cat = static_cast<std::uint32_t>(c - kCategories.begin());
+            each_unlock_line(std::string_view(reinterpret_cast<const char*>(text.data()), text.size()),
+                             [&](std::uint32_t cat, const std::string& value, std::string_view category) {
                 s->dlc_unlocks.emplace_back(cat, native_unlock_name_hash(value));
                 s->dlc_unlock_lines.push_back(s->archives[a]->path().filename().string() + ": " + std::string(category) + "," + value);
-            }
+            });
         }
     std::cout << "CAS_SOURCES " << s->archives.size() - 1 << " DLC packs; cas_db";
     for (const auto& r : s->recipes) std::cout << ' ' << r.name << (s->archives.size() > 1 && r.archive ? "(dlc)" : "");
