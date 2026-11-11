@@ -301,6 +301,26 @@ private:
     float peak_{};
 };
 
+// HOST test plumbing (2026-11-11, the user hears test runs while gaming): a --hidden run plays nothing. Its audio still
+// runs (--audio-out null: consumed in real time and thrown away) so audio checks keep working, unless the run chose an
+// output itself: --audio-out device|null|wav:<path>, --hidden-audio (main's opt-out: the real device), or the
+// SKATE3_AUDIO_OUT environment variable. Call first thing in main, before any stream can open.
+inline void hidden_runs_discard_audio(int argc, char** argv) {
+    bool hidden = false, chosen = false;
+    for (int i = 1; i < argc; ++i) {
+        const std::string a = argv[i];
+        hidden = hidden || a == "--hidden";
+        chosen = chosen || a == "--audio-out" || a == "--hidden-audio";
+    }
+    char* v = nullptr; std::size_t n = 0;
+    if (_dupenv_s(&v, &n, "SKATE3_AUDIO_OUT") == 0 && v) chosen = true;
+    std::free(v);
+    if (hidden && !chosen) {
+        AudioOut::get().configure("null");
+        std::cout << "AUDIO_OUT null: --hidden run without --audio-out (nothing reaches the speakers)\n";
+    }
+}
+
 } // namespace skate3::viewer::audio
 
 // WinMM-signature entry points used by every viewer output (see the header comment).

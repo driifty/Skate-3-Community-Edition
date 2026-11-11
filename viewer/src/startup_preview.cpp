@@ -326,6 +326,7 @@ struct Host:assets::AptHost {
 };
 }
 int main(int argc,char** argv){try{
+    viewer::audio::hidden_runs_discard_audio(argc,argv); // a --hidden run never reaches the speakers (audio_device.hpp)
     std::cout<<std::unitbuf;
     std::array<wchar_t,32768> user_profile{};
     const auto user_profile_length=GetEnvironmentVariableW(L"USERPROFILE",user_profile.data(),static_cast<DWORD>(user_profile.size()));

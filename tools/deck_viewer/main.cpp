@@ -1174,6 +1174,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if (arg == "--camera-goofy") { camera_goofy = true; continue; }
             if (arg == "--no-menu") { menu_enabled = false; continue; }
             if (arg == "--mute-audio") { menu_options.mute_audio = true; continue; }
+            if (arg == "--hidden-audio") continue; // a --hidden run keeps the real device (hidden_runs_discard_audio, audio work only)
             if (i + 1 >= argc) throw std::invalid_argument(arg + " needs a value");
             if(arg=="--skater-profile")skater_profile=argv[++i];
             else if(arg=="--skater-rig")skater_rig=argv[++i];
@@ -9597,6 +9598,7 @@ static std::optional<std::filesystem::path> launch_player_skater(const std::vect
 }
 
 int main(int argc,char** argv){
+    viewer::audio::hidden_runs_discard_audio(argc,argv); // a --hidden run never reaches the speakers (audio_device.hpp)
     // --find-guid BIG_DIR GUID (research tool): every entry of the game's boot / load / park / missions archives and the DLC packs
     // whose bytes hold the 64-bit big-endian GUID, then exit (used to locate the skate.Park marker ribbon splines).
     if(argc==3&&std::string_view(argv[1])=="--list-park-recipes"){ // research: every park recipe (name, category, arena, model bounds)

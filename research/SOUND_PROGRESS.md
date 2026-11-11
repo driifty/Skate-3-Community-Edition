@@ -101,6 +101,17 @@ the main checkout); build `skate 3 cpp\.TESTING BUILDS\builds\sounds` (VS 2022 g
 
 ## Log
 
+### 2026-11-11 (later) — silent test runs (coordinator: the user hears test runs while gaming)
+
+- `--hidden` now defaults to `--audio-out null` in the deck viewer and the startup viewer
+  (`hidden_runs_discard_audio`, audio_device.hpp, first thing in main): the audio runs and is thrown away. An explicit
+  `--audio-out device|null|wav:<path>`, `--hidden-audio` (the real device) or SKATE3_AUDIO_OUT overrides it. Every output
+  (grain bed, AEMS mixers, Contacts, FE Splices, ambience, music stream, startup movie) goes through s3_waveOut*, so
+  all of them follow it. Verified: a hidden push run with no --audio-out logged `AUDIO_OUT mode=null streams_opened=30`.
+- MERGE NOTE: main's 89ae3a9 makes `--hidden` set mute_audio unless `--hidden-audio`. When `sounds` meets main, drop that
+  post-loop mute in favour of this default (the coordinator's instruction), keeping `--hidden-audio` as "real device".
+- `.TESTING BUILDS\sounds.bat` stays audible (the listening build).
+
 ### 2026-11-11 (later) — "tricks sound right but everything else, like walking, sounds off; check Drifty's audio work"
 
 Drifty's audio (29d6cc5: footsteps, rolling bed, collision one-shots, ambience) was ported from the Rust skate-audio,
