@@ -273,6 +273,7 @@ public:
     // Edit Skaters: the UI slot of the player card's portrait (kPortraitWidth x kPortraitHeight RGBA), filled by the host.
     static constexpr std::uint32_t kPortraitWidth=128,kPortraitHeight=256;
     std::optional<std::uint32_t> portrait_slot()const{return portrait_slot_;}
+    std::optional<std::uint32_t> photo_backdrop_slot()const{return photo_backdrop_slot_;} // ==== skater photo ==== same size
     // ==== pause submenus ==== the profile settings block (Game Settings, Music Player, On Screen Help); main.cpp carries it
     // across reloads and applies Play Mode as --physics-mode.
     assets::GameSettings& game_settings(){return settings_;}
@@ -1322,13 +1323,19 @@ private:
         if(team_){
             team_->save_path=resolve_demo_asset("private/cas")/"team.txt";
             team_->profile=&profile_save(); // ==== saves ==== team name / logo / player name in SKATER.P (TeamData, ProfileData)
-            // The player card's portrait: a reserved slot the host fills from a captured frame (main.cpp "team portrait").
+            // ==== skater photo ==== the player card's portrait (FrontEndState_TeamManagement_Profile_0.Texture, 82640EB0 from TeamData
+            // slot 1): a reserved slot the host fills with the saved photo, and with a new one when Edit Skater ends (main.cpp
+            // "skater photo"); blank (transparent) without a photo, as TU3 registers no texture then. A second reserved slot holds the
+            // photo's background while one is taken (research/CAS_SKATER_PHOTO.md).
             portrait_slot_=static_cast<std::uint32_t>(pause_textures.size());
             fe_images["portrait:player"]={*portrait_slot_,kPortraitWidth,kPortraitHeight};
             assets::SkateTexture blank;blank.name="portrait:player";blank.width=kPortraitWidth;blank.height=kPortraitHeight;
             blank.rgba.assign(static_cast<std::size_t>(kPortraitWidth)*kPortraitHeight*4,0);
-            pause_textures.push_back(std::move(blank));
+            pause_textures.push_back(blank);
             team_->portrait_image="portrait:player";
+            photo_backdrop_slot_=static_cast<std::uint32_t>(pause_textures.size());
+            blank.name="photo:backdrop";
+            pause_textures.push_back(std::move(blank));
             std::ifstream logos(resolve_demo_asset("private/menu/teamlogos.txt"));
             const auto logo_dir=resolve_demo_asset("private/menu/teamlogos");
             for(std::string line;std::getline(logos,line);){
@@ -1502,6 +1509,7 @@ private:
     std::function<void()> park_popup_elapsed_;            // PopupWait::elapsed (cleared when the popup is chosen / cancelled)
     std::unique_ptr<assets::ImportSkaterScreen> import_skater_;
     std::optional<std::uint32_t> portrait_slot_;
+    std::optional<std::uint32_t> photo_backdrop_slot_; // ==== skater photo ==== the photo's background (kPortraitWidth x kPortraitHeight)
     std::unique_ptr<assets::ObjectDropperScreen> object_dropper_;
     std::unique_ptr<assets::CreateSkaterScreen> create_skater_;
     std::unique_ptr<assets::ConfirmPopup> cas_popup_;

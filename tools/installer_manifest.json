@@ -189,6 +189,11 @@
     "front_end_and_modes": {
       "inputs": [
         {
+          "path": "data/big/db.big (skater_photo, photo_effects, cac_body single_pose_*), data/big/fedynamic.big (data/fe/source/images/photo/team_profile_background_*.rx2), data/anim/cac_edit_male.abin, data/anim/cac_edit_female.abin",
+          "status": "retail-direct",
+          "used_by": "the Edit Skaters card photo (assets/skater_photo.hpp, tools/deck_viewer/cas_photo.hpp; research/CAS_SKATER_PHOTO.md); the finished photo is kept in the profile's TeamData slot 1"
+        },
+        {
           "path": "work/retail-ui/*",
           "status": "scripted",
           "producer": "tools/prepare_pause_menu.py",

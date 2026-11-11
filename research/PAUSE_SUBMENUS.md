@@ -288,11 +288,10 @@ Still missing inside the done rows (not menus): saved park / replay / photo scre
 tutorial's challenge.
 
 Team card portrait: TU3 shows each teammate's profile photo (`FrontEndState_TeamManagement_Profile_%d.Texture`, registered by
-0x82640EB0 from the teammate record +284). HOST stand-in: the host reserves a 128 x 256 UI slot (`portrait:player`); 1.5 s after
-a map loads (menu closed), main.cpp draws one frame from a camera 2.6 m from the skater's chest side (regular: the board's
-(fz, -fx) side) with no UI, captures it (DebugViewer::request_capture), crops the skater and writes the slot
-(DebugViewer::update_ui_texture); GetTeamData gives the player card the asset id `portrait`. That one frame shows a camera cut
-right after a load. Verified hidden: the card shows the skater from the front, head to board.
+0x82640EB0 from the saved TeamData slot 2N + 1). Since branch `cas-skater-photo` (2026-11-11) the port does it the TU3 way: the
+photo is taken when Edit Skater ends, rendered from the `skater_photo` / `photo_effects` records, the background and the
+`cac_edit` pose read from the retail files at run time, stored in the profile's TeamData slot 1 and shown from there:
+research/CAS_SKATER_PHOTO.md. (The earlier HOST stand-in, a gameplay frame captured 1.5 s after each load, is gone.)
 
 ### Save Park and skate.Reel (V unless marked)
 
