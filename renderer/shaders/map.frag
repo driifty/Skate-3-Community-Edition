@@ -97,6 +97,7 @@ layout(location = 8) in vec3 native_n;
 layout(location = 9) in vec3 native_t;
 layout(location = 10) in vec3 native_b;
 layout(location = 11) in vec2 native_uv2;
+layout(location = 12) in vec2 tree_noise_uv; // treeanimate_defaultVS o2 (map.vert; visual_material_flags::tree_animate)
 layout(location = 0) out vec4 out_colour;
 
 const uint VIEW_LIT = 0u, VIEW_ALBEDO = 1u, VIEW_LIGHTMAP = 2u, VIEW_MATERIAL = 3u, VIEW_DECAL = 4u;
@@ -305,7 +306,9 @@ void main() {
         inputs[4]=vec4(world_position,uintBitsToFloat(s3_world_word(m3.w,material,23)));inputs[5]=vec4(0,0,0,1);inputs[6]=vec4(0,0,0,1);
         if((m2.w&2u)!=0u)inputs[5]=vec4(decal_uv.x,1.0-decal_uv.y,0,0);
         if((m2.w&128u)!=0u)inputs[1]=vec4(world_position,0);
-        if((m2.w&256u)!=0u){inputs[1]=vec4(0,0,0,1);inputs[2]=inputs[0];} // treeanimate o2 at explicit frozen animation time0
+        // Tree families: fog off; treeanimate o2 (the noise uv) from map.vert's sway when the material has its inputs (flag 4096,
+        // research/TREE_ANIMATION.md), else the frozen bridge (o2 = uv: the sway at time 0).
+        if((m2.w&256u)!=0u){inputs[1]=vec4(0,0,0,1);inputs[2]=(m2.w&4096u)!=0u?vec4(tree_noise_uv,inputs[0].zw):inputs[0];}
         if(s3_world_word(m3.w,material,25)==1u){inputs[1]=vec4(world_position,1);inputs[2]=vec4(0,0,0,1);} // simple/alphatest/water VS: o1=position, o2=fog
         const uint park_vs=s3_world_word(m3.w,material,25);
         // The proxy world (proxyworld_defaultVS, RECOVERED from its translated listing): o0.xy = uv, o1 = fog (fog factor x

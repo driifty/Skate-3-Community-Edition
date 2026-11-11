@@ -660,6 +660,18 @@ void test_uv_scroll_material() {
             !(data.materials[1].flags&visual_material_flags::native_world),"A UV scroll material carries its bank without selecting a native program");
     require(!(data.materials[2].flags&visual_material_flags::uv_scroll),"Other world materials do not scroll");
 }
+// research/TREE_ANIMATION.md: a treeanimate material sways only with its native bank (m_params rows) and decoded weights.
+void test_tree_animate_material() {
+    assets::SkateMap map;map.materials.resize(3);map.textures.resize(3);
+    map.textures[2].width=256;map.textures[2].height=1; // input bank (id 3)
+    for(auto& m:map.materials)m.retail.emplace().family=10u;
+    map.materials[0].native_world_params=3;map.materials[0].tree_animation=true;
+    map.materials[1].native_world_params=3; // treeanimate without the sway inputs: the frozen bridge
+    map.materials[2].tree_animation=true;   // no bank: never flagged
+    const auto data=build_visual_map(map);
+    require((data.materials[1].flags&visual_material_flags::tree_animate)&&(data.materials[1].flags&visual_material_flags::native_world),"A treeanimate material with its inputs sways");
+    require(!(data.materials[2].flags&visual_material_flags::tree_animate)&&!(data.materials[3].flags&visual_material_flags::tree_animate),"Trees without the sway inputs or a bank stay still");
+}
 // RECOVERED rule of Sk8::WorldPresentation::Update 0x82791628 (render::world_presentation_step).
 void test_world_presentation_step() {
     const float k=std::bit_cast<float>(0x3C888889u);
@@ -1552,6 +1564,7 @@ int main() {
         test_native_world_bindings();
         test_uv_scroll_material();
         test_world_presentation_step();
+        test_tree_animate_material();
         test_shrub_and_water_materials();
         test_rigid_board();
         test_native_material_inputs();

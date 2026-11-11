@@ -114,8 +114,8 @@ a scroll material (none searched); a visible window (hidden frames are identical
 
 ## 7. Follow-ups
 
-- `treeanimate_defaultVS` / `vertexanimate_defaultVS` read g_fAnimationTime too; the port draws treeanimate at a frozen time 0
-  (map.frag `inputs[2]=inputs[0]` with the "explicit frozen animation time0" note). The clock is now there for them.
+- `treeanimate_defaultVS` / `vertexanimate_defaultVS` read g_fAnimationTime too. treeanimate is ported on branch `tree-animate`
+  (research/TREE_ANIMATION.md, which also reads g_fAnimationTime.y from db.big); vertexanimate is not.
 - The incandescent pixel programs (`baseincandescent_defaultPS` = `scrollincandescent_defaultPS` listing) could join
   tools/generate_world_shader.py (layout: o0 = uv / uv1, o1 = fog, as proxyworld's layout 5) so the band is shaded by TU3's
   equation instead of the diagnostic path.

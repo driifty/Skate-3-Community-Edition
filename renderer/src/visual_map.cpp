@@ -75,6 +75,7 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
         // TU3's UV scroll (scrollincandescent_defaultVS), whichever pixel path draws the material: the same world bank, speeds in words
         // 28 / 29. Without native_world map.frag keeps its diagnostic shading (the flag gates only map.vert's scroll).
         if(m.uv_scroll_params){v.reserved[1]=m.uv_scroll_params;v.flags|=visual_material_flags::uv_scroll;}
+        if(m.tree_animation&&m.native_world_params)v.flags|=visual_material_flags::tree_animate; // the bank is the material's native one
         if (v.family == 0 && m.retail->shader == "environment.transparent") v.family = 16;
         // Only complete height = 6 x width strips become cubes; a legacy single
         // face is never repeated into a fake cube. Shared cubes are bound once.

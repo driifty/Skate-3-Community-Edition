@@ -2265,9 +2265,10 @@ struct DebugViewer::Impl {
           if(trace_clock)std::cout<<"ANIM_TIME frame "<<presented<<" clock "<<clock_previous_frame<<'+'<<clock_previous_fraction<<" step "<<step<<" g_fAnimationTime "<<water_time<<'\n';
         }
         if(water_frame_time>1.f/30.f){water_frame_time-=1.f/30.f;++water_frame;}
-        // g_fAnimationTime: x the accumulated time (water and the UV scroll read only .x); y TU3's world collection field, z / w untouched
-        // by 0x82791628: not read by any port program, 0 here.
-        params.water_time={water_time,0.f,0.f,0.f};
+        // g_fAnimationTime: x the accumulated time (water, the UV scroll, the tree sway); y the rendering / tree field 0xA5EBB314832D0BBB
+        // (0x82791628 copies it every frame; treeanimate_defaultVS scales the noise uv's sway by it; research/TREE_ANIMATION.md); z / w
+        // untouched by 0x82791628 and read by no port program, 0 here.
+        params.water_time={water_time,world_lighting?world_lighting->animation_time_y:0.f,0.f,0.f};
         params.cas_graphics=cas_graphics;
         params.park_items=park_items;
         params.park_items.skatepark=world_skatepark; // RenderMan+0x34786: only 8279EBA0 writes it, from the world load (not the editor)

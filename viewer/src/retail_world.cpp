@@ -198,6 +198,7 @@ RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std:
     std::vector<std::size_t> selected;
     std::vector<std::size_t> scrolling; // ==== UV scroll ==== scrollincandescent materials (bank words 28 / 29)
     std::set<std::pair<float,float>> scroll_seen;
+    std::size_t tree_animated=0,tree_still=0; // ==== tree animation ==== treeanimate materials with / without the sway inputs
     constexpr const char* roles[]{"diffuse","lightmap","normal","specular","decal","detail","macrooverlay","noise","normal2"};
     // ==== skate.Park pieces ==== (environmentpark{decal,diffuse,alphatest}_defaultPS). Their inputs are loaded on the first such
     // material, so a world without park pieces (University) is untouched. The projected lightmap texture follows the bank.
@@ -499,6 +500,18 @@ RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std:
         // Blend factors SRC_ALPHA / ONE_MINUS_SRC_ALPHA and the sorted blend pass are INFERRED.
         if(program=="wateralpha_defaultPS"||program=="flowingwateralpha_defaultPS")m.alpha_mode=2;
         word(i,24,program_id(program));word(i,31,0x53335732u);selected.push_back(i);
+        if(program=="treeanimate_defaultPS"){
+            // ==== tree animation ==== (research/TREE_ANIMATION.md) treeanimate_defaultVS reads m_params[0..2] (VS c8..c10: the sway
+            // amplitudes in .w, the rates m_params[1].xyz and the per-weight phases m_params[2].xyz) with g_fAnimationTime and the mesh's
+            // TEXCOORD1.zw weights (the district loader's decal_uv). Row 0 is bank words 0..3 (above), rows 1 / 2 words 48 / 52 (the
+            // generated programs' m_params[1..2] slots). Without the weights (the converted package) or the rows the tree stays still.
+            if(m.host_animation_weights&&material->m_params.size()>=3){
+                four(i,48,material->m_params[1]);four(i,52,material->m_params[2]);m.tree_animation=true;++tree_animated;
+                if(tree_animated==1)std::cout<<"TREE_ANIMATION "<<r.shader<<" m_params "<<material->m_params[0][3]<<' '<<material->m_params[1][0]<<','<<material->m_params[1][1]<<','
+                                            <<material->m_params[1][2]<<','<<material->m_params[1][3]<<' '<<material->m_params[2][0]<<','<<material->m_params[2][1]<<','
+                                            <<material->m_params[2][2]<<','<<material->m_params[2][3]<<" [first material "<<m.name<<"]\n";
+            }else ++tree_still;
+        }
         // ==== Static world `skatepark` technique ==== (research/SHADOWS.md 10, round 13, RECOVERED): WorldPresEntity /
         // WorldPresEntityOptimesh / LooseWorldPresEntity::Update 0x82791CC0 (vtable +0x10, run per visible entity by SceneRenderView
         // 0x827FA7F0) sets `skatepark` 0x935F85F9 while RenderMan+0x34786 (the world's IsSkatePark) is set, else `default`. Word 26 = 2
@@ -517,6 +530,31 @@ RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std:
     if(selected.empty())throw std::runtime_error("world: no supported original pixel programs");
     map.textures.push_back(std::move(bank));for(auto i:selected)map.materials[i].native_world_params=bank_id;
     for(auto i:scrolling)map.materials[i].uv_scroll_params=bank_id;
+    { // ==== tree animation ==== g_fAnimationTime.y (research/TREE_ANIMATION.md, RECOVERED): Sk8::WorldPresentation's constructor 0x82790FA0
+      // builds Attrib::Gen::rendering at +0x1D4 from the collection 0xCC8734BAB1D5BFB0 (rendering / tree, 0x82791074..0x8279108C); Update
+      // 0x82791628 copies its field 0xA5EBB314832D0BBB (Attrib's null 0.0 at 0x830D0850 when absent) into g_fAnimationTime.y every frame.
+      // treeanimate_defaultVS scales the noise uv's sway by it (o2.xy = uv - (dx, dz) * g_fAnimationTime.y).
+        const auto* tree=db.find_collection("rendering","tree");
+        if(tree)if(const auto f=db.resolve_field(*tree,0xA5EBB314832D0BBBull);f&&f->value)lighting.animation_time_y=f->value->as_float();
+        if(tree_animated||tree_still){
+            std::cout<<"TREE_ANIMATION materials="<<tree_animated<<" still="<<tree_still<<" g_fAnimationTime.y="<<lighting.animation_time_y
+                     <<(tree?" (rendering/tree field 0xA5EBB314832D0BBB)":" (rendering/tree missing: 0)")<<" [treeanimate_defaultVS sway; map.vert]\n";
+            // The swaying mesh nearest the map's spawn: its bounds and weight range (a fixed camera for checks). Vertex material ids are
+            // one-based; a mesh's distance = its first vertex's.
+            std::uint32_t first=0;float best=1e30f;
+            for(const auto& v:map.geometry.vertices)if(v.material&&v.material<=map.materials.size()&&map.materials[v.material-1].tree_animation){
+                const float dx=v.position[0]-map.spawn[0],dy=v.position[1]-map.spawn[1],dz=v.position[2]-map.spawn[2],d=dx*dx+dy*dy+dz*dz;
+                if(d<best){best=d;first=v.material;}
+            }
+            std::array<float,3> lo{1e30f,1e30f,1e30f},hi{-1e30f,-1e30f,-1e30f};std::array<float,2> wlo{1e30f,1e30f},whi{-1e30f,-1e30f};std::size_t n=0;
+            for(const auto& v:map.geometry.vertices)if(first&&v.material==first){
+                ++n;for(unsigned k=0;k<3;++k){lo[k]=std::min(lo[k],v.position[k]);hi[k]=std::max(hi[k],v.position[k]);}
+                for(unsigned k=0;k<2;++k){wlo[k]=std::min(wlo[k],v.decal_uv[k]);whi[k]=std::max(whi[k],v.decal_uv[k]);}
+            }
+            if(n)std::cout<<"TREE_ANIMATION nearest the spawn: mesh "<<map.materials[first-1].name<<" vertices="<<n<<" bounds "<<lo[0]<<','<<lo[1]<<','<<lo[2]<<" .. "<<hi[0]<<','<<hi[1]<<','<<hi[2]
+                          <<" weights z "<<wlo[0]<<".."<<whi[0]<<" w "<<wlo[1]<<".."<<whi[1]<<'\n';
+        }
+    }
     if(!scrolling.empty()){
         // The scrolling geometry's world bounds (a fixed camera for checks: research/UV_SCROLL_TICKER.md). Vertex material ids are one-based.
         std::vector<bool> scroll_material(map.materials.size()+1);for(auto i:scrolling)scroll_material[i+1]=true;

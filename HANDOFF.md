@@ -1,3 +1,22 @@
+TREE ANIMATION (2026-11-11, Claude side session; branch `tree-animate` off `ticker` a4d95b5 (so it carries the ticker work),
+worktree `..\skate3-tree-animate`, build `.TESTING BUILDS\builds\tree-animate`, launcher `.TESTING BUILDS\tree-animate.bat`; user:
+"Do this task here: Animate TU3 trees from g_fAnimationTime"). NOT merged, NOT pushed. Write-up: research/TREE_ANIMATION.md.
+- TU3: `animated.tree` (effect `treeanimate`, db.big m_params (0,1,0,.025), (10,10,10,.025), (1,2,4,.025)) moves each vertex in
+  treeanimate_defaultVS by three sines of g_fAnimationTime.x (10 rad/s) with per-vertex weights = TEXCOORD1.zw (16_16_16_16 signed
+  normalized; the port's loader read only x / y as the lightmap uv), and drags the i_noise uv by the sway x g_fAnimationTime.y.
+  g_fAnimationTime.y = db.big rendering / tree field 0xA5EBB314832D0BBB = 1.0 (WorldPresentation ctor 0x82790FA0 builds the
+  rendering / tree instance at +0x1D4; Update 0x82791628 copies the field). treeanimate has no shadow program (shadows stay still).
+- Port: world_district.cpp (weights into decal_uv for animated.* meshes, `SKATE3_DECL_DUMP=<prefix>` declaration diagnostic),
+  retail_world.cpp (m_params[1..2] -> bank words 48 / 52, `tree_animation`, g_fAnimationTime.y from db.big, `TREE_ANIMATION` log),
+  visual_map (flag tree_animate, bit 12), map.vert (the sway in TU3's instruction order; o2 at location 12), map.frag (o2 as the
+  treeanimate program's noise uv; the frozen bridge stays for trees without inputs), debug_viewer.cpp (water_time.y).
+- Checked: University 148 animated.tree materials sway, 0 left still; fixed camera on the plaza tree by the spawn, `--record`: the
+  canopy differs most at half periods (+19 / 56 / 94 ticks, ~2.4 levels mean) and returns at whole periods (+38 / 75 / 113 ticks,
+  0.14 -> 0.07), the 37.7-tick period of 10 rad/s; sky / pines / plaza 0 px; the ticker build (frozen trees) changes 0 px there.
+  Fresh Release build clean; ctest 168/168 (-j 1; rendering_scene has test_tree_animate_material). Evidence:
+  research/private/tree-animate-2026-11-11/ (tree_sheet.png).
+- Not done: vertexanimate (flags; no University mesh), other worlds not looked at, the `--skate-package` path keeps still trees.
+
 STADIUM TICKER SCROLL (2026-11-11, Claude side session; branch `ticker` off main d2b340c, worktree `..\skate3-ticker`, build
 `.TESTING BUILDS\builds\ticker`, launcher `.TESTING BUILDS\ticker.bat`; user: University's "PORT CARVERTON LAND SHARKS" band is
 static, "should move", suspected a missing material). NOT merged, NOT pushed. Write-up with TU3 addresses and R / I / H labels:
