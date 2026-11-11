@@ -1,3 +1,17 @@
+PLAYTEST BUILD 654014 (2026-11-11, Claude coordinator; user: "lets build the new playtest with stuff thats currently in main
+now"): build-dist\Skate3Native-playtest refreshed in place, NOT zipped.
+- _internal\skate3_deck_viewer.exe = build-main 9715d3b (cas-skater-photo merged; md5 0b331f0b8378, was 00cde9621556 = 236133);
+  Release build clean, ctest 168/168 (-j 1).
+- Data: + _internal\private\game-data\big\fedynamic.big (retail, 28.7 MB, from skate 3 data\game\data\big): the card
+  photo's background and the CAS part thumbnails now read it. - _internal\private\menu\cas\thumbs (2099 converted .rx2,
+  34 MB; no longer read) moved to the coordinator scratchpad playtest-before-654014 with the old exe / launch.bat / README /
+  config.ini. NOTE: a playtest inside the dev tree finds `skate 3 data` by walking up (cas_sources up()), so a missing
+  retail big only shows on a copy outside the repo: check there.
+- launch.bat BUILD_ID 654014; README title / console line, a NEW in 654014 list (card photo, item icons), the Edit Skaters
+  line no longer says the picture is taken 1.5 s after a map loads. config.ini unchanged (no new settings).
+- Verified on M:\S3T\slim (outside the dev tree, synced to 654014): Edit Skater Finish logs CAS_PHOTO team_profile_00 / captured / saved to TeamData slot 1, the next scene CAS_PHOTO shown (card screenshot: photo on the teal background, board upright); CAS_THUMBS from private\game-data\big/fedynamic.big (the copy has no menu\cas\thumbs); a University run; run.bat --hidden --no-controller --frames 300: console = the build line only, exit 0, SHUTDOWN clean, 0 validation messages.
+- Discord changelog since 430589 (two messages, each < 2000 chars): build-dist\discord-changelog-654014.md (ignored).
+
 SKATER PHOTO ON THE EDIT SKATERS CARDS (2026-11-11, Claude side session, branch `cas-skater-photo` off main 8878408, worktree
 `..\skate3-cas-skater-photo`, build `.TESTING BUILDS\builds\cas-skater-photo`, launcher `.TESTING BUILDS\cas-skater-photo.bat`; user:
 "look into the icons the photos that show up on the edit skater menu that shows the skater ... the render is still correct").
