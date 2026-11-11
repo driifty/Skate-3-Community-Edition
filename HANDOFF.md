@@ -1,3 +1,44 @@
+LOADING TIMES (2026-11-11, Claude side session, branch `loading-times` off main d2b340c, worktree `..\skate3-loading-times`, build
+`.TESTING BUILDS\builds\loading-times`, launcher `.TESTING BUILDS\loading-times.bat`; user, playtest 654014: "loading screens seem to
+take ages sometimes"). NOT merged, not pushed. Write-up with TU3 addresses, method and the before / after tables: research/LOADING_TIMES.md.
+- CHECKPOINT 2026-11-11 late (paused on the user's "note down where your at and well start off tommorow"). Branch commits 47632b9
+  (instrumentation), 3dc8e49 (fixed layout + start-up compile + texture memo + A/B + test hook), ec70566 (park lookup), d04eda7 (park
+  pieces + graph timing), b3057f9 (compile starts behind the loading screen); this docs commit on top. The fixes, test build and
+  .bat are done; ctest 168/168 on b3057f9. LEFT FOR TOMORROW: (a) tabulate the dev-tree runs and warm pass 2 of the final batch
+  (batch3 was still running at the checkpoint; logs in the session scratchpad runs3/, partial copy in
+  research/private/loading-times/runs-final; table: `python research/private/loading-times/scripts/table3.py runs3 runs-batch1`)
+  and put them in research/LOADING_TIMES.md 4; (b) one `--validation` run with the fixed layout (count validation messages);
+  (c) optionally share StockAnimation per process (~0.18 s per gameplay scene); (d) shared-notes hand-over + final report to the
+  coordinator. Playtest-layout copy for measuring: M:\S3LT\playtest (4.6 GB, ours; delete when done).
+- Cause of "ages" (R, measured): the 11 map pipelines take ~21 s to compile with no app cache, and their descriptor layout was
+  sized per map (texture count rounded to a power of two, exact cube count), so every new size compiled them all again: University
+  4096/6, the CAS set 512/1, Industrial 4096/3, MegaPark / DLC 2048/2 ... On a new build (shader change = new cache file) the first
+  launch, the first Edit Skater / picker and the first visit to each other-sized world each took ~20 s more. And the cache did not
+  stay warm: it stopped at ~54.6 MB (4 layout sets) and MegaPark then recompiled ~16 s on every visit (31.7 - 40 s loads, warm).
+- TU3 (R): shaders_final.big is loaded once at boot (Sk8AppMan::Init 0x826D5980 -> 0x826D35F8 -> render init 0x826DD6B8 ->
+  0x8280A0C8 FileLoader::SyncLoad), never per world. IDA copy research/private/tu3/symbols/sk83_tu3-loading.i64.
+- Fixes (HOST, no shader / state / draw / descriptor content change): (1) one fixed map layout, 16384 textures / 64 cubes (spare
+  slots white as before; largest seen DownTown 3822 / 5), one pipeline set and one 13.7 MB cache file (`...-L16384x64.cache`) for
+  every scene; (2) its compile starts on worker threads as soon as the loading screen shows (DebugViewer / VulkanRenderer::
+  prepare_map_pipelines) and the first map waits only for the rest; (3) the skater / board / material-map texture matches to the
+  createacharacter originals are kept per process (0.45 - 1.4 s every scene -> ~5 ms); (4) the park projected-lightmap lookup (all 9
+  DLC packs' vaults parsed every load, ~0.25 s) is kept per process; (5) a skate.Park reads each distinct piece model once in one
+  load step (MegaPark: 57 models for 451 pieces in 0.2 s; one step per piece cost a loading frame each, ~15 s hidden).
+- Numbers (hidden runs in a playtest-layout copy M:\S3LT\playtest, request -> first frame, RTX 4070 Ti SUPER, other sessions'
+  viewers and builds running): first launch of a build 34.5 -> 22.5 s; first Edit Skater 22.7 -> 3.6 s; Industrial first visit
+  26.8 -> 6.9 s; MegaPark first 36.5 -> 3.7 s, warm 34.1 -> 3.5 s; warm launch 8.4 -> 7.2 s; warm picker 2.8 -> 1.7 s; the rest
+  0.2 - 1.7 s lower. Full tables (copy and dev tree) in research/LOADING_TIMES.md 4.
+- A / B: SKATE3_LOADING_AB=old gives the old behaviour from the same exe. Test hook: SKATE3_TEST_TELEPORT="FRAME:ID;..." (Challenge
+  Map location ids; `list` prints them). Instrumentation: LOAD_TIMING (begin / loading_screen / menu / viewer / ready / first_frame
+  from_request_ms), LOADING renderer_init, LOADING pipeline_create (> 25 ms), GRAPH_SKATER load_ms, offload `at_ms`.
+- Checked: Release build clean (all targets), ctest 168/168 (-j 1, idle). Hidden runs: launch, travel University -> DownTown ->
+  Industrial -> MegaPark -> Sanitarium DLC -> University, Team > Edit Skater > Back > Yes, Career > Free Play picker > Go Skate:
+  all exit 0, same scene sequence old vs new; MAP pipelines reused in every scene after the first.
+- Not done / open: first launch after a new build or driver still compiles ~19 - 21 s once (inherent to the 2.7 / 3.3 MB uber
+  shaders; now behind the loading screen); per-scene animation graph load (~0.2 s, StockAnimation) and geometry upload left as
+  they are (research/LOADING_TIMES.md 5); no visible-window run (hidden runs present at ~30 fps, so their step costs are pessimistic).
+  No validation-layer run yet of the fixed layout.
+
 TEAM PACK SCHEMA 2 (2026-11-11, Claude coordinator; user: "is the shared build inputs still good" -> no (f3970f3, 2 Nov) ->
 "Yes, update it"). Commits 4b62e5d, 1f1aff8, 509d0f4 (main, not pushed). docs/TEAM_SETUP.md describes it.
 - tools/private_build_bundle.py: schema 2 (the importer refuses schema 1). Exports what current main reads: the retail
