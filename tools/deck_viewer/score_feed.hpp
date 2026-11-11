@@ -63,10 +63,10 @@ public:
     using Localize = std::function<std::string(std::string_view)>;
     // Loads tuning and tricks from db.big and the scorable table from the user's TU3 image. `names` supplies the
     // localized trick names (tricks.csv). Returns false (scoring off) when either source is missing.
-    bool load(const std::filesystem::path& db_big, const std::filesystem::path& tu3_image, const TrickFeed* names) {
+    bool load(const std::filesystem::path& db_big, const std::filesystem::path& tu3_image, const TrickFeed* names, std::span<const std::uint8_t> image = {}) {
         names_ = names;
         retail_ = std::make_unique<viewer::RetailScoring>();
-        viewer::load_retail_scoring(db_big, tu3_image, *retail_);
+        viewer::load_retail_scoring(db_big, tu3_image, *retail_, image);
         if (!retail_->ready()) { why_ = !retail_->catalog.loaded() ? "TU3 scorable table not found in " + tu3_image.string()
                                                                      : "scoring vault incomplete in " + db_big.string();
                                  module_.reset(); return false; }
@@ -85,6 +85,7 @@ public:
     }
     bool loaded() const { return module_ != nullptr; }
     const scoring::ScoreModule& module() const { return *module_; }
+    const scoring::ScorableCatalog& catalog() const { return retail_->catalog; }
     const std::string& last_log() const { return log_; }
     const std::string& current_identifier() const { return current_identifier_; }
     const MissionTelemetry& telemetry() const { return telemetry_; }

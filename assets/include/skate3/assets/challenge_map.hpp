@@ -153,6 +153,8 @@ public:
     bool in_challenge_map() const { return state_ == State::challenge_map; }
     const FeBlur& blur() const { return crossbar_.blur(); }
     bool take_resume_career_request(){const bool value=resume_career_;resume_career_=false;return value;}
+    // ==== career chain ==== a Career Challenge crossbar row the player chose (RestartChallenge / QuitChallenge / ChallengeObjectives).
+    std::string take_challenge_action(){return std::exchange(challenge_action_,{});}
     std::vector<std::string> events;   // FE state transitions, for diagnostics
     // A on a sub-option row (StartHub OnMenuSelect 0x8261E4A0, by the item's sub_option_kind); true closes the pause stack
     // (PopToState(0)), as On Screen Help does.
@@ -167,6 +169,7 @@ private:
     FreeSkateOptionsScreen* options_ = nullptr;
     SpawnSkaterScreen* picker_ = nullptr;
     bool options_from_picker_ = false, resume_career_ = false;
+    std::string challenge_action_;
     State state_ = State::closed;
 };
 

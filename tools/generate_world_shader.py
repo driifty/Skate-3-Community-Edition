@@ -42,6 +42,10 @@ PROGRAMS = ['defaultenvironment_defaultPS', 'baseenvironment_defaultPS',
             # UnloadComplete 8247BD28 hand the cell's proxy to NotifyCollectionPresReg 82C985A8 / PresDReg 82C98850, which deregister /
             # re-register it; research/RENDER_CULL_LOD.md 1.6). proxyworld_defaultVS: o0.xy = uv, o1 = fog (map.frag layout 5).
             'proxyworld_defaultPS',
+            # material_incandescent default / backlituvscroll (effects baseincandescent / scrollincandescent): emissive signs and lights.
+            # Same PS math (i_diffuse squared x m_params.y, the exposure curve); the scroll VS offsets o0.xy by g_fAnimationTime x
+            # (i_uAnimationSpeed, i_vAnimationSpeed). map.frag layout 8.
+            'baseincandescent_defaultPS','scrollincandescent_defaultPS',
             # The world's ocean (the world row's water model, e.g. world/models/DIST_Water: material_ocean default / reflection, effects
             # ocean / oceanreflection; map.frag layouts 6 / 7)
             'ocean_defaultPS','oceanreflection_defaultPS']

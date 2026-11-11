@@ -55,7 +55,7 @@ void ProfileSave::open(const std::filesystem::path& dir) {
     std::error_code ec;
     std::filesystem::path source = path_;
     if (!std::filesystem::exists(source, ec)) source = dir / "ALIAS_SKATER";
-    if (!std::filesystem::exists(source, ec)) return;
+    if (!std::filesystem::exists(source, ec)) { stats_.load(*this); return; }
     try {
         std::ifstream in(source, std::ios::binary);
         std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
@@ -88,6 +88,12 @@ void ProfileSave::open(const std::filesystem::path& dir) {
         save_ = make_profile_skeleton();
         std::cout << "PROFILE_SAVE " << source.string() << " not used: " << problem_ << '\n';
     }
+    stats_.load(*this);
+}
+
+void ProfileSave::configure_statistics(StatsDefinitions definitions) {
+    stats_.configure(std::move(definitions));
+    stats_.load(*this);
 }
 
 MemcardChunk* ProfileSave::group(std::uint32_t group_tag) {
@@ -164,6 +170,7 @@ void ProfileSave::set_before_write(std::function<void(ProfileSave&)> hook) { bef
 bool ProfileSave::write() {
     if (path_.empty()) return false;
     if (const auto& hook = before_write_hook()) hook(*this); // the savables' SaveData (TU3 825244D0)
+    stats_.collect(*this);
     if (!dirty_) return false;
     auto target = path_;
     if (write_aside_) target += ".port-new";

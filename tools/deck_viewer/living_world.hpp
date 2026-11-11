@@ -100,6 +100,7 @@ public:
         lateral_x_ = std::abs(r.translation[2]) > std::abs(r.translation[0]);
     }
     bool lateral_x() const { return lateral_x_; }
+    void set_lateral_x(bool v) { lateral_x_ = v; } // skater riding clips face +Z, so left / right is X (ACS Mirror trajectory mode 1)
     static float fps(const anim::ClipFrames& c) { return std::bit_cast<float>(c.fps_bits); }
     static float duration(const anim::ClipFrames& c) {
         return c.frames.size() > 1 ? static_cast<float>(c.frames.size() - 1) / fps(c) : 0.f;
@@ -180,13 +181,15 @@ struct Binding {
 
     static Binding make(const ClipBank& bank, const std::vector<std::string>& joint_names, const std::vector<std::int32_t>& joint_parents,
                         const std::vector<Mat4>& inverse_bind, std::string_view rest_clip, std::string_view reference_joint,
-                        bool attach_unbound_face_to_head = false) {
+                        bool attach_unbound_face_to_head = false, const std::vector<std::string>* only = nullptr) {
         Binding b;
         b.inverse_bind = inverse_bind;
         b.bone.assign(joint_names.size(), -1);
         const auto& names = bank.bone_names();
         for (std::size_t j = 0; j < joint_names.size(); ++j) {
             const auto key = lower(joint_names[j]);
+            // `only`: bind just these bank bones (another rig's bundle driven by this bank: its extra joints follow their bound ancestors).
+            if (only && std::none_of(only->begin(), only->end(), [&](const std::string& n) { return lower(n) == key; })) continue;
             for (std::size_t k = 0; k < names.size(); ++k)
                 if (lower(names[k]) == key) { b.bone[j] = static_cast<int>(k); ++b.bound; break; }
         }
@@ -226,6 +229,19 @@ struct Binding {
                         }
                     }
                     if (!changed) break;
+                }
+                // Facial joints whose names / parents do not mark them as face (separately rooted lids, irises, lashes, ears, hair cards):
+                // by the bind position. An unbound joint that sits in the head region (above the Head joint's origin, within 0.45 m) rides the
+                // head; without this, those joints followed a root ancestor and trailed behind the head as soon as the graph pitched it
+                // (PROVISIONAL geometry rule; fingers sit far from the head, shoulder / upper-leg helpers sit below it).
+                if (inverse_bind.size() == joint_names.size()) {
+                    const Mat4 head_bind = inverse_affine(inverse_bind[head]);
+                    for (std::size_t j = 0; j < joint_names.size(); ++j) {
+                        if (face[j] || b.bone[j] >= 0) continue;
+                        const Mat4 jb = inverse_affine(inverse_bind[j]);
+                        const float dx = jb[12] - head_bind[12], dy = jb[13] - head_bind[13], dz = jb[14] - head_bind[14];
+                        if (dy >= -0.03f && std::sqrt(dx * dx + dy * dy + dz * dz) < 0.45f) face[j] = true;
+                    }
                 }
                 for (std::size_t j = 0; j < joint_names.size(); ++j)
                     if (face[j] && b.bone[j] < 0) {
@@ -294,15 +310,26 @@ struct Pedestrian {
     const anim::ClipFrames* clip = nullptr;
     float time = 0.f;
     bool loop = true, mirrored = false;
+    bool base_mirror = false; // every clip of this actor is played mirrored (a REGULAR rider on the goofy-authored clip bank); the external graph pose is not affected
     std::vector<anim::Sqt> from; // the pose a clip change blends out of (HOST: TU3 blends in its motion graph)
     float blend = 1.f, blend_rate = 0.f;
     float rate = 1.f; // clip playback rate (HOST: AI air clips are fitted to the line's air time)
+    // A pose supplied by another evaluator (the stock-graph NPC driver, npc_graph_skater.hpp) instead of the clip: set_external()
+    // crossfades from the current pose, play() returns to clip playback.
+    bool external = false;
+    std::vector<anim::Sqt> ext_pose;
+    void set_external(const ClipBank& bank, const std::vector<anim::Sqt>& pose, float blend_seconds) {
+        if (!external && clip && blend_seconds > 0.f) { from = locals(bank); blend = 0.f; blend_rate = 1.f / blend_seconds; }
+        ext_pose = pose;
+        external = true;
+    }
 
     // Start a clip; a looping clip wraps, a one-shot holds its last frame (finished()). `blend_seconds` crossfades from
     // the current pose.
     void play(const ClipBank& bank, std::string_view name, float start = 0.f, bool looping = true, bool mirror = false, float blend_seconds = 0.f) {
         if (clip && blend_seconds > 0.f) { from = locals(bank); blend = 0.f; blend_rate = 1.f / blend_seconds; }
         else blend = 1.f;
+        external = false;
         clip = &bank.clip(name);
         rate = 1.f;
         time = start;
@@ -321,12 +348,21 @@ struct Pedestrian {
             if (loop && clip->frames.size() > 1) { to = std::fmod(to, length); wrapped = true; }
             else to = length;
         }
-        const anim::Sqt delta = bank.root_motion(*clip, time, to, wrapped, mirrored);
+        const anim::Sqt delta = bank.root_motion(*clip, time, to, wrapped, mirrored != base_mirror);
         world = render::multiply(world, to_mat4(anim::sqt_to_matrix(delta)));
         time = to;
     }
+    // Advance the clip time only (no root motion): an entity locked to its position (marquee.xml LockToCurrentPosition).
+    void advance_in_place(float dt) {
+        if (!clip) return;
+        blend = std::min(1.f, blend + dt * blend_rate);
+        const float length = ClipBank::duration(*clip);
+        float to = time + dt * rate;
+        if (length > 0.f && to > length) to = loop && clip->frames.size() > 1 ? std::fmod(to, length) : length;
+        time = to;
+    }
     std::vector<anim::Sqt> locals(const ClipBank& bank) const {
-        auto pose = bank.sample(*clip, time, mirrored);
+        auto pose = external ? ext_pose : bank.sample(*clip, time, mirrored != base_mirror);
         if (blend < 1.f && from.size() == pose.size()) {
             const float w = blend * blend * (3.f - 2.f * blend);
             for (std::size_t b = 0; b < pose.size(); ++b) pose[b] = anim::blend_sample(from[b], pose[b], w);

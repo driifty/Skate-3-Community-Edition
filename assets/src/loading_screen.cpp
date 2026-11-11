@@ -3,6 +3,7 @@
 #include "skate3/assets/apt_script.hpp"
 #include <algorithm>
 #include <cstdio>
+#include <cmath>
 #include <stdexcept>
 
 namespace skate3::assets {
@@ -52,7 +53,12 @@ AptValue LoadingScreen::invoke(const AptValue& object, std::string_view method, 
     if (object.text == "_global.TipsLoader" && method == "IsStatsEnabled") return AptValue::of(!stats_.empty());
     if (object.text == "_global.TipsLoader" && method == "GetStats") {
         std::vector<AptValue> rows;
-        for (const auto& [name, value] : stats_) rows.push_back(AptValue::of(AptScript::make_array({AptValue::of(name), AptValue::of(value)})));
+        const double request = arg(0).to_number();
+        const auto count = static_cast<unsigned>(std::isfinite(request) ? std::clamp(request, 1.0, 65.0) : 1.0);
+        for (unsigned i = 0; i < count; ++i) {
+            const auto [name, value] = i < stats_.size() ? stats_[i] : StatsRows::value_type{};
+            rows.push_back(AptValue::of(AptScript::make_array({AptValue::of(name), AptValue::of(value)})));
+        }
         return AptValue::of(AptScript::make_array(std::move(rows)));
     }
     // TipsLoader.Is*Enabled: the native tip selection is not ported; every other module stays off.

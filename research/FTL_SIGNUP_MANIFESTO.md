@@ -347,9 +347,11 @@ clips approximate; the Shingo's Turn leader model is still Reda (HostCharacter m
   the arena is section-compressed and decoded by the export). film_univ_05 objective 1 ("Grind The Second Ledge"):
   GUID 2C701707002600AB, header flags 2, one world-space cubic from (83.527, 64.546, -192.613) to (83.527, 64.546,
   -217.542). That is the ledge edge, and it is the retail glow.
-  - Pipeline: `export.py` `spline_records()` writes `mission-splines.json` (234 splines). `prepare_district.py` packs them
-    as S3MIS016 indicator source 1 with their segments (66 resolved). The viewer draws them with the trail strip while
-    the objective is open; draw style is HOST.
+  - Pipeline: `export.py` `spline_records()` now writes `mission-splines.json` with all 236 splines across 73 groups,
+    including spline-only arenas (fixed after the earlier 234-row export missed two referenced records). The earlier
+    University package resolved 66 spline indicators from its incomplete catalog; that is not archive-wide coverage.
+    `prepare_district.py` packs resolved records as S3MIS016 indicator source 1 with their segments. The viewer draws
+    them with the trail strip while the objective is open; draw style is HOST.
   - Unresolved: some kind-1 GUIDs (tut_skpk_01 2C7017070024007D...) are not in the challenge arena; the warnings in
     University.json list them.
   - Indicator objective indices count only challenge_objective records (an off-by-one with groups was fixed).

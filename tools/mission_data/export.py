@@ -346,17 +346,22 @@ class Catalog:
                     for volume in mission_volumes(data, volumes, self.shape_warnings):
                         volume.update(archive=archive.relative_to(self.root).as_posix(), group=group, stream=stream, arena=hx(asset_id))
                         self.triggers.append(volume)
-                    if archive.name == 'missions.big' and '00EB0009' in kinds:  # every challenge's StartLocation / spawn slots (not only FTL)
+                    if archive.name == 'missions.big':
+                        if '00EB0009' in kinds:  # challenge StartLocation / spawn slots (not only FTL)
+                            try:
+                                for locator in location_records(data):
+                                    locator.update(archive=archive.relative_to(self.root).as_posix(), group=group,
+                                                   stream=stream, arena=hx(asset_id))
+                                    mission_locators.append(locator)
+                            except ValueError as exc:
+                                self.errors.append({'stage': 'mission_locators', 'source': group, 'error': str(exc)})
+                        # Spline-only mission arenas are valid and can own VisualIndicators.
                         try:
-                            for locator in location_records(data):
-                                locator.update(archive=archive.relative_to(self.root).as_posix(), group=group,
-                                               stream=stream, arena=hx(asset_id))
-                                mission_locators.append(locator)
                             for spline in spline_records(data):
                                 spline.update(group=group,stream=stream,arena=hx(asset_id))
                                 mission_splines.append(spline)
                         except ValueError as exc:
-                            self.errors.append({'stage': 'mission_locators', 'source': group, 'error': str(exc)})
+                            self.errors.append({'stage': 'mission_splines', 'source': group, 'error': str(exc)})
             except Exception as exc:
                 self.errors.append({'stage': 'spatial', 'source': str(archive), 'error': str(exc)})
         for file in sorted((self.root / 'content/global_locators').rglob('*.rx2')):

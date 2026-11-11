@@ -629,6 +629,10 @@ struct DebugViewer::Impl {
     std::vector<UiBatch> ui_batches;
     std::vector<RibbonVertex> ribbon_vertices;
     std::vector<RibbonBatch> ribbon_batches;
+    std::vector<RibbonVertex> particle_vertices; // set_particles (retail particles, before the ribbons)
+    std::vector<RibbonBatch> particle_batches;
+    std::vector<RibbonVertex> merged_ribbon_vertices; // the frame's particles + ribbons (FrameParams::ribbons)
+    std::vector<RibbonBatch> merged_ribbon_batches;
     std::vector<RibbonVertex> park_gizmo; // set_park_gizmo (the skate.Park axis gizmo pass)
     std::vector<SplineBlock> ribbon_splines; // set_ribbon_splines (spline_defaultVS constants)
     std::vector<LabelVertex> park_labels;    // set_park_labels (the skate.Park ribbon labels)
@@ -2087,8 +2091,21 @@ struct DebugViewer::Impl {
         on_top.insert(on_top.end(), bodies_draw.on_top().begin(), bodies_draw.on_top().end());
         params.debug_tested = tested;
         params.ui = {ui_vertices, ui_batches};
-        params.ribbons = ribbon_vertices;
-        params.ribbon_batches = ribbon_batches;
+        if (particle_batches.empty()) {
+            params.ribbons = ribbon_vertices;
+            params.ribbon_batches = ribbon_batches;
+        } else { // the particles first (TU3 0x82799418 before 827AFC80), then the ribbons with their vertex offsets moved
+            merged_ribbon_vertices.assign(particle_vertices.begin(), particle_vertices.end());
+            merged_ribbon_vertices.insert(merged_ribbon_vertices.end(), ribbon_vertices.begin(), ribbon_vertices.end());
+            merged_ribbon_batches.assign(particle_batches.begin(), particle_batches.end());
+            const auto base = static_cast<std::uint32_t>(particle_vertices.size());
+            for (RibbonBatch b : ribbon_batches) { // every batch indexes params.ribbons (the spline_defaultVS ones too)
+                b.first_vertex += base;
+                merged_ribbon_batches.push_back(b);
+            }
+            params.ribbons = merged_ribbon_vertices;
+            params.ribbon_batches = merged_ribbon_batches;
+        }
         params.park_gizmo = park_gizmo;
         params.ribbon_splines = ribbon_splines;
         params.park_labels = park_labels;
@@ -2644,6 +2661,7 @@ void DebugViewer::set_user_exposure(float scale) { if (std::isfinite(scale) && s
 void DebugViewer::upload_ui_textures(std::span<const assets::SkateTexture> textures) { impl_->renderer->upload_ui_textures(textures); }
 void DebugViewer::set_screen_blur(const render::ScreenBlur& blur) { impl_->screen_blur = blur; }
 void DebugViewer::set_world_ribbons(std::vector<RibbonVertex> vertices, std::vector<RibbonBatch> batches) { impl_->ribbon_vertices = std::move(vertices); impl_->ribbon_batches = std::move(batches); }
+void DebugViewer::set_particles(std::vector<RibbonVertex> vertices, std::vector<RibbonBatch> batches) { impl_->particle_vertices = std::move(vertices); impl_->particle_batches = std::move(batches); }
 void DebugViewer::set_park_gizmo(std::vector<RibbonVertex> vertices) { impl_->park_gizmo = std::move(vertices); }
 void DebugViewer::set_ribbon_splines(std::vector<SplineBlock> blocks) { impl_->ribbon_splines = std::move(blocks); }
 void DebugViewer::set_park_labels(std::vector<LabelVertex> vertices) { impl_->park_labels = std::move(vertices); }

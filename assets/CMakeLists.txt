@@ -9,6 +9,9 @@ add_library(skate3_assets STATIC
   src/challenge_map.cpp
   src/mission_entry.cpp
   src/loading_screen.cpp
+  src/stats_backend.cpp
+  src/profile_progression.cpp
+  src/retail_frontend_files.cpp
   src/trick_display.cpp
   src/hud_central.cpp
   src/end_challenge.cpp
@@ -64,7 +67,8 @@ add_library(skate3_assets STATIC
   src/world_cull.cpp
   src/world_district.cpp
   src/world_list.cpp
-  src/world_frames.cpp)
+  src/world_frames.cpp
+  src/particles.cpp)
 target_include_directories(skate3_assets PUBLIC include ../renderer/include)
 target_compile_features(skate3_assets PUBLIC cxx_std_20)
 if(MSVC)

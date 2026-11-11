@@ -29,7 +29,13 @@
 // lane change / parking decisions, the vision quad width, traffic lights (TU3: 4 global, 17 s cycle) and vehicle ground
 // fit (TU3: 3 rays; here: the road curve's height).
 #include "living_world.hpp"
+#include "skate3/anim/abin.hpp"
+#include "skate3/anim/animation_banks.hpp"
+#include "skate3/anim/animation_frames.hpp"
+#include "skate3/anim/pose_math.hpp"
 #include "living_world_nav.hpp"
+#include "npc_graph_skater.hpp"
+#include "npc_intents.hpp"
 #include "presentation_helpers.hpp"
 
 #include <cstdint>
@@ -76,8 +82,22 @@ inline std::string environment_text(const char* name) {
 //   no_avoid=1          pedestrians do not step or jump out of the skater's way (a skater collision test);
 //   ped_toward=D        while the skater is stopped, a pedestrian walks at it from D m away (every 15 s, a new heading),
 //                       to check that walkers go round a stopped skater; prints the closest approach.
+//   leader_frame=skater the follow leader's ground root follows the recorded skater quaternion (the earlier HOST rule); the default is the
+//                       recorded board orientation, X / Z negated on flag 0x01 (retail Node::GetMatrix 82453AD0 via 82453A58);
+//   telemetry=PATH      (research/follow_mission_animation/12_VALIDATION_TEST_PLAN.md) appends one CSV row per AI skater
+//                       update (position, speed, heading, line link / node / time, playback rate, state, clip, clip time,
+//                       blend, flags, render dt) to PATH. Observation only: no behaviour changes, off by default.
 struct Diagnostics {
-    std::string follow, freeze;
+    std::string follow, freeze, telemetry;
+    bool leader_face = true; // leader_face=off: the facial joints stay rigid on the Head (the pre-L-48 look)
+    bool leader_hands = true; // leader_hands=off: fingers stay rigid on the hand (the pre-L-48 look)
+    bool leader_board_recorded = true; // leader_board=clip: the board follows the clip / graph pose instead of the recorded board quaternion (bisects the kickflip / heelflip board flip)
+    bool leader_regular = true; // leader_regular=0: build the leader's graph GOOFY (the pre-L-42 behaviour, for comparison)
+    bool leader_goofy = false; // leader_goofy=1: test the stance-agnostic push foot (starts with the wrong foot)
+    bool leader_ambient = false; // leader_ambient=1: when the challenge ends the leader's character is released to the ambient AI pool (retail ConvertToAmbientSkater) instead of vanishing
+    bool leader_graph = true; // leader_graph=off: no stock-graph pose for the leader's ground riding (the clip bridge only)
+    bool leader_switch_clip = false; // leader_switch=clip: ride the retail switch-riding leaf R_SWITCH_RIDE_N_0_N on flag-0x01 ground nodes instead of the graph
+    bool leader_frame_board = true; // retail 82453AD0; leader_frame=skater restores the recorded skater frame
     float ahead = 0.f, side = 0.f, face = 0.f, stand_in = 0.f, stand_in_heading = 0.f, toward = 0.f;
     bool drive = false, events = false, no_give_way = false, no_avoid = false;
     static Diagnostics from_environment() {
@@ -89,6 +109,16 @@ struct Diagnostics {
             const auto key = item.substr(0, eq), value = item.substr(eq + 1);
             if (key == "follow") d.follow = value;
             else if (key == "freeze") d.freeze = value;
+            else if (key == "telemetry") d.telemetry = value;
+            else if (key == "leader_goofy") d.leader_goofy = value == "1";
+            else if (key == "leader_regular") d.leader_regular = value != "0";
+            else if (key == "leader_board") d.leader_board_recorded = value != "clip";
+            else if (key == "leader_hands") d.leader_hands = value != "off";
+            else if (key == "leader_face") d.leader_face = value != "off";
+            else if (key == "leader_ambient") d.leader_ambient = value == "1";
+            else if (key == "leader_graph") d.leader_graph = value != "off";
+            else if (key == "leader_switch") d.leader_switch_clip = value == "clip";
+            else if (key == "leader_frame") d.leader_frame_board = value != "skater";
             else if (key == "ped_ahead") d.ahead = std::stof(value);
             else if (key == "ped_side") d.side = std::stof(value);
             else if (key == "ped_face") d.face = std::stof(value);
@@ -134,6 +164,9 @@ struct Policy {
     float contact_radius = 0.6f, recovery_time = 2.f;
     float vision_half_width = 1.3f, vision_min_distance = 2.f;
     float push_high_speed = 6.f, high_air = 0.6f, ai_blend = 0.15f;
+    // RECOVERED (stock MotionGraph_OnBoard, research/follow_mission_animation/18_R0_EXTRACTION_RESULTS.md): the authored
+    // PlayAnimation times of the riding tree (BTREE_RIDING 0.2 s), PushStart (B_PUSH_INTO 0.3 s) and PushEnd (B_PUSH_OUT 0.2 s).
+    float ride_blend = 0.2f, push_into_blend = 0.3f, push_out_blend = 0.2f;
     // RECOVERED (NoRoadWanderTargetIterator::IncrementTarget 82E30F58, its pick sub_82E311A8, research/LIVING_WORLD.md
     // "Pedestrian navmesh"): a target 40 m ahead in a 90 deg fan of 5 steps, else 10 m in a 270 deg fan of 9 steps, else a
     // 3 m step ahead; accepted when it snaps to the mesh within 0.65 m, the mesh raycast to it is clear and its polygon class
@@ -209,15 +242,18 @@ public:
         if (std::filesystem::exists(board))
             for (std::size_t k = 0; k < called.size() && k < 3; ++k) { AiSlot slot{called[k], board}; slot.reserved = true; ais_.push_back(std::move(slot)); }
         // ==== missions ==== the follow-the-leader host character: a reserved slot that only start_leader places.
-        if (std::filesystem::exists(board) && !leader.empty()) { AiSlot slot{leader, board}; slot.reserved = slot.leader = true; ais_.push_back(std::move(slot)); }
+        if (std::filesystem::exists(board) && !leader.empty()) { AiSlot slot{leader, board}; slot.reserved = slot.leader = slot.was_leader = true; ais_.push_back(std::move(slot)); }
     }
     // ==== missions ==== follow the leader. The leader rides `route` (challenge AI lines, challenge_ai_lines.hpp) link by
     // link from the head; at the last link's end it holds. False without a leader slot or skater bank.
     bool start_leader(std::vector<const AiPath*> route, std::optional<std::array<float,16>> authored_spawn = std::nullopt) {
+        for (auto& slot : ais_) if (slot.was_leader && !slot.leader) { slot.active = false; slot.leader = slot.reserved = true; } // back from the ambient pool
         AiSlot* a = leader_slot();
         if (!a || !skater_bank_ || route.empty()) return false;
+        ensure_leader_graph();
         leader_route_ = std::move(route);
         place_leader(*a, 0);
+        a->actor.base_mirror = leader_is_regular(); // the clip bank is goofy-authored; Reda is a regular rider (doc 22 sec. 9): clip-bridge poses are mirrored, the graph pose has its own mirrored base
         if (authored_spawn) {
             // SpawnAIAtLocation / RepositionAI places Reda at StartLocation position slot 1 for the retail countdown.
             // StartPath then hands that actor to the recorded line; the host eases that transition through the same
@@ -247,6 +283,10 @@ public:
     // faster or slower (the leader is not a physical skater here).
     struct RubberBand { float scale = 0.f, min = 0.f, max = 0.f, wipeout = 0.f; };
     void set_leader_rubber_band(RubberBand band) { leader_band_ = band; }
+    // ai_skater / default values the controller rules read (npc_intents.hpp); defaults are the shipped values until db.big is read.
+    void set_leader_attributes(const npc_intents::AiSkaterAttributes& a) { attrs_ = a; }
+    // The character record's natural stance (GetCACSettings 82590B50; read by main.cpp from the retail roster). Call before start_leader.
+    void set_leader_regular(bool regular) { leader_regular_data_ = regular; }
     void set_leader_follower(const std::array<float, 3>& follower, bool wiping_out) { leader_follower_ = follower; leader_follower_wiping_ = wiping_out; }
     float leader_rate() const { return leader_rate_; }
     // The scorable names of the leader's line tricks (challenge_ai_lines.hpp load_scorables), so it pops the recorded
@@ -283,7 +323,19 @@ public:
         std::cout << "MISSION_LEADER presentation helpers " << mapped << "/" << helpers::SlotCount
                   << " skin joints; TU3 twist/helper pass 82474A80 enabled\n";
     }
-    void stop_leader() { if (AiSlot* a = leader_slot()) { a->active = false; a->gone = "challenge over"; } leader_route_.clear(); }
+    // The stock Action/Motion graphs for the leader's ground riding (npc_graph_skater.hpp; research/follow_mission_animation/13 R1/R2).
+    // `asset_root` holds private/stock/data/{anim,state}; `game_data` holds big/db.big. Loaded lazily by start_leader.
+    void set_leader_graph_assets(const std::filesystem::path& asset_root, const std::filesystem::path& game_data) { graph_assets_ = asset_root; graph_data_ = game_data; }
+    // Challenge over. Retail ConvertToAmbientSkater keeps the skater riding as an ambient AI; with leader_ambient=1 the slot stops being the
+    // leader and goes back to the ambient pool (the ambient spawner may place it on a living-world line later; the challenge line it was on is
+    // never kept, its owner is destroyed with the mission). Default: it is simply removed (PROVISIONAL until play-tested).
+    void stop_leader() {
+        if (AiSlot* a = leader_slot()) {
+            a->active = false; a->gone = diag_.leader_ambient ? "converted to ambient" : "challenge over";
+            if (diag_.leader_ambient) { a->leader = false; a->reserved = false; a->line = nullptr; a->pinned = false; }
+        }
+        leader_route_.clear();
+    }
     std::optional<std::array<float, 3>> leader_position() const {
         for (const auto& a : ais_) if (a.leader && a.active) return std::array<float, 3>{a.actor.world[12], a.actor.world[13], a.actor.world[14]};
         return std::nullopt;
@@ -311,7 +363,59 @@ public:
         }
         for (const auto& c : cars_) out.push_back(c.model);
         for (const auto& a : ais_) { out.push_back(a.model); out.push_back(a.board); }
+        for (const auto& c : signups_) out.push_back(c.model);
         return out;
+    }
+    // ==== challenge sign-up characters ==== (research/CHALLENGE_SIGNUP_CHARACTERS.md) the pros / hosts who stand at a challenge's
+    // locator (Sk8::Challenge::tGlobalSpawnCharacterInfo, cChallengeCharacterManager). Call before models() / bind().
+    // `spawn`: the locator matrix (X, Y, Z axes and position as Mat4 columns 0..3); `anim_set`: the entity's livingworld_entity_animation
+    // (marquee, marquee_board, marquee_horn, marquee_photographer); `on_start`: 0 Remove, 1 Keep, 2 AlternateLocation.
+    void add_signup_character(std::string challenge, std::string entity, std::string anim_set, int on_start, std::filesystem::path model, const Mat4& spawn,
+                              int model_category = 0) {
+        SignupSlot c;
+        c.box = model_category == 1 ? 100.f : 90.f; // GenerateLivingWorldSpawnActivityBBox: + 10 m (821963E4) for model category 1
+        c.challenge = std::move(challenge); c.entity = std::move(entity); c.anim_set = std::move(anim_set); c.on_start = on_start;
+        c.model = std::move(model); c.spawn = spawn;
+        signups_.push_back(std::move(c));
+    }
+    std::size_t signup_characters() const { return signups_.size(); }
+    std::size_t signup_characters_shown() const { std::size_t n = 0; for (const auto& c : signups_) n += c.active ? 1 : 0; return n; }
+    // One update. `available`: the challenge is available in the career (cChallengeCharacterManager::ReevaluateActivityPrereqs 82553DD0 keeps
+    // the characters of activities whose prerequisites are met); `running`: the challenge being played ("" when none).
+    // RECOVERED (TU3): GenerateLivingWorldSpawnActivityBBox 82554698 gives each character a cube of +-max(pedestrian census cull distances)
+    // = +-90 m around its locator (+10 m for model category 1); IsAllowedToSpawnWithCurrentChallengeState 82556A68: while its own challenge
+    // runs an OnStart 0 (Remove) character is not allowed; RunMainActivity 82556B38 flags OnStart 1 (Keep) characters to stay.
+    // PROVISIONAL: OnStart 2 (AlternateLocation) characters leave while their challenge runs (the alternate locator is empty in every record).
+    // marquee.xml / Photographer.xml: DisableNavigation + LockToCurrentPosition, Motion.Default.Idle plays IdleBasicCyc (a remapped variant).
+    template <class Available, class Ground>
+    // `others_allowed`: the running challenge lets the other challenges' characters stand (its local-data Bool 16E7E79B28332502 is false:
+    // IsAllowedToSpawnWithCurrentChallengeState 82556A68, RECOVERED; only the Own the Spot challenges); ignored while none runs.
+    void update_signups(float dt, const std::array<float, 3>& player, const Available& available, const std::string& running, const Ground& ground,
+                        bool others_allowed = false) {
+        if (!ped_bank_) return;
+        for (auto& c : signups_) {
+            const float dx = player[0] - c.spawn[12], dy = player[1] - c.spawn[13], dz = player[2] - c.spawn[14];
+            const float box = c.box;
+            bool want = std::abs(dx) <= box && std::abs(dy) <= box && std::abs(dz) <= box && available(c.challenge);
+            if (want && !running.empty() && running == c.challenge && c.on_start != 1) want = false;
+            if (want && !running.empty() && running != c.challenge && !others_allowed) want = false;
+            if (want && !c.active) {
+                const auto idles = signup_idles(c.anim_set);
+                std::vector<std::string> have;
+                for (const auto& n : idles) if (ped_bank_->has_clip(n)) have.push_back(n);
+                if (have.empty()) { if (!c.warned) { c.warned = true; std::cout << "SIGNUP_CHARACTER " << c.entity << " (" << c.challenge << "): no idle clip for " << c.anim_set << '\n'; } continue; }
+                c.actor.world = c.spawn;
+                // Feet on the ground as the ambient pedestrians (update_pedestrian: ground probe from 0.5 m above, 1.5 m deep); the locator
+                // can sit a little above it (playtest 2: "slightly floating").
+                c.actor.world[13] = ground(c.spawn[12], c.spawn[13] + 0.5f, c.spawn[14], 1.5f).value_or(c.spawn[13]);
+                c.actor.play(*ped_bank_, have[std::min(have.size() - 1, static_cast<std::size_t>(uniform(0.f, static_cast<float>(have.size()))))], uniform(0.f, 1.f), true, false, 0.f);
+                c.active = true;
+                c.fade = 0.f;
+            } else if (!want && c.active) c.active = false;
+            if (!c.active) continue;
+            c.fade = std::min(1.f, c.fade + dt);
+            c.actor.advance_in_place(dt); // LockToCurrentPosition: no root motion (playtest 2: applying and cancelling it each tick looked jittery)
+        }
     }
     // ==== scoring ==== Groups with an active entity under the deck this tick: bit 0 pedestrians, 1 vehicles, 2 AI skaters
     // (the Score2 over-context groups, research/SCORING_SPEC_SCORE2.md 3.11). PROVISIONAL shapes: TU3 tests the vehicle's
@@ -366,10 +470,23 @@ public:
             a.actor.instance = i++;
             const auto board = i++;
             if (skater_bank_) {
+                a.joint_names = viewer.extra_actor_joint_names(a.actor.instance);
                 a.actor.binding = Binding::make(*skater_bank_, viewer.extra_actor_joint_names(a.actor.instance), viewer.extra_actor_joint_parents(a.actor.instance),
                                                 viewer.extra_actor_inverse_bind(a.actor.instance), "RIG_TPOSE", "Hips", a.leader);
                 a.actor.attachment = Pedestrian::Attachment{board, viewer.extra_actor_joint_names(board).size(), bone_index(*skater_bank_, "SKATEBOARD_ROOT")};
             }
+        }
+        // The pros' bundles are skinned to the skater rig: only the body bones both rigs share (the skater bank's names, or the 25 below) follow
+        // the pedestrian clips; the pedestrian rig's twist / finger / face / prop bones would pull the model's joints of the same names out
+        // of its bind (user playtest 2026-11-10: pinched shoulders and wrists). Face joints ride the head as on the follow leader.
+        static const std::vector<std::string> shared_body = {"Trajectory", "Hips", "Spine", "Spine1", "Spine2", "Spine3", "Neck", "Neck1", "Head",
+            "LeftShoulder", "LeftArm", "LeftForeArm", "LeftHand", "RightShoulder", "RightArm", "RightForeArm", "RightHand",
+            "LeftUpLeg", "LeftLeg", "LeftFoot", "LeftToeBase", "RightUpLeg", "RightLeg", "RightFoot", "RightToeBase"};
+        for (auto& c : signups_) {
+            c.actor.instance = i++;
+            if (ped_bank_)
+                c.actor.binding = Binding::make(*ped_bank_, viewer.extra_actor_joint_names(c.actor.instance), viewer.extra_actor_joint_parents(c.actor.instance),
+                                                viewer.extra_actor_inverse_bind(c.actor.instance), "PEDESTRIAN_RIG_TPOSE", "Hips", true, &shared_body);
         }
         if (skater_bank_) { // the pops the bank has (each needs its LOW / HIGH ground and air halves)
             const auto has_pop = [&](const std::string& base) {
@@ -537,10 +654,17 @@ public:
             viewer.set_extra_actor_poses(c.vehicle.instance, o > 0.f ? c.vehicle.palette() : std::vector<Mat4>{});
             viewer.set_extra_actor_look(c.vehicle.instance, c.look.red, c.look.blue, o);
         }
+        for (const auto& c : signups_) {
+            note("signup", c.entity, c.shown, c.active ? std::max(c.fade, 1e-3f) : 0.f, c.actor.world, c.active, "challenge unavailable / out of range");
+            viewer.set_extra_actor_poses(c.actor.instance, c.active && ped_bank_ ? c.actor.palette(*ped_bank_) : std::vector<Mat4>{});
+            viewer.set_extra_actor_look(c.actor.instance, {1.f, 0.f, 0.f}, {0.f, 0.f, 1.f}, c.active ? c.fade : 0.f);
+        }
         for (const auto& a : ais_) {
             auto [body, board] = a.active ? a.actor.palettes(*skater_bank_) : std::pair<std::vector<Mat4>, std::vector<Mat4>>{};
             if (a.active && a.leader) apply_leader_helpers(a, body);
-            if (a.active && a.leader && !board.empty()) leader_board(a, board);
+            if (a.active && a.leader) apply_leader_fingers(a, body);
+            if (a.active && a.leader) apply_leader_face(a, body);
+            if (a.active && a.leader && !board.empty() && diag_.leader_board_recorded) leader_board(a, board);
             note("ai_skater", a.model.stem().string(), a.shown, a.active ? std::max(a.fade, 1e-3f) : 0.f, a.actor.world, a.active, a.gone);
             viewer.set_extra_actor_poses(a.actor.instance, std::move(body));
             if (a.actor.attachment) viewer.set_extra_actor_poses(a.actor.attachment->instance, std::move(board));
@@ -660,6 +784,27 @@ private:
         std::array<float, 3> red{1.f, 0.f, 0.f}, blue{0.f, 0.f, 1.f};
         float spawn_fade = 1.f; // cLivingWorldPresEntity +576 (0 at creation only for Model_Type != 0, +1/30 a frame)
     };
+    struct SignupSlot {
+        std::string challenge, entity, anim_set;
+        int on_start = 0;
+        float box = 90.f;
+        std::filesystem::path model;
+        Mat4 spawn{};
+        Pedestrian actor;
+        bool active = false, warned = false;
+        float fade = 0.f;
+        mutable float shown = 0.f;
+    };
+    // IdleBasicCyc per animation set (RECOVERED, livingworld_entity_animation remaps: private/living-world/animation/remaps.json records
+    // marquee 66F08967879F825C, marquee_board 1639CBC9A68E92FE, marquee_horn 89BE790D9B52D624, marquee_photographer D2B7EFDF5BFB5D2B).
+    static std::vector<std::string> signup_idles(const std::string& set) {
+        if (set == "marquee") return {"IP_WNDR_STND_IDLE1_0_CYC", "IP_WNDR_STND_IDLE2_0_CYC", "IP_WNDR_STND_IDLE3_0_CYC", "IP_WNDR_STND_IDLE4_0_CYC", "IP_WNDR_STND_IDLE5_0_CYC", "IP_WNDR_STND_IDLE6_0_CYC"};
+        if (set == "marquee_board") return {"IP_WNDR_STNDWBOARD_IDLE1_0_CYC", "IP_WNDR_STNDWBOARD_IDLE2_0_CYC", "IP_WNDR_STNDWBOARD_IDLE3_0_CYC"};
+        if (set == "marquee_horn") return {"IP_WNDR_STNDWHORN_IDLE1_0_CYC", "IP_WNDR_STNDWHORN_IDLE2_0_CYC"};
+        if (set == "marquee_photographer") return {"PHOT_STAND_IDLE_N_0_CYC"};
+        return {};
+    }
+    std::vector<SignupSlot> signups_;
     struct PedSlot {
         std::string recipe;
         std::filesystem::path model;
@@ -711,11 +856,41 @@ private:
         std::size_t node = 0;
         std::optional<std::array<float, 4>> air_board_q; // leader: the line's recorded board orientation while airborne
         mutable std::optional<Mat4> board_rest;
+        std::string gesture;       // leader graph trick: the gesture name while a graph-driven pop is pending / running
+        float trick_height = 0.5f;
+        bool trick_pulse = false, trick_active = false, trick_seen_air = false;
+        bool foot_flip = false;    // leader graph push foot: flipped once when the graph answers with a mongo (front-foot) push, i.e. a goofy leader
+        float foot_flip_cooldown = 0.f;
+        std::vector<std::pair<std::string, float>> grab_intents; // leader graph grab / slide / revert: held Action-graph intents until the line's end event
+        std::vector<std::pair<std::string, float>> pulse_intents; // one-tick intents (slide start)
+        std::string grind_name;    // leader graph grind: upper-cased scorable name while the line's grind event runs
+        float held_timer = -1.f;   // > 0: the held intents expire after this many seconds (revert)
+        bool slide_pending = false; // slide / revert intents wait for the first grounded update (the recorded event node can lie in the landing's air tail)
+        float slide_hold = 0.f;     // seconds to hold once grounded
+        bool slide_pulse = false;
+        bool slide_left_start = true; // which Start pulse the pending powerslide writes (FS slide un-mirrored = Left)
+        std::string sig;           // telemetry: the leader graph's intents this update (P push, B brake, A anticipation, T trick pulse, ^ air, H hold)
+        float graph_accum = 0.f;   // leader graph: seconds not yet ticked (the graph runs at the 60 Hz simulation tick)
+        bool graph_pushing = false, graph_push_right = true;
+        std::array<float, 2> raw_forward{0.f, 1.f};  // the recorded deck's +Z (x / z) of the last update
+        // The route's links are separate recordings: at 11 of the 46 link seams of the six FTL routes the recorded deck turns 180 degrees in one node while
+        // the effective deck (82453A58: deck with X / Z negated on flag bit 0) runs on (npc_line_replay, research/follow_mission_animation/33). A physical
+        // deck cannot do that, and retail's leader is physical (it steers to Node::GetMatrix, the effective frame): set while this link's recorded deck,
+        // and with it its flag bit 0, is read turned 180 degrees so the deck stays continuous.
+        bool deck_turn = false;
+        std::array<float, 2> skel_forward{0.f, 1.f}; // the placed skeleton root's +Z (x / z) of the last update
+        bool skel_valid = false;
+        bool slide_trick_pulse = false; // a revert also writes Trick on its first tick (StartRevertTrick 8246A1E8)
+        bool geo_fakie = false;     // the PHYSICAL board points against the travel (computed from the applied world orientation; hysteresis)
+        bool switch_stance = false; // the line's current ground node is flagged switch / fakie (0x01)
+        bool push_alt = false;      // the next push stroke is CYC2 (retail alternates CYC1 / CYC2)
         bool regular_stance = true;                 // leader: board pose relative to the body root while riding
         Move move = Move::ride;
         std::string trick, trick_cycle, trick_out, push_set; // current line action's source clips; push set for line locomotion
         bool reserved = false;       // a called skater (Call Skater), not an ambient one
         bool at_end = false;         // at its line's last node with no line to join yet
+        std::vector<std::string> joint_names; // skin joint names of this slot's model (the leader's finger mapping)
+        bool was_leader = false;     // created as the follow-the-leader host (restored by start_leader after an ambient release)
         bool leader = false;         // the follow-the-leader host (start_leader), never an ambient spawn
         bool pinned = false;         // AI.PinAI after entering the authored FTL end volume
         // Actor opacity +0x74C: 0 from the Actor constructor 82590DC0, +dT a frame to 1 (UpdateSkaterOpacity 82594488).
@@ -726,6 +901,8 @@ private:
         std::array<float, 4> join_q{0.f, 0.f, 0.f, 1.f};
         std::array<float, 3> join_p{};
         float join_time = -1.f;      // < 0: not blending
+        std::array<float, 3> tele_prev{}; // telemetry only: the previous update's position
+        bool tele_has = false;
     };
     struct LeaderHelperRig {
         std::vector<anim::Sqt> bind;
@@ -733,6 +910,100 @@ private:
         std::array<int, helpers::SlotCount> driver_bone{}, parent_bone{}, skin_joint{};
         helpers::TwistRatios ratios{};
     };
+    // Leader face (doc 28): SkaterFacePres.abin holds a per-character face rig pose (GIOVANNI_REDA, ...) for the 49-bone face hierarchy (FACE root,
+    // OFFSET_* rest offsets, jaw, eyes, brows, lids, lips...). The skin's 31 facial joints have no OnBoard bones; instead of gluing them to the Head
+    // palette, the character's face pose is composed under the body's Head bone (neutral expression: the FACE blend-pose stream keys are not
+    // evaluated). Self-validating: the predicted bind positions of the matched joints must agree with the skin's inverse binds within 2 cm,
+    // otherwise the old rigid attachment stays (`leader_face=off` disables it).
+    struct LeaderFaceRig { bool built = false, ok = false; int head_bone = -1; std::vector<int> joint; std::vector<Mat4> global; };
+    mutable LeaderFaceRig leader_face_;
+    void build_leader_face(const AiSlot& a) const {
+        auto& f = leader_face_;
+        f.built = true;
+        try {
+            std::filesystem::path root = graph_assets_;
+            const auto rel = std::filesystem::path("private/stock/data/anim/SkaterFacePres.abin");
+            if (!std::filesystem::exists(root / rel) && std::filesystem::exists(rel)) root = ".";
+            const auto path = root / rel;
+            auto bank = std::make_shared<anim::abin::Bank>(anim::abin::Bank::load(path));
+            anim::AnimationBanks banks{{bank}, {path.filename().string()}};
+            const auto frames = anim::AnimationFrames::from_banks(banks);
+            std::string who = a.model.stem().string();
+            for (auto& ch : who) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+            const anim::ReferencePose* pose = nullptr;
+            for (const std::string name : {who, std::string("GIOVANNI_REDA")}) try { pose = &frames.named_pose(name); break; } catch (const std::exception&) {}
+            if (!pose) { std::cout << "MISSION_LEADER face pose unavailable for " << who << '\n'; return; }
+            std::vector<anim::Matrix> m(pose->samples.size());
+            for (std::size_t b = 0; b < m.size(); ++b) m[b] = anim::sqt_to_matrix(anim::sqt_from_words(pose->samples[b]));
+            anim::compose_hierarchy_in_place(frames.parents, -1, m);
+            f.head_bone = bone_index(*skater_bank_, "Head");
+            if (f.head_bone < 0) return;
+            const auto rest = skater_bank_->globals(skater_bank_->rest_locals());
+            const Mat4 head_rest = rest[static_cast<std::size_t>(f.head_bone)];
+            f.joint.assign(m.size(), -1); f.global.resize(m.size());
+            float worst = 0.f; std::size_t matched = 0;
+            for (std::size_t b = 0; b < m.size() && b < frames.bone_names.size(); ++b) {
+                f.global[b] = to_mat4(m[b]);
+                for (std::size_t j = 0; j < a.joint_names.size(); ++j)
+                    if (lower(a.joint_names[j]) == lower(frames.bone_names[b])) { f.joint[b] = static_cast<int>(j); break; }
+                if (f.joint[b] < 0 || a.actor.binding.inverse_bind.size() != a.joint_names.size()) continue;
+                const Mat4 predicted = render::multiply(a.actor.binding.alignment, render::multiply(head_rest, f.global[b]));
+                const Mat4 actual = inverse_affine(a.actor.binding.inverse_bind[static_cast<std::size_t>(f.joint[b])]);
+                for (unsigned k = 12; k < 15; ++k) worst = std::max(worst, std::abs(predicted[k] - actual[k]));
+                ++matched;
+            }
+            f.ok = matched > 0 && worst < 0.02f;
+            std::cout << "MISSION_LEADER face pose " << who << ": " << matched << " joints, worst bind-position error " << worst << " m -> "
+                      << (f.ok ? "applied under Head" : "REJECTED (rigid on Head kept)") << '\n';
+        } catch (const std::exception& e) { std::cout << "MISSION_LEADER face pose failed: " << e.what() << '\n'; }
+    }
+    void apply_leader_face(const AiSlot& a, std::vector<Mat4>& body) const {
+        if (!diag_.leader_face || !skater_bank_ || !a.actor.clip || a.actor.binding.inverse_bind.size() != body.size()) return;
+        if (!leader_face_.built) build_leader_face(a);
+        if (!leader_face_.ok) return;
+        const auto globals = skater_bank_->globals(a.actor.locals(*skater_bank_));
+        const Mat4 base = render::multiply(a.actor.world, a.actor.binding.alignment);
+        const Mat4& head = globals[static_cast<std::size_t>(leader_face_.head_bone)];
+        for (std::size_t b = 0; b < leader_face_.joint.size(); ++b) {
+            const int j = leader_face_.joint[b];
+            if (j >= 0) body[static_cast<std::size_t>(j)] = render::multiply(base, render::multiply(head, render::multiply(leader_face_.global[b], a.actor.binding.inverse_bind[static_cast<std::size_t>(j)])));
+        }
+    }
+    // Leader fingers: the hand banks' bone chains (LEFTHANDTHUMB1 ...) are composed under the body's LeftHand / RightHand bone (the player's
+    // `==== hands ====` path in main.cpp) and written to the skin's finger joints, which otherwise ride rigidly on the hand (straight, stiff fingers).
+    struct LeaderFingerRig { std::array<std::vector<int>, 2> joint; std::array<int, 2> hand_bone{-1, -1}; bool built = false; };
+    mutable LeaderFingerRig leader_fingers_;
+    void apply_leader_fingers(const AiSlot& a, std::vector<Mat4>& body) const {
+        if (!diag_.leader_hands || !leader_graph_ready() || !leader_graph_->has_hands() || !a.actor.clip || a.actor.binding.inverse_bind.size() != body.size()) return;
+        if (!leader_fingers_.built) {
+            leader_fingers_.built = true;
+            leader_fingers_.hand_bone = {bone_index(*skater_bank_, "LeftHand"), bone_index(*skater_bank_, "RightHand")};
+            for (int side = 0; side < 2; ++side) {
+                const auto& names = leader_graph_->hand(side).bone_names;
+                leader_fingers_.joint[side].assign(names.size(), -1);
+                for (std::size_t b = 0; b < names.size(); ++b)
+                    for (std::size_t j = 0; j < a.joint_names.size(); ++j)
+                        if (lower(a.joint_names[j]) == lower(names[b])) { leader_fingers_.joint[side][b] = static_cast<int>(j); break; }
+            }
+            std::size_t mapped = 0;
+            for (const auto& v : leader_fingers_.joint) for (const int j : v) mapped += j >= 0 ? 1u : 0u;
+            std::cout << "MISSION_LEADER fingers " << mapped << " skin joints driven by the hand banks (leader_hands=off disables)\n";
+        }
+        const auto globals = skater_bank_->globals(a.actor.locals(*skater_bank_));
+        const Mat4 base = render::multiply(a.actor.world, a.actor.binding.alignment);
+        for (int side = 0; side < 2; ++side) {
+            const auto& hand = leader_graph_->hand(side);
+            const int hb = leader_fingers_.hand_bone[side];
+            if (hb < 0 || static_cast<std::size_t>(hb) >= globals.size() || hand.locals.size() != hand.bone_names.size()) continue;
+            std::vector<Mat4> g(hand.locals.size());
+            for (std::size_t b = 0; b < hand.locals.size(); ++b) {
+                const auto p = hand.parents[b];
+                g[b] = render::multiply(p < 0 ? globals[static_cast<std::size_t>(hb)] : g[static_cast<std::size_t>(p)], to_mat4(hand.locals[b]));
+                const int j = leader_fingers_.joint[side][b];
+                if (j >= 0) body[static_cast<std::size_t>(j)] = render::multiply(base, render::multiply(g[b], a.actor.binding.inverse_bind[static_cast<std::size_t>(j)]));
+            }
+        }
+    }
     void apply_leader_helpers(const AiSlot& a, std::vector<Mat4>& body) const {
         if (!leader_helpers_ || !skater_bank_ || !a.actor.clip || a.actor.binding.inverse_bind.size() != body.size()) return;
         const auto locals = a.actor.locals(*skater_bank_);
@@ -1251,7 +1522,16 @@ private:
     }
 
     void ride(AiSlot& a, float blend) {
-        a.actor.play(*skater_bank_, "R_IDLE_RIDE_N_0_CYC", uniform(0.f, 1.f), true, false, blend);
+        // Retail riding is BTREE_RIDING (graph); stand-ins: the neutral ride leaf, or the retail switch-riding leaf while the line's
+        // board is flagged reversed (flag 0x01; 18_R0_EXTRACTION_RESULTS.md §3: R_SWITCH_RIDE_N_0_N exists in OnBoard.abin).
+        // Switch / fakie stretches: the graph (B_SWITCH once, then mirrored riding; npc_graph_smoke) unless leader_switch=clip.
+        if (a.leader && leader_graph_ready() && !(a.switch_stance && diag_.leader_switch_clip) && a.actor.clip) { // ground riding is the stock graph pose
+            a.actor.set_external(*skater_bank_, leader_graph_->locals(), blend);
+            a.move = Move::ride;
+            return;
+        }
+        const char* leaf = a.switch_stance && diag_.leader_switch_clip && skater_bank_->has_clip("R_SWITCH_RIDE_N_0_N") ? "R_SWITCH_RIDE_N_0_N" : "R_IDLE_RIDE_N_0_CYC";
+        a.actor.play(*skater_bank_, leaf, uniform(0.f, 1.f), true, false, blend);
         a.move = Move::ride;
     }
     // Seconds of air after node k (the first airborne node within a second, to the next ground node).
@@ -1267,6 +1547,21 @@ private:
     void ai_trick(AiSlot& a, std::size_t k) {
         const auto& n = a.line->nodes[k];
         const bool nollie = (n.trick_variant & 0x80) != 0;
+        if (a.leader && (n.trick_class == 1 || n.trick_class == 2) && leader_graph_ready() && !(a.switch_stance && diag_.leader_switch_clip)) {
+            // Retail: GenerateTrickIntents -> SetTrickIntent writes the trick's intents and the Action/Motion graphs play the pop, air and
+            // landing (npc_graph_smoke: B_OLLIE_G -> B_OLLIE_A -> B_AIR_CYC -> BLEND_LAND, B_KICKFLIP_IN_G -> ... -> OUT1).
+            const auto nm = leader_trick_names_.find(n.trick);
+            const std::string gesture = nm != leader_trick_names_.end() ? npc_graph::gesture_for_scorable(nm->second) : std::string();
+            if (!gesture.empty()) {
+                a.gesture = gesture;
+                a.trick_height = 1.f; // retail: GestureSpeed = TrickHeight = 1.0 for every pop (doc 25 sec. 1); the pose height comes from the line
+                a.trick_pulse = a.trick_active = true;
+                a.trick_seen_air = false;
+                ++ai_pops_;
+                std::cout << "MISSION_LEADER graph trick " << gesture << " at frame " << frame_ << " (height " << a.trick_height << ")" << '\n';
+                return;
+            }
+        }
         if (a.leader && n.trick_class != 1 && n.trick_class != 2) {
             const auto nm = leader_trick_names_.find(n.trick);
             std::cout << "MISSION_LEADER trick class " << int(n.trick_class) << " variant " << int(n.trick_variant) << ' '
@@ -1299,6 +1594,10 @@ private:
             a.move = Move::pop;
             ++ai_pops_;
             if (!diag_.freeze.empty() || a.leader) std::cout << (a.leader ? "MISSION_LEADER pop " : "LIVING_WORLD_DIAG AI pop ") << a.trick << " at frame " << frame_ << " (line trick class " << int(n.trick_class) << ", air " << air_after(*a.line, k) << " s)\n";
+        } else if (a.leader && n.trick_class == 4 && leader_graph_ready() && graph_grab_intents(a, n)) {
+            std::cout << "MISSION_LEADER graph grab " << (leader_trick_names_.count(n.trick) ? leader_trick_names_[n.trick] : std::to_string(n.trick)) << " at frame " << frame_ << '\n';
+        } else if (a.leader && (n.trick_class == 9 || n.trick_class == 11) && leader_graph_ready() && graph_slide_intents(a, n)) {
+            std::cout << "MISSION_LEADER graph slide/revert " << (leader_trick_names_.count(n.trick) ? leader_trick_names_[n.trick] : std::to_string(n.trick)) << " at frame " << frame_ << '\n';
         } else if (n.trick_class == 4) {
             // RECOVERED TU3 scorable intents: class-4 entries in db.big scoring_trick. The clip names below are
             // the leaf clips referenced by the retail OnBoard phase-blend trees (HOST evaluates the tree's
@@ -1323,6 +1622,8 @@ private:
                 a.trick_out = clips[2];
                 a.move = Move::trick_into;
             }
+        } else if (a.leader && n.trick_class == 5 && leader_graph_ready() && graph_grind_start(a, n)) {
+            std::cout << "MISSION_LEADER graph grind " << a.grind_name << " at frame " << frame_ << '\n';
         } else if (a.leader && n.trick_class == 5) {
             // RECOVERED class-5 names from the TU3 scorable table; these are clip leaves of retail grind trees.
             // The bridge replays the name on the kinematic route; grind-contact graph selection is not ported.
@@ -1367,16 +1668,238 @@ private:
         pose[12] = board[0][12]; pose[13] = board[0][13]; pose[14] = board[0][14];
         for (auto& m : board) m = pose;
     }
+    // Retail SetTrickIntent / SetPerFrameAerialTrickIntents for class-4 scorables (research FTL_LEADER "Reda animation parity audit"): bsgrab
+    // (54), bsgrab_right (57, TweakX 1) and bsgrab_down (55, TweakY -1) hold RightAirGrab, gnd_bsgrab (67) holds the ground grab. The stock
+    // graph then plays its grab trees (INTO / CYC / OUT, tweaks) on top of the air state. Other grab kinds (mute, nose, tail, stale,
+    // seatbelt) keep the clip bridge until their intents are mapped.
+    // Class 9 powerslide / class 11 revert (stock graph, npc_graph_smoke "revert intent" / "slide held"): fspowerslide holds Sliding +
+    // RightSlide with a one-tick RightSlideStart (SL_FS_INTO -> SL_FS_OUT), fsrevert holds SlideFs180 for ~0.5 s (B_FS_REVERT; held longer it
+    // re-enters). Only the FS variants seen in the retail lines are mapped; BS names fall back to the clip bridge.
+    bool graph_slide_intents(AiSlot& a, const AiPathNode& n) {
+        const auto nm = leader_trick_names_.find(n.trick);
+        if (nm == leader_trick_names_.end()) return false;
+        a.grab_intents.clear();
+        a.pulse_intents.clear();
+        // Retail powerslide intents (doc 26 sec. 5): LeftSlide = -0.42 AND RightSlide = +0.42 together, no Sliding, a one-tick Start pulse. Retail picks the Start
+        // side from the sign of its steering error; the kinematic leader takes it from the recorded FS / BS name instead (HOST).
+        // Harness: the Start side picks FS / BS through the actor's absolute mirrored state (mirrored: Left = SL_FS, un-mirrored: Left = SL_BS).
+        const bool mirrored = leader_graph_->mirrored();
+        const bool fs_slide = nm->second == "fspowerslide", bs_slide = nm->second == "bspowerslide";
+        const bool fs_revert = nm->second == "fsrevert", bs_revert = nm->second == "bsrevert";
+        a.slide_trick_pulse = false;
+        if (fs_slide || bs_slide) {
+            a.grab_intents = {{"LeftSlide", -0.42f}, {"RightSlide", 0.42f}};
+            a.slide_left_start = fs_slide == mirrored;
+            a.slide_hold = 0.8f; a.slide_pulse = true; // PROVISIONAL hold (the retail line ends the slide with event 2 / path deviation)
+        } else if (fs_revert || bs_revert) { // StartRevertTrick 8246A1E8: Trick plus SlideFs180 (scorable 4) or SlideBs180 (5), by the name alone
+            a.grab_intents = {{fs_revert ? "SlideFs180" : "SlideBs180", 1.f}};
+            a.slide_hold = 0.5f; a.slide_pulse = false; a.slide_trick_pulse = true; // B_FS_REVERT plays ~0.5 s; longer re-enters
+        } else return false;
+        a.slide_pending = true;
+        return true;
+    }
+    // Class 5: the stock motion graph enters Grinding when the filtered physical state is grind and IsGrinding grindName matches (MotionGraph
+    // OnBoard.Grinding.<NAME>, MotionGraphIncludes/Grinds/Grinds.xml). The grind names are the scorable names upper-cased (bs_50_50 -> BS_50_50).
+    bool graph_grind_start(AiSlot& a, const AiPathNode& n) {
+        const auto nm = leader_trick_names_.find(n.trick);
+        if (nm == leader_trick_names_.end()) return false;
+        std::string up;
+        for (char c : nm->second) up.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
+        a.grind_name = up;
+        return true;
+    }
+    // The recorded deck's +Z (previous update) against the node's horizontal velocity; keeps the last answer when the two are not clearly opposed or aligned
+    // (slow, a turn, a board mid-rotation).
+    static bool geometric_fakie(const AiSlot& a, const AiPathNode& n) {
+        const float vx = n.velocity[0], vz = n.velocity[2], zx = a.raw_forward[0], zz = a.raw_forward[1];
+        const float v = std::hypot(vx, vz), z = std::hypot(zx, zz);
+        if (v < 0.005f || z < 0.2f) return a.geo_fakie; // 0.005 m per line frame = 0.3 m/s
+        const float cosine = (vx * zx + vz * zz) / (v * z);
+        if (cosine < -0.5f) return true;
+        if (cosine > 0.5f) return false;
+        return a.geo_fakie;
+    }
+    bool graph_grab_intents(AiSlot& a, const AiPathNode& n) {
+        const auto nm = leader_trick_names_.find(n.trick);
+        if (nm == leader_trick_names_.end()) return false;
+        const std::string& name = nm->second;
+        a.grab_intents.clear();
+        if (name == "bsgrab" || name == "bsgrab_right" || name == "bsgrab_down") {
+            a.grab_intents.push_back({"RightAirGrab", 1.f});
+            if (name == "bsgrab_right") a.grab_intents.push_back({"TweakX", 1.f});
+            if (name == "bsgrab_down") a.grab_intents.push_back({"TweakY", -1.f});
+        } else if (name == "gnd_bsgrab") {
+            a.grab_intents.push_back({"GroundBSGrab", 1.f});
+        } else return false;
+        return true;
+    }
     void ai_end_trick(AiSlot& a, std::size_t) {
+        if (a.leader && !a.grind_name.empty()) { a.grind_name.clear(); return; }
+        if (a.leader && !a.grab_intents.empty() && !a.slide_pending) { a.grab_intents.clear(); a.pulse_intents.clear(); a.held_timer = -1.f; return; }
         if (a.move == Move::trick_into || a.move == Move::trick_cycle) {
             if (!a.trick_out.empty() && skater_bank_->has_clip(a.trick_out)) {
                 a.actor.play(*skater_bank_, a.trick_out, 0.f, false, false, policy_.ai_blend);
                 a.move = Move::trick_out;
             }
-        } else if (a.move == Move::grind || a.move == Move::slide) ride(a, policy_.ai_blend);
+        } else if (a.move == Move::grind || a.move == Move::slide) ride(a, policy_.ride_blend);
     }
     // Clips from the line: the pop's ground half then air half, held to the landing; a grab cycle in the air; pushing
     // strokes when the line speeds up (PathController::Update 8246FA30's push rule), else riding.
+    void ensure_leader_graph() {
+        if (leader_graph_ || graph_failed_ || !diag_.leader_graph || graph_assets_.empty() || graph_data_.empty()) return;
+        std::string why;
+        std::filesystem::path root = graph_assets_;
+        if (!std::filesystem::exists(root / "private/stock/data/anim/OnBoard.abin") && std::filesystem::exists("private/stock/data/anim/OnBoard.abin")) root = ".";
+        leader_graph_ = npc_graph::GraphDriver::load(root, graph_data_, why, leader_is_regular());
+        if (!leader_graph_) { graph_failed_ = true; std::cout << "MISSION_LEADER graph pose unavailable: " << why << '\n'; }
+        else std::cout << "MISSION_LEADER graph pose: stock Action/Motion graphs drive ground riding (leader_graph=off disables)" << '\n';
+    }
+    bool leader_is_regular() const { return diag_.leader_regular && leader_regular_data_; }
+    bool leader_graph_ready() const { return leader_graph_ && !graph_failed_ && !leader_graph_->locals().empty() && skater_bank_ && leader_graph_->locals().size() == skater_bank_->bone_names().size(); }
+    // Ground riding from the stock graphs. The line supplies what the retail PathController turns into intents (research 03 F-R02..R07):
+    // push when the recorded speed 30 frames ahead is above the current one, brake when it is below, turn from the heading error to
+    // a look-ahead node (npc_intents.hpp). PROVISIONAL: the +-3 % push / brake dead band (the inner thresholds of GeneratePushIntents
+    // 8246B4C8 / GenerateBrakeIntents 8246B810 are not recovered), the 15-frame steering look-ahead and the sign of the heading error.
+    // The graph ticks at 60 Hz.
+    void graph_locomotion(AiSlot& a, std::size_t i, bool air) {
+        const auto& nodes = a.line->nodes;
+        auto ahead = [&](unsigned frames) { std::size_t j = i; unsigned n = 0; while (j + 1 < nodes.size() && n < frames) n += nodes[++j].frames; return j; };
+        const std::size_t js = ahead(policy_.push_lookahead), jt = ahead(15);
+        const auto& n = nodes[i];
+        const float rate = a.leader ? leader_rate_ : 1.f;
+        const float v = 60.f * std::hypot(n.velocity[0], n.velocity[2]), desired = 60.f * std::hypot(nodes[js].velocity[0], nodes[js].velocity[2]);
+        // GetPushDirection 82468FC0: the effective deck Z (deck Z negated while board_flipped), negated again while IsRidingFakie. CalculatePathDeviation
+        // 8246AA00 measures the steering error from it, GeneratePushIntents tests the velocity against it.
+        const float eff_sign = leader_graph_->board_flipped() ? -1.f : 1.f;
+        const float eff_x = a.raw_forward[0] * eff_sign, eff_z = a.raw_forward[1] * eff_sign;
+        const float dir_sign = leader_graph_->riding_fakie() ? -1.f : 1.f;
+        const float push_x = eff_x * dir_sign, push_z = eff_z * dir_sign;
+        float err = 0.f;
+        if (v > 0.5f) {
+            const float tx = nodes[jt].position[0] - n.position[0], tz = nodes[jt].position[2] - n.position[2];
+            if (std::hypot(tx, tz) > 0.05f) {
+                // HOST deviation from 8246AA00 (doc 33 sec. 7): retail measures from the push direction of its OWN physical deck, which answers its
+                // turn intent, so the error settles. This leader's deck is the recorded one, whose per-node yaw wobble made the error (and Turn /
+                // BodySpin / KickTurn) flip sign 35-48 times a minute (npc_line_replay: user-visible jitter). The travel heading is what the deck
+                // settles to in retail; it flips 3-10 times a minute. The push direction still gates the push (moving_with_push_dir).
+                err = std::atan2(tx, tz) - std::atan2(n.velocity[0], n.velocity[2]);
+                while (err > 3.14159265f) err -= 6.2831853f;
+                while (err < -3.14159265f) err += 6.2831853f;
+            }
+        }
+        npc_graph::Signals s;
+        s.speed = v * rate;
+        // UpdateRidingFakie 82BB2330 reads the deck velocity against the effective deck Z; the driver applies the actor's flipped state to this sign.
+        a.geo_fakie = geometric_fakie(a, n);
+        s.fakie = a.geo_fakie;
+        s.grind = a.grind_name;
+        s.offboard = (n.flags & 8) != 0;
+        if (!s.grind.empty()) air = false; // a grind rides a rail: ground-side observations, grind physical state
+        // GenerateSpeedIntents 8246BAA8 -> GeneratePushIntents / GenerateBrakeIntents (doc 22 sec. 10, npc_intents.hpp). `desired` is the line's speed at the
+        // look-ahead node; the rubber band scales the replay rate, which scales the measured and the desired speed alike.
+        npc_intents::SpeedInputs si;
+        si.speed = n.velocity[0] * eff_x + n.velocity[2] * eff_z < 0.f ? -v : v;
+        si.desired = desired;
+        { const float dx = nodes[js].position[0] - n.position[0], dz = nodes[js].position[2] - n.position[2], run = std::hypot(dx, dz);
+          si.gradient = run > 1e-4f ? (nodes[js].position[1] - n.position[1]) / run : 0.f; }
+        si.heading_error = err;
+        si.moving_with_push_dir = n.velocity[0] * push_x + n.velocity[2] * push_z >= 0.f;
+        si.first_node = i == 0;
+        // CheckForImpendingTrick 824691A0 / CheckForImpendingOffBoard 824690B0: the next event and the next off-board node within 60 frames.
+        std::size_t next_event = nodes.size();
+        for (std::size_t j = i + 1; j < nodes.size() && (a.line->time[j] - a.seconds) * 60.f < 60.f; ++j)
+            if (nodes[j].event == 1) { next_event = j; break; }
+        si.event_within_40 = next_event < nodes.size() && (a.line->time[next_event] - a.seconds) * 60.f < 40.f;
+        if ((n.flags & 8) == 0)
+            for (std::size_t j = i + 1; j < nodes.size() && (a.line->time[j] - a.seconds) * 60.f < 60.f; ++j)
+                if (nodes[j].flags & 8) { si.offboard_within_60 = true; break; }
+        const bool push = npc_intents::push_intent(si, attrs_);
+        s.brake = npc_intents::brake_intent(si, attrs_);
+        s.push = push;
+        // Push foot (GeneratePushIntents 82469790: RightPush when two stance booleans of the skater animation component differ, else LeftPush; no alternation).
+        // Harness (SMOKE_FOOT, SMOKE_MIRRORPUSH, SMOKE_GOOFY): RightPush is the regular push exactly while the actor is mirrored.
+        s.push_right = leader_graph_->mirrored() != a.foot_flip;
+        s.new_push = push; // GeneratePushIntents writes NewPush with Pushing and the foot on every call (harness: the same stroke sequence as a one-tick pulse)
+        a.graph_pushing = push;
+        s.turn = a.grind_name.empty() ? npc_intents::turn_intent(err, attrs_) : 0.f;
+        if (air) { s.push = s.new_push = false; s.brake = 0.f; s.turn = 0.f; a.graph_pushing = false; }
+        // No push / brake while a held grab, slide or revert intent is active (telemetry graph slide: a brake intent next to Sliding / SlideFs180).
+        if (s.offboard) { s.brake = 0.f; s.push = false; s.new_push = false; a.graph_pushing = false; } // walking: no push / brake intents
+        if (!a.grab_intents.empty() || !a.grind_name.empty()) { s.brake = 0.f; s.push = false; s.new_push = false; a.graph_pushing = false; }
+        // Tricks: retail writes AnticMag = 1 and AnticAngle = 0 (Ollie anticipation; pi for a nollie) every update while a pop is impending
+        // (CheckForImpendingTrick: the next event within 60 frames) and the controller is not pushing, |steering error| < 45 degrees and not in a
+        // manual (GeneratePerFrameTrickIntents 824696B8; doc 26 sec. 1). The same pair is used for flips and shuvits. The stock graph turns it into
+        // B_ANTIC_INTO / B_ANTIC_CYC and the trick pulse then leaves through FromAntic (npc_graph_smoke SMOKE_TRICK=1).
+        if (!a.trick_active && !air && !s.push && !s.new_push && a.grab_intents.empty() && a.grind_name.empty() && !s.offboard && std::fabs(err) < 0.7853982f && next_event < nodes.size()
+            && (nodes[next_event].trick_class == 1 || nodes[next_event].trick_class == 2)) {
+            // AI::IsNollieType 82469048: the scorable's name starts with N / n.
+            const auto nm = leader_trick_names_.find(nodes[next_event].trick);
+            if (nm != leader_trick_names_.end() && !npc_graph::gesture_for_scorable(nm->second).empty()) {
+                s.antic_mag = 1.f;
+                s.antic_angle = !nm->second.empty() && (nm->second[0] == 'n' || nm->second[0] == 'N') ? 3.14159265f : 0.f;
+            }
+        }
+        // GeneratePerFrameTrickIntents 824696B8: Crouch from the node's flag bit 1 while not pushing, not anticipating and in no trick state.
+        s.crouch = (n.flags & 2) != 0 && !s.push && !s.new_push && s.antic_mag <= 0.f && !a.trick_active && a.grab_intents.empty() && a.grind_name.empty() && !s.offboard;
+        if (a.slide_pending && !air) { // first grounded update: the slide / revert starts now
+            a.slide_pending = false;
+            a.held_timer = a.slide_hold;
+            if (a.slide_pulse) a.pulse_intents = {{a.slide_left_start ? "LeftSlideStart" : "RightSlideStart", 1.f}};
+            // StartRevertTrick is a one-shot and state 11 writes nothing per frame (doc 26 sec. 4): Trick + SlideFs180 / SlideBs180 for one tick, no hold,
+            // so pushing is not blocked after it (npc_graph_smoke SMOKE_REVERT_HOLD=0 plays the same B_*_REVERT as the 0.5 s hold).
+            if (a.slide_trick_pulse) { a.pulse_intents = {{"Trick", 1.f}}; a.pulse_intents.insert(a.pulse_intents.end(), a.grab_intents.begin(), a.grab_intents.end()); a.grab_intents.clear(); a.held_timer = -1.f; }
+        }
+        if (a.held_timer > 0.f) { a.held_timer -= ai_dt_; if (a.held_timer <= 0.f) { a.grab_intents.clear(); a.held_timer = -1.f; } }
+        s.held = a.slide_pending ? std::vector<std::pair<std::string, float>>{} : a.grab_intents;
+        s.pulses = a.pulse_intents;
+        a.pulse_intents.clear();
+        if (a.trick_active) {
+            if (a.trick_pulse) { s.trick = a.gesture; s.trick_start = true; s.trick_height = a.trick_height; a.trick_pulse = false; }
+            if (air) a.trick_seen_air = true;
+            else if (a.trick_seen_air && !a.trick_pulse) a.trick_active = false; // landed
+        }
+        if (air) {
+            std::size_t j = i;
+            while (j + 1 < nodes.size() && (nodes[j].flags & 4)) ++j;
+            s.air = true;
+            s.time_to_land = std::max(0.f, a.line->time[j] - a.seconds);
+        }
+        a.sig = std::string(s.push ? "P" : "") + (s.brake ? "B" : "") + (s.antic_mag > 0.f ? "A" : "") + (s.trick_start ? "T" : "") + (s.air ? "^" : "") + (s.hold_pattern ? "H" : "") + (s.held.empty() ? "" : "G");
+        a.graph_accum += ai_dt_;
+        try {
+            while (a.graph_accum >= 1.f / 60.f) { leader_graph_->tick(1.f / 60.f, s); s.trick_start = false; s.pulses.clear(); a.graph_accum -= 1.f / 60.f; }
+        } catch (const std::exception& e) {
+            graph_failed_ = true;
+            std::cout << "MISSION_LEADER graph pose failed, back to the clip bridge: " << e.what() << '\n';
+            ride(a, policy_.ride_blend);
+            return;
+        }
+        a.actor.set_external(*skater_bank_, leader_graph_->locals(), policy_.ride_blend);
+        a.move = Move::ride;
+    }
+    // While a clip bridge plays a trick / air / grind, the graph keeps ticking silently on the matching ground / air observations so that
+    // at touchdown it is already in its air state: the pose then hands over to the retail landing (BLEND_LAND -> BTREE_RIDING, npc_graph_smoke
+    // "land") instead of a fixed 0.2 s crossfade into a fresh ride loop (research 19 A10 / D-10). The trick itself still uses the clip bridge.
+    void graph_background(AiSlot& a, std::size_t i, bool air) {
+        const auto& nodes = a.line->nodes;
+        const auto& n = nodes[i];
+        npc_graph::Signals s;
+        s.speed = 60.f * std::hypot(n.velocity[0], n.velocity[2]) * (a.leader ? leader_rate_ : 1.f);
+        s.fakie = a.geo_fakie;
+        s.air = air;
+        if (air) {
+            std::size_t j = i;
+            while (j + 1 < nodes.size() && (nodes[j].flags & 4)) ++j;
+            s.time_to_land = std::max(0.f, a.line->time[j] - a.seconds);
+        }
+        a.graph_accum += ai_dt_;
+        try {
+            while (a.graph_accum >= 1.f / 60.f) { leader_graph_->tick(1.f / 60.f, s); a.graph_accum -= 1.f / 60.f; }
+        } catch (const std::exception& e) {
+            graph_failed_ = true;
+            std::cout << "MISSION_LEADER graph pose failed, back to the clip bridge: " << e.what() << '\n';
+        }
+    }
     void ai_locomotion(AiSlot& a, std::size_t i, bool air) {
         const auto& nodes = a.line->nodes;
         switch (a.move) {
@@ -1402,19 +1925,20 @@ private:
         case Move::trick_cycle:
             return;
         case Move::trick_out:
-            if (a.actor.finished()) { a.trick_cycle.clear(); a.trick_out.clear(); if (air) a.move = Move::air; else ride(a, policy_.ai_blend); }
+            if (a.actor.finished()) { a.trick_cycle.clear(); a.trick_out.clear(); if (air) a.move = Move::air; else ride(a, policy_.ride_blend); }
             return;
         case Move::grind:
         case Move::slide:
             return;
         case Move::revert:
-            if (a.actor.finished()) ride(a, policy_.ai_blend);
+            if (a.actor.finished()) ride(a, policy_.ride_blend);
             return;
         case Move::air:
-            if (!air && (a.airborne || a.actor.finished())) ride(a, policy_.ai_blend); // landed
+            if (!air && (a.airborne || a.actor.finished())) ride(a, policy_.ride_blend); // landed
             return;
         default: break;
         }
+        if (a.leader && leader_graph_ready() && !(a.switch_stance && diag_.leader_switch_clip)) { graph_locomotion(a, i, air); return; }
         if (air) return; // off a drop without a trick event: keep rolling
         std::size_t j = i;
         unsigned ahead = 0;
@@ -1429,23 +1953,24 @@ private:
         case Move::ride:
             if (!push) break;
             a.push_set = v > policy_.push_high_speed ? "R_PUSHHSP_LSTR_N_0_" : "R_PUSHLSP_LSTR_N_0_";
-            a.actor.play(*skater_bank_, a.push_set + "INTO", 0.f, false, false, policy_.ai_blend);
+            a.actor.play(*skater_bank_, a.push_set + "INTO", 0.f, false, false, policy_.push_into_blend);
             a.move = Move::push_into;
             ++ai_pushes_;
             break;
         case Move::push_into:
-            if (a.actor.finished()) { a.actor.play(*skater_bank_, a.push_set + "CYC2", 0.f, false); a.move = Move::push; }
+            // Retail PushStart -> PushContact (B_PUSH_CYC1) -> PushCycle (B_PUSH_CYC2) -> PushContact ... (sequence transitions).
+            if (a.actor.finished()) { a.actor.play(*skater_bank_, a.push_set + "CYC1", 0.f, false); a.push_alt = true; a.move = Move::push; }
             break;
         case Move::push:
             if (!a.actor.finished()) break;
-            if (push) a.actor.play(*skater_bank_, a.push_set + "CYC2", 0.f, false); // another stroke
+            if (push) { a.actor.play(*skater_bank_, a.push_set + (a.push_alt ? "CYC2" : "CYC1"), 0.f, false); a.push_alt = !a.push_alt; } // another stroke
             else {
-                a.actor.play(*skater_bank_, a.push_set.starts_with("R_PUSHHSP") ? "R_PUSH_H_N_OUT_BACK" : "R_PUSH_L_N_OUT_BACK", 0.f, false, false, policy_.ai_blend);
+                a.actor.play(*skater_bank_, a.push_set.starts_with("R_PUSHHSP") ? "R_PUSH_H_N_OUT_BACK" : "R_PUSH_L_N_OUT_BACK", 0.f, false, false, policy_.push_out_blend);
                 a.move = Move::push_out;
             }
             break;
         case Move::push_out:
-            if (a.actor.finished()) ride(a, policy_.ai_blend);
+            if (a.actor.finished()) ride(a, policy_.ride_blend);
             break;
         default: break;
         }
@@ -1491,6 +2016,7 @@ private:
         ++ai_joins_;
         return true;
     }
+    static std::array<float, 4> turned_180(const std::array<float, 4>& q) { return {-q[2], q[3], q[0], -q[1]}; } // 180 degrees about local Y
     AiSlot* leader_slot() { for (auto& a : ais_) if (a.leader) return &a; return nullptr; }
     void place_leader(AiSlot& a, std::size_t link) {
         leader_link_ = link;
@@ -1499,6 +2025,9 @@ private:
         a.node = 0;
         a.airborne = a.at_end = false;
         a.pinned = false;
+        a.foot_flip = diag_.leader_goofy;
+        a.skel_valid = false;
+        a.deck_turn = false;
         a.join_time = -1.f;
         if (!a.active) a.fade = 0.f; // a new Actor (SkaterManager::SpawnAi 82598600)
         ride(a, 0.f);
@@ -1509,17 +2038,43 @@ private:
     // The leader's next link (the route stands in for FindNewPath on the challenge lines), eased like a join.
     bool next_leader_link(AiSlot& a) {
         if (leader_link_ + 1 >= leader_route_.size()) return false;
-        const auto last = sample_path(*a.line, a.line->seconds());
+        auto last = sample_path(*a.line, a.line->seconds());
+        if (a.deck_turn) last.board = turned_180(last.board);
         a.join_q = a.airborne ? last.skater : last.board;
         a.join_p = last.position;
         a.join_time = 0.f;
         a.seconds -= a.line->seconds();
         a.line = leader_route_[++leader_link_];
+        { const auto first = sample_path(*a.line, 0.f);
+          const Mat4 m0 = pose_matrix(last.board, {0.f, 0.f, 0.f}), m1 = pose_matrix(first.board, {0.f, 0.f, 0.f});
+          a.deck_turn = m0[8] * m1[8] + m0[10] * m1[10] < 0.f; } // the new link is read turned when its recorded deck opposes the deck the leader is riding
         a.node = 0;
         a.at_end = false;
         return true;
     }
+    // Opt-in observation (Diagnostics::telemetry): one CSV row per AI update, after the pose is placed. Never changes state
+    // other than the telemetry fields. Speed is the horizontal displacement over this update's dt; yaw is the world matrix's
+    // +Z heading (rad, 0 = +Z); line_t is the position on the line in seconds; rate is the leader's rubber-band playback rate.
+    void write_telemetry(AiSlot& a, std::size_t slot, float dt, std::uint8_t flags) {
+        if (!telemetry_) {
+            telemetry_ = std::make_unique<std::ofstream>(diag_.telemetry, std::ios::out | std::ios::trunc);
+            if (!*telemetry_) { diag_.telemetry.clear(); return; }
+            *telemetry_ << "time,frame,slot,leader,x,y,z,speed,yaw,link,node,line_t,rate,move,clip,clip_t,clip_rate,blend,airborne,flags,join_t,dt,sig\n";
+        }
+        static const char* const names[] = {"ride", "push_into", "push", "push_out", "pop", "air", "trick_into", "trick_cycle", "trick_out", "grind", "slide", "revert"};
+        const auto& w = a.actor.world;
+        float speed = 0.f;
+        if (a.tele_has && dt > 0.f) speed = std::hypot(w[12] - a.tele_prev[0], w[14] - a.tele_prev[2]) / dt;
+        a.tele_prev = {w[12], w[13], w[14]};
+        a.tele_has = true;
+        *telemetry_ << telemetry_clock_ << ',' << frame_ << ',' << slot << ',' << (a.leader ? 1 : 0) << ',' << w[12] << ',' << w[13] << ',' << w[14] << ','
+                    << speed << ',' << std::atan2(w[8], w[10]) << ',' << (a.leader ? leader_link_ : 0) << ',' << a.node << ',' << a.seconds << ','
+                    << (a.leader ? leader_rate_ : 1.f) << ',' << names[static_cast<int>(a.move)] << ',' << (a.actor.external && leader_graph_ ? "graph:" + leader_graph_->tree_name() + "/" + leader_graph_->state_name() : a.actor.clip ? a.actor.clip->name : std::string("-")) << ','
+                    << a.actor.time << ',' << a.actor.rate << ',' << a.actor.blend << ',' << (a.airborne ? 1 : 0) << ',' << int(flags) << ',' << a.join_time << ',' << dt << ',' << a.sig << '\n';
+    }
     void update_ai(float dt, const std::array<float, 3>& origin, const std::array<float, 3>& player, const Settings& settings) {
+        telemetry_clock_ += dt;
+        ai_dt_ = dt;
         const bool usable = skater_bank_ && lines_;
         const auto allowed = [&](const AiSlot& a) { return a.leader ? skater_bank_ != nullptr : usable && (a.reserved || settings.ai_skaters); };
         for (std::size_t k = 0; k < ais_.size(); ++k) {
@@ -1539,15 +2094,18 @@ private:
                     const auto& n = a.line->nodes[std::min(a.node, a.line->nodes.size() - 1)];
                     const float ox = (*leader_follower_)[0] - a.actor.world[12], oy = (*leader_follower_)[1] - a.actor.world[13], oz = (*leader_follower_)[2] - a.actor.world[14];
                     const float d = std::sqrt(ox * ox + oy * oy + oz * oz);
-                    if (d > leader_band_.min) s = d >= leader_band_.max ? 1.f : (d - leader_band_.min) / (leader_band_.max - leader_band_.min);
-                    if (n.velocity[0] * ox + n.velocity[1] * oy + n.velocity[2] * oz < 0.f) s = -s; // behind the push direction
-                    if (leader_follower_wiping_ && s - leader_band_.wipeout >= 0.f) s = leader_band_.wipeout;
+                    // CalculateRubberBandingForFollow 8246F300 (npc_intents.hpp, unit-tested): the same scalar as before.
+                    npc_intents::AiSkaterAttributes attrs;
+                    attrs.rubber_min = leader_band_.min;
+                    attrs.rubber_max = leader_band_.max;
+                    attrs.rubber_wipeout = leader_band_.wipeout;
+                    s = npc_intents::follow_rubber_band(d, n.velocity[0] * ox + n.velocity[1] * oy + n.velocity[2] * oz < 0.f, leader_follower_wiping_, attrs);
                 }
                 leader_rate_ = 1.f + leader_band_.scale * s;
                 a.seconds += dt * leader_rate_;
             } else a.seconds += dt;
             if (a.seconds >= a.line->seconds() && !(a.leader ? next_leader_link(a) : join_line(a))) { // TU3 keeps searching every update at the last node
-                if (!a.at_end) { a.at_end = true; ride(a, policy_.ai_blend); }
+                if (!a.at_end) { a.at_end = true; ride(a, policy_.ride_blend); }
                 a.seconds = a.line->seconds(); // HOST: holds the last node (TU3's physical skater rolls on)
             }
             if (a.join_time >= 0.f) a.join_time += dt;
@@ -1558,12 +2116,18 @@ private:
             }
             a.node = i;
             const bool air = (a.line->nodes[i].flags & 4) != 0;
+            if (a.leader) { // switch riding follows the line's flag on the ground; re-enter the ride leaf when it changes
+                const bool sw = ((a.line->nodes[i].flags & 1) != 0) != a.deck_turn && (a.line->nodes[i].flags & 8) == 0; // stance survives the air (flags 5): it only flipped back for the airborne ticks before
+                if (sw != a.switch_stance) { a.switch_stance = sw; if (a.move == Move::ride && diag_.leader_switch_clip) ride(a, policy_.ride_blend); }
+            }
+            if (a.leader && leader_graph_ready() && a.move != Move::ride && a.move != Move::push_into && a.move != Move::push && a.move != Move::push_out) graph_background(a, i, air);
             ai_locomotion(a, i, air);
             a.airborne = air;
             a.actor.advance(*skater_bank_, dt);
             // On the ground the body rides the board frame (slopes, banks); in the air the skater frame (level, along the
             // travel), so the clip's board flips without turning the body.
-            const auto sample = sample_path(*a.line, a.seconds);
+            auto sample = sample_path(*a.line, a.seconds);
+            if (a.deck_turn) { sample.board = turned_180(sample.board); sample.flags ^= 1; }
             // Node::GetMatrix (TU3 82453AD0 / 82453C58) uses the skater quaternion for bit-3 off-board samples.
             // The effective board basis negates X and Z on switch/fakie bit 0 (82453A58).
             // INFERRED (Claude 2026-11-03): airborne samples (bit 2) also use the skater quaternion. The recorded board
@@ -1571,9 +2135,16 @@ private:
             // in the board frame folded Reda over mid-kickflip (work/ftl-claude-verify-20261103/leadercam/dense).
             // The leader is always rooted in the recorded skater frame and its board follows the recorded board
             // quaternion (leader_board): slides, grinds and flips turn the board under a body that faces the travel.
-            const bool skater_frame = a.leader || (sample.flags & 8) || (sample.flags & 4);
+            // Diagnostics leader_frame=board: retail's per-tick target is the effective BOARD orientation (Node::GetMatrix
+            // 82453AD0 via 82453A58: X / Z negated on flag 0x01); the skater quaternion is only used when placing onto an
+            // off-board node (82453C58). Default since 2026-11-09 (ground yaw within 0.3 deg mean of the skater frame on PCU Tour, screenshots identical).
+            const bool board_frame_leader = a.leader && diag_.leader_frame_board && !(sample.flags & (4 | 8));
+            const bool skater_frame = (a.leader && !board_frame_leader) || (sample.flags & 8) || (sample.flags & 4);
             auto q = skater_frame ? sample.skater : sample.board;
-            if (!skater_frame && (sample.flags & 1)) q = {-q[2], q[3], q[0], -q[1]};
+            a.raw_forward = {pose_matrix(sample.board, {0.f, 0.f, 0.f})[8], pose_matrix(sample.board, {0.f, 0.f, 0.f})[10]};
+            const bool graph_pose = a.leader && a.actor.external && leader_graph_ready();
+            // A clip-bridge pose stands on the effective deck frame (82453A58: X / Z negated on the node's flag bit 0).
+            if (!graph_pose && !skater_frame && (sample.flags & 1)) q = {-q[2], q[3], q[0], -q[1]};
             auto p = sample.position;
             if (a.join_time >= 0.f) { // easing from the previous line's last pose
                 const float w = std::clamp(a.join_time / policy_.ai_join_blend, 0.f, 1.f);
@@ -1584,12 +2155,25 @@ private:
                 for (auto& v : q) v /= std::sqrt(std::max(len, 1e-12f));
                 for (unsigned c = 0; c < 3; ++c) p[c] = a.join_p[c] + (p[c] - a.join_p[c]) * w;
             }
+            // The graph's skeleton root. Riding, the effective root follows the effective deck; effective deck = deck turned 180 degrees while board_flipped
+            // (GetEffectiveTransform 82C01BF8) and effective root = skeleton root turned 180 degrees while mirrored (GetEffectiveRoot 82BE3650). With
+            // board_flipped = bit31 != mirrored the two cancel to: skeleton root = deck, turned 180 degrees while bit 31 is set. Both bits belong to the graph, so root
+            // and pose always change together.
+            if (graph_pose && !skater_frame && leader_graph_->board_backward()) q = {-q[2], q[3], q[0], -q[1]};
+            // The recorded skater quaternion carries the recorded actor's own mirrored state, so it can be turned 180 degrees against what this actor needs: keep
+            // whichever of the two turns continues the skeleton's facing through takeoff, flips, landing and off-board stretches.
+            if (a.leader && skater_frame && a.skel_valid) {
+                const Mat4 fm = pose_matrix(q, {0.f, 0.f, 0.f});
+                if (fm[8] * a.skel_forward[0] + fm[10] * a.skel_forward[1] < 0.f) q = {-q[2], q[3], q[0], -q[1]};
+            }
+            { const Mat4 fm = pose_matrix(q, {0.f, 0.f, 0.f}); a.skel_forward = {fm[8], fm[10]}; a.skel_valid = true; }
             a.actor.world = pose_matrix(q, p);
             // Leader air board (INFERRED): the recorded board quaternion carries the real flip spin; the pop clip's
             // board bone does not complete the catch (it reads as a dark catch), so the board follows the line in the air.
             a.air_board_q.reset();
             a.regular_stance = (sample.flags & 1) == 0;
             if (a.leader && (sample.flags & 8) == 0) a.air_board_q = sample.board;
+            if (!diag_.telemetry.empty()) write_telemetry(a, k, dt, sample.flags);
         }
         ai_clock_ += dt;
         if (ai_clock_ < policy_.ai_spawn_period) return; // spawning once a second
@@ -1787,6 +2371,7 @@ private:
     std::unordered_map<int, std::string> leader_trick_names_;
     std::size_t leader_exact_pops_ = 0;
     std::optional<LeaderHelperRig> leader_helpers_;
+    bool leader_regular_data_ = true; // PROVISIONAL default for a model without a roster row
     RubberBand leader_band_{};
     std::optional<std::array<float, 3>> leader_follower_;
     bool leader_follower_wiping_ = false;
@@ -1804,6 +2389,13 @@ private:
     unsigned toward_turn_ = 0;
     float toward_min_ = 1e9f;
     float ai_clock_ = 1.f;
+    npc_intents::AiSkaterAttributes attrs_;
+    std::unique_ptr<npc_graph::GraphDriver> leader_graph_; // the stock graphs for the leader's ground riding
+    std::filesystem::path graph_assets_, graph_data_;
+    bool graph_failed_ = false;
+    float ai_dt_ = 0.f;
+    std::unique_ptr<std::ofstream> telemetry_; // Diagnostics::telemetry
+    double telemetry_clock_ = 0.0;             // simulated seconds since the first AI update (sum of dt)
     bool filled_ = false;
     std::size_t avoids_ = 0, knockdowns_ = 0, skater_stops_ = 0, ai_pushes_ = 0, ai_pops_ = 0, ai_joins_ = 0;
     std::size_t road_changes_ = 0; // diagnostics events=1: vehicles moving onto another road or passage

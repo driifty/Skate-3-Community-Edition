@@ -62,12 +62,21 @@ RECOVERED from the `objectives_shared` stategraph Lua (`logic/bytecode/9016fb36.
 2. `FrontEnd.Results_SetActiveResultsMenu(eResultGroupType.FinalResults)`, `Results_SetMainTitle(self.Title)`.
 3. `SetEndChallengeOption(0, Continue_Retry)`, `(1, Retry_Quit)`, `(2, Unknown | ChangeDifficulty)`: slot 2 is
    `Unknown` (list end) when the result is Win or Kill, `ChangeDifficulty` otherwise; `OpenContinueRetryDialog(won, killed)`
-   with won = Win or Kill. So a won FTL shows A Continue, B Retry; a lost one A Retry, B Quit, X Change Difficulty.
+    with won = Win or Kill. The authored/stategraph outcome path intends a won FTL to show A Continue, B Retry; a lost
+    one A Retry, B Quit, X Change Difficulty. This expected route must still agree with the native option text/selection
+    path below.
    Enum (BindEnum 82853BA8 order): Continue 0, Retry 1, Rematch 2, ViewPhotos 3, ViewReplay 4, SaveReplay 5,
    OnlineScores 6, ViewDemoPhotos 7, Quit 8, HighlightReel 9, Continue_Retry 10, Retry_Quit 11, Unknown 12 (list
    terminator), Next 13, Previous 14, ShowGamerCard 15, ExitPartyPlay 16, AdjustSettings 17, MoreActivities 18,
-   ChangeDifficulty 19. Resolver 825ECF80 with the win flag (results +61): Continue_Retry -> Continue on win, Retry on
-   loss; Retry_Quit -> Retry on win, Quit on loss. `GetNumEndMissionOptions` 825BC6A0 counts up to 4 until 12;
+     ChangeDifficulty 19. **RECOVERED binding and discrepancy:** the native binding table at 0x82314D0C maps
+     `OpenContinueRetryDialog` (string 0x82193918) to callback 0x82854360. That callback reads boolean arguments 1 and 2,
+     storing argument 1 at `FrontEndState_EndChallengeOptions::this+61` and argument 2 at +60. The stategraph names these
+     arguments `(won, killed)` with `won` true for Win or Kill. Therefore the raw option resolver and `OptionSelect` map
+     Continue_Retry (10) to Retry on win and Continue on loss; Retry_Quit (11) maps to Retry on win and Quit on loss.
+     The latter matches the expected route, while the first option is reversed. The reason is unresolved: verify the
+     candidate XEX/TU3 identity, exact stategraph call arguments, APT option ordering and a retail win/loss capture before
+     changing the port or treating this as intended retail behavior.
+    `GetNumEndMissionOptions` 825BC6A0 scans four slots and excludes 12;
    `GetEndMissionOptionText` 825BC700 -> 128-byte table at 0x8221EB28 (ID_COMMON_CONTINUE, ID_COMMON_RETRY, ...,
    [8] ID_COMMON_QUIT, [19] ID_COMMON_CHANGE_DIFFICULTY).
 4. Leaderboard `Results_SetResultsMenuType(PlaceNameStringTime)`, columns RANK / SKATER (or NAME) / COMPLETION / TIME,
@@ -125,3 +134,19 @@ Port status: `tools/mission_data/prepare_district.py` exports SetAutoSignUp from
 (single terminal ChangeState, any next state; next states other than complete are warned as not ported). Not yet:
 the `hudcomplete` tutorial handlers, the conditional exit-prompt resolvers (ea49d844, 032f8d8b), the NIS next states.
 Runtime: CareerProgression records the target; after Continue the viewer teleports to its sign-up and opens the poster.
+
+## 8. Leader animation: what carries over to every FTL mission (2026-11-10)
+The follow leader's animation audit lives in `research/follow_mission_animation/` (index `00_MASTER_INDEX.md`, append-only log `21`).
+Before bringing up another FTL mission's leader, read doc 33 sec. 8 (lessons) and run the console check (no game run):
+`skate3_npc_line_replay . ../data private/menu/tu3-mapped.bin regular <ftl id>` (options in doc 33 secs. 1, 6, 7). Stance model: doc 22;
+flip tricks: doc 32; intents: docs 25 / 26; steering: doc 31 + doc 33 sec. 7 (the leader uses the travel heading, not its replayed deck).
+
+## 9. Mission props (DMOs) (2026-11-10)
+Retail FTL props come from the challenge's mission group in missions.big (`tDMOData`); `ftl_univ_02` has one broken picnic table,
+`ftl_indu_02` three dumpsters and two plywood ramps, the other FTL groups none. The viewer spawns them while the challenge is active.
+Reference and tools: `research/MISSION_DMOS.md`.
+
+## 10. Bails and session marker (2026-11-10)
+Player bail: the leader keeps riding (AllowPlayerBail true; no AI reset). Session marker: the leader respawns at StartLocation and restarts
+his route after 1.0 s. The leader's own bail needs a physics source. Reference: `research/FTL_BAIL_AND_RESPAWN.md` (supersedes the
+PROVISIONAL "start of current link" reset in sec. 3 / 6).

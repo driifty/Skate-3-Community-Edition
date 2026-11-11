@@ -37,6 +37,9 @@ enum class RibbonProgram : std::uint8_t {
     indicator = 0,
     spline_default = 1, // spline_defaultPS, blend 8307DEE4 (ONE + ONE, colour and alpha): `default`, `default_maskstencil`, 0xA885326F
     spline_darken = 2,  // spline_darkenPS, blend 8307DEE0 (SRC_ALPHA / INV_SRC_ALPHA, colour and alpha): `darken`, `darken_maskstencil`, 0x9802B3D5
+    // Retail particles (research/PARTICLES.md): the lionREC effect, `default` technique (82CDE0F8): depth-stencil 8307DDE4 (LESSEQUAL,
+    // no write), blend 8307DECC (colour SRC_ALPHA / INV_SRC_ALPHA, alpha ONE / ZERO, alpha test >= 1/255), rasterizer 830782DC (none).
+    particle = 3,
 };
 enum class RibbonDepthStencil : std::uint8_t {
     test = 0,         // 8307DDE4: LESSEQUAL (reverse-Z GREATER_OR_EQUAL), no depth write, no stencil (`default` / `darken`)

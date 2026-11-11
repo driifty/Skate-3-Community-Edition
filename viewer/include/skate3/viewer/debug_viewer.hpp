@@ -332,6 +332,9 @@ public:
     void upload_ui_textures(std::span<const assets::SkateTexture>);
     void set_ui_frame(std::vector<render::UiVertex>, std::vector<render::UiBatch>);
     void set_world_ribbons(std::vector<render::RibbonVertex>, std::vector<render::RibbonBatch>); // visual-indicator ribbons (world space)
+    // Retail particles (research/PARTICLES.md): RibbonProgram::particle batches, drawn in the ribbon pass BEFORE the world ribbons
+    // (TU3 RenderMan 0x827FF7D0 draws the particles 0x82799418 before the VI ribbons 827AFC80). Kept until changed.
+    void set_particles(std::vector<render::RibbonVertex>, std::vector<render::RibbonBatch>);
     // The skate.Park axis gizmo (FrameParams::park_gizmo: end of the scene pass, depth tested and written), kept until changed.
     void set_park_gizmo(std::vector<render::RibbonVertex>);
     // The constant blocks of the RibbonBatch::spline_block ribbons (FrameParams::ribbon_splines), kept until changed.

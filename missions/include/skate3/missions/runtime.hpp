@@ -3,12 +3,15 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <variant>
 #include <vector>
 
 namespace skate3::missions {
@@ -21,7 +24,26 @@ struct Volume {
     std::array<Point,3> axes{};
     bool contains(Point point) const; // HOST point-in-authored-box, not native skater overlap.
 };
-struct Objective { std::string id, name, label_hint, source, source_record; };
+// The TU3 objective constructor defaults its HUD row type to checkbox (1), then clears it to
+// fraction/value (0) when the authored challenge_objective Int16 field exceeds 1.
+// Sk8::Challenge::tChallengePresentationEvent (16 bytes: eventType, two string-pool arguments). S3MIS020 resolves the two
+// argument words to their pool strings ("" for the null word 16). RECOVERED candidate enum values used by the career chain:
+// 3 SpeechNoWait (speaker, line), 4 Wait, 20 ShowTutorialCalloutHUD (arg2 = HAL text id), 21 HideTutorialCalloutHUD; types
+// above Count (38) carry no recovered name (audit 2026-11-08).
+struct PresentationEvent { std::uint32_t type{}; std::string arg1, arg2; };
+// A hint callback (class challenge_failure_objective, listed by the objective's attrib ECAEB8E619A68AF3, which the
+// cChallengeObjective ctor 0x82C726E8 puts in its hint list): cChallengeObjective::ExecuteHintObjectives 0x82C755B8 runs them in
+// order with the objective's own `vars` (PersistentDataSerializer::PushVars by objective key) and the first that returns true
+// starts its presentation events (callout / speech). RECOVERED: a hint never fails the objective.
+struct HintObjective { std::string name, source; std::vector<PresentationEvent> events; };
+struct Objective { std::string id, name, label_hint, source, source_record; bool checkbox_row{true}; std::optional<std::uint32_t> trigger_activation_mode;
+    std::optional<bool> display_in_hud;             // S3MIS020: challenge_objective DisplayInHUD when authored
+    bool hints_first{};                               // S3MIS020: attrib B053106604767956 (DoFullCompletionTest 0x82C752A8 order)
+    std::vector<PresentationEvent> activation_events; // S3MIS020: ActivationEvents (E73C9CF0F75A6FCD), started when the objective activates
+    std::vector<HintObjective> hints;                // S3MIS020: hint callbacks (ECAEB8E619A68AF3)
+    // S3MIS020: FailureObjectives (40D40861DD9A6CC6): inline handlers; `text` = the failure HAL id (slot 12), often empty.
+    struct Failure { std::string name, source, text; };
+    std::vector<Failure> failures; };
 struct Mission {
     std::string id, title, description, family, district;
     std::optional<float> follow_max_distance_meters;
@@ -66,6 +88,12 @@ struct Mission {
     // dist_megapark_full, and its WorldStream) and a locator of that world; entered through the TeleporterTrigger volume.
     struct TeleportExit { std::string world, stream, locator; std::array<float,16> transform{}; std::uint64_t volume{}; };
     std::optional<TeleportExit> teleport;
+    // S3MIS020: the challenge's world collection (e.g. dist_startpark_progression: the park layout its stream is entered as) and
+    // challenges.ObjectiveFlow {type, count} (RECOVERED 82C5FEE0 / 82C6D168: 0 = every objective active at the start,
+    // 1 = the first `count` unfinished objectives active and the rest disabled, re-run after every objective completes).
+    std::string world;
+    std::string asset_group; // S3MIS020: the missions.big group of its placed props (tut_univ_01 for film_univ_09; INFERRED from the Location locator)
+    std::uint32_t flow_type{0}, flow_count{1};
 };
 struct MapFilter { std::string id,label,helper,source; };
 struct MapLocation { std::string id,title,description,locator; std::array<float,16> transform{}; };
@@ -102,8 +130,12 @@ public:
     bool completed(std::string_view) const;
     bool complete(std::string_view);
     // SignUp.SetAutoSignUp from a completion action: the challenge whose sign-up opens next, taken once.
+    std::optional<std::string> pending_auto_signup() const { return auto_signup_; }
     std::optional<std::string> take_auto_signup() { auto s = std::move(auto_signup_); auto_signup_.reset(); return s; }
+    // Unlock.UnlockProgressionReward targets applied so far (not ported: the reward unlock itself), drained by the host's log.
+    std::vector<std::string> take_rewards() { return std::exchange(rewards_, {}); }
 private:
+    std::vector<std::string> rewards_;
     std::optional<std::string> auto_signup_;
     const Catalog& catalog_;
     std::set<std::string> available_,completed_,actions_,fired_;
@@ -111,6 +143,8 @@ private:
 };
 // Missing telemetry is an explicit gap, not false/success. Producers must supply
 // semantic gameplay events, not infer scores/trick groups from controller buttons.
+// A native's value; the map is a Lua table of numbers (Terrain.GetTintColour {r,g,b,a}, WorldScripting.GetSharedVars).
+using NativeValue = std::variant<std::monostate, bool, double, std::string, std::map<std::string, double>>;
 struct Frame {
     Point position{};
     std::optional<bool> in_sequence, sequence_completed, went_off_board, wiping_out, used_session_marker;
@@ -123,12 +157,24 @@ struct Frame {
     std::map<std::string, double> values;
     std::set<std::string> booleans;
     std::map<std::string, std::set<std::string>> memberships;
+    // ObjectiveSessionMarker.JustSetSessionMarker: the player set a session marker this tick (cMsgSetMarker).
+    std::optional<bool> set_session_marker;
+    // Host natives with arguments, by "Module.Function" (DMOs / Dmo / ObjectDropper / Terrain / WorldScripting /
+    // Grind.IsGrindingGUID): the value, or nullopt when the host has no producer (missing telemetry, the predicate errors).
+    std::function<std::optional<NativeValue>(std::string_view, const std::vector<NativeValue>&)> host;
 };
 struct PredicateResult {
     std::string objective;
     std::optional<bool> value;
     std::string error;
+    bool hint{}; // a hint callback's result (`objective` is the hint's name)
 };
+// cChallengeObjective status (eObjectiveStatus, RECOVERED values; HUD mapping in MISSION_SYSTEM_AUDIT 2026-11-10).
+enum class ObjectiveStatus : std::uint32_t { disabled = 1, enabled = 2, active = 4, complete = 8, failed = 16 };
+// A presentation event a running objective started: its activation events, or a hint whose callback returned true.
+struct RuntimeEvent { std::string objective, source; PresentationEvent event; };
+// RuntimeEvent::event.type of an objective failure (HOST marker, outside the presentation enum): arg2 = the failure HAL text.
+inline constexpr std::uint32_t kObjectiveFailedEvent = 0xFFFFFFFFu;
 PredicateResult evaluate_map_filter(const Mission&,const MapFilter&);
 class ObjectiveRuntime {
 public:
@@ -146,6 +192,22 @@ public:
     std::optional<int> follow_indicator() const;
     // ObjectiveGameInfo.SetFractionValue(n): the HUD fraction numerator the scripts publish (host side effect).
     std::optional<int> fraction_value() const;
+    // The objective group (ObjectivesOwned, or a tutorial's Objectives list) with each objective's status, driven by the
+    // challenge's ObjectiveFlow exactly as cChallengeObjectiveGroup::ActivateObjectives 0x82C6D168 (run at the start and after
+    // every completion, OnObjectiveCompleted 0x82C6F7D8).
+    ObjectiveStatus status(std::size_t objective) const;
+    bool group_complete() const;
+    // Presentation events started since the last call (activation events, hint callbacks that returned true).
+    std::vector<RuntimeEvent> take_events();
+    // Side-effect requests the scripts made to the host (ObjectDropper.SetCatalogFilter, Terrain.Lock ...), by "Module.Function"
+    // with their arguments, drained by the host.
+    std::vector<std::pair<std::string, std::vector<NativeValue>>> take_requests();
+    // HOST test hook (TU3's debug Lua binding Objectives.ForceObjectiveComplete 0x82C61838 / cChallengeObjectiveGroup::ForceComplete
+    // 0x82C6F8C0): completes the first evaluable objective of the group, then re-runs the flow. False when none is left.
+    bool force_next();
+    // tutorials challenge_running/objectivefailed (e4473d6f): Objectives.ResetObjective(group, index, true, false) - the failed objective
+    // is made live again (its vars are kept: INFERRED meaning of the flags).
+    void reset_objective(std::size_t objective);
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

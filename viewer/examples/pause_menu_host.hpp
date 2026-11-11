@@ -9,6 +9,7 @@
 #include "skate3/assets/challenge_map.hpp"
 #include "skate3/assets/mission_entry.hpp"
 #include "skate3/assets/loading_screen.hpp"
+#include "skate3/assets/retail_frontend_files.hpp"
 #include "skate3/assets/trick_display.hpp"
 #include "skate3/assets/hud_central.hpp"
 #include "skate3/assets/end_challenge.hpp"
@@ -78,8 +79,8 @@ inline std::filesystem::path resolve_demo_asset(const std::filesystem::path& req
 }
 
 struct PauseMenuOptions {
-    std::optional<std::filesystem::path> menu_base; // core_menu without extension; discovered under work/retail-ui when unset
-    std::filesystem::path exe_image;                // TU3 memory image for the crossbar tables
+    std::filesystem::path exe_image;                // Legacy explicit mapped image override
+    std::shared_ptr<const std::vector<std::uint8_t>> retail_executable;
     std::string crossbar_mode="Career";
     assets::CrossbarProgression career_progress;
     bool mission_entries=false;
@@ -122,17 +123,22 @@ class PauseMenuHost {
 public:
     // Returns null when no core_menu movie is available (the host runs without a menu).
     static std::unique_ptr<PauseMenuHost> load(PauseMenuOptions o) {
-        if(o.menu_base) o.menu_base=resolve_demo_asset(*o.menu_base);
-        else {
-            auto discovered=resolve_demo_asset("work/retail-ui/core_menu.apt");
-            if(std::filesystem::exists(discovered)){discovered.replace_extension();o.menu_base=discovered;}
-        }
-        if(!o.menu_base) return {};
+        auto big_dir = o.game_big_dir.value_or(resolve_demo_asset("private/game-data/big/fedata.big").parent_path());
+        if (!o.game_big_dir && !std::filesystem::is_regular_file(big_dir / "fedata.big"))
+            big_dir = resolve_demo_asset("../data/big/fedata.big").parent_path();
+        if (!std::filesystem::is_regular_file(big_dir / "fedata.big")) return {};
+        const assets::RetailFrontendFiles frontend_files(big_dir);
+        if (!frontend_files.contains("data/fe/source/screens/main/core_menu.apt")) return {};
         auto host=std::unique_ptr<PauseMenuHost>(new PauseMenuHost);
-        host->build(o);
+        host->db_path_ = big_dir / "db.big";
+        host->build(o, frontend_files);
         return host;
     }
 
+    const assets::ProfileProgression& career_progression() {
+        if (!career_progression_) career_progression_ = assets::ProfileProgression::load(db_path_);
+        return *career_progression_;
+    }
     assets::WelcomeSetupScreen* welcome_setup_screen() const {return welcome_setup.get();}
     assets::WelcomeSetupModel& welcome_setup_model() {return welcome_model;}
     void upload(DebugViewer& viewer) const { viewer.upload_ui_textures(pause_textures); }
@@ -158,6 +164,7 @@ public:
     }
     assets::TrickDisplayScreen* trick_display_screen()const{return trick_display.get();}
     assets::HudCentralScreen* hud_central_screen()const{return hud_central.get();}
+    assets::HudTutorialScreen* hud_tutorial_screen()const{return hud_tutorial_.get();} // ==== career chain ==== tutorial callouts
     // ==== missions ==== the end-of-challenge screen (hudComponents/endchallenge_small).
     // A loss opens hudComponents/challengefailed_small instead (FrontEndState_EndChallengeOptions screens 42 / 45; same
     // Mission natives, ID_CHALLENGE_FAILED_COMMENT0..4).
@@ -207,6 +214,8 @@ public:
     // ==== pause submenus ==== the crossbar rows' screens (retail movies run by RetailScreen subclasses).
     bool open_screen(std::string_view row){return pause_fe->open_screen(row);}
     bool open_quick_menu(){return quick_menu_&&pause_fe->open_screen("ObjectQuickMenu");} // 825C9F88 (push state 54)
+    // ==== career chain ==== the park editor's quick menu while it is open: its submenu (0 main, 1 options, 2 colour, 3 branding, 4 style), else -1.
+    int park_quick_menu_sub()const{return quick_menu_&&quick_menu_->is_open()?quick_menu_->submenu():-1;}
     // ==== skate.Park ==== set by the host each world load / once
     bool in_park_world=false;                                                                  // sub_82511168(world)
     const assets::AttribDatabase* park_db=nullptr;                                             // db.big + the DLC vaults (park_session::database)
@@ -261,6 +270,7 @@ public:
         });
     }
     std::string crossbar_mode()const{return crossbar_model->mode().key;} // carried to the next district's menu
+    void set_challenge_active(bool active){crossbar_model->set_challenge_active(active);}
     // ==== Call Skater ==== the called pros (recipes) shown as spawned; the host reads skate_with_model().chosen / dismissed.
     assets::SpawnSkaterModel& skate_with_model(){return called_model_;}
     void set_called_skaters(const std::vector<std::string>& recipes){for(auto& r:called_model_.rows)r.spawned=!r.header&&std::find(recipes.begin(),recipes.end(),r.recipe)!=recipes.end();}
@@ -565,6 +575,7 @@ public:
     assets::SpawnSkaterScreen* spawn_skater_screen()const{return spawn_skater.get();}
     assets::SpawnSkaterModel& spawn_skater_model(){return spawn_model;}
     bool take_resume_career_request(){return pause_fe->take_resume_career_request();}
+    std::string take_challenge_action(){return pause_fe->take_challenge_action();} // ==== career chain ====
     bool in_spawn_skater()const{return pause_fe->in_spawn_skater();}
     void open_spawn_picker(){pause_fe->open_spawn_picker();}
     void toggle() { pause_fe->toggle(); }
@@ -666,6 +677,7 @@ public:
         if(hud_objective&&!pause_fe->active()&&!loading_outro){hud_objective->update(dt);hud_objective->render(pause_vertices,pause_batches);} // original bottom-right challenge objective card
         if(hud_distance&&!pause_fe->active()&&!loading_outro){hud_distance->update(dt);hud_distance->render(pause_vertices,pause_batches);} // original distance meter movie
         if(hud_timer_&&!pause_fe->active()&&!loading_outro){hud_timer_->update(dt);hud_timer_->render(pause_vertices,pause_batches);} // original challenge timer movie
+        if(hud_tutorial_&&!pause_fe->active()&&!loading_outro){hud_tutorial_->update(dt);hud_tutorial_->render(pause_vertices,pause_batches);} // ==== career chain ==== tutorial callout
         for(auto* screen:{end_challenge_.get(),end_failed_.get()})if(screen&&screen->is_open()){screen->update(dt);if(!pause_fe->active()&&!loading_outro)screen->render(pause_vertices,pause_batches);} // end-of-challenge result
         // On Screen Help (HUDManager2::Update 0x82C0F870: visible &= IsEnabled, OnShow / OnHide on change).
         for(auto* overlay:std::initializer_list<assets::RetailScreen*>{manual_meter_.get(),trick_analyzer_.get()}){
@@ -713,7 +725,7 @@ public:
     // ---- Original loading screen (screens/main/tiploader + the autosave wheel) ----
     void compact_loading(bool value){compact_loading_=value;}
     bool has_loading_screen() const { return static_cast<bool>(loading_screen); }
-    void begin_loading() { if(loading_screen) { loading_screen->restart(); loading_clock = std::chrono::steady_clock::now();loading_frames=0;loading_max_gap=0; } }
+    void begin_loading() { if(loading_screen) { refresh_loading_stats();loading_screen->restart(); loading_clock = std::chrono::steady_clock::now();loading_frames=0;loading_max_gap=0; } }
     // One animated loading frame on `viewer` (a placeholder viewer that owns the window). Returns false once the window was closed.
     bool tick_loading(DebugViewer& viewer) {
         if(!loading_screen) return true;
@@ -748,6 +760,7 @@ public:
     // Legacy blocking presentation (kept for reference): plays the intro for at least `minimum_frames` presented frames.
     bool show_loading(DebugViewer& viewer, unsigned minimum_frames = 72) {
         if(!loading_screen) return true;
+        refresh_loading_stats();
         loading_screen->restart();
         render::ScreenBlur no_blur;
         for(unsigned n=0;n<300&&(n<minimum_frames||!loading_screen->intro_complete());++n) {
@@ -780,10 +793,13 @@ private:
         return std::vector<std::uint8_t>((std::istreambuf_iterator<char>(f)), {});
     }
 
-    void build(PauseMenuOptions& o) {
+    std::filesystem::path db_path_;
+    std::optional<assets::ProfileProgression> career_progression_;
+
+    void build(PauseMenuOptions& o, const assets::RetailFrontendFiles& frontend_files) {
         roster_unlocks_=o.unlocked_skater_recipes;roster_all_=o.all_skaters;
         audio_volume=std::clamp(o.audio_volume,0.f,1.f);mute_audio=o.mute_audio;
-        auto db_path=o.game_big_dir?*o.game_big_dir/"db.big":resolve_demo_asset("private/game-data/big/db.big");
+        const auto& db_path = db_path_;
         if(std::filesystem::is_regular_file(db_path)){try{sound_db=std::make_unique<assets::AttribDatabase>(assets::load_attrib_database(db_path));}catch(const std::exception& e){std::cerr<<"FE_AUDIO database unavailable: "<<e.what()<<'\n';}}
         auto audio_big=o.game_big_dir?o.game_big_dir->parent_path()/"audio/audiofiles.big":resolve_demo_asset("../data/audio/audiofiles.big");
         if(o.decoded_fe_audio.empty()){std::array<wchar_t,32768> profile{};const DWORD n=GetEnvironmentVariableW(L"USERPROFILE",profile.data(),static_cast<DWORD>(profile.size()));if(n&&n<profile.size())o.decoded_fe_audio=std::filesystem::path(std::wstring(profile.data(),n))/L"Documents/Codex/private/startup-audio/sk8_menu";}
@@ -797,16 +813,12 @@ private:
                 std::cout<<"FE_MIXMAP ready file="<<mixmap_path.string()<<" master="<<mixmap_audio->level(viewer::audio::mixmap_keys::master,0)<<'\n';
             }catch(const std::exception& e){std::cerr<<"FE_MIXMAP unavailable: "<<e.what()<<'\n';mixmap_audio.reset();}
         }else std::cout<<"FE_MIXMAP unavailable: retail MixMapSK8.mxb not found; using recovered free-skate master default\n";
-        const auto retail_root=resolve_demo_asset("work/retail-ui");
-        const auto authored_root=resolve_demo_asset("work/retail-ui/authored");
-        const auto global_path=retail_root/"english-global.bin";
-        const auto histogram_path=retail_root/"english-histogram.bin";
-        if(std::filesystem::exists(global_path)&&std::filesystem::exists(histogram_path))
-            pause_localization=std::make_shared<assets::AptLocalization>(assets::AptLocalization::parse(read(global_path),read(histogram_path)));
-        // The DLC's strings (Party Play), copied by tools/menus/prepare_party_play.py: searched after the base game's.
+        const std::filesystem::path authored_root="data/fe";
+        const auto legacy_images=resolve_demo_asset("work/retail-ui/authored/source/images");
+        const std::filesystem::path buttons_path=authored_root/"source/images/buttons/xbox360/buttons.rx2";
+        const auto [global_bytes,histogram_bytes]=frontend_files.language("english");
+        pause_localization=std::make_shared<assets::AptLocalization>(assets::AptLocalization::parse(global_bytes,histogram_bytes));
         std::vector<std::shared_ptr<assets::AptLocalization>> dlc_strings;
-        if(const auto dlc=retail_root/"english-dlc_play.bin",dlc_histogram=retail_root/"english-dlc_play-histogram.bin";pause_localization&&std::filesystem::exists(dlc)&&std::filesystem::exists(dlc_histogram))
-            dlc_strings.push_back(std::make_shared<assets::AptLocalization>(assets::AptLocalization::parse(read(dlc),read(dlc_histogram))));
         // ==== DLC ==== every installed pack's English strings (TU3 loads dlcbig:data\fe\languages\<lang>\*.BIN, sub_826DAB98), e.g.
         // the DLC clothing names Edit Skater shows (ID_CAC_PART_...): LANGUAGE_English_<x>_skate3ng-dlc_<x>.BIN + its HISTOGRAM
         if(pause_localization)for(const auto& big:assets::find_dlc_bigs())try{
@@ -823,10 +835,10 @@ private:
         if(pause_localization&&!dlc_strings.empty())pause_localization->set_fallback(dlc_strings.front());
         // data/fe/fonts/*.bmpFont, bound by their Family field.
         for(const char* font_stem:{"futuraheavy","futurashadow","futuraoverprint","futuraglow"}) {
-            const auto metrics_path=retail_root/(std::string(font_stem)+".bmpFont");
-            const auto atlas_path=retail_root/(std::string(font_stem)+".rx2");
-            if(!std::filesystem::exists(metrics_path)||!std::filesystem::exists(atlas_path)) continue;
-            const auto metrics_bytes=read(metrics_path),atlas_bytes=read(atlas_path);
+            const auto metrics_path=std::filesystem::path("data/fe/fonts")/(std::string(font_stem)+".bmpFont");
+            const auto atlas_path=std::filesystem::path("data/fe/fonts")/(std::string(font_stem)+".rx2");
+            if(!frontend_files.contains(metrics_path.generic_string())||!frontend_files.contains(atlas_path.generic_string())) continue;
+            const auto metrics_bytes=frontend_files.read(metrics_path.generic_string()),atlas_bytes=frontend_files.read(atlas_path.generic_string());
             const auto atlas_meta=assets::parse_rx2(atlas_bytes,atlas_path.string());
             auto decoded=assets::decode_rx2_ui_textures(atlas_bytes,atlas_path.string());
             if(atlas_meta.textures.empty()||decoded.empty()) continue;
@@ -842,7 +854,7 @@ private:
         }
         // Native fe_fonts rows supply APT aliases and scales. Bitmap Family/Size
         // alone do not describe the runtime font (notably FuturaOuterGlow).
-        auto font_db=resolve_demo_asset("private/game-data/big/db.big");
+        auto font_db=db_path;
         if(std::filesystem::is_regular_file(font_db)){
             const auto database=assets::load_attrib_database(font_db);
             for(const char* file:{"futuraheavy","futurashadow","futuraoverprint","futuraglow","futuraouterglow"}){
@@ -865,18 +877,18 @@ private:
             auto const_path=apt_path; const_path.replace_extension(".const");
             auto geo_path=apt_path; geo_path.replace_extension(".geo");
             auto rx2_path=apt_path; rx2_path.replace_extension(".rx2");
-            if(!std::filesystem::exists(apt_path)||!std::filesystem::exists(const_path)) return {};
+            if(!frontend_files.contains(apt_path.generic_string())||!frontend_files.contains(const_path.generic_string())) return {};
             auto context=std::make_shared<assets::AptMovieContext>();
-            context->asset=std::make_shared<assets::AptAsset>(assets::parse_apt(read(apt_path),read(const_path),apt_path.string()));
-            if(std::filesystem::exists(geo_path)) context->geometry=std::make_shared<assets::AptGeometry>(assets::parse_apt_geo(read(geo_path)));
+            context->asset=std::make_shared<assets::AptAsset>(assets::parse_apt(frontend_files.read(apt_path.generic_string()),frontend_files.read(const_path.generic_string()),apt_path.string()));
+            if(frontend_files.contains(geo_path.generic_string())) context->geometry=std::make_shared<assets::AptGeometry>(assets::parse_apt_geo(frontend_files.read(geo_path.generic_string())));
             else context->geometry=std::make_shared<assets::AptGeometry>();
             context->fonts=pause_fonts;
             context->fallback_font="Futura Std Medium";
             context->localization_owner=pause_localization;
             context->localization=pause_localization.get();
             movie_cache.emplace(normalized,context);
-            if(std::filesystem::exists(rx2_path)) {
-                const auto rx2_bytes=read(rx2_path);
+            if(frontend_files.contains(rx2_path.generic_string())) {
+                const auto rx2_bytes=frontend_files.read(rx2_path.generic_string());
                 const auto rx2=assets::parse_rx2(rx2_bytes,rx2_path.string());
                 auto decoded=assets::decode_rx2_ui_textures(rx2_bytes,rx2_path.string());
                 const auto slot_base=static_cast<std::uint32_t>(pause_textures.size());
@@ -900,12 +912,16 @@ private:
             return context;
         };
         // The crossbar rows come from the executable's tables (TU3 memory image, see docs/rendering/PAUSE_MENU.md).
-        if(o.exe_image.empty()){
+        if(!o.retail_executable&&o.exe_image.empty()){
             const auto local=resolve_demo_asset("private/menu/tu3-mapped.bin");
             o.exe_image=std::filesystem::is_regular_file(local)?local:resolve_demo_asset("../skate 3 recomp/.local/tu3-reference/tu3-mapped.bin");
         }
-        if(!std::filesystem::exists(o.exe_image)) throw std::runtime_error("crossbar tables need an unpacked executable image (--exe-image): "+o.exe_image.string());
-        crossbar_tables=std::make_unique<assets::CrossbarTables>(assets::CrossbarTables::extract(read(o.exe_image),0x82000000u));
+        if(!o.retail_executable&&!std::filesystem::exists(o.exe_image))
+            throw std::runtime_error("Crossbar needs the retail executable and TU3 (--retail-xex / --title-update), or --exe-image");
+        const auto fallback=o.retail_executable?std::vector<std::uint8_t>{}:read(o.exe_image);
+        const std::span<const std::uint8_t> executable_bytes=o.retail_executable?*o.retail_executable:fallback;
+        crossbar_tables=std::make_unique<assets::CrossbarTables>(assets::CrossbarTables::extract(executable_bytes,0x82000000u));
+        if(!profile_save().statistics().configured())profile_save().configure_statistics(assets::StatsDefinitions::from_tu3(executable_bytes));
         crossbar_model=std::make_unique<assets::CrossbarMenuModel>(*crossbar_tables,pause_localization.get(),o.crossbar_mode);
         crossbar_model->progression=o.career_progress;
         settings_=o.settings;
@@ -925,8 +941,8 @@ private:
         if(const auto map_context=load_movie("source/screens/map/challengemap")) {
             for(const char* image:{"map/map1024"}) {
                 const auto rx2_path=authored_root/"source/images"/(std::string(image)+".rx2");
-                if(!std::filesystem::exists(rx2_path)) { std::cerr << "Missing FE image " << rx2_path << "\n"; continue; }
-                const auto rx2_bytes=read(rx2_path);
+                if(!frontend_files.contains(rx2_path.generic_string())) { std::cerr << "Missing FE image " << rx2_path << "\n"; continue; }
+                const auto rx2_bytes=frontend_files.read(rx2_path.generic_string());
                 const auto rx2=assets::parse_rx2(rx2_bytes,rx2_path.string());
                 auto decoded=assets::decode_rx2_ui_textures(rx2_bytes,rx2_path.string());
                 if(decoded.empty()||rx2.textures.empty()) continue;
@@ -938,8 +954,8 @@ private:
             // Challenge map icons (fe_map_icons: "teleport" -> images/icons/mini_teleport.rx2), looked up as "map_icon:<name>".
             for(const char* icon:{"teleport"}) {
                 const auto rx2_path=authored_root/"source/images/icons"/(std::string("mini_")+icon+".rx2");
-                if(!std::filesystem::exists(rx2_path)) { std::cerr << "Missing map icon " << rx2_path << "\n"; continue; }
-                const auto rx2_bytes=read(rx2_path);
+                if(!frontend_files.contains(rx2_path.generic_string())) { std::cerr << "Missing map icon " << rx2_path << "\n"; continue; }
+                const auto rx2_bytes=frontend_files.read(rx2_path.generic_string());
                 const auto rx2=assets::parse_rx2(rx2_bytes,rx2_path.string());
                 auto decoded=assets::decode_rx2_ui_textures(rx2_bytes,rx2_path.string());
                 if(decoded.empty()||rx2.textures.empty()) continue;
@@ -949,8 +965,8 @@ private:
             // ==== replay editor ==== the timeline marker glyphs (DrawMarkers 0x82509298: fe/source/images/icons/<name>.rx2), "replay:<name>".
             for(const char* icon:{"marker_default","marker_glow","key_default","key_glow"}) {
                 const auto rx2_path=authored_root/"source/images/icons"/(std::string(icon)+".rx2");
-                if(!std::filesystem::exists(rx2_path)) { std::cerr << "Missing replay marker " << rx2_path << "\n"; continue; }
-                const auto rx2_bytes=read(rx2_path);
+                if(!frontend_files.contains(rx2_path.generic_string())) { std::cerr << "Missing replay marker " << rx2_path << "\n"; continue; }
+                const auto rx2_bytes=frontend_files.read(rx2_path.generic_string());
                 const auto rx2=assets::parse_rx2(rx2_bytes,rx2_path.string());
                 auto decoded=assets::decode_rx2_ui_textures(rx2_bytes,rx2_path.string());
                 if(decoded.empty()||rx2.textures.empty()) continue;
@@ -958,8 +974,8 @@ private:
                 pause_textures.push_back(std::move(decoded.front()));
             }
             // Controller glyphs for CustomButton components ("button_%s.Texture").
-            if(const auto buttons_path=retail_root/"buttons.rx2";std::filesystem::exists(buttons_path)) {
-                const auto rx2_bytes=read(buttons_path);
+            if(frontend_files.contains(buttons_path.generic_string())) {
+                const auto rx2_bytes=frontend_files.read(buttons_path.generic_string());
                 const auto rx2=assets::parse_rx2(rx2_bytes,buttons_path.string());
                 auto decoded=assets::decode_rx2_ui_textures(rx2_bytes,buttons_path.string());
                 for(std::size_t t=0;t<decoded.size()&&t<rx2.textures.size();++t) {
@@ -979,6 +995,7 @@ private:
         }
         if(const auto hud=load_movie("source/screens/hud2/trickdisplay2"))trick_display=std::make_unique<assets::TrickDisplayScreen>(hud);
         if(const auto central=load_movie("source/screens/hud2/hudcentral"))try{hud_central=std::make_unique<assets::HudCentralScreen>(central);}catch(const std::exception& e){std::cout<<"HUD_CENTRAL unavailable: "<<e.what()<<"\n";}
+        if(const auto tutorial=load_movie("source/screens/hud2/hudtutorial"))try{hud_tutorial_=std::make_unique<assets::HudTutorialScreen>(tutorial);}catch(const std::exception& e){std::cout<<"HUD_TUTORIAL unavailable: "<<e.what()<<"\n";}
         if(const auto objective=load_movie("source/screens/hud2/hudobjective2")){
             try{hud_objective=std::make_unique<assets::HudObjectiveScreen>(objective);}catch(const std::exception& e){std::cout<<"HUD_OBJECTIVE unavailable: "<<e.what()<<"\n";}
         }else std::cout<<"HUD_OBJECTIVE source movie missing\n";
@@ -986,8 +1003,8 @@ private:
             try{hud_distance=std::make_unique<assets::HudDistanceScreen>(distance);}catch(const std::exception& e){std::cout<<"HUD_DISTANCE unavailable: "<<e.what()<<"\n";}
         }else std::cout<<"HUD_DISTANCE source movie missing\n";
         // Controller glyphs for CustomButton components ("button_%s.Texture"), when the challenge map did not load them.
-        if(const auto buttons_path=retail_root/"buttons.rx2";std::filesystem::exists(buttons_path)&&fe_images.find("button_DPad_Up_hud.Texture")==fe_images.end()) {
-            const auto rx2_bytes=read(buttons_path);
+        if(frontend_files.contains(buttons_path.generic_string())&&fe_images.find("button_DPad_Up_hud.Texture")==fe_images.end()) {
+            const auto rx2_bytes=frontend_files.read(buttons_path.generic_string());
             const auto rx2=assets::parse_rx2(rx2_bytes,buttons_path.string());
             auto decoded=assets::decode_rx2_ui_textures(rx2_bytes,buttons_path.string());
             for(std::size_t t=0;t<decoded.size()&&t<rx2.textures.size();++t) {
@@ -1014,7 +1031,11 @@ private:
                 if(name=="TrickGuide")screen=std::make_unique<assets::TrickGuideScreen>(context);
                 else if(name=="MusicPlayer")screen=std::make_unique<assets::MusicPlayerScreen>(context,settings_);
                 else if(name=="GameSettings"){auto options=std::make_unique<assets::OptionsScreen>(context,*crossbar_tables,settings_);options_=options.get();screen=std::move(options);}
-                else if(name=="SkateProfileOffline")screen=std::make_unique<assets::ProfileScreen>(context);
+                else if(name=="SkateProfileOffline"){
+                    auto profile = std::make_unique<assets::ProfileScreen>(context, profile_save(), career_progression());
+                    profile->statistics=[this](bool bests){return profile_save().statistics().rows(bests,settings_.units);};
+                    screen=std::move(profile);
+                }
                 else if(name=="Extras"){auto extras=std::make_unique<assets::ExtrasScreen>(context);extras_=extras.get();screen=std::move(extras);}
                 else if(name=="MyCareerTeam"){auto team=std::make_unique<assets::TeamManagementScreen>(context);team_=team.get();screen=std::move(team);}
                 else if(name=="ReplayEditor"){auto replay=std::make_unique<assets::ReplayEditorScreen>(context,replay_model_);replay_screen_=replay.get();screen=std::move(replay);}
@@ -1105,7 +1126,7 @@ private:
                     std::cout<<"PARK_SETUP start "<<lot.name<<" / "<<t.name<<" (world "<<lot.world_stream<<", "<<t.park_file<<")\n";
                 };
                 std::error_code ec;
-                for(const auto& entry:std::filesystem::directory_iterator(authored_root/"source/images/skatepark",ec)){
+                for(const auto& entry:std::filesystem::directory_iterator(legacy_images/"skatepark",ec)){
                     if(entry.path().extension()!=".rx2")continue;
                     const auto rx2_bytes=read(entry.path());
                     const auto rx2=assets::parse_rx2(rx2_bytes,entry.path().string());
@@ -1247,7 +1268,7 @@ private:
                             auto blank=decoded.front();blank.name="cas_thumb_"+std::to_string(k);std::fill(blank.rgba.begin(),blank.rgba.end(),std::uint8_t{0});
                             pause_textures.push_back(std::move(blank));
                         }
-                        cas_logo_dir_=authored_root/"source/images/sponsor_logos";
+                        cas_logo_dir_=legacy_images/"sponsor_logos";
                         if(const auto logo=assets::decode_rx2_ui_textures(read(cas_logo_dir_/"default.rx2"),"default.rx2");!logo.empty())
                             for(std::size_t k=0;k<cas_logo_bindings_.size();++k){
                                 cas_logo_bindings_[k]={static_cast<std::uint32_t>(pause_textures.size()),logo.front().width,logo.front().height};
@@ -1293,9 +1314,7 @@ private:
         if(const auto autosave=load_movie("source/controls/autosave"))try{save_indicator_=std::make_unique<assets::SaveIndicator>(autosave);} // ==== saves ==== the save icon
             catch(const std::exception& error){std::cerr<<"SAVE_ICON "<<error.what()<<'\n';}
         if(const auto loading_context=load_movie("source/screens/main/tiploader")){loading_screen=std::make_unique<assets::LoadingScreen>(loading_context,load_movie("source/controls/autosave"));
-            // HOST placeholder: the retail screen shows five lifetime stats of the player's profile (names/format from a retail capture); there is no profile here, so a new career's zeros are shown.
-            loading_screen->set_stats({{"Groin Hits","0"},{"Total Invert Time","00:00.00 s"},{"Distance Travelled","0.0 ft"},{"Total Bail Distance","0.0 ft"},{"Total Spread Eagle Time","00:00.00 s"}});
-            loading_screen->restart();}
+        }
         pause_fe=std::make_unique<assets::PauseFrontEnd>(*crossbar,challenge_map.get());
         const auto fe_lookup=[this](std::string_view name)->const assets::AptTextureBinding*{const auto i=fe_images.find(name);return i==fe_images.end()?nullptr:&i->second;};
         if(welcome_setup){welcome_setup->textures=fe_lookup;
@@ -1442,6 +1461,10 @@ private:
     std::unique_ptr<assets::ChallengeMapScreen> challenge_map;
     std::unique_ptr<assets::PauseFrontEnd> pause_fe;
     std::unique_ptr<assets::MissionEntryScreen> entry_screen;
+    void refresh_loading_stats(){
+        const auto seed=static_cast<std::uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+        loading_screen->set_stats(profile_save().statistics().loading_rows(16,settings_.units,seed));
+    }
     std::unique_ptr<assets::LoadingScreen> loading_screen;
     // ==== saves ==== the game's save icon (autosave control's save tag), shown for each memcard write (profile and content saves
     // call save_icon::notify_write) at the place TU3's FrontEndManager+0x1A0 gave it then: the centre (Edit Skater's Finish) or
@@ -1478,6 +1501,7 @@ private:
     }
     std::unique_ptr<assets::TrickDisplayScreen> trick_display;
     std::unique_ptr<assets::HudCentralScreen> hud_central;
+    std::unique_ptr<assets::HudTutorialScreen> hud_tutorial_;
     std::unique_ptr<assets::HudObjectiveScreen> hud_objective;
     std::unique_ptr<assets::HudDistanceScreen> hud_distance;
     assets::FreeSkateOptionsModel freeskate_model;

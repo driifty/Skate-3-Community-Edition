@@ -988,6 +988,7 @@ void CasSession::save_record() {
         auto cac = profile->skaters().value_or(CacBackEndData{});
         auto& slot = cac.records[0];
         if (!slot || !slot->unparsed.empty()) slot = CacRecordData::fresh(record.male);
+        const bool prior_gender = slot->male;
         const auto old_parts = slot->installed;
         const bool look = record_to_save(record, *slot, parts, attrib);
         std::string recipe = "unchanged";
@@ -1003,6 +1004,11 @@ void CasSession::save_record() {
             }
         }
         profile->set_skaters(cac);
+        // FrontEndState_CaC::UpdateStatsAndAchievements 82603128 and PartCount 82DDF2E0.
+        auto& stats = profile->statistics();
+        if (prior_gender != slot->male) stats.add(Statistic::gender_changes, 1.f);
+        const auto board_count = slot->owned[skate_board].size() + (slot->installed[skate_board].valid() ? 1u : 0u);
+        stats.set(Statistic::boards_owned, static_cast<float>(board_count));
         profile->write();
         from_save = true;
         std::cout << "CAS_SAVE slot 0 written to " << profile->path().string() << " (recipe " << recipe << ")\n";

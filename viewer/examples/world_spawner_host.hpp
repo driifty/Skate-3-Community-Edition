@@ -197,14 +197,17 @@ inline sa::ParkBudget compute_budget(const std::vector<std::string>& candidates)
     static std::vector<std::uint64_t> models, selection;
     models.clear();
     selection.clear();
-    const auto live = hooks.live ? hooks.live() : std::vector<Prop>{};
+    // The DmoSimManager's set holds only the null-locator spawns (82883828 inserts only those, 82883918..82883988; 5.16), so the
+    // world objects (a locator: the district's own props, research/WORLD_DMOS.md, and SKATER.P-restored ones) are not counted.
+    auto live = hooks.live ? hooks.live() : std::vector<Prop>{};
+    std::erase_if(live, [](const Prop& p) { return p.locator != 0; });
     for (const auto& p : live) if (const auto* r = item_named(p.name)) models.push_back(r->id);
     for (const auto& n : candidates) if (const auto* r = item_named(n)) selection.push_back(r->id);
     sa::ParkBudgetInput in;
     in.limits = budget.limits;
     in.park_models = models;
     in.selection = selection;
-    in.dmo_count = static_cast<std::uint32_t>(live.size()); // S2[1] DmoSim+0x1908 (INFERRED: the placed props)
+    in.dmo_count = static_cast<std::uint32_t>(live.size()); // S2[1] DmoSim+0x1908 (INFERRED: the placed props spawned with the null locator id)
     in.movable_dmo_models = 0;                               // PROVISIONAL, as the park editor port
     return sa::compute_park_budget(budget.costs, budget.assets, in);
 }

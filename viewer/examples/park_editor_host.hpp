@@ -24,7 +24,14 @@ namespace sa = skate3::assets;
 inline std::unique_ptr<sa::GodHand> hand;
 inline std::array<sa::GodHandTuning, 4> tunings{};
 inline bool tuned = false;
-inline std::set<sa::GodHandHandle> hidden;                    // pieces / objects held in the editor (drawn as the held copy instead)
+inline std::set<sa::GodHandHandle> hidden;
+// ==== career chain ==== the skate.Park tutorial scripts' editor controls (ObjectDropper / Terrain Lua natives, research/CAREER_CHAIN.md):
+// Terrain.Lock / LockTerrainPiecesInVolume pieces cannot be picked up or deleted; ObjectDropper.SetCatalogFilter limits the catalogue
+// to the listed models; ObjectDropper.SetCachedOrientation turns new catalogue items to a locator's axes. INFERRED semantics (the
+// TU3 manager behind the bindings at 0x823237E0.. has no recovered symbols); cleared when a challenge ends.
+inline std::set<sa::GodHandHandle> locked;
+inline std::optional<std::set<std::uint64_t>> catalog_filter;
+inline std::optional<std::array<std::array<float, 3>, 3>> cached_orientation;                    // pieces / objects held in the editor (drawn as the held copy instead)
 struct NewItem { std::uint64_t recipe = 0; std::array<float, 3> tint{1, 1, 1}; bool terrain = true; };
 inline std::map<sa::GodHandHandle, NewItem> fresh;           // held items that are not in the park yet (catalogue / clones)
 inline sa::GodHandHandle next_fresh = 0x40000000u;
@@ -527,6 +534,7 @@ inline std::optional<std::set<std::uint64_t>> world_dmo_models;
 // host makes it a falling rigid body (dmo_physics.hpp); its rows follow the body until it freezes.
 inline std::function<void(std::uint32_t serial)> dmo_committed;
 inline std::string catalogue_row_hidden(const sa::DropperCatalogItem& item, int world_mode) {
+    if (catalog_filter && !catalog_filter->count(item.id)) return "ObjectDropper.SetCatalogFilter (challenge)";
     if (item.terrain && world_mode != 0) return "terrain outside a park world";
     if (!item.terrain && world_mode != 0 && world_mode != 1) return "no DMO rows in this mode";
     if (!item.terrain && world_mode == 1 && world_dmo_models && !world_dmo_models->count(item.arena_id)) // 82BF3BD8(db, row) = the LOD arena id (I)
@@ -715,49 +723,56 @@ struct RibbonSettings {
 };
 struct TerrainVi { std::uint32_t type = 0, index = 0; std::uint64_t recipe = 0, spline = 0; RibbonSettings ribbon; };
 inline std::vector<TerrainVi> terrain_vi;
+// The visualindicators settings of one ribbon_indicator (its field 66FC5F54E2D8B317): what SplineIndicator::Update 0x827B1B70 reads
+// (see RibbonSettings). Also used for the challenge sign-up indicators (tools/deck_viewer/main.cpp, research/CHALLENGE_SIGNUP_CHARACTERS.md).
+inline RibbonSettings ribbon_settings_of(const sa::AttribDatabase& db, const sa::AttribCollection& indicator) {
+    const auto refspec = [&](const sa::AttribCollection& c, std::uint64_t field) -> std::uint64_t {
+        const auto f = db.resolve_field(c, field);
+        return f && f->value && f->value->raw.size() >= 24 ? f->value->refspec().key : 0;
+    };
+    RibbonSettings s;
+    const auto key = refspec(indicator, 0x66FC5F54E2D8B317ull);
+    const auto* vi = key ? db.find_collection(0x2F57F64DD2B4F257ull, key) : nullptr;
+    if (!vi) return s;
+    const auto word = [](std::span<const std::uint8_t> raw, std::size_t i) {
+        return std::bit_cast<float>(std::uint32_t{raw[4 * i]} << 24 | std::uint32_t{raw[4 * i + 1]} << 16 | std::uint32_t{raw[4 * i + 2]} << 8 | raw[4 * i + 3]);
+    };
+    const auto number = [&](std::uint64_t field) -> std::optional<float> {
+        const auto f = db.resolve_field(*vi, field);
+        if (!f || !f->value || f->value->raw.size() < 4) return std::nullopt;
+        return f->value->as_float();
+    };
+    const auto flag = [&](std::uint64_t field) {
+        const auto f = db.resolve_field(*vi, field);
+        return f && f->value && !f->value->raw.empty() && f->value->raw[0] != 0;
+    };
+    const auto graph = db.resolve_field(*vi, 0x51573D0DA2F211E1ull);
+    const auto w60 = number(0x284E9294277D21DCull), w64 = number(0xA6313118DF989363ull);
+    const auto i68 = number(0x031DE0F2619E2697ull), i92 = number(0x1643BB6ADCDC41ADull);
+    if (!graph || !graph->value || graph->value->raw.size() < 32 || !w60 || !w64 || !i68 || !i92) return s;
+    for (std::size_t k = 0; k < 4; ++k) s.graph[k] = word(graph->value->raw, 4 + k);
+    s.half_width = (*w64 * 0.5f + *w60 * 0.5f) * 0.5f;
+    s.intensity = {*i68, *i92};
+    s.cross = flag(0x5D92E494915216BDull);
+    s.flicker = flag(0x73C438B920B596A9ull);
+    const auto int16 = [&](std::uint64_t field, int fallback) {
+        const auto f = db.resolve_field(*vi, field);
+        if (!f || !f->value || f->value->raw.size() < 2) return fallback;
+        return static_cast<int>(static_cast<std::int16_t>(std::uint16_t{f->value->raw[0]} << 8 | f->value->raw[1]));
+    };
+    s.samples = int16(0x4FFE9C7FA608319Cull, 10);
+    s.chunks = int16(0x445E0BFC57EC196Bull, 1);
+    s.jitter = {number(0x9E86CDA499416E79ull).value_or(0.f), number(0x7AD41C916657963Aull).value_or(0.f)};
+    s.valid = true;
+    return s;
+}
 inline void load_terrain_vi(const sa::AttribDatabase& db) {
     terrain_vi.clear();
     const auto refspec = [&](const sa::AttribCollection& c, std::uint64_t field) -> std::uint64_t {
         const auto f = db.resolve_field(c, field);
         return f && f->value && f->value->raw.size() >= 24 ? f->value->refspec().key : 0;
     };
-    const auto ribbon_settings = [&](const sa::AttribCollection& indicator) {
-        RibbonSettings s;
-        const auto key = refspec(indicator, 0x66FC5F54E2D8B317ull);
-        const auto* vi = key ? db.find_collection(0x2F57F64DD2B4F257ull, key) : nullptr;
-        if (!vi) return s;
-        const auto word = [](std::span<const std::uint8_t> raw, std::size_t i) {
-            return std::bit_cast<float>(std::uint32_t{raw[4 * i]} << 24 | std::uint32_t{raw[4 * i + 1]} << 16 | std::uint32_t{raw[4 * i + 2]} << 8 | raw[4 * i + 3]);
-        };
-        const auto number = [&](std::uint64_t field) -> std::optional<float> {
-            const auto f = db.resolve_field(*vi, field);
-            if (!f || !f->value || f->value->raw.size() < 4) return std::nullopt;
-            return f->value->as_float();
-        };
-        const auto flag = [&](std::uint64_t field) {
-            const auto f = db.resolve_field(*vi, field);
-            return f && f->value && !f->value->raw.empty() && f->value->raw[0] != 0;
-        };
-        const auto graph = db.resolve_field(*vi, 0x51573D0DA2F211E1ull);
-        const auto w60 = number(0x284E9294277D21DCull), w64 = number(0xA6313118DF989363ull);
-        const auto i68 = number(0x031DE0F2619E2697ull), i92 = number(0x1643BB6ADCDC41ADull);
-        if (!graph || !graph->value || graph->value->raw.size() < 32 || !w60 || !w64 || !i68 || !i92) return s;
-        for (std::size_t k = 0; k < 4; ++k) s.graph[k] = word(graph->value->raw, 4 + k);
-        s.half_width = (*w64 * 0.5f + *w60 * 0.5f) * 0.5f;
-        s.intensity = {*i68, *i92};
-        s.cross = flag(0x5D92E494915216BDull);
-        s.flicker = flag(0x73C438B920B596A9ull);
-        const auto int16 = [&](std::uint64_t field, int fallback) {
-            const auto f = db.resolve_field(*vi, field);
-            if (!f || !f->value || f->value->raw.size() < 2) return fallback;
-            return static_cast<int>(static_cast<std::int16_t>(std::uint16_t{f->value->raw[0]} << 8 | f->value->raw[1]));
-        };
-        s.samples = int16(0x4FFE9C7FA608319Cull, 10);
-        s.chunks = int16(0x445E0BFC57EC196Bull, 1);
-        s.jitter = {number(0x9E86CDA499416E79ull).value_or(0.f), number(0x7AD41C916657963Aull).value_or(0.f)};
-        s.valid = true;
-        return s;
-    };
+    const auto ribbon_settings = [&](const sa::AttribCollection& indicator) { return ribbon_settings_of(db, indicator); };
     for (const auto& c : db.collections()) {
         const auto* recipe = c.own(0xBCFAA75D7A7A5918ull);
         if (!recipe || recipe->raw.size() < 8) continue;
@@ -1307,11 +1322,11 @@ inline sa::ParkEditModel::Sim make_sim(skate3::viewer::DebugViewer& viewer, std:
     s.set_preview = [](bool on) { if (hand) hand->set_preview(on); };                                                     // 8288DB00
     s.holding = [] { return hand && hand->holding(); };
     s.has_hover = [] { return hand && hand->hover().has_value(); };
-    s.pick_up = [] { return hand && hand->pick_up_hover(); };
+    s.pick_up = [] { if (hand && hand->hover() && locked.count(hand->hover()->handle)) return false; return hand && hand->pick_up_hover(); };
     s.place = [] { return hand && hand->place(); };
     s.cancel = [] { if (hand) hand->cancel(); };
     s.delete_held = [] { return hand && hand->delete_held(); };
-    s.delete_hover = [] { return hand && hand->delete_hover(); };
+    s.delete_hover = [] { if (hand && hand->hover() && locked.count(hand->hover()->handle)) return false; return hand && hand->delete_hover(); };
     // The catalogue preview (825D15C8 -> 0x82888FE8): the item is created as a held "fresh" item at the cursor (provider vt+24 with
     // the catalogue tint: the palette default, 0x828662B8) and shown in the preview pose; A keeps it (the FE's cat+16).
     s.preview = [&viewer](const std::string& asset, bool unlocked) {
@@ -1320,7 +1335,9 @@ inline sa::ParkEditModel::Sim make_sim(skate3::viewer::DebugViewer& viewer, std:
         if (!r) { std::cout << "PARK_EDITOR preview: no recipe for " << asset << '\n'; return false; }
         const auto h = next_fresh++;
         fresh[h] = {r->id, default_tint(r->id), r->terrain};
-        const auto item = item_of(viewer, h, r->terrain ? 1 : 0, r->id, sa::ParkRows{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, hand->cursor_position()}});
+        sa::ParkRows start{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, hand->cursor_position()}};
+        if (cached_orientation) for (int a = 0; a < 3; ++a) start[a] = (*cached_orientation)[a]; // ObjectDropper.SetCachedOrientation
+        const auto item = item_of(viewer, h, r->terrain ? 1 : 0, r->id, start);
         if (!hand->hold_preview(item, unlocked)) { fresh.erase(h); return false; }
         if (r->terrain) park_session::park.take_terrain_key(); // provider vt+24 0x8287BD28: AddPiece(ghost 1) takes a serial
         const auto f = hand->held_frame();

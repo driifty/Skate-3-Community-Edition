@@ -24,7 +24,7 @@ PredicateResult evaluate_map_filter(const Mission& mission,const MapFilter& filt
  lua_newtable(state);lua_newtable(state);
  // Numeric values are read from original challenge_global_data templates;
  // names correspond to the original map_filter predicates using those types.
- const std::pair<const char*,int> types[]={{"Tutorial",0},{"OneUp",32},{"OwnTheSpot",9},{"Film",7},{"SpotPhoto",38},{"DeathRace",19},{"Follow",23},{"HallOfMeat",31},{"OwnTheLot",52},{"Street",8},{"Vert",15},{"SKATE",4},{"AnywherePhoto",37},{"AnywhereFilm",39}};
+ const std::pair<const char*,int> types[]={{"Tutorial",0},{"OneUp",32},{"OwnTheSpot",9},{"Film",7},{"SpotPhoto",38},{"DeathRace",19},{"Follow",23},{"HallOfMeat",31},{"HallOfMeatBattle",33},{"OwnTheLot",52},{"Street",8},{"Vert",15},{"SKATE",4},{"AnywherePhoto",37},{"AnywhereFilm",39}};
  for(const auto& [name,value]:types){lua_pushinteger(state,value);lua_setfield(state,-2,name);}
  lua_setfield(state,-2,"eChallengeTypes");lua_setglobal(state,"Challenge");
  if(luaL_loadbuffer(state,filter.source.data(),filter.source.size(),filter.id.c_str())||lua_pcall(state,0,1,0))result.error=lua_tostring(state,-1)?lua_tostring(state,-1):"Map filter failed";

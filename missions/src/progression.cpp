@@ -11,6 +11,7 @@ void CareerProgression::apply(const std::vector<ProgressionOperation>& operation
         else if(op.method=="ChallengeStatus.DeactivateChallenge")available_.erase(op.target);
         else if(op.method=="Actions.ActivateAction")actions_.insert(op.target);
         else if(op.method=="SignUp.SetAutoSignUp")auto_signup_=op.target; // the next sign-up to open (completion scripts)
+        else if(op.method=="Unlock.UnlockProgressionReward")rewards_.push_back(op.target); // reward unlock not ported: recorded for the log
         else throw std::runtime_error("Unsupported career operation: "+op.method);
     }
 }

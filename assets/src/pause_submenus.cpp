@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Native sides of the pause crossbar's offline submenus (evidence: research/PAUSE_SUBMENUS.md).
 #include "skate3/assets/pause_submenus.hpp"
+#include "skate3/assets/profile_save.hpp"
+#include "skate3/assets/cas_sources.hpp"
 #include "skate3/assets/apt_script.hpp"
 #include "skate3/assets/attrib_vlt.hpp"
 #include "skate3/assets/save_hooks.hpp"
@@ -280,20 +282,35 @@ std::optional<AptValue> CreditsScreen::native(std::string_view object, std::stri
 }
 
 // ================================================================ Profile: Career
-ProfileScreen::ProfileScreen(std::shared_ptr<const AptMovieContext> movie) : RetailScreen(std::move(movie), "SkateProfileOffline", {"Progression", "Stats"}) {}
-void ProfileScreen::load() {
-    loaded_ = true;
-    for (const auto& r : read_records(data_dir / "profile.txt")) {
-        if (r.size() < 2) continue;
-        (r[0] == "stat" ? stats_ : bests_).push_back(r[1]);
+ProfileScreen::ProfileScreen(std::shared_ptr<const AptMovieContext> movie, ProfileSave& profile, ProfileProgression progression)
+    : RetailScreen(std::move(movie), "SkateProfileOffline", {"Progression", "Stats"}),
+      profile_(profile), progression_(std::move(progression)) {}
+
+void ProfileScreen::on_prepare() {
+    board_sales_ = 0;
+    if (const auto* rewards = profile_.leaf(save_tag::career_group, kSaveRewardDataTag); rewards && rewards->version == 1) {
+        try { board_sales_ = decode_save_reward_data(*rewards).total_board_sales(); }
+        catch (const std::exception& error) { events.push_back(error.what()); }
     }
-    for (const auto& r : read_records(data_dir / "progression.txt")) {
-        if (r[0] == "career" && r.size() >= 3) career_ = {r[1], r[2]};
-        else if (r[0] == "challenges" && r.size() >= 4) challenges_ = {r[1], r[2], std::atoi(r[3].c_str())};
-        else if (r[0] == "milestone" && r.size() >= 6) milestones_.push_back({r[1], r[2], 0, {r[3] == "1", r[4] == "1", r[5] == "1"}});
-        else if (r[0] == "group" && r.size() >= 5) groups_.push_back({r[2], r[3], std::atoi(r[4].c_str())});
+    status_.reset();
+    try { status_ = profile_.challenge_status(); }
+    catch (const std::exception& error) { events.push_back(error.what()); }
+
+    milestones_.clear();
+    groups_.clear();
+    std::optional<NativeUnlockChunk> unlocks;
+    try { unlocks = profile_.unlocks(); }
+    catch (const std::exception& error) { events.push_back(error.what()); }
+    const auto sources = cas_sources();
+    for (const auto& row : progression_.rows) {
+        if (row.unlock) {
+            const auto& [category, name] = *row.unlock;
+            const auto id = native_unlock_name_hash(name);
+            const bool admitted = (unlocks && unlocks->contains(category, id)) || (sources && sources->dlc_granted(category, id));
+            if (!admitted) continue;
+        }
+        (row.milestone ? milestones_ : groups_).push_back(&row);
     }
-    if (milestones_.empty()) events.push_back("Profile: no private/menu/progression.txt (run tools/menus/export_menu_data.py)");
 }
 void ProfileScreen::on_open() { tab_ = 0; queue_state(5); }
 bool ProfileScreen::on_input(FeInput in) { // ReceiveInput 0x8264C608
@@ -309,42 +326,45 @@ bool ProfileScreen::on_input(FeInput in) { // ReceiveInput 0x8264C608
     return false;
 }
 std::optional<AptValue> ProfileScreen::native(std::string_view object, std::string_view method, std::span<const AptValue> args) {
-    static constexpr std::array<std::int64_t, 6> kMilestones{15000, 50000, 100000, 300000, 600000, 1000000}; // progression_action milestone_*
     if (object == "Progression") {
-        if (method == "GetSummaryGroupData") { // 0x825B0AC0
-            // Milestone row: title, icon, board sales, target, skater / park / challenge icon flags, locked. Challenge row: title,
-            // icon, total, completed, killed total, killed (no career save: nothing completed; the killed counter is not traced).
+        const auto challenge = [&](const ProfileProgression::Row& row) {
+            const auto count = row.counts(status_ ? &*status_ : nullptr);
+            return array({AptValue::of(row.title), AptValue::of(row.icon), AptValue::of(count.total),
+                          AptValue::of(count.completed), AptValue::of(count.killable), AptValue::of(count.killed)});
+        };
+        const auto milestone = [&](const ProfileProgression::Row& row, bool locked) {
+            return array({AptValue::of(row.title), AptValue::of(row.icon), AptValue::of(static_cast<double>(board_sales_)),
+                          AptValue::of(static_cast<double>(row.target)), AptValue::of(row.icons[0]), AptValue::of(row.icons[1]),
+                          AptValue::of(row.icons[2]), AptValue::of(locked)});
+        };
+        if (method == "GetSummaryGroupData") { // 825B0AC0
             std::vector<AptValue> milestones, challenges;
-            for (std::size_t m = 0; m < milestones_.size() && m < kMilestones.size(); ++m) {
-                const auto& row = milestones_[m];
-                const bool locked = m > 0 && board_sales < kMilestones[m - 1]; // INFERRED: a milestone opens when the previous one is reached
-                milestones.push_back(array({AptValue::of(row.title), AptValue::of(row.icon), AptValue::of(static_cast<double>(board_sales)),
-                                            AptValue::of(static_cast<double>(kMilestones[m])), AptValue::of(row.icons[0]), AptValue::of(row.icons[1]),
-                                            AptValue::of(row.icons[2]), AptValue::of(locked)}));
+            for (std::size_t i = 0; i < milestones_.size(); ++i) {
+                // Current milestone follows the saved board sales here. TU3 also consults Observatory action state.
+                const bool locked = i > 0 && board_sales_ < milestones_[i - 1]->target;
+                milestones.push_back(milestone(*milestones_[i], locked));
             }
-            for (const auto& row : groups_)
-                challenges.push_back(array({AptValue::of(row.title), AptValue::of(row.icon), AptValue::of(row.total), AptValue::of(0), AptValue::of(0), AptValue::of(0)}));
+            for (const auto* row : groups_) challenges.push_back(challenge(*row));
             return array({array(std::move(milestones)), array(std::move(challenges))});
         }
-        if (method == "GetOverallCareerData")
-            return array({AptValue::of(career_.title), AptValue::of(career_.icon), AptValue::of(static_cast<double>(board_sales)),
-                          AptValue::of(static_cast<double>(kMilestones.back())), AptValue::of(false), AptValue::of(false), AptValue::of(false), AptValue::of(false)});
-        if (method == "GetOverallChallengeData") return array({AptValue::of(challenges_.title), AptValue::of(challenges_.icon), AptValue::of(challenges_.total), AptValue::of(0)});
+        if (method == "GetOverallCareerData") return milestone(progression_.overall_career, false);
+        if (method == "GetOverallChallengeData") return challenge(progression_.overall_challenges);
         if (method == "GetMilestoneDotData") {
             std::vector<AptValue> dots;
-            for (std::size_t m = 0; m < kMilestones.size(); ++m)
-                dots.push_back(array({AptValue::of(static_cast<double>(m + 1) / static_cast<double>(kMilestones.size())), AptValue::of(static_cast<double>(kMilestones[m]))}));
+            for (std::size_t i = 0; i < milestones_.size(); ++i) {
+                const auto position = static_cast<float>(i + 1) / static_cast<float>(milestones_.size());
+                dots.push_back(array({AptValue::of(static_cast<double>(position)), AptValue::of(static_cast<double>(milestones_[i]->target))}));
+            }
             return array(std::move(dots));
         }
     }
     if (object == "Stats") {
-        auto chunk = [&](const std::vector<std::string>& titles) {
+        if (method == "GetStatsChunk" || method == "GetPersonalBestChunk") {
             std::vector<AptValue> rows;
-            for (const auto& t : titles) rows.push_back(array({AptValue::of(t), AptValue::of("#0")})); // no career save: zero values
+            if (statistics) for (const auto& [title, value] : statistics(method == "GetPersonalBestChunk"))
+                rows.push_back(array({AptValue::of(title), AptValue::of("#" + value)}));
             return array(std::move(rows));
-        };
-        if (method == "GetStatsChunk") return chunk(stats_);
-        if (method == "GetPersonalBestChunk") return chunk(bests_);
+        }
         if (method == "GetCareerProfileSelectedTab") return AptValue::of(tab_);
     }
     if (object == "ScreenManager" && method == "CalculateFontHeight") return AptValue::of(24);

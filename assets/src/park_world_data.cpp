@@ -516,4 +516,16 @@ std::optional<ParkRows> choose_screenshot_camera(std::span<const ParkLocation> l
     return chosen;
 }
 
+
+std::vector<ParkLocation> load_group_locations(const std::filesystem::path& content_dir, std::string_view group) {
+    std::vector<ParkLocation> out;
+    try {
+        WorldArchive world(WorldStreamLocation{content_dir / "missions.big", "data/content/missions/" + std::string(group)});
+        world.for_each_asset("Sim", 0, [&](const StreamAsset& asset) {
+            if (!is_rx2(asset.data)) return;
+            try { for (auto& l : parse_arena_locations(asset.data)) out.push_back(std::move(l)); } catch (const std::exception&) {}
+        });
+    } catch (const std::exception&) {}
+    return out;
+}
 } // namespace skate3::assets

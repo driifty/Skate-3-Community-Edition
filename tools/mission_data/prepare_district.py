@@ -110,7 +110,7 @@ def main():
             entry=json.loads(line)
             if entry['class'] in ('ribbon_indicator','ribbon_spline'):
                 ribbon_fields[(entry['class'],entry['key'])]=entry['fields']
-    out=bytearray(b'S3MIS017');provenance=[];stats=collections.Counter();warnings=[]
+    out=bytearray(b'S3MIS020');provenance=[];stats=collections.Counter();warnings=[]
     def u32(n):out.extend(struct.pack('<I',n))
     def text(s):
         b=(s or '').encode('utf-8');u32(len(b));out.extend(b)
@@ -262,6 +262,21 @@ def main():
         # extra) then the exit locator name as an offset into the challenge's own local-data string pool (challenge_local_data/<id>.bin);
         # TeleporterTrigger (16 bytes): pool offset of "<stream>|<volume>|0x<id>", 0, then the trigger volume's instance id.
         teleport=None;volumes=list(d['triggers'])
+        # S3MIS020: trigger volumes the objective / hint scripts name by GUID but the challenge record does not carry (they live in the
+        # world's own stream: film_univ_09's tut_univ_01_spotvolume_* / target / error volumes, DIY Skate Park's spot / target volumes).
+        # Joined by id from the export's trigger index, the same way the teleport entry volumes are.
+        script_ids=set()
+        for v in d['objectives']:
+            src=((v['fields'].get('Hash_E13D9C326E4D98D5') or {}).get('value') or {})
+            for m in re.finditer('["'+"'"+']([0-9]{17,20})["'+"'"+']',src.get('source','') if isinstance(src,dict) else ''):
+                n=int(m.group(1))
+                if n<2**64:script_ids.add('%016x'%n)
+        have={v['id'].lower() for v in volumes}
+        missing_ids=sorted(i for i in script_ids-have)
+        if missing_ids:
+            index={v['id'].lower():v for v in triggers_index()}
+            for i in missing_ids:
+                if i in index:volumes.append(index[i]);stats['script_volumes_joined']+=1
         local_fields=(d.get('local_data') or [{'fields':{}}])[0]['fields']
         exits=local_fields.get('TeleportExitLocation',{}).get('value') or []
         if exits:
@@ -309,6 +324,33 @@ def main():
                 stats['verified_source_payloads']+=1
             text(label);text(source);text(field.get('source',''))
             stats['original_source_predicates']+=bool(source)
+            # RECOVERED TU3 constructor rule: cChallengeObjective starts with HUD row type 1
+            # (checkbox); Hash_2B245EC6D20A64AA > 1 changes it to 0 (fraction/value).
+            # Preserve the authored raw Int16 decision per objective instead of inferring it
+            # from mission family or ID. The hash's full semantic name is still unresolved.
+            row_type=objective['fields'].get('Hash_2B245EC6D20A64AA',{}).get('value')
+            if row_type is not None and (not isinstance(row_type,int) or isinstance(row_type,bool) or not 0<=row_type<=32767):
+                raise ValueError('Invalid objective HUD row Int16: '+row['id']+'/'+objective['name'])
+            checkbox_row=row_type is None or row_type<=1
+            u32(checkbox_row)
+            stats['hud_checkbox_rows' if checkbox_row else 'hud_fraction_rows']+=1
+            # RECOVERED schema type: Hash_D7332063BE5CC0EB is eTriggerActivationMode.
+            # Preserve presence separately from its raw value; mode 5 has sequence-begin/complete behavior.
+            activation_field=objective['fields'].get('Hash_D7332063BE5CC0EB',{}).get('value')
+            activation_mode=None
+            if isinstance(activation_field,dict):
+                words=activation_field.get('u32_words') or []
+                if words:activation_mode=words[0]
+                elif activation_field.get('raw_hex'):
+                    raw=bytes.fromhex(activation_field['raw_hex'])
+                    if len(raw)!=4:raise ValueError('Invalid objective activation-mode width: '+row['id']+'/'+objective['name'])
+                    activation_mode=int.from_bytes(raw,'big')
+            elif isinstance(activation_field,int) and not isinstance(activation_field,bool):activation_mode=activation_field
+            if activation_mode is not None and not 0<=activation_mode<=0xffffffff:
+                raise ValueError('Invalid objective activation mode: '+row['id']+'/'+objective['name'])
+            u32(activation_mode is not None);u32(activation_mode or 0)
+            stats['objectives_with_activation_mode']+=activation_mode is not None
+            if activation_mode==5:stats['sequence_gated_objectives']+=1
         # Retain initial Owned group membership without claiming native group scheduling.
         fields=(d.get('global_data') or {}).get('fields',{})
         owned=fields.get('ObjectivesOwned',{}).get('value',[])
@@ -321,12 +363,88 @@ def main():
             for ref2 in group['fields'].get('Objectives',{}).get('value',[]):
                 if ref2['key'] in bykey:indices.append(bykey[ref2['key']])
                 else:warnings.append({'id':row['id'],'issue':'Owned objective unresolved','key':ref2['key']})
+        if not owned and row['template']=='tutorial':
+            # S3MIS020: the tutorials stategraph builds its group with Objectives.MakeObjectives (make_objectives/stateenter 13b8b85d), not
+            # MakeObjectivesFromGroup('ObjectivesOwned'): a tutorial lists its objectives directly in challenge_global_data.Objectives
+            # (tut_skpk_01..05). INFERRED: that list is the group the tutorial completes on.
+            for ref2 in fields.get('Objectives',{}).get('value',[]) or []:
+                if isinstance(ref2,dict) and ref2.get('key') in bykey:indices.append(bykey[ref2['key']]);stats['direct_objective_list_rows']+=1
         u32(len(indices))
         for i in indices:u32(i)
         u32(teleport is not None)
         if teleport:
             text(teleport['world']);text(teleport['stream']);text(teleport['locator']);floats([v for r in teleport['matrix'] for v in r])
             out.extend(struct.pack('<Q',int(teleport['volume'],16)))
+        # S3MIS020 (career chain): the challenge's world collection (dist_startpark_progression: which park layout the
+        # stream is entered as), challenges.ObjectiveFlow and each objective's DisplayInHUD, activation presentation events
+        # and FailureObjectives callbacks.
+        text(row.get('world') or '')
+        # The challenge's missions.big asset group (data/content/missions/<group>/, its tDMOData props): INFERRED from the Location locator
+        # name, <group>_challengelocator_NN (film_univ_09 -> tut_univ_01, whose objectives and volumes carry the same prefix).
+        location_name=(fields.get('Location') or {}).get('value',{}).get('locator','') if isinstance((fields.get('Location') or {}).get('value'),dict) else ''
+        group_match=re.match(r'(.+?)_challengelocator_\d+$',location_name or '',re.I)
+        text(group_match.group(1).lower() if group_match else row['id'])
+        # RECOVERED: challenges.ObjectiveFlow (attrib key CE53161A0E754F51, getter 82C5FEE0) = tObjectiveFlow {type, count}, handed to
+        # cChallengeObjectivesManager::AddObjectiveChallenge 82C71270 and read by cChallengeObjectiveGroup::ActivateObjectives 82C6D168.
+        flow=(fields.get('Hash_CE53161A0E754F51') or fields.get('ObjectiveFlow') or {}).get('value') or {}
+        flow_words=flow.get('u32_words') if isinstance(flow,dict) else None
+        if flow_words and len(flow_words)==2:u32(flow_words[0]);u32(flow_words[1]);stats['objective_flow_type_%d'%flow_words[0]]+=1
+        else:u32(0);u32(1);stats['objective_flow_default']+=1
+        bank_heaps={}
+        def bank_string(record_id,word):
+            # tChallengePresentationEvent arguments: 16 = no string; otherwise an offset into the record's vault string pool
+            # (raw/db/<bank>.bin, the same pool the objective's source pointer indexes).
+            if word==16:return ''
+            bank=record_id.split('::')[0]
+            if bank not in bank_heaps:
+                path=root/'raw/db'/(bank+'.bin');bank_heaps[bank]=path.read_bytes() if path.is_file() else b''
+            heap=bank_heaps[bank]
+            if 0<=word<len(heap):
+                end=heap.find(0,word)
+                if end>word:
+                    try:return heap[word:end].decode('utf-8')
+                    except UnicodeDecodeError:pass
+            return '#'+str(word)
+        def events(record,key):
+            values=record['fields'].get(key,{}).get('value') or []
+            u32(len(values))
+            for e in values:
+                w=e.get('u32_words') or [0,16,16,0]
+                u32(w[0]);text(bank_string(record['id'],w[1]));text(bank_string(record['id'],w[2]))
+                stats['presentation_events']+=1
+        failures={v['id'].split('/')[-1]:v for v in d['objectives'] if v['class']=='challenge_failure_objective'}
+        for objective in objectives:
+            shown=objective['fields'].get('Hash_014F34B886D669A4',{}).get('value') # DisplayInHUD (audit 2026-11-09, accessor 0x8264A850)
+            u32(isinstance(shown,bool));u32(shown is True)
+            # RECOVERED (DoFullCompletionTest 0x82C752A8): attrib B053106604767956 == 1 runs the hint and failure callbacks before the
+            # completion predicate; otherwise completion runs first and they run only while it is not complete. Absent = 0.
+            u32(objective['fields'].get('Hash_B053106604767956',{}).get('value') is True)
+            events(objective,'Hash_E73C9CF0F75A6FCD') # ActivationEvents (accessor 0x82C5F9E8 reads key E73C9CF0F75A6FCD)
+            # RECOVERED (cChallengeObjective ctor 0x82C726E8, loop at 0x82C731A8): ECAEB8E619A68AF3 fills the objective's +552 list,
+            # which only ExecuteHintObjectives 0x82C755B8 runs: the first callback returning true starts its presentation group (the
+            # callout / speech); none fails the objective. The FailureObjectives list is key 40D40861DD9A6CC6 (Num_FailureObjectives
+            # 0x82C5FB90), empty for the career chain; it is not packed yet.
+            refs=objective['fields'].get('Hash_ECAEB8E619A68AF3',{}).get('value') or [] # hint objectives
+            resolved=[failures[r['key']] for r in refs if r.get('key') in failures]
+            if len(resolved)!=len(refs):warnings.append({'id':row['id'],'issue':'Hint objective unresolved','objective':objective['name']})
+
+            u32(len(resolved))
+            for f in resolved:
+                field=f['fields'].get('Hash_E13D9C326E4D98D5',{});value=field.get('value',{});source=value.get('source','') if isinstance(value,dict) else ''
+                if source:
+                    paths=[root/name for name in field.get('logic',[]) if name.startswith('logic/source/')]
+                    assert paths and any(path.read_bytes()==source.encode('utf-8') for path in paths),(row['id'],f['id'],'failure source bytes differ')
+                text(f['name']);text(source);events(f,'Hash_BD96B775B855E129')
+                stats['hint_objectives']+=1
+            # RECOVERED: FailureObjectives = attrib 40D40861DD9A6CC6 (Num_FailureObjectives 0x82C5FB90), inline script handlers
+            # (source + two text slots); EvaluateFailureObjectives 0x82C75490 returns the first that is true -> objectivefailed
+            # (message 0x2DB67C46). Slot 12 is the failure text GetObjectiveFailureHALText returns ("Hit the hip!"); empty for the FTLs.
+            failure_values=objective['fields'].get('Hash_40D40861DD9A6CC6',{}).get('value') or []
+            u32(len(failure_values))
+            for k,fv in enumerate(failure_values):
+                text(objective['name']+'_failure_'+str(k));text(fv.get('source','') if isinstance(fv,dict) else '')
+                text(((fv.get('strings_at_offsets') or {}).get('12','')) if isinstance(fv,dict) else '')
+                stats['failure_objectives']+=1
     # Map teleports are fe_locations, separate from mission definitions.
     map_locations=[]
     for row in collections_rows:
@@ -371,7 +489,9 @@ def main():
                 parsed=record['_root']/Path(logic).with_suffix('.json')
                 if parsed.exists():handlers[record['name']]={'source':logic,'calls':calls(read(parsed)['prototype']),'dlc':record['_root']!=a.catalog}
     # SignUp.SetAutoSignUp(id): the completion script opens that challenge's sign-up next (RECOVERED from e.g. ftl_univ_02_complete).
-    methods={'ChallengeStatus.ActivateChallenge','ChallengeStatus.DeactivateChallenge','Actions.ActivateAction','SignUp.SetAutoSignUp'}
+    # S3MIS020: Unlock.UnlockProgressionReward (the park tutorials' 'tutorial_single' etc.) is carried so the career log can name the
+    # reward; the reward unlock itself is not ported.
+    methods={'ChallengeStatus.ActivateChallenge','ChallengeStatus.DeactivateChallenge','Actions.ActivateAction','SignUp.SetAutoSignUp','Unlock.UnlockProgressionReward'}
     def operations(handler):
         return [{'method':c['call'],'target':c['args'][0]} for c in handler['calls'] if c['call'] in methods and c['args'] and isinstance(c['args'][0],str)]
     start=handlers['progression_stategraph/starting_stategraph/initial/stateenter']
@@ -398,15 +518,27 @@ def main():
         graph=graph_ref.get('value',{}).get('name')
         handler=handlers.get('progression_stategraph/'+str(graph)+'/initial/stateenter')
         if not mission or not handler or any(c['has_control_flow'] for c in handler['calls']):continue
-        # Only terminal initial handlers with the supported callback surface.
-        allowed=methods|{'ChangeState','SignUp.SetAutoSignUp'}
-        if any(c['call'] not in allowed for c in handler['calls']):continue
-        changes=[c['args'] for c in handler['calls'] if c['call']=='ChangeState']
-        # The initial state's operations run before its single ChangeState; a next state other than 'complete' (e.g.
-        # film_univ_05's trigger_baton_pass NIS) is presentation the port does not run yet - recorded as a warning.
-        if len(changes)!=1 or len(changes[0])!=1 or not isinstance(changes[0][0],str):continue
-        if changes[0][0]!='complete':warnings.append({'id':record['name'],'issue':'Completion action continues to state '+changes[0][0]+' (not ported); its initial operations are applied'})
-        completion_actions.append({'id':record['name'],'mission':mission,'source':handler['source'],'operations':operations(handler)})
+        # Only straight-line handlers with the supported callback surface. S3MIS020: Events.DeferEventsAndChangeState is a state change
+        # like ChangeState, and a chain of straight-line states is followed to 'complete' (tut_skpk_univ_01: initial ->
+        # meet_photographers swaps the park teleports; ftl_univ_03: trigger_reda_leave -> trigger_startpark_intro carry no operations).
+        allowed=methods|{'ChangeState','SignUp.SetAutoSignUp','Events.DeferEventsAndChangeState'}
+        change_calls=('ChangeState','Events.DeferEventsAndChangeState')
+        ops=[];state_handler=handler;state='initial';seen=set();ok=True
+        while True:
+            if any(c['call'] not in allowed for c in state_handler['calls']):ok=False;break
+            changes=[c['args'] for c in state_handler['calls'] if c['call'] in change_calls]
+            ops+=operations(state_handler)
+            if len(changes)!=1 or len(changes[0])!=1 or not isinstance(changes[0][0],str):ok=state!='initial';break
+            nxt=changes[0][0]
+            if nxt=='complete' or nxt in seen:break
+            seen.add(nxt)
+            following=handlers.get('progression_stategraph/'+str(graph)+'/'+nxt+'/stateenter')
+            if not following or any(c['has_control_flow'] for c in following['calls']):
+                # e.g. film_univ_05's trigger_baton_pass NIS: presentation the port does not run - recorded as a warning.
+                warnings.append({'id':record['name'],'issue':'Completion action continues to state '+nxt+' (not ported); the earlier operations are applied'});break
+            state_handler=following;state=nxt
+        if not ok:continue
+        completion_actions.append({'id':record['name'],'mission':mission,'source':handler['source'],'operations':ops})
     def emit_operations(ops):
         u32(len(ops))
         for op in ops:text(op['method']);text(op['target'])
@@ -460,7 +592,7 @@ def main():
         for key in ['id','mission','source']:text(action[key])
         emit_operations(action['operations'])
     a.out.parent.mkdir(parents=True,exist_ok=True);a.out.write_bytes(out)
-    report={'format':'S3MIS017','district':a.district,'missions':len(selected),'counts':dict(stats),'warnings':warnings,'sha256':hashlib.sha256(out).hexdigest(),'source_details':provenance,'map_locations':map_locations,'map_districts':[{'world':d['world'],'title':d['title'],'locations':[l['id'] for l in d['locations']]} for d in districts],'map_filters':filters,'career_start':career_start,'career_start_source':start['source'],'completion_actions':completion_actions,'scope':'Original predicates and supported startup/single-completion progression actions. FTL player and leader start slots are separate matrices from the retail locator record. Full native scheduler/profile/save and other Observatory triggers remain unported. Text slot12 is retained as a display hint, not a verified native field role.'}
+    report={'format':'S3MIS020','district':a.district,'missions':len(selected),'counts':dict(stats),'warnings':warnings,'sha256':hashlib.sha256(out).hexdigest(),'source_details':provenance,'map_locations':map_locations,'map_districts':[{'world':d['world'],'title':d['title'],'locations':[l['id'] for l in d['locations']]} for d in districts],'map_filters':filters,'career_start':career_start,'career_start_source':start['source'],'completion_actions':completion_actions,'scope':'Original predicates and supported startup/single-completion progression actions. Per-objective HUD checkbox/fraction row type and raw eTriggerActivationMode are copied from retail challenge_objective fields. Mode 5 evaluation is gated by available sequence telemetry; native HUD row scheduling and other activation modes remain unported. FTL player and leader start slots are separate matrices from the retail locator record. Full native scheduler/profile/save and other Observatory triggers remain unported. Text slot12 is retained as a display hint, not a verified native field role.'}
     a.out.with_suffix('.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
     print(json.dumps({k:v for k,v in report.items() if k!='source_details'},indent=2))
 
