@@ -464,7 +464,12 @@ RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std:
             else if((index==21&&r.binding("detail"))||(index!=21&&r.binding("macrooverlay")))complete=false;
         }
         number(i,23,r.parameter("embeddedDecal")?1.f:0.f);
-        if(sky){number(i,20,std::stof(r.parameter("skyAnchor")->values.front()));}
+        if(sky){ // the world row's sky carries the location's anchor (above); a model's own sky.default material (==== trick guide ==== the
+            // DIST_TrickGuide dome) has none: the same authored render_locations field (0x2E9AAECD1C29F81F), else 0 (HOST)
+            float anchor=0.f;
+            if(const auto* p=r.parameter("skyAnchor");p&&!p->values.empty())anchor=std::stof(p->values.front());
+            else if(const auto f=db.resolve_field(*loc,0x2E9AAECD1C29F81Full);f&&f->value)anchor=f->value->as_float();
+            number(i,20,anchor);}
         if(!complete)continue;
         word(i,25,proxy?5u:(simple||still_water)?1u:0u);
         // The alpha water programs blend over what is below (the pool floor); the converted map stores them opaque (alpha_mode 0).

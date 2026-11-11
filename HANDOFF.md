@@ -1,3 +1,43 @@
+TRICK GUIDE DEMONSTRATION (2026-11-11, Claude side session, branch `trick-guide` off main d2b340c, worktree `..\skate3-trick-guide`,
+build `.TESTING BUILDS\builds\trick-guide`, launcher `.TESTING BUILDS\trick-guide.bat`; playtest 654014 bug "trick guide is
+completely wrong": the port showed only the menu). Write-up with every TU3 address and R / I / H labels: research/TRICK_GUIDE.md.
+NOT merged, NOT pushed.
+- TU3: FrontEndState_TrickGuide (FE 14; OnEnter 82618A40, OnUpdate_CC 82619A20, SetNewTrickName 82619D38) sends
+  NISManager::EnableTrickGuide / SetTrickGuideAnim (8285F598 / 8285F628) to the SceneManager, which plays the "ViewScene"
+  (hash 0x7F298808) at the origin: the player's skater on the clip scene.big data/scene/trickguide/<anim>1.abin (db.big
+  scoring_trick Hash_3B71EA27D53D7C4F), the ICE camera take of ice_000.bin numbered by trickbook_camera_tracks
+  (Hash_3D3A79F16DCB54BB), on the loose-world stage DIST_TrickGuide (miscload.big). TIME_SCALE 75 % on tracks 0 / 1 / 3 (I: the
+  scene's speed), FREEZE_CMD 9 TrickGuideLoop (8267F168) sets the scene time to 0 near the take's end. Backing out pops to
+  the crossbar.
+- Port: assets/trick_guide.{hpp,cpp} (stage, ICE take decode with TU3's 148-element table, camera spaces / avatars,
+  TIME_SCALE, loop; tests/trick_guide_tests.cpp), TrickGuideScreen reads its menu + clip + camera from db.big at run time
+  (private/menu/trickguide.txt only without db.big) and sends the demo like OnUpdate_CC (60 ms), pause_menu_host.hpp
+  (take_trick_guide_enter / open_trick_guide / trick_guide_closed, the crossbar kept and re-blurred on return),
+  main.cpp (TrickGuideState, `--trick-guide-scene`, travel to `private/TrickGuide.skate` = the stage read from miscload.big
+  and back via leave_scene / picker_transform, the clip on the CAS-scene pose path with TRAJECTORY as the roots' parent, the
+  ICE camera), debug_viewer.cpp (stem TrickGuide like CreateSkater, render location trick_guide), retail_world.cpp (a model's
+  own sky.default material takes the location's skyAnchor instead of dereferencing a missing parameter: the crash on the
+  stage), cas_bank.hpp (clip with trajectory). Diagnostic: SKATE3_UNBUFFERED=1 flushes every log line (a crash keeps the log).
+- H difference: the port travels to the stage (a load each way, as Edit Skater's set); TU3 keeps the world loaded.
+- Checked (hidden, muted, scratch save): Release build of the final tree clean (the new test /W4 /WX); ctest 169/169 serial (-j 1; main has 168 + trick_guide_tests); University -> Start > Learn >
+  Trick Guide -> stage (fs_noseblunt on track 1: nose on the stage's ledge) -> Flip Tricks > Ollie / Kickflip / Heelflip
+  (track 0) -> Grab Tricks > BS Grab (track 3, on the quarter pipe) -> Terminology (track 19 wide shot) -> back x2 ->
+  University at the saved spot (FREEPLAY_RESTORE picker-return) with the crossbar on Career > Learn, blurred; validation 0.
+  Screenshots research/private/trick_guide/*.png. The launcher was run (hidden) through the travel.
+- Not done (research/TRICK_GUIDE.md 7): the world staying loaded, the loading tag, the character probe 0xACA07C1F37518686,
+  DUTCH roll, depth of field, the demo flag sub_82743FC0; no retail footage to compare framing / timing.
+
+FREE PLAY CHARACTERS (2026-11-11 / 12, Claude side session, branch `freeplay-characters`, rebased onto main 899d8d2, worktree
+`..\skate3-freeplay-characters`, build `.TESTING BUILDS\builds\freeplay-characters`, launcher `.TESTING BUILDS\freeplay-characters.bat`
+(--all-skaters, a copy of the playtest's save); playtest 654014 bug "freeplay characters are really broken" (Cuz's head a spike), then
+the user's retail shots of Benny Fairfax / Chris Haslam / Dan Drehobl / Terry Kennedy ("youve made terry kenedy white"; "were doing
+this": read each pro's materials and board from marquee.big at run time). NOT merged, NOT pushed. research/FREEPLAY_CHARACTERS.md.
+- MERGE WATCH: this branch's src/generated is a COPY with character_native.glsl regenerated (16 programs, strict superset: +defaulthair,
+  defaulthair_ropa, defaultcharacter_ropa, defaultcharacter_light). On merge, regenerate main's src/generated/character_native.glsl with
+  the command in tools/installer_manifest.json ("src/generated/character_native.glsl + private/character-native-programs.json") and
+  rebuild; private/character-native-programs.json (shared) already lists the 16 (no Edit Skater part, base or DLC, uses the 4 new
+  effects, so other builds are unaffected; old copy in the session scratchpad). The playtest needs the new programs json + exe.
+
 FREE PLAY CHARACTERS (2026-11-11 / 12, Claude side session, branch `freeplay-characters`, worktree `..\skate3-freeplay-characters`,
 build `.TESTING BUILDS\builds\freeplay-characters`, launcher `.TESTING BUILDS\freeplay-characters.bat` (--all-skaters, a copy of the
 playtest's save); playtest 654014 bug "freeplay characters are really broken" (Cuz's head a spike), then the user's retail shots of

@@ -35,7 +35,7 @@ Fixes to the shared Apt runtime found by these movies:
 
 | Crossbar row | Movie | FE state | Port class | Real behaviour | HOST / not ported |
 |---|---|---|---|---|---|
-| Learn > Trick Guide | tricks/trickguide | 14 | TrickGuideScreen | 8 categories / sub-categories / 217 tricks with titles, descriptions, gesture + button rows (scoring_trickcategory / tricksubcategory / scoring_trick, gFETrickGuideGestures 0x830273C8, buttons 0x83027350) | 3D NIS demo not ported |
+| Learn > Trick Guide | tricks/trickguide | 14 | TrickGuideScreen | 8 categories / sub-categories / 217 tricks with titles, descriptions, gesture + button rows (scoring_trickcategory / tricksubcategory / scoring_trick, gFETrickGuideGestures 0x830273C8, buttons 0x83027350); the menu is read from db.big at run time | the demonstration on the DIST_TrickGuide stage: research/TRICK_GUIDE.md (HOST: a travel to the stage, TU3 keeps the world loaded) |
 | Options > Extras | main/extras | 18 | ExtrasScreen | 7 options; cheat code entry (PC keyboard; codes from 0x83025F00, popup texts EN); Videos list | promo codes are online (Flow 134..136); videos need a VP6 player; licences text screen; cheat effects not applied |
 | Extras > Credits | extras/credits | 25 | CreditsScreen | rolls the retail data/credits/credits.txt (FECredits natives) | - |
 | SinglePlayer > Profile: Career | profile/offline_skateProfile | 61 | ProfileScreen | progression (6 milestone rows + 15 challenge groups with real totals, 159 overall), 47 stats, 35 personal bests, tabs | no career save: values 0; milestone lock rule INFERRED; group icons (LoadAssetByName names) not resolved; gamer card / achievements are Xbox LIVE |

@@ -19,6 +19,7 @@
 #include "presentation_pose.hpp"
 #include "cas_animation.hpp"
 #include "cas_bank.hpp" // ==== Create-A-Skater ==== the CAS banks decoded at run time
+#include "skate3/assets/trick_guide.hpp" // ==== trick guide ==== the stage, ViewScene camera tracks and clips (research/TRICK_GUIDE.md)
 #include "skate3/assets/cas_set.hpp"
 #include "../../viewer/src/character_scene_lighting.hpp"
 #include "graph_skater.hpp"
@@ -244,6 +245,7 @@ struct MapTravelRequest { std::string id,district; std::filesystem::path map; bo
                         std::string open_screen; /* with open_crossbar: that row's screen opened over it */ bool resume_career=false, scene=false, leave_scene=false, open_crossbar=false, scene_swap=false; int scene_row=1; /* scene: show the picker in the character-creator set; leave_scene: return to the saved map */  double scene_seconds=0.;
                         std::chrono::steady_clock::time_point requested_at=std::chrono::steady_clock::now();
                         bool cas=false; /* ==== Create-A-Skater ==== the set shows Edit Skater instead of the picker (scene_swap: resume it with a rebuilt skater) */
+                        bool trick_guide=false; /* ==== trick guide ==== the scene is the trick guide stage with Learn > Trick Guide open */
                         bool skate_with=false; std::string skate_with_list; std::string spawn_at; /* Call Skater: reload this map with these called pros (comma list), at x,y,z */
                         std::string physics_mode; /* Game Settings > Play Mode: reload this map with --physics-mode easy|normal|hardcore, at spawn_at */
                         bool park=false; /* skate.Park > New Park: travel to this park map (no missions there) */
@@ -1012,6 +1014,57 @@ static bool cas_set_ready(const std::optional<std::filesystem::path>& game_big_d
     }
     return *ready;
 }
+// ==== trick guide ==== (research/TRICK_GUIDE.md) Learn > Trick Guide's demonstration on the stage: TU3 plays the "ViewScene" at the
+// origin (SceneManagerImpl::UpdateSceneCharacterViewMode 0x82820E98) with the clip NISManager::SetTrickGuideAnim names, read from
+// scene.big data/scene/trickguide/<anim>1.abin (AnimPoolLoader::MakeAnimDBName 0x82826488), on the camera track it names (an ICE take of
+// data/scene/ice_000.bin; ChooseCameraPlaybackTrack 0x828F4B60, the take's Length := the clip's). The camera take's TIME_SCALE runs the
+// scene (ICECameraMover::UpdateFrameBegin 0x828F1B38) and its FREEZE_CMD TrickGuideLoop sets the scene time back to 0
+// (ICEUserChannelFreeze::FireEvent 0x8267F168 case 9). Everything is read from the game data at run time, once per process.
+struct TrickGuideState{
+    std::unique_ptr<assets::BigArchive> scene;
+    std::vector<assets::trick_guide::CameraTrack> tracks;
+    std::map<std::string,viewer::host::CasAnimation,std::less<>> clips;
+    const viewer::host::CasAnimation* clip=nullptr;
+    std::string anim;int track=1;double time=0.;std::uint64_t serial=~0ull;
+    bool open(const std::filesystem::path& big){
+        if(scene)return true;
+        try{scene=std::make_unique<assets::BigArchive>(big/"scene.big");}catch(const std::exception& e){std::cout<<"TRICK_GUIDE no scene.big: "<<e.what()<<'\n';return false;}
+        std::vector<std::string> notes;tracks=assets::trick_guide::load_camera_tracks(big/"scene.big",assets::trick_guide::kViewScene,&notes);
+        for(const auto& n:notes)std::cout<<"TRICK_GUIDE camera note: "<<n<<'\n';
+        std::cout<<"TRICK_GUIDE ViewScene 0x"<<std::hex<<assets::trick_guide::kViewScene<<std::dec<<": "<<tracks.size()<<" camera tracks from "<<(big/"scene.big").string()<<'\n';
+        for(std::size_t t=0;t<tracks.size();++t){const auto& c=tracks[t];std::cout<<"TRICK_GUIDE track "<<t<<" length "<<c.length<<" s, "<<c.camera.count()<<" intervals, eye space "
+            <<c.camera.intervals[0].selectors.eye_space<<" avatar "<<c.camera.intervals[0].selectors.eye_avatar<<", lens "<<c.camera.keys[0].lens<<" mm, time "
+            <<(c.time?std::to_string(c.time->keys[0].scale):std::string("100"))<<"%, loop "<<(c.loop_param?std::to_string(*c.loop_param):std::string("none"))<<'\n';}
+        return true;
+    }
+    // the clip of `name`: the file's first clip (TRICKGUIDE_<X>_01), bound to its own SK83_TPOSE pose, with its trajectory
+    const viewer::host::CasAnimation* clip_for(const std::string& name){
+        if(const auto at=clips.find(name);at!=clips.end())return &at->second;
+        if(!scene)return nullptr;
+        const auto entry=assets::trick_guide::anim_entry(name);
+        const auto* e=scene->find(entry);
+        if(!e){std::cout<<"TRICK_GUIDE no "<<entry<<" in scene.big\n";return nullptr;}
+        try{
+            const auto bank=viewer::host::CasBank::parse(scene->read(*e),name+"1.abin");
+            const auto names=bank.clip_names();const auto bind=bank.pose_named("SK83_TPOSE");
+            if(names.empty()||!bind)throw std::runtime_error("no clip or no SK83_TPOSE pose");
+            auto a=bank.clip(names.front(),*bind,true);
+            std::cout<<"TRICK_GUIDE clip "<<names.front()<<" ("<<entry<<"): "<<a.frames<<" frames @ "<<a.fps<<" fps\n";
+            return &clips.emplace(name,std::move(a)).first->second;
+        }catch(const std::exception& ex){std::cout<<"TRICK_GUIDE "<<entry<<" unreadable: "<<ex.what()<<'\n';return nullptr;}
+    }
+    // SetTrickGuideAnim -> RequestSceneCharacterViewAnim 0x82821740: the new clip from scene time 0 on its camera track
+    bool select(const std::string& name,int camera){
+        const auto* c=clip_for(name);
+        if(!c)return false;
+        clip=c;anim=name;track=camera;time=0.;
+        std::cout<<"TRICK_GUIDE showing "<<name<<" on camera track "<<camera<<'\n';
+        return true;
+    }
+    const assets::trick_guide::CameraTrack* camera()const{return track>=0&&static_cast<std::size_t>(track)<tracks.size()?&tracks[static_cast<std::size_t>(track)]:nullptr;}
+    double length()const{return clip&&clip->frames>1?(clip->frames-1.)/clip->fps:0.;}
+};
+static TrickGuideState& trick_guide_state(){static TrickGuideState s;return s;}
 // The CAS animation banks decoded from the game's own files (cas_bank.hpp), once per process: cac_edit_<gender>.abin from the
 // game data's anim/ folder, else the same retail file under --anim-assets (private/stock/data/anim); the gesture banks
 // data/anim/gesture/cac_<gender>_<gesture>.abin from miscload.big. nullptr (logged) when the file is missing or unreadable.
@@ -1136,7 +1189,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // an explicit --render-location below still wins. Unknown names keep the University defaults.
         { std::string district=options.map.stem().string();for(auto& c:district)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
           if(district=="university"||district=="downtown"||district=="industrial"||district=="skateschool")options.shadow_location=district;
-          if(district=="createskater")options.shadow_location="cas"; } // the retail character-creator render location (sun, fog, grade)
+          if(district=="createskater")options.shadow_location="cas"; // the retail character-creator render location (sun, fog, grade)
+          if(district=="trickguide")options.shadow_location="trick_guide"; } // ==== trick guide ==== TU3's trick guide render location (6568F34643066684)
         // ==== skate.Park ==== the park's placed objects (private/parks/<map>.layout: "<asset> x y z yaw" per line, written by the object
         // dropper), merged into the map at load: tools/park/convert_park_objects.py made private/parks/objects/<asset>.skate. A park
         // template line (tools/park/export_park_templates.py) adds the piece's stored quaternion "qx qy qz qw" and paint tint "r g b":
@@ -1322,7 +1376,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool frame_timing=false; // --frame-timing: a FRAME_SLOW line for each presented frame over 20 ms, with the host's rebuilds in it (HOST diagnostic)
         std::filesystem::path score_trace; // ==== scoring ==== --score-trace FILE
         std::filesystem::path camera_profile_path="private/camera.s3cam";bool retail_camera=true,camera_goofy=false,camera_shake=true;std::uint64_t camera_trace_every=0;
-        bool menu_enabled=true,open_menu=false,open_freeskate_options=false,scene_picker=false;int scene_row=1;bool cas_scene=false,cas_resume=false;viewer::host::PauseMenuOptions menu_options;std::string open_menu_screen,menu_inputs;bool replay_trace=false;XINPUT_GAMEPAD replay_test_pad{};int replay_test_frames=0;
+        bool menu_enabled=true,open_menu=false,open_freeskate_options=false,scene_picker=false;int scene_row=1;bool cas_scene=false,cas_resume=false,trick_guide_scene=false;viewer::host::PauseMenuOptions menu_options;std::string open_menu_screen,menu_inputs;bool replay_trace=false;XINPUT_GAMEPAD replay_test_pad{};int replay_test_frames=0;
         std::array<std::array<float,2>,2> menu_test_sticks{}; // --menu-input lstick= / rstick= (the park editor's cursor and camera)
         // --menu-input "F:pad=lt+a/N": buttons / triggers held for N frames (default 1), OR-ed into the pad the FE (menu_buttons +
         // pad_triggers: TU3's key codes, presses and releases) and the GodHand (park_editor::read_input: D-pad elevate / zoom, LT the
@@ -1603,6 +1657,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             else if(arg=="--scene-row") scene_row=std::stoi(argv[++i]); // the picker row whose skater this scene viewer shows
             else if(arg=="--cas") cas_scene=true; // ==== Create-A-Skater ==== (with --scene-picker) the set runs Edit Skater (FE state 15)
             else if(arg=="--cas-resume") cas_resume=true; // the set reloaded with a rebuilt skater: Edit Skater keeps its menus
+            else if(arg=="--trick-guide-scene") {trick_guide_scene=true;scene_picker=true;viewer::scene_sun_yaw_degrees=0.f;} // ==== trick guide ==== the stage with Learn > Trick Guide (not turned)
             else if(arg=="--dlc-dir") assets::set_dlc_root(argv[++i]); // ==== Create-A-Skater / DLC ==== the DLC packs' .big folder (cas_sources.hpp)
             else if(arg=="--all-skaters") menu_options.all_skaters=true; // Explicit extracted-content inspection; normal FreePlay uses profile admission.
             else if(arg=="--scene-picker") {scene_picker=true;viewer::scene_sun_yaw_degrees=90.f;char* e=nullptr;std::size_t len=0;if(_dupenv_s(&e,&len,"SKATE3_SCENE_SUN_YAW")==0&&e&&*e)viewer::scene_sun_yaw_degrees=std::stof(e);std::free(e);} // started on the character-creator set with the Free Play skater picker open
@@ -2079,13 +2134,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 loading_host=menu.get();start_preloader(); // first launch
             }
             if(!menu) std::cout<<"Pause menu disabled: work/retail-ui not found\n";
-            else if(open_menu&&menu_enabled) menu->toggle();
+            else if(open_menu&&menu_enabled&&!menu->active()) menu->toggle(); // ==== trick guide ==== a reused host may already show the crossbar
             if(menu)menu->set_called_skaters(lw_skate_with); // ==== Call Skater ==== spawned rows
             if(menu&&arrival&&!arrival->open_screen.empty()&&!menu->open_screen(arrival->open_screen))std::cout<<"MENU no screen for row "<<arrival->open_screen<<'\n'; // ==== Create-A-Skater ==== back to Edit Skaters
             if(menu&&!open_menu_screen.empty()&&!menu->open_screen(open_menu_screen))std::cout<<"MENU no screen for row "<<open_menu_screen<<'\n';
             if(open_freeskate_options&&menu&&menu->freeskate_options_screen())menu->freeskate_options_screen()->open();
             if(menu)menu->freeskate_options_model()=session.settings;
-            if(scene_picker&&menu){if(cas_scene)menu->open_cas(cas_resume);else{menu->spawn_skater_model().highlight=scene_row;if(!reused_picker_menu)menu->open_spawn_picker();}}
+            if(menu){menu->trick_guide_scene=trick_guide_scene;menu->trick_guide_stage=options.game_big_dir&&assets::trick_guide::set_available(*options.game_big_dir);} // ==== trick guide ====
+            if(scene_picker&&menu&&trick_guide_scene){if(!menu->open_trick_guide())std::cout<<"TRICK_GUIDE no trick guide screen\n";}
+            else if(scene_picker&&menu){if(cas_scene)menu->open_cas(cas_resume);else{menu->spawn_skater_model().highlight=scene_row;if(!reused_picker_menu)menu->open_spawn_picker();}}
         }
 #if defined(SKATE3_HAS_MISSIONS)
         if(mission_entries_enabled&&!menu)throw std::runtime_error("Mission entry presentation needs the original frontend resources under work/retail-ui");
@@ -2998,6 +3055,40 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 render_bind_inverse.resize(rest.size());
                 for(std::size_t b=0;b<rest.size();++b)render_bind_inverse[b]=inverse_affine(multiply(T,mat_of(rest[b])));
                 render_pose_ready=true;
+                if(scene_picker&&trick_guide_scene){ // ==== trick guide ==== the ViewScene skater: OnEnter's trickguide_fs_noseblunt_01 until the screen sends one
+                    if(!options.game_big_dir)throw std::runtime_error("the trick guide needs the game data (--game-data)");
+                    auto& tg=trick_guide_state();
+                    if(!tg.open(*options.game_big_dir))throw std::runtime_error("the trick guide needs the game's data/big/scene.big");
+                    const auto* clip=tg.clip_for("trickguide_fs_noseblunt_01");
+                    if(!clip)throw std::runtime_error("the trick guide needs scene.big data/scene/trickguide/trickguide_fs_noseblunt_011.abin");
+                    if(!tg.clip)tg.select("trickguide_fs_noseblunt_01",1);
+                    cas_parents=clip->parents;cas_names=clip->names;
+                    std::vector<Mat4> bind_globals(clip->bones);
+                    for(std::size_t k=0;k<clip->bones;++k){
+                        bind_globals[k]=mat_of(anim::sqt_to_matrix(clip->bind[k]));
+                        if(cas_parents[k]>=0)bind_globals[k]=multiply(bind_globals[static_cast<std::size_t>(cas_parents[k])],bind_globals[k]);
+                    }
+                    cas_bind_inverse.resize(clip->bones);
+                    for(std::size_t k=0;k<clip->bones;++k)cas_bind_inverse[k]=inverse_affine(multiply(T,bind_globals[k]));
+                    cas_locals.resize(clip->bones);clip_bones=clip->bones;
+                    std::cout<<"TRICK_GUIDE skeleton "<<clip->bones<<" bones (bone 0 "<<cas_names.at(0)<<", bone 25 "<<cas_names.at(25)<<")\n";
+                    // the scene sits at the origin (pos (0, 0, 0), dir (0, 0, -1), up (0, 1, 0): INFERRED the identity frame)
+                    scene_authored_root=Mat4{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};scene_root_frozen=scene_authored_root;
+                    update_cas_pose=[&](double seconds){
+                        auto& state=trick_guide_state();
+                        if(!state.clip||state.clip->bones!=cas_locals.size())return;
+                        const auto pose=state.clip->evaluate(std::clamp(seconds,0.,std::max(0.,state.length())));
+                        for(std::size_t b=0;b<pose.size();++b)cas_locals[b]=mat_of(anim::sqt_to_matrix(pose[b]));
+                        // the scene clips carry the skater's root motion on TRAJECTORY (at hip height, with the hips' turn) and author HIPS, a
+                        // second root, relative to it (its sample cancels its bind: identity under TRAJECTORY). The scene character's roots ride
+                        // on the trajectory (INFERRED: the clips' data; TU3's scene character evaluation is not traced)
+                        for(std::size_t b=1;b<cas_locals.size()&&b<cas_parents.size();++b)if(cas_parents[b]<0)cas_locals[b]=multiply(cas_locals[0],cas_locals[b]);
+                    };
+                    update_cas_pose(0.);
+                    std::vector<Mat4> reference=cas_locals;
+                    for(std::size_t b=0;b<reference.size();++b)if(cas_parents[b]>=0)reference[b]=multiply(reference[static_cast<std::size_t>(cas_parents[b])],reference[b]);
+                    scene_reference_globals=std::move(reference);
+                } else
                 if(scene_picker){ // Authored body and finger tracks, with their own hierarchy and bind.
                     if(!options.game_big_dir)throw std::runtime_error("CAS preview requires the owned game data directory");
                     scene_placement=viewer::load_cas_room_placement(*options.game_big_dir);
@@ -8638,6 +8729,20 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();next_map=request;carried_loader=std::move(menu);break;
                 }
 
+                // ==== trick guide ==== Learn > Trick Guide carries the window to the trick guide stage (DIST_TrickGuide, read from miscload.big at run time;
+                // the map path only names it); backing out of the screen's top level returns to the saved map with the crossbar up (FadeComplete 0x82618EF0 pops
+                // to the pause menu). HOST: TU3 keeps the world loaded and draws the stage over it, the port travels (a load each way).
+                if(!scene_picker&&menu->take_trick_guide_enter()){
+                    session.picker_transform=obo::board_pose::body_matrix(lab.body());
+                    carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();
+                    MapTravelRequest to{};to.map="private/TrickGuide.skate";to.scene=true;to.trick_guide=true;next_map=to;carried_loader=std::move(menu);
+                    std::cout<<"TRICK_GUIDE entering the trick guide stage\n";break;
+                }
+                if(trick_guide_scene&&menu->trick_guide_closed()){
+                    carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();
+                    MapTravelRequest leave{};leave.leave_scene=true;leave.open_crossbar=true;next_map=leave;carried_loader=std::move(menu);
+                    std::cout<<"TRICK_GUIDE leaving the trick guide stage\n";break;
+                }
                 // Free Play skater picker. Outside the character-creator set, opening it carries the window to that set (the retail DIST_CreateSakter
                 // model read from miscload.big at run time, assets/cas_set.hpp; the map path only names it, no file is read); inside it, B / Go Skate!
                 // return to the saved map (Go Skate! with the chosen pro). B returns with the pause menu open on the tab and row it was left on, the
@@ -8922,7 +9027,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     next_map=request;carried_loader=std::move(menu);
                     std::cout<<"SKATE_WITH called skaters now: "<<(joined.empty()?"none":joined)<<" (reloading the district)\n";break;
                 }
-                if(auto& picked=menu->spawn_skater_model();picked.chosen>=0||(scene_picker&&!cas_scene&&!menu->in_spawn_skater()&&!menu->in_free_skate_options())){
+                if(auto& picked=menu->spawn_skater_model();picked.chosen>=0||(scene_picker&&!cas_scene&&!trick_guide_scene&&!menu->in_spawn_skater()&&!menu->in_free_skate_options())){
                     std::filesystem::path model;bool swap=false;
                     if(picked.chosen>=0){
                         const auto row=picked.rows.at(static_cast<std::size_t>(picked.chosen));picked.chosen=-1;
@@ -9317,6 +9422,28 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 for(std::size_t z=0;z<graphics.size();++z){graphics[z].map=cas_custom_graphic(cas.record.placements[z]);graphics[z].live=true;}
                 viewer.set_cas_graphics(graphics);
             } else
+            if(scene_picker&&trick_guide_scene){ // ==== trick guide ==== the demonstration: the screen's clip, the scene time, the ICE camera track
+                auto& tg=trick_guide_state();
+                if(menu&&menu->trick_guide()){const auto& d=menu->trick_guide()->demo();
+                    if(d.serial!=tg.serial){tg.serial=d.serial;if(!d.anim.empty()&&tg.anim!=d.anim)tg.select(d.anim,d.camera);else tg.track=d.camera;}}
+                const auto* track=tg.camera();const double length=tg.length();
+                const double dt=options.screenshot?1./60.:raw_frame_seconds;
+                double param=length>0.?tg.time/length:0.;
+                tg.time+=dt*(track?assets::trick_guide::time_scale(*track,param):1.); // the take's TIME_SCALE runs the scene
+                param=length>0.?tg.time/length:0.;
+                // FREEZE_CMD 9 TrickGuideLoop: the scene time back to 0 entering its interval; HOST: a track without one loops at the clip's end
+                if((track&&track->loop_param&&param>=*track->loop_param)||param>=1.){tg.time=0.;param=0.;}
+                update_cas_pose(tg.time);
+                assets::trick_guide::Avatars avatars; // scene entity 0 = the skater: its trajectory (I), in the identity scene frame
+                if(!cas_locals.empty())avatars.player={cas_locals[0][12],cas_locals[0][13],cas_locals[0][14]};
+                if(track){
+                    const auto shot=assets::trick_guide::evaluate(*track,param,avatars);
+                    FreeFlyCamera cam;cam.position={shot.eye[0],shot.eye[1],shot.eye[2]};cam.look_at({shot.look[0],shot.look[1],shot.look[2]});cam.fov_y=shot.fov_y_radians();
+                    viewer.set_gameplay_camera(cam);
+                    static int traced=0;if(!menu_inputs.empty()&&(++traced%60)==1)std::cout<<"TRICK_GUIDE_FRAME "<<tg.anim<<" t "<<tg.time<<" param "<<param<<" track "<<tg.track<<" player "<<avatars.player[0]<<','<<avatars.player[1]<<','<<avatars.player[2]
+                        <<" eye "<<shot.eye[0]<<','<<shot.eye[1]<<','<<shot.eye[2]<<" look "<<shot.look[0]<<','<<shot.look[1]<<','<<shot.look[2]<<" lens "<<shot.lens<<'\n';
+                }
+            } else
             if(scene_picker){ // character-creator set: authored freeskate camera and native projection scale; ( SKATE3_SCENE_CAM="px,py,pz,tx,ty,tz,fov_degrees" overrides)
                 const std::array<float,7> shot=[&]{static const auto authored=viewer::load_cas_room_camera(*options.game_big_dir);auto v=authored;char* e=nullptr;std::size_t n=0;
                     if(_dupenv_s(&e,&n,"SKATE3_SCENE_CAM")==0&&e){sscanf_s(e,"%f,%f,%f,%f,%f,%f,%f",&v[0],&v[1],&v[2],&v[3],&v[4],&v[5],&v[6]);}std::free(e);return v;}();
@@ -9347,7 +9474,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 scene_seconds+=options.screenshot?1./60.:raw_frame_seconds;
                 double sample_time=scene_seconds;
                 {char* e=nullptr;std::size_t len=0;if(_dupenv_s(&e,&len,"SKATE3_CAS_TIME")==0&&e&&*e)sample_time=std::stod(e);std::free(e);}
-                update_cas_pose(sample_time);
+                if(!trick_guide_scene)update_cas_pose(sample_time); // ==== trick guide ==== posed with the scene time above
                 // ==== skater photo ==== 8278F528: the photo pose replaces the waiting loop (body, hands and the held board's bone)
                 if(const auto& job=cas_photo();job.step>0&&job.locals.size()==cas_locals.size())
                     for(std::size_t b=0;b<cas_locals.size();++b)cas_locals[b]=cas_photo_matrix(job.locals[b]);
@@ -10187,6 +10314,8 @@ static std::optional<std::filesystem::path> launch_player_skater(const std::vect
 }
 
 int main(int argc,char** argv){
+    {char* e=nullptr;std::size_t n=0; // HOST diagnostic: SKATE3_UNBUFFERED=1 flushes every line (a crash keeps the log up to it)
+     if(_dupenv_s(&e,&n,"SKATE3_UNBUFFERED")==0&&e&&*e=='1'){std::setvbuf(stdout,nullptr,_IONBF,0);std::cout<<std::unitbuf;std::cerr<<std::unitbuf;}std::free(e);}
     // --find-guid BIG_DIR GUID (research tool): every entry of the game's boot / load / park / missions archives and the DLC packs
     // whose bytes hold the 64-bit big-endian GUID, then exit (used to locate the skate.Park marker ribbon splines).
     if(argc==3&&std::string_view(argv[1])=="--list-park-recipes"){ // research: every park recipe (name, category, arena, model bounds)
@@ -10423,7 +10552,8 @@ int main(int argc,char** argv){
             std::string next_inputs;
             for(std::size_t i=3;i+1<arguments.size();++i)if(arguments[i]=="--menu-input"){const auto bar=arguments[i+1].find('|');if(bar!=std::string::npos)next_inputs=arguments[i+1].substr(bar+1);}
             const auto continue_inputs=[&]{drop({"--menu-input"},true);if(!next_inputs.empty())arguments.insert(arguments.end(),{"--menu-input",next_inputs});};
-            const bool from_cas=std::find(arguments.begin()+3,arguments.end(),std::string("--cas"))!=arguments.end();
+            const bool from_cas=std::find(arguments.begin()+3,arguments.end(),std::string("--cas"))!=arguments.end()
+                ||std::find(arguments.begin()+3,arguments.end(),std::string("--trick-guide-scene"))!=arguments.end(); // ==== trick guide ==== the script's next part runs on the map
             if(arrival->scene&&arrival->scene_swap){ // another skater on show inside the set: same scene arguments, new --character / --scene-row
                 drop({"--character","--scene-row"},true);
                 if(arrival->cas){drop({"--cas-resume"},false);arguments.insert(arguments.end(),"--cas-resume");continue_inputs();} // ==== Create-A-Skater ==== rebuilt skater
@@ -10435,6 +10565,14 @@ int main(int argc,char** argv){
                 drop({"--mission-inspect","--menu-open","--mission-bundle"},true);
                 arguments[2]=arrival->map.string();
                 arguments.insert(arguments.begin()+3,"--scene-picker"); // flag first: trailing flags are read as valued options
+                if(arrival->trick_guide){ // ==== trick guide ==== the stage, the skater at the scene origin, the script's next part runs there
+                    // the map it returns to must not open the screen again (a --menu-screen TrickGuide test route ran before the stage)
+                    for(std::size_t i=3;i+1<saved_arguments.size();)if(saved_arguments[i]=="--menu-screen")saved_arguments.erase(saved_arguments.begin()+i,saved_arguments.begin()+i+2);else ++i;
+                    arguments.insert(arguments.begin()+4,"--trick-guide-scene");
+                    drop({"--spawn","--menu-screen"},true);
+                    continue_inputs();
+                    arguments.insert(arguments.end(),{"--spawn","0,0,0"});
+                }
                 if(arrival->cas){ // ==== Create-A-Skater ==== Edit Skater in the set, the skater at the retail cac_body spot (-1, 0, -7.05) -> scene (-0.05, 0, -2.5)
                     arguments.insert(arguments.begin()+4,"--cas");
                     drop({"--character","--spawn","--menu-screen"},true); // scripted crossbar routes ran before the set
