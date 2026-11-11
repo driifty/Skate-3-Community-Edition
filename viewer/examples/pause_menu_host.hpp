@@ -284,7 +284,8 @@ public:
     // inputs, the session (process lifetime, so it survives the set's reloads) says what to build and show, and take_cas_exit
     // reports the confirmed Finish (the record is saved).
     // ==== DLC ==== its part database is the game's own with the installed DLC packs (assets::cas_sources(), opened at the first
-    // ensure_loaded; main.cpp's --dlc-dir / SKATE3_DLC_DIR / the folders cas_sources.hpp lists); parts.txt only without one.
+    // ensure_loaded; main.cpp's --dlc-dir / SKATE3_DLC_DIR / the folders cas_sources.hpp lists); without one Edit Skater does not
+    // open. Its Attrib collections come from the game's db.big (assets::find_cas_game_file).
     static assets::CasSession& cas_session(){static assets::CasSession s=[]{assets::CasSession c;c.open_sources=[]{return assets::cas_sources();};return c;}();return s;}
     // ==== saves ==== the player's profile, one real SKATER.P (assets/profile_save.hpp); main.cpp opens it once (--profile-dir)
     static assets::ProfileSave& profile_save(){static assets::ProfileSave s;return s;}

@@ -14,7 +14,7 @@ namespace skate3::assets {
 namespace {
 
 std::mutex g_mutex;
-std::filesystem::path g_dlc_root, g_createacharacter;
+std::filesystem::path g_dlc_root, g_createacharacter, g_game_big;
 bool g_dlc_root_set = false;
 
 std::string normalized(std::string_view path) {
@@ -223,6 +223,30 @@ std::filesystem::path find_createacharacter_big(const std::filesystem::path& gam
     candidates.push_back(up("skate 3 data/game/data/content/createacharacter.big"));
     for (const auto& c : candidates)
         if (!c.empty() && std::filesystem::exists(c, ec)) return c;
+    return {};
+}
+
+void set_cas_game_data(std::filesystem::path big_dir) {
+    std::lock_guard lock(g_mutex);
+    if (g_game_big.empty()) g_game_big = std::move(big_dir);
+}
+
+std::filesystem::path find_cas_game_file(std::string_view relative, const std::filesystem::path& big_dir) {
+    std::filesystem::path given, cac;
+    {
+        std::lock_guard lock(g_mutex);
+        given = g_game_big;
+        cac = g_createacharacter;
+    }
+    std::vector<std::filesystem::path> roots;
+    if (!big_dir.empty()) roots.push_back(big_dir.parent_path());
+    if (!given.empty()) roots.push_back(given.parent_path());
+    if (!cac.empty()) roots.push_back(cac.parent_path().parent_path()); // <data>/content/createacharacter.big
+    for (const char* r : {"private/game-data", "../game_data", "../game_data/data", "../data"}) roots.emplace_back(r);
+    if (const auto raw = up("skate 3 data/game/data"); !raw.empty()) roots.push_back(raw);
+    std::error_code ec;
+    for (const auto& root : roots)
+        if (!root.empty() && std::filesystem::is_regular_file(root / relative, ec)) return root / relative;
     return {};
 }
 

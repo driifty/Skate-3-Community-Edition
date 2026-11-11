@@ -169,20 +169,26 @@ Frames decode_parts(const abin::Bank& bank, const std::vector<abin::PartEntry>& 
     };
     std::vector<Pending> pending;
     std::vector<bool> assigned(bones, false);
+    const bool leading = coverage == PartCoverage::leading;
     for (std::size_t i = 0; i < parts.size(); ++i) {
         const abin::HierarchyPart& layout = hierarchy->parts[i];
         const auto& part = parts[i].part;
+        if (!part && leading) break;
         if (!part) fail("Required stock animation part is absent");
         Pending item;
         if (codec == abin::Codec::vbr) {
             item.vbr.emplace(bank.bytes(), part->offset, part->compression_header_relative,
                              part->compressed_data_relative);
-            if (item.vbr->frame_count() != count || item.vbr->channel_count() != layout.bone_count)
+            if (item.vbr->frame_count() != count || item.vbr->channel_count() != layout.bone_count) {
+                if (leading) break;
                 fail(layout.name + ": codec frame/channel count disagrees with bank header");
+            }
         } else {
             item.raw.emplace(bank.bytes(), *part);
-            if (item.raw->channel_count() != layout.bone_count)
+            if (item.raw->channel_count() != layout.bone_count) {
+                if (leading) break;
                 fail(layout.name + ": RAW channel count disagrees with bank hierarchy");
+            }
         }
         if (layout.sqt_offset < 0) fail("Negative animation part offset");
         const std::size_t start = static_cast<std::size_t>(layout.sqt_offset);
@@ -255,19 +261,22 @@ ClipFrames decode_clip(const abin::Bank& bank, std::size_t offset, PartCoverage 
     return out;
 }
 
-ReferencePose decode_pose(const abin::Bank& bank, std::size_t offset) {
+// Poses decode with every part (full), except under PartCoverage::leading (the CAS banks), whose poses decode like their clips.
+ReferencePose decode_pose(const abin::Bank& bank, std::size_t offset, PartCoverage coverage = PartCoverage::full) {
     const abin::Record* record = bank.record_at(offset);
     if (!record) fail("Missing pose source record");
     const auto* pose = std::get_if<abin::Pose>(&record->data);
     if (!pose) fail("Source record is not a pose");
     require_supported(record->header.codec_word);
     Frames frames;
+    std::vector<bool> animated;
+    const bool leading = coverage == PartCoverage::leading;
     try {
-        frames = decode_parts(bank, pose->parts, 1, record->header.codec());
+        frames = decode_parts(bank, pose->parts, 1, record->header.codec(), leading ? coverage : PartCoverage::full, leading ? &animated : nullptr);
     } catch (const std::exception& e) {
         fail(record->header.name + ": " + e.what());
     }
-    return {record->header.name, offset, std::move(frames.front())};
+    return {record->header.name, offset, std::move(frames.front()), std::move(animated)};
 }
 
 // Decode once (std::call_once); a failure is cached and rethrown like the
@@ -343,7 +352,7 @@ const ReferencePose& AnimationFrames::reference_pose_in(std::size_t bank, std::u
     const auto it = poses_.find({bank, source_offset});
     if (it == poses_.end()) fail("Missing reference pose " + std::to_string(bank) + ":" + hex(source_offset));
     detail::LazyRecord<ReferencePose>& entry = *it->second;
-    return resolve(entry, [&] { return decode_pose(*banks_[entry.bank], entry.offset); });
+    return resolve(entry, [&] { return decode_pose(*banks_[entry.bank], entry.offset, coverage_); });
 }
 
 const ReferencePose& AnimationFrames::named_pose(std::string_view name) const { return named_pose_in(0, name); }

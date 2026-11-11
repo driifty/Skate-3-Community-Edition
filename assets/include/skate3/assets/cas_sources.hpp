@@ -84,4 +84,11 @@ void set_cas_createacharacter(std::filesystem::path createacharacter);
 std::filesystem::path find_createacharacter_big(const std::filesystem::path& game_data = {});
 std::shared_ptr<const CasSources> cas_sources();
 
+// ==== Create-A-Skater ==== a file of the game's data folder (the one holding big/, content/, anim/) by its path there, e.g.
+// "big/db.big" (the screen's Attrib collections) or "anim/cac_edit_male.abin": under `big_dir`'s parent, the --game-data folder's
+// parent (set_cas_game_data: the big/ folder; the first one set wins), the folder of the createacharacter.big in use, the playtest's
+// private/game-data, ../game_data[/data], ../data, then "skate 3 data/game/data" up from the working folder. "" when none has it.
+void set_cas_game_data(std::filesystem::path big_dir);
+std::filesystem::path find_cas_game_file(std::string_view relative, const std::filesystem::path& big_dir = {});
+
 } // namespace skate3::assets

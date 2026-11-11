@@ -20,6 +20,8 @@ add_library(skate3_assets STATIC
   src/pause_submenus.cpp
   src/replay_editor.cpp
   src/create_skater.cpp
+  src/cas_attrib.cpp
+  src/cas_set.cpp
   src/cas_db.cpp
   src/cas_sources.cpp
   src/cas_part_geometry.cpp
@@ -158,6 +160,16 @@ foreach(cas_test cas_geometry_tests cas_material_tests)
     add_test(NAME ${cas_test} COMMAND skate3_${cas_test} "${_cas_game_data}" "${CMAKE_SOURCE_DIR}")
   endif()
 endforeach()
+# ==== Create-A-Skater ==== the screen's attribute collections (db.big) and the character-creator set (miscload.big) read at run time,
+# compared with the converted files they replace (private/menu/cas/attrib.txt, private/cas/CreateSkater.skate) when present.
+add_executable(skate3_cas_retail_tests tests/cas_retail_tests.cpp)
+target_link_libraries(skate3_cas_retail_tests PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_cas_retail_tests PRIVATE /W4 /WX /permissive-)
+endif()
+if(_cas_game_data)
+  add_test(NAME cas_retail_tests COMMAND skate3_cas_retail_tests "${_cas_game_data}" "${CMAKE_SOURCE_DIR}")
+endif()
 # ==== Create-A-Skater / DLC ==== the DLC packs' part data (cas_sources.hpp) and the code-gated unlock policy; the packs as Xenia
 # installs them (SKATE3_DLC_DIR, else the user's Xenia extraction beside the workspace)
 set(SKATE3_DLC_DIR "" CACHE PATH "Folder of the Skate 3 DLC packs' .big files (Xenia content layout) for the CAS DLC test")
@@ -199,6 +211,9 @@ elseif(EXISTS "${_cas_db_base}")
 endif()
 if(EXISTS "${CMAKE_SOURCE_DIR}/private/menu/cas/parts.txt")
   list(PREPEND _save_sample_args --cas "${CMAKE_SOURCE_DIR}/private/menu/cas") # the Record mapping check (tools/cas/cas_export.py)
+endif()
+if(_cas_game_data AND EXISTS "${_cas_game_data}/big/db.big")
+  list(PREPEND _save_sample_args --db-big "${_cas_game_data}/big/db.big") # the CasSession check's Attrib collections (cas_attrib.cpp)
 endif()
 if(_save_sample_args)
   add_test(NAME memcard_save_tests COMMAND skate3_memcard_save_tests ${_save_sample_args})

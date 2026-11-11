@@ -271,7 +271,8 @@ std::string first_value(const std::vector<RetailParameter>& params, std::string_
     return {};
 }
 
-ModelOut process_model(std::span<const std::uint8_t> data, std::uint64_t asset_id) {
+// retail_frames false: every mesh takes the face-averaged normals and a zero frame (the converter path without frame decoding).
+ModelOut process_model(std::span<const std::uint8_t> data, std::uint64_t asset_id, bool retail_frames = true) {
     ModelOut out;
     const Rx2Arena arena = parse_rx2(data);
     const std::string asset = hex_upper(asset_id);
@@ -408,9 +409,9 @@ ModelOut process_model(std::span<const std::uint8_t> data, std::uint64_t asset_i
         }
         // normals and frames: the retail world frame for environment.default / .decal / .reflective* (decode_retail_world_frame); the
         // .s3frames correction (skate3_world_frames) for environmentsimple.* / water.flowing; else face-averaged normals, no frame
-        const bool retail_frame = (shader.starts_with("environment.default") || shader.starts_with("environment.decal") || shader.starts_with("environment.reflective")) &&
+        const bool retail_frame = retail_frames && (shader.starts_with("environment.default") || shader.starts_with("environment.decal") || shader.starts_with("environment.reflective")) &&
                                   lm && lm->gpu_format() == 26 && tangent;
-        const bool sidecar_frame = (shader.starts_with("environmentsimple.") || shader == "water.flowing") && lm && lm->gpu_format() == 26 && tangent &&
+        const bool sidecar_frame = retail_frames && (shader.starts_with("environmentsimple.") || shader == "water.flowing") && lm && lm->gpu_format() == 26 && tangent &&
                                    uv && (uv->gpu_format() == 31 || uv->gpu_format() == 32);
         const auto tangent_of = [&](std::size_t v) -> Vec3 {
             const std::uint32_t bits = be32(data, base + v * stride + tangent->offset);
@@ -1138,6 +1139,16 @@ static SkateMap world_model_map(const ModelOut& mesh, const std::vector<std::uin
     }
     out.frames_applied = true;
     return out;
+}
+
+std::string world_sha256_hex(std::span<const std::uint8_t> data) { return sha256_hex(data); }
+std::vector<std::uint8_t> retail_material_bytes(const RetailMaterial& r) { return retail_bytes(r); }
+
+SkateMap load_world_model_map(std::span<const std::uint8_t> model, const std::vector<std::uint8_t>& texture_set, const std::string& name,
+                              bool retail_frames, std::size_t* unresolved, std::vector<std::string>* notes) {
+    const ModelOut mesh = process_model(model, 0, retail_frames);
+    if (notes) *notes = mesh.notes;
+    return world_model_map(mesh, texture_set, name, std::nullopt, unresolved);
 }
 
 std::optional<WorldSky> load_world_sky(const AttribDatabase& db, const std::filesystem::path& big_dir, std::string_view stream,
