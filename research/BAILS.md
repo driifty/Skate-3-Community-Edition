@@ -169,8 +169,8 @@ OffBoard, Skitching, NPC_Security, OnBoard; the High file has the same WipeOut b
 
 ## 7. The leads of 2026-10-31 (closed 2026-11-11 unless marked OPEN)
 
-Evidence: the agent report kept in the session notes (dumps `research/private/tu3/symbols/bail-physics/lead_*`, scripts
-`lead_*.py`; the attribute list `lead_g4/attrs4.txt`).
+Evidence: the agent report `research/private/bail-physics-2026-11-11/agent-reports/agent_leads.md` (dumps
+`research/private/tu3/symbols/bail-physics/lead_*`, scripts `lead_*.py`; the attribute list `lead_g4/attrs4.txt`).
 
 1. The body's look while falling / lying: see section 8 (three fixes).
 2. **Broken-bone slow motion** (RECOVERED). IsBrokenBoneSlowMo 82DF5550 returns Subject+688, set by the subject update
@@ -215,8 +215,10 @@ Evidence: the agent report kept in the session notes (dumps `research/private/tu
 
 ## 8. The ragdoll layer vs TU3 (2026-11-11)
 
-Checked against the TU3 listings (own IDA copies `research/private/tu3/symbols/bail-physics/sk83_tu3-bp-{a,b,c,d}.i64`;
-dumps `core1`, `wake1`, `wake2`, `sel_*`, `solv_*`, `lead_*` there; `feature_dis.py` listings) and the stock db.big
+Checked against the TU3 listings (four copies of `sk83_tu3.i64`, deleted after the merge; the dumps `core1`, `wake1`,
+`wake2`, `sel_*`, `solv_*`, `lead_*` and the scripts `bp_dump.py`, `bp_xref.py`, `cull_emu.py` stay in
+`research/private/tu3/symbols/bail-physics/`, the three agent reports in
+`research/private/bail-physics-2026-11-11/agent-reports/`; `feature_dis.py` listings) and the stock db.big
 (`skate3_physics_attrib_dump`, field names checked by their lookup8 hashes). The Rust reference was not used. Labels as
 above. Code: `tools/deck_viewer/wipeout_owner.hpp` (the ragdoll set-ups), `src/skater_assembly.cpp` (the culling tables),
 `tools/deck_viewer/wipeout_tests.cpp`.
@@ -327,7 +329,7 @@ respawn. `analyze.py` reads `--wipeout-trace --parts-trace`; before = main c4848
 
 With the light ragdoll the rising deck at the chord tick lifts the body higher (53 instead of 36 ticks to the ground).
 During the bail, head vs SPINE3 is the only self-pair that pushes steadily; the others are speculative rows with zero
-impulse. Recordings (`--record`, 960 x 540, one PNG per tick; frame = lab tick - 60) are in the session scratchpad;
+impulse. The full recordings (`--record`, 960 x 540, one PNG per tick; frame = lab tick - 60) were deleted after the merge;
 before / after sheets (fall, impact, settle; the camera's middle half) are in
 `research/private/bail-physics-2026-11-11/sheets/`. What they show:
 - 9 m drop: before, the body rebounds onto its back with the knees and feet held up in the air (the 100 kg hips as an
@@ -339,7 +341,7 @@ before / after sheets (fall, impact, settle; the camera's middle half) are in
 ### 8.4 Retail footage (2022 captures, `M:\videos\channel shit\DRK\clips`)
 
 Searched by a sub-agent (contact sheets of every clip; strips and its report in
-`research/private/bail-physics-2026-11-11/retail/`, frames in the session scratchpad). No clip shows a full ragdoll
+`research/private/bail-physics-2026-11-11/retail/`; its frame folders were deleted). No clip shows a full ragdoll
 fall. The Replay Editor clips (`tls\roof campus\clip.mp4` 3.0-4.8 s and 7.6-9.4 s, `tls\bowl random speed glitch\
 lSAMl_Skate3_20220903_16-55-15_Trim.mp4` 2.8-4.0 s) are stumbles the skater rides away from. Two live clips start on a
 settled ragdoll: `lSAMl_Skate3_20220524_19-25-09_Trim.mp4` 0-1.2 s (on the back, one arm straight up, a leg raised, no

@@ -1,7 +1,8 @@
 BAIL PHYSICS (2026-11-11, Claude side session; branch `bail-physics` MERGED into main at the user's request ("looks really
 good merge this"), NOT pushed; branch, worktree and test build removed; user: "we need to get bails physics looking correct"). The layer under the matching 300 logic was
-checked against TU3 code and db.big (research/BAILS.md section 8, with addresses; IDA copies + dumps in
-research/private/tu3/symbols/bail-physics/). FIXED, all RECOVERED: (1) the ragdoll inverse masses never reached the solver:
+checked against TU3 code and db.big (research/BAILS.md section 8, with addresses; IDA dumps in
+research/private/tu3/symbols/bail-physics/, agent reports and frame sheets in research/private/bail-physics-2026-11-11/;
+the IDA database copies and full recordings were deleted after the merge). FIXED, all RECOVERED: (1) the ragdoll inverse masses never reached the solver:
 TU3's SetUpRagdoll / SetUpNormal also write body word 31 (82BE6FA4..6FB8 / 82BE7438..744C), the inverse mass every row
 builder reads; the port ran every bail on the ANIMATED masses (hips 99.9 kg instead of 3.1 kg, total 192 vs 33 kg)
 (`wipeout_owner.hpp refresh_world_inverse_inertia`); (2) TU3's ragdoll self-collision table (CreateRagdollCullingTable
