@@ -1,3 +1,17 @@
+MERGES + CLEANUP (2026-11-11, Claude coordinator; user: "can we merge and remove testing builds, world marker static" and
+"clean up the testing builds that we already merged like the frustum culling and world streaming and anything else"):
+- Merged into main: marker-static (41ee73b, clean) and world-dmos incl. dropper-held (fc14864). Conflicts: main.cpp keeps
+  world-dmos's background world copy plus main's drop-in attach_grind_edges on the rebuilt off-board / respawn worlds;
+  playtest_config.hpp (v10_bounce_pop + world_dmos both kept) and HANDOFF.md kept both sides.
+- build-main reconfigured + Release build clean, ctest 164/164 (new world_dmos_census). Hidden University smoke: WORLD_DMOS
+  from worldDIST_University.big (479 locators, initial census +19), retail world stream, no audio, SHUTDOWN clean,
+  validation 0; DROPPER missing-texture notes 41 -> 5.
+- Removed (all merged): worktrees skate3-bug-scan / -frustum-cull / -world-streaming / -marker-static / -dropper-held
+  (junctions unlinked first), branches bug-scan, frustum-cull, world-streaming, marker-static, world-dmos, dropper-held,
+  and .TESTING BUILDS builds + launchers for the same (launchers moved to the coordinator scratchpad).
+- pop-hunt is research only (finding undiscovered pops in the real game): never merged into the build.
+- Still unmerged: sounds, bail-physics, exposure (in progress), cheat-codes. Playtest NOT rebuilt (still 104707).
+
 SILENT TEST RUNS (2026-11-11, Claude coordinator; user: "can we tell all testing version to not yk add audio unless needed
 cause i keep hearing it, even better would be when testing put the audio on a different audio channel so i cant hear it"):
 - tools/deck_viewer/main.cpp: after the argument loop, `--hidden` sets menu_options.mute_audio unless the new
