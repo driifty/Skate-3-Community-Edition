@@ -11,7 +11,8 @@
 // 0x825368A8 then skips a part whose DlcID names a version no mounted cas_db file has, or one above the loaded one (sub_825806C8).
 // UnlockablesBackEnd::LoadUnlocksFromFiles 0x82505220 reads data\unlocks\*.unlock ("CATEGORY,name" lines, category from the
 // 13-name table at 0x8302CC7C, id = FNV-1 of the name) and grants each from the DLC.
-// The port reads the authored .xml twin of the chosen .recipe (the format parse_cas_db reads), not the binary .recipe.
+// The port reads the part table from the chosen binary .recipe as TU3 does (CACPartDB::Initialize 0x82DDC668, PartDb::load_recipe)
+// and the models / LODs / material textures from its authored .xml twin (the format parse_cas_db reads).
 #include "skate3/assets/big_archive.hpp"
 #include "skate3/assets/cas_parts.hpp"
 #include <cstdint>
@@ -55,7 +56,9 @@ struct CasSources {
     };
     std::vector<Recipe> recipes;   // every cas_db*.recipe found, sorted by version (stable)
     int chosen = -1;               // recipes[] index loaded (-1 none)
-    std::shared_ptr<const CasDb> db; // the chosen recipe's authored .xml
+    std::shared_ptr<const CasDb> db; // the chosen recipe's authored .xml (models, LODs, material textures)
+    // The chosen .recipe itself, the file TU3 loads: CACPartDB::Initialize reads the part table from it (cac::PartDb::load_recipe).
+    std::shared_ptr<const std::vector<std::uint8_t>> part_recipe;
     // The DLC's unlock grants (LoadUnlocksFromFiles): {category, FNV-1 name hash}, and the lines they came from.
     std::vector<std::pair<std::uint32_t, std::uint32_t>> dlc_unlocks;
     std::vector<std::string> dlc_unlock_lines; // "<pack big>: CATEGORY,name"

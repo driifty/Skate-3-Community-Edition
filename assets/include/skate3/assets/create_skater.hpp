@@ -9,6 +9,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <unordered_map>
 
 namespace skate3::assets {
@@ -62,7 +63,13 @@ public:
     // ==== DLC ==== the same rows straight from a parsed cas_db (tools/cas/cas_export.py's export order and fields: comp -> mod ->
     // LOD 0 matvar; the model's cas ud overlaid by the material's non-empty ones), e.g. the newest DLC database (cas_sources.hpp).
     // mounted: the cas_db versions present (0 base, 10, 12, 15 ...), loaded: the one this database is (GetParts' DlcID check).
+    // Not TU3's table: the .xml lists two pedestrian_low variants the game has no part for, in another order, and spells some
+    // values differently ("on" / "no" where TU3 has "1" / "0"); Edit Skater uses load_recipe.
     bool load(const CasDb& db, std::vector<int> mounted = {0}, int loaded = 0);
+    // CACPartDB::Initialize 0x82DDC668 over the binary cas_db .recipe TU3 loads (CasSources::part_recipe): its string container
+    // and part table (RawPartDataV6 records in the game's order: slot, then model and material descending), with the load-time
+    // part hacks (sub_82DDD2F8). Throws on a malformed file. research/CREATE_A_SKATER.md "Part database".
+    bool load_recipe(std::span<const std::uint8_t> recipe, std::vector<int> mounted = {0}, int loaded = 0);
     // CASSimManager::GetParts 0x825368A8 / sub_825806C8: a part with a DlcID is listed only when a cas_db of that version is
     // mounted and it is not above the loaded one (DlcID 1 and 4 parts of the DLC databases never are: no pack ships them).
     bool dlc_owned(const Part&) const;
