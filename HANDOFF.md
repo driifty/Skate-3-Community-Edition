@@ -28,6 +28,24 @@ NOT merged, NOT pushed. Write-up with addresses and R / I labels: research/SPEED
   checked: amplitude 0.3 -> 6 between ~10 and 26 m/s, x4 rotation; port at 40 m/s sways yaw / pitch ~6 deg and 40 cm within ~1 s).
   No port-vs-TU3 code difference found; no TU3 camera recording exists to measure retail's size. Waiting on the user: which
   shake they mean (fast buzz vs slow sway); `--no-camera-shake` turns the speed shake off for a comparison.
+- WHERE IT STANDS (paused 2026-11-11 night, user: "note down where your at and well start off tommorow"). Branch speed-wobble =
+  main d2b340c + 7bca74d (diagnostic, CTest, research note) + 1251609 (camera research) + this checkpoint; not merged or pushed.
+  Worktree / build / launcher / IDA copy (research/private/tu3/symbols/sk83_tu3-speedwobble.i64 + speedwobble/ dumps and
+  speedwobble_*.py) / TU3 stretches (research/private/speed-wobble/) all kept. Physics wobble: DONE (matches TU3). Camera: OPEN.
+  START HERE TOMORROW:
+  1. Ask the user the open question: fast buzz (~4 Hz, from the board wobble, only above ~26 m/s) or slow sway (the speed shake,
+     grows from ~15 m/s), or have them play `.TESTING BUILDS\speed-wobble.bat --no-camera-shake` and say whether it goes away.
+  2. Slow sway: get retail's real size. Nothing on disk measures it (TU3 traces lack the camera; the retail cannonball clip's
+     rides are too short). Best route: add camera watches to the TU3Trace mod (tools/recomp_trace_mod, chains in tu3_trace.ini:
+     CameraMan+16 frame / +616 subject; ShakeEffect state = CameraMan+608/+612 objects; the GameCameraManager pointer chain
+     still has to be found, GameCameraManager::UpdateCameraManInstances 82DF68A0 starts from `this`) and ask the user for one
+     short recomp ride at 25-40 m/s. Then compare the camera with the port's `--camera-trace 1` on the same ride.
+     Unchecked TU3 inputs to look at first if retail is smaller: the shake's distance weight (|anchor - camera| > 3.4 m kills it;
+     82DFFD3C..FDE8 computes it), the anchor velocity Rig+224 (AnchorPoint::Update 82DF2950) the speed is read from.
+  3. Fast buzz: compare the camera's heading path with TU3 (compass 0 movement heading 82DF3770 deadzone, rig heading tracker,
+     the chase shots' SmoothingYaw / SmoothingDirection), same TU3Trace route for evidence.
+  Small extra seen on the way: the port reads the .shk samples from private/stock/data/camera (byte-identical copies) instead of
+  miscload.big at run time (a RETAIL_DIRECT item).
 - Checked: fresh Release build of `.TESTING BUILDS\builds\speed-wobble` clean; ctest 169/169 serial (-j 1, speed_wobble_tu3
   included); hidden muted runs above (scratch profiles only). The launcher speed-wobble.bat (copies the playtest's SKATER.P,
   read only, so the skater keeps its 0.30 trucks; private/profile as fallback) was started by the user at 22:38 and ran
