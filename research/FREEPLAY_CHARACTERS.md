@@ -126,6 +126,45 @@ The port (tools/deck_viewer/marquee_skater.hpp), the way Edit Skater builds the 
 - Check: `marquee_skater_tests` builds all 41 roster recipes from the retail marquee.big: every part its own native bank, a base colour,
   a skin on every vertex, 41 boards on seven bodies with normalised weights, S3SKTR09 round trip (87,585 checks).
 
+## The picker: free scrolling, and the seven new skaters selectable (2026-11-12, later)
+
+User, after the marquee build: "i cant scroll without it freezing on every skater, you should be able to freely scroll and only load
+if the player stops on a specific player" and "some skaters are missing like the dear man of the dark woods".
+
+Causes (R, main.cpp):
+- Freezing: every time the highlight rested 30 frames the picker reloaded the whole character-creator set with that skater
+  (`MapTravelRequest::scene_swap`: a viewer restart, about a second with a frozen frame, plus the marquee read). The 2026-10-28 entry
+  (HANDOFF "HIGHLIGHT SHOWS THE PRO") already named the hot swap as the proper fix.
+- Missing: the picker's swap and Go Skate both required the converted `private/npcs/pros_f|pros/<recipe>.s3skater` to exist, so the
+  seven skaters with no converted file (the Deerman, Lizard King, Dem Bones, Reda, Steak, the Skate Ambassador, Dr Pepper) were listed
+  (pause_menu_host.hpp enables a row whose recipe is in marquee.big) but never shown, and Go Skate refused them. The day's sweep passed
+  `--character` directly and so never went through that check.
+
+The port:
+- The highlight rest is unchanged (30 frames, a HOST value: TU3's delay is not traced). After it a worker thread reads the skater:
+  `marquee_character` (cache, else the marquee build; bank inputs from Edit Skater's context when it is open, else the worker's own,
+  `marquee_worker_banks`), his board (`character_board`: his own, else the stock board) and maps (`skater_material_maps`: the set's
+  shared maps, then his own beside him), then `DebugViewer::load_character_swap`, which is the same bundle reader the set's load runs
+  (`load_bundles`: the maps in order, the game's own textures in place of the bundles' RGBA). The menu keeps taking input meanwhile.
+- When the read is done and the highlight is still on that row, `DebugViewer::replace_character` swaps him in place (Edit Skater's
+  path), now also replacing the board (`live_board`, the posed board's CPU copy and its vertex count). A read for a row the highlight
+  has left is dropped; the next rested row starts a new read. The set reloads only for a skater the swap cannot take (logged).
+- The live joint table is kept (the host's pose mapping is by index). The new skin's joints are renumbered onto it by name, and the
+  joints it adds ride on their nearest posed ancestor (`ride_on_posed_ancestor`, which also follows parents that were added). Their
+  parents are the presentation skeleton's (`presentation_skin_parents` on the read), so a pro's face joints stay on Head. The
+  swapped-in skater is grounded again on the set floor, as a reloaded set grounds him.
+- `freeplay_row_model` / `freeplay_model_available`: a row's model is `private/npcs/pros_f/<recipe>.s3skater` even with no converted
+  file (the name carries the recipe; the load builds him from marquee.big), and it can be shown when that file exists or marquee.big
+  has the recipe. Go Skate uses the same test.
+
+Checks (hidden, muted, no controller, scratch profile; `SKATE3_SCENE_INPUT`):
+- 12 presses 8 frames apart: no read while scrolling, one read when the highlight stopped on the Deerman (0.8-1.4 s on the worker), a
+  38-69 ms swap on the main thread, no reload. Same shot as the reloaded set (the board too).
+- Deerman, then Busenitz, then a row left 6 frames into its read (Koston: dropped), then Jason Dill, then Steak (wrapping past the
+  top): every swap in place, Steak the same as his reloaded set. The Legend (the player's model and the stock board) swaps in place too.
+- Career, Pause > Free Play (SoloFreeskate), 12 presses to the Deerman, Go Skate: Free Play loads with the marquee-built Deerman on
+  his own board (University). The same trip with Busenitz.
+
 ## Not done / seen on the way
 
 - Call Skater and other living-world skaters: `living_world.hpp` `Binding::make` gets the stored parents

@@ -872,44 +872,69 @@ inline void physics_tick(skate3::viewer::DebugViewer& viewer,const std::string& 
 }
 }
 
+// A file `relative` to the working folder or any folder above it (the raw game data beside the checkout); empty when none has it.
+static std::filesystem::path find_upward(const std::filesystem::path& relative){
+    std::error_code ec;
+    for(auto dir=std::filesystem::absolute(".",ec);;dir=dir.parent_path()){
+        if(std::filesystem::exists(dir/relative,ec))return dir/relative;
+        if(dir==dir.parent_path())return std::filesystem::path{};
+    }
+}
+// The data folder holding big/db.big and big/shaders_final.big (a live skater's bank inputs): --game-data's parent, else the raw
+// game data found upward. Empty when there is none.
+static std::filesystem::path cas_bank_data(const std::optional<std::filesystem::path>& game_big_dir){
+    std::error_code ec;
+    std::filesystem::path data=game_big_dir?game_big_dir->parent_path():std::filesystem::path{};
+    if(data.empty()||!std::filesystem::exists(data/"big/db.big",ec)||!std::filesystem::exists(data/"big/shaders_final.big",ec)){
+        const auto raw=find_upward("skate 3 data/game/data/big/shaders_final.big");data=raw.empty()?std::filesystem::path{}:raw.parent_path().parent_path();}
+    return data;
+}
 static bool open_cas_live(const std::optional<std::filesystem::path>& game_big_dir){
     auto& cas_live=cas_live_skater();
     static bool tried=false;
     if(tried)return cas_live.ready();
     tried=true;
     std::error_code ec;
-    const auto up=[&](const std::filesystem::path& relative){
-        for(auto dir=std::filesystem::absolute(".",ec);;dir=dir.parent_path()){
-            if(std::filesystem::exists(dir/relative,ec))return dir/relative;
-            if(dir==dir.parent_path())return std::filesystem::path{};
-        }
-    };
-    std::filesystem::path data=game_big_dir?game_big_dir->parent_path():std::filesystem::path{};
-    if(data.empty()||!std::filesystem::exists(data/"big/db.big",ec)||!std::filesystem::exists(data/"big/shaders_final.big",ec)){
-        const auto raw=up("skate 3 data/game/data/big/shaders_final.big");data=raw.empty()?std::filesystem::path{}:raw.parent_path().parent_path();}
+    const auto data=cas_bank_data(game_big_dir);
     std::filesystem::path cac;
     for(const auto& c:{data.empty()?std::filesystem::path{}:data/"content/createacharacter.big",std::filesystem::path("../game_data/content/createacharacter.big"),
-                       std::filesystem::path("../game_data/createacharacter.big"),up("skate 3 data/game/data/content/createacharacter.big")})
+                       std::filesystem::path("../game_data/createacharacter.big"),find_upward("skate 3 data/game/data/content/createacharacter.big")})
         if(!c.empty()&&std::filesystem::exists(c,ec)){cac=c;break;}
     if(data.empty())std::cout<<"CAS_PARTS no db.big + shaders_final.big (the game's data/big folder)\n";
     else if(cac.empty())std::cout<<"CAS_PARTS no createacharacter.big (copy it from the game's data/content folder into game_data/content)\n";
     else cas_live.open(cac,data,"private");
     return cas_live.ready();
 }
+// ==== Free Play characters ==== the game's content/marquee.big (the pros' recipes, part models and textures): beside --game-data's
+// big/ folder, else the raw game data found upward. Empty when there is none.
+static std::filesystem::path marquee_big_path(const std::optional<std::filesystem::path>& game_big_dir){
+    std::error_code ec;
+    if(game_big_dir)if(const auto m=game_big_dir->parent_path()/"content/marquee.big";std::filesystem::exists(m,ec))return m;
+    return find_upward("skate 3 data/game/data/content/marquee.big");
+}
+// ==== Free Play characters ==== the bank inputs of a marquee build on the picker's worker thread: one context of its own, opened by
+// the first build that needs one (Edit Skater's, cas_live_skater, belongs to the main thread). nullptr (logged) without the game data.
+static const assets::CasBankContext* marquee_worker_banks(const std::optional<std::filesystem::path>& game_big_dir){
+    static std::mutex mutex;static assets::CasBankContextPtr banks;static bool tried=false;
+    std::lock_guard lock(mutex);
+    if(!tried){
+        tried=true;
+        const auto data=cas_bank_data(game_big_dir);
+        if(data.empty())std::cout<<"MARQUEE_SKATER no db.big + shaders_final.big for the picker's builds\n";
+        else try{banks=assets::load_cas_bank_context(data,"private");}catch(const std::exception& e){std::cout<<"MARQUEE_SKATER bank inputs unreadable: "<<e.what()<<'\n';}
+    }
+    return banks.get();
+}
 // ==== Free Play characters ==== a pro / story skater (named by its private/npcs/pros_f/<recipe>.s3skater path, the picker's and
-// Go Skate's argument) is built from the game's marquee.big recipe at run time (marquee_skater.hpp: parts, textures and native banks
-// as TU3 composes the character; cached as private/cas/marquee/<recipe>.s3skater + its own .native.s3matx). The converted bundle
-// is kept only when marquee.big or the bank inputs are missing (logged).
-static std::filesystem::path marquee_character(const std::filesystem::path& bundle,const std::optional<std::filesystem::path>& game_big_dir){
+// Go Skate's argument; the file itself need not exist) is built from the game's marquee.big recipe at run time (marquee_skater.hpp:
+// parts, textures and native banks as TU3 composes the character; cached as private/cas/marquee/<recipe>.s3skater + its own
+// .native.s3matx). The converted bundle is kept only when marquee.big or the bank inputs are missing (logged). `banks`: where a
+// build takes its bank inputs (default: Edit Skater's, opened on this thread).
+static std::filesystem::path marquee_character(const std::filesystem::path& bundle,const std::optional<std::filesystem::path>& game_big_dir,
+                                               const std::function<const assets::CasBankContext*()>& banks={}){
     const auto folder=bundle.parent_path().filename();
     if(folder!="pros_f"&&folder!="pros")return bundle;
-    std::error_code ec;
-    std::filesystem::path marquee=game_big_dir?game_big_dir->parent_path()/"content/marquee.big":std::filesystem::path{};
-    if(marquee.empty()||!std::filesystem::exists(marquee,ec))
-        for(auto dir=std::filesystem::absolute(".",ec);;dir=dir.parent_path()){
-            if(std::filesystem::exists(dir/"skate 3 data/game/data/content/marquee.big",ec)){marquee=dir/"skate 3 data/game/data/content/marquee.big";break;}
-            if(dir==dir.parent_path()){marquee.clear();break;}
-        }
+    const auto marquee=marquee_big_path(game_big_dir);
     if(marquee.empty()){std::cout<<"MARQUEE_SKATER no content/marquee.big: "<<bundle.string()<<" (converted) plays\n";return bundle;}
     // his own board (S3SKTR09) takes the stock board's four physics settings (global physics_skeleton values, not per character)
     static const std::optional<std::array<float,4>> board_settings=[]()->std::optional<std::array<float,4>>{
@@ -917,10 +942,58 @@ static std::filesystem::path marquee_character(const std::filesystem::path& bund
             try{const auto b=assets::load_skater_model(stock);if(b.board_rig)return b.board_rig->settings;}catch(const std::exception&){}
         std::cout<<"MARQUEE_SKATER no stock board settings: the pros hold the stock board\n";return std::nullopt;}();
     const auto built=viewer::host::marquee_skater_cached(bundle.stem().string(),marquee,
-        [&]()->const assets::CasBankContext*{return open_cas_live(game_big_dir)?cas_live_skater().banks():nullptr;},std::filesystem::path("private/cas/marquee"),board_settings);
+        [&]()->const assets::CasBankContext*{if(banks)return banks();return open_cas_live(game_big_dir)?cas_live_skater().banks():nullptr;},
+        std::filesystem::path("private/cas/marquee"),board_settings);
     if(!built){std::cout<<"MARQUEE_SKATER "<<bundle.string()<<" (converted) plays\n";return bundle;}
     std::cout<<"MARQUEE_SKATER "<<bundle.stem().string()<<" from marquee.big ("<<built->string()<<")\n";
     return *built;
+}
+// ==== Free Play characters ==== the model a picker row names (the picker's swap and Go Skate's argument): the player's skater for The
+// Legend, else private/npcs/pros_f/<recipe>.s3skater (pros/ when only that converted file exists). A pro needs no converted file:
+// marquee_character builds him from marquee.big, the name only carries his recipe.
+static std::filesystem::path freeplay_row_model(const std::string& recipe,const std::filesystem::path& career_character){
+    if(recipe=="player")return !career_character.empty()?career_character:std::filesystem::path(std::filesystem::exists("private/skater-fingers.s3skater")?"private/skater-fingers.s3skater":"private/skater-skinned.s3skater");
+    const auto pros_f=std::filesystem::path("private/npcs/pros_f")/(recipe+".s3skater"),pros=std::filesystem::path("private/npcs/pros")/(recipe+".s3skater");
+    return !std::filesystem::exists(pros_f)&&std::filesystem::exists(pros)?pros:pros_f;
+}
+// Whether that model can be shown: its file, or (a pro) his recipe in marquee.big (the roster rows' own test, pause_menu_host.hpp).
+// Main thread.
+static bool freeplay_model_available(const std::filesystem::path& model,const std::optional<std::filesystem::path>& game_big_dir){
+    std::error_code ec;
+    if(std::filesystem::exists(model,ec))return true;
+    const auto folder=model.parent_path().filename();
+    if(folder!="pros_f"&&folder!="pros")return false;
+    static std::filesystem::path opened_from;static std::unique_ptr<assets::BigArchive> marquee;
+    const auto big=marquee_big_path(game_big_dir);
+    if(big.empty())return false;
+    if(opened_from!=big){
+        opened_from=big;marquee.reset();
+        try{marquee=std::make_unique<assets::BigArchive>(big);}catch(const std::exception& e){std::cout<<"MARQUEE_SKATER "<<big.string()<<" unreadable: "<<e.what()<<'\n';}
+    }
+    return marquee&&marquee->find("data/content/recipe/marquee/"+model.stem().string()+".xml");
+}
+// ==== Free Play characters ==== the board a skater holds (no --board-model): a marquee-built pro's own (<stem>.board.s3skater beside
+// him), a converted pro's recipe board (private/npcs/boards/<stem>.s3skater), else `stock`.
+static std::filesystem::path character_board(const std::filesystem::path& character,const std::filesystem::path& stock){
+    const auto folder=character.parent_path().filename();
+    if(folder=="marquee")
+        if(const auto own=character.parent_path()/(character.stem().string()+".board.s3skater");std::filesystem::exists(own))return own;
+    if(folder=="pros_f"||folder=="pros")
+        if(const auto recipe=std::filesystem::path("private/npcs/boards")/(character.stem().string()+".s3skater");std::filesystem::exists(recipe))return recipe;
+    return stock;
+}
+// ==== Free Play characters ==== a skater's material maps from the scene's shared ones (the HOST maps, the native banks): a converted
+// pro's recipe profile (private/npcs/native-inputs), then the skater's own beside him (<stem>.materials / .native.s3matx: an Edit
+// Skater build, a marquee-built pro), as the load chooses them.
+static std::pair<std::optional<std::filesystem::path>,std::optional<std::filesystem::path>> skater_material_maps(
+        const std::filesystem::path& character,std::optional<std::filesystem::path> material,std::optional<std::filesystem::path> native){
+    const auto folder=character.parent_path().filename();
+    if(native&&(folder=="pros_f"||folder=="pros"))
+        if(const auto pro=std::filesystem::path("private/npcs/native-inputs")/(character.stem().string()+".s3matx");std::filesystem::exists(pro))native=pro;
+    const auto base=(character.parent_path()/character.stem()).string();
+    if(material&&std::filesystem::exists(base+".materials.s3matx"))material=base+".materials.s3matx";
+    if(native&&std::filesystem::exists(base+".native.s3matx"))native=base+".native.s3matx";
+    return {material,native};
 }
 // ==== Create-A-Skater ==== the game's big/ folder the character-creator set (miscload.big, assets/cas_set.hpp) and the gesture banks
 // come from: --game-data, else the game data assets::find_cas_game_file finds.
@@ -1692,12 +1765,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         if(physical_skater&&draw_character)character_model=marquee_character(character_model,options.game_big_dir); // ==== Free Play characters ====
         if(scene_picker&&!explicit_board_model&&std::filesystem::exists("private/retail-board/board-nativeframes.s3skater"))
             board_model="private/retail-board/board-nativeframes.s3skater";
-        const auto recipe_board=std::filesystem::path("private/npcs/boards")/(character_model.stem().string()+".s3skater");
-        if(!explicit_board_model&&(character_model.parent_path().filename()=="pros_f"||character_model.parent_path().filename()=="pros")&&std::filesystem::exists(recipe_board))
-            board_model=recipe_board;
-        // ==== Free Play characters ==== a marquee-built pro holds and rides his own board (marquee_skater.hpp), in the set and in game
-        if(const auto own=character_model.parent_path()/(character_model.stem().string()+".board.s3skater");
-           !explicit_board_model&&character_model.parent_path().filename()=="marquee"&&std::filesystem::exists(own))board_model=own;
+        // ==== Free Play characters ==== a pro holds and rides his own board (a marquee-built pro's, marquee_skater.hpp; a converted pro's
+        // recipe board), in the set and in game; the picker's in-place swaps start from the stock board too
+        const auto stock_board_model=board_model;
+        if(!explicit_board_model)board_model=character_board(character_model,stock_board_model);
         if (explicit_board_model && (!profile.board || !std::filesystem::exists(board_model)))
             throw std::invalid_argument("--board-model needs a full-board profile and an existing model bundle");
         if (load_retail_board && profile.board && std::filesystem::exists(board_model)) {
@@ -1833,9 +1904,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         }catch(const std::exception& e){std::cout<<"LIVING_WORLD population unavailable: "<<e.what()<<'\n';lw_system.reset();}
         // Normal/roughness maps + dynamically lit board/skater (HOST shading stand-in).
         if(options.articulated_board_model&&std::filesystem::exists("private/skater-materials.s3matx"))options.material_maps="private/skater-materials.s3matx";
+        // ==== Free Play characters ==== the scene's shared maps before the skater's own (the picker's in-place swaps choose from them)
+        const auto shared_material_maps=options.material_maps;std::optional<std::filesystem::path> shared_native_maps=options.native_material_maps;
         if(native_character&&options.articulated_board_model&&std::filesystem::exists("private/character-native.s3matx")){
 #if SKATE3_HAS_NATIVE_CHARACTER
             options.native_material_maps=scene_picker&&std::filesystem::exists("private/cas/character-native-scene.s3matx")?"private/cas/character-native-scene.s3matx":"private/character-native.s3matx";
+            shared_native_maps=options.native_material_maps;
             // Marquee slot names are shared with CAC, but their textures and
             // runtime shader variants belong to the selected recipe.
             const auto pro_materials=std::filesystem::path("private/npcs/native-inputs")/(character_model.stem().string()+".s3matx");
@@ -2207,7 +2281,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
             }catch(const std::exception& e){std::cout<<"DROPPER unavailable: "<<e.what()<<'\n';}
         }
-        options.live_character=cas_scene; // ==== Create-A-Skater ==== the skater is swapped in place (DebugViewer::replace_character)
+        options.live_character=cas_scene||scene_picker; // ==== Create-A-Skater ==== / ==== Free Play characters ==== the skater is swapped in place (DebugViewer::replace_character)
         // ==== world streaming ==== the first frame's blocking texture load at the host's start point (TU3 sub_828A3708)
         if(fixed_camera_at)options.stream_focus=std::array<float,3>{fixed_camera_at->x,fixed_camera_at->y,fixed_camera_at->z};
         else if(!stream_path.empty())options.stream_focus=std::array<float,3>{stream_path.front()[0],0.f,stream_path.front()[1]};
@@ -2865,6 +2939,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             return p>=1&&p<=3&&bone<bones?anim::add(cas_posture[static_cast<std::size_t>(p-1)*bones+bone],local,true):local;
         };
         std::optional<Mat4> scene_root_frozen; // the presentation root: captured once the physical skater has settled so the waiting loop does not follow his rolling
+        bool scene_reground=false; // ==== Free Play characters ==== a skater swapped in place is grounded again, as a reloaded set grounds him
+        // ==== Free Play characters ==== the picker's in-place swap: the highlighted skater read on a worker thread (the picker block in the
+        // frame loop). Declared after `viewer`: a read still running when the set closes finishes before the viewer goes.
+        struct PickerRead{int row=-1;std::string recipe;std::filesystem::path model;std::optional<viewer::DebugViewer::CharacterSwap> loaded;std::string error;double ms=0.;};
+        std::future<PickerRead> picker_read;
         std::vector<Mat4> cas_bind_inverse;      // inverse(T * CAC bind global) per bone
         std::vector<int> cas_joint_bone;         // per character joint: index into the CAC bones, -1 when it has none
         std::vector<int> cas_rigid_ancestor;     // per joint without a CAC bone: nearest skin ancestor that has one (-1 none)
@@ -8571,20 +8650,73 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     MapTravelRequest to_scene{};to_scene.map=cas_map;to_scene.scene=true;next_map=to_scene;carried_loader=std::move(menu);
                     std::cout<<"SKATER_PICKER entering the character-creator set\n";break;
                 }
-                if(scene_picker&&menu->in_spawn_skater()){ // show the highlighted skater: after the highlight rests for half a second the scene reloads with his model
-                    static int resting_row=-1,resting_frames=0;
-                    const int row=menu->spawn_skater_model().highlight;
+                // ==== Free Play characters ==== show the highlighted skater. The menu never waits: once the highlight has rested half a
+                // second on a row, a worker reads his model (built from marquee.big when needed), his board and maps, the way the set's
+                // load reads them, while scrolling goes on; when the read is done and the highlight is still on his row he is swapped in
+                // place (DebugViewer::replace_character, as Edit Skater swaps its skater). Only a skater the swap cannot take reloads the set.
+                if(scene_picker&&menu->in_spawn_skater()){
+                    static int resting_row=-1,resting_frames=0,given_up_row=-1;
+                    const auto& picker=menu->spawn_skater_model();
+                    const int row=picker.highlight;
                     viewer.set_preview_visible(row==scene_row);
-                    if(row!=resting_row){resting_row=row;resting_frames=0;}else ++resting_frames;
-                    if(row!=scene_row&&resting_frames>=30&&row>=0&&static_cast<std::size_t>(row)<menu->spawn_skater_model().rows.size()){
-                        const auto& r=menu->spawn_skater_model().rows[static_cast<std::size_t>(row)];
-                        const std::filesystem::path model=r.recipe=="player"?(!session.career_character.empty()?session.career_character:std::filesystem::path(std::filesystem::exists("private/skater-fingers.s3skater")?"private/skater-fingers.s3skater":"private/skater-skinned.s3skater")):(std::filesystem::exists(std::filesystem::path("private/npcs/pros_f")/(r.recipe+".s3skater"))?std::filesystem::path("private/npcs/pros_f"):std::filesystem::path("private/npcs/pros"))/(r.recipe+".s3skater");
-                        if(!r.header&&!r.recipe.empty()&&std::filesystem::exists(model)){
-                            carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();
-                            MapTravelRequest swap_request{};swap_request.scene=true;swap_request.scene_swap=true;swap_request.character=model;swap_request.scene_row=row;swap_request.scene_seconds=scene_seconds;
-                            next_map=swap_request;carried_loader=std::move(menu);
-                            std::cout<<"SKATER_PICKER showing "<<r.recipe<<'\n';break;
+                    if(row!=resting_row){resting_row=row;resting_frames=0;given_up_row=-1;}else ++resting_frames;
+                    const auto row_model=[&](int r)->std::optional<std::filesystem::path>{ // the row's skater, when he can be shown
+                        if(r<0||static_cast<std::size_t>(r)>=picker.rows.size())return std::nullopt;
+                        const auto& x=picker.rows[static_cast<std::size_t>(r)];
+                        if(x.header||x.recipe.empty())return std::nullopt;
+                        auto m=freeplay_row_model(x.recipe,session.career_character);
+                        if(!freeplay_model_available(m,options.game_big_dir))return std::nullopt;
+                        return m;};
+                    std::optional<std::filesystem::path> reload; // a skater the swap could not take: the set reloads with him
+                    if(picker_read.valid()&&picker_read.wait_for(std::chrono::seconds(0))==std::future_status::ready){
+                        auto read=picker_read.get();
+                        if(read.row==row&&row!=scene_row){ // a read for a row the highlight has left is dropped
+                            const auto began=std::chrono::steady_clock::now();
+                            if(read.loaded&&viewer.replace_character(std::move(read.loaded->character),std::move(read.loaded->maps),std::move(read.loaded->board))){
+                                scene_row=row;scene_reground=true;viewer.set_preview_visible(true);
+                                std::cout<<"SKATER_PICKER showing "<<read.recipe<<" in place (read "<<read.ms<<" ms on the worker, swap "
+                                         <<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-began).count()<<" ms)\n";
+                            }else{
+                                std::cout<<"SKATER_PICKER "<<read.recipe<<(read.error.empty()?" cannot be swapped in place":" not read: "+read.error)<<"; the set reloads\n";
+                                reload=row_model(row);
+                                if(!reload)given_up_row=row;
+                            }
                         }
+                    }
+                    if(!reload&&!picker_read.valid()&&row!=scene_row&&row!=given_up_row&&resting_frames>=30){
+                        if(const auto model=row_model(row)){
+                            // the bank inputs a marquee build needs: Edit Skater's when they are open (never reopened while the read runs),
+                            // else the worker's own (marquee_worker_banks)
+                            const assets::CasBankContext* live_banks=cas_live_skater().ready()?cas_live_skater().banks():nullptr;
+                            const auto stock_board=explicit_board_model?std::nullopt:std::optional<std::filesystem::path>(stock_board_model);
+                            picker_read=std::async(std::launch::async,[row,recipe=picker.rows[static_cast<std::size_t>(row)].recipe,model=*model,big=options.game_big_dir,
+                                                                       live_banks,stock_board,board=board_model,material=shared_material_maps,native=shared_native_maps,
+                                                                       anim=anim_assets,v=&viewer]{
+                                PickerRead out;out.row=row;out.recipe=recipe;
+                                const auto began=std::chrono::steady_clock::now();
+                                try{
+                                    out.model=marquee_character(model,big,[&]{return live_banks?live_banks:marquee_worker_banks(big);});
+                                    if(!std::filesystem::exists(out.model))throw std::runtime_error("no model "+out.model.string());
+                                    const auto maps=skater_material_maps(out.model,material,native);
+                                    auto loaded=v->load_character_swap(out.model,stock_board?character_board(out.model,*stock_board):board,maps.first,maps.second);
+                                    // joints the live table lacks ride on their nearest posed ancestor: the presentation skeleton's
+                                    // (==== skin ancestry ====: most pros store their face joints as roots)
+                                    if(auto& skin=loaded.character.skin;skin&&skin->joint_parents.size()==skin->joint_names.size()){
+                                        const auto& pres=presentation_skeleton(anim);
+                                        skin->joint_parents=helpers::presentation_skin_parents(skin->joint_names,skin->joint_parents,pres.names,pres.parents,nullptr);
+                                    }
+                                    out.loaded=std::move(loaded);
+                                }catch(const std::exception& e){out.error=e.what();}
+                                out.ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-began).count();
+                                return out;});
+                            std::cout<<"SKATER_PICKER reading "<<picker.rows[static_cast<std::size_t>(row)].recipe<<" (the menu keeps scrolling)\n";
+                        }
+                    }
+                    if(reload){
+                        carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();
+                        MapTravelRequest swap_request{};swap_request.scene=true;swap_request.scene_swap=true;swap_request.character=*reload;swap_request.scene_row=row;swap_request.scene_seconds=scene_seconds;
+                        next_map=swap_request;carried_loader=std::move(menu);
+                        std::cout<<"SKATER_PICKER showing row "<<row<<" ("<<reload->string()<<") by reloading the set\n";break;
                     }
                 }
                 // ==== pause submenus ==== Game Settings > Play Mode: TU3 re-applies the player's attributes at once (0x8260DE60); the
@@ -8794,10 +8926,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     std::filesystem::path model;bool swap=false;
                     if(picked.chosen>=0){
                         const auto row=picked.rows.at(static_cast<std::size_t>(picked.chosen));picked.chosen=-1;
-                        model=row.recipe=="player"?(!session.career_character.empty()?session.career_character:std::filesystem::path(std::filesystem::exists("private/skater-fingers.s3skater")?"private/skater-fingers.s3skater":"private/skater-skinned.s3skater")):(std::filesystem::exists(std::filesystem::path("private/npcs/pros_f")/(row.recipe+".s3skater"))?std::filesystem::path("private/npcs/pros_f"):std::filesystem::path("private/npcs/pros"))/(row.recipe+".s3skater");
-                        if(!std::filesystem::exists(model))std::cout<<"SKATER_PICKER no converted model for "<<row.recipe<<" ("<<model.string()<<"); run tools/convert_pros.py\n";
-                        else {swap=!std::filesystem::equivalent(model,character_model);session.active=true;session.recipe=row.recipe;session.regular_stance=row.recipe=="player"?std::nullopt:std::optional<bool>(row.regular_stance);session.settings=menu->freeskate_options_model();}
-                        if(!std::filesystem::exists(model))continue; // failed selection must not enter an unusable session
+                        // ==== Free Play characters ==== a pro needs no converted file: the load builds him from marquee.big (marquee_character)
+                        model=freeplay_row_model(row.recipe,session.career_character);
+                        const bool available=freeplay_model_available(model,options.game_big_dir);
+                        if(!available)std::cout<<"SKATER_PICKER no model for "<<row.recipe<<" ("<<model.string()<<"; no marquee.big recipe either)\n";
+                        else {std::error_code same_ec;swap=!std::filesystem::equivalent(model,character_model,same_ec);session.active=true;session.recipe=row.recipe;session.regular_stance=row.recipe=="player"?std::nullopt:std::optional<bool>(row.regular_stance);session.settings=menu->freeskate_options_model();}
+                        if(!available)continue; // failed selection must not enter an unusable session
 
                         if(!swap&&!scene_picker)model.clear(); // inside the scene the chosen skater is applied to the saved map even when it is the one on show
                     }
@@ -9197,7 +9331,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #if defined(SKATE3_HAS_SKATER_DRIVES)
             if(scene_picker&&update_cas_pose){
                 viewer.set_board_steering({0.f,0.f});viewer.set_board_wobble(0.f,0.f);
-                if(!scene_root_frozen){
+                if(!scene_root_frozen||std::exchange(scene_reground,false)){
                     // HOST set placement: ground the frame-zero skin once. A CAS
                     // presentation must not inherit falling/rolling simulation roots.
                     Mat4 anchor=*scene_authored_root;

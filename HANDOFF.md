@@ -31,8 +31,17 @@ this": read each pro's materials and board from marquee.big at run time). NOT me
   decks; research/private/freeplay_characters/benny_haslam_drehobl_tk_2026-11-12.png). Sheets (left main d2b340c, right this
   branch): research/private/freeplay_characters/freeplay_characters_{picker,picker_head,game,game_head}.png; yesterday's face-only
   sheets face_fix_2026-11-11_*.png. 7 runs over the two days lost the GPU (VK_ERROR_DEVICE_LOST) at nvlddmkm event 153 times, also
-  with none of this session's viewers running (shared GPU): rerun clean. Not tried: a visible window; the picker reached through
-  the crossbar (the shots use --scene-picker --character, the arguments the picker's own swap passes).
+  with none of this session's viewers running (shared GPU): rerun clean. Not tried: a visible window.
+- 3) Picker scrolling + the seven new skaters (user: "i cant scroll without it freezing on every skater", "some skaters are missing
+  like the dear man"): each rested highlight reloaded the whole set (~1 s frozen), and the picker's swap and Go Skate still required a
+  converted pros_f/pros file, so the seven without one were listed but never shown or pickable. Now a rested row (30 frames, HOST
+  value) is read on a worker (marquee_character, character_board, skater_material_maps, DebugViewer::load_character_swap = the load's
+  own bundle reader) and swapped in place by DebugViewer::replace_character, which now also swaps the board; the menu never waits,
+  a read for a row already left is dropped, the set reloads only for a skater the swap cannot take. Joints the live table lacks
+  ride on their nearest posed presentation ancestor (ride_on_posed_ancestor). freeplay_row_model / freeplay_model_available name and
+  test a row (file or marquee.big recipe) for the swap and Go Skate. Checked hidden (SKATE3_SCENE_INPUT): fast scroll = no reads,
+  stop = one read (0.6-1.4 s on the worker) + 34-69 ms swap; Deerman / Busenitz / Dill / Steak / Andrew Reynolds / The Legend in
+  place and the same as their reloaded sets; a dropped read; Career > Pause > Free Play > Deerman > Go Skate plays him on his board.
 - Not done: Call Skater / living-world copies of the pros still use the converted pros_f bundles + the shared maps (default
   clothes) and the stored joint parents (face at the actor base): marquee_character() + presentation_skin_parents would fix them the
   same way (call-skater's area; shared note freeplay-characters.md). FACE blend-pose stream / facebinds poses not ported (faces at
