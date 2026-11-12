@@ -85,6 +85,12 @@ int main(int argc, char** argv) {
     { // clean kickflip: base 100 x AirToCleanLandingPointScale 1.1 (82DA31F8, fused in 82DA6468) at x1; the meter then
       // holds 110 >= 50 -> x1.5 and the line timer is stoked because 1.5 > 1.01 (CheckSequence 82DA37B0)
         Run r(rs); flip(r, "kickflip", 0);
+        bool authored_group_reported = false;
+        for (const auto& event : r.log) {
+            if (event.type == EventType::trick_ended && !event.tap && event.name == "kickflip")
+                authored_group_reported = rs.trick_groups.of(event.name).contains("multi_trick");
+        }
+        CHECK(authored_group_reported); // photo_univ_05 queries this ancestor group via 82C668F0
         const auto b = r.values(EventType::sequence_finished);
         CHECK(b.size() == 1 && b[0] == 110.f);
         CHECK(r.m.state().multiplier == 1.5f && r.m.state().line_score == 110.f);
@@ -94,6 +100,17 @@ int main(int argc, char** argv) {
         CHECK(b2.size() == 2 && b2[1] == 82.5f && r.values2(EventType::sequence_finished)[1] == 1.5f);
         CHECK(r.m.state().line_score == 192.5f);
         std::printf("kickflip x2: %.2f then %.2f at x%.2f, line %.2f\n", b[0], b2.size() > 1 ? b2[1] : 0.f, r.m.state().multiplier, r.m.state().line_score);
+    }
+    { // The ordinary Thrasher bank objective accepts a plain nollie through ground_tricks -> multi_trick.
+        Run r(rs); flip(r, "nollie", 0);
+        bool bank_trick = false;
+        for (const auto& event : r.log) {
+            if (event.type == EventType::trick_ended && !event.tap && event.name == "nollie") {
+                const auto& groups = rs.trick_groups.of(event.name);
+                bank_trick = groups.contains("nollies") && groups.contains("multi_trick");
+            }
+        }
+        CHECK(bank_trick);
     }
     { // stationary takeoff (COM speed across up below 4 m/s): x AirFromStationaryBonusScale 0.2 -> 20, clean -> 22
         Run r(rs); flip(r, "kickflip", 0, 1.f);

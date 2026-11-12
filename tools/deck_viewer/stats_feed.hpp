@@ -13,6 +13,32 @@ class StatsFeed {
 public:
     explicit StatsFeed(assets::StatsBackend& stats) : stats_(stats) {}
 
+    void load_bail_damage(const std::filesystem::path& db) {
+        if (stats_.available()) bail_damage_ = assets::BailDamage::load(db, stats_.bail_damage_constants());
+    }
+
+    void begin_bail() {
+        bail_frames_ = 0;
+        bail_recorded_ = false;
+        if (bail_damage_) bail_damage_->reset();
+    }
+
+    void bail_contact(const std::array<assets::BailContactForce, 24>& contacts, bool over) {
+        if (bail_recorded_) return;
+        // UpdateWipeouts 82774DA0 counts the first Skeleton+599 over tick.
+        if (over) {
+            stats_.add(assets::Statistic::wipeouts, 1.f);
+            if (bail_damage_) {
+                const auto seconds = static_cast<float>(bail_frames_) * (1.f / 60.f);
+                stats_.finish_bail(bail_damage_->result(), seconds, seconds);
+            }
+            bail_recorded_ = true;
+        } else if (bail_damage_) {
+            bail_damage_->tick(contacts);
+            ++bail_frames_;
+        }
+    }
+
     void movement(std::array<float, 3> position, unsigned state, bool pushed, bool mongo) {
         if (!stats_.available()) return;
         const auto category = state / 100;
@@ -23,15 +49,10 @@ public:
             walk_distance_ = 0;
             stats_.reset_transient();
             pending_tricks_.clear();
-            was_bailing_ = false;
             return;
         }
         constexpr float dt = 1.f / 60.f;
         stats_.add(assets::Statistic::time_played, dt);
-        if (bailing) {
-            if (!was_bailing_) stats_.add(assets::Statistic::wipeouts, 1.f);
-            stats_.add(assets::Statistic::bail_time, dt);
-        }
         if (pushed) stats_.add(mongo ? assets::Statistic::mongo_pushes : assets::Statistic::pushes, 1.f);
         if (previous_ && previous_category_ == category) {
             const float delta = std::hypot(position[0] - (*previous_)[0], position[1] - (*previous_)[1], position[2] - (*previous_)[2]);
@@ -50,7 +71,6 @@ public:
         if (!walking) walk_distance_ = 0;
         previous_ = position;
         previous_category_ = category;
-        was_bailing_ = bailing;
     }
 
     void scoring(const scoring::ScoreModule& module, const scoring::ScorableCatalog& catalog) {
@@ -131,10 +151,12 @@ private:
         bool flip, late;
     };
     assets::StatsBackend& stats_;
+    std::optional<assets::BailDamage> bail_damage_;
+    unsigned bail_frames_{};
+    bool bail_recorded_{};
     std::optional<std::array<float, 3>> previous_;
     unsigned previous_category_ = 0;
     float walk_distance_ = 0;
-    bool was_bailing_ = false;
     std::vector<Trick> pending_tricks_;
 };
 }

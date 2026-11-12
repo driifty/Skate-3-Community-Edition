@@ -2205,7 +2205,7 @@ struct VulkanRenderer::Impl {
         const VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,18};VkDescriptorPoolCreateInfo pool{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};pool.maxSets=6;pool.poolSizeCount=1;pool.pPoolSizes=&size;check(vkCreateDescriptorPool(device,&pool,nullptr,&bloom_pool),"bloom pool");
         const std::array<VkDescriptorSetLayout,6> layouts{bloom_set_layout,bloom_set_layout,bloom_set_layout,bloom_set_layout,bloom_set_layout,bloom_set_layout};
         VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};alloc.descriptorPool=bloom_pool;alloc.descriptorSetCount=6;alloc.pSetLayouts=layouts.data();check(vkAllocateDescriptorSets(device,&alloc,bloom_sets.data()),"bloom sets");
-        const VkPushConstantRange push{VK_SHADER_STAGE_FRAGMENT_BIT,0,32};VkPipelineLayoutCreateInfo layout_info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};layout_info.setLayoutCount=1;layout_info.pSetLayouts=&bloom_set_layout;layout_info.pushConstantRangeCount=1;layout_info.pPushConstantRanges=&push;check(vkCreatePipelineLayout(device,&layout_info,nullptr,&bloom_layout),"bloom layout");
+        const VkPushConstantRange push{VK_SHADER_STAGE_FRAGMENT_BIT,0,80};VkPipelineLayoutCreateInfo layout_info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};layout_info.setLayoutCount=1;layout_info.pSetLayouts=&bloom_set_layout;layout_info.pushConstantRangeCount=1;layout_info.pPushConstantRanges=&push;check(vkCreatePipelineLayout(device,&layout_info,nullptr,&bloom_layout),"bloom layout");
         bloom_pipeline=make_shadow_fullscreen(bloom_frag_spv,bloom_layout,render_format);
     }
     // composite = false (set 286, park worlds): stop at the bloom result bloom_images[0] (f_bloom_texture of postfx_visualfxPS) and
@@ -2219,7 +2219,8 @@ struct VulkanRenderer::Impl {
             VkRenderingAttachmentInfo attachment{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};attachment.imageView=view;attachment.imageLayout=VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;attachment.loadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;attachment.storeOp=VK_ATTACHMENT_STORE_OP_STORE;
             VkRenderingInfo info{VK_STRUCTURE_TYPE_RENDERING_INFO};info.renderArea={{0,0},{extent.width,extent.height}};info.layerCount=1;info.colorAttachmentCount=1;info.pColorAttachments=&attachment;vkCmdBeginRendering(cb,&info);
             const VkViewport viewport{0,0,float(extent.width),float(extent.height),0,1};const VkRect2D scissor{{0,0},{extent.width,extent.height}};vkCmdSetViewport(cb,0,1,&viewport);vkCmdSetScissor(cb,0,1,&scissor);
-            const float data[8]={float(extent.width),float(extent.height),stage,multiply,p.bloom.threshold,p.bloom.saturation,p.bloom.medium,p.bloom.fine};
+            float data[20]={float(extent.width),float(extent.height),stage,multiply,p.bloom.threshold,p.bloom.saturation,p.bloom.medium,p.bloom.fine};
+            for(int r=0;r<3;++r)for(int k=0;k<4;++k){const float id=(r==k)?1.f:0.f;data[8+4*r+k]=id+(p.killed_it_rows[static_cast<std::size_t>(r)][static_cast<std::size_t>(k)]-id)*p.killed_it_mix;}
             vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,bloom_pipeline);vkCmdBindDescriptorSets(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,bloom_layout,0,1,&source,0,nullptr);vkCmdPushConstants(cb,bloom_layout,VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof data,data);vkCmdDraw(cb,3,1,0,0);vkCmdEndRendering(cb);
             image_barrier(cb,target,aspect,colour,VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,fs,VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         };
@@ -2230,7 +2231,7 @@ struct VulkanRenderer::Impl {
         pass(bloom_sets[3],bloom_images[2],bloom_views[2],bloom_sizes[2],3,1);
         pass(bloom_sets[4],bloom_images[0],bloom_views[0],bloom_sizes[0],4,1);
         if(!composite)return;
-        pass(bloom_sets[5],blur_images[0],blur_views[0],render_size,5,float((p.bloom.colour_grade?1u:0u)|(p.bloom.enabled?2u:0u)));
+        pass(bloom_sets[5],blur_images[0],blur_views[0],render_size,5,float((p.bloom.colour_grade?1u:0u)|(p.bloom.enabled?2u:0u)|(p.killed_it_mix>0.f?4u:0u)));
         image_barrier(cb,blur_images[0],aspect,fs,VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,transfer,VK_ACCESS_2_TRANSFER_READ_BIT,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
         image_barrier(cb,colour_image,aspect,fs,VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,transfer,VK_ACCESS_2_TRANSFER_WRITE_BIT,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
         VkImageCopy copy{};copy.srcSubresource=copy.dstSubresource={aspect,0,0,1};copy.extent={render_size.width,render_size.height,1};vkCmdCopyImage(cb,blur_images[0],VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,colour_image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&copy);
@@ -2456,6 +2457,11 @@ struct VulkanRenderer::Impl {
         const ParkPostFxParams& pp = p.park_postfx;
         for (std::size_t i = 0; i < 17; ++i) std::memcpy(u.vfx[i], pp.visualfx[i].data(), sizeof u.vfx[i]);
         for (std::size_t i = 0; i < 6; ++i) std::memcpy(u.uber[i], pp.uber[i].data(), sizeof u.uber[i]);
+        if (p.killed_it_mix > 0.f) // VisualFX_Animation 827F607C: both FxMatrix sets (near 7..9, far 10..12) lerp to the Killed It rows
+            for (std::size_t set : {std::size_t{7}, std::size_t{10}})
+                for (std::size_t r = 0; r < 3; ++r)
+                    for (std::size_t k = 0; k < 4; ++k)
+                        u.vfx[set + r][k] = pp.visualfx[set + r][k] + (p.killed_it_rows[r][k] - pp.visualfx[set + r][k]) * p.killed_it_mix;
         const double n = pp.near_plane, f = pp.far_plane, X = -(f * n) / (f - n), Y = f / (f - n);
         for (int k = 0; k < 4; ++k) { u.vfx[3][k] = static_cast<float>(X); u.vfx[4][k] = static_cast<float>(Y); }
         double vp[16], previous[16];

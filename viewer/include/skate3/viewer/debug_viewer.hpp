@@ -327,6 +327,8 @@ public:
     void set_status(std::string);
     // HOST user exposure from the next frame on: linear scale 2^EV (1 = the retail image); see render::FrameParams::user_exposure.
     void set_user_exposure(float scale);
+    // ==== Killed It effect ==== the FxMatrix rows (ApplyFX_NEW of tKilledItEffect) and the blend (0 = off); see render::FrameParams.
+    void set_killed_it_effect(const std::array<std::array<float, 4>, 3>& rows, float mix);
 
     // Frontend integration: decoded original RX2 textures and authored APT batches.
     void upload_ui_textures(std::span<const assets::SkateTexture>);

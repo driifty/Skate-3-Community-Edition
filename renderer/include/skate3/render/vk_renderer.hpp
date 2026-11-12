@@ -214,6 +214,13 @@ struct FrameParams {
     // Per-frame debug geometry (e.g. DebugDraw::tested()/on_top()); copied during draw_frame.
     std::span<const LineVertex> debug_tested, debug_on_top;
     BloomParams bloom;
+    // ==== Killed It effect ==== (Effects.StartKilledItEffect 82D5B8B8 -> cMsgKilledItEffect 0xD9F0E119 -> 82727E50 -> PostFX+0xD46..0xD58;
+    // VisualFX_Animation 827F607C, RECOVERED): while on, the FxMatrix is lerped from the default rows to ApplyFX_NEW 827F13D8 of the
+    // challenge's tKilledItEffect (saturation, add, contrast, frames) by min(frames since on / its frame count, 1). killed_it_rows are
+    // ApplyFX_NEW's three rows (r, g, b, offset) for (rgb, 1); killed_it_mix 0 = off. Park worlds lerp their visualfx FxMatrix rows; the
+    // open world's fast uber applies lerp(identity, rows) to its scene x 1.41 + bloom (HOST: TU3 switches to set 4414 there).
+    float killed_it_mix = 0.f;
+    std::array<std::array<float, 4>, 3> killed_it_rows{};
     // Used while park_items.skatepark is set, bloom runs (enabled or native_output) and map_view is lit; otherwise the fast uber.
     ParkPostFxParams park_postfx;
     // SetParameters_MotionBlur 0x827F3418's previous camera (research/park_editor/remaining.md 6.2.5, R): GetMatrixPrevious 827E1E30

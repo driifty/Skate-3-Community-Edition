@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "skate3/missions/runtime.hpp"
+#include <algorithm>
 #include <filesystem>
 #include <iostream>
 #include <limits>
@@ -10,7 +11,70 @@ void require(bool value,const char* message){if(!value)throw std::runtime_error(
 Mission synthetic(std::string source){Mission m;m.id="synthetic";m.district="DIST_Test";m.objectives.push_back({"objective","objective","",std::move(source),"synthetic"});return m;}
 Frame known(){Frame f;f.in_sequence=f.sequence_completed=f.went_off_board=f.wiping_out=f.used_session_marker=false;f.trick_groups=f.trick_groups_this_frame=std::set<std::string>{};return f;}
 }
-int main(){try{
+int main(int argc, char** argv){try{
+    {
+        // Alternative groups may share the same objective record while requiring different scores.
+        Mission m=synthetic("return true");
+        m.objectives.push_back({"alternate","alternate","","return false","synthetic"});
+        m.owned_objectives={0};
+        m.owned_point_requirement=1000;
+        m.killed_it_groups={{{1},0},{{0},1500}};
+        ObjectiveRuntime r(m);
+        auto f=known();
+        f.values["ObjectivePoints.GetFinishedSequenceScore"]=1000;
+        r.update(f);
+        require(!r.group_complete()&&!r.killed_it_complete(),"unbanked score completed a group");
+        f.sequence_completed=true;
+        r.update(f);
+        require(r.group_complete()&&!r.killed_it_complete(),"Owned It threshold crossed into Kill It");
+        f.values["ObjectivePoints.GetFinishedSequenceScore"]=500;
+        r.update(f);
+        require(r.killed_it_complete(),"a complete alternative Kill It group was ignored");
+        r.reset();
+        require(!r.group_complete()&&!r.killed_it_complete(),"restart kept the old group result");
+        r.update(f);
+        require(!r.group_complete()&&!r.killed_it_complete(),"restart kept the old group score");
+    }
+    {
+        Mission m=synthetic("return true");
+        m.flow_type=1;
+        m.objectives.push_back({"reset","reset","",R"(
+            if Wipeout.IsWipingOut() then Reset.ResetAllObjectives(); return false end
+            return Flow.GetObjectiveStatus(0)==Flow.eObjectiveStatus.Complete
+        )","synthetic"});
+        m.owned_objectives={0,1};
+        ObjectiveRuntime r(m);
+        auto f=known();
+        r.update(f);
+        require(r.status(0)==ObjectiveStatus::complete,"group did not activate its second objective");
+        f.wiping_out=true;
+        r.update(f);
+        require(r.status(0)==ObjectiveStatus::active&&!r.group_complete(),"group reset did not clear the completed objective");
+        f.wiping_out=false;
+        r.update(f);r.update(f);
+        require(r.group_complete(),"Flow.GetObjectiveStatus could not see its own group's completed objective");
+    }
+    {
+        auto m=synthetic(R"(
+            if ObjectiveSessionMarker.JustUsedSessionMarker() then
+                Flow.ActivateObjective(1)
+                return Flow.GetObjectiveStatus(1)==Flow.eObjectiveStatus.Complete
+            end
+            Flow.DeactivateObjective(1)
+            return false
+        )");
+        m.objectives.push_back({"dependent","dependent","","return true","synthetic"});
+        m.owned_objectives={0,1};
+        ObjectiveRuntime r(m);
+        auto f=known();
+        r.update(f);
+        require(r.status(1)==ObjectiveStatus::disabled,"master objective did not deactivate its dependent");
+        f.used_session_marker=true;
+        r.update(f);
+        require(r.status(1)==ObjectiveStatus::active,"master objective did not activate its dependent");
+        r.update(f);r.update(f);
+        require(r.group_complete(),"activated dependent did not finish its group");
+    }
     {
         auto m=synthetic("InitVars(vars,'seen',false); if ObjectiveLocomotion.IsInSequence() then vars.seen=true end; return vars.seen and ObjectiveLocomotion.SequenceCompleted()");ObjectiveRuntime r(m);auto f=known();
         require(r.update(f)[0].value==false,"unexpected initial completion");f.in_sequence=true;require(r.update(f)[0].value==false,"sequence start completed");f.in_sequence=false;f.sequence_completed=true;require(r.update(f)[0].value==true,"persistent vars lost");r.reset();require(r.update(f)[0].value==false,"reset retained vars");
@@ -26,7 +90,7 @@ int main(){try{
     }
     {
         auto m=synthetic("return ObjectiveTrigger.EnteredVolume('18446744073709551614','DIST_Test|rotated')");Volume v;v.id=18446744073709551614ull;v.name="rotated";v.supported=true;v.center={4,2,1};v.half={2,1,.5f};v.axes={Point{0,0,1},Point{0,1,0},Point{-1,0,0}};m.volumes.push_back(v);ObjectiveRuntime r(m);auto f=known();f.position=v.center;
-        require(r.update(f)[0].value==true,"exact GUID/rotated containment failed");require(r.update(f)[0].value==false,"entered edge repeated");f.position={40,2,1};r.update(f);f.position=v.center;require(r.update(f)[0].value==true,"re-entry lost");
+        require(r.update(f)[0].value==true,"exact GUID/rotated containment failed");require(r.update(f)[0].value==true,"entered list lost (EnteredVolume = entered since the objective went live, 0x82C65438)");f.position={40,2,1};require(r.update(f)[0].value==true,"entered list cleared by leaving");r.reset();require(r.update(f)[0].value==false,"reset kept the entered list");f.position=v.center;require(r.update(f)[0].value==true,"re-entry lost");
         require(!v.contains({4,4,1}),"oriented box outside accepted");
     }
     {
@@ -72,7 +136,8 @@ int main(){try{
         ObjectiveRuntime tr(t);tr.update(known());require(tr.group_complete(),"DMOs.InvalidTesterID() not callable");
     }
     { // the retail bundle (private, optional): Movin' On Up runs its real scripts through the flow without a host crash
-        const std::filesystem::path bundle="private/missions/University.s3mission";
+        const std::filesystem::path bundle=argc>1?argv[1]:"private/missions/University.s3mission";
+        if(argc>1)require(std::filesystem::exists(bundle),"requested retail bundle is missing");
         if(std::filesystem::exists(bundle)){
             const auto catalog=Catalog::read(bundle);const auto* m=catalog.find("film_univ_09");require(m&&m->flow_type==1&&m->world=="dist_startpark_progression"&&m->asset_group=="tut_univ_01","film_univ_09 S3MIS020 fields");
             ObjectiveRuntime r(*m);auto f=known();f.position={-51.6f,0.5f,4.9f};f.set_session_marker=false;
@@ -84,6 +149,104 @@ int main(){try{
             require(r.group_complete(),"film_univ_09 flow did not finish");
             const auto* diy=catalog.find("film_skpk_univ_01");require(diy&&!diy->objectives.empty()&&diy->objectives[1].hints.size()==2,"film_skpk_univ_01 hints");
             const auto* tut=catalog.find("tut_skpk_01");require(tut&&!tut->owned_objectives.empty(),"tutorial objective list not owned");
+            if(catalog.format_version>=22){ // ==== career after the photos ==== photo_univ_05_complete (completion-level branch) and RewardData triggers
+                CareerProgression career(catalog);
+                for(const char* id:{"ftl_univ_02","photo_univ_08","film_univ_05","ftl_univ_03","film_univ_09","film_skpk_univ_01"})require(career.complete(id),"career chain step not admissible");
+                require(career.available("photo_univ_05")&&!career.available("photo_univ_02"),"photo_univ_05 not open after DIY Skate Park");
+                require(career.complete("photo_univ_05")&&career.available("photo_univ_02"),"Trick Into the Bank did not open Grind the PCU Sign");
+                require(career.snapshot().actions.contains("milestone_01_complete"),"photo_univ_05_complete did not reach activate_milestones");
+                require(career.complete("photo_univ_02")&&!career.available("photo_anyw_11"),"the first team photo opened without board sales");
+                career.set_reward_totals(14999,0,0);career.evaluate();require(!career.available("photo_anyw_11"),"milestone_01 fired below 15000 board sales");
+                career.set_reward_totals(15000,0,0);career.evaluate();require(career.available("photo_anyw_11")&&career.pending_auto_signup()==std::optional<std::string>("photo_anyw_11"),
+                    "milestone_01 (15000 board sales) did not open photo_anyw_11");
+                require(career.complete("photo_anyw_11")&&career.available("film_univ_02")&&career.available("race_univ_01")&&career.available("street_univ_01"),"photo_anyw_11_complete did not open the University challenges");
+            }
+            { // ==== Thrasher photos ==== photo_univ_05 (mode 5: a sequence entering both bank volumes with a multi_trick) and photo_univ_02
+              // (grinding in the PCU sign volume, then the sequence completes; AwardSequencePointsImmediately is a request)
+                const auto* ph=catalog.find("photo_univ_05");require(ph&&!ph->owned_objectives.empty(),"photo_univ_05 missing");
+                const auto centre=[&](const Mission& m,std::string_view name){for(const auto& v:m.volumes)if(v.name==name&&v.supported)return v.center;throw std::runtime_error("volume missing");};
+                ObjectiveRuntime r(*ph);auto f=known();f.position={0,-500,0};f.in_sequence=false;r.update(f);
+                f.in_sequence=true;f.position=centre(*ph,"photo_univ_05_volume_1");r.update(f);
+                f.position=centre(*ph,"photo_univ_05_volume_2");f.trick_groups=std::set<std::string>{"multi_trick"};r.update(f);
+                require(r.status(ph->owned_objectives[0])==ObjectiveStatus::complete,"photo_univ_05 'Trick Into the Bank' did not complete");
+                { // volume_1 is a 0.4 m slab: a tick that steps across it without a sample inside still enters it (swept trigger body)
+                    ObjectiveRuntime s(*ph);auto x=known();auto c=centre(*ph,"photo_univ_05_volume_1");
+                    x.position={c[0]-0.7f,c[1],c[2]};s.update(x);x.in_sequence=true;s.update(x);
+                    x.position={c[0]+0.7f,c[1],c[2]};s.update(x);
+                    x.position=centre(*ph,"photo_univ_05_volume_2");x.trick_groups=std::set<std::string>{"multi_trick"};s.update(x);
+                    require(s.group_complete(),"stepping across the thin bank trigger in one tick was not an enter");
+                    // A body point just under the slab's floor (the deck on the ground under the 67.92 m trigger floor) overlaps it.
+                    const auto& v=*std::find_if(ph->volumes.begin(),ph->volumes.end(),[](const Volume& w){return w.name=="photo_univ_05_volume_1";});
+                    require(v.overlaps({c[0],c[1]-v.half[1]-0.2f,c[2]},{c[0],c[1]-v.half[1]-0.2f,c[2]},0.3f,0.5f,1.5f),"body under the bank trigger floor missed it");
+                    require(!v.overlaps({c[0]+3.f,c[1],c[2]},{c[0]+3.f,c[1],c[2]},0.3f,0.5f,1.5f),"body 3 m away overlapped the bank trigger");
+                }
+                // The player rolls into the first trigger and then nollies.
+                // The sequence starts inside volume 1, with no new enter edge.
+                r.reset();
+                f=known();f.position=centre(*ph,"photo_univ_05_volume_1");r.update(f);
+                f.in_sequence=true;r.update(f);
+                require(!r.group_complete(),"photo finished before the second trigger and trick");
+                f.position=centre(*ph,"photo_univ_05_volume_2");r.update(f);
+                require(!r.group_complete(),"photo finished without a qualifying trick");
+                f.trick_groups=std::set<std::string>{"nollies","ground_tricks","multi_trick"};r.update(f);
+                require(r.group_complete(),"photo dropped the first trigger when a nollie began inside it");
+                require(!r.killed_it_complete(),"a plain nollie earned Kill It");
+                if(catalog.format_version>=21){
+                    require(ph->killed_it_groups.size()==1,"missing Thrasher bank Kill It group");
+                    r.reset();
+                    f=known();f.position=centre(*ph,"photo_univ_05_volume_1");r.update(f);
+                    f.in_sequence=true;r.update(f);
+                    f.position=centre(*ph,"photo_univ_05_volume_2");
+                    f.trick_groups=std::set<std::string>{"nollie_flips","multi_trick"};r.update(f);
+                    require(r.killed_it_complete(),"Thrasher bank nollie flip did not earn Kill It");
+                    r.reset();
+                    f=known();f.position=centre(*ph,"photo_univ_05_volume_1");r.update(f);
+                    f.in_sequence=true;r.update(f);
+                    f.position=centre(*ph,"photo_univ_05_volume_2");
+                    f.trick_groups=std::set<std::string>{"nollie_flips","multi_trick"};
+                    f.sequence_trick_groups=std::set<std::string>{"nollies","multi_trick"};r.update(f);
+                    require(r.group_complete()&&!r.killed_it_complete(),"an earlier nollie flip leaked into a plain nollie sequence");
+                }
+                const auto* pcu=catalog.find("photo_univ_02");require(pcu&&!pcu->owned_objectives.empty(),"photo_univ_02 missing");
+                ObjectiveRuntime q(*pcu);auto g=known();g.values["Grind.IsGrinding"]=0;g.booleans.insert("Grind.IsGrinding");g.values["Manual.IsManualing"]=0;g.booleans.insert("Manual.IsManualing");
+                g.position={0,-500,0};q.update(g);g.in_sequence=true;g.position=centre(*pcu,"photo_univ_02_volume_1");g.values["Grind.IsGrinding"]=1;q.update(g);
+                g.values["Grind.IsGrinding"]=0;g.in_sequence=false;g.sequence_completed=true;auto res=q.update(g);
+                for(const auto& x:res)if(!x.error.empty())std::cout<<"photo_univ_02 "<<x.objective<<": "<<x.error<<"\n";
+                require(q.status(pcu->owned_objectives[0])==ObjectiveStatus::complete,"photo_univ_02 'Grind the PCU Sign' did not complete");
+                require(!q.killed_it_complete(),"a grind earned Kill It without a manual");
+                if(catalog.format_version>=21){
+                    require(pcu->killed_it_groups.size()==1,"missing PCU sign Kill It group");
+                    q.reset();g.in_sequence=true;g.sequence_completed=false;g.values["Manual.IsManualing"]=1;q.update(g);
+                    g.position=centre(*pcu,"photo_univ_02_volume_2");q.update(g);
+                    g.in_sequence=false;g.sequence_completed=true;q.update(g);
+                    require(q.killed_it_complete(),"a manual across the PCU sign did not earn Kill It");
+                    const auto* spot=catalog.find("ots_dwtn_01");
+                    require(spot&&spot->owned_point_requirement==1000&&spot->killed_it_groups.size()==1&&
+                            spot->killed_it_groups.front().point_requirement==1500,"retail Planter Madness score targets are wrong");
+                    ObjectiveRuntime s(*spot);
+                    auto combo=known();combo.in_sequence=true;combo.position=centre(*spot,"ots_dwtn_01_spotvolume_01");s.update(combo);
+                    combo.in_sequence=false;combo.sequence_completed=true;combo.values["ObjectivePoints.GetFinishedSequenceScore"]=1499;
+                    s.update(combo);
+                    require(s.group_complete()&&!s.killed_it_complete(),"Planter Madness awarded the wrong result below 1500");
+                    s.reset();combo.values["ObjectivePoints.GetFinishedSequenceScore"]=1500;
+                    combo.in_sequence=true;combo.sequence_completed=false;s.update(combo);
+                    combo.in_sequence=false;combo.sequence_completed=true;s.update(combo);
+                    require(s.killed_it_complete(),"Planter Madness did not Kill It at 1500");
+                }
+            }
+            // ==== career chain teleports ==== every chain challenge has its sign-up locator and start; the walk-in teleports it turns on
+            // have an exit (world, locator matrix) and an entry volume.
+            for(const char* id:{"ftl_univ_02","photo_univ_08","film_univ_05","ftl_univ_03","film_univ_09","film_skpk_univ_01","tut_skpk_01","tut_skpk_02","tut_skpk_03","tut_skpk_04","tut_skpk_05"}){
+                const auto* c=catalog.find(id);require(c&&c->start,"chain challenge without a sign-up locator");
+                std::cout<<"CHAIN "<<id<<" "<<c->district<<" world "<<c->world<<" sign-up "<<(*c->start)[12]<<','<<(*c->start)[13]<<','<<(*c->start)[14];
+                if(c->challenge_start)std::cout<<" start "<<(*c->challenge_start)[12]<<','<<(*c->challenge_start)[13]<<','<<(*c->challenge_start)[14];
+                std::cout<<"\n";}
+            for(const char* id:{"tele_world_to_prog_park","tele_prog_park_to_world","tele_world_to_train_park","tele_train_park_to_world"}){
+                const auto* t=catalog.find(id);require(t&&t->teleport&&t->start,"chain teleport without an exit / sign-up");
+                bool volume=false;for(const auto& v:t->volumes)if(v.id==t->teleport->volume)volume=v.supported;
+                std::cout<<"TELEPORT "<<id<<" from "<<t->district<<" "<<(*t->start)[12]<<','<<(*t->start)[13]<<','<<(*t->start)[14]<<" -> "<<t->teleport->world<<" ("<<t->teleport->stream<<") "
+                         <<t->teleport->locator<<" "<<t->teleport->transform[12]<<','<<t->teleport->transform[13]<<','<<t->teleport->transform[14]<<(volume?" volume ok":" VOLUME MISSING")<<"\n";
+                require(volume,"teleport entry volume unsupported");}
         }
     }
     std::cout<<"PASS: persistent/reset vars; missing telemetry rollback; unknown APIs; instruction bound; rotated volumes; exact64-bit GUIDs; entry edges; missing volumes; boolean contract.\n";return 0;

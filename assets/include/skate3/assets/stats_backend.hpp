@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include "skate3/assets/bail_damage.hpp"
 #include "skate3/assets/save_components.hpp"
 #include <optional>
 
@@ -38,6 +39,7 @@ struct StatsDefinitions {
     std::vector<StatDefinition> statistics, bests;
     float distance_cutoff = 0;
     float object_movement_cutoff = 0, movement_tick_seconds = 0;
+    BailDamageConstants bail_damage;
     std::vector<std::string> trick_names;
     // Bytes come from the user's executable loaded at runtime. No generated table asset.
     static StatsDefinitions from_tu3(std::span<const std::uint8_t>, std::uint32_t base = 0x82000000);
@@ -51,6 +53,7 @@ public:
     void load(const ProfileSave&);
     bool collect(ProfileSave&);
     float distance_cutoff() const { return definitions_.distance_cutoff; }
+    BailDamageConstants bail_damage_constants() const { return definitions_.bail_damage; }
     bool pending() const { return dirty_; }
     bool configured() const { return configured_; }
     bool available() const { return configured_ && writable_; }
@@ -70,6 +73,7 @@ public:
     std::string format(bool personal_bests, unsigned index, int units = 0) const;
     void trick(std::string_view name, bool landed);
     void move_object(std::optional<unsigned> type, float displacement_squared);
+    void finish_bail(const BailDamageResult&, float moving_seconds, float overall_seconds);
 private:
     StatsDefinitions definitions_;
     SaveStats data_;

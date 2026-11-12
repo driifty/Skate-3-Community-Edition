@@ -13,6 +13,7 @@
 #include "skate3/assets/trick_display.hpp"
 #include "skate3/assets/hud_central.hpp"
 #include "skate3/assets/end_challenge.hpp"
+#include "skate3/assets/reward_summary.hpp"
 #include "skate3/assets/hud_timer.hpp"
 #include "skate3/assets/freeskate_options.hpp"
 #include "park_session.hpp" // ==== skate.Park ==== the park backend (SPARK_SKATER saves)
@@ -164,6 +165,7 @@ public:
     }
     assets::TrickDisplayScreen* trick_display_screen()const{return trick_display.get();}
     assets::HudCentralScreen* hud_central_screen()const{return hud_central.get();}
+    assets::KilledItScreen* killed_it_screen()const{return killed_it_.get();} // ==== career chain ==== KilledItHUD (screens/challenge/killedit)
     assets::HudTutorialScreen* hud_tutorial_screen()const{return hud_tutorial_.get();} // ==== career chain ==== tutorial callouts
     // ==== missions ==== the end-of-challenge screen (hudComponents/endchallenge_small).
     // A loss opens hudComponents/challengefailed_small instead (FrontEndState_EndChallengeOptions screens 42 / 45; same
@@ -175,6 +177,14 @@ public:
         if(end_challenge_&&end_challenge_->is_open())return end_challenge_.get();
         if(end_failed_&&end_failed_->is_open())return end_failed_.get();return nullptr;}
     bool end_challenge_active()const{return open_end_screen()!=nullptr;}
+    // ==== career chain ==== the rewards overlay (screens/unlock/unlockoverlay, FERewardSummary) after the result screen's Continue.
+    bool open_reward_summary(const assets::RewardSummaryModel& model){if(!reward_summary_)return false;reward_summary_->setup(model);reward_summary_->open();return true;}
+    bool reward_summary_active()const{return reward_summary_&&reward_summary_->is_open();}
+    // A pad input for the open rewards overlay; true once it closes.
+    bool reward_summary_input(assets::FeInput input){
+        if(!reward_summary_active())return false;reward_summary_->input(input);
+        if(reward_summary_->done()){reward_summary_->close();return true;}return false;}
+    assets::RewardSummaryScreen* reward_summary()const{return reward_summary_.get();}
     assets::HudTimerScreen* hud_timer_screen()const{return hud_timer_.get();}
     // A pad input for the open end screen; the resolved choice once it is made (the screen then closes).
     std::optional<assets::EndMissionOption> end_challenge_input(assets::FeInput input){
@@ -669,17 +679,22 @@ public:
         for(const auto& cue:crossbar->take_sounds())dispatch_sound(cue);
         if(challenge_map)for(const auto& cue:challenge_map->take_sounds())dispatch_sound(cue);
         if(hud_central){for(const auto& cue:hud_central->sounds)dispatch_sound(cue);hud_central->sounds.clear();}
+        if(killed_it_){for(const auto& cue:killed_it_->sounds)dispatch_sound(cue);killed_it_->sounds.clear();
+            for(const auto& r:killed_it_->requests)std::cout<<"KILLED_IT movie request "<<r<<" (render effect / camera shake not ported)\n";killed_it_->requests.clear();}
         for(auto* screen:{end_challenge_.get(),end_failed_.get()})if(screen){for(const auto& cue:screen->sounds)dispatch_sound(cue);screen->sounds.clear();}
+        if(reward_summary_){for(const auto& cue:reward_summary_->sounds)dispatch_sound(cue);reward_summary_->sounds.clear();}
         pause_vertices.clear(); pause_batches.clear();
         // Game Settings > HUD (+0xA4): free skate hides the trick display (StartInGame 0x825D99C8 / 0x825DA2A0); other modes always show it.
         const bool hud=settings_.hud||!crossbar_model->mode().key.starts_with("FreePlay");
         if(trick_display&&hud&&!pause_fe->active()&&!loading_outro){trick_display->update(dt);trick_display->render(pause_vertices,pause_batches);}
         if(hud_central&&!pause_fe->active()&&!loading_outro){hud_central->update(dt);hud_central->render(pause_vertices,pause_batches);} // central challenge messages
+        if(killed_it_&&!pause_fe->active()&&!loading_outro){killed_it_->update(dt);killed_it_->render(pause_vertices,pause_batches);} // ==== career chain ==== KILLED IT stamp
         if(hud_objective&&!pause_fe->active()&&!loading_outro){hud_objective->update(dt);hud_objective->render(pause_vertices,pause_batches);} // original bottom-right challenge objective card
         if(hud_distance&&!pause_fe->active()&&!loading_outro){hud_distance->update(dt);hud_distance->render(pause_vertices,pause_batches);} // original distance meter movie
         if(hud_timer_&&!pause_fe->active()&&!loading_outro){hud_timer_->update(dt);hud_timer_->render(pause_vertices,pause_batches);} // original challenge timer movie
         if(hud_tutorial_&&!pause_fe->active()&&!loading_outro){hud_tutorial_->update(dt);hud_tutorial_->render(pause_vertices,pause_batches);} // ==== career chain ==== tutorial callout
         for(auto* screen:{end_challenge_.get(),end_failed_.get()})if(screen&&screen->is_open()){screen->update(dt);if(!pause_fe->active()&&!loading_outro)screen->render(pause_vertices,pause_batches);} // end-of-challenge result
+        if(reward_summary_&&reward_summary_->is_open()){reward_summary_->update(dt);if(!pause_fe->active()&&!loading_outro)reward_summary_->render(pause_vertices,pause_batches);} // ==== career chain ==== rewards
         // On Screen Help (HUDManager2::Update 0x82C0F870: visible &= IsEnabled, OnShow / OnHide on change).
         for(auto* overlay:std::initializer_list<assets::RetailScreen*>{manual_meter_.get(),trick_analyzer_.get()}){
             if(!overlay)continue;
@@ -995,8 +1010,9 @@ private:
             entry_screen=std::make_unique<assets::MissionEntryScreen>(overlay,poster,entry_model,[this](std::string_view name)->const assets::AptTextureBinding*{const auto i=fe_images.find(name);return i==fe_images.end()?nullptr:&i->second;});
         }
         if(const auto hud=load_movie("source/screens/hud2/trickdisplay2"))trick_display=std::make_unique<assets::TrickDisplayScreen>(hud);
+        if(const auto killed=load_movie("source/screens/challenge/killedit"))try{killed_it_=std::make_unique<assets::KilledItScreen>(killed);}catch(const std::exception& e){std::cout<<"KILLED_IT unavailable: "<<e.what()<<"\n";}
         if(const auto central=load_movie("source/screens/hud2/hudcentral"))try{hud_central=std::make_unique<assets::HudCentralScreen>(central);}catch(const std::exception& e){std::cout<<"HUD_CENTRAL unavailable: "<<e.what()<<"\n";}
-        if(const auto tutorial=load_movie("source/screens/hud2/hudtutorial"))try{hud_tutorial_=std::make_unique<assets::HudTutorialScreen>(tutorial);}catch(const std::exception& e){std::cout<<"HUD_TUTORIAL unavailable: "<<e.what()<<"\n";}
+        if(const auto tutorial=load_movie("source/screens/hud2/hudtutorial"))try{hud_tutorial_=std::make_unique<assets::HudTutorialScreen>(tutorial);hud_tutorial_->textures=[this](std::string_view path)->const assets::AptTextureBinding*{const auto it=fe_images.find(path);return it==fe_images.end()?nullptr:&it->second;};}catch(const std::exception& e){std::cout<<"HUD_TUTORIAL unavailable: "<<e.what()<<"\n";}
         if(const auto objective=load_movie("source/screens/hud2/hudobjective2")){
             try{hud_objective=std::make_unique<assets::HudObjectiveScreen>(objective);}catch(const std::exception& e){std::cout<<"HUD_OBJECTIVE unavailable: "<<e.what()<<"\n";}
         }else std::cout<<"HUD_OBJECTIVE source movie missing\n";
@@ -1072,6 +1088,10 @@ private:
         if(const auto context=load_movie("source/screens/hudComponents/challengefailed_small")){
             try{end_failed_=std::make_unique<assets::EndChallengeScreen>(context);configure_screen(*end_failed_);}
             catch(const std::exception& e){std::cerr<<"HUD ChallengeFailed unavailable: "<<e.what()<<'\n';}
+        }
+        if(const auto context=load_movie("source/screens/unlock/unlockoverlay")){ // ==== career chain ==== the rewards overlay
+            try{reward_summary_=std::make_unique<assets::RewardSummaryScreen>(context);configure_screen(*reward_summary_);reward_summary_->trace_log=true;}
+            catch(const std::exception& e){std::cerr<<"Reward summary unavailable: "<<e.what()<<'\n';}
         }
         if(const auto context=load_movie("source/screens/hudComponents/endchallenge_small")){ // ==== missions ==== end-of-challenge result
             try{end_challenge_=std::make_unique<assets::EndChallengeScreen>(context);configure_screen(*end_challenge_);}
@@ -1512,6 +1532,7 @@ private:
     }
     std::unique_ptr<assets::TrickDisplayScreen> trick_display;
     std::unique_ptr<assets::HudCentralScreen> hud_central;
+    std::unique_ptr<assets::KilledItScreen> killed_it_;
     std::unique_ptr<assets::HudTutorialScreen> hud_tutorial_;
     std::unique_ptr<assets::HudObjectiveScreen> hud_objective;
     std::unique_ptr<assets::HudDistanceScreen> hud_distance;
@@ -1632,6 +1653,7 @@ private:
     std::optional<assets::PartyPlayScreen::Location> party_play_request_;
     std::unique_ptr<assets::ManualMeterHud> manual_meter_;
     std::unique_ptr<assets::EndChallengeScreen> end_challenge_,end_failed_; // ==== missions ==== won / lost
+    std::unique_ptr<assets::RewardSummaryScreen> reward_summary_; // ==== career chain ==== unlockoverlay
     std::unique_ptr<assets::HudTimerScreen> hud_timer_;
     std::unique_ptr<assets::TrickAnalyzerHud> trick_analyzer_;
     std::map<std::string,int,std::less<>> analyzer_inputs_; // scoring_trick -> first input (private/menu/analyzer.txt)

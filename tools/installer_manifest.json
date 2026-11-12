@@ -391,6 +391,13 @@
           "used_by": "assets/src/scoring_vault.cpp at startup: the scoring2_general / scoring2_states / scoring_trick layout images read at TU3's layout offsets (ScoringTuning::from_layout, TrickDatabase), big-trick thresholds, mission objective trick groups (tools/deck_viewer/score_feed.hpp, research/SCORING_1TO1.md)"
         },
         {
+          "path": "data/big/db.big scoring_wipeouts/default and TU3 original XEX image constants",
+          "status": "retail-direct",
+          "producer": "Original runtime Attrib vault and original XEX + TU3 mapper",
+          "used_by": "assets/src/bail_damage.cpp and assets/src/stats_backend.cpp for the bone connections, injury thresholds and damage arithmetic",
+          "verification": "Release skate3_retail_stats_tests loads both original inputs and checks injury classification, aggregate bytes and the first-over edge"
+        },
+        {
           "path": "private/mission-data/mission-splines.json",
           "status": "scripted-external",
           "producer": "tools/mission_data/export.py spline_records() (requires sibling Rust reference readers)",
@@ -412,7 +419,7 @@
           "producer": "tools/mission_data/prepare_district.py (consumes private/mission-data export; upstream currently requires sibling Rust reference)",
           "needs": "First run tools/mission_data/export.py with sibling --reference-root; tools/prepare_game.py does not invoke the mission export or packer",
           "used_by": "missions/src/catalog.cpp via viewer/examples/mission_host.hpp; S3MIS019 carries each objective's recovered checkbox/fraction HUD row type and raw eTriggerActivationMode, alongside FTLEndVolume GUIDs, endpoint spline/transform, authored player/leader starts, and sign-up cameras",
-          "check": "Regenerate with prepare_district.py; verify per-objective HUD row and raw activation-mode counts plus mission_local_starts, ftl_leader_starts, ftl_end_volumes, and mission_endpoints; confirm photo_univ_08_0 and film_univ_05 row types and PCU Tour player/Reda slots. S3MIS020 (2026-11-11, run with --all-worlds): also check objective_flow_type_* / hint_objectives / presentation_events / script_volumes_joined counts, film_univ_09 world dist_startpark_progression + asset group tut_univ_01, and skate3_mission_tests (research/CAREER_CHAIN.md). Mode-5 evaluation uses available sequence telemetry; exact objective HUD scheduling remains unverified. Host loss at >100.0 m remains PROVISIONAL; upstream export still requires sibling readers and is not wired to prepare_game.py."
+          "check": "Regenerate with prepare_district.py; verify per-objective HUD row and raw activation-mode counts plus mission_local_starts, ftl_leader_starts, ftl_end_volumes, and mission_endpoints; confirm photo_univ_08_0 and film_univ_05 row types and PCU Tour player/Reda slots. S3MIS020 (2026-11-11, run with --all-worlds): also check objective_flow_type_* / hint_objectives / presentation_events / script_volumes_joined counts, film_univ_09 world dist_startpark_progression + asset group tut_univ_01, and skate3_mission_tests (research/CAREER_CHAIN.md). S3MIS021: verify killed_it_missions and killed_it_groups, both Thrasher Kill It predicates and Planter Madness 1000/1500 point requirements with skate3_mission_tests. Mode-5 evaluation uses available sequence telemetry; exact objective HUD scheduling remains unverified. Host loss at >100.0 m remains PROVISIONAL; upstream export still requires sibling readers and is not wired to prepare_game.py."
         },
         {
           "path": "private/missions/worlds.tsv",

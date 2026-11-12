@@ -256,6 +256,7 @@ struct MapTravelRequest { std::string id,district; std::filesystem::path map; bo
                         bool skate_with=false; std::string skate_with_list; std::string spawn_at; /* Call Skater: reload this map with these called pros (comma list), at x,y,z */
                         std::string physics_mode; /* Game Settings > Play Mode: reload this map with --physics-mode easy|normal|hardcore, at spawn_at */
                         bool park=false; /* skate.Park > New Park: travel to this park map (no missions there) */
+                        bool accept=false; /* ==== career chain ==== with signup: the arrival accepts the challenge (a world switch on accept) */
                         bool party_play=false; /* Party Play: this map (the challenge's district) at spawn_at (its start locator) */
                         bool teleport=false; std::string spawn_yaw, world; /* ==== worlds ==== a walk-in teleport: this map, entered as `world`, at spawn_at facing spawn_yaw (the exit locator) */ };
 // ==== Create-A-Skater ==== the skater's turn in the set about the vertical axis through the pose root: the cac_body of the
@@ -1218,6 +1219,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::optional<float> spawn_yaw; // --spawn-yaw DEG: the spawn deck's heading, atan2(forward.x, forward.z) as the trace yaw_deg (HOST test placement; default +Z)
         std::vector<std::string> drop_objects; // ==== object dropper ==== --drop-object NAME[,FORWARD[,RIGHT[,YAW_DEG]]] (research/OBJECT_DROPPER.md)
         std::optional<std::uint64_t> dropper_open_at;
+        std::string anywhere_test;std::optional<std::uint64_t> anywhere_start_at,photographer_test_at; // ==== Anywhere photos ==== --anywhere-test <id> <start frame> <place frame>
         bool host_park_grinds=false; // ==== park grinds ==== --host-park-grinds: the old load-time copy of the live park's rails (no placed providers)
         std::string park_commit_test; // ==== park grinds ==== --park-commit-test NAME,X,Y,Z,YAW,FRAME
         bool park_edit_timing=false; // ==== skate.Park editor ==== --park-edit-timing: one PARK_EDIT_FRAME line per editor frame (wall time, rebuilds; HOST diagnostic)
@@ -1269,6 +1271,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::filesystem::path mission_leader_model="private/npcs/leaders/giovanni_reda.s3skater";std::vector<std::pair<std::uint64_t,std::filesystem::path>> mission_shots;std::optional<std::filesystem::path> mission_complete_shot;std::optional<float> mission_follow_diag; // --mission-follow-diag LAG: every 2 s put the player LAG seconds behind the FTL leader on its line (HOST test stand-in for a human follower)
         std::string mission_inspect,mission_entry_inputs;std::filesystem::path mission_bundle="private/missions/University.s3mission",native_profile_dir="private/profile",career_progress_path="private/career-progress.s3host";
         bool hidden_audio=false; // --hidden-audio: a --hidden run keeps its sound (audio work only); see after the loop
+        bool hidden_controller=false; // --hidden-controller: a --hidden run still reads the real gamepads (input work only)
         for (int i = 3; i < argc; ++i) {
             const std::string arg = argv[i];
             // Rendering only: physics stays on the profile's fixed timestep (accumulator below).
@@ -1394,6 +1397,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--drop-object"&&i+1<argc){drop_objects.push_back(argv[++i]);continue;} // ==== object dropper ====
             if(arg=="--dropper-list"){dropper_list=true;continue;}
             if(arg=="--dropper-open-at"&&i+1<argc){dropper_open_at=std::stoull(argv[++i]);continue;}
+            if(arg=="--anywhere-test"&&i+3<argc){anywhere_test=argv[++i];anywhere_start_at=std::stoull(argv[++i]);photographer_test_at=std::stoull(argv[++i]);continue;}
             if(arg=="--dropper-live-test"&&i+1<argc){dropper_live_test=argv[++i];continue;}
             if(arg=="--dropper-reset-at"&&i+1<argc){dropper_reset_at=std::stoull(argv[++i]);continue;}
             if(arg=="--autosave-at"&&i+1<argc){autosave_at=std::stoull(argv[++i]);continue;}
@@ -1487,6 +1491,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if (arg == "--no-menu") { menu_enabled = false; continue; }
             if (arg == "--mute-audio") { menu_options.mute_audio = true; continue; }
             if (arg == "--hidden-audio") { hidden_audio = true; continue; }
+            if (arg == "--hidden-controller") { hidden_controller = true; continue; }
             if (i + 1 >= argc) throw std::invalid_argument(arg + " needs a value");
             if(arg=="--skater-profile")skater_profile=argv[++i];
             else if(arg=="--skater-rig")skater_rig=argv[++i];
@@ -1570,6 +1575,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // HOST test plumbing (user 2026-11-11: "i keep hearing it"): a --hidden (scripted) run is silent like --mute-audio,
         // so automated runs never reach the speakers. --hidden-audio keeps the sound for work on the audio itself.
         if (options.hidden && !hidden_audio) menu_options.mute_audio = true;
+        // HOST test plumbing (2026-11-11): the user plays on this PC while tests run; a --hidden run reading XInput took their pad
+        // (a test skater sprinted / accepted a challenge on its own). Hidden runs ignore real controllers unless --hidden-controller.
+        if (options.hidden && !hidden_controller) controller_enabled = false;
         if (options.screenshot && !options.frames) options.frames = 240;
         std::cout<<"V10_BOUNCE_POP "<<(v10_bounce_pop?"on (1.0 KnownAir dismount, F5 toggles)":"off (TU3, F5 toggles)")<<'\n'; // ==== v10 bounce pop ====
         { // ==== exposure ==== the keys' value of this launch, else --exposure-ev, else config.ini, else 0 (the retail image)
@@ -1873,6 +1881,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(model.empty()){++missing;absent.insert(c[2]);continue;}
                     Mat4 m{};for(int k=0;k<16;++k)m[k]=std::stof(c[8+k]);
                     lw_system->add_signup_character(c[0],c[2],c[4],std::stoi(c[3]),model,m,std::stoi(c[5]));++added;}
+                { // ==== Anywhere photos ==== the photographer the LB quick menu places (moved there by its challenge tag; hidden until then).
+                  // PROVISIONAL model: Atiba Jefferson with the retail marquee_photographer idle (the AnywherePhotoManager's own entity is not traced).
+                    std::filesystem::path model;
+                    for(const char* dir:{"private/npcs/pros_f/","private/npcs/pros/","private/npcs/leaders/"}){const auto p=viewer::host::resolve_demo_asset(std::string(dir)+"attiba_jefferson.s3skater");if(model.empty()&&std::filesystem::exists(p))model=p;}
+                    if(!model.empty()){Mat4 m{};m[0]=m[5]=m[10]=m[15]=1.f;m[13]=-10000.f;lw_system->add_signup_character("anywhere:photographer","attiba_jefferson","marquee_photographer",1,model,m,0,true);}
+                }
                 if(added||missing){std::cout<<"SIGNUP_CHARACTERS "<<district<<": "<<added<<" placed";if(missing){std::cout<<", "<<missing<<" without a converted model:";for(const auto& a:absent)std::cout<<' '<<a;}std::cout<<'\n';}
             }
             for(const auto& m:lw_system->models())options.extra_actor_models.push_back(m);
@@ -2100,6 +2114,18 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool timer_logged=false,timer_shot=false; // ==== missions ==== countdown diagnostics
         bool end_screen_lost=false;std::uint64_t central_failures=0; // ==== missions ==== failure presentation
         bool end_screen_opened=false;WORD end_screen_buttons=0; // ==== missions ==== end-of-challenge screen
+        // ==== Killed It effect ==== frames since Effects.StartKilledItEffect (nullopt = off). RECOVERED: VisualFX_Animation 827F607C adds 1.0
+        // per call (one per rendered frame) and lerps the FxMatrix to ApplyFX_NEW 827F13D8(contrast, 0.5, saturation, add x3, 1 x3) by
+        // min(frames / count, 1); tKilledItEffect (challenge_local_data 5A3736171601C40C) = (saturation 0.2, add -0.4, contrast 1.5,
+        // count 15) in all 492 records that author it.
+        std::optional<unsigned> killed_it_effect_frames;
+        std::optional<assets::RewardSummaryModel> reward_pending; // ==== career chain ==== the last payout, shown after the result's Continue
+        const std::array<std::array<float,4>,3> killed_it_rows=[]{
+            const float c=1.5f,m=0.5f,s=0.2f,b=-0.4f;
+            const float sat[3][3]={{0.3f+0.7f*s,0.6f*(1.f-s),0.1f*(1.f-s)},{0.3f*(1.f-s),0.6f+0.4f*s,0.1f*(1.f-s)},{0.3f*(1.f-s),0.6f*(1.f-s),0.1f+0.9f*s}};
+            std::array<std::array<float,4>,3> rows{};
+            for(int i=0;i<3;++i){float w=0.f;for(int j=0;j<3;++j){rows[i][j]=c*sat[i][j];w+=sat[i][j]*(b+m*(1.f-c));}rows[i][3]=w;}
+            return rows;}();
         bool leader_band_loaded=false;std::uint64_t central_completions=0,central_hide_frame=0;std::set<std::string> central_missing; // ==== missions ==== hudcentral
         struct CareerCheckpoint {
             std::unique_ptr<viewer::host::MissionHost>& host;
@@ -2778,6 +2804,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         drop();
 #if defined(SKATE3_HAS_MISSIONS)
         if(arrival&&arrival->signup&&mission_host)mission_host->map_signup(arrival->id);
+        if(arrival&&arrival->signup&&arrival->accept&&mission_host)mission_host->accept_selected(); // ==== career chain ==== the switched world's challenge starts
 #endif
 #if defined(SKATE3_HAS_SKATER_DRIVES)
         if(physical_skater){
@@ -2814,6 +2841,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool score_localize_bound=false;std::int32_t score_wheel_count=4;
         auto& stats_profile = viewer::host::PauseMenuHost::profile_save();
         gs::StatsFeed stats_feed(stats_profile.statistics());
+        if (options.game_big_dir) {
+            try { stats_feed.load_bail_damage(*options.game_big_dir / "db.big"); }
+            catch (const std::exception& error) { std::cerr << "HoM statistics unavailable: " << error.what() << '\n'; }
+        }
         gs::ScoreFeed score_feed; // TU3 ScoreModule port (research/SCORING_1TO1.md); replaces trick_feed's provisional scoring
         if(options.game_big_dir&&std::filesystem::exists(*options.game_big_dir/"db.big")){
             const std::span<const std::uint8_t> image=session.retail_executable?std::span<const std::uint8_t>(*session.retail_executable):std::span<const std::uint8_t>{};
@@ -4619,6 +4650,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 break;
 #if defined(SKATE3_HAS_SKATER_DRIVES)
             case PS::WipeoutGround: // ==== wipeout ==== Enter 82D3B5E8 (wipeout_owner.hpp)
+                stats_feed.begin_bail();
                 if(wipeout&&lab.skater()){
                     std::string reasons;for(std::size_t r=0;r<wipeout->requests.reasons.size();++r)if(wipeout->requests.reasons[r])reasons+=(reasons.empty()?"":",")+std::to_string(r);
                     wpo::EnterContext ec{&lab,lab.skater(),foot_ik?&*foot_ik:nullptr,wipeout_p};
@@ -6654,6 +6686,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     telemetry.in_sequence=t.in_sequence;telemetry.sequence_completed=t.sequence_completed;telemetry.wiping_out=t.wiping_out;telemetry.went_off_board=t.went_off_board;
                     for(const auto& trick:t.tricks_completed)telemetry.completed_trick_groups.push_back(score_feed.trick_groups().of(trick));
                     telemetry.completed_tricks=t.tricks_completed;
+                    telemetry.begun_tricks.insert(t.tricks_begun.begin(),t.tricks_begun.end());
+                    for(const auto& trick:t.tricks_begun){
+                        const auto groups=score_feed.trick_groups().of(trick);
+                        telemetry.begun_trick_groups.insert(groups.begin(),groups.end());
+                    }
+                    telemetry.in_air=t.in_air;telemetry.riding_fakie=camera_fakie;
+                    if(wipeout)telemetry.wipeout_over=telemetry.wiping_out&&wipeout->state.over; // PhysOut WipeoutOver (Skeleton+599)
                     telemetry.off_board=t.off_board;telemetry.on_ground=t.on_ground;telemetry.grinding=t.grinding;telemetry.manualing=t.manualing;telemetry.nose_manual=t.nose_manual;
                     telemetry.manual_length=t.manual_length;telemetry.manual_time=t.manual_time;telemetry.grind_length=t.grind_length;telemetry.current_spin_degrees=t.current_spin_degrees;
                     telemetry.grind_finished_length=t.grind_finished_length;telemetry.sequence_points=t.sequence_points;
@@ -6972,7 +7011,17 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 { static std::uint32_t other_flags=0; // ==== DMO physics ==== 82C07D20's other-entity group flags of the wipeout / off-board BoardGround
                     const auto now=o.board_ground.collision_flags&0x3C00'0000u;
                     if(now!=other_flags){std::cout<<"BOARD_GROUND tick "<<lab.ticks()<<": other-entity flags 0x"<<std::hex<<now<<std::dec<<" (wipeout / off-board board; 0x10000000 group 12, 0x4000000 group 12 into the held board, 0x20000000 group 13 / 14, 0x8000000 group 11; 82C07D20)\n";other_flags=now;}}
-                if(state==PS::WipeoutGround)wpo::post_physics(o,actor);
+                if (state == PS::WipeoutGround) {
+                    wpo::post_physics(o, actor);
+                    if (game_owner && !scene_picker && menu && !menu->active() && !menu->replay_active()) {
+                        std::array<assets::BailContactForce, 24> forces;
+                        for (std::size_t part = 0; part < forces.size(); ++part) {
+                            const auto& bone = o.feedback.bones[part];
+                            forces[part] = {bone.force, bone.specific_force};
+                        }
+                        stats_feed.bail_contact(forces, o.state.over);
+                    }
+                }
                 const auto ops=reference_skater_spawn_candidate();
                 wpo::ObservationInputs oi;
                 oi.deck=wpo::frame_of(skater_part_transform(PoseWords{0x3f800000,0,0,0,0,0x3f800000,0,0,0,0,0x3f800000,0,0,0,0,0},lab.body(),ops));
@@ -8519,6 +8568,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     else if(action=="tab_next")menu->input(assets::FeInput::tab_next);
                     else if(action=="tab_previous")menu->input(assets::FeInput::tab_previous);
                 }
+                if(menu&&menu->reward_summary_active()&&!menu->end_challenge_active()){ // ==== career chain ==== the rewards overlay: A / B close it
+                    static WORD reward_buttons=0;const WORD pad=pad_state.Gamepad.wButtons;const auto edge=[&](WORD bit){return (pad&bit)&&!(reward_buttons&bit);};
+                    std::optional<assets::FeInput> in;
+                    if(edge(XINPUT_GAMEPAD_A)||action=="accept")in=assets::FeInput::select;else if(edge(XINPUT_GAMEPAD_B)||action=="decline")in=assets::FeInput::back;
+                    reward_buttons=pad;
+                    if(in&&menu->reward_summary_input(*in)){std::cout<<"REWARDS unlockoverlay closed"<<'\n';
+                        if(auto* r=menu->reward_summary()){for(const auto& e:r->events)if(e.rfind("trace ",0)!=0)std::cout<<"REWARDS event "<<e<<'\n';for(const auto& m:r->missing())std::cout<<"REWARDS native not answered: "<<m<<'\n';}}
+                }
                 if(menu&&menu->end_challenge_active()){ // ==== missions ==== the end screen takes A / B / X (scripted accept / decline)
                     const WORD end_pad=pad_state.Gamepad.wButtons;const auto edge=[&](WORD bit){return (end_pad&bit)&&!(end_screen_buttons&bit);};
                     std::optional<assets::FeInput> in;
@@ -8528,6 +8585,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     end_screen_buttons=end_pad;
                     if(in){end_screen_input_consumed=true;if(const auto choice=menu->end_challenge_input(*in)){
                         std::cout<<"MISSION_END_SCREEN choice "<<assets::end_mission_option_text(*choice)<<'\n';
+                        if(*choice==assets::EndMissionOption::Continue&&reward_pending){ // ==== career chain ==== the rewards overlay
+                            if(menu->open_reward_summary(*reward_pending))std::cout<<"REWARDS unlockoverlay opened (board sales "<<reward_pending->total_before<<" + owned "
+                                <<reward_pending->owned_reward<<" + killed "<<reward_pending->killed_reward<<")"<<'\n';
+                            reward_pending.reset();}
                         if(*choice==assets::EndMissionOption::Continue)if(const auto next=mission_host->pending_auto_signup()){
                             const auto district=mission_host->destination_district(*next);
                             if(!viewer::host::MissionHost::iequals(district,mission_host->active_district())){
@@ -8566,10 +8627,33 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 const WORD signup_buttons=(pad_state.Gamepad.wButtons&XINPUT_GAMEPAD_LEFT_SHOULDER)!=0?static_cast<WORD>(pad_state.Gamepad.wButtons&~XINPUT_GAMEPAD_DPAD_UP):pad_state.Gamepad.wButtons;
                 mission_consumed=mission_host->input(signup_buttons,false,false,menu&&menu->active(),end_screen_input_consumed?std::string_view{}:std::string_view(action),end_screen_input_consumed);
                 if(mission_host->take_park_teleport())if(const auto m=mission_host->take_teleport_matrix();!m||!location_teleport(*m))std::cout<<"TELEPORT park: no game owner systems\n";
+                if(const auto* accepted=mission_host->active_mission();accepted&&mission_host->accepts()!=mission_spawn_accepts&&here_world&&here_world->skate_park&&!accepted->world.empty()){
+                    // ==== career chain ==== a challenge plays in its own World (challenges.World; objectives_shared / tutorials wait_for_assetload
+                    // -> ChallengeAsset.ActivateChallengeAssetLoadScreen loads its assets behind a transition, RECOVERED handlers): the park
+                    // tutorials are dist_startpark_tutorialsignup (startpark_tutorialsignup.park) while both Start Park teleports exit into
+                    // dist_startpark_progression (RECOVERED world key 70366B8AEE681F34). Another .park layout: reload as that world and start
+                    // the challenge on arrival (INFERRED presentation: a map reload in place of the asset-load transition).
+                    const auto* want=worlds.find(accepted->world);
+                    if(want&&want->skate_park&&want->park!=here_world->park){
+                        const auto map=mission_host->district_map(accepted->district);
+                        if(!map.empty()&&viewer::map_available(map,options.game_big_dir)){
+                            std::cout<<"MISSION_ENTRY "<<accepted->id<<" plays in "<<accepted->world<<" ("<<want->park<<"): switching from "<<here_world->world<<std::endl;
+                            MapTravelRequest request{accepted->id,accepted->district,map,true};request.world=accepted->world;request.accept=true;
+                            carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();next_map=request;carried_loader=std::move(menu);break;
+                        }
+                    }
+                }
                 if(mission_host->accepts()!=mission_spawn_accepts){mission_spawn_accepts=mission_host->accepts(); // every accept, including an end-screen Retry
                     // ==== missions ==== accepting a challenge places the player at its retail-authored start locator.
                     // Prefer the mission-local start over the signup transform. The host deck spawn lift is +1 m.
-                    if(const auto authored=mission_host->active_spawn_transform()){
+                    // ==== career chain ==== objectives_shared countdown: AI.RepositionAI(LocalPlayerID, StartLocation, ..., SpawnOffboard) is a
+                    // real teleport. Off the board (or a SpawnOffboard challenge) the host drop below moved only the deck and left the off-board
+                    // body behind, which launched the skater (58 m/s) and tripped the retail distance failures: take the Actor::Teleport route.
+                    const bool accept_off_board=rf::state_category(state)==500u;
+                    const auto* accepted=mission_host->active_mission();
+                    if(const auto start_slot=mission_host->active_spawn_transform();start_slot&&(accept_off_board||(accepted&&accepted->spawn_offboard))&&location_teleport(*start_slot)){
+                        std::cout<<"MISSION_SPAWN accepted at retail locator "<<(*start_slot)[12]<<','<<(*start_slot)[13]<<','<<(*start_slot)[14]<<" via Actor::Teleport (off board)"<<std::endl;
+                    }else if(const auto authored=mission_host->active_spawn_transform()){
                         rsp::Matrix deck=rf::kIdentity;
                         for(unsigned c=0;c<4;++c)for(unsigned row=0;row<4;++row)deck[c][row]=(*authored)[4*c+row];
                         deck[3][1]+=1.f;
@@ -8594,13 +8678,22 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(menu&&menu->hud_distance_screen())menu->hud_distance_screen()->set_model(mission_host->distance_hud_model());
                 // ==== missions ==== the original hud2/hudcentral movie uses the retail per-mission message key.
                 // The display time is still provisional until the native central-message queue timing is recovered.
+                if(killed_it_effect_frames){++*killed_it_effect_frames;viewer.set_killed_it_effect(killed_it_rows,(std::min)(1.f,float(*killed_it_effect_frames)/15.f));}
                 if(menu&&menu->hud_central_screen()){auto* central=menu->hud_central_screen();
                     if(mission_host->completions()!=central_completions){central_completions=mission_host->completions();
                         const auto message=mission_host->central_complete_message();
                         const auto audio=mission_host->central_complete_audio_hook();
-                        central->show({message.empty()?"ID_CHALLENGE_CENTRAL_MESSAGE_OBJECTIVE_CHALLENGECOMPLETE":message,0,audio.empty()?"kAUDIOHOOK_SUCCESS":audio},false);central_hide_frame=viewer.presented_frames()+180;
+                        const bool stamp=mission_host->last_completed_killed_it()&&menu->killed_it_screen(); // the KILLED IT stamp replaces the central text (INFERRED)
+                        if(!stamp)central->show({message.empty()?"ID_CHALLENGE_CENTRAL_MESSAGE_OBJECTIVE_CHALLENGECOMPLETE":message,0,audio.empty()?"kAUDIOHOOK_SUCCESS":audio},false);
+                        // ==== career chain ==== allobjectivecomplete (7c2a044f) starts the Killed-It effect and shows KilledItHUD; the result options
+                        // follow after the authored display time (RECOVERED challenge_local_data: KilledItHUDDisplayTime 3.3 s, OwnedItHUDDisplayTime 3.1 s
+                        // in all 493 records; 60 Hz presented frames).
+                        const bool killed=mission_host->last_completed_killed_it();
+                        central_hide_frame=viewer.presented_frames()+(killed?198:186);
+                        if(killed){killed_it_effect_frames=0;std::cout<<"KILLED_IT effect on (tKilledItEffect saturation 0.2, add -0.4, contrast 1.5 over 15 frames)"<<'\n';}
+                        if(killed&&menu->killed_it_screen()){menu->killed_it_screen()->show();std::cout<<"KILLED_IT shown (screens/challenge/killedit kIntro_TopLeft, 3.3 s)"<<'\n';}
                         std::cout<<"HUD_CENTRAL challenge complete shown (SetState 4, kAUDIOHOOK_SUCCESS)"<<'\n';}
-                    if(mission_complete_shot&&central->showing()&&viewer.presented_frames()==central_hide_frame-120){viewer.request_screenshot(*mission_complete_shot);std::cout<<"HUD_CENTRAL screenshot "<<mission_complete_shot->string()<<'\n';}
+                    if(mission_complete_shot&&(central->showing()||(menu->killed_it_screen()&&menu->killed_it_screen()->showing()))&&viewer.presented_frames()==central_hide_frame-120){viewer.request_screenshot(*mission_complete_shot);std::cout<<"HUD_CENTRAL screenshot "<<mission_complete_shot->string()<<'\n';}
                     if(mission_host->failures()!=central_failures){central_failures=mission_host->failures(); // ==== missions ==== eChallengeFlow.Lose
                         const auto& message=mission_host->failed_message();
                         const auto audio=mission_host->central_failed_audio_hook();
@@ -8611,14 +8704,18 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         end_screen_opened=true;
                         if(menu->open_end_challenge({assets::EndMissionOption::ContinueRetry,assets::EndMissionOption::RetryQuit,assets::EndMissionOption::ChangeDifficulty},false,false))
                             std::cout<<"MISSION_END_SCREEN challengefailed_small opened (A Retry, B Quit, X Change Difficulty)"<<'\n';}
-                    if(central->showing()&&viewer.presented_frames()>=central_hide_frame&&central_completions&&!end_screen_opened&&!end_screen_lost){
+                    if((central->showing()||(menu->killed_it_screen()&&menu->killed_it_screen()->showing()))&&viewer.presented_frames()>=central_hide_frame&&central_completions&&!end_screen_opened&&!end_screen_lost){
                         // ==== missions ==== objectives_shared: OpenContinueRetryDialog after the challenge result. Slots as
                         // SetEndChallengeOption stored them: Continue_Retry, Retry_Quit, then Unknown for a Win / Kill (else
-                        // ChangeDifficulty). FTL completion = eChallengeFlow.Win, not Kill (PointRequirement 0; INFERRED).
+                        // ChangeDifficulty).
                         end_screen_opened=true;
-                        if(menu->open_end_challenge({assets::EndMissionOption::ContinueRetry,assets::EndMissionOption::RetryQuit,assets::EndMissionOption::Unknown},true,false))
-                            std::cout<<"MISSION_END_SCREEN endchallenge_small opened (A Continue, B Retry)"<<'\n';}
-                    if(central->showing()&&viewer.presented_frames()>=central_hide_frame){central->hide();std::cout<<"HUD_CENTRAL hidden"<<'\n';}
+                        const bool killed_it=mission_host->last_completed_killed_it();
+                        if(menu->open_end_challenge({assets::EndMissionOption::ContinueRetry,assets::EndMissionOption::RetryQuit,assets::EndMissionOption::Unknown},true,killed_it))
+                            std::cout<<"MISSION_END_SCREEN endchallenge_small opened ("<<(killed_it?"Killed It":"Owned It")<<", A Continue, B Retry)"<<'\n';}
+                    if((central->showing()||(menu->killed_it_screen()&&menu->killed_it_screen()->showing()))&&viewer.presented_frames()>=central_hide_frame){central->hide();std::cout<<"HUD_CENTRAL hidden"<<'\n';
+                        if(killed_it_effect_frames){killed_it_effect_frames.reset();viewer.set_killed_it_effect({},0.f);std::cout<<"KILLED_IT effect off (StopKilledItEffect)"<<'\n';}
+                        if(menu->killed_it_screen()&&menu->killed_it_screen()->showing()){menu->killed_it_screen()->hide();std::cout<<"KILLED_IT hidden (kOutro)"<<'\n';}}
+                    if(menu->killed_it_screen())for(const auto& m:menu->killed_it_screen()->missing())if(central_missing.insert(m).second)std::cout<<"KILLED_IT native not answered: "<<m<<'\n';
                     for(const auto& m:central->missing())if(central_missing.insert(m).second)std::cout<<"HUD_CENTRAL native not answered: "<<m<<'\n';}
                 for(const auto& [frame,path]:mission_shots)if(viewer.presented_frames()==frame){viewer.request_screenshot(path);std::cout<<"MISSION_SHOT frame "<<frame<<" trail points "<<ftl_trail.size()<<" -> "<<path.string()<<'\n';}
                 if(menu&&menu->hud_timer_screen())menu->hud_timer_screen()->set_time(mission_host->follow_remaining()); // ==== missions ==== FollowTheLeaderRemainingTimer on hud2/hudtimer
@@ -8731,7 +8828,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         const std::string district="DIST_"+options.map.stem().string();
                         std::vector<std::pair<float,const SignupEmblem*>> visible;
                         for(const auto& e:emblems){
-                            if(!viewer::host::MissionHost::iequals(e.district,district)||!mission_host->challenge_available(e.id))continue;
+                            if(!viewer::host::MissionHost::iequals(e.district,district)||!mission_host->challenge_signup_shown(e.id))continue;
                             const float dx=cam.x-e.at[0],dy=cam.y-e.at[1],dz=cam.z-e.at[2],d2=dx*dx+dy*dy+dz*dz;
                             if(d2<400.f*400.f)visible.push_back({d2,&e});}
                         std::sort(visible.begin(),visible.end(),[](const auto& a,const auto& b){return a.first<b.first;});
@@ -9107,7 +9204,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     }
                     if(cas_photo().exit_after&&cas_photo().done){ // Finish confirmed: the record's skater (no preview) becomes the player's
                         cas_photo().exit_after=false;
-                        {std::ofstream profile_file("private/cas/profile.txt");profile_file<<cas.profile_text(true);} // in-game twins (Correct goingIntoGame)
+                        {std::ofstream profile_file("private/cas/custom.profile.txt");profile_file<<cas.profile_text(true);} // in-game twins (Correct goingIntoGame); profile.txt stays the default skater
                         std::cout<<"CAS building the player's skater ...\n"<<std::flush;
                         const int rc=cas_live.ready()&&cas_live.save(viewer::host::CasLiveSkater::parse(cas.profile_text(true)),cas_custom)?0:-1;
                         if(rc!=0)std::cout<<"CAS final build failed"<<(cas_live.ready()?"":" (no live builder: the game data's createacharacter.big / db.big / shaders_final.big)")<<"\n";
@@ -9134,17 +9231,40 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #if defined(SKATE3_HAS_MISSIONS)
                 if(mission_host&&!career_names().empty()){ // ==== saves ==== the port's career progress into SKATER.P whenever it changes (career_save.hpp)
                     static std::optional<missions::CareerProgression::Snapshot> career_written;
-                    const auto career_now=mission_host->career_snapshot();
                     const auto same=[](const auto& a,const auto& b){return a.available==b.available&&a.completed==b.completed&&a.actions==b.actions&&a.fired==b.fired;};
                     auto& career_profile=viewer::host::PauseMenuHost::profile_save();
                     const auto& accepted = mission_host->accepted_career_results();
+                    static bool rewards_fed=false; // RewardData -> the career's board-sales / cash triggers: at load and after each payout
+                    if (!career_profile.path().empty() && (!rewards_fed || !accepted.empty())) {
+                        const auto reward_data = [&]() -> std::optional<assets::SaveRewardData> {
+                            if (const auto* leaf = career_profile.leaf(assets::save_tag::career_group, assets::kSaveRewardDataTag); leaf && leaf->version == 1)
+                                try { auto r = assets::decode_save_reward_data(*leaf); if (r.tuples == 6) return r; } catch (const std::exception&) {}
+                            return std::nullopt; };
+                        if (!accepted.empty()) {
+                            const auto before = reward_data().value_or(assets::SaveRewardData{});
+                            const auto& progression = menu->career_progression();
+                            for (const auto& result : accepted)
+                                progression.record_offline_result(career_profile, assets::attrib_hash64(result.id), result.tier);
+                            const auto after = reward_data().value_or(assets::SaveRewardData{});
+                            assets::RewardSummaryModel model; // RewardData tuples 0 / 1: first-completion and tier-1 upgrade board sales
+                            model.total_before = static_cast<std::uint32_t>(before.total_board_sales());
+                            model.owned_reward = after.board_sales_first_completion - before.board_sales_first_completion;
+                            model.killed_reward = after.board_sales_tier1_upgrade - before.board_sales_tier1_upgrade;
+                            if (model.owned_reward || model.killed_reward) reward_pending = model;
+                        }
+                        rewards_fed=true;
+                        std::uint64_t sales=0,cash=0,lifetime=0;
+                        if (const auto* leaf = career_profile.leaf(assets::save_tag::career_group, assets::kSaveRewardDataTag); leaf && leaf->version == 1) {
+                            try { const auto r = assets::decode_save_reward_data(*leaf); if (r.tuples == 6) { sales = r.total_board_sales(); cash = r.cash; lifetime = r.lifetime_cash; } }
+                            catch (const std::exception&) {}
+                        }
+                        if (mission_host->career_rewards(sales, cash, lifetime)) {
+                            if (const auto id = mission_host->pending_auto_signup()) std::cout << "CAREER_AUTO_SIGNUP pending " << *id << '\n';
+                        }
+                    }
+                    const auto career_now = mission_host->career_snapshot();
                     if (!career_profile.path().empty() && (!accepted.empty() || !career_written || !same(*career_written, career_now))) {
                         try {
-                            if (!accepted.empty()) {
-                                const auto& progression = menu->career_progression();
-                                for (const auto& id : accepted)
-                                    progression.record_offline_result(career_profile, assets::attrib_hash64(id), 0);
-                            }
                             viewer::host::career_to_save(career_now, career_profile, career_names());
                             if (career_profile.write())
                                 std::cout << "CAREER_SAVE written (" << career_now.completed.size() << " completed challenges)\n";
@@ -9225,7 +9345,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     }
                 }
 #if defined(SKATE3_HAS_MISSIONS)
-                if(mission_host&&!menu->mission_map_model().teleport_request.empty()){
+                if(mission_host&&anywhere_start_at&&viewer.presented_frames()==*anywhere_start_at&&!mission_host->start_anywhere(anywhere_test))
+                    std::cout<<"ANYWHERE_PHOTO test: "<<anywhere_test<<" not startable (locked or not an Anywhere photo)"<<'\n';
+                if(mission_host){const WORD pb=found_slot>=0?pad_state.Gamepad.wButtons:0;mission_host->set_bumpers((pb&XINPUT_GAMEPAD_LEFT_SHOULDER)!=0,(pb&XINPUT_GAMEPAD_RIGHT_SHOULDER)!=0);}
+                if(mission_host&&!menu->mission_map_model().teleport_request.empty()&&mission_host->is_anywhere(menu->mission_map_model().teleport_request)){
+                    // ==== Anywhere photos ==== no location: the challenge starts where the player is
+                    const auto request=std::exchange(menu->mission_map_model().teleport_request,{});
+                    (void)std::exchange(menu->mission_map_model().signup_request,false);
+                    if(mission_host->start_anywhere(request))menu->toggle();
+                }else if(mission_host&&!menu->mission_map_model().teleport_request.empty()){
                     const auto request=std::exchange(menu->mission_map_model().teleport_request,{});
                     const auto district=mission_host->destination_district(request);
                     if(district!=mission_host->active_district()){
@@ -9479,7 +9607,17 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     static bool test_opened=false; // one-shot: a park reload restarts the frame count
                     const bool test_open=!test_opened&&dropper_open_at&&viewer.presented_frames()==*dropper_open_at;test_opened|=test_open;
                     if(!script_path)park_commit_due(viewer.presented_frames()); // ==== park grinds ==== --park-commit-test at a presented frame
-                    if(((lb&&b&&!dropper_b_held)||test_open)&&menu&&menu->park_edit().world_spawner&&menu->park_edit().sim)
+                    bool place_photographer=false;
+#if defined(SKATE3_HAS_MISSIONS)
+                    if(menu){ // ==== Anywhere photos ==== the quick menu's photographer row (hudphonelist B row: ID_PHONELIST_PLACE_PHOTOGRAPHER)
+                        auto& quick=menu->phone_list_model();const bool want=mission_host&&mission_host->photographer_option();
+                        if(quick.photographer!=want){quick.photographer=want;if(auto* q=menu->phone_list_screen())q->refresh();}}
+                    place_photographer=mission_host&&mission_host->photographer_option()&&((lb&&b&&!dropper_b_held)||(photographer_test_at&&viewer.presented_frames()==*photographer_test_at));
+                    if(place_photographer){
+                        const auto& d=lab.body();mission_host->place_photographer({f(d[4]),f(d[5]),f(d[6])},std::atan2(f(d[24]),f(d[26])));}
+#endif
+                    if(place_photographer){}
+                    else if(((lb&&b&&!dropper_b_held)||test_open)&&menu&&menu->park_edit().world_spawner&&menu->park_edit().sim)
                         world_spawner::request_entry(); // ==== world spawner ==== the phone's edit entry outside a park: flow message 122 (8270A5F0)
                     else if(((lb&&b&&!dropper_b_held)||test_open)&&menu){
                         // a skate.Park with the editor keeps the catalogue set_park_catalog built at load (FE state 53 over the GodHand,
@@ -9812,7 +9950,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             static std::set<std::string> keep_others;static bool keep_read=false;
                             if(!keep_read){keep_read=true;std::ifstream in(viewer::host::resolve_demo_asset("private/missions/signup-characters-keep-others.txt"));
                                 for(std::string l;std::getline(in,l);)if(!l.empty()&&l[0]!='#'){if(l.back()=='')l.pop_back();keep_others.insert(l);}}
-                            lw_system->update_signups(dt,{f(d[4]),f(d[5]),f(d[6])},[&](const std::string& id){return mission_host->challenge_available(id);},running?running->id:std::string{},
+                            { // ==== Anywhere photos ==== follow the placed photographer
+                                static std::uint64_t photographer_seen=~0ull;
+                                if(mission_host->photographer_version()!=photographer_seen){photographer_seen=mission_host->photographer_version();
+                                    if(const auto& p=mission_host->photographer()){Mat4 m{};for(int k=0;k<16;++k)m[k]=(*p)[k];lw_system->move_signup("anywhere:photographer",m);}}
+                            }
+                            lw_system->update_signups(dt,{f(d[4]),f(d[5]),f(d[6])},[&](const std::string& id){
+                                if(id=="anywhere:photographer")return mission_host->photographer().has_value();
+                                return mission_host->challenge_signup_shown(id);},running?running->id:std::string{},
                                 [&](float x,float y,float z,float depth)->std::optional<float>{if(const auto hit=viewer.collision().debug_raycast({x,y,z},{0.f,-1.f,0.f},depth))return hit->point.y;return std::nullopt;},
                                 running&&keep_others.contains(running->id));}
 #endif
@@ -9940,6 +10085,26 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     auto input=park_editor::read_input(editor_pad,dt);
                     if(pe.fe_mode==2)input={}; // the catalogue: the sticks browse its lists
                     park_editor::hand->tick(input);
+#if defined(SKATE3_HAS_MISSIONS)
+                    // ==== career chain ==== the skater is unspawned while the editor is open (no physics tick, so no mission step): the
+                    // running challenge's objectives still evaluate every editor frame (TU3's objective group updates on its own
+                    // manager tick, not the skater's). DIY Skate Park's "Open the Park Editor" (ObjectDropper.IsInDropper) and the park
+                    // tutorials' dropper objectives need it.
+                    if(mission_host&&mission_host->active_mission()){
+                        auto view=mission_host->world_view();
+                        view.in_dropper=park_editor::hand->active();view.fe_mode=pe.fe_mode;view.held.clear();view.highlighted.clear();view.pieces.clear();view.park_objects.clear();
+                        view.grabbing=false;view.grind_guids.reset();
+                        for(const auto& h:park_editor::hand->held_items()){const auto& r=h.rows;view.held.push_back({static_cast<std::uint32_t>(h.handle),park_editor::recipe_of(h.handle),{r[3][0],r[3][1],r[3][2]}});}
+                        if(const auto& hv=park_editor::hand->hover()){const auto& r=hv->rows;view.highlighted.push_back({static_cast<std::uint32_t>(hv->handle),park_editor::recipe_of(hv->handle),{r[3][0],r[3][1],r[3][2]}});}
+                        for(const auto& pc:park_session::park.pieces)view.pieces.push_back({pc.serial,pc.id,{pc.rows[3][0],pc.rows[3][1],pc.rows[3][2]}});
+                        for(const auto& ob:park_session::park.objects)if(ob.enabled){viewer::host::MissionWorldView::Prop pr;pr.name="#"+std::to_string(ob.serial);
+                            pr.at={ob.rows[3][0],ob.rows[3][1],ob.rows[3][2]};pr.lo={pr.at[0]-1.f,pr.at[1],pr.at[2]-1.f};pr.hi={pr.at[0]+1.f,pr.at[1]+1.f,pr.at[2]+1.f};view.park_objects.push_back(std::move(pr));}
+                        view.quick_menu_sub=menu->park_quick_menu_sub();
+                        const auto at=view.player;mission_host->set_world_view(std::move(view));
+                        static std::uint64_t editor_objective_tick=1ull<<60; // a tick key of its own (MissionHost::step runs once per key)
+                        mission_host->step({at[0],at[1],at[2]},++editor_objective_tick,nullptr);
+                    }
+#endif
                     if(!menu_inputs.empty())park_editor::trace_controls("PARK_EDITOR",*park_editor::hand); // the controls tests' evidence
                     if(park_editor::hand->active())pe.preview_tick(); // 825C84A8 / 825CE320 (G+6014): 825D15C8 creates the catalogue preview
                     if(static int preview_log=0;park_editor::hand->preview_shown()&&park_editor::hand->holding()&&++preview_log%60==1){ // diagnostics: the 0x828877A0 pose
@@ -10468,7 +10633,9 @@ static std::optional<std::filesystem::path> launch_player_skater(const std::vect
     cas.profile=&profile;
     cas.data_dir=viewer::host::resolve_demo_asset("private/menu/cas");cas.record_path=viewer::host::resolve_demo_asset("private/cas")/"record.txt";
     if(!cas.saved()||!cas.ensure_loaded())return std::nullopt;
-    const std::filesystem::path custom="private/cas/custom.s3skater",built_from="private/cas/profile.txt";
+    // built_from: the record text of the last build. It used to be private/cas/profile.txt, which is also the default skater
+    // (cas_setup.py), so the first build overwrote the default skater with the player's record.
+    const std::filesystem::path custom="private/cas/custom.s3skater",built_from="private/cas/custom.profile.txt";
     const auto want=cas.profile_text(true);
     std::ostringstream have;{std::ifstream in(built_from);have<<in.rdbuf();}
     std::error_code ec;

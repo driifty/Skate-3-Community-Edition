@@ -2682,6 +2682,10 @@ bool DebugViewer::key_pressed(int vk) const { return impl_->window->key_pressed(
 bool DebugViewer::key_down(int vk) const { return impl_->window->key_down(vk); }
 void DebugViewer::set_status(std::string s) { impl_->status = std::move(s); }
 void DebugViewer::set_user_exposure(float scale) { if (std::isfinite(scale) && scale > 0.f) impl_->params.user_exposure = scale; }
+void DebugViewer::set_killed_it_effect(const std::array<std::array<float, 4>, 3>& rows, float mix) {
+    impl_->params.killed_it_rows = rows;
+    impl_->params.killed_it_mix = std::isfinite(mix) ? std::clamp(mix, 0.f, 1.f) : 0.f;
+}
 void DebugViewer::upload_ui_textures(std::span<const assets::SkateTexture> textures) { impl_->renderer->upload_ui_textures(textures); }
 void DebugViewer::set_screen_blur(const render::ScreenBlur& blur) { impl_->screen_blur = blur; }
 void DebugViewer::set_world_ribbons(std::vector<RibbonVertex> vertices, std::vector<RibbonBatch> batches) { impl_->ribbon_vertices = std::move(vertices); impl_->ribbon_batches = std::move(batches); }

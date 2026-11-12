@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "skate3/assets/apt_renderer.hpp"
+#include <functional>
 #include <optional>
 #include <set>
 #include <vector>
@@ -112,11 +113,15 @@ public:
     ~HudTutorialScreen() override;
     void set_text(std::optional<std::string> hal_id); // nullopt hides
     // The callout's button row (state 10: FillTrickData over GetTutorialGesturesButtons = [count, gesture, button, connector, ...]):
-    // button names of the button item ("A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Back"). Empty = text only (state 11).
+    // glyph names of buttons.rx2 ("A", "X", "L_Bumper", "R_Trigger", "Stick_Left", "DPad_UpDown" ...). Empty = text only (state 11).
     void set_buttons(std::vector<std::string> buttons);
     void update(double seconds);
     void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const;
     const std::set<std::string>& missing() const { return missing_; }
+    // The front end's controller glyphs ("button_<name>.Texture" from source/images/buttons/xbox360/buttons.rx2): the button item's
+    // CustomButton render component draws them (apt_renderer.cpp). Set by the host (pause_menu_host.hpp fe_images).
+    std::function<const AptTextureBinding*(std::string_view)> textures;
+    const AptTextureBinding* image_texture(std::string_view name) const override { return textures ? textures(name) : nullptr; }
     AptValue global(std::string_view) override;
     AptValue get(const AptValue&, std::string_view) override;
     AptValue invoke(const AptValue&, std::string_view, std::span<const AptValue>) override;
@@ -127,6 +132,32 @@ private:
     AptValue screen_;
     std::optional<std::string> text_;
     std::vector<std::string> buttons_;
+    double clock_{};
+    std::set<std::string> missing_;
+};
+// Host for the original screens/challenge/killedit movie: the "KILLED IT" celebration stamp (KilledItHUD). RECOVERED from the movie's
+// constants: SetState(kIntro_TopLeft / TopRight / BottomLeft / BottomRight) plays the intro (Show plays FE_SOUND_KILLEDIT_INTRO and asks
+// Render.SetEffect / EnableRenderEffect for the screen effect), SetState(kOutro) leaves. The state values are read from the movie's class.
+class KilledItScreen final : public AptHost {
+public:
+    explicit KilledItScreen(std::shared_ptr<const AptMovieContext>);
+    ~KilledItScreen() override;
+    void show();
+    void hide();
+    bool showing() const { return showing_; }
+    void update(double seconds);
+    void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const;
+    const std::set<std::string>& missing() const { return missing_; }
+    std::vector<std::string> sounds;                 // Audio.PlaySound names, drained by the host
+    std::vector<std::string> requests;               // Render.* / Mission.SetKilledItShakeActivation calls (not ported), drained by the host
+    AptValue global(std::string_view) override;
+    AptValue invoke(const AptValue&, std::string_view, std::span<const AptValue>) override;
+private:
+    void state(std::string_view constant);
+    std::shared_ptr<const AptMovieContext> movie_;
+    std::unique_ptr<AptPlayer> player_;
+    AptValue screen_;
+    bool showing_{};
     double clock_{};
     std::set<std::string> missing_;
 };

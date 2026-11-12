@@ -37,7 +37,7 @@ if(TARGET rex::system AND TARGET rex::kernel)
 endif()
 
 add_executable(skate3_retail_stats_tests retail_stats_tests.cpp)
-target_link_libraries(skate3_retail_stats_tests PRIVATE skate3_assets)
+target_link_libraries(skate3_retail_stats_tests PRIVATE skate3_assets skate3_core)
 if(TARGET skate3_retail_tu3)
   foreach(_stats_consumer IN ITEMS skate3_deck_viewer skate3_retail_stats_tests)
     target_link_libraries(${_stats_consumer} PRIVATE skate3_retail_tu3)

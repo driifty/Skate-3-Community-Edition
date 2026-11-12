@@ -306,3 +306,9 @@ The ECAEB8E619A68AF3 callbacks of ftl_univ_02 / ftl_univ_03 are RECOVERED as hin
 fall-behind / passing ones start Reda's speech (event 3, logged as MISSION_SPEECH, playback not ported); ftl_univ_02_0_3 shows
 ID_CHALLENGE_TUT_SCHOOL_HINT_01 in hud2/hudtutorial for 10 s (Wait 4). They do not fail the follow. The PROVISIONAL out-of-range
 failure is unchanged. Shingo's Continue now travels to Start Park. research/CAREER_CHAIN.md.
+
+### L-68 (2026-11-11) Retail follower failure found (career chain pass)
+The FailureObjectives list (attrib 40D40861DD9A6CC6) carries the FTL distance failures: PCU Tour nearest AI >= 100 m, Shingo >= 50 m,
+Chris Haslam >= 40 m (research/CAREER_CHAIN.md 10). The host runs them (objectivefailed -> challenge failed) once the countdown ends;
+the PROVISIONAL 1 s out-of-range failure stays only for challenges without them. Accepting off board now teleports (it launched the
+skater at 58 m/s before).

@@ -371,14 +371,19 @@ public:
     // `spawn`: the locator matrix (X, Y, Z axes and position as Mat4 columns 0..3); `anim_set`: the entity's livingworld_entity_animation
     // (marquee, marquee_board, marquee_horn, marquee_photographer); `on_start`: 0 Remove, 1 Keep, 2 AlternateLocation.
     void add_signup_character(std::string challenge, std::string entity, std::string anim_set, int on_start, std::filesystem::path model, const Mat4& spawn,
-                              int model_category = 0) {
+                              int model_category = 0, bool free = false) {
         SignupSlot c;
+        c.free = free; // ==== Anywhere photos ==== shown by `available` alone (the running challenge's photographer)
         c.box = model_category == 1 ? 100.f : 90.f; // GenerateLivingWorldSpawnActivityBBox: + 10 m (821963E4) for model category 1
         c.challenge = std::move(challenge); c.entity = std::move(entity); c.anim_set = std::move(anim_set); c.on_start = on_start;
         c.model = std::move(model); c.spawn = spawn;
         signups_.push_back(std::move(c));
     }
     std::size_t signup_characters() const { return signups_.size(); }
+    // ==== Anywhere photos ==== put a character (by its challenge tag) at a new spot; it re-spawns there on the next update.
+    void move_signup(const std::string& challenge, const Mat4& spawn) {
+        for (auto& c : signups_) if (c.challenge == challenge) { c.spawn = spawn; c.active = false; }
+    }
     std::size_t signup_characters_shown() const { std::size_t n = 0; for (const auto& c : signups_) n += c.active ? 1 : 0; return n; }
     // One update. `available`: the challenge is available in the career (cChallengeCharacterManager::ReevaluateActivityPrereqs 82553DD0 keeps
     // the characters of activities whose prerequisites are met); `running`: the challenge being played ("" when none).
@@ -397,8 +402,8 @@ public:
             const float dx = player[0] - c.spawn[12], dy = player[1] - c.spawn[13], dz = player[2] - c.spawn[14];
             const float box = c.box;
             bool want = std::abs(dx) <= box && std::abs(dy) <= box && std::abs(dz) <= box && available(c.challenge);
-            if (want && !running.empty() && running == c.challenge && c.on_start != 1) want = false;
-            if (want && !running.empty() && running != c.challenge && !others_allowed) want = false;
+            if (!c.free && want && !running.empty() && running == c.challenge && c.on_start != 1) want = false;
+            if (!c.free && want && !running.empty() && running != c.challenge && !others_allowed) want = false;
             if (want && !c.active) {
                 const auto idles = signup_idles(c.anim_set);
                 std::vector<std::string> have;
@@ -791,7 +796,7 @@ private:
         std::filesystem::path model;
         Mat4 spawn{};
         Pedestrian actor;
-        bool active = false, warned = false;
+        bool active = false, warned = false, free = false;
         float fade = 0.f;
         mutable float shown = 0.f;
     };

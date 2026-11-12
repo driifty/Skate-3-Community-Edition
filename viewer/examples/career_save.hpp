@@ -90,7 +90,7 @@ inline bool career_to_save(const skate3::missions::CareerProgression::Snapshot& 
     bool changed = false;
     auto status = save.challenge_status().value_or(NativeChallengeStatusChunk{});
     const auto before = status;
-    for (const auto& name : s.completed) // 0x82C1D878: absent -> tier 0 (the port has no tier), off the active list
+    for (const auto& name : s.completed) // Legacy sidecar completions without a saved tier are imported as tier 0.
         if (const auto id = attrib_hash64(name); status.prior_status(id) == 2) status.record_result(id, 0);
     sync(status.initial_ids, names.challenge, s.available);
     if (!(status == before) || !save.challenge_status()) { save.set_challenge_status(status); changed = true; }

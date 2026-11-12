@@ -10,6 +10,7 @@
 #include "skate3/assets/profile_save.hpp"
 #include "skate3/assets/retail_frontend_files.hpp"
 #include "skate3/assets/stats_backend.hpp"
+#include "stats_feed.hpp"
 #include <algorithm>
 #include <fstream>
 #include <iostream>
@@ -80,6 +81,53 @@ void test_stats(const StatsDefinitions& definitions) {
     profile.statistics().add(Statistic::pushes, 1.f);
     check(!profile.statistics().available() && !profile.statistics().collect(profile), "unsupported leaf was writable");
     check(leaf.tuples == unsupported && leaf.version == 22, "unsupported leaf was changed");
+}
+
+void test_bail_damage(const std::filesystem::path& db, const StatsDefinitions& definitions) {
+    auto damage = BailDamage::load(db, definitions.bail_damage);
+    std::array<BailContactForce, 24> contacts{};
+    contacts[1].normal = 5.f;
+    damage.tick(contacts);
+    check(damage.result().levels[0] == BailDamageLevel::scrape && damage.result().levels[23] == BailDamageLevel::none,
+          "ordinary head contact did not use the retail neck threshold and part mapping");
+    contacts = {};
+    contacts[1].specific = 15.f;
+    contacts[23].specific = 5.f;
+    damage.tick(contacts);
+    const auto result = damage.result();
+    check(result.levels[0] == BailDamageLevel::break_part && result.levels[23] == BailDamageLevel::break_part &&
+          result.levels[24] == BailDamageLevel::sprain && result.score >= 15000,
+          "specific-point damage or propagation disagrees with the retail vault");
+
+    ProfileSave profile;
+    profile.configure_statistics(definitions);
+    auto& stats = profile.statistics();
+    stats.finish_bail(result, 2.f, 3.f);
+    check(stats.value(Statistic::head_hits) == 1.f && stats.value(Statistic::groin_hits) == 1.f &&
+          stats.value(Statistic::bones_broken) >= 2.f && stats.value(Statistic::bail_time) == 2.f &&
+          stats.best(PersonalBest::bones) == stats.value(Statistic::bones_broken), "injuries did not reach shared profile stats");
+    check(stats.collect(profile), "completed bail did not make the profile dirty");
+    const auto saved = decode_save_stats(*profile.leaf(save_tag::stats_group, kSaveStatsTag));
+    check(saved.bail[3] == stats.value(Statistic::bones_broken) && saved.bail[36] == 0x40 && saved.bail[37] == 0x40 &&
+          saved.bail[43] == 1, "native bail aggregate byte order or offsets changed");
+    damage.reset();
+    check(damage.result().score == 0, "new bail retained previous damage");
+
+    ProfileSave live;
+    live.configure_statistics(definitions);
+    auto& live_stats = live.statistics();
+    skate3::viewer::graph_skater::StatsFeed feed(live_stats);
+    feed.load_bail_damage(db);
+    feed.begin_bail();
+    feed.bail_contact(contacts, false);
+    for (int i = 1; i < 60; ++i) feed.bail_contact({}, false);
+    check(!live_stats.pending(), "unsettled bail changed saved statistics");
+    feed.bail_contact({}, true);
+    check(live_stats.value(Statistic::wipeouts) == 1.f && live_stats.value(Statistic::bail_time) == 1.f &&
+          live_stats.value(Statistic::head_hits) == 1.f, "first wipeout-over tick did not publish the injury and time");
+    feed.bail_contact({}, true);
+    check(live_stats.value(Statistic::wipeouts) == 1.f && live_stats.value(Statistic::head_hits) == 1.f,
+          "a settled wipeout was recorded twice");
 }
 
 struct ScratchProfile {
@@ -210,6 +258,7 @@ int main(int argc, char** argv) {
         }
         const auto definitions = StatsDefinitions::from_tu3(image);
         test_stats(definitions);
+        test_bail_damage(std::filesystem::path(argv[1]) / "db.big", definitions);
         const auto crossbar = CrossbarTables::extract(image, 0x82000000u);
         const auto* career = crossbar.mode("Career");
         check(career != nullptr, "retail Career route missing");

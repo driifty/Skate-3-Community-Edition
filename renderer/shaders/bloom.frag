@@ -8,7 +8,7 @@
 layout(binding=0) uniform sampler2D source;
 layout(binding=1) uniform sampler2D low;
 layout(binding=2) uniform sampler2D colour_lut;
-layout(push_constant) uniform Params {vec4 metrics;vec4 settings;} pc;
+layout(push_constant) uniform Params {vec4 metrics;vec4 settings;vec4 grade[3];} pc;
 layout(location=0) out vec4 result;
 float gaussian(float x){return exp(-x*x/18.0)/(sqrt(6.28318530718)*3.0);}
 vec3 blur(vec2 uv,vec2 direction){
@@ -36,6 +36,8 @@ void main(){
         uint flags=uint(pc.metrics.w);
         // RECOVERED Xbox postfx_fast_uberPS c254.x bits3FB47AE1.
         c=texture(source,uv).rgb*uintBitsToFloat(0x3fb47ae1u)+((flags&2u)!=0u?texture(low,uv).rgb:vec3(0));
+        // Killed It effect (flag 4): the visualfx FxMatrix rows (r, g, b, offset) on (rgb, 1), lerped from identity on the host.
+        if((flags&4u)!=0u)c=vec3(dot(pc.grade[0],vec4(c,1)),dot(pc.grade[1],vec4(c,1)),dot(pc.grade[2],vec4(c,1)));
         if((flags&1u)!=0u){
             vec3 p=clamp(vec3(c.g,1.0-c.r,c.b),0.0,1.0)*31.0;
             float z=floor(p.z);vec2 a=vec2((p.x+.5+32.0*z)/1024.0,(p.y+.5)/32.0);

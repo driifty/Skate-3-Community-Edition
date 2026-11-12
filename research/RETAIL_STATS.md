@@ -279,3 +279,75 @@ retail pause/input and loading module route, and rebuild after final changes.
 - Release viewer `cmake --build build-vulkan-debug --config Release --target skate3_deck_viewer --parallel 4`
   passed (exit 0). `build-vulkan-debug/tools/deck_viewer/Release/skate3_deck_viewer_grind_audio.exe`, 14,385,664 bytes, SHA-256 `4F4042340EB2DB870988A5D955866548F230FA5AEEABD8E430840465E59A3A07`.
   No viewer launch, commits, pushes or RPCS3 changes. Goal still active.
+
+## 2026-11-11 Hall of Meat injury counters and career scoring checkpoint
+
+- RECOVERED: `WipeoutScorer` ctor `82DACEB0` uses the default
+  `scoring_wipeouts` collection via `82DA28B8`. `db.big` field
+  `1F9B5EA147CBEEE9` holds the 25 records of 0x54 bytes. Each supplies
+  the bone index, connections and the six injury thresholds and scores.
+  `82DAE9A8` uses main contacts for physical parts 1..23, then specific
+  head and hips contacts for FACE/GROIN. It applies TU3 float `82060C50`
+  (2) and the vault scalar +0xBFC (`B7514DE7EBDE9D01`, 0.75). Damage and
+  propagation admit values strictly above `820641A8` (0.1). `82DAE6F0`
+  accumulates in authored connection order, skipping the previous bone.
+  `82DAF2D4..82DAF328` chooses the highest positive threshold exceeded by
+  peak damage and decays the running value by `8208824C` (0.8).
+- RECOVERED: `82510990` consumes the damage levels in the completed bail
+  output and counts breaks (4 and 5), dislocations, sprains, bruises and
+  scrapes. `8250F820` adds one head hit for neck index 0 or face index 23
+  and one groin hit for index 24, updates the injury stats and raises Most
+  Broken Bones. `825100B0` updates the raw 44-byte aggregate in save v21.
+  Its words are break, dislocated, sprain, bruise, scrape, tweaks, push-offs,
+  cars hit, peds hit, overall bail seconds (f32) and total bails. Current
+  write touches the injury, time and count words. Other words and loaded
+  HoM result bytes are preserved. `82774DA0` increments wipeouts on the
+  first Skeleton+599 over tick, instead of the wipeout entry tick.
+- INFERRED: the local adapter runs on `WipeoutGround` and takes the
+  original-style contact force fields from the port's post-physics
+  `CollisionFeedback`. It submits the last active frame's damage once at
+  the first `over` edge. That is the recovered edge for stat 6. Native
+  injury aggregate delivery uses `ChallengeHOMManager::WipeoutOverMsg`
+  (`825694D8`), whose full message admission is still open. Moving and
+  overall time currently share the pre-over frame count in the port.
+- Open HoM work: the heavy-landing pre-bail latches (`82DAEDC8`, `82DADB48`),
+  physics/air state conditions for motion and distance metrics, rotation,
+  body tweaks, and the DMO, pedestrian and vehicle trackers. `825102B4`
+  reads score at result +0x4AC and admits top-ten scores of at least 20,000,
+  inserting before lower scores. The ranking awaits the complete native
+  score. Existing top-ten records are preserved.
+- RECOVERED collision lead: `82DAF948` (peds) and `82DAFBC0` (vehicles) use
+  `mCollidingWithSkater`, dedupe a unique ID per bail, and cap each entity
+  set at eight (`82DAF820`). The retail lookup follows
+  `livingworld_entities.ScoringEntityType` to `scoring_entities.EntityType`.
+  At `8250FF44` the original dispatch for raw types 0..13 updates stats
+  50, 49, 52, 51, 53, 54, 56, 55, 58, 57, 60, 59, 47, 48. The current
+  host's external capsule list has pedestrian contacts. Vehicle and DMO
+  feeds and the result entity counters still need to be wired.
+- RECOVERED career-chain check from the user's `CODEX_CAREER_CHAIN_PROMPT.md`.
+  `multi_trick` has no direct members and the original `82D58320` searches
+  descendant groups before comparing exact scoring-trick reference IDs.
+  `82C668F0` uses it from the objective's completed-trick list. The stock
+  `kickflips` descendant supplies `kickflip`. The standalone Release scoring
+  regression now verifies a completed, non-tap kickflip resolves to
+  `multi_trick` through the same lookup used by the mission feed. The C++
+  trick-parent fallback remains inferred. The existing Thrasher objective
+  tests pass. Both photo missions' in-game behavior remains unverified.
+
+### Build and verification
+
+- `cmake --build build-vulkan-debug --config Release --target skate3_retail_stats_tests skate3_scoring_retail_tests skate3_mission_tests skate3_deck_viewer --parallel 4`
+  passed. The final wipeout-edge rebuild passed with `--target skate3_retail_stats_tests skate3_deck_viewer`.
+  Exact Release viewer `build-vulkan-debug/tools/deck_viewer/Release/skate3_deck_viewer.exe`, 16,454,144 bytes, SHA-256 `B2AA8CA92F36A4954F5CF4E87522DEAB2AA126FD7B07379C71813DF94113D294`.
+- `skate3_retail_stats_tests` passed with `../data/big`, `../default.xex`,
+  and `../TU_12K2276_000000C000000.00000000000O3`. It verified the direct
+  injury data, propagation, aggregate offsets, first-over publication,
+  no repeat count, and existing movie, career and scratch profile checks.
+  `skate3_scoring_retail_tests` passed with `../data/big/db.big` and the
+  private mapped comparison image. `skate3_mission_tests` passed with the
+  current retail bundle. Existing data-gated animation parity tests stayed
+  skipped at configure for missing local reference inputs. The optional
+  older external real-save fixtures are absent at their configured paths.
+- New audit snapshot `private/mission-audit-backups/20261111-222744-559`. Disassembly retained in ignored
+  `research/private/retail-stats/`. No viewer launch, Playtest deployment,
+  commits, pushes or RPCS3 changes. Goal remains active.

@@ -306,4 +306,49 @@ AptValue HudTutorialScreen::invoke(const AptValue& object, std::string_view meth
     missing_.insert(object.text + "." + std::string(method));
     return {};
 }
+KilledItScreen::KilledItScreen(std::shared_ptr<const AptMovieContext> movie) : movie_(std::move(movie)) {
+    if (!movie_) throw std::runtime_error("Original killedit movie missing");
+    player_ = std::make_unique<AptPlayer>(movie_, this);
+    player_->flush_actions();
+    if (screen_.is_undefined()) screen_ = player_->variable(player_->root(), "screen");
+    if (screen_.is_undefined()) throw std::runtime_error("Original killedit controller missing");
+}
+KilledItScreen::~KilledItScreen() = default;
+void KilledItScreen::state(std::string_view constant) {
+    const auto cls = player_->global_member("killedit");
+    AptValue value;
+    if (cls.object) if (const auto i = cls.object->props.find(std::string(constant)); i != cls.object->props.end()) value = i->second;
+    if (value.is_undefined()) { missing_.insert("killedit." + std::string(constant)); return; }
+    const AptValue args[] = {value};
+    player_->call_method(screen_, "SetState", args);
+    player_->flush_actions();
+}
+void KilledItScreen::show() { state("kIntro_TopLeft"); showing_ = true; } // INFERRED corner: the native choice of intro is not traced
+void KilledItScreen::hide() { if (!showing_) return; state("kOutro"); showing_ = false; }
+void KilledItScreen::update(double seconds) {
+    const auto step = std::max(1u, player_->milliseconds_per_frame()) / 1000.;
+    clock_ += std::max(0., seconds);
+    for (int n = 0; clock_ >= step && n < 16; ++n) { clock_ -= step; player_->advance(); }
+}
+void KilledItScreen::render(std::vector<render::UiVertex>& v, std::vector<render::UiBatch>& b) const { player_->render(v, b); }
+AptValue KilledItScreen::global(std::string_view name) {
+    for (const char* object : {"ScreenManager", "Audio", "Mission", "Render", "FELanguage"}) if (name == object) return AptValue::path("_global." + std::string(name));
+    if (name == "Screen_EdgeOffset") return AptValue::of(apt_hud_edge_offset());
+    if (name.starts_with("FE_SOUND_")) return AptValue::of(std::string(name));
+    return {};
+}
+AptValue KilledItScreen::invoke(const AptValue& object, std::string_view method, std::span<const AptValue> args) {
+    if (object.text == "_global.ScreenManager" && method == "OnLoaded") { if (args.size() > 1) screen_ = args[1]; return {}; }
+    if (object.text == "_global.ScreenManager") return {};
+    if (object.text == "_global.FELanguage" && method == "GetLanguage") return AptValue::of("english");
+    if (object.text == "_global.Audio" && method == "PlaySound") { if (!args.empty()) sounds.push_back(args[0].to_string()); return {}; }
+    if (object.text.starts_with("_global.Render") || (object.text == "_global.Mission" && method == "SetKilledItShakeActivation")) {
+        std::string line = object.text.substr(8) + "." + std::string(method);
+        for (const auto& a : args) line += " " + a.to_string();
+        requests.push_back(std::move(line));
+        return {};
+    }
+    missing_.insert(object.text + "." + std::string(method));
+    return {};
+}
 }

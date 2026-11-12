@@ -16,16 +16,22 @@ namespace skate3::missions {
 namespace {
 enum Api { in_sequence, sequence_completed, off_board, wiping_out, session_marker, group_current, group_this_frame, in_volume, entered_volume,
            follow_add, follow_remove, leader_distance, nearest_ai_distance, generic_value, generic_member, set_fraction, set_marker, host_call,
-           create_guid };
+           create_guid, group_points, group_completed, objective_status, group_reset,
+           flow_activate, flow_deactivate, flow_reset };
 // Host natives that are side-effect requests: the scripts ignore their result (ObjectDropper.SetCatalogFilter, Terrain.Lock ...).
 // They are recorded for the host and never fail for missing telemetry.
 bool request_only(std::string_view key){
-    for(const char* k:{"ObjectDropper.SetCatalogFilter","ObjectDropper.SetCachedOrientation","Terrain.Lock","Terrain.Unlock","Terrain.UnlockTerrain",
+    for(const char* k:{"ObjectivePoints.AwardSequencePointsImmediately","ObjectDropper.SetCatalogFilter","ObjectDropper.SetCachedOrientation","Terrain.Lock","Terrain.Unlock","Terrain.UnlockTerrain",
                        "Terrain.LockTerrainPiecesInVolume","Terrain.CullTerrainPiecesInVolume","DMOs.ReleaseDMOVolumeTester"})if(key==k)return true;
     return false;
 }
 struct Shared {                                   // runtime state the Lua natives write
     std::optional<int> follow_indicator, fraction;
+    std::uint32_t point_requirement{};
+    std::size_t completed_objectives{};
+    std::vector<std::pair<Api, std::uint32_t>> flow_changes;
+    const std::vector<std::uint32_t>* objective_order{};
+    const std::vector<ObjectiveStatus>* objective_statuses{};
     std::vector<std::pair<std::string,std::vector<NativeValue>>> requests;
     std::uint64_t effects{}; // host natives that changed the world (Terrain.Spawn / Lock / Cull ..., the dropper's filter)
 };
@@ -38,6 +44,7 @@ struct Script {
     const std::set<std::uint64_t>* inside{};
     const std::set<std::uint64_t>* entered{};
     Shared* shared{};
+    bool sequence_gated{};
     std::size_t allocated{};
     int budget{}, vars_ref{LUA_NOREF};
     std::vector<int> function_refs;               // [0] completion, [1..] hints
@@ -85,6 +92,10 @@ struct Script {
             return request?0:-1;
         }catch(...){return -2;}
     }
+    __declspec(noinline) static bool queue_flow_change(Shared& shared, Api command, std::uint32_t objective){
+        try{shared.flow_changes.emplace_back(command, objective);return true;}
+        catch(...){return false;}
+    }
     static int dispatch(lua_State* l){
         auto& p=self(l);const auto api=static_cast<Api>(lua_tointeger(l,lua_upvalueindex(2)));
         if(!p.frame)return luaL_error(l,"mission frame unavailable");
@@ -115,9 +126,31 @@ struct Script {
                 if(it==p.frame->values.end())return luaL_error(l,"missing gameplay telemetry %s",key);
                 if(p.frame->booleans.contains(key))lua_pushboolean(l,it->second!=0.0);else lua_pushnumber(l,it->second);return 1;
             }
+            if(p.sequence_gated&&std::string_view(key)=="Tricks.DidSpecificTrick"&&p.frame->sequence_tricks){
+                lua_pushboolean(l,p.frame->sequence_tricks->contains(luaL_checkstring(l,1)));
+                return 1;
+            }
             const auto it=p.frame->memberships.find(key);
             if(it==p.frame->memberships.end())return luaL_error(l,"missing gameplay telemetry %s",key);
             lua_pushboolean(l,it->second.contains(luaL_checkstring(l,1)));return 1;
+        }
+        if(api==group_points){lua_pushnumber(l,p.shared->point_requirement);return 1;}
+        if(api==group_completed){lua_pushnumber(l,static_cast<lua_Number>(p.shared->completed_objectives));return 1;}
+        if(api==group_reset){
+            if(!queue_flow_change(*p.shared,api,0))return luaL_error(l,"objective group reset failed");
+            return 0;
+        }
+        if(api==objective_status||api==flow_activate||api==flow_deactivate||api==flow_reset){
+            const auto index=luaL_checkinteger(l,1);
+            if(index<0||static_cast<std::size_t>(index)>=p.shared->objective_order->size())
+                return luaL_error(l,"objective index out of range");
+            const auto objective=(*p.shared->objective_order)[static_cast<std::size_t>(index)];
+            if(api==objective_status){
+                lua_pushinteger(l,static_cast<lua_Integer>((*p.shared->objective_statuses)[objective]));
+                return 1;
+            }
+            if(!queue_flow_change(*p.shared,api,objective))return luaL_error(l,"objective flow update failed");
+            return 0;
         }
         if(api==set_fraction){p.shared->fraction=static_cast<int>(luaL_optinteger(l,1,0));return 0;}
         if(api==follow_add){p.shared->follow_indicator=static_cast<int>(luaL_checkinteger(l,1));return 0;}
@@ -128,7 +161,8 @@ struct Script {
         }
         if(scalar){if(!scalar->has_value())return luaL_error(l,"missing semantic gameplay telemetry (API %d)",int(api));lua_pushboolean(l,**scalar);return 1;}
         if(api==group_current||api==group_this_frame){
-            const auto& groups=api==group_current?p.frame->trick_groups:p.frame->trick_groups_this_frame;
+            const auto& groups=api==group_this_frame?p.frame->trick_groups_this_frame:
+                p.sequence_gated&&p.frame->sequence_trick_groups?p.frame->sequence_trick_groups:p.frame->trick_groups;
             if(!groups)return luaL_error(l,"missing semantic trick-group telemetry");
             const char* name=luaL_checkstring(l,1);lua_pushboolean(l,groups->find(name)!=groups->end());return 1;
         }
@@ -198,7 +232,7 @@ struct Script {
         if(!lua_isboolean(l,-1))return luaL_error(l,"objective script did not return boolean");
         lua_pushvalue(l,copy);(void)p;return 2; // result, transactional vars
     }
-    Script(const Mission& m,const Objective& o,Shared* s):mission(&m),shared(s){
+    Script(const Mission& m,const Objective& o,Shared* s):mission(&m),shared(s),sequence_gated(o.trigger_activation_mode==5u){
         lua=lua_newstate(allocate,this);if(!lua)throw std::runtime_error("Cannot create mission Lua state");
         lua_pushlightuserdata(lua,this);lua_setfield(lua,LUA_REGISTRYINDEX,"mission.predicate");
         lua_pushcfunction(lua,init_vars);lua_setglobal(lua,"InitVars");
@@ -212,7 +246,11 @@ struct Script {
         for(const char* method:{"IsGrinding","GetLastGrindLength","GetMaxGrindLengthInSequence","GetTotalGrindLengthInSequence","GetTotalGrindLength"})generic("Grind",method,generic_value);
         for(const char* method:{"AirCompleted","GetDegreesOfSpin","GetCurrentDegreesOfSpin","GetNumBodyFlips","GetAirHeight"})generic("ObjectiveAir",method,generic_value);
         for(const char* method:{"GetSequencePoints","GetFinishedSequenceScore","GetAccumulatedPoints","IsSequenceNewlyCompletePoints"})generic("ObjectivePoints",method,generic_value);
-        generic("ObjectiveInfo","GetTotalNumCompletedObjectives",generic_value);
+        // ObjectivePoints.AwardSequencePointsImmediately(bool) (photo_univ_02's completion): a request to the scoring (recorded for the host;
+        // the immediate award itself is not ported), never missing telemetry.
+        {lua_getglobal(lua,"ObjectivePoints");lua_pushlightuserdata(lua,this);lua_pushinteger(lua,host_call);lua_pushstring(lua,"ObjectivePoints.AwardSequencePointsImmediately");lua_pushcclosure(lua,dispatch,3);lua_setfield(lua,-2,"AwardSequencePointsImmediately");lua_pop(lua,1);}
+        module("ObjectivePoints",{{"GetGroupPointsRequirement",group_points}});
+        module("ObjectiveInfo",{{"GetTotalNumCompletedObjectives",group_completed}});
         generic("ObjectiveInfo","NumUniqueTrickDone",generic_value);
         generic("ObjectiveGameInfo","IsOnlineGame",generic_value);
         generic("ObjectiveGameInfo","GetNumSkaters",generic_value);
@@ -220,10 +258,33 @@ struct Script {
         for(const char* method:{"IsOffBoard","IsOnBoard","IsOnGround"})generic("ObjectiveLocomotion",method,generic_value);
         generic("Tricks","DidSpecificTrick",generic_member);
         generic("Tricks","DidSpecificTrickThisFrame",generic_member);
+        generic("Tricks","BeganTrick",generic_member);
+        generic("Tricks","BeganTrickGroup",generic_member);
+        generic("ObjectiveLocomotion","IsInAir",generic_value);
+        generic("Wipeout","IsWipeoutOver",generic_value);
+        generic("Stance","IsFakie",generic_value);
+        module("Flow",{{"GetObjectiveStatus",objective_status},{"ActivateObjective",flow_activate},
+                       {"DeactivateObjective",flow_deactivate},{"ResetObjective",flow_reset}});
+        module("Reset",{{"ResetAllObjectives",group_reset}});
+        lua_getglobal(lua,"Flow");
+        lua_newtable(lua);
+        for(const auto& [name,status]:std::initializer_list<std::pair<const char*,ObjectiveStatus>>{
+                {"Disabled",ObjectiveStatus::disabled},{"Enabled",ObjectiveStatus::enabled},{"Active",ObjectiveStatus::active},
+                {"Complete",ObjectiveStatus::complete},{"Failed",ObjectiveStatus::failed}}){
+            lua_pushinteger(lua,static_cast<lua_Integer>(status));
+            lua_setfield(lua,-2,name);
+        }
+        lua_pushvalue(lua,-1);
+        lua_setglobal(lua,"eObjectiveStatus");
+        lua_setfield(lua,-2,"eObjectiveStatus");
+        lua_pop(lua,1);
         {lua_getglobal(lua,"ObjectiveGameInfo");lua_pushlightuserdata(lua,this);lua_pushinteger(lua,set_fraction);lua_pushcclosure(lua,dispatch,2);lua_setfield(lua,-2,"SetFractionValue");lua_pop(lua,1);}
         // ==== career chain ==== the skate.Park / DMO natives the park missions call (film_univ_09, film_skpk_univ_01, tut_skpk_01..05):
         // answered by the host (Frame::host) by name; Grind.IsGrindingGUID too.
         for(const char* name:{"DMOs","Dmo","ObjectDropper","Terrain","WorldScripting"})host_module(name);
+        // 2026-11-12 Anywhere photos: AnywherePhoto.HasUserPlacedPhotographer / GetDistanceToPhotographer and Input.IsLeft/RightBumperHeld
+        // (photo_anyw_*) are answered by the host (the photographer the LB quick menu places; the pad).
+        for(const char* name:{"AnywherePhoto","Input"})host_module(name);
         {lua_getglobal(lua,"Grind");lua_pushlightuserdata(lua,this);lua_pushinteger(lua,host_call);lua_pushstring(lua,"Grind.IsGrindingGUID");lua_pushcclosure(lua,dispatch,3);lua_setfield(lua,-2,"IsGrindingGUID");lua_pop(lua,1);}
         for(const char* name:{"DMOs","WorldScripting"}){lua_getglobal(lua,name);lua_pushlightuserdata(lua,this);lua_pushinteger(lua,create_guid);lua_pushcclosure(lua,dispatch,2);lua_setfield(lua,-2,"CreateGuid");lua_pop(lua,1);}
         // DMOs.InvalidTesterID() is a function in TU3's binding table (0x82323BF0 -> 0x82C649F0); the sentinel value is HOST (-1).
@@ -253,10 +314,13 @@ struct Script {
     PredicateResult run(std::size_t k,const std::string& name,const Frame& f,const std::set<std::uint64_t>& occupied,const std::set<std::uint64_t>& newly_entered){
         PredicateResult result;result.objective=name;result.hint=k>0;
         if(!compile_errors[k].empty()){result.error="compile: "+compile_errors[k];return result;}
-        frame=&f;inside=&occupied;entered=&newly_entered;budget=100000;const auto effects_before=shared->effects;
+        frame=&f;inside=&occupied;entered=&newly_entered;budget=100000;
+        const auto effects_before=shared->effects;
+        const auto flow_before=shared->flow_changes.size();
         lua_settop(lua,0);lua_pushlightuserdata(lua,this);lua_pushcclosure(lua,transaction,1);lua_rawgeti(lua,LUA_REGISTRYINDEX,vars_ref);lua_pushinteger(lua,function_refs[k]);
         lua_sethook(lua,hook,LUA_MASKCOUNT,1000);const int error=lua_pcall(lua,2,2,0);lua_sethook(lua,nullptr,0,0);
         if(error){
+            shared->flow_changes.resize(flow_before);
             result.error=lua_tostring(lua,-1);
             // Missing telemetry rolls the vars back, unless the script already changed the world this call (a Terrain.Spawn before the
             // error): then its vars are kept as retail Lua would (no transaction there), so the change is not repeated every tick.
@@ -267,15 +331,23 @@ struct Script {
         lua_settop(lua,0);frame=nullptr;inside=entered=nullptr;return result;
     }
 };
-}
-struct ObjectiveRuntime::Impl {
-    Mission definition;
+struct ObjectiveGroupRuntime {
+    const Mission& definition;
     Shared shared;
     std::vector<std::unique_ptr<Script>> scripts;   // per Mission::objectives entry; null when not in the group
     std::vector<ObjectiveStatus> status;
+    std::vector<bool> script_disabled;
     std::vector<std::uint32_t> group;               // the objective group, in authored order
-    bool owned{};                                   // the group is the authored ObjectivesOwned / tutorial list
+    bool authored{};
+    double points{};
     std::set<std::uint64_t> previous;
+    std::optional<Point> previous_position; // the last tick's tracked point (the swept trigger overlap)
+    // RECOVERED (Lua ObjectiveTrigger.EnteredVolume 0x82C65438): the volume id is looked up in the objective's own entered-volume list
+    // (objective +1696, filled by cChallengeObjective::TriggerEnterMsg 0x82C74290), not the tick's enters: "entered since the
+    // objective went live". Cleared when it is (re)activated / reset, and for sequence-gated (mode 5) objectives at each sequence
+    // begin and after its completion (OnSequenceBegin / OnSequenceComplete reset them; INFERRED list clear).
+    std::vector<std::set<std::uint64_t>> entered_since;
+    bool was_in_sequence{};
     std::vector<RuntimeEvent> events;
     void start_events(std::size_t i,std::string_view source,const std::vector<PresentationEvent>& list){
         for(const auto& e:list)events.push_back(RuntimeEvent{definition.objectives[i].name,std::string(source),e});
@@ -284,12 +356,14 @@ struct ObjectiveRuntime::Impl {
     // (waiting for its trigger: mode 1 ScoringBoundary, mode 5 sequence); Enabled / Active count as activated; Complete / Failed do not.
     bool activate(std::size_t i){
         auto& s=status[i];
+        if(script_disabled[i])return false;
         if(s==ObjectiveStatus::enabled||s==ObjectiveStatus::active)return true;
         if(s!=ObjectiveStatus::disabled)return false;
         const auto mode=definition.objectives[i].trigger_activation_mode.value_or(0);
         // INFERRED: mode 1 (ScoringBoundary) with the career chain's null boundary (Hash_D4965ED3BD43EC44 all zero) is entered at once;
         // the boundary-enter path (TriggerEnterMsg) is not ported. Mode 5 waits for the sequence (OnSequenceBegin 0x82C6DA68).
         s=mode==5u?ObjectiveStatus::enabled:ObjectiveStatus::active;
+        if(i<entered_since.size())entered_since[i].clear();
         start_events(i,"activate",definition.objectives[i].activation_events);
         return true;
     }
@@ -304,64 +378,115 @@ struct ObjectiveRuntime::Impl {
             else if(status[i]==ObjectiveStatus::enabled||status[i]==ObjectiveStatus::active)status[i]=ObjectiveStatus::disabled;
         }
     }
-    explicit Impl(const Mission& m):definition(m){
+    ObjectiveGroupRuntime(const Mission& m, const std::vector<std::uint32_t>& members,
+                          std::uint32_t point_requirement, bool probe_without_members):definition(m){
+        shared.point_requirement=point_requirement;
+        shared.objective_order=&group;
+        shared.objective_statuses=&status;
         status.assign(definition.objectives.size(),ObjectiveStatus::disabled);
+        script_disabled.assign(definition.objectives.size(),false);
+        entered_since.assign(definition.objectives.size(),{});
         scripts.resize(definition.objectives.size());
-        for(auto i:definition.owned_objectives)if(i<definition.objectives.size()&&std::find(group.begin(),group.end(),i)==group.end())group.push_back(i);
+        for(auto i:members)if(i<definition.objectives.size()&&std::find(group.begin(),group.end(),i)==group.end())group.push_back(i);
         // No authored group (a synthetic probe, a definition the packer found no ObjectivesOwned for): every objective is evaluated,
         // as before S3MIS020; group_complete() stays false for it.
-        owned=!group.empty();
-        if(group.empty())for(std::uint32_t i=0;i<definition.objectives.size();++i)group.push_back(i);
+        authored=!group.empty();
+        if(!authored&&probe_without_members)for(std::uint32_t i=0;i<definition.objectives.size();++i)group.push_back(i);
         for(auto i:group)scripts[i]=std::make_unique<Script>(definition,definition.objectives[i],&shared);
         activate_group();
     }
+    bool complete() const {
+        return authored && shared.completed_objectives==group.size();
+    }
+    bool force_next(){
+        for(auto i:group){
+            if(status[i]!=ObjectiveStatus::active&&status[i]!=ObjectiveStatus::enabled)continue;
+            status[i]=ObjectiveStatus::complete;
+            ++shared.completed_objectives;
+            activate_group();
+            return true;
+        }
+        return false;
+    }
+    // Reset the current objective group after its Lua callback has returned. The authored scripts
+    // manage their own vars (often setting their progress flags immediately after ResetAllObjectives).
+    void reset_group(){
+        shared.completed_objectives=0;
+        points=0;
+        for(auto i:group){
+            status[i]=ObjectiveStatus::disabled;
+            script_disabled[i]=false;
+            entered_since[i].clear();
+        }
+        activate_group();
+    }
+    // Commands run in script order after the protected callback. An explicit deactivation
+    // survives automatic flow activation until the master objective activates that row again.
+    bool apply_flow_changes(){
+        bool reset=false;
+        for(const auto& [command, i]:shared.flow_changes){
+            if(command==group_reset){reset_group();reset=true;continue;}
+            if(command==flow_deactivate){
+                if(status[i]==ObjectiveStatus::active||status[i]==ObjectiveStatus::enabled)status[i]=ObjectiveStatus::disabled;
+                script_disabled[i]=true;
+                continue;
+            }
+            script_disabled[i]=false;
+            if(command==flow_reset){
+                if(status[i]==ObjectiveStatus::complete)--shared.completed_objectives;
+                status[i]=ObjectiveStatus::disabled;
+                entered_since[i].clear();
+                activate_group();
+            }else activate(i);
+        }
+        shared.flow_changes.clear();
+        return reset;
+    }
+    std::vector<PredicateResult> update(const Frame&);
 };
-ObjectiveRuntime::ObjectiveRuntime(const Mission& m):impl_(std::make_unique<Impl>(m)){}
-ObjectiveRuntime::~ObjectiveRuntime()=default;
-ObjectiveRuntime::ObjectiveRuntime(ObjectiveRuntime&&)noexcept=default;
-ObjectiveRuntime& ObjectiveRuntime::operator=(ObjectiveRuntime&&)noexcept=default;
-const Mission& ObjectiveRuntime::mission()const{return impl_->definition;}
-std::optional<int> ObjectiveRuntime::follow_indicator()const{return impl_->shared.follow_indicator;}
-std::optional<int> ObjectiveRuntime::fraction_value()const{return impl_->shared.fraction;}
-ObjectiveStatus ObjectiveRuntime::status(std::size_t objective)const{return objective<impl_->status.size()?impl_->status[objective]:ObjectiveStatus::disabled;}
-bool ObjectiveRuntime::group_complete()const{
-    if(impl_->group.empty()||!impl_->owned)return false;
-    return std::all_of(impl_->group.begin(),impl_->group.end(),[&](auto i){return impl_->status[i]==ObjectiveStatus::complete;});
-}
-std::vector<RuntimeEvent> ObjectiveRuntime::take_events(){return std::exchange(impl_->events,{});}
-std::vector<std::pair<std::string,std::vector<NativeValue>>> ObjectiveRuntime::take_requests(){return std::exchange(impl_->shared.requests,{});}
-bool ObjectiveRuntime::force_next(){
-    auto& im=*impl_;
-    for(auto i:im.group)if(im.status[i]==ObjectiveStatus::active||im.status[i]==ObjectiveStatus::enabled){im.status[i]=ObjectiveStatus::complete;im.activate_group();return true;}
-    return false;
-}
-void ObjectiveRuntime::reset_objective(std::size_t objective){
-    auto& im=*impl_;if(objective>=im.status.size())return;
-    im.status[objective]=ObjectiveStatus::disabled;im.activate_group();
-}
-void ObjectiveRuntime::reset(){auto definition=impl_->definition;impl_=std::make_unique<Impl>(definition);}
-std::vector<PredicateResult> ObjectiveRuntime::update(const Frame& frame){
-    for(float coordinate:frame.position)if(!std::isfinite(coordinate))throw std::invalid_argument("Nonfinite mission position telemetry");
-    auto& im=*impl_;
+std::vector<PredicateResult> ObjectiveGroupRuntime::update(const Frame& frame){
+    auto& im=*this;
     std::set<std::uint64_t> inside,entered;
-    for(const auto& v:im.definition.volumes)if(v.supported&&v.contains(frame.position)){inside.insert(v.id);if(!im.previous.contains(v.id))entered.insert(v.id);}
+    // PROVISIONAL skater trigger body: 0.3 m radius, 0.5 m under to 1.5 m over the tracked body point, swept from the last tick
+    // (a teleport-sized jump is not swept). The native overlap is the physics trigger's (TriggerEnterMsg 0x82C74290).
+    const Point from=[&]{if(!im.previous_position)return frame.position;const auto& p=*im.previous_position;
+        const float d0=p[0]-frame.position[0],d1=p[1]-frame.position[1],d2=p[2]-frame.position[2];return d0*d0+d1*d1+d2*d2>4.f*4.f?frame.position:p;}();
+    for(const auto& v:im.definition.volumes)if(v.supported&&v.overlaps(from,frame.position,0.3f,0.5f,1.5f)){inside.insert(v.id);if(!im.previous.contains(v.id))entered.insert(v.id);}
+    im.previous_position=frame.position;
     const bool sequence=frame.in_sequence.value_or(false)||frame.sequence_completed.value_or(false);
+    const bool in_sequence=frame.in_sequence.value_or(false);
+    if (in_sequence && !im.was_in_sequence) {
+        // OnSequenceBegin 82C6DB2C activates enabled mode-5 objectives and
+        // GetAllCurrentlyCollidingTriggers 82C75960 seeds their entered list.
+        for (const auto i : im.group) {
+            if (im.status[i] == ObjectiveStatus::enabled && im.definition.objectives[i].trigger_activation_mode == 5u)
+                im.entered_since[i] = inside;
+        }
+    }
+    if(frame.in_sequence.has_value())im.was_in_sequence=in_sequence;
     // The objectives evaluated this tick: Active ones, and Enabled mode-5 ones while a sequence runs or completes (RECOVERED candidate
     // TU3: OnSequenceBegin activates them, OnSequenceComplete resets them). Snapshot first: one activated by a completion this tick
     // is evaluated from the next tick.
-    std::vector<std::size_t> live;
-    for(auto i:im.group){
+    const auto is_live=[&](std::size_t i){
         const auto s=im.status[i];
-        if(s==ObjectiveStatus::active||(s==ObjectiveStatus::enabled&&im.definition.objectives[i].trigger_activation_mode==5u&&sequence))live.push_back(i);
-    }
+        return s==ObjectiveStatus::active||
+            (s==ObjectiveStatus::enabled&&im.definition.objectives[i].trigger_activation_mode==5u&&sequence);
+    };
+    std::vector<std::size_t> live;
+    for(auto i:im.group)if(is_live(i))live.push_back(i);
     std::vector<PredicateResult> results;
     for(auto i:im.group)if(std::find(live.begin(),live.end(),i)==live.end()){PredicateResult r;r.objective=im.definition.objectives[i].name;results.push_back(std::move(r));}
+    for(auto i:live)im.entered_since[i].insert(entered.begin(),entered.end());
+    const auto finished_score=frame.values.find("ObjectivePoints.GetFinishedSequenceScore");
+    bool banked_this_tick=false;
     for(auto i:live){
+        if(!is_live(i))continue;
         const auto& objective=im.definition.objectives[i];auto& script=*im.scripts[i];
+        const auto& entered_list=im.entered_since[i];
         // ExecuteHintObjectives 0x82C755B8: in order, the first hint returning true starts its presentation group, the rest wait.
         const auto hints=[&]{
             for(std::size_t h=0;h<objective.hints.size();++h){
-                auto r=script.run(h+1,objective.hints[h].name,frame,inside,entered);
+                auto r=script.run(h+1,objective.hints[h].name,frame,inside,entered_list);
                 const bool fired=r.error.empty()&&r.value.value_or(false);
                 results.push_back(std::move(r));
                 if(fired){im.start_events(i,objective.hints[h].name,objective.hints[h].events);break;}
@@ -370,23 +495,113 @@ std::vector<PredicateResult> ObjectiveRuntime::update(const Frame& frame){
         // EvaluateFailureObjectives 0x82C75490: the first failure handler returning true fails the objective (objectivefailed).
         const auto failures=[&]()->bool{
             for(std::size_t k=0;k<objective.failures.size();++k){
-                auto r=script.run(1+objective.hints.size()+k,objective.failures[k].name,frame,inside,entered);
+                auto r=script.run(1+objective.hints.size()+k,objective.failures[k].name,frame,inside,entered_list);
                 const bool failed=r.error.empty()&&r.value.value_or(false);r.hint=true;results.push_back(std::move(r));
-                if(failed&&im.owned){im.status[i]=ObjectiveStatus::failed;
+                if(failed&&im.authored){im.status[i]=ObjectiveStatus::failed;
                     im.events.push_back(RuntimeEvent{objective.name,objective.failures[k].name,PresentationEvent{kObjectiveFailedEvent,"",objective.failures[k].text}});return true;}
             }
             return false;};
         // DoFullCompletionTest 0x82C752A8: B053106604767956 == 1 runs the hints and failures before the completion predicate (a failure
         // then skips it), else after it while the objective is still incomplete.
-        if(objective.hints_first){hints();if(failures())continue;}
-        auto r=script.run(0,objective.name,frame,inside,entered);
+        if(objective.hints_first){
+            hints();
+            const bool failed=failures();
+            if(im.apply_flow_changes())break;
+            if(failed||!is_live(i))continue;
+        }
+        auto r=script.run(0,objective.name,frame,inside,entered_list);
         const bool done=r.error.empty()&&r.value.value_or(false);
         results.push_back(std::move(r));
-        if(done&&im.owned){ // a probe without an authored group keeps evaluating every objective (pre-S3MIS020 behaviour)
-            im.status[i]=ObjectiveStatus::complete;
-            im.activate_group(); // OnObjectiveCompleted 0x82C6F7D8 -> ActivateObjectives
-        }else if(!done&&!objective.hints_first){hints();failures();}
+        if(im.apply_flow_changes())break;
+        if(!is_live(i))continue;
+        if(done&&im.authored){
+            // INFERRED host score admission. TU3 82C6DB50 -> 82C6F2B8 evaluates points per objective
+            // on a finished sequence. Only bank a landed score when this group's predicate qualifies.
+            if(!banked_this_tick&&frame.sequence_completed.value_or(false)&&finished_score!=frame.values.end()){
+                im.points+=finished_score->second;
+                banked_this_tick=true;
+            }
+            const bool last=im.shared.completed_objectives+1==im.group.size();
+            if(!last||im.points>=im.shared.point_requirement){
+                im.status[i]=ObjectiveStatus::complete;
+                ++im.shared.completed_objectives;
+                im.activate_group(); // OnObjectiveCompleted 0x82C6F7D8 -> ActivateObjectives
+            }
+        }else if(!done&&!objective.hints_first){
+            hints();failures();
+            if(im.apply_flow_changes())break;
+        }
     }
+    if(frame.sequence_completed.value_or(false)) // OnSequenceComplete resets the mode-5 objectives
+        for(auto i:im.group)if(im.definition.objectives[i].trigger_activation_mode==5u)im.entered_since[i].clear();
     im.previous=std::move(inside);return results;
+}
+} // namespace
+
+struct ObjectiveRuntime::Impl {
+    Mission definition;
+    ObjectiveGroupRuntime owned;
+    std::vector<std::unique_ptr<ObjectiveGroupRuntime>> killed_it;
+
+    explicit Impl(const Mission& mission)
+        :definition(mission),owned(definition,definition.owned_objectives,definition.owned_point_requirement,true){
+        for(const auto& group:definition.killed_it_groups){
+            if(group.objectives.empty())continue;
+            killed_it.push_back(std::make_unique<ObjectiveGroupRuntime>(definition,group.objectives,group.point_requirement,false));
+        }
+    }
+};
+ObjectiveRuntime::ObjectiveRuntime(const Mission& m):impl_(std::make_unique<Impl>(m)){}
+ObjectiveRuntime::~ObjectiveRuntime()=default;
+ObjectiveRuntime::ObjectiveRuntime(ObjectiveRuntime&&) noexcept=default;
+ObjectiveRuntime& ObjectiveRuntime::operator=(ObjectiveRuntime&&) noexcept=default;
+const Mission& ObjectiveRuntime::mission()const{return impl_->definition;}
+std::optional<int> ObjectiveRuntime::follow_indicator()const{return impl_->owned.shared.follow_indicator;}
+std::optional<int> ObjectiveRuntime::fraction_value()const{return impl_->owned.shared.fraction;}
+ObjectiveStatus ObjectiveRuntime::status(std::size_t objective,bool killed_it)const{
+    if(killed_it&&impl_->killed_it.empty())return ObjectiveStatus::disabled;
+    const auto& status=killed_it?impl_->killed_it.front()->status:impl_->owned.status;
+    return objective<status.size()?status[objective]:ObjectiveStatus::disabled;
+}
+bool ObjectiveRuntime::group_complete()const{return impl_->owned.complete();}
+bool ObjectiveRuntime::killed_it_complete()const{
+    return std::any_of(impl_->killed_it.begin(),impl_->killed_it.end(),[](const auto& group){return group->complete();});
+}
+std::vector<RuntimeEvent> ObjectiveRuntime::take_events(){
+    // The Owned group drives the current objective card and failure route. An alternative Kill It objective failing
+    // does not fail the entire challenge. Retail replay-specific visibility is still pending.
+    for(const auto& group:impl_->killed_it)group->events.clear();
+    return std::exchange(impl_->owned.events,{});
+}
+std::vector<std::pair<std::string,std::vector<NativeValue>>> ObjectiveRuntime::take_requests(){
+    auto requests=std::exchange(impl_->owned.shared.requests,{});
+    for(const auto& group:impl_->killed_it){
+        auto more=std::exchange(group->shared.requests,{});
+        for(auto& request:more)requests.push_back(std::move(request));
+    }
+    return requests;
+}
+bool ObjectiveRuntime::force_next(bool killed_it){
+    if(!killed_it)return impl_->owned.force_next();
+    if(impl_->killed_it.empty())return false;
+    return impl_->killed_it.front()->force_next();
+}
+void ObjectiveRuntime::reset_objective(std::size_t objective){
+    auto& group=impl_->owned;
+    if(objective>=group.status.size())return;
+    if(group.status[objective]==ObjectiveStatus::complete)--group.shared.completed_objectives;
+    group.status[objective]=ObjectiveStatus::disabled;
+    group.entered_since[objective].clear();
+    group.activate_group();
+}
+void ObjectiveRuntime::reset(){impl_=std::make_unique<Impl>(impl_->definition);}
+std::vector<PredicateResult> ObjectiveRuntime::update(const Frame& frame){
+    for(float coordinate:frame.position)if(!std::isfinite(coordinate))throw std::invalid_argument("Nonfinite mission position telemetry");
+    auto results=impl_->owned.update(frame);
+    for(const auto& group:impl_->killed_it){
+        auto more=group->update(frame);
+        for(auto& result:more)results.push_back(std::move(result));
+    }
+    return results;
 }
 } // namespace skate3::missions

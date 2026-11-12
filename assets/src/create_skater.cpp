@@ -1083,16 +1083,30 @@ bool CasSession::ensure_loaded() {
     } catch (const std::exception& e) {
         std::cout << "CAS_SAVE the profile's skater is not used: " << e.what() << '\n';
     }
-    if (!have && !record.load(record_path, parts)) { // first run: the profile tools/cas/cas_setup.py wrote (the default skater)
-        record = defaults;
+    // The default skater (private/cas/profile.txt: the retail SavedRecipeFallbackMale preset's parts, cas_setup.py).
+    Record fallback = defaults;
+    {
         std::ifstream profile_txt(record_path.parent_path() / "profile.txt");
         for (std::string line; std::getline(profile_txt, line);) {
             std::istringstream in(line);
             std::string tag, slot, model, material;
             if (in >> tag >> slot >> model >> material && tag == "select")
-                if (const auto* p = parts.find(model, material)) record.installed[static_cast<std::size_t>(p->slot)] = p->index;
+                if (const auto* p = parts.find(model, material)) fallback.installed[static_cast<std::size_t>(p->slot)] = p->index;
         }
-        if (record.installed[rostral] >= 0) record.male = parts.gender(parts.parts[static_cast<std::size_t>(record.installed[rostral])]) != PartDb::female;
+        if (fallback.installed[rostral] >= 0) fallback.male = parts.gender(parts.parts[static_cast<std::size_t>(fallback.installed[rostral])]) != PartDb::female;
+    }
+    if (!have && !record.load(record_path, parts)) record = fallback; // first run: the default skater
+    // ==== saves ==== A record missing a body part (a fresh profile's empty CAC slot 0, edited from nothing: only the worn clothes
+    // listed) would build without a head, arms, skin or feet; a TU3 record always holds them (it starts from the fallback recipe).
+    // Fill each empty body slot from the default skater (INFERRED: CACRecord::Init's own defaults are not recovered).
+    {
+        int filled = 0;
+        for (const int s : {arm, feet, hair, organ, rostral})
+            if (record.installed[static_cast<std::size_t>(s)] < 0 && fallback.installed[static_cast<std::size_t>(s)] >= 0) {
+                record.installed[static_cast<std::size_t>(s)] = fallback.installed[static_cast<std::size_t>(s)];
+                ++filled;
+            }
+        if (filled) std::cout << "CAS_SAVE " << filled << " empty body slot(s) filled from the default skater (private/cas/profile.txt)\n";
     }
     // A record without colours (the profile's default skater): the colours its parts were authored in (INFERRED - CACRecord::Init's
     // own defaults are not recovered): skin from the head's SkinTone, hair from its hairline colour, eyes from the eye part; the

@@ -82,6 +82,8 @@ StatsDefinitions StatsDefinitions::from_tu3(std::span<const std::uint8_t> bytes,
     out.distance_cutoff = std::bit_cast<float>(word(0x82099920));
     out.object_movement_cutoff = std::bit_cast<float>(word(0x8209BE90));
     out.movement_tick_seconds = std::bit_cast<float>(word(0x820849C8));
+    out.bail_damage = {std::bit_cast<float>(word(0x820641A8)), std::bit_cast<float>(word(0x82060C50)),
+                       std::bit_cast<float>(word(0x8208824C))};
     for (unsigned i = 0; i < 332; ++i) out.trick_names.push_back(str(word(0x820862BCu + 24*i)));
     return out;
 }
@@ -152,6 +154,44 @@ void StatsBackend::move_object(std::optional<unsigned> type, float displacement_
         data_.time_moving[*type] += definitions_.movement_tick_seconds;
     }
     dirty_ = true;
+}
+
+void StatsBackend::finish_bail(const BailDamageResult& damage, float moving_seconds, float overall_seconds) {
+    if (!available() || !std::isfinite(moving_seconds) || !std::isfinite(overall_seconds) || overall_seconds <= 0.f) return;
+
+    std::array<std::uint32_t, 5> counts{}; // breaks, dislocations, sprains, bruises, scrapes
+    for (const auto level : damage.levels) {
+        if (level == BailDamageLevel::none) continue;
+        const auto index = std::min(4, static_cast<int>(level));
+        ++counts[4 - index];
+    }
+
+    // StatsBackEnd::UpdateBailStats 825100B0 writes these aggregate words
+    // in the original 44-byte tuple. Keep unknown lengths opaque.
+    if (data_.bail.size() == 44) {
+        const auto read = [&](std::size_t offset) {
+            const auto* p = data_.bail.data() + offset;
+            return (std::uint32_t(p[0]) << 24) | (std::uint32_t(p[1]) << 16) | (std::uint32_t(p[2]) << 8) | p[3];
+        };
+        const auto write = [&](std::size_t offset, std::uint32_t value) {
+            for (unsigned i = 0; i < 4; ++i) data_.bail[offset + i] = static_cast<std::uint8_t>(value >> (24 - 8 * i));
+        };
+        for (std::size_t i = 0; i < counts.size(); ++i) write(4 * i, read(4 * i) + counts[i]);
+        write(36, std::bit_cast<std::uint32_t>(std::bit_cast<float>(read(36)) + overall_seconds));
+        write(40, read(40) + 1);
+        dirty_ = true;
+    }
+
+    // The offline record-statistics branch at 8250F820 uses last-frame
+    // injury levels and counts any neck/head or groin injury once per bail.
+    const std::array ids{Statistic::bones_broken, Statistic::dislocations, Statistic::sprains,
+                         Statistic::bruises, Statistic::scrapes};
+    for (std::size_t i = 0; i < counts.size(); ++i) add(ids[i], static_cast<float>(counts[i]));
+    if (damage.levels[0] != BailDamageLevel::none || damage.levels[23] != BailDamageLevel::none) add(Statistic::head_hits, 1.f);
+    if (damage.levels[24] != BailDamageLevel::none) add(Statistic::groin_hits, 1.f);
+    add(Statistic::bail_time, moving_seconds);
+    raise(PersonalBest::bones, static_cast<float>(counts[0]));
+    raise(PersonalBest::bail_time, moving_seconds);
 }
 
 std::string StatsBackend::format(bool pb,unsigned i,int units)const{

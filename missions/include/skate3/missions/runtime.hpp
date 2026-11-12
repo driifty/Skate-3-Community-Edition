@@ -23,6 +23,10 @@ struct Volume {
     Point center{}, half{};
     std::array<Point,3> axes{};
     bool contains(Point point) const; // HOST point-in-authored-box, not native skater overlap.
+    // HOST stand-in for the native skater/trigger overlap (TriggerEnterMsg 0x82C74290 comes from the physics trigger, not a point):
+    // a vertical capsule of `radius` from `below` under to `above` over the tracked point, swept from `from` to `to`. PROVISIONAL
+    // sizes. Thin authored volumes (photo_univ_05_volume_1 is a 0.4 m slab) are missed by a per-tick point test.
+    bool overlaps(Point from, Point to, float radius, float below, float above) const;
 };
 // The TU3 objective constructor defaults its HUD row type to checkbox (1), then clears it to
 // fraction/value (0) when the authored challenge_objective Int16 field exceeds 1.
@@ -84,6 +88,13 @@ struct Mission {
     std::vector<Volume> volumes;
     std::vector<Objective> objectives;
     std::vector<std::uint32_t> owned_objectives;
+    // S3MIS021: retail challenge_objectives_group members and PointRequirement.
+    struct ObjectiveGroup {
+        std::vector<std::uint32_t> objectives;
+        std::uint32_t point_requirement{};
+    };
+    std::uint32_t owned_point_requirement{};
+    std::vector<ObjectiveGroup> killed_it_groups;
     // v9: a `teleports` challenge (ChallengeType 45) moves the skater to TeleportExitLocation: a world (collection name, e.g.
     // dist_megapark_full, and its WorldStream) and a locator of that world; entered through the TeleporterTrigger volume.
     struct TeleportExit { std::string world, stream, locator; std::array<float,16> transform{}; std::uint64_t volume{}; };
@@ -99,15 +110,21 @@ struct MapFilter { std::string id,label,helper,source; };
 struct MapLocation { std::string id,title,description,locator; std::array<float,16> transform{}; };
 struct MapDistrict { std::string world,title,helper; std::vector<MapLocation> locations; };
 struct ProgressionOperation { std::string method,target; };
+// Observatory::tObservatoryTrigger (RECOVERED 82C1CA48; research/SAVE_CAREER.md 3.1): kind 2 = challenge ids[0] completed at any tier,
+// kind 1 = at least `value` of the progression_group members `ids` completed, kinds 0/4/5 = RewardData board sales / lifetime cash /
+// cash balance >= value (not ported: never satisfied), 3 = fired by script only (never satisfied by evaluation), > 5 = always holds.
+struct ObservatoryTrigger { std::uint32_t kind{}; std::uint64_t value{}; std::vector<std::string> ids; };
 struct CompletionAction {
     std::string id,mission,source;
     std::vector<ProgressionOperation> operations;
+    std::vector<ObservatoryTrigger> triggers; // S3MIS022; older bundles: one kind-2 trigger on `mission`
 };
 class Catalog {
 public:
     static Catalog read(const std::filesystem::path&);
     const Mission* find(std::string_view id) const;
     std::string district;
+    unsigned format_version{}; // S3MISnnn
     std::vector<Mission> missions;
     std::vector<MapLocation> locations;
     std::vector<MapFilter> map_filters;
@@ -129,6 +146,11 @@ public:
     bool available(std::string_view) const;
     bool completed(std::string_view) const;
     bool complete(std::string_view);
+    // Observatory::RewardData totals (RECOVERED 82C1DA68: board sales = tuples 0+1+2+3, cash balance = tuple 4, lifetime cash = tuple 5),
+    // read by trigger kinds 0 / 5 / 4. The host feeds them from SKATER.P after its payouts (82C1C2A0 / 82C1C498 re-evaluate).
+    void set_reward_totals(std::uint64_t board_sales,std::uint64_t cash,std::uint64_t lifetime_cash){board_sales_=board_sales;cash_=cash;lifetime_cash_=lifetime_cash;}
+    // 82C1C178: every activated, unfired action whose triggers hold now fires (its operations apply); true when one did.
+    bool evaluate();
     // SignUp.SetAutoSignUp from a completion action: the challenge whose sign-up opens next, taken once.
     std::optional<std::string> pending_auto_signup() const { return auto_signup_; }
     std::optional<std::string> take_auto_signup() { auto s = std::move(auto_signup_); auto_signup_.reset(); return s; }
@@ -139,7 +161,9 @@ private:
     std::optional<std::string> auto_signup_;
     const Catalog& catalog_;
     std::set<std::string> available_,completed_,actions_,fired_;
+    std::uint64_t board_sales_{},cash_{},lifetime_cash_{};
     void apply(const std::vector<ProgressionOperation>&);
+    bool satisfied(const CompletionAction&) const;
 };
 // Missing telemetry is an explicit gap, not false/success. Producers must supply
 // semantic gameplay events, not infer scores/trick groups from controller buttons.
@@ -149,6 +173,8 @@ struct Frame {
     Point position{};
     std::optional<bool> in_sequence, sequence_completed, went_off_board, wiping_out, used_session_marker;
     std::optional<std::set<std::string>> trick_groups, trick_groups_this_frame;
+    // Sequence-activated objectives have a fresh trick history when their sequence begins.
+    std::optional<std::set<std::string>> sequence_trick_groups, sequence_tricks;
     // Leader.GetDistanceToSkater / GetDistanceToNearestAISkater (follow-the-leader): need a leader AI skater.
     std::optional<float> distance_to_leader, distance_to_nearest_ai_skater;
     // Further natives by "Module.Function" (S2 objective_natives.rs names): a present entry is the native's
@@ -195,8 +221,9 @@ public:
     // The objective group (ObjectivesOwned, or a tutorial's Objectives list) with each objective's status, driven by the
     // challenge's ObjectiveFlow exactly as cChallengeObjectiveGroup::ActivateObjectives 0x82C6D168 (run at the start and after
     // every completion, OnObjectiveCompleted 0x82C6F7D8).
-    ObjectiveStatus status(std::size_t objective) const;
+    ObjectiveStatus status(std::size_t objective, bool killed_it = false) const;
     bool group_complete() const;
+    bool killed_it_complete() const;
     // Presentation events started since the last call (activation events, hint callbacks that returned true).
     std::vector<RuntimeEvent> take_events();
     // Side-effect requests the scripts made to the host (ObjectDropper.SetCatalogFilter, Terrain.Lock ...), by "Module.Function"
@@ -204,7 +231,7 @@ public:
     std::vector<std::pair<std::string, std::vector<NativeValue>>> take_requests();
     // HOST test hook (TU3's debug Lua binding Objectives.ForceObjectiveComplete 0x82C61838 / cChallengeObjectiveGroup::ForceComplete
     // 0x82C6F8C0): completes the first evaluable objective of the group, then re-runs the flow. False when none is left.
-    bool force_next();
+    bool force_next(bool killed_it = false);
     // tutorials challenge_running/objectivefailed (e4473d6f): Objectives.ResetObjective(group, index, true, false) - the failed objective
     // is made live again (its vars are kept: INFERRED meaning of the flags).
     void reset_objective(std::size_t objective);
