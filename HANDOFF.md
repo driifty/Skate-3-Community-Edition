@@ -1,13 +1,15 @@
-FREE PLAY CHARACTERS (2026-11-11 / 12, Claude side session, branch `freeplay-characters`, rebased onto main 899d8d2, worktree
-`..\skate3-freeplay-characters`, build `.TESTING BUILDS\builds\freeplay-characters`, launcher `.TESTING BUILDS\freeplay-characters.bat`
-(--all-skaters, a copy of the playtest's save); playtest 654014 bug "freeplay characters are really broken" (Cuz's head a spike), then
-the user's retail shots of Benny Fairfax / Chris Haslam / Dan Drehobl / Terry Kennedy ("youve made terry kenedy white"; "were doing
-this": read each pro's materials and board from marquee.big at run time). NOT merged, NOT pushed. research/FREEPLAY_CHARACTERS.md.
-- MERGE WATCH: this branch's src/generated is a COPY with character_native.glsl regenerated (16 programs, strict superset: +defaulthair,
-  defaulthair_ropa, defaultcharacter_ropa, defaultcharacter_light). On merge, regenerate main's src/generated/character_native.glsl with
-  the command in tools/installer_manifest.json ("src/generated/character_native.glsl + private/character-native-programs.json") and
-  rebuild; private/character-native-programs.json (shared) already lists the 16 (no Edit Skater part, base or DLC, uses the 4 new
-  effects, so other builds are unaffected; old copy in the session scratchpad). The playtest needs the new programs json + exe.
+FREE PLAY CHARACTERS (2026-11-11 / 12, Claude side session, branch `freeplay-characters`, worktree `..\skate3-freeplay-characters`,
+build `.TESTING BUILDS\builds\freeplay-characters`, launcher `.TESTING BUILDS\freeplay-characters.bat` (--all-skaters, a copy of the
+playtest's save); playtest 654014 bug "freeplay characters are really broken" (Cuz's head a spike), then the user's retail shots of
+Benny Fairfax / Chris Haslam / Dan Drehobl / Terry Kennedy ("youve made terry kenedy white"; "were doing this": read each pro's
+materials and board from marquee.big at run time). MERGED into main as ad81ada on the user's "Merge it" (rebased onto 106b456 first:
+Release build clean, ctest 170 / 170 serial, hidden picker swap rerun; the merged tree is that tree), NOT pushed. Branch, worktree,
+test build and launcher kept (the worktree's src/generated is a junction to main's again). research/FREEPLAY_CHARACTERS.md.
+- Shader include (done at the merge): main's src/generated/character_native.glsl regenerated with the tools/installer_manifest.json
+  command (16 programs: + defaulthair, defaulthair_ropa, defaultcharacter_ropa, defaultcharacter_light; strict superset, byte-identical
+  to the branch's tested copy; pre-merge copy in the session scratchpad). private/character-native-programs.json (shared) already
+  listed the 16 (unchanged by the regeneration). Other builds pick the new programs up on their next build; no Edit Skater part (base
+  or DLC) uses the 4 new effects. The playtest needs a rebuilt exe (the user's call; build-dist untouched).
 - 1) Face (R): 27 of the 35 pros_f bundles have no Face / Offset_Jaw joint, so 27 face joints were stored as roots and fell on the
   physics skater (picker spike, gameplay "beak"). TU3 SkaterPresEntity::InitSkinning 82782178 -> Sk8::RemapBones 827A53A0 binds
   every RX2 bone by NAME to the presentation hierarchy (SkaterPresentationDB, InitAnimation 82787EA8; posed whole by 8278CBA0 /
