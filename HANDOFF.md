@@ -1,6 +1,10 @@
 TREE ANIMATION (2026-11-11, Claude side session; branch `tree-animate` off `ticker` a4d95b5 (so it carries the ticker work),
 worktree `..\skate3-tree-animate`, build `.TESTING BUILDS\builds\tree-animate`, launcher `.TESTING BUILDS\tree-animate.bat`; user:
-"Do this task here: Animate TU3 trees from g_fAnimationTime"). NOT merged, NOT pushed. Write-up: research/TREE_ANIMATION.md.
+"Do this task here: Animate TU3 trees from g_fAnimationTime"). MERGED into main (with the ticker branch) as a083058 on the user's
+"Merge both" (2026-11-12), NOT pushed: rebased onto 39e8c01 first, then Release build clean, ctest 175/175 (-j 1), hidden band and
+tree record runs repeated on the rebased exe (same numbers). Branches `ticker` / `tree-animate`, both worktrees, both test builds
+and launchers and the IDA copy sk83_tu3-ticker.i64 removed; the dumps in research/private/tu3/symbols/ticker stay. Write-up:
+research/TREE_ANIMATION.md.
 - TU3: `animated.tree` (effect `treeanimate`, db.big m_params (0,1,0,.025), (10,10,10,.025), (1,2,4,.025)) moves each vertex in
   treeanimate_defaultVS by three sines of g_fAnimationTime.x (10 rad/s) with per-vertex weights = TEXCOORD1.zw (16_16_16_16 signed
   normalized; the port's loader read only x / y as the lightmap uv), and drags the i_noise uv by the sway x g_fAnimationTime.y.
@@ -19,7 +23,8 @@ worktree `..\skate3-tree-animate`, build `.TESTING BUILDS\builds\tree-animate`, 
 
 STADIUM TICKER SCROLL (2026-11-11, Claude side session; branch `ticker` off main d2b340c, worktree `..\skate3-ticker`, build
 `.TESTING BUILDS\builds\ticker`, launcher `.TESTING BUILDS\ticker.bat`; user: University's "PORT CARVERTON LAND SHARKS" band is
-static, "should move", suspected a missing material). NOT merged, NOT pushed. Write-up with TU3 addresses and R / I / H labels:
+static, "should move", suspected a missing material). MERGED into main as a083058 with tree-animate (see the entry above), NOT
+pushed; branch, worktree, test build and launcher removed. Write-up with TU3 addresses and R / I / H labels:
 research/UV_SCROLL_TICKER.md.
 - Cause: the band's meshes use `incandescent.backlituvscroll` (effect `scrollincandescent`); TU3 scrolls it in the VERTEX shader
   (scrollincandescent_defaultVS: o0.xy = uv0 + g_fAnimationTime.x * (i_uAnimationSpeed.x, i_vAnimationSpeed.x)). The port drew it

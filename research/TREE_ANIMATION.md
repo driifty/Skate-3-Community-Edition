@@ -1,6 +1,6 @@
 # Tree animation: treeanimate_defaultVS
 
-2026-11-11, branch `tree-animate` (off `ticker`, which ported g_fAnimationTime: research/UV_SCROLL_TICKER.md). The port drew the
+2026-11-11, branch `tree-animate` (merged into main as a083058, 2026-11-12; built on `ticker`, which ported g_fAnimationTime: research/UV_SCROLL_TICKER.md). The port drew the
 world's `animated.tree` foliage at a frozen animation time 0. Labels: RECOVERED (read in TU3 code / retail data), INFERRED, HOST.
 TU3 image `private/menu/tu3-mapped.bin`; IDA work copy `research/private/tu3/symbols/sk83_tu3-ticker.i64` (outputs
 `research/private/tu3/symbols/ticker/r7`, `r8`); shader listings from `skate3_xenos_translate <data> <program> --disasm`
