@@ -2757,6 +2757,14 @@ std::vector<Mat4> DebugViewer::extra_actor_inverse_bind(std::size_t i) const {
     if (!model.skin) return std::vector<Mat4>(rigid_body_count(model), Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1});
     return {model.skin->inverse_bind.begin(), model.skin->inverse_bind.end()};
 }
+std::array<float, 6> DebugViewer::extra_actor_bind_bounds(std::size_t i) const {
+    const auto& model = *impl_->extra_actors.at(i).model;
+    if (model.vertices.empty()) return {};
+    std::array<float, 6> b{1e30f, 1e30f, 1e30f, -1e30f, -1e30f, -1e30f};
+    for (const auto& v : model.vertices)
+        for (unsigned k = 0; k < 3; ++k) { b[k] = std::min(b[k], v.position[k]); b[3 + k] = std::max(b[3 + k], v.position[k]); }
+    return b;
+}
 void DebugViewer::set_extra_actor_poses(std::size_t i, std::vector<Mat4> poses) {
     auto& actor = impl_->extra_actors.at(i);
     if (poses.empty() && actor.poses.empty()) return; // still hidden: its slice already holds the collapsed vertices

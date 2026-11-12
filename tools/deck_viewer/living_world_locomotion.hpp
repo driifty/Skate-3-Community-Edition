@@ -35,8 +35,13 @@
 #include "living_world.hpp"
 #include "skate3/assets/attrib_vlt.hpp"
 
+#include <algorithm>
+#include <bit>
+#include <cmath>
 #include <cstdint>
 #include <random>
+#include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -386,7 +391,12 @@ private:
         const AnimClip* clip = set.pick(key, rng);
         if (!clip) clip = set.pick(base_ == Base::idle ? "IdleBasicCyc" : "FwdWalkCyc", rng);
         if (!clip) return;
-        const float start = random_phase ? std::uniform_real_distribution<float>(0.f, std::max(0.01f, bank.period(bank.clip(clip->name))))(rng) : 0.f;
+        const auto& c = bank.clip(clip->name);
+        float start = 0.f;
+        if (random_phase) start = std::uniform_real_distribution<float>(0.f, std::max(0.01f, bank.period(c)))(rng);
+        // HOST for RegisteredFrameOffset (FwdWalkCyc / FwdShuffleCyc frameOffsetTag, its writer not traced): a moving cycle
+        // starts at the stored frame whose legs are nearest the pose it blends from, so the feet do not swap in the blend.
+        else if (base_ != Base::idle && actor.clip && actor.clip != &c) start = bank.nearest_phase(c, bank.globals(actor.locals(bank)));
         actor.play(bank, clip->name, start, true, false, blend);
         playing_ = clip;
     }
@@ -417,7 +427,17 @@ private:
             exit_in_ = 0.1f;
             finish_turn();
             rotate_ = true; // the turn stage is gone: the base stage rotates to its stored target again
-        } else clip = set.pick(plain, rng);
+        } else {
+            clip = set.pick(plain, rng);
+            // HOST: the branch windows open on either foot's plant and the stop / start clips are authored from one of them:
+            // leaving a moving cycle the clip plays mirrored when that side's first frame continues the legs better (TU3's
+            // choice, if any, is in the tAnimAttributes words that are not decoded).
+            if (clip && base_ != Base::idle && actor.clip) {
+                const auto& c = bank.clip(clip->name);
+                const auto now = bank.globals(actor.locals(bank));
+                mirror = bank.leg_distance(now, bank.globals(bank.sample(c, 0.f, true))) < bank.leg_distance(now, bank.globals(bank.sample(c, 0.f, false)));
+            }
+        }
         if (!clip) { // no transition clip in this set: straight into the cycle
             base_ = into_;
             phase_ = Phase::cycle;

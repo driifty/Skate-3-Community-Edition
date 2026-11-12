@@ -22,6 +22,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <array>
 #include <memory>
 #include <optional>
@@ -128,6 +129,29 @@ public:
             if (info.open && has_trajectory()) info.step = anim::trajectory_delta(anim::sqt_from_words(c.frames[n - 1][0]), anim::sqt_from_words(c.frames[n - 2][0]), nullptr);
         }
         return loops_.emplace(&c, info).first->second;
+    }
+    // How far apart two model-space poses' legs are (the feet, toes and shins: the sum of squared distances): which point
+    // of a cycle, or which side of a clip, continues a pose best.
+    float leg_distance(const std::vector<Mat4>& a, const std::vector<Mat4>& b) const {
+        if (legs_.empty())
+            for (const char* name : {"LEFTFOOT", "RIGHTFOOT", "LEFTTOEBASE", "RIGHTTOEBASE", "LEFTLEG", "RIGHTLEG"})
+                for (std::size_t k = 0; k < bone_names().size(); ++k)
+                    if (lower(bone_names()[k]) == lower(name)) legs_.push_back(k);
+        float d = 0.f;
+        for (const auto k : legs_)
+            if (k < a.size() && k < b.size())
+                for (unsigned c = 12; c < 15; ++c) d += (a[k][c] - b[k][c]) * (a[k][c] - b[k][c]);
+        return d;
+    }
+    // The stored frame of `c` whose legs are nearest the pose `from` (seconds into the clip).
+    float nearest_phase(const anim::ClipFrames& c, const std::vector<Mat4>& from) const {
+        std::size_t best = 0;
+        float best_d = std::numeric_limits<float>::max();
+        for (std::size_t f = 0; f < c.frames.size(); ++f) {
+            const float d = leg_distance(from, globals(sample_key(c, f)));
+            if (d < best_d) { best_d = d; best = f; }
+        }
+        return static_cast<float>(best) / fps(c);
     }
     // The time a clip takes to come round when it loops (duration() for a clip that ends on its first frame).
     float period(const anim::ClipFrames& c) const { return loop_of(c).open ? static_cast<float>(c.frames.size()) / fps(c) : duration(c); }
@@ -245,6 +269,7 @@ private:
     std::vector<anim::Sqt> rest_;
     bool lateral_x_ = true;
     mutable std::unordered_map<const anim::ClipFrames*, Loop> loops_;
+    mutable std::vector<std::size_t> legs_;
 };
 
 // A skinned bundle bound to a bank: each joint drives from the bank bone of the same name; joints
@@ -387,13 +412,25 @@ struct Pedestrian {
     Fading fading;
     std::vector<anim::Sqt> from;
     float blend = 1.f, blend_rate = 0.f;
+    // A channel animation layered over the base pose (TU3 Pedestrian::PlayChannelAnim 82E3A418 -> cPedAnimData::
+    // TransitionChannelAnim): every bone the channel clip animates blends toward it by the layer's weight x the clip's
+    // channel weight for that bone (the stock ChannelBlend, pose_math channel_blend_sample).
+    struct Channel { const anim::ClipFrames* clip = nullptr; float time = 0.f, weight = 0.f, target = 0.f, rate = 0.f; };
+    Channel channel;
+    void play_channel(const ClipBank& bank, std::string_view name, float blend_in) {
+        const auto* c = &bank.clip(name);
+        if (channel.clip != c) { channel.clip = c; channel.time = 0.f; }
+        channel.target = 1.f;
+        channel.rate = blend_in > 0.f ? 1.f / blend_in : 1e6f;
+    }
+    void stop_channel(float blend_out) { channel.target = 0.f; channel.rate = blend_out > 0.f ? 1.f / blend_out : 1e6f; }
 
     // Start a clip; a looping clip wraps, a one-shot holds its last frame (finished()). `blend_seconds` crossfades from
     // what is playing.
     void play(const ClipBank& bank, std::string_view name, float start = 0.f, bool looping = true, bool mirror = false, float blend_seconds = 0.f) {
         const auto* next = &bank.clip(name);
         if (clip && blend_seconds > 0.f) {
-            if (blend < 1.f) { from = locals(bank); fading.clip = nullptr; }
+            if (blend < 1.f) { from = base_locals(bank); fading.clip = nullptr; }
             else { fading = Fading{clip, time, loop, mirrored, rate}; from.clear(); }
             blend = 0.f;
             blend_rate = 1.f / blend_seconds;
@@ -415,8 +452,28 @@ struct Pedestrian {
         if (blend < 1.f && fading.clip) delta = mix(step(bank, *fading.clip, fading.time, fading.loop, fading.mirrored, fading.rate, dt), delta, weight());
         if (blend >= 1.f) { fading.clip = nullptr; from.clear(); }
         world = render::multiply(world, delta);
+        if (channel.clip) {
+            channel.weight = channel.weight < channel.target ? std::min(channel.target, channel.weight + dt * channel.rate) : std::max(channel.target, channel.weight - dt * channel.rate);
+            const float length = bank.period(*channel.clip);
+            channel.time = length > 0.f ? std::fmod(channel.time + dt, length) : 0.f;
+            if (channel.weight <= 0.f && channel.target <= 0.f) channel.clip = nullptr;
+        }
     }
     std::vector<anim::Sqt> locals(const ClipBank& bank) const {
+        auto pose = base_locals(bank);
+        if (channel.clip && channel.weight > 0.f) {
+            const auto& c = *channel.clip;
+            const auto layer = bank.sample(c, channel.time, false, true);
+            for (std::size_t b = 1; b < pose.size() && b < layer.size(); ++b) {
+                if (!c.animated.empty() && !c.animated[b]) continue;
+                const float w = b < c.channel_weights.size() ? std::clamp(channel.weight * std::bit_cast<float>(c.channel_weights[b]), 0.f, 1.f) : 0.f;
+                if (w > 0.f) pose[b] = anim::blend_sample(pose[b], layer[b], w);
+            }
+        }
+        return pose;
+    }
+    // The pose without the channel layer: the clip playing, blended from the clip (or the pose) being left.
+    std::vector<anim::Sqt> base_locals(const ClipBank& bank) const {
         auto pose = bank.sample(*clip, time, mirrored, loop);
         if (blend < 1.f) {
             const float w = weight();
@@ -871,6 +928,14 @@ struct Vehicle {
     Mat4 world{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     float speed = 0.f, travelled = 0.f;
     float length = 4.5f; // body length: the wheelbase plus a HOST 0.9 m overhang each end (TU3 reads the vehicle box)
+    // The model's bounds in vehicle space (+X left, +Y up, +Z front; the tyres on y = 0): the collision box.
+    std::array<float, 3> box_min{-0.95f, 0.f, -2.25f}, box_max{0.95f, 1.45f, 2.25f};
+    void set_bounds(const std::array<float, 6>& b) {
+        if (!(b[3] - b[0] > 0.5f) || !(b[4] - b[1] > 0.5f) || !(b[5] - b[2] > 1.f)) return;
+        box_min = {b[0], b[1], b[2]};
+        box_max = {b[3], b[4], b[5]};
+        length = b[5] - b[2]; // the vehicle box's length (TU3 UpdateFrontVehicleParams 82C41120 reads the model's dimensions)
+    }
 
     void bind(const std::vector<std::string>& names, std::vector<Mat4> inverse) {
         inverse_bind = std::move(inverse);

@@ -2016,6 +2016,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // SceneRenderView::GetLODDistancesFromAttrib 827E1AD8 reads; without them every pedestrian stays LOD 0.
             if(options.game_big_dir)try{
                 const auto db=assets::load_attrib_database(*options.game_big_dir/"db.big");
+                if(lw_peds)lw_system->load_animation_sets(db,*lw_peds); // the pedestrian locomotion's clips, branch windows and speed tables
                 const auto* view=db.find_collection("rendering","renderview");
                 const auto field=view?db.resolve_field(*view,0xF412FC7B191F16C8ull):std::nullopt;
                 if(field&&field->value&&field->value->array&&field->value->array->items.size()>=3){
@@ -2875,7 +2876,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         }
         // ==== living world ==== the test actors: 3 m ahead of the spawn, 1.5 m apart, carried by their clip's root motion.
         std::vector<lw::Pedestrian> lw_pedestrians;std::uint64_t lw_last_tick=0,lw_trace_due=0;bool lw_posed=false; // posed since the last physics tick
-        std::vector<std::size_t> lw_capsule_peds; // ==== skater contact ==== the pedestrian slot of each DeckLab external capsule
+        // ==== skater contact ==== each DeckLab external shape's owner: kind 0 a pedestrian, 1 an AI skater, 2 a vehicle, and its slot
+        struct LwShapeOwner{int kind=0;std::size_t index=0;};std::vector<LwShapeOwner> lw_shape_owners;std::size_t lw_shapes_given=0,lw_boxes_given=0;unsigned lw_box_trace=0;(void)lw_box_trace;
         std::vector<lw::Vehicle> lw_vehicles; // --lw-test-cars: 10 m ahead of the spawn, 5 m apart, 8 m/s along their +Z
         for(std::size_t k=0;k<lw_car_count&&lw_car_first+k<viewer.extra_actor_count();++k){
             lw::Vehicle v;v.instance=lw_car_first+k;v.bind(viewer.extra_actor_joint_names(v.instance),viewer.extra_actor_inverse_bind(v.instance));
@@ -9883,15 +9885,26 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(menu){auto& m=menu->freeskate_options_model(); // normalized densities -> the sliders' ten bars (825AD680 / 825AD6F8)
                             settings.traffic=assets::FreeSkateOptionsScreen::displayed_bars(m.traffic);settings.pedestrians=assets::FreeSkateOptionsScreen::displayed_bars(m.pedestrians);settings.ai_skaters=m.ai_skaters;}
                         const auto& d=lab.body();
+                        // The skater the population reacts to (TU3: the local actor, LivingWorld::Manager GetSimulationCenterPosition
+                        // 826BE7D0): the board while the skater is on or beside it; the skater's own body once it is away from the
+                        // board (a bail's ragdoll thrown clear, a dropped board). HOST: "away" is 1.5 m; the body's feet are taken 0.9 m
+                        // under its centre of mass. Before 2026-11-12 this was always the board: a ragdoll or walker away from it
+                        // touched nobody (the capsules were placed round the board, the contact speed was the board's).
+                        std::array<float,3> lw_at{f(d[4]),f(d[5]),f(d[6])},lw_velocity{f(d[8]),f(d[9]),f(d[10])};
 #if defined(SKATE3_HAS_SKATER_DRIVES)
-                        // ==== skater contact ==== the pedestrians whose skater collision capsules the board or the skater
-                        // touched in the ticks since the capsules were placed (Pedestrian::OnEntityCollision)
+                        if(const auto* sk=lab.skater()){const std::array<float,3> com{rf::bits(sk->com.centre_of_mass[0]),rf::bits(sk->com.centre_of_mass[1]),rf::bits(sk->com.centre_of_mass[2])};
+                            if(std::isfinite(com[0])&&std::isfinite(com[2])&&std::hypot(com[0]-lw_at[0],com[2]-lw_at[2])>1.5f){lw_at={com[0],com[1]-.9f,com[2]};
+                                lw_velocity={rf::bits(sk->com.velocity[0]),rf::bits(sk->com.velocity[1]),rf::bits(sk->com.velocity[2])};}}
+                        // ==== skater contact ==== the shapes the board or the skater touched in the ticks since they were placed:
+                        // a pedestrian's capsules (Pedestrian::OnEntityCollision), an AI skater's, a vehicle's box (Vehicle::OnEntityCollision)
                         lw_system->set_physics_contacts(lab.skater()!=nullptr);
                         if(dt>0.f){const auto& touches=lab.external_touches();
-                            for(std::size_t k=0;k<touches.size()&&k<lw_capsule_peds.size();++k)if(touches[k].board||touches[k].skater)
-                                lw_system->touched(lw_capsule_peds[k],touches[k].board&&!touches[k].skater,{f(d[4]),f(d[5]),f(d[6])},{f(d[8]),f(d[9]),f(d[10])});}
+                            for(std::size_t k=0;k<touches.size()&&k<lw_shape_owners.size();++k)if(touches[k].board||touches[k].skater){const auto& owner=lw_shape_owners[k];
+                                if(owner.kind==0)lw_system->touched(owner.index,touches[k].board&&!touches[k].skater,lw_at,lw_velocity);
+                                else if(owner.kind==1)lw_system->ai_touched(owner.index);
+                                else lw_system->vehicle_touched(owner.index);}}
 #endif
-                        lw_system->update(dt,{f(d[4]),f(d[5]),f(d[6])},{f(d[8]),f(d[9]),f(d[10])},settings,[&](float x,float y,float z,float depth)->std::optional<float>{
+                        lw_system->update(dt,lw_at,lw_velocity,settings,[&](float x,float y,float z,float depth)->std::optional<float>{
                             if(const auto hit=viewer.collision().debug_raycast({x,y,z},{0.f,-1.f,0.f},depth))return hit->point.y; // HOST ground probe
                             return std::nullopt;});
                         if(dt>0.f||!lw_posed){lw_system->pose(viewer);lw_posed=true;} // nothing moves between physics ticks
@@ -9902,17 +9915,33 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 <<lw_system->lod2_drawn()<<" switches "<<lw_system->lod_switches()<<'\n';
                         }
 #if defined(SKATE3_HAS_SKATER_DRIVES)
-                        if(dt>0.f&&lab.skater()){ // ==== skater contact ==== the capsules within 5 m (HOST range) for the next ticks
-                            std::vector<research::DeckLab::ExternalCapsule> capsules;lw_capsule_peds.clear();
-                            for(const auto& c:lw_system->skater_collision({f(d[4]),f(d[5]),f(d[6])},5.f)){
-                                capsules.push_back({{c.a[0],c.a[1],c.a[2]},{c.b[0],c.b[1],c.b[2]},c.radius,c.mass,{c.velocity[0],c.velocity[1],c.velocity[2]},11u});lw_capsule_peds.push_back(c.ped);}
-                            lab.set_external_capsules(capsules);}
+                        if(dt>0.f&&lab.skater()){ // ==== skater contact ==== the bodies near the skater for the next ticks (HOST ranges: 5 m, vehicles 12 m)
+                            std::vector<research::DeckLab::ExternalCapsule> capsules;std::vector<research::DeckLab::ExternalBox> boxes;lw_shape_owners.clear();
+                            const auto capsule=[&](const lw::System::Capsule& c,int kind){
+                                capsules.push_back({{c.a[0],c.a[1],c.a[2]},{c.b[0],c.b[1],c.b[2]},c.radius,c.mass,{c.velocity[0],c.velocity[1],c.velocity[2]},c.group});lw_shape_owners.push_back({kind,c.ped});};
+                            for(const auto& c:lw_system->skater_collision(lw_at,5.f))capsule(c,0);
+                            for(const auto& c:lw_system->ai_collision(lw_at,5.f))capsule(c,1);
+                            for(const auto& b:lw_system->vehicle_collision(lw_at,12.f)){
+                                boxes.push_back({{b.centre[0],b.centre[1],b.centre[2]},{b.x[0],b.x[1],b.x[2]},{b.y[0],b.y[1],b.y[2]},{b.z[0],b.z[1],b.z[2]},{b.half[0],b.half[1],b.half[2]},b.mass,
+                                    {b.velocity[0],b.velocity[1],b.velocity[2]},8u});lw_shape_owners.push_back({2,b.car});}
+                            lab.set_external_shapes(capsules,boxes);
+                            lw_shapes_given=capsules.size()+boxes.size();lw_boxes_given=boxes.size();
+                            if(!boxes.empty()&&lw_box_trace<3){++lw_box_trace;const auto& b=boxes.front(); // diagnostics: the first vehicle boxes handed to the solve
+                                std::cout<<"LIVING_WORLD vehicle box: centre "<<b.centre.x<<','<<b.centre.y<<','<<b.centre.z<<" half "<<b.half.x<<','<<b.half.y<<','<<b.half.z<<" mass "<<b.mass
+                                    <<"; shapes given "<<lw_shapes_given<<", in the solve "<<lab.external_count()<<"; skater at "<<lw_at[0]<<','<<lw_at[1]<<','<<lw_at[2]<<'\n';}}
 #endif
                         if(lw_camera_car)if(const auto car=lw_system->first_vehicle()){const Vec3 at{(*car)[12],(*car)[13],(*car)[14]};auto camera=viewer.camera();
                             camera.position=at+(inspection_offset?*inspection_offset:Vec3{5.f,2.5f,5.f});camera.look_at(at+(inspection_look?*inspection_look:Vec3{0.f,.8f,0.f}));viewer.set_camera(camera);}
                         if(lw_trace_due<=ticks){lw_trace_due=ticks+300;std::cout<<"LIVING_WORLD tick "<<ticks<<": "<<lw_system->active_pedestrians()<<" pedestrians, "<<lw_system->active_vehicles()<<" vehicles, "
                             <<lw_system->active_ai_skaters()<<" AI skaters active (sliders: pedestrians "<<settings.pedestrians<<", traffic "<<settings.traffic<<", AI skaters "<<settings.ai_skaters<<"); reactions: "
-                            <<lw_system->avoids()<<" avoids, "<<lw_system->knockdowns()<<" knockdowns ("<<lw_system->contacts()<<" by capsule contact), "<<lw_system->skater_stops()<<" vehicle stops for the skater; AI: "<<lw_system->ai_pushes()<<" pushes, "<<lw_system->ai_pops()<<" pops, "
+                            <<lw_system->avoids()<<" avoids, "<<lw_system->knockdowns()<<" knockdowns ("<<lw_system->contacts()<<" by capsule contact), "<<lw_system->skater_stops()<<" vehicle stops for the skater, "<<lw_system->vehicle_hits()
+                            <<" vehicles hit, "<<lw_system->ai_contacts()<<" AI skater contacts, contact shapes "<<lw_shapes_given<<" ("<<lw_boxes_given<<" boxes; "
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+                            <<lab.external_count()
+#else
+                            <<0
+#endif
+                            <<" in the solve); AI: "<<lw_system->ai_pushes()<<" pushes, "<<lw_system->ai_pops()<<" pops, "
                             <<lw_system->ai_joins()<<" line joins, "<<lw_system->ai_at_line_end()<<" at a line end; navmesh paths "<<lw_system->nav_paths()<<", failures "<<lw_system->nav_failures()<<'\n';}
                     }
                     for(auto& p:lw_pedestrians){

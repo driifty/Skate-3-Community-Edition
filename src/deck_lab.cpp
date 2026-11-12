@@ -137,7 +137,7 @@ void DeckLab::reset(Vec3 position,Vec3 velocity,Vec3 angular){
 // ==== living world ==== one dynamic capsule body per external capsule: local Z along the segment (the
 // CapsuleVolume axis), the 82AE7228 per-unit-mass moments for its mass as the board's capsule parts (mass_inertia),
 // active (state 4), no force accumulators (TU3 cancels the gravity of these bodies, 82E0DE60 IgnoreGravity).
-void DeckLab::set_external_capsules(const std::vector<ExternalCapsule>& capsules){
+void DeckLab::set_external_shapes(const std::vector<ExternalCapsule>& capsules,const std::vector<ExternalBox>& boxes){
     external_.clear();const auto q=reference_query_candidate();
     for(const auto& c:capsules){
         const Vec3 d{c.b.x-c.a.x,c.b.y-c.a.y,c.b.z-c.a.z};const float length=std::sqrt(d.x*d.x+d.y*d.y+d.z*d.z);
@@ -155,6 +155,30 @@ void DeckLab::set_external_capsules(const std::vector<ExternalCapsule>& capsules
         b[31]=e.inertia[4];b[35]=4;
         rotation_inertia(b,e.inertia,V{},reference_rotation_candidate()); // the basis and packed world inverse inertia
         if(f(b[24])*axis.x+f(b[25])*axis.y+f(b[26])*axis.z<.999f)throw std::logic_error("External capsule basis Z is not its axis");
+        external_.push_back(e);
+    }
+    // the boxes: the quaternion of the axes (columns x, y, z), a solid box's moments for its mass
+    for(const auto& c:boxes){
+        if(!(c.mass>0.f)||!(c.half.x>0.f)||!(c.half.y>0.f)||!(c.half.z>0.f))continue;
+        float qx,qy,qz,qw;const float trace=c.x.x+c.y.y+c.z.z;
+        if(trace>0.f){const float s=std::sqrt(trace+1.f)*2.f;qw=.25f*s;qx=(c.y.z-c.z.y)/s;qy=(c.z.x-c.x.z)/s;qz=(c.x.y-c.y.x)/s;}
+        else if(c.x.x>c.y.y&&c.x.x>c.z.z){const float s=std::sqrt(1.f+c.x.x-c.y.y-c.z.z)*2.f;qw=(c.y.z-c.z.y)/s;qx=.25f*s;qy=(c.y.x+c.x.y)/s;qz=(c.z.x+c.x.z)/s;}
+        else if(c.y.y>c.z.z){const float s=std::sqrt(1.f+c.y.y-c.x.x-c.z.z)*2.f;qw=(c.z.x-c.x.z)/s;qx=(c.y.x+c.x.y)/s;qy=.25f*s;qz=(c.z.y+c.y.z)/s;}
+        else{const float s=std::sqrt(1.f+c.z.z-c.x.x-c.y.y)*2.f;qw=(c.x.y-c.y.x)/s;qx=(c.z.x+c.x.z)/s;qy=(c.z.y+c.y.z)/s;qz=.25f*s;}
+        const float n=1.f/std::sqrt(qx*qx+qy*qy+qz*qz+qw*qw);
+        ExternalBody e;e.box=true;e.extents={u(c.half.x),u(c.half.y),u(c.half.z)};e.group=c.group;
+        const float ix=1.f/((c.half.y*c.half.y+c.half.z*c.half.z)/3.f*c.mass),iy=1.f/((c.half.x*c.half.x+c.half.z*c.half.z)/3.f*c.mass),iz=1.f/((c.half.x*c.half.x+c.half.y*c.half.y)/3.f*c.mass);
+        e.inertia={u(ix),u(iy),u(iz),0,u(1.f/c.mass),u(1.f/std::min({ix,iy,iz})),0x7f7fffffu,0x7f7fffffu,0,0};
+        auto& b=e.body;
+        const auto aligned=[&]{return f(b[16])*c.x.x+f(b[17])*c.x.y+f(b[18])*c.x.z>.999f&&f(b[24])*c.z.x+f(b[25])*c.z.y+f(b[26])*c.z.z>.999f;};
+        for(const float sign:{1.f,-1.f}){ // the body basis must come out as the axes (else the conjugate; a box that fits neither is left out)
+            b={};store(b,0,V{u(sign*qx*n),u(sign*qy*n),u(sign*qz*n),u(qw*n)});
+            store(b,4,vec(c.centre));store(b,8,vec(c.velocity));
+            b[31]=e.inertia[4];b[35]=4;
+            rotation_inertia(b,e.inertia,V{},reference_rotation_candidate());
+            if(aligned())break;
+        }
+        if(!aligned())continue;
         external_.push_back(e);
     }
     external_touches_.assign(external_.size(),{});
@@ -246,8 +270,14 @@ void DeckLab::tick(const CollisionWorld& world){
     // ==== living world ==== the external capsules (ids after the world), their volumes and query boxes
     const std::size_t external_base=world_index+1;std::vector<ContactBodyInput> external_inputs;std::vector<GpInstance> external_gps;std::vector<std::pair<Vec3,Vec3>> external_boxes;
     for(std::size_t k=0;k<external_.size();++k){auto& e=external_[k];e.body[7]=static_cast<std::uint32_t>(external_base+k);external_inputs.push_back({e.body,e.body[7]});
-        auto center=load(e.body,4);center[3]=one;auto axis=load(e.body,24);axis[3]=0;GpInstance gp;capsule_gp_instance(center,axis,e.half,e.radius,0,0,nullptr,gp,q);external_gps.push_back(gp);
-        const float reach=f(e.half)+f(e.radius)+f(profile_.maximum_separation);const auto c=xyz(center);external_boxes.push_back({{c.x-reach,c.y-reach,c.z-reach},{c.x+reach,c.y+reach,c.z+reach}});}
+        auto center=load(e.body,4);center[3]=one;auto axis=load(e.body,24);axis[3]=0;GpInstance gp;
+        if(e.box){ // the box GP layout (as the skater's box parts, skater_assembly.cpp: centre, the axes twice, half extents, type 4)
+            store(gp.words,0,center);for(unsigned j=0;j<3;++j){auto a=load(e.body,16+4*j);a[3]=0;store(gp.words,4+4*j,a);store(gp.words,16+4*j,a);gp.words[28+j]=e.extents[j];}
+            gp.words[32]=0;gp.words[35]=0x03030000;gp.words[36]=4;
+        }else capsule_gp_instance(center,axis,e.half,e.radius,0,0,nullptr,gp,q);
+        external_gps.push_back(gp);
+        const float reach=(e.box?std::sqrt(f(e.extents[0])*f(e.extents[0])+f(e.extents[1])*f(e.extents[1])+f(e.extents[2])*f(e.extents[2])):f(e.half)+f(e.radius))+f(profile_.maximum_separation);
+        const auto c=xyz(center);external_boxes.push_back({{c.x-reach,c.y-reach,c.z-reach},{c.x+reach,c.y+reach,c.z+reach}});}
     const auto input_of=[&](std::size_t id)->const ContactBodyInput&{return id>=external_base?external_inputs.at(id-external_base):inputs.at(id);};
     const auto boxes_meet=[](const std::pair<Vec3,Vec3>& a,Vec3 low,Vec3 high){return a.first.x<=high.x&&low.x<=a.second.x&&a.first.y<=high.y&&low.y<=a.second.y&&a.first.z<=high.z&&low.z<=a.second.z;};
     WorldDispatchSettings settings;settings.world_body.contact_id=world_reaction;settings.world_body.words[7]=world_reaction;settings.world_body.words[35]=1;settings.world_material=profile_.world_material;settings.maximum_separating_distance=profile_.maximum_separation;settings.normal_threshold=profile_.normal_threshold;

@@ -263,6 +263,8 @@ public:
     std::vector<std::string> extra_actor_joint_names(std::size_t instance) const;
     std::vector<std::int32_t> extra_actor_joint_parents(std::size_t instance) const;
     std::vector<render::Mat4> extra_actor_inverse_bind(std::size_t instance) const;
+    // The bundle's bounds in its own (bind) space: minimum x, y, z, then maximum (a living-world vehicle's collision box).
+    std::array<float, 6> extra_actor_bind_bounds(std::size_t instance) const;
     void set_extra_actor_poses(std::size_t instance, std::vector<render::Mat4> poses);
     // Its look: the colourise mask colours (i_colorize_red / i_colorize_blue) and the opacity. Instances of one bundle
     // share a look; the default is the identity (red, blue, opaque).
