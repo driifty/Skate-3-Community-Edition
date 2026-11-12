@@ -158,6 +158,7 @@ public:
     bool active() const;               // any pause screen open (the game is paused)
     bool in_challenge_map() const { return state_ == State::challenge_map; }
     const FeBlur& blur() const { return crossbar_.blur(); }
+    void hold_pause_blur() { crossbar_.hold_blur(); } // ==== trick guide ==== the crossbar a Trick Guide return keeps, blurred again
     bool take_resume_career_request(){const bool value=resume_career_;resume_career_=false;return value;}
     std::vector<std::string> events;   // FE state transitions, for diagnostics
     // A on a sub-option row (StartHub OnMenuSelect 0x8261E4A0, by the item's sub_option_kind); true closes the pause stack

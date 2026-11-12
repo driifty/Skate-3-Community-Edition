@@ -37,8 +37,19 @@ struct GameSettings {
 class TrickGuideScreen final : public RetailScreen {
 public:
     explicit TrickGuideScreen(std::shared_ptr<const AptMovieContext>);
-    struct Item { std::string title, desc; bool has_tricks = false; std::array<int, 12> slots{}; std::vector<Item> children; };
+    // anim: the demonstration clip (Hash_3B71EA27D53D7C4F, "trickguide_<x>_01"); camera: its trickbook_camera_tracks number
+    // (Hash_3D3A79F16DCB54BB -> Hash_FB37E863C5C1700D), -1 none (SetNewTrickName 0x82619D38).
+    struct Item { std::string title, desc; bool has_tricks = false; std::array<int, 12> slots{}; std::vector<Item> children; std::string anim; int camera = -1; };
     const std::vector<Item>& categories() const { return categories_; }
+    // ==== trick guide ==== the game's db.big (set by the host): the menu, clips and camera tracks are read from it at run time
+    // (scoring_trickcategory / scoring_tricksubcategory / scoring_trick); private/menu/trickguide.txt is the HOST fallback without it.
+    std::filesystem::path db_big;
+    // The demonstration the scene plays (NISManager::SetTrickGuideAnim 0x8285F628): OnEnter (0x82618A40) starts
+    // trickguide_fs_noseblunt_01 on camera track 1; a highlighted trick (or a sub-category without tricks) is sent once 60 ms
+    // (OnUpdate_CC 0x82619A20, 16 ms FE ticks) have passed since the previous send. `serial` counts the sends.
+    struct Demo { std::string anim; int camera = 1; std::uint64_t serial = 0; };
+    const Demo& demo() const { return demo_; }
+    void update(double seconds) override;
 protected:
     void on_prepare() override { if (categories_.empty()) load(); }
     void on_open() override;
@@ -55,6 +66,10 @@ private:
     std::array<int, 2> history_{};
     bool skipped_level1_ = false;                     // a category with one sub-category lists its tricks directly
     std::array<int, 12> slots_{};                     // SetNewTrickName 0x82619D38
+    bool load_db();                                   // the db.big path of load()
+    std::string shown(const std::string& key) const;  // a menu Text as the movie shows it (non-ID_ keys localized here)
+    Demo demo_, selected_;                            // mLastSelectedTrickName / mSelectedTrickName (+ camera track +8)
+    double send_delay_ms_ = 60.0;                     // this + 332
 };
 
 // Options > Extras: main/extras.swf, FrontEndState_Extras (18). Cheat codes are typed on the PC keyboard (TU3 pushes the

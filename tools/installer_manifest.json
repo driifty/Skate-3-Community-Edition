@@ -220,6 +220,12 @@
           "used_by": "also the challenge HUD movies: hud2/hudcentral, hud2/huddistance, hud2/hudobjective2 and hudComponents/endchallenge_small (end-of-challenge result, assets/src/end_challenge.cpp)"
         },
         {
+          "path": "Learn > Trick Guide: data/big/db.big (scoring_trickcategory / scoring_tricksubcategory / scoring_trick, trickbook_camera_tracks), data/big/miscload.big (data/content/world/models/DIST_TrickGuide.rx2 + _Textures.rx2), data/big/scene.big (data/scene/ice_000.bin ViewScene camera takes, data/scene/trickguide/*.abin clips)",
+          "status": "retail-direct",
+          "used_by": "assets/src/pause_submenus.cpp (TrickGuideScreen: the menu, clips and camera tracks; private/menu/trickguide.txt is only the HOST fallback without db.big), assets/src/trick_guide.cpp (the stage, the camera tracks), tools/deck_viewer/main.cpp (the demonstration on the stage). research/TRICK_GUIDE.md",
+          "verification": "skate3_trick_guide_tests: 21 ViewScene tracks (lens, TIME_SCALE, TrickGuideLoop boundaries, selectors), the stage (7 materials, 1122 triangles), the clip entries"
+        },
+        {
           "path": "private/menu/*",
           "status": "manual",
           "producer": "tools/menus, tools/cas/export_freeplay_roster.py"

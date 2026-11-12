@@ -22,6 +22,7 @@ add_library(skate3_assets STATIC
   src/create_skater.cpp
   src/cas_attrib.cpp
   src/cas_set.cpp
+  src/trick_guide.cpp
   src/cas_db.cpp
   src/cas_sources.cpp
   src/cas_part_geometry.cpp
@@ -170,6 +171,15 @@ if(MSVC)
 endif()
 if(_cas_game_data)
   add_test(NAME cas_retail_tests COMMAND skate3_cas_retail_tests "${_cas_game_data}" "${CMAKE_SOURCE_DIR}")
+endif()
+# ==== trick guide ==== the stage, the ViewScene camera tracks and the clip entries from the user's game data (research/TRICK_GUIDE.md)
+add_executable(skate3_trick_guide_tests tests/trick_guide_tests.cpp)
+target_link_libraries(skate3_trick_guide_tests PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_trick_guide_tests PRIVATE /W4 /WX /permissive-)
+endif()
+if(_cas_game_data)
+  add_test(NAME trick_guide_tests COMMAND skate3_trick_guide_tests "${_cas_game_data}")
 endif()
 # ==== Create-A-Skater / DLC ==== the DLC packs' part data (cas_sources.hpp) and the code-gated unlock policy; the packs as Xenia
 # installs them (SKATE3_DLC_DIR, else the user's Xenia extraction beside the workspace)

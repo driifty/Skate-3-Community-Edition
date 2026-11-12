@@ -461,10 +461,19 @@ RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std:
         for(unsigned k=0;k<9;++k){const auto* b=r.binding(roles[k]);word(i,32+k,b?b->texture:0);}
         for(const auto [name,index]:{std::pair{"macroOverlayUVScale",20u},{"detailNormalUVScale",21u},{"macroOverlayOpacity",22u}}){
             const auto* p=r.parameter(name);if(p&&!p->values.empty())number(i,index,std::stof(p->values.front()));
-            else if((index==21&&r.binding("detail"))||(index!=21&&r.binding("macrooverlay")))complete=false;
+            // sky_defaultPS samples i_diffuse / i_specular only (the world sky's material binds just those): a model's sky material
+            // carrying an unused detail texture (==== trick guide ==== DIST_TrickGuide's skybox1: default_gray) is still complete
+            else if(!sky&&((index==21&&r.binding("detail"))||(index!=21&&r.binding("macrooverlay"))))complete=false;
         }
         number(i,23,r.parameter("embeddedDecal")?1.f:0.f);
-        if(sky){number(i,20,std::stof(r.parameter("skyAnchor")->values.front()));}
+        if(sky){ // the world row's sky (SkyPresEntity 82792900: at the camera, y = the location's anchor, above) carries skyAnchor; a model's
+            // own sky.default material (==== trick guide ==== the DIST_TrickGuide dome, a LooseWorldPresEntity: Update 82791CC0 only sets
+            // the technique, the model stays where it was authored) has none: 0, the dome at its authored height (research/SHADOWS.md 10.1).
+            // HOST: map.vert still centres a sky on the camera's x / z (the loose dome's centre is the origin: < 4 % parallax at 1.7 km)
+            float anchor=0.f;
+            if(const auto* p=r.parameter("skyAnchor");p&&!p->values.empty())anchor=std::stof(p->values.front());
+            number(i,20,anchor);
+            std::cout<<"NATIVE_SKY "<<map.materials[i].name<<" anchor "<<anchor<<(complete?"":" (inputs incomplete)")<<'\n';}
         if(!complete)continue;
         word(i,25,proxy?5u:(simple||still_water)?1u:0u);
         // The alpha water programs blend over what is below (the pool floor); the converted map stores them opaque (alpha_mode 0).

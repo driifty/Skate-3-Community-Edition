@@ -270,6 +270,27 @@ public:
     assets::ExtrasScreen* extras_screen()const{return extras_;}
     // Edit Skaters > team / teammate name: the same PC keyboard path while entering() (TU3 pushes the keyboard state 46).
     assets::TeamManagementScreen* team_screen()const{return team_;}
+    // ==== trick guide ==== (FE state 14, research/TRICK_GUIDE.md) Learn > Trick Guide opened over the world asks main.cpp to carry
+    // the window to the trick guide stage (take_trick_guide_enter; the pause stack is popped first); there open_trick_guide runs the
+    // screen alone, main.cpp plays its demo() on the stage, and trick_guide_closed reports the screen backing out (back to the map).
+    bool trick_guide_scene=false; // main.cpp: this host runs on the trick guide stage
+    bool trick_guide_stage=false; // main.cpp: the game data holds the stage (else the screen runs over the map, no demonstration)
+    bool take_trick_guide_enter(){
+        if(trick_guide_scene||!trick_guide_stage||!trick_guide_||!trick_guide_->is_open())return false;
+        pause_fe->toggle(); // FE pop all: the stage opens the screen again on its own
+        return true;
+    }
+    bool open_trick_guide(){
+        // a reused host's prepare_mode reopens the crossbar while the screen's close outro still plays (active()): pop it first
+        if(pause_fe->active()&&!pause_fe->current_screen())pause_fe->toggle();
+        trick_guide_was_open_=pause_fe->open_screen_alone("TrickGuide");return trick_guide_was_open_;}
+    bool trick_guide_closed(){
+        if(!trick_guide_scene||!trick_guide_||!trick_guide_was_open_||trick_guide_->is_open())return false;
+        trick_guide_was_open_=false; // the screen popped to the crossbar (FadeComplete 0x82618EF0 PopState): the map keeps it up
+        keep_crossbar_=pause_fe->in_crossbar(); // (Start popped the whole stack: the map opens the crossbar afresh)
+        return true;
+    }
+    const assets::TrickGuideScreen* trick_guide()const{return trick_guide_;}
     assets::TextEntryPopup* text_entry()const{return save_park_.get();} // Save Park's name
     // Edit Skaters: the UI slot of the player card's portrait (kPortraitWidth x kPortraitHeight RGBA), filled by the host.
     static constexpr std::uint32_t kPortraitWidth=128,kPortraitHeight=256;
@@ -569,7 +590,8 @@ public:
     }
     bool can_reuse_for(const PauseMenuOptions& o)const{return (!o.mission_entries||bool(entry_screen))&&roster_unlocks_==o.unlocked_skater_recipes&&roster_all_==o.all_skaters;}
     void prepare_mode(std::string_view mode){
-        if(pause_fe->active())pause_fe->toggle();
+        if(std::exchange(keep_crossbar_,false))pause_fe->hold_pause_blur(); // ==== trick guide ==== a Trick Guide return keeps the crossbar (blurred again)
+        else if(pause_fe->active())pause_fe->toggle();
         if(crossbar_model->mode().key!=mode){
             const auto progress=crossbar_model->progression;const auto facts=crossbar_model->facts;
             *crossbar_model=assets::CrossbarMenuModel(*crossbar_tables,pause_localization.get(),std::string(mode));
@@ -1063,7 +1085,8 @@ private:
             try{
                 std::unique_ptr<assets::RetailScreen> screen;
                 const std::string_view name=row;
-                if(name=="TrickGuide")screen=std::make_unique<assets::TrickGuideScreen>(context);
+                if(name=="TrickGuide"){auto guide=std::make_unique<assets::TrickGuideScreen>(context);trick_guide_=guide.get(); // ==== trick guide ====
+                    if(o.game_big_dir)guide->db_big=*o.game_big_dir/"db.big";screen=std::move(guide);}
                 else if(name=="MusicPlayer")screen=std::make_unique<assets::MusicPlayerScreen>(context,settings_);
                 else if(name=="GameSettings"){auto options=std::make_unique<assets::OptionsScreen>(context,*crossbar_tables,settings_);options_=options.get();screen=std::move(options);}
                 else if(name=="SkateProfileOffline")screen=std::make_unique<assets::ProfileScreen>(context);
@@ -1575,6 +1598,7 @@ private:
     std::unique_ptr<assets::CreateSkaterScreen> create_skater_;
     std::unique_ptr<assets::ConfirmPopup> cas_popup_;
     assets::TeamManagementScreen* team_=nullptr;
+    assets::TrickGuideScreen* trick_guide_=nullptr;bool trick_guide_was_open_=false,keep_crossbar_=false; // ==== trick guide ====
     bool cas_enter_request_=false,cas_exit_request_=false;
     std::filesystem::path cas_thumb_dir_;
     std::shared_ptr<const assets::BigArchive> cas_fe_big_; // the retail big/fedynamic.big (part thumbnails)

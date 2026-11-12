@@ -3,6 +3,7 @@
 #include "skate3/assets/pause_submenus.hpp"
 #include "skate3/assets/apt_script.hpp"
 #include "skate3/assets/attrib_vlt.hpp"
+#include "skate3/assets/game_data.hpp"
 #include "skate3/assets/save_hooks.hpp"
 #include <algorithm>
 #include <iostream>
@@ -13,6 +14,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
+#include <tuple>
 namespace skate3::assets {
 namespace {
 std::vector<std::vector<std::string>> read_records(const std::filesystem::path& file) {
@@ -66,7 +68,110 @@ constexpr std::array<const char*, 4> kConnectors{"", "Plus", "Arrow", "Or"};
 // ================================================================ Trick Guide
 TrickGuideScreen::TrickGuideScreen(std::shared_ptr<const AptMovieContext> movie)
     : RetailScreen(std::move(movie), "TrickGuide", {"FETrickTutorial", "Tricks"}) {}
+// ==== trick guide ==== the menu straight from the game's db.big (tools/menus/export_menu_data.py's export, done at run time):
+// categories in gFETrickGuideCategories order (0x830274B0), each one's sub-category refs (Hash_57035D975F71D506), a sub-category's
+// tricks = the scoring_trick collections whose MenuCategory names it, sorted by Hash_F9E5D2F69066E925 (then by key).
+bool TrickGuideScreen::load_db() {
+    std::error_code ec;
+    if (db_big.empty() || !std::filesystem::is_regular_file(db_big, ec)) return false;
+    try {
+        const auto db = load_attrib_database(db_big);
+        constexpr std::uint64_t kTitle = 0x7296FFD6010D73EFull, kDesc = 0x273DF7D4EE7A4C1Cull, kSubs = 0x57035D975F71D506ull,
+                                kHasTricks = 0xA990472B974734C3ull, kSlots = 0x03ACC9F200807B87ull, kTrickTitle = 0x843613E915014627ull,
+                                kTrickDesc = 0x4663ADFED2CD5EF7ull, kTrickSort = 0xF9E5D2F69066E925ull,
+                                kAnim = 0x3B71EA27D53D7C4Full, kCamera = 0x3D3A79F16DCB54BBull, kTrack = 0xFB37E863C5C1700Dull;
+        const auto field = [&](const AttribCollection& c, std::uint64_t key) -> const AttribValue* {
+            const auto f = db.resolve_field(c, key);
+            return f ? f->value : nullptr;
+        };
+        const auto text_of = [&](const AttribCollection& c, std::uint64_t key) {
+            const auto* v = field(c, key);
+            std::string s;
+            if (v && v->is_text() && !v->array) s = v->text();
+            return s == "#ATTRIB_MISSING_STRING" ? std::string() : s;
+        };
+        const auto int_of = [&](const AttribCollection& c, std::uint64_t key, int fallback) {
+            const auto* v = field(c, key);
+            if (!v || v->array || v->raw.empty()) return fallback;
+            const auto& r = v->raw;
+            if (v->def && v->def->size == 1) return static_cast<int>(r[0]);
+            if (v->def && v->def->size == 2) return static_cast<int>(static_cast<std::int16_t>(r[0] << 8 | r[1]));
+            return r.size() >= 4 ? v->as_int32() : fallback;
+        };
+        const auto slots_of = [&](const AttribCollection& c) {
+            std::array<int, 12> out{};
+            const auto* v = field(c, kSlots);
+            if (!v || !v->array) return out;
+            std::size_t k = 0;
+            for (const auto& item : v->array->items) {
+                for (std::size_t w = 0; w < 3 && k < 12 && item.size() >= 4 * (w + 1); ++w, ++k)
+                    out[k] = static_cast<int>(item[4 * w] << 24 | item[4 * w + 1] << 16 | item[4 * w + 2] << 8 | item[4 * w + 3]);
+                if (k >= 12) break;
+            }
+            return out;
+        };
+        const std::uint64_t camera_class = attrib_hash64("trickbook_camera_tracks");
+        const auto demo_of = [&](const AttribCollection& c, Item& item) { // SetNewTrickName: the clip and its camera track
+            item.anim = text_of(c, kAnim);
+            // Attrib::Gen::ClassRefSpec_trickbook_camera_tracks: 16 bytes {u64 key, u64}, the class implied by the type
+            if (const auto* ref = field(c, kCamera); ref && !ref->array && ref->raw.size() >= 8) {
+                std::uint64_t key = 0;
+                for (std::size_t b = 0; b < 8; ++b) key = key << 8 | ref->raw[b];
+                if (key)
+                    if (const auto* tracks = db.find_collection(camera_class, key)) item.camera = int_of(*tracks, kTrack, -1);
+            }
+        };
+        const std::uint64_t trick_class = attrib_hash64("scoring_trick"), menu_category = attrib_hash64("MenuCategory");
+        std::vector<Item> categories;
+        for (const char* name : {"flip_tricks", "air_tricks", "grinds", "manuals", "hall_of_meat", "other_tricks", "actions", "terminology"}) {
+            const auto* cat = db.find_collection("scoring_trickcategory", name);
+            if (!cat) continue;
+            Item c{text_of(*cat, kTitle), text_of(*cat, kDesc)};
+            if (const auto* subs = field(*cat, kSubs); subs && subs->array)
+                for (const auto& ref : subs->array->items) {
+                    if (ref.size() < 16) continue;
+                    std::uint64_t class_key = 0, key = 0;
+                    for (int b = 0; b < 8; ++b) { class_key = class_key << 8 | ref[static_cast<std::size_t>(b)]; key = key << 8 | ref[static_cast<std::size_t>(8 + b)]; }
+                    const auto* sub = db.find_collection(class_key, key);
+                    if (!sub) continue;
+                    Item s{text_of(*sub, kTitle), text_of(*sub, kDesc)};
+                    s.has_tricks = int_of(*sub, kHasTricks, 0) != 0;
+                    s.slots = slots_of(*sub);
+                    demo_of(*sub, s);
+                    if (s.has_tricks) {
+                        std::vector<std::tuple<int, std::uint64_t, const AttribCollection*>> tricks;
+                        for (const auto& t : db.collections()) {
+                            if (t.class_key != trick_class) continue;
+                            const auto* mc = field(t, menu_category);
+                            if (mc && !mc->array && mc->raw.size() >= 24 && mc->refspec().key == sub->key) tricks.emplace_back(int_of(t, kTrickSort, 0), t.key, &t);
+                        }
+                        std::sort(tricks.begin(), tricks.end(), [](const auto& a, const auto& b) {
+                            return std::get<0>(a) != std::get<0>(b) ? std::get<0>(a) < std::get<0>(b) : std::get<1>(a) < std::get<1>(b);
+                        });
+                        for (const auto& [sort, key2, t] : tricks) {
+                            Item ti{text_of(*t, kTrickTitle), text_of(*t, kTrickDesc)};
+                            ti.slots = slots_of(*t);
+                            demo_of(*t, ti);
+                            s.children.push_back(std::move(ti));
+                        }
+                    }
+                    c.children.push_back(std::move(s));
+                }
+            categories.push_back(std::move(c));
+        }
+        if (categories.empty()) return false;
+        categories_ = std::move(categories);
+        std::size_t tricks = 0;
+        for (const auto& c : categories_) for (const auto& s : c.children) tricks += s.children.size();
+        events.push_back("TrickGuide: " + std::to_string(categories_.size()) + " categories, " + std::to_string(tricks) + " tricks from " + db_big.string());
+        return true;
+    } catch (const std::exception& e) {
+        events.push_back(std::string("TrickGuide: db.big unreadable: ") + e.what());
+        return false;
+    }
+}
 void TrickGuideScreen::load() {
+    if (load_db()) return;
     for (const auto& r : read_records(data_dir / "trickguide.txt")) {
         if (r.size() < 3) continue;
         Item item{r[1], r[2]};
@@ -75,7 +180,19 @@ void TrickGuideScreen::load() {
         else if (r[0] == "sub" && !categories_.empty()) { item.has_tricks = r.size() > 3 && r[3] == "1"; slots_from(4); categories_.back().children.push_back(std::move(item)); }
         else if (r[0] == "trick" && !categories_.empty() && !categories_.back().children.empty()) { slots_from(3); categories_.back().children.back().children.push_back(std::move(item)); }
     }
-    if (categories_.empty()) events.push_back("TrickGuide: no private/menu/trickguide.txt (run tools/menus/export_menu_data.py)");
+    if (categories_.empty()) events.push_back("TrickGuide: no db.big and no private/menu/trickguide.txt (run tools/menus/export_menu_data.py)");
+    else events.push_back("TrickGuide: HOST fallback private/menu/trickguide.txt (no db.big): no demonstration clips");
+}
+void TrickGuideScreen::update(double seconds) { // OnUpdate_CC 0x82619A20 state 2: send a changed selection once the delay ran out
+    RetailScreen::update(seconds);
+    if (!is_open()) return;
+    if (send_delay_ms_ > 0.0) send_delay_ms_ -= seconds * 1000.0;
+    if (send_delay_ms_ <= 0.0 && !selected_.anim.empty() && selected_.anim != demo_.anim) { // StringCompare of the names only
+        demo_.anim = selected_.anim;
+        demo_.camera = selected_.camera;
+        ++demo_.serial;
+        send_delay_ms_ = 60.0;
+    }
 }
 const std::vector<TrickGuideScreen::Item>* TrickGuideScreen::rows() const {
     if (level_ == 0) return &categories_;
@@ -115,6 +232,10 @@ void TrickGuideScreen::select(int index) { // OnMenuSelect 0x82618D98 -> Populat
 }
 void TrickGuideScreen::on_open() {
     level_ = 0; selection_ = 0; history_ = {}; skipped_level1_ = false; slots_ = {};
+    // OnEnter 0x82618A40: trickguide_fs_noseblunt_01 on camera track 1, the send delay 60
+    selected_ = Demo{"trickguide_fs_noseblunt_01", 1, 0};
+    demo_ = Demo{selected_.anim, selected_.camera, demo_.serial + 1};
+    send_delay_ms_ = 60.0;
     queue_state(0);
     queue_state(10);
 }
@@ -130,21 +251,33 @@ bool TrickGuideScreen::on_input(FeInput in) { // ReceiveInput 0x82618F38
     update_input(key_of(in));
     return false;
 }
+// GetString 0x826191B0 / GetStringByIndex 0x82619100 hand the movie the collections' Text as it is: "ID_TRICK_FLIP_KICKFLIP" for flip
+// tricks, "GRIND_BS_50_50" for grinds. Both are keys of the retail english table (GRIND_BS_50_50 -> "BS 50-50"), so TU3's FE localizes
+// keys without the ID_ prefix too (I). The port's FE text rule localizes only ID_ keys; the others are resolved here and passed as
+// literal text ('#'), a key the table lacks stays as it is.
+std::string TrickGuideScreen::shown(const std::string& key) const {
+    if (key.empty() || key.front() == '#' || key.starts_with("ID_") || !localize) return key;
+    return "#" + utf8(localize(key));
+}
 std::optional<AptValue> TrickGuideScreen::native(std::string_view object, std::string_view method, std::span<const AptValue> args) {
     if (object == "Game") {
-        if (method == "GetMenuItems") { std::vector<AptValue> items; if (const auto* r = rows()) for (const auto& i : *r) items.push_back(AptValue::of(i.title)); return array(std::move(items)); }
+        if (method == "GetMenuItems") { std::vector<AptValue> items; if (const auto* r = rows()) for (const auto& i : *r) items.push_back(AptValue::of(shown(i.title))); return array(std::move(items)); }
         if (method == "OnMenuGetItemEnabled") return AptValue::of(rows() && !rows()->empty());
         if (method == "OnMenuSelect") { select(static_cast<int>(arg_number(args, 1))); return AptValue{}; }
         if (method == "OnMenuHilight") { // 0x82618E98
             selection_ = static_cast<int>(arg_number(args, 1));
             const auto* item = highlighted();
-            if (item && (level_ == 2 || (level_ == 1 && !item->has_tricks))) { slots_ = item->slots; queue_state(11); }
+            if (item && (level_ == 2 || (level_ == 1 && !item->has_tricks))) { // SetNewTrickName 0x82619D38
+                slots_ = item->slots;
+                if (!item->anim.empty()) { selected_.anim = item->anim; selected_.camera = item->camera; }
+                queue_state(11);
+            }
             else queue_state(10);
             return AptValue{};
         }
     }
     if (object == "FETrickTutorial") {
-        if (method == "GetMenuItemData") { const auto* item = highlighted(); return array({AptValue::of(level_), AptValue::of(has_sub_menu()), AptValue::of(item && !item->desc.empty() ? item->desc : std::string("#"))}); }
+        if (method == "GetMenuItemData") { const auto* item = highlighted(); return array({AptValue::of(level_), AptValue::of(has_sub_menu()), AptValue::of(item && !item->desc.empty() ? shown(item->desc) : std::string("#"))}); }
         if (method == "GetCurrentMenuItem") return AptValue::of(selection_);
         if (method == "IsGoofy") return AptValue::of(false); // 0x825AEBF0 is a stub returning false
         if (method == "GetMenuItemGesturesButtons") { // 0x825AE968

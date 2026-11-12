@@ -23,6 +23,7 @@
 #include <limits>
 #include "skate3/assets/cas_sources.hpp"
 #include "skate3/assets/cas_set.hpp" // ==== Create-A-Skater ==== the character-creator set from miscload.big
+#include "skate3/assets/trick_guide.hpp" // ==== trick guide ==== the trick guide stage from miscload.big
 #include "win32_window.hpp"
 #include <chrono>
 #include <cstdio>
@@ -143,7 +144,7 @@ std::string DistrictStream::describe() const {
     return pack.empty() ? (data_dir / "content").string() : pack.string() + ":" + directory;
 }
 std::optional<DistrictStream> find_district_stream(const std::filesystem::path& map, const std::optional<std::filesystem::path>& game_big_dir) {
-    if (map.extension() != ".skate" || map.stem() == "CreateSkater") return std::nullopt;
+    if (map.extension() != ".skate" || map.stem() == "CreateSkater" || map.stem() == assets::trick_guide::kSetName) return std::nullopt;
     const std::string stem = map.stem().string();
     std::string key = stem;
     for (auto& c : key) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -716,7 +717,7 @@ struct DebugViewer::Impl {
     // HOST A / B switch: SKATE3_PARK_CSM_OFF=1 keeps the open-world set (S+0 = 0) in park worlds too.
     bool park_shadow_world() const {
         static const bool off = [] { char* v = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&v, &n, "SKATE3_PARK_CSM_OFF") == 0 && v && *v == '1'; std::free(v); return on; }();
-        return world_skatepark && options.shadow_location != "cas" && !off;
+        return world_skatepark && options.shadow_location != "cas" && options.shadow_location != "trick_guide" && !off;
     }
     float character_top = -INFINITY; // highest posed board / character / actor vertex (the park far set's 827FC4D0 scan)
     std::optional<FreeFlyCamera> gameplay_camera_previous; // set_gameplay_camera_previous: the motion blur's previous camera
@@ -927,6 +928,8 @@ struct DebugViewer::Impl {
         skin.joint_parents = std::move(parents);
         if (retail) skin.inverse_bind = std::move(inverse);
         if (options.game_big_dir && options.shadow_location == "cas") apply_character_scene_lighting(maps, *options.game_big_dir, "cas", scene_sun_yaw_degrees);
+        else if (options.game_big_dir && options.shadow_location == "trick_guide") // ==== trick guide ==== the stage's render location
+            try { apply_character_scene_lighting(maps, *options.game_big_dir, "trick_guide", 0.f); } catch (const std::exception& e) { std::cout << "TRICK_GUIDE character lighting: " << e.what() << '\n'; }
         if (!maps.empty()) assets::attach_material_maps(next, maps);
         const bool new_board = board.has_value();
         if (new_board) live_board = std::move(*board); // the new maps go on it below, as the load attaches its maps to the board
@@ -1013,7 +1016,8 @@ struct DebugViewer::Impl {
             // ==== world streaming ==== the district from its retail world stream (default), else the converted package (HOST fallback)
             const auto stream = find_district_stream(options.map, options.game_big_dir);
             std::error_code map_ec;
-            if (!stream && stem != "CreateSkater" && !std::filesystem::is_regular_file(options.map, map_ec))
+            const bool stage = stem == "CreateSkater" || stem == assets::trick_guide::kSetName; // sets read from miscload.big (no file)
+            if (!stream && !stage && !std::filesystem::is_regular_file(options.map, map_ec))
                 throw std::runtime_error("no world stream for " + stem + " (content/worldDIST_" + stem + ".big under the game data, or a DLC pack) and no " + options.map.string());
             const bool native_district = stream && !options.skate_package;
             bool native_start_unresolved = false;
@@ -1095,7 +1099,7 @@ struct DebugViewer::Impl {
                               << " cube maps), " << ts.tex_cells << " Tex cells streamed (cells_ms " << ts.cells_ms << ")" << (texture_options.stream ? "" : " (streaming off)") << '\n';
                 }
             } else {
-            if (stream && options.world_textures && stem != "CreateSkater") // the stream's originals in place of the package's RGBA
+            if (stream && options.world_textures && !stage) // the stream's originals in place of the package's RGBA
                 world_textures = offload([&]() -> std::unique_ptr<assets::WorldTextureStream> {
                     try {
                         auto archive = open_district_archive(*stream, stem);
@@ -1110,7 +1114,7 @@ struct DebugViewer::Impl {
                         return nullptr;
                     }
                 });
-            if (stem != "CreateSkater") {
+            if (!stage) {
                 std::error_code ec;
                 district_cache_identity = "skate|" + std::filesystem::absolute(options.map).lexically_normal().string() + "|" + std::to_string(std::filesystem::file_size(options.map, ec)) +
                                           "|" + std::to_string(std::filesystem::last_write_time(options.map, ec).time_since_epoch().count());
@@ -1131,6 +1135,22 @@ struct DebugViewer::Impl {
                              <<" triangles, "<<set.unresolved<<" unresolved texture slots\n";
                     for(const auto& note:set.notes)std::cout<<"CAS_SET note: "<<note<<'\n';
                     return std::move(set.map);
+                }
+                if(stem==assets::trick_guide::kSetName){ // ==== trick guide ==== the stage from the game's miscload.big at run time (trick_guide.hpp)
+                    std::filesystem::path big;
+                    std::error_code big_ec;
+                    if(options.game_big_dir&&std::filesystem::is_regular_file(*options.game_big_dir/"miscload.big",big_ec))big=*options.game_big_dir;
+                    else if(const auto misc=assets::find_cas_game_file("big/miscload.big");!misc.empty())big=misc.parent_path();
+                    if(big.empty())throw std::runtime_error("the trick guide stage needs the game's data/big/miscload.big (--game-data)");
+                    std::size_t unresolved=0;std::vector<std::string> notes;
+                    auto map=assets::trick_guide::load_set(big,!options.world_textures,&unresolved,&notes);
+                    std::array<float,3> lo{1e30f,1e30f,1e30f},hi{-1e30f,-1e30f,-1e30f};
+                    for(const auto& v:map.geometry.vertices)for(int k=0;k<3;++k){lo[k]=std::min(lo[k],v.position[k]);hi[k]=std::max(hi[k],v.position[k]);}
+                    std::cout<<"TRICK_GUIDE_SET "<<assets::trick_guide::kSetModel<<" from "<<(big/"miscload.big").string()<<": "<<map.materials.size()<<" materials, "
+                             <<map.textures.size()<<" textures, "<<map.geometry.indices.size()/3<<" triangles, "<<unresolved<<" unresolved texture slots, bounds ("
+                             <<lo[0]<<','<<lo[1]<<','<<lo[2]<<")..("<<hi[0]<<','<<hi[1]<<','<<hi[2]<<")\n";
+                    for(const auto& note:notes)std::cout<<"TRICK_GUIDE_SET note: "<<note<<'\n';
+                    return map;
                 }
                 // ==== world streaming ==== the originals replace these textures: their converted RGBA is never inflated
                 if(world_textures)load.skip_texture_decode=[ws=world_textures.get()](std::string_view name){bool cube=false;return ws->known(name,&cube)&&!cube;};
@@ -1339,8 +1359,8 @@ struct DebugViewer::Impl {
             if (skate->frames_applied)
                 std::cout << "WORLD_DISTRICT map materials=" << skate->materials.size() << " textures=" << skate->textures.size()
                           << " triangles=" << skate->geometry.indices.size() / 3 << " [retail world stream]\n";
-            else if (stem == "CreateSkater")
-                std::cout << "CAS_SET map materials=" << skate->materials.size() << " textures=" << skate->textures.size()
+            else if (stage)
+                std::cout << "STAGE_SET " << stem << " map materials=" << skate->materials.size() << " textures=" << skate->textures.size()
                           << " triangles=" << skate->geometry.indices.size() / 3 << " [retail miscload.big]\n";
             else
                 std::cout << "SKATE package v" << skate->version << " materials=" << skate->materials.size()
@@ -1376,6 +1396,8 @@ struct DebugViewer::Impl {
             maps = std::move(prefetched.maps); // options.material_maps, then options.native_material_maps
             offload([&]{
                 if(options.game_big_dir&&options.shadow_location=="cas")apply_character_scene_lighting(maps,*options.game_big_dir,"cas",scene_sun_yaw_degrees);
+                else if(options.game_big_dir&&options.shadow_location=="trick_guide") // ==== trick guide ==== the stage's render location
+                    try{apply_character_scene_lighting(maps,*options.game_big_dir,"trick_guide",0.f);}catch(const std::exception& e){std::cout<<"TRICK_GUIDE character lighting: "<<e.what()<<'\n';}
                 if(!maps.empty())assets::attach_material_maps(*skater,maps);
                 return true;
             });
