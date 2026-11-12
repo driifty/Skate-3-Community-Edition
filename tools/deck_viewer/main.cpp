@@ -73,6 +73,7 @@
 #include "skate3/anim/animation_frames.hpp"
 #include "skate3/anim/pose_math.hpp"
 #include "skate3/anim/stock_collections.hpp"
+#include "skate3/anim/input/gesture.hpp" // ==== trick analyzer ==== GestureTrickMapping tables
 #include "skate3/camera_compass.hpp" // ==== camera ====
 #include "../../viewer/examples/pause_menu_host.hpp"
 #include "../../viewer/examples/world_directory.hpp" // ==== worlds ====
@@ -126,6 +127,20 @@ using namespace skate3;
 using namespace skate3::render;
 using namespace skate3::research;
 namespace gs = skate3::viewer::graph_skater;
+// ==== trick analyzer ==== 82693EA0's slot test: does the recorded right-stick pattern `gesture` (its FastString<36> name, exact,
+// 82699810's equal_range) map in any of the 7 GestureTrickMapping groups (82BA07F0: +11352, +0, +1892 .. +9460) to the begun trick
+// (the normal or the mirrored name, compared as hashes of the lowercase names with the native identifier's)?
+static bool trick_analyzer_maps_fn(std::string_view gesture,std::string_view trick){
+    namespace ai=skate3::anim::input;
+    const auto lower=[](std::string_view s){std::string r(s);for(auto& ch:r)ch=static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));return r;};
+    const std::string t=lower(trick);
+    for(const auto group:{ai::GestureGroup::Square,ai::GestureGroup::Nose,ai::GestureGroup::Tail,ai::GestureGroup::Nose90,
+                          ai::GestureGroup::Tail90,ai::GestureGroup::NoseN90,ai::GestureGroup::TailN90})
+        for(const auto& row:ai::gesture_mapping_table(group))
+            if(row.gesture==gesture&&(lower(row.normal)==t||lower(row.mirrored)==t))return true;
+    return false;
+}
+static const skate3::assets::TrickAnalyzerInput::Maps trick_analyzer_maps=trick_analyzer_maps_fn;
 namespace helpers = skate3::viewer::helpers; // ==== helpers ====
 namespace lw = skate3::viewer::living_world; // ==== living world ====
 namespace ftl_ribbon = skate3::viewer::follow_trail; // ==== missions ==== follow trail
@@ -1380,9 +1395,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool camera_invert_x=false,camera_invert_y=false; // ==== camera ==== --camera-invert-x / -y: the front-end options (bytes 193 / 192) the look stick publication negates by
         std::optional<std::filesystem::path> script_path;std::optional<std::uint64_t> script_ticks;
         std::optional<std::filesystem::path> record_dir; // --record DIR: play the script live, one tick and one PNG per frame
+        std::set<std::uint64_t> record_only; // --record-only T1,T2,...: only those ticks' PNGs (HOST test)
         bool script_live=false;  // --script-live: play the script in the frame loop like --record, without the PNGs (HOST diagnostic)
         bool frame_timing=false; // --frame-timing: a FRAME_SLOW line for each presented frame over 20 ms, with the host's rebuilds in it (HOST diagnostic)
         std::filesystem::path score_trace; // ==== scoring ==== --score-trace FILE
+        bool trick_analyzer_trace=false;std::optional<bool> natural_stance_override;std::optional<std::string> on_screen_help_preset; // ==== trick analyzer ====
         std::filesystem::path camera_profile_path="private/camera.s3cam";bool retail_camera=true,camera_goofy=false,camera_shake=true;std::uint64_t camera_trace_every=0;
         bool menu_enabled=true,open_menu=false,open_freeskate_options=false,scene_picker=false;int scene_row=1;bool cas_scene=false,cas_resume=false,trick_guide_scene=false;viewer::host::PauseMenuOptions menu_options;std::string open_menu_screen,menu_inputs;bool replay_trace=false;XINPUT_GAMEPAD replay_test_pad{};int replay_test_frames=0;
         std::array<std::array<float,2>,2> menu_test_sticks{}; // --menu-input lstick= / rstick= (the park editor's cursor and camera)
@@ -1623,6 +1640,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if (arg == "--no-retail-camera") { retail_camera = false; continue; }
             if (arg == "--no-camera-shake") { camera_shake = false; continue; }
             if (arg == "--camera-goofy") { camera_goofy = true; continue; }
+            if (arg == "--trick-analyzer-trace") { trick_analyzer_trace = true; continue; } // ==== trick analyzer ==== TRICK_ANALYZER lines
+            if (arg == "--natural-stance" && i + 1 < argc) { const std::string v = argv[++i]; natural_stance_override = v == "goofy" ? std::optional<bool>(false) : v == "regular" ? std::optional<bool>(true) : std::nullopt; continue; } // ==== trick analyzer ==== test: the skater's natural stance
             if (arg == "--no-menu") { menu_enabled = false; continue; }
             if (arg == "--mute-audio") { menu_options.mute_audio = true; continue; }
             if (arg == "--hidden-audio") { hidden_audio = true; continue; }
@@ -1642,6 +1661,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             else if(arg=="--script-input") script_path=argv[++i];
             else if(arg=="--script-ticks") script_ticks=std::stoull(argv[++i]);
             else if(arg=="--record") record_dir=argv[++i];
+            else if(arg=="--record-only"){std::stringstream list(argv[++i]);for(std::string t;std::getline(list,t,',');)if(!t.empty())record_only.insert(std::stoull(t));} // ==== trick analyzer ==== HOST test: --record writes only these ticks' PNGs
             else if(arg=="--score-trace") score_trace=argv[++i]; // ==== scoring ==== per-tick scoring TSV
             else if(arg=="--pad-record") pad_record=argv[++i];
             else if(arg=="--f8-replay"||arg=="--f8-test-at"||arg=="--replay-test"){ // removed 2026-11-08 (playtest bind clean-up): older launchers still pass it
@@ -1663,7 +1683,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             else if(arg=="--camera-trace") camera_trace_every=std::stoull(argv[++i]);
             else if(arg=="--menu-open") open_menu=std::string(argv[++i])!="0";
             else if(arg=="--menu-screen") open_menu_screen=argv[++i]; // ==== pause submenus ==== open this crossbar row's screen at start (captures)
-            else if(arg=="--on-screen-help"){const std::string v=argv[++i];menu_options.settings.trick_analyzer=v=="analyzer";menu_options.settings.manual_meter=v=="meter";} // ==== pause submenus ==== preset Learn > On Screen Help (analyzer|meter|off)
+            else if(arg=="--on-screen-help"){const std::string v=argv[++i];on_screen_help_preset=v;menu_options.settings.trick_analyzer=v=="analyzer";menu_options.settings.manual_meter=v=="meter";} // ==== pause submenus ==== preset Learn > On Screen Help (analyzer|meter|off)
             else if(arg=="--menu-trace") menu_options.trace_screens=true; // ==== pause submenus ==== log the submenu movies' trace() output
             else if(arg=="--replay-trace") replay_trace=true; // ==== replay editor ==== one REPLAY_FRAME line per presented editor frame (frame-time captures)
             else if(arg=="--menu-input") menu_inputs=argv[++i]; // ==== pause submenus ==== "frame:action,..." FE inputs for captures (up down left right select back option legend tab_next tab_previous pause type=TEXT enter_code)
@@ -2032,6 +2052,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(options.game_big_dir)assets::set_cas_game_data(*options.game_big_dir); // ==== Create-A-Skater ==== db.big / anim (find_cas_game_file)
             assets::save_hooks::set_save_hook_log(true);
             assets::save_hooks::apply_profile_save(profile_save,{&menu_options.settings}); // every component's hook (assets/save_hooks.hpp)
+            if(on_screen_help_preset){menu_options.settings.trick_analyzer=*on_screen_help_preset=="analyzer";menu_options.settings.manual_meter=*on_screen_help_preset=="meter";} // ==== trick analyzer ==== the test preset wins over the save's settings
             assets::save_hooks::apply_content_saves(viewer::host::resolve_demo_asset(native_profile_dir)); // parks / replays / photos beside it
             // the career the save holds (challenge status + progression actions) becomes the port's (viewer/examples/career_save.hpp);
             // it wins over the career-progress sidecar above, which stays the fallback for a SKATER.P without a career
@@ -2149,6 +2170,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             }
             if(!menu) std::cout<<"Pause menu disabled: work/retail-ui not found\n";
             else if(open_menu&&menu_enabled&&!menu->active()) menu->toggle(); // ==== trick guide ==== a reused host may already show the crossbar
+            if(menu)menu->set_trick_analyzer_trace(trick_analyzer_trace); // ==== trick analyzer ====
             if(menu)menu->set_called_skaters(lw_skate_with); // ==== Call Skater ==== spawned rows
             if(menu&&arrival&&!arrival->open_screen.empty()&&!menu->open_screen(arrival->open_screen))std::cout<<"MENU no screen for row "<<arrival->open_screen<<'\n'; // ==== Create-A-Skater ==== back to Edit Skaters
             if(menu&&!open_menu_screen.empty()&&!menu->open_screen(open_menu_screen))std::cout<<"MENU no screen for row "<<open_menu_screen<<'\n';
@@ -2974,6 +2996,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             std::cout<<"SPEED_WOBBLE tuning: strength x"<<speed_wobble_strength<<", start "<<(speed_wobble_start>=0.f?"+":"")<<speed_wobble_start<<" m/s (1 / +0 = TU3)\n";}
         if(graph&&gesture_override){graph->set_gesture_selections(*gesture_override);std::cout<<"GESTURE_SELECTIONS "<<(*gesture_override)[0]<<','<<(*gesture_override)[1]<<','<<(*gesture_override)[2]<<','<<(*gesture_override)[3]<<" (--gesture-selections)\n";}
         if(graph&&!scene_picker&&session.active&&session.regular_stance)graph->set_natural_stance(*session.regular_stance);
+        if(graph&&natural_stance_override){graph->set_natural_stance(*natural_stance_override);std::cout<<"NATURAL_STANCE "<<(*natural_stance_override?"regular":"goofy")<<" (--natural-stance)\n";} // ==== trick analyzer ==== test
         const bool graph_jumps=graph&&profile.jump&&lab.has_hook();
         // REF render pose (skate-game render_pose.rs, physical pose worker 82DB95E8 /
         // skate-core physics/skeleton_output): this tick's evaluated animation is the base for
@@ -6422,6 +6445,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 known_air_call_pending=false;biped_call.reset();
                 drive_part_0=out.parts[0]; // ProcessData's mapping into Skeleton12624 (the board offset follows at ProcessData)
                 hippy_trace_parts=out.parts; // ==== hippy ====
+                // ==== trick analyzer ==== GameInputManager::Update 82696030 for the UI player (before this tick's scoring):
+                if(menu)menu->trick_analyzer_input(out.right_stick_sample,out.right_stick_matches);
                 if(score_feed.loaded()&&menu&&menu->trick_display_screen()){
                     // One ScoreModule tick per game tick: the physical state, deck kinematics and the published scoring names.
                     gs::ScoreFrame frame;
@@ -6455,13 +6480,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     score_feed.set_units(menu->game_settings().units); // ProfileBackEnd +0xA8 for "{0:distance.N}" (ProcessDistance 824FE848)
                     assets::TrickDisplayEvents events{};
                     if(score_feed.tick(out,frame,hud_input,events))menu->trick_display_screen()->publish(hud_input,events);
-                    if(events.new_trick&&!score_feed.current_identifier().empty())menu->trick_analyzed(score_feed.current_identifier()); // ==== pause submenus ==== Trick Analyzer
+                    // ==== trick analyzer ==== cMsgTrickBegun per begun scorable (GenerateScoringMessages 82DF0878 -> 82693EA0)
+                    for(const auto& e:score_feed.module().events())if(e.type==scoring::EventType::trick_begun&&!e.name.empty())
+                        menu->trick_analyzer_begun(e.name,out.regular_stance,e.switched,trick_analyzer_maps);
                     if(!score_feed.last_log().empty())std::cout<<score_feed.last_log()<<'\n';
                 }
                 else if(trick_feed.loaded()&&menu&&menu->trick_display_screen()){
                     assets::TrickDisplayEvents events{};
                     if(trick_feed.tick(out,1.0/60.0,hud_input,events)){menu->trick_display_screen()->publish(hud_input,events);}
-                    if(events.new_trick&&trick_feed.current())menu->trick_analyzed(trick_feed.current()->identifier); // ==== pause submenus ==== Trick Analyzer
                     if(!trick_feed.last_log().empty())std::cout<<trick_feed.last_log()<<'\n';
                 }
                 if(menu){ // ==== pause submenus ==== Manual Meter producer 0x8255E080 (once per game tick): -right stick Y of the tick's pad,
@@ -6470,6 +6496,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const auto& pad=tick_pads[tick_device<tick_pads.size()?tick_device:0];
                     const float stick=pad?static_cast<float>(pad->right_y)/32767.f:0.f;
                     menu->manual_meter_tick(-std::clamp(stick,-1.f,1.f),grounded&&hud_manual,grounded,1.0/60.0);
+                    menu->trick_analyzer_tick(); // ==== trick analyzer ==== the HUD component (Tick 0x82669950, reveal 0x82669A08)
                 }
             }
             catch(const std::exception& e){
@@ -9231,7 +9258,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const auto script_pad=viewer::host::decode(raw,{},XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
                     control_tick(0.f,script_pad.steer,script_pad.brake);camera_tick(0.f,script_pad.steer);steps=1;
                     char name[32];std::snprintf(name,sizeof name,"frame_%05llu.png",static_cast<unsigned long long>(record_tick));
-                    if(record_dir)viewer.request_screenshot(*record_dir/name);
+                    if(record_dir&&(record_only.empty()||record_only.contains(record_tick)))viewer.request_screenshot(*record_dir/name);
                     ++record_tick;
                 } else if (++record_tail > 3) { std::cout<<"RECORD done: "<<record_ticks<<" frames\n"; break; }
                 accumulator = step;

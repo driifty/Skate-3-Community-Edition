@@ -18,6 +18,7 @@ add_library(skate3_assets STATIC
   src/phone_list.cpp
   src/retail_screen.cpp
   src/pause_submenus.cpp
+  src/trick_analyzer.cpp
   src/replay_editor.cpp
   src/create_skater.cpp
   src/cas_attrib.cpp
@@ -205,6 +206,15 @@ if(MSVC)
   target_compile_options(skate3_skater_photo_tests PRIVATE /W4 /WX /permissive-)
 endif()
 add_test(NAME skater_photo_tests COMMAND skate3_skater_photo_tests "${_cas_game_data}")
+
+# ==== trick analyzer ==== Learn > On Screen Help > Trick Analyzer (trick_analyzer.hpp, research/TRICK_ANALYZER.md): the trail
+# sampler, quad list and match slots always; the trail colour from the user's db.big when present.
+add_executable(skate3_trick_analyzer_tests tests/trick_analyzer_tests.cpp)
+target_link_libraries(skate3_trick_analyzer_tests PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_trick_analyzer_tests PRIVATE /W4 /WX /permissive-)
+endif()
+add_test(NAME trick_analyzer_tests COMMAND skate3_trick_analyzer_tests "${_cas_game_data}")
 
 # ==== saves ==== SKATER.P round trips over the user's real saves (skipped when the folders are absent).
 add_executable(skate3_memcard_save_tests tests/memcard_save_tests.cpp)
