@@ -1,4 +1,4 @@
-CALL SKATER IN THE CHARACTER-CREATOR SET (2026-11-11, Claude side session, branch `call-skater` rebased on main 0e0287d, worktree
+CALL SKATER IN THE CHARACTER-CREATOR SET (2026-11-11 / 12, Claude side session, branch `call-skater` rebased on main 39e8c01, worktree
 `..\skate3-call-skater`, build `.TESTING BUILDS\builds\call-skater`, launcher `.TESTING BUILDS\call-skater.bat` (`team` as first argument:
 a copy of a sample save with four teammates); playtest 654014 bug: "Call Skater should take you to the Free Play / Edit Skater set, like
 retail"). NOT merged, NOT pushed. Write-up with addresses and R / I / P labels: research/CALL_SKATER.md.
@@ -26,8 +26,16 @@ retail"). NOT merged, NOT pushed. Write-up with addresses and R / I / P labels: 
   (ID_CIC_TEAMMATES / _PRO_SKATERS / _IP_SKATERS). Fresh Release build of `.TESTING BUILDS\builds\call-skater` clean (--parallel 4, Idle);
   ctest -j 1: 168/168 passed. Launcher checked hidden (own save and `team`). The two teammates built in the runs are cached in
   private/cas/teammates (runtime cache, safe to delete).
-- Overlap: freeplay-characters' face-joint fix covers the stretched pro heads in the set (not merged here); called pros in the living
-  world need the same parents (living_world.hpp Binding). Pros still use the converted private/npcs models (RETAIL_DIRECT.md).
+- 2026-11-12, on the new Free Play pipeline (user: "use the latest freeplay shit now cause the freeplay pipeline is different"):
+  rebased on main 39e8c01 (freeplay-characters merged). Pros are named as the Free Play picker names them (freeplay_row_model) and built
+  from marquee.big at load (marquee_character); Call Skater's rows in the set use the picker's in-place swap (worker read +
+  DebugViewer::replace_character; reload only when a swap fails); rows enabled by the marquee.big recipe (Deer Man / Lizard King now
+  listed on); called pros in the living world are built from marquee.big and every skater actor's palette roots go through
+  presentation_skin_parents (lw::System::skater_skin_parents: Andrew 31 face joints repaired, no stretched face). main's trick-guide
+  arrival check (`!menu->active()`) skipped the crossbar while Call Skater played its outro: now `front_end_closed()`.
+  Checked hidden: Andrew -> Atiba -> Benny swapped in place (read 2.5 s on the worker, swap 125 ms), teammate 1 -> 2 in place (1.1 s /
+  85 ms), A on Andrew -> world with andrew_reynolds built from marquee.big and the crossbar open (world paused), limit popup;
+  validation 0. Fresh Release build clean; long_paths_runtime_opens clean; ctest -j 1: 175/175 passed.
 
 TREE ANIMATION (2026-11-11, Claude side session; branch `tree-animate` off `ticker` a4d95b5 (so it carries the ticker work),
 worktree `..\skate3-tree-animate`, build `.TESTING BUILDS\builds\tree-animate`, launcher `.TESTING BUILDS\tree-animate.bat`; user:

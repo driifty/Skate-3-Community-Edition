@@ -335,6 +335,9 @@ public:
         }
         return mask;
     }
+    // ==== Call Skater ==== the parents a skater actor's binding takes for its palette joints (names, stored parents); unset: as stored.
+    // The host repairs palette roots through the presentation skeleton (presentation_helpers.hpp presentation_skin_parents).
+    std::function<std::vector<std::int32_t>(const std::vector<std::string>&, const std::vector<std::int32_t>&)> skater_skin_parents;
     template <class Viewer>
     void bind(Viewer& viewer, std::size_t first, const ClipBank* pedestrian_bank, const ClipBank* skater_bank, const AiPaths* lines) {
         ped_bank_ = pedestrian_bank;
@@ -367,7 +370,9 @@ public:
             a.actor.instance = i++;
             const auto board = i++;
             if (skater_bank_) {
-                a.actor.binding = Binding::make(*skater_bank_, viewer.extra_actor_joint_names(a.actor.instance), viewer.extra_actor_joint_parents(a.actor.instance),
+                auto parents = viewer.extra_actor_joint_parents(a.actor.instance); // ==== Call Skater ==== skater_skin_parents
+                if (skater_skin_parents) parents = skater_skin_parents(viewer.extra_actor_joint_names(a.actor.instance), parents);
+                a.actor.binding = Binding::make(*skater_bank_, viewer.extra_actor_joint_names(a.actor.instance), parents,
                                                 viewer.extra_actor_inverse_bind(a.actor.instance), "RIG_TPOSE", "Hips", a.leader);
                 a.actor.attachment = Pedestrian::Attachment{board, viewer.extra_actor_joint_names(board).size(), bone_index(*skater_bank_, "SKATEBOARD_ROOT")};
             }

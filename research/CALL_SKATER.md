@@ -67,7 +67,13 @@ while the Free Play capture has him); of the IP skaters only Cuz and Seb.
 - `viewer/examples/pause_menu_host.hpp` `build_call_skater_rows`: the list from db.big at run time (characters_marquee), the profile's
   TeamData and CAC records, the native seeds from the Free Play roster file; rebuilt each time the screen opens
   (`SkateWithScreen::refresh`). Headings through the retail localisation (`ID_CIC_*`). HOST: a row is enabled when its model can be
-  had (a pro's converted `private/npcs` model, as Free Play; a teammate's valid CAC record).
+  had (a pro's marquee.big recipe, as the Free Play rows since `freeplay-characters`; a teammate's valid CAC record).
+- 2026-11-12, on the new Free Play pipeline (main 39e8c01, `freeplay-characters`): pros are named as the Free Play picker names them
+  (`freeplay_row_model`) and built from the retail marquee.big at load (`marquee_character`, cached in private/cas/marquee); in the set
+  Call Skater's rows go through the picker's in-place swap (a worker reads the rested row's skater, `DebugViewer::replace_character`
+  swaps him, the set reloads only when a swap fails); called pros in the living world are built from marquee.big too, and every skater
+  actor's palette roots take their presentation-skeleton ancestor (`lw::System::skater_skin_parents` ->
+  `helpers::presentation_skin_parents`: no stretched faces on called pros).
 - `assets/spawn_skater.*` `SkateWithScreen`: A on a called skater still leaves (827C5C50 keeps the slots); the limit popup on
   `popup/sk8popup` (`ChoicePopup`), the screen stays; `left()`.
 - `assets/challenge_map.*` `PauseFrontEnd::open_screen_over_set`: closing it closes the front end (no crossbar in the set).
@@ -109,9 +115,7 @@ A on a called skater still leaves.
 
 ## 4. Not done / open
 
-- HOST: pros still come from the converted `private/npcs/pros_f` models (research/RETAIL_DIRECT.md), and the 27 pros without a
-  face joint show the stretched face until `freeplay-characters` is merged; called pros in the living world need the same
-  presentation-skeleton parents (`living_world.hpp` Binding, see that branch's note).
+- (Done 2026-11-12: pros from marquee.big, faces through the presentation skeleton, in the set and as called skaters; see section 3.)
 - The live SkateWith slot behaviour (where the called skater appears, 827C5C50's spawn request consumer) is the existing living-world
   port's; not re-checked here.
 - Community skaters (Xbox LIVE) are not listed (offline, as TU3 offline).

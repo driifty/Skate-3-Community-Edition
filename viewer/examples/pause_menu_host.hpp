@@ -278,6 +278,7 @@ public:
         if(skate_with)skate_with->called=static_cast<int>(recipes.size());
         for(auto& r:called_model_.rows)r.spawned=!r.header&&std::find(recipes.begin(),recipes.end(),r.recipe)!=recipes.end();}
     assets::SkateWithScreen* skate_with_screen()const{return skate_with.get();}
+    bool front_end_closed()const{return pause_fe->closed();} // no FE state pushed (a screen may still be playing its outro)
     bool in_skate_with()const{return skate_with&&skate_with->is_open()&&pause_fe->current_screen()==skate_with.get();}
     // In the character-creator set (TU3: state 62 over StateCAC's picker sub-state): the screen with row `highlight` selected,
     // no crossbar under it; it closes the front end when A / X / B leave (skate_with_screen()->left()).
@@ -1552,7 +1553,7 @@ private:
             std::optional<assets::BigArchive> marquee; // ==== Free Play characters ==== the game's marquee.big (its recipes enable rows)
             {std::error_code ec;std::filesystem::path path=o.game_big_dir?o.game_big_dir->parent_path()/"content/marquee.big":std::filesystem::path{};
                 if(path.empty()||!skate3::io::exists(path,ec))path=resolve_demo_asset("skate 3 data/game/data/content/marquee.big");
-                try{if(skate3::io::exists(path,ec))marquee.emplace(path);}catch(const std::exception& e){std::cout<<"FREEPLAY_ROSTER marquee.big unreadable: "<<e.what()<<'\n';}}
+                try{if(skate3::io::exists(path,ec)){marquee.emplace(path);call_skater_marquee_path_=path;}}catch(const std::exception& e){std::cout<<"FREEPLAY_ROSTER marquee.big unreadable: "<<e.what()<<'\n';}}
             for(std::string line;std::getline(roster,line);){
                 if(!line.empty()&&line.back()=='\r')line.pop_back();
                 std::vector<std::string> fields;std::istringstream stream(line);for(std::string field;std::getline(stream,field,'|');)fields.push_back(std::move(field));
@@ -1922,6 +1923,8 @@ private:
     std::vector<std::string> called_;                        // the living world's called skaters (--lw-skate-with)
     std::set<std::string> roster_initial_;                   // the native new-profile character seeds (freeplay-roster.txt)
     std::map<std::string,int> teammate_slots_;               // teammate_0N -> its CAC slot
+    std::filesystem::path call_skater_marquee_path_;         // the game's marquee.big (the Free Play roster's), opened by build_call_skater_rows
+    std::unique_ptr<assets::BigArchive> call_skater_marquee_; // its recipes enable the pro / IP rows
     bool keep_skate_with_highlight_=false;                   // open_skate_with_over_set keeps the row it was given
     // ==== Call Skater ==== the SkateWith list, read from the game data at run time (research/CALL_SKATER.md):
     // cSpawnableSkaterManager 82558438 builds six groups, eScreenMode_SkateWith's OnEnter 8264D958 clears group 0 (You,
@@ -1982,6 +1985,9 @@ private:
                 if(!mates.empty()){heading("ID_CIC_TEAMMATES",u"Teammates:");for(auto& [order,row]:mates)m.rows.push_back(std::move(row));}
             }
             // 3 / 4: the pro skaters and the IP skaters
+            if(!call_skater_marquee_&&!call_skater_marquee_path_.empty())
+                try{call_skater_marquee_=std::make_unique<assets::BigArchive>(call_skater_marquee_path_);}
+                catch(const std::exception& e){std::cout<<"CALL_SKATER marquee.big unreadable: "<<e.what()<<'\n';call_skater_marquee_path_.clear();}
             const auto group=[&](std::string_view parent,bool pro,std::string_view header,std::u16string_view fallback){
                 const auto* p=db.find_collection("characters_marquee",parent);if(!p)return;
                 std::vector<assets::SpawnSkaterModel::Row> rows;
@@ -1993,8 +1999,11 @@ private:
                     if(!listed&&!flag(c,kAlways))continue; // 8264D4C8
                     assets::SpawnSkaterModel::Row row;row.recipe=recipe;row.regular_stance=flag(c,kRegular);
                     const auto label=text(c,kLabel);row.name=localize(label).value_or(text16(recipe));
-                    row.enabled=std::filesystem::exists(resolve_demo_asset(std::filesystem::path("private/npcs/pros_f")/(recipe+".s3skater")))
-                              ||std::filesystem::exists(resolve_demo_asset(std::filesystem::path("private/npcs/pros")/(recipe+".s3skater")));
+                    // ==== Free Play characters ==== as the Free Play rows: his marquee.big recipe (the deck viewer builds him from it),
+                    // else a converted bundle
+                    row.enabled=(call_skater_marquee_&&call_skater_marquee_->find("data/content/recipe/marquee/"+recipe+".xml"))
+                              ||skate3::io::exists(resolve_demo_asset(std::filesystem::path("private/npcs/pros_f")/(recipe+".s3skater")))
+                              ||skate3::io::exists(resolve_demo_asset(std::filesystem::path("private/npcs/pros")/(recipe+".s3skater")));
                     rows.push_back(std::move(row));
                 }
                 std::stable_sort(rows.begin(),rows.end(),[&](const auto& a,const auto& b){return lower(a.name)<lower(b.name);}); // 82558C90
