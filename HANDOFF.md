@@ -1,3 +1,20 @@
+LIVING WORLD / CHEAT BRANCHES REMOVED (2026-11-12 night, Claude side session "living world"; user, asked whether to remove the
+merged branches, worktrees and test builds: "Remove them"). Main a472b3b is unchanged by this (this entry is the only commit).
+- Branches deleted with `git branch -d` (all contained in main): `living-world` (was a472b3b), `cheat-entry-popup` (was
+  f88fa88), `cheat-codes` (was 11b90c6).
+- Worktrees removed: `..\skate3-living-world`, `..\skate3-cheat-entry`, `..\skate3-cheats`. Each was clean; its four junctions
+  (private, work, research\private, src\generated -> main) were unlinked first with `cmd /c rmdir` (link only), then
+  `git worktree remove`. Main's private / work / research\private / src\generated were checked afterwards: untouched.
+- Test builds removed: `.TESTING BUILDS\builds\living-world`, `cheat-entry`, `cheat-codes` and their launchers
+  `living-world.bat`, `cheat-entry.bat`, `cheat-codes.bat`. Their save copies (`test-data`: SKATER.P, career progress, config,
+  cheat-codes' input_configs) and the three launchers were moved, not deleted, to that session's scratch folder
+  (`...\scratchpad\removed-test-builds`, a temp folder: gone when the scratch is cleaned).
+- NOT removed (nobody asked): the IDA copies `research\private\tu3\symbols\sk83_tu3-lw.i64`, `-lw-a/b/c.i64`, `-cheats.i64`,
+  `-cheatentry.i64` (0.29 GB each) and the dumps `symbols\lw-fix`, `lw2-{a,b,c}`, `cheats*`, `cheatentry` (the evidence the
+  research docs cite). `build-main` and the playtest were not rebuilt. Nothing pushed.
+- For later living-world work: there is no living-world test build any more; the hidden-run recipe of research/LIVING_WORLD.md
+  ("Diagnostics added", `SKATE3_LW_DIAG`, `--lw-ai-cast`, `--menu-input`) works with any build of main's deck viewer.
+
 CHEAT ENTRY POPUP MERGED (2026-11-12 night, Claude side session "living world"; user, asked whether to merge the
 `cheat-entry-popup` branch into main as well: "Merge it too"): the branch (6375dca the code typed in the game's sk8popup over
 Extras, f88fa88 the one text-entry framework) is in main, NOT pushed. Its own entries are further down this file: TEXT ENTRY
@@ -11,9 +28,8 @@ FRAMEWORK and CHEAT CODE ENTRY POPUP (above CHEAT CODES).
   -> "Invalid Code: This cheat can only be entered when in Freeplay Mode."; Free Play (through the Spawn Skater picker) the same
   entry -> "Valid Code: Zombie Mode Enabled", toggles zombie 1, profile copy saved; a plain living-world run: 0 AI skater snaps in
   5123 poses. `build-main` and the playtest were NOT rebuilt. Nothing was played by a person.
-- Left in place (nobody asked to remove them): branch `cheat-entry-popup`, worktree `..\skate3-cheat-entry`, test build
-  `.TESTING BUILDS\builds\cheat-entry` + `cheat-entry.bat` (all fully contained in main now), and the living-world ones
-  listed under LIVING WORLD MERGED.
+- Removed afterwards on the user's word (LIVING WORLD / CHEAT BRANCHES REMOVED above): branch `cheat-entry-popup`, worktree
+  `..\skate3-cheat-entry`, test build `.TESTING BUILDS\builds\cheat-entry` + `cheat-entry.bat`, and the living-world ones.
 
 PLAYTEST LAUNCH.BAT: FOLDERS WITH ")" (2026-11-12, Claude coordinator; a tester got "\game_data\installations\<id>\assets\
 private\stock\data\state was unexpected at this time."). Not a code change; build-dist is git-ignored.
@@ -41,7 +57,7 @@ branch `living-world` is in main as 459f1b4 (`git merge --no-ff`), NOT pushed.
   playtest was NOT rebuilt (the user does that). Nothing was played by a person.
 - NOT part of that merge: `cheat-entry-popup` (f88fa88, worktree `..\skate3-cheat-entry`: the cheat entry in the game's popup; it
   was cut from living-world 4ba3f7f). Merged afterwards: CHEAT ENTRY POPUP MERGED above.
-- Left in place (nobody asked to remove them): branch `living-world` (= main 459f1b4 after the fast-forward), worktree
+- (Removed afterwards on the user's word: LIVING WORLD / CHEAT BRANCHES REMOVED above.) Left in place at the time: branch `living-world` (= main 459f1b4 after the fast-forward), worktree
   `..\skate3-living-world`, test build `.TESTING BUILDS\builds\living-world` + `living-world.bat`, IDA copies
   `sk83_tu3-lw*.i64`, dumps `research\private\tu3\symbols\lw-fix`, `lw2-{a,b,c}`. The `cheat-codes` branch / worktree
   `..\skate3-cheats` is fully contained in main now.
