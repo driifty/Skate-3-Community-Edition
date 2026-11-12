@@ -1,6 +1,7 @@
-LONG FOLDER PATHS (2026-11-11, Claude side session, branch `long-paths` off main d2b340c, worktree `..\skate3-long-paths`,
-build `.TESTING BUILDS\builds\long-paths`, launcher `.TESTING BUILDS\long-paths.bat`; playtester bug: the game breaks when the
-playtest folder sits deep, e.g. Downloads\...\..., so the README told testers to unzip to C:\Games). NOT merged, NOT pushed.
+LONG FOLDER PATHS (2026-11-11, Claude side session, branch `long-paths` off main d2b340c; playtester bug: the game breaks when
+the playtest folder sits deep, e.g. Downloads\...\..., so the README told testers to unzip to C:\Games). MERGED into main as
+3ffe2d2 on the user's "merge and clean up your branch and folder" (2026-11-12; rebased onto d8d72b1 first), NOT pushed; the
+branch, worktree ..\skate3-long-paths, test build, launcher .TESTING BUILDS\long-paths.bat and the test folder M:\S3LP removed.
 Write-up, test layout and the launch.bat / README changes for the next playtest: research/LONG_PATHS.md. HOST only (no TU3
 behaviour: the Xbox game opens game:\ paths; nothing here changes what is read).
 - Cause: Windows' 260-character MAX_PATH. The playtest's deepest files are 173 characters below its root (installation state
@@ -28,13 +29,15 @@ behaviour: the Xbox game opens game:\ paths; nothing here changes what is read).
   10-character root except the lines that print the root; main from the short root = branch from the short root (same problem
   lines). Access times: 61 files over 260 characters read in three runs (deepest 303, ActionGraph_OnBoard.stategraph), plus the
   Vulkan pipeline cache saved through MoveFileExW each run. slim's game-data unchanged (62 files, no writes).
-  Fresh Release build of .TESTING BUILDS\builds\long-paths clean (no warnings); ctest 170/170 (-j 1; main had 168).
-- Not done (user / coordinator): the playtest's launch.bat (only in build-dist) needs the "\\?\" installation check and the
-  warning moved from 60 to 226 characters (new file: .TESTING BUILDS\builds\long-paths\playtest-launch.bat; the exe itself must
-  start under 260 characters on a PC without long paths, so the root can be at most 226); README step 1 / HOW_TO_ADD_GAME_DATA
-  text in research/LONG_PATHS.md. Not covered: research tools, tests, skate3_lab, the standalone collision / startup viewers
-  (startup movie ffmpeg child), physics demo, the rexglue shader-dump shim. long-paths.bat runs the deep copy with the
-  stripped exe (`long-paths.bat as-built ...` for the exe as built); it needs M:\S3LP and M:\S3T\slim (game-data junction).
+  Fresh Release build clean (no warnings); ctest 170/170 (-j 1; main had 168). After the rebase onto d8d72b1 (--fix rewrote the
+  opens main had added since, incl. trick_guide.cpp and marquee_skater.hpp): build clean, ctest 173/173 (-j 1), deep University
+  (identical to the short-path run) and deep Edit Skater + save re-checked; the merged tree is that tested tree (0 diff).
+- Not done (user / coordinator, at the next playtest refresh): the playtest's launch.bat (only in build-dist) needs the "\\?\"
+  installation check and the warning moved from 60 to 226 characters (both edits spelled out in research/LONG_PATHS.md; a copy
+  of the changed file: long-paths-playtest-launch.bat in the 2026-11-11 side-session notes folder; the exe itself must start
+  under 260 characters on a PC without long paths, so the root can be at most 226); README step 1 / HOW_TO_ADD_GAME_DATA text in
+  research/LONG_PATHS.md. Not covered: research tools, tests, skate3_lab, the standalone collision / startup viewers (startup
+  movie ffmpeg child), physics demo, the rexglue shader-dump shim.
 
 TELEPORT / RESPAWN LANDS STANDING (2026-11-11, Claude side session, branch `teleport-respawn` off main d2b340c, worktree
 `..\skate3-teleport-respawn`, build `.TESTING BUILDS\builds\teleport-respawn`, launcher `.TESTING BUILDS\teleport-respawn.bat`; bugs
