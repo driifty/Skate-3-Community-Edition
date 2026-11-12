@@ -1,3 +1,31 @@
+PARK SETUP PICTURES (2026-11-11, Claude side session, branch `park-setup-pictures` off main d2b340c, worktree
+`..\skate3-park-setup-pictures`, build `.TESTING BUILDS\builds\park-setup-pictures`, launcher `.TESTING BUILDS\park-setup-pictures.bat`;
+playtest-654014 bug: Create > skate.Park > New Park opens on Lot Zen Plaza / Template Zen Plaza - Empty with an empty picture box).
+NOT merged, NOT pushed. Write-up with addresses and R / I / P labels: research/PARK_SETUP_PICTURES.md.
+- Not a playtest data gap: the dev tree (main) shows the same empty box. The port read the pictures from the converted
+  work/retail-ui/authored/source/images/skatepark (16 base pictures from fedynamic.big); the DLC lots' pictures are in their packs
+  (Zen Plaza: play_00000000.big; Downtown Night Park, Back Lot Park: creator_00000000.big). The DLC lots join once park_db (db.big
+  + DLC vaults) is set, and Zen Plaza sorts first. `--menu-screen ParkSetup` opens before that (base lots only): use the crossbar.
+- TU3 (R): ParkSetup_GetSelectedThumbnail 825B4638 = "fe\source\images\skatepark\" + the template's Hash_6327D79EE89200D8
+  (825D2CC0); one picture, the template's. ImageRenderer_Load 825A5D08 -> FEImageRenderer::AddTexture 825E1B50 ->
+  FETextureData::Load 825E37F0 loads "data\" + name + ".rx2" through the asset manager (FilenameToAssetID + cAssetLoader::LoadAsset),
+  i.e. from whichever mounted archive holds it (base bigs + the DLC packs under dlcbig:; I: the lookup covers every mounted archive).
+- Port: pause_menu_host.hpp load_park_setup_pictures reads data/fe/source/images/skatepark/*.rx2 from the retail big/fedynamic.big
+  (find_cas_game_file) and then each DLC pack (find_dlc_bigs, the first holding a name wins) when the screen is built; fe_image()
+  falls back to the lower-cased name. The converted skatepark folder is no longer read. installer_manifest entry, RETAIL_DIRECT
+  item marked done, PAUSE_SUBMENUS line.
+- Checked: playtest-layout copy outside the repo (M:\S3T\park-setup, copied from build-dist 654014, its converted skatepark folder
+  moved out, this branch's exe): `PARK_SETUP pictures: 16 from private\game-data\big/fedynamic.big`, 2 from play, 4 from creator,
+  all 14 templates `loaded`; a hidden muted run through every lot and template (`--menu-open 1 --menu-input "150:right,180:right,
+  210:down,230:down,260:select,330:select,..."` + `--mission-shot-at`): every lot shows its template's picture
+  (research/private/park_setup_pictures/sheet_2026-11-11.png; the before shots beside it). Dev tree: the same 16 + 2 + 4. Problem
+  lines 10 before / 10 after, SHUTDOWN clean, 0 validation messages. Fresh Release build of
+  `.TESTING BUILDS\builds\park-setup-pictures` clean (0 errors, no new warnings in pause_menu_host.hpp); ctest -j 1 168/168.
+- Playtest: ships nothing new (fedynamic.big and the 9 DLC packs are already in _internal\private\game-data); it may drop
+  _internal\work\retail-ui\authored\source\images\skatepark (16 files, 0.8 MB). build-dist not touched.
+- Not done: no TU3 capture of this screen to compare (the match is by file name + archive). M:\S3T\park-setup (4.6 GB) and
+  M:\S3T\park-setup-aside are this session's scratch copies: delete them when done.
+
 CHALLENGE MAP PANEL + TEXT WRAP (2026-11-11, Claude side session, branch `challenge-map-panel` off main d2b340c, worktree
 `..\skate3-challenge-map-panel`, build `.TESTING BUILDS\builds\challenge-map-panel`, launcher `.TESTING BUILDS\challenge-map-panel.bat`;
 user's playtest-654014 report: Campus Entrance shows the title and one description line, no photo; "descriptions don't word-wrap").

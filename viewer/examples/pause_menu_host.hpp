@@ -1231,22 +1231,19 @@ private:
                             out.push_back({"template",lot_name,db_->name(t->key),text(*t,0x095E1D9778F0C6F4ull),text(*t,0x6327D79EE89200D8ull),text(*t,0x79B248E8469DC5DAull)});
                     }
                     std::cout<<"PARK_SETUP lots and templates from db.big: "<<out.size()<<" records\n";
+                    if(out.size()!=park_setup_logged_){ // each template's picture name and whether an archive had it (once per record set)
+                        park_setup_logged_=out.size();
+                        for(const auto& r:out)if(r[0]=="template")
+                            std::cout<<"PARK_SETUP template "<<r[2]<<" picture fe\\source\\images\\skatepark\\"<<r[4]
+                                     <<(fe_image("fe\\source\\images\\skatepark\\"+r[4])?" loaded":" MISSING")<<'\n';
+                    }
                     return out;
                 };
                 park_setup_->start_park=[this](const assets::ParkSetupScreen::Lot& lot,const assets::ParkSetupScreen::Template& t){
                     park_request_=ParkRequest{lot.world_stream,t.name,t.park_file};
                     std::cout<<"PARK_SETUP start "<<lot.name<<" / "<<t.name<<" (world "<<lot.world_stream<<", "<<t.park_file<<")\n";
                 };
-                std::error_code ec;
-                for(const auto& entry:skate3::io::directory_iterator(authored_root/"source/images/skatepark",ec)){
-                    if(entry.path().extension()!=".rx2")continue;
-                    const auto rx2_bytes=read(entry.path());
-                    const auto rx2=assets::parse_rx2(rx2_bytes,entry.path().string());
-                    auto decoded=assets::decode_rx2_ui_textures(rx2_bytes,entry.path().string());
-                    if(decoded.empty()||rx2.textures.empty())continue;
-                    fe_images["fe\\source\\images\\skatepark\\"+entry.path().stem().string()]={static_cast<std::uint32_t>(pause_textures.size()),rx2.textures.front().width,rx2.textures.front().height};
-                    pause_textures.push_back(std::move(decoded.front()));
-                }
+                load_park_setup_pictures(o.game_big_dir);
             }catch(const std::exception& e){std::cerr<<"FE screen ParkSetup unavailable: "<<e.what()<<'\n';}
         }
         // skate.Park > My Parks and skate.Reel > My Replays / My Photos (FE state 59, browser/browser): the saved parks (A travels
@@ -1635,6 +1632,7 @@ private:
     std::unique_ptr<assets::CreditsScreen> credits_;
     std::unique_ptr<assets::VideoCalibrationScreen> calibration_;
     std::unique_ptr<assets::ParkSetupScreen> park_setup_;
+    std::size_t park_setup_logged_=0; // the record count whose template pictures were last logged
     std::unique_ptr<assets::PartyPlayScreen> party_play_;
     std::unique_ptr<assets::CommonBrowserScreen> my_parks_;
     std::array<assets::AptTextureBinding,8> park_thumb_bindings_{}; // My Parks thumbnails (memcard_texture)
@@ -1685,6 +1683,43 @@ private:
         names[pick]=key;used[pick]=++cas_thumb_clock_;
         cas_thumb_uploads_.emplace_back(slots[pick].slot,std::move(decoded.front()));
         return &slots[pick];
+    }
+    // ==== skate.Park ==== New Park's picture (FE state 58): ParkSetup_GetSelectedThumbnail 825B4638 answers
+    // "fe\source\images\skatepark\" + the selected template's Hash_6327D79EE89200D8 (825D2CC0), and the movie's image_renderer hands
+    // that to Game.ImageRenderer_Load 825A5D08 -> FEImageRenderer::AddTexture 825E1B50 -> FETextureData::Load 825E37F0, which loads
+    // "data\" + name + ".rx2" through the game's asset manager (assman::FilenameToAssetID + cAssetLoader::LoadAsset): the file comes
+    // from whichever mounted archive holds it. The base templates' pictures are in big/fedynamic.big; a DLC lot's are in its pack's
+    // .big (dlcbig:, Sk8::DLC::Manager::EnumerateContent 0x825810B0), e.g. play_00000000.big screen_zen_park{,_empty}.rx2 (Zen Plaza)
+    // and creator_00000000.big screen_backlot_park* / screen_dtnight_park*. Read here at run time from those retail archives, the
+    // base game first, then the packs in path order (the first archive holding a name wins, as CasSources does), every picture of
+    // the folder when the screen is built (HOST: the UI texture table is uploaded once per scene, so none is loaded on selection).
+    // Keys are lower case; the lookup lower-cases a name it does not find as given (an Xbox file name has no case).
+    void load_park_setup_pictures(const std::optional<std::filesystem::path>& game_big_dir){
+        static constexpr std::string_view folder="data/fe/source/images/skatepark/";
+        std::vector<std::filesystem::path> archives;
+        if(const auto base=assets::find_cas_game_file("big/fedynamic.big",game_big_dir?*game_big_dir:std::filesystem::path{});!base.empty())archives.push_back(base);
+        else std::cerr<<"PARK_SETUP pictures: the game's big/fedynamic.big was not found\n";
+        try{for(const auto& big:assets::find_dlc_bigs())archives.push_back(big);}catch(const std::exception&){}
+        for(const auto& path:archives)try{
+            const assets::BigArchive archive(path);
+            std::size_t loaded=0;
+            for(const auto& e:archive.entries()){
+                std::string p=e.path;for(auto& c:p)c=c=='\\'?'/':static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                if(!p.starts_with(folder)||!p.ends_with(".rx2"))continue;
+                const auto stem=p.substr(folder.size(),p.size()-folder.size()-4);
+                if(stem.empty()||stem.find('/')!=std::string::npos)continue;
+                const auto key="fe\\source\\images\\skatepark\\"+stem;
+                if(fe_images.contains(key))continue; // an earlier archive has it
+                const auto bytes=archive.read(e);
+                const auto rx2=assets::parse_rx2(bytes,p);
+                auto decoded=assets::decode_rx2_ui_textures(bytes,p);
+                if(decoded.empty()||rx2.textures.empty())continue;
+                fe_images[key]={static_cast<std::uint32_t>(pause_textures.size()),rx2.textures.front().width,rx2.textures.front().height};
+                pause_textures.push_back(std::move(decoded.front()));
+                ++loaded;
+            }
+            if(loaded)std::cout<<"PARK_SETUP pictures: "<<loaded<<" from "<<path.string()<<" "<<folder<<'\n';
+        }catch(const std::exception& e){std::cerr<<"PARK_SETUP pictures of "<<path.string()<<" unavailable: "<<e.what()<<'\n';}
     }
     // The retail big/fedynamic.big the part thumbnails are read from: the game's data folder as the CAS finds it
     // (assets::find_cas_game_file: --game-data, the createacharacter.big's folder, the playtest's game data, ...). Throws when none.
@@ -1838,8 +1873,14 @@ private:
     assets::GameSettings settings_;
     bool trace_screens_=false,goofy_=false;
     assets::ExtrasScreen* extras_=nullptr;
+    // An FE image by the name a movie asks for, else by that name in lower case (the archive-read pictures' keys, e.g. skatepark).
+    const assets::AptTextureBinding* fe_image(std::string_view name)const{
+        if(const auto i=fe_images.find(name);i!=fe_images.end())return &i->second;
+        std::string lower(name);for(auto& c:lower)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        const auto i=fe_images.find(lower);return i==fe_images.end()?nullptr:&i->second;
+    }
     void configure_screen(assets::RetailScreen& screen){
-        screen.textures=[this](std::string_view name)->const assets::AptTextureBinding*{const auto i=fe_images.find(name);return i==fe_images.end()?nullptr:&i->second;};
+        screen.textures=[this](std::string_view name)->const assets::AptTextureBinding*{return fe_image(name);};
         screen.keys.codes=crossbar_tables->apt_keys;
         screen.localize=[this](std::string_view id){return crossbar_model->localize(id);};
         screen.data_dir=resolve_demo_asset("private/menu");
