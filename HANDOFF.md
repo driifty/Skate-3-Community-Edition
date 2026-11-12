@@ -1,3 +1,53 @@
+LIVING WORLD BUG PASS (2026-11-12, Claude side session, branch `living-world`, worktree `..\skate3-living-world`; user: "all of
+living world is extremely buggy: peds get stuck, collision sometimes doesnt work, the zombie cheat is really buggy with its pathing,
+the animation of the peds skaters is really broken they like snap animations ... aim to get this done as accurate to TU3, use ida
+if needed ... headless"). NOT merged, NOT pushed. The branch CONTAINS `cheat-codes` (merge 4cf950b: the zombie cheat only exists
+there), so merging `living-world` into main brings the cheat codes with it; merge `cheat-codes` first or accept both.
+Test build `.TESTING BUILDS\builds\living-world`, launcher `.TESTING BUILDS\living-world.bat` (living world on, save copy in the
+build's test-data, muted). Full write-up with every address: research/LIVING_WORLD.md "Bug pass 2026-11-12". Research reports and
+hand-over note in the session notes folder: `lw-fix-ped-locomotion.md`, `lw-fix-nav-zombie.md`, `lw-fix-collision.md`,
+`living-world-bugpass.md`.
+- MEASURED BEFORE (University spawn, 7200 ticks standing): 43% of all pedestrian walking time was walking in place, at every
+  navmesh tile border (the tiles end 0.2..0.35 m apart; a walker in the gap was put back every update), others stood behind them
+  for up to 90 s; a foot pop on every walk-cycle wrap; AI skaters turned 43 / 21 degrees in one tick at each ollie's take-off /
+  landing, jumped 21 cm at every push stroke, and all three rode ONE recording a second apart; no collision body for vehicles or AI
+  skaters; pedestrian contacts were placed round and gated by the BOARD (a ragdoll or a walker away from it touched nobody).
+- FIXES (all in tools/deck_viewer unless named):
+  - `living_world_nav.hpp`: bridge quads over the tile gaps (University 1419), `connected()` for the per-step test.
+  - `living_world_locomotion.hpp` (new): TU3's IntentGen (82E29D98, 82E2A500, 82E2ABF8; rotate-to-target 4.25 deg a tick, 1 deg
+    dead zone) and the locomotion states of MotionGraph_Pedestrian.xml (start / stop / turn clips, branch windows, blend times),
+    with the clips, windows and speed rows read from db.big `livingworld_entity_animation` at run time (default / female / bum /
+    zombie). `living_world.hpp`: open cycles play over frames / fps, crossfades keep the clip being left playing, channel layers.
+  - `living_world_system.hpp`: retarget only when the navigation is done, the follower's turn-in-place rule, GeneralNavModifier
+    from the asm (5.04 m, 6 s prediction, Stop / Oncoming -10 degrees: the 2026-10-31 notes' 4 m / 2 s / 51 degrees were wrong),
+    ZombieFollow 826A9250 (zombie animation set + ZombieChannel layer, target and replan rules, walk within 15 m, run beyond),
+    AI skaters rooted in the recorded skater frame, one path per recording (824586E0), push clips INTO -> CYC1 -> CYC2.
+  - Collisions: `src/deck_lab.cpp` + `include/skate3/deck_lab.hpp` `ExternalBox` / `set_external_shapes` (box bodies);
+    vehicles are group 8 boxes of the model's bounds (`DebugViewer::extra_actor_bind_bounds`, viewer/), AI skaters a body
+    (group 5) and a board (group 4) capsule; main.cpp hands the population the skater's own body once it is 1.5 m from the board;
+    a pedestrian contact staggers under a 3.0 m/s closing speed and knocks down above it (no 1 m/s gate).
+  - HOST kept / added, each labelled in the code: the 6 s stuck safety net (TU3 has none; it has physics contacts), walking
+    round a standing obstacle, the cycle's start phase by leg matching, the 0.25 s zombie path throttle, AI skaters as capsules.
+- MEASURED AFTER: the same 7200-tick run: 0.6% of walking time stuck (two 5 s spans), 0 long stands, the safety net never fired;
+  pedestrian pose snaps 1131 -> 19 (all the stock evaluator's block-boundary key in a stand-turn clip), AI skater snaps 483 -> 26
+  (all inside pop clips, no root turns); 0.15 ms an update. Zombie (`SKATE3_LW_DIAG=zombie=1`): 21 zombies run at a skater pushing
+  away and walk the last 15 m (mean distance 41.7 m -> 8.0 m), mill round a standing one; screenshot checked (arms layer over
+  walking legs). A parked test car (`car_ahead=14`) is hit at 4.4 m/s: RidingIdle.Bumped, the board comes back off its side.
+  DownTown: 3905 bridges, 0.9% stuck, and its cars no longer step 6 m sideways at the road 215 -> 86 join (they merge).
+- CHECKS: fresh full Release build of the final tree in `.TESTING BUILDS\builds\living-world` (`cmake --build <build> --config
+  Release`, /W4 /WX clean) and `ctest -C Release --parallel 8`: 178 / 178, including the new `living_world_navmesh` and
+  `living_world_locomotion_stock`. (The first ctest of the branch failed `long_paths_runtime_opens` on two plain opens in the merged
+  cheat-codes code, viewer/examples/pause_menu_host.hpp add_unlocked_skater: now skate3::io.) Hidden runs: the test build's
+  `skate3_deck_viewer.exe`, University and DownTown, `--script-input ... --script-live`, logs in the session scratch `runs\final-*.log`.
+  build-main, build-vulkan-debug and the playtest were not touched.
+- NOT DONE / OPEN: AI skaters are still played-back lines (no physics, no bails, they ride on when hit); Light arm hits and the
+  pedestrian world body; vehicle collision meshes (box only); the NavRig's corner rule; which animation set an entity uses comes
+  from the recipe name. Not played by a person: everything above is from hidden scripted runs and their logs.
+- SHARED CODE TOUCHED (merge care): `src/deck_lab.cpp` / `include/skate3/deck_lab.hpp` (set_external_capsules is now an inline
+  wrapper of set_external_shapes), `viewer/src/debug_viewer.cpp` + header (one accessor), `tools/deck_viewer/main.cpp` (the living
+  world block: `lw_at` / `lw_velocity`, `lw_shape_owners` replaces `lw_capsule_peds`, the clip probes after the bank loads, the
+  `LIVING_WORLD tick` trace line), `tools/deck_viewer/CMakeLists.txt` (+ skate3_living_world_tests).
+
 EDIT SKATER PHOTO OFF SCREEN (2026-11-11 / 12, Claude side session, branch `cas-photo-offscreen`; playtest 654014 bug: "when Edit
 Skater finishes, the game briefly flashes the skater photo on screen. Retail never shows it"). MERGED into main as b9ed530
 (user 2026-11-12: "merge and clean up your branch and folder"; rebased onto 69a775b first as d2250e2 + 83d2875), NOT pushed. Branch,

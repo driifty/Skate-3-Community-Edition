@@ -959,6 +959,7 @@ private:
         float distance = 0.f, speed = 0.f, accel = 0.f, default_accel = 3.f;
         bool braking_for_skater = false;
         bool parked = false; // diagnostics car_ahead: placed off the road network, not driven
+        float shift = 0.f;   // metres left of its lane centre, merging out after a road join (update_vehicle)
     };
     enum class Move { ride, push_into, push, push_out, pop, air, trick_into, trick_cycle, trick_out, grind, slide, revert };
     struct AiSlot {
@@ -1659,6 +1660,8 @@ private:
         slot->accel = 0.f;
         slot->default_accel = uniform(policy_.accel_min, policy_.accel_max);
         slot->vehicle.travelled = 0.f;
+        slot->shift = 0.f;
+        slot->parked = false;
         dress(slot->look, false);
         slot->active = true;
         place_vehicle(*slot);
@@ -1713,7 +1716,17 @@ private:
             if (next.empty()) { c.active = false; c.gone = "dead end"; return; } // a dead end: culled
             c.road = next[std::uniform_int_distribution<std::size_t>(0, next.size() - 1)(rng_)];
             c.distance = over;
+            // HOST: the port drives lane 0 of every road, so where a road of several lanes meets one of another lane count
+            // or width (DownTown road 215 -> 86: 6.0 m) the lane centre steps sideways. The car keeps its sideways place
+            // at the join and merges onto the new lane at 2 m/s (TU3 changes lanes along a curve, Vehicle::
+            // UpdateOnLaneChangeTargetTransform 82C3F0C8, and maps lanes through the SuperRoad; neither is ported).
+            const std::array<float, 3> before{c.vehicle.world[12], c.vehicle.world[13], c.vehicle.world[14]};
+            c.shift = 0.f;
+            place_vehicle(c);
+            const auto& placed = c.vehicle.world;
+            c.shift = std::clamp((before[0] - placed[12]) * placed[0] + (before[2] - placed[14]) * placed[2], -8.f, 8.f);
         }
+        if (c.shift != 0.f) { const float merge = 2.f * dt; c.shift -= std::clamp(c.shift, -merge, merge); }
         place_vehicle(c);
     }
     void place_vehicle(CarSlot& c) {
@@ -1727,8 +1740,9 @@ private:
         // Lane 0: Road::EvaluateWidthDistance 82E139C8 w = (2 lane + 1) / (2 numLanes), Segment::EvaluateTransform 82E13E80
         // offsets the curve by (w - 0.5) of the width (sign INFERRED); every University road has one lane, so the centre line.
         const float lanes = static_cast<float>(std::max(1, road.lanes)), lane = (1.f / (2.f * lanes) - 0.5f) * lanes * road.lane_width;
+        const float aside = c.shift - lane; // along the vehicle's left
         c.vehicle.world = {left[0], left[1], left[2], 0, up[0], up[1], up[2], 0, forward[0], forward[1], forward[2], 0,
-                           p[0] - left[0] * lane, p[1], p[2] - left[2] * lane, 1};
+                           p[0] + left[0] * aside, p[1], p[2] + left[2] * aside, 1};
     }
 
     void ride(AiSlot& a, float blend) {

@@ -1000,6 +1000,10 @@ Legend: **REQ** = needed for a faithful first version; **HOST** = may be stubbed
 
 ## Port (deck viewer): what runs today
 
+(2026-11-12: the pedestrian animation and navigation, the give-way values, zombie mode, the AI skaters' root frame and the
+collisions changed in "Bug pass 2026-11-12" at the end of this file; where the text of this section differs, that section
+is the current one.)
+
 `--living-world` turns the population on (tools/deck_viewer/living_world.hpp, living_world_system.hpp). Inputs:
 `private/livingworld/peds|vehicles|aiskaters/*.s3skater` (Models), `<District>.s3census` and `<District>.s3rain`
 (`tools/livingworld/pack_population.py` over the Data JSON), `<District>.s3aipath` (`tools/livingworld/pack_aipaths.py`),
@@ -1288,3 +1292,218 @@ Flags: `--living-world`, `--lw-peds N` (pedestrian cap, 40), `--lw-ai N` (ambien
 `--lw-camera-ai` / `--lw-camera-car` (the `--lw-test-*` actors only; the population uses `SKATE3_LW_DIAG` follow=...), test
 placements `--lw-test-walk N`, `--lw-test-peds a,b`, `--lw-test-cars a,b`, `--lw-test-ai a,b`, `--actor-test N`,
 `--lw-list-clips` (both banks' clip names), and `--print-fps` (half-second fps + actor skin time).
+
+## Bug pass 2026-11-12 (stuck pedestrians, snapping animation, zombie pathing, collisions)
+
+User report: "all of living world is extremely buggy: peds get stuck, collision sometimes doesnt work, the zombie cheat is
+really buggy with its pathing, the animation of the peds / skaters is really broken, they snap animations". Branch
+`living-world` (worktree `..\skate3-living-world`, test build `.TESTING BUILDS\builds\living-world`, launcher
+`.TESTING BUILDS\living-world.bat`); it contains the `cheat-codes` branch (the zombie cheat lives there). Method: every
+complaint was first measured in hidden runs (`SKATE3_LW_DIAG` `events=1` tracks, the new `snaps=1` detector), then the TU3
+code and data were read (headless IDA on private IDB copies `sk83_tu3-lw*.i64`, dumps under
+`research/private/tu3/symbols/lw-fix/`; the pedestrian graph XML and `livingworld_entity_animation` from the retail
+archives), then fixed and measured again. Research reports (session notes folder): `lw-fix-ped-locomotion.md`,
+`lw-fix-nav-zombie.md`, `lw-fix-collision.md`. Where a report and this section differ, this section is the checked one
+(the nav report's summary swapped Stop and Oncoming: see "Give way").
+
+### What was wrong (measured before any change; University spawn, the player standing, 7200 ticks)
+
+| Symptom | Measurement | Cause |
+|---|---|---|
+| Pedestrians stuck | 43% of all walking time was walking in place; 6 pedestrians stood 20..90 s | The navmesh tiles (one per 100 m cell) end 0.2..0.35 m apart. A walker stepping into the gap was "off the mesh" and was put back on the polygon it came from every update; others then stood behind it for ever (the HOST follow-gap rule). Also a step between two linked polygons could fail the mesh raycast and be undone for ever (176 times). |
+| Pedestrian feet popping | a 10 m/s toe jump on every walk-cycle wrap (1127 in 107,835 poses) | `NPC_WNDR_WLK_N_0_CYC` stores 34 frames of a 34-frame cycle (its last frame is one step before its first: left toe 10.8 cm short, exactly the frame 0 -> 1 step; branch windows run to 1.134 s = 34 / 30) and was wrapped at 33 / 30 s. |
+| Pedestrian walk <-> stand snapping | (from the code: the port had no transition clips) | One walk clip and one idle clip per archetype, switched by a 0.25 s blend from a frozen pose, turning by sliding the root at 150 deg/s. TU3 plays start / stop / turn clips from a motion graph. |
+| AI skaters snapping at every trick | the body turned 43 deg in one tick at an ollie's take-off and 21 deg at its landing (137 such snaps in 20,923 poses; up to 180 deg) | The body was rooted in the recorded board frame on the ground and switched to the recorded skater frame at the first airborne node, where the board is already pitched for the pop. |
+| AI skaters snapping at every push | the hips moved 21 cm in one tick at each stroke | The push clips were chained INTO -> CYC2 -> CYC2; the bank's chain is INTO -> CYC1 -> CYC2 -> CYC1. |
+| Three AI skaters doing the same thing a second apart | the three slots rode one recording, 61 ticks apart | The Sim streams store a path once per cell it enters (University: 1411 copies of 508 recordings); the port treated each copy as a path. |
+| Zombies sliding / speeding | (from the code) | The `ZOMBIE_WNDR_CHN` arm overlay was played as the whole-body clip and the root carried at 3 or 8 m/s; the walk clip was played 5.7 times too fast beyond 15 m; the path was thrown away every 0.5 s. |
+| Collision "sometimes" missing | no body at all for vehicles and AI skaters; pedestrian capsules placed round the board, hits gated by the board's speed | See "Collisions". |
+
+### Navmesh tile borders (DERIVED fix; `living_world_nav.hpp`)
+The loader closes every cross-tile gap with a bridge quad between the two facing edge parts (a cross-tile link's portal,
+which the extractor puts on the gap's midline, projected onto both polygons' edges), links it to both polygons and to
+the bridges beside it (University: 1419 bridges, the 1419 derived portals). `NavMesh::connected` (the per-step test) accepts
+the same polygon, a linked polygon, or a clear mesh raycast. TU3 has no such gap at run time: NavPower stitches the tiles'
+border edges when it adds a tile (`sub_82932258`, not decoded). ctest `living_world_navmesh` builds a two-tile mesh and
+walks across it.
+
+### Pedestrian locomotion (RECOVERED; `living_world_locomotion.hpp`, wired in `living_world_system.hpp`)
+The port now runs TU3's two layers:
+- **IntentGen** (`UpdateBaseLocomotion` 82E29D98, `DetermineOverrideTurningIntents` 82E2A500, `SetCharacterRotateToTarget`
+  82E2ABF8): the navigation's desired speed (+0.25 when above 1.0) picks the last row of the animation set's
+  `tLocomotionSpeedIntentMapping` (field `9C9A4F2CB1CC45DE`: default rows 0 Idle, 1 Shuffle, 2 Walk, 4 Walk + Brisk, 6
+  ChaseRun + Slow, 8 ChaseRun, 10 ChaseRun + Fast; zombie / bum / female have 5 rows); a bearing to the target direction of
+  25 / 70 / 115 / 160 degrees or more adds a turn intent when the previous row's intent is in the new row's AllowableTurn
+  list; it only runs while no turn and no transition is in progress (`LocomotionTurnComplete` / `LocomotionTransition`
+  826AE138 / 826AE158 / 826AE1A0). Rotate-to-target (`Pedestrian::UpdateTargetTransform` 82E36D70 ->
+  `LivingWorldOrientationOps::RotateToTarget` 82E16EF8): at most `kDefaultMaxRotation` 4.25 degrees a call (820640F0), nothing
+  for a step of `kMinRotateToTargetAngle` 1.0 degree or less (82063AC8), after the root motion, off during a turn clip.
+- **The motion graph's locomotion states** (`miscload.big` `data/state/livingworldentities/pedestrian/
+  MotionGraph_Pedestrian.xml`, `motiongraph/*.xml`, `motiongraph/template/*.xml`: readable XML): Walk is the default state;
+  Idle, Shuffle and ChaseRun are entered on their intents; entering a state plays its Into clip (`Stand2Walk` 0.25 s blend,
+  left 0.03 s before its end; `Walk2Stand` / `Shuffle2Stand` / `ChaseRun2Stand` 0.15 s, left at 0.1 s; `Stand2Shuffle` /
+  `Stand2ChaseRun` 0.25 s; with a turn intent the turn variant `WalkTurnR*` / `StandTurnR*` / `ShuffleTurnR*` /
+  `Stand2ChaseRunR*`, 0.15 s); a turn inside a state plays its turn clip (0.15 s) and returns to the cycle 0.1 s before it
+  ends; both wait for a branch window of the clip playing (`tAnimAttributes`: the walk's 0.0-0.051, 0.4166-0.584, 1.0-1.134 s);
+  cycles blend in over 0.1 s; left turns are the right clips mirrored. Avoid packets (step / jump, 0.1 s) return through
+  `Stand2Walk`; a Full collision staggers (`Collision*Standing`, 0.3 s) or knocks down (`Wipeout*Fall` 0.4 s ->
+  `Wipeout*GroundCyc` -> `Wipeout*GetUp`).
+- **Data, read at run time from the retail db.big** (`System::load_animation_sets`, no converted file):
+  `livingworld_entity_animation` `default` (men), `female`, `bum`, `zombie`: the speed rows, 51..52 clip keys each with
+  their branch windows, and the recovery time (field `A062915263CE2BEC` = 0.03 s; INFERRED to be WipeoutAttemptRecoveryTime
+  from its key's low word, the attribute `UpdateKnockdownFallingCollisionState` 8269E058 reads; the port's HOST 2 s is gone).
+  Clips the bank lacks are dropped (the 62 `GRAN_*` clips of `granny` are in no shipped bank). Without db.big a built-in copy
+  of the default rows and core keys is used (`AnimSet::builtin`).
+- INFERRED: `UpdateTargetTransform` runs once a 60 Hz tick (so 255 deg/s); the handedness of a turn clip is read from its own
+  root rotation; the Into turn variants complete the turn at their start (`blendedtransition.xml` runs both behaviours on
+  `PlayTransition`), so the rotate-to-target is on again during them.
+- HOST (labelled in the code): which animation set an entity uses is still told from the recipe name (`archetype_of`); the
+  cycle a transition leads into starts at its stored frame whose legs are nearest the pose it blends from (TU3:
+  `frameOffsetTag RegisteredFrameOffset`, writer not traced); a stop / start clip is played mirrored when that side continues
+  the legs better; the idle clip is re-drawn from `IdleBasicCyc` as it comes round (`cycleSwappingPercentage` not decoded);
+  a branch-window wait gives up after 2 s; the feet reach a new ground height at 1.5 m/s.
+- Animation core (`living_world.hpp`): an **open cycle** (last stored frame more than half a step from the first) plays over
+  frames / fps, its last interval blending into the first frame while the trajectory goes on by its last step (HOST: TU3's
+  handling of that interval is not traced; measured before: a pose step with no root motion on every wrap). A clip change
+  **crossfades with the clip being left still playing** (pose and root motion blended), as an animation-tree blend does; a
+  channel layer (`Pedestrian::play_channel`, TU3 `PlayChannelAnim` 82E3A418) blends each bone by the layer weight x the clip's
+  channel weight.
+
+### Navigation (RECOVERED rules; `System::wander_target`, `follow`, `give_way`)
+- A new wander target only when the navigation is done (`sub_82E2CB08`: the rig arrived within 2.0 m or has no path), never
+  on a timer. TU3 has **no stuck timer, progress check or stuck cull** for wanderers (its recovery is the physics contacts
+  and the rig teleport, neither of which the port has), so the port keeps one labelled HOST safety net: a walker that has not
+  got 0.5 m away in 6 s drops its path and picks again as after a path failure.
+- The path follower (NavPower, class vtable 8232E428; fragments): it turns in place toward the path when its heading is over
+  15 degrees off from a standstill or over 90 degrees off while moving, until under 5 degrees (rig parameters +124 / +120);
+  the navigation reports `|steer| + 0.4` as the desired speed (0.4 while turning in place or done: the Idle row; a wander at
+  2.0 gives 2.4 + 0.25: the Walk row). INFERRED: the steering direction turns toward the next path corner at the rig's turn
+  rate (parameter +128 = min(720, max(90, 255 x max(1, speed))) deg/s). HOST: the 0.6 m corner radius.
+- **Give way** (`GeneralNavModifier`: `RecommendTarget` 82E2D3F8, `ResolveSituation` 82E2D4E0, `ResolveRulesOfTheRoad`
+  82E2D7B8, `HandleBurdened_Oncoming` 82E2DFB8; decompile and asm read 2026-11-12). The pedestrians within **5.04 m** (at most
+  9, the first with a recommendation wins); the other must move faster than 0.5 m/s and lie ahead of my velocity; both paths
+  are predicted **6.0 s** ahead (`mPredictTime`, 82063B8C). Paths that cross with both walkers within 1.5 m of the same
+  distance from the crossing: the other coming toward me and nearly head-on (the signed angle from my velocity to its
+  reversed velocity under 3 degrees) -> **Oncoming (3)**; that angle negative -> **Stop (2)**; positive -> nothing (the other
+  one stops); the other not coming toward me -> Stop when I close in faster than it moves away. Paths that do not cross ->
+  Oncoming when in a second the other is abreast of me (within 1 m along my facing). Stop recommends speed 0 for as long as
+  the test holds (no timer). Oncoming sets the target to position + 3 x the velocity turned **-10 degrees** about +Y
+  (0x822F9160 = -0.1745 rad): the walker bears right and keeps its path. Corrections to the 2026-10-31 text above: range 4 m,
+  prediction 2 s and a 51 degree turn were wrong (51 was a stray IDA name on the constant). The 2026-11-12 nav report lists
+  Stop and Oncoming the other way round; `RecommendTarget`'s asm (case 2 -> speed 0, case 3 -> `HandleBurdened_Oncoming`) and
+  the return values of 82E2D7B8 settle it as written here. The master / slave following chain is dead code in TU3 (no writer
+  of the ids in the image): the port's HOST "stand behind a walker" rule is removed. HOST kept: walking round someone
+  standing in the way or a stopped skater, and pushing touching pedestrians apart (TU3: their collision capsules).
+
+### Zombie mode (RECOVERED; `System::set_zombie`, `enter_zombie`, `zombie_target`)
+`pedestrian_zombiefollow.xml`: `OverrideAnimData overrideEntityName="zombie"`, `DropHandProp`, `ZombieFollow`.
+- The pedestrian's **animation set becomes `zombie`** (bum body clips: `BUM_WNDR_WLK`, `BUM_CHASE_RUN`, ... with 5 speed
+  rows) and the **`ZombieChannel` clip `ZOMBIE_WNDR_CHN_N_0_CYC` is a channel layer** (17 of the bank's 50 bones) over the
+  locomotion (`ZombieFollow::Update` 826A9250 calls `PlayChannelAnim("ZombieChannel", 0.2, 0.2, 1.0)` every update).
+- Target: farther than 8 m from the skater it is the skater; nearer, a random point 1..8 m around the skater, re-drawn only
+  when `Navigation::HasArrived` (82E2BC70: within the 2.0 m arrival radius). `SetDestination` every update; the Goto
+  (`sub_82E957F8`) only re-plans when the destination moved 0.13 m or more and its mesh point 0.325 m or more; **a
+  destination that does not snap to the mesh is ignored without a failure**: the zombie keeps its path to the last reachable
+  point and stands at its end (a skater on a ledge or a park element is not walked at in a straight line).
+- Speed: `SetSpeed` (`sub_82E2D260`) floors the request to an even number: 3.0 -> 2.0 within 15 m (the zombie set's Walk
+  row), 8.0 beyond (its ChaseRun row): zombies run at the skater from afar and walk the last 15 m, by root motion.
+- No attack, grab or distance keeping in the behaviour; a knocked-down zombie is removed after 0.5 s (unchanged).
+- HOST: one path request per zombie every 0.25 s (TU3 queues each request to its NavPower worker); the goal snap radius
+  0.325 m (rig parameter +64 = 0.25 x the NavPower world scale 1.3, INFERRED).
+- `SKATE3_LW_DIAG=zombie=1` switches the mode on in a hidden run (the code cannot be typed there).
+
+### AI skaters (`living_world_system.hpp`)
+- **Rooted in the line's recorded skater frame, on the ground too.** University lines (508 recordings, 47,469 nodes): the
+  skater frame tilts with slopes and transitions (ground nodes up to 90 degrees from vertical), stays level through pops, and
+  faces against the travel on 15% of the ground nodes (rolling fakie); the old board-frame / skater-frame switch jumped over
+  10 degrees at 45% of the take-offs and landings and 180 degrees at 12% (`aipath_stats.py` in the session scratch).
+  `Node::GetMatrix` 82453AD0 / 82453C58 (the effective board frame) is TU3's spawn / teleport / desired-deck transform for a
+  physical skater, not a body root.
+- **One recording is one path**: `PathManager::AddPathToDatabase` 824586E0 keys paths by `AIPathID` in a hash map of
+  `AIPathAlias` (up to 9 stored copies each). `AiPath::alias` (copies told by node count and first / last node, DERIVED: the
+  packed file carries no id); spawn candidates and line joins use first copies, "taken" compares aliases.
+- **Push clips**: INTO -> CYC1 (the stroke) -> CYC2 (the swing) -> CYC1 ...; leaving from the swing frame that an OUT clip
+  starts on (low speed: frame 12 of 27 -> `R_PUSH_L_N_OUT_MIDBACK`, within 3 cm; high speed: frame 17 of 60 ->
+  `R_PUSH_H_N_OUT_BACK`, within 14 cm; measured with `SKATE3_LW_CLIP_LINKS`; DERIVED exit points, TU3 picks in its push tree).
+- Still HOST: the lines are played back in time with clips chosen from the line's events (TU3: full physical actors);
+  the remaining fast bones are inside the pop clips themselves (0.2 s clips at 60 fps).
+
+### Collisions (`src/deck_lab.cpp`, `living_world_system.hpp`, `main.cpp`)
+TU3 (asm): vehicle skater body = collision group 8, pedestrian world body 9, pedestrian skater body 11
+(`cLWVehicleCollision::InitCollisionBodies` 82C37458, `cLWPedestrianCollision::InitCollisionBodies` 82E268C8). The native
+group table pairs 8 with the riding board (4), the riding skeleton (5), the ragdoll (6 / 7) and the walker (17 / 18 / 20);
+11 with 4, 5, 6, 7, 11, 20 (a walking player's legs 17 and torso 18 pass through pedestrians in TU3 too; its arms, head and
+the two extra capsules do not); 9 never with the player.
+- **Vehicles are solid** (were not in the solve at all): `DeckLab::ExternalBox` / `set_external_shapes`: a box body per
+  vehicle within 12 m (HOST range), group 8, half extents = half the model's bounds (new `DebugViewer::
+  extra_actor_bind_bounds`; TU3 `LWVehicleModel::CreateFromMesh` 82C37018: the model's collision mesh plus a box of half its
+  dimensions, the port has the box), mass 500 kg/m3 x the volume (`FillWorldCollisionMasses` 82C37630), velocity = the
+  car's. The skater side needed nothing new: group 8 already feeds `maximum_group_8_force`, and a contact force over
+  `Wipeout_GroundVehicleContact` 9.0 bails (wipeout reason 7). `Vehicle::OnEntityCollision` 82C3C150 never pushes the skater;
+  it flags the vehicle (INFERRED hit / stop): the port's car stops and drives on. The vehicle's length for the
+  following gaps is now the model's (was wheelbase + 1.8 m).
+- **AI skaters are solid** (HOST shape: TU3's are full actors, board group 4 against boards, skeleton group 5 against
+  skeletons): a body capsule hips -> head (0.2 m) in group 5 and a board capsule in group 4 for each one within 5 m. The AI
+  skater itself rides on (the port's AI skaters have no bail).
+- **The population reacts to the skater's own body once it is away from the board** (a ragdoll thrown clear, a dropped
+  board): the capsules are placed round it and a contact uses its velocity (was: always the board's position and speed, so a
+  ragdoll or walker away from the board touched nobody). HOST: "away" is 1.5 m; the feet are taken 0.9 m under the centre of
+  mass.
+- **Pedestrian contacts**: TU3 has no speed gate (`DetermineOverallCollisionType` 82E38400 gates by distance and the part
+  touched; `OnEntityCollision` 82E38FB8 then looks at the speed the solve gave the pedestrian's collision part: over 3.0 m/s,
+  `livingworld_entity_animation` `default` ...541FFA2E9D81C947 / ...7C5E39ECE5A5572E). Port: every contact closing at
+  0.3 m/s or more is a Full hit: over 3.0 m/s the knockdown, under it the standing stagger (INFERRED mapping; HOST: the
+  closing speed stands in for the part speed, the port does not integrate the push on the capsule; the old 1 m/s gate on the
+  board's speed is gone). Not ported: the Light flinch of an arm touch (`LightHit*Channel`), the pedestrian's world body.
+
+### Verified (hidden, University spawn; the test build's exe; logs in the session scratch `runs/`)
+All with `--hidden --no-controller --mute-audio --living-world --script-input <script> --script-live` (one tick a frame, the
+population live) and `SKATE3_LW_DIAG="events=1;snaps=1"` plus the keys named. "Stuck" = in walk mode with under 1 m of net travel
+over 4 s (`ped_tracks.py` in the session scratch, from the `LIVING_WORLD_PED` tracks).
+
+| Run | Before | After |
+|---|---|---|
+| Standing, 7200 ticks: walking time stuck | 43.4% (596 of 1374 s) | 0.6% (10 of 1720 s: two 5 s spans, a stand-turn / give-way each) |
+| Stands over 8 s | 6 (up to 87 s) | 0 |
+| Pedestrian snaps (`snaps=1`) | 1131 in 107,835 poses | 19 in 107,552, all the block-boundary key in a stand-turn clip (0 bone, 0 root) |
+| AI skater snaps | 483 in 20,923 poses, 137 of them the root turning (up to 180 degrees) | 26 in 20,939, all an arm inside a pop clip (0 root) |
+| HOST stuck safety net | (none) | fired 0 times |
+| Update cost (15 pedestrians, 3 AI skaters) | not measured | 0.15 ms an update |
+
+- Zombie, the skater standing (2400 ticks, `zombie=1;zombie_trace=300`): 21 zombies; mean distance 27.5 m at tick 300 with 12
+  running -> 5.2 m at tick 2400, 20 within 8 m walking about the skater; safety net 0; 0.19 ms an update. Screenshot (session
+  scratch `shots/zombie-mob.png`): the mob round the skater, arms out over walking legs, feet on the ground.
+- Zombie, the skater pushing away (six pushes): at tick 600 all 21 run after it (mean 41.7 m, none without a path); 8.0 m at
+  tick 2400; 0.22 ms an update.
+- Vehicle (`car_ahead=14`, four pushes): the hatchback's box (1.93 x 1.38 x 3.94 m) is in the solve; at tick 226, at 4.4 m/s, the
+  skater plays `Motion.OnBoard.OnGround.RidingIdle.Bumped` and the board comes back off the car's side.
+- Pedestrian (`ped_ahead=8;no_avoid=1`, four pushes): contacts closing at 2.1 m/s (the stagger) and at 8.6 and 3.5 m/s (the
+  knockdown); 3 knockdowns, 6 capsule contacts.
+- DownTown (2400 ticks standing): 40,348 polygons + 3905 bridges, 0.9% stuck, 4..12 vehicles, clean shutdown. Its vehicles
+  stepped 6.0 m sideways at the join of road 215 onto road 86 (5 times in the run; the port drives lane 0 of every road and
+  the two roads' lane 0 are 6 m apart): a car now keeps its sideways place at a join and merges onto the new lane at 2 m/s
+  (HOST; TU3 changes lanes along a curve, `UpdateOnLaneChangeTargetTransform` 82C3F0C8): 0 jumps over 38 road changes.
+- ctest `living_world_navmesh` (a two-tile mesh built by the test: 1 bridge, 187 steps across on the mesh) and
+  `living_world_locomotion_stock` (the four animation sets from db.big; the open walk cycle; a standing pedestrian told to walk
+  100 degrees aside plays the start-with-turn clip, ends within 5 degrees, walks, and stops through `NPC_WNDR_WLK2STND_N_0_N`,
+  no bone over 9 m/s).
+- Not verified by a person playing; the AI skater capsules were not exercised by a scripted run (no way to script the skater into
+  one), only built and run.
+
+### Diagnostics added
+`SKATE3_LW_DIAG` keys `snaps=1` (`LIVING_WORLD_SNAP` lines: a skinned bone faster than `snap_bone` m/s in the actor's own
+frame, the root turning faster than `snap_turn` deg/s or moving faster than `snap_root` m/s, and a `LIVING_WORLD_SNAPS`
+summary with the bone-speed histogram), `zombie=1`, `car_ahead=D` (a census car parked D m ahead, side on); `events=1` now
+also prints a `stuck pedestrian` line with its locomotion state when the safety net fires and the update's cost.
+`SKATE3_LW_CLIP_PROBE=<clip>[,<bone>...]` prints a clip's stored frames (trajectory and bones); `SKATE3_LW_CLIP_LINKS=<clip>,
+<clip>,...` prints for every ordered pair how far the last frame of one is from the first frame of the other and the
+nearest frame (which clips chain). The remaining `LIVING_WORLD_SNAP` lines in a clean run are the stock evaluator's
+block-boundary key (one double step every 8 frames in a fast turn / run clip, the same rule the player's clips have) and
+the pop clips' own arm swing.
+
+### Open
+- The path follower's corner / look-ahead rule (`sub_82E9F228`, `sub_82E9CAD8`) and the NavRig's obstacle steering.
+- Light hits, the pedestrian world body (cars pushing pedestrians), vehicle collision meshes, board-on-board flag 0x40000000.
+- AI skaters as physical actors (PathController intents); until then no AI bails and no reaction to being hit.
+- The entity -> animation set link from `livingworld_entities` (the port uses the recipe name).
+- `RegisteredFrameOffset`, `cycleSwappingPercentage`, the undecoded `tAnimAttributes` words.
