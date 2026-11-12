@@ -1,6 +1,29 @@
+LIVING WORLD MERGED (2026-11-12 night, Claude side session; user, after the third living-world request: "Merge into main"):
+branch `living-world` is in main as 459f1b4 (`git merge --no-ff`), NOT pushed.
+- Main 2ac5194 was merged into the branch first (6a10b13; 7 conflicted files, resolution rules in that commit's message: main's
+  Call Skater models + this side's ambient cast; main's `skater_skin_parents` binds every AI skater, which also fixes the face /
+  hair joints of the marquee skins; both sides' menu / mission / viewer members), built and tested there, so the merge into main
+  had no conflicts and main's tree is byte-identical to the tested branch tip.
+- This merge brought into main: the three living-world passes (entries below), the `cheat-codes` branch (the branch was cut from
+  it), and **Drifty's GitHub commits** (`origin/main` c2f0208 + 9f04e19 + 6e74bda, resolved on the branch in c70d274). Do NOT
+  merge origin/main into main again; a push of main now also publishes the merge of his commits.
+- Checked on the merged tree (test build `.TESTING BUILDS\builds\living-world`, built from the worktree): full Release build clean
+  (/W4 /WX), ctest 183 / 183; hidden muted runs: a random ambient cast of 5 pros (0 AI skater snaps in 5123 poses, 1800 ticks),
+  Call Skater's chris_cole beside two ambient skaters (2 in 5153), the Cuz still clean. `build-main` was NOT rebuilt and the
+  playtest was NOT rebuilt (the user does that). Nothing was played by a person.
+- NOT part of the merge: `cheat-entry-popup` (f88fa88, worktree `..\skate3-cheat-entry`: the cheat entry in the game's popup; it
+  was cut from living-world 4ba3f7f and conflicts only in AGENTS.md). The user decides.
+- Left in place (nobody asked to remove them): branch `living-world` (= main 459f1b4 after the fast-forward), worktree
+  `..\skate3-living-world`, test build `.TESTING BUILDS\builds\living-world` + `living-world.bat`, IDA copies
+  `sk83_tu3-lw*.i64`, dumps `research\private\tu3\symbols\lw-fix`, `lw2-{a,b,c}`. The `cheat-codes` branch / worktree
+  `..\skate3-cheats` is fully contained in main now.
+- Open after the merge (research/LIVING_WORLD.md "Third request 2026-11-12c" HOST list): the ambient cast is fixed per session;
+  teammates are not in the ambient draw (Call Skater's `call_skater_model` could supply them); mission leaders / sign-up
+  characters are still converted bundles; AI skaters are replayed lines (no bails).
+
 LIVING WORLD THIRD REQUEST (2026-11-12 night, Claude side session, branch `living-world`; user: "ped skaters should be using
-correct models atm its using the debug one, make sure you use the game files properly like stated in the rules"). NOT merged into
-main, NOT pushed.
+correct models atm its using the debug one, make sure you use the game files properly like stated in the rules"). MERGED into
+main 459f1b4 (see LIVING WORLD MERGED above), not pushed.
 - RECOVERED (headless IDA, `lw3-ambient-characters.md` in the notes folder): TU3's ambient free-skate skaters are drawn at random
   from the usable `characters_marquee` records (layout byte +9, `Hash_9A19F602E62EC9E0`): the 31 pros, Cuz and Seb (plus created
   teammates, and community skaters online). The generic `ai_skater_NN` the port showed are challenge characters and never ambient.
@@ -22,7 +45,7 @@ LIVING WORLD SECOND PASS (2026-11-12 evening, Claude side session, branch `livin
 look good but ... peds will float, it happens in retail but yours seems to do it more; ai skaters when doing flips or a lot of the
 animations bug out, apparently drifty found a fix for this with the challenge peds ... it was in PCU tour; zombie mode: peds dont
 move their arms when running, no filter (usually theres a yellow filter), peds dont hit the player; cheat code entry should happen on
-a different screen ... the games existing popup system"). NOT merged into main, NOT pushed.
+a different screen ... the games existing popup system"). MERGED into main 459f1b4 (see LIVING WORLD MERGED above), not pushed.
 - **THIS BRANCH NOW CONTAINS DRIFTY'S GITHUB COMMITS** (`origin/main` c2f0208 + 9f04e19 + 6e74bda, merge commit c70d274): his
   follow-leader graph pose only existed there. Conflicts in 14 files resolved once, here (the merge commit's message lists the rules:
   his retail-direct front end + this side's `skate3::io`, DLC movies, park pictures; both sides' living-world work). Do NOT merge
@@ -49,7 +72,7 @@ a different screen ... the games existing popup system"). NOT merged into main, 
 LIVING WORLD BUG PASS (2026-11-12, Claude side session, branch `living-world`, worktree `..\skate3-living-world`; user: "all of
 living world is extremely buggy: peds get stuck, collision sometimes doesnt work, the zombie cheat is really buggy with its pathing,
 the animation of the peds skaters is really broken they like snap animations ... aim to get this done as accurate to TU3, use ida
-if needed ... headless"). NOT merged, NOT pushed. The branch CONTAINS `cheat-codes` (merge 4cf950b: the zombie cheat only exists
+if needed ... headless"). MERGED into main 459f1b4 (see LIVING WORLD MERGED above), not pushed. The branch CONTAINS `cheat-codes` (merge 4cf950b: the zombie cheat only exists
 there), so merging `living-world` into main brings the cheat codes with it; merge `cheat-codes` first or accept both.
 Test build `.TESTING BUILDS\builds\living-world`, launcher `.TESTING BUILDS\living-world.bat` (living world on, save copy in the
 build's test-data, muted). Full write-up with every address: research/LIVING_WORLD.md "Bug pass 2026-11-12". Research reports and
