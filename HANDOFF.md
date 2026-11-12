@@ -1,3 +1,14 @@
+PLAYTEST LAUNCH.BAT: FOLDERS WITH ")" (2026-11-12, Claude coordinator; a tester got "\game_data\installations\<id>\assets\
+private\stock\data\state was unexpected at this time."). Not a code change; build-dist is git-ignored.
+- Cause: _internal\launch.bat echoed %ROOT% unquoted inside the "if not defined INST ( ... )" block. cmd parses the whole
+  block before running it, so a ")" in the folder path (an unzip into "Skate3Native-playtest (1)", "Program Files (x86)")
+  closed the block early and the launcher stopped before the game, on every run. Old builds had the same line.
+- Fix (in build-dist\Skate3Native-playtest, BUILD_ID still 612390): every echoed path in quotes (the <id> hint, the long
+  folder warning, the last_run.log header, the error block's log path), with a rem saying why. Checked: the old launcher
+  reproduces the message in a "(1)" folder; the new one runs from "(1)", "& co (x86)" and plain folders, and M:\S3T\slim
+  renamed to "slim (1)" ran run.bat --hidden --no-controller --frames 300: exit 0, SHUTDOWN clean, validation 0.
+- Keep echoed paths quoted in any future launcher edit.
+
 LIVING WORLD MERGED (2026-11-12 night, Claude side session; user, after the third living-world request: "Merge into main"):
 branch `living-world` is in main as 459f1b4 (`git merge --no-ff`), NOT pushed.
 - Main 2ac5194 was merged into the branch first (6a10b13; 7 conflicted files, resolution rules in that commit's message: main's
