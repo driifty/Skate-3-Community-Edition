@@ -1241,6 +1241,7 @@ public:
     BoardWorld(std::vector<WorldTriangle> triangles, QueryMetadata metadata);
     const QueryMetadata& query_metadata() const { return metadata_; }
     const std::vector<WorldTriangle>& triangles() const { return triangles_; }
+    const QueryMesh& mesh_for_triangle(std::size_t index) const { return metadata_.meshes[triangle_mesh_[index]]; }
     std::optional<Bounds> line_candidate_bounds(const Vector3& start, const Vector3& end, float radius) const;
     // Ascending candidate triangle indices (candidate_ranges then the triangle-bounds filter).
     std::vector<std::size_t> line_candidates(const Vector3& start, const Vector3& end, float radius) const;

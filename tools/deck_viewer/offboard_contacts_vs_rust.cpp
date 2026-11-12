@@ -928,6 +928,63 @@ void replay(Replay& R, const std::string& tag, Line& L) {
     }
 }
 
+// The static index must match the full mesh walk even when one mesh spans many
+// irrelevant triangles and the order of the pools differs from canonical mesh order.
+void check_indexed_world_lines() {
+    const auto floor = [](float x, float y) {
+        return bw::WorldTriangle{{Vector3{x - 2.f, y, -2.f}, Vector3{x, y, 2.f}, Vector3{x + 2.f, y, -2.f}}, 0};
+    };
+    std::vector<bw::WorldTriangle> triangles{floor(0.f, 0.f), floor(0.f, 0.f), floor(0.f, 0.f)};
+    bw::QueryMetadata metadata;
+    metadata.packed_surfaces = {11, 21, 22};
+    for (int i = 0; i < 1024; ++i) {
+        triangles.push_back(floor(10.f + i, 0.f));
+        metadata.packed_surfaces.push_back(23);
+    }
+    const std::size_t ground_end = triangles.size();
+    triangles.push_back(floor(0.f, 0.5f));
+    triangles.push_back(floor(0.f, 1.f));
+    metadata.packed_surfaces.insert(metadata.packed_surfaces.end(), {31, 41});
+    const bw::Bounds bounds{{-2.f, 0.f, -2.f}, {1035.f, 1.f, 2.f}};
+    metadata.meshes = {
+        {.triangle_range = {0, 1}, .local_bounds = bounds, .matching_group = 7, .pool = bw::QueryPool::Island},
+        {.triangle_range = {1, ground_end}, .local_bounds = bounds, .matching_group = 7, .pool = bw::QueryPool::Ground},
+        {.triangle_range = {ground_end, ground_end + 1}, .local_bounds = bounds, .matching_group = 7, .pool = bw::QueryPool::Conditional},
+        {.triangle_range = {ground_end + 1, triangles.size()}, .local_bounds = bounds, .matching_group = 8, .pool = bw::QueryPool::Ground},
+    };
+    std::array<std::vector<gs::Mesh>, 3> pools;
+    for (const auto& mesh : metadata.meshes) {
+        const auto [start, end] = mesh.triangle_range;
+        pools[static_cast<std::size_t>(mesh.pool)].push_back(
+            {gq::IDENTITY, gq::IDENTITY, {bounds.min, bounds.max}, mesh.matching_group,
+             std::span<const bw::WorldTriangle>(triangles).subspan(start, end - start),
+             std::span<const std::uint16_t>(metadata.packed_surfaces).subspan(start, end - start)});
+    }
+    gq::GroundQueryPacket packet{};
+    packet.context.matching_id_2952 = 7;
+    packet.lines[0] = {{0.f, 2.f, 0.f}, {0.f, -2.f, 0.f}, 0.f};
+    packet.lines[1] = {{0.f, 2.f, 0.f}, {0.f, -2.f, 0.f}, 0.25f};
+    packet.lines[2] = {{-4.f, 2.f, 0.f}, {-4.f, -2.f, 0.f}, 0.25f};
+    packet.lines[3] = {{0.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, 0.25f};
+    packet.lines[4] = {{1.06f, 2.f, 0.f}, {1.06f, -2.f, 0.f}, 0.25f};
+    // Exercise a parallel thick sweep as well as the vertical probes.
+    packet.lines[5] = {{0.f, 0.9f, 0.f}, {0.5f, 0.9f, 0.f}, 0.001f};
+    for (const auto flags : {0u, 3u}) {
+        metadata.island_flags = flags;
+        const bw::BoardWorld world(triangles, metadata);
+        const auto indexed = gs::WorldScene(world, {}).query_lines(packet);
+        const auto reference = gs::lines::query_pools(
+            {pools[0], pools[1], flags == 3 ? std::span<const gs::Mesh>(pools[2]) : std::span<const gs::Mesh>{}}, packet);
+        Writer actual, expected;
+        actual(indexed);
+        expected(reference);
+        const std::uint16_t surface = flags == 3 ? 31 : 21;
+        if (actual.w != expected.w || !indexed[0] || indexed[0]->packed_surface != surface ||
+            !indexed[1] || !indexed[4] || indexed[2] || indexed[3])
+            throw std::runtime_error("Indexed Biped line results differ from the full mesh walk");
+    }
+}
+
 // Records that need a world absent here (no University package / db.big).
 bool needs_world(const std::string& tag) {
     return tag == "TU" || tag == "TB" || tag == "TR" || tag == "TF" || tag == "SL" || tag == "ST" || tag == "GU" || tag == "GC" || tag == "GR" ||
@@ -936,6 +993,13 @@ bool needs_world(const std::string& tag) {
 } // namespace
 
 int main(int argc, char** argv) {
+    try {
+        check_indexed_world_lines();
+        std::puts("PASS: indexed Biped line queries match the full mesh walk");
+    } catch (const std::exception& error) {
+        std::printf("FAIL: %s\n", error.what());
+        return 1;
+    }
     if (argc < 2) {
         std::puts("SKIP: no trace argument");
         return 0;

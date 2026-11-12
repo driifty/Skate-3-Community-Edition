@@ -592,6 +592,45 @@ Vector3 face(const std::array<Vector3, 3>& v) {
 } // namespace transform
 
 namespace lines {
+namespace {
+struct LineCast {
+    explicit LineCast(const ground_query::Line& line) : line(line), delta(transform::sub(line.end, line.start)) {
+        if (!std::isfinite(line.radius) || line.radius < 0.f) throw std::runtime_error("Invalid Biped line radius");
+    }
+
+    bool active() const {
+        const float threshold = f32(0x37800000u);
+        return std::fabs(delta.x) > threshold || std::fabs(delta.y) > threshold || std::fabs(delta.z) > threshold;
+    }
+
+    Bounds bounds() const {
+        const auto low = [&](float a, float b) { return min_rs(a, b) - line.radius; };
+        const auto high = [&](float a, float b) { return max_rs(a, b) + line.radius; };
+        return {{low(line.start.x, line.end.x), low(line.start.y, line.end.y), low(line.start.z, line.end.z)},
+                {high(line.start.x, line.end.x), high(line.start.y, line.end.y), high(line.start.z, line.end.z)}};
+    }
+
+    void consider(const ground_query::Frame& frame, const board_world::WorldTriangle& triangle, std::uint16_t surface) {
+        const auto& source = triangle.vertices;
+        const std::array<Vector3, 3> vertices{transform::point(frame, source[0]), transform::point(frame, source[1]),
+                                              transform::point(frame, source[2])};
+        trajectory::TriangleLineHit hit;
+        if (!trajectory::triangle_segment(hit, arr(line.start), arr(delta), {arr(vertices[0]), arr(vertices[1]), arr(vertices[2])},
+                                          line.radius, 0.f))
+            return;
+        // Native outer leaf uses fsel, including its unordered choice.
+        const float lower = -hit.fraction >= 0.f ? 0.f : hit.fraction;
+        const float fraction = 1.f - lower >= 0.f ? lower : 1.f;
+        if (!best || fraction < best->fraction)
+            best = ground_query::LineHit{vec3(hit.position), transform::face(vertices), fraction, surface};
+    }
+
+    const ground_query::Line& line;
+    Vector3 delta;
+    std::optional<ground_query::LineHit> best;
+};
+} // namespace
+
 std::array<std::optional<ground_query::LineHit>, 7> query(const Scene& scene, const ground_query::GroundQueryPacket& packet) {
     return query_pools({scene.ground_pool, scene.island_pool, scene.island_flags == 3 ? scene.conditional_pool : std::span<const Mesh>{}},
                        packet);
@@ -604,40 +643,19 @@ std::array<std::optional<ground_query::LineHit>, 7> query_pools(const std::array
                 throw std::runtime_error("Biped query mesh lacks exact per-triangle packed surfaces");
     std::array<std::optional<ground_query::LineHit>, 7> output{};
     for (std::size_t index = 0; index < packet.lines.size(); ++index) {
-        const ground_query::Line& line = packet.lines[index];
-        if (!std::isfinite(line.radius) || line.radius < 0.f) throw std::runtime_error("Invalid Biped line radius");
-        const Vector3 delta = transform::sub(line.end, line.start);
-        const float threshold = f32(0x37800000u);
-        if (!(std::fabs(delta.x) > threshold || std::fabs(delta.y) > threshold || std::fabs(delta.z) > threshold)) continue;
-        const auto low = [&](float a, float b) { return min_rs(a, b) - line.radius; };
-        const auto high = [&](float a, float b) { return max_rs(a, b) + line.radius; };
-        const Bounds bounds{{low(line.start.x, line.end.x), low(line.start.y, line.end.y), low(line.start.z, line.end.z)},
-                            {high(line.start.x, line.end.x), high(line.start.y, line.end.y), high(line.start.z, line.end.z)}};
-        float nearest = std::numeric_limits<float>::max();
+        LineCast cast(packet.lines[index]);
+        if (!cast.active()) continue;
+        const Bounds bounds = cast.bounds();
         for (const auto pool : pools) {
             for (const Mesh& mesh : pool) {
                 if (!transform::matches(packet.context.matching_id_2952, mesh.matching_group) ||
                     !transform::overlaps(transform::bounds(mesh.world_to_local, bounds), mesh.local_bounds))
                     continue;
-                for (std::size_t k = 0; k < mesh.triangles.size(); ++k) {
-                    const auto& source = mesh.triangles[k].vertices;
-                    const std::array<Vector3, 3> vertices{transform::point(mesh.local_to_world, source[0]),
-                                                          transform::point(mesh.local_to_world, source[1]),
-                                                          transform::point(mesh.local_to_world, source[2])};
-                    trajectory::TriangleLineHit hit;
-                    if (trajectory::triangle_segment(hit, arr(line.start), arr(delta), {arr(vertices[0]), arr(vertices[1]), arr(vertices[2])},
-                                                     line.radius, 0.f)) {
-                        // Native outer leaf uses fsel, including its unordered choice.
-                        const float lower = -hit.fraction >= 0.f ? 0.f : hit.fraction;
-                        const float fraction = 1.f - lower >= 0.f ? lower : 1.f;
-                        if (fraction < nearest) {
-                            nearest = fraction;
-                            output[index] = ground_query::LineHit{vec3(hit.position), transform::face(vertices), fraction, mesh.surfaces[k]};
-                        }
-                    }
-                }
+                for (std::size_t k = 0; k < mesh.triangles.size(); ++k)
+                    cast.consider(mesh.local_to_world, mesh.triangles[k], mesh.surfaces[k]);
             }
         }
+        output[index] = cast.best;
     }
     return output;
 }
@@ -701,35 +719,47 @@ std::array<std::optional<ground_query::LineHit>, 7> Scene::query_lines(const gro
     return lines::query(*this, packet);
 }
 
-namespace {
-ground_query::Frame frame_of(const board_world::AffineTransform& f) {
-    return ground_query::Frame{vec3(f.columns[0]), vec3(f.columns[1]), vec3(f.columns[2]), f.translation};
-}
-} // namespace
 std::array<std::optional<ground_query::LineHit>, 7> WorldScene::query_lines(const ground_query::GroundQueryPacket& packet) const {
-    const board_world::QueryMetadata& metadata = world_->query_metadata();
+    using board_world::QueryPool;
+    const auto& metadata = world_->query_metadata();
     const auto& triangles = world_->triangles();
-    std::vector<std::size_t> candidates;
-    for (const ground_query::Line& line : packet.lines) {
-        if (!std::isfinite(line.radius) || line.radius < 0.f) throw std::runtime_error("Invalid Biped line radius");
-        const auto found = world_->candidate_mesh_indices(world_->line_candidate_bounds(line.start, line.end, line.radius));
-        candidates.insert(candidates.end(), found.begin(), found.end());
+    std::array<std::optional<ground_query::LineHit>, 7> output{};
+    for (std::size_t index = 0; index < packet.lines.size(); ++index) {
+        const auto& line = packet.lines[index];
+        lines::LineCast cast(line);
+        if (!cast.active()) continue;
+        // BoardWorld validates identity transforms for its static meshes. Keep the exact
+        // Biped mesh gate and use the existing conservative triangle index within it.
+        const Bounds local = transform::bounds(ground_query::IDENTITY, cast.bounds());
+        // The thick sweep can report a face hit outside the line's radius-expanded
+        // bounds (the parallel face case). Keep the original mesh walk for that probe.
+        const bool thin = line.radius == 0.f;
+        const auto candidates = thin ? world_->line_candidates(line.start, line.end, line.radius)
+                                     : world_->candidate_mesh_indices(world_->line_candidate_bounds(line.start, line.end, line.radius));
+        const auto eligible = [&](const board_world::QueryMesh& mesh, QueryPool pool) {
+            return mesh.pool == pool && transform::matches(packet.context.matching_id_2952, mesh.matching_group) &&
+                   transform::overlaps(local, {mesh.local_bounds.min, mesh.local_bounds.max});
+        };
+        const auto consider = [&](std::size_t candidate) {
+            cast.consider(ground_query::IDENTITY, triangles[candidate], metadata.packed_surfaces[candidate]);
+        };
+        // Equal fractions retain the first hit in pool and canonical triangle order.
+        for (const QueryPool pool : {QueryPool::Ground, QueryPool::Island, QueryPool::Conditional}) {
+            if (pool == QueryPool::Conditional && metadata.island_flags != 3) continue;
+            for (const auto candidate : candidates) {
+                if (thin) {
+                    if (eligible(world_->mesh_for_triangle(candidate), pool)) consider(candidate);
+                } else {
+                    const auto& mesh = metadata.meshes[candidate];
+                    if (!eligible(mesh, pool)) continue;
+                    for (std::size_t i = mesh.triangle_range.start; i < mesh.triangle_range.end; ++i)
+                        consider(i);
+                }
+            }
+        }
+        output[index] = cast.best;
     }
-    std::sort(candidates.begin(), candidates.end());
-    candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
-    std::array<std::vector<Mesh>, 3> pools;
-    for (const std::size_t index : candidates) {
-        const board_world::QueryMesh& source = metadata.meshes[index];
-        const std::size_t pool = static_cast<std::size_t>(source.pool);
-        const std::size_t first = source.triangle_range.start;
-        const std::size_t count = source.triangle_range.end - source.triangle_range.start;
-        pools[pool].push_back(Mesh{frame_of(source.local_to_world), frame_of(source.world_to_local),
-                                   Bounds{source.local_bounds.min, source.local_bounds.max}, source.matching_group,
-                                   std::span<const board_world::WorldTriangle>(triangles).subspan(first, count),
-                                   std::span<const std::uint16_t>(metadata.packed_surfaces).subspan(first, count)});
-    }
-    return lines::query_pools({pools[0], pools[1], metadata.island_flags == 3 ? std::span<const Mesh>(pools[2]) : std::span<const Mesh>{}},
-                              packet);
+    return output;
 }
 
 std::vector<ground_query::Edge> SceneService::edge_candidates(const ground_query::EdgeSearch& search) const {
@@ -737,7 +767,7 @@ std::vector<ground_query::Edge> SceneService::edge_candidates(const ground_query
 }
 std::array<std::optional<ground_query::LineHit>, 7> SceneService::query_lines(const ground_query::GroundQueryPacket& packet) const {
     // BoardWorld external lines (network / mod solids) are empty in single player.
-    return with_world_scene(*world, PrimaryEdges::normal({}, {}), {}, [&](const WorldScene& scene) { return scene.query_lines(packet); });
+    return WorldScene(*world, {}).query_lines(packet);
 }
 } // namespace ground_query_scene
 
