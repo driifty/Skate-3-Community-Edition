@@ -2,7 +2,9 @@ TRICK GUIDE DEMONSTRATION (2026-11-11, Claude side session, branch `trick-guide`
 build `.TESTING BUILDS\builds\trick-guide`, launcher `.TESTING BUILDS\trick-guide.bat`; playtest 654014 bug "trick guide is
 completely wrong": the port showed only the menu). Write-up with every TU3 address and R / I / H labels: research/TRICK_GUIDE.md.
 MERGED into main as 568385c on the user's "looks good merge it" (rebased onto 4888e48 first: Release build clean, ctest 171 / 171
-serial, hidden travel / grind-name / sky reruns; the merged tree is that tree), NOT pushed. Branch, worktree, test build and launcher kept.
+serial, hidden travel / grind-name / sky reruns; the merged tree is that tree), NOT pushed. Branch, worktree, test build and launcher removed on
+"Yes, clean up" (the worktree folder moved to the session scratchpad; the IDB copy research/private/tu3/symbols/sk83_tu3-trickguide.i64,
+its dumps and research/private/trick_guide/*.png screenshots are kept).
 - TU3: FrontEndState_TrickGuide (FE 14; OnEnter 82618A40, OnUpdate_CC 82619A20, SetNewTrickName 82619D38) sends
   NISManager::EnableTrickGuide / SetTrickGuideAnim (8285F598 / 8285F628) to the SceneManager, which plays the "ViewScene"
   (hash 0x7F298808) at the origin: the player's skater on the clip scene.big data/scene/trickguide/<anim>1.abin (db.big
