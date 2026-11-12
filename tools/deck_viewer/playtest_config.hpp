@@ -19,6 +19,13 @@
 //   online_speed_percent = 3.33   how much faster online_speed runs: 3.33 = TU3 online (62 Hz), 3.17 = the comp community's
 //                        S3Native menu (PS3 period 0x0194FC94 16666 -> 16154 us), 1.56 = their RPCS3 trainer byte (16410 us)
 //   debug_camera = off   on: F2 flies a debug camera on the controller; B / Esc spawns the skater there (main.cpp)
+//   speed_wobble_strength = 1   ==== speed wobble ==== HOST tuning (research/SPEED_WOBBLE.md): x on the board's speed wobble
+//                        (SpeedWobble 82C0DBE8's displacement through the mode's amplitude multiplier, and SpeedWobble+36 the
+//                        turn conditioner reads), 0 = none, 1 = TU3; 0..5. Above the start speed the steering tilt is still
+//                        halved at 0, as SpeedWobble does while active.
+//   speed_wobble_start = 0      m/s added to the speed the wobble starts at (the mode's activation term), 0 = TU3; -20..50
+//   speed_camera_shake = 1      x on the camera's speed shake (Iris::ShakeEffect 82E05800 AmplitudeMin / Max; the landing
+//                        impulse is not scaled), 0 = none, 1 = TU3; 0..5
 //   [controls] (==== controllers ====, skate3/input/pad_config.hpp)
 //   controller_profile =  a global profile name in _internal\input_configs\global (RPCS3's --input-config); empty = RPCS3's own
 //                        pick (per-game config, the active configuration, Default.yml), or automatic when there is no file
@@ -59,7 +66,13 @@ struct Config {
     std::optional<bool> pad_trace;                 // [controls]
     std::optional<bool> v10_bounce_pop;            // ==== v10 bounce pop ====
     std::optional<float> exposure_ev;              // ==== exposure ==== HOST, clamped to exposure_ev_min..max
+    std::optional<float> speed_wobble_strength;    // [dev] ==== speed wobble ==== 0..5
+    std::optional<float> speed_wobble_start;       // [dev] m/s, -20..50
+    std::optional<float> speed_camera_shake;       // [dev] 0..5
 };
+
+// ==== speed wobble ==== the [dev] tuning ranges (HOST; 1 / 0 / 1 = TU3).
+inline constexpr float speed_wobble_strength_max = 5.f, speed_wobble_start_min = -20.f, speed_wobble_start_max = 50.f, speed_camera_shake_max = 5.f;
 
 inline const char* default_text =
     "# Skate 3 Native playtest settings. Save this file and restart the game to apply them.\n"
@@ -103,7 +116,15 @@ inline const char* default_text =
     "# Debug camera (on / off): F2 flies a free camera with the controller (left stick moves, right stick looks,\n"
     "# RT / LT up / down, hold A faster, hold X slower). B or Esc puts you on your board there; F2 again goes back\n"
     "# without moving you.\n"
-    "debug_camera = off\n";
+    "debug_camera = off\n"
+    "# Speed wobble: how hard the board shakes side to side when you go very fast. 1 = the real game, 0 = no wobble,\n"
+    "# 0.5 = half, 2 = double (0 to 5).\n"
+    "speed_wobble_strength = 1\n"
+    "# How much faster (or slower, with a minus) you have to go before the wobble starts, in m/s. 0 = the real game\n"
+    "# (on Easy it starts between 22 and 30 m/s, depending on how tight your trucks are and how low you crouch). -20 to 50.\n"
+    "speed_wobble_start = 0\n"
+    "# Camera shake at speed: 1 = the real game, 0 = none, 0.5 = half (0 to 5). Landing shake stays as it is.\n"
+    "speed_camera_shake = 1\n";
 
 inline std::string trim(std::string s) {
     const auto not_space = [](unsigned char c) { return !std::isspace(c); };
@@ -181,6 +202,20 @@ inline Config load(const std::filesystem::path& path) {
             } catch (const std::exception&) {
                 std::cout << "CONFIG line " << number << ": exposure_ev needs a number of stops from -3 to 3 (0 = the game's picture), got \"" << value << "\"\n";
             }
+        } else if (key == "speed_wobble_strength" || key == "speed_wobble_start" || key == "speed_camera_shake") { // ==== speed wobble ==== [dev]
+            const bool start = key == "speed_wobble_start";
+            const float low = start ? speed_wobble_start_min : 0.f;
+            const float high = start ? speed_wobble_start_max : key == "speed_wobble_strength" ? speed_wobble_strength_max : speed_camera_shake_max;
+            try {
+                std::size_t used = 0;
+                const float number_value = std::stof(value, &used);
+                if (used != value.size() || !std::isfinite(number_value)) throw std::invalid_argument(value);
+                const float clamped = std::clamp(number_value, low, high);
+                if (clamped != number_value) std::cout << "CONFIG line " << number << ": " << key << ' ' << number_value << " is outside " << low << ".." << high << ", using " << clamped << '\n';
+                (start ? config.speed_wobble_start : key == "speed_wobble_strength" ? config.speed_wobble_strength : config.speed_camera_shake) = clamped;
+            } catch (const std::exception&) {
+                std::cout << "CONFIG line " << number << ": " << key << " needs a number from " << low << " to " << high << ", got \"" << value << "\"\n";
+            }
         } else {
             std::cout << "CONFIG line " << number << ": unknown setting \"" << key << "\"\n";
         }
@@ -193,7 +228,10 @@ inline Config load(const std::filesystem::path& path) {
               << ", controller_profile " << (config.controller_profile && !config.controller_profile->empty() ? *config.controller_profile : "(unset)")
               << ", pad_trace " << (config.pad_trace ? (*config.pad_trace ? "on" : "off") : "(unset)")
               << ", v10_bounce_pop " << (config.v10_bounce_pop ? (*config.v10_bounce_pop ? "on" : "off") : "(unset)")
-              << ", exposure_ev " << (config.exposure_ev ? std::to_string(*config.exposure_ev) : "(unset)") << '\n';
+              << ", exposure_ev " << (config.exposure_ev ? std::to_string(*config.exposure_ev) : "(unset)")
+              << ", speed_wobble_strength " << (config.speed_wobble_strength ? std::to_string(*config.speed_wobble_strength) : "(unset)")
+              << ", speed_wobble_start " << (config.speed_wobble_start ? std::to_string(*config.speed_wobble_start) : "(unset)")
+              << ", speed_camera_shake " << (config.speed_camera_shake ? std::to_string(*config.speed_camera_shake) : "(unset)") << '\n';
     return config;
 }
 

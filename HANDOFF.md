@@ -26,25 +26,28 @@ NOT merged, NOT pushed. Write-up with addresses and R / I labels: research/SPEED
   "The camera at speed". Two sources, both TU3 code and run the same in the port: the wobble steering the board (camera yaw
   ~1.2 deg p-p at ~4.3 Hz at 40 m/s) and Iris::ShakeEffect's speed shake (82E05800 / caller 82DFEE80 / settings 8252EDD0, raw VMX
   checked: amplitude 0.3 -> 6 between ~10 and 26 m/s, x4 rotation; port at 40 m/s sways yaw / pitch ~6 deg and 40 cm within ~1 s).
-  No port-vs-TU3 code difference found; no TU3 camera recording exists to measure retail's size. Waiting on the user: which
-  shake they mean (fast buzz vs slow sway); `--no-camera-shake` turns the speed shake off for a comparison.
-- WHERE IT STANDS (paused 2026-11-11 night, user: "note down where your at and well start off tommorow"). Branch speed-wobble =
-  main d2b340c + 7bca74d (diagnostic, CTest, research note) + 1251609 (camera research) + this checkpoint; not merged or pushed.
-  Worktree / build / launcher / IDA copy (research/private/tu3/symbols/sk83_tu3-speedwobble.i64 + speedwobble/ dumps and
-  speedwobble_*.py) / TU3 stretches (research/private/speed-wobble/) all kept. Physics wobble: DONE (matches TU3). Camera: OPEN.
-  START HERE TOMORROW:
-  1. Ask the user the open question: fast buzz (~4 Hz, from the board wobble, only above ~26 m/s) or slow sway (the speed shake,
-     grows from ~15 m/s), or have them play `.TESTING BUILDS\speed-wobble.bat --no-camera-shake` and say whether it goes away.
-  2. Slow sway: get retail's real size. Nothing on disk measures it (TU3 traces lack the camera; the retail cannonball clip's
-     rides are too short). Best route: add camera watches to the TU3Trace mod (tools/recomp_trace_mod, chains in tu3_trace.ini:
-     CameraMan+16 frame / +616 subject; ShakeEffect state = CameraMan+608/+612 objects; the GameCameraManager pointer chain
-     still has to be found, GameCameraManager::UpdateCameraManInstances 82DF68A0 starts from `this`) and ask the user for one
-     short recomp ride at 25-40 m/s. Then compare the camera with the port's `--camera-trace 1` on the same ride.
-     Unchecked TU3 inputs to look at first if retail is smaller: the shake's distance weight (|anchor - camera| > 3.4 m kills it;
-     82DFFD3C..FDE8 computes it), the anchor velocity Rig+224 (AnchorPoint::Update 82DF2950) the speed is read from.
-  3. Fast buzz: compare the camera's heading path with TU3 (compass 0 movement heading 82DF3770 deadzone, rig heading tracker,
-     the chase shots' SmoothingYaw / SmoothingDirection), same TU3Trace route for evidence.
-  Small extra seen on the way: the port reads the .shk samples from private/stock/data/camera (byte-identical copies) instead of
+  No port-vs-TU3 code difference found in the shake or the buzz path (TU3 subject = raw deck, compass blend 90 %/tick).
+- 2026-11-12: the user meant the fast buzz. TU3Trace now records the camera (tu3_trace.ini cam_* watches, CameraMan+16 frame via
+  `gm +4 * +8 * +A4 * +110 * +0 *`); the user's first ride (tu3-20261112-094126) only reached 22-27 m/s: there TU3's camera sways
+  and jitters MORE than the port (yaw fast rms 0.58 vs 0.11 deg, roll +-1.5 deg vs 0). Port difference found, NOT changed: the
+  drawn view (CameraRig::update) takes the orientation trackers, not the shaken frame.basis, so the shake's rotation / roll never
+  reaches the picture (only its translation does). The buzz band (35-45 m/s) is still unmeasured in TU3.
+- 2026-11-12, user: "i think the speed wobble is fine, but case were at higher res can we add a speed wobble config in the dev
+  section of the config file". Added config.ini [dev] (HOST tuning, defaults = TU3, bit for bit unchanged at the defaults):
+  `speed_wobble_strength = 1` (0..5: x the mode's amplitude multiplier and the SpeedWobble+36 the turn conditioner reads;
+  GraphSkater::set_speed_wobble_tuning), `speed_wobble_start = 0` (-20..50 m/s on the mode's activation term) and
+  `speed_camera_shake = 1` (0..5: x camera_shake/default AmplitudeMin / Max; landing impulse unscaled). Flags
+  `--speed-wobble-strength / --speed-wobble-start / --speed-camera-shake`; CTest playtest_config_exposure covers the keys.
+  Existing config.ini files don't get the lines (unset = TU3); new ones are written with them. Hidden 40 m/s rides with scratch
+  configs: defaults bit for bit the earlier run; strength 0.5 halves the wobble; start +20 never starts it; camera shake 0 =
+  `--no-camera-shake`. CORRECTION of the 2026-11-11 camera note: the board wobble does not reach the port's camera (camera
+  yaw 1.51 / 1.52 / 1.53 deg p-p at wobble full / half / off; 1.17 deg with the shake off, wobble or not), so
+  `speed_camera_shake` is the key that calms the camera (table in research/SPEED_WOBBLE.md "Tuning"). Release build of
+  `.TESTING BUILDS\builds\speed-wobble` clean, ctest 169/169 serial; the test build's own test-data\config.ini got the three
+  lines appended, speed-wobble.bat names them.
+- WHERE IT STANDS: physics wobble DONE (matches TU3), user calls it fine; tuning knobs in [dev]. Open only if the user asks again:
+  (1) a 35-45 m/s TU3 camera recording to measure the buzz, (2) whether to draw the shaken frame (TU3 does; makes the port
+  rougher). Small extra: the port reads the .shk samples from private/stock/data/camera (byte-identical copies) instead of
   miscload.big at run time (a RETAIL_DIRECT item).
 - Checked: fresh Release build of `.TESTING BUILDS\builds\speed-wobble` clean; ctest 169/169 serial (-j 1, speed_wobble_tu3
   included); hidden muted runs above (scratch profiles only). The launcher speed-wobble.bat (copies the playtest's SKATER.P,

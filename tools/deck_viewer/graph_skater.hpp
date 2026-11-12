@@ -537,6 +537,10 @@ public:
     // update (82BDF530) read this tick's reckoning, as in TU3; returns the frames for the caller's TickOutput copy.
     GrindReckoningFrames apply_grind_reckoning(const GrindReckoningCall& call);
     void set_truck_tightness(float tightness);      // Processed2760: the record's truck tightness (+8196)
+    // ==== speed wobble ==== HOST tuning (config.ini [dev], research/SPEED_WOBBLE.md): strength x the mode's amplitude multiplier
+    // and the SpeedWobble+36 the turn conditioner reads (0 = no wobble), start_offset m/s added to the mode's activation term.
+    // 1 / 0 = TU3.
+    void set_speed_wobble_tuning(float strength, float start_offset);
     void set_gesture_selections(const std::array<std::uint32_t, 4>& up_down_left_right); // the record's D-pad gestures (+8220..+8232)
     std::uint32_t checkpoint_stance() const;
     void request_checkpoint_stance(std::uint32_t foot);

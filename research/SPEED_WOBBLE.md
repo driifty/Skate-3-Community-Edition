@@ -150,7 +150,11 @@ Two things move the Low camera at speed. Both are in TU3's code and the port run
 1. **The board wobble itself.** The chase / road shots aim at the board (+0.9 m along the reckoning up) and head along
    compass 0, the damped travel direction (82DF3770; its deadzone shrinks to 0 at speed). With the wobble the trucks really
    steer, so the travel direction and the board's lateral position oscillate at the wobble frequency. Port, 40 m/s, 0.30
-   trucks, `--no-camera-shake`: camera yaw 1.17 deg / pitch 0.45 deg peak to peak at ~4.3 Hz (deck heading 2.9 deg).
+   trucks, `--no-camera-shake`: camera yaw 1.17 deg / pitch 0.45 deg peak to peak (15-tick high-pass; deck heading 2.9 deg).
+   **2026-11-12 correction (measured): the board wobble does not reach the port's camera.** The same deterministic ride with
+   the wobble at full / half / off (config.ini [dev], below) gives the same camera: yaw 1.51 / 1.52 / 1.53 deg p-p with the
+   speed shake, 1.17 / 1.17 deg without it (deck heading 2.91 / 1.43 / 0.03 deg). The 1.17 deg left with neither has another
+   source (not identified; not chased, the user called the wobble fine).
 2. **The speed shake** (`Iris::ShakeEffect`, a handheld-camera loop): `camera/1.shk` from miscload.big (136 keyframes of
    rotation xyz + position xyz; the port's private/stock copy is byte-identical to the retail entry), played at
    `DataFPS 90 x frequency` samples per second.
@@ -223,13 +227,40 @@ deck roll ~0.001 deg on the calm part). Calm part 1620..1686 (26.3 -> 25.0 m/s, 
   draws CameraMan+16, the shaken frame (82DFFEB0..FEBC). So the port's view has the shake only through the translation (Rig+320
   -> the positioner moves -> the trackers re-aim) and no roll at all. Not yet changed: it would make the port's camera rougher
   (towards TU3), and the user's complaint is the opposite, so the high-speed TU3 ride comes first.
-- Not covered yet: TU3 at 35-45 m/s, where the port's camera follows the board's ~4 Hz wobble (the "buzz" the user means).
+- Not covered yet: TU3 at 35-45 m/s (the band the user's "buzz" was in; the port's camera there does not follow the board's
+  wobble, see the 1. correction).
 
 No difference between the port and TU3's code was found in either path. Retail evidence for the camera is thin: the TU3
 traces have no camera fields, the DRK clips are Replay Editor footage, and `M:\videos\Videos\2026-10-29 18-04-46.mp4`
 (retail cannonball speed glitch, live camera) has only ~1.5 s rides after each landing at unknown speed; there the camera
 drifts ~2 deg in the last second with ~0.6 deg of high-pass jitter (registration of the background, 60 fps).
 `--no-camera-shake` turns the speed shake off in the port (HOST test switch).
+
+## Tuning: config.ini [dev] (HOST, 2026-11-12)
+
+User, 2026-11-12: "i think the speed wobble is fine, but case were at higher res can we add a speed wobble config in the dev
+section of the config file". Three keys (playtest_config.hpp; flags of the same names; unset = TU3, and the TU3 values leave
+the run bit for bit unchanged: the default-config ride's 135 WOBBLE lines and every camera / deck line match the run before
+the change):
+
+| Key | Range | What it scales |
+|---|---|---|
+| `speed_wobble_strength = 1` | 0..5 | the mode's amplitude multiplier (so the trucks' wobble) and the SpeedWobble+36 the turn conditioner reads (GraphSkater::set_speed_wobble_tuning). At 0 the steering tilt above the start speed is still halved, as SpeedWobble does while active. |
+| `speed_wobble_start = 0` | -20..50 m/s | added to the mode's activation term: moves the start (and end) speed |
+| `speed_camera_shake = 1` | 0..5 | camera_shake/default AmplitudeMin / Max (the speed shake); the landing impulse keeps its size |
+
+Hidden muted rides, 40 m/s flat (wobble_flat.txt, 0.30 trucks, scratch copies), ticks 75..140, 15-tick high-pass:
+
+| config | max \|wobble disp\| | wobble active ticks | deck heading p-p | camera yaw p-p | camera pitch p-p | camera - deck y p-p |
+|---|---|---|---|---|---|---|
+| defaults (1 / 0 / 1) | 0.0541 | 89 | 2.91 deg | 1.51 deg | 0.79 deg | 4.3 cm |
+| strength 0.5 | 0.0271 | 89 | 1.43 | 1.52 | 0.79 | 4.3 |
+| start +20 (starts at 45.9 m/s) | 0 | 0 | 0.03 | 1.53 | 0.79 | 4.3 |
+| camera shake 0 | 0.0541 | 89 | 2.91 | 1.17 | 0.46 | 0.8 |
+| start +20 and camera shake 0 | 0 | 0 | 0.03 | 1.17 | 0.46 | 0.8 |
+| (`--no-camera-shake`, 2026-11-11) | | | 2.91 | 1.17 | 0.45 | 0.9 |
+
+So `speed_camera_shake` is the key that calms the camera; `speed_wobble_strength` / `_start` change only the board.
 
 ## Open / not done
 
