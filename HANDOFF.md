@@ -1,8 +1,10 @@
 SPEED WOBBLE (2026-11-11, Claude side session, branch `speed-wobble` off main d2b340c, worktree `..\skate3-speed-wobble`, build
 `.TESTING BUILDS\builds\speed-wobble`, launcher `.TESTING BUILDS\speed-wobble.bat`; playtest 654014 bug "speed wobble is off").
 MERGED into main as bf06843 on the user's "Merge it" (rebased onto 8fb3158 first: Release build clean, ctest 169 / 169 serial,
-a hidden muted 40 m/s ride bit for bit the pre-rebase one), NOT pushed. Branch, worktree, test build and launcher kept (not
-asked to remove). Write-up with addresses and R / I labels: research/SPEED_WOBBLE.md.
+a hidden muted 40 m/s ride bit for bit the pre-rebase one), NOT pushed. Branch, worktree, test build and launcher removed on
+the user's "Remove them" (junctions unlinked first; main's private / work / research\private / src\generated intact). Kept:
+research/private/speed-wobble (the speed_wobble_tu3 CTest's TU3 stretches + analysis scripts) and the IDA copy
+research/private/tu3/symbols/sk83_tu3-speedwobble.i64 + speedwobble/ (deletable). Write-up: research/SPEED_WOBBLE.md.
 - Result: the port's speed wobble already runs TU3's code path and values and matches TU3's recordings; NO behaviour change.
   TU3: SpeedWobble 82C0DBE8 via UpdateSpeedWobble 82C03638 inside PhysicsGround::UpdateSkateboard 82D38800 (SteeringTilt ->
   wobble -> truck targets 82C040F0). Easy start speed = 22 + 5 x truck tightness (Processed2760, the CAS record's Trucks
