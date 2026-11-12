@@ -94,29 +94,59 @@ MyCareerTeam --menu-input "150:select|200:back,260:select|"`); `picker` = Career
 RTX 4070 Ti SUPER, while other sessions' viewers and builds (and the user's playtest) ran: single numbers are single runs,
 ranges are median (min - max). The cold-before column is from the first batch (same old code path, exe ab3).
 
-Playtest-layout copy (warm columns: warm pass 1 of the final batch; pass 2 was still running at this checkpoint):
+Playtest-layout copy (warm = two passes, interleaved old / new):
 
 | scenario | load | cold before | cold after | warm before | warm after |
 | --- | --- | --- | --- | --- | --- |
-| cas | 1. launch -> University | 11.3 | 7.7 | 7.7 | 7.2 |
-| cas | 2. cas_enter -> CreateSkater | 22.7 | 3.6 | 3.8 | 3.0 |
-| cas | 3. scene_leave -> University | 5.7 | 4.6 | 4.3 | 3.8 |
-| launch | 1. launch -> University | 34.5 | 22.5 | 8.4 (7.8-9.0) | 7.2 |
-| picker | 1. launch -> University | 11.5 | 8.1 | 8.1 | 6.7 |
-| picker | 2. picker_enter -> CreateSkater | 3.2 | 1.8 | 2.8 | 1.7 |
-| picker | 3. scene_leave -> University | 3.5 | 3.1 | 3.3 | 2.9 |
-| travel | 1. launch -> University | 12.3 | 10.5 | 8.4 | 7.1 |
-| travel | 2. travel -> DownTown | 9.3 | 8.1 | 8.0 | 7.1 |
-| travel | 3. travel -> Industrial | 26.8 | 6.9 | 7.3 | 5.6 |
-| travel | 4. travel -> MegaPark | 36.5 | 3.7 | 34.1 | 3.5 |
-| travel | 5. travel -> SanitariumDLC | 5.7 | 4.0 | 4.2 | 4.0 |
-| travel | 6. travel -> University | 6.4 | 6.0 | 5.1 | 5.4 |
+| cas | 1. launch -> University | 11.3 | 7.7 | 7.5 (7.3-7.7) | 9.6 (7.2-11.9) |
+| cas | 2. cas_enter -> CreateSkater | 22.7 | 3.6 | 3.7 (3.5-3.8) | 2.9 (2.8-3.0) |
+| cas | 3. scene_leave -> University | 5.7 | 4.6 | 4.3 (4.3-4.3) | 3.5 (3.3-3.8) |
+| launch | 1. launch -> University | 34.5 | 22.5 | 8.4 (7.8-9.0) | 6.8 (6.4-7.2) |
+| picker | 1. launch -> University | 11.5 | 8.1 | 8.3 (8.1-8.4) | 6.5 (6.2-6.7) |
+| picker | 2. picker_enter -> CreateSkater | 3.2 | 1.8 | 2.8 (2.8-2.9) | 1.6 (1.5-1.7) |
+| picker | 3. scene_leave -> University | 3.5 | 3.1 | 3.2 (3.2-3.3) | 2.9 (2.8-2.9) |
+| travel | 1. launch -> University | 12.3 | 10.5 | 7.9 (7.3-8.4) | 7.3 (7.1-7.5) |
+| travel | 2. travel -> DownTown | 9.3 | 8.1 | 7.2 (6.3-8.0) | 7.0 (7.0-7.1) |
+| travel | 3. travel -> Industrial | 26.8 | 6.9 | 6.6 (5.8-7.3) | 5.8 (5.6-6.0) |
+| travel | 4. travel -> MegaPark | 36.5 | 3.7 | 31.7 (29.4-34.1) | 3.5 (3.5-3.5) |
+| travel | 5. travel -> SanitariumDLC | 5.7 | 4.0 | 4.1 (4.0-4.2) | 3.8 (3.7-4.0) |
+| travel | 6. travel -> University | 6.4 | 6.0 | 5.1 (5.1-5.2) | 5.3 (5.2-5.4) |
 
-Dev tree (repo root, `.TESTING BUILDS\loading-times.bat`'s arguments, its caches in the shared `private\`): measured by
-batch3's second half; NOT yet tabulated at this checkpoint (logs: research/private/loading-times/runs-final, then the scratchpad).
+Dev tree (repo root, `.TESTING BUILDS\loading-times.bat`'s arguments, the shared `private\` caches). Its "cold before" is
+not cold: the shared `private\` already held an old-layout cache for these shaders from other sessions' builds (University,
+the set, Industrial, ...), so only the layouts it lacked compiled (MegaPark 20.3 s). "Cold after" is the first run with no
+`-L16384x64` file (21.0 s launch):
+
+| scenario | load | cold before | cold after | warm before | warm after |
+| --- | --- | --- | --- | --- | --- |
+| cas | 1. launch -> University | 7.3 | 7.5 | 7.6 (7.6-7.7) | 7.5 (6.3-8.8) |
+| cas | 2. cas_enter -> CreateSkater | 3.3 | 3.5 | 3.7 (3.6-3.7) | 2.6 (2.6-2.7) |
+| cas | 3. scene_leave -> University | 4.2 | 3.9 | 4.4 (4.4-4.4) | 4.2 (3.7-4.7) |
+| launch | 1. launch -> University | 7.4 | 21.0 | 10.1 (8.1-12.2) | 8.6 (7.5-9.7) |
+| picker | 1. launch -> University | 9.5 | 6.5 | 10.1 (10.0-10.2) | 9.7 (9.6-9.7) |
+| picker | 2. picker_enter -> CreateSkater | 3.9 | 1.5 | 4.4 (3.5-5.3) | 1.9 (1.6-2.2) |
+| picker | 3. scene_leave -> University | 4.9 | 2.9 | 4.2 (4.0-4.3) | 3.7 (3.4-4.1) |
+| travel | 1. launch -> University | 9.1 | 8.5 | 8.3 (7.7-8.9) | 6.7 (6.5-7.0) |
+| travel | 2. travel -> DownTown | 10.4 | 8.5 | 7.4 (7.0-7.7) | 7.0 (6.8-7.2) |
+| travel | 3. travel -> Industrial | 9.8 | 5.4 | 7.1 (6.7-7.5) | 5.5 (5.1-5.9) |
+| travel | 4. travel -> MegaPark | 20.3 | 3.6 | 16.4 (15.6-17.1) | 3.2 (2.9-3.5) |
+| travel | 5. travel -> SanitariumDLC | 4.0 | 3.6 | 4.6 (4.3-4.9) | 4.0 (3.8-4.1) |
+| travel | 6. travel -> University | 5.2 | 6.9 | 6.5 (6.5-6.6) | 5.1 (4.9-5.3) |
+
+Reading the tables: every load is the same or faster; the big wins are the first load of a layout (launch, Edit Skater,
+Industrial, MegaPark, DLC worlds) and MegaPark every time (old: ~16 s recompile + one loading frame per park piece). The
+launch rows carry the renderer start-up noise (vkCreateInstance 0.3 - 11.7 s, swapchain 0.2 - 6 s between runs on this
+PC): see `LOADING renderer_init` in the logs before comparing single launch numbers. The one row where "after" is higher
+(the copy's warm Edit Skater launch, median of 7.2 and 11.9 s): the 11.9 s run spent 5.5 s building the loading screen's
+placeholder window (0.9 s in the other run, renderer init 1.4 s), before any of this branch's code runs (the compile starts
+after the loading screen begins); its load proper ("viewer") was 3.9 s vs 4.5 s old.
+
+Validation (R): the travel chain (University -> DownTown -> Industrial -> MegaPark -> Sanitarium DLC -> University) with
+`--validation` (VK_LAYER_KHRONOS_validation, SDK 1.4.363) on the final exe: `validation_messages=0` in all 12 viewers.
 
 Logs and scripts: `research/private/loading-times/` (runs-batch1 = first batch incl. cold-before; runs-final = final exe;
-scripts/ run.sh, run_dev.sh, batch1.sh, batch3.sh, table3.py, launch_phases.py; user_last_run.log = the user's log, copied).
+validation_new_travel.log; scripts/ run.sh, run_dev.sh, batch1.sh, batch3.sh, batch4.sh, table3.py, launch_phases.py;
+user_last_run.log = the user's log, copied).
 
 ## 5. Other findings (not changed)
 
