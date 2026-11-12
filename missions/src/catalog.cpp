@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "skate3/missions/runtime.hpp"
+#include "skate3/io/long_path.hpp"
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -15,7 +16,7 @@ class Reader {
     std::vector<unsigned char> bytes_; std::size_t at_{};
 public:
     explicit Reader(const std::filesystem::path& p) {
-        std::ifstream f(p,std::ios::binary);if(!f)throw std::runtime_error("Mission bundle not found: "+p.string());
+        skate3::io::ifstream f(p,std::ios::binary);if(!f)throw std::runtime_error("Mission bundle not found: "+p.string());
         f.seekg(0,std::ios::end);const auto size=f.tellg();
         if(size<0||size>128*1024*1024)throw std::runtime_error("Mission bundle size invalid");
         f.seekg(0);bytes_.resize(static_cast<std::size_t>(size));f.read(reinterpret_cast<char*>(bytes_.data()),size);

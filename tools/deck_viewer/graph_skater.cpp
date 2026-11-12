@@ -9,6 +9,7 @@
 // No field is left unpublished: the families throw on absent producers.
 // Physics state is only read (const DeckLab&).
 #include "graph_skater.hpp"
+#include "skate3/io/long_path.hpp"
 #include "air_reckoning.hpp"
 #include "known_air.hpp"
 #include "anim_parts.hpp"
@@ -339,7 +340,7 @@ std::unique_ptr<GraphSkater> GraphSkater::load(const Paths& paths, const researc
     for (const auto& required : {stock / "anim" / "OnBoard.abin", stock / "state" / "ActionGraph_OnBoard.stategraph",
                                  stock / "state" / "MotionGraph_OnBoard.stategraph", stock / "joystick" / "skater.pat",
                                  paths.db_big})
-        if (!std::filesystem::exists(required)) {
+        if (!skate3::io::exists(required)) {
             why = "missing " + required.string();
             return nullptr;
         }
@@ -356,7 +357,7 @@ std::unique_ptr<GraphSkater> GraphSkater::load(const Paths& paths, const researc
             source, impl->graphs, collections, motion::load_motion_settings(collections, source->metadata()), "");
         impl->skater->evaluate_initial_pose();
         // ==== hands ==== Simulation::InitAnimation 82858810 loads both hand banks with the body's.
-        if (std::filesystem::exists(stock / "anim" / "SkaterLeftHand.abin") && std::filesystem::exists(stock / "anim" / "SkaterRightHand.abin"))
+        if (skate3::io::exists(stock / "anim" / "SkaterLeftHand.abin") && skate3::io::exists(stock / "anim" / "SkaterRightHand.abin"))
             impl->hands = HandAnimation::load(paths.asset_root);
         impl->part_map = research::AnimationPartMap::build(skater_profile, source->frames().bone_names,
                                                            research::reference_skater_spawn_candidate());

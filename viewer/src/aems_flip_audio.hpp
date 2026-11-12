@@ -7,6 +7,7 @@
 // EQ-chain/effect routing and shared AEMS buses are not ported here yet.
 #pragma once
 #include "shared_eq_bus0.hpp"
+#include "skate3/io/long_path.hpp"
 
 #include "collision_audio_assets.hpp"
 #include "grain_audio_output.hpp"
@@ -137,7 +138,7 @@ struct AemsTrickPcm {
 
 inline AemsTrickPcm load_aems_mono_wav(const std::filesystem::path& path, std::uint32_t want_rate,
                                        std::uint32_t want_frames) {
-    std::ifstream file(path, std::ios::binary);
+    skate3::io::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Missing decoded AEMS sample " + path.string());
     std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(file)), {});
     if (bytes.size() < 12 || std::memcmp(bytes.data(), "RIFF", 4) != 0 || std::memcmp(bytes.data() + 8, "WAVE", 4) != 0)
@@ -1520,7 +1521,7 @@ public:
         emitter_utility_patch_.post(utility_packet);
         common_startup_patch_.post(utility_packet);
         cloth_utility_patch_.post(utility_packet);
-        std::ifstream file(mixmap_path, std::ios::binary);
+        skate3::io::ifstream file(mixmap_path, std::ios::binary);
         if (!file) throw std::runtime_error("Missing MixMapSK8.mxb for trick audio: " + mixmap_path.string());
         std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(file)), {});
         mixmap_ = std::make_unique<MixMapRuntime>(MixMapRuntime::from_bytes(bytes));
@@ -2034,7 +2035,7 @@ public:
         for (std::size_t i = 0; i < banks_.size(); ++i) {
             auto& bank = banks_[i];
             const auto dir = root / kBanks[i];
-            std::ifstream f(dir / "bank.abk", std::ios::binary);
+            skate3::io::ifstream f(dir / "bank.abk", std::ios::binary);
             if (!f) throw std::runtime_error("Missing rolling AEMS bank " + (dir / "bank.abk").string());
             bank.bytes.assign(std::istreambuf_iterator<char>(f), {});
             bank.samples = load_aems_flip_samples(bank.bytes, dir, 0);

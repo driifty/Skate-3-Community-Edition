@@ -6,6 +6,7 @@
 # Independent of skate3_core (physics); the viewer consumes these targets.
 cmake_minimum_required(VERSION 3.24)
 project(skate3_animation LANGUAGES CXX)
+include_directories("${CMAKE_CURRENT_SOURCE_DIR}/../platform/include") # skate3::io long paths (research/LONG_PATHS.md)
 if(NOT CMAKE_CXX_STANDARD)
   set(CMAKE_CXX_STANDARD 20)
   set(CMAKE_CXX_STANDARD_REQUIRED ON)

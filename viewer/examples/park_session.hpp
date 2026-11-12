@@ -7,6 +7,7 @@
 //   - Save Park writes <profile>/SPARK_SKATER (INDEX, DDATA, <id>.H, <id>.B; MC02-wrapped like the Xbox container).
 // Evidence: research/PARK_EDITOR.md (flows), research/SAVE_PHOTOS_REPLAYS_PARKS.md 3.4 (formats).
 #include "skate3/assets/big_archive.hpp"
+#include "skate3/io/long_path.hpp"
 #include "skate3/assets/cas_sources.hpp"
 #include "skate3/assets/content_save.hpp"
 #include "skate3/assets/object_dropper.hpp"
@@ -75,7 +76,7 @@ inline void set_archives(const std::optional<std::filesystem::path>& game_big_di
     archives.clear();
     if (game_big_dir) {
         const auto parkassets = game_big_dir->parent_path() / "content/parkassets.big";
-        if (std::filesystem::exists(parkassets)) archives.push_back(parkassets);
+        if (skate3::io::exists(parkassets)) archives.push_back(parkassets);
     }
     try { for (const auto& big : sa::find_dlc_bigs()) archives.push_back(big); } catch (const std::exception&) {}
 }
@@ -172,7 +173,7 @@ inline std::vector<SavedEntry> list_saved() { // INDEX order (LoadAllIndexFilesF
             char name[16];
             std::snprintf(name, sizeof name, "%X.B", id);
             std::error_code ec;
-            e.written = std::filesystem::last_write_time(spark_dir / name, ec);
+            e.written = skate3::io::last_write_time(spark_dir / name, ec);
             out.push_back(std::move(e));
         }
     } catch (const std::exception& e) { std::cout << "PARK saves unreadable (" << spark_dir.string() << "): " << e.what() << '\n'; }

@@ -1,4 +1,5 @@
 #include "skate3/render/vk_renderer.hpp"
+#include "skate3/io/long_path.hpp"
 #include "skate3/render/png_writer.hpp"
 #include "skate3/assets/xenos_texture.hpp"
 #include <windows.h>
@@ -2818,7 +2819,7 @@ struct VulkanRenderer::Impl {
         std::vector<char> data;
         constexpr std::uint64_t magic=0x3148434143333353ull;
         try {
-            std::ifstream file(map_cache_path(),std::ios::binary|std::ios::ate);
+            skate3::io::ifstream file(map_cache_path(),std::ios::binary|std::ios::ate);
             const auto size=file?static_cast<std::streamoff>(file.tellg()):0;
             if(size>=static_cast<std::streamoff>(24+sizeof(VkPipelineCacheHeaderVersionOne))&&static_cast<std::uint64_t>(size-24)<=map_cache_limit) {
                 std::array<std::uint64_t,3> envelope{};file.seekg(0);
@@ -2850,11 +2851,11 @@ struct VulkanRenderer::Impl {
             if(vkGetPipelineCacheData(device,map_pipeline_cache,&size,data.data())!=VK_SUCCESS)return;
             data.resize(size);
             const std::array<std::uint64_t,3> envelope{0x3148434143333353ull,size,cache_hash(data)};
-            if(!std::filesystem::is_directory("private"))return;
+            if(!skate3::io::is_directory("private"))return;
             const auto destination=map_cache_path();
             auto temp=destination;temp+="."+std::to_string(GetCurrentProcessId())+".tmp";
-            {std::ofstream file(temp,std::ios::binary|std::ios::trunc);file.write(reinterpret_cast<const char*>(envelope.data()),24);file.write(data.data(),static_cast<std::streamsize>(size));file.close();if(!file)return;}
-            if(!MoveFileExW(temp.c_str(),destination.c_str(),MOVEFILE_REPLACE_EXISTING)) {std::error_code ec;std::filesystem::remove(temp,ec);}
+            {skate3::io::ofstream file(temp,std::ios::binary|std::ios::trunc);file.write(reinterpret_cast<const char*>(envelope.data()),24);file.write(data.data(),static_cast<std::streamsize>(size));file.close();if(!file)return;}
+            if(!MoveFileExW(skate3::io::long_path(temp).c_str(),skate3::io::long_path(destination).c_str(),MOVEFILE_REPLACE_EXISTING)) {std::error_code ec;skate3::io::remove(temp,ec);}
             else std::cout<<"LOADING pipeline_cache saved bytes="<<size<<'\n';
         }catch(...){ /* Optional optimization; no gameplay dependency. */ }
     }

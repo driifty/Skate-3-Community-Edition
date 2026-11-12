@@ -1,4 +1,5 @@
 #include "skate3/deck_lab.hpp"
+#include "skate3/io/long_path.hpp"
 #include "skate3/body_update.hpp"
 #include "skate3/joint_builder.hpp"
 #include "feature_vmx.hpp"
@@ -45,7 +46,7 @@ WorldQueryBox swept_volume_box(const GpInstance& gp,const BodyWords& body,QueryO
 }
 }
 DeckProfile read_deck_profile(const std::filesystem::path& path){
-    std::ifstream in(path,std::ios::binary);char magic[8];in.read(magic,8);
+    skate3::io::ifstream in(path,std::ios::binary);char magic[8];in.read(magic,8);
     const bool motion=std::string_view(magic,8)=="S3DECK04";
     const bool jump=motion||std::string_view(magic,8)=="S3DECK03";
     const bool board=jump||std::string_view(magic,8)=="S3DECK02";

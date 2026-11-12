@@ -76,3 +76,10 @@ and `HANDOFF.md` before substantive work. Claude reads the same files through
   game builds itself at runtime from the retail files are fine. Where a
   converted input still exists, add a direct reader instead of a new
   converted file, and list any remaining one in `research/RETAIL_DIRECT.md`.
+- Open files through `skate3::io` (`platform/include/skate3/io/long_path.hpp`):
+  its ifstream / ofstream / filesystem calls use `\\?\` paths, so the game
+  runs from any folder depth (Windows' 260-character limit). Wrap Win32 / CRT
+  path arguments in `skate3::io::long_path(p).c_str()`. The ctest
+  `long_paths_runtime_opens` lists plain opens in shipped code;
+  `skate3_long_paths_check <repo> --fix` rewrites them
+  (`research/LONG_PATHS.md`).

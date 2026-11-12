@@ -2,6 +2,7 @@
 // ==== Create-A-Skater / DLC ==== the base createacharacter.big plus the DLC packs' bigs, and the cas_db TU3 picks from them
 // (cas_sources.hpp has the TU3 evidence; side-session notes cas-dlc.md the data survey).
 #include "skate3/assets/cas_sources.hpp"
+#include "skate3/io/long_path.hpp"
 #include "skate3/assets/native_unlock_save.hpp"
 #include <algorithm>
 #include <array>
@@ -32,7 +33,7 @@ std::string trim(std::string_view s) {
 std::filesystem::path up(const std::filesystem::path& relative) {
     std::error_code ec;
     for (auto dir = std::filesystem::absolute(".", ec);; dir = dir.parent_path()) {
-        if (std::filesystem::exists(dir / relative, ec)) return dir / relative;
+        if (skate3::io::exists(dir / relative, ec)) return dir / relative;
         if (dir == dir.parent_path()) return {};
     }
 }
@@ -91,26 +92,26 @@ void set_dlc_root(std::filesystem::path root) {
 std::vector<std::filesystem::path> dlc_bigs_in(const std::filesystem::path& given) {
     std::vector<std::filesystem::path> out;
     std::error_code ec;
-    if (given.empty() || !std::filesystem::is_directory(given, ec)) return out;
+    if (given.empty() || !skate3::io::is_directory(given, ec)) return out;
     auto root = given;
     // a Xenia content folder above the packs: <content>/0000000000000000/454108E6/00000002 (title 454108E6, type 2 = marketplace)
     for (const auto* sub : {"0000000000000000/454108E6/00000002", "454108E6/00000002", "00000002"})
-        if (std::filesystem::is_directory(root / sub, ec)) { root /= sub; break; }
+        if (skate3::io::is_directory(root / sub, ec)) { root /= sub; break; }
     const auto add_bigs = [&](const std::filesystem::path& dir) {
         std::error_code walk;
-        for (std::filesystem::directory_iterator it(dir, walk), end; !walk && it != end; it.increment(walk)) {
+        for (skate3::io::directory_iterator it(dir, walk), end; !walk && it != end; it.increment(walk)) {
             std::error_code type;
             if (!it->is_regular_file(type)) continue;
             auto ext = it->path().extension().string();
             for (auto& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-            if (ext == ".big") out.push_back(it->path());
+            if (ext == ".big") out.push_back(dir / it->path().filename()); // the plain form (it->path() is the long one)
         }
     };
     add_bigs(root);
     std::error_code walk;
-    for (std::filesystem::directory_iterator it(root, walk), end; !walk && it != end; it.increment(walk)) {
+    for (skate3::io::directory_iterator it(root, walk), end; !walk && it != end; it.increment(walk)) {
         std::error_code type;
-        if (it->is_directory(type)) add_bigs(it->path());
+        if (it->is_directory(type)) add_bigs(root / it->path().filename());
     }
     std::sort(out.begin(), out.end());
     return out;
@@ -249,7 +250,7 @@ std::filesystem::path find_createacharacter_big(const std::filesystem::path& gam
         candidates.emplace_back(c);
     candidates.push_back(up("skate 3 data/game/data/content/createacharacter.big"));
     for (const auto& c : candidates)
-        if (!c.empty() && std::filesystem::exists(c, ec)) return c;
+        if (!c.empty() && skate3::io::exists(c, ec)) return c;
     return {};
 }
 
@@ -273,7 +274,7 @@ std::filesystem::path find_cas_game_file(std::string_view relative, const std::f
     if (const auto raw = up("skate 3 data/game/data"); !raw.empty()) roots.push_back(raw);
     std::error_code ec;
     for (const auto& root : roots)
-        if (!root.empty() && std::filesystem::is_regular_file(root / relative, ec)) return root / relative;
+        if (!root.empty() && skate3::io::is_regular_file(root / relative, ec)) return root / relative;
     return {};
 }
 
@@ -290,7 +291,7 @@ std::shared_ptr<const CasSources> cas_sources() {
         cac = g_createacharacter;
     }
     std::error_code ec;
-    if (cac.empty() || !std::filesystem::exists(cac, ec)) cac = find_createacharacter_big();
+    if (cac.empty() || !skate3::io::exists(cac, ec)) cac = find_createacharacter_big();
     if (cac.empty()) { std::cout << "CAS_SOURCES no createacharacter.big found\n"; return nullptr; }
     try {
         const auto root = dlc_root();

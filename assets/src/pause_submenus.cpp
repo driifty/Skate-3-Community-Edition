@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Native sides of the pause crossbar's offline submenus (evidence: research/PAUSE_SUBMENUS.md).
 #include "skate3/assets/pause_submenus.hpp"
+#include "skate3/io/long_path.hpp"
 #include "skate3/assets/apt_script.hpp"
 #include "skate3/assets/attrib_vlt.hpp"
 #include "skate3/assets/game_data.hpp"
@@ -19,7 +20,7 @@ namespace skate3::assets {
 namespace {
 std::vector<std::vector<std::string>> read_records(const std::filesystem::path& file) {
     std::vector<std::vector<std::string>> out;
-    std::ifstream in(file);
+    skate3::io::ifstream in(file);
     for (std::string line; std::getline(in, line);) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
         if (line.empty()) continue;
@@ -73,7 +74,7 @@ TrickGuideScreen::TrickGuideScreen(std::shared_ptr<const AptMovieContext> movie)
 // tricks = the scoring_trick collections whose MenuCategory names it, sorted by Hash_F9E5D2F69066E925 (then by key).
 bool TrickGuideScreen::load_db() {
     std::error_code ec;
-    if (db_big.empty() || !std::filesystem::is_regular_file(db_big, ec)) return false;
+    if (db_big.empty() || !skate3::io::is_regular_file(db_big, ec)) return false;
     try {
         const auto db = load_attrib_database(db_big);
         constexpr std::uint64_t kTitle = 0x7296FFD6010D73EFull, kDesc = 0x273DF7D4EE7A4C1Cull, kSubs = 0x57035D975F71D506ull,
@@ -374,7 +375,7 @@ std::optional<AptValue> ExtrasScreen::native(std::string_view object, std::strin
 CreditsScreen::CreditsScreen(std::shared_ptr<const AptMovieContext> movie) : RetailScreen(std::move(movie), "Credits", {"FECredits"}) {}
 void CreditsScreen::load() { // cCreditsManager::ExtractCreditEntry 0x82D07C40
     lines_.clear();
-    std::ifstream in(data_dir / "credits.txt");
+    skate3::io::ifstream in(data_dir / "credits.txt");
     for (std::string line; std::getline(in, line);) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
         const auto q0 = line.find('"'), q1 = line.rfind('"');
@@ -753,8 +754,8 @@ void TeamManagementScreen::on_prepare() {
 }
 void TeamManagementScreen::save() const {
     std::error_code ec;
-    std::filesystem::create_directories(save_path.parent_path(), ec);
-    std::ofstream out(save_path, std::ios::trunc);
+    skate3::io::create_directories(save_path.parent_path(), ec);
+    skate3::io::ofstream out(save_path, std::ios::trunc);
     out << "name\t" << team_name_ << "\nlogo\t" << logo_asset_ << "\nplayer\t" << player_name << '\n';
     if (!profile) return;
     try {
@@ -1038,16 +1039,16 @@ void CommonBrowserScreen::on_prepare() { // the saved parks, read again on every
         const auto stem = r[3].starts_with("DIST_") ? r[3].substr(5) : r[3];
         const auto layout = parks_dir / (stem + ".layout"), saved = parks_dir / (stem + ".name");
         std::error_code ec;
-        const bool named = std::filesystem::exists(saved, ec);
-        if (!named && (!std::filesystem::exists(layout, ec) || std::filesystem::file_size(layout, ec) == 0)) continue;
+        const bool named = skate3::io::exists(saved, ec);
+        if (!named && (!skate3::io::exists(layout, ec) || skate3::io::file_size(layout, ec) == 0)) continue;
         // [13] the saved date (0x825B7AF0: gmtime of the save, month / day / year outside Europe)
         const auto& dated = named ? saved : layout;
-        const auto written = std::chrono::clock_cast<std::chrono::system_clock>(std::filesystem::last_write_time(dated, ec));
+        const auto written = std::chrono::clock_cast<std::chrono::system_clock>(skate3::io::last_write_time(dated, ec));
         const std::chrono::year_month_day day{std::chrono::floor<std::chrono::days>(written)};
         char date[32];
         std::snprintf(date, sizeof date, "%u/%u/%d", static_cast<unsigned>(day.month()), static_cast<unsigned>(day.day()), static_cast<int>(day.year()));
         std::string name;
-        if (named) std::getline(std::ifstream(saved) >> std::ws, name);
+        if (named) std::getline(skate3::io::ifstream(saved) >> std::ws, name);
         parks_.push_back({r[1], r[2], r[3], date, name});
     }
 }

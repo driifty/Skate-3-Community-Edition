@@ -4,6 +4,7 @@
 #pragma once
 
 #include "grain_audio_assets.hpp"
+#include "skate3/io/long_path.hpp"
 #include "mixmap_runtime.hpp"
 #include "audio_capture.hpp"
 
@@ -212,7 +213,7 @@ class BoardRollingAudio {
 
     static std::unique_ptr<MixMapRuntime> load_mixmap(const std::filesystem::path& db_big) {
         const auto path = db_big.parent_path().parent_path() / "audio" / "MixMapSK8.mxb";
-        std::ifstream stream(path, std::ios::binary);
+        skate3::io::ifstream stream(path, std::ios::binary);
         if (!stream) return {};
         std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
         return std::make_unique<MixMapRuntime>(MixMapRuntime::from_bytes(bytes));

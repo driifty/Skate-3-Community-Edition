@@ -2,6 +2,7 @@
 // Create-A-Skater: a port of TU3's Sk8::FE::FrontEndState_CaC (FE state 15) and the part database / record / filters it reads.
 // Every rule names its TU3 function; research/CREATE_A_SKATER.md has the evidence. HOST stand-ins are marked.
 #include "skate3/assets/create_skater.hpp"
+#include "skate3/io/long_path.hpp"
 #include "skate3/assets/apt_script.hpp"
 #include "skate3/assets/attrib_vlt.hpp"
 #include "skate3/assets/cas_parts.hpp"
@@ -311,7 +312,7 @@ bool PartDb::load_recipe(std::span<const std::uint8_t> recipe, std::vector<int> 
     return !parts.empty();
 }
 bool PartDb::load(const std::filesystem::path& file) {
-    std::ifstream in(file);
+    skate3::io::ifstream in(file);
     if (!in) return false;
     clear();
     std::string line;
@@ -337,7 +338,7 @@ bool PartDb::load(const std::filesystem::path& file) {
 }
 
 bool AttribDb::load(const std::filesystem::path& file) {
-    std::ifstream in(file);
+    skate3::io::ifstream in(file);
     if (!in) return false;
     all_.clear();
     std::string line;
@@ -386,7 +387,7 @@ std::string AttribDb::field(const Collection& c, std::string_view name) const {
 }
 
 bool Record::load(const std::filesystem::path& file, const PartDb& db) {
-    std::ifstream in(file);
+    skate3::io::ifstream in(file);
     if (!in) return false;
     installed.fill(-1);
     stamps.clear();
@@ -418,8 +419,8 @@ bool Record::load(const std::filesystem::path& file, const PartDb& db) {
     return true;
 }
 void Record::save(const std::filesystem::path& file, const PartDb& db) const {
-    std::filesystem::create_directories(file.parent_path());
-    std::ofstream out(file);
+    skate3::io::create_directories(file.parent_path());
+    skate3::io::ofstream out(file);
     out << "male\t" << (male ? 1 : 0) << '\n';
     for (int s = 0; s < slot_count; ++s)
         if (const int i = installed[static_cast<std::size_t>(s)]; i >= 0)
@@ -1107,7 +1108,7 @@ bool cac::record_to_save(const Record& r, CacRecordData& d, const PartDb& db, co
 
 bool CasSession::saved() const {
     std::error_code ec;
-    if (from_save || std::filesystem::exists(record_path, ec)) return true;
+    if (from_save || skate3::io::exists(record_path, ec)) return true;
     if (!profile) return false;
     try {
         const auto cac = profile->skaters();
@@ -1228,7 +1229,7 @@ bool CasSession::ensure_loaded() {
         std::cout << "CAS_SAVE the profile's skater is not used: " << e.what() << '\n';
     }
     if (!have && record.load(record_path, parts)) {
-        std::ifstream txt(record_path);
+        skate3::io::ifstream txt(record_path);
         for (std::string line; std::getline(txt, line);) {
             if (!line.empty() && line.back() == '\r') line.pop_back();
             const auto c = split(line, '\t');
@@ -1258,7 +1259,7 @@ bool CasSession::ensure_loaded() {
     }
     if (!have) { // first run: the profile tools/cas/cas_setup.py wrote (the default skater)
         record = defaults;
-        std::ifstream profile_txt(record_path.parent_path() / "profile.txt");
+        skate3::io::ifstream profile_txt(record_path.parent_path() / "profile.txt");
         for (std::string line; std::getline(profile_txt, line);) {
             std::istringstream in(line);
             std::string tag, slot, model, material;

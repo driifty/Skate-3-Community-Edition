@@ -28,6 +28,7 @@
 //                                   drops 1 m above it, facing +Z) instead of the map spawn
 // Buttons OR together; the last stick/trigger write for a tick wins.
 #include <algorithm>
+#include "skate3/io/long_path.hpp"
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -54,7 +55,7 @@ public:
     using PatternLookup = std::function<std::optional<std::vector<std::array<float, 2>>>(const std::string& file, const std::string& name)>;
 
     static ScriptInput read(const std::filesystem::path& path, const PatternLookup& lookup) {
-        std::ifstream in(path);
+        skate3::io::ifstream in(path);
         if (!in) throw std::runtime_error("Cannot read script " + path.string());
         ScriptInput script;
         std::string line;
@@ -156,7 +157,7 @@ public:
     const std::vector<std::pair<std::uint64_t, Launch>>& launches() const { return launches_; }
     // The spawn line alone, before the patterns are available (the viewer places the deck first).
     static std::optional<std::array<float, 3>> read_spawn(const std::filesystem::path& path) {
-        std::ifstream in(path);
+        skate3::io::ifstream in(path);
         std::string line;
         while (std::getline(in, line)) {
             if (const auto hash = line.find('#'); hash != std::string::npos) line.resize(hash);

@@ -1,4 +1,5 @@
 #include "skate3/assets/skater_model.hpp"
+#include "skate3/io/long_path.hpp"
 #include <fstream>
 #include <limits>
 #include <stdexcept>
@@ -36,7 +37,7 @@ public:
     }
     std::uint64_t remaining() const { return remaining_; }
 private:
-    std::ifstream in_;
+    skate3::io::ifstream in_;
     std::uint64_t remaining_{};
 };
 

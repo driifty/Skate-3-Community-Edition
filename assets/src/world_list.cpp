@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // See world_list.hpp (tools/mission_data/prepare_district.py's worlds.tsv rules).
 #include "skate3/assets/world_list.hpp"
+#include "skate3/io/long_path.hpp"
 #include "skate3/assets/apt_localization.hpp"
 #include "skate3/assets/attrib_vlt.hpp"
 #include "skate3/assets/big_archive.hpp"
@@ -121,12 +122,12 @@ std::vector<WorldRow> load_world_rows(const std::filesystem::path& data_dir, con
     {
         std::vector<std::filesystem::path> files;
         std::error_code ec;
-        for (auto it = std::filesystem::recursive_directory_iterator(data_dir / "content" / "global_locators", ec);
-             !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec))
+        for (auto it = skate3::io::recursive_directory_iterator(data_dir / "content" / "global_locators", ec);
+             !ec && it != skate3::io::recursive_directory_iterator(); it.increment(ec))
             if (it->is_regular_file() && lower(it->path().extension().string()) == ".rx2") files.push_back(it->path());
         std::sort(files.begin(), files.end());
         for (const auto& f : files) {
-            std::ifstream in(f, std::ios::binary);
+            skate3::io::ifstream in(f, std::ios::binary);
             const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
             add_locators(f.generic_string(), bytes);
         }

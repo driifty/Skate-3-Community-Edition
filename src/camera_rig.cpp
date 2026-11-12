@@ -1,6 +1,7 @@
 // C++ port of the Skate 3 normal-camera candidate (Rust: skate-core/src/camera/*, skate-game/src/camera/*). Collision queries,
 // avoidance, shake and drop prediction follow the candidate; see research/CAMERA.md for remaining native-parity gaps.
 #include "skate3/camera_rig.hpp"
+#include "skate3/io/long_path.hpp"
 #include "skate3/camera_compass.hpp" // ==== camera ==== exact compass headings 6 / 7 / 8
 #include <algorithm>
 #include <bit>
@@ -249,7 +250,7 @@ ShotDefinition shot_from(const std::string& name, const Col& c) {
 } // namespace
 
 CameraProfile CameraProfile::read(const std::filesystem::path& path) {
-    std::ifstream in(path);
+    skate3::io::ifstream in(path);
     std::string line;
     if (!in || !std::getline(in, line) || line.rfind("S3CAM01", 0) != 0) throw std::runtime_error("camera profile: need S3CAM01 " + path.string());
     std::map<std::string, Col> cols;
@@ -1632,7 +1633,7 @@ CameraRig::~CameraRig() = default;
 void CameraRig::set_collision(CameraCollisionFn fn) { impl_->collision = std::move(fn); }
 void CameraRig::set_shake_samples(int index, const std::vector<std::array<float, 8>>& rows) { if (index == 0 || index == 1) impl_->shake_samples[index] = ShakeSamples::from_rows(rows); }
 bool CameraRig::load_shake_file(int index, const std::filesystem::path& path) {
-    std::ifstream in(path);
+    skate3::io::ifstream in(path);
     std::size_t count = 0;
     if (!in || !(in >> count) || count == 0) return false;
     std::vector<std::array<float, 8>> rows(count);

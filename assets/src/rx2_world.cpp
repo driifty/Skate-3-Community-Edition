@@ -11,6 +11,7 @@
 //  - Dictionary/subreference resolution, material per-entry table and type-word decoding
 //    are new here; layouts and evidence in docs/rendering/RX2_WORLD.md.
 #include "skate3/assets/rx2_world.hpp"
+#include "skate3/io/long_path.hpp"
 #include "skate3/assets/big_archive.hpp"
 #include <algorithm>
 #include <bit>
@@ -766,7 +767,7 @@ float bef(const std::uint8_t* p) { return std::bit_cast<float>(be32(p)); }
 
 // One open handle for a batch of range reads of stored entries.
 struct RangeReader {
-    std::ifstream in;
+    skate3::io::ifstream in;
     explicit RangeReader(const std::filesystem::path& p) : in(p, std::ios::binary) {
         if (!in) throw std::runtime_error("World: cannot open " + p.string());
     }

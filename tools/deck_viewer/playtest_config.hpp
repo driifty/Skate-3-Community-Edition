@@ -34,6 +34,7 @@
 // Lines are `key = value`; `#` / `;` start a comment; `[section]` lines are headings only. Unknown keys and bad values are
 // reported (CONFIG lines) and ignored.
 #include <algorithm>
+#include "skate3/io/long_path.hpp"
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -142,9 +143,9 @@ inline std::optional<bool> parse_bool(std::string v) {
 
 inline Config load(const std::filesystem::path& path) {
     Config config;
-    std::ifstream in(path);
+    skate3::io::ifstream in(path);
     if (!in) {
-        std::ofstream out(path);
+        skate3::io::ofstream out(path);
         if (out) out << default_text;
         std::cout << "CONFIG " << path.string() << (out ? " not found: written with the defaults\n" : " not found (and not writable): defaults\n");
         in.open(path);
@@ -253,7 +254,7 @@ inline std::string format_exposure_ev(float ev) {
 inline bool save_exposure_ev(const std::filesystem::path& path, float ev) {
     std::vector<std::string> lines;
     {
-        std::ifstream in(path, std::ios::binary);
+        skate3::io::ifstream in(path, std::ios::binary);
         if (!in) {
             std::cout << "CONFIG " << path.string() << ": not readable, exposure_ev not saved\n";
             return false;
@@ -305,7 +306,7 @@ inline bool save_exposure_ev(const std::filesystem::path& path, float ev) {
     std::filesystem::path temp = path;
     temp += ".tmp";
     {
-        std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+        skate3::io::ofstream out(temp, std::ios::binary | std::ios::trunc);
         for (const auto& line : lines) out << line << '\n';
         if (!out) {
             std::cout << "CONFIG " << temp.string() << ": not writable, exposure_ev not saved\n";
@@ -313,9 +314,9 @@ inline bool save_exposure_ev(const std::filesystem::path& path, float ev) {
         }
     }
     std::error_code error;
-    std::filesystem::rename(temp, path, error);
+    skate3::io::rename(temp, path, error);
     if (error) {
-        std::filesystem::remove(temp, error);
+        skate3::io::remove(temp, error);
         std::cout << "CONFIG " << path.string() << ": could not replace the file, exposure_ev not saved\n";
         return false;
     }

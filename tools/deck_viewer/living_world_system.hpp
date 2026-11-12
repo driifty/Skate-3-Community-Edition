@@ -29,6 +29,7 @@
 // lane change / parking decisions, the vision quad width, traffic lights (TU3: 4 global, 17 s cycle) and vehicle ground
 // fit (TU3: 3 rays; here: the road curve's height).
 #include "living_world.hpp"
+#include "skate3/io/long_path.hpp"
 #include "living_world_nav.hpp"
 #include "presentation_helpers.hpp"
 
@@ -189,27 +190,27 @@ public:
         if (census_) {
             for (const auto& recipe : census_->recipes(false)) {
                 const auto model = pedestrian_dir / (recipe + ".s3skater");
-                if (std::filesystem::exists(model) && peds_.size() < policy.pedestrian_cap) {
+                if (skate3::io::exists(model) && peds_.size() < policy.pedestrian_cap) {
                     peds_.push_back({recipe, model});
                     peds_.back().look.model = census_->look(recipe);
                     // The recipe's LOD 2 (livingworld recipes `<lod idx=0|2>`, tools/livingworld/convert_peds.py <recipe>.lod2.s3skater).
-                    if (const auto lod2 = pedestrian_dir / (recipe + ".lod2.s3skater"); std::filesystem::exists(lod2)) peds_.back().lod2_model = lod2;
+                    if (const auto lod2 = pedestrian_dir / (recipe + ".lod2.s3skater"); skate3::io::exists(lod2)) peds_.back().lod2_model = lod2;
                 }
             }
             if (roads_)
                 for (const auto& recipe : census_->recipes(true)) {
                     const auto model = vehicle_dir / (recipe + ".s3skater");
-                    if (std::filesystem::exists(model) && cars_.size() < policy.vehicle_cap) { cars_.push_back({recipe, model}); cars_.back().look.model = census_->look(recipe); }
+                    if (skate3::io::exists(model) && cars_.size() < policy.vehicle_cap) { cars_.push_back({recipe, model}); cars_.back().look.model = census_->look(recipe); }
                 }
         }
-        if (std::filesystem::exists(board))
+        if (skate3::io::exists(board))
             for (std::size_t k = 0; k < policy.ambient_ai && k < ai_skaters.size(); ++k) ais_.push_back({ai_skaters[k], board});
         // Call Skater: up to 3 reserved recipes (the living-world SkateWith slots, TU3 LivingMan+8). The ambient spawn pass
         // (AISkaterManager::UpdateAmbientSkatersSpawning 8245C548) accepts a slot recipe even with the Free Play AI option off.
-        if (std::filesystem::exists(board))
+        if (skate3::io::exists(board))
             for (std::size_t k = 0; k < called.size() && k < 3; ++k) { AiSlot slot{called[k], board}; slot.reserved = true; ais_.push_back(std::move(slot)); }
         // ==== missions ==== the follow-the-leader host character: a reserved slot that only start_leader places.
-        if (std::filesystem::exists(board) && !leader.empty()) { AiSlot slot{leader, board}; slot.reserved = slot.leader = true; ais_.push_back(std::move(slot)); }
+        if (skate3::io::exists(board) && !leader.empty()) { AiSlot slot{leader, board}; slot.reserved = slot.leader = true; ais_.push_back(std::move(slot)); }
     }
     // ==== missions ==== follow the leader. The leader rides `route` (challenge AI lines, challenge_ai_lines.hpp) link by
     // link from the head; at the last link's end it holds. False without a leader slot or skater bank.

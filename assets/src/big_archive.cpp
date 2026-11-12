@@ -2,6 +2,7 @@
 // EB BIG v3 / RefPack / chunkref reading adapted from MIT-licensed tooling,
 // Copyright (c) 2026 Skate 3 Custom Engine Layer contributors (via skate-3-rust-engine tools/owned_game).
 #include "skate3/assets/big_archive.hpp"
+#include "skate3/io/long_path.hpp"
 #include "skate3/assets/zlib_inflate.hpp"
 #include <algorithm>
 #include <cctype>
@@ -179,9 +180,9 @@ std::vector<std::uint8_t> refpack_decompress(std::span<const std::uint8_t> data,
 
 BigArchive::BigArchive(const std::filesystem::path& file) : path_(file) {
     std::error_code ec;
-    file_size_ = std::filesystem::file_size(file, ec);
+    file_size_ = skate3::io::file_size(file, ec);
     if (ec) big_fail(file.string() + ": cannot stat file");
-    std::ifstream in(file, std::ios::binary);
+    skate3::io::ifstream in(file, std::ios::binary);
     if (!in) big_fail(file.string() + ": cannot open file");
 
     std::vector<std::uint8_t> header(48);
@@ -269,7 +270,7 @@ const BigEntry* BigArchive::find(std::string_view query) const {
 }
 
 std::vector<std::uint8_t> BigArchive::read(const BigEntry& entry) const {
-    std::ifstream in(path_, std::ios::binary);
+    skate3::io::ifstream in(path_, std::ios::binary);
     if (!in) big_fail(path_.string() + ": cannot open file");
     in.seekg(static_cast<std::streamoff>(entry.offset));
     std::vector<std::uint8_t> packed(entry.stored_size);
@@ -291,7 +292,7 @@ std::vector<std::uint8_t> BigArchive::read(const BigEntry& entry) const {
 std::vector<std::uint8_t> BigArchive::read_range(const BigEntry& entry, std::uint64_t offset, std::uint64_t size) const {
     if (entry.compression != 0) big_fail(entry.path + ": range read of a compressed entry");
     if (offset > entry.stored_size || size > entry.stored_size - offset) big_fail(entry.path + ": range past the entry");
-    std::ifstream in(path_, std::ios::binary);
+    skate3::io::ifstream in(path_, std::ios::binary);
     if (!in) big_fail(path_.string() + ": cannot open file");
     in.seekg(static_cast<std::streamoff>(entry.offset + offset));
     std::vector<std::uint8_t> out(static_cast<std::size_t>(size));

@@ -7,6 +7,7 @@
 // says where TU3 reads it and whether the viewer supplies the same value (REF), an approximation (HOST) or nothing.
 #pragma once
 #include "graph_skater.hpp"
+#include "skate3/io/long_path.hpp"
 #include "scoring_retail.hpp"
 #include "state_selector.hpp"
 #include "trick_feed.hpp"
@@ -80,7 +81,7 @@ public:
     void set_units(int units) { units_ = units; }
     // --score-trace: one TSV row per scoring tick (diagnostics).
     void set_trace(const std::filesystem::path& p) {
-        trace_ = std::make_unique<std::ofstream>(p);
+        trace_ = std::make_unique<skate3::io::ofstream>(p);
         *trace_ << "tick\tphys\tfiltered\tcollector\tanim\tbits\tgrind\tseq\ttrick\thud\tmult\tline\tline_pts\tmomentum\tsession\tlanding\tland_side\tland_spin\thud_land\tevents\tanim_state\n";
     }
     bool loaded() const { return module_ != nullptr; }
@@ -458,7 +459,7 @@ private:
     int num_big_ = 0, num_context_ = 0, context_counter_ = 0, units_ = 0;
     bool dirty_ = false;
     bool clean_ = false, sketchy_ = false, was_teleporting_ = false;
-    std::unique_ptr<std::ofstream> trace_;
+    std::unique_ptr<skate3::io::ofstream> trace_;
 };
 
 } // namespace skate3::viewer::graph_skater

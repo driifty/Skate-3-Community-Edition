@@ -1,4 +1,5 @@
 #include "skate3/skater_spawn.hpp"
+#include "skate3/io/long_path.hpp"
 #include "skate3/rotation_probe.hpp"
 #include "listing_machine.hpp"
 #include <fstream>
@@ -64,7 +65,7 @@ SkaterSpawnOps reference_skater_spawn_candidate() { return {reference_joint_buil
 SkaterSpawnOps rust_policy_skater_spawn_candidate() { return {rust_policy_joint_build_candidate(), rust_dot4}; }
 
 SkaterRigPose SkaterRigPose::read(const std::filesystem::path& path) {
-    std::ifstream in(path);
+    skate3::io::ifstream in(path);
     std::string line;
     if (!std::getline(in, line) || line != "S3RIG01") throw std::runtime_error("Bad skater rig header");
     if (!std::getline(in, line) || line != "REFERENCE RIG_TPOSE") throw std::runtime_error("Skater rig must be RIG_TPOSE");

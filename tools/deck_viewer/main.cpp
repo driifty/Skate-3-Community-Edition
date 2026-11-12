@@ -10,6 +10,7 @@
 // targets as explicit HOST TEST input. The renderer is used only through
 // DebugViewer's public API.
 #include "skate3/deck_lab.hpp"
+#include "skate3/io/long_path.hpp"
 #include "skate3/viewer/debug_viewer.hpp"
 #include "skate3/viewer/scene_sun.hpp"
 #include <windows.h>
@@ -310,7 +311,7 @@ static void start_cas_photo(CasPhotoJob& job,const std::filesystem::path& big_di
     auto pose=viewer::host::cas_photo_pose(bank,job.spec.pose_animation,male?"CAC_MALE":"CAC_FEMALE",bones);
     job.locals=std::move(pose.locals);
     {char* e=nullptr;std::size_t n=0;if(_dupenv_s(&e,&n,"SKATE3_PHOTO_DUMP")==0&&e&&*e){ // HOST diagnostic: the pose's locals (bone t q s)
-        std::ofstream out(std::string(e)+".pose.txt");
+        skate3::io::ofstream out(std::string(e)+".pose.txt");
         for(std::size_t b=0;b<job.locals.size();++b){const auto& s=job.locals[b];out<<b<<' '<<bones[b];
             for(const float v:{s.translation[0],s.translation[1],s.translation[2],s.rotation[0],s.rotation[1],s.rotation[2],s.rotation[3],s.scale[0],s.scale[1],s.scale[2]})out<<' '<<v;out<<'\n';}
     }std::free(e);}
@@ -411,11 +412,11 @@ inline std::filesystem::path layout_path(const std::string& stem){return skate3:
 inline void save(const std::string& stem){
     if(world_spawner::map_bounds.count(stem))return; // ==== world spawner ==== an open world: its spawned DMOs are not saved (the null locator id, entry_exit.md 5.16); SKATER.P keeps the world objects
     const auto path=layout_path(stem);std::vector<std::string> keep;
-    {std::ifstream in(path);for(std::string line;std::getline(in,line);)if(!line.starts_with("dmo:")&&!line.empty())keep.push_back(line);}
+    {skate3::io::ifstream in(path);for(std::string line;std::getline(in,line);)if(!line.starts_with("dmo:")&&!line.empty())keep.push_back(line);}
     const auto it=drops.find(stem);
-    if(keep.empty()&&(it==drops.end()||it->second.empty())){std::error_code ec;std::filesystem::remove(path,ec);return;}
-    std::filesystem::create_directories(path.parent_path());
-    std::ofstream out(path,std::ios::trunc);for(const auto& l:keep)out<<l<<'\n';
+    if(keep.empty()&&(it==drops.end()||it->second.empty())){std::error_code ec;skate3::io::remove(path,ec);return;}
+    skate3::io::create_directories(path.parent_path());
+    skate3::io::ofstream out(path,std::ios::trunc);for(const auto& l:keep)out<<l<<'\n';
     if(it!=drops.end())for(const auto& d:it->second){out<<"dmo:"<<d.name<<' '<<d.at[0]<<' '<<d.at[1]<<' '<<d.at[2]<<' '<<d.yaw;
         if(d.rot){const auto q=world_spawner::quaternion_of(*d.rot);out<<' '<<q[0]<<' '<<q[1]<<' '<<q[2]<<' '<<q[3];} // a tilted prop: its quaternion (park_piece_rotation)
         out<<'\n';}
@@ -878,7 +879,7 @@ inline void physics_tick(skate3::viewer::DebugViewer& viewer,const std::string& 
 static std::filesystem::path find_upward(const std::filesystem::path& relative){
     std::error_code ec;
     for(auto dir=std::filesystem::absolute(".",ec);;dir=dir.parent_path()){
-        if(std::filesystem::exists(dir/relative,ec))return dir/relative;
+        if(skate3::io::exists(dir/relative,ec))return dir/relative;
         if(dir==dir.parent_path())return std::filesystem::path{};
     }
 }
@@ -887,7 +888,7 @@ static std::filesystem::path find_upward(const std::filesystem::path& relative){
 static std::filesystem::path cas_bank_data(const std::optional<std::filesystem::path>& game_big_dir){
     std::error_code ec;
     std::filesystem::path data=game_big_dir?game_big_dir->parent_path():std::filesystem::path{};
-    if(data.empty()||!std::filesystem::exists(data/"big/db.big",ec)||!std::filesystem::exists(data/"big/shaders_final.big",ec)){
+    if(data.empty()||!skate3::io::exists(data/"big/db.big",ec)||!skate3::io::exists(data/"big/shaders_final.big",ec)){
         const auto raw=find_upward("skate 3 data/game/data/big/shaders_final.big");data=raw.empty()?std::filesystem::path{}:raw.parent_path().parent_path();}
     return data;
 }
@@ -901,7 +902,7 @@ static bool open_cas_live(const std::optional<std::filesystem::path>& game_big_d
     std::filesystem::path cac;
     for(const auto& c:{data.empty()?std::filesystem::path{}:data/"content/createacharacter.big",std::filesystem::path("../game_data/content/createacharacter.big"),
                        std::filesystem::path("../game_data/createacharacter.big"),find_upward("skate 3 data/game/data/content/createacharacter.big")})
-        if(!c.empty()&&std::filesystem::exists(c,ec)){cac=c;break;}
+        if(!c.empty()&&skate3::io::exists(c,ec)){cac=c;break;}
     if(data.empty())std::cout<<"CAS_PARTS no db.big + shaders_final.big (the game's data/big folder)\n";
     else if(cac.empty())std::cout<<"CAS_PARTS no createacharacter.big (copy it from the game's data/content folder into game_data/content)\n";
     else cas_live.open(cac,data,"private");
@@ -911,7 +912,7 @@ static bool open_cas_live(const std::optional<std::filesystem::path>& game_big_d
 // big/ folder, else the raw game data found upward. Empty when there is none.
 static std::filesystem::path marquee_big_path(const std::optional<std::filesystem::path>& game_big_dir){
     std::error_code ec;
-    if(game_big_dir)if(const auto m=game_big_dir->parent_path()/"content/marquee.big";std::filesystem::exists(m,ec))return m;
+    if(game_big_dir)if(const auto m=game_big_dir->parent_path()/"content/marquee.big";skate3::io::exists(m,ec))return m;
     return find_upward("skate 3 data/game/data/content/marquee.big");
 }
 // ==== Free Play characters ==== the bank inputs of a marquee build on the picker's worker thread: one context of its own, opened by
@@ -954,15 +955,15 @@ static std::filesystem::path marquee_character(const std::filesystem::path& bund
 // Legend, else private/npcs/pros_f/<recipe>.s3skater (pros/ when only that converted file exists). A pro needs no converted file:
 // marquee_character builds him from marquee.big, the name only carries his recipe.
 static std::filesystem::path freeplay_row_model(const std::string& recipe,const std::filesystem::path& career_character){
-    if(recipe=="player")return !career_character.empty()?career_character:std::filesystem::path(std::filesystem::exists("private/skater-fingers.s3skater")?"private/skater-fingers.s3skater":"private/skater-skinned.s3skater");
+    if(recipe=="player")return !career_character.empty()?career_character:std::filesystem::path(skate3::io::exists("private/skater-fingers.s3skater")?"private/skater-fingers.s3skater":"private/skater-skinned.s3skater");
     const auto pros_f=std::filesystem::path("private/npcs/pros_f")/(recipe+".s3skater"),pros=std::filesystem::path("private/npcs/pros")/(recipe+".s3skater");
-    return !std::filesystem::exists(pros_f)&&std::filesystem::exists(pros)?pros:pros_f;
+    return !skate3::io::exists(pros_f)&&skate3::io::exists(pros)?pros:pros_f;
 }
 // Whether that model can be shown: its file, or (a pro) his recipe in marquee.big (the roster rows' own test, pause_menu_host.hpp).
 // Main thread.
 static bool freeplay_model_available(const std::filesystem::path& model,const std::optional<std::filesystem::path>& game_big_dir){
     std::error_code ec;
-    if(std::filesystem::exists(model,ec))return true;
+    if(skate3::io::exists(model,ec))return true;
     const auto folder=model.parent_path().filename();
     if(folder!="pros_f"&&folder!="pros")return false;
     static std::filesystem::path opened_from;static std::unique_ptr<assets::BigArchive> marquee;
@@ -979,9 +980,9 @@ static bool freeplay_model_available(const std::filesystem::path& model,const st
 static std::filesystem::path character_board(const std::filesystem::path& character,const std::filesystem::path& stock){
     const auto folder=character.parent_path().filename();
     if(folder=="marquee")
-        if(const auto own=character.parent_path()/(character.stem().string()+".board.s3skater");std::filesystem::exists(own))return own;
+        if(const auto own=character.parent_path()/(character.stem().string()+".board.s3skater");skate3::io::exists(own))return own;
     if(folder=="pros_f"||folder=="pros")
-        if(const auto recipe=std::filesystem::path("private/npcs/boards")/(character.stem().string()+".s3skater");std::filesystem::exists(recipe))return recipe;
+        if(const auto recipe=std::filesystem::path("private/npcs/boards")/(character.stem().string()+".s3skater");skate3::io::exists(recipe))return recipe;
     return stock;
 }
 // ==== Free Play characters ==== a skater's material maps from the scene's shared ones (the HOST maps, the native banks): a converted
@@ -991,17 +992,17 @@ static std::pair<std::optional<std::filesystem::path>,std::optional<std::filesys
         const std::filesystem::path& character,std::optional<std::filesystem::path> material,std::optional<std::filesystem::path> native){
     const auto folder=character.parent_path().filename();
     if(native&&(folder=="pros_f"||folder=="pros"))
-        if(const auto pro=std::filesystem::path("private/npcs/native-inputs")/(character.stem().string()+".s3matx");std::filesystem::exists(pro))native=pro;
+        if(const auto pro=std::filesystem::path("private/npcs/native-inputs")/(character.stem().string()+".s3matx");skate3::io::exists(pro))native=pro;
     const auto base=(character.parent_path()/character.stem()).string();
-    if(material&&std::filesystem::exists(base+".materials.s3matx"))material=base+".materials.s3matx";
-    if(native&&std::filesystem::exists(base+".native.s3matx"))native=base+".native.s3matx";
+    if(material&&skate3::io::exists(base+".materials.s3matx"))material=base+".materials.s3matx";
+    if(native&&skate3::io::exists(base+".native.s3matx"))native=base+".native.s3matx";
     return {material,native};
 }
 // ==== Create-A-Skater ==== the game's big/ folder the character-creator set (miscload.big, assets/cas_set.hpp) and the gesture banks
 // come from: --game-data, else the game data assets::find_cas_game_file finds.
 static std::filesystem::path cas_big_dir(const std::optional<std::filesystem::path>& game_big_dir){
     std::error_code ec;
-    if(game_big_dir&&std::filesystem::is_regular_file(*game_big_dir/"miscload.big",ec))return *game_big_dir;
+    if(game_big_dir&&skate3::io::is_regular_file(*game_big_dir/"miscload.big",ec))return *game_big_dir;
     const auto misc=assets::find_cas_game_file("big/miscload.big");
     return misc.empty()?std::filesystem::path{}:misc.parent_path();
 }
@@ -1077,10 +1078,10 @@ static const viewer::host::CasBank* cas_edit_bank(bool female,const std::optiona
     std::filesystem::path path=assets::find_cas_game_file("anim/"+file,cas_big_dir(game_big_dir));
     std::error_code ec;
     for(const auto& c:{anim_assets/"private/stock/data/anim"/file,std::filesystem::path("private/stock/data/anim")/file})
-        if(path.empty()&&std::filesystem::is_regular_file(c,ec))path=c;
+        if(path.empty()&&skate3::io::is_regular_file(c,ec))path=c;
     if(path.empty()){std::cout<<"CAS_ANIM no "<<file<<" (the game's data/anim folder)\n";return nullptr;}
     try{
-        std::ifstream in(path,std::ios::binary);std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(in),{}};
+        skate3::io::ifstream in(path,std::ios::binary);std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(in),{}};
         slot=std::make_unique<viewer::host::CasBank>(viewer::host::CasBank::parse(std::move(bytes),file));
         std::cout<<"CAS_ANIM "<<path.string()<<": "<<slot->clip_names().size()<<" clips\n";
     }catch(const std::exception& e){std::cout<<"CAS_ANIM "<<path.string()<<" unreadable: "<<e.what()<<'\n';slot.reset();}
@@ -1097,7 +1098,7 @@ static const PresentationSkeleton& presentation_skeleton(const std::filesystem::
     skeleton.emplace();
     std::error_code ec;
     for(const auto& path:{anim_assets/"private/stock/data/anim/SkaterPresentationDB.abin",std::filesystem::path("private/stock/data/anim/SkaterPresentationDB.abin")}){
-        if(!std::filesystem::is_regular_file(path,ec))continue;
+        if(!skate3::io::is_regular_file(path,ec))continue;
         try{
             auto bank=std::make_shared<anim::abin::Bank>(anim::abin::Bank::load(path));bank->validate_positional_parts();
             const auto pres=anim::AnimationFrames::from_banks(anim::AnimationBanks{{bank},{"SkaterPresentationDB"}});
@@ -1130,7 +1131,7 @@ static const viewer::host::CasBank* cas_gesture_bank(const std::string& stem,con
 // is refused by the set's lighting (apply_character_scene_lighting): such a build is not shown, the set rebuilds the record anyway
 static bool cas_banks_current(std::filesystem::path skater){
     skater.replace_extension(".native.s3matx");
-    std::ifstream in(skater,std::ios::binary);
+    skate3::io::ifstream in(skater,std::ios::binary);
     if(!in)return true; // no banks of its own: the shared (upgraded) banks are used
     char magic[8]{};std::uint32_t count=0;
     if(!in.read(magic,8)||std::string_view(magic,8)!="S3MATX01"||!in.read(reinterpret_cast<char*>(&count),4))return false;
@@ -1196,7 +1197,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // template line (tools/park/export_park_templates.py) adds the piece's stored quaternion "qx qy qz qw" and paint tint "r g b":
         // its rows come from TU3's terrain reader (park_piece_rotation, research/PARK_TEMPLATES.md), the tint is its i_tint_colour.
         const auto read_park_layout=[&](const std::filesystem::path& file){
-            std::ifstream layout(file);std::size_t n=0;
+            skate3::io::ifstream layout(file);std::size_t n=0;
             if(park_session::archives.empty())park_session::set_archives(options.game_big_dir); // the models come from the game data
             for(std::string line;std::getline(layout,line);){
                 std::istringstream in(line);std::string asset;viewer::DebugViewerOptions::MapObject object;
@@ -1207,7 +1208,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
                 object.path=viewer::host::resolve_demo_asset("private/parks/objects/"+asset+".skate");
                 std::uint64_t arena=0;if(asset.size()==18&&asset.starts_with("0x"))try{arena=std::stoull(asset.substr(2),nullptr,16);}catch(const std::exception&){}
-                if(park_session::has_model(arena)||std::filesystem::exists(object.path)){options.map_objects.push_back(std::move(object));++n;}
+                if(park_session::has_model(arena)||skate3::io::exists(object.path)){options.map_objects.push_back(std::move(object));++n;}
             }
             return n;
         };
@@ -1301,7 +1302,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // --script-input) and BASE-<map>-<time>.trace.tsv (pad, states, trick, deck position / velocity / angles per tick).
         // Ticks count up across resets and respawns (lab.ticks() restarts at both); each restart is a comment in the script.
         struct PadRecorder {
-            std::ofstream script, trace;
+            skate3::io::ofstream script, trace;
             std::uint64_t count=0, lab_last=0;
             ~PadRecorder(){ if(script.is_open()) script<<count<<" end\n"; }
         };
@@ -1718,12 +1719,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                      <<") [HOST: scales the game's frame exposure; Up / Down arrow in play]\n";
         }
         // Presentation-only upgrade: retain original appearance but restore source finger weights.
-        if(scene_picker&&character_model==std::filesystem::path("private/skater-skinned.s3skater")&&std::filesystem::exists("private/skater-fingers.s3skater"))
+        if(scene_picker&&character_model==std::filesystem::path("private/skater-skinned.s3skater")&&skate3::io::exists("private/skater-fingers.s3skater"))
             character_model="private/skater-fingers.s3skater";
         // Retail shadow inputs (db.big, miscboot.big): the sibling owned data folder by default.
-        if (!options.game_big_dir && std::filesystem::exists("../skate 3 data/game/data/big/db.big"))
+        if (!options.game_big_dir && skate3::io::exists("../skate 3 data/game/data/big/db.big"))
             options.game_big_dir = "../skate 3 data/game/data/big";
-        if (!options.game_big_dir && std::filesystem::exists("../data/big/db.big"))options.game_big_dir="../data/big";
+        if (!options.game_big_dir && skate3::io::exists("../data/big/db.big"))options.game_big_dir="../data/big";
         // ==== worlds ==== every world and its converted map (viewer/examples/world_directory.hpp, private/missions/worlds.tsv from
         // tools/mission_data/prepare_district.py): the base maps next to this one (the installed maps folder), every map folder this run
         // loaded from before (FreePlaySession::map_dirs), the DLC maps in private/maps.
@@ -1732,7 +1733,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::vector<std::filesystem::path> map_dirs{options.map.parent_path()};
         map_dirs.insert(map_dirs.end(),session.map_dirs.begin(),session.map_dirs.end());
         // The installed game's maps folder beside its assets (--anim-assets <install>/assets): a run that starts on a DLC map still finds the base worlds.
-        if(const auto installed=anim_assets.parent_path()/"maps";std::filesystem::is_directory(installed))map_dirs.push_back(installed);
+        if(const auto installed=anim_assets.parent_path()/"maps";skate3::io::is_directory(installed))map_dirs.push_back(installed);
         map_dirs.push_back(viewer::host::resolve_demo_asset("private/maps"));map_dirs.push_back(viewer::host::resolve_demo_asset("private/missions/city-maps/maps"));
         const auto worlds=[&]{ // ==== world streaming ==== the world list read from the game data; private/missions/worlds.tsv only when that fails
             try{if(options.game_big_dir){auto d=viewer::host::WorldDirectory::from_game_data(options.game_big_dir->parent_path(),map_dirs);if(!d.empty())return d;}}
@@ -1798,7 +1799,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             {std::set<std::uint64_t> seen;
              for(const auto& r:park_session::recipes){if(!r.arena_id||!seen.insert(r.arena_id).second)continue;
                  const auto path=viewer::host::resolve_demo_asset("private/parks/objects/"+park_session::hex_id(r.arena_id)+".skate");
-                 if(park_session::has_model(r.arena_id)||std::filesystem::exists(path))options.park_palette.push_back({r.arena_id,path});}}
+                 if(park_session::has_model(r.arena_id)||skate3::io::exists(path))options.park_palette.push_back({r.arena_id,path});}}
             const auto add=[&](std::uint64_t id,const assets::ParkRows& rows,const std::optional<std::array<float,3>>& tint){
                 const auto arena=park_session::arena_of(id);
                 viewer::DebugViewerOptions::MapObject object;object.static_render=false;object.collide=false; // drawn / collided by the live park
@@ -1806,7 +1807,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 const auto* r=park_session::recipe(id);object.park_fuse=r&&r->terrain&&r->ignore_fuser!=1;
                 object.path=viewer::host::resolve_demo_asset("private/parks/objects/"+park_session::hex_id(arena?arena:id)+".skate");
                 object.position=rows[3];object.rotation=std::array<std::array<float,3>,3>{rows[0],rows[1],rows[2]};object.tint=tint;
-                if(arena&&(park_session::has_model(arena)||std::filesystem::exists(object.path)))options.map_objects.push_back(std::move(object));else ++missing;
+                if(arena&&(park_session::has_model(arena)||skate3::io::exists(object.path)))options.map_objects.push_back(std::move(object));else ++missing;
             };
             for(const auto& p:park_session::park.pieces)add(p.id,p.rows,p.tint);
             for(const auto& o:park_session::park.objects)add(o.id,o.rows,std::nullopt);
@@ -1831,15 +1832,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
            !std::isfinite(automatic_push)||std::abs(automatic_push)>1.f||!std::isfinite(automatic_steer)||std::abs(automatic_steer)>1.f||!std::isfinite(inspection_height))
             throw std::invalid_argument("Invalid explicit host test control input");
         if(physical_skater&&draw_character)character_model=marquee_character(character_model,options.game_big_dir); // ==== Free Play characters ====
-        if(scene_picker&&!explicit_board_model&&std::filesystem::exists("private/retail-board/board-nativeframes.s3skater"))
+        if(scene_picker&&!explicit_board_model&&skate3::io::exists("private/retail-board/board-nativeframes.s3skater"))
             board_model="private/retail-board/board-nativeframes.s3skater";
         // ==== Free Play characters ==== a pro holds and rides his own board (a marquee-built pro's, marquee_skater.hpp; a converted pro's
         // recipe board), in the set and in game; the picker's in-place swaps start from the stock board too
         const auto stock_board_model=board_model;
         if(!explicit_board_model)board_model=character_board(character_model,stock_board_model);
-        if (explicit_board_model && (!profile.board || !std::filesystem::exists(board_model)))
+        if (explicit_board_model && (!profile.board || !skate3::io::exists(board_model)))
             throw std::invalid_argument("--board-model needs a full-board profile and an existing model bundle");
-        if (load_retail_board && profile.board && std::filesystem::exists(board_model)) {
+        if (load_retail_board && profile.board && skate3::io::exists(board_model)) {
             options.articulated_board_model = board_model;
             options.show_reference_gizmos = false;
             const auto records = build_board_records(*profile.board, reference_board_record_candidate());
@@ -1871,21 +1872,21 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         }
 
         // Skinned default skater (S3SKTR04 from tools/glb_to_skater.py --skinned-character).
-        if(physical_skater&&draw_character&&options.articulated_board_model&&std::filesystem::exists(character_model))options.skinned_character_model=character_model;
+        if(physical_skater&&draw_character&&options.articulated_board_model&&skate3::io::exists(character_model))options.skinned_character_model=character_model;
         if(options.skinned_character_model)for(unsigned k=0;k<actor_test_copies;++k)options.extra_actor_models.push_back(*options.skinned_character_model);
         // ==== living world ==== the pedestrian presentation bank (hierarchy, T-poses, clips); actors join the viewer as extra actors.
         // ==== missions ==== the follow-the-leader host character. PROVISIONAL: only Reda (ftl_univ_* HostCharacter 104,
         // giovanni_reda; private/npcs/reda-source.json) has a converted model; other leaders are not spawned yet.
         std::filesystem::path lw_leader_model;
 #if defined(SKATE3_HAS_MISSIONS)
-        if((!mission_inspect.empty()||std::filesystem::exists(viewer::host::resolve_demo_asset(mission_bundle)))&&std::filesystem::exists(mission_leader_model))lw_leader_model=mission_leader_model;
+        if((!mission_inspect.empty()||skate3::io::exists(viewer::host::resolve_demo_asset(mission_bundle)))&&skate3::io::exists(mission_leader_model))lw_leader_model=mission_leader_model;
 #endif
         const bool lw_called_only=!lw_enabled&&(!lw_skate_with.empty()||!lw_leader_model.empty()); // ==== Call Skater ==== only the called pros (and a mission leader), no population
         if(lw_called_only)lw_enabled=true;
         std::optional<lw::ClipBank> lw_peds;
         if(lw_enabled){
             auto bank_path=anim_assets/"private/stock/data/anim/PedestrianSkeletonPres.abin";
-            if(!std::filesystem::exists(bank_path)&&std::filesystem::exists("private/stock/data/anim/PedestrianSkeletonPres.abin"))bank_path="private/stock/data/anim/PedestrianSkeletonPres.abin";
+            if(!skate3::io::exists(bank_path)&&skate3::io::exists("private/stock/data/anim/PedestrianSkeletonPres.abin"))bank_path="private/stock/data/anim/PedestrianSkeletonPres.abin";
             try{lw_peds.emplace(bank_path,"PEDESTRIAN_RIG_TPOSE");
                 lw_peds->detect_lateral("NPC_WNDR_WLK_N_0_CYC");
                 std::cout<<"LIVING_WORLD pedestrian trajectory sideways axis "<<(lw_peds->lateral_x()?'X':'Z')<<'\n';
@@ -1902,7 +1903,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             const auto comma=lw_test_peds.find(',',start);const auto name=lw_test_peds.substr(start,comma==std::string::npos?std::string::npos:comma-start);
             const std::filesystem::path model=std::filesystem::path("private/livingworld/peds")/(name+".s3skater");
             const std::string archetype=name.find("bum")!=std::string::npos?"BUM":name.starts_with("female")?"FEM":"NPC";
-            if(std::filesystem::exists(model))lw_test_specs.push_back({model,archetype+"_WNDR_WLK_N_0_CYC"});else std::cout<<"LIVING_WORLD test pedestrian missing: "<<model.string()<<'\n';
+            if(skate3::io::exists(model))lw_test_specs.push_back({model,archetype+"_WNDR_WLK_N_0_CYC"});else std::cout<<"LIVING_WORLD test pedestrian missing: "<<model.string()<<'\n';
             if(comma==std::string::npos)break;start=comma+1;}
         const std::size_t lw_test_first=options.extra_actor_models.size();
         for(const auto& spec:lw_test_specs)options.extra_actor_models.push_back(spec.model);
@@ -1910,19 +1911,19 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         for(std::size_t start=0;start<=lw_test_cars.size()&&!lw_test_cars.empty();){
             const auto comma=lw_test_cars.find(',',start);const auto name=lw_test_cars.substr(start,comma==std::string::npos?std::string::npos:comma-start);
             const std::filesystem::path model=std::filesystem::path("private/livingworld/vehicles")/(name+".s3skater");
-            if(std::filesystem::exists(model)){options.extra_actor_models.push_back(model);++lw_car_count;}else std::cout<<"LIVING_WORLD test vehicle missing: "<<model.string()<<'\n';
+            if(skate3::io::exists(model)){options.extra_actor_models.push_back(model);++lw_car_count;}else std::cout<<"LIVING_WORLD test vehicle missing: "<<model.string()<<'\n';
             if(comma==std::string::npos)break;start=comma+1;}
         // ==== living world ==== AI skaters: the stock skater bank (OnBoard.abin, bind Pose RIG_TPOSE) on the AI skater bundles;
         // each also gets a retail board (rigid extra actor) on the clip's SKATEBOARD_ROOT.
         std::optional<lw::ClipBank> lw_skaters;const std::size_t lw_ai_first=options.extra_actor_models.size();std::size_t lw_ai_count=0;
         if(!lw_test_ai.empty())try{
             auto bank_path=anim_assets/"private/stock/data/anim/OnBoard.abin";
-            if(!std::filesystem::exists(bank_path)&&std::filesystem::exists("private/stock/data/anim/OnBoard.abin"))bank_path="private/stock/data/anim/OnBoard.abin";
+            if(!skate3::io::exists(bank_path)&&skate3::io::exists("private/stock/data/anim/OnBoard.abin"))bank_path="private/stock/data/anim/OnBoard.abin";
             lw_skaters.emplace(bank_path,"RIG_TPOSE");
             for(std::size_t start=0;start<=lw_test_ai.size();){
                 const auto comma=lw_test_ai.find(',',start);const auto name=lw_test_ai.substr(start,comma==std::string::npos?std::string::npos:comma-start);
                 const std::filesystem::path model=std::filesystem::path("private/livingworld/aiskaters")/(name+".s3skater");
-                if(std::filesystem::exists(model)&&std::filesystem::exists("private/retail-board/board.s3skater")){
+                if(skate3::io::exists(model)&&skate3::io::exists("private/retail-board/board.s3skater")){
                     options.extra_actor_models.push_back(model);options.extra_actor_models.push_back("private/retail-board/board.s3skater");++lw_ai_count;}
                 else std::cout<<"LIVING_WORLD test AI skater missing: "<<model.string()<<'\n';
                 if(comma==std::string::npos)break;start=comma+1;}
@@ -1934,21 +1935,21 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         const std::size_t lw_system_first=options.extra_actor_models.size();
         if(lw_enabled&&lw_peds&&lw_test_specs.empty()&&lw_car_count==0&&lw_test_ai.empty()&&options.skinned_character_model)try{
             const auto stem=std::filesystem::path("private/livingworld")/options.map.stem();
-            if(std::filesystem::exists(stem.string()+".s3census"))lw_census=lw::Census::load(stem.string()+".s3census");
-            if(std::filesystem::exists(stem.string()+".s3rain"))lw_roads=lw::Roads::load(stem.string()+".s3rain");
-            if(std::filesystem::exists(stem.string()+".s3navmesh"))lw_nav=lw::NavMesh::load(stem.string()+".s3navmesh"); // pedestrians walk the game's navmesh
+            if(skate3::io::exists(stem.string()+".s3census"))lw_census=lw::Census::load(stem.string()+".s3census");
+            if(skate3::io::exists(stem.string()+".s3rain"))lw_roads=lw::Roads::load(stem.string()+".s3rain");
+            if(skate3::io::exists(stem.string()+".s3navmesh"))lw_nav=lw::NavMesh::load(stem.string()+".s3navmesh"); // pedestrians walk the game's navmesh
             std::vector<std::filesystem::path> ais;
-            if(std::filesystem::exists("private/livingworld/aiskaters"))for(const auto& e:std::filesystem::directory_iterator("private/livingworld/aiskaters"))
-                if(e.path().extension()==".s3skater")ais.push_back(e.path());
+            if(skate3::io::exists("private/livingworld/aiskaters"))for(const auto& e:skate3::io::directory_iterator("private/livingworld/aiskaters"))
+                if(e.path().extension()==".s3skater")ais.push_back(std::filesystem::path("private/livingworld/aiskaters")/e.path().filename());
             std::sort(ais.begin(),ais.end());
             lw::Policy policy;policy.pedestrian_cap=lw_policy_peds;policy.ambient_ai=lw_policy_ai;
             if(lw_called_only){policy.pedestrian_cap=0;policy.vehicle_cap=0;policy.ambient_ai=0;} // Call Skater without --living-world
             std::vector<std::filesystem::path> called; // ==== Call Skater ==== the pros' converted models (pros_f carries the finger rig)
             for(const auto& r:lw_skate_with){const auto f=std::filesystem::path("private/npcs/pros_f")/(r+".s3skater"),p=std::filesystem::path("private/npcs/pros")/(r+".s3skater");
-                if(std::filesystem::exists(f))called.push_back(f);else if(std::filesystem::exists(p))called.push_back(p);else std::cout<<"SKATE_WITH no converted model for "<<r<<'\n';}
+                if(skate3::io::exists(f))called.push_back(f);else if(skate3::io::exists(p))called.push_back(p);else std::cout<<"SKATE_WITH no converted model for "<<r<<'\n';}
             if((policy.ambient_ai&&!ais.empty()||!called.empty()||!lw_leader_model.empty())&&!lw_skaters){
                 auto bank_path=anim_assets/"private/stock/data/anim/OnBoard.abin";
-                if(!std::filesystem::exists(bank_path)&&std::filesystem::exists("private/stock/data/anim/OnBoard.abin"))bank_path="private/stock/data/anim/OnBoard.abin";
+                if(!skate3::io::exists(bank_path)&&skate3::io::exists("private/stock/data/anim/OnBoard.abin"))bank_path="private/stock/data/anim/OnBoard.abin";
                 lw_skaters.emplace(bank_path,"RIG_TPOSE");}
             if(lw_list_clips&&lw_skaters){std::cout<<"LIVING_WORLD skater clips:";for(const auto n:lw_skaters->clip_names())std::cout<<' '<<n;std::cout<<'\n';}
             lw_system.emplace(policy,lw_census?&*lw_census:nullptr,lw_roads?&*lw_roads:nullptr,"private/livingworld/peds","private/livingworld/vehicles",ais,"private/retail-board/board.s3skater",called,lw_leader_model);
@@ -1971,17 +1972,17 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                      <<lw_system->pedestrian_slots()<<" pedestrians, "<<lw_system->vehicle_slots()<<" vehicles, "<<lw_system->ai_skater_slots()<<" ambient AI skaters\n";
         }catch(const std::exception& e){std::cout<<"LIVING_WORLD population unavailable: "<<e.what()<<'\n';lw_system.reset();}
         // Normal/roughness maps + dynamically lit board/skater (HOST shading stand-in).
-        if(options.articulated_board_model&&std::filesystem::exists("private/skater-materials.s3matx"))options.material_maps="private/skater-materials.s3matx";
+        if(options.articulated_board_model&&skate3::io::exists("private/skater-materials.s3matx"))options.material_maps="private/skater-materials.s3matx";
         // ==== Free Play characters ==== the scene's shared maps before the skater's own (the picker's in-place swaps choose from them)
         const auto shared_material_maps=options.material_maps;std::optional<std::filesystem::path> shared_native_maps=options.native_material_maps;
-        if(native_character&&options.articulated_board_model&&std::filesystem::exists("private/character-native.s3matx")){
+        if(native_character&&options.articulated_board_model&&skate3::io::exists("private/character-native.s3matx")){
 #if SKATE3_HAS_NATIVE_CHARACTER
-            options.native_material_maps=scene_picker&&std::filesystem::exists("private/cas/character-native-scene.s3matx")?"private/cas/character-native-scene.s3matx":"private/character-native.s3matx";
+            options.native_material_maps=scene_picker&&skate3::io::exists("private/cas/character-native-scene.s3matx")?"private/cas/character-native-scene.s3matx":"private/character-native.s3matx";
             shared_native_maps=options.native_material_maps;
             // Marquee slot names are shared with CAC, but their textures and
             // runtime shader variants belong to the selected recipe.
             const auto pro_materials=std::filesystem::path("private/npcs/native-inputs")/(character_model.stem().string()+".s3matx");
-            if((character_model.parent_path().filename()=="pros_f"||character_model.parent_path().filename()=="pros")&&std::filesystem::exists(pro_materials)){
+            if((character_model.parent_path().filename()=="pros_f"||character_model.parent_path().filename()=="pros")&&skate3::io::exists(pro_materials)){
                 options.native_material_maps=pro_materials;
                 std::cout<<"NATIVE_CHARACTER recipe profile "<<pro_materials.string()<<'\n';
             }
@@ -1993,15 +1994,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         if(options.skinned_character_model){ // ==== Create-A-Skater ==== a built skater carries its own banks (cas_live_skater.hpp): the
             // shared banks are keyed by slot and hold the default skater's parts, so they apply only to the slots that wear those parts
             const auto base=(options.skinned_character_model->parent_path()/options.skinned_character_model->stem()).string();
-            if(options.material_maps&&std::filesystem::exists(base+".materials.s3matx"))options.material_maps=base+".materials.s3matx";
-            if(options.native_material_maps&&std::filesystem::exists(base+".native.s3matx"))options.native_material_maps=base+".native.s3matx";
+            if(options.material_maps&&skate3::io::exists(base+".materials.s3matx"))options.material_maps=base+".materials.s3matx";
+            if(options.native_material_maps&&skate3::io::exists(base+".native.s3matx"))options.native_material_maps=base+".native.s3matx";
         }
         // HOST: retail pause frontend. Start opens it; while it is open the fixed-step
         // physics simply is not advanced (same as the Space pause), nothing is changed.
         std::unique_ptr<viewer::host::PauseMenuHost> menu;
         bool mission_entries_enabled=!mission_inspect.empty();
 #if defined(SKATE3_HAS_MISSIONS)
-        mission_entries_enabled=mission_entries_enabled||std::filesystem::exists(viewer::host::resolve_demo_asset(mission_bundle));
+        mission_entries_enabled=mission_entries_enabled||skate3::io::exists(viewer::host::resolve_demo_asset(mission_bundle));
 #endif
         menu_options.mission_entries=mission_entries_enabled;
 #if defined(SKATE3_HAS_MISSIONS)
@@ -2043,7 +2044,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             }catch(const std::exception& error){std::cerr<<"CAREER_SAVE not loaded: "<<error.what()<<'\n';}
             try{
                 if(const auto saved=profile_save.unlocks()){session.saved_unlocks=*saved;std::cout<<"UNLOCK_SAVE loaded from SKATER.P active="<<session.saved_unlocks.active_count<<'\n';}
-                else if(std::filesystem::exists(unlock_component)){
+                else if(skate3::io::exists(unlock_component)){
                     session.saved_unlocks=assets::read_native_unlock_chunk(unlock_component);session.unlock_component_dirty=true;
                     std::cout<<"UNLOCK_SAVE moved "<<unlock_component.string()<<" into SKATER.P active="<<session.saved_unlocks.active_count<<'\n';}
             }catch(const std::exception& error){session.unlock_component_writable=false;std::cerr<<error.what()<<"; original component preserved, writes disabled\n";}
@@ -2227,7 +2228,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             const auto parkassets=(options.game_big_dir?options.game_big_dir->parent_path():std::filesystem::path("../data"))/"content/parkassets.big";
             if(host_park_collision)std::cout<<"PARK_COLLISION --host-park-collision: pieces collide through their visible triangles (HOST comparison path)\n";
             else{
-                if(std::filesystem::exists(parkassets))options.park_model_archives.push_back(parkassets);
+                if(skate3::io::exists(parkassets))options.park_model_archives.push_back(parkassets);
                 try{for(const auto& big:assets::find_dlc_bigs())options.park_model_archives.push_back(big);}catch(const std::exception&){}
             }
             if(!options.map_objects.empty()||!options.park_palette.empty()){ // the models themselves: read from the game data
@@ -2322,7 +2323,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     std::cout<<"DROPPER palette: "<<options.park_palette.size()<<" DMO models from the park model library (open world)\n";
                 }
                 { // objects placed with the LB + B menu: private/parks/<map>.layout lines "dmo:<name> x y z yaw" (HOST save), restored live
-                    std::ifstream layout(viewer::host::resolve_demo_asset("private/parks/"+options.map.stem().string()+".layout"));
+                    skate3::io::ifstream layout(viewer::host::resolve_demo_asset("private/parks/"+options.map.stem().string()+".layout"));
                     for(std::string line;std::getline(layout,line);){
                         std::istringstream in(line);std::string asset;viewer::DebugViewerOptions::MapObject placed;
                         if(!(in>>asset>>placed.position[0]>>placed.position[1]>>placed.position[2]>>placed.yaw)||!asset.starts_with("dmo:"))continue;
@@ -2628,7 +2629,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         if(options.game_big_dir&&!menu_options.mute_audio){
             const auto db_path=*options.game_big_dir/"db.big";
             const auto decoded=viewer::host::resolve_demo_asset("private/game-audio/grains");
-            if(std::filesystem::is_regular_file(db_path)&&std::filesystem::is_directory(decoded)){
+            if(skate3::io::is_regular_file(db_path)&&skate3::io::is_directory(decoded)){
                 try{
                     board_audio=loading_work([&]{return std::make_unique<viewer::audio::BoardRollingAudio>(db_path,decoded,menu_options.audio_volume);});
                     std::cout<<"BOARD_AUDIO ready: retail GrainPlayer assets and continuous stereo output";
@@ -2641,7 +2642,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
             }else std::cout<<"BOARD_AUDIO unavailable: needs db.big and private/game-audio/grains\n";
             const auto rolling_banks=viewer::host::resolve_demo_asset("private/game-audio/board-rolling");
-            if(std::filesystem::is_directory(rolling_banks)){
+            if(skate3::io::is_directory(rolling_banks)){
                 try{
                     class_rolling_audio=loading_work([&]{return std::make_unique<viewer::audio::AemsRollingAudio>(rolling_banks,menu_options.audio_volume);});
                     std::cout<<"AEMS_ROLLING ready: four retail Class_rolling banks and decoded S10A samples\n";
@@ -2652,7 +2653,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             }else std::cout<<"AEMS_ROLLING unavailable: needs prepared private/game-audio/board-rolling banks\n";
             const auto audiofiles=options.game_big_dir->parent_path()/"audio/audiofiles.big";
             const auto collision_decoded=viewer::host::resolve_demo_asset("private/game-audio/collision-banks");
-            if(std::filesystem::is_regular_file(db_path)&&std::filesystem::is_regular_file(audiofiles)&&std::filesystem::is_directory(collision_decoded)){
+            if(skate3::io::is_regular_file(db_path)&&skate3::io::is_regular_file(audiofiles)&&skate3::io::is_directory(collision_decoded)){
                 try{
                     collision_audio=loading_work([&]{return std::make_unique<viewer::audio::CollisionAudioOutput>(db_path,audiofiles,collision_decoded);});
                     const auto& tuning=collision_audio->tuning();
@@ -2673,8 +2674,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             const auto mixmap_path=options.game_big_dir->parent_path()/"audio/MixMapSK8.mxb";
             const auto trick_decoded=viewer::host::resolve_demo_asset("private/game-audio/flip-tricks");
             const auto cloth_decoded=viewer::host::resolve_demo_asset("private/game-audio/cloth-tricks");
-            if(std::filesystem::is_regular_file(audiofiles)&&std::filesystem::is_regular_file(mixmap_path)&&
-               std::filesystem::is_directory(trick_decoded)&&std::filesystem::is_directory(cloth_decoded)){
+            if(skate3::io::is_regular_file(audiofiles)&&skate3::io::is_regular_file(mixmap_path)&&
+               skate3::io::is_directory(trick_decoded)&&skate3::io::is_directory(cloth_decoded)){
                 try{
                     trick_audio=loading_work([&]{return std::make_unique<viewer::audio::AemsFlipAudio>(audiofiles,mixmap_path,trick_decoded,cloth_decoded,menu_options.audio_volume);});
                     std::cout<<"AEMS_TRICKS ready: Class_Flips and Foley_Cloth classes with decoded S10A samples volume="<<menu_options.audio_volume<<'\n';
@@ -2684,42 +2685,42 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
             }else std::cout<<"AEMS_TRICKS unavailable: needs audiofiles.big, MixMapSK8.mxb, and decoded private/game-audio/flip-tricks plus cloth-tricks banks\n";
             const auto shoe_decoded=viewer::host::resolve_demo_asset("private/game-audio/footsteps");
-            if(board_audio&&std::filesystem::is_directory(shoe_decoded)){
+            if(board_audio&&skate3::io::is_directory(shoe_decoded)){
                 try{
                     shoe_audio=loading_work([&]{return std::make_unique<viewer::audio::AemsPlayerFootstepAudio>(db_path,audiofiles,shoe_decoded,menu_options.audio_volume);});
                     std::cout<<"AEMS_SHOES ready: retail two-foot shoe packets and owned tuning\n";
                 }catch(const std::exception& e){std::cerr<<"AEMS_SHOES unavailable: "<<e.what()<<'\n';}
             }
             const auto grind_decoded=viewer::host::resolve_demo_asset("private/game-audio/grinds");
-            if(std::filesystem::is_regular_file(audiofiles)&&std::filesystem::is_directory(grind_decoded)){
+            if(skate3::io::is_regular_file(audiofiles)&&skate3::io::is_directory(grind_decoded)){
                 try{
                     grind_audio=loading_work([&]{return std::make_unique<viewer::audio::AemsGrindAudio>(db_path,audiofiles,grind_decoded,menu_options.audio_volume);});
                     std::cout<<"AEMS_GRIND ready: retail Class_grind loop with decoded GRINDS samples\n";
                 }catch(const std::exception& e){std::cerr<<"AEMS_GRIND unavailable: "<<e.what()<<'\n';}
             }else std::cout<<"AEMS_GRIND unavailable: needs audiofiles.big and decoded private/game-audio/grinds bank\n";
             const auto foot_drag_decoded=viewer::host::resolve_demo_asset("private/game-audio/foot-drag");
-            if(std::filesystem::is_regular_file(audiofiles)&&std::filesystem::is_directory(foot_drag_decoded)){
+            if(skate3::io::is_regular_file(audiofiles)&&skate3::io::is_directory(foot_drag_decoded)){
                 try{
                     foot_drag_audio=loading_work([&]{return std::make_unique<viewer::audio::AemsFootDragAudio>(audiofiles,foot_drag_decoded,menu_options.audio_volume);});
                     std::cout<<"AEMS_FOOT_DRAG ready: retail Class_foot_drag and decoded FOOT_DRAG samples\n";
                 }catch(const std::exception& e){std::cerr<<"AEMS_FOOT_DRAG unavailable: "<<e.what()<<'\n';}
             }else std::cout<<"AEMS_FOOT_DRAG unavailable: needs audiofiles.big and decoded private/game-audio/foot-drag bank\n";
             const auto squeaks_decoded=viewer::host::resolve_demo_asset("private/game-audio/squeaks");
-            if(std::filesystem::is_regular_file(audiofiles)&&std::filesystem::is_directory(squeaks_decoded)){
+            if(skate3::io::is_regular_file(audiofiles)&&skate3::io::is_directory(squeaks_decoded)){
                 try{
                     squeaks_audio=loading_work([&]{return std::make_unique<viewer::audio::AemsSqueaksAudio>(audiofiles,squeaks_decoded,menu_options.audio_volume);});
                     std::cout<<"AEMS_SQUEAKS ready: retail Class_Squeaks and decoded Brd_Squeaks samples\n";
                 }catch(const std::exception& e){std::cerr<<"AEMS_SQUEAKS unavailable: "<<e.what()<<'\n';}
             }else std::cout<<"AEMS_SQUEAKS unavailable: needs audiofiles.big and decoded private/game-audio/squeaks bank\n";
             const auto wheel_skid_decoded=viewer::host::resolve_demo_asset("private/game-audio/wheel-skid");
-            if(std::filesystem::is_regular_file(audiofiles)&&std::filesystem::is_directory(wheel_skid_decoded)){
+            if(skate3::io::is_regular_file(audiofiles)&&skate3::io::is_directory(wheel_skid_decoded)){
                 try{
                     wheel_skid_audio=loading_work([&]{return std::make_unique<viewer::audio::AemsSkidAudio>(audiofiles,wheel_skid_decoded,menu_options.audio_volume);});
                     std::cout<<"AEMS_WHEEL_SKID ready: retail Class_wheels_skid and decoded WHEEL_SKID_BANK samples\n";
                 }catch(const std::exception& e){std::cerr<<"AEMS_WHEEL_SKID unavailable: "<<e.what()<<'\n';}
             }else std::cout<<"AEMS_WHEEL_SKID unavailable: needs audiofiles.big and decoded private/game-audio/wheel-skid bank\n";
             const auto board_slide_decoded=viewer::host::resolve_demo_asset("private/game-audio/board-scrapes");
-            if(std::filesystem::is_regular_file(audiofiles)&&std::filesystem::is_directory(board_slide_decoded)){
+            if(skate3::io::is_regular_file(audiofiles)&&skate3::io::is_directory(board_slide_decoded)){
                 try{
                     board_slide_audio=loading_work([&]{return std::make_unique<viewer::audio::AemsBoardSlideAudio>(audiofiles,board_slide_decoded,menu_options.audio_volume);});
                     std::cout<<"AEMS_BOARD_SLIDE ready: retail c_board_slide and decoded board_scrapes samples\n";
@@ -2727,8 +2728,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             }else std::cout<<"AEMS_BOARD_SLIDE unavailable: needs decoded private/game-audio/board-scrapes (tools/prepare_player_trick_audio.py board_scrapes.abk)\n";
             const auto ambience_decoded=viewer::host::resolve_demo_asset("private/game-audio/ambience");
             const auto ambience_regions=viewer::host::resolve_demo_asset("private/game-audio/regions");
-            if(std::filesystem::is_regular_file(mixmap_path)&&std::filesystem::is_directory(ambience_decoded)&&
-               std::filesystem::is_regular_file(ambience_regions/(options.map.stem().string()+".s3argn"))){
+            if(skate3::io::is_regular_file(mixmap_path)&&skate3::io::is_directory(ambience_decoded)&&
+               skate3::io::is_regular_file(ambience_regions/(options.map.stem().string()+".s3argn"))){
                 try{
                     ambience_audio=loading_work([&]{return std::make_unique<viewer::audio::WorldAmbienceAudio>(
                         db_path,mixmap_path,ambience_regions,ambience_decoded,menu_options.audio_volume);});
@@ -2799,7 +2800,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::optional<lw::AiPaths> lw_paths;struct LwAiLine{const lw::AiPath* path=nullptr;float seconds=0.f;};std::vector<LwAiLine> lw_ai_lines;
         if(!lw_ai_skaters.empty())try{
             const auto file=std::filesystem::path("private/livingworld")/(world.asset().name+".s3aipath");
-            if(std::filesystem::exists(file)){lw_paths=lw::AiPaths::load(file);
+            if(skate3::io::exists(file)){lw_paths=lw::AiPaths::load(file);
                 std::vector<std::pair<float,const lw::AiPath*>> nearest;
                 for(const auto& path:lw_paths->paths)if(!path.nodes.empty()){const auto& n=path.nodes.front().position;
                     const float dx=n[0]-spawn.x,dy=n[1]-spawn.y,dz=n[2]-spawn.z;nearest.push_back({dx*dx+dy*dy+dz*dz,&path});}
@@ -2810,7 +2811,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         }catch(const std::exception& e){std::cout<<"LIVING_WORLD AI lines unavailable: "<<e.what()<<'\n';}
         if(lw_system)try{ // ==== living world ==== bind the population pools (and load the lines for the AI skaters)
             const auto file=std::filesystem::path("private/livingworld")/(world.asset().name+".s3aipath");
-            if(lw_system->ai_skater_slots()&&!lw_paths&&std::filesystem::exists(file))lw_paths=lw::AiPaths::load(file);
+            if(lw_system->ai_skater_slots()&&!lw_paths&&skate3::io::exists(file))lw_paths=lw::AiPaths::load(file);
             lw_system->bind(viewer,lw_system_first,&*lw_peds,lw_skaters?&*lw_skaters:nullptr,lw_paths?&*lw_paths:nullptr);
             if(lw_nav)lw_system->set_navmesh(&*lw_nav);
             lw_system->set_ray_probe([&viewer](const std::array<float,3>& from,const std::array<float,3>& direction,float length)->std::optional<float>{
@@ -2896,10 +2897,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // Without its stock inputs the viewer keeps the static bind pose.
         std::shared_ptr<gs::GraphSkater> graph;
         gs::TrickFeed trick_feed;assets::TrickDisplayInput hud_input;
-        if(std::filesystem::exists("private/hud-data/tricks.csv")&&trick_feed.load("private/hud-data/tricks.csv"))std::cout<<"TRICK_DISPLAY fed by the graph skater's ScoringTrick names (provisional sequence/timer/multiplier; see tools/deck_viewer/trick_feed.hpp)\n";
+        if(skate3::io::exists("private/hud-data/tricks.csv")&&trick_feed.load("private/hud-data/tricks.csv"))std::cout<<"TRICK_DISPLAY fed by the graph skater's ScoringTrick names (provisional sequence/timer/multiplier; see tools/deck_viewer/trick_feed.hpp)\n";
         bool score_localize_bound=false;std::int32_t score_wheel_count=4;
         gs::ScoreFeed score_feed; // TU3 ScoreModule port (research/SCORING_1TO1.md); replaces trick_feed's provisional scoring
-        if(options.game_big_dir&&std::filesystem::exists(*options.game_big_dir/"db.big")){
+        if(options.game_big_dir&&skate3::io::exists(*options.game_big_dir/"db.big")){
             try{if(score_feed.load(*options.game_big_dir/"db.big","private/menu/tu3-mapped.bin",trick_feed.loaded()?&trick_feed:nullptr)){
                     if(!score_trace.empty())score_feed.set_trace(score_trace);
                     std::cout<<"SCORING TU3 ScoreModule port: tuning and tricks from "<<(*options.game_big_dir/"db.big").string()<<", scorable table from private/menu/tu3-mapped.bin\n";}
@@ -2918,13 +2919,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #if defined(SKATE3_HAS_SKATER_DRIVES)
             if(attached)part_profile=lab.skater()->profile();
 #endif
-            if(!part_profile&&std::filesystem::exists(skater_profile))part_profile=SkaterProfile::read(skater_profile);
+            if(!part_profile&&skate3::io::exists(skater_profile))part_profile=SkaterProfile::read(skater_profile);
             // Machines without the installed recomp assets (the private build-input bundle):
             // the stock banks and stategraphs imported under this repository's private/stock/data.
-            if(!std::filesystem::exists(anim_assets/"private/stock/data/anim/OnBoard.abin")&&std::filesystem::exists("private/stock/data/anim/OnBoard.abin"))
+            if(!skate3::io::exists(anim_assets/"private/stock/data/anim/OnBoard.abin")&&skate3::io::exists("private/stock/data/anim/OnBoard.abin"))
                 anim_assets=".";
             std::filesystem::path db=anim_db?*anim_db:options.game_big_dir?*options.game_big_dir/"db.big":std::filesystem::path("private/game-data/big/db.big");
-            if(!anim_db&&!std::filesystem::exists(db)&&std::filesystem::exists("private/game-data/big/db.big"))db="private/game-data/big/db.big";
+            if(!anim_db&&!skate3::io::exists(db)&&skate3::io::exists("private/game-data/big/db.big"))db="private/game-data/big/db.big";
             if(!part_profile)why="no skater profile for the physical-part mapping ("+skater_profile.string()+")";
             else {
                 // CAS never ticks the gameplay graph: only its immutable rig/bind
@@ -6533,7 +6534,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const auto tt=std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());std::tm tm{};localtime_s(&tm,&tt);
                     char stamp[32];std::strftime(stamp,sizeof stamp,"%Y%m%d-%H%M%S",&tm);
                     const std::string base=pad_record->string()+"-"+options.map.stem().string()+"-"+stamp;
-                    std::error_code ec;if(const auto dir=std::filesystem::path(base).parent_path();!dir.empty())std::filesystem::create_directories(dir,ec);
+                    std::error_code ec;if(const auto dir=std::filesystem::path(base).parent_path();!dir.empty())skate3::io::create_directories(dir,ec);
                     rec.script.open(base+".script.txt");rec.trace.open(base+".trace.tsv");rec.lab_last=lab.ticks();
                     static constexpr std::array<const char*,3> modes{"easy","normal","hardcore"};
                     rec.script<<"# Skate 3 native pad recording ("<<stamp<<"), map "<<options.map.filename().string()<<", physics "<<(physics_mode<3?modes[physics_mode]:"?")
@@ -7770,7 +7771,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // alpha, as TU3's interpolated CameraFrame carries mMatrixPrevious lerped with the same t (827A0080 / 828E1588,
         // research/park_editor/remaining.md 6.2.5).
         CameraView camera_previous2;
-        if(retail_camera&&std::filesystem::exists(camera_profile_path)){
+        if(retail_camera&&skate3::io::exists(camera_profile_path)){
             {auto camera_profile=CameraProfile::read(camera_profile_path);
                 if(speed_camera_shake!=1.f){ // ==== speed wobble ==== config.ini [dev] speed_camera_shake: the speed shake's amplitude
                     // range (camera_shake/default AmplitudeMin / Max, Iris::ShakeEffect 82E05800); the landing impulse keeps its size.
@@ -7799,7 +7800,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             std::cout<<"Camera: retail Low camera from "<<camera_profile_path.string()<<(camera_goofy?" (goofy stance mirroring)":"")<<"\n";
             { // ==== speed camera ==== the RAIN road surface the Low graph's Road state tests (camera_road.hpp; tools/livingworld/pack_road_edges.py)
                 const auto roads=std::filesystem::path("private/livingworld")/(options.map.stem().string()+".s3roads");
-                if(std::filesystem::exists(roads))try{camera_road.emplace(deck_camera_road::RoadSurface::load(roads));std::cout<<"Camera: road surface "<<roads.string()<<" ("<<camera_road->tris.size()<<" triangles)\n";}
+                if(skate3::io::exists(roads))try{camera_road.emplace(deck_camera_road::RoadSurface::load(roads));std::cout<<"Camera: road surface "<<roads.string()<<" ("<<camera_road->tris.size()<<" triangles)\n";}
                 catch(const std::exception& e){std::cout<<"Camera: road surface unavailable: "<<e.what()<<"\n";}
                 else std::cout<<"Camera: no road surface ("<<roads.string()<<"); the Road states never run\n";
             }
@@ -8160,7 +8161,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             std::cout<<"SCRIPT "<<script_path->string()<<": "<<count<<" ticks";for(const auto& [t,n]:script.flicks())std::cout<<" | flick "<<n<<" @"<<t;std::cout<<'\n';
             if(record_dir||script_live){
                 // HOST capture: the script plays in the frame loop below (one fixed tick per frame).
-                record_script.emplace(script);record_ticks=count;if(record_dir)std::filesystem::create_directories(*record_dir);
+                record_script.emplace(script);record_ticks=count;if(record_dir)skate3::io::create_directories(*record_dir);
                 if(record_dir)std::cout<<"RECORD "<<count<<" ticks, one PNG per tick (60 fps) into "<<record_dir->string()<<'\n';
                 else std::cout<<"SCRIPT live: "<<count<<" ticks, one per frame\n";
             } else {
@@ -8898,7 +8899,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 const auto began=std::chrono::steady_clock::now();
                                 try{
                                     out.model=marquee_character(model,big,[&]{return live_banks?live_banks:marquee_worker_banks(big);});
-                                    if(!std::filesystem::exists(out.model))throw std::runtime_error("no model "+out.model.string());
+                                    if(!skate3::io::exists(out.model))throw std::runtime_error("no model "+out.model.string());
                                     const auto maps=skater_material_maps(out.model,material,native);
                                     auto loaded=v->load_character_swap(out.model,stock_board?character_board(out.model,*stock_board):board,maps.first,maps.second);
                                     // joints the live table lacks ride on their nearest posed ancestor: the presentation skeleton's
@@ -8948,7 +8949,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(!cas_set_ready(options.game_big_dir))std::cout<<"CAS no character-creator set (the game's data/big/miscload.big)\n";
                     else{
                         auto& cas=viewer::host::PauseMenuHost::cas_session();cas.ensure_loaded();
-                        const std::filesystem::path shown=std::filesystem::exists(cas_custom)&&cas_banks_current(cas_custom)?std::filesystem::absolute(cas_custom):character_model;
+                        const std::filesystem::path shown=skate3::io::exists(cas_custom)&&cas_banks_current(cas_custom)?std::filesystem::absolute(cas_custom):character_model;
                         cas_shown_revision=cas.revision;cas.shown_revision=cas.revision;cas_live_initial=true;
                         carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();
                         MapTravelRequest to{};to.map=cas_set;to.scene=true;to.cas=true;to.character=shown;
@@ -8988,7 +8989,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             if(!cas_live_initial&&request.male!=cas_live_male&&menu->cas_open()){
                                 // the other gender: the set's animation (cac_edit_<gender>) and posture loops are per gender, so the set
                                 // reloads with the new skater (Edit Skater resumes its menus over it)
-                                std::filesystem::create_directories("private/cas/preview");
+                                skate3::io::create_directories("private/cas/preview");
                                 const auto out=std::filesystem::absolute("private/cas/preview/live.s3skater");
                                 if(cas_live.save(request,out)){
                                     cas_shown_revision=cas.revision;cas.shown_revision=cas.revision;cas_live_male=request.male;
@@ -9034,7 +9035,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     }
                     if(cas_photo().exit_after&&cas_photo().done){ // Finish confirmed: the record's skater (no preview) becomes the player's
                         cas_photo().exit_after=false;
-                        {std::ofstream profile_file("private/cas/profile.txt");profile_file<<cas.profile_text(true);} // in-game twins (Correct goingIntoGame)
+                        {skate3::io::ofstream profile_file("private/cas/profile.txt");profile_file<<cas.profile_text(true);} // in-game twins (Correct goingIntoGame)
                         std::cout<<"CAS building the player's skater ...\n"<<std::flush;
                         const int rc=cas_live.ready()&&cas_live.save(viewer::host::CasLiveSkater::parse(cas.profile_text(true)),cas_custom)?0:-1;
                         if(rc!=0)std::cout<<"CAS final build failed"<<(cas_live.ready()?"":" (no live builder: the game data's createacharacter.big / db.big / shaders_final.big)")<<"\n";
@@ -9132,7 +9133,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         model=freeplay_row_model(row.recipe,session.career_character);
                         const bool available=freeplay_model_available(model,options.game_big_dir);
                         if(!available)std::cout<<"SKATER_PICKER no model for "<<row.recipe<<" ("<<model.string()<<"; no marquee.big recipe either)\n";
-                        else {std::error_code same_ec;swap=!std::filesystem::equivalent(model,character_model,same_ec);session.active=true;session.recipe=row.recipe;session.regular_stance=row.recipe=="player"?std::nullopt:std::optional<bool>(row.regular_stance);session.settings=menu->freeskate_options_model();}
+                        else {std::error_code same_ec;swap=!skate3::io::equivalent(model,character_model,same_ec);session.active=true;session.recipe=row.recipe;session.regular_stance=row.recipe=="player"?std::nullopt:std::optional<bool>(row.regular_stance);session.settings=menu->freeskate_options_model();}
                         if(!available)continue; // failed selection must not enter an unusable session
 
                         if(!swap&&!scene_picker)model.clear(); // inside the scene the chosen skater is applied to the saved map even when it is the one on show
@@ -10389,8 +10390,8 @@ static std::optional<std::filesystem::path> launch_player_skater(const std::vect
     if(game_big_dir)assets::set_cas_createacharacter(assets::find_createacharacter_big(*game_big_dir)); // ==== DLC ==== the part data's base big
     if(game_big_dir)assets::set_cas_game_data(*game_big_dir); // ==== Create-A-Skater ==== db.big (the Attrib collections), anim/ (the CAS banks)
     if(hidden&&!saved)return std::nullopt; // scripted diagnostics keep the default skater
-    if(!game_big_dir&&std::filesystem::exists("../skate 3 data/game/data/big/db.big"))game_big_dir="../skate 3 data/game/data/big";
-    if(!game_big_dir&&std::filesystem::exists("../data/big/db.big"))game_big_dir="../data/big";
+    if(!game_big_dir&&skate3::io::exists("../skate 3 data/game/data/big/db.big"))game_big_dir="../skate 3 data/game/data/big";
+    if(!game_big_dir&&skate3::io::exists("../data/big/db.big"))game_big_dir="../data/big";
     auto& profile=viewer::host::PauseMenuHost::profile_save();
     if(profile.path().empty())profile.open(viewer::host::resolve_demo_asset(profile_dir));
     auto& cas=viewer::host::PauseMenuHost::cas_session();
@@ -10399,15 +10400,15 @@ static std::optional<std::filesystem::path> launch_player_skater(const std::vect
     if(!cas.saved()||!cas.ensure_loaded())return std::nullopt;
     const std::filesystem::path custom="private/cas/custom.s3skater",built_from="private/cas/profile.txt";
     const auto want=cas.profile_text(true);
-    std::ostringstream have;{std::ifstream in(built_from);have<<in.rdbuf();}
+    std::ostringstream have;{skate3::io::ifstream in(built_from);have<<in.rdbuf();}
     std::error_code ec;
-    if(have.str()==want&&std::filesystem::exists(custom,ec)&&cas_banks_current(custom)){
+    if(have.str()==want&&skate3::io::exists(custom,ec)&&cas_banks_current(custom)){
         std::cout<<"CAS_SAVE playing the saved skater ("<<custom.string()<<")\n";return std::filesystem::absolute(custom);}
     std::cout<<"CAS_SAVE building the saved skater ...\n"<<std::flush;
     if(!open_cas_live(game_big_dir))return std::nullopt;
-    std::filesystem::create_directories(custom.parent_path(),ec);
+    skate3::io::create_directories(custom.parent_path(),ec);
     if(!cas_live_skater().save(viewer::host::CasLiveSkater::parse(want),custom)){std::cout<<"CAS_SAVE build failed: the default skater plays\n";return std::nullopt;}
-    {std::ofstream out(built_from);out<<want;}
+    {skate3::io::ofstream out(built_from);out<<want;}
     std::cout<<"CAS_SAVE playing the saved skater ("<<custom.string()<<")\n";
     return std::filesystem::absolute(custom);
 }

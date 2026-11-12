@@ -1,4 +1,5 @@
 #include "skate3/viewer/debug_viewer.hpp"
+#include "skate3/io/long_path.hpp"
 #include "skate3/assets/world_cull.hpp"
 #include "skate3/assets/apt_renderer.hpp"
 #include "skate3/assets/skate_map.hpp"
@@ -167,7 +168,7 @@ std::optional<DistrictStream> find_district_stream(const std::filesystem::path& 
     roots.push_back("../data"); // the playtest layout's game data (the deck viewer's ../data/big default)
     for (const auto& root : roots) {
         std::error_code ec;
-        if (std::filesystem::is_regular_file(root / "content" / ("worldDIST_" + stem + ".big"), ec)) { found = DistrictStream{root, {}, {}}; break; }
+        if (skate3::io::is_regular_file(root / "content" / ("worldDIST_" + stem + ".big"), ec)) { found = DistrictStream{root, {}, {}}; break; }
     }
     if (!found) {
         std::vector<std::filesystem::path> packs;
@@ -181,7 +182,7 @@ std::optional<DistrictStream> find_district_stream(const std::filesystem::path& 
         }
         if (found) // the base game's data (db.big, global_locators): the DLC district's start
             for (const auto& root : roots)
-                if (std::error_code ec; std::filesystem::is_regular_file(root / "big" / "db.big", ec)) { found->data_dir = root; break; }
+                if (std::error_code ec; skate3::io::is_regular_file(root / "big" / "db.big", ec)) { found->data_dir = root; break; }
     }
     std::lock_guard lock(mutex);
     cache[key] = found;
@@ -190,7 +191,7 @@ std::optional<DistrictStream> find_district_stream(const std::filesystem::path& 
 bool map_available(const std::filesystem::path& map, const std::optional<std::filesystem::path>& game_big_dir) {
     std::error_code ec;
     if (map.empty()) return false;
-    if (std::filesystem::is_regular_file(map, ec)) return true;
+    if (skate3::io::is_regular_file(map, ec)) return true;
     return find_district_stream(map, game_big_dir).has_value();
 }
 namespace {
@@ -202,8 +203,8 @@ std::unique_ptr<assets::WorldArchive> open_district_archive(const DistrictStream
 std::string district_identity(const DistrictStream& s, const std::string& stem) {
     const auto file = s.pack.empty() ? s.data_dir / "content" / ("worldDIST_" + stem + ".big") : s.pack;
     std::error_code ec;
-    const auto size = std::filesystem::file_size(file, ec);
-    const auto stamp = std::filesystem::last_write_time(file, ec).time_since_epoch().count();
+    const auto size = skate3::io::file_size(file, ec);
+    const auto stamp = skate3::io::last_write_time(file, ec).time_since_epoch().count();
     return "stream|" + std::filesystem::absolute(file).lexically_normal().string() + "|" + s.directory + "|" + std::to_string(size) + "|" + std::to_string(stamp);
 }
 // The district read from its world stream (assets/world_district.hpp), with its start (resolve_district_start, the converter's choice
@@ -1017,7 +1018,7 @@ struct DebugViewer::Impl {
             const auto stream = find_district_stream(options.map, options.game_big_dir);
             std::error_code map_ec;
             const bool stage = stem == "CreateSkater" || stem == assets::trick_guide::kSetName; // sets read from miscload.big (no file)
-            if (!stream && !stage && !std::filesystem::is_regular_file(options.map, map_ec))
+            if (!stream && !stage && !skate3::io::is_regular_file(options.map, map_ec))
                 throw std::runtime_error("no world stream for " + stem + " (content/worldDIST_" + stem + ".big under the game data, or a DLC pack) and no " + options.map.string());
             const bool native_district = stream && !options.skate_package;
             bool native_start_unresolved = false;
@@ -1116,15 +1117,15 @@ struct DebugViewer::Impl {
                 });
             if (!stage) {
                 std::error_code ec;
-                district_cache_identity = "skate|" + std::filesystem::absolute(options.map).lexically_normal().string() + "|" + std::to_string(std::filesystem::file_size(options.map, ec)) +
-                                          "|" + std::to_string(std::filesystem::last_write_time(options.map, ec).time_since_epoch().count());
+                district_cache_identity = "skate|" + std::filesystem::absolute(options.map).lexically_normal().string() + "|" + std::to_string(skate3::io::file_size(options.map, ec)) +
+                                          "|" + std::to_string(skate3::io::last_write_time(options.map, ec).time_since_epoch().count());
             }
             skate = offload([&] {
                 assets::SkateLoadOptions load;
                 if(stem=="CreateSkater"){ // ==== Create-A-Skater ==== the set from the game's miscload.big at run time (assets/cas_set.hpp; no packed file)
                     std::filesystem::path big;
                     std::error_code big_ec;
-                    if(options.game_big_dir&&std::filesystem::is_regular_file(*options.game_big_dir/"miscload.big",big_ec))big=*options.game_big_dir;
+                    if(options.game_big_dir&&skate3::io::is_regular_file(*options.game_big_dir/"miscload.big",big_ec))big=*options.game_big_dir;
                     else if(const auto misc=assets::find_cas_game_file("big/miscload.big");!misc.empty())big=misc.parent_path();
                     if(big.empty())throw std::runtime_error("the character-creator set needs the game's data/big/miscload.big (--game-data)");
                     assets::CasSetOptions set_options;
@@ -1139,7 +1140,7 @@ struct DebugViewer::Impl {
                 if(stem==assets::trick_guide::kSetName){ // ==== trick guide ==== the stage from the game's miscload.big at run time (trick_guide.hpp)
                     std::filesystem::path big;
                     std::error_code big_ec;
-                    if(options.game_big_dir&&std::filesystem::is_regular_file(*options.game_big_dir/"miscload.big",big_ec))big=*options.game_big_dir;
+                    if(options.game_big_dir&&skate3::io::is_regular_file(*options.game_big_dir/"miscload.big",big_ec))big=*options.game_big_dir;
                     else if(const auto misc=assets::find_cas_game_file("big/miscload.big");!misc.empty())big=misc.parent_path();
                     if(big.empty())throw std::runtime_error("the trick guide stage needs the game's data/big/miscload.big (--game-data)");
                     std::size_t unresolved=0;std::vector<std::string> notes;
@@ -1162,8 +1163,8 @@ struct DebugViewer::Impl {
                 static std::filesystem::file_time_type stamp;
                 static std::uintmax_t size=0;
                 const auto next_path=std::filesystem::absolute(options.map).lexically_normal();
-                const auto next_stamp=std::filesystem::last_write_time(options.map);
-                const auto next_size=std::filesystem::file_size(options.map);
+                const auto next_stamp=skate3::io::last_write_time(options.map);
+                const auto next_size=skate3::io::file_size(options.map);
                 MEMORYSTATUSEX memory{};memory.dwLength=sizeof(memory);
                 if(GlobalMemoryStatusEx(&memory)&&memory.ullAvailPageFile<next_size*3ull+(512ull<<20)){
                     retained.reset();
@@ -1470,8 +1471,8 @@ struct DebugViewer::Impl {
                         // <name>[.lod2].s3skater), else the character's.
                         auto own = path;
                         own.replace_extension(".s3matx");
-                        if (!std::filesystem::exists(own) && own.stem().extension() == ".lod2") own = own.parent_path() / (own.stem().stem().string() + ".s3matx");
-                        if (std::filesystem::exists(own)) assets::attach_material_maps(model, assets::load_material_maps(own));
+                        if (!skate3::io::exists(own) && own.stem().extension() == ".lod2") own = own.parent_path() / (own.stem().stem().string() + ".s3matx");
+                        if (skate3::io::exists(own)) assets::attach_material_maps(model, assets::load_material_maps(own));
                         else if (!maps.empty()) assets::attach_material_maps(model, maps);
                         const auto material_base = static_cast<std::uint32_t>(skater->materials.size());
                         const auto texture_base = static_cast<std::uint32_t>(skater->textures.size());
@@ -1533,8 +1534,8 @@ struct DebugViewer::Impl {
         world->set_dynamic(std::move(load_dynamic_triangles)); // ==== object dropper ==== also clears a cached world's previous props
         const CollisionAsset& a = world->asset();
         CollisionMeshData mesh = offload([&] { return build_collision_mesh(a.triangles); });
-        if(!options.placeholder_world && !options.game_big_dir && std::filesystem::is_regular_file("private/game-data/big/db.big"))options.game_big_dir="private/game-data/big";
-        if(!options.placeholder_world && !options.game_big_dir && std::filesystem::is_regular_file("../skate 3 data/game/data/big/db.big")) options.game_big_dir="../skate 3 data/game/data/big";
+        if(!options.placeholder_world && !options.game_big_dir && skate3::io::is_regular_file("private/game-data/big/db.big"))options.game_big_dir="private/game-data/big";
+        if(!options.placeholder_world && !options.game_big_dir && skate3::io::is_regular_file("../skate 3 data/game/data/big/db.big")) options.game_big_dir="../skate 3 data/game/data/big";
         if (skate && !options.park_palette.empty()) { // ==== skate.Park ==== the editor's models: materials + textures before the native step
             const auto palette_start = std::chrono::steady_clock::now();
             std::vector<std::optional<assets::SkateMap>> loaded(options.park_palette.size());
@@ -2601,7 +2602,7 @@ DebugViewer::DebugViewer(const DebugViewerOptions& options) : impl_(std::make_un
         // ==== world streaming ==== per-frame timing log: map viewers only (the host's loading-screen viewer runs beside them), appended
         // (a run can load several maps) with a map column; shared read so the file can be followed while it runs
         if (!options.placeholder_world && _dupenv_s(&v, &n, "SKATE3_FRAME_TIMES") == 0 && v && *v) {
-            impl_->frame_times = _fsopen(v, "a", _SH_DENYNO);
+            impl_->frame_times = _wfsopen(skate3::io::long_path(v).c_str(), L"a", _SH_DENYNO);
             if (impl_->frame_times) {
                 std::fseek(impl_->frame_times, 0, SEEK_END);
                 if (std::ftell(impl_->frame_times) == 0)

@@ -1,4 +1,5 @@
 #include "retail_world.hpp"
+#include "skate3/io/long_path.hpp"
 #include "skate3/viewer/scene_sun.hpp"
 #include "skate3/assets/skater_model.hpp"
 #include "skate3/assets/game_data.hpp"
@@ -109,7 +110,7 @@ assets::SkateTexture load_retail_colour_lut(const std::filesystem::path& big,std
 RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std::filesystem::path& big,std::string_view location,const assets::WorldSky* native_sky){
     const auto frames=std::filesystem::path("private")/(map.name+".s3frames");
     if(map.frames_applied)std::cout<<"NATIVE_WORLD_FRAMES from the world stream (RX2 frames read with the geometry; no .s3frames sidecar)\n";
-    else if(std::filesystem::is_regular_file(frames)){
+    else if(skate3::io::is_regular_file(frames)){
         // The sidecar's count and fingerprint are the original district's: HOST skate.Park objects merged after it are set aside
         // while it is applied (before this, any merged piece made the whole world fall back to the diagnostic path).
         std::vector<assets::SkateVertex> merged_vertices;std::vector<std::uint32_t> merged_indices;
@@ -132,7 +133,7 @@ RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std:
     if(!env||!loc)throw std::runtime_error("world: missing environment/location collection");
     RetailWorldLighting lighting;
     // Private data extracted from the verified TU3 mapped image; no guessed PCA coefficients.
-    std::ifstream water_file("private/retail-water.s3water",std::ios::binary);
+    skate3::io::ifstream water_file("private/retail-water.s3water",std::ios::binary);
     if(water_file){
         std::array<char,8> magic{};water_file.read(magic.data(),8);
         if(std::string_view(magic.data(),8)!="S3WATER1")throw std::runtime_error("water: invalid table header");
@@ -151,7 +152,7 @@ RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std:
     lighting.view_y=be_float(raw(0x9CDB53D164E5DA30ull),0);lighting.view_z=be_float(raw(0x0279CCE002B46BC4ull),0); // y 9CDB (0.02), z 0279 (0.4): 828018B8..C8
     const auto globals=field(db,*env,"g_envattributes").vector4_array();
     const auto sky_path=std::filesystem::path("private/retail-sky")/(map.name+".s3skater");
-    if(native_sky||std::filesystem::is_regular_file(sky_path)){
+    if(native_sky||skate3::io::is_regular_file(sky_path)){
         assets::SkaterModel sky; // ==== world streaming ==== the world row's sky from the game data, else the converted sidecar
         if(native_sky){sky.vertices=native_sky->vertices;sky.indices=native_sky->indices;sky.textures.assign(native_sky->textures.begin(),native_sky->textures.end());}
         else sky=assets::load_skater_model(sky_path);

@@ -1,5 +1,6 @@
 #pragma once
 #include "skate3/missions/entry.hpp"
+#include "skate3/io/long_path.hpp"
 #include "skate3/assets/mission_entry.hpp"
 #include "skate3/assets/challenge_map.hpp"
 #include "skate3/assets/hud_central.hpp"
@@ -95,7 +96,7 @@ private:
     // the attrib world collections (inherited fields resolved).
     std::map<std::string,std::array<float,8>> map_info_;
     void read_map_info(const std::filesystem::path& file){
-        std::ifstream in(file);std::string line;
+        skate3::io::ifstream in(file);std::string line;
         while(std::getline(in,line)){
             std::vector<std::string> f;std::size_t at=0;
             for(std::size_t tab;(tab=line.find('\t',at))!=std::string::npos;at=tab+1)f.push_back(line.substr(at,tab-at));
@@ -199,7 +200,7 @@ public:
         if(district=="DIST_University")return "private/University.skate";
         const auto name=std::string(district.starts_with("DIST_")?district.substr(5):district);
         const auto root=std::filesystem::path("private/missions/city-maps");
-        if(!std::filesystem::exists(root/(name+".json")))return {};
+        if(!skate3::io::exists(root/(name+".json")))return {};
         return root/"maps"/(name+".skate");
     }
     // The running challenge (after accept, until completion / leaving), and how many accepts there have been.
