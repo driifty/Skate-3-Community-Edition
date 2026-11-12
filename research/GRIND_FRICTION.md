@@ -1,8 +1,8 @@
 # Grind friction: TU3 vs the port (2026-11-11)
 
 Bug from the user's playtest of build 654014: "grind friction is wrong" (grinds speed up / slow down differently from retail).
-Branch `grind-friction` off main d2b340c (worktree `..\skate3-grind-friction`, build `.TESTING BUILDS\builds\grind-friction`,
-launcher `.TESTING BUILDS\grind-friction.bat`). Easy physics throughout.
+Branch `grind-friction` off main d2b340c, merged into main as dd88a97 on 2026-11-12 (its worktree, test build
+`.TESTING BUILDS\builds\grind-friction` and launcher `grind-friction.bat` were removed after the merge). Easy physics throughout.
 
 **Result: the grind friction itself already matched TU3's code and data (sections 1-4). The one difference found is a caveman into
 a grind (section 6, fixed 2026-11-12): the released board's 0.36 contact friction stayed on the board through the grind, so it
@@ -103,7 +103,7 @@ mass independently (I):
   material table) and, with the TU3 image as a fourth argument (CMake passes `SKATE3_SCORING_TU3_IMAGE` /
   `private/menu/tu3-mapped.bin`), the material table re-derived from the jump table 0x82D3FDF8 and the constants above.
 - `--grind-friction-trace` (H, diagnostic): `GRIND_FRICTION` line per friction op (`GrindRuntime::last_friction`).
-  `.TESTING BUILDS\grind-friction.bat` turns it on, so a grind that feels wrong in play leaves its numbers in last_run.log.
+  Pass it to the game (the branch's test launcher did) so a grind that feels wrong in play leaves its numbers in last_run.log.
 - Script command `TICK launch SPEED [HEADING]` (H): board + skater horizontal velocity, clears each body's rest cool-down
   (word 43) so a resting board wakes.
 - `research/grind_friction/`: `make_replay.py` (TU3 trace rows -> run-up + launch + TU3 pads), `cmp.py` (TU3 vs port per row),

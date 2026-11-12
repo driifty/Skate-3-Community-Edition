@@ -1,6 +1,7 @@
-GRIND FRICTION (2026-11-11, Claude side session, branch `grind-friction` off main d2b340c, worktree `..\skate3-grind-friction`, build
-`.TESTING BUILDS\builds\grind-friction`, launcher `.TESTING BUILDS\grind-friction.bat`; playtest 654014 bug "grind friction is wrong").
-NOT merged, NOT pushed. Write-up with every TU3 address: research/GRIND_FRICTION.md; tools and results: research/grind_friction/.
+GRIND FRICTION (2026-11-11 / 12, Claude side session, branch `grind-friction` off main d2b340c; playtest 654014 bug "grind
+friction is wrong"). MERGED into main as dd88a97 on the user's "Feels right, merge" + "clean up your workspace and branch
+too" (rebased onto 899d8d2 first: Release build clean, ctest 168 / 168 -j 1), NOT pushed; branch, worktree, test build and
+launcher removed. Write-up with every TU3 address: research/GRIND_FRICTION.md; tools and results: research/grind_friction/.
 - Finding: the port's grind friction already equals TU3 for ordinary grinds (caveman grinds: fixed, below). Read in the TU3 image: the friction op
   0x82D3FD88 (formula, -0.48, curb x1.9, material jump table 0x82D3FDF8: 2/13 1.7, 3 2.6, 4 0.6, 5 4, 6 5, else 1.3), the six
   family callers' strengths (boardslide / darkslide 55,55,60; 50-50 and 5-0 50,40,40; tipslide 60; backslash 70,80,80), their
@@ -27,6 +28,7 @@ NOT merged, NOT pushed. Write-up with every TU3 address: research/GRIND_FRICTION
   grind there) and rolls off. Fix vs --host-caveman-materials, same exe: riding / grind scripts and the TU3 run-mount replays unchanged in state, off-board scripts differ by millimetres after the mount; Release build clean, ctest 168/168 (-j 1). research/GRIND_FRICTION.md section 6.
 - Open: the approach / air phase and KnownAir lock-on give TU3 replays a different line and entry speed. Seen in passing: main.cpp's revert calls 82C040F0(0) "zero
   linear drag" and zeroes the board's linear drag, but TU3's 0x82C040F0 only filters the truck steer angles.
+
 REPLAY EDITOR COLOUR EFFECTS + REPLAY SETTINGS DRAWN (2026-11-11 / 12, same side session, branch `replay-camera-menu`, on top of
 f0be197; user: "Do this task here"). MERGED into main as 421f526 on the user's "ye merge and clean up your code workspace and
 branch" (rebased onto 0e0287d first: Release build clean, ctest 168 / 168, a hidden smoke run of the Camera panel), NOT pushed;
