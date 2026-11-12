@@ -1062,6 +1062,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool online_speed=false; // ==== playtest ==== config.ini online_speed / --online-speed (playtest_config.hpp)
         double online_speed_percent=playtest_config::default_online_speed_percent; // [dev] online_speed_percent / --online-speed-percent
         bool debug_camera_enabled=false; // ==== playtest ==== [dev] debug_camera / --debug-camera: F2 flies a controller camera
+        // ==== speed wobble ==== HOST tuning, config.ini [dev] speed_wobble_strength / speed_wobble_start / speed_camera_shake and
+        // --speed-wobble-strength X / --speed-wobble-start M/S / --speed-camera-shake X (later flags win): the board's speed wobble
+        // strength and start-speed offset (GraphSkater::set_speed_wobble_tuning) and the camera's speed shake (AmplitudeMin / Max).
+        // 1 / 0 / 1 = TU3 (research/SPEED_WOBBLE.md).
+        float speed_wobble_strength=1.f,speed_wobble_start=0.f,speed_camera_shake=1.f;
         // ==== v10 bounce pop ==== config.ini v10_bounce_pop / --v10-bounce-pop (--no-v10-bounce-pop) / F5 in play: KnownAir
         // selection as the 1.0 base default.xex has it (no late-dismount wipeouts; research/V10_BOUNCE_POP.md). Off = TU3.
         bool v10_bounce_pop=false;
@@ -1109,6 +1114,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         unsigned pos_trace=0; // --pos-trace N: print the deck position, velocity and forward every N ticks
         bool parts_trace=false;std::optional<std::array<std::uint32_t,4>> gesture_override; // --parts-trace / --gesture-selections
         bool ground_trace=false; // --ground-trace: the per-tick GROUND line while Balance / Spin is held in live play (always on in --script-input runs)
+        bool wobble_trace=false; // --wobble-trace: a per-tick WOBBLE line on the ground (SpeedWobble 82C0DBE8 inputs, threshold, state, tilt in / out)
         // --pad-record BASE: every physics tick of live play, as BASE-<map>-<time>.script.txt (the raw pad per tick, replayable with
         // --script-input) and BASE-<map>-<time>.trace.tsv (pad, states, trick, deck position / velocity / angles per tick).
         // Ticks count up across resets and respawns (lab.ticks() restarts at both); each restart is a comment in the script.
@@ -1267,6 +1273,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--action-trace"){action_trace=true;continue;}
             if(arg=="--pos-trace"&&i+1<argc){pos_trace=static_cast<unsigned>(std::stoul(argv[++i]));continue;}
             if(arg=="--ground-trace"){ground_trace=true;continue;}
+            if(arg=="--wobble-trace"){wobble_trace=true;continue;}
             if(arg=="--skater-on-deck"){skater_on_deck=true;continue;} // diagnostic: the old placement on the physical deck in the air
             if(arg=="--host-steering"){host_steering=true;continue;} // diagnostic: the old raw-stick truck steering
             if(arg=="--host-reckoning-order"){host_reckoning_order=true;continue;} // diagnostic: keep the extra ground reckoning update at a 103 -> 601 / 602 entry (old no comply launch)
@@ -1385,7 +1392,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(config.v10_bounce_pop)v10_bounce_pop=*config.v10_bounce_pop; // ==== v10 bounce pop ====
                 exposure_config=argv[i]; // ==== exposure ==== the file Up / Down write back to
                 if(config.exposure_ev)exposure_ev=*config.exposure_ev;
+                if(config.speed_wobble_strength)speed_wobble_strength=*config.speed_wobble_strength; // ==== speed wobble ==== [dev]
+                if(config.speed_wobble_start)speed_wobble_start=*config.speed_wobble_start;
+                if(config.speed_camera_shake)speed_camera_shake=*config.speed_camera_shake;
                 continue;}
+            if(arg=="--speed-wobble-strength"&&i+1<argc){speed_wobble_strength=std::clamp(std::stof(argv[++i]),0.f,playtest_config::speed_wobble_strength_max);continue;} // ==== speed wobble ====
+            if(arg=="--speed-wobble-start"&&i+1<argc){speed_wobble_start=std::clamp(std::stof(argv[++i]),playtest_config::speed_wobble_start_min,playtest_config::speed_wobble_start_max);continue;}
+            if(arg=="--speed-camera-shake"&&i+1<argc){speed_camera_shake=std::clamp(std::stof(argv[++i]),0.f,playtest_config::speed_camera_shake_max);continue;}
             if(arg=="--online-speed"){online_speed=true;continue;} // ==== playtest ==== the comp community's online speed
             if(arg=="--online-speed-percent"&&i+1<argc){online_speed_percent=std::clamp(std::stod(argv[++i]),0.,100.);continue;}
             if(arg=="--debug-camera"){debug_camera_enabled=true;continue;} // ==== playtest ==== F2 debug camera (config.ini [dev])
@@ -2739,6 +2752,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 std::cout<<"CAS_RECORD player equipment: truck tightness "<<cas.record.truck<<", wheel hardness "<<cas.record.wheel
                          <<(custom?", stance "+std::string(cas.record.stance==1?"regular":"goofy")+", style "+std::to_string(cas.record.style):std::string(" (a pro: its own stance)"))<<'\n';
             }}
+        if(graph&&(speed_wobble_strength!=1.f||speed_wobble_start!=0.f)){ // ==== speed wobble ==== config.ini [dev] (HOST tuning; 1 / 0 = TU3)
+            graph->set_speed_wobble_tuning(speed_wobble_strength,speed_wobble_start);
+            std::cout<<"SPEED_WOBBLE tuning: strength x"<<speed_wobble_strength<<", start "<<(speed_wobble_start>=0.f?"+":"")<<speed_wobble_start<<" m/s (1 / +0 = TU3)\n";}
         if(graph&&gesture_override){graph->set_gesture_selections(*gesture_override);std::cout<<"GESTURE_SELECTIONS "<<(*gesture_override)[0]<<','<<(*gesture_override)[1]<<','<<(*gesture_override)[2]<<','<<(*gesture_override)[3]<<" (--gesture-selections)\n";}
         if(graph&&!scene_picker&&session.active&&session.regular_stance)graph->set_natural_stance(*session.regular_stance);
         const bool graph_jumps=graph&&profile.jump&&lab.has_hook();
@@ -4081,6 +4097,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             ground_state.finish_update(dt);
             ++ground_updates;
             if(out.ground.wobble_active)++ground_wobble_ticks;
+            if(wobble_trace){const auto& w=out.ground;
+                std::cout<<"WOBBLE tick "<<lab.ticks()<<" active "<<w.wobble_active<<" speed2612 "<<w.wobble_speed<<" com_h "<<w.wobble_com_height
+                         <<" threshold "<<w.wobble_threshold<<" time "<<w.wobble_time<<" amp "<<w.wobble_amplitude<<" disp "<<w.wobble_displacement
+                         <<" tilt_in "<<w.wobble_tilt_in<<" tilt_out "<<w.wobble_tilt<<" yaw "<<std::atan2(t.deck_z[0],t.deck_z[2])*57.29578f
+                         <<" speed2652 "<<speed_2652;
+                if(lab.skater())std::cout<<" pcom_dy "<<rf::bits(lab.skater()->com.centre_of_mass[1])-t.position[1]; // the physical COM above the deck (TU3 trace com_y - y)
+                std::cout<<'\n';}
             // ---- diagnostics: manual / pivot episodes (Balance or Spin) and riding totals
             const float yaw=std::atan2(t.deck_z[0],t.deck_z[2]);
             if(ground_yaw_valid)ground_yaw_total+=std::fabs(std::remainder(yaw-ground_last_yaw,6.28318531f));
@@ -7431,7 +7454,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // research/park_editor/remaining.md 6.2.5).
         CameraView camera_previous2;
         if(retail_camera&&std::filesystem::exists(camera_profile_path)){
-            camera_rig.emplace(CameraProfile::read(camera_profile_path));
+            {auto camera_profile=CameraProfile::read(camera_profile_path);
+                if(speed_camera_shake!=1.f){ // ==== speed wobble ==== config.ini [dev] speed_camera_shake: the speed shake's amplitude
+                    // range (camera_shake/default AmplitudeMin / Max, Iris::ShakeEffect 82E05800); the landing impulse keeps its size.
+                    camera_profile.settings.shake_amplitude_min*=speed_camera_shake;camera_profile.settings.shake_amplitude_max*=speed_camera_shake;
+                    std::cout<<"Camera shake: speed shake x"<<speed_camera_shake<<" (config.ini [dev] speed_camera_shake, 1 = TU3)\n";}
+                camera_rig.emplace(std::move(camera_profile));}
             // ==== DMO physics ==== TU3's camera queries (entry_exit.md 5.16, R): GameCameraManager::CreateCameraManInstances 82DF6590 gives
             // the CameraCollisionQueryServer (vtable 0x823295E8: the positioner's fat lines, 82DF30C0 / 82DF31C0 / 82DF3290) the batch
             // Island::AcquireLineBatch(6, flags 7) (82DF6670), and the DropPredictor ctor 82DF81B0 its own (10, 7) (82DF8390): 1 the GroundPool

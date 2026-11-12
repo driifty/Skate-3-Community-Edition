@@ -101,6 +101,25 @@ int main() {
         require(!config.exposure_ev, "a bad value is ignored");
         require(!pc::save_exposure_ev(dir / "missing" / "config.ini", 1.f), "no file, no save");
 
+        // ==== speed wobble ==== [dev] tuning: the default file carries the TU3 values (1 / 0 / 1); values read, clamp to their
+        // ranges and a bad value is ignored; a file without the keys leaves them unset (TU3).
+        config = pc::load(fresh);
+        require(config.speed_wobble_strength && *config.speed_wobble_strength == 1.f && config.speed_wobble_start && *config.speed_wobble_start == 0.f &&
+                    config.speed_camera_shake && *config.speed_camera_shake == 1.f, "default file has the TU3 speed wobble values");
+        const auto wobble = dir / "wobble.ini";
+        write_bytes(wobble, "[dev]\nspeed_wobble_strength = 0.5\nspeed_wobble_start = -3.5  # earlier\nspeed_camera_shake = 0\n");
+        config = pc::load(wobble);
+        require(config.speed_wobble_strength && *config.speed_wobble_strength == 0.5f && config.speed_wobble_start && *config.speed_wobble_start == -3.5f &&
+                    config.speed_camera_shake && *config.speed_camera_shake == 0.f, "speed wobble values read");
+        write_bytes(wobble, "speed_wobble_strength = 9\nspeed_wobble_start = -40\nspeed_camera_shake = -1\n");
+        config = pc::load(wobble);
+        require(config.speed_wobble_strength && *config.speed_wobble_strength == pc::speed_wobble_strength_max && config.speed_wobble_start &&
+                    *config.speed_wobble_start == pc::speed_wobble_start_min && config.speed_camera_shake && *config.speed_camera_shake == 0.f,
+                "speed wobble values clamp");
+        write_bytes(wobble, "speed_wobble_strength = lots\nspeed_camera_shake = 1x\n");
+        config = pc::load(wobble);
+        require(!config.speed_wobble_strength && !config.speed_camera_shake && !config.speed_wobble_start, "bad / missing speed wobble values stay unset");
+
         std::filesystem::remove_all(dir);
         std::cout << "playtest_config_tests: " << checks << " checks passed\n";
         return 0;

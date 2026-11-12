@@ -432,8 +432,10 @@ services / settings; main.cpp `ground_update`, called from `game_owner_tick`):
    UpdateSkateboard, advances the ground time (2648).
 2. UpdateSkateboard 82D38800. Its steering prefix runs in the graph skater
    (`ground::steer`): SteeringTilt 82D92440 -> **SpeedWobble 82C0DBE8** (COM
-   height 82D38838 = |Skeleton11008|, signed speed 2612, truck tightness 0.7,
-   physics_mode easy activation / amplitude) -> truck targets 82C040F0. The
+   height 82D38838 = |Skeleton11008|, signed speed 2612, the CAS record's truck
+   tightness (0.7 without one), the selected physics_mode's activation /
+   amplitude; checked against TU3 recordings in research/SPEED_WOBBLE.md,
+   `--wobble-trace` prints one WOBBLE line per ground tick) -> truck targets 82C040F0. The
    rest (`ground::update_after_steering`): wheel materials (the selected
    surface's WheelStatic / DynamicFriction), the wall-ride contact response
    82D93DF0, the ground body torque 82D389DC, the collision response 82D944E8,
@@ -2618,7 +2620,14 @@ presets On Screen Help. Menu data comes from `python tools/menus/export_menu_dat
   sets the game timer to 62 Hz with another player in the session (each tick still 1/60 s), so 62 / 60 = 3.33% faster: game
   time runs `online_speed_percent` (default 3.33) faster than the clock. Flags after `--config` override it. CONFIG lines in
   the log report what was read. The `[dev]` section ("do not touch", testing settings): `online_speed_percent = 3.33` (default,
-  TU3's 62 / 60; also `--online-speed-percent P`) and `debug_camera = on / off` (also `--debug-camera`).
+  TU3's 62 / 60; also `--online-speed-percent P`), `debug_camera = on / off` (also `--debug-camera`) and the speed wobble
+  tuning (HOST, 2026-11-12, research/SPEED_WOBBLE.md; defaults are TU3 and leave the run bit for bit as before):
+  `speed_wobble_strength = 1` (0..5, also `--speed-wobble-strength X`: x on the mode's amplitude multiplier, so on the trucks'
+  wobble, and on the SpeedWobble+36 the turn conditioner reads; 0 = no shake, though above the start speed the steering tilt is
+  still halved as SpeedWobble 82C0DBE8 does), `speed_wobble_start = 0` (-20..50 m/s, also `--speed-wobble-start M`: added to
+  the mode's activation term, so it moves the start and end speed) and `speed_camera_shake = 1` (0..5, also
+  `--speed-camera-shake X`: x on camera_shake/default AmplitudeMin / Max, the Iris::ShakeEffect speed shake; the landing impulse
+  keeps its size). A changed value logs a `SPEED_WOBBLE tuning` / `Camera shake: speed shake` line.
 - **Exposure (config.ini `exposure_ev`, `--exposure-ev N`, Up / Down arrow in play; HOST, 2026-11-11):** picture brightness in EV
   stops, -3..3, default 0 = the retail image bit for bit. The scale 2^EV multiplies the frame exposure the game feeds its lit
   programs (`g_envattributes[2].x` = world exposure x basic exposure, push constant `extra.z` x `extra.y`): every native world

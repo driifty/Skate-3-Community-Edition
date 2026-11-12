@@ -248,6 +248,9 @@ struct GraphSkater::Impl {
     // the selected physics_mode) and the board-at-Y history of publish_adjusted_board (skeleton_motion.rs).
     ref::ground::Settings ground_settings;
     ref::ground::SpeedWobbleState wobble;
+    // ==== speed wobble ==== HOST tuning (set_speed_wobble_tuning): the mode's stock activation / amplitude multiplier and the
+    // strength on SpeedWobble+36 for the turn conditioner. 1 / 0 = TU3.
+    float wobble_stock_activation{}, wobble_stock_amplitude{}, wobble_strength{1.f};
     float previous_board_at_y{};
     float heading_adjust_factor{}; // Processed2740 (82DB5E10)
     // ==== slide/revert ==== SlideGround's own SteeringTilt pair (SlideState steering_push / damped_turn;
@@ -381,6 +384,8 @@ std::unique_ptr<GraphSkater> GraphSkater::load(const Paths& paths, const researc
         // prefix (ground::steer: SteeringTilt, SpeedWobble, truck targets) reads only physics_steering /
         // physics_speed_wobble / physics_mode bindings; main.cpp selects the Processed2540 profile for the rest.
         impl->ground_settings = ref::ground::Settings::load(collections, physics_mode_key(paths.physics_mode), "smooth");
+        impl->wobble_stock_activation = impl->ground_settings.wobble_activation;
+        impl->wobble_stock_amplitude = impl->ground_settings.wobble_amplitude;
         impl->dynamic_normal_settings = ref::DynamicNormalSettings::load(collections);
         impl->bump_settings = {collections.real("anim_motion", "bumps", "scale_x_acc"),
                                collections.real("anim_motion", "bumps", "min_bump_mag")};
@@ -474,6 +479,11 @@ void GraphSkater::set_customisation(bool regular, int style) {
 }
 void GraphSkater::set_posture(int posture) { impl_->skater->set_posture(static_cast<std::uint32_t>(posture < 0 ? 0 : posture)); }
 void GraphSkater::set_truck_tightness(float tightness) { impl_->truck_tightness_2760 = tightness; }
+void GraphSkater::set_speed_wobble_tuning(float strength, float start_offset) { // ==== speed wobble ==== HOST (config.ini [dev])
+    impl_->wobble_strength = strength;
+    impl_->ground_settings.wobble_amplitude = impl_->wobble_stock_amplitude * strength;
+    impl_->ground_settings.wobble_activation = impl_->wobble_stock_activation + start_offset;
+}
 void GraphSkater::set_gesture_selections(const std::array<std::uint32_t, 4>& up_down_left_right) { impl_->gesture_selections = up_down_left_right; }
 std::uint32_t GraphSkater::checkpoint_stance() const { return impl_->skater ? impl_->skater->checkpoint_stance() : 0u; } // a stopped graph has no skater
 void GraphSkater::request_checkpoint_stance(std::uint32_t foot) { if (impl_->skater) impl_->skater->request_checkpoint_stance(foot); }
@@ -976,7 +986,7 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     const float lean = (flags_2468 & 0x0010'0000u) ? I.frames.target_lean_angle : -I.frames.target_lean_angle;
     const auto conditioned = input::turn_conditioner::update(
         I.turn_state,
-        {speed_160, I.wobble.amplitude() /* REF SpeedWobble+36 of the completed physics tick */, lean, pa.turn,
+        {speed_160, I.wobble.amplitude() * I.wobble_strength /* REF SpeedWobble+36 of the completed physics tick (HOST x [dev] strength, 1 = TU3) */, lean, pa.turn,
          static_cast<std::uint8_t>((flags_2468 >> 31) & 1u), static_cast<std::uint8_t>(skater.packet.mirrored ? 1 : 0)},
         I.turn_settings);
     // REF ground acceleration 82DF0508 / IsBumped 82BA7310 (anim_motion/bumps).
@@ -1655,14 +1665,22 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
             wobble_input.speed = speed_2612;
             wobble_input.center_of_mass_height = ref::length(com_to_deck);
             wobble_input.truck_tightness = I.truck_tightness_2760; // Processed2760 (equipment 82593988)
+            ref::ground::SpeedWobbleInput traced{};
             out.ground.wobble_tilt = ref::ground::steer(
                 I.ground_settings,
                 {I.processed.turn, I.processed.hard_turn, absolute, switched ? -1.f : 1.f, I.processed.balance,
                  I.truck_tightness_2760 /* Processed2760: equipment truck tightness 82593988 */,
                  I.processed.push_contact},
                 wobble_input, I.steering_push_scalar, I.steering_damped_turn, I.wobble, I.truck_steering, truck_flags_2468,
-                truck_flags_2472);
+                truck_flags_2472, &traced);
             out.ground.wobble_active = I.wobble.active();
+            out.ground.wobble_tilt_in = traced.tilt;
+            out.ground.wobble_speed = traced.speed;
+            out.ground.wobble_com_height = traced.center_of_mass_height;
+            out.ground.wobble_threshold = ref::ground::speed_wobble_threshold(I.ground_settings.wobble, traced);
+            out.ground.wobble_time = I.wobble.time();
+            out.ground.wobble_amplitude = I.wobble.amplitude();
+            out.ground.wobble_displacement = I.wobble.displacement();
         }
         // ==== slide/revert ====
         else if (slide_phase) {
